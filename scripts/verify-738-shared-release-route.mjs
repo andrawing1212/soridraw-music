@@ -61,7 +61,7 @@ assert.ok(separated.indexOf('APP738_SHARED_RULES_CUTOVER_HOLD')<separated.indexO
 assert.ok(separated.indexOf('verifyRulesOnlyApproval')<separated.indexOf('google-github-actions/auth@'));
 assert.doesNotMatch(separated,/^\s*push:|^\s*pull_request:|\.deploy\/preview-app-release\.trigger|--only hosting|hosting:clone|firebase deploy|HOSTING_JOURNAL_APP_PRIVATE_KEY|FIREBASE_ACCESS_TOKEN/m);
 const expectedBody=candidate.slice(candidate.indexOf('          # Use the same proven official REST rule path')).replaceAll('.deploy/preview-app-release.trigger','.deploy/shared-rtdb-rules-release.trigger').replace('approval=director_yes_studio_heart_shared_rules_and_preview_hosting','approval=director_yes_studio_heart_shared_rules_only').trimEnd();
-const actualBody=separated.slice(separated.indexOf('          # Use the same proven official REST rule path')).replace(/^\s*check_request\n/gm,'').trimEnd();
+const actualBody=separated.slice(separated.indexOf('          # Use the same proven official REST rule path')).replace(/^\s*check_request\n/gm,'').replaceAll('"$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"','.deploy/shared-rtdb-rules-release.trigger').trimEnd();
 assert.equal(actualBody,expectedBody);
 assert.equal((separated.match(/^\s*check_request\s*$/gm)||[]).length,2);
 assert.doesNotMatch(fence,/secrets\.|auth@|checkout@|firebase deploy|hosting:clone|https?:\/\//);
@@ -69,3 +69,18 @@ assert.match(fence,/LEGACY_PREVIEW_HOSTING_AND_RULES_DISABLED/);assert.match(fen
 assert.equal(plan.rules.status,'HARD_HOLD');
 assert.match(writerJob,/assertApp738ProductionWriteAuthority\(\)/);
 console.log('APP738_CUTOVER_RULES_BODY_LEGACY_FENCE_AND_HARD_HOLD=PASS_SOURCE');
+
+const inventoryWorkflow=readFileSync('.github/workflows/verify-738-shared-release-route.yml','utf8');
+assert.match(inventoryWorkflow,/firebasehosting\[\.\]googleapis\[\.\]com/);
+assert.match(inventoryWorkflow,/git -C "\$fixture" grep --cached -l -E "\$pattern"/);
+assert.match(inventoryWorkflow,/git grep -l -E "\$pattern" "\$sha"/);
+assert.match(separated,/ref: 918c28e54c5afb4d5697d407d6ae7f6b23476cf1\n\s+path: reviewed-rules/);
+assert.match(separated,/working-directory: reviewed-rules/);
+assert.doesNotMatch(separated,/working-directory: source/);
+const checkedClosure=["database.rules.json","scripts/emulator/app550.additive.database.rules.json","scripts/verify-studio-heart-handoff-live-additive.mjs","scripts/verify-418-rtdb-rules-delta.mjs","scripts/verify-434-publication-rtdb-additive.mjs","scripts/build-416-private-server-rules.mjs","scripts/lib/public-follow-rules-667.mjs","scripts/verify-450-shared-rtdb-additive.mjs"];
+for(const path of checkedClosure)assert.equal(separated.split(path).length>=3,true);
+assert.equal((separated.match(/cmp "reviewed-rules\/\$path" "source\/\$path"/g)||[]).length,2);
+assert.equal((separated.match(/hash-object --no-filters "\$path"/g)||[]).length,2);
+assert.ok(separated.indexOf('cmp "reviewed-rules/$path" "source/$path"')<separated.indexOf('google-github-actions/auth@'));
+assert.equal((separated.match(/\n\s+working-directory: reviewed-rules/g)||[]).length,1);
+console.log('APP738_AUDIT_PINNED_RULES_VALIDATORS_AND_INVENTORY=PASS_SOURCE');

@@ -36,9 +36,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          pattern='FIREBASE_SERVICE_ACCOUNT_SORIDRAW|firebasehosting[.]googleapis[.]com|FirebaseExtended/action-hosting-deploy|hosting:|--only[[:space:]]+hosting|firebase-tools.*deploy|iamcredentials[.]googleapis[.]com|generateAccessToken|serviceAccounts[.]getAccessToken|serviceAccounts[.]actAs|serviceAccounts[.]sign(Jwt|Blob)|serviceAccountKeys[.]create|setIamPolicy'
+          # Exercise the exact Git ERE against direct-only and nonmatching fixtures.
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          git -C "$fixture" init -q
+          printf '%s\n' 'curl https://firebasehosting.googleapis.com/v1beta1/sites/example/releases' > "$fixture/direct.yml"
+          printf '%s\n' 'curl https://firebasehostingXgoogleapisXcom' > "$fixture/unrelated.yml"
+          git -C "$fixture" add direct.yml unrelated.yml
+          test "$(git -C "$fixture" grep --cached -l -E "$pattern" -- direct.yml unrelated.yml)" = direct.yml
+          echo 'DIRECT_HOSTING_API_INVENTORY_REGRESSION=PASS'
           for sha in 96e38a20608ea22d872bf53d97616e83868cd275 918c28e54c5afb4d5697d407d6ae7f6b23476cf1 fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4; do
             git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --no-tags --depth=1 origin "$sha"
             echo "PINNED_WORKFLOW_INVENTORY $sha"
-            git grep -l -E 'FIREBASE_SERVICE_ACCOUNT_SORIDRAW|firebasehosting\\.googleapis\\.com|hosting:clone|--only hosting|firebase-tools.*deploy' "$sha" -- .github/workflows || test "$?" = 1
+            git grep -l -E "$pattern" "$sha" -- .github/workflows || test "$?" = 1
           done
           echo 'INVENTORY_ONLY_NO_EFFECTIVE_IAM_OR_DEPLOYMENT_PASS'

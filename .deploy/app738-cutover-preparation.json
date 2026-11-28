@@ -40,7 +40,18 @@
     "workflow": ".github/workflows/app738-shared-rtdb-rules.yml",
     "request": ".deploy/shared-rtdb-rules-release.trigger",
     "approval": "APPLY_SHARED_RTDB_RULES_ONLY",
-    "status": "HARD_HOLD"
+    "status": "HARD_HOLD",
+    "reviewedValidatorSource": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+    "reviewedValidatorFiles": [
+      "database.rules.json",
+      "scripts/emulator/app550.additive.database.rules.json",
+      "scripts/verify-studio-heart-handoff-live-additive.mjs",
+      "scripts/verify-418-rtdb-rules-delta.mjs",
+      "scripts/verify-434-publication-rtdb-additive.mjs",
+      "scripts/build-416-private-server-rules.mjs",
+      "scripts/lib/public-follow-rules-667.mjs",
+      "scripts/verify-450-shared-rtdb-additive.mjs"
+    ]
   },
   "blockers": [
     "CANDIDATE_NOT_APPLIED",
@@ -50,7 +61,9 @@
     "NO_LIVE_RULES_AUTHORITY_CHANGE",
     "MAIN_WIF_REPIN_REQUIRED_IF_MAIN_CHANGES",
     "NEW_WRITER_ADMIN_NOT_GRANTED",
-    "NO_DEPLOYMENT_APPROVAL"
+    "NO_DEPLOYMENT_APPROVAL",
+    "RULES_VALIDATOR_PIN_REVIEW_REQUIRED_ON_CHANGE",
+    "VIEWER_PROOF_ROUTE_MUST_BE_DISABLED_BEFORE_ELEVATION"
   ],
   "approvedScope": "SOURCE_PREPARATION_ONLY"
 }

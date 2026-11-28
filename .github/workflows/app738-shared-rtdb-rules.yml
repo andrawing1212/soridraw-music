@@ -56,6 +56,12 @@ jobs:
           ref: ${{ inputs.target_sha }}
           path: source
           persist-credentials: false
+      # Rules validators, transitive helpers and rule baseline come from the reviewed immutable snapshot.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 918c28e54c5afb4d5697d407d6ae7f6b23476cf1
+          path: reviewed-rules
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
@@ -68,6 +74,16 @@ jobs:
           test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
           test "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" = "$APPROVED_SHA"
           test "$(git -C "$GITHUB_WORKSPACE/controller" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/reviewed-rules" rev-parse HEAD)" = '918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+          # Never execute PREVIEW-supplied validators. Any change to their audited
+          # dependency closure or Rules baseline needs a new reviewed pin.
+          for path in database.rules.json scripts/emulator/app550.additive.database.rules.json scripts/verify-studio-heart-handoff-live-additive.mjs scripts/verify-418-rtdb-rules-delta.mjs scripts/verify-434-publication-rtdb-additive.mjs scripts/build-416-private-server-rules.mjs scripts/lib/public-follow-rules-667.mjs scripts/verify-450-shared-rtdb-additive.mjs; do
+            test -f "reviewed-rules/$path" && test ! -L "reviewed-rules/$path"
+            test "$(git -C reviewed-rules hash-object --no-filters "$path")" = "$(git -C reviewed-rules rev-parse "HEAD:$path")"
+            test -f "source/$path" && test ! -L "source/$path"
+            cmp "reviewed-rules/$path" "source/$path"
+          done
+          test ! -L source/.deploy && test -f source/.deploy/shared-rtdb-rules-release.trigger && test ! -L source/.deploy/shared-rtdb-rules-release.trigger
           node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
           echo APP738_SHARED_RULES_CUTOVER_HOLD
           exit 2
@@ -84,9 +100,19 @@ jobs:
           test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
           test "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" = "$APPROVED_SHA"
           test "$(git -C "$GITHUB_WORKSPACE/controller" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/reviewed-rules" rev-parse HEAD)" = '918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+          # Never execute PREVIEW-supplied validators. Any change to their audited
+          # dependency closure or Rules baseline needs a new reviewed pin.
+          for path in database.rules.json scripts/emulator/app550.additive.database.rules.json scripts/verify-studio-heart-handoff-live-additive.mjs scripts/verify-418-rtdb-rules-delta.mjs scripts/verify-434-publication-rtdb-additive.mjs scripts/build-416-private-server-rules.mjs scripts/lib/public-follow-rules-667.mjs scripts/verify-450-shared-rtdb-additive.mjs; do
+            test -f "reviewed-rules/$path" && test ! -L "reviewed-rules/$path"
+            test "$(git -C reviewed-rules hash-object --no-filters "$path")" = "$(git -C reviewed-rules rev-parse "HEAD:$path")"
+            test -f "source/$path" && test ! -L "source/$path"
+            cmp "reviewed-rules/$path" "source/$path"
+          done
+          test ! -L source/.deploy && test -f source/.deploy/shared-rtdb-rules-release.trigger && test ! -L source/.deploy/shared-rtdb-rules-release.trigger
           node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
       - name: Apply only separately approved additive RTDB Rules
-        working-directory: source
+        working-directory: reviewed-rules
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -142,9 +168,9 @@ jobs:
           # separately approved shared-Rules release; never loosen parent ACLs.
           # Explicitly approved Studio handoff rollout: exact one account-private
           # RTDB child only. Never route it through the older 434 publication gate.
-          if grep -Fxq 'release=studio_heart_durable_handoff_preview_20261106' .deploy/shared-rtdb-rules-release.trigger; then
-            grep -Fxq 'source_pr=816' .deploy/shared-rtdb-rules-release.trigger
-            grep -Fxq 'approval=director_yes_studio_heart_shared_rules_only' .deploy/shared-rtdb-rules-release.trigger
+          if grep -Fxq 'release=studio_heart_durable_handoff_preview_20261106' "$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"; then
+            grep -Fxq 'source_pr=816' "$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"
+            grep -Fxq 'approval=director_yes_studio_heart_shared_rules_only' "$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"
             node scripts/verify-studio-heart-handoff-live-additive.mjs --self-test
             node scripts/verify-studio-heart-handoff-live-additive.mjs --candidate \
               "$RUNNER_TEMP/rtdb-rules-before.json" \

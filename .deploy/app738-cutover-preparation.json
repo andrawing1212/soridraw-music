@@ -1,0 +1,56 @@
+{
+  "kind": "APP738_CUTOVER_PREPARATION_V1",
+  "source": {
+    "main": "96e38a20608ea22d872bf53d97616e83868cd275",
+    "preview": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+    "production": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4"
+  },
+  "priorProofs": {
+    "mainViewer": 46178373025,
+    "journal": 46174165999,
+    "producer": 46176132461,
+    "quality": 46176132402,
+    "route": 46175083018
+  },
+  "legacyCombined": {
+    "path": ".github/workflows/firebase-hosting-custom-preview.yml",
+    "replacement": ".deploy/app738-legacy-preview-fence.candidate.yml",
+    "refs": [
+      "main",
+      "preview",
+      "production"
+    ]
+  },
+  "legacyController": {
+    "path": ".github/workflows/soridraw-release-promotion.yml",
+    "refs": [
+      "preview",
+      "production"
+    ],
+    "mainAlreadyFenced": true
+  },
+  "otherKnownHostingPaths": [
+    ".github/workflows/firebase-preview-cache-parity-deploy.yml",
+    ".github/workflows/firebase-hosting-main-test-canary.yml",
+    ".github/workflows/firebase-hosting-main-test-canary-v2.yml",
+    ".github/workflows/firebase-hosting-migration-phase2-canary.yml",
+    ".github/workflows/firebase-hosting-migration-phase3-auth.yml"
+  ],
+  "rules": {
+    "workflow": ".github/workflows/app738-shared-rtdb-rules.yml",
+    "request": ".deploy/shared-rtdb-rules-release.trigger",
+    "approval": "APPLY_SHARED_RTDB_RULES_ONLY",
+    "status": "HARD_HOLD"
+  },
+  "blockers": [
+    "CANDIDATE_NOT_APPLIED",
+    "LEGACY_AND_HISTORICAL_WORKFLOW_ACCESS_NOT_REVOKED",
+    "EFFECTIVE_HOSTING_WRITE_AND_IMPERSONATION_EXCLUSIVITY_UNVERIFIED",
+    "EXISTING_BACKEND_IDENTITY_DEPENDENCIES_UNVERIFIED",
+    "NO_LIVE_RULES_AUTHORITY_CHANGE",
+    "MAIN_WIF_REPIN_REQUIRED_IF_MAIN_CHANGES",
+    "NEW_WRITER_ADMIN_NOT_GRANTED",
+    "NO_DEPLOYMENT_APPROVAL"
+  ],
+  "approvedScope": "SOURCE_PREPARATION_ONLY"
+}

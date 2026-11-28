@@ -1,0 +1,23 @@
+# Cutover replacement candidate, never installed by this preparation.
+name: SORIDRAW PREVIEW App Release (legacy fenced)
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: 'Legacy path disabled after exclusive writer cutover'
+        required: false
+        type: string
+  push:
+    branches: [preview]
+    paths:
+      - '.deploy/preview-app-release.trigger'
+permissions:
+  contents: read
+jobs:
+  blocked:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: |
+          echo 'LEGACY_PREVIEW_HOSTING_AND_RULES_DISABLED_USE_SEPARATE_APP738_ROUTES'
+          exit 2

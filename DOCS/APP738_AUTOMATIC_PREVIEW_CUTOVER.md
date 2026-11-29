@@ -7,3 +7,19 @@
 - Implementation checkout must be a literal reviewed immutable commit embedded in the reusable workflow, not passed by caller; credential-free producer, pinned actions and static artifact provenance only. Current caller main and preview refs are checked before authentication and release. Repo variable APP738_AUTO_PREVIEW_COORDINATION is OFF unless exact standing policy is deliberately enabled. Existing branch protection/environment settings could not be read via connector (403/unsupported); must confirm protection before live cutover, not enumerate all permissions. No IAM, live Hosting, user data, TEST or PRODUCTION change in source preparation.
 - Auto request derived from exact completed first-attempt PREVIEW build run, unique artifact metadata, current head, exact idle journal and current complete live digest matching last verified receipt. The established first-PREVIEW transaction handles stage/release, full reserved file parity, canonical release aliases, smoke and owned rollback. Preserve pending journal for uncertain outcomes; no timer unlock. Both public hosts are verified. No physical rollback drill until safe separate plan; no fabricated PASS.
 - The first automatic live activation is a separate reviewed step; require standing policy, exact WIF condition, current idle receipt, no external deployment in flight and real proof. PRODUCTION remains hard HOLD and needs distinct exact approval and environment contract.
+
+## Proposed exact trust cutover (NOT applied)
+Immutable reusable workflow commit: `789d646e4d6297c94e7928b0590d4959da38a8a0`; immutable implementation checkout: `40f75a61c288b1776c9178c53d5fc3500d2e8e7c`. The called workflow has no arbitrary controller input; its pinned implementation may change only through another independent review and explicit trust repin. Ordinary PREVIEW/main changes do not require a trust repin. Existing direct writer remains under its current exact main SHA pin during preparation. On cutover, replace only the provider attribute condition with a reviewed reusable-path restriction; do not change IAM roles or administrator rights. Proposed automatic-only condition (confirm exact real OIDC claim values before applying):
+```cel
+assertion.repository == 'andrawing1212/soridraw-music' &&
+assertion.repository_id == '1188157610' &&
+assertion.repository_owner_id == '268937716' &&
+assertion.ref == 'refs/heads/main' &&
+assertion.workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-hosting-writer.yml@refs/heads/main' &&
+assertion.job_workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-preview-auto-trusted.yml@789d646e4d6297c94e7928b0590d4959da38a8a0' &&
+assertion.job_workflow_sha == '789d646e4d6297c94e7928b0590d4959da38a8a0' &&
+assertion.environment == 'hosting-writer' &&
+assertion.runner_environment == 'github-hosted' &&
+assertion.event_name == 'workflow_run'
+```
+Do not treat the old direct manual writer as a working fallback after replacing the provider condition. The trusted automatic workflow is PREVIEW only; historical direct modes retain their source gates but cannot mint a token under the automatic-only condition. If a pending journal requires reconciliation, disable auto, inspect the exact outcome and prepare a narrowly reviewed recovery path; no forced unlock or replay. Automatic route is OFF until repository variable APP738_AUTO_PREVIEW_COORDINATION is explicitly set to STANDING_PREVIEW_CONTROLLER_ONLY_ACCEPT_NONATOMIC_RACE. Standing operational consent and confirmed no external in-flight writers are required before enabling. A missing variable causes the historical automatic receiver's hard HOLD. No automatic activation by this PR.

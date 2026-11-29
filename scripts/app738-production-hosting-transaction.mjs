@@ -3,7 +3,7 @@
 // parity, director approval, exact source/dest snapshot and rollback readiness.
 import {assessApp737DirectPromotion,app737SourcePinValid} from './app737-direct-promotion-contract.mjs';
 import {execFileSync} from 'node:child_process';
-import {SITES,compareHostingArtifacts,reviewHostingCacheDifference,canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
+import {SITES,compareHostingArtifacts,reviewHostingCacheDifference,canonicalProductionRelease,assertHostingTransactionAuthority} from './app738-firebase-hosting-runtime.mjs';
 import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 const SHA=/^[0-9a-f]{40}$/;
 const fail=(reason)=>{throw Error('APP738_PROMOTION_HOLD_'+reason)};
@@ -116,18 +116,17 @@ function releaseIdentity(ack,version){
  return canonicalProductionRelease(ack.name);
 }
 export async function runApp738HostingPromotion({
- api,previewSha,evidence,approval,readCurrentPreviewSha,smokeProduction,expectedBefore,checkpoint=async()=>{},
+ api,previewSha,evidence,approval,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedBefore,checkpoint=async()=>{},
 }={}){
  verifyApp738ReleaseGate({evidence,previewSha,approval,mode:'deploy'});
  if(!api||typeof api.clone!=='function'||typeof api.release!=='function'||
     typeof api.snapshotVersion!=='function'||typeof api.live!=='function')
    fail('HOSTING_API_NOT_VERIFIED');
- if(typeof smokeProduction!=='function')fail('REAL_PRODUCTION_SMOKE_REQUIRED');
+ if(typeof smokeProduction!=='function'||(typeof api.assertCoordinatedProductionAuthority==='function'&&typeof smokeRollback!=='function'))fail('REAL_PRODUCTION_SMOKE_REQUIRED');
  // A last-moment GET is not atomic with a Hosting release POST.
  // The real adapter holds until exclusive writer authority is proven.
  // Offline fixtures model isolated execution, not live exclusivity.
- if(typeof api.assertExclusiveReleaseAuthority!=='function'||
-    await api.assertExclusiveReleaseAuthority()!==true)
+ if(!await assertHostingTransactionAuthority(api,'production'))
    fail('PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED');
  const {source,before,configReview}=await inspectApp738Live({
    api,previewSha,evidence,readCurrentPreviewSha,
@@ -199,6 +198,7 @@ export async function runApp738HostingPromotion({
       restored.filesSha256!==before.filesSha256||
       restored.configSha256!==before.configSha256)
      fail('ROLLBACK_CONTENT_IDENTITY_MISMATCH');
+   if(smokeRollback&&await smokeRollback()!==true)fail('ROLLBACK_DOMAIN_UNVERIFIED');
   }catch{
    throw Error('APP738_ROLLBACK_FAILED_MANUAL_HOLD');
   }

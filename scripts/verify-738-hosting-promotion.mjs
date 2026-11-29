@@ -384,3 +384,71 @@ assert.equal(docJournal.read().state.productionResult.evidenceSha256,sum(docRaw)
 assert.equal(docJournal.read().state.result.sourceSha,deployedSha);
 await assert.rejects(()=>runCommonHostingCandidate({...docOptions,journal:memoryJournal({...previewReceipt,sourceSha:deployedSha}),api:mock().api,request:{...docOptions.request,deployedPreviewSha:SHA}}),/DEPLOYED_SOURCE_DRIFT/);
 console.log('APP738_DOCUMENTATION_ADVANCED_HEAD_DISTINCT_DEPLOYED_SOURCE=PASS_SYNTHETIC');
+
+const {productionContext,verifyProductionJournal,COORDINATION}=await import('./app738-production-policy.mjs');
+const {createApp738CoordinatedProductionApi}=await import('./app738-firebase-hosting-runtime.mjs');
+const ownerEnv={GITHUB_REPOSITORY:'andrawing1212/soridraw-music',GITHUB_REPOSITORY_ID:'1188157610',GITHUB_REPOSITORY_OWNER_ID:'268937716',GITHUB_ACTOR_ID:'268937716',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_REF:'andrawing1212/soridraw-music/.github/workflows/app738-hosting-writer.yml@refs/heads/main',GITHUB_WORKFLOW_SHA:SHA,GITHUB_SHA:SHA,APP738_PRODUCTION_CONTROLLER_SHA:'8'.repeat(40)};
+const physicalDigest=x=>sum(JSON.stringify(x));
+const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,stable(v)])):x;
+const cd=physicalDigest(stable(prodConfig)),pd=physicalDigest(stable(previewConfig));
+const rows1=[['/index.html','a'.repeat(64)]],rows2=[['/index.html','b'.repeat(64)]];
+const fd=physicalDigest(rows1),od=physicalDigest(rows2);
+const pEvidence=evidence();Object.assign(pEvidence.hosting.preview,{filesSha256:fd,configSha256:pd});Object.assign(pEvidence.hosting.production,{filesSha256:od,configSha256:cd});
+const productionItem={kind:'APP738_DIRECT_RELEASE_EVIDENCE_V1',reviewedForActualProductionDeployment:true,verifiedByIndependentQa:true,approvedPreviewSha:SHA,productionCodeHead:'9'.repeat(40),productionChangesIncludedOrReviewed:true,approvedJournalSha:'0'.repeat(40),appVersion:'507',previewIndexSha256:SUM,previewVersionFileSha256:SUM,productionIndexSha256:SUM,productionVersionFileSha256:SUM,app737Evidence:pEvidence};
+const productionRaw=JSON.stringify(productionItem),productionEvent={inputs:{mode:'production',production_approval:'DEPLOY_PRODUCTION',preview_coordination:COORDINATION,preview_sha:SHA,preview_journal_sha:productionItem.approvedJournalSha,evidence_sha256:sum(productionRaw)}};
+const prodCtx=productionContext(ownerEnv,productionEvent,productionRaw);
+const prior={...previewReceipt,filesSha256:fd,configSha256:pd};
+const proofJournal=memoryJournal(prior);
+assert.equal(verifyProductionJournal(prodCtx,proofJournal.read()),true);
+for(const patch of [{GITHUB_ACTOR_ID:'1'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/preview'},{GITHUB_EVENT_NAME:'workflow_run'}])assert.throws(()=>productionContext({...ownerEnv,...patch},productionEvent,productionRaw),/HOLD/);
+for(const patch of [{production_approval:'NO'},{preview_coordination:'NO'},{preview_journal_sha:'7'.repeat(40)},{evidence_sha256:'7'.repeat(64)}])assert.throws(()=>productionContext(ownerEnv,{inputs:{...productionEvent.inputs,...patch}},productionRaw),/HOLD/);
+assert.throws(()=>verifyProductionJournal(prodCtx,{...proofJournal.read(),sha:'7'.repeat(40)}),/PREVIEW_RECEIPT_DRIFT/);
+function physicalMock({lost=false,foreign=false}={}){
+ let active=OLD,activeRelease='sites/soridraw/releases/old',created=false,finalized=false,writes=[];
+ const send=async(url,opt)=>{
+  const u=new URL(url),p=u.pathname.replace('/v1beta1/',''),method=opt.method,body=opt.body?JSON.parse(opt.body):undefined;
+  if(method!=='GET')writes.push([method,p]);
+  let result;
+  if(method==='GET'&&p.endsWith('/channels/live')){
+   const pv=p.startsWith('sites/soridraw-preview/');
+   result={name:p,release:{name:pv?'sites/soridraw-preview/channels/live/releases/latest':activeRelease,version:{name:pv?SOURCE:active}}};
+  }else if(method==='POST'&&p==='sites/soridraw/versions:clone'){
+   assert.equal(body.sourceVersion,SOURCE);assert.equal(body.finalize,false);created=true;result={name:'projects/soridraw/operations/clone1',done:true,response:{name:NEW}};
+  }else if(method==='PATCH'&&p===NEW){assert.equal(created,true);assert.deepEqual(body.config,prodConfig);finalized=true;result={name:NEW,status:'FINALIZED',config:prodConfig};
+  }else if(method==='POST'&&p==='sites/soridraw/releases'){
+   const v=u.searchParams.get('versionName');assert([NEW,OLD].includes(v));active=v;activeRelease='sites/soridraw/releases/'+(v===NEW?'new':'restored');
+   if(lost&&v===NEW)throw Error('lost ACK');
+   result={name:activeRelease.replace('/releases/','/channels/live/releases/'),version:{name:v}};
+   if(foreign&&v===NEW)activeRelease='sites/soridraw/releases/foreign';
+  }else if(method==='GET'&&p.endsWith('/files')){
+   const v=p.slice(0,-6);result={files:(v===OLD?rows2:rows1).map(([path,hash])=>({path,hash,status:'ACTIVE'}))};
+  }else if(method==='GET'&&[SOURCE,OLD,NEW].includes(p)){
+   result={name:p,status:p===NEW&&!finalized?'CREATED':'FINALIZED',fileCount:1,config:p===SOURCE?previewConfig:prodConfig};
+  }else throw Error('UNEXPECTED_REQUEST_'+method+'_'+p);
+  return {ok:true,json:async()=>result};
+ };
+ const api=createApp738CoordinatedProductionApi('synthetic',{env:ownerEnv,event:productionEvent,evidenceRaw:productionRaw,send,sleep:async()=>{}});
+ return {api,writes,active:()=>active};
+}
+const requestProd={...prodReq,filesSha256:fd,configSha256:cd,evidenceSha256:sum(productionRaw)};
+const pOptions={request:requestProd,evidenceRaw:productionRaw,expectedJournalSha:productionItem.approvedJournalSha,readCurrentPreviewSha:async()=>SHA,smokeProduction:async()=>true,smokeRollback:async()=>true};
+const scoped=physicalMock();
+await assert.rejects(()=>scoped.api.release(OLD,'APP738 rollback to oldprod'),/WITHOUT_CLONE/);
+await assert.rejects(()=>scoped.api.releasePreview(SOURCE,'APP738 preview '+SHA),/HOLD/);
+await assert.rejects(()=>scoped.api.clone('sites/soridraw-preview/versions/foreign'),/CLONE_SCOPE/);
+assert.equal(scoped.writes.length,0);
+const scopedJournal=memoryJournal(prior);
+await runCommonHostingCandidate({...pOptions,api:scoped.api,journal:scopedJournal});
+assert.deepEqual(scoped.writes.map(x=>x[0]),['POST','PATCH','POST']);
+assert.equal(scoped.active(),NEW);assert.deepEqual(scopedJournal.read().state.result,prior);
+assert.equal(scopedJournal.read().state.productionResult.sourceSha,SHA);
+for(const opt of [{lost:true},{foreign:true}]){
+ const t=physicalMock(opt),j=memoryJournal(prior);
+ await assert.rejects(()=>runCommonHostingCandidate({...pOptions,api:t.api,journal:j}),/HOLD/);
+ assert.equal(j.read().state.phase,'pending');assert.equal(t.writes.filter(x=>x[1]==='sites/soridraw/releases').length,1);
+}
+const rolled=physicalMock(),rolledJournal=memoryJournal(prior);
+await assert.rejects(()=>runCommonHostingCandidate({...pOptions,api:rolled.api,journal:rolledJournal,smokeProduction:async()=>false}),/AUTOMATIC_ROLLBACK_PASS/);
+assert.equal(rolled.active(),OLD);assert.equal(rolledJournal.read().state.phase,'pending');
+assert.equal(rolledJournal.read().state.checkpoints.at(-1).kind,'rollback-ack');
+console.log('APP738_EXPLICIT_COORDINATED_PRODUCTION_SCOPE_AND_ACK_FENCE=PASS_SYNTHETIC; LIVE_NOT_RUN');

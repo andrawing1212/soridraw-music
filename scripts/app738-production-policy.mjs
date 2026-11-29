@@ -1,0 +1,59 @@
+// One explicitly approved production transaction. No standing authority;
+// ordinary auto PREVIEW and old generic writer remain unchanged.
+import {createHash} from 'node:crypto';
+const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
+const fail=x=>{throw Error('APP738_PRODUCTION_HOLD_'+x)};
+const repo='andrawing1212/soridraw-music';
+export const COORDINATION='PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PRODUCTION';
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const version=(x,site)=>typeof x==='string'&&new RegExp('^sites/'+site+'/versions/[A-Za-z0-9_-]{4,128}$').test(x);
+function release(x,site){
+ const m=typeof x==='string'&&new RegExp('^sites/'+site+'/(?:channels/live/)?releases/([A-Za-z0-9_-]+)$').exec(x);
+ if(!m)fail('RELEASE_SCOPE');return 'sites/'+site+'/releases/'+m[1];
+}
+export function productionContext(env,event,raw){
+ const i=event?.inputs;
+ if(env.GITHUB_REPOSITORY!==repo||env.GITHUB_REPOSITORY_ID!=='1188157610'||
+    env.GITHUB_REPOSITORY_OWNER_ID!=='268937716'||env.GITHUB_ACTOR_ID!=='268937716'||
+    env.GITHUB_REF!=='refs/heads/main'||env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
+    env.GITHUB_RUN_ATTEMPT!=='1'||env.GITHUB_WORKFLOW_REF!==repo+'/.github/workflows/app738-hosting-writer.yml@refs/heads/main'||
+    !SHA.test(env.GITHUB_WORKFLOW_SHA||'')||env.GITHUB_SHA!==env.GITHUB_WORKFLOW_SHA||
+    !SHA.test(env.APP738_PRODUCTION_CONTROLLER_SHA||'')||
+    i?.mode!=='production'||i.production_approval!=='DEPLOY_PRODUCTION'||
+    i.preview_coordination!==COORDINATION)fail('EXPLICIT_OWNER_COORDINATED_APPROVAL');
+ if(!SHA.test(i.preview_sha||'')||!DIGEST.test(i.evidence_sha256||'')||
+    !SHA.test(i.preview_journal_sha||'')||typeof raw!=='string'||sha(raw)!==i.evidence_sha256)
+  fail('EXACT_APPROVED_EVIDENCE');
+ const item=JSON.parse(raw),e=item?.app737Evidence;
+ if(item.kind!=='APP738_DIRECT_RELEASE_EVIDENCE_V1'||item.reviewedForActualProductionDeployment!==true||
+    item.verifiedByIndependentQa!==true||item.approvedPreviewSha!==i.preview_sha||
+    e?.previewSha!==i.preview_sha||!SHA.test(e?.source?.previewSha||'')||
+    !SHA.test(item.productionCodeHead||'')||item.productionChangesIncludedOrReviewed!==true||
+    item.approvedJournalSha!==i.preview_journal_sha||
+    !/^\d+$/.test(String(item.appVersion||''))||!DIGEST.test(item.previewIndexSha256||'')||
+    !DIGEST.test(item.previewVersionFileSha256||'')||!DIGEST.test(item.productionIndexSha256||'')||
+    !DIGEST.test(item.productionVersionFileSha256||''))fail('EVIDENCE_SCOPE');
+ const snapshot=(x,site)=>{
+  if(x?.site!==site||!version(x.version,site)||!DIGEST.test(x.filesSha256||'')||!DIGEST.test(x.configSha256||''))fail('HOSTING_PIN');
+  return Object.freeze({site,version:x.version,release:release(x.release,site),filesSha256:x.filesSha256,configSha256:x.configSha256});
+ };
+ return Object.freeze({main:env.GITHUB_WORKFLOW_SHA,controller:env.APP738_PRODUCTION_CONTROLLER_SHA,
+  source:i.preview_sha,deployed:e.source.previewSha,productionHead:item.productionCodeHead,journal:i.preview_journal_sha,
+  digest:i.evidence_sha256,preview:snapshot(e.hosting?.preview,'soridraw-preview'),
+  before:snapshot(e.hosting?.production,'soridraw'),coordination:COORDINATION});
+}
+export function verifyProductionJournal(ctx,record){
+ const r=record?.state?.result,p=ctx.preview;
+ if(record?.sha!==ctx.journal||record.state?.schema!==1||record.state.phase!=='idle'||
+    r?.sourceSha!==ctx.deployed||!DIGEST.test(r?.evidenceSha256||'')||
+    r.version!==p.version||release(r.release,p.site)!==p.release||
+    r.filesSha256!==p.filesSha256||r.configSha256!==p.configSha256)fail('PREVIEW_RECEIPT_DRIFT');
+ return true;
+}
+export function matchProductionSnapshot(actual,expected){
+ if(actual?.site!==expected.site||actual.version!==expected.version||
+    release(actual.release,expected.site)!==expected.release||
+    actual.filesSha256!==expected.filesSha256||actual.configSha256!==expected.configSha256)
+   fail('LIVE_PIN_DRIFT');
+ return true;
+}

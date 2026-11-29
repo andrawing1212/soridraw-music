@@ -205,3 +205,17 @@ for(const opts of [{drift:true},{late:true},{smoke:false},{baseline:false},{reco
  ar=ackFixture(opts);await assert.rejects(()=>reconcileReleaseAck(ar.args),/HOLD/);assert.equal(ar.writes(),0);
 }
 console.log('APP738_PHYSICAL_RELEASE_ALIAS_AND_EXACT_ACK_RECONCILIATION=PASS_SYNTHETIC');
+
+function drillFixture(opts={}){
+ const f=fixture({...opts,stagedRows:oldRows});
+ const b={...f.args.bundle,files:[oldRows[0]],filesSha256:rowDigest([oldRows[0]]),indexSha:'4'.repeat(64),version:'old-app'};
+ return {...f,args:{...f.args,bundle:b,approved:{...x,rollbackDrill:true,baselineFiles:liveBase.filesSha256,baselineConfig:liveBase.configSha256},smoke:async()=>true}};
+}
+let df=drillFixture();await runFirstPreviewRelease(df.args);assert.deepEqual(df.writes,['stage','release','rollback']);assert.equal(df.state().phase,'idle');assert.equal(df.state().result.version,base.version);assert.equal(df.state().checkpoints.at(-1).kind,'rollback-ack');
+df=drillFixture();await assert.rejects(()=>runFirstPreviewRelease({...df.args,bundle:{...df.args.bundle,files:rows,filesSha256:rowDigest(rows)}}),/DRILL_IDENTICAL_CONTENT_REQUIRED/);assert.deepEqual(df.writes,[]);assert.equal(df.state().phase,'idle');
+df=drillFixture();await assert.rejects(()=>runFirstPreviewRelease({...df.args,readBaselineSmoke:async()=>({indexSha:'9'.repeat(64),version:'old-app'})}),/DRILL_IDENTICAL_CONTENT_REQUIRED/);assert.deepEqual(df.writes,[]);
+df=drillFixture({loseAck:true});await assert.rejects(()=>runFirstPreviewRelease(df.args),/lost ACK/);assert.deepEqual(df.writes,['stage','release']);assert.equal(df.state().phase,'pending');
+df=drillFixture({restoreSmoke:false});await assert.rejects(()=>runFirstPreviewRelease(df.args),/ROLLBACK_DOMAIN_UNVERIFIED/);assert.deepEqual(df.writes,['stage','release','rollback']);assert.equal(df.state().phase,'pending');
+df=drillFixture();await assert.rejects(()=>runFirstPreviewRelease({...df.args,smoke:async()=>false}),/ROLLED_BACK_REVIEW_REQUIRED/);assert.deepEqual(df.writes,['stage','release','rollback']);assert.equal(df.state().phase,'pending');
+df=drillFixture();await assert.rejects(()=>runFirstPreviewRelease({...df.args,smoke:async()=>{df.live().release='sites/'+site+'/releases/foreign';return true;}}),/ROLLBACK_FOREIGN/);assert.deepEqual(df.writes,['stage','release']);assert.equal(df.state().phase,'pending');
+console.log('APP738_HEALTHY_IDENTICAL_CONTENT_DRILL_AND_UNKNOWN_OUTCOME_HOLD=PASS_SYNTHETIC');

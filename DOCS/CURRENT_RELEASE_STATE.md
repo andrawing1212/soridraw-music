@@ -1,3 +1,11 @@
+## CURRENT — APP738 실물 복구 검증 후보 (2026-11-30 KST)
+- 기존 자동 배포 #46305466644 PASS, 실제 PREVIEW version 35304be2b8ce412c, release 1795983372324000, idle journal d7837f218b28bbd98d687fa23d0bdc6071b5e250 재사용. 디렉터가 실제 rollback 검증/양방향 체계 완성 승인; 정식 실제 배포 별도 승인.
+- 소스 후보: owner-only preview-rollback-drill mode, 기존 exact ZIP artifact 15326689746 (build #46305360677), source, current release, complete file/config digests 및 idle journal 고정. 현재 앱과 완전히 동일한 파일만 새 버전으로 게시한 뒤 정상 smoke 통과 상태에서 기존 rollbackPreview 경로로 원본 버전 복구. 실제 장애 주입/구버전 앱 노출 없음. 일반 장애 복구는 기존대로 pending HOLD, 계획된 정상 동일내용 drill만 최종 확인 후 idle 기록. 원본 journal 또는 artifact 변동/만료 시 실행 차단.
+- 일반 자동 PREVIEW 호출 pin bba0c1bd8617fc42cda909857377abc0520e717b 유지; drill 호출만 별도 exact reusable pin e0de0c04e1d7418033a0694f9d7457724799ae44, code 563ca7c228c3132ad04240d4eb5e5eb310aeee2a. 기존 WIF/관리자 권한 변경 없음. 리뷰/검사 및 제한된 owner-dispatch 인증 조건 추가 후 실물 1회 검증 필요. PRODUCTION/TEST/공유 자원 변경 금지. 아직 물리 rollback 미실행.
+- 정방향 APP737/738은 현재 운영 기능 동등성/실제 릴리스 증거 없이는 HOLD. 역방향 APP750 기존 PR-only 코드 경로 재사용 예정. 정식 출처 검증 없이 합병/배포 금지.
+
+---
+
 ## CURRENT — APP738 최초 PREVIEW 자동 배포 실증 PASS (2026-11-30 KST)
 
 - PR #1500 독립 감사 PASS 후보 dcf7508fa202171bb0604c4e21b620f6353bf9e3, main d25de91e02b92b846a5d13afc902b1cd737636ca. Immutable reusable workflow bba0c1bd8617fc42cda909857377abc0520e717b / implementation 9cca41852818f44b7cd1c3682ab180e82830c29b. 디렉터가 자동 배포 운영 기준 승인 및 WIF 조건/standing variable 설정 완료 보고, 기존 PREVIEW legacy workflow disabled 화면 확인.

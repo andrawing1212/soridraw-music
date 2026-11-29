@@ -39,30 +39,23 @@ jobs:
           const token=process.env.TOKEN;
           assert.ok(token);
           const headers={Authorization:'Bearer '+token,'Content-Type':'application/json','X-Goog-User-Project':p};
-          let failures=0;
-          async function query(label,url,perms,expected){
+          // New finding only: Cloud Functions Developer includes Cloud Run mutation/exec.
+          // Inspect existing service activation and ability to enable it. No service invocation.
+          let unknown=0;
+          async function read(label,url,options={}){
             try {
-              const res=await fetch(url,{method:'POST',headers,redirect:'error',body:JSON.stringify({permissions:perms}),signal:AbortSignal.timeout(20000)});
-              if(!res.ok){
-                if(res.status===400&&perms.length>1){for(const v of perms)await query(label,[url][0],[v],expected.includes(v)?[v]:[]);return;}
-                const err=await res.json().catch(()=>({}));
-                console.log(JSON.stringify({label,tested:perms,http:res.status,errorStatus:err.error?.status||'UNKNOWN',errorMessage:String(err.error?.message||'').slice(0,500)}));failures++;return;
-              }
-              const data=await res.json();
-              const got=data.permissions??[];
-              assert.ok(Array.isArray(got)&&got.every(v=>perms.includes(v)));
-              console.log(JSON.stringify({label,tested:perms,granted:got}));
-              if(JSON.stringify([...got].sort())!==JSON.stringify([...expected].sort())){failures++;console.log(label+' UNEXPECTED_PERMISSION_RESULT');}
-            }catch(e){failures++;console.log(label+' QUERY_ERROR '+e.name);}
+              const res=await fetch(url,{...options,headers,redirect:'error',signal:AbortSignal.timeout(15000)});
+              if(!res.ok){console.log(JSON.stringify({label,http:res.status}));unknown++;return null;}
+              return await res.json();
+            }catch(e){console.log(JSON.stringify({label,error:e.name}));unknown++;return null;}
           }
-          const root='https://cloudresourcemanager.googleapis.com/v1/projects/'+p+':testIamPermissions';
-          // Direct Hosting permissions already verified in run 46282340595.
-          const escalation=['resourcemanager.projects.setIamPolicy','iam.roles.create','iam.roles.update','iam.serviceAccounts.create','iam.serviceAccounts.setIamPolicy','iam.serviceAccountKeys.create','iam.serviceAccounts.actAs','iam.workloadIdentityPools.create','iam.workloadIdentityPools.update','iam.workloadIdentityPoolProviders.create','iam.workloadIdentityPoolProviders.update','cloudbuild.builds.create','compute.instances.create','run.services.create','run.services.update'];
-          await query('PROJECT_ESCALATION',root,escalation,[]);
-          const own=['iam.serviceAccounts.getAccessToken','iam.serviceAccounts.getOpenIdToken','iam.serviceAccounts.signBlob','iam.serviceAccounts.signJwt','iam.serviceAccounts.implicitDelegation'];
-          const saPerms=[...own,'iam.serviceAccounts.actAs','iam.serviceAccounts.setIamPolicy','iam.serviceAccountKeys.create'];
-          const accounts=[legacy,'firebase-adminsdk-fbsvc@'+p+'.iam.gserviceaccount.com',p+'@appspot.gserviceaccount.com','soridraw-hosting-writer@'+p+'.iam.gserviceaccount.com','soridraw-hosting-reader@'+p+'.iam.gserviceaccount.com'];
-          for(const sa of accounts)await query('SA:'+sa,'https://iam.googleapis.com/v1/projects/'+p+'/serviceAccounts/'+encodeURIComponent(sa)+':testIamPermissions',saPerms,sa===legacy?own:[]);
-          console.log('APP738_LEGACY_EFFECTIVE_RESULT='+ (failures?'HOLD':'PASS')+'; MUTATION_CALLS=0');
-          if(failures)process.exitCode=1;
+          const perms=['serviceusage.services.enable','serviceusage.services.get','run.services.sshRoot','run.jobs.runWithOverrides','run.jobs.sshRoot','artifactregistry.repositories.uploadArtifacts','cloudfunctions.functions.create','cloudfunctions.functions.update'];
+          const caps=await read('EXTRA_CAPABILITIES','https://cloudresourcemanager.googleapis.com/v1/projects/'+p+':testIamPermissions',{method:'POST',body:JSON.stringify({permissions:perms})});
+          if(caps)console.log(JSON.stringify({label:'EXTRA_CAPABILITIES',tested:perms,granted:caps.permissions??[]}));
+          for(const api of ['run.googleapis.com','cloudfunctions.googleapis.com','appengine.googleapis.com','cloudbuild.googleapis.com','artifactregistry.googleapis.com']){
+            const service=await read(api,'https://serviceusage.googleapis.com/v1/projects/450781969193/services/'+api);
+            if(service)console.log(JSON.stringify({label:'SERVICE_STATE',api,state:service.state}));
+          }
+          console.log('APP738_NEW_FINDING_METADATA='+(unknown?'INCOMPLETE':'COLLECTED')+'; MUTATION_CALLS=0; AUTHORITY_HOLD_UNCHANGED');
+          if(unknown)process.exitCode=1;
           NODE

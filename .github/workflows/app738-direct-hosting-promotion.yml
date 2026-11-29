@@ -1,5 +1,8 @@
 name: SORIDRAW APP738 temporary PREVIEW baseline GET only
 on:
+  push:
+    branches: [ops/app738-preview-baseline-readonly-20261130]
+    paths: ['.github/workflows/app738-direct-hosting-promotion.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -20,10 +23,9 @@ jobs:
       github.repository_owner_id == '268937716' &&
       github.actor_id == '268937716' &&
       github.ref == 'refs/heads/ops/app738-preview-baseline-readonly-20261130' &&
-      github.event_name == 'workflow_dispatch' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'inventory')) &&
       github.run_attempt == 1 &&
-      github.workflow_sha == github.sha &&
-      inputs.mode == 'inventory'
+      github.workflow_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -42,6 +44,7 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
           const root='https://firebasehosting.googleapis.com/v1beta1/';
           const site='soridraw-preview';
           const channel='sites/'+site+'/channels/live';
@@ -63,6 +66,23 @@ jobs:
           assert.equal(v.name,a.version);
           assert.equal(v.status,'FINALIZED');
           assert.ok(v.config&&typeof v.config==='object','CONFIG_UNVERIFIED');
+          const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).sort(([x],[y])=>x.localeCompare(y)).map(([k,x])=>[k,stable(x)])):v;
+          const digest=v=>createHash('sha256').update(JSON.stringify(stable(v))).digest('hex');
+          let rows=[],page='',pages=0;
+          do{
+            assert.ok(++pages<=50);
+            const resp=await get(a.version+'/files?pageSize=1000'+(page?'&pageToken='+encodeURIComponent(page):''));
+            assert.ok(Array.isArray(resp.files));
+            for(const f of resp.files){
+              assert.ok(typeof f.path==='string'&&f.path.startsWith('/')&&typeof f.hash==='string'&&f.hash.length>=32&&f.status==='ACTIVE');
+              rows.push([f.path,f.hash]);
+            }
+            page=String(resp.nextPageToken||'');
+          }while(page);
+          assert.ok(rows.length>0&&rows.length<=25000&&new Set(rows.map(x=>x[0])).size===rows.length);
+          if(v.fileCount!==undefined)assert.equal(Number(v.fileCount),rows.length);
+          rows.sort(([x],[y])=>x.localeCompare(y));
+          const filesSha256=digest(rows),configSha256=digest(v.config);
           assert.deepEqual(identity(await get(channel)),a);
-          console.log(JSON.stringify({status:'PASS_READ_ONLY',site,...a,versionStatus:v.status,retainedReleaseCount:first.retainedReleaseCount??null,hostingWrites:0},null,2));
+          console.log(JSON.stringify({status:'PASS_READ_ONLY',site,...a,versionStatus:v.status,filesSha256,configSha256,assetCount:rows.length,retainedReleaseCount:first.retainedReleaseCount??null,hostingWrites:0},null,2));
           NODE

@@ -9,6 +9,11 @@ on:
       - '.github/workflows/verify-738-shared-release-route.yml'
       - '.github/workflows/app738-preview-artifact.yml'
       - '.github/workflows/app738-hosting-writer.yml'
+      - '.github/workflows/app738-shared-rtdb-rules.yml'
+      - '.deploy/app738-legacy-preview-fence.candidate.yml'
+      - '.deploy/app738-cutover-preparation.json'
+      - 'DOCS/APP738_COORDINATED_CUTOVER.md'
+      - '.deploy/app738-rtdb-python.lock.txt'
 permissions:
   contents: read
 jobs:
@@ -19,6 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -26,3 +32,32 @@ jobs:
       - run: |
           node --check scripts/app738-shared-release-route.mjs
           node scripts/verify-738-shared-release-route.mjs
+      - name: Inventory legacy credential and Hosting paths (read-only exact refs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pattern='FIREBASE_SERVICE_ACCOUNT_SORIDRAW|firebasehosting[.]googleapis[.]com|FirebaseExtended/action-hosting-deploy|hosting:|--only[[:space:]]+hosting|firebase-tools.*deploy|iamcredentials[.]googleapis[.]com|generateAccessToken|serviceAccounts[.]getAccessToken|serviceAccounts[.]actAs|serviceAccounts[.]sign(Jwt|Blob)|serviceAccountKeys[.]create|setIamPolicy'
+          # Exercise the exact Git ERE against direct-only and nonmatching fixtures.
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          git -C "$fixture" init -q
+          printf '%s\n' 'curl https://firebasehosting.googleapis.com/v1beta1/sites/example/releases' > "$fixture/direct.yml"
+          printf '%s\n' 'curl https://firebasehostingXgoogleapisXcom' > "$fixture/unrelated.yml"
+          git -C "$fixture" add direct.yml unrelated.yml
+          test "$(git -C "$fixture" grep --cached -l -E "$pattern" -- direct.yml unrelated.yml)" = direct.yml
+          echo 'DIRECT_HOSTING_API_INVENTORY_REGRESSION=PASS'
+          for sha in 96e38a20608ea22d872bf53d97616e83868cd275 918c28e54c5afb4d5697d407d6ae7f6b23476cf1 fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4; do
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --no-tags --depth=1 origin "$sha"
+            echo "PINNED_WORKFLOW_INVENTORY $sha"
+            git grep -l -E "$pattern" "$sha" -- .github/workflows || test "$?" = 1
+          done
+          echo 'INVENTORY_ONLY_NO_EFFECTIVE_IAM_OR_DEPLOYMENT_PASS'
+      - name: Verify pinned Rules wheel installation (no cloud credentials)
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/app738-rules-venv"
+          python3.12 -I -m venv "$RUNNER_TEMP/app738-rules-venv"
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m pip --isolated install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r "$GITHUB_WORKSPACE/.deploy/app738-rtdb-python.lock.txt"
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m pip --isolated check
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -c "from google.oauth2 import service_account; from google.auth.transport.requests import Request; import requests; print('APP738_PINNED_RULES_DEPENDENCIES=PASS')"

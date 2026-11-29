@@ -1,0 +1,275 @@
+name: SORIDRAW shared RTDB Rules only (cutover HOLD)
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: 'Exact reviewed current PREVIEW SHA'
+        type: string
+        required: true
+      approval:
+        description: 'APPLY_SHARED_RTDB_RULES_ONLY'
+        type: string
+        required: true
+      trigger_sha256:
+        description: 'SHA256 of exact dedicated rules request'
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-shared-rtdb-rules-release
+  cancel-in-progress: false
+jobs:
+  rules:
+    # Separate explicit authorization is required to remove BOTH holds.
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      RTDB_RULES_URL: https://soridraw-app-866a5-default-rtdb.firebaseio.com/.settings/rules.json
+      APPROVED_SHA: ${{ inputs.target_sha }}
+      APPROVAL: ${{ inputs.approval }}
+      TRIGGER_SHA256: ${{ inputs.trigger_sha256 }}
+    steps:
+      - name: Owner first attempt and trusted main only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = '1188157610'
+          test "$GITHUB_REPOSITORY_OWNER_ID" = '268937716'
+          test "$GITHUB_ACTOR_ID" = '268937716'
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          [[ "$APPROVED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: source
+          persist-credentials: false
+      # Rules validators, transitive helpers and rule baseline come from the reviewed immutable snapshot.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 918c28e54c5afb4d5697d407d6ae7f6b23476cf1
+          path: reviewed-rules
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify exact rules-only source and approval before any credential
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" = "$APPROVED_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/controller" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/reviewed-rules" rev-parse HEAD)" = '918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+          # Never execute PREVIEW-supplied validators. Any change to their audited
+          # dependency closure or Rules baseline needs a new reviewed pin.
+          for path in database.rules.json scripts/emulator/app550.additive.database.rules.json scripts/verify-studio-heart-handoff-live-additive.mjs scripts/verify-418-rtdb-rules-delta.mjs scripts/verify-434-publication-rtdb-additive.mjs scripts/build-416-private-server-rules.mjs scripts/lib/public-follow-rules-667.mjs scripts/verify-450-shared-rtdb-additive.mjs; do
+            test -f "reviewed-rules/$path" && test ! -L "reviewed-rules/$path"
+            test "$(git -C reviewed-rules hash-object --no-filters "$path")" = "$(git -C reviewed-rules rev-parse "HEAD:$path")"
+            test -f "source/$path" && test ! -L "source/$path"
+            cmp "reviewed-rules/$path" "source/$path"
+          done
+          test ! -L source/.deploy && test -f source/.deploy/shared-rtdb-rules-release.trigger && test ! -L source/.deploy/shared-rtdb-rules-release.trigger
+          node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
+          echo APP738_SHARED_RULES_CUTOVER_HOLD
+          exit 2
+      - name: Install audited Python wheels before any credential
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/app738-rules-venv"
+          python3.12 -I -m venv "$RUNNER_TEMP/app738-rules-venv"
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m pip --isolated install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r "$GITHUB_WORKSPACE/controller/.deploy/app738-rtdb-python.lock.txt"
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m pip --isolated check
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -c "from google.oauth2 import service_account; from google.auth.transport.requests import Request; import requests; print('APP738_PINNED_RULES_DEPENDENCIES=PASS')"
+      - name: Authenticate existing shared rules identity only
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - name: Recheck reviewed request before any shared Rules operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" = "$APPROVED_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/controller" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(git -C "$GITHUB_WORKSPACE/reviewed-rules" rev-parse HEAD)" = '918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+          # Never execute PREVIEW-supplied validators. Any change to their audited
+          # dependency closure or Rules baseline needs a new reviewed pin.
+          for path in database.rules.json scripts/emulator/app550.additive.database.rules.json scripts/verify-studio-heart-handoff-live-additive.mjs scripts/verify-418-rtdb-rules-delta.mjs scripts/verify-434-publication-rtdb-additive.mjs scripts/build-416-private-server-rules.mjs scripts/lib/public-follow-rules-667.mjs scripts/verify-450-shared-rtdb-additive.mjs; do
+            test -f "reviewed-rules/$path" && test ! -L "reviewed-rules/$path"
+            test "$(git -C reviewed-rules hash-object --no-filters "$path")" = "$(git -C reviewed-rules rev-parse "HEAD:$path")"
+            test -f "source/$path" && test ! -L "source/$path"
+            cmp "reviewed-rules/$path" "source/$path"
+          done
+          test ! -L source/.deploy && test -f source/.deploy/shared-rtdb-rules-release.trigger && test ! -L source/.deploy/shared-rtdb-rules-release.trigger
+          node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
+      - name: Apply only separately approved additive RTDB Rules
+        working-directory: reviewed-rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Recheck source immediately before either permitted PUT, not just on entry.
+          check_request() {
+            test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_WORKFLOW_SHA"
+            test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
+          }
+          trap 'rm -f "$RUNNER_TEMP/rtdb-access-token"' EXIT
+          # Use the same proven official REST rule path as the earlier 093 release.
+          # firebase-tools first asks the Firebase Management API for instance
+          # metadata, which this shared-data service account does not need for a
+          # direct authenticated rules PUT.
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I - <<'PY'
+          import os
+          from pathlib import Path
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          path = os.environ.get('GOOGLE_GHA_CREDS_PATH') or os.environ.get('GOOGLE_APPLICATION_CREDENTIALS')
+          if not path:
+              raise SystemExit('service-account credential file missing')
+          creds = service_account.Credentials.from_service_account_file(
+              path,
+              scopes=[
+                  'https://www.googleapis.com/auth/firebase.database',
+                  'https://www.googleapis.com/auth/userinfo.email',
+              ],
+          )
+          creds.refresh(Request())
+          if not creds.token:
+              raise SystemExit('RTDB OAuth token unavailable')
+          Path(os.environ['RUNNER_TEMP'], 'rtdb-access-token').write_text(creds.token, encoding='utf-8')
+          print('RTDB_OAUTH_TOKEN_LOCAL_MINT=PASS')
+          PY
+
+          token="$(cat "$RUNNER_TEMP/rtdb-access-token")"
+          auth_url="${RTDB_RULES_URL}?access_token=${token}"
+
+          code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/rtdb-rules-before.json" -w '%{http_code}' "$auth_url")"
+          if [ "$code" != '200' ]; then
+            echo "RTDB_RULES_READ_HTTP=$code"
+            cat "$RUNNER_TEMP/rtdb-rules-before.json" || true
+            exit 1
+          fi
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m json.tool "$RUNNER_TEMP/rtdb-rules-before.json" >/dev/null
+          # Stage418: live Rules are shared by all 3 apps. Refuse to overwrite
+          # even one unrelated ACL with the checked-in snapshot. This verifies
+          # the ONLY permitted changes are the exact approved additive fields/nodes.
+          # app435 adds two bounded UID-private like result fields only in a
+          # separately approved shared-Rules release; never loosen parent ACLs.
+          # Explicitly approved Studio handoff rollout: exact one account-private
+          # RTDB child only. Never route it through the older 434 publication gate.
+          if grep -Fxq 'release=studio_heart_durable_handoff_preview_20261106' "$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"; then
+            grep -Fxq 'source_pr=816' "$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"
+            grep -Fxq 'approval=director_yes_studio_heart_shared_rules_only' "$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"
+            node scripts/verify-studio-heart-handoff-live-additive.mjs --self-test
+            node scripts/verify-studio-heart-handoff-live-additive.mjs --candidate \
+              "$RUNNER_TEMP/rtdb-rules-before.json" \
+              "$RUNNER_TEMP/rtdb-studio-candidate.json" \
+              "$RUNNER_TEMP/rtdb-studio-mode.txt"
+            code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/rtdb-studio-recheck.json" -w '%{http_code}' "$auth_url")"
+            test "$code" = '200'
+            node scripts/verify-studio-heart-handoff-live-additive.mjs --candidate \
+              "$RUNNER_TEMP/rtdb-studio-recheck.json" \
+              "$RUNNER_TEMP/rtdb-studio-preput-candidate.json" \
+              "$RUNNER_TEMP/rtdb-studio-recheck-mode.txt"
+            cmp "$RUNNER_TEMP/rtdb-studio-candidate.json" "$RUNNER_TEMP/rtdb-studio-preput-candidate.json"
+            cmp "$RUNNER_TEMP/rtdb-studio-mode.txt" "$RUNNER_TEMP/rtdb-studio-recheck-mode.txt"
+            mode="$(cat "$RUNNER_TEMP/rtdb-studio-mode.txt")"
+            if [ "$mode" = 'ADD_ONLY_STUDIO_HEART_HANDOFF' ]; then
+              check_request
+              code="$(curl -sS --max-time 30 -X PUT -H 'Content-Type: application/json' \
+                --data-binary @"$RUNNER_TEMP/rtdb-studio-preput-candidate.json" \
+                -o "$RUNNER_TEMP/rtdb-studio-put.json" -w '%{http_code}' "$auth_url")"
+              test "$code" = '200'
+            elif [ "$mode" = 'ALREADY_EXACT' ]; then
+              echo 'STUDIO_HEART_SHARED_RTDB_RULES_ALREADY_EXACT=PASS'
+            else
+              echo "STUDIO_HEART_SHARED_RTDB_UNKNOWN_MODE=$mode"
+              exit 2
+            fi
+            code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/rtdb-studio-after.json" -w '%{http_code}' "$auth_url")"
+            test "$code" = '200'
+            "$RUNNER_TEMP/app738-rules-venv/bin/python" -I - <<'PY'
+          import json, os
+          from pathlib import Path
+          path=Path(os.environ['RUNNER_TEMP'])
+          approved=json.loads((path/'rtdb-studio-candidate.json').read_text(encoding='utf-8'))
+          live=json.loads((path/'rtdb-studio-after.json').read_text(encoding='utf-8'))
+          if live != approved:
+              raise SystemExit('STUDIO_HEART_SHARED_RTDB_POST_DEPLOY_DRIFT_STOP')
+          print('STUDIO_HEART_SHARED_RTDB_EXACT_ONE_CHILD=PASS')
+          PY
+            rm -f "$RUNNER_TEMP/rtdb-access-token"
+            echo 'SHARED_RTDB_RULES_DEPLOY=PASS'
+            echo 'NO_USER_DATA_MIGRATION=true'
+            exit 0
+          fi
+          node scripts/verify-418-rtdb-rules-delta.mjs "$RUNNER_TEMP/rtdb-rules-before.json"
+          node scripts/verify-434-publication-rtdb-additive.mjs --self-test
+          node scripts/verify-434-publication-rtdb-additive.mjs \
+            "$RUNNER_TEMP/rtdb-rules-before.json" \
+            "$RUNNER_TEMP/rtdb-rules-434-candidate.json" \
+            "$RUNNER_TEMP/rtdb-rules-434-mode.txt"
+
+          # Re-read live shared Rules immediately before any PUT; refuse even
+          # one changed unrelated permission. Never replay database.rules.json
+          # directly because Stage416 server-only roots may already be live.
+          code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/rtdb-rules-pre-put.json" -w '%{http_code}' "$auth_url")"
+          test "$code" = '200'
+          node scripts/verify-434-publication-rtdb-additive.mjs \
+            "$RUNNER_TEMP/rtdb-rules-pre-put.json" \
+            "$RUNNER_TEMP/rtdb-rules-434-preput-candidate.json" \
+            "$RUNNER_TEMP/rtdb-rules-434-preput-mode.txt"
+          cmp "$RUNNER_TEMP/rtdb-rules-434-mode.txt" "$RUNNER_TEMP/rtdb-rules-434-preput-mode.txt"
+          cmp "$RUNNER_TEMP/rtdb-rules-434-candidate.json" "$RUNNER_TEMP/rtdb-rules-434-preput-candidate.json"
+          mode="$(cat "$RUNNER_TEMP/rtdb-rules-434-mode.txt")"
+          if [ "$mode" = 'ADD_ONLY_TWO_PUBLICATION_NODES' ] || [ "$mode" = 'ADD_ONLY_TWO_PRIVATE_LIKE_FIELDS_435' ]; then
+            check_request
+            code="$(curl -sS --max-time 30 -X PUT \
+              -H 'Content-Type: application/json' \
+              --data-binary @"$RUNNER_TEMP/rtdb-rules-434-candidate.json" \
+              -o "$RUNNER_TEMP/rtdb-rules-put.json" -w '%{http_code}' "$auth_url")"
+            if [ "$code" != '200' ]; then
+              echo "RTDB_RULES_PUT_HTTP=$code"
+              cat "$RUNNER_TEMP/rtdb-rules-put.json" || true
+              exit 1
+            fi
+            "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m json.tool "$RUNNER_TEMP/rtdb-rules-put.json" >/dev/null
+          elif [ "$mode" = 'ALREADY_EXACT' ]; then
+            echo '434_SHARED_RTDB_RULES_ALREADY_EXACT_NO_PUT=PASS'
+          else
+            echo "434_INVALID_RULES_DEPLOY_MODE=$mode"
+            exit 1
+          fi
+
+          code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/rtdb-rules-after.json" -w '%{http_code}' "$auth_url")"
+          test "$code" = '200'
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I - <<'PY'
+          import json, os
+          from pathlib import Path
+          local = json.loads(Path(os.environ['RUNNER_TEMP'] + '/rtdb-rules-434-candidate.json').read_text(encoding='utf-8'))
+          remote = json.loads(Path(os.environ['RUNNER_TEMP'] + '/rtdb-rules-after.json').read_text(encoding='utf-8'))
+          if remote != local:
+              raise SystemExit('RTDB deployed rules do not match approved source')
+          print('SHARED_RTDB_RULES_EXACT_MATCH=PASS')
+          PY
+          rm -f "$RUNNER_TEMP/rtdb-access-token"
+          echo 'SHARED_RTDB_RULES_DEPLOY=PASS'
+          echo 'NO_USER_DATA_MIGRATION=true'

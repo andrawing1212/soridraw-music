@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {ABORT,verifyStageAbortRun,verifyStageAbortRecord,reconcileStageAbort} from './app738-stage-abort-reconciliation.mjs';
 import {readFileSync} from 'node:fs';
 import {firstPreviewApproval,verifyFirstPreviewRun,verifyFirstPreviewRefs} from './app738-first-preview-approval.mjs';
 import {createApp738HostingApi,createApp738FirstPreviewApi} from './app738-firebase-hosting-runtime.mjs';
-import {runFirstPreviewRelease} from './app738-first-preview-release.mjs';
+import {runFirstPreviewRelease,expectedPreviewServingDigest} from './app738-first-preview-release.mjs';
 import {inspectPendingHostingOutcome} from './app738-hosting-writer-candidate.mjs';
 const s='a'.repeat(40),j='b'.repeat(40),m='c'.repeat(40),d='d'.repeat(64);
 const site='soridraw-preview',base={site,version:'sites/'+site+'/versions/oldv',release:'sites/'+site+'/releases/old',filesSha256:'1'.repeat(64),configSha256:'2'.repeat(64),config:{}};
@@ -92,20 +93,36 @@ for(const response of [{},{uploadUrl:'https://example.invalid/files'},{uploadUrl
  assert.equal(postCount(t),0);
  assert.equal(t.writes.some(w=>w.method==='PATCH'),false);
 }
-const bundle={evidenceSha256:d,filesSha256:'3'.repeat(64)};
-function fixture({foreign=false,badBaseline=false,staleJournal=false,loseAck=false,denyAfterStage=false,denyAfterRelease=false,restoreSmoke=true}={}){
- let live=structuredClone(base),state={schema:1,phase:'idle'},id=staleJournal?m:j,n=0,writes=[];
- const target={...base,version:'sites/'+site+'/versions/newv',release:'sites/'+site+'/releases/new',filesSha256:bundle.filesSha256};
+const rowDigest=rows=>createHash('sha256').update(JSON.stringify(rows.slice().sort(([a],[b])=>a.localeCompare(b)))).digest('hex');
+const rows=[['/index.html','3'.repeat(64)]];
+const reserved=[['/__/firebase/init.js','7'.repeat(64)],['/__/firebase/init.json','8'.repeat(64)]];
+const oldRows=[['/index.html','1'.repeat(64)],...reserved];
+const liveBase={...base,fileRows:oldRows,filesSha256:rowDigest(oldRows)};
+const bundle={evidenceSha256:d,files:rows,filesSha256:rowDigest(rows)};
+const expectedDigest=rowDigest([...rows,...reserved]);
+assert.equal(expectedPreviewServingDigest(bundle,liveBase),expectedDigest);
+assert.notEqual(expectedDigest,bundle.filesSha256);
+for(const bad of [reserved.slice(0,1),[],[...oldRows,oldRows[0]]]){
+ assert.throws(()=>expectedPreviewServingDigest(bundle,{...liveBase,fileRows:bad,filesSha256:rowDigest(bad)}),/HOLD/);
+}
+assert.throws(()=>expectedPreviewServingDigest(bundle,{...liveBase,filesSha256:d}),/SERVING_FILE_DIGEST_INVALID/);
+assert.throws(()=>expectedPreviewServingDigest({...bundle,files:[...rows,reserved[0]],filesSha256:rowDigest([...rows,reserved[0]])},liveBase),/BUNDLE_RESERVED_PATH/);
+function fixture({foreign=false,badBaseline=false,staleJournal=false,loseAck=false,denyAfterStage=false,denyAfterRelease=false,restoreSmoke=true,stagedRows}={}){
+ let live=structuredClone(liveBase),state={schema:1,phase:'idle'},id=staleJournal?m:j,n=0,writes=[];
+ const target={...liveBase,version:'sites/'+site+'/versions/newv',release:'sites/'+site+'/releases/new',filesSha256:stagedRows?rowDigest(stagedRows):expectedDigest};
  const journal={read:()=>({sha:id,state}),compareAppend:(prev,next)=>{assert.equal(prev,id);state=structuredClone(next);id=(++n).toString(16).padStart(40,'0');return id;}};
  const api={assertCoordinatedPreviewAuthority:async()=>!(denyAfterStage&&writes.includes('stage')||denyAfterRelease&&writes.includes('release')),snapshotLive:async()=>live,live:async()=>live,
-  snapshotVersion:async v=>v===base.version?{...base,...(badBaseline?{filesSha256:'9'.repeat(64)}:{})}:target,
+  snapshotVersion:async v=>v===base.version?{...liveBase,...(badBaseline?{filesSha256:'9'.repeat(64)}:{})}:target,
   stagePreview:async()=>{assert.equal(state.checkpoints.at(-1).kind,'stage-intent');writes.push('stage');return target.version;},
   releasePreview:async()=>{assert.equal(state.checkpoints.at(-1).kind,'release-intent');writes.push('release');live=target;if(loseAck)throw Error('lost ACK');return {name:live.release,version:{name:live.version}};},
-  rollbackPreview:async v=>{assert.equal(v,base.version);assert.equal(state.checkpoints.at(-1).kind,'rollback-intent');writes.push('rollback');live={...base,release:'sites/'+site+'/releases/restored'};return {name:live.release,version:{name:live.version}};}};
+  rollbackPreview:async v=>{assert.equal(v,base.version);assert.equal(state.checkpoints.at(-1).kind,'rollback-intent');writes.push('rollback');live={...liveBase,release:'sites/'+site+'/releases/restored'};return {name:live.release,version:{name:live.version}};}};
  const args={approved:x,journal,api,bundle,readCurrentPreviewSha:async()=>s,readBaselineSmoke:async()=>({indexSha:'4'.repeat(64),version:'old-app'}),smokeRestored:async b=>{assert.deepEqual(b,{indexSha:'4'.repeat(64),version:'old-app'});return restoreSmoke;},smoke:async()=>{if(foreign)live={...live,release:'sites/'+site+'/releases/foreign'};return false;}};
  return {args,writes,state:()=>state,record:()=>journal.read(),live:()=>live};
 }
-let f=fixture();await runFirstPreviewRelease({...f.args,smoke:async()=>true});assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'idle');
+let f=fixture();await runFirstPreviewRelease({...f.args,smoke:async()=>true});assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'idle');assert.equal(f.state().result.version,'sites/'+site+'/versions/newv');
+for(const stagedRows of [rows,[...rows,...reserved,['/unexpected.js','9'.repeat(64)]],[...rows,[reserved[0][0],'9'.repeat(64)],reserved[1]],[...reserved,['/index.html','9'.repeat(64)]]]){
+ f=fixture({stagedRows});await assert.rejects(()=>runFirstPreviewRelease(f.args),/STAGED_CONTENT_MISMATCH/);assert.deepEqual(f.writes,['stage']);assert.equal(f.state().phase,'pending');
+}
 f=fixture();await assert.rejects(()=>runFirstPreviewRelease(f.args),/ROLLED_BACK_REVIEW_REQUIRED/);assert.deepEqual(f.writes,['stage','release','rollback']);assert.equal(f.state().phase,'pending');assert.equal(inspectPendingHostingOutcome({record:f.record(),observed:f.live()}).outcome,'OWNED_ROLLBACK_OBSERVED');
 f=fixture({foreign:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/ROLLBACK_FOREIGN/);assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'pending');
 f=fixture({loseAck:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/lost ACK/);assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'pending');
@@ -139,7 +156,7 @@ const oldState={schema:1,phase:'pending',attempt:a.attempt,requestDigest:a.reque
 const oldRecord={sha:a.journal,state:oldState};
 verifyStageAbortRecord(oldRecord);
 for(const record of [{...oldRecord,sha:m},{...oldRecord,state:{...oldState,checkpoints:[...oldState.checkpoints,{kind:'release-intent',version:'sites/soridraw-preview/versions/newv'}]}},{...oldRecord,state:{...oldState,request:{...oldReq,sourceSha:m}}}])assert.throws(()=>verifyStageAbortRecord(record),/HOLD/);
-const end='2026-11-29T18:56:42Z',oldRun={id:a.run,head_sha:a.main,head_branch:'main',path:'.github/workflows/app738-hosting-writer.yml',event:'workflow_dispatch',actor:{id:268937716},repository:{id:1188157610},head_repository:{id:1188157610},run_attempt:1,status:'completed',conclusion:'failure',updated_at:end},oldJob={id:a.job,run_id:a.run,name:'writer',status:'completed',conclusion:'failure',completed_at:end,steps:[{name:'Run trusted Hosting-only controller',status:'completed',conclusion:'failure'}]};
+const end='2026-11-29T19:15:53Z',oldRun={id:a.run,head_sha:a.main,head_branch:'main',path:'.github/workflows/app738-hosting-writer.yml',event:'workflow_dispatch',actor:{id:268937716},repository:{id:1188157610},head_repository:{id:1188157610},run_attempt:1,status:'completed',conclusion:'failure',updated_at:end},oldJob={id:a.job,run_id:a.run,name:'writer',status:'completed',conclusion:'failure',completed_at:end,steps:[{name:'Run trusted Hosting-only controller',status:'completed',conclusion:'failure'}]};
 verifyStageAbortRun(oldRun,oldJob,Date.parse(end)+660001);
 assert.throws(()=>verifyStageAbortRun(oldRun,oldJob,Date.parse(end)+1000),/TOKEN_DRAIN/);
 assert.throws(()=>verifyStageAbortRun({...oldRun,run_attempt:2},oldJob,Date.parse(end)+660001),/NOT_TERMINAL/);
@@ -154,7 +171,7 @@ for(const opts of [{drift:true},{late:true},{record:{...oldRecord,sha:m}}]){
  recovery=recoveryFixture(opts);await assert.rejects(()=>reconcileStageAbort(recovery.args),/HOLD/);assert.equal(recovery.writes(),0);
 }
 const reconcileJob=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
-assert.match(reconcileJob,/inputs\.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46297992497'/);
+assert.match(reconcileJob,/inputs\.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46299836538'/);
 assert.ok(reconcileJob.indexOf('app738-stage-abort-cli.mjs check')<reconcileJob.indexOf('google-github-actions/auth@'));
 assert.match(reconcileJob,/Run trusted Hosting-only controller\n\s+if: inputs.mode != 'reconcile-first-preview-stage'/);
 assert.match(reconcileJob,/Append exact reviewed abort receipt, no Hosting write\n\s+if: inputs.mode == 'reconcile-first-preview-stage'/);

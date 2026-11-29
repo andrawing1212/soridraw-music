@@ -1,4 +1,4 @@
-// One-time reconciliation for the first PREVIEW attempt that stopped during
+// One-time reconciliation for the second PREVIEW attempt that stopped during
 // version staging. No release-intent was durably acknowledged. No Hosting
 // mutation or draft cleanup; preserve the complete pending receipt as parent.
 import {createHash} from 'node:crypto';
@@ -6,12 +6,12 @@ import {normalizeHostingRequest} from './app738-hosting-writer-candidate.mjs';
 const fail=x=>{throw Error('APP738_STAGE_ABORT_HOLD_'+x);};
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export const ABORT=Object.freeze({
- journal:'413a4d585bf02baca256807e544c52286482892d',
- attempt:'5fa0aea6-98a0-4ed6-85b2-df79588d043d',
+ journal:'5418267ad2cdd15c09d5451b8bf97440867b2d39',
+ attempt:'ba1ff555-1ab3-42df-9380-5fdbae587c17',
  requestDigest:'21d11d85053a2f14a193c8f73035eef7be34df1642b88103b2c41042599c974e',
- main:'251a50502a0e9f3866176baa4dbad9cdc63e2f6e',
+ main:'3ac5782e65851e9ab45163ce722d4ca8adeee809',
  source:'918c28e54c5afb4d5697d407d6ae7f6b23476cf1',
- build:46296419915,run:46297992497,job:141456236826,readOnlyRun:46298275697,
+ build:46296419915,run:46299836538,job:141461990268,readOnlyRun:46300028311,
  version:'sites/soridraw-preview/versions/5a653e89fb795bf6',
  release:'sites/soridraw-preview/channels/live/releases/1795840187623000',
  filesSha256:'3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835',

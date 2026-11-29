@@ -6,12 +6,38 @@ const sha=x=>createHash('sha256').update(x).digest('hex');
 const fail=x=>{throw Error('APP738_FIRST_PREVIEW_HOLD_'+x)};
 const exact=(a,b)=>a?.site===SITE&&a.version===b?.version&&a.release===b?.release;
 const contents=(a,b)=>a?.site===SITE&&a.filesSha256===b?.filesSha256&&a.configSha256===b?.configSha256;
+// Physical evidence #46300028311: Firebase adds these two initialization
+// resources. Preserve their exact live baseline hashes, never ignore paths or
+// accept an unexpected file. The approved artifact remains byte-for-byte pinned.
+const RESERVED=['/__/firebase/init.js','/__/firebase/init.json'];
+const HEX=/^[a-f0-9]{64}$/;
+function verifiedRows(rows,digest){
+ if(!Array.isArray(rows)||!rows.length||rows.length>25000||
+    rows.some(r=>!Array.isArray(r)||r.length!==2||typeof r[0]!=='string'||!r[0].startsWith('/')||!HEX.test(r[1]||''))||
+    new Set(rows.map(r=>r[0])).size!==rows.length)fail('SERVING_FILE_ROWS_INVALID');
+ const sorted=rows.slice().sort(([a],[b])=>a.localeCompare(b));
+ if(sha(JSON.stringify(sorted))!==digest)fail('SERVING_FILE_DIGEST_INVALID');
+ return sorted;
+}
+export function expectedPreviewServingDigest(bundle,baseline){
+ const files=verifiedRows(bundle.files,bundle.filesSha256);
+ const old=verifiedRows(baseline.fileRows,baseline.filesSha256);
+ if(files.some(([p])=>p.startsWith('/__/')))fail('BUNDLE_RESERVED_PATH');
+ const byPath=new Map(old);
+ const extra=RESERVED.map(path=>{
+  if(!byPath.has(path))fail('RESERVED_BASELINE_MISSING');
+  return [path,byPath.get(path)];
+ });
+ const all=[...files,...extra].sort(([a],[b])=>a.localeCompare(b));
+ if(all.length>25000)fail('SERVING_FILE_COUNT_LIMIT');
+ return sha(JSON.stringify(all));
+}
 export async function runFirstPreviewRelease({approved,journal,api,bundle,readCurrentPreviewSha,smoke,readBaselineSmoke,smokeRestored}){
  const authority=async()=>{if(await api.assertCoordinatedPreviewAuthority()!==true)fail('COORDINATED_WRITER_UNVERIFIED');};
  await authority();
  if(bundle.evidenceSha256!==approved.digest)fail('AUTHORITY_OR_BUNDLE');
  if(typeof readBaselineSmoke!=='function'||typeof smokeRestored!=='function')fail('ROLLBACK_DOMAIN_PROOF_REQUIRED');
- const before=await api.snapshotLive(SITE);
+ const before=await api.snapshotLive(SITE,{includeFileRows:true});
  if(!exact(before,approved.before))fail('APPROVED_BASELINE_DRIFT');
  const saved=await api.snapshotVersion(before.version);
  if(saved.version!==before.version||!contents(saved,before))fail('ROLLBACK_BASELINE_UNAVAILABLE');
@@ -24,7 +50,7 @@ export async function runFirstPreviewRelease({approved,journal,api,bundle,readCu
   if(initial){initial=false;if(row.sha!==approved.journal||row.state?.phase!=='idle')fail('APPROVED_JOURNAL_DRIFT');}
   return row;
  },compareAppend:(...args)=>journal.compareAppend(...args)};
- const req={mode:'preview',site:SITE,stageFromBundle:true,sourceSha:approved.source,filesSha256:bundle.filesSha256,
+ const req={mode:'preview',site:SITE,stageFromBundle:true,sourceSha:approved.source,filesSha256:expectedPreviewServingDigest(bundle,before),
   configSha256:before.configSha256,evidenceSha256:bundle.evidenceSha256,before:{version:before.version,release:before.release}};
  const target={site:SITE,filesSha256:req.filesSha256,configSha256:req.configSha256};
  const checkBase=async()=>{await authority();if(await readCurrentPreviewSha()!==approved.source||!exact(await api.live(SITE),before))fail('SOURCE_OR_BASELINE_DRIFT');};

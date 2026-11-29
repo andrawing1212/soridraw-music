@@ -91,7 +91,7 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
      !row?.version?.name)fail('LIVE_RELEASE_UNVERIFIED_'+site);
   return {site,release:row.name,version:requireVersion(row.version.name,site)};
  }
- async function snapshotVersion(name){
+ async function snapshotVersion(name,{includeFileRows=false}={}){
   if(!PATTERN.test(name))fail('FOREIGN_VERSION');
   const site=name.split('/')[1];
   const info=await request('GET',name);
@@ -118,11 +118,11 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   rows.sort(([a],[b])=>a.localeCompare(b));
   return {site,version:name,assetCount:rows.length,filesSha256:digest(rows),
     configSha256:digest(info.config),
-    config:info.config,versionBytes:info.versionBytes||null};
+    config:info.config,versionBytes:info.versionBytes||null,...(includeFileRows?{fileRows:rows}:{})};
  }
- async function snapshotLive(site){
+ async function snapshotLive(site,options){
   const release=await live(site);
-  const detail=await snapshotVersion(release.version);
+  const detail=await snapshotVersion(release.version,options);
   if(detail.site!==site)fail('LIVE_VERSION_SITE_MISMATCH');
   const again=await live(site);
   if(again.version!==release.version||again.release!==release.release)

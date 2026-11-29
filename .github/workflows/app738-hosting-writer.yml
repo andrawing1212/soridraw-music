@@ -13,7 +13,7 @@ on:
         default: journal-proof
         options: [journal-proof, production, first-preview, reconcile-first-preview-stage]
       preview_approval:
-        description: 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED or RECONCILE_FAILED_PREVIEW_STAGE_46297992497'
+        description: 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED or RECONCILE_FAILED_PREVIEW_STAGE_46299836538'
         required: false
         type: string
       preview_coordination:
@@ -74,7 +74,7 @@ jobs:
          (inputs.mode == 'first-preview' && inputs.preview_approval == 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED' &&
           inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW') ||
          (inputs.mode == 'reconcile-first-preview-stage' &&
-          inputs.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46297992497' &&
+          inputs.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46299836538' &&
           inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 15

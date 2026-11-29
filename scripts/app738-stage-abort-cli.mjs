@@ -11,7 +11,7 @@ function context(){
  if(e.GITHUB_REPOSITORY!==repo||e.GITHUB_REPOSITORY_ID!=='1188157610'||e.GITHUB_REPOSITORY_OWNER_ID!=='268937716'||
     e.GITHUB_REF!=='refs/heads/main'||e.GITHUB_WORKFLOW_REF!==repo+'/.github/workflows/app738-hosting-writer.yml@refs/heads/main'||
     e.GITHUB_ACTOR_ID!=='268937716'||e.GITHUB_EVENT_NAME!=='workflow_dispatch'||e.GITHUB_RUN_ATTEMPT!=='1'||
-    e.APP738_FIRST_MODE!=='reconcile-first-preview-stage'||e.APP738_FIRST_APPROVAL!=='RECONCILE_FAILED_PREVIEW_STAGE_46297992497'||
+    e.APP738_FIRST_MODE!=='reconcile-first-preview-stage'||e.APP738_FIRST_APPROVAL!=='RECONCILE_FAILED_PREVIEW_STAGE_46299836538'||
     e.APP738_FIRST_COORDINATION!=='PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW'||
     !/^[a-f0-9]{40}$/.test(e.GITHUB_WORKFLOW_SHA||'')||e.GITHUB_SHA!==e.GITHUB_WORKFLOW_SHA)fail('CONTEXT');
 }

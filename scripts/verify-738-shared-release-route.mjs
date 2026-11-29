@@ -98,17 +98,6 @@ assert.ok(separated.indexOf('--require-hashes --only-binary=:all:')<authIndex);
 assert.ok(separated.indexOf('controller/.deploy/app738-rtdb-python.lock.txt')<authIndex);
 assert.doesNotMatch(separated.slice(authIndex),/\bpip\b.*\binstall\b/);
 assert.doesNotMatch(writer,/wif-main-readonly|id: wif-main|steps\.wif-main\.outputs/);
-// The only added token path is the separate, temporary fixed capability proof.
-const authorityJob=writer.slice(writer.indexOf('  writer-authority-proof:'));
-const journalJob=writer.slice(writer.indexOf('  journal-proof:'),writer.indexOf('  writer-authority-proof:'));
-assert.equal((writer.match(/id-token: write/g)||[]).length,2);
-assert.equal((writerJob.match(/id-token: write/g)||[]).length,1);
-assert.equal((authorityJob.match(/id-token: write/g)||[]).length,1);
-assert.doesNotMatch(journalJob,/id-token: write|google-github-actions\/auth@/);
-assert.match(authorityJob,/github\.event_name == 'workflow_dispatch'/);
-assert.match(authorityJob,/github\.actor_id == '268937716'/);
-assert.match(authorityJob,/github\.run_attempt == 1/);
-assert.match(authorityJob,/inputs\.writer_proof_approval == 'VERIFY_HOSTING_WRITER_NO_DEPLOY'/);
-assert.doesNotMatch(authorityJob,/secrets\.|actions\/checkout|create-github-app-token|--only hosting|firebase deploy|app738-wif-writer-cli/);
+assert.equal((writer.match(/id-token: write/g)||[]).length,1);
 assert.ok(writerJob.indexOf('assertApp738ProductionWriteAuthority()')<writerJob.indexOf('google-github-actions/auth@'));
 console.log('APP738_RULES_HASH_LOCK_AND_VIEWER_PROOF_RETIRED=PASS_SOURCE');

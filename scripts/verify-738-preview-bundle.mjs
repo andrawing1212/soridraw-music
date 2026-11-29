@@ -36,7 +36,7 @@ await assert.rejects(()=>block.stagePreview(bundle,config),/PRODUCTION_EXCLUSIVE
 await assert.rejects(()=>block.releasePreview(version,'APP738 preview '+sha),/PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED/);
 const cfgHash=createHash('sha256').update(JSON.stringify(config)).digest('hex');
 let state={schema:1,phase:'idle'},id='0'.repeat(40),n=0;
-const journal={read:()=>({sha:id,state}),compareAppend:(expected,next)=>{assert.equal(expected,id);state=structuredClone(next);id=(++n).toString(16).padStart(40,'0');return id;}};
+const journal={read:()=>({sha:id,state}),readPriorIdle:()=>({sha:'0'.repeat(40),state:{schema:1,phase:'idle',result:priorReceipt}}),compareAppend:(expected,next)=>{assert.equal(expected,id);state=structuredClone(next);id=(++n).toString(16).padStart(40,'0');return id;}};
 let live={site:'soridraw-preview',version:'sites/soridraw-preview/versions/oldv',release:'sites/soridraw-preview/releases/old',config,filesSha256:'c'.repeat(64),configSha256:cfgHash};
 const api={assertExclusiveReleaseAuthority:async()=>true,snapshotLive:async()=>live,live:async()=>live,
  stagePreview:async()=>{assert.equal(state.phase,'pending');return version;},
@@ -48,6 +48,8 @@ const opts={journal,api,bundle,sourceSha:sha,readCurrentPreviewSha:async()=>sha,
 // outcome can release the pending journal (not an automatic timeout).
 let stageCalls=0,releaseCalls=0;
 const original=structuredClone(live);
+const priorReceipt={version:original.version,release:original.release,filesSha256:original.filesSha256,configSha256:original.configSha256,sourceSha:'7'.repeat(40),evidenceSha256:'8'.repeat(64)};
+state.result=priorReceipt;
 const noWriteApi={...api,stagePreview:async()=>{stageCalls++;throw Error('unexpected staging');},
  releasePreview:async()=>{releaseCalls++;throw Error('unexpected release');}};
 await assert.rejects(()=>runPreviewBundleCandidate({...opts,api:noWriteApi,readCurrentPreviewSha:async()=>'b'.repeat(40)}),/SOURCE_OR_BASELINE_CHANGED/);
@@ -62,7 +64,7 @@ const reconcile={journal,api:noWriteApi,reviewRaw,reviewSha256:createHash('sha25
 await assert.rejects(()=>reconcileHostingJournalCandidate({...reconcile,verifyIndependentReview:async()=>false}),/INDEPENDENT_TERMINAL_REVIEW_REQUIRED/);
 assert.equal(state.phase,'pending');
 assert.equal((await reconcileHostingJournalCandidate(reconcile)).hostingWrites,0);
-assert.equal(state.phase,'idle');assert.equal(stageCalls+releaseCalls,0);
+assert.equal(state.phase,'idle');assert.equal(stageCalls+releaseCalls,0);assert.deepEqual(state.result,priorReceipt);
 // Independent audit regression 2: a foreign release becomes active
 // during the smoke test. No success and no automatic overwrite/unlock.
 await assert.rejects(()=>runPreviewBundleCandidate({...opts,smoke:async()=>{

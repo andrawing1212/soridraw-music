@@ -77,7 +77,7 @@ export async function reconcileReleaseAck({journal,api,verifyTerminal,verifyRefs
  const current=await api.live('soridraw-preview');
  if(current.site!=='soridraw-preview'||current.version!==ACK.version||
     canonicalPreviewRelease(current.release)!==ACK.release)fail('FINAL_LIVE_DRIFT');
- const result={version:ACK.version,release:ACK.release,filesSha256:ACK.filesSha256,configSha256:ACK.configSha256};
+ const result={version:ACK.version,release:ACK.release,filesSha256:ACK.filesSha256,configSha256:ACK.configSha256,sourceSha:ACK.source,evidenceSha256:ACK.evidenceSha256};
  const receipt={schema:1,phase:'idle',lastAttempt:s.attempt,requestDigest:s.requestDigest,
    checkpoints:s.checkpoints,result,reconciliation:{outcome:'ACKNOWLEDGED_PREVIEW_RELEASE_VERIFIED',previousJournalSha:record.sha,
      failedRun:ACK.run,failedJob:ACK.job,readOnlyRun:ACK.readOnlyRun,hostingWrites:0}};
@@ -85,6 +85,6 @@ export async function reconcileReleaseAck({journal,api,verifyTerminal,verifyRefs
  const after=await journal.read();
  if(after.sha!==sha||after.state.phase!=='idle'||after.state.lastAttempt!==s.attempt||
     after.state.reconciliation?.previousJournalSha!==record.sha||
-    after.state.result?.version!==ACK.version||after.state.result?.release!==ACK.release)fail('JOURNAL_ACK_UNKNOWN');
+    after.state.result?.version!==ACK.version||after.state.result?.release!==ACK.release||after.state.result?.sourceSha!==ACK.source||after.state.result?.evidenceSha256!==ACK.evidenceSha256)fail('JOURNAL_ACK_UNKNOWN');
  return {status:'ACKNOWLEDGED_PREVIEW_RELEASE_RECONCILED',journalSha:sha,hostingWrites:0,version:ACK.version,release:ACK.release};
 }

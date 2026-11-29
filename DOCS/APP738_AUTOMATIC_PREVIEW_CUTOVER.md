@@ -44,3 +44,12 @@ Do not treat the old direct manual writer as a working fallback after replacing 
 
 ---
 
+
+## CURRENT — APP738 실제 PREVIEW 복구 PASS / 정방향 연결 후보 (2026-11-30 KST)
+
+- PR #1502 독립 감사 PASS (7c3ae89ecd96883def4b93ae529382fd89d7db86), main 4d9f2a2a7b3babefffd8e4f4192e72db1133d934. 실제 #46307244833 SUCCESS: 새 버전 0f1c1b23edc8ecb9 / release 1795984496808000 게시 후 기존 version 35304be2b8ce412c / restored release 1795984506320000 복구. 파일/설정 해시 동일, 양쪽 PREVIEW 도메인 정상, journal idle 49cb74b7f243384cc8573a44589f52d583e54054. 기존 자동 배포 pin 유지. 동일내용 planned drill 증거이며 실제 장애 주입, PRODUCTION 롤백 또는 PC/모바일 변경 기능 검증 아님. TEST/PRODUCTION/공유 데이터 변경 없음. 기존 검증 재사용, 재배포 금지.
+- 다음 정방향 후보: 현재 고정 자동 PREVIEW 코드가 journal state.result를 읽으므로 향후 정식 거래 성공/복구가 이 필드를 정식 영수증으로 덮지 않게 PREVIEW receipt 보존, 정식 terminal receipt는 productionResult로 동일 append-only commit에 기록. 실제 PREVIEW에서 확인한 site/live-channel release alias를 정식 응답에도 제한 적용, 양쪽 실제 release ID를 증거에 고정. 공통 pending lock 유지. 기존 immutable PREVIEW pin·IAM·자동배포 변경 없음. 정식 실제 transport hard HOLD 및 APP737 기능/환경 parity, 실제 별도 정식 승인 유지. 이 후보의 자동/독립 검증 전 실제 정식 배포 금지.
+- 남은 작업: 실제 운영 기능/활성 자원 증거 및 동일 바이너리/환경 계약 준비, 정식 승인 기반 실행 경로, APP750 정확한 정식 변경분 역방향 전달/검증/자동 PREVIEW 연결. 이전 QA/롤백 PASS 재사용.
+
+---
+

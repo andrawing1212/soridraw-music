@@ -3,6 +3,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {runApp738HostingPromotion,verifyApp738ReleaseGate} from './app738-production-hosting-transaction.mjs';
+import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 
 const REPO='andrawing1212/soridraw-music';
 const REPO_ID='1188157610', OWNER_ID='268937716';
@@ -67,6 +68,27 @@ function validRelease(x,site){
   new RegExp('^sites/'+site+'/(?:channels/live/)?releases/[A-Za-z0-9_-]+$').test(x.release);
 }
 
+// The already deployed immutable PREVIEW controller reads state.result.
+// Keep that field the last verified PREVIEW receipt even after a production
+// transaction. The production result lives in its own terminal commit in the
+// append-only history; later PREVIEW commits need not copy production history.
+function preservedPreview(state){
+ const r=state?.result;
+ if(!validRelease(r,'soridraw-preview')||!DIGEST.test(r.filesSha256||'')||
+    !DIGEST.test(r.configSha256||'')||!SHA.test(r.sourceSha||'')||
+    !DIGEST.test(r.evidenceSha256||''))fail('PRESERVED_PREVIEW_RECEIPT_REQUIRED');
+ return structuredClone(r);
+}
+function terminalResult(req,observed,preserved){
+ if(req.site==='soridraw-preview')return {result:observed};
+ return {result:preservedPreview({result:preserved}),productionResult:observed};
+}
+function matchPreviewReceipt(receipt,expected){
+ if(expected&&(receipt.sourceSha!==expected.sourceSha||receipt.version!==expected.version||
+    canonicalPreviewRelease(receipt.release)!==canonicalPreviewRelease(expected.release)||
+    receipt.filesSha256!==expected.filesSha256||receipt.configSha256!==expected.configSha256))
+   fail('PRODUCTION_SOURCE_RECEIPT_DRIFT');
+}
 // Durable journal adapter: a dedicated already-initialized Git branch holds
 // append-only metadata (no secrets, source files or user data).
 // A unique child of the observed parent is pushed without force. Two
@@ -118,21 +140,24 @@ export function createHostingJournal({cwd,pushToken}={}){
 // Never clear it in finally, on a failed/unknown operation or on timeout.
 // Future trusted workflow must wire authenticated transport and separately
 // reviewed reconciliation; current real adapter remains permanently HOLD.
-export async function runHostingWriterCandidate({journal,request,execute,verify,confirm,guardedMutationProtocol=false}={}){
+export async function runHostingWriterCandidate({journal,request,execute,verify,confirm,guardedMutationProtocol=false,expectedPreviewReceipt}={}){
  const req=normalizeHostingRequest(request);
  if(!journal||typeof journal.read!=='function'||typeof journal.compareAppend!=='function'||
    typeof execute!=='function'||typeof verify!=='function')fail('WRITER_COMPONENT_MISSING');
  const start=await journal.read();
  if(start.state?.schema!==1||start.state.phase!=='idle')fail('PENDING_OR_UNKNOWN_ATTEMPT');
+ const previousPreview=req.site==='soridraw'?preservedPreview(start.state):null;
+ if(previousPreview)matchPreviewReceipt(previousPreview,expectedPreviewReceipt);
  const attempt=randomUUID(),requestDigest=hash(req);
  // Only the integrated, checkpoint-fenced mutation paths opt into the
  // no-write recovery protocol. Older records and generic fixtures cannot.
  if(guardedMutationProtocol&&typeof confirm!=='function')fail('FINAL_CONFIRM_REQUIRED');
- let pending={schema:1,phase:'pending',attempt,requestDigest,request:req,checkpoints:[],checkpointProtocol:guardedMutationProtocol?2:1};
+ let pending={schema:1,phase:'pending',attempt,requestDigest,request:req,checkpoints:[],checkpointProtocol:guardedMutationProtocol?2:1,...(previousPreview?{preservedPreviewResult:previousPreview}:{})};
  let owned=await journal.compareAppend(start.sha,pending);
  const locked=await journal.read();
  if(locked.sha!==owned||locked.state?.attempt!==attempt||
-   locked.state?.requestDigest!==requestDigest||locked.state?.phase!=='pending')
+   locked.state?.requestDigest!==requestDigest||locked.state?.phase!=='pending'||
+   (previousPreview&&hash(locked.state.preservedPreviewResult)!==hash(previousPreview)))
    fail('JOURNAL_OWNERSHIP_UNVERIFIED');
  // Each acknowledged append pins the next ownership check. Never continue
  // after an uncertain journal append, even if the Hosting request succeeded.
@@ -142,13 +167,15 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
   try{
    const current=await journal.read();
    if(current.sha!==owned||current.state?.phase!=='pending'||current.state.attempt!==attempt||
-      current.state.requestDigest!==requestDigest)fail('JOURNAL_OWNERSHIP_LOST');
+      current.state.requestDigest!==requestDigest||
+      (previousPreview&&hash(current.state.preservedPreviewResult)!==hash(previousPreview)))fail('JOURNAL_OWNERSHIP_LOST');
    const entry=validateCheckpoint(req,pending.checkpoints,kind,detail);
    const next={...pending,checkpoints:[...pending.checkpoints,entry]};
    const nextSha=await journal.compareAppend(owned,next);
    const ack=await journal.read();
    if(ack.sha!==nextSha||ack.state?.attempt!==attempt||ack.state?.requestDigest!==requestDigest||
-      hash(ack.state.checkpoints)!==hash(next.checkpoints))fail('JOURNAL_CHECKPOINT_ACK_UNVERIFIED');
+      hash(ack.state.checkpoints)!==hash(next.checkpoints)||
+      (previousPreview&&hash(ack.state.preservedPreviewResult)!==hash(previousPreview)))fail('JOURNAL_CHECKPOINT_ACK_UNVERIFIED');
    owned=nextSha;pending=next;
   }catch(e){journalFault=true;throw e;}
  }
@@ -165,7 +192,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
  // immediately before writing success; exclusive writer is still required.
  if(confirm&&await confirm(observed,req)!==true)fail('FINAL_LIVE_OUTCOME_DRIFT');
  await journal.compareAppend(owned,{schema:1,phase:'idle',lastAttempt:attempt,
-   requestDigest,checkpoints:pending.checkpoints,result:{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,sourceSha:req.sourceSha,evidenceSha256:req.evidenceSha256}});
+   requestDigest,checkpoints:pending.checkpoints,...terminalResult(req,{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,sourceSha:req.sourceSha,evidenceSha256:req.evidenceSha256},previousPreview)});
  return {status:'CANDIDATE_TRANSACTION_VERIFIED',attempt,site:req.site,
   release:observed.release,liveAuthorityVerified:false};
 }
@@ -204,7 +231,8 @@ export async function runCommonHostingCandidate({
     await api.assertExclusiveReleaseAuthority()!==true)fail('LIVE_WRITER_UNVERIFIED');
  const exact=(a,b)=>a?.version===b.version&&a?.release===b.release;
  const contents=x=>x?.site===req.site&&x.filesSha256===req.filesSha256&&x.configSha256===req.configSha256;
- return runHostingWriterCandidate({journal,request:req,guardedMutationProtocol:true,
+ const expectedPreviewReceipt=req.mode==='production'?{...item.app737Evidence.hosting.preview,sourceSha:item.app737Evidence.source.previewSha}:undefined;
+ return runHostingWriterCandidate({journal,request:req,guardedMutationProtocol:true,expectedPreviewReceipt,
   async execute(_request,checkpoint){
    if(await api.assertExclusiveReleaseAuthority()!==true)fail('LIVE_WRITER_UNVERIFIED');
    const before=await api.snapshotLive(req.site);
@@ -320,6 +348,7 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
  if(!api||typeof api.assertExclusiveReleaseAuthority!=='function'||await api.assertExclusiveReleaseAuthority()!==true)
    fail('LIVE_WRITER_UNVERIFIED');
  const record=await journal.read(),req=normalizeHostingRequest(record.state.request);
+ const previousPreview=req.site==='soridraw'?preservedPreview({result:record.state.preservedPreviewResult}):null;
  const first=inspectPendingHostingOutcome({record,observed:await api.snapshotLive(req.site)});
  if(first.outcome==='UNKNOWN_OR_FOREIGN_HOLD')fail('UNACKNOWLEDGED_OR_FOREIGN_OUTCOME');
  const evidence=JSON.parse(reviewRaw);
@@ -335,7 +364,7 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
  const second=inspectPendingHostingOutcome({record:again,observed:await api.snapshotLive(req.site)});
  if(hash(first)!==hash(second)||await api.assertExclusiveReleaseAuthority()!==true)fail('RECONCILIATION_LIVE_DRIFT');
  await journal.compareAppend(record.sha,{schema:1,phase:'idle',lastAttempt:first.attempt,requestDigest:first.requestDigest,
-  result:first.observed,reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha}});
+  ...terminalResult(req,first.observed,previousPreview),reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha}});
  return {status:'CANDIDATE_JOURNAL_RECONCILED',hostingWrites:0,liveAuthorityVerified:false};
 }
 const hashRaw=x=>createHash('sha256').update(x).digest('hex');

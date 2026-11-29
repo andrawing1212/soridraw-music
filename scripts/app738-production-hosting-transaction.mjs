@@ -3,7 +3,8 @@
 // parity, director approval, exact source/dest snapshot and rollback readiness.
 import {assessApp737DirectPromotion,app737SourcePinValid} from './app737-direct-promotion-contract.mjs';
 import {execFileSync} from 'node:child_process';
-import {SITES,compareHostingArtifacts,reviewHostingCacheDifference} from './app738-firebase-hosting-runtime.mjs';
+import {SITES,compareHostingArtifacts,reviewHostingCacheDifference,canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
+import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 const SHA=/^[0-9a-f]{40}$/;
 const fail=(reason)=>{throw Error('APP738_PROMOTION_HOLD_'+reason)};
 const id=(name)=>String(name||'').split('/').pop();
@@ -87,6 +88,10 @@ export async function inspectApp738Live({
     !before.assetCount||!before.filesSha256||!before.configSha256)
    fail('HOSTING_ASSET_OR_ROLLBACK_UNVERIFIED');
  const pinned=evidence.hosting;
+ if(!pinned.preview.release||!pinned.production.release||
+    canonicalPreviewRelease(source.release)!==canonicalPreviewRelease(pinned.preview.release)||
+    canonicalProductionRelease(before.release)!==canonicalProductionRelease(pinned.production.release))
+   fail('REVIEWED_RELEASE_IDENTITY_DRIFT_OR_MISSING');
  for(const [actual,expected] of [[source,pinned.preview],[before,pinned.production]]){
   if(!/^[0-9a-f]{64}$/.test(String(expected.filesSha256||''))||
      !/^[0-9a-f]{64}$/.test(String(expected.configSha256||''))||
@@ -107,9 +112,8 @@ async function postVerify(api,expected,expectedRelease,prior){
  fail('PRODUCTION_RELEASE_NOT_OBSERVED');
 }
 function releaseIdentity(ack,version){
- if(ack?.version?.name!==version||typeof ack?.name!=='string'||
-    !ack.name.startsWith('sites/soridraw/releases/'))fail('RELEASE_ACK_UNVERIFIED');
- return ack.name;
+ if(ack?.version?.name!==version)fail('RELEASE_ACK_UNVERIFIED');
+ return canonicalProductionRelease(ack.name);
 }
 export async function runApp738HostingPromotion({
  api,previewSha,evidence,approval,readCurrentPreviewSha,smokeProduction,expectedBefore,checkpoint=async()=>{},

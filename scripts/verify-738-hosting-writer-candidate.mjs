@@ -35,6 +35,7 @@ assert.throws(()=>normalizeHostingRequest({...request('production'),approval:'YE
 assert.throws(()=>normalizeHostingRequest({...request('rollback'),approval:'DEPLOY_PRODUCTION'}),/APPROVAL/);
 assert.throws(()=>normalizeHostingRequest({...request(),filesSha256:'latest'}),/IDENTITY/);
 assert.throws(()=>normalizeHostingRequest({...request(),before:request('production').before}),/BASELINE/);
+const previewReceipt={version:'sites/soridraw-preview/versions/oldv',release:'sites/soridraw-preview/channels/live/releases/old',filesSha256:digest,configSha256:digest,sourceSha:sha,evidenceSha256:digest};
 const root=mkdtempSync(join(tmpdir(),'app738-writer-'));
 const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
 const ref='refs/heads/hosting-release-journal';
@@ -68,6 +69,8 @@ try{
   const x=await runHostingWriterCandidate({journal:ja,request:request(mode),execute:good,verify});
   assert.equal(x.status,'CANDIDATE_TRANSACTION_VERIFIED');
   assert.equal(jb.read().state.phase,'idle');
+  assert.match(jb.read().state.result.version,/^sites\/soridraw-preview\//);
+  if(mode!=='preview')assert.match(jb.read().state.productionResult.version,/^sites\/soridraw\//);
  }
  // Crash / lost acknowledgement leaves durable pending state. A fresh
  // runner cannot write even for the other site.
@@ -92,7 +95,7 @@ const rroot=mkdtempSync(join(tmpdir(),'app738-recovery-'));
 try{
  const bare=join(rroot,'remote.git'),a=join(rroot,'a'),b=join(rroot,'b');
  git(rroot,'init','--bare',bare);git(rroot,'clone',bare,a);
- git(a,'-c','user.name=QA','-c','user.email=qa@invalid.local','commit','--allow-empty','-m',JSON.stringify({schema:1,phase:'idle'}));git(a,'push','origin','HEAD:'+ref);
+ git(a,'-c','user.name=QA','-c','user.email=qa@invalid.local','commit','--allow-empty','-m',JSON.stringify({schema:1,phase:'idle',result:previewReceipt}));git(a,'push','origin','HEAD:'+ref);
  git(rroot,'clone','--branch','hosting-release-journal',bare,b);
  const ja=createHostingJournal({cwd:a}),jb=createHostingJournal({cwd:b}),req=request('production');
  const baseline={site:req.site,...req.before,filesSha256:'c'.repeat(64),configSha256:digest};
@@ -116,6 +119,7 @@ try{
  let reads=0;await assert.rejects(()=>reconcileHostingJournalCandidate({...opts,api:{...api,snapshotLive:async()=>++reads===1?live:{...live,release:'sites/soridraw/releases/foreign'}}}),/RECONCILIATION_LIVE_DRIFT/);
  assert.equal(jb.read().sha,record.sha);
  assert.equal((await reconcileHostingJournalCandidate(opts)).hostingWrites,0);assert.equal(ja.read().state.phase,'idle');
+ assert.deepEqual(ja.read().state.result,previewReceipt);assert.deepEqual(ja.read().state.productionResult,report.observed);
  await assert.rejects(()=>runHostingWriterCandidate({journal:ja,request:req,execute:async(_r,checkpoint)=>{
   await checkpoint('baseline',baseline);await checkpoint('release-intent',{version:live.version});throw Error('ACK lost');
  },verify:async()=>{}}),/ACK lost/);

@@ -17,6 +17,13 @@ function requireSite(site){
  if(site!==SITES.preview&&site!==SITES.production)fail('FOREIGN_SITE');
  return site;
 }
+// Real PREVIEW responses established that site and live-channel names can
+// denote the same release. Only normalize these exact production aliases.
+export function canonicalProductionRelease(name){
+ const m=typeof name==='string'&&/^sites\/soridraw\/(?:channels\/live\/)?releases\/([A-Za-z0-9_-]+)$/.exec(name);
+ if(!m)fail('PRODUCTION_RELEASE_IDENTITY');
+ return 'sites/soridraw/releases/'+m[1];
+}
 function requireVersion(name,site){
  if(!PATTERN.test(name)||!name.startsWith('sites/'+requireSite(site)+'/versions/'))
    fail('VERSION_SITE_MISMATCH');
@@ -93,7 +100,7 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   if(data.name!==channel||typeof row?.name!=='string'||
      !new RegExp('^sites/'+site+'/(?:channels/live/)?releases/[A-Za-z0-9_-]+$').test(row.name)||
      !row?.version?.name)fail('LIVE_RELEASE_UNVERIFIED_'+site);
-  return {site,release:firstPreview&&site===SITES.preview?canonicalPreviewRelease(row.name):row.name,version:requireVersion(row.version.name,site)};
+  return {site,release:site===SITES.production?canonicalProductionRelease(row.name):firstPreview&&site===SITES.preview?canonicalPreviewRelease(row.name):row.name,version:requireVersion(row.version.name,site)};
  }
  async function snapshotVersion(name,{includeFileRows=false}={}){
   if(!PATTERN.test(name))fail('FOREIGN_VERSION');
@@ -230,9 +237,8 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
     fail('RELEASE_MESSAGE_INVALID');
   const path='sites/soridraw/releases?versionName='+encodeURIComponent(version);
   const out=await request('POST',path,{message});
-  if(out.version?.name!==version||!out.name?.startsWith('sites/soridraw/releases/'))
-    fail('RELEASE_ACK_UNVERIFIED');
-  return out;
+  if(out.version?.name!==version)fail('RELEASE_ACK_UNVERIFIED');
+  return {...out,name:canonicalProductionRelease(out.name)};
  }
  return {live,snapshotLive,snapshotVersion,clone,release,stagePreview,releasePreview,rollbackPreview,
   assertCoordinatedPreviewAuthority:coordinated,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {runCommonHostingCandidate} from './app738-hosting-writer-candidate.mjs';
-import {createApp738HostingApi,compareHostingArtifacts,reviewHostingCacheDifference} from './app738-firebase-hosting-runtime.mjs';
+import {createApp738HostingApi,compareHostingArtifacts,reviewHostingCacheDifference,canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
 import {runApp738HostingPromotion,verifyApp738ReleaseGate,verifyApp738GitSourcePin} from './app738-production-hosting-transaction.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -34,8 +34,8 @@ const evidence=()=>({
  previewSha:SHA,currentPreviewHead:SHA,
  source:{previewSha:SHA,distSha256:SUM,previewLiveDistSha256:SUM,noBuildTimeEnvironmentDrift:true},
  hosting:{
- preview:{site:'soridraw-preview',version:SOURCE,filesSha256:PF,configSha256:PC},
- production:{site:'soridraw',version:OLD,filesSha256:OF,configSha256:OC},
+ preview:{site:'soridraw-preview',version:SOURCE,release:'sites/soridraw-preview/channels/live/releases/latest',filesSha256:PF,configSha256:PC},
+ production:{site:'soridraw',version:OLD,release:'sites/soridraw/channels/live/releases/old',filesSha256:OF,configSha256:OC},
  sourceLiveMatchesPinnedBuild:true,cloneHeadersAndCacheReviewed:true,
  },
  workers:{
@@ -108,7 +108,7 @@ function mock({failSmoke=false,filesMismatch=false,concurrent=false,brokenRollba
   current=v;
   currentRelease=releaseCount===1?'sites/soridraw/releases/new':'sites/soridraw/releases/restored';
   if(ackLost&&releaseCount===1)throw Error('response lost after applied');
-  return {name:currentRelease,version:{name:v}};
+  return {name:currentRelease.replace('/releases/','/channels/live/releases/'),version:{name:v}};
  },
  };
  return {api,events,metrics:()=>({releaseCount,cloneCount,current})};
@@ -274,8 +274,9 @@ console.log('APP738_EXACT_DEPLOYED_SOURCE_AND_POLICY_ONLY_HEAD_ADVANCE=PASS');
 // Common writer integration exercises real existing APP738 logic with
 // isolated mocks only. Both modes share one durable journal contract.
 const sum=x=>createHash('sha256').update(x).digest('hex');
-function memoryJournal(){
- let state={schema:1,phase:'idle'},sha='0'.repeat(40),n=0;
+const previewReceipt={version:SOURCE,release:'sites/soridraw-preview/channels/live/releases/latest',filesSha256:PF,configSha256:PC,sourceSha:SHA,evidenceSha256:SUM};
+function memoryJournal(result=previewReceipt){
+ let state={schema:1,phase:'idle',result},sha='0'.repeat(40),n=0;
  return {read:()=>({sha,state}),compareAppend(expected,next){
   assert.equal(expected,sha);state=structuredClone(next);sha=(++n).toString(16).padStart(40,'0');return sha;
  }};
@@ -289,6 +290,9 @@ const prodOptions={journal,api:cp.api,request:prodReq,evidenceRaw:prodRaw,
  readCurrentPreviewSha:async()=>SHA,smokeProduction:async()=>true};
 const integrated=await runCommonHostingCandidate(prodOptions);
 assert.equal(integrated.release,'sites/soridraw/releases/new');
+assert.deepEqual(journal.read().state.result,previewReceipt);
+assert.equal(journal.read().state.productionResult.version,NEW);
+assert.equal(journal.read().state.productionResult.release,'sites/soridraw/releases/new');
 assert.equal(journal.read().state.phase,'idle');
 assert.deepEqual(journal.read().state.checkpoints.map(x=>x.kind),['baseline','stage-intent','release-intent','release-ack']);
 assert.deepEqual(cp.metrics(),{releaseCount:1,cloneCount:1,current:NEW});
@@ -341,5 +345,26 @@ await runCommonHostingCandidate({journal:rollbackJournal,api:rollbackMock.api,ev
  evidenceSha256:sum(rbRaw),approval:'ROLLBACK_PRODUCTION',before:rollbackBefore}});
 assert.equal(rollbackMock.metrics().releaseCount,1);
 assert.equal(rollbackJournal.read().state.phase,'idle');
+assert.deepEqual(rollbackJournal.read().state.result,previewReceipt);
+assert.equal(rollbackJournal.read().state.productionResult.version,NEW);
 console.log('APP738_COMMON_WRITER_EXISTING_PROD_TRANSACTION_AND_SCOPED_PREVIEW_ROLLBACK=PASS_SYNTHETIC');
 console.log('APP738_COMMON_WRITER_EVIDENCE_BASELINE_AND_CROSS_SITE_UNKNOWN_HOLD=PASS_SYNTHETIC');
+
+for(const name of ['sites/soridraw/releases/abc','sites/soridraw/channels/live/releases/abc'])assert.equal(canonicalProductionRelease(name),'sites/soridraw/releases/abc');
+for(const name of ['sites/soridraw-preview/releases/abc','sites/soridraw/channels/test/releases/abc','sites/soridraw/releases/abc/other',null])assert.throws(()=>canonicalProductionRelease(name),/PRODUCTION_RELEASE_IDENTITY/);
+const aliasApi=createApp738HostingApi('synthetic',{send:async(_url,opt)=>{assert.equal(opt.method,'GET');return {ok:true,json:async()=>({name:'sites/soridraw/channels/live',release:{name:'sites/soridraw/channels/live/releases/abc',version:{name:OLD}}})};}});
+assert.equal((await aliasApi.live('soridraw')).release,'sites/soridraw/releases/abc');
+for(const changed of ['preview','production']){
+ const ev=evidence();ev.hosting[changed].release=ev.hosting[changed].release.replace(/\/(latest|old)$/,'/foreign');
+ const a=mock();await assert.rejects(()=>runApp738HostingPromotion({...args,evidence:ev,api:a.api}),/REVIEWED_RELEASE_IDENTITY_DRIFT/);assert.equal(a.metrics().cloneCount,0);
+}
+const unrelated=mock(),otherJournal=memoryJournal({...previewReceipt,release:'sites/soridraw-preview/channels/live/releases/foreign'});
+await assert.rejects(()=>runCommonHostingCandidate({...prodOptions,api:unrelated.api,journal:otherJournal}),/PRODUCTION_SOURCE_RECEIPT_DRIFT/);
+assert.equal(otherJournal.read().state.phase,'idle');assert.equal(unrelated.metrics().cloneCount,0);
+await assert.rejects(()=>runCommonHostingCandidate({...prodOptions,api:unrelated.api,journal:memoryJournal({})}),/PRESERVED_PREVIEW_RECEIPT_REQUIRED/);
+const {autoPreviewRequest}=await import('./app738-auto-preview-policy.mjs');
+const resumed=autoPreviewRequest({ctx:{source:SHA},record:journal.read(),bundleDigest:SUM,live:{site:'soridraw-preview',...previewReceipt}});
+assert.equal(resumed.before.version,previewReceipt.version);
+await runCommonHostingCandidate({...previewOptions,journal});
+assert.equal(journal.read().state.result.version,previewTarget);
+console.log('APP738_PRODUCTION_RECEIPT_PRESERVES_ACTIVE_PREVIEW_AND_RELEASE_ALIAS=PASS_SYNTHETIC');

@@ -2,7 +2,7 @@
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {createApp738HostingApi,assertApp738ProductionWriteAuthority} from './app738-firebase-hosting-runtime.mjs';
+import {createApp738HostingApi,assertApp738ProductionWriteAuthority,canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
 import {createHostingJournal,runCommonHostingCandidate} from './app738-hosting-writer-candidate.mjs';
 import {inspectPreviewBundle,runPreviewBundleCandidate} from './app738-preview-bundle.mjs';
 import {verifyApp738GitSourcePin} from './app738-production-hosting-transaction.mjs';
@@ -46,7 +46,7 @@ async function main(){
   const item=JSON.parse(raw),e=item.app737Evidence;
   verifyApp738GitSourcePin({head:sourceSha,source:e.source});
   const before=await api.snapshotLive('soridraw');
-  if(!e.hosting.production.release||e.hosting.production.release!==before.release)throw Error('APPROVED_RELEASE_ID_REQUIRED');
+  if(!e.hosting.production.release||canonicalProductionRelease(e.hosting.production.release)!==before.release)throw Error('APPROVED_RELEASE_ID_REQUIRED');
   console.log(await runCommonHostingCandidate({journal,api,evidenceRaw:raw,request:{mode:'production',site:'soridraw',sourceSha,filesSha256:e.hosting.preview.filesSha256,configSha256:e.hosting.production.configSha256,evidenceSha256:sha(raw),approval:process.env.APP738_APPROVAL,before:{version:before.version,release:before.release}},readCurrentPreviewSha:head,smokeProduction:async()=>await smoke('https://soridraw.web.app',null,item.appVersion)&&await smoke('https://soridraw.com',null,item.appVersion)}));
  }else throw Error('UNKNOWN_MODE');
 }

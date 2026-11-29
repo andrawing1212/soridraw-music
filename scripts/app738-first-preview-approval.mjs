@@ -1,6 +1,7 @@
 // Explicit first PREVIEW request; all values are treated as data.
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
-const REPO='andrawing1212/soridraw-music',SITE='soridraw-preview';
+const REPO='andrawing1212/soridraw-music';
+export const PREVIEW_COORDINATION='PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW';
 const fail=x=>{throw Error('APP738_FIRST_PREVIEW_HOLD_'+x)};
 export function firstPreviewApproval(env=process.env){
  if(env.GITHUB_REPOSITORY!==REPO||env.GITHUB_REPOSITORY_ID!=='1188157610'||env.GITHUB_REPOSITORY_OWNER_ID!=='268937716'||
@@ -8,7 +9,8 @@ export function firstPreviewApproval(env=process.env){
     env.GITHUB_EVENT_NAME!=='workflow_dispatch'||env.GITHUB_ACTOR_ID!=='268937716'||env.GITHUB_RUN_ATTEMPT!=='1'||
     env.APP738_FIRST_MODE!=='first-preview'||env.APP738_FIRST_APPROVAL!=='DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED'||
     !SHA.test(env.GITHUB_WORKFLOW_SHA||'')||env.GITHUB_SHA!==env.GITHUB_WORKFLOW_SHA)fail('CONTEXT');
- const x={main:env.GITHUB_WORKFLOW_SHA,source:env.APP738_FIRST_SOURCE,run:env.APP738_FIRST_RUN,
+ if(env.APP738_FIRST_COORDINATION!==PREVIEW_COORDINATION)fail('COORDINATION_AND_RESIDUAL_RISK_APPROVAL_REQUIRED');
+ const x={coordination:PREVIEW_COORDINATION,main:env.GITHUB_WORKFLOW_SHA,source:env.APP738_FIRST_SOURCE,run:env.APP738_FIRST_RUN,
   digest:env.APP738_FIRST_DIGEST,journal:env.APP738_FIRST_JOURNAL,
   before:{version:env.APP738_FIRST_BASE_VERSION,release:env.APP738_FIRST_BASE_RELEASE}};
  if(!SHA.test(x.source||'')||!SHA.test(x.journal||'')||!DIGEST.test(x.digest||'')||!/^[1-9][0-9]{0,15}$/.test(x.run||'')||

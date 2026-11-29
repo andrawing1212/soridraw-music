@@ -6,9 +6,9 @@ import {runFirstPreviewRelease} from './app738-first-preview-release.mjs';
 import {inspectPendingHostingOutcome} from './app738-hosting-writer-candidate.mjs';
 const s='a'.repeat(40),j='b'.repeat(40),m='c'.repeat(40),d='d'.repeat(64);
 const site='soridraw-preview',base={site,version:'sites/'+site+'/versions/oldv',release:'sites/'+site+'/releases/old',filesSha256:'1'.repeat(64),configSha256:'2'.repeat(64),config:{}};
-const e={GITHUB_REPOSITORY:'andrawing1212/soridraw-music',GITHUB_REPOSITORY_ID:'1188157610',GITHUB_REPOSITORY_OWNER_ID:'268937716',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'andrawing1212/soridraw-music/.github/workflows/app738-hosting-writer.yml@refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR_ID:'268937716',GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_SHA:m,GITHUB_SHA:m,APP738_FIRST_MODE:'first-preview',APP738_FIRST_APPROVAL:'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED',APP738_FIRST_SOURCE:s,APP738_FIRST_RUN:'123',APP738_FIRST_DIGEST:d,APP738_FIRST_JOURNAL:j,APP738_FIRST_BASE_VERSION:base.version,APP738_FIRST_BASE_RELEASE:base.release};
+const e={GITHUB_REPOSITORY:'andrawing1212/soridraw-music',GITHUB_REPOSITORY_ID:'1188157610',GITHUB_REPOSITORY_OWNER_ID:'268937716',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'andrawing1212/soridraw-music/.github/workflows/app738-hosting-writer.yml@refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR_ID:'268937716',GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_SHA:m,GITHUB_SHA:m,APP738_FIRST_MODE:'first-preview',APP738_FIRST_APPROVAL:'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED',APP738_FIRST_COORDINATION:'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW',APP738_FIRST_SOURCE:s,APP738_FIRST_RUN:'123',APP738_FIRST_DIGEST:d,APP738_FIRST_JOURNAL:j,APP738_FIRST_BASE_VERSION:base.version,APP738_FIRST_BASE_RELEASE:base.release};
 const x=firstPreviewApproval(e);
-for(const [k,v] of [['GITHUB_EVENT_NAME','workflow_run'],['GITHUB_ACTOR_ID','0'],['GITHUB_RUN_ATTEMPT','2'],['GITHUB_REF','refs/heads/preview'],['GITHUB_SHA',s],['APP738_FIRST_MODE','production'],['APP738_FIRST_APPROVAL',''],['APP738_FIRST_RUN','123;echo x'],['APP738_FIRST_DIGEST','x'],['APP738_FIRST_BASE_VERSION','sites/soridraw/versions/oldv']])assert.throws(()=>firstPreviewApproval({...e,[k]:v}),/HOLD/);
+for(const [k,v] of [['GITHUB_EVENT_NAME','workflow_run'],['GITHUB_ACTOR_ID','0'],['GITHUB_RUN_ATTEMPT','2'],['GITHUB_REF','refs/heads/preview'],['GITHUB_SHA',s],['APP738_FIRST_MODE','production'],['APP738_FIRST_APPROVAL',''],['APP738_FIRST_COORDINATION',''],['APP738_FIRST_COORDINATION','true'],['APP738_FIRST_RUN','123;echo x'],['APP738_FIRST_DIGEST','x'],['APP738_FIRST_BASE_VERSION','sites/soridraw/versions/oldv']])assert.throws(()=>firstPreviewApproval({...e,[k]:v}),/HOLD/);
 const run={id:123,head_sha:s,head_branch:'preview',head_repository:{id:1188157610},repository:{id:1188157610},path:'.github/workflows/app738-preview-artifact.yml',event:'workflow_dispatch',actor:{id:268937716},run_attempt:1,status:'completed',conclusion:'success'};
 await verifyFirstPreviewRun(x,async p=>{assert.equal(p,'/actions/runs/123');return run;});
 for(const delta of [{event:'push'},{head_sha:m},{run_attempt:2},{head_repository:{id:1}},{conclusion:'failure'}])await assert.rejects(()=>verifyFirstPreviewRun(x,async()=>({...run,...delta})),/BUILD_PROVENANCE/);
@@ -17,10 +17,12 @@ assert.deepEqual(refs,['preview','hosting-release-journal','main']);
 await assert.rejects(()=>verifyFirstPreviewRefs(x,async()=>({ref:'refs/heads/preview',object:{type:'commit',sha:m}})),/REF_DRIFT/);
 let network=0;const send=async()=>{network++;throw Error('unexpected network');};
 const api=createApp738FirstPreviewApi('synthetic',{env:e,send,exclusiveWriter:true,verifyExclusiveWriter:()=>true});
-assert.throws(()=>api.assertExclusiveReleaseAuthority(),/PREVIEW_EXCLUSIVE_WRITER_UNVERIFIED/);
-await assert.rejects(()=>api.stagePreview({},{}),/PREVIEW_EXCLUSIVE_WRITER_UNVERIFIED/);
-await assert.rejects(()=>api.releasePreview('sites/soridraw-preview/versions/newv','APP738 preview '+s),/PREVIEW_EXCLUSIVE_WRITER_UNVERIFIED/);
-await assert.rejects(()=>api.rollbackPreview(base.version),/PREVIEW_EXCLUSIVE_WRITER_UNVERIFIED/);
+assert.throws(()=>api.assertExclusiveReleaseAuthority(),/PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED/);
+assert.equal(api.assertCoordinatedPreviewAuthority(),true);
+assert.throws(()=>createApp738FirstPreviewApi('synthetic',{env:{...e,APP738_FIRST_COORDINATION:''},send,exclusiveWriter:true}),/COORDINATION_AND_RESIDUAL_RISK_APPROVAL_REQUIRED/);
+await assert.rejects(()=>api.stagePreview({},{}),/PREVIEW_STAGE_SCOPE/);
+await assert.rejects(()=>api.releasePreview('sites/soridraw-preview/versions/newv','APP738 preview '+s),/PREVIEW_RELEASE_SCOPE/);
+await assert.rejects(()=>api.rollbackPreview(base.version),/PREVIEW_ROLLBACK_OWNERSHIP_REQUIRED/);
 await assert.rejects(()=>api.clone('sites/soridraw-preview/versions/newv'),/PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED/);
 await assert.rejects(()=>api.release('sites/soridraw/versions/newv','APP738 rollback to newv'),/PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED/);
 await assert.rejects(()=>api.rollbackPreview('sites/soridraw-preview/versions/other'),/BASELINE_MISMATCH/);
@@ -31,7 +33,7 @@ function fixture({foreign=false,badBaseline=false,staleJournal=false,loseAck=fal
  let live=structuredClone(base),state={schema:1,phase:'idle'},id=staleJournal?m:j,n=0,writes=[];
  const target={...base,version:'sites/'+site+'/versions/newv',release:'sites/'+site+'/releases/new',filesSha256:bundle.filesSha256};
  const journal={read:()=>({sha:id,state}),compareAppend:(prev,next)=>{assert.equal(prev,id);state=structuredClone(next);id=(++n).toString(16).padStart(40,'0');return id;}};
- const api={assertExclusiveReleaseAuthority:async()=>!(denyAfterStage&&writes.includes('stage')||denyAfterRelease&&writes.includes('release')),snapshotLive:async()=>live,live:async()=>live,
+ const api={assertCoordinatedPreviewAuthority:async()=>!(denyAfterStage&&writes.includes('stage')||denyAfterRelease&&writes.includes('release')),snapshotLive:async()=>live,live:async()=>live,
   snapshotVersion:async v=>v===base.version?{...base,...(badBaseline?{filesSha256:'9'.repeat(64)}:{})}:target,
   stagePreview:async()=>{assert.equal(state.checkpoints.at(-1).kind,'stage-intent');writes.push('stage');return target.version;},
   releasePreview:async()=>{assert.equal(state.checkpoints.at(-1).kind,'release-intent');writes.push('release');live=target;if(loseAck)throw Error('lost ACK');return {name:live.release,version:{name:live.version}};},
@@ -45,8 +47,8 @@ f=fixture({foreign:true});await assert.rejects(()=>runFirstPreviewRelease(f.args
 f=fixture({loseAck:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/lost ACK/);assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'pending');
 for(const opts of [{badBaseline:true},{staleJournal:true}]){f=fixture(opts);await assert.rejects(()=>runFirstPreviewRelease(f.args),/HOLD/);assert.deepEqual(f.writes,[]);}
 f=fixture();await assert.rejects(()=>runFirstPreviewRelease({...f.args,approved:{...x,before:{...x.before,release:'sites/'+site+'/releases/foreign'}}}),/BASELINE_DRIFT/);assert.deepEqual(f.writes,[]);
-f=fixture({denyAfterStage:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/EXCLUSIVE_WRITER_UNVERIFIED/);assert.deepEqual(f.writes,['stage']);assert.equal(f.state().phase,'pending');
-f=fixture({denyAfterRelease:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/EXCLUSIVE_WRITER_UNVERIFIED/);assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'pending');
+f=fixture({denyAfterStage:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/COORDINATED_WRITER_UNVERIFIED/);assert.deepEqual(f.writes,['stage']);assert.equal(f.state().phase,'pending');
+f=fixture({denyAfterRelease:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/COORDINATED_WRITER_UNVERIFIED/);assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'pending');
 f=fixture({restoreSmoke:false});await assert.rejects(()=>runFirstPreviewRelease(f.args),/ROLLBACK_DOMAIN_UNVERIFIED/);assert.deepEqual(f.writes,['stage','release','rollback']);assert.equal(f.state().phase,'pending');
 const current={name:'sites/'+site+'/channels/live',release:{name:base.release,version:{name:base.version}},releases:[{name:'sites/'+site+'/releases/foreign',version:{name:'sites/'+site+'/versions/newv'}}]};
 const liveApi=response=>createApp738HostingApi('synthetic',{send:async(url,opts)=>{
@@ -64,4 +66,5 @@ assert.match(wf,/Hard HOLD before auth, artifacts or journal writes\n\s+if: inpu
 assert.ok(wf.indexOf('check-bundle "$RUNNER_TEMP/app738-bundle/preview-bundle.json"')<wf.indexOf('google-github-actions/auth@'));
 assert.ok(wf.indexOf('check-run')<wf.indexOf('actions/download-artifact@'));
 assert.match(wf,/node scripts\/app738-first-preview-cli\.mjs release/);
-console.log('APP738_FIRST_PREVIEW_EXCLUSIVE_WRITER_HOLD_LIVE_CHANNEL_ROLLBACK_DOMAIN=PASS_SYNTHETIC');
+assert.match(wf,/inputs\.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW'/);
+console.log('APP738_FIRST_PREVIEW_COORDINATED_AUTHORITY_LIVE_CHANNEL_ROLLBACK_DOMAIN=PASS_SYNTHETIC');

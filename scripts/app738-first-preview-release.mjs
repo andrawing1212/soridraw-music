@@ -7,7 +7,7 @@ const fail=x=>{throw Error('APP738_FIRST_PREVIEW_HOLD_'+x)};
 const exact=(a,b)=>a?.site===SITE&&a.version===b?.version&&a.release===b?.release;
 const contents=(a,b)=>a?.site===SITE&&a.filesSha256===b?.filesSha256&&a.configSha256===b?.configSha256;
 export async function runFirstPreviewRelease({approved,journal,api,bundle,readCurrentPreviewSha,smoke,readBaselineSmoke,smokeRestored}){
- const authority=async()=>{if(await api.assertExclusiveReleaseAuthority()!==true)fail('EXCLUSIVE_WRITER_UNVERIFIED');};
+ const authority=async()=>{if(await api.assertCoordinatedPreviewAuthority()!==true)fail('COORDINATED_WRITER_UNVERIFIED');};
  await authority();
  if(bundle.evidenceSha256!==approved.digest)fail('AUTHORITY_OR_BUNDLE');
  if(typeof readBaselineSmoke!=='function'||typeof smokeRestored!=='function')fail('ROLLBACK_DOMAIN_PROOF_REQUIRED');

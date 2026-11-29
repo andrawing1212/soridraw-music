@@ -57,6 +57,6 @@ async function main(){
  const pushToken=process.env.HOSTING_JOURNAL_APP_TOKEN;if(!pushToken)fail('JOURNAL_TOKEN');
  const journal=createHostingJournal({cwd:process.cwd(),pushToken});
  const result=await runFirstPreviewRelease({approved:x,journal,api,bundle,readCurrentPreviewSha:async()=>ref('preview'),smoke,readBaselineSmoke:readDomainResponse,smokeRestored:smoke});
- console.log(JSON.stringify(result));
+ console.log(JSON.stringify({...result,externalWriterExclusionVerified:false,authority:'COORDINATED_PREVIEW_ONLY'}));
 }
 main().catch(e=>{console.error(String(e.message||e).replace(/Bearer \S+/g,'Bearer [REDACTED]'));process.exitCode=2;});

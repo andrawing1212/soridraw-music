@@ -13,6 +13,7 @@ on:
         options: [inventory]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: soridraw-release-controller
   cancel-in-progress: false
@@ -29,6 +30,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: preview-bundle-918c28e54c5afb4d5697d407d6ae7f6b23476cf1-1
+          run-id: 46296419915
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/approved-bundle
+      - name: Verify exact static bundle before authentication
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import {gzipSync} from 'node:zlib';
+          import assert from 'node:assert/strict';
+          const sha=x=>createHash('sha256').update(x).digest('hex');
+          const raw=readFileSync(process.env.RUNNER_TEMP+'/approved-bundle/preview-bundle.json','utf8');
+          assert.equal(sha(raw),'140f92e0de310b2828fc2b51bebcbfadaa591bdf2c7659427bde8de5da0dc351');
+          const b=JSON.parse(raw);
+          assert.equal(b.sourceSha,'918c28e54c5afb4d5697d407d6ae7f6b23476cf1');
+          const rows=b.files.map(f=>{const bytes=Buffer.from(f.data,'base64');assert.equal(sha(bytes),f.rawSha256);return [f.path,sha(gzipSync(bytes,{level:9})),f.rawSha256];}).sort(([a],[b])=>a.localeCompare(b));
+          assert.equal(sha(JSON.stringify(rows.map(r=>r.slice(0,2)))),'126efd9a2bfa54ea81e5084253e85f66f19ca215253954dd3463cb45b5bd5ad4');
+          writeFileSync(process.env.RUNNER_TEMP+'/expected-files.json',JSON.stringify(rows));
+          NODE
       - name: Authenticate existing Hosting Viewer credential (no new IAM)
         id: auth
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
@@ -45,6 +71,7 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
           const root='https://firebasehosting.googleapis.com/v1beta1/';
           const site='soridraw-preview';
           const channel='sites/'+site+'/channels/live';
@@ -85,4 +112,29 @@ jobs:
           const filesSha256=digest(rows),configSha256=digest(v.config);
           assert.deepEqual(identity(await get(channel)),a);
           console.log(JSON.stringify({status:'PASS_READ_ONLY',site,...a,versionStatus:v.status,filesSha256,configSha256,assetCount:rows.length,retainedReleaseCount:first.retainedReleaseCount??null,hostingWrites:0},null,2));
+          // Inspect only the two failed staging windows, no server mutations.
+          const expected=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/expected-files.json','utf8'));
+          const want=new Map(expected.map(r=>[r[0],r]));
+          const list=await get('sites/'+site+'/versions?pageSize=100');
+          const start=Date.parse('2026-11-29T18:56:00Z'),end=Date.parse('2026-11-29T19:16:10Z');
+          const versions=(list.versions||[]).filter(x=>Date.parse(x.createTime)>=start&&Date.parse(x.createTime)<=end);
+          console.log(JSON.stringify({stageCandidates:versions.map(x=>({name:x.name,status:x.status,createTime:x.createTime,finalizeTime:x.finalizeTime,fileCount:x.fileCount})),morePages:!!list.nextPageToken}));
+          for(const item of versions){
+            assert.match(item.name,/^sites\/soridraw-preview\/versions\/[A-Za-z0-9_-]{4,128}$/);
+            const info=await get(item.name);
+            let files=[],next='',n=0;
+            do{
+              assert.ok(++n<=50);
+              const resp=await get(item.name+'/files?pageSize=1000'+(next?'&pageToken='+encodeURIComponent(next):''));
+              files.push(...(resp.files||[]));
+              next=String(resp.nextPageToken||'');
+            }while(next);
+            const actual=new Map(files.map(f=>[f.path,f]));
+            const missing=expected.filter(r=>!actual.has(r[0])).map(r=>r[0]);
+            const extra=files.filter(f=>!want.has(f.path)).map(f=>f.path);
+            const mismatch=files.filter(f=>want.has(f.path)&&f.hash!==want.get(f.path)[1]).map(f=>({path:f.path,server:f.hash,gzip:want.get(f.path)[1],raw:want.get(f.path)[2],status:f.status}));
+            const serverRows=files.map(f=>[f.path,f.hash]).sort(([x],[y])=>x.localeCompare(y));
+            console.log(JSON.stringify({name:item.name,status:info.status,fileCount:files.length,expectedCount:expected.length,filesSha256:digest(serverRows),expectedFilesSha256:'126efd9a2bfa54ea81e5084253e85f66f19ca215253954dd3463cb45b5bd5ad4',configSha256:digest(info.config),baselineConfigSha256:configSha256,configMatches:digest(info.config)===configSha256,missing,extra,mismatch},null,2));
+          }
+          assert.deepEqual(identity(await get(channel)),a);
           NODE

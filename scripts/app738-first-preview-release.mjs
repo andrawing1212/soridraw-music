@@ -53,6 +53,12 @@ export async function runFirstPreviewRelease({approved,journal,api,bundle,readCu
  const req={mode:'preview',site:SITE,stageFromBundle:true,sourceSha:approved.source,filesSha256:expectedPreviewServingDigest(bundle,before),
   configSha256:before.configSha256,evidenceSha256:bundle.evidenceSha256,before:{version:before.version,release:before.release}};
  const target={site:SITE,filesSha256:req.filesSha256,configSha256:req.configSha256};
+ const drill=approved.rollbackDrill===true;
+ // A planned rollback drill never serves a different app or intentionally
+ // fails health checks. It uses the exact already-active content and config.
+ if(drill&&(!contents(before,target)||approved.baselineFiles!==before.filesSha256||
+    approved.baselineConfig!==before.configSha256||
+    baselineSmoke.indexSha!==bundle.indexSha||baselineSmoke.version!==bundle.version))fail('DRILL_IDENTICAL_CONTENT_REQUIRED');
  const checkBase=async()=>{await authority();if(await readCurrentPreviewSha()!==approved.source||!exact(await api.live(SITE),before))fail('SOURCE_OR_BASELINE_DRIFT');};
  return runHostingWriterCandidate({journal:pinnedJournal,request:req,guardedMutationProtocol:true,
  async execute(_req,checkpoint){
@@ -70,7 +76,7 @@ export async function runFirstPreviewRelease({approved,journal,api,bundle,readCu
   const actual=await api.snapshotLive(SITE);
   if(!exact(actual,owned)||!contents(actual,target))fail('UNOWNED_OR_UNVERIFIED_RELEASE');
   let healthy=false;try{healthy=await smoke(bundle)===true;}catch{}
-  if(!healthy){
+  if(!healthy||drill){
    // Only an acknowledged, still-owned exact release may be rolled back.
    const current=await api.snapshotLive(SITE),restore=await api.snapshotVersion(before.version);
    if(!exact(current,owned)||!contents(current,target)||restore.version!==before.version||!contents(restore,before))fail('ROLLBACK_FOREIGN_OR_BASELINE_DRIFT');
@@ -87,7 +93,10 @@ export async function runFirstPreviewRelease({approved,journal,api,bundle,readCu
    await authority();
    const final=await api.snapshotLive(SITE);
    if(!exact(final,{version:before.version,release:rolled.name})||!contents(final,before))fail('ROLLBACK_FINAL_DRIFT');
-   // Preserve pending evidence for independent reconciliation, never unlock.
+   // Ordinary failed deployment remains pending even after safe recovery.
+   // Only an explicitly planned, healthy identical-content drill can finish
+   // as success, with both physical release receipts preserved in the journal.
+   if(drill&&healthy)return {version:before.version,release:rolled.name};
    fail('ROLLED_BACK_REVIEW_REQUIRED');
   }
   return owned;

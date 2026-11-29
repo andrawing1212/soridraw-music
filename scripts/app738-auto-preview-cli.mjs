@@ -86,6 +86,16 @@ async function main(){
  const result=await runFirstPreviewRelease({approved,journal,api,bundle,readCurrentPreviewSha:async()=>{
    refs(ctx);return ctx.source;
  },smoke,readBaselineSmoke:baselineSmoke,smokeRestored:smoke});
- console.log(JSON.stringify({...result,externalWriterExclusionVerified:false,authority:'STANDING_COORDINATED_PREVIEW_ONLY'}));
+ if(approved.rollbackDrill){
+   const final=journal.read(),receipt=final.state;
+   if(receipt.phase!=='idle'||receipt.lastAttempt!==result.attempt||
+      receipt.checkpoints?.at(-1)?.kind!=='rollback-ack'||receipt.result?.version!==approved.before.version||
+      receipt.result?.release!==receipt.checkpoints.at(-1).release||receipt.result?.release===approved.before.release||
+      receipt.result?.filesSha256!==approved.baselineFiles||receipt.result?.configSha256!==approved.baselineConfig)
+     fail('DRILL_FINAL_RECEIPT');
+   console.log(JSON.stringify({status:'PREVIEW_IDENTICAL_CONTENT_PHYSICAL_ROLLBACK_PASS',journalSha:final.sha,
+     version:receipt.result.version,release:receipt.result.release,checkpoints:receipt.checkpoints.map(x=>x.kind),
+     externalWriterExclusionVerified:false,productionTouched:false,testTouched:false}));
+ }else console.log(JSON.stringify({...result,externalWriterExclusionVerified:false,authority:'STANDING_COORDINATED_PREVIEW_ONLY'}));
 }
 main().catch(e=>{console.error(String(e.message||e).replace(/Bearer \S+/g,'Bearer [REDACTED]'));process.exitCode=2;});

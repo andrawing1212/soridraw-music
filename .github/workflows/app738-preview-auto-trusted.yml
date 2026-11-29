@@ -29,27 +29,20 @@ jobs:
     timeout-minutes: 15
     environment: hosting-writer
     env:
-      APP738_CONTROLLER_SHA: '40f75a61c288b1776c9178c53d5fc3500d2e8e7c'
+      APP738_CONTROLLER_SHA: '9cca41852818f44b7cd1c3682ab180e82830c29b'
       APP738_AUTO_PREVIEW_COORDINATION: ${{ vars.APP738_AUTO_PREVIEW_COORDINATION }}
       GH_REF_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '40f75a61c288b1776c9178c53d5fc3500d2e8e7c'
+          ref: '9cca41852818f44b7cd1c3682ab180e82830c29b'
           fetch-depth: 0
           persist-credentials: true
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Download exact completed producer artifact as data
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: preview-bundle-${{ github.event.workflow_run.head_sha }}-1
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/app738-bundle
-      - name: Verify immutable controller, producer, exact artifact and idle receipt before auth
-        run: node scripts/app738-auto-preview-cli.mjs check "$RUNNER_TEMP/app738-bundle/preview-bundle.json"
+      - name: Verify immutable controller, producer, exact artifact ID and raw ZIP SHA256, and idle receipt before auth
+        run: node scripts/app738-auto-preview-cli.mjs check "$RUNNER_TEMP/app738-bundle.zip"
       - name: Authenticate existing keyless Hosting writer
         id: writer-auth
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
@@ -73,4 +66,4 @@ jobs:
         env:
           FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
           HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
-        run: node scripts/app738-auto-preview-cli.mjs release "$RUNNER_TEMP/app738-bundle/preview-bundle.json"
+        run: node scripts/app738-auto-preview-cli.mjs release "$RUNNER_TEMP/app738-bundle.zip"

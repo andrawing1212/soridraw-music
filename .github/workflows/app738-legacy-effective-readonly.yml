@@ -1,61 +1,12 @@
-name: APP738 legacy effective permissions (one-shot read only)
+# Retired after read-only evidence collection; no credentials, no push trigger.
+# Historical runs 46282340595, 46282471410 and 46282887341 retain exact executed source.
+name: APP738 legacy effective permissions (retired)
 on:
-  push:
-    branches: [audit/app738-legacy-effective-permissions-20261129]
-    paths: ['.github/workflows/app738-legacy-effective-readonly.yml']
+  workflow_dispatch:
 permissions: {}
 jobs:
-  inspect:
-    if: >-
-      github.repository_id == '1188157610' &&
-      github.repository_owner_id == '268937716' &&
-      github.ref == 'refs/heads/audit/app738-legacy-effective-permissions-20261129' &&
-      github.event_name == 'push' && github.run_attempt == 1 &&
-      github.sha == github.workflow_sha
+  retired:
+    if: ${{ false }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
     steps:
-      - name: Confirm existing credential identity without exposing it
-        env:
-          LEGACY_CREDENTIAL: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-        run: |
-          node -e "const c=JSON.parse(process.env.LEGACY_CREDENTIAL); if(c.type!=='service_account'||c.client_email!=='github-action-1188157610@soridraw.iam.gserviceaccount.com')process.exit(2); console.log('EXPECTED_LEGACY_IDENTITY=PASS')"
-      - name: Authenticate existing legacy account, no credential file
-        id: legacy
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-          token_format: access_token
-          access_token_lifetime: 600s
-          create_credentials_file: false
-          export_environment_variables: false
-      - name: Query effective permissions only; no writes or token delegation
-        env:
-          TOKEN: ${{ steps.legacy.outputs.access_token }}
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          const p='soridraw', legacy='github-action-1188157610@'+p+'.iam.gserviceaccount.com';
-          const token=process.env.TOKEN;
-          assert.ok(token);
-          const headers={Authorization:'Bearer '+token,'Content-Type':'application/json','X-Goog-User-Project':p};
-          // New finding only: Cloud Functions Developer includes Cloud Run mutation/exec.
-          // Inspect existing service activation and ability to enable it. No service invocation.
-          let unknown=0;
-          async function read(label,url,options={}){
-            try {
-              const res=await fetch(url,{...options,headers,redirect:'error',signal:AbortSignal.timeout(15000)});
-              if(!res.ok){console.log(JSON.stringify({label,http:res.status}));unknown++;return null;}
-              return await res.json();
-            }catch(e){console.log(JSON.stringify({label,error:e.name}));unknown++;return null;}
-          }
-          const perms=['serviceusage.services.enable','serviceusage.services.get','run.services.sshRoot','run.jobs.runWithOverrides','run.jobs.sshRoot','artifactregistry.repositories.uploadArtifacts','cloudfunctions.functions.create','cloudfunctions.functions.update'];
-          const caps=await read('EXTRA_CAPABILITIES','https://cloudresourcemanager.googleapis.com/v1/projects/'+p+':testIamPermissions',{method:'POST',body:JSON.stringify({permissions:perms})});
-          if(caps)console.log(JSON.stringify({label:'EXTRA_CAPABILITIES',tested:perms,granted:caps.permissions??[]}));
-          for(const api of ['run.googleapis.com','cloudfunctions.googleapis.com','appengine.googleapis.com','cloudbuild.googleapis.com','artifactregistry.googleapis.com']){
-            const service=await read(api,'https://serviceusage.googleapis.com/v1/projects/450781969193/services/'+api);
-            if(service)console.log(JSON.stringify({label:'SERVICE_STATE',api,state:service.state}));
-          }
-          console.log('APP738_NEW_FINDING_METADATA='+(unknown?'INCOMPLETE':'COLLECTED')+'; MUTATION_CALLS=0; AUTHORITY_HOLD_UNCHANGED');
-          if(unknown)process.exitCode=1;
-          NODE
+      - run: exit 2

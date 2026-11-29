@@ -153,8 +153,11 @@ let recovery=recoveryFixture();const receipt=await reconcileStageAbort(recovery.
 for(const opts of [{drift:true},{late:true},{record:{...oldRecord,sha:m}}]){
  recovery=recoveryFixture(opts);await assert.rejects(()=>reconcileStageAbort(recovery.args),/HOLD/);assert.equal(recovery.writes(),0);
 }
-const reconcileJob=wf.slice(wf.indexOf('  reconcile-first-preview-stage:'));
+const reconcileJob=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
 assert.match(reconcileJob,/inputs\.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46297992497'/);
 assert.ok(reconcileJob.indexOf('app738-stage-abort-cli.mjs check')<reconcileJob.indexOf('google-github-actions/auth@'));
+assert.match(reconcileJob,/Run trusted Hosting-only controller\n\s+if: inputs.mode != 'reconcile-first-preview-stage'/);
+assert.match(reconcileJob,/Append exact reviewed abort receipt, no Hosting write\n\s+if: inputs.mode == 'reconcile-first-preview-stage'/);
 assert.match(reconcileJob,/app738-stage-abort-cli\.mjs reconcile/);
+assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,1);
 console.log('APP738_EXACT_FAILED_STAGE_JOURNAL_RECONCILIATION=PASS_SYNTHETIC');

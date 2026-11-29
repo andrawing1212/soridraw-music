@@ -72,6 +72,9 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.actor_id == '268937716' &&
         ((inputs.mode == 'production' && inputs.production_approval == 'DEPLOY_PRODUCTION') ||
          (inputs.mode == 'first-preview' && inputs.preview_approval == 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED' &&
+          inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW') ||
+         (inputs.mode == 'reconcile-first-preview-stage' &&
+          inputs.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46297992497' &&
           inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -100,7 +103,7 @@ jobs:
         with:
           node-version: 22
       - name: Hard HOLD before auth, artifacts or journal writes
-        if: inputs.mode != 'first-preview'
+        if: inputs.mode != 'first-preview' && inputs.mode != 'reconcile-first-preview-stage'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
@@ -124,6 +127,11 @@ jobs:
         env:
           GH_REF_TOKEN: ${{ github.token }}
         run: node scripts/app738-first-preview-cli.mjs check-bundle "$RUNNER_TEMP/app738-bundle/preview-bundle.json"
+      - name: Validate exact terminal failed stage and pending journal before auth
+        if: inputs.mode == 'reconcile-first-preview-stage'
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+        run: node scripts/app738-stage-abort-cli.mjs check
       - name: Authenticate only new keyless writer
         id: writer-auth
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
@@ -144,6 +152,7 @@ jobs:
           repositories: soridraw-music
           permission-contents: write
       - name: Run trusted Hosting-only controller
+        if: inputs.mode != 'reconcile-first-preview-stage'
         env:
           FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
           HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
@@ -159,6 +168,13 @@ jobs:
           else
             node scripts/app738-wif-writer-cli.mjs production
           fi
+      - name: Append exact reviewed abort receipt, no Hosting write
+        if: inputs.mode == 'reconcile-first-preview-stage'
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+          FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
+          HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
+        run: node scripts/app738-stage-abort-cli.mjs reconcile
 
   journal-proof:
     if: >-
@@ -203,61 +219,3 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/app738-journal-app-proof.mjs
-
-  reconcile-first-preview-stage:
-    if: >-
-      github.repository_id == '1188157610' &&
-      github.repository_owner_id == '268937716' &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
-      github.actor_id == '268937716' && github.run_attempt == 1 &&
-      inputs.mode == 'reconcile-first-preview-stage' &&
-      inputs.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46297992497' &&
-      inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    environment: hosting-writer
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-    env:
-      APP738_FIRST_MODE: ${{ inputs.mode }}
-      APP738_FIRST_APPROVAL: ${{ inputs.preview_approval }}
-      APP738_FIRST_COORDINATION: ${{ inputs.preview_coordination }}
-      GH_REF_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.workflow_sha }}
-          fetch-depth: 0
-          persist-credentials: true
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-      - name: Validate exact terminal failed stage and pending journal before auth
-        run: node scripts/app738-stage-abort-cli.mjs check
-      - name: Authenticate existing keyless writer for GET only
-        id: read-auth
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          workload_identity_provider: projects/450781969193/locations/global/workloadIdentityPools/soridraw-hosting-github/providers/app738-writer
-          service_account: soridraw-hosting-writer@soridraw.iam.gserviceaccount.com
-          token_format: access_token
-          access_token_lifetime: 600s
-          create_credentials_file: false
-          export_environment_variables: false
-      - name: Mint repository-scoped journal App token
-        id: journal-auth
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
-        with:
-          app-id: '5968461'
-          private-key: ${{ secrets.HOSTING_JOURNAL_APP_PRIVATE_KEY }}
-          owner: andrawing1212
-          repositories: soridraw-music
-          permission-contents: write
-      - name: Append exact reviewed abort receipt, no Hosting write
-        env:
-          FIREBASE_ACCESS_TOKEN: ${{ steps.read-auth.outputs.access_token }}
-          HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
-        run: node scripts/app738-stage-abort-cli.mjs reconcile

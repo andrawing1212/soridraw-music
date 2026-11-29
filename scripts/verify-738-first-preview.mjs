@@ -16,23 +16,27 @@ let refs=[];await verifyFirstPreviewRefs(x,async p=>{const name=p.split('/').at(
 assert.deepEqual(refs,['preview','hosting-release-journal','main']);
 await assert.rejects(()=>verifyFirstPreviewRefs(x,async()=>({ref:'refs/heads/preview',object:{type:'commit',sha:m}})),/REF_DRIFT/);
 let network=0;const send=async()=>{network++;throw Error('unexpected network');};
-const api=createApp738FirstPreviewApi('synthetic',{env:e,send});
+const api=createApp738FirstPreviewApi('synthetic',{env:e,send,exclusiveWriter:true,verifyExclusiveWriter:()=>true});
+assert.throws(()=>api.assertExclusiveReleaseAuthority(),/PREVIEW_EXCLUSIVE_WRITER_UNVERIFIED/);
+await assert.rejects(()=>api.stagePreview({},{}),/PREVIEW_EXCLUSIVE_WRITER_UNVERIFIED/);
+await assert.rejects(()=>api.releasePreview('sites/soridraw-preview/versions/newv','APP738 preview '+s),/PREVIEW_EXCLUSIVE_WRITER_UNVERIFIED/);
+await assert.rejects(()=>api.rollbackPreview(base.version),/PREVIEW_EXCLUSIVE_WRITER_UNVERIFIED/);
 await assert.rejects(()=>api.clone('sites/soridraw-preview/versions/newv'),/PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED/);
 await assert.rejects(()=>api.release('sites/soridraw/versions/newv','APP738 rollback to newv'),/PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED/);
 await assert.rejects(()=>api.rollbackPreview('sites/soridraw-preview/versions/other'),/BASELINE_MISMATCH/);
 await assert.rejects(()=>createApp738HostingApi('synthetic',{send,firstPreview:x}).releasePreview('sites/soridraw-preview/versions/newv','APP738 preview '+s),/PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED/);
 assert.equal(network,0);
 const bundle={evidenceSha256:d,filesSha256:'3'.repeat(64)};
-function fixture({foreign=false,badBaseline=false,staleJournal=false,loseAck=false}={}){
+function fixture({foreign=false,badBaseline=false,staleJournal=false,loseAck=false,denyAfterStage=false,denyAfterRelease=false,restoreSmoke=true}={}){
  let live=structuredClone(base),state={schema:1,phase:'idle'},id=staleJournal?m:j,n=0,writes=[];
  const target={...base,version:'sites/'+site+'/versions/newv',release:'sites/'+site+'/releases/new',filesSha256:bundle.filesSha256};
  const journal={read:()=>({sha:id,state}),compareAppend:(prev,next)=>{assert.equal(prev,id);state=structuredClone(next);id=(++n).toString(16).padStart(40,'0');return id;}};
- const api={assertExclusiveReleaseAuthority:async()=>true,snapshotLive:async()=>live,live:async()=>live,
+ const api={assertExclusiveReleaseAuthority:async()=>!(denyAfterStage&&writes.includes('stage')||denyAfterRelease&&writes.includes('release')),snapshotLive:async()=>live,live:async()=>live,
   snapshotVersion:async v=>v===base.version?{...base,...(badBaseline?{filesSha256:'9'.repeat(64)}:{})}:target,
   stagePreview:async()=>{assert.equal(state.checkpoints.at(-1).kind,'stage-intent');writes.push('stage');return target.version;},
   releasePreview:async()=>{assert.equal(state.checkpoints.at(-1).kind,'release-intent');writes.push('release');live=target;if(loseAck)throw Error('lost ACK');return {name:live.release,version:{name:live.version}};},
   rollbackPreview:async v=>{assert.equal(v,base.version);assert.equal(state.checkpoints.at(-1).kind,'rollback-intent');writes.push('rollback');live={...base,release:'sites/'+site+'/releases/restored'};return {name:live.release,version:{name:live.version}};}};
- const args={approved:x,journal,api,bundle,readCurrentPreviewSha:async()=>s,smoke:async()=>{if(foreign)live={...live,release:'sites/'+site+'/releases/foreign'};return false;}};
+ const args={approved:x,journal,api,bundle,readCurrentPreviewSha:async()=>s,readBaselineSmoke:async()=>({indexSha:'4'.repeat(64),version:'old-app'}),smokeRestored:async b=>{assert.deepEqual(b,{indexSha:'4'.repeat(64),version:'old-app'});return restoreSmoke;},smoke:async()=>{if(foreign)live={...live,release:'sites/'+site+'/releases/foreign'};return false;}};
  return {args,writes,state:()=>state,record:()=>journal.read(),live:()=>live};
 }
 let f=fixture();await runFirstPreviewRelease({...f.args,smoke:async()=>true});assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'idle');
@@ -41,10 +45,23 @@ f=fixture({foreign:true});await assert.rejects(()=>runFirstPreviewRelease(f.args
 f=fixture({loseAck:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/lost ACK/);assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'pending');
 for(const opts of [{badBaseline:true},{staleJournal:true}]){f=fixture(opts);await assert.rejects(()=>runFirstPreviewRelease(f.args),/HOLD/);assert.deepEqual(f.writes,[]);}
 f=fixture();await assert.rejects(()=>runFirstPreviewRelease({...f.args,approved:{...x,before:{...x.before,release:'sites/'+site+'/releases/foreign'}}}),/BASELINE_DRIFT/);assert.deepEqual(f.writes,[]);
+f=fixture({denyAfterStage:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/EXCLUSIVE_WRITER_UNVERIFIED/);assert.deepEqual(f.writes,['stage']);assert.equal(f.state().phase,'pending');
+f=fixture({denyAfterRelease:true});await assert.rejects(()=>runFirstPreviewRelease(f.args),/EXCLUSIVE_WRITER_UNVERIFIED/);assert.deepEqual(f.writes,['stage','release']);assert.equal(f.state().phase,'pending');
+f=fixture({restoreSmoke:false});await assert.rejects(()=>runFirstPreviewRelease(f.args),/ROLLBACK_DOMAIN_UNVERIFIED/);assert.deepEqual(f.writes,['stage','release','rollback']);assert.equal(f.state().phase,'pending');
+const current={name:'sites/'+site+'/channels/live',release:{name:base.release,version:{name:base.version}},releases:[{name:'sites/'+site+'/releases/foreign',version:{name:'sites/'+site+'/versions/newv'}}]};
+const liveApi=response=>createApp738HostingApi('synthetic',{send:async(url,opts)=>{
+ assert.equal(url,'https://firebasehosting.googleapis.com/v1beta1/sites/'+site+'/channels/live');assert.equal(opts.method,'GET');
+ return {ok:true,json:async()=>response};
+}});
+assert.deepEqual(await liveApi(current).live(site),{site,release:base.release,version:base.version});
+for(const response of [{...current,release:undefined},{...current,name:'sites/soridraw/channels/live'},{...current,release:{...current.release,name:'sites/soridraw/releases/foreign'}},{...current,release:{...current.release,version:{name:'sites/soridraw/versions/foreign'}}}])await assert.rejects(()=>liveApi(response).live(site),/HOLD/);
+const cli=readFileSync('scripts/app738-first-preview-cli.mjs','utf8');
+assert.match(cli,/if\(mode==='check-bundle'\)\{[^\n]*assertApp738FirstPreviewWriteAuthority\(\)/);
+assert.match(cli,/if\(mode!=='release'\)fail\('MODE'\);\n assertApp738FirstPreviewWriteAuthority\(\)/);
 const wf=readFileSync('.github/workflows/app738-hosting-writer.yml','utf8');
 assert.match(wf,/inputs\.mode == 'first-preview' && inputs\.preview_approval == 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED'/);
 assert.match(wf,/Hard HOLD before auth, artifacts or journal writes\n\s+if: inputs\.mode != 'first-preview'/);
 assert.ok(wf.indexOf('check-bundle "$RUNNER_TEMP/app738-bundle/preview-bundle.json"')<wf.indexOf('google-github-actions/auth@'));
 assert.ok(wf.indexOf('check-run')<wf.indexOf('actions/download-artifact@'));
 assert.match(wf,/node scripts\/app738-first-preview-cli\.mjs release/);
-console.log('APP738_FIRST_PREVIEW_EXPLICIT_PINS_PRODUCTION_HOLD_OWNED_ROLLBACK=PASS_SYNTHETIC');
+console.log('APP738_FIRST_PREVIEW_EXCLUSIVE_WRITER_HOLD_LIVE_CHANNEL_ROLLBACK_DOMAIN=PASS_SYNTHETIC');

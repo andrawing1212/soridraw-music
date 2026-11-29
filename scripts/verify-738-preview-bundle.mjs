@@ -110,7 +110,7 @@ console.log('APP738_JOURNAL_PROOF_RERUN_DENIED=PASS_SYNTHETIC');
 // Actions #46178373025. The cutover candidate must not mint prospective
 // writer tokens through that proof after role elevation.
 assert.doesNotMatch(wf,/wif-main-readonly|id: wif-main|steps\.wif-main\.outputs/);
-assert.match(wf,/options: \[journal-proof, production, first-preview, reconcile-first-preview-release\]/);
+assert.match(wf,/options: \[journal-proof, production, first-preview, reconcile-first-preview-release, preview-rollback-drill\]/);
 const writerOnly=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
 assert.equal((writerOnly.match(/^\s*id-token: write\s*$/gm)||[]).length,1);
 assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,1);
@@ -124,7 +124,8 @@ await import('./verify-738-first-preview.mjs');
 
 await import('./verify-738-auto-preview.mjs');
 
-const autoCaller=wf.slice(wf.indexOf('  auto-preview:'),wf.indexOf('  writer:'));
+const autoCaller=wf.slice(wf.indexOf('  auto-preview:'),wf.indexOf('  preview-rollback-drill:'));
+const drillCaller=wf.slice(wf.indexOf('  preview-rollback-drill:'),wf.indexOf('  writer:'));
 const trustedAuto=readFileSync('.github/workflows/app738-preview-auto-trusted.yml','utf8');
 assert.match(autoCaller,/github.event_name == 'workflow_run'/);
 assert.match(autoCaller,/vars.APP738_AUTO_PREVIEW_COORDINATION == 'STANDING_PREVIEW_CONTROLLER_ONLY_ACCEPT_NONATOMIC_RACE'/);
@@ -134,8 +135,8 @@ assert.match(writerOnly,/vars.APP738_AUTO_PREVIEW_COORDINATION != 'STANDING_PREV
 assert.equal((trustedAuto.match(/google-github-actions\/auth@/g)||[]).length,1);
 assert.match(trustedAuto,/on:\n  workflow_call:/);
 assert.doesNotMatch(trustedAuto,/workflow_dispatch:|pull_request:|secrets: inherit/);
-assert.match(trustedAuto,/APP738_CONTROLLER_SHA: '9cca41852818f44b7cd1c3682ab180e82830c29b'/);
-assert.match(trustedAuto,/ref: '9cca41852818f44b7cd1c3682ab180e82830c29b'/);
+assert.match(trustedAuto,/APP738_CONTROLLER_SHA: '563ca7c228c3132ad04240d4eb5e5eb310aeee2a'/);
+assert.match(trustedAuto,/ref: '563ca7c228c3132ad04240d4eb5e5eb310aeee2a'/);
 assert.ok(trustedAuto.indexOf('app738-auto-preview-cli.mjs check')<trustedAuto.indexOf('google-github-actions/auth@'));
 assert.ok(trustedAuto.indexOf('app738-auto-preview-cli.mjs check')<trustedAuto.indexOf('actions/create-github-app-token@'));
 assert.match(trustedAuto,/environment: hosting-writer/);
@@ -145,3 +146,9 @@ console.log('APP738_IMMUTABLE_REUSABLE_AUTO_WORKFLOW_SOURCE=PASS');
 assert.doesNotMatch(trustedAuto,/actions\/download-artifact@/);
 assert.match(trustedAuto,/app738-auto-preview-cli\.mjs check "\$RUNNER_TEMP\/app738-bundle\.zip"/);
 assert.match(trustedAuto,/app738-auto-preview-cli\.mjs release "\$RUNNER_TEMP\/app738-bundle\.zip"/);
+
+assert.match(drillCaller,/github.event_name == 'workflow_dispatch' && inputs.mode == 'preview-rollback-drill'/);
+assert.match(drillCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-preview-auto-trusted\.yml@e0de0c04e1d7418033a0694f9d7457724799ae44/);
+assert.doesNotMatch(drillCaller,/steps:|secrets: inherit|google-github-actions\/auth/);
+assert.match(trustedAuto,/github.event.inputs.mode == 'preview-rollback-drill'/);
+console.log('APP738_DRILL_SEPARATE_IMMUTABLE_REF_EXISTING_AUTO_UNCHANGED=PASS_SOURCE');

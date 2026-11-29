@@ -11,7 +11,7 @@ on:
         type: choice
         required: true
         default: journal-proof
-        options: [journal-proof, production, first-preview, reconcile-first-preview-release]
+        options: [journal-proof, production, first-preview, reconcile-first-preview-release, preview-rollback-drill]
       preview_approval:
         description: 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED or RECONCILE_ACKNOWLEDGED_PREVIEW_46301302943'
         required: false
@@ -64,6 +64,15 @@ jobs:
       actions: read
       id-token: write
     uses: andrawing1212/soridraw-music/.github/workflows/app738-preview-auto-trusted.yml@bba0c1bd8617fc42cda909857377abc0520e717b
+    secrets:
+      HOSTING_JOURNAL_APP_PRIVATE_KEY: ${{ secrets.HOSTING_JOURNAL_APP_PRIVATE_KEY }}
+  preview-rollback-drill:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview-rollback-drill'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: andrawing1212/soridraw-music/.github/workflows/app738-preview-auto-trusted.yml@e0de0c04e1d7418033a0694f9d7457724799ae44
     secrets:
       HOSTING_JOURNAL_APP_PRIVATE_KEY: ${{ secrets.HOSTING_JOURNAL_APP_PRIVATE_KEY }}
   writer:

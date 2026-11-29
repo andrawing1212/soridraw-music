@@ -30,7 +30,7 @@ await assert.rejects(()=>createApp738HostingApi('synthetic',{send,firstPreview:x
 assert.equal(network,0);
 // Exercise the actual scoped HTTP adapter with fake Firebase responses.
 // No credential or network access is used.
-function transportFixture({lostAck=false,badAck=false}={}){
+function transportFixture({lostAck=false,badAck=false,populateResponse}={}){
  let current={version:base.version,release:base.release},writes=[];
  const target='sites/'+site+'/versions/newv',newRelease='sites/'+site+'/releases/new';
  const fake=async(url,opts)=>{
@@ -44,7 +44,7 @@ function transportFixture({lostAck=false,badAck=false}={}){
   }else{
    writes.push({method:opts.method,path:p,version:u.searchParams.get('versionName')});
    if(p==='sites/'+site+'/versions')out={name:target,status:'CREATED'};
-   else if(p===target+':populateFiles')out={uploadRequiredHashes:[]};
+   else if(p===target+':populateFiles')out=populateResponse===undefined?{uploadRequiredHashes:[]}:populateResponse;
    else if(p===target&&opts.method==='PATCH')out={name:target,status:'FINALIZED',config:body.config};
    else if(p==='sites/'+site+'/releases'){
     const version=u.searchParams.get('versionName');
@@ -78,6 +78,18 @@ for(const opts of [{lostAck:true},{badAck:true}]){
  await assert.rejects(()=>t.api.releasePreview(t.target,releaseMessage),/PREVIEW_RELEASE_SCOPE/);
  await assert.rejects(()=>t.api.rollbackPreview(base.version),/PREVIEW_ROLLBACK_OWNERSHIP_REQUIRED/);
  assert.equal(postCount(t),1);
+}
+// Exact-version URL with omitted empty repeated field is legal. Finalized
+// version file/config digest remains checked in runFirstPreviewRelease.
+const expectedUpload='https://upload-firebasehosting.googleapis.com/upload/sites/'+site+'/versions/newv/files';
+t=transportFixture({populateResponse:{uploadUrl:expectedUpload}});
+assert.equal(await t.api.stagePreview(transportBundle,{}),t.target);
+assert.equal(postCount(t),0);
+for(const response of [{},{uploadUrl:'https://example.invalid/files'},{uploadUrl:expectedUpload,uploadRequiredHashes:null},{uploadRequiredHashes:'bad'},{uploadUrl:expectedUpload,uploadRequiredHashes:['9'.repeat(64)]},[]]){
+ t=transportFixture({populateResponse:response});
+ await assert.rejects(()=>t.api.stagePreview(transportBundle,{}),/PREVIEW_POPULATE_/);
+ assert.equal(postCount(t),0);
+ assert.equal(t.writes.some(w=>w.method==='PATCH'),false);
 }
 const bundle={evidenceSha256:d,filesSha256:'3'.repeat(64)};
 function fixture({foreign=false,badBaseline=false,staleJournal=false,loseAck=false,denyAfterStage=false,denyAfterRelease=false,restoreSmoke=true}={}){

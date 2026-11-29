@@ -6,6 +6,9 @@ import {fileURLToPath} from 'node:url';
 import {assessApp737DirectPromotion} from './app737-direct-promotion-contract.mjs';
 import {readWorker} from './app728-direct-preflight.mjs';
 import {classifyMissingBinding} from './app728-production-binding-candidate.mjs';
+import {createApp738HostingApi,reviewHostingCacheDifference,canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
+import {createHostingJournal} from './app738-hosting-writer-candidate.mjs';
+import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 const QA_WORKERS={
  previewExplore:'soridraw-explore-preview',
  productionExplore:'soridraw-explore-api',
@@ -13,15 +16,40 @@ const QA_WORKERS={
  productionMedia:'soridraw-media',
 };
 const need=(name)=>{const v=String(process.env[name]||'').trim();if(!v)throw Error('APP737_MISSING_'+name);return v};
-async function hosting(site,token){
- const uri='https://firebasehosting.googleapis.com/v1beta1/sites/'+site+'/channels/live/releases?pageSize=1';
- const r=await fetch(uri,{method:'GET',headers:{
-  Authorization:'Bearer '+token,'Cache-Control':'no-store',
- }});
- if(!r.ok)throw Error('APP737_HOSTING_GET_FAILED_'+site+'_'+r.status);
- const payload=await r.json(),value=payload.releases?.[0];
- if(!value?.version?.name||!value?.name)throw Error('APP737_HOSTING_LIVE_VERSION_UNPROVEN_'+site);
- return {site,version:value.version.name,release:value.name};
+// Read-only preflight: compare immutable deployment receipt with actual
+// Hosting snapshots. Never infer application parity from the version label.
+export function hostingReadinessEvidence({sourceSha,beforeJournal,afterJournal,preview,production}={}){
+ const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
+ const checks=[];
+ const valid=(x,site)=>x?.site===site&&
+   new RegExp('^sites/'+site+'/versions/[A-Za-z0-9_-]{4,128}$').test(x.version||'')&&
+   Number.isSafeInteger(x.assetCount)&&x.assetCount>0&&
+   DIGEST.test(x.filesSha256||'')&&DIGEST.test(x.configSha256||'');
+ const exactJournal=SHA.test(beforeJournal?.sha||'')&&beforeJournal.sha===afterJournal?.sha&&
+   beforeJournal.state?.schema===1&&beforeJournal.state.phase==='idle'&&
+   afterJournal.state?.schema===1&&afterJournal.state.phase==='idle'&&
+   JSON.stringify(beforeJournal.state)===JSON.stringify(afterJournal.state);
+ const r=beforeJournal?.state?.result;
+ let previewRelease=null,productionRelease=null,receiptRelease=null;
+ try{previewRelease=canonicalPreviewRelease(preview?.release)}catch{}
+ try{productionRelease=canonicalProductionRelease(production?.release)}catch{}
+ try{receiptRelease=canonicalPreviewRelease(r?.release)}catch{}
+ const receiptMatches=exactJournal&&valid(preview,'soridraw-preview')&&!!previewRelease&&
+   SHA.test(sourceSha||'')&&r?.sourceSha===sourceSha&&DIGEST.test(r?.evidenceSha256||'')&&
+   r.version===preview.version&&receiptRelease===previewRelease&&
+   r.filesSha256===preview.filesSha256&&r.configSha256===preview.configSha256;
+ if(!exactJournal)checks.push('IDLE_JOURNAL_MISSING_OR_MOVED');
+ if(!receiptMatches)checks.push('EXACT_PREVIEW_RECEIPT_NOT_VERIFIED');
+ const productionPinned=valid(production,'soridraw')&&!!productionRelease;
+ if(!productionPinned)checks.push('PRODUCTION_BASELINE_NOT_PINNED');
+ const cache=reviewHostingCacheDifference(preview?.config,production?.config);
+ if(!cache.compatible)checks.push('HOSTING_CONFIG_COMPATIBILITY_UNPROVEN');
+ const safe=(x,release)=>({site:x?.site,version:x?.version,release,assetCount:x?.assetCount,filesSha256:x?.filesSha256,configSha256:x?.configSha256});
+ return {kind:'APP737_HOSTING_PROVENANCE_READ_ONLY',journalSha:exactJournal?beforeJournal.sha:null,
+   sourceSha:receiptMatches?sourceSha:null,previewEvidenceSha256:receiptMatches?r.evidenceSha256:null,
+   previewReceiptMatches:receiptMatches,productionBaselinePinned:productionPinned,
+   preview:safe(preview,previewRelease),production:safe(production,productionRelease),
+   configReview:cache,checks,productionDeploymentAuthorized:false,featureParityVerified:false};
 }
 async function versionAtPreview(){
  const r=await fetch('https://soridraw-preview.web.app/app-version.json',{
@@ -137,12 +165,15 @@ async function main(){
  if(sha!==current||!/^[0-9a-f]{40}$/.test(sha))
    throw Error('APP737_PREVIEW_HEAD_CHANGED');
  const token=need('CLOUDFLARE_API_TOKEN'),firebase=need('FIREBASE_ACCESS_TOKEN');
+ const api=createApp738HostingApi(firebase),journal=createHostingJournal({cwd:process.cwd()});
+ const beforeJournal=journal.read();
  const [details,prev,prod,liveVersion]=await Promise.all([
   Promise.all(Object.entries(QA_WORKERS).map(async([key,name])=>[key,await readWorker(name,token)])),
-  hosting('soridraw-preview',firebase),
-  hosting('soridraw',firebase),
+  api.snapshotLive('soridraw-preview'),
+  api.snapshotLive('soridraw'),
   versionAtPreview(),
  ]);
+ const hostingEvidence=hostingReadinessEvidence({sourceSha:sha,beforeJournal,afterJournal:journal.read(),preview:prev,production:prod});
  const workers=Object.fromEntries(details);
  const appVersion=String(JSON.parse(readFileSync(join(need('APP737_SOURCE_ROOT'),'public/app-version.json'),'utf8')).version||'');
  const readiness=assessApp737DirectPromotion({
@@ -152,7 +183,7 @@ async function main(){
     // APP738 separately inspects live Firebase Hosting file/config SHA over GET.
     previewLiveDistSha256:null,noBuildTimeEnvironmentDrift:false},
   hosting:{preview:prev,production:prod,
-    sourceLiveMatchesPinnedBuild:false,cloneHeadersAndCacheReviewed:false},
+    sourceLiveMatchesPinnedBuild:hostingEvidence.previewReceiptMatches,cloneHeadersAndCacheReviewed:false},
   workers,bindingDisposition:{},featureMatrix:[],
   verification:{},testEnvironmentTouched:false,
   sharedUserDataMutationRequested:false,productionBackendChangeRequired:false,
@@ -165,6 +196,7 @@ async function main(){
   sourceBuildReusedFromExistingRelease:true,
   previewHosting:{version:prev.version},
   productionHosting:{rollbackVersion:prod.version},
+  hostingEvidence,
   workerVersions:Object.fromEntries(Object.entries(workers).map(([k,x])=>[
     k,{activeVersion:x.activeVersion,bindingCount:x.bindings?.length||0,
       pinnedBindingsVerified:x.pinnedBindingsVerified,

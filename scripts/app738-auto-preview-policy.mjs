@@ -37,7 +37,8 @@ export function verifyAutoPreviewArtifact(ctx,list){
     !Number.isSafeInteger(a.size_in_bytes)||a.size_in_bytes<1||a.size_in_bytes>260*1024*1024||
     String(a.workflow_run?.id)!==ctx.run||a.workflow_run?.head_sha!==ctx.source||
     String(a.workflow_run?.repository_id)!=='1188157610'||String(a.workflow_run?.head_repository_id)!=='1188157610')fail('ARTIFACT_PROVENANCE');
- return a.id;
+ if(!Number.isSafeInteger(a.id)||typeof a.digest!=='string'||!/^sha256:[a-f0-9]{64}$/.test(a.digest))fail('ARTIFACT_DIGEST_REQUIRED');
+ return Object.freeze({id:a.id,digest:a.digest,size:a.size_in_bytes});
 }
 export function autoPreviewRequest({ctx,record,bundleDigest,live}){
  if(!HASH.test(bundleDigest||'')||!SHA.test(record?.sha||'')||record.state?.schema!==1||record.state.phase!=='idle')fail('IDLE_JOURNAL_REQUIRED');

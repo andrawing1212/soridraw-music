@@ -1,8 +1,9 @@
 // Trusted immutable controller checkout. The producer artifact is data only.
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {autoPreviewContext,verifyAutoPreviewRun,verifyAutoPreviewArtifact,autoPreviewRequest} from './app738-auto-preview-policy.mjs';
+import {downloadVerifiedArchive,extractVerifiedBundle} from './app738-auto-preview-archive.mjs';
 import {createApp738HostingApi,createApp738AutoPreviewApi} from './app738-firebase-hosting-runtime.mjs';
 import {createHostingJournal} from './app738-hosting-writer-candidate.mjs';
 import {inspectPreviewBundle} from './app738-preview-bundle.mjs';
@@ -20,15 +21,24 @@ async function read(path){
 function refs(ctx){
  if(git('rev-parse','HEAD')!==ctx.controller||ref('main')!==ctx.main||ref('preview')!==ctx.source)fail('SOURCE_OR_CONTROLLER_DRIFT');
 }
-async function preflight(ctx,path){
+async function preflight(ctx,path,mode){
  refs(ctx);
  verifyAutoPreviewRun(ctx,await read('/actions/runs/'+ctx.run));
- verifyAutoPreviewArtifact(ctx,await read('/actions/runs/'+ctx.run+'/artifacts?per_page=100'));
+ const pin=verifyAutoPreviewArtifact(ctx,await read('/actions/runs/'+ctx.run+'/artifacts?per_page=100'));
  git('fetch','--no-tags','origin',ctx.source);
  for(const file of ['.github/workflows/app738-preview-artifact.yml','scripts/app738-preview-bundle.mjs','firebase.hosting-preview.json']){
    if(sha(execFileSync('git',['show',ctx.source+':'+file]))!==sha(readFileSync(file)))fail('PRODUCER_OR_CONFIG_DRIFT');
  }
- const raw=readFileSync(path,'utf8');
+ let bytes;
+ if(mode==='check'){
+   bytes=await downloadVerifiedArchive({pin,token:env.GH_REF_TOKEN});
+   writeFileSync(path,bytes,{flag:'wx',mode:0o600});
+   writeFileSync(path+'.pin',JSON.stringify(pin),{flag:'wx',mode:0o600});
+ }else if(mode==='release'){
+   if(readFileSync(path+'.pin','utf8')!==JSON.stringify(pin))fail('ARTIFACT_PIN_DRIFT');
+   bytes=readFileSync(path);
+ }else fail('MODE');
+ const raw=extractVerifiedBundle(pin,bytes);
  const triggerRaw=execFileSync('git',['show',ctx.source+':.deploy/preview-app-release.trigger'],{encoding:'utf8'});
  const bundle=inspectPreviewBundle({raw,sourceSha:ctx.source,configRaw:readFileSync('firebase.hosting-preview.json','utf8'),triggerRaw});
  refs(ctx);
@@ -57,7 +67,7 @@ async function smoke(b){
 }
 async function main(){
  const event=JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8')),ctx=autoPreviewContext(env,event);
- const mode=process.argv[2],bundle=await preflight(ctx,process.argv[3]);
+ const mode=process.argv[2],bundle=await preflight(ctx,process.argv[3],mode);
  const readJournal=createHostingJournal({cwd:process.cwd()});
  const record=readJournal.read();
  const request=autoPreviewRequest({ctx,record,bundleDigest:bundle.evidenceSha256});

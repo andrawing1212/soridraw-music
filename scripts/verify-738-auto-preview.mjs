@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {downloadVerifiedArchive,extractVerifiedBundle,verifyArchiveBytes} from './app738-auto-preview-archive.mjs';
 import {autoPreviewContext,autoPreviewRequest,verifyAutoPreviewRun,verifyAutoPreviewArtifact,validatedAutoPreviewApproval,STANDING_COORDINATION} from './app738-auto-preview-policy.mjs';
 import {createApp738AutoPreviewApi} from './app738-firebase-hosting-runtime.mjs';
 const main='a'.repeat(40),controller='b'.repeat(40),source='c'.repeat(40),journal='d'.repeat(40),hash='e'.repeat(64),config='f'.repeat(64),bundle='1'.repeat(64),site='soridraw-preview';
@@ -6,8 +9,9 @@ const env={GITHUB_REPOSITORY:'andrawing1212/soridraw-music',GITHUB_REPOSITORY_ID
 const run={id:123,head_sha:source,head_branch:'preview',head_repository:{id:1188157610},repository:{id:1188157610},path:'.github/workflows/app738-preview-artifact.yml',event:'push',actor:{id:1234},run_attempt:1,status:'completed',conclusion:'success'};
 const event={workflow_run:run},ctx=autoPreviewContext(env,event);
 verifyAutoPreviewRun(ctx,run);
-const artifact={id:456,name:'preview-bundle-'+source+'-1',expired:false,size_in_bytes:100,workflow_run:{id:123,head_sha:source,repository_id:1188157610,head_repository_id:1188157610}};
-assert.equal(verifyAutoPreviewArtifact(ctx,{total_count:1,artifacts:[artifact]}),456);
+const artifact={id:456,name:'preview-bundle-'+source+'-1',expired:false,size_in_bytes:100,digest:'sha256:'+hash,workflow_run:{id:123,head_sha:source,repository_id:1188157610,head_repository_id:1188157610}};
+assert.deepEqual(verifyAutoPreviewArtifact(ctx,{total_count:1,artifacts:[artifact]}),{id:456,digest:'sha256:'+hash,size:100});
+for(const digest of [undefined,null,'','sha1:'+hash,'sha256:bad'])assert.throws(()=>verifyAutoPreviewArtifact(ctx,{total_count:1,artifacts:[{...artifact,digest}]}),/ARTIFACT_DIGEST_REQUIRED/);
 for(const d of [{name:'foreign'},{expired:true},{workflow_run:{...artifact.workflow_run,id:999}},{workflow_run:{...artifact.workflow_run,head_repository_id:1}}])assert.throws(()=>verifyAutoPreviewArtifact(ctx,{total_count:1,artifacts:[{...artifact,...d}]}),/HOLD/);
 assert.throws(()=>verifyAutoPreviewArtifact(ctx,{total_count:2,artifacts:[artifact,artifact]}),/HOLD/);
 for(const d of [{APP738_AUTO_PREVIEW_COORDINATION:''},{GITHUB_EVENT_NAME:'pull_request'},{GITHUB_REF:'refs/heads/preview'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_WORKFLOW_SHA:source},{GITHUB_REPOSITORY_ID:'0'}])assert.throws(()=>autoPreviewContext({...env,...d},event),/HOLD/);
@@ -33,3 +37,21 @@ assert.equal(network,0);
 assert.throws(()=>createApp738AutoPreviewApi('synthetic',{env:{...env,APP738_AUTO_PREVIEW_COORDINATION:''},event,approved}),/HOLD/);
 assert.throws(()=>createApp738AutoPreviewApi('synthetic',{env,event,approved:{...approved,source:main}}),/HOLD/);
 console.log('APP738_STANDING_AUTO_PREVIEW_PROVENANCE_AND_PRODUCTION_HOLD=PASS_SYNTHETIC');
+
+const makeZip=(name='preview-bundle.json')=>execFileSync('python3',['-I','-c','import io,sys,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,"w"); z.writestr(sys.argv[1],"{\\"test\\":true}"); z.close(); sys.stdout.buffer.write(b.getvalue())',name]);
+const zipped=makeZip(),zipPin={id:456,size:zipped.length,digest:'sha256:'+createHash('sha256').update(zipped).digest('hex')};
+let calls=[];
+const sendZip=async(url,opts)=>{calls.push({url,opts});return calls.length===1?new Response(null,{status:302,headers:{location:'https://storage.example.invalid/signed'}}):new Response(zipped,{status:200});};
+assert.deepEqual(await downloadVerifiedArchive({pin:zipPin,token:'synthetic',send:sendZip}),zipped);
+assert.equal(calls[0].url,'https://api.github.com/repos/andrawing1212/soridraw-music/actions/artifacts/456/zip');
+assert.equal(calls[0].opts.redirect,'manual');assert.equal(calls[1].opts.headers,undefined);assert.equal(calls[1].opts.redirect,'error');
+assert.equal(extractVerifiedBundle(zipPin,zipped),'{"test":true}');
+for(const bad of [{...zipPin,digest:undefined},{...zipPin,digest:'sha256:'+hash},{...zipPin,size:zipPin.size+1}]){
+ calls=[];await assert.rejects(()=>downloadVerifiedArchive({pin:bad,token:'synthetic',send:sendZip}),/ARCHIVE_PIN_INVALID|ARCHIVE_DIGEST_MISMATCH/);
+}
+const altered=Buffer.from(zipped);altered[10]^=1;
+assert.throws(()=>verifyArchiveBytes(zipPin,altered),/ARCHIVE_DIGEST_MISMATCH/);
+assert.throws(()=>extractVerifiedBundle(zipPin,altered),/ARCHIVE_DIGEST_MISMATCH/);
+const foreignZip=makeZip('../preview-bundle.json');
+assert.throws(()=>extractVerifiedBundle({id:456,size:foreignZip.length,digest:'sha256:'+createHash('sha256').update(foreignZip).digest('hex')},foreignZip),/ARCHIVE_ENTRY_INVALID/);
+console.log('APP738_EXACT_ARTIFACT_ID_RAW_ZIP_SHA256_FAIL_CLOSED=PASS_SYNTHETIC');

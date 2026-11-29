@@ -1,3 +1,11 @@
+## CURRENT — APP738 최초 PREVIEW 자동 배포 실증 PASS (2026-11-30 KST)
+
+- PR #1500 독립 감사 PASS 후보 dcf7508fa202171bb0604c4e21b620f6353bf9e3, main d25de91e02b92b846a5d13afc902b1cd737636ca. Immutable reusable workflow bba0c1bd8617fc42cda909857377abc0520e717b / implementation 9cca41852818f44b7cd1c3682ab180e82830c29b. 디렉터가 자동 배포 운영 기준 승인 및 WIF 조건/standing variable 설정 완료 보고, 기존 PREVIEW legacy workflow disabled 화면 확인.
+- 최초 credential-free build #46305360677 SUCCESS (preview 918c28e54c5afb4d5697d407d6ae7f6b23476cf1); artifact 15326689746, raw ZIP sha256:69d3bf7f82c179de446e19f9284ced67ac3944e4881dcc7d792168018088cfdd. 자동 연결 #46305466644 SUCCESS, exact ID/ZIP SHA preauth PASS, immutable WIF 및 journal App auth PASS, 기존 manual writer skipped. 실제 활성 version 35304be2b8ce412c / release 1795983372324000, full serving digest 3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835, config 74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7. Both public host smoke and final live confirmation passed by controller. Journal idle d7837f218b28bbd98d687fa23d0bdc6071b5e250, release ACK and source/digest retained.
+- Scope: manually triggered producer -> automatically triggered real writer verified; payload identical to previous release. Routine push-trigger event itself, changed-feature PC/mobile smoke and physical rollback not yet proved. External writer exclusion remains operational, NOT technical exclusivity. No TEST, PRODUCTION, user data or shared backend mutation. PRODUCTION remains HOLD and separately approved. Do not repeat the initial release just to reprove WIF. Next use normal authorized PREVIEW change to observe push path; separately design safe physical rollback/recovery and production bidirectional release without introducing intentional outage.
+
+---
+
 ## CURRENT — APP738 최초 실제 PREVIEW 완료 / 자동 배포 후보 (2026-11-30 KST)
 
 - 실제 PREVIEW 릴리스 #46301302943: 활성 버전 dda1c66ad9acde8a, 릴리스 1795980690083000. GET-only #46301435014: 앱 68 + Firebase 초기화 2, 전체 파일/설정 해시 일치, 두 공개 도메인 HTTP 200 및 정확한 아티팩트. 디렉터 PREVIEW 정상 체감 확인. #46302463422 실제 완료 기록 복구 SUCCESS, journal 9ddfc845e593bf6d68811e1a388676127134bbc3 idle. 실제 새 릴리스는 성공했으나 파일 내용은 이전 활성 버전과 동일; 물리적 롤백/자동 배포/PRODUCTION 미검증. TEST/공유 데이터 변경 없음.

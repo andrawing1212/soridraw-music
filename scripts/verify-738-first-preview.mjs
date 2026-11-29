@@ -28,6 +28,57 @@ await assert.rejects(()=>api.release('sites/soridraw/versions/newv','APP738 roll
 await assert.rejects(()=>api.rollbackPreview('sites/soridraw-preview/versions/other'),/BASELINE_MISMATCH/);
 await assert.rejects(()=>createApp738HostingApi('synthetic',{send,firstPreview:x}).releasePreview('sites/soridraw-preview/versions/newv','APP738 preview '+s),/PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED/);
 assert.equal(network,0);
+// Exercise the actual scoped HTTP adapter with fake Firebase responses.
+// No credential or network access is used.
+function transportFixture({lostAck=false,badAck=false}={}){
+ let current={version:base.version,release:base.release},writes=[];
+ const target='sites/'+site+'/versions/newv',newRelease='sites/'+site+'/releases/new';
+ const fake=async(url,opts)=>{
+  const u=new URL(url),p=u.pathname.replace('/v1beta1/',''),body=opts.body?JSON.parse(opts.body):null;
+  let out;
+  if(opts.method==='GET'){
+   if(p==='sites/'+site+'/channels/live')out={name:p,release:{name:current.release,version:{name:current.version}}};
+   else if(p.endsWith('/files'))out={files:[{path:'/index.html',hash:'f'.repeat(64),status:'ACTIVE'}]};
+   else if(p===base.version||p===target)out={name:p,status:'FINALIZED',config:{},fileCount:1};
+   else throw Error('unexpected GET '+p);
+  }else{
+   writes.push({method:opts.method,path:p,version:u.searchParams.get('versionName')});
+   if(p==='sites/'+site+'/versions')out={name:target,status:'CREATED'};
+   else if(p===target+':populateFiles')out={uploadRequiredHashes:[]};
+   else if(p===target&&opts.method==='PATCH')out={name:target,status:'FINALIZED',config:body.config};
+   else if(p==='sites/'+site+'/releases'){
+    const version=u.searchParams.get('versionName');
+    current={version,release:version===target?newRelease:'sites/'+site+'/releases/restored'};
+    if(lostAck&&version===target)throw Error('lost transport ACK');
+    out={name:badAck&&version===target?base.release:current.release,version:{name:version}};
+   }else throw Error('unexpected mutation '+p);
+  }
+  return {ok:true,json:async()=>out};
+ };
+ return {api:createApp738FirstPreviewApi('synthetic',{env:e,send:fake}),target,writes,drift:()=>{current={...current,release:'sites/'+site+'/releases/foreign'};}};
+}
+const transportBundle={evidenceSha256:d,files:[['/index.html','f'.repeat(64)]],blobs:new Map()};
+const releaseMessage='APP738 preview '+s;
+const postCount=t=>t.writes.filter(w=>w.path==='sites/'+site+'/releases').length;
+let t=transportFixture();
+assert.equal(await t.api.stagePreview(transportBundle,{}),t.target);
+await assert.rejects(()=>t.api.stagePreview(transportBundle,{}),/PREVIEW_STAGE_SCOPE/);
+await assert.rejects(()=>t.api.releasePreview('sites/'+site+'/versions/otherv',releaseMessage),/PREVIEW_RELEASE_SCOPE/);
+await t.api.releasePreview(t.target,releaseMessage);
+await assert.rejects(()=>t.api.releasePreview(t.target,releaseMessage),/PREVIEW_RELEASE_SCOPE/);
+await t.api.rollbackPreview(base.version);
+await assert.rejects(()=>t.api.rollbackPreview(base.version),/PREVIEW_ROLLBACK_OWNERSHIP_REQUIRED/);
+assert.equal(postCount(t),2);
+t=transportFixture();t.drift();await assert.rejects(()=>t.api.stagePreview(transportBundle,{}),/PREVIEW_STAGE_BASELINE_DRIFT/);assert.equal(t.writes.length,0);
+t=transportFixture();await t.api.stagePreview(transportBundle,{});t.drift();await assert.rejects(()=>t.api.releasePreview(t.target,releaseMessage),/PREVIEW_LIVE_DRIFT/);assert.equal(postCount(t),0);
+t=transportFixture();await t.api.stagePreview(transportBundle,{});await t.api.releasePreview(t.target,releaseMessage);t.drift();await assert.rejects(()=>t.api.rollbackPreview(base.version),/PREVIEW_LIVE_DRIFT/);assert.equal(postCount(t),1);
+for(const opts of [{lostAck:true},{badAck:true}]){
+ t=transportFixture(opts);await t.api.stagePreview(transportBundle,{});
+ await assert.rejects(()=>t.api.releasePreview(t.target,releaseMessage),/lost transport ACK|RELEASE_ACK_UNVERIFIED/);
+ await assert.rejects(()=>t.api.releasePreview(t.target,releaseMessage),/PREVIEW_RELEASE_SCOPE/);
+ await assert.rejects(()=>t.api.rollbackPreview(base.version),/PREVIEW_ROLLBACK_OWNERSHIP_REQUIRED/);
+ assert.equal(postCount(t),1);
+}
 const bundle={evidenceSha256:d,filesSha256:'3'.repeat(64)};
 function fixture({foreign=false,badBaseline=false,staleJournal=false,loseAck=false,denyAfterStage=false,denyAfterRelease=false,restoreSmoke=true}={}){
  let live=structuredClone(base),state={schema:1,phase:'idle'},id=staleJournal?m:j,n=0,writes=[];

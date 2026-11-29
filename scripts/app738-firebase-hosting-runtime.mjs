@@ -187,7 +187,7 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   await exactLive(firstPreview.before);
   releaseStarted=true;
   const out=await request('POST','sites/soridraw-preview/releases?versionName='+encodeURIComponent(version),{message});
-  if(out.version?.name!==version||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('RELEASE_ACK_UNVERIFIED');
+  if(out.version?.name!==version||out.name===firstPreview.before.release||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('RELEASE_ACK_UNVERIFIED');
   ownedRelease={version,release:out.name};
   return out;
  }
@@ -199,7 +199,7 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   await exactLive(ownedRelease);
   rollbackStarted=true;
   const out=await request('POST','sites/soridraw-preview/releases?versionName='+encodeURIComponent(version),{message:'APP738 first PREVIEW rollback '+firstPreview.source});
-  if(out.version?.name!==version||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('ROLLBACK_ACK_UNVERIFIED');
+  if(out.version?.name!==version||[firstPreview.before.release,ownedRelease.release].includes(out.name)||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('ROLLBACK_ACK_UNVERIFIED');
   return out;
  }
  async function release(version,message){

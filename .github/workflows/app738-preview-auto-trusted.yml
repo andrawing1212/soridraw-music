@@ -1,0 +1,76 @@
+name: APP738 immutable automatic PREVIEW controller
+on:
+  workflow_call:
+    secrets:
+      HOSTING_JOURNAL_APP_PRIVATE_KEY:
+        required: false
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+jobs:
+  preview:
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_run' &&
+      github.run_attempt == 1 &&
+      vars.APP738_AUTO_PREVIEW_COORDINATION == 'STANDING_PREVIEW_CONTROLLER_ONLY_ACCEPT_NONATOMIC_RACE' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'preview' &&
+      github.event.workflow_run.head_repository.id == 1188157610 &&
+      github.event.workflow_run.path == '.github/workflows/app738-preview-artifact.yml' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.event == 'push' ||
+       (github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.actor.id == 268937716))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: hosting-writer
+    env:
+      APP738_CONTROLLER_SHA: '40f75a61c288b1776c9178c53d5fc3500d2e8e7c'
+      APP738_AUTO_PREVIEW_COORDINATION: ${{ vars.APP738_AUTO_PREVIEW_COORDINATION }}
+      GH_REF_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '40f75a61c288b1776c9178c53d5fc3500d2e8e7c'
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Download exact completed producer artifact as data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: preview-bundle-${{ github.event.workflow_run.head_sha }}-1
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/app738-bundle
+      - name: Verify immutable controller, producer, exact artifact and idle receipt before auth
+        run: node scripts/app738-auto-preview-cli.mjs check "$RUNNER_TEMP/app738-bundle/preview-bundle.json"
+      - name: Authenticate existing keyless Hosting writer
+        id: writer-auth
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: projects/450781969193/locations/global/workloadIdentityPools/soridraw-hosting-github/providers/app738-writer
+          service_account: soridraw-hosting-writer@soridraw.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Mint repository-scoped journal App token
+        id: journal-auth
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: '5968461'
+          private-key: ${{ secrets.HOSTING_JOURNAL_APP_PRIVATE_KEY }}
+          owner: andrawing1212
+          repositories: soridraw-music
+          permission-contents: write
+      - name: Run approved automatic PREVIEW transaction only
+        env:
+          FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
+          HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
+        run: node scripts/app738-auto-preview-cli.mjs release "$RUNNER_TEMP/app738-bundle/preview-bundle.json"

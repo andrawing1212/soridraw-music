@@ -128,16 +128,20 @@ const autoCaller=wf.slice(wf.indexOf('  auto-preview:'),wf.indexOf('  writer:'))
 const trustedAuto=readFileSync('.github/workflows/app738-preview-auto-trusted.yml','utf8');
 assert.match(autoCaller,/github.event_name == 'workflow_run'/);
 assert.match(autoCaller,/vars.APP738_AUTO_PREVIEW_COORDINATION == 'STANDING_PREVIEW_CONTROLLER_ONLY_ACCEPT_NONATOMIC_RACE'/);
-assert.match(autoCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-preview-auto-trusted\.yml@789d646e4d6297c94e7928b0590d4959da38a8a0/);
+assert.match(autoCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-preview-auto-trusted\.yml@bba0c1bd8617fc42cda909857377abc0520e717b/);
 assert.doesNotMatch(autoCaller,/steps:|secrets: inherit|google-github-actions\/auth/);
 assert.match(writerOnly,/vars.APP738_AUTO_PREVIEW_COORDINATION != 'STANDING_PREVIEW_CONTROLLER_ONLY_ACCEPT_NONATOMIC_RACE'/);
 assert.equal((trustedAuto.match(/google-github-actions\/auth@/g)||[]).length,1);
 assert.match(trustedAuto,/on:\n  workflow_call:/);
 assert.doesNotMatch(trustedAuto,/workflow_dispatch:|pull_request:|secrets: inherit/);
-assert.match(trustedAuto,/APP738_CONTROLLER_SHA: '40f75a61c288b1776c9178c53d5fc3500d2e8e7c'/);
-assert.match(trustedAuto,/ref: '40f75a61c288b1776c9178c53d5fc3500d2e8e7c'/);
+assert.match(trustedAuto,/APP738_CONTROLLER_SHA: '9cca41852818f44b7cd1c3682ab180e82830c29b'/);
+assert.match(trustedAuto,/ref: '9cca41852818f44b7cd1c3682ab180e82830c29b'/);
 assert.ok(trustedAuto.indexOf('app738-auto-preview-cli.mjs check')<trustedAuto.indexOf('google-github-actions/auth@'));
 assert.ok(trustedAuto.indexOf('app738-auto-preview-cli.mjs check')<trustedAuto.indexOf('actions/create-github-app-token@'));
 assert.match(trustedAuto,/environment: hosting-writer/);
 assert.match(trustedAuto,/app738-auto-preview-cli.mjs release/);
 console.log('APP738_IMMUTABLE_REUSABLE_AUTO_WORKFLOW_SOURCE=PASS');
+
+assert.doesNotMatch(trustedAuto,/actions\/download-artifact@/);
+assert.match(trustedAuto,/app738-auto-preview-cli\.mjs check "\$RUNNER_TEMP\/app738-bundle\.zip"/);
+assert.match(trustedAuto,/app738-auto-preview-cli\.mjs release "\$RUNNER_TEMP\/app738-bundle\.zip"/);

@@ -9,17 +9,20 @@
 - The first automatic live activation is a separate reviewed step; require standing policy, exact WIF condition, current idle receipt, no external deployment in flight and real proof. PRODUCTION remains hard HOLD and needs distinct exact approval and environment contract.
 
 ## Proposed exact trust cutover (NOT applied)
-Immutable reusable workflow commit: `789d646e4d6297c94e7928b0590d4959da38a8a0`; immutable implementation checkout: `40f75a61c288b1776c9178c53d5fc3500d2e8e7c`. The called workflow has no arbitrary controller input; its pinned implementation may change only through another independent review and explicit trust repin. Ordinary PREVIEW/main changes do not require a trust repin. Existing direct writer remains under its current exact main SHA pin during preparation. On cutover, replace only the provider attribute condition with a reviewed reusable-path restriction; do not change IAM roles or administrator rights. Proposed automatic-only condition (confirm exact real OIDC claim values before applying):
+Immutable reusable workflow commit: `bba0c1bd8617fc42cda909857377abc0520e717b`; immutable implementation checkout: `9cca41852818f44b7cd1c3682ab180e82830c29b`. The called workflow has no arbitrary controller input; its pinned implementation may change only through another independent review and explicit trust repin. Ordinary PREVIEW/main changes do not require a trust repin. Existing direct writer remains under its current exact main SHA pin during preparation. On cutover, replace only the provider attribute condition with a reviewed reusable-path restriction; do not change IAM roles or administrator rights. Proposed automatic-only condition (confirm exact real OIDC claim values before applying):
 ```cel
 assertion.repository == 'andrawing1212/soridraw-music' &&
 assertion.repository_id == '1188157610' &&
 assertion.repository_owner_id == '268937716' &&
 assertion.ref == 'refs/heads/main' &&
 assertion.workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-hosting-writer.yml@refs/heads/main' &&
-assertion.job_workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-preview-auto-trusted.yml@789d646e4d6297c94e7928b0590d4959da38a8a0' &&
-assertion.job_workflow_sha == '789d646e4d6297c94e7928b0590d4959da38a8a0' &&
+assertion.job_workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-preview-auto-trusted.yml@bba0c1bd8617fc42cda909857377abc0520e717b' &&
+assertion.job_workflow_sha == 'bba0c1bd8617fc42cda909857377abc0520e717b' &&
 assertion.environment == 'hosting-writer' &&
 assertion.runner_environment == 'github-hosted' &&
 assertion.event_name == 'workflow_run'
 ```
 Do not treat the old direct manual writer as a working fallback after replacing the provider condition. The trusted automatic workflow is PREVIEW only; historical direct modes retain their source gates but cannot mint a token under the automatic-only condition. If a pending journal requires reconciliation, disable auto, inspect the exact outcome and prepare a narrowly reviewed recovery path; no forced unlock or replay. Automatic route is OFF until repository variable APP738_AUTO_PREVIEW_COORDINATION is explicitly set to STANDING_PREVIEW_CONTROLLER_ONLY_ACCEPT_NONATOMIC_RACE. Standing operational consent and confirmed no external in-flight writers are required before enabling. A missing variable causes the historical automatic receiver's hard HOLD. No automatic activation by this PR.
+
+## Independent audit #1500 — exact artifact archive verification
+- Original candidate 6460eb2c was rejected: name-based download and warning-only digest validation. Replace only the automatic route with authenticated GitHub run metadata -> exact numeric artifact ID -> original ZIP REST download -> mandatory SHA-256 and byte count comparison -> bounded, single-entry data-only extraction, all before Writer authentication. Revalidate the same metadata pin and ZIP after authentication. Missing or malformed digest, mismatched bytes and wrong archive entries stop execution. Never forward GitHub bearer to signed storage URL. Existing manual/production gates unchanged. No IAM or live activation.

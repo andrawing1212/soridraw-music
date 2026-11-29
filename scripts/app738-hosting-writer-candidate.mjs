@@ -270,7 +270,7 @@ function validateCheckpoint(req,entries,kind,detail){
  }else if(kind==='release-intent'){
   if(entry.version===req.before.version||(req.targetVersion&&entry.version!==req.targetVersion))fail('CHECKPOINT_RELEASE_TARGET');
  }else if(kind==='rollback-intent'){
-  if(req.mode!=='production'||entry.version!==req.before.version)fail('CHECKPOINT_ROLLBACK_TARGET');
+  if((req.mode!=='production'&&!(req.mode==='preview'&&req.stageFromBundle))||entry.version!==req.before.version)fail('CHECKPOINT_ROLLBACK_TARGET');
  }else{
   if(!validRelease(detail,req.site)||entry.version!==previous.version||detail.release===req.before.release||
      entries.some(x=>x.release===detail.release))fail('CHECKPOINT_RELEASE_RECEIPT');

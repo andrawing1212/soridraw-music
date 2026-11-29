@@ -7,11 +7,39 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Journal proof or approved production (HOLD)'
+        description: 'Journal proof, explicit first PREVIEW, or production (HOLD)'
         type: choice
         required: true
         default: journal-proof
-        options: [journal-proof, production]
+        options: [journal-proof, production, first-preview]
+      preview_approval:
+        description: 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED'
+        required: false
+        type: string
+      preview_coordination:
+        description: 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW (manual external writers paused; residual risk accepted)'
+        required: false
+        type: string
+      preview_run_id:
+        description: 'Approved first-attempt PREVIEW build run ID'
+        required: false
+        type: string
+      preview_bundle_sha256:
+        description: 'Approved exact preview-bundle.json SHA256'
+        required: false
+        type: string
+      preview_baseline_version:
+        description: 'Exact current PREVIEW version resource name'
+        required: false
+        type: string
+      preview_baseline_release:
+        description: 'Exact current PREVIEW release resource name'
+        required: false
+        type: string
+      preview_journal_sha:
+        description: 'Exact idle Hosting journal SHA'
+        required: false
+        type: string
       preview_sha:
         required: false
         type: string
@@ -42,7 +70,9 @@ jobs:
         github.event.workflow_run.path == '.github/workflows/app738-preview-artifact.yml' &&
         github.event.workflow_run.run_attempt == 1) ||
        (github.event_name == 'workflow_dispatch' && github.actor_id == '268937716' &&
-        inputs.mode == 'production' && inputs.production_approval == 'DEPLOY_PRODUCTION'))
+        ((inputs.mode == 'production' && inputs.production_approval == 'DEPLOY_PRODUCTION') ||
+         (inputs.mode == 'first-preview' && inputs.preview_approval == 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED' &&
+          inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: hosting-writer
@@ -50,6 +80,16 @@ jobs:
       contents: read
       actions: read
       id-token: write
+    env:
+      APP738_FIRST_MODE: ${{ inputs.mode }}
+      APP738_FIRST_APPROVAL: ${{ inputs.preview_approval }}
+      APP738_FIRST_COORDINATION: ${{ inputs.preview_coordination }}
+      APP738_FIRST_SOURCE: ${{ inputs.preview_sha }}
+      APP738_FIRST_RUN: ${{ inputs.preview_run_id }}
+      APP738_FIRST_DIGEST: ${{ inputs.preview_bundle_sha256 }}
+      APP738_FIRST_BASE_VERSION: ${{ inputs.preview_baseline_version }}
+      APP738_FIRST_BASE_RELEASE: ${{ inputs.preview_baseline_release }}
+      APP738_FIRST_JOURNAL: ${{ inputs.preview_journal_sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -60,19 +100,30 @@ jobs:
         with:
           node-version: 22
       - name: Hard HOLD before auth, artifacts or journal writes
+        if: inputs.mode != 'first-preview'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$GITHUB_WORKFLOW_SHA" = "$(git ls-remote origin refs/heads/main | cut -f1)"
           node --input-type=module -e "import {assertApp738ProductionWriteAuthority} from './scripts/app738-firebase-hosting-runtime.mjs'; assertApp738ProductionWriteAuthority()"
+      - name: Verify explicit first PREVIEW request and build provenance
+        if: inputs.mode == 'first-preview'
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+        run: node scripts/app738-first-preview-cli.mjs check-run
       - name: Download exact triggering build artifact as data only
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' || inputs.mode == 'first-preview'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: preview-bundle-${{ github.event.workflow_run.head_sha }}-1
-          run-id: ${{ github.event.workflow_run.id }}
+          name: preview-bundle-${{ github.event.workflow_run.head_sha || inputs.preview_sha }}-1
+          run-id: ${{ github.event.workflow_run.id || inputs.preview_run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/app738-bundle
+      - name: Verify approved bundle and current refs immediately before auth
+        if: inputs.mode == 'first-preview'
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+        run: node scripts/app738-first-preview-cli.mjs check-bundle "$RUNNER_TEMP/app738-bundle/preview-bundle.json"
       - name: Authenticate only new keyless writer
         id: writer-auth
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
@@ -101,7 +152,9 @@ jobs:
           APP738_EVIDENCE_SHA256: ${{ inputs.evidence_sha256 }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+          if [ "$APP738_FIRST_MODE" = first-preview ]; then
+            node scripts/app738-first-preview-cli.mjs release "$RUNNER_TEMP/app738-bundle/preview-bundle.json"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
             node scripts/app738-wif-writer-cli.mjs preview "$RUNNER_TEMP/app738-bundle/preview-bundle.json"
           else
             node scripts/app738-wif-writer-cli.mjs production

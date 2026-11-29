@@ -176,9 +176,9 @@ const fakeSend=async(uri,opts)=>{
  assert(uri.startsWith('https://firebasehosting.googleapis.com/v1beta1/'));
  assert.equal(opts.method,'GET','GET-only artifact inspection must never POST');
  const path=new URL(uri).pathname;
- const result=path.endsWith('/channels/live/releases')?
-  {releases:[{name:'sites/soridraw-preview/channels/live/releases/abc',
-   version:{name:SOURCE}}]}:
+ const result=path.endsWith('/channels/live')?
+  {name:'sites/soridraw-preview/channels/live',release:{name:'sites/soridraw-preview/channels/live/releases/abc',
+   version:{name:SOURCE}}}:
  path.endsWith('/files')?
   {files:[{path:'/index.html',hash:'A'.repeat(64),status:'ACTIVE'}]}:
   {name:SOURCE,status:'FINALIZED',config:{headers:[{glob:'**',headers:{'Cache-Control':'no-store'}}]},fileCount:'1'};

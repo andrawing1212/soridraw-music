@@ -110,7 +110,7 @@ console.log('APP738_JOURNAL_PROOF_RERUN_DENIED=PASS_SYNTHETIC');
 // Actions #46178373025. The cutover candidate must not mint prospective
 // writer tokens through that proof after role elevation.
 assert.doesNotMatch(wf,/wif-main-readonly|id: wif-main|steps\.wif-main\.outputs/);
-assert.match(wf,/options: \[journal-proof, production\]/);
+assert.match(wf,/options: \[journal-proof, production, first-preview\]/);
 const writerOnly=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
 assert.equal((wf.match(/^\s*id-token: write\s*$/gm)||[]).length,1);
 assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,1);
@@ -119,3 +119,5 @@ assert.match(writerOnly,/github\.ref == 'refs\/heads\/main' && github\.run_attem
 assert.match(writerOnly,/inputs\.mode == 'production'/);
 assert.ok(writerOnly.indexOf('assertApp738ProductionWriteAuthority()')<writerOnly.indexOf('google-github-actions/auth@'));
 console.log('APP738_MAIN_WIF_VIEWER_PROOF_RETIRED_WRITER_HOLD=PASS_SOURCE');
+
+await import('./verify-738-first-preview.mjs');

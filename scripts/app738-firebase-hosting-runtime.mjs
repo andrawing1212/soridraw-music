@@ -3,6 +3,7 @@
 // The GET-only mode never reads user data or mutates any backend.
 import {createHash} from 'node:crypto';
 import {stagePreviewVersion} from './app738-preview-bundle.mjs';
+import {firstPreviewApproval,PREVIEW_COORDINATION} from './app738-first-preview-approval.mjs';
 const BASE='https://firebasehosting.googleapis.com/v1beta1/';
 export const SITES=Object.freeze({preview:'soridraw-preview',production:'soridraw'});
 const PATTERN=/^sites\/(soridraw-preview|soridraw)\/versions\/[A-Za-z0-9_-]{4,128}$/;
@@ -27,13 +28,41 @@ function requireVersion(name,site){
 export function assertApp738ProductionWriteAuthority(){
  fail('PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED');
 }
-export function createApp738HostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
+// PREVIEW only: coordinated operational window, NOT technical exclusivity.
+// Owner explicitly confirms external writers paused and accepts the residual
+// non-atomic release race. Existing WIF pin and durable journal still apply.
+export function assertApp738FirstPreviewWriteAuthority(env=process.env){
+ firstPreviewApproval(env);
+ return true;
+}
+// The original API stays fully held. The separate first-PREVIEW adapter
+// never grants a production mutation, regardless of the request or token.
+export function createApp738HostingApi(token,options={}){
+ return createHostingApi(token,{...options,firstPreview:null});
+}
+export function createApp738FirstPreviewApi(token,{env=process.env,send=fetch,sleep}={}){
+ return createHostingApi(token,{send,sleep,firstPreview:firstPreviewApproval(env)});
+}
+function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms)),firstPreview=null}={}){
  if(typeof token!=='string'||!token.trim())fail('FIREBASE_TOKEN_MISSING');
+ let stageStarted=false,stagedVersion=null,releaseStarted=false,ownedRelease=null,rollbackStarted=false;
+ const coordinated=()=>{
+  if(firstPreview?.coordination!==PREVIEW_COORDINATION)fail('PREVIEW_COORDINATION_UNVERIFIED');
+  return true;
+ };
+ const guard=path=>{
+  if(!firstPreview||!path.startsWith('sites/soridraw-preview/'))assertApp738ProductionWriteAuthority();
+  return coordinated();
+ };
+ const exactLive=async expected=>{
+  const current=await live(SITES.preview);
+  if(current.version!==expected.version||current.release!==expected.release)fail('PREVIEW_LIVE_DRIFT');
+ };
  async function request(method,path,body){
-  if(!/^(sites\/(soridraw-preview|soridraw)\/(channels\/live\/releases|versions\/[A-Za-z0-9_-]{4,128}(?:\/files)?|versions:clone|versions|versions\/[A-Za-z0-9_-]{4,128}:populateFiles|releases)|projects\/soridraw\/operations\/[A-Za-z0-9_-]+)(?:\?.*)?$/.test(path))
+  if(!/^(sites\/(soridraw-preview|soridraw)\/(channels\/live|versions\/[A-Za-z0-9_-]{4,128}(?:\/files)?|versions:clone|versions|versions\/[A-Za-z0-9_-]{4,128}:populateFiles|releases)|projects\/soridraw\/operations\/[A-Za-z0-9_-]+)(?:\?.*)?$/.test(path))
     fail('FOREIGN_RESOURCE_OR_OPERATION');
   if(!['GET','POST','PATCH'].includes(method))fail('HTTP_METHOD_FORBIDDEN');
-  if(method!=='GET')assertApp738ProductionWriteAuthority();
+  if(method!=='GET')guard(path);
   if(method==='PATCH'&&(!/^sites\/(soridraw|soridraw-preview)\/versions\/[A-Za-z0-9_-]{4,128}\?updateMask=config,status$/.test(path)||body?.status!=='FINALIZED'||!body.config))
     fail('NONPRODUCTION_OR_UNSCOPED_PATCH_FORBIDDEN');
   if(method==='POST'&&!(/^(sites\/soridraw\/versions:clone|sites\/(soridraw|soridraw-preview)\/releases\?versionName=|sites\/soridraw-preview\/versions(?:$|\/[A-Za-z0-9_-]{4,128}:populateFiles$))/.test(path)))
@@ -54,9 +83,12 @@ export function createApp738HostingApi(token,{send=fetch,sleep=ms=>new Promise(r
  }
  async function live(site){
   requireSite(site);
-  const data=await request('GET','sites/'+site+'/channels/live/releases?pageSize=1');
-  const row=data.releases?.[0];
-  if(!row?.name||!row?.version?.name)fail('LIVE_RELEASE_UNVERIFIED_'+site);
+  const channel='sites/'+site+'/channels/live';
+  const data=await request('GET',channel);
+  const row=data.release;
+  if(data.name!==channel||typeof row?.name!=='string'||
+     !new RegExp('^sites/'+site+'/(?:channels/live/)?releases/[A-Za-z0-9_-]+$').test(row.name)||
+     !row?.version?.name)fail('LIVE_RELEASE_UNVERIFIED_'+site);
   return {site,release:row.name,version:requireVersion(row.version.name,site)};
  }
  async function snapshotVersion(name){
@@ -129,18 +161,45 @@ export function createApp738HostingApi(token,{send=fetch,sleep=ms=>new Promise(r
   return name;
  }
  async function stagePreview(bundle,config){
-  assertApp738ProductionWriteAuthority();
-  return stagePreviewVersion({bundle,config,request,upload:async(url,bytes)=>{
-   assertApp738ProductionWriteAuthority();
+  guard('sites/soridraw-preview/versions');
+  if(stageStarted||bundle.evidenceSha256!==firstPreview.digest)fail('PREVIEW_STAGE_SCOPE');
+  const baseline=await snapshotLive(SITES.preview);
+  if(baseline.version!==firstPreview.before.version||baseline.release!==firstPreview.before.release||
+     baseline.configSha256!==digest(config))fail('PREVIEW_STAGE_BASELINE_DRIFT');
+  stageStarted=true;
+  stagedVersion=await stagePreviewVersion({bundle,config,request:async(method,path,body)=>{
+   const result=await request(method,path,body);
+   if(method==='POST'&&path==='sites/soridraw-preview/versions'&&result.name===firstPreview.before.version)
+    fail('PREVIEW_STAGE_BASELINE_COLLISION');
+   return result;
+  },upload:async(url,bytes)=>{
+   guard('sites/soridraw-preview/versions');
    const res=await send(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream'},body:bytes,redirect:'error'});
    if(!res?.ok)fail('PREVIEW_UPLOAD_HTTP_'+String(res?.status||'UNKNOWN'));
   }});
+  return stagedVersion;
  }
  async function releasePreview(version,message){
   requireVersion(version,SITES.preview);
-  if(!/^APP738 preview [0-9a-f]{40}$/.test(message))fail('RELEASE_MESSAGE_INVALID');
+  if(!/^APP738 preview [0-9a-f]{40}$/.test(message)||firstPreview&&(message!=='APP738 preview '+firstPreview.source||version===firstPreview.before.version))fail('RELEASE_MESSAGE_INVALID');
+  guard('sites/soridraw-preview/releases');
+  if(!stagedVersion||version!==stagedVersion||releaseStarted)fail('PREVIEW_RELEASE_SCOPE');
+  await exactLive(firstPreview.before);
+  releaseStarted=true;
   const out=await request('POST','sites/soridraw-preview/releases?versionName='+encodeURIComponent(version),{message});
-  if(out.version?.name!==version||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('RELEASE_ACK_UNVERIFIED');
+  if(out.version?.name!==version||out.name===firstPreview.before.release||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('RELEASE_ACK_UNVERIFIED');
+  ownedRelease={version,release:out.name};
+  return out;
+ }
+ async function rollbackPreview(version){
+  requireVersion(version,SITES.preview);
+  if(!firstPreview||version!==firstPreview.before.version)fail('PREVIEW_ROLLBACK_BASELINE_MISMATCH');
+  guard('sites/soridraw-preview/releases');
+  if(!ownedRelease||rollbackStarted)fail('PREVIEW_ROLLBACK_OWNERSHIP_REQUIRED');
+  await exactLive(ownedRelease);
+  rollbackStarted=true;
+  const out=await request('POST','sites/soridraw-preview/releases?versionName='+encodeURIComponent(version),{message:'APP738 first PREVIEW rollback '+firstPreview.source});
+  if(out.version?.name!==version||[firstPreview.before.release,ownedRelease.release].includes(out.name)||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('ROLLBACK_ACK_UNVERIFIED');
   return out;
  }
  async function release(version,message){
@@ -154,7 +213,9 @@ export function createApp738HostingApi(token,{send=fetch,sleep=ms=>new Promise(r
     fail('RELEASE_ACK_UNVERIFIED');
   return out;
  }
- return {live,snapshotLive,snapshotVersion,clone,release,stagePreview,releasePreview,assertExclusiveReleaseAuthority:assertApp738ProductionWriteAuthority};
+ return {live,snapshotLive,snapshotVersion,clone,release,stagePreview,releasePreview,rollbackPreview,
+  assertCoordinatedPreviewAuthority:coordinated,
+  assertExclusiveReleaseAuthority:assertApp738ProductionWriteAuthority};
 }
 export function compareHostingArtifacts(source,candidate){
  if(source?.site!==SITES.preview||candidate?.site!==SITES.production)

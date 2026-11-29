@@ -165,7 +165,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
  // immediately before writing success; exclusive writer is still required.
  if(confirm&&await confirm(observed,req)!==true)fail('FINAL_LIVE_OUTCOME_DRIFT');
  await journal.compareAppend(owned,{schema:1,phase:'idle',lastAttempt:attempt,
-   requestDigest,checkpoints:pending.checkpoints,result:{version:observed.version,release:observed.release}});
+   requestDigest,checkpoints:pending.checkpoints,result:{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,sourceSha:req.sourceSha,evidenceSha256:req.evidenceSha256}});
  return {status:'CANDIDATE_TRANSACTION_VERIFIED',attempt,site:req.site,
   release:observed.release,liveAuthorityVerified:false};
 }

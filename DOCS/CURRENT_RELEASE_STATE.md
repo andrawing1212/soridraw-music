@@ -1,3 +1,10 @@
+## CURRENT — APP738 최초 실제 PREVIEW 완료 / 자동 배포 후보 (2026-11-30 KST)
+
+- 실제 PREVIEW 릴리스 #46301302943: 활성 버전 dda1c66ad9acde8a, 릴리스 1795980690083000. GET-only #46301435014: 앱 68 + Firebase 초기화 2, 전체 파일/설정 해시 일치, 두 공개 도메인 HTTP 200 및 정확한 아티팩트. 디렉터 PREVIEW 정상 체감 확인. #46302463422 실제 완료 기록 복구 SUCCESS, journal 9ddfc845e593bf6d68811e1a388676127134bbc3 idle. 실제 새 릴리스는 성공했으나 파일 내용은 이전 활성 버전과 동일; 물리적 롤백/자동 배포/PRODUCTION 미검증. TEST/공유 데이터 변경 없음.
+- 반복 main SHA 인증 교체를 없애는 immutable reusable controller 후보: 기존 first-PREVIEW 검증/복구 경로 재사용, 정확한 build run + artifact + idle receipt 자동 추출, 승인된 일반 PREVIEW만 대상. Standing coordination 및 immutable WIF 전환은 별도 명시 승인과 독립 검증 전 OFF. 기존 관리자 권한/PRODUCTION HOLD 유지. 세부 DOCS/APP738_AUTOMATIC_PREVIEW_CUTOVER.md.
+
+---
+
 ## CURRENT — APP793 실제 Writer/알림 연결 확인 및 ordered 동일 상태 호환 / PREVIEW 활성화 NO-GO (2026-11-24 KST)
 
 - APP792 PR #1402의 기존 로컬 PASS 및 APP790 실제 통합 PASS 재사용. APP793 [실제 GET-only inventory #45287408518](https://github.com/andrawing1212/soridraw-music/actions/runs/45287408518) SUCCESS: 4 active Workers, 18 modules, shared canonical D1/R2=true, traffic/user data access/write=0. PREVIEW Explore `cfd40718-6ab5-4133-bdb2-fa69332d6810`, canonical module `1692f74fe9c38f38a66b5669a5f3d03540f34225ef94a7f4badd65af5c0eb18a`; TEST `ddd2255a-75cc-4db9-8905-b47338558cb0`, PROD `af81502a-298d-4ec6-bc2a-0c529d6dc29e`, both canonical module `f95ccb6225a668b8d26ea2d5e126d8269f63fca98be08b54ea092061be14de78`; owner service `1e987bc3-36d3-4bb0-861f-4df17f536592`. All three Explore Workers contain actual overlay/legacy relation D1 write code and complete/repair paths; none has generation792. This inventory does not certify which legacy branch is reachable for every request, nor full writer cutover. One-shot inventory disabled after success.

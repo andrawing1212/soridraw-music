@@ -98,6 +98,6 @@ assert.ok(separated.indexOf('--require-hashes --only-binary=:all:')<authIndex);
 assert.ok(separated.indexOf('controller/.deploy/app738-rtdb-python.lock.txt')<authIndex);
 assert.doesNotMatch(separated.slice(authIndex),/\bpip\b.*\binstall\b/);
 assert.doesNotMatch(writer,/wif-main-readonly|id: wif-main|steps\.wif-main\.outputs/);
-assert.equal((writer.match(/id-token: write/g)||[]).length,1);
+assert.equal((writerJob.match(/id-token: write/g)||[]).length,1);
 assert.ok(writerJob.indexOf('assertApp738ProductionWriteAuthority()')<writerJob.indexOf('google-github-actions/auth@'));
 console.log('APP738_RULES_HASH_LOCK_AND_VIEWER_PROOF_RETIRED=PASS_SOURCE');

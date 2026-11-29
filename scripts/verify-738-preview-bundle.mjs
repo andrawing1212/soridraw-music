@@ -121,3 +121,5 @@ assert.ok(writerOnly.indexOf('assertApp738ProductionWriteAuthority()')<writerOnl
 console.log('APP738_MAIN_WIF_VIEWER_PROOF_RETIRED_WRITER_HOLD=PASS_SOURCE');
 
 await import('./verify-738-first-preview.mjs');
+
+await import('./verify-738-auto-preview.mjs');

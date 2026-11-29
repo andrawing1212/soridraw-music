@@ -4,6 +4,7 @@
 import {createHash} from 'node:crypto';
 import {stagePreviewVersion} from './app738-preview-bundle.mjs';
 import {firstPreviewApproval,PREVIEW_COORDINATION,canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
+import {validatedAutoPreviewApproval} from './app738-auto-preview-policy.mjs';
 const BASE='https://firebasehosting.googleapis.com/v1beta1/';
 export const SITES=Object.freeze({preview:'soridraw-preview',production:'soridraw'});
 const PATTERN=/^sites\/(soridraw-preview|soridraw)\/versions\/[A-Za-z0-9_-]{4,128}$/;
@@ -42,6 +43,9 @@ export function createApp738HostingApi(token,options={}){
 }
 export function createApp738FirstPreviewApi(token,{env=process.env,send=fetch,sleep}={}){
  return createHostingApi(token,{send,sleep,firstPreview:firstPreviewApproval(env)});
+}
+export function createApp738AutoPreviewApi(token,{env=process.env,event,approved,send=fetch,sleep}={}){
+ return createHostingApi(token,{send,sleep,firstPreview:validatedAutoPreviewApproval({env,event,approved})});
 }
 function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms)),firstPreview=null}={}){
  if(typeof token!=='string'||!token.trim())fail('FIREBASE_TOKEN_MISSING');

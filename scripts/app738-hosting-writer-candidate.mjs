@@ -4,6 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {runApp738HostingPromotion,verifyApp738ReleaseGate} from './app738-production-hosting-transaction.mjs';
 import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
+import {canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
 
 const REPO='andrawing1212/soridraw-music';
 const REPO_ID='1188157610', OWNER_ID='268937716';
@@ -261,7 +262,7 @@ export async function runCommonHostingCandidate({
    await checkpoint('release-intent',{version:req.targetVersion});
    const ack=await release.call(api,req.targetVersion,req.mode==='preview'
      ?'APP738 preview '+req.sourceSha:'APP738 rollback to '+req.targetVersion.split('/').pop());
-   const result={version:ack?.version?.name,release:ack?.name};
+   const result={version:ack?.version?.name,release:req.site==='soridraw'?canonicalProductionRelease(ack?.name):ack?.name};
    if(!validRelease(result,req.site)||result.version!==req.targetVersion||result.release===req.before.release)
     fail('RELEASE_ACK_UNVERIFIED');
    await checkpoint('release-ack',result);

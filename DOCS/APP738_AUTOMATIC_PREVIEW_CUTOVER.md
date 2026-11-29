@@ -26,3 +26,12 @@ Do not treat the old direct manual writer as a working fallback after replacing 
 
 ## Independent audit #1500 — exact artifact archive verification
 - Original candidate 6460eb2c was rejected: name-based download and warning-only digest validation. Replace only the automatic route with authenticated GitHub run metadata -> exact numeric artifact ID -> original ZIP REST download -> mandatory SHA-256 and byte count comparison -> bounded, single-entry data-only extraction, all before Writer authentication. Revalidate the same metadata pin and ZIP after authentication. Missing or malformed digest, mismatched bytes and wrong archive entries stop execution. Never forward GitHub bearer to signed storage URL. Existing manual/production gates unchanged. No IAM or live activation.
+
+## CURRENT — APP738 최초 PREVIEW 자동 배포 실증 PASS (2026-11-30 KST)
+
+- PR #1500 독립 감사 PASS 후보 dcf7508fa202171bb0604c4e21b620f6353bf9e3, main d25de91e02b92b846a5d13afc902b1cd737636ca. Immutable reusable workflow bba0c1bd8617fc42cda909857377abc0520e717b / implementation 9cca41852818f44b7cd1c3682ab180e82830c29b. 디렉터가 자동 배포 운영 기준 승인 및 WIF 조건/standing variable 설정 완료 보고, 기존 PREVIEW legacy workflow disabled 화면 확인.
+- 최초 credential-free build #46305360677 SUCCESS (preview 918c28e54c5afb4d5697d407d6ae7f6b23476cf1); artifact 15326689746, raw ZIP sha256:69d3bf7f82c179de446e19f9284ced67ac3944e4881dcc7d792168018088cfdd. 자동 연결 #46305466644 SUCCESS, exact ID/ZIP SHA preauth PASS, immutable WIF 및 journal App auth PASS, 기존 manual writer skipped. 실제 활성 version 35304be2b8ce412c / release 1795983372324000, full serving digest 3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835, config 74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7. Both public host smoke and final live confirmation passed by controller. Journal idle d7837f218b28bbd98d687fa23d0bdc6071b5e250, release ACK and source/digest retained.
+- Scope: manually triggered producer -> automatically triggered real writer verified; payload identical to previous release. Routine push-trigger event itself, changed-feature PC/mobile smoke and physical rollback not yet proved. External writer exclusion remains operational, NOT technical exclusivity. No TEST, PRODUCTION, user data or shared backend mutation. PRODUCTION remains HOLD and separately approved. Do not repeat the initial release just to reprove WIF. Next use normal authorized PREVIEW change to observe push path; separately design safe physical rollback/recovery and production bidirectional release without introducing intentional outage.
+
+---
+

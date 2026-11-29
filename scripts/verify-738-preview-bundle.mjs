@@ -90,7 +90,7 @@ assert.ok(wf.indexOf('assertApp738ProductionWriteAuthority()')<wf.indexOf('actio
 assert.doesNotMatch(wf,/^\s*contents: write\s*$/m);
 assert.match(wf,/app-id: '5968461'/);
 assert.match(wf,/permission-contents: write/);
-const proofJob=wf.slice(wf.indexOf('  journal-proof:'));
+const proofJob=wf.slice(wf.indexOf('  journal-proof:'),wf.indexOf('  writer-authority-proof:'));
 assert.ok(!proofJob.includes('google-github-actions/auth@')&&!proofJob.includes('id-token: write')&&!proofJob.includes('FIREBASE_ACCESS_TOKEN'));
 assert.match(proofJob,/inputs.mode == 'journal-proof'/);
 assert.match(proofJob,/node scripts\/app738-journal-app-proof.mjs/);
@@ -106,16 +106,63 @@ for(const attempt of [undefined,'2','3']){
 console.log('APP738_JOURNAL_APP_SCOPE_AND_PROOF_ISOLATION=PASS_SOURCE');
 console.log('APP738_JOURNAL_PROOF_RERUN_DENIED=PASS_SYNTHETIC');
 
-// The historical main Viewer proof is preserved in its exact prior SHA and
-// Actions #46178373025. The cutover candidate must not mint prospective
-// writer tokens through that proof after role elevation.
+// The historic Viewer proof stays retired; the temporary authority proof is
+// a separate owner-dispatched job, not the writer or journal execution path.
 assert.doesNotMatch(wf,/wif-main-readonly|id: wif-main|steps\.wif-main\.outputs/);
-assert.match(wf,/options: \[journal-proof, production\]/);
+assert.match(wf,/options: \[journal-proof, production, writer-authority-proof\]/);
 const writerOnly=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
-assert.equal((wf.match(/^\s*id-token: write\s*$/gm)||[]).length,1);
-assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,1);
+const authority=wf.slice(wf.indexOf('  writer-authority-proof:'));
+assert.equal((wf.match(/^\s*id-token: write\s*$/gm)||[]).length,2);
+assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,2);
+assert.equal((writerOnly.match(/google-github-actions\/auth@/g)||[]).length,1);
 assert.match(writerOnly,/environment: hosting-writer/);
 assert.match(writerOnly,/github\.ref == 'refs\/heads\/main' && github\.run_attempt == 1/);
 assert.match(writerOnly,/inputs\.mode == 'production'/);
+assert.doesNotMatch(writerOnly,/writer-authority-proof/);
 assert.ok(writerOnly.indexOf('assertApp738ProductionWriteAuthority()')<writerOnly.indexOf('google-github-actions/auth@'));
-console.log('APP738_MAIN_WIF_VIEWER_PROOF_RETIRED_WRITER_HOLD=PASS_SOURCE');
+assert.match(authority,/github\.repository_id == '1188157610'/);
+assert.match(authority,/github\.repository_owner_id == '268937716'/);
+assert.match(authority,/github\.ref == 'refs\/heads\/main'/);
+assert.match(authority,/github\.sha == github\.workflow_sha/);
+assert.match(authority,/github\.event_name == 'workflow_dispatch'/);
+assert.match(authority,/github\.actor_id == '268937716'/);
+assert.match(authority,/github\.run_attempt == 1/);
+assert.match(authority,/inputs\.mode == 'writer-authority-proof'/);
+assert.match(authority,/inputs\.writer_proof_approval == 'VERIFY_HOSTING_WRITER_NO_DEPLOY'/);
+assert.match(authority,/environment: hosting-writer/);
+assert.match(authority,/access_token_lifetime: 600s/);
+assert.match(authority,/create_credentials_file: false/);
+assert.match(authority,/export_environment_variables: false/);
+assert.equal((authority.match(/^\s+uses:/gm)||[]).length,1);
+assert.match(authority,/uses: google-github-actions\/auth@c200f3691d83b41bf9bbd8638997a462592937ed/);
+assert.doesNotMatch(authority,/secrets\.|actions\/checkout|create-github-app-token|contents: write|firebase deploy|app738-wif-writer-cli|download-artifact/);
+// Execute the exact inline proof source with a mocked fetch and no cloud token.
+// Strict ordered allowlist: one IAM query then four GETs; no mutation/redirect.
+const inline=authority.match(/node --input-type=module <<'NODE'\n([\s\S]*?)\n {10}NODE\n?$/)?.[1];
+assert.ok(inline,'authority proof heredoc missing');
+const mock=String.raw`
+const scenarios=process.env.SCENARIO;
+const want=['firebasehosting.sites.get','firebasehosting.sites.list','firebasehosting.sites.create','firebasehosting.sites.update','firebasehosting.sites.delete'];
+const urls=['https://cloudresourcemanager.googleapis.com/v1/projects/soridraw:testIamPermissions','https://firebasehosting.googleapis.com/v1beta1/projects/450781969193/sites/soridraw-preview','https://firebasehosting.googleapis.com/v1beta1/sites/soridraw-preview/channels/live/releases?pageSize=1','https://firebasehosting.googleapis.com/v1beta1/projects/450781969193/sites/soridraw','https://firebasehosting.googleapis.com/v1beta1/sites/soridraw/channels/live/releases?pageSize=1'];
+let calls=0;
+globalThis.fetch=async(url,options)=>{
+  const n=calls++;
+  if(url!==urls[n]||options.redirect!=='error'||(options.method??'GET')!==(n===0?'POST':'GET')||options.headers.Authorization!=='Bearer synthetic-only')throw Error('UNEXPECTED_TRANSPORT');
+  if(n===0){
+    const requested=JSON.parse(options.body).permissions;
+    if(!want.every(p=>requested.includes(p))||!requested.includes('resourcemanager.projects.setIamPolicy'))throw Error('INCOMPLETE_QUERY');
+    if(scenarios==='http')return {ok:false,status:403};
+    return {ok:true,json:async()=>({permissions:scenarios==='missing'?want.slice(0,-1):scenarios==='extra'?[...want,'resourcemanager.projects.setIamPolicy']:want})};
+  }
+  const site=n<3?'soridraw-preview':'soridraw';
+  if(n%2===1)return {ok:true,json:async()=>({name:'projects/450781969193/sites/'+(scenarios==='foreign'?'foreign':site)})};
+  return {ok:true,json:async()=>({releases:[{name:'sites/'+site+'/channels/live/releases/live',version:{name:'sites/'+site+'/versions/current'}}]})};
+};
+process.on('exit',code=>{if(code===0&&calls!==5)process.exitCode=9;});
+`;
+for(const scenario of ['ok','missing','extra','http','foreign']){
+ const run=spawnSync(process.execPath,['--input-type=module','-e',mock+'\n'+inline],{env:{TOKEN:'synthetic-only',SCENARIO:scenario},encoding:'utf8',timeout:5000});
+ assert.equal(run.status===0,scenario==='ok',run.stderr);
+ assert.equal(run.stdout.includes('APP738_WRITER_AUTHORITY_PROOF=PASS'),scenario==='ok');
+}
+console.log('APP738_WRITER_AUTHORITY_PROOF_TRANSPORT_AND_DENIAL=PASS_SYNTHETIC');

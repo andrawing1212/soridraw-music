@@ -144,7 +144,7 @@ assert.match(authority,/ {10}REF_CHECK\n {6}- name: Authenticate fixed dedicated
 const refCheck=authority.match(/node --input-type=module <<'REF_CHECK'\n([\s\S]*?)\n {10}REF_CHECK\n/)?.[1];
 assert.ok(refCheck,'current main check missing');
 const refMock=String.raw`
-const expected='a'.repeat(40), scenario=process.env.SCENARIO;
+const fixtureRefSha='a'.repeat(40), scenario=process.env.SCENARIO;
 let calls=0;
 globalThis.fetch=async(url,options)=>{
   calls++;
@@ -152,7 +152,7 @@ globalThis.fetch=async(url,options)=>{
   if(scenario==='network')throw Error('NETWORK');
   if(scenario==='http')return {ok:false,status:403};
   if(scenario==='malformed')return {ok:true,json:async()=>{throw Error('BAD_JSON');}};
-  return {ok:true,json:async()=>({ref:scenario==='wrong-ref'?'refs/heads/other':'refs/heads/main',object:{type:scenario==='wrong-type'?'tag':'commit',sha:scenario==='stale'?'b'.repeat(40):expected}})};
+  return {ok:true,json:async()=>({ref:scenario==='wrong-ref'?'refs/heads/other':'refs/heads/main',object:{type:scenario==='wrong-type'?'tag':'commit',sha:scenario==='stale'?'b'.repeat(40):fixtureRefSha}})};
 };
 process.on('exit',code=>{if(code===0&&calls!==1)process.exitCode=9;});
 `;

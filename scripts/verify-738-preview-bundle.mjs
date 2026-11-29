@@ -106,21 +106,16 @@ for(const attempt of [undefined,'2','3']){
 console.log('APP738_JOURNAL_APP_SCOPE_AND_PROOF_ISOLATION=PASS_SOURCE');
 console.log('APP738_JOURNAL_PROOF_RERUN_DENIED=PASS_SYNTHETIC');
 
-// Main Viewer proof is separate from the writer and journal proof; no checkout
-// or candidate code, no App key, no journal access, no mutation API.
-const mainProof=wf.slice(wf.indexOf('  wif-main-readonly:'),wf.indexOf('  journal-proof:'));
-assert.match(mainProof,/github\.ref == 'refs\/heads\/main'/);
-assert.match(mainProof,/github\.actor_id == '268937716' &&\s+github\.run_attempt == 1/);
-assert.match(mainProof,/github\.workflow_sha == github\.sha/);
-assert.match(mainProof,/inputs\.mode == 'wif-main-readonly'/);
-assert.match(mainProof,/environment: hosting-writer/);
-assert.ok(mainProof.indexOf('gh api repos/andrawing1212/soridraw-music/git/ref/heads/main')<mainProof.indexOf('google-github-actions/auth@'));
-assert.match(mainProof,/projects\/450781969193\/locations\/global\/workloadIdentityPools\/soridraw-hosting-github\/providers\/app738-writer/);
-assert.match(mainProof,/service_account: soridraw-hosting-writer@soridraw\.iam\.gserviceaccount\.com/);
-assert.match(mainProof,/access_token_lifetime: 600s/);
-assert.match(mainProof,/testIamPermissions/);
-assert.match(mainProof,/checked\.slice\(0,2\)\.sort\(\)/);
-assert.doesNotMatch(mainProof,/secrets\.|actions\/checkout|create-github-app-token|HOSTING_JOURNAL|firebase deploy|hosting:clone|runCommonHostingCandidate|method:\s*['"](?:PUT|PATCH|DELETE)/);
-assert.equal((mainProof.match(/method:\s*'POST'/g)||[]).length,1);
-assert.match(mainProof,/APP738_WRITER_MAIN_VIEWER=PASS; HOSTING_WRITES=0/);
-console.log('APP738_MAIN_WIF_VIEWER_PROOF_ISOLATION=PASS_SOURCE');
+// The historical main Viewer proof is preserved in its exact prior SHA and
+// Actions #46178373025. The cutover candidate must not mint prospective
+// writer tokens through that proof after role elevation.
+assert.doesNotMatch(wf,/wif-main-readonly|id: wif-main|steps\.wif-main\.outputs/);
+assert.match(wf,/options: \[journal-proof, production\]/);
+const writerOnly=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
+assert.equal((wf.match(/^\s*id-token: write\s*$/gm)||[]).length,1);
+assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,1);
+assert.match(writerOnly,/environment: hosting-writer/);
+assert.match(writerOnly,/github\.ref == 'refs\/heads\/main' && github\.run_attempt == 1/);
+assert.match(writerOnly,/inputs\.mode == 'production'/);
+assert.ok(writerOnly.indexOf('assertApp738ProductionWriteAuthority()')<writerOnly.indexOf('google-github-actions/auth@'));
+console.log('APP738_MAIN_WIF_VIEWER_PROOF_RETIRED_WRITER_HOLD=PASS_SOURCE');

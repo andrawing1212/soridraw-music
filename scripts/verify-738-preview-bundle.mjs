@@ -136,6 +136,33 @@ assert.match(authority,/export_environment_variables: false/);
 assert.equal((authority.match(/^\s+uses:/gm)||[]).length,1);
 assert.match(authority,/uses: google-github-actions\/auth@c200f3691d83b41bf9bbd8638997a462592937ed/);
 assert.doesNotMatch(authority,/secrets\.|actions\/checkout|create-github-app-token|contents: write|firebase deploy|app738-wif-writer-cli|download-artifact/);
+// A queued first attempt must still be the current main immediately before auth.
+assert.match(authority,/contents: read\s+id-token: write/);
+assert.match(authority,/GH_REF_TOKEN: \$\{\{ github\.token \}\}/);
+assert.ok(authority.indexOf("node --input-type=module <<'REF_CHECK'")<authority.indexOf('google-github-actions/auth@'));
+assert.match(authority,/ {10}REF_CHECK\n {6}- name: Authenticate fixed dedicated Writer identity\n/);
+const refCheck=authority.match(/node --input-type=module <<'REF_CHECK'\n([\s\S]*?)\n {10}REF_CHECK\n/)?.[1];
+assert.ok(refCheck,'current main check missing');
+const refMock=String.raw`
+const expected='a'.repeat(40), scenario=process.env.SCENARIO;
+let calls=0;
+globalThis.fetch=async(url,options)=>{
+  calls++;
+  if(url!=='https://api.github.com/repos/andrawing1212/soridraw-music/git/ref/heads/main'||options.method!=='GET'||options.redirect!=='error'||options.cache!=='no-store'||options.headers.Authorization!=='Bearer synthetic-ref-token')throw Error('UNEXPECTED_REF_TRANSPORT');
+  if(scenario==='network')throw Error('NETWORK');
+  if(scenario==='http')return {ok:false,status:403};
+  if(scenario==='malformed')return {ok:true,json:async()=>{throw Error('BAD_JSON');}};
+  return {ok:true,json:async()=>({ref:scenario==='wrong-ref'?'refs/heads/other':'refs/heads/main',object:{type:scenario==='wrong-type'?'tag':'commit',sha:scenario==='stale'?'b'.repeat(40):expected}})};
+};
+process.on('exit',code=>{if(code===0&&calls!==1)process.exitCode=9;});
+`;
+for(const scenario of ['ok','stale','http','network','malformed','wrong-ref','wrong-type','missing-token','bad-sha']){
+ const env={GH_REF_TOKEN:scenario==='missing-token'?'':'synthetic-ref-token',GITHUB_WORKFLOW_SHA:scenario==='bad-sha'?'bad':'a'.repeat(40),SCENARIO:scenario};
+ const run=spawnSync(process.execPath,['--input-type=module','-e',refMock+'\n'+refCheck],{env,encoding:'utf8',timeout:5000});
+ assert.equal(run.status===0,scenario==='ok',run.stderr);
+ assert.equal(run.stdout.includes('APP738_CURRENT_MAIN_BEFORE_AUTH=PASS'),scenario==='ok');
+}
+console.log('APP738_CURRENT_MAIN_BEFORE_AUTH_STALE_AND_FAILURE_DENIED=PASS_SYNTHETIC');
 // Execute the exact inline proof source with a mocked fetch and no cloud token.
 // Strict ordered allowlist: one IAM query then four GETs; no mutation/redirect.
 const inline=authority.match(/node --input-type=module <<'NODE'\n([\s\S]*?)\n {10}NODE\n?$/)?.[1];

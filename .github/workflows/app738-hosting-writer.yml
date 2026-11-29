@@ -173,14 +173,31 @@ jobs:
     timeout-minutes: 5
     environment: hosting-writer
     permissions:
+      contents: read
       id-token: write
     steps:
-      - name: Verify fixed first-attempt proof context before auth
+      - name: Verify current main and fixed first-attempt proof context before auth
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
           test "$GITHUB_RUN_ATTEMPT" = 1
-          node --version
+          node --input-type=module <<'REF_CHECK'
+          import assert from 'node:assert/strict';
+          const expected=process.env.GITHUB_WORKFLOW_SHA;
+          const token=process.env.GH_REF_TOKEN;
+          assert.match(expected??'',/^[a-f0-9]{40}$/,'APP738_INVALID_WORKFLOW_SHA');
+          assert.ok(token,'APP738_MAIN_REF_TOKEN_MISSING');
+          const response=await fetch('https://api.github.com/repos/andrawing1212/soridraw-music/git/ref/heads/main',{
+            method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Cache-Control':'no-cache'},
+            redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)
+          });
+          if(!response.ok)throw Error('APP738_MAIN_REF_HTTP_'+response.status);
+          const ref=await response.json();
+          assert.ok(ref?.ref==='refs/heads/main'&&ref?.object?.type==='commit'&&ref.object.sha===expected,'APP738_CURRENT_MAIN_SHA_MISMATCH');
+          console.log('APP738_CURRENT_MAIN_BEFORE_AUTH=PASS');
+          REF_CHECK
       - name: Authenticate fixed dedicated Writer identity
         id: writer-authority-auth
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed

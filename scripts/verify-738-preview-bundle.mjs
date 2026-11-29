@@ -110,7 +110,7 @@ console.log('APP738_JOURNAL_PROOF_RERUN_DENIED=PASS_SYNTHETIC');
 // Actions #46178373025. The cutover candidate must not mint prospective
 // writer tokens through that proof after role elevation.
 assert.doesNotMatch(wf,/wif-main-readonly|id: wif-main|steps\.wif-main\.outputs/);
-assert.match(wf,/options: \[journal-proof, production, first-preview\]/);
+assert.match(wf,/options: \[journal-proof, production, first-preview, reconcile-first-preview-stage\]/);
 const writerOnly=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
 assert.equal((wf.match(/^\s*id-token: write\s*$/gm)||[]).length,1);
 assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,1);

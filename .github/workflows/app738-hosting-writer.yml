@@ -11,9 +11,9 @@ on:
         type: choice
         required: true
         default: journal-proof
-        options: [journal-proof, production, first-preview]
+        options: [journal-proof, production, first-preview, reconcile-first-preview-stage]
       preview_approval:
-        description: 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED'
+        description: 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED or RECONCILE_FAILED_PREVIEW_STAGE_46297992497'
         required: false
         type: string
       preview_coordination:
@@ -72,6 +72,9 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.actor_id == '268937716' &&
         ((inputs.mode == 'production' && inputs.production_approval == 'DEPLOY_PRODUCTION') ||
          (inputs.mode == 'first-preview' && inputs.preview_approval == 'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED' &&
+          inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW') ||
+         (inputs.mode == 'reconcile-first-preview-stage' &&
+          inputs.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46297992497' &&
           inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -100,7 +103,7 @@ jobs:
         with:
           node-version: 22
       - name: Hard HOLD before auth, artifacts or journal writes
-        if: inputs.mode != 'first-preview'
+        if: inputs.mode != 'first-preview' && inputs.mode != 'reconcile-first-preview-stage'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
@@ -124,6 +127,11 @@ jobs:
         env:
           GH_REF_TOKEN: ${{ github.token }}
         run: node scripts/app738-first-preview-cli.mjs check-bundle "$RUNNER_TEMP/app738-bundle/preview-bundle.json"
+      - name: Validate exact terminal failed stage and pending journal before auth
+        if: inputs.mode == 'reconcile-first-preview-stage'
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+        run: node scripts/app738-stage-abort-cli.mjs check
       - name: Authenticate only new keyless writer
         id: writer-auth
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
@@ -144,6 +152,7 @@ jobs:
           repositories: soridraw-music
           permission-contents: write
       - name: Run trusted Hosting-only controller
+        if: inputs.mode != 'reconcile-first-preview-stage'
         env:
           FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
           HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
@@ -159,6 +168,13 @@ jobs:
           else
             node scripts/app738-wif-writer-cli.mjs production
           fi
+      - name: Append exact reviewed abort receipt, no Hosting write
+        if: inputs.mode == 'reconcile-first-preview-stage'
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+          FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
+          HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
+        run: node scripts/app738-stage-abort-cli.mjs reconcile
 
   journal-proof:
     if: >-

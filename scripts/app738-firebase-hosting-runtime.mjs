@@ -171,6 +171,21 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
    const result=await request(method,path,body);
    if(method==='POST'&&path==='sites/soridraw-preview/versions'&&result.name===firstPreview.before.version)
     fail('PREVIEW_STAGE_BASELINE_COLLISION');
+   if(method==='POST'&&path.endsWith(':populateFiles')){
+    // Google REST omits empty repeated fields. Only accept an omitted
+    // upload list if the response carries the exact new-version upload URL.
+    // Never normalize null, wrong types, unexpected hashes or foreign URLs.
+    const name=path.slice(0,-':populateFiles'.length);
+    const expected='https://upload-firebasehosting.googleapis.com/upload/'+name+'/files';
+    if(Array.isArray(result))fail('PREVIEW_POPULATE_RESPONSE_SHAPE');
+    if(!Object.hasOwn(result,'uploadRequiredHashes')){
+     if(result.uploadUrl!==expected)fail('PREVIEW_POPULATE_MISSING_HASHES_UNVERIFIED');
+     return {...result,uploadRequiredHashes:[]};
+    }
+    if(!Array.isArray(result.uploadRequiredHashes))fail('PREVIEW_POPULATE_HASH_LIST_TYPE');
+    if(result.uploadRequiredHashes.some(h=>typeof h!=='string'||!Object.values(body.files).includes(h)||!bundle.blobs.has(h)))
+     fail('PREVIEW_POPULATE_HASH_OUTSIDE_APPROVED_BATCH');
+   }
    return result;
   },upload:async(url,bytes)=>{
    guard('sites/soridraw-preview/versions');

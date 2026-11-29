@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {ABORT,verifyStageAbortRun,verifyStageAbortRecord,reconcileStageAbort} from './app738-stage-abort-reconciliation.mjs';
 import {readFileSync} from 'node:fs';
 import {firstPreviewApproval,verifyFirstPreviewRun,verifyFirstPreviewRefs} from './app738-first-preview-approval.mjs';
 import {createApp738HostingApi,createApp738FirstPreviewApi} from './app738-firebase-hosting-runtime.mjs';
@@ -30,7 +31,7 @@ await assert.rejects(()=>createApp738HostingApi('synthetic',{send,firstPreview:x
 assert.equal(network,0);
 // Exercise the actual scoped HTTP adapter with fake Firebase responses.
 // No credential or network access is used.
-function transportFixture({lostAck=false,badAck=false}={}){
+function transportFixture({lostAck=false,badAck=false,populateResponse}={}){
  let current={version:base.version,release:base.release},writes=[];
  const target='sites/'+site+'/versions/newv',newRelease='sites/'+site+'/releases/new';
  const fake=async(url,opts)=>{
@@ -44,7 +45,7 @@ function transportFixture({lostAck=false,badAck=false}={}){
   }else{
    writes.push({method:opts.method,path:p,version:u.searchParams.get('versionName')});
    if(p==='sites/'+site+'/versions')out={name:target,status:'CREATED'};
-   else if(p===target+':populateFiles')out={uploadRequiredHashes:[]};
+   else if(p===target+':populateFiles')out=populateResponse===undefined?{uploadRequiredHashes:[]}:populateResponse;
    else if(p===target&&opts.method==='PATCH')out={name:target,status:'FINALIZED',config:body.config};
    else if(p==='sites/'+site+'/releases'){
     const version=u.searchParams.get('versionName');
@@ -78,6 +79,18 @@ for(const opts of [{lostAck:true},{badAck:true}]){
  await assert.rejects(()=>t.api.releasePreview(t.target,releaseMessage),/PREVIEW_RELEASE_SCOPE/);
  await assert.rejects(()=>t.api.rollbackPreview(base.version),/PREVIEW_ROLLBACK_OWNERSHIP_REQUIRED/);
  assert.equal(postCount(t),1);
+}
+// Exact-version URL with omitted empty repeated field is legal. Finalized
+// version file/config digest remains checked in runFirstPreviewRelease.
+const expectedUpload='https://upload-firebasehosting.googleapis.com/upload/sites/'+site+'/versions/newv/files';
+t=transportFixture({populateResponse:{uploadUrl:expectedUpload}});
+assert.equal(await t.api.stagePreview(transportBundle,{}),t.target);
+assert.equal(postCount(t),0);
+for(const response of [{},{uploadUrl:'https://example.invalid/files'},{uploadUrl:expectedUpload,uploadRequiredHashes:null},{uploadRequiredHashes:'bad'},{uploadUrl:expectedUpload,uploadRequiredHashes:['9'.repeat(64)]},[]]){
+ t=transportFixture({populateResponse:response});
+ await assert.rejects(()=>t.api.stagePreview(transportBundle,{}),/PREVIEW_POPULATE_/);
+ assert.equal(postCount(t),0);
+ assert.equal(t.writes.some(w=>w.method==='PATCH'),false);
 }
 const bundle={evidenceSha256:d,filesSha256:'3'.repeat(64)};
 function fixture({foreign=false,badBaseline=false,staleJournal=false,loseAck=false,denyAfterStage=false,denyAfterRelease=false,restoreSmoke=true}={}){
@@ -119,3 +132,32 @@ assert.ok(wf.indexOf('check-run')<wf.indexOf('actions/download-artifact@'));
 assert.match(wf,/node scripts\/app738-first-preview-cli\.mjs release/);
 assert.match(wf,/inputs\.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW'/);
 console.log('APP738_FIRST_PREVIEW_COORDINATED_AUTHORITY_LIVE_CHANNEL_ROLLBACK_DOMAIN=PASS_SYNTHETIC');
+
+const a=ABORT;
+const oldReq={mode:'preview',site:'soridraw-preview',sourceSha:a.source,filesSha256:'126efd9a2bfa54ea81e5084253e85f66f19ca215253954dd3463cb45b5bd5ad4',configSha256:a.configSha256,evidenceSha256:'140f92e0de310b2828fc2b51bebcbfadaa591bdf2c7659427bde8de5da0dc351',approval:null,targetVersion:null,stageFromBundle:true,before:{version:a.version,release:a.release}};
+const oldState={schema:1,phase:'pending',attempt:a.attempt,requestDigest:a.requestDigest,request:oldReq,checkpoints:[{kind:'baseline',version:a.version,release:a.release,filesSha256:a.filesSha256,configSha256:a.configSha256},{kind:'stage-intent',version:a.version}],checkpointProtocol:2};
+const oldRecord={sha:a.journal,state:oldState};
+verifyStageAbortRecord(oldRecord);
+for(const record of [{...oldRecord,sha:m},{...oldRecord,state:{...oldState,checkpoints:[...oldState.checkpoints,{kind:'release-intent',version:'sites/soridraw-preview/versions/newv'}]}},{...oldRecord,state:{...oldState,request:{...oldReq,sourceSha:m}}}])assert.throws(()=>verifyStageAbortRecord(record),/HOLD/);
+const end='2026-11-29T18:56:42Z',oldRun={id:a.run,head_sha:a.main,head_branch:'main',path:'.github/workflows/app738-hosting-writer.yml',event:'workflow_dispatch',actor:{id:268937716},repository:{id:1188157610},head_repository:{id:1188157610},run_attempt:1,status:'completed',conclusion:'failure',updated_at:end},oldJob={id:a.job,run_id:a.run,name:'writer',status:'completed',conclusion:'failure',completed_at:end,steps:[{name:'Run trusted Hosting-only controller',status:'completed',conclusion:'failure'}]};
+verifyStageAbortRun(oldRun,oldJob,Date.parse(end)+660001);
+assert.throws(()=>verifyStageAbortRun(oldRun,oldJob,Date.parse(end)+1000),/TOKEN_DRAIN/);
+assert.throws(()=>verifyStageAbortRun({...oldRun,run_attempt:2},oldJob,Date.parse(end)+660001),/NOT_TERMINAL/);
+const observed={site:'soridraw-preview',version:a.version,release:a.release,filesSha256:a.filesSha256,configSha256:a.configSha256};
+function recoveryFixture({drift=false,late=false,record=oldRecord}={}){
+ let current=structuredClone(record),writes=0;
+ const journal={read:()=>current,compareAppend:(prev,next)=>{assert.equal(prev,a.journal);writes++;current={sha:m,state:next};return m;}};
+ return {args:{journal,api:{snapshotLive:async()=>({...observed,...(drift?{filesSha256:d}:{})}),live:async()=>({...observed,...(late?{release:'sites/soridraw-preview/releases/foreign'}:{})})},verifyTerminal:async()=>{},verifyRefs:async()=>{}},writes:()=>writes,state:()=>current.state};
+}
+let recovery=recoveryFixture();const receipt=await reconcileStageAbort(recovery.args);assert.equal(receipt.hostingWrites,0);assert.equal(recovery.writes(),1);assert.equal(recovery.state().phase,'idle');assert.equal(recovery.state().reconciliation.previousJournalSha,a.journal);
+for(const opts of [{drift:true},{late:true},{record:{...oldRecord,sha:m}}]){
+ recovery=recoveryFixture(opts);await assert.rejects(()=>reconcileStageAbort(recovery.args),/HOLD/);assert.equal(recovery.writes(),0);
+}
+const reconcileJob=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
+assert.match(reconcileJob,/inputs\.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46297992497'/);
+assert.ok(reconcileJob.indexOf('app738-stage-abort-cli.mjs check')<reconcileJob.indexOf('google-github-actions/auth@'));
+assert.match(reconcileJob,/Run trusted Hosting-only controller\n\s+if: inputs.mode != 'reconcile-first-preview-stage'/);
+assert.match(reconcileJob,/Append exact reviewed abort receipt, no Hosting write\n\s+if: inputs.mode == 'reconcile-first-preview-stage'/);
+assert.match(reconcileJob,/app738-stage-abort-cli\.mjs reconcile/);
+assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,1);
+console.log('APP738_EXACT_FAILED_STAGE_JOURNAL_RECONCILIATION=PASS_SYNTHETIC');

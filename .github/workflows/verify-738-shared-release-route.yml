@@ -52,3 +52,21 @@ jobs:
             git grep -l -E "$pattern" "$sha" -- .github/workflows || test "$?" = 1
           done
           echo 'INVENTORY_ONLY_NO_EFFECTIVE_IAM_OR_DEPLOYMENT_PASS'
+      - name: Resolve exact Python 3.12 wheel lock (temporary no-auth preparation)
+        run: |
+          set -euo pipefail
+          python3.12 -m venv "$RUNNER_TEMP/lock-venv"
+          "$RUNNER_TEMP/lock-venv/bin/python" -m pip --isolated download --disable-pip-version-check --only-binary=:all: --index-url https://pypi.org/simple --dest "$RUNNER_TEMP/lock-wheels" 'google-auth==2.63.1' 'requests==2.34.2'
+          "$RUNNER_TEMP/lock-venv/bin/python" - <<'PY'
+          import pathlib, os, zipfile, email, hashlib, json, urllib.request
+          for wheel in sorted(pathlib.Path(os.environ['RUNNER_TEMP'], 'lock-wheels').glob('*.whl')):
+              with zipfile.ZipFile(wheel) as archive:
+                  metadata=email.message_from_bytes(archive.read(next(n for n in archive.namelist() if n.endswith('.dist-info/METADATA'))))
+              name,version=metadata['Name'],metadata['Version']
+              digest=hashlib.sha256(wheel.read_bytes()).hexdigest()
+              with urllib.request.urlopen(f'https://pypi.org/pypi/{name}/{version}/json', timeout=20) as response:
+                  release=json.load(response)
+              entry=next(f for f in release['urls'] if f['filename']==wheel.name and not f['yanked'])
+              assert digest==entry['digests']['sha256']
+              print(f'APP738_LOCK {name}=={version} --hash=sha256:{digest} WHEEL={wheel.name}')
+          PY

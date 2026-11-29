@@ -318,3 +318,28 @@ assert.equal(noInventory.releaseBlockerPlan.independentEvidenceBatches,0);
 assert.equal(noInventory.releaseBlockerPlan.nextWorkstream,null);
 console.log('APP742_ACTUAL_31_BINDING_WORKSTREAM_TRIAGE=PASS; NO_RELEASE_ELIGIBILITY_IMPLIED');
 console.log('APP751_FIVE_EVIDENCE_BATCHES_25_FUNCTIONAL_6_ENVIRONMENTAL=PASS; PROD_HOLD');
+
+// Exact immutable PREVIEW receipt and PRODUCTION rollback identity are
+// collected together, without giving this read-only report write authority.
+const {hostingReadinessEvidence}=await import('./app737-live-readiness.mjs');
+const hs='a'.repeat(40),hd='b'.repeat(64),hc='c'.repeat(64),he='d'.repeat(64);
+const hconfig={headers:[{glob:'/app-version.json',headers:{'Cache-Control':'no-store'}}]};
+const hp={site:'soridraw-preview',version:'sites/soridraw-preview/versions/abcd',release:'sites/soridraw-preview/releases/123',assetCount:70,filesSha256:hd,configSha256:hc,config:hconfig};
+const hdProd={...hp,site:'soridraw',version:'sites/soridraw/versions/oldprod',release:'sites/soridraw/channels/live/releases/456'};
+const hj={sha:'e'.repeat(40),state:{schema:1,phase:'idle',result:{version:hp.version,release:'sites/soridraw-preview/channels/live/releases/123',filesSha256:hd,configSha256:hc,sourceSha:hs,evidenceSha256:he}}};
+const hargs={sourceSha:hs,beforeJournal:hj,afterJournal:structuredClone(hj),preview:hp,production:hdProd};
+const proof=hostingReadinessEvidence(hargs);
+assert.equal(proof.previewReceiptMatches,true);
+assert.equal(proof.productionBaselinePinned,true);
+assert.equal(proof.production.release,'sites/soridraw/releases/456');
+assert.equal(proof.previewEvidenceSha256,he);
+assert.equal(proof.configReview.compatible,true);
+assert.deepEqual(proof.checks,[]);
+assert.equal(proof.productionDeploymentAuthorized,false);
+assert.equal(proof.featureParityVerified,false);
+for(const change of [{sourceSha:'f'.repeat(40)},{afterJournal:{...hj,sha:'f'.repeat(40)}},{preview:{...hp,release:'sites/soridraw-preview/releases/foreign'}},{preview:{...hp,filesSha256:'f'.repeat(64)}},{beforeJournal:{...hj,state:{...hj.state,phase:'pending'}}}]){
+ const result=hostingReadinessEvidence({...hargs,...change});assert.equal(result.previewReceiptMatches,false);assert.equal(result.sourceSha,null);assert.equal(result.productionDeploymentAuthorized,false);
+}
+assert.equal(hostingReadinessEvidence({...hargs,production:{...hdProd,config:{...hconfig,rewrites:[{glob:'**',path:'/other'}]}}}).configReview.compatible,false);
+assert.equal(hostingReadinessEvidence({...hargs,production:{...hdProd,release:'sites/soridraw-test/releases/456'}}).productionBaselinePinned,false);
+console.log('APP737_EXACT_HOSTING_RECEIPT_AND_CONFIG_PREFLIGHT=PASS_SYNTHETIC; PRODUCTION_HOLD');

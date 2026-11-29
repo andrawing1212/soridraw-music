@@ -154,3 +154,18 @@ assert.match(drillCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflo
 assert.doesNotMatch(drillCaller,/steps:|secrets: inherit|google-github-actions\/auth/);
 assert.match(trustedAuto,/github.event.inputs.mode == 'preview-rollback-drill'/);
 console.log('APP738_DRILL_SEPARATE_IMMUTABLE_REF_EXISTING_AUTO_UNCHANGED=PASS_SOURCE');
+
+const prodCaller=wf.slice(wf.indexOf('  coordinated-production:'),wf.indexOf('  auto-preview:'));
+const prodTrusted=readFileSync('.github/workflows/app738-production-trusted.yml','utf8');
+assert.match(prodCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-production-trusted\.yml@5103a271e88e011effa2448256639fcd3da046e7/);
+assert.match(prodCaller,/github.actor_id == '268937716'/);
+assert.match(prodCaller,/inputs.production_approval == 'DEPLOY_PRODUCTION'/);
+assert.match(prodCaller,/inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PRODUCTION'/);
+assert.match(writerOnly,/inputs.preview_coordination != 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PRODUCTION'/);
+assert.match(prodTrusted,/on:\n  workflow_call:/);
+assert.doesNotMatch(prodTrusted,/workflow_dispatch:|pull_request:|secrets: inherit/);
+assert.match(prodTrusted,/ref: '0be48b7ee5f2c18722d96011ee9004dfe665d3d3'/);
+assert.ok(prodTrusted.indexOf('app738-production-cli.mjs check')<prodTrusted.indexOf('google-github-actions/auth@'));
+assert.ok(prodTrusted.indexOf('app738-production-cli.mjs check')<prodTrusted.indexOf('actions/create-github-app-token@'));
+assert.match(prodTrusted,/app738-production-cli.mjs release/);
+console.log('APP738_PRODUCTION_SEPARATE_IMMUTABLE_OWNER_ROUTE=PASS_SOURCE');

@@ -14,28 +14,30 @@ jobs:
       github.repository_id == '1188157610' &&
       github.repository_owner_id == '268937716' &&
       github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_run' &&
       github.run_attempt == 1 &&
-      vars.APP738_AUTO_PREVIEW_COORDINATION == 'STANDING_PREVIEW_CONTROLLER_ONLY_ACCEPT_NONATOMIC_RACE' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'preview' &&
-      github.event.workflow_run.head_repository.id == 1188157610 &&
-      github.event.workflow_run.path == '.github/workflows/app738-preview-artifact.yml' &&
-      github.event.workflow_run.run_attempt == 1 &&
-      (github.event.workflow_run.event == 'push' ||
-       (github.event.workflow_run.event == 'workflow_dispatch' &&
-        github.event.workflow_run.actor.id == 268937716))
+      ((github.event_name == 'workflow_run' &&
+        vars.APP738_AUTO_PREVIEW_COORDINATION == 'STANDING_PREVIEW_CONTROLLER_ONLY_ACCEPT_NONATOMIC_RACE' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'preview' &&
+        github.event.workflow_run.head_repository.id == 1188157610 &&
+        github.event.workflow_run.path == '.github/workflows/app738-preview-artifact.yml' &&
+        github.event.workflow_run.run_attempt == 1 &&
+        (github.event.workflow_run.event == 'push' ||
+         (github.event.workflow_run.event == 'workflow_dispatch' &&
+          github.event.workflow_run.actor.id == 268937716))) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.event.inputs.mode == 'preview-rollback-drill'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: hosting-writer
     env:
-      APP738_CONTROLLER_SHA: '9cca41852818f44b7cd1c3682ab180e82830c29b'
+      APP738_CONTROLLER_SHA: '563ca7c228c3132ad04240d4eb5e5eb310aeee2a'
       APP738_AUTO_PREVIEW_COORDINATION: ${{ vars.APP738_AUTO_PREVIEW_COORDINATION }}
       GH_REF_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '9cca41852818f44b7cd1c3682ab180e82830c29b'
+          ref: '563ca7c228c3132ad04240d4eb5e5eb310aeee2a'
           fetch-depth: 0
           persist-credentials: true
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020

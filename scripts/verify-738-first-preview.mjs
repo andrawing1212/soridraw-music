@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {ABORT,verifyStageAbortRun,verifyStageAbortRecord,reconcileStageAbort} from './app738-stage-abort-reconciliation.mjs';
+import {ACK,verifyReleaseAckRecord,verifyReleaseAckRun,reconcileReleaseAck} from './app738-release-ack-reconciliation.mjs';
 import {readFileSync} from 'node:fs';
-import {firstPreviewApproval,verifyFirstPreviewRun,verifyFirstPreviewRefs} from './app738-first-preview-approval.mjs';
+import {firstPreviewApproval,verifyFirstPreviewRun,verifyFirstPreviewRefs,canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 import {createApp738HostingApi,createApp738FirstPreviewApi} from './app738-firebase-hosting-runtime.mjs';
 import {runFirstPreviewRelease,expectedPreviewServingDigest} from './app738-first-preview-release.mjs';
 import {inspectPendingHostingOutcome} from './app738-hosting-writer-candidate.mjs';
 const s='a'.repeat(40),j='b'.repeat(40),m='c'.repeat(40),d='d'.repeat(64);
-const site='soridraw-preview',base={site,version:'sites/'+site+'/versions/oldv',release:'sites/'+site+'/releases/old',filesSha256:'1'.repeat(64),configSha256:'2'.repeat(64),config:{}};
+const site='soridraw-preview',base={site,version:'sites/'+site+'/versions/oldv',release:'sites/'+site+'/channels/live/releases/old',filesSha256:'1'.repeat(64),configSha256:'2'.repeat(64),config:{}};
 const e={GITHUB_REPOSITORY:'andrawing1212/soridraw-music',GITHUB_REPOSITORY_ID:'1188157610',GITHUB_REPOSITORY_OWNER_ID:'268937716',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'andrawing1212/soridraw-music/.github/workflows/app738-hosting-writer.yml@refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR_ID:'268937716',GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_SHA:m,GITHUB_SHA:m,APP738_FIRST_MODE:'first-preview',APP738_FIRST_APPROVAL:'DEPLOY_FIRST_PREVIEW_AND_ROLLBACK_IF_FAILED',APP738_FIRST_COORDINATION:'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW',APP738_FIRST_SOURCE:s,APP738_FIRST_RUN:'123',APP738_FIRST_DIGEST:d,APP738_FIRST_JOURNAL:j,APP738_FIRST_BASE_VERSION:base.version,APP738_FIRST_BASE_RELEASE:base.release};
 const x=firstPreviewApproval(e);
 for(const [k,v] of [['GITHUB_EVENT_NAME','workflow_run'],['GITHUB_ACTOR_ID','0'],['GITHUB_RUN_ATTEMPT','2'],['GITHUB_REF','refs/heads/preview'],['GITHUB_SHA',s],['APP738_FIRST_MODE','production'],['APP738_FIRST_APPROVAL',''],['APP738_FIRST_COORDINATION',''],['APP738_FIRST_COORDINATION','true'],['APP738_FIRST_RUN','123;echo x'],['APP738_FIRST_DIGEST','x'],['APP738_FIRST_BASE_VERSION','sites/soridraw/versions/oldv']])assert.throws(()=>firstPreviewApproval({...e,[k]:v}),/HOLD/);
@@ -34,7 +35,7 @@ assert.equal(network,0);
 // No credential or network access is used.
 function transportFixture({lostAck=false,badAck=false,populateResponse}={}){
  let current={version:base.version,release:base.release},writes=[];
- const target='sites/'+site+'/versions/newv',newRelease='sites/'+site+'/releases/new';
+ const target='sites/'+site+'/versions/newv',newRelease='sites/'+site+'/channels/live/releases/new';
  const fake=async(url,opts)=>{
   const u=new URL(url),p=u.pathname.replace('/v1beta1/',''),body=opts.body?JSON.parse(opts.body):null;
   let out;
@@ -50,9 +51,9 @@ function transportFixture({lostAck=false,badAck=false,populateResponse}={}){
    else if(p===target&&opts.method==='PATCH')out={name:target,status:'FINALIZED',config:body.config};
    else if(p==='sites/'+site+'/releases'){
     const version=u.searchParams.get('versionName');
-    current={version,release:version===target?newRelease:'sites/'+site+'/releases/restored'};
+    current={version,release:version===target?newRelease:'sites/'+site+'/channels/live/releases/restored'};
     if(lostAck&&version===target)throw Error('lost transport ACK');
-    out={name:badAck&&version===target?base.release:current.release,version:{name:version}};
+    out={name:(badAck&&version===target?base.release:current.release).replace('/channels/live/','/'),version:{name:version}};
    }else throw Error('unexpected mutation '+p);
   }
   return {ok:true,json:async()=>out};
@@ -66,9 +67,9 @@ let t=transportFixture();
 assert.equal(await t.api.stagePreview(transportBundle,{}),t.target);
 await assert.rejects(()=>t.api.stagePreview(transportBundle,{}),/PREVIEW_STAGE_SCOPE/);
 await assert.rejects(()=>t.api.releasePreview('sites/'+site+'/versions/otherv',releaseMessage),/PREVIEW_RELEASE_SCOPE/);
-await t.api.releasePreview(t.target,releaseMessage);
+assert.equal((await t.api.releasePreview(t.target,releaseMessage)).name,'sites/'+site+'/channels/live/releases/new');
 await assert.rejects(()=>t.api.releasePreview(t.target,releaseMessage),/PREVIEW_RELEASE_SCOPE/);
-await t.api.rollbackPreview(base.version);
+assert.equal((await t.api.rollbackPreview(base.version)).name,'sites/'+site+'/channels/live/releases/restored');
 await assert.rejects(()=>t.api.rollbackPreview(base.version),/PREVIEW_ROLLBACK_OWNERSHIP_REQUIRED/);
 assert.equal(postCount(t),2);
 t=transportFixture();t.drift();await assert.rejects(()=>t.api.stagePreview(transportBundle,{}),/PREVIEW_STAGE_BASELINE_DRIFT/);assert.equal(t.writes.length,0);
@@ -171,10 +172,36 @@ for(const opts of [{drift:true},{late:true},{record:{...oldRecord,sha:m}}]){
  recovery=recoveryFixture(opts);await assert.rejects(()=>reconcileStageAbort(recovery.args),/HOLD/);assert.equal(recovery.writes(),0);
 }
 const reconcileJob=wf.slice(wf.indexOf('  writer:'),wf.indexOf('  journal-proof:'));
-assert.match(reconcileJob,/inputs\.preview_approval == 'RECONCILE_FAILED_PREVIEW_STAGE_46299836538'/);
-assert.ok(reconcileJob.indexOf('app738-stage-abort-cli.mjs check')<reconcileJob.indexOf('google-github-actions/auth@'));
-assert.match(reconcileJob,/Run trusted Hosting-only controller\n\s+if: inputs.mode != 'reconcile-first-preview-stage'/);
-assert.match(reconcileJob,/Append exact reviewed abort receipt, no Hosting write\n\s+if: inputs.mode == 'reconcile-first-preview-stage'/);
-assert.match(reconcileJob,/app738-stage-abort-cli\.mjs reconcile/);
+assert.match(reconcileJob,/inputs\.preview_approval == 'RECONCILE_ACKNOWLEDGED_PREVIEW_46301302943'/);
+assert.ok(reconcileJob.indexOf('app738-release-ack-cli.mjs check')<reconcileJob.indexOf('google-github-actions/auth@'));
+assert.match(reconcileJob,/Run trusted Hosting-only controller\n\s+if: inputs.mode != 'reconcile-first-preview-release'/);
+assert.match(reconcileJob,/Append exact reviewed release receipt, no Hosting write\n\s+if: inputs.mode == 'reconcile-first-preview-release'/);
+assert.match(reconcileJob,/app738-release-ack-cli\.mjs reconcile/);
 assert.equal((wf.match(/google-github-actions\/auth@/g)||[]).length,1);
 console.log('APP738_EXACT_FAILED_STAGE_JOURNAL_RECONCILIATION=PASS_SYNTHETIC');
+
+assert.equal(canonicalPreviewRelease(ACK.rawRelease),ACK.release);
+assert.equal(canonicalPreviewRelease(ACK.release),ACK.release);
+assert.equal(firstPreviewApproval({...e,APP738_FIRST_BASE_RELEASE:base.release.replace('/channels/live/','/')}).before.release,base.release);
+for(const bad of ['sites/soridraw/releases/1795980690083000','sites/soridraw-preview/channels/test/releases/1795980690083000','sites/soridraw-preview/releases/1795980690083000/','sites/soridraw-preview/releases/1795980690083000?x',''])assert.throws(()=>canonicalPreviewRelease(bad),/HOLD/);
+const aa=ACK;
+const ackReq={mode:'preview',site:'soridraw-preview',sourceSha:aa.source,filesSha256:aa.filesSha256,configSha256:aa.configSha256,evidenceSha256:aa.evidenceSha256,approval:null,targetVersion:null,stageFromBundle:true,before:{version:aa.beforeVersion,release:aa.beforeRelease}};
+const ackState={schema:1,phase:'pending',attempt:aa.attempt,requestDigest:aa.requestDigest,request:ackReq,checkpoints:[{kind:'baseline',version:aa.beforeVersion,release:aa.beforeRelease,filesSha256:aa.filesSha256,configSha256:aa.configSha256},{kind:'stage-intent',version:aa.beforeVersion},{kind:'release-intent',version:aa.version},{kind:'release-ack',version:aa.version,release:aa.rawRelease}],checkpointProtocol:2};
+const ackRecord={sha:aa.journal,state:ackState};
+verifyReleaseAckRecord(ackRecord);
+for(const record of [{...ackRecord,sha:m},{...ackRecord,state:{...ackState,checkpoints:ackState.checkpoints.slice(0,3)}},{...ackRecord,state:{...ackState,checkpoints:[...ackState.checkpoints,{kind:'rollback-intent',version:aa.beforeVersion}]}},{...ackRecord,state:{...ackState,request:{...ackReq,sourceSha:m}}}])assert.throws(()=>verifyReleaseAckRecord(record),/HOLD/);
+const ackEnd='2026-11-29T19:31:34Z',ackRun={...oldRun,id:aa.run,head_sha:aa.main,updated_at:ackEnd},ackJob={...oldJob,id:aa.job,run_id:aa.run,completed_at:ackEnd};
+verifyReleaseAckRun(ackRun,ackJob,Date.parse(ackEnd)+660001);
+assert.throws(()=>verifyReleaseAckRun(ackRun,ackJob,Date.parse(ackEnd)+1000),/TOKEN_DRAIN/);
+assert.throws(()=>verifyReleaseAckRun({...ackRun,run_attempt:2},ackJob,Date.parse(ackEnd)+660001),/NOT_TERMINAL/);
+const ackLive={site:'soridraw-preview',version:aa.version,release:aa.release,filesSha256:aa.filesSha256,configSha256:aa.configSha256};
+function ackFixture({drift=false,late=false,smoke=true,baseline=true,record=ackRecord}={}){
+ let current=structuredClone(record),writes=0;
+ const journal={read:()=>current,compareAppend:(prev,next)=>{assert.equal(prev,aa.journal);writes++;current={sha:m,state:next};return m;}};
+ return {args:{journal,api:{snapshotLive:async()=>({...ackLive,...(drift?{filesSha256:d}:{})}),snapshotVersion:async v=>({...ackLive,version:baseline?v:'sites/soridraw-preview/versions/foreign'}),live:async()=>({...ackLive,...(late?{release:'sites/soridraw-preview/channels/live/releases/foreign'}:{})})},verifyTerminal:async()=>{},verifyRefs:async()=>{},smoke:async()=>smoke},writes:()=>writes,state:()=>current.state};
+}
+let ar=ackFixture();const ackReceipt=await reconcileReleaseAck(ar.args);assert.equal(ackReceipt.hostingWrites,0);assert.equal(ar.writes(),1);assert.equal(ar.state().phase,'idle');assert.equal(ar.state().result.release,aa.release);assert.equal(ar.state().checkpoints.at(-1).release,aa.rawRelease);
+for(const opts of [{drift:true},{late:true},{smoke:false},{baseline:false},{record:{...ackRecord,sha:m}}]){
+ ar=ackFixture(opts);await assert.rejects(()=>reconcileReleaseAck(ar.args),/HOLD/);assert.equal(ar.writes(),0);
+}
+console.log('APP738_PHYSICAL_RELEASE_ALIAS_AND_EXACT_ACK_RECONCILIATION=PASS_SYNTHETIC');

@@ -3,7 +3,7 @@
 // The GET-only mode never reads user data or mutates any backend.
 import {createHash} from 'node:crypto';
 import {stagePreviewVersion} from './app738-preview-bundle.mjs';
-import {firstPreviewApproval,PREVIEW_COORDINATION} from './app738-first-preview-approval.mjs';
+import {firstPreviewApproval,PREVIEW_COORDINATION,canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 const BASE='https://firebasehosting.googleapis.com/v1beta1/';
 export const SITES=Object.freeze({preview:'soridraw-preview',production:'soridraw'});
 const PATTERN=/^sites\/(soridraw-preview|soridraw)\/versions\/[A-Za-z0-9_-]{4,128}$/;
@@ -89,7 +89,7 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   if(data.name!==channel||typeof row?.name!=='string'||
      !new RegExp('^sites/'+site+'/(?:channels/live/)?releases/[A-Za-z0-9_-]+$').test(row.name)||
      !row?.version?.name)fail('LIVE_RELEASE_UNVERIFIED_'+site);
-  return {site,release:row.name,version:requireVersion(row.version.name,site)};
+  return {site,release:firstPreview&&site===SITES.preview?canonicalPreviewRelease(row.name):row.name,version:requireVersion(row.version.name,site)};
  }
  async function snapshotVersion(name,{includeFileRows=false}={}){
   if(!PATTERN.test(name))fail('FOREIGN_VERSION');
@@ -202,9 +202,10 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   await exactLive(firstPreview.before);
   releaseStarted=true;
   const out=await request('POST','sites/soridraw-preview/releases?versionName='+encodeURIComponent(version),{message});
-  if(out.version?.name!==version||out.name===firstPreview.before.release||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('RELEASE_ACK_UNVERIFIED');
-  ownedRelease={version,release:out.name};
-  return out;
+  const releaseName=canonicalPreviewRelease(out.name);
+  if(out.version?.name!==version||releaseName===firstPreview.before.release)fail('RELEASE_ACK_UNVERIFIED');
+  ownedRelease={version,release:releaseName};
+  return {...out,name:releaseName};
  }
  async function rollbackPreview(version){
   requireVersion(version,SITES.preview);
@@ -214,8 +215,9 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   await exactLive(ownedRelease);
   rollbackStarted=true;
   const out=await request('POST','sites/soridraw-preview/releases?versionName='+encodeURIComponent(version),{message:'APP738 first PREVIEW rollback '+firstPreview.source});
-  if(out.version?.name!==version||[firstPreview.before.release,ownedRelease.release].includes(out.name)||!/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(out.name||''))fail('ROLLBACK_ACK_UNVERIFIED');
-  return out;
+  const releaseName=canonicalPreviewRelease(out.name);
+  if(out.version?.name!==version||[firstPreview.before.release,ownedRelease.release].includes(releaseName))fail('ROLLBACK_ACK_UNVERIFIED');
+  return {...out,name:releaseName};
  }
  async function release(version,message){
   requireVersion(version,SITES.production);

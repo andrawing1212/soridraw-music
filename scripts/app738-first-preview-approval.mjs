@@ -3,6 +3,14 @@ const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
 const REPO='andrawing1212/soridraw-music';
 export const PREVIEW_COORDINATION='PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PREVIEW';
 const fail=x=>{throw Error('APP738_FIRST_PREVIEW_HOLD_'+x)};
+// Firebase POST releases.create returns a site-scoped name, whereas GET
+// channels/live returns the live-channel name for the same release ID.
+// Only these exact PREVIEW names are equivalent; other channels/sites fail.
+export function canonicalPreviewRelease(name){
+ const match=typeof name==='string'&&/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/([A-Za-z0-9_-]+)$/.exec(name);
+ if(!match)fail('PREVIEW_RELEASE_NAME');
+ return 'sites/soridraw-preview/channels/live/releases/'+match[1];
+}
 export function firstPreviewApproval(env=process.env){
  if(env.GITHUB_REPOSITORY!==REPO||env.GITHUB_REPOSITORY_ID!=='1188157610'||env.GITHUB_REPOSITORY_OWNER_ID!=='268937716'||
     env.GITHUB_REF!=='refs/heads/main'||env.GITHUB_WORKFLOW_REF!==REPO+'/.github/workflows/app738-hosting-writer.yml@refs/heads/main'||
@@ -16,6 +24,7 @@ export function firstPreviewApproval(env=process.env){
  if(!SHA.test(x.source||'')||!SHA.test(x.journal||'')||!DIGEST.test(x.digest||'')||!/^[1-9][0-9]{0,15}$/.test(x.run||'')||
     !/^sites\/soridraw-preview\/versions\/[A-Za-z0-9_-]{4,128}$/.test(x.before.version||'')||
     !/^sites\/soridraw-preview\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/.test(x.before.release||''))fail('PIN_REQUIRED');
+ x.before.release=canonicalPreviewRelease(x.before.release);
  return Object.freeze({...x,before:Object.freeze(x.before)});
 }
 export async function verifyFirstPreviewRun(x,read){

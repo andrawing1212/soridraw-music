@@ -7,11 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Journal proof or approved production (HOLD)'
+        description: 'Journal proof, bounded authority proof, or approved production (HOLD)'
         type: choice
         required: true
         default: journal-proof
-        options: [journal-proof, production]
+        options: [journal-proof, production, writer-authority-proof]
+      writer_proof_approval:
+        description: 'For authority proof only, type VERIFY_HOSTING_WRITER_NO_DEPLOY'
+        required: false
+        type: string
       preview_sha:
         required: false
         type: string
@@ -150,3 +154,90 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/app738-journal-app-proof.mjs
+
+  # Temporary owner-only capability proof; retire before deployment activation.
+  # The exact WIF main SHA is an external trust boundary. This job is not a
+  # general read-only credential: the token has the Writer's Hosting role.
+  writer-authority-proof:
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == github.workflow_sha &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '268937716' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'writer-authority-proof' &&
+      inputs.writer_proof_approval == 'VERIFY_HOSTING_WRITER_NO_DEPLOY'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: hosting-writer
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify current main and fixed first-attempt proof context before auth
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          node --input-type=module <<'REF_CHECK'
+          import assert from 'node:assert/strict';
+          const expected=process.env.GITHUB_WORKFLOW_SHA;
+          const token=process.env.GH_REF_TOKEN;
+          assert.match(expected??'',/^[a-f0-9]{40}$/,'APP738_INVALID_WORKFLOW_SHA');
+          assert.ok(token,'APP738_MAIN_REF_TOKEN_MISSING');
+          const response=await fetch('https://api.github.com/repos/andrawing1212/soridraw-music/git/ref/heads/main',{
+            method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Cache-Control':'no-cache'},
+            redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)
+          });
+          if(!response.ok)throw Error('APP738_MAIN_REF_HTTP_'+response.status);
+          const ref=await response.json();
+          assert.ok(ref?.ref==='refs/heads/main'&&ref?.object?.type==='commit'&&ref.object.sha===expected,'APP738_CURRENT_MAIN_SHA_MISMATCH');
+          console.log('APP738_CURRENT_MAIN_BEFORE_AUTH=PASS');
+          REF_CHECK
+      - name: Authenticate fixed dedicated Writer identity
+        id: writer-authority-auth
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: projects/450781969193/locations/global/workloadIdentityPools/soridraw-hosting-github/providers/app738-writer
+          service_account: soridraw-hosting-writer@soridraw.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Test effective Hosting permissions and GET live metadata only
+        env:
+          TOKEN: ${{ steps.writer-authority-auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const token=process.env.TOKEN;
+          assert.ok(token,'APP738_AUTH_TOKEN_MISSING');
+          const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+          const base='https://firebasehosting.googleapis.com/v1beta1/';
+          const permissionUrl='https://cloudresourcemanager.googleapis.com/v1/projects/soridraw:testIamPermissions';
+          const required=['firebasehosting.sites.get','firebasehosting.sites.list','firebasehosting.sites.create','firebasehosting.sites.update','firebasehosting.sites.delete'];
+          const denied=['resourcemanager.projects.setIamPolicy','iam.serviceAccounts.create','iam.serviceAccounts.setIamPolicy','iam.serviceAccounts.actAs','iam.serviceAccountKeys.create','iam.workloadIdentityPoolProviders.update','serviceusage.services.enable','cloudfunctions.functions.create','cloudfunctions.functions.update','run.services.create','run.services.update'];
+          async function request(url,options={}){
+            const response=await fetch(url,{...options,headers,redirect:'error',signal:AbortSignal.timeout(20000)});
+            if(!response.ok)throw Error('APP738_AUTHORITY_QUERY_HTTP_'+response.status);
+            return response.json();
+          }
+          // POST to testIamPermissions is a capability query, not a Hosting write.
+          const result=await request(permissionUrl,{method:'POST',body:JSON.stringify({permissions:[...required,...denied]})});
+          assert.ok(Array.isArray(result.permissions),'APP738_PERMISSIONS_MISSING');
+          assert.deepEqual([...result.permissions].sort(),[...required].sort(),'APP738_EFFECTIVE_PERMISSION_MISMATCH');
+          for(const site of ['soridraw-preview','soridraw']){
+            const info=await request(base+'projects/450781969193/sites/'+site);
+            assert.ok(['projects/450781969193/sites/'+site,'projects/soridraw/sites/'+site].includes(info.name),'APP738_SITE_IDENTITY_MISMATCH');
+            const live=await request(base+'sites/'+site+'/channels/live/releases?pageSize=1');
+            const row=live.releases?.[0];
+            assert.ok(row?.name?.startsWith('sites/'+site+'/')&&row?.version?.name?.startsWith('sites/'+site+'/versions/'),'APP738_LIVE_IDENTITY_MISMATCH');
+            console.log('APP738_WRITER_SITE_METADATA_PASS '+site);
+          }
+          console.log('APP738_WRITER_AUTHORITY_PROOF=PASS; HOSTING_MUTATIONS=0; JOURNAL_MUTATIONS=0; DEPLOYMENT=NOT_RUN');
+          NODE

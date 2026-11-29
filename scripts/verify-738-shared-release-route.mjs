@@ -60,7 +60,7 @@ assert.match(separated,/path: controller/);assert.match(separated,/path: source/
 assert.ok(separated.indexOf('APP738_SHARED_RULES_CUTOVER_HOLD')<separated.indexOf('google-github-actions/auth@'));
 assert.ok(separated.indexOf('verifyRulesOnlyApproval')<separated.indexOf('google-github-actions/auth@'));
 assert.doesNotMatch(separated,/^\s*push:|^\s*pull_request:|\.deploy\/preview-app-release\.trigger|--only hosting|hosting:clone|firebase deploy|HOSTING_JOURNAL_APP_PRIVATE_KEY|FIREBASE_ACCESS_TOKEN/m);
-const expectedBody=candidate.slice(candidate.indexOf('          # Use the same proven official REST rule path')).replaceAll('.deploy/preview-app-release.trigger','.deploy/shared-rtdb-rules-release.trigger').replace('approval=director_yes_studio_heart_shared_rules_and_preview_hosting','approval=director_yes_studio_heart_shared_rules_only').trimEnd();
+const expectedBody=candidate.slice(candidate.indexOf('          # Use the same proven official REST rule path')).replaceAll('.deploy/preview-app-release.trigger','.deploy/shared-rtdb-rules-release.trigger').replace('approval=director_yes_studio_heart_shared_rules_and_preview_hosting','approval=director_yes_studio_heart_shared_rules_only').replace('          python3 -m pip install --quiet google-auth requests\n','').replace(/\bpython3\b/g,"\"$RUNNER_TEMP/app738-rules-venv/bin/python\" -I").trimEnd();
 const actualBody=separated.slice(separated.indexOf('          # Use the same proven official REST rule path')).replace(/^\s*check_request\n/gm,'').replaceAll('"$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"','.deploy/shared-rtdb-rules-release.trigger').trimEnd();
 assert.equal(actualBody,expectedBody);
 assert.equal((separated.match(/^\s*check_request\s*$/gm)||[]).length,2);
@@ -84,3 +84,20 @@ assert.equal((separated.match(/hash-object --no-filters "\$path"/g)||[]).length,
 assert.ok(separated.indexOf('cmp "reviewed-rules/$path" "source/$path"')<separated.indexOf('google-github-actions/auth@'));
 assert.equal((separated.match(/\n\s+working-directory: reviewed-rules/g)||[]).length,1);
 console.log('APP738_AUDIT_PINNED_RULES_VALIDATORS_AND_INVENTORY=PASS_SOURCE');
+
+const lockText=readFileSync('.deploy/app738-rtdb-python.lock.txt','utf8');
+const lockLines=lockText.split('\n').filter(line=>line&&!line.startsWith('#'));
+assert.equal(lockLines.length,11);
+for(const line of lockLines)assert.match(line,/^[A-Za-z0-9_.-]+==[0-9][A-Za-z0-9.]* --hash=sha256:[a-f0-9]{64}$/);
+assert.equal(new Set(lockLines.map(line=>line.split('==')[0].toLowerCase().replaceAll('_','-'))).size,11);
+assert.ok(lockLines.some(line=>line.startsWith('google-auth==2.63.1 ')));
+assert.ok(lockLines.some(line=>line.startsWith('requests==2.34.2 ')));
+const authIndex=separated.indexOf('google-github-actions/auth@');
+assert.ok(separated.indexOf('--require-hashes --only-binary=:all:')>separated.indexOf('APP738_SHARED_RULES_CUTOVER_HOLD'));
+assert.ok(separated.indexOf('--require-hashes --only-binary=:all:')<authIndex);
+assert.ok(separated.indexOf('controller/.deploy/app738-rtdb-python.lock.txt')<authIndex);
+assert.doesNotMatch(separated.slice(authIndex),/\bpip\b.*\binstall\b/);
+assert.doesNotMatch(writer,/wif-main-readonly|id: wif-main|steps\.wif-main\.outputs/);
+assert.equal((writer.match(/id-token: write/g)||[]).length,1);
+assert.ok(writerJob.indexOf('assertApp738ProductionWriteAuthority()')<writerJob.indexOf('google-github-actions/auth@'));
+console.log('APP738_RULES_HASH_LOCK_AND_VIEWER_PROOF_RETIRED=PASS_SOURCE');

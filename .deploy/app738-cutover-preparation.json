@@ -51,7 +51,10 @@
       "scripts/build-416-private-server-rules.mjs",
       "scripts/lib/public-follow-rules-667.mjs",
       "scripts/verify-450-shared-rtdb-additive.mjs"
-    ]
+    ],
+    "pythonLock": ".deploy/app738-rtdb-python.lock.txt",
+    "pythonLockProof": "46227656260 (wheel download and official PyPI metadata SHA256 match; install verification separate)",
+    "pythonPlatform": "Ubuntu 24.04 x86_64 Python 3.12"
   },
   "blockers": [
     "CANDIDATE_NOT_APPLIED",
@@ -63,7 +66,9 @@
     "NEW_WRITER_ADMIN_NOT_GRANTED",
     "NO_DEPLOYMENT_APPROVAL",
     "RULES_VALIDATOR_PIN_REVIEW_REQUIRED_ON_CHANGE",
-    "VIEWER_PROOF_ROUTE_MUST_BE_DISABLED_BEFORE_ELEVATION"
+    "HISTORICAL_VIEWER_PROOF_TOKEN_DENIAL_AND_DRAIN_NOT_VERIFIED",
+    "ACTUAL_ACTIVE_HOSTING_RELEASE_ROLLBACK_IDS_UNVERIFIED"
   ],
-  "approvedScope": "SOURCE_PREPARATION_ONLY"
+  "approvedScope": "SOURCE_PREPARATION_ONLY",
+  "viewerProofRetirement": "Candidate removes main Viewer proof mode and OIDC job; old main SHA still active until separately coordinated merge and WIF repin."
 }

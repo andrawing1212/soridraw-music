@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Journal proof, exact main WIF Viewer proof, or approved production (HOLD)'
+        description: 'Journal proof or approved production (HOLD)'
         type: choice
         required: true
         default: journal-proof
-        options: [journal-proof, wif-main-readonly, production]
+        options: [journal-proof, production]
       preview_sha:
         required: false
         type: string
@@ -106,82 +106,6 @@ jobs:
           else
             node scripts/app738-wif-writer-cli.mjs production
           fi
-
-  wif-main-readonly:
-    if: >-
-      github.repository_id == '1188157610' &&
-      github.repository_owner_id == '268937716' &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
-      github.actor_id == '268937716' &&
-      github.run_attempt == 1 &&
-      github.workflow_sha == github.sha &&
-      inputs.mode == 'wif-main-readonly'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: hosting-writer
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Verify exact current main and owner first attempt before OIDC
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY_ID" = '1188157610'
-          test "$GITHUB_REPOSITORY_OWNER_ID" = '268937716'
-          test "$GITHUB_ACTOR_ID" = '268937716'
-          test "$GITHUB_RUN_ATTEMPT" = 1
-          test "$GITHUB_EVENT_NAME" = workflow_dispatch
-          test "$GITHUB_REF" = refs/heads/main
-          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
-          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_WORKFLOW_SHA"
-      - name: Authenticate exact main WIF Viewer only
-        id: wif-main
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          workload_identity_provider: projects/450781969193/locations/global/workloadIdentityPools/soridraw-hosting-github/providers/app738-writer
-          service_account: soridraw-hosting-writer@soridraw.iam.gserviceaccount.com
-          token_format: access_token
-          access_token_lifetime: 600s
-          create_credentials_file: false
-          export_environment_variables: false
-      - name: Verify project, two Hosting sites and absence of Hosting write permission
-        env:
-          TOKEN: ${{ steps.wif-main.outputs.access_token }}
-          PROJECT_NUMBER: '450781969193'
-        run: |
-          set -euo pipefail
-          test -n "$TOKEN"
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          const number=process.env.PROJECT_NUMBER;
-          const headers={Authorization:'Bearer '+process.env.TOKEN,'Content-Type':'application/json'};
-          async function read(url,options={}){
-            const response=await fetch(url,{...options,headers,redirect:'error'});
-            if(!response.ok)throw Error('READ_ONLY_PROOF_HTTP_'+response.status);
-            return response.json();
-          }
-          const base='https://firebasehosting.googleapis.com/v1beta1/';
-          for(const site of ['soridraw-preview','soridraw']){
-            for(const project of ['soridraw',number]){
-              const item=await read(base+'projects/'+project+'/sites/'+site);
-              assert.ok(['projects/'+number+'/sites/'+site,'projects/soridraw/sites/'+site].includes(item.name));
-            }
-            const live=await read(base+'sites/'+site+'/channels/live/releases?pageSize=1');
-            const row=live.releases?.[0];
-            assert.ok(row?.name&&row?.version?.name?.startsWith('sites/'+site+'/versions/'));
-            console.log('APP738_WRITER_MAIN_SITE_GET_PASS '+site);
-          }
-          // testIamPermissions is a read-only capability query, not a write test.
-          const checked=['firebasehosting.sites.get','firebasehosting.sites.list','firebasehosting.sites.update','firebasehosting.sites.create','firebasehosting.sites.delete'];
-          const p=await read('https://cloudresourcemanager.googleapis.com/v1/projects/soridraw:testIamPermissions',{
-            method:'POST',body:JSON.stringify({permissions:checked})
-          });
-          assert.deepEqual([...(p.permissions||[])].sort(),checked.slice(0,2).sort());
-          console.log('APP738_WRITER_MAIN_VIEWER=PASS; HOSTING_WRITES=0; WRITER_ADMIN_NOT_GRANTED; PRODUCTION_DEPLOY=NOT_RUN');
-          NODE
 
   journal-proof:
     if: >-

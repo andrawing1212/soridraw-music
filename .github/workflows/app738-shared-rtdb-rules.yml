@@ -87,6 +87,14 @@ jobs:
           node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
           echo APP738_SHARED_RULES_CUTOVER_HOLD
           exit 2
+      - name: Install audited Python wheels before any credential
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/app738-rules-venv"
+          python3.12 -I -m venv "$RUNNER_TEMP/app738-rules-venv"
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m pip --isolated install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r "$GITHUB_WORKSPACE/controller/.deploy/app738-rtdb-python.lock.txt"
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m pip --isolated check
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -c "from google.oauth2 import service_account; from google.auth.transport.requests import Request; import requests; print('APP738_PINNED_RULES_DEPENDENCIES=PASS')"
       - name: Authenticate existing shared rules identity only
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
@@ -128,8 +136,7 @@ jobs:
           # firebase-tools first asks the Firebase Management API for instance
           # metadata, which this shared-data service account does not need for a
           # direct authenticated rules PUT.
-          python3 -m pip install --quiet google-auth requests
-          python3 - <<'PY'
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I - <<'PY'
           import os
           from pathlib import Path
           from google.oauth2 import service_account
@@ -160,7 +167,7 @@ jobs:
             cat "$RUNNER_TEMP/rtdb-rules-before.json" || true
             exit 1
           fi
-          python3 -m json.tool "$RUNNER_TEMP/rtdb-rules-before.json" >/dev/null
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m json.tool "$RUNNER_TEMP/rtdb-rules-before.json" >/dev/null
           # Stage418: live Rules are shared by all 3 apps. Refuse to overwrite
           # even one unrelated ACL with the checked-in snapshot. This verifies
           # the ONLY permitted changes are the exact approved additive fields/nodes.
@@ -199,7 +206,7 @@ jobs:
             fi
             code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/rtdb-studio-after.json" -w '%{http_code}' "$auth_url")"
             test "$code" = '200'
-            python3 - <<'PY'
+            "$RUNNER_TEMP/app738-rules-venv/bin/python" -I - <<'PY'
           import json, os
           from pathlib import Path
           path=Path(os.environ['RUNNER_TEMP'])
@@ -244,7 +251,7 @@ jobs:
               cat "$RUNNER_TEMP/rtdb-rules-put.json" || true
               exit 1
             fi
-            python3 -m json.tool "$RUNNER_TEMP/rtdb-rules-put.json" >/dev/null
+            "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m json.tool "$RUNNER_TEMP/rtdb-rules-put.json" >/dev/null
           elif [ "$mode" = 'ALREADY_EXACT' ]; then
             echo '434_SHARED_RTDB_RULES_ALREADY_EXACT_NO_PUT=PASS'
           else
@@ -254,7 +261,7 @@ jobs:
 
           code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/rtdb-rules-after.json" -w '%{http_code}' "$auth_url")"
           test "$code" = '200'
-          python3 - <<'PY'
+          "$RUNNER_TEMP/app738-rules-venv/bin/python" -I - <<'PY'
           import json, os
           from pathlib import Path
           local = json.loads(Path(os.environ['RUNNER_TEMP'] + '/rtdb-rules-434-candidate.json').read_text(encoding='utf-8'))

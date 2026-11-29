@@ -365,6 +365,7 @@ await assert.rejects(()=>runCommonHostingCandidate({...prodOptions,api:unrelated
 const {autoPreviewRequest}=await import('./app738-auto-preview-policy.mjs');
 const resumed=autoPreviewRequest({ctx:{source:SHA},record:journal.read(),bundleDigest:SUM,live:{site:'soridraw-preview',...previewReceipt}});
 assert.equal(resumed.before.version,previewReceipt.version);
+pv=previewBefore; // fresh isolated PREVIEW fixture after successful production transaction
 await runCommonHostingCandidate({...previewOptions,journal});
 assert.equal(journal.read().state.result.version,previewTarget);
 console.log('APP738_PRODUCTION_RECEIPT_PRESERVES_ACTIVE_PREVIEW_AND_RELEASE_ALIAS=PASS_SYNTHETIC');

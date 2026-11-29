@@ -50,11 +50,13 @@ export function normalizeHostingRequest(x={}){
    fail('ARTIFACT_IDENTITY_REQUIRED');
  if(mode!=='preview'&&x.approval!==(mode==='production'?'DEPLOY_PRODUCTION':'ROLLBACK_PRODUCTION'))
    fail('DIRECTOR_APPROVAL_REQUIRED');
+ if(x.deployedPreviewSha!==undefined&&(mode!=='production'||!SHA.test(x.deployedPreviewSha)))fail('DEPLOYED_SOURCE_INVALID');
  if(!validRelease(x.before,sites[mode]))fail('ROLLBACK_BASELINE_REQUIRED');
  if(x.stageFromBundle===true&&mode!=='preview')fail('BUNDLE_PREVIEW_ONLY');
  if(mode!=='production'&&x.stageFromBundle!==true&&!validVersion(x.targetVersion,sites[mode]))fail('TARGET_VERSION_REQUIRED');
  return {mode,site:sites[mode],sourceSha:x.sourceSha,filesSha256:x.filesSha256,
   configSha256:x.configSha256,evidenceSha256:x.evidenceSha256,
+  ...(x.deployedPreviewSha!==undefined?{deployedPreviewSha:x.deployedPreviewSha}:{}),
   approval:mode==='preview'?null:x.approval,
   targetVersion:mode==='production'||x.stageFromBundle===true?null:x.targetVersion,
   stageFromBundle:x.stageFromBundle===true,
@@ -79,6 +81,13 @@ function preservedPreview(state){
     !DIGEST.test(r.configSha256||'')||!SHA.test(r.sourceSha||'')||
     !DIGEST.test(r.evidenceSha256||''))fail('PRESERVED_PREVIEW_RECEIPT_REQUIRED');
  return structuredClone(r);
+}
+function receiptSource(req){
+ if(req.mode==='production'){
+  if(!SHA.test(req.deployedPreviewSha||''))fail('DEPLOYED_SOURCE_REQUIRED');
+  return {sourceSha:req.deployedPreviewSha,approvedPreviewHead:req.sourceSha,evidenceSha256:req.evidenceSha256};
+ }
+ return {sourceSha:req.sourceSha,evidenceSha256:req.evidenceSha256};
 }
 function terminalResult(req,observed,preserved){
  if(req.site==='soridraw-preview')return {result:observed};
@@ -111,7 +120,26 @@ export function createHostingJournal({cwd,pushToken}={}){
    fail('JOURNAL_STATE_INVALID');
   return {sha,state};
  };
- return {read,compareAppend(expected,state){
+ // The old immutable PREVIEW writer does not store a baseline source in
+ // pending records. Resolve it from the immediately preceding idle commit,
+ // never from the new request or an arbitrary older matching version.
+ function readPriorIdle(record){
+  if(read().sha!==record.sha||record.state?.phase!=='pending')fail('RECOVERY_HISTORY_DRIFT');
+  let at=record.sha;
+  for(let n=0;n<8;n++){
+   const line=git(['rev-list','--parents','-n','1',at]).split(/\s+/);
+   if(line.length!==2||line[0]!==at||!SHA.test(line[1]))fail('RECOVERY_HISTORY_PARENT');
+   at=line[1];
+   const state=JSON.parse(git(['show','-s','--format=%B',at]));
+   if(state?.schema!==1)fail('RECOVERY_HISTORY_SCHEMA');
+   if(state.phase==='idle')return {sha:at,state};
+   if(state.phase!=='pending'||state.attempt!==record.state.attempt||
+      state.requestDigest!==record.state.requestDigest||hash(state.request)!==record.state.requestDigest)
+      fail('RECOVERY_HISTORY_ATTEMPT');
+  }
+  fail('RECOVERY_HISTORY_LIMIT');
+ }
+ return {read,readPriorIdle,compareAppend(expected,state){
   if(!SHA.test(expected||''))fail('JOURNAL_PARENT_INVALID');
   if(read().sha!==expected)fail('JOURNAL_CONCURRENT_UPDATE');
   const tree=git(['rev-parse',expected+'^{tree}']);
@@ -147,6 +175,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
    typeof execute!=='function'||typeof verify!=='function')fail('WRITER_COMPONENT_MISSING');
  const start=await journal.read();
  if(start.state?.schema!==1||start.state.phase!=='idle')fail('PENDING_OR_UNKNOWN_ATTEMPT');
+ if(req.mode==='production'&&!req.deployedPreviewSha)fail('DEPLOYED_SOURCE_REQUIRED');
  const previousPreview=req.site==='soridraw'?preservedPreview(start.state):null;
  if(previousPreview)matchPreviewReceipt(previousPreview,expectedPreviewReceipt);
  const attempt=randomUUID(),requestDigest=hash(req);
@@ -193,7 +222,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
  // immediately before writing success; exclusive writer is still required.
  if(confirm&&await confirm(observed,req)!==true)fail('FINAL_LIVE_OUTCOME_DRIFT');
  await journal.compareAppend(owned,{schema:1,phase:'idle',lastAttempt:attempt,
-   requestDigest,checkpoints:pending.checkpoints,...terminalResult(req,{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,sourceSha:req.sourceSha,evidenceSha256:req.evidenceSha256},previousPreview)});
+   requestDigest,checkpoints:pending.checkpoints,...terminalResult(req,{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,...receiptSource(req)},previousPreview)});
  return {status:'CANDIDATE_TRANSACTION_VERIFIED',attempt,site:req.site,
   release:observed.release,liveAuthorityVerified:false};
 }
@@ -207,7 +236,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
 export async function runCommonHostingCandidate({
  journal,api,request,evidenceRaw,readCurrentPreviewSha,smokeProduction,
 }={}){
- const req=normalizeHostingRequest(request);
+ let req=normalizeHostingRequest(request);
  if(req.stageFromBundle)fail('USE_PREVIEW_BUNDLE_ENTRYPOINT');
  if(typeof evidenceRaw!=='string'||createHash('sha256').update(evidenceRaw).digest('hex')!==req.evidenceSha256)
    fail('EVIDENCE_DIGEST_MISMATCH');
@@ -220,6 +249,9 @@ export async function runCommonHostingCandidate({
     item.app737Evidence?.hosting?.production?.version!==req.before.version)
    fail('PRODUCTION_EVIDENCE_SCOPE');
   verifyApp738ReleaseGate({evidence:item.app737Evidence,previewSha:req.sourceSha,approval:req.approval,mode:'deploy'});
+  const deployed=item.app737Evidence.source.previewSha;
+  if(req.deployedPreviewSha!==undefined&&req.deployedPreviewSha!==deployed)fail('DEPLOYED_SOURCE_DRIFT');
+  req=normalizeHostingRequest({...req,deployedPreviewSha:deployed});
  }else{
   if(item.kind!=='APP738_FINALIZED_ARTIFACT_CANDIDATE_V1'||item.mode!==req.mode||
     item.sourceSha!==req.sourceSha||item.site!==req.site||item.version!==req.targetVersion||
@@ -245,6 +277,7 @@ export async function runCommonHostingCandidate({
      api,previewSha:req.sourceSha,evidence:item.app737Evidence,approval:req.approval,
      readCurrentPreviewSha,smokeProduction,expectedBefore:req.before,checkpoint,
     });
+    if(result.deployedPreviewSha!==req.deployedPreviewSha||result.pinnedPreviewHead!==req.sourceSha)fail('DEPLOYED_SOURCE_DRIFT');
     return {version:result.releasedProductionVersion,release:result.releasedProductionRelease};
    }
    const candidate=await api.snapshotVersion(req.targetVersion);
@@ -338,6 +371,26 @@ export function inspectPendingHostingOutcome({record,observed}={}){
   writes:0,canAutoUnlock:false};
 }
 
+// A new acknowledged release belongs to the exact hashed request. A
+// no-write abort or rollback belongs to the previously active release,
+// which must have a complete receipt in the immediate prior idle record.
+// Do not attribute old content to the failed attempt's new source.
+async function recoveryReceipt({journal,record,req,report}){
+ if(report.outcome==='OWNED_RELEASE_OBSERVED')return {...report.observed,...receiptSource(req)};
+ if(!['NO_HOSTING_WRITE_BASELINE_OBSERVED','OWNED_ROLLBACK_OBSERVED'].includes(report.outcome)||
+    typeof journal.readPriorIdle!=='function')fail('RECOVERY_SOURCE_UNVERIFIED');
+ const prior=await journal.readPriorIdle(record);
+ const r=req.site==='soridraw-preview'?prior?.state?.result:prior?.state?.productionResult;
+ const canonical=req.site==='soridraw-preview'?canonicalPreviewRelease:canonicalProductionRelease;
+ if(prior?.state?.phase!=='idle'||!validRelease(r,req.site)||
+    !SHA.test(r.sourceSha||'')||!DIGEST.test(r.evidenceSha256||'')||
+    r.version!==req.before.version||canonical(r.release)!==canonical(req.before.release)||
+    r.version!==report.observed.version||r.filesSha256!==report.observed.filesSha256||
+    r.configSha256!==report.observed.configSha256)fail('RECOVERY_SOURCE_UNVERIFIED');
+ if(req.site==='soridraw'&&!SHA.test(r.approvedPreviewHead||''))fail('RECOVERY_SOURCE_UNVERIFIED');
+ return {...report.observed,sourceSha:r.sourceSha,evidenceSha256:r.evidenceSha256,
+  ...(r.approvedPreviewHead?{approvedPreviewHead:r.approvedPreviewHead}:{})};
+}
 // Candidate journal-only reconciliation. Real transport hard-HOLD applies;
 // no production workflow or CLI calls this. The external review port must
 // be independently authenticated at cutover, not an input boolean or timer.
@@ -358,14 +411,17 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
     evidence.outcome!==first.outcome||hash(evidence.observed)!==hash(first.observed)||
     await verifyIndependentReview({raw:reviewRaw,sha256:reviewSha256,report:first})!==true)
     fail('INDEPENDENT_TERMINAL_REVIEW_REQUIRED');
+ const receipt=await recoveryReceipt({journal,record,req,report:first});
  // Review must establish no in-flight request/runner and actual feature
  // health for the exact release. Re-read before append; no Firebase writes.
  const again=await journal.read();
  if(again.sha!==record.sha)fail('RECONCILIATION_JOURNAL_DRIFT');
  const second=inspectPendingHostingOutcome({record:again,observed:await api.snapshotLive(req.site)});
  if(hash(first)!==hash(second)||await api.assertExclusiveReleaseAuthority()!==true)fail('RECONCILIATION_LIVE_DRIFT');
+ const finalReceipt=await recoveryReceipt({journal,record:again,req,report:second});
+ if(hash(receipt)!==hash(finalReceipt))fail('RECOVERY_SOURCE_DRIFT');
  await journal.compareAppend(record.sha,{schema:1,phase:'idle',lastAttempt:first.attempt,requestDigest:first.requestDigest,
-  ...terminalResult(req,first.observed,previousPreview),reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha}});
+  ...terminalResult(req,finalReceipt,previousPreview),reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha}});
  return {status:'CANDIDATE_JOURNAL_RECONCILED',hostingWrites:0,liveAuthorityVerified:false};
 }
 const hashRaw=x=>createHash('sha256').update(x).digest('hex');

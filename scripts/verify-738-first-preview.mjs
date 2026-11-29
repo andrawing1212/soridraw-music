@@ -200,7 +200,7 @@ function ackFixture({drift=false,late=false,smoke=true,baseline=true,record=ackR
  const journal={read:()=>current,compareAppend:(prev,next)=>{assert.equal(prev,aa.journal);writes++;current={sha:m,state:next};return m;}};
  return {args:{journal,api:{snapshotLive:async()=>({...ackLive,...(drift?{filesSha256:d}:{})}),snapshotVersion:async v=>({...ackLive,version:baseline?v:'sites/soridraw-preview/versions/foreign'}),live:async()=>({...ackLive,...(late?{release:'sites/soridraw-preview/channels/live/releases/foreign'}:{})})},verifyTerminal:async()=>{},verifyRefs:async()=>{},smoke:async()=>smoke},writes:()=>writes,state:()=>current.state};
 }
-let ar=ackFixture();const ackReceipt=await reconcileReleaseAck(ar.args);assert.equal(ackReceipt.hostingWrites,0);assert.equal(ar.writes(),1);assert.equal(ar.state().phase,'idle');assert.equal(ar.state().result.release,aa.release);assert.equal(ar.state().checkpoints.at(-1).release,aa.rawRelease);
+let ar=ackFixture();const ackReceipt=await reconcileReleaseAck(ar.args);assert.equal(ackReceipt.hostingWrites,0);assert.equal(ar.writes(),1);assert.equal(ar.state().phase,'idle');assert.equal(ar.state().result.release,aa.release);assert.equal(ar.state().result.sourceSha,aa.source);assert.equal(ar.state().result.evidenceSha256,aa.evidenceSha256);assert.equal(ar.state().checkpoints.at(-1).release,aa.rawRelease);
 for(const opts of [{drift:true},{late:true},{smoke:false},{baseline:false},{record:{...ackRecord,sha:m}}]){
  ar=ackFixture(opts);await assert.rejects(()=>reconcileReleaseAck(ar.args),/HOLD/);assert.equal(ar.writes(),0);
 }

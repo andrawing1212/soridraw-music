@@ -292,6 +292,8 @@ const integrated=await runCommonHostingCandidate(prodOptions);
 assert.equal(integrated.release,'sites/soridraw/releases/new');
 assert.deepEqual(journal.read().state.result,previewReceipt);
 assert.equal(journal.read().state.productionResult.version,NEW);
+assert.equal(journal.read().state.productionResult.sourceSha,SHA);
+assert.equal(journal.read().state.productionResult.approvedPreviewHead,SHA);
 assert.equal(journal.read().state.productionResult.release,'sites/soridraw/releases/new');
 assert.equal(journal.read().state.phase,'idle');
 assert.deepEqual(journal.read().state.checkpoints.map(x=>x.kind),['baseline','stage-intent','release-intent','release-ack']);
@@ -369,3 +371,16 @@ pv=previewBefore; // fresh isolated PREVIEW fixture after successful production 
 await runCommonHostingCandidate({...previewOptions,journal});
 assert.equal(journal.read().state.result.version,previewTarget);
 console.log('APP738_PRODUCTION_RECEIPT_PRESERVES_ACTIVE_PREVIEW_AND_RELEASE_ALIAS=PASS_SYNTHETIC');
+
+const deployedSha='d'.repeat(40),docEvidence=evidence();
+docEvidence.source={...docEvidence.source,previewSha:deployedSha,documentationOnlyAdvance:{fromSha:deployedSha,toSha:SHA,reviewed:true,paths:['AGENTS.md']}};
+const docRaw=JSON.stringify({kind:'APP738_DIRECT_RELEASE_EVIDENCE_V1',reviewedForActualProductionDeployment:true,verifiedByIndependentQa:true,approvedPreviewSha:SHA,app737Evidence:docEvidence});
+const docJournal=memoryJournal({...previewReceipt,sourceSha:deployedSha});
+const docOptions={...prodOptions,journal:docJournal,api:mock().api,evidenceRaw:docRaw,request:{...prodReq,evidenceSha256:sum(docRaw)}};
+await runCommonHostingCandidate(docOptions);
+assert.equal(docJournal.read().state.productionResult.sourceSha,deployedSha);
+assert.equal(docJournal.read().state.productionResult.approvedPreviewHead,SHA);
+assert.equal(docJournal.read().state.productionResult.evidenceSha256,sum(docRaw));
+assert.equal(docJournal.read().state.result.sourceSha,deployedSha);
+await assert.rejects(()=>runCommonHostingCandidate({...docOptions,journal:memoryJournal({...previewReceipt,sourceSha:deployedSha}),api:mock().api,request:{...docOptions.request,deployedPreviewSha:SHA}}),/DEPLOYED_SOURCE_DRIFT/);
+console.log('APP738_DOCUMENTATION_ADVANCED_HEAD_DISTINCT_DEPLOYED_SOURCE=PASS_SYNTHETIC');

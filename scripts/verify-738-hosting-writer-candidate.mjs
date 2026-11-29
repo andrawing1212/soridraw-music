@@ -24,7 +24,7 @@ assert.throws(()=>buildHostingWifPlan({projectNumber:'450781969193',controllerSh
 assert.throws(()=>buildHostingWifPlan({projectNumber:'999999999999',controllerSha:sha}),/UNVERIFIED/);
 const request=(mode='preview')=>{
  const site=mode==='preview'?'soridraw-preview':'soridraw';
- return {mode,site,sourceSha:sha,filesSha256:digest,configSha256:digest,evidenceSha256:digest,
+ return {mode,site,sourceSha:sha,filesSha256:digest,configSha256:digest,evidenceSha256:digest,...(mode==='production'?{deployedPreviewSha:'d'.repeat(40)}:{ }),
   approval:mode==='production'?'DEPLOY_PRODUCTION':mode==='rollback'?'ROLLBACK_PRODUCTION':null,
   targetVersion:mode==='production'?null:'sites/'+site+'/versions/newv',
   before:{version:'sites/'+site+'/versions/oldv',release:'sites/'+site+'/releases/old'}};
@@ -119,7 +119,7 @@ try{
  let reads=0;await assert.rejects(()=>reconcileHostingJournalCandidate({...opts,api:{...api,snapshotLive:async()=>++reads===1?live:{...live,release:'sites/soridraw/releases/foreign'}}}),/RECONCILIATION_LIVE_DRIFT/);
  assert.equal(jb.read().sha,record.sha);
  assert.equal((await reconcileHostingJournalCandidate(opts)).hostingWrites,0);assert.equal(ja.read().state.phase,'idle');
- assert.deepEqual(ja.read().state.result,previewReceipt);assert.deepEqual(ja.read().state.productionResult,report.observed);
+ assert.deepEqual(ja.read().state.result,previewReceipt);assert.deepEqual(ja.read().state.productionResult,{...report.observed,sourceSha:req.deployedPreviewSha,approvedPreviewHead:req.sourceSha,evidenceSha256:req.evidenceSha256});
  await assert.rejects(()=>runHostingWriterCandidate({journal:ja,request:req,execute:async(_r,checkpoint)=>{
   await checkpoint('baseline',baseline);await checkpoint('release-intent',{version:live.version});throw Error('ACK lost');
  },verify:async()=>{}}),/ACK lost/);
@@ -128,3 +128,53 @@ try{
  assert.equal(jb.read().state.phase,'pending');
 }finally{rmSync(rroot,{recursive:true,force:true});}
 console.log('APP738_RECEIPT_BOUND_RECOVERY_NO_ACK_HOLD=PASS_LOCAL');
+
+ // Use an actual local append-only Git journal, as the already-pinned
+ // auto writer does: old pending records have no embedded baseline source.
+ const recoveryRoot=mkdtempSync(join(tmpdir(),'app738-preview-provenance-'));
+ try{
+  const bare=join(recoveryRoot,'remote.git'),a=join(recoveryRoot,'a');
+  git(recoveryRoot,'init','--bare',bare);git(recoveryRoot,'clone',bare,a);
+  git(a,'-c','user.name=QA','-c','user.email=qa@invalid.local','commit','--allow-empty','-m',JSON.stringify({schema:1,phase:'idle',result:previewReceipt}));
+  git(a,'push','origin','HEAD:'+ref);
+  const journal=createHostingJournal({cwd:a});
+  const site='soridraw-preview',source='e'.repeat(40),ev='f'.repeat(64);
+  const req={...request(),sourceSha:source,evidenceSha256:ev,stageFromBundle:true,filesSha256:'9'.repeat(64),before:{version:previewReceipt.version,release:previewReceipt.release}};
+  const base={site,...previewReceipt},target={site,version:'sites/'+site+'/versions/newv',release:'sites/'+site+'/channels/live/releases/new',filesSha256:req.filesSha256,configSha256:req.configSha256};
+  async function pending(request,kind){
+   await assert.rejects(()=>runHostingWriterCandidate({journal,request,guardedMutationProtocol:true,confirm:async()=>true,verify:async()=>{},execute:async(_r,checkpoint)=>{
+    if(kind==='abort')throw Error('simulated');
+    await checkpoint('baseline',base);await checkpoint('stage-intent',{version:base.version});
+    await checkpoint('release-intent',target);await checkpoint('release-ack',target);
+    if(kind==='rollback'){
+     await checkpoint('rollback-intent',{version:base.version});
+     await checkpoint('rollback-ack',{version:base.version,release:'sites/'+site+'/channels/live/releases/restored'});
+    }
+    throw Error('simulated');
+   }}),/simulated/);
+   return journal.read();
+  }
+  function options(record,observed,j=journal){
+   const report=inspectPendingHostingOutcome({record,observed});
+   const reviewRaw=JSON.stringify({kind:'APP738_JOURNAL_RECONCILIATION_V1',journalSha:record.sha,attempt:report.attempt,requestDigest:report.requestDigest,outcome:report.outcome,observed:report.observed});
+   return {journal:j,api:{assertExclusiveReleaseAuthority:async()=>true,snapshotLive:async()=>observed},reviewRaw,reviewSha256:sum(reviewRaw),approval:'RECONCILE_HOSTING_JOURNAL',verifyIndependentReview:async()=>true};
+  }
+  let record=await pending(req,'abort');
+  await assert.rejects(()=>reconcileHostingJournalCandidate(options(record,base,{...journal,readPriorIdle:()=>({state:{schema:1,phase:'idle',result:{...previewReceipt,evidenceSha256:undefined}}})})),/RECOVERY_SOURCE_UNVERIFIED/);
+  await assert.rejects(()=>reconcileHostingJournalCandidate(options(record,{...base,filesSha256:'8'.repeat(64)})),/RECOVERY_SOURCE_UNVERIFIED/);
+  assert.equal(journal.read().sha,record.sha);
+  await reconcileHostingJournalCandidate(options(record,base));assert.deepEqual(journal.read().state.result,previewReceipt);
+  record=await pending(req,'rollback');
+  const restored={...base,release:'sites/'+site+'/channels/live/releases/restored'};
+  await reconcileHostingJournalCandidate(options(record,restored));
+  assert.deepEqual(journal.read().state.result,{...previewReceipt,release:restored.release});
+  // Actual next acknowledged release gets the new request's source, never the old baseline.
+  const next={...req,before:{version:restored.version,release:restored.release}};
+  await assert.rejects(()=>runHostingWriterCandidate({journal,request:next,guardedMutationProtocol:true,confirm:async()=>true,verify:async()=>{},execute:async(_r,checkpoint)=>{
+   await checkpoint('baseline',restored);await checkpoint('stage-intent',{version:restored.version});
+   await checkpoint('release-intent',target);await checkpoint('release-ack',target);throw Error('simulated');
+  }}),/simulated/);
+  record=journal.read();await reconcileHostingJournalCandidate(options(record,target));
+  assert.equal(journal.read().state.result.sourceSha,source);assert.equal(journal.read().state.result.evidenceSha256,ev);
+ }finally{rmSync(recoveryRoot,{recursive:true,force:true});}
+ console.log('APP738_RECOVERY_EXACT_PRIOR_IDLE_SOURCE_AND_NEW_ACK_PROVENANCE=PASS_LOCAL');

@@ -67,7 +67,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: andrawing1212/soridraw-music/.github/workflows/app738-production-trusted.yml@5103a271e88e011effa2448256639fcd3da046e7
+    uses: andrawing1212/soridraw-music/.github/workflows/app738-production-trusted.yml@cc08fb2355ca960c2456fab44ac260c699a842a0
     secrets:
       HOSTING_JOURNAL_APP_PRIVATE_KEY: ${{ secrets.HOSTING_JOURNAL_APP_PRIVATE_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

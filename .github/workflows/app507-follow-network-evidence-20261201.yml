@@ -45,17 +45,22 @@ jobs:
           if(id!=='0c437089-d431-4ab4-b872-27029c906048')throw Error('active drift');
           const v=await call('workers/workers/'+service+'/versions/'+id+'?include=modules');
           const mods=v.result?.modules||[];
-          console.log('MODULE_INVENTORY '+JSON.stringify(mods.map(x=>({name:x.name,available:!!x.content_base64}))));
+          const {createHash}=await import('node:crypto');
+          const hash=s=>createHash('sha256').update(s).digest('hex');
           const m=mods.find(x=>x.name==='preview-entry.mjs');
-          if(!m?.content_base64)throw Error('missing active main');
+          if(!m?.content_base64)throw Error('missing main');
           const source=Buffer.from(m.content_base64,'base64').toString('utf8');
-          console.log('MAIN_ACK_MARKERS '+JSON.stringify({canonicalCounts662:source.includes('canonicalCounts662'),actorFollowingCount:source.includes('actorFollowingCount'),followProtocol:source.includes('followProtocol'),bytes:source.length}));
-          for(const needle of ['async function handleFollowOverlay354(','async function handleFollowState(','async function handleFollowR2Core(']){
-            const i=source.indexOf(needle);
-            if(i<0){console.log('MISSING_FN '+needle);continue;}
-            const j=source.indexOf('\n}',i);
-            const fn=source.slice(i,j+2);
-            console.log('ACTIVE_ACK_FN '+needle+' '+JSON.stringify(fn.split('\n').filter(x=>/return json|followerCount|followingCount|actorFollowingCount|canonicalCounts662|followProtocol|followRevision|duplicate|X-Soridraw-Follow-Protocol|readFollowStateSnapshot354/.test(x)).map(x=>x.trim().slice(0,300))).slice(0,4500));
+          console.log('MAIN_SHA='+hash(source));
+          for(const name of ['soridraw-explore-test','soridraw-explore-api','soridraw-owner-follow-preview-candidate']){
+            const x=await call('workers/scripts/'+name+'/deployments?per_page=1');
+            console.log('PROTECTED '+JSON.stringify({name,versions:x.result?.deployments?.[0]?.versions}));
           }
-          console.log('NO_USER_DATA_NO_DEPLOY=PASS');
+          for(const name of ['handleFollowOverlay354','orchestrateFollowOverlay354','readFollowProfile354']){
+            const at=source.indexOf('async function '+name+'(');
+            const end=source.indexOf('\n}',at);
+            if(at<0||end<at)throw Error('missing function');
+            console.log('EXACT_FN '+name+' '+JSON.stringify(source.slice(at,end+2)));
+          }
+          const meta=await call('workers/scripts/'+service+'/versions/'+id);
+          console.log('INVENTORY '+JSON.stringify({modules:mods.length,bindings:meta.result?.resources?.bindings?.length,compatibilityDate:meta.result?.resources?.script_runtime?.compatibility_date}));
           NODE

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {openSync,closeSync,writeFileSync,readFileSync,fsyncSync,renameSync,mkdirSync,rmdirSync,existsSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {ADMISSION_SNAPSHOT_SQL,actualLayout,boundedMigrationBatch,LIMITS} from './auth-counter-rollout-admission-20261201.mjs';
 import {createCounterIndex} from './auth-counter-layout-migration-20261201.mjs';
 const ACCOUNT='e1a30fc9ef497fda1d34f4ab3dc1da45';
@@ -21,13 +22,57 @@ function durableWrite(path,value){
  try{writeFileSync(fd,JSON.stringify(value));fsyncSync(fd);}finally{closeSync(fd);}
  renameSync(tmp,path);syncDir(path);
 }
-// The launcher MUST use one fixed, persistent path on a trusted single-writer
-// host; never an ephemeral CI workspace. A crash-left lock is not auto-broken.
-async function withJournal(path,fn){
+// One fixed persistent path on a trusted Linux single-writer host. The
+// kernel flock is on the parent's open file description (inherited as fd 3).
+// It is released even on SIGKILL; never unlink or replace the mutex inode.
+// A crash-left directory is a durable marker, not a lease or a PID timeout.
+async function withMutex(path,fn){
  assert.ok(typeof path==='string'&&path.startsWith('/'),'ABSOLUTE_DURABLE_JOURNAL_REQUIRED');
- const lock=path+'.lock';mkdirSync(lock,{mode:0o700});
- try{return await fn(()=>existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null,value=>durableWrite(path,value));}
- finally{rmdirSync(lock);syncDir(path);}
+ const fd=openSync(path+'.mutex','a+',0o600);
+ try{
+  const lock=spawnSync('flock',['-n','3'],{stdio:['ignore','ignore','ignore',fd]});
+  assert.ok(!lock.error&&lock.status===0,'JOURNAL_MUTEX_UNAVAILABLE_OR_BUSY');
+  return await fn();
+ }finally{closeSync(fd);}
+}
+const loadJournal=path=>existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
+async function withJournal(path,fn){
+ return withMutex(path,async()=>{
+  const lock=path+'.lock';
+  assert.ok(!existsSync(lock),'CRASH_MARKER_TAKEOVER_REQUIRED');
+  mkdirSync(lock,{mode:0o700});syncDir(path);
+  try{return await fn(()=>loadJournal(path),value=>durableWrite(path,value));}
+  finally{rmdirSync(lock);syncDir(path);}
+ });
+}
+const pendingId=p=>p?p.stepId??(p.role+':'+p.direction+':'+p.startedAt):null;
+const evidenceRef=v=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
+function currentProof(p,clock){
+ const now=clock();
+ return int(p?.asOf)&&p.asOf<=now&&now-p.asOf<=LIMITS.snapshotMaxAgeMs&&int(p.fenceValidUntil)&&p.fenceValidUntil>=now&&evidenceRef(p.evidenceId)&&evidenceRef(p.fenceId);
+}
+// Separately authorized takeover of a stale marker. A live holder of the
+// kernel lock cannot be displaced. Do not mix legacy and new executors:
+// launcher must also verify that all old executors are stopped and fenced.
+// Preserve pending exactly; remote outcome is resolved only by reconcile.
+export async function takeoverCounterJournal({attemptId,journalPath,authorize,verifyTakeover,clock=Date.now}){
+ assert.ok(typeof authorize==='function'&&typeof verifyTakeover==='function'&&typeof attemptId==='string'&&/^[a-zA-Z0-9_-]{8,100}$/.test(attemptId),'TRUSTED_TAKEOVER_REQUIRED');
+ assert.equal(await authorize(Object.freeze({attemptId,action:'takeover-crash-marker',account:ACCOUNT})),true,'TAKEOVER_NOT_AUTHORIZED');
+ return withMutex(journalPath,async()=>{
+  const marker=journalPath+'.lock';assert.ok(existsSync(marker),'NO_CRASH_MARKER');
+  const j=loadJournal(journalPath);if(j)validateJournal(j,attemptId);
+  const stepId=pendingId(j?.pending);
+  const proof=await verifyTakeover({attemptId,stepId,pending:j?.pending??null});
+  assert.ok(proof?.attemptId===attemptId&&proof.stepId===stepId&&proof.previousExecutorTerminated===true&&proof.requestDrained===true&&proof.exclusiveMigrationWindowConfirmed===true&&currentProof(proof,clock),'TAKEOVER_EVIDENCE_REQUIRED');
+  const receipt={action:'takeover-crash-marker',attemptId,stepId,previousExecutorTerminated:true,requestDrained:true,exclusiveMigrationWindowConfirmed:true,evidenceId:proof.evidenceId,fenceId:proof.fenceId,asOf:proof.asOf,fenceValidUntil:proof.fenceValidUntil,takenOverAt:clock()};
+  // Save evidence before removing marker, without altering pending. When no
+  // journal exists (crash before first dispatch), retain a separate receipt.
+  if(j)durableWrite(journalPath,{...j,mode:'recovery-only',history:[...j.history,receipt]});
+  else durableWrite(journalPath+'.takeover-'+randomUUID()+'.json',receipt);
+  assert.ok(currentProof(proof,clock),'TAKEOVER_FENCE_EXPIRED');
+  rmdirSync(marker);syncDir(journalPath);
+  return receipt;
+ });
 }
 function readResult(result){
  assert.ok(result?.success===true&&result.meta?.rows_written===0&&int(result.meta?.rows_read)&&Array.isArray(result.results)&&result.results.length===1,'READ_RESULT_INVALID');
@@ -63,11 +108,17 @@ function validateJournal(j,attemptId){
  assert.ok(j&&j.version===1&&j.attemptId===attemptId&&['active','recovery-only'].includes(j.mode)&&Array.isArray(j.history),'JOURNAL_IDENTITY');
  return j;
 }
-function postMatches(before,after,role){
+const sameStructure=(a,b)=>a.layout===b.layout&&a.tableSql===b.tableSql&&a.indexSql===b.indexSql;
+const sameRows=(a,b)=>a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes&&!a.capped&&!b.capped;
+function matches(before,after,role,direction,committed){
  return ROLES.every(r=>{
   const b=before.find(d=>d.role===r),a=after.find(d=>d.role===r);
-  return a.layout===(r===role?opposite(b.layout):b.layout)&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes&&!a.capped&&a.indexSql===(r===role?createCounterIndex:b.indexSql)&&(r===role||a.tableSql===b.tableSql);
+  if(r!==role)return sameStructure(a,b)&&(direction==='rollback'||sameRows(a,b));
+  return sameRows(a,b)&&(committed?a.layout===opposite(b.layout)&&a.indexSql===createCounterIndex:sameStructure(a,b));
  });
+}
+function outcome(before,after,pending){
+ return matches(before,after,pending.role,pending.direction,true)?'COMMIT_CONFIRMED':matches(before,after,pending.role,pending.direction,false)?'NO_CHANGE_CONFIRMED':null;
 }
 // Authorization and evidence are NOT inferred from env vars, local booleans,
 // analytics, or this module. The trusted launcher must verify external proofs.
@@ -98,7 +149,7 @@ export async function executeCounterStep({role,direction,attemptId,journalPath,t
   const d=before.find(x=>x.role===role);
   const batch=boundedMigrationBatch({role,direction,evidence,now:clock(),expectedTableSql:d.tableSql,expectedIndexSql:d.indexSql});
   // Persist before any write, and make rollback a one-way recovery mode.
-  j={...j,mode:direction==='rollback'?'recovery-only':j.mode,pending:{role,direction,before,startedAt:clock()}};
+  j={...j,mode:direction==='rollback'?'recovery-only':j.mode,pending:{stepId:randomUUID(),role,direction,before,startedAt:clock()}};
   save(j);
   // No catch/retry of uncertain mutations. A crash, timeout, malformed
   // response, exceeded bound or postcheck failure retains the pending record.
@@ -108,7 +159,7 @@ export async function executeCounterStep({role,direction,attemptId,journalPath,t
   const reverse=direction==='rollback';
   assert.ok(read<=(reverse?LIMITS.reverseRead:LIMITS.forwardRead)&&write<=(reverse?LIMITS.reverseWrite:LIMITS.forwardWrite)&&wall>=0&&wall<=LIMITS.qaMaxWallMs,'BATCH_BUDGET_OR_TIME_EXCEEDED');
   const after=await snapshot(api,clock);
-  assert.ok(postMatches(before,after,role),'POSTCHECK_RECONCILIATION_REQUIRED');
+  assert.ok(matches(before,after,role,direction,true),'POSTCHECK_RECONCILIATION_REQUIRED');
   const totalRead=read+[...before,...after].reduce((n,x)=>n+x.read,0);
   assert.ok(totalRead<=(reverse?LIMITS.reverseRead:LIMITS.forwardRead),'STEP_READ_BUDGET_EXCEEDED');
   const receipt={role,direction,read:totalRead,batchRead:read,write,wall,completedAt:clock(),layouts:shape(after)};
@@ -124,9 +175,8 @@ export async function inspectPendingCounterStep({attemptId,journalPath,token,aut
  return withJournal(journalPath,async(load)=>{
   const j=validateJournal(load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
   const after=await snapshot(createApi(token,send),clock),before=j.pending.before;
-  const possibleCommit=postMatches(before,after,j.pending.role);
-  const possibleNoChange=ROLES.every(r=>{const b=before.find(d=>d.role===r),a=after.find(d=>d.role===r);return a.layout===b.layout&&a.tableSql===b.tableSql&&a.indexSql===b.indexSql&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes;});
-  return {status:possibleCommit?'POSSIBLE_COMMIT':possibleNoChange?'POSSIBLE_NO_CHANGE':'UNKNOWN',layouts:shape(after),pendingRetained:true};
+  const status=outcome(before,after,j.pending);
+  return {status:status==='COMMIT_CONFIRMED'?'POSSIBLE_COMMIT':status==='NO_CHANGE_CONFIRMED'?'POSSIBLE_NO_CHANGE':'UNKNOWN',layouts:shape(after),pendingRetained:true};
  });
 }
 
@@ -139,14 +189,22 @@ export async function reconcilePendingCounterStep({attemptId,journalPath,token,a
  assert.equal(await authorize(Object.freeze({attemptId,action:'reconcile-recovery-only',account:ACCOUNT})),true,'RECONCILIATION_NOT_AUTHORIZED');
  return withJournal(journalPath,async(load,save)=>{
   const j=validateJournal(load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
-  const before=j.pending.before,after=await snapshot(createApi(token,send),clock),role=j.pending.role;
-  const commit=postMatches(before,after,role);
-  const noChange=ROLES.every(r=>{const b=before.find(d=>d.role===r),a=after.find(d=>d.role===r);return a.layout===b.layout&&a.tableSql===b.tableSql&&a.indexSql===b.indexSql&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes;});
-  assert.ok(commit||noChange,'UNRESOLVED_ACTUAL_STATE');
-  const status=commit?'COMMIT_CONFIRMED':'NO_CHANGE_CONFIRMED';
-  const proof=await verifyReconciliation({attemptId,pending:j.pending,observed:after,proposedStatus:status});
-  assert.ok(proof?.requestDrained===true&&proof?.exclusiveMigrationWindowConfirmed===true&&proof?.atomicIntegrityConfirmed===true&&proof?.status===status&&int(proof.asOf)&&clock()>=proof.asOf&&clock()-proof.asOf<=LIMITS.snapshotMaxAgeMs,'RECONCILIATION_EVIDENCE_REQUIRED');
-  const receipt={role,direction:j.pending.direction,status,reconciledAt:clock(),layouts:shape(after)};
+  const pending=j.pending,before=pending.before,api=createApi(token,send),{role,direction}=pending,stepId=pendingId(pending);
+  const observed=await snapshot(api,clock),status=outcome(before,observed,pending);
+  assert.ok(status,'UNRESOLVED_ACTUAL_STATE');
+  const proof=await verifyReconciliation({attemptId,stepId,pending,observed,proposedStatus:status});
+  const valid=()=>proof?.attemptId===attemptId&&proof.stepId===stepId&&proof.requestDrained===true&&proof.exclusiveMigrationWindowConfirmed===true&&proof.atomicIntegrityConfirmed===true&&proof.status===status&&currentProof(proof,clock);
+  assert.ok(valid(),'RECONCILIATION_EVIDENCE_REQUIRED');
+  // Only AFTER confirmed request drain and an ongoing external fence, reread.
+  // A delayed commit or relevant drift retains pending; no automatic retry.
+  const after=await snapshot(api,clock);
+  assert.ok(valid(),'RECONCILIATION_FENCE_EXPIRED');
+  assert.equal(outcome(before,after,pending),status,'RECONCILIATION_STATE_CHANGED');
+  assert.ok(ROLES.every(r=>{
+   const b=observed.find(d=>d.role===r),a=after.find(d=>d.role===r);
+   return sameStructure(a,b)&&(r!==role&&direction==='rollback'||sameRows(a,b));
+  }),'RECONCILIATION_STATE_CHANGED');
+  const receipt={attemptId,stepId,role,direction,startedAt:pending.startedAt,status,reconciledAt:clock(),layouts:shape(after),before:pending.before,observed,confirmed:after,proof:{evidenceId:proof.evidenceId,fenceId:proof.fenceId,asOf:proof.asOf,fenceValidUntil:proof.fenceValidUntil,requestDrained:true,exclusiveMigrationWindowConfirmed:true,atomicIntegrityConfirmed:true}};
   save({...j,mode:'recovery-only',expected:shape(after),pending:null,history:[...j.history,receipt]});
   return receipt;
  });

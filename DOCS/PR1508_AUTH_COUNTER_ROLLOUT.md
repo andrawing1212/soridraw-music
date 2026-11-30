@@ -44,3 +44,9 @@
 - 실제 운영 연결 전 별도 승인된 신뢰 launcher가 정확한 단계 승인 검증, 외부 쓰기·배포 fence 및 잔여 quota/성장/정리 근거를 제공해야 한다. caller boolean을 운영 증거로 취급하지 않는다. 고정된 영속 journal 및 단일 실행자 통제 필수; CI 임시 workspace 금지. 현재 권한/증거 미확인으로 운영 실행 금지.
 - 두 DB 실제 구조와 제한 집계/인덱스/잔여 staging을 조회하고 기존 admission을 통과한 한 단계만 수행. 최초 시각과 baseline, 실행 전 pending을 fsync/rename으로 기록. 결과/실제 구조/집계 확인 후 receipt 기록. 복구 시작 후 같은 시도에서 추가 전환 금지. 오류/timeout/불명확 응답은 재전송 없이 pending 유지. 읽기 전용 상태 분류는 가능하나 in-flight 종료 및 독립 확인 없이 pending 해제 금지. 명시적 reconcile 함수는 별도 권한과 실제 요청 종료·외부 fence·원자적 무결성의 독립 증거가 모두 있을 때만 pending을 해제한다. 해제 후에는 복구 전용이며 전환 재시도 금지. 실제 운영 launcher의 권한/증거 검증 연결은 아직 미구현.
 - 새 검사 범위는 mock HTTP와 임시 local journal의 execution wiring만. 기존 물리 D1 PASS 재사용. 공유 서버 연결·변경·배포·구독 조회 없음.
+
+### 실행 코드 독립 감사 3건 보완
+- pending 해제 전 요청 종료 및 유효한 외부 fence 증거를 확인한 뒤 실제 DB를 재조회. 단계 ID/시도 ID와 증거 ID/fence ID/유효기간을 결합하고 상태 변경 시 pending 유지. 최종 영수증에 최초/중간/확정 집계와 확인 근거를 기록한다.
+- reverse 완료·미확정 판정은 대상 DB의 전체 제한 집계/구조를 확인하고 비대상 DB의 구조·인덱스만 고정한다. 비대상 행 증가/1001행 관측 상한은 복구 차단 사유가 아니다. forward 판정은 기존 조건 유지.
+- 신뢰된 Linux 단일 실행 호스트의 동일 영속 경로에 inode 고정 flock을 사용한다. mutex 파일 삭제/교체 및 구 버전과 동시 실행 금지. SIGKILL 후 커널 잠금은 해제되지만 .lock marker와 pending은 유지. 별도 승인된 takeover는 실제 기존 실행자 및 원격 요청 종료, 유효한 외부 fence 증거가 있을 때만 marker 해제; pending 유지, 복구 전용으로 제한. 이후 별도 reconcile. 실제 launcher/운영 증거 연결은 미구현. 운영 HOLD.
+- 신규 3건에 한정한 mock HTTP 및 로컬 SIGKILL 검사; 기존 물리 QA와 독립 감사 PASS 재사용. 운영 서버 접근/변경 없음.

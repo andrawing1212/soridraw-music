@@ -1,10 +1,10 @@
-name: PR1508 executor wiring delta (offline only)
+name: PR1508 three executor audit findings delta (offline only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
     paths:
       - 'scripts/lib/auth-counter-executor-20261201.mjs'
-      - 'scripts/verify-auth-counter-executor-20261201.mjs'
+      - 'scripts/verify-auth-counter-executor-audit-delta-20261201.mjs'
 permissions:
   contents: read
 concurrency:
@@ -19,5 +19,5 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify new execution wiring only with mock HTTP
-        run: node scripts/verify-auth-counter-executor-20261201.mjs
+      - name: Verify three audit findings only
+        run: node scripts/verify-auth-counter-executor-audit-delta-20261201.mjs

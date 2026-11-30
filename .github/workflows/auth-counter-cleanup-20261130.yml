@@ -1,103 +1,28 @@
-# One-time director-approved dedicated App proof. No Cloudflare or Hosting credentials.
-name: PR1508 dedicated journal writer proof (GitHub only)
+name: PR1508 concurrent D1 transition receipt (isolated QA only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
-    paths: ['.github/workflows/auth-counter-cleanup-20261130.yml']
+    paths: ['scripts/lib/auth-counter-concurrent-migration-20261201.mjs','scripts/verify-auth-counter-concurrent-qa-20261201.mjs','.github/workflows/auth-counter-cleanup-20261130.yml']
 permissions:
   contents: read
 concurrency:
-  group: soridraw-pr1508-journal-initialization
+  group: soridraw-app768-r2-physical-qa
   cancel-in-progress: false
 jobs:
-  proof:
-    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event_name == 'push' && github.event.before == '8fcb7d939e525fa3e44828996b1d4fd1f839a04a' && github.ref == 'refs/heads/fix/auth-counter-scheduled-cleanup-20261130'
-    permissions:
-      contents: write
+  qa:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event_name == 'push' && github.event.before == 'c52fc253afd1f006f8b150673d4cb334f7194455'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 'f10746a1ca14dbf8bfbca935d38bc9ab6e0b6c7f'
           persist-credentials: false
-      - name: Prove isolated writer restriction and one idle App append
+      - name: Physical concurrent receipt delta only
         env:
-          DEFAULT_TOKEN: ${{ github.token }}
-          PR1508_APP_KEY: ${{ secrets.PR1508_JOURNAL_APP_PRIVATE_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'f10746a1ca14dbf8bfbca935d38bc9ab6e0b6c7f'
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import {createSign} from 'node:crypto';
-          import {execFileSync} from 'node:child_process';
-          import {createCounterGitTransport} from './scripts/lib/auth-counter-git-journal-20261201.mjs';
-          const REF='refs/heads/journal/pr1508-auth-counter';
-          const REPO='andrawing1212/soridraw-music';
-          const PIN='0d96c05f69cd56af7b04f49517f427d2f9d58ffe',EMPTY='4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-          const APP=5997759,REPO_ID=1188157610;
-          const defaultToken=process.env.DEFAULT_TOKEN;
-          const key=process.env.PR1508_APP_KEY;
-          assert.ok(defaultToken&&key,'DEDICATED_CREDENTIAL_REQUIRED');
-          const b64=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
-          const now=Math.floor(Date.now()/1000);
-          const unsigned=b64({alg:'RS256',typ:'JWT'})+'.'+b64({iat:now-60,exp:now+540,iss:String(APP)});
-          const jwt=unsigned+'.'+createSign('RSA-SHA256').update(unsigned).sign(key,'base64url');
-          async function api(path,token,body,method=body?'POST':'GET'){
-            const r=await fetch('https://api.github.com'+path,{method,redirect:'error',
-              headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)});
-            assert.ok(r.ok,'GITHUB_API_HTTP_'+r.status);
-            return r.status===204?null:await r.json();
-          }
-          const app=await api('/app',jwt);assert.equal(app.id,APP,'APP_ID_MISMATCH');
-          const install=await api('/repos/'+REPO+'/installation',jwt);
-          assert.ok(Number.isSafeInteger(install.id)&&install.app_id===APP&&install.repository_selection==='selected'&&install.account?.id===268937716&&!install.suspended_at,'INSTALLATION_SCOPE');
-          const minted=await api('/app/installations/'+install.id+'/access_tokens',jwt,{repository_ids:[REPO_ID],permissions:{contents:'write'}});
-          const token=minted.token;
-          assert.ok(typeof token==='string'&&token.length>=20,'APP_TOKEN_REQUIRED');
-          console.log('::add-mask::'+token);
-          try{
-            assert.equal(minted.permissions?.contents,'write');
-            assert.ok(Object.entries(minted.permissions).every(([k,v])=>k==='contents'&&v==='write'||k==='metadata'&&v==='read'),'APP_TOKEN_EXTRA_PERMISSION');
-            const list=await api('/installation/repositories?per_page=100',token);
-            assert.ok(list.total_count===1&&list.repositories?.length===1&&list.repositories[0].id===REPO_ID&&list.repositories[0].full_name===REPO,'APP_TOKEN_REPOSITORY_SCOPE');
-            const transport=createCounterGitTransport({cwd:process.cwd(),pushToken:token});
-            const before=transport.read();
-            assert.equal(before.sha,PIN,'APPROVED_JOURNAL_DRIFT');
-            assert.equal(before.state.phase,'idle');assert.equal(before.state.journal,null);
-            const header='AUTHORIZATION: basic '+Buffer.from('x-access-token:'+defaultToken).toString('base64');
-            const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_COUNT:'2',
-              GIT_CONFIG_KEY_0:'http.https://github.com/.extraheader',GIT_CONFIG_VALUE_0:'',
-              GIT_CONFIG_KEY_1:'http.https://github.com/.extraheader',GIT_CONFIG_VALUE_1:header};
-            function git(args,input){
-              return execFileSync('git',args,{env,input,encoding:'utf8',timeout:20000,stdio:[input===undefined?'ignore':'pipe','pipe','pipe']}).trim();
-            }
-            assert.equal(git(['rev-parse',PIN+'^{tree}']),EMPTY);
-            // Safe negative witness: a direct-child EMPTY idle receipt only.
-            // If a rule is missing, stop on unexpected acceptance; never reset.
-            const deniedState={...before.state,proof:'PR1508_UNEXPECTED_DEFAULT_WRITER',runId:process.env.GITHUB_RUN_ID};
-            const deniedChild=git(['-c','user.name=PR1508 journal','-c','user.email=pr1508@invalid.local','commit-tree',EMPTY,'-p',PIN],JSON.stringify(deniedState)+'\n');
-            let rejected=false;
-            try{git(['push','--porcelain','--force-with-lease='+REF+':'+PIN,'origin',deniedChild+':'+REF]);}
-            catch(e){
-              const msg=String(e.stderr??'')+' '+String(e.stdout??'');
-              assert.ok(/GH013/.test(msg)&&/cannot update this protected ref|restrict updates|repository rule violations/i.test(msg),'DEFAULT_TOKEN_REJECTION_NOT_PROVEN');
-              rejected=true;
-            }
-            assert.ok(rejected,'UNEXPECTED_DEFAULT_TOKEN_WRITE_STOP');
-            assert.deepEqual(transport.read(),before,'JOURNAL_CHANGED_AFTER_DENIAL');
-            console.log('PR1508_DEFAULT_ACTIONS_WRITER_DENIED=PASS');
-            const receipt={...before.state,proof:'PR1508_DEDICATED_APP_IDLE_APPEND_V1',previous:PIN,appId:APP,runId:process.env.GITHUB_RUN_ID};
-            const next=transport.compareAppend(PIN,receipt);
-            const ack=transport.read();
-            assert.equal(ack.sha,next);assert.deepEqual(ack.state,receipt);
-            assert.equal(git(['rev-list','--parents','-n','1',next]),next+' '+PIN);
-            assert.equal(git(['rev-parse',next+'^{tree}']),EMPTY);
-            console.log('PR1508_DEDICATED_WRITER=PASS; JOURNAL_SHA='+next+'; PHASE=idle; HOSTING_WRITES=0; D1_WRITES=0; DEPLOY=0; ACTIVATION=HOLD');
-          }finally{
-            await api('/installation/token',token,undefined,'DELETE');
-            console.log('PR1508_SHORT_LIVED_APP_TOKEN_REVOKED=PASS');
-          }
-          NODE
+          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
+        run: node scripts/verify-auth-counter-concurrent-qa-20261201.mjs
+      - name: Clean only owned synthetic QA fixture if interrupted
+        if: always()
+        env:
+          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
+        run: node scripts/verify-auth-counter-concurrent-qa-20261201.mjs cleanup

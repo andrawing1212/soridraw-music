@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {writeFileSync,readFileSync,existsSync,unlinkSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {patchPinnedCore,patchCanonical,maintenanceSource} from './lib/patch-auth-counter-cleanup-20261130.mjs';
+import {patchPinnedCore,patchCanonical,maintenanceSource,LEGACY_ROWID_EXPIRY_SQL} from './lib/patch-auth-counter-cleanup-20261130.mjs';
 const dir=process.env.RUNNER_TEMP,run=process.env.GITHUB_RUN_ID;
 assert.ok(dir&&/^\d{8,20}$/.test(run)&&process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.GITHUB_REPOSITORY==='andrawing1212/soridraw-music');
 const file=dir+'/rate-expiry-qa-owned.json';
@@ -52,7 +52,7 @@ for(const [name,version,module,pin] of [
  const j=await (await get(cf+name+'/versions/'+version+'?include=modules',true)).json();
  const m=j.result?.modules?.find(x=>x.name===module);assert.ok(j.success&&m);
  const src=Buffer.from(m.content_base64,'base64').toString('utf8');assert.equal(hash(src),pin);
- const x=patchPinnedCore(src);assert.ok(!x.next.includes('DELETE FROM api_rate_limits'));
+ const x=patchPinnedCore(src,LEGACY_ROWID_EXPIRY_SQL);assert.ok(!x.next.includes('DELETE FROM api_rate_limits'));
  assert.ok(x.source.includes('authTest: 30')&&x.source.includes('RATE_LIMIT_WINDOW_MS = 10 * 60 * 1e3'));
  const path=dir+'/'+module;writeFileSync(path,x.source,{mode:0o600});execFileSync(process.execPath,['--check',path]);unlinkSync(path);
  candidates.push({name,hash:hash(x.source),...x});
@@ -61,7 +61,7 @@ assert.equal(candidates[0].next,candidates[1].next);
 assert.equal(candidates[0].expirySql,candidates[1].expirySql);
 const raw='https://raw.githubusercontent.com/andrawing1212/soridraw-music/918c28e54c5afb4d5697d407d6ae7f6b23476cf1/cloudflare/explore-worker/canonical/';
 const [base,entry]=await Promise.all(['preview-worker.js','preview-entry.js'].map(async name=>(await get(raw+name,false)).text()));
-const canon=patchCanonical(base,entry);
+const canon=patchCanonical(base,entry,LEGACY_ROWID_EXPIRY_SQL);
 for(const [name,src] of Object.entries(canon)){
  const p=dir+'/rate-expiry-'+name+'.mjs';writeFileSync(p,src,{mode:0o600});execFileSync(process.execPath,['--check',p]);unlinkSync(p);
 }

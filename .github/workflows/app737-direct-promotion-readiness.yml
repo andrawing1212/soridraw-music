@@ -98,3 +98,65 @@ jobs:
           node scripts/app737-live-readiness.mjs
           test "$(git ls-remote origin refs/heads/preview | cut -f1)" = "$APP737_PREVIEW_SHA" || exit 2
           echo 'APP737_PARITY_INVENTORY=PASS_READ_ONLY; BUILD_REUSED_FROM_EXISTING_RELEASE; DIRECT_PRODUCTION_RELEASE=HOLD'
+
+  public-baseline:
+    # Only missing public raw-byte evidence; no cloud credentials, build,
+    # user data, prior inventory replay or deployment.
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.actor_id == '268937716' &&
+      github.event_name == 'issue_comment' &&
+      github.event.issue.number == 1259 &&
+      github.event.issue.pull_request != null &&
+      github.run_attempt == 1 &&
+      startsWith(github.event.comment.body, '/app737-public-bytes ')
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Capture exact public Hosting baseline digests (GET only)
+        env:
+          COMMAND: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          const repo='https://github.com/andrawing1212/soridraw-music.git';
+          const match=/^\/app737-public-bytes ([a-f0-9]{40}) ([a-f0-9]{40}) ([a-f0-9]{40})$/.exec(process.env.COMMAND||'');
+          if(!match)throw Error('APP737_EXACT_PUBLIC_BASELINE_PINS_REQUIRED');
+          const [,preview,production,journal]=match;
+          const expected={'refs/heads/preview':preview,'refs/heads/production':production,'refs/heads/hosting-release-journal':journal};
+          function verifyRefs(){
+            const actual=Object.fromEntries(execFileSync('git',['ls-remote','--exit-code',repo,...Object.keys(expected)],{encoding:'utf8',timeout:20000}).trim().split('\n').map(l=>{const [sha,ref]=l.split('\t');return [ref,sha];}));
+            if(!Object.entries(expected).every(([ref,sha])=>actual[ref]===sha))throw Error('APP737_PUBLIC_BASELINE_REF_DRIFT');
+          }
+          async function get(url,limit){
+            const res=await fetch(url,{method:'GET',redirect:'error',cache:'no-store',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)});
+            if(res.status!==200)throw Error('APP737_PUBLIC_BASELINE_HTTP_'+res.status);
+            const reader=res.body.getReader(),chunks=[];let total=0;
+            for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>limit){await reader.cancel();throw Error('APP737_PUBLIC_BASELINE_SIZE');}chunks.push(Buffer.from(value));}
+            return Buffer.concat(chunks);
+          }
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          const version=b=>{const v=String(JSON.parse(b.toString('utf8')).version||'');if(!/^\d+$/.test(v))throw Error('APP737_PUBLIC_BASELINE_VERSION');return v;};
+          const raw='https://raw.githubusercontent.com/andrawing1212/soridraw-music/';
+          verifyRefs();
+          const [pv,dv]=await Promise.all([preview,production].map(async sha=>version(await get(raw+sha+'/public/app-version.json',65536))));
+          async function pair(hosts,wanted){
+            const rows=await Promise.all(hosts.map(async host=>{
+              const q='?app738='+Date.now();
+              const [index,v]=await Promise.all([get(host+'/'+q,2000000),get(host+'/app-version.json'+q,65536)]);
+              if(version(v)!==wanted||!/<html[\s>]/i.test(index.toString('utf8')))throw Error('APP737_PUBLIC_BASELINE_SOURCE_MISMATCH');
+              return {indexSha256:hash(index),versionFileSha256:hash(v)};
+            }));
+            if(JSON.stringify(rows[0])!==JSON.stringify(rows[1]))throw Error('APP737_PUBLIC_BASELINE_DOMAIN_MISMATCH');
+            return {version:wanted,...rows[0]};
+          }
+          const [p,d]=await Promise.all([pair(['https://preview.soridraw.com','https://soridraw-preview.web.app'],pv),pair(['https://soridraw.com','https://soridraw.web.app'],dv)]);
+          verifyRefs();
+          console.log(JSON.stringify({kind:'APP737_PUBLIC_BASELINE_GET_ONLY',previewSha:preview,productionCodeHead:production,journalSha:journal,preview:p,production:d,productionDeploymentAuthorized:false},null,2));
+          console.log('APP737_PUBLIC_BASELINE_BYTES=PASS; CLOUD_AUTH=0; DATA_WRITES=0; DEPLOY=0');
+          NODE

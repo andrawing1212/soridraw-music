@@ -1,28 +1,20 @@
-name: PR1508 concurrent D1 transition receipt (isolated QA only)
+name: PR1508 receipt source index pin delta (offline only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
-    paths: ['scripts/lib/auth-counter-concurrent-migration-20261201.mjs','scripts/verify-auth-counter-concurrent-qa-20261201.mjs','.github/workflows/auth-counter-cleanup-20261130.yml']
+    paths: ['scripts/lib/auth-counter-concurrent-migration-20261201.mjs','scripts/verify-auth-counter-receipt-index-pin-20261201.mjs','.github/workflows/auth-counter-cleanup-20261130.yml']
 permissions:
   contents: read
-concurrency:
-  group: soridraw-app768-r2-physical-qa
-  cancel-in-progress: false
 jobs:
-  qa:
-    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event_name == 'push' && github.event.before == '7aab00d6ff54fe5112c7c80630e77ed09e58f52a'
+  evidence:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event_name == 'push' && github.event.before == '4189d961e59d09c749461d8e2c63e87ee3ca1399'
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Physical concurrent receipt delta only
-        env:
-          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
-        run: node scripts/verify-auth-counter-concurrent-qa-20261201.mjs
-      - name: Clean only owned synthetic QA fixture if interrupted
-        if: always()
-        env:
-          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
-        run: node scripts/verify-auth-counter-concurrent-qa-20261201.mjs cleanup
+      - name: Verify only cancelled and committed index definitions
+        run: |
+          node --check scripts/verify-auth-counter-concurrent-qa-20261201.mjs
+          node scripts/verify-auth-counter-receipt-index-pin-20261201.mjs

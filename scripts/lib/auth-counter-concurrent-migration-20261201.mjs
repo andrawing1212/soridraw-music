@@ -53,6 +53,10 @@ export function validateConcurrentReceipt(row,step){
  const layout=actualLayout(row.tableSql);
  const expected=(direction==='forward')===(row.status==='committed')?'without-rowid':'rowid';
  assert.equal(layout,expected,'RECEIPT_LAYOUT_DRIFT');
- assert.equal(row.indexSql,createCounterIndex,'RECEIPT_INDEX_DRIFT');
+ // Cancellation preserves the exact approved source definition, including
+ // formatting. Never derive this pin from the receipt being validated.
+ const indexPin=row.status==='cancelled'?step.expectedIndexSql:createCounterIndex;
+ assert.ok(typeof indexPin==='string'&&indexPin.trim().length>0,'RECEIPT_SOURCE_INDEX_PIN_REQUIRED');
+ assert.equal(row.indexSql,indexPin,'RECEIPT_INDEX_DRIFT');
  return {stepId:id,attemptId:attempt,direction,status:row.status,layout};
 }

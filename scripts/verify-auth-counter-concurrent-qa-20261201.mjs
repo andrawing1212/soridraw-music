@@ -82,8 +82,9 @@ async function sqlFor(name){
  assert.equal(r.results.length,1);return unmap(r.results[0].sql);
 }
 const attemptId='qa-concurrent-'+run;
-const step=direction=>({stepId:randomUUID(),attemptId,direction});
-async function plan(s){return concurrentCounterBatch({...s,expectedTableSql:await sqlFor(prefix),expectedIndexSql:await sqlFor(names.idx_api_rate_limits_updated_at)});}
+// Capture immutable source pins at step creation, never from the receipt.
+const step=async direction=>Object.freeze({stepId:randomUUID(),attemptId,direction,expectedTableSql:await sqlFor(prefix),expectedIndexSql:await sqlFor(names.idx_api_rate_limits_updated_at)});
+async function plan(s){return concurrentCounterBatch(s);}
 const bump='INSERT INTO '+prefix+' (scope,subject,action,window_start,count,updated_at) VALUES (?,?,?,?,1,?) ON CONFLICT(scope,subject,action,window_start) DO UPDATE SET count=count+1,updated_at=excluded.updated_at RETURNING count';
 const add=(subject,updated)=>query(bump,['user',subject,'auth-test',100,updated]);
 const settle=s=>batch(settleConcurrentCounterBatch(s));
@@ -92,7 +93,7 @@ try{
  await query(map(createCounterTable('api_rate_limits',false)));await query(map(createCounterIndex));
  await query('INSERT INTO '+prefix+' VALUES (?,?,?,?,?,?)',['user','qa_a','auth-test',100,29,101]);
  await add('qa_expired',1);
- const f=step('forward'),fb=await plan(f);
+ const f=await step('forward'),fb=await plan(f);
  // These requests are issued concurrently to the same real isolated D1.
  // Their server order is not presumed. All committed DML must survive.
  const [forward,increment,insert,expiry]=await Promise.all([batch(fb),add('qa_a',102),add('qa_new',102),query(map(RATE_EXPIRY_SQL),[100,5])]);
@@ -103,25 +104,25 @@ try{
  // Treat the successful batch response as unavailable to recovery. A later
  // settlement sees the durable committed receipt, not stale aggregate counts.
  check(await settle(f),f,'committed');
- const r=step('rollback'),rb=await plan(r);
+ const r=await step('rollback'),rb=await plan(r);
  const [reverse,inc2,new2]=await Promise.all([batch(rb),add('qa_a',103),add('qa_newer',103)]);
  check(reverse,r,'committed');assert.equal(inc2.results[0].count,31);assert.equal(new2.results[0].count,1);
  rows=await rowset();assert.deepEqual(rows.map(x=>[x.subject,x.count,x.updated_at]),[['qa_a',31,103],['qa_new',1,102],['qa_newer',1,103]]);
  // Cancellation wins first: a delayed same-ID migration cannot commit even
  // though source schema is still exactly correct. Subsequent DML survives.
- const c=step('forward'),cb=await plan(c);
+ const c=await step('forward'),cb=await plan(c);
  check(await settle(c),c,'cancelled');
  await batch(cb,/UNIQUE constraint failed/i);
  assert.deepEqual(await rowset(),rows);
  check(await settle(c),c,'cancelled');
  // Inject an SQL failure after DROP; neither receipt nor layout can commit.
- const failure=step('forward'),bad=await plan(failure);
+ const failure=await step('forward'),bad=await plan(failure);
  const i=bad.findIndex(q=>q.sql==='DROP TABLE api_rate_limits');
  assert.ok(i>0);bad.splice(i+1,0,{sql:'INSERT INTO api_rate_limits_w2_guard_20261201(ok) VALUES(NULL)',params:[]});
  await batch(bad,/NOT NULL constraint failed/i);
  check(await settle(failure),failure,'cancelled');assert.deepEqual(await rowset(),rows);
  // A prior successful step is not reusable after a reverse migration.
- await batch(await plan(f),/UNIQUE constraint failed/i);assert.deepEqual(await rowset(),rows);
+ await batch(await plan({...await step('forward'),stepId:f.stepId}),/UNIQUE constraint failed/i);assert.deepEqual(await rowset(),rows);
  // Reconciliation identity collision must fail, with no state mutation.
  await batch(settleConcurrentCounterBatch({...c,attemptId:'wrong-attempt'}),/CHECK constraint failed/i);
  assert.deepEqual(await rowset(),rows);

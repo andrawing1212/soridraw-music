@@ -42,5 +42,5 @@
 ### 실행 경로 후보 — 활성화 금지
 - 개발 독립 감사 PASS 후보 c40d3ac7의 기존 admission/atomic batch는 변경하지 않는다. 신규 executor는 정확한 두 DB endpoint만 지원하며 한 단계씩 동일 atomic batch를 전달한다. 실제 live 실행 CLI/배포 trigger/secret-enabled workflow는 연결하지 않았다.
 - 실제 운영 연결 전 별도 승인된 신뢰 launcher가 정확한 단계 승인 검증, 외부 쓰기·배포 fence 및 잔여 quota/성장/정리 근거를 제공해야 한다. caller boolean을 운영 증거로 취급하지 않는다. 고정된 영속 journal 및 단일 실행자 통제 필수; CI 임시 workspace 금지. 현재 권한/증거 미확인으로 운영 실행 금지.
-- 두 DB 실제 구조와 제한 집계/인덱스/잔여 staging을 조회하고 기존 admission을 통과한 한 단계만 수행. 최초 시각과 baseline, 실행 전 pending을 fsync/rename으로 기록. 결과/실제 구조/집계 확인 후 receipt 기록. 복구 시작 후 같은 시도에서 추가 전환 금지. 오류/timeout/불명확 응답은 재전송 없이 pending 유지. 읽기 전용 상태 분류는 가능하나 in-flight 종료 및 독립 확인 없이 pending 해제 금지. 신뢰 launcher 및 미확정 결과의 수동 조정 연결은 아직 미구현.
+- 두 DB 실제 구조와 제한 집계/인덱스/잔여 staging을 조회하고 기존 admission을 통과한 한 단계만 수행. 최초 시각과 baseline, 실행 전 pending을 fsync/rename으로 기록. 결과/실제 구조/집계 확인 후 receipt 기록. 복구 시작 후 같은 시도에서 추가 전환 금지. 오류/timeout/불명확 응답은 재전송 없이 pending 유지. 읽기 전용 상태 분류는 가능하나 in-flight 종료 및 독립 확인 없이 pending 해제 금지. 명시적 reconcile 함수는 별도 권한과 실제 요청 종료·외부 fence·원자적 무결성의 독립 증거가 모두 있을 때만 pending을 해제한다. 해제 후에는 복구 전용이며 전환 재시도 금지. 실제 운영 launcher의 권한/증거 검증 연결은 아직 미구현.
 - 새 검사 범위는 mock HTTP와 임시 local journal의 execution wiring만. 기존 물리 D1 PASS 재사용. 공유 서버 연결·변경·배포·구독 조회 없음.

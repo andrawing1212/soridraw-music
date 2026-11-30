@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {executeCounterStep,inspectPendingCounterStep} from './lib/auth-counter-executor-20261201.mjs';
+import {executeCounterStep,inspectPendingCounterStep,reconcilePendingCounterStep} from './lib/auth-counter-executor-20261201.mjs';
 import {createCounterTable,createCounterIndex} from './lib/auth-counter-layout-migration-20261201.mjs';
 const R='rowid',W='without-rowid',P='preview-rate',C='canonical';
 const root=mkdtempSync(join(tmpdir(),'rate-executor-'));
@@ -25,9 +25,9 @@ function scenario({preview=R,canonical=R,mode='normal'}={}){
   if(!writes)return ok([row({n:rows[role],keyBytes:41,expired:0,tableSql:createCounterTable('api_rate_limits',layouts[role]===W)}),row({sql:createCounterIndex}),row({n:0})]);
   assert.ok(JSON.parse(readFileSync(path,'utf8')).pending,'WRITE_AHEAD_JOURNAL_MISSING');
   assert.equal(body.batch.length,11);
-  if(mode==='timeout-before')throw Error('simulated transport lost');
+  if(mode==='timeout-before'&&calls.filter(x=>x.write).length===1)throw Error('simulated transport lost');
   layouts[role]=layouts[role]===R?W:R;
-  if(mode==='timeout-after')throw Error('simulated acknowledgement lost');
+  if(mode==='timeout-after'&&calls.filter(x=>x.write).length===1)throw Error('simulated acknowledgement lost');
   if(mode==='post-drift')rows[role]++;
   return ok(body.batch.map(()=>({success:true,meta:{rows_read:2,rows_written:2}})));
  };
@@ -53,6 +53,18 @@ try{
   await assert.rejects(z.run(C,'rollback'),/PENDING_OUTCOME/);
   assert.equal((await inspectPendingCounterStep(z.args)).status,status);
   assert.equal(z.writes(),1);assert.ok(JSON.parse(readFileSync(z.path,'utf8')).pending);
+  const reconcile=(proof)=>reconcilePendingCounterStep({...z.args,verifyReconciliation:proof});
+  const verified=async({proposedStatus})=>({status:proposedStatus,requestDrained:true,exclusiveMigrationWindowConfirmed:true,atomicIntegrityConfirmed:true,asOf:clock()});
+  if(mode==='post-drift'){
+   await assert.rejects(reconcile(verified),/UNRESOLVED_ACTUAL_STATE/);
+   assert.ok(JSON.parse(readFileSync(z.path,'utf8')).pending);
+  }else{
+   await assert.rejects(reconcile(async()=>({requestDrained:false})),/RECONCILIATION_EVIDENCE_REQUIRED/);
+   const receipt=await reconcile(verified);assert.equal(receipt.status,mode==='timeout-after'?'COMMIT_CONFIRMED':'NO_CHANGE_CONFIRMED');
+   await assert.rejects(z.run(P,'forward'),/RECOVERY_ONLY/);
+   if(mode==='timeout-after'){await z.run(P,'rollback');assert.equal(z.layouts[P],R);assert.equal(z.writes(),2);}
+   else assert.equal(z.writes(),1);
+  }
  }
- console.log('EXECUTOR_HTTP_JOURNAL_SEQUENCE_UNKNOWN_OUTCOME=PASS; MOCK_HTTP_ONLY=1; LIVE_WRITES=0; DEPLOY=0');
+ console.log('EXECUTOR_HTTP_JOURNAL_SEQUENCE_RECONCILIATION=PASS; MOCK_HTTP_ONLY=1; LIVE_WRITES=0; DEPLOY=0');
 }finally{rmSync(root,{recursive:true,force:true});}

@@ -6,6 +6,7 @@ import {openSync,closeSync,writeFileSync,readFileSync,fsyncSync,renameSync,mkdir
 import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {ADMISSION_SNAPSHOT_SQL,actualLayout,boundedMigrationBatch,LIMITS} from './auth-counter-rollout-admission-20261201.mjs';
+import {createCounterIndex} from './auth-counter-layout-migration-20261201.mjs';
 const ACCOUNT='e1a30fc9ef497fda1d34f4ab3dc1da45';
 const IDS=Object.freeze({'preview-rate':'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f',canonical:'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b'});
 const ROLES=Object.keys(IDS);
@@ -29,7 +30,7 @@ async function withJournal(path,fn){
  finally{rmdirSync(lock);syncDir(path);}
 }
 function readResult(result){
- assert.ok(result?.success===true&&result.meta?.rows_written===0&&Array.isArray(result.results)&&result.results.length===1,'READ_RESULT_INVALID');
+ assert.ok(result?.success===true&&result.meta?.rows_written===0&&int(result.meta?.rows_read)&&Array.isArray(result.results)&&result.results.length===1,'READ_RESULT_INVALID');
  return result.results[0];
 }
 function createApi(token,send){
@@ -53,7 +54,7 @@ async function snapshot(api,clock){
   const x=readResult(q[0]),idx=readResult(q[1]),stage=readResult(q[2]);
   assert.ok([x.n,x.keyBytes,x.expired].every(int)&&x.n<=1001&&x.expired<=x.n&&stage.n===0,'SNAPSHOT_INVALID_OR_PARTIAL');
   assert.ok(typeof idx.sql==='string'&&idx.sql.length>0,'INDEX_UNKNOWN');
-  out.push({role,layout:actualLayout(x.tableSql),tableSql:x.tableSql,indexSql:idx.sql,rows:x.n,capped:x.n===1001,maxKeyBytes:x.keyBytes,expired:x.expired,fileBytes:Number(m.file_size??m.database_size??NaN),asOf});
+  out.push({role,layout:actualLayout(x.tableSql),tableSql:x.tableSql,indexSql:idx.sql,rows:x.n,capped:x.n===1001,maxKeyBytes:x.keyBytes,expired:x.expired,fileBytes:Number(m.file_size??m.database_size??NaN),asOf,read:q.reduce((n,x)=>n+x.meta.rows_read,0)});
  }
  return out;
 }
@@ -65,7 +66,7 @@ function validateJournal(j,attemptId){
 function postMatches(before,after,role){
  return ROLES.every(r=>{
   const b=before.find(d=>d.role===r),a=after.find(d=>d.role===r);
-  return a.layout===(r===role?opposite(b.layout):b.layout)&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes&&!a.capped&&a.indexSql===b.indexSql&&(r===role||a.tableSql===b.tableSql);
+  return a.layout===(r===role?opposite(b.layout):b.layout)&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes&&!a.capped&&a.indexSql===(r===role?createCounterIndex:b.indexSql)&&(r===role||a.tableSql===b.tableSql);
  });
 }
 // Authorization and evidence are NOT inferred from env vars, local booleans,
@@ -108,7 +109,9 @@ export async function executeCounterStep({role,direction,attemptId,journalPath,t
   assert.ok(read<=(reverse?LIMITS.reverseRead:LIMITS.forwardRead)&&write<=(reverse?LIMITS.reverseWrite:LIMITS.forwardWrite)&&wall>=0&&wall<=LIMITS.qaMaxWallMs,'BATCH_BUDGET_OR_TIME_EXCEEDED');
   const after=await snapshot(api,clock);
   assert.ok(postMatches(before,after,role),'POSTCHECK_RECONCILIATION_REQUIRED');
-  const receipt={role,direction,read,write,wall,completedAt:clock(),layouts:shape(after)};
+  const totalRead=read+[...before,...after].reduce((n,x)=>n+x.read,0);
+  assert.ok(totalRead<=(reverse?LIMITS.reverseRead:LIMITS.forwardRead),'STEP_READ_BUDGET_EXCEEDED');
+  const receipt={role,direction,read:totalRead,batchRead:read,write,wall,completedAt:clock(),layouts:shape(after)};
   save({...j,expected:shape(after),pending:null,history:[...j.history,receipt]});
   return receipt;
  });
@@ -124,5 +127,27 @@ export async function inspectPendingCounterStep({attemptId,journalPath,token,aut
   const possibleCommit=postMatches(before,after,j.pending.role);
   const possibleNoChange=ROLES.every(r=>{const b=before.find(d=>d.role===r),a=after.find(d=>d.role===r);return a.layout===b.layout&&a.tableSql===b.tableSql&&a.indexSql===b.indexSql&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes;});
   return {status:possibleCommit?'POSSIBLE_COMMIT':possibleNoChange?'POSSIBLE_NO_CHANGE':'UNKNOWN',layouts:shape(after),pendingRetained:true};
+ });
+}
+
+// Explicit recovery-only reconciliation. Authorization is distinct from step
+// execution. The trusted launcher MUST verify request drain and external
+// fencing, and independently confirm atomic data integrity before returning
+// the attestation. Matching aggregates alone are not proof of data integrity.
+export async function reconcilePendingCounterStep({attemptId,journalPath,token,authorize,verifyReconciliation,clock=Date.now,send=fetch}){
+ assert.ok(typeof verifyReconciliation==='function','TRUSTED_RECONCILIATION_REQUIRED');
+ assert.equal(await authorize(Object.freeze({attemptId,action:'reconcile-recovery-only',account:ACCOUNT})),true,'RECONCILIATION_NOT_AUTHORIZED');
+ return withJournal(journalPath,async(load,save)=>{
+  const j=validateJournal(load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
+  const before=j.pending.before,after=await snapshot(createApi(token,send),clock),role=j.pending.role;
+  const commit=postMatches(before,after,role);
+  const noChange=ROLES.every(r=>{const b=before.find(d=>d.role===r),a=after.find(d=>d.role===r);return a.layout===b.layout&&a.tableSql===b.tableSql&&a.indexSql===b.indexSql&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes;});
+  assert.ok(commit||noChange,'UNRESOLVED_ACTUAL_STATE');
+  const status=commit?'COMMIT_CONFIRMED':'NO_CHANGE_CONFIRMED';
+  const proof=await verifyReconciliation({attemptId,pending:j.pending,observed:after,proposedStatus:status});
+  assert.ok(proof?.requestDrained===true&&proof?.exclusiveMigrationWindowConfirmed===true&&proof?.atomicIntegrityConfirmed===true&&proof?.status===status&&int(proof.asOf)&&clock()>=proof.asOf&&clock()-proof.asOf<=LIMITS.snapshotMaxAgeMs,'RECONCILIATION_EVIDENCE_REQUIRED');
+  const receipt={role,direction:j.pending.direction,status,reconciledAt:clock(),layouts:shape(after)};
+  save({...j,mode:'recovery-only',expected:shape(after),pending:null,history:[...j.history,receipt]});
+  return receipt;
  });
 }

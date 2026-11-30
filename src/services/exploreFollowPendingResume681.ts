@@ -7,6 +7,7 @@ import {
   queueExploreFollowFinalState380,
   readPendingExploreFollowIntents380,
   dispatchPendingExploreFollowsOnPageHide712,
+  resumeInterruptedExploreFollowsOnPageShow712,
 } from './exploreFollowBatchService380';
 import {
   getExploreFollowState,
@@ -47,6 +48,9 @@ export function startExploreFollowPendingResume681(){
  // The click-time local outbox remains until an actual canonical ACK.
  window.addEventListener('pagehide',()=>{
   dispatchPendingExploreFollowsOnPageHide712(auth.currentUser?.uid||'');
+ });
+ window.addEventListener('pageshow',event=>{
+  if(event.persisted)resumeInterruptedExploreFollowsOnPageShow712(auth.currentUser?.uid||'');
  });
  onAuthStateChanged(auth,(user)=>{
   if(!user)return;

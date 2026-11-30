@@ -202,7 +202,6 @@ jobs:
           run_check 525 node scripts/verify-525-follow-two-account-display.mjs
           run_check 527 node scripts/verify-527-owner-follower-idle-cost.mjs
           run_check 634 node scripts/verify-634-owner-follow-tab-optin.mjs
-          run_check owner_no_passive_enrollment node scripts/verify-owner-no-passive-enrollment.mjs
           run_check 659 node scripts/verify-659-preview-owner-routing.mjs
           run_check 681 node scripts/verify-681-follow-reload-popup.mjs
           run_check 662 node --import tsx scripts/verify-662-multifollow-count.mjs

@@ -160,3 +160,101 @@ jobs:
           console.log(JSON.stringify({kind:'APP737_PUBLIC_BASELINE_GET_ONLY',previewSha:preview,productionCodeHead:production,journalSha:journal,preview:p,production:d,productionDeploymentAuthorized:false},null,2));
           console.log('APP737_PUBLIC_BASELINE_BYTES=PASS; CLOUD_AUTH=0; DATA_WRITES=0; DEPLOY=0');
           NODE
+
+  shared-backend-evidence:
+    # First-release missing shared metadata only; no writes, user documents,
+    # signed mutations, legacy frontend testing or prior inventory replay.
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.actor_id == '268937716' &&
+      github.event_name == 'issue_comment' &&
+      github.event.issue.number == 1259 &&
+      github.event.issue.pull_request != null &&
+      github.run_attempt == 1 &&
+      startsWith(github.event.comment.body, '/app737-shared-evidence ')
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Pin exact requested source and production baseline
+        env:
+          COMMAND: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          SHA="$(printf '%s' "$COMMAND" | sed -nE 's|^/app737-shared-evidence ([0-9a-f]{40})$|\1|p')"
+          test "$SHA" = '918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+          test "$(git ls-remote https://github.com/andrawing1212/soridraw-music.git refs/heads/preview | cut -f1)" = "$SHA"
+          test "$(git ls-remote https://github.com/andrawing1212/soridraw-music.git refs/heads/production | cut -f1)" = 'fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4'
+      - name: Authenticate existing Firebase metadata reader
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        id: metadata-auth
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/firebase.database,https://www.googleapis.com/auth/userinfo.email
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Read active shared Rules, Firebase Auth/App Check and receivers
+        env:
+          ACCESS_TOKEN: ${{ steps.metadata-auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          const project='soridraw-app-866a5',sha='918c28e54c5afb4d5697d407d6ae7f6b23476cf1';
+          const hosts=['preview.soridraw.com','soridraw-preview.web.app','soridraw.com','soridraw.web.app'];
+          const functions=['publishExploreOwnerFollower542','enrollOwnerFollow544Candidate','verifyOwnerFollowEpoch547Candidate','publishExplorePublicFollow669','privateLikeFinalReceipt416Candidate','publicLikeRelease416Candidate','publicationRelease431Candidate','publicLikeWindowConfig448Candidate'];
+          const root='https://raw.githubusercontent.com/andrawing1212/soridraw-music/'+sha+'/';
+          const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+          const digest=x=>createHash('sha256').update(typeof x==='string'?x:JSON.stringify(stable(x))).digest('hex');
+          async function get(url,auth=true){
+            try{
+              const r=await fetch(url,{method:'GET',redirect:'error',headers:auth?{Authorization:'Bearer '+process.env.ACCESS_TOKEN,'Cache-Control':'no-cache'}:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(20000)});
+              return {status:r.status,data:r.ok?await r.text():null};
+            }catch{return {status:'UNAVAILABLE',data:null};}
+          }
+          const json=r=>{try{return JSON.parse(r.data);}catch{return null;}};
+          const g=async url=>{const r=await get(url);return {status:r.status,data:json(r)};};
+          const prefix='https://firebaserules.googleapis.com/v1/';
+          const [fsSrc,dbSrc,release,db,auth,key,...fns]=await Promise.all([
+            get(root+'firestore.rules',false),get(root+'database.rules.json',false),
+            g(prefix+'projects/'+project+'/releases/cloud.firestore'),
+            g('https://soridraw-app-866a5-default-rtdb.firebaseio.com/.settings/rules.json'),
+            g('https://identitytoolkit.googleapis.com/admin/v2/projects/'+project+'/config'),
+            g('https://recaptchaenterprise.googleapis.com/v1/projects/'+project+'/keys/6Le6bGEtAAAAAOVROhuXew0lxJcpVNVwPZN0ZWKO'),
+            ...functions.map(n=>g('https://cloudfunctions.googleapis.com/v2/projects/'+project+'/locations/asia-northeast3/functions/'+n))
+          ]);
+          const ruleset=release.data?.rulesetName;
+          const liveRules=typeof ruleset==='string'&&ruleset.startsWith('projects/'+project+'/rulesets/')?await g(prefix+ruleset):{status:'UNAVAILABLE'};
+          const srcs=liveRules.data?.source?.files;
+          const liveText=Array.isArray(srcs)&&srcs.length===1?srcs[0].content:null;
+          const norm=s=>s.replace(/\r\n/g,'\n').trim();
+          const expectedDb=json(dbSrc)?.rules,observedDb=db.data?.rules;
+          function differentPaths(a,b,path='',out=[]){
+            if(a===b)return out;
+            if(a&&b&&typeof a==='object'&&typeof b==='object'&&!Array.isArray(a)&&!Array.isArray(b)){
+              for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort())differentPaths(a[k],b[k],path+'/'+k,out);
+            }else out.push(path||'/');
+            return out;
+          }
+          const mismatch=expectedDb&&observedDb?differentPaths(expectedDb,observedDb):null;
+          const domainCoverage=(ds)=>Object.fromEntries(hosts.map(h=>[h,Array.isArray(ds)&&ds.includes(h)]));
+          const authCoverage=domainCoverage(auth.data?.authorizedDomains);
+          const keyCoverage=domainCoverage(key.data?.webSettings?.allowedDomains);
+          const rows=functions.map((name,i)=>{
+            const x=fns[i],d=x.data||{},src=d.buildConfig?.source?.storageSource;
+            return {name,http:x.status,active:d.state==='ACTIVE',updatedAt:d.updateTime||null,sourceIdentityHash:src?.bucket&&src?.object&&src?.generation?digest([src.bucket,src.object,String(src.generation)]):null,secretBindingsPinned:Array.isArray(d.serviceConfig?.secretEnvironmentVariables)&&d.serviceConfig.secretEnvironmentVariables.length>0&&d.serviceConfig.secretEnvironmentVariables.every(v=>/^\d+$/.test(String(v.version)))};
+          });
+          const fsExact=typeof liveText==='string'&&fsSrc.status===200&&norm(liveText)===norm(fsSrc.data);
+          const dbExact=Array.isArray(mismatch)&&mismatch.length===0;
+          const allDomains=Object.values(authCoverage).every(Boolean)&&Object.values(keyCoverage).every(Boolean);
+          const active=rows.every(x=>x.active&&x.sourceIdentityHash);
+          const refs=execFileSync('git',['ls-remote','https://github.com/andrawing1212/soridraw-music.git','refs/heads/preview','refs/heads/production','refs/heads/hosting-release-journal'],{encoding:'utf8',timeout:20000});
+          if(!refs.includes(sha+'\trefs/heads/preview')||!refs.includes('fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4\trefs/heads/production')||!refs.includes('49cb74b7f243384cc8573a44589f52d583e54054\trefs/heads/hosting-release-journal'))throw Error('APP737_REF_DRIFT');
+          console.log(JSON.stringify({kind:'APP737_SHARED_METADATA_ONLY',sourceSha:sha,firestore:{releaseHttp:release.status,rulesetHttp:liveRules.status,exactSource:fsExact,liveHash:typeof liveText==='string'?digest(norm(liveText)):null,sourceHash:fsSrc.status===200?digest(norm(fsSrc.data)):null},rtdb:{http:db.status,exactSource:dbExact,sourceHash:expectedDb?digest(expectedDb):null,liveHash:observedDb?digest(observedDb):null,differentPathCount:mismatch?.length??null,followOwnerRuleMatches:!!observedDb&&digest(observedDb.userSync?.['$uid']?.exploreFollow??null)===digest(expectedDb?.userSync?.['$uid']?.exploreFollow??null),rootDenied:observedDb?.['.read']===false&&observedDb?.['.write']===false},auth:{http:auth.status,domainCoverage:authCoverage},appCheck:{http:key.status,domainCoverage:keyCoverage,allowAllDomains:key.data?.webSettings?.allowAllDomains===true},receivers:rows,metadataMatches:fsExact&&dbExact&&allDomains&&active,featureParityVerified:false,productionDeploymentAuthorized:false},null,2));
+          console.log('APP737_SHARED_METADATA_COLLECTION=COMPLETE; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
+          if(!fsExact||!dbExact||!allDomains||!active)process.exitCode=2;
+          NODE

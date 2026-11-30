@@ -512,7 +512,40 @@
       46510495142
     ],
     "scopedUserEvidence": "2026-11-28 user-confirmed Note loading, likes/count cross-device, public aggregation, notifications and title display; no claim of full current feature matrix",
-    "isolatedFollow": "APP749/790 isolated real-auth A/B evidence; APP797 user-confirmed scoped production follow/unfollow, not proof of all users"
+    "isolatedFollow": "APP749/790 isolated real-auth A/B evidence; APP797 user-confirmed scoped production follow/unfollow, not proof of all users",
+    "app507LaunchReview": {
+      "reviewedPrHead": "0eeca677be114fde3dca77f9ea60a7d7ee83ff53",
+      "previewSource": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+      "productionBaseline": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
+      "directorReceipts": {
+        "previewRealUseComment": 7291961083,
+        "productionPromotionAuthorizedWhenGatesPass": true,
+        "wifSaveComment": 7292145572,
+        "actualProductionWriterTokenObserved": false
+      },
+      "bundle": {
+        "run": 46305360677,
+        "artifactId": 15326689746,
+        "archiveSha256": "69d3bf7f82c179de446e19f9284ced67ac3944e4881dcc7d792168018088cfdd",
+        "indexJs": "/assets/index-BYJCwx2_.js",
+        "indexJsSha256": "77a6ebf04a579396859a2d0e6b2ba19c1e1b64c973cf8f0ed02413309962d39e",
+        "exploreJs": "/assets/ExploreShell-BsMsEdje.js",
+        "exploreJsSha256": "805ef91297c41d3f32bbfbf192300650432deb56245b7feb6294445c3f358573"
+      },
+      "scopedCompatibility": [
+        "The shipped client selects soridraw-explore-api and soridraw-media on soridraw.com and initializes App Check for that host. Receiver token acceptance is unverified.",
+        "The opened inbox uses the production host/Worker pair and an authenticated GET. Closed-panel entry does not issue this GET. Existing validator rate-counter exception remains scoped to its previously attested behavior.",
+        "The APP377 source and APP507 client retain the user catalog IndexedDB soridraw_user_data_engine_v5, version 1, and the same legacy v1-v4 cleanup list. This is schema continuity, not proof of every offline upgrade."
+      ],
+      "costFinding": {
+        "result": "HOLD_PASSIVE_ENROLLMENT_ON_OWN_PROFILE",
+        "trigger": "Visible own Explore profile on soridraw.com, signed-in user still missing soridrawFollowEpoch532 after token refresh. No follow click or separate enrollment action required.",
+        "client": "src/pages/ExplorePage.tsx:4944-4972 -> src/services/exploreOwnerFollowerSync542.ts:42-75,110-139; the APP377 ExplorePage lacks the listener call and its source tree lacks this subscription module.",
+        "receiver": "functions/src/ownerFollowEnrollment544.ts:40-67,88-104 -> functions/src/ownerFollowLifecycle534.ts:48-117. On first successful enrollment the administrative handler can reserve and activate users/{uid}.ownerFollowLifecycle534 and set an Auth claim. Binding may also update D1 profile_stats. This is outside the existing auth-test counter exception.",
+        "evidenceLimit": "Static path in exact APP507 bundle plus existing active receiver metadata (run 46434052672, job 141901173277). No live enrollment or shared-data mutation performed. Per-user write counts and current production receiver acceptance were not measured."
+      },
+      "releaseDisposition": "DRAFT/HOLD. Preserve the existing synchronized behavior for enrolled accounts. Resolve automatic first-enrollment writes before marking costAndNoPassiveWritesVerified. The approved controller checks release evidence before production writer authentication; no deployment dispatch."
+    }
   },
   "remainingReview": [
     "One independent consolidation of existing evidence and current candidate; no old QA replay.",

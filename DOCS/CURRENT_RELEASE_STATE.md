@@ -1,3 +1,46 @@
+## CURRENT — APP738 production authentication configured / release evidence HOLD (2026-11-30 KST)
+
+- Director confirms final WIF attribute condition saved at 22:26 KST (13:26 UTC). Recorded applied condition below from the exact supplied text; user-confirmed configuration, NOT independently observed IAM or actual production token exchange. Do not ask for the same screenshot/settings again absent new drift/failure. Existing automatic PREVIEW and rollback trust branches retained; only production immutable job branch added. Existing writer service account and roles unchanged per approved scope. No production dispatch, no TEST, shared data/backend changes or actual deployment.
+- PR #1506 final head f136cadbe05774f0cb17ffa7cdfdfb6070958f66, CI #46406033877 PASS, director relayed independent PASS, merged main 5321f3328524708bce471b9ea6749e385818d505. #1505 independent PASS and production controller pins unchanged. Current PREVIEW 918c28e54c5afb4d5697d407d6ae7f6b23476cf1 (APP507), production code fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4 (APP377), idle journal 49cb74b7f243384cc8573a44589f52d583e54054. No fake reverse hotfix or branch overwrite.
+- Actual read-only APP737 #46413474864 PASS: PREVIEW receipt matches exact source, live version 35304be2b8ce412c / release 1795984506320000 / 70 files / files SHA256 3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835 / config SHA256 74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7. PROD rollback version aad8597799015e70 / release 1791356787150000 / 62 files / files SHA256 3cd21d3a42a6a6f41cdb10392765e31e93cdc6ce68a63c3d981914b17caa6e72 / config SHA256 40a39ef8bf918df67017423ae0a454db150ff8cf6ca0198214493bec4b8a288c. Config shape compatible, retain PROD cache policy. Explore/Media active pins unchanged from preceding checkpoint; canonical D1/R2 identical, no binding type conflict; 18 environment-specific bindings require reviewed disposition, not 18 new resources.
+- Existing exact APP507 build #46305360677 PASS (TS/build, Music Note/Suno media, APP371 publication repair, follow/likes/local-cache and old outbox upgrade checks). Existing PREVIEW actual auto #46305466644 and same-content rollback #46307244833 PASS; reuse. The production-only history includes app361 Music Note incident fixes 453c0c3c/c2846e69/5c493cae/f6199d90; corresponding policy, bounded repair, FavoritesPage signal handling and regression verifier are present on exact APP507 source; #46305360677 APP371 PASS. Do not import obsolete production frontend.
+- Director clarified: deliver the exact validated PREVIEW UI and user features to production, not individual fixes/tests of the old APP377 UI. Actual production PC/mobile user testing is AFTER separately approved promotion. Before promotion, establish current backend/API compatibility, existing-data/upgrade and cost protections by existing proof and targeted missing evidence; no requirement to make old frontend behave like APP507. Preserve all release gates; no false feature PASS. User's explicit actual production approval has NOT been granted. Current readiness HOLD: exact independently reviewed APP737 feature matrix, current runtime/receiver/Rules/Auth/cost and environment-binding dispositions, public baseline byte digests and approval evidence file remain incomplete; production token exchange has not been exercised. Do not dispatch production just to test authentication or set approval booleans without evidence. Coordinated external writer pause and explicit non-atomic race acceptance required at actual execution.
+
+### WIF condition (director-confirmed saved, 2026-11-30)
+
+Project soridraw (450781969193), pool soridraw-hosting-github, provider app738-writer. Existing service account soridraw-hosting-writer@soridraw.iam.gserviceaccount.com. No key/role changes.
+
+```cel
+assertion.repository == 'andrawing1212/soridraw-music' &&
+assertion.repository_id == '1188157610' &&
+assertion.repository_owner_id == '268937716' &&
+assertion.ref == 'refs/heads/main' &&
+assertion.workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-hosting-writer.yml@refs/heads/main' &&
+assertion.environment == 'hosting-writer' &&
+assertion.runner_environment == 'github-hosted' &&
+(
+  (
+    assertion.event_name == 'workflow_run' &&
+    assertion.job_workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-preview-auto-trusted.yml@bba0c1bd8617fc42cda909857377abc0520e717b' &&
+    assertion.job_workflow_sha == 'bba0c1bd8617fc42cda909857377abc0520e717b'
+  ) ||
+  (
+    assertion.event_name == 'workflow_dispatch' &&
+    assertion.actor_id == '268937716' &&
+    assertion.job_workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-preview-auto-trusted.yml@e0de0c04e1d7418033a0694f9d7457724799ae44' &&
+    assertion.job_workflow_sha == 'e0de0c04e1d7418033a0694f9d7457724799ae44'
+  ) ||
+  (
+    assertion.event_name == 'workflow_dispatch' &&
+    assertion.actor_id == '268937716' &&
+    assertion.job_workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app738-production-trusted.yml@5103a271e88e011effa2448256639fcd3da046e7' &&
+    assertion.job_workflow_sha == '5103a271e88e011effa2448256639fcd3da046e7'
+  )
+)
+```
+
+---
+
 ## CURRENT — APP750 reverse provenance candidate (2026-11-30 KST)
 
 - PR #1505 independent audit PASS at 7597eee5a6fddab06bcb2c5730ccbf761feb9da4; main merge 50c0b5f32d6b91e2479f4e60eac547d79fe335bf. Actual PRODUCTION not authorized/executed. Separate coordinated production agreement and final approval still required.

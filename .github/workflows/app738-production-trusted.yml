@@ -1,0 +1,66 @@
+name: APP738 immutable owner-approved production Hosting controller
+on:
+  workflow_call:
+    secrets:
+      HOSTING_JOURNAL_APP_PRIVATE_KEY:
+        required: true
+      CLOUDFLARE_API_TOKEN:
+        required: true
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  production:
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '268937716' &&
+      github.run_attempt == 1 &&
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.mode == 'production' &&
+      github.event.inputs.production_approval == 'DEPLOY_PRODUCTION' &&
+      github.event.inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PRODUCTION'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: hosting-writer
+    env:
+      APP738_PRODUCTION_CONTROLLER_SHA: '0be48b7ee5f2c18722d96011ee9004dfe665d3d3'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '0be48b7ee5f2c18722d96011ee9004dfe665d3d3'
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify owner approval, exact reviewed evidence, source, journal and live worker pins before writer auth
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/app738-production-cli.mjs check
+      - name: Authenticate existing keyless Hosting writer
+        id: writer-auth
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: projects/450781969193/locations/global/workloadIdentityPools/soridraw-hosting-github/providers/app738-writer
+          service_account: soridraw-hosting-writer@soridraw.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Mint repository-scoped journal App token
+        id: journal-auth
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: '5968461'
+          private-key: ${{ secrets.HOSTING_JOURNAL_APP_PRIVATE_KEY }}
+          owner: andrawing1212
+          repositories: soridraw-music
+          permission-contents: write
+      - name: Run exact one-shot approved production transaction
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
+          HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
+        run: node scripts/app738-production-cli.mjs release

@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {runApp738HostingPromotion,verifyApp738ReleaseGate} from './app738-production-hosting-transaction.mjs';
 import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
-import {canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
+import {canonicalProductionRelease,assertHostingTransactionAuthority} from './app738-firebase-hosting-runtime.mjs';
 
 const REPO='andrawing1212/soridraw-music';
 const REPO_ID='1188157610', OWNER_ID='268937716';
@@ -169,12 +169,13 @@ export function createHostingJournal({cwd,pushToken}={}){
 // Never clear it in finally, on a failed/unknown operation or on timeout.
 // Future trusted workflow must wire authenticated transport and separately
 // reviewed reconciliation; current real adapter remains permanently HOLD.
-export async function runHostingWriterCandidate({journal,request,execute,verify,confirm,guardedMutationProtocol=false,expectedPreviewReceipt}={}){
+export async function runHostingWriterCandidate({journal,request,execute,verify,confirm,guardedMutationProtocol=false,expectedPreviewReceipt,expectedJournalSha}={}){
  const req=normalizeHostingRequest(request);
  if(!journal||typeof journal.read!=='function'||typeof journal.compareAppend!=='function'||
    typeof execute!=='function'||typeof verify!=='function')fail('WRITER_COMPONENT_MISSING');
  const start=await journal.read();
  if(start.state?.schema!==1||start.state.phase!=='idle')fail('PENDING_OR_UNKNOWN_ATTEMPT');
+ if(expectedJournalSha!==undefined&&start.sha!==expectedJournalSha)fail('APPROVED_JOURNAL_DRIFT');
  if(req.mode==='production'&&!req.deployedPreviewSha)fail('DEPLOYED_SOURCE_REQUIRED');
  const previousPreview=req.site==='soridraw'?preservedPreview(start.state):null;
  if(previousPreview)matchPreviewReceipt(previousPreview,expectedPreviewReceipt);
@@ -234,7 +235,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
 // PREVIEW takes an already-finalized, verified artifact (future isolated
 // trusted uploader), never builds or executes arbitrary candidate code here.
 export async function runCommonHostingCandidate({
- journal,api,request,evidenceRaw,readCurrentPreviewSha,smokeProduction,
+ journal,api,request,evidenceRaw,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedJournalSha,
 }={}){
  let req=normalizeHostingRequest(request);
  if(req.stageFromBundle)fail('USE_PREVIEW_BUNDLE_ENTRYPOINT');
@@ -260,14 +261,14 @@ export async function runCommonHostingCandidate({
    fail('FINALIZED_ARTIFACT_EVIDENCE_SCOPE');
  }
  // Before touching even the journal, fail closed with the actual adapter.
- if(!api||typeof api.assertExclusiveReleaseAuthority!=='function'||
-    await api.assertExclusiveReleaseAuthority()!==true)fail('LIVE_WRITER_UNVERIFIED');
+ if(!await assertHostingTransactionAuthority(api,req.mode))fail('LIVE_WRITER_UNVERIFIED');
+ if(typeof api.assertCoordinatedProductionAuthority==='function'&&(!SHA.test(expectedJournalSha||'')||expectedJournalSha!==item.approvedJournalSha))fail('APPROVED_JOURNAL_REQUIRED');
  const exact=(a,b)=>a?.version===b.version&&a?.release===b.release;
  const contents=x=>x?.site===req.site&&x.filesSha256===req.filesSha256&&x.configSha256===req.configSha256;
  const expectedPreviewReceipt=req.mode==='production'?{...item.app737Evidence.hosting.preview,sourceSha:item.app737Evidence.source.previewSha}:undefined;
- return runHostingWriterCandidate({journal,request:req,guardedMutationProtocol:true,expectedPreviewReceipt,
+ return runHostingWriterCandidate({journal,request:req,guardedMutationProtocol:true,expectedPreviewReceipt,expectedJournalSha,
   async execute(_request,checkpoint){
-   if(await api.assertExclusiveReleaseAuthority()!==true)fail('LIVE_WRITER_UNVERIFIED');
+   if(!await assertHostingTransactionAuthority(api,req.mode))fail('LIVE_WRITER_UNVERIFIED');
    const before=await api.snapshotLive(req.site);
    if(!exact(before,req.before))fail('BASELINE_DRIFT');
    if(req.mode==='production'){
@@ -275,7 +276,7 @@ export async function runCommonHostingCandidate({
     // checks remain inside the durable lock. Unknown/failure holds journal.
     const result=await runApp738HostingPromotion({
      api,previewSha:req.sourceSha,evidence:item.app737Evidence,approval:req.approval,
-     readCurrentPreviewSha,smokeProduction,expectedBefore:req.before,checkpoint,
+     readCurrentPreviewSha,smokeProduction,smokeRollback,expectedBefore:req.before,checkpoint,
     });
     if(result.deployedPreviewSha!==req.deployedPreviewSha||result.pinnedPreviewHead!==req.sourceSha)fail('DEPLOYED_SOURCE_DRIFT');
     return {version:result.releasedProductionVersion,release:result.releasedProductionRelease};

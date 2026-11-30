@@ -1,3 +1,12 @@
+## CURRENT — APP738 coordinated production 실행 후보 (2026-11-30 KST)
+
+- main 1317c739c71841340752e1a0f6e2380f647d5f35 기준. 기존 PREVIEW 자동 배포 및 실제 rollback PASS 재사용. 기존 immutable PREVIEW/rollback WIF pin 변경 없음.
+- 정식 전용 소유자 first-attempt dispatch, 명시적 DEPLOY_PRODUCTION 및 PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PRODUCTION, 정확한 증거 digest·source/head·production code head·idle journal·양쪽 실제 release/file/config·공개 응답 해시 필요. 기존 APP737/738 기능 gate 유지. 별도 immutable workflow 5103a271e88e011effa2448256639fcd3da046e7, code 0be48b7ee5f2c18722d96011ee9004dfe665d3d3. 실제 승인·증거 파일·WIF trust 없음; 기존 generic/legacy hard HOLD 유지. 별도 정상 경로에서도 기술적 외부 배포 배타성은 주장하지 않음.
+- 후보 adapter는 production clone/PATCH/본 거래 release/소유 ACK 기반 원본 rollback만 허용. PREVIEW 쓰기 금지. 검증된 source 파일·기존 production config 보존, 두 정식 주소 raw bytes 검증, 복구 후 원본 public bytes 재확인. 미확정 결과 pending 유지. 현재 변경은 code only, cloud/IAM/TEST/PRODUCTION/shared data 변경 없음. 독립 감사와 실제 증거 완성 이후에만 실행 권한 추가 및 별도 실제 정식 승인.
+- APP750 역방향 실제 source provenance 및 production-only delta 전달/검증/자동 PREVIEW 연결은 별도 후속 작업. production code HEAD/실제 hotfix 출처 동등성 증거 없이 정방향 승인 증거 작성 금지.
+
+---
+
 ## CURRENT — APP737 현재 운영 환경 대조 / 실제 Hosting 출처 수집 연결 후보 (2026-11-30 KST)
 
 - PR #1503 독립 재감사 PASS, main 3e2b52dbc410ddcb055dfe5a6565c7ca5d321899. 실제 PREVIEW 자동 배포 #46305466644 및 동일내용 물리 rollback #46307244833 PASS 재사용. idle journal 49cb74b7f243384cc8573a44589f52d583e54054, exact source 918c28e54c5afb4d5697d407d6ae7f6b23476cf1.

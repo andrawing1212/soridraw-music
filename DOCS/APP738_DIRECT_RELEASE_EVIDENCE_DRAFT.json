@@ -1,0 +1,523 @@
+{
+  "kind": "APP738_DIRECT_RELEASE_EVIDENCE_V1",
+  "status": "DRAFT_NOT_APPROVED_NOT_DEPLOYABLE",
+  "reviewedForActualProductionDeployment": false,
+  "verifiedByIndependentQa": false,
+  "approvedPreviewSha": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+  "productionCodeHead": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
+  "productionChangesIncludedOrReviewed": false,
+  "approvedJournalSha": "49cb74b7f243384cc8573a44589f52d583e54054",
+  "appVersion": "507",
+  "previewIndexSha256": "e7286f39c2d82932ba5c0fde6717919723b448c0fb283bf00e54acff71883264",
+  "previewVersionFileSha256": "f48378d863047bddb4e7df9f91cfb97662d09272a65ccbb142c6673ed8442e81",
+  "productionIndexSha256": "a9070cf8d91c7cf0b598f41cd151519dafb4ec42ff877ca224152bef0efb7bd5",
+  "productionVersionFileSha256": "ecc608612fe99e745f66ca6c22c16d4c6567afecb3ef3af3e5c174b10f571e9d",
+  "actualProductionDeploymentApproved": false,
+  "launchCostPolicy": {
+    "directorApproval": "2026-12-01 05:40 KST",
+    "scope": "Existing auth-test/enforceUserRateLimit/api_rate_limits counter and existing inline cleanup only",
+    "newCostAmplificationAllowed": false,
+    "newPassiveWritesAllowed": false,
+    "otherMutationW3PlusAllowed": false,
+    "securityOrQuotaWeakeningAllowed": false,
+    "pr1508": "Deferred unchanged until after launch",
+    "priorUsageEvidence": [
+      46128420534,
+      46455209658,
+      46436690780
+    ],
+    "note": "Existing counter exception is not proof of costAndNoPassiveWritesVerified."
+  },
+  "app737Evidence": {
+    "previewSha": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+    "currentPreviewHead": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+    "source": {
+      "previewSha": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+      "distSha256": "3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835",
+      "previewLiveDistSha256": "3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835",
+      "digestBasis": "Exact deployed full Hosting file-list digest linked by prior build/release receipt and actual live inventory; not ZIP hash",
+      "noBuildTimeEnvironmentDrift": false
+    },
+    "hosting": {
+      "preview": {
+        "site": "soridraw-preview",
+        "version": "sites/soridraw-preview/versions/35304be2b8ce412c",
+        "release": "sites/soridraw-preview/channels/live/releases/1795984506320000",
+        "assetCount": 70,
+        "filesSha256": "3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835",
+        "configSha256": "74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7"
+      },
+      "production": {
+        "site": "soridraw",
+        "version": "sites/soridraw/versions/aad8597799015e70",
+        "release": "sites/soridraw/releases/1791356787150000",
+        "assetCount": 62,
+        "filesSha256": "3cd21d3a42a6a6f41cdb10392765e31e93cdc6ce68a63c3d981914b17caa6e72",
+        "configSha256": "40a39ef8bf918df67017423ae0a454db150ff8cf6ca0198214493bec4b8a288c"
+      },
+      "sourceLiveMatchesPinnedBuild": true,
+      "cloneHeadersAndCacheReviewed": true
+    },
+    "workerFingerprints": {
+      "previewExplore": "4d87cd9895dfc4086edfcedeb87e0fdfbe0e7cf1376c9e688eeff964be8a03e9",
+      "productionExplore": "68449ca8a4d77dc9f235f7a4705ccaa3df1eb4e7e68dc1ee174794047672b452",
+      "previewMedia": "2d895bd807418524c1bffd2689797a37863e759004cc06d3a8838d062f8a4363",
+      "productionMedia": "3761245658936ffd4207b94161720c8425dec6318512f51cff4d7887a5242cec"
+    },
+    "verification": {
+      "exactFrontendSourceAndRoutes": false,
+      "exploreWorkerCodeAndFeatureFlags": true,
+      "mediaWorkerCodeAndRoutes": false,
+      "functionsReceiverParity": false,
+      "firebaseRulesAndAuthAppCheck": false,
+      "allPreviewUserFeaturesInventoryComplete": false,
+      "previewPcRealUsePass": false,
+      "previewMobileRealUsePass": false,
+      "productionExistingUserUpgradeCompatible": false,
+      "productionEnvironmentAndLegacyBindingsCompatible": false,
+      "rollbackSnapshotAndRehearsalPass": true,
+      "costAndNoPassiveWritesVerified": false
+    },
+    "bindingDisposition": {
+      "BOOTSTRAP_TOKEN": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "ENVIRONMENT_IDENTITY",
+        "noUserFeatureDependencyVerified": false,
+        "productionConfigurationEquivalentVerified": false,
+        "observed": "No references in exact active core; full reviewed disposition pending"
+      },
+      "PROD_BASE": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "ENVIRONMENT_IDENTITY",
+        "noUserFeatureDependencyVerified": false,
+        "productionConfigurationEquivalentVerified": false,
+        "observed": "No references in exact active core; full reviewed disposition pending"
+      },
+      "TARGET_BASE": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "ENVIRONMENT_IDENTITY",
+        "noUserFeatureDependencyVerified": false,
+        "productionConfigurationEquivalentVerified": false,
+        "observed": "No references in exact active core; full reviewed disposition pending"
+      },
+      "ENV_NAME": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "ENVIRONMENT_IDENTITY",
+        "noUserFeatureDependencyVerified": false,
+        "productionConfigurationEquivalentVerified": false,
+        "observed": "Core fallback uses environment identity, actual environment verified"
+      },
+      "RATE_DB": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "ENVIRONMENT_LOCAL",
+        "productionFallbackBinding": "DB",
+        "productionFeatureParityVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Actual canonical DB fallback; separate LIKE_RATE_LIMITER not storage fallback. Director-approved scoped legacy counter exception only."
+      },
+      "EXPLORE_CACHE": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "ENVIRONMENT_LOCAL",
+        "productionFallbackBinding": "PROFILE_MEDIA",
+        "productionFeatureParityVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Actual source/target cache fallback found."
+      },
+      "SORIDRAW_NOTIFICATION_RETENTION_013": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "SHARED_NOTIFICATION_RETENTION",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "sharedRetentionOwnerVerified": true,
+        "authenticatedInboxParityVerified": false,
+        "retentionPolicyAndCostVerified": false
+      },
+      "SORIDRAW_OWNER_FOLLOW_AUTH_PROOF_547": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_OWNER_FOLLOW_BIND_544": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_OWNER_FOLLOW_CANARY_UID_574": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_OWNER_FOLLOW_ENDPOINT_539": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_OWNER_FOLLOW_ENROLL_HMAC_544": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_OWNER_FOLLOW_GENERAL_PREVIEW_653": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_OWNER_FOLLOW_HMAC_539": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_OWNER_FOLLOW_SOURCE_BOUNDARY_653": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_PUBLIC_FOLLOW_ENDPOINT_669": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_PUBLIC_FOLLOW_READY_669": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      },
+      "SORIDRAW_PUBLIC_FOLLOW_SCOPE_669": {
+        "evidenceVerified": false,
+        "evidenceSha256": null,
+        "sourceAndActiveRuntimeVerified": true,
+        "evidenceRuns": [
+          46435663754,
+          46413474864
+        ],
+        "classification": "APP797_PRODUCTION_INGRESS",
+        "previewActiveVersion": "0c437089-d431-4ab4-b872-27029c906048",
+        "productionActiveVersion": "6ef25207-a1ea-482a-81d4-5df620660b28",
+        "productionFeatureParityVerified": false,
+        "independentAuthenticatedFollowAndRtdbVerified": false,
+        "allUserScopeVerified": false,
+        "oldClientAndRecoveryVerified": false,
+        "dataAndCostSafetyVerified": false,
+        "observed": "Exact active core parity, six production flags ON, same owner service; prior QA and user receipts scoped."
+      }
+    },
+    "featureMatrix": [
+      {
+        "id": "studio-prompt",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "Generation prompt engines and proxy client identical across pinned source; APP507 build PASS.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "lyrics",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "Generation lyric engines identical across pinned source; APP507 build PASS.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "suno-integration",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "Suno media recovery/archive services unchanged; APP281 media checks PASS, no paid generation for this review.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "music-note",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "11/28 PC/mobile loading confirmed; APP031/281/371/504 save/cache/draft checks PASS.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "library",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "APP507 library revision pending and protected local drafts source/build evidence.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "recent-songs",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "APP281 existing media and list behavior checks; current exact full user receipt not found.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "explore-feed",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "Exact active Explore core parity and prior public route R0/W0 evidence.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "likes",
+        "previewPass": true,
+        "productionEquivalentVerified": false,
+        "observed": "11/28 same-account PC/mobile and other-account aggregate confirmed; APP358/359/360/420 source and build evidence.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "following",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "APP749 isolated A/B authenticated receipt; APP797 scoped production/mobile confirmation and active core parity.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "public-sharing",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "APP371 publication repair and origin parity, title update confirmed in existing user scope.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "profile",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "Existing follower count/cache reconciliation and profile avatar authority source unchanged.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "login",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "Same Firebase project; all four Auth domains present; production AppCheck actual token proof not complete.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "media-playback",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "Both active Media Worker versions pinned; APP281 media cache and detail refresh checks.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "admin",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "User/Gemini/Suno admin page source unchanged, APP504 diagnostics; current exact real-use receipt missing.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "pc-mobile-sync",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "11/28 Note loading, likes, notifications scoped PC/mobile receipts; not all sync workflows.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      },
+      {
+        "id": "notifications",
+        "previewPass": false,
+        "productionEquivalentVerified": false,
+        "observed": "Existing user receipt; active flags and sole retention owner; source explicit-open inbox GET no polling.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+      }
+    ],
+    "testEnvironmentTouched": false,
+    "sharedUserDataMutationRequested": false,
+    "productionBackendChangeRequired": false
+  },
+  "evidenceReferences": {
+    "artifactAndHosting": [
+      46305360677,
+      46305466644,
+      46307244833,
+      46413474864,
+      46431277392
+    ],
+    "activeRuntime": [
+      46435663754,
+      46152657380
+    ],
+    "rulesAndReceiver": [
+      46434052672,
+      46434408693,
+      46436480605
+    ],
+    "workerFingerprintCollection": [
+      46510495142
+    ],
+    "scopedUserEvidence": "2026-11-28 user-confirmed Note loading, likes/count cross-device, public aggregation, notifications and title display; no claim of full current feature matrix",
+    "isolatedFollow": "APP749/790 isolated real-auth A/B evidence; APP797 user-confirmed scoped production follow/unfollow, not proof of all users"
+  },
+  "remainingReview": [
+    "One independent consolidation of existing evidence and current candidate; no old QA replay.",
+    "Exact APP507 real-use gaps only; do not retest the old APP377 UI or create paid Suno songs solely for QA.",
+    "Confirm cost with existing exception, no new passive writes or unapproved mutation amplification.",
+    "Finalize reviewed evidence and exact production-only WIF trust pin; actual deployment separately approved."
+  ]
+}

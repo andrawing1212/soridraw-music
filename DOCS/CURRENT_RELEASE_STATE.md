@@ -1,3 +1,11 @@
+## CURRENT — APP738 최초 정식 출시 증거 후보 / 운영 HOLD (2026-12-01 KST)
+- 디렉터 05:40 승인: 기존 auth counter 초과 쓰기만 한시 예외. PR #1508은 추가 개발·검사 없이 보류. 본 후보는 앱 런타임/DB 구조/권한/TEST 변경 없이 기존 정식 배포기의 실제 RATE_DB fallback 판정 오류만 바로잡고 공개 승인 파일에 individual binding hash를 기록하지 않도록 기존 exact fingerprint를 활용한다. LIKE_RATE_LIMITER는 별도 abuse guard이며 실제 RATE_DB fallback은 공유 canonical DB. 일반 W1/W2, passive W0, 새 비용 증가 금지 gate 그대로 유지.
+- 기존 #46510495142/job142172186174 PASS: 변경된 승인 계약 offline, 정확한 4개 active Worker의 aggregate fingerprint만 신규 수집. raw bindings/DB writes/deploy=0. 기존 물리 검사 반복 없음. 일회성 수집 trigger는 제거. 기존 PREVIEW 고정 배포 pin 및 권한 그대로.
+- 정식 controller candidate `d413c6140b7b26c6de6fe3c540bedcc43acc4923`, reusable workflow candidate `cc08fb2355ca960c2456fab44ac260c699a842a0`. 기존 WIF 신뢰 pin 변경은 아직 미적용. 독립 최종 검토 및 실제 승인 전 정식 실행 금지. 현재 main controller/서버/사용자 데이터 변경 없음.
+- `DOCS/APP738_DIRECT_RELEASE_EVIDENCE_DRAFT.json`에 기존 실제 Hosting source/rollback, 4 Worker aggregate pins, 18 binding 분류, 필수 15 기능 및 notifications의 재사용 근거를 통합했다. 실제 확인되지 않은 all-feature/receiver/cost/upgrade 등의 승인 필드는 false. 정식 승인 파일을 생성하지 않는다. 다음 작업은 이 후보와 남은 실제 evidence gap의 통합 독립 검토 한 번; 기존 APP377 UI 재검사, #1508, 신규 최적화/안전장치 설계 금지. 필요한 실제 실검증만 확인 후 동일 기존 배포기로 정식 승인 요청.
+
+---
+
 ## CURRENT — 출시 우선 결정 확정 / PR1508 보류 / APP737·738 최종 증거 정리 (2026-12-01 KST)
 - 디렉터 명시 승인 05:40 KST: **기존 인증 카운터 초과 쓰기 비용만 한시적 예외**, PR #1508 출시 이후로 보류, 신규 비용 증가·보안 약화·데이터 손실 금지. 기존 W1/W2 일반 mutation 및 passive W0 기준 유지. 이 승인으로 전체 비용 PASS나 실제 PRODUCTION 승인 증거를 생성하지 않는다. 사용량 증가에 따른 실제 청구와 기술적 신규 증폭은 구별. 신규 DB/Worker/cron/유료 서비스·TEST·공유 DB/Rules/Functions 변경 없음. 현재 활성 quota/inline cleanup 그대로 유지. PR #1508 draft unmerged `990de5295f228e3def0bc7ea62d9d8a0c6b3b00b`, 이전 source/물리 QA/독립 감사 및 전용 journal/App 인증 보존; 추가 구현·검사·운영 적용 중단. 신규 실행기 자체 검사 #46506921326 PASS, 독립 감사 미완료 그대로 보존.
 - 정방향 우선, APP750 역방향 실제 검증은 정식 출시 후. 새 배포기/권한 재설계 금지. 기존 APP738 immutable production workflow `5103a271e88e011effa2448256639fcd3da046e7`, controller `0be48b7ee5f2c18722d96011ee9004dfe665d3d3` 및 사용자가 저장 확인한 WIF 설정 유지. 현재 APP507 PREVIEW `918c28e54c5afb4d5697d407d6ae7f6b23476cf1`, APP377 production code `fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4`; 읽기 전용 기존 증거 기준 Hosting journal `49cb74b7f243384cc8573a44589f52d583e54054`. 별도 실제 정식 승인 없음.

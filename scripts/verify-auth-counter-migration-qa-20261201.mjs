@@ -11,7 +11,9 @@ assert.ok(process.env.QA_TOKEN?.length>=20);
 const root='https://api.cloudflare.com/client/v4/accounts/b60fcd62c679c64db19f0b0e0c2f3429/d1/database';
 const prefix='qa_rate_mig_'+run;
 const names={api_rate_limits_w2_stage_20261201:prefix+'_stage',api_rate_limits_w2_guard_20261201:prefix+'_guard',idx_api_rate_limits_updated_at:prefix+'_idx',api_rate_limits:prefix};
-const ownedNames=[...Object.values(names),prefix+'_view',prefix+'_sentinel'];
+// Separate name: schema guard intentionally rejects SQL containing the counter name.
+const sentinel='qa_rate_sentinel_'+run;
+const ownedNames=[...Object.values(names),prefix+'_view',sentinel];
 const statePath=dir+'/rate-migration-owned.json';
 const map=s=>typeof s==='string'?s.replace(/\b(?:api_rate_limits_w2_stage_20261201|api_rate_limits_w2_guard_20261201|idx_api_rate_limits_updated_at|api_rate_limits)\b/g,k=>names[k]):s;
 const unmap=s=>s.replace(new RegExp('\\b(?:'+Object.values(names).sort((a,b)=>b.length-a.length).join('|')+')\\b','g'),k=>Object.keys(names).find(n=>names[n]===k));
@@ -30,7 +32,7 @@ async function owned(){
 }
 let id;
 function scope(q){
- assert.ok(typeof q.sql==='string'&&q.sql.includes(prefix),'QA_SQL_SCOPE');
+ assert.ok(typeof q.sql==='string'&&(q.sql.includes(prefix)||q.sql.includes(sentinel)),'QA_SQL_SCOPE');
  assert.ok(!/\b(?:api_rate_limits|api_rate_limits_w2_stage_20261201|api_rate_limits_w2_guard_20261201|idx_api_rate_limits_updated_at)\b/.test(q.sql),'UNMAPPED_LIVE_NAME');
  return q;
 }
@@ -41,7 +43,7 @@ async function query(sql,params=[]){
  return a.result[0];
 }
 async function objects(){
- return (await query("SELECT name,type,sql FROM sqlite_schema WHERE name LIKE '"+prefix+"%' OR tbl_name LIKE '"+prefix+"%' ORDER BY name")).results;
+ return (await query("SELECT name,type,sql FROM sqlite_schema WHERE name GLOB '"+prefix+"*' OR tbl_name GLOB '"+prefix+"*' OR name='"+sentinel+"' OR tbl_name='"+sentinel+"' ORDER BY name")).results;
 }
 async function cleanup(){
  if(!existsSync(statePath))return;
@@ -49,7 +51,7 @@ async function cleanup(){
  assert.equal(s.run,run);assert.deepEqual(s.ownedNames,ownedNames);assert.equal(s.id,await owned());id=s.id;
  // Only exact fixture objects created by this run; implicit PK indexes follow their tables.
  for(const name of [prefix+'_view'])await query('DROP VIEW IF EXISTS '+name);
- for(const name of [prefix+'_stage',prefix+'_guard',prefix+'_sentinel',prefix])await query('DROP TABLE IF EXISTS '+name);
+ for(const name of [prefix+'_stage',prefix+'_guard',sentinel,prefix])await query('DROP TABLE IF EXISTS '+name);
  assert.deepEqual(await objects(),[],'QA_FIXTURE_NOT_REMOVED');
  unlinkSync(statePath);console.log('QA_MIGRATION_FIXTURE_REMOVED=PASS');
 }
@@ -63,12 +65,12 @@ async function options(from,maxRows=100){
  return {from,maxRows,expectedTableSql:unmap(await sqlFor(prefix)),expectedIndexSql:unmap(await sqlFor(names.idx_api_rate_limits_updated_at))};
 }
 const translate=q=>scope({sql:map(q.sql),params:q.params.map(map)});
-async function batch(desc,expectFailure=false){
+async function batch(desc,expectedError=null){
  const a=await request(root+'/'+id+'/query',{batch:desc.map(translate)});
- if(expectFailure){
+ if(expectedError){
    assert.ok(!a.ok,'FAILURE_BATCH_ACCEPTED');
    // No transport/authorization failure may count as rollback proof.
-   assert.ok(a.errors.some(x=>/CHECK constraint failed/i.test(x.message||'')),'EXPECTED_CHECK_FAILURE_NOT_OBSERVED_'+a.status+' '+a.errors.map(e=>e.code).join(','));
+   assert.ok(a.errors.some(x=>expectedError.test(x.message||'')),'EXPECTED_SQL_FAILURE_NOT_OBSERVED_'+a.status+' '+a.errors.map(e=>e.code).join(','));
    return;
  }
  if(!a.ok) console.log('D1_QA_BATCH_ERROR',JSON.stringify(a.errors.map(e=>({code:e.code,message:String(e.message||'').slice(0,500)}))));
@@ -78,31 +80,31 @@ async function batch(desc,expectFailure=false){
 async function unchanged(expected,mode){
  assert.equal(await layout(),mode);assert.deepEqual(await rowset(),expected);
  const a=await objects();assert.ok(!a.some(x=>[prefix+'_stage',prefix+'_guard'].includes(x.name)),'PARTIAL_TRANSACTION');
- assert.equal((await query('SELECT n FROM '+prefix+'_sentinel')).results[0].n,7);
+ assert.equal((await query('SELECT n FROM '+sentinel)).results[0].n,7);
 }
 const insert='INSERT INTO '+prefix+' (scope,subject,action,window_start,count,updated_at) VALUES (?,?,?,?,?,?)';
 const bump='INSERT INTO '+prefix+' (scope,subject,action,window_start,count,updated_at) VALUES (?,?,?,?,1,?) ON CONFLICT(scope,subject,action,window_start) DO UPDATE SET count=count+1,updated_at=excluded.updated_at RETURNING count';
-const inject=desc=>{const i=desc.findIndex(x=>x.sql==='DROP TABLE api_rate_limits');assert.ok(i>0);return [...desc.slice(0,i+1),{sql:'INSERT INTO api_rate_limits_w2_guard_20261201(ok) VALUES(0)',params:[]},...desc.slice(i+1)];};
+const inject=desc=>{const i=desc.findIndex(x=>x.sql==='DROP TABLE api_rate_limits');assert.ok(i>0);return [...desc.slice(0,i+1),{sql:'INSERT INTO api_rate_limits_w2_guard_20261201(ok) VALUES(NULL)',params:[]},...desc.slice(i+1)];};
 try{
  await query(map(createCounterTable('api_rate_limits',false)));
  await query(map(createCounterIndex));
- await query('CREATE TABLE '+prefix+'_sentinel (n INTEGER NOT NULL)');
- await query('INSERT INTO '+prefix+'_sentinel VALUES(7)');
+ await query('CREATE TABLE '+sentinel+' (n INTEGER NOT NULL)');
+ await query('INSERT INTO '+sentinel+' VALUES(7)');
  for(const [subject,w,c,updated] of [['qa_a',100,29,101],['qa_b',100,1,100],['qa_expired',0,2,99],['qa_cutoff',0,1,100]])await query(insert,['user',subject,'auth-test',w,c,updated]);
  const original=await rowset();const forward=migrationBatch(await options('rowid'));
- await batch(migrationBatch(await options('rowid',1)),true);await unchanged(original,false);
+ await batch(migrationBatch(await options('rowid',1)),/CHECK constraint failed/i);await unchanged(original,false);
  await query('CREATE VIEW '+prefix+'_view AS SELECT count FROM '+prefix);
- await batch(forward,true);await unchanged(original,false);
+ await batch(forward,/CHECK constraint failed/i);await unchanged(original,false);
  await query('DROP VIEW '+prefix+'_view');
  // Inject a real failing SQL statement AFTER dropping the original fixture table.
- await batch(inject(forward),true);await unchanged(original,false);
+ await batch(inject(forward),new RegExp('NOT NULL constraint failed: '+prefix+'_guard\\.ok','i'));await unchanged(original,false);
  const forwardCost=await batch(forward);await unchanged(original,true);
  const after=await query(bump,['user','qa_a','auth-test',100,102]);assert.equal(after.results[0].count,30);assert.equal(after.meta.rows_written,2);
  const fresh=await query(bump,['user','qa_new','auth-test',200,200]);assert.equal(fresh.results[0].count,1);assert.equal(fresh.meta.rows_written,2);
  const expiry=await query(map(RATE_EXPIRY_SQL),[100,5]);assert.equal(expiry.meta.changes,1);
  const latest=await rowset();assert.ok(latest.some(x=>x.subject==='qa_cutoff'));
  const reverse=migrationBatch(await options('without-rowid'));
- await batch(inject(reverse),true);await unchanged(latest,true);
+ await batch(inject(reverse),new RegExp('NOT NULL constraint failed: '+prefix+'_guard\\.ok','i'));await unchanged(latest,true);
  const rollbackCost=await batch(reverse);await unchanged(latest,false);
  const continued=await query(bump,['user','qa_a','auth-test',100,103]);assert.equal(continued.results[0].count,31);
  console.log(JSON.stringify({forward:forwardCost,rollback:rollbackCost,capGuard:true,dependencyGuard:true,failedForwardAtomic:true,failedRollbackAtomic:true,preservedNewWrites:true,afterMigration:{repeat:after.meta.rows_written,first:fresh.meta.rows_written},expiryPreservedCutoff:true,liveChanges:false,fullRequestCostProven:false,liveCapacityProven:false},null,2));

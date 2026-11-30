@@ -1,0 +1,59 @@
+name: Internal auth D1-free candidate (read-only source, offline QA)
+on:
+  push:
+    branches: [fix/internal-auth-d1-free-20261130]
+    paths:
+      - 'scripts/lib/patch-internal-auth-no-d1-20261130.mjs'
+      - 'scripts/verify-internal-auth-no-d1-20261130.mjs'
+      - '.github/workflows/internal-auth-no-d1-candidate-20261130.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Materialize only exact pinned module bytes (GET only)
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/internal-auth-qa"
+          node --input-type=module <<'NODE'
+          import {writeFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const dir=join(process.env.RUNNER_TEMP,'internal-auth-qa');
+          const cf='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/workers/';
+          for(const [name,version,module,expected,file] of [
+            ['soridraw-explore-preview','0c437089-d431-4ab4-b872-27029c906048','preview-entry.mjs','bfc1f195228e8fbcb6ed12270315c06b9d58d61c29e860de3f4c1eadda95316c','preview.mjs'],
+            ['soridraw-explore-api','6ef25207-a1ea-482a-81d4-5df620660b28','production-main.mjs','a1671fa71c1314ff018cb2baa0d6c334b87fdebc0673f69757993f5c57defc7c','production.mjs']
+          ]){
+            const res=await fetch(cf+name+'/versions/'+version+'?include=modules',{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF_TOKEN},signal:AbortSignal.timeout(30000)});
+            assert.ok(res.ok,'IMMUTABLE_MODULE_GET_'+res.status);
+            const data=await res.json();const m=data.result?.modules?.find(x=>x.name===module);
+            assert.ok(data.success&&m);
+            const bytes=Buffer.from(m.content_base64,'base64');
+            assert.equal(createHash('sha256').update(bytes).digest('hex'),expected);
+            writeFileSync(join(dir,file),bytes,{mode:0o600});
+          }
+          const raw='https://raw.githubusercontent.com/andrawing1212/soridraw-music/918c28e54c5afb4d5697d407d6ae7f6b23476cf1/cloudflare/explore-worker/canonical/';
+          for(const file of ['preview-worker.js','preview-entry.js']){
+            const res=await fetch(raw+file,{method:'GET',redirect:'error',signal:AbortSignal.timeout(30000)});
+            assert.ok(res.ok,'CANONICAL_SOURCE_GET_'+res.status);
+            writeFileSync(join(dir,file),Buffer.from(await res.arrayBuffer()),{mode:0o600});
+          }
+          NODE
+      - name: Offline exact patch and synthetic boundary verification
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/internal-auth-qa"
+          node scripts/verify-internal-auth-no-d1-20261130.mjs "$p/preview.mjs" "$p/production.mjs" "$p/preview-worker.js" "$p/preview-entry.js"
+      - name: Remove ephemeral source bytes
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/internal-auth-qa"

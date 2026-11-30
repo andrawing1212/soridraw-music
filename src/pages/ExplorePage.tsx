@@ -4955,31 +4955,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     // A hidden tab never keeps the owner RTDB listener or starts a D1 poll.
     let initialSnapshotHandled=false;
     let currentOwnerSignalAt=0;
-    const detachOwnerFollower542=()=>{
-      if(!visibleSubscription)return;
-      visibleSubscription=false;
-      subscriptionGeneration+=1;
-      unsubscribe();unsubscribe=()=>{};
-      gate?.dispose();gate=null;
-      initialSnapshotHandled=false;
-    };
-    const attachOwnerFollower542=()=>{
-      if(stopped||visibleSubscription||document.visibilityState!=='visible')return;
-      visibleSubscription=true;
-      const generation=++subscriptionGeneration;
-      // The first retained snapshot after each attach repairs the count,
-      // never forcing a canonical D1 list GET just because the tab resumed.
-      void subscribeExploreOwnerFollower542(ownerUid,(signal,epoch)=>{
-      if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
-         document.visibilityState!=='visible'||auth.currentUser?.uid!==ownerUid||
-         activeProfileUidRef.current!==ownerUid)return;
-      const validOwnerSignal=normalizeOwnerEpochSignal538(signal,ownerUid,epoch);
-      if(!validOwnerSignal)return;
-      currentOwnerSignalAt=validOwnerSignal.at;
-      if(!gate){
-        gate=createOwnerEpochGate538({
-          ownerUid,authEpoch:epoch,
-          applyCount:(count,version,isNewEvent)=>{
+    let publicFallbackRevision542:{generation:string;revision:number}|null=null;
+    const applyOwnerCount542=(count:number,version:number,isNewEvent:boolean)=>{
             if(auth.currentUser?.uid!==ownerUid||
                activeProfileUidRef.current!==ownerUid)return;
             const previousMarker=ownerFollowerConfirmed529Ref.current;
@@ -5036,7 +5013,32 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             patchExplorePublicProfileFirstViewProfile(ownerUid,{followerCount:count});
             setProfile(prev=>prev?.uid===ownerUid&&prev.followerCount!==count
               ?{...prev,followerCount:count}:prev);
-          },
+    };
+    const detachOwnerFollower542=()=>{
+      if(!visibleSubscription)return;
+      visibleSubscription=false;
+      subscriptionGeneration+=1;
+      unsubscribe();unsubscribe=()=>{};
+      gate?.dispose();gate=null;
+      initialSnapshotHandled=false;
+    };
+    const attachOwnerFollower542=()=>{
+      if(stopped||visibleSubscription||document.visibilityState!=='visible')return;
+      visibleSubscription=true;
+      const generation=++subscriptionGeneration;
+      // The first retained snapshot after each attach repairs the count,
+      // never forcing a canonical D1 list GET just because the tab resumed.
+      void subscribeExploreOwnerFollower542(ownerUid,(signal,epoch)=>{
+      if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
+         document.visibilityState!=='visible'||auth.currentUser?.uid!==ownerUid||
+         activeProfileUidRef.current!==ownerUid)return;
+      const validOwnerSignal=normalizeOwnerEpochSignal538(signal,ownerUid,epoch);
+      if(!validOwnerSignal)return;
+      currentOwnerSignalAt=validOwnerSignal.at;
+      if(!gate){
+        gate=createOwnerEpochGate538({
+          ownerUid,authEpoch:epoch,
+          applyCount:applyOwnerCount542,
           initialSeenVersion:readOwnerFollowerSeenVersion542(ownerUid,epoch),
           rememberVersion:(version,seenEpoch)=>
             rememberOwnerFollowerSeenVersion542(ownerUid,seenEpoch,version),
@@ -5044,6 +5046,22 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
       gate.receive(signal);
       initialSnapshotHandled=true;
+      },signal=>{
+        if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
+           document.visibilityState!=='visible'||auth.currentUser?.uid!==ownerUid||
+           activeProfileUidRef.current!==ownerUid)return;
+        const prior=publicFallbackRevision542;
+        if(prior&&(prior.generation!==signal.generation||signal.revision<prior.revision))return;
+        const isNewEvent=!prior||signal.revision>prior.revision;
+        publicFallbackRevision542={generation:signal.generation,revision:signal.revision};
+        // Retain the existing owner first-view freshness fence; never turn
+        // a delayed server event into a newer one using the receive clock.
+        currentOwnerSignalAt=signal.at;
+        applyOwnerCount542(signal.followerCount,signal.revision,isNewEvent);
+      },()=>{
+        if(!stopped&&visibleSubscription&&generation===subscriptionGeneration&&
+           document.visibilityState==='visible'&&auth.currentUser?.uid===ownerUid&&
+           activeProfileUidRef.current===ownerUid)initialSnapshotHandled=true;
       }).then(stop=>{
         // Async subscription completion after hide/unmount cannot leak a listener.
         if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
@@ -5093,16 +5111,14 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
        user?.uid!==principal.uid)return;
     let stopped=false;
     let detach=()=>{};
-    let publicReadScope=0;
     const attach=()=>{
       if(stopped||document.visibilityState!=='visible')return;
-      const scope=++publicReadScope;
       // Subscribe as soon as the public profile is visible. Waiting for
       // an optional first-view GET can leave this tab disconnected forever
       // when that request fails or finishes after the first effect run.
       // The callback still fences against the most recent verified read.
       // It must never replace the more recent, confirmed first-view count.
-      detach=subscribePublicProfileFollow668(viewedUid,(signal,liveChange)=>{
+      detach=subscribePublicProfileFollow668(viewedUid,signal=>{
         if(stopped||auth.currentUser!==principal||
            activeProfileUidRef.current!==viewedUid||
            document.visibilityState!=='visible')return;
@@ -5139,47 +5155,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         invalidateExploreProfileConnections377(viewedUid,'following');
         profileConnectionsCache376Ref.current.delete(viewedUid+':followers');
         profileConnectionsCache376Ref.current.delete(viewedUid+':following');
-        // A public count cannot prove this viewer's membership. If the
-        // separate actor signal was absent, verify this exact pair once per
-        // genuinely changed public revision. Never query for a cold retained
-        // snapshot, infer membership from the count, or poll on entry/focus.
-        const changedWhileAway=currentPublic?.uid===viewedUid&&
-          currentPublic.generation===signal.generation&&signal.revision>currentPublic.revision;
-        if(!liveChange&&!changedWhileAway)return;
-        const beforeMembership=readExploreFollowMembership379(principal.uid,viewedUid);
-        const beforeChoiceAt=readExploreFollowLocalChoice685(principal.uid,viewedUid)?.at??0;
-        void getExploreFollowState(principal,viewedUid,true).then(exact=>{
-          const current=newestPublicFollow668Ref.current;
-          if(stopped||scope!==publicReadScope||auth.currentUser!==principal||
-             activeProfileUidRef.current!==viewedUid||document.visibilityState!=='visible'||
-             current?.uid!==viewedUid||current.generation!==signal.generation||
-             current.revision!==signal.revision||
-             (readExploreFollowLocalChoice685(principal.uid,viewedUid)?.at??0)!==beforeChoiceAt||
-             readPendingExploreFollowIntents380(principal.uid).some(row=>row.targetUid===viewedUid)||
-             exact.countVerified661!==true||exact.followerCount!==signal.followerCount||
-             exact.followingCount!==signal.followingCount)return;
-          if(beforeMembership!==exact.isFollowing)
-            patchExploreFollowLocalState377(principal.uid,viewedUid,exact.isFollowing);
-          // A verified pair read protects against an older in-flight profile
-          // response even when the membership cache already had the right value.
-          // The choice/generation guards reject actually applied newer actor
-          // events; an ignored stale actor marker must not cancel recovery.
-          rememberExploreFollowLocalChoice685(principal.uid,viewedUid,exact.isFollowing,true,
-            Date.now(),exact.followerCount);
-          setFollowingUids312(previous=>{
-            if(previous.has(viewedUid)===exact.isFollowing)return previous;
-            const next=new Set(previous);
-            if(exact.isFollowing)next.add(viewedUid);else next.delete(viewedUid);
-            return next;
-          });
-          setFollowState(previous=>previous
-            ?{...previous,isFollowing:exact.isFollowing}
-            :{...exact});
-        }).catch(()=>{/* Keep the existing display when verification is unavailable. */});
       });
     };
     const onVisibility=()=>{
-      publicReadScope++;
       detach();detach=()=>{};
       if(document.visibilityState==='visible')attach();
     };

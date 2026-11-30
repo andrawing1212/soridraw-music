@@ -787,11 +787,12 @@ export const setExploreFollow = async (
   const payload = await requestOrderedExploreFollow354(
     user.uid, normalizedUid, follow,
     (path, init) => {
-      // Foreground follow writes use ordinary fetch. Keepalive is a
-      // best-effort exit transport, not the normal mobile request path.
-      // The batch retains any in-flight intent interrupted by pagehide.
+      // Already-dispatched normal mutations must also survive a subsequent
+      // pagehide. Normal auth remains fresh; only an exit uses memory-only
+      // preauthorization to avoid awaiting credentials during teardown.
+      const isWrite = init?.method === 'PUT' || init?.method === 'DELETE';
       return requestAuthed(user, path,
-        options.exitKeepalive === true
+        options.exitKeepalive === true || isWrite
           ? { ...init, keepalive: true } : init,
         options.exitKeepalive === true);
     },

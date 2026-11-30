@@ -1,0 +1,71 @@
+name: APP507 bounded private profile evidence
+on:
+  push:
+    branches: [audit/app507-private-follow-existence-20261201]
+    paths: ['.github/workflows/app507-private-follow-existence-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check indexed existence only and emit no account identifiers
+        env:
+          CF_READ_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const endpoint = 'https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/d1/database/217ef5b1-5d80-4f7c-afc7-9e07eb05c06b/query';
+          async function select(sql, params = []) {
+            if (!/^(?:EXPLAIN QUERY PLAN )?SELECT\b/.test(sql)) throw Error('READ_ONLY');
+            const response = await fetch(endpoint, {
+              method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+              headers: { Authorization: 'Bearer ' + process.env.CF_READ_TOKEN, 'Content-Type': 'application/json' },
+              body: JSON.stringify({sql,params}),
+            });
+            const body = await response.json();
+            const result = body.result?.[0];
+            if (!response.ok || body.success !== true || result?.success !== true ||
+                result.meta?.rows_written !== 0 || !Array.isArray(result.results)) throw Error('D1_READ_FAILED_' + response.status);
+            return result.results;
+          }
+          async function indexed(sql, col, params) {
+            const plan = await select('EXPLAIN QUERY PLAN ' + sql, params);
+            const matches = new RegExp('\\b' + col + '\\s*=\\s*\\?');
+            return plan.some(row => /\bSEARCH\b/i.test(row.detail) && matches.test(row.detail)) &&
+              plan.every(row => !/\bSCAN\b/i.test(row.detail));
+          }
+          async function main() {
+            if (!process.env.CF_READ_TOKEN) throw Error('READ_TOKEN_UNAVAILABLE');
+            const profileSql = 'SELECT uid FROM public_profiles WHERE is_public=? LIMIT 9';
+            if (!await indexed(profileSql, 'is_public', [0])) return 'VISIBILITY_INDEX_UNAVAILABLE';
+            const profiles = await select(profileSql, [0]);
+            if (!profiles.length) return 'NO_PRIVATE_PROFILE_ROWS';
+            const stats = 'SELECT owner_follow_auth_epoch_532 AS epoch FROM profile_stats WHERE uid=? LIMIT 1';
+            const base = 'SELECT follower_uid FROM follows WHERE following_uid=? LIMIT 17';
+            const overrides = 'SELECT follower_uid, following FROM explore_follow_overrides_348 WHERE following_uid=? LIMIT 17';
+            for (const [sql,col] of [[stats,'uid'], [base,'following_uid'], [overrides,'following_uid']]) {
+              if (!await indexed(sql, col, ['app507-plan-only'])) return 'RELATION_INDEX_UNAVAILABLE';
+            }
+            let truncated = profiles.length > 8;
+            for (const {uid} of profiles.slice(0,8)) {
+              const [profile] = await select(stats,[uid]);
+              if (typeof profile?.epoch === 'string' && profile.epoch.length) continue;
+              const changes = await select(overrides,[uid]);
+              if (changes.some(row => Number(row.following) === 1)) return 'FOUND_PRIVATE_UNENROLLED_EFFECTIVE_EDGE';
+              if (changes.length > 16) { truncated = true; continue; }
+              const suppressed = new Set(changes.map(row => row.follower_uid));
+              const legacy = await select(base,[uid]);
+              if (legacy.some(row => !suppressed.has(row.follower_uid))) return 'FOUND_PRIVATE_UNENROLLED_EFFECTIVE_EDGE';
+              if (legacy.length > 16) truncated = true;
+            }
+            return truncated ? 'BOUNDED_RESULT_INCONCLUSIVE' : 'NO_PRIVATE_UNENROLLED_EFFECTIVE_EDGE';
+          }
+          try { console.log('APP507_PRIVATE_FOLLOW_EVIDENCE=' + await main()); }
+          catch (error) {
+            const code = String(error?.message || '');
+            console.log('APP507_PRIVATE_FOLLOW_EVIDENCE=' + (/^(?:D1_READ_FAILED_\d{3}|READ_TOKEN_UNAVAILABLE|READ_ONLY)$/.test(code) ? code : 'READ_ERROR'));
+            process.exitCode = 1;
+          }
+          JS

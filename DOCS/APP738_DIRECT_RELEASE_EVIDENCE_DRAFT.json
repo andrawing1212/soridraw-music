@@ -3,10 +3,10 @@
   "status": "DRAFT_NOT_APPROVED_NOT_DEPLOYABLE",
   "reviewedForActualProductionDeployment": false,
   "verifiedByIndependentQa": false,
-  "approvedPreviewSha": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
+  "approvedPreviewSha": "aa21f30dce7a6172230626ab68abf29d4ae0f517",
   "productionCodeHead": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
   "productionChangesIncludedOrReviewed": false,
-  "approvedJournalSha": "096a93accaf109ce806537f31063a0fa23fcc986",
+  "approvedJournalSha": "bb2c072c0ddbdb0c32911dafc17b7ae2f36f8cfe",
   "appVersion": "507",
   "previewIndexSha256": "27a607bec9174d87b1bbe7f3c7478d2ce85f0be1679e45c3c5c1b98cea941b81",
   "previewVersionFileSha256": "f48378d863047bddb4e7df9f91cfb97662d09272a65ccbb142c6673ed8442e81",
@@ -29,20 +29,20 @@
     "note": "Existing counter exception is not proof of costAndNoPassiveWritesVerified."
   },
   "app737Evidence": {
-    "previewSha": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
-    "currentPreviewHead": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
+    "previewSha": "aa21f30dce7a6172230626ab68abf29d4ae0f517",
+    "currentPreviewHead": "aa21f30dce7a6172230626ab68abf29d4ae0f517",
     "source": {
-      "previewSha": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
+      "previewSha": "aa21f30dce7a6172230626ab68abf29d4ae0f517",
       "distSha256": "c63e90dd686ffb87281b11166cdce0592b93f628b49fefe4915db041b983164a",
       "previewLiveDistSha256": "c63e90dd686ffb87281b11166cdce0592b93f628b49fefe4915db041b983164a",
-      "digestBasis": "APP738 automatic PREVIEW release verified full Hosting file inventory. The producer ZIP digest is recorded separately.",
+      "digestBasis": "PR #1515 exact tracked-file restoration except Hosting trigger; automatic PREVIEW transaction #46536177064 verified the same full Hosting file inventory and config digest as the prior #1510 deployment.",
       "noBuildTimeEnvironmentDrift": false
     },
     "hosting": {
       "preview": {
         "site": "soridraw-preview",
-        "version": "sites/soridraw-preview/versions/c9ac059d09e4f6f1",
-        "release": "sites/soridraw-preview/channels/live/releases/1796075856867000",
+        "version": "sites/soridraw-preview/versions/a1765c196281bb00",
+        "release": "sites/soridraw-preview/channels/live/releases/1796081060369000",
         "assetCount": 70,
         "filesSha256": "c63e90dd686ffb87281b11166cdce0592b93f628b49fefe4915db041b983164a",
         "configSha256": "74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7"
@@ -434,8 +434,8 @@
         "id": "following",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "APP749 isolated A/B authenticated receipt; APP797 scoped production/mobile confirmation and active core parity.",
-        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+        "observed": "APP749 isolated A/B authenticated receipt; APP797 scoped production/mobile confirmation and active core parity. Subsequent director real-use FAIL reports remain unresolved; restoration is byte-equivalent to #1510, not a functional PASS.",
+        "evidenceStatus": "REAL_FOLLOW_FAILURE_UNRESOLVED"
       },
       {
         "id": "public-sharing",
@@ -476,8 +476,8 @@
         "id": "pc-mobile-sync",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "11/28 Note loading, likes, notifications scoped PC/mobile receipts; not all sync workflows.",
-        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+        "observed": "11/28 Note loading, likes, notifications scoped PC/mobile receipts; not all sync workflows. Subsequent director real-use FAIL reports remain unresolved; restoration is byte-equivalent to #1510, not a functional PASS.",
+        "evidenceStatus": "REAL_FOLLOW_FAILURE_UNRESOLVED"
       },
       {
         "id": "notifications",
@@ -570,6 +570,22 @@
       "journalSha": "096a93accaf109ce806537f31063a0fa23fcc986",
       "resolved": "Ordinary own-profile visits no longer enroll missing claims. The candidate preserves the registered private stream and uses the account-generation-bound public stream for unregistered owners.",
       "remaining": "Live logged-in follow verification for the changed PREVIEW path and the outstanding APP738 production authentication, environment parity and scoped cost gates."
+    },
+    "pr1515Restore": {
+      "priorSource": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
+      "restoredSource": "aa21f30dce7a6172230626ab68abf29d4ae0f517",
+      "changedBlobComparedWithPrior": [
+        ".deploy/preview-app-release.trigger"
+      ],
+      "buildRun": 46536006728,
+      "artifactId": 15433827383,
+      "artifactDigest": "sha256:ce49cf67aa5a138bed5b1c76e51076bf349e438b1fc353a7978834d581d77ea9",
+      "hostingRun": 46536177064,
+      "journalSha": "bb2c072c0ddbdb0c32911dafc17b7ae2f36f8cfe",
+      "exactPreviousHostingFilesAndConfig": true,
+      "directorReceipt": "2026-12-01 08:21 KST: restore #1510, no unnecessary further changes, production launch prioritized.",
+      "realFollowStatus": "KNOWN_INTERMITTENT_FAILURE_NOT_RESOLVED: user reported recurrent errors after #1512, #1513 and #1514; no fresh verified real-use PASS for restored #1510.",
+      "productionApprovalScope": "Director approves release priority; executable production evidence remains incomplete. No further cost optimization or speculative app changes authorized by this record."
     }
   },
   "remainingReview": [

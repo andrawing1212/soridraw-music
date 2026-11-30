@@ -1,0 +1,128 @@
+// Inert until a separately approved, trusted launcher supplies authorization,
+// verified operational evidence, a durable journal path and credentials.
+// No CLI, secret-enabled workflow, deployment or automatic retry.
+import assert from 'node:assert/strict';
+import {openSync,closeSync,writeFileSync,readFileSync,fsyncSync,renameSync,mkdirSync,rmdirSync,existsSync} from 'node:fs';
+import {dirname} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {ADMISSION_SNAPSHOT_SQL,actualLayout,boundedMigrationBatch,LIMITS} from './auth-counter-rollout-admission-20261201.mjs';
+const ACCOUNT='e1a30fc9ef497fda1d34f4ab3dc1da45';
+const IDS=Object.freeze({'preview-rate':'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f',canonical:'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b'});
+const ROLES=Object.keys(IDS);
+const indexSql="SELECT sql FROM sqlite_schema WHERE type='index' AND name='idx_api_rate_limits_updated_at' AND tbl_name='api_rate_limits'";
+const stageSql="SELECT count(*) AS n FROM sqlite_schema WHERE name IN ('api_rate_limits_w2_stage_20261201','api_rate_limits_w2_guard_20261201')";
+const int=n=>Number.isSafeInteger(n)&&n>=0;
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+const shape=ds=>Object.fromEntries(ds.map(d=>[d.role,d.layout]));
+const syncDir=path=>{const fd=openSync(dirname(path),'r');try{fsyncSync(fd);}finally{closeSync(fd);}};
+function durableWrite(path,value){
+ const tmp=path+'.'+randomUUID()+'.tmp',fd=openSync(tmp,'wx',0o600);
+ try{writeFileSync(fd,JSON.stringify(value));fsyncSync(fd);}finally{closeSync(fd);}
+ renameSync(tmp,path);syncDir(path);
+}
+// The launcher MUST use one fixed, persistent path on a trusted single-writer
+// host; never an ephemeral CI workspace. A crash-left lock is not auto-broken.
+async function withJournal(path,fn){
+ assert.ok(typeof path==='string'&&path.startsWith('/'),'ABSOLUTE_DURABLE_JOURNAL_REQUIRED');
+ const lock=path+'.lock';mkdirSync(lock,{mode:0o700});
+ try{return await fn(()=>existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null,value=>durableWrite(path,value));}
+ finally{rmdirSync(lock);syncDir(path);}
+}
+function readResult(result){
+ assert.ok(result?.success===true&&result.meta?.rows_written===0&&Array.isArray(result.results)&&result.results.length===1,'READ_RESULT_INVALID');
+ return result.results[0];
+}
+function createApi(token,send){
+ assert.ok(typeof token==='string'&&token.length>=20&&typeof send==='function','CREDENTIAL_REQUIRED');
+ return async(role,body)=>{
+  assert.ok(own(IDS,role),'ROLE_SCOPE');
+  const url='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/d1/database/'+IDS[role]+(body?'/query':'');
+  const res=await send(url,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Cache-Control':'no-cache'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)});
+  const j=await res.json();assert.ok(res.ok&&j.success===true&&!j.errors?.length,'D1_RESPONSE_UNKNOWN');
+  return j.result;
+ };
+}
+async function snapshot(api,clock){
+ const out=[];
+ for(const role of ROLES){
+  const m=await api(role);
+  const asOf=clock();
+  // All three SELECTs are sent together; no user rows are returned.
+  const q=await api(role,{batch:[{sql:ADMISSION_SNAPSHOT_SQL,params:[asOf-172800000]},{sql:indexSql,params:[]},{sql:stageSql,params:[]}]});
+  assert.ok(Array.isArray(q)&&q.length===3,'SNAPSHOT_SHAPE');
+  const x=readResult(q[0]),idx=readResult(q[1]),stage=readResult(q[2]);
+  assert.ok([x.n,x.keyBytes,x.expired].every(int)&&x.n<=1001&&x.expired<=x.n&&stage.n===0,'SNAPSHOT_INVALID_OR_PARTIAL');
+  assert.ok(typeof idx.sql==='string'&&idx.sql.length>0,'INDEX_UNKNOWN');
+  out.push({role,layout:actualLayout(x.tableSql),tableSql:x.tableSql,indexSql:idx.sql,rows:x.n,capped:x.n===1001,maxKeyBytes:x.keyBytes,expired:x.expired,fileBytes:Number(m.file_size??m.database_size??NaN),asOf});
+ }
+ return out;
+}
+const opposite=l=>l==='rowid'?'without-rowid':'rowid';
+function validateJournal(j,attemptId){
+ assert.ok(j&&j.version===1&&j.attemptId===attemptId&&['active','recovery-only'].includes(j.mode)&&Array.isArray(j.history),'JOURNAL_IDENTITY');
+ return j;
+}
+function postMatches(before,after,role){
+ return ROLES.every(r=>{
+  const b=before.find(d=>d.role===r),a=after.find(d=>d.role===r);
+  return a.layout===(r===role?opposite(b.layout):b.layout)&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes&&!a.capped&&a.indexSql===b.indexSql&&(r===role||a.tableSql===b.tableSql);
+ });
+}
+// Authorization and evidence are NOT inferred from env vars, local booleans,
+// analytics, or this module. The trusted launcher must verify external proofs.
+// A separately approved invocation authorizes exactly one step.
+export async function executeCounterStep({role,direction,attemptId,journalPath,token,authorize,operationalEvidence,clock=Date.now,send=fetch}){
+ assert.ok(own(IDS,role)&&['forward','rollback'].includes(direction)&&typeof attemptId==='string'&&/^[a-zA-Z0-9_-]{8,100}$/.test(attemptId),'STEP_IDENTITY');
+ assert.ok(typeof authorize==='function'&&typeof operationalEvidence==='function','TRUSTED_LAUNCHER_REQUIRED');
+ const step=Object.freeze({role,direction,attemptId,account:ACCOUNT,databaseId:IDS[role]});
+ assert.equal(await authorize(step),true,'STEP_NOT_AUTHORIZED');
+ return withJournal(journalPath,async(load,save)=>{
+  let j=load();
+  if(j){validateJournal(j,attemptId);assert.ok(!j.pending,'PENDING_OUTCOME_RECONCILIATION_REQUIRED');}
+  const api=createApi(token,send),before=await snapshot(api,clock);
+  const now=clock();
+  if(!j){
+   const initial=ROLES.every(r=>before.find(d=>d.role===r).layout==='rowid');
+   assert.ok(direction==='forward'?initial&&role==='preview-rate':!initial,'INITIAL_LAYOUT');
+   j={version:1,attemptId,mode:direction==='rollback'?'recovery-only':'active',firstStartedAt:now,initialRows:Object.fromEntries(before.map(d=>[d.role,d.rows])),expected:shape(before),history:[],pending:null};
+  }
+  assert.deepEqual(shape(before),j.expected,'JOURNAL_LAYOUT_DRIFT');
+  assert.ok(direction==='rollback'||j.mode==='active','RECOVERY_ONLY');
+  const proof=await operationalEvidence({step,before,firstStartedAt:j.firstStartedAt,initialRows:j.initialRows});
+  assert.ok(proof&&typeof proof==='object'&&int(proof.asOf)&&clock()>=proof.asOf&&clock()-proof.asOf<=LIMITS.snapshotMaxAgeMs,'OPERATIONAL_EVIDENCE_STALE');
+  const dbs=before.map(d=>({...d,rollbackGrowthBound:proof.growth?.[d.role]?.rollbackGrowthBound,hourlyArrivalBound:proof.growth?.[d.role]?.hourlyArrivalBound}));
+  // Only the trusted launcher can supply these external attestations. The
+  // actual DB observations and fixed attempt baseline cannot be overridden.
+  const evidence={...proof,dbs,rolloutAttempt:{firstStartedAt:j.firstStartedAt,initialRows:j.initialRows,identityConfirmed:true}};
+  const d=before.find(x=>x.role===role);
+  const batch=boundedMigrationBatch({role,direction,evidence,now:clock(),expectedTableSql:d.tableSql,expectedIndexSql:d.indexSql});
+  // Persist before any write, and make rollback a one-way recovery mode.
+  j={...j,mode:direction==='rollback'?'recovery-only':j.mode,pending:{role,direction,before,startedAt:clock()}};
+  save(j);
+  // No catch/retry of uncertain mutations. A crash, timeout, malformed
+  // response, exceeded bound or postcheck failure retains the pending record.
+  const start=clock(),result=await api(role,{batch});
+  assert.ok(Array.isArray(result)&&result.length===batch.length&&result.every(x=>x.success===true&&int(x.meta?.rows_read)&&int(x.meta?.rows_written)),'BATCH_OUTCOME_UNKNOWN');
+  const read=result.reduce((n,x)=>n+x.meta.rows_read,0),write=result.reduce((n,x)=>n+x.meta.rows_written,0),wall=clock()-start;
+  const reverse=direction==='rollback';
+  assert.ok(read<=(reverse?LIMITS.reverseRead:LIMITS.forwardRead)&&write<=(reverse?LIMITS.reverseWrite:LIMITS.forwardWrite)&&wall>=0&&wall<=LIMITS.qaMaxWallMs,'BATCH_BUDGET_OR_TIME_EXCEEDED');
+  const after=await snapshot(api,clock);
+  assert.ok(postMatches(before,after,role),'POSTCHECK_RECONCILIATION_REQUIRED');
+  const receipt={role,direction,read,write,wall,completedAt:clock(),layouts:shape(after)};
+  save({...j,expected:shape(after),pending:null,history:[...j.history,receipt]});
+  return receipt;
+ });
+}
+// Read-only observation of uncertain outcome; NEVER clears pending or retries.
+// A trusted operator must separately prove no in-flight request remains,
+// reconcile actual state and approve any further operation.
+export async function inspectPendingCounterStep({attemptId,journalPath,token,authorize,clock=Date.now,send=fetch}){
+ assert.equal(await authorize(Object.freeze({attemptId,action:'inspect-pending',account:ACCOUNT})),true,'INSPECTION_NOT_AUTHORIZED');
+ return withJournal(journalPath,async(load)=>{
+  const j=validateJournal(load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
+  const after=await snapshot(createApi(token,send),clock),before=j.pending.before;
+  const possibleCommit=postMatches(before,after,j.pending.role);
+  const possibleNoChange=ROLES.every(r=>{const b=before.find(d=>d.role===r),a=after.find(d=>d.role===r);return a.layout===b.layout&&a.tableSql===b.tableSql&&a.indexSql===b.indexSql&&a.rows===b.rows&&a.maxKeyBytes===b.maxKeyBytes;});
+  return {status:possibleCommit?'POSSIBLE_COMMIT':possibleNoChange?'POSSIBLE_NO_CHANGE':'UNKNOWN',layouts:shape(after),pendingRetained:true};
+ });
+}

@@ -38,3 +38,9 @@
 - 남은 예산: 실제 rowid DB 수만큼 forward, 실제 변경 DB 수만큼 rollback. forward 단계에는 아직 변경되지 않은 DB의 향후 rollback 비용까지 예약하고 기존 정리 2주기 여유를 유지한다. 마지막 하나의 복구는 R20,000/W7,000만 요구한다. 전체 사용량은 최신 확정 snapshot으로 확인해야 하며 완료 단계 비용을 다시 요구하지 않는다.
 - 첫 전환 dispatch 직전에 기존 별도 승인된 운영 실행자가 firstStartedAt 및 두 DB의 초기 행 수를 변경 불가능한 시도 기록에 고정한다. 실제 첫 커밋보다 이른 보수적 시작점. identityConfirmed는 동일한 기록을 검증한 경우에만 true; 이후 갱신/재시작으로 1시간을 리셋하지 않는다. 현재까지 사용된 순증가분 + 남은 시간 동안의 보수적 증가 상한 <=500, 현재+남은 증가 <=1000, 소진 시 추가 forward 금지. 남은 시간에는 예정 forward 및 reverse 각각 15초 여유를 확보. 시간 만료/증가 여유 소진 자체는 이미 변경된 DB의 reverse 차단 사유가 아니다. 실제 reverse 행/키/공간/예산/fence는 여전히 확인한다. 영속 기록 및 검증 책임은 향후 별도 승인된 실행자이며 이 소스에는 실행자/운영 승인 없음.
 - 이전 물리 QA·TEST 호환·정리 기준 PASS는 재사용. 실제 접근 통제, 임시 공간, 비용 한도, 정리 실행/미래 유입량은 여전히 미확인. 운영 적용 HOLD.
+
+### 실행 경로 후보 — 활성화 금지
+- 개발 독립 감사 PASS 후보 c40d3ac7의 기존 admission/atomic batch는 변경하지 않는다. 신규 executor는 정확한 두 DB endpoint만 지원하며 한 단계씩 동일 atomic batch를 전달한다. 실제 live 실행 CLI/배포 trigger/secret-enabled workflow는 연결하지 않았다.
+- 실제 운영 연결 전 별도 승인된 신뢰 launcher가 정확한 단계 승인 검증, 외부 쓰기·배포 fence 및 잔여 quota/성장/정리 근거를 제공해야 한다. caller boolean을 운영 증거로 취급하지 않는다. 고정된 영속 journal 및 단일 실행자 통제 필수; CI 임시 workspace 금지. 현재 권한/증거 미확인으로 운영 실행 금지.
+- 두 DB 실제 구조와 제한 집계/인덱스/잔여 staging을 조회하고 기존 admission을 통과한 한 단계만 수행. 최초 시각과 baseline, 실행 전 pending을 fsync/rename으로 기록. 결과/실제 구조/집계 확인 후 receipt 기록. 복구 시작 후 같은 시도에서 추가 전환 금지. 오류/timeout/불명확 응답은 재전송 없이 pending 유지. 읽기 전용 상태 분류는 가능하나 in-flight 종료 및 독립 확인 없이 pending 해제 금지. 신뢰 launcher 및 미확정 결과의 수동 조정 연결은 아직 미구현.
+- 새 검사 범위는 mock HTTP와 임시 local journal의 execution wiring만. 기존 물리 D1 PASS 재사용. 공유 서버 연결·변경·배포·구독 조회 없음.

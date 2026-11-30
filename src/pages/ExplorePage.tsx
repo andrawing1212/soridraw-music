@@ -5054,12 +5054,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         if(prior&&(prior.generation!==signal.generation||signal.revision<prior.revision))return;
         const isNewEvent=!prior||signal.revision>prior.revision;
         publicFallbackRevision542={generation:signal.generation,revision:signal.revision};
-        // Public revisions use the same owner-only UI update/list refresh.
-        // A live new event after the baseline was observed must not lose to
-        // an older first-view request because of different clock origins.
-        currentOwnerSignalAt=isNewEvent&&initialSnapshotHandled
-          ?Math.max(Date.now(),(ownCountRequest662Ref.current?.at||0)+1)
-          :signal.at;
+        // Retain the existing owner first-view freshness fence; never turn
+        // a delayed server event into a newer one using the receive clock.
+        currentOwnerSignalAt=signal.at;
         applyOwnerCount542(signal.followerCount,signal.revision,isNewEvent);
       },()=>{
         if(!stopped&&visibleSubscription&&generation===subscriptionGeneration&&

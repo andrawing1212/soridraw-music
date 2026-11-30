@@ -153,7 +153,7 @@ export const subscribeExploreOwnerFollower542=async(
   return subscribePublicProfileFollow668(uid,signal=>{
    if(auth.currentUser===principal&&signal.generation===generation)
     onPublicFallback(signal);
-  },()=>{if(auth.currentUser===principal)onPublicObserved?.();});
+  },()=>{if(auth.currentUser===principal)onPublicObserved?.();},generation);
  }
  // Rule is owner-only, bound to the exact claimed Auth generation. No client
  // writes, no 15s polling and no profile-wide listeners.

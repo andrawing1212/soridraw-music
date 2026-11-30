@@ -52,6 +52,7 @@ const digest=await webcrypto.subtle.digest('SHA-256',new TextEncoder().encode(JS
 const generation=Buffer.from(digest).toString('hex').slice(0,32);
 const event={profileUid:'Owner',generation,revision:2,followerCount:3,followingCount:4,
  public:true,commitId:'b'.repeat(64),at:Date.now()};
+callback({val:()=>({...event,generation:'c'.repeat(32)})});assert.equal(received.length,0);
 callback({val:()=>event});assert.equal(received.length,1);
 callback({val:()=>event});assert.equal(received.length,1);
 auth.currentUser={...principal,uid:'Other'};

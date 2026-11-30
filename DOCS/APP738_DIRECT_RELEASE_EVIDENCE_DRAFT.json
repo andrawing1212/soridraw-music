@@ -3,12 +3,12 @@
   "status": "DRAFT_NOT_APPROVED_NOT_DEPLOYABLE",
   "reviewedForActualProductionDeployment": false,
   "verifiedByIndependentQa": false,
-  "approvedPreviewSha": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+  "approvedPreviewSha": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
   "productionCodeHead": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
   "productionChangesIncludedOrReviewed": false,
-  "approvedJournalSha": "49cb74b7f243384cc8573a44589f52d583e54054",
+  "approvedJournalSha": "096a93accaf109ce806537f31063a0fa23fcc986",
   "appVersion": "507",
-  "previewIndexSha256": "e7286f39c2d82932ba5c0fde6717919723b448c0fb283bf00e54acff71883264",
+  "previewIndexSha256": "27a607bec9174d87b1bbe7f3c7478d2ce85f0be1679e45c3c5c1b98cea941b81",
   "previewVersionFileSha256": "f48378d863047bddb4e7df9f91cfb97662d09272a65ccbb142c6673ed8442e81",
   "productionIndexSha256": "a9070cf8d91c7cf0b598f41cd151519dafb4ec42ff877ca224152bef0efb7bd5",
   "productionVersionFileSha256": "ecc608612fe99e745f66ca6c22c16d4c6567afecb3ef3af3e5c174b10f571e9d",
@@ -29,22 +29,22 @@
     "note": "Existing counter exception is not proof of costAndNoPassiveWritesVerified."
   },
   "app737Evidence": {
-    "previewSha": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
-    "currentPreviewHead": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
+    "previewSha": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
+    "currentPreviewHead": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
     "source": {
-      "previewSha": "918c28e54c5afb4d5697d407d6ae7f6b23476cf1",
-      "distSha256": "3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835",
-      "previewLiveDistSha256": "3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835",
-      "digestBasis": "Exact deployed full Hosting file-list digest linked by prior build/release receipt and actual live inventory; not ZIP hash",
+      "previewSha": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
+      "distSha256": "c63e90dd686ffb87281b11166cdce0592b93f628b49fefe4915db041b983164a",
+      "previewLiveDistSha256": "c63e90dd686ffb87281b11166cdce0592b93f628b49fefe4915db041b983164a",
+      "digestBasis": "APP738 automatic PREVIEW release verified full Hosting file inventory. The producer ZIP digest is recorded separately.",
       "noBuildTimeEnvironmentDrift": false
     },
     "hosting": {
       "preview": {
         "site": "soridraw-preview",
-        "version": "sites/soridraw-preview/versions/35304be2b8ce412c",
-        "release": "sites/soridraw-preview/channels/live/releases/1795984506320000",
+        "version": "sites/soridraw-preview/versions/c9ac059d09e4f6f1",
+        "release": "sites/soridraw-preview/channels/live/releases/1796075856867000",
         "assetCount": 70,
-        "filesSha256": "3cf712524ee346aedd0b889b50ae9ce0e9b08adec3c44f2fae958c219e183835",
+        "filesSha256": "c63e90dd686ffb87281b11166cdce0592b93f628b49fefe4915db041b983164a",
         "configSha256": "74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7"
       },
       "production": {
@@ -544,7 +544,32 @@
         "receiver": "functions/src/ownerFollowEnrollment544.ts:40-67,88-104 -> functions/src/ownerFollowLifecycle534.ts:48-117. On first successful enrollment the administrative handler can reserve and activate users/{uid}.ownerFollowLifecycle534 and set an Auth claim. Binding may also update D1 profile_stats. This is outside the existing auth-test counter exception.",
         "evidenceLimit": "Static path in exact APP507 bundle plus existing active receiver metadata (run 46434052672, job 141901173277). No live enrollment or shared-data mutation performed. Per-user write counts and current production receiver acceptance were not measured."
       },
-      "releaseDisposition": "DRAFT/HOLD. Preserve the existing synchronized behavior for enrolled accounts. Resolve automatic first-enrollment writes before marking costAndNoPassiveWritesVerified. The approved controller checks release evidence before production writer authentication; no deployment dispatch."
+      "releaseDisposition": "Historical finding for the prior PREVIEW bundle. PR #1510 removed the passive enrollment path and deployed to PREVIEW. See pr1510FollowRelease for current scope and verification."
+    },
+    "pr1510FollowRelease": {
+      "candidate": "b126431932fe708f2ec33027937e1a9583e5215e",
+      "merge": "1902e0f886c9defd63d3a8adea1599a6327e5ffa",
+      "previewReleasePullRequest": 1511,
+      "previewSource": "96d5fdc3a5777fdb09ef1077544d0e73523b4d56",
+      "existingCandidateChecks": [
+        46518999355,
+        46518999589,
+        46518999842,
+        46518999359
+      ],
+      "indexedEvidence": {
+        "run": 46521452653,
+        "result": "NO_PRIVATE_PROFILE_ROWS",
+        "scope": "Shared canonical D1. Indexed existence of public_profiles.is_public=0. The song visibility writer updates tracks.is_public.",
+        "backendWritePerformed": false
+      },
+      "buildRun": 46521808748,
+      "artifactId": 15426917635,
+      "artifactDigest": "sha256:1e7756024393e2f29078c3378121710707a2bd5b7aa07cace8a566be8f35b49c",
+      "hostingRun": 46521980399,
+      "journalSha": "096a93accaf109ce806537f31063a0fa23fcc986",
+      "resolved": "Ordinary own-profile visits no longer enroll missing claims. The candidate preserves the registered private stream and uses the account-generation-bound public stream for unregistered owners.",
+      "remaining": "Live logged-in follow verification for the changed PREVIEW path and the outstanding APP738 production authentication, environment parity and scoped cost gates."
     }
   },
   "remainingReview": [

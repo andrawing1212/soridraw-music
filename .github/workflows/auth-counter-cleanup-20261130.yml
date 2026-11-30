@@ -1,4 +1,4 @@
-name: PR1508 bounded admission delta (read only, no deploy)
+name: PR1508 rollback admission delta (offline only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
@@ -48,7 +48,3 @@ jobs:
               c.close()
           print('ADMISSION_AND_ATOMIC_WIDTH_DELTA=PASS; NO_REMOTE_SQL_WRITES=1')
           PY
-      - name: Read bounded aggregate width and account usage metadata
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/report-auth-counter-admission-readonly-20261201.mjs

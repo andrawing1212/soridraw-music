@@ -12,7 +12,8 @@ export const LIMITS=Object.freeze({
 });
 const roles=['preview-rate','canonical'];
 const integer=(n)=>Number.isSafeInteger(n)&&n>=0;
-export function assessAdmission(input,now){
+export function assessAdmission(input,now,{direction='forward',role}={}){
+ const rollback=direction==='rollback';
  const fail=[];
  const require=(v,why)=>{if(!v)fail.push(why);};
  const L=LIMITS;
@@ -21,15 +22,17 @@ export function assessAdmission(input,now){
  require(input?.compatibleVersionsConfirmed===true,'COMPATIBLE_VERSIONS_NOT_ACTIVE');
  require(input?.exclusiveMigrationWindowConfirmed===true,'WRITER_AND_DEPLOY_FENCE_UNCONFIRMED');
  require(input?.temporarySpaceAndQuotaConfirmed===true,'TEMP_SPACE_AND_ACCOUNT_QUOTA_UNCONFIRMED');
- require(input?.cleanupOwnerRuntimeConfirmed===true,'CLEANUP_OWNER_RUNTIME_UNCONFIRMED');
- require(input?.growthBoundConfirmed===true,'FUTURE_GROWTH_BOUND_UNCONFIRMED');
+ if(!rollback){
+  require(input?.cleanupOwnerRuntimeConfirmed===true,'CLEANUP_OWNER_RUNTIME_UNCONFIRMED');
+  require(input?.growthBoundConfirmed===true,'FUTURE_GROWTH_BOUND_UNCONFIRMED');
+ }
  require(input?.accountUsageFreshAndComplete===true,'ACCOUNT_USAGE_UNCONFIRMED');
  const account=input?.accountBytes,read=input?.remainingReadRows,write=input?.remainingWriteRows;
  require(integer(account)&&account+2*L.reserveBytesPerDb<=L.freeAccountBytes,'ACCOUNT_STORAGE_HEADROOM');
  // Reserve both forward and reverse budgets and two conservative cleanup cycles
  // (two DBs, each 5,000 rows/cycle at measured R4/W1 per expired row).
- require(integer(read)&&read>=2*(L.forwardRead+L.reverseRead)+4*(4*L.cleanupCapacity+20),'ACCOUNT_READ_HEADROOM');
- require(integer(write)&&write>=2*(L.forwardWrite+L.reverseWrite)+4*L.cleanupCapacity,'ACCOUNT_WRITE_HEADROOM');
+ require(integer(read)&&read>=(rollback?2*L.reverseRead:2*(L.forwardRead+L.reverseRead)+4*(4*L.cleanupCapacity+20)),'ACCOUNT_READ_HEADROOM');
+ require(integer(write)&&write>=(rollback?2*L.reverseWrite:2*(L.forwardWrite+L.reverseWrite)+4*L.cleanupCapacity),'ACCOUNT_WRITE_HEADROOM');
  require(Array.isArray(input?.dbs)&&input.dbs.length===2&&roles.every(r=>input.dbs.filter(d=>d.role===r).length===1),'DB_ROLES');
  for(const r of roles){
   const d=input?.dbs?.find?.(x=>x.role===r);
@@ -37,12 +40,16 @@ export function assessAdmission(input,now){
   const cap=d.layout==='without-rowid'?L.reverseRows:L.forwardRows;
   require(['rowid','without-rowid'].includes(d.layout),r+':LAYOUT');
   require(integer(d.asOf)&&integer(now)&&now>=d.asOf&&now-d.asOf<=L.snapshotMaxAgeMs,r+':STALE_SNAPSHOT');
+  // A non-target legacy DB cannot block recovery of a changed DB by growing.
+  if(rollback&&r!==role)continue;
   require(integer(d.rows)&&d.rows<=cap&&d.capped===false,r+':ROW_CAP');
   require(integer(d.maxKeyBytes)&&d.maxKeyBytes<=L.keyBytes,r+':KEY_WIDTH');
   require(integer(d.fileBytes)&&d.fileBytes<=L.dbBytes&&d.fileBytes+L.reserveBytesPerDb<=L.freeDbBytes,r+':STORAGE_HEADROOM');
-  require(integer(d.rollbackGrowthBound)&&d.rollbackGrowthBound<=L.rollbackGrowth&&integer(d.rows)&&d.rows+d.rollbackGrowthBound<=L.reverseRows,r+':ROLLBACK_RESERVE');
-  require(integer(d.expired)&&integer(d.rows)&&d.expired<=d.rows&&d.expired<=L.cleanupBacklog,r+':BACKLOG');
-  require(integer(d.hourlyArrivalBound)&&d.hourlyArrivalBound<=L.hourlyArrival&&integer(d.expired)&&d.expired+2*d.hourlyArrivalBound<=L.cleanupCapacity,r+':CLEANUP_RECOVERY');
+  if(!rollback){
+   require(integer(d.rollbackGrowthBound)&&d.rollbackGrowthBound<=L.rollbackGrowth&&integer(d.rows)&&d.rows+d.rollbackGrowthBound<=L.reverseRows,r+':ROLLBACK_RESERVE');
+   require(integer(d.expired)&&integer(d.rows)&&d.expired<=d.rows&&d.expired<=L.cleanupBacklog,r+':BACKLOG');
+   require(integer(d.hourlyArrivalBound)&&d.hourlyArrivalBound<=L.hourlyArrival&&integer(d.expired)&&d.expired+2*d.hourlyArrivalBound<=L.cleanupCapacity,r+':CLEANUP_RECOVERY');
+  }
  }
  return {ready:fail.length===0,reasons:fail};
 }
@@ -50,7 +57,7 @@ export function assessAdmission(input,now){
 // width AFTER its bounded count guard, before copying rows. No remote executor.
 export function boundedMigrationBatch({role,direction,evidence,now,expectedTableSql,expectedIndexSql}){
  assert.ok(roles.includes(role)&&['forward','rollback'].includes(direction),'INVALID_STEP');
- const status=assessAdmission(evidence,now);
+ const status=assessAdmission(evidence,now,{direction,role});
  assert.ok(status.ready,status.reasons.join(';'));
  const d=evidence.dbs.find(x=>x.role===role);
  const expected=direction==='forward'?'rowid':'without-rowid';

@@ -23,4 +23,12 @@ assert.throws(()=>boundedMigrationBatch(options('preview-rate','rollback',both))
 assert.doesNotThrow(()=>boundedMigrationBatch(options('canonical','rollback',both)));
 const reverse=boundedMigrationBatch(options('preview-rate','rollback',mixed));
 assert.equal(reverse[2].params[0],1001);
+// Incident recovery must not depend on a healthy cleanup owner or future growth forecast.
+const incident={...both,cleanupOwnerRuntimeConfirmed:false,growthBoundConfirmed:false,remainingReadRows:40000,remainingWriteRows:14000,dbs:[{...both.dbs[0],rows:850,expired:850},{...both.dbs[1],rows:1000,expired:1000,rollbackGrowthBound:500,hourlyArrivalBound:9000}]};
+assert.equal(assessAdmission(incident,now).ready,false);
+assert.doesNotThrow(()=>boundedMigrationBatch(options('canonical','rollback',incident)));
+assert.throws(()=>boundedMigrationBatch(options('canonical','rollback',{...incident,dbs:[incident.dbs[0],{...incident.dbs[1],rows:1001}]})),/ROW_CAP/);
+assert.throws(()=>boundedMigrationBatch(options('canonical','rollback',{...incident,exclusiveMigrationWindowConfirmed:false})),/FENCE/);
+const recoveredCanonical={...incident,dbs:[incident.dbs[0],{...incident.dbs[1],layout:'rowid',rows:1500}]};
+assert.doesNotThrow(()=>boundedMigrationBatch(options('preview-rate','rollback',recoveredCanonical)));
 console.log(JSON.stringify({forward,reverse,limits:L}));

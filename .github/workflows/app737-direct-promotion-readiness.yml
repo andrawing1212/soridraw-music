@@ -491,3 +491,140 @@ jobs:
           console.log('APP737_AUTH_COST_PATH_COLLECTION=COMPLETE; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
           if(!actual.strictAppCheck||!actual.authRequiresBoth||!actual.authTestRequiresBoth)process.exitCode=2;
           NODE
+
+  isolated-auth-counter-cost:
+    # Director-approved one-shot physical SQL metering in existing independent QA.
+    # No Worker invocation, shared D1 query, new DB, deployment, or app change.
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.actor_id == '268937716' &&
+      github.event_name == 'issue_comment' &&
+      github.event.issue.number == 1259 &&
+      github.event.issue.pull_request != null &&
+      github.run_attempt == 1 &&
+      github.event.comment.body == '/app737-auth-counter-qa 918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Extract unchanged SQL from exact immutable production module (GET only)
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto';
+          import {writeFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const url='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/workers/soridraw-explore-api/versions/6ef25207-a1ea-482a-81d4-5df620660b28?include=modules';
+          const r=await fetch(url,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF_TOKEN},signal:AbortSignal.timeout(25000)});
+          assert.ok(r.ok,'PINNED_SOURCE_HTTP_'+r.status);
+          const j=await r.json();const m=j.result?.modules?.find(x=>x.name==='production-main.mjs');assert.ok(j.success&&m);
+          const src=Buffer.from(m.content_base64,'base64').toString('utf8');
+          assert.equal(createHash('sha256').update(src).digest('hex'),'a1671fa71c1314ff018cb2baa0d6c334b87fdebc0673f69757993f5c57defc7c');
+          const at=src.indexOf('async function enforceUserRateLimit(');
+          assert.ok(at>=0);const end=src.indexOf('\n}',at);assert.ok(end>at&&end-at<4500);
+          const fn=src.slice(at,end+2);
+          const sql=[...fn.matchAll(/\.prepare\(\x60([\s\S]*?)\x60\)/g)].map(x=>x[1]);
+          assert.equal(sql.length,2);assert.match(sql[0],/INSERT INTO api_rate_limits/);assert.match(sql[1],/DELETE FROM api_rate_limits/);assert.match(sql[1],/LIMIT 8/);
+          assert.match(fn,/count\s*===\s*1/);assert.match(fn,/%\s*6\s*===\s*0/);
+          writeFileSync(process.env.RUNNER_TEMP+'/auth-counter-exact-sql.json',JSON.stringify({sql,fn}),{mode:0o600});
+          console.log('AUTH_COUNTER_IMMUTABLE_SQL_EXTRACTED=PASS');
+          NODE
+      - name: Measure exact SQL via real QA D1, synthetic rows only
+        env:
+          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
+          const QA='b60fcd62c679c64db19f0b0e0c2f3429';
+          const prod='e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const run=process.env.GITHUB_RUN_ID;
+          assert.ok(QA!==prod&&/^\d{8,20}$/.test(run)&&process.env.GITHUB_RUN_ATTEMPT==='1'&&process.env.QA_TOKEN?.length>=20);
+          const prefix='https://api.cloudflare.com/client/v4/accounts/'+QA+'/d1/database';
+          const table='qa_auth_cost_'+run;
+          const state=process.env.RUNNER_TEMP+'/auth-counter-owned-table.json';
+          const {sql}=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/auth-counter-exact-sql.json','utf8'));
+          const exact=sql.map(s=>s.replace(/\bapi_rate_limits\b/g,table));
+          async function api(path,method='GET',body){
+            assert.ok(path.startsWith(prefix));
+            const r=await fetch(path,{method,redirect:'error',headers:{Authorization:'Bearer '+process.env.QA_TOKEN,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(18000)});
+            const j=await r.json();assert.ok(r.ok&&j.success,'QA_D1_HTTP_'+r.status);return j.result;
+          }
+          const inv=await api(prefix);
+          const dbs=Array.isArray(inv)?inv:inv?.databases;
+          assert.ok(Array.isArray(dbs)&&dbs.length===1&&dbs[0].name==='soridraw-qa-app768-d1','QA_D1_SCOPE');
+          const id=dbs[0].uuid;assert.match(id,/^[a-f0-9-]{36}$/);
+          assert.notEqual(id,'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b');
+          async function q(s,params=[]){
+            assert.ok(s.includes(table),'EXACT_SYNTHETIC_TABLE_ONLY');
+            const rows=await api(prefix+'/'+id+'/query','POST',{sql:s,params});
+            assert.ok(Array.isArray(rows)&&rows.length===1&&rows[0].success,'QA_D1_QUERY_RESULT');
+            const m=rows[0].meta;
+            assert.ok(Number.isSafeInteger(m?.rows_written)&&Number.isSafeInteger(m?.rows_read),'D1_PHYSICAL_META_REQUIRED');
+            return rows[0];
+          }
+          const exists=await q("SELECT name FROM sqlite_schema WHERE name='"+table+"'");
+          assert.equal(exists.results.length,0,'TEMP_TABLE_ALREADY_PRESENT');
+          // Fresh owned fixture, minimal schema with required composite PK.
+          // No inference that this is the complete live index/trigger schema.
+          writeFileSync(state,JSON.stringify({run,id,table}),{flag:'wx',mode:0o600});
+          const result=[];
+          function metric(x){return {read:x.meta.rows_read,write:x.meta.rows_written,changes:x.meta.changes};}
+          try{
+            await q('CREATE TABLE '+table+' (scope TEXT NOT NULL,subject TEXT NOT NULL,action TEXT NOT NULL,window_start INTEGER NOT NULL,count INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(scope,subject,action,window_start))');
+            const w=600000, due=10002*w, normal=due-w, old=due-49*3600000;
+            async function invoke(label,uid,now){
+              const win=Math.floor(now/w)*w;
+              const a=await q(exact[0],[uid,'auth-test',win,now]);
+              const count=Number(a.results?.[0]?.count);
+              assert.ok(Number.isSafeInteger(count));
+              const b=count<=30&&count===1&&(Math.floor(win/w)%6===0)?await q(exact[1],[now-48*3600000]):null;
+              const upsert=metric(a),cleanup=b?metric(b):null;
+              const row={label,count,accepted:count<=30,upsert,cleanup,totalRowsWritten:upsert.write+(cleanup?.write||0),totalRowsRead:upsert.read+(cleanup?.read||0)};
+              result.push(row);return row;
+            }
+            await invoke('first_regular','qa_actor',normal);
+            await invoke('repeat_regular','qa_actor',normal+1);
+            await q('UPDATE '+table+" SET count=30 WHERE subject='qa_actor'");
+            await invoke('limit_rejected_31st','qa_actor',normal+2);
+            const values=Array.from({length:8},(_,i)=>"('user','qa_expired_"+i+"','auth-test',"+old+",1,"+old+")").join(',');
+            await q('INSERT INTO '+table+' VALUES '+values);
+            await invoke('first_due_cleanup_8_expired','qa_cleanup_actor',due);
+            await invoke('repeat_due_window','qa_cleanup_actor',due+1);
+            assert.equal(result[2].accepted,false);
+            assert.ok(result[3].cleanup?.changes===8,'EXPECTED_EXACT_8_EXPIRED_ROWS');
+            console.log(JSON.stringify({kind:'APP737_PHYSICAL_QA_AUTH_COUNTER_SQL',fixture:'minimal composite PK, not complete live schema',measurements:result,ordinaryWriteZero:result[0].totalRowsWritten===0&&result[1].totalRowsWritten===0,w2WorstCase:result.every(x=>x.totalRowsWritten<=2),actualD1Meta:true,fullRequestMetered:false,sharedDataAccess:false,productionDeploymentAuthorized:false},null,2));
+          }finally{
+            await q('DROP TABLE IF EXISTS '+table);
+            assert.equal((await q("SELECT name FROM sqlite_schema WHERE name='"+table+"'")).results.length,0);
+            unlinkSync(state);
+            console.log('EXACT_QA_TEMP_TABLE_REMOVED=PASS');
+          }
+          console.log('AUTH_COUNTER_QA_MEASUREMENT=COMPLETE; NO_LIVE_WORKER_CALL=1; DEPLOY=0');
+          NODE
+      - name: Cleanup only owned QA fixture if prior step interrupted
+        if: always()
+        env:
+          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {existsSync,readFileSync,unlinkSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const file=process.env.RUNNER_TEMP+'/auth-counter-owned-table.json';
+          if(!existsSync(file))process.exit(0);
+          const {run,id,table}=JSON.parse(readFileSync(file,'utf8'));
+          assert.equal(run,process.env.GITHUB_RUN_ID);assert.match(run,/^\d{8,20}$/);assert.equal(table,'qa_auth_cost_'+run);assert.match(id,/^[a-f0-9-]{36}$/);
+          assert.notEqual(id,'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b');
+          const base='https://api.cloudflare.com/client/v4/accounts/b60fcd62c679c64db19f0b0e0c2f3429/d1/database/'+id;
+          async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.QA_TOKEN,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});const j=await r.json();assert.ok(r.ok&&j.success);return j.result;}
+          const db=await api(base);assert.equal(db.name,'soridraw-qa-app768-d1');
+          const x=await api(base+'/query',{sql:'DROP TABLE IF EXISTS '+table});assert.ok(x[0].success);
+          const y=await api(base+'/query',{sql:"SELECT name FROM sqlite_schema WHERE name='"+table+"'"});assert.equal(y[0].results.length,0);
+          unlinkSync(file);console.log('EXACT_QA_TEMP_TABLE_REMOVED_BY_FALLBACK=PASS');
+          NODE

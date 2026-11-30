@@ -98,7 +98,7 @@ try {
   assert.equal(publicRoute(out),publicRoute(source),'PUBLIC_AUTH_QUOTA_CHANGED');
   assert.ok(source.includes('authTest: 30')&&out.includes('authTest: 30'));
   assert.ok(source.includes('RATE_LIMIT_WINDOW_MS = 10 * 60 * 1e3'));
-  assert.ok(out.includes("key: 'like:'")||out.includes("key: 'like:' +"));
+  assert.ok(/key\s*:\s*['"]like:['"]/.test(out),'LIKE_KEY_NOT_PRESERVED');
   syntax(i===0?'preview-candidate.mjs':'prod-candidate.mjs',out);
   results.push({environment:i===0?'preview':'production',oldHash:hash(source),candidateHash:hash(out),...await testBoundary(out)});
  }

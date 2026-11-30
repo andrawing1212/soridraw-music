@@ -1,10 +1,8 @@
-name: Rate counter operational audit delta (read only, no deploy)
+name: Rate counter newly discovered reader review (GET only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
-    paths:
-      - 'scripts/report-auth-counter-rollout-readonly-20261201.mjs'
-      - '.github/workflows/auth-counter-cleanup-20261130.yml'
+    paths: ['scripts/report-auth-counter-reader-delta-20261201.mjs']
 permissions:
   contents: read
 concurrency:
@@ -19,9 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Collect only bounded aggregate and metadata evidence
+      - name: Read immutable SQL shapes only, no TEST invocation
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          node --check scripts/report-auth-counter-rollout-readonly-20261201.mjs
-          node scripts/report-auth-counter-rollout-readonly-20261201.mjs
+        run: node scripts/report-auth-counter-reader-delta-20261201.mjs

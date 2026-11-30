@@ -314,13 +314,15 @@ jobs:
       github.event.issue.number == 1259 &&
       github.event.issue.pull_request != null &&
       github.run_attempt == 1 &&
-      github.event.comment.body == '/app737-active-runtime 918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+      (github.event.comment.body == '/app737-active-runtime 918c28e54c5afb4d5697d407d6ae7f6b23476cf1' ||
+       github.event.comment.body == '/app737-auth-cost 918c28e54c5afb4d5697d407d6ae7f6b23476cf1')
     permissions:
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Verify exact immutable Explore code and alternate resource targets (GET only)
+        if: startsWith(github.event.comment.body, '/app737-active-runtime ')
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -417,4 +419,49 @@ jobs:
           console.log(JSON.stringify(report,null,2));
           console.log('APP737_ACTIVE_RUNTIME_EVIDENCE_COLLECTED; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
           if(!sameCore||!canonical||!sameOwner||!report.owner.allProductionFlagsOn||!report.owner.wrapperHashMatches||!schedulerSame||!retention||!ruleMatches.owner||!ruleMatches.publicFollow)process.exitCode=2;
+          NODE
+
+      - name: Inspect only newly identified auth-rate write path in pinned production core
+        if: startsWith(github.event.comment.body, '/app737-auth-cost ')
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const version='6ef25207-a1ea-482a-81d4-5df620660b28';
+          const url='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/workers/soridraw-explore-api/versions/'+version+'?include=modules';
+          const r=await fetch(url,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF_TOKEN,'Cache-Control':'no-cache'},signal:AbortSignal.timeout(30000)});
+          if(!r.ok)throw Error('PINNED_CORE_HTTP_'+r.status);
+          const j=await r.json();const m=j.result?.modules?.find(x=>x.name==='production-main.mjs');
+          assert.ok(j.success&&m);
+          const s=Buffer.from(m.content_base64,'base64').toString('utf8');
+          const digest=createHash('sha256').update(s).digest('hex');
+          assert.equal(digest,'a1671fa71c1314ff018cb2baa0d6c334b87fdebc0673f69757993f5c57defc7c');
+          function portion(anchor,limit=5000){
+            const i=s.indexOf(anchor);if(i<0)return '';return s.slice(i,i+limit);
+          }
+          const verifier=portion('async function verifyFirebaseAppCheck(',2400);
+          const auth=portion('async function requireExploreAuth(',2200);
+          const route=s.match(/if\s*\(url\.pathname\s*===\s*["']\/auth-test["']\s*&&\s*request\.method\s*===\s*["']POST["']\)/);
+          const authRoute=route?portion(route[0],2400):'';
+          const rate=portion('async function enforceUserRateLimit(',2400);
+          const fallback=portion('function exploreRateDb031(',300);
+          const validate=portion('async function validateExploreAuth307(',1500);
+          const inbox=portion('const NOTIFICATION_PREVIEW_INBOX_019_COMPILED_OPEN',3300);
+          const actual={
+            strictAppCheck:verifier.includes('verifySignature')&&verifier.includes('FIREBASE_APPCHECK_JWKS')&&verifier.includes('claims.iss')&&verifier.includes('claims.aud')&&verifier.includes('claims.exp')&&verifier.includes('claims.sub')&&verifier.includes('FIREBASE_WEB_APP_ID'),
+            authRequiresBoth:auth.includes('verifyFirebaseIdToken')&&auth.includes('verifyFirebaseAppCheck'),
+            authTestRequiresBoth:authRoute.includes('verifyFirebaseIdToken')&&authRoute.includes('verifyFirebaseAppCheck'),
+            authTestCallsDbRateLimit:authRoute.includes('enforceUserRateLimit('),
+            legacyRateLimitWrites:rate.includes('INSERT INTO api_rate_limits')&&rate.includes('ON CONFLICT')&&rate.includes('exploreRateDb031(env)'),
+            missingRateDbFallsBackToCanonical:/env\?\.RATE_DB\s*\|\|\s*env\?\.DB/.test(fallback),
+            internalValidatorUsesAuthTest:validate.includes('/auth-test')&&validate.includes('baseWorker.fetch'),
+            inboxReadUsesInternalValidator:inbox.includes('/v1/me/notifications/inbox')&&inbox.includes('validateExploreAuth307'),
+            environmentNameFallbackOnly:[...s.matchAll(/\bENV_NAME\b/g)].every(m=>/SORIDRAW_ENVIRONMENT\s*\|\|\s*env\?\.ENV_NAME/.test(s.slice(Math.max(0,m.index-75),m.index+20))),
+          };
+          console.log(JSON.stringify({kind:'APP737_PINNED_AUTH_COST_PATH',version,digest,actual,physicalOperationCostMeasured:false,liveAuthTokenExchanged:false,productionDeploymentAuthorized:false},null,2));
+          console.log('APP737_AUTH_COST_PATH_COLLECTION=COMPLETE; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
+          if(!actual.strictAppCheck||!actual.authRequiresBoth||!actual.authTestRequiresBoth)process.exitCode=2;
           NODE

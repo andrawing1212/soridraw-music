@@ -41,3 +41,25 @@ export function assessApp750Sync({origin,sourceSha,sourceParentSha,sourceLiveHea
     backendOrUserDataMutationAuthorized:false,
     fullBranchMergeAuthorized:false,testEnvironmentUsed:false});
 }
+
+const DIGEST=/^[a-f0-9]{64}$/;
+export function verifyReverseReleaseProof({sourceSha,destinationSha,record,productionReceipt,preview,production}={}){
+ const same=(receipt,actual,site,source)=>{
+  const release=x=>{
+   const m=typeof x==='string'&&new RegExp('^sites/'+site+'/(?:channels/live/)?releases/([A-Za-z0-9_-]+)$').exec(x);
+   return m?m[1]:null;
+  };
+  return receipt&&actual?.site===site&&SHA.test(source||'')&&receipt.sourceSha===source&&
+    new RegExp('^sites/'+site+'/versions/[A-Za-z0-9_-]{4,128}$').test(receipt.version||'')&&
+    receipt.version===actual.version&&!!release(receipt.release)&&release(receipt.release)===release(actual.release)&&
+    DIGEST.test(receipt.filesSha256||'')&&receipt.filesSha256===actual.filesSha256&&
+    DIGEST.test(receipt.configSha256||'')&&receipt.configSha256===actual.configSha256&&
+    DIGEST.test(receipt.evidenceSha256||'');
+ };
+ if(!SHA.test(record?.sha||'')||record.state?.schema!==1||record.state.phase!=='idle'||
+    !SHA.test(productionReceipt?.sha||'')||productionReceipt.state?.schema!==1||productionReceipt.state.phase!=='idle'||
+    !same(record.state.result,preview,'soridraw-preview',destinationSha)||
+    !same(productionReceipt.state.productionResult,production,'soridraw',sourceSha))fail('REVERSE_LIVE_PROVENANCE_UNVERIFIED');
+ return Object.freeze({sourceSha,destinationSha,journalSha:record.sha,productionReceiptSha:productionReceipt.sha,
+  productionVersion:production.version,productionRelease:production.release,previewVersion:preview.version,previewRelease:preview.release});
+}

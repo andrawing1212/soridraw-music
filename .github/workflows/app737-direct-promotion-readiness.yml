@@ -1,9 +1,6 @@
 name: SORIDRAW Direct PREVIEW to PRODUCTION Parity (read-only, no TEST)
 
 on:
-  push:
-    branches: [fix/app738-launch-evidence-20261201]
-    paths: ['.github/workflows/app737-direct-promotion-readiness.yml']
   pull_request:
     branches: [main]
     paths:
@@ -671,44 +668,4 @@ jobs:
             console.log(JSON.stringify({role:i===0?'canonical':'preview-rate',schema:s[0].results,plan:p[0].results}));
           }
           console.log('RATE_EXPIRY_SCHEMA_PLAN_ONLY=PASS; USER_ROWS=0; WRITES=0; DEPLOY=0');
-          NODE
-
-  # One-time exact-version digest collection for the public release evidence.
-  # No raw binding metadata, credentials, deployment, or database operations.
-  launch-worker-pins:
-    if: github.event_name == 'push' && github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event.before == '34cf921533b9ce0747d2df504d73b13ad8069026'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Check only the corrected approval contract
-        run: |
-          node --check scripts/app738-production-cli.mjs
-          node --check scripts/app738-hosting-writer-candidate.mjs
-          node scripts/verify-737-direct-promotion-contract.mjs
-      - name: Capture only newly required aggregate worker fingerprints
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import {readWorker} from './scripts/app728-direct-preflight.mjs';
-          import {productionWorkerFingerprint} from './scripts/app738-production-policy.mjs';
-          const expected={
-            previewExplore:['soridraw-explore-preview','0c437089-d431-4ab4-b872-27029c906048'],
-            productionExplore:['soridraw-explore-api','6ef25207-a1ea-482a-81d4-5df620660b28'],
-            previewMedia:['soridraw-media-preview','eca146eb-d50a-44b9-bab3-12fead33fb59'],
-            productionMedia:['soridraw-media','41b74bf4-812b-4088-878d-f1b24a207869']
-          };
-          try{
-            const out=Object.fromEntries(await Promise.all(Object.entries(expected).map(async ([key,[name,version]])=>{
-              const w=await readWorker(name,process.env.CLOUDFLARE_API_TOKEN);
-              assert.ok(w.activeVersion===version&&w.pinnedBindingsVerified===true&&w.schedulesVerified===true&&w.trafficPercent===100&&!w.hasUnexpectedMigration,'WORKER_DRIFT_'+key);
-              return [key,productionWorkerFingerprint(w)];
-            })));
-            console.log('APP738_APPROVAL_WORKER_FINGERPRINTS '+JSON.stringify(out));
-            console.log('EXACT_WORKER_PINS_COLLECTED=PASS; RAW_BINDINGS_LOGGED=0; DB_WRITES=0; DEPLOY=0');
-          }catch(e){console.error('WORKER_PIN_COLLECTION_HOLD');process.exitCode=2;}
           NODE

@@ -1,9 +1,9 @@
-name: Rate counter migration delta (isolated QA, no deploy)
+name: Rate counter operational audit delta (read only, no deploy)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
     paths:
-      - 'scripts/verify-auth-counter-migration-qa-20261201.mjs'
+      - 'scripts/report-auth-counter-rollout-readonly-20261201.mjs'
       - '.github/workflows/auth-counter-cleanup-20261130.yml'
 permissions:
   contents: read
@@ -11,22 +11,17 @@ concurrency:
   group: soridraw-app768-r2-physical-qa
   cancel-in-progress: false
 jobs:
-  qa:
+  evidence:
     if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Check new QA adapter syntax
-        run: node --check scripts/verify-auth-counter-migration-qa-20261201.mjs
-      - name: Verify physical D1 migration and rollback on owned QA fixture
+      - name: Collect only bounded aggregate and metadata evidence
         env:
-          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
-        run: node scripts/verify-auth-counter-migration-qa-20261201.mjs
-      - name: Remove only owned QA fixture if interrupted
-        if: always()
-        env:
-          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
-        run: node scripts/verify-auth-counter-migration-qa-20261201.mjs cleanup
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --check scripts/report-auth-counter-rollout-readonly-20261201.mjs
+          node scripts/report-auth-counter-rollout-readonly-20261201.mjs

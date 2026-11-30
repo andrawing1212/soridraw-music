@@ -1,15 +1,13 @@
-name: PR1508 forward response loss recovery delta (offline only)
+name: PR1508 persistent journal delta (offline only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
     paths:
       - 'scripts/lib/auth-counter-executor-20261201.mjs'
-      - 'scripts/verify-auth-counter-forward-recovery-delta-20261201.mjs'
+      - 'scripts/lib/auth-counter-git-journal-20261201.mjs'
+      - 'scripts/verify-auth-counter-git-journal-20261201.mjs'
 permissions:
   contents: read
-concurrency:
-  group: soridraw-app768-r2-physical-qa
-  cancel-in-progress: false
 jobs:
   evidence:
     if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1
@@ -19,5 +17,5 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify only forward response loss recovery delta
-        run: node scripts/verify-auth-counter-forward-recovery-delta-20261201.mjs
+      - name: Verify persistent journal integration delta
+        run: node scripts/verify-auth-counter-git-journal-20261201.mjs

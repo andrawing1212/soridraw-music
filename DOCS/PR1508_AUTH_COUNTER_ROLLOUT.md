@@ -50,3 +50,8 @@
 - reverse 완료·미확정 판정은 대상 DB의 전체 제한 집계/구조를 확인하고 비대상 DB의 구조·인덱스만 고정한다. 비대상 행 증가/1001행 관측 상한은 복구 차단 사유가 아니다. forward 판정은 기존 조건 유지.
 - 신뢰된 Linux 단일 실행 호스트의 동일 영속 경로에 inode 고정 flock을 사용한다. mutex 파일 삭제/교체 및 구 버전과 동시 실행 금지. SIGKILL 후 커널 잠금은 해제되지만 .lock marker와 pending은 유지. 별도 승인된 takeover는 실제 기존 실행자 및 원격 요청 종료, 유효한 외부 fence 증거가 있을 때만 marker 해제; pending 유지, 복구 전용으로 제한. 이후 별도 reconcile. 실제 launcher/운영 증거 연결은 미구현. 운영 HOLD.
 - 신규 3건에 한정한 mock HTTP 및 로컬 SIGKILL 검사; 기존 물리 QA와 독립 감사 PASS 재사용. 운영 서버 접근/변경 없음.
+
+### GitHub 영속 저널 후보 (운영 연결 HOLD)
+- 최종 독립 감사 e28431c0의 SQL/admission/복구 판정은 변경하지 않으며, 저장 경로에만 명시적 비동기 adapter를 추가한다. 기존 로컬 저장 기본 경로 유지. APP738의 non-force append/CAS/read-back 패턴을 별도 refs/heads/journal/pr1508-auth-counter에 적용; 기존 Hosting 저널은 접근/변경 금지.
+- 실행자 예약 및 pending 기록의 원격 저장 확인 전에 D1 배치 dispatch 불가. 응답/저널 ACK 불명확·runner 종료 시 owned 유지. 별도 승인된 실제 이전 실행 종료/원격 요청 drain/external fence 확인 후 CAS 인계, pending 보존 및 recovery-only. 처음 저장 전 장애는 새 forward 금지 tombstone. 자동 reset/retry/force push 없음.
+- 신규 전용 ref는 초기화하지 않음. 기존 GitHub 인증의 해당 ref 쓰기 권한과 브랜치 보호, 신뢰 launcher 및 실제 external fence/운영 proof 검증은 여전히 미확인. 활성 secret workflow/CLI 없음. 모의 CAS/HTTP 검증만 수행. 추가 서버/유료 자원/공유 서버 변경 없음.

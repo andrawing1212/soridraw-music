@@ -45,6 +45,13 @@ async function withJournal(path,fn){
   finally{rmdirSync(lock);syncDir(path);}
  });
 }
+// An authenticated persistent adapter is optional; it must reserve ownership
+// and durably acknowledge every save before resolving. No local fallback.
+function withExecutionJournal(journal,path,attemptId,fn){
+ if(journal===undefined)return withJournal(path,fn);
+ assert.ok(journal&&typeof journal.withJournal==='function','PERSISTENT_JOURNAL_REQUIRED');
+ return journal.withJournal({attemptId},fn);
+}
 const pendingId=p=>p?p.stepId??(p.role+':'+p.direction+':'+p.startedAt):null;
 const evidenceRef=v=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
 function currentProof(p,clock){
@@ -124,13 +131,13 @@ function outcome(before,after,pending){
 // Authorization and evidence are NOT inferred from env vars, local booleans,
 // analytics, or this module. The trusted launcher must verify external proofs.
 // A separately approved invocation authorizes exactly one step.
-export async function executeCounterStep({role,direction,attemptId,journalPath,token,authorize,operationalEvidence,clock=Date.now,send=fetch}){
+export async function executeCounterStep({role,direction,attemptId,journalPath,journal,token,authorize,operationalEvidence,clock=Date.now,send=fetch}){
  assert.ok(own(IDS,role)&&['forward','rollback'].includes(direction)&&typeof attemptId==='string'&&/^[a-zA-Z0-9_-]{8,100}$/.test(attemptId),'STEP_IDENTITY');
  assert.ok(typeof authorize==='function'&&typeof operationalEvidence==='function','TRUSTED_LAUNCHER_REQUIRED');
  const step=Object.freeze({role,direction,attemptId,account:ACCOUNT,databaseId:IDS[role]});
  assert.equal(await authorize(step),true,'STEP_NOT_AUTHORIZED');
- return withJournal(journalPath,async(load,save)=>{
-  let j=load();
+ return withExecutionJournal(journal,journalPath,attemptId,async(load,save)=>{
+  let j=await load();
   if(j){validateJournal(j,attemptId);assert.ok(!j.pending,'PENDING_OUTCOME_RECONCILIATION_REQUIRED');}
   const api=createApi(token,send),before=await snapshot(api,clock);
   const now=clock();
@@ -151,7 +158,7 @@ export async function executeCounterStep({role,direction,attemptId,journalPath,t
   const batch=boundedMigrationBatch({role,direction,evidence,now:clock(),expectedTableSql:d.tableSql,expectedIndexSql:d.indexSql});
   // Persist before any write, and make rollback a one-way recovery mode.
   j={...j,mode:direction==='rollback'?'recovery-only':j.mode,pending:{stepId:randomUUID(),role,direction,before,startedAt:clock()}};
-  save(j);
+  await save(j);
   // No catch/retry of uncertain mutations. A crash, timeout, malformed
   // response, exceeded bound or postcheck failure retains the pending record.
   const start=clock(),result=await api(role,{batch});
@@ -164,17 +171,17 @@ export async function executeCounterStep({role,direction,attemptId,journalPath,t
   const totalRead=read+[...before,...after].reduce((n,x)=>n+x.read,0);
   assert.ok(totalRead<=(reverse?LIMITS.reverseRead:LIMITS.forwardRead),'STEP_READ_BUDGET_EXCEEDED');
   const receipt={role,direction,read:totalRead,batchRead:read,write,wall,completedAt:clock(),layouts:shape(after)};
-  save({...j,expected:shape(after),pending:null,history:[...j.history,receipt]});
+  await save({...j,expected:shape(after),pending:null,history:[...j.history,receipt]});
   return receipt;
  });
 }
 // Read-only observation of uncertain outcome; NEVER clears pending or retries.
 // A trusted operator must separately prove no in-flight request remains,
 // reconcile actual state and approve any further operation.
-export async function inspectPendingCounterStep({attemptId,journalPath,token,authorize,clock=Date.now,send=fetch}){
+export async function inspectPendingCounterStep({attemptId,journalPath,journal,token,authorize,clock=Date.now,send=fetch}){
  assert.equal(await authorize(Object.freeze({attemptId,action:'inspect-pending',account:ACCOUNT})),true,'INSPECTION_NOT_AUTHORIZED');
- return withJournal(journalPath,async(load)=>{
-  const j=validateJournal(load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
+ return withExecutionJournal(journal,journalPath,attemptId,async(load)=>{
+  const j=validateJournal(await load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
   const after=await snapshot(createApi(token,send),clock),before=j.pending.before;
   const status=outcome(before,after,j.pending);
   return {status:status==='COMMIT_CONFIRMED'?'POSSIBLE_COMMIT':status==='NO_CHANGE_CONFIRMED'?'POSSIBLE_NO_CHANGE':'UNKNOWN',layouts:shape(after),pendingRetained:true};
@@ -185,11 +192,11 @@ export async function inspectPendingCounterStep({attemptId,journalPath,token,aut
 // execution. The trusted launcher MUST verify request drain and external
 // fencing, and independently confirm atomic data integrity before returning
 // the attestation. Matching aggregates alone are not proof of data integrity.
-export async function reconcilePendingCounterStep({attemptId,journalPath,token,authorize,verifyReconciliation,clock=Date.now,send=fetch}){
+export async function reconcilePendingCounterStep({attemptId,journalPath,journal,token,authorize,verifyReconciliation,clock=Date.now,send=fetch}){
  assert.ok(typeof verifyReconciliation==='function','TRUSTED_RECONCILIATION_REQUIRED');
  assert.equal(await authorize(Object.freeze({attemptId,action:'reconcile-recovery-only',account:ACCOUNT})),true,'RECONCILIATION_NOT_AUTHORIZED');
- return withJournal(journalPath,async(load,save)=>{
-  const j=validateJournal(load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
+ return withExecutionJournal(journal,journalPath,attemptId,async(load,save)=>{
+  const j=validateJournal(await load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
   const pending=j.pending,before=pending.before,api=createApi(token,send),{role,direction}=pending,stepId=pendingId(pending);
   const observed=await snapshot(api,clock),status=outcome(before,observed,pending);
   assert.ok(status,'UNRESOLVED_ACTUAL_STATE');
@@ -206,7 +213,7 @@ export async function reconcilePendingCounterStep({attemptId,journalPath,token,a
    return sameStructure(a,b)&&(r!==role||sameRows(a,b));
   }),'RECONCILIATION_STATE_CHANGED');
   const receipt={attemptId,stepId,role,direction,startedAt:pending.startedAt,status,reconciledAt:clock(),layouts:shape(after),before:pending.before,observed,confirmed:after,proof:{evidenceId:proof.evidenceId,fenceId:proof.fenceId,asOf:proof.asOf,fenceValidUntil:proof.fenceValidUntil,requestDrained:true,exclusiveMigrationWindowConfirmed:true,atomicIntegrityConfirmed:true}};
-  save({...j,mode:'recovery-only',expected:shape(after),pending:null,history:[...j.history,receipt]});
+  await save({...j,mode:'recovery-only',expected:shape(after),pending:null,history:[...j.history,receipt]});
   return receipt;
  });
 }

@@ -339,20 +339,23 @@ export const flushExploreFollowPair380 = async (
     // A browser exit cannot prove that the server did NOT commit. Do not
     // rollback or discard the saved intent on a missing/failed keepalive ACK.
     // The APP681 reload recovery reconciles this exact pending pair later.
-    if (exitKeepalive || entry.exitState712 !== 'none') {
+    const current = pending380.get(key) || entry;
+    const code = String((error as { code?: unknown })?.code || '').trim();
+    if (code !== 'RATE_LIMITED' && (exitKeepalive || entry.exitState712 !== 'none')) {
       // An ordinary fetch can also be interrupted by document teardown.
-      // Preserve the same pending intent, never dispatch a second write
-      // from pagehide while it is already in flight.
+      // Preserve the pending intent, but release the in-flight lock even
+      // when another local click advanced its version. Explicit cooldown
+      // responses still use the existing rate-limit handling below.
       const interrupted = pending380.get(key);
-      if (interrupted && interrupted.exitState712 === 'restored') {
+      if (interrupted) {
         interrupted.inflight = false;
-        interrupted.exitState712 = 'none';
-        schedule380(interrupted);
+        if (interrupted.exitState712 === 'restored') {
+          interrupted.exitState712 = 'none';
+          schedule380(interrupted);
+        }
       }
       return;
     }
-    const current = pending380.get(key) || entry;
-    const code = String((error as { code?: unknown })?.code || '').trim();
     if (code === 'SERVER_OWNED_PENDING_713' && current.serverOwned713) {
       // An unknown GET result is NOT a failed canonical commit. Retain the
       // local outbox; never issue the competing legacy PUT/DELETE.

@@ -315,7 +315,8 @@ jobs:
       github.event.issue.pull_request != null &&
       github.run_attempt == 1 &&
       (github.event.comment.body == '/app737-active-runtime 918c28e54c5afb4d5697d407d6ae7f6b23476cf1' ||
-       github.event.comment.body == '/app737-auth-cost 918c28e54c5afb4d5697d407d6ae7f6b23476cf1')
+       github.event.comment.body == '/app737-auth-cost 918c28e54c5afb4d5697d407d6ae7f6b23476cf1' ||
+       github.event.comment.body == '/app737-auth-link 918c28e54c5afb4d5697d407d6ae7f6b23476cf1')
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -422,8 +423,9 @@ jobs:
           NODE
 
       - name: Inspect only newly identified auth-rate write path in pinned production core
-        if: startsWith(github.event.comment.body, '/app737-auth-cost ')
+        if: startsWith(github.event.comment.body, '/app737-auth-cost ') || startsWith(github.event.comment.body, '/app737-auth-link ')
         env:
+          AUTH_LINK_ONLY: ${{ startsWith(github.event.comment.body, '/app737-auth-link ') }}
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
@@ -441,6 +443,30 @@ jobs:
           assert.equal(digest,'a1671fa71c1314ff018cb2baa0d6c334b87fdebc0673f69757993f5c57defc7c');
           function portion(anchor,limit=5000){
             const i=s.indexOf(anchor);if(i<0)return '';return s.slice(i,i+limit);
+          }
+
+          if(process.env.AUTH_LINK_ONLY==='true'){
+            const anchor='async function validateExploreAuth307(';
+            const at=s.indexOf(anchor);
+            assert.ok(at>=0,'AUTH_VALIDATOR_ANCHOR');
+            const block=s.slice(at,at+1800);
+            const end=block.indexOf('\n}');
+            const body=end>=0?block.slice(0,end+2):block;
+            // Report only structural facts. Bundling may rename baseWorker.
+            const authTest=body.includes('/auth-test');
+            const fetchCall=/\.fetch\s*\(/.test(body);
+            const directVerifier=body.includes('requireExploreAuth(')||
+              (body.includes('verifyFirebaseIdToken(')&&body.includes('verifyFirebaseAppCheck('));
+            const targets=[...body.matchAll(/\b([A-Za-z_$][\w$]*)\.fetch\s*\(/g)].map(x=>x[1]);
+            const report={kind:'APP737_AUTH_LINK_ONLY',version,digest,
+              validatorFound:true,authTestRouteReference:authTest,fetchCall,fetchTargets:targets,
+              directVerifier,usesDbRateLimitedAuthTest:authTest&&fetchCall,
+              oldProbeWasIdentifierSensitive:true,
+              physicalWritesMeasured:false,productionDeploymentAuthorized:false};
+            console.log(JSON.stringify(report,null,2));
+            console.log('APP737_AUTH_LINK_ONLY=COMPLETE; PRIOR_PASS_REPLAY=0; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
+            if(!report.usesDbRateLimitedAuthTest&&!directVerifier)process.exitCode=2;
+            process.exit(process.exitCode||0);
           }
           const verifier=portion('async function verifyFirebaseAppCheck(',2400);
           const auth=portion('async function requireExploreAuth(',2200);

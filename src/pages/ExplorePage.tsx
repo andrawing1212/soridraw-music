@@ -4955,31 +4955,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     // A hidden tab never keeps the owner RTDB listener or starts a D1 poll.
     let initialSnapshotHandled=false;
     let currentOwnerSignalAt=0;
-    const detachOwnerFollower542=()=>{
-      if(!visibleSubscription)return;
-      visibleSubscription=false;
-      subscriptionGeneration+=1;
-      unsubscribe();unsubscribe=()=>{};
-      gate?.dispose();gate=null;
-      initialSnapshotHandled=false;
-    };
-    const attachOwnerFollower542=()=>{
-      if(stopped||visibleSubscription||document.visibilityState!=='visible')return;
-      visibleSubscription=true;
-      const generation=++subscriptionGeneration;
-      // The first retained snapshot after each attach repairs the count,
-      // never forcing a canonical D1 list GET just because the tab resumed.
-      void subscribeExploreOwnerFollower542(ownerUid,(signal,epoch)=>{
-      if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
-         document.visibilityState!=='visible'||auth.currentUser?.uid!==ownerUid||
-         activeProfileUidRef.current!==ownerUid)return;
-      const validOwnerSignal=normalizeOwnerEpochSignal538(signal,ownerUid,epoch);
-      if(!validOwnerSignal)return;
-      currentOwnerSignalAt=validOwnerSignal.at;
-      if(!gate){
-        gate=createOwnerEpochGate538({
-          ownerUid,authEpoch:epoch,
-          applyCount:(count,version,isNewEvent)=>{
+    let publicFallbackRevision542:{generation:string;revision:number}|null=null;
+    const applyOwnerCount542=(count:number,version:number,isNewEvent:boolean)=>{
             if(auth.currentUser?.uid!==ownerUid||
                activeProfileUidRef.current!==ownerUid)return;
             const previousMarker=ownerFollowerConfirmed529Ref.current;
@@ -5036,7 +5013,32 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             patchExplorePublicProfileFirstViewProfile(ownerUid,{followerCount:count});
             setProfile(prev=>prev?.uid===ownerUid&&prev.followerCount!==count
               ?{...prev,followerCount:count}:prev);
-          },
+    };
+    const detachOwnerFollower542=()=>{
+      if(!visibleSubscription)return;
+      visibleSubscription=false;
+      subscriptionGeneration+=1;
+      unsubscribe();unsubscribe=()=>{};
+      gate?.dispose();gate=null;
+      initialSnapshotHandled=false;
+    };
+    const attachOwnerFollower542=()=>{
+      if(stopped||visibleSubscription||document.visibilityState!=='visible')return;
+      visibleSubscription=true;
+      const generation=++subscriptionGeneration;
+      // The first retained snapshot after each attach repairs the count,
+      // never forcing a canonical D1 list GET just because the tab resumed.
+      void subscribeExploreOwnerFollower542(ownerUid,(signal,epoch)=>{
+      if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
+         document.visibilityState!=='visible'||auth.currentUser?.uid!==ownerUid||
+         activeProfileUidRef.current!==ownerUid)return;
+      const validOwnerSignal=normalizeOwnerEpochSignal538(signal,ownerUid,epoch);
+      if(!validOwnerSignal)return;
+      currentOwnerSignalAt=validOwnerSignal.at;
+      if(!gate){
+        gate=createOwnerEpochGate538({
+          ownerUid,authEpoch:epoch,
+          applyCount:applyOwnerCount542,
           initialSeenVersion:readOwnerFollowerSeenVersion542(ownerUid,epoch),
           rememberVersion:(version,seenEpoch)=>
             rememberOwnerFollowerSeenVersion542(ownerUid,seenEpoch,version),
@@ -5044,6 +5046,25 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
       gate.receive(signal);
       initialSnapshotHandled=true;
+      },signal=>{
+        if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
+           document.visibilityState!=='visible'||auth.currentUser?.uid!==ownerUid||
+           activeProfileUidRef.current!==ownerUid)return;
+        const prior=publicFallbackRevision542;
+        if(prior&&(prior.generation!==signal.generation||signal.revision<prior.revision))return;
+        const isNewEvent=!prior||signal.revision>prior.revision;
+        publicFallbackRevision542={generation:signal.generation,revision:signal.revision};
+        // Public revisions use the same owner-only UI update/list refresh.
+        // A live new event after the baseline was observed must not lose to
+        // an older first-view request because of different clock origins.
+        currentOwnerSignalAt=isNewEvent&&initialSnapshotHandled
+          ?Math.max(Date.now(),(ownCountRequest662Ref.current?.at||0)+1)
+          :signal.at;
+        applyOwnerCount542(signal.followerCount,signal.revision,isNewEvent);
+      },()=>{
+        if(!stopped&&visibleSubscription&&generation===subscriptionGeneration&&
+           document.visibilityState==='visible'&&auth.currentUser?.uid===ownerUid&&
+           activeProfileUidRef.current===ownerUid)initialSnapshotHandled=true;
       }).then(stop=>{
         // Async subscription completion after hide/unmount cannot leak a listener.
         if(stopped||!visibleSubscription||generation!==subscriptionGeneration||

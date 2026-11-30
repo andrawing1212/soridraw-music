@@ -22,7 +22,9 @@ export function app737SourcePinValid(head,source={}){
 // No PREVIEW-only binding may be dropped by classification alone.
 // These two derived resources have named, existing PRODUCTION alternatives.
 const ENVIRONMENT_LOCAL_BINDINGS=Object.freeze({
- RATE_DB:{type:'d1',fallback:'LIKE_RATE_LIMITER',fallbackType:'ratelimit'},
+ // The active core falls back from RATE_DB to the same canonical DB.
+ // LIKE_RATE_LIMITER is a separate abuse-control binding, not that store.
+ RATE_DB:{type:'d1',fallback:'DB',fallbackType:'d1'},
  EXPLORE_CACHE:{type:'r2_bucket',fallback:'PROFILE_MEDIA',fallbackType:'r2_bucket'},
 });
 const ENVIRONMENT_IDENTITY_BINDINGS=Object.freeze({

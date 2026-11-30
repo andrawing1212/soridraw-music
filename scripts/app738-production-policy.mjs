@@ -57,3 +57,28 @@ export function matchProductionSnapshot(actual,expected){
    fail('LIVE_PIN_DRIFT');
  return true;
 }
+
+ // Exact same normalized fingerprint previously compared against the full
+ // worker object. The public approval file contains only the four aggregate
+ // digests, not individual plain_text hashes (which may represent secrets).
+const workerNames=Object.freeze({previewExplore:'soridraw-explore-preview',productionExplore:'soridraw-explore-api',previewMedia:'soridraw-media-preview',productionMedia:'soridraw-media'});
+const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.entries(x).filter(([,v])=>v!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,stable(v)])):x;
+export function productionWorkerFingerprint(w){
+ return sha(JSON.stringify(stable({name:w.name,activeVersion:w.activeVersion,trafficPercent:w.trafficPercent,
+ compatibilityDate:w.compatibilityDate,pinnedBindingsVerified:w.pinnedBindingsVerified,schedulesVerified:w.schedulesVerified,
+ hasUnexpectedMigration:w.hasUnexpectedMigration,bindings:[...(w.bindings||[])].sort((a,b)=>a.name.localeCompare(b.name)),
+ schedules:[...(w.schedules||[])].sort((a,b)=>a.cron.localeCompare(b.cron))})));
+}
+export function resolveProductionWorkerEvidence(e,actual){
+ const names=Object.keys(workerNames).sort(),keys=x=>Object.keys(x||{}).sort().join(',');
+ if(!e||Object.hasOwn(e,'workers')||keys(e.workerFingerprints)!==names.join(',')||keys(actual)!==names.join(','))
+  fail('EXACT_WORKER_FINGERPRINT_SET');
+ for(const key of names){
+  const w=actual[key],pin=e.workerFingerprints[key];
+  if(!DIGEST.test(pin||'')||w?.name!==workerNames[key]||w.pinnedBindingsVerified!==true||w.schedulesVerified!==true||w.trafficPercent!==100||w.hasUnexpectedMigration!==false||
+     !Array.isArray(w.bindings)||!Array.isArray(w.schedules)||productionWorkerFingerprint(w)!==pin)
+   fail('WORKER_PIN_DRIFT_'+key);
+ }
+ // Use the actual verified metadata for all existing parity gates. Never log it.
+ return {...e,workers:structuredClone(actual)};
+}

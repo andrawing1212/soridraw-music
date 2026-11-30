@@ -3,6 +3,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {runApp738HostingPromotion,verifyApp738ReleaseGate} from './app738-production-hosting-transaction.mjs';
+import {resolveProductionWorkerEvidence} from './app738-production-policy.mjs';
 import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 import {canonicalProductionRelease,assertHostingTransactionAuthority} from './app738-firebase-hosting-runtime.mjs';
 
@@ -235,7 +236,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
 // PREVIEW takes an already-finalized, verified artifact (future isolated
 // trusted uploader), never builds or executes arbitrary candidate code here.
 export async function runCommonHostingCandidate({
- journal,api,request,evidenceRaw,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedJournalSha,
+ journal,api,request,evidenceRaw,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedJournalSha,actualProductionWorkers,
 }={}){
  let req=normalizeHostingRequest(request);
  if(req.stageFromBundle)fail('USE_PREVIEW_BUNDLE_ENTRYPOINT');
@@ -249,6 +250,11 @@ export async function runCommonHostingCandidate({
     item.app737Evidence?.hosting?.production?.configSha256!==req.configSha256||
     item.app737Evidence?.hosting?.production?.version!==req.before.version)
    fail('PRODUCTION_EVIDENCE_SCOPE');
+  // The new live CLI supplies actual metadata matched to the reviewed digest.
+  // Preserve old source-only/offline fixtures, never allow the legacy evidence
+  // representation on the actual coordinated production adapter.
+  if(Object.hasOwn(item.app737Evidence,'workerFingerprints')||actualProductionWorkers!==undefined||typeof api?.assertCoordinatedProductionAuthority==='function')
+   item.app737Evidence=resolveProductionWorkerEvidence(item.app737Evidence,actualProductionWorkers);
   verifyApp738ReleaseGate({evidence:item.app737Evidence,previewSha:req.sourceSha,approval:req.approval,mode:'deploy'});
   const deployed=item.app737Evidence.source.previewSha;
   if(req.deployedPreviewSha!==undefined&&req.deployedPreviewSha!==deployed)fail('DEPLOYED_SOURCE_DRIFT');

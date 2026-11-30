@@ -97,7 +97,7 @@ const withEnv=()=>{
  const review={evidenceVerified:true,evidenceSha256:sha,
   sourceAndActiveRuntimeVerified:true};
  x.bindingDisposition.RATE_DB={...review,classification:'ENVIRONMENT_LOCAL',
-  productionFallbackBinding:'LIKE_RATE_LIMITER',productionFeatureParityVerified:true,
+  productionFallbackBinding:'DB',productionFeatureParityVerified:true,
   dataAndCostSafetyVerified:true};
  x.bindingDisposition.EXPLORE_CACHE={...review,classification:'ENVIRONMENT_LOCAL',
   productionFallbackBinding:'PROFILE_MEDIA',productionFeatureParityVerified:true,
@@ -112,8 +112,8 @@ assert.deepEqual(provenEnv.bindingInventory.reviewedExclusions.map(x=>x.name),
  ['ENV_NAME','EXPLORE_CACHE','PREVIEW_QA_METRIC','RATE_DB']);
 const envFailures=[
  [x=>{x.bindingDisposition.RATE_DB.evidenceVerified=false;},'ENVIRONMENT_LOCAL_BINDING_UNVERIFIED_RATE_DB'],
- [x=>{x.bindingDisposition.RATE_DB.productionFallbackBinding='DB';},'ENVIRONMENT_LOCAL_BINDING_UNVERIFIED_RATE_DB'],
- [x=>{x.workers.productionExplore.bindings=x.workers.productionExplore.bindings.filter(b=>b.name!=='LIKE_RATE_LIMITER');},'ENVIRONMENT_LOCAL_BINDING_UNVERIFIED_RATE_DB'],
+ [x=>{x.bindingDisposition.RATE_DB.productionFallbackBinding='LIKE_RATE_LIMITER';},'ENVIRONMENT_LOCAL_BINDING_UNVERIFIED_RATE_DB'],
+ [x=>{x.workers.productionExplore.bindings=x.workers.productionExplore.bindings.filter(b=>b.name!=='DB');},'ENVIRONMENT_LOCAL_BINDING_UNVERIFIED_RATE_DB'],
  [x=>{x.bindingDisposition.EXPLORE_CACHE.dataAndCostSafetyVerified=false;},'ENVIRONMENT_LOCAL_BINDING_UNVERIFIED_EXPLORE_CACHE'],
  [x=>{x.bindingDisposition.ENV_NAME.noUserFeatureDependencyVerified=false;},'ENVIRONMENT_IDENTITY_BINDING_UNVERIFIED_ENV_NAME'],
  [x=>{x.bindingDisposition.PREVIEW_QA_METRIC.noUserFeatureDependencyVerified=false;},'NONPRODUCTION_BINDING_EXCLUSION_UNVERIFIED_PREVIEW_QA_METRIC'],
@@ -343,3 +343,29 @@ for(const change of [{sourceSha:'f'.repeat(40)},{afterJournal:{...hj,sha:'f'.rep
 assert.equal(hostingReadinessEvidence({...hargs,production:{...hdProd,config:{...hconfig,rewrites:[{glob:'**',path:'/other'}]}}}).configReview.compatible,false);
 assert.equal(hostingReadinessEvidence({...hargs,production:{...hdProd,release:'sites/soridraw-test/releases/456'}}).productionBaselinePinned,false);
 console.log('APP737_EXACT_HOSTING_RECEIPT_AND_CONFIG_PREFLIGHT=PASS_SYNTHETIC; PRODUCTION_HOLD');
+
+ // Delta: digest-only reviewed worker metadata, exact existing runtime gate.
+const {productionWorkerFingerprint,resolveProductionWorkerEvidence}=await import('./app738-production-policy.mjs');
+const rawFixture=withEnv();
+const expectedNames={previewExplore:'soridraw-explore-preview',productionExplore:'soridraw-explore-api',previewMedia:'soridraw-media-preview',productionMedia:'soridraw-media'};
+for(const [key,name] of Object.entries(expectedNames))rawFixture.workers[key].name=name;
+const actualWorkers=rawFixture.workers;
+const {workers:unusedWorkers,...publicEvidence}=rawFixture;
+publicEvidence.workerFingerprints=Object.fromEntries(Object.entries(actualWorkers).map(([k,w])=>[k,productionWorkerFingerprint(w)]));
+assert.equal(assessApp737DirectPromotion(resolveProductionWorkerEvidence(publicEvidence,actualWorkers)).status,'READY_FOR_DIRECTOR_APPROVAL');
+assert.throws(()=>resolveProductionWorkerEvidence({...publicEvidence,workers:actualWorkers},actualWorkers),/EXACT_WORKER_FINGERPRINT_SET/);
+assert.throws(()=>resolveProductionWorkerEvidence(publicEvidence,undefined),/EXACT_WORKER_FINGERPRINT_SET/);
+for(const mutate of [
+ x=>{x.productionExplore.bindings[0].id='different'},
+ x=>{x.previewExplore.bindings[2].plainHash='different'},
+ x=>{x.productionExplore.schedules.push({cron:'0 * * * *'})},
+ x=>{x.previewMedia.activeVersion=v('f')},
+ x=>{x.previewExplore.trafficPercent=99},
+]){
+ const x=structuredClone(actualWorkers);mutate(x);
+ assert.throws(()=>resolveProductionWorkerEvidence(publicEvidence,x),/WORKER_PIN_DRIFT/);
+}
+const costUnverified=structuredClone(publicEvidence);
+costUnverified.verification.costAndNoPassiveWritesVerified=false;
+assert.equal(assessApp737DirectPromotion(resolveProductionWorkerEvidence(costUnverified,actualWorkers)).status,'HOLD');
+console.log('ACTUAL_RATE_DB_FALLBACK_AND_DIGEST_ONLY_WORKER_PINS=PASS; COST_GATE_PRESERVED; OFFLINE_ONLY=1');

@@ -14,8 +14,6 @@ const UID=/^[A-Za-z0-9_-]{1,128}$/;
 export const subscribePublicProfileFollow668=(
  profileUid:string,
  onConfirmed:(signal:PublicProfileFollowSignal668)=>void,
- onObserved?:()=>void,
- expectedGeneration?:string,
 ):Unsubscribe=>{
  // Release hosts only. TEST and other hosts remain OFF. The production
  // candidate must not be deployed before separately verified backend parity.
@@ -28,13 +26,8 @@ export const subscribePublicProfileFollow668=(
   PUBLIC_FOLLOW_PROFILE_ROOT_668+'/'+profileUid),snapshot=>{
    if(auth.currentUser!==principal)return;
    const next=normalizePublicProfileFollow668(snapshot.val(),profileUid);
-   if(next&&(!expectedGeneration||next.generation===expectedGeneration)&&
-      acceptPublicProfileFollow668(seen,next)){
-    seen=next;
-    onConfirmed(next);
-   }
-   // The first empty snapshot is also a baseline. The next confirmed
-   // revision is a live change, not another cold retained snapshot.
-   onObserved?.();
+   if(!next||!acceptPublicProfileFollow668(seen,next))return;
+   seen=next;
+   onConfirmed(next);
  },()=>{/* Owner-private path and explicit per-profile fallback are intact. */});
 };

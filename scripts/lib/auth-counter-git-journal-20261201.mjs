@@ -8,6 +8,18 @@ import {isDeepStrictEqual} from 'node:util';
 const REF='refs/heads/journal/pr1508-auth-counter';
 const REPO='andrawing1212/soridraw-music';
 const SHA=/^[a-f0-9]{40}$/;
+const gitTransports=new WeakSet(),remoteJournals=new WeakSet();
+export const isCounterRemoteJournal=value=>remoteJournals.has(value);
+// Exact expected old ref on the wire. Despite Git's option name this permits
+// only a direct child, never a rewind, recreation or unrelated replacement.
+export function appendCounterGitChild(git,expected,state,auth){
+ assert.ok(SHA.test(expected),'JOURNAL_PARENT_INVALID');
+ const tree=git(['rev-parse',expected+'^{tree}']);
+ const next=git(['-c','user.name=PR1508 journal','-c','user.email=pr1508@invalid.local','commit-tree',tree,'-p',expected],JSON.stringify(state)+'\n');
+ assert.ok(SHA.test(next)&&next!==expected&&git(['rev-list','--parents','-n','1',next])===next+' '+expected,'JOURNAL_CHILD_INVALID');
+ git(['push','--porcelain','--force-with-lease='+REF+':'+expected,'origin',next+':'+REF],undefined,auth);
+ return next;
+}
 const ident=v=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
 const attempt=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{8,100}$/.test(v);
 const copy=v=>JSON.parse(JSON.stringify(v));
@@ -42,15 +54,13 @@ export function createCounterGitTransport({cwd,pushToken}){
   assert.equal(git(['rev-parse',l[0]+'^{tree}']),'4b825dc642cb6eb9a060e54bf8d69288fbee4904','JOURNAL_TREE_NOT_EMPTY');
   return valid({sha:l[0],state:JSON.parse(git(['show','-s','--format=%B',l[0]]))});
  };
- return {read,compareAppend(expected,state){
+ const transport=Object.freeze({read,compareAppend(expected,state){
   assert.ok(SHA.test(expected)&&read().sha===expected,'JOURNAL_PARENT_DRIFT');
-  const tree=git(['rev-parse',expected+'^{tree}']);
-  const next=git(['-c','user.name=PR1508 journal','-c','user.email=pr1508@invalid.local','commit-tree',tree,'-p',expected],JSON.stringify(state)+'\n');
-  assert.ok(SHA.test(next)&&next!==expected,'JOURNAL_CHILD_INVALID');
-  git(['push','--porcelain','origin',next+':'+REF],undefined,auth);
+  const next=appendCounterGitChild(git,expected,state,auth);
   const ack=read();assert.ok(ack.sha===next&&same(ack.state,state),'JOURNAL_ACK_UNVERIFIED');
   return next;
- }};
+ }});
+ gitTransports.add(transport);return transport;
 }
 // Persistent owner record is acquired by CAS BEFORE the executor can read DBs.
 // Every executor save is CAS + read-back. A failed operation never releases
@@ -65,7 +75,7 @@ export function createCounterPersistentJournal({transport,expectedJournalSha,clo
   assert.ok(SHA.test(sha)&&sha!==parent&&ack.sha===sha&&same(ack.state,proposed),'JOURNAL_ACK_UNVERIFIED');
   return ack;
  }
- return {
+ const journal=Object.freeze({
   async withJournal({attemptId},fn){
    assert.ok(attempt(attemptId)&&typeof fn==='function','ATTEMPT_REQUIRED');
    const start=await read();
@@ -77,7 +87,7 @@ export function createCounterPersistentJournal({transport,expectedJournalSha,clo
    let fault=false;
    const check=async()=>{
     const r=await read();
-    assert.ok(r.sha===owned.sha&&r.state.phase==='owned'&&r.state.owner===owner,'JOURNAL_OWNERSHIP_LOST');
+    assert.ok(r.sha===owned.sha&&r.state.phase==='owned'&&r.state.owner===owner&&same(r.state,owned.state),'JOURNAL_OWNERSHIP_LOST');
    };
    const load=async()=>{await check();return copy(owned.state.journal);};
    const save=async value=>{
@@ -121,5 +131,7 @@ export function createCounterPersistentJournal({transport,expectedJournalSha,clo
    const ack=await append(start.sha,{...rest,phase:'idle',journal});
    return {sha:ack.sha,receipt,pendingRetained:pending!==null};
   }
- };
+ });
+ if(gitTransports.has(transport))remoteJournals.add(journal);
+ return journal;
 }

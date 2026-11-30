@@ -14,7 +14,7 @@ function scenario({preview=R,canonical=R,mode='normal'}={}){
  const attemptId='fixture-'+serial;
  const send=async(url,options)=>{
   const role=url.includes('aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f')?P:C;
-  assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/d1/database/'+(role===P?'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f':'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b')+(options.body?'/query':''));
+  assert.equal(url,'https://pr1508.invalid/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/d1/database/'+(role===P?'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f':'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b')+(options.body?'/query':''));
   assert.equal(options.redirect,'error');
   const body=options.body?JSON.parse(options.body):null;
   const writes=body?.batch?.some(q=>q.sql.startsWith('CREATE TABLE'));
@@ -33,7 +33,7 @@ function scenario({preview=R,canonical=R,mode='normal'}={}){
  };
  const auth=async()=>true;
  const proof=async()=>({asOf:clock(),inventoryComplete:true,compatibleVersionsConfirmed:true,exclusiveMigrationWindowConfirmed:true,temporarySpaceAndQuotaConfirmed:true,cleanupOwnerRuntimeConfirmed:true,growthBoundConfirmed:true,accountUsageFreshAndComplete:true,accountBytes:5000000,remainingReadRows:1000000,remainingWriteRows:100000,growth:{[P]:{rollbackGrowthBound:100,hourlyArrivalBound:100},[C]:{rollbackGrowthBound:100,hourlyArrivalBound:100}}});
- const args={attemptId,journalPath:path,token:'mock-token-not-a-real-credential',authorize:auth,operationalEvidence:proof,clock,send};
+ const args={attemptId,simulation:true,journalPath:path,token:'mock-token-not-a-real-credential',authorize:auth,operationalEvidence:proof,clock,send};
  return {args,layouts,calls,path,run:(role,direction,extra={})=>executeCounterStep({...args,role,direction,...extra}),writes:()=>calls.filter(x=>x.write).length};
 }
 try{

@@ -7,6 +7,7 @@ import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {ADMISSION_SNAPSHOT_SQL,actualLayout,boundedMigrationBatch,LIMITS} from './auth-counter-rollout-admission-20261201.mjs';
+import {isCounterRemoteJournal} from './auth-counter-git-journal-20261201.mjs';
 import {createCounterIndex} from './auth-counter-layout-migration-20261201.mjs';
 const ACCOUNT='e1a30fc9ef497fda1d34f4ab3dc1da45';
 const IDS=Object.freeze({'preview-rate':'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f',canonical:'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b'});
@@ -45,8 +46,18 @@ async function withJournal(path,fn){
   finally{rmdirSync(lock);syncDir(path);}
  });
 }
-// An authenticated persistent adapter is optional; it must reserve ownership
-// and durably acknowledge every save before resolving. No local fallback.
+// Production accepts only an adapter built from the fixed GitHub transport.
+// Explicit simulation may use local/mock persistence and injected mock HTTP,
+// but never receives a production URL or credential.
+function executionMode(journal,simulation,send){
+ if(simulation===true){
+  assert.ok(typeof send==='function'&&send!==globalThis.fetch,'EXPLICIT_MOCK_HTTP_REQUIRED');
+  return;
+ }
+ assert.ok(simulation===undefined||simulation===false,'INVALID_EXECUTION_MODE');
+ assert.ok(isCounterRemoteJournal(journal),'REMOTE_GITHUB_JOURNAL_REQUIRED');
+ assert.ok(send===undefined,'LIVE_HTTP_OVERRIDE_FORBIDDEN');
+}
 function withExecutionJournal(journal,path,attemptId,fn){
  if(journal===undefined)return withJournal(path,fn);
  assert.ok(journal&&typeof journal.withJournal==='function','PERSISTENT_JOURNAL_REQUIRED');
@@ -62,7 +73,8 @@ function currentProof(p,clock){
 // kernel lock cannot be displaced. Do not mix legacy and new executors:
 // launcher must also verify that all old executors are stopped and fenced.
 // Preserve pending exactly; remote outcome is resolved only by reconcile.
-export async function takeoverCounterJournal({attemptId,journalPath,authorize,verifyTakeover,clock=Date.now}){
+export async function takeoverCounterJournal({attemptId,journalPath,authorize,verifyTakeover,clock=Date.now,simulation}){
+ assert.equal(simulation,true,'LOCAL_TAKEOVER_SIMULATION_ONLY');
  assert.ok(typeof authorize==='function'&&typeof verifyTakeover==='function'&&typeof attemptId==='string'&&/^[a-zA-Z0-9_-]{8,100}$/.test(attemptId),'TRUSTED_TAKEOVER_REQUIRED');
  assert.equal(await authorize(Object.freeze({attemptId,action:'takeover-crash-marker',account:ACCOUNT})),true,'TAKEOVER_NOT_AUTHORIZED');
  return withMutex(journalPath,async()=>{
@@ -85,11 +97,13 @@ function readResult(result){
  assert.ok(result?.success===true&&result.meta?.rows_written===0&&int(result.meta?.rows_read)&&Array.isArray(result.results)&&result.results.length===1,'READ_RESULT_INVALID');
  return result.results[0];
 }
-function createApi(token,send){
+function createApi(token,send,simulation){
+ if(simulation===true)token='simulation-no-live-credential';
+ else send=globalThis.fetch;
  assert.ok(typeof token==='string'&&token.length>=20&&typeof send==='function','CREDENTIAL_REQUIRED');
  return async(role,body)=>{
   assert.ok(own(IDS,role),'ROLE_SCOPE');
-  const url='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/d1/database/'+IDS[role]+(body?'/query':'');
+  const url=(simulation===true?'https://pr1508.invalid':'https://api.cloudflare.com')+'/client/v4/accounts/'+ACCOUNT+'/d1/database/'+IDS[role]+(body?'/query':'');
   const res=await send(url,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Cache-Control':'no-cache'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)});
   const j=await res.json();assert.ok(res.ok&&j.success===true&&!j.errors?.length,'D1_RESPONSE_UNKNOWN');
   return j.result;
@@ -131,7 +145,8 @@ function outcome(before,after,pending){
 // Authorization and evidence are NOT inferred from env vars, local booleans,
 // analytics, or this module. The trusted launcher must verify external proofs.
 // A separately approved invocation authorizes exactly one step.
-export async function executeCounterStep({role,direction,attemptId,journalPath,journal,token,authorize,operationalEvidence,clock=Date.now,send=fetch}){
+export async function executeCounterStep({role,direction,attemptId,journalPath,journal,token,authorize,operationalEvidence,clock=Date.now,send,simulation}){
+ executionMode(journal,simulation,send);
  assert.ok(own(IDS,role)&&['forward','rollback'].includes(direction)&&typeof attemptId==='string'&&/^[a-zA-Z0-9_-]{8,100}$/.test(attemptId),'STEP_IDENTITY');
  assert.ok(typeof authorize==='function'&&typeof operationalEvidence==='function','TRUSTED_LAUNCHER_REQUIRED');
  const step=Object.freeze({role,direction,attemptId,account:ACCOUNT,databaseId:IDS[role]});
@@ -139,7 +154,7 @@ export async function executeCounterStep({role,direction,attemptId,journalPath,j
  return withExecutionJournal(journal,journalPath,attemptId,async(load,save)=>{
   let j=await load();
   if(j){validateJournal(j,attemptId);assert.ok(!j.pending,'PENDING_OUTCOME_RECONCILIATION_REQUIRED');}
-  const api=createApi(token,send),before=await snapshot(api,clock);
+  const api=createApi(token,send,simulation),before=await snapshot(api,clock);
   const now=clock();
   if(!j){
    const initial=ROLES.every(r=>before.find(d=>d.role===r).layout==='rowid');
@@ -159,6 +174,8 @@ export async function executeCounterStep({role,direction,attemptId,journalPath,j
   // Persist before any write, and make rollback a one-way recovery mode.
   j={...j,mode:direction==='rollback'?'recovery-only':j.mode,pending:{stepId:randomUUID(),role,direction,before,startedAt:clock()}};
   await save(j);
+  // Re-read exact acknowledged ownership and pending just before dispatch.
+  assert.deepEqual(await load(),j,'PENDING_JOURNAL_ACK_UNVERIFIED');
   // No catch/retry of uncertain mutations. A crash, timeout, malformed
   // response, exceeded bound or postcheck failure retains the pending record.
   const start=clock(),result=await api(role,{batch});
@@ -178,11 +195,12 @@ export async function executeCounterStep({role,direction,attemptId,journalPath,j
 // Read-only observation of uncertain outcome; NEVER clears pending or retries.
 // A trusted operator must separately prove no in-flight request remains,
 // reconcile actual state and approve any further operation.
-export async function inspectPendingCounterStep({attemptId,journalPath,journal,token,authorize,clock=Date.now,send=fetch}){
+export async function inspectPendingCounterStep({attemptId,journalPath,journal,token,authorize,clock=Date.now,send,simulation}){
+ executionMode(journal,simulation,send);
  assert.equal(await authorize(Object.freeze({attemptId,action:'inspect-pending',account:ACCOUNT})),true,'INSPECTION_NOT_AUTHORIZED');
  return withExecutionJournal(journal,journalPath,attemptId,async(load)=>{
   const j=validateJournal(await load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
-  const after=await snapshot(createApi(token,send),clock),before=j.pending.before;
+  const after=await snapshot(createApi(token,send,simulation),clock),before=j.pending.before;
   const status=outcome(before,after,j.pending);
   return {status:status==='COMMIT_CONFIRMED'?'POSSIBLE_COMMIT':status==='NO_CHANGE_CONFIRMED'?'POSSIBLE_NO_CHANGE':'UNKNOWN',layouts:shape(after),pendingRetained:true};
  });
@@ -192,12 +210,13 @@ export async function inspectPendingCounterStep({attemptId,journalPath,journal,t
 // execution. The trusted launcher MUST verify request drain and external
 // fencing, and independently confirm atomic data integrity before returning
 // the attestation. Matching aggregates alone are not proof of data integrity.
-export async function reconcilePendingCounterStep({attemptId,journalPath,journal,token,authorize,verifyReconciliation,clock=Date.now,send=fetch}){
+export async function reconcilePendingCounterStep({attemptId,journalPath,journal,token,authorize,verifyReconciliation,clock=Date.now,send,simulation}){
+ executionMode(journal,simulation,send);
  assert.ok(typeof verifyReconciliation==='function','TRUSTED_RECONCILIATION_REQUIRED');
  assert.equal(await authorize(Object.freeze({attemptId,action:'reconcile-recovery-only',account:ACCOUNT})),true,'RECONCILIATION_NOT_AUTHORIZED');
  return withExecutionJournal(journal,journalPath,attemptId,async(load,save)=>{
   const j=validateJournal(await load(),attemptId);assert.ok(j.pending,'NO_PENDING_STEP');
-  const pending=j.pending,before=pending.before,api=createApi(token,send),{role,direction}=pending,stepId=pendingId(pending);
+  const pending=j.pending,before=pending.before,api=createApi(token,send,simulation),{role,direction}=pending,stepId=pendingId(pending);
   const observed=await snapshot(api,clock),status=outcome(before,observed,pending);
   assert.ok(status,'UNRESOLVED_ACTUAL_STATE');
   const proof=await verifyReconciliation({attemptId,stepId,pending,observed,proposedStatus:status});

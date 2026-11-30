@@ -32,7 +32,7 @@ function fixture(mode='normal'){
  };
  const auth=async()=>true;
  const operationalEvidence=async()=>({asOf:clock(),inventoryComplete:true,compatibleVersionsConfirmed:true,exclusiveMigrationWindowConfirmed:true,temporarySpaceAndQuotaConfirmed:true,cleanupOwnerRuntimeConfirmed:true,growthBoundConfirmed:true,accountUsageFreshAndComplete:true,accountBytes:5000000,remainingReadRows:1000000,remainingWriteRows:100000,growth:{[P]:{rollbackGrowthBound:100,hourlyArrivalBound:100},[C]:{rollbackGrowthBound:100,hourlyArrivalBound:100}}});
- const args={attemptId,token:'mock-token-not-real-credential',authorize:auth,operationalEvidence,clock,send};
+ const args={attemptId,simulation:true,token:'mock-token-not-real-credential',authorize:auth,operationalEvidence,clock,send};
  const proof=q=>({...q,requestDrained:true,previousExecutorTerminated:true,exclusiveMigrationWindowConfirmed:true,atomicIntegrityConfirmed:true,status:q.proposedStatus,evidenceId:'fixture-proof',fenceId:'fixture-fence',asOf:clock(),fenceValidUntil:tick+60000});
  return {adapter,args,proof,remote:()=>clone(remote),writes:()=>writes,fail:n=>{failAppendAt=n;},run:(role,direction,journal=adapter())=>executeCounterStep({...args,journal,role,direction})};
 }

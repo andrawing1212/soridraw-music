@@ -55,3 +55,7 @@
 - 최종 독립 감사 e28431c0의 SQL/admission/복구 판정은 변경하지 않으며, 저장 경로에만 명시적 비동기 adapter를 추가한다. 기존 로컬 저장 기본 경로 유지. APP738의 non-force append/CAS/read-back 패턴을 별도 refs/heads/journal/pr1508-auth-counter에 적용; 기존 Hosting 저널은 접근/변경 금지.
 - 실행자 예약 및 pending 기록의 원격 저장 확인 전에 D1 배치 dispatch 불가. 응답/저널 ACK 불명확·runner 종료 시 owned 유지. 별도 승인된 실제 이전 실행 종료/원격 요청 drain/external fence 확인 후 CAS 인계, pending 보존 및 recovery-only. 처음 저장 전 장애는 새 forward 금지 tombstone. 자동 reset/retry/force push 없음.
 - 신규 전용 ref는 초기화하지 않음. 기존 GitHub 인증의 해당 ref 쓰기 권한과 브랜치 보호, 신뢰 launcher 및 실제 external fence/운영 proof 검증은 여전히 미확인. 활성 secret workflow/CLI 없음. 모의 CAS/HTTP 검증만 수행. 추가 서버/유료 자원/공유 서버 변경 없음.
+
+### 영속 기록 독립 감사 2건 보완
+- 운영 기본 경로는 고정 GitHub transport에서 생성된 원격 adapter만 허용. local/mock은 simulation:true, 명시적 mock HTTP, .invalid URL 및 비운영 credential로 격리. 배치 직전 pending 및 원격 소유권 재확인. 로컬 takeover는 simulation 전용.
+- 전용 ref 갱신은 exact expected parent lease 및 단일 직계 자식 검증으로 제한. 브랜치 삭제/되감기/경쟁 변경 시 거부하며 초기화 또는 강제 복원하지 않는다. 기존 Hosting ref 미변경. 실제 GitHub 초기화, launcher 연결, 운영 권한/외부 fence 확인은 별도 승인 전 HOLD.

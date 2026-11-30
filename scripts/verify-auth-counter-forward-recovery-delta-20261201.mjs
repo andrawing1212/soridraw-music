@@ -16,7 +16,7 @@ function fixture(path,{preview=R,canonical=R,otherRows=53,mode='normal'}={}){
  let writes=0,reads=0;
  const send=async(url,opt)=>{
   const role=url.includes('aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f')?P:C;
-  assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/d1/database/'+(role===P?'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f':'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b')+(opt.body?'/query':''));
+  assert.equal(url,'https://pr1508.invalid/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/d1/database/'+(role===P?'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f':'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b')+(opt.body?'/query':''));
   const body=opt.body?JSON.parse(opt.body):null;
   const ok=result=>({ok:true,json:async()=>({success:true,result})});
   const row=x=>({success:true,meta:{rows_written:0,rows_read:1},results:[x]});
@@ -35,7 +35,7 @@ function fixture(path,{preview=R,canonical=R,otherRows=53,mode='normal'}={}){
  };
  const auth=async()=>true;
  const operationalEvidence=async()=>({asOf:clock(),inventoryComplete:true,compatibleVersionsConfirmed:true,exclusiveMigrationWindowConfirmed:true,temporarySpaceAndQuotaConfirmed:true,cleanupOwnerRuntimeConfirmed:true,growthBoundConfirmed:true,accountUsageFreshAndComplete:true,accountBytes:5000000,remainingReadRows:1000000,remainingWriteRows:100000,growth:{[P]:{rollbackGrowthBound:100,hourlyArrivalBound:100},[C]:{rollbackGrowthBound:100,hourlyArrivalBound:100}}});
- const args={attemptId,journalPath:path,token:'mock-token-not-real-credential',authorize:auth,operationalEvidence,clock,send};
+ const args={attemptId,simulation:true,journalPath:path,token:'mock-token-not-real-credential',authorize:auth,operationalEvidence,clock,send};
  const proof=({attemptId,stepId,proposedStatus})=>({attemptId,stepId,status:proposedStatus,requestDrained:true,exclusiveMigrationWindowConfirmed:true,atomicIntegrityConfirmed:true,previousExecutorTerminated:true,evidenceId:'fixture-proof',fenceId:'fixture-fence',asOf:clock(),fenceValidUntil:time+60000});
  return {args,layouts,rows,indexes,proof,writes:()=>writes,reads:()=>reads,run:(role,direction,extra={})=>executeCounterStep({...args,role,direction,...extra}),inspect:()=>inspectPendingCounterStep(args),reconcile:fn=>reconcilePendingCounterStep({...args,verifyReconciliation:fn}),takeover:fn=>takeoverCounterJournal({...args,verifyTakeover:fn})};
 }

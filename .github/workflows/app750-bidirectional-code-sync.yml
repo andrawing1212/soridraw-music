@@ -128,6 +128,7 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
           token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/firebase.hosting.readonly
           create_credentials_file: false
           export_environment_variables: false
       - name: Create exact one-commit sync branch (not deployed)

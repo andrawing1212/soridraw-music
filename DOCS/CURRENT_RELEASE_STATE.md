@@ -1,3 +1,11 @@
+## CURRENT — PR #1507 withdrawn; strict auth quota preserved (2026-11-30 KST)
+
+- Director authorized fixing only the quota regression while preserving security/cost; no server application or production deployment. PR #1507 closed unmerged at 044451ceec9d3ed8acd3f0d478820bb783d64b4c; candidate and historical test retained in GitHub. No application code, active Worker, IAM, data, Hosting or TEST change. Existing 30/600s policy remains intact. #46437762360 synthetic PASS retained, no replay.
+- Cloudflare official Rate Limiting documentation (updated 2026-11-12, https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/): 10/60-second windows only, approximate per-location accounting, even shared keys/namespaces not a strict cross-location limit. Strict equivalent quota needs coordinated state; merely changing the edge threshold/weight cannot fix the regression. Do not reopen the same approximate-only candidate, change security policy without approval, or shift costs to another store and call it zero cost.
+- Auth-cost issue is not resolved: old internal /auth-test rate counter can write to canonical D1. No new runtime cost measurement; full release evidence remains HOLD. Next meaningful decision is whether a separately scoped design can eliminate redundant internal quota counting while preserving route-specific abuse protection and exact public auth quota, or whether strict quota state must be retained with a measured and explicitly approved cost policy. No further repeated audits of #1507. Existing release/rollback, backend parity, and Rules evidence remains valid absent drift. Production Hosting still requires final approval and gate PASS.
+
+---
+
 ## CURRENT — internal authentication D1-free source candidate PASS / policy review HOLD (2026-11-30 KST)
 
 - Director approved only minimum auth write fix + verification; existing security/rate limits protected; actual shared backend application and production Hosting separately approved. [Draft PR #1507](https://github.com/andrawing1212/soridraw-music/pull/1507) head 044451ceec9d3ed8acd3f0d478820bb783d64b4c, base 4d9c9678f4e71847fdc5a20e70f131db5cb2f4a8. No merge or activation. Two candidate patch/test scripts and scoped branch workflow only; existing live source unchanged.

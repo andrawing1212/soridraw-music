@@ -414,25 +414,32 @@ await Promise.all([client.client354('overlay-viewer','target',false,orderedReque
 assert.equal(revision,3);
 const conflict = async () => { throw Object.assign(Error('conflict'),{ code:'FOLLOW_REVISION_CONFLICT' }); };
 await assert.rejects(client.client354('overlay-viewer','target',false,conflict), { code:'FOLLOW_REVISION_CONFLICT' });
-// APP722: a fresh authenticated follow-state GET already contains the pair
-// revision. The first mutation must not send a rejected legacy request OR
-// issue a second follow-state GET. Legacy/unverified and stale hints still
-// follow the original safe negotiation.
+// APP722 still avoids a rejected legacy probe when the protocol is known.
+// APP507 fix: the first-view pair revision cannot authorize a later mutation
+// after another device changed the edge. Every NEW ordered operation uses
+// one exact current pair GET; an uncertain replay keeps its original ID.
 const seededCalls722 = [];
 client.prime722('first-viewer-722','target',354,7);
 client.prime722('first-viewer-722','target',354,6); // never regress a known hint
 await client.client354('first-viewer-722','target',true,async (path,init)=>{
   seededCalls722.push([path,init]);
+  if(path.endsWith('/follow-state')){
+    assert.equal(init.cache,'no-store');
+    return {data:{followProtocol:354,followRevision:10}};
+  }
   assert.equal(path.endsWith('/follow'),true);
   assert.equal(init.method,'PUT');
-  assert.equal(JSON.parse(init.body).followExpectedRevision,7);
-  return {data:{revision:8}};
+  assert.equal(JSON.parse(init.body).followExpectedRevision,10,
+    'first mobile click must not reuse revision 7 after PC revision 10');
+  return {data:{revision:11}};
 });
-assert.equal(seededCalls722.length,1,'APP722 first follow added a rejected probe or redundant GET');
+assert.equal(seededCalls722.length,2,'one fresh exact GET and one ordered write, no rejected probe');
 client.prime722('first-viewer-722','target',354,1); // cannot undo confirmed revision
 await client.client354('first-viewer-722','target',false,async (path,init)=>{
-  assert.equal(JSON.parse(init.body).followExpectedRevision,8);
-  return {data:{revision:9}};
+  if(path.endsWith('/follow-state'))return {data:{followProtocol:354,followRevision:13}};
+  assert.equal(JSON.parse(init.body).followExpectedRevision,13,
+    'later mobile click must use new PC revision');
+  return {data:{revision:14}};
 });
 const legacy722=[];
 client.prime722('legacy-viewer-722','target',0,4);
@@ -449,7 +456,36 @@ assert.ok(guardedSource722.indexOf('if(pending681)return result;') <
   guardedSource722.indexOf('primeExploreFollowRevision722('));
 assert.ok(guardedSource722.indexOf('if(followGeneration681(user.uid)!==startedGeneration681)') <
   guardedSource722.indexOf('primeExploreFollowRevision722('));
-console.log('APP722_FIRST_FOLLOW_NO_REJECTED_PROBE_OR_DUPLICATE_GET=PASS');
+console.log('APP507_CURRENT_PAIR_REVISION_PC_MOBILE_FOLLOW_UNFOLLOW=PASS');
+console.log('APP722_FIRST_FOLLOW_NO_REJECTED_PROBE_EXACT_CURRENT_GET=PASS');
+
+// A real ambiguous failure can leave an ordered request in memory. The
+// already-existing exact recovery GET may prove that the pair advanced;
+// it must retire only that obsolete operation, never send a mutation.
+const recoverCalls=[];
+client.prime722('recover-mobile','target',354,20);
+let recoveryRevision=20,failedOpId='';
+const recoverRequest=async(path,init)=>{
+  recoverCalls.push([path,init]);
+  if(path.endsWith('/follow-state'))
+    return {data:{followProtocol:354,followRevision:recoveryRevision}};
+  const op=JSON.parse(init.body);
+  if(!failedOpId){
+    failedOpId=op.followOperationId;
+    recoveryRevision=21; // another device won before this operation reached CAS
+    throw new TypeError('Failed to fetch');
+  }
+  assert.notEqual(op.followOperationId,failedOpId);
+  assert.equal(op.followExpectedRevision,21);
+  return {data:{revision:22}};
+};
+await assert.rejects(client.client354('recover-mobile','target',false,recoverRequest),/Failed to fetch/);
+const beforeRecovery= recoverCalls.length;
+client.prime722('recover-mobile','target',354,21);
+assert.equal(recoverCalls.length,beforeRecovery,'verified recovery read must never write');
+await client.client354('recover-mobile','target',false,recoverRequest);
+assert.equal(recoverCalls.length,beforeRecovery+2);
+console.log('APP507_VERIFIED_NEWER_RECOVERY_RETIRES_STALE_PENDING_WITHOUT_AUTO_WRITE=PASS');
 await verifyFollowStateReadCandidate717({ fixture, cutover, source });
 await verifyFollowMutationReadCandidate718({ fixture, cutover, source, id });
 await verifyFollowMembershipCandidate719({ fixture, cutover, source });

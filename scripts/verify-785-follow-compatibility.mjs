@@ -93,12 +93,12 @@ try{
  assert.equal(writerCalls,5);
  assert.equal(followStateReads,1);
  assert.equal(readyCalls,2);
- // Subsequent client action uses a new ordered ID and no first probe/read.
+ // Subsequent action uses one exact pair read and a new ordered ID, no probe.
  payload=await sendClient('qa785NewUser',owner,false,clientFetch);
  assert.equal(payload.data.isFollowing,false);
  assert.equal(changed,6);
  assert.equal(writerCalls,6);
- assert.equal(followStateReads,1);
+ assert.equal(followStateReads,2);
  assert.equal(readyCalls,2);
  // Old app remains supported while compatibility mode is still active.
  const oldAgain=await call('PUT',undefined,'application/json');

@@ -106,3 +106,40 @@ const reverseGit=(bin,args)=>args[0]==='rev-parse'?(args[1].endsWith('/productio
 assert.throws(()=>prepareApp750Sync({origin:'production',sourceSha:A,sourceParentSha:B,destinationSha:C,dryRun:true,git:reverseGit}),/REVERSE_LIVE_PROVENANCE_REQUIRED/);
 assert.equal(prepareApp750Sync({origin:'production',sourceSha:A,sourceParentSha:B,destinationSha:C,dryRun:true,git:reverseGit,reverseProof:verifyReverseReleaseProof(reverseArgs)}).destination,'preview');
 console.log('APP750_REVERSE_EXACT_LIVE_PROVENANCE_AND_LEGACY_HOLD=PASS_SYNTHETIC');
+
+// Real local Git rehearsal: a production-only delta is applied on top of
+// unrelated newer PREVIEW content; conflicting same-path edits remain intact.
+const revRoot=mkdtempSync(join(tmpdir(),'app750-reverse-'));
+try{
+ const remote=join(revRoot,'remote.git'),cwd=join(revRoot,'work');
+ git(revRoot,'init','-q','--bare',remote);git(revRoot,'clone','-q',remote,cwd);
+ git(cwd,'config','user.name','QA');git(cwd,'config','user.email','qa@invalid');
+ mkdirSync(join(cwd,'src'),{recursive:true});
+ writeFileSync(join(cwd,'src','card.tsx'),'original');
+ git(cwd,'add','.');git(cwd,'commit','-qm','base');
+ const base=git(cwd,'rev-parse','HEAD');
+ git(cwd,'branch','-M','production');git(cwd,'push','-q','origin','production');
+ git(cwd,'branch','preview',base);
+ git(cwd,'branch','hosting-release-journal',base);git(cwd,'push','-q','origin','hosting-release-journal');
+ writeFileSync(join(cwd,'src','card.tsx'),'production hotfix');
+ git(cwd,'add','.');git(cwd,'commit','-qm','hotfix');
+ const source=git(cwd,'rev-parse','HEAD');git(cwd,'push','-q','origin','production');
+ git(cwd,'switch','preview');writeFileSync(join(cwd,'src','new-feature.tsx'),'unfinished preview');
+ git(cwd,'add','.');git(cwd,'commit','-qm','preview feature');
+ const dest=git(cwd,'rev-parse','HEAD');git(cwd,'push','-q','origin','preview');
+ git(cwd,'fetch','-q','origin','production','preview');
+ const repoGit=(bin,args)=>execFileSync(bin,args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+ const proof={sourceSha:source,destinationSha:dest,journalSha:base,productionReceiptSha:base};
+ const out=prepareApp750Sync({origin:'production',sourceSha:source,sourceParentSha:base,destinationSha:dest,reverseProof:proof,git:repoGit});
+ assert.equal(git(cwd,'show',out.createdCommit+':src/card.tsx'),'production hotfix');
+ assert.equal(git(cwd,'show',out.createdCommit+':src/new-feature.tsx'),'unfinished preview');
+ assert.equal(git(cwd,'rev-parse',out.createdCommit+'^'),dest);
+ assert.equal(git(cwd,'ls-remote','origin','refs/heads/preview').split(/\s+/)[0],dest);
+ assert.equal(git(cwd,'ls-remote','origin','refs/heads/production').split(/\s+/)[0],source);
+ git(cwd,'switch','preview');writeFileSync(join(cwd,'src','card.tsx'),'newer preview edit');
+ git(cwd,'add','.');git(cwd,'commit','-qm','conflicting preview edit');
+ const conflict=git(cwd,'rev-parse','HEAD');git(cwd,'push','-q','origin','preview');git(cwd,'fetch','-q','origin','preview');
+ assert.throws(()=>prepareApp750Sync({origin:'production',sourceSha:source,sourceParentSha:base,destinationSha:conflict,reverseProof:{...proof,destinationSha:conflict},git:repoGit}),/REVERSE_TARGET_PATH_DIVERGED/);
+ assert.equal(git(cwd,'show',conflict+':src/card.tsx'),'newer preview edit');
+ console.log('APP750_REVERSE_LOCAL_GIT_DELTA_PRESERVES_PREVIEW_AND_CONFLICT_HOLD=PASS');
+}finally{rmSync(revRoot,{recursive:true,force:true})}

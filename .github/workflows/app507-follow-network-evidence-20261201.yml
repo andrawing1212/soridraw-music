@@ -1,4 +1,4 @@
-name: APP507 candidate against exact active follow precommit (isolated)
+name: APP507 latest follow sync and metering evidence (read only)
 on:
   push:
     branches: [qa/app507-follow-network-evidence-20261201]
@@ -12,128 +12,67 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 08dbcecb449120ef85d4b7f515c80629fd4b8b5c
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-      - name: Execute exact candidate and active PREVIEW precommit module on synthetic fixtures
+      - name: Read narrow PREVIEW invocation window and verify public preflight without credentials
         shell: bash
         run: |
-          node --experimental-strip-types --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import {createHash} from 'node:crypto';
-          const account='e1a30fc9ef497fda1d34f4ab3dc1da45',service='soridraw-explore-preview';
+          node --input-type=module <<'NODE'
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const service='soridraw-explore-preview';
           const token=process.env.CLOUDFLARE_API_TOKEN;
-          if(!token||process.env.GITHUB_REF!=='refs/heads/qa/app507-follow-network-evidence-20261201')throw Error('wrong context');
           const root='https://api.cloudflare.com/client/v4/accounts/'+account+'/';
-          const get=async path=>{const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(20000)});const j=await r.json();if(!r.ok||j.success===false)throw Error('metadata unavailable '+r.status);return j.result};
-          const d=await get('workers/scripts/'+service+'/deployments?per_page=1');
-          const versions=d.deployments[0].versions;
-          assert.equal(versions.length,1);assert.equal(Number(versions[0].percentage),100);
-          const active=versions[0].version_id;
-          assert.equal(active,'0c437089-d431-4ab4-b872-27029c906048','active changed since incident evidence');
-          const v=await get('workers/workers/'+service+'/versions/'+active+'?include=modules');
-          const mods=v.modules||[];
-          const mod=mods.find(x=>/owner-follow-precommit-557\.mjs$/.test(x.name));
-          assert.ok(mod?.content_base64);
-          const source=Buffer.from(mod.content_base64,'base64').toString('utf8');
-          console.log('ACTIVE_PRECOMMIT '+JSON.stringify({version:active,module:mod.name,sha256:createHash('sha256').update(source).digest('hex'),staleBranch:source.includes("fail('intent-revision-stale')"),corsErrorHeader:source.slice(0,source.indexOf('const readJson')).includes('Access-Control-Allow-Origin')}));
-          const entry=mods.find(x=>/owner-follow-entry.*\.mjs$/.test(x.name));
-          if(entry?.content_base64){
-            const s=Buffer.from(entry.content_base64,'base64').toString('utf8');
-            console.log('ACTIVE_ENTRY '+JSON.stringify({module:entry.name,sha256:createHash('sha256').update(s).digest('hex'),precommitInvoked:s.includes('runOwnerFollowPrecommit557'),responseCorsWrapper:/new Headers\(.*response\.headers|headers\.set\(["']Access-Control-Allow-Origin/i.test(s)}));
+          const target='https://soridraw-explore-preview.andrawing1212.workers.dev/v1/profiles/qa_nonexistent_follow_probe/follow';
+          if(process.env.GITHUB_REF!=='refs/heads/qa/app507-follow-network-evidence-20261201')throw Error('wrong branch');
+          for(const method of ['PUT','DELETE']){
+            try{
+              const res=await fetch(target,{method:'OPTIONS',headers:{Origin:'https://preview.soridraw.com','Access-Control-Request-Method':method,'Access-Control-Request-Headers':'authorization,content-type,x-firebase-appcheck'},redirect:'manual',signal:AbortSignal.timeout(15000)});
+              console.log('PREFLIGHT '+JSON.stringify({method,status:res.status,origin:res.headers.get('access-control-allow-origin'),methods:res.headers.get('access-control-allow-methods'),headers:res.headers.get('access-control-allow-headers')}));
+            }catch(e){console.log('PREFLIGHT_TRANSPORT_FAILURE '+method+' '+e.name);}
           }
-          // Exact source is fetched from the approved active project. It is
-          // standalone (no imports); execute with ONLY in-memory D1/R2/reserve.
-          assert.ok(!/^\s*import\s/m.test(source),'standalone precommit module required');
-          const {runOwnerFollowPrecommit557}=await import('data:text/javascript;base64,'+mod.content_base64);
-          const actor='synthetic_actor',owner='synthetic_owner',cutover='synthetic_cutover';
-          const manifest={relationMode:'overlay348',writeMode:'active',profileCountsR2Exact:true,crashConsistentWriter354:true,orderedClientRequests354:true,legacyRelationWritersFrozen:true,legacyCounterWritersFrozen:true,cutoverToken:cutover};
-          const intent={token:cutover,actor,target:owner,id:'previous_pc_operation_123',expectedRevision:100,revision:200,following:true,settled:true};
-          const profile={revision:9,body:{data:{profile:{uid:owner}}},followSync354:{token:cutover,exact:true,pending:{}}};
-          let reads=0,reservations=0,canonical=0;
-          const env={SORIDRAW_ENVIRONMENT:'preview',SORIDRAW_OWNER_FOLLOW_W2_PUSH_555:'1',SORIDRAW_PUBLIC_FOLLOW_UNENROLLED_680:'1',
-            DB:{prepare:()=>({bind:()=>({first:async()=>({epoch:'a'.repeat(32),baseline:1,override_following:1})})})},
-            PROFILE_MEDIA:{get:async k=>{reads++;const value=k.includes('cutover-v348')?manifest:k.includes('follow-intents-v354')?intent:k.includes('shared-profile')?profile:null;return value?{text:async()=>JSON.stringify(value)}:null;}}};
-          const call=revision=>runOwnerFollowPrecommit557({request:new Request('https://example.invalid/v1/profiles/'+owner+'/follow',{method:'DELETE',headers:{Origin:'https://preview.soridraw.com','Content-Type':'application/json'},body:JSON.stringify({followOperationId:'new_mobile_operation_123',followExpectedRevision:revision})}),env,enabled:true,publicWithoutEpoch:true,authenticate:async()=>({ok:true,uid:actor}),reserve:async()=>{reservations++;return {ok:true}},callCanonical:async()=>{canonical++;return Response.json({ok:true},{status:200,headers:{'Access-Control-Allow-Origin':'https://preview.soridraw.com'}})}});
-          const stale=await call(100),body=await stale.json();
-          console.log('REPRO_STALE_PC_MOBILE '+JSON.stringify({status:stale.status,code:body.error?.code,detail:body.error?.detail,cors:stale.headers.get('access-control-allow-origin'),reservations,canonical}));
-          assert.equal(stale.status,503);assert.equal(body.error?.detail,'intent-revision-stale');assert.equal(stale.headers.get('access-control-allow-origin'),null);assert.equal(reservations,0);assert.equal(canonical,0);
-          const fresh=await call(200);
-          assert.equal(fresh.status,200);assert.equal(reservations,1);assert.equal(canonical,1);
-          console.log('REPRO_FRESH_EXACT_REVISION '+JSON.stringify({status:fresh.status,reservations,canonical}));
-          console.log('EXACT_ACTIVE_PRECOMMIT_STALE_REVISION_503_WITHOUT_CORS=PASS');
-          // Use separate browser-module instances against the same exact
-          // active server precommit. Only fake D1/R2/reserve/canonical are
-          // substituted; real user storage and authenticated writes are absent.
-          const pc=await import('./src/services/exploreFollowOrdering354.ts?pc');
-          const mobile=await import('./src/services/exploreFollowOrdering354.ts?mobile');
-          const pair={following:true,revision:100,intent:{...intent,revision:100,expectedRevision:99}};
-          let pairGets=0,pairWrites=0,pairChanged=0,pairReservations=0,dropNextAck=false,conflictNext=false;
-          const virtual={...env,
-            DB:{prepare:()=>({bind:()=>({first:async()=>({epoch:'a'.repeat(32),baseline:1,override_following:pair.following?1:0})})})},
-            PROFILE_MEDIA:{get:async key=>{
-              const value=key.includes('cutover-v348')?manifest:key.includes('follow-intents-v354')?pair.intent:key.includes('shared-profile')?{...profile,revision:pair.revision}:null;
-              return value?{text:async()=>JSON.stringify(value)}:null;
-            }}};
-          const request=async(path,init={})=>{
-            if(path.endsWith('/follow-state')){
-              pairGets++;
-              assert.equal(init.cache,'no-store');
-              return {data:{followProtocol:354,followRevision:pair.revision,following:pair.following}};
-            }
-            pairWrites++;
-            const op=JSON.parse(init.body);
-            if(conflictNext){
-              conflictNext=false;
-              pair.revision++;
-              pair.intent={...pair.intent,id:'concurrent_other_device_123',revision:pair.revision,expectedRevision:pair.revision-1,following:pair.following,settled:true};
-            }
-            const req=new Request('https://example.invalid'+path,{method:init.method,headers:{Origin:'https://preview.soridraw.com','Content-Type':'application/json'},body:init.body});
-            const out=await runOwnerFollowPrecommit557({request:req,env:virtual,enabled:true,publicWithoutEpoch:true,authenticate:async()=>({ok:true,uid:actor}),reserve:async()=>{pairReservations++;return {ok:true}},callCanonical:async()=>{
-              if(pair.intent?.id===op.followOperationId){
-                assert.equal(op.followExpectedRevision,pair.intent.expectedRevision);
-                return Response.json({ok:true,data:{revision:pair.intent.revision,following:pair.following}},{headers:{'Access-Control-Allow-Origin':'https://preview.soridraw.com'}});
-              }
-              assert.equal(op.followExpectedRevision,pair.revision);
-              const desired=init.method==='PUT';
-              if(desired!==pair.following)pairChanged++;
-              pair.following=desired;pair.revision++;
-              pair.intent={token:cutover,actor,target:owner,id:op.followOperationId,expectedRevision:op.followExpectedRevision,revision:pair.revision,following:desired,settled:true};
-              return Response.json({ok:true,data:{revision:pair.revision,following:desired}},{headers:{'Access-Control-Allow-Origin':'https://preview.soridraw.com'}});
-            }});
-            if(!out.headers.get('access-control-allow-origin'))throw new TypeError('Failed to fetch');
-            assert.equal(out.status,200);
-            if(dropNextAck){dropNextAck=false;throw new TypeError('Failed to fetch');}
-            return out.json();
+          if(!token){console.log('TELEMETRY_TOKEN_UNAVAILABLE');process.exit(0);}
+          const call=async(path,body)=>{
+            const res=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)});
+            const j=await res.json().catch(()=>({}));return {http:res.status,ok:res.ok&&j.success!==false,result:j.result,codes:(j.errors||[]).map(x=>x.code)};
           };
-          pc.primeExploreFollowRevision722(actor,owner,354,100);
-          mobile.primeExploreFollowRevision722(actor,owner,354,100);
-          for(const [client,desired] of [[pc,false],[pc,true],[mobile,false],[mobile,true],[pc,false]]){
-            const result=await client.requestOrderedExploreFollow354(actor,owner,desired,request);
-            assert.equal(result.data.following,desired);
-            assert.equal(pair.following,desired);
-          }
-          assert.equal(pairGets,5);assert.equal(pairWrites,5);assert.equal(pairChanged,5);assert.equal(pairReservations,5);
-          console.log('CANDIDATE_PC_MOBILE_ALTERNATING_5_OF_5=PASS');
-          dropNextAck=true;
-          await assert.rejects(mobile.requestOrderedExploreFollow354(actor,owner,true,request),/Failed to fetch/);
-          const revAfterLoss=pair.revision,reservedAfterLoss=pairReservations;
-          const replay=await mobile.requestOrderedExploreFollow354(actor,owner,true,request);
-          assert.equal(replay.data.revision,revAfterLoss);assert.equal(pair.revision,revAfterLoss);assert.equal(pairReservations,reservedAfterLoss);
-          console.log('CANDIDATE_LOST_ACK_REPLAY_SAME_ID_NO_DUPLICATE_RESERVATION=PASS');
-          conflictNext=true;
-          const beforeConflict=pairChanged,writeBeforeConflict=pairWrites;
-          await assert.rejects(pc.requestOrderedExploreFollow354(actor,owner,false,request),/Failed to fetch/);
-          assert.equal(pairChanged,beforeConflict);assert.equal(pairWrites,writeBeforeConflict+1);
-          const writesBeforeRead=pairWrites;
-          pc.primeExploreFollowRevision722(actor,owner,354,pair.revision);
-          assert.equal(pairWrites,writesBeforeRead);
-          await pc.requestOrderedExploreFollow354(actor,owner,false,request);
-          assert.equal(pair.following,false);assert.equal(pairChanged,beforeConflict+1);
-          console.log('CANDIDATE_CONFLICT_NO_AUTO_REBASE_EXACT_RECOVERY_NEXT_CLICK=PASS');
-          console.log('NO_REAL_D1_R2_AUTH_WRITE_OR_DEPLOY=PASS');
+          try{
+            const d=await call('workers/scripts/'+service+'/deployments?per_page=1');
+            console.log('ACTIVE_WORKER '+JSON.stringify({http:d.http,versions:d.result?.deployments?.[0]?.versions?.map(v=>({version:v.version_id,traffic:v.percentage}))}));
+            const settings=await call('workers/scripts/'+service+'/settings');
+            console.log('OBSERVABILITY_SETTINGS '+JSON.stringify({http:settings.http,observability:settings.result?.observability??null}));
+          }catch(e){console.log('ACTIVE_METADATA_UNAVAILABLE '+e.name);}
+          // Inspect the exact active response shape and wrapper; output only selected code markers, not user records.
+          try{
+            const d=await call('workers/scripts/'+service+'/deployments?per_page=1');
+            const id=d.result?.deployments?.[0]?.versions?.[0]?.version_id;
+            if(id!=='0c437089-d431-4ab4-b872-27029c906048')throw Error('active drift');
+            const v=await call('workers/workers/'+service+'/versions/'+id+'?include=modules');
+            for(const m of v.result?.modules||[]){
+              if(!m.content_base64)continue;
+              const src=Buffer.from(m.content_base64,'base64').toString('utf8');
+              const markers=['canonicalCounts662','actorFollowingCount','followProtocol: 354','followProtocol:354','runOwnerFollowPrecommit557','FOLLOW_REVISION_CONFLICT'];
+              const found=Object.fromEntries(markers.map(x=>[x,src.includes(x)]));
+              if(found.canonicalCounts662||found.runOwnerFollowPrecommit557){
+                console.log('ACTIVE_SHAPE '+JSON.stringify({module:m.name,found}));
+                for(const line of src.split('\n').filter(x=>x.includes('canonicalCounts662')||x.includes('actorFollowingCount:')||x.includes('followProtocol: 354')||x.includes('followProtocol:354')).slice(0,22))
+                  console.log('ACTIVE_RESPONSE_FIELD '+line.trim().replace(/[A-Za-z0-9_-]{48,}/g,'[redacted]').slice(0,220));
+              }
+            }
+          }catch(e){console.log('ACTIVE_SHAPE_UNAVAILABLE '+e.name);}
+          const window={from:Date.parse('2026-11-30T23:42:00Z'),to:Date.parse('2026-11-30T23:44:10Z')};
+          const kind=v=>{const s=String(v||'');return /(?:cpu|exceeded.*limit|1102)/i.test(s)?'RESOURCE_LIMIT':/exception|internal error|throw/i.test(s)?'EXCEPTION':/rate.limit|429/i.test(s)?'RATE_LIMIT':/cors|origin/i.test(s)?'CORS':/revision|conflict/i.test(s)?'REVISION_CONFLICT':/auth|app.?check/i.test(s)?'AUTH':/network|fetch|connection/i.test(s)?'NETWORK':'OTHER_OR_EMPTY'};
+          try{
+            const d=await call('workers/observability/telemetry/query',{queryId:'app507-follow-sync-20261201-readonly',timeframe:window,limit:150,dry:true,view:'events',parameters:{view:'events',datasets:['cloudflare-workers'],filters:[{key:'$metadata.service',operation:'eq',type:'string',value:service}]}});
+            console.log('TELEMETRY_QUERY '+JSON.stringify({http:d.http,ok:d.ok,codes:d.codes,keys:Object.keys(d.result||{})}));
+            const rows=d.result?.events?.events||d.result?.events||[];
+            console.log('TELEMETRY_COUNT '+JSON.stringify({returned:Array.isArray(rows)?rows.length:0,total:d.result?.events?.count??null}));
+            if(Array.isArray(rows))for(const row of rows){
+              const meta=row.$metadata||{},w=row.$workers||row.source?.$workers||{},src=row.source||{};
+              const event=w.event||src.event||{},req=event.request||src.request||{},resp=event.response||src.response||{};
+              const path=String(req.url||req.path||meta.path||src.url||'');
+              if(!/\/follow(?:-state)?(?:[?/#]|$)/.test(path))continue;
+              const method=String(req.method||meta.method||src.method||'');
+              const ua=String(req.headers?.['user-agent']||req.headers?.['User-Agent']||'');
+              console.log('FOLLOW_EVENT '+JSON.stringify({timestamp:row.timestamp||meta.startTime||null,route:path.includes('/follow-state')?'follow-state':'follow',method:/^(GET|PUT|DELETE|OPTIONS|POST)$/.test(method)?method:'UNKNOWN',device:/Android|iPhone|Mobile/i.test(ua)?'MOBILE':ua?'OTHER':'UNKNOWN',http:Number(resp.status||meta.statusCode||0),outcome:String(w.outcome||meta.outcome||'UNKNOWN').replace(/[^a-zA-Z_ -]/g,'').slice(0,35),category:kind([meta.error,meta.message,src.message,src.error].join(' '))}));
+            }
+          }catch(e){console.log('TELEMETRY_UNAVAILABLE '+e.name);}
+          console.log('NO_DATA_MUTATION_NO_DEPLOY=PASS');
           NODE

@@ -71,6 +71,7 @@ async function batch(desc,expectFailure=false){
    assert.ok(a.errors.some(x=>/CHECK constraint failed/i.test(x.message||'')),'EXPECTED_CHECK_FAILURE_NOT_OBSERVED_'+a.status+' '+a.errors.map(e=>e.code).join(','));
    return;
  }
+ if(!a.ok) console.log('D1_QA_BATCH_ERROR',JSON.stringify(a.errors.map(e=>({code:e.code,message:String(e.message||'').slice(0,500)}))));
  assert.ok(a.ok&&a.result?.length===desc.length,'D1_ATOMIC_BATCH_FAILED_'+a.status+' '+a.errors.map(e=>e.code).join(','));
  return a.result.map(x=>({read:x.meta?.rows_read,write:x.meta?.rows_written,ms:x.meta?.duration}));
 }

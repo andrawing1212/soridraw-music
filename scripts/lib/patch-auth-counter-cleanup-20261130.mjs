@@ -17,7 +17,7 @@ export function removeInlineExpiry(source){
  const next=old.slice(0,m.index)+old.slice(m.index+m[0].length);
  assert.match(next,/ON CONFLICT[\s\S]*?RETURNING count/);
  assert.match(next,/if \(count > limit\)/);
- return {source:source.slice(0,start)+next+source.slice(end+2),old,next,expirySql:m[1].replace(/LIMIT 8\b/,'LIMIT ?')};
+ return {source:source.slice(0,start)+next+source.slice(end+2),old,next,expirySql:'DELETE FROM api_rate_limits WHERE rowid IN (SELECT rowid FROM api_rate_limits INDEXED BY idx_api_rate_limits_updated_at WHERE updated_at < ? ORDER BY updated_at ASC LIMIT ?)'};
 }
 export function maintenanceSource(expirySql){
  return `
@@ -35,19 +35,19 @@ async function runRateExpiry20261130(controller, env) {
     throw Error('RATE_EXPIRY_SCOPE_UNAVAILABLE_20261130');
   const sql = ${JSON.stringify(expirySql)};
   const results = [];
-  // Fixed finite cap: 8 x 200 per database per existing hourly tick.
+  // Fixed finite cap: 8 x 5000 per database per existing hourly tick.
   // Production activation requires a suitable expiry index and capacity proof.
   for (const [name,db] of [['canonical',env.DB],['preview-rate',env.RATE_DB]]) {
     let rows = 0, backlogPossible = false, failed = false;
     try {
       for (let pass=0; pass<8; pass++) {
-        const result = await db.prepare(sql).bind(now-172800000,200).run();
+        const result = await db.prepare(sql).bind(now-172800000,5000).run();
         const n = result?.meta?.changes;
-        if (!Number.isSafeInteger(n) || n<0 || n>200)
+        if (!Number.isSafeInteger(n) || n<0 || n>5000)
           throw Error('RATE_EXPIRY_RESULT_INVALID_20261130');
         rows += n;
-        backlogPossible = n===200;
-        if (n<200) break;
+        backlogPossible = n===5000;
+        if (n<5000) break;
       }
     } catch { failed = true; }
     results.push({name,rows,backlogPossible,failed});

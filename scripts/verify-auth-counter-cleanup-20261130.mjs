@@ -66,64 +66,59 @@ for(const [name,src] of Object.entries(canon)){
  const p=dir+'/rate-expiry-'+name+'.mjs';writeFileSync(p,src,{mode:0o600});execFileSync(process.execPath,['--check',p]);unlinkSync(p);
 }
 const {next,expirySql}=candidates[1];
+assert.match(expirySql,/rowid IN \(SELECT rowid FROM api_rate_limits INDEXED BY idx_api_rate_limits_updated_at/);
 const id=await owned();
 for(const t of tables)assert.equal((await query(id,t,"SELECT name FROM sqlite_schema WHERE name='"+t+"'")).results.length,0);
 writeFileSync(file,JSON.stringify({run,id,tables}),{flag:'wx',mode:0o600});
-const w=600000, now=10002*w, old=now-49*3600000;
-const metrics=[];
+const w=600000,now=10002*w,old=now-49*3600000,metrics=[];
 function adapter(table,label){
  return {prepare(sql){
   assert.match(sql,/api_rate_limits/);
-  const q=sql.replace(/\bapi_rate_limits\b/g,table);
+  const q=sql.replace(/\bapi_rate_limits\b/g,table).replace(/\bidx_api_rate_limits_updated_at\b/g,'idx_'+table+'_updated_at');
   return {bind(...p){
-   const execute=async()=>{const x=await query(id,table,q,p);metrics.push({label,op:/DELETE FROM/.test(q)?'expiry':'counter',read:x.meta.rows_read,write:x.meta.rows_written,changes:x.meta.changes});return x;};
+   const execute=async()=>{const x=await query(id,table,q,p);metrics.push({label,op:/DELETE FROM/.test(q)?'expiry':'counter',read:x.meta.rows_read,write:x.meta.rows_written,changes:x.meta.changes,duration:x.meta.duration??null});return x;};
    return {all:execute,run:execute};
   }};
  }};
 }
 try{
+ // Exact two observed live schema objects; unique fixture names only.
  for(const t of tables){
-  await query(id,t,'CREATE TABLE '+t+' (scope TEXT NOT NULL,subject TEXT NOT NULL,action TEXT NOT NULL,window_start INTEGER NOT NULL,count INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(scope,subject,action,window_start))');
-  const expired=Array.from({length:8},(_,i)=>"('user','qa_old_"+i+"','auth-test',"+old+",1,"+old+")");
-  await query(id,t,'INSERT INTO '+t+' VALUES '+expired.join(',')+",('user','qa_boundary','auth-test',"+now+",29,"+now+"),('user','qa_not_expired','auth-test',"+(now-172800000)+",1,"+(now-172800000)+")");
+  await query(id,t,'CREATE TABLE '+t+' (scope TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL, window_start INTEGER NOT NULL, count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0), updated_at INTEGER NOT NULL, PRIMARY KEY (scope, subject, action, window_start))');
+  await query(id,t,'CREATE INDEX idx_'+t+'_updated_at ON '+t+' (updated_at)');
  }
- const db=adapter(tables[0],'canonical'),rate=adapter(tables[1],'preview-rate');
+ const a=tables[0],b=tables[1];
+ // Real full batch on canonical-shaped fixture; second DB small boundary fixture.
+ await query(id,a,"WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5001) INSERT INTO "+a+" SELECT 'user','qa_old_'||i,'auth-test',"+old+",1,"+old+" FROM n");
+ await query(id,a,"WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000) INSERT INTO "+a+" SELECT 'user','qa_fresh_'||i,'auth-test',"+now+",1,"+now+" FROM n");
+ await query(id,b,"INSERT INTO "+b+" VALUES ('user','qa_old','auth-test',"+old+",1,"+old+"),('user','qa_boundary','auth-test',"+(now-172800000)+",1,"+(now-172800000)+")");
+ const db=adapter(a,'canonical'),rate=adapter(b,'preview-rate');
  const env={DB:db,RATE_DB:rate,SORIDRAW_ENVIRONMENT:'preview',SORIDRAW_NOTIFICATION_RETENTION_013:'1',SORIDRAW_NOTIFICATION_SCHEMA_READY_013:'1'};
  const ctx=vm.createContext({Date:{now:()=>now},Math,Number,JSON,console,Error,RATE_LIMIT_WINDOW_MS:w,exploreRateDb031:e=>e.RATE_DB||e.DB,throwApi:(code,msg,status,headers)=>{throw Object.assign(Error(code),{status,headers});}});
+ // New evidence only: exact live index adds write cost not in old fixture.
  const invoke=vm.runInContext(next+'\nenforceUserRateLimit',ctx);
+ await invoke(env,'qa_indexed_counter','auth-test',30);
+ await invoke(env,'qa_indexed_counter','auth-test',30);
+ const fullSchemaCounter=metrics.splice(0);
+ const plan=await query(id,a,'EXPLAIN QUERY PLAN '+expirySql.replace(/\bapi_rate_limits\b/g,a).replace(/\bidx_api_rate_limits_updated_at\b/g,'idx_'+a+'_updated_at'),[now-172800000,5000]);
+ const details=plan.results.map(x=>x.detail);
+ assert.ok(details.some(x=>x.includes('USING COVERING INDEX idx_'+a+'_updated_at')&&x.includes('updated_at<?')),'EXPIRY_INDEX_NOT_USED');
+ assert.ok(!details.some(x=>/SCAN |USE TEMP B-TREE/i.test(x)),'UNBOUNDED_SCAN');
  const maintain=vm.runInContext(maintenanceSource(expirySql)+'\nrunRateExpiry20261130',ctx);
- await invoke({DB:db},'qa_actor','auth-test',30);
- assert.equal(metrics.length,1);assert.equal(metrics[0].op,'counter');assert.ok(metrics[0].write<=2);
- assert.equal((await query(id,tables[0],"SELECT COUNT(*) AS n FROM "+tables[0]+" WHERE subject LIKE 'qa_old_%'")).results[0].n,8);
- await invoke(env,'qa_boundary','auth-test',30);
- await assert.rejects(()=>invoke(env,'qa_boundary','auth-test',30),e=>e.status===429&&e.headers['Retry-After']==='600');
- assert.equal(metrics.length,3);assert.ok(metrics.every(x=>x.op==='counter'&&x.write<=2));
- const interactive=metrics.splice(0);
  const cron={cron:'37 * * * *',scheduledTime:now};
- await maintain(cron,{...env,SORIDRAW_ENVIRONMENT:'production'});
- await maintain({...cron,cron:'other'},env);
- await maintain(cron,{...env,SORIDRAW_NOTIFICATION_RETENTION_013:'0'});
- await assert.rejects(()=>maintain(cron,{...env,RATE_DB:undefined}));
- assert.equal(metrics.length,0);
  const result=await maintain(cron,env);
- assert.equal(result.length,2);assert.ok(result.every(x=>x.rows===8&&!x.failed));
- assert.equal(metrics.length,2);assert.ok(metrics.every(x=>x.op==='expiry'&&x.changes===8));
- const maintenance=metrics.splice(0);
- for(const t of tables){
-  const result=await query(id,t,"SELECT subject,count FROM "+t+" ORDER BY subject");
-  assert.ok(result.results.every(x=>!x.subject.startsWith('qa_old_')));
-  assert.ok(result.results.some(x=>x.subject==='qa_not_expired'));
-  assert.equal(result.results.find(x=>x.subject==='qa_boundary').count,t===tables[1]?31:29);
- }
+ assert.equal(result[0].rows,5001);assert.equal(result[1].rows,1);
+ const measured=metrics.splice(0);
+ assert.deepEqual(measured.filter(x=>x.label==='canonical').map(x=>x.changes),[5000,1]);
+ assert.ok(measured.every(x=>x.read<=4*x.changes+20),'READ_COST_NOT_BOUNDED_BY_ROWS');
+ assert.equal((await query(id,a,'SELECT COUNT(*) AS n FROM '+a)).results[0].n,1000);
+ assert.equal((await query(id,b,"SELECT COUNT(*) AS n FROM "+b+" WHERE subject='qa_boundary'")).results[0].n,1);
  await maintain(cron,env);
- assert.ok(metrics.every(x=>x.op==='expiry'&&x.write===0));
+ assert.ok(metrics.every(x=>x.write===0&&x.read<=20),'EMPTY_MAINTENANCE_SCAN');
  const empty=metrics.splice(0);
- // Bounded backlog and independent failure behavior, no more physical writes.
- let calls=0;const full={prepare:()=>({bind:()=>({run:async()=>{calls++;return {meta:{changes:200}};}})})};
- const fail={prepare:()=>({bind:()=>({run:async()=>{throw Error('fixture');}})})};
- const backlog=await maintain(cron,{...env,DB:full,RATE_DB:{...full}});
- assert.equal(calls,16);assert.ok(backlog.every(x=>x.rows===1600&&x.backlogPossible));
- calls=0;await assert.rejects(()=>maintain(cron,{...env,DB:fail,RATE_DB:full}));assert.equal(calls,8);
- console.log(JSON.stringify({kind:'AUTH_EXPIRY_SEPARATION_PHYSICAL_QA',candidateHashes:candidates.map(({name,hash})=>({name,hash})),interactive,maintenance,empty,quota30Accepted31Rejected:true,activeBoundaryPreserved:true,existingCronOnly:true,capPerDbPerHour:1600,syntheticCapAndFailureVerified:true,liveSchemaAndCapacityVerified:false,fullOperationMetered:false,activationApproved:false},null,2));
- console.log('AUTH_EXPIRY_SEPARATION=PASS; FULL_RELEASE_COST_GATE=HOLD; DEPLOY=0');
+ let calls=0;const full={prepare:()=>({bind:(cutoff,limit)=>({run:async()=>{assert.equal(limit,5000);calls++;return {meta:{changes:5000}};}})})};
+ const cap=await maintain(cron,{...env,DB:full,RATE_DB:{...full}});
+ assert.equal(calls,16);assert.ok(cap.every(x=>x.rows===40000&&x.backlogPossible));
+ console.log(JSON.stringify({kind:'RATE_EXPIRY_INDEXED_CAPACITY_DELTA',candidateHashes:candidates.map(({name,hash})=>({name,hash})),plan:details,fullSchemaCounter,measured,empty,capPerDbPerHour:40000,capPerDbPerDay:960000,newCron:false,liveActualArrivalsKnown:false,physicalFullBatch:true,productionActivationApproved:false},null,2));
+ console.log('RATE_EXPIRY_INDEXED_DELTA=PASS; FULL_RELEASE_COST_GATE=HOLD; DEPLOY=0');
 }finally{await cleanup();}

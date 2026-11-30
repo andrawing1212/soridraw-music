@@ -1,4 +1,4 @@
-name: Rate expiry separation (isolated physical QA, no deploy)
+name: Rate expiry separation (indexed capacity delta, no deploy)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]

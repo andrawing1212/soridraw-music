@@ -14,7 +14,7 @@ const slice=(start,end)=>{
  return page.slice(a,b);
 };
 const subscriber=slice('  // APP668: one visible *visited* public profile','  // APP527: A\'s profile');
-assert.match(subscriber,/subscribePublicProfileFollow668\(viewedUid,signal=>/);
+assert.match(subscriber,/subscribePublicProfileFollow668\(viewedUid,\(signal,liveChange\)=>/);
 assert.match(subscriber,/user\?\.uid!==principal\.uid\)return/);
 assert.doesNotMatch(subscriber,/verifiedVisitedSignalUid669!==viewedUid/,
  'exact follow-state GET must not gate public listener registration');

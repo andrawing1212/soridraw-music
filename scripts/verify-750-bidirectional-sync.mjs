@@ -87,3 +87,22 @@ try{
   /SYNC_BRANCH_ALREADY_EXISTS/);
  console.log('APP750_LOCAL_GIT_ONE_COMMIT_CHERRY_PICK_AND_NO_FORCE_PUSH=PASS');
 }finally{rmSync(tmp,{recursive:true,force:true})}
+
+const {verifyReverseReleaseProof}=await import('./app750-bidirectional-sync-policy.mjs');
+const {latestProductionReceipt}=await import('./app750-bidirectional-sync-cli.mjs');
+const receipt=(site,sourceSha)=>({site,sourceSha,version:'sites/'+site+'/versions/exact',release:'sites/'+site+'/channels/live/releases/1',filesSha256:'d'.repeat(64),configSha256:'e'.repeat(64),evidenceSha256:'f'.repeat(64)});
+const pr=receipt('soridraw',A),pv=receipt('soridraw-preview',C);
+const record={sha:B,state:{schema:1,phase:'idle',result:pv}};
+const productionReceipt={sha:A,state:{schema:1,phase:'idle',productionResult:pr}};
+const reverseArgs={sourceSha:A,destinationSha:C,record,productionReceipt,preview:pv,production:pr};
+assert.equal(verifyReverseReleaseProof(reverseArgs).journalSha,B);
+for(const patch of [{sourceSha:B},{destinationSha:B},{record:{...record,state:{...record.state,phase:'pending'}}},{production:{...pr,release:'sites/soridraw/releases/foreign'}},{preview:{...pv,configSha256:'0'.repeat(64)}},{productionReceipt:{...productionReceipt,state:{schema:1,phase:'idle'}}}]){
+ assert.throws(()=>verifyReverseReleaseProof({...reverseArgs,...patch}),/REVERSE_LIVE_PROVENANCE_UNVERIFIED/);
+}
+const history=(_bin,args)=>args[0]==='rev-list'?B+' '+A:JSON.stringify(args.at(-1)===B?record.state:productionReceipt.state);
+assert.deepEqual(latestProductionReceipt(record,history),productionReceipt);
+assert.throws(()=>latestProductionReceipt(record,(_bin,args)=>args[0]==='rev-list'?B:JSON.stringify(record.state)),/REVERSE_PRODUCTION_RECEIPT_MISSING/);
+const reverseGit=(bin,args)=>args[0]==='rev-parse'?(args[1].endsWith('/production')?A:C):mockGit(bin,args);
+assert.throws(()=>prepareApp750Sync({origin:'production',sourceSha:A,sourceParentSha:B,destinationSha:C,dryRun:true,git:reverseGit}),/REVERSE_LIVE_PROVENANCE_REQUIRED/);
+assert.equal(prepareApp750Sync({origin:'production',sourceSha:A,sourceParentSha:B,destinationSha:C,dryRun:true,git:reverseGit,reverseProof:verifyReverseReleaseProof(reverseArgs)}).destination,'preview');
+console.log('APP750_REVERSE_EXACT_LIVE_PROVENANCE_AND_LEGACY_HOLD=PASS_SYNTHETIC');

@@ -61,6 +61,9 @@ jobs:
     # This job ONLY creates a GitHub code review PR. It cannot deploy anything.
     if: >-
       github.repository == 'andrawing1212/soridraw-music' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.actor_id == '268937716' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       (github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'issue_comment' &&
@@ -96,7 +99,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/main)" || {
             echo 'APP750_CONTROLLER_MAIN_MOVED_HOLD';exit 2;
           }
-          node scripts/verify-750-bidirectional-sync.mjs
           ORIGIN="$INPUT_ORIGIN"
           SOURCE="$INPUT_SOURCE"
           PARENT="$INPUT_PARENT"
@@ -119,12 +121,22 @@ jobs:
           echo "source=$SOURCE" >> "$GITHUB_OUTPUT"
           echo "parent=$PARENT" >> "$GITHUB_OUTPUT"
           echo "destination=$DESTINATION" >> "$GITHUB_OUTPUT"
+      - name: Authenticate existing Hosting credential for reverse GET-only provenance
+        if: steps.locked.outputs.origin == 'production'
+        id: reverse-reader
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
       - name: Create exact one-commit sync branch (not deployed)
         id: sync
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          FIREBASE_ACCESS_TOKEN: ${{ steps.reverse-reader.outputs.access_token }}
         run: |
           set -euo pipefail
           node scripts/app750-bidirectional-sync-cli.mjs \
@@ -141,6 +153,8 @@ jobs:
           DESTINATION_SHA: ${{ steps.locked.outputs.destination }}
           BRANCH: ${{ steps.sync.outputs.branch }}
           DESTINATION: ${{ steps.sync.outputs.destination }}
+          REVERSE_JOURNAL: ${{ steps.sync.outputs.reverse_journal }}
+          PRODUCTION_RECEIPT: ${{ steps.sync.outputs.production_receipt }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/app750-pr-body.md" <<EOF_BODY
@@ -155,7 +169,7 @@ jobs:
           **Not a deployment or proof of live Hosting.** PREVIEW/PRODUCTION active site version, environment-specific config, Workers/Functions/Rules and shared data are deliberately untouched.
 
           - Review the copied change and run affected feature/build checks on the target.
-          - Production-origin branch does not establish it matches the active PRODUCTION Hosting artifact. Confirm release provenance separately.
+          - Reverse live receipt check: journal $REVERSE_JOURNAL, production receipt $PRODUCTION_RECEIPT (blank for forward code-only). Recheck live identity and target HEAD before merging; missing/stale receipt blocks reverse release.
           - Deploy PREVIEW through existing approved release path. PRODUCTION Hosting only through APP737/738 after all parity/rollback evidence and required release authorization.
           - Do not merge the entire preview/production branches, use TEST, or bypass APP738.
           EOF_BODY

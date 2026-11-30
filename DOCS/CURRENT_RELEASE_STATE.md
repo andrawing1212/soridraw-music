@@ -1,3 +1,12 @@
+## CURRENT — APP750 reverse provenance candidate (2026-11-30 KST)
+
+- PR #1505 independent audit PASS at 7597eee5a6fddab06bcb2c5730ccbf761feb9da4; main merge 50c0b5f32d6b91e2479f4e60eac547d79fe335bf. Actual PRODUCTION not authorized/executed. Separate coordinated production agreement and final approval still required.
+- Actual preview 918c28e54c5afb4d5697d407d6ae7f6b23476cf1, production code head fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4, idle journal 49cb74b7f243384cc8573a44589f52d583e54054. Branches diverged; no new approved production-origin frontend hotfix or APP738 production terminal receipt. Do not cherry-pick legacy release, create fake hotfix or overwrite preview to rehearse.
+- APP750 PR-only candidate: read exact newest productionResult from bounded append-only journal ancestry; GET live both Hosting sites and compare exact source, release, file/config digests. Missing/stale source receipt holds. Reverse same-path divergence, app-version change, nonregular files and moved journal stop before push. No auto merge, no new deploy workflow, no cloud writes. Existing keyless PREVIEW and production pins unchanged. Actual legacy production requires independently established provenance, future hotfix writer/receipt and normal reviewed PREVIEW Hosting trigger; end-to-end reverse live proof not claimed.
+- Existing PR-only forward path retained. Current production readiness evidence incomplete; no production auth change, TEST, shared backend or data changes. Candidate automated/independent review required.
+
+---
+
 ## CURRENT — APP738 coordinated production 실행 후보 (2026-11-30 KST)
 
 - main 1317c739c71841340752e1a0f6e2380f647d5f35 기준. 기존 PREVIEW 자동 배포 및 실제 rollback PASS 재사용. 기존 immutable PREVIEW/rollback WIF pin 변경 없음.

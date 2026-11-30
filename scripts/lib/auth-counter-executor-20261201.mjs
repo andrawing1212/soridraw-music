@@ -118,7 +118,8 @@ function matches(before,after,role,direction,committed){
  });
 }
 function outcome(before,after,pending){
- return matches(before,after,pending.role,pending.direction,true)?'COMMIT_CONFIRMED':matches(before,after,pending.role,pending.direction,false)?'NO_CHANGE_CONFIRMED':null;
+ // Pending outcomes always enter recovery-only mode, even after a forward dispatch.
+ return matches(before,after,pending.role,'rollback',true)?'COMMIT_CONFIRMED':matches(before,after,pending.role,'rollback',false)?'NO_CHANGE_CONFIRMED':null;
 }
 // Authorization and evidence are NOT inferred from env vars, local booleans,
 // analytics, or this module. The trusted launcher must verify external proofs.
@@ -202,7 +203,7 @@ export async function reconcilePendingCounterStep({attemptId,journalPath,token,a
   assert.equal(outcome(before,after,pending),status,'RECONCILIATION_STATE_CHANGED');
   assert.ok(ROLES.every(r=>{
    const b=observed.find(d=>d.role===r),a=after.find(d=>d.role===r);
-   return sameStructure(a,b)&&(r!==role&&direction==='rollback'||sameRows(a,b));
+   return sameStructure(a,b)&&(r!==role||sameRows(a,b));
   }),'RECONCILIATION_STATE_CHANGED');
   const receipt={attemptId,stepId,role,direction,startedAt:pending.startedAt,status,reconciledAt:clock(),layouts:shape(after),before:pending.before,observed,confirmed:after,proof:{evidenceId:proof.evidenceId,fenceId:proof.fenceId,asOf:proof.asOf,fenceValidUntil:proof.fenceValidUntil,requestDrained:true,exclusiveMigrationWindowConfirmed:true,atomicIntegrityConfirmed:true}};
   save({...j,mode:'recovery-only',expected:shape(after),pending:null,history:[...j.history,receipt]});

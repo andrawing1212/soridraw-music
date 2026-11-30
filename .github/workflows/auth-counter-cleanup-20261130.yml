@@ -1,15 +1,18 @@
-name: Rate counter bounded scale delta (existing free QA, no deploy)
+name: PR1508 bounded admission delta (read only, no deploy)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
-    paths: ['scripts/verify-auth-counter-capacity-20261201.mjs']
+    paths:
+      - 'scripts/lib/auth-counter-rollout-admission-20261201.mjs'
+      - 'scripts/verify-auth-counter-admission-20261201.mjs'
+      - 'scripts/report-auth-counter-admission-readonly-20261201.mjs'
 permissions:
   contents: read
 concurrency:
   group: soridraw-app768-r2-physical-qa
   cancel-in-progress: false
 jobs:
-  qa:
+  evidence:
     if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -17,14 +20,35 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify new capacity evidence only
-        env:
-          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
+      - name: Verify new admission and atomic width guard only (offline SQLite)
         run: |
-          node --check scripts/verify-auth-counter-capacity-20261201.mjs
-          node scripts/verify-auth-counter-capacity-20261201.mjs
-      - name: Remove only owned QA fixture if interrupted
-        if: always()
+          node scripts/verify-auth-counter-admission-20261201.mjs > "$RUNNER_TEMP/admission.json"
+          python3 - "$RUNNER_TEMP/admission.json" <<'PY'
+          import json,sqlite3,sys
+          d=json.load(open(sys.argv[1]))
+          for direction in ('forward','reverse'):
+              batch=d[direction]
+              schema=batch[1]['params'][1]
+              index=batch[1]['params'][4]
+              c=sqlite3.connect(':memory:')
+              c.execute(schema)
+              c.execute(index)
+              c.execute("INSERT INTO api_rate_limits VALUES ('u',?,'a',0,1,0)",('x'*1024,))
+              c.commit()
+              try:
+                  c.execute('BEGIN IMMEDIATE')
+                  for q in batch:
+                      c.execute(q['sql'],q['params'])
+                  raise AssertionError('oversized key accepted')
+              except sqlite3.IntegrityError:
+                  c.rollback()
+              assert c.execute('SELECT COUNT(*) FROM api_rate_limits').fetchone()[0]==1
+              assert c.execute("SELECT COUNT(*) FROM sqlite_schema WHERE name LIKE 'api_rate_limits_w2_%'").fetchone()[0]==0
+              assert c.execute("SELECT sql FROM sqlite_schema WHERE name='api_rate_limits'").fetchone()[0]==schema
+              c.close()
+          print('ADMISSION_AND_ATOMIC_WIDTH_DELTA=PASS; NO_REMOTE_SQL_WRITES=1')
+          PY
+      - name: Read bounded aggregate width and account usage metadata
         env:
-          QA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
-        run: node scripts/verify-auth-counter-capacity-20261201.mjs cleanup
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/report-auth-counter-admission-readonly-20261201.mjs

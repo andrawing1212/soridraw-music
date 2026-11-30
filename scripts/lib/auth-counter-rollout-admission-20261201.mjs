@@ -1,0 +1,68 @@
+// Source-only rollout admission. Never connects to D1 or deploys anything.
+// Numbers below are conservative proposed admission limits, not provider guarantees.
+import assert from 'node:assert/strict';
+import {migrationBatch} from './auth-counter-layout-migration-20261201.mjs';
+export const LIMITS=Object.freeze({
+ forwardRows:500,reverseRows:1000,keyBytes:1024,rollbackGrowth:500,
+ dbBytes:16_000_000,reserveBytesPerDb:64_000_000,freeDbBytes:500_000_000,
+ freeAccountBytes:5_000_000_000,forwardRead:10000,forwardWrite:3000,
+ reverseRead:20000,reverseWrite:7000,cleanupCapacity:5000,
+ hourlyArrival:500,cleanupBacklog:1000,rollbackWindowMs:3600000,
+ qaMaxWallMs:15000,snapshotMaxAgeMs:300000
+});
+const roles=['preview-rate','canonical'];
+const integer=(n)=>Number.isSafeInteger(n)&&n>=0;
+export function assessAdmission(input,now){
+ const fail=[];
+ const require=(v,why)=>{if(!v)fail.push(why);};
+ const L=LIMITS;
+ require(integer(now),'CLOCK_UNKNOWN');
+ require(input?.inventoryComplete===true,'EXTERNAL_ACCESSOR_INVENTORY_UNCONFIRMED');
+ require(input?.compatibleVersionsConfirmed===true,'COMPATIBLE_VERSIONS_NOT_ACTIVE');
+ require(input?.exclusiveMigrationWindowConfirmed===true,'WRITER_AND_DEPLOY_FENCE_UNCONFIRMED');
+ require(input?.temporarySpaceAndQuotaConfirmed===true,'TEMP_SPACE_AND_ACCOUNT_QUOTA_UNCONFIRMED');
+ require(input?.cleanupOwnerRuntimeConfirmed===true,'CLEANUP_OWNER_RUNTIME_UNCONFIRMED');
+ require(input?.growthBoundConfirmed===true,'FUTURE_GROWTH_BOUND_UNCONFIRMED');
+ require(input?.accountUsageFreshAndComplete===true,'ACCOUNT_USAGE_UNCONFIRMED');
+ const account=input?.accountBytes,read=input?.remainingReadRows,write=input?.remainingWriteRows;
+ require(integer(account)&&account+2*L.reserveBytesPerDb<=L.freeAccountBytes,'ACCOUNT_STORAGE_HEADROOM');
+ // Reserve both forward and reverse budgets and two conservative cleanup cycles
+ // (two DBs, each 5,000 rows/cycle at measured R4/W1 per expired row).
+ require(integer(read)&&read>=2*(L.forwardRead+L.reverseRead)+4*(4*L.cleanupCapacity+20),'ACCOUNT_READ_HEADROOM');
+ require(integer(write)&&write>=2*(L.forwardWrite+L.reverseWrite)+4*L.cleanupCapacity,'ACCOUNT_WRITE_HEADROOM');
+ require(Array.isArray(input?.dbs)&&input.dbs.length===2&&roles.every(r=>input.dbs.filter(d=>d.role===r).length===1),'DB_ROLES');
+ for(const r of roles){
+  const d=input?.dbs?.find?.(x=>x.role===r);
+  if(!d){fail.push(r+':MISSING');continue;}
+  const cap=d.layout==='without-rowid'?L.reverseRows:L.forwardRows;
+  require(['rowid','without-rowid'].includes(d.layout),r+':LAYOUT');
+  require(integer(d.asOf)&&integer(now)&&now>=d.asOf&&now-d.asOf<=L.snapshotMaxAgeMs,r+':STALE_SNAPSHOT');
+  require(integer(d.rows)&&d.rows<=cap&&d.capped===false,r+':ROW_CAP');
+  require(integer(d.maxKeyBytes)&&d.maxKeyBytes<=L.keyBytes,r+':KEY_WIDTH');
+  require(integer(d.fileBytes)&&d.fileBytes<=L.dbBytes&&d.fileBytes+L.reserveBytesPerDb<=L.freeDbBytes,r+':STORAGE_HEADROOM');
+  require(integer(d.rollbackGrowthBound)&&d.rollbackGrowthBound<=L.rollbackGrowth&&integer(d.rows)&&d.rows+d.rollbackGrowthBound<=L.reverseRows,r+':ROLLBACK_RESERVE');
+  require(integer(d.expired)&&integer(d.rows)&&d.expired<=d.rows&&d.expired<=L.cleanupBacklog,r+':BACKLOG');
+  require(integer(d.hourlyArrivalBound)&&d.hourlyArrivalBound<=L.hourlyArrival&&integer(d.expired)&&d.expired+2*d.hourlyArrivalBound<=L.cleanupCapacity,r+':CLEANUP_RECOVERY');
+ }
+ return {ready:fail.length===0,reasons:fail};
+}
+// The existing atomic migration batch is retained. A new atomic guard checks
+// width AFTER its bounded count guard, before copying rows. No remote executor.
+export function boundedMigrationBatch({role,direction,evidence,now,expectedTableSql,expectedIndexSql}){
+ assert.ok(roles.includes(role)&&['forward','rollback'].includes(direction),'INVALID_STEP');
+ const status=assessAdmission(evidence,now);
+ assert.ok(status.ready,status.reasons.join(';'));
+ const d=evidence.dbs.find(x=>x.role===role);
+ const expected=direction==='forward'?'rowid':'without-rowid';
+ assert.equal(d.layout,expected,'STEP_LAYOUT_DRIFT');
+ // Enforce preview-first for forward; canonical-first for rollback when both changed.
+ const other=evidence.dbs.find(x=>x.role!==role);
+ if(direction==='forward'&&role==='canonical')assert.equal(other.layout,'without-rowid','PREVIEW_FIRST');
+ if(direction==='rollback'&&role==='preview-rate')assert.equal(other.layout,'rowid','CANONICAL_ROLLBACK_FIRST');
+ const maxRows=direction==='forward'?LIMITS.forwardRows:LIMITS.reverseRows;
+ const batch=migrationBatch({from:expected,expectedTableSql,expectedIndexSql,maxRows});
+ const i=batch.findIndex(x=>x.sql.startsWith('CREATE TABLE api_rate_limits_w2_stage_'));
+ assert.equal(i,3,'ATOMIC_BATCH_SHAPE_DRIFT');
+ const width={sql:'INSERT INTO api_rate_limits_w2_guard_20261201(ok) SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM api_rate_limits WHERE length(CAST(scope AS BLOB))+length(CAST(subject AS BLOB))+length(CAST(action AS BLOB)) > ?) THEN 1 ELSE 0 END',params:[LIMITS.keyBytes]};
+ return [...batch.slice(0,i),width,...batch.slice(i)];
+}

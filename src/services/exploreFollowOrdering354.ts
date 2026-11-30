@@ -7,10 +7,10 @@ const queues354 = new Map<string, Promise<unknown>>();
 const primedAt722 = new Map<string, number>();
 const FIRST_VIEW_REVISION_MAX_AGE_722 = 60_000;
 
-// Reuse the exact revision from the already-completed authenticated follow-state
-// GET. Never prime from persisted profile/list caches, a pending intent, or an
-// in-flight writer. A stale first-view hint must fall back to the old safe
-// negotiation path instead of causing a late revision conflict.
+// An authenticated follow-state snapshot can identify the ordered protocol,
+// but a revision cached before another device's mutation is not write authority.
+// Only an exact newer snapshot, outside a live pair queue and local outbox,
+// may retire an uncertain operation whose expected revision is now obsolete.
 export const primeExploreFollowRevision722 = (
   viewerUid: string, targetUid: string, protocol: unknown, revision: unknown,
 ): void => {
@@ -19,8 +19,20 @@ export const primeExploreFollowRevision722 = (
   if (!viewer || !target || viewer === target || protocol !== 354 ||
       !Number.isSafeInteger(revision) || Number(revision) < 0) return;
   const key = JSON.stringify([viewer, target]);
-  if (revisions354.has(key) || pending354.has(key) || queues354.has(key)) return;
-  revisions354.set(key, Number(revision));
+  if (queues354.has(key)) return;
+  const exactRevision=Number(revision);
+  const known=revisions354.get(key);
+  const pending=pending354.get(key);
+  if (known!==undefined && exactRevision<known) return;
+  if (pending) {
+    // The caller rejects a pending local outbox and an overtaken GET.
+    // A newer settled pair revision makes the old request's CAS impossible.
+    // Do not replay, rebase or issue a replacement mutation from this read.
+    if (exactRevision<=pending.revision) return;
+    pending354.delete(key);
+  }
+  if (known===exactRevision && !pending) return;
+  revisions354.set(key, exactRevision);
   primedAt722.set(key, Date.now());
 };
 
@@ -70,14 +82,21 @@ export const requestOrderedExploreFollow354 = (
         const payload = await send(pending);
         if (pending.following === following) return payload;
       }
-      if (!revisions354.has(key)) {
-        const payload = await request(`/v1/profiles/${encodeURIComponent(targetUid)}/follow-state`);
-        const revision = payload?.data?.followRevision;
-        if (payload?.data?.followProtocol !== 354 || !Number.isSafeInteger(revision) || Number(revision) < 0) {
-          throw new Error('팔로우 저장 정보를 확인하지 못했습니다. 다시 시도해 주세요.');
-        }
-        revisions354.set(key, Number(revision));
+      // Only a new ordered mutation gets one exact current pair read. A page
+      // entry hint or last local ACK can be stale after a PC/mobile alternation.
+      // Keep the original ID on uncertain replay above; never auto-rebase a
+      // conflicting write, bypass CAS, or infer membership from public counts.
+      const payload = await request(`/v1/profiles/${encodeURIComponent(targetUid)}/follow-state`, {cache:'no-store'});
+      const revision = payload?.data?.followRevision;
+      if (payload?.data?.followProtocol !== 354 || !Number.isSafeInteger(revision) || Number(revision) < 0) {
+        throw new Error('팔로우 저장 정보를 확인하지 못했습니다. 다시 시도해 주세요.');
       }
+      const knownRevision=revisions354.get(key);
+      if (knownRevision!==undefined && Number(revision)<knownRevision) {
+        throw Object.assign(new Error('팔로우 상태가 변경되었습니다. 다시 확인해 주세요.'),{code:'FOLLOW_REVISION_CONFLICT'});
+      }
+      revisions354.set(key, Number(revision));
+      primedAt722.delete(key);
       const operation = { following, id: crypto.randomUUID().replaceAll('-', '_'), revision: revisions354.get(key)! };
       pending354.set(key, operation);
       return send(operation);

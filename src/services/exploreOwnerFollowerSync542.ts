@@ -6,6 +6,7 @@ import {getApp} from 'firebase/app';
 import {getFunctions,httpsCallable} from 'firebase/functions';
 import {onValue,ref as databaseRef,type Unsubscribe} from 'firebase/database';
 import {auth,realtimeDb} from '../firebase';
+import {subscribePublicProfileFollow668,type PublicProfileFollowSignal668} from './explorePublicFollowSync668';
 import { hasOwnerFollowCanaryOptIn634, mayListenToApprovedOwnerOnPreview658,
  mayListenToPreviewOwnerGeneral659,mayListenToProductionOwner797 } from '../lib/ownerFollowCanaryTab634';
 
@@ -48,9 +49,10 @@ const enrollmentAttempts575=new WeakMap<object,Promise<boolean>>();
 const tryOwnerFollowCanaryEnrollment575=(
  uid:string,principal:NonNullable<typeof auth.currentUser>,
 ):Promise<boolean>=>{
- // PREVIEW: enroll a missing epoch once per principal; an existing claim skips it.
- if(!isApp608OwnerCanaryVisible(uid)||
-    !(isGeneralReleaseOwner797(uid)||hasExplicitOwnerFollowTabOptIn634())||
+ // Only the already-approved explicit PREVIEW QA canary can enroll here.
+ // General profile entry must never call a lifecycle mutation.
+ if(!isApp608OwnerCanaryVisible(uid)||uid!==APP608_APPROVED_CANARY_UID||
+    !hasExplicitOwnerFollowTabOptIn634()||
     auth.currentUser!==principal)return Promise.resolve(false);
  // Initial lifecycle enrollment at most once per authenticated principal;
  // no repeated profile-entry D1/RTDB list query or focus poll.
@@ -89,6 +91,17 @@ const probeOwnerEpoch658=(principal:NonNullable<typeof auth.currentUser>):Promis
  ownerEpochProbe658.set(principal,task);
  return task;
 };
+// Match APP669's server-generated public account incarnation, not the
+// private Auth epoch or a caller-supplied identity.
+const publicGenerationForOwner=async(principal:NonNullable<typeof auth.currentUser>)=>{
+ try{
+  const birth=Date.parse(principal.metadata.creationTime||'');
+  if(!UID.test(principal.uid)||!Number.isSafeInteger(birth)||birth<=0)return null;
+  const input=JSON.stringify(['soridraw-public-follow-auth-669',principal.uid,birth]);
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest).slice(0,16),v=>v.toString(16).padStart(2,'0')).join('');
+ }catch{return null}
+};
 const prefix=(uid:string,epoch:string)=>
   'soridraw:explore:owner-follow-version:532:'+uid+':'+epoch;
 export const readOwnerFollowerSeenVersion542=(uid:string,epoch:string):number=>{
@@ -108,6 +121,8 @@ export const rememberOwnerFollowerSeenVersion542=(uid:string,epoch:string,versio
 };
 export const subscribeExploreOwnerFollower542=async(
  uid:string,onSnapshot:(value:unknown,verifiedClaimEpoch:string)=>void,
+ onPublicFallback?:(signal:PublicProfileFollowSignal668)=>void,
+ onPublicObserved?:()=>void,
 ):Promise<Unsubscribe>=>{
  // APP658: only the approved PREVIEW owner can inspect Auth on its own profile.
  // Other owners, TEST and PRODUCTION trigger zero Auth/RTDB reads.
@@ -121,15 +136,25 @@ export const subscribeExploreOwnerFollower542=async(
  if(typeof epoch!=='string'||!EPOCH.test(epoch)){
    epoch=await probeOwnerEpoch658(principal)??undefined;
  }
- // General PREVIEW bootstraps a missing claim once; existing owners do not
- // enroll again on profile visits, refresh, or another device.
+ // Only explicit PREVIEW canary QA may bootstrap. Ordinary owners with
+ // no claim use a read-only public stream; no implicit enrollment.
  if((typeof epoch!=='string'||!EPOCH.test(epoch))&&
     await tryOwnerFollowCanaryEnrollment575(uid,principal)){
   try{token=await getIdTokenResult(principal);}catch{return ()=>{}}
   epoch=token.claims.soridrawFollowEpoch532;
  }
- if(typeof epoch!=='string'||!EPOCH.test(epoch)||auth.currentUser!==principal)
-   return ()=>{};
+ if(auth.currentUser!==principal)return ()=>{};
+ if(typeof epoch!=='string'||!EPOCH.test(epoch)){
+  if(!onPublicFallback)return ()=>{};
+  const generation=await publicGenerationForOwner(principal);
+  if(!generation||auth.currentUser!==principal)return ()=>{};
+  // Candidate only: existing APP680 public fallback. Private unenrolled
+  // target delivery must be completed and verified before any release.
+  return subscribePublicProfileFollow668(uid,signal=>{
+   if(auth.currentUser===principal&&signal.generation===generation)
+    onPublicFallback(signal);
+  },()=>{if(auth.currentUser===principal)onPublicObserved?.();},generation);
+ }
  // Rule is owner-only, bound to the exact claimed Auth generation. No client
  // writes, no 15s polling and no profile-wide listeners.
  return onValue(databaseRef(realtimeDb,'ownerFollowerSync532/'+uid),

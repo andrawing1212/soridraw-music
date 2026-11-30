@@ -1,0 +1,60 @@
+name: APP507 exact follow network evidence (read only)
+on:
+  push:
+    branches: [qa/app507-follow-network-evidence-20261201]
+    paths: ['.github/workflows/app507-follow-network-evidence-20261201.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Read narrow PREVIEW invocation window and verify public preflight without credentials
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const service='soridraw-explore-preview';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          const root='https://api.cloudflare.com/client/v4/accounts/'+account+'/';
+          const target='https://soridraw-explore-preview.andrawing1212.workers.dev/v1/profiles/qa_nonexistent_follow_probe/follow';
+          if(process.env.GITHUB_REF!=='refs/heads/qa/app507-follow-network-evidence-20261201')throw Error('wrong branch');
+          for(const method of ['PUT','DELETE']){
+            try{
+              const res=await fetch(target,{method:'OPTIONS',headers:{Origin:'https://preview.soridraw.com','Access-Control-Request-Method':method,'Access-Control-Request-Headers':'authorization,content-type,x-firebase-appcheck'},redirect:'manual',signal:AbortSignal.timeout(15000)});
+              console.log('PREFLIGHT '+JSON.stringify({method,status:res.status,origin:res.headers.get('access-control-allow-origin'),methods:res.headers.get('access-control-allow-methods'),headers:res.headers.get('access-control-allow-headers')}));
+            }catch(e){console.log('PREFLIGHT_TRANSPORT_FAILURE '+method+' '+e.name);}
+          }
+          if(!token){console.log('TELEMETRY_TOKEN_UNAVAILABLE');process.exit(0);}
+          const call=async(path,body)=>{
+            const res=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)});
+            const j=await res.json().catch(()=>({}));return {http:res.status,ok:res.ok&&j.success!==false,result:j.result,codes:(j.errors||[]).map(x=>x.code)};
+          };
+          try{
+            const d=await call('workers/scripts/'+service+'/deployments?per_page=1');
+            console.log('ACTIVE_WORKER '+JSON.stringify({http:d.http,versions:d.result?.deployments?.[0]?.versions?.map(v=>({version:v.version_id,traffic:v.percentage}))}));
+            const settings=await call('workers/scripts/'+service+'/settings');
+            console.log('OBSERVABILITY_SETTINGS '+JSON.stringify({http:settings.http,observability:settings.result?.observability??null}));
+          }catch(e){console.log('ACTIVE_METADATA_UNAVAILABLE '+e.name);}
+          const window={from:Date.parse('2026-11-30T23:25:40Z'),to:Date.parse('2026-11-30T23:26:55Z')};
+          const kind=v=>{const s=String(v||'');return /(?:cpu|exceeded.*limit|1102)/i.test(s)?'RESOURCE_LIMIT':/exception|internal error|throw/i.test(s)?'EXCEPTION':/rate.limit|429/i.test(s)?'RATE_LIMIT':/cors|origin/i.test(s)?'CORS':/revision|conflict/i.test(s)?'REVISION_CONFLICT':/auth|app.?check/i.test(s)?'AUTH':/network|fetch|connection/i.test(s)?'NETWORK':'OTHER_OR_EMPTY'};
+          try{
+            const d=await call('workers/observability/telemetry/query',{queryId:'app507-follow-20261201-readonly',timeframe:window,limit:150,dry:true,view:'events',parameters:{view:'events',datasets:['cloudflare-workers'],filters:[{key:'$metadata.service',operation:'eq',type:'string',value:service}]}});
+            console.log('TELEMETRY_QUERY '+JSON.stringify({http:d.http,ok:d.ok,codes:d.codes,keys:Object.keys(d.result||{})}));
+            const rows=d.result?.events?.events||d.result?.events||[];
+            console.log('TELEMETRY_COUNT '+JSON.stringify({returned:Array.isArray(rows)?rows.length:0,total:d.result?.events?.count??null}));
+            if(Array.isArray(rows))for(const row of rows){
+              const meta=row.$metadata||{},w=row.$workers||row.source?.$workers||{},src=row.source||{};
+              const event=w.event||src.event||{},req=event.request||src.request||{},resp=event.response||src.response||{};
+              const path=String(req.url||req.path||meta.path||src.url||'');
+              if(!/\/follow(?:-state)?(?:[?/#]|$)/.test(path))continue;
+              const method=String(req.method||meta.method||src.method||'');
+              const ua=String(req.headers?.['user-agent']||req.headers?.['User-Agent']||'');
+              console.log('FOLLOW_EVENT '+JSON.stringify({timestamp:row.timestamp||meta.startTime||null,route:path.includes('/follow-state')?'follow-state':'follow',method:/^(GET|PUT|DELETE|OPTIONS|POST)$/.test(method)?method:'UNKNOWN',device:/Android|iPhone|Mobile/i.test(ua)?'MOBILE':ua?'OTHER':'UNKNOWN',http:Number(resp.status||meta.statusCode||0),outcome:String(w.outcome||meta.outcome||'UNKNOWN').replace(/[^a-zA-Z_ -]/g,'').slice(0,35),category:kind([meta.error,meta.message,src.message,src.error].join(' '))}));
+            }
+          }catch(e){console.log('TELEMETRY_UNAVAILABLE '+e.name);}
+          console.log('NO_DATA_MUTATION_NO_DEPLOY=PASS');
+          NODE

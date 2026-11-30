@@ -303,3 +303,118 @@ jobs:
           console.log(JSON.stringify({kind:'APP737_SHARED_DELTA_ONLY',rtdbBaselineUnchanged:true,diffs,appCheck:{http:app.http,registrationReadable:app.http===200,expectedKeyMatches:app.http===200&&app.data?.siteKey==='6Le6bGEtAAAAAOVROhuXew0lxJcpVNVwPZN0ZWKO',domainCoverage:'NOT_PROVEN_BY_REGISTRATION'},featureParityVerified:false,productionDeploymentAuthorized:false},null,2));
           console.log('APP737_SHARED_DELTA_COLLECTION=COMPLETE; PRIOR_PASS_REPLAY=0; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
           NODE
+
+  active-runtime-evidence:
+    # Collect only missing active-code and alternate binding evidence.
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.actor_id == '268937716' &&
+      github.event_name == 'issue_comment' &&
+      github.event.issue.number == 1259 &&
+      github.event.issue.pull_request != null &&
+      github.run_attempt == 1 &&
+      github.event.comment.body == '/app737-active-runtime 918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify exact immutable Explore code and alternate resource targets (GET only)
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const sha='918c28e54c5afb4d5697d407d6ae7f6b23476cf1';
+          const pins={preview:['soridraw-explore-preview','0c437089-d431-4ab4-b872-27029c906048'],production:['soridraw-explore-api','6ef25207-a1ea-482a-81d4-5df620660b28']};
+          const refsExpected={'refs/heads/preview':sha,'refs/heads/production':'fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4','refs/heads/hosting-release-journal':'49cb74b7f243384cc8573a44589f52d583e54054'};
+          function checkRefs(){
+            const refs=Object.fromEntries(execFileSync('git',['ls-remote','https://github.com/andrawing1212/soridraw-music.git',...Object.keys(refsExpected)],{encoding:'utf8',timeout:20000}).trim().split('\n').map(l=>{const [a,b]=l.split('\t');return [b,a]}));
+            for(const [k,v] of Object.entries(refsExpected))assert.equal(refs[k],v,'SOURCE_OR_JOURNAL_DRIFT');
+          }
+          const base='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          async function get(path){
+            const r=await fetch(base+path,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF_TOKEN,'Cache-Control':'no-cache'},signal:AbortSignal.timeout(30000)});
+            if(!r.ok)throw Error('CF_METADATA_HTTP_'+r.status);
+            const body=await r.json();if(!body.success)throw Error('CF_METADATA_UNAVAILABLE');return body.result;
+          }
+          const hash=x=>createHash('sha256').update(x).digest('hex');
+          const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+          const jsonHash=x=>hash(JSON.stringify(stable(x)));
+          async function checkActive(){
+            await Promise.all(Object.values(pins).map(async([name,id])=>{
+              const d=await get('workers/scripts/'+name+'/deployments?per_page=1');
+              const versions=d.deployments?.[0]?.versions;
+              assert.ok(Array.isArray(versions)&&versions.length===1&&versions[0].version_id===id&&Number(versions[0].percentage)===100,'ACTIVE_DRIFT');
+            }));
+          }
+          checkRefs();await checkActive();
+          async function snap([name,id]){
+            const [m,c,s]=await Promise.all([get('workers/scripts/'+name+'/versions/'+id),get('workers/workers/'+name+'/versions/'+id+'?include=modules'),get('workers/scripts/'+name+'/schedules')]);
+            assert.equal(m.id,id,'VERSION_DRIFT');
+            const rows=m.resources?.bindings,mods=c.modules;
+            assert.ok(Array.isArray(rows)&&Array.isArray(mods)&&mods.length,'MISSING_PINNED_SOURCE');
+            const binding=new Map(rows.map(x=>[x.name,x]));
+            const modules=new Map(mods.map(x=>[x.name,Buffer.from(x.content_base64,'base64').toString('utf8')]));
+            assert.equal(binding.size,rows.length);assert.equal(modules.size,mods.length);
+            return {id,binding,modules,runtime:m.resources?.script_runtime,schedules:(Array.isArray(s)?s:s.schedules||[]).map(x=>x.cron).sort()};
+          }
+          const [p,d]=await Promise.all(Object.values(pins).map(snap));
+          const pc=p.modules.get('preview-entry.mjs'),dc=d.modules.get('production-main.mjs');
+          assert.equal(hash(pc),'bfc1f195228e8fbcb6ed12270315c06b9d58d61c29e860de3f4c1eadda95316c','PRE_CORE_DRIFT');
+          assert.equal(hash(dc),'a1671fa71c1314ff018cb2baa0d6c334b87fdebc0673f69757993f5c57defc7c','PROD_CORE_DRIFT');
+          // Exact notification-only production transform, same reviewed core.
+          const anchor=pc.indexOf('SORIDRAW_NOTIFICATION_INBOX_READ_ONLY_019');
+          assert.ok(anchor>=0&&pc.indexOf('SORIDRAW_NOTIFICATION_INBOX_READ_ONLY_019',anchor+1)===-1);
+          const left=Math.max(0,anchor-1500),match=[...pc.slice(left,anchor).matchAll(/^([ \t]*)if\s*\(/gm)].at(-1);
+          assert.ok(match);const at=left+match.index;
+          const close=new RegExp('^'+match[1]+'\\}(?:\\r?$|\\s*else\\b)','gm');close.lastIndex=anchor;
+          const end=close.exec(pc);assert.ok(end&&end.index-at<8000);
+          const stop=end.index+match[1].length+1,original=pc.slice(at,stop);
+          assert.ok(['validateExploreAuth307','verifyUid','verifyAdmin','ORIGIN_FORBIDDEN'].every(x=>original.includes(x)));
+          let changed=original.replace(/env\?\.SORIDRAW_ENVIRONMENT\s*===\s*(['"])preview\1/,"env?.SORIDRAW_ENVIRONMENT === 'production'");
+          assert.notEqual(original,changed);
+          for(const [a,b] of [['https://preview.soridraw.com','https://soridraw.com'],['https://soridraw-preview.web.app','https://soridraw.web.app'],['https://soridraw-preview.firebaseapp.com','https://soridraw.firebaseapp.com']]){
+            assert.equal(changed.split(a).length,2);changed=changed.replace(a,b);
+          }
+          const normalized=pc.slice(0,at)+changed+pc.slice(stop);
+          const sameCore=normalized===dc;
+          const on=(w,n)=>w.binding.get(n)?.type==='plain_text'&&String(w.binding.get(n)?.text??w.binding.get(n)?.value)==='1';
+          const val=(w,n)=>String(w.binding.get(n)?.text??w.binding.get(n)?.value??'');
+          const ownerFlags=['SORIDRAW_OWNER_FOLLOW_PRODUCTION_797','SORIDRAW_OWNER_FOLLOW_W2_PUSH_555','SORIDRAW_OWNER_DO_STANDALONE_600','SORIDRAW_OWNER_FOLLOW_BRIDGE_READY_607','SORIDRAW_OWNER_FOLLOW_RECEIVER_VERIFIED_607','SORIDRAW_PUBLIC_FOLLOW_UNENROLLED_680'];
+          const ownerP=p.binding.get('OWNER_FOLLOW_RESERVATION_SERVICE_600'),ownerD=d.binding.get('OWNER_FOLLOW_RESERVATION_SERVICE_600');
+          const service=x=>x?.service||x?.service_name;
+          const sameOwner=ownerP?.type==='service'&&ownerD?.type==='service'&&service(ownerP)==='soridraw-owner-follow-preview-candidate'&&service(ownerP)===service(ownerD)&&String(ownerP.environment||'')===String(ownerD.environment||'');
+          const wrapper=d.modules.get('production-follow-797.mjs')||'';
+          const scheduler=d.modules.get('release-shared-like-scheduler.mjs')||'';
+          const ns=x=>String(x?.namespace_id||x?.namespace||x?.id||'');
+          const pn=p.binding.get('EXPLORE_LIKE_BATCH_SCHEDULER'),dn=d.binding.get('RELEASE_SHARED_LIKE_SCHEDULER'),old=d.binding.get('EXPLORE_LIKE_BATCH_SCHEDULER');
+          const schedulerSame=pn?.type==='durable_object_namespace'&&dn?.type==='durable_object_namespace'&&old?.type==='durable_object_namespace'&&!!ns(pn)&&ns(pn)===ns(dn)&&!!ns(old)&&ns(old)!==ns(dn)&&pn.class_name===dn.class_name&&hash(scheduler)==='e6a8da734db817bfb127399a35ba6f3790cfef8c9b67a57b44ab6feb724ed23a';
+          const id=x=>String(x?.id||x?.database_id||'');
+          const bucket=x=>String(x?.bucket_name||x?.bucket||'');
+          const canonical=!!id(p.binding.get('DB'))&&id(p.binding.get('DB'))===id(d.binding.get('DB'))&&bucket(p.binding.get('PROFILE_MEDIA'))==='soridraw-profile-media'&&bucket(d.binding.get('PROFILE_MEDIA'))===bucket(p.binding.get('PROFILE_MEDIA'));
+          const notifFlags=['SORIDRAW_NOTIFICATION_SCHEMA_READY_013','SORIDRAW_NOTIFICATION_INBOX_READ_ONLY_019'].every(k=>on(p,k)&&on(d,k));
+          const retention=on(p,'SORIDRAW_NOTIFICATION_RETENTION_013')&&!d.binding.has('SORIDRAW_NOTIFICATION_RETENTION_013')&&p.schedules.filter(x=>x==='37 * * * *').length===1&&!d.schedules.includes('37 * * * *')&&canonical&&notifFlags;
+          const occurrences=(w,name)=>[...w.modules.values()].reduce((n,s)=>n+[...s.matchAll(new RegExp('\\b'+name+'\\b','g'))].length,0);
+          const rate=p.binding.get('LIKE_RATE_LIMITER'),drate=d.binding.get('LIKE_RATE_LIMITER');
+          const rateShape=rate?.type==='ratelimit'&&drate?.type==='ratelimit'&&rate.simple&&drate.simple&&JSON.stringify(stable(rate.simple))===JSON.stringify(stable(drate.simple));
+          const cacheFallback=dc.includes('env?.EXPLORE_CACHE || env?.PROFILE_MEDIA || null')&&p.binding.get('EXPLORE_CACHE')?.type==='r2_bucket'&&!d.binding.has('EXPLORE_CACHE')&&canonical;
+          const ids=['BOOTSTRAP_TOKEN','ENV_NAME','PROD_BASE','TARGET_BASE','RATE_DB'];
+          const identityUse=Object.fromEntries(ids.map(k=>[k,{previewReferences:occurrences(p,k),productionReferences:occurrences(d,k)}]));
+          // Compare only the already captured historical rule hashes, no Firebase GET.
+          async function raw(ref,path){const r=await fetch('https://raw.githubusercontent.com/andrawing1212/soridraw-music/'+ref+'/'+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('PINNED_RULE_SOURCE_HTTP_'+r.status);return r.text();}
+          const [ownerRule,publicSource]=await Promise.all([raw('839a9bf5289f6f74ac0655302686377a21d53450','scripts/emulator/app550.additive.database.rules.json'),raw(sha,'scripts/lib/public-follow-rules-667.mjs')]);
+          // No imports or I/O in this exact historical pure rule module.
+          assert.ok(!/^\s*import\s/m.test(publicSource));
+          const rule=(await import('data:text/javascript;base64,'+Buffer.from(publicSource).toString('base64'))).PUBLIC_FOLLOW_PROFILE_RULE_667;
+          const ruleMatches={owner:jsonHash(JSON.parse(ownerRule).rules.ownerFollowerSync532)==='20d4efe19bb1317f46b4700f4d96b1b65003897e21997d2b684c93df6393c0ec',publicFollow:jsonHash(rule)==='2360eda0ad24e88e30b6d806c90f550cf2e8e4d08c209b367daf31bc2e9c8820'};
+          await checkActive();checkRefs();
+          const report={kind:'APP737_PINNED_ACTIVE_CODE_AND_ALTERNATES',sourceSha:sha,core:{previewHash:hash(pc),productionHash:hash(dc),notificationOnlyTransformExact:sameCore},owner:{allProductionFlagsOn:ownerFlags.every(k=>on(d,k)),sameOwnerService:sameOwner,bridgeSecretBindingPresent:d.binding.get('SORIDRAW_OWNER_DO_BRIDGE_SECRET_600')?.type==='secret_text',wrapperHashMatches:hash(wrapper)==='8c30881bad3f7cab96eca95a5d907041b5e33df3a3b30e025a762b8a63f9c160',customProductionOriginOnly:wrapper.includes("request.headers.get('Origin')!=='https://soridraw.com'")},scheduler:{sameSharedNamespaceAndLegacyRetained:schedulerSame},notification:{singleRetentionOwner:retention,bothInboxFlagsOn:notifFlags},canonicalShared:canonical,environment:{expectedIdentity:val(p,'SORIDRAW_ENVIRONMENT')==='preview'&&val(d,'SORIDRAW_ENVIRONMENT')==='production',bindingReferences:identityUse,rateLimiterConfigMatches:!!rateShape,cacheFallbackSourceAndTarget:cacheFallback},historicalRulesHashMatches:ruleMatches,featureParityVerified:false,productionDeploymentAuthorized:false};
+          console.log(JSON.stringify(report,null,2));
+          console.log('APP737_ACTIVE_RUNTIME_EVIDENCE_COLLECTED; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
+          if(!sameCore||!canonical||!sameOwner||!report.owner.allProductionFlagsOn||!report.owner.wrapperHashMatches||!schedulerSame||!retention||!ruleMatches.owner||!ruleMatches.publicFollow)process.exitCode=2;
+          NODE

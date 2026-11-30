@@ -1,21 +1,70 @@
-name: PR1508 private simulation store and wrapper rejection (offline only)
+# One-time, separately approved journal-only connection. No D1/Worker/Hosting auth.
+name: PR1508 initialize dedicated journal (GitHub only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
-    paths:
-      - 'scripts/lib/auth-counter-executor-20261201.mjs'
-      - 'scripts/lib/auth-counter-git-journal-20261201.mjs'
-      - 'scripts/verify-auth-counter-simulation-isolation-20261201.mjs'
+    paths: ['.github/workflows/auth-counter-cleanup-20261130.yml']
 permissions:
   contents: read
+concurrency:
+  group: soridraw-pr1508-journal-initialization
+  cancel-in-progress: false
 jobs:
-  evidence:
-    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1
+  initialize:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event_name == 'push' && github.event.before == 'f10746a1ca14dbf8bfbca935d38bc9ab6e0b6c7f' && github.ref == 'refs/heads/fix/auth-counter-scheduled-cleanup-20261130'
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: 'f10746a1ca14dbf8bfbca935d38bc9ab6e0b6c7f'
           persist-credentials: false
-      - name: Verify unregistered and wrapped transport rejection only
-        run: node scripts/verify-auth-counter-simulation-isolation-20261201.mjs
+      - name: Initialize absent isolated journal and acknowledge one idle receipt
+        env:
+          JOURNAL_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f10746a1ca14dbf8bfbca935d38bc9ab6e0b6c7f'
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
+          import {createCounterGitTransport,initialCounterJournalState} from './scripts/lib/auth-counter-git-journal-20261201.mjs';
+          const REF='refs/heads/journal/pr1508-auth-counter';
+          const token=process.env.JOURNAL_TOKEN;
+          assert.ok(token&&token.length>=20,'ACTIONS_TOKEN_REQUIRED');
+          const transport=createCounterGitTransport({cwd:process.cwd(),pushToken:token});
+          const header='AUTHORIZATION: basic '+Buffer.from('x-access-token:'+token).toString('base64');
+          const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_COUNT:'2',
+            GIT_CONFIG_KEY_0:'http.https://github.com/.extraheader',GIT_CONFIG_VALUE_0:'',
+            GIT_CONFIG_KEY_1:'http.https://github.com/.extraheader',GIT_CONFIG_VALUE_1:header};
+          function git(args,input){
+            try{return execFileSync('git',args,{env,input,encoding:'utf8',timeout:20000,
+              stdio:[input===undefined?'ignore':'pipe','pipe','pipe']}).trim();}
+            catch{throw Error('JOURNAL_INIT_GIT_OPERATION_UNCERTAIN');}
+          }
+          assert.equal(git(['ls-remote','origin',REF]),'','JOURNAL_ALREADY_EXISTS_NO_RESET');
+          const tree=git(['mktree'],'');
+          assert.equal(tree,'4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+          const state=initialCounterJournalState();
+          const genesis=git(['-c','user.name=PR1508 journal','-c','user.email=pr1508@invalid.local',
+            'commit-tree',tree],JSON.stringify(state)+'\n');
+          assert.match(genesis,/^[a-f0-9]{40}$/);
+          assert.equal(git(['rev-list','--parents','-n','1',genesis]),genesis);
+          // A nonempty ref MUST be rejected. No reset or recreation on retry.
+          git(['push','--porcelain','--force-with-lease='+REF+':','origin',genesis+':'+REF]);
+          const start=transport.read();
+          assert.equal(start.sha,genesis);
+          assert.deepEqual(start.state,state);
+          console.log('PR1508_JOURNAL_GENESIS='+genesis);
+          const receipt={...state,proof:'PR1508_ACTIONS_TOKEN_IDLE_APPEND_V1',genesis,
+            auditedSource:'f10746a1ca14dbf8bfbca935d38bc9ab6e0b6c7f',runId:process.env.GITHUB_RUN_ID};
+          const next=transport.compareAppend(genesis,receipt);
+          const ack=transport.read();
+          assert.equal(ack.sha,next);assert.deepEqual(ack.state,receipt);
+          assert.equal(git(['rev-list','--parents','-n','1',next]),next+' '+genesis);
+          assert.equal(git(['rev-parse',next+'^{tree}']),tree);
+          console.log('PR1508_JOURNAL_AUTH_CONNECTION=PASS; JOURNAL_SHA='+next+'; PHASE=idle; HOSTING_WRITES=0; D1_WRITES=0; DEPLOY=0; ACTIVATION=HOLD');
+          NODE

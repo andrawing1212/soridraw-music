@@ -5147,7 +5147,6 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           currentPublic.generation===signal.generation&&signal.revision>currentPublic.revision;
         if(!liveChange&&!changedWhileAway)return;
         const beforeMembership=readExploreFollowMembership379(principal.uid,viewedUid);
-        const beforeActorVersion=followSignalVersion377Ref.current;
         const beforeChoiceAt=readExploreFollowLocalChoice685(principal.uid,viewedUid)?.at??0;
         void getExploreFollowState(principal,viewedUid,true).then(exact=>{
           const current=newestPublicFollow668Ref.current;
@@ -5155,16 +5154,18 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
              activeProfileUidRef.current!==viewedUid||document.visibilityState!=='visible'||
              current?.uid!==viewedUid||current.generation!==signal.generation||
              current.revision!==signal.revision||
-             followSignalVersion377Ref.current!==beforeActorVersion||
              (readExploreFollowLocalChoice685(principal.uid,viewedUid)?.at??0)!==beforeChoiceAt||
              readPendingExploreFollowIntents380(principal.uid).some(row=>row.targetUid===viewedUid)||
              exact.countVerified661!==true||exact.followerCount!==signal.followerCount||
              exact.followingCount!==signal.followingCount)return;
-          if(beforeMembership!==exact.isFollowing){
+          if(beforeMembership!==exact.isFollowing)
             patchExploreFollowLocalState377(principal.uid,viewedUid,exact.isFollowing);
-            rememberExploreFollowLocalChoice685(principal.uid,viewedUid,exact.isFollowing,true,
-              Date.now(),exact.followerCount);
-          }
+          // A verified pair read protects against an older in-flight profile
+          // response even when the membership cache already had the right value.
+          // The choice/generation guards reject actually applied newer actor
+          // events; an ignored stale actor marker must not cancel recovery.
+          rememberExploreFollowLocalChoice685(principal.uid,viewedUid,exact.isFollowing,true,
+            Date.now(),exact.followerCount);
           setFollowingUids312(previous=>{
             if(previous.has(viewedUid)===exact.isFollowing)return previous;
             const next=new Set(previous);

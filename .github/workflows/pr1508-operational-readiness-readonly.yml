@@ -1,0 +1,53 @@
+name: PR1508 operational metadata only (no deploy)
+on:
+  push:
+    branches: [qa/pr1508-operational-readiness-20261201]
+    paths: ['.github/workflows/pr1508-operational-readiness-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Inspect subscription, token inventory coverage and prior scheduled invocation summary
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const base='https://api.cloudflare.com/client/v4/';
+          assert.ok(process.env.CF_TOKEN);
+          async function request(path,body){
+            const r=await fetch(base+path,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF_TOKEN,'Content-Type':'application/json','Cache-Control':'no-cache'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});
+            let j;try{j=await r.json();}catch{throw Error('HTTP_'+r.status+'_NON_JSON');}
+            if(!r.ok||j.success===false||j.errors?.length)throw Error('HTTP_'+r.status+'_API_REJECTED');
+            return j;
+          }
+          async function inspect(label,fn){try{console.log(label,JSON.stringify(await fn()));}catch(e){console.log(label+'_HOLD',String(e.message).slice(0,100));}}
+          await inspect('SUBSCRIPTION_METADATA',async()=>{
+            const j=await request('accounts/'+account+'/subscriptions');
+            assert.ok(Array.isArray(j.result),'SUBSCRIPTIONS_UNKNOWN');
+            const plans=j.result.map(x=>({id:String(x.rate_plan?.id??''),name:String(x.rate_plan?.public_name??x.rate_plan?.name??''),state:String(x.state??'')})).filter(x=>/worker|d1/i.test(x.id+' '+x.name));
+            return {workersOrD1Plans:plans,subscriptionCount:j.result.length,absenceDoesNotProveFree:true};
+          });
+          for(const [label,path] of [['ACCOUNT_OWNED_TOKEN_COVERAGE','accounts/'+account+'/tokens?page=1&per_page=50'],['AUTHENTICATED_USER_TOKEN_COVERAGE','user/tokens?page=1&per_page=50']]){
+            await inspect(label,async()=>{
+              const j=await request(path);
+              assert.ok(Array.isArray(j.result),'TOKEN_LIST_UNKNOWN');
+              // No names, IDs, policy contents, emails or credentials are emitted.
+              return {listed:j.result.length,active:j.result.filter(x=>x.status==='active').length,reportedTotal:Number.isInteger(j.result_info?.total_count)?j.result_info.total_count:null,completeExternalWriterInventory:false};
+            });
+          }
+          await inspect('EXISTING_PREVIEW_SCHEDULE_HISTORY',async()=>{
+            const end=new Date(Date.now()-15*60000),start=new Date(end.getTime()-24*3600000);
+            const query='query ScheduleHistory($accountTag: string, $start: string, $end: string) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit:100,filter:{scriptName:"soridraw-explore-preview",datetime_geq:$start,datetime_leq:$end,eventType:"scheduled"}) { sum {requests errors subrequests} dimensions {status} } } } }';
+            const j=await request('graphql',{query,variables:{accountTag:account,start:start.toISOString(),end:end.toISOString()}});
+            const rows=j.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive;
+            assert.ok(Array.isArray(rows)&&rows.length<100,'SCHEDULE_HISTORY_UNKNOWN');
+            return {start:start.toISOString(),end:end.toISOString(),statusGroups:rows,analyticsMayBeSampled:true,newRateCleanupActive:false};
+          });
+          console.log('OPERATIONAL_METADATA_READ_ONLY_COMPLETE; NO_D1_SQL=1; LIVE_WRITES=0; DEPLOY=0; ACTIVATION=HOLD');
+          NODE

@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   qa:
-    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event_name == 'push' && github.event.before == 'c52fc253afd1f006f8b150673d4cb334f7194455'
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event_name == 'push' && github.event.before == '7aab00d6ff54fe5112c7c80630e77ed09e58f52a'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:

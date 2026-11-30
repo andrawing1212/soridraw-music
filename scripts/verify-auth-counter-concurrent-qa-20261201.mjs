@@ -12,7 +12,8 @@ assert.ok(dir&&/^\d{8,20}$/.test(run)&&process.env.GITHUB_RUN_ATTEMPT==='1'&&pro
 assert.ok(process.env.QA_TOKEN?.length>=20);
 const root='https://api.cloudflare.com/client/v4/accounts/b60fcd62c679c64db19f0b0e0c2f3429/d1/database';
 const prefix='qa_rate_concurrent_'+run;
-const names={api_rate_limits_w2_stage_20261201:prefix+'_stage',api_rate_limits_w2_guard_20261201:prefix+'_guard',idx_api_rate_limits_updated_at:prefix+'_idx',api_rate_limits:prefix,[RECEIPTS]:prefix+'_receipts'};
+const receiptName='qa_counter_receipts_'+run;
+const names={api_rate_limits_w2_stage_20261201:prefix+'_stage',api_rate_limits_w2_guard_20261201:prefix+'_guard',idx_api_rate_limits_updated_at:prefix+'_idx',api_rate_limits:prefix,[RECEIPTS]:receiptName};
 // Separate name: schema guard intentionally rejects SQL containing the counter name.
 const sentinel='qa_rate_sentinel_'+run;
 const ownedNames=[...Object.values(names),prefix+'_view',sentinel];
@@ -34,8 +35,8 @@ async function owned(){
 }
 let id;
 function scope(q){
- assert.ok(typeof q.sql==='string'&&(q.sql.includes(prefix)||q.sql.includes(sentinel)),'QA_SQL_SCOPE');
- assert.ok(!/\b(?:api_rate_limits|api_rate_limits_w2_stage_20261201|api_rate_limits_w2_guard_20261201|idx_api_rate_limits_updated_at)\b/.test(q.sql),'UNMAPPED_LIVE_NAME');
+ assert.ok(typeof q.sql==='string'&&(q.sql.includes(prefix)||q.sql.includes(sentinel)||q.sql.includes(receiptName)),'QA_SQL_SCOPE');
+ assert.ok(!/\b(?:api_rate_limits|api_rate_limits_w2_stage_20261201|api_rate_limits_w2_guard_20261201|idx_api_rate_limits_updated_at|soridraw_counter_transition_20261201)\b/.test(q.sql),'UNMAPPED_LIVE_NAME');
  return q;
 }
 async function query(sql,params=[]){
@@ -45,7 +46,7 @@ async function query(sql,params=[]){
  return a.result[0];
 }
 async function objects(){
- return (await query("SELECT name,type,sql FROM sqlite_schema WHERE name GLOB '"+prefix+"*' OR tbl_name GLOB '"+prefix+"*' OR name='"+sentinel+"' OR tbl_name='"+sentinel+"' ORDER BY name")).results;
+ return (await query("SELECT name,type,sql FROM sqlite_schema WHERE name GLOB '"+prefix+"*' OR tbl_name GLOB '"+prefix+"*' OR name='"+sentinel+"' OR tbl_name='"+sentinel+"' OR name='"+receiptName+"' OR tbl_name='"+receiptName+"' ORDER BY name")).results;
 }
 async function cleanup(){
  if(!existsSync(statePath))return;
@@ -53,7 +54,7 @@ async function cleanup(){
  assert.equal(s.run,run);assert.deepEqual(s.ownedNames,ownedNames);assert.equal(s.id,await owned());id=s.id;
  // Only exact fixture objects created by this run; implicit PK indexes follow their tables.
  for(const name of [prefix+'_view'])await query('DROP VIEW IF EXISTS '+name);
- for(const name of [prefix+'_stage',prefix+'_guard',prefix+'_receipts',sentinel,prefix])await query('DROP TABLE IF EXISTS '+name);
+ for(const name of [prefix+'_stage',prefix+'_guard',receiptName,sentinel,prefix])await query('DROP TABLE IF EXISTS '+name);
  assert.deepEqual(await objects(),[],'QA_FIXTURE_NOT_REMOVED');
  unlinkSync(statePath);console.log('QA_MIGRATION_FIXTURE_REMOVED=PASS');
 }
@@ -120,7 +121,7 @@ try{
  await batch(bad,/NOT NULL constraint failed/i);
  check(await settle(failure),failure,'cancelled');assert.deepEqual(await rowset(),rows);
  // A prior successful step is not reusable after a reverse migration.
- await batch(fb,/UNIQUE constraint failed/i);assert.deepEqual(await rowset(),rows);
+ await batch(await plan(f),/UNIQUE constraint failed/i);assert.deepEqual(await rowset(),rows);
  // Reconciliation identity collision must fail, with no state mutation.
  await batch(settleConcurrentCounterBatch({...c,attemptId:'wrong-attempt'}),/CHECK constraint failed/i);
  assert.deepEqual(await rowset(),rows);

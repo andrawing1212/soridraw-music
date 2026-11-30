@@ -2,7 +2,7 @@
 // unique-child/non-force/ack design; NEVER uses the Hosting journal ref.
 // No live workflow, automatic bootstrap, unlock, force-push or credential mint.
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {isDeepStrictEqual} from 'node:util';
 const REF='refs/heads/journal/pr1508-auth-counter';
@@ -66,8 +66,49 @@ export function createCounterGitTransport({cwd,pushToken}){
 // Persistent owner record is acquired by CAS BEFORE the executor can read DBs.
 // Every executor save is CAS + read-back. A failed operation never releases
 // ownership in finally. Unknown outcome survives Actions runner disappearance.
+// The public production constructor checks identity, before reading any
+// properties of the supplied transport. Wrappers, proxies and unknown
+// transports cannot be registered as either kind of journal.
 export function createCounterPersistentJournal({transport,expectedJournalSha,clock=Date.now}){
- assert.ok(transport&&typeof transport.read==='function'&&typeof transport.compareAppend==='function'&&SHA.test(expectedJournalSha),'APPROVED_JOURNAL_PIN_REQUIRED');
+ assert.ok(gitTransports.has(transport),'UNREGISTERED_GIT_TRANSPORT');
+ const journal=buildCounterJournal(transport,expectedJournalSha,clock);
+ remoteJournals.add(journal);return journal;
+}
+// The simulation constructor owns the entire store. No transport, callback,
+// initial state or credential can be injected into its read/append path.
+// Test fault controls take only bounded primitive values, never functions.
+export function createCounterSimulationStore(){
+ assert.equal(arguments.length,0,'SIMULATION_STORE_NO_ARGUMENTS');
+ let record={sha:'a'.repeat(40),state:initialCounterJournalState()};
+ let appends=0,failAt=0,pendingReads=0,loseAt=0;
+ const faultCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=10000;
+ const transport=Object.freeze({
+  read(){
+   if(record.state.journal?.pending&&++pendingReads===loseAt)
+    record={sha:createHash('sha1').update(record.sha+':lost-owner').digest('hex'),state:{...record.state,owner:'other-owner'}};
+   return copy(record);
+  },
+  compareAppend(parent,state){
+   assert.equal(parent,record.sha,'CAS_CONFLICT');
+   record={sha:createHash('sha1').update(JSON.stringify([parent,state])).digest('hex'),state:copy(state)};
+   if(++appends===failAt)throw Error('ACK_LOST');
+   return record.sha;
+  }
+ });
+ return Object.freeze({
+  journal(expectedJournalSha,clock=Date.now){
+   const journal=buildCounterJournal(transport,expectedJournalSha,clock);
+   simulationJournals.add(journal);return journal;
+  },
+  peek(){return copy(record);},
+  failAppendAt(n){assert.ok(faultCount(n),'SIMULATION_FAULT_COUNT');failAt=n;},
+  loseOwnerOnPendingRead(n){assert.ok(faultCount(n),'SIMULATION_FAULT_COUNT');loseAt=n;}
+ });
+}
+// Shared coordinator is private; only the two distinct constructors above
+// can brand its results. Neither exposes the other's persistence path.
+function buildCounterJournal(transport,expectedJournalSha,clock){
+ assert.ok(typeof expectedJournalSha==='string'&&SHA.test(expectedJournalSha)&&typeof clock==='function','APPROVED_JOURNAL_PIN_REQUIRED');
  const read=async()=>valid(await transport.read());
  async function append(parent,state){
   const proposed=copy({...state,nonce:randomUUID()});
@@ -133,7 +174,5 @@ export function createCounterPersistentJournal({transport,expectedJournalSha,clo
    return {sha:ack.sha,receipt,pendingRetained:pending!==null};
   }
  });
- if(gitTransports.has(transport))remoteJournals.add(journal);
- else simulationJournals.add(journal);
  return journal;
 }

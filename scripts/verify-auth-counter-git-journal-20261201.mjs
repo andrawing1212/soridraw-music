@@ -1,23 +1,15 @@
 // Only persistent journal integration delta, no GitHub/Cloudflare network.
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {createCounterPersistentJournal,initialCounterJournalState} from './lib/auth-counter-git-journal-20261201.mjs';
+import {createCounterSimulationStore} from './lib/auth-counter-git-journal-20261201.mjs';
 import {executeCounterStep,reconcilePendingCounterStep} from './lib/auth-counter-executor-20261201.mjs';
 import {createCounterTable,createCounterIndex} from './lib/auth-counter-layout-migration-20261201.mjs';
 const P='preview-rate',C='canonical',R='rowid',W='without-rowid',attemptId='fixture-remote';
-const clone=v=>JSON.parse(JSON.stringify(v));
-const hash=v=>createHash('sha1').update(JSON.stringify(v)).digest('hex');
 let tick=1700000000000;const clock=()=>++tick;
 function fixture(mode='normal'){
- let remote={sha:'a'.repeat(40),state:initialCounterJournalState()},writes=0,appends=0,failAppendAt=0;
+ const store=createCounterSimulationStore();let writes=0;
  const layouts={[P]:R,[C]:R};
- const transport={read:async()=>clone(remote),compareAppend:async(parent,state)=>{
-  assert.equal(parent,remote.sha,'CAS_CONFLICT');
-  appends++;remote={sha:hash([parent,state]),state:clone(state)};
-  if(appends===failAppendAt)throw Error('ACK_LOST');
-  return remote.sha;
- }};
- const adapter=(pin=remote.sha)=>createCounterPersistentJournal({transport,expectedJournalSha:pin,clock});
+ if(mode==='lost-owner')store.loseOwnerOnPendingRead(2);
+ const adapter=(pin=store.peek().sha)=>store.journal(pin,clock);
  const send=async(url,opt)=>{
   const role=url.includes('aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f')?P:C;
   const body=opt.body?JSON.parse(opt.body):null;
@@ -25,7 +17,7 @@ function fixture(mode='normal'){
   const row=x=>({success:true,meta:{rows_written:0,rows_read:1},results:[x]});
   if(!body)return ok({file_size:1000000});
   if(!body.batch.some(q=>q.sql.startsWith('CREATE TABLE')))return ok([row({n:4,keyBytes:41,expired:0,tableSql:createCounterTable('api_rate_limits',layouts[role]===W)}),row({sql:createCounterIndex}),row({n:0})]);
-  assert.equal(remote.state.phase,'owned');assert.ok(remote.state.journal.pending);
+  assert.equal(store.peek().state.phase,'owned');assert.ok(store.peek().state.journal.pending);
   writes++;layouts[role]=layouts[role]===R?W:R;
   if(mode==='lost'&&writes===1)throw Error('REMOTE_ACK_LOST');
   return ok(body.batch.map(()=>({success:true,meta:{rows_read:2,rows_written:2}})));
@@ -34,7 +26,7 @@ function fixture(mode='normal'){
  const operationalEvidence=async()=>({asOf:clock(),inventoryComplete:true,compatibleVersionsConfirmed:true,exclusiveMigrationWindowConfirmed:true,temporarySpaceAndQuotaConfirmed:true,cleanupOwnerRuntimeConfirmed:true,growthBoundConfirmed:true,accountUsageFreshAndComplete:true,accountBytes:5000000,remainingReadRows:1000000,remainingWriteRows:100000,growth:{[P]:{rollbackGrowthBound:100,hourlyArrivalBound:100},[C]:{rollbackGrowthBound:100,hourlyArrivalBound:100}}});
  const args={attemptId,simulation:true,token:'mock-token-not-real-credential',authorize:auth,operationalEvidence,clock,send};
  const proof=q=>({...q,requestDrained:true,previousExecutorTerminated:true,exclusiveMigrationWindowConfirmed:true,atomicIntegrityConfirmed:true,status:q.proposedStatus,evidenceId:'fixture-proof',fenceId:'fixture-fence',asOf:clock(),fenceValidUntil:tick+60000});
- return {adapter,args,proof,remote:()=>clone(remote),writes:()=>writes,fail:n=>{failAppendAt=n;},run:(role,direction,journal=adapter())=>executeCounterStep({...args,journal,role,direction})};
+ return {adapter,args,proof,remote:()=>store.peek(),writes:()=>writes,fail:n=>store.failAppendAt(n),run:(role,direction,journal=adapter())=>executeCounterStep({...args,journal,role,direction})};
 }
 const a=fixture();
 const stale=a.adapter();

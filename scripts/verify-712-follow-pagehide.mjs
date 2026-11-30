@@ -125,3 +125,25 @@ assert.equal(count(),1,'only separate cooldown intent remains');
 console.log('APP712_PAGEHIDE_SAME_ACCOUNT_PREVIEW_ONLY_NO_SPONTANEOUS_WRITE=PASS');
 console.log('APP712_EXIT_KEEPALIVE_ACK_REQUIRED_OUTBOX_RECOVERY=PASS');
 console.log('APP712_FIVE_SECOND_NET_ZERO_W0_AND_COOLDOWN=PASS');
+
+// A foreground write cancelled after real pagehide must retain the outbox.
+// No duplicate exit write; one existing pending intent resumes on BFCache return.
+let rejectNormal;
+exports.queueExploreFollowFinalState380(request('foreground-interrupted',true,false,{
+ commit:following=>{normal.push(['foreground-interrupted',following]);
+  if(normal.filter(row=>row[0]==='foreground-interrupted').length===1)
+    return new Promise((_resolve,reject)=>{rejectNormal=reject;});
+  return Promise.resolve(result(following));},
+}));
+await tick(5000);
+assert.equal(typeof rejectNormal,'function');
+assert.equal(exports.dispatchPendingExploreFollowsOnPageHide712('viewer'),0);
+rejectNormal(new TypeError('Failed to fetch'));
+await tick();
+assert.equal(errors.length,0,'unknown exit outcome must not clear the intent');
+assert.equal(exports.readPendingExploreFollowIntents380('viewer').some(row=>row.targetUid==='foreground-interrupted'),true);
+exports.resumeInterruptedExploreFollowsOnPageShow712('viewer');
+await tick(5000);
+assert.equal(exports.readPendingExploreFollowIntents380('viewer').some(row=>row.targetUid==='foreground-interrupted'),false);
+assert.equal(normal.filter(row=>row[0]==='foreground-interrupted').length,2);
+console.log('FOREGROUND_PAGEHIDE_UNKNOWN_ACK_OUTBOX_RECOVERY=PASS');

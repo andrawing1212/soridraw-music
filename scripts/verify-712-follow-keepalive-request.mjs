@@ -53,13 +53,13 @@ runInNewContext(ts.transpileModule(source,{compilerOptions:{
 const {setExploreFollow,primeExploreFollowExitAuth712}=exports;
 const actor=user;
 assert.equal(requests.length,0);
-// A normal canonical write after 5s uses fresh auth AND keepalive.
+// Foreground writes use fresh auth and ordinary fetch, not exit transport.
 await setExploreFollow(actor,'artist',true,null);
 assert.equal(idTokenCalls,1);
 assert.equal(appCheckCalls,1);
 assert.equal(requests.length,1);
 assert.equal(requests[0].init.method,'PUT');
-assert.equal(requests[0].init.keepalive,true);
+assert.notEqual(requests[0].init.keepalive,true);
 assert.equal(requests[0].init.headers.Authorization,'Bearer test-id-token');
 assert.equal(requests[0].init.headers['X-Firebase-AppCheck'],'test-app-check');
 
@@ -79,3 +79,12 @@ await assert.rejects(()=>setExploreFollow(unprepared,'artist',true,null,
  {exitKeepalive:true}),/종료 중 보안 인증/);
 assert.equal(requests.length,2,'no unauthenticated or cross-user exit fetch');
 console.log('APP712_FOLLOW_NORMAL_AND_EXIT_KEEPALIVE_AUTH_FENCE=PASS');
+
+// Both ordinary methods must avoid the exit transport.
+await setExploreFollow(actor,'artist',false,null);
+assert.equal(requests.length,3);
+assert.equal(requests[2].init.method,'DELETE');
+assert.notEqual(requests[2].init.keepalive,true);
+assert.equal(idTokenCalls,2);
+assert.equal(appCheckCalls,2);
+console.log('FOREGROUND_FOLLOW_AND_UNFOLLOW_USE_ORDINARY_AUTHENTICATED_FETCH=PASS');

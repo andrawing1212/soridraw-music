@@ -100,6 +100,7 @@ type ExploreFollowBatchEntry380 = ExploreFollowBatchRequest380 & {
   updatedAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   inflight: boolean;
+  exitState712: 'none' | 'hidden' | 'restored';
   notBefore: number;
   retryUsed: boolean;
   suspended: boolean;
@@ -266,6 +267,7 @@ export const flushExploreFollowPair380 = async (
   }
 
   entry.inflight = true;
+  entry.exitState712 = exitKeepalive ? 'hidden' : 'none';
   entry.onBusy?.(true);
   const sentVersion = entry.version;
   const sentDesired = entry.desiredFollowing;
@@ -337,7 +339,18 @@ export const flushExploreFollowPair380 = async (
     // A browser exit cannot prove that the server did NOT commit. Do not
     // rollback or discard the saved intent on a missing/failed keepalive ACK.
     // The APP681 reload recovery reconciles this exact pending pair later.
-    if (exitKeepalive) return;
+    if (exitKeepalive || entry.exitState712 !== 'none') {
+      // An ordinary fetch can also be interrupted by document teardown.
+      // Preserve the same pending intent, never dispatch a second write
+      // from pagehide while it is already in flight.
+      const interrupted = pending380.get(key);
+      if (interrupted && interrupted.exitState712 === 'restored') {
+        interrupted.inflight = false;
+        interrupted.exitState712 = 'none';
+        schedule380(interrupted);
+      }
+      return;
+    }
     const current = pending380.get(key) || entry;
     const code = String((error as { code?: unknown })?.code || '').trim();
     if (code === 'SERVER_OWNED_PENDING_713' && current.serverOwned713) {
@@ -456,6 +469,7 @@ export const queueExploreFollowFinalState380 = (request: ExploreFollowBatchReque
     updatedAt: request.restoredUpdatedAt ?? Date.now(),
     timer: null,
     inflight: false,
+    exitState712: 'none',
     notBefore: Math.max(0, Math.floor(Number(request.restoredNotBefore || 0))),
     retryUsed: request.restoredRetryUsed === true,
     suspended: request.restoredSuspended === true,
@@ -493,7 +507,12 @@ export const dispatchPendingExploreFollowsOnPageHide712 = (viewerUid: string): n
   if (!uid) return 0;
   let attempted = 0;
   for (const [key, entry] of pending380) {
-    if (entry.viewerUid !== uid || entry.inflight || entry.suspended ||
+    if (entry.viewerUid !== uid) continue;
+    if (entry.inflight) {
+      entry.exitState712 = 'hidden';
+      continue;
+    }
+    if (entry.suspended ||
         entry.serverOwned713 === true ||
         entry.notBefore > Date.now() || !entry.exitCommit ||
         entry.desiredFollowing === entry.baseFollowing) continue;
@@ -503,4 +522,19 @@ export const dispatchPendingExploreFollowsOnPageHide712 = (viewerUid: string): n
     void flushExploreFollowPair380(key, { exitKeepalive: true });
   }
   return attempted;
+};
+
+// A BFCache return is not a new click. Resume only an existing exit-interrupted
+// intent; ordinary visibility changes and settled pages never queue a write.
+export const resumeInterruptedExploreFollowsOnPageShow712 = (viewerUid: string): void => {
+  const uid = String(viewerUid || '').trim();
+  if (!uid) return;
+  for (const entry of pending380.values()) {
+    if (entry.viewerUid !== uid || entry.exitState712 !== 'hidden') continue;
+    if (entry.inflight) entry.exitState712 = 'restored';
+    else {
+      entry.exitState712 = 'none';
+      schedule380(entry);
+    }
+  }
 };

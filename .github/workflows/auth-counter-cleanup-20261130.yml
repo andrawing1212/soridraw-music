@@ -1,11 +1,11 @@
-name: PR1508 required remote journal and exact parent CAS (offline only)
+name: PR1508 simulation journal isolation delta (offline only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
     paths:
       - 'scripts/lib/auth-counter-executor-20261201.mjs'
       - 'scripts/lib/auth-counter-git-journal-20261201.mjs'
-      - 'scripts/verify-auth-counter-journal-required-cas-20261201.mjs'
+      - 'scripts/verify-auth-counter-simulation-isolation-20261201.mjs'
 permissions:
   contents: read
 jobs:
@@ -17,5 +17,5 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify two audit fixes only
-        run: node scripts/verify-auth-counter-journal-required-cas-20261201.mjs
+      - name: Verify simulation journal isolation only
+        run: node scripts/verify-auth-counter-simulation-isolation-20261201.mjs

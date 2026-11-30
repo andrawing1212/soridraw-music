@@ -7,7 +7,7 @@ import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {ADMISSION_SNAPSHOT_SQL,actualLayout,boundedMigrationBatch,LIMITS} from './auth-counter-rollout-admission-20261201.mjs';
-import {isCounterRemoteJournal} from './auth-counter-git-journal-20261201.mjs';
+import {isCounterRemoteJournal,isCounterSimulationJournal} from './auth-counter-git-journal-20261201.mjs';
 import {createCounterIndex} from './auth-counter-layout-migration-20261201.mjs';
 const ACCOUNT='e1a30fc9ef497fda1d34f4ab3dc1da45';
 const IDS=Object.freeze({'preview-rate':'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f',canonical:'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b'});
@@ -51,6 +51,9 @@ async function withJournal(path,fn){
 // but never receives a production URL or credential.
 function executionMode(journal,simulation,send){
  if(simulation===true){
+  // Reject real GitHub journals and unrecognized adapters before authorization
+  // or ownership acquisition. Only local or factory-created mock journals.
+  assert.ok(journal===undefined||isCounterSimulationJournal(journal),'SIMULATION_JOURNAL_ONLY');
   assert.ok(typeof send==='function'&&send!==globalThis.fetch,'EXPLICIT_MOCK_HTTP_REQUIRED');
   return;
  }

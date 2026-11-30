@@ -8,8 +8,9 @@ import {isDeepStrictEqual} from 'node:util';
 const REF='refs/heads/journal/pr1508-auth-counter';
 const REPO='andrawing1212/soridraw-music';
 const SHA=/^[a-f0-9]{40}$/;
-const gitTransports=new WeakSet(),remoteJournals=new WeakSet();
+const gitTransports=new WeakSet(),remoteJournals=new WeakSet(),simulationJournals=new WeakSet();
 export const isCounterRemoteJournal=value=>remoteJournals.has(value);
+export const isCounterSimulationJournal=value=>simulationJournals.has(value);
 // Exact expected old ref on the wire. Despite Git's option name this permits
 // only a direct child, never a rewind, recreation or unrelated replacement.
 export function appendCounterGitChild(git,expected,state,auth){
@@ -133,5 +134,6 @@ export function createCounterPersistentJournal({transport,expectedJournalSha,clo
   }
  });
  if(gitTransports.has(transport))remoteJournals.add(journal);
+ else simulationJournals.add(journal);
  return journal;
 }

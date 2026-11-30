@@ -3,7 +3,7 @@ import {LIMITS as L,assessAdmission,boundedMigrationBatch} from './lib/auth-coun
 import {createCounterTable,createCounterIndex} from './lib/auth-counter-layout-migration-20261201.mjs';
 const now=1700000000000;
 const db=(role,layout='rowid')=>({role,layout,asOf:now,rows:53,capped:false,maxKeyBytes:100,fileBytes:3000000,rollbackGrowthBound:500,expired:53,hourlyArrivalBound:243});
-const e={inventoryComplete:true,compatibleVersionsConfirmed:true,exclusiveMigrationWindowConfirmed:true,temporarySpaceAndQuotaConfirmed:true,cleanupOwnerRuntimeConfirmed:true,growthBoundConfirmed:true,accountUsageFreshAndComplete:true,accountBytes:5000000,remainingReadRows:1000000,remainingWriteRows:100000,dbs:[db('preview-rate'),db('canonical')]};
+const e={rolloutAttempt:{firstStartedAt:now,identityConfirmed:true,initialRows:{'preview-rate':53,canonical:53}},inventoryComplete:true,compatibleVersionsConfirmed:true,exclusiveMigrationWindowConfirmed:true,temporarySpaceAndQuotaConfirmed:true,cleanupOwnerRuntimeConfirmed:true,growthBoundConfirmed:true,accountUsageFreshAndComplete:true,accountBytes:5000000,remainingReadRows:1000000,remainingWriteRows:100000,dbs:[db('preview-rate'),db('canonical')]};
 assert.equal(assessAdmission(e,now).ready,true);
 for(const key of ['inventoryComplete','compatibleVersionsConfirmed','exclusiveMigrationWindowConfirmed','temporarySpaceAndQuotaConfirmed','cleanupOwnerRuntimeConfirmed','growthBoundConfirmed','accountUsageFreshAndComplete']){
  assert.equal(assessAdmission({...e,[key]:false},now).ready,false,key);

@@ -32,3 +32,9 @@
 ### 최종 admission/복구 분리 보완
 - #46457545011 PASS: 두 운영 DB의 실제 최대 key 41B, 전체 계정 DB 3개 합계 3,772,416B. 당일 관측 R5811/W22는 지연/부분 일자 수치이므로 실제 남은 한도 보장 아님. 실제 최대 임시 공간, 외부 writer fencing, 미래 증가 한도, 예약 작업 실운영 및 남은 quota는 여전히 미확인. 운영 activation HOLD.
 - 복구 조건을 forward와 분리한다. 정리 장애·미래 증가 예측 실패가 이미 변경된 DB의 복구를 가로막지 않는다. 복구는 compatible Worker 유지, writer fence, 신선한 스키마/행/키/공간 및 양쪽 복구 예산 확인은 계속 필수. 변경하지 않은 DB가 커졌다는 이유로 대상 DB 복구를 막지 않는다. 기존 순서 및 최신 데이터 보존 계약 유지. 이 변경은 offline guard delta만 검증하며 기존 운영 조회 및 D1 PASS 반복 금지.
+
+### 2차 독립 재감사 FAIL 3건 보완 (2026-12-01)
+- 실제 구조: 기존 제한 집계 SELECT에 sqlite_schema의 실제 table SQL을 동일 statement로 포함하고 두 승인된 정확한 스키마 중 하나로 판정한다. 누락/기타 구조는 중단. 대상 migration의 기존 atomic schema pin은 유지한다. 두 DB의 새로운 snapshot과 writer/deploy fence 없이 다음 단계 금지.
+- 남은 예산: 실제 rowid DB 수만큼 forward, 실제 변경 DB 수만큼 rollback. forward 단계에는 아직 변경되지 않은 DB의 향후 rollback 비용까지 예약하고 기존 정리 2주기 여유를 유지한다. 마지막 하나의 복구는 R20,000/W7,000만 요구한다. 전체 사용량은 최신 확정 snapshot으로 확인해야 하며 완료 단계 비용을 다시 요구하지 않는다.
+- 첫 전환 dispatch 직전에 기존 별도 승인된 운영 실행자가 firstStartedAt 및 두 DB의 초기 행 수를 변경 불가능한 시도 기록에 고정한다. 실제 첫 커밋보다 이른 보수적 시작점. identityConfirmed는 동일한 기록을 검증한 경우에만 true; 이후 갱신/재시작으로 1시간을 리셋하지 않는다. 현재까지 사용된 순증가분 + 남은 시간 동안의 보수적 증가 상한 <=500, 현재+남은 증가 <=1000, 소진 시 추가 forward 금지. 남은 시간에는 예정 forward 및 reverse 각각 15초 여유를 확보. 시간 만료/증가 여유 소진 자체는 이미 변경된 DB의 reverse 차단 사유가 아니다. 실제 reverse 행/키/공간/예산/fence는 여전히 확인한다. 영속 기록 및 검증 책임은 향후 별도 승인된 실행자이며 이 소스에는 실행자/운영 승인 없음.
+- 이전 물리 QA·TEST 호환·정리 기준 PASS는 재사용. 실제 접근 통제, 임시 공간, 비용 한도, 정리 실행/미래 유입량은 여전히 미확인. 운영 적용 HOLD.

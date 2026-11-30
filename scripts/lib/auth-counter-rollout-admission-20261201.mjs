@@ -1,7 +1,7 @@
 // Source-only rollout admission. Never connects to D1 or deploys anything.
 // Numbers below are conservative proposed admission limits, not provider guarantees.
 import assert from 'node:assert/strict';
-import {migrationBatch} from './auth-counter-layout-migration-20261201.mjs';
+import {migrationBatch,createCounterTable} from './auth-counter-layout-migration-20261201.mjs';
 export const LIMITS=Object.freeze({
  forwardRows:500,reverseRows:1000,keyBytes:1024,rollbackGrowth:500,
  dbBytes:16_000_000,reserveBytesPerDb:64_000_000,freeDbBytes:500_000_000,
@@ -12,6 +12,27 @@ export const LIMITS=Object.freeze({
 });
 const roles=['preview-rate','canonical'];
 const integer=(n)=>Number.isSafeInteger(n)&&n>=0;
+// Read schema and bounded aggregates in one SQLite statement/snapshot. No DDL.
+export const ADMISSION_SNAPSHOT_SQL="SELECT COUNT(*) AS n, COALESCE(MAX(length(CAST(scope AS BLOB))+length(CAST(subject AS BLOB))+length(CAST(action AS BLOB))),0) AS keyBytes, COALESCE(SUM(CASE WHEN updated_at < ? THEN 1 ELSE 0 END),0) AS expired, (SELECT sql FROM sqlite_schema WHERE type='table' AND name='api_rate_limits') AS tableSql FROM (SELECT scope,subject,action,updated_at FROM api_rate_limits LIMIT 1001)";
+const normalize=s=>s.toLowerCase().replace(/[\s"\x60\[\]]/g,'').replace(/;$/,'');
+export function actualLayout(sql){
+ assert.ok(typeof sql==='string'&&sql.length>0,'LAYOUT_SCHEMA_UNAVAILABLE');
+ const s=normalize(sql);
+ if(s===normalize(createCounterTable('api_rate_limits',false)))return 'rowid';
+ if(s===normalize(createCounterTable('api_rate_limits',true)))return 'without-rowid';
+ throw Error('LAYOUT_SCHEMA_UNKNOWN');
+}
+export function remainingBudget(dbs,direction){
+ assert.ok(Array.isArray(dbs)&&dbs.length===2&&roles.every(r=>dbs.filter(d=>d?.role===r).length===1),'DB_ROLES');
+ assert.ok(dbs.every(d=>['rowid','without-rowid'].includes(d.layout)),'LAYOUT_UNKNOWN');
+ assert.ok(['forward','rollback'].includes(direction),'INVALID_DIRECTION');
+ const changed=dbs.filter(d=>d.layout==='without-rowid').length;
+ const pending=direction==='forward'?2-changed:0;
+ const reverse=direction==='forward'?2:changed;
+ const cleanup=direction==='forward'?4:0;
+ const L=LIMITS;
+ return {pending,reverse,read:pending*L.forwardRead+reverse*L.reverseRead+cleanup*(4*L.cleanupCapacity+20),write:pending*L.forwardWrite+reverse*L.reverseWrite+cleanup*L.cleanupCapacity};
+}
 export function assessAdmission(input,now,{direction='forward',role}={}){
  const rollback=direction==='rollback';
  const fail=[];
@@ -28,12 +49,23 @@ export function assessAdmission(input,now,{direction='forward',role}={}){
  }
  require(input?.accountUsageFreshAndComplete===true,'ACCOUNT_USAGE_UNCONFIRMED');
  const account=input?.accountBytes,read=input?.remainingReadRows,write=input?.remainingWriteRows;
- require(integer(account)&&account+2*L.reserveBytesPerDb<=L.freeAccountBytes,'ACCOUNT_STORAGE_HEADROOM');
- // Reserve both forward and reverse budgets and two conservative cleanup cycles
- // (two DBs, each 5,000 rows/cycle at measured R4/W1 per expired row).
- require(integer(read)&&read>=(rollback?2*L.reverseRead:2*(L.forwardRead+L.reverseRead)+4*(4*L.cleanupCapacity+20)),'ACCOUNT_READ_HEADROOM');
- require(integer(write)&&write>=(rollback?2*L.reverseWrite:2*(L.forwardWrite+L.reverseWrite)+4*L.cleanupCapacity),'ACCOUNT_WRITE_HEADROOM');
- require(Array.isArray(input?.dbs)&&input.dbs.length===2&&roles.every(r=>input.dbs.filter(d=>d.role===r).length===1),'DB_ROLES');
+ let budget=null;
+ try{budget=remainingBudget(input?.dbs,direction);}catch{fail.push('DB_ROLES_OR_LAYOUT_UNKNOWN');}
+ require(budget!==null&&integer(account)&&account+budget.reverse*L.reserveBytesPerDb<=L.freeAccountBytes,'ACCOUNT_STORAGE_HEADROOM');
+ require(budget!==null&&integer(read)&&read>=budget.read,'ACCOUNT_READ_HEADROOM');
+ require(budget!==null&&integer(write)&&write>=budget.write,'ACCOUNT_WRITE_HEADROOM');
+ // A durable attempt record is pinned BEFORE the first forward batch is sent.
+ // The timestamp is conservatively the dispatch start, never refreshed per DB.
+ const attempt=input?.rolloutAttempt;
+ if(!rollback){
+  const start=attempt?.firstStartedAt;
+  const valid=integer(start)&&start>0&&integer(now)&&start<=now;
+  require(valid,'FIRST_TRANSITION_TIME_REQUIRED');
+  // Leave time for every remaining forward and possible reverse batch.
+  require(valid&&budget!==null&&budget.pending>0&&now-start+(budget.pending+budget.reverse)*L.qaMaxWallMs<=L.rollbackWindowMs,'ROLLBACK_WINDOW_EXHAUSTED');
+  require(roles.every(r=>integer(attempt?.initialRows?.[r])&&attempt.initialRows[r]<=L.forwardRows),'INITIAL_ROW_BASELINE_REQUIRED');
+  require(attempt?.identityConfirmed===true,'ROLLOUT_ATTEMPT_NOT_PINNED');
+ }
  for(const r of roles){
   const d=input?.dbs?.find?.(x=>x.role===r);
   if(!d){fail.push(r+':MISSING');continue;}
@@ -46,12 +78,18 @@ export function assessAdmission(input,now,{direction='forward',role}={}){
   require(integer(d.maxKeyBytes)&&d.maxKeyBytes<=L.keyBytes,r+':KEY_WIDTH');
   require(integer(d.fileBytes)&&d.fileBytes<=L.dbBytes&&d.fileBytes+L.reserveBytesPerDb<=L.freeDbBytes,r+':STORAGE_HEADROOM');
   if(!rollback){
-   require(integer(d.rollbackGrowthBound)&&d.rollbackGrowthBound<=L.rollbackGrowth&&integer(d.rows)&&d.rows+d.rollbackGrowthBound<=L.reverseRows,r+':ROLLBACK_RESERVE');
+   const initial=attempt?.initialRows?.[r];
+   const used=integer(initial)&&integer(d.rows)?Math.max(0,d.rows-initial):NaN;
+   // First step pins both fresh baselines. Later steps use the SAME record;
+   // current row counts cannot silently reset already consumed recovery room.
+   if(budget?.pending===2)require(d.rows===initial,r+':INITIAL_ROW_BASELINE_DRIFT');
+   else require(integer(attempt?.firstStartedAt)&&d.asOf>=attempt.firstStartedAt,r+':POST_TRANSITION_SNAPSHOT_REQUIRED');
+   require(integer(used)&&used<L.rollbackGrowth&&integer(d.rollbackGrowthBound)&&used+d.rollbackGrowthBound<=L.rollbackGrowth&&integer(d.rows)&&d.rows+d.rollbackGrowthBound<=L.reverseRows,r+':ROLLBACK_RESERVE');
    require(integer(d.expired)&&integer(d.rows)&&d.expired<=d.rows&&d.expired<=L.cleanupBacklog,r+':BACKLOG');
    require(integer(d.hourlyArrivalBound)&&d.hourlyArrivalBound<=L.hourlyArrival&&integer(d.expired)&&d.expired+2*d.hourlyArrivalBound<=L.cleanupCapacity,r+':CLEANUP_RECOVERY');
   }
  }
- return {ready:fail.length===0,reasons:fail};
+ return {ready:fail.length===0,reasons:fail,budget};
 }
 // The existing atomic migration batch is retained. A new atomic guard checks
 // width AFTER its bounded count guard, before copying rows. No remote executor.

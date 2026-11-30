@@ -1,6 +1,6 @@
 // Read-only delta: aggregate key width and all-account metadata/usage only.
 import assert from 'node:assert/strict';
-import {assessAdmission,LIMITS} from './lib/auth-counter-rollout-admission-20261201.mjs';
+import {assessAdmission,ADMISSION_SNAPSHOT_SQL,actualLayout} from './lib/auth-counter-rollout-admission-20261201.mjs';
 const account='e1a30fc9ef497fda1d34f4ab3dc1da45';
 const root='https://api.cloudflare.com/client/v4/accounts/'+account+'/';
 const token=process.env.CF_TOKEN;
@@ -13,15 +13,20 @@ async function call(path,body){
 const ids=[['canonical','217ef5b1-5d80-4f7c-afc7-9e07eb05c06b'],['preview-rate','aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f']];
 const now=Date.now();
 const dbs=[];
-const sql='SELECT COUNT(*) AS n, COALESCE(MAX(length(CAST(scope AS BLOB))+length(CAST(subject AS BLOB))+length(CAST(action AS BLOB))),0) AS keyBytes, COALESCE(SUM(CASE WHEN updated_at < ? THEN 1 ELSE 0 END),0) AS expired FROM (SELECT scope,subject,action,updated_at FROM api_rate_limits LIMIT 1001)';
+const sql=ADMISSION_SNAPSHOT_SQL;
 for(const [role,id] of ids){
  const m=(await call('d1/database/'+id)).result;
- const q=(await call('d1/database/'+id+'/query',{sql,params:[now-48*3600000]})).result;
+ const asOf=Date.now();
+ const q=(await call('d1/database/'+id+'/query',{sql,params:[asOf-48*3600000]})).result;
  assert.ok(q.length===1&&q[0].success&&q[0].meta.rows_written===0&&q[0].results.length===1);
  const x=q[0].results[0];assert.ok([x.n,x.keyBytes,x.expired].every(n=>Number.isSafeInteger(n)&&n>=0)&&x.n<=1001);
- dbs.push({role,rows:x.n,capped:x.n===1001,maxKeyBytes:x.keyBytes,expired:x.expired,fileBytes:Number(m.file_size??m.database_size??NaN),asOf:now,layout:'rowid',read:q[0].meta.rows_read});
+ dbs.push({role,rows:x.n,capped:x.n===1001,maxKeyBytes:x.keyBytes,expired:x.expired,fileBytes:Number(m.file_size??m.database_size??NaN),asOf,layout:actualLayout(x.tableSql),read:q[0].meta.rows_read});
 }
 console.log('READ_ONLY_KEY_WIDTH',JSON.stringify(dbs));
+if(process.argv.includes('--layout-only')){
+ console.log('ACTUAL_LAYOUT_DELTA=PASS; LIVE_WRITES=0; DEPLOY=0; ACTIVATION=HOLD');
+ process.exit(0);
+}
 let accountBytes=null,accountUsage=null;
 try{
  const list=await call('d1/database?page=1&per_page=50');
@@ -44,5 +49,5 @@ try{
 }catch(e){console.log('ACCOUNT_USAGE_HOLD',String(e.message).slice(0,180));}
 // Do not convert read-only observation to a deployment authorization or assert
 // future growth/account headroom from delayed analytics.
-console.log('ADMISSION_SNAPSHOT',JSON.stringify(assessAdmission({dbs,accountBytes},now)));
+console.log('ADMISSION_SNAPSHOT',JSON.stringify(assessAdmission({dbs,accountBytes},Date.now())));
 console.log('READ_ONLY_DELTA_COMPLETE; LIVE_WRITES=0; DEPLOY=0; ACTIVATION=HOLD');

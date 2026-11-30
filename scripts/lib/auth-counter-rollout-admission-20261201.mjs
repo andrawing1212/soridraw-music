@@ -58,6 +58,8 @@ export function assessAdmission(input,now,{direction='forward',role}={}){
  // The timestamp is conservatively the dispatch start, never refreshed per DB.
  const attempt=input?.rolloutAttempt;
  if(!rollback){
+  // An inverted layout is recovery-only, never an admissible forward state.
+  require(!(input?.dbs?.find?.(d=>d.role==='preview-rate')?.layout==='rowid'&&input?.dbs?.find?.(d=>d.role==='canonical')?.layout==='without-rowid'),'INVERTED_LAYOUT_RECOVERY_ONLY');
   const start=attempt?.firstStartedAt;
   const valid=integer(start)&&start>0&&integer(now)&&start<=now;
   require(valid,'FIRST_TRANSITION_TIME_REQUIRED');

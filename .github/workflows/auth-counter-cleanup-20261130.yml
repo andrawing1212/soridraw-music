@@ -1,11 +1,10 @@
-name: PR1508 three audit findings delta (read only)
+name: PR1508 four layout order delta (offline only)
 on:
   push:
     branches: [fix/auth-counter-scheduled-cleanup-20261130]
     paths:
-      - 'scripts/verify-auth-counter-admission-audit-delta-20261201.mjs'
+      - 'scripts/verify-auth-counter-order-delta-20261201.mjs'
       - 'scripts/lib/auth-counter-rollout-admission-20261201.mjs'
-      - 'scripts/report-auth-counter-admission-readonly-20261201.mjs'
 permissions:
   contents: read
 concurrency:
@@ -20,9 +19,5 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify only three changed findings offline
-        run: node scripts/verify-auth-counter-admission-audit-delta-20261201.mjs
-      - name: Verify new actual layout SELECT on two pinned DBs only
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/report-auth-counter-admission-readonly-20261201.mjs --layout-only
+      - name: Verify four layout combinations only
+        run: node scripts/verify-auth-counter-order-delta-20261201.mjs

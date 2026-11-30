@@ -1,0 +1,6 @@
+release=app507_preview_follow_ack
+approval=director_20261201_preview_follow_ack_cost_and_deploy
+target_worker=soridraw-explore-preview
+previous_version=0c437089-d431-4ab4-b872-27029c906048
+source_base=7bef5a920474ec90d2bb1427801b31de0a99a7e1
+no_shared_data_rules_test_prod_change=true

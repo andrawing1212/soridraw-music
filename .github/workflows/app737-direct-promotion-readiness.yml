@@ -628,3 +628,44 @@ jobs:
           const y=await api(base+'/query',{sql:"SELECT name FROM sqlite_schema WHERE name='"+table+"'"});assert.equal(y[0].results.length,0);
           unlinkSync(file);console.log('EXACT_QA_TEMP_TABLE_REMOVED_BY_FALLBACK=PASS');
           NODE
+
+  rate-expiry-schema:
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.actor_id == '268937716' &&
+      github.event_name == 'issue_comment' &&
+      github.event.issue.number == 1259 &&
+      github.event.issue.pull_request != null &&
+      github.run_attempt == 1 &&
+      github.event.comment.body == '/app737-rate-expiry-schema 8285fe8b9b61627f34d32dee4d76deb6e6c7d422'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read only existing rate table schema and nonexecuting query plan
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          async function api(path,sql){
+            const r=await fetch(root+path,{method:sql?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF_TOKEN,'Content-Type':'application/json'},...(sql?{body:JSON.stringify({sql})}:{}),signal:AbortSignal.timeout(20000)});
+            const j=await r.json();assert.ok(r.ok&&j.success,'METADATA_HTTP_'+r.status);return j.result;
+          }
+          const v=await api('workers/scripts/soridraw-explore-preview/versions/0c437089-d431-4ab4-b872-27029c906048');
+          const b=v.resources?.bindings;assert.ok(Array.isArray(b));
+          const ids=['DB','RATE_DB'].map(name=>{const x=b.find(y=>y.name===name&&y.type==='d1');const id=x?.id||x?.database_id;assert.match(id,/^[a-f0-9-]{36}$/);return id;});
+          assert.equal(ids[0],'217ef5b1-5d80-4f7c-afc7-9e07eb05c06b');assert.notEqual(ids[0],ids[1]);
+          for(const [i,id] of ids.entries()){
+            const path='d1/database/'+id+'/query';
+            const s=await api(path,"SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='api_rate_limits' ORDER BY type,name");
+            const p=await api(path,"EXPLAIN QUERY PLAN DELETE FROM api_rate_limits WHERE (scope,subject,action,window_start) IN (SELECT scope,subject,action,window_start FROM api_rate_limits WHERE updated_at < 1 ORDER BY updated_at ASC LIMIT 200)");
+            assert.ok(s[0]?.success&&p[0]?.success&&s[0].meta?.rows_written===0&&p[0].meta?.rows_written===0);
+            console.log(JSON.stringify({role:i===0?'canonical':'preview-rate',schema:s[0].results,plan:p[0].results}));
+          }
+          console.log('RATE_EXPIRY_SCHEMA_PLAN_ONLY=PASS; USER_ROWS=0; WRITES=0; DEPLOY=0');
+          NODE

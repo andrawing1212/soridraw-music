@@ -172,7 +172,8 @@ jobs:
       github.event.issue.number == 1259 &&
       github.event.issue.pull_request != null &&
       github.run_attempt == 1 &&
-      startsWith(github.event.comment.body, '/app737-shared-evidence ')
+      (startsWith(github.event.comment.body, '/app737-shared-evidence ') ||
+       startsWith(github.event.comment.body, '/app737-shared-delta '))
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -183,7 +184,7 @@ jobs:
           COMMAND: ${{ github.event.comment.body }}
         run: |
           set -euo pipefail
-          SHA="$(printf '%s' "$COMMAND" | sed -nE 's|^/app737-shared-evidence ([0-9a-f]{40})$|\1|p')"
+          SHA="$(printf '%s' "$COMMAND" | sed -nE 's#^/app737-shared-(evidence|delta) ([0-9a-f]{40})$#\2#p')"
           test "$SHA" = '918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
           test "$(git ls-remote https://github.com/andrawing1212/soridraw-music.git refs/heads/preview | cut -f1)" = "$SHA"
           test "$(git ls-remote https://github.com/andrawing1212/soridraw-music.git refs/heads/production | cut -f1)" = 'fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4'
@@ -197,6 +198,7 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
       - name: Read active shared Rules, Firebase Auth/App Check and receivers
+        if: startsWith(github.event.comment.body, '/app737-shared-evidence ')
         env:
           ACCESS_TOKEN: ${{ steps.metadata-auth.outputs.access_token }}
         run: |
@@ -257,4 +259,47 @@ jobs:
           console.log(JSON.stringify({kind:'APP737_SHARED_METADATA_ONLY',sourceSha:sha,firestore:{releaseHttp:release.status,rulesetHttp:liveRules.status,exactSource:fsExact,liveHash:typeof liveText==='string'?digest(norm(liveText)):null,sourceHash:fsSrc.status===200?digest(norm(fsSrc.data)):null},rtdb:{http:db.status,exactSource:dbExact,sourceHash:expectedDb?digest(expectedDb):null,liveHash:observedDb?digest(observedDb):null,differentPathCount:mismatch?.length??null,followOwnerRuleMatches:!!observedDb&&digest(observedDb.userSync?.['$uid']?.exploreFollow??null)===digest(expectedDb?.userSync?.['$uid']?.exploreFollow??null),rootDenied:observedDb?.['.read']===false&&observedDb?.['.write']===false},auth:{http:auth.status,domainCoverage:authCoverage},appCheck:{http:key.status,domainCoverage:keyCoverage,allowAllDomains:key.data?.webSettings?.allowAllDomains===true},receivers:rows,metadataMatches:fsExact&&dbExact&&allDomains&&active,featureParityVerified:false,productionDeploymentAuthorized:false},null,2));
           console.log('APP737_SHARED_METADATA_COLLECTION=COMPLETE; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
           if(!fsExact||!dbExact||!allDomains||!active)process.exitCode=2;
+          NODE
+
+      - name: Resolve only RTDB rule differences and App Check registration
+        if: startsWith(github.event.comment.body, '/app737-shared-delta ')
+        env:
+          ACCESS_TOKEN: ${{ steps.metadata-auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          const sha='918c28e54c5afb4d5697d407d6ae7f6b23476cf1';
+          const oldDigest='f2d20dd20871bc85485c0fc2472943a05837902a05c75f159c3d16ac19d1abc3';
+          const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+          const hash=x=>createHash('sha256').update(JSON.stringify(stable(x))).digest('hex');
+          async function get(url,auth=true){
+            try{
+              const r=await fetch(url,{method:'GET',redirect:'error',headers:auth?{Authorization:'Bearer '+process.env.ACCESS_TOKEN,'Cache-Control':'no-cache'}:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(20000)});
+              return {http:r.status,data:r.ok?await r.json():null};
+            }catch{return {http:'UNAVAILABLE',data:null};}
+          }
+          const [source,live,app]=await Promise.all([
+            get('https://raw.githubusercontent.com/andrawing1212/soridraw-music/'+sha+'/database.rules.json',false),
+            get('https://soridraw-app-866a5-default-rtdb.firebaseio.com/.settings/rules.json'),
+            get('https://firebaseappcheck.googleapis.com/v1/projects/91309780603/apps/1:91309780603:web:cde703895e2cf31ecffcde/recaptchaEnterpriseConfig')
+          ]);
+          const s=source.data?.rules,l=live.data?.rules;
+          if(!s||!l||hash(l)!==oldDigest)throw Error('APP737_RTDB_RULE_BASELINE_DRIFT_OR_UNAVAILABLE');
+          const diffs=[];
+          function walk(a,b,path=''){
+            if(a===b)return;
+            if(a&&b&&typeof a==='object'&&typeof b==='object'&&!Array.isArray(a)&&!Array.isArray(b)){
+              for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort())walk(a[k],b[k],path+'/'+k);
+            }else{
+              const safePath=path.split('/').map(p=>/^\.?\$?[a-zA-Z][a-zA-Z0-9_]{0,40}$/.test(p)||p===''?p:'[redacted]').join('/');
+              diffs.push({path:safePath,sourcePresent:a!==undefined,livePresent:b!==undefined,sourceType:typeof a,liveType:typeof b,sourceHash:a===undefined?null:hash(a),liveHash:b===undefined?null:hash(b),liveFalse:b===false,sourceFalse:a===false});
+            }
+          }
+          walk(s,l);
+          const refs=execFileSync('git',['ls-remote','https://github.com/andrawing1212/soridraw-music.git','refs/heads/preview','refs/heads/production','refs/heads/hosting-release-journal'],{encoding:'utf8',timeout:20000});
+          if(!refs.includes(sha+'\trefs/heads/preview')||!refs.includes('fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4\trefs/heads/production')||!refs.includes('49cb74b7f243384cc8573a44589f52d583e54054\trefs/heads/hosting-release-journal'))throw Error('APP737_REF_DRIFT');
+          console.log(JSON.stringify({kind:'APP737_SHARED_DELTA_ONLY',rtdbBaselineUnchanged:true,diffs,appCheck:{http:app.http,registrationReadable:app.http===200,expectedKeyMatches:app.http===200&&app.data?.siteKey==='6Le6bGEtAAAAAOVROhuXew0lxJcpVNVwPZN0ZWKO',domainCoverage:'NOT_PROVEN_BY_REGISTRATION'},featureParityVerified:false,productionDeploymentAuthorized:false},null,2));
+          console.log('APP737_SHARED_DELTA_COLLECTION=COMPLETE; PRIOR_PASS_REPLAY=0; USER_DATA_READS=0; WRITES=0; DEPLOY=0');
           NODE

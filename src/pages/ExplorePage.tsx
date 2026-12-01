@@ -2828,8 +2828,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         if (cancelled) return;
         const normalized = projectSoridrawCuratedPublishedLikeCounts524(rows)
           .map(normalizeTrack).filter((track) => Boolean(track.id));
-        const viewerCards405 = overlayExploreLikeDisplayCounts(user.uid, normalized);
-        setManagedCuratedTracks307(viewerCards405);
+        const managedViewerCards405 = overlayExploreLikeDisplayCounts(user.uid, normalized);
+        setManagedCuratedTracks307(managedViewerCards405);
         // SORIDRAW_CURATED_MANAGER_PUBLIC_STATE_PARITY_311_20261003
         // Manager and public feed share the same curated R2 snapshot. When a
         // cross-device change is observed in the manager view, patch the public
@@ -2837,8 +2837,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         // when the manager closes.
         const publicCards20261202 = readCachedSoridrawCuratedTracks307()
           .map(normalizeTrack).filter((track) => Boolean(track.id));
-        setCuratedTracks307(overlayExploreLikeDisplayCounts(user.uid, publicCards20261202)
-          .slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304));
+        const viewerCards405 = overlayExploreLikeDisplayCounts(user.uid, publicCards20261202);
+        setCuratedTracks307(viewerCards405.slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304));
       })
       .catch((reason) => {
         if (!cancelled) setSocialNotice(reason instanceof Error ? reason.message : '승격 곡 목록을 불러오지 못했어요.');

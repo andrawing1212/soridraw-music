@@ -1,50 +1,39 @@
-// PR #1521: one-shot RATE_DB metadata and exact active source check.
-// GET only; no D1 SQL, Worker route calls, R2 access, resource or binding mutation.
+// APP1521 actual public list parity and exact active curated ACK inspection. No mutations.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-const base='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
+const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
 const token=process.env.CF_TOKEN;
-assert(token,'existing token unavailable');
-let gets=0;
-async function get(path){
-  assert(path.startsWith('/d1/database?')||path.startsWith('/workers/'),'unexpected metadata path');
-  gets++;
-  const r=await fetch(base+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token,Accept:'application/json'}});
-  assert(r.ok,'metadata GET HTTP '+r.status);
-  const j=await r.json();
-  assert(j.success===true&&j.result!=null,'metadata unavailable');
-  return j;
+assert(token);
+async function cf(path,body){
+ const r=await fetch(root+path,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});
+ const j=await r.json();assert(r.ok&&j.success===true,'Cloudflare read failed '+r.status);return j.result;
 }
-const inv=await get('/d1/database?per_page=100&page=1');
-assert(Array.isArray(inv.result),'D1 inventory unavailable');
-assert(inv.result.length<100,'D1 inventory incomplete');
-if(inv.result_info?.total_pages!=null)assert(Number(inv.result_info.total_pages)<=1,'D1 inventory incomplete');
-console.log('RATE_DB_INVENTORY='+JSON.stringify(inv.result.map(x=>({name:x.name,id:x.uuid||x.id}))));
-const targets=[
- ['preview','soridraw-explore-preview','46ee1e86-19a4-4ddc-966d-1f65704606ea'],
- ['test','soridraw-explore-test','b76770b7-eb12-44f3-b693-2fb3b8471b3c'],
- ['production','soridraw-explore-api','7597cf2c-02ff-44f9-83b3-24a9c1fa3e3e']
+const pins=[
+ ['PREVIEW','soridraw-explore-preview','88746c74-249b-44f0-8588-5f8c86871be5','preview-entry.mjs','cc87399fab6416f01cd356ca950e9cdbe88409349dd2fe914eab429f2481478b','https://preview.soridraw.com'],
+ ['TEST','soridraw-explore-test','ac1899f1-9e5e-4077-80b9-c0e41f483c5a','worker.js','897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3','https://test.soridraw.com'],
+ ['PRODUCTION','soridraw-explore-api','1057e79b-ff23-446c-91cf-b4951a716fe0','production-main.mjs','f9a2aed2e140fcd37e0343532e8ff2b8bc10c3f48e9522465756f7ff2da43384','https://soridraw.com']
 ];
-for(const [name,worker,pin] of targets){
- const path='/workers/scripts/'+worker;
- const deployment=(await get(path+'/deployments')).result;
- const versions=deployment.deployments?.[0]?.versions;
- assert(versions?.length===1&&versions[0].version_id===pin&&Number(versions[0].percentage)===100,name+' active version drift');
- const metadata=(await get('/workers/workers/'+worker+'/versions/'+pin+(name==='production'?'?include=modules':''))).result;
- const bindings=metadata.resources?.bindings??metadata.bindings;
- assert(Array.isArray(bindings),name+' bindings unavailable');
- console.log('RATE_DB_BINDINGS='+JSON.stringify({name,version:pin,d1:bindings.filter(x=>x.type==='d1').map(x=>({name:x.name,id:x.id??x.database_id??x.uuid})),limiter:bindings.filter(x=>x.name==='LIKE_RATE_LIMITER').map(x=>({type:x.type,namespaceId:x.namespace_id??null,simple:x.simple??null}))}));
- if(name!=='production')continue;
- const mod=metadata.modules?.find(x=>x.name==='production-main.mjs');
- assert(typeof mod?.content_base64==='string','production core unavailable');
- const bytes=Buffer.from(mod.content_base64,'base64');
- assert.equal(createHash('sha256').update(bytes).digest('hex'),'d3ac4acff3dda96da1bb893afe3396d72694bea6209f52e3fe2c5adf9dd94e1c','production source drift');
- const s=bytes.toString('utf8');
- function body(name){const m=new RegExp('(?:async )?function '+name+'\\(').exec(s);assert(m,'missing '+name);const end=s.indexOf('\n}',m.index);assert(end>m.index,'function boundary '+name);return s.slice(m.index,end+2);}
- const fallback=body('exploreRateDb031');
- const rate=body('enforceUserRateLimit');
- const curation=body('handleCurationWrite');
- const main=body('handleCurationMutation307');
- console.log('RATE_DB_SOURCE='+JSON.stringify({fallbackToCanonical:/env\?\.RATE_DB\s*\|\|\s*env\?\.DB/.test(fallback),rateWritesCanonicalTable:rate.includes('INSERT INTO api_rate_limits')&&rate.includes('exploreRateDb031(env)'),legacyCurationUsesDbRate:curation.includes('enforceUserRateLimit('),wrapperUsesAuthTest:main.includes('validateExploreAuth307('),wrapperUsesDbRate:main.includes('enforceUserRateLimit('),authTestRoutePresent:s.includes('/auth-test')}));
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const now=Date.now();
+const q=await cf('/d1/database/217ef5b1-5d80-4f7c-afc7-9e07eb05c06b/query',{sql:"SELECT cp.track_id,t.title,t.is_public,t.status FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id WHERE cp.collection_key='soridraw' AND (cp.starts_at IS NULL OR cp.starts_at<=?) AND (cp.ends_at IS NULL OR cp.ends_at>?) ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40",params:[now,now]});
+assert(q.length===1&&q[0].success&&q[0].meta?.rows_written===0);
+const canonical=q[0].results.filter(x=>Number(x.is_public)===1&&String(x.status).toLowerCase()==='published').map(x=>[x.track_id,x.title]);
+console.log('APP1521_CANONICAL_PUBLIC_COUNT='+canonical.length);
+for(const [stage,worker,version,mod,digest,origin] of pins){
+ const d=await cf('/workers/scripts/'+worker+'/deployments');
+ assert(d.deployments[0].versions.length===1&&d.deployments[0].versions[0].version_id===version&&d.deployments[0].versions[0].percentage===100,'active drift');
+ const v=await cf('/workers/workers/'+worker+'/versions/'+version+'?include=modules');
+ const m=v.modules.find(m=>m.name===mod);
+ const s=Buffer.from(m.content_base64,'base64');assert.equal(hash(s),digest);
+ const src=s.toString('utf8');
+ const anchor=src.indexOf('if (curatedWriterShadowEnabled471(env) && directCuratedTicket469)');
+ const pub=src.indexOf('await syncCuratedPublicationResults307(request, env, results307, ctx');
+ const frag=anchor>=0?src.slice(anchor,anchor+2200):'';
+ const pf=pub>=0?src.slice(pub,pub+2200):'';
+ console.log('APP1521_ACTIVE_ACK_PATH='+JSON.stringify({stage,shadowDirectAck:frag.includes("finalizeDirectCuratedRepair469(directCuratedTicket469, 'ack')")||frag.includes('finalizeDirectCuratedRepair469(directCuratedTicket469, "ack")'),publicationAck:pf.includes('/curated-repair-468/ack'),shadowProjection:frag.includes('refreshCuratedShared466'),publicationProjection:pf.includes('refreshCuratedShared466')}));
+ const resp=await fetch('https://'+worker+'.andrawing1212.workers.dev/v1/curated?collection=soridraw&limit=40',{redirect:'error',headers:{Origin:origin,Accept:'application/json'},signal:AbortSignal.timeout(15000)});
+ const body=await resp.json();assert(resp.ok&&body.ok===true&&Array.isArray(body.data?.items),'curated unavailable '+stage);
+ const items=body.data.items.map(x=>[x.track?.id,x.track?.title]);
+ console.log('APP1521_PUBLIC_PARITY='+JSON.stringify({stage,count:items.length,canonical:JSON.stringify(items)===JSON.stringify(canonical),status:resp.status,digest:hash(JSON.stringify(items))}));
 }
-console.log('APP1521_RATE_METADATA_COMPLETE GETS='+gets+' D1_SQL=0 RUNTIME_MUTATIONS=0');
+console.log('APP1521_READ_ONLY_PARITY_COMPLETE');

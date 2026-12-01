@@ -42,7 +42,7 @@ jobs:
           const cacheName='CURATED_PRODUCTION_CACHE_1521';
           const flags=['SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
           const stages=['PREVIEW','TEST','PRODUCTION'];
-          const main=['entry.mjs','worker.js','entry.mjs'];
+          const main=['preview-entry.mjs','worker.js','entry.mjs'];
           const sha=x=>createHash('sha256').update(x).digest('hex');
           const bytes=x=>Buffer.from(x.content_base64,'base64');
           const uploads=new Set(activeWriters1521.map(p=>'/workers/workers/'+p.name+'/versions?deploy=false'));

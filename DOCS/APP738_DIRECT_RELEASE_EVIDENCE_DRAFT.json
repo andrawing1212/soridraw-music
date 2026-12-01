@@ -790,7 +790,15 @@
         "canonicalD1Writes": 0,
         "repairRequired": true,
         "sharedReaderActivationNotApproved": true,
-        "testUntouched": true
+        "testUntouched": true,
+        "recoveryBoundary": {
+          "canonicalKey": "internal/explore/curated-v307/soridraw-40.json",
+          "productionBucket": "soridraw-profile-media",
+          "previewBucket": "soridraw-profile-media-preview",
+          "existingV466SharedReaderBlocked": "all three live flags off; legacy TEST writer compatibility/drain cannot be assumed; TEST untouched",
+          "safeRepair": "only exact derived object, compare canonical bounded membership/order/publication and latest ETag, preserve backup and use documented atomic conditional write; no blanket copy/delete, no D1 write; abort if concurrency, auth or conditional-write support unproven",
+          "authorization": "shared R2/Worker mutation not automatically covered by Hosting scope; no actual repair or deployment performed"
+        }
       },
       "titleFix": {
         "pr": 1520,
@@ -817,10 +825,17 @@
         "release": "sites/soridraw-preview/channels/live/releases/1796129851536000",
         "filesSha256": "ba3a395ad1da7be65a204ba32dfc0c26a5f131208b9996409e8b96f70c896c77",
         "configSha256": "74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7",
-        "actualUserPcMobileVerified": false
+        "actualUserPcMobileVerified": false,
+        "directorUserConfirmation": {
+          "atKst": "2026-12-01 22:12",
+          "exactStatement": "APP508 최근 생성곡 제목이 점프!로 표시되고 저장 하트도 정상 유지돼.",
+          "linkedTitleDisplayPass": true,
+          "savedHeartPreservedPass": true,
+          "scope": "director's reported existing exact linked song on APP508; no claim of all devices, full canonical Recent rewrite or all feature PASS"
+        }
       },
       "remaining": [
-        "Real APP508 linked title display on user's device; remaining heart/list mismatch versus current canonical scoped identities, not old UI parity",
+        "APP508 exact director-reported 점프! display and saved heart PASS; remaining other list/heart mismatches not yet explained; device-wide/whole-list parity not proven.",
         "Intermittent PREVIEW PWA Internal Error at ~4s and ~70s in second video; recovered, actual navigation request/status/log absent, do not claim repaired",
         "Curated actual legacy environment-local R2 divergence; reuse existing bounded canonical/CAS/durable repair contract, don't enable shared reader while mixed-writer safety unresolved or mutate TEST",
         "Existing authenticated receiver/App Check, authenticated unexpired media excluded by director, same-origin APP377→new upgrade and exact production WIF gate remain unverified"

@@ -1,4 +1,4 @@
-name: APP1521 approved curated inactive Writer staging
+name: APP1521 approved schema preparation and compatible Writer cutover
 on:
   push:
     branches: [audit/app508-curated-authority-readonly-20261201]
@@ -9,10 +9,10 @@ concurrency:
   group: app1521-approved-curated-release
   cancel-in-progress: false
 jobs:
-  stage:
+  switch:
     if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Stage pinned modules and verify inherited runtime without traffic changes
+      - name: Prepare additive schema and switch exact staged Writers with rollback
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -30,111 +30,149 @@ jobs:
           import assert from 'node:assert/strict';
           import {createHash} from 'node:crypto';
           import {isDeepStrictEqual} from 'node:util';
-          import {buildCuratedWriterCandidates1521,activeWriters1521,preparedModuleHashes1521} from './scripts/lib/curated-active-writers-1521.mjs';
-          import {sameStagedWorkerRuntime660} from './scripts/lib/owner-follow-general660.mjs';
+          import {activeWriters1521,preparedModuleHashes1521} from './scripts/lib/curated-active-writers-1521.mjs';
+          import {assertCuratedStage1521 as stage,sqlStages1521 as sql} from './scripts/lib/curated-cutover-plan-1521.mjs';
           import {bindings477} from './scripts/verify-477-curated-active-writer-gate.mjs';
+          import {sameStagedWorkerRuntime660} from './scripts/lib/owner-follow-general660.mjs';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
           const token=process.env.CF_TOKEN;
-          const newRate='efdba2b4-ddab-43be-aa08-0f211b080622';
-          const rates=['aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f','31817dbd-d06e-415e-9bc0-5553b0f5dc43',newRate];
+          assert(token&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_RUN_ATTEMPT==='1');
           const db='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
+          const rates=['aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f','31817dbd-d06e-415e-9bc0-5553b0f5dc43','efdba2b4-ddab-43be-aa08-0f211b080622'];
+          const targets=activeWriters1521.map((p,i)=>({...p,stage:['PREVIEW','TEST','PRODUCTION'][i],fresh:['88746c74-249b-44f0-8588-5f8c86871be5','ac1899f1-9e5e-4077-80b9-c0e41f483c5a','1057e79b-ff23-446c-91cf-b4951a716fe0'][i],rateDb:rates[i],origin:['https://preview.soridraw.com','https://test.soridraw.com','https://soridraw.com'][i]}));
+          const flags=['SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
           const cache='soridraw-profile-media-production-curated';
           const cacheName='CURATED_PRODUCTION_CACHE_1521';
-          const flags=['SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
-          const stages=['PREVIEW','TEST','PRODUCTION'];
-          const main=['preview-entry.mjs','worker.js','entry.mjs'];
-          const sha=x=>createHash('sha256').update(x).digest('hex');
-          const bytes=x=>Buffer.from(x.content_base64,'base64');
-          const uploads=new Set(activeWriters1521.map(p=>'/workers/workers/'+p.name+'/versions?deploy=false'));
-          assert(token&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_RUN_ATTEMPT==='1');
-          async function cf(path,body){
-           assert(!body||uploads.has(path),'only inactive upload permitted');
-           const r=await fetch(root+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-           const j=await r.json().catch(()=>null);
-           assert(r.ok&&j?.success===true,'Cloudflare HTTP '+r.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));
-           return j.result;
-          }
-          const rateId=x=>x?.id??x?.database_id??x?.uuid;
-          async function active(p){
-           const d=await cf('/workers/scripts/'+p.name+'/deployments?per_page=1');
-           const v=d.deployments?.[0]?.versions;
-           assert(v?.length===1&&Number(v[0].percentage)===100&&v[0].version_id===p.version,p.name+' active drift');
-          }
-          async function snapshot(p,v){
-           const [m,b]=await Promise.all([cf('/workers/scripts/'+p.name+'/versions/'+v),cf('/workers/workers/'+p.name+'/versions/'+v+'?include=modules')]);
-           assert(m.id===v,'metadata version drift');
-           const bindings=m.resources?.bindings,modules=b.modules,runtime=m.resources?.script_runtime;
-           assert(Array.isArray(bindings)&&Array.isArray(modules)&&runtime&&/^20\d\d-\d\d-\d\d$/.test(runtime.compatibility_date||''),'metadata shape');
-           assert(new Set(bindings.map(x=>x.name)).size===bindings.length&&new Set(modules.map(x=>x.name)).size===modules.length&&modules.every(x=>typeof x.content_base64==='string'),'duplicate or missing metadata');
-           return {bindings,modules,runtime,name:p.name,version:v};
-          }
-          async function schedule(p){
-           const s=await cf('/workers/scripts/'+p.name+'/schedules');
-           assert(Array.isArray(s.schedules),'schedule unavailable');
-           return s.schedules.map(x=>x.cron).sort();
-          }
-          const rate=await cf('/d1/database/'+newRate);
-          assert(rate.name==='soridraw-explore-production-rate-db'&&rateId(rate)===newRate,'rate database identity');
-          const r2=await fetch(root+'/r2/buckets/'+cache+'/objects/'+encodeURIComponent('internal/explore/curated-v307/soridraw-40.json'),{redirect:'error',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
-          assert(r2.ok&&r2.headers.get('etag'),'dedicated seed missing');
-          const seed=await r2.json();
-          assert(seed.schemaVersion===1&&seed.collection==='soridraw'&&seed.memberIds?.length<=40&&Array.isArray(seed.payload?.data?.items),'seed shape');
-          const old=[];
-          for(let i=0;i<activeWriters1521.length;i++){
-           const p=activeWriters1521[i];
-           await active(p);
-           const s=await snapshot(p,p.version);
-           const m=new Map(s.bindings.map(b=>[b.name,b]));
-           assert(s.modules.some(x=>x.name===main[i]),'entry module missing '+p.name);
-           assert(m.get('DB')?.type==='d1'&&rateId(m.get('DB'))===db,'canonical binding drift');
-           assert(m.get('PROFILE_MEDIA')?.bucket_name==='soridraw-profile-media','canonical R2 drift');
-           assert((m.get('SORIDRAW_ENVIRONMENT')?.text??m.get('SORIDRAW_ENVIRONMENT')?.value)===stages[i].toLowerCase(),'environment drift');
-           assert(flags.every(k=>!m.has(k)||m.get(k)?.type==='plain_text'&&String(m.get(k).text??m.get(k).value)==='0'),'curated flags drift');
-           assert(!m.has(cacheName),'unexpected dedicated binding');
-           if(i===2)assert(!m.has('RATE_DB'),'unexpected production rate binding');
-           else assert(m.get('RATE_DB')?.type==='d1'&&rateId(m.get('RATE_DB'))===rates[i],'rate binding drift');
-           s.schedules=await schedule(p);
-           old.push(s);
-          }
-          const candidates=buildCuratedWriterCandidates1521(old);
-          for(const [i,p] of activeWriters1521.entries()){
-           const s=old[i],c=candidates[i];
-           assert(c.name===p.name&&c.sourceVersion===p.version&&c.sha256===preparedModuleHashes1521[p.name],'candidate drift');
-           const changes=c.modules.filter((m,j)=>sha(bytes(m))!==sha(bytes(s.modules[j])));
-           assert(changes.length===1&&changes[0].name===p.module,'unexpected module change');
-           const expected=s.bindings.slice();
-           if(i!==1)expected.push({name:cacheName,type:'r2_bucket',bucket_name:cache});
-           if(i===2)expected.push({name:'RATE_DB',type:'d1',id:newRate});
-           bindings477({bindings:expected},{name:stages[i],worker:p.name,rateDb:rates[i]});
-          }
-          console.log('APP1521_STAGE_PREFLIGHT=PASS');
-          for(const [i,p] of activeWriters1521.entries()){
-           const s=old[i],c=candidates[i];
-           for(const pin of activeWriters1521)await active(pin);
-           const additions=[];
-           if(i!==1)additions.push({name:cacheName,type:'r2_bucket',bucket_name:cache});
-           if(i===2)additions.push({name:'RATE_DB',type:'d1',id:newRate});
-           const payload={main_module:main[i],compatibility_date:s.runtime.compatibility_date,compatibility_flags:s.runtime.compatibility_flags??[],annotations:{'workers/tag':'app1521-curated-inactive','workers/message':'APP1521 approved staged only; all curated flags OFF'},bindings:s.bindings.map(b=>({name:b.name,type:'inherit',version_id:p.version})).concat(additions),modules:c.modules};
-           const created=await cf('/workers/workers/'+p.name+'/versions?deploy=false',payload);
-           const v=created.id;
-           assert(/^[a-f0-9-]{36}$/.test(v),'candidate version id missing');
-           console.log('APP1521_INACTIVE_REGISTERED='+JSON.stringify({worker:p.name,version:v,rollback:p.version}));
-           const a=await snapshot(p,v);
-           assert(sameStagedWorkerRuntime660(s.runtime,a.runtime),'runtime drift');
-           const bm=new Map(a.bindings.map(x=>[x.name,x]));
-           assert(bm.size===s.bindings.length+additions.length,'binding count');
-           for(const b of s.bindings)assert(isDeepStrictEqual(bm.get(b.name),b),'inherited binding drift '+b.name);
-           for(const b of additions){
-             const actual=bm.get(b.name);
-             assert(actual?.type===b.type&&(b.type==='d1'?rateId(actual)===b.id:actual.bucket_name===b.bucket_name),'new binding drift '+b.name);
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          const bytes=m=>Buffer.from(m.content_base64,'base64');
+          const id=b=>b?.id??b?.database_id??b?.uuid;
+          const path=t=>'/workers/scripts/'+t.name;
+          const queryPath='/d1/database/'+db+'/query';
+          const catalogQuery="SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE (tbl_name IN ('tracks','curated_picks','track_stats') AND type IN ('table','index','trigger')) OR (type='trigger' AND (LOWER(sql) LIKE '%curated_picks%' OR LOWER(sql) LIKE '%tracks%')) ORDER BY type,name";
+          const baseline='7b3f779af0fe97dc96e1ae09bb775832dbcd97c3e74d38bf405d748277b9881d';
+          async function cf(p,body){
+           if(body){
+             if(p===queryPath)assert((typeof body.sql==='string'&&/^SELECT\b/.test(body.sql))||isDeepStrictEqual(body,{batch:sql.prepare.map(sql=>({sql}))}),'only approved prepare or SELECT allowed');
+             else {const t=targets.find(t=>p===path(t)+'/deployments');assert(t&&body.versions?.length===1&&[t.version,t.fresh].includes(body.versions[0].version_id)&&body.versions[0].percentage===100,'only approved exact deployments allowed');}
            }
-           bindings477({bindings:a.bindings},{name:stages[i],worker:p.name,rateDb:rates[i]});
-           const mm=new Map(a.modules.map(x=>[x.name,sha(bytes(x))]));
-           assert(mm.size===c.modules.length&&c.modules.every(x=>mm.get(x.name)===sha(bytes(x))),'staged module drift');
-           assert.deepEqual(await schedule(p),s.schedules,'schedule drift');
-           await active(p);
-           console.log('APP1521_INACTIVE_VERIFIED='+JSON.stringify({worker:p.name,version:v,rollback:p.version,sha256:c.sha256,traffic:0}));
+           const r=await fetch(root+p,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+           const j=await r.json().catch(()=>null);assert(r.ok&&j?.success===true,'Cloudflare HTTP '+r.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));return j.result;
           }
-          for(const [i,p] of activeWriters1521.entries()){await active(p);assert.deepEqual(await schedule(p),old[i].schedules);}
-          console.log('APP1521_STAGING_PASS D1_WRITES=0 R2_WRITES=0 TRAFFIC_CHANGES=0');
+          async function select(statement,params){
+           const a=await cf(queryPath,{sql:statement,...(params?{params}:{})});assert(a?.length===1&&a[0].success===true&&Number(a[0].meta?.rows_written)===0,'read-only SQL failed');return a[0].results;
+          }
+          async function active(t){const a=await cf(path(t)+'/deployments?per_page=1');const v=a.deployments?.[0]?.versions;assert(v?.length===1&&Number(v[0].percentage)===100,'unexpected traffic '+t.name);return v[0].version_id}
+          async function schedule(t){const s=await cf(path(t)+'/schedules');assert(Array.isArray(s.schedules));return s.schedules.map(x=>x.cron).sort()}
+          async function snapshot(t,v){
+           const [m,b]=await Promise.all([cf(path(t)+'/versions/'+v),cf('/workers/workers/'+t.name+'/versions/'+v+'?include=modules')]);
+           assert(m.id===v&&b.id===v,'version identity');const bindings=m.resources?.bindings,runtime=m.resources?.script_runtime,modules=b.modules;
+           assert(Array.isArray(bindings)&&Array.isArray(modules)&&runtime,'version metadata');return {bindings,runtime,modules};
+          }
+          function off(bs){return flags.every(k=>{const x=bs.find(b=>b.name===k);return !x||x.type==='plain_text'&&String(x.text??x.value)==='0'})}
+          function moduleHash(s,t){const m=s.modules.filter(x=>x.name===t.module);assert(m.length===1);return hash(bytes(m[0]))}
+          function checkCandidate(t,old,fresh){
+           assert(moduleHash(old,t)===t.sha256&&moduleHash(fresh,t)===preparedModuleHashes1521[t.name],'source drift');
+           assert(sameStagedWorkerRuntime660(old.runtime,fresh.runtime),'runtime drift');
+           assert(off(old.bindings)&&off(fresh.bindings),'flag drift');
+           const comp=s=>s.modules.filter(m=>m.name!==t.module).map(m=>[m.name,hash(bytes(m))]).sort((a,b)=>a[0].localeCompare(b[0]));
+           assert.deepEqual(comp(old),comp(fresh),'companion drift');
+           const added=fresh.bindings.filter(b=>!old.bindings.some(o=>o.name===b.name));
+           const names=t.stage==='PRODUCTION'?[cacheName,'RATE_DB']:t.stage==='PREVIEW'?[cacheName]:[];
+           assert.deepEqual(added.map(x=>x.name).sort(),names.sort(),'unexpected added bindings');
+           for(const b of old.bindings)assert.deepEqual(fresh.bindings.find(x=>x.name===b.name),b,'binding drift '+b.name);
+           bindings477({bindings:fresh.bindings},{name:t.stage,worker:t.name,rateDb:t.rateDb});
+          }
+          async function smoke(t){
+           const url='https://'+t.name+'.andrawing1212.workers.dev';
+           const probes=[['/v1/me/notifications/inbox','GET',null],['/v1/profiles/qa1521-no-real-user/follow','OPTIONS','PUT'],['/v1/me/likes/batch','OPTIONS','POST']];
+           const out=[];
+           for(const [p,method,requested] of probes){
+             const r=await fetch(url+p,{method,redirect:'error',headers:{Origin:t.origin,...(requested?{'Access-Control-Request-Method':requested,'Access-Control-Request-Headers':'authorization,content-type,x-firebase-appcheck'}:{})},signal:AbortSignal.timeout(15000)});
+             assert(method==='OPTIONS'?[200,204].includes(r.status):[401,403].includes(r.status),'auth/CORS smoke '+t.name+' '+r.status);
+             out.push([p,r.status,r.headers.get('access-control-allow-origin'),r.headers.get('access-control-allow-methods'),r.headers.get('access-control-allow-headers')]);await r.body?.cancel();
+           }
+           return out;
+          }
+          async function canonical(){const now=Date.now();return select("SELECT cp.track_id,t.is_public,t.status,t.title FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id WHERE cp.collection_key='soridraw' AND (cp.starts_at IS NULL OR cp.starts_at<=?) AND (cp.ends_at IS NULL OR cp.ends_at>?) ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40",[now,now])}
+          async function seedCheck(){
+           const r=await fetch(root+'/r2/buckets/'+cache+'/objects/'+encodeURIComponent('internal/explore/curated-v307/soridraw-40.json'),{redirect:'error',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
+           assert(r.ok&&r.headers.get('etag'),'dedicated seed missing');
+           const o=await r.json(),rows=await canonical();
+           assert(o.schemaVersion===1&&o.collection==='soridraw'&&o.payload?.ok===true);
+           assert.deepEqual(o.memberIds,rows.map(x=>x.track_id),'dedicated membership drift');
+           const visible=rows.filter(x=>Number(x.is_public)===1&&String(x.status).toLowerCase()==='published');
+           assert.deepEqual(o.payload.data.items.map(x=>[x.track?.id,x.track?.title]),visible.map(x=>[x.track_id,x.title]),'dedicated order/title drift');
+           return visible.length;
+          }
+          async function inspectPrepared(){
+           const rows=await select(catalogQuery);
+           const atomic=sql.prepare[2],trigger=rows.find(x=>x.name==='curated1521_atomic_delete');
+           assert(trigger?.type==='trigger'&&trigger.sql===atomic,'atomic delete definition drift');
+           const columns=new Set();
+           const original=rows.filter(x=>x.name!=='curated1521_atomic_delete').map(x=>{
+             if(x.type==='table'&&['tracks','curated_picks'].includes(x.name)){
+               const marker=', curated_write_version INTEGER NOT NULL DEFAULT 0';
+               assert(x.sql.split(marker).length===2,'marker drift');columns.add(x.name);return {...x,sql:x.sql.replace(marker,'')};
+             }return x;
+           });
+           assert(columns.size===2&&hash(JSON.stringify(original)+'\n')===baseline,'prepared catalog drift');
+           const parked=await select("SELECT EXISTS(SELECT 1 FROM curated_picks WHERE collection_key='soridraw' AND curated_write_version<0) AS parked");
+           assert(parked.length===1&&parked[0].parked===0,'negative marker found');
+           return {trackColumnExact:true,pickColumnExact:true,atomicDeleteExact:true,negativeMarkerFound:false,guards:'absent'};
+          }
+          const old=[],fresh=[],schedules=[],smokes=[];
+          const initialWorkers=[];
+          for(const t of targets){
+           assert.equal(await active(t),t.version);
+           const [o,n]=await Promise.all([snapshot(t,t.version),snapshot(t,t.fresh)]);
+           checkCandidate(t,o,n);
+           const settings=await cf(path(t)+'/settings');assert(off(settings.bindings),'live flags not off');
+           assert(isDeepStrictEqual(settings.bindings.slice().sort((a,b)=>a.name.localeCompare(b.name)),o.bindings.slice().sort((a,b)=>a.name.localeCompare(b.name))),'live settings drift '+t.name);
+           old.push(o);fresh.push(n);schedules.push(await schedule(t));smokes.push(await smoke(t));
+           initialWorkers.push({name:t.name,version:t.version,activeModuleSha256:t.sha256,singleActive:true,sharedReader:false,readyFlag:false,writerShadow:false});
+          }
+          const rows=await select(catalogQuery);assert.equal(hash(JSON.stringify(rows)+'\n'),baseline,'original catalog drift');
+          const seedCount=await seedCheck();
+          const base={databaseId:db,originalSchemaCompatible:true,guards:'absent',preparedObjectsAbsent:true,workers:initialWorkers,productionCuratedSeedVerified:true};
+          stage('prepare',base);
+          for(const t of targets)assert.equal(await active(t),t.version);
+          console.log('APP1521_PREPARE_PREFLIGHT=PASS seedCount='+seedCount);
+          const prepared=await cf(queryPath,{batch:sql.prepare.map(sql=>({sql}))});
+          assert(prepared?.length===3&&prepared.every(x=>x.success===true),'prepare batch not confirmed');
+          console.log('APP1521_PREPARE_DDL_APPLIED');
+          const observed={...base,...await inspectPrepared()};
+          console.log('APP1521_PREPARED_CATALOG=PASS');
+          const attempted=[];
+          try{
+           for(const [i,t] of targets.entries()){
+             assert.equal(await active(t),t.version);
+             assert.equal(await seedCheck(),seedCount,'seed changed during cutover');
+             stage('switchWriter',{...observed,staged:{name:t.name,rollbackVersion:t.version,moduleSha256:preparedModuleHashes1521[t.name],trafficPercent:0,runtimeAndBindingsExact:true}});
+             attempted.push(t);
+             await cf(path(t)+'/deployments',{strategy:'percentage',versions:[{version_id:t.fresh,percentage:100}],annotations:{'workers/message':'APP1521 compatible Writer; shared reader and shadow remain OFF'}});
+             assert.equal(await active(t),t.fresh,'activation mismatch');
+             const now=await snapshot(t,t.fresh);checkCandidate(t,old[i],now);
+             assert.deepEqual(await schedule(t),schedules[i],'schedule drift');
+             const settings=await cf(path(t)+'/settings');bindings477(settings,{name:t.stage,worker:t.name,rateDb:t.rateDb});
+             assert.deepEqual(await smoke(t),smokes[i],'auth/CORS postflight drift');
+             observed.workers[i]={...observed.workers[i],version:t.fresh,activeModuleSha256:preparedModuleHashes1521[t.name]};
+             console.log('APP1521_WRITER_ACTIVE='+JSON.stringify({worker:t.name,version:t.fresh,rollback:t.version,shadow:false,reader:false}));
+           }
+           for(const t of targets)assert.equal(await active(t),t.fresh);
+           await inspectPrepared();
+           console.log('APP1521_WRITERS_COMPATIBLE_LEGACY_READERS=PASS');
+          }catch(e){
+           console.error('APP1521_SWITCH_FAILURE='+String(e?.message).slice(0,400));
+           for(const t of [...attempted].reverse()){
+             const v=await active(t);
+             if(v===t.fresh){
+               const settings=await cf(path(t)+'/settings');assert(off(settings.bindings),'rollback flags drift');
+               await cf(path(t)+'/deployments',{strategy:'percentage',versions:[{version_id:t.version,percentage:100}],annotations:{'workers/message':'APP1521 compatible Writer rollback, prepared schema retained'}});
+               assert.equal(await active(t),t.version,'rollback failed');
+               console.log('APP1521_WRITER_ROLLBACK='+t.name);
+             }else assert.equal(v,t.version,'concurrent deployment, stop rollback');
+           }
+           throw e;
+          }
+          console.log('APP1521_PREPARE_AND_WRITER_SWITCH_PASS ENFORCE=0 SHADOW=0 READER=0 HOSTING=0');
           NODE

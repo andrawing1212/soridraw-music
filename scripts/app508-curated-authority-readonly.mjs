@@ -43,8 +43,10 @@ try{
   assert(versions?.length===1&&Number(versions[0].percentage)===100&&versions[0].version_id===p.version,p.name+' active drift');
   const data=await get('/workers/workers/'+p.name+'/versions/'+p.version+'?include=modules');
   assert.equal(data.id,p.version);
-  assert(Array.isArray(data?.resources?.bindings),p.name+' bindings');
-  assert(!data.resources.bindings.some(b=>b.name.startsWith('SORIDRAW_CURATED_')&&(b.type!=='plain_text'||b.text==='1')),p.name+' flags');
+  const bindings=data.resources?.bindings??data.bindings??(await get('/workers/scripts/'+p.name+'/versions/'+p.version)).resources?.bindings;
+  assert(Array.isArray(bindings),p.name+' bindings');
+  console.log(JSON.stringify({worker:p.name,cache:bindings.find(b=>b.name==='EXPLORE_CACHE')?.bucket_name??null,scheduler:bindings.filter(b=>b.name.includes('SCHEDULER')&&b.type==='durable_object_namespace').map(b=>({name:b.name,owner:b.script_name??p.name}))}));
+  assert(!bindings.some(b=>b.name.startsWith('SORIDRAW_CURATED_')&&(b.type!=='plain_text'||b.text==='1')),p.name+' flags');
   return {name:p.name,version:p.version,modules:data.modules};
  }));
  const result=buildCuratedWriterCandidates1521(actual);

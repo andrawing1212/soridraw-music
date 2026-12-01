@@ -36,7 +36,7 @@ export function assertCuratedStage1521(stage, observed) {
   const readersOff = all((w) => w.sharedReader === false && w.readyFlag === false);
   const guards = observed.guards;
   const compatible = all((w) => w.activeModuleSha256 === preparedModuleHashes1521[w.name] && w.singleActive === true
-    && w.writerShadow === true && w.writerDeliveryVerified === true);
+    && w.writerShadow === true && w.writerDeliveryVerified === true) && observed.productionCuratedSeedVerified === true;
   switch (stage) {
     case 'prepare':
       assert(readersOff && guards === 'absent' && observed.preparedObjectsAbsent === true && all((w) => w.writerShadow === false
@@ -44,13 +44,15 @@ export function assertCuratedStage1521(stage, observed) {
       break;
     case 'switchWriter':
       assert(prepared && readersOff && guards === 'absent', 'prepare columns and atomic removal before writer traffic');
+      assert(observed.productionCuratedSeedVerified === true, 'verify dedicated production projection before shifting writer traffic');
       assert(activeWriters1521.some((pin) => pin.name === observed.staged?.name && pin.version === observed.staged?.rollbackVersion)
         && observed.staged.moduleSha256 === preparedModuleHashes1521[observed.staged.name]
         && observed.staged.trafficPercent === 0 && observed.staged.runtimeAndBindingsExact === true,
       'verify inactive candidate and rollback before writer traffic');
       break;
     case 'enableShadow':
-      assert(prepared && readersOff && guards === 'absent' && all((w) => w.singleActive === true
+      assert(prepared && readersOff && guards === 'absent' && observed.productionCuratedSeedVerified === true
+        && all((w) => w.singleActive === true
         && w.activeModuleSha256 === preparedModuleHashes1521[w.name] && w.shadowBindingsVerified === true),
       'verify all compatible modules and per-origin cache/scheduler routes before shadow');
       break;

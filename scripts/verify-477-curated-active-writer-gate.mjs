@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { productionCuratedBinding1521, productionCuratedCache1521 } from './lib/curated-production-cache-1521.mjs';
 
 const FLAGS = ['SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
 const DB_ID = '217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
@@ -26,7 +27,7 @@ export function activeVersion477(payload,name) {
   return vs[0].version_id;
 }
 
-export function bindings477(payload,target) {
+export function bindings477(payload,target,{ shadow = false } = {}) {
   const name=target.name, rows=result(payload)?.bindings;
   need(Array.isArray(rows),name,'SETTINGS_UNREADABLE');
   const b=new Map();
@@ -49,19 +50,25 @@ export function bindings477(payload,target) {
   const rateId=rate.id??rate.database_id??rate.uuid;
   need(typeof rateId==='string'&&rateId!==DB_ID,name,'RATE_DB_NOT_ISOLATED');
   if(target.rateDb) need(rateId===target.rateDb,name,'RATE_DB_MISMATCH');
-  const local=b.get('EXPLORE_CACHE');
-  // Future v307 writers must have truly separate derived caches, even on PROD.
-  // A legacy PROFILE_MEDIA fallback may be running now, but is not writer-ready.
-  need(local?.type==='r2_bucket',name,'EXPLORE_CACHE_REQUIRED');
-  need(typeof local.bucket_name==='string'
-    && /^soridraw-profile-media-[a-z0-9-]+$/.test(local.bucket_name)
-    && local.bucket_name!=='soridraw-profile-media',name,'CACHE_NOT_ISOLATED');
-  if(name==='PREVIEW') match('EXPLORE_CACHE','r2_bucket','bucket_name','soridraw-profile-media-preview');
-  if(name==='TEST') need(local.bucket_name.includes('test'),name,'CACHE_WRONG_STAGE');
-  if(name==='PRODUCTION') need(local.bucket_name.includes('production')||local.bucket_name.includes('prod'),name,'CACHE_WRONG_STAGE');
+  if (name === 'PREVIEW' || name === 'PRODUCTION')
+    match(productionCuratedBinding1521, 'r2_bucket', 'bucket_name', productionCuratedCache1521);
+  if (name === 'PREVIEW') {
+    need((durable.script_name ?? target.worker) === target.worker, name, 'CURATED_REPAIR_OWNER_MISMATCH');
+    match('EXPLORE_CACHE','r2_bucket','bucket_name','soridraw-profile-media-preview');
+  }
+  if (name === 'PRODUCTION') {
+    match('RELEASE_SHARED_LIKE_SCHEDULER', 'durable_object_namespace', 'script_name', TARGETS[0].worker);
+  }
+  const local = b.get(name === 'PRODUCTION' ? productionCuratedBinding1521 : 'EXPLORE_CACHE');
+  need(local?.type === 'r2_bucket', name, 'CURATED_CACHE_REQUIRED');
+  need(typeof local.bucket_name === 'string' && /^soridraw-profile-media-[a-z0-9-]+$/.test(local.bucket_name),
+    name, 'CACHE_NOT_ISOLATED');
+  if (name === 'TEST') need(local.bucket_name.includes('test'), name, 'CACHE_WRONG_STAGE');
   for(const flag of FLAGS) {
     const x=b.get(flag);
-    need(!x||(x.type==='plain_text'&&String(x.text??x.value??'')==='0'),name,'FLAG_'+flag+'_UNSAFE');
+    const expected = shadow && flag === FLAGS[0] ? '1' : '0';
+    need((expected === '0' && !x) || (x?.type === 'plain_text' && String(x.text ?? x.value ?? '') === expected),
+      name, 'FLAG_' + flag + '_UNSAFE');
   }
   return {rateId,cacheName:local.bucket_name};
 }
@@ -297,11 +304,25 @@ export function selfTest477() {
     {name:'DB',type:'d1',id:DB_ID},{name:'RATE_DB',type:'d1',id:t.rateDb},
     {name:'PROFILE_MEDIA',type:'r2_bucket',bucket_name:'soridraw-profile-media'},
     {name:'EXPLORE_CACHE',type:'r2_bucket',bucket_name:'soridraw-profile-media-preview'},
+    {name:productionCuratedBinding1521,type:'r2_bucket',bucket_name:productionCuratedCache1521},
     {name:'EXPLORE_LIKE_BATCH_SCHEDULER',type:'durable_object_namespace'},
   ];
   bindings477({result:{bindings:rows}},t);
   assert.throws(()=>bindings477({result:{bindings:[...rows,{name:FLAGS[1],type:'plain_text',text:'1'}]}},t),/UNSAFE/);
   assert.throws(()=>bindings477({result:{bindings:rows.filter(x=>x.name!=='PROFILE_MEDIA')}},t),/BINDING_PROFILE_MEDIA/);
+  const prod = TARGETS[2];
+  const production = rows.filter(x => x.name !== 'EXPLORE_CACHE').concat({
+    name:'RELEASE_SHARED_LIKE_SCHEDULER', type:'durable_object_namespace', script_name:t.worker,
+  });
+  assert.equal(bindings477({bindings:production}, prod).cacheName, productionCuratedCache1521);
+  assert.throws(() => bindings477({bindings:production.filter(x => x.name !== productionCuratedBinding1521)}, prod),
+    /CURATED_PRODUCTION_CACHE/);
+  assert.throws(() => bindings477({bindings:production.map(x => x.name === 'RELEASE_SHARED_LIKE_SCHEDULER'
+    ? { ...x, script_name:prod.worker } : x)},prod), /IDENTITY/);
+  const shadow = { name:FLAGS[0], type:'plain_text', text:'1' };
+  bindings477({bindings:[...production,shadow]}, prod, { shadow:true });
+  assert.throws(() => bindings477({bindings:production}, prod, { shadow:true }), /UNSAFE/);
+
   const fixture=["segments307[1] === 'curation'",...ROUTES,...CUES].join('\n').padEnd(5200,' ');
   const wrap=s=>({result:{modules:[{content_base64:Buffer.from(s).toString('base64')}]}});
   source477(wrap(fixture),t.name);
@@ -335,7 +356,7 @@ async function apiGet(url,token) {
   need(json?.success===true,'GLOBAL','CLOUDFLARE_INVALID_RESPONSE');
   return json;
 }
-async function live477() {
+async function live477({ shadow = false } = {}) {
   const token=process.env.CLOUDFLARE_API_TOKEN,acct=process.env.CLOUDFLARE_ACCOUNT_ID;
   need(typeof token==='string'&&token.length>5&&typeof acct==='string'&&acct.length>5,'GLOBAL','CLOUDFLARE_ACCESS_MISSING');
   const base='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(acct);
@@ -350,6 +371,7 @@ async function live477() {
     typeof zoneList[0]?.id==='string','GLOBAL','ZONE_OWNERSHIP_UNVERIFIED');
   const routeResponse=await apiGet('https://api.cloudflare.com/client/v4/zones/'+zoneList[0].id+'/workers/routes',token);
   need(Number(routeResponse.result_info?.total_pages||1)===1,'GLOBAL','ZONE_ROUTES_PAGINATION_UNPROVEN');
+  const { activeWriters1521, preparedModuleHashes1521 } = await import('./lib/curated-active-writers-1521.mjs');
   const records=[];
   for(const t of TARGETS) {
     originOwnership477(domainResponse,routeResponse,t);
@@ -359,8 +381,13 @@ async function live477() {
     console.log(t.name+'_RUNTIME_SELECTED_API=PASS observed='+selected477.observed);
     const path=base+'/workers/scripts/'+t.worker;
     const versionId=activeVersion477(await apiGet(path+'/deployments',token),t.name);
-    const settings=bindings477(await apiGet(path+'/settings',token),t);
-    const bundle=source477(await apiGet(base+'/workers/workers/'+t.worker+'/versions/'+versionId+'?include=modules',token),t.name);
+    const settings=bindings477(await apiGet(path+'/settings',token),t,{ shadow });
+    const version = await apiGet(base+'/workers/workers/'+t.worker+'/versions/'+versionId+'?include=modules',token);
+    const bundle = source477(version, t.name);
+    const pin = activeWriters1521.find(w => w.name === t.worker);
+    const modules = result(version).modules.filter(m => m.name === pin?.module);
+    need(modules.length === 1 && createHash('sha256').update(Buffer.from(modules[0].content_base64, 'base64')).digest('hex')
+      === preparedModuleHashes1521[t.worker], t.name, 'CURATED_WRITER_CANDIDATE_DRIFT');
     const subdomain=await apiGet(path+'/subdomain',token);
     const res=await fetch('https://'+t.worker+'.andrawing1212.workers.dev/v1/curated-revision?collection=soridraw',{
       headers:{Origin:t.origin,Accept:'application/json'},signal:AbortSignal.timeout(15000)});
@@ -368,14 +395,14 @@ async function live477() {
     route477(subdomain,{status:res.status,body,headers:res.headers},t);
     records.push({name:t.name,versionId,rateId:settings.rateId,cacheName:settings.cacheName,compatible:true});
     console.log(t.name+'_WRITER_SOURCE=COMPATIBLE versionHash='+fingerprint(versionId)+' bundleHash='+bundle);
-    console.log(t.name+'_CURATED_FLAGS=OFF BINDINGS=PASS ROUTE=PASS');
+    console.log(t.name + '_CURATED_READER_FLAGS=OFF SHADOW=' + (shadow ? 'ON' : 'OFF') + ' BINDINGS=PASS ROUTE=PASS');
   }
   // Platform API cannot prove previously started old requests have completed.
   activation477(records,null);
 }
 if(process.argv[1]?.endsWith('verify-477-curated-active-writer-gate.mjs')) {
   if(process.argv.includes('--self-test')) selfTest477();
-  else live477().catch(e=>{
+  else live477({ shadow: process.argv.includes('--shadow') }).catch(e=>{
     // Sanitized internal reason only. Never print tokens, module bodies, IDs or API payloads.
     console.error('APP477_WRITER_READINESS=HOLD reason='+String(e?.message||'UNKNOWN').replace(/[^A-Za-z0-9_]/g,'').slice(0,130));
     process.exitCode=1;

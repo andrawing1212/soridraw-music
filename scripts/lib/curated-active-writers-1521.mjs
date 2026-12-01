@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import ts from 'typescript';
+import { patchProductionCuratedCache1521 } from './curated-production-cache-1521.mjs';
 import { bindCuratedWritesToReceipts1521 } from './curated-reserved-write-1521.mjs';
 import { patchCuratedRowFence1521 } from './curated-row-version-1521.mjs';
 
@@ -9,10 +10,15 @@ export const activeWriters1521 = [
   { name: 'soridraw-explore-test', version: 'b76770b7-eb12-44f3-b693-2fb3b8471b3c', module: 'worker.js', sha256: 'c4348a0d92225e2f580b78a70cf9e43ae4ba2d50d8aaa6aba029fa65f58dd6e3' },
   { name: 'soridraw-explore-api', version: '7597cf2c-02ff-44f9-83b3-24a9c1fa3e3e', module: 'production-main.mjs', sha256: 'd3ac4acff3dda96da1bb893afe3396d72694bea6209f52e3fe2c5adf9dd94e1c' },
 ];
-export const preparedModuleHashes1521 = Object.freeze({
+const rowFenceHashes1521 = Object.freeze({
   'soridraw-explore-preview': '3f7851fa3dbc22f36e058809a524d40e38a5b0af3959c12db40a87e660e7e49d',
   'soridraw-explore-test': '897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3',
   'soridraw-explore-api': '8dc171570d12a7649fa0375f467fb7a84cad98d8c6bcc89bb3b46813badf5fdf',
+});
+export const preparedModuleHashes1521 = Object.freeze({
+  'soridraw-explore-preview': 'cc87399fab6416f01cd356ca950e9cdbe88409349dd2fe914eab429f2481478b',
+  'soridraw-explore-test': '897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3',
+  'soridraw-explore-api': 'f9a2aed2e140fcd37e0343532e8ff2b8bc10c3f48e9522465756f7ff2da43384',
 });
 const digest = (s) => createHash('sha256').update(s).digest('hex');
 const pick = (nodes, label) => {
@@ -103,12 +109,19 @@ export function buildCuratedWriterCandidates1521(bundles) {
     const candidate = bindCuratedWritesToReceipts1521(patched);
     parse(candidate);
     const sha256 = digest(candidate);
-    assert.equal(sha256, preparedModuleHashes1521[pin.name], pin.name + ' candidate drift');
+    assert.equal(sha256, rowFenceHashes1521[pin.name], pin.name + ' audited row-fence drift');
+    // Keep the audited row-fence digest as an input assertion. The new cache
+    // adapter touches only PREVIEW and PRODUCTION curation code.
+    const target = pin.name === 'soridraw-explore-preview' ? 'preview' : 'production';
+    const result = pin.name === 'soridraw-explore-test' ? candidate : patchProductionCuratedCache1521(candidate, target);
+    parse(result);
+    const finalSha256 = digest(result);
+    assert.equal(finalSha256, preparedModuleHashes1521[pin.name], pin.name + ' dedicated cache candidate drift');
     return {
-      name: pin.name, sourceVersion: pin.version, sha256,
+      name: pin.name, sourceVersion: pin.version, sha256: finalSha256,
       changed: patched.changed.map((edit) => edit.name),
       modules: bundle.modules.map((m) => m === mod
-        ? { ...m, content_base64: Buffer.from(candidate).toString('base64') } : m),
+        ? { ...m, content_base64: Buffer.from(result).toString('base64') } : m),
     };
   });
 }

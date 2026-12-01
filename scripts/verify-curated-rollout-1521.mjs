@@ -86,7 +86,7 @@ const [target] = activeWriters1521;
 const staged = { name: target.name, rollbackVersion: target.version, moduleSha256: preparedModuleHashes1521[target.name],
   trafficPercent: 0, runtimeAndBindingsExact: true };
 const base = { databaseId: '217ef5b1-5d80-4f7c-afc7-9e07eb05c06b', originalSchemaCompatible: true, workers, guards: 'absent', preparedObjectsAbsent: true };
-const prepared = { ...base, trackColumnExact: true, pickColumnExact: true, atomicDeleteExact: true, negativeMarkerFound: false };
+const prepared = { ...base, trackColumnExact: true, pickColumnExact: true, atomicDeleteExact: true, negativeMarkerFound: false, productionCuratedSeedVerified: true };
 const enforced = { ...prepared, guards: 'exact', canonicalParityVerified: true };
 const initial = { ...base, workers: workers.map((w, i) => ({ ...w, writerShadow: false, version: activeWriters1521[i].version, activeModuleSha256: activeWriters1521[i].sha256 })) };
 stage('prepare', initial);
@@ -98,11 +98,13 @@ assert.throws(() => stage('switchWriter', { ...prepared, atomicDeleteExact: fals
 assert.throws(() => stage('switchWriter', { ...prepared, negativeMarkerFound: true }));
 assert.throws(() => stage('switchWriter', { ...prepared, staged: { ...staged, trafficPercent: 10 } }));
 stage('switchWriter', { ...prepared, staged });
+assert.throws(() => stage('switchWriter', { ...prepared, staged, productionCuratedSeedVerified: false }), /dedicated production projection/);
 for (const field of ['activeModuleSha256', 'singleActive', 'writerDeliveryVerified', 'writerShadow']) {
   assert.throws(() => stage('enforce', { ...prepared, workers: [workers[0], workers[1], { ...workers[2], [field]: false }] }));
 }
 assert.throws(() => stage('enforce', { ...prepared, workers: [workers[0], workers[0], workers[2]] }));
 stage('enableShadow', prepared);
+assert.throws(() => stage('enableShadow', { ...prepared, productionCuratedSeedVerified: false }));
 assert.throws(() => stage('enableShadow', { ...prepared, workers: workers.map((w) => ({ ...w, shadowBindingsVerified: false })) }));
 stage('enforce', prepared);
 assert.throws(() => stage('repairProjection', prepared));

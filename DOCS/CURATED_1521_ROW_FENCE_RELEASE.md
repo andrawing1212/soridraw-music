@@ -42,6 +42,12 @@ APP477의 배포 판정은 계속 HOLD입니다. 격리 재현은 D1 커밋 경�
 
 ## PRODUCTION 표시 캐시와 PREVIEW 스케줄러
 
-[Actions #46721073178](https://github.com/andrawing1212/soridraw-music/actions/runs/46721073178)에서 운영 계정의 R2 버킷 7개 전체를 확인했습니다. APP477이 요구하는 운영 전용 캐시 이름에 해당하는 버킷은 없습니다. 활성 PRODUCTION의 진입 모듈은 예약·확정·완료 요청을 실제로 PREVIEW의 스케줄러에 연결합니다. PREVIEW 알람은 자신의 환경 설정으로 v307을 복구하므로, 예약 성공만으로 PRODUCTION v307 복구가 되었다고 판단할 수 없습니다.
+`soridraw-profile-media-production-curated`를 운영 계정에 생성했습니다. Standard 저장 등급과 관리 공개 URL 비활성, 사용자 지정 도메인 부재를 확인했습니다. [Actions #46723376959](https://github.com/andrawing1212/soridraw-music/actions/runs/46723376959)
 
-기존 저장소와 스케줄러만 사용하는 범위에서는 APP477이 요구하는 캐시 격리와 PRODUCTION의 대상별 재처리를 모두 충족할 수 없습니다. 운영 전용 캐시 목적지가 확보되면 기존 PREVIEW APP468 큐를 재사용하고, 장애 재처리가 PRODUCTION v307에 도달한 뒤에만 해당 예약 세대를 완료하는지 확인해야 합니다. 이 조건이 충족되기 전에는 Writer shadow 및 Reader 전환이 보류됩니다.
+기존 PREVIEW APP468 알람은 목적지 정보가 없는 예약도 처리합니다. 기존 PREVIEW 경로와 함께 전용 PRODUCTION v307 표시본을 조건부로 저장하고, 정본의 멤버·공개 순서·제목 및 저장된 ETag를 확인한 뒤 공유 목록을 복구합니다. PRODUCTION CAS가 실패하면 같은 예약 세대를 보존해 기존 스케줄러의 재시도를 사용합니다. 표시용 읽기는 PRODUCTION의 추천곡 처리에서만 전용 바인딩을 선택합니다.
+
+활성 버전 전환 전, PREVIEW와 PRODUCTION의 후보에 같은 전용 버킷을 `CURATED_PRODUCTION_CACHE_1521`로 연결하고, 원본 순서·제목을 확인한 v307 표시본을 초기화합니다. 배포 단계 검사에는 이 검증이 필요합니다. 구버전으로 복구할 때는 Reader OFF를 먼저 확인한 뒤 기존 계획에 따라 D1 차단을 완화하고 후보를 되돌립니다. 새 버킷은 복구 과정에서도 보존합니다.
+
+APP477은 이 전용 바인딩, PREVIEW 스케줄러 소유권, 세 후보 모듈의 SHA-256, Reader OFF 플래그를 확인합니다. Shadow 단계는 `--shadow`로 확인합니다. 기존 구버전 커밋 경계의 격리 PASS를 재사용하며, 실제 설치·Writer 전환·대상별 복구 확인이 있기 전에는 Reader 운영 판정이 HOLD입니다. 이번 작업에서 버킷 초기화와 Worker 버전 전환은 수행하지 않았습니다.
+
+고정 활성 모듈에서 세 호환 후보를 생성하고 패치를 검사했습니다. PREVIEW 후보에서 기존 예약의 PRODUCTION CAS 실패, 예약 유지, 재시도 성공 후 완료를 격리 재현했습니다. 공개 카드의 정본 제목과 좋아요 값을 확인하고 비공개 카드가 제외되는지 검증했습니다. TEST는 이전 호환 후보의 해시를 재사용했습니다. [활성 모듈 통합 검증](https://github.com/andrawing1212/soridraw-music/actions/runs/46725205177)

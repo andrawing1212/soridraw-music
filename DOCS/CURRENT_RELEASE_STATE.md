@@ -1,6 +1,6 @@
-## PR #1521 관리자 추천곡 운영 D1 대조 · 운영 전환 보류 (2026-12-02 KST)
+## PR #1521 관리자 추천곡 전용 버킷 생성 · 운영 전환 보류 (2026-12-02 KST)
 
-운영 D1 카탈로그를 읽기 전용으로 대조하고 실제 DDL의 격리 재현에서 구버전 커밋 차단과 원자 삭제를 확인했습니다. 운영의 공유 리비전 트리거를 포함하면 추천 해제는 SQLite 2→4 변경 행입니다. R2 전체 목록에는 APP477에 맞는 운영 전용 캐시가 없고, PREVIEW 스케줄러는 PRODUCTION v307을 복구하지 못합니다. 운영 전환 판정은 HOLD입니다. [전환 절차와 검증 근거](CURATED_1521_ROW_FENCE_RELEASE.md)
+운영 전용 Private Standard R2 버킷 `soridraw-profile-media-production-curated`를 생성했습니다. PREVIEW·PRODUCTION의 실제 활성 모듈을 바탕으로 APP468 기존 예약 복구 및 전용 캐시 후보를 통합하고 격리 검증했습니다. 정본 표시본 초기화와 Worker 바인딩 적용은 대기 중이며, APP477의 Reader 판정은 HOLD입니다. [전환·검증 기록](CURATED_1521_ROW_FENCE_RELEASE.md)
 
 ## CURRENT — PREVIEW and PROD manifest parity active PASS / real-device verification and Hosting pending (2026-11-25 KST)
 

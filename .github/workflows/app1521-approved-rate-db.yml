@@ -127,7 +127,37 @@ jobs:
            const [o,n]=await Promise.all([snapshot(t,t.version),snapshot(t,t.fresh)]);
            checkCandidate(t,o,n);
            const settings=await cf(path(t)+'/settings');assert(off(settings.bindings),'live flags not off');
-           assert(isDeepStrictEqual(settings.bindings.slice().sort((a,b)=>a.name.localeCompare(b.name)),o.bindings.slice().sort((a,b)=>a.name.localeCompare(b.name))),'live settings drift '+t.name);
+           // Settings may expose the latest registered version rather than the traffic version.
+                     // Accept only a complete match to one of the two already verified inventories;
+                     // the actual 100% deployment and version metadata remain authoritative.
+                     function normalized(bs){
+                       return bs.map(b=>{
+                         const c={...b};
+                         if(c.type==='d1'){
+                           const ids=[c.id,c.database_id,c.uuid].filter(x=>x!==undefined);
+                           assert(ids.length&&ids.every(x=>x===ids[0]),'ambiguous D1 identity');
+                           delete c.database_id;delete c.uuid;c.id=ids[0];
+                         }
+                         if(c.type==='plain_text'&&c.value!==undefined){
+                           assert(c.text===undefined||c.text===c.value,'ambiguous plain text binding');
+                           c.text=c.value;delete c.value;
+                         }
+                         return c;
+                       }).sort((a,b)=>a.name.localeCompare(b.name));
+                     }
+                     const live=normalized(settings.bindings),oldB=normalized(o.bindings),newB=normalized(n.bindings);
+                     const oldMatch=isDeepStrictEqual(live,oldB),newMatch=isDeepStrictEqual(live,newB);
+                     if(!oldMatch&&!newMatch){
+                       const diff=expected=>[...new Set([...live,...expected].map(b=>b.name))].flatMap(name=>{
+                         const a=live.find(b=>b.name===name),b=expected.find(b=>b.name===name);
+                         if(!a||!b)return [{name,missing:a?'version':'settings'}];
+                         const keys=[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>!isDeepStrictEqual(a[k],b[k]));
+                         return keys.length?[{name,type:a.type,keys}]:[];
+                       });
+                       console.error('APP1521_SETTINGS_DIFF='+JSON.stringify({worker:t.name,old:diff(oldB),staged:diff(newB)}));
+                     }
+                     assert(oldMatch||newMatch,'unexplained live settings drift '+t.name);
+                     console.log('APP1521_SETTINGS_INVENTORY='+JSON.stringify({worker:t.name,matching:oldMatch?'active':'approved-staged'}));
            old.push(o);fresh.push(n);schedules.push(await schedule(t));smokes.push(await smoke(t));
            initialWorkers.push({name:t.name,version:t.version,activeModuleSha256:t.sha256,singleActive:true,sharedReader:false,readyFlag:false,writerShadow:false});
           }

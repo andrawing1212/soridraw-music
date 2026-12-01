@@ -259,6 +259,7 @@ export const patchSoridrawCuratedPublishedLikeCount523 = (
 };
 
 export const invalidateSoridrawCuratedCache307 = () => {
+  curatedReadEpoch20261202 += 1;
   memoryCache307 = null;
   if (typeof localStorage !== 'undefined') {
     try { localStorage.removeItem(SORIDRAW_CURATED_CACHE_KEY_307); } catch {}
@@ -403,7 +404,24 @@ const fetchCuratedRevision309 = async () => {
   return String(payload?.data?.revision || '').trim();
 };
 
-const fetchCuratedBody307 = async () => {
+// Preserve local paint; entry/resume reuse the existing 60-second revision
+// budget. No timer and no authenticated manager read on the public path.
+let curatedReadEpoch20261202 = 0;
+let curatedReadInFlight20261202: { epoch: number; task: Promise<Array<Record<string, unknown>>> } | null = null;
+const captureCuratedAuthority20261202 = () => {
+  const cached = readCuratedCache307();
+  return { epoch: curatedReadEpoch20261202, revision: cached?.revision, checkedAt: cached?.checkedAt };
+};
+const sameCuratedAuthority20261202 = (prior: ReturnType<typeof captureCuratedAuthority20261202>) => {
+  const current = captureCuratedAuthority20261202();
+  return prior.epoch === current.epoch && prior.revision === current.revision && prior.checkedAt === current.checkedAt;
+};
+const retainedCuratedAuthority20261202 = () => {
+  const current = readCuratedCache307();
+  if (!current) throw new Error('Curated request superseded by a newer mutation.');
+  return current.items;
+};
+const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthority20261202>) => {
   const path = `/v1/curated?collection=${SORIDRAW_CURATED_COLLECTION_307}&limit=20`;
   const response = await fetch(`${EXPLORE_API_BASE}${path}`, {
     method: 'GET',
@@ -414,52 +432,47 @@ const fetchCuratedBody307 = async () => {
   if (!response.ok || payload?.ok !== true || !Array.isArray(payload?.data?.items)) {
     throw new Error(errorMessage(payload, 'SORIDRAW 추천곡을 불러오지 못했습니다.'));
   }
+  const revision = String(response.headers.get('X-SORIDRAW-Curated-Revision') || payload?.data?.revision || '').trim();
+  if (!revision) throw new Error('Curated body revision unavailable.');
+  if (!sameCuratedAuthority20261202(prior)) return retainedCuratedAuthority20261202();
   const items = payload.data.items
     .map((item: any) => item?.track)
     .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
-  const revision = String(response.headers.get('X-SORIDRAW-Curated-Revision') || payload?.data?.revision || '').trim();
   return writeCuratedCache307(items, revision).items;
 };
-
 export const getSoridrawCuratedTracks307 = async (force = false): Promise<Array<Record<string, unknown>>> => {
   const cached = readCuratedCache307();
-  // app335: normal Explore entry/reload is not a curated-data change signal.
-  // A healthy device snapshot paints locally forever until an explicit activity
-  // revalidation below, or a same-device curator mutation invalidates it.
-  if (!force && cached) {
+  if (!force && cached && cached.revision && Date.now() >= cached.checkedAt &&
+      Date.now() - cached.checkedAt < SORIDRAW_CURATED_RECHECK_MS_307) {
     recordCloudflareLocalCacheHit('/v1/curated?soridraw=1', 'soridraw-curated-local-335');
     return cached.items;
   }
-  if (cached) {
-    const revisionPath = `/v1/curated-revision?collection=${SORIDRAW_CURATED_COLLECTION_307}`;
-    try {
-      const response = await fetch(`${EXPLORE_API_BASE}${revisionPath}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      recordCloudflareResponse(response, revisionPath);
-      const payload = await readJson(response);
-      const revision = String(payload?.data?.revision || '').trim();
-      if (response.ok && payload?.ok === true && revision && revision === cached.revision) {
-        writeCuratedCache307(cached.items, cached.revision, Date.now());
-        return cached.items;
+  const prior = captureCuratedAuthority20261202();
+  const existing = curatedReadInFlight20261202;
+  if (existing?.epoch === prior.epoch) return existing.task;
+  const task = (async () => {
+    if (cached) {
+      let revision = '';
+      try { revision = await fetchCuratedRevision309(); }
+      catch (error) { console.warn('[app335] SORIDRAW curated revision unavailable; keeping local cache.', error); }
+      if (!sameCuratedAuthority20261202(prior)) return retainedCuratedAuthority20261202();
+      const current = readCuratedCache307();
+      if (!current) return retainedCuratedAuthority20261202();
+      if (!revision) return current.items;
+      if (revision === current.revision) {
+        return writeCuratedCache307(current.items, current.revision, Date.now()).items;
       }
-    } catch (error) {
-      console.warn('[app335] SORIDRAW curated activity revalidation unavailable; keeping local cache.', error);
-      return cached.items;
     }
+    return fetchCuratedBody307(prior);
+  })();
+  curatedReadInFlight20261202 = { epoch: prior.epoch, task };
+  try { return await task; }
+  finally {
+    if (curatedReadInFlight20261202?.task === task) curatedReadInFlight20261202 = null;
   }
-  return fetchCuratedBody307();
 };
-
-export const revalidateSoridrawCuratedTracks335 = async (): Promise<Array<Record<string, unknown>>> => {
-  const cached = readCuratedCache307();
-  if (cached && Date.now() - cached.checkedAt < SORIDRAW_CURATED_RECHECK_MS_307) {
-    recordCloudflareLocalCacheHit('/v1/curated?soridraw=1', 'soridraw-curated-recent-335');
-    return cached.items;
-  }
-  return getSoridrawCuratedTracks307(true);
-};
+export const revalidateSoridrawCuratedTracks335 = async (): Promise<Array<Record<string, unknown>>> =>
+  getSoridrawCuratedTracks307(false);
 
 export const getExploreCurationAccess307 = async (
   user: User,
@@ -516,7 +529,10 @@ export const getManagedSoridrawCuratedTracks307 = async (
 ): Promise<Array<Record<string, unknown>>> => {
   const uid = String(user?.uid || '').trim();
   const cached = uid ? readManagedCuratedCache309(uid) : null;
-  if (!force && cached && Date.now() - cached.checkedAt < SORIDRAW_MANAGED_CURATED_RECHECK_MS_309) {
+  const prior = captureCuratedAuthority20261202();
+  if (!force && cached && cached.revision &&
+      (!prior.revision || prior.revision === cached.revision) &&
+      Date.now() >= cached.checkedAt && Date.now() - cached.checkedAt < SORIDRAW_MANAGED_CURATED_RECHECK_MS_309) {
     const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
     syncPublicCuratedCacheFromManaged311(items, cached.revision, cached.checkedAt);
     recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-local-309');
@@ -528,10 +544,11 @@ export const getManagedSoridrawCuratedTracks307 = async (
     try {
       currentRevision = await fetchCuratedRevision309();
       if (currentRevision && currentRevision === cached.revision) {
+        if (prior.epoch !== curatedReadEpoch20261202) throw new Error('Managed curated request superseded.');
         const checkedAt = Date.now();
         const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
         writeManagedCuratedCache309(uid, items, cached.revision, checkedAt);
-        syncPublicCuratedCacheFromManaged311(items, cached.revision, checkedAt);
+        if (sameCuratedAuthority20261202(prior)) syncPublicCuratedCacheFromManaged311(items, cached.revision, checkedAt);
         recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-revision-309');
         return items;
       }
@@ -552,16 +569,14 @@ export const getManagedSoridrawCuratedTracks307 = async (
     : [];
 
   if (uid) {
-    if (!currentRevision) {
-      currentRevision = readCuratedCache307()?.revision || '';
-      if (!currentRevision) {
-        try { currentRevision = await fetchCuratedRevision309(); } catch {}
-      }
-    }
+    // The actual manager body revision is authoritative, not an older HEAD.
+    currentRevision = String(payload?.data?.revision || '').trim();
+    if (!currentRevision) throw new Error('Managed curated body revision unavailable.');
+    if (prior.epoch !== curatedReadEpoch20261202) throw new Error('Managed curated request superseded.');
     const checkedAt = Date.now();
     const projected = carryPublicCuratedTitles20261128(items, currentRevision);
     writeManagedCuratedCache309(uid, projected, currentRevision, checkedAt);
-    syncPublicCuratedCacheFromManaged311(projected, currentRevision, checkedAt);
+    if (sameCuratedAuthority20261202(prior)) syncPublicCuratedCacheFromManaged311(projected, currentRevision, checkedAt);
     return projected;
   }
   return items;

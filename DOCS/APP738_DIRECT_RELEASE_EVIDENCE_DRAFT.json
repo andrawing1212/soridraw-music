@@ -30,7 +30,7 @@
   },
   "app737Evidence": {
     "previewSha": "347e49d14e1850977cfb63ebfc1af71cb5203f8b",
-    "currentPreviewHead": "347e49d14e1850977cfb63ebfc1af71cb5203f8b",
+    "currentPreviewHead": "04432200cad60be09e2d33face00cb9562e833b8",
     "source": {
       "previewSha": "347e49d14e1850977cfb63ebfc1af71cb5203f8b",
       "distSha256": "ed857701eabc54a0b3dc6fe70ca626f2fd29bbaad779ea91555a30ac1ba40dfa",
@@ -760,9 +760,75 @@
         "No authenticated production browser access, exact production WIF exchange or authenticated Media operation."
       ],
       "independentFinalPass": false
+    },
+    "directorVideoAndApp508": {
+      "observedAtKst": "2026-12-01 21:29",
+      "userVideoComment": 7311377235,
+      "oldSource": "347e49d14e1850977cfb63ebfc1af71cb5203f8b",
+      "oldAppVersion": 507,
+      "scopedNavigation": {
+        "firestoreSDKReads": 1,
+        "firestoreSDKWrites": 0,
+        "d1RowsRead": 0,
+        "d1RowsWritten": 0,
+        "r2ClassA": 0,
+        "r2ClassB": 23,
+        "workerRequests": 9,
+        "notFullBillingOrAllRoutes": true
+      },
+      "actualCuratedDrift": {
+        "publicRun": 46649815003,
+        "canonicalAuthorityRun": 46650812241,
+        "previewCount": 15,
+        "productionCount": 12,
+        "canonicalCount": 15,
+        "previewMatchesCanonicalOrderedIdentity": true,
+        "productionMatchesCanonicalOrderedIdentity": false,
+        "previewIsolatedR2Cache": "soridraw-profile-media-preview",
+        "productionFallbackR2": "soridraw-profile-media",
+        "sharedCuratedFlags": "all three ABSENT_OFF both active environments",
+        "canonicalD1Writes": 0,
+        "repairRequired": true,
+        "sharedReaderActivationNotApproved": true,
+        "testUntouched": true
+      },
+      "titleFix": {
+        "pr": 1520,
+        "reviewedCandidate": "84bd17d9d5ab4f119d15fcd9500b1b6c736777f2",
+        "mergedSource": "04432200cad60be09e2d33face00cb9562e833b8",
+        "appVersion": 508,
+        "scope": "exact-owned-linked Music Note title projection in retained Recent UI/copy/editor; no history/outbox/canonical writes; detached/unsaved/ambiguous/other-owner remain unchanged",
+        "sourceChecks": [
+          46650472042,
+          46650472034,
+          46650471949,
+          46650471842,
+          46650471895,
+          46650471862,
+          46650472059,
+          46650471879,
+          46650471790
+        ],
+        "artifactRun": 46650985688,
+        "actualPreviewWriterRun": 46651198246,
+        "actualPreviewWriterJob": 142655540437,
+        "journal": "fec9d8ede40202871748af709aefbd53cf4ca7e7",
+        "version": "sites/soridraw-preview/versions/98a9635669633b4d",
+        "release": "sites/soridraw-preview/channels/live/releases/1796129851536000",
+        "filesSha256": "ba3a395ad1da7be65a204ba32dfc0c26a5f131208b9996409e8b96f70c896c77",
+        "configSha256": "74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7",
+        "actualUserPcMobileVerified": false
+      },
+      "remaining": [
+        "Real APP508 linked title display on user's device; remaining heart/list mismatch versus current canonical scoped identities, not old UI parity",
+        "Intermittent PREVIEW PWA Internal Error at ~4s and ~70s in second video; recovered, actual navigation request/status/log absent, do not claim repaired",
+        "Curated actual legacy environment-local R2 divergence; reuse existing bounded canonical/CAS/durable repair contract, don't enable shared reader while mixed-writer safety unresolved or mutate TEST",
+        "Existing authenticated receiver/App Check, authenticated unexpired media excluded by director, same-origin APP377→new upgrade and exact production WIF gate remain unverified"
+      ]
     }
   },
   "remainingReview": [
+    "IMPORTANT: APP507 evidence below remains historical only; active PREVIEW changed to APP508 (see directorVideoAndApp508). Do not promote this stale APP507 draft. Reuse unaffected worker/permission/rollback evidence and refresh only APP508 exact artifact/public bytes and changed user-function proof. Curated 15/12 active server divergence and observed intermittent PWA Internal Error are new release blockers.",
     "Reuse exact final APP507 artifact, Explore and Media active code/runtime, declared environment-local binding/health/CORS and public byte evidence; do not repeat absent drift.",
     "Real gaps only: production authenticated receiver/App Check and authenticated Media/catalog route acceptance, old-client browser/session upgrade, uncovered feature parity, remaining binding dispositions, actual passive-write and mutation cost scope. No new follow development, #1508, paid generation or new optimization.",
     "WIF current CEL and visible project-level Writer Admin/legacy Reader roles confirmed; actual shared provider/account token exchange and PREVIEW transaction PASS #46546430386 reused. Exact production-only caller exchange remains unverified and old main pin intentionally denied. No separate auth-only mode in authorized immutable workflow; no bypass or approval fabrication. Independent release evidence and explicit final deployment approval still required."

@@ -51,18 +51,7 @@ try{
   return {name:p.name,version:p.version,modules:data.modules};
  }));
  const result=buildCuratedWriterCandidates1521(actual);
- const {verifyReservationRace1521}=await import(pathToFileURL(join(cwd,'scripts/verify-curated-reservation-race-1521.mjs')));
- for(let i=0;i<result.length;i++){
-  const r=result[i],p=activeWriters1521[i],before=actual[i].modules;
-  assert.deepEqual(r.modules.filter(m=>m.name!==p.module),before.filter(m=>m.name!==p.module));
-  const modified=Buffer.from(r.modules.find(m=>m.name===p.module).content_base64,'base64');
-  const dest=join(cwd,'candidate.mjs');writeFileSync(dest,modified);
-  cmd(process.execPath,['--check',dest]);
-  await verifyReservationRace1521(modified.toString('utf8'));
-  console.log(JSON.stringify({candidate:r.name,sourceVersion:r.sourceVersion,sha256:r.sha256,writers:r.changed,otherModulesUnchanged:true}));
- }
- console.log('CURATED_1521_EXACT_PREPARATION_PASS_NO_DEPLOY_NO_D1');
-}finally{rmSync(cwd,{recursive:true,force:true});} const {verifyProductionCacheRepair1521}=await import(pathToFileURL(join(cwd,'scripts/verify-curated-production-cache-1521.mjs')));
+ const {verifyProductionCacheRepair1521}=await import(pathToFileURL(join(cwd,'scripts/verify-curated-production-cache-1521.mjs')));
  for (const [i, candidate] of result.entries()) {
    const pin = activeWriters1521[i];
    assert.deepEqual(candidate.modules.filter(m=>m.name!==pin.module), actual[i].modules.filter(m=>m.name!==pin.module));

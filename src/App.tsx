@@ -5,6 +5,7 @@ import { isLyricLanguageChoiceBlocked } from './lib/recentUnconfirmedRecovery436
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
 import { pickOwnedSunoOriginalLinkForFavorite } from './lib/musicNoteFavoriteSourceLink';
+import { buildRecentLinkedNoteTitleIndex, projectRecentLinkedNoteTitle } from './lib/recentLinkedNoteTitle508.mjs';
 import {
   acknowledgeRecentSongsSignalVersion,
   publishMusicNoteSaveStateDelta,
@@ -5644,8 +5645,18 @@ function App() {
   const [recentSongEditFocus, setRecentSongEditFocus] = useState<RecentSongEditFocus>('title');
   const [isSavingRecentSongEdit, setIsSavingRecentSongEdit] = useState(false);
   const [isTogglingCurrentStudioFavorite, setIsTogglingCurrentStudioFavorite] = useState(false);
-  const [, setFavoriteUiVersion] = useState(0);
+  const [favoriteUiVersion, setFavoriteUiVersion] = useState(0);
   useEffect(() => favoritesStore.subscribe(() => setFavoriteUiVersion((version) => version + 1)), []);
+  // APP508: only the already loaded owned Music Note store feeds title display.
+  // Never send this projection into Recent history/outbox/canonical persistence.
+  const recentLinkedNoteTitleIndex = useMemo(() => buildRecentLinkedNoteTitleIndex(
+    favoritesStore.getFavorites(), String(user?.uid || ''), isMusicNoteItemRemoved,
+  ), [user?.uid, favoriteUiVersion]);
+  const getRecentLinkedTitleView = (song: SongResult): SongResult => {
+    const uid = String(user?.uid || '');
+    if (!uid || auth.currentUser?.uid !== uid || (!history.includes(song) && song !== result)) return song;
+    return projectRecentLinkedNoteTitle(song, recentLinkedNoteTitleIndex, uid);
+  };
   const [generationModelNotice, setGenerationModelNotice] = useState<string | null>(null);
   // Decoupled favorites store adapter to prevent Studio UI from re-rendering when favorites change.
   // app302: Studio-heart pending intent is an initiating-device-only optimistic layer.
@@ -16411,6 +16422,7 @@ ${normalizePromptForDisplay(result.prompt)}
 
   const getPlainTitleParts = (song: SongResult | null = result): { korean: string; foreign: string; fallback: string } => {
     if (!song) return { korean: '', foreign: '', fallback: 'Untitled' };
+    song = getRecentLinkedTitleView(song);
     const titleMap = getTitleLanguageMap(song);
     const korean = stripDisplayTitlePart(titleMap.ko || song.koreanTitle || '');
     const foreign = stripDisplayTitlePart(
@@ -17602,13 +17614,14 @@ ${normalizePromptForDisplay(result.prompt)}
     const visible = focus === 'lyrics' && lyricLang ? readLocalLyricView(result,lyricLang) : null;
     recentLyricEditorRef.current = visible && lyricLang ? {source:result,lang:lyricLang,visible:{...visible.entry},key:visible.key} : null;
 
-    const titleMap = getTitleLanguageMap(result);
+    const visibleTitle = getRecentLinkedTitleView(result);
+    const titleMap = getTitleLanguageMap(visibleTitle);
     const lyricsMap = getLyricsLanguageMap(result);
     const displayLanguages = getDisplayLyricLanguages(result);
     const fallbackSecondary = (((result.appliedKeywords as any)?.secondaryLanguage || displayLanguages.find((lang) => lang !== 'ko') || 'en') as LanguageCode);
     const secondaryLanguage = fallbackSecondary === 'ko' ? 'en' : fallbackSecondary;
-    const initialKoreanTitle = stripDisplayTitlePart(titleMap.ko || result.koreanTitle || '');
-    const initialSecondaryTitle = stripDisplayTitlePart(titleMap[secondaryLanguage] || result.englishTitle || '');
+    const initialKoreanTitle = stripDisplayTitlePart(titleMap.ko || visibleTitle.koreanTitle || '');
+    const initialSecondaryTitle = stripDisplayTitlePart(titleMap[secondaryLanguage] || visibleTitle.englishTitle || '');
 
     const openedDraft: RecentSongEditDraft = {
       koreanTitle: initialKoreanTitle,
@@ -18381,6 +18394,7 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
   const getTitleOnlyEntriesForDisplay = (song: SongResult): Array<{ lang: LanguageCode; line: string }> => {
+    song = getRecentLinkedTitleView(song);
     const generatedLanguages = getGeneratedLyricLanguages(song);
     const displayLanguages = getDisplayLyricLanguages(song);
     const addedLanguage = ((song.appliedKeywords as any)?.addedLyricsLanguage || '') as LanguageCode;
@@ -18402,6 +18416,7 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
   const getTitleLinesForDisplay = (song: SongResult): string[] => {
+    song = getRecentLinkedTitleView(song);
     const generatedLanguages = getGeneratedLyricLanguages(song);
     const displayLanguages = getDisplayLyricLanguages(song);
     const addedLanguage = ((song.appliedKeywords as any)?.addedLyricsLanguage || '') as LanguageCode;

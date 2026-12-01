@@ -54,10 +54,14 @@ try{
    const p=activeWriters1521[i];
    const body=Buffer.from(actual[i].modules.find(m=>m.name===p.module).content_base64,'base64').toString('utf8');
    assert.equal(createHash('sha256').update(body).digest('hex'),p.sha256);
-   const names=['curatedBucket307','materializeCuratedR2FromBase307','runCuratedRepair468','LEGACY_ETAG_UNAVAILABLE_475','visibleCuratedIds466(currentRows475)','saved475 = await bucket.put','await bucket.delete(SORIDRAW_CURATED_R2_KEY_307)'];
+   const names=['materializeCuratedR2FromBase307','readCuratedObject307','handleCurationMutation307'];
    for (const n of names) {
-     const offsets=[...body.matchAll(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g,'\\ const result=buildCuratedWriterCandidates1521(actual);'),'g'))].slice(0,4).map(m=>m.index);
-     console.log('CURATED_ANCHOR='+JSON.stringify({stage:p.name,n, lines:offsets.map(i=>body.slice(Math.max(0,i-45),i+155))}));
+     const start = body.indexOf('async function '+n+'(');
+     const end = body.indexOf('\n}',start)+2;
+     assert(start>=0 && end>start && end-start<14000);
+     const fn = body.slice(start,end);
+     const selected = n === names[0] ? fn : fn.split('\n').filter(x=>/bucket\.delete|curatedWriterShadowEnabled471|clearCuratedEdge307/.test(x)).join('\n');
+     console.log('CURATED_FUNCTION='+JSON.stringify({stage:p.name,n,selected}));
    }
  }
  const result=buildCuratedWriterCandidates1521(actual);

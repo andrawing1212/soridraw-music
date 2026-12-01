@@ -1,7 +1,7 @@
 ## CURRENT — APP738 최초 정식 출시 증거 후보 / 운영 HOLD (2026-12-01 KST)
 - 디렉터 05:40 승인: 기존 auth counter 초과 쓰기만 한시 예외. PR #1508은 추가 개발·검사 없이 보류. 본 후보는 앱 런타임/DB 구조/권한/TEST 변경 없이 기존 정식 배포기의 실제 RATE_DB fallback 판정 오류만 바로잡고 공개 승인 파일에 individual binding hash를 기록하지 않도록 기존 exact fingerprint를 활용한다. LIKE_RATE_LIMITER는 별도 abuse guard이며 실제 RATE_DB fallback은 공유 canonical DB. 일반 W1/W2, passive W0, 새 비용 증가 금지 gate 그대로 유지.
 - 기존 #46510495142/job142172186174 PASS: 변경된 승인 계약 offline, 정확한 4개 active Worker의 aggregate fingerprint만 신규 수집. raw bindings/DB writes/deploy=0. 기존 물리 검사 반복 없음. 일회성 수집 trigger는 제거. 기존 PREVIEW 고정 배포 pin 및 권한 그대로.
-- 정식 controller candidate `d413c6140b7b26c6de6fe3c540bedcc43acc4923`, reusable workflow candidate `cc08fb2355ca960c2456fab44ac260c699a842a0`. 기존 WIF 신뢰 pin 변경은 아직 미적용. 독립 최종 검토 및 실제 승인 전 정식 실행 금지. 현재 main controller/서버/사용자 데이터 변경 없음.
+- 정식 controller candidate `d413c6140b7b26c6de6fe3c540bedcc43acc4923`, reusable workflow candidate `cc08fb2355ca960c2456fab44ac260c699a842a0`. 2026-12-01 19:14 KST 디렉터의 실제 콘솔 CEL/역할 화면으로 새 WIF 신뢰 pin 및 Writer Admin 설정 일치 확인(댓글 #7307367309/#7307896146). 동일 공급업체/계정의 기존 PREVIEW 실제 토큰 발급·Hosting 실행 #46546430386 PASS 재사용. `main`은 아직 과거 정식 pin을 호출하며 신규 정식 전용 경로의 실제 토큰 발급·권한 검증은 미완료; 승인 파일 선행 게이트 우회 및 권한 변경 금지. 독립 최종 검토 및 실제 승인 전 정식 실행 금지. 현재 main controller/서버/사용자 데이터 변경 없음.
 - `DOCS/APP738_DIRECT_RELEASE_EVIDENCE_DRAFT.json`에 기존 실제 Hosting source/rollback, 4 Worker aggregate pins, 18 binding 분류, 필수 15 기능 및 notifications의 재사용 근거를 통합했다. 실제 확인되지 않은 all-feature/receiver/cost/upgrade 등의 승인 필드는 false. 정식 승인 파일을 생성하지 않는다. 다음 작업은 이 후보와 남은 실제 evidence gap의 통합 독립 검토 한 번; 기존 APP377 UI 재검사, #1508, 신규 최적화/안전장치 설계 금지. 필요한 실제 실검증만 확인 후 동일 기존 배포기로 정식 승인 요청.
 
 ---

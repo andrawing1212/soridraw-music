@@ -1,4 +1,4 @@
-name: APP1521 approved isolated production rate database preparation
+name: APP1521 approved curated inactive Writer staging
 on:
   push:
     branches: [audit/app508-curated-authority-readonly-20261201]
@@ -6,75 +6,135 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: app1521-approved-rate-db
+  group: app1521-approved-curated-release
   cancel-in-progress: false
 jobs:
-  prepare:
+  stage:
     if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 978c4dfa859284e664fbcf5706c443d67fade94f
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Create only the approved isolated rate database and verify its schema
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Stage pinned modules and verify inherited runtime without traffic changes
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          set -euo pipefail
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {createHash} from 'node:crypto';
+          import {isDeepStrictEqual} from 'node:util';
+          import {buildCuratedWriterCandidates1521,activeWriters1521,preparedModuleHashes1521} from './scripts/lib/curated-active-writers-1521.mjs';
+          import {sameStagedWorkerRuntime660} from './scripts/lib/owner-follow-general660.mjs';
+          import {bindings477} from './scripts/verify-477-curated-active-writer-gate.mjs';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
-          const canonical='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
-          const preview='aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f';
-          const test='31817dbd-d06e-415e-9bc0-5553b0f5dc43';
-          const target='soridraw-explore-production-rate-db';
-          const forbidden=new Set([canonical,preview,test]);
           const token=process.env.CF_TOKEN;
-          assert(token,'existing token unavailable');
+          const newRate='efdba2b4-ddab-43be-aa08-0f211b080622';
+          const rates=['aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f','31817dbd-d06e-415e-9bc0-5553b0f5dc43',newRate];
+          const db='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
+          const cache='soridraw-profile-media-production-curated';
+          const cacheName='CURATED_PRODUCTION_CACHE_1521';
+          const flags=['SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
+          const stages=['PREVIEW','TEST','PRODUCTION'];
+          const main=['entry.mjs','worker.js','entry.mjs'];
+          const sha=x=>createHash('sha256').update(x).digest('hex');
+          const bytes=x=>Buffer.from(x.content_base64,'base64');
+          const uploads=new Set(activeWriters1521.map(p=>'/workers/workers/'+p.name+'/versions?deploy=false'));
+          assert(token&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_RUN_ATTEMPT==='1');
           async function cf(path,body){
-            const res=await fetch(root+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-            const j=await res.json().catch(()=>null);
-            assert(res.ok&&j?.success===true,'Cloudflare HTTP '+res.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));
-            return j.result;
+           assert(!body||uploads.has(path),'only inactive upload permitted');
+           const r=await fetch(root+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+           const j=await r.json().catch(()=>null);
+           assert(r.ok&&j?.success===true,'Cloudflare HTTP '+r.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));
+           return j.result;
           }
-          async function sql(id,statement,readOnly=false){
-            assert(readOnly ? (id===preview||id===test||!forbidden.has(id)) : !forbidden.has(id),'protected database');
-            if(readOnly)assert(/^SELECT\b/i.test(statement),'read-only statement expected');
-            const a=await cf('/d1/database/'+id+'/query',{sql:statement});
-            assert(Array.isArray(a)&&a.length===1&&a[0].success===true,'SQL failed');
-            if(readOnly)assert(Number(a[0].meta?.rows_written)===0,'unexpected write');
-            return a[0].results;
+          const rateId=x=>x?.id??x?.database_id??x?.uuid;
+          async function active(p){
+           const d=await cf('/workers/scripts/'+p.name+'/deployments?per_page=1');
+           const v=d.deployments?.[0]?.versions;
+           assert(v?.length===1&&Number(v[0].percentage)===100&&v[0].version_id===p.version,p.name+' active drift');
           }
-          const list=await cf('/d1/database?per_page=100&page=1');
-          assert(Array.isArray(list)&&list.length===3,'inventory drift: stop without create');
-          assert.deepEqual(new Set(list.map(x=>x.uuid??x.id)),forbidden,'existing database identity drift');
-          const readSchema="SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='api_rate_limits' ORDER BY type,name";
-          const source=await sql(preview,readSchema,true);
-          const second=await sql(test,readSchema,true);
-          assert(Array.isArray(source)&&source.length>0,'missing rate schema');
-          const normalize=rows=>rows.filter(x=>x.sql!=null).map(x=>({type:x.type,name:x.name,sql:x.sql.trim().replace(/;$/,'').replace(/\s+/g,' ')})).sort((a,b)=>a.name.localeCompare(b.name));
-          assert.deepEqual(normalize(source),normalize(second),'rate schema differs between environments');
-          const table=source.filter(x=>x.type==='table');
-          assert.equal(table.length,1);
-          assert.equal(table[0].name,'api_rate_limits');
-          assert(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`\[]?api_rate_limits\b/i.test(table[0].sql),'unexpected table DDL');
-          assert(/PRIMARY KEY\s*\(\s*scope\s*,\s*subject\s*,\s*action\s*,\s*window_start\s*\)/i.test(table[0].sql),'rate key mismatch');
-          const indexes=source.filter(x=>x.type==='index'&&x.sql!=null);
-          for(const x of indexes)assert(/^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(x.sql)&&/\bON\s+["`\[]?api_rate_limits\b/i.test(x.sql),'unexpected index');
-          assert(source.every(x=>x.type==='table'||x.type==='index'),'unexpected schema objects');
-          console.log('APP1521_RATE_SCHEMA_VERIFIED='+createHash('sha256').update(JSON.stringify(normalize(source))).digest('hex'));
-          const created=await cf('/d1/database',{name:target});
-          const id=created.uuid??created.id;
-          assert(created.name===target&&/^[a-f0-9-]{36}$/i.test(id)&&!forbidden.has(id),'created identity mismatch');
-          console.log('APP1521_RATE_DB_CREATED='+JSON.stringify({name:target,id}));
-          const check=await cf('/d1/database/'+id);
-          assert(check.name===target&&(check.uuid??check.id)===id,'new DB readback mismatch');
-          await sql(id,table[0].sql);
-          for(const x of indexes)await sql(id,x.sql);
-          assert.deepEqual(normalize(await sql(id,readSchema,true)),normalize(source),'new schema mismatch');
-          const empty=await sql(id,'SELECT COUNT(*) AS n FROM api_rate_limits',true);
-          assert.equal(Number(empty[0].n),0,'unexpected rate rows');
-          console.log('APP1521_RATE_DB_PREPARED='+JSON.stringify({name:target,id,schemaVerified:true,empty:true,workerDeployments:0,canonicalWrites:0}));
+          async function snapshot(p,v){
+           const [m,b]=await Promise.all([cf('/workers/scripts/'+p.name+'/versions/'+v),cf('/workers/workers/'+p.name+'/versions/'+v+'?include=modules')]);
+           assert(m.id===v,'metadata version drift');
+           const bindings=m.resources?.bindings,modules=b.modules,runtime=m.resources?.script_runtime;
+           assert(Array.isArray(bindings)&&Array.isArray(modules)&&runtime&&/^20\d\d-\d\d-\d\d$/.test(runtime.compatibility_date||''),'metadata shape');
+           assert(new Set(bindings.map(x=>x.name)).size===bindings.length&&new Set(modules.map(x=>x.name)).size===modules.length&&modules.every(x=>typeof x.content_base64==='string'),'duplicate or missing metadata');
+           return {bindings,modules,runtime,name:p.name,version:v};
+          }
+          async function schedule(p){
+           const s=await cf('/workers/scripts/'+p.name+'/schedules');
+           assert(Array.isArray(s.schedules),'schedule unavailable');
+           return s.schedules.map(x=>x.cron).sort();
+          }
+          const rate=await cf('/d1/database/'+newRate);
+          assert(rate.name==='soridraw-explore-production-rate-db'&&rateId(rate)===newRate,'rate database identity');
+          const r2=await fetch(root+'/r2/buckets/'+cache+'/objects/'+encodeURIComponent('internal/explore/curated-v307/soridraw-40.json'),{redirect:'error',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
+          assert(r2.ok&&r2.headers.get('etag'),'dedicated seed missing');
+          const seed=await r2.json();
+          assert(seed.schemaVersion===1&&seed.collection==='soridraw'&&seed.memberIds?.length<=40&&Array.isArray(seed.payload?.data?.items),'seed shape');
+          const old=[];
+          for(let i=0;i<activeWriters1521.length;i++){
+           const p=activeWriters1521[i];
+           await active(p);
+           const s=await snapshot(p,p.version);
+           const m=new Map(s.bindings.map(b=>[b.name,b]));
+           assert(s.modules.some(x=>x.name===main[i]),'entry module missing '+p.name);
+           assert(m.get('DB')?.type==='d1'&&rateId(m.get('DB'))===db,'canonical binding drift');
+           assert(m.get('PROFILE_MEDIA')?.bucket_name==='soridraw-profile-media','canonical R2 drift');
+           assert((m.get('SORIDRAW_ENVIRONMENT')?.text??m.get('SORIDRAW_ENVIRONMENT')?.value)===stages[i].toLowerCase(),'environment drift');
+           assert(flags.every(k=>!m.has(k)||m.get(k)?.type==='plain_text'&&String(m.get(k).text??m.get(k).value)==='0'),'curated flags drift');
+           assert(!m.has(cacheName),'unexpected dedicated binding');
+           if(i===2)assert(!m.has('RATE_DB'),'unexpected production rate binding');
+           else assert(m.get('RATE_DB')?.type==='d1'&&rateId(m.get('RATE_DB'))===rates[i],'rate binding drift');
+           s.schedules=await schedule(p);
+           old.push(s);
+          }
+          const candidates=buildCuratedWriterCandidates1521(old);
+          for(const [i,p] of activeWriters1521.entries()){
+           const s=old[i],c=candidates[i];
+           assert(c.name===p.name&&c.sourceVersion===p.version&&c.sha256===preparedModuleHashes1521[p.name],'candidate drift');
+           const changes=c.modules.filter((m,j)=>sha(bytes(m))!==sha(bytes(s.modules[j])));
+           assert(changes.length===1&&changes[0].name===p.module,'unexpected module change');
+           const expected=s.bindings.slice();
+           if(i!==1)expected.push({name:cacheName,type:'r2_bucket',bucket_name:cache});
+           if(i===2)expected.push({name:'RATE_DB',type:'d1',id:newRate});
+           bindings477({bindings:expected},{name:stages[i],worker:p.name,rateDb:rates[i]});
+          }
+          console.log('APP1521_STAGE_PREFLIGHT=PASS');
+          for(const [i,p] of activeWriters1521.entries()){
+           const s=old[i],c=candidates[i];
+           for(const pin of activeWriters1521)await active(pin);
+           const additions=[];
+           if(i!==1)additions.push({name:cacheName,type:'r2_bucket',bucket_name:cache});
+           if(i===2)additions.push({name:'RATE_DB',type:'d1',id:newRate});
+           const payload={main_module:main[i],compatibility_date:s.runtime.compatibility_date,compatibility_flags:s.runtime.compatibility_flags??[],annotations:{'workers/tag':'app1521-curated-inactive','workers/message':'APP1521 approved staged only; all curated flags OFF'},bindings:s.bindings.map(b=>({name:b.name,type:'inherit',version_id:p.version})).concat(additions),modules:c.modules};
+           const created=await cf('/workers/workers/'+p.name+'/versions?deploy=false',payload);
+           const v=created.id;
+           assert(/^[a-f0-9-]{36}$/.test(v),'candidate version id missing');
+           console.log('APP1521_INACTIVE_REGISTERED='+JSON.stringify({worker:p.name,version:v,rollback:p.version}));
+           const a=await snapshot(p,v);
+           assert(sameStagedWorkerRuntime660(s.runtime,a.runtime),'runtime drift');
+           const bm=new Map(a.bindings.map(x=>[x.name,x]));
+           assert(bm.size===s.bindings.length+additions.length,'binding count');
+           for(const b of s.bindings)assert(isDeepStrictEqual(bm.get(b.name),b),'inherited binding drift '+b.name);
+           for(const b of additions){
+             const actual=bm.get(b.name);
+             assert(actual?.type===b.type&&(b.type==='d1'?rateId(actual)===b.id:actual.bucket_name===b.bucket_name),'new binding drift '+b.name);
+           }
+           bindings477({bindings:a.bindings},{name:stages[i],worker:p.name,rateDb:rates[i]});
+           const mm=new Map(a.modules.map(x=>[x.name,sha(bytes(x))]));
+           assert(mm.size===c.modules.length&&c.modules.every(x=>mm.get(x.name)===sha(bytes(x))),'staged module drift');
+           assert.deepEqual(await schedule(p),s.schedules,'schedule drift');
+           await active(p);
+           console.log('APP1521_INACTIVE_VERIFIED='+JSON.stringify({worker:p.name,version:v,rollback:p.version,sha256:c.sha256,traffic:0}));
+          }
+          for(const [i,p] of activeWriters1521.entries()){await active(p);assert.deepEqual(await schedule(p),old[i].schedules);}
+          console.log('APP1521_STAGING_PASS D1_WRITES=0 R2_WRITES=0 TRAFFIC_CHANGES=0');
           NODE

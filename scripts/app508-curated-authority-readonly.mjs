@@ -21,74 +21,44 @@ async function get(path) {
   return payload.result;
 }
 
-const deployments = await get('/workers/scripts/' + worker + '/deployments');
-const active = (deployments?.deployments ?? deployments)?.[0]?.versions;
-assert(active?.length === 1 && active[0].version_id === pinnedVersion
-  && Number(active[0].percentage) === 100, 'TEST active version differs from the exact pin');
+
 const version = await get('/workers/workers/' + worker + '/versions/' + pinnedVersion + '?include=modules');
-assert(version.id === pinnedVersion, 'immutable Worker version ID mismatch');
-const bindings = [version.resources?.bindings, version.bindings, version.metadata?.bindings, version.settings?.bindings].find(Array.isArray);
-assert(bindings?.length, 'active binding metadata missing');
-const find = name => bindings.find(binding => binding.name === name);
-const db = find('DB');
-assert(db?.type === 'd1' && Boolean(db.id ?? db.database_id ?? db.uuid), 'active D1 binding unavailable');
-const sharedD1 = (db.id ?? db.database_id ?? db.uuid) === canonicalDb;
-const explicitReadOnly = db.read_only === true || db.readOnly === true;
-const flags = Object.fromEntries([
-  'SORIDRAW_CURATED_WRITER_SHADOW471',
-  'SORIDRAW_CURATED_SHARED_V466',
-  'SORIDRAW_CURATED_ALL_WRITERS_READY466',
-].map(name => {
-  const binding = find(name);
-  return [name, !binding ? 'ABSENT' : binding.type === 'plain_text'
-    ? (String(binding.text ?? binding.value ?? '') === '1' ? 'ON' : 'OFF')
-    : 'UNKNOWN'];
-}));
-
-assert(Array.isArray(version.modules) && version.modules.length, 'active module contents missing');
-const modules = version.modules.filter(module => /\.[cm]?js$/.test(module.name)).map(module => {
-  assert(typeof module.content_base64 === 'string' && module.content_base64.length > 0, 'active JS module bytes missing');
-  const bytes = Buffer.from(module.content_base64, 'base64');
-  return { name: module.name, bytes, source: bytes.toString('utf8') };
-});
-assert(modules.length, 'no active JavaScript module');
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const allSource = modules.map(module => module.source).join('\n');
-
-const dispatchPattern = /if\s*\(\s*\(\s*request\.method\s*===\s*["']PUT["']\s*\|\|\s*request\.method\s*===\s*["']DELETE["']\s*\)[\s\S]{0,440}?\[\s*1\s*\]\s*===\s*["']curation["'][\s\S]{0,320}?\)\s*\{\s*return\s+handleCurationMutation307\s*\(/;
-const dispatch = modules.find(module => dispatchPattern.test(module.source));
-const declaration = /(^[ \t]*)async\s+function\s+handleCurationMutation307\s*\([^)]*\)\s*\{/m;
-const implementation = modules.find(module => declaration.test(module.source));
-let authGuard = false;
-let insert = false;
-let remove = false;
-let testSpecificGuard = null;
-if (implementation) {
-  const match = declaration.exec(implementation.source);
-  const rest = implementation.source.slice(match.index + match[0].length);
-  const end = rest.search(new RegExp('^' + match[1] + '\\}', 'm'));
-  assert(end > 0 && end < 16000, 'curation handler boundary unverified');
-  const body = rest.slice(0, end);
-  authGuard = /resolveExploreManagementAccess307\s*\(/.test(body) && /(?:!\s*access\.canCurate|canCurate\s*!==?\s*true)/.test(body);
-  insert = /env\.DB\.prepare\s*\(\s*[\x60"']\s*INSERT\s+INTO\s+curated_picks\b[\s\S]{0,1300}?\.run\s*\(/i.test(body);
-  remove = /env\.DB\.prepare\s*\(\s*[\x60"']\s*DELETE\s+FROM\s+curated_picks\b[\s\S]{0,500}?\.run\s*\(/i.test(body);
-  testSpecificGuard = /SORIDRAW_ENVIRONMENT|(?:===|!==)\s*["']test["']/.test(body);
+assert(version.id === pinnedVersion && version.modules?.length === 1 && version.modules[0].name === 'worker.js');
+const bytes = Buffer.from(version.modules[0].content_base64, 'base64');
+const digest = createHash('sha256').update(bytes).digest('hex');
+assert.equal(digest, 'f95ccb6225a668b8d26ea2d5e126d8269f63fca98be08b54ea092061be14de78', 'TEST source does not match the previously verified active file');
+const source = bytes.toString('utf8');
+const bindings = version.resources?.bindings ?? version.bindings;
+assert(Array.isArray(bindings), 'TEST bindings unavailable');
+const hasBinding = (name, type) => bindings.some(binding => binding.name === name && binding.type === type);
+const functions = new Map();
+for (const match of source.matchAll(/^(\s*)(?:async\s+)?function\s+([$A-Za-z_][$\w]*)\s*\([^)]*\)\s*\{/gm)) {
+  const end = source.indexOf('\n' + match[1].split('\n').at(-1) + '}', match.index + match[0].length);
+  if (end > 0) functions.set(match[2], source.slice(match.index, end + 2));
 }
-const explicitWriter = Boolean(dispatch && implementation && authGuard && insert && remove && testSpecificGuard === false);
-
+const ddl = /\b(?:(INSERT\s+(?:OR\s+\w+\s+)?INTO)|(UPDATE)|(DELETE\s+FROM))\s+(tracks|curated_picks)\b/ig;
+const writeFunctions = new Map();
+for (const [name, body] of functions) {
+  const matches = [...body.matchAll(ddl)].map(match => (match[1] ? 'INSERT ' : match[2] ? 'UPDATE ' : 'DELETE ') + match[4].toLowerCase());
+  if (matches.length) writeFunctions.set(name, [...new Set(matches)]);
+}
+const canonicalCollection = functions.get('normalizeCollectionKey') ?? '';
+const explicitCuration = /decodeURIComponent\(segments307\[2\]\)\.toLowerCase\(\)\s*===\s*SORIDRAW_CURATED_COLLECTION_307/;
+const directBase = functions.get('resolvePublicationSource') ?? '';
+const legacy = functions.get('handlePublicationR2CoreLegacy016') ?? '';
+const schedulerClass = /(?:\bclass\s+ExploreLikeBatchScheduler103\b|\bExploreLikeBatchScheduler103\s*=\s*class)/.test(source);
 console.log(JSON.stringify({
-  worker, activeVersion: pinnedVersion, trafficPercent: 100,
-  modules: modules.map(module => ({ name: module.name, sha256: hash(module.bytes) })),
-  environmentIsTest: find('SORIDRAW_ENVIRONMENT')?.text === 'test',
-  sharedD1, explicitReadOnly, dispatchModule: dispatch?.name ?? null,
-  handlerModule: implementation?.name ?? null, authGuard, insert, remove, testSpecificGuard,
-  sharedD1CurationWriteCapable: !sharedD1 || explicitReadOnly ? 'NO' : explicitWriter ? 'YES' : 'UNVERIFIED',
-  app112SharedFeedKey: allSource.includes('internal/explore/shared-feed-v112/'),
-  app069BatchMarker: /explore_like_batches_069|legacy-queued/.test(allSource),
-  legacyCuratedKey: allSource.includes('internal/explore/curated-v307/soridraw-40.json'),
-  sharedCuratedKey: allSource.includes('internal/explore/shared-curated-v466/soridraw-40.json'),
-  legacyCuratedCacheBucket: find('EXPLORE_CACHE')?.bucket_name ?? find('PROFILE_MEDIA')?.bucket_name ?? null,
-  flags,
-  cloudflareWorkerGets: 2, d1Queries: 0, workerEndpointCalls: 0, runtimeMutations: 0,
+  exactWorkerVersion: pinnedVersion, sha256: digest,
+  writerFunctions: Object.fromEntries(writeFunctions),
+  wrapperCollectionChecksWithoutTrim: explicitCuration.test(source),
+  baseCollectionTrims: /trim\(\)\.toLowerCase\(\)/.test(canonicalCollection),
+  basePublicationAcceptsLibrary: directBase.includes('suno_library'),
+  basePublicationAcceptsLegacySourceId: directBase.includes('body?.firebaseTrackId'),
+  legacyPublicationRewritesTitle: /title\s*=\s*excluded\.title/.test(legacy),
+  legacyPublicationReturnsTrackId: /trackId:\s*source\.id/.test(legacy),
+  likeSchedulerClass: schedulerClass, likeSchedulerBinding: hasBinding('EXPLORE_LIKE_BATCH_SCHEDULER','durable_object_namespace'),
+  app468JournalPresent: source.includes('/curated-repair-468/'),
+  app1470DirectPublicationPresent: source.includes('isDirectMusicNotePublication20261128'),
+  cloudflareWorkerGets: 1, d1Queries: 0, runtimeMutations: 0
 }));
-assert(!sharedD1 || explicitReadOnly || explicitWriter, 'shared D1 operation reachability unverified from active source');
+assert(writeFunctions.get('handleCurationMutation307')?.length && writeFunctions.get('handleCurationWrite')?.length, 'actual TEST curation SQL function census incomplete');

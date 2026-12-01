@@ -6,11 +6,12 @@ import {
   activation477, bindings477, expectedAppConfig477, frontendAssets477,
   originOwnership477, rollbackOrder477, selectedRuntimeApi477,
 } from './verify-477-curated-active-writer-gate.mjs';
+import { productionCuratedBinding1521, productionCuratedCache1521 } from './lib/curated-production-cache-1521.mjs';
 
 const stages=[
   {name:'PREVIEW',origin:'https://preview.soridraw.com',worker:'soridraw-explore-preview',cache:'soridraw-profile-media-preview'},
   {name:'TEST',origin:'https://test.soridraw.com',worker:'soridraw-explore-test',cache:'soridraw-profile-media-test'},
-  {name:'PRODUCTION',origin:'https://soridraw.com',worker:'soridraw-explore-api',cache:'soridraw-profile-media-prod'},
+  {name:'PRODUCTION',origin:'https://soridraw.com',worker:'soridraw-explore-api',cache:productionCuratedCache1521},
 ];
 const dbId='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
 function mockBindings(stage) {
@@ -18,7 +19,9 @@ function mockBindings(stage) {
     {name:'DB',type:'d1',id:dbId},
     {name:'RATE_DB',type:'d1',id:'isolated-'+stage.name},
     {name:'PROFILE_MEDIA',type:'r2_bucket',bucket_name:'soridraw-profile-media'},
-    {name:'EXPLORE_CACHE',type:'r2_bucket',bucket_name:stage.cache},
+    ...(stage.name !== 'PRODUCTION' ? [{name:'EXPLORE_CACHE',type:'r2_bucket',bucket_name:stage.cache}] : []),
+    ...(stage.name !== 'TEST' ? [{name:productionCuratedBinding1521,type:'r2_bucket',bucket_name:productionCuratedCache1521}] : []),
+    ...(stage.name === 'PRODUCTION' ? [{name:'RELEASE_SHARED_LIKE_SCHEDULER',type:'durable_object_namespace',script_name:stages[0].worker}] : []),
     {name:'EXPLORE_LIKE_BATCH_SCHEDULER',type:'durable_object_namespace'},
   ]}};
 }
@@ -28,10 +31,22 @@ for(const stage of stages) {
   const bindings=mockBindings(stage);
   const actual=bindings477(bindings,stage);
   assert.equal(actual.cacheName,stage.cache);
-  assert.throws(()=>bindings477({result:{bindings:bindings.result.bindings.filter(x=>x.name!=='EXPLORE_CACHE')}},stage),
-    /EXPLORE_CACHE_REQUIRED/);
-  assert.throws(()=>bindings477({result:{bindings:bindings.result.bindings.map(x=>x.name==='EXPLORE_CACHE'
-    ? {...x,bucket_name:'soridraw-profile-media'}:x)}},stage),/CACHE_NOT_ISOLATED/);
+  const cacheBinding=stage.name==='PRODUCTION'?productionCuratedBinding1521:'EXPLORE_CACHE';
+  const missingError=stage.name==='TEST'?/CURATED_CACHE_REQUIRED/:stage.name==='PREVIEW'
+    ? /BINDING_EXPLORE_CACHE_TYPE/:/BINDING_CURATED_PRODUCTION_CACHE_1521_TYPE/;
+  const wrongError=stage.name==='TEST'?/CACHE_NOT_ISOLATED/:stage.name==='PREVIEW'
+    ? /BINDING_EXPLORE_CACHE_IDENTITY/:/BINDING_CURATED_PRODUCTION_CACHE_1521_IDENTITY/;
+  assert.throws(()=>bindings477({result:{bindings:bindings.result.bindings.filter(x=>x.name!==cacheBinding)}},stage),missingError);
+  assert.throws(()=>bindings477({result:{bindings:bindings.result.bindings.map(x=>x.name===cacheBinding
+    ? {...x,bucket_name:'soridraw-profile-media'}:x)}},stage),wrongError);
+  if(stage.name==='PREVIEW') {
+    assert.throws(()=>bindings477({result:{bindings:bindings.result.bindings.filter(x=>x.name!==productionCuratedBinding1521)}},stage),
+      /BINDING_CURATED_PRODUCTION_CACHE_1521_TYPE/);
+  }
+  if(stage.name==='PRODUCTION') {
+    assert.throws(()=>bindings477({result:{bindings:bindings.result.bindings.map(x=>x.name==='RELEASE_SHARED_LIKE_SCHEDULER'
+      ? {...x,script_name:stage.worker}:x)}},stage),/BINDING_RELEASE_SHARED_LIKE_SCHEDULER_IDENTITY/);
+  }
   const docs={result:[]},routes={result:[]};
   originOwnership477(docs,routes,stage);
   assert.throws(()=>originOwnership477({result:[{hostname:new URL(stage.origin).hostname,service:'foreign'}]},routes,stage),

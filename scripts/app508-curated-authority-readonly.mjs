@@ -50,6 +50,16 @@ try{
   assert(!bindings.some(b=>b.name.startsWith('SORIDRAW_CURATED_')&&(b.type!=='plain_text'||b.text==='1')),p.name+' flags');
   return {name:p.name,version:p.version,modules:data.modules};
  }));
+ for (const i of [0,2]) {
+   const p=activeWriters1521[i];
+   const body=Buffer.from(actual[i].modules.find(m=>m.name===p.module).content_base64,'base64').toString('utf8');
+   assert.equal(createHash('sha256').update(body).digest('hex'),p.sha256);
+   const names=['curatedBucket307','materializeCuratedR2FromBase307','runCuratedRepair468','LEGACY_ETAG_UNAVAILABLE_475','visibleCuratedIds466(currentRows475)','saved475 = await bucket.put','await bucket.delete(SORIDRAW_CURATED_R2_KEY_307)'];
+   for (const n of names) {
+     const offsets=[...body.matchAll(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g,'\\ const result=buildCuratedWriterCandidates1521(actual);'),'g'))].slice(0,4).map(m=>m.index);
+     console.log('CURATED_ANCHOR='+JSON.stringify({stage:p.name,n, lines:offsets.map(i=>body.slice(Math.max(0,i-45),i+155))}));
+   }
+ }
  const result=buildCuratedWriterCandidates1521(actual);
  const {verifyProductionCacheRepair1521}=await import(pathToFileURL(join(cwd,'scripts/verify-curated-production-cache-1521.mjs')));
  for (const [i, candidate] of result.entries()) {

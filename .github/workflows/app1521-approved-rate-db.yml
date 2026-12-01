@@ -84,12 +84,15 @@ jobs:
           }
           async function smoke(t){
            const url='https://'+t.name+'.andrawing1212.workers.dev';
-           const probes=[['/v1/me/notifications/inbox','GET',null],['/v1/profiles/qa1521-no-real-user/follow','OPTIONS','PUT'],['/v1/me/likes/batch','OPTIONS','POST']];
+           const probes=t.stage==='TEST'?[['/v1/curated-revision?collection=soridraw','GET',null]]:[['/v1/me/notifications/inbox','GET',null],['/v1/profiles/qa1521-no-real-user/follow','OPTIONS','PUT'],['/v1/me/likes/batch','OPTIONS','POST']];
            const out=[];
            for(const [p,method,requested] of probes){
              const r=await fetch(url+p,{method,redirect:'error',headers:{Origin:t.origin,...(requested?{'Access-Control-Request-Method':requested,'Access-Control-Request-Headers':'authorization,content-type,x-firebase-appcheck'}:{})},signal:AbortSignal.timeout(15000)});
-             assert(method==='OPTIONS'?[200,204].includes(r.status):[401,403].includes(r.status),'auth/CORS smoke '+t.name+' '+r.status);
-             out.push([p,r.status,r.headers.get('access-control-allow-origin'),r.headers.get('access-control-allow-methods'),r.headers.get('access-control-allow-headers')]);await r.body?.cancel();
+             if(t.stage==='TEST'){
+               const body=await r.json();
+               assert(r.status===200&&body?.ok===true&&body?.data?.exists===true&&typeof body.data.revision==='string'&&body.data.revision,'TEST existing curated revision route');
+             }else assert(method==='OPTIONS'?[200,204].includes(r.status):[401,403].includes(r.status),'auth/CORS smoke '+t.name+' '+p+' '+r.status);
+             out.push([p,r.status,r.headers.get('access-control-allow-origin'),r.headers.get('access-control-allow-methods'),r.headers.get('access-control-allow-headers')]);if(!r.bodyUsed)await r.body?.cancel();
            }
            return out;
           }

@@ -1,9 +1,6 @@
 name: SORIDRAW Direct PREVIEW to PRODUCTION Parity (read-only, no TEST)
 
 on:
-  push:
-    branches: [fix/app738-launch-evidence-20261201]
-    paths: ['.github/workflows/app737-direct-promotion-readiness.yml']
   pull_request:
     branches: [main]
     paths:
@@ -671,79 +668,4 @@ jobs:
             console.log(JSON.stringify({role:i===0?'canonical':'preview-rate',schema:s[0].results,plan:p[0].results}));
           }
           console.log('RATE_EXPIRY_SCHEMA_PLAN_ONLY=PASS; USER_ROWS=0; WRITES=0; DEPLOY=0');
-          NODE
-
-  launch-media-gap:
-    if: github.event_name == 'push' && github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.actor_id == '268937716' && github.run_attempt == 1 && github.event.before == '49160e67b979d77cb9aeb6c9287b9376b3d44946'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Inspect only unresolved exact active Media module and no-data routes
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import {createHash} from 'node:crypto';
-          const hash=b=>createHash('sha256').update(b).digest('hex');
-          const specs=[
-            {name:'soridraw-media-preview',id:'eca146eb-d50a-44b9-bab3-12fead33fb59',origin:'https://preview.soridraw.com'},
-            {name:'soridraw-media',id:'41b74bf4-812b-4088-878d-f1b24a207869',origin:'https://soridraw.com'}
-          ];
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
-          async function api(path){
-            const r=await fetch(root+path,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},signal:AbortSignal.timeout(20000)});
-            const j=await r.json();assert.ok(r.ok&&j.success===true,'CF_METADATA_HTTP_'+r.status);return j.result;
-          }
-          async function active(s){
-            const d=await api('workers/scripts/'+s.name+'/deployments?per_page=1');
-            const v=d.deployments?.[0]?.versions;
-            assert.ok(v?.length===1&&v[0].version_id===s.id&&Number(v[0].percentage)===100,'ACTIVE_PIN_DRIFT');
-          }
-          async function inspect(s){
-            await active(s);
-            const [meta,body]=await Promise.all([api('workers/scripts/'+s.name+'/versions/'+s.id),api('workers/workers/'+s.name+'/versions/'+s.id+'?include=modules')]);
-            const rows=meta.resources?.bindings,rt=meta.resources?.script_runtime,mods=body.modules;
-            assert.ok(meta.id===s.id&&Array.isArray(rows)&&rt&&Array.isArray(mods)&&mods.length>0&&mods.every(m=>m.content_base64));
-            assert.equal(new Set(rows.map(x=>x.name)).size,rows.length);
-            assert.equal(new Set(mods.map(x=>x.name)).size,mods.length);
-            const map=new Map(rows.map(x=>[x.name,x]));
-            const bucket=k=>map.get(k)?.bucket_name||map.get(k)?.bucket;
-            assert.equal(bucket('MEDIA'),s.name);assert.equal(bucket('CATALOG'),'soridraw-user-catalog');
-            assert.equal(map.get('SORIDRAW_SHARED_CATALOG_V1')?.text,'1');
-            assert.equal(map.get('FIREBASE_PROJECT_ID')?.text,'soridraw-app-866a5');
-            const origins=String(map.get('ALLOWED_ORIGINS')?.text||'').split(',').map(x=>x.trim());
-            assert.ok(origins.includes(s.origin));
-            const moduleHashes=mods.map(m=>({name:m.name,type:m.content_type||'',sha:hash(Buffer.from(m.content_base64,'base64'))})).sort((a,b)=>a.name.localeCompare(b.name));
-            const host='https://'+s.name+'.andrawing1212.workers.dev';
-            const health=await fetch(host+'/health',{method:'GET',redirect:'error',headers:{Origin:s.origin},signal:AbortSignal.timeout(15000)});
-            assert.equal(health.status,200);assert.equal(health.headers.get('access-control-allow-origin'),s.origin);
-            const h=await health.json();
-            assert.ok(h.ok&&h.r2Binding===true&&h.catalogBinding===true&&h.automaticWavGeneration===false);
-            const publicHealth={catalogSchemaVersion:h.catalogSchemaVersion,catalogDeltaMode:h.catalogDeltaMode,catalogCompactionAfter:h.catalogCompactionAfter,catalogAuthorityMode:h.catalogAuthorityMode,catalogWriterFence518:h.catalogWriterFence518,archiveMinAgeDays:h.archiveMinAgeDays};
-            const cors=[];
-            for(const [path,method] of [['/v1/archive/resolve','POST'],['/v1/catalog/musicNote','GET'],['/v1/catalog/library/delta','GET'],['/v1/media/qa-nonexistent-no-object-read','HEAD']]){
-              const r=await fetch(host+path,{method:'OPTIONS',redirect:'error',headers:{Origin:s.origin,'Access-Control-Request-Method':method,'Access-Control-Request-Headers':'authorization,content-type,x-firebase-appcheck'},signal:AbortSignal.timeout(15000)});
-              assert.equal(r.status,204);assert.equal(r.headers.get('access-control-allow-origin'),s.origin);
-              const allowed=(r.headers.get('access-control-allow-methods')||'').split(',').map(x=>x.trim());
-              const headers=(r.headers.get('access-control-allow-headers')||'').toLowerCase().split(',').map(x=>x.trim());
-              assert.ok(allowed.includes(method)&&headers.includes('authorization')&&headers.includes('x-firebase-appcheck'));
-              cors.push({path,method,status:r.status});await r.body?.cancel();
-            }
-            await active(s);
-            const sanitized=rows.map(b=>({name:b.name,type:b.type,identity:b.name==='MEDIA'?'environment-local-media':b.name==='ALLOWED_ORIGINS'?'environment-local-origins':b.type==='plain_text'?hash(String(b.text??b.value??'')):b.type==='r2_bucket'?String(b.bucket_name||b.bucket||''):undefined})).sort((a,b)=>a.name.localeCompare(b.name));
-            return {id:s.id,moduleHashes,runtime:rt,bindings:sanitized,publicHealth,cors};
-          }
-          try{
-            const [p,d]=await Promise.all(specs.map(inspect));
-            const equal=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
-            const pmods=new Map(p.moduleHashes.map(m=>[m.name,m.sha])),dmods=new Map(d.moduleHashes.map(m=>[m.name,m.sha]));
-            const changed=[...new Set([...pmods.keys(),...dmods.keys()])].filter(n=>pmods.get(n)!==dmods.get(n));
-            const bp=new Map(p.bindings.map(b=>[b.name,b])),bd=new Map(d.bindings.map(b=>[b.name,b]));
-            const bindingDiff=[...new Set([...bp.keys(),...bd.keys()])].filter(n=>!equal(bp.get(n),bd.get(n)));
-            const report={preview:p.id,production:d.id,modules:{preview:p.moduleHashes,production:d.moduleHashes,changed},runtimeEqual:equal(p.runtime,d.runtime),bindingDiff,healthEqual:equal(p.publicHealth,d.publicHealth),publicHealth:p.publicHealth,corsRoutes:p.cors,noDataOperations:true};
-            console.log('APP738_MEDIA_SCOPE '+JSON.stringify(report));
-            if(changed.length||bindingDiff.length||!report.runtimeEqual||!report.healthEqual){console.error('APP738_MEDIA_PARITY_HOLD_DIFFERENCES');process.exitCode=2}
-            else console.log('APP738_MEDIA_ACTIVE_CODE_BINDING_HEALTH_CORS=PASS; USER_DATA_READS=0; WRITES=0; DEPLOY=0; AUTHENTICATED_PLAYBACK_NOT_TESTED');
-          }catch(e){console.error('APP738_MEDIA_SCOPE_HOLD '+String(e.message||e).slice(0,250));process.exitCode=2}
           NODE

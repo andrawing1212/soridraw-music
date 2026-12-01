@@ -445,21 +445,21 @@
         "id": "suno-integration",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "Suno media recovery/archive services unchanged; APP281 media checks PASS, no paid generation for this review.",
+        "observed": "Suno media recovery/archive services unchanged; APP281 media checks PASS, no paid generation for this review.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
         "id": "music-note",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "11/28 PC/mobile loading confirmed; APP031/281/371/504 save/cache/draft checks PASS.",
+        "observed": "11/28 PC/mobile loading confirmed; APP031/281/371/504 save/cache/draft checks PASS.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
         "id": "library",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "APP507 library revision pending and protected local drafts source/build evidence.",
+        "observed": "APP507 library revision pending and protected local drafts source/build evidence.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
@@ -515,7 +515,7 @@
         "id": "media-playback",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "Both active Media Worker versions pinned; APP281 media cache and detail refresh checks.",
+        "observed": "Both active Media Worker versions pinned; APP281 media cache and detail refresh checks.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
@@ -670,11 +670,45 @@
       "productionWorkerModuleSha256": "d3ac4acff3dda96da1bb893afe3396d72694bea6209f52e3fe2c5adf9dd94e1c",
       "changedFingerprintRun": 46546477280,
       "scope": "Exact deployed code parity after notification host transform; one Worker module only; all other bindings/runtime/schedules and protected resources unchanged. Incremental R2 B1 on mutation only, D1 R/W0 R2 A0 delta in exact handler synthetic cases. User video observed full-operation cost in its limited scope. No authenticated real production mutation/physical billing or new rollback execution. Existing rollback path retained. No production Hosting deploy."
+    },
+    "mediaActiveCodeRouteGap": {
+      "run": 46550654838,
+      "job": 142312822756,
+      "result": "PASS_ACTIVE_CODE_BINDINGS_HEALTH_CORS_ONLY",
+      "previewVersion": "eca146eb-d50a-44b9-bab3-12fead33fb59",
+      "productionVersion": "41b74bf4-812b-4088-878d-f1b24a207869",
+      "exactModuleSha256": "cf6c86115676cafdcc45a768fbe5fb447d09b9daf698654c8f60f55268c9f775",
+      "runtimeEqual": true,
+      "bindingDiffAfterDeclaredMediaBucketAndOriginNormalization": [],
+      "sharedCatalog": "soridraw-user-catalog",
+      "health": {
+        "catalogSchemaVersion": 4,
+        "catalogDeltaMode": "base+journal",
+        "catalogAuthorityMode": "shared-catalog",
+        "catalogCompactionAfter": 200,
+        "canonicalFenceEnabled": false
+      },
+      "cors": "Archive POST, Music Note GET, Library delta GET and media HEAD preflight 204 on both actual hosts",
+      "userDataReads": 0,
+      "userDataWrites": 0,
+      "deployed": false,
+      "authenticatedPlaybackOrCatalogReadVerified": false
+    },
+    "upgradeScopedSourceReview": {
+      "source": "347e49d14e1850977cfb63ebfc1af71cb5203f8b",
+      "production": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
+      "observations": [
+        "Both source trees retain soridraw_user_data_engine_v5 and the same legacy v1-v4 cleanup names.",
+        "APP377 uses getAuth/setPersistence; APP507 detects the existing SDK Auth local/session key, restores using one original store or IndexedDB, and protects only initial same-account storage-write failure. No actual old browser session or quota behavior executed in this review."
+      ],
+      "existingQualityRun": 46546252953,
+      "existingEvidenceReused": true,
+      "actualBrowserUpgradeVerified": false
     }
   },
   "remainingReview": [
-    "One independent consolidation of current #1509 controller candidate and existing scoped evidence: latest actual PREVIEW artifact/Worker pins and public bytes now collected; do not replay those checks absent drift.",
-    "Only real evidence gaps: authenticated production receiver/App Check and old-client upgrade, feature PC/mobile and production-equivalence evidence not already covered, 18 binding dispositions, cost/no passive writes outside scoped user video and the approved legacy counter exception. Do not change normal follow structure or #1508.",
-    "Review production-only immutable workflow/controller pins and exact WIF trust condition. No IAM/WIF change or production Hosting execution without separate explicit scope approval. Do not manufacture approved evidence; actual owner approval after gates are met."
+    "Reuse exact final APP507 artifact, Explore and Media active code/runtime, declared environment-local binding/health/CORS and public byte evidence; do not repeat absent drift.",
+    "Real gaps only: production authenticated receiver/App Check and authenticated Media/catalog route acceptance, old-client browser/session upgrade, uncovered feature parity, remaining binding dispositions, actual passive-write and mutation cost scope. No new follow development, #1508, paid generation or new optimization.",
+    "Actual exact candidate WIF token/capability and independent final evidence approval remain unproven; existing pre-auth safety gate must not be bypassed. No IAM/WIF changes or deployment."
   ]
 }

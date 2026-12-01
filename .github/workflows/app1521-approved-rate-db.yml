@@ -1,0 +1,80 @@
+name: APP1521 approved isolated production rate database preparation
+on:
+  push:
+    branches: [audit/app508-curated-authority-readonly-20261201]
+    paths: ['.github/workflows/app1521-approved-rate-db.yml']
+permissions:
+  contents: read
+concurrency:
+  group: app1521-approved-rate-db
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Create only the approved isolated rate database and verify its schema
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const canonical='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
+          const preview='aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f';
+          const test='31817dbd-d06e-415e-9bc0-5553b0f5dc43';
+          const target='soridraw-explore-production-rate-db';
+          const forbidden=new Set([canonical,preview,test]);
+          const token=process.env.CF_TOKEN;
+          assert(token,'existing token unavailable');
+          async function cf(path,body){
+            const res=await fetch(root+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+            const j=await res.json().catch(()=>null);
+            assert(res.ok&&j?.success===true,'Cloudflare HTTP '+res.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));
+            return j.result;
+          }
+          async function sql(id,statement,readOnly=false){
+            assert(readOnly ? (id===preview||id===test||!forbidden.has(id)) : !forbidden.has(id),'protected database');
+            if(readOnly)assert(/^SELECT\b/i.test(statement),'read-only statement expected');
+            const a=await cf('/d1/database/'+id+'/query',{sql:statement});
+            assert(Array.isArray(a)&&a.length===1&&a[0].success===true,'SQL failed');
+            if(readOnly)assert(Number(a[0].meta?.rows_written)===0,'unexpected write');
+            return a[0].results;
+          }
+          const list=await cf('/d1/database?per_page=100&page=1');
+          assert(Array.isArray(list)&&list.length===3,'inventory drift: stop without create');
+          assert.deepEqual(new Set(list.map(x=>x.uuid??x.id)),forbidden,'existing database identity drift');
+          const readSchema="SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='api_rate_limits' ORDER BY type,name";
+          const source=await sql(preview,readSchema,true);
+          const second=await sql(test,readSchema,true);
+          assert(Array.isArray(source)&&source.length>0,'missing rate schema');
+          const normalize=rows=>rows.filter(x=>x.sql!=null).map(x=>({type:x.type,name:x.name,sql:x.sql.trim().replace(/;$/,'').replace(/\s+/g,' ')})).sort((a,b)=>a.name.localeCompare(b.name));
+          assert.deepEqual(normalize(source),normalize(second),'rate schema differs between environments');
+          const table=source.filter(x=>x.type==='table');
+          assert.equal(table.length,1);
+          assert.equal(table[0].name,'api_rate_limits');
+          assert(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`\[]?api_rate_limits\b/i.test(table[0].sql),'unexpected table DDL');
+          assert(/PRIMARY KEY\s*\(\s*scope\s*,\s*subject\s*,\s*action\s*,\s*window_start\s*\)/i.test(table[0].sql),'rate key mismatch');
+          const indexes=source.filter(x=>x.type==='index'&&x.sql!=null);
+          for(const x of indexes)assert(/^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(x.sql)&&/\bON\s+["`\[]?api_rate_limits\b/i.test(x.sql),'unexpected index');
+          assert(source.every(x=>x.type==='table'||x.type==='index'),'unexpected schema objects');
+          console.log('APP1521_RATE_SCHEMA_VERIFIED='+createHash('sha256').update(JSON.stringify(normalize(source))).digest('hex'));
+          const created=await cf('/d1/database',{name:target});
+          const id=created.uuid??created.id;
+          assert(created.name===target&&/^[a-f0-9-]{36}$/i.test(id)&&!forbidden.has(id),'created identity mismatch');
+          console.log('APP1521_RATE_DB_CREATED='+JSON.stringify({name:target,id}));
+          const check=await cf('/d1/database/'+id);
+          assert(check.name===target&&(check.uuid??check.id)===id,'new DB readback mismatch');
+          await sql(id,table[0].sql);
+          for(const x of indexes)await sql(id,x.sql);
+          assert.deepEqual(normalize(await sql(id,readSchema,true)),normalize(source),'new schema mismatch');
+          const empty=await sql(id,'SELECT COUNT(*) AS n FROM api_rate_limits',true);
+          assert.equal(Number(empty[0].n),0,'unexpected rate rows');
+          console.log('APP1521_RATE_DB_PREPARED='+JSON.stringify({name:target,id,schemaVerified:true,empty:true,workerDeployments:0,canonicalWrites:0}));
+          NODE

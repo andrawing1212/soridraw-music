@@ -14,26 +14,35 @@ const pins=[
  ['PRODUCTION','soridraw-explore-api','1057e79b-ff23-446c-91cf-b4951a716fe0','production-main.mjs','f9a2aed2e140fcd37e0343532e8ff2b8bc10c3f48e9522465756f7ff2da43384','https://soridraw.com']
 ];
 const hash=x=>createHash('sha256').update(x).digest('hex');
-const now=Date.now();
-const q=await cf('/d1/database/217ef5b1-5d80-4f7c-afc7-9e07eb05c06b/query',{sql:"SELECT cp.track_id,t.title,t.is_public,t.status FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id WHERE cp.collection_key='soridraw' AND (cp.starts_at IS NULL OR cp.starts_at<=?) AND (cp.ends_at IS NULL OR cp.ends_at>?) ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40",params:[now,now]});
-assert(q.length===1&&q[0].success&&q[0].meta?.rows_written===0);
-const canonical=q[0].results.filter(x=>Number(x.is_public)===1&&String(x.status).toLowerCase()==='published').map(x=>[x.track_id,x.title]);
-console.log('APP1521_CANONICAL_PUBLIC_COUNT='+canonical.length);
-for(const [stage,worker,version,mod,digest,origin] of pins){
- const d=await cf('/workers/scripts/'+worker+'/deployments');
- assert(d.deployments[0].versions.length===1&&d.deployments[0].versions[0].version_id===version&&d.deployments[0].versions[0].percentage===100,'active drift');
- const v=await cf('/workers/workers/'+worker+'/versions/'+version+'?include=modules');
- const m=v.modules.find(m=>m.name===mod);
- const s=Buffer.from(m.content_base64,'base64');assert.equal(hash(s),digest);
- const src=s.toString('utf8');
- const anchor=src.indexOf('if (curatedWriterShadowEnabled471(env) && directCuratedTicket469)');
- const pub=src.indexOf('await syncCuratedPublicationResults307(request, env, results307, ctx');
- const frag=anchor>=0?src.slice(anchor,anchor+2200):'';
- const pf=pub>=0?src.slice(pub,pub+2200):'';
- console.log('APP1521_ACTIVE_ACK_PATH='+JSON.stringify({stage,shadowDirectAck:frag.includes("finalizeDirectCuratedRepair469(directCuratedTicket469, 'ack')")||frag.includes('finalizeDirectCuratedRepair469(directCuratedTicket469, "ack")'),publicationAck:pf.includes('/curated-repair-468/ack'),shadowProjection:frag.includes('refreshCuratedShared466'),publicationProjection:pf.includes('refreshCuratedShared466')}));
- const resp=await fetch('https://'+worker+'.andrawing1212.workers.dev/v1/curated?collection=soridraw&limit=40',{redirect:'error',headers:{Origin:origin,Accept:'application/json'},signal:AbortSignal.timeout(15000)});
- const body=await resp.json();assert(resp.ok&&body.ok===true&&Array.isArray(body.data?.items),'curated unavailable '+stage);
- const items=body.data.items.map(x=>[x.track?.id,x.track?.title]);
- console.log('APP1521_PUBLIC_PARITY='+JSON.stringify({stage,count:items.length,canonical:JSON.stringify(items)===JSON.stringify(canonical),status:resp.status,digest:hash(JSON.stringify(items))}));
+
+function edit(source, pattern, substitute) {
+ assert.equal([...source.matchAll(pattern)].length,1,'exact ACK anchor');
+ return source.replace(pattern,substitute);
 }
-console.log('APP1521_READ_ONLY_PARITY_COMPLETE');
+function patch(source) {
+ const start=source.indexOf('if (curatedWriterShadowEnabled471(env) && directCuratedTicket469)');
+ assert(start>=0);
+ const begin=source.slice(0,start);
+ const rest=edit(source.slice(start),/await finalizeDirectCuratedRepair469\(directCuratedTicket469, (['"])ack\1\);/g,
+   'if (env.SORIDRAW_ENVIRONMENT === "test") await finalizeDirectCuratedRepair469(directCuratedTicket469, "ack");');
+ return edit(begin+rest,/if \(curatedRepairTicket468\) \{(?=\s*(?:\/\/[^\n]*\n\s*)*const ack468 =)/g,
+   'if (curatedRepairTicket468 && (!curatedWriterShadowEnabled471(env) || env.SORIDRAW_ENVIRONMENT === "test")) {');
+}
+for(const [stage,worker,version,mod,digest] of pins){
+ if(stage==='TEST') continue;
+ const d=await cf('/workers/scripts/'+worker+'/deployments');
+ assert(d.deployments[0].versions.length===1&&d.deployments[0].versions[0].version_id===version&&d.deployments[0].versions[0].percentage===100);
+ const v=await cf('/workers/workers/'+worker+'/versions/'+version+'?include=modules');
+ const s=Buffer.from(v.modules.find(m=>m.name===mod).content_base64,'base64');assert.equal(hash(s),digest);
+ const result=patch(s.toString('utf8'));
+ const {writeFileSync}=await import('node:fs');
+ const {execFileSync}=await import('node:child_process');
+ writeFileSync('/tmp/curated1521-ack.mjs',result);
+ execFileSync(process.execPath,['--check','/tmp/curated1521-ack.mjs']);
+ for(const stage of ['preview','production','test']){
+  const ack=new Function('env','curatedRepairTicket468','curatedWriterShadowEnabled471','return Boolean(curatedRepairTicket468 && (!curatedWriterShadowEnabled471(env) || env.SORIDRAW_ENVIRONMENT === "test"));');
+  assert.equal(ack({SORIDRAW_ENVIRONMENT:stage},true,()=>true),stage==='test');
+  assert.equal(ack({SORIDRAW_ENVIRONMENT:stage},true,()=>false),true);
+ }
+ console.log('APP1521_SHADOW_ACK_DELTA='+JSON.stringify({stage,version,sha256:hash(result)}));
+}

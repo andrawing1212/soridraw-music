@@ -87,3 +87,65 @@ assert.doesNotMatch(vSrc,/fetch\(|setInterval\(|localStorage\.setItem\(/);
 console.log('APP524_PUBLIC_2_SURVIVES_STALE_ADMIN_CACHE_AND_BROWSER_RELOAD=PASS');
 console.log('APP524_UNLIKE_1_OLDER_RELEASE_REORDER_AND_OTHER_TRACK_PROTECTED=PASS');
 console.log('APP524_POPULAR_CURATED_RENDER_PARITY_NO_EXTRA_READS_OR_WRITES=PASS');
+
+const whole20261202=source.replace(/^import .*;\s*$/gm,'').replace(/\bexport const /g,'const ').replace(/\bexport type /g,'type ');
+const actual20261202=ts.transpileModule(whole20261202,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+let now20261202=120000,requests20261202=[],revision20261202='r1',rows20261202=[{id:'one',title:'One',likeCount:2}],defer20261202=null,failRevision20261202=false;
+const ls20261202=new Map();
+const env20261202={
+ EXPLORE_API_BASE:'https://fixture.invalid',
+ Date:class extends Date {static now(){return now20261202;}},
+ console:{warn:()=>{}},recordCloudflareLocalCacheHit:()=>{},recordCloudflareResponse:()=>{},
+ localStorage:{getItem:k=>ls20261202.get(k)||null,setItem:(k,v)=>ls20261202.set(k,v),removeItem:k=>ls20261202.delete(k)},
+ getFirebaseAppCheckToken:async()=> 'fixture',
+ fetch:async(url,init)=>{
+   assert.equal(init?.method||'GET','GET');
+   requests20261202.push(url);
+   if(url.includes('/v1/curated-revision')){
+     if(failRevision20261202)throw Error('unavailable');
+     return {ok:true,json:async()=>({ok:true,data:{revision:revision20261202}})};
+   }
+   const response={ok:true,headers:{get:()=>revision20261202},json:async()=>({ok:true,data:{revision:revision20261202,items:rows20261202.map(track=>({track}))}})};
+   if(defer20261202&&url.includes('/v1/curated?')){
+     const saved=JSON.parse(JSON.stringify(await response.json()));
+     const oldRevision=revision20261202;
+     await defer20261202;
+     return {ok:true,headers:{get:()=>oldRevision},json:async()=>saved};
+   }
+   return response;
+ },
+};
+const client20261202=runInNewContext(actual20261202+'\n({get:getSoridrawCuratedTracks307,resume:revalidateSoridrawCuratedTracks335,read:readCuratedCache307,write:writeCuratedCache307,manage:getManagedSoridrawCuratedTracks307,invalidate:invalidateSoridrawCuratedCache307})',env20261202);
+const uid20261202={uid:'fixture',getIdToken:async()=> 'fixture'};
+client20261202.write([{id:'old',title:'Old',likeCount:1}],'old',1);
+const pair20261202=await Promise.all([client20261202.get(false),client20261202.resume()]);
+assert.equal(pair20261202[0][0].id,'one');
+assert.equal(pair20261202[1][0].id,'one');
+assert.equal(requests20261202.length,2,'stale ordinary entry checks revision and downloads once');
+await client20261202.get(false);
+await client20261202.resume();
+assert.equal(requests20261202.length,2,'warm mount/resume R0/W0');
+now20261202+=60001;
+await client20261202.get(false);
+assert.equal(requests20261202.length,3,'unchanged revision: only revision GET, no list');
+now20261202+=60001;
+failRevision20261202=true;
+assert.equal((await client20261202.get(false))[0].id,'one');
+assert.equal(requests20261202.length,4,'failed revision must not trigger list download');
+failRevision20261202=false;
+let unblock20261202;
+defer20261202=new Promise(resolve=>{unblock20261202=resolve;});
+revision20261202='r2';rows20261202=[{id:'two',title:'Two',likeCount:3}];
+const pending20261202=client20261202.get(false);
+await new Promise(resolve=>setImmediate(resolve));
+client20261202.write([{id:'newer',title:'Newer',likeCount:4}],'r3',now20261202+1);
+unblock20261202();
+assert.equal((await pending20261202)[0].id,'newer','late old body cannot overwrite a new snapshot');
+assert.equal(client20261202.read().revision,'r3');
+defer20261202=null;
+revision20261202='r4';rows20261202=[{id:'four',title:'Four',likeCount:5}];
+const managed20261202=await client20261202.manage(uid20261202,true);
+assert.equal(managed20261202[0].id,'four');
+assert.equal(client20261202.read().revision,'r4','manager uses actual body revision');
+assert.doesNotMatch(source,/setInterval\(/);
+console.log('APP1521_VISIBLE_CURATED_ENTRY_RESUME_DEDUPE_STALE_BODY_AND_MANAGER_REVISION=PASS');

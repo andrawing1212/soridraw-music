@@ -2828,13 +2828,16 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         if (cancelled) return;
         const normalized = projectSoridrawCuratedPublishedLikeCounts524(rows)
           .map(normalizeTrack).filter((track) => Boolean(track.id));
-        const viewerCards405 = overlayExploreLikeDisplayCounts(user.uid, normalized);
-        setManagedCuratedTracks307(viewerCards405);
+        const managedViewerCards405 = overlayExploreLikeDisplayCounts(user.uid, normalized);
+        setManagedCuratedTracks307(managedViewerCards405);
         // SORIDRAW_CURATED_MANAGER_PUBLIC_STATE_PARITY_311_20261003
         // Manager and public feed share the same curated R2 snapshot. When a
         // cross-device change is observed in the manager view, patch the public
         // feed state immediately too instead of showing the older local list
         // when the manager closes.
+        const publicCards20261202 = readCachedSoridrawCuratedTracks307()
+          .map(normalizeTrack).filter((track) => Boolean(track.id));
+        const viewerCards405 = overlayExploreLikeDisplayCounts(user.uid, publicCards20261202);
         setCuratedTracks307(viewerCards405.slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304));
       })
       .catch((reason) => {
@@ -3491,8 +3494,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
       setFeedRevisionSignal((value) => value + 1);
 
-      // app335: SORIDRAW recommendation revision is checked only alongside a real
-      // post-entry activity/resume, never merely because the page was opened/reloaded.
+      // Entry and real resume share the bounded curated revision check.
+      // A recent cache or concurrent request is reused; there is no new timer.
       void revalidateSoridrawCuratedTracks335()
         .then((rows) => {
           const cards405 = rows.map(normalizeTrack).filter((track) => Boolean(track.id));

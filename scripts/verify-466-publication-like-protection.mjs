@@ -64,7 +64,7 @@ if(legacyBase<0){
 }
 const dispatchBase=legacyBase>=0?legacyBase:app557Base;
 const dispatchGuard = dispatch.indexOf('if ((isTrackVisibilityMutation307 || isPublicationBatch307 || isDirectMusicNotePublication20261128) && response.ok)');
-const dispatchSync = dispatch.indexOf('await syncCuratedPublicationResults307(request, env, results307, ctx);');
+const dispatchSync = dispatch.indexOf('await syncCuratedPublicationResults307(request, env, results307, ctx, curatedRepairTicket468?.trackIds);');
 assert(dispatchBase >= 0 && dispatchGuard > dispatchBase && dispatchSync > dispatchGuard,
   'Public/private and Music Note publication must settle at original base Worker before curation sync');
 assert.match(dispatch, /catch \(error\) \{\s*console\.warn\('\[app307\] curated publication sync skipped:/);

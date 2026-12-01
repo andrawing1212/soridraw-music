@@ -1,67 +1,105 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 
-const worker = 'soridraw-explore-test';
-const pinnedVersion = 'ddd2255a-75cc-4db9-8905-b47338558cb0';
-const canonicalDb = '217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
-const account = 'https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
+const account = 'e1a30fc9ef497fda1d34f4ab3dc1da45';
+const db = '217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
+const origin = 'https://api.cloudflare.com/client/v4';
+const api = origin + '/accounts/' + account;
 const token = process.env.CF_TOKEN;
-assert(token, 'existing read credential unavailable');
-
-async function get(path) {
-  const response = await fetch(account + path, {
-    method: 'GET',
-    redirect: 'error',
-    headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
-    signal: AbortSignal.timeout(20000),
-  });
-  assert(response.ok, 'Cloudflare Worker GET HTTP ' + response.status);
-  const payload = await response.json();
-  assert(payload.success === true, 'Cloudflare Worker metadata unavailable');
-  return payload.result;
+assert(token, 'existing token unavailable');
+const sha = value => createHash('sha256').update(value).digest('hex');
+const hmac = (key, value) => createHmac('sha256', key).update(value).digest();
+const request = (url, opt = {}) => fetch(url, {
+  redirect:'error', signal:AbortSignal.timeout(15000),
+  headers:{Authorization:'Bearer ' + token, Accept:'application/json', 'Content-Type':'application/json'},
+  ...opt,
+});
+const stages = [
+  ['preview','soridraw-explore-preview','46ee1e86-19a4-4ddc-966d-1f65704606ea','soridraw-profile-media-preview'],
+  ['test','soridraw-explore-test','b76770b7-eb12-44f3-b693-2fb3b8471b3c','soridraw-profile-media-test'],
+  ['production','soridraw-explore-api','7597cf2c-02ff-44f9-83b3-24a9c1fa3e3e','soridraw-profile-media'],
+];
+const flags = ['SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
+const legacy = 'internal/explore/curated-v307/soridraw-40.json';
+const shared = 'internal/explore/shared-curated-v466/soridraw-40.json';
+const dedicated = 'soridraw-profile-media-production-curated';
+async function read(url, options) {
+  const r=await request(url,options);
+  const j=await r.json();
+  assert(r.ok && j.success===true, 'Cloudflare status ' + r.status);
+  return j.result;
 }
-
-const {mkdtempSync,writeFileSync,rmSync} = await import('node:fs');
-const {tmpdir} = await import('node:os');
-const {join} = await import('node:path');
-const {pathToFileURL} = await import('node:url');
-const {execFileSync} = await import('node:child_process');
-const cwd = mkdtempSync(join(tmpdir(),'qa1521-exact-'));
-const {CF_TOKEN:unused,...env}=process.env;
-const cmd=(c,args)=>execFileSync(c,args,{cwd,env,stdio:'inherit',timeout:100000});
-try{
- cmd('git',['init','-q']);
- cmd('git',['fetch','-q','--no-tags','--depth=1','https://github.com/andrawing1212/soridraw-music.git','000a5e073fa444f71ef64d744530c61d0deefb82']);
- cmd('git',['checkout','-q','--detach','000a5e073fa444f71ef64d744530c61d0deefb82']);
- cmd('npm',['ci','--ignore-scripts','--no-audit','--no-fund']);
- writeFileSync(join(cwd,"scripts/lib/curated-production-cache-1521.mjs"),"// #1521 source-only adapter. Never accesses Cloudflare or D1.\n// Requires a separately verified, seeded PRIVATE Standard R2 bucket bound\n// to PRODUCTION and the existing PREVIEW repair owner. No general Explore\n// cache or scheduler changes; no new periodic tasks.\n// Do not deploy until exact active modules, bindings, APP477 and rollback pass.\nexport const productionCuratedCache1521 = 'soridraw-profile-media-production-curated';\nexport const productionCuratedBinding1521 = 'CURATED_PRODUCTION_CACHE_1521';\n\nexport function patchProductionCuratedCache1521(source, owner) {\n  if (!['preview', 'production'].includes(owner) || typeof source !== 'string' || source.includes(productionCuratedBinding1521))\n    throw Error('CURATED_1521_CACHE_SOURCE_INVALID_OR_ALREADY_PATCHED');\n  function once(s, from, to, label) {\n    // Wrangler can change declaration style and indentation in bundled modules.\n    const pattern = typeof from === 'string'\n      ? new RegExp(from.trim().split(/\\s+/).map(part => part.replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&')).join('\\\\s*'), 'g')\n      : from;\n    const matches = [...s.matchAll(pattern)];\n    if (matches.length !== 1) throw Error('CURATED_1521_CACHE_ANCHOR_' + owner + '_' + label + '_' + matches.length);\n    return s.replace(pattern, typeof to === 'string' ? () => to : to);\n  }\n  let out = once(source,\n    /\\b(?:const|var|let)\\s+curatedBucket307\\s*=\\s*(?:\\/\\* @__PURE__ \\*\\/\\s*__name\\(\\s*)?(?:\\(env\\)|env)\\s*=>\\s*([^;,\\n]+)(?:,\\s*\"curatedBucket307\"\\))?;/g,\n    (_, fallback) => {\n      if (!fallback.includes('PROFILE_MEDIA')) throw Error('CURATED_1521_UNEXPECTED_LEGACY_BUCKET');\n      return 'const dedicatedCuratedBucket1521 = (env) => env?.SORIDRAW_ENVIRONMENT === \"production\" ? env?.CURATED_PRODUCTION_CACHE_1521 : null;\\n'\n        + 'const curatedBucket307 = (env) => dedicatedCuratedBucket1521(env) || (' + fallback + ');';\n    }, 'BUCKET');\n  const start = out.indexOf('async function materializeCuratedR2FromBase307(');\n  const end = out.indexOf('\\n}',start)+2;\n  if (start < 0 || end <= start) throw Error('CURATED_1521_CACHE_MATERIALIZE_BOUNDARY');\n  let fn = out.slice(start,end);\n  fn = once(fn,'async function materializeCuratedR2FromBase307(request, env, ctx) {',\n    'async function materializeCuratedR2FromBase307(request, env, ctx, explicitRepairBucket1521 = null) {','MATERIALIZE_ARGUMENT');\n  fn = once(fn,'const bucket = curatedBucket307(env);',\n    'const productionTarget1521 = explicitRepairBucket1521 || dedicatedCuratedBucket1521(env);\\n  const bucket = productionTarget1521 || curatedBucket307(env);','MATERIALIZE_BUCKET');\n  fn = once(fn,'const shadow475 = curatedWriterShadowEnabled471(env);',\n    'const shadow475 = Boolean(productionTarget1521) || curatedWriterShadowEnabled471(env);','EXPLICIT_CAS');\n  fn = once(fn, 't.is_public,t.status', 't.is_public,t.status,t.title AS track_title','CANONICAL_TITLE');\n  fn = once(fn, '      track,', '      track: productionTarget1521 ? { ...track, title: row.track_title } : track,','TITLE_FROM_D1');\n  const titles = 'JSON.stringify((actual475?.payload?.data?.items || []).map((x) => [String(x?.track?.id || \"\").trim(), x?.track?.title])) !== JSON.stringify(currentRows475.filter((r) => Number(r?.is_public) === 1 && String(r?.status || \"\").toLowerCase() === \"published\").map((r) => [String(r?.track_id || \"\").trim(), r?.track_title]))';\n  fn = once(fn,'|| JSON.stringify(actualIds475) !== JSON.stringify(visibleCuratedIds466(currentRows475)))',\n    '|| JSON.stringify(actualIds475) !== JSON.stringify(visibleCuratedIds466(currentRows475))\\n      || (productionTarget1521 && ('+titles+')))', 'TITLE_VERIFY');\n  const precheck = '  if (productionTarget1521) {\\n    const current = await readCanonicalCurated466(env);\\n    const actual = items.map((x) => [String(x?.track?.id || \"\").trim(), x?.track?.title]);\\n    const expected = current.filter((r) => Number(r?.is_public) === 1 && String(r?.status || \"\").toLowerCase() === \"published\").map((r) => [String(r?.track_id || \"\").trim(), r?.track_title]);\\n    if (JSON.stringify(memberIds) !== JSON.stringify(canonicalCuratedIds466(current)) || JSON.stringify(actual) !== JSON.stringify(expected))\\n      return { object: null, payload: null, memberIds, d1Read, source: \"CURATED_1521_PRODUCTION_PREWRITE_PENDING\" };\\n  }\\n';\n  fn = once(fn,'  const saved475 = await bucket.put(',precheck+'  const saved475 = await bucket.put(','PREWRITE');\n  out = out.slice(0, start) + fn + out.slice(end);\n  // A corrupt dedicated object is repaired by CAS and never force-deleted.\n  const readStart = out.indexOf('async function readCuratedObject307(');\n  const readEnd = out.indexOf('\\n}', readStart) + 2;\n  if (readStart < 0 || readEnd <= readStart) throw Error('CURATED_1521_CACHE_READ_BOUNDARY');\n  const read = once(out.slice(readStart, readEnd),\n    /await bucket\\.delete\\([^)]+\\)/g, call => 'if (!dedicatedCuratedBucket1521(env)) ' + call, 'CORRUPT_READ_CAS');\n  out = out.slice(0, readStart) + read + out.slice(readEnd);\n  out = once(out, 'if (!curatedWriterShadowEnabled471(env)) {',\n    'if (!curatedWriterShadowEnabled471(env) && !dedicatedCuratedBucket1521(env)) {', 'DIRECT_NO_DELETE');\n  if (owner === 'production') return out;\n  const a=out.indexOf('  async runCuratedRepair468() {'), b=out.indexOf('\\n  }',a)+4;\n  if(a<0||b<=a)throw Error('CURATED_1521_CACHE_ALARM_BOUNDARY');\n  let alarm=out.slice(a,b);\n  // The old ticket format has no target identity. The PREVIEW owner must\n  // therefore also settle the production destination on pending repair.\n  // Do not stop doing this merely because PREVIEW's reader is already on.\n  const repair = '        if (this.env?.SORIDRAW_ENVIRONMENT === \"preview\") {\\n          const target = this.env.CURATED_PRODUCTION_CACHE_1521;\\n          if (!target) return { ok: false, reason: \"CURATED_1521_PRODUCTION_CACHE_REQUIRED\" };\\n          const request = new Request(\"https://soridraw-explore-api.andrawing1212.workers.dev/v1/curated?collection=soridraw\");\\n          const legacy = await materializeCuratedR2FromBase307(request, this.env, this.ctx, target);\\n          if (!legacy?.object || !Array.isArray(legacy?.payload?.data?.items))\\n            return { ok: false, reason: \"CURATED_1521_PRODUCTION_REPAIR_PENDING\" };\\n        }\\n';\n  alarm=once(alarm,'        return reconcileCuratedShared466(',repair+'        return reconcileCuratedShared466(','REPAIR_BEFORE_ACK');\n  return out.slice(0,a)+alarm+out.slice(b);\n}\n");
- writeFileSync(join(cwd,"scripts/lib/curated-active-writers-1521.mjs"),"import assert from 'node:assert/strict';\nimport { createHash } from 'node:crypto';\nimport ts from 'typescript';\nimport { patchProductionCuratedCache1521 } from './curated-production-cache-1521.mjs';\nimport { bindCuratedWritesToReceipts1521 } from './curated-reserved-write-1521.mjs';\nimport { patchCuratedRowFence1521 } from './curated-row-version-1521.mjs';\n\nexport const activeWriters1521 = [\n  { name: 'soridraw-explore-preview', version: '46ee1e86-19a4-4ddc-966d-1f65704606ea', module: 'preview-entry.mjs', sha256: '9307ff8b67db97d5a515e4dc5634e871ff33632583ae09702d51077508a26bf2' },\n  { name: 'soridraw-explore-test', version: 'b76770b7-eb12-44f3-b693-2fb3b8471b3c', module: 'worker.js', sha256: 'c4348a0d92225e2f580b78a70cf9e43ae4ba2d50d8aaa6aba029fa65f58dd6e3' },\n  { name: 'soridraw-explore-api', version: '7597cf2c-02ff-44f9-83b3-24a9c1fa3e3e', module: 'production-main.mjs', sha256: 'd3ac4acff3dda96da1bb893afe3396d72694bea6209f52e3fe2c5adf9dd94e1c' },\n];\nexport const preparedModuleHashes1521 = Object.freeze({\n  'soridraw-explore-preview': '3f7851fa3dbc22f36e058809a524d40e38a5b0af3959c12db40a87e660e7e49d',\n  'soridraw-explore-test': '897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3',\n  'soridraw-explore-api': '8dc171570d12a7649fa0375f467fb7a84cad98d8c6bcc89bb3b46813badf5fdf',\n});\nconst digest = (s) => createHash('sha256').update(s).digest('hex');\nconst pick = (nodes, label) => {\n  assert.equal(nodes.length, 1, label);\n  return nodes[0];\n};\nfunction parse(source) {\n  const file = ts.createSourceFile('worker.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);\n  assert.equal(file.parseDiagnostics.length, 0, 'Worker syntax');\n  return file;\n}\nfunction all(file, predicate) {\n  const found = [];\n  function visit(node) {\n    if (predicate(node)) found.push(node);\n    ts.forEachChild(node, visit);\n  }\n  visit(file);\n  return found;\n}\nconst declaration = (file, name) => pick(all(file, (n) =>\n  (ts.isFunctionDeclaration(n) || ts.isVariableDeclaration(n)) && n.name?.text === name), name);\nconst code = (file, node) => node.getText(file);\nconst visibility = (file, node) => ts.isVariableStatement(node) && code(file, node).includes('isTrackVisibilityMutation307 =');\nconst wrapper = (file) => pick(all(file, (n) =>\n  ts.isMethodDeclaration(n) && n.name?.text === 'fetch' && n.body?.statements.some((s) => visibility(file, s))), 'curation fetch wrapper');\n\nfunction updateProjection(original, auditedTest) {\n  const previous = parse(original);\n  const current = parse(auditedTest);\n  const edits = [];\n  const replace = (target, value) => edits.push([target.getStart(previous), target.end, value]);\n  const helpers = ['matchesCanonicalCurated466', 'readCanonicalCurated466', 'buildSnapshot466', 'reconcileCuratedShared466'];\n  const visibilityHelper = declaration(current, 'isVisibleCuratedRow466');\n  for (const name of helpers) {\n    const target = declaration(previous, name);\n    let value = code(current, declaration(current, name)).replace(/\\bCOLLECTION\\b/g, \"'soridraw'\");\n    if (name === helpers[0]) value = 'const ' + code(current, visibilityHelper) + ';\\n' + value;\n    replace(target, value);\n  }\n  replace(declaration(previous, 'syncCuratedPublicationResults307'), code(current, declaration(current, 'syncCuratedPublicationResults307')));\n  const oldBody = wrapper(previous).body.statements;\n  const newBody = wrapper(current).body.statements;\n  const span = (file, statements) => {\n    const start = statements.findIndex((n) => visibility(file, n));\n    const end = statements.findIndex((n, i) => i > start && ts.isIfStatement(n) && code(file, n).includes('CURATED_REPAIR_PREFLIGHT_REQUIRED_468'));\n    assert(start >= 0 && end > start, 'curation mutation preflight boundary');\n    return statements.slice(start, end + 1);\n  };\n  const oldPre = span(previous, oldBody);\n  const newPre = span(current, newBody);\n  edits.push([oldPre[0].getStart(previous), oldPre.at(-1).end, newPre.map((n) => code(current, n)).join('\\n')]);\n  const post = (file, body) => pick(body.filter((n) =>\n    ts.isIfStatement(n) && code(file, n).includes('await syncCuratedPublicationResults307')), 'curation mutation postflight');\n  replace(post(previous, oldBody), code(current, post(current, newBody)));\n  const route = (file, body) => pick(body.filter((n) =>\n    ts.isIfStatement(n) && code(file, n).includes('return handleCurationMutation307(')), 'curation route');\n  const targetRoute = route(previous, oldBody);\n  const normal = code(previous, targetRoute).replace(/decodeURIComponent\\(segments307\\[2\\]\\)\\.toLowerCase\\(\\)/, 'decodeURIComponent(segments307[2]).trim().toLowerCase()');\n  assert(normal !== code(previous, targetRoute), 'curation normalization anchor');\n  replace(targetRoute, normal);\n  let out = original;\n  let next = original.length;\n  for (const [start, end, value] of edits.sort((a, b) => b[0] - a[0])) {\n    assert(end <= next, 'overlapping curation edits');\n    out = out.slice(0, start) + value + out.slice(end);\n    next = start;\n  }\n  return out;\n}\n\n// Pure candidate preparation on exact audited sources. No Cloudflare or D1 clients.\nexport function buildCuratedWriterCandidates1521(bundles) {\n  assert.equal(bundles.length, activeWriters1521.length);\n  const modules = activeWriters1521.map((pin) => {\n    const bundle = pick(bundles.filter((b) => b.name === pin.name && b.version === pin.version), pin.name);\n    const mod = pick(bundle.modules.filter((m) => m.name === pin.module), pin.module);\n    const source = Buffer.from(mod.content_base64, 'base64').toString('utf8');\n    assert.equal(digest(source), pin.sha256, pin.name + ' immutable module');\n    return { pin, bundle, mod, source };\n  });\n  const test = modules[1].source;\n  return modules.map(({ pin, bundle, mod, source }) => {\n    const integrated = pin === activeWriters1521[1] ? source : updateProjection(source, test);\n    const patched = patchCuratedRowFence1521(integrated, integrated);\n    assert.equal(patched.changed.length, 8, 'fenced SQL writer count');\n    assert.equal(patched.entry, patched.base);\n    const candidate = bindCuratedWritesToReceipts1521(patched);\n    parse(candidate);\n    const sha256 = digest(candidate);\n    assert.equal(sha256, preparedModuleHashes1521[pin.name], pin.name + ' candidate drift');\n    // Keep the audited row-fence digest as an input assertion. The new cache\n    // adapter touches only PREVIEW and PRODUCTION curation code.\n    const target = pin.name === 'soridraw-explore-preview' ? 'preview' : 'production';\n    const result = pin.name === 'soridraw-explore-test' ? candidate : patchProductionCuratedCache1521(candidate, target);\n    parse(result);\n    return {\n      name: pin.name, sourceVersion: pin.version, sha256: digest(result),\n      changed: patched.changed.map((edit) => edit.name),\n      modules: bundle.modules.map((m) => m === mod\n        ? { ...m, content_base64: Buffer.from(result).toString('base64') } : m),\n    };\n  });\n}\n");
- writeFileSync(join(cwd,"scripts/verify-curated-production-cache-1521.mjs"),"import assert from 'node:assert/strict';\nimport ts from 'typescript';\nimport { acknowledgeCuratedRepair468, confirmCuratedRepair468, drainCuratedRepair468,\n  reserveCuratedRepair468 } from '../cloudflare/explore-worker/runtime/curated-projection-repair-468.mjs';\n\nexport async function verifyProductionCacheRepair1521(source) {\n  const file = ts.createSourceFile('candidate.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);\n  const names = new Set(['dedicatedCuratedBucket1521', 'curatedBucket307',\n    'materializeCuratedR2FromBase307', 'runCuratedRepair468']);\n  const functions = new Map();\n  function visit(node) {\n    if ((ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node) || ts.isMethodDeclaration(node))\n        && names.has(node.name?.text)) {\n      assert(!functions.has(node.name.text), node.name.text);\n      functions.set(node.name.text, (ts.isVariableDeclaration(node) ? 'const ' : '') + node.getText(file));\n    }\n    ts.forEachChild(node, visit);\n  }\n  visit(file);\n  assert.equal(functions.size, names.size);\n\n  const stores = new Map();\n  const storage = {\n    async get(k) { return structuredClone(stores.get(k)); },\n    async put(k, v) { stores.set(k, structuredClone(v)); },\n    async delete(k) { stores.delete(k); },\n    async transaction(fn) { return fn(this); },\n  };\n  let clock = 1000;\n  const initialTicket = await reserveCuratedRepair468(storage, ['visible'], clock);\n  await confirmCuratedRepair468(storage, initialTicket.generation, clock);\n  clock += 5000;\n  const rows = [\n    { track_id: 'visible', is_public: 1, status: 'published', track_title: 'canonical title' },\n    { track_id: 'private', is_public: 0, status: 'published', track_title: null },\n  ];\n  const targets = [];\n  let shared = 0;\n  let lastDrain;\n  function bucket() {\n    let etag = 0;\n    let value;\n    return {\n      blocked: false, value: () => value && JSON.parse(value),\n      async get() { return value && { etag: String(etag), text: async () => value }; },\n      async put(key, next, options) {\n        assert.equal(key, 'legacy-key');\n        assert(options.onlyIf);\n        if (this.blocked) return null;\n        if (value) assert.equal(options.onlyIf.etagMatches, String(etag));\n        else assert.equal(options.onlyIf.get('If-None-Match'), '*');\n        etag += 1;\n        value = next;\n        return { etag: String(etag) };\n      },\n    };\n  }\n  const preview = bucket(), production = bucket();\n  production.blocked = true;\n  const env = { SORIDRAW_ENVIRONMENT: 'preview', CURATED_PRODUCTION_CACHE_1521: production, EXPLORE_CACHE: preview,\n    DB: { prepare: () => ({ bind: () => ({ all: async () => ({ results: rows }) }) }) } };\n  const prerequisites = {\n    SORIDRAW_CURATED_COLLECTION_307: 'soridraw',\n    SORIDRAW_CURATED_R2_KEY_307: 'legacy-key',\n    curatedWriterShadowEnabled471: () => true,\n    curatedSharedWriterEnabled471: () => true,\n    clearCuratedEdge307: async (url) => { targets.push(url.hostname); },\n    readCanonicalCurated466: async () => rows,\n    canonicalCuratedIds466: (items) => items.map(x => x.track_id),\n    visibleCuratedIds466: (items) => items.filter(x => x.is_public).map(x => x.track_id),\n    drainCuratedRepair468: async (s, fn) => (lastDrain = await drainCuratedRepair468(s, fn, clock)),\n    reconcileCuratedShared466: async () => { shared += 1; return { ok: true }; },\n    baseWorker: { async fetch(req) {\n      assert.equal(new URL(req.url).pathname, '/v1/tracks/visible');\n      return Response.json({ data: { track: { id: 'visible', title: 'stale title', likeCount: 7 } } });\n    } },\n  };\n  // Standalone source and the deployed esbuild bundle use different identifiers\n  // for the same delegated public-detail Worker.\n  prerequisites.preview_entry_default2 = prerequisites.baseWorker;\n  const setup = new Function(...Object.keys(prerequisites),\n    [...names].slice(0, 3).map(name => functions.get(name) + ';').join('\\n')\n    + '\\nreturn {curatedBucket307, ' + functions.get('runCuratedRepair468') + '};');\n  const runner = setup(...Object.values(prerequisites));\n  assert.equal(runner.curatedBucket307(env), preview);\n  assert.equal(runner.curatedBucket307({ ...env, SORIDRAW_ENVIRONMENT: 'production' }), production);\n  const alarm = { env, ctx: { storage }, run: runner.runCuratedRepair468 };\n\n  await alarm.run();\n  assert.equal(lastDrain.retrying, true);\n  assert.equal(shared, 0);\n  assert.equal(production.value(), undefined);\n  assert.equal((await confirmCuratedRepair468(storage, initialTicket.generation, clock)).confirmed, true);\n  production.blocked = false;\n  clock = lastDrain.nextWakeAt ?? clock + 3600000;\n  await alarm.run();\n  assert.equal(lastDrain.repaired, true);\n  assert.equal(shared, 1);\n  assert.equal((await acknowledgeCuratedRepair468(storage, initialTicket.generation)).acknowledged, false);\n  const cards = production.value().payload.data.items;\n  assert.deepEqual(cards.map(x => x.track), [{ id: 'visible', title: 'canonical title', likeCount: 7 }]);\n  assert(targets.includes('soridraw-explore-api.andrawing1212.workers.dev'));\n}\n");
- const {activeWriters1521,buildCuratedWriterCandidates1521}=await import(pathToFileURL(join(cwd,'scripts/lib/curated-active-writers-1521.mjs')));
- const actual=await Promise.all(activeWriters1521.map(async p=>{
-  const d=await get('/workers/scripts/'+p.name+'/deployments');
-  const versions=d?.deployments?.[0]?.versions;
-  assert(versions?.length===1&&Number(versions[0].percentage)===100&&versions[0].version_id===p.version,p.name+' active drift');
-  const data=await get('/workers/workers/'+p.name+'/versions/'+p.version+'?include=modules');
-  assert.equal(data.id,p.version);
-  const bindings=data.resources?.bindings??data.bindings??(await get('/workers/scripts/'+p.name+'/versions/'+p.version)).resources?.bindings;
-  assert(Array.isArray(bindings),p.name+' bindings');
-  console.log(JSON.stringify({worker:p.name,cache:bindings.find(b=>b.name==='EXPLORE_CACHE')?.bucket_name??null,scheduler:bindings.filter(b=>b.name.includes('SCHEDULER')&&b.type==='durable_object_namespace').map(b=>({name:b.name,owner:b.script_name??p.name}))}));
-  assert(!bindings.some(b=>b.name.startsWith('SORIDRAW_CURATED_')&&(b.type!=='plain_text'||b.text==='1')),p.name+' flags');
-  return {name:p.name,version:p.version,modules:data.modules};
- }));
- const result=buildCuratedWriterCandidates1521(actual);
- const {verifyProductionCacheRepair1521}=await import(pathToFileURL(join(cwd,'scripts/verify-curated-production-cache-1521.mjs')));
- for (const [i, candidate] of result.entries()) {
-   const pin = activeWriters1521[i];
-   assert.deepEqual(candidate.modules.filter(m=>m.name!==pin.module), actual[i].modules.filter(m=>m.name!==pin.module));
-   const core = Buffer.from(candidate.modules.find(m=>m.name===pin.module).content_base64, 'base64');
-   const dest = join(cwd,'candidate.mjs');
-   writeFileSync(dest,core);
-   if(i!==1) cmd(process.execPath,['--check',dest]);
-   if(i===0) await verifyProductionCacheRepair1521(core.toString('utf8'));
-   console.log('CURATED_CACHE_CANDIDATE=' + JSON.stringify({ name:pin.name, active:pin.version, sha256:candidate.sha256,
-     otherModulesUnchanged:true, scopedRepairTest:i===0 }));
- }
- console.log('APP1521_EXACT_CACHE_AND_REPAIR_PASS');
-}finally{rmSync(cwd,{recursive:true,force:true});}
+async function checkWorker([name, worker, pin]) {
+  const base=api+'/workers/scripts/'+worker;
+  const d=await read(base+'/deployments');
+  const v=d.deployments[0].versions;
+  assert(v.length===1 && v[0].percentage===100 && v[0].version_id===pin, name+' active drift');
+  const meta=await read(base+'/versions/'+pin);
+  const b=Object.fromEntries(meta.resources.bindings.map(x=>[x.name,x]));
+  assert.equal(b.SORIDRAW_ENVIRONMENT?.text,name);
+  assert.equal(b.DB?.id??b.DB?.database_id??b.DB?.uuid, db);
+  assert(flags.every(x=>!b[x] || String(b[x].text??b[x].value)==='0'), name+' flags');
+  assert.equal(b.RATE_DB?.type,'d1',name+' RATE_DB');
+  const repair=b[name==='production'?'RELEASE_SHARED_LIKE_SCHEDULER':'EXPLORE_LIKE_BATCH_SCHEDULER'];
+  console.log('LIVE_WRITER_PREFLIGHT='+JSON.stringify({name, flagsOff:true,
+    className:repair?.class_name??null, owner:repair?.script_name??null, namespacePresent:Boolean(repair?.namespace_id)}));
+}
+async function catalog() {
+  const run=sql=>read(api+'/d1/database/'+db+'/query',{method:'POST',body:JSON.stringify({sql})});
+  const sql="SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE (tbl_name IN ('tracks','curated_picks','track_stats') AND type IN ('table','index','trigger')) OR (type='trigger' AND (LOWER(sql) LIKE '%curated_picks%' OR LOWER(sql) LIKE '%tracks%')) ORDER BY type,name";
+  const rs=await run(sql);
+  assert.equal(sha(JSON.stringify(rs[0].results)+'\n'),'7b3f779af0fe97dc96e1ae09bb775832dbcd97c3e74d38bf405d748277b9881d','production catalog drift');
+  console.log('CANONICAL_CATALOG_PRISTINE=YES');
+  const now=Date.now();
+  const q="SELECT cp.track_id,cp.updated_at,cp.curator_role,cp.sort_order,cp.starts_at,cp.ends_at,t.title FROM curated_picks cp JOIN tracks t ON t.id=cp.track_id WHERE cp.collection_key='soridraw' AND t.is_public=1 AND LOWER(t.status)='published' AND (cp.starts_at IS NULL OR cp.starts_at<="+now+") AND (cp.ends_at IS NULL OR cp.ends_at>"+now+") ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40";
+  return (await run(q))[0].results;
+}
+async function tokenId() {
+  for (const uri of [api+'/tokens/verify',origin+'/user/tokens/verify']) {
+    const r=await request(uri);
+    const d=await r.json().catch(()=>null);
+    if (r.ok && d?.success && typeof d.result?.id==='string') return d.result.id;
+  }
+  return null;
+}
+async function s3Head(id,bucket,key) {
+  const endpoint=account+'.r2.cloudflarestorage.com';
+  const path='/'+bucket+'/'+key;
+  const stamp=new Date().toISOString().replace(/[:-]|\.\d+/g,'');
+  const day=stamp.slice(0,8);
+  const scope=day+'/auto/s3/aws4_request';
+  const signed='host;x-amz-content-sha256;x-amz-date';
+  const payload=sha('');
+  const canonical=['HEAD',path,'','host:'+endpoint+'\nx-amz-content-sha256:'+payload+'\nx-amz-date:'+stamp+'\n',signed,payload].join('\n');
+  const signingKey=hmac(hmac(hmac(hmac('AWS4'+sha(token),day),'auto'),'s3'),'aws4_request');
+  const signature=hmac(signingKey,['AWS4-HMAC-SHA256',stamp,scope,sha(canonical)].join('\n')).toString('hex');
+  const a='AWS4-HMAC-SHA256 Credential='+id+'/'+scope+', SignedHeaders='+signed+', Signature='+signature;
+  return (await fetch('https://'+endpoint+path,{method:'HEAD', redirect:'error', signal:AbortSignal.timeout(15000),
+    headers:{Authorization:a,'x-amz-date':stamp,'x-amz-content-sha256':payload}})).status;
+}
+const writeInputs=[...stages.map(([n,w,p,b])=>[n,b,legacy]), ['dedicated',dedicated,legacy], ['shared','soridraw-profile-media',shared]];
+const work=await Promise.allSettled([
+  ...stages.map(checkWorker),
+  (async()=>{
+    const canonical=await catalog();
+    const compact=rows=>JSON.stringify(rows.map(x=>[x.track_id,x.title]));
+    console.log('CANONICAL_VISIBLE='+canonical.length);
+    await Promise.all(writeInputs.map(async ([name,bucket,key])=>{
+      const r=await request(api+'/r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key));
+      const body=r.ok?await r.json().catch(()=>null):null;
+      const cards=body?.payload?.data?.items;
+      const parity=Array.isArray(cards) && compact(canonical)===compact(cards.map(x=>({track_id:x.track?.id,title:x.track?.title})));
+      console.log('R2_EXISTING_OBJECT='+JSON.stringify({name,status:r.status,etag:Boolean(r.headers.get('etag')),cards:cards?.length??null,canonicalParity:parity}));
+    }));
+  })(),
+  (async()=>{
+    const id=await tokenId();
+    if(!id) return console.log('EXISTING_S3_AUTH=NO_TOKEN_ID');
+    await Promise.all(writeInputs.map(async ([name,bucket,key])=>{
+      const status=await s3Head(id,bucket,key);
+      console.log('EXISTING_S3_HEAD='+JSON.stringify({name,status}));
+    }));
+  })(),
+]);
+for(const x of work) if(x.status==='rejected') console.error(x.reason?.message);
+assert(work.every(x=>x.status==='fulfilled'),'release preflight incomplete');

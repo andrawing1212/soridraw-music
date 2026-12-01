@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { activeWriters1521, preparedModuleHashes1521 } from './curated-active-writers-1521.mjs';
-import { activation477 } from '../verify-477-curated-active-writer-gate.mjs';
+import { activation477, live477 } from '../verify-477-curated-active-writer-gate.mjs';
 
 const marker = 'curated_write_version';
 const triggerNames = ['curated1521_pick_insert', 'curated1521_pick_update', 'curated1521_pick_delete', 'curated1521_track_update'];
@@ -66,6 +66,9 @@ export function assertCuratedStage1521(stage, observed) {
       assert(prepared && readersOff && compatible && guards === 'exact' && observed.canonicalParityVerified === true,
         'reader activation requires compatible writers and exact parity');
       activation477(observed.app477Records ?? [], observed.app477Proof);
+      assert(observed.app477Records.every(record => observed.workers.some(worker =>
+        worker.name === record.worker && worker.version === record.versionId)),
+      'Writer changed since the rollout delivery and parity observations');
       break;
     case 'relax':
       assert(prepared && readersOff && guards === 'exact', 'disable and verify all readers before relaxing');
@@ -77,4 +80,12 @@ export function assertCuratedStage1521(stage, observed) {
     default:
       throw Error('Unknown curated rollout stage');
   }
+}
+
+// Invoke immediately before the first Reader transition. The existing rollout
+// observations still cover projection parity and delivery. This verifier
+// supplies the live commit-boundary proof without issuing any service writes.
+export async function verifyCuratedReaderTransition1521(observed) {
+  const { records, proof } = await live477({ shadow: true });
+  assertCuratedStage1521('activateReader', { ...observed, app477Records: records, app477Proof: proof });
 }

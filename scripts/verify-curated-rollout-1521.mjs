@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { verifyCommitFenceCatalog477 } from './verify-477-curated-active-writer-gate.mjs';
 import { activeWriters1521, preparedModuleHashes1521 } from './lib/curated-active-writers-1521.mjs';
 import { assertCuratedStage1521 as stage, sqlStages1521 as sql } from './lib/curated-cutover-plan-1521.mjs';
 
@@ -55,6 +56,25 @@ function verifyProductionCatalog(path) {
     const install = (statements) => db.exec('BEGIN;\n' + statements.join(';\n') + ';\nCOMMIT;');
     install(sql.prepare);
     install(sql.enforce);
+    // The exact SQLite-generated ALTER/trigger definitions are the same
+    // catalog format returned by the fixed D1 metadata SELECT.
+    const installed = db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name LIKE 'curated1521_%'").all();
+    const observed = rows.map(row => {
+      if (row.type !== 'table' || !['tracks', 'curated_picks'].includes(row.name)) return row;
+      return { ...row, sql: db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(row.name).sql };
+    }).concat(installed);
+    // SQLite's ORDER BY uses binary order for these schema names.
+    observed.sort((a,b) => {
+      const left = a.type + ':' + a.name, right = b.type + ':' + b.name;
+      return left < right ? -1 : Number(left > right);
+    });
+    verifyCommitFenceCatalog477(observed, sql);
+    assert.throws(() => verifyCommitFenceCatalog477(observed.filter(r => r.name !== 'curated1521_pick_delete'), sql),
+      /LIVE_COMMIT_FENCE_INCOMPLETE/);
+    assert.throws(() => verifyCommitFenceCatalog477(observed.map(r => r.name === 'curated1521_pick_delete'
+      ? { ...r, sql: r.sql.replace('>= 0', '> 0') } : r), sql), /LIVE_COMMIT_TRIGGER_DRIFT/);
+    assert.throws(() => verifyCommitFenceCatalog477(observed.filter(r => r.name !== 'idx_tracks_owner_source'), sql),
+      /LIVE_ORIGINAL_CATALOG_DRIFT/);
     const beforeStale = revision();
     for (const [statement, param, error] of stale)
       assert.throws(() => param === null ? statement.run() : statement.run(param), error);
@@ -116,7 +136,7 @@ const records = ['PREVIEW', 'TEST', 'PRODUCTION'].map((name) => ({ name, compati
 assert.throws(() => stage('activateReader', { ...enforced, app477Records: records, app477Proof: {
   verifiedByIndependentLiveDrain: true, evidenceId: 'unverified-operator-claim',
   activeVersionIds: Object.fromEntries(records.map(({ name, versionId }) => [name, versionId])),
-} }), /INDEPENDENT_DRAIN_PROOF_VERIFIER_NOT_IMPLEMENTED/);
+} }), /LIVE_COMMIT_FENCE_EVIDENCE_UNTRUSTED/);
 assert.throws(() => stage('relax', { ...enforced, workers: [{ ...workers[0], sharedReader: true }, ...workers.slice(1)] }));
 assert.throws(() => stage('rollbackWriter', enforced));
 stage('relax', enforced);

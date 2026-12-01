@@ -1,6 +1,6 @@
-## PR #1521 관리자 추천곡 전용 버킷 생성 · 운영 전환 보류 (2026-12-02 KST)
+## PR #1521 관리자 추천곡 APP477 운영 검증 경로 연결 · 전환 보류 (2026-12-02 KST)
 
-운영 전용 Private Standard R2 버킷 `soridraw-profile-media-production-curated`를 생성했습니다. PREVIEW·PRODUCTION의 실제 활성 모듈을 바탕으로 APP468 기존 예약 복구 및 전용 캐시 후보를 통합하고 격리 검증했습니다. 정본 표시본 초기화와 Worker 바인딩 적용은 대기 중이며, APP477의 Reader 판정은 HOLD입니다. [전환·검증 기록](CURATED_1521_ROW_FENCE_RELEASE.md)
+수정된 APP478 CI가 통과했습니다. APP477은 고정 운영 D1의 실제 차단 DDL과 승인된 Writer 버전을 읽기 전용으로 확인하며, 기존 Reader 전환 검사는 그 증거만 받습니다. 전용 R2를 재사용합니다. 운영 D1 차단이 아직 설치되지 않았고 Worker 배포 및 Reader 전환은 대기 중입니다. [전환·검증 기록](CURATED_1521_ROW_FENCE_RELEASE.md)
 
 ## CURRENT — PREVIEW and PROD manifest parity active PASS / real-device verification and Hosting pending (2026-11-25 KST)
 

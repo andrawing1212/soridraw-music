@@ -205,7 +205,7 @@ assert.throws(()=>activation477(healthy,null),/OLD_INFLIGHT_RETIREMENT_UNPROVEN/
 assert.throws(()=>activation477(healthy,{
   verifiedByIndependentLiveDrain:true,evidenceId:'unverified-operator-claim',
   activeVersionIds:Object.fromEntries(healthy.map(s=>[s.name,s.versionId])),
-}),/INDEPENDENT_DRAIN_PROOF_VERIFIER_NOT_IMPLEMENTED/);
+}),/LIVE_COMMIT_FENCE_EVIDENCE_UNTRUSTED/);
 
 console.log('APP478_LIVE_ORIGIN_OWNERSHIP_AND_ISOLATED_R2_FIXTURES=PASS');
 console.log('APP479_ACTUAL_RUNTIME_API_SELECTION_OVERRIDE_REGRESSION=PASS');

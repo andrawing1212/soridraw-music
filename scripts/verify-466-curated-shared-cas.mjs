@@ -6,6 +6,7 @@ import {
   canonicalCuratedIds466,
   visibleCuratedIds466,
   matchesCanonicalCurated466,
+  readCanonicalCurated466,
   reconcileCuratedShared466,
   getCuratedShared466,
 } from '../cloudflare/explore-worker/runtime/curated-shared-canonical-466.mjs';
@@ -24,16 +25,17 @@ for(const required of [
   'handleCuratedSharedPublic466(request, env, ctx)',
   'readCuratedShared466(request, env, ctx)',
   'refreshCuratedShared466(request, env, ctx, [id])',
-  'syncCuratedPublicationResults307(request, env, results307, ctx)',
+  'syncCuratedPublicationResults307(request, env, results307, ctx, curatedRepairTicket468?.trackIds)',
   "CURATED_SHARED_CONCURRENT_CHANGE_466",
   'EDGE-SHARED-CURATED-BODY-466',
 ]) assert(entry466.includes(required),'Missing shared v466 guarded integration: '+required);
 assert(!entry466.includes("env?.SORIDRAW_CURATED_SHARED_V466 = '1'"),'Activation must not be implicit');
 console.log('CURATED_SHARED_466_RUNTIME_FEATURE_OFF_AND_LEGACY_SAFE=PASS');
 
-const row = (id, published=true, updatedAt=100) => ({
+const row = (id, published=true, updatedAt=100, title=id) => ({
   track_id:id,curator_role:'master',curator_uid:'',sort_order:0,updated_at:updatedAt,
   starts_at:null,ends_at:null,is_public:published?1:0,status:published?'published':'private',
+  track_title:published?title:null,
 });
 const track = async (id) => ({id,title:id});
 function gate() {
@@ -77,6 +79,19 @@ assert.equal(sharedCuratedEnabled466({PROFILE_MEDIA:{},DB:{},SORIDRAW_CURATED_SH
 assert.equal(sharedCuratedEnabled466({SORIDRAW_CURATED_SHARED_V466:'1'}),true,'ON with missing binding must fail closed, not silently fall back');
 assert.deepEqual(canonicalCuratedIds466([row('a'),row('b',false)]),['a','b']);
 assert.deepEqual(visibleCuratedIds466([row('a'),row('b',false)]),['a']);
+
+{
+  const canonical = [row('a'), row('b', false)];
+  const DB = { prepare(sql) {
+    assert.match(sql, /CASE WHEN t\.is_public=1 AND LOWER\(t\.status\)='published' THEN t\.title END AS track_title/);
+    assert.match(sql, /ORDER BY cp\.sort_order ASC,cp\.updated_at DESC,cp\.track_id ASC LIMIT 40/);
+    return { bind(...params) {
+      assert.deepEqual(params, ['soridraw', 1234, 1234]);
+      return { all: async () => ({ results: canonical }) };
+    } };
+  } };
+  assert.deepEqual(await readCanonicalCurated466({ DB }, 1234), canonical);
+}
 
 {
   const bucket=memoryR2(),env=envFor(bucket);
@@ -196,6 +211,46 @@ assert.deepEqual(visibleCuratedIds466([row('a'),row('b',false)]),['a']);
   });
   assert(forced.ok);
   assert.deepEqual(fetched,['b'],'publication detail change must refresh only targeted track');
+}
+
+{
+  // Title-only D1 changes are visible even when no publication event arrived.
+  const bucket=memoryR2(),env=envFor(bucket);
+  const original = [row('a'), row('b'), row('private', false)];
+  const resolveTrack = async id => ({ id, title: id, likeCount: 7, coverUrl: 'cover:' + id });
+  const first = await write(env, async () => original, resolveTrack);
+  const renamed = [row('a', true, 100, '새 제목'), ...original.slice(1)];
+  assert.equal(matchesCanonicalCurated466(renamed, first.snapshot), false);
+  const noDetailRead = async () => { throw Error('title-only repair must reuse existing media'); };
+  const result = await write(env, async () => renamed, noDetailRead);
+  assert(result.ok);
+  assert.deepEqual(result.snapshot.payload.data.items, [
+    { ...first.snapshot.payload.data.items[0], track: { ...first.snapshot.payload.data.items[0].track, title: '새 제목' } },
+    first.snapshot.payload.data.items[1],
+  ]);
+  assert((await write(env, async () => renamed, noDetailRead)).unchanged);
+  assert.equal(bucket.getPuts(), 2);
+}
+
+{
+  // A slow detail response can finish after a new title and privacy change
+  // commit, even before that second event updates R2. Never write the old body.
+  const bucket=memoryR2(),env=envFor(bucket);
+  let canonical = [row('a'), row('b')];
+  assert((await write(env, async () => canonical)).ok);
+  const started=gate(), resume=gate();
+  const delayed = reconcileCuratedShared466(env, async id => {
+    started.release();
+    await resume.promise;
+    return { id, title: 'unconfirmed detail' };
+  }, { readRows: async () => canonical, forceTrackIds: ['b'] });
+  await started.promise;
+  canonical = [row('a', true, 100, 'new title'), row('b', false)];
+  resume.release();
+  const repaired = await delayed;
+  assert(repaired.ok);
+  assert.deepEqual(repaired.snapshot.payload.data.items.map(({ track }) => [track.id, track.title]), [['a', 'new title']]);
+  assert.equal(bucket.getPuts(), 2, 'stale public body was never submitted to R2');
 }
 
 {

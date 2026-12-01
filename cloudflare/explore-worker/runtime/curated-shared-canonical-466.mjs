@@ -22,25 +22,34 @@ export const canonicalCuratedRowVersions466 = (rows) => rows.map((row) => [
   row?.starts_at ?? null, row?.ends_at ?? null,
 ]);
 
+const isVisibleCuratedRow466 = (row) =>
+  Number(row?.is_public) === 1 && String(row?.status || '').toLowerCase() === 'published';
+
 export const visibleCuratedIds466 = (rows) => rows
-  .filter((row) => Number(row?.is_public) === 1 && String(row?.status || '').toLowerCase() === 'published')
+  .filter(isVisibleCuratedRow466)
   .map((row) => String(row?.track_id || '').trim()).filter(Boolean);
 
 export function matchesCanonicalCurated466(rows, snapshot) {
   if (!snapshot || snapshot.schemaVersion !== 466 || snapshot.collection !== COLLECTION) return false;
   const memberIds = canonicalCuratedIds466(rows);
   const actualMemberIds = Array.isArray(snapshot.memberIds) ? snapshot.memberIds : [];
-  const visibleIds = visibleCuratedIds466(rows);
-  const payloadItems = snapshot.payload?.data?.items || [];
-  const actualVisibleIds = payloadItems.map((x) => String(x?.track?.id || '').trim());
+  const visibleTracks = rows.filter(isVisibleCuratedRow466)
+    .map((row) => [String(row.track_id || '').trim(), row.track_title]);
+  const payloadItems = snapshot.payload?.data?.items;
+  if (!Array.isArray(payloadItems) || visibleTracks.some(([, title]) => typeof title !== 'string')) return false;
+  const actualVisibleTracks = payloadItems.map((item) => [
+    String(item?.track?.id || '').trim(), item?.track?.title,
+  ]);
   return JSON.stringify(memberIds) === JSON.stringify(actualMemberIds)
-    && JSON.stringify(visibleIds) === JSON.stringify(actualVisibleIds)
+    && JSON.stringify(visibleTracks) === JSON.stringify(actualVisibleTracks)
     && JSON.stringify(canonicalCuratedRowVersions466(rows)) === JSON.stringify(snapshot.rowVersions);
 }
 
 export async function readCanonicalCurated466(env, now = Date.now()) {
   const sql = 'SELECT cp.track_id,cp.curator_uid,cp.curator_role,cp.sort_order,cp.starts_at,cp.ends_at,'
-    + 'cp.updated_at,t.is_public,t.status FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id '
+    + 'cp.updated_at,t.is_public,t.status,'
+    + "CASE WHEN t.is_public=1 AND LOWER(t.status)='published' THEN t.title END AS track_title "
+    + 'FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id '
     + 'WHERE cp.collection_key=? AND (cp.starts_at IS NULL OR cp.starts_at<=?) '
     + 'AND (cp.ends_at IS NULL OR cp.ends_at>?) '
     + 'ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40';
@@ -79,7 +88,7 @@ async function buildSnapshot466(rows, resolveTrack, previous = null, forceTrackI
   const previousById = new Map((previous?.payload?.data?.items || [])
     .map((item) => [String(item?.track?.id || '').trim(),item]));
   for (const row of rows) {
-    if (Number(row?.is_public) !== 1 || String(row?.status || '').toLowerCase() !== 'published') continue;
+    if (!isVisibleCuratedRow466(row)) continue;
     const trackId = String(row.track_id || '').trim();
     const previousItem = previousById.get(trackId);
     const priorRow = (previous?.rowVersions || []).find((x) => x[0] === trackId);
@@ -88,8 +97,10 @@ async function buildSnapshot466(rows, resolveTrack, previous = null, forceTrackI
       && JSON.stringify(priorRow) === JSON.stringify(currentRow);
     const track = reusable ? previousItem.track : await resolveTrack(trackId);
     if (!track || String(track.id || '').trim() !== trackId) throw Error('CURATED_466_DETAIL_NOT_READY');
+    if (typeof row.track_title !== 'string') throw Error('CURATED_466_TITLE_NOT_READY');
     items.push({
-      track,
+      // A title-only repair uses D1's title and retains the existing card's media and counts.
+      track: track.title === row.track_title ? track : { ...track, title: row.track_title },
       curation: {
         curatorUid: String(row.curator_uid || ''),
         curatorRole: String(row.curator_role || ''),
@@ -128,6 +139,9 @@ export async function reconcileCuratedShared466(env, resolveTrack, {
     if (before.snapshot && !forced.size && matchesCanonicalCurated466(rows, before.snapshot))
       return { ok: true, snapshot: before.snapshot, object: before.object, unchanged: true, reads: attempt + 1 };
     const next = await buildSnapshot466(rows, resolveTrack, before.snapshot, forced);
+    // Detail resolution can outlive a removal, privacy change or rename.
+    // Reject that candidate before placing it on the public R2 key.
+    if (!matchesCanonicalCurated466(await readRows(), next)) continue;
     const onlyIf = before.object
       ? { etagMatches: String(before.object.etag || '').trim() }
       : new Headers({ 'If-None-Match': '*' });
@@ -138,9 +152,10 @@ export async function reconcileCuratedShared466(env, resolveTrack, {
       customMetadata: { updatedAt: String(next.updatedAt) },
     });
     if (stored === null) continue;
-    if (!stored?.etag && !stored?.httpEtag) throw Error('CURATED_466_PUT_UNCONFIRMED');
+    const storedEtag = String(stored?.etag || '').trim();
+    if (!storedEtag) throw Error('CURATED_466_PUT_UNCONFIRMED');
     const after = await getCuratedShared466(env);
-    if (!after.object || !after.snapshot) continue;
+    if (!after.snapshot || String(after.object?.etag || '').trim() !== storedEtag) continue;
     if (matchesCanonicalCurated466(rows, after.snapshot)) {
       // A different environment can commit another curator mutation *after*
       // our bounded SELECT but before this successful R2 CAS. In that case

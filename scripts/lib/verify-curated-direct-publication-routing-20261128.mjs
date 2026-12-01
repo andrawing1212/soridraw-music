@@ -26,11 +26,11 @@ export async function verifyCuratedDirectPublicationRouting(source) {
   const pick={curatorUid:'admin',sortOrder:12};
   const confirmed={id,ownerUid:owner,title:'new',likeCount:0,stats:{likeCount:0},coverUrl:'cover'};
   const initial={schemaVersion:1,memberIds:[id,other],payload:{ok:true,data:{items:[{track:old,curation:pick},{track:{id:other,title:'other'},curation:{curatorUid:'admin',sortOrder:13}}]}}};
-  async function run({sourceId='song',actor=owner,auth=true,success=true,wrongResult=false,shared=false,shadow=true,method='POST',path='/v1/publications',requestBody,responseData}={}) {
+  async function run({sourceId='song',actor=owner,auth=true,success=true,wrongResult=false,shared=false,shadow=true,method='POST',path='/v1/publications',requestBody,responseData,removeSharedMember=false,refreshOk=true}={}) {
     const calls=[]; let saved=null;
     const bucket={get:async()=>({etag:'before',text:async()=>JSON.stringify(initial)}),put:async(key,text,options)=>{calls.push('put');saved=JSON.parse(text);if(shadow)assert.equal(options.onlyIf.etagMatches,'before');return {etag:'after'}}};
-    const getCuratedShared466=async()=>({object:{},snapshot:{memberIds:[id,other]}});
-    const refreshCuratedShared466=async(_r,_e,_c,ids)=>{calls.push('refresh:'+ids.join(','));return {ok:true}};
+    const getCuratedShared466=async()=>({object:{},snapshot:{memberIds:removeSharedMember&&calls.includes('base')?[other]:[id,other]}});
+    const refreshCuratedShared466=async(_r,_e,_c,ids)=>{calls.push('refresh:'+ids.join(','));return {ok:refreshOk}};
     const writer=new Function('sharedCuratedEnabled466','getCuratedShared466','refreshCuratedShared466','curatedBucket307','curatedWriterShadowEnabled471','SORIDRAW_CURATED_R2_KEY_307','SORIDRAW_CURATED_COLLECTION_307','clearCuratedEdge307',sync+'\nreturn syncCuratedPublicationResults307;')(
       ()=>shared,getCuratedShared466,refreshCuratedShared466,()=>bucket,()=>shadow,'curated-key','soridraw',async()=>calls.push('clear'));
     const stub={fetch:async(url,init)=>{const action=url.split('/').at(-1);calls.push(action);if(action==='reserve')assert.deepEqual(JSON.parse(init.body).trackIds,[id]);return Response.json({ok:true,data:{reserved:true,generation:42}})}};
@@ -67,6 +67,9 @@ export async function verifyCuratedDirectPublicationRouting(source) {
   assert.equal(legacy.saved.payload.data.items[0].track.likeCount,7);
   const shared=await run({shared:true,shadow:false});
   assert.deepEqual(shared.calls,['auth','reserve','base','confirm','refresh:'+id,'ack']);assert.equal(shared.saved,null);
+  const removedDuringPublication=await run({shared:true,shadow:false,removeSharedMember:true,refreshOk:false});
+  assert.deepEqual(removedDuringPublication.calls,['auth','reserve','base','confirm','refresh:'+id]);
+  assert.equal(removedDuringPublication.saved,null,'failed shared repair must retain its ticket');
   const batch=await run({path:'/v1/me/music-note-publications/batch',requestBody:{mutations:[{trackId:id}]},responseData:{results:[{ok:true,trackId:id,status:'public',snapshotItem:confirmed}]}});
   assert.deepEqual(batch.calls,['auth','reserve','base','confirm','put','clear','refresh:'+id,'ack']);
   const visibility=await run({method:'PATCH',path:'/v1/tracks/'+id+'/visibility',responseData:{trackId:id,isPublic:false}});

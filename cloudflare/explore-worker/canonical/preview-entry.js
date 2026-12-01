@@ -820,15 +820,19 @@ async function writeCuratedSnapshot307(request, env, ctx, trackId, promoted, cur
 }
 
 // SORIDRAW_CURATED_PUBLICATION_TARGETED_SYNC_307_20261003
-async function syncCuratedPublicationResults307(request, env, results, ctx) {
+async function syncCuratedPublicationResults307(request, env, results, ctx, reservedTrackIds = []) {
   if (sharedCuratedEnabled466(env)) {
-    if (!Array.isArray(results) || !results.some((item) => item?.ok === true)) return;
+    const successful = Array.isArray(results) ? results.filter((item) => item?.ok === true) : [];
+    if (!successful.length && !reservedTrackIds.length) return;
     const current = await getCuratedShared466(env);
-    const memberSet = new Set(current.snapshot?.memberIds || []);
-    if (!results.some((item) => memberSet.has(String(item?.trackId || '').trim()))) return;
-    const changedIds = results.filter((item) => item?.ok === true)
+    if (current.object && !current.snapshot) throw Error('CURATED_REPAIR_CORRUPT_SHARED_OBJECT_468');
+    // A concurrent list update can remove a reserved ID from R2. The repair
+    // still has to check current D1 before acknowledging that reservation.
+    const memberSet = new Set([...(current.snapshot?.memberIds || []), ...reservedTrackIds]);
+    const changedIds = successful
       .map((item) => String(item?.trackId || '').trim())
       .filter((id) => memberSet.has(id));
+    if (!changedIds.length && !reservedTrackIds.length) return;
     const next = await refreshCuratedShared466(request, env, ctx, changedIds);
     if (!next.ok) throw Error('CURATED_SHARED_PUBLICATION_REPAIR_FAILED_466');
     return;
@@ -3692,6 +3696,7 @@ export default {
           curatedRepairTicket468 = {
             stub: stub468,
             generation: Number(payload468.data.generation || 0),
+            trackIds: affected468,
             directTrackId20261128: isDirectMusicNotePublication20261128 ? affected468[0] : null,
           };
         }
@@ -3789,7 +3794,7 @@ export default {
           if (result20261128?.ok !== true || result20261128.trackId !== curatedRepairTicket468.directTrackId20261128 || String(result20261128.snapshotItem?.id || "").trim() !== result20261128.trackId)
             throw Error("CURATED_DIRECT_CONFIRMED_RESULT_PENDING_20261128");
         }
-        await syncCuratedPublicationResults307(request, env, results307, ctx);
+        await syncCuratedPublicationResults307(request, env, results307, ctx, curatedRepairTicket468?.trackIds);
         if (curatedWriterShadowEnabled471(env) && curatedRepairTicket468) {
           // Existing per-origin v307 snapshot remains the user-visible
           // source until all active writers can maintain the shared R2.

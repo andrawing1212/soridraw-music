@@ -1,7 +1,84 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { activeWriters1521, preparedModuleHashes1521 } from './lib/curated-active-writers-1521.mjs';
 import { assertCuratedStage1521 as stage, sqlStages1521 as sql } from './lib/curated-cutover-plan-1521.mjs';
+
+// Reproduce the APP477 commit-boundary argument against the observed catalog.
+// Auxiliary tables come from the existing migration; no real rows are used.
+function verifyProductionCatalog(path) {
+  const catalog = readFileSync(path);
+  assert.equal(createHash('sha256').update(catalog).digest('hex'),
+    '7b3f779af0fe97dc96e1ae09bb775832dbcd97c3e74d38bf405d748277b9881d',
+    'Catalog differs from the read-only production observation in run 46720514332');
+  const rows = JSON.parse(catalog);
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=OFF;');
+    const migration = readFileSync(new URL(
+      '../cloudflare/explore-worker/migrations/20260910_01_explore_derived_state.sql', import.meta.url), 'utf8');
+    db.exec(migration.slice(0, migration.indexOf('CREATE TRIGGER')));
+    db.exec("CREATE TABLE explore_shared_revision(scope TEXT PRIMARY KEY,revision INTEGER,updated_at INTEGER); INSERT INTO explore_shared_revision VALUES('global', 0, 0);");
+    for (const name of ['tracks', 'track_stats', 'curated_picks'])
+      db.exec(rows.find((row) => row.type === 'table' && row.name === name).sql);
+    for (const row of rows.filter((row) => (row.type === 'index' || row.type === 'trigger') && row.sql
+        && !['likes', 'public_folder_tracks'].includes(row.tbl_name))) db.exec(row.sql);
+
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_list('curated_picks')").all()
+      .map((r) => [r.table, r.from, r.to, r.on_delete]), [['tracks', 'track_id', 'id', 'CASCADE']]);
+    const at = 1800000000000;
+    const insertTrack = db.prepare("INSERT INTO tracks(id,owner_uid,source_type,source_id,title,suno_url_primary,published_at,created_at,updated_at) VALUES(?,'owner','music_note',?,'title','fixture',?,?,?)");
+    for (const id of ['old', 'new', 'ordinary']) insertTrack.run(id, id, at, at, at);
+    db.exec("INSERT INTO track_stats(track_id,like_count,updated_at) VALUES('new',7,0);");
+    const add = db.prepare("INSERT INTO curated_picks(collection_key,track_id,curator_uid,curator_role,created_at,updated_at) VALUES('soridraw',?,'owner','admin',1,1)");
+    add.run('old');
+    add.run('new');
+    const totalChanges = () => db.prepare('SELECT total_changes() AS n').get().n;
+    const revision = () => db.prepare("SELECT revision AS n FROM explore_shared_revision WHERE scope='global'").get().n;
+    const legacyDelete = db.prepare("DELETE FROM curated_picks WHERE collection_key='soridraw' AND track_id=?");
+    const before = [totalChanges(), revision()];
+    legacyDelete.run('old');
+    assert.deepEqual([totalChanges() - before[0], revision() - before[1]], [2, 1]);
+    add.run('old');
+
+    // A legacy request can construct its statement before the guards are
+    // installed. Executing it afterwards must use the live SQLite schema.
+    const stale = [
+      [add, 'ordinary', /STALE_PICK_INSERT/],
+      [db.prepare("UPDATE curated_picks SET sort_order=5 WHERE track_id='new'"), null, /STALE_PICK_UPDATE/],
+      [legacyDelete, 'new', /STALE_PICK_DELETE/],
+      [db.prepare("UPDATE tracks SET title='stale',is_public=0 WHERE id='new'"), null, /STALE_TRACK_UPDATE/],
+      [db.prepare("DELETE FROM tracks WHERE id='new'"), null, /STALE_PICK_DELETE/],
+      [db.prepare("INSERT OR REPLACE INTO tracks(id,owner_uid,source_type,source_id,suno_url_primary,published_at,created_at,updated_at) VALUES('new','owner','music_note','new','fixture',0,0,0)"), null, /STALE_PICK_DELETE/],
+    ];
+    const install = (statements) => db.exec('BEGIN;\n' + statements.join(';\n') + ';\nCOMMIT;');
+    install(sql.prepare);
+    install(sql.enforce);
+    const beforeStale = revision();
+    for (const [statement, param, error] of stale)
+      assert.throws(() => param === null ? statement.run() : statement.run(param), error);
+    assert.equal(revision(), beforeStale);
+    db.exec("UPDATE tracks SET title='ordinary saved' WHERE id='ordinary';");
+    db.exec("UPDATE tracks SET title='reserved saved',curated_write_version=curated_write_version+1 WHERE id='new';");
+    const beforeNew = [totalChanges(), revision()];
+    db.exec("UPDATE curated_picks SET curated_write_version=-curated_write_version-1 WHERE track_id='new' AND collection_key='soridraw';");
+    const cost = [totalChanges() - beforeNew[0], revision() - beforeNew[1]];
+    assert.deepEqual(cost, [4, 2]);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM curated_picks WHERE track_id='new'").get().n, 0);
+    assert.deepEqual(Object.values(db.prepare("SELECT title,suno_url_primary FROM tracks WHERE id='new'").get()), ['reserved saved','fixture']);
+    assert.equal(db.prepare("SELECT like_count AS n FROM track_stats WHERE track_id='new'").get().n, 7);
+    console.log('APP477_COMMIT_FENCE_CATALOG_REPLAY=PASS legacy_remove_changes=2 legacy_revision_steps=1 compatible_remove_changes=4 compatible_revision_steps=2');
+  } finally {
+    db.close();
+  }
+}
+
+if (process.argv[2] === '--production-catalog') {
+  assert(process.argv[3], 'Pass the catalog JSON from the approved metadata observation');
+  verifyProductionCatalog(process.argv[3]);
+  process.exit(0);
+}
 
 const workers = activeWriters1521.map(({ name }) => ({ name, sharedReader: false, readyFlag: false,
   singleActive: true, activeModuleSha256: preparedModuleHashes1521[name], writerDeliveryVerified: true, writerShadow: true, shadowBindingsVerified: true }));

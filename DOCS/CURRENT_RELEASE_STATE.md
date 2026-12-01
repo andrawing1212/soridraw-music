@@ -1,6 +1,6 @@
-## PR #1521 관리자 추천곡 전환 후보 검증 · 운영 전환 보류 (2026-12-02 KST)
+## PR #1521 관리자 추천곡 운영 D1 대조 · 운영 전환 보류 (2026-12-02 KST)
 
-세 활성 Worker의 후보와 APP468 예약 없는 쓰기 경쟁 차단을 검증했습니다. 원자 삭제 선행, Writer shadow, 구버전 쓰기 차단, 목록 복구 및 롤백 조건은 [전환 절차](CURATED_1521_ROW_FENCE_RELEASE.md)에 기록했습니다. PRODUCTION 표시 캐시·재처리 대상과 APP477 종료 증거 검증이 남았습니다. 이번 작업은 운영 D1 변경·배포·플래그 전환 없이 종료했습니다. [세 후보 격리 검증](https://github.com/andrawing1212/soridraw-music/actions/runs/46718260392)
+운영 D1 카탈로그를 읽기 전용으로 대조하고 실제 DDL의 격리 재현에서 구버전 커밋 차단과 원자 삭제를 확인했습니다. 운영의 공유 리비전 트리거를 포함하면 추천 해제는 SQLite 2→4 변경 행입니다. R2 전체 목록에는 APP477에 맞는 운영 전용 캐시가 없고, PREVIEW 스케줄러는 PRODUCTION v307을 복구하지 못합니다. 운영 전환 판정은 HOLD입니다. [전환 절차와 검증 근거](CURATED_1521_ROW_FENCE_RELEASE.md)
 
 ## CURRENT — PREVIEW and PROD manifest parity active PASS / real-device verification and Hosting pending (2026-11-25 KST)
 

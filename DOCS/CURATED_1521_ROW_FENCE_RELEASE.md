@@ -29,3 +29,19 @@ APP468이 반환한 예약 세대와 곡 ID 배열을 확인합니다. 같은 �
 [Actions #46718260392](https://github.com/andrawing1212/soridraw-music/actions/runs/46718260392)에서 정확한 세 활성 번들로 후보를 생성하고, 각 후보에서 추출한 공개 상태 저장 함수와 예약 검사를 메모리 SQLite에서 실행했습니다. 예약 전 추천 추가, 다른 곡의 예약, 예약된 곡, 일반곡의 결과와 버전을 확인했습니다. 후보 SHA-256은 scripts/lib/curated-active-writers-1521.mjs에 고정했습니다. 운영 HTTP 요청, 운영 D1 실행, 실기기 목록 일치는 이 시험의 범위 밖입니다.
 
 혼합 배치의 두 SQL 경로는 로컬 격리 시험에서 추가 확인했습니다. 예약된 곡의 제목을 먼저 수정한 뒤 예약을 받지 못한 추천곡에서 거절되면 해당 배치의 제목 및 버전 변경이 함께 롤백됩니다. 승인 검토 시 생성한 모듈에 대해 `node scripts/verify-curated-reservation-race-1521.mjs <후보-모듈>`을 사용할 수 있습니다. 전환 및 복구 순서는 `node scripts/verify-curated-rollout-1521.mjs`로 검사합니다.
+
+## 운영 D1 대조와 APP477 커밋 경계 증거
+
+[Actions #46720514332](https://github.com/andrawing1212/soridraw-music/actions/runs/46720514332)의 `CURATED_SCHEMA=` 로그는 고정 공유 D1의 `sqlite_schema` 메타데이터 SELECT 결과입니다. `curated_picks`의 복합 기본 키와 `tracks(id) ON DELETE CASCADE`를 확인했습니다. 운영에는 QA에 없던 추천 행의 INSERT·UPDATE·DELETE 공유 리비전 트리거가 있습니다. 기존 두 버전 열과 신규 차단 트리거는 아직 운영에 설치되지 않았습니다.
+
+기존 검증 스크립트에 `node scripts/verify-curated-rollout-1521.mjs --production-catalog <catalog.json>`을 추가했습니다. 로그의 `CURATED_SCHEMA=` 뒤 JSON 한 줄을 개행과 함께 저장하면 됩니다. 스크립트는 이 관측값의 SHA-256을 확인한 후 메모리 SQLite에서만 실행합니다. 실제 테이블, 인덱스, 관련 트리거와 합성 행을 사용했습니다. 스키마 변경 전 준비한 구버전 추천 추가·순서 변경·삭제, 곡 제목·공개 변경, FK 연쇄 삭제 및 REPLACE가 차단 설치 후 모두 거절됐습니다. 예약 버전으로 저장하고 원자적으로 추천을 해제하는 경로는 성공했고 좋아요·미디어를 보존했습니다.
+
+추천 1곡 해제는 격리 SQLite에서 기존 2행 및 리비전 +1, 후보 4행 및 리비전 +2였습니다. 음수 표식 UPDATE와 후속 DELETE가 운영 트리거를 각각 실행하기 때문입니다. 이 값은 SQLite의 `total_changes()`와 합성 리비전 차이이며, D1 청구 행수 관측은 기존 독립 QA 실행에 해당합니다.
+
+APP477의 배포 판정은 계속 HOLD입니다. 격리 재현은 D1 커밋 경계의 동등성 근거로 사용합니다. 실제 Reader 개방 시에는 동일한 운영 DB에 해당 DDL이 정확히 설치됐는지, 세 활성 Writer가 승인 후보인지, 각 복구 경로가 올바른 캐시에 도달하는지를 신뢰할 수 있는 운영 조회로 확인해야 합니다. 적용 전 로그나 운영자 입력을 실제 설치 증거로 사용할 수 없습니다.
+
+## PRODUCTION 표시 캐시와 PREVIEW 스케줄러
+
+[Actions #46721073178](https://github.com/andrawing1212/soridraw-music/actions/runs/46721073178)에서 운영 계정의 R2 버킷 7개 전체를 확인했습니다. APP477이 요구하는 운영 전용 캐시 이름에 해당하는 버킷은 없습니다. 활성 PRODUCTION의 진입 모듈은 예약·확정·완료 요청을 실제로 PREVIEW의 스케줄러에 연결합니다. PREVIEW 알람은 자신의 환경 설정으로 v307을 복구하므로, 예약 성공만으로 PRODUCTION v307 복구가 되었다고 판단할 수 없습니다.
+
+기존 저장소와 스케줄러만 사용하는 범위에서는 APP477이 요구하는 캐시 격리와 PRODUCTION의 대상별 재처리를 모두 충족할 수 없습니다. 운영 전용 캐시 목적지가 확보되면 기존 PREVIEW APP468 큐를 재사용하고, 장애 재처리가 PRODUCTION v307에 도달한 뒤에만 해당 예약 세대를 완료하는지 확인해야 합니다. 이 조건이 충족되기 전에는 Writer shadow 및 Reader 전환이 보류됩니다.

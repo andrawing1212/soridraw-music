@@ -19,26 +19,36 @@ async function get(path) {
 }
 
 
-async function schema() {
-  // D1 REST uses POST for this one metadata SELECT. No catalog/data mutation.
-  const sql = "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE (tbl_name IN ('tracks','curated_picks','track_stats') AND type IN ('table','index','trigger')) OR (type='trigger' AND (LOWER(sql) LIKE '%curated_picks%' OR LOWER(sql) LIKE '%tracks%')) ORDER BY type,name";
-  const response = await fetch(account + '/d1/database/' + canonicalDb + '/query', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({sql}),
-  });
-  assert(response.ok, 'D1 schema SELECT HTTP ' + response.status);
-  const doc = await response.json();
-  const rows = doc.result?.[0]?.results;
-  assert(doc.success === true && doc.result.length === 1 && doc.result[0].success === true && Array.isArray(rows));
-  assert(['tracks','curated_picks','track_stats'].every(name => rows.some(row => row.type === 'table' && row.name === name)));
-  console.log('CURATED_SCHEMA=' + JSON.stringify(rows));
-}
-async function buckets() {
-  const list = await get('/r2/buckets?per_page=100');
-  assert(Array.isArray(list?.buckets), 'R2 bucket inventory');
-  console.log('CURATED_BUCKETS=' + JSON.stringify(list.buckets.map(b => b.name).filter(n => /^soridraw-(?:profile-media|explore)/.test(n))));
-}
-const results = await Promise.allSettled([schema(), buckets()]);
-for (const value of results) if (value.status === 'rejected') console.error(value.reason.message);
-assert(results.every(value => value.status === 'fulfilled'), 'read-only preflight evidence incomplete');
+
+import { createHash } from 'node:crypto';
+
+const result = await fetch(account + '/r2/buckets?per_page=100', {
+  method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000),
+  headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+});
+assert(result.ok, 'R2 inventory HTTP ' + result.status);
+const payload = await result.json();
+const names = payload.result?.buckets?.map(x => x.name);
+assert(payload.success && Array.isArray(names) && names.length < 100 &&
+    !payload.result?.cursor && !payload.result_info?.cursor &&
+    payload.result_info?.is_truncated !== true && payload.result?.is_truncated !== true &&
+    Number(payload.result_info?.total_pages ?? 1) === 1, 'R2 inventory pagination unresolved');
+const eligible = names.filter(n => /^soridraw-profile-media-[a-z0-9-]+$/.test(n) && n.includes('prod'));
+console.log('R2_BUCKET_INVENTORY_COMPLETE=' + names.length + ' APP477_PRODUCTION_MATCHES=' + JSON.stringify(eligible));
+
+const version = '7597cf2c-02ff-44f9-83b3-24a9c1fa3e3e';
+const snapshot = await get('/workers/workers/soridraw-explore-api/versions/' + version + '?include=modules');
+assert.equal(snapshot.id,version);
+const module = snapshot.modules.find(x => x.name === 'production-main.mjs');
+const text = Buffer.from(module.content_base64,'base64').toString('utf8');
+assert.equal(createHash('sha256').update(text).digest('hex'),'d3ac4acff3dda96da1bb893afe3396d72694bea6209f52e3fe2c5adf9dd94e1c');
+const matches = snapshot.modules.map(mod => {
+  const body = Buffer.from(mod.content_base64,'base64').toString('utf8');
+  return {module:mod.name,
+    projectsShared:body.includes('RELEASE_SHARED_LIKE_SCHEDULER') && body.includes('EXPLORE_LIKE_BATCH_SCHEDULER') && body.includes('composeSharedScheduler'),
+    routesRepair:body.includes('/curated-repair-468/reserve') && body.includes('/curated-repair-468/ack'),
+    composesProduction: /composeSharedScheduler\s*\(\s*[\w$]+\s*\)/.test(body),
+  };
+});
+console.log('PRODUCTION_SCHEDULER_SOURCE=' + JSON.stringify(matches.filter(x => x.projectsShared || x.composesProduction)));
+assert(matches.some(x => x.projectsShared && x.routesRepair) && matches.some(x => x.composesProduction), 'scheduler composition unresolved');

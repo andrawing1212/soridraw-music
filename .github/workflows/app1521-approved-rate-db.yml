@@ -1,4 +1,4 @@
-name: APP1521 approved schema preparation and compatible Writer cutover
+name: APP1521 approved cross-cache ACK inactive staging
 on:
   push:
     branches: [audit/app508-curated-authority-readonly-20261201]
@@ -16,13 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 978c4dfa859284e664fbcf5706c443d67fade94f
+          ref: ff9f7184ff0b904d5aaa6d560fd6b33250da339e
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Prepare additive schema and switch exact staged Writers with rollback
+      - run: node scripts/verify-curated-rollout-1521.mjs
+      - name: Stage only two exact ACK candidates with flags OFF
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -30,82 +31,45 @@ jobs:
           import assert from 'node:assert/strict';
           import {createHash} from 'node:crypto';
           import {isDeepStrictEqual} from 'node:util';
-          import {activeWriters1521,preparedModuleHashes1521} from './scripts/lib/curated-active-writers-1521.mjs';
-          import {assertCuratedStage1521 as stage,sqlStages1521 as sql} from './scripts/lib/curated-cutover-plan-1521.mjs';
+          import {activeWriters1521,preparedModuleHashes1521,patchCuratedCrossCacheAck1521} from './scripts/lib/curated-active-writers-1521.mjs';
+          import {sqlStages1521 as sql} from './scripts/lib/curated-cutover-plan-1521.mjs';
           import {bindings477} from './scripts/verify-477-curated-active-writer-gate.mjs';
           import {sameStagedWorkerRuntime660} from './scripts/lib/owner-follow-general660.mjs';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
           const token=process.env.CF_TOKEN;
           assert(token&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_RUN_ATTEMPT==='1');
           const db='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
-          const rates=['aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f','31817dbd-d06e-415e-9bc0-5553b0f5dc43','efdba2b4-ddab-43be-aa08-0f211b080622'];
-          const targets=activeWriters1521.map((p,i)=>({...p,stage:['PREVIEW','TEST','PRODUCTION'][i],fresh:['88746c74-249b-44f0-8588-5f8c86871be5','ac1899f1-9e5e-4077-80b9-c0e41f483c5a','1057e79b-ff23-446c-91cf-b4951a716fe0'][i],rateDb:rates[i],origin:['https://preview.soridraw.com','https://test.soridraw.com','https://soridraw.com'][i]}));
-          const flags=['SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
-          const cache='soridraw-profile-media-production-curated';
-          const cacheName='CURATED_PRODUCTION_CACHE_1521';
-          const hash=b=>createHash('sha256').update(b).digest('hex');
-          const bytes=m=>Buffer.from(m.content_base64,'base64');
-          const id=b=>b?.id??b?.database_id??b?.uuid;
-          const path=t=>'/workers/scripts/'+t.name;
           const queryPath='/d1/database/'+db+'/query';
           const catalogQuery="SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE (tbl_name IN ('tracks','curated_picks','track_stats') AND type IN ('table','index','trigger')) OR (type='trigger' AND (LOWER(sql) LIKE '%curated_picks%' OR LOWER(sql) LIKE '%tracks%')) ORDER BY type,name";
           const baseline='7b3f779af0fe97dc96e1ae09bb775832dbcd97c3e74d38bf405d748277b9881d';
+          const targets=activeWriters1521.map((p,i)=>({...p,stage:['PREVIEW','TEST','PRODUCTION'][i],current:['88746c74-249b-44f0-8588-5f8c86871be5','ac1899f1-9e5e-4077-80b9-c0e41f483c5a','1057e79b-ff23-446c-91cf-b4951a716fe0'][i],currentHash:['cc87399fab6416f01cd356ca950e9cdbe88409349dd2fe914eab429f2481478b','897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3','f9a2aed2e140fcd37e0343532e8ff2b8bc10c3f48e9522465756f7ff2da43384'][i],main:['preview-entry.mjs','worker.js','entry.mjs'][i],rateDb:['aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f','31817dbd-d06e-415e-9bc0-5553b0f5dc43','efdba2b4-ddab-43be-aa08-0f211b080622'][i],origin:['https://preview.soridraw.com','https://test.soridraw.com','https://soridraw.com'][i]}));
+          const changed=targets.filter(t=>t.stage!=='TEST');
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          const bytes=m=>Buffer.from(m.content_base64,'base64');
+          const path=t=>'/workers/scripts/'+t.name;
+          const upload=t=>'/workers/workers/'+t.name+'/versions?deploy=false';
+          const staged=new Map();
           async function cf(p,body){
-           if(body){
-             if(p===queryPath)assert((typeof body.sql==='string'&&/^SELECT\b/.test(body.sql))||isDeepStrictEqual(body,{batch:sql.prepare.map(sql=>({sql}))}),'only approved prepare or SELECT allowed');
-             else {const t=targets.find(t=>p===path(t)+'/deployments');assert(t&&body.versions?.length===1&&[t.version,t.fresh].includes(body.versions[0].version_id)&&body.versions[0].percentage===100,'only approved exact deployments allowed');}
-           }
-           const r=await fetch(root+p,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-           const j=await r.json().catch(()=>null);assert(r.ok&&j?.success===true,'Cloudflare HTTP '+r.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));return j.result;
+            if(body){
+              if(p===queryPath)assert(typeof body.sql==='string'&&/^SELECT\b/.test(body.sql)&&!body.sql.includes(';'),'read-only SELECT required');
+              else assert(changed.some(t=>p===upload(t)),'only two approved inactive version uploads allowed');
+            }
+            const r=await fetch(root+p,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+            const j=await r.json().catch(()=>null);assert(r.ok&&j?.success===true,'Cloudflare HTTP '+r.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));return j.result;
           }
           async function select(statement,params){
-           const a=await cf(queryPath,{sql:statement,...(params?{params}:{})});assert(a?.length===1&&a[0].success===true&&Number(a[0].meta?.rows_written)===0,'read-only SQL failed');return a[0].results;
+           const a=await cf(queryPath,{sql:statement,...(params?{params}:{})});
+           assert(a?.length===1&&a[0].success===true&&Number(a[0].meta?.rows_written)===0,'read-only SQL failed');return a[0].results;
           }
-          async function active(t){const a=await cf(path(t)+'/deployments?per_page=1');const v=a.deployments?.[0]?.versions;assert(v?.length===1&&Number(v[0].percentage)===100,'unexpected traffic '+t.name);return v[0].version_id}
-          async function schedule(t){const s=await cf(path(t)+'/schedules');assert(Array.isArray(s.schedules));return s.schedules.map(x=>x.cron).sort()}
+          async function active(t){const a=await cf(path(t)+'/deployments?per_page=1');const v=a.deployments?.[0]?.versions;assert(v?.length===1&&Number(v[0].percentage)===100,'unexpected traffic '+t.name);return v[0].version_id;}
+          async function schedule(t){const s=await cf(path(t)+'/schedules');assert(Array.isArray(s.schedules));return s.schedules.map(x=>x.cron).sort();}
           async function snapshot(t,v){
            const [m,b]=await Promise.all([cf(path(t)+'/versions/'+v),cf('/workers/workers/'+t.name+'/versions/'+v+'?include=modules')]);
            assert(m.id===v&&b.id===v,'version identity');const bindings=m.resources?.bindings,runtime=m.resources?.script_runtime,modules=b.modules;
-           assert(Array.isArray(bindings)&&Array.isArray(modules)&&runtime,'version metadata');return {bindings,runtime,modules};
-          }
-          function off(bs){return flags.every(k=>{const x=bs.find(b=>b.name===k);return !x||x.type==='plain_text'&&String(x.text??x.value)==='0'})}
-          function moduleHash(s,t){const m=s.modules.filter(x=>x.name===t.module);assert(m.length===1);return hash(bytes(m[0]))}
-          function checkCandidate(t,old,fresh){
-           assert(moduleHash(old,t)===t.sha256&&moduleHash(fresh,t)===preparedModuleHashes1521[t.name],'source drift');
-           assert(sameStagedWorkerRuntime660(old.runtime,fresh.runtime),'runtime drift');
-           assert(off(old.bindings)&&off(fresh.bindings),'flag drift');
-           const comp=s=>s.modules.filter(m=>m.name!==t.module).map(m=>[m.name,hash(bytes(m))]).sort((a,b)=>a[0].localeCompare(b[0]));
-           assert.deepEqual(comp(old),comp(fresh),'companion drift');
-           const added=fresh.bindings.filter(b=>!old.bindings.some(o=>o.name===b.name));
-           const names=t.stage==='PRODUCTION'?[cacheName,'RATE_DB']:t.stage==='PREVIEW'?[cacheName]:[];
-           assert.deepEqual(added.map(x=>x.name).sort(),names.sort(),'unexpected added bindings');
-           for(const b of old.bindings)assert.deepEqual(fresh.bindings.find(x=>x.name===b.name),b,'binding drift '+b.name);
-           bindings477({bindings:fresh.bindings},{name:t.stage,worker:t.name,rateDb:t.rateDb});
-          }
-          async function smoke(t){
-           const url='https://'+t.name+'.andrawing1212.workers.dev';
-           const probes=t.stage==='TEST'?[['/v1/curated-revision?collection=soridraw','GET',null]]:[['/v1/me/notifications/inbox','GET',null],['/v1/profiles/qa1521-no-real-user/follow','OPTIONS','PUT'],['/v1/me/likes/batch','OPTIONS','POST']];
-           const out=[];
-           for(const [p,method,requested] of probes){
-             const r=await fetch(url+p,{method,redirect:'error',headers:{Origin:t.origin,...(requested?{'Access-Control-Request-Method':requested,'Access-Control-Request-Headers':'authorization,content-type,x-firebase-appcheck'}:{})},signal:AbortSignal.timeout(15000)});
-             if(t.stage==='TEST'){
-               const body=await r.json();
-               assert(r.status===200&&body?.ok===true&&body?.data?.exists===true&&typeof body.data.revision==='string'&&body.data.revision,'TEST existing curated revision route');
-             }else assert(method==='OPTIONS'?[200,204].includes(r.status):[401,403].includes(r.status),'auth/CORS smoke '+t.name+' '+p+' '+r.status);
-             out.push([p,r.status,r.headers.get('access-control-allow-origin'),r.headers.get('access-control-allow-methods'),r.headers.get('access-control-allow-headers')]);if(!r.bodyUsed)await r.body?.cancel();
-           }
-           return out;
-          }
-          async function canonical(){const now=Date.now();return select("SELECT cp.track_id,t.is_public,t.status,t.title FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id WHERE cp.collection_key='soridraw' AND (cp.starts_at IS NULL OR cp.starts_at<=?) AND (cp.ends_at IS NULL OR cp.ends_at>?) ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40",[now,now])}
-          async function seedCheck(){
-           const r=await fetch(root+'/r2/buckets/'+cache+'/objects/'+encodeURIComponent('internal/explore/curated-v307/soridraw-40.json'),{redirect:'error',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
-           assert(r.ok&&r.headers.get('etag'),'dedicated seed missing');
-           const o=await r.json(),rows=await canonical();
-           assert(o.schemaVersion===1&&o.collection==='soridraw'&&o.payload?.ok===true);
-           assert.deepEqual(o.memberIds,rows.map(x=>x.track_id),'dedicated membership drift');
-           const visible=rows.filter(x=>Number(x.is_public)===1&&String(x.status).toLowerCase()==='published');
-           assert.deepEqual(o.payload.data.items.map(x=>[x.track?.id,x.track?.title]),visible.map(x=>[x.track_id,x.title]),'dedicated order/title drift');
-           return visible.length;
+           assert(Array.isArray(bindings)&&Array.isArray(modules)&&runtime,'version metadata');
+           assert(new Set(modules.map(x=>x.name)).size===modules.length&&modules.every(x=>typeof x.content_base64==='string'),'module inventory');
+           assert(new Set(bindings.map(x=>x.name)).size===bindings.length,'binding inventory');
+           return {bindings,runtime,modules};
           }
           async function inspectPrepared(){
            const rows=await select(catalogQuery);
@@ -123,89 +87,47 @@ jobs:
            assert(parked.length===1&&parked[0].parked===0,'negative marker found');
            return {trackColumnExact:true,pickColumnExact:true,atomicDeleteExact:true,negativeMarkerFound:false,guards:'absent'};
           }
-          const old=[],fresh=[],schedules=[],smokes=[];
-          const initialWorkers=[];
+          function bindingCheck(t,b){return bindings477({bindings:b},{name:t.stage,worker:t.name,rateDb:t.rateDb});}
+          function moduleHash(s,t){const m=s.modules.filter(x=>x.name===t.module);assert(m.length===1);return hash(bytes(m[0]));}
+          function normalized(bs){return bs.map(b=>{const c={...b};if(c.type==='d1'){const ids=[c.id,c.database_id,c.uuid].filter(x=>x!==undefined);assert(ids.length&&ids.every(x=>x===ids[0]));delete c.database_id;delete c.uuid;c.id=ids[0];}if(c.type==='plain_text'&&c.value!==undefined){assert(c.text===undefined||c.text===c.value);c.text=c.value;delete c.value;}return c;}).sort((a,b)=>a.name.localeCompare(b.name));}
+          const sources=new Map();
           for(const t of targets){
-           assert.equal(await active(t),t.version);
-           const [o,n]=await Promise.all([snapshot(t,t.version),snapshot(t,t.fresh)]);
-           checkCandidate(t,o,n);
-           const settings=await cf(path(t)+'/settings');assert(off(settings.bindings),'live flags not off');
-           // Settings may expose the latest registered version rather than the traffic version.
-                     // Accept only a complete match to one of the two already verified inventories;
-                     // the actual 100% deployment and version metadata remain authoritative.
-                     function normalized(bs){
-                       return bs.map(b=>{
-                         const c={...b};
-                         if(c.type==='d1'){
-                           const ids=[c.id,c.database_id,c.uuid].filter(x=>x!==undefined);
-                           assert(ids.length&&ids.every(x=>x===ids[0]),'ambiguous D1 identity');
-                           delete c.database_id;delete c.uuid;c.id=ids[0];
-                         }
-                         if(c.type==='plain_text'&&c.value!==undefined){
-                           assert(c.text===undefined||c.text===c.value,'ambiguous plain text binding');
-                           c.text=c.value;delete c.value;
-                         }
-                         return c;
-                       }).sort((a,b)=>a.name.localeCompare(b.name));
-                     }
-                     const live=normalized(settings.bindings),oldB=normalized(o.bindings),newB=normalized(n.bindings);
-                     const oldMatch=isDeepStrictEqual(live,oldB),newMatch=isDeepStrictEqual(live,newB);
-                     if(!oldMatch&&!newMatch){
-                       const diff=expected=>[...new Set([...live,...expected].map(b=>b.name))].flatMap(name=>{
-                         const a=live.find(b=>b.name===name),b=expected.find(b=>b.name===name);
-                         if(!a||!b)return [{name,missing:a?'version':'settings'}];
-                         const keys=[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>!isDeepStrictEqual(a[k],b[k]));
-                         return keys.length?[{name,type:a.type,keys}]:[];
-                       });
-                       console.error('APP1521_SETTINGS_DIFF='+JSON.stringify({worker:t.name,old:diff(oldB),staged:diff(newB)}));
-                     }
-                     assert(oldMatch||newMatch,'unexplained live settings drift '+t.name);
-                     console.log('APP1521_SETTINGS_INVENTORY='+JSON.stringify({worker:t.name,matching:oldMatch?'active':'approved-staged'}));
-           old.push(o);fresh.push(n);schedules.push(await schedule(t));smokes.push(await smoke(t));
-           initialWorkers.push({name:t.name,version:t.version,activeModuleSha256:t.sha256,singleActive:true,sharedReader:false,readyFlag:false,writerShadow:false});
+           assert.equal(await active(t),t.current,'active drift '+t.name);
+           const s=await snapshot(t,t.current);assert.equal(moduleHash(s,t),t.currentHash,'module drift '+t.name);
+           bindingCheck(t,s.bindings);
+           const settings=await cf(path(t)+'/settings');
+           assert.deepEqual(normalized(settings.bindings),normalized(s.bindings),'settings drift '+t.name);
+           assert(s.modules.some(m=>m.name===t.main),'entry missing '+t.name);
+           sources.set(t.name,{...s,schedules:await schedule(t)});
           }
-          const rows=await select(catalogQuery);assert.equal(hash(JSON.stringify(rows)+'\n'),baseline,'original catalog drift');
-          const seedCount=await seedCheck();
-          const base={databaseId:db,originalSchemaCompatible:true,guards:'absent',preparedObjectsAbsent:true,workers:initialWorkers,productionCuratedSeedVerified:true};
-          stage('prepare',base);
-          for(const t of targets)assert.equal(await active(t),t.version);
-          console.log('APP1521_PREPARE_PREFLIGHT=PASS seedCount='+seedCount);
-          const prepared=await cf(queryPath,{batch:sql.prepare.map(sql=>({sql}))});
-          assert(prepared?.length===3&&prepared.every(x=>x.success===true),'prepare batch not confirmed');
-          console.log('APP1521_PREPARE_DDL_APPLIED');
-          const observed={...base,...await inspectPrepared()};
-          console.log('APP1521_PREPARED_CATALOG=PASS');
-          const attempted=[];
-          try{
-           for(const [i,t] of targets.entries()){
-             assert.equal(await active(t),t.version);
-             assert.equal(await seedCheck(),seedCount,'seed changed during cutover');
-             stage('switchWriter',{...observed,staged:{name:t.name,rollbackVersion:t.version,moduleSha256:preparedModuleHashes1521[t.name],trafficPercent:0,runtimeAndBindingsExact:true}});
-             attempted.push(t);
-             await cf(path(t)+'/deployments',{strategy:'percentage',versions:[{version_id:t.fresh,percentage:100}],annotations:{'workers/message':'APP1521 compatible Writer; shared reader and shadow remain OFF'}});
-             assert.equal(await active(t),t.fresh,'activation mismatch');
-             const now=await snapshot(t,t.fresh);checkCandidate(t,old[i],now);
-             assert.deepEqual(await schedule(t),schedules[i],'schedule drift');
-             const settings=await cf(path(t)+'/settings');bindings477(settings,{name:t.stage,worker:t.name,rateDb:t.rateDb});
-             assert.deepEqual(await smoke(t),smokes[i],'auth/CORS postflight drift');
-             observed.workers[i]={...observed.workers[i],version:t.fresh,activeModuleSha256:preparedModuleHashes1521[t.name]};
-             console.log('APP1521_WRITER_ACTIVE='+JSON.stringify({worker:t.name,version:t.fresh,rollback:t.version,shadow:false,reader:false}));
-           }
-           for(const t of targets)assert.equal(await active(t),t.fresh);
-           await inspectPrepared();
-           console.log('APP1521_WRITERS_COMPATIBLE_LEGACY_READERS=PASS');
-          }catch(e){
-           console.error('APP1521_SWITCH_FAILURE='+String(e?.message).slice(0,400));
-           for(const t of [...attempted].reverse()){
-             const v=await active(t);
-             if(v===t.fresh){
-               const settings=await cf(path(t)+'/settings');assert(off(settings.bindings),'rollback flags drift');
-               await cf(path(t)+'/deployments',{strategy:'percentage',versions:[{version_id:t.version,percentage:100}],annotations:{'workers/message':'APP1521 compatible Writer rollback, prepared schema retained'}});
-               assert.equal(await active(t),t.version,'rollback failed');
-               console.log('APP1521_WRITER_ROLLBACK='+t.name);
-             }else assert.equal(v,t.version,'concurrent deployment, stop rollback');
-           }
-           throw e;
+          await inspectPrepared();
+          const candidates=new Map();
+          for(const t of changed){
+           const s=sources.get(t.name);
+           const source=bytes(s.modules.find(m=>m.name===t.module)).toString('utf8');
+           const result=patchCuratedCrossCacheAck1521(source);
+           assert.equal(hash(result),preparedModuleHashes1521[t.name],'candidate hash drift');
+           const {writeFileSync}=await import('node:fs');const {execFileSync}=await import('node:child_process');
+           writeFileSync('/tmp/app1521-ack.mjs',result);execFileSync(process.execPath,['--check','/tmp/app1521-ack.mjs']);
+           candidates.set(t.name,s.modules.map(m=>m.name===t.module?{...m,content_base64:Buffer.from(result).toString('base64')}:m));
           }
-          console.log('APP1521_PREPARE_AND_WRITER_SWITCH_PASS ENFORCE=0 SHADOW=0 READER=0 HOSTING=0');
+          for(const t of changed){
+           for(const pin of targets)assert.equal(await active(pin),pin.current,'active changed before upload');
+           const s=sources.get(t.name),modules=candidates.get(t.name);
+           const payload={main_module:t.main,compatibility_date:s.runtime.compatibility_date,compatibility_flags:s.runtime.compatibility_flags??[],annotations:{'workers/tag':'app1521-cross-cache-ack-inactive','workers/message':'APP1521 ACK delta; inactive only, all curated flags OFF'},bindings:s.bindings.map(b=>({name:b.name,type:'inherit',version_id:t.current})),modules};
+           const created=await cf(upload(t),payload),v=created.id;
+           assert(/^[a-f0-9-]{36}$/.test(v)&&v!==t.current,'new version id missing');
+           console.log('APP1521_ACK_INACTIVE_REGISTERED='+JSON.stringify({worker:t.name,version:v,rollback:t.current}));
+           const a=await snapshot(t,v);
+           assert(sameStagedWorkerRuntime660(s.runtime,a.runtime),'runtime drift');
+           assert.deepEqual(normalized(a.bindings),normalized(s.bindings),'binding drift');
+           bindingCheck(t,a.bindings);
+           assert.deepEqual(a.modules.map(m=>[m.name,hash(bytes(m))]).sort(),modules.map(m=>[m.name,hash(bytes(m))]).sort(),'module drift');
+           assert.deepEqual(await schedule(t),s.schedules,'schedule drift');
+           assert.equal(await active(t),t.current,'inactive upload changed traffic');
+           staged.set(t.name,v);
+           console.log('APP1521_ACK_INACTIVE_VERIFIED='+JSON.stringify({worker:t.name,version:v,rollback:t.current,sha256:preparedModuleHashes1521[t.name],traffic:0}));
+          }
+          for(const t of targets){assert.equal(await active(t),t.current);assert.deepEqual(await schedule(t),sources.get(t.name).schedules);}
+          console.log('APP1521_ACK_STAGING_PASS SHADOW=0 READER=0 D1_WRITES=0 R2_WRITES=0 TRAFFIC_CHANGES=0');
           NODE

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { verifyCommitFenceCatalog477 } from './verify-477-curated-active-writer-gate.mjs';
-import { activeWriters1521, preparedModuleHashes1521 } from './lib/curated-active-writers-1521.mjs';
+import { activeWriters1521, preparedModuleHashes1521, patchCuratedCrossCacheAck1521 } from './lib/curated-active-writers-1521.mjs';
 import { assertCuratedStage1521 as stage, sqlStages1521 as sql } from './lib/curated-cutover-plan-1521.mjs';
 
 // Reproduce the APP477 commit-boundary argument against the observed catalog.
@@ -99,6 +99,21 @@ if (process.argv[2] === '--production-catalog') {
   verifyProductionCatalog(process.argv[3]);
   process.exit(0);
 }
+
+// Run the exact two-anchor ACK edit on a synthetic request path, without D1/R2.
+const ackFixture = "async function check(env, shadow, directCuratedTicket469, curatedRepairTicket468) {\n  let direct=0, publication=0;\n  const curatedWriterShadowEnabled471=()=>shadow;\n  const finalizeDirectCuratedRepair469=async()=>{direct++};\n  if (curatedWriterShadowEnabled471(env) && directCuratedTicket469) {\n    await finalizeDirectCuratedRepair469(directCuratedTicket469, 'ack');\n  }\n  if (curatedRepairTicket468) {\n    const ack468 = ++publication;\n  }\n  return [direct,publication];\n}";
+const ackPatched = patchCuratedCrossCacheAck1521(ackFixture);
+assert.throws(() => patchCuratedCrossCacheAck1521(ackPatched), /exact ACK anchor/);
+const checkAck = new Function(ackPatched + '\nreturn check;')();
+for (const environment of ['preview','production','test']) {
+  for (const shadow of [true,false]) for (const direct of [true,false]) for (const publication of [true,false]) {
+    assert.deepEqual(await checkAck({SORIDRAW_ENVIRONMENT:environment}, shadow, direct, publication), [
+      Number(shadow && direct && environment === 'test'),
+      Number(publication && (!shadow || environment === 'test')),
+    ]);
+  }
+}
+console.log('APP1521_CROSS_CACHE_ACK_DELTA_FIXTURE=PASS');
 
 const workers = activeWriters1521.map(({ name }) => ({ name, sharedReader: false, readyFlag: false,
   singleActive: true, activeModuleSha256: preparedModuleHashes1521[name], writerDeliveryVerified: true, writerShadow: true, shadowBindingsVerified: true }));

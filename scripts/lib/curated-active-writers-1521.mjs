@@ -15,12 +15,38 @@ const rowFenceHashes1521 = Object.freeze({
   'soridraw-explore-test': '897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3',
   'soridraw-explore-api': '8dc171570d12a7649fa0375f467fb7a84cad98d8c6bcc89bb3b46813badf5fdf',
 });
-export const preparedModuleHashes1521 = Object.freeze({
+// Previously activated, compatible legacy-reader modules. Keep their exact
+// hashes as input assertions, not as the final Shadow-ready identity.
+const dedicatedCacheHashes1521 = Object.freeze({
   'soridraw-explore-preview': 'cc87399fab6416f01cd356ca950e9cdbe88409349dd2fe914eab429f2481478b',
   'soridraw-explore-test': '897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3',
   'soridraw-explore-api': 'f9a2aed2e140fcd37e0343532e8ff2b8bc10c3f48e9522465756f7ff2da43384',
 });
+// Actual ACK-only candidate hashes from read-only run 46749107589 (62bbe6f6).
+export const preparedModuleHashes1521 = Object.freeze({
+  'soridraw-explore-preview': '1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4',
+  'soridraw-explore-test': '897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3',
+  'soridraw-explore-api': '6c67fce027f438d6e9b68a4e4ec22621c5fe19d94e408d6251c106360b7150e0',
+});
 const digest = (s) => createHash('sha256').update(s).digest('hex');
+
+// Shadow writes must keep their existing reservation until the existing
+// PREVIEW alarm verifies both legacy display destinations and shared R2.
+// TEST and non-Shadow publication acknowledgement are unchanged.
+function editAck1521(source, pattern, substitute) {
+ assert.equal([...source.matchAll(pattern)].length,1,'exact ACK anchor');
+ return source.replace(pattern,substitute);
+}
+export function patchCuratedCrossCacheAck1521(source) {
+ const start=source.indexOf('if (curatedWriterShadowEnabled471(env) && directCuratedTicket469)');
+ assert(start>=0);
+ const begin=source.slice(0,start);
+ const rest=editAck1521(source.slice(start),/await finalizeDirectCuratedRepair469\(directCuratedTicket469, (['"])ack\1\);/g,
+   'if (env.SORIDRAW_ENVIRONMENT === "test") await finalizeDirectCuratedRepair469(directCuratedTicket469, "ack");');
+ return editAck1521(begin+rest,/if \(curatedRepairTicket468\) \{(?=\s*(?:\/\/[^\n]*\n\s*)*const ack468 =)/g,
+   'if (curatedRepairTicket468 && (!curatedWriterShadowEnabled471(env) || env.SORIDRAW_ENVIRONMENT === "test")) {');
+}
+
 const pick = (nodes, label) => {
   assert.equal(nodes.length, 1, label);
   return nodes[0];
@@ -113,10 +139,13 @@ export function buildCuratedWriterCandidates1521(bundles) {
     // Keep the audited row-fence digest as an input assertion. The new cache
     // adapter touches only PREVIEW and PRODUCTION curation code.
     const target = pin.name === 'soridraw-explore-preview' ? 'preview' : 'production';
-    const result = pin.name === 'soridraw-explore-test' ? candidate : patchProductionCuratedCache1521(candidate, target);
+    const dedicated = pin.name === 'soridraw-explore-test' ? candidate : patchProductionCuratedCache1521(candidate, target);
+    parse(dedicated);
+    assert.equal(digest(dedicated), dedicatedCacheHashes1521[pin.name], pin.name + ' dedicated cache candidate drift');
+    const result = pin.name === 'soridraw-explore-test' ? dedicated : patchCuratedCrossCacheAck1521(dedicated);
     parse(result);
     const finalSha256 = digest(result);
-    assert.equal(finalSha256, preparedModuleHashes1521[pin.name], pin.name + ' dedicated cache candidate drift');
+    assert.equal(finalSha256, preparedModuleHashes1521[pin.name], pin.name + ' cross-cache ACK candidate drift');
     return {
       name: pin.name, sourceVersion: pin.version, sha256: finalSha256,
       changed: patched.changed.map((edit) => edit.name),

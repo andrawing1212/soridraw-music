@@ -2265,15 +2265,20 @@ export default function FavoritesPage({
     await Promise.all(favoriteDetailDraftPersistInFlightRef.current.values(uid));
     const attempted=new Set(favoriteDetailPendingPatchRef.current.ids(uid));
     await flushFavoriteDetailPendingPatch('page-exit');
-    let firstError: unknown = favoriteDetailPendingPatchRef.current.ids(uid).length ? new Error('current detail draft still pending') : null;
+    // A canonical ACK with failed local cleanup must remain a failed sync,
+    // even if the in-memory entry was retired to avoid an immediate replay.
+    let firstError: unknown = favoriteDetailPendingPatchRef.current.ids(uid).length ||
+      [...attempted].some(id=>detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)))
+      ? new Error('current detail draft still pending') : null;
     const drafts = await listMusicNoteDetailDrafts(uid);
     for (const draft of drafts) {
-      if (!draft?.sourceId || attempted.has(draft.sourceId) || favoriteDetailPendingPatchRef.current.get(uid,draft.sourceId)) continue;
+      if (!draft?.sourceId) continue;
       if (draft.storageConflict || detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, draft.sourceId))) {
         markDetailDraftStorageConflict(uid, draft.sourceId);
         firstError ||= new Error('music-note-draft-storage-conflict');
         continue;
       }
+      if(attempted.has(draft.sourceId)||favoriteDetailPendingPatchRef.current.get(uid,draft.sourceId))continue;
       try {
         await withMusicNoteDraftLock(uid, draft.sourceId, async () => {
         if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');

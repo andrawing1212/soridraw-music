@@ -337,6 +337,19 @@ try{
   return {rejected,state:a.stats('failure'),stored:await n.readMusicNoteDetailDraft(uid,'failure')};
  },owner);
  assert.equal(denied.rejected,true);assert.equal(denied.state.pending,null);assert.equal(denied.stored,null);assert.equal(denied.state.selectedSong.musicNoteMemo,'');
+ // A successful canonical write followed by a failed exact local delete
+ // must not yield a successful page-exit result or replay in the same batch.
+ const cleanup=await page.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='page-cleanup-qa',a=createPage(uid);
+  await a.open('A');await a.queue('A',{musicNoteMemo:'keep until local cleanup',noteMemo:'keep until local cleanup'});
+  const del=IDBObjectStore.prototype.delete;
+  IDBObjectStore.prototype.delete=function(key){if(key===uid+':A')throw new DOMException('synthetic cleanup error','QuotaExceededError');return del.call(this,key)};
+  let rejected=false;
+  try{await a.exit()}catch(e){rejected=String(e).includes('current detail draft still pending')||String(e).includes('draft-storage-conflict')}finally{IDBObjectStore.prototype.delete=del}
+  return {rejected,state:a.stats('A'),row:await n.readMusicNoteDetailDraft(uid,'A')};
+ });
+ assert.equal(cleanup.rejected,true);assert.equal(cleanup.state.canonicalCalls,1);assert.equal(cleanup.state.conflict,true);assert.equal(cleanup.row.updates.musicNoteMemo,'keep until local cleanup');
+ console.log('ACTUAL_PAGE_CALLBACKS_FAILED_CLEANUP_NO_FALSE_SUCCESS_OR_REPLAY=PASS');
  console.log('ACTUAL_PAGE_CALLBACKS_ABA_OTHER_TAB_REOPEN_AND_OTHER_SONG_ADMISSION=PASS; SYNTHETIC_CANONICAL_AND_UI_ADAPTER; REAL_INDEXEDDB');
  console.log('TWO_TAB_EXACT_ACK_STALE_GUARDED_SETTLEMENT_AND_UNAVAILABLE_ADMISSION=PASS');
  console.log('APP377_GUARDED_DRAFT_ROLLBACK_CHROMIUM=PASS; REAL_INDEXEDDB; EXACT_OLD_MODULE; NO_USER_DATA_OR_LIVE_NETWORK');

@@ -61,9 +61,23 @@ for (const forbidden of ['getDocs(', 'collection(', 'collectionGroup(', 'writeBa
 const detailFlush = functionRange(favorites, 'flushFavoriteDetailPendingPatch');
 assert.match(detailFlush, /await updateFavorite\(pending\.songId, pending\.updates\)[\s\S]*refreshExploreMusicNotePublicationContent428/,
   'public metadata refresh must happen only after canonical Music Note settlement');
-assert.match(detailFlush, /publicationState\.status === 'public' && publicationState\.registered/);
-assert.match(detailFlush, /Public Music Note metadata refresh deferred/,
-  'derived Explore failure must not roll back canonical Music Note save');
+// The shared settlement helper now owns the publication guard. Preserve the
+// original canonical-first contract and check that neither a projection error
+// nor a failed local ACK can re-enter the canonical mutation.
+const projectionStart = favorites.indexOf('const refreshExploreMusicNotePublicationContent428AfterSettlement=async');
+const projectionEnd = favorites.indexOf('const restoreDefinitelyRejectedDetailDraft=', projectionStart);
+assert.ok(projectionStart >= 0 && projectionEnd > projectionStart);
+const projection = favorites.slice(projectionStart, projectionEnd);
+assert.match(projection, /publicationState\.status\s*===\s*'public'\s*&&\s*publicationState\.registered/);
+assert.match(projection, /await refreshExploreMusicNotePublicationContent428\(user,sourceId,publicationState\)/);
+assert.doesNotMatch(projection, /\bupdateFavorite\s*\(|\brestoreRejectedMusicNoteDraftSettlement\s*\(/);
+assert.match(detailFlush, /canonicalCommitted\s*=\s*true;[\s\S]*await refreshExploreMusicNotePublicationContent428AfterSettlement/);
+assert.match(detailFlush, /attemptId&&!canonicalCommitted&&rejected[\s\S]*await restoreDefinitelyRejectedDetailDraft/);
+assert.match(detailFlush, /if\(attemptId&&!restored\)favoriteDetailPendingPatchRef\.current\.deleteExact/);
+assert.match(projection, /await refreshExploreMusicNotePublicationContent428\([\s\S]*await acknowledgeMusicNoteDraftSettlement\(uid,sourceId,attemptId,proof,true\)/,
+  'projection obligation may complete only after the existing refresh');
+assert.doesNotMatch(projection, /if\s*\(ackResult\s*!==\s*'stored'\)\s*(?:return|throw)/,
+  'unavailable local ACK must not skip the existing projection');
 
 assert.match(title, /stripExploreWrappingQuotes/);
 assert.doesNotMatch(title, /updateDoc|setDoc|fetch\(/,

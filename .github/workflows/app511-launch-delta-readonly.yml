@@ -1,0 +1,145 @@
+name: APP511 launch delta evidence (GET-only, no deploy)
+on:
+  push:
+    branches: [audit/app511-launch-delta-readonly-20261202]
+    paths: ['.github/workflows/app511-launch-delta-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  exact-current-delta:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.actor_id == '268937716' && github.event_name == 'push' &&
+      github.run_attempt == 1 && github.event.before == '148bf31bda976f01e7c0de912105d70ad9b0d73e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 148bf31bda976f01e7c0de912105d70ad9b0d73e
+          persist-credentials: false
+      - name: Lock current release refs
+        id: lock
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '148bf31bda976f01e7c0de912105d70ad9b0d73e'
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = '211d80ceaa60744da80efab018c6e3225336dab0'
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = '7be07013f9dfa34762e9a74da0e70668f39e364f'
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/production --jq .object.sha)" = 'fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4'
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/hosting-release-journal --jq .object.sha)" = 'ab160d99b2770bec884b95747abb2ea74b020413'
+      - name: Current active Worker fingerprints (GET only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readWorker} from './scripts/app728-direct-preflight.mjs';
+          import {productionWorkerFingerprint} from './scripts/app738-production-policy.mjs';
+          const native=globalThis.fetch;
+          globalThis.fetch=(url,opts={})=>{
+            assert.equal(opts.method||'GET','GET');
+            assert.equal(new URL(url).hostname,'api.cloudflare.com');
+            return native(url,{...opts,method:'GET',redirect:'error',signal:AbortSignal.timeout(25000)});
+          };
+          const pins={
+            previewExplore:['soridraw-explore-preview','f9d0076b-e3b6-4743-b06f-a6ac4aa4f473'],
+            productionExplore:['soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32'],
+            previewMedia:['soridraw-media-preview','eca146eb-d50a-44b9-bab3-12fead33fb59'],
+            productionMedia:['soridraw-media','41b74bf4-812b-4088-878d-f1b24a207869'],
+          };
+          let held=false;const result={};
+          for(const [key,[name,version]] of Object.entries(pins)){
+            try{
+              const w=await readWorker(name,process.env.CLOUDFLARE_API_TOKEN);
+              const verified=w.activeVersion===version&&w.trafficPercent===100&&w.pinnedBindingsVerified===true&&w.schedulesVerified===true&&w.hasUnexpectedMigration===false;
+              const row={key,activeVersion:w.activeVersion,expected:version,traffic:w.trafficPercent,pinnedBindingsVerified:w.pinnedBindingsVerified,schedulesVerified:w.schedulesVerified,mismatchPaths:w.pinnedBindingMismatchPaths,bindingCount:w.bindings.length,verified};
+              console.log('APP511_WORKER_METADATA '+JSON.stringify(row));
+              if(!verified){held=true;continue;}
+              result[key]=w;
+            }catch{held=true;console.log('APP511_WORKER_METADATA_HOLD '+key);}
+          }
+          if(held)process.exitCode=2;
+          else{
+            console.log('APP511_WORKER_FINGERPRINTS '+JSON.stringify(Object.fromEntries(Object.entries(result).map(([k,v])=>[k,productionWorkerFingerprint(v)]))));
+            const p=result.previewExplore.bindings,d=result.productionExplore.bindings;
+            const names=x=>x.map(b=>b.name+':'+b.type);
+            console.log('APP511_EXPLORE_BINDING_NAMES_ONLY '+JSON.stringify({previewOnly:names(p).filter(n=>!names(d).includes(n)),productionOnly:names(d).filter(n=>!names(p).includes(n))}));
+            console.log('APP511_CURRENT_WORKER_METADATA=PASS; RAW_BINDING_VALUES_LOGGED=0; CLOUD_WRITE=0');
+          }
+          NODE
+      - name: Public Hosting raw bytes (GET only)
+        if: steps.lock.outcome == 'success' && (success() || failure())
+        run: |
+          node --input-type=module <<'NODE'
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          async function get(url,limit){
+            const res=await fetch(url,{method:'GET',redirect:'error',cache:'no-store',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)});
+            assert.equal(res.status,200);
+            const reader=res.body.getReader(),chunks=[];let total=0;
+            for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>limit){await reader.cancel();throw Error('PUBLIC_BYTES_LIMIT');}chunks.push(Buffer.from(value));}
+            return Buffer.concat(chunks);
+          }
+          async function pair(hosts,wanted){
+            const rows=await Promise.all(hosts.map(async host=>{
+              const q='?app738='+Date.now();
+              const [a,b]=await Promise.all([get(host+'/'+q,2000000),get(host+'/app-version.json'+q,65536)]);
+              assert.equal(String(JSON.parse(b.toString()).version),wanted);
+              assert(/<html[\s>]/i.test(a.toString()));
+              return {version:wanted,indexSha256:hash(a),versionFileSha256:hash(b)};
+            }));
+            assert.deepEqual(rows[0],rows[1]);return rows[0];
+          }
+          const [preview,production]=await Promise.all([
+            pair(['https://preview.soridraw.com','https://soridraw-preview.web.app'],'511'),
+            pair(['https://soridraw.com','https://soridraw.web.app'],'377'),
+          ]);
+          console.log('APP511_PUBLIC_BYTES '+JSON.stringify({preview,production}));
+          console.log('APP511_PUBLIC_BYTES=PASS; DATA_WRITE=0; DEPLOY=0');
+          NODE
+      - name: Existing Firebase reader authentication
+        id: auth
+        if: steps.lock.outcome == 'success' && (success() || failure())
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Live Hosting source and rollback identity (GET only)
+        if: steps.auth.outcome == 'success' && (success() || failure())
+        env:
+          FIREBASE_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createApp738HostingApi,reviewHostingCacheDifference} from './scripts/app738-firebase-hosting-runtime.mjs';
+          const api=createApp738HostingApi(process.env.FIREBASE_ACCESS_TOKEN,{send:(url,opts)=>{
+            assert.equal(opts.method,'GET');assert.equal(new URL(url).hostname,'firebasehosting.googleapis.com');
+            return fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(25000)});
+          }});
+          const [p,d]=await Promise.all([api.snapshotLive('soridraw-preview'),api.snapshotLive('soridraw')]);
+          const pick=x=>({version:x.version,release:x.release,assetCount:x.assetCount,filesSha256:x.filesSha256,configSha256:x.configSha256});
+          console.log('APP511_HOSTING_LIVE '+JSON.stringify({preview:pick(p),production:pick(d),cachePolicyReview:reviewHostingCacheDifference(p.config,d.config)}));
+          assert.equal(p.version,'sites/soridraw-preview/versions/5df4e4cad94ff1a7');
+          assert.equal(p.release.split('/').at(-1),'1796210610238000');
+          assert.equal(p.filesSha256,'ad29a704107bcf01d6dd67114b7c440aaa4727c873a47d93410ab8afbe3c574f');
+          assert.equal(p.configSha256,'74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7');
+          assert.equal(d.version,'sites/soridraw/versions/aad8597799015e70');
+          assert.equal(d.release.split('/').at(-1),'1791356787150000');
+          assert.equal(d.filesSha256,'3cd21d3a42a6a6f41cdb10392765e31e93cdc6ce68a63c3d981914b17caa6e72');
+          assert.equal(d.configSha256,'40a39ef8bf918df67017423ae0a454db150ff8cf6ca0198214493bec4b8a288c');
+          console.log('APP511_HOSTING_EXACT_SOURCE_AND_ROLLBACK=PASS; DEPLOY=0');
+          NODE
+      - name: Confirm all release refs unchanged
+        if: steps.lock.outcome == 'success' && (success() || failure())
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = '211d80ceaa60744da80efab018c6e3225336dab0'
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = '7be07013f9dfa34762e9a74da0e70668f39e364f'
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/production --jq .object.sha)" = 'fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4'
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/hosting-release-journal --jq .object.sha)" = 'ab160d99b2770bec884b95747abb2ea74b020413'
+          echo 'APP511_RELEASE_REFS_UNCHANGED=PASS; NO_PRODUCTION_DEPLOYMENT; NO_USER_DATA_MUTATION'

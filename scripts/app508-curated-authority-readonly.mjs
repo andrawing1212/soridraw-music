@@ -22,12 +22,26 @@ const versions=[
  ['PRODUCTION','soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32'],
 ];
 
+
 for(const [stage,worker,staged] of versions){
- const settings=await api('/workers/scripts/'+worker+'/subdomain');
- console.log('CURATED_VERSION_URL_CONFIG='+JSON.stringify({stage,previewsEnabled:settings.previews_enabled??null,enabled:settings.enabled}));
- if(settings.previews_enabled===false)continue;
- const url='https://'+staged.slice(0,8)+'-'+worker+'.andrawing1212.workers.dev';
- const r=await fetch(url+'/v1/curated-revision?collection=soridraw',{redirect:'manual',signal:AbortSignal.timeout(12000)});
- const body=r.ok?await r.json().catch(()=>null):null;
- console.log('CURATED_VERSION_URL_RESULT='+JSON.stringify({stage,status:r.status,source:r.headers.get('x-soridraw-curated-source'),revisionPresent:Boolean(body?.data?.revision)}));
+ const path='/workers/scripts/'+worker;
+ const [settings,deployed,meta,bundle]=await Promise.all([api(path+'/subdomain'),api(path+'/deployments?per_page=1'),api(path+'/versions/'+staged),api('/workers/workers/'+worker+'/versions/'+staged+'?include=modules')]);
+ assert.equal(meta.id,staged);assert.equal(bundle.id,staged);
+ const suffix=settings.preview_url_suffix;
+ const flags=Object.fromEntries(meta.resources.bindings.filter(b=>b.name.startsWith('SORIDRAW_CURATED_')).map(b=>[b.name,b.text]));
+ console.log('READER_IDENTITY='+JSON.stringify({stage,active:deployed.deployments[0].versions,hasPreview:meta.metadata?.has_preview??null,bundlePreview:bundle.metadata?.has_preview??null,previewsEnabled:settings.previews_enabled,suffix:suffix??null,flags}));
+ const source=Buffer.from(bundle.modules.find(m=>m.name===(stage==='PREVIEW'?'preview-entry.mjs':'production-main.mjs')).content_base64,'base64').toString('utf8');
+ const lines=source.split('\n');const snippets=[];
+ for(const [i,line] of lines.entries())if((line.includes('"/v1/curated"')&&line.includes('curatedCollection307'))||/var (?:sharedCuratedEnabled466\d*|curatedAllWritersReady466) =/.test(line)||line.includes('return handleCuratedSharedPublic466(request'))snippets.push(...lines.slice(Math.max(0,i-1),i+4));
+ for(const [i,line] of lines.entries())if(/\b(?:env|env2) = (?:new Proxy|\{|Object\.assign)|async fetch\(request, env|export \{/.test(line)&&i>lines.length-500)snippets.push(line);
+ console.log('READER_DISPATCH='+JSON.stringify({stage,snippets:snippets.map(x=>x.slice(0,260)).slice(-40)}));
+ async function probe(label,host){
+  const url='https://'+host+'/v1/curated-revision?collection=soridraw&probe=1521-binding';
+  const r=await fetch(url,{redirect:'manual',headers:{'Cache-Control':'no-cache',Accept:'application/json'},signal:AbortSignal.timeout(12000)});
+  const body=r.ok?await r.json().catch(()=>null):null;
+  console.log('READER_HTTP='+JSON.stringify({stage,label,status:r.status,source:r.headers.get('x-soridraw-curated-source'),age:r.headers.get('age'),cfCache:r.headers.get('cf-cache-status'),cacheControl:r.headers.get('cache-control'),knownRevision:Boolean(body?.data?.revision)}));
+ }
+ await probe('active',worker+'.andrawing1212.workers.dev');
+ if(settings.previews_enabled&&typeof suffix==='string'&&/^-[a-z0-9.-]+\.workers\.dev$/.test(suffix)&&meta.metadata?.has_preview!==false)
+   await probe('staged',staged.slice(0,8)+suffix);
 }

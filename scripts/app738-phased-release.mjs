@@ -60,7 +60,18 @@ export function assessPhasedActivation(evidence,verdict){
   requiredChecks:Object.freeze([...baseChecks,...deferred.map(x=>'feature:'+x.id).sort()])});
 }
 
+export function normalizePostActivationPlan(plan){
+ if(plan?.status!=='READY_FOR_CONTROLLED_ACTIVATION'||!digest(plan.reviewSha256)||
+    !Array.isArray(plan.requiredChecks)||new Set(plan.requiredChecks).size!==plan.requiredChecks.length||
+    baseChecks.some((id,i)=>plan.requiredChecks[i]!==id)||
+    plan.requiredChecks.slice(baseChecks.length).some(id=>typeof id!=='string'||!/^feature:[a-z][a-z0-9_-]{1,60}$/.test(id))||
+    JSON.stringify(plan.requiredChecks.slice(baseChecks.length))!==JSON.stringify(plan.requiredChecks.slice(baseChecks.length).sort()))
+  fail('POST_ACTIVATION_PLAN_INVALID');
+ return {status:plan.status,reviewSha256:plan.reviewSha256,requiredChecks:[...plan.requiredChecks]};
+}
+
 export function makePendingPostActivation({plan,sourceSha,version,release,before}){
+ plan=normalizePostActivationPlan(plan);
  if(!plan||plan.status!=='READY_FOR_CONTROLLED_ACTIVATION'||!SHA.test(sourceSha||'')||
     !/^sites\/soridraw\/versions\/[A-Za-z0-9_-]+$/.test(version||'')||
     !/^sites\/soridraw\/releases\/[A-Za-z0-9_-]+$/.test(release||'')||

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {buildHostingWifPlan,normalizeHostingRequest,createHostingJournal,runHostingWriterCandidate,inspectPendingHostingOutcome,reconcileHostingJournalCandidate} from './app738-hosting-writer-candidate.mjs';
+import {buildHostingWifPlan,normalizeHostingRequest,createHostingJournal,runHostingWriterCandidate,inspectPendingHostingOutcome,reconcileHostingJournalCandidate,completeProductionPostcheckCandidate} from './app738-hosting-writer-candidate.mjs';
 
 const sha='a'.repeat(40),digest='b'.repeat(64);
 const plan=buildHostingWifPlan({projectNumber:'450781969193',controllerSha:sha});
@@ -178,3 +178,57 @@ console.log('APP738_RECEIPT_BOUND_RECOVERY_NO_ACK_HOLD=PASS_LOCAL');
   assert.equal(journal.read().state.result.sourceSha,source);assert.equal(journal.read().state.result.evidenceSha256,ev);
  }finally{rmSync(recoveryRoot,{recursive:true,force:true});}
  console.log('APP738_RECOVERY_EXACT_PRIOR_IDLE_SOURCE_AND_NEW_ACK_PROVENANCE=PASS_LOCAL');
+
+ // P1 fixes: actual local Git journal, interruption after acknowledged release.
+ const phasedRoot=mkdtempSync(join(tmpdir(),'app738-phased-journal-'));
+ try{
+  const bare=join(phasedRoot,'remote.git'),a=join(phasedRoot,'a'),b=join(phasedRoot,'b');
+  git(phasedRoot,'init','--bare',bare);git(phasedRoot,'clone',bare,a);
+  git(a,'-c','user.name=QA','-c','user.email=qa@invalid.local','commit','--allow-empty','-m',JSON.stringify({schema:1,phase:'idle',result:previewReceipt}));
+  git(a,'push','origin','HEAD:'+ref);git(phasedRoot,'clone','--branch','hosting-release-journal',bare,b);
+  const ja=createHostingJournal({cwd:a}),jb=createHostingJournal({cwd:b});
+  const checks=['existing-session','existing-user-data','authenticated-active-media','pc-mobile-changed-paths','live-cost-no-passive-writes','feature:login'];
+  const req={...request('production'),postActivationPlan:{status:'READY_FOR_CONTROLLED_ACTIVATION',reviewSha256:digest,requiredChecks:checks}};
+  const baseline={site:req.site,...req.before,filesSha256:'c'.repeat(64),configSha256:digest};
+  const live={site:req.site,version:'sites/soridraw/versions/newv',release:'sites/soridraw/releases/new',filesSha256:digest,configSha256:digest};
+  await assert.rejects(()=>runHostingWriterCandidate({journal:ja,request:req,guardedMutationProtocol:true,confirm:async()=>true,
+   verify:async()=>{},execute:async(_r,checkpoint)=>{
+    await checkpoint('baseline',baseline);await checkpoint('stage-intent',baseline);await checkpoint('release-intent',live);await checkpoint('release-ack',live);
+    throw Error('runner interrupted after ACK');
+   }}),/runner interrupted/);
+  const record=jb.read();
+  assert.deepEqual(record.state.request.postActivationPlan,req.postActivationPlan);
+  const report=inspectPendingHostingOutcome({record,observed:live});
+  const reviewRaw=JSON.stringify({kind:'APP738_JOURNAL_RECONCILIATION_V1',journalSha:record.sha,attempt:report.attempt,requestDigest:report.requestDigest,outcome:report.outcome,observed:report.observed});
+  const api={assertExclusiveReleaseAuthority:async()=>true,snapshotLive:async()=>live};
+  await reconcileHostingJournalCandidate({journal:jb,api,reviewRaw,reviewSha256:sum(reviewRaw),approval:'RECONCILE_HOSTING_JOURNAL',verifyIndependentReview:async()=>true});
+  const pending=ja.read().state.productionResult,receipt=pending.postActivation;
+  assert.equal(receipt.state,'PENDING');assert.deepEqual(receipt.requiredChecks,checks);
+  assert.equal(receipt.sourceSha,req.deployedPreviewSha);assert.equal(receipt.release,live.release);
+  assert.deepEqual(receipt.rollback,{version:baseline.version,release:baseline.release,filesSha256:baseline.filesSha256,configSha256:baseline.configSha256});
+  // Pinned old PREVIEW algorithm: new commit message, unchanged tree.
+  for(let i=0;i<2;i++){
+   const parent=ja.read().sha,tree=git(a,'rev-parse',parent+'^{tree}');
+   const nextPreview={...previewReceipt,sourceSha:String(i+1).repeat(40)};
+   const child=git(a,'-c','user.name=QA','-c','user.email=qa@invalid.local','commit-tree',tree,'-p',parent,'-m',JSON.stringify({schema:1,phase:'idle',result:nextPreview}));
+   git(a,'push','origin',child+':'+ref);
+   assert.equal(git(a,'rev-parse',child+'^{tree}'),tree);
+   assert.deepEqual(jb.read().state.productionResult,pending);
+   assert.deepEqual(JSON.parse(git(a,'show',child+':app738-production-postcheck.json')),pending);
+  }
+  const previewReq=request(),previewLive={site:previewReq.site,version:previewReq.targetVersion,release:'sites/soridraw-preview/releases/new',filesSha256:digest,configSha256:digest};
+  await runHostingWriterCandidate({journal:ja,request:previewReq,execute:async normalized=>({...previewLive,requestDigest:sum(JSON.stringify(normalized))}),verify:async x=>x});
+  assert.deepEqual(jb.read().state.productionResult,pending);
+  assert.throws(()=>ja.compareAppend(ja.read().sha,{schema:1,phase:'idle',result:previewReceipt}),/PENDING_PRODUCTION_RECEIPT_PROTECTED/);
+  await assert.rejects(()=>runHostingWriterCandidate({journal:ja,request:req,execute:async()=>{throw Error('must not execute')},verify:async()=>{}}),/PRODUCTION_POSTCHECK_PENDING/);
+  const closeRecord=ja.read();
+  const makeReview=checks=>JSON.stringify({kind:'APP738_POSTCHECK_REVIEW_V1',journalSha:closeRecord.sha,priorReceiptSha256:sum(JSON.stringify(pending)),
+   receipt:{sourceSha:receipt.sourceSha,version:receipt.version,release:receipt.release,checks}});
+  const complete=raw=>completeProductionPostcheckCandidate({journal:ja,api,reviewRaw:raw,reviewSha256:sum(raw),approval:'COMPLETE_PRODUCTION_POSTCHECK',verifyIndependentReview:async()=>true});
+  assert.equal((await complete(makeReview([{id:checks[0],result:'FAIL',evidenceSha256:digest}]))).status,'ROLLBACK_OR_DATA_INCIDENT_REQUIRED');
+  assert.equal(ja.read().sha,closeRecord.sha);
+  assert.equal((await complete(makeReview(checks.map(id=>({id,result:'PASS',evidenceSha256:digest}))))).status,'USER_VALIDATION_PASS');
+  assert.equal(jb.read().state.productionResult.postActivation,undefined);
+  assert.equal(git(b,'ls-tree',jb.read().sha,'--','app738-production-postcheck.json'),'');
+ }finally{rmSync(phasedRoot,{recursive:true,force:true});}
+ console.log('APP738_PHASED_PENDING_SURVIVES_LEGACY_PREVIEW_AND_ACK_RECOVERY=PASS_LOCAL');

@@ -4,6 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {runApp738HostingPromotion,verifyApp738ReleaseGate} from './app738-production-hosting-transaction.mjs';
 import {resolveProductionWorkerEvidence} from './app738-production-policy.mjs';
+import {normalizePostActivationPlan,makePendingPostActivation,assessPostActivationReceipt} from './app738-phased-release.mjs';
 import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 import {canonicalProductionRelease,assertHostingTransactionAuthority} from './app738-firebase-hosting-runtime.mjs';
 
@@ -12,6 +13,8 @@ const REPO_ID='1188157610', OWNER_ID='268937716';
 const WORKFLOW=REPO+'/.github/workflows/app738-hosting-writer.yml@refs/heads/main';
 const ENV='hosting-writer';
 const REF='refs/heads/hosting-release-journal';
+// Existing pinned PREVIEW writers inherit the parent tree unchanged.
+const POSTCHECK_FILE='app738-production-postcheck.json';
 const SHA=/^[0-9a-f]{40}$/, DIGEST=/^[0-9a-f]{64}$/;
 const fail=x=>{throw Error('APP738_WRITER_HOLD_'+x)};
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -52,12 +55,15 @@ export function normalizeHostingRequest(x={}){
  if(mode!=='preview'&&x.approval!==(mode==='production'?'DEPLOY_PRODUCTION':'ROLLBACK_PRODUCTION'))
    fail('DIRECTOR_APPROVAL_REQUIRED');
  if(x.deployedPreviewSha!==undefined&&(mode!=='production'||!SHA.test(x.deployedPreviewSha)))fail('DEPLOYED_SOURCE_INVALID');
+ if(x.postActivationPlan!==undefined&&(mode!=='production'||!SHA.test(x.deployedPreviewSha||'')))fail('POST_ACTIVATION_REQUEST_SCOPE');
+ const postActivationPlan=x.postActivationPlan===undefined?undefined:normalizePostActivationPlan(x.postActivationPlan);
  if(!validRelease(x.before,sites[mode]))fail('ROLLBACK_BASELINE_REQUIRED');
  if(x.stageFromBundle===true&&mode!=='preview')fail('BUNDLE_PREVIEW_ONLY');
  if(mode!=='production'&&x.stageFromBundle!==true&&!validVersion(x.targetVersion,sites[mode]))fail('TARGET_VERSION_REQUIRED');
  return {mode,site:sites[mode],sourceSha:x.sourceSha,filesSha256:x.filesSha256,
   configSha256:x.configSha256,evidenceSha256:x.evidenceSha256,
   ...(x.deployedPreviewSha!==undefined?{deployedPreviewSha:x.deployedPreviewSha}:{}),
+  ...(postActivationPlan?{postActivationPlan}:{}),
   approval:mode==='preview'?null:x.approval,
   targetVersion:mode==='production'||x.stageFromBundle===true?null:x.targetVersion,
   stageFromBundle:x.stageFromBundle===true,
@@ -74,8 +80,7 @@ function validRelease(x,site){
 
 // The already deployed immutable PREVIEW controller reads state.result.
 // Keep that field the last verified PREVIEW receipt even after a production
-// transaction. The production result lives in its own terminal commit in the
-// append-only history; later PREVIEW commits need not copy production history.
+// transaction. Pending production verification is preserved across PREVIEW.
 function preservedPreview(state){
  const r=state?.result;
  if(!validRelease(r,'soridraw-preview')||!DIGEST.test(r.filesSha256||'')||
@@ -90,9 +95,34 @@ function receiptSource(req){
  }
  return {sourceSha:req.sourceSha,evidenceSha256:req.evidenceSha256};
 }
-function terminalResult(req,observed,preserved){
- if(req.site==='soridraw-preview')return {result:observed};
+function pendingProduction(state){
+ const r=state?.productionResult;
+ if(!r?.postActivation)return null;
+ const p=r.postActivation;
+ if(!validRelease(r,'soridraw')||!SHA.test(r.sourceSha||'')||
+    !SHA.test(r.approvedPreviewHead||'')||!DIGEST.test(r.evidenceSha256||'')||
+    !DIGEST.test(r.filesSha256||'')||!DIGEST.test(r.configSha256||'')||
+    p.state!=='PENDING'||p.sourceSha!==r.sourceSha||p.version!==r.version||
+    canonicalProductionRelease(p.release)!==canonicalProductionRelease(r.release)||
+    !validRelease(p.rollback,'soridraw')||!DIGEST.test(p.rollback.filesSha256||'')||
+    !DIGEST.test(p.rollback.configSha256||'')||p.rollback.version===r.version||
+    canonicalProductionRelease(p.rollback.release)===canonicalProductionRelease(r.release))
+   fail('PENDING_PRODUCTION_RECEIPT_INVALID');
+ normalizePostActivationPlan({status:'READY_FOR_CONTROLLED_ACTIVATION',reviewSha256:p.reviewSha256,requiredChecks:p.requiredChecks});
+ return structuredClone(r);
+}
+function terminalResult(req,observed,preserved,previousProduction){
+ if(req.site==='soridraw-preview')return {result:observed,...(previousProduction?{productionResult:previousProduction}:{})};
  return {result:preservedPreview({result:preserved}),productionResult:observed};
+}
+function postActivationFromAck(req,entries,observed){
+ if(!req.postActivationPlan)return null;
+ const base=entries[0],ack=entries.at(-1);
+ if(base?.kind!=='baseline'||ack?.kind!=='release-ack'||
+    ack.version!==observed.version||canonicalProductionRelease(ack.release)!==canonicalProductionRelease(observed.release))
+   fail('POST_ACTIVATION_ACK_REQUIRED');
+ return makePendingPostActivation({plan:req.postActivationPlan,sourceSha:req.deployedPreviewSha,
+  version:ack.version,release:canonicalProductionRelease(ack.release),before:base});
 }
 function matchPreviewReceipt(receipt,expected){
  if(expected&&(receipt.sourceSha!==expected.sourceSha||receipt.version!==expected.version||
@@ -110,12 +140,28 @@ export function createHostingJournal({cwd,pushToken}={}){
  if(typeof cwd!=='string'||!cwd)fail('JOURNAL_WORKSPACE_REQUIRED');
  const git=(args,input)=>execFileSync('git',args,{cwd,input,encoding:'utf8',
   timeout:20000,stdio:[input===undefined?'ignore':'pipe','pipe','pipe']}).trim();
+ // Keep schema 1 commit messages compatible with the immutable PREVIEW
+ // writer. The same Git commit tree carries the durable pending receipt.
+ function stateAt(sha){
+  const state=JSON.parse(git(['show','-s','--format=%B',sha]));
+  const entry=git(['ls-tree',sha,'--',POSTCHECK_FILE]);
+  if(entry){
+   if(!/^100644 blob [a-f0-9]{40}\tapp738-production-postcheck\.json$/.test(entry))
+     fail('POSTCHECK_TREE_ENTRY_INVALID');
+   const stored=pendingProduction({productionResult:JSON.parse(git(['show',sha+':'+POSTCHECK_FILE]))});
+   if(!stored)fail('POSTCHECK_TREE_RECEIPT_INVALID');
+   if(state.productionResult&&hash(state.productionResult)!==hash(stored))
+     fail('POSTCHECK_TREE_MESSAGE_DRIFT');
+   state.productionResult=stored;
+  }else if(state.productionResult?.postActivation)fail('POSTCHECK_TREE_RECEIPT_MISSING');
+  return state;
+ }
  const read=()=>{
   const line=git(['ls-remote','--exit-code','origin',REF]).split(/\s+/);
   if(line.length!==2||!SHA.test(line[0])||line[1]!==REF)fail('JOURNAL_REF_INVALID');
   const sha=line[0];
   git(['fetch','--no-tags','origin',sha]);
-  const state=JSON.parse(git(['show','-s','--format=%B',sha]));
+  const state=stateAt(sha);
   if(state?.schema!==1||!['idle','pending'].includes(state.phase)||
     (state.phase==='pending'&&(!state.attempt||!DIGEST.test(state.requestDigest||''))))
    fail('JOURNAL_STATE_INVALID');
@@ -131,7 +177,7 @@ export function createHostingJournal({cwd,pushToken}={}){
    const line=git(['rev-list','--parents','-n','1',at]).split(/\s+/);
    if(line.length!==2||line[0]!==at||!SHA.test(line[1]))fail('RECOVERY_HISTORY_PARENT');
    at=line[1];
-   const state=JSON.parse(git(['show','-s','--format=%B',at]));
+   const state=stateAt(at);
    if(state?.schema!==1)fail('RECOVERY_HISTORY_SCHEMA');
    if(state.phase==='idle')return {sha:at,state};
    if(state.phase!=='pending'||state.attempt!==record.state.attempt||
@@ -142,8 +188,27 @@ export function createHostingJournal({cwd,pushToken}={}){
  }
  return {read,readPriorIdle,compareAppend(expected,state){
   if(!SHA.test(expected||''))fail('JOURNAL_PARENT_INVALID');
-  if(read().sha!==expected)fail('JOURNAL_CONCURRENT_UPDATE');
-  const tree=git(['rev-parse',expected+'^{tree}']);
+  const current=read();
+  if(current.sha!==expected)fail('JOURNAL_CONCURRENT_UPDATE');
+  const priorPending=pendingProduction(current.state),nextPending=pendingProduction(state);
+  const closure=state.postActivationClosure;
+  if(priorPending&&(!nextPending||hash(priorPending)!==hash(nextPending))){
+   if(nextPending||state.phase!=='idle'||closure?.kind!=='APP738_POSTCHECK_VERIFIED_V1'||
+      closure.priorReceiptSha256!==hash(priorPending)||closure.release!==priorPending.release||
+      !DIGEST.test(closure.reviewSha256||'')||state.productionResult?.postActivation||
+      hash(state.productionResult)!==hash(Object.fromEntries(Object.entries(priorPending).filter(([k])=>k!=='postActivation'))))
+     fail('PENDING_PRODUCTION_RECEIPT_PROTECTED');
+  }
+  let tree=git(['rev-parse',expected+'^{tree}']);
+  if(nextPending||priorPending&&closure){
+   const entries=git(['ls-tree',tree]).split('\n').filter(x=>x&&!x.endsWith('\t'+POSTCHECK_FILE));
+   if(nextPending){
+    const blob=git(['hash-object','-w','--stdin'],JSON.stringify(nextPending)+'\n');
+    if(!SHA.test(blob))fail('POSTCHECK_BLOB_INVALID');
+    entries.push('100644 blob '+blob+'\t'+POSTCHECK_FILE);
+   }
+   tree=git(['mktree'],entries.length?entries.join('\n')+'\n':'');
+  }
   const next=git(['-c','user.name=APP738 journal','-c','user.email=app738@invalid.local',
    'commit-tree',tree,'-p',expected],JSON.stringify({...state,nonce:randomUUID()})+'\n');
   if(!SHA.test(next)||next===expected)fail('JOURNAL_CHILD_INVALID');
@@ -179,12 +244,14 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
  if(expectedJournalSha!==undefined&&start.sha!==expectedJournalSha)fail('APPROVED_JOURNAL_DRIFT');
  if(req.mode==='production'&&!req.deployedPreviewSha)fail('DEPLOYED_SOURCE_REQUIRED');
  const previousPreview=req.site==='soridraw'?preservedPreview(start.state):null;
+ const previousProduction=pendingProduction(start.state);
+ if(previousProduction&&req.site==='soridraw')fail('PRODUCTION_POSTCHECK_PENDING');
  if(previousPreview)matchPreviewReceipt(previousPreview,expectedPreviewReceipt);
  const attempt=randomUUID(),requestDigest=hash(req);
  // Only the integrated, checkpoint-fenced mutation paths opt into the
  // no-write recovery protocol. Older records and generic fixtures cannot.
  if(guardedMutationProtocol&&typeof confirm!=='function')fail('FINAL_CONFIRM_REQUIRED');
- let pending={schema:1,phase:'pending',attempt,requestDigest,request:req,checkpoints:[],checkpointProtocol:guardedMutationProtocol?2:1,...(previousPreview?{preservedPreviewResult:previousPreview}:{})};
+ let pending={schema:1,phase:'pending',attempt,requestDigest,request:req,checkpoints:[],checkpointProtocol:guardedMutationProtocol?2:1,...(previousPreview?{preservedPreviewResult:previousPreview}:{}),...(previousProduction?{productionResult:previousProduction}:{})};
  let owned=await journal.compareAppend(start.sha,pending);
  const locked=await journal.read();
  if(locked.sha!==owned||locked.state?.attempt!==attempt||
@@ -214,6 +281,8 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
  const result=await execute(Object.freeze({...req,before:Object.freeze({...req.before})}),checkpoint);
  if(journalFault)fail('JOURNAL_CHECKPOINT_UNCERTAIN');
  const observed=await verify(result,req);
+ const postActivation=postActivationFromAck(req,pending.checkpoints,observed);
+ if(hash(postActivation)!==hash(observed.postActivation??null))fail('POST_ACTIVATION_RECEIPT_DRIFT');
  if(!validRelease(observed,req.site)||observed.release===req.before.release||
    observed.filesSha256!==req.filesSha256||observed.configSha256!==req.configSha256||
    observed.requestDigest!==requestDigest)
@@ -224,7 +293,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
  // immediately before writing success; exclusive writer is still required.
  if(confirm&&await confirm(observed,req)!==true)fail('FINAL_LIVE_OUTCOME_DRIFT');
  await journal.compareAppend(owned,{schema:1,phase:'idle',lastAttempt:attempt,
-   requestDigest,checkpoints:pending.checkpoints,...terminalResult(req,{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,...receiptSource(req),...(req.mode==='production'&&observed.postActivation?{postActivation:observed.postActivation}:{})},previousPreview)});
+   requestDigest,checkpoints:pending.checkpoints,...terminalResult(req,{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,...receiptSource(req),...(postActivation?{postActivation}:{})},previousPreview,previousProduction)});
  return {status:req.mode==='production'&&observed.postActivation?'ACTIVATED_POSTCHECK_PENDING':'CANDIDATE_TRANSACTION_VERIFIED',attempt,site:req.site,
   release:observed.release,liveAuthorityVerified:false,...(req.mode==='production'&&observed.postActivation?{postActivation:observed.postActivation}:{})};
 }
@@ -255,10 +324,11 @@ export async function runCommonHostingCandidate({
   // representation on the actual coordinated production adapter.
   if(Object.hasOwn(item.app737Evidence,'workerFingerprints')||actualProductionWorkers!==undefined||typeof api?.assertCoordinatedProductionAuthority==='function')
    item.app737Evidence=resolveProductionWorkerEvidence(item.app737Evidence,actualProductionWorkers);
-  verifyApp738ReleaseGate({evidence:item.app737Evidence,previewSha:req.sourceSha,approval:req.approval,mode:'deploy'});
+  const {phased}=verifyApp738ReleaseGate({evidence:item.app737Evidence,previewSha:req.sourceSha,approval:req.approval,mode:'deploy'});
+  if(req.postActivationPlan&&(!phased||hash(req.postActivationPlan)!==hash(phased)))fail('POST_ACTIVATION_PLAN_DRIFT');
   const deployed=item.app737Evidence.source.previewSha;
   if(req.deployedPreviewSha!==undefined&&req.deployedPreviewSha!==deployed)fail('DEPLOYED_SOURCE_DRIFT');
-  req=normalizeHostingRequest({...req,deployedPreviewSha:deployed});
+  req=normalizeHostingRequest({...req,deployedPreviewSha:deployed,...(phased?{postActivationPlan:phased}:{})});
  }else{
   if(item.kind!=='APP738_FINALIZED_ARTIFACT_CANDIDATE_V1'||item.mode!==req.mode||
     item.sourceSha!==req.sourceSha||item.site!==req.site||item.version!==req.targetVersion||
@@ -383,7 +453,10 @@ export function inspectPendingHostingOutcome({record,observed}={}){
 // which must have a complete receipt in the immediate prior idle record.
 // Do not attribute old content to the failed attempt's new source.
 async function recoveryReceipt({journal,record,req,report}){
- if(report.outcome==='OWNED_RELEASE_OBSERVED')return {...report.observed,...receiptSource(req)};
+ if(report.outcome==='OWNED_RELEASE_OBSERVED'){
+  const postActivation=postActivationFromAck(req,record.state.checkpoints,report.observed);
+  return {...report.observed,...receiptSource(req),...(postActivation?{postActivation}:{})};
+ }
  if(!['NO_HOSTING_WRITE_BASELINE_OBSERVED','OWNED_ROLLBACK_OBSERVED'].includes(report.outcome)||
     typeof journal.readPriorIdle!=='function')fail('RECOVERY_SOURCE_UNVERIFIED');
  const prior=await journal.readPriorIdle(record);
@@ -410,6 +483,8 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
    fail('LIVE_WRITER_UNVERIFIED');
  const record=await journal.read(),req=normalizeHostingRequest(record.state.request);
  const previousPreview=req.site==='soridraw'?preservedPreview({result:record.state.preservedPreviewResult}):null;
+ const previousProduction=pendingProduction(record.state);
+ if(previousProduction&&req.site==='soridraw')fail('PRODUCTION_POSTCHECK_PENDING');
  const first=inspectPendingHostingOutcome({record,observed:await api.snapshotLive(req.site)});
  if(first.outcome==='UNKNOWN_OR_FOREIGN_HOLD')fail('UNACKNOWLEDGED_OR_FOREIGN_OUTCOME');
  const evidence=JSON.parse(reviewRaw);
@@ -428,7 +503,34 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
  const finalReceipt=await recoveryReceipt({journal,record:again,req,report:second});
  if(hash(receipt)!==hash(finalReceipt))fail('RECOVERY_SOURCE_DRIFT');
  await journal.compareAppend(record.sha,{schema:1,phase:'idle',lastAttempt:first.attempt,requestDigest:first.requestDigest,
-  ...terminalResult(req,finalReceipt,previousPreview),reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha}});
+  ...terminalResult(req,finalReceipt,previousPreview,previousProduction),reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha}});
  return {status:'CANDIDATE_JOURNAL_RECONCILED',hostingWrites:0,liveAuthorityVerified:false};
 }
 const hashRaw=x=>createHash('sha256').update(x).digest('hex');
+
+ // Journal-only completion port; no cloud write. Failed/incomplete checks
+ // retain the pending receipt and rollback target.
+export async function completeProductionPostcheckCandidate({journal,api,reviewRaw,reviewSha256,approval,verifyIndependentReview}={}){
+ if(approval!=='COMPLETE_PRODUCTION_POSTCHECK'||typeof reviewRaw!=='string'||hashRaw(reviewRaw)!==reviewSha256||
+    typeof verifyIndependentReview!=='function')fail('POSTCHECK_REVIEW_REQUIRED');
+ const start=await journal.read(),r=pendingProduction(start.state);
+ if(start.state.phase!=='idle'||!r)fail('POSTCHECK_PENDING_REQUIRED');
+ const review=JSON.parse(reviewRaw);
+ if(review.kind!=='APP738_POSTCHECK_REVIEW_V1'||review.journalSha!==start.sha||
+    review.priorReceiptSha256!==hash(r))fail('POSTCHECK_REVIEW_SCOPE');
+ async function inspect(){
+  const live=await api.snapshotLive('soridraw');
+  if(live.site!=='soridraw'||live.filesSha256!==r.filesSha256||live.configSha256!==r.configSha256)
+   fail('POSTCHECK_LIVE_DIGEST_DRIFT');
+  return assessPostActivationReceipt(r.postActivation,review.receipt,{version:live.version,release:canonicalProductionRelease(live.release)});
+ }
+ const result=await inspect();
+ if(result.status!=='USER_VALIDATION_PASS')return result;
+ if(await verifyIndependentReview({raw:reviewRaw,sha256:reviewSha256,report:result})!==true)
+   fail('POSTCHECK_INDEPENDENT_REVIEW_REQUIRED');
+ if((await journal.read()).sha!==start.sha||hash(await inspect())!==hash(result))fail('POSTCHECK_LIVE_DRIFT');
+ const {postActivation,...productionResult}=r;
+ await journal.compareAppend(start.sha,{...start.state,productionResult,postActivationClosure:{
+  kind:'APP738_POSTCHECK_VERIFIED_V1',priorReceiptSha256:hash(r),release:r.release,reviewSha256}});
+ return result;
+}

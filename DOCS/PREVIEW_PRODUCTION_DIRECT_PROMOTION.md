@@ -93,3 +93,5 @@ APP737 실제 활성 Worker 검사(`preview 43638201...`)는 PREVIEW 전용 바�
 - APP738 phasedRelease 계약은 기존 APP737 HOLD를 PASS로 변조하지 않는다. 승인된 사전 호환성 증거와 검증된 PREVIEW 기능이 있는 범위에서만 READY_FOR_CONTROLLED_ACTIVATION을 산출한다. 기존 엄격한 승인 파일 경로와 기존 복제/복구/권한 절차는 그대로다.
 - 활성화 후 공개 Hosting smoke 실패 시 기존 즉시 자동 복구. 성공 시에도 HOSTING_ACTIVATED_POSTCHECK_PENDING / ACTIVATED_POSTCHECK_PENDING, 실제 릴리스 ID에 고정된 검사 목록·복구 버전을 journal에 기록한다. 사용자 검증 미실행은 PENDING이고 실패는 복구/데이터 사고 판단 대상이다. 정식 데이터 전체 복구를 Hosting 롤백으로 간주하지 않는다. 지연된 사용자 검증 실패 후 복구는 기존 정식 Hosting의 정확한 이전 버전·릴리스와 승인된 운영자 접근을 사전 확보해야 한다. 신규 자동 데이터 복구나 일반 사용자 무인 테스트를 만들지 않는다.
 - 이 후보는 아직 실행 권한을 변경하지 않는다. 현재 immutable manual/comment 및 PREVIEW WIF 핀을 보존한다. 독립 검토·새 정식 controller 핀 승인/좁은 WIF 연동 및 실제 검증 증거 확보 이전에는 활성화 금지. 기존 APP511 draft의 미검증 항목을 true로 바꾸지 않는다.
+
+- P1 보완: 기존 immutable PREVIEW 작성기는 상위 Git journal tree를 그대로 상속한다. 정식 실검증 PENDING/복구 대상을 동일 journal tree의 `app738-production-postcheck.json`에 원자적으로 보존하며 최신 reader에서 복원한다. 정식 요청 digest에 사전 승인된 검사 계획을 포함해 ACK 직후 중단되어도 정확한 baseline과 ACK로 PENDING을 재구성한다. 미확인/실패는 지우지 않는다. 실제 검증 완료 시 정확한 live release 및 독립 검토에 묶인 journal-only 완료 포트로 해제한다. 완료 포트 운영 인증 연결은 배포기 통합에서 검토한다. 기존 PREVIEW 인증 pin 변경 없음.

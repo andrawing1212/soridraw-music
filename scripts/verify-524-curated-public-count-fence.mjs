@@ -180,3 +180,28 @@ assert.equal(client20261202.receive(1,revSignal1526,fingerprint1526),null,'older
 await client20261202.receive(2,revSignal1526,freshFingerprint1526);
 assert.equal(signalBodyCalls1526,2,'retained duplicate R0');
 console.log('APP1526_CLIENT_RETAINED_EDGE_LAG_DEDUPE_RETRY=PASS');
+
+assert.doesNotMatch(page,/publicSync\/soridrawCuratedRevision|receiveSoridrawCuratedRevision/);
+const restart511=()=>runInNewContext(actual20261202+'\n({get:getSoridrawCuratedTracks307,resume:revalidateSoridrawCuratedTracks335,read:readCuratedCache307})',{...env20261202});
+env20261202.fetch=oldFetch1526;
+revision20261202='r511';rows20261202=[{id:'restart',title:'Restart',likeCount:4}];
+// Fresh persisted APP510 cache must not suppress the first check of a new runtime.
+const n511=requests20261202.length;
+const boot511=restart511();
+const results511=await Promise.all([boot511.get(false),boot511.resume()]);
+assert.equal(results511[0][0].id,'restart');assert.equal(results511[1][0].id,'restart');
+assert.equal(requests20261202.length-n511,2,'fresh persisted cache: changed revision plus one body, deduped');
+await boot511.get(false);await boot511.resume();
+assert.equal(requests20261202.length-n511,2,'warm entry/resume retains 60-second budget');
+const fresh511=restart511();
+await fresh511.get(false);
+assert.equal(requests20261202.length-n511,3,'new runtime unchanged: one revision only');
+const offline511=restart511();
+failRevision20261202=true;
+assert.equal((await offline511.get(false))[0].id,'restart');
+assert.equal(requests20261202.length-n511,4,'offline retains cache; no full list');
+failRevision20261202=false;
+revision20261202='r512';rows20261202=[];
+assert.equal((await offline511.get(false)).length,0,'next explicit entry retries after offline restart');
+assert.equal(requests20261202.length-n511,6);
+console.log('APP511_RELAUNCH_FRESH_CACHE_REVISION_ONLY_DEDUPE_OFFLINE_NO_SUBSCRIPTION=PASS');

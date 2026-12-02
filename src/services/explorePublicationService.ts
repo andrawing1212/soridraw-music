@@ -764,11 +764,12 @@ export const getExploreMusicNotePublicationStateForSettlement = async (
   return {status:'public',trackId,registered:true,allowNextSongApply:track.allowNextSongApply,allowFollowerSave:track.allowFollowerSave,profilePinned:track.profilePinned};
 };
 
+type MusicNotePublicationSettlementHooks = { beforeSend: () => Promise<void>; confirmed: () => Promise<void> };
 export const refreshExploreMusicNotePublicationContent428 = async (
   user: User,
   sourceId: string,
   currentState: ExploreMusicNotePublicationState,
-  settlement?: { beforeSend: () => Promise<void>; confirmed: () => Promise<void> },
+  settlement?: MusicNotePublicationSettlementHooks,
 ): Promise<ExploreMusicNotePublicationState> => {
   const normalizedSourceId = String(sourceId || '').trim();
   if (!normalizedSourceId) {

@@ -2066,7 +2066,7 @@ export default function FavoritesPage({
         // Only exact, explicitly rejected lyric transactions can restore the
         // pending row. All ambiguous outcomes stay in the hidden sending journal.
         const message=String((error as any)?.message||'');
-        const rejected=message==='music-note-lyric-concurrent-change'||message==='music-note-lyric-target-missing'||message==='music-note-lyric-target-unavailable'||message==='music-note-draft-owner-changed';
+        const rejected=(error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message);
         const restored=attemptId&&!canonicalCommitted&&rejected
           ? await restoreRejectedMusicNoteDraftSettlement(uid,id,attemptId)==='stored' : false;
         if(attemptId&&!restored)favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
@@ -2316,7 +2316,7 @@ export default function FavoritesPage({
           requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,draft.sourceId,attemptId));
         }catch(error){
           const message=String((error as any)?.message||'');
-          if(!canonicalCommitted&&['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed'].includes(message)){
+          if(!canonicalCommitted&&((error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message))){
             await restoreRejectedMusicNoteDraftSettlement(uid,draft.sourceId,attemptId);
           }
           throw error;
@@ -7616,6 +7616,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             if(state.status!=='ready'||state.hasActiveDraft||(!state.settlement&&state.draft))throw new Error('music-note-draft-state-changed');
             if(auth.currentUser?.uid!==uid||favoriteDetailOpenRequestRef.current!==requestId)throw new Error('music-note-draft-owner-changed');
             const snap=await getDocFromServer(doc(db,'favorites',sourceId));
+            if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw new Error('music-note-draft-settlement-not-server-confirmed');
             const data=snap.exists()?snap.data():null;
             if(!data||String(data.uid||data.ownerUid||'')!==uid)throw new Error('music-note-draft-owner-changed');
             if(auth.currentUser?.uid!==uid||favoriteDetailOpenRequestRef.current!==requestId)throw new Error('music-note-draft-owner-changed');

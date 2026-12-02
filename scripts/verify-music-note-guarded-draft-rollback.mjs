@@ -12,6 +12,9 @@ assert.equal(blob,'c6e6fc307c3d7f61d1e06ce6b711cc4ee48cdc2a','exact APP377 stora
 const transpile = source => ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
 const src=readFileSync('src/lib/musicNoteDetailDraft.ts','utf8');
 const pageSource=readFileSync('src/pages/FavoritesPage.tsx','utf8');
+const appSource=readFileSync('src/App.tsx','utf8');
+assert.match(appSource,/\}, writeFavorite\);\s*\}catch\(error:any\)\{[\s\S]*canonicalWriteDefinitelyRejected=/);
+assert.match(pageSource,/snap\.metadata\.fromCache\|\|snap\.metadata\.hasPendingWrites/);
 // Both actual page paths share the lock and compare the entire snapshot.
 const single=pageSource.slice(pageSource.indexOf('const flushFavoriteDetailPendingPatch = async'),pageSource.indexOf('const scheduleFavoriteDetailFlush'));
 const all=pageSource.slice(pageSource.indexOf('const flushAllMusicNoteLocalChangesForPageExit'),pageSource.indexOf('// Stage414:'));
@@ -59,7 +62,7 @@ export function createPage(uid){
  const favoriteDetailServerBaselineRef=ref(null),activeFavoriteEditorSongIdRef=ref(null);
  const noteLyricEditorRef=ref(null),noteLyricRemotePendingRef=ref(null),noteLyricConflictRef=ref(null);
  const favoriteDetailOpenRequestRef=ref(0),popupOpenedSongIdRef=ref(null),favoriteEditorReadySongIdRef=ref(null);
- let selectedSong=null,saveStatus='idle',canonicalCalls=0,exactReads=0,gate=null,started=false;
+ let selectedSong=null,saveStatus='idle',canonicalCalls=0,exactReads=0,gate=null,started=false,rejectNext=false,localOverlay=false;
  const key=id=>'qa-canonical:'+JSON.stringify([uid,id]);
  const getFavoriteDocumentId=s=>String(s?.firestoreId||s?.id||'');
  const getMusicNoteDetailSourceVersion=s=>Number(s?.updatedAtMs||0);
@@ -77,7 +80,7 @@ export function createPage(uid){
  const setNoteLyricPicker=()=>{},setIsFavoriteDetailOpening=()=>{};
  const hydrateCatalogFavorite=async song=>song; // simulate the ordinary warm cached open
  const doc=(_db,_collection,id)=>id;
- const getDocFromServer=async id=>{exactReads++;return {exists:()=>true,data:()=>canonical(id)}};
+ const getDocFromServer=async id=>{exactReads++;return {metadata:{fromCache:false,hasPendingWrites:localOverlay},exists:()=>true,data:()=>canonical(id)}};
  const musicNoteLyricFingerprint=s=>JSON.stringify(s?.lyrics||{});
  const getMusicNoteMemo=s=>String(s?.musicNoteMemo??s?.noteMemo??'');
  const normalizeFavoriteLyricsForDisplay=x=>String(x||''),normalizeFavoritePromptForDisplay=x=>String(x||'');
@@ -85,7 +88,8 @@ export function createPage(uid){
  const cleanTitlePart=x=>String(x||''),getNormalizedTitles=s=>({korean:s?.koreanTitle||'',english:s?.englishTitle||''});
  const getComparableFavoriteSunoState=s=>JSON.stringify(s?.sunoLinks||[]);
  const updateFavorite=async (id,updates,fingerprint)=>{
-  canonicalCalls++; if(gate?.id===id){started=true;await gate.promise;}
+  canonicalCalls++; if(rejectNext){rejectNext=false;throw Object.assign(Error('definitive permission rejection'),{musicNoteCanonicalWriteRejected:true});}
+  if(gate?.id===id){started=true;await gate.promise;}
   const current=canonical(id);
   if(fingerprint!==undefined&&musicNoteLyricFingerprint(current)!==fingerprint)throw Error('music-note-lyric-concurrent-change');
   const next={...mergeMusicNoteDetailDraft(current,updates),updatedAtMs:current.updatedAtMs+1};
@@ -99,6 +103,7 @@ export function createPage(uid){
   release:()=>{gate.resolve();gate=null},
   external:(id,patch)=>{const current=canonical(id);localStorage.setItem(key(id),JSON.stringify({...mergeMusicNoteDetailDraft(current,patch),updatedAtMs:current.updatedAtMs+1}));},
   canonical,
+  rejectNext:()=>{rejectNext=true},localOverlay:value=>{localOverlay=value},
   stats:id=>({canonicalCalls,exactReads,started,saveStatus,selectedSong,pending:favoriteDetailPendingPatchRef.current.get(uid,id)||null,conflict:detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)),refresh:detailDraftRefreshNeededRef.current.has(draftConflictKey(uid,id))}),
  };
 }
@@ -410,6 +415,26 @@ try{
  assert.equal(observed.held,true);assert.equal(observed.state.canonicalCalls,0);assert.equal(observed.state.exactReads,1);assert.equal(observed.state.selectedSong.musicNoteMemo,'observed saved');assert.equal(observed.state.conflict,false);assert.equal(observed.local.draft,null);
  console.log('ACTUAL_PAGE_CALLBACKS_FAILED_CLEANUP_NO_FALSE_SUCCESS_OR_REPLAY=PASS');
  console.log('DURABLE_SETTLEMENT_CROSS_TAB_RELOAD_LYRIC_REEDIT_AND_LOST_ACK=PASS');
+ // Explicitly rejected canonical writes remain pending for the existing retry.
+ const definitive=await page.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='definitive-rejection-qa',a=createPage(uid);
+  await a.open('A');await a.queue('A',{musicNoteMemo:'retry preserved'});a.rejectNext();await a.flush('manual','A');
+  const pending=await n.inspectMusicNoteDetailDraft(uid,'A');await a.flush('manual','A');
+  return {pending,after:await n.inspectMusicNoteDetailDraft(uid,'A'),state:a.stats('A'),canonical:a.canonical('A')};
+ });
+ assert.equal(definitive.pending.draft.updates.musicNoteMemo,'retry preserved');assert.equal(definitive.pending.settlement,undefined);
+ assert.equal(definitive.after.draft,null);assert.equal(definitive.state.canonicalCalls,2);assert.equal(definitive.canonical.musicNoteMemo,'retry preserved');
+ // A pending local SDK overlay must never count as server proof of an unknown outcome.
+ const overlay=await tabB.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='overlay-proof-qa',a=createPage(uid);
+  await a.open('A');await a.queue('A',{musicNoteMemo:'overlay only'});
+  const row=await n.readMusicNoteDetailDraft(uid,'A');await n.withMusicNoteDraftLock(uid,'A',()=>n.beginMusicNoteDraftSettlement(uid,'A',row,row.updates));
+  a.external('A',{musicNoteMemo:'overlay only'});a.localOverlay(true);
+  const fresh=createPage(uid);fresh.localOverlay(true);await fresh.open('A');
+  return {state:fresh.stats('A'),local:await n.inspectMusicNoteDetailDraft(uid,'A')};
+ });
+ assert.equal(overlay.local.settlement.state,'sending');assert.equal(overlay.state.refresh,true);assert.equal(overlay.state.canonicalCalls,0);
+ console.log('DEFINITE_REJECTION_RETRY_AND_PENDING_OVERLAY_NOT_PROOF=PASS');
  console.log('ACTUAL_PAGE_CALLBACKS_ABA_OTHER_TAB_REOPEN_AND_OTHER_SONG_ADMISSION=PASS; SYNTHETIC_CANONICAL_AND_UI_ADAPTER; REAL_INDEXEDDB');
  console.log('TWO_TAB_EXACT_ACK_STALE_GUARDED_SETTLEMENT_AND_UNAVAILABLE_ADMISSION=PASS');
  console.log('APP377_GUARDED_DRAFT_ROLLBACK_CHROMIUM=PASS; REAL_INDEXEDDB; EXACT_OLD_MODULE; NO_USER_DATA_OR_LIVE_NETWORK');

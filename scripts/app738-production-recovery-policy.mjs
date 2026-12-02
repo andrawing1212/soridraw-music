@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {normalizeHostingRequest} from './app738-hosting-writer-candidate.mjs';
 import {canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
 import {COORDINATION,verifyProductionJournal} from './app738-production-policy.mjs';
+import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 const REPO='andrawing1212/soridraw-music',PATH='.github/workflows/app738-hosting-writer.yml';
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
 const fail=x=>{throw Error('APP738_PRODUCTION_RECOVERY_HOLD_'+x)};
@@ -54,7 +55,7 @@ export function verifyRecoveryScope({ctx,record,priorIdle,approvedRaw,reviewRaw}
  const base=s.checkpoints[0];
  if(base?.kind!=='baseline'||base.version!==b.version||canonical(base.release)!==canonical(b.release)||
     base.filesSha256!==b.filesSha256||base.configSha256!==b.configSha256)fail('ROLLBACK_BASELINE_DRIFT');
- const root={journal:item.approvedJournalSha,deployed:req.deployedPreviewSha,preview:p};
+ const root={journal:item.approvedJournalSha,deployed:req.deployedPreviewSha,preview:{...p,release:canonicalPreviewRelease(p.release).replace('/channels/live','')}};
  verifyProductionJournal(root,priorIdle);
  const review=JSON.parse(reviewRaw);
  if(review.kind!=='APP738_JOURNAL_RECONCILIATION_V1'||review.journalSha!==record.sha||review.attempt!==s.attempt||

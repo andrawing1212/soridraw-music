@@ -47,7 +47,7 @@ jobs:
           const oldDir=join(process.env.RUNNER_TEMP,'app377-public-static');
           const digest=b=>createHash('sha256').update(b).digest('hex');
           const oldIndex='a9070cf8d91c7cf0b598f41cd151519dafb4ec42ff877ca224152bef0efb7bd5';
-          const expectedOldVersion='ecc608612fe99e745f66ca6c22c16d4c6567afecb3ef3e5c174b10f571e9d';
+          const expectedOldVersion='ecc608612fe99e745f66ca6c22c16d4c6567afecb3ef3af3e5c174b10f571e9d';
           const bundle=JSON.parse(await readFile(join(process.env.RUNNER_TEMP,'app511-bundle','preview-bundle.json'),'utf8'));
           assert.equal(bundle.sourceSha,'7be07013f9dfa34762e9a74da0e70668f39e364f');
           assert.equal(bundle.files.length,68);

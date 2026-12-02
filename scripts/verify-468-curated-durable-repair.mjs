@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import {curatedSignalEnabled1526,unresolvedCuratedTracks1526,deliverCuratedProjection1526} from '../cloudflare/explore-worker/runtime/curated-revision-signal-1526.mjs';
 import {
   CURATED_REPAIR_KEY_468, CURATED_REPAIR_PREPARE_GRACE_MS_468,
   reserveCuratedRepair468, confirmCuratedRepair468,
@@ -199,6 +200,7 @@ assert.match(worker470,/if \(result\.confirmed\)\s*await armCuratedRepairAlarm46
     'curatedSharedWriterEnabled471','curatedWriterShadowEnabled471',
     'drainCuratedRepair468','materializeCuratedR2FromBase307',
     'reconcileCuratedShared466','baseWorker',
+    'curatedSignalEnabled1526','unresolvedCuratedTracks1526','deliverCuratedProjection1526',
     'return class { constructor(storage){ this.ctx={storage}; this.env={}; } async runCuratedRepair468() {'
       + source + '\n }'
   )(
@@ -212,6 +214,7 @@ assert.match(worker470,/if \(result\.confirmed\)\s*await armCuratedRepairAlarm46
     },
     async () => { sharedAttempts++; return { ok: true }; },
     { fetch: async () => { throw Error('unexpected detail resolver'); } },
+    curatedSignalEnabled1526,unresolvedCuratedTracks1526,deliverCuratedProjection1526,
   );
   const worker = new RepairDo(store);
   await worker.runCuratedRepair468();

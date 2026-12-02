@@ -156,10 +156,11 @@ assert.match(trustedAuto,/github.event.inputs.mode == 'preview-rollback-drill'/)
 console.log('APP738_DRILL_SEPARATE_IMMUTABLE_REF_EXISTING_AUTO_UNCHANGED=PASS_SOURCE');
 
 const prodCaller=wf.slice(wf.indexOf('  coordinated-production:'),wf.indexOf('  coordinated-production-comment:'));
-const commentCaller=wf.slice(wf.indexOf('  coordinated-production-comment:'),wf.indexOf('  auto-preview:'));
+const commentCaller=wf.slice(wf.indexOf('  coordinated-production-comment:'),wf.indexOf('  coordinated-production-recovery:'));
+const recoveryCaller=wf.slice(wf.indexOf('  coordinated-production-recovery:'),wf.indexOf('  auto-preview:'));
 const prodTrusted=readFileSync('.github/workflows/app738-production-trusted.yml','utf8');
-assert.match(prodCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-production-trusted\.yml@62649266abdd38698b238d4021db720139c66fd9/);
-assert.match(commentCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-production-trusted\.yml@796d11ddf137104cac3ae58c9fc3f12746fe69da/);
+assert.match(prodCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-production-trusted\.yml@a51a9c76f4a99c04d24b225cd74b893815d54607/);
+assert.match(commentCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-production-trusted\.yml@a51a9c76f4a99c04d24b225cd74b893815d54607/);
 assert.match(prodCaller,/github.event_name == 'workflow_dispatch'/);
 assert.doesNotMatch(prodCaller,/issue_comment/);
 assert.doesNotMatch(commentCaller,/workflow_dispatch/);
@@ -180,8 +181,17 @@ assert.match(prodCaller,/inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS
 assert.match(writerOnly,/inputs.preview_coordination != 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PRODUCTION'/);
 assert.match(prodTrusted,/on:\n  workflow_call:/);
 assert.doesNotMatch(prodTrusted,/workflow_dispatch:|pull_request:|secrets: inherit/);
-assert.match(prodTrusted,/ref: 'cfd8ccdd5ad6cd346d28f7736590945934f2d6c4'/);
+assert.match(prodTrusted,/ref: 'e5a90bf8ffa37c723120d0af40ad1cc84e36ef6f'/);
 assert.ok(prodTrusted.indexOf('app738-production-cli.mjs check')<prodTrusted.indexOf('google-github-actions/auth@'));
 assert.ok(prodTrusted.indexOf('app738-production-cli.mjs check')<prodTrusted.indexOf('actions/create-github-app-token@'));
 assert.match(prodTrusted,/app738-production-cli.mjs release/);
+assert.match(recoveryCaller,/inputs\.production_approval == 'RECONCILE_PRODUCTION'/);
+assert.match(recoveryCaller,/github\.actor_id == '268937716'/);
+assert.match(recoveryCaller,/startsWith\(github\.event\.comment\.body, '\/app738-production-recovery RECONCILE_PRODUCTION '\)/);
+assert.match(recoveryCaller,/app738-production-trusted\.yml@a51a9c76f4a99c04d24b225cd74b893815d54607/);
+assert.match(recoveryCaller,/actions: read/);
+assert.match(prodTrusted,/APP738_RECOVERY_MODE/);
+assert.ok(prodTrusted.indexOf('app738-production-recovery-cli.mjs check')<prodTrusted.indexOf('google-github-actions/auth@'));
+assert.match(prodTrusted,/if: env\.APP738_RECOVERY_MODE == 'true'[\s\S]*?app738-production-recovery-cli\.mjs reconcile/);
+assert.match(prodTrusted,/if: env\.APP738_RECOVERY_MODE != 'true'[\s\S]*?app738-production-cli\.mjs release/);
 console.log('APP738_PRODUCTION_SEPARATE_IMMUTABLE_OWNER_ROUTE=PASS_SOURCE');

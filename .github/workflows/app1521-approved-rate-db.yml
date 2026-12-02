@@ -131,7 +131,17 @@ jobs:
            await exactTraffic(t,mode);
            console.log('APP1521_DEPLOYMENT_ACK='+JSON.stringify({stage:t.stage,mode,versions}));
           };
-          const normalizeEtag=value=>String(value||'').trim().replace(/^"|"$/g,'');
+          // R2 management GET returns a weak HTTP validator W/"hash",
+          // while the exact Worker head returns the strong quoted R2 etag.
+          // Accept only their exact digest, never an arbitrary validator.
+          const normalizeEtag=value=>{
+           const match=/^(?:W\/)?"([a-f0-9]{32}(?:-[0-9]+)?)"$|^([a-f0-9]{32}(?:-[0-9]+)?)$/.exec(String(value||'').trim());
+           assert(match,'invalid curated R2 etag format');
+           return match[1]||match[2];
+          };
+          assert.equal(normalizeEtag('W/"'+'a'.repeat(32)+'"'),normalizeEtag('"'+'a'.repeat(32)+'"'));
+          assert.notEqual(normalizeEtag('a'.repeat(32)),normalizeEtag('b'.repeat(32)));
+          assert.throws(()=>normalizeEtag('W/"invalid"'));
           // Candidate must belong to current deployment for the documented CF
           // version override to take effect. No normal traffic is assigned
           // until actual v466 GET and revision routes pass with D1 R0/W0.

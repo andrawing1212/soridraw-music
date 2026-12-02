@@ -504,8 +504,8 @@
         "id": "library",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "APP507 library revision pending and protected local drafts source/build evidence.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.; Director explicitly excluded Library service/playback testing on 2026-12-03 KST; no further Library playback request. Existing code/data protected; no runtime PASS claim.",
-        "evidenceStatus": "DIRECTOR_EXCLUDED_SERVICE_PLAYBACK_SCOPE_PENDING_GATE_RECONCILIATION"
+        "observed": "APP507 library revision pending and protected local drafts source/build evidence.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.; Director clarified Library remains intact; do not require playback tests of expired tracks. Preserve catalog, metadata and user data.",
+        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED_NO_EXPIRED_PLAYBACK_TEST"
       },
       {
         "id": "recent-songs",
@@ -560,7 +560,7 @@
         "id": "media-playback",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "Both active Media Worker versions pinned; APP281 media cache and detail refresh checks.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.; Library-only playback and expired Library tracks excluded by director. Do not extend exclusion to active Explore/shared Media consumers without evidence.",
+        "observed": "Both active Media Worker versions pinned; APP281 media cache and detail refresh checks.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.; Do not test expired Library tracks repeatedly; retain active shared media protection and review existing valid-media evidence.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
@@ -1051,14 +1051,13 @@
         "fullHostingExport": false
       },
       "libraryServiceScope": {
-        "directorDecisionKst": "2026-12-03 02:21",
-        "scope": "Library is developed but not intended for service; director explicitly instructs skipping Library playback testing. Existing tracks have expired playback validity; do not treat expiry as a regression.",
-        "launchDisposition": "DIRECTOR_EXCLUDED_LIBRARY_SERVICE_PLAYBACK_NOT_A_PASS",
+        "directorClarificationKst": "2026-12-03 02:50",
+        "scope": "Library remains an existing feature. The director described future service plans, not an instruction to disable or exclude Library from the product. Do not require repeated or artificial playback tests of expired tracks. Expiry is not a regression.",
+        "launchDisposition": "PRESERVE_LIBRARY; EXPIRED_PLAYBACK_FIXTURE_NOT_REQUIRED",
         "preserveExistingCodeAndData": true,
         "requestMoreLibraryPlaybackTests": false,
-        "unrelatedSharedMediaAndMusicNoteDataProtectionStillRequired": true,
-        "notAuthorizationToDisableDeleteOrChangeExistingFeatures": true,
-        "gateStatus": "Existing strict gate remains unchanged; no verified flag set true and no approved deployment evidence created. Scope must be reconciled explicitly without excluding other active consumers of shared Media."
+        "sharedMediaAndMusicNoteDataProtectionRequired": true,
+        "gateStatus": "Review actual feature evidence for existing Library data, catalog, routes and preservation; no blanket service exclusion, no fabricated PASS. Existing code does not prescribe a playback fixture for each feature."
       }
     },
     "previousApp507TopLevelEvidence": {
@@ -1138,6 +1137,6 @@
     "Actual Chromium same-origin APP377→APP511 synthetic draft/cache upgrade PASS #46928097911. Not proof of real session, PWA or all stored data. PC auth tool failed at Windows startup; no auth PASS and no new tool development requested.",
     "WIF saved condition supplied by director matches exact new pin; independent controller source PASS relayed by director. Existing shared PREVIEW writer proof reused; exact production token exchange remains behind approval gate. No separate token test or fake deployment approval.",
     "HOLD: actual authenticated feature paths, existing session continuity, uncovered feature/binding compatibility, scoped actual costs/no passive writes, final independent release acceptance and external writer coordination. Existing strict gate unchanged; actual deployment separately approved.",
-    "Director scope decision supersedes Library playback requests: do not require active Library audio or Library-only authenticated playback. Preserve existing code/data and active shared Media users. Gate still HOLD; scope reconciliation is not fabricated PASS."
+    "2026-12-03 02:50 KST director explicitly authorizes release-gate simplification inside PR #1509 and APP511 actual production deployment while preserving authority, data and rollback safeguards. Library remains supported; only unnecessary expired-track playback testing is dropped. Reuse existing source/runtime evidence and changed-path real-use receipts; no broad retests. No additional trusted pin change merely to skip an expired playback fixture. Deployment approval intent is recorded separately from technical evidence and owner workflow execution."
   ]
 }

@@ -182,7 +182,7 @@ assert.equal(signalBodyCalls1526,2,'retained duplicate R0');
 console.log('APP1526_CLIENT_RETAINED_EDGE_LAG_DEDUPE_RETRY=PASS');
 
 assert.doesNotMatch(page,/publicSync\/soridrawCuratedRevision|receiveSoridrawCuratedRevision/);
-const restart511=()=>runInNewContext(actual20261202+'\n({get:getSoridrawCuratedTracks307,resume:revalidateSoridrawCuratedTracks335,read:readCuratedCache307})',env20261202);
+const restart511=()=>runInNewContext(actual20261202+'\n({get:getSoridrawCuratedTracks307,resume:revalidateSoridrawCuratedTracks335,read:readCuratedCache307})',{...env20261202});
 env20261202.fetch=oldFetch1526;
 revision20261202='r511';rows20261202=[{id:'restart',title:'Restart',likeCount:4}];
 // Fresh persisted APP510 cache must not suppress the first check of a new runtime.

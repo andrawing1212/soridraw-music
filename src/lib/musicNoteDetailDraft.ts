@@ -18,7 +18,18 @@ type GuardedEnvelope = {
   draft: MusicNoteDetailPendingDraft;
   conflicts: MusicNoteDetailPendingDraft[];
 };
-type DraftPair = { legacy?: MusicNoteDetailPendingDraft; guarded?: GuardedEnvelope; migrationFailed?: true };
+export type MusicNoteDraftSettlement = {
+  key: [string,string,string];
+  uid: null;
+  ownerUid: string;
+  sourceId: string;
+  attemptId: string;
+  state: 'sending' | 'settled';
+  proof?: 'ack' | 'observed';
+  snapshot: MusicNoteDetailPendingDraft;
+  sentUpdates: Record<string,any>;
+};
+type DraftPair = { legacy?: MusicNoteDetailPendingDraft; guarded?: GuardedEnvelope; settlement?: MusicNoteDraftSettlement; migrationFailed?: true };
 export type MusicNoteDraftWriteResult = 'stored' | 'conflict' | 'unavailable';
 export type MusicNoteDraftClearResult = 'cleared' | 'stale' | 'unavailable';
 
@@ -47,6 +58,9 @@ const keyFor = (uid: string, sourceId: string) => `${String(uid || '').trim()}:$
 // the signed-in UID. The array key AND null outer uid hide guarded drafts from
 // both paths, without a DB version change that would disable old normal drafts.
 const guardedKeyFor = (uid: string, sourceId: string): [string, string, string] => ['guarded-lyric-v1', uid, sourceId];
+// Separate hidden key: neither APP377 direct reads nor its UID enumeration
+// can consume a draft whose server request has already been attempted.
+const settlementKeyFor=(uid:string,sourceId:string):[string,string,string]=>['detail-settlement-v1',uid,sourceId];
 const isGuarded = (draft?: DraftSnapshot): boolean => draft?.lyricExpectedFingerprint !== undefined;
 
 const clean = (value: any, depth = 0): any => {
@@ -144,7 +158,7 @@ const normalizePair = (store: IDBObjectStore, pair: DraftPair): DraftPair => {
     try {
       store.put(guarded);
       store.delete(pair.legacy.key);
-      return { guarded };
+      return { ...pair, legacy: undefined, guarded };
     } catch {
       try { store.transaction.abort(); } catch { /* already aborted */ }
       return { ...pair, migrationFailed: true };
@@ -153,19 +167,20 @@ const normalizePair = (store: IDBObjectStore, pair: DraftPair): DraftPair => {
   return pair;
 };
 const loadPair = async (store: IDBObjectStore, uid: string, sourceId: string): Promise<DraftPair> => {
-  const [legacy, guarded] = await Promise.all([
+  const [legacy, guarded, settlement] = await Promise.all([
     requestValue(store.get(keyFor(uid, sourceId))),
     requestValue(store.get(guardedKeyFor(uid, sourceId))),
+    requestValue(store.get(settlementKeyFor(uid,sourceId))),
   ]);
-  return normalizePair(store, { legacy, guarded });
+  return normalizePair(store, { legacy, guarded, settlement });
 };
-const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.migrationFailed || (pair.guarded && (pair.legacy || pair.guarded.conflicts.length)));
+const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.migrationFailed || pair.settlement?.state==='sending' || (pair.guarded && (pair.legacy || pair.guarded.conflicts.length)));
 const visibleDraft = (pair: DraftPair): MusicNoteDetailPendingDraft | null => {
-  const draft = pair.guarded?.draft || pair.legacy;
+  const draft = pair.guarded?.draft || pair.legacy || (pair.settlement?.state==='sending'?pair.settlement.snapshot:undefined);
   return draft ? { ...draft, ...(pairHasConflict(pair) ? { storageConflict: true as const } : {}) } : null;
 };
 
-export type MusicNoteDraftInspection = {status:'ready'; draft:MusicNoteDetailPendingDraft|null} | {status:'unavailable'};
+export type MusicNoteDraftInspection = {status:'ready'; draft:MusicNoteDetailPendingDraft|null; settlement?:MusicNoteDraftSettlement; hasActiveDraft?:boolean} | {status:'unavailable'};
 
 // A committed, empty local read is not a storage error. Do not conflate
 // another tab's cleanup with an unavailable database or an aborted migration.
@@ -174,7 +189,10 @@ export const inspectMusicNoteDetailDraft = async (uid: string, sourceId: string)
   const safeSourceId = String(sourceId || '').trim();
   if (!safeUid || !safeSourceId) return {status:'unavailable'};
   return withDraftStore<MusicNoteDraftInspection>({status:'unavailable'},
-    async store => ({status:'ready',draft:visibleDraft(await loadPair(store,safeUid,safeSourceId))}));
+    async store => {
+      const pair=await loadPair(store,safeUid,safeSourceId);
+      return {status:'ready',draft:visibleDraft(pair),...(pair.settlement?{settlement:pair.settlement,hasActiveDraft:Boolean(pair.legacy||pair.guarded)}:{})};
+    });
 };
 
 export const readMusicNoteDetailDraft = async (uid: string, sourceId: string): Promise<MusicNoteDetailPendingDraft | null> => {
@@ -217,7 +235,7 @@ export const writeMusicNoteDetailDraft = async (
   };
   return withDraftStore<MusicNoteDraftWriteResult>('unavailable', async store => {
     const pair = await loadPair(store, safeUid, safeSourceId);
-    if (pair.migrationFailed) return 'conflict';
+    if (pair.migrationFailed || pair.settlement?.state==='sending') return 'conflict';
     if (pair.guarded) {
       if (isGuarded(record) && !pairHasConflict(pair) && (sameMusicNoteDraft(pair.guarded.draft, previous) || sameMusicNoteDraft(pair.guarded.draft, record))) {
         store.put(makeEnvelope(record));
@@ -252,6 +270,12 @@ export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteD
     const rows = await requestValue(store.getAll());
     const pairs = new Map<string, DraftPair>();
     for (const row of rows) {
+      if(row?.uid===null&&row.ownerUid===safeUid&&row.key?.[0]==='detail-settlement-v1'&&row.snapshot?.uid===safeUid&&row.sourceId===row.snapshot.sourceId){
+        const pair=pairs.get(row.sourceId)||{};
+        pair.settlement=row;
+        pairs.set(row.sourceId,pair);
+        continue;
+      }
       const guarded = row?.uid === null && row.ownerUid === safeUid && row.draft?.uid === safeUid && Array.isArray(row.key);
       const draft = guarded ? row.draft : row;
       if (draft?.uid !== safeUid || !draft.sourceId) continue;
@@ -264,6 +288,73 @@ export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteD
       .filter((draft): draft is MusicNoteDetailPendingDraft => draft !== null)
       .sort((a, b) => a.updatedAtMs - b.updatedAtMs);
   }, drafts => drafts.map(draft => ({ ...draft, storageConflict: true })));
+};
+
+// Move the exact admitted draft out of both replayable keys BEFORE the
+// canonical request. If this transaction aborts, no server write is allowed.
+// The durable sending state covers tab death, lost ACK and receipt-write failure.
+export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,expected:DraftSnapshot,sentUpdates:Record<string,any>):Promise<string>=>{
+  const attemptId=crypto.randomUUID();
+  const result=await withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
+    const pair=await loadPair(store,uid,sourceId);
+    const current=pair.guarded?.draft||pair.legacy;
+    if(pairHasConflict(pair)||!current||!sameMusicNoteDraft(current,expected))return 'conflict';
+    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,state:'sending',snapshot:current,sentUpdates:clean(sentUpdates)};
+    store.put(settlement);
+    store.delete(pair.guarded?.key||current.key);
+    return 'stored';
+  });
+  requireMusicNoteDraftStored(result);
+  return attemptId;
+};
+
+// Persist the ACK (or verified observed effect) separately from cleanup.
+// A failed cleanup leaves a non-replayable settled receipt. A failed receipt
+// write leaves sending, which is also non-replayable.
+export const acknowledgeMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string,proof:'ack'|'observed'='ack'):Promise<MusicNoteDraftWriteResult>=>{
+  return withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
+    const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
+    if(!receipt||receipt.attemptId!==attemptId||receipt.ownerUid!==uid||receipt.sourceId!==sourceId)return 'conflict';
+    if(receipt.state==='settled')return 'stored';
+    store.put({...receipt,state:'settled',proof});
+    return 'stored';
+  });
+};
+export const cleanupMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftClearResult>=>{
+  return withDraftStore<MusicNoteDraftClearResult>('unavailable',async store=>{
+    const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
+    if(!receipt)return 'cleared';
+    if(receipt.attemptId!==attemptId||receipt.state!=='settled'||receipt.ownerUid!==uid||receipt.sourceId!==sourceId)return 'stale';
+    store.delete(receipt.key);
+    return 'cleared';
+  });
+};
+// Only an explicit fresh canonical read may resolve an uncertain effect.
+// Compare the actual transmitted fields, not just the old lyric fingerprint.
+// Exact equality is sufficient to avoid replay, not proof of an ACK.
+export const musicNoteSettlementEffectPresent=(receipt:MusicNoteDraftSettlement,canonical:Record<string,any>):boolean=>{
+  if(!canonical||receipt.ownerUid!==String(canonical.uid||canonical.ownerUid||''))return false;
+  if(Number(canonical.updatedAtMs||0)<receipt.snapshot.baseVersion)return false;
+  const updates=receipt.sentUpdates||{};
+  if(!Object.keys(updates).length)return false;
+  const equal=(a:any,b:any)=>stableJson(clean(a))===stableJson(clean(b));
+  return Object.entries(updates).every(([key,value])=>{
+    if(receipt.snapshot.lyricExpectedFingerprint!==undefined&&(key==='lyrics'||key==='appliedKeywords')&&value&&typeof value==='object'&&!Array.isArray(value)){
+      return Object.entries(value).every(([field,expected])=>equal(canonical[key]?.[field],expected));
+    }
+    return equal(canonical[key],value);
+  });
+};
+// A known canonical rejection (as opposed to an uncertain transport error)
+// may restore its own exact snapshot; never replace a competing active row.
+export const restoreRejectedMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>{
+  return withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
+    const pair=await loadPair(store,uid,sourceId),receipt=pair.settlement;
+    if(!receipt||receipt.attemptId!==attemptId||receipt.state!=='sending'||pair.legacy||pair.guarded||pair.migrationFailed)return 'conflict';
+    store.put(isGuarded(receipt.snapshot)?makeEnvelope(receipt.snapshot):receipt.snapshot);
+    store.delete(receipt.key);
+    return 'stored';
+  });
 };
 
 export const clearMusicNoteDetailDraft = async (uid: string, sourceId: string, expected?: DraftSnapshot): Promise<MusicNoteDraftClearResult> => {

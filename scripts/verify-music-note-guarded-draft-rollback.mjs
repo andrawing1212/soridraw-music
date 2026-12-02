@@ -20,7 +20,11 @@ for(const block of [single,all]){
  assert(block.includes('withMusicNoteDraftLock(uid,'));
  assert(block.indexOf('await requireCurrentMusicNoteDraft(')>=0 && block.indexOf('await requireCurrentMusicNoteDraft(')<block.indexOf('await updateFavorite('));
 }
-assert.match(pageSource,/clearMusicNoteDetailDraft\(uid, draft.sourceId, stored\)/);
+assert.match(pageSource,/cleanupMusicNoteDraftSettlement\(uid,draft.sourceId,attemptId\)/);
+for(const block of [single,all]){
+ assert(block.indexOf('await beginMusicNoteDraftSettlement(')>=0&&block.indexOf('await beginMusicNoteDraftSettlement(')<block.indexOf('await updateFavorite('));
+ assert(block.indexOf('await acknowledgeMusicNoteDraftSettlement(')>=0&&block.indexOf('await acknowledgeMusicNoteDraftSettlement(')<block.indexOf('await cleanupMusicNoteDraftSettlement('));
+}
 assert.match(pageSource,/storedDraft: recovered/);
 assert.match(queue,/favoriteDetailPendingPatchRef\.current\.get\(uid,safeSongId\)/);
 assert.match(queue,/favoriteDetailPendingPatchRef\.current\.set\(uid,safeSongId,pending\)/);
@@ -44,14 +48,14 @@ const pageCallbacks=[
  extract('const openFavoriteDetail = async','const executeFavoriteMenuAction'),
 ].join('\n');
 const pageAdapter=String.raw`
-import {MusicNoteSongWorkIndex,withMusicNoteDraftLock,requireCurrentMusicNoteDraft,requireMusicNoteDraftStored,writeMusicNoteDetailDraft,clearMusicNoteDetailDraft,inspectMusicNoteDetailDraft,listMusicNoteDetailDrafts,mergeMusicNoteDetailDraft} from '/new.js';
+import {MusicNoteSongWorkIndex,withMusicNoteDraftLock,requireCurrentMusicNoteDraft,requireMusicNoteDraftStored,writeMusicNoteDetailDraft,clearMusicNoteDetailDraft,inspectMusicNoteDetailDraft,listMusicNoteDetailDrafts,mergeMusicNoteDetailDraft,beginMusicNoteDraftSettlement,acknowledgeMusicNoteDraftSettlement,cleanupMusicNoteDraftSettlement,restoreRejectedMusicNoteDraftSettlement,musicNoteSettlementEffectPresent} from '/new.js';
 export function createPage(uid){
  const user={uid},auth={currentUser:user},db={};
  const ref=current=>({current});
  const favoriteDetailPendingPatchRef=ref(new MusicNoteSongWorkIndex());
  const favoriteDetailFlushInFlightRef=ref(new MusicNoteSongWorkIndex());
  const favoriteDetailDraftPersistInFlightRef=ref(new MusicNoteSongWorkIndex());
- const detailDraftStorageConflictsRef=ref(new Set()),detailDraftRefreshNeededRef=ref(new Set());
+ const detailDraftStorageConflictsRef=ref(new Set()),detailDraftRefreshNeededRef=ref(new Set()),detailDraftVerifiedSettlementRef=ref(new MusicNoteSongWorkIndex());
  const favoriteDetailServerBaselineRef=ref(null),activeFavoriteEditorSongIdRef=ref(null);
  const noteLyricEditorRef=ref(null),noteLyricRemotePendingRef=ref(null),noteLyricConflictRef=ref(null);
  const favoriteDetailOpenRequestRef=ref(0),popupOpenedSongIdRef=ref(null),favoriteEditorReadySongIdRef=ref(null);
@@ -93,6 +97,8 @@ export function createPage(uid){
   open:async (id,warm)=>{await openFavoriteDetail(warm||canonical(id));activeFavoriteEditorSongIdRef.current=id;},
   delay:id=>{let resolve;const promise=new Promise(r=>resolve=r);gate={id,promise,resolve};started=false;},
   release:()=>{gate.resolve();gate=null},
+  external:(id,patch)=>{const current=canonical(id);localStorage.setItem(key(id),JSON.stringify({...mergeMusicNoteDetailDraft(current,patch),updatedAtMs:current.updatedAtMs+1}));},
+  canonical,
   stats:id=>({canonicalCalls,exactReads,started,saveStatus,selectedSong,pending:favoriteDetailPendingPatchRef.current.get(uid,id)||null,conflict:detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)),refresh:detailDraftRefreshNeededRef.current.has(draftConflictKey(uid,id))}),
  };
 }
@@ -337,19 +343,73 @@ try{
   return {rejected,state:a.stats('failure'),stored:await n.readMusicNoteDetailDraft(uid,'failure')};
  },owner);
  assert.equal(denied.rejected,true);assert.equal(denied.state.pending,null);assert.equal(denied.stored,null);assert.equal(denied.state.selectedSong.musicNoteMemo,'');
- // A successful canonical write followed by a failed exact local delete
- // must not yield a successful page-exit result or replay in the same batch.
+ // Canonical ACK followed by local journal cleanup failure: a DIFFERENT
+ // tab and fresh JS instance must not replay the saved ordinary memo.
  const cleanup=await page.evaluate(async()=>{
   const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='page-cleanup-qa',a=createPage(uid);
-  await a.open('A');await a.queue('A',{musicNoteMemo:'keep until local cleanup',noteMemo:'keep until local cleanup'});
+  await a.open('A');await a.queue('A',{musicNoteMemo:'saved A',noteMemo:'saved A'});
   const del=IDBObjectStore.prototype.delete;
-  IDBObjectStore.prototype.delete=function(key){if(key===uid+':A')throw new DOMException('synthetic cleanup error','QuotaExceededError');return del.call(this,key)};
+  IDBObjectStore.prototype.delete=function(key){if(Array.isArray(key)&&key[0]==='detail-settlement-v1')throw new DOMException('synthetic cleanup error','QuotaExceededError');return del.call(this,key)};
   let rejected=false;
   try{await a.exit()}catch(e){rejected=String(e).includes('current detail draft still pending')||String(e).includes('draft-storage-conflict')}finally{IDBObjectStore.prototype.delete=del}
-  return {rejected,state:a.stats('A'),row:await n.readMusicNoteDetailDraft(uid,'A')};
+  a.external('A',{musicNoteMemo:'newer remote memo',noteMemo:'newer remote memo'});
+  return {rejected,state:a.stats('A'),local:await n.inspectMusicNoteDetailDraft(uid,'A')};
  });
- assert.equal(cleanup.rejected,true);assert.equal(cleanup.state.canonicalCalls,1);assert.equal(cleanup.state.conflict,true);assert.equal(cleanup.row.updates.musicNoteMemo,'keep until local cleanup');
+ assert.equal(cleanup.rejected,true);assert.equal(cleanup.state.canonicalCalls,1);assert.equal(cleanup.local.draft,null);
+ assert.equal(cleanup.local.settlement.state,'settled');assert.equal(cleanup.local.settlement.proof,'ack');
+ assert.equal(cleanup.local.settlement.snapshot.updates.musicNoteMemo,'saved A');
+ const otherCleanup=await tabB.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),old=await import('/old.js'),n=await import('/new.js'),uid='page-cleanup-qa',a=createPage(uid);
+  await a.exit();
+  return {state:a.stats('A'),canonical:a.canonical('A'),old:await old.readMusicNoteDetailDraft(uid,'A'),list:await n.listMusicNoteDetailDrafts(uid)};
+ });
+ assert.equal(otherCleanup.state.canonicalCalls,0);assert.equal(otherCleanup.canonical.musicNoteMemo,'newer remote memo');assert.equal(otherCleanup.old,null);assert.equal(otherCleanup.list.length,0);
+ // Repeat for protected lyrics. The receipt is hidden even when DELETE
+ // continues failing, yet an explicit fresh open must allow another edit.
+ const lyric=await page.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='lyric-cleanup-qa',a=createPage(uid);
+  await a.open('A');await a.queue('A',{lyrics:{korean:'saved lyric'}},JSON.stringify({korean:'initial'}));
+  const del=IDBObjectStore.prototype.delete;
+  IDBObjectStore.prototype.delete=function(key){if(Array.isArray(key)&&key[0]==='detail-settlement-v1')throw new DOMException('synthetic cleanup error','QuotaExceededError');return del.call(this,key)};
+  try{await a.flush('manual','A')}finally{IDBObjectStore.prototype.delete=del}
+  return {state:a.stats('A'),local:await n.inspectMusicNoteDetailDraft(uid,'A')};
+ });
+ assert.equal(lyric.state.canonicalCalls,1);assert.equal(lyric.local.settlement.state,'settled');assert.equal(lyric.local.draft,null);
+ await tabB.reload();
+ const lyricReopen=await tabB.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='lyric-cleanup-qa',a=createPage(uid);
+  const del=IDBObjectStore.prototype.delete;
+  IDBObjectStore.prototype.delete=function(key){if(Array.isArray(key)&&key[0]==='detail-settlement-v1')throw new DOMException('synthetic cleanup error','QuotaExceededError');return del.call(this,key)};
+  try{
+    await a.open('A',{uid,id:'A',updatedAtMs:1,lyrics:{korean:'initial'}});
+    const fresh=a.stats('A');
+    await a.queue('A',{lyrics:{korean:'next lyric'}},JSON.stringify({korean:'saved lyric'}));
+    return {fresh,next:a.stats('A'),local:await n.inspectMusicNoteDetailDraft(uid,'A')};
+  }finally{IDBObjectStore.prototype.delete=del}
+ });
+ assert.equal(lyricReopen.fresh.exactReads,1);assert.equal(lyricReopen.fresh.conflict,false);assert.equal(lyricReopen.fresh.refresh,false);
+ assert.equal(lyricReopen.fresh.selectedSong.lyrics.korean,'saved lyric');assert.equal(lyricReopen.local.draft.updates.lyrics.korean,'next lyric');
+ assert.equal(lyricReopen.next.canonicalCalls,0);
+ // Receipt write fails AFTER canonical ACK: sending remains hidden and
+ // cannot replay. Exact observed effect can resolve only on explicit open.
+ const lostAck=await page.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='lost-ack-qa',a=createPage(uid);
+  await a.open('A');await a.queue('A',{musicNoteMemo:'observed saved',noteMemo:'observed saved'});
+  const put=IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put=function(value,...args){if(value?.key?.[0]==='detail-settlement-v1'&&value.state==='settled')throw new DOMException('synthetic ACK write error','QuotaExceededError');return put.call(this,value,...args)};
+  try{await a.flush('manual','A')}finally{IDBObjectStore.prototype.put=put}
+  return {state:a.stats('A'),local:await n.inspectMusicNoteDetailDraft(uid,'A')};
+ });
+ assert.equal(lostAck.state.canonicalCalls,1);assert.equal(lostAck.local.settlement.state,'sending');assert.equal(lostAck.local.draft.storageConflict,true);
+ const observed=await tabB.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='lost-ack-qa',a=createPage(uid);
+  let held=false;try{await a.exit()}catch{held=true}
+  await a.open('A',{uid,id:'A',updatedAtMs:1,musicNoteMemo:'old'});
+  return {held,state:a.stats('A'),local:await n.inspectMusicNoteDetailDraft(uid,'A')};
+ });
+ assert.equal(observed.held,true);assert.equal(observed.state.canonicalCalls,0);assert.equal(observed.state.exactReads,1);assert.equal(observed.state.selectedSong.musicNoteMemo,'observed saved');assert.equal(observed.state.conflict,false);assert.equal(observed.local.draft,null);
  console.log('ACTUAL_PAGE_CALLBACKS_FAILED_CLEANUP_NO_FALSE_SUCCESS_OR_REPLAY=PASS');
+ console.log('DURABLE_SETTLEMENT_CROSS_TAB_RELOAD_LYRIC_REEDIT_AND_LOST_ACK=PASS');
  console.log('ACTUAL_PAGE_CALLBACKS_ABA_OTHER_TAB_REOPEN_AND_OTHER_SONG_ADMISSION=PASS; SYNTHETIC_CANONICAL_AND_UI_ADAPTER; REAL_INDEXEDDB');
  console.log('TWO_TAB_EXACT_ACK_STALE_GUARDED_SETTLEMENT_AND_UNAVAILABLE_ADMISSION=PASS');
  console.log('APP377_GUARDED_DRAFT_ROLLBACK_CHROMIUM=PASS; REAL_INDEXEDDB; EXACT_OLD_MODULE; NO_USER_DATA_OR_LIVE_NETWORK');

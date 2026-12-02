@@ -84,7 +84,9 @@ assert(coordinator.includes('if (!failed && getPendingCatalogPublishCount(uid) >
 const flush = block('  const flushFavoriteDetailPendingPatch = async', '\n\n  const scheduleFavoriteDetailFlush');
 assert(flush.includes('await updateFavorite(pending.songId, pending.updates);'), 'single batched Firestore flush missing');
 assert(flush.includes('await patchMusicNoteDetailCache({'), 'detail cache is not updated after successful flush');
-assert(flush.includes('await clearMusicNoteDetailDraft'), 'successful flush does not clear recovery draft');
+assert(flush.includes('await cleanupMusicNoteDraftSettlement'), 'successful flush does not clean the acknowledged receipt');
+assert(flush.indexOf('await beginMusicNoteDraftSettlement(')<flush.indexOf('await updateFavorite('), 'server request must follow durable replay fence');
+assert(flush.indexOf('await acknowledgeMusicNoteDraftSettlement(')<flush.indexOf('await cleanupMusicNoteDraftSettlement('), 'ACK must be durable before cleanup');
 assert(flush.includes('withMusicNoteDraftLock(uid, id') && queue.includes('withMusicNoteDraftLock(uid, safeSongId'), 'admission and settlement must share the same song lock');
 assert(queue.indexOf('requireMusicNoteDraftStored(result)') < queue.indexOf('favoriteDetailPendingPatchRef.current.set(uid,safeSongId,pending);'), 'unavailable storage must not admit a memory-only successor');
 

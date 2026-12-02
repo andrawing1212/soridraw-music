@@ -84,10 +84,10 @@ def apply(before,after):
     assert os.environ.get('APP1526_APPROVAL')=='APPLY_CURATED_1526_RUNTIME_ONLY'
     def refs():
         for branch,expected in [('main',MAIN),('preview',PRODUCT)]:
-            actual=subprocess.check_output(['gh','api','repos/andrawing1212/soridraw-music/git/ref/heads/'+branch,'--jq','.object.sha'],text=True).strip()
+            actual=subprocess.check_output(['gh','api','repos/andrawing1212/soridraw-music/git/ref/heads/'+branch,'--jq','.object.sha'],text=True,timeout=30).strip()
             assert actual==expected,'REF_DRIFT_'+branch
     refs()
-    token=subprocess.check_output(['gcloud','auth','print-access-token'],text=True).strip()
+    token=subprocess.check_output(['gcloud','auth','print-access-token'],text=True,timeout=30).strip()
     def api(method,path,body=None):
         assert (method,path) in [('GET',FULL),('GET',FULL+':getIamPolicy'),('POST',PARENT+'/functions:generateUploadUrl'),('PATCH',FULL+'?updateMask=buildConfig.source')] or (method=='GET' and path.startswith(PARENT+'/operations/'))
         data=None if body is None else json.dumps(body).encode()

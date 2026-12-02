@@ -28,10 +28,19 @@ function attachExecutionProof(source,ts){
  const ast=ts.createSourceFile('worker.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
  assert.equal(ast.parseDiagnostics.length,0,'PATCH_SOURCE_SYNTAX');
  const defaults=ast.statements.filter(node=>ts.isExportAssignment(node)&&!node.isExportEquals);
- assert.equal(defaults.length,1,'EXACT_DEFAULT_EXPORT_REQUIRED');
- const node=defaults[0];
- const expr=node.expression.getText(ast);
- const before=source.slice(0,node.getStart(ast)),after=source.slice(node.end);
+ const aliases=ast.statements.flatMap(node=>ts.isExportDeclaration(node)&&!node.moduleSpecifier&&node.exportClause&&ts.isNamedExports(node.exportClause)
+  ?node.exportClause.elements.filter(e=>e.name.text==='default').map(e=>({node,e})):[]);
+ assert.equal(defaults.length+aliases.length,1,'EXACT_DEFAULT_EXPORT_REQUIRED');
+ let expr,before,after;
+ if(defaults.length){
+  const node=defaults[0];expr=node.expression.getText(ast);
+  before=source.slice(0,node.getStart(ast));after=source.slice(node.end);
+ }else{
+  const {node,e}=aliases[0];assert(e.propertyName&&ts.isIdentifier(e.propertyName),'EXACT_DEFAULT_ALIAS_REQUIRED');
+  expr=e.propertyName.getText(ast);before=source.slice(0,node.getStart(ast));
+  const remaining=node.exportClause.elements.filter(x=>x!==e).map(x=>x.getText(ast));
+  after=(remaining.length?'export { '+remaining.join(', ')+' };\n':'')+source.slice(node.end);
+ }
  assert(!source.includes('__app1526OriginalWorker'),'PROOF_NAME_COLLISION');
  const wrapped=before+'const __app1526OriginalWorker = '+expr+';\nexport default { ...__app1526OriginalWorker, async fetch(request,env,ctx){\n'+
   '  const response=await __app1526OriginalWorker.fetch(request,env,ctx);\n'+
@@ -55,6 +64,9 @@ async function selfTest(){
  const ts=requireProduct('typescript');
  const original='export default {fetch:async()=>new Response("ok",{headers:{"x-existing":"yes"}}),scheduled(){return 42}};';
  const source=attachExecutionProof(original,ts);
+ const aliasSource=attachExecutionProof('const worker={fetch:async()=>new Response("alias")}; const kept=7; export {worker as default,kept};',ts);
+ const alias=await import('data:text/javascript;base64,'+Buffer.from(aliasSource).toString('base64'));
+ assert.equal(alias.kept,7);assert.equal(await (await alias.default.fetch(new Request('https://example.invalid/'),{})).text(),'alias');
  const mod=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
  const id='12345678-1234-1234-1234-123456789abc',nonce='a'.repeat(48);
  const req=new Request('https://example.invalid/v1/curated',{headers:{[challengeHeader]:nonce}});
@@ -77,8 +89,8 @@ async function selfTest(){
  assert(!ownedDeployment({...row,annotations:{}},'deployment1',marker,traffic));
  assert(!ownedDeployment({...row,versions:single('foreign')},'deployment1',marker,traffic));
  assert(!ownedDeployment(row,null,marker,traffic));
- // Explicit time budget: the job permits 60 min; all forward steps consume
- // at most 12+10+3+25+3+3 min, reserving >=4 min for bounded recovery.
+ // Worker forward traffic has its own 9-minute deadline. The 20-minute
+ // step leaves time for pending requests, owned rollback and smoke checks.
  console.log('APP1528_EXECUTION_NONCE_VERSION_AND_OWNED_ROLLBACK=PASS');
 }
 if(process.argv.includes('--self-test')){await selfTest();process.exit(0);}
@@ -93,6 +105,8 @@ const script=n=>'/scripts/'+n,upload='/workers/'+name+'/versions?deploy=false',d
 const flag={name:'SORIDRAW_CURATED_SIGNAL_1526',type:'plain_text',text:'1'};
 const hash=b=>createHash('sha256').update(b).digest('hex'),bytes=m=>Buffer.from(m.content_base64,'base64');
 let candidateId=null,finalDigest=null,owned=null;
+const forwardDeadline=Date.now()+9*60_000;
+function forwardBudget(){assert(Date.now()<forwardDeadline,'FORWARD_BUDGET_EXPIRED_ROLLBACK');}
 const runMarker='APP1526 scoped run '+env.GITHUB_RUN_ID+'-'+env.GITHUB_RUN_ATTEMPT;
 function refs(){
  for(const [branch,sha] of [['main',env.GITHUB_WORKFLOW_SHA],['preview',product]])
@@ -100,7 +114,7 @@ function refs(){
 }
 async function cf(path,body,{recovery=false}={}){
  if(body){
-  if(!recovery) refs();
+  if(!recovery){forwardBudget();refs();forwardBudget();}
   else {
    // No HEAD gate for exact owned recovery. Never bypass gates for upload
    // or forward traffic. Re-read live deployment just before restoration.
@@ -204,11 +218,11 @@ const change=async(versions,phase)=>{
  }
  assert(ownedDeployment(await deployment(name),owned.id,marker,versions),'DEPLOYMENT_RECEIPT_DRIFT');
 };
-async function verify(pin,executedVersion){let error;for(const delay of [0,5000,10000,20000]){if(delay)await new Promise(r=>setTimeout(r,delay));try{await parity(pin,executedVersion);return;}catch(e){error=e;}}throw error;}
+async function verify(pin,executedVersion,recovery=false){let error;for(const delay of [0,5000,10000,20000]){if(!recovery)forwardBudget();if(delay)await new Promise(r=>setTimeout(r,delay));if(!recovery)forwardBudget();try{await parity(pin,executedVersion);if(!recovery)forwardBudget();return;}catch(e){error=e;}}throw error;}
 try{
  await change(probe,'candidate');await verify(candidateId,candidateId);
  await change(single(candidateId),'active');await verify(null,candidateId);
- refs();
+ forwardBudget();refs();
  assert(ownedDeployment(await deployment(name),owned.id,owned.marker,owned.versions));
  assert.deepEqual(await traffic(production),single(prodVersion));
  console.log('APP1526_PREVIEW_WORKER_ACTIVE='+JSON.stringify({candidateId,rollback:base.version,coreSha256:expected,proofWrappedSha256:finalDigest}));
@@ -219,7 +233,7 @@ try{
   assert(typeof restored.id==='string');
   const live=await deployment(name);
   assert(ownedDeployment(live,restored.id,runMarker+' rollback',single(base.version)));
-  await verify(null,null);
+  await verify(null,null,true);
   console.log('APP1526_WORKER_EXACT_READER_ROLLBACK=PASS');
  }else assert.equal(current.id,initial.id,'EXTERNAL_TRAFFIC_DRIFT_STOP');
  throw error;

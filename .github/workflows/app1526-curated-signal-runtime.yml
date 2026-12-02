@@ -26,8 +26,9 @@ jobs:
       (github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
       inputs.approval == 'APPLY_CURATED_1526_RUNTIME_ONLY'))
     runs-on: ubuntu-24.04
-    # 60 min covers bounded build/auth/Function work and Worker recovery.
-    timeout-minutes: 60
+    # 90 min covers checkout, 12+10 min compilation/verification, auth,
+    # 30 min Functions, 20 min Worker and cleanup. Worker reserves rollback time.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -93,14 +94,14 @@ jobs:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
           project_id: soridraw-app-866a5
       - name: Update only existing publicationRelease431Candidate source
-        timeout-minutes: 25
+        timeout-minutes: 30
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           APP1526_APPROVAL: ${{ inputs.approval }}
         run: python3 -I scripts/app1526-publication-function-update.py --apply "$RUNNER_TEMP/app1526-before" "$RUNNER_TEMP/app1526-after"
       - name: Activate exact previously verified PREVIEW Worker patch
-        timeout-minutes: 12
+        timeout-minutes: 20
         if: github.event_name == 'workflow_dispatch'
         working-directory: product
         env:

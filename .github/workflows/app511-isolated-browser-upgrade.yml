@@ -1,5 +1,8 @@
 name: APP511 isolated old-to-new browser upgrade (no live user access)
 on:
+  push:
+    branches: ['qa/app511-isolated-browser-upgrade']
+    paths: ['.github/workflows/app511-isolated-browser-upgrade.yml']
   pull_request:
     branches: [main]
     paths: ['.github/workflows/app511-isolated-browser-upgrade.yml']
@@ -8,7 +11,10 @@ permissions:
   actions: read
 jobs:
   isolated-upgrade:
-    if: github.repository == 'andrawing1212/soridraw-music' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/app511-isolated-browser-upgrade'
+    if: >-
+      github.repository == 'andrawing1212/soridraw-music' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/qa/app511-isolated-browser-upgrade') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/app511-isolated-browser-upgrade'))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

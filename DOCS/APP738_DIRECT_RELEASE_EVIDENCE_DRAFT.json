@@ -840,9 +840,80 @@
         "Curated actual legacy environment-local R2 divergence; reuse existing bounded canonical/CAS/durable repair contract, don't enable shared reader while mixed-writer safety unresolved or mutate TEST",
         "Existing authenticated receiver/App Check, authenticated unexpired media excluded by director, same-origin APP377→new upgrade and exact production WIF gate remain unverified"
       ]
+    },
+    "app511Checkpoint": {
+      "status": "HOLD_NOT_DEPLOYABLE",
+      "directorApprovalScope": "2026-12-02 21:16 KST: final preparation only; separate actual production deployment approval required; no Codex/Work",
+      "previewSource": "7be07013f9dfa34762e9a74da0e70668f39e364f",
+      "mainObserved": "211d80ceaa60744da80efab018c6e3225336dab0",
+      "productionCodeHead": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
+      "appVersion": 511,
+      "actualPreviewHosting": {
+        "artifactRun": 46870294963,
+        "artifactId": 15597853925,
+        "artifactDigest": "sha256:fa84176342feb4fc17caf8fe670904834af8b8b9eea8387f0d087b3d98ec0ce8",
+        "writerRun": 46870504302,
+        "writerJob": 143423092700,
+        "journal": "ab160d99b2770bec884b95747abb2ea74b020413",
+        "phase": "idle",
+        "version": "sites/soridraw-preview/versions/5df4e4cad94ff1a7",
+        "release": "sites/soridraw-preview/channels/live/releases/1796210610238000",
+        "filesSha256": "ad29a704107bcf01d6dd67114b7c440aaa4727c873a47d93410ab8afbe3c574f",
+        "configSha256": "74c802507c20257c75ce216bdd872131178b3c1248bb9f6673907bf7124b7bb7",
+        "liveAuthorityVerified": false,
+        "externalWriterExclusionVerified": false,
+        "publicRawBytesCurrent": null
+      },
+      "curated": {
+        "actualSharedReaderRun": 46786392092,
+        "actualReadParityRun": 46789682903,
+        "signalOffRun": 46869970051,
+        "signalOffJob": 143421259156,
+        "previewActive": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473",
+        "productionActive": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32",
+        "previewCoreSha256": "1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4",
+        "productionCoreSha256": "6c67fce027f438d6e9b68a4e4ec22621c5fe19d94e408d6251c106360b7150e0",
+        "countAtSignalOff": 16,
+        "revisionAtSignalOff": "8b86de3b4e743dc98af0505c5354ee93",
+        "actualRulesRun": 46797548412,
+        "actualFunctionRun": 46799824573,
+        "serverSignalOff": true,
+        "clientSubscriptionRemoved": true,
+        "sourceChecks": [
+          46802362843,
+          46802362972,
+          46802362820,
+          46870295073,
+          46870294976
+        ],
+        "directorReceipt": "2026-12-02 21:14 KST: APP511 실검증 완료. 새로고침과 앱 재실행 모두 정상.",
+        "scope": "APP511 PREVIEW recommendation refresh/relaunch, actual common Reader list parity at time of signal OFF; not production APP511 UI or billing proof. Historical APP507 curated 15/12 divergence resolved; PROD APP377 stale cache not independently fixed by Hosting."
+      },
+      "deltaFrom507": [
+        "Recent exact linked-title projection (#1520), director-confirmed exact song/heart APP508; no bulk rename.",
+        "Curated revision check on new runtime, retained cache, unchanged warm budget, stale-body fencing, no new subscription or poll (#1522,#1530).",
+        "Scoped additive RTDB leaf and Function receiver remain deployed but recommendation publisher OFF; no new signal writes from active PREVIEW Reader.",
+        "Current source compare limited to 23 changed files; no observed changes to other feature source except App.tsx linked-title display, ExplorePage and exploreCurationService. Existing source/QA evidence remains scoped."
+      ],
+      "newControllerBlocker": {
+        "oldController": "d413c6140b7b26c6de6fe3c540bedcc43acc4923",
+        "file": "scripts/app728-direct-preflight.mjs",
+        "observedRun": 46802501080,
+        "activeVersionRestoredRun": 46869970051,
+        "reason": "readWorker requires latest uploaded script settings bindings to match active version metadata, but exact traffic rollback restored pre-signal active version while latest upload retains two added bindings. Original #46802501080 postflight failed on this exact settings distinction; corrected #1532 verified immutable active version. Candidate immutable production CLI still imports old readWorker. Do not reuse stale fingerprints, relax gate or claim deployment readiness.",
+        "safeBoundary": "Prepare scoped active-version verification correction with independent review; production immutable pin/WIF compatibility must be resolved without broadening trust. No backend redeploy, IAM change, or deployment authorized by this checkpoint."
+      },
+      "remaining": [
+        "Exact latest public index/version raw-byte digests; reuse idle journal and actual APP511 artifact, no rebuild.",
+        "Fresh active Explore fingerprints and binding disposition including new curated shared bindings, using exact active version not latest upload.",
+        "Actual authenticated production Auth/AppCheck receiver and Media, APP377 to current upgrade/session/local data, uncovered feature matrix and passive cost only; do not repeat verified paths.",
+        "Intermittent PREVIEW PWA Internal Error previously observed remains without exact reproduction; no new cause or repair claimed.",
+        "Production-only immutable WIF exchange/pre-auth evidence and external writer exclusion still HOLD; exact current provider/role screenshots and successful shared PREVIEW writer proof reused."
+      ]
     }
   },
   "remainingReview": [
+    "CURRENT APP511: see evidenceReferences.app511Checkpoint. Top-level APP507 hashes, worker fingerprints, Hosting IDs and app737Evidence are historical only; draft remains nondeployable. Never promote stale APP507 or auto-fill approval booleans. Current PREVIEW verified journal/refresh/relaunch and common Reader parity supersede historical curated divergence; remaining controller active-version metadata mismatch must be resolved.",
     "IMPORTANT: APP507 evidence below remains historical only; active PREVIEW changed to APP508 (see directorVideoAndApp508). Do not promote this stale APP507 draft. Reuse unaffected worker/permission/rollback evidence and refresh only APP508 exact artifact/public bytes and changed user-function proof. Curated 15/12 active server divergence and observed intermittent PWA Internal Error are new release blockers.",
     "Reuse exact final APP507 artifact, Explore and Media active code/runtime, declared environment-local binding/health/CORS and public byte evidence; do not repeat absent drift.",
     "Real gaps only: production authenticated receiver/App Check and authenticated Media/catalog route acceptance, old-client browser/session upgrade, uncovered feature parity, remaining binding dispositions, actual passive-write and mutation cost scope. No new follow development, #1508, paid generation or new optimization.",

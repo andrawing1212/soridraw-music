@@ -276,9 +276,9 @@ console.log('APP738_EXACT_DEPLOYED_SOURCE_AND_POLICY_ONLY_HEAD_ADVANCE=PASS');
 const sum=x=>createHash('sha256').update(x).digest('hex');
 const previewReceipt={version:SOURCE,release:'sites/soridraw-preview/channels/live/releases/latest',filesSha256:PF,configSha256:PC,sourceSha:SHA,evidenceSha256:SUM};
 function memoryJournal(result=previewReceipt){
- let state={schema:1,phase:'idle',result},sha='0'.repeat(40),n=0;
- return {read:()=>({sha,state}),compareAppend(expected,next){
-  assert.equal(expected,sha);state=structuredClone(next);sha=(++n).toString(16).padStart(40,'0');return sha;
+ let state={schema:1,phase:'idle',result},sha='0'.repeat(40),n=0,priorIdle=null;
+ return {read:()=>({sha,state}),readPriorIdle(record){assert.equal(record.sha,sha);assert.equal(state.phase,'pending');return structuredClone(priorIdle);},compareAppend(expected,next){
+  assert.equal(expected,sha);if(state.phase==='idle'&&next.phase==='pending')priorIdle=structuredClone({sha,state});state=structuredClone(next);sha=(++n).toString(16).padStart(40,'0');return sha;
  }};
 }
 const prodRaw=JSON.stringify({kind:'APP738_DIRECT_RELEASE_EVIDENCE_V1',reviewedForActualProductionDeployment:true,
@@ -452,8 +452,8 @@ function physicalMock({lost=false,foreign=false,evidenceRaw=productionRaw,event=
   }else throw Error('UNEXPECTED_REQUEST_'+method+'_'+p);
   return {ok:true,json:async()=>result};
  };
- const api=createApp738CoordinatedProductionApi('synthetic',{env:ownerEnv,event,evidenceRaw,send,sleep:async()=>{}});
- return {api,writes,active:()=>active};
+ const freshApi=()=>createApp738CoordinatedProductionApi('synthetic',{env:ownerEnv,event,evidenceRaw,send,sleep:async()=>{}});
+ return {api:freshApi(),freshApi,writes,active:()=>active};
 }
 const requestProd={...prodReq,filesSha256:fd,configSha256:cd,evidenceSha256:sum(productionRaw)};
 const pOptions={request:requestProd,evidenceRaw:productionRaw,actualProductionWorkers,expectedJournalSha:productionItem.approvedJournalSha,readCurrentPreviewSha:async()=>SHA,smokeProduction:async()=>true,smokeRollback:async()=>true};
@@ -624,9 +624,16 @@ const lostReviewed=recoveryRaw(lostRecord,lostReport,proof);
 await assert.rejects(()=>reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,beforeAck.api,lostReviewed,async()=>false)),/INDEPENDENT_TERMINAL_REVIEW_REQUIRED/);
 await assert.rejects(()=>reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,beforeAck.api,recoveryRaw(lostRecord,lostReport,{...proof,release:'sites/soridraw/releases/foreign'}))),/AUTHORITATIVE_OWNERSHIP_REQUIRED/);
 await assert.rejects(()=>reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,scoped.api,lostReviewed)),/LIVE_WRITER_UNVERIFIED/);
+const wrongPrior={...beforeAckJournal,readPriorIdle:record=>({...beforeAckJournal.readPriorIdle(record),sha:'7'.repeat(40)})};
+await assert.rejects(()=>reconcileHostingJournalCandidate(recoveryOptions(wrongPrior,beforeAck.freshApi(),lostReviewed)),/PREVIEW_RECEIPT_DRIFT/);
 assert.equal(beforeAckJournal.read().sha,lostRecord.sha);
 const lostWrites=beforeAck.writes.length;
-await reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,beforeAck.api,lostReviewed));
+const freshLost=beforeAck.freshApi();
+await reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,freshLost,lostReviewed));
+await assert.rejects(()=>freshLost.release(OLD,'APP738 rollback to oldprod'),/WITHOUT_CLONE/);
+assert.equal(beforeAckJournal.read().state.productionResult.postActivation.activationReceiptKind,'AUTHORITATIVE_RECOVERY_WITHOUT_ACK');
+assert.equal(beforeAckJournal.read().state.productionResult.postActivation.lostAckOwnershipEvidenceSha256,SUM);
+assert.equal(beforeAckJournal.read().state.productionResult.postActivation.automaticRollbackAllowed,false);
 assert.equal(beforeAckJournal.read().state.productionResult.postActivation.state,'PENDING');
 assert.equal(beforeAckJournal.read().state.productionResult.postActivation.rollback.version,OLD);
 assert.equal(beforeAckJournal.read().state.reconciliation.lostAckOwnershipEvidenceSha256,SUM);
@@ -642,7 +649,7 @@ await assert.rejects(()=>runCommonHostingCandidate({...phasedOptions,api:afterAc
 const ackRecord=afterAckBacking.read(),ackReport=inspectPendingHostingOutcome({record:ackRecord,observed:await afterAck.api.snapshotLive('soridraw')});
 assert.equal(ackReport.outcome,'OWNED_RELEASE_OBSERVED');
 const ackWrites=afterAck.writes.length;
-await reconcileHostingJournalCandidate(recoveryOptions(afterAckBacking,afterAck.api,recoveryRaw(ackRecord,ackReport)));
+await reconcileHostingJournalCandidate(recoveryOptions(afterAckBacking,afterAck.freshApi(),recoveryRaw(ackRecord,ackReport)));
 assert.deepEqual(afterAckBacking.read().state.productionResult.postActivation.requiredChecks,beforeAckJournal.read().state.productionResult.postActivation.requiredChecks);
 assert.equal(afterAckBacking.read().state.productionResult.postActivation.rollback.version,OLD);
 assert.equal(afterAck.writes.length,ackWrites);

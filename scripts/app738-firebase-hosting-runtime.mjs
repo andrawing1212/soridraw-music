@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {stagePreviewVersion} from './app738-preview-bundle.mjs';
 import {firstPreviewApproval,PREVIEW_COORDINATION,canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 import {validatedAutoPreviewApproval} from './app738-auto-preview-policy.mjs';
-import {productionContext,matchProductionSnapshot} from './app738-production-policy.mjs';
+import {productionContext,matchProductionSnapshot,verifyProductionJournal} from './app738-production-policy.mjs';
 const BASE='https://firebasehosting.googleapis.com/v1beta1/';
 export const SITES=Object.freeze({preview:'soridraw-preview',production:'soridraw'});
 const PATTERN=/^sites\/(soridraw-preview|soridraw)\/versions\/[A-Za-z0-9_-]{4,128}$/;
@@ -300,14 +300,16 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
    // Journal reconciliation only. The fresh adapter retains its original
    // clone/release/rollback fences; this does not establish exclusivity or
    // reconstruct its private prodOwned state.
-   assertCoordinatedProductionReconciliationAuthority:req=>
-    req?.mode==='production'&&req.site===SITES.production&&
+   assertCoordinatedProductionReconciliationAuthority:(req,priorIdle)=>{
+    verifyProductionJournal(production,priorIdle);
+    return req?.mode==='production'&&req.site===SITES.production&&
     req.sourceSha===production.source&&req.deployedPreviewSha===production.deployed&&
     req.evidenceSha256===production.digest&&req.approval==='DEPLOY_PRODUCTION'&&
     req.filesSha256===production.preview.filesSha256&&
     req.configSha256===production.before.configSha256&&
     req.before?.version===production.before.version&&
-    canonicalProductionRelease(req.before?.release)===production.before.release
+    canonicalProductionRelease(req.before?.release)===production.before.release;
+   }
   }:{})};
 }
 export function compareHostingArtifacts(source,candidate){

@@ -487,7 +487,8 @@ async function recoveryReceipt({journal,record,req,report,review}){
   const postActivation=makePendingPostActivation({plan:req.postActivationPlan,
    sourceSha:req.deployedPreviewSha,version:report.pendingObservation.version,
    release:report.pendingObservation.release,before:report.pendingObservation.rollback});
-  return {...report.observed,...receiptSource(req),postActivation};
+  return {...report.observed,...receiptSource(req),postActivation:{...postActivation,
+   activationReceiptKind:'AUTHORITATIVE_RECOVERY_WITHOUT_ACK',lostAckOwnershipEvidenceSha256:proof.evidenceSha256,automaticRollbackAllowed:false}};
  }
  if(!['NO_HOSTING_WRITE_BASELINE_OBSERVED','OWNED_ROLLBACK_OBSERVED'].includes(report.outcome)||
     typeof journal.readPriorIdle!=='function')fail('RECOVERY_SOURCE_UNVERIFIED');
@@ -514,8 +515,10 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
     typeof verifyIndependentReview!=='function')fail('RECONCILIATION_APPROVAL_REQUIRED');
  const record=await journal.read(),req=normalizeHostingRequest(record.state.request);
  const authority=async()=>{
-  if(req.mode==='production'&&typeof api?.assertCoordinatedProductionReconciliationAuthority==='function')
-   return await api.assertCoordinatedProductionReconciliationAuthority(req)===true;
+  if(req.mode==='production'&&typeof api?.assertCoordinatedProductionAuthority==='function'){
+   if(typeof api.assertCoordinatedProductionReconciliationAuthority!=='function'||typeof journal.readPriorIdle!=='function')return false;
+   return await api.assertCoordinatedProductionReconciliationAuthority(req,await journal.readPriorIdle(record))===true;
+  }
   return typeof api?.assertExclusiveReleaseAuthority==='function'&&await api.assertExclusiveReleaseAuthority()===true;
  };
  if(!await authority())fail('LIVE_WRITER_UNVERIFIED');

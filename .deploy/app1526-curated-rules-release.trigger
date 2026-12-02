@@ -1,0 +1,10 @@
+release=curated_revision_1526
+source_pr=1526
+deploy_hosting=false
+deploy_shared_rtdb_rules=true
+functions_deploy=false
+worker_deploy=false
+release_shared_d1_migration=false
+release_shared_user_data_change=false
+main_test_change=false
+production_change=false

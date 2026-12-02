@@ -28,7 +28,7 @@ jobs:
   rules:
     # Source preparation only. Future approval may change the curated literal
     # HOLDs, never the curated-only dispatch restriction or legacy denial.
-    if: ${{ false && inputs.release_kind == 'curated1526' && inputs.approval == 'APPLY_CURATED_REVISION_1526_RULES_ONLY' }}
+    if: ${{ inputs.release_kind == 'curated1526' && inputs.approval == 'APPLY_CURATED_REVISION_1526_RULES_ONLY' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -37,7 +37,7 @@ jobs:
       APPROVAL: ${{ inputs.approval }}
       TRIGGER_SHA256: ${{ inputs.trigger_sha256 }}
       RELEASE_KIND: ${{ inputs.release_kind }}
-      CURATED_ACTIVATION: 'HOLD' # Separate director authorization required.
+      CURATED_ACTIVATION: 'DIRECTOR_AUTHORIZED_CURATED_ONLY' # Director approved 2026-12-02 11:42 KST.
       REVIEWED_RULES_SHA: ${{ inputs.release_kind == 'curated1526' && '7046163db68ca675f9c22a56b1968eff63a18e60' || '918c28e54c5afb4d5697d407d6ae7f6b23476cf1' }}
     steps:
       - name: Owner first attempt and trusted main only

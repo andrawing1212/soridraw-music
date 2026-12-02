@@ -29,12 +29,80 @@ assert.match(pageSource,/verified\.status!=='ready'\|\|verified\.draft/);
 assert(queue.includes('withMusicNoteDraftLock(uid, safeSongId'));
 assert(queue.indexOf('requireMusicNoteDraftStored(result)')>=0 && queue.indexOf('requireMusicNoteDraftStored(result)')<queue.indexOf('favoriteDetailPendingPatchRef.current.set(uid,safeSongId,pending);'));
 assert.match(pageSource,/await queueFavoriteDetailPatch\(id,patch,guardedFingerprint\);[\s\S]*applyCommittedNoteLyricFields\(id,patch,false\)/);
+// Execute the actual page callbacks as extracted from the exact candidate,
+// with real IndexedDB/Web Locks and a synthetic canonical server/UI adapter.
+// No copied queue/flush/reopen logic and no live Firebase account.
+const extract=(start,end)=>{
+ const a=pageSource.indexOf(start),b=pageSource.indexOf(end,a+start.length);
+ assert(a>=0&&b>a,'missing actual page callback '+start);return pageSource.slice(a,b);
+};
+const pageCallbacks=[
+ extract('const mergeMusicNoteDetailPatch =','type MusicNoteStructureSharedSession'),
+ extract('const pruneFavoriteDetailPatchAgainstBaseline =','const draftConflictKey ='),
+ extract('const draftConflictKey =','const scheduleFavoriteDetailFlush'),
+ queue,all,
+ extract('const openFavoriteDetail = async','const executeFavoriteMenuAction'),
+].join('\n');
+const pageAdapter=String.raw`
+import {MusicNoteSongWorkIndex,withMusicNoteDraftLock,requireCurrentMusicNoteDraft,requireMusicNoteDraftStored,writeMusicNoteDetailDraft,clearMusicNoteDetailDraft,inspectMusicNoteDetailDraft,listMusicNoteDetailDrafts,mergeMusicNoteDetailDraft} from '/new.js';
+export function createPage(uid){
+ const user={uid},auth={currentUser:user},db={};
+ const ref=current=>({current});
+ const favoriteDetailPendingPatchRef=ref(new MusicNoteSongWorkIndex());
+ const favoriteDetailFlushInFlightRef=ref(new MusicNoteSongWorkIndex());
+ const favoriteDetailDraftPersistInFlightRef=ref(new MusicNoteSongWorkIndex());
+ const detailDraftStorageConflictsRef=ref(new Set()),detailDraftRefreshNeededRef=ref(new Set());
+ const favoriteDetailServerBaselineRef=ref(null),activeFavoriteEditorSongIdRef=ref(null);
+ const noteLyricEditorRef=ref(null),noteLyricRemotePendingRef=ref(null),noteLyricConflictRef=ref(null);
+ const favoriteDetailOpenRequestRef=ref(0),popupOpenedSongIdRef=ref(null),favoriteEditorReadySongIdRef=ref(null);
+ let selectedSong=null,saveStatus='idle',canonicalCalls=0,exactReads=0,gate=null,started=false;
+ const key=id=>'qa-canonical:'+JSON.stringify([uid,id]);
+ const getFavoriteDocumentId=s=>String(s?.firestoreId||s?.id||'');
+ const getMusicNoteDetailSourceVersion=s=>Number(s?.updatedAtMs||0);
+ const canonical=id=>JSON.parse(localStorage.getItem(key(id))||'null')||{uid,id,firestoreId:id,updatedAtMs:1,lyrics:{korean:'initial'},musicNoteMemo:'',noteMemo:''};
+ const favoritesStore={getFavorites:()=>['A','B','C','D'].map(canonical)};
+ const setSelectedSong=x=>{selectedSong=typeof x==='function'?x(selectedSong):x};
+ const setFavoriteDetailSaveStatus=x=>{saveStatus=x};
+ const showFavoriteToast=()=>{},clearFavoriteDetailFlushTimer=()=>{},scheduleFavoriteDetailFlush=()=>{};
+ const syncFavoriteSunoCardMedia=()=>{},patchMusicNoteDetailCache=async()=>{},rememberMusicNoteMediaPreview=()=>{};
+ const getExploreMusicNotePublicationState=async()=>({status:'private',registered:false});
+ const refreshExploreMusicNotePublicationContent428=async()=>{throw Error('unexpected publication')};
+ const setExplorePublicationStateBySongId=()=>{};
+ const isMusicNoteCardStateDirty=()=>false,flushMusicNoteCardStateServerWrite=async()=>{};
+ const isMusicNoteSharedView=false,isSharedMusicNoteItem=()=>false;
+ const setNoteLyricPicker=()=>{},setIsFavoriteDetailOpening=()=>{};
+ const hydrateCatalogFavorite=async song=>song; // simulate the ordinary warm cached open
+ const doc=(_db,_collection,id)=>id;
+ const getDocFromServer=async id=>{exactReads++;return {exists:()=>true,data:()=>canonical(id)}};
+ const musicNoteLyricFingerprint=s=>JSON.stringify(s?.lyrics||{});
+ const getMusicNoteMemo=s=>String(s?.musicNoteMemo??s?.noteMemo??'');
+ const normalizeFavoriteLyricsForDisplay=x=>String(x||''),normalizeFavoritePromptForDisplay=x=>String(x||'');
+ const cleanEditableTitleGenre=x=>String(x||''),getEditableFavoriteTitleGenre=s=>s?.displayGenre||'';
+ const cleanTitlePart=x=>String(x||''),getNormalizedTitles=s=>({korean:s?.koreanTitle||'',english:s?.englishTitle||''});
+ const getComparableFavoriteSunoState=s=>JSON.stringify(s?.sunoLinks||[]);
+ const updateFavorite=async (id,updates,fingerprint)=>{
+  canonicalCalls++; if(gate?.id===id){started=true;await gate.promise;}
+  const current=canonical(id);
+  if(fingerprint!==undefined&&musicNoteLyricFingerprint(current)!==fingerprint)throw Error('music-note-lyric-concurrent-change');
+  const next={...mergeMusicNoteDetailDraft(current,updates),updatedAtMs:current.updatedAtMs+1};
+  localStorage.setItem(key(id),JSON.stringify(next));return next;
+ };
+`+pageCallbacks+String.raw`
+ return {
+  queue:queueFavoriteDetailPatch,flush:flushFavoriteDetailPendingPatch,exit:flushAllMusicNoteLocalChangesForPageExit,
+  open:async (id,warm)=>{await openFavoriteDetail(warm||canonical(id));activeFavoriteEditorSongIdRef.current=id;},
+  delay:id=>{let resolve;const promise=new Promise(r=>resolve=r);gate={id,promise,resolve};started=false;},
+  release:()=>{gate.resolve();gate=null},
+  stats:id=>({canonicalCalls,exactReads,started,saveStatus,selectedSong,pending:favoriteDetailPendingPatchRef.current.get(uid,id)||null,conflict:detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)),refresh:detailDraftRefreshNeededRef.current.has(draftConflictKey(uid,id))}),
+ };
+}
+`;
 const require=createRequire(join(process.env.RUNNER_TEMP,'app511-guarded-draft-qa','package.json'));
 const {chromium}=require('playwright-core');
 const executablePath=['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium'].find(existsSync);
 assert(executablePath,'Chromium required');
 const origin='https://soridraw-draft-qa.invalid';
-const assets=new Map([['/','<!doctype html><html><body>Isolated draft QA</body></html>'],['/old.js',transpile(legacy.toString('utf8'))],['/new.js',transpile(src)]]);
+const assets=new Map([['/','<!doctype html><html><body>Isolated draft QA</body></html>'],['/old.js',transpile(legacy.toString('utf8'))],['/new.js',transpile(src)],['/page.js',transpile(pageAdapter)]]);
 const browser=await chromium.launch({executablePath,headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
 try{
  const ctx=await browser.newContext({serviceWorkers:'block'});
@@ -216,6 +284,60 @@ try{
  },uid);
  assert.equal(aba.a.updates.memo,'second A');assert.equal(aba.a.updates.prompt,'keep');assert.equal(aba.b.updates.memo,'B');assert.deepEqual(aba.ids,['memo-a','memo-b']);
  console.log('SONG_SCOPED_ADMISSION_ABA_AND_ALREADY_ABSENT=PASS');
+ // Run the same three reported scenarios through the real page callbacks.
+ const owner='page-callback-qa';
+ await page.evaluate(async uid=>{const {createPage}=await import('/page.js');window.qa=createPage(uid);},owner);
+ await tabB.evaluate(async uid=>{const {createPage}=await import('/page.js');window.qa=createPage(uid);},owner);
+ const abaPage=await page.evaluate(async uid=>{
+  const n=await import('/new.js'),a=window.qa;
+  await a.open('A');await a.queue('A',{musicNoteMemo:'first A',noteMemo:'first A'});
+  await a.open('B');await a.queue('B',{musicNoteMemo:'first B',noteMemo:'first B'});
+  await a.open('A');await a.queue('A',{musicNoteMemo:'second A',noteMemo:'second A'});
+  return {a:await n.readMusicNoteDetailDraft(uid,'A'),b:await n.readMusicNoteDetailDraft(uid,'B'),state:a.stats('A')};
+ },owner);
+ assert.equal(abaPage.a.updates.musicNoteMemo,'second A');
+ assert.equal(abaPage.b.updates.musicNoteMemo,'first B');
+ assert.equal(abaPage.state.conflict,false);assert.equal(abaPage.state.canonicalCalls,0);
+ // Both tabs recover the same exact pending row; B must not replay A's ACK.
+ const loaded=await tabB.evaluate(async()=>{await window.qa.open('A');return window.qa.stats('A');});
+ assert.equal(loaded.pending.updates.musicNoteMemo,'second A');assert.equal(loaded.exactReads,0);
+ await page.evaluate(()=>window.qa.flush('manual','A'));
+ const gone=await tabB.evaluate(async()=>{await window.qa.flush('manual','A');return window.qa.stats('A');});
+ assert.equal(gone.canonicalCalls,0);assert.equal(gone.conflict,false);assert.equal(gone.pending,null);assert.equal(gone.refresh,true);
+ const reopened=await tabB.evaluate(async()=>{
+  const a=window.qa;await a.open('A',{uid:'page-callback-qa',id:'A',updatedAtMs:1,musicNoteMemo:'stale warm'});
+  const state=a.stats('A');
+  await a.queue('A',{musicNoteMemo:'third A',noteMemo:'third A'});
+  return {state,next:a.stats('A')};
+ });
+ assert.equal(reopened.state.exactReads,1);assert.equal(reopened.state.selectedSong.musicNoteMemo,'second A');
+ assert.equal(reopened.state.conflict,false);assert.equal(reopened.state.refresh,false);
+ assert.equal(reopened.next.pending.updates.musicNoteMemo,'third A');
+ // A blocked network settlement for B cannot delay either tab's local
+ // admission of another song. Check the actual callbacks, not a duplicate.
+ await page.evaluate(()=>{window.qa.delay('B');window.qa.delayed=window.qa.flush('manual','B');});
+ await page.waitForFunction(()=>window.qa.stats('B').started===true);
+ const c=await tabB.evaluate(async uid=>{
+  const n=await import('/new.js'),a=window.qa;await a.open('C');await a.queue('C',{musicNoteMemo:'C saved while B waits',noteMemo:'C saved while B waits'});
+  return {row:await n.readMusicNoteDetailDraft(uid,'C'),state:a.stats('C')};
+ },owner);
+ const d=await page.evaluate(async uid=>{
+  const n=await import('/new.js'),a=window.qa;await a.open('D');await a.queue('D',{musicNoteMemo:'D same tab',noteMemo:'D same tab'});
+  return {row:await n.readMusicNoteDetailDraft(uid,'D'),state:a.stats('D')};
+ },owner);
+ assert.equal(c.row.updates.musicNoteMemo,'C saved while B waits');assert.equal(c.state.canonicalCalls,0);
+ assert.equal(d.row.updates.musicNoteMemo,'D same tab');assert.equal(d.state.started,true);
+ await page.evaluate(async()=>{window.qa.release();await window.qa.delayed;});
+ // Existing storage failure path must not admit a memory-only edit.
+ const denied=await tabB.evaluate(async uid=>{
+  const a=window.qa,n=await import('/new.js');await a.open('failure');
+  const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(){throw new DOMException('synthetic quota','QuotaExceededError')};
+  let rejected=false;
+  try{await a.queue('failure',{musicNoteMemo:'not accepted'})}catch(e){rejected=String(e).includes('draft-storage-unavailable')}finally{IDBObjectStore.prototype.put=put}
+  return {rejected,state:a.stats('failure'),stored:await n.readMusicNoteDetailDraft(uid,'failure')};
+ },owner);
+ assert.equal(denied.rejected,true);assert.equal(denied.state.pending,null);assert.equal(denied.stored,null);assert.equal(denied.state.selectedSong.musicNoteMemo,'');
+ console.log('ACTUAL_PAGE_CALLBACKS_ABA_OTHER_TAB_REOPEN_AND_OTHER_SONG_ADMISSION=PASS; SYNTHETIC_CANONICAL_AND_UI_ADAPTER; REAL_INDEXEDDB');
  console.log('TWO_TAB_EXACT_ACK_STALE_GUARDED_SETTLEMENT_AND_UNAVAILABLE_ADMISSION=PASS');
  console.log('APP377_GUARDED_DRAFT_ROLLBACK_CHROMIUM=PASS; REAL_INDEXEDDB; EXACT_OLD_MODULE; NO_USER_DATA_OR_LIVE_NETWORK');
 } finally {await browser.close()}

@@ -421,8 +421,8 @@ const retainedCuratedAuthority20261202 = () => {
   if (!current) throw new Error('Curated request superseded by a newer mutation.');
   return current.items;
 };
-const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthority20261202>) => {
-  const path = `/v1/curated?collection=${SORIDRAW_CURATED_COLLECTION_307}&limit=20`;
+const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthority20261202>, expectedRevision = '') => {
+  const path = `/v1/curated?collection=${SORIDRAW_CURATED_COLLECTION_307}&limit=20${expectedRevision ? `&revision=${encodeURIComponent(expectedRevision)}` : ''}`;
   const response = await fetch(`${EXPLORE_API_BASE}${path}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
@@ -434,6 +434,7 @@ const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthor
   }
   const revision = String(response.headers.get('X-SORIDRAW-Curated-Revision') || payload?.data?.revision || '').trim();
   if (!revision) throw new Error('Curated body revision unavailable.');
+  if (expectedRevision && revision.replace(/^"|"$/g, '') !== expectedRevision) return retainedCuratedAuthority20261202();
   if (!sameCuratedAuthority20261202(prior)) return retainedCuratedAuthority20261202();
   const items = payload.data.items
     .map((item: any) => item?.track)
@@ -473,6 +474,36 @@ export const getSoridrawCuratedTracks307 = async (force = false): Promise<Array<
 };
 export const revalidateSoridrawCuratedTracks335 = async (): Promise<Array<Record<string, unknown>>> =>
   getSoridrawCuratedTracks307(false);
+
+let newestCuratedSignalVersion = 0;
+let newestCuratedSignalRevision = '';
+let curatedSignalInFlight: Promise<Array<Record<string, unknown>>> | null = null;
+
+export function receiveSoridrawCuratedRevision(version: number, revision: string) {
+  if (!Number.isSafeInteger(version) || version <= 0 || !/^[a-f0-9]{32}(?:-[0-9]+)?$/.test(revision) ||
+      version < newestCuratedSignalVersion ||
+      (version === newestCuratedSignalVersion && newestCuratedSignalRevision !== revision)) return null;
+  if (readCuratedCache307()?.revision?.replace(/^"|"$/g, '') === revision) {
+    if (version > newestCuratedSignalVersion) {
+      newestCuratedSignalVersion = version;
+      newestCuratedSignalRevision = revision;
+      if (curatedSignalInFlight) curatedReadEpoch20261202 += 1;
+    }
+    return null;
+  }
+  if (version === newestCuratedSignalVersion && curatedSignalInFlight) return curatedSignalInFlight;
+  newestCuratedSignalVersion = version;
+  newestCuratedSignalRevision = revision;
+  // Invalidate older entry and push responses without changing the local card cache.
+  curatedReadEpoch20261202 += 1;
+  const task = fetchCuratedBody307(captureCuratedAuthority20261202(), revision).finally(() => {
+    if (curatedSignalInFlight === task) curatedSignalInFlight = null;
+    if (curatedReadInFlight20261202?.task === task) curatedReadInFlight20261202 = null;
+  });
+  curatedSignalInFlight = task;
+  curatedReadInFlight20261202 = { epoch: curatedReadEpoch20261202, task };
+  return task;
+}
 
 export const getExploreCurationAccess307 = async (
   user: User,

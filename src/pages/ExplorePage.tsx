@@ -15,7 +15,8 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Crown, Disc3, EllipsisVe
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { takeExploreDormantResume424 } from '../services/exploreDormantResume424';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { auth, db } from '../firebase';
+import { auth, db, realtimeDb } from '../firebase';
+import { onValue, ref as realtimeRef } from 'firebase/database';
 import { GENRES, GENRE_HIERARCHY } from '../constants';
 import { doc, getDoc, updateDoc } from '../lib/firestoreMeasured';
 import { favoritesStore } from '../hooks/useFavoritesStore';
@@ -189,6 +190,7 @@ import {
   readSoridrawCuratedPublishedLikeCount524,
   readCachedSoridrawCuratedTracks307,
   revalidateSoridrawCuratedTracks335,
+  receiveSoridrawCuratedRevision,
   setSoridrawCuratedTrack307,
   type ExploreCurationAccess307,
 } from '../services/exploreCurationService';
@@ -2782,6 +2784,34 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       });
     return () => { cancelled = true; };
   }, [profileUid, submittedQuery]);
+
+  useEffect(() => {
+    if (!user?.uid || profileUid || submittedQuery) return;
+    let active = true;
+    let latest: { version: number; revision: string } | null = null;
+    const consume = () => {
+      if (!active || !latest || document.visibilityState === 'hidden') return;
+      const signal = latest;
+      const task = receiveSoridrawCuratedRevision(signal.version, signal.revision);
+      if (!task) return;
+      void task.then(rows => {
+        if (!active || signal !== latest) return;
+        const cards = rows.map(normalizeTrack).filter(track => Boolean(track.id));
+        setCuratedTracks307(overlayExploreLikeDisplayCounts(user.uid, cards));
+      }).catch(reason => {
+        if (active) console.warn('Curated revision delivery failed; using the existing resume recovery.', reason);
+      });
+    };
+    const stop = onValue(realtimeRef(realtimeDb, 'publicSync/soridrawCuratedRevision'), (snapshot) => {
+      const signal = snapshot.val();
+      if (!active || !signal || !Number.isSafeInteger(signal.version) || typeof signal.revision !== 'string' ||
+          (latest && (signal.version < latest.version || (signal.version === latest.version && signal.revision !== latest.revision)))) return;
+      if (!latest || signal.version > latest.version) latest = { version: signal.version, revision: signal.revision };
+      consume();
+    }, (reason) => console.warn('Curated revision signal unavailable.', reason));
+    document.addEventListener('visibilitychange', consume);
+    return () => { active = false; stop(); document.removeEventListener('visibilitychange', consume); };
+  }, [user?.uid, profileUid, submittedQuery]);
 
   // Show already-cached curated cards before first paint on warm Explore entry.
   // Source remains the account-neutral device cache; no Worker/D1 request here.

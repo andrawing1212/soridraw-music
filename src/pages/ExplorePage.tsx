@@ -2788,11 +2788,11 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   useEffect(() => {
     if (!user?.uid || profileUid || submittedQuery) return;
     let active = true;
-    let latest: { version: number; revision: string } | null = null;
+    let latest: { version: number; revision: string; fingerprint: string } | null = null;
     const consume = () => {
       if (!active || !latest || document.visibilityState === 'hidden') return;
       const signal = latest;
-      const task = receiveSoridrawCuratedRevision(signal.version, signal.revision);
+      const task = receiveSoridrawCuratedRevision(signal.version, signal.revision, signal.fingerprint);
       if (!task) return;
       void task.then(rows => {
         if (!active || signal !== latest) return;
@@ -2805,12 +2805,20 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     const stop = onValue(realtimeRef(realtimeDb, 'publicSync/soridrawCuratedRevision'), (snapshot) => {
       const signal = snapshot.val();
       if (!active || !signal || !Number.isSafeInteger(signal.version) || typeof signal.revision !== 'string' ||
-          (latest && (signal.version < latest.version || (signal.version === latest.version && signal.revision !== latest.revision)))) return;
-      if (!latest || signal.version > latest.version) latest = { version: signal.version, revision: signal.revision };
+          typeof signal.fingerprint !== 'string' ||
+          (latest && (signal.version < latest.version || (signal.version === latest.version &&
+            (signal.revision !== latest.revision || signal.fingerprint !== latest.fingerprint))))) return;
+      if (!latest || signal.version > latest.version) latest = {
+        version: signal.version, revision: signal.revision, fingerprint: signal.fingerprint,
+      };
       consume();
     }, (reason) => console.warn('Curated revision signal unavailable.', reason));
     document.addEventListener('visibilitychange', consume);
-    return () => { active = false; stop(); document.removeEventListener('visibilitychange', consume); };
+    window.addEventListener('online', consume);
+    return () => {
+      active = false; stop(); document.removeEventListener('visibilitychange', consume);
+      window.removeEventListener('online', consume);
+    };
   }, [user?.uid, profileUid, submittedQuery]);
 
   // Show already-cached curated cards before first paint on warm Explore entry.

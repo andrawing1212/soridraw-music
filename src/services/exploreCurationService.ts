@@ -421,8 +421,13 @@ const retainedCuratedAuthority20261202 = () => {
   if (!current) throw new Error('Curated request superseded by a newer mutation.');
   return current.items;
 };
-const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthority20261202>, expectedRevision = '') => {
-  const path = `/v1/curated?collection=${SORIDRAW_CURATED_COLLECTION_307}&limit=20${expectedRevision ? `&revision=${encodeURIComponent(expectedRevision)}` : ''}`;
+const curatedFingerprint1526 = async (items: Array<Record<string, unknown>>) => {
+  const rows = items.slice(0, 20).map(track => [String(track.id || ''), String(track.title ?? '')]);
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rows)));
+  return Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
+};
+const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthority20261202>, expectedRevision = '', expectedFingerprint = '') => {
+  const path = `/v1/curated?collection=${SORIDRAW_CURATED_COLLECTION_307}&limit=20`;
   const response = await fetch(`${EXPLORE_API_BASE}${path}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
@@ -434,11 +439,14 @@ const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthor
   }
   const revision = String(response.headers.get('X-SORIDRAW-Curated-Revision') || payload?.data?.revision || '').trim();
   if (!revision) throw new Error('Curated body revision unavailable.');
-  if (expectedRevision && revision.replace(/^"|"$/g, '') !== expectedRevision) return retainedCuratedAuthority20261202();
   if (!sameCuratedAuthority20261202(prior)) return retainedCuratedAuthority20261202();
   const items = payload.data.items
     .map((item: any) => item?.track)
     .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  if (expectedRevision && revision.replace(/^"|"$/g, '') !== expectedRevision &&
+      (!expectedFingerprint || await curatedFingerprint1526(items) !== expectedFingerprint))
+    throw new Error('CURATED_SIGNAL_BODY_PENDING_1526');
+  if (!sameCuratedAuthority20261202(prior)) return retainedCuratedAuthority20261202();
   return writeCuratedCache307(items, revision).items;
 };
 export const getSoridrawCuratedTracks307 = async (force = false): Promise<Array<Record<string, unknown>>> => {
@@ -477,26 +485,47 @@ export const revalidateSoridrawCuratedTracks335 = async (): Promise<Array<Record
 
 let newestCuratedSignalVersion = 0;
 let newestCuratedSignalRevision = '';
+let newestCuratedSignalFingerprint = '';
 let curatedSignalInFlight: Promise<Array<Record<string, unknown>>> | null = null;
+const waitForCuratedEdge1526 = () => new Promise<void>(resolve => setTimeout(resolve, 5500));
 
-export const receiveSoridrawCuratedRevision = (version: number, revision: string) => {
+export const receiveSoridrawCuratedRevision = (version: number, revision: string, fingerprint: string) => {
   if (!Number.isSafeInteger(version) || version <= 0 || !/^[a-f0-9]{32}(?:-[0-9]+)?$/.test(revision) ||
-      version < newestCuratedSignalVersion ||
-      (version === newestCuratedSignalVersion && newestCuratedSignalRevision !== revision)) return null;
-  if (readCuratedCache307()?.revision?.replace(/^"|"$/g, '') === revision) {
-    if (version > newestCuratedSignalVersion) {
-      newestCuratedSignalVersion = version;
-      newestCuratedSignalRevision = revision;
-      if (curatedSignalInFlight) curatedReadEpoch20261202 += 1;
-    }
-    return null;
-  }
+      !/^[a-f0-9]{64}$/.test(fingerprint) || version < newestCuratedSignalVersion ||
+      (version === newestCuratedSignalVersion &&
+        (newestCuratedSignalRevision !== revision || newestCuratedSignalFingerprint !== fingerprint))) return null;
   if (version === newestCuratedSignalVersion && curatedSignalInFlight) return curatedSignalInFlight;
+  const oldSignal = curatedSignalInFlight;
+  const ordinary = curatedReadInFlight20261202?.task;
   newestCuratedSignalVersion = version;
   newestCuratedSignalRevision = revision;
-  // Invalidate older entry and push responses without changing the local card cache.
-  curatedReadEpoch20261202 += 1;
-  const task = fetchCuratedBody307(captureCuratedAuthority20261202(), revision).finally(() => {
+  newestCuratedSignalFingerprint = fingerprint;
+  const isLatest = () => version === newestCuratedSignalVersion &&
+    revision === newestCuratedSignalRevision && fingerprint === newestCuratedSignalFingerprint;
+  if (oldSignal) curatedReadEpoch20261202 += 1;
+  const task = (async () => {
+    // A cold ordinary entry may already be bringing the correct body. Join it
+    // once rather than downloading twice for an initial retained RTDB value.
+    if (ordinary && ordinary !== oldSignal) await ordinary.catch(() => null);
+    if (!isLatest()) return retainedCuratedAuthority20261202();
+    const cached = readCuratedCache307();
+    if (cached && (cached.revision?.replace(/^"|"$/g, '') === revision ||
+        await curatedFingerprint1526(cached.items) === fingerprint)) {
+      return retainedCuratedAuthority20261202();
+    }
+    if (!isLatest()) return retainedCuratedAuthority20261202();
+    curatedReadEpoch20261202 += 1;
+    const prior = captureCuratedAuthority20261202();
+    try { return await fetchCuratedBody307(prior, revision, fingerprint); }
+    catch (error) {
+      if (!isLatest() || !sameCuratedAuthority20261202(prior)) return retainedCuratedAuthority20261202();
+      // A committed signal may reach a POP before its five-second revision
+      // cache expires. At most ONE event-driven retry; no interval/polling.
+      await waitForCuratedEdge1526();
+      if (!isLatest() || !sameCuratedAuthority20261202(prior)) return retainedCuratedAuthority20261202();
+      return fetchCuratedBody307(prior, revision, fingerprint);
+    }
+  })().finally(() => {
     if (curatedSignalInFlight === task) curatedSignalInFlight = null;
     if (curatedReadInFlight20261202?.task === task) curatedReadInFlight20261202 = null;
   });

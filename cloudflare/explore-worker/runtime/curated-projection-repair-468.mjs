@@ -113,7 +113,7 @@ export async function drainCuratedRepair468(storage, reconcile, now = Date.now()
   const eligibleIds = unionTickets(eligible);
   let settled = false;
   try {
-    const result = await reconcile(eligibleIds);
+    const result = await reconcile(eligibleIds, eligible);
     settled = result?.ok === true;
   } catch { /* keep persisted tickets for bounded retry */ }
 

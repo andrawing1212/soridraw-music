@@ -162,21 +162,25 @@ export async function publishCuratedRevision431(
   if (!timingSafeEqual(Buffer.from(signature, 'hex'), expected)) throw Error('431_CURATED_BAD_SIGNATURE');
   let claim;
   try { claim = JSON.parse(raw); } catch { throw Error('431_CURATED_BAD_JSON'); }
-  const { revision, fingerprint, observedAt } = claim ?? {};
-  if (Object.keys(claim ?? {}).length !== 3 || !validCuratedRevision431(revision) ||
+  const { revision, fingerprint, observedAt, signedAt } = claim ?? {};
+  if (Object.keys(claim ?? {}).length !== 4 || !validCuratedRevision431(revision) ||
       typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) ||
-      !Number.isSafeInteger(observedAt) || observedAt < now - 120_000 || observedAt > now + 30_000)
+      !Number.isSafeInteger(observedAt) || observedAt <= 0 || !Number.isSafeInteger(signedAt) ||
+      signedAt < now - 120_000 || signedAt > now + 30_000 || observedAt > signedAt + 30_000)
     throw Error('431_CURATED_BAD_CLAIM');
   let stale = false, duplicate = false;
   const result = await db.ref(CURATED_SIGNAL_PATH_431).transaction((prior: unknown) => {
     stale = false; duplicate = false;
     if (prior != null) {
       if (typeof prior !== 'object' || !('version' in prior) || !Number.isSafeInteger(prior.version) ||
-          !('fingerprint' in prior) || typeof prior.fingerprint !== 'string' ||
+          !('fingerprint' in prior) || typeof prior.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(prior.fingerprint) ||
           !('revision' in prior) || !validCuratedRevision431(prior.revision))
         throw Error('431_CURATED_SIGNAL_CORRUPT');
-      if (prior.revision === revision) { duplicate = true; return; }
-      if ((prior.version as number) >= observedAt) { stale = true; return; }
+      if ((prior.version as number) > observedAt) { stale = true; return; }
+      if (prior.version === observedAt) {
+        if (prior.revision !== revision || prior.fingerprint !== fingerprint) throw Error('431_CURATED_VERSION_CONFLICT');
+        duplicate = true; return;
+      }
     }
     return { version: observedAt, revision, fingerprint };
   }, undefined, false);

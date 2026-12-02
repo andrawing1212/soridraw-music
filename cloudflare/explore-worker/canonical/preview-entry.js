@@ -9,6 +9,8 @@ import {
   acknowledgeCuratedRepair468, drainCuratedRepair468, armCuratedRepairAlarm468,
   CURATED_REPAIR_WAKE_MS_468, CURATED_REPAIR_PREPARE_GRACE_MS_468,
 } from '../runtime/curated-projection-repair-468.mjs';
+import { curatedSignalEnabled1526, markCuratedProjectionReady1526,
+  unresolvedCuratedTracks1526, deliverCuratedProjection1526 } from '../runtime/curated-revision-signal-1526.mjs';
 import baseWorker from './preview-worker.js';
 import {handleNotificationPreferencesApi003}
  from '../runtime/notification-preferences-api-003.mjs';
@@ -1654,9 +1656,10 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
   // No periodic polling. The alarm is armed only by a real relevant mutation.
   async runCuratedRepair468() {
     if (!curatedSharedWriterEnabled471(this.env)) return;
+    const publishSignal1526 = curatedSignalEnabled1526(this.env);
     const result = await drainCuratedRepair468(
       this.ctx.storage,
-      async (trackIds) => {
+      async (trackIds, eligible1526) => {
         if (curatedWriterShadowEnabled471(this.env)) {
           // The v307 list is still the real user-visible reader during a
           // writer-first rollout. Recover it from only the 40 curated D1 rows
@@ -1666,7 +1669,7 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
           if (!legacy?.object || !Array.isArray(legacy?.payload?.data?.items))
             return { ok: false, reason: 'LEGACY_CURATED_PROJECTION_PENDING_472' };
         }
-        return reconcileCuratedShared466(
+        const projection1526 = await reconcileCuratedShared466(
           this.env,
           async (id) => {
             const url = 'https://soridraw.internal/v1/tracks/' + encodeURIComponent(id);
@@ -1675,8 +1678,9 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
             const data = await res.json().catch(() => null);
             return data?.data?.track || null;
           },
-          { forceTrackIds: trackIds },
+          { forceTrackIds: publishSignal1526 ? unresolvedCuratedTracks1526(eligible1526) : trackIds },
         );
+        return publishSignal1526 ? deliverCuratedProjection1526(this.ctx.storage,this.env,projection1526,eligible1526) : projection1526;
       },
     );
     if (result.retrying) {
@@ -1874,8 +1878,12 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
           return Response.json({ ok: true, data: result });
         }
         if (url.pathname === '/curated-repair-468/ack') {
+          const signal1526 = curatedSignalEnabled1526(this.env);
           const result = await this.ctx.storage.transaction((tx) =>
-            acknowledgeCuratedRepair468(tx, Number(body?.generation || 0)));
+            signal1526 ? markCuratedProjectionReady1526(tx, Number(body?.generation || 0))
+              : acknowledgeCuratedRepair468(tx, Number(body?.generation || 0)));
+          if (result.projectionReady)
+            await armCuratedRepairAlarm468(this.ctx.storage, Date.now() + CURATED_REPAIR_WAKE_MS_468);
           return Response.json({ ok: true, data: result });
         }
       } catch (error) {

@@ -153,9 +153,18 @@ jobs:
            for(const t of targets.filter(x=>x.reader)){
             assert.equal(await active(t),t.current);
             await change(t,t.reader);
-            const r=await fetch('https://'+t.name+'.andrawing1212.workers.dev/v1/curated?collection=soridraw&limit=20',{headers:{Origin:t.origin,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(15000)});
-            assert(r.ok);assert.match(r.headers.get('x-soridraw-curated-source')??'',/SHARED.*466/);
-            assert.deepEqual(cardRows((await r.json()).data.items),cards);
+            let shared = false;
+            for(const wait of [0,2000,5000,9000]){
+             if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
+             assert.equal(await active(t),t.reader);
+             const r=await fetch('https://'+t.name+'.andrawing1212.workers.dev/v1/curated?collection=soridraw&limit=20',{headers:{Origin:t.origin,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(15000)});
+             assert(r.ok);
+             assert.deepEqual(cardRows((await r.json()).data.items),cards);
+             const source=r.headers.get('x-soridraw-curated-source')??'';
+             if(/SHARED.*466/.test(source)){shared=true;break;}
+             assert.match(source,/CURATED.*307/,'unexpected projection source');
+            }
+            assert(shared,t.stage+' public request never reached the active shared Reader');
             console.log('APP1521_READER_ACTIVE='+JSON.stringify({stage:t.stage,version:t.reader,rollback:t.current,count:cards.length}));
            }
            assert.equal(await active(targets[1]),targets[1].current);

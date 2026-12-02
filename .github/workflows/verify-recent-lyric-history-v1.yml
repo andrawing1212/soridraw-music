@@ -6,6 +6,10 @@ on:
       - 'src/App.tsx'
       - 'src/pages/FavoritesPage.tsx'
       - 'src/lib/musicNoteDetailDraft.ts'
+      - 'src/services/explorePublicationService.ts'
+      - 'cloudflare/explore-worker/canonical/preview-worker.js'
+      - 'cloudflare/explore-worker/canonical/preview-entry.js'
+      - 'scripts/verify-app511-publication-content-only.mjs'
       - 'scripts/verify-music-note-guarded-draft-rollback.mjs'
       - 'src/types.ts'
       - 'src/lib/recentUnconfirmedRecovery436.ts'
@@ -41,4 +45,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/app511-guarded-draft-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.55.0
           node scripts/verify-031-music-note-detail-batched-draft.mjs
           node scripts/verify-032-music-note-detail-save-status.mjs
+          node --check cloudflare/explore-worker/canonical/preview-worker.js
+          node --check cloudflare/explore-worker/canonical/preview-entry.js
+          node scripts/verify-app511-publication-content-only.mjs
           node scripts/verify-music-note-guarded-draft-rollback.mjs

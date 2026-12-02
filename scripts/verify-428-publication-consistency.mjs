@@ -50,10 +50,13 @@ assert.doesNotMatch(flush, /visibleState/,
   'pending desired state must not drive Feed/Profile cache mutation');
 
 const refresh = functionRange(publication, 'refreshExploreMusicNotePublicationContent428');
-assert.match(refresh, /\/v1\/publications/);
+assert.match(refresh, /\/v1\/music-note-publication-content/);
 assert.match(refresh, /sourceType: 'music_note'/);
-assert.match(refresh, /upsertExploreFeedSessionCacheRow/);
-assert.match(refresh, /upsertExplorePublicProfileFirstViewTrack/);
+assert.match(refresh, /patchExploreFeedSessionCachesRow/);
+assert.match(refresh, /patchExplorePublicProfileFirstViewTrack/);
+assert.doesNotMatch(refresh, /upsertExplore|publishPublicationSyncBestEffort|patchPublicationStateBySourceId|\/v1\/publications/);
+const explicit = functionRange(publication, 'publishExploreMusicNoteTitleAndOptions428');
+assert.match(explicit, /\/v1\/publications/);
 for (const forbidden of ['getDocs(', 'collection(', 'collectionGroup(', 'writeBatch(']) {
   assert.ok(!refresh.includes(forbidden), `public metadata refresh must remain exact-item: ${forbidden}`);
 }

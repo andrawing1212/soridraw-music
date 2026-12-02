@@ -62,7 +62,7 @@ export function createPage(uid){
  const favoriteDetailServerBaselineRef=ref(null),activeFavoriteEditorSongIdRef=ref(null);
  const noteLyricEditorRef=ref(null),noteLyricRemotePendingRef=ref(null),noteLyricConflictRef=ref(null);
  const favoriteDetailOpenRequestRef=ref(0),popupOpenedSongIdRef=ref(null),favoriteEditorReadySongIdRef=ref(null);
- let selectedSong=null,saveStatus='idle',canonicalCalls=0,exactReads=0,gate=null,started=false,rejectNext=false,localOverlay=false,publicSong=false,cachedPublic=false,publicationCalls=0,publicationReads=0,publicationFail=false,publicationUnknown=false,publicationReadFail=false,publicationRejected=false;
+ let selectedSong=null,saveStatus='idle',canonicalCalls=0,exactReads=0,gate=null,started=false,rejectNext=false,localOverlay=false,publicSong=false,cachedPublic=false,publicationCalls=0,publicationReads=0,publicationFail=false,publicationUnknown=false,publicationReadFail=false,publicationRejected=false,privateBeforeProjection=false;
  const key=id=>'qa-canonical:'+JSON.stringify([uid,id]);
  const getFavoriteDocumentId=s=>String(s?.firestoreId||s?.id||'');
  const getMusicNoteDetailSourceVersion=s=>Number(s?.updatedAtMs||0);
@@ -78,6 +78,7 @@ export function createPage(uid){
   if(publicationFail)throw Error('synthetic auth unavailable before request');
   await hooks.beforeSend();publicationCalls++;
   if(publicationRejected){await hooks.rejected();throw Error('synthetic definite SOURCE_ACCESS_DENIED');}
+  if(privateBeforeProjection){publicSong=false;await hooks.confirmed();return;}
   if(!publicSong)throw Error('unexpected private request');
   localStorage.setItem('qa-public:'+JSON.stringify([uid,id]),JSON.stringify(canonical(id)));
   if(publicationUnknown)throw Error('synthetic lost network response after public update');
@@ -113,7 +114,7 @@ export function createPage(uid){
   external:(id,patch)=>{const current=canonical(id);localStorage.setItem(key(id),JSON.stringify({...mergeMusicNoteDetailDraft(current,patch),updatedAtMs:current.updatedAtMs+1}));},
   canonical,
   rejectNext:()=>{rejectNext=true},localOverlay:value=>{localOverlay=value},
-  publicSong:value=>{publicSong=value},cachedPublic:value=>{cachedPublic=value},publicationFail:value=>{publicationFail=value},publicationUnknown:value=>{publicationUnknown=value},publicationReadFail:value=>{publicationReadFail=value},publicationRejected:value=>{publicationRejected=value},publicSnapshot:id=>JSON.parse(localStorage.getItem('qa-public:'+JSON.stringify([uid,id]))||'null'),
+  publicSong:value=>{publicSong=value},cachedPublic:value=>{cachedPublic=value},publicationFail:value=>{publicationFail=value},publicationUnknown:value=>{publicationUnknown=value},publicationReadFail:value=>{publicationReadFail=value},publicationRejected:value=>{publicationRejected=value},privateBeforeProjection:value=>{privateBeforeProjection=value},publicSnapshot:id=>JSON.parse(localStorage.getItem('qa-public:'+JSON.stringify([uid,id]))||'null'),
   stats:id=>({canonicalCalls,exactReads,publicationCalls,publicationReads,started,saveStatus,selectedSong,pending:favoriteDetailPendingPatchRef.current.get(uid,id)||null,conflict:detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)),refresh:detailDraftRefreshNeededRef.current.has(draftConflictKey(uid,id))}),
  };
 }
@@ -542,6 +543,13 @@ try{
  });
  assert.equal(resumedProjection.state.canonicalCalls,0);assert.equal(resumedProjection.state.publicationCalls,1);assert.equal(resumedProjection.public.lyrics.korean,'permission retry');assert.equal(resumedProjection.local.settlement,undefined);
  console.log('DEFINITE_PUBLICATION_REJECTION_REOPENS_ONLY_PROJECTION=PASS');
+ const becamePrivate=await page.evaluate(async()=>{
+  const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='projection-private-race-qa',a=createPage(uid);
+  a.publicSong(true);a.privateBeforeProjection(true);await a.open('A');await a.queue('A',{lyrics:{korean:'private stays private'}},JSON.stringify({korean:'initial'}));await a.flush('manual','A');
+  return {state:a.stats('A'),local:await n.inspectMusicNoteDetailDraft(uid,'A'),canonical:a.canonical('A'),public:a.publicSnapshot('A')};
+ });
+ assert.equal(becamePrivate.state.canonicalCalls,1);assert.equal(becamePrivate.state.publicationCalls,1);assert.equal(becamePrivate.canonical.lyrics.korean,'private stays private');assert.equal(becamePrivate.public,null);assert.equal(becamePrivate.local.settlement,undefined);
+ console.log('PUBLIC_TO_PRIVATE_DURING_CONTENT_SETTLEMENT=PASS');
  // Lost server response is not permission to repeat a POST. The durable
  // started marker remains even if both local ACK stores are unavailable.
  const unknown=await page.evaluate(async()=>{

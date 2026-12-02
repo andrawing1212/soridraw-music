@@ -884,11 +884,20 @@ async function syncCuratedPublicationResults307(request, env, results, ctx) {
       continue;
     }
     const previous = itemByTrackId.get(trackId);
+    if (result.contentOnly511 && !previous) continue;
     let projectedTrack20261128 = track;
+    if (result.contentOnly511) {
+      if (Number(previous.track?.updatedAt || 0) > Number(track.updatedAt || 0)) continue;
+      const content = {};
+      for (const key of ['title','description','style','primaryGenre','lyrics','updatedAt']) {
+        if (Object.prototype.hasOwnProperty.call(track, key)) content[key] = track[key];
+      }
+      projectedTrack20261128 = { ...previous.track, ...content };
+    }
     const previousCount20261128 = previous?.track?.likeCount ?? previous?.track?.stats?.likeCount;
     if (result?.directMetadata20261128 === true && Number.isSafeInteger(previousCount20261128) && previousCount20261128 >= 0) {
-      projectedTrack20261128 = { ...track, likeCount: previousCount20261128 };
-      if (track.stats && typeof track.stats === "object" && !Array.isArray(track.stats)) projectedTrack20261128.stats = { ...track.stats, likeCount: previousCount20261128 };
+      projectedTrack20261128 = { ...projectedTrack20261128, likeCount: previousCount20261128 };
+      if (projectedTrack20261128.stats && typeof projectedTrack20261128.stats === "object" && !Array.isArray(projectedTrack20261128.stats)) projectedTrack20261128.stats = { ...projectedTrack20261128.stats, likeCount: previousCount20261128 };
     }
     itemByTrackId.set(trackId, {
       track: projectedTrack20261128,
@@ -920,7 +929,7 @@ async function syncCuratedPublicationResults307(request, env, results, ctx) {
     payload: nextPayload,
     updatedAt: Date.now(),
   };
-  const shadow475 = curatedWriterShadowEnabled471(env);
+  const shadow475 = curatedWriterShadowEnabled471(env) || results.some(item => item?.contentOnly511 === true);
   if (shadow475 && !String(object.etag || '').trim()) throw Error('CURATED_LEGACY_ETAG_MISSING_475');
   const saved475 = await bucket.put(SORIDRAW_CURATED_R2_KEY_307, JSON.stringify(nextStored), {
     ...(shadow475 ? { onlyIf: { etagMatches: String(object.etag).trim() } } : {}),
@@ -3639,7 +3648,8 @@ export default {
       && /^\/v1\/tracks\/[^/]+\/visibility$/.test(url.pathname);
     const isPublicationBatch307 = request.method === 'POST'
       && url.pathname === '/v1/me/music-note-publications/batch';
-    const directPublicationBody20261128 = request.method === "POST" && url.pathname === "/v1/publications" ? await request.clone().json().catch(() => null) : null;
+    const isContentOnly511 = request.method === "POST" && url.pathname === "/v1/music-note-publication-content";
+    const directPublicationBody20261128 = request.method === "POST" && (url.pathname === "/v1/publications" || isContentOnly511) ? await request.clone().json().catch(() => null) : null;
     const isDirectMusicNotePublication20261128 = directPublicationBody20261128?.sourceType === "music_note" && typeof directPublicationBody20261128.sourceId === "string" && directPublicationBody20261128.sourceId.trim().length > 0;
     // app468: reserve an event-only, persisted repair BEFORE the canonical
     // publication call. If this guard cannot persist, do NOT write user
@@ -3788,16 +3798,17 @@ export default {
           : [{
               ok: mutationPayload307?.ok === true,
               trackId: String(mutationPayload307?.data?.trackId || (isDirectMusicNotePublication20261128 ? "" : decodeURIComponent(url.pathname.split("/")[3] || ""))).trim(),
-              status: isDirectMusicNotePublication20261128 || mutationPayload307?.data?.isPublic === true ? "public" : "private",
+              status: isContentOnly511 ? (mutationPayload307?.data?.outcome === 'not-public' ? 'private' : 'public') : isDirectMusicNotePublication20261128 || mutationPayload307?.data?.isPublic === true ? "public" : "private",
               snapshotItem: mutationPayload307?.data?.snapshotItem || null,
               directMetadata20261128: isDirectMusicNotePublication20261128,
+              contentOnly511: isContentOnly511,
             }];
         if (isDirectMusicNotePublication20261128 && curatedRepairTicket468?.directTrackId20261128) {
           const result20261128 = results307[0];
-          if (result20261128?.ok !== true || result20261128.trackId !== curatedRepairTicket468.directTrackId20261128 || String(result20261128.snapshotItem?.id || "").trim() !== result20261128.trackId)
+          if (result20261128?.ok !== true || result20261128.trackId !== curatedRepairTicket468.directTrackId20261128 || (result20261128.status === 'public' && String(result20261128.snapshotItem?.id || "").trim() !== result20261128.trackId))
             throw Error("CURATED_DIRECT_CONFIRMED_RESULT_PENDING_20261128");
         }
-        await syncCuratedPublicationResults307(request, env, results307, ctx);
+        await syncCuratedPublicationResults307(request, env, isContentOnly511 && mutationPayload307?.data?.outcome === 'not-public' ? [] : results307, ctx);
         if (curatedWriterShadowEnabled471(env) && curatedRepairTicket468) {
           // Existing per-origin v307 snapshot remains the user-visible
           // source until all active writers can maintain the shared R2.

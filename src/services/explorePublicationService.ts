@@ -778,7 +778,67 @@ export const refreshExploreMusicNotePublicationContent428 = async (
   user: User,
   sourceId: string,
   currentState: ExploreMusicNotePublicationState,
-  settlement?: MusicNotePublicationSettlementHooks,
+  settlement: MusicNotePublicationSettlementHooks,
+): Promise<void> => {
+  const normalizedSourceId = String(sourceId || '').trim();
+  if (!normalizedSourceId || !currentState.registered || currentState.status !== 'public') {
+    throw new ExploreApiError('PUBLICATION_CONTENT_STATE_REQUIRED', '공개곡 갱신 대상을 확인하지 못했습니다.');
+  }
+  const trackId = getMusicNoteTrackId(user.uid, normalizedSourceId);
+  let payload: any;
+  let requestStarted = false;
+  try {
+    // Content settlement has no authority to publish or change sharing options.
+    // An old Worker may reject the new route; never fall back to general publish.
+    payload = await requestExplore(user, '/v1/music-note-publication-content', {
+      method: 'POST',
+      body: JSON.stringify({ sourceType: 'music_note', sourceId: normalizedSourceId }),
+    }, async () => {
+      await settlement.beforeSend();
+      requestStarted = true;
+    });
+  } catch (error) {
+    if (requestStarted && (isDefinitiveMusicNotePublicationRejection(error) ||
+      (error instanceof ExploreApiError && (
+        (error.status === 403 && error.code === 'AUTHENTICATION_REQUIRED') ||
+        (error.status === 404 && ['NOT_FOUND','SOURCE_TRACK_NOT_FOUND'].includes(error.code)) ||
+        (error.status === 409 && error.code === 'PUBLICATION_CONTENT_CONFLICT') ||
+        (error.status === 503 && error.code === 'CURATED_REPAIR_PREFLIGHT_REQUIRED_468')
+      )))) await settlement.rejected();
+    throw error;
+  }
+  const data = payload?.data;
+  if (payload?.ok !== true || data?.contentOnly !== true || data?.trackId !== trackId ||
+      data?.sourceType !== 'music_note' || data?.sourceId !== normalizedSourceId ||
+      !['updated','unchanged','not-public'].includes(data?.outcome)) {
+    throw new ExploreApiError('PUBLICATION_ACK_UNVERIFIED','공개곡 갱신 결과를 확인하지 못했습니다.');
+  }
+  await settlement.confirmed();
+  // A delayed content ACK is NOT a visibility signal. Never upsert a missing
+  // card, write the publication-state cache, or broadcast a public transition.
+  if (data.outcome === 'not-public') return;
+  const item = data.snapshotItem;
+  if (item?.id === trackId && item?.ownerUid === user.uid && item?.sourceId === normalizedSourceId &&
+      item?.sourceType === 'music_note') {
+    const current = readPublicationStateCache(user.uid)?.[normalizedSourceId];
+    if (current?.status !== 'public' || current.trackId !== trackId) return;
+    const patch: Record<string, unknown> = {};
+    for (const key of ['title','description','style','primaryGenre','lyrics','updatedAt']) {
+      if (Object.prototype.hasOwnProperty.call(item, key)) patch[key] = item[key];
+    }
+    patchExploreFeedSessionCachesRow(trackId, patch);
+    patchExplorePublicProfileFirstViewTrack(user.uid, trackId, patch);
+    if (Number.isSafeInteger(item.updatedAt) && item.updatedAt > 0)
+      patchSoridrawCuratedPublicationTitle20261128(user.uid, trackId, item, item.updatedAt);
+  }
+};
+
+// Explicit public-settings dialog: the user actually requested publication.
+// Preserve the established title + publication options behavior separately.
+export const publishExploreMusicNoteTitleAndOptions428 = async (
+  user: User,
+  sourceId: string,
+  currentState: ExploreMusicNotePublicationState,
 ): Promise<ExploreMusicNotePublicationState> => {
   const normalizedSourceId = String(sourceId || '').trim();
   if (!normalizedSourceId) {
@@ -792,10 +852,7 @@ export const refreshExploreMusicNotePublicationContent428 = async (
   // canonical Music Note save settles. Reuse the one-track semantic publication
   // path so title/genre/search/share projections update without per-keystroke
   // writes or Feed/profile scans.
-  let payload: any;
-  let requestStarted = false;
-  try {
-    payload = await requestExplore(user, '/v1/publications', {
+  const payload = await requestExplore(user, '/v1/publications', {
     method: 'POST',
     body: JSON.stringify({
       sourceType: 'music_note',
@@ -804,24 +861,8 @@ export const refreshExploreMusicNotePublicationContent428 = async (
       allowFollowerSave: currentState.allowFollowerSave,
       profilePinned: currentState.profilePinned,
     }),
-  }, settlement ? async () => {
-      await settlement.beforeSend();
-      requestStarted = true;
-    } : undefined);
-  } catch (error) {
-    if (settlement && requestStarted && isDefinitiveMusicNotePublicationRejection(error)) {
-      await settlement.rejected();
-    }
-    throw error;
-  }
+  });
   const data = payload?.data || {};
-  if(settlement){
-    if(payload?.ok!==true||data?.published!==true||data?.trackId!==getMusicNoteTrackId(user.uid,normalizedSourceId)||data?.sourceType!=='music_note'||data?.sourceId!==normalizedSourceId){
-      throw new ExploreApiError('PUBLICATION_ACK_UNVERIFIED','공개곡 갱신 결과를 확인하지 못했습니다.');
-    }
-    // Record the exact confirmed response before any derived cache handling.
-    await settlement.confirmed();
-  }
   const nextState: ExploreMusicNotePublicationState = {
     status: 'public',
     trackId: String(data?.trackId || currentState.trackId || getMusicNoteTrackId(user.uid, normalizedSourceId)),

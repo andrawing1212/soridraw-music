@@ -22387,7 +22387,7 @@ async function handleCatalogGenre066(url, genreValue, env, cors) {
   if (rawCursor && !cursor) return null;
   const page = await listCatalogObjects066(env, prefix, limit, cursor);
   if (!page) return null;
-  const items = await hydrateCatalogObjects066(env, page.objects);
+  const items = (await hydrateCatalogObjects066(env, page.objects)).filter(card => catalogGenreFromCard066(card) === genre);
   const nextCursor = page.nextState ? catalogCursorPayload066('genre', prefix, page.nextState) : null;
   return withCatalogDiagnostics066(json({ ok: true, data: { genre: genreValue, items, nextCursor } }, 200, cors), 'R2-CATALOG-GENRE-066');
 }
@@ -22438,8 +22438,17 @@ async function handleCatalogSearch066(url, env, cors) {
     listCatalogPrefixIds066(env, catalogListPrefix066('profile', uid), Math.min(20, limit))
   ));
   const ids = [...new Set([...titleIds, ...genreIds, ...artistTrackLists.flat()])].slice(0, Math.max(limit * 3, limit));
+  const titleMatches511 = new Set(titleIds);
+  const genreMatches511 = new Set(genreIds);
+  const artistMatches511 = new Set(artistTrackLists.flat());
   const cards = (await Promise.all(ids.map(async (trackId) => {
-    try { return await readSharedTrackCard062(env, trackId); } catch { return null; }
+    try {
+      const card = await readSharedTrackCard062(env, trackId);
+      if (!card) return null;
+      return artistMatches511.has(trackId) ||
+        (titleMatches511.has(trackId) && catalogTitleTokens066(card.title).some(token => catalogSegment066(token).startsWith(catalogSegment066(normalized)))) ||
+        (genreMatches511.has(trackId) && genreQueries.includes(catalogGenreFromCard066(card))) ? card : null;
+    } catch { return null; }
   }))).filter(Boolean);
 
   const priority = (card) => {
@@ -22645,7 +22654,7 @@ function sharedFeedNext069(bundle, sort, operation) {
     if (!existing) return null;
     const patch = operation.patch && typeof operation.patch === 'object' ? operation.patch : {};
     // An options-only mutation must never insert an absent or private track.
-    const items = data.items.map((item) => sharedFeedId069(item) === trackId ? { ...item, ...patch } : item);
+    const items = data.items.map((item) => sharedFeedId069(item) === trackId ? (operation.contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch }) : item);
     if (JSON.stringify(items) === JSON.stringify(data.items)) return null;
     const sorted = sortExploreFeedItems012(items, sort).slice(0, EXPLORE_R2_FEED_LIMIT);
     return {
@@ -23098,7 +23107,7 @@ async function syncExploreFeedR2Private043(env, trackId) {
   return result;
 }
 
-async function syncExploreFeedR2OptionPatch043Core044(env, trackId, patch) {
+async function syncExploreFeedR2OptionPatch043Core044(env, trackId, patch, contentOnly511 = false) {
   const normalizedTrackId = String(trackId || '').trim();
   if (!normalizedTrackId) return { ok: false, skipped: true };
   const results = await Promise.all(['latest', 'popular'].map(async (sort) => (
@@ -23109,7 +23118,7 @@ async function syncExploreFeedR2OptionPatch043Core044(env, trackId, patch) {
       const patched = data.items.map((item) => {
         if (getExploreFeedItemId012(item) !== normalizedTrackId) return item;
         changed = true;
-        return { ...item, ...patch };
+        return contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch };
       });
       if (!changed) return null;
       const items = sortExploreFeedItems012(patched, sort).slice(0, EXPLORE_R2_FEED_LIMIT);
@@ -23184,8 +23193,10 @@ async function patchExploreProfileR2Publication043Core044(env, uid, change) {
     resolvedHandle = String(previousData.profile?.handle || bundle.handle || '').trim().replace(/^@+/, '');
     let items = previousData.items.filter((item) => getProfileTrackId019(item) !== trackId);
     if (!change?.remove) {
-      const previous = previousData.items.find((item) => getProfileTrackId019(item) === trackId) || {};
-      const nextItem = change?.item ? {
+      const existing = previousData.items.find((item) => getProfileTrackId019(item) === trackId);
+      if (change?.contentOnly511 && !existing) return null;
+      const previous = existing || {};
+      const nextItem = change?.contentOnly511 ? mergeMusicNotePublicContent511(previous, change.patch) : change?.item ? {
         ...previous,
         ...change.item,
         stats: { ...(change.item?.stats || {}), ...(previous?.stats || {}), likeCount: change.item.likeCount },
@@ -23252,8 +23263,10 @@ async function patchExploreSharedProfilePublication091(env, uid, change) {
     let items = previousItems.filter((item) => getProfileTrackId019(item) !== trackId);
 
     if (!change?.remove) {
-      const previous = previousItems.find((item) => getProfileTrackId019(item) === trackId) || {};
-      const nextItem = change?.item
+      const existing = previousItems.find((item) => getProfileTrackId019(item) === trackId);
+      if (change?.contentOnly511 && !existing) return { ok: true, changed: false };
+      const previous = existing || {};
+      const nextItem = change?.contentOnly511 ? mergeMusicNotePublicContent511(previous, change.patch) : change?.item
         ? {
             ...previous,
             ...change.item,
@@ -23330,6 +23343,185 @@ async function patchExploreProfileR2Publication043(...args) {
     }
   }
   return result;
+}
+
+// APP511: automatic content settlement never owns visibility,
+// registration, sharing permissions, profile counts, or new public cards.
+function isPublicMusicNoteContentRow511(row, uid, sourceId, trackId) {
+  return row?.id === trackId && row?.owner_uid === uid &&
+    row?.source_type === 'music_note' && row?.source_id === sourceId &&
+    Number(row.is_public) === 1 && row.status === 'published';
+}
+
+function mergeMusicNotePublicContent511(existing, patch) {
+  if (Number(existing?.updatedAt || 0) > Number(patch?.updatedAt || 0)) return existing;
+  const shareBundle = patch?.shareBundle;
+  return {
+    ...existing, ...patch,
+    shareBundle: shareBundle && existing?.allowNextSongApply !== true
+      ? { ...shareBundle, nextSong: null } : shareBundle,
+  };
+}
+
+// R2 existing-object CAS: a delete or a private tombstone can never be
+// followed by a metadata-only create. Retry only from the new current ETag.
+async function patchExistingPublicObject511(bucket, key, transform) {
+  if (!bucket) throw Error('PUBLICATION_CONTENT_BUCKET_MISSING');
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const object = await bucket.get(key);
+    if (!object) return null;
+    const previous = JSON.parse(await object.text());
+    const next = transform(previous);
+    if (!next) return null;
+    if (JSON.stringify(previous) === JSON.stringify(next)) return { value: previous, changed: false };
+    if (!object.etag) throw Error('PUBLICATION_CONTENT_ETAG_MISSING');
+    const saved = await bucket.put(key, JSON.stringify(next), {
+      onlyIf: { etagMatches: object.etag },
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      customMetadata: { ...(object.customMetadata || {}), updatedAt: String(Date.now()) },
+    });
+    if (saved) return { value: next, changed: true, etag: saved.etag };
+  }
+  throw Error('PUBLICATION_CONTENT_CAS_CONTENTION');
+}
+
+// Only an existing public catalog meta may receive metadata. Index objects
+// are pointers (IDs, not song content). A private track's deleted shared card
+// is never recreated. A raced pointer must match the actual hydrated card.
+async function patchMusicNoteContentCatalog511(env, card) {
+  if (!isExploreR2CatalogEnabled066(env)) return;
+  const bucket = catalogBucket066(env);
+  const key = catalogMetaKey066(card.id);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const object = await bucket.get(key);
+    if (!object) return;
+    const previous = JSON.parse(await object.text());
+    if (previous?.trackId !== card.id || previous.public !== true ||
+        previous.track?.ownerUid !== card.ownerUid) return;
+    const track = { ...previous.track, title: String(card.title || ''),
+      primaryGenre: catalogGenreFromCard066(card) };
+    const markerKeys = catalogMarkerKeys066(track);
+    const signature = catalogTrackSignature066(track, true, markerKeys);
+    if (signature === previous.signature) return;
+    const diff = catalogMarkerDiff066(previous.markerKeys, markerKeys);
+    if (!object.etag) throw Error('PUBLICATION_CONTENT_CATALOG_ETAG_MISSING');
+    // Add pointers before recording the completed index, so an interrupted
+    // write remains repairable. They cannot expose a deleted shared card.
+    const payload = { schemaVersion: EXPLORE_R2_CATALOG_SCHEMA_066, trackId: track.id,
+      ownerUid: track.ownerUid, publishedAt: track.publishedAt, likeCount: track.likeCount };
+    await Promise.all(diff.add.map(marker => writeCatalogJson066(env, marker, payload, {
+      trackId: track.id, ownerUid: track.ownerUid,
+    })));
+    const next = { ...previous, track, markerKeys, signature, updatedAt: Date.now() };
+    const saved = await bucket.put(key, JSON.stringify(next), {
+      onlyIf: { etagMatches: object.etag },
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      customMetadata: { ...(object.customMetadata || {}), updatedAt: String(next.updatedAt) },
+    });
+    if (!saved) continue; // a newer private/public writer may own the meta
+    const latest = await bucket.get(key);
+    if (latest?.etag === saved.etag) await deleteCatalogKeys066(env, diff.remove);
+    return;
+  }
+  throw Error('PUBLICATION_CONTENT_CATALOG_CONTENTION');
+}
+
+async function patchMusicNotePublicProjections511(request, env, row) {
+  const trackId = row.id, uid = row.owner_uid;
+  const item = mapTrackRow(row);
+  const patch = {};
+  for (const key of ['title','description','lyrics','style','primaryGenre','shareBundle','updatedAt']) patch[key] = item[key];
+  const bucket = env.PROFILE_MEDIA;
+  const cardResult = await patchExistingPublicObject511(bucket, exploreSharedTrackCardKey062(trackId), bundle => {
+    const existing = bundle?.card;
+    if (bundle?.trackId !== trackId || existing?.id !== trackId ||
+        existing?.ownerUid !== uid || existing?.sourceType !== 'music_note' ||
+        existing?.sourceId !== row.source_id) return null;
+    const card = mergeMusicNotePublicContent511(existing, patch);
+    return card === existing || JSON.stringify(card) === JSON.stringify(existing) ? bundle :
+      { ...bundle, card, updatedAt: Date.now() };
+  });
+  if (!cardResult) return null;
+  const card = cardResult.value.card;
+  // No publication upsert, owner visibility-bundle write, first-publisher
+  // bootstrap or profile count/registration transition on this route.
+  await patchMusicNoteContentCatalog511(env, card);
+  const change = { trackId, contentOnly511: true, patch, trackCountDelta: 0 };
+  await Promise.all([
+    syncExploreFeedR2OptionPatch043Core044(env, trackId, patch, true),
+    syncExploreSharedFeedTargeted069(env, { kind: 'options', trackId, patch, contentOnly511: true }),
+    patchExploreProfileR2Publication043Core044(env, uid, change),
+    patchExploreSharedProfilePublication091(env, uid, change),
+  ]);
+  // Do not create a public state object or replace a private tombstone.
+  const state = await patchExistingPublicObject511(bucket, publicationStateKey429(trackId), previous => {
+    if (previous?.trackId !== trackId || previous.ownerUid !== uid ||
+        previous.status !== 'public' || previous.card?.id !== trackId) return null;
+    const nextCard = mergeMusicNotePublicContent511(previous.card, patch);
+    if (nextCard === previous.card || JSON.stringify(nextCard) === JSON.stringify(previous.card)) return previous;
+    return { ...previous, card: nextCard, updatedAt: Date.now() };
+  });
+  await invalidatePublicationProfileCaches017(request, env, uid, '');
+  return { card, state };
+}
+
+async function handleMusicNotePublicationContent511(request, env, cors) {
+  const auth = await requireExploreAuth(request);
+  const body = await readJsonBody(request, 8192);
+  const sourceId = typeof body?.sourceId === 'string' ? body.sourceId.trim() : '';
+  if (body?.sourceType !== 'music_note' || !sourceId || sourceId.length > 256)
+    throwApi('SOURCE_ID_REQUIRED', '뮤직노트 원본 ID를 확인하지 못했습니다.', 400);
+  const uid = auth.uid, trackId = 'music_note_' + uid + '_' + sourceId;
+  const reply = (outcome, card = null) => json({ ok: true, data: {
+    contentOnly: true, outcome, trackId, sourceType: 'music_note', sourceId,
+    ...(card ? { snapshotItem: card } : {}),
+  } }, 200, cors);
+  const read = () => publicationReadState016(env, uid, trackId);
+  const isPublic = row => isPublicMusicNoteContentRow511(row, uid, sourceId, trackId);
+  const before = await read();
+  if (!isPublic(before)) return reply('not-public');
+  const source = await resolvePublicationSource({sourceType:'music_note', sourceId}, auth);
+  if (source.id !== trackId || source.sourceId !== sourceId || source.sourceType !== 'music_note')
+    throwApi('SOURCE_ACCESS_DENIED', '원본 곡을 확인하지 못했습니다.', 403);
+  const fields = [
+    ['title', source.title], ['description', source.description], ['lyrics', source.lyrics],
+    ['style', source.style], ['prompt', source.prompt], ['search_text', source.searchText],
+    ['share_schema_version', Number(source.shareSchemaVersion || 0)],
+    ['share_payload_json', source.sharePayloadJson || null],
+    ['primary_genre', publicationPrimaryGenre016(source) || null],
+  ];
+  const changed = fields.filter(([name, value]) => (before[name] ?? null) !== (value ?? null));
+  if (changed.length) {
+    const now = Math.max(Date.now(), Number(before.updated_at || 0) + 1);
+    // The SQL itself checks visibility, owner, source and the read version.
+    // No INSERT and no assignments to is_public/status/sharing permissions.
+    const row = await env.DB.prepare(
+      'UPDATE tracks SET ' + changed.map(([name]) => name + '=?').join(',') +
+      ",updated_at=? WHERE id=? AND owner_uid=? AND source_type='music_note' AND source_id=?" +
+      " AND is_public=1 AND status='published' AND updated_at IS ? RETURNING *"
+    ).bind(...changed.map(([, value]) => value ?? null), now, trackId, uid, sourceId, before.updated_at ?? null).first();
+    if (!row) {
+      if (!isPublic(await read())) return reply('not-public');
+      // No mutation ran; safe to reopen only the projection obligation.
+      throwApi('PUBLICATION_CONTENT_CONFLICT', '공개곡이 변경되었습니다. 다시 확인해주세요.', 409);
+    }
+  }
+  const current = await read();
+  if (!isPublic(current)) return reply('not-public');
+  const projection = await patchMusicNotePublicProjections511(request, env, current);
+  if (!isPublic(await read())) return reply('not-public');
+  if (!projection?.card) throwApi('PUBLICATION_CONTENT_PROJECTION_PENDING', '공개곡 갱신을 확인하지 못했습니다.', 503);
+  // The existing signed release callback is only a refresh of the exact
+  // still-public state object. Never emit a new public transition on a miss.
+  if (projection.state?.changed) {
+    const live = await readPublicationState429(env, trackId);
+    if (live?.status === 'public' && live.ownerUid === uid &&
+        live.updatedAt === projection.state.value.updatedAt) {
+      try { await publishPublicationInvalidation431(env, live, live.updatedAt); }
+      catch (error) { console.warn('[APP511] content invalidation deferred:', String(error?.message || error)); }
+    }
+  }
+  return reply(changed.length ? 'updated' : 'unchanged', projection.card);
 }
 
 async function handleMusicNotePublicationSingleWrite016(request, env, cors, authContext, source, publicationOptions) {
@@ -28831,6 +29023,11 @@ async function handleExploreRequest(request, env) {
     }
     if (url.pathname === "/v1/me/likes/batch" && request.method === "POST") {
       return await handleLikeBatch034(request, env, cors);
+    }
+    if (url.pathname === "/v1/music-note-publication-content" && request.method === "POST") {
+      const response = await handleMusicNotePublicationContent511(request, env, cors);
+      if (response.ok) await invalidateExploreFeedEdgeCache(request);
+      return response;
     }
     if (url.pathname === "/v1/publications" && request.method === "POST") {
       const response = await handlePublication(request, env, cors);

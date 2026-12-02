@@ -108,6 +108,7 @@ import {
   publishMusicNoteToExplore,
   refreshExploreMusicNotePublicationSource,
   refreshExploreMusicNotePublicationContent428,
+  publishExploreMusicNoteTitleAndOptions428,
   setExploreTrackPublicationOptions,
   setExploreTrackVisibility,
   type ExploreMusicNotePublicationState,
@@ -1984,7 +1985,7 @@ export default function FavoritesPage({
     if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
     if(publicationState.status==='public'&&publicationState.registered){
       if(local.settlement.publicationStage==='started')throw new Error('music-note-publication-outcome-unresolved');
-      const refreshedState=await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState,{
+      await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState,{
         beforeSend:async()=>{
           if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
           requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId));
@@ -1992,7 +1993,7 @@ export default function FavoritesPage({
         confirmed:async()=>requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId)),
         rejected:async()=>requireMusicNoteDraftStored(await reopenRejectedMusicNoteDraftPublication(uid,sourceId,attemptId)),
       });
-      if(auth.currentUser?.uid===uid)setExplorePublicationStateBySongId(prev=>({...prev,[sourceId]:refreshedState}));
+      // Content settlement never owns the publication visibility state.
     }else{
       // A current exact-track 404 confirms that no public projection is due.
       requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId));
@@ -7260,7 +7261,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         sourceCommitted = true;
         if (auth.currentUser?.uid !== user.uid) throw new Error('로그인 상태를 확인해주세요.');
         const nextState = state.registered
-          ? await refreshExploreMusicNotePublicationContent428(user,sourceId,{...state,...options,status:'public',registered:true})
+          ? await publishExploreMusicNoteTitleAndOptions428(user,sourceId,{...state,...options,status:'public',registered:true})
           : await refreshExploreMusicNotePublicationSource(user,sourceId,options,null);
         setExplorePublicationStateBySongId(prev=>({...prev,[sourceId]:nextState}));
         setExplorePublicationDialog(null);

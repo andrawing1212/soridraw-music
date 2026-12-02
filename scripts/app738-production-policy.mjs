@@ -11,11 +11,27 @@ function release(x,site){
  const m=typeof x==='string'&&new RegExp('^sites/'+site+'/(?:channels/live/)?releases/([A-Za-z0-9_-]+)$').exec(x);
  if(!m)fail('RELEASE_SCOPE');return 'sites/'+site+'/releases/'+m[1];
 }
+// A delegated owner comment is an explicit, one-candidate request, not standing
+// production authority. No comment content is interpreted as shell or code.
+function productionInputs(env,event){
+ if(env.GITHUB_EVENT_NAME==='workflow_dispatch')return event?.inputs;
+ if(env.GITHUB_EVENT_NAME!=='issue_comment'||event?.action!=='created'||
+    event?.repository?.id!==1188157610||event?.repository?.owner?.id!==268937716||
+    event?.sender?.id!==268937716||event?.comment?.user?.id!==268937716||
+    event?.comment?.author_association!=='OWNER'||!event?.issue?.pull_request||
+    !Number.isSafeInteger(event?.comment?.id)||event.comment.id<=0)
+  fail('EXPLICIT_OWNER_COORDINATED_APPROVAL');
+ const m=typeof event.comment.body==='string'&&
+  /^\/app738-production DEPLOY_PRODUCTION ([a-f0-9]{40}) ([a-f0-9]{64}) ([a-f0-9]{40}) PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PRODUCTION$/.exec(event.comment.body);
+ if(!m||m[0]!==event.comment.body)fail('EXPLICIT_OWNER_COORDINATED_APPROVAL');
+ return {mode:'production',production_approval:'DEPLOY_PRODUCTION',preview_sha:m[1],
+  evidence_sha256:m[2],preview_journal_sha:m[3],preview_coordination:COORDINATION};
+}
 export function productionContext(env,event,raw){
- const i=event?.inputs;
+ const i=productionInputs(env,event);
  if(env.GITHUB_REPOSITORY!==repo||env.GITHUB_REPOSITORY_ID!=='1188157610'||
     env.GITHUB_REPOSITORY_OWNER_ID!=='268937716'||env.GITHUB_ACTOR_ID!=='268937716'||
-    env.GITHUB_REF!=='refs/heads/main'||env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
+    env.GITHUB_REF!=='refs/heads/main'||!['workflow_dispatch','issue_comment'].includes(env.GITHUB_EVENT_NAME)||
     env.GITHUB_RUN_ATTEMPT!=='1'||env.GITHUB_WORKFLOW_REF!==repo+'/.github/workflows/app738-hosting-writer.yml@refs/heads/main'||
     !SHA.test(env.GITHUB_WORKFLOW_SHA||'')||env.GITHUB_SHA!==env.GITHUB_WORKFLOW_SHA||
     !SHA.test(env.APP738_PRODUCTION_CONTROLLER_SHA||'')||

@@ -1058,6 +1058,26 @@
         "requestMoreLibraryPlaybackTests": false,
         "sharedMediaAndMusicNoteDataProtectionRequired": true,
         "gateStatus": "Review actual feature evidence for existing Library data, catalog, routes and preservation; no blanket service exclusion, no fabricated PASS. Existing code does not prescribe a playback fixture for each feature."
+      },
+      "ownerCommentExecutionCandidate": {
+        "controller": "cfd8ccdd5ad6cd346d28f7736590945934f2d6c4",
+        "immutableWorkflow": "796d11ddf137104cac3ae58c9fc3f12746fe69da",
+        "authority": "Same explicit owner identity and one-shot SHA, evidence digest and idle journal constraints as existing manual route. Created PR comment only; no arbitrary shell, no standing production approval. Existing evidence, worker, data and rollback gates remain unchanged.",
+        "commentAuthorProof": 7353236382,
+        "actualCommentEventExecutionVerified": false,
+        "actualWifTrustChanged": false,
+        "actualProductionAuthVerified": false,
+        "actualProductionDeployment": false,
+        "remaining": "Keep current manual production workflow pin and both existing PREVIEW pins unchanged. Add exactly one WIF branch for owner issue_comment and exact immutable comment workflow SHA. No broader event authorization. Existing launch evidence still HOLD; no fabricated PASS.",
+        "manualWorkflow": "62649266abdd38698b238d4021db720139c66fd9",
+        "previousCandidateOfflineEvidence": {
+          "head": "488e18d8fc168c65cca1e7938fafb77e905878bc",
+          "runIds": [
+            46939157226,
+            46939157651
+          ],
+          "scope": "Existing regression checks and source authorization PASS_SYNTHETIC; not physical WIF or deployment. Final caller isolation change requires targeted existing test."
+        }
       }
     },
     "previousApp507TopLevelEvidence": {

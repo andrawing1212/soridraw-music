@@ -94,6 +94,73 @@ async function getJson(url, headers = {}) {
   if (!result.ok) throw new Error(`Read-only metadata unavailable: ${new URL(url).hostname}, HTTP ${result.status}`);
   return result.json();
 }
+// APP511 exact restored Reader: Cloudflare script settings can describe the
+// newest inactive upload. Accept ONLY the already audited ON -> OFF pair,
+// after proving both immutable version snapshots and unchanged common bindings.
+// All other mismatch cases retain the original fail-closed behavior.
+const APP511_OFF='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
+const APP511_ON='b4ac6a14-fb99-487d-bd10-d141434d1070';
+const APP511_OFF_CORE='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4';
+const APP511_ON_CORE='c02f773ef20bd991b4b91b26fee9cd898922127f69eca2f549fb5f3a91a74c9c';
+const APP511_ADDED=['SORIDRAW_CURATED_SIGNAL_1526','APP1526_EXECUTION_VERSION'];
+const sortedObject511=x=>Array.isArray(x)?x.map(sortedObject511):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,sortedObject511(x[k])])):x;
+const same511=(a,b)=>JSON.stringify(sortedObject511(a))===JSON.stringify(sortedObject511(b));
+const require511=(ok)=>{if(!ok)throw Error('APP511_RESTORED_VERSION_METADATA_HOLD');};
+function normalizedBindings511(rows){
+ require511(Array.isArray(rows)&&rows.length>0&&rows.every(b=>typeof b.name==='string'&&b.name&&typeof b.type==='string'));
+ require511(new Set(rows.map(b=>b.name)).size===rows.length);
+ return rows.map(b=>{
+  const x={...b};
+  if(x.type==='d1'){
+   const ids=[x.id,x.database_id,x.uuid].filter(v=>v!==undefined);
+   require511(ids.length>0&&ids.every(v=>v===ids[0]));delete x.database_id;delete x.uuid;x.id=ids[0];
+  }
+  if(x.type==='plain_text'&&x.value!==undefined){
+   require511(x.text===undefined||x.text===x.value);x.text=x.value;delete x.value;
+  }
+  return x;
+ }).sort((a,b)=>a.name.localeCompare(b.name));
+}
+function runtime511(runtime){
+ require511(runtime&&typeof runtime.compatibility_date==='string'&&runtime.compatibility_date.length>0);
+ const x={...runtime};delete x.migration_tag;return x;
+}
+function traffic511(d){
+ return typeof d?.id==='string'&&d.id&&Array.isArray(d.versions)&&d.versions.length===1&&
+ d.versions[0].version_id===APP511_OFF&&Number(d.versions[0].percentage)===100;
+}
+export function verifyApp511RestoredWorker({name,settings,active,uploaded,betaBindings,before,after}){
+ require511(name==='soridraw-explore-preview'&&traffic511(before)&&traffic511(after)&&before.id===after.id);
+ require511(active.id===APP511_OFF&&uploaded.id===APP511_ON&&active.core===APP511_OFF_CORE&&uploaded.core===APP511_ON_CORE);
+ require511(Array.isArray(active.companions)&&active.companions.length===14&&
+ new Set(active.companions.map(x=>x[0])).size===14&&same511(active.companions,uploaded.companions));
+ require511(same511(runtime511(active.runtime),runtime511(uploaded.runtime))&&
+ (active.runtime.migration_tag===undefined||uploaded.runtime.migration_tag===undefined||active.runtime.migration_tag===uploaded.runtime.migration_tag));
+ require511(String(settings.compatibility_date||'')===active.runtime.compatibility_date);
+ const off=normalizedBindings511(active.bindings),on=normalizedBindings511(uploaded.bindings);
+ require511(same511(off,normalizedBindings511(betaBindings))&&same511(on,normalizedBindings511(settings.bindings)));
+ require511(!off.some(x=>APP511_ADDED.includes(x.name))&&
+ on.find(x=>x.name===APP511_ADDED[0])?.type==='plain_text'&&on.find(x=>x.name===APP511_ADDED[0])?.text==='1'&&
+ on.find(x=>x.name===APP511_ADDED[1])?.type==='version_metadata');
+ require511(same511(off,on.filter(x=>!APP511_ADDED.includes(x.name))));
+ return {bindings:active.bindings,compatibilityDate:active.runtime.compatibility_date};
+}
+async function snapshotApp511Version(name,id,headers){
+ const base=`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers`;
+ const [m,b]=await Promise.all([
+  getJson(base+'/scripts/'+name+'/versions/'+id,headers),
+  getJson(base+'/workers/'+name+'/versions/'+id+'?include=modules',headers),
+ ]);
+ require511(m.success===true&&b.success===true&&m.result?.id===id&&b.result?.id===id);
+ const modules=b.result.modules;
+ require511(Array.isArray(modules)&&modules.length===15&&modules.every(x=>typeof x.name==='string'&&typeof x.content_base64==='string')&&new Set(modules.map(x=>x.name)).size===15);
+ const hashes=modules.map(x=>[x.name,sha256(Buffer.from(x.content_base64,'base64'))]);
+ const core=hashes.find(x=>x[0]==='preview-entry.mjs');
+ require511(core);
+ return {id,core:core[1],companions:hashes.filter(x=>x[0]!=='preview-entry.mjs').sort((a,b)=>a[0].localeCompare(b[0])),
+ bindings:m.result.resources?.bindings,runtime:m.result.resources?.script_runtime};
+}
+
 export async function readWorker(name, token) {
   const root = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${name}`;
   const headers = { Authorization: `Bearer ${token}` };
@@ -118,7 +185,9 @@ export async function readWorker(name, token) {
     plainHash: v.type === 'plain_text' && (v.text !== undefined || v.value !== undefined)
       ? sha256(Buffer.from(String(v.text ?? v.value ?? ''))) : undefined,
   }));
-  const bindings = bindingInfo(Array.isArray(settings.bindings) ? settings.bindings : []);
+  let bindings = bindingInfo(Array.isArray(settings.bindings) ? settings.bindings : []);
+  let compatibilityDate=String(settings.compatibility_date||'').slice(0,10);
+  let restoredDeploymentId=null;
   let pinnedBindingsVerified = false;
   let pinnedBindingMismatchPaths = [];
   let schedulesVerified = false;
@@ -163,6 +232,15 @@ export async function readWorker(name, token) {
           }
         }
         hasUnexpectedMigration = pinned.some(x => /OwnerFollowerRecovery557/.test(x.class_name || x.name));
+        if(!pinnedBindingsVerified&&name==='soridraw-explore-preview'&&activeVersion===APP511_OFF){
+          require511(version.id===APP511_OFF);
+          const before=deployments.deployments?.[0];require511(traffic511(before));
+          const [off,on]=await Promise.all([snapshotApp511Version(name,APP511_OFF,headers),snapshotApp511Version(name,APP511_ON,headers)]);
+          const fresh=await getJson(root+'/deployments',headers);require511(fresh.success!==false);
+          const proof=verifyApp511RestoredWorker({name,settings,active:off,uploaded:on,betaBindings:rows,before,after:(fresh.result||fresh).deployments?.[0]});
+          bindings=bindingInfo(proof.bindings);compatibilityDate=proof.compatibilityDate.slice(0,10);
+          restoredDeploymentId=before.id;pinnedBindingsVerified=true;pinnedBindingMismatchPaths=[];
+        }
       }
     } catch {
       // Unsupported GET response or missing permission is HOLD, never a fallback
@@ -182,9 +260,16 @@ export async function readWorker(name, token) {
   } catch {
     schedulesVerified = false;
   }
+  if(restoredDeploymentId){
+    try{
+      const last=await getJson(root+'/deployments',headers);
+      const d=(last.result||last).deployments?.[0];
+      require511(last.success!==false&&traffic511(d)&&d.id===restoredDeploymentId);
+    }catch{pinnedBindingsVerified=false;pinnedBindingMismatchPaths=['APP511_DEPLOYMENT_DRIFT'];}
+  }
   return {
     name, activeVersion, trafficPercent: active.length === 1 ? Number(active[0].percentage) : 0,
-    compatibilityDate: String(settings.compatibility_date || '').slice(0, 10),
+    compatibilityDate,
     bindings, pinnedBindingsVerified, pinnedBindingMismatchPaths,
     schedulesVerified, schedules, hasUnexpectedMigration,
   };

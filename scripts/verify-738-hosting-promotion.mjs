@@ -467,3 +467,27 @@ await assert.rejects(()=>runCommonHostingCandidate({...pOptions,api:rolled.api,j
 assert.equal(rolled.active(),OLD);assert.equal(rolledJournal.read().state.phase,'pending');
 assert.equal(rolledJournal.read().state.checkpoints.at(-1).kind,'rollback-ack');
 console.log('APP738_EXPLICIT_COORDINATED_PRODUCTION_SCOPE_AND_ACK_FENCE=PASS_SYNTHETIC; LIVE_NOT_RUN');
+
+// APP511 exact known traffic-only restoration. The generic reader still rejects
+// any unrelated uploaded-vs-active settings drift. No cloud calls in this test.
+const {verifyApp511RestoredWorker}=await import('./app728-direct-preflight.mjs');
+const restoredOff511='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',restoredOn511='b4ac6a14-fb99-487d-bd10-d141434d1070';
+const restoredBindings511=[{name:'DB',type:'d1',id:'fixture-db'},{name:'PROFILE_MEDIA',type:'r2_bucket',bucket_name:'fixture-bucket'},{name:'DO',type:'durable_object_namespace',namespace_id:'fixture-ns',class_name:'Scheduler'},{name:'ENV',type:'plain_text',text:'preview'}];
+const restoredCompanions511=Array.from({length:14},(_,i)=>['module-'+i,SUM]);
+const restoredRuntime511={compatibility_date:'2026-08-06',compatibility_flags:['nodejs_compat']};
+const offMeta511={id:restoredOff511,core:'1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4',bindings:restoredBindings511,companions:restoredCompanions511,runtime:restoredRuntime511};
+const onMeta511={...offMeta511,id:restoredOn511,core:'c02f773ef20bd991b4b91b26fee9cd898922127f69eca2f549fb5f3a91a74c9c',bindings:[...restoredBindings511,{name:'SORIDRAW_CURATED_SIGNAL_1526',type:'plain_text',text:'1'},{name:'APP1526_EXECUTION_VERSION',type:'version_metadata'}]};
+const deploy511={id:'owned-restoration',versions:[{version_id:restoredOff511,percentage:100}]};
+const restoreProof511={name:'soridraw-explore-preview',active:offMeta511,uploaded:onMeta511,betaBindings:restoredBindings511,before:deploy511,after:deploy511,settings:{compatibility_date:restoredRuntime511.compatibility_date,bindings:onMeta511.bindings}};
+assert.deepEqual(verifyApp511RestoredWorker(restoreProof511).bindings,restoredBindings511);
+for(const invalid of [
+ {...restoreProof511,name:'soridraw-explore-api'},
+ {...restoreProof511,after:{...deploy511,id:'foreign'}},
+ {...restoreProof511,after:{...deploy511,versions:[{version_id:restoredOff511,percentage:99},{version_id:restoredOn511,percentage:1}]}},
+ {...restoreProof511,active:{...offMeta511,core:SUM}},
+ {...restoreProof511,uploaded:{...onMeta511,companions:onMeta511.companions.slice(1)}},
+ {...restoreProof511,settings:{...restoreProof511.settings,bindings:[...onMeta511.bindings,{name:'foreign',type:'plain_text',text:'1'}]}},
+ {...restoreProof511,betaBindings:restoredBindings511.map(b=>b.name==='DO'?{...b,namespace_id:'wrong'}:b)},
+ {...restoreProof511,uploaded:{...onMeta511,runtime:{...restoredRuntime511,compatibility_flags:[]}}},
+]) assert.throws(()=>verifyApp511RestoredWorker(invalid),/APP511_RESTORED_VERSION_METADATA_HOLD/);
+console.log('APP511_EXACT_RESTORED_WORKER_METADATA_AND_DRIFT_FENCE=PASS_SYNTHETIC');

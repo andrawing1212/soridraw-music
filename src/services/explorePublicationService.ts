@@ -493,8 +493,10 @@ const requestExplore = async (
   user: User,
   path: string,
   init: RequestInit = {},
+  beforeSend?: () => Promise<void>,
 ): Promise<any> => {
   const authHeaders = await buildAuthHeaders(user);
+  if(beforeSend)await beforeSend();
   const response = await fetch(`${EXPLORE_API_BASE}${path}`, {
     ...init,
     headers: {
@@ -735,10 +737,38 @@ export const getExploreMusicNotePublicationState = async (
   };
 };
 
+// Mutation/recovery only: the public track detail route reads the exact
+// current published row. Never certify a private state from the warm cache,
+// a missing R2 snapshot, or a failed request. No list/feed scan.
+export const getExploreMusicNotePublicationStateForSettlement = async (
+  user: User, sourceId: string,
+): Promise<ExploreMusicNotePublicationState> => {
+  const id=String(sourceId||'').trim();
+  const uid=String(user.uid||'').trim();
+  if(!id||!uid)throw new ExploreApiError('SOURCE_ID_REQUIRED','뮤직노트 원본 ID를 확인하지 못했습니다.');
+  const trackId=getMusicNoteTrackId(uid,id);
+  let payload:any;
+  try{
+    payload=await requestExplore(user,'/v1/tracks/'+encodeURIComponent(trackId),{cache:'no-store'});
+  }catch(error){
+    if(error instanceof ExploreApiError&&error.status===404&&error.code==='NOT_FOUND'){
+      return {status:'private',trackId,registered:false,...DEFAULT_PUBLICATION_OPTIONS};
+    }
+    throw error;
+  }
+  const track=payload?.data?.track;
+  if(payload?.ok!==true||track?.id!==trackId||track?.ownerUid!==uid||track?.sourceType!=='music_note'||track?.sourceId!==id||track?.status!=='published'||
+    ['allowNextSongApply','allowFollowerSave','profilePinned'].some(key=>typeof track[key]!=='boolean')){
+    throw new ExploreApiError('PUBLICATION_STATE_UNVERIFIED','공개곡의 최신 상태를 확인하지 못했습니다.');
+  }
+  return {status:'public',trackId,registered:true,allowNextSongApply:track.allowNextSongApply,allowFollowerSave:track.allowFollowerSave,profilePinned:track.profilePinned};
+};
+
 export const refreshExploreMusicNotePublicationContent428 = async (
   user: User,
   sourceId: string,
   currentState: ExploreMusicNotePublicationState,
+  settlement?: { beforeSend: () => Promise<void>; confirmed: () => Promise<void> },
 ): Promise<ExploreMusicNotePublicationState> => {
   const normalizedSourceId = String(sourceId || '').trim();
   if (!normalizedSourceId) {
@@ -761,8 +791,15 @@ export const refreshExploreMusicNotePublicationContent428 = async (
       allowFollowerSave: currentState.allowFollowerSave,
       profilePinned: currentState.profilePinned,
     }),
-  });
+  }, settlement?.beforeSend);
   const data = payload?.data || {};
+  if(settlement){
+    if(payload?.ok!==true||data?.published!==true||data?.trackId!==getMusicNoteTrackId(user.uid,normalizedSourceId)||data?.sourceType!=='music_note'||data?.sourceId!==normalizedSourceId){
+      throw new ExploreApiError('PUBLICATION_ACK_UNVERIFIED','공개곡 갱신 결과를 확인하지 못했습니다.');
+    }
+    // Record the exact confirmed response before any derived cache handling.
+    await settlement.confirmed();
+  }
   const nextState: ExploreMusicNotePublicationState = {
     status: 'public',
     trackId: String(data?.trackId || currentState.trackId || getMusicNoteTrackId(user.uid, normalizedSourceId)),

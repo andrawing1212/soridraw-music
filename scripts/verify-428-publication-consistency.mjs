@@ -69,12 +69,16 @@ const projectionEnd = favorites.indexOf('const restoreDefinitelyRejectedDetailDr
 assert.ok(projectionStart >= 0 && projectionEnd > projectionStart);
 const projection = favorites.slice(projectionStart, projectionEnd);
 assert.match(projection, /publicationState\.status\s*===\s*'public'\s*&&\s*publicationState\.registered/);
-assert.match(projection, /await refreshExploreMusicNotePublicationContent428\(user,sourceId,publicationState\)/);
+assert.match(projection, /await getExploreMusicNotePublicationStateForSettlement\(user,sourceId\)/);
+assert.match(projection, /await refreshExploreMusicNotePublicationContent428\(user,sourceId,publicationState,\{/);
+assert.match(projection, /publicationStage==='started'\)throw/);
+assert.match(projection, /await beginMusicNoteDraftPublication\(uid,sourceId,attemptId\)/);
+assert.match(projection, /await confirmMusicNoteDraftPublication\(uid,sourceId,attemptId\)/);
 assert.doesNotMatch(projection, /\bupdateFavorite\s*\(|\brestoreRejectedMusicNoteDraftSettlement\s*\(/);
 assert.match(detailFlush, /canonicalCommitted\s*=\s*true;[\s\S]*await refreshExploreMusicNotePublicationContent428AfterSettlement/);
 assert.match(detailFlush, /attemptId&&!canonicalCommitted&&rejected[\s\S]*await restoreDefinitelyRejectedDetailDraft/);
 assert.match(detailFlush, /if\(attemptId&&!restored\)favoriteDetailPendingPatchRef\.current\.deleteExact/);
-assert.match(projection, /await refreshExploreMusicNotePublicationContent428\([\s\S]*await acknowledgeMusicNoteDraftSettlement\(uid,sourceId,attemptId,proof,true\)/,
+assert.match(projection, /await refreshExploreMusicNotePublicationContent428\([\s\S]*await confirmMusicNoteDraftPublication\(uid,sourceId,attemptId\)[\s\S]*await acknowledgeMusicNoteDraftSettlement\(uid,sourceId,attemptId,proof,true\)/,
   'projection obligation may complete only after the existing refresh');
 assert.doesNotMatch(projection, /if\s*\(ackResult\s*!==\s*'stored'\)\s*(?:return|throw)/,
   'unavailable local ACK must not skip the existing projection');

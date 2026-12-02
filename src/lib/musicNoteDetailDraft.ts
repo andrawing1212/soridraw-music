@@ -26,6 +26,7 @@ export type MusicNoteDraftSettlement = {
   attemptId: string;
   state: 'sending' | 'settled' | 'rejected';
   publicationPending?: boolean;
+  publicationStage?: 'started' | 'done';
   proof?: 'ack' | 'observed';
   snapshot: MusicNoteDetailPendingDraft;
   sentUpdates: Record<string,any>;
@@ -71,8 +72,22 @@ const hasRejectionProof=(receipt:MusicNoteDraftSettlement):boolean=>{
 const removeRejectionProof=(uid:string,sourceId:string,attemptId:string)=>{
   try{const key=rejectionKey(uid,sourceId);if(localStorage.getItem(key)===attemptId)localStorage.removeItem(key);}catch{/* optional fallback */}
 };
-const withRejectionProof=(receipt?:MusicNoteDraftSettlement):MusicNoteDraftSettlement|undefined=>
-  receipt?.state==='sending'&&hasRejectionProof(receipt)?{...receipt,state:'rejected'}:receipt;
+// A projection ACK is separate from the canonical ACK. The exact attempt
+// ID is sufficient; no lyrics, options or user data are stored in fallback.
+const projectionProofKey=(uid:string,sourceId:string)=>'soridraw:detail-projection-done-v1:'+JSON.stringify([uid,sourceId]);
+const withRejectionProof=(receipt?:MusicNoteDraftSettlement):MusicNoteDraftSettlement|undefined=>{
+  if(!receipt)return receipt;
+  if(receipt.state==='sending'&&hasRejectionProof(receipt))return {...receipt,state:'rejected'};
+  if(receipt.publicationStage==='done')return receipt;
+  try{
+    if(localStorage.getItem(projectionProofKey(receipt.ownerUid,receipt.sourceId))===receipt.attemptId)
+      return {...receipt,publicationStage:'done'};
+  }catch{/* absence is not proof */}
+  return receipt;
+};
+const removeProjectionProof=(uid:string,sourceId:string,attemptId:string)=>{
+  try{const key=projectionProofKey(uid,sourceId);if(localStorage.getItem(key)===attemptId)localStorage.removeItem(key);}catch{/* exact old attempt cannot authorize a new one */}
+};
 export const musicNoteDraftNeedsPublication=(updates:Record<string,any>):boolean=>
   ['title','displayGenre','koreanTitle','englishTitle','lyrics','prompt','appliedKeywords'].some(key=>Object.prototype.hasOwnProperty.call(updates||{},key));
 const isGuarded = (draft?: DraftSnapshot): boolean => draft?.lyricExpectedFingerprint !== undefined;
@@ -330,19 +345,44 @@ export const acknowledgeMusicNoteDraftSettlement=async(uid:string,sourceId:strin
     const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
     if(!receipt||receipt.attemptId!==attemptId||receipt.ownerUid!==uid||receipt.sourceId!==sourceId)return 'conflict';
     if(receipt.state==='rejected'&&proof!=='observed')return 'conflict';
+    if(publicationDone&&receipt.publicationPending&&withRejectionProof(receipt)?.publicationStage!=='done')return 'conflict';
     if(receipt.state==='settled'&&(!publicationDone||!receipt.publicationPending))return 'stored';
-    store.put({...receipt,state:'settled',proof:receipt.proof||proof,...(publicationDone?{publicationPending:false}:{})});
+    store.put({...receipt,state:'settled',proof:receipt.proof||proof,...(publicationDone?{publicationPending:false,publicationStage:'done' as const}:{})});
     return 'stored';
   });
 };
+// The write-ahead marker is committed before the first network POST.
+// If the response is lost and neither ACK store has evidence, do not replay.
+export const beginMusicNoteDraftPublication=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>
+  withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
+    const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
+    if(!receipt||receipt.ownerUid!==uid||receipt.sourceId!==sourceId||receipt.attemptId!==attemptId||receipt.state==='rejected'||!receipt.publicationPending||withRejectionProof(receipt)?.publicationStage)return 'conflict';
+    store.put({...receipt,publicationStage:'started'});
+    return 'stored';
+  });
+
+export const confirmMusicNoteDraftPublication=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>{
+  const result=await withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
+    const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
+    if(!receipt||receipt.ownerUid!==uid||receipt.sourceId!==sourceId||receipt.attemptId!==attemptId||receipt.state==='rejected'||!receipt.publicationPending)return 'conflict';
+    if(receipt.publicationStage!=='done')store.put({...receipt,publicationStage:'done'});
+    return 'stored';
+  });
+  if(result==='unavailable'){
+    try{localStorage.setItem(projectionProofKey(uid,sourceId),attemptId);return 'stored';}catch{/* both unavailable: started remains fenced */}
+  }
+  return result;
+};
 export const cleanupMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftClearResult>=>{
-  return withDraftStore<MusicNoteDraftClearResult>('unavailable',async store=>{
+  const result=await withDraftStore<MusicNoteDraftClearResult>('unavailable',async store=>{
     const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
     if(!receipt)return 'cleared';
     if(receipt.attemptId!==attemptId||receipt.state!=='settled'||receipt.publicationPending||receipt.ownerUid!==uid||receipt.sourceId!==sourceId)return 'stale';
     store.delete(receipt.key);
     return 'cleared';
   });
+  if(result==='cleared')removeProjectionProof(uid,sourceId,attemptId);
+  return result;
 };
 // Only an explicit fresh canonical read may resolve an uncertain effect.
 // Compare the actual transmitted fields, not just the old lyric fingerprint.

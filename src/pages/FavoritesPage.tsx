@@ -99,6 +99,7 @@ import { favoritesStore } from '../hooks/useFavoritesStore';
 import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import {
   getExploreMusicNotePublicationState,
+  getExploreMusicNotePublicationStateForSettlement,
   getExploreMusicNotePublicationStates,
   revalidateExploreMusicNotePublicationStates335,
   ensureExploreMusicNotePublicationOriginParity361,
@@ -124,7 +125,7 @@ import { USER_PROFILE_CACHE_EVENT, readUserProfileCache, writeUserProfileCache }
 import { getMusicNoteDetailSourceVersion, getOrLoadMusicNoteDetail, getOrLoadMusicNoteOriginalRecipe456, patchMusicNoteDetailCache } from '../lib/musicNoteDetailCache';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
-import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, inspectMusicNoteDetailDraft, beginMusicNoteDraftSettlement, acknowledgeMusicNoteDraftSettlement, cleanupMusicNoteDraftSettlement, restoreRejectedMusicNoteDraftSettlement, recordRejectedMusicNoteDraftSettlement, musicNoteDraftNeedsPublication, musicNoteSettlementEffectPresent, writeMusicNoteDetailDraft, withMusicNoteDraftLock, requireCurrentMusicNoteDraft, requireMusicNoteDraftStored, MusicNoteSongWorkIndex, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
+import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, inspectMusicNoteDetailDraft, beginMusicNoteDraftSettlement, acknowledgeMusicNoteDraftSettlement, beginMusicNoteDraftPublication, confirmMusicNoteDraftPublication, cleanupMusicNoteDraftSettlement, restoreRejectedMusicNoteDraftSettlement, recordRejectedMusicNoteDraftSettlement, musicNoteDraftNeedsPublication, musicNoteSettlementEffectPresent, writeMusicNoteDetailDraft, withMusicNoteDraftLock, requireCurrentMusicNoteDraft, requireMusicNoteDraftStored, MusicNoteSongWorkIndex, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
 import { flushSoridrawPageSync, registerPageSyncHandler } from '../lib/pageSyncCoordinator';
 
 
@@ -1970,15 +1971,31 @@ export default function FavoritesPage({
     if(ackResult==='conflict')requireMusicNoteDraftStored(ackResult);
     if(!needsPublication){requireMusicNoteDraftStored(ackResult);return;}
     if(!user||auth.currentUser?.uid!==uid||user.uid!==uid)throw new Error('music-note-draft-owner-changed');
-    const publicationState=await getExploreMusicNotePublicationState(user,sourceId);
+    const local=await inspectMusicNoteDetailDraft(uid,sourceId);
+    if(local.status!=='ready'||local.settlement?.attemptId!==attemptId)throw new Error('music-note-draft-storage-conflict');
+    if(local.settlement.publicationStage==='done'){
+      // Successful projection ACK survives an unsuccessful final journal put.
+      requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
+      return;
+    }
+    // Only actual metadata edits or their explicit recovery spend this exact
+    // read; stale local private/public options can never certify completion.
+    const publicationState=await getExploreMusicNotePublicationStateForSettlement(user,sourceId);
     if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
     if(publicationState.status==='public'&&publicationState.registered){
-      const refreshedState=await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState);
+      if(local.settlement.publicationStage==='started')throw new Error('music-note-publication-outcome-unresolved');
+      const refreshedState=await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState,{
+        beforeSend:async()=>{
+          if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
+          requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId));
+        },
+        confirmed:async()=>requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId)),
+      });
       if(auth.currentUser?.uid===uid)setExplorePublicationStateBySongId(prev=>({...prev,[sourceId]:refreshedState}));
+    }else{
+      // A current exact-track 404 confirms that no public projection is due.
+      requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId));
     }
-    // The pending projection survives a failed refresh or failed receipt
-    // update. Reopen retries only the current canonical projection, not the
-    // original canonical mutation.
     requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
   };
   const restoreDefinitelyRejectedDetailDraft=async(uid:string,sourceId:string,attemptId:string)=>{
@@ -7639,7 +7656,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 detailDraftVerifiedSettlementRef.current.delete(uid,sourceId);
                 return {data,restored:restored.draft};
               }
-              if(receipt.state!=='settled'&&!effectPresent)throw new Error('music-note-draft-settlement-unresolved');
+              if(receipt.state!=='settled'&&!effectPresent&&receipt.publicationStage!=='done')throw new Error('music-note-draft-settlement-unresolved');
               const proof=receipt.proof||'observed';
               const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId,proof);
               await refreshExploreMusicNotePublicationContent428AfterSettlement(uid,sourceId,receipt.attemptId,receipt.publicationPending===true,ackResult,proof);

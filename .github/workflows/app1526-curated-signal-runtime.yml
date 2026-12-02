@@ -5,11 +5,12 @@ on:
     paths:
       - 'scripts/app1526-publication-function-update.py'
       - 'scripts/app1526-curated-worker-release.mjs'
+      - 'scripts/app511-curated-signal-off.mjs'
       - '.github/workflows/app1526-curated-signal-runtime.yml'
   workflow_dispatch:
     inputs:
       approval:
-        description: 'APPLY_CURATED_1526_RUNTIME_ONLY'
+        description: 'APPLY_CURATED_1526_RUNTIME_ONLY or DISABLE_CURATED_1526_SIGNAL_ONLY'
         required: true
         type: string
 permissions:
@@ -109,3 +110,29 @@ jobs:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APP1526_APPROVAL: ${{ inputs.approval }}
         run: node ../scripts/app1526-curated-worker-release.mjs
+
+  disable-curated-signal:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.run_attempt == 1 && (github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+       github.actor_id == '268937716' && inputs.approval == 'DISABLE_CURATED_1526_SIGNAL_ONLY'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify exact prior Reader delta without cloud credentials
+        run: node scripts/app511-curated-signal-off.mjs --self-test
+      - name: Restore only the exact verified signal-OFF PREVIEW Reader
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APP511_APPROVAL: ${{ inputs.approval }}
+        run: node scripts/app511-curated-signal-off.mjs

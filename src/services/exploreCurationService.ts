@@ -479,7 +479,7 @@ let newestCuratedSignalVersion = 0;
 let newestCuratedSignalRevision = '';
 let curatedSignalInFlight: Promise<Array<Record<string, unknown>>> | null = null;
 
-export function receiveSoridrawCuratedRevision(version: number, revision: string) {
+export const receiveSoridrawCuratedRevision = (version: number, revision: string) => {
   if (!Number.isSafeInteger(version) || version <= 0 || !/^[a-f0-9]{32}(?:-[0-9]+)?$/.test(revision) ||
       version < newestCuratedSignalVersion ||
       (version === newestCuratedSignalVersion && newestCuratedSignalRevision !== revision)) return null;
@@ -503,7 +503,7 @@ export function receiveSoridrawCuratedRevision(version: number, revision: string
   curatedSignalInFlight = task;
   curatedReadInFlight20261202 = { epoch: curatedReadEpoch20261202, task };
   return task;
-}
+};
 
 export const getExploreCurationAccess307 = async (
   user: User,

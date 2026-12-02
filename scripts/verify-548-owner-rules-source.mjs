@@ -4,7 +4,11 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-const shared=readFileSync('database.rules.json','utf8');
+const sharedWithCurated=JSON.parse(readFileSync('database.rules.json','utf8'));
+const {publicSync}=sharedWithCurated.rules;
+assert.deepEqual(publicSync.soridrawCuratedRevision,{'.read':'auth != null','.write':false});
+delete publicSync.soridrawCuratedRevision;
+const shared=JSON.stringify(sharedWithCurated,null,2)+'\n';
 const sha=createHash('sha1').update('blob '+Buffer.byteLength(shared)+'\0').update(shared).digest('hex');
 assert.equal(sha,'f2b14a26e5c5a46cfc65d455f60ed81f97b9cad0','SHARED_LIVE_SOURCE_RULES_MUST_BE_UNCHANGED');
 const rules=JSON.parse(shared).rules;

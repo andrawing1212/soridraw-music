@@ -107,7 +107,11 @@ const env20261202={
      if(failRevision20261202)throw Error('unavailable');
      return {ok:true,json:async()=>({ok:true,data:{revision:revision20261202}})};
    }
-   const response={ok:true,headers:{get:()=>revision20261202},json:async()=>({ok:true,data:{revision:revision20261202,items:rows20261202.map(track=>({track}))}})};
+   // Freeze the response at request time, like an actual HTTP body. A later
+   // server change must not retroactively change an already-issued reply.
+   const issuedRevision=revision20261202;
+   const issuedRows=JSON.parse(JSON.stringify(rows20261202));
+   const response={ok:true,headers:{get:()=>issuedRevision},json:async()=>({ok:true,data:{revision:issuedRevision,items:issuedRows.map(track=>({track}))}})};
    if(defer20261202&&url.includes('/v1/curated?')){
      const saved=JSON.parse(JSON.stringify(await response.json()));
      const oldRevision=revision20261202;

@@ -764,7 +764,16 @@ export const getExploreMusicNotePublicationStateForSettlement = async (
   return {status:'public',trackId,registered:true,allowNextSongApply:track.allowNextSongApply,allowFollowerSave:track.allowFollowerSave,profilePinned:track.profilePinned};
 };
 
-type MusicNotePublicationSettlementHooks = { beforeSend: () => Promise<void>; confirmed: () => Promise<void> };
+// These exact API codes are emitted before the publication mutation by
+// requireExploreAuth / resolvePublicationSource. Generic HTTP failures,
+// network errors and malformed acknowledgements are not proof of rejection.
+const isDefinitiveMusicNotePublicationRejection = (error: unknown): boolean =>
+  error instanceof ExploreApiError && (
+    (error.status === 401 && ['AUTHENTICATION_REQUIRED','INVALID_AUTHENTICATION'].includes(error.code)) ||
+    (error.status === 403 && error.code === 'SOURCE_ACCESS_DENIED')
+  );
+
+type MusicNotePublicationSettlementHooks = { beforeSend: () => Promise<void>; confirmed: () => Promise<void>; rejected: () => Promise<void> };
 export const refreshExploreMusicNotePublicationContent428 = async (
   user: User,
   sourceId: string,
@@ -783,7 +792,10 @@ export const refreshExploreMusicNotePublicationContent428 = async (
   // canonical Music Note save settles. Reuse the one-track semantic publication
   // path so title/genre/search/share projections update without per-keystroke
   // writes or Feed/profile scans.
-  const payload = await requestExplore(user, '/v1/publications', {
+  let payload: any;
+  let requestStarted = false;
+  try {
+    payload = await requestExplore(user, '/v1/publications', {
     method: 'POST',
     body: JSON.stringify({
       sourceType: 'music_note',
@@ -792,7 +804,16 @@ export const refreshExploreMusicNotePublicationContent428 = async (
       allowFollowerSave: currentState.allowFollowerSave,
       profilePinned: currentState.profilePinned,
     }),
-  }, settlement?.beforeSend);
+  }, settlement ? async () => {
+      await settlement.beforeSend();
+      requestStarted = true;
+    } : undefined);
+  } catch (error) {
+    if (settlement && requestStarted && isDefinitiveMusicNotePublicationRejection(error)) {
+      await settlement.rejected();
+    }
+    throw error;
+  }
   const data = payload?.data || {};
   if(settlement){
     if(payload?.ok!==true||data?.published!==true||data?.trackId!==getMusicNoteTrackId(user.uid,normalizedSourceId)||data?.sourceType!=='music_note'||data?.sourceId!==normalizedSourceId){

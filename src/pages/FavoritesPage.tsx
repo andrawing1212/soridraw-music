@@ -125,7 +125,7 @@ import { USER_PROFILE_CACHE_EVENT, readUserProfileCache, writeUserProfileCache }
 import { getMusicNoteDetailSourceVersion, getOrLoadMusicNoteDetail, getOrLoadMusicNoteOriginalRecipe456, patchMusicNoteDetailCache } from '../lib/musicNoteDetailCache';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
-import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, inspectMusicNoteDetailDraft, beginMusicNoteDraftSettlement, acknowledgeMusicNoteDraftSettlement, beginMusicNoteDraftPublication, confirmMusicNoteDraftPublication, cleanupMusicNoteDraftSettlement, restoreRejectedMusicNoteDraftSettlement, recordRejectedMusicNoteDraftSettlement, musicNoteDraftNeedsPublication, musicNoteSettlementEffectPresent, writeMusicNoteDetailDraft, withMusicNoteDraftLock, requireCurrentMusicNoteDraft, requireMusicNoteDraftStored, MusicNoteSongWorkIndex, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
+import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, inspectMusicNoteDetailDraft, beginMusicNoteDraftSettlement, acknowledgeMusicNoteDraftSettlement, beginMusicNoteDraftPublication, confirmMusicNoteDraftPublication, reopenRejectedMusicNoteDraftPublication, cleanupMusicNoteDraftSettlement, restoreRejectedMusicNoteDraftSettlement, recordRejectedMusicNoteDraftSettlement, musicNoteDraftNeedsPublication, musicNoteSettlementEffectPresent, writeMusicNoteDetailDraft, withMusicNoteDraftLock, requireCurrentMusicNoteDraft, requireMusicNoteDraftStored, MusicNoteSongWorkIndex, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
 import { flushSoridrawPageSync, registerPageSyncHandler } from '../lib/pageSyncCoordinator';
 
 
@@ -1990,6 +1990,7 @@ export default function FavoritesPage({
           requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId));
         },
         confirmed:async()=>requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId)),
+        rejected:async()=>requireMusicNoteDraftStored(await reopenRejectedMusicNoteDraftPublication(uid,sourceId,attemptId)),
       });
       if(auth.currentUser?.uid===uid)setExplorePublicationStateBySongId(prev=>({...prev,[sourceId]:refreshedState}));
     }else{

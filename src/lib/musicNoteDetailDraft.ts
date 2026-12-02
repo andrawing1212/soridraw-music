@@ -361,6 +361,17 @@ export const beginMusicNoteDraftPublication=async(uid:string,sourceId:string,att
     return 'stored';
   });
 
+// Only a verified pre-mutation server rejection may reopen the projection lane.
+// The canonical receipt, sent updates and publication obligation remain intact.
+export const reopenRejectedMusicNoteDraftPublication=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>
+  withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
+    const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
+    if(!receipt||receipt.ownerUid!==uid||receipt.sourceId!==sourceId||receipt.attemptId!==attemptId||receipt.state==='rejected'||!receipt.publicationPending||withRejectionProof(receipt)?.publicationStage!=='started')return 'conflict';
+    const {publicationStage: _rejectedStage,...pending}=receipt;
+    store.put(pending);
+    return 'stored';
+  });
+
 export const confirmMusicNoteDraftPublication=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>{
   const result=await withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
     const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));

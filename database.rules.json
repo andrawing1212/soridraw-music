@@ -482,6 +482,10 @@
           ".validate": false
         }
       },
+      "soridrawCuratedRevision": {
+        ".read": "auth != null",
+        ".write": false
+      },
       "explorePublicationProfiles": {
         "$ownerKey": {
           ".read": "auth != null",

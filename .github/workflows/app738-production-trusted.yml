@@ -25,11 +25,11 @@ jobs:
     timeout-minutes: 15
     environment: hosting-writer
     env:
-      APP738_PRODUCTION_CONTROLLER_SHA: 'd413c6140b7b26c6de6fe3c540bedcc43acc4923'
+      APP738_PRODUCTION_CONTROLLER_SHA: '6601fa0b302087c60e26d743f3c04afec3c30cab'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 'd413c6140b7b26c6de6fe3c540bedcc43acc4923'
+          ref: '6601fa0b302087c60e26d743f3c04afec3c30cab'
           fetch-depth: 0
           persist-credentials: true
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020

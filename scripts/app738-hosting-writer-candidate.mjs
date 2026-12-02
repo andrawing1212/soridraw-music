@@ -224,9 +224,9 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
  // immediately before writing success; exclusive writer is still required.
  if(confirm&&await confirm(observed,req)!==true)fail('FINAL_LIVE_OUTCOME_DRIFT');
  await journal.compareAppend(owned,{schema:1,phase:'idle',lastAttempt:attempt,
-   requestDigest,checkpoints:pending.checkpoints,...terminalResult(req,{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,...receiptSource(req)},previousPreview)});
- return {status:'CANDIDATE_TRANSACTION_VERIFIED',attempt,site:req.site,
-  release:observed.release,liveAuthorityVerified:false};
+   requestDigest,checkpoints:pending.checkpoints,...terminalResult(req,{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256,...receiptSource(req),...(req.mode==='production'&&observed.postActivation?{postActivation:observed.postActivation}:{})},previousPreview)});
+ return {status:req.mode==='production'&&observed.postActivation?'ACTIVATED_POSTCHECK_PENDING':'CANDIDATE_TRANSACTION_VERIFIED',attempt,site:req.site,
+  release:observed.release,liveAuthorityVerified:false,...(req.mode==='production'&&observed.postActivation?{postActivation:observed.postActivation}:{})};
 }
 
 
@@ -285,7 +285,7 @@ export async function runCommonHostingCandidate({
      readCurrentPreviewSha,smokeProduction,smokeRollback,expectedBefore:req.before,checkpoint,
     });
     if(result.deployedPreviewSha!==req.deployedPreviewSha||result.pinnedPreviewHead!==req.sourceSha)fail('DEPLOYED_SOURCE_DRIFT');
-    return {version:result.releasedProductionVersion,release:result.releasedProductionRelease};
+    return {version:result.releasedProductionVersion,release:result.releasedProductionRelease,...(result.postActivation?{postActivation:result.postActivation}:{})};
    }
    const candidate=await api.snapshotVersion(req.targetVersion);
    if(candidate.version!==req.targetVersion||!contents(candidate))fail('FINALIZED_ARTIFACT_DRIFT');
@@ -311,7 +311,7 @@ export async function runCommonHostingCandidate({
   async verify(result){
    const actual=await api.snapshotLive(req.site);
    if(!exact(actual,result)||!contents(actual))fail('LIVE_OUTCOME_DRIFT');
-   return {...actual,requestDigest:hash(req)};
+   return {...actual,requestDigest:hash(req),...(req.mode==='production'&&result.postActivation?{postActivation:result.postActivation}:{})};
   },
   async confirm(observed){
    const current=await api.snapshotLive(req.site);

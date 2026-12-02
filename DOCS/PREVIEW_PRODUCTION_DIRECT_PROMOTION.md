@@ -86,3 +86,10 @@ APP737 실제 활성 Worker 검사(`preview 43638201...`)는 PREVIEW 전용 바�
 - 활성화가 성공해도 실검증이 실패하면 활성 버전이 방금 배포한 버전일 경우에만 **기존 정식 Hosting 버전으로 자동 복구**한다. 다른 관리자 또는 릴리스가 중간에 개입했다면 기존 버전으로 무조건 덮어쓰지 않고 수동 HOLD한다. 이 자동 복구는 **Hosting에만 적용**되며 Worker·Functions·Rules·D1·R2의 복구를 대신하지 않는다.
 - `.github/workflows/app738-direct-hosting-promotion.yml`: `inventory`는 독립된 Firebase GET-only 실서버 검사이며 정식배포 변경 0. `deploy`는 저장소 소유자의 명시적인 `DEPLOY_PRODUCTION`, 현재 PREVIEW SHA와 정확한 검증 증거 해시, 검토·독립 QA를 통과한 `DOCS/APP738_APPROVED_DIRECT_RELEASE_EVIDENCE.json`이 모두 일치할 때만 실행한다. **현재 해당 승인 증거 파일이 없어 정식 배포는 자동 차단된다.** 검증된 환경 준비가 되기 전 미리 PASS로 적거나 임의로 증거 파일을 만들지 않는다.
 - 이 배포기는 PRODUCTION **Hosting만** 승격한다. 정식 Explore/Media Worker와 Firebase Functions/RTDB Rules의 호환·기능 동등성 및 안전한 릴리스는 **APP737 독립 사전검증 단계에서 별도 합격**해야 한다. 현재 Explore Worker 41/12 연결 차이와 APP730 실전송 미검증 때문에 전체 직접 승격은 여전히 HOLD다. 구형 TEST 기반 컨트롤러와 TEST 앱은 변경하지 않는다.
+
+## 2026-12-03 — 출시 판정의 두 단계 분리 (디렉터 승인, 소스 후보)
+- 정식 환경에서 새 Hosting이 활성화되어야 관측할 수 있는 기존 계정 세션·실데이터 유지·인증된 유효 미디어·실제 PC/모바일 변경 경로·실사용 비용은 활성화 후 검증한다. PREVIEW 정상 기능 및 사전 호환성 근거를 생략하지 않는다.
+- 기존 SHA/파일/설정 고정, 활성 Worker/공유 바인딩, Auth/App Check/Functions/Rules, 데이터 스키마·미확정 작업·구버전 복구 호환성, 비용/신규 passive write, 독립 사전 검토 및 디렉터 승인, 외부 writer 조정, 복구 준비는 활성화 전 hard gate다. 실제 운영 전환이 필요한 사용자 관측만 명시적으로 유예한다. 알려진 장애·미확인 서버 의존성·데이터 위험은 유예 금지.
+- APP738 phasedRelease 계약은 기존 APP737 HOLD를 PASS로 변조하지 않는다. 승인된 사전 호환성 증거와 검증된 PREVIEW 기능이 있는 범위에서만 READY_FOR_CONTROLLED_ACTIVATION을 산출한다. 기존 엄격한 승인 파일 경로와 기존 복제/복구/권한 절차는 그대로다.
+- 활성화 후 공개 Hosting smoke 실패 시 기존 즉시 자동 복구. 성공 시에도 HOSTING_ACTIVATED_POSTCHECK_PENDING / ACTIVATED_POSTCHECK_PENDING, 실제 릴리스 ID에 고정된 검사 목록·복구 버전을 journal에 기록한다. 사용자 검증 미실행은 PENDING이고 실패는 복구/데이터 사고 판단 대상이다. 정식 데이터 전체 복구를 Hosting 롤백으로 간주하지 않는다. 지연된 사용자 검증 실패 후 복구는 기존 정식 Hosting의 정확한 이전 버전·릴리스와 승인된 운영자 접근을 사전 확보해야 한다. 신규 자동 데이터 복구나 일반 사용자 무인 테스트를 만들지 않는다.
+- 이 후보는 아직 실행 권한을 변경하지 않는다. 현재 immutable manual/comment 및 PREVIEW WIF 핀을 보존한다. 독립 검토·새 정식 controller 핀 승인/좁은 WIF 연동 및 실제 검증 증거 확보 이전에는 활성화 금지. 기존 APP511 draft의 미검증 항목을 true로 바꾸지 않는다.

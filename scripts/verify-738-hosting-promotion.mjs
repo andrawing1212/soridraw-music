@@ -508,3 +508,61 @@ for(const invalid of [
  {...restoreProof511,uploaded:{...onMeta511,runtime:{...restoredRuntime511,compatibility_flags:[]}}},
 ]) assert.throws(()=>verifyApp511RestoredWorker(invalid),/APP511_RESTORED_VERSION_METADATA_HOLD/);
 console.log('APP511_EXACT_RESTORED_WORKER_METADATA_AND_DRIFT_FENCE=PASS_SYNTHETIC');
+
+ // Explicit phased activation: never convert incomplete evidence to PASS.
+const {assessPostActivationReceipt}=await import('./app738-phased-release.mjs');
+function phasedFixture(){
+ const e=evidence();
+ e.verification.productionExistingUserUpgradeCompatible=false;
+ e.featureMatrix.find(x=>x.id==='login').productionEquivalentVerified=false;
+ e.phasedRelease={kind:'APP738_PHASED_USER_VERIFICATION_V1',knownBlockingRegression:false,
+  preActivationCompatibilityReviewSha256:SUM,
+  recovery:{method:'EXACT_EXISTING_HOSTING_ROLLBACK',operatorReady:true,authorizationEvidenceSha256:SUM,
+   priorVersion:e.hosting.production.version,priorRelease:e.hosting.production.release},
+  upgradeCompatibility:{sourceStorageSchemaCompatible:true,pendingWorkContractReviewed:true,
+   rollbackDataCompatibilityReviewed:true,evidenceSha256:SUM},
+  deferredFeatures:[{id:'login',compatibilityReviewSha256:SUM}]};
+ return e;
+}
+const staged=phasedFixture(),gate=verifyApp738ReleaseGate({evidence:staged,previewSha:SHA,approval:'DEPLOY_PRODUCTION',mode:'deploy'});
+assert.equal(gate.verdict.status,'HOLD');
+assert.equal(gate.phased.status,'READY_FOR_CONTROLLED_ACTIVATION');
+assert.equal(staged.verification.productionExistingUserUpgradeCompatible,false);
+assert.equal(staged.featureMatrix.find(x=>x.id==='login').productionEquivalentVerified,false);
+for(const key of checks.filter(k=>k!=='productionExistingUserUpgradeCompatible')){
+ const x=phasedFixture();x.verification[key]=false;
+ assert.throws(()=>verifyApp738ReleaseGate({evidence:x,previewSha:SHA}),/PRE_ACTIVATION_BLOCKERS/);
+}
+for(const mutate of [
+ e=>e.phasedRelease.knownBlockingRegression=true,
+ e=>e.phasedRelease.upgradeCompatibility.pendingWorkContractReviewed=false,
+ e=>e.phasedRelease.recovery.operatorReady=false,
+ e=>e.phasedRelease.recovery.priorVersion=NEW,
+ e=>e.phasedRelease.deferredFeatures=[],
+ e=>e.phasedRelease.deferredFeatures.push({id:'unknown',compatibilityReviewSha256:SUM}),
+ e=>e.featureMatrix.find(x=>x.id==='login').previewPass=false,
+ e=>e.sharedUserDataMutationRequested=true,
+ e=>e.testEnvironmentTouched=true,
+ e=>e.workers.productionExplore.trafficPercent=99,
+]){
+ const x=phasedFixture();mutate(x);
+ assert.throws(()=>verifyApp738ReleaseGate({evidence:x,previewSha:SHA}),/APP738_PHASED_RELEASE_HOLD/);
+}
+const stagedMock=mock();
+const activated=await runApp738HostingPromotion({...args,evidence:staged,api:stagedMock.api});
+assert.equal(activated.status,'HOSTING_ACTIVATED_POSTCHECK_PENDING');
+assert.equal(activated.postActivation.state,'PENDING');
+assert.equal(activated.postActivation.rollback.version,OLD);
+assert.equal(activated.postActivation.release,activated.releasedProductionRelease);
+const pp=activated.postActivation,live={version:pp.version,release:pp.release};
+const receipt={sourceSha:pp.sourceSha,version:pp.version,release:pp.release,
+ checks:pp.requiredChecks.map(id=>({id,result:'PASS',evidenceSha256:SUM}))};
+assert.equal(assessPostActivationReceipt(pp,receipt,live).status,'USER_VALIDATION_PASS');
+assert.equal(assessPostActivationReceipt(pp,{...receipt,checks:receipt.checks.slice(1)},live).status,'POST_ACTIVATION_PENDING');
+assert.equal(assessPostActivationReceipt(pp,{...receipt,checks:[{...receipt.checks[0],result:'FAIL'}]},live).status,'ROLLBACK_OR_DATA_INCIDENT_REQUIRED');
+assert.throws(()=>assessPostActivationReceipt(pp,receipt,{...live,release:'sites/soridraw/releases/other'}),/RELEASE_DRIFT/);
+assert.throws(()=>assessPostActivationReceipt(pp,{...receipt,checks:[...receipt.checks,receipt.checks[0]]},live),/RECEIPT_INVALID/);
+const stagedFail=mock();
+await assert.rejects(()=>runApp738HostingPromotion({...args,evidence:staged,api:stagedFail.api,smokeProduction:async()=>false}),/AUTOMATIC_ROLLBACK_PASS/);
+assert.equal(stagedFail.metrics().current,OLD);
+console.log('APP738_PHASED_ACTIVATION_HARD_GATES_AND_POSTCHECK_RECEIPT=PASS_SYNTHETIC');

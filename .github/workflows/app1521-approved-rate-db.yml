@@ -1,4 +1,4 @@
-name: APP1521 approved Enforce and common Reader cutover
+name: APP1521 approved Reader version-pinned smoke and cutover
 on:
   push:
     branches: [audit/app508-curated-authority-readonly-20261201]
@@ -12,7 +12,7 @@ jobs:
   switch:
     if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -49,7 +49,8 @@ jobs:
           const hash=b=>createHash('sha256').update(b).digest('hex');
           const bytes=m=>Buffer.from(m.content_base64,'base64');
           const path=t=>'/workers/scripts/'+t.name;
-          async function active(t){const a=await cf(path(t)+'/deployments?per_page=1');const v=a.deployments?.[0]?.versions;assert(v?.length===1&&Number(v[0].percentage)===100,'unexpected traffic '+t.name);return v[0].version_id;}
+          async function deployment(t){const a=await cf(path(t)+'/deployments?per_page=1');const v=a.deployments?.[0]?.versions;assert(Array.isArray(v)&&v.length>=1&&v.length<=2,'unknown traffic '+t.name);return v.map(x=>({version_id:x.version_id,percentage:Number(x.percentage)})).sort((x,y)=>x.version_id.localeCompare(y.version_id));}
+          async function active(t){const v=await deployment(t);assert(v.length===1&&v[0].percentage===100,'unexpected single traffic '+t.name);return v[0].version_id;}
           async function snapshot(t,v){
            const [m,b]=await Promise.all([cf(path(t)+'/versions/'+v),cf('/workers/workers/'+t.name+'/versions/'+v+'?include=modules')]);
            assert(m.id===v&&b.id===v,'version identity');const bindings=m.resources?.bindings,runtime=m.resources?.script_runtime,modules=b.modules;
@@ -80,7 +81,7 @@ jobs:
             if(p===queryPath) assert((typeof body.sql==='string'&&/^SELECT\b/.test(body.sql))||isDeepStrictEqual(body,enforce)||isDeepStrictEqual(body,relax));
             else {
              const t=targets.find(x=>x.reader&&p===path(x)+'/deployments');
-             assert(t&&body.versions.length===1&&[t.current,t.reader].includes(body.versions[0].version_id)&&body.versions[0].percentage===100);
+             assert(t&&body.strategy==='percentage'&&(isDeepStrictEqual(body.versions,[{version_id:t.current,percentage:100}])||isDeepStrictEqual(body.versions,[{version_id:t.reader,percentage:100}])||isDeepStrictEqual(body.versions,[{version_id:t.current,percentage:100},{version_id:t.reader,percentage:0}])),'deployment outside approved exact versions');
             }
            }
            const r=await fetch(root+p,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
@@ -118,13 +119,54 @@ jobs:
            assert(r.ok&&r.headers.get('etag'));
            const object=await r.json();assert.equal(object.schemaVersion,466);
            assert.deepEqual(object.memberIds,rows.map(x=>x.track_id));assert.deepEqual(cardRows(object.payload.data.items),cards);
-           return cards;
+           return {cards,revision:r.headers.get('etag')};
           }
-          const change=async(t,id)=>{
-           const result=await cf(path(t)+'/deployments',{strategy:'percentage',versions:[{version_id:id,percentage:100}],annotations:{'workers/message':'approved APP1521 shared Reader or exact Shadow rollback'}});
+          const expectedTraffic=(t,mode)=> (mode==='probe'?[{version_id:t.current,percentage:100},{version_id:t.reader,percentage:0}]:[{version_id:mode==='reader'?t.reader:t.current,percentage:100}]);
+          const sortTraffic=rows=>[...rows].sort((a,b)=>a.version_id.localeCompare(b.version_id));
+          async function exactTraffic(t,mode){assert.deepEqual(await deployment(t),sortTraffic(expectedTraffic(t,mode)),t.stage+' deployment drift '+mode);}
+          const change=async(t,mode)=>{
+           const versions=expectedTraffic(t,mode);
+           const result=await cf(path(t)+'/deployments',{strategy:'percentage',versions,annotations:{'workers/message':'approved APP1521 '+mode+' exact versions'}});
            assert(result);
-           assert.equal(await active(t),id);
+           await exactTraffic(t,mode);
+           console.log('APP1521_DEPLOYMENT_ACK='+JSON.stringify({stage:t.stage,mode,versions}));
           };
+          const normalizeEtag=value=>String(value||'').trim().replace(/^"|"$/g,'');
+          // Candidate must belong to current deployment for the documented CF
+          // version override to take effect. No normal traffic is assigned
+          // until actual v466 GET and revision routes pass with D1 R0/W0.
+          async function readerProbe(t,mode,expected){
+           const pinned=mode==='probe';
+           const wantsShared=mode!=='shadow';
+           const headers={Origin:t.origin,Accept:'application/json',...(pinned?{'Cloudflare-Workers-Version-Overrides':t.name+'="'+t.reader+'"'}:{})};
+           for(const delay of [0,5000,10000,20000,30000]){
+            if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+            await exactTraffic(t,mode);
+            const routes=['curated-revision','curated'];
+            let all=true;
+            for(const route of routes){
+             const url='https://'+t.name+'.andrawing1212.workers.dev/v1/'+route+'?collection=soridraw'+(route==='curated'?'&limit=20':'');
+             const response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
+             const data=await response.json().catch(()=>null);
+             const source=response.headers.get('x-soridraw-curated-source')||'';
+             const read=response.headers.get('x-soridraw-d1-read'),write=response.headers.get('x-soridraw-d1-write'),r2A=response.headers.get('x-soridraw-r2-a');
+             console.log('APP1521_PUBLIC_PROBE='+JSON.stringify({stage:t.stage,mode,route,status:response.status,source,read,write,r2A,ray:response.headers.get('cf-ray')}));
+             assert(response.ok&&data?.ok===true,t.stage+' public response invalid');
+             assert.equal(read,'0');assert.equal(write,'0');assert.equal(r2A,'0');
+             if(route==='curated')assert.deepEqual(cardRows(data.data.items),expected.cards);
+             const shared=/SHARED.*466/.test(source);
+             const legacy=/CURATED.*307/.test(source);
+             assert(shared||legacy,t.stage+' unexpected cache authority');
+             if(wantsShared&&shared){
+              assert.equal(normalizeEtag(data.data.revision),normalizeEtag(expected.revision),t.stage+' shared revision mismatch');
+              assert.equal(normalizeEtag(response.headers.get('x-soridraw-curated-revision')),normalizeEtag(expected.revision));
+             }
+             if(wantsShared!==shared){all=false;break;}
+            }
+            if(all){console.log('APP1521_PUBLIC_AUTHORITY='+t.stage+'_'+mode+'_PASS');return;}
+           }
+           throw Error(t.stage+' '+mode+' actual public authority not verified');
+          }
           const records=[];
           for(const t of targets){
            assert.equal(await active(t),t.current);
@@ -148,24 +190,17 @@ jobs:
           try {
            attempted=true;
            const wrote=await cf(queryPath,enforce);assert(wrote.length===sql.enforce.length&&wrote.every(x=>x.success),'incomplete Enforce batch');
-           const cards=await parity();
+           const expected=await parity();
            await verifyCuratedReaderTransition1521({...observed,guards:'exact',canonicalParityVerified:true});
            for(const t of targets.filter(x=>x.reader)){
             assert.equal(await active(t),t.current);
-            await change(t,t.reader);
-            let shared = false;
-            for(const wait of [0,2000,5000,9000]){
-             if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
-             assert.equal(await active(t),t.reader);
-             const r=await fetch('https://'+t.name+'.andrawing1212.workers.dev/v1/curated?collection=soridraw&limit=20',{headers:{Origin:t.origin,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(15000)});
-             assert(r.ok);
-             assert.deepEqual(cardRows((await r.json()).data.items),cards);
-             const source=r.headers.get('x-soridraw-curated-source')??'';
-             if(/SHARED.*466/.test(source)){shared=true;break;}
-             assert.match(source,/CURATED.*307/,'unexpected projection source');
-            }
-            assert(shared,t.stage+' public request never reached the active shared Reader');
-            console.log('APP1521_READER_ACTIVE='+JSON.stringify({stage:t.stage,version:t.reader,rollback:t.current,count:cards.length}));
+            await change(t,'probe');
+            await readerProbe(t,'probe',expected);
+            // Version override has now established actual candidate routing.
+            // Only this exact 0% candidate can become the ordinary Reader.
+            await change(t,'reader');
+            await readerProbe(t,'reader',expected);
+            console.log('APP1521_READER_ACTIVE='+JSON.stringify({stage:t.stage,version:t.reader,rollback:t.current,count:expected.cards.length}));
            }
            assert.equal(await active(targets[1]),targets[1].current);
            await parity();
@@ -174,15 +209,19 @@ jobs:
            console.error('APP1521_CUTOVER_FAILURE='+String(error.message).slice(0,400));
            if(attempted){
             for(const t of targets.filter(x=>x.reader).reverse()){
-             const id=await active(t);
-             if(id===t.reader)await change(t,t.current);
-             else assert.equal(id,t.current,'unexpected deployment during rollback');
+             const v=await deployment(t);
+             if(isDeepStrictEqual(v,sortTraffic(expectedTraffic(t,'reader')))||isDeepStrictEqual(v,sortTraffic(expectedTraffic(t,'probe'))))await change(t,'shadow');
+             else assert.deepEqual(v,sortTraffic(expectedTraffic(t,'shadow')),'unexpected deployment during rollback');
             }
             for(const t of targets){
              assert.equal(await active(t),t.current);
              bindingCheck(t,(await snapshot(t,t.current)).bindings,true);
           
             }
+            // Confirm the actual legacy route after rollback before removing
+            // the commit fence; do not equate API acknowledgement with routing.
+            const restored=await parity();
+            for(const t of targets.filter(x=>x.reader))await readerProbe(t,'shadow',restored);
             const present=(await select("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name GLOB 'curated1521_*'")).map(x=>x.sql).filter(x=>x!==sql.prepare[2]);
             if(present.length) {
              assert.deepEqual(present.sort(),[...sql.enforce].sort(),'unknown Enforce definitions after failed transition');

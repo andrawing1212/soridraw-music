@@ -566,3 +566,25 @@ const stagedFail=mock();
 await assert.rejects(()=>runApp738HostingPromotion({...args,evidence:staged,api:stagedFail.api,smokeProduction:async()=>false}),/AUTOMATIC_ROLLBACK_PASS/);
 assert.equal(stagedFail.metrics().current,OLD);
 console.log('APP738_PHASED_ACTIVATION_HARD_GATES_AND_POSTCHECK_RECEIPT=PASS_SYNTHETIC');
+
+const stagedRaw=JSON.stringify({kind:'APP738_DIRECT_RELEASE_EVIDENCE_V1',reviewedForActualProductionDeployment:true,
+ verifiedByIndependentQa:true,approvedPreviewSha:SHA,app737Evidence:staged});
+const stagedJournal=memoryJournal(),stagedIntegrated=mock();
+const stagedResult=await runCommonHostingCandidate({...prodOptions,journal:stagedJournal,api:stagedIntegrated.api,
+ evidenceRaw:stagedRaw,request:{...prodReq,evidenceSha256:sum(stagedRaw)}});
+assert.equal(stagedResult.status,'ACTIVATED_POSTCHECK_PENDING');
+assert.equal(stagedJournal.read().state.phase,'idle');
+assert.deepEqual(stagedJournal.read().state.result,previewReceipt);
+assert.deepEqual(stagedJournal.read().state.productionResult.postActivation,stagedResult.postActivation);
+assert.equal(stagedJournal.read().state.productionResult.postActivation.state,'PENDING');
+assert.equal(stagedJournal.read().state.productionResult.release,stagedResult.postActivation.release);
+assert.deepEqual(stagedIntegrated.metrics(),{releaseCount:1,cloneCount:1,current:NEW});
+const stagedDenied=mock(),stagedDeniedJournal=memoryJournal();
+const unsafeStaged=phasedFixture();unsafeStaged.verification.firebaseRulesAndAuthAppCheck=false;
+const unsafeRaw=JSON.stringify({...JSON.parse(stagedRaw),app737Evidence:unsafeStaged});
+await assert.rejects(()=>runCommonHostingCandidate({...prodOptions,journal:stagedDeniedJournal,api:stagedDenied.api,
+ evidenceRaw:unsafeRaw,request:{...prodReq,evidenceSha256:sum(unsafeRaw)}}),/PRE_ACTIVATION_BLOCKERS/);
+assert.equal(stagedDeniedJournal.read().state.phase,'idle');
+assert.equal(stagedDenied.events.length,0);
+console.log('APP738_PHASED_PENDING_JOURNAL_AND_PREAUTH_DENIAL=PASS_SYNTHETIC');
+

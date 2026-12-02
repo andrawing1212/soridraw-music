@@ -95,3 +95,5 @@ APP737 실제 활성 Worker 검사(`preview 43638201...`)는 PREVIEW 전용 바�
 - 이 후보는 아직 실행 권한을 변경하지 않는다. 현재 immutable manual/comment 및 PREVIEW WIF 핀을 보존한다. 독립 검토·새 정식 controller 핀 승인/좁은 WIF 연동 및 실제 검증 증거 확보 이전에는 활성화 금지. 기존 APP511 draft의 미검증 항목을 true로 바꾸지 않는다.
 
 - P1 보완: 기존 immutable PREVIEW 작성기는 상위 Git journal tree를 그대로 상속한다. 정식 실검증 PENDING/복구 대상을 동일 journal tree의 `app738-production-postcheck.json`에 원자적으로 보존하며 최신 reader에서 복원한다. 정식 요청 digest에 사전 승인된 검사 계획을 포함해 ACK 직후 중단되어도 정확한 baseline과 ACK로 PENDING을 재구성한다. 미확인/실패는 지우지 않는다. 실제 검증 완료 시 정확한 live release 및 독립 검토에 묶인 journal-only 완료 포트로 해제한다. 완료 포트 운영 인증 연결은 배포기 통합에서 검토한다. 기존 PREVIEW 인증 pin 변경 없음.
+
+- ACK 유실 경계: exact staged version/asset/config 일치만으로 소유권을 추정하거나 가짜 ACK를 만들지 않는다. `UNACKNOWLEDGED_PHASED_TARGET_OBSERVED`는 잠금 유지 상태에서 실제 관측 릴리스, 검사 계획, 이전 복구 대상을 제시한다. 별도로 인증된 독립 검토가 원래 성공한 Hosting create 응답 또는 해당 create 감사 기록과 요청 종료를 정확히 입증할 때에만 journal-only PENDING 복원을 허용한다. 증거가 없으면 HOLD 유지. 실제 coordinated production 어댑터는 승인된 출처·evidence hash·이전 릴리스·파일/설정에 한정한 reconciliation 권한 확인만 제공한다. 기존 mutation 권한, ACK 기반 롤백, 외부 writer 조정은 그대로 유지한다. 이 후보는 인증된 독립 검토 포트의 실제 운영 연결까지 증명한 것이 아니다.

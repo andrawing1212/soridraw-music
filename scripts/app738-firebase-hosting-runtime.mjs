@@ -296,7 +296,19 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
  return {live,snapshotLive,snapshotVersion,clone,release,stagePreview,releasePreview,rollbackPreview,
   assertCoordinatedPreviewAuthority:coordinated,
   assertExclusiveReleaseAuthority:assertApp738ProductionWriteAuthority,
-  ...(production?{assertCoordinatedProductionAuthority:()=>true}:{})};
+  ...(production?{assertCoordinatedProductionAuthority:()=>true,
+   // Journal reconciliation only. The fresh adapter retains its original
+   // clone/release/rollback fences; this does not establish exclusivity or
+   // reconstruct its private prodOwned state.
+   assertCoordinatedProductionReconciliationAuthority:req=>
+    req?.mode==='production'&&req.site===SITES.production&&
+    req.sourceSha===production.source&&req.deployedPreviewSha===production.deployed&&
+    req.evidenceSha256===production.digest&&req.approval==='DEPLOY_PRODUCTION'&&
+    req.filesSha256===production.preview.filesSha256&&
+    req.configSha256===production.before.configSha256&&
+    req.before?.version===production.before.version&&
+    canonicalProductionRelease(req.before?.release)===production.before.release
+  }:{})};
 }
 export function compareHostingArtifacts(source,candidate){
  if(source?.site!==SITES.preview||candidate?.site!==SITES.production)

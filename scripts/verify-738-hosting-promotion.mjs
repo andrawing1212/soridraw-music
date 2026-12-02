@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {runCommonHostingCandidate} from './app738-hosting-writer-candidate.mjs';
+import {runCommonHostingCandidate,inspectPendingHostingOutcome,reconcileHostingJournalCandidate} from './app738-hosting-writer-candidate.mjs';
 import {createApp738HostingApi,compareHostingArtifacts,reviewHostingCacheDifference,canonicalProductionRelease} from './app738-firebase-hosting-runtime.mjs';
 import {runApp738HostingPromotion,verifyApp738ReleaseGate,verifyApp738GitSourcePin} from './app738-production-hosting-transaction.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
@@ -428,7 +428,7 @@ assert.equal(verifyProductionJournal(prodCtx,proofJournal.read()),true);
 for(const patch of [{GITHUB_ACTOR_ID:'1'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/preview'},{GITHUB_EVENT_NAME:'workflow_run'}])assert.throws(()=>productionContext({...ownerEnv,...patch},productionEvent,productionRaw),/HOLD/);
 for(const patch of [{production_approval:'NO'},{preview_coordination:'NO'},{preview_journal_sha:'7'.repeat(40)},{evidence_sha256:'7'.repeat(64)}])assert.throws(()=>productionContext(ownerEnv,{inputs:{...productionEvent.inputs,...patch}},productionRaw),/HOLD/);
 assert.throws(()=>verifyProductionJournal(prodCtx,{...proofJournal.read(),sha:'7'.repeat(40)}),/PREVIEW_RECEIPT_DRIFT/);
-function physicalMock({lost=false,foreign=false}={}){
+function physicalMock({lost=false,foreign=false,evidenceRaw=productionRaw,event=productionEvent}={}){
  let active=OLD,activeRelease='sites/soridraw/releases/old',created=false,finalized=false,writes=[];
  const send=async(url,opt)=>{
   const u=new URL(url),p=u.pathname.replace('/v1beta1/',''),method=opt.method,body=opt.body?JSON.parse(opt.body):undefined;
@@ -452,7 +452,7 @@ function physicalMock({lost=false,foreign=false}={}){
   }else throw Error('UNEXPECTED_REQUEST_'+method+'_'+p);
   return {ok:true,json:async()=>result};
  };
- const api=createApp738CoordinatedProductionApi('synthetic',{env:ownerEnv,event:productionEvent,evidenceRaw:productionRaw,send,sleep:async()=>{}});
+ const api=createApp738CoordinatedProductionApi('synthetic',{env:ownerEnv,event,evidenceRaw,send,sleep:async()=>{}});
  return {api,writes,active:()=>active};
 }
 const requestProd={...prodReq,filesSha256:fd,configSha256:cd,evidenceSha256:sum(productionRaw)};
@@ -588,3 +588,62 @@ assert.equal(stagedDeniedJournal.read().state.phase,'idle');
 assert.equal(stagedDenied.events.length,0);
 console.log('APP738_PHASED_PENDING_JOURNAL_AND_PREAUTH_DENIAL=PASS_SYNTHETIC');
 
+
+ // Audit delta: actual coordinated adapter + crash both before and after ACK.
+ // All HTTP is isolated in physicalMock. No credentials or live deployment.
+const phasedPhysical=phasedFixture();
+phasedPhysical.hosting=structuredClone(pEvidence.hosting);
+phasedPhysical.phasedRelease.recovery.priorVersion=phasedPhysical.hosting.production.version;
+phasedPhysical.phasedRelease.recovery.priorRelease=phasedPhysical.hosting.production.release;
+delete phasedPhysical.workers;
+phasedPhysical.workerFingerprints=publicProductionEvidence.workerFingerprints;
+const physicalPhasedRaw=JSON.stringify({...productionItem,app737Evidence:phasedPhysical});
+const phasedEvent={inputs:{...productionEvent.inputs,evidence_sha256:sum(physicalPhasedRaw)}};
+const phasedOptions={...pOptions,evidenceRaw:physicalPhasedRaw,request:{...requestProd,evidenceSha256:sum(physicalPhasedRaw)}};
+function recoveryRaw(record,report,ownership){
+ return JSON.stringify({kind:'APP738_JOURNAL_RECONCILIATION_V1',journalSha:record.sha,attempt:report.attempt,
+  requestDigest:report.requestDigest,outcome:report.outcome,observed:report.observed,...(ownership?{lostAckOwnership:ownership}:{})});
+}
+function recoveryOptions(j,api,raw,verify=async()=>true){
+ return {journal:j,api,reviewRaw:raw,reviewSha256:sum(raw),approval:'RECONCILE_HOSTING_JOURNAL',verifyIndependentReview:verify};
+}
+const beforeAck=physicalMock({lost:true,evidenceRaw:physicalPhasedRaw,event:phasedEvent}),beforeAckJournal=memoryJournal(prior);
+await assert.rejects(()=>runCommonHostingCandidate({...phasedOptions,api:beforeAck.api,journal:beforeAckJournal}),/HOLD/);
+const lostRecord=beforeAckJournal.read(),lostReport=inspectPendingHostingOutcome({record:lostRecord,observed:await beforeAck.api.snapshotLive('soridraw')});
+assert.equal(lostRecord.state.checkpoints.at(-1).kind,'release-intent');
+assert.equal(lostReport.outcome,'UNACKNOWLEDGED_PHASED_TARGET_OBSERVED');
+assert.equal(lostReport.pendingObservation.ownershipVerified,false);
+assert.equal(lostReport.pendingObservation.rollback.version,OLD);
+assert.equal(lostReport.canAutoUnlock,false);
+const lostNoProof=recoveryRaw(lostRecord,lostReport);
+await assert.rejects(()=>reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,beforeAck.api,lostNoProof)),/AUTHORITATIVE_OWNERSHIP_REQUIRED/);
+const proof={kind:'APP738_AUTHORITATIVE_RELEASE_CREATE_PROOF_V1',source:'HOSTING_RELEASE_CREATE_AUDIT',release:lostReport.observed.release,
+ version:lostReport.observed.version,attempt:lostRecord.state.attempt,requestDigest:lostRecord.state.requestDigest,
+ noInFlightRequestOrRunner:true,ownerReleaseVerified:true,evidenceSha256:SUM};
+const lostReviewed=recoveryRaw(lostRecord,lostReport,proof);
+await assert.rejects(()=>reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,beforeAck.api,lostReviewed,async()=>false)),/INDEPENDENT_TERMINAL_REVIEW_REQUIRED/);
+await assert.rejects(()=>reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,beforeAck.api,recoveryRaw(lostRecord,lostReport,{...proof,release:'sites/soridraw/releases/foreign'}))),/AUTHORITATIVE_OWNERSHIP_REQUIRED/);
+await assert.rejects(()=>reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,scoped.api,lostReviewed)),/LIVE_WRITER_UNVERIFIED/);
+assert.equal(beforeAckJournal.read().sha,lostRecord.sha);
+const lostWrites=beforeAck.writes.length;
+await reconcileHostingJournalCandidate(recoveryOptions(beforeAckJournal,beforeAck.api,lostReviewed));
+assert.equal(beforeAckJournal.read().state.productionResult.postActivation.state,'PENDING');
+assert.equal(beforeAckJournal.read().state.productionResult.postActivation.rollback.version,OLD);
+assert.equal(beforeAckJournal.read().state.reconciliation.lostAckOwnershipEvidenceSha256,SUM);
+assert.equal(beforeAck.writes.length,lostWrites);
+assert.equal(beforeAck.writes.filter(x=>x[1]==='sites/soridraw/releases').length,1);
+// Crash after ACK before terminal journal append, using actual adapter.
+const afterAck=physicalMock({evidenceRaw:physicalPhasedRaw,event:phasedEvent}),afterAckBacking=memoryJournal(prior);
+const interruptedJournal={...afterAckBacking,compareAppend(expected,next){
+ if(next.phase==='idle'&&next.productionResult?.postActivation)throw Error('simulated process death before terminal append');
+ return afterAckBacking.compareAppend(expected,next);
+}};
+await assert.rejects(()=>runCommonHostingCandidate({...phasedOptions,api:afterAck.api,journal:interruptedJournal}),/simulated process death/);
+const ackRecord=afterAckBacking.read(),ackReport=inspectPendingHostingOutcome({record:ackRecord,observed:await afterAck.api.snapshotLive('soridraw')});
+assert.equal(ackReport.outcome,'OWNED_RELEASE_OBSERVED');
+const ackWrites=afterAck.writes.length;
+await reconcileHostingJournalCandidate(recoveryOptions(afterAckBacking,afterAck.api,recoveryRaw(ackRecord,ackReport)));
+assert.deepEqual(afterAckBacking.read().state.productionResult.postActivation.requiredChecks,beforeAckJournal.read().state.productionResult.postActivation.requiredChecks);
+assert.equal(afterAckBacking.read().state.productionResult.postActivation.rollback.version,OLD);
+assert.equal(afterAck.writes.length,ackWrites);
+console.log('APP738_PHASED_ACTUAL_ADAPTER_ACK_AND_LOST_ACK_REVIEW_FENCE=PASS_SYNTHETIC');

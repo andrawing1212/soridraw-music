@@ -443,19 +443,51 @@ export function inspectPendingHostingOutcome({record,observed}={}){
     observed.filesSha256===req.filesSha256&&observed.configSha256===req.configSha256)outcome='OWNED_RELEASE_OBSERVED';
  if(current&&last?.kind==='rollback-ack'&&last.release===observed.release&&last.version===observed.version&&
     observed.filesSha256===base.filesSha256&&observed.configSha256===base.configSha256)outcome='OWNED_ROLLBACK_OBSERVED';
+ // A matching staged version and hashes are NOT ownership. Make the exact
+ // candidate and baseline visible to independent review, with the lock held.
+ // Legacy non-phased release attempts keep their original unknown HOLD.
+ const unacknowledgedTarget=current&&req.mode==='production'&&req.postActivationPlan&&
+    state.checkpointProtocol===2&&base?.kind==='baseline'&&last?.kind==='release-intent'&&
+    last.version===observed.version&&canonicalProductionRelease(observed.release)!==canonicalProductionRelease(req.before.release)&&
+    observed.filesSha256===req.filesSha256&&observed.configSha256===req.configSha256;
+ if(unacknowledgedTarget)outcome='UNACKNOWLEDGED_PHASED_TARGET_OBSERVED';
+ const pendingObservation=unacknowledgedTarget?{
+  ownershipVerified:false,sourceSha:req.deployedPreviewSha,version:observed.version,
+  release:canonicalProductionRelease(observed.release),
+  requiredChecks:[...req.postActivationPlan.requiredChecks],
+  rollback:{version:base.version,release:base.release,filesSha256:base.filesSha256,configSha256:base.configSha256}
+ }:null;
  return {status:'MANUAL_RECONCILIATION_HOLD',outcome,journalSha:record.sha,attempt:state.attempt,requestDigest:state.requestDigest,
   site:req.site,observed:current?{version:observed.version,release:observed.release,filesSha256:observed.filesSha256,configSha256:observed.configSha256}:null,
-  writes:0,canAutoUnlock:false};
+  ...(pendingObservation?{pendingObservation}:{}),writes:0,canAutoUnlock:false};
 }
 
 // A new acknowledged release belongs to the exact hashed request. A
 // no-write abort or rollback belongs to the previously active release,
 // which must have a complete receipt in the immediate prior idle record.
 // Do not attribute old content to the failed attempt's new source.
-async function recoveryReceipt({journal,record,req,report}){
+async function recoveryReceipt({journal,record,req,report,review}){
  if(report.outcome==='OWNED_RELEASE_OBSERVED'){
   const postActivation=postActivationFromAck(req,record.state.checkpoints,report.observed);
   return {...report.observed,...receiptSource(req),...(postActivation?{postActivation}:{})};
+ }
+ if(report.outcome==='UNACKNOWLEDGED_PHASED_TARGET_OBSERVED'){
+  // Independent authoritative evidence, not an invented release ACK.
+  // The review verifier must actually authenticate and verify the original
+  // successful create response or Hosting audit record and no in-flight
+  // request. No automatic release, rollback, retry or ownership inference.
+  const proof=review?.lostAckOwnership;
+  if(!report.pendingObservation||proof?.kind!=='APP738_AUTHORITATIVE_RELEASE_CREATE_PROOF_V1'||
+     !['ORIGINAL_HOSTING_CREATE_RESPONSE','HOSTING_RELEASE_CREATE_AUDIT'].includes(proof.source)||
+     proof.release!==report.pendingObservation.release||proof.version!==report.pendingObservation.version||
+     proof.attempt!==record.state.attempt||proof.requestDigest!==record.state.requestDigest||
+     proof.noInFlightRequestOrRunner!==true||proof.ownerReleaseVerified!==true||
+     !DIGEST.test(proof.evidenceSha256||''))
+    fail('LOST_ACK_AUTHORITATIVE_OWNERSHIP_REQUIRED');
+  const postActivation=makePendingPostActivation({plan:req.postActivationPlan,
+   sourceSha:req.deployedPreviewSha,version:report.pendingObservation.version,
+   release:report.pendingObservation.release,before:report.pendingObservation.rollback});
+  return {...report.observed,...receiptSource(req),postActivation};
  }
  if(!['NO_HOSTING_WRITE_BASELINE_OBSERVED','OWNED_ROLLBACK_OBSERVED'].includes(report.outcome)||
     typeof journal.readPriorIdle!=='function')fail('RECOVERY_SOURCE_UNVERIFIED');
@@ -474,14 +506,19 @@ async function recoveryReceipt({journal,record,req,report}){
 // Candidate journal-only reconciliation. Real transport hard-HOLD applies;
 // no production workflow or CLI calls this. The external review port must
 // be independently authenticated at cutover, not an input boolean or timer.
-// An owned acknowledged terminal state or fenced pre-write abort is eligible;
-// a missing ACK after any mutation intent still means HOLD.
+// A missing ACK remains HOLD unless separately authenticated authoritative
+// ownership evidence establishes the exact phased release, with no in-flight
+// request. Merely matching live bytes cannot unlock the journal.
 export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,reviewSha256,approval,verifyIndependentReview}={}){
  if(approval!=='RECONCILE_HOSTING_JOURNAL'||typeof reviewRaw!=='string'||hashRaw(reviewRaw)!==reviewSha256||
     typeof verifyIndependentReview!=='function')fail('RECONCILIATION_APPROVAL_REQUIRED');
- if(!api||typeof api.assertExclusiveReleaseAuthority!=='function'||await api.assertExclusiveReleaseAuthority()!==true)
-   fail('LIVE_WRITER_UNVERIFIED');
  const record=await journal.read(),req=normalizeHostingRequest(record.state.request);
+ const authority=async()=>{
+  if(req.mode==='production'&&typeof api?.assertCoordinatedProductionReconciliationAuthority==='function')
+   return await api.assertCoordinatedProductionReconciliationAuthority(req)===true;
+  return typeof api?.assertExclusiveReleaseAuthority==='function'&&await api.assertExclusiveReleaseAuthority()===true;
+ };
+ if(!await authority())fail('LIVE_WRITER_UNVERIFIED');
  const previousPreview=req.site==='soridraw'?preservedPreview({result:record.state.preservedPreviewResult}):null;
  const previousProduction=pendingProduction(record.state);
  if(previousProduction&&req.site==='soridraw')fail('PRODUCTION_POSTCHECK_PENDING');
@@ -493,17 +530,17 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
     evidence.outcome!==first.outcome||hash(evidence.observed)!==hash(first.observed)||
     await verifyIndependentReview({raw:reviewRaw,sha256:reviewSha256,report:first})!==true)
     fail('INDEPENDENT_TERMINAL_REVIEW_REQUIRED');
- const receipt=await recoveryReceipt({journal,record,req,report:first});
+ const receipt=await recoveryReceipt({journal,record,req,report:first,review:evidence});
  // Review must establish no in-flight request/runner and actual feature
  // health for the exact release. Re-read before append; no Firebase writes.
  const again=await journal.read();
  if(again.sha!==record.sha)fail('RECONCILIATION_JOURNAL_DRIFT');
  const second=inspectPendingHostingOutcome({record:again,observed:await api.snapshotLive(req.site)});
- if(hash(first)!==hash(second)||await api.assertExclusiveReleaseAuthority()!==true)fail('RECONCILIATION_LIVE_DRIFT');
- const finalReceipt=await recoveryReceipt({journal,record:again,req,report:second});
+ if(hash(first)!==hash(second)||!await authority())fail('RECONCILIATION_LIVE_DRIFT');
+ const finalReceipt=await recoveryReceipt({journal,record:again,req,report:second,review:evidence});
  if(hash(receipt)!==hash(finalReceipt))fail('RECOVERY_SOURCE_DRIFT');
  await journal.compareAppend(record.sha,{schema:1,phase:'idle',lastAttempt:first.attempt,requestDigest:first.requestDigest,
-  ...terminalResult(req,finalReceipt,previousPreview,previousProduction),reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha}});
+  ...terminalResult(req,finalReceipt,previousPreview,previousProduction),reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha,...(first.outcome==='UNACKNOWLEDGED_PHASED_TARGET_OBSERVED'?{lostAckOwnershipEvidenceSha256:evidence.lostAckOwnership.evidenceSha256}:{})}});
  return {status:'CANDIDATE_JOURNAL_RECONCILED',hostingWrites:0,liveAuthorityVerified:false};
 }
 const hashRaw=x=>createHash('sha256').update(x).digest('hex');

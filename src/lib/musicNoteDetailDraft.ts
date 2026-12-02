@@ -18,7 +18,7 @@ type GuardedEnvelope = {
   draft: MusicNoteDetailPendingDraft;
   conflicts: MusicNoteDetailPendingDraft[];
 };
-type DraftPair = { legacy?: MusicNoteDetailPendingDraft; guarded?: GuardedEnvelope };
+type DraftPair = { legacy?: MusicNoteDetailPendingDraft; guarded?: GuardedEnvelope; migrationFailed?: true };
 export type MusicNoteDraftWriteResult = 'stored' | 'conflict' | 'unavailable';
 
 const DB_NAME = 'soridraw_music_note_detail_draft_v1';
@@ -126,9 +126,14 @@ const normalizePair = (store: IDBObjectStore, pair: DraftPair): DraftPair => {
   // If a second guarded draft exists, retain both instead of choosing a winner.
   if (pair.legacy && isGuarded(pair.legacy)) {
     const guarded = pair.guarded ? retainConflict(pair.guarded, pair.legacy) : makeEnvelope(pair.legacy);
-    store.put(guarded);
-    store.delete(pair.legacy.key);
-    return { guarded };
+    try {
+      store.put(guarded);
+      store.delete(pair.legacy.key);
+      return { guarded };
+    } catch {
+      try { store.transaction.abort(); } catch { /* already aborted */ }
+      return { ...pair, migrationFailed: true };
+    }
   }
   return pair;
 };
@@ -139,7 +144,7 @@ const loadPair = async (store: IDBObjectStore, uid: string, sourceId: string): P
   ]);
   return normalizePair(store, { legacy, guarded });
 };
-const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.guarded && (pair.legacy || pair.guarded.conflicts.length));
+const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.migrationFailed || (pair.guarded && (pair.legacy || pair.guarded.conflicts.length)));
 const visibleDraft = (pair: DraftPair): MusicNoteDetailPendingDraft | null => {
   const draft = pair.guarded?.draft || pair.legacy;
   return draft ? { ...draft, ...(pairHasConflict(pair) ? { storageConflict: true as const } : {}) } : null;
@@ -178,6 +183,7 @@ export const writeMusicNoteDetailDraft = async (
   };
   return withDraftStore<MusicNoteDraftWriteResult>('unavailable', async store => {
     const pair = await loadPair(store, safeUid, safeSourceId);
+    if (pair.migrationFailed) return 'conflict';
     if (pair.guarded) {
       if (isGuarded(record) && !pairHasConflict(pair) && (sameDraft(pair.guarded.draft, previous) || sameDraft(pair.guarded.draft, record))) {
         store.put(makeEnvelope(record));

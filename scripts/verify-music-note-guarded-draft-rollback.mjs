@@ -20,6 +20,9 @@ assert(all.indexOf('draft.storageConflict')>=0 && all.indexOf('draft.storageConf
 assert.match(pageSource,/clearMusicNoteDetailDraft\(uid, draft.sourceId, draft\)/);
 assert.match(pageSource,/storedDraft: recovered/);
 assert.match(pageSource,/persisted\?\.storageConflict/);
+assert.match(pageSource,/updates: mergeMusicNoteDetailPatch\(guardedInFlight.updates, updates\)/);
+assert.match(pageSource,/pending.storedDraft\?\.updates \|\| updates/);
+assert.match(pageSource,/storedDraft: undefined,\s*baseVersion: committedVersion/);
 const require=createRequire(join(process.env.RUNNER_TEMP,'app511-guarded-draft-qa','package.json'));
 const {chromium}=require('playwright-core');
 const executablePath=['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium'].find(existsSync);
@@ -88,7 +91,15 @@ try{
   await next.clearMusicNoteDetailDraft(uid,'protected',recover);
   const newer=await next.readMusicNoteDetailDraft(uid,'protected');
   check(newer.updates.memo==='newer','stale clear cannot delete newer');
-  await next.clearMusicNoteDetailDraft(uid,'protected',newer);
+  // In-flight guarded settlement retains its exact patch plus a successor,
+  // then rebase replaces only the known combined record after the ACK.
+  check(await next.writeMusicNoteDetailDraft(uid,'protected',2,{...newer.updates,memo:'while saving'},'fp-1',newer)==='stored','combined inflight draft');
+  const combined=await next.readMusicNoteDetailDraft(uid,'protected');
+  check(combined.updates.lyrics.korean==='new lyrics'&&combined.updates.memo==='while saving','inflight crash retains both');
+  check(await next.writeMusicNoteDetailDraft(uid,'protected',3,{memo:'while saving'},'fp-2',combined)==='stored','exact successor rebase');
+  const successor=await next.readMusicNoteDetailDraft(uid,'protected');
+  check(!successor.updates.lyrics&&successor.lyricExpectedFingerprint==='fp-2','no old lyric resend');
+  await next.clearMusicNoteDetailDraft(uid,'protected',successor);
   check(await next.readMusicNoteDetailDraft(uid,'protected')===null,'exact clear');
   await old.writeMusicNoteDetailDraft(uid,'old-guard',3,{memo:'before'});
   let row=await old.readMusicNoteDetailDraft(uid,'old-guard');

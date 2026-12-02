@@ -145,7 +145,7 @@ type MusicNoteDetailPendingPatch = {
   updatedAtMs: number;
   updates: Record<string, any>;
   lyricExpectedFingerprint?: string;
-  storedDraft?: MusicNoteDetailPendingDraft;
+  storedDraft?: Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
 };
 
 const mergeMusicNoteDetailPatch = (base: Record<string, any>, patch: Record<string, any>) => ({
@@ -1817,6 +1817,7 @@ export default function FavoritesPage({
   const favoriteDetailServerBaselineRef = useRef<{ songId: string; data: any } | null>(null);
   const favoriteDetailFlushTimerRef = useRef<number | null>(null);
   const favoriteDetailFlushInFlightRef = useRef<Promise<void> | null>(null);
+  const guardedDetailFlushRef = useRef<{uid: string; pending: MusicNoteDetailPendingPatch} | null>(null);
   const favoriteDetailDraftPersistInFlightRef = useRef<Promise<void> | null>(null);
   const [favoriteDetailSaveStatus, setFavoriteDetailSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved'>('idle');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
@@ -1967,6 +1968,7 @@ export default function FavoritesPage({
         // The single in-flight owner is established before the local read.
         // A newer edit arriving during that read remains pending.
         if (favoriteDetailPendingPatchRef.current !== pending || auth.currentUser?.uid !== user.uid) return;
+        if (pending.lyricExpectedFingerprint !== undefined) guardedDetailFlushRef.current = { uid: user.uid, pending };
         favoriteDetailPendingPatchRef.current = null;
         setFavoriteDetailSaveStatus('saving');
         let committedUpdates=pending.updates;
@@ -2024,6 +2026,7 @@ export default function FavoritesPage({
           };
         }
 
+        guardedDetailFlushRef.current = null;
         const newerPending = favoriteDetailPendingPatchRef.current;
         if (newerPending && newerPending.songId === pending.songId) {
           const rebasedUpdates = pruneFavoriteDetailPatchAgainstBaseline(pending.songId, newerPending.updates);
@@ -2049,6 +2052,7 @@ export default function FavoritesPage({
         }
         setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current ? 'pending' : 'saved');
       } catch (error) {
+        guardedDetailFlushRef.current = null;
         console.error(`music note detail draft flush failed (${reason})`, error);
         const newerPending = favoriteDetailPendingPatchRef.current;
         const restoredUpdates = pruneFavoriteDetailPatchAgainstBaseline(
@@ -2081,6 +2085,7 @@ export default function FavoritesPage({
           showFavoriteToast('다른 기기의 가사와 임시 저장본이 겹칩니다. 기존 가사와 임시 저장본을 보존했습니다.');
         }
       } finally {
+        guardedDetailFlushRef.current = null;
         favoriteDetailFlushInFlightRef.current = null;
       }
     })();
@@ -2203,17 +2208,21 @@ export default function FavoritesPage({
 
     if (detailDraftStorageConflictsRef.current.has(draftConflictKey(user.uid, safeSongId))) throw new Error('music-note-draft-storage-conflict');
     const existing = favoriteDetailPendingPatchRef.current;
+    const inflight = guardedDetailFlushRef.current;
+    const guardedInFlight = inflight?.uid === user.uid && inflight.pending.songId === safeSongId ? inflight.pending : undefined;
     const baselineEntry = favoriteDetailServerBaselineRef.current;
     const currentSong = selectedSong?.id === safeSongId
       ? selectedSong
       : favoritesStore.getFavorites().find((song: any) => String(song?.id || '') === safeSongId);
     const baseVersion = existing?.songId === safeSongId
       ? existing.baseVersion
-      : getMusicNoteDetailSourceVersion(baselineEntry?.songId === safeSongId ? baselineEntry.data : currentSong);
+      : guardedInFlight?.baseVersion ?? getMusicNoteDetailSourceVersion(baselineEntry?.songId === safeSongId ? baselineEntry.data : currentSong);
     const mergedUpdates = existing?.songId === safeSongId
       ? mergeMusicNoteDetailPatch(existing.updates, patch)
       : mergeMusicNoteDetailPatch({}, patch);
-    const updates = pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
+    // While the guarded batch is settling, preserve explicit new edits even if
+    // they equal the pre-commit baseline. Rebase only after the commit result.
+    const updates = guardedInFlight ? mergedUpdates : pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
 
     setSelectedSong((current: any) => {
       if (!current || String(current.id || '') !== safeSongId) return current;
@@ -2243,13 +2252,22 @@ export default function FavoritesPage({
       baseVersion,
       updatedAtMs: Date.now(),
       updates,
-      lyricExpectedFingerprint:(existing?.songId===safeSongId?existing.lyricExpectedFingerprint:undefined)??lyricExpectedFingerprint,
+      lyricExpectedFingerprint:(existing?.songId===safeSongId?existing.lyricExpectedFingerprint:undefined)??guardedInFlight?.lyricExpectedFingerprint??lyricExpectedFingerprint,
+    };
+    // Persist the in-flight protected patch and new edits together, but keep
+    // the in-memory successor delta separate so successful settlement does not
+    // resend the old batch. A crash before ACK retains both.
+    if (guardedInFlight) pending.storedDraft = {
+      baseVersion,
+      updates: mergeMusicNoteDetailPatch(guardedInFlight.updates, updates),
+      lyricExpectedFingerprint: pending.lyricExpectedFingerprint,
     };
     favoriteDetailPendingPatchRef.current = pending;
     setFavoriteDetailSaveStatus('pending');
 
     const uid = user.uid;
-    const persistTask = writeMusicNoteDetailDraft(user.uid, safeSongId, baseVersion, updates,pending.lyricExpectedFingerprint,existing?.songId === safeSongId ? existing.storedDraft || existing : undefined).then(result => {
+    const previous = existing?.songId === safeSongId ? existing.storedDraft || existing : guardedInFlight?.storedDraft || guardedInFlight;
+    const persistTask = writeMusicNoteDetailDraft(user.uid, safeSongId, baseVersion, pending.storedDraft?.updates || updates,pending.lyricExpectedFingerprint,previous).then(result => {
       if (result === 'conflict' && auth.currentUser?.uid === uid) markDetailDraftStorageConflict(uid, safeSongId);
     });
     const trackedPersistTask = persistTask.finally(() => {

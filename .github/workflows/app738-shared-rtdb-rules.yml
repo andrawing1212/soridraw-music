@@ -2,6 +2,11 @@ name: SORIDRAW shared RTDB Rules only (cutover HOLD)
 on:
   workflow_dispatch:
     inputs:
+      release_kind:
+        description: 'Rules-only release family (curated remains HOLD)'
+        type: choice
+        default: legacy
+        options: [legacy, curated1526]
       target_sha:
         description: 'Exact reviewed current PREVIEW SHA'
         type: string
@@ -30,6 +35,8 @@ jobs:
       APPROVED_SHA: ${{ inputs.target_sha }}
       APPROVAL: ${{ inputs.approval }}
       TRIGGER_SHA256: ${{ inputs.trigger_sha256 }}
+      RELEASE_KIND: ${{ inputs.release_kind }}
+      REVIEWED_RULES_SHA: ${{ inputs.release_kind == 'curated1526' && '7046163db68ca675f9c22a56b1968eff63a18e60' || '918c28e54c5afb4d5697d407d6ae7f6b23476cf1' }}
     steps:
       - name: Owner first attempt and trusted main only
         env:
@@ -59,7 +66,7 @@ jobs:
       # Rules validators, transitive helpers and rule baseline come from the reviewed immutable snapshot.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 918c28e54c5afb4d5697d407d6ae7f6b23476cf1
+          ref: ${{ env.REVIEWED_RULES_SHA }}
           path: reviewed-rules
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -74,7 +81,7 @@ jobs:
           test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
           test "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" = "$APPROVED_SHA"
           test "$(git -C "$GITHUB_WORKSPACE/controller" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
-          test "$(git -C "$GITHUB_WORKSPACE/reviewed-rules" rev-parse HEAD)" = '918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+          test "$(git -C "$GITHUB_WORKSPACE/reviewed-rules" rev-parse HEAD)" = "$REVIEWED_RULES_SHA"
           # Never execute PREVIEW-supplied validators. Any change to their audited
           # dependency closure or Rules baseline needs a new reviewed pin.
           for path in database.rules.json scripts/emulator/app550.additive.database.rules.json scripts/verify-studio-heart-handoff-live-additive.mjs scripts/verify-418-rtdb-rules-delta.mjs scripts/verify-434-publication-rtdb-additive.mjs scripts/build-416-private-server-rules.mjs scripts/lib/public-follow-rules-667.mjs scripts/verify-450-shared-rtdb-additive.mjs; do
@@ -85,6 +92,12 @@ jobs:
           done
           test ! -L source/.deploy && test -f source/.deploy/shared-rtdb-rules-release.trigger && test ! -L source/.deploy/shared-rtdb-rules-release.trigger
           node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
+          if [ "$RELEASE_KIND" = curated1526 ]; then
+            node controller/scripts/app1526-curated-rules-only.mjs --request source/.deploy/shared-rtdb-rules-release.trigger
+            node controller/scripts/app1526-curated-rules-only.mjs --self-test reviewed-rules/database.rules.json
+          elif [ "$RELEASE_KIND" != legacy ]; then
+            exit 2
+          fi
           echo APP738_SHARED_RULES_CUTOVER_HOLD
           exit 2
       - name: Install audited Python wheels before any credential
@@ -108,7 +121,7 @@ jobs:
           test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
           test "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" = "$APPROVED_SHA"
           test "$(git -C "$GITHUB_WORKSPACE/controller" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
-          test "$(git -C "$GITHUB_WORKSPACE/reviewed-rules" rev-parse HEAD)" = '918c28e54c5afb4d5697d407d6ae7f6b23476cf1'
+          test "$(git -C "$GITHUB_WORKSPACE/reviewed-rules" rev-parse HEAD)" = "$REVIEWED_RULES_SHA"
           # Never execute PREVIEW-supplied validators. Any change to their audited
           # dependency closure or Rules baseline needs a new reviewed pin.
           for path in database.rules.json scripts/emulator/app550.additive.database.rules.json scripts/verify-studio-heart-handoff-live-additive.mjs scripts/verify-418-rtdb-rules-delta.mjs scripts/verify-434-publication-rtdb-additive.mjs scripts/build-416-private-server-rules.mjs scripts/lib/public-follow-rules-667.mjs scripts/verify-450-shared-rtdb-additive.mjs; do
@@ -119,6 +132,12 @@ jobs:
           done
           test ! -L source/.deploy && test -f source/.deploy/shared-rtdb-rules-release.trigger && test ! -L source/.deploy/shared-rtdb-rules-release.trigger
           node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
+          if [ "$RELEASE_KIND" = curated1526 ]; then
+            node controller/scripts/app1526-curated-rules-only.mjs --request source/.deploy/shared-rtdb-rules-release.trigger
+            node controller/scripts/app1526-curated-rules-only.mjs --self-test reviewed-rules/database.rules.json
+          elif [ "$RELEASE_KIND" != legacy ]; then
+            exit 2
+          fi
       - name: Apply only separately approved additive RTDB Rules
         working-directory: reviewed-rules
         env:
@@ -168,6 +187,16 @@ jobs:
             exit 1
           fi
           "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m json.tool "$RUNNER_TEMP/rtdb-rules-before.json" >/dev/null
+          # APP1526 candidate is deliberately read-only until separately reviewed.
+          # BOTH existing controller HOLDs above remain in force. No alternative
+          # credential or deployment route is created.
+          if [ "$RELEASE_KIND" = curated1526 ]; then
+            node "$GITHUB_WORKSPACE/controller/scripts/app1526-curated-rules-only.mjs" --candidate \
+              database.rules.json "$RUNNER_TEMP/rtdb-rules-before.json" \
+              "$RUNNER_TEMP/app1526-candidate.json" "$RUNNER_TEMP/app1526-mode.txt"
+            echo APP1526_CURATED_RULES_CANDIDATE_HOLD
+            exit 2
+          fi
           # Stage418: live Rules are shared by all 3 apps. Refuse to overwrite
           # even one unrelated ACL with the checked-in snapshot. This verifies
           # the ONLY permitted changes are the exact approved additive fields/nodes.

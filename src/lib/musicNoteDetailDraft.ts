@@ -24,7 +24,8 @@ export type MusicNoteDraftSettlement = {
   ownerUid: string;
   sourceId: string;
   attemptId: string;
-  state: 'sending' | 'settled';
+  state: 'sending' | 'settled' | 'rejected';
+  publicationPending?: boolean;
   proof?: 'ack' | 'observed';
   snapshot: MusicNoteDetailPendingDraft;
   sentUpdates: Record<string,any>;
@@ -61,6 +62,19 @@ const guardedKeyFor = (uid: string, sourceId: string): [string, string, string] 
 // Separate hidden key: neither APP377 direct reads nor its UID enumeration
 // can consume a draft whose server request has already been attempted.
 const settlementKeyFor=(uid:string,sourceId:string):[string,string,string]=>['detail-settlement-v1',uid,sourceId];
+// Store only the exact attempt ID as an exceptional fallback when IndexedDB
+// cannot record a definitive rejection. Never store draft content here.
+const rejectionKey=(uid:string,sourceId:string)=>'soridraw:detail-rejected-v1:'+JSON.stringify([uid,sourceId]);
+const hasRejectionProof=(receipt:MusicNoteDraftSettlement):boolean=>{
+  try{return localStorage.getItem(rejectionKey(receipt.ownerUid,receipt.sourceId))===receipt.attemptId;}catch{return false;}
+};
+const removeRejectionProof=(uid:string,sourceId:string,attemptId:string)=>{
+  try{const key=rejectionKey(uid,sourceId);if(localStorage.getItem(key)===attemptId)localStorage.removeItem(key);}catch{/* optional fallback */}
+};
+const withRejectionProof=(receipt?:MusicNoteDraftSettlement):MusicNoteDraftSettlement|undefined=>
+  receipt?.state==='sending'&&hasRejectionProof(receipt)?{...receipt,state:'rejected'}:receipt;
+export const musicNoteDraftNeedsPublication=(updates:Record<string,any>):boolean=>
+  ['title','displayGenre','koreanTitle','englishTitle','lyrics','prompt','appliedKeywords'].some(key=>Object.prototype.hasOwnProperty.call(updates||{},key));
 const isGuarded = (draft?: DraftSnapshot): boolean => draft?.lyricExpectedFingerprint !== undefined;
 
 const clean = (value: any, depth = 0): any => {
@@ -172,11 +186,11 @@ const loadPair = async (store: IDBObjectStore, uid: string, sourceId: string): P
     requestValue(store.get(guardedKeyFor(uid, sourceId))),
     requestValue(store.get(settlementKeyFor(uid,sourceId))),
   ]);
-  return normalizePair(store, { legacy, guarded, settlement });
+  return normalizePair(store, { legacy, guarded, settlement:withRejectionProof(settlement) });
 };
-const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.migrationFailed || pair.settlement?.state==='sending' || (pair.guarded && (pair.legacy || pair.guarded.conflicts.length)));
+const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.migrationFailed || (pair.settlement && (pair.settlement.state!=='settled'||pair.settlement.publicationPending)) || (pair.guarded && (pair.legacy || pair.guarded.conflicts.length)));
 const visibleDraft = (pair: DraftPair): MusicNoteDetailPendingDraft | null => {
-  const draft = pair.guarded?.draft || pair.legacy || (pair.settlement?.state==='sending'?pair.settlement.snapshot:undefined);
+  const draft = pair.guarded?.draft || pair.legacy || (pair.settlement&&pair.settlement.state!=='settled'?pair.settlement.snapshot:undefined);
   return draft ? { ...draft, ...(pairHasConflict(pair) ? { storageConflict: true as const } : {}) } : null;
 };
 
@@ -235,7 +249,7 @@ export const writeMusicNoteDetailDraft = async (
   };
   return withDraftStore<MusicNoteDraftWriteResult>('unavailable', async store => {
     const pair = await loadPair(store, safeUid, safeSourceId);
-    if (pair.migrationFailed || pair.settlement?.state==='sending') return 'conflict';
+    if (pair.migrationFailed || (pair.settlement && (pair.settlement.state!=='settled'||pair.settlement.publicationPending))) return 'conflict';
     if (pair.guarded) {
       if (isGuarded(record) && !pairHasConflict(pair) && (sameMusicNoteDraft(pair.guarded.draft, previous) || sameMusicNoteDraft(pair.guarded.draft, record))) {
         store.put(makeEnvelope(record));
@@ -272,7 +286,7 @@ export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteD
     for (const row of rows) {
       if(row?.uid===null&&row.ownerUid===safeUid&&row.key?.[0]==='detail-settlement-v1'&&row.snapshot?.uid===safeUid&&row.sourceId===row.snapshot.sourceId){
         const pair=pairs.get(row.sourceId)||{};
-        pair.settlement=row;
+        pair.settlement=withRejectionProof(row);
         pairs.set(row.sourceId,pair);
         continue;
       }
@@ -299,7 +313,7 @@ export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,e
     const pair=await loadPair(store,uid,sourceId);
     const current=pair.guarded?.draft||pair.legacy;
     if(pairHasConflict(pair)||!current||!sameMusicNoteDraft(current,expected))return 'conflict';
-    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,state:'sending',snapshot:current,sentUpdates:clean(sentUpdates)};
+    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,state:'sending',publicationPending:musicNoteDraftNeedsPublication(sentUpdates),snapshot:current,sentUpdates:clean(sentUpdates)};
     store.put(settlement);
     store.delete(pair.guarded?.key||current.key);
     return 'stored';
@@ -311,12 +325,13 @@ export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,e
 // Persist the ACK (or verified observed effect) separately from cleanup.
 // A failed cleanup leaves a non-replayable settled receipt. A failed receipt
 // write leaves sending, which is also non-replayable.
-export const acknowledgeMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string,proof:'ack'|'observed'='ack'):Promise<MusicNoteDraftWriteResult>=>{
+export const acknowledgeMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string,proof:'ack'|'observed'='ack',publicationDone=false):Promise<MusicNoteDraftWriteResult>=>{
   return withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
     const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
     if(!receipt||receipt.attemptId!==attemptId||receipt.ownerUid!==uid||receipt.sourceId!==sourceId)return 'conflict';
-    if(receipt.state==='settled')return 'stored';
-    store.put({...receipt,state:'settled',proof});
+    if(receipt.state==='rejected'&&proof!=='observed')return 'conflict';
+    if(receipt.state==='settled'&&(!publicationDone||!receipt.publicationPending))return 'stored';
+    store.put({...receipt,state:'settled',proof:receipt.proof||proof,...(publicationDone?{publicationPending:false}:{})});
     return 'stored';
   });
 };
@@ -324,7 +339,7 @@ export const cleanupMusicNoteDraftSettlement=async(uid:string,sourceId:string,at
   return withDraftStore<MusicNoteDraftClearResult>('unavailable',async store=>{
     const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
     if(!receipt)return 'cleared';
-    if(receipt.attemptId!==attemptId||receipt.state!=='settled'||receipt.ownerUid!==uid||receipt.sourceId!==sourceId)return 'stale';
+    if(receipt.attemptId!==attemptId||receipt.state!=='settled'||receipt.publicationPending||receipt.ownerUid!==uid||receipt.sourceId!==sourceId)return 'stale';
     store.delete(receipt.key);
     return 'cleared';
   });
@@ -347,14 +362,29 @@ export const musicNoteSettlementEffectPresent=(receipt:MusicNoteDraftSettlement,
 };
 // A known canonical rejection (as opposed to an uncertain transport error)
 // may restore its own exact snapshot; never replace a competing active row.
+export const recordRejectedMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>{
+  const result=await withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
+    const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
+    if(!receipt||receipt.attemptId!==attemptId||receipt.ownerUid!==uid||receipt.sourceId!==sourceId||receipt.state==='settled')return 'conflict';
+    if(receipt.state==='rejected')return 'stored';
+    store.put({...receipt,state:'rejected'});
+    return 'stored';
+  });
+  if(result==='unavailable'){
+    try{localStorage.setItem(rejectionKey(uid,sourceId),attemptId);return 'stored';}catch{/* Both stores unavailable: retain the sending fence. */}
+  }
+  return result;
+};
 export const restoreRejectedMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>{
-  return withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
+  const result=await withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
     const pair=await loadPair(store,uid,sourceId),receipt=pair.settlement;
-    if(!receipt||receipt.attemptId!==attemptId||receipt.state!=='sending'||pair.legacy||pair.guarded||pair.migrationFailed)return 'conflict';
+    if(!receipt||receipt.attemptId!==attemptId||receipt.state!=='rejected'||pair.legacy||pair.guarded||pair.migrationFailed)return 'conflict';
     store.put(isGuarded(receipt.snapshot)?makeEnvelope(receipt.snapshot):receipt.snapshot);
     store.delete(receipt.key);
     return 'stored';
   });
+  if(result==='stored')removeRejectionProof(uid,sourceId,attemptId);
+  return result;
 };
 
 export const clearMusicNoteDetailDraft = async (uid: string, sourceId: string, expected?: DraftSnapshot): Promise<MusicNoteDraftClearResult> => {

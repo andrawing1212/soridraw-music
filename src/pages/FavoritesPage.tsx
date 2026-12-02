@@ -124,7 +124,7 @@ import { USER_PROFILE_CACHE_EVENT, readUserProfileCache, writeUserProfileCache }
 import { getMusicNoteDetailSourceVersion, getOrLoadMusicNoteDetail, getOrLoadMusicNoteOriginalRecipe456, patchMusicNoteDetailCache } from '../lib/musicNoteDetailCache';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
-import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, inspectMusicNoteDetailDraft, beginMusicNoteDraftSettlement, acknowledgeMusicNoteDraftSettlement, cleanupMusicNoteDraftSettlement, restoreRejectedMusicNoteDraftSettlement, musicNoteSettlementEffectPresent, writeMusicNoteDetailDraft, withMusicNoteDraftLock, requireCurrentMusicNoteDraft, requireMusicNoteDraftStored, MusicNoteSongWorkIndex, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
+import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, inspectMusicNoteDetailDraft, beginMusicNoteDraftSettlement, acknowledgeMusicNoteDraftSettlement, cleanupMusicNoteDraftSettlement, restoreRejectedMusicNoteDraftSettlement, recordRejectedMusicNoteDraftSettlement, musicNoteDraftNeedsPublication, musicNoteSettlementEffectPresent, writeMusicNoteDetailDraft, withMusicNoteDraftLock, requireCurrentMusicNoteDraft, requireMusicNoteDraftStored, MusicNoteSongWorkIndex, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
 import { flushSoridrawPageSync, registerPageSyncHandler } from '../lib/pageSyncCoordinator';
 
 
@@ -1962,6 +1962,30 @@ export default function FavoritesPage({
     }
   };
 
+  // Same existing app428 single-track refresh, shared by the normal and
+  // exceptional recovery paths. An unavailable local ACK must not suppress it.
+  const refreshExploreMusicNotePublicationContent428AfterSettlement=async(
+    uid:string,sourceId:string,attemptId:string,needsPublication:boolean,ackResult:Awaited<ReturnType<typeof acknowledgeMusicNoteDraftSettlement>>,proof:'ack'|'observed'='ack',
+  )=>{
+    if(ackResult==='conflict')requireMusicNoteDraftStored(ackResult);
+    if(!needsPublication){requireMusicNoteDraftStored(ackResult);return;}
+    if(!user||auth.currentUser?.uid!==uid||user.uid!==uid)throw new Error('music-note-draft-owner-changed');
+    const publicationState=await getExploreMusicNotePublicationState(user,sourceId);
+    if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
+    if(publicationState.status==='public'&&publicationState.registered){
+      const refreshedState=await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState);
+      if(auth.currentUser?.uid===uid)setExplorePublicationStateBySongId(prev=>({...prev,[sourceId]:refreshedState}));
+    }
+    // The pending projection survives a failed refresh or failed receipt
+    // update. Reopen retries only the current canonical projection, not the
+    // original canonical mutation.
+    requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
+  };
+  const restoreDefinitelyRejectedDetailDraft=async(uid:string,sourceId:string,attemptId:string)=>{
+    const recorded=await recordRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId);
+    return recorded==='stored'&&await restoreRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId)==='stored';
+  };
+
   const flushFavoriteDetailPendingPatch = async (reason: 'idle' | 'detail-close' | 'page-exit' | 'manual' = 'manual', sourceId?: string) => {
     if (!user?.uid) return;
     const uid = user.uid;
@@ -2005,32 +2029,8 @@ export default function FavoritesPage({
         }
 
         canonicalCommitted = true;
-        requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,id,attemptId));
-        // app428: public metadata follows the existing canonical Music Note
-        // settlement, never editor keystrokes. A derived Explore failure must not
-        // roll back/retry the successful Firestore detail save.
-        const publicProjectionKeys428 = [
-          'title', 'displayGenre', 'koreanTitle', 'englishTitle',
-          'lyrics', 'prompt', 'appliedKeywords',
-        ];
-        if (publicProjectionKeys428.some((key) => Object.prototype.hasOwnProperty.call(pending.updates || {}, key))) {
-          try {
-            const publicationState = await getExploreMusicNotePublicationState(user, pending.songId);
-            if (publicationState.status === 'public' && publicationState.registered) {
-              const refreshedState = await refreshExploreMusicNotePublicationContent428(
-                user,
-                pending.songId,
-                publicationState,
-              );
-              setExplorePublicationStateBySongId((prev) => ({
-                ...prev,
-                [pending.songId]: refreshedState,
-              }));
-            }
-          } catch (publicationError) {
-            console.warn('Public Music Note metadata refresh deferred:', publicationError);
-          }
-        }
+        const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,id,attemptId);
+        await refreshExploreMusicNotePublicationContent428AfterSettlement(uid,id,attemptId,musicNoteDraftNeedsPublication(pending.updates),ackResult);
 
         const latest = favoritesStore.getFavorites().find((song: any) => getFavoriteDocumentId(song) === pending.songId);
         const committedVersion = getMusicNoteDetailSourceVersion(committedUpdates) || getMusicNoteDetailSourceVersion(latest) || Date.now();
@@ -2068,7 +2068,7 @@ export default function FavoritesPage({
         const message=String((error as any)?.message||'');
         const rejected=(error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message);
         const restored=attemptId&&!canonicalCommitted&&rejected
-          ? await restoreRejectedMusicNoteDraftSettlement(uid,id,attemptId)==='stored' : false;
+          ? await restoreDefinitelyRejectedDetailDraft(uid,id,attemptId) : false;
         if(attemptId&&!restored)favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
         if (canonicalCommitted || (attemptId&&!restored) || message.includes('draft-storage-conflict')) {
           markDetailDraftStorageConflict(uid,pending.songId,attemptId?'저장 결과 또는 기기 정리를 확인하지 못했습니다. 임시본을 보존했으니 곡을 다시 열어주세요.':undefined);
@@ -2210,7 +2210,7 @@ export default function FavoritesPage({
       const prior = existing?.storedDraft || existing;
       const local=await inspectMusicNoteDetailDraft(uid,safeSongId);
       if(local.status==='unavailable')throw new Error('music-note-draft-storage-unavailable');
-      if(local.settlement?.state==='sending')throw new Error('music-note-draft-storage-conflict');
+      if(local.settlement&&(local.settlement.state!=='settled'||local.settlement.publicationPending))throw new Error('music-note-draft-storage-conflict');
       if(!prior&&local.settlement?.state==='settled'&&!local.draft&&detailDraftVerifiedSettlementRef.current.get(uid,safeSongId)!==local.settlement.attemptId){
         requireDraftRefreshAfterMissing(uid,safeSongId);
         throw new Error('music-note-draft-refresh-required');
@@ -2313,11 +2313,12 @@ export default function FavoritesPage({
             committedUpdates=committed;
           }else await updateFavorite(draft.sourceId, draft.updates);
           canonicalCommitted=true;
-          requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,draft.sourceId,attemptId));
+          const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,draft.sourceId,attemptId);
+          await refreshExploreMusicNotePublicationContent428AfterSettlement(uid,draft.sourceId,attemptId,musicNoteDraftNeedsPublication(draft.updates),ackResult);
         }catch(error){
           const message=String((error as any)?.message||'');
           if(!canonicalCommitted&&((error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message))){
-            await restoreRejectedMusicNoteDraftSettlement(uid,draft.sourceId,attemptId);
+            await restoreDefinitelyRejectedDetailDraft(uid,draft.sourceId,attemptId);
           }
           throw error;
         }
@@ -7624,25 +7625,46 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             if(verified.status!=='ready'||verified.hasActiveDraft||verified.settlement?.attemptId!==state.settlement?.attemptId||(!verified.settlement&&verified.draft))throw new Error('music-note-draft-state-changed');
             const receipt=verified.settlement;
             if(receipt){
-              if(receipt.state==='sending'){
-                if(!musicNoteSettlementEffectPresent(receipt,data))throw new Error('music-note-draft-settlement-unresolved');
-                requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId,'observed'));
+              const effectPresent=receipt.state!=='settled'&&musicNoteSettlementEffectPresent(receipt,data);
+              if(receipt.state==='rejected'&&!effectPresent){
+                // Only a durable definitive rejection permits restoration.
+                // If another device advanced the original, retain the draft
+                // instead of automatically applying an obsolete edit.
+                const unchanged=receipt.snapshot.baseVersion>0&&getMusicNoteDetailSourceVersion(data)===receipt.snapshot.baseVersion&&
+                  (receipt.snapshot.lyricExpectedFingerprint===undefined||receipt.snapshot.lyricExpectedFingerprint===musicNoteLyricFingerprint(data));
+                if(!unchanged)throw new Error('music-note-draft-settlement-unresolved');
+                requireMusicNoteDraftStored(await restoreRejectedMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId));
+                const restored=await inspectMusicNoteDetailDraft(uid,sourceId);
+                if(restored.status!=='ready'||!restored.draft||restored.draft.storageConflict||restored.settlement)throw new Error('music-note-draft-state-changed');
+                detailDraftVerifiedSettlementRef.current.delete(uid,sourceId);
+                return {data,restored:restored.draft};
               }
-              // Cleanup is optional for safety. An exact verified settled
-              // receipt can remain and cannot be replayed, even by APP377.
+              if(receipt.state!=='settled'&&!effectPresent)throw new Error('music-note-draft-settlement-unresolved');
+              const proof=receipt.proof||'observed';
+              const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId,proof);
+              await refreshExploreMusicNotePublicationContent428AfterSettlement(uid,sourceId,receipt.attemptId,receipt.publicationPending===true,ackResult,proof);
+              // Cleanup is optional only after both canonical and projection
+              // obligations are complete; a failed delete cannot cause replay.
               await cleanupMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId);
               detailDraftVerifiedSettlementRef.current.set(uid,sourceId,receipt.attemptId);
             }else detailDraftVerifiedSettlementRef.current.delete(uid,sourceId);
             const finalState=await inspectMusicNoteDetailDraft(uid,sourceId);
             if(finalState.status!=='ready'||finalState.draft||finalState.hasActiveDraft||(finalState.settlement&&finalState.settlement.attemptId!==receipt?.attemptId))throw new Error('music-note-draft-state-changed');
-            return data;
+            return {data,restored:null};
           });
           if(auth.currentUser?.uid!==uid||favoriteDetailOpenRequestRef.current!==requestId)return;
           favoriteDetailPendingPatchRef.current.delete(uid,sourceId);
-          hydrated={...hydrated,...fresh,id:sourceId,firestoreId:sourceId,__catalogSummary:false};
+          hydrated={...hydrated,...fresh.data,id:sourceId,firestoreId:sourceId,__catalogSummary:false};
           nextSong=hydrated;
           currentVersion=getMusicNoteDetailSourceVersion(hydrated);
           favoriteDetailServerBaselineRef.current={songId:sourceId,data:hydrated};
+          if(fresh.restored){
+            const restored=fresh.restored;
+            nextSong=mergeMusicNoteDetailDraft(hydrated,restored.updates);
+            favoriteDetailPendingPatchRef.current.set(uid,sourceId,{songId:sourceId,baseVersion:restored.baseVersion,updatedAtMs:restored.updatedAtMs,updates:restored.updates,lyricExpectedFingerprint:restored.lyricExpectedFingerprint,storedDraft:restored});
+            setFavoriteDetailSaveStatus('pending');
+            scheduleFavoriteDetailFlush();
+          }
           detailDraftRefreshNeededRef.current.delete(key);
           detailDraftStorageConflictsRef.current.delete(key);
           if(noteLyricConflictRef.current===sourceId)noteLyricConflictRef.current=null;

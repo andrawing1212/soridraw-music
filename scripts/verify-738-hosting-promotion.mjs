@@ -405,6 +405,23 @@ publicProductionEvidence.workerFingerprints=Object.fromEntries(Object.entries(ac
 const productionItem={kind:'APP738_DIRECT_RELEASE_EVIDENCE_V1',reviewedForActualProductionDeployment:true,verifiedByIndependentQa:true,approvedPreviewSha:SHA,productionCodeHead:'9'.repeat(40),productionChangesIncludedOrReviewed:true,approvedJournalSha:'0'.repeat(40),appVersion:'507',previewIndexSha256:SUM,previewVersionFileSha256:SUM,productionIndexSha256:SUM,productionVersionFileSha256:SUM,app737Evidence:publicProductionEvidence};
 const productionRaw=JSON.stringify(productionItem),productionEvent={inputs:{mode:'production',production_approval:'DEPLOY_PRODUCTION',preview_coordination:COORDINATION,preview_sha:SHA,preview_journal_sha:productionItem.approvedJournalSha,evidence_sha256:sum(productionRaw)}};
 const prodCtx=productionContext(ownerEnv,productionEvent,productionRaw);
+const commentEnv={...ownerEnv,GITHUB_EVENT_NAME:'issue_comment'};
+const commentEvent={action:'created',repository:{id:1188157610,owner:{id:268937716}},
+ sender:{id:268937716},issue:{pull_request:{}},comment:{id:123456,user:{id:268937716},
+ author_association:'OWNER',body:'/app738-production DEPLOY_PRODUCTION '+SHA+' '+sum(productionRaw)+' '+productionItem.approvedJournalSha+' '+COORDINATION}};
+assert.deepEqual(productionContext(commentEnv,commentEvent,productionRaw),prodCtx);
+for(const mutate of [
+ x=>{x.action='edited'},x=>{x.sender.id=1},x=>{x.comment.user.id=1},
+ x=>{x.comment.author_association='MEMBER'},x=>{x.repository.id=1},
+ x=>{x.repository.owner.id=1},x=>{delete x.issue.pull_request},
+ x=>{x.comment.id=0},x=>{x.comment.body+='\n'},x=>{x.comment.body+=' && echo unsafe'},
+ x=>{x.comment.body=x.comment.body.replace('DEPLOY_PRODUCTION','NO')},
+ x=>{x.comment.body=x.comment.body.replace(COORDINATION,'NO')},
+ x=>{x.comment.body=x.comment.body.replace(sum(productionRaw),'7'.repeat(64))},
+]){const e=structuredClone(commentEvent);mutate(e);assert.throws(()=>productionContext(commentEnv,e,productionRaw),/HOLD/);}
+for(const patch of [{GITHUB_ACTOR_ID:'1'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/preview'}])
+ assert.throws(()=>productionContext({...commentEnv,...patch},commentEvent,productionRaw),/HOLD/);
+console.log('APP738_OWNER_COMMENT_AND_MANUAL_SAME_EXACT_AUTHORITY=PASS_SYNTHETIC');
 const prior={...previewReceipt,filesSha256:fd,configSha256:pd};
 const proofJournal=memoryJournal(prior);
 assert.equal(verifyProductionJournal(prodCtx,proofJournal.read()),true);

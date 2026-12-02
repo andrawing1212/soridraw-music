@@ -12,6 +12,8 @@ assert.match(inbox?.slots?.$slot?.['.validate']||'',/\$slot\.matches/);
 assert.equal(inbox?.slots?.$slot?.$other?.['.validate'],false);
 const old=structuredClone(rules);
 delete old.rules.userSync.$uid.studioHeartHandoffs;
+assert.deepEqual(old.rules.publicSync.soridrawCuratedRevision,{'.read':'auth != null','.write':false});
+delete old.rules.publicSync.soridrawCuratedRevision;
 const oldSource=JSON.stringify(old,null,2)+'\n';
 const hash=createHash('sha1').update('blob '+Buffer.byteLength(oldSource)+'\0'+oldSource).digest('hex');
 assert.equal(hash,'fbb2dedd44158010fb8a25d26061320775877fca',
@@ -28,6 +30,15 @@ try{
  const owner=env.authenticatedContext('uid-A').database();
  const other=env.authenticatedContext('uid-B').database();
  const anon=env.unauthenticatedContext().database();
+ const curated='publicSync/soridrawCuratedRevision';
+ await env.withSecurityRulesDisabled(async (server) => {
+   await server.database().ref(curated).set({version:1,revision:'a'.repeat(32)});
+ });
+ assert.equal((await assertSucceeds(other.ref(curated).get())).val().version,1);
+ await assertFails(anon.ref(curated).get());
+ await assertFails(owner.ref(curated).set({version:2,revision:'b'.repeat(32)}));
+ await assertFails(owner.ref('publicSync').update({soridrawCuratedRevision:null}));
+ console.log('CURATED_REVISION_RTD_B_SERVER_WRITE_ONLY=PASS');
  const base='userSync/uid-A/studioHeartHandoffs';
  const slot=i=>owner.ref(base+'/slots/'+i);
  await assertFails(anon.ref(base).get());

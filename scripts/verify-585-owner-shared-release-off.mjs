@@ -8,6 +8,15 @@ const read=p=>readFileSync(p,'utf8');
 const original=JSON.parse(read('database.rules.json')).rules;
 const proposed=JSON.parse(read('scripts/emulator/app550.additive.database.rules.json')).rules;
 const isolated=JSON.parse(read('scripts/emulator/app533.database.rules.json')).rules;
+// Historical APP550 snapshot predates the separately scoped curated signal.
+// Verify the precise additive sibling and then compare every old rule unchanged.
+if(Object.hasOwn(original.publicSync,'soridrawCuratedRevision')){
+  assert.deepEqual(original.publicSync.soridrawCuratedRevision,{'.read':'auth != null','.write':false},
+    'APP1526_EXACT_CURATED_RULE');
+  assert.equal(Object.hasOwn(proposed.publicSync,'soridrawCuratedRevision'),false,
+    'APP585_HISTORICAL_OWNER_SNAPSHOT_MUST_NOT_INSTALL_CURATED_RULE');
+  delete original.publicSync.soridrawCuratedRevision;
+}
 assert.equal(JSON.parse(read('firebase.json')).database.rules,'database.rules.json');
 assert.equal(original['.read'],false);
 assert.equal(original['.write'],false);

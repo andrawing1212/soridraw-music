@@ -123,10 +123,24 @@ const withExactPublicFollow667=rules=>{
     structuredClone(PUBLIC_FOLLOW_PROFILE_RULE_667);
   return next;
 };
-const variants=ownerVariants.flatMap(([stage,approved])=>[
+const followVariants=ownerVariants.flatMap(([stage,approved])=>[
  [stage,approved],
  [stage+'_WITH_EXACT_PUBLIC_FOLLOW_667',withExactPublicFollow667(approved)],
 ]);
+// An unrelated publication/like release must never install the new curated
+// node. Accept exactly its absent or approved present state, preserving live.
+const curated1526=source.rules.publicSync.soridrawCuratedRevision;
+if(curated1526)assert.ok(same(curated1526,{'.read':'auth != null','.write':false}),
+ 'APP1526_EXACT_CURATED_RULE');
+const beforeCurated1526=rules=>{
+ const copy=structuredClone(rules);
+ delete copy.rules.publicSync.soridrawCuratedRevision;
+ return copy;
+};
+const variants=curated1526?followVariants.flatMap(([stage,approved])=>[
+ [stage,approved],
+ [stage+'_BEFORE_CURATED_1526',beforeCurated1526(approved)],
+]):followVariants;
 
 function classify(live) {
   for (const [stage, approved] of variants) {
@@ -152,6 +166,18 @@ function classify(live) {
 }
 
 if (process.argv.includes('--self-test')) {
+  if(curated1526){
+    const prior=beforeCurated1526(source);
+    const result=classify(prior);
+    assert.equal(result.mode,'ALREADY_EXACT');
+    assert.ok(same(result.candidate,prior),'APP1526_UNRELATED_RELEASE_MUST_NOT_INSTALL');
+    for(const patch of [{'.read':true},{'.write':'auth != null'},{extra:{'.validate':true}}]){
+      const changed=structuredClone(source);
+      Object.assign(changed.rules.publicSync.soridrawCuratedRevision,patch);
+      assert.throws(()=>classify(changed),/UNEXPECTED_DRIFT/);
+    }
+    console.log('APP1526_CURATED_SIBLING_NOT_INSTALLED_BY_434=PASS');
+  }
   const exactPublic=withExactPublicFollow667(source);
   assert.equal(classify(exactPublic).mode,'ALREADY_EXACT');
   for(const field of ['.read','.write']){

@@ -216,8 +216,22 @@ const publicFollowVariants=ownerVariants.flatMap(([status,candidate])=>[
  [status,candidate],
  [status+'-with-exact-public-follow-667',withExactPublicFollow667(candidate)],
 ]);
+// APP1526: only the exact new authenticated-read/server-write sibling may
+// be absent before its separately approved release. No broad drift allowed.
+const curated1526 = local.rules.publicSync.soridrawCuratedRevision;
+const exactCurated1526 = {'.read':'auth != null','.write':false};
+if (curated1526) assert.deepEqual(curated1526,exactCurated1526,'APP1526_EXACT_CURATED_RULE');
+const beforeCurated1526 = rules => {
+  const copy=structuredClone(rules);
+  delete copy.rules.publicSync.soridrawCuratedRevision;
+  return copy;
+};
+const curatedVariants1526 = curated1526 ? publicFollowVariants.flatMap(([status,candidate])=>[
+  [status,candidate],
+  [status+'-before-curated-revision-1526',beforeCurated1526(candidate)],
+]) : publicFollowVariants;
 const variants = [...new Map(
-  publicFollowVariants.map(([status,candidate]) => [stable(candidate), [status,candidate]]),
+  curatedVariants1526.map(([status,candidate]) => [stable(candidate), [status,candidate]]),
 ).values()];
 const compare = remote => {
   const key = stable(remote);
@@ -225,6 +239,15 @@ const compare = remote => {
 };
 
 if (process.argv.includes('--self-test')) {
+  if(curated1526){
+    assert.ok(compare(beforeCurated1526(local))?.endsWith('-before-curated-revision-1526'));
+    for(const patch of [{'.read':true},{'.write':'auth != null'},{extra:{'.validate':true}}]){
+      const changed=structuredClone(local);
+      Object.assign(changed.rules.publicSync.soridrawCuratedRevision,patch);
+      assert.equal(compare(changed),null,'APP1526_CURATED_RULE_DRIFT_REJECTED');
+    }
+    console.log('APP1526_EXACT_CURATED_READ_ONLY_BEFORE_AFTER=PASS');
+  }
   const exactPublic667=withExactPublicFollow667(local);
   assert.ok(compare(exactPublic667)?.includes('with-exact-public-follow-667'));
   for(const property of ['.read','.write']){

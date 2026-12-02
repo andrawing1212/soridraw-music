@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
+import {webcrypto} from 'node:crypto';
 
 const source=readFileSync('src/services/exploreCurationService.ts','utf8');
 const page=readFileSync('src/pages/ExplorePage.tsx','utf8');
@@ -95,6 +96,7 @@ const ls20261202=new Map();
 const env20261202={
  EXPLORE_API_BASE:'https://fixture.invalid',
  Date:class extends Date {static now(){return now20261202;}},
+ crypto:webcrypto,TextEncoder,setTimeout:fn=>{fn();return 0;},
  console:{warn:()=>{}},recordCloudflareLocalCacheHit:()=>{},recordCloudflareResponse:()=>{},
  localStorage:{getItem:k=>ls20261202.get(k)||null,setItem:(k,v)=>ls20261202.set(k,v),removeItem:k=>ls20261202.delete(k)},
  getFirebaseAppCheckToken:async()=> 'fixture',
@@ -105,7 +107,11 @@ const env20261202={
      if(failRevision20261202)throw Error('unavailable');
      return {ok:true,json:async()=>({ok:true,data:{revision:revision20261202}})};
    }
-   const response={ok:true,headers:{get:()=>revision20261202},json:async()=>({ok:true,data:{revision:revision20261202,items:rows20261202.map(track=>({track}))}})};
+   // Freeze the response at request time, like an actual HTTP body. A later
+   // server change must not retroactively change an already-issued reply.
+   const issuedRevision=revision20261202;
+   const issuedRows=JSON.parse(JSON.stringify(rows20261202));
+   const response={ok:true,headers:{get:()=>issuedRevision},json:async()=>({ok:true,data:{revision:issuedRevision,items:issuedRows.map(track=>({track}))}})};
    if(defer20261202&&url.includes('/v1/curated?')){
      const saved=JSON.parse(JSON.stringify(await response.json()));
      const oldRevision=revision20261202;
@@ -115,7 +121,7 @@ const env20261202={
    return response;
  },
 };
-const client20261202=runInNewContext(actual20261202+'\n({get:getSoridrawCuratedTracks307,resume:revalidateSoridrawCuratedTracks335,read:readCuratedCache307,write:writeCuratedCache307,manage:getManagedSoridrawCuratedTracks307,invalidate:invalidateSoridrawCuratedCache307})',env20261202);
+const client20261202=runInNewContext(actual20261202+'\n({get:getSoridrawCuratedTracks307,resume:revalidateSoridrawCuratedTracks335,read:readCuratedCache307,write:writeCuratedCache307,manage:getManagedSoridrawCuratedTracks307,invalidate:invalidateSoridrawCuratedCache307,receive:receiveSoridrawCuratedRevision,fingerprint:curatedFingerprint1526})',env20261202);
 const uid20261202={uid:'fixture',getIdToken:async()=> 'fixture'};
 client20261202.write([{id:'old',title:'Old',likeCount:1}],'old',1);
 const pair20261202=await Promise.all([client20261202.get(false),client20261202.resume()]);
@@ -149,3 +155,28 @@ assert.equal(managed20261202[0].id,'four');
 assert.equal(client20261202.read().revision,'r4','manager uses actual body revision');
 assert.doesNotMatch(source,/setInterval\(/);
 console.log('APP1521_VISIBLE_CURATED_ENTRY_RESUME_DEDUPE_STALE_BODY_AND_MANAGER_REVISION=PASS');
+
+const revSignal1526='a'.repeat(32);
+const fingerprint1526=await client20261202.fingerprint(rows20261202);
+const beforeRetained1526=requests20261202.length;
+await client20261202.receive(1,revSignal1526,fingerprint1526);
+assert.equal(requests20261202.length,beforeRetained1526,'retained same visible list, even different etag, R0');
+const freshRows1526=[{id:'five',title:'Five',likeCount:7}];
+const freshFingerprint1526=await client20261202.fingerprint(freshRows1526);
+const oldFetch1526=env20261202.fetch;
+let signalBodyCalls1526=0;
+env20261202.fetch=async(url,init)=>{
+ const response=await oldFetch1526(url,init);
+ if(url.includes('/v1/curated?')&&++signalBodyCalls1526===1){
+   revision20261202=revSignal1526;rows20261202=freshRows1526;
+ }
+ return response;
+};
+const signal1526=client20261202.receive(2,revSignal1526,freshFingerprint1526);
+assert.equal(client20261202.receive(2,revSignal1526,freshFingerprint1526),signal1526);
+assert.equal((await signal1526)[0].id,'five');
+assert.equal(signalBodyCalls1526,2,'exactly one edge-lag retry');
+assert.equal(client20261202.receive(1,revSignal1526,fingerprint1526),null,'older signal ignored');
+await client20261202.receive(2,revSignal1526,freshFingerprint1526);
+assert.equal(signalBodyCalls1526,2,'retained duplicate R0');
+console.log('APP1526_CLIENT_RETAINED_EDGE_LAG_DEDUPE_RETRY=PASS');

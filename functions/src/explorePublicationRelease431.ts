@@ -145,3 +145,45 @@ export async function publishPublicationRelease431(
     feed.status==='DUPLICATE'&&profile.status==='DUPLICATE'?'DUPLICATE':'STALE';
   return {status,trackId:claim.trackId,signalChanged:changed};
 }
+
+const CURATED_SIGNAL_PATH_431 = 'publicSync/soridrawCuratedRevision';
+const CURATED_SIGNATURE_DOMAIN_431 = 'soridraw-curated-revision-v1\n';
+const validCuratedRevision431 = (value: unknown) =>
+  typeof value === 'string' && /^[a-f0-9]{32}(?:-[0-9]+)?$/.test(value);
+
+// The only destination is fixed by this function. The sender supplies a
+// verified R2 revision and a digest of the ordered visible IDs and titles.
+export async function publishCuratedRevision431(
+  db: Database, raw: string, signature: string, secret: string, now = Date.now(),
+): Promise<{ changed: boolean; stale: boolean }> {
+  if (!raw || raw.length > 512 || typeof secret !== 'string' || secret.length < 32 ||
+      !/^[a-f0-9]{64}$/i.test(signature)) throw Error('431_CURATED_INVALID_AUTH');
+  const expected = createHmac('sha256', secret).update(CURATED_SIGNATURE_DOMAIN_431).update(raw).digest();
+  if (!timingSafeEqual(Buffer.from(signature, 'hex'), expected)) throw Error('431_CURATED_BAD_SIGNATURE');
+  let claim;
+  try { claim = JSON.parse(raw); } catch { throw Error('431_CURATED_BAD_JSON'); }
+  const { revision, fingerprint, observedAt, signedAt } = claim ?? {};
+  if (Object.keys(claim ?? {}).length !== 4 || !validCuratedRevision431(revision) ||
+      typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) ||
+      !Number.isSafeInteger(observedAt) || observedAt <= 0 || !Number.isSafeInteger(signedAt) ||
+      signedAt < now - 120_000 || signedAt > now + 30_000 || observedAt > signedAt + 30_000)
+    throw Error('431_CURATED_BAD_CLAIM');
+  let stale = false, duplicate = false;
+  const result = await db.ref(CURATED_SIGNAL_PATH_431).transaction((prior: unknown) => {
+    stale = false; duplicate = false;
+    if (prior != null) {
+      if (typeof prior !== 'object' || !('version' in prior) || !Number.isSafeInteger(prior.version) ||
+          !('fingerprint' in prior) || typeof prior.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(prior.fingerprint) ||
+          !('revision' in prior) || !validCuratedRevision431(prior.revision))
+        throw Error('431_CURATED_SIGNAL_CORRUPT');
+      if ((prior.version as number) > observedAt) { stale = true; return; }
+      if (prior.version === observedAt) {
+        if (prior.revision !== revision || prior.fingerprint !== fingerprint) throw Error('431_CURATED_VERSION_CONFLICT');
+        duplicate = true; return;
+      }
+    }
+    return { version: observedAt, revision, fingerprint };
+  }, undefined, false);
+  if (!result.committed && !duplicate && !stale) throw Error('431_CURATED_NOT_COMMITTED');
+  return { changed: result.committed, stale };
+}

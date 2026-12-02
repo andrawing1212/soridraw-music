@@ -26,9 +26,9 @@ export async function verifyCuratedDirectPublicationRouting(source) {
   const pick={curatorUid:'admin',sortOrder:12};
   const confirmed={id,ownerUid:owner,title:'new',likeCount:0,stats:{likeCount:0},coverUrl:'cover'};
   const initial={schemaVersion:1,memberIds:[id,other],payload:{ok:true,data:{items:[{track:old,curation:pick},{track:{id:other,title:'other'},curation:{curatorUid:'admin',sortOrder:13}}]}}};
-  async function run({sourceId='song',actor=owner,auth=true,success=true,wrongResult=false,shared=false,shadow=true,method='POST',path='/v1/publications',requestBody,responseData}={}) {
+  async function run({sourceId='song',actor=owner,auth=true,success=true,wrongResult=false,shared=false,shadow=true,method='POST',path='/v1/publications',requestBody,responseData,initialOverride}={}) {
     const calls=[]; let saved=null;
-    const bucket={get:async()=>({etag:'before',text:async()=>JSON.stringify(initial)}),put:async(key,text,options)=>{calls.push('put');saved=JSON.parse(text);if(shadow)assert.equal(options.onlyIf.etagMatches,'before');return {etag:'after'}}};
+    const bucket={get:async()=>({etag:'before',text:async()=>JSON.stringify(initialOverride??initial)}),put:async(key,text,options)=>{calls.push('put');saved=JSON.parse(text);if(shadow||path==='/v1/music-note-publication-content')assert.equal(options.onlyIf.etagMatches,'before');return {etag:'after'}}};
     const getCuratedShared466=async()=>({object:{},snapshot:{memberIds:[id,other]}});
     const refreshCuratedShared466=async(_r,_e,_c,ids)=>{calls.push('refresh:'+ids.join(','));return {ok:true}};
     const writer=new Function('sharedCuratedEnabled466','getCuratedShared466','refreshCuratedShared466','curatedBucket307','curatedWriterShadowEnabled471','SORIDRAW_CURATED_R2_KEY_307','SORIDRAW_CURATED_COLLECTION_307','clearCuratedEdge307',sync+'\nreturn syncCuratedPublicationResults307;')(
@@ -71,5 +71,22 @@ export async function verifyCuratedDirectPublicationRouting(source) {
   assert.deepEqual(batch.calls,['auth','reserve','base','confirm','put','clear','refresh:'+id,'ack']);
   const visibility=await run({method:'PATCH',path:'/v1/tracks/'+id+'/visibility',responseData:{trackId:id,isPublic:false}});
   assert.deepEqual(visibility.saved.payload.data.items,[initial.payload.data.items[1]]);
+  // Older audited bundles remain testable by this shared helper; the new route
+  // is tested only when its actual source is present.
+  if(source.includes('isContentOnly511')){
+    const content=await run({path:'/v1/music-note-publication-content',shadow:false,
+      responseData:{trackId:id,contentOnly:true,outcome:'updated',snapshotItem:confirmed}});
+    assert.equal(content.saved.payload.data.items[0].track.title,'new');
+    assert.equal(content.saved.payload.data.items[0].track.likeCount,7);
+    assert.equal(content.saved.payload.data.items[0].track.coverUrl,'cover');
+    const skipped=await run({path:'/v1/music-note-publication-content',shadow:false,
+      responseData:{trackId:id,contentOnly:true,outcome:'not-public'}});
+    assert.equal(skipped.saved,null);assert.deepEqual(skipped.calls,['base']);
+    const removed=await run({path:'/v1/music-note-publication-content',shadow:false,
+      initialOverride:{...initial,payload:{ok:true,data:{items:[initial.payload.data.items[1]]}}},
+      responseData:{trackId:id,contentOnly:true,outcome:'updated',snapshotItem:confirmed}});
+    assert.equal(removed.saved,null);assert.deepEqual(removed.calls,['base']);
+    console.log('APP511_CURATED_CONTENT_ONLY_NEVER_REINSERTS_REMOVED_TRACK=PASS');
+  }
   console.log('CURATED_EXACT_ROUTE_DIRECT_BATCH_PRIVATE_AUTH_RESERVATION_RETRY_AND_PROJECTION=PASS');
 }

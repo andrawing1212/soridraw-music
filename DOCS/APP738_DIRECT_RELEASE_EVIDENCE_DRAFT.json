@@ -67,7 +67,7 @@
     "verification": {
       "exactFrontendSourceAndRoutes": false,
       "exploreWorkerCodeAndFeatureFlags": false,
-      "mediaWorkerCodeAndRoutes": false,
+      "mediaWorkerCodeAndRoutes": true,
       "functionsReceiverParity": false,
       "firebaseRulesAndAuthAppCheck": false,
       "allPreviewUserFeaturesInventoryComplete": false,
@@ -888,7 +888,7 @@
     },
     "app511Checkpoint": {
       "status": "HOLD_NOT_DEPLOYABLE",
-      "directorApprovalScope": "2026-12-02 21:16 KST: final preparation only; separate actual production deployment approval required; no Codex/Work",
+      "directorApprovalScope": "Director explicitly approved actual APP511 production deployment, scoped gate simplification and ChatGPT/Codex execution repair on 2026-12-03 KST. Approval does not attest technical evidence or actual external-writer exclusion.",
       "previewSource": "7be07013f9dfa34762e9a74da0e70668f39e364f",
       "mainObserved": "211d80ceaa60744da80efab018c6e3225336dab0",
       "productionCodeHead": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
@@ -1064,11 +1064,11 @@
         "immutableWorkflow": "796d11ddf137104cac3ae58c9fc3f12746fe69da",
         "authority": "Same explicit owner identity and one-shot SHA, evidence digest and idle journal constraints as existing manual route. Created PR comment only; no arbitrary shell, no standing production approval. Existing evidence, worker, data and rollback gates remain unchanged.",
         "commentAuthorProof": 7353236382,
-        "actualCommentEventExecutionVerified": false,
-        "actualWifTrustChanged": false,
+        "actualCommentEventExecutionVerified": true,
+        "actualWifTrustChanged": true,
         "actualProductionAuthVerified": false,
         "actualProductionDeployment": false,
-        "remaining": "Keep current manual production workflow pin and both existing PREVIEW pins unchanged. Add exactly one WIF branch for owner issue_comment and exact immutable comment workflow SHA. No broader event authorization. Existing launch evidence still HOLD; no fabricated PASS.",
+        "remaining": "Exact comment route merged; configuration reported saved. Real writer auth still behind final release evidence and coordination gate. No repeated IAM changes or additional proof-only controller.",
         "manualWorkflow": "62649266abdd38698b238d4021db720139c66fd9",
         "previousCandidateOfflineEvidence": {
           "head": "488e18d8fc168c65cca1e7938fafb77e905878bc",
@@ -1077,7 +1077,54 @@
             46939157651
           ],
           "scope": "Existing regression checks and source authorization PASS_SYNTHETIC; not physical WIF or deployment. Final caller isolation change requires targeted existing test."
-        }
+        },
+        "mergedPr": 1536,
+        "mergedMain": "05fa8f675f3a292c4e9674af55bf30071440ccce",
+        "finalCandidate": "4fd32134f04faf8590feb130bd9789f35b47052d",
+        "finalOfflinePassRuns": [
+          46940416970,
+          46940417158
+        ],
+        "actualWifTrustEvidence": "Director reported exact instructed provider condition saved 2026-12-03 03:31 KST; recorded PR1536 comment 7354741553. No independent provider readback or token exchange.",
+        "actualCommentEventEvidence": "Actions 46941285475: new common writer received non-command owner comment on merged main; skipped as required. Not evidence of actual deployment job or WIF acceptance."
+      },
+      "productionHotfixPreservation": {
+        "scope": "Read-only source comparison, not full production parity. Production HEAD remains APP377 release dated 2026-10-07; the three explicit APP361 incident application fixes and its verification script were reviewed against pinned APP511.",
+        "productionHead": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
+        "previewHead": "7be07013f9dfa34762e9a74da0e70668f39e364f",
+        "incidentCommits": [
+          "453c0c3c0d46c54a17d8c165e64db1bff32553e7",
+          "c2846e6902a9c6209d40c16607e5c945a06a25e1",
+          "5c493cae18f1de75f5afba9e0cd0bd4a64edec09",
+          "f6199d90d979ccbee2b57cf46926dbc8631141f6"
+        ],
+        "verified": [
+          "shouldRepairMusicNotePublicationOrigin361 policy retained",
+          "ensureExploreMusicNotePublicationOriginParity361 body retained",
+          "FavoritesPage retained signal reconciliation and cancellation body retained",
+          "APP371 regression source retained"
+        ],
+        "previewBlobs": {
+          "src/services/exploreEnvironmentParityPolicy.ts": "9c2f3965dc220da362db9fb49ef9a5080dc79b2e",
+          "src/services/explorePublicationService.ts": "e8575dc89e1b5e34e6845876efde9aa9b39aacf7",
+          "src/pages/FavoritesPage.tsx": "2150de5396713ffb3473617fa7e3ff69fbfd01d0",
+          "scripts/verify-371-music-note-publication-origin-parity.ts": "45c32616e5d836613158fd535c5f3cb5a2482cec"
+        },
+        "allProductionChangesReviewed": false,
+        "deployments": 0
+      },
+      "mediaWorkerCodeAndRoutesReview": {
+        "status": "PASS_EXISTING_EXACT_ACTIVE_CODE_AND_ROUTES",
+        "evidenceRuns": [
+          46550654838,
+          46881369650
+        ],
+        "jobs": [
+          142312822756,
+          143461011884
+        ],
+        "scope": "Exact same active Media module, normalized binding/runtime equality, both-host health and CORS routes including Note GET/Library delta/media HEAD, pinned same active versions in latest inventory. This narrow gate concerns Worker code/routes, not authenticated user playback, data integrity or whole-feature parity.",
+        "authenticatedMediaVerified": false
       }
     },
     "previousApp507TopLevelEvidence": {
@@ -1155,8 +1202,9 @@
     "APP511 exact PREVIEW artifact/live Hosting and rollback identities, active Worker fingerprints and existing source audit are retained. No broad deployment or independent release approval inferred.",
     "Recommendation issue: APP377 startup cache skips revision check, APP511 starts with a bounded revision read; prior common reader parity on PREVIEW and PROD plus director PC/mobile checks support expected compatibility. Actual production APP511 recommendation UI not tested. No further recommendation-specific development indicated.",
     "Actual Chromium same-origin APP377→APP511 synthetic draft/cache upgrade PASS #46928097911. Not proof of real session, PWA or all stored data. PC auth tool failed at Windows startup; no auth PASS and no new tool development requested.",
-    "WIF saved condition supplied by director matches exact new pin; independent controller source PASS relayed by director. Existing shared PREVIEW writer proof reused; exact production token exchange remains behind approval gate. No separate token test or fake deployment approval.",
     "HOLD: actual authenticated feature paths, existing session continuity, uncovered feature/binding compatibility, scoped actual costs/no passive writes, final independent release acceptance and external writer coordination. Existing strict gate unchanged; actual deployment separately approved.",
-    "2026-12-03 02:50 KST director explicitly authorizes release-gate simplification inside PR #1509 and APP511 actual production deployment while preserving authority, data and rollback safeguards. Library remains supported; only unnecessary expired-track playback testing is dropped. Reuse existing source/runtime evidence and changed-path real-use receipts; no broad retests. No additional trusted pin change merely to skip an expired playback fixture. Deployment approval intent is recorded separately from technical evidence and owner workflow execution."
+    "2026-12-03 02:50 KST director explicitly authorizes release-gate simplification inside PR #1509 and APP511 actual production deployment while preserving authority, data and rollback safeguards. Library remains supported; only unnecessary expired-track playback testing is dropped. Reuse existing source/runtime evidence and changed-path real-use receipts; no broad retests. No additional trusted pin change merely to skip an expired playback fixture. Deployment approval intent is recorded separately from technical evidence and owner workflow execution.",
+    "PR1536 merged and final offline regression PASS; exact WIF addition reported saved by director, owner comment event received by common writer and ignored when not a command. Real production token exchange remains gated. No more WIF configuration changes indicated.",
+    "Media Worker code/routes gate supported by existing exact active-code and route proof, separate authenticated Media/feature gates remain unverified. APP361 production incident source preserved in APP511; full production changes review still not attested."
   ]
 }

@@ -64,6 +64,13 @@ assert.equal(binding('PROFILE_MEDIA')?.bucket_name,'soridraw-profile-media');
 assert.equal(binding('SORIDRAW_CURATED_SIGNAL_1526'),undefined);
 const core=bundle.modules.filter(x=>x.name===pin.module);assert.equal(core.length,1);
 const source=Buffer.from(core[0].content_base64,'base64').toString('utf8');
+// Bundling may rename local variables; inspect only exact scoped source.
+for(const name of ['async function drainCuratedRepair468','async runCuratedRepair468()','/curated-repair-468/ack']){
+ const i=source.indexOf(name);
+ assert(i>=0,name+' not found');
+ const snippet=source.slice(i,i+(name.includes('/ack')?700:3500));
+ console.log('APP1526_ACTIVE_ANCHORS='+JSON.stringify({name,snippet}));
+}
 const candidate=buildActivePreviewSignal1526(source);
 assert.notEqual(candidate.sha256,pin.sha256);
 console.log('APP1526_EXACT_ACTIVE_CORE_PATCH='+JSON.stringify({version:pin.version,old:pin.sha256,candidate:candidate.sha256,unchangedCompanions:bundle.modules.length-1,bindings:'verified existing; no change'}));

@@ -385,7 +385,7 @@ assert.equal(docJournal.read().state.result.sourceSha,deployedSha);
 await assert.rejects(()=>runCommonHostingCandidate({...docOptions,journal:memoryJournal({...previewReceipt,sourceSha:deployedSha}),api:mock().api,request:{...docOptions.request,deployedPreviewSha:SHA}}),/DEPLOYED_SOURCE_DRIFT/);
 console.log('APP738_DOCUMENTATION_ADVANCED_HEAD_DISTINCT_DEPLOYED_SOURCE=PASS_SYNTHETIC');
 
-const {productionContext,verifyProductionJournal,COORDINATION}=await import('./app738-production-policy.mjs');
+const {productionContext,verifyProductionJournal,COORDINATION,productionWorkerFingerprint}=await import('./app738-production-policy.mjs');
 const {createApp738CoordinatedProductionApi}=await import('./app738-firebase-hosting-runtime.mjs');
 const ownerEnv={GITHUB_REPOSITORY:'andrawing1212/soridraw-music',GITHUB_REPOSITORY_ID:'1188157610',GITHUB_REPOSITORY_OWNER_ID:'268937716',GITHUB_ACTOR_ID:'268937716',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',GITHUB_WORKFLOW_REF:'andrawing1212/soridraw-music/.github/workflows/app738-hosting-writer.yml@refs/heads/main',GITHUB_WORKFLOW_SHA:SHA,GITHUB_SHA:SHA,APP738_PRODUCTION_CONTROLLER_SHA:'8'.repeat(40)};
 const physicalDigest=x=>sum(JSON.stringify(x));
@@ -394,7 +394,15 @@ const cd=physicalDigest(stable(prodConfig)),pd=physicalDigest(stable(previewConf
 const rows1=[['/index.html','a'.repeat(64)]],rows2=[['/index.html','b'.repeat(64)]];
 const fd=physicalDigest(rows1),od=physicalDigest(rows2);
 const pEvidence=evidence();Object.assign(pEvidence.hosting.preview,{filesSha256:fd,configSha256:pd});Object.assign(pEvidence.hosting.production,{filesSha256:od,configSha256:cd});
-const productionItem={kind:'APP738_DIRECT_RELEASE_EVIDENCE_V1',reviewedForActualProductionDeployment:true,verifiedByIndependentQa:true,approvedPreviewSha:SHA,productionCodeHead:'9'.repeat(40),productionChangesIncludedOrReviewed:true,approvedJournalSha:'0'.repeat(40),appVersion:'507',previewIndexSha256:SUM,previewVersionFileSha256:SUM,productionIndexSha256:SUM,productionVersionFileSha256:SUM,app737Evidence:pEvidence};
+const actualProductionWorkers=pEvidence.workers;
+const expectedWorkerNames={previewExplore:'soridraw-explore-preview',productionExplore:'soridraw-explore-api',previewMedia:'soridraw-media-preview',productionMedia:'soridraw-media'};
+for(const [k,name] of Object.entries(expectedWorkerNames)){
+ actualProductionWorkers[k].name=name;
+ actualProductionWorkers[k].hasUnexpectedMigration=false;
+}
+const {workers:unusedWorkerObjects,...publicProductionEvidence}=pEvidence;
+publicProductionEvidence.workerFingerprints=Object.fromEntries(Object.entries(actualProductionWorkers).map(([k,w])=>[k,productionWorkerFingerprint(w)]));
+const productionItem={kind:'APP738_DIRECT_RELEASE_EVIDENCE_V1',reviewedForActualProductionDeployment:true,verifiedByIndependentQa:true,approvedPreviewSha:SHA,productionCodeHead:'9'.repeat(40),productionChangesIncludedOrReviewed:true,approvedJournalSha:'0'.repeat(40),appVersion:'507',previewIndexSha256:SUM,previewVersionFileSha256:SUM,productionIndexSha256:SUM,productionVersionFileSha256:SUM,app737Evidence:publicProductionEvidence};
 const productionRaw=JSON.stringify(productionItem),productionEvent={inputs:{mode:'production',production_approval:'DEPLOY_PRODUCTION',preview_coordination:COORDINATION,preview_sha:SHA,preview_journal_sha:productionItem.approvedJournalSha,evidence_sha256:sum(productionRaw)}};
 const prodCtx=productionContext(ownerEnv,productionEvent,productionRaw);
 const prior={...previewReceipt,filesSha256:fd,configSha256:pd};
@@ -431,13 +439,20 @@ function physicalMock({lost=false,foreign=false}={}){
  return {api,writes,active:()=>active};
 }
 const requestProd={...prodReq,filesSha256:fd,configSha256:cd,evidenceSha256:sum(productionRaw)};
-const pOptions={request:requestProd,evidenceRaw:productionRaw,expectedJournalSha:productionItem.approvedJournalSha,readCurrentPreviewSha:async()=>SHA,smokeProduction:async()=>true,smokeRollback:async()=>true};
+const pOptions={request:requestProd,evidenceRaw:productionRaw,actualProductionWorkers,expectedJournalSha:productionItem.approvedJournalSha,readCurrentPreviewSha:async()=>SHA,smokeProduction:async()=>true,smokeRollback:async()=>true};
 const scoped=physicalMock();
 await assert.rejects(()=>scoped.api.release(OLD,'APP738 rollback to oldprod'),/WITHOUT_CLONE/);
 await assert.rejects(()=>scoped.api.releasePreview(SOURCE,'APP738 preview '+SHA),/HOLD/);
 await assert.rejects(()=>scoped.api.clone('sites/soridraw-preview/versions/foreign'),/CLONE_SCOPE/);
 assert.equal(scoped.writes.length,0);
 const scopedJournal=memoryJournal(prior);
+// A missing or drifted exact live-worker pin must stop before even a journal
+// reservation, using the actual coordinated production adapter.
+for(const actual of [undefined,{...actualProductionWorkers,productionExplore:{...actualProductionWorkers.productionExplore,trafficPercent:99}}]){
+ const reject=physicalMock(),j=memoryJournal(prior),before=j.read();
+ await assert.rejects(()=>runCommonHostingCandidate({...pOptions,actualProductionWorkers:actual,api:reject.api,journal:j}),/EXACT_WORKER_FINGERPRINT_SET|WORKER_PIN_DRIFT/);
+ assert.equal(reject.writes.length,0);assert.deepEqual(j.read(),before);
+}
 await runCommonHostingCandidate({...pOptions,api:scoped.api,journal:scopedJournal});
 assert.deepEqual(scoped.writes.map(x=>x[0]),['POST','PATCH','POST']);
 assert.equal(scoped.active(),NEW);assert.deepEqual(scopedJournal.read().state.result,prior);
@@ -452,3 +467,27 @@ await assert.rejects(()=>runCommonHostingCandidate({...pOptions,api:rolled.api,j
 assert.equal(rolled.active(),OLD);assert.equal(rolledJournal.read().state.phase,'pending');
 assert.equal(rolledJournal.read().state.checkpoints.at(-1).kind,'rollback-ack');
 console.log('APP738_EXPLICIT_COORDINATED_PRODUCTION_SCOPE_AND_ACK_FENCE=PASS_SYNTHETIC; LIVE_NOT_RUN');
+
+// APP511 exact known traffic-only restoration. The generic reader still rejects
+// any unrelated uploaded-vs-active settings drift. No cloud calls in this test.
+const {verifyApp511RestoredWorker}=await import('./app728-direct-preflight.mjs');
+const restoredOff511='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',restoredOn511='b4ac6a14-fb99-487d-bd10-d141434d1070';
+const restoredBindings511=[{name:'DB',type:'d1',id:'fixture-db'},{name:'PROFILE_MEDIA',type:'r2_bucket',bucket_name:'fixture-bucket'},{name:'DO',type:'durable_object_namespace',namespace_id:'fixture-ns',class_name:'Scheduler'},{name:'ENV',type:'plain_text',text:'preview'}];
+const restoredCompanions511=Array.from({length:14},(_,i)=>['module-'+i,SUM]);
+const restoredRuntime511={compatibility_date:'2026-08-06',compatibility_flags:['nodejs_compat']};
+const offMeta511={id:restoredOff511,core:'1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4',bindings:restoredBindings511,companions:restoredCompanions511,runtime:restoredRuntime511};
+const onMeta511={...offMeta511,id:restoredOn511,core:'c02f773ef20bd991b4b91b26fee9cd898922127f69eca2f549fb5f3a91a74c9c',bindings:[...restoredBindings511,{name:'SORIDRAW_CURATED_SIGNAL_1526',type:'plain_text',text:'1'},{name:'APP1526_EXECUTION_VERSION',type:'version_metadata'}]};
+const deploy511={id:'owned-restoration',versions:[{version_id:restoredOff511,percentage:100}]};
+const restoreProof511={name:'soridraw-explore-preview',active:offMeta511,uploaded:onMeta511,betaBindings:restoredBindings511,before:deploy511,after:deploy511,settings:{compatibility_date:restoredRuntime511.compatibility_date,bindings:onMeta511.bindings}};
+assert.deepEqual(verifyApp511RestoredWorker(restoreProof511).bindings,restoredBindings511);
+for(const invalid of [
+ {...restoreProof511,name:'soridraw-explore-api'},
+ {...restoreProof511,after:{...deploy511,id:'foreign'}},
+ {...restoreProof511,after:{...deploy511,versions:[{version_id:restoredOff511,percentage:99},{version_id:restoredOn511,percentage:1}]}},
+ {...restoreProof511,active:{...offMeta511,core:SUM}},
+ {...restoreProof511,uploaded:{...onMeta511,companions:onMeta511.companions.slice(1)}},
+ {...restoreProof511,settings:{...restoreProof511.settings,bindings:[...onMeta511.bindings,{name:'foreign',type:'plain_text',text:'1'}]}},
+ {...restoreProof511,betaBindings:restoredBindings511.map(b=>b.name==='DO'?{...b,namespace_id:'wrong'}:b)},
+ {...restoreProof511,uploaded:{...onMeta511,runtime:{...restoredRuntime511,compatibility_flags:[]}}},
+]) assert.throws(()=>verifyApp511RestoredWorker(invalid),/APP511_RESTORED_VERSION_METADATA_HOLD/);
+console.log('APP511_EXACT_RESTORED_WORKER_METADATA_AND_DRIFT_FENCE=PASS_SYNTHETIC');

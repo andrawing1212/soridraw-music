@@ -187,16 +187,38 @@ jobs:
             exit 1
           fi
           "$RUNNER_TEMP/app738-rules-venv/bin/python" -I -m json.tool "$RUNNER_TEMP/rtdb-rules-before.json" >/dev/null
-          # APP1526 candidate is deliberately read-only until separately reviewed.
-          # BOTH existing controller HOLDs above remain in force. No alternative
-          # credential or deployment route is created.
+          # APP1526_CURATED_TRANSACTION_BEGIN
+          # This branch stays unreachable while the existing controller HOLDs
+          # are in effect. Once independently reviewed, only a scoped owner
+          # dispatch may enable it; the legacy branches remain unchanged.
           if [ "$RELEASE_KIND" = curated1526 ]; then
-            node "$GITHUB_WORKSPACE/controller/scripts/app1526-curated-rules-only.mjs" --candidate \
-              database.rules.json "$RUNNER_TEMP/rtdb-rules-before.json" \
-              "$RUNNER_TEMP/app1526-candidate.json" "$RUNNER_TEMP/app1526-mode.txt"
-            echo APP1526_CURATED_RULES_CANDIDATE_HOLD
-            exit 2
+            planner="$GITHUB_WORKSPACE/controller/scripts/app1526-curated-rules-only.mjs"
+            node "$planner" --candidate database.rules.json "$RUNNER_TEMP/rtdb-rules-before.json" "$RUNNER_TEMP/app1526-candidate.json" "$RUNNER_TEMP/app1526-mode.txt"
+            code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/app1526-recheck.json" -w '%{http_code}' "$auth_url")"
+            test "$code" = '200'
+            node "$planner" --candidate database.rules.json "$RUNNER_TEMP/app1526-recheck.json" "$RUNNER_TEMP/app1526-preput.json" "$RUNNER_TEMP/app1526-preput-mode.txt"
+            cmp "$RUNNER_TEMP/app1526-candidate.json" "$RUNNER_TEMP/app1526-preput.json"
+            cmp "$RUNNER_TEMP/app1526-mode.txt" "$RUNNER_TEMP/app1526-preput-mode.txt"
+            mode="$(cat "$RUNNER_TEMP/app1526-preput-mode.txt")"
+            if [ "$mode" = ADD_ONLY_CURATED_REVISION_1526 ]; then
+              check_request
+              # Deliberate third, scoped hold until the reviewed release route
+              # and exclusive rules-writer window are established.
+              echo APP1526_CURATED_RULES_CANDIDATE_HOLD
+              exit 2
+              code="$(curl -sS --max-time 30 -X PUT -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/app1526-preput.json" -o "$RUNNER_TEMP/app1526-put.json" -w '%{http_code}' "$auth_url")"
+              test "$code" = '200'
+            elif [ "$mode" != ALREADY_EXACT ]; then
+              exit 2
+            fi
+            code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/app1526-after.json" -w '%{http_code}' "$auth_url")"
+            test "$code" = '200'
+            node "$planner" --postflight database.rules.json "$RUNNER_TEMP/app1526-after.json"
+            echo APP1526_CURATED_RULES_EXACT_ONE_CHILD=PASS
+            echo NO_USER_DATA_MIGRATION=true
+            exit 0
           fi
+          # APP1526_CURATED_TRANSACTION_END
           # Stage418: live Rules are shared by all 3 apps. Refuse to overwrite
           # even one unrelated ACL with the checked-in snapshot. This verifies
           # the ONLY permitted changes are the exact approved additive fields/nodes.

@@ -5,6 +5,7 @@ on:
     paths:
       - '.deploy/app738-shared-rtdb-rules.candidate.yml'
       - 'scripts/app738-shared-release-route.mjs'
+      - 'scripts/app1526-curated-rules-only.mjs'
       - 'scripts/verify-738-shared-release-route.mjs'
       - '.github/workflows/verify-738-shared-release-route.yml'
       - '.github/workflows/app738-preview-artifact.yml'
@@ -32,6 +33,17 @@ jobs:
       - run: |
           node --check scripts/app738-shared-release-route.mjs
           node scripts/verify-738-shared-release-route.mjs
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7046163db68ca675f9c22a56b1968eff63a18e60
+          path: reviewed-curated
+          persist-credentials: false
+      - name: Exact scoped curated Rules candidate (no cloud credentials)
+        run: |
+          set -euo pipefail
+          node --check scripts/app1526-curated-rules-only.mjs
+          test "$(git -C reviewed-curated rev-parse HEAD)" = '7046163db68ca675f9c22a56b1968eff63a18e60'
+          node scripts/app1526-curated-rules-only.mjs --self-test reviewed-curated/database.rules.json
       - name: Inventory legacy credential and Hosting paths (read-only exact refs)
         env:
           GH_TOKEN: ${{ github.token }}

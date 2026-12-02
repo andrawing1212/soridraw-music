@@ -83,6 +83,7 @@ export function verifyCuratedRulesRequest1526(raw){
   const exact=(key,value)=>assert.deepEqual(rows.filter(x=>x.startsWith(key+'=')),[key+'='+value]);
   exact('release','curated_revision_1526');
   exact('source_pr','1526');
+  assert.equal(rows.length,10,'unexpected or duplicate request fields');
   exact('deploy_hosting','false');
   exact('deploy_shared_rtdb_rules','true');
   for(const key of ['functions_deploy','worker_deploy','release_shared_d1_migration','release_shared_user_data_change','main_test_change','production_change'])exact(key,'false');
@@ -111,6 +112,14 @@ export function selfTest1526(source){
     const changed=structuredClone(after);Object.assign(changed.rules.publicSync.soridrawCuratedRevision,patch);
     assert.throws(()=>buildCuratedRulesOnly1526(source,changed),/APP1526_LIVE_RULES_DRIFT_STOP/);
   }
+  const request=['release=curated_revision_1526','source_pr=1526','deploy_hosting=false',
+    'deploy_shared_rtdb_rules=true',...['functions_deploy','worker_deploy','release_shared_d1_migration',
+    'release_shared_user_data_change','main_test_change','production_change'].map(k=>k+'=false')].join('\n');
+  verifyCuratedRulesRequest1526(request);
+  for(const invalid of [request+'\nworker_deploy=false',request+'\nextra=1',
+    request.replace('functions_deploy=false','functions_deploy=true'),
+    request.replace('source_pr=1526','source_pr=1521')])
+    assert.throws(()=>verifyCuratedRulesRequest1526(invalid));
   console.log('APP1526_RULES_ONLY_EXACT_DELTA_DRIFT_IDEMPOTENCY=PASS');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
@@ -119,7 +128,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   else{
     const source=JSON.parse(readFileSync(sourcePath,'utf8'));
     if(mode==='--self-test')selfTest1526(source);
-    else{
+    else if(mode==='--postflight'){
+      const result=buildCuratedRulesOnly1526(source,JSON.parse(readFileSync(livePath,'utf8')));
+      assert.equal(result.mode,'ALREADY_EXACT','APP1526_POSTFLIGHT_NOT_APPLIED');
+    }else{
       assert.equal(mode,'--candidate');
       const result=buildCuratedRulesOnly1526(source,JSON.parse(readFileSync(livePath,'utf8')));
       writeFileSync(outPath,JSON.stringify(result.candidate,null,2)+'\n',{flag:'wx'});

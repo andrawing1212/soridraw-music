@@ -1,0 +1,146 @@
+name: APP511 isolated old-to-new browser upgrade (no live user access)
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/app511-isolated-browser-upgrade.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  isolated-upgrade:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/app511-isolated-browser-upgrade'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-bundle-7be07013f9dfa34762e9a74da0e70668f39e364f-1
+          run-id: 46870294963
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/app511-bundle
+      - name: Capture exact public APP377 entry and run isolated browser transition
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p app511-browser-probe app377-public-static
+          cd app511-browser-probe
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.55.0
+          cat > probe.mjs <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {readFile,writeFile,mkdir} from 'node:fs/promises';
+          import {existsSync} from 'node:fs';
+          import {join,dirname} from 'node:path';
+          import {chromium} from 'playwright-core';
+
+          const origin='https://soridraw.com';
+          const oldDir=join(process.env.RUNNER_TEMP,'app377-public-static');
+          const digest=b=>createHash('sha256').update(b).digest('hex');
+          const oldIndex='a9070cf8d91c7cf0b598f41cd151519dafb4ec42ff877ca224152bef0efb7bd5';
+          const expectedOldVersion='ecc608612fe99e745f66ca6c22c16d4c6567afecb3ef3e5c174b10f571e9d';
+          const bundle=JSON.parse(await readFile(join(process.env.RUNNER_TEMP,'app511-bundle','preview-bundle.json'),'utf8'));
+          assert.equal(bundle.sourceSha,'7be07013f9dfa34762e9a74da0e70668f39e364f');
+          assert.equal(bundle.files.length,68);
+          const fresh=new Map();
+          for(const f of bundle.files){
+            assert(!fresh.has(f.path)); const b=Buffer.from(f.data,'base64');
+            assert.equal(digest(b),f.rawSha256,'bundle file digest');
+            fresh.set(f.path,b);
+          }
+          assert.equal(digest(fresh.get('/index.html')),'f2f4b541f3ccbca310ff31e715f903edebfe01faf82e138559d1c5bb0a85e6f9');
+          assert.equal(digest(fresh.get('/app-version.json')),'534485db39d6a2445754748c8afca6a688d66c649e9d77431fc7a8677409ce98');
+          assert.equal(String(JSON.parse(fresh.get('/app-version.json')).version),'511');
+
+          const old=new Map();
+          const safeStatic=p=>p==='/index.html'||p==='/app-version.json'||/^\/(assets|brand)\/[A-Za-z0-9_.-]+\.(js|css|png|svg|ico|webp|woff2?|jpg|jpeg|ttf)$/.test(p)||/^\/(manifest(?:\.[A-Za-z0-9_-]+)*\.json|icon\.svg|favicon\.ico|[A-Za-z0-9_-]+\.png)$/.test(p);
+          async function capture(p){
+            assert(safeStatic(p),'not an allowed public static path');
+            if(old.has(p))return old.get(p);
+            const r=await fetch(origin+p,{method:'GET',redirect:'error',credentials:'omit',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(20000)});
+            assert.equal(r.status,200,'public static HTTP '+p);
+            const b=Buffer.from(await r.arrayBuffer());assert(b.length>0&&b.length<16000000);
+            const type=r.headers.get('content-type')||'';
+            if(/\.js$/.test(p))assert(/javascript|ecmascript/.test(type),'wrong JS content type');
+            if(/\.css$/.test(p))assert(type.includes('text/css'),'wrong CSS content type');
+            const row={body:b,type};old.set(p,row);
+            const target=join(oldDir,p.slice(1));await mkdir(dirname(target),{recursive:true});await writeFile(target,b);
+            return row;
+          }
+          assert.equal(digest((await capture('/index.html')).body),oldIndex);
+          assert.equal(digest((await capture('/app-version.json')).body),expectedOldVersion);
+          assert.equal(String(JSON.parse(old.get('/app-version.json').body).version),'377');
+          console.log('APP377_PUBLIC_ENTRY_AND_VERSION_PIN=PASS');
+          const mime=p=>p.endsWith('.js')?'text/javascript':p.endsWith('.css')?'text/css':p.endsWith('.json')?'application/json':p.endsWith('.html')?'text/html':p.endsWith('.svg')?'image/svg+xml':p.endsWith('.png')?'image/png':p.endsWith('.woff2')?'font/woff2':'application/octet-stream';
+          const chrome=['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium'].find(existsSync);
+          assert(chrome,'runner has no Chromium');
+          let phase=377,blocked=0;const staticFailures=[];
+          const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
+          try{
+            const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900},locale:'ko-KR'});
+            await context.routeWebSocket('**/*',ws=>{blocked++;ws.close();});
+            await context.route('**/*',async route=>{
+              const request=route.request();const u=new URL(request.url());
+              const p=u.pathname==='/'?'/index.html':u.pathname;
+              if(request.method()!=='GET'||u.origin!==origin||!safeStatic(p)){blocked++;return route.abort();}
+              try{
+                const row=phase===377?await capture(p):fresh.has(p)?{body:fresh.get(p),type:mime(p)}:null;
+                if(!row){if(/\.(js|css)$/.test(p))staticFailures.push(p);return route.abort();}
+                await route.fulfill({status:200,contentType:row.type,body:row.body,headers:{'Cache-Control':'no-store'}});
+              }catch(e){staticFailures.push(p);await route.abort();}
+            });
+            const page=await context.newPage();
+            const launchKey='soridraw.app-update.last-started-version.v1';
+            const completedKey='soridraw.app-update.completed-notice-version.v1';
+            await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:45000});
+            await page.waitForFunction(k=>localStorage.getItem(k)==='377',launchKey,{timeout:40000});
+            await page.waitForFunction(()=>document.querySelector('#root')?.textContent?.trim().length>10,{timeout:30000});
+            const uid='isolated-qa-no-real-user',sourceId='synthetic-note';
+            const record={key:uid+':'+sourceId,uid,sourceId,baseVersion:1,updatedAtMs:123456789,updates:{memo:'synthetic pending note',prompt:'test-only'}};
+            const cacheKey='soridraw_cache_envelope_v1:production:'+uid+':qa-upgrade-probe';
+            const cache=JSON.stringify({schemaVersion:1,dataVersion:1,uid,environment:'production',cacheKey:'qa-upgrade-probe',sourceType:'qa',updatedAt:123456789,syncedAt:0,syncCursor:null,serverRevision:null,deletedIds:[],expiresAt:null,dirty:true,pendingMutationId:'qa-only',data:{sunoUrl:'https://suno.com/song/synthetic-test-only'}});
+            await page.evaluate(async ({record,cacheKey,cache})=>{
+              localStorage.setItem(cacheKey,cache);
+              sessionStorage.setItem('soridraw_cloudflare_diagnostics_v1','qa-diagnostic-counter');
+              const db=await new Promise((resolve,reject)=>{
+                const q=indexedDB.open('soridraw_music_note_detail_draft_v1',1);
+                q.onupgradeneeded=()=>q.result.createObjectStore('drafts',{keyPath:'key'});
+                q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
+              });
+              await new Promise((resolve,reject)=>{const tx=db.transaction('drafts','readwrite');tx.objectStore('drafts').put(record);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});db.close();
+            },{record,cacheKey,cache});
+            phase=511;
+            await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+            const apply=page.getByRole('button',{name:'새 업데이트 적용',exact:true});
+            await apply.waitFor({state:'visible',timeout:30000});
+            await apply.click();
+            await page.waitForFunction(k=>localStorage.getItem(k)==='511',launchKey,{timeout:40000});
+            await page.waitForFunction(()=>document.querySelector('#root')?.textContent?.trim().length>10,{timeout:30000});
+            const after=await page.evaluate(async ({record,cacheKey,completedKey})=>{
+              const db=await new Promise((resolve,reject)=>{const q=indexedDB.open('soridraw_music_note_detail_draft_v1',1);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
+              const stored=await new Promise((resolve,reject)=>{const q=db.transaction('drafts','readonly').objectStore('drafts').get(record.key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});db.close();
+              return {cache:localStorage.getItem(cacheKey),record:stored,completed:localStorage.getItem(completedKey),diagnostics:sessionStorage.getItem('soridraw_cloudflare_diagnostics_v1')};
+            },{record,cacheKey,completedKey});
+            assert.equal(after.cache,cache);
+            assert.deepEqual(after.record,record);
+            assert.equal(after.completed,'511');
+            assert.notEqual(after.diagnostics,'qa-diagnostic-counter');
+            assert.equal(staticFailures.filter(p=>/\.(js|css)$/.test(p)).length,0,'required JS/CSS failures');
+            console.log('APP377_TO_511_SAME_ORIGIN_SYNTHETIC_DRAFT_CACHE_UPDATE=PASS; BLOCKED_BROWSER_REQUESTS='+blocked+'; LIVE_USER_AUTH_NOT_TESTED; SERVICE_WORKER_NOT_TESTED; COST_NOT_TESTED');
+          }finally{
+            await browser.close();
+            await writeFile(join(oldDir,'capture-evidence.json'),JSON.stringify({scope:'public static files requested by isolated browser only; not full Hosting export',files:[...old].map(([path,row])=>({path,sha256:digest(row.body)})),staticFailures},null,2));
+          }
+          NODE
+          node --check probe.mjs
+          node probe.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app377-public-static-capture
+          path: ${{ runner.temp }}/app377-public-static
+          retention-days: 7
+          if-no-files-found: ignore

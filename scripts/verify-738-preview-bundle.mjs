@@ -155,12 +155,17 @@ assert.doesNotMatch(drillCaller,/steps:|secrets: inherit|google-github-actions\/
 assert.match(trustedAuto,/github.event.inputs.mode == 'preview-rollback-drill'/);
 console.log('APP738_DRILL_SEPARATE_IMMUTABLE_REF_EXISTING_AUTO_UNCHANGED=PASS_SOURCE');
 
-const prodCaller=wf.slice(wf.indexOf('  coordinated-production:'),wf.indexOf('  auto-preview:'));
+const prodCaller=wf.slice(wf.indexOf('  coordinated-production:'),wf.indexOf('  coordinated-production-comment:'));
+const commentCaller=wf.slice(wf.indexOf('  coordinated-production-comment:'),wf.indexOf('  auto-preview:'));
 const prodTrusted=readFileSync('.github/workflows/app738-production-trusted.yml','utf8');
-assert.match(prodCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-production-trusted\.yml@796d11ddf137104cac3ae58c9fc3f12746fe69da/);
+assert.match(prodCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-production-trusted\.yml@62649266abdd38698b238d4021db720139c66fd9/);
+assert.match(commentCaller,/uses: andrawing1212\/soridraw-music\/\.github\/workflows\/app738-production-trusted\.yml@796d11ddf137104cac3ae58c9fc3f12746fe69da/);
+assert.match(prodCaller,/github.event_name == 'workflow_dispatch'/);
+assert.doesNotMatch(prodCaller,/issue_comment/);
+assert.doesNotMatch(commentCaller,/workflow_dispatch/);
 assert.match(prodCaller,/github.actor_id == '268937716'/);
 assert.match(wf,/issue_comment:\n    types: \[created\]/);
-for(const route of [prodCaller,prodTrusted]){
+for(const route of [commentCaller,prodTrusted]){
  assert.match(route,/github.event_name == 'issue_comment'/);
  assert.match(route,/github.event.action == 'created'/);
  assert.match(route,/github.event.comment.user.id == 268937716/);

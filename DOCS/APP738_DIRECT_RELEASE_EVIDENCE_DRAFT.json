@@ -1068,7 +1068,16 @@
         "actualWifTrustChanged": false,
         "actualProductionAuthVerified": false,
         "actualProductionDeployment": false,
-        "remaining": "Existing provider must authorize exact new trusted workflow SHA for workflow_dispatch or issue_comment only, with same owner/repo/main/environment/runner conditions. Preserve PREVIEW pins. Existing launch evidence still HOLD. No fabricated PASS."
+        "remaining": "Keep current manual production workflow pin and both existing PREVIEW pins unchanged. Add exactly one WIF branch for owner issue_comment and exact immutable comment workflow SHA. No broader event authorization. Existing launch evidence still HOLD; no fabricated PASS.",
+        "manualWorkflow": "62649266abdd38698b238d4021db720139c66fd9",
+        "previousCandidateOfflineEvidence": {
+          "head": "488e18d8fc168c65cca1e7938fafb77e905878bc",
+          "runIds": [
+            46939157226,
+            46939157651
+          ],
+          "scope": "Existing regression checks and source authorization PASS_SYNTHETIC; not physical WIF or deployment. Final caller isolation change requires targeted existing test."
+        }
       }
     },
     "previousApp507TopLevelEvidence": {

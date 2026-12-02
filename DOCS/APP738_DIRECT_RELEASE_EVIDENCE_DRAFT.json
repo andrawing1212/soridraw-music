@@ -936,7 +936,21 @@
           46870294976
         ],
         "directorReceipt": "2026-12-02 21:14 KST: APP511 실검증 완료. 새로고침과 앱 재실행 모두 정상.",
-        "scope": "APP511 PREVIEW recommendation refresh/relaunch, actual common Reader list parity at time of signal OFF; not production APP511 UI or billing proof. Historical APP507 curated 15/12 divergence resolved; PROD APP377 stale cache not independently fixed by Hosting."
+        "scope": "APP511 PREVIEW recommendation refresh/relaunch, actual common Reader list parity at time of signal OFF; not production APP511 UI or billing proof. Historical APP507 curated 15/12 divergence resolved; PROD APP377 stale cache not independently fixed by Hosting.",
+        "productionCompatibilityReview": {
+          "scope": "Recommendation list refresh only; existing evidence reused",
+          "oldApp377": "Normal initial getSoridrawCuratedTracks307(false) returns existing cache without revision request; explicit activity/manager cache sync can refresh.",
+          "app511": "Initial runtime with cache requests current revision; fetches body only if changed; existing 60s reuse, coalescing, no new polling or subscription. Source selects production Explore API on production hostname when no explicit build override. Not full compiled runtime route equivalence.",
+          "serverParityRuns": [
+            46786392092,
+            46789682903,
+            46869970051,
+            46881369650
+          ],
+          "directorPcMobileReceipt": 7349101999,
+          "sourceQualityRun": 46802362843,
+          "decision": "No additional curated code/server change indicated by existing evidence; actual APP511 on production after authorized activation remains unverified. No claim of instant push refresh."
+        }
       },
       "deltaFrom507": [
         "Recent exact linked-title projection (#1520), director-confirmed exact song/heart APP508; no bulk rename.",
@@ -961,10 +975,10 @@
         "status": "CORRECTED_AND_TESTED_SOURCE; NEW_IMMUTABLE_WORKFLOW_PIN_CANDIDATE_ONLY"
       },
       "remaining": [
-        "Fresh active Worker fingerprints, exact public bytes and Hosting identities confirmed. Remaining feature-specific binding disposition, current runtime compatibility and cost gate not independently approved. RATE_DB now present in both; isolated target evidence #46786392092 and current immutable active pins.",
-        "Actual authenticated production Auth/AppCheck receiver and Media, APP377 to current upgrade/session/local data, uncovered feature matrix and passive cost only; do not repeat verified paths.",
-        "Intermittent PREVIEW PWA Internal Error previously observed remains without exact reproduction; no new cause or repair claimed.",
-        "Production-only immutable WIF exchange/pre-auth evidence and external writer exclusion still HOLD; exact current provider/role screenshots and successful shared PREVIEW writer proof reused."
+        "Full release remains HOLD: actual authenticated session continuity, Auth/App Check, authenticated Media and Functions/RTDB receiver path; existing real-user/QA receipts are scoped. PC tool attempt did not launch on Windows; do not extend that tool project.",
+        "Uncovered user feature and binding dispositions; actual passive-write and incremental cost verification under existing cost policy. No new recommendation development, no re-run of passed QA.",
+        "Production-only WIF token exchange stays within final approved owner gate; external writer coordination/exclusion and explicit production authorization remain required.",
+        "Previously reported intermittent PWA error not reproduced or proven repaired. No claim of complete feature parity."
       ],
       "readOnlyDelta": {
         "run": 46881369650,
@@ -1011,15 +1025,30 @@
         "controller": "6601fa0b302087c60e26d743f3c04afec3c30cab",
         "immutableWorkflow": "62649266abdd38698b238d4021db720139c66fd9",
         "previousTrustedWorkflow": "cc08fb2355ca960c2456fab44ac260c699a842a0",
-        "actualProviderTrustChanged": false,
+        "actualProviderTrustChanged": true,
         "actualProductionAuthVerified": false,
         "offlineRuns": [
           46882164734,
           46882164884
         ],
         "sourceOnly": true,
-        "independentReviewPending": true,
-        "remaining": "Exact independent review of changed active-version and isolated RATE_DB gates, then exact replacement of production workflow SHA in provider condition without widening trust; actual WIF exchange behind existing approval gate remains unverified."
+        "independentReviewPending": false,
+        "remaining": "Exact production token exchange is still unverified; only existing owner-approved immutable deployment gate may request it. No approval evidence fabrication.",
+        "actualProviderTrustEvidence": "Director-supplied saved CEL readback, PR #1509 comment 7351193480; not independent Google Cloud API read or production token exchange.",
+        "independentReviewEvidence": "Director-relayed exact controller/workflow source PASS, PR #1509 comment 7349352356; overall release audit HOLD, not final independent approval."
+      },
+      "isolatedBrowserUpgrade": {
+        "run": 46928097911,
+        "job": 143628624357,
+        "qaPr": 1535,
+        "qaCommit": "ac7723bc3d09f7e7539f132c550c45cd88e6cc99",
+        "captureArtifactId": 15630264959,
+        "receipt": 7352441931,
+        "scope": "Actual Chromium same-origin APP377→APP511 using pinned public entry and existing bundle, actual update button/reload, synthetic pending Note IndexedDB and dirty localStorage preserved, completion 511. Eleven external browser requests blocked.",
+        "liveAuthenticatedSessionVerified": false,
+        "serviceWorkerVerified": false,
+        "actualBillingVerified": false,
+        "fullHostingExport": false
       }
     },
     "previousApp507TopLevelEvidence": {
@@ -1094,11 +1123,10 @@
     }
   },
   "remainingReview": [
-    "CURRENT APP511: top-level source, journal, live Hosting/public bytes and aggregate Worker fingerprints refreshed from #46881369650; previous APP507 evidence archived. No production approval, independent final QA, complete feature parity or cost PASS asserted.",
-    "Historical APP507/508 evidence is scoped; curated mismatch resolved by exact Reader switch and APP511 refresh/relaunch. Intermittent PWA error remains unproven repair. Do not repeat unaffected PASS.",
-    "Reuse exact final APP507 artifact, Explore and Media active code/runtime, declared environment-local binding/health/CORS and public byte evidence; do not repeat absent drift.",
-    "Real gaps only: production authenticated receiver/App Check and authenticated Media/catalog route acceptance, old-client browser/session upgrade, uncovered feature parity, remaining binding dispositions, actual passive-write and mutation cost scope. No new follow development, #1508, paid generation or new optimization.",
-    "WIF current CEL and visible project-level Writer Admin/legacy Reader roles confirmed; actual shared provider/account token exchange and PREVIEW transaction PASS #46546430386 reused. Exact production-only caller exchange remains unverified and old main pin intentionally denied. No separate auth-only mode in authorized immutable workflow; no bypass or approval fabrication. Independent release evidence and explicit final deployment approval still required.",
-    "APP511 immutable production source controller 6601fa0b302087c60e26d743f3c04afec3c30cab and trusted workflow 62649266abdd38698b238d4021db720139c66fd9 are nondeployable candidates pending independent review. Existing provider permits historical cc08fb2355ca960c2456fab44ac260c699a842a0; no live WIF change. Existing PREVIEW and rollback pins unchanged."
+    "APP511 exact PREVIEW artifact/live Hosting and rollback identities, active Worker fingerprints and existing source audit are retained. No broad deployment or independent release approval inferred.",
+    "Recommendation issue: APP377 startup cache skips revision check, APP511 starts with a bounded revision read; prior common reader parity on PREVIEW and PROD plus director PC/mobile checks support expected compatibility. Actual production APP511 recommendation UI not tested. No further recommendation-specific development indicated.",
+    "Actual Chromium same-origin APP377→APP511 synthetic draft/cache upgrade PASS #46928097911. Not proof of real session, PWA or all stored data. PC auth tool failed at Windows startup; no auth PASS and no new tool development requested.",
+    "WIF saved condition supplied by director matches exact new pin; independent controller source PASS relayed by director. Existing shared PREVIEW writer proof reused; exact production token exchange remains behind approval gate. No separate token test or fake deployment approval.",
+    "HOLD: actual authenticated feature paths, existing session continuity, uncovered feature/binding compatibility, scoped actual costs/no passive writes, final independent release acceptance and external writer coordination. Existing strict gate unchanged; actual deployment separately approved."
   ]
 }

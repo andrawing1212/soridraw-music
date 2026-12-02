@@ -1256,10 +1256,33 @@
         "pc-mobile-changed-paths",
         "live-cost-no-passive-writes"
       ],
-      "note": "Proposed post-activation observations are not an approved phasedRelease contract. No recovery authorization or compatibility digest manufactured. No production activation approved in this task. Existing approved-evidence file must remain absent until required evidence and final authorization."
+      "note": "Proposed post-activation observations are not an approved phasedRelease contract. No recovery authorization or compatibility digest manufactured. No production activation approved in this task. Existing approved-evidence file must remain absent until required evidence and final authorization.",
+      "independentReleaseReview": {
+        "reviewedCandidate": "e601f1c4ee39bbe1dfeb53b373d69303ec28baca",
+        "status": "HOLD",
+        "reportedByDirector": true,
+        "scope": "Pre-activation server/auth/routes, data/cost, feature matrix, production change preservation, recovery operator and writer coordination. No new app defect identified by independent review; production-only five observations excluded from HOLD."
+      },
+      "rollbackSourceReview": {
+        "status": "FAIL_SOURCE_CONTRACT",
+        "scope": "APP511 guarded lyric draft -> exact existing APP377 Hosting rollback; no actual user-data access or mutation, no live reproduction",
+        "production": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
+        "preview": "7be07013f9dfa34762e9a74da0e70668f39e364f",
+        "observations": [
+          "Both clients use soridraw_music_note_detail_draft_v1 / drafts / version 1 and uid:sourceId key. APP511 adds optional lyricExpectedFingerprint to same stored record (src/lib/musicNoteDetailDraft.ts lines 4-15, 83-105). APP377 has no such field or conflict handling.",
+          "APP377 FavoritesPage.tsx lines 1987-2007 enumerates pending drafts at page exit, calls updateFavorite(draft.sourceId,draft.updates) without base-version or fingerprint validation in this loop, then clears the record after success. APP377 App.tsx lines 11609 and 11738-11746 uses updateDoc, not the APP511 guarded lyric transaction.",
+          "APP511 FavoritesPage.tsx lines 2233-2261 passes lyricExpectedFingerprint for recovered drafts and retains them on conflict. APP511 App.tsx lines 13024-13031 compares canonical fingerprint and throws music-note-lyric-concurrent-change. Rolling back to APP377 can bypass this protection when it reads a pending APP511 guarded draft; a stale lyric overwrite and loss of pending recovery evidence are possible if server accepts the legacy write. Actual production overwrite not observed."
+        ],
+        "supportingSourceComparison": [
+          "src/data/indexedDbMirrorOutbox.ts and src/lib/soridrawPersistentCache.ts exact blob equality across APP377/511; not sufficient for guarded lyrics.",
+          "Complete non-truncated Git trees for production fa81b02b and release commit stated tested-main b13360df1bab52e2d3b746ea47dc4e3718eef85c have identical blob inventories; no extra changes relative to that tested-main snapshot. This is not proof of complete historical feature preservation in APP511."
+        ],
+        "decision": "Keep upgrade and rollback data compatibility unapproved. Do not alter exact old Hosting bytes, rewrite pending drafts, bypass gate, or issue deployment. Need separately approved minimal rollback-compatible guarded-draft protection preserving old/new client data, or another independently proven safe rollback strategy. No new code or workflow changes in this review."
+      }
     }
   },
   "remainingReview": [
+    "New developer source review after independent HOLD: exact APP377 rollback can read APP511 lyricExpectedFingerprint drafts from same IndexedDB store and flush through unguarded legacy updateDoc. Concrete safety contract gap, no observed production data loss. Hold release pending scoped fix and independent proof; no device check repeated.",
     "2026-12-03 05:34 KST director APP511 scoped PC/mobile acceptance PASS (PR #1537 comment 7358000823); device test fields reflect the requested user checks only, not independent all-feature acceptance. Do not repeat these checks; independent release review must assess their scope against remaining feature rows. New controller pin and prior PASS retained. Production-only observations separated under merged PR #1537 contract; hard safety gaps remain HOLD. No actual production approval or deployment in current task.",
     "APP511 exact PREVIEW artifact/live Hosting and rollback identities, active Worker fingerprints and existing source audit are retained. No broad deployment or independent release approval inferred.",
     "Recommendation issue: APP377 startup cache skips revision check, APP511 starts with a bounded revision read; prior common reader parity on PREVIEW and PROD plus director PC/mobile checks support expected compatibility. Actual production APP511 recommendation UI not tested. No further recommendation-specific development indicated.",

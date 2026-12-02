@@ -8,6 +8,7 @@ on:
         required: true
 permissions:
   contents: read
+  actions: read
   id-token: write
 jobs:
   production:
@@ -18,8 +19,8 @@ jobs:
       github.actor_id == '268937716' &&
       github.run_attempt == 1 &&
       ((github.event_name == 'workflow_dispatch' &&
-       github.event.inputs.mode == 'production' &&
-       github.event.inputs.production_approval == 'DEPLOY_PRODUCTION' &&
+       ((github.event.inputs.mode == 'production' && github.event.inputs.production_approval == 'DEPLOY_PRODUCTION') ||
+        (github.event.inputs.mode == 'reconcile-production' && github.event.inputs.production_approval == 'RECONCILE_PRODUCTION')) &&
        github.event.inputs.preview_coordination == 'PAUSED_EXTERNAL_WRITERS_ACCEPT_NONATOMIC_PRODUCTION') ||
        (github.event_name == 'issue_comment' &&
        github.event.action == 'created' &&
@@ -27,25 +28,33 @@ jobs:
        github.event.sender.id == 268937716 &&
        github.event.comment.author_association == 'OWNER' &&
        github.event.issue.pull_request != null &&
-       startsWith(github.event.comment.body, '/app738-production DEPLOY_PRODUCTION ')))
+       (startsWith(github.event.comment.body, '/app738-production DEPLOY_PRODUCTION ') ||
+        startsWith(github.event.comment.body, '/app738-production-recovery RECONCILE_PRODUCTION '))))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: hosting-writer
     env:
-      APP738_PRODUCTION_CONTROLLER_SHA: 'cfd8ccdd5ad6cd346d28f7736590945934f2d6c4'
+      APP738_PRODUCTION_CONTROLLER_SHA: 'e5a90bf8ffa37c723120d0af40ad1cc84e36ef6f'
+      APP738_RECOVERY_MODE: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'reconcile-production') || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/app738-production-recovery RECONCILE_PRODUCTION ')) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 'cfd8ccdd5ad6cd346d28f7736590945934f2d6c4'
+          ref: 'e5a90bf8ffa37c723120d0af40ad1cc84e36ef6f'
           fetch-depth: 0
           persist-credentials: true
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Verify owner approval, exact reviewed evidence, source, journal and live worker pins before writer auth
+        if: env.APP738_RECOVERY_MODE != 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/app738-production-cli.mjs check
+      - name: Verify exact owner recovery review and original terminal run before auth
+        if: env.APP738_RECOVERY_MODE == 'true'
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+        run: node scripts/app738-production-recovery-cli.mjs check
       - name: Authenticate existing keyless Hosting writer
         id: writer-auth
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
@@ -66,8 +75,16 @@ jobs:
           repositories: soridraw-music
           permission-contents: write
       - name: Run exact one-shot approved production transaction
+        if: env.APP738_RECOVERY_MODE != 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
           HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
         run: node scripts/app738-production-cli.mjs release
+      - name: Reconcile exact production journal with verified provider record (Hosting GET only)
+        if: env.APP738_RECOVERY_MODE == 'true'
+        env:
+          GH_REF_TOKEN: ${{ github.token }}
+          FIREBASE_ACCESS_TOKEN: ${{ steps.writer-auth.outputs.access_token }}
+          HOSTING_JOURNAL_APP_TOKEN: ${{ steps.journal-auth.outputs.token }}
+        run: node scripts/app738-production-recovery-cli.mjs reconcile

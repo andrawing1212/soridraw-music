@@ -65,7 +65,9 @@ async function main(){
  refs(ctx);verifyProductionJournal(ctx,readJournal.read());
  const api=createApp738CoordinatedProductionApi(env.FIREBASE_ACCESS_TOKEN,{env,event,evidenceRaw:raw});
  const journal=createHostingJournal({cwd:process.cwd(),pushToken:env.HOSTING_JOURNAL_APP_TOKEN});
+ if(!/^[1-9][0-9]{0,15}$/.test(env.GITHUB_RUN_ID||''))fail('RUN_ID');
  const result=await runCommonHostingCandidate({journal,api,evidenceRaw:raw,expectedJournalSha:ctx.journal,actualProductionWorkers:e.workers,
+  productionRun:{id:env.GITHUB_RUN_ID,workflowSha:ctx.main,event:env.GITHUB_EVENT_NAME},
   request:{mode:'production',site:'soridraw',sourceSha:ctx.source,filesSha256:ctx.preview.filesSha256,configSha256:ctx.before.configSha256,
    evidenceSha256:ctx.digest,approval:'DEPLOY_PRODUCTION',before:{version:ctx.before.version,release:ctx.before.release}},
   readCurrentPreviewSha:async()=>{refs(ctx);return ctx.source;},

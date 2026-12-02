@@ -3,6 +3,7 @@
 // parity, director approval, exact source/dest snapshot and rollback readiness.
 import {assessApp737DirectPromotion,app737SourcePinValid} from './app737-direct-promotion-contract.mjs';
 import {execFileSync} from 'node:child_process';
+import {assessPhasedActivation,makePendingPostActivation} from './app738-phased-release.mjs';
 import {SITES,compareHostingArtifacts,reviewHostingCacheDifference,canonicalProductionRelease,assertHostingTransactionAuthority} from './app738-firebase-hosting-runtime.mjs';
 import {canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 const SHA=/^[0-9a-f]{40}$/;
@@ -51,7 +52,8 @@ export function verifyApp738ReleaseGate({
  const verdict=assessApp737DirectPromotion(evidence);
  // APP737 "executable:false" is deliberate for its read-only endpoint; only
  // the separate owner-approved APP738 transaction can execute.
- if(verdict.status!=='READY_FOR_DIRECTOR_APPROVAL'||verdict.unproven.length)
+ const phased=assessPhasedActivation(evidence,verdict);
+ if(!phased&&(verdict.status!=='READY_FOR_DIRECTOR_APPROVAL'||verdict.unproven.length))
    fail('APP737_FUNCTION_PARITY_NOT_VERIFIED');
  if(evidence.previewSha!==previewSha||evidence.currentPreviewHead!==previewSha||
     !app737SourcePinValid(previewSha,evidence.source))
@@ -59,7 +61,7 @@ export function verifyApp738ReleaseGate({
  const matrix=new Map((evidence.featureMatrix||[]).map(x=>[x?.id,x]));
  for(const featureId of ESSENTIAL_FEATURES){
   const proof=matrix.get(featureId);
-  if(proof?.previewPass!==true||proof?.productionEquivalentVerified!==true)
+  if(proof?.previewPass!==true||(!phased&&proof?.productionEquivalentVerified!==true))
    fail('ESSENTIAL_USER_FEATURE_NOT_PROVEN_'+featureId);
  }
  if(mode==='deploy'&&approval!=='DEPLOY_PRODUCTION')
@@ -70,7 +72,7 @@ export function verifyApp738ReleaseGate({
     !ok(evidence.verification?.previewMobileRealUsePass)||
     !ok(evidence.verification?.functionsReceiverParity))
    fail('RELEASE_EVIDENCE_INCOMPLETE');
- return {verdict,previewSha,mode};
+ return {verdict,previewSha,mode,phased};
 }
 export async function inspectApp738Live({
  api,previewSha,evidence,readCurrentPreviewSha,
@@ -116,9 +118,9 @@ function releaseIdentity(ack,version){
  return canonicalProductionRelease(ack.name);
 }
 export async function runApp738HostingPromotion({
- api,previewSha,evidence,approval,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedBefore,checkpoint=async()=>{},
+ api,previewSha,evidence,approval,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedBefore,checkpoint=async()=>{},releaseAttemptIdentity,
 }={}){
- verifyApp738ReleaseGate({evidence,previewSha,approval,mode:'deploy'});
+ const {phased}=verifyApp738ReleaseGate({evidence,previewSha,approval,mode:'deploy'});
  if(!api||typeof api.clone!=='function'||typeof api.release!=='function'||
     typeof api.snapshotVersion!=='function'||typeof api.live!=='function')
    fail('HOSTING_API_NOT_VERIFIED');
@@ -156,7 +158,14 @@ export async function runApp738HostingPromotion({
     fail('PREVIEW_SOURCE_CHANGED_AFTER_CLONE');
   await checkpoint('release-intent',{version:cloned});
   releaseAttempted=true;
-  const ack=await api.release(cloned,'APP738 direct PREVIEW '+evidence.source.previewSha+' rollback='+id(before.version));
+  let message='APP738 direct PREVIEW '+evidence.source.previewSha+' rollback='+id(before.version);
+  if(releaseAttemptIdentity){
+   const {attempt,requestDigest,runId}=releaseAttemptIdentity;
+   if(!phased||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(attempt)||
+      !/^[a-f0-9]{64}$/.test(requestDigest)||!/^[1-9][0-9]{0,15}$/.test(runId))fail('RELEASE_ATTEMPT_IDENTITY');
+   message+=' attempt='+attempt+' request='+requestDigest+' run='+runId;
+  }
+  const ack=await api.release(cloned,message);
   ownedRelease=releaseIdentity(ack,cloned);
   if(ownedRelease===before.release){ownedRelease=null;fail('RELEASE_ACK_REUSED');}
   await checkpoint('release-ack',{version:cloned,release:ownedRelease});
@@ -171,7 +180,8 @@ export async function runApp738HostingPromotion({
   const final=await api.live(SITES.production);
   if(final.version!==cloned||final.release!==ownedRelease)
     fail('PRODUCTION_CONCURRENT_RELEASE_DETECTED');
-  return {status:'HOSTING_PROMOTION_PASS',sourcePreviewVersion:source.version,
+  const postActivation=phased?makePendingPostActivation({plan:phased,sourceSha:evidence.source.previewSha,version:cloned,release:ownedRelease,before}):null;
+  return {status:postActivation?'HOSTING_ACTIVATED_POSTCHECK_PENDING':'HOSTING_PROMOTION_PASS',...(postActivation?{postActivation}:{}),sourcePreviewVersion:source.version,
     deployedPreviewSha:evidence.source.previewSha,pinnedPreviewHead:previewSha,
     releasedProductionVersion:cloned,releasedProductionRelease:ownedRelease,rollbackProductionVersion:before.version,
     assetsMatched:true,settingsMatched:true,productionConfigPreserved:true,

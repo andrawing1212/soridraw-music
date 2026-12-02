@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {stagePreviewVersion} from './app738-preview-bundle.mjs';
 import {firstPreviewApproval,PREVIEW_COORDINATION,canonicalPreviewRelease} from './app738-first-preview-approval.mjs';
 import {validatedAutoPreviewApproval} from './app738-auto-preview-policy.mjs';
-import {productionContext,matchProductionSnapshot} from './app738-production-policy.mjs';
+import {productionContext,matchProductionSnapshot,verifyProductionJournal} from './app738-production-policy.mjs';
 const BASE='https://firebasehosting.googleapis.com/v1beta1/';
 export const SITES=Object.freeze({preview:'soridraw-preview',production:'soridraw'});
 const PATTERN=/^sites\/(soridraw-preview|soridraw)\/versions\/[A-Za-z0-9_-]{4,128}$/;
@@ -58,14 +58,19 @@ export function createApp738AutoPreviewApi(token,{env=process.env,event,approved
 // Separate scoped adapter. Real authorization additionally requires the
 // immutable reusable workflow's exact WIF claim; this is not exclusivity.
 export function createApp738CoordinatedProductionApi(token,{env=process.env,event,evidenceRaw,send=fetch,sleep}={}){
- return createHostingApi(token,{send,sleep,production:productionContext(env,event,evidenceRaw)});
+ const production=productionContext(env,event,evidenceRaw);
+ const phased=!!JSON.parse(evidenceRaw).app737Evidence?.phasedRelease;
+ // Real workflow always supplies GITHUB_RUN_ID. Retain untagged legacy
+ // synthetic adapter fixtures, never accept an untagged real phased run.
+ const run=env.GITHUB_RUN_ID===undefined?null:{id:env.GITHUB_RUN_ID,workflowSha:env.GITHUB_WORKFLOW_SHA,event:env.GITHUB_EVENT_NAME};
+ return createHostingApi(token,{send,sleep,production,productionRun:run,phased});
 }
 export async function assertHostingTransactionAuthority(api,mode){
  if(mode==='production'&&typeof api?.assertCoordinatedProductionAuthority==='function')
   return await api.assertCoordinatedProductionAuthority()===true;
  return typeof api?.assertExclusiveReleaseAuthority==='function'&&await api.assertExclusiveReleaseAuthority()===true;
 }
-function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms)),firstPreview=null,production=null}={}){
+function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms)),firstPreview=null,production=null,productionRun=null,phased=false}={}){
  if(typeof token!=='string'||!token.trim())fail('FIREBASE_TOKEN_MISSING');
  let stageStarted=false,stagedVersion=null,releaseStarted=false,ownedRelease=null,rollbackStarted=false;
  let prodStageStarted=false,prodStaged=null,prodReleaseStarted=false,prodOwned=null,prodRollbackStarted=false;
@@ -83,7 +88,8 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   if(current.version!==expected.version||current.release!==expected.release)fail('PREVIEW_LIVE_DRIFT');
  };
  async function request(method,path,body){
-  if(!/^(sites\/(soridraw-preview|soridraw)\/(channels\/live|versions\/[A-Za-z0-9_-]{4,128}(?:\/files)?|versions:clone|versions|versions\/[A-Za-z0-9_-]{4,128}:populateFiles|releases)|projects\/soridraw\/operations\/[A-Za-z0-9_-]+)(?:\?.*)?$/.test(path))
+  const releaseRead=method==='GET'&&/^sites\/soridraw\/releases\/[A-Za-z0-9_-]+$/.test(path);
+  if(!releaseRead&&!/^(sites\/(soridraw-preview|soridraw)\/(channels\/live|versions\/[A-Za-z0-9_-]{4,128}(?:\/files)?|versions:clone|versions|versions\/[A-Za-z0-9_-]{4,128}:populateFiles|releases)|projects\/soridraw\/operations\/[A-Za-z0-9_-]+)(?:\?.*)?$/.test(path))
     fail('FOREIGN_RESOURCE_OR_OPERATION');
   if(!['GET','POST','PATCH'].includes(method))fail('HTTP_METHOD_FORBIDDEN');
   if(method!=='GET')guard(path);
@@ -152,6 +158,13 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   if(again.version!==release.version||again.release!==release.release)
     fail('LIVE_CHANGED_DURING_SNAPSHOT');
   return {...detail,release:release.release};
+ }
+ async function readProductionReleaseRecord(name){
+  const canonical=canonicalProductionRelease(name);
+  const row=await request('GET',canonical);
+  if(canonicalProductionRelease(row.name)!==canonical)fail('RELEASE_RECORD_IDENTITY');
+  return {release:canonical,version:requireVersion(row.version?.name,SITES.production),
+   message:row.message,releaseTime:row.releaseTime,releaseUserEmail:row.releaseUser?.email};
  }
  async function clone(sourceVersion,{productionConfig,rollbackVersion}={}){
   requireVersion(sourceVersion,SITES.preview);
@@ -258,7 +271,7 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
  }
  async function release(version,message){
   requireVersion(version,SITES.production);
-  if(typeof message!=='string'||!/^APP738 direct PREVIEW [0-9a-f]{40} rollback=[A-Za-z0-9_-]{4,128}$/.test(message)&&
+  if(typeof message!=='string'||!/^APP738 direct PREVIEW [0-9a-f]{40} rollback=[A-Za-z0-9_-]{4,128}(?: attempt=[a-f0-9-]{36} request=[a-f0-9]{64} run=[1-9][0-9]{0,15})?$/.test(message)&&
      !/^APP738 rollback to [A-Za-z0-9_-]{4,128}$/.test(message))
     fail('RELEASE_MESSAGE_INVALID');
   let restoring=false;
@@ -275,7 +288,12 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
     if(last.version!==prodOwned.version||last.release!==prodOwned.release)fail('PRODUCTION_ROLLBACK_OWNERSHIP');
     prodRollbackStarted=true;restoring=true;
    }else{
-    if(prodReleaseStarted||version!==prodStaged||message!=='APP738 direct PREVIEW '+production.deployed+' rollback='+production.before.version.split('/').pop())fail('PRODUCTION_RELEASE_SCOPE');
+    const prefix='APP738 direct PREVIEW '+production.deployed+' rollback='+production.before.version.split('/').pop();
+    const tagged=phased&&productionRun;
+    const tag=message.slice(prefix.length);
+    if(prodReleaseStarted||version!==prodStaged||
+       (tagged?(!message.startsWith(prefix+' ')||!/^ attempt=[a-f0-9-]{36} request=[a-f0-9]{64} run=[1-9][0-9]{0,15}$/.test(tag)||!tag.endsWith(' run='+productionRun.id)):message!==prefix))
+      fail('PRODUCTION_RELEASE_SCOPE');
     const staged=await snapshotVersion(version);
     if(staged.filesSha256!==production.preview.filesSha256||staged.configSha256!==production.before.configSha256)fail('PRODUCTION_STAGED_CONTENT_DRIFT');
     matchProductionSnapshot(await snapshotLive(SITES.preview),production.preview);
@@ -293,10 +311,25 @@ function createHostingApi(token,{send=fetch,sleep=ms=>new Promise(r=>setTimeout(
   }
   return {...out,name};
  }
- return {live,snapshotLive,snapshotVersion,clone,release,stagePreview,releasePreview,rollbackPreview,
+ return {live,snapshotLive,snapshotVersion,readProductionReleaseRecord,clone,release,stagePreview,releasePreview,rollbackPreview,
   assertCoordinatedPreviewAuthority:coordinated,
   assertExclusiveReleaseAuthority:assertApp738ProductionWriteAuthority,
-  ...(production?{assertCoordinatedProductionAuthority:()=>true}:{})};
+  ...(production?{assertCoordinatedProductionAuthority:()=>true,
+   ...(productionRun?{assertPhasedProductionRun:run=>run?.id===productionRun.id&&run?.workflowSha===productionRun.workflowSha&&run?.event===productionRun.event}:{}),
+   // Journal reconciliation only. The fresh adapter retains its original
+   // clone/release/rollback fences; this does not establish exclusivity or
+   // reconstruct its private prodOwned state.
+   assertCoordinatedProductionReconciliationAuthority:(req,priorIdle)=>{
+    verifyProductionJournal(production,priorIdle);
+    return req?.mode==='production'&&req.site===SITES.production&&
+    req.sourceSha===production.source&&req.deployedPreviewSha===production.deployed&&
+    req.evidenceSha256===production.digest&&req.approval==='DEPLOY_PRODUCTION'&&
+    req.filesSha256===production.preview.filesSha256&&
+    req.configSha256===production.before.configSha256&&
+    req.before?.version===production.before.version&&
+    canonicalProductionRelease(req.before?.release)===production.before.release;
+   }
+  }:{})};
 }
 export function compareHostingArtifacts(source,candidate){
  if(source?.site!==SITES.preview||candidate?.site!==SITES.production)

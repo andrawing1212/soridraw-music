@@ -7,6 +7,11 @@ on:
       - 'scripts/app738-firebase-hosting-runtime.mjs'
       - 'scripts/app737-direct-promotion-contract.mjs'
       - 'scripts/app738-production-hosting-transaction.mjs'
+      - 'scripts/app738-phased-release.mjs'
+      - 'scripts/app738-production-recovery-policy.mjs'
+      - 'scripts/app738-production-recovery-cli.mjs'
+      - 'scripts/app738-production-cli.mjs'
+      - '.github/workflows/app738-production-trusted.yml'
       - 'scripts/app738-hosting-cli.mjs'
       - 'scripts/verify-738-hosting-promotion.mjs'
       - 'scripts/app738-hosting-writer-candidate.mjs'
@@ -71,6 +76,10 @@ jobs:
           set -euo pipefail
           node --check scripts/app738-firebase-hosting-runtime.mjs
           node --check scripts/app738-production-hosting-transaction.mjs
+          node --check scripts/app738-phased-release.mjs
+          node --check scripts/app738-production-cli.mjs
+          node --check scripts/app738-production-recovery-policy.mjs
+          node --check scripts/app738-production-recovery-cli.mjs
           node --check scripts/app738-hosting-cli.mjs
           node scripts/verify-738-hosting-promotion.mjs
           node scripts/verify-738-hosting-writer-candidate.mjs

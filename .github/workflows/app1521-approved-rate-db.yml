@@ -1,4 +1,4 @@
-name: APP1521 approved writer Shadow only
+name: APP1521 director-approved shared Reader staging at zero traffic
 on:
   push:
     branches: [audit/app508-curated-authority-readonly-20261201]
@@ -22,58 +22,23 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Enable only existing Writer Shadow after pinned seed and repair-owner checks
+      - name: Register explicitly approved PREVIEW and PRODUCTION Reader versions at 0%
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {createHash} from 'node:crypto';
-          import {isDeepStrictEqual} from 'node:util';
-          import {activeWriters1521,preparedModuleHashes1521,patchCuratedCrossCacheAck1521} from './scripts/lib/curated-active-writers-1521.mjs';
-          import {assertCuratedStage1521 as stage,sqlStages1521 as sql} from './scripts/lib/curated-cutover-plan-1521.mjs';
+          import {activeWriters1521,preparedModuleHashes1521} from './scripts/lib/curated-active-writers-1521.mjs';
           import {bindings477} from './scripts/verify-477-curated-active-writer-gate.mjs';
           import {sameStagedWorkerRuntime660} from './scripts/lib/owner-follow-general660.mjs';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
           const token=process.env.CF_TOKEN;
           assert(token&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_RUN_ATTEMPT==='1');
-          const db='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
-          const queryPath='/d1/database/'+db+'/query';
-          const catalogQuery="SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE (tbl_name IN ('tracks','curated_picks','track_stats') AND type IN ('table','index','trigger')) OR (type='trigger' AND (LOWER(sql) LIKE '%curated_picks%' OR LOWER(sql) LIKE '%tracks%')) ORDER BY type,name";
-          const baseline='7b3f779af0fe97dc96e1ae09bb775832dbcd97c3e74d38bf405d748277b9881d';
-          const targets=activeWriters1521.map((p,i)=>({...p,stage:['PREVIEW','TEST','PRODUCTION'][i],current:['88746c74-249b-44f0-8588-5f8c86871be5','ac1899f1-9e5e-4077-80b9-c0e41f483c5a','1057e79b-ff23-446c-91cf-b4951a716fe0'][i],currentHash:['cc87399fab6416f01cd356ca950e9cdbe88409349dd2fe914eab429f2481478b','897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3','f9a2aed2e140fcd37e0343532e8ff2b8bc10c3f48e9522465756f7ff2da43384'][i],main:['preview-entry.mjs','worker.js','entry.mjs'][i],rateDb:['aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f','31817dbd-d06e-415e-9bc0-5553b0f5dc43','efdba2b4-ddab-43be-aa08-0f211b080622'][i],origin:['https://preview.soridraw.com','https://test.soridraw.com','https://soridraw.com'][i]}));
-          const shadowFlag='SORIDRAW_CURATED_WRITER_SHADOW471';
-          const changed=targets;
-          const exactOff=['11b28f21-3701-4ebf-a4af-0211589afe83','ac1899f1-9e5e-4077-80b9-c0e41f483c5a','ec01ae9b-5293-450c-808b-f224e36b0571'];
-          for(const [i,t] of targets.entries()){t.current=exactOff[i];t.currentHash=preparedModuleHashes1521[t.name];}
           const hash=b=>createHash('sha256').update(b).digest('hex');
           const bytes=m=>Buffer.from(m.content_base64,'base64');
           const path=t=>'/workers/scripts/'+t.name;
-          const upload=t=>'/workers/workers/'+t.name+'/versions?deploy=false';
-          const staged=new Map();
-          async function cf(p,body){
-            if(body){
-              if(p===queryPath)assert(typeof body.sql==='string'&&/^SELECT\b/.test(body.sql)&&!body.sql.includes(';'),'read-only SELECT required');
-              else {
-                const u=targets.find(t=>p===upload(t));
-                if(u){
-                  assert(body.main_module===u.main&&body.bindings.filter(x=>x.type!=='inherit').length===1&&body.bindings.some(x=>x.name===shadowFlag&&x.type==='plain_text'&&x.text==='1'),'only shadow flag addition');
-                  assert(body.bindings.filter(x=>x.type==='inherit').every(x=>x.version_id===u.current),'inherit source drift');
-                }else{
-                  const t=targets.find(t=>p===path(t)+'/deployments');
-                  assert(t&&body.strategy==='percentage'&&body.versions?.length===1&&[t.current,staged.get(t.name)].includes(body.versions[0].version_id)&&body.versions[0].percentage===100,'only exact shadow candidate or rollback');
-                }
-              }
-            }
-            const r=await fetch(root+p,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-            const j=await r.json().catch(()=>null);assert(r.ok&&j?.success===true,'Cloudflare HTTP '+r.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));return j.result;
-          }
-          async function select(statement,params){
-           const a=await cf(queryPath,{sql:statement,...(params?{params}:{})});
-           assert(a?.length===1&&a[0].success===true&&Number(a[0].meta?.rows_written)===0,'read-only SQL failed');return a[0].results;
-          }
           async function active(t){const a=await cf(path(t)+'/deployments?per_page=1');const v=a.deployments?.[0]?.versions;assert(v?.length===1&&Number(v[0].percentage)===100,'unexpected traffic '+t.name);return v[0].version_id;}
-          async function schedule(t){const s=await cf(path(t)+'/schedules');assert(Array.isArray(s.schedules));return s.schedules.map(x=>x.cron).sort();}
           async function snapshot(t,v){
            const [m,b]=await Promise.all([cf(path(t)+'/versions/'+v),cf('/workers/workers/'+t.name+'/versions/'+v+'?include=modules')]);
            assert(m.id===v&&b.id===v,'version identity');const bindings=m.resources?.bindings,runtime=m.resources?.script_runtime,modules=b.modules;
@@ -82,128 +47,47 @@ jobs:
            assert(new Set(bindings.map(x=>x.name)).size===bindings.length,'binding inventory');
            return {bindings,runtime,modules};
           }
-          async function inspectPrepared(){
-           const rows=await select(catalogQuery);
-           const atomic=sql.prepare[2],trigger=rows.find(x=>x.name==='curated1521_atomic_delete');
-           assert(trigger?.type==='trigger'&&trigger.sql===atomic,'atomic delete definition drift');
-           const columns=new Set();
-           const original=rows.filter(x=>x.name!=='curated1521_atomic_delete').map(x=>{
-             if(x.type==='table'&&['tracks','curated_picks'].includes(x.name)){
-               const marker=', curated_write_version INTEGER NOT NULL DEFAULT 0';
-               assert(x.sql.split(marker).length===2,'marker drift');columns.add(x.name);return {...x,sql:x.sql.replace(marker,'')};
-             }return x;
-           });
-           assert(columns.size===2&&hash(JSON.stringify(original)+'\n')===baseline,'prepared catalog drift');
-           const parked=await select("SELECT EXISTS(SELECT 1 FROM curated_picks WHERE collection_key='soridraw' AND curated_write_version<0) AS parked");
-           assert(parked.length===1&&parked[0].parked===0,'negative marker found');
-           return {trackColumnExact:true,pickColumnExact:true,atomicDeleteExact:true,negativeMarkerFound:false,guards:'absent'};
-          }
           function bindingCheck(t,b,shadow=false){return bindings477({bindings:b},{name:t.stage,worker:t.name,rateDb:t.rateDb},{shadow});}
           function moduleHash(s,t){const m=s.modules.filter(x=>x.name===t.module);assert(m.length===1);return hash(bytes(m[0]));}
           function normalized(bs){return bs.map(b=>{const c={...b};if(c.type==='d1'){const ids=[c.id,c.database_id,c.uuid].filter(x=>x!==undefined);assert(ids.length&&ids.every(x=>x===ids[0]));delete c.database_id;delete c.uuid;c.id=ids[0];}if(c.type==='plain_text'&&c.value!==undefined){assert(c.text===undefined||c.text===c.value);c.text=c.value;delete c.value;}return c;}).sort((a,b)=>a.name.localeCompare(b.name));}
           
           function moduleInventory(s){return s.modules.map(m=>[m.name,hash(bytes(m))]).sort();}
-          function verifyShadow(t,o,n){
-           assert.equal(moduleHash(o,t),preparedModuleHashes1521[t.name]);
-           assert.deepEqual(moduleInventory(o),moduleInventory(n),'module drift');
-           assert(sameStagedWorkerRuntime660(o.runtime,n.runtime),'runtime drift');
-           const expected=o.bindings.filter(b=>b.name!==shadowFlag).concat({name:shadowFlag,type:'plain_text',text:'1'});
-           assert.deepEqual(normalized(n.bindings),normalized(expected),'unexpected binding delta');
-           bindingCheck(t,n.bindings,true);
+          
+          const sourceVersions=['5429ef39-5fa4-4675-8b97-341ba9e4f98a','fc9763d0-017e-4865-a172-ff92881de41e','10c309f9-46e1-4ddf-932c-8eedf55f1c51'];
+          const targets=activeWriters1521.map((t,i)=>({...t,stage:['PREVIEW','TEST','PRODUCTION'][i],current:sourceVersions[i],main:['preview-entry.mjs','worker.js','entry.mjs'][i]})).filter(t=>t.stage!=='TEST');
+          const readerNames=['SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
+          const upload=t=>'/workers/workers/'+t.name+'/versions?deploy=false';
+          async function cf(p,body){
+           if(body) {
+             const target=targets.find(t=>p===upload(t));assert(target,'only inactive uploads are approved in this job');
+             assert.equal(body.main_module,target.main);
+             assert.deepEqual(body.bindings.filter(b=>b.type!=='inherit').map(b=>[b.name,b.type,b.text]).sort(),readerNames.map(name=>[name,'plain_text','1']).sort());
+             assert(body.bindings.filter(b=>b.type==='inherit').every(b=>b.version_id===target.current));
+           }
+           const r=await fetch(root+p,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+           const j=await r.json().catch(()=>null);assert(r.ok&&j?.success===true,'Cloudflare HTTP '+r.status+' '+JSON.stringify(j?.errors?.map(x=>x.code)||[]));return j.result;
           }
-          async function settingsCheck(t,s,shadow){
+          for(const t of targets){
+           assert.equal(await active(t),t.current);
+           const activeVersion=await snapshot(t,t.current);
+           bindingCheck(t,activeVersion.bindings,true);
+           assert.equal(moduleHash(activeVersion,t),preparedModuleHashes1521[t.name]);
            const settings=await cf(path(t)+'/settings');
-           assert.deepEqual(normalized(settings.bindings),normalized(s.bindings),'settings drift '+t.name);
-           return bindingCheck(t,settings.bindings,shadow);
+           assert.deepEqual(normalized(settings.bindings),normalized(activeVersion.bindings));
+           const flags=readerNames.map(name=>({name,type:'plain_text',text:'1'}));
+           const inherited=activeVersion.bindings.filter(b=>!readerNames.includes(b.name));
+           const staged=await cf(upload(t),{
+             main_module:t.main,compatibility_date:activeVersion.runtime.compatibility_date,
+             compatibility_flags:activeVersion.runtime.compatibility_flags??[],
+             annotations:{'workers/message':'APP1521 Reader candidate; activation remains separately gated'},
+             bindings:inherited.map(b=>({name:b.name,type:'inherit',version_id:t.current})).concat(flags),modules:activeVersion.modules,
+           });
+           assert(typeof staged.id==='string'&&staged.id!==t.current);
+           const candidate=await snapshot(t,staged.id);
+           assert.deepEqual(moduleInventory(candidate),moduleInventory(activeVersion));
+           assert(sameStagedWorkerRuntime660(activeVersion.runtime,candidate.runtime));
+           assert.deepEqual(normalized(candidate.bindings),normalized(inherited.concat(flags)));
+           assert.equal(await active(t),t.current,'traffic changed while staging');
+           console.log('APP1521_READER_STAGED='+JSON.stringify({stage:t.stage,version:staged.id,rollback:t.current,traffic:0}));
           }
-          async function allActive(expected){for(const t of targets)assert.equal(await active(t),expected.get(t.name),'active drift '+t.name);}
-          async function readObject(bucket,key,allowMissing=false){
-           const r=await fetch(root+'/r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key),{redirect:'error',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
-           if(allowMissing&&r.status===404)return null;
-           assert(r.ok&&r.headers.get('etag'),'derived object missing '+bucket);
-           return r.json();
-          }
-          async function verifySeed(){
-           const now=Date.now();
-           const rows=await select("SELECT cp.track_id,cp.curator_role,cp.sort_order,cp.starts_at,cp.ends_at,cp.updated_at,t.is_public,t.status,t.title AS track_title FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id WHERE cp.collection_key='soridraw' AND (cp.starts_at IS NULL OR cp.starts_at<=?) AND (cp.ends_at IS NULL OR cp.ends_at>?) ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40",[now,now]);
-           const ids=rows.map(x=>x.track_id);
-           const visible=rows.filter(x=>Number(x.is_public)===1&&String(x.status).toLowerCase()==='published').map(x=>[x.track_id,x.track_title]);
-           for(const bucket of ['soridraw-profile-media-preview','soridraw-profile-media-production-curated']){
-             const o=await readObject(bucket,'internal/explore/curated-v307/soridraw-40.json');
-             assert(o.schemaVersion===1&&o.collection==='soridraw'&&o.payload?.ok===true,'legacy object shape');
-             assert.deepEqual(o.memberIds,ids,'legacy membership drift '+bucket);
-             assert.deepEqual(o.payload.data.items.map(x=>[x.track?.id,x.track?.title]),visible,'legacy parity drift '+bucket);
-           }
-           const shared=await readObject('soridraw-profile-media','internal/explore/shared-curated-v466/soridraw-40.json',true);
-           if(shared){
-             assert(shared.schemaVersion===466&&shared.collection==='soridraw'&&shared.payload?.ok===true,'shared object shape');
-             assert.deepEqual(shared.memberIds,ids,'shared membership drift, repair needed before shadow');
-             assert.deepEqual(shared.payload.data.items.map(x=>[x.track?.id,x.track?.title]),visible,'shared parity drift, repair needed before shadow');
-             assert.deepEqual(shared.rowVersions,rows.map(x=>[String(x.track_id).trim(),Number(x.updated_at||0),String(x.curator_role||''),Number(x.sort_order||0),x.starts_at??null,x.ends_at??null]),'shared row versions drift');
-           }
-           console.log('APP1521_SHADOW_SEED_PASS count='+visible.length+' shared='+Boolean(shared));
-          }
-          const expected=new Map(targets.map(t=>[t.name,t.current]));
-          const old=new Map(),fresh=new Map();
-          await allActive(expected);
-          const prepared=await inspectPrepared();
-          await verifySeed();
-          const records=[];
-          for(const t of targets){
-           const o=await snapshot(t,t.current);
-           assert.equal(moduleHash(o,t),t.currentHash);
-           const binding=await settingsCheck(t,o,false);
-           old.set(t.name,{...o,schedules:await schedule(t)});
-           records.push({name:t.name,version:t.current,singleActive:true,activeModuleSha256:t.currentHash,sharedReader:false,readyFlag:false,writerShadow:false,shadowBindingsVerified:true,rateId:binding.rateId,cacheName:binding.cacheName});
-          }
-          assert(new Set(records.map(x=>x.rateId)).size===3&&new Set(records.map(x=>x.cacheName)).size===3);
-          const preview=old.get(targets[0].name).bindings.find(x=>x.name==='EXPLORE_LIKE_BATCH_SCHEDULER');
-          const alias=old.get(targets[2].name).bindings.find(x=>x.name==='RELEASE_SHARED_LIKE_SCHEDULER');
-          assert(alias?.script_name===targets[0].name&&(preview.namespace_id&&alias.namespace_id?preview.namespace_id===alias.namespace_id:preview.class_name==='ExploreLikeBatchScheduler103'&&alias.class_name===preview.class_name),'repair namespace mismatch');
-          stage('enableShadow',{databaseId:db,originalSchemaCompatible:true,...prepared,workers:records,productionCuratedSeedVerified:true});
-          console.log('APP1521_SHADOW_PREFLIGHT=PASS');
-          for(const t of targets){
-           await allActive(expected);
-           const o=old.get(t.name);
-           const payload={main_module:t.main,compatibility_date:o.runtime.compatibility_date,compatibility_flags:o.runtime.compatibility_flags??[],annotations:{'workers/tag':'app1521-shadow-only','workers/message':'APP1521 writer shadow only; legacy readers remain OFF for v466'},bindings:o.bindings.filter(b=>b.name!==shadowFlag).map(b=>({name:b.name,type:'inherit',version_id:t.current})).concat({name:shadowFlag,type:'plain_text',text:'1'}),modules:o.modules};
-           const v=(await cf(upload(t),payload)).id;
-           assert(/^[a-f0-9-]{36}$/.test(v)&&v!==t.current);
-           staged.set(t.name,v);
-           console.log('APP1521_SHADOW_INACTIVE_REGISTERED='+JSON.stringify({worker:t.name,version:v,rollback:t.current}));
-           const n=await snapshot(t,v);
-           verifyShadow(t,o,n);
-           fresh.set(t.name,n);
-           assert.deepEqual(await schedule(t),o.schedules);
-           await allActive(expected);
-          }
-          const attempted=[];
-          try{
-           for(const t of targets){
-             await allActive(expected);
-             const v=staged.get(t.name),o=old.get(t.name),n=fresh.get(t.name);
-             verifyShadow(t,o,await snapshot(t,v));
-             assert.deepEqual(await schedule(t),o.schedules);
-             attempted.push(t);
-             await cf(path(t)+'/deployments',{strategy:'percentage',versions:[{version_id:v,percentage:100}],annotations:{'workers/message':'APP1521 shadow only; shared Reader and ready remain OFF'}});
-             expected.set(t.name,v);
-             await allActive(expected);
-             verifyShadow(t,o,await snapshot(t,v));
-             await settingsCheck(t,n,true);
-             assert.deepEqual(await schedule(t),o.schedules);
-             console.log('APP1521_SHADOW_ACTIVE='+JSON.stringify({worker:t.name,version:v,rollback:t.current,shadow:true,reader:false}));
-           }
-           await allActive(expected);await inspectPrepared();
-          }catch(e){
-           console.error('APP1521_SHADOW_SWITCH_FAILURE='+String(e?.message).slice(0,300));
-           for(const t of [...attempted].reverse()){
-             const v=await active(t);
-             if(v===staged.get(t.name)){
-               await cf(path(t)+'/deployments',{strategy:'percentage',versions:[{version_id:t.current,percentage:100}],annotations:{'workers/message':'APP1521 shadow rollback; prepared schema retained'}});
-               assert.equal(await active(t),t.current);
-               console.log('APP1521_SHADOW_ROLLBACK='+t.name);
-             }else assert.equal(v,t.current,'concurrent deployment; stop rollback');
-           }
-           throw e;
-          }
-          console.log('APP1521_SHADOW_ONLY_PASS ENFORCE=0 READER=0 D1_WRITES=0 R2_WRITES=0 HOSTING=0 DELIVERY=UNVERIFIED');
           NODE

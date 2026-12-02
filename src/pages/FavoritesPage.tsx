@@ -1953,20 +1953,22 @@ export default function FavoritesPage({
     if (!pending || !user?.uid || Object.keys(pending.updates || {}).length === 0) return;
 
     clearFavoriteDetailFlushTimer();
-    if (favoriteDetailDraftPersistInFlightRef.current) {
-      await favoriteDetailDraftPersistInFlightRef.current;
-    }
-    const stored = await readMusicNoteDetailDraft(user.uid, pending.songId);
-    if (stored?.storageConflict || detailDraftStorageConflictsRef.current.has(draftConflictKey(user.uid, pending.songId)) ||
-        (stored?.lyricExpectedFingerprint !== undefined && pending.lyricExpectedFingerprint !== stored.lyricExpectedFingerprint)) {
-      markDetailDraftStorageConflict(user.uid, pending.songId);
-      return;
-    }
-    favoriteDetailPendingPatchRef.current = null;
-    setFavoriteDetailSaveStatus('saving');
-
     const task = (async () => {
       try {
+        if (favoriteDetailDraftPersistInFlightRef.current) {
+          await favoriteDetailDraftPersistInFlightRef.current;
+        }
+        const stored = await readMusicNoteDetailDraft(user.uid, pending.songId);
+        if (stored?.storageConflict || detailDraftStorageConflictsRef.current.has(draftConflictKey(user.uid, pending.songId)) ||
+            (stored?.lyricExpectedFingerprint !== undefined && pending.lyricExpectedFingerprint !== stored.lyricExpectedFingerprint)) {
+          markDetailDraftStorageConflict(user.uid, pending.songId);
+          return;
+        }
+        // The single in-flight owner is established before the local read.
+        // A newer edit arriving during that read remains pending.
+        if (favoriteDetailPendingPatchRef.current !== pending || auth.currentUser?.uid !== user.uid) return;
+        favoriteDetailPendingPatchRef.current = null;
+        setFavoriteDetailSaveStatus('saving');
         let committedUpdates=pending.updates;
         if(pending.lyricExpectedFingerprint!==undefined){
           const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint);
@@ -4805,7 +4807,7 @@ updates: committedUpdates,
     const id=getFavoriteDocumentId(source);
     const expected=musicNoteLyricFingerprint(source);
     const stillOpen=()=>auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===request&&getFavoriteDocumentId(noteLyricSelectedRef.current)===id;
-    if(!id||!stillOpen()||noteLyricConflictRef.current===id)throw new Error('music-note-lyric-target-unavailable');
+    if(!id||!stillOpen()||noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)))throw new Error('music-note-lyric-target-unavailable');
     if(favoriteDetailFlushInFlightRef.current)await favoriteDetailFlushInFlightRef.current;
     if(!stillOpen()||musicNoteLyricFingerprint(noteLyricSelectedRef.current)!==expected)throw new Error('music-note-lyric-concurrent-change');
     // Preserve the existing page-exit batch and the original server baseline.
@@ -4843,7 +4845,7 @@ updates: committedUpdates,
     const uid=String(user?.uid||'');
     if(!source||!uid||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing)return;
     const id=getFavoriteDocumentId(source),request=favoriteDetailOpenRequestRef.current;
-    if(noteLyricConflictRef.current===id){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
+    if(noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id))){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
     const view=readNoteLyricView(source,slot),other=readNoteLyricView(source,slot==='korean'?'english':'korean');
     const target=(requested||view.entry.lang) as LanguageCode;
     const korean=noteKoreanSource(source);
@@ -4875,7 +4877,7 @@ updates: committedUpdates,
   const startNoteLyricEdit=(slot:MusicNoteLyricSlot)=>{
     const source=noteLyricSelectedRef.current;
     if(!source||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing)return;
-    if(noteLyricConflictRef.current===getFavoriteDocumentId(source)){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
+    if(noteLyricConflictRef.current===getFavoriteDocumentId(source)||detailDraftStorageConflictsRef.current.has(draftConflictKey(String(user?.uid||''),getFavoriteDocumentId(source)))){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
     const view=readNoteLyricView(source,slot);
     const initialText=normalizeFavoriteLyricsForDisplay(view.entry.text);
     noteLyricEditorRef.current={source,slot,visible:{...view.entry},initialText,key:view.key,request:favoriteDetailOpenRequestRef.current};

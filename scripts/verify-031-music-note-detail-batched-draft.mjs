@@ -26,7 +26,7 @@ assert(page.includes('registerPageSyncHandler'), 'page sync coordinator registra
 assert(page.includes("prompt: catalogSummary ? prev.prompt"), 'catalog summary prompt preservation missing');
 assert(page.includes('favoriteEditorReadySongIdRef.current === selectedSongId'), 'same-song editor reinit guard missing');
 assert(page.includes('void openFavoriteDetail(song);'), 'Suno URL detail path bypasses hydration');
-assert(page.includes('readMusicNoteDetailDraft(user.uid, sourceId)'), 'IndexedDB draft recovery missing');
+assert(page.includes('inspectMusicNoteDetailDraft(uid,sourceId)'), 'IndexedDB draft recovery missing');
 assert(page.includes('favoriteDetailServerBaselineRef.current = { songId: sourceId, data: hydrated };'), 'hydrated server baseline missing');
 
 const memo = block('  const saveMusicNoteMemo = async', '\n\n  const copyTextWithFallback');
@@ -85,8 +85,8 @@ const flush = block('  const flushFavoriteDetailPendingPatch = async', '\n\n  co
 assert(flush.includes('await updateFavorite(pending.songId, pending.updates);'), 'single batched Firestore flush missing');
 assert(flush.includes('await patchMusicNoteDetailCache({'), 'detail cache is not updated after successful flush');
 assert(flush.includes('await clearMusicNoteDetailDraft'), 'successful flush does not clear recovery draft');
-assert(flush.includes('withMusicNoteDraftLock(uid') && queue.includes('withMusicNoteDraftLock(uid'), 'admission and settlement must share the same lock');
-assert(queue.indexOf('requireMusicNoteDraftStored(result)') < queue.indexOf('favoriteDetailPendingPatchRef.current = pending;'), 'unavailable storage must not admit a memory-only successor');
+assert(flush.includes('withMusicNoteDraftLock(uid, id') && queue.includes('withMusicNoteDraftLock(uid, safeSongId'), 'admission and settlement must share the same song lock');
+assert(queue.indexOf('requireMusicNoteDraftStored(result)') < queue.indexOf('favoriteDetailPendingPatchRef.current.set(uid,safeSongId,pending);'), 'unavailable storage must not admit a memory-only successor');
 
 assert(draft.includes("indexedDB.open(DB_NAME, DB_VERSION)"), 'detail draft is not IndexedDB-backed');
 assert(draft.includes('mergeMusicNoteDetailDraft'), 'detail draft merge helper missing');

@@ -17,13 +17,17 @@ const single=pageSource.slice(pageSource.indexOf('const flushFavoriteDetailPendi
 const all=pageSource.slice(pageSource.indexOf('const flushAllMusicNoteLocalChangesForPageExit'),pageSource.indexOf('// Stage414:'));
 const queue=pageSource.slice(pageSource.indexOf('const queueFavoriteDetailPatch = async'),pageSource.indexOf('const flushAllMusicNoteLocalChangesForPageExit'));
 for(const block of [single,all]){
- assert(block.includes('withMusicNoteDraftLock(uid'));
+ assert(block.includes('withMusicNoteDraftLock(uid,'));
  assert(block.indexOf('await requireCurrentMusicNoteDraft(')>=0 && block.indexOf('await requireCurrentMusicNoteDraft(')<block.indexOf('await updateFavorite('));
 }
 assert.match(pageSource,/clearMusicNoteDetailDraft\(uid, draft.sourceId, stored\)/);
 assert.match(pageSource,/storedDraft: recovered/);
-assert(queue.includes('withMusicNoteDraftLock(uid'));
-assert(queue.indexOf('requireMusicNoteDraftStored(result)')>=0 && queue.indexOf('requireMusicNoteDraftStored(result)')<queue.indexOf('favoriteDetailPendingPatchRef.current = pending;'));
+assert.match(queue,/favoriteDetailPendingPatchRef\.current\.get\(uid,safeSongId\)/);
+assert.match(queue,/favoriteDetailPendingPatchRef\.current\.set\(uid,safeSongId,pending\)/);
+assert.match(single,/if\(!stored\)\{[\s\S]*deleteExact\(uid,id,pending\);[\s\S]*requireDraftRefreshAfterMissing\(uid,id\)/);
+assert.match(pageSource,/verified\.status!=='ready'\|\|verified\.draft/);
+assert(queue.includes('withMusicNoteDraftLock(uid, safeSongId'));
+assert(queue.indexOf('requireMusicNoteDraftStored(result)')>=0 && queue.indexOf('requireMusicNoteDraftStored(result)')<queue.indexOf('favoriteDetailPendingPatchRef.current.set(uid,safeSongId,pending);'));
 assert.match(pageSource,/await queueFavoriteDetailPatch\(id,patch,guardedFingerprint\);[\s\S]*applyCommittedNoteLyricFields\(id,patch,false\)/);
 const require=createRequire(join(process.env.RUNNER_TEMP,'app511-guarded-draft-qa','package.json'));
 const {chromium}=require('playwright-core');
@@ -127,34 +131,34 @@ try{
  const tabB=await ctx.newPage(); await tabB.goto(origin+'/');
  const uid='audit-owner';
  const a=await page.evaluate(async uid=>{
-  const n=await import('/new.js'); await n.withMusicNoteDraftLock(uid,()=>n.writeMusicNoteDetailDraft(uid,'ordinary',1,{memo:'A'}));
+  const n=await import('/new.js'); await n.withMusicNoteDraftLock(uid,'ordinary',()=>n.writeMusicNoteDetailDraft(uid,'ordinary',1,{memo:'A'}));
   return n.readMusicNoteDetailDraft(uid,'ordinary');
  },uid);
  await tabB.evaluate(async ({uid,a})=>{
-  const n=await import('/new.js'); const r=await n.withMusicNoteDraftLock(uid,()=>n.writeMusicNoteDetailDraft(uid,'ordinary',1,{memo:'B'},undefined,a));
+  const n=await import('/new.js'); const r=await n.withMusicNoteDraftLock(uid,'ordinary',()=>n.writeMusicNoteDetailDraft(uid,'ordinary',1,{memo:'B'},undefined,a));
   if(r!=='stored')throw Error('B ordinary admission failed');
  },{uid,a});
  const ordinary=await page.evaluate(async ({uid,a})=>{
-  const n=await import('/new.js'); const cleared=await n.withMusicNoteDraftLock(uid,()=>n.clearMusicNoteDetailDraft(uid,'ordinary',a));
+  const n=await import('/new.js'); const cleared=await n.withMusicNoteDraftLock(uid,'ordinary',()=>n.clearMusicNoteDetailDraft(uid,'ordinary',a));
   return {cleared,row:await n.readMusicNoteDetailDraft(uid,'ordinary')};
  },{uid,a});
  assert.equal(ordinary.cleared,'stale');assert.equal(ordinary.row.updates.memo,'B');
  const ga=await page.evaluate(async uid=>{
-  const n=await import('/new.js'); await n.withMusicNoteDraftLock(uid,()=>n.writeMusicNoteDetailDraft(uid,'guard',2,{lyrics:{korean:'A'}},'same-fp'));
+  const n=await import('/new.js'); await n.withMusicNoteDraftLock(uid,'guard',()=>n.writeMusicNoteDetailDraft(uid,'guard',2,{lyrics:{korean:'A'}},'same-fp'));
   return n.readMusicNoteDetailDraft(uid,'guard');
  },uid);
  await tabB.evaluate(async ({uid,ga})=>{
-  const n=await import('/new.js'); n.requireMusicNoteDraftStored(await n.withMusicNoteDraftLock(uid,()=>n.writeMusicNoteDetailDraft(uid,'guard',2,{lyrics:{korean:'B'}},'same-fp',ga)));
+  const n=await import('/new.js'); n.requireMusicNoteDraftStored(await n.withMusicNoteDraftLock(uid,'guard',()=>n.writeMusicNoteDetailDraft(uid,'guard',2,{lyrics:{korean:'B'}},'same-fp',ga)));
  },{uid,ga});
  const stale=await page.evaluate(async ({uid,ga})=>{
   const n=await import('/new.js');let calls=0;
-  try{await n.withMusicNoteDraftLock(uid,async()=>{await n.requireCurrentMusicNoteDraft(uid,'guard',ga);calls++})}catch(e){if(!String(e).includes('draft-storage-conflict'))throw e}
+  try{await n.withMusicNoteDraftLock(uid,'guard',async()=>{await n.requireCurrentMusicNoteDraft(uid,'guard',ga);calls++})}catch(e){if(!String(e).includes('draft-storage-conflict'))throw e}
   return {calls,row:await n.readMusicNoteDetailDraft(uid,'guard')};
  },{uid,ga});
  assert.equal(stale.calls,0);assert.equal(stale.row.updates.lyrics.korean,'B');
  await page.evaluate(async uid=>{
   const n=await import('/new.js');window.started=false;window.releaseSettlement=null;
-  window.settlement=n.withMusicNoteDraftLock(uid,async()=>{
+  window.settlement=n.withMusicNoteDraftLock(uid,'guard',async()=>{
     const stored=await n.readMusicNoteDetailDraft(uid,'guard');
     await n.requireCurrentMusicNoteDraft(uid,'guard',stored);
     window.started=true;
@@ -165,7 +169,7 @@ try{
  await page.waitForFunction(()=>window.started===true);
  await tabB.evaluate(async uid=>{
   const n=await import('/new.js');window.admitted=false;window.failed=false;
-  window.admission=n.withMusicNoteDraftLock(uid,async()=>{
+  window.admission=n.withMusicNoteDraftLock(uid,'guard',async()=>{
    const put=IDBObjectStore.prototype.put;
    IDBObjectStore.prototype.put=function(){throw new DOMException('synthetic quota','QuotaExceededError')};
    try{const result=await n.writeMusicNoteDetailDraft(uid,'guard',3,{memo:'unaccepted successor'},'new-fp');n.requireMusicNoteDraftStored(result);window.admitted=true}
@@ -173,6 +177,13 @@ try{
   }).catch(e=>{if(!String(e).includes('draft-storage-unavailable'))throw e;window.failed=true});
  },uid);
  assert.equal(await tabB.evaluate(()=>window.admitted),false);
+ // Song B must finish local admission before song A's simulated server ACK.
+ const independent=await tabB.evaluate(async uid=>{
+  const n=await import('/new.js');
+  const result=await n.withMusicNoteDraftLock(uid,'other-song',()=>n.writeMusicNoteDetailDraft(uid,'other-song',1,{memo:'independent B'}));
+  return {result,row:await n.readMusicNoteDetailDraft(uid,'other-song')};
+ },uid);
+ assert.equal(independent.result,'stored');assert.equal(independent.row.updates.memo,'independent B');
  await page.evaluate(async()=>{window.releaseSettlement();await window.settlement});
  const failed=await tabB.evaluate(async uid=>{
   await window.admission;const n=await import('/new.js');
@@ -180,10 +191,31 @@ try{
  },uid);
  assert.deepEqual(failed,{admitted:false,failed:true,row:null});
  const retry=await tabB.evaluate(async uid=>{
-  const n=await import('/new.js');await n.withMusicNoteDraftLock(uid,async()=>n.requireMusicNoteDraftStored(await n.writeMusicNoteDetailDraft(uid,'guard',3,{memo:'retry'},'new-fp')));
+  const n=await import('/new.js');await n.withMusicNoteDraftLock(uid,'guard',async()=>n.requireMusicNoteDraftStored(await n.writeMusicNoteDetailDraft(uid,'guard',3,{memo:'retry'},'new-fp')));
   return n.readMusicNoteDetailDraft(uid,'guard');
  },uid);
  assert.equal(retry.updates.memo,'retry');
+ const otherTabAck=await page.evaluate(async ({uid,retry})=>{
+  const n=await import('/new.js');await n.withMusicNoteDraftLock(uid,'guard',()=>n.clearMusicNoteDetailDraft(uid,'guard',retry));
+  return n.inspectMusicNoteDetailDraft(uid,'guard');
+ },{uid,retry});
+ assert.deepEqual(otherTabAck,{status:'ready',draft:null});
+ const absent=await tabB.evaluate(async ({uid,retry})=>{
+  const n=await import('/new.js');return n.withMusicNoteDraftLock(uid,'guard',()=>n.requireCurrentMusicNoteDraft(uid,'guard',retry));
+ },{uid,retry});
+ assert.equal(absent,null,'another tab cleanup is not a conflict or ACK');
+ const aba=await page.evaluate(async uid=>{
+  const n=await import('/new.js'),index=new n.MusicNoteSongWorkIndex();
+  const put=async(id,patch)=>n.withMusicNoteDraftLock(uid,id,async()=>{
+   const previous=index.get(uid,id);
+   n.requireMusicNoteDraftStored(await n.writeMusicNoteDetailDraft(uid,id,1,{...previous?.updates,...patch},undefined,previous));
+   index.set(uid,id,await n.readMusicNoteDetailDraft(uid,id));
+  });
+  await put('memo-a',{memo:'first A',prompt:'keep'});await put('memo-b',{memo:'B'});await put('memo-a',{memo:'second A'});
+  return {a:await n.readMusicNoteDetailDraft(uid,'memo-a'),b:await n.readMusicNoteDetailDraft(uid,'memo-b'),ids:index.ids(uid)};
+ },uid);
+ assert.equal(aba.a.updates.memo,'second A');assert.equal(aba.a.updates.prompt,'keep');assert.equal(aba.b.updates.memo,'B');assert.deepEqual(aba.ids,['memo-a','memo-b']);
+ console.log('SONG_SCOPED_ADMISSION_ABA_AND_ALREADY_ABSENT=PASS');
  console.log('TWO_TAB_EXACT_ACK_STALE_GUARDED_SETTLEMENT_AND_UNAVAILABLE_ADMISSION=PASS');
  console.log('APP377_GUARDED_DRAFT_ROLLBACK_CHROMIUM=PASS; REAL_INDEXEDDB; EXACT_OLD_MODULE; NO_USER_DATA_OR_LIVE_NETWORK');
 } finally {await browser.close()}

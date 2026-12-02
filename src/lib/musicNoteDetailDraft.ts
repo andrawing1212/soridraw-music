@@ -22,14 +22,14 @@ type DraftPair = { legacy?: MusicNoteDetailPendingDraft; guarded?: GuardedEnvelo
 export type MusicNoteDraftWriteResult = 'stored' | 'conflict' | 'unavailable';
 export type MusicNoteDraftClearResult = 'cleared' | 'stale' | 'unavailable';
 
-// One browser-origin/UID owner for admission and settlement. The lock is
+// One browser-origin/UID/song owner for admission and settlement. The lock is
 // released automatically on tab close. No polling or server-side lease.
 // Never pretend that a browser without Web Locks can serialize two tabs.
-export const withMusicNoteDraftLock = <T>(uid: string, work: () => Promise<T>): Promise<T> => {
-  if (!uid || typeof navigator === 'undefined' || !navigator.locks) {
+export const withMusicNoteDraftLock = <T>(uid: string, sourceId: string, work: () => Promise<T>): Promise<T> => {
+  if (!uid || !sourceId || typeof navigator === 'undefined' || !navigator.locks) {
     return Promise.reject(new Error('music-note-draft-lock-unavailable'));
   }
-  return navigator.locks.request('soridraw:music-note-detail:'+uid, {mode:'exclusive'}, work);
+  return navigator.locks.request('soridraw:music-note-detail:'+JSON.stringify([uid, sourceId]), {mode:'exclusive'}, work);
 };
 
 export const requireMusicNoteDraftStored = (result: MusicNoteDraftWriteResult): void => {
@@ -165,19 +165,31 @@ const visibleDraft = (pair: DraftPair): MusicNoteDetailPendingDraft | null => {
   return draft ? { ...draft, ...(pairHasConflict(pair) ? { storageConflict: true as const } : {}) } : null;
 };
 
-export const readMusicNoteDetailDraft = async (uid: string, sourceId: string): Promise<MusicNoteDetailPendingDraft | null> => {
+export type MusicNoteDraftInspection = {status:'ready'; draft:MusicNoteDetailPendingDraft|null} | {status:'unavailable'};
+
+// A committed, empty local read is not a storage error. Do not conflate
+// another tab's cleanup with an unavailable database or an aborted migration.
+export const inspectMusicNoteDetailDraft = async (uid: string, sourceId: string): Promise<MusicNoteDraftInspection> => {
   const safeUid = String(uid || '').trim();
   const safeSourceId = String(sourceId || '').trim();
-  if (!safeUid || !safeSourceId) return null;
-  return withDraftStore<MusicNoteDetailPendingDraft | null>(null,
-    async store => visibleDraft(await loadPair(store, safeUid, safeSourceId)),
-    draft => draft ? { ...draft, storageConflict: true } : null);
+  if (!safeUid || !safeSourceId) return {status:'unavailable'};
+  return withDraftStore<MusicNoteDraftInspection>({status:'unavailable'},
+    async store => ({status:'ready',draft:visibleDraft(await loadPair(store,safeUid,safeSourceId))}));
 };
 
-// Caller holds withMusicNoteDraftLock across this exact check and settlement.
-export const requireCurrentMusicNoteDraft = async (uid: string, sourceId: string, expected: DraftSnapshot): Promise<MusicNoteDetailPendingDraft> => {
-  const stored = await readMusicNoteDetailDraft(uid, sourceId);
-  if (!stored || stored.storageConflict || !sameMusicNoteDraft(stored, expected)) throw new Error('music-note-draft-storage-conflict');
+export const readMusicNoteDetailDraft = async (uid: string, sourceId: string): Promise<MusicNoteDetailPendingDraft | null> => {
+  const result=await inspectMusicNoteDetailDraft(uid,sourceId);
+  return result.status==='ready' ? result.draft : null;
+};
+
+// Caller holds the same UID/song lock across this exact check and settlement.
+// Null means no pending row was observed, NOT a server ACK.
+export const requireCurrentMusicNoteDraft = async (uid: string, sourceId: string, expected: DraftSnapshot): Promise<MusicNoteDetailPendingDraft|null> => {
+  const result=await inspectMusicNoteDetailDraft(uid,sourceId);
+  if(result.status==='unavailable')throw new Error('music-note-draft-storage-unavailable');
+  const stored=result.draft;
+  if(!stored)return null;
+  if(stored.storageConflict || !sameMusicNoteDraft(stored,expected))throw new Error('music-note-draft-storage-conflict');
   return stored;
 };
 
@@ -275,3 +287,18 @@ export const mergeMusicNoteDetailDraft = (base: any, updates: Record<string, any
   ...(updates?.lyrics ? { lyrics: { ...(base?.lyrics || {}), ...(updates.lyrics || {}) } } : {}),
   ...(updates?.appliedKeywords ? { appliedKeywords: { ...(base?.appliedKeywords || {}), ...(updates.appliedKeywords || {}) } } : {}),
 });
+
+// Local tab state, keyed by both owner and song. No durable data is evicted by
+// switching the active editor; a pending entry is removed only by its owner.
+export class MusicNoteSongWorkIndex<T> {
+  private readonly rows = new Map<string,{uid:string;sourceId:string;value:T}>();
+  private key(uid:string,sourceId:string){return JSON.stringify([uid,sourceId]);}
+  get(uid:string,sourceId:string){return this.rows.get(this.key(uid,sourceId))?.value;}
+  set(uid:string,sourceId:string,value:T){this.rows.set(this.key(uid,sourceId),{uid,sourceId,value});}
+  delete(uid:string,sourceId:string){this.rows.delete(this.key(uid,sourceId));}
+  deleteExact(uid:string,sourceId:string,expected:T){
+    if(this.get(uid,sourceId)===expected)this.delete(uid,sourceId);
+  }
+  ids(uid:string){return [...this.rows.values()].filter(row=>row.uid===uid).map(row=>row.sourceId);}
+  values(uid:string){return [...this.rows.values()].filter(row=>row.uid===uid).map(row=>row.value);}
+}

@@ -124,7 +124,7 @@ import { USER_PROFILE_CACHE_EVENT, readUserProfileCache, writeUserProfileCache }
 import { getMusicNoteDetailSourceVersion, getOrLoadMusicNoteDetail, getOrLoadMusicNoteOriginalRecipe456, patchMusicNoteDetailCache } from '../lib/musicNoteDetailCache';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
-import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, writeMusicNoteDetailDraft, withMusicNoteDraftLock, requireCurrentMusicNoteDraft, requireMusicNoteDraftStored, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
+import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, inspectMusicNoteDetailDraft, writeMusicNoteDetailDraft, withMusicNoteDraftLock, requireCurrentMusicNoteDraft, requireMusicNoteDraftStored, MusicNoteSongWorkIndex, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
 import { flushSoridrawPageSync, registerPageSyncHandler } from '../lib/pageSyncCoordinator';
 
 
@@ -1813,11 +1813,12 @@ export default function FavoritesPage({
   const deleteTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { title: string; korean: string; english: string; prompt: string; isEditing: boolean; activeEditSection: 'title' | 'lyrics-ko' | 'lyrics-en' | 'prompt' | null; foreignTargetLanguage?: string }>>({});
   const favoriteDraftCommitRef = useRef(false);
-  const favoriteDetailPendingPatchRef = useRef<MusicNoteDetailPendingPatch | null>(null);
+  const favoriteDetailPendingPatchRef = useRef(new MusicNoteSongWorkIndex<MusicNoteDetailPendingPatch>());
+  const detailDraftRefreshNeededRef = useRef(new Set<string>());
   const favoriteDetailServerBaselineRef = useRef<{ songId: string; data: any } | null>(null);
   const favoriteDetailFlushTimerRef = useRef<number | null>(null);
-  const favoriteDetailFlushInFlightRef = useRef<Promise<void> | null>(null);
-  const favoriteDetailDraftPersistInFlightRef = useRef<Promise<void> | null>(null);
+  const favoriteDetailFlushInFlightRef = useRef(new MusicNoteSongWorkIndex<Promise<void>>());
+  const favoriteDetailDraftPersistInFlightRef = useRef(new MusicNoteSongWorkIndex<Promise<void>>());
   const [favoriteDetailSaveStatus, setFavoriteDetailSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved'>('idle');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -1943,26 +1944,53 @@ export default function FavoritesPage({
       showFavoriteToast('같은 곡의 임시 저장본이 겹칩니다. 기존 기록을 보호하기 위해 자동 저장을 중단했습니다.');
     }
     detailDraftStorageConflictsRef.current.add(key);
-    noteLyricConflictRef.current = songId;
-    setFavoriteDetailSaveStatus('pending');
+    if (activeFavoriteEditorSongIdRef.current === songId) {
+      noteLyricConflictRef.current = songId;
+      setFavoriteDetailSaveStatus('pending');
+    }
   };
 
-  const flushFavoriteDetailPendingPatch = async (reason: 'idle' | 'detail-close' | 'page-exit' | 'manual' = 'manual') => {
-    if (favoriteDetailFlushInFlightRef.current) return favoriteDetailFlushInFlightRef.current;
-    if (!user?.uid || (!favoriteDetailPendingPatchRef.current && !favoriteDetailDraftPersistInFlightRef.current)) return;
+  const requireDraftRefreshAfterMissing = (uid:string,songId:string) => {
+    // Another tab may have settled or discarded this row. Do not resend it,
+    // claim an ACK, or permanently classify an absent row as a collision.
+    detailDraftStorageConflictsRef.current.delete(draftConflictKey(uid,songId));
+    detailDraftRefreshNeededRef.current.add(draftConflictKey(uid,songId));
+    if(auth.currentUser?.uid===uid){
+      if(activeFavoriteEditorSongIdRef.current===songId)setFavoriteDetailSaveStatus('idle');
+      showFavoriteToast('다른 탭에서 임시 저장 상태가 변경됐습니다. 곡을 다시 열어 최신 내용을 확인해주세요.');
+    }
+  };
+
+  const flushFavoriteDetailPendingPatch = async (reason: 'idle' | 'detail-close' | 'page-exit' | 'manual' = 'manual', sourceId?: string) => {
+    if (!user?.uid) return;
     const uid = user.uid;
+    if (reason === 'page-exit' && !sourceId) {
+      const ids=new Set([...favoriteDetailPendingPatchRef.current.ids(uid),...favoriteDetailDraftPersistInFlightRef.current.ids(uid)]);
+      for(const id of ids)await flushFavoriteDetailPendingPatch(reason,id);
+      return;
+    }
+    const id=String(sourceId||getFavoriteDocumentId(selectedSong)).trim();
+    if(!id)return;
+    const existingTask=favoriteDetailFlushInFlightRef.current.get(uid,id);
+    if(existingTask)return existingTask;
+    if(!favoriteDetailPendingPatchRef.current.get(uid,id)&&!favoriteDetailDraftPersistInFlightRef.current.get(uid,id))return;
     clearFavoriteDetailFlushTimer();
-    // Admission and settlement share the browser lock. A new edit waits for
-    // prior commit/cleanup, then becomes a new durable batch.
-    const task = withMusicNoteDraftLock(uid, async () => {
-      const pending = favoriteDetailPendingPatchRef.current;
+    // Only this song waits for its prior canonical save. Other songs can
+    // admit local drafts immediately, even while the network is stalled.
+    const task = withMusicNoteDraftLock(uid, id, async () => {
+      const pending = favoriteDetailPendingPatchRef.current.get(uid,id);
       if (!pending || auth.currentUser?.uid !== uid || !Object.keys(pending.updates || {}).length) return;
       let canonicalCommitted = false;
       try {
         if (detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, pending.songId))) return;
         const stored = await requireCurrentMusicNoteDraft(uid, pending.songId, pending.storedDraft || pending);
-        if (auth.currentUser?.uid !== uid || favoriteDetailPendingPatchRef.current !== pending) return;
-        setFavoriteDetailSaveStatus('saving');
+        if (auth.currentUser?.uid !== uid || favoriteDetailPendingPatchRef.current.get(uid,id) !== pending) return;
+        if(!stored){
+          favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
+          requireDraftRefreshAfterMissing(uid,id);
+          return;
+        }
+        if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('saving');
         let committedUpdates=pending.updates;
         if(pending.lyricExpectedFingerprint!==undefined){
           const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint);
@@ -2022,20 +2050,20 @@ export default function FavoritesPage({
         }
 
         const cleared = await clearMusicNoteDetailDraft(uid, pending.songId, stored);
-        if (favoriteDetailPendingPatchRef.current === pending) favoriteDetailPendingPatchRef.current = null;
+        favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
         if (cleared !== 'cleared') {
           markDetailDraftStorageConflict(uid, pending.songId);
           return;
         }
-        setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current ? 'pending' : 'saved');
+        if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current.get(uid,id) ? 'pending' : 'saved');
       } catch (error) {
         console.error(`music note detail draft flush failed (${reason})`, error);
         // Exact admitted draft already durable. No stale rewrite on failure.
-        if (canonicalCommitted && favoriteDetailPendingPatchRef.current === pending) favoriteDetailPendingPatchRef.current = null;
+        if (canonicalCommitted) favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
         if (canonicalCommitted || String((error as any)?.message||'').includes('draft-storage-conflict')) {
           markDetailDraftStorageConflict(uid, pending.songId);
         } else {
-          setFavoriteDetailSaveStatus('pending');
+          if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('pending');
           if(String((error as any)?.message||'').includes('music-note-lyric-concurrent-change')){
             noteLyricConflictRef.current=pending.songId;
             showFavoriteToast('다른 기기의 가사와 임시 저장본이 겹칩니다. 기존 가사와 임시 저장본을 보존했습니다.');
@@ -2045,8 +2073,8 @@ export default function FavoritesPage({
     }).catch(error => {
       console.warn('Music Note draft lock unavailable:', error);
       showFavoriteToast('임시 저장본을 안전하게 확인할 수 없어 저장을 중단했습니다.');
-    }).finally(() => { favoriteDetailFlushInFlightRef.current = null; });
-    favoriteDetailFlushInFlightRef.current = task;
+    }).finally(() => { favoriteDetailFlushInFlightRef.current.deleteExact(uid,id,task); });
+    favoriteDetailFlushInFlightRef.current.set(uid,id,task);
     return task;
   };
 
@@ -2123,9 +2151,7 @@ export default function FavoritesPage({
     if (!uid || isMusicNoteSharedView || !Array.isArray(favorites) || favorites.length === 0) return;
     let cancelled = false;
     void (async () => {
-      if (favoriteDetailDraftPersistInFlightRef.current) {
-        await favoriteDetailDraftPersistInFlightRef.current;
-      }
+      // Only committed local drafts are visible; do not wait on a different song.
       const drafts = await listMusicNoteDetailDrafts(uid);
       if (cancelled || drafts.length === 0) return;
       const byId = new Map(favoritesStore.getFavorites().map((song: any) => [getFavoriteDocumentId(song), song]));
@@ -2165,11 +2191,18 @@ export default function FavoritesPage({
     // Pending admission is not saved. Warn while awaiting local durability.
     const warnUnaccepted = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warnUnaccepted);
-    const admission = withMusicNoteDraftLock(uid, async () => {
+    const admission = withMusicNoteDraftLock(uid, safeSongId, async () => {
       if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
-      if (detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, safeSongId))) throw new Error('music-note-draft-storage-conflict');
-      const existing = favoriteDetailPendingPatchRef.current;
-      const prior = existing?.songId === safeSongId ? existing.storedDraft || existing : undefined;
+      const key=draftConflictKey(uid,safeSongId);
+      if(detailDraftRefreshNeededRef.current.has(key))throw new Error('music-note-draft-refresh-required');
+      if (detailDraftStorageConflictsRef.current.has(key)) throw new Error('music-note-draft-storage-conflict');
+      const existing = favoriteDetailPendingPatchRef.current.get(uid,safeSongId);
+      const prior = existing?.storedDraft || existing;
+      if(prior && !await requireCurrentMusicNoteDraft(uid,safeSongId,prior)){
+        if(existing)favoriteDetailPendingPatchRef.current.deleteExact(uid,safeSongId,existing);
+        requireDraftRefreshAfterMissing(uid,safeSongId);
+        throw new Error('music-note-draft-refresh-required');
+      }
       const baselineEntry = favoriteDetailServerBaselineRef.current;
       const currentSong = selectedSong?.id === safeSongId
         ? selectedSong
@@ -2193,8 +2226,8 @@ export default function FavoritesPage({
         const cleared = await clearMusicNoteDetailDraft(uid, safeSongId, prior);
         if (cleared !== 'cleared') throw new Error(cleared === 'stale' ? 'music-note-draft-storage-conflict' : 'music-note-draft-storage-unavailable');
         if (baselineEntry?.songId === safeSongId) syncFavoriteSunoCardMedia(safeSongId, baselineEntry.data);
-        if (existing?.songId === safeSongId) favoriteDetailPendingPatchRef.current = null;
-        setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current ? 'pending' : 'idle');
+        if(existing)favoriteDetailPendingPatchRef.current.deleteExact(uid,safeSongId,existing);
+        if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current.get(uid,safeSongId) ? 'pending' : 'idle');
         clearFavoriteDetailFlushTimer();
       } else {
         const result = await writeMusicNoteDetailDraft(user.uid, safeSongId, baseVersion, updates,pending.lyricExpectedFingerprint,prior);
@@ -2202,8 +2235,8 @@ export default function FavoritesPage({
         // No optimistic success or memory-only pending edit.
         requireMusicNoteDraftStored(result);
         if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
-        favoriteDetailPendingPatchRef.current = pending;
-        setFavoriteDetailSaveStatus('pending');
+        favoriteDetailPendingPatchRef.current.set(uid,safeSongId,pending);
+        if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus('pending');
         syncFavoriteSunoCardMedia(safeSongId, patch);
         scheduleFavoriteDetailFlush();
       }
@@ -2214,40 +2247,39 @@ export default function FavoritesPage({
     }).catch(error => {
       if (auth.currentUser?.uid === uid) {
         if (String((error as any)?.message||'').includes('draft-storage-conflict')) markDetailDraftStorageConflict(uid, safeSongId);
-        else showFavoriteToast('기기에 수정 내용을 저장하지 못했습니다. 저장되지 않았으니 입력 내용을 확인하고 다시 시도해주세요.');
+        else if(!String((error as any)?.message||'').includes('draft-refresh-required'))showFavoriteToast('기기에 수정 내용을 저장하지 못했습니다. 저장되지 않았으니 입력 내용을 확인하고 다시 시도해주세요.');
       }
       throw error;
     }).finally(() => {
       window.removeEventListener('beforeunload', warnUnaccepted);
     });
     const tracked = admission.then(() => {}, () => {});
-    favoriteDetailDraftPersistInFlightRef.current = tracked;
-    void tracked.then(() => {
-      if (favoriteDetailDraftPersistInFlightRef.current === tracked) favoriteDetailDraftPersistInFlightRef.current = null;
-    });
+    favoriteDetailDraftPersistInFlightRef.current.set(uid,safeSongId,tracked);
+    void tracked.then(() => favoriteDetailDraftPersistInFlightRef.current.deleteExact(uid,safeSongId,tracked));
     await admission;
   };
 
   const flushAllMusicNoteLocalChangesForPageExit = async () => {
     if (!user?.uid) return;
     const uid = user.uid;
-    if (favoriteDetailDraftPersistInFlightRef.current) await favoriteDetailDraftPersistInFlightRef.current;
+    await Promise.all(favoriteDetailDraftPersistInFlightRef.current.values(uid));
+    const attempted=new Set(favoriteDetailPendingPatchRef.current.ids(uid));
     await flushFavoriteDetailPendingPatch('page-exit');
-    const stillPendingSongId = favoriteDetailPendingPatchRef.current?.songId || '';
-    let firstError: unknown = stillPendingSongId ? new Error('current detail draft still pending') : null;
+    let firstError: unknown = favoriteDetailPendingPatchRef.current.ids(uid).length ? new Error('current detail draft still pending') : null;
     const drafts = await listMusicNoteDetailDrafts(uid);
     for (const draft of drafts) {
-      if (!draft?.sourceId || draft.sourceId === stillPendingSongId) continue;
+      if (!draft?.sourceId || attempted.has(draft.sourceId) || favoriteDetailPendingPatchRef.current.get(uid,draft.sourceId)) continue;
       if (draft.storageConflict || detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, draft.sourceId))) {
         markDetailDraftStorageConflict(uid, draft.sourceId);
         firstError ||= new Error('music-note-draft-storage-conflict');
         continue;
       }
       try {
-        await withMusicNoteDraftLock(uid, async () => {
+        await withMusicNoteDraftLock(uid, draft.sourceId, async () => {
         if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
         const stored = await requireCurrentMusicNoteDraft(uid, draft.sourceId, draft);
         if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
+        if(!stored)return; // Already absent: do not replay or permanently block.
         let committedUpdates=draft.updates;
         if(draft.lyricExpectedFingerprint!==undefined){
           const committed=await updateFavorite(draft.sourceId,draft.updates,draft.lyricExpectedFingerprint);
@@ -2303,8 +2335,9 @@ updates: committedUpdates,
       count: async () => {
         const drafts = await listMusicNoteDetailDrafts(uid);
         const ids = new Set(drafts.map((draft) => draft.sourceId));
-        const inMemoryPending = favoriteDetailPendingPatchRef.current?.songId;
-        const detailCount = drafts.length + (inMemoryPending && !ids.has(inMemoryPending) ? 1 : 0);
+        for(const id of favoriteDetailPendingPatchRef.current.ids(uid))ids.add(id);
+        for(const id of favoriteDetailDraftPersistInFlightRef.current.ids(uid))ids.add(id);
+        const detailCount = ids.size;
         return detailCount + (isMusicNoteCardStateDirty(uid) ? 1 : 0);
       },
       flush: flushMusicNoteLocalPendingSingleFlight,
@@ -3871,8 +3904,8 @@ updates: committedUpdates,
         // A URL Save/Remove is an explicit cross-device action, unlike background
         // title/lyrics typing. Settle its existing single draft immediately so
         // another device is not left showing an older canonical Suno link.
-        await flushFavoriteDetailPendingPatch('manual');
-        if (favoriteDetailPendingPatchRef.current?.songId === song.id) {
+        await flushFavoriteDetailPendingPatch('manual',song.id);
+        if (favoriteDetailPendingPatchRef.current.get(user.uid,song.id) || detailDraftRefreshNeededRef.current.has(draftConflictKey(user.uid,song.id)) || detailDraftStorageConflictsRef.current.has(draftConflictKey(user.uid,song.id))) {
           setFavoriteSunoSaveStatus(source, 'idle');
           setDetailSunoUrlError('수노 URL을 기기에 보관했습니다. 서버 저장이 완료되지 않아 다른 기기에는 아직 보이지 않을 수 있습니다.');
           return;
@@ -3944,8 +3977,8 @@ updates: committedUpdates,
         // A URL Save/Remove is an explicit cross-device action, unlike background
         // title/lyrics typing. Settle its existing single draft immediately so
         // another device is not left showing an older canonical Suno link.
-        await flushFavoriteDetailPendingPatch('manual');
-        if (favoriteDetailPendingPatchRef.current?.songId === song.id) {
+        await flushFavoriteDetailPendingPatch('manual',song.id);
+        if (favoriteDetailPendingPatchRef.current.get(user.uid,song.id) || detailDraftRefreshNeededRef.current.has(draftConflictKey(user.uid,song.id)) || detailDraftStorageConflictsRef.current.has(draftConflictKey(user.uid,song.id))) {
           setFavoriteSunoSaveStatus(source, 'idle');
           setDetailSunoUrlError('수노 URL을 기기에 보관했습니다. 서버 저장이 완료되지 않아 다른 기기에는 아직 보이지 않을 수 있습니다.');
           return;
@@ -4195,7 +4228,7 @@ updates: committedUpdates,
     setSelectedSong((prev: any) => {
       if (!prev || prev.id !== latestSong.id) return prev;
       const catalogSummary = latestSong?.__catalogSummary === true;
-      const pending = favoriteDetailPendingPatchRef.current;
+      const pending = favoriteDetailPendingPatchRef.current.get(String(user?.uid||''),String(prev.id||''));
       const merged = {
         ...prev,
         ...latestSong,
@@ -4229,7 +4262,7 @@ updates: committedUpdates,
     ));
     if (!latestSong) return;
 
-    const pending = favoriteDetailPendingPatchRef.current;
+    const pending = favoriteDetailPendingPatchRef.current.get(String(user?.uid||''),selectedSongId);
     const pendingHasSunoMedia = pending?.songId === selectedSongId && [
       'sunoLinks', 'sunoShareUrl', 'mainSunoIndex', 'sunoCoverUrl',
     ].some((key) => Object.prototype.hasOwnProperty.call(pending.updates || {}, key));
@@ -4260,7 +4293,7 @@ updates: committedUpdates,
     ));
     if (!latestSong) return;
 
-    const pending = favoriteDetailPendingPatchRef.current;
+    const pending = favoriteDetailPendingPatchRef.current.get(String(user?.uid||''),selectedSongId);
     const pendingHasTitle = pending?.songId === selectedSongId && [
       'title', 'koreanTitle', 'englishTitle', 'displayGenre',
     ].some((key) => Object.prototype.hasOwnProperty.call(pending.updates || {}, key));
@@ -4497,7 +4530,7 @@ updates: committedUpdates,
       activeFavoriteEditorSongIdRef.current = selectedSongId;
       favoriteEditorReadySongIdRef.current = selectedSongId;
       popupOpenedSongIdRef.current = selectedSongId;
-      setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current?.songId === selectedSongId ? 'pending' : 'idle');
+      setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current.get(String(user?.uid||''),selectedSongId) ? 'pending' : 'idle');
       skipNextFavoriteDraftSaveRef.current = false;
 
       setOriginalLyricsKo(sourceKorean);
@@ -4784,14 +4817,16 @@ updates: committedUpdates,
     const expected=musicNoteLyricFingerprint(source);
     const stillOpen=()=>auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===request&&getFavoriteDocumentId(noteLyricSelectedRef.current)===id;
     if(!id||!stillOpen()||noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)))throw new Error('music-note-lyric-target-unavailable');
-    if(favoriteDetailFlushInFlightRef.current)await favoriteDetailFlushInFlightRef.current;
+    const settling=favoriteDetailFlushInFlightRef.current.get(uid,id);
+    if(settling)await settling;
     if(!stillOpen()||musicNoteLyricFingerprint(noteLyricSelectedRef.current)!==expected)throw new Error('music-note-lyric-concurrent-change');
     // Preserve the existing page-exit batch and the original server baseline.
     const baseline=favoriteDetailServerBaselineRef.current;
     if(baseline?.songId!==id)throw new Error('music-note-lyric-target-unavailable');
-    if(favoriteDetailDraftPersistInFlightRef.current)await favoriteDetailDraftPersistInFlightRef.current;
+    const admitting=favoriteDetailDraftPersistInFlightRef.current.get(uid,id);
+    if(admitting)await admitting;
     if(!stillOpen())throw new Error('music-note-lyric-target-unavailable');
-    const pending=favoriteDetailPendingPatchRef.current;
+    const pending=favoriteDetailPendingPatchRef.current.get(uid,id);
     const guardedFingerprint=pending?.songId===id&&pending.lyricExpectedFingerprint!==undefined
       ?pending.lyricExpectedFingerprint:musicNoteLyricFingerprint(baseline.data);
     await queueFavoriteDetailPatch(id,patch,guardedFingerprint);
@@ -4801,7 +4836,8 @@ updates: committedUpdates,
   };
   const noteLyricError=(error:unknown)=>{
     const message=String((error as any)?.message||error||'');
-    return message.includes('draft-storage-unavailable')||message.includes('draft-lock-unavailable')?'기기에 가사를 저장하지 못했습니다. 저장되지 않았으니 다시 시도해주세요.'
+    return message.includes('draft-refresh-required')?'곡을 다시 열어 최신 내용을 확인해주세요.'
+      :message.includes('draft-storage-unavailable')||message.includes('draft-lock-unavailable')?'기기에 가사를 저장하지 못했습니다. 저장되지 않았으니 다시 시도해주세요.'
       :message.includes('draft-storage-conflict')?'같은 곡의 임시 저장본이 겹칩니다. 기존 기록은 보호됩니다.'
       :message.includes('capacity')?'가사 이력 저장 한도에 도달했습니다. 기존 가사는 유지됩니다.'
       :message.includes('concurrent')?'다른 기기 또는 기존 수정 내용이 변경되었습니다. 다시 시도해주세요.'
@@ -4955,7 +4991,7 @@ updates: committedUpdates,
   },[user?.uid,selectedSong?.id,isSelectedSongReadOnly]);
   useEffect(()=>{
     const pending=noteLyricRemotePendingRef.current;
-    if(!pending||pending.uid!==user?.uid||pending.id!==getFavoriteDocumentId(selectedSong)||isSelectedSongReadOnly||isFavoriteDetailOpening||isEditing||noteLyricBusyRef.current||favoriteDetailPendingPatchRef.current)return;
+    if(!pending||pending.uid!==user?.uid||pending.id!==getFavoriteDocumentId(selectedSong)||isSelectedSongReadOnly||isFavoriteDetailOpening||isEditing||noteLyricBusyRef.current||favoriteDetailPendingPatchRef.current.get(pending.uid,pending.id))return;
     noteLyricRemotePendingRef.current=null;
     const request=favoriteDetailOpenRequestRef.current;
     void (async()=>{
@@ -4963,7 +4999,7 @@ updates: committedUpdates,
         const snapshot=await getDocFromServer(doc(db,'favorites',pending.id));
         const canonical=snapshot.exists()?snapshot.data():null;
         if(!canonical||canonical.uid!==pending.uid||auth.currentUser?.uid!==pending.uid||favoriteDetailOpenRequestRef.current!==request||getFavoriteDocumentId(noteLyricSelectedRef.current)!==pending.id||noteLyricRemoteSeenRef.current[pending.uid+':'+pending.id]!==pending.version)return;
-        if(noteLyricBusyRef.current||noteLyricEditorRef.current||favoriteDetailPendingPatchRef.current){if(!noteLyricRemotePendingRef.current||noteLyricRemotePendingRef.current.version<pending.version)noteLyricRemotePendingRef.current=pending;return;}
+        if(noteLyricBusyRef.current||noteLyricEditorRef.current||favoriteDetailPendingPatchRef.current.get(pending.uid,pending.id)){if(!noteLyricRemotePendingRef.current||noteLyricRemotePendingRef.current.version<pending.version)noteLyricRemotePendingRef.current=pending;return;}
         const patch={lyrics:canonical.lyrics,appliedKeywords:canonical.appliedKeywords,lyricGenerationHistoryV1:canonical.lyricGenerationHistoryV1,koreanTitle:canonical.koreanTitle,englishTitle:canonical.englishTitle,updatedAtMs:canonical.updatedAtMs};
         applyCommittedNoteLyricFields(pending.id,patch);
         await patchMusicNoteDetailCache({uid:pending.uid,sourceId:pending.id,sourceVersion:getMusicNoteDetailSourceVersion(canonical),updates:patch});
@@ -7139,8 +7175,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       setExplorePublicationBusyId(sourceId);
       let sourceCommitted = false;
       try {
-        if (favoriteDetailPendingPatchRef.current?.songId === sourceId || favoriteDetailFlushInFlightRef.current) await flushFavoriteDetailPendingPatch('manual');
-        if (favoriteDetailPendingPatchRef.current?.songId === sourceId || await readMusicNoteDetailDraft(user.uid,sourceId)) throw new Error('뮤직노트의 임시 수정사항을 먼저 저장해주세요.');
+        if (favoriteDetailPendingPatchRef.current.get(user.uid,sourceId) || favoriteDetailFlushInFlightRef.current.get(user.uid,sourceId)) await flushFavoriteDetailPendingPatch('manual',sourceId);
+        if (favoriteDetailPendingPatchRef.current.get(user.uid,sourceId) || detailDraftRefreshNeededRef.current.has(draftConflictKey(user.uid,sourceId)) || detailDraftStorageConflictsRef.current.has(draftConflictKey(user.uid,sourceId)) || await readMusicNoteDetailDraft(user.uid,sourceId)) throw new Error('뮤직노트의 임시 수정사항을 먼저 저장해주세요.');
         if (auth.currentUser?.uid !== user.uid) throw new Error('로그인 상태를 확인해주세요.');
         const current = favoritesStore.getFavorites().find((item:any)=>getFavoriteDocumentId(item)===sourceId) || latestSong;
         if (!isPublicationTitleSource(current,user.uid,sourceId)) throw new Error('수정할 수 있는 원본 곡을 확인하지 못했습니다.');
@@ -7515,23 +7551,53 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     setSelectedSong(song);
     setIsFavoriteDetailOpening(true);
     try {
-    const hydrated = await hydrateCatalogFavorite(song);
+    let hydrated = await hydrateCatalogFavorite(song);
     if (favoriteDetailOpenRequestRef.current !== requestId) return;
     let nextSong = hydrated || song;
     const sourceId = getFavoriteDocumentId(hydrated || song);
-    const currentVersion = getMusicNoteDetailSourceVersion(hydrated);
+    let currentVersion = getMusicNoteDetailSourceVersion(hydrated);
 
     if (sourceId) {
       favoriteDetailServerBaselineRef.current = { songId: sourceId, data: hydrated };
     }
 
     if (user?.uid && sourceId && !isMusicNoteSharedView && !isSharedMusicNoteItem(hydrated)) {
-      const recovered = await readMusicNoteDetailDraft(user.uid, sourceId);
-      if (favoriteDetailOpenRequestRef.current !== requestId) return;
-      if (recovered?.storageConflict) {
+      const uid=user.uid;
+      const key=draftConflictKey(uid,sourceId);
+      const local=await inspectMusicNoteDetailDraft(uid,sourceId);
+      if (favoriteDetailOpenRequestRef.current !== requestId || auth.currentUser?.uid!==uid) return;
+      const recovered=local.status==='ready'?local.draft:null;
+      if(local.status==='unavailable'){
+        // Never clear a collision marker on an unsuccessful local read.
+        showFavoriteToast('기기의 임시 저장 상태를 확인하지 못했습니다. 다시 열어주세요.');
+        detailDraftRefreshNeededRef.current.add(key);
+      }else if(!recovered){
+        const previous=favoriteDetailPendingPatchRef.current.get(uid,sourceId);
+        if(previous||detailDraftRefreshNeededRef.current.has(key)||detailDraftStorageConflictsRef.current.has(key)){
+          // Only the exceptional explicit reopen requires a fresh owned doc;
+          // ordinary opens and background paths retain their existing costs.
+          detailDraftRefreshNeededRef.current.add(key);
+          try{
+            const snap=await getDocFromServer(doc(db,'favorites',sourceId));
+            const data=snap.exists()?snap.data():null;
+            if(!data||String(data.uid||data.ownerUid||'')!==uid)throw new Error('music-note-draft-owner-changed');
+            if(favoriteDetailOpenRequestRef.current!==requestId||auth.currentUser?.uid!==uid)return;
+            const verified=await inspectMusicNoteDetailDraft(uid,sourceId);
+            if(favoriteDetailOpenRequestRef.current!==requestId||auth.currentUser?.uid!==uid)return;
+            if(verified.status!=='ready'||verified.draft)throw new Error('music-note-draft-state-changed');
+            if(previous)favoriteDetailPendingPatchRef.current.deleteExact(uid,sourceId,previous);
+            hydrated={...hydrated,...data,id:sourceId,firestoreId:sourceId,__catalogSummary:false};
+            nextSong=hydrated;
+            currentVersion=getMusicNoteDetailSourceVersion(hydrated);
+            favoriteDetailServerBaselineRef.current={songId:sourceId,data:hydrated};
+            detailDraftRefreshNeededRef.current.delete(key);
+            detailDraftStorageConflictsRef.current.delete(key);
+            if(noteLyricConflictRef.current===sourceId)noteLyricConflictRef.current=null;
+          }catch(error){console.warn('Music Note exceptional draft refresh deferred:',error);showFavoriteToast('최신 원본을 확인하지 못했습니다. 다시 열어주세요.');}
+        }
+      }else if (recovered.storageConflict) {
         markDetailDraftStorageConflict(user.uid, sourceId);
-      } else if (recovered?.updates && Object.keys(recovered.updates).length > 0) {
-        detailDraftStorageConflictsRef.current.delete(draftConflictKey(user.uid, sourceId));
+      } else if (recovered.updates && Object.keys(recovered.updates).length > 0) {
         const compatible = recovered.baseVersion <= 0 || currentVersion <= 0 || currentVersion <= recovered.baseVersion;
         const recoveredMediaVersion = Math.max(
         Number(recovered.updates?.sunoShareUrlUpdatedAt || 0),
@@ -7549,23 +7615,29 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         const recoveredUpdates = pruneFavoriteDetailPatchAgainstBaseline(sourceId, recovered.updates);
           if (Object.keys(recoveredUpdates).length > 0) {
             nextSong = mergeMusicNoteDetailDraft(hydrated, recoveredUpdates);
-            favoriteDetailPendingPatchRef.current = {
+            detailDraftStorageConflictsRef.current.delete(key);
+            detailDraftRefreshNeededRef.current.delete(key);
+            favoriteDetailPendingPatchRef.current.set(uid,sourceId,{
               songId: sourceId,
               baseVersion: recovered.baseVersion || currentVersion,
               updatedAtMs: recovered.updatedAtMs || Date.now(),
               updates: recoveredUpdates,
               lyricExpectedFingerprint:recovered.lyricExpectedFingerprint,
               storedDraft: recovered,
-            };
+            });
             scheduleFavoriteDetailFlush();
           } else {
-            favoriteDetailPendingPatchRef.current = null;
-            void withMusicNoteDraftLock(user.uid, async () => {
-              const cleared = await clearMusicNoteDetailDraft(user.uid, sourceId, recovered);
-              if (cleared !== 'cleared') markDetailDraftStorageConflict(user.uid, sourceId);
-            }).catch(error => console.warn('Music Note draft cleanup deferred:', error));
+            const previous=favoriteDetailPendingPatchRef.current.get(uid,sourceId);
+            await withMusicNoteDraftLock(uid, sourceId, async () => {
+              const stored=await requireCurrentMusicNoteDraft(uid,sourceId,recovered);
+              if(stored&&await clearMusicNoteDetailDraft(uid,sourceId,stored)!=='cleared')throw new Error('music-note-draft-storage-conflict');
+              if(previous)favoriteDetailPendingPatchRef.current.deleteExact(uid,sourceId,previous);
+              detailDraftStorageConflictsRef.current.delete(key);
+              detailDraftRefreshNeededRef.current.delete(key);
+            }).catch(error => {markDetailDraftStorageConflict(uid,sourceId);console.warn('Music Note draft cleanup deferred:', error);});
           }
         } else {
+          detailDraftStorageConflictsRef.current.add(key);
           if(!lyricCompatible){noteLyricConflictRef.current=sourceId;showFavoriteToast('다른 기기의 가사와 임시 저장본이 겹칩니다. 두 기록을 보존했습니다.');}
           console.warn('music note detail recovery kept pending because server version advanced', { sourceId });
         }

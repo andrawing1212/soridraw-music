@@ -202,10 +202,6 @@ jobs:
             mode="$(cat "$RUNNER_TEMP/app1526-preput-mode.txt")"
             if [ "$mode" = ADD_ONLY_CURATED_REVISION_1526 ]; then
               check_request
-              # Deliberate third, scoped hold until the reviewed release route
-              # and exclusive rules-writer window are established.
-              echo APP1526_CURATED_RULES_CANDIDATE_HOLD
-              exit 2
               code="$(curl -sS --max-time 30 -X PUT -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/app1526-preput.json" -o "$RUNNER_TEMP/app1526-put.json" -w '%{http_code}' "$auth_url")"
               test "$code" = '200'
             elif [ "$mode" != ALREADY_EXACT ]; then

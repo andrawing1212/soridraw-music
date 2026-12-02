@@ -24,7 +24,7 @@ function verifyDelta(active,prior){
  const find=(x,k)=>x.bindings.find(b=>b.name===k);
  assert.equal(val(find(active,added[0])),'1');assert.equal(find(active,added[1])?.type,'version_metadata');
  for(const k of added)assert.equal(find(prior,k),undefined);
- assert.deepEqual(normalize(active.bindings.filter(b=>!added.includes(b.name))),normalize(prior.bindings));
+ assert(isDeepStrictEqual(normalize(active.bindings.filter(b=>!added.includes(b.name))),normalize(prior.bindings)),'UNRELATED_BINDING_DRIFT');
  for(const x of [active,prior]){
   assert.equal(val(find(x,'SORIDRAW_CURATED_SHARED_V466')),'1');
   assert.equal(val(find(x,'SORIDRAW_CURATED_ALL_WRITERS_READY466')),'1');
@@ -101,14 +101,20 @@ assert.deepEqual(traffic(initial),single(on));
 assert.deepEqual(traffic(await deployment(prod)),single(prodPin));
 const [active,prior]=await Promise.all([snapshot(on),snapshot(off)]);
 verifyDelta(active,prior);
-assert.deepEqual(normalize((await get('/scripts/'+worker+'/settings')).bindings),normalize(active.bindings));
+assert(isDeepStrictEqual(normalize((await get('/scripts/'+worker+'/settings')).bindings),normalize(active.bindings)),'UPLOADED_SETTINGS_DRIFT');
 await smoke(on);
 try{
  const restored=await switchExact(off,initial,marker);
  await smoke(null);
  const final=await deployment(worker);assert(owns(final,restored.id,marker,off));
  assert.deepEqual(traffic(await deployment(prod)),single(prodPin));
- assert.deepEqual(normalize((await get('/scripts/'+worker+'/settings')).bindings),normalize(prior.bindings));
+ // The script settings endpoint describes the latest uploaded script, not
+ // necessarily the deployed version after a traffic-only rollback. Re-read
+ // the exact active version's immutable metadata, modules and bindings.
+ const actual=await snapshot(off);
+ verifyDelta(active,actual);
+ assert(isDeepStrictEqual(normalize(actual.bindings),normalize(prior.bindings)),'ACTIVE_VERSION_BINDING_DRIFT');
+ assert(owns(await deployment(worker),restored.id,marker,off),'ACTIVE_VERSION_DEPLOYMENT_DRIFT');
  console.log('APP511_CURATED_PUBLISHER_OFF_EXACT_READER=PASS '+off);
 }catch(error){
  const row=await deployment(worker);

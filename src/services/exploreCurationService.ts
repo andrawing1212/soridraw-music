@@ -406,6 +406,9 @@ const fetchCuratedRevision309 = async () => {
 
 // Preserve local paint; entry/resume reuse the existing 60-second revision
 // budget. No timer and no authenticated manager read on the public path.
+// APP511: persistent cache paints immediately; one revision check per new app runtime.
+// Warm entries still honor the existing 60-second budget. No polling or RTDB listener.
+let curatedStartupChecked511 = false;
 let curatedReadEpoch20261202 = 0;
 let curatedReadInFlight20261202: { epoch: number; task: Promise<Array<Record<string, unknown>>> } | null = null;
 const captureCuratedAuthority20261202 = () => {
@@ -451,7 +454,7 @@ const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthor
 };
 export const getSoridrawCuratedTracks307 = async (force = false): Promise<Array<Record<string, unknown>>> => {
   const cached = readCuratedCache307();
-  if (!force && cached && cached.revision && Date.now() >= cached.checkedAt &&
+  if (!force && curatedStartupChecked511 && cached && cached.revision && Date.now() >= cached.checkedAt &&
       Date.now() - cached.checkedAt < SORIDRAW_CURATED_RECHECK_MS_307) {
     recordCloudflareLocalCacheHit('/v1/curated?soridraw=1', 'soridraw-curated-local-335');
     return cached.items;
@@ -469,10 +472,15 @@ export const getSoridrawCuratedTracks307 = async (force = false): Promise<Array<
       if (!current) return retainedCuratedAuthority20261202();
       if (!revision) return current.items;
       if (revision === current.revision) {
+        curatedStartupChecked511 = true;
         return writeCuratedCache307(current.items, current.revision, Date.now()).items;
       }
     }
-    return fetchCuratedBody307(prior);
+    const rows = await fetchCuratedBody307(prior);
+    // A failed/superseded response must not certify a new app session.
+    if (curatedReadEpoch20261202 === prior.epoch && readCuratedCache307()?.revision)
+      curatedStartupChecked511 = true;
+    return rows;
   })();
   curatedReadInFlight20261202 = { epoch: prior.epoch, task };
   try { return await task; }

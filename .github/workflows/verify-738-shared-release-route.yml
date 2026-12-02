@@ -6,6 +6,7 @@ on:
       - '.deploy/app738-shared-rtdb-rules.candidate.yml'
       - 'scripts/app738-shared-release-route.mjs'
       - 'scripts/app1526-curated-rules-only.mjs'
+      - '.deploy/app1526-curated-rules-release.trigger'
       - 'scripts/verify-738-shared-release-route.mjs'
       - '.github/workflows/verify-738-shared-release-route.yml'
       - '.github/workflows/app738-preview-artifact.yml'

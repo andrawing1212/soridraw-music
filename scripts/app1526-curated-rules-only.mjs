@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
+import {verifyRulesOnlyApproval} from './app738-shared-release-route.mjs';
 export const reviewedCuratedRulesSHA1526='7046163db68ca675f9c22a56b1968eff63a18e60';
 const exactRule={'.read':'auth != null','.write':false};
 const exactOwner={
@@ -87,6 +88,12 @@ export function verifyCuratedRulesRequest1526(raw){
   exact('deploy_hosting','false');
   exact('deploy_shared_rtdb_rules','true');
   for(const key of ['functions_deploy','worker_deploy','release_shared_d1_migration','release_shared_user_data_change','main_test_change','production_change'])exact(key,'false');
+}
+// Separate explicit approval; retain the existing APP738 exact SHA256 and scope verifier.
+export function verifyCuratedRulesApproval1526({raw,approval,triggerSha256}={}){
+  assert.equal(approval,'APPLY_CURATED_REVISION_1526_RULES_ONLY','APP1526_EXACT_CURATED_APPROVAL_REQUIRED');
+  verifyCuratedRulesRequest1526(raw);
+  return verifyRulesOnlyApproval({raw,approval:'APPLY_SHARED_RTDB_RULES_ONLY',triggerSha256});
 }
 export function selfTest1526(source){
   const {before,after}=approvedCuratedRules1526(source);

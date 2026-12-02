@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {classifySharedRelease,verifyRulesOnlyApproval} from './app738-shared-release-route.mjs';
 import {verifyHostingOnlyTrigger} from './app738-preview-bundle.mjs';
+import {verifyCuratedRulesApproval1526} from './app1526-curated-rules-only.mjs';
 const flags='functions_deploy=false\nworker_deploy=false\nrelease_shared_d1_migration=false\nrelease_shared_user_data_change=false\nmain_test_change=false\nproduction_change=false';
 const input=(h,r)=>'deploy_hosting='+h+'\ndeploy_shared_rtdb_rules='+r+'\n'+flags;
 const hosting=input(true,false),rules=input(false,true);
@@ -52,14 +53,37 @@ assert.equal(plan.approvedScope,'SOURCE_PREPARATION_ONLY');
 assert.equal(plan.source.main,'96e38a20608ea22d872bf53d97616e83868cd275');
 assert.equal(plan.source.preview,'918c28e54c5afb4d5697d407d6ae7f6b23476cf1');
 assert.equal(plan.source.production,'fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4');
-assert.match(separated,/if: \$\{\{ false \}\}/);
+assert.ok(separated.includes("if: ${{ false && inputs.release_kind == 'curated1526' && inputs.approval == 'APPLY_CURATED_REVISION_1526_RULES_ONLY' }}"));
+assert.ok(separated.includes("CURATED_ACTIVATION: 'HOLD'"));
 assert.match(separated,/test "\$GITHUB_REF" = refs\/heads\/main/);
 assert.match(separated,/test "\$GITHUB_RUN_ATTEMPT" = 1/);
 assert.match(separated,/test "\$GITHUB_ACTOR_ID" = '268937716'/);
 assert.match(separated,/path: controller/);assert.match(separated,/path: source/);
 assert.ok(separated.indexOf('APP738_SHARED_RULES_CUTOVER_HOLD')<separated.indexOf('google-github-actions/auth@'));
-assert.ok(separated.indexOf('verifyRulesOnlyApproval')<separated.indexOf('google-github-actions/auth@'));
+assert.ok(separated.indexOf('verifyCuratedRulesApproval1526')<separated.indexOf('google-github-actions/auth@'));
+assert.ok(separated.indexOf('APP1526_CURATED_RULES_ACTIVATION_HOLD')<separated.indexOf('google-github-actions/auth@'));
 assert.doesNotMatch(separated,/^\s*push:|^\s*pull_request:|\.deploy\/preview-app-release\.trigger|--only hosting|hosting:clone|firebase deploy|HOSTING_JOURNAL_APP_PRIVATE_KEY|FIREBASE_ACCESS_TOKEN/m);
+// Scope-specific trigger and negative approval tests. No cloud credential.
+const curatedTrigger=readFileSync('.deploy/app1526-curated-rules-release.trigger','utf8');
+const curatedApproval='APPLY_CURATED_REVISION_1526_RULES_ONLY';
+const curatedDigest=createHash('sha256').update(curatedTrigger).digest('hex');
+const curatedOptions={raw:curatedTrigger,approval:curatedApproval,triggerSha256:curatedDigest};
+assert.equal(verifyCuratedRulesApproval1526(curatedOptions),true);
+for(const invalid of [
+  {...curatedOptions,approval:'APPLY_SHARED_RTDB_RULES_ONLY'},
+  {...curatedOptions,triggerSha256:'0'.repeat(64)},
+  {...curatedOptions,raw:curatedTrigger+'\n'},
+  {...curatedOptions,raw:rules,triggerSha256},
+  {...curatedOptions,raw:curatedTrigger.replace('worker_deploy=false','worker_deploy=true'),triggerSha256:createHash('sha256').update(curatedTrigger.replace('worker_deploy=false','worker_deploy=true')).digest('hex')},
+]) assert.throws(()=>verifyCuratedRulesApproval1526(invalid));
+const preauth=separated.slice(0,separated.indexOf('google-github-actions/auth@'));
+assert.ok(preauth.includes('if [ "$RELEASE_KIND" != curated1526 ]; then\n            echo APP738_SHARED_RULES_CUTOVER_HOLD\n            exit 2\n          fi'));
+assert.ok(preauth.includes('if [ "$CURATED_ACTIVATION" != DIRECTOR_AUTHORIZED_CURATED_ONLY ]; then\n            echo APP1526_CURATED_RULES_ACTIVATION_HOLD\n            exit 2\n          fi'));
+assert.equal(separated.split("request='.deploy/app1526-curated-rules-release.trigger'").length,3);
+assert.equal(separated.split('git -C controller hash-object --no-filters "$request"').length,3);
+assert.equal(separated.split('test "$RELEASE_KIND" = curated1526').length,3);
+assert.equal(separated.split('test "$CURATED_ACTIVATION" = DIRECTOR_AUTHORIZED_CURATED_ONLY').length,3);
+console.log('APP1526_CURATED_APPROVAL_TRIGGER_AND_LEGACY_DENIAL=PASS_SOURCE');
 const expectedBody=candidate.slice(candidate.indexOf('          # Use the same proven official REST rule path')).replaceAll('.deploy/preview-app-release.trigger','.deploy/shared-rtdb-rules-release.trigger').replace('approval=director_yes_studio_heart_shared_rules_and_preview_hosting','approval=director_yes_studio_heart_shared_rules_only').replace('          python3 -m pip install --quiet google-auth requests\n','').replace(/\bpython3\b/g,"\"$RUNNER_TEMP/app738-rules-venv/bin/python\" -I").trimEnd();
 // Validate the new scope separately, then retain the full byte-for-byte
 // legacy release-body comparison. The new branch is never ignored by tests.
@@ -72,7 +96,8 @@ assert.equal(curatedBody,reviewedCuratedBody,'APP1526 exact scoped transaction c
 assert.equal((curatedBody.match(/-X PUT/g)||[]).length,1);
 assert.ok(curatedBody.indexOf('check_request')<curatedBody.indexOf('-X PUT'));
 assert.ok(separated.indexOf('APP738_SHARED_RULES_CUTOVER_HOLD')<separated.indexOf('google-github-actions/auth@'));
-assert.match(separated,/if: \$\{\{ false \}\}/);
+assert.ok(separated.includes("if: ${{ false && inputs.release_kind == 'curated1526' && inputs.approval == 'APPLY_CURATED_REVISION_1526_RULES_ONLY' }}"));
+assert.ok(separated.includes("CURATED_ACTIVATION: 'HOLD'"));
 assert.ok(curatedBody.indexOf('--postflight')>curatedBody.indexOf('-X PUT'));
 const legacySeparated=separated.slice(0,curatedBegin)+separated.slice(curatedEnd);
 const actualBody=legacySeparated.slice(legacySeparated.indexOf('          # Use the same proven official REST rule path')).replace(/^\s*check_request\n/gm,'').replaceAll('"$GITHUB_WORKSPACE/source/.deploy/shared-rtdb-rules-release.trigger"','.deploy/shared-rtdb-rules-release.trigger').trimEnd();

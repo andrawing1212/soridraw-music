@@ -12,7 +12,7 @@ on:
         type: string
         required: true
       approval:
-        description: 'APPLY_SHARED_RTDB_RULES_ONLY'
+        description: 'APPLY_CURATED_REVISION_1526_RULES_ONLY (curated only; still HOLD)'
         type: string
         required: true
       trigger_sha256:
@@ -26,8 +26,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   rules:
-    # Separate explicit authorization is required to remove BOTH holds.
-    if: ${{ false }}
+    # Source preparation only. Future approval may change the curated literal
+    # HOLDs, never the curated-only dispatch restriction or legacy denial.
+    if: ${{ false && inputs.release_kind == 'curated1526' && inputs.approval == 'APPLY_CURATED_REVISION_1526_RULES_ONLY' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -36,6 +37,7 @@ jobs:
       APPROVAL: ${{ inputs.approval }}
       TRIGGER_SHA256: ${{ inputs.trigger_sha256 }}
       RELEASE_KIND: ${{ inputs.release_kind }}
+      CURATED_ACTIVATION: 'HOLD' # Separate director authorization required.
       REVIEWED_RULES_SHA: ${{ inputs.release_kind == 'curated1526' && '7046163db68ca675f9c22a56b1968eff63a18e60' || '918c28e54c5afb4d5697d407d6ae7f6b23476cf1' }}
     steps:
       - name: Owner first attempt and trusted main only
@@ -90,16 +92,21 @@ jobs:
             test -f "source/$path" && test ! -L "source/$path"
             cmp "reviewed-rules/$path" "source/$path"
           done
-          test ! -L source/.deploy && test -f source/.deploy/shared-rtdb-rules-release.trigger && test ! -L source/.deploy/shared-rtdb-rules-release.trigger
-          node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
-          if [ "$RELEASE_KIND" = curated1526 ]; then
-            node controller/scripts/app1526-curated-rules-only.mjs --request source/.deploy/shared-rtdb-rules-release.trigger
-            node controller/scripts/app1526-curated-rules-only.mjs --self-test reviewed-rules/database.rules.json
-          elif [ "$RELEASE_KIND" != legacy ]; then
+          # Never permit a curated approval to activate the legacy release path.
+          if [ "$RELEASE_KIND" != curated1526 ]; then
+            echo APP738_SHARED_RULES_CUTOVER_HOLD
             exit 2
           fi
-          echo APP738_SHARED_RULES_CUTOVER_HOLD
-          exit 2
+          # Exact reviewed controller request, not a mutable PREVIEW trigger.
+          request='.deploy/app1526-curated-rules-release.trigger'
+          test ! -L controller/.deploy && test -f "controller/$request" && test ! -L "controller/$request"
+          test "$(git -C controller hash-object --no-filters "$request")" = "$(git -C controller rev-parse "HEAD:$request")"
+          node --input-type=module -e "import{verifyCuratedRulesApproval1526}from './controller/scripts/app1526-curated-rules-only.mjs';import{readFileSync}from 'node:fs';verifyCuratedRulesApproval1526({raw:readFileSync('controller/.deploy/app1526-curated-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
+          node controller/scripts/app1526-curated-rules-only.mjs --self-test reviewed-rules/database.rules.json
+          if [ "$CURATED_ACTIVATION" != DIRECTOR_AUTHORIZED_CURATED_ONLY ]; then
+            echo APP1526_CURATED_RULES_ACTIVATION_HOLD
+            exit 2
+          fi
       - name: Install audited Python wheels before any credential
         run: |
           set -euo pipefail
@@ -130,12 +137,19 @@ jobs:
             test -f "source/$path" && test ! -L "source/$path"
             cmp "reviewed-rules/$path" "source/$path"
           done
-          test ! -L source/.deploy && test -f source/.deploy/shared-rtdb-rules-release.trigger && test ! -L source/.deploy/shared-rtdb-rules-release.trigger
-          node --input-type=module -e "import{verifyRulesOnlyApproval}from './controller/scripts/app738-shared-release-route.mjs';import{readFileSync}from 'node:fs';verifyRulesOnlyApproval({raw:readFileSync('source/.deploy/shared-rtdb-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
-          if [ "$RELEASE_KIND" = curated1526 ]; then
-            node controller/scripts/app1526-curated-rules-only.mjs --request source/.deploy/shared-rtdb-rules-release.trigger
-            node controller/scripts/app1526-curated-rules-only.mjs --self-test reviewed-rules/database.rules.json
-          elif [ "$RELEASE_KIND" != legacy ]; then
+          # Never permit a curated approval to activate the legacy release path.
+          if [ "$RELEASE_KIND" != curated1526 ]; then
+            echo APP738_SHARED_RULES_CUTOVER_HOLD
+            exit 2
+          fi
+          # Exact reviewed controller request, not a mutable PREVIEW trigger.
+          request='.deploy/app1526-curated-rules-release.trigger'
+          test ! -L controller/.deploy && test -f "controller/$request" && test ! -L "controller/$request"
+          test "$(git -C controller hash-object --no-filters "$request")" = "$(git -C controller rev-parse "HEAD:$request")"
+          node --input-type=module -e "import{verifyCuratedRulesApproval1526}from './controller/scripts/app1526-curated-rules-only.mjs';import{readFileSync}from 'node:fs';verifyCuratedRulesApproval1526({raw:readFileSync('controller/.deploy/app1526-curated-rules-release.trigger','utf8'),approval:process.env.APPROVAL,triggerSha256:process.env.TRIGGER_SHA256})"
+          node controller/scripts/app1526-curated-rules-only.mjs --self-test reviewed-rules/database.rules.json
+          if [ "$CURATED_ACTIVATION" != DIRECTOR_AUTHORIZED_CURATED_ONLY ]; then
+            echo APP1526_CURATED_RULES_ACTIVATION_HOLD
             exit 2
           fi
       - name: Apply only separately approved additive RTDB Rules
@@ -145,8 +159,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Defense in depth: legacy cannot reach credential minting or PUT.
+          test "$RELEASE_KIND" = curated1526
+          test "$CURATED_ACTIVATION" = DIRECTOR_AUTHORIZED_CURATED_ONLY
           # Recheck source immediately before either permitted PUT, not just on entry.
           check_request() {
+            test "$RELEASE_KIND" = curated1526
+            test "$CURATED_ACTIVATION" = DIRECTOR_AUTHORIZED_CURATED_ONLY
             test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_WORKFLOW_SHA"
             test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = "$APPROVED_SHA"
           }

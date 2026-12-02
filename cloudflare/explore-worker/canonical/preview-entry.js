@@ -822,15 +822,19 @@ async function writeCuratedSnapshot307(request, env, ctx, trackId, promoted, cur
 }
 
 // SORIDRAW_CURATED_PUBLICATION_TARGETED_SYNC_307_20261003
-async function syncCuratedPublicationResults307(request, env, results, ctx) {
+async function syncCuratedPublicationResults307(request, env, results, ctx, reservedTrackIds = []) {
   if (sharedCuratedEnabled466(env)) {
-    if (!Array.isArray(results) || !results.some((item) => item?.ok === true)) return;
+    const successful = Array.isArray(results) ? results.filter((item) => item?.ok === true) : [];
+    if (!successful.length && !reservedTrackIds.length) return;
     const current = await getCuratedShared466(env);
-    const memberSet = new Set(current.snapshot?.memberIds || []);
-    if (!results.some((item) => memberSet.has(String(item?.trackId || '').trim()))) return;
-    const changedIds = results.filter((item) => item?.ok === true)
+    if (current.object && !current.snapshot) throw Error('CURATED_REPAIR_CORRUPT_SHARED_OBJECT_468');
+    // A concurrent list update can remove a reserved ID from R2. The repair
+    // still has to check current D1 before acknowledging that reservation.
+    const memberSet = new Set([...(current.snapshot?.memberIds || []), ...reservedTrackIds]);
+    const changedIds = successful
       .map((item) => String(item?.trackId || '').trim())
       .filter((id) => memberSet.has(id));
+    if (!changedIds.length && !reservedTrackIds.length) return;
     const next = await refreshCuratedShared466(request, env, ctx, changedIds);
     if (!next.ok) throw Error('CURATED_SHARED_PUBLICATION_REPAIR_FAILED_466');
     return;
@@ -3619,7 +3623,7 @@ export default {
       && segments307.length === 4
       && segments307[0] === 'v1'
       && segments307[1] === 'curation'
-      && decodeURIComponent(segments307[2]).toLowerCase() === SORIDRAW_CURATED_COLLECTION_307
+      && decodeURIComponent(segments307[2]).trim().toLowerCase() === SORIDRAW_CURATED_COLLECTION_307
     ) {
       return handleCurationMutation307(
         request, env, ctx, decodeURIComponent(segments307[3]), request.method === 'PUT',
@@ -3636,18 +3640,27 @@ export default {
     const profileUpdateRequest244 = (isProfileUpdate244 || isUnifiedProfileSave252) ? request.clone() : null;
 
     const isTrackVisibilityMutation307 = request.method === 'PATCH'
-      && /^\/v1\/tracks\/[^/]+\/visibility$/.test(url.pathname);
+      && segments307.length === 4 && segments307[0] === 'v1'
+      && segments307[1] === 'tracks' && segments307[3] === 'visibility';
     const isPublicationBatch307 = request.method === 'POST'
       && url.pathname === '/v1/me/music-note-publications/batch';
-    const directPublicationBody20261128 = request.method === "POST" && url.pathname === "/v1/publications" ? await request.clone().json().catch(() => null) : null;
-    const isDirectMusicNotePublication20261128 = directPublicationBody20261128?.sourceType === "music_note" && typeof directPublicationBody20261128.sourceId === "string" && directPublicationBody20261128.sourceId.trim().length > 0;
+    const directPublicationBody = request.method === 'POST' && url.pathname === '/v1/publications'
+      ? await request.clone().json().catch(() => null) : null;
+    const directSourceType = typeof directPublicationBody?.sourceType === 'string'
+      ? directPublicationBody.sourceType.trim() : '';
+    const directSourceId = [directPublicationBody?.sourceId, directPublicationBody?.firebaseTrackId]
+      .find((value) => typeof value === 'string' && value.trim())?.trim();
+    const isDirectMusicNotePublication20261128 = directSourceType === 'music_note' && Boolean(directSourceId);
+    const isDirectLibraryPublication = directSourceType === 'suno_library' && Boolean(directSourceId)
+      && curatedSharedWriterEnabled471(env);
+    const isDirectCuratedPublication = isDirectMusicNotePublication20261128 || isDirectLibraryPublication;
     // app468: reserve an event-only, persisted repair BEFORE the canonical
     // publication call. If this guard cannot persist, do NOT write user
     // originals: otherwise an R2 failure after commit has no replay owner.
     // A healthy unrelated track does not enter the repair path.
     let curatedRepairTicket468 = null;
     if (curatedSharedWriterEnabled471(env) &&
-        (isTrackVisibilityMutation307 || isPublicationBatch307 || isDirectMusicNotePublication20261128)) {
+        (isTrackVisibilityMutation307 || isPublicationBatch307 || isDirectCuratedPublication)) {
       try {
         const current468 = await getCuratedShared466(env);
         if (current468.object && !current468.snapshot)
@@ -3663,18 +3676,31 @@ export default {
           ? current468.snapshot.memberIds
           : (await readCanonicalCurated466(env)).map((row) => String(row.track_id || '').trim());
         const membership468 = new Set(memberIds468);
-        let directCandidate20261128 = [];
-        if (isDirectMusicNotePublication20261128) {
-          const sourceId20261128 = directPublicationBody20261128.sourceId.trim();
-          if (memberIds468.some(id => id.startsWith("music_note_") && id.endsWith("_" + sourceId20261128))) {
-            if (!actor468) actor468 = await validateExploreAuth307(request, env, ctx);
-            if (!actor468.ok) return actor468.response;
-            directCandidate20261128 = ["music_note_" + actor468.uid + "_" + sourceId20261128];
+        const batch468 = isPublicationBatch307 ? (await request.clone().json().catch(() => null))?.mutations : null;
+        const mutations468 = Array.isArray(batch468) ? batch468 : [];
+        const candidates468 = isTrackVisibilityMutation307
+          ? [decodeURIComponent(segments307[2])] : mutations468.map((item) => String(item?.trackId || '').trim());
+        const prefix = isDirectLibraryPublication ? 'suno_' : 'music_note_';
+        let subTrackKey = '';
+        if (isDirectLibraryPublication) {
+          const { sourceSubTrackIndex, sourceSubTrackId } = directPublicationBody;
+          if (sourceSubTrackIndex != null && sourceSubTrackIndex !== '') {
+            subTrackKey = String(Number(sourceSubTrackIndex));
+          } else if (typeof sourceSubTrackId === 'string') {
+            subTrackKey = sourceSubTrackId.trim();
           }
         }
-        const candidates468 = isTrackVisibilityMutation307
-          ? [decodeURIComponent(url.pathname.split('/')[3] || '')] : isDirectMusicNotePublication20261128 ? directCandidate20261128 : (await request.clone().json().catch(() => null))?.mutations
-            ?.map((item) => String(item?.trackId || '').trim()) || [];
+        // The base registration can derive a track ID from the authenticated owner,
+        // even when the caller supplied a different track ID in a batch.
+        const sourceSuffixes = isDirectCuratedPublication
+          ? ['_' + directSourceId + (subTrackKey ? '_' + subTrackKey : '')]
+          : mutations468.filter((item) => item?.registered !== true && item?.status === 'public' && item?.sourceId)
+            .map((item) => '_' + String(item.sourceId).trim());
+        if (memberIds468.some((id) => id.startsWith(prefix) && sourceSuffixes.some((suffix) => id.endsWith(suffix)))) {
+          if (!actor468) actor468 = await validateExploreAuth307(request, env, ctx);
+          if (!actor468.ok) return actor468.response;
+          candidates468.push(...sourceSuffixes.map((suffix) => prefix + actor468.uid + suffix));
+        }
         const affected468 = [...new Set(candidates468
           .filter((id) => membership468.has(String(id || '').trim())))]
           .slice(0, 40);
@@ -3700,7 +3726,8 @@ export default {
           curatedRepairTicket468 = {
             stub: stub468,
             generation: Number(payload468.data.generation || 0),
-            directTrackId20261128: isDirectMusicNotePublication20261128 ? affected468[0] : null,
+            trackIds: affected468,
+            directTrackId20261128: isDirectCuratedPublication ? affected468[0] : null,
           };
         }
       } catch (error) {
@@ -3780,24 +3807,25 @@ export default {
       }
     }
 
-    if ((isTrackVisibilityMutation307 || isPublicationBatch307 || isDirectMusicNotePublication20261128) && response.ok) {
+    if ((isTrackVisibilityMutation307 || isPublicationBatch307 || isDirectCuratedPublication) && response.ok) {
       try {
         const mutationPayload307 = await response.clone().json();
         const results307 = isPublicationBatch307
           ? (Array.isArray(mutationPayload307?.data?.results) ? mutationPayload307.data.results : [])
           : [{
               ok: mutationPayload307?.ok === true,
-              trackId: String(mutationPayload307?.data?.trackId || (isDirectMusicNotePublication20261128 ? "" : decodeURIComponent(url.pathname.split("/")[3] || ""))).trim(),
-              status: isDirectMusicNotePublication20261128 || mutationPayload307?.data?.isPublic === true ? "public" : "private",
+              trackId: String(mutationPayload307?.data?.trackId || (isDirectCuratedPublication ? '' : decodeURIComponent(segments307[2]))).trim(),
+              status: isDirectCuratedPublication || mutationPayload307?.data?.isPublic === true ? 'public' : 'private',
               snapshotItem: mutationPayload307?.data?.snapshotItem || null,
               directMetadata20261128: isDirectMusicNotePublication20261128,
             }];
-        if (isDirectMusicNotePublication20261128 && curatedRepairTicket468?.directTrackId20261128) {
+        if (isDirectCuratedPublication && curatedRepairTicket468?.directTrackId20261128) {
           const result20261128 = results307[0];
-          if (result20261128?.ok !== true || result20261128.trackId !== curatedRepairTicket468.directTrackId20261128 || String(result20261128.snapshotItem?.id || "").trim() !== result20261128.trackId)
+          if (result20261128?.ok !== true || result20261128.trackId !== curatedRepairTicket468.directTrackId20261128
+            || (isDirectMusicNotePublication20261128 && String(result20261128.snapshotItem?.id || '').trim() !== result20261128.trackId))
             throw Error("CURATED_DIRECT_CONFIRMED_RESULT_PENDING_20261128");
         }
-        await syncCuratedPublicationResults307(request, env, results307, ctx);
+        await syncCuratedPublicationResults307(request, env, results307, ctx, curatedRepairTicket468?.trackIds);
         if (curatedWriterShadowEnabled471(env) && curatedRepairTicket468) {
           // Existing per-origin v307 snapshot remains the user-visible
           // source until all active writers can maintain the shared R2.

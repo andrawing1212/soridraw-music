@@ -44,7 +44,7 @@ assert(!/\/v1\/me\/likes|\/v1\/me\/favorites|\/v1\/me\/music-note-publications/.
 // before any derived curated promotion/visibility cache synchronization.
 const dispatch = bounded('const isTrackVisibilityMutation307 = request.method',
   'const publicLikeAcceptedAt193 = Date.now();');
-assert.match(dispatch, /request\.method === 'PATCH'\s*&&\s*\/\^\\\/v1\\\/tracks/);
+assert.match(dispatch, /request\.method === 'PATCH'\s*&&\s*segments307\.length === 4 && segments307\[0\] === 'v1'\s*&& segments307\[1\] === 'tracks' && segments307\[3\] === 'visibility'/);
 assert.match(dispatch, /request\.method === 'POST'\s*&&\s*url\.pathname === '\/v1\/me\/music-note-publications\/batch'/);
 // APP557 is source-only. The alternate authenticated boundary is permitted
 // for /follow only; publication, likes and Music Note must still reach base.
@@ -63,8 +63,8 @@ if(legacyBase<0){
  ]) assert(dispatch.includes(invariant), 'APP557 follow-only canonical isolation: '+invariant);
 }
 const dispatchBase=legacyBase>=0?legacyBase:app557Base;
-const dispatchGuard = dispatch.indexOf('if ((isTrackVisibilityMutation307 || isPublicationBatch307 || isDirectMusicNotePublication20261128) && response.ok)');
-const dispatchSync = dispatch.indexOf('await syncCuratedPublicationResults307(request, env, results307, ctx);');
+const dispatchGuard = dispatch.indexOf('if ((isTrackVisibilityMutation307 || isPublicationBatch307 || isDirectCuratedPublication) && response.ok)');
+const dispatchSync = dispatch.indexOf('await syncCuratedPublicationResults307(request, env, results307, ctx, curatedRepairTicket468?.trackIds);');
 assert(dispatchBase >= 0 && dispatchGuard > dispatchBase && dispatchSync > dispatchGuard,
   'Public/private and Music Note publication must settle at original base Worker before curation sync');
 assert.match(dispatch, /catch \(error\) \{\s*console\.warn\('\[app307\] curated publication sync skipped:/);

@@ -6,10 +6,11 @@ import { patchCuratedDirectPublication } from './lib/patch-curated-direct-public
 import { verifyCuratedDirectPublicationRouting } from './lib/verify-curated-direct-publication-routing-20261128.mjs';
 
 const worker=fs.readFileSync('cloudflare/explore-worker/canonical/preview-entry.js','utf8');
-assert.match(worker,/isDirectMusicNotePublication20261128[\s\S]*?directCandidate20261128/);
-assert.match(worker,/actor468\.uid \+ "_" \+ sourceId20261128/);
-assert.match(worker,/\(isTrackVisibilityMutation307 \|\| isPublicationBatch307 \|\| isDirectMusicNotePublication20261128\) && response\.ok/);
-assert.match(worker,/status: isDirectMusicNotePublication20261128 \|\| mutationPayload307\?\.data\?\.isPublic === true/);
+assert.match(worker,/decodeURIComponent\(segments307\[2\]\)\.trim\(\)\.toLowerCase\(\) === SORIDRAW_CURATED_COLLECTION_307/);
+assert.match(worker,/isDirectMusicNotePublication20261128 \|\| isDirectLibraryPublication/);
+assert.match(worker,/prefix \+ actor468\.uid \+ suffix/);
+assert.match(worker,/\(isTrackVisibilityMutation307 \|\| isPublicationBatch307 \|\| isDirectCuratedPublication\) && response\.ok/);
+assert.match(worker,/status: isDirectCuratedPublication \|\| mutationPayload307\?\.data\?\.isPublic === true/);
 assert.throws(()=>patchCuratedDirectPublication(worker),/CURATED_DIRECT_PUBLICATION_ANCHOR/);
 const service=fs.readFileSync('src/services/exploreCurationService.ts','utf8');
 const from=service.indexOf('export const mergeCuratedPublicationTitle20261128');

@@ -2,8 +2,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { productionCuratedBinding1521, productionCuratedCache1521 } from './lib/curated-production-cache-1521.mjs';
 
 const FLAGS = ['SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466'];
+const ACCOUNT_477 = 'e1a30fc9ef497fda1d34f4ab3dc1da45';
 const DB_ID = '217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
 const TARGETS = [
   {name:'PREVIEW',worker:'soridraw-explore-preview',origin:'https://preview.soridraw.com',rateDb:'aaaa0fd9-1f34-4c97-9a41-11ef75d31f0f'},
@@ -26,7 +28,7 @@ export function activeVersion477(payload,name) {
   return vs[0].version_id;
 }
 
-export function bindings477(payload,target) {
+export function bindings477(payload,target,{ shadow = false } = {}) {
   const name=target.name, rows=result(payload)?.bindings;
   need(Array.isArray(rows),name,'SETTINGS_UNREADABLE');
   const b=new Map();
@@ -49,19 +51,25 @@ export function bindings477(payload,target) {
   const rateId=rate.id??rate.database_id??rate.uuid;
   need(typeof rateId==='string'&&rateId!==DB_ID,name,'RATE_DB_NOT_ISOLATED');
   if(target.rateDb) need(rateId===target.rateDb,name,'RATE_DB_MISMATCH');
-  const local=b.get('EXPLORE_CACHE');
-  // Future v307 writers must have truly separate derived caches, even on PROD.
-  // A legacy PROFILE_MEDIA fallback may be running now, but is not writer-ready.
-  need(local?.type==='r2_bucket',name,'EXPLORE_CACHE_REQUIRED');
-  need(typeof local.bucket_name==='string'
-    && /^soridraw-profile-media-[a-z0-9-]+$/.test(local.bucket_name)
-    && local.bucket_name!=='soridraw-profile-media',name,'CACHE_NOT_ISOLATED');
-  if(name==='PREVIEW') match('EXPLORE_CACHE','r2_bucket','bucket_name','soridraw-profile-media-preview');
-  if(name==='TEST') need(local.bucket_name.includes('test'),name,'CACHE_WRONG_STAGE');
-  if(name==='PRODUCTION') need(local.bucket_name.includes('production')||local.bucket_name.includes('prod'),name,'CACHE_WRONG_STAGE');
+  if (name === 'PREVIEW' || name === 'PRODUCTION')
+    match(productionCuratedBinding1521, 'r2_bucket', 'bucket_name', productionCuratedCache1521);
+  if (name === 'PREVIEW') {
+    need((durable.script_name ?? target.worker) === target.worker, name, 'CURATED_REPAIR_OWNER_MISMATCH');
+    match('EXPLORE_CACHE','r2_bucket','bucket_name','soridraw-profile-media-preview');
+  }
+  if (name === 'PRODUCTION') {
+    match('RELEASE_SHARED_LIKE_SCHEDULER', 'durable_object_namespace', 'script_name', TARGETS[0].worker);
+  }
+  const local = b.get(name === 'PRODUCTION' ? productionCuratedBinding1521 : 'EXPLORE_CACHE');
+  need(local?.type === 'r2_bucket', name, 'CURATED_CACHE_REQUIRED');
+  need(typeof local.bucket_name === 'string' && /^soridraw-profile-media-[a-z0-9-]+$/.test(local.bucket_name),
+    name, 'CACHE_NOT_ISOLATED');
+  if (name === 'TEST') need(local.bucket_name.includes('test'), name, 'CACHE_WRONG_STAGE');
   for(const flag of FLAGS) {
     const x=b.get(flag);
-    need(!x||(x.type==='plain_text'&&String(x.text??x.value??'')==='0'),name,'FLAG_'+flag+'_UNSAFE');
+    const expected = shadow && flag === FLAGS[0] ? '1' : '0';
+    need((expected === '0' && !x) || (x?.type === 'plain_text' && String(x.text ?? x.value ?? '') === expected),
+      name, 'FLAG_' + flag + '_UNSAFE');
   }
   return {rateId,cacheName:local.bucket_name};
 }
@@ -275,18 +283,64 @@ export function rollbackOrder477(events) {
   return true;
 }
 
+// Only the live verifier can mint a proof. A JSON file, prior CI output or
+// an operator assertion cannot advance the existing activateReader gate.
+const liveFenceProofs477 = new WeakMap();
+const catalogSql477 = "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE (tbl_name IN ('tracks','curated_picks','track_stats') AND type IN ('table','index','trigger')) OR (type='trigger' AND (LOWER(sql) LIKE '%curated_picks%' OR LOWER(sql) LIKE '%tracks%')) ORDER BY type,name";
+const catalogBaseline477 = '7b3f779af0fe97dc96e1ae09bb775832dbcd97c3e74d38bf405d748277b9881d';
+
+export function verifyCommitFenceCatalog477(rows, sqlStages) {
+  const definitions = [...sqlStages.prepare.slice(2), ...sqlStages.enforce];
+  const expected = new Map(definitions.map(sql => [sql.match(/^CREATE TRIGGER (\w+)/)[1], sql]));
+  const original = [];
+  const columns = new Set();
+  for (const { type, name, tbl_name, sql } of rows) {
+    if (expected.has(name)) {
+      need(type === 'trigger' && sql === expected.get(name), 'GLOBAL', 'LIVE_COMMIT_TRIGGER_DRIFT');
+      expected.delete(name);
+      continue;
+    }
+    if (type === 'table' && (name === 'tracks' || name === 'curated_picks')) {
+      const column = ', curated_write_version INTEGER NOT NULL DEFAULT 0';
+      need(typeof sql === 'string' && sql.split(column).length === 2, 'GLOBAL', 'LIVE_COMMIT_MARKER_MISSING_OR_CHANGED');
+      original.push({ type, name, tbl_name, sql: sql.replace(column, '') });
+      columns.add(name);
+    } else {
+      original.push({ type, name, tbl_name, sql });
+    }
+  }
+  need(!expected.size && columns.size === 2, 'GLOBAL', 'LIVE_COMMIT_FENCE_INCOMPLETE');
+  // After undoing only the approved additive DDL in memory, the complete
+  // relevant production catalog must match the existing reviewed observation.
+  need(createHash('sha256').update(JSON.stringify(original) + '\n').digest('hex') === catalogBaseline477,
+    'GLOBAL', 'LIVE_ORIGINAL_CATALOG_DRIFT');
+}
+
 export function activation477(records,proof) {
   need(records.length===3&&records.every(r=>r.compatible), 'GLOBAL','ACTIVE_WRITERS_INCOMPATIBLE');
   need(new Set(records.map(r=>r.rateId)).size===3,'GLOBAL','RATE_DB_COLLISION');
   const caches=records.map(r=>r.cacheName);
   need(caches.every(x=>typeof x==='string'&&x.startsWith('soridraw-profile-media-')),'GLOBAL','CACHE_NOT_ISOLATED');
   need(new Set(caches).size===caches.length,'GLOBAL','CACHE_COLLISION');
-  need(proof?.verifiedByIndependentLiveDrain===true&&typeof proof?.evidenceId==='string'&&proof.evidenceId.length>12&&
-    TARGETS.every(t=>proof.activeVersionIds?.[t.name]===records.find(r=>r.name===t.name)?.versionId),
-    'GLOBAL','OLD_INFLIGHT_RETIREMENT_UNPROVEN');
-  // External human assertions are not verified drain evidence. Do not turn
-  // a 100%-traffic API response or an unsigned JSON into reader activation.
-  fail('GLOBAL','INDEPENDENT_DRAIN_PROOF_VERIFIER_NOT_IMPLEMENTED');
+  need(proof, 'GLOBAL', 'OLD_INFLIGHT_RETIREMENT_UNPROVEN');
+  const witness = liveFenceProofs477.get(proof);
+  liveFenceProofs477.delete(proof);
+  need(witness?.records === records, 'GLOBAL', 'LIVE_COMMIT_FENCE_EVIDENCE_UNTRUSTED');
+  need(performance.now() - witness.observedAt <= 15000, 'GLOBAL', 'LIVE_COMMIT_FENCE_EVIDENCE_STALE');
+  return true;
+}
+
+async function selectFence477(base, token, sql) {
+  const res = await fetch(base + '/d1/database/' + DB_ID + '/query', {
+    // Cloudflare D1 uses POST even for a catalog SELECT.
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { Authorization: 'Bearer ' + token, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sql }),
+  });
+  const data = await res.json().catch(() => null);
+  need(res.ok && data?.success === true && data.result?.length === 1 && data.result[0].success === true
+    && Array.isArray(data.result[0].results), 'GLOBAL', 'LIVE_D1_CATALOG_UNREADABLE');
+  return data.result[0].results;
 }
 
 export function selfTest477() {
@@ -297,11 +351,25 @@ export function selfTest477() {
     {name:'DB',type:'d1',id:DB_ID},{name:'RATE_DB',type:'d1',id:t.rateDb},
     {name:'PROFILE_MEDIA',type:'r2_bucket',bucket_name:'soridraw-profile-media'},
     {name:'EXPLORE_CACHE',type:'r2_bucket',bucket_name:'soridraw-profile-media-preview'},
+    {name:productionCuratedBinding1521,type:'r2_bucket',bucket_name:productionCuratedCache1521},
     {name:'EXPLORE_LIKE_BATCH_SCHEDULER',type:'durable_object_namespace'},
   ];
   bindings477({result:{bindings:rows}},t);
   assert.throws(()=>bindings477({result:{bindings:[...rows,{name:FLAGS[1],type:'plain_text',text:'1'}]}},t),/UNSAFE/);
   assert.throws(()=>bindings477({result:{bindings:rows.filter(x=>x.name!=='PROFILE_MEDIA')}},t),/BINDING_PROFILE_MEDIA/);
+  const prod = TARGETS[2];
+  const production = rows.filter(x => x.name !== 'EXPLORE_CACHE').concat({
+    name:'RELEASE_SHARED_LIKE_SCHEDULER', type:'durable_object_namespace', script_name:t.worker,
+  });
+  assert.equal(bindings477({bindings:production}, prod).cacheName, productionCuratedCache1521);
+  assert.throws(() => bindings477({bindings:production.filter(x => x.name !== productionCuratedBinding1521)}, prod),
+    /CURATED_PRODUCTION_CACHE/);
+  assert.throws(() => bindings477({bindings:production.map(x => x.name === 'RELEASE_SHARED_LIKE_SCHEDULER'
+    ? { ...x, script_name:prod.worker } : x)},prod), /IDENTITY/);
+  const shadow = { name:FLAGS[0], type:'plain_text', text:'1' };
+  bindings477({bindings:[...production,shadow]}, prod, { shadow:true });
+  assert.throws(() => bindings477({bindings:production}, prod, { shadow:true }), /UNSAFE/);
+
   const fixture=["segments307[1] === 'curation'",...ROUTES,...CUES].join('\n').padEnd(5200,' ');
   const wrap=s=>({result:{modules:[{content_base64:Buffer.from(s).toString('base64')}]}});
   source477(wrap(fixture),t.name);
@@ -319,7 +387,7 @@ export function selfTest477() {
   assert.notDeepEqual(canonical,shared); // old late D1-only write remains invisible to R2 HEAD
   const records=TARGETS.map((x,i)=>({name:x.name,compatible:true,rateId:'rate'+i,cacheName:['soridraw-profile-media-preview','soridraw-profile-media-test','soridraw-profile-media-prod'][i],versionId:id}));
   assert.throws(()=>activation477(records,null),/OLD_INFLIGHT_RETIREMENT_UNPROVEN/);
-  assert.throws(()=>activation477(records,{verifiedByIndependentLiveDrain:true,evidenceId:'mere-operator-assertion',activeVersionIds:Object.fromEntries(TARGETS.map(x=>[x.name,id]))}),/INDEPENDENT_DRAIN_PROOF_VERIFIER_NOT_IMPLEMENTED/);
+  assert.throws(()=>activation477(records,{verifiedByIndependentLiveDrain:true,evidenceId:'mere-operator-assertion',activeVersionIds:Object.fromEntries(TARGETS.map(x=>[x.name,id]))}),/LIVE_COMMIT_FENCE_EVIDENCE_UNTRUSTED/);
   const oldEtag='etag-old',newEtag='etag-new';
   assert.equal(oldEtag===newEtag,false); // stale CAS must not restore an earlier promote
   const oldWriterRestored=true,readerStillOn=true;
@@ -329,15 +397,15 @@ export function selfTest477() {
   console.log('APP477_OLD_INFLIGHT_PROOF=HOLD');
 }
 async function apiGet(url,token) {
-  const res=await fetch(url,{headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(15000)});
+  const res=await fetch(url,{redirect:'error',headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(15000)});
   need(res.ok,'GLOBAL','CLOUDFLARE_GET_FAILED');
   const json=await res.json().catch(()=>null);
   need(json?.success===true,'GLOBAL','CLOUDFLARE_INVALID_RESPONSE');
   return json;
 }
-async function live477() {
+export async function live477({ shadow = false } = {}) {
   const token=process.env.CLOUDFLARE_API_TOKEN,acct=process.env.CLOUDFLARE_ACCOUNT_ID;
-  need(typeof token==='string'&&token.length>5&&typeof acct==='string'&&acct.length>5,'GLOBAL','CLOUDFLARE_ACCESS_MISSING');
+  need(typeof token==='string'&&token.length>5&&acct === ACCOUNT_477,'GLOBAL','CLOUDFLARE_ACCESS_MISSING');
   const base='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(acct);
   const config=readFileSync('src/config/exploreEnvironment.ts','utf8');
   for(const t of TARGETS) expectedAppConfig477(config,t);
@@ -350,7 +418,9 @@ async function live477() {
     typeof zoneList[0]?.id==='string','GLOBAL','ZONE_OWNERSHIP_UNVERIFIED');
   const routeResponse=await apiGet('https://api.cloudflare.com/client/v4/zones/'+zoneList[0].id+'/workers/routes',token);
   need(Number(routeResponse.result_info?.total_pages||1)===1,'GLOBAL','ZONE_ROUTES_PAGINATION_UNPROVEN');
+  const { activeWriters1521, preparedModuleHashes1521 } = await import('./lib/curated-active-writers-1521.mjs');
   const records=[];
+  let previewScheduler;
   for(const t of TARGETS) {
     originOwnership477(domainResponse,routeResponse,t);
     const frontendHash=await liveFrontend477(t);
@@ -359,23 +429,65 @@ async function live477() {
     console.log(t.name+'_RUNTIME_SELECTED_API=PASS observed='+selected477.observed);
     const path=base+'/workers/scripts/'+t.worker;
     const versionId=activeVersion477(await apiGet(path+'/deployments',token),t.name);
-    const settings=bindings477(await apiGet(path+'/settings',token),t);
-    const bundle=source477(await apiGet(base+'/workers/workers/'+t.worker+'/versions/'+versionId+'?include=modules',token),t.name);
+    const settings=bindings477(await apiGet(path+'/settings',token),t,{ shadow });
+    const version = await apiGet(base+'/workers/workers/'+t.worker+'/versions/'+versionId+'?include=modules',token);
+    const bundle = source477(version, t.name);
+    const deployed = result(version);
+    need(deployed?.id === versionId, t.name, 'ACTIVE_VERSION_METADATA_DRIFT');
+    const actualBindings = deployed.resources?.bindings ?? deployed.bindings
+      ?? result(await apiGet(path + '/versions/' + versionId, token))?.resources?.bindings;
+    assert.deepEqual(bindings477({bindings:actualBindings},t,{shadow}), settings, t.name + ' active binding drift');
+    const environment = actualBindings.find(b => b.name === 'SORIDRAW_ENVIRONMENT');
+    need(environment?.type === 'plain_text' && (environment.text ?? environment.value) === t.name.toLowerCase(),
+      t.name,'ACTIVE_ENVIRONMENT_MISMATCH');
+    if (t.name === 'PREVIEW') previewScheduler = actualBindings.find(b => b.name === 'EXPLORE_LIKE_BATCH_SCHEDULER');
+    if (t.name === 'PRODUCTION') {
+      const alias = actualBindings.find(b => b.name === 'RELEASE_SHARED_LIKE_SCHEDULER');
+      const sameId = typeof alias.namespace_id === 'string' && alias.namespace_id === previewScheduler.namespace_id;
+      const sameClass = alias.class_name === 'ExploreLikeBatchScheduler103' && alias.class_name === previewScheduler.class_name;
+      need(sameId || (sameClass && !(alias.namespace_id && previewScheduler.namespace_id)),t.name,'REPAIR_NAMESPACE_MISMATCH');
+    }
+    const pin = activeWriters1521.find(w => w.name === t.worker);
+    const modules = deployed.modules.filter(m => m.name === pin?.module);
+    need(modules.length === 1 && createHash('sha256').update(Buffer.from(modules[0].content_base64, 'base64')).digest('hex')
+      === preparedModuleHashes1521[t.worker], t.name, 'CURATED_WRITER_CANDIDATE_DRIFT');
+    const original = result(await apiGet(base+'/workers/workers/'+t.worker+'/versions/'+pin.version+'?include=modules',token));
+    const companion = (mods) => mods.filter(m => m.name !== pin.module).sort((a,b) => a.name.localeCompare(b.name));
+    need(original?.id === pin.version && Array.isArray(original.modules), t.name, 'ORIGINAL_MODULES_UNREADABLE');
+    assert.deepEqual(companion(deployed.modules), companion(original.modules), t.name + ' companion module drift');
     const subdomain=await apiGet(path+'/subdomain',token);
     const res=await fetch('https://'+t.worker+'.andrawing1212.workers.dev/v1/curated-revision?collection=soridraw',{
       headers:{Origin:t.origin,Accept:'application/json'},signal:AbortSignal.timeout(15000)});
     const body=await res.json().catch(()=>null);
     route477(subdomain,{status:res.status,body,headers:res.headers},t);
-    records.push({name:t.name,versionId,rateId:settings.rateId,cacheName:settings.cacheName,compatible:true});
+    records.push(Object.freeze({name:t.name,worker:t.worker,versionId,rateId:settings.rateId,cacheName:settings.cacheName,compatible:true}));
     console.log(t.name+'_WRITER_SOURCE=COMPATIBLE versionHash='+fingerprint(versionId)+' bundleHash='+bundle);
-    console.log(t.name+'_CURATED_FLAGS=OFF BINDINGS=PASS ROUTE=PASS');
+    console.log(t.name + '_CURATED_READER_FLAGS=OFF SHADOW=' + (shadow ? 'ON' : 'OFF') + ' BINDINGS=PASS ROUTE=PASS');
   }
-  // Platform API cannot prove previously started old requests have completed.
-  activation477(records,null);
+  if (!shadow) return { records, proof: null };
+  const { sqlStages1521 } = await import('./lib/curated-cutover-plan-1521.mjs');
+  verifyCommitFenceCatalog477(await selectFence477(base, token, catalogSql477), sqlStages1521);
+  const negative = await selectFence477(base, token,
+    "SELECT EXISTS(SELECT 1 FROM curated_picks WHERE collection_key='soridraw' AND curated_write_version<0) AS parked");
+  need(negative.length === 1 && negative[0].parked === 0, 'GLOBAL', 'LIVE_ATOMIC_DELETE_UNSETTLED');
+  // Close the observation window against deployment and flag changes while
+  // checking the D1 catalog. Do not use cached API or traffic-percentage evidence alone.
+  await Promise.all(TARGETS.map(async (t, i) => {
+    const path = base+'/workers/scripts/'+t.worker;
+    const [deployment, settings] = await Promise.all([apiGet(path+'/deployments',token),apiGet(path+'/settings',token)]);
+    need(activeVersion477(deployment,t.name) === records[i].versionId, t.name, 'LIVE_VERSION_CHANGED');
+    assert.deepEqual(bindings477(settings,t,{shadow}), {rateId:records[i].rateId,cacheName:records[i].cacheName});
+  }));
+  const proof = Object.freeze({});
+  liveFenceProofs477.set(proof, { records: Object.freeze(records), observedAt: performance.now() });
+  return { records, proof };
 }
 if(process.argv[1]?.endsWith('verify-477-curated-active-writer-gate.mjs')) {
   if(process.argv.includes('--self-test')) selfTest477();
-  else live477().catch(e=>{
+  else live477({ shadow: process.argv.includes('--shadow') }).then(({ records, proof }) => {
+    activation477(records,proof);
+    console.log('APP477_LIVE_COMMIT_FENCE=PASS');
+  }).catch(e=>{
     // Sanitized internal reason only. Never print tokens, module bodies, IDs or API payloads.
     console.error('APP477_WRITER_READINESS=HOLD reason='+String(e?.message||'UNKNOWN').replace(/[^A-Za-z0-9_]/g,'').slice(0,130));
     process.exitCode=1;

@@ -1,3 +1,7 @@
+## PR #1521 관리자 추천곡 APP477 운영 검증 경로 연결 · 전환 보류 (2026-12-02 KST)
+
+수정된 APP478 CI가 통과했습니다. APP477은 고정 운영 D1의 실제 차단 DDL과 승인된 Writer 버전을 읽기 전용으로 확인하며, 기존 Reader 전환 검사는 그 증거만 받습니다. 전용 R2를 재사용합니다. 운영 D1 차단이 아직 설치되지 않았고 Worker 배포 및 Reader 전환은 대기 중입니다. [전환·검증 기록](CURATED_1521_ROW_FENCE_RELEASE.md)
+
 ## CURRENT — PREVIEW and PROD manifest parity active PASS / real-device verification and Hosting pending (2026-11-25 KST)
 
 - Director approval 2026-11-24T18:36:09Z, PREVIEW same 404 repair and deployment. PR #1411 merged `b90af8bc7e1ccde20f255f80e2f9dde1d181f635` after quality PASS.

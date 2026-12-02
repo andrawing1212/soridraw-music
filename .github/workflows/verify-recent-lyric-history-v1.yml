@@ -4,6 +4,9 @@ on:
     branches: [preview]
     paths:
       - 'src/App.tsx'
+      - 'src/pages/FavoritesPage.tsx'
+      - 'src/lib/musicNoteDetailDraft.ts'
+      - 'scripts/verify-music-note-guarded-draft-rollback.mjs'
       - 'src/types.ts'
       - 'src/lib/recentUnconfirmedRecovery436.ts'
       - 'src/lib/recentSongCanonicalPreviewGuard453.ts'
@@ -32,3 +35,10 @@ jobs:
           node scripts/verify-291-recent-lyrics-live-preview.mjs
           npx tsc --noEmit
           npm run build
+      - name: Exact old-client guarded draft rollback (isolated Chromium only)
+        run: |
+          git fetch --no-tags --depth=1 origin fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4
+          npm install --prefix "$RUNNER_TEMP/app511-guarded-draft-qa" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.55.0
+          node scripts/verify-031-music-note-detail-batched-draft.mjs
+          node scripts/verify-032-music-note-detail-save-status.mjs
+          node scripts/verify-music-note-guarded-draft-rollback.mjs

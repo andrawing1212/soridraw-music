@@ -27,6 +27,23 @@ const ENVIRONMENT_LOCAL_BINDINGS=Object.freeze({
  RATE_DB:{type:'d1',fallback:'DB',fallbackType:'d1'},
  EXPLORE_CACHE:{type:'r2_bucket',fallback:'PROFILE_MEDIA',fallbackType:'r2_bucket'},
 });
+// APP511: allow only the reviewed isolated RATE_DB ID difference, never shared canonical drift.
+function verifiedIsolatedRateDb511({row,disposition,workers,gate}){
+ if(row.name!=='RATE_DB'||row.type!=='d1'||row.changedFields.length!==1||row.changedFields[0]!=='id'||
+    disposition?.classification!=='ENVIRONMENT_ISOLATED_RATE_DB'||!reviewedBindingEvidence(disposition)||
+    disposition.previewActiveVersion!==workers.previewExplore.activeVersion||
+    disposition.productionActiveVersion!==workers.productionExplore.activeVersion||
+    disposition.environmentLocalRateDbIsolationVerified!==true||
+    disposition.productionFeatureParityVerified!==true||disposition.dataAndCostSafetyVerified!==true||
+    gate.exploreWorkerCodeAndFeatureFlags!==true||gate.productionEnvironmentAndLegacyBindingsCompatible!==true||
+    gate.costAndNoPassiveWritesVerified!==true)return false;
+ const p=new Map(workers.previewExplore.bindings.map(x=>[x.name,x]));
+ const d=new Map(workers.productionExplore.bindings.map(x=>[x.name,x]));
+ const a=p.get('RATE_DB'),b=d.get('RATE_DB'),db=p.get('DB'),other=d.get('DB');
+ return a?.type==='d1'&&b?.type==='d1'&&db?.type==='d1'&&other?.type==='d1'&&
+    UUID.test(a.id||'')&&UUID.test(b.id||'')&&UUID.test(db.id||'')&&
+    db.id===other.id&&a.id!==b.id&&a.id!==db.id&&b.id!==db.id;
+}
 const ENVIRONMENT_IDENTITY_BINDINGS=Object.freeze({
  BOOTSTRAP_TOKEN:'plain_text',ENV_NAME:'plain_text',
  PROD_BASE:'plain_text',TARGET_BASE:'plain_text',
@@ -214,7 +231,10 @@ export function assessApp737DirectPromotion(input={}){
     }
     bindingDiff.reviewedExclusions=reviewedExclusions;
     for(const row of diff.changedTargets){
-      if(row.name!=='SORIDRAW_ENVIRONMENT')hold('BINDING_TARGET_DRIFT_'+row.name);
+      if(row.name==='SORIDRAW_ENVIRONMENT')continue;
+      if(verifiedIsolatedRateDb511({row,disposition:policies[row.name],workers,gate})){
+        reviewedExclusions.push({name:row.name,classification:'ENVIRONMENT_ISOLATED_RATE_DB'});
+      }else hold('BINDING_TARGET_DRIFT_'+row.name);
     }
     for(const shared of diff.shared)
       if(!shared.presentInBoth||!shared.sameTarget)hold('SHARED_CANONICAL_BACKEND_DRIFT_'+shared.name);

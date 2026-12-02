@@ -369,3 +369,34 @@ const costUnverified=structuredClone(publicEvidence);
 costUnverified.verification.costAndNoPassiveWritesVerified=false;
 assert.equal(assessApp737DirectPromotion(resolveProductionWorkerEvidence(costUnverified,actualWorkers)).status,'HOLD');
 console.log('ACTUAL_RATE_DB_FALLBACK_AND_DIGEST_ONLY_WORKER_PINS=PASS; COST_GATE_PRESERVED; OFFLINE_ONLY=1');
+
+// APP511: an isolated RATE_DB on each side requires exact reviewed evidence.
+const isolatedRate511=()=>{
+ const x=withEnv();
+ for(const w of [x.workers.previewExplore,x.workers.productionExplore])w.bindings.find(b=>b.name==='DB').id=v('1');
+ x.workers.previewExplore.bindings.find(b=>b.name==='RATE_DB').id=v('2');
+ x.workers.productionExplore.bindings.push({name:'RATE_DB',type:'d1',id:v('3')});
+ x.bindingDisposition.RATE_DB={classification:'ENVIRONMENT_ISOLATED_RATE_DB',evidenceVerified:true,evidenceSha256:sha,
+  sourceAndActiveRuntimeVerified:true,previewActiveVersion:x.workers.previewExplore.activeVersion,
+  productionActiveVersion:x.workers.productionExplore.activeVersion,environmentLocalRateDbIsolationVerified:true,
+  productionFeatureParityVerified:true,dataAndCostSafetyVerified:true};
+ return x;
+};
+assert.equal(assessApp737DirectPromotion(isolatedRate511()).status,'READY_FOR_DIRECTOR_APPROVAL');
+for(const change of [
+ x=>{x.bindingDisposition.RATE_DB.evidenceVerified=false;},
+ x=>{x.bindingDisposition.RATE_DB.productionActiveVersion=v('4');},
+ x=>{x.bindingDisposition.RATE_DB.environmentLocalRateDbIsolationVerified=false;},
+ x=>{x.bindingDisposition.RATE_DB.dataAndCostSafetyVerified=false;},
+ x=>{x.verification.costAndNoPassiveWritesVerified=false;},
+ x=>{x.workers.productionExplore.bindings.find(b=>b.name==='RATE_DB').id=v('1');},
+ x=>{x.workers.previewExplore.bindings.find(b=>b.name==='RATE_DB').id=v('1');},
+ x=>{x.workers.productionExplore.bindings.find(b=>b.name==='DB').id=v('5');},
+]){
+ const x=isolatedRate511();change(x);
+ const result=assessApp737DirectPromotion(x);assert.equal(result.status,'HOLD');assert(result.unproven.includes('BINDING_TARGET_DRIFT_RATE_DB'));
+}
+const wrongTarget511=isolatedRate511();
+wrongTarget511.workers.productionExplore.bindings.find(b=>b.name==='PROFILE_MEDIA').bucket='different';
+assert(assessApp737DirectPromotion(wrongTarget511).unproven.includes('BINDING_TARGET_DRIFT_PROFILE_MEDIA'));
+console.log('APP511_ISOLATED_RATE_DB_EXACT_EVIDENCE_COST_AND_CANONICAL_FENCE=PASS_SYNTHETIC');

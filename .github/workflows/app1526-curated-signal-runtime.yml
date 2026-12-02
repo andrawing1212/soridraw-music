@@ -26,7 +26,8 @@ jobs:
       (github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
       inputs.approval == 'APPLY_CURATED_1526_RUNTIME_ONLY'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    # 60 min covers bounded build/auth/Function work and Worker recovery.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -46,6 +47,7 @@ jobs:
         with:
           node-version: 22
       - name: Compile only two approved modules using original pinned compiler
+        timeout-minutes: 12
         run: |
           set -euo pipefail
           test "$(git -C original431 rev-parse HEAD)" = '8eb3264f1c7abaf36a59026248a61c6700e3b9a0'
@@ -63,6 +65,11 @@ jobs:
           python3 -I scripts/app1526-publication-function-update.py --self-test "$RUNNER_TEMP/app1526-before" "$RUNNER_TEMP/app1526-after"
           node --check scripts/app1526-curated-worker-release.mjs
           echo APP1526_EXACT_RUNTIME_PACKAGE_OFFLINE=PASS
+      - name: Verify execution proof and owned recovery (no cloud credentials)
+        timeout-minutes: 10
+        run: |
+          npm --prefix product ci --ignore-scripts --no-audit --no-fund
+          node scripts/app1526-curated-worker-release.mjs --self-test
       - name: Confirm actual Rules release and exact owner dispatch
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -78,22 +85,22 @@ jobs:
           test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/preview --jq .object.sha)" = '4032e48fa7f1bdb2669f946c410cc8d440af5841'
           gh api repos/andrawing1212/soridraw-music/actions/runs/46797548412 --jq '[.conclusion,.head_sha,.event]|join(" ")' | grep -Fx 'success 3a69af85dfae60bcb3295961126af61684deb350 workflow_dispatch'
           echo APP1526_RULES_ACTUAL_RELEASE_REUSED=PASS
-      - name: Install pinned product verifier dependencies before credentials
-        if: github.event_name == 'workflow_dispatch'
-        run: npm --prefix product ci --ignore-scripts --no-audit --no-fund
       - name: Authenticate existing Firebase deploy identity
+        timeout-minutes: 3
         if: github.event_name == 'workflow_dispatch'
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
           project_id: soridraw-app-866a5
       - name: Update only existing publicationRelease431Candidate source
+        timeout-minutes: 25
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           APP1526_APPROVAL: ${{ inputs.approval }}
         run: python3 -I scripts/app1526-publication-function-update.py --apply "$RUNNER_TEMP/app1526-before" "$RUNNER_TEMP/app1526-after"
       - name: Activate exact previously verified PREVIEW Worker patch
+        timeout-minutes: 12
         if: github.event_name == 'workflow_dispatch'
         working-directory: product
         env:

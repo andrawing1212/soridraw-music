@@ -193,17 +193,20 @@ console.log('APP738_RECEIPT_BOUND_RECOVERY_NO_ACK_HOLD=PASS_LOCAL');
   const live={site:req.site,version:'sites/soridraw/versions/newv',release:'sites/soridraw/releases/new',filesSha256:digest,configSha256:digest};
   await assert.rejects(()=>runHostingWriterCandidate({journal:ja,request:req,guardedMutationProtocol:true,confirm:async()=>true,
    verify:async()=>{},execute:async(_r,checkpoint)=>{
-    await checkpoint('baseline',baseline);await checkpoint('stage-intent',baseline);await checkpoint('release-intent',live);await checkpoint('release-ack',live);
+    await checkpoint('baseline',baseline);await checkpoint('stage-intent',baseline);await checkpoint('release-intent',live);
     throw Error('runner interrupted after ACK');
    }}),/runner interrupted/);
   const record=jb.read();
   assert.deepEqual(record.state.request.postActivationPlan,req.postActivationPlan);
   const report=inspectPendingHostingOutcome({record,observed:live});
-  const reviewRaw=JSON.stringify({kind:'APP738_JOURNAL_RECONCILIATION_V1',journalSha:record.sha,attempt:report.attempt,requestDigest:report.requestDigest,outcome:report.outcome,observed:report.observed});
+  assert.equal(report.outcome,'UNACKNOWLEDGED_PHASED_TARGET_OBSERVED');
+  const reviewRaw=JSON.stringify({kind:'APP738_JOURNAL_RECONCILIATION_V1',journalSha:record.sha,attempt:report.attempt,requestDigest:report.requestDigest,outcome:report.outcome,observed:report.observed,lostAckOwnership:{kind:'APP738_AUTHORITATIVE_RELEASE_CREATE_PROOF_V1',source:'HOSTING_RELEASE_RECORD',release:live.release,version:live.version,attempt:record.state.attempt,requestDigest:record.state.requestDigest,noInFlightRequestOrRunner:true,ownerReleaseVerified:true,evidenceSha256:digest}});
   const api={assertExclusiveReleaseAuthority:async()=>true,snapshotLive:async()=>live};
   await reconcileHostingJournalCandidate({journal:jb,api,reviewRaw,reviewSha256:sum(reviewRaw),approval:'RECONCILE_HOSTING_JOURNAL',verifyIndependentReview:async()=>true});
   const pending=ja.read().state.productionResult,receipt=pending.postActivation;
   assert.equal(receipt.state,'PENDING');assert.deepEqual(receipt.requiredChecks,checks);
+  assert.equal(receipt.lostAckOwnershipEvidenceSha256,digest);assert.equal(receipt.reconciliationReviewSha256,sum(reviewRaw));
+  assert.equal(receipt.automaticRollbackAllowed,false);
   assert.equal(receipt.sourceSha,req.deployedPreviewSha);assert.equal(receipt.release,live.release);
   assert.deepEqual(receipt.rollback,{version:baseline.version,release:baseline.release,filesSha256:baseline.filesSha256,configSha256:baseline.configSha256});
   // Pinned old PREVIEW algorithm: new commit message, unchanged tree.

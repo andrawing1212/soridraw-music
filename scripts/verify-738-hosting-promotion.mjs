@@ -428,8 +428,8 @@ assert.equal(verifyProductionJournal(prodCtx,proofJournal.read()),true);
 for(const patch of [{GITHUB_ACTOR_ID:'1'},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/preview'},{GITHUB_EVENT_NAME:'workflow_run'}])assert.throws(()=>productionContext({...ownerEnv,...patch},productionEvent,productionRaw),/HOLD/);
 for(const patch of [{production_approval:'NO'},{preview_coordination:'NO'},{preview_journal_sha:'7'.repeat(40)},{evidence_sha256:'7'.repeat(64)}])assert.throws(()=>productionContext(ownerEnv,{inputs:{...productionEvent.inputs,...patch}},productionRaw),/HOLD/);
 assert.throws(()=>verifyProductionJournal(prodCtx,{...proofJournal.read(),sha:'7'.repeat(40)}),/PREVIEW_RECEIPT_DRIFT/);
-function physicalMock({lost=false,foreign=false,evidenceRaw=productionRaw,event=productionEvent}={}){
- let active=OLD,activeRelease='sites/soridraw/releases/old',created=false,finalized=false,writes=[];
+function physicalMock({lost=false,foreign=false,evidenceRaw=productionRaw,event=productionEvent,env=ownerEnv}={}){
+ let active=OLD,activeRelease='sites/soridraw/releases/old',created=false,finalized=false,writes=[],releaseRecord=null;
  const send=async(url,opt)=>{
   const u=new URL(url),p=u.pathname.replace('/v1beta1/',''),method=opt.method,body=opt.body?JSON.parse(opt.body):undefined;
   if(method!=='GET')writes.push([method,p]);
@@ -442,9 +442,11 @@ function physicalMock({lost=false,foreign=false,evidenceRaw=productionRaw,event=
   }else if(method==='PATCH'&&p===NEW){assert.equal(created,true);assert.deepEqual(body.config,prodConfig);finalized=true;result={name:NEW,status:'FINALIZED',config:prodConfig};
   }else if(method==='POST'&&p==='sites/soridraw/releases'){
    const v=u.searchParams.get('versionName');assert([NEW,OLD].includes(v));active=v;activeRelease='sites/soridraw/releases/'+(v===NEW?'new':'restored');
+   releaseRecord={name:activeRelease,version:{name:v},message:body.message,releaseTime:'2026-12-02T18:00:01Z',releaseUser:{email:'soridraw-hosting-writer@soridraw.iam.gserviceaccount.com'}};
    if(lost&&v===NEW)throw Error('lost ACK');
    result={name:activeRelease.replace('/releases/','/channels/live/releases/'),version:{name:v}};
    if(foreign&&v===NEW)activeRelease='sites/soridraw/releases/foreign';
+  }else if(method==='GET'&&releaseRecord&&p===releaseRecord.name){result=releaseRecord;
   }else if(method==='GET'&&p.endsWith('/files')){
    const v=p.slice(0,-6);result={files:(v===OLD?rows2:rows1).map(([path,hash])=>({path,hash,status:'ACTIVE'}))};
   }else if(method==='GET'&&[SOURCE,OLD,NEW].includes(p)){
@@ -452,7 +454,7 @@ function physicalMock({lost=false,foreign=false,evidenceRaw=productionRaw,event=
   }else throw Error('UNEXPECTED_REQUEST_'+method+'_'+p);
   return {ok:true,json:async()=>result};
  };
- const freshApi=()=>createApp738CoordinatedProductionApi('synthetic',{env:ownerEnv,event,evidenceRaw,send,sleep:async()=>{}});
+ const freshApi=()=>createApp738CoordinatedProductionApi('synthetic',{env,event,evidenceRaw,send,sleep:async()=>{}});
  return {api:freshApi(),freshApi,writes,active:()=>active};
 }
 const requestProd={...prodReq,filesSha256:fd,configSha256:cd,evidenceSha256:sum(productionRaw)};
@@ -654,3 +656,51 @@ assert.deepEqual(afterAckBacking.read().state.productionResult.postActivation.re
 assert.equal(afterAckBacking.read().state.productionResult.postActivation.rollback.version,OLD);
 assert.equal(afterAck.writes.length,ackWrites);
 console.log('APP738_PHASED_ACTUAL_ADAPTER_ACK_AND_LOST_ACK_REVIEW_FENCE=PASS_SYNTHETIC');
+
+ // Operational recovery proof uses actual adapter GET with a durable
+ // original run/attempt marker, not a synthetic always-true reviewer.
+const {productionRecoveryContext,verifyRecoveryScope,verifyOriginalProductionRun,verifyRecoveryReleaseEvidence,scopedProductionRecoveryReader}=await import('./app738-production-recovery-policy.mjs');
+const originalEnv={...ownerEnv,GITHUB_RUN_ID:'123456789'};
+const originalRunPin={id:originalEnv.GITHUB_RUN_ID,workflowSha:SHA,event:'workflow_dispatch'};
+const operational=physicalMock({lost:true,evidenceRaw:physicalPhasedRaw,event:phasedEvent,env:originalEnv}),operationalJournal=memoryJournal(prior);
+await assert.rejects(()=>runCommonHostingCandidate({...phasedOptions,api:operational.api,journal:operationalJournal,productionRun:originalRunPin}),/HOLD/);
+const opRecord=operationalJournal.read(),opReport=inspectPendingHostingOutcome({record:opRecord,observed:await operational.api.snapshotLive('soridraw')});
+assert.equal(opReport.outcome,'UNACKNOWLEDGED_PHASED_TARGET_OBSERVED');
+assert.deepEqual(opRecord.state.request.productionRun,originalRunPin);
+const originalRun={id:123456789,head_sha:SHA,head_branch:'main',repository:{id:1188157610},head_repository:{id:1188157610},
+ actor:{id:268937716},triggering_actor:{id:268937716},run_attempt:1,path:'.github/workflows/app738-hosting-writer.yml',
+ event:'workflow_dispatch',status:'completed',conclusion:'failure',created_at:'2026-12-02T18:00:00Z',updated_at:'2026-12-02T18:00:02Z'};
+const providerRow=await operational.freshApi().readProductionReleaseRecord(opReport.observed.release);
+assert.match(providerRow.message,/ attempt=[a-f0-9-]{36} request=[a-f0-9]{64} run=123456789$/);
+const originalIdentity={id:originalRunPin.id,workflowSha:SHA,event:'workflow_dispatch',createdAt:originalRun.created_at,completedAt:originalRun.updated_at,conclusion:originalRun.conclusion};
+const providerHash=sum(JSON.stringify({kind:'APP738_HOSTING_RELEASE_RECORD_V1',original:originalIdentity,
+ release:providerRow.release,version:providerRow.version,message:providerRow.message,releaseTime:providerRow.releaseTime,releaseUserEmail:providerRow.releaseUserEmail}));
+const opProof={...proof,source:'HOSTING_RELEASE_RECORD',release:opReport.observed.release,version:opReport.observed.version,
+ attempt:opRecord.state.attempt,requestDigest:opRecord.state.requestDigest,evidenceSha256:providerHash};
+const opReview=JSON.stringify({...JSON.parse(recoveryRaw(opRecord,opReport,opProof)),verifiedByIndependentQa:true,
+ noInFlightRequestOrRunner:true,externalWritersPaused:true,independentReviewSha256:SUM,hostingReleaseEvidenceSha256:providerHash});
+const recoveryEnv={...ownerEnv,GITHUB_RUN_ID:'123456790'};
+const recoveryEvent={inputs:{mode:'reconcile-production',production_approval:'RECONCILE_PRODUCTION',preview_coordination:COORDINATION,
+ preview_journal_sha:opRecord.sha,evidence_sha256:sum(opReview)}};
+const recoveryCtx=productionRecoveryContext(recoveryEnv,recoveryEvent);
+const opScopeArgs={ctx:recoveryCtx,record:opRecord,priorIdle:operationalJournal.readPriorIdle(opRecord),approvedRaw:physicalPhasedRaw,reviewRaw:opReview};
+const opScope=verifyRecoveryScope(opScopeArgs);
+assert.throws(()=>verifyRecoveryScope({...opScopeArgs,priorIdle:{...opScopeArgs.priorIdle,sha:'7'.repeat(40)}}),/ORIGINAL_APPROVED_SCOPE/);
+assert.throws(()=>verifyRecoveryScope({...opScopeArgs,reviewRaw:opReview+'\n'}),/EVIDENCE_HASH/);
+assert.throws(()=>productionRecoveryContext({...recoveryEnv,GITHUB_ACTOR_ID:'1'},recoveryEvent),/OWNER_RECOVERY_CONTEXT/);
+assert.throws(()=>verifyOriginalProductionRun(opScope,{...originalRun,status:'in_progress'}),/ORIGINAL_RUN_NOT_TERMINAL/);
+assert.throws(()=>verifyOriginalProductionRun(opScope,{...originalRun,run_attempt:2}),/ORIGINAL_RUN_NOT_TERMINAL/);
+for(const patch of [{message:'foreign same version'},{releaseUserEmail:'foreign@example.invalid'},{releaseTime:'2026-12-02T18:01:00Z'},{release:'sites/soridraw/releases/foreign'}]){
+ assert.throws(()=>verifyRecoveryReleaseEvidence(opScope,opReport,{...providerRow,...patch},originalRun),/AUTHORITATIVE_RELEASE_RECORD/);
+}
+const readonlyRecovery=scopedProductionRecoveryReader(operational.freshApi(),opScope);
+assert.equal(readonlyRecovery.release,undefined);assert.equal(readonlyRecovery.clone,undefined);
+const opWrites=operational.writes.length;
+await reconcileHostingJournalCandidate(recoveryOptions(operationalJournal,readonlyRecovery,opReview,async({raw,sha256,report})=>{
+ assert.equal(raw,opReview);assert.equal(sha256,recoveryCtx.review);
+ return verifyRecoveryReleaseEvidence(opScope,report,await readonlyRecovery.readProductionReleaseRecord(report.observed.release),originalRun);
+}));
+assert.equal(operational.writes.length,opWrites);
+assert.equal(operationalJournal.read().state.productionResult.postActivation.lostAckOwnershipEvidenceSha256,providerHash);
+assert.equal(operationalJournal.read().state.productionResult.postActivation.reconciliationReviewSha256,sum(opReview));
+console.log('APP738_OPERATIONAL_RECOVERY_ORIGINAL_RUN_PROVIDER_RECORD_AND_READONLY_SCOPE=PASS_SYNTHETIC');

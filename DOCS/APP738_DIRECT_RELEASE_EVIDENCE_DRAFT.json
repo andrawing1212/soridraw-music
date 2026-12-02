@@ -958,7 +958,7 @@
           46881038215
         ],
         "actualReadOnlyPass": 46881369650,
-        "status": "RESOLVED_IN_SOURCE_AND_ACTUAL_GET_ONLY_CANDIDATE; IMMUTABLE_TRUST_PIN_AND_INDEPENDENT_REVIEW_PENDING"
+        "status": "CORRECTED_AND_TESTED_SOURCE; NEW_IMMUTABLE_WORKFLOW_PIN_CANDIDATE_ONLY"
       },
       "remaining": [
         "Fresh active Worker fingerprints, exact public bytes and Hosting identities confirmed. Remaining feature-specific binding disposition, current runtime compatibility and cost gate not independently approved. RATE_DB now present in both; isolated target evidence #46786392092 and current immutable active pins.",
@@ -1006,6 +1006,20 @@
         "cloudWrites": 0,
         "userDataMutation": 0,
         "productionDeployment": 0
+      },
+      "finalSourceControllerCandidate": {
+        "controller": "6601fa0b302087c60e26d743f3c04afec3c30cab",
+        "immutableWorkflow": "62649266abdd38698b238d4021db720139c66fd9",
+        "previousTrustedWorkflow": "cc08fb2355ca960c2456fab44ac260c699a842a0",
+        "actualProviderTrustChanged": false,
+        "actualProductionAuthVerified": false,
+        "offlineRuns": [
+          46882164734,
+          46882164884
+        ],
+        "sourceOnly": true,
+        "independentReviewPending": true,
+        "remaining": "Exact independent review of changed active-version and isolated RATE_DB gates, then exact replacement of production workflow SHA in provider condition without widening trust; actual WIF exchange behind existing approval gate remains unverified."
       }
     },
     "previousApp507TopLevelEvidence": {
@@ -1084,6 +1098,7 @@
     "Historical APP507/508 evidence is scoped; curated mismatch resolved by exact Reader switch and APP511 refresh/relaunch. Intermittent PWA error remains unproven repair. Do not repeat unaffected PASS.",
     "Reuse exact final APP507 artifact, Explore and Media active code/runtime, declared environment-local binding/health/CORS and public byte evidence; do not repeat absent drift.",
     "Real gaps only: production authenticated receiver/App Check and authenticated Media/catalog route acceptance, old-client browser/session upgrade, uncovered feature parity, remaining binding dispositions, actual passive-write and mutation cost scope. No new follow development, #1508, paid generation or new optimization.",
-    "WIF current CEL and visible project-level Writer Admin/legacy Reader roles confirmed; actual shared provider/account token exchange and PREVIEW transaction PASS #46546430386 reused. Exact production-only caller exchange remains unverified and old main pin intentionally denied. No separate auth-only mode in authorized immutable workflow; no bypass or approval fabrication. Independent release evidence and explicit final deployment approval still required."
+    "WIF current CEL and visible project-level Writer Admin/legacy Reader roles confirmed; actual shared provider/account token exchange and PREVIEW transaction PASS #46546430386 reused. Exact production-only caller exchange remains unverified and old main pin intentionally denied. No separate auth-only mode in authorized immutable workflow; no bypass or approval fabrication. Independent release evidence and explicit final deployment approval still required.",
+    "APP511 immutable production source controller 6601fa0b302087c60e26d743f3c04afec3c30cab and trusted workflow 62649266abdd38698b238d4021db720139c66fd9 are nondeployable candidates pending independent review. Existing provider permits historical cc08fb2355ca960c2456fab44ac260c699a842a0; no live WIF change. Existing PREVIEW and rollback pins unchanged."
   ]
 }

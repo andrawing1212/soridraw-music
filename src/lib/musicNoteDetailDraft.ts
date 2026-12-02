@@ -10,7 +10,7 @@ export type MusicNoteDetailPendingDraft = {
   lyricExpectedFingerprint?: string;
   storageConflict?: true;
 };
-type DraftSnapshot = Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
+export type DraftSnapshot = Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
 type GuardedEnvelope = {
   key: [string, string, string];
   uid: null;
@@ -20,6 +20,21 @@ type GuardedEnvelope = {
 };
 type DraftPair = { legacy?: MusicNoteDetailPendingDraft; guarded?: GuardedEnvelope; migrationFailed?: true };
 export type MusicNoteDraftWriteResult = 'stored' | 'conflict' | 'unavailable';
+export type MusicNoteDraftClearResult = 'cleared' | 'stale' | 'unavailable';
+
+// One browser-origin/UID owner for admission and settlement. The lock is
+// released automatically on tab close. No polling or server-side lease.
+// Never pretend that a browser without Web Locks can serialize two tabs.
+export const withMusicNoteDraftLock = <T>(uid: string, work: () => Promise<T>): Promise<T> => {
+  if (!uid || typeof navigator === 'undefined' || !navigator.locks) {
+    return Promise.reject(new Error('music-note-draft-lock-unavailable'));
+  }
+  return navigator.locks.request('soridraw:music-note-detail:'+uid, {mode:'exclusive'}, work);
+};
+
+export const requireMusicNoteDraftStored = (result: MusicNoteDraftWriteResult): void => {
+  if (result !== 'stored') throw new Error(result === 'conflict' ? 'music-note-draft-storage-conflict' : 'music-note-draft-storage-unavailable');
+};
 
 const DB_NAME = 'soridraw_music_note_detail_draft_v1';
 const DB_STORE = 'drafts';
@@ -111,14 +126,14 @@ const stableJson = (value: any): string => JSON.stringify(value, (_key, item) =>
   if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
   return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
 });
-const sameDraft = (a?: DraftSnapshot, b?: DraftSnapshot): boolean => Boolean(a && b &&
+export const sameMusicNoteDraft = (a?: DraftSnapshot, b?: DraftSnapshot): boolean => Boolean(a && b &&
   a.baseVersion === b.baseVersion && a.lyricExpectedFingerprint === b.lyricExpectedFingerprint &&
   stableJson(clean(a.updates)) === stableJson(clean(b.updates)));
 const makeEnvelope = (draft: MusicNoteDetailPendingDraft): GuardedEnvelope => ({
   key: guardedKeyFor(draft.uid, draft.sourceId), uid: null, ownerUid: draft.uid, draft, conflicts: [],
 });
 const retainConflict = (envelope: GuardedEnvelope, draft: MusicNoteDetailPendingDraft): GuardedEnvelope => {
-  if (sameDraft(envelope.draft, draft) || envelope.conflicts.some(row => sameDraft(row, draft))) return envelope;
+  if (sameMusicNoteDraft(envelope.draft, draft) || envelope.conflicts.some(row => sameMusicNoteDraft(row, draft))) return envelope;
   return { ...envelope, conflicts: [...envelope.conflicts, draft] };
 };
 const normalizePair = (store: IDBObjectStore, pair: DraftPair): DraftPair => {
@@ -159,6 +174,13 @@ export const readMusicNoteDetailDraft = async (uid: string, sourceId: string): P
     draft => draft ? { ...draft, storageConflict: true } : null);
 };
 
+// Caller holds withMusicNoteDraftLock across this exact check and settlement.
+export const requireCurrentMusicNoteDraft = async (uid: string, sourceId: string, expected: DraftSnapshot): Promise<MusicNoteDetailPendingDraft> => {
+  const stored = await readMusicNoteDetailDraft(uid, sourceId);
+  if (!stored || stored.storageConflict || !sameMusicNoteDraft(stored, expected)) throw new Error('music-note-draft-storage-conflict');
+  return stored;
+};
+
 export const writeMusicNoteDetailDraft = async (
   uid: string,
   sourceId: string,
@@ -185,7 +207,7 @@ export const writeMusicNoteDetailDraft = async (
     const pair = await loadPair(store, safeUid, safeSourceId);
     if (pair.migrationFailed) return 'conflict';
     if (pair.guarded) {
-      if (isGuarded(record) && !pairHasConflict(pair) && (sameDraft(pair.guarded.draft, previous) || sameDraft(pair.guarded.draft, record))) {
+      if (isGuarded(record) && !pairHasConflict(pair) && (sameMusicNoteDraft(pair.guarded.draft, previous) || sameMusicNoteDraft(pair.guarded.draft, record))) {
         store.put(makeEnvelope(record));
         return 'stored';
       }
@@ -195,14 +217,16 @@ export const writeMusicNoteDetailDraft = async (
       return 'conflict';
     }
     if (!isGuarded(record)) {
+      if (pair.legacy ? !sameMusicNoteDraft(pair.legacy, previous) && !sameMusicNoteDraft(pair.legacy, record) : Boolean(previous)) return 'conflict';
       store.put(record);
       return 'stored';
     }
+    if (!pair.legacy && previous) return 'conflict';
     store.put(makeEnvelope(record));
     if (pair.legacy) {
       // Only the caller's exact previous draft is known to be incorporated.
       // Never delete an independently created ordinary draft just by song ID.
-      if (sameDraft(pair.legacy, previous)) store.delete(pair.legacy.key);
+      if (sameMusicNoteDraft(pair.legacy, previous)) store.delete(pair.legacy.key);
       else return 'conflict';
     }
     return 'stored';
@@ -230,18 +254,18 @@ export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteD
   }, drafts => drafts.map(draft => ({ ...draft, storageConflict: true })));
 };
 
-export const clearMusicNoteDetailDraft = async (uid: string, sourceId: string, expected?: DraftSnapshot): Promise<void> => {
+export const clearMusicNoteDetailDraft = async (uid: string, sourceId: string, expected?: DraftSnapshot): Promise<MusicNoteDraftClearResult> => {
   const safeUid = String(uid || '').trim();
   const safeSourceId = String(sourceId || '').trim();
-  if (!safeUid || !safeSourceId) return;
-  await withDraftStore<void>(undefined, async store => {
+  if (!safeUid || !safeSourceId) return 'unavailable';
+  return withDraftStore<MusicNoteDraftClearResult>('unavailable', async store => {
     const pair = await loadPair(store, safeUid, safeSourceId);
-    if (pairHasConflict(pair)) return;
-    if (pair.guarded) {
-      if (isGuarded(expected) && sameDraft(pair.guarded.draft, expected)) store.delete(pair.guarded.key);
-      return;
-    }
-    if (!isGuarded(expected)) store.delete(keyFor(safeUid, safeSourceId));
+    if (pairHasConflict(pair)) return 'stale';
+    const current = pair.guarded?.draft || pair.legacy;
+    if (!current) return expected ? 'stale' : 'cleared';
+    if (!sameMusicNoteDraft(current, expected)) return 'stale';
+    store.delete(pair.guarded?.key || current.key);
+    return 'cleared';
   });
 };
 

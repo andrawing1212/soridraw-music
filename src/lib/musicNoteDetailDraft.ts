@@ -8,7 +8,18 @@ export type MusicNoteDetailPendingDraft = {
   updatedAtMs: number;
   updates: Record<string, any>;
   lyricExpectedFingerprint?: string;
+  storageConflict?: true;
 };
+type DraftSnapshot = Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
+type GuardedEnvelope = {
+  key: [string, string, string];
+  uid: null;
+  ownerUid: string;
+  draft: MusicNoteDetailPendingDraft;
+  conflicts: MusicNoteDetailPendingDraft[];
+};
+type DraftPair = { legacy?: MusicNoteDetailPendingDraft; guarded?: GuardedEnvelope };
+export type MusicNoteDraftWriteResult = 'stored' | 'conflict' | 'unavailable';
 
 const DB_NAME = 'soridraw_music_note_detail_draft_v1';
 const DB_STORE = 'drafts';
@@ -16,6 +27,12 @@ const DB_VERSION = 1;
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 const keyFor = (uid: string, sourceId: string) => `${String(uid || '').trim()}:${String(sourceId || '').trim()}`;
+
+// APP377 reads only the legacy string key and enumerates rows whose uid equals
+// the signed-in UID. The array key AND null outer uid hide guarded drafts from
+// both paths, without a DB version change that would disable old normal drafts.
+const guardedKeyFor = (uid: string, sourceId: string): [string, string, string] => ['guarded-lyric-v1', uid, sourceId];
+const isGuarded = (draft?: DraftSnapshot): boolean => draft?.lyricExpectedFingerprint !== undefined;
 
 const clean = (value: any, depth = 0): any => {
   if (value === null) return null;
@@ -63,21 +80,78 @@ const openDb = (): Promise<IDBDatabase | null> => {
   return dbPromise;
 };
 
-export const readMusicNoteDetailDraft = async (uid: string, sourceId: string): Promise<MusicNoteDetailPendingDraft | null> => {
-  const key = keyFor(uid, sourceId);
-  if (!key || key === ':') return null;
+const requestValue = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+
+// Atomic local-only transfer. Returning success before transaction completion
+// could lose a draft on quota failure; the old record is deleted in the same tx.
+const withDraftStore = async <T>(fallback: T, work: (store: IDBObjectStore) => Promise<T>, onAbort?: (result: T) => T): Promise<T> => {
   const database = await openDb();
-  if (!database) return null;
+  if (!database) return fallback;
   try {
-    return await new Promise((resolve) => {
-      const tx = database.transaction(DB_STORE, 'readonly');
-      const request = tx.objectStore(DB_STORE).get(key);
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => resolve(null);
+    const tx = database.transaction(DB_STORE, 'readwrite');
+    const completed = new Promise<boolean>((resolve) => {
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => resolve(false);
     });
-  } catch {
-    return null;
+    try {
+      const result = await work(tx.objectStore(DB_STORE));
+      return await completed ? result : onAbort ? onAbort(result) : fallback;
+    } catch {
+      try { tx.abort(); } catch { /* already completed */ }
+      await completed;
+      return fallback;
+    }
+  } catch { return fallback; }
+};
+
+const stableJson = (value: any): string => JSON.stringify(value, (_key, item) => {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+  return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
+});
+const sameDraft = (a?: DraftSnapshot, b?: DraftSnapshot): boolean => Boolean(a && b &&
+  a.baseVersion === b.baseVersion && a.lyricExpectedFingerprint === b.lyricExpectedFingerprint &&
+  stableJson(clean(a.updates)) === stableJson(clean(b.updates)));
+const makeEnvelope = (draft: MusicNoteDetailPendingDraft): GuardedEnvelope => ({
+  key: guardedKeyFor(draft.uid, draft.sourceId), uid: null, ownerUid: draft.uid, draft, conflicts: [],
+});
+const retainConflict = (envelope: GuardedEnvelope, draft: MusicNoteDetailPendingDraft): GuardedEnvelope => {
+  if (sameDraft(envelope.draft, draft) || envelope.conflicts.some(row => sameDraft(row, draft))) return envelope;
+  return { ...envelope, conflicts: [...envelope.conflicts, draft] };
+};
+const normalizePair = (store: IDBObjectStore, pair: DraftPair): DraftPair => {
+  // A guarded v1 row from an earlier APP511 build is relocated, never discarded.
+  // If a second guarded draft exists, retain both instead of choosing a winner.
+  if (pair.legacy && isGuarded(pair.legacy)) {
+    const guarded = pair.guarded ? retainConflict(pair.guarded, pair.legacy) : makeEnvelope(pair.legacy);
+    store.put(guarded);
+    store.delete(pair.legacy.key);
+    return { guarded };
   }
+  return pair;
+};
+const loadPair = async (store: IDBObjectStore, uid: string, sourceId: string): Promise<DraftPair> => {
+  const [legacy, guarded] = await Promise.all([
+    requestValue(store.get(keyFor(uid, sourceId))),
+    requestValue(store.get(guardedKeyFor(uid, sourceId))),
+  ]);
+  return normalizePair(store, { legacy, guarded });
+};
+const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.guarded && (pair.legacy || pair.guarded.conflicts.length));
+const visibleDraft = (pair: DraftPair): MusicNoteDetailPendingDraft | null => {
+  const draft = pair.guarded?.draft || pair.legacy;
+  return draft ? { ...draft, ...(pairHasConflict(pair) ? { storageConflict: true as const } : {}) } : null;
+};
+
+export const readMusicNoteDetailDraft = async (uid: string, sourceId: string): Promise<MusicNoteDetailPendingDraft | null> => {
+  const safeUid = String(uid || '').trim();
+  const safeSourceId = String(sourceId || '').trim();
+  if (!safeUid || !safeSourceId) return null;
+  return withDraftStore<MusicNoteDetailPendingDraft | null>(null,
+    async store => visibleDraft(await loadPair(store, safeUid, safeSourceId)),
+    draft => draft ? { ...draft, storageConflict: true } : null);
 };
 
 export const writeMusicNoteDetailDraft = async (
@@ -86,14 +160,13 @@ export const writeMusicNoteDetailDraft = async (
   baseVersion: number,
   updates: Record<string, any>,
   lyricExpectedFingerprint?: string,
-): Promise<void> => {
+  previous?: DraftSnapshot,
+): Promise<MusicNoteDraftWriteResult> => {
   const safeUid = String(uid || '').trim();
   const safeSourceId = String(sourceId || '').trim();
-  if (!safeUid || !safeSourceId) return;
+  if (!safeUid || !safeSourceId) return 'unavailable';
   const cleanedUpdates = clean(updates);
-  if (!cleanedUpdates || typeof cleanedUpdates !== 'object' || Object.keys(cleanedUpdates).length === 0) return;
-  const database = await openDb();
-  if (!database) return;
+  if (!cleanedUpdates || typeof cleanedUpdates !== 'object' || Object.keys(cleanedUpdates).length === 0) return 'unavailable';
   const record: MusicNoteDetailPendingDraft = {
     key: keyFor(safeUid, safeSourceId),
     uid: safeUid,
@@ -103,56 +176,67 @@ export const writeMusicNoteDetailDraft = async (
     updates: cleanedUpdates,
     ...(lyricExpectedFingerprint !== undefined ? {lyricExpectedFingerprint} : {}),
   };
-  try {
-    await new Promise<void>((resolve) => {
-      const tx = database.transaction(DB_STORE, 'readwrite');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-      tx.objectStore(DB_STORE).put(record);
-    });
-  } catch {
-    // IndexedDB is a recovery safety net; active session state stays in memory.
-  }
+  return withDraftStore<MusicNoteDraftWriteResult>('unavailable', async store => {
+    const pair = await loadPair(store, safeUid, safeSourceId);
+    if (pair.guarded) {
+      if (isGuarded(record) && !pairHasConflict(pair) && (sameDraft(pair.guarded.draft, previous) || sameDraft(pair.guarded.draft, record))) {
+        store.put(makeEnvelope(record));
+        return 'stored';
+      }
+      // Old/new tabs or rollback/re-upgrade can leave competing pending work.
+      // Preserve every distinct snapshot and let the caller hold settlement.
+      store.put(retainConflict(pair.guarded, record));
+      return 'conflict';
+    }
+    if (!isGuarded(record)) {
+      store.put(record);
+      return 'stored';
+    }
+    store.put(makeEnvelope(record));
+    if (pair.legacy) {
+      // Only the caller's exact previous draft is known to be incorporated.
+      // Never delete an independently created ordinary draft just by song ID.
+      if (sameDraft(pair.legacy, previous)) store.delete(pair.legacy.key);
+      else return 'conflict';
+    }
+    return 'stored';
+  }, result => result === 'conflict' ? 'conflict' : 'unavailable');
 };
-
 
 export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteDetailPendingDraft[]> => {
   const safeUid = String(uid || '').trim();
   if (!safeUid) return [];
-  const database = await openDb();
-  if (!database) return [];
-  try {
-    return await new Promise((resolve) => {
-      const tx = database.transaction(DB_STORE, 'readonly');
-      const request = tx.objectStore(DB_STORE).getAll();
-      request.onsuccess = () => resolve((Array.isArray(request.result) ? request.result : [])
-        .filter((row: MusicNoteDetailPendingDraft) => row?.uid === safeUid && row?.sourceId)
-        .sort((a: MusicNoteDetailPendingDraft, b: MusicNoteDetailPendingDraft) => a.updatedAtMs - b.updatedAtMs));
-      request.onerror = () => resolve([]);
-    });
-  } catch {
-    return [];
-  }
+  return withDraftStore<MusicNoteDetailPendingDraft[]>([], async store => {
+    const rows = await requestValue(store.getAll());
+    const pairs = new Map<string, DraftPair>();
+    for (const row of rows) {
+      const guarded = row?.uid === null && row.ownerUid === safeUid && row.draft?.uid === safeUid && Array.isArray(row.key);
+      const draft = guarded ? row.draft : row;
+      if (draft?.uid !== safeUid || !draft.sourceId) continue;
+      const pair = pairs.get(draft.sourceId) || {};
+      if (guarded) pair.guarded = row;
+      else if (row.key === keyFor(safeUid, draft.sourceId)) pair.legacy = row;
+      pairs.set(draft.sourceId, pair);
+    }
+    return [...pairs.values()].map(pair => visibleDraft(normalizePair(store, pair)))
+      .filter((draft): draft is MusicNoteDetailPendingDraft => draft !== null)
+      .sort((a, b) => a.updatedAtMs - b.updatedAtMs);
+  }, drafts => drafts.map(draft => ({ ...draft, storageConflict: true })));
 };
 
-export const clearMusicNoteDetailDraft = async (uid: string, sourceId: string): Promise<void> => {
+export const clearMusicNoteDetailDraft = async (uid: string, sourceId: string, expected?: DraftSnapshot): Promise<void> => {
   const safeUid = String(uid || '').trim();
   const safeSourceId = String(sourceId || '').trim();
   if (!safeUid || !safeSourceId) return;
-  const database = await openDb();
-  if (!database) return;
-  try {
-    await new Promise<void>((resolve) => {
-      const tx = database.transaction(DB_STORE, 'readwrite');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-      tx.objectStore(DB_STORE).delete(keyFor(safeUid, safeSourceId));
-    });
-  } catch {
-    // Best effort only.
-  }
+  await withDraftStore<void>(undefined, async store => {
+    const pair = await loadPair(store, safeUid, safeSourceId);
+    if (pairHasConflict(pair)) return;
+    if (pair.guarded) {
+      if (isGuarded(expected) && sameDraft(pair.guarded.draft, expected)) store.delete(pair.guarded.key);
+      return;
+    }
+    if (!isGuarded(expected)) store.delete(keyFor(safeUid, safeSourceId));
+  });
 };
 
 export const mergeMusicNoteDetailDraft = (base: any, updates: Record<string, any>) => ({

@@ -16,16 +16,47 @@ async function api(path,sql,params) {
  assert(j.result.length===1&&j.result[0].success&&j.result[0].meta.rows_written===0);
  return j.result[0].results;
 }
+const versions=[
+ ['PREVIEW','soridraw-explore-preview','5429ef39-5fa4-4675-8b97-341ba9e4f98a'],
+ ['TEST','soridraw-explore-test','fc9763d0-017e-4865-a172-ff92881de41e'],
+ ['PRODUCTION','soridraw-explore-api','10c309f9-46e1-4ddf-932c-8eedf55f1c51'],
+];
 const now=Date.now();
+const sql='SELECT cp.track_id,t.title,t.is_public,t.status FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id WHERE cp.collection_key=? AND (cp.starts_at IS NULL OR cp.starts_at<=?) AND (cp.ends_at IS NULL OR cp.ends_at>?) ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40';
 const db='/d1/database/217ef5b1-5d80-4f7c-afc7-9e07eb05c06b/query';
 const digest=rows=>createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-const rows=await api(db,"SELECT cp.track_id,t.title,cp.updated_at FROM curated_picks cp JOIN tracks t ON t.id=cp.track_id WHERE cp.collection_key=? AND t.is_public=1 AND LOWER(t.status)='published' AND (cp.starts_at IS NULL OR cp.starts_at<=?) AND (cp.ends_at IS NULL OR cp.ends_at>?) ORDER BY cp.sort_order ASC,cp.updated_at DESC,cp.track_id ASC LIMIT 40",['soridraw',now,now]);
-const cards=rows.map(x=>[x.track_id,x.title]);
-assert.equal(digest(cards),'794e99fa3d52ad607e7869059c809495ca9ca6cb3fa081298e94eedf52008ce5','new data since the confirmed three-way projection snapshot');
-const prior='15be6d910d37db165b850f43daac15f8ee2bee5a548a6c2efc7a6f38e840b68c';
-const added=rows.filter((_,i)=>digest(cards.filter((_,j)=>i!==j))===prior);
-assert.equal(added.length,1,'not a single addition to the baseline');
-const normalized=(v)=>v.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'');
-const at=Number(added[0].updated_at);
-console.log('REQUESTED_SINGLE_ADDITION='+JSON.stringify({count:cards.length,original15Untouched:true,title:added[0].title,
- displayEquivalent:normalized(added[0].title)===normalized('언덕 너머 너의 이름'),updatedAt:new Date(at).toISOString()}));
+const status=await Promise.all(versions.map(async ([stage,worker,version])=>{
+ const p='/workers/scripts/'+worker;
+ const [d,m]=await Promise.all([api(p+'/deployments?per_page=1'),api(p+'/versions/'+version)]);
+ assert(d.deployments[0].versions.length===1&&d.deployments[0].versions[0].version_id===version&&d.deployments[0].versions[0].percentage===100,stage+' deployment drift');
+ const bindings=Object.fromEntries(m.resources.bindings.map(x=>[x.name,x]));
+ const val=k=>bindings['SORIDRAW_CURATED_'+k]?.text??'0';
+ assert.equal(val('WRITER_SHADOW471'),'1');
+ assert.equal(val('SHARED_V466'),'0');assert.equal(val('ALL_WRITERS_READY466'),'0');
+ return {stage,version,shadow:true,reader:false};
+}));
+console.log('SHADOW_ACTIVE='+JSON.stringify(status));
+const [rows,triggers]=await Promise.all([api(db,sql,['soridraw',now,now]),api(db,"SELECT name FROM sqlite_schema WHERE type='trigger' AND name GLOB 'curated1521_*' ORDER BY name")]);
+assert.deepEqual(triggers.map(x=>x.name),['curated1521_atomic_delete']);
+const canonical=rows.filter(x=>x.is_public===1&&String(x.status).toLowerCase()==='published').map(x=>[x.track_id,x.title]);
+const memberIds=rows.map(x=>x.track_id);
+assert.equal(digest(canonical),'15be6d910d37db165b850f43daac15f8ee2bee5a548a6c2efc7a6f38e840b68c','original 15 were not restored exactly');
+console.log('REMOVAL_CANONICAL_BASELINE_RESTORED=PASS');
+console.log('SHADOW_CANONICAL='+JSON.stringify({count:canonical.length,digest:digest(canonical),enforce:false}));
+const buckets=[
+ ['PREVIEW','soridraw-profile-media-preview','curated-v307',1],
+ ['PRODUCTION','soridraw-profile-media-production-curated','curated-v307',1],
+ ['SHARED','soridraw-profile-media','shared-curated-v466',466],
+];
+for(const [stage,bucket,folder,schema] of buckets){
+ const r=await request('/r2/buckets/'+bucket+'/objects/'+encodeURIComponent('internal/explore/'+folder+'/soridraw-40.json'));
+ assert.notEqual(r.status,404,stage+' projection missing after removal');
+ assert(r.ok,'R2 read '+r.status);
+ const fresh=await r.json();assert.equal(fresh.schemaVersion,schema);assert.equal(fresh.collection,'soridraw');
+ const cards=fresh.payload.data.items.map(x=>[x.track.id,x.track.title]);
+ assert.equal(digest(cards),digest(canonical),stage+' removal not delivered');
+ assert.equal(digest(fresh.memberIds),digest(memberIds),stage+' retained membership differs');
+ assert(fresh.updatedAt>=Date.parse('2026-12-02T00:10:00Z'),stage+' projection predates controlled removal');
+ console.log('SHADOW_CACHE='+JSON.stringify({stage,exists:true,count:cards.length,digest:digest(cards),
+   membersMatch:digest(fresh.memberIds)===digest(memberIds),parity:digest(cards)===digest(canonical),updatedAt:fresh.updatedAt,etagPresent:Boolean(r.headers.get('etag'))}));
+}

@@ -169,7 +169,7 @@ import {
 } from '../services/exploreSharedNoteService';
 import {
   refreshExploreMusicNotePublicationSource,
-  refreshExploreMusicNotePublicationContent428,
+  publishExploreMusicNoteTitleAndOptions428,
   setExploreTrackPublicationOptions,
   setExploreTrackVisibility,
   type ExplorePublicationOptions,
@@ -5831,7 +5831,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         }
         sourceCommitted=true;
         if (auth.currentUser?.uid!==user.uid) throw new Error('로그인 상태를 확인해주세요.');
-        const confirmed=await refreshExploreMusicNotePublicationContent428(user,sourceId,{...pendingSettings.options,status:'public',registered:true,trackId:pendingSettings.track.id});
+        const confirmed=await publishExploreMusicNoteTitleAndOptions428(user,sourceId,{...pendingSettings.options,status:'public',registered:true,trackId:pendingSettings.track.id});
         patchExplorePublicationOptions(pendingSettings.track,confirmed);
         // The existing confirmed-publication signal updates every card and cache.
         setPublicationSettings(null);

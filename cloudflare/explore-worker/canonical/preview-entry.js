@@ -823,6 +823,8 @@ async function writeCuratedSnapshot307(request, env, ctx, trackId, promoted, cur
 
 // SORIDRAW_CURATED_PUBLICATION_TARGETED_SYNC_307_20261003
 async function syncCuratedPublicationResults307(request, env, results, ctx) {
+  // A skipped automatic content refresh is not itself a visibility mutation.
+  if (Array.isArray(results)) results = results.filter(item => !(item?.contentOnly511 && item.status === 'private'));
   if (sharedCuratedEnabled466(env)) {
     if (!Array.isArray(results) || !results.some((item) => item?.ok === true)) return;
     const current = await getCuratedShared466(env);
@@ -3808,7 +3810,7 @@ export default {
           if (result20261128?.ok !== true || result20261128.trackId !== curatedRepairTicket468.directTrackId20261128 || (result20261128.status === 'public' && String(result20261128.snapshotItem?.id || "").trim() !== result20261128.trackId))
             throw Error("CURATED_DIRECT_CONFIRMED_RESULT_PENDING_20261128");
         }
-        await syncCuratedPublicationResults307(request, env, isContentOnly511 && mutationPayload307?.data?.outcome === 'not-public' ? [] : results307, ctx);
+        await syncCuratedPublicationResults307(request, env, results307, ctx);
         if (curatedWriterShadowEnabled471(env) && curatedRepairTicket468) {
           // Existing per-origin v307 snapshot remains the user-visible
           // source until all active writers can maintain the shared R2.

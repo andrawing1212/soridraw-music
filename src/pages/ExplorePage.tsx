@@ -2051,6 +2051,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const [tracks, setTracks] = useState<ExploreTrack[]>([]);
   const [popularTracks, setPopularTracks] = useState<ExploreTrack[]>([]);
   const [curatedTracks307, setCuratedTracks307] = useState<ExploreTrack[]>([]);
+  const [curatedPromotionScrollKey, advanceCuratedPromotionScrollKey] = useState(0);
   const [curatedLoading307, setCuratedLoading307] = useState(true);
   const [managedCuratedTracks307, setManagedCuratedTracks307] = useState<ExploreTrack[]>([]);
   const [managedCuratedLoading307, setManagedCuratedLoading307] = useState(false);
@@ -6105,6 +6106,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         setManagedCuratedTracks307((previous) => previous.some((item) => item.id === track.id)
           ? previous
           : [track, ...previous]);
+        advanceCuratedPromotionScrollKey((key) => key + 1);
         setSocialNotice('SORIDRAW 추천곡으로 승격했어요.');
       } else {
         setCuratedTracks307((previous) => previous.filter((item) => item.id !== track.id));
@@ -7006,6 +7008,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                   itemCount={Math.min(EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304, curatedTracks307.length)}
                   trackClassName="soridraw-explore-recommend-track--picks"
                   mobileGroupSize={2}
+                  resetToStartKey={String(curatedPromotionScrollKey)}
                 >
                   {visibleCuratedTracks524.slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304).map((track) => renderTrackCard(track))}
                 </ExploreRecommendationRail>

@@ -118,7 +118,7 @@ function releaseIdentity(ack,version){
  return canonicalProductionRelease(ack.name);
 }
 export async function runApp738HostingPromotion({
- api,previewSha,evidence,approval,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedBefore,checkpoint=async()=>{},
+ api,previewSha,evidence,approval,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedBefore,checkpoint=async()=>{},releaseAttemptIdentity,
 }={}){
  const {phased}=verifyApp738ReleaseGate({evidence,previewSha,approval,mode:'deploy'});
  if(!api||typeof api.clone!=='function'||typeof api.release!=='function'||
@@ -158,7 +158,14 @@ export async function runApp738HostingPromotion({
     fail('PREVIEW_SOURCE_CHANGED_AFTER_CLONE');
   await checkpoint('release-intent',{version:cloned});
   releaseAttempted=true;
-  const ack=await api.release(cloned,'APP738 direct PREVIEW '+evidence.source.previewSha+' rollback='+id(before.version));
+  let message='APP738 direct PREVIEW '+evidence.source.previewSha+' rollback='+id(before.version);
+  if(releaseAttemptIdentity){
+   const {attempt,requestDigest,runId}=releaseAttemptIdentity;
+   if(!phased||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(attempt)||
+      !/^[a-f0-9]{64}$/.test(requestDigest)||!/^[1-9][0-9]{0,15}$/.test(runId))fail('RELEASE_ATTEMPT_IDENTITY');
+   message+=' attempt='+attempt+' request='+requestDigest+' run='+runId;
+  }
+  const ack=await api.release(cloned,message);
   ownedRelease=releaseIdentity(ack,cloned);
   if(ownedRelease===before.release){ownedRelease=null;fail('RELEASE_ACK_REUSED');}
   await checkpoint('release-ack',{version:cloned,release:ownedRelease});

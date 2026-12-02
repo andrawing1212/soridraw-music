@@ -57,6 +57,10 @@ export function normalizeHostingRequest(x={}){
  if(x.deployedPreviewSha!==undefined&&(mode!=='production'||!SHA.test(x.deployedPreviewSha)))fail('DEPLOYED_SOURCE_INVALID');
  if(x.postActivationPlan!==undefined&&(mode!=='production'||!SHA.test(x.deployedPreviewSha||'')))fail('POST_ACTIVATION_REQUEST_SCOPE');
  const postActivationPlan=x.postActivationPlan===undefined?undefined:normalizePostActivationPlan(x.postActivationPlan);
+ const run=x.productionRun;
+ if(run!==undefined&&(mode!=='production'||!postActivationPlan||!SHA.test(run?.workflowSha||'')||
+    !/^[1-9][0-9]{0,15}$/.test(run?.id||'')||!['workflow_dispatch','issue_comment'].includes(run?.event)))
+   fail('PRODUCTION_RUN_PIN_INVALID');
  if(!validRelease(x.before,sites[mode]))fail('ROLLBACK_BASELINE_REQUIRED');
  if(x.stageFromBundle===true&&mode!=='preview')fail('BUNDLE_PREVIEW_ONLY');
  if(mode!=='production'&&x.stageFromBundle!==true&&!validVersion(x.targetVersion,sites[mode]))fail('TARGET_VERSION_REQUIRED');
@@ -64,6 +68,7 @@ export function normalizeHostingRequest(x={}){
   configSha256:x.configSha256,evidenceSha256:x.evidenceSha256,
   ...(x.deployedPreviewSha!==undefined?{deployedPreviewSha:x.deployedPreviewSha}:{}),
   ...(postActivationPlan?{postActivationPlan}:{}),
+  ...(run?{productionRun:{id:run.id,workflowSha:run.workflowSha,event:run.event}}:{}),
   approval:mode==='preview'?null:x.approval,
   targetVersion:mode==='production'||x.stageFromBundle===true?null:x.targetVersion,
   stageFromBundle:x.stageFromBundle===true,
@@ -109,6 +114,7 @@ function pendingProduction(state){
     canonicalProductionRelease(p.rollback.release)===canonicalProductionRelease(r.release))
    fail('PENDING_PRODUCTION_RECEIPT_INVALID');
  normalizePostActivationPlan({status:'READY_FOR_CONTROLLED_ACTIVATION',reviewSha256:p.reviewSha256,requiredChecks:p.requiredChecks});
+ if(p.activationReceiptKind!==undefined&&(p.activationReceiptKind!=='AUTHORITATIVE_RECOVERY_WITHOUT_ACK'||!DIGEST.test(p.lostAckOwnershipEvidenceSha256||'')||!DIGEST.test(p.reconciliationReviewSha256||'')||p.automaticRollbackAllowed!==false))fail('PENDING_RECOVERY_PROOF_INVALID');
  return structuredClone(r);
 }
 function terminalResult(req,observed,preserved,previousProduction){
@@ -278,7 +284,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
    owned=nextSha;pending=next;
   }catch(e){journalFault=true;throw e;}
  }
- const result=await execute(Object.freeze({...req,before:Object.freeze({...req.before})}),checkpoint);
+ const result=await execute(Object.freeze({...req,before:Object.freeze({...req.before})}),checkpoint,Object.freeze({attempt,requestDigest}));
  if(journalFault)fail('JOURNAL_CHECKPOINT_UNCERTAIN');
  const observed=await verify(result,req);
  const postActivation=postActivationFromAck(req,pending.checkpoints,observed);
@@ -305,7 +311,7 @@ export async function runHostingWriterCandidate({journal,request,execute,verify,
 // PREVIEW takes an already-finalized, verified artifact (future isolated
 // trusted uploader), never builds or executes arbitrary candidate code here.
 export async function runCommonHostingCandidate({
- journal,api,request,evidenceRaw,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedJournalSha,actualProductionWorkers,
+ journal,api,request,evidenceRaw,readCurrentPreviewSha,smokeProduction,smokeRollback,expectedJournalSha,actualProductionWorkers,productionRun,
 }={}){
  let req=normalizeHostingRequest(request);
  if(req.stageFromBundle)fail('USE_PREVIEW_BUNDLE_ENTRYPOINT');
@@ -328,7 +334,9 @@ export async function runCommonHostingCandidate({
   if(req.postActivationPlan&&(!phased||hash(req.postActivationPlan)!==hash(phased)))fail('POST_ACTIVATION_PLAN_DRIFT');
   const deployed=item.app737Evidence.source.previewSha;
   if(req.deployedPreviewSha!==undefined&&req.deployedPreviewSha!==deployed)fail('DEPLOYED_SOURCE_DRIFT');
-  req=normalizeHostingRequest({...req,deployedPreviewSha:deployed,...(phased?{postActivationPlan:phased}:{})});
+  req=normalizeHostingRequest({...req,deployedPreviewSha:deployed,...(phased?{postActivationPlan:phased,...(productionRun?{productionRun}:{})}:{})});
+  if(typeof api.assertPhasedProductionRun==='function'&&phased&&!api.assertPhasedProductionRun(req.productionRun))
+   fail('PRODUCTION_RUN_PIN_MISMATCH');
  }else{
   if(item.kind!=='APP738_FINALIZED_ARTIFACT_CANDIDATE_V1'||item.mode!==req.mode||
     item.sourceSha!==req.sourceSha||item.site!==req.site||item.version!==req.targetVersion||
@@ -343,7 +351,7 @@ export async function runCommonHostingCandidate({
  const contents=x=>x?.site===req.site&&x.filesSha256===req.filesSha256&&x.configSha256===req.configSha256;
  const expectedPreviewReceipt=req.mode==='production'?{...item.app737Evidence.hosting.preview,sourceSha:item.app737Evidence.source.previewSha}:undefined;
  return runHostingWriterCandidate({journal,request:req,guardedMutationProtocol:true,expectedPreviewReceipt,expectedJournalSha,
-  async execute(_request,checkpoint){
+  async execute(_request,checkpoint,identity){
    if(!await assertHostingTransactionAuthority(api,req.mode))fail('LIVE_WRITER_UNVERIFIED');
    const before=await api.snapshotLive(req.site);
    if(!exact(before,req.before))fail('BASELINE_DRIFT');
@@ -353,6 +361,7 @@ export async function runCommonHostingCandidate({
     const result=await runApp738HostingPromotion({
      api,previewSha:req.sourceSha,evidence:item.app737Evidence,approval:req.approval,
      readCurrentPreviewSha,smokeProduction,smokeRollback,expectedBefore:req.before,checkpoint,
+     ...(req.productionRun?{releaseAttemptIdentity:{...identity,runId:req.productionRun.id}}:{}),
     });
     if(result.deployedPreviewSha!==req.deployedPreviewSha||result.pinnedPreviewHead!==req.sourceSha)fail('DEPLOYED_SOURCE_DRIFT');
     return {version:result.releasedProductionVersion,release:result.releasedProductionRelease,...(result.postActivation?{postActivation:result.postActivation}:{})};
@@ -466,7 +475,7 @@ export function inspectPendingHostingOutcome({record,observed}={}){
 // no-write abort or rollback belongs to the previously active release,
 // which must have a complete receipt in the immediate prior idle record.
 // Do not attribute old content to the failed attempt's new source.
-async function recoveryReceipt({journal,record,req,report,review}){
+async function recoveryReceipt({journal,record,req,report,review,reviewSha256}){
  if(report.outcome==='OWNED_RELEASE_OBSERVED'){
   const postActivation=postActivationFromAck(req,record.state.checkpoints,report.observed);
   return {...report.observed,...receiptSource(req),...(postActivation?{postActivation}:{})};
@@ -478,7 +487,7 @@ async function recoveryReceipt({journal,record,req,report,review}){
   // request. No automatic release, rollback, retry or ownership inference.
   const proof=review?.lostAckOwnership;
   if(!report.pendingObservation||proof?.kind!=='APP738_AUTHORITATIVE_RELEASE_CREATE_PROOF_V1'||
-     !['ORIGINAL_HOSTING_CREATE_RESPONSE','HOSTING_RELEASE_CREATE_AUDIT'].includes(proof.source)||
+     !['ORIGINAL_HOSTING_CREATE_RESPONSE','HOSTING_RELEASE_CREATE_AUDIT','HOSTING_RELEASE_RECORD'].includes(proof.source)||
      proof.release!==report.pendingObservation.release||proof.version!==report.pendingObservation.version||
      proof.attempt!==record.state.attempt||proof.requestDigest!==record.state.requestDigest||
      proof.noInFlightRequestOrRunner!==true||proof.ownerReleaseVerified!==true||
@@ -488,7 +497,7 @@ async function recoveryReceipt({journal,record,req,report,review}){
    sourceSha:req.deployedPreviewSha,version:report.pendingObservation.version,
    release:report.pendingObservation.release,before:report.pendingObservation.rollback});
   return {...report.observed,...receiptSource(req),postActivation:{...postActivation,
-   activationReceiptKind:'AUTHORITATIVE_RECOVERY_WITHOUT_ACK',lostAckOwnershipEvidenceSha256:proof.evidenceSha256,automaticRollbackAllowed:false}};
+   activationReceiptKind:'AUTHORITATIVE_RECOVERY_WITHOUT_ACK',lostAckOwnershipEvidenceSha256:proof.evidenceSha256,reconciliationReviewSha256:reviewSha256,automaticRollbackAllowed:false}};
  }
  if(!['NO_HOSTING_WRITE_BASELINE_OBSERVED','OWNED_ROLLBACK_OBSERVED'].includes(report.outcome)||
     typeof journal.readPriorIdle!=='function')fail('RECOVERY_SOURCE_UNVERIFIED');
@@ -515,7 +524,7 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
     typeof verifyIndependentReview!=='function')fail('RECONCILIATION_APPROVAL_REQUIRED');
  const record=await journal.read(),req=normalizeHostingRequest(record.state.request);
  const authority=async()=>{
-  if(req.mode==='production'&&typeof api?.assertCoordinatedProductionAuthority==='function'){
+  if(req.mode==='production'&&(typeof api?.assertCoordinatedProductionAuthority==='function'||typeof api?.assertCoordinatedProductionReconciliationAuthority==='function')){
    if(typeof api.assertCoordinatedProductionReconciliationAuthority!=='function'||typeof journal.readPriorIdle!=='function')return false;
    return await api.assertCoordinatedProductionReconciliationAuthority(req,await journal.readPriorIdle(record))===true;
   }
@@ -533,14 +542,14 @@ export async function reconcileHostingJournalCandidate({journal,api,reviewRaw,re
     evidence.outcome!==first.outcome||hash(evidence.observed)!==hash(first.observed)||
     await verifyIndependentReview({raw:reviewRaw,sha256:reviewSha256,report:first})!==true)
     fail('INDEPENDENT_TERMINAL_REVIEW_REQUIRED');
- const receipt=await recoveryReceipt({journal,record,req,report:first,review:evidence});
+ const receipt=await recoveryReceipt({journal,record,req,report:first,review:evidence,reviewSha256});
  // Review must establish no in-flight request/runner and actual feature
  // health for the exact release. Re-read before append; no Firebase writes.
  const again=await journal.read();
  if(again.sha!==record.sha)fail('RECONCILIATION_JOURNAL_DRIFT');
  const second=inspectPendingHostingOutcome({record:again,observed:await api.snapshotLive(req.site)});
  if(hash(first)!==hash(second)||!await authority())fail('RECONCILIATION_LIVE_DRIFT');
- const finalReceipt=await recoveryReceipt({journal,record:again,req,report:second,review:evidence});
+ const finalReceipt=await recoveryReceipt({journal,record:again,req,report:second,review:evidence,reviewSha256});
  if(hash(receipt)!==hash(finalReceipt))fail('RECOVERY_SOURCE_DRIFT');
  await journal.compareAppend(record.sha,{schema:1,phase:'idle',lastAttempt:first.attempt,requestDigest:first.requestDigest,
   ...terminalResult(req,finalReceipt,previousPreview,previousProduction),reconciliation:{outcome:first.outcome,reviewSha256,previousJournalSha:record.sha,...(first.outcome==='UNACKNOWLEDGED_PHASED_TARGET_OBSERVED'?{lostAckOwnershipEvidenceSha256:evidence.lostAckOwnership.evidenceSha256}:{})}});

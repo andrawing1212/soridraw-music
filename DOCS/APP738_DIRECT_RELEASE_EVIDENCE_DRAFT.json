@@ -504,8 +504,8 @@
         "id": "library",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "APP507 library revision pending and protected local drafts source/build evidence.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.",
-        "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
+        "observed": "APP507 library revision pending and protected local drafts source/build evidence.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.; Director explicitly excluded Library service/playback testing on 2026-12-03 KST; no further Library playback request. Existing code/data protected; no runtime PASS claim.",
+        "evidenceStatus": "DIRECTOR_EXCLUDED_SERVICE_PLAYBACK_SCOPE_PENDING_GATE_RECONCILIATION"
       },
       {
         "id": "recent-songs",
@@ -560,7 +560,7 @@
         "id": "media-playback",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "Both active Media Worker versions pinned; APP281 media cache and detail refresh checks.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.",
+        "observed": "Both active Media Worker versions pinned; APP281 media cache and detail refresh checks.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.; Library-only playback and expired Library tracks excluded by director. Do not extend exclusion to active Explore/shared Media consumers without evidence.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
@@ -1049,6 +1049,16 @@
         "serviceWorkerVerified": false,
         "actualBillingVerified": false,
         "fullHostingExport": false
+      },
+      "libraryServiceScope": {
+        "directorDecisionKst": "2026-12-03 02:21",
+        "scope": "Library is developed but not intended for service; director explicitly instructs skipping Library playback testing. Existing tracks have expired playback validity; do not treat expiry as a regression.",
+        "launchDisposition": "DIRECTOR_EXCLUDED_LIBRARY_SERVICE_PLAYBACK_NOT_A_PASS",
+        "preserveExistingCodeAndData": true,
+        "requestMoreLibraryPlaybackTests": false,
+        "unrelatedSharedMediaAndMusicNoteDataProtectionStillRequired": true,
+        "notAuthorizationToDisableDeleteOrChangeExistingFeatures": true,
+        "gateStatus": "Existing strict gate remains unchanged; no verified flag set true and no approved deployment evidence created. Scope must be reconciled explicitly without excluding other active consumers of shared Media."
       }
     },
     "previousApp507TopLevelEvidence": {
@@ -1127,6 +1137,7 @@
     "Recommendation issue: APP377 startup cache skips revision check, APP511 starts with a bounded revision read; prior common reader parity on PREVIEW and PROD plus director PC/mobile checks support expected compatibility. Actual production APP511 recommendation UI not tested. No further recommendation-specific development indicated.",
     "Actual Chromium same-origin APP377→APP511 synthetic draft/cache upgrade PASS #46928097911. Not proof of real session, PWA or all stored data. PC auth tool failed at Windows startup; no auth PASS and no new tool development requested.",
     "WIF saved condition supplied by director matches exact new pin; independent controller source PASS relayed by director. Existing shared PREVIEW writer proof reused; exact production token exchange remains behind approval gate. No separate token test or fake deployment approval.",
-    "HOLD: actual authenticated feature paths, existing session continuity, uncovered feature/binding compatibility, scoped actual costs/no passive writes, final independent release acceptance and external writer coordination. Existing strict gate unchanged; actual deployment separately approved."
+    "HOLD: actual authenticated feature paths, existing session continuity, uncovered feature/binding compatibility, scoped actual costs/no passive writes, final independent release acceptance and external writer coordination. Existing strict gate unchanged; actual deployment separately approved.",
+    "Director scope decision supersedes Library playback requests: do not require active Library audio or Library-only authenticated playback. Preserve existing code/data and active shared Media users. Gate still HOLD; scope reconciliation is not fabricated PASS."
   ]
 }

@@ -1,10 +1,12 @@
-name: APP511 journal-to-controller handoff reader (isolated)
+name: APP511 aggregate common projection connection (isolated)
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
       - scripts/app511-handoff-evidence-reader.mjs
-      - scripts/verify-app511-handoff-evidence-reader.mjs
+      - scripts/app511-owned-075-projection.mjs
+      - scripts/app511-owned-075-signal.mjs
+      - scripts/verify-app511-aggregate-projection-connection.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -23,6 +25,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify only journal-to-controller evidence reader
+      - name: Verify only aggregate connection
         run: |
-          node scripts/verify-app511-handoff-evidence-reader.mjs
+          node scripts/verify-app511-aggregate-projection-connection.mjs

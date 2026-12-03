@@ -1,21 +1,55 @@
 // Isolated transition-only projection adapter. No live authority, network
 // signal sender or normal-intake change. Reuse exact old projection functions
 // against a bounded virtual R2 overlay before writing any real fixture object.
-const SOURCE='app511-owned-user-wave075',KEY='app511-owned-075-projection';
 const hold=(ok,why)=>{if(!ok)throw Error('HOLD_511_PROJECTION_'+why);};
 const hash=async raw=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),x=>x.toString(16).padStart(2,'0')).join('');
 const json=JSON.stringify;
 const itemId=x=>String(x?.id??x?.trackId??'').trim();
 const count=x=>Number(x?.likeCount??x?.like_count??x?.stats?.likeCount??x?.stats?.like_count);
 const matches=(x,n)=>count(x)===n&&[x.likeCount,x.like_count,x.stats?.likeCount,x.stats?.like_count].filter(v=>v!==undefined).every(v=>Number(v)===n);
+// Separate journal keys per queue family. Never relabel aggregate work as
+// a 075 cursor or reuse its signal identity.
+export async function projectionScope511(grant,owner){
+ hold(grant?.owner===owner&&typeof owner==='string','OWNER');
+ const aggregate=grant.kind==='global-like-wave-035-066-069';
+ hold(aggregate||grant.kind==='global-like-user-wave075','KIND');
+ let tail;
+ if(aggregate){
+  hold(Array.isArray(grant.batches)&&grant.batches.length>0&&grant.batches.length<=32&&grant.batches.every(x=>['035','066','069'].includes(x?.kind)&&typeof x.id==='string'&&x.id.length>0&&x.id.length<=512),'BATCHES');
+  const ids=[...grant.batches].sort((a,b)=>a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id));
+  hold(new Set(ids.map(x=>json([x.kind,x.id]))).size===ids.length,'BATCH_DUPLICATE');
+  tail=[ids];
+ }else tail=[grant.from,grant.rows];
+ const identity=await hash(json([grant.attempt,grant.planDigest,grant.fenceId,owner,grant.cutoff,...tail]));
+ return {aggregate,identity,sourceKey:aggregate?'app511-owned-like-wave':'app511-owned-user-wave075',projectionKey:aggregate?'app511-owned-aggregate-projection':'app511-owned-075-projection',signalKey:aggregate?'app511-owned-aggregate-signal':'app511-owned-075-signal'};
+}
+export function validateAggregateProjection511(source,rows){
+ if(!Array.isArray(rows)||!Array.isArray(source?.counts)||!Array.isArray(source.projectionTracks)||!rows.length||rows.length>32||source.counts.length!==rows.length||source.projectionTracks.length!==rows.length||!/^[a-f0-9]{64}$/.test(source.rowsDigest))return false;
+ const expected=new Map(source.counts.map(x=>[x.track_id,x.target_count]));
+ const tracks=new Set(source.projectionTracks);
+ return expected.size===rows.length&&tracks.size===rows.length&&new Set(rows.map(x=>x.trackId)).size===rows.length&&rows.every(x=>tracks.has(x.trackId)&&expected.get(x.trackId)===x.likeCount&&Number.isSafeInteger(x.likeCount)&&x.likeCount>=0&&typeof x.ownerUid==='string'&&x.ownerUid.length>0);
+}
 export async function runOwned075Projection511({db,storage,owner,grant,authority,legacy,cache,shared}){
- hold(grant?.kind==='global-like-user-wave075'&&grant.owner===owner&&cache&&shared&&cache!==shared,'GRANT');
- const identity=await hash(json([grant.attempt,grant.planDigest,grant.fenceId,owner,grant.cutoff,grant.from,grant.rows]));
+ hold(cache&&shared&&cache!==shared,'GRANT');
+ const {aggregate,identity,sourceKey:SOURCE,projectionKey:KEY}=await projectionScope511(grant,owner);
  const check=async()=>hold(await authority.assertHeld(grant)===true,'AUTHORITY');
  await check();
  const source=await storage.get(SOURCE);
- hold(source?.identity===identity&&source.phase==='D1_SETTLED_PROJECTION_PENDING'&&Array.isArray(source.projection)&&source.projection.length<=32,'SOURCE');
- const rows=source.projection;
+ hold(source?.identity===identity&&source.phase==='D1_SETTLED_PROJECTION_PENDING','SOURCE');
+ let rows=source.projection;
+ if(aggregate){
+  hold(Array.isArray(source.counts)&&source.counts.length>0&&source.counts.length<=32,'AGGREGATE_COUNTS');
+  rows=[];
+  for(const x of source.counts){
+   // A formerly public/deleted/private track needs a separate visibility
+   // removal proof. Do not silently omit it or expose it via a signal.
+   const t=await db.prepare("SELECT t.owner_uid FROM tracks t JOIN public_profiles p ON p.uid=t.owner_uid AND p.is_public=1 WHERE t.id=? AND t.is_public=1 AND t.status='published'").bind(x.track_id).first();
+   hold(t?.owner_uid,'AGGREGATE_VISIBILITY_UNPROVEN');
+   rows.push({trackId:x.track_id,ownerUid:t.owner_uid,likeCount:x.target_count});
+  }
+  hold(validateAggregateProjection511(source,rows),'AGGREGATE_PROJECTION');
+ }
+ hold(Array.isArray(rows)&&rows.length<=32,'SOURCE_ROWS');
  hold(rows.every(x=>typeof x.trackId==='string'&&x.trackId&&typeof x.ownerUid==='string'&&x.ownerUid&&Number.isSafeInteger(x.likeCount)&&x.likeCount>=0)&&new Set(rows.map(x=>x.trackId)).size===rows.length,'ROWS');
  // Recheck exact canonical public count and owner only at transition.
  for(const x of rows){
@@ -24,7 +58,7 @@ export async function runOwned075Projection511({db,storage,owner,grant,authority
  }
  let journal=await storage.get(KEY);
  const projectionDigest=await hash(json(rows));
- hold(!journal||(journal.identity===identity&&journal.projectionDigest===projectionDigest),'SCOPE');
+ hold(!journal||(journal.identity===identity&&journal.projectionDigest===projectionDigest&&(!aggregate||(journal.sourceRowsDigest===source.rowsDigest&&json(journal.projection)===json(rows)))),'SCOPE');
  const buckets={cache,shared};
  if(!journal){
   const slots=new Map();
@@ -94,7 +128,7 @@ export async function runOwned075Projection511({db,storage,owner,grant,authority
     effects.push({bucket:s.bucket,key:s.key,etag:s.etag,beforeDigest:await hash(s.before),raw:s.next,digest:await hash(s.next),options:s.options});
    }else effects.push({bucket:s.bucket,key:s.key,etag:s.etag,beforeDigest:await hash(s.before),digest:await hash(s.before),raw:null});
   }
-  journal={identity,projectionDigest,phase:'R2_INTENT',effects};
+  journal={identity,projectionDigest,phase:'R2_INTENT',effects,...(aggregate?{sourceRowsDigest:source.rowsDigest,projection:rows}:{})};
   hold(new TextEncoder().encode(json(journal)).length<=96000,'JOURNAL_LIMIT');
   await check();await storage.put(KEY,journal);
  }

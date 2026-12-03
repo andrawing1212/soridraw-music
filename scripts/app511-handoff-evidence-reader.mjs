@@ -9,7 +9,7 @@ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const hold=(ok,why)=>{if(!ok)throw Error('APP511_EVIDENCE_HOLD_'+why);};
 const kinds=['aggregate035-066-069','user075','public-window416-448','track-catalog103','publication103','other-inflight'];
-const keys=['app511-owned-user-wave075','app511-owned-075-projection','app511-owned-075-signal'];
+import {projectionScope511,validateAggregateProjection511} from './app511-owned-075-projection.mjs';
 export function createLegacyHandoffReader511({readSealedInventory,assertInventoryHeld,readOwnerJournal}={}){
  hold([readSealedInventory,assertInventoryHeld,readOwnerJournal].every(f=>typeof f==='function'),'TRUSTED_PORTS_MISSING');
  return async function readLegacyHandoff(context){
@@ -30,13 +30,15 @@ export function createLegacyHandoffReader511({readSealedInventory,assertInventor
    seen.add(s.kind);
    // Never synthesize a completion for unfinished aggregate/publication/
    // inflight work. Even empty scopes rely on the authenticated sealed list.
-   hold(s.kind==='user075'||s.work.length===0,'UNIMPLEMENTED_'+s.kind);
+   hold(['user075','aggregate035-066-069'].includes(s.kind)||s.work.length===0,'UNIMPLEMENTED_'+s.kind);
    const work=[];
    for(const w of s.work){
     const g=w?.grant;
-    hold(s.kind==='user075'&&g?.kind==='global-like-user-wave075'&&g.attempt===attempt&&g.planDigest===planDigest&&g.fenceId===fenceId&&hex(g.owner)&&
-      Number.isSafeInteger(g.cutoff)&&g.cutoff>0&&Array.isArray(g.from)&&Array.isArray(g.rows)&&g.rows.length>0&&g.rows.length<=32&&uuid(g.signalWindowId)&&Number.isSafeInteger(g.signalDeadline)&&g.signalDeadline>0,'075_GRANT');
-    const identity=hash([attempt,planDigest,fenceId,g.owner,g.cutoff,g.from,g.rows]);
+    const aggregate=s.kind==='aggregate035-066-069';
+    hold(g?.kind===(aggregate?'global-like-wave-035-066-069':'global-like-user-wave075')&&g.attempt===attempt&&g.planDigest===planDigest&&g.fenceId===fenceId&&hex(g.owner)&&
+      Number.isSafeInteger(g.cutoff)&&g.cutoff>0&&(aggregate||Array.isArray(g.from)&&Array.isArray(g.rows)&&g.rows.length>0&&g.rows.length<=32)&&uuid(g.signalWindowId)&&Number.isSafeInteger(g.signalDeadline)&&g.signalDeadline>0,'075_GRANT');
+    const scope=await projectionScope511(g,g.owner),identity=scope.identity;
+    const keys=[scope.sourceKey,scope.projectionKey,scope.signalKey];
     hold(w.identity===identity&&hex(w.obligationDigest),'075_INVENTORY_IDENTITY');
     await check();
     // One read-only snapshot per owner/wave. The port is required to
@@ -44,15 +46,16 @@ export function createLegacyHandoffReader511({readSealedInventory,assertInventor
     const snapshot=await readOwnerJournal({...context,seal,owner:g.owner,identity,keys:[...keys]});
     hold(snapshot?.seal===seal&&snapshot.owner===g.owner&&snapshot.identity===identity,'JOURNAL_PROVENANCE');
     const [d1,r2,signal]=keys.map(k=>snapshot.journals?.[k]);
-    hold(d1?.identity===identity&&d1.phase==='D1_SETTLED_PROJECTION_PENDING'&&hex(d1.rowsDigest)&&Array.isArray(d1.projection)&&d1.projection.length<=32&&
-      hash(d1.from)===hash(g.from)&&hash(d1.to)===hash(g.rows.at(-1)),'075_D1');
+    const projected=aggregate?r2?.projection:d1?.projection;
+    hold(d1?.identity===identity&&d1.phase==='D1_SETTLED_PROJECTION_PENDING'&&hex(d1.rowsDigest)&&Array.isArray(projected)&&projected.length<=32&&
+      (aggregate? r2?.sourceRowsDigest===d1.rowsDigest&&validateAggregateProjection511(d1,projected):hash(d1.from)===hash(g.from)&&hash(d1.to)===hash(g.rows.at(-1))),'075_D1');
     hold(w.obligationDigest===hash([identity,d1.rowsDigest]),'075_OBLIGATION');
-    hold(r2?.identity===identity&&r2.phase==='R2_VERIFIED_SIGNAL_PENDING'&&r2.projectionDigest===hash(d1.projection)&&Array.isArray(r2.effects)&&r2.effects.length<=68&&
+    hold(r2?.identity===identity&&r2.phase==='R2_VERIFIED_SIGNAL_PENDING'&&r2.projectionDigest===hash(projected)&&Array.isArray(r2.effects)&&r2.effects.length<=68&&
       new Set(r2.effects.map(e=>JSON.stringify([e.bucket,e.key]))).size===r2.effects.length&&
       r2.effects.every(e=>['cache','shared'].includes(e.bucket)&&typeof e.key==='string'&&hex(e.digest)),'075_R2');
-    hold(d1.projection.every(x=>typeof x.trackId==='string'&&x.trackId&&typeof x.ownerUid==='string'&&x.ownerUid&&Number.isSafeInteger(x.likeCount)&&x.likeCount>=0)&&
-      new Set(d1.projection.map(x=>x.trackId)).size===d1.projection.length,'075_ROWS');
-    const rows=d1.projection.map(({trackId,ownerUid})=>({trackId,ownerUid})).sort((a,b)=>a.trackId.localeCompare(b.trackId));
+    hold(projected.every(x=>typeof x.trackId==='string'&&x.trackId&&typeof x.ownerUid==='string'&&x.ownerUid&&Number.isSafeInteger(x.likeCount)&&x.likeCount>=0)&&
+      new Set(projected.map(x=>x.trackId)).size===projected.length,'075_ROWS');
+    const rows=projected.map(({trackId,ownerUid})=>({trackId,ownerUid})).sort((a,b)=>a.trackId.localeCompare(b.trackId));
     const claim={windowId:g.signalWindowId,releaseToken:'stage416-public-'+g.signalWindowId,deadlineAtMs:g.signalDeadline,rows};
     const claimDigest=hash({...claim,manifest416:null});
     const projectionProof=hash(r2.effects.map(e=>[e.bucket,e.key,e.digest]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
@@ -61,7 +64,7 @@ export function createLegacyHandoffReader511({readSealedInventory,assertInventor
       hash(signal.claim)===hash(claim)&&signal.projectionProof===projectionProof&&signal.effect===effect&&
       (rows.length?['PUBLISHED','DUPLICATE'].includes(signal.receiptStatus):signal.receiptStatus==='NO_CHANGE'),'075_SIGNAL');
     work.push({identity,obligationDigest:w.obligationDigest});
-    receipts.push({identity,obligationDigest:w.obligationDigest,kind:s.kind,phase:'SIGNAL_VERIFIED',done:true,effect});
+    receipts.push({identity,obligationDigest:w.obligationDigest,kind:s.kind,phase:aggregate?'SETTLED_VERIFIED':'SIGNAL_VERIFIED',done:true,effect});
    }
    scopes.push({kind:s.kind,inventoryDigest:s.inventoryDigest,work});
   }

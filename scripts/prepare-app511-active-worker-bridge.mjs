@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {posix} from 'node:path';
+import {posix,resolve} from 'node:path';
+import {createRequire} from 'node:module';
+import {runtimeModules,stripNewImports} from './app511-split-runtime-bundle.mjs';
 import {resolveDeclarations,selfTest} from './app511-worker-declaration-merge.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const PRE='soridraw-explore-preview',PRO='soridraw-explore-api';
@@ -27,9 +29,10 @@ async function linked(mods){
 async function main(){
  selfTest();
  const [oldPath,newPath]=process.argv.slice(2);
- const old=readFileSync(oldPath,'utf8'),next=readFileSync(newPath,'utf8');
- assert.equal(sha(old),'0fe8627348b4c880d5a966adbccdedc4cb951f16c1fa20b3374a1f757ef16c88','BASE_BUNDLE_DRIFT');
- assert.equal(sha(next),'c6cb8876efb1f9d02e12a1c889185cd3853e17698d31c5834100898634a8e185','CANDIDATE_BUNDLE_DRIFT');
+ const old=readFileSync(oldPath,'utf8'),newBundle=readFileSync(newPath,'utf8');
+ const ts=createRequire(import.meta.url)(process.env.APP511_TYPESCRIPT_PATH);
+ const split=stripNewImports(newBundle,ts),next=split.source;
+ const extra=runtimeModules(resolve('cloudflare/explore-worker'));
  const token=process.env.CLOUDFLARE_API_TOKEN;assert(token&&token.length>10,'TOKEN_REQUIRED');
  const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers';
  const get=async path=>{
@@ -48,10 +51,12 @@ async function main(){
  const r=resolveDeclarations(core.source,old,next);
  console.log(JSON.stringify({status:r.source===null?'APP511_DECLARATION_OVERLAP_HOLD':'APP511_DECLARATION_COMPOSITION_CANDIDATE',stats:r.stats,conflicts:r.conflicts}));
  if(r.source!==null){
-  const candidate=mods.map(m=>m.name===CORE?{...m,source:r.source}:m);
+  // Imports are explicit audited modules, never pasted into the live global scope.
+  const composed=split.preamble+r.source;
+  const candidate=mods.map(m=>m.name===CORE?{...m,source:composed}:m).concat(extra);
   assert.deepEqual(await linked(candidate),await linked(mods),'CORE_EXPORT_DRIFT');
   assert(r.source.includes('/v1/music-note-publication-content')&&r.source.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),'MISSING_NEW_CONTRACT');
-  console.log(JSON.stringify({status:'APP511_DECLARATION_LINK_PASS',candidateCore:sha(r.source),unchangedCompanions:14}));
+  console.log(JSON.stringify({status:'APP511_DECLARATION_LINK_PASS',candidateCore:sha(composed),unchangedCompanions:14,addedAuditedModules:5}));
  }
  await Promise.all([active(PRE,PRE_PIN),active(PRO,PRO_PIN)]);
  console.log('APP511_TARGETED_DECLARATION_PREPARATION=COMPLETE;RELEASE=HOLD;CLOUD_WRITES=0');

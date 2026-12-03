@@ -82,7 +82,11 @@ function mergeIndexes(A,B,N,{member=false,separator='\n'}={}){
    text=mergeText(a.raw,b.raw,n.raw);
    if(text!==null&&mergeText(text,n.raw,b.raw)===a.raw){stats.merged++;}
    else{
-    text=member?null:nestedMerge(a,b,n);
+    // Compiler-only whitespace and line splits may hide disjoint semantic changes.
+    // Accept a normalized merge only with an exact normalized reverse proof.
+    const normalized=mergeText(a.norm,b.norm,n.norm);
+    if(normalized!==null&&mergeText(normalized,n.norm,b.norm)===a.norm){text=normalized;stats.merged++;}
+    else text=member?null:nestedMerge(a,b,n);
     if(text!==null)stats.nestedMerged++;
     else{hold(id,'BOTH_EDITED_DECLARATION');continue;}
    }

@@ -3,6 +3,7 @@ on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
+      - scripts/app511-split-runtime-bundle.mjs
       - scripts/app511-worker-declaration-merge.mjs
       - scripts/prepare-app511-active-worker-bridge.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
@@ -28,21 +29,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = d3b650c03a17a68f232e3c32d92627f6c515b2b5
+          test "$(git rev-parse HEAD^)" = 21b13d46690901a25167bf5b4ea9f9c789872f68
           git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a HEAD -- cloudflare/explore-worker
           node --check scripts/app511-worker-declaration-merge.mjs
           node --check scripts/prepare-app511-active-worker-bridge.mjs
           npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
-          mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-old-bundle" "$RUNNER_TEMP/app511-new-bundle"
+          mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-split"
           git archive 7be07013f9dfa34762e9a74da0e70668f39e364f cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-old"
-          cd cloudflare/explore-worker
-          npm install --no-audit --no-fund --package-lock=false
-          wrangler="$PWD/node_modules/wrangler/bin/wrangler.js"
-          node "$wrangler" deploy --config canonical/wrangler.preview.jsonc --dry-run --outdir "$RUNNER_TEMP/app511-new-bundle"
-          cd "$RUNNER_TEMP/app511-old/cloudflare/explore-worker"
-          node "$wrangler" deploy --config canonical/wrangler.preview.jsonc --dry-run --outdir "$RUNNER_TEMP/app511-old-bundle"
+          npm install --prefix cloudflare/explore-worker --no-audit --no-fund --package-lock=false
+          esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve('cloudflare/explore-worker/node_modules/wrangler')]})")"
+          node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$PWD/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
       - name: Resolve only distinct declaration changes against pinned active core
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node --experimental-vm-modules scripts/prepare-app511-active-worker-bridge.mjs "$RUNNER_TEMP/app511-old-bundle/preview-entry.js" "$RUNNER_TEMP/app511-new-bundle/preview-entry.js"
+          APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node --experimental-vm-modules scripts/prepare-app511-active-worker-bridge.mjs "$RUNNER_TEMP/app511-split/old.js" "$RUNNER_TEMP/app511-split/new.js"

@@ -1,9 +1,9 @@
-name: APP511 bounded legacy object metadata (GET only)
+name: APP511 isolated handoff controller integration (no cloud)
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/verify-app511-legacy-object-inventory.mjs
+      - scripts/verify-app511-isolated-handoff-controller.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
   group: qa/app511-active-worker-bridge-1539
   cancel-in-progress: false
 jobs:
-  metadata:
+  isolated:
     if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -23,14 +23,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check new bounded inventory only
+      - name: Verify only new integration boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 4e851af4998660bf5ba4fd868edea1476356806d
-          git diff --exit-code 4e851af4998660bf5ba4fd868edea1476356806d HEAD -- cloudflare/explore-worker scripts/app511-legacy-drain-adapter.mjs scripts/app511-worker-release-controller.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
-          node scripts/verify-app511-legacy-object-inventory.mjs --self-test
-      - name: Read one page of legacy DO metadata without invoking objects
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/verify-app511-legacy-object-inventory.mjs --live-readonly
+          test "$(git rev-parse HEAD^)" = ba6b949c0deaa0c2c8014f51f9ef27336ab89e81
+          git diff --exit-code ba6b949c0deaa0c2c8014f51f9ef27336ab89e81 HEAD -- cloudflare/explore-worker scripts/app511-isolated-handoff.mjs scripts/app511-worker-release-controller.mjs scripts/app511-legacy-drain-adapter.mjs .deploy
+          node --check scripts/verify-app511-isolated-handoff-controller.mjs
+          node scripts/verify-app511-isolated-handoff-controller.mjs

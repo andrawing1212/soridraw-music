@@ -1,10 +1,10 @@
-name: APP511 exact global handoff evidence gate (isolated)
+name: APP511 journal-to-controller handoff reader (isolated)
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/app511-worker-release-controller.mjs
-      - scripts/verify-app511-global-handoff-evidence.mjs
+      - scripts/app511-handoff-evidence-reader.mjs
+      - scripts/verify-app511-handoff-evidence-reader.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -23,6 +23,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify only global handoff evidence gate
+      - name: Verify only journal-to-controller evidence reader
         run: |
-          node scripts/verify-app511-global-handoff-evidence.mjs
+          node scripts/verify-app511-handoff-evidence-reader.mjs

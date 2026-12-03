@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {
   PUBLIC_LIKE_WINDOW_KEY_416,
   joinPublicLikeChangedTracks416,
@@ -112,6 +113,20 @@ assert.ok(preparedSql.some(sql=>/SELECT t\.id AS track_id/.test(sql)));
 assert.ok(preparedSql.some(sql=>/INSERT INTO track_stats/.test(sql)));
 assert.ok(preparedSql.every(sql=>!/explore_like_public_hold_446/.test(sql)));
 
+const rankDb=new DatabaseSync(':memory:');
+rankDb.exec('CREATE TABLE track_stats(track_id TEXT PRIMARY KEY, like_count INTEGER, comment_count INTEGER, play_count INTEGER, updated_at INTEGER)');
+rankDb.exec("INSERT INTO track_stats VALUES('song',2,0,0,100)");
+const rankD1={prepare(sql){return {bind(...args){return {async all(){
+  const results=rankDb.prepare(sql).all(...args);
+  return {results,meta:{changes:results.length}};
+}};}};}};
+const rankPlan=[{trackId:'song',targetLikeCount:3}];
+assert.equal((await applyPublicLikeCountPlan448(rankD1,rankPlan,50)).d1Writes,1);
+assert.equal(rankDb.prepare('SELECT updated_at FROM track_stats').get().updated_at,101);
+assert.equal((await applyPublicLikeCountPlan448(rankD1,rankPlan,150)).d1Writes,0);
+assert.equal(rankDb.prepare('SELECT updated_at FROM track_stats').get().updated_at,101);
+rankDb.close();
+
 const zeroMap=new Map();
 let zeroAlarm=null;
 const zeroStorage={
@@ -148,6 +163,7 @@ const zeroDb={
 };
 const zeroRelease=await releaseDueCommonPublicLikeWindow448({
   db:zeroDb,r2:{},storage:zeroStorage,nowMs:base+20*minute,
+  syncCatalog(){throw Error('zero-net ranking contacted catalog');},
 });
 assert.equal(zeroRelease.status,'NO_CHANGE');
 assert.equal(zeroRelease.canonicalChangedTracks448,0);
@@ -157,6 +173,70 @@ assert.equal(zeroRelease.r2Writes,0);
 assert.equal(zeroRelease.receiptStatus,'NO_PUBLIC_CHANGE');
 assert.equal(zeroSql.length,1);
 assert.equal(await zeroStorage.get(PUBLIC_LIKE_WINDOW_KEY_416),undefined);
+
+map.clear();
+const firstCatalogBatch=['a','b','c','d','e','f'];
+const privateTrack='private', changedCatalogTracks=[...firstCatalogBatch,'song',privateTrack];
+await joinPublicLikeChangedTracks416(storage,[...changedCatalogTracks,'unchanged'],base,20);
+const dueAt=base+20*minute;
+const publicReads=[];
+const catalogRequests=[];
+const publishedCounts=new Map(changedCatalogTracks.map(id=>[id,2]));
+let catalogUnavailable=true, appliedWrites=0, callbacks=0;
+const releaseDb={
+  prepare(sql){
+    if(/idx_explore_rank_popular/.test(sql))return {all:async()=>({results:[]})};
+    return {bind(...args){return {async all(){
+      if(/COUNT\(l\.user_uid\)/.test(sql))return {results:[
+        ...changedCatalogTracks.map(id=>({track_id:id,published_like_count:publishedCounts.get(id),target_like_count:3})),
+        {track_id:'unchanged',published_like_count:5,target_like_count:5},
+      ]};
+      if(/INSERT INTO track_stats/.test(sql)){
+        const results=[];
+        for(const id of changedCatalogTracks)if(publishedCounts.get(id)!==3){
+          publishedCounts.set(id,3);
+          results.push({track_id:id,like_count:3});
+        }
+        appliedWrites+=results.length;
+        return {results,meta:{changes:results.length}};
+      }
+      if(/LEFT JOIN track_stats/.test(sql)){
+        assert.match(sql,/s\.updated_at/);
+        publicReads.push(args);
+        return {results:changedCatalogTracks.filter(id=>id!==privateTrack).map(id=>({
+          id,owner_uid:'owner',like_count:publishedCounts.get(id),like_updated_at:dueAt,
+        }))};
+      }
+      throw Error('unexpected public release SQL');
+    }};}};
+  },
+};
+const releaseArgs={
+  db:releaseDb,r2:{async get(key){
+    return key.includes('shared-feed')?{text:async()=>JSON.stringify({payload:{data:{items:[]}}})}:null;
+  },async put(){throw Error('unchanged feed fixture must not be written');}},
+  storage,nowMs:dueAt,releaseEndpoint:'https://synthetic.run.app/release',releaseSecret:'x'.repeat(32),
+  async http(){
+    callbacks++;
+    return Response.json({ok:true,data:{status:'PUBLISHED'}});
+  },
+  async syncCatalog(trackId,change){
+    catalogRequests.push([trackId,change]);
+    if(catalogUnavailable&&trackId==='song')throw Error('catalog intake unavailable');
+  },
+};
+await assert.rejects(releaseDueCommonPublicLikeWindow448(releaseArgs),/catalog intake unavailable/);
+assert.equal(callbacks,0);
+catalogUnavailable=false;
+const published=await releaseDueCommonPublicLikeWindow448(releaseArgs);
+assert.equal(published.status,'RELEASED');
+assert.equal(published.d1Writes,0, 'recovery cannot repeat canonical row writes');
+assert.equal(appliedWrites,changedCatalogTracks.length);
+assert.equal(callbacks,1);
+assert.deepEqual(publicReads,[changedCatalogTracks,changedCatalogTracks]);
+assert.deepEqual(catalogRequests.map(([id])=>id),[...firstCatalogBatch,'song','song']);
+for(const [,change] of catalogRequests)assert.deepEqual(change,{before:2,count:3,updatedAt:dueAt});
+console.log('COMMON_PUBLIC_448_CHANGED_RANK_ADMISSION_AND_RECOVERY=PASS');
 
 const worker=readFileSync('cloudflare/explore-worker/canonical/preview-worker.js','utf8');
 const commonStart=worker.indexOf('SORIDRAW_COMMON_PUBLIC_LIKE_WINDOW_448_20261015');

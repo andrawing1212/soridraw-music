@@ -13,7 +13,7 @@ export function catalogWriterTrackId103(value) {
   return typeof value === 'string' && value.length <= 512 && value.trim() === value ? value : '';
 }
 
-export async function runTrackCatalogMutation103(storage, driver, trackId) {
+export async function runTrackCatalogMutation103(storage, driver, trackId, likeChange) {
   const pending = await storage.get(JOURNAL_KEY);
   if (!trackId) {
     if (!pending) return;
@@ -32,12 +32,16 @@ export async function runTrackCatalogMutation103(storage, driver, trackId) {
   };
   let armed = false;
   try {
-    const {previous, next} = await driver.read(trackId);
+    const {previous, next} = await driver.read(trackId, pending ? undefined : likeChange);
     const previousKeys = driver.keys(trackId, previous?.markerKeys ?? []);
     const nextKeys = driver.keys(trackId, next.markerKeys);
     const possibleKeys = driver.keys(trackId, pending?.possibleKeys ?? []);
     const possiblyRemoved = new Set(driver.keys(trackId, pending?.possiblyRemoved ?? []));
-    if (!pending && previous?.signature === next.signature) return;
+    // A real count reversal can end at the already indexed count. Preserve
+    // its newer canonical version so a delayed earlier window cannot move it.
+    const changed = previous?.signature !== next.signature ||
+      (next.public && previous?.likeUpdatedAt !== next.likeUpdatedAt);
+    if (!pending && !changed) return;
 
     const before = new Set(previousKeys);
     const desired = new Set(nextKeys);
@@ -52,7 +56,6 @@ export async function runTrackCatalogMutation103(storage, driver, trackId) {
       [...new Set([...obsolete, ...previousKeys.filter(key => possiblyRemoved.has(key))])]);
     armed = true;
 
-    const changed = previous?.signature !== next.signature;
     // Publish the private tombstone before deleting its pointers. The feed
     // visibility guard can then hide the track even if pointer cleanup waits.
     if (changed && !next.public) await driver.commit(next);

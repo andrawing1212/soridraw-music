@@ -153,7 +153,7 @@ const makeCatalog = () => {
     },
   };
   const row = {id, owner_uid: 'owner', title: 'alpha', primary_genre: 'folk',
-    published_at: 10, like_count: 0, profile_pinned: 0, is_public: 1, status: 'published'};
+    published_at: 10, like_count: 0, like_updated_at: 20, profile_pinned: 0, is_public: 1, status: 'published'};
   const catalogEnv = {PROFILE_MEDIA: bucket, DB: {prepare(sql) {
     assert.match(sql, /FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id=\?/);
     return {bind(trackId) {
@@ -166,7 +166,7 @@ const makeCatalog = () => {
     }};
   }}};
   const driver = catalog.createTrackCatalogDriver103(catalogEnv);
-  const lockBody = entry.slice(entry.indexOf('  runTrackCatalog103(trackId) {'),
+  const lockBody = entry.slice(entry.indexOf('  runTrackCatalog103('),
     entry.indexOf('  // One global durable curated repair journal'));
   const newOwner = () => {
     const executor = new Function('runTrackCatalogMutation103', 'baseWorker',
@@ -265,6 +265,25 @@ journal.row.is_public = 1;
 journal.faults.beforeDelete = null;
 await journal.newOwner().runTrackCatalog103();
 assert.equal(journal.meta().public, true);
+journal.assertSettled();
+
+journal.row.like_count = 5;
+journal.row.like_updated_at = 25;
+const beforeRankRead = journal.effects.canonicalReads;
+await owner.runTrackCatalog103(id, {before: 4, count: 5, updatedAt: 25});
+assert.equal(journal.effects.canonicalReads, beforeRankRead, '448 reuses the exact public count on a matching version');
+assert.equal(journal.meta().track.likeCount, 5);
+journal.row.like_count = 7;
+journal.row.like_updated_at = 27;
+await owner.runTrackCatalog103(id, {before: 4, count: 6, updatedAt: 26});
+assert.equal(journal.effects.canonicalReads, beforeRankRead + 1, 'a conflicting rank request reads only this track');
+assert.equal(journal.meta().track.likeCount, 7, 'a stale request cannot move the rank backwards');
+journal.assertSettled();
+journal.row.like_updated_at = 29;
+await owner.runTrackCatalog103(id, {before: 8, count: 7, updatedAt: 29});
+assert.equal(journal.meta().likeUpdatedAt, 29, 'a count that returned to the indexed value still fences the earlier move');
+await owner.runTrackCatalog103(id, {before: 7, count: 8, updatedAt: 28});
+assert.equal(journal.meta().track.likeCount, 7);
 journal.assertSettled();
 console.log('APP511_SHARED_CATALOG_ORDER_AND_DURABLE_EXACT_KEY_RECOVERY=PASS');
 

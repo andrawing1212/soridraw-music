@@ -7,7 +7,7 @@ if (!directory) throw Error('TRACK_CATALOG_WORKER_DIRECTORY_REQUIRED');
 const path = join(directory, 'worker.js');
 const digest = source => createHash('sha256').update(source).digest('hex');
 const before = '8538d7cf237890f5719f2667f0fad4605babd741c8bbe472711aa63409f76be5';
-const after = 'ce77f23bea99c2530fc9cb3c2d5e2207a49d2f229c85c7180fa5a146c5db2e0f';
+const after = '3d5bb77d8133f252c5c996c6396a2ce7fd4fec84437de46af5958f3114c5a36e';
 let source = readFileSync(path, 'utf8');
 if (digest(source) === after) process.exit(0);
 if (digest(source) !== before) throw Error('TRACK_CATALOG_BASE_SHA_HOLD');
@@ -24,48 +24,62 @@ function sharedTrackCatalogWriter103(env) {
   return env?.SORIDRAW_CATALOG_ALL_WRITERS_READY_103 === '1';
 }
 
-function requestTrackCatalogMutation103(env, trackId, requireSettlement = false) {
+function requestTrackCatalogMutation103(env, trackId, requireSettlement = false, likeChange) {
   const namespace = env.EXPLORE_CATALOG_WRITER_103;
   if (!namespace) throw Error('TRACK_CATALOG_AUTHORITY_UNAVAILABLE');
   const stub = namespace.get(namespace.idFromName('track-catalog-103:' + trackId));
   return stub.fetch('https://soridraw.internal/track-catalog-103', {
     method: 'POST',
-    body: trackId,
+    ...(likeChange ? {headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({trackId, likeChange})} : {body: trackId}),
   }).then(response => {
     if (!response.ok || (requireSettlement && response.status !== 204)) throw Error('TRACK_CATALOG_MUTATION_PENDING');
   });
 }
 
-// Only the shared per-track owner calls this driver. Its canonical read is
-// inside the same serialized turn as the R2 changes. The trigger never claims
-// that its own publication/card/count snapshot is still the latest.
+// A 448 count can move from an exact, matching baseline under this owner.
+// A divergent version or damaged index is reconciled from the current row.
 function createTrackCatalogDriver103(env) {
   const bucket = catalogBucket066(env);
   return {
-    async read(trackId) {
+    async read(trackId, likeChange) {
       const metaKey = catalogMetaKey066(trackId);
-      const [object, row] = await Promise.all([
-        bucket.get(metaKey),
-        env.DB.prepare(
-          "SELECT t.id,t.owner_uid,t.title,t.primary_genre,t.share_schema_version," +
-          "t.share_payload_json,t.allow_next_song_apply,t.allow_follower_save," +
-          "t.published_at,t.profile_pinned,t.is_public,t.status," +
-          "COALESCE(s.like_count,0) AS like_count " +
-          "FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id=?"
-        ).bind(trackId).first(),
-      ]);
+      const object = await bucket.get(metaKey);
       const previous = object ? JSON.parse(await object.text()) : null;
       if (object && (!object.etag || previous?.trackId !== trackId ||
           !Array.isArray(previous.markerKeys))) throw Error('TRACK_CATALOG_BAD_META');
-      const isPublic = Number(row?.is_public || 0) === 1 && row?.status === 'published';
-      const track = row ? normalizeCatalogTrack066({
-        ...row, shareBundle: readPublicShareBundle015(row),
-      }) : (previous?.track || {id: trackId});
+      const currentCount = previous?.track?.likeCount;
+      const currentVersion = previous?.likeUpdatedAt;
+      const useLikeChange = previous?.public === true &&
+        Number.isSafeInteger(currentVersion) && currentVersion >= 0 &&
+        Number.isSafeInteger(likeChange?.updatedAt) && likeChange.updatedAt > 0 &&
+        Number.isSafeInteger(likeChange?.count) && likeChange.count >= 0 &&
+        ((currentVersion === likeChange.updatedAt && currentCount === likeChange.count) ||
+          (currentVersion < likeChange.updatedAt && currentCount === likeChange.before));
+      let track, isPublic, likeUpdatedAt;
+      if (useLikeChange) {
+        track = {...previous.track, likeCount: likeChange.count};
+        isPublic = true;
+        likeUpdatedAt = likeChange.updatedAt;
+      } else {
+        const row = await env.DB.prepare(
+          "SELECT t.id,t.owner_uid,t.title,t.primary_genre,t.share_schema_version," +
+          "t.share_payload_json,t.allow_next_song_apply,t.allow_follower_save," +
+          "t.published_at,t.profile_pinned,t.is_public,t.status," +
+          "COALESCE(s.like_count,0) AS like_count,COALESCE(s.updated_at,0) AS like_updated_at " +
+          "FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id=?"
+        ).bind(trackId).first();
+        isPublic = Number(row?.is_public || 0) === 1 && row?.status === 'published';
+        likeUpdatedAt = Number(row?.like_updated_at || 0);
+        track = row ? normalizeCatalogTrack066({
+          ...row, shareBundle: readPublicShareBundle015(row),
+        }) : (previous?.track || {id: trackId});
+      }
       const markerKeys = isPublic ? catalogMarkerKeys066(track) : [];
       const signature = isPublic ? catalogTrackSignature066(track, true, markerKeys) : 'private';
       return {previous, next: {
         schemaVersion: EXPLORE_R2_CATALOG_SCHEMA_066, trackId,
-        public: isPublic, track, markerKeys, signature, updatedAt: Date.now(),
+        public: isPublic, track, markerKeys, signature, likeUpdatedAt, updatedAt: Date.now(),
         previousEtag: object?.etag,
       }};
     },

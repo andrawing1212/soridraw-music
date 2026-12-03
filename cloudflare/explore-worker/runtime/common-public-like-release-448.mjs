@@ -2,7 +2,7 @@ import {materializePublicLikeProjection416}
  from './public-like-projection-416.mjs';
 import {
  readPublicLikeReleaseState416,clearPublicLikeReleaseStorage416,
- savePublicLikeCheckpoint416,markPublicLikePublished416,
+ savePublicLikeCheckpoint416,markPublicLikePublished416,PUBLIC_LIKE_RELEASE_KEY_416,
 } from './public-like-window-416.mjs';
 import {preparePublicLikeManifest416}
  from './public-like-manifest-416.mjs';
@@ -19,6 +19,7 @@ const readCheckpointRows448=(checkpoint)=>{
  return rows.map((row)=>({
    trackId:String(row?.trackId||'').trim(),
    targetLikeCount:Number(row?.targetLikeCount),
+   publishedLikeCount:row?.publishedLikeCount,
  })).filter((row)=>row.trackId&&Number.isSafeInteger(row.targetLikeCount)&&row.targetLikeCount>=0);
 };
 
@@ -28,7 +29,7 @@ const readCheckpointRows448=(checkpoint)=>{
 // A DO checkpoint is persisted before track_stats is changed so retries never
 // lose the exact release set after a D1 success + later R2/HTTP failure.
 export async function releaseDueCommonPublicLikeWindow448({
- db,r2,storage,releaseEndpoint,releaseSecret,nowMs=Date.now(),http=fetch,
+ db,r2,storage,releaseEndpoint,releaseSecret,nowMs=Date.now(),http=fetch,syncCatalog,
 }={}){
  if(!db||!r2||!storage||!Number.isSafeInteger(nowMs)||nowMs<=0)
    throw Error('448_PUBLIC_RELEASE_INPUT_INVALID');
@@ -77,6 +78,7 @@ export async function releaseDueCommonPublicLikeWindow448({
    }
    planRows=planned.changedRows.map((row)=>({
      trackId:String(row.trackId),targetLikeCount:Number(row.targetLikeCount),
+     ...(syncCatalog?{publishedLikeCount:row.publishedLikeCount}:{}),
    }));
    checkpoint={
      schemaVersion:1,kind:CHECKPOINT_KIND_448,windowId,
@@ -92,8 +94,37 @@ export async function releaseDueCommonPublicLikeWindow448({
  const applied=await applyPublicLikeCountPlan448(db,planRows,nowMs);
  const changedIds=planRows.map((row)=>row.trackId);
  const projection=await materializePublicLikeProjection416({
-   db,r2,trackIds:changedIds,
+   db,r2,trackIds:changedIds,includeCatalogVersion:Boolean(syncCatalog),
  });
+ if(syncCatalog){
+   // Keep at most six outgoing DO requests in flight. Only checkpoint rows
+   // still visible in the existing exact public read can move the index.
+   const savedOffset=checkpoint.catalogAcceptedThrough;
+   const start=Number.isSafeInteger(savedOffset)&&savedOffset>=0&&savedOffset<=planRows.length?savedOffset:0;
+   for(let offset=start;offset<planRows.length;offset+=6){
+     const results=await Promise.allSettled(planRows.slice(offset,offset+6).map(async row=>{
+       const state=projection.catalogStates.get(row.trackId);
+       if(!state)return;
+       const likeChange=state.likeCount===row.targetLikeCount&&Number.isSafeInteger(row.publishedLikeCount)
+         ?{before:row.publishedLikeCount,count:state.likeCount,updatedAt:state.likeUpdatedAt}
+         :undefined;
+       await syncCatalog(row.trackId,likeChange);
+     }));
+     const failed=results.find(result=>result.status==='rejected');
+     if(failed){
+       // The existing release checkpoint owns admission failures. A restart
+       // retries only its remaining exact tracks. A 202 was already journaled
+       // by the per-track owner and is safe for the window to acknowledge.
+       if(offset>start)await storage.transaction(async tx=>{
+         const stored=await tx.get(PUBLIC_LIKE_RELEASE_KEY_416);
+         if(stored?.windowId===windowId)
+           await tx.put(PUBLIC_LIKE_RELEASE_KEY_416,{...stored,catalogAcceptedThrough:offset});
+       });
+       throw Object.assign(Error(String(failed.reason?.message||failed.reason),{cause:failed.reason}),
+         {catalogAdmissionPending:true});
+     }
+   }
+ }
  const rows=Array.isArray(projection?.releaseRows)?projection.releaseRows:[];
  let receiptStatus='NO_PUBLIC_TRACKS',manifestReads=0,manifestWrites=0;
  if(rows.length){
@@ -114,9 +145,9 @@ export async function releaseDueCommonPublicLikeWindow448({
    receiptStatus=delivered.status;
  }
  await markPublicLikePublished416(storage,windowId);
- const publishedMeta=await storage.get('stage416/public/release').catch(()=>null);
+ const publishedMeta=await storage.get(PUBLIC_LIKE_RELEASE_KEY_416).catch(()=>null);
  if(publishedMeta&&publishedMeta.windowId===windowId){
-   await storage.put('stage416/public/release',{
+   await storage.put(PUBLIC_LIKE_RELEASE_KEY_416,{
      ...publishedMeta,publicTrackCount:rows.length,receiptStatus,
    });
  }

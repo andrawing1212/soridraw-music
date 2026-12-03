@@ -1667,9 +1667,9 @@ const EXPLORE_LIKE_ALARM_FALLBACK_MS_194 = 15 * 1000;
 const waitExploreLikeDelay194 = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 export class ExploreLikeBatchScheduler103 extends DurableObject {
-  runTrackCatalog103(trackId) {
+  runTrackCatalog103(trackId, likeChange) {
     const running = (this.trackCatalogTail103 ?? Promise.resolve()).then(() =>
-      runTrackCatalogMutation103(this.ctx.storage, baseWorker.createTrackCatalogDriver103(this.env), trackId));
+      runTrackCatalogMutation103(this.ctx.storage, baseWorker.createTrackCatalogDriver103(this.env), trackId, likeChange));
     this.trackCatalogTail103 = running.catch(() => {});
     this.ctx.waitUntil(this.trackCatalogTail103);
     return running;
@@ -1880,13 +1880,15 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === 'POST' && url.pathname === '/track-catalog-103') {
-      const trackId = catalogWriterTrackId103(await request.text());
+      const event = request.headers.get('Content-Type') === 'application/json'
+        ? await request.json() : {trackId: await request.text()};
+      const trackId = catalogWriterTrackId103(event?.trackId);
       if (!trackId || !catalogWriterEnabled103(this.env) ||
           !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(catalogWriterName103(trackId)))) {
         return new Response(null, {status: 503});
       }
       try {
-        await this.runTrackCatalog103(trackId);
+        await this.runTrackCatalog103(trackId, event.likeChange);
         return new Response(null, {status: 204});
       } catch (error) {
         if (!error?.catalogRetryArmed) throw error;
@@ -2066,13 +2068,13 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
     }
   }
 
-  async ensurePublicAlarm416() {
+  async ensurePublicAlarm416(earliestAt = 0) {
     if(STAGE416_PUBLIC_FIVE_MINUTE_ACTIVE!==true&&
        COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448!==true)return;
     await this.ctx.storage.transaction(async tx=>{
       const current=await tx.get(PUBLIC_LIKE_WINDOW_KEY_416);
       if(!current)return;
-      const at=Math.max(Date.now()+1000,Number(current.deadlineAtMs));
+      const at=Math.max(Date.now()+1000,Number(current.deadlineAtMs),earliestAt);
       const alarm=await tx.getAlarm();
       if(!alarm||alarm<=Date.now()||alarm>at)await tx.setAlarm(at);
     });
@@ -2122,6 +2124,9 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
           db:this.env.DB,r2:this.env.PROFILE_MEDIA,storage:this.ctx.storage,
           releaseEndpoint:this.env.SORIDRAW_PUBLIC_RELEASE416_ENDPOINT,
           releaseSecret:this.env.SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET,
+          syncCatalog:this.env?.SORIDRAW_CATALOG_ALL_WRITERS_READY_103 === '1'
+            ? (trackId, likeChange) => baseWorker.requestTrackCatalogMutation103(this.env, trackId, false, likeChange)
+            : undefined,
           nowMs:Date.now(),
         });
       }
@@ -2130,7 +2135,12 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
       // Preserve the original like failure/retry signal, but never let a
       // failing like/public window prevent the independent curated journal
       // from reaching its own bounded recovery attempt.
-      likeAlarmError472 = error;
+      if (error?.catalogAdmissionPending) {
+        try { await this.ensurePublicAlarm416(Date.now() + 60_000); }
+        catch (alarmError) { likeAlarmError472 = alarmError; }
+      } else {
+        likeAlarmError472 = error;
+      }
       console.warn('[SORIDRAW 448] like alarm retry failed:', String(error?.message || error || 'unknown'));
     }
     try {

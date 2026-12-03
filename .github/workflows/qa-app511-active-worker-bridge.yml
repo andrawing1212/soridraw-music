@@ -1,11 +1,9 @@
-name: APP511 existing public and catalog settlement receipts (isolated)
+name: APP511 existing isolated QA runtime availability (GET only)
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/app511-existing-settlement-receipt.mjs
-      - scripts/app511-handoff-evidence-reader.mjs
-      - scripts/verify-app511-existing-settlement-receipt.mjs
+      - scripts/app511-qa-existing-runtime-preflight.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -13,10 +11,10 @@ concurrency:
   group: qa-app511-active-worker-bridge-1539
   cancel-in-progress: false
 jobs:
-  isolated:
+  qa_metadata:
     if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,12 +23,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify new existing settlement receipt connection
+      - name: Verify exact approval baseline and only read QA Worker availability
+        env:
+          CLOUDFLARE_QA_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_QA_DEPLOY_TOKEN }}
         run: |
           set -euo pipefail
-          if ! git diff --quiet HEAD^ HEAD -- scripts/app511-existing-settlement-receipt.mjs scripts/app511-handoff-evidence-reader.mjs; then
-            node scripts/verify-app511-existing-settlement-receipt.mjs
-          else
-            echo 'Existing settlement source unchanged; reuse prior PASS'
-          fi
-          node scripts/verify-app511-existing-settlement-receipt.mjs --public-changed
+          test "$(git rev-parse HEAD^)" = 6e92bb35934664b8e8a6d1949918ddda81d61b6a
+          node scripts/app511-qa-existing-runtime-preflight.mjs

@@ -30,13 +30,14 @@ const parseJsonObject=async(object,label)=>{
  return value;
 };
 
-export async function readCanonicalPublicLikeStates416(db,trackIds){
+export async function readCanonicalPublicLikeStates416(db,trackIds,includeCatalogVersion=false){
  if(!db?.prepare)throw Error('416_PUBLIC_PROJECTION_D1_UNAVAILABLE');
  const ids=cleanIds(trackIds);
  const states=new Map();let readQueries=0;
  for(let i=0;i<ids.length;i+=PUBLIC_PROJECTION_CHUNK_416){
    const chunk=ids.slice(i,i+PUBLIC_PROJECTION_CHUNK_416);
-   const sql='SELECT t.id,t.owner_uid,COALESCE(s.like_count,0) AS like_count '+
+   const sql='SELECT t.id,t.owner_uid,COALESCE(s.like_count,0) AS like_count'+
+     (includeCatalogVersion?',COALESCE(s.updated_at,0) AS like_updated_at ':' ')+
      'FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id '+
      `WHERE t.id IN (${chunk.map(()=>'?').join(',')}) `+
      "AND t.is_public=1 AND t.status='published'";
@@ -46,7 +47,8 @@ export async function readCanonicalPublicLikeStates416(db,trackIds){
      const count=Number(row?.like_count);
      if(!id||!ownerUid||!Number.isSafeInteger(count)||count<0)
        throw Error('416_PUBLIC_PROJECTION_CANONICAL_BAD');
-     states.set(id,{trackId:id,ownerUid,likeCount:count});
+     states.set(id,{trackId:id,ownerUid,likeCount:count,
+       ...(includeCatalogVersion?{likeUpdatedAt:Number(row.like_updated_at||0)}:{})});
    }
  }
  return {states,missingIds:ids.filter(id=>!states.has(id)),readQueries};
@@ -205,9 +207,9 @@ export async function rebuildPopularPublicFeed416(db,r2,states){
  return {changed:true,reads:extraReads,writes:1,rankReadQueries:1};
 }
 
-export async function materializePublicLikeProjection416({db,r2,trackIds}){
+export async function materializePublicLikeProjection416({db,r2,trackIds,includeCatalogVersion=false}){
  if(!r2?.get||!r2?.put)throw Error('416_PUBLIC_PROJECTION_R2_UNAVAILABLE');
- const canonical=await readCanonicalPublicLikeStates416(db,trackIds);
+ const canonical=await readCanonicalPublicLikeStates416(db,trackIds,includeCatalogVersion);
  const cards=await patchExactPublicCards416(r2,canonical.states);
  const profiles=await patchExactPublicProfiles416(r2,canonical.states);
  const latest=await patchLatestPublicFeed416(r2,canonical.states);
@@ -216,6 +218,7 @@ export async function materializePublicLikeProjection416({db,r2,trackIds}){
    .map(({trackId,ownerUid})=>({trackId,ownerUid}))
    .sort((a,b)=>a.trackId.localeCompare(b.trackId));
  return {changedTracks:canonical.states.size,missingIds:canonical.missingIds,releaseRows,
+   ...(includeCatalogVersion?{catalogStates:canonical.states}:{}),
    d1ReadQueries:canonical.readQueries+popular.rankReadQueries,d1Writes:0,
    r2Reads:cards.reads+profiles.reads+latest.reads+popular.reads,
    r2Writes:cards.writes+profiles.writes+latest.writes+popular.writes};

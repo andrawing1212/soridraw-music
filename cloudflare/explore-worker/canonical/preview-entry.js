@@ -12,6 +12,20 @@ import {
 import { curatedSignalEnabled1526, markCuratedProjectionReady1526,
   unresolvedCuratedTracks1526, deliverCuratedProjection1526 } from '../runtime/curated-revision-signal-1526.mjs';
 import baseWorker from './preview-worker.js';
+import {
+  catalogWriterEnabled103, catalogWriterName103,
+  catalogWriterTrackId103, runTrackCatalogMutation103, parkTrackCatalogMutation103,
+} from '../runtime/track-catalog-writer-103.mjs';
+import {
+  publicationRecoveryEnv103,publicationRecoveryName103,acknowledgeSharedPublication103,refreshSharedPublication103,
+} from '../runtime/publication-recovery-client-103.mjs';
+import {
+  readPublicationRecovery103,reservePublicationRecovery103,drainPublicationRecovery103,
+  acknowledgePublicationLocal103,
+} from '../runtime/publication-projection-recovery-103.mjs';
+import {
+  applyOwnerPublication103,readOwnerPublicationReceipt103,projectPublicationProfileCount103,hasPublicationProfileReceipt103,
+} from '../runtime/publication-projection-receipt-103.mjs';
 import {handleNotificationPreferencesApi003}
  from '../runtime/notification-preferences-api-003.mjs';
 import {handleUnifiedNotificationsApi004}
@@ -222,7 +236,7 @@ async function refreshCuratedShared466(request, env, ctx, forceTrackIds = []) {
     env, (id) => resolveSharedCuratedTrack466(request, env, ctx, id),
     { forceTrackIds },
   );
-  if (result.ok) await clearCuratedSharedEdge466(new URL(request.url));
+  if (result.ok && result.unchanged !== true) await clearCuratedSharedEdge466(new URL(request.url));
   return result;
 }
 
@@ -823,6 +837,8 @@ async function writeCuratedSnapshot307(request, env, ctx, trackId, promoted, cur
 
 // SORIDRAW_CURATED_PUBLICATION_TARGETED_SYNC_307_20261003
 async function syncCuratedPublicationResults307(request, env, results, ctx) {
+  // A skipped automatic content refresh is not itself a visibility mutation.
+  if (Array.isArray(results)) results = results.filter(item => !(item?.contentOnly511 && item.status === 'private'));
   if (sharedCuratedEnabled466(env)) {
     if (!Array.isArray(results) || !results.some((item) => item?.ok === true)) return;
     const current = await getCuratedShared466(env);
@@ -884,11 +900,21 @@ async function syncCuratedPublicationResults307(request, env, results, ctx) {
       continue;
     }
     const previous = itemByTrackId.get(trackId);
+    if (result.contentOnly511 && !previous) continue;
     let projectedTrack20261128 = track;
+    if (result.contentOnly511) {
+      if (Number(previous.track?.updatedAt || 0) > Number(track.updatedAt || 0)) continue;
+      const content = {};
+      for (const key of ['title','description','style','primaryGenre','lyrics','updatedAt']) {
+        if (Object.prototype.hasOwnProperty.call(track, key)) content[key] = track[key];
+      }
+      projectedTrack20261128 = { ...previous.track, ...content };
+      if (JSON.stringify(projectedTrack20261128) === JSON.stringify(previous.track)) continue;
+    }
     const previousCount20261128 = previous?.track?.likeCount ?? previous?.track?.stats?.likeCount;
     if (result?.directMetadata20261128 === true && Number.isSafeInteger(previousCount20261128) && previousCount20261128 >= 0) {
-      projectedTrack20261128 = { ...track, likeCount: previousCount20261128 };
-      if (track.stats && typeof track.stats === "object" && !Array.isArray(track.stats)) projectedTrack20261128.stats = { ...track.stats, likeCount: previousCount20261128 };
+      projectedTrack20261128 = { ...projectedTrack20261128, likeCount: previousCount20261128 };
+      if (projectedTrack20261128.stats && typeof projectedTrack20261128.stats === "object" && !Array.isArray(projectedTrack20261128.stats)) projectedTrack20261128.stats = { ...projectedTrack20261128.stats, likeCount: previousCount20261128 };
     }
     itemByTrackId.set(trackId, {
       track: projectedTrack20261128,
@@ -920,7 +946,7 @@ async function syncCuratedPublicationResults307(request, env, results, ctx) {
     payload: nextPayload,
     updatedAt: Date.now(),
   };
-  const shadow475 = curatedWriterShadowEnabled471(env);
+  const shadow475 = curatedWriterShadowEnabled471(env) || results.some(item => item?.contentOnly511 === true);
   if (shadow475 && !String(object.etag || '').trim()) throw Error('CURATED_LEGACY_ETAG_MISSING_475');
   const saved475 = await bucket.put(SORIDRAW_CURATED_R2_KEY_307, JSON.stringify(nextStored), {
     ...(shadow475 ? { onlyIf: { etagMatches: String(object.etag).trim() } } : {}),
@@ -1652,6 +1678,32 @@ const EXPLORE_LIKE_ALARM_FALLBACK_MS_194 = 15 * 1000;
 const waitExploreLikeDelay194 = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 export class ExploreLikeBatchScheduler103 extends DurableObject {
+  queuePublicationRecovery103(action) {
+    const running = (this.trackPublicationTail103 ?? Promise.resolve()).then(action);
+    this.trackPublicationTail103 = running.catch(() => {});
+    this.ctx.waitUntil(this.trackPublicationTail103);
+    return running;
+  }
+
+  drainPublicationRecovery103(recheck = false) {
+    return drainPublicationRecovery103(this.ctx.storage,this.env.DB,{
+      project:(scope,claim,row) => baseWorker.reconcilePublicationProjection103(this.env,scope,claim,row,{
+        applyOwnerPublication103,readOwnerPublicationReceipt103,projectPublicationProfileCount103,hasPublicationProfileReceipt103,
+        refreshShared:claim => refreshSharedPublication103(this.env,claim),
+      }),
+      acknowledgeShared:(claim,version) => acknowledgeSharedPublication103(this.env,claim,version),
+      notify:state => baseWorker.publishPublicationInvalidation431(this.env,state,state.updatedAt),
+    },catalogWriterEnabled103(this.env) && Boolean(this.env.EXPLORE_CATALOG_WRITER_103),Date.now(),recheck);
+  }
+
+  runTrackCatalog103(trackId, likeChange) {
+    const running = (this.trackCatalogTail103 ?? Promise.resolve()).then(() =>
+      runTrackCatalogMutation103(this.ctx.storage, baseWorker.createTrackCatalogDriver103(this.env), trackId, likeChange));
+    this.trackCatalogTail103 = running.catch(() => {});
+    this.ctx.waitUntil(this.trackCatalogTail103);
+    return running;
+  }
+
   // One global durable curated repair journal for this Worker environment.
   // No periodic polling. The alarm is armed only by a real relevant mutation.
   async runCuratedRepair468() {
@@ -1856,6 +1908,46 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname.startsWith('/music-note-publication-103/')) {
+      const {scope,claim} = await request.json();
+      const trackId = catalogWriterTrackId103(claim?.trackId);
+      if (!trackId || !['shared','local'].includes(scope) ||
+          !catalogWriterEnabled103(this.env) || !this.env.EXPLORE_CATALOG_WRITER_103 ||
+          !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(publicationRecoveryName103(scope,trackId)))) {
+        return new Response(null,{status:503});
+      }
+      return this.queuePublicationRecovery103(async () => {
+        const action = url.pathname.split('/').at(-1);
+        if (action === 'reserve') return Response.json(await reservePublicationRecovery103(this.ctx.storage,claim,scope));
+        if (action === 'ack' && scope === 'shared') {
+          const ack = await acknowledgePublicationLocal103(this.ctx.storage,claim.attemptId,claim.projectedVersion);
+          if (ack !== 'acknowledged') return Response.json({status:ack});
+          return Response.json(await this.drainPublicationRecovery103());
+        }
+        if (action === 'settle' || (scope === 'shared' && action === 'refresh')) {
+          const active = await readPublicationRecovery103(this.ctx.storage);
+          if (!active || active.claim.attemptId !== claim.attemptId) return Response.json({status:'settled'});
+          return Response.json(await this.drainPublicationRecovery103(action === 'refresh'));
+        }
+        return new Response(null,{status:404});
+      });
+    }
+    if (request.method === 'POST' && url.pathname === '/track-catalog-103') {
+      const event = request.headers.get('Content-Type') === 'application/json'
+        ? await request.json() : {trackId: await request.text()};
+      const trackId = catalogWriterTrackId103(event?.trackId);
+      if (!trackId || !catalogWriterEnabled103(this.env) ||
+          !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(catalogWriterName103(trackId)))) {
+        return new Response(null, {status: 503});
+      }
+      try {
+        await this.runTrackCatalog103(trackId, event.likeChange);
+        return new Response(null, {status: 204});
+      } catch (error) {
+        if (!error?.catalogRetryArmed) throw error;
+        return new Response(null, {status: 202});
+      }
+    }
     if (request.method === 'POST' && url.pathname.startsWith('/curated-repair-468/')) {
       if (!curatedSharedWriterEnabled471(this.env)) {
         return Response.json({ ok: false, error: 'CURATED_REPAIR_DISABLED_468' }, { status: 503 });
@@ -2029,19 +2121,36 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
     }
   }
 
-  async ensurePublicAlarm416() {
+  async ensurePublicAlarm416(earliestAt = 0) {
     if(STAGE416_PUBLIC_FIVE_MINUTE_ACTIVE!==true&&
        COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448!==true)return;
     await this.ctx.storage.transaction(async tx=>{
       const current=await tx.get(PUBLIC_LIKE_WINDOW_KEY_416);
       if(!current)return;
-      const at=Math.max(Date.now()+1000,Number(current.deadlineAtMs));
+      const at=Math.max(Date.now()+1000,Number(current.deadlineAtMs),earliestAt);
       const alarm=await tx.getAlarm();
       if(!alarm||alarm<=Date.now()||alarm>at)await tx.setAlarm(at);
     });
   }
 
   async alarm() {
+    // The local scheduler namespace identifies the instance even when the
+    // shared alias has been removed during a rollback. Never run global like
+    // work inside a per-track instance or lose its outstanding journal.
+    if (this.env?.EXPLORE_LIKE_BATCH_SCHEDULER &&
+        !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(EXPLORE_LIKE_BATCH_SCHEDULER_NAME_103))) {
+      if (await readPublicationRecovery103(this.ctx.storage)) {
+        await this.queuePublicationRecovery103(() => this.drainPublicationRecovery103(true));
+        return;
+      }
+      if (catalogWriterEnabled103(this.env) && this.env.EXPLORE_CATALOG_WRITER_103) {
+        try { await this.runTrackCatalog103(); }
+        catch (error) { if (!error?.catalogRetryArmed) throw error; }
+      } else {
+        await parkTrackCatalogMutation103(this.ctx.storage);
+      }
+      return;
+    }
     let likeAlarmError472 = null;
     try {
       const publicWindowEnabled448=
@@ -2077,6 +2186,9 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
           db:this.env.DB,r2:this.env.PROFILE_MEDIA,storage:this.ctx.storage,
           releaseEndpoint:this.env.SORIDRAW_PUBLIC_RELEASE416_ENDPOINT,
           releaseSecret:this.env.SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET,
+          syncCatalog:this.env?.SORIDRAW_CATALOG_ALL_WRITERS_READY_103 === '1'
+            ? (trackId, likeChange) => baseWorker.requestTrackCatalogMutation103(this.env, trackId, false, likeChange)
+            : undefined,
           nowMs:Date.now(),
         });
       }
@@ -2085,7 +2197,12 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
       // Preserve the original like failure/retry signal, but never let a
       // failing like/public window prevent the independent curated journal
       // from reaching its own bounded recovery attempt.
-      likeAlarmError472 = error;
+      if (error?.catalogAdmissionPending) {
+        try { await this.ensurePublicAlarm416(Date.now() + (error.catalogRecoveryPaused ? 15 * 60_000 : 60_000)); }
+        catch (alarmError) { likeAlarmError472 = alarmError; }
+      } else {
+        likeAlarmError472 = error;
+      }
       console.warn('[SORIDRAW 448] like alarm retry failed:', String(error?.message || error || 'unknown'));
     }
     try {
@@ -3401,6 +3518,7 @@ export default {
   },
 
   async fetch(request, env, ctx) {
+    if (env?.SORIDRAW_CATALOG_ALL_WRITERS_READY_103 === '1') env = publicationRecoveryEnv103(env);
     const url = new URL(request.url);
     // APP544: HMAC-authenticated Firebase Admin epoch registration route.
     // Compile gate OFF; no new Worker path, D1 access or secret in service.
@@ -3639,7 +3757,8 @@ export default {
       && /^\/v1\/tracks\/[^/]+\/visibility$/.test(url.pathname);
     const isPublicationBatch307 = request.method === 'POST'
       && url.pathname === '/v1/me/music-note-publications/batch';
-    const directPublicationBody20261128 = request.method === "POST" && url.pathname === "/v1/publications" ? await request.clone().json().catch(() => null) : null;
+    const isContentOnly511 = request.method === "POST" && url.pathname === "/v1/music-note-publication-content";
+    const directPublicationBody20261128 = request.method === "POST" && (url.pathname === "/v1/publications" || isContentOnly511) ? await request.clone().json().catch(() => null) : null;
     const isDirectMusicNotePublication20261128 = directPublicationBody20261128?.sourceType === "music_note" && typeof directPublicationBody20261128.sourceId === "string" && directPublicationBody20261128.sourceId.trim().length > 0;
     // app468: reserve an event-only, persisted repair BEFORE the canonical
     // publication call. If this guard cannot persist, do NOT write user
@@ -3788,13 +3907,14 @@ export default {
           : [{
               ok: mutationPayload307?.ok === true,
               trackId: String(mutationPayload307?.data?.trackId || (isDirectMusicNotePublication20261128 ? "" : decodeURIComponent(url.pathname.split("/")[3] || ""))).trim(),
-              status: isDirectMusicNotePublication20261128 || mutationPayload307?.data?.isPublic === true ? "public" : "private",
+              status: isContentOnly511 ? (mutationPayload307?.data?.outcome === 'not-public' ? 'private' : 'public') : isDirectMusicNotePublication20261128 || mutationPayload307?.data?.isPublic === true ? "public" : "private",
               snapshotItem: mutationPayload307?.data?.snapshotItem || null,
               directMetadata20261128: isDirectMusicNotePublication20261128,
+              contentOnly511: isContentOnly511,
             }];
         if (isDirectMusicNotePublication20261128 && curatedRepairTicket468?.directTrackId20261128) {
           const result20261128 = results307[0];
-          if (result20261128?.ok !== true || result20261128.trackId !== curatedRepairTicket468.directTrackId20261128 || String(result20261128.snapshotItem?.id || "").trim() !== result20261128.trackId)
+          if (result20261128?.ok !== true || result20261128.trackId !== curatedRepairTicket468.directTrackId20261128 || (result20261128.status === 'public' && String(result20261128.snapshotItem?.id || "").trim() !== result20261128.trackId))
             throw Error("CURATED_DIRECT_CONFIRMED_RESULT_PENDING_20261128");
         }
         await syncCuratedPublicationResults307(request, env, results307, ctx);

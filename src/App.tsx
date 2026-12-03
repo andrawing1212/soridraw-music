@@ -13014,6 +13014,7 @@ const toggleCycleVariantSelection = (
       return Array.from(matches.values());
     };
 
+    let canonicalWriteDefinitelyRejected=false;
     try {
       let favoriteUpdatedAtMs = Date.now();
       sanitizedUpdates = sanitizeForFirestore({ ...sanitizedUpdates, updatedAtMs: favoriteUpdatedAtMs });
@@ -13039,6 +13040,7 @@ const toggleCycleVariantSelection = (
           transaction.update(favoriteRef,sanitizedUpdates);
         })
         : () => updateDoc(favoriteRef,sanitizedUpdates);
+      try {
       await runV1MutationBoundary({
         domain: 'musicNote',
         operation: isTrashRestore ? 'restore' : 'update',
@@ -13054,6 +13056,14 @@ const toggleCycleVariantSelection = (
         affectedCount: 1,
         syncItem,
       }, writeFavorite);
+      }catch(error:any){
+        // Only classify a definitive rejection at the canonical write boundary,
+        // not an error in later cache/publication handling. Unknown transport
+        // outcomes must remain fenced against replay.
+        const code=String(error?.code||'').replace(/^firestore\//,'');
+        canonicalWriteDefinitelyRejected=['permission-denied','unauthenticated','not-found','invalid-argument','failed-precondition','already-exists','aborted'].includes(code);
+        throw error;
+      }
       const updatedFavoriteSnapshot = sanitizeForFirestore({
         ...(currentFavorite || {}),
         ...sanitizedUpdates,
@@ -13088,7 +13098,9 @@ const toggleCycleVariantSelection = (
     } catch (error: any) {
       // A rejected lyric transaction must not trigger legacy recovery, deletion
       // or a write to a different favorite.
-      if (lyricExpectedFingerprint !== undefined) throw error;
+      const markCanonicalRejection=(reported:any)=>canonicalWriteDefinitelyRejected&&!isRemovalLikeUpdate&&reported instanceof Error
+        ? Object.assign(reported,{musicNoteCanonicalWriteRejected:true}) : reported;
+      if (lyricExpectedFingerprint !== undefined) throw markCanonicalRejection(error);
       const code = String(error?.code || '');
       const message = String(error?.message || error || '');
       const looksLikeMissingOrBadLocalFavorite = code === 'not-found'
@@ -13130,8 +13142,9 @@ const toggleCycleVariantSelection = (
         favoritesStore.setFavorites(previousFavoritesSnapshot);
         if (user?.uid) writeFavoritesCache(user.uid, previousFavoritesSnapshot);
       }
-      handleFirestoreError(error, OperationType.UPDATE, 'favorites');
-      throw error;
+      try{handleFirestoreError(error, OperationType.UPDATE, 'favorites');}
+      catch(reported){throw markCanonicalRejection(reported);}
+      throw markCanonicalRejection(error);
     }
   };
 

@@ -27,7 +27,7 @@ assert.equal(APP544_ENROLLMENT_COMPILED_OPEN,false);
 const baseline=readFileSync('cloudflare/explore-worker/canonical/preview-worker.js','utf8');
 const canonical=composeOwnerFollowWorker543(baseline);
 assert.ok(!baseline.includes('resolveOwnerFollowWriter543'));
-assert.equal(CANONICAL_SHA_543,'916550ff8534e5c0e0fb2378c1648e736b184854258b626113c7ad8f2f041f88');
+assert.equal(CANONICAL_SHA_543,'a648cabb17da6e8dbe9ce482ad94f8c8fd5a5e152eaba312954592ac013dc482');
 const entry=readFileSync('cloudflare/explore-worker/canonical/preview-entry.js','utf8');
 const functionsIndex=readFileSync('functions/src/index.ts','utf8');
 assert.match(canonical,/const ownerEpoch543 = await resolveOwnerFollowWriter543/);
@@ -95,7 +95,8 @@ const cloud={DB:{
  SORIDRAW_OWNER_FOLLOW_INLINE_543:'1'};
 const epochA='0123456789abcdef0123456789abcdef';
 const epochOld='fedcba9876543210fedcba9876543210';
-const when=1800000000000,secret='APP545-test-secret-not-production-123456789';
+const when=1800000000000;
+const secret=crypto.randomUUID();
 let authBirth=when-600000,activeEpoch=epochA,accountExists=true;
 const auth={
  async getUser(uid){

@@ -147,7 +147,7 @@ console.log('MUSIC_NOTE_LOCAL_BROWSE_KOREAN_SOURCE_AND_EXACT_SYNC_SOURCE=PASS; R
 const noteCommit=noteSource.slice(noteSource.indexOf('const commitNoteLyricPatch='),noteSource.indexOf('const noteLyricError='));
 assert.doesNotMatch(noteCommit,/await updateFavorite\(/);
 assert.match(noteCommit,/queueFavoriteDetailPatch\(id,patch,guardedFingerprint\)/);
-assert.match(noteCommit,/persisted\?\.lyricExpectedFingerprint/);
+assert.match(noteCommit,/await queueFavoriteDetailPatch\(id,patch,guardedFingerprint\);[\s\S]*applyCommittedNoteLyricFields\(id,patch,false\)/);
 const noteDraft=read('src/lib/musicNoteDetailDraft.ts');
 assert.match(noteDraft,/lyricExpectedFingerprint\?: string/);
 assert.match(noteSource,/recovered.lyricExpectedFingerprint===musicNoteLyricFingerprint\(hydrated\)/);

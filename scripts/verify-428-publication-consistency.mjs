@@ -50,10 +50,13 @@ assert.doesNotMatch(flush, /visibleState/,
   'pending desired state must not drive Feed/Profile cache mutation');
 
 const refresh = functionRange(publication, 'refreshExploreMusicNotePublicationContent428');
-assert.match(refresh, /\/v1\/publications/);
+assert.match(refresh, /\/v1\/music-note-publication-content/);
 assert.match(refresh, /sourceType: 'music_note'/);
-assert.match(refresh, /upsertExploreFeedSessionCacheRow/);
-assert.match(refresh, /upsertExplorePublicProfileFirstViewTrack/);
+assert.match(refresh, /patchExploreFeedSessionCachesRow/);
+assert.match(refresh, /patchExplorePublicProfileFirstViewTrack/);
+assert.doesNotMatch(refresh, /upsertExplore|publishPublicationSyncBestEffort|patchPublicationStateBySourceId|\/v1\/publications/);
+const explicit = functionRange(publication, 'publishExploreMusicNoteTitleAndOptions428');
+assert.match(explicit, /\/v1\/publications/);
 for (const forbidden of ['getDocs(', 'collection(', 'collectionGroup(', 'writeBatch(']) {
   assert.ok(!refresh.includes(forbidden), `public metadata refresh must remain exact-item: ${forbidden}`);
 }
@@ -61,9 +64,28 @@ for (const forbidden of ['getDocs(', 'collection(', 'collectionGroup(', 'writeBa
 const detailFlush = functionRange(favorites, 'flushFavoriteDetailPendingPatch');
 assert.match(detailFlush, /await updateFavorite\(pending\.songId, pending\.updates\)[\s\S]*refreshExploreMusicNotePublicationContent428/,
   'public metadata refresh must happen only after canonical Music Note settlement');
-assert.match(detailFlush, /publicationState\.status === 'public' && publicationState\.registered/);
-assert.match(detailFlush, /Public Music Note metadata refresh deferred/,
-  'derived Explore failure must not roll back canonical Music Note save');
+// The shared settlement helper now owns the publication guard. Preserve the
+// original canonical-first contract and check that neither a projection error
+// nor a failed local ACK can re-enter the canonical mutation.
+const projectionStart = favorites.indexOf('const refreshExploreMusicNotePublicationContent428AfterSettlement=async');
+const projectionEnd = favorites.indexOf('const restoreDefinitelyRejectedDetailDraft=', projectionStart);
+assert.ok(projectionStart >= 0 && projectionEnd > projectionStart);
+const projection = favorites.slice(projectionStart, projectionEnd);
+assert.match(projection, /if\(recoveringProjection\|\|\(publicationState\?\.status==='public'&&publicationState\.registered\)\)/);
+assert.match(projection, /publicationState=recoveringProjection\?null:await getExploreMusicNotePublicationStateForSettlement\(user,sourceId\)/);
+assert.match(projection, /await refreshExploreMusicNotePublicationContent428\(user,sourceId,publicationState,\{/);
+assert.match(projection, /local\.settlement\?\.attemptId!==attemptId\)throw/);
+assert.match(projection, /recoveringProjection=local\.settlement\.publicationStage==='started'/);
+assert.match(projection, /await beginMusicNoteDraftPublication\(uid,sourceId,attemptId\)/);
+assert.match(projection, /await confirmMusicNoteDraftPublication\(uid,sourceId,attemptId\)/);
+assert.doesNotMatch(projection, /\bupdateFavorite\s*\(|\brestoreRejectedMusicNoteDraftSettlement\s*\(/);
+assert.match(detailFlush, /canonicalCommitted\s*=\s*true;[\s\S]*await refreshExploreMusicNotePublicationContent428AfterSettlement/);
+assert.match(detailFlush, /attemptId&&!canonicalCommitted&&rejected[\s\S]*await restoreDefinitelyRejectedDetailDraft/);
+assert.match(detailFlush, /if\(attemptId&&!restored\)favoriteDetailPendingPatchRef\.current\.deleteExact/);
+assert.match(projection, /await refreshExploreMusicNotePublicationContent428\([\s\S]*await confirmMusicNoteDraftPublication\(uid,sourceId,attemptId\)[\s\S]*await acknowledgeMusicNoteDraftSettlement\(uid,sourceId,attemptId,proof,true\)/,
+  'projection obligation may complete only after the existing refresh');
+assert.doesNotMatch(projection, /if\s*\(ackResult\s*!==\s*'stored'\)\s*(?:return|throw)/,
+  'unavailable local ACK must not skip the existing projection');
 
 assert.match(title, /stripExploreWrappingQuotes/);
 assert.doesNotMatch(title, /updateDoc|setDoc|fetch\(/,

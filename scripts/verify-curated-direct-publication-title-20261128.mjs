@@ -9,7 +9,8 @@ const worker=fs.readFileSync('cloudflare/explore-worker/canonical/preview-entry.
 assert.match(worker,/isDirectMusicNotePublication20261128[\s\S]*?directCandidate20261128/);
 assert.match(worker,/actor468\.uid \+ "_" \+ sourceId20261128/);
 assert.match(worker,/\(isTrackVisibilityMutation307 \|\| isPublicationBatch307 \|\| isDirectMusicNotePublication20261128\) && response\.ok/);
-assert.match(worker,/status: isDirectMusicNotePublication20261128 \|\| mutationPayload307\?\.data\?\.isPublic === true/);
+assert.match(worker,/status: isContentOnly511 \? \(mutationPayload307\?\.data\?\.outcome === 'not-public' \? 'private' : 'public'\) : isDirectMusicNotePublication20261128 \|\| mutationPayload307\?\.data\?\.isPublic === true/);
+assert.match(worker,/if \(Array\.isArray\(results\)\) results = results\.filter\(item => !\(item\?\.contentOnly511 && item\.status === 'private'\)\)/);
 assert.throws(()=>patchCuratedDirectPublication(worker),/CURATED_DIRECT_PUBLICATION_ANCHOR/);
 const service=fs.readFileSync('src/services/exploreCurationService.ts','utf8');
 const from=service.indexOf('export const mergeCuratedPublicationTitle20261128');

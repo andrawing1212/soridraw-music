@@ -87,7 +87,7 @@ export async function applyPublicLikeCountPlan448(
       VALUES ${values}
       ON CONFLICT(track_id) DO UPDATE SET
         like_count=excluded.like_count,
-        updated_at=excluded.updated_at
+        updated_at=MAX(COALESCE(track_stats.updated_at,0)+1,excluded.updated_at)
       WHERE track_stats.like_count<>excluded.like_count
       RETURNING track_id,like_count
     `;

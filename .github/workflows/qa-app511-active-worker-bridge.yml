@@ -1,9 +1,10 @@
-name: APP511 legacy exclusion management metadata (GET only)
+name: APP511 legacy isolation design verification (offline)
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/verify-app511-legacy-exclusion-readonly.mjs
+      - scripts/app511-legacy-isolation-plan.mjs
+      - scripts/verify-app511-legacy-isolation-plan.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -11,7 +12,7 @@ concurrency:
   group: qa-app511-active-worker-bridge-1539
   cancel-in-progress: false
 jobs:
-  inspect:
+  design:
     if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -23,15 +24,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify new management-only exclusion inspector
+      - name: Verify new design only, no cloud authentication
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 99a3806b02db768b6e8deebf0fb124c951f5cf97
-          git diff --exit-code 99a3806b02db768b6e8deebf0fb124c951f5cf97 HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-release-readonly-ports.mjs scripts/app511-version-release-plan.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
-          node --check scripts/verify-app511-legacy-exclusion-readonly.mjs
-          node scripts/verify-app511-legacy-exclusion-readonly.mjs --self-test
-      - name: Observe legacy ingress, schedules and credential metadata only
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/verify-app511-legacy-exclusion-readonly.mjs --live-readonly
+          test "$(git rev-parse HEAD^)" = d8888266a718c8870192f314f94ac475ca9b98b6
+          git diff --exit-code d8888266a718c8870192f314f94ac475ca9b98b6 HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-release-readonly-ports.mjs scripts/app511-version-release-plan.mjs scripts/verify-app511-legacy-exclusion-readonly.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
+          node --check scripts/app511-legacy-isolation-plan.mjs
+          node scripts/verify-app511-legacy-isolation-plan.mjs

@@ -6,6 +6,7 @@ import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {manualCuratedLiveMerge} from './app511-curated-live-merge.mjs';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const require=createRequire(import.meta.url);
 const ts=require(process.env.APP511_TYPESCRIPT_PATH||'typescript');
@@ -157,6 +158,7 @@ function mergeIndexes(A,B,N,{member=false,separator='\n'}={}){
     else {
      text=!member&&exactOverlap.has(a.k)?tokenMerge(a,b,n):null;
      if(text===null)text=member?null:nestedMerge(a,b,n);
+     if(text===null&&!member)text=manualCuratedLiveMerge(a.k,a.raw,b.raw,n.raw);
     }
     if(text!==null)stats.nestedMerged++;
     else{hold(id,'BOTH_EDITED_DECLARATION');continue;}

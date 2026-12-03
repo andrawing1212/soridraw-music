@@ -22718,6 +22718,9 @@ async function syncExploreSharedFeedTargeted069(env, operation) {
       let previous;
       try { previous = JSON.parse(await object.text()); }
       catch { return { ok: false, repairNeeded: true, reason: 'invalid_shared_snapshot' }; }
+      if (operation.contentOnly511 && !Array.isArray(previous?.payload?.data?.items)) {
+        return { ok: false, repairNeeded: true, reason: 'invalid_shared_snapshot' };
+      }
       const next = sharedFeedNext069(previous, sort, operation);
       if (!next) return { ok: true, changed: false };
       const saved = await bucket.put(key, JSON.stringify(next), {
@@ -23113,12 +23116,16 @@ async function syncExploreFeedR2OptionPatch043Core044(env, trackId, patch, conte
   const results = await Promise.all(['latest', 'popular'].map(async (sort) => (
     mutateExploreR2Cache052(env, exploreFeedR2Key(sort), (bundle) => {
       const data = bundle?.payload?.data;
-      if (!data || !Array.isArray(data.items)) return null;
+      if (!data || !Array.isArray(data.items)) {
+        if (contentOnly511) throw Error('PUBLICATION_CONTENT_FEED_INVALID');
+        return null;
+      }
       let changed = false;
       const patched = data.items.map((item) => {
         if (getExploreFeedItemId012(item) !== normalizedTrackId) return item;
-        changed = true;
-        return contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch };
+        const next = contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch };
+        if (!contentOnly511 || JSON.stringify(next) !== JSON.stringify(item)) changed = true;
+        return next;
       });
       if (!changed) return null;
       const items = sortExploreFeedItems012(patched, sort).slice(0, EXPLORE_R2_FEED_LIMIT);
@@ -23188,7 +23195,10 @@ async function patchExploreProfileR2Publication043Core044(env, uid, change) {
   if (!normalizedUid || !trackId) return { ok: false, skipped: true, handle: '' };
   let resolvedHandle = '';
   const result = await mutateExploreR2Cache052(env, exploreProfileR2Key(normalizedUid), (bundle) => {
-    if (!validExploreProfileR2Bundle020(bundle)) return null;
+    if (!validExploreProfileR2Bundle020(bundle)) {
+      if (change?.contentOnly511) throw Error('PUBLICATION_CONTENT_PROFILE_INVALID');
+      return null;
+    }
     const previousData = bundle.body.data;
     resolvedHandle = String(previousData.profile?.handle || bundle.handle || '').trim().replace(/^@+/, '');
     let items = previousData.items.filter((item) => getProfileTrackId019(item) !== trackId);
@@ -23204,6 +23214,7 @@ async function patchExploreProfileR2Publication043Core044(env, uid, change) {
         commentCount: previous?.commentCount ?? change.item?.commentCount ?? change.item?.stats?.commentCount ?? 0,
         playCount: previous?.playCount ?? change.item?.playCount ?? change.item?.stats?.playCount ?? 0,
       } : { ...previous, ...(change?.patch || {}) };
+      if (change?.contentOnly511 && JSON.stringify(nextItem) === JSON.stringify(existing)) return null;
       items.push(nextItem);
     }
     items = sortProfileTracks019(items).slice(0, PUBLIC_PROFILE_FIRST_VIEW_LIMIT);
@@ -23274,6 +23285,7 @@ async function patchExploreSharedProfilePublication091(env, uid, change) {
             likeCount: change.item.likeCount,
           }
         : { ...previous, ...(change?.patch || {}) };
+      if (change?.contentOnly511 && JSON.stringify(nextItem) === JSON.stringify(existing)) return { ok: true, changed: false };
       items.push(nextItem);
     }
 
@@ -23447,12 +23459,18 @@ async function patchMusicNotePublicProjections511(request, env, row) {
   // bootstrap or profile count/registration transition on this route.
   await patchMusicNoteContentCatalog511(env, card);
   const change = { trackId, contentOnly511: true, patch, trackCountDelta: 0 };
-  await Promise.all([
+  const results = await Promise.all([
     syncExploreFeedR2OptionPatch043Core044(env, trackId, patch, true),
     syncExploreSharedFeedTargeted069(env, { kind: 'options', trackId, patch, contentOnly511: true }),
     patchExploreProfileR2Publication043Core044(env, uid, change),
     patchExploreSharedProfilePublication091(env, uid, change),
   ]);
+  // A derived partial failure must never complete the local publication obligation.
+  // Nested failures and uncertain ordering skips are not proof of a settled projection.
+  const verified = result => result?.ok === true && result.repairNeeded !== true &&
+    result.skippedNewerState !== true &&
+    (!Array.isArray(result.results) || result.results.every(verified));
+  if (!results.every(verified)) return null;
   // Do not create a public state object or replace a private tombstone.
   const state = await patchExistingPublicObject511(bucket, publicationStateKey429(trackId), previous => {
     if (previous?.trackId !== trackId || previous.ownerUid !== uid ||

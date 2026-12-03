@@ -54,7 +54,7 @@ try{
   const canonical=readFileSync(workerPath,'utf8');
   assert.equal(canonical,readFileSync(join(temp,'worker.js'),'utf8'),
     'canonical PREVIEW Worker must equal audited base + patch100 + patch101 + exact APP511 delta');
-  assert.equal(createHash('sha256').update(canonical,'utf8').digest('hex'),'d81c5af6b2438523a17057b3467c48cb95f987ec6d802f591eb8631318e5bd43');
+  assert.equal(createHash('sha256').update(canonical,'utf8').digest('hex'),'8538d7cf237890f5719f2667f0fad4605babd741c8bbe472711aa63409f76be5');
   console.log('APP511_WORKER_EXACT_DELTA_RECONSTRUCTION=PASS');
 
   for(const marker of [

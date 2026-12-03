@@ -62,3 +62,47 @@ assert.match(worker,/if \(change\?\.contentOnly511 && !existing\) return \{ ok: 
 console.log('APP511_CONTENT_ONLY_REAL_SQLITE_PRIVATE_RACE=PASS');
 console.log('APP511_EXISTING_ONLY_R2_DELETE_AND_TOMBSTONE_CAS=PASS');
 console.log('APP511_CONTENT_ONLY_NO_LEGACY_PUBLICATION_FALLBACK=PASS');
+
+
+async function testContentProjection511(workerSource) {
+  const extract=name=>{let i=workerSource.indexOf('async function '+name+'(');if(i<0)i=workerSource.indexOf('function '+name+'(');assert(i>=0);return workerSource.slice(i,workerSource.indexOf('\n}',i)+2);};
+  const item={id:'song',sourceId:'original',sourceType:'music_note',ownerUid:'owner',title:'new',description:'memo',lyrics:'lyric',style:'folk',primaryGenre:'folk',updatedAt:7,shareBundle:null};
+  const patch={title:'new',description:'memo',lyrics:'lyric',style:'folk',primaryGenre:'folk',shareBundle:null,updatedAt:7};
+  const feed={payload:{data:{items:[item]}}},profile={revision:9,body:{data:{profile:{trackCount:1},items:[item],revision:9}}};
+  let writes=0,stateWrites=0,invalidations=0,results=[{ok:true},{ok:true},{ok:true},{ok:true}];
+  const helpers=['mergeMusicNotePublicContent511','syncExploreFeedR2OptionPatch043Core044','patchExploreProfileR2Publication043Core044','patchExploreSharedProfilePublication091'].map(extract).join('\n');
+  const deps={
+    mutateExploreR2Cache052:async(_e,key,transform)=>{const previous=key==='profile'?profile:feed;const next=await transform(previous);if(next){writes++;return {ok:true,changed:true};}return {ok:true,changed:false};},
+    exploreFeedR2Key:sort=>sort,getExploreFeedItemId012:o=>o.id,
+    sortExploreFeedItems012:items=>items,EXPLORE_R2_FEED_LIMIT:40,
+    exploreProfileR2Key:()=> 'profile',validExploreProfileR2Bundle020:b=>Array.isArray(b?.body?.data?.items),
+    getProfileTrackId019:o=>o.id,sortProfileTracks019:items=>items,PUBLIC_PROFILE_FIRST_VIEW_LIMIT:40,
+    exploreSharedProfileR2Key060:()=> 'shared'
+  };
+  const actual=new Function(...Object.keys(deps),helpers+'\nreturn {syncExploreFeedR2OptionPatch043Core044,patchExploreProfileR2Publication043Core044,patchExploreSharedProfilePublication091};')(...Object.values(deps));
+  const env={PROFILE_MEDIA:{get:async()=>({etag:'p',text:async()=>JSON.stringify(profile)}),put:async()=>{writes++;return {etag:'q'};}}};
+  const change={trackId:'song',contentOnly511:true,patch,trackCountDelta:0};
+  assert((await actual.syncExploreFeedR2OptionPatch043Core044(env,'song',patch,true)).ok);
+  assert((await actual.patchExploreProfileR2Publication043Core044(env,'owner',change)).ok);
+  assert((await actual.patchExploreSharedProfilePublication091(env,'owner',change)).ok);
+  assert(writes===0,'unchanged R2 writes/revisions');
+  await actual.syncExploreFeedR2OptionPatch043Core044(env,'song',{...patch,title:'next'},true);
+  await actual.patchExploreProfileR2Publication043Core044(env,'owner',{...change,patch:{...patch,title:'next'}});
+  await actual.patchExploreSharedProfilePublication091(env,'owner',{...change,patch:{...patch,title:'next'}});
+  assert(writes===4,'actual changes retained');
+  const run=new Function('mapTrackRow','exploreSharedTrackCardKey062','publicationStateKey429','patchExistingPublicObject511','patchMusicNoteContentCatalog511','syncExploreFeedR2OptionPatch043Core044','syncExploreSharedFeedTargeted069','patchExploreProfileR2Publication043Core044','patchExploreSharedProfilePublication091','mergeMusicNotePublicContent511','invalidatePublicationProfileCaches017',extract('patchMusicNotePublicProjections511')+'\nreturn patchMusicNotePublicProjections511;')(
+    ()=>item,()=> 'card',()=> 'state',async(_b,key,fn)=>{if(key==='state'){stateWrites++;return {value:fn({trackId:'song',ownerUid:'owner',status:'public',card:item}),changed:false};}return {value:fn({trackId:'song',card:item}),changed:false};},async()=>{},async()=>results[0],async()=>results[1],async()=>results[2],async()=>results[3],(existing,p)=>({...existing,...p}),async()=>{invalidations++;}
+  );
+  for(const bad of [{ok:false},{ok:true,repairNeeded:true},{ok:true,results:[{ok:true,skippedNewerState:true}]},{ok:true,results:[{ok:false}]}]){
+    for(let i=0;i<4;i++){
+      results=[{ok:true},{ok:true},{ok:true},{ok:true}];results[i]=bad;
+      assert(await run({},env,{id:'song',owner_uid:'owner',source_id:'original'})===null,'false ACK');
+    }
+  }
+  assert(stateWrites===0&&invalidations===0,'partial failure finalized');
+  results=[{ok:true},{ok:true},{ok:true},{ok:true}];
+  assert((await run({},env,{id:'song',owner_uid:'owner',source_id:'original'})).card.id==='song','healthy projection');
+  assert(stateWrites===1&&invalidations===1,'healthy finalize');
+}
+await testContentProjection511(worker);
+console.log('APP511_PARTIAL_PROJECTION_HOLD_AND_UNCHANGED_R2_ZERO_WRITES=PASS');

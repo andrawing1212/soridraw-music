@@ -59,7 +59,7 @@ export async function runOwnedCurated511(object,invoke) {
       await storage.put(key,journal);
      }
      const expected=journal.effect.before;
-     return bucket.put(k,raw,{...options,customMetadata:{...options.customMetadata,updatedAt:String(journal.effect.updatedAt)},onlyIf:expected?{etagMatches:expected}:{etagDoesNotMatch:'*'}});
+     return bucket.put(k,raw,{...options,customMetadata:{...options.customMetadata,updatedAt:String(journal.effect.updatedAt)},onlyIf:expected?{etagMatches:expected}:new Headers({'If-None-Match':'*'})});
     }
    };
    const reader=s=>({bind:(...args)=>reader(s.bind(...args)),first:(...args)=>s.first(...args),all:()=>s.all()});

@@ -1,6 +1,7 @@
 // Isolated integration harness adapted from the existing controller fixture.
 // No live transport, credentials, deployment or product data. Mock provider
 // state remains in memory; SQLite controller and handoff journals are reopened.
+import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createController511,makeVersionPayload511,verifyVersion511} from './app511-worker-release-controller.mjs';
@@ -8,7 +9,7 @@ const sha=s=>createHash('sha256').update(s).digest('hex');
 const uid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const N=['soridraw-explore-preview','soridraw-explore-api'],F='SORIDRAW_CATALOG_ALL_WRITERS_READY_103',A='EXPLORE_CATALOG_WRITER_103';
 const copy=structuredClone;
-function fixture(journals){
+export function fixture(journals){
  let serial=100,failSmoke=false,loseAck=false,concurrent=false,mutateReadback=false,allow=true,preconditions=true,authority=true,proof=null,ack=null,source='a'.repeat(40);
  let lock=false,writes=[],versions=new Map(),live=new Map(),fenceHeld=true,fenceId=sha('durable fence'),crashSmoke=false,smokeCalls=0;
  const mods={},runtime={compatibility_date:'2026-08-28',compatibility_flags:['nodejs_compat'],usage_model:'standard'};
@@ -135,6 +136,7 @@ function integration(dir){
   close(){ledger.close();db.close();}
  };
 }
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
 const root=mkdtempSync(join(tmpdir(),'app511-controller-handoff-'));
 let x;
 try{
@@ -179,3 +181,4 @@ try{
  console.log('APP511_HANDOFF_CONTROLLER_CROSS_JOURNAL_CRASH_FAIL_CLOSED=PASS');
  console.log('SYNTHETIC_PROVIDER_ONLY=TRUE; LIVE_AUTHORITY=NOT_IMPLEMENTED; RELEASE=HOLD');
 }finally{x?.close();rmSync(root,{recursive:true,force:true});}
+}

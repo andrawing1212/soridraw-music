@@ -4,7 +4,8 @@ import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {prepareLegacyAdapter511} from './app511-legacy-drain-adapter.mjs';
-import {verifyLegacyHandoff511} from './app511-worker-release-controller.mjs';
+import {fixture as controllerFixture} from './verify-app511-isolated-handoff-controller.mjs';
+import {createHash} from 'node:crypto';
 
 const {Miniflare}=createRequire(process.env.APP511_RUNTIME_TOOLS)('miniflare');
 const raw=await readFile(process.env.APP511_LOCAL_MODULE,'utf8');
@@ -45,7 +46,9 @@ export class Scheduler extends Legacy {
 export default {fetch(req,env){return env.SCHED.get(env.SCHED.idFromName('legacy')).fetch(req);}};
 `;
 let mf,grant,owner,receipt,puts=0,releases=0,network=0;
-const attempt='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',planDigest='1'.repeat(64),fenceId='2'.repeat(64);
+const controller=controllerFixture(new Map());
+const {attempt,digest:planDigest}=controller;
+const fenceId=createHash('sha256').update('durable fence').digest('hex');
 const init=async contents=>{
  if(mf)await mf.dispose();
  mf=new Miniflare({name:'fixture',modulesRoot:dir,
@@ -82,7 +85,25 @@ try{
  grant={attempt,planDigest,fenceId,kind:'curated468',generation:1};
  await waitUntil(initial.tickets[0].confirmedAt+5000);
  await run('alarm');
- const failed=(await state())[ticket];assert.equal(failed.failures,1);assert.equal(puts,1);
+ const afterFirst=await state(),failed=afterFirst[ticket];assert.equal(failed.failures,1);
+ if(!puts){
+  // Diagnose swallowed errors on a disposable copy only. No source bytes or
+  // stack excerpts in logs; success must always execute the exact candidate.
+  const ts=createRequire(import.meta.url)(process.env.APP511_TYPESCRIPT_PATH);
+  const script=ts.createSourceFile('local.mjs',candidate.candidate,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  const edits=[];const visit=n=>{
+   if(ts.isCatchClause(n)){
+    const variable=n.variableDeclaration?.name.getText(script)??'caught511';
+    if(!n.variableDeclaration)edits.push([n.block.getStart(script),'('+variable+')']);
+    edits.push([n.block.getStart(script)+1,' console.warn("isolated caught",String('+variable+'?.message??"error").slice(0,160)); ']);
+   }
+   ts.forEachChild(n,visit);
+  };visit(script);
+  let diagnostic=candidate.candidate;
+  for(const [at,insert] of edits.sort((a,b)=>b[0]-a[0]))diagnostic=diagnostic.slice(0,at)+insert+diagnostic.slice(at);
+  await init(diagnostic);await waitUntil(failed.nextAttemptAt);await run('alarm');
+  assert.fail('Exact candidate deferred before R2 PUT, intent='+Boolean(afterFirst['app511-owned-curated-handoff']?.effect));
+ }
  const first=await (await mf.getR2Bucket('PROFILE_MEDIA')).get(target);assert(first);
  assert.deepEqual(JSON.parse(await first.text()).memberIds,['private-track']);
  await init(candidate.candidate);await waitUntil(failed.nextAttemptAt);
@@ -93,7 +114,10 @@ try{
  assert.equal(puts,1);assert.equal(releases,2);assert.equal(network,0);
  const proof={attempt,planDigest,fenceId,inventoryClosed:true,externalWritersFenced:true,otherWorkSettled:false,
   curatedTickets:[{owner,generation:1}],receipts:[receipt]};
- assert.equal(verifyLegacyHandoff511(proof,attempt,planDigest,fenceId),false);
- assert.equal(verifyLegacyHandoff511({...proof,otherWorkSettled:true},attempt,planDigest,fenceId),true);
+ await controller.start();await controller.until('OFF_READY');await controller.c.openAdmission(attempt);
+ controller.ports.readLegacyHandoff=async()=>proof;
+ const before=controller.writes.length;await assert.rejects(controller.step,/LEGACY_HANDOFF_INCOMPLETE/);assert.equal(controller.writes.length,before);
+ // Model an independently settled global queue in the controller fixture only.
+ proof.otherWorkSettled=true;await controller.until('ON_READY_FENCED');
  console.log(JSON.stringify({candidate:candidate.candidateSha,original:candidate.originalSha,puts,releases,network,legacyTicketRecovered:true,mixedWorkHeld:true}));
 }finally{if(mf)await mf.dispose();await rm(dir,{recursive:true,force:true});}

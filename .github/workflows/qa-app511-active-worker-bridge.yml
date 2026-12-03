@@ -3,6 +3,7 @@ on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
+      - scripts/verify-app511-legacy-adapter-workerd.mjs
       - scripts/app511-legacy-drain-adapter.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
@@ -26,11 +27,15 @@ jobs:
       - name: Check only new isolation adapter
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = ae292529477fb5abc14f3f5678dbd1ad19c8e91e
-          git diff --exit-code ae292529477fb5abc14f3f5678dbd1ad19c8e91e HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-legacy-isolation-plan.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
+          test "$(git rev-parse HEAD^)" = 309aaa7118d0d9be163a2f120970155c34d6a53b
+          git diff --exit-code 309aaa7118d0d9be163a2f120970155c34d6a53b HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-legacy-isolation-plan.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
           npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
-          APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node scripts/app511-legacy-drain-adapter.mjs --self-test
+          node --check scripts/verify-app511-legacy-adapter-workerd.mjs
+          runtime_version="$(npm view miniflare version --json | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8"))')"
+          [[ "$runtime_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm install --prefix "$RUNNER_TEMP/app511-runtime" --no-audit --no-fund "miniflare@$runtime_version"
+          printf 'APP511_RUNTIME_TOOLS=%s/app511-runtime/package.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Prepare source against exact legacy module via management GET
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node scripts/app511-legacy-drain-adapter.mjs --live-source-readonly
+        run: APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node scripts/app511-legacy-drain-adapter.mjs --exact-runtime-readonly

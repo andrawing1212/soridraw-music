@@ -156,9 +156,16 @@ async function liveSource(){
  const before=await active(),v=await get('/workers/'+name+'/versions/'+pin+'?include=modules');
  assert(v.modules.length===1,'MODULE_COUNT');const m=v.modules[0],p=prepareLegacyAdapter511(Buffer.from(m.content_base64,'base64').toString('utf8'));
  assert.equal(await active(),before,'DEPLOYMENT_DRIFT');
+ if(process.argv[2]==='--exact-runtime-readonly'){
+  const meta=await get('/scripts/'+name+'/versions/'+pin);assert.equal(meta.id,pin);
+  assert.equal(p.originalSha,'897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3','ORIGINAL_DRIFT');
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  const {verifyLegacyRuntime511}=await import('./verify-app511-legacy-adapter-workerd.mjs');
+  await verifyLegacyRuntime511(p,meta.resources.script_runtime);
+ }
  // Never print module bodies or upload them. Reproducible generator only.
  const {candidate,...summary}=p;
  console.log(JSON.stringify({status:'APP511_EXACT_LEGACY_ADAPTER_SOURCE_PREPARED',...summary,moduleName:m.name,version:pin,cloudWrites:0,testRequests:0,liveAuthorityConnected:false,actualDrainVerified:false}));
 }
 if(process.argv[2]==='--self-test')await verifyAdapterPolicy511();
-if(process.argv[2]==='--live-source-readonly')await liveSource();
+if(['--live-source-readonly','--exact-runtime-readonly'].includes(process.argv[2]))await liveSource();

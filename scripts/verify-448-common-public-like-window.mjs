@@ -227,6 +227,14 @@ const releaseArgs={
 };
 await assert.rejects(releaseDueCommonPublicLikeWindow448(releaseArgs),/catalog intake unavailable/);
 assert.equal(callbacks,0);
+const parkedCatalogCalls=catalogRequests.length;
+const parkedPublicReads=publicReads.length;
+await assert.rejects(releaseDueCommonPublicLikeWindow448({...releaseArgs,syncCatalog:undefined}),
+  /448_CATALOG_RECOVERY_PAUSED/);
+assert.equal(callbacks,0);
+assert.equal(catalogRequests.length,parkedCatalogCalls);
+assert.equal(publicReads.length,parkedPublicReads);
+assert.equal(appliedWrites,changedCatalogTracks.length);
 catalogUnavailable=false;
 const published=await releaseDueCommonPublicLikeWindow448(releaseArgs);
 assert.equal(published.status,'RELEASED');

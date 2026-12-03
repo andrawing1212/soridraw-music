@@ -13,6 +13,16 @@ export function catalogWriterTrackId103(value) {
   return typeof value === 'string' && value.length <= 512 && value.trim() === value ? value : '';
 }
 
+// Turning off admission must not consume the last recovery alarm. While
+// legacy writers may be active, keep the exact pending plan parked rather than
+// touching shared R2. Only already-pending instances incur a bounded wake.
+// Rollback must retain this class/namespace until these journals are drained.
+export async function parkTrackCatalogMutation103(storage, now = Date.now()) {
+  if (!(await storage.get(JOURNAL_KEY))) return false;
+  await storage.setAlarm(now + RETRY_MAX_MS);
+  return true;
+}
+
 export async function runTrackCatalogMutation103(storage, driver, trackId, likeChange) {
   const pending = await storage.get(JOURNAL_KEY);
   if (!trackId) {

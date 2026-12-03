@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import {runTrackCatalogMutation103} from '../cloudflare/explore-worker/runtime/track-catalog-writer-103.mjs';
+import {runTrackCatalogMutation103, parkTrackCatalogMutation103} from '../cloudflare/explore-worker/runtime/track-catalog-writer-103.mjs';
 
 const worker=fs.readFileSync('cloudflare/explore-worker/canonical/preview-worker.js','utf8');
 const client=fs.readFileSync('src/services/explorePublicationService.ts','utf8');
@@ -145,6 +145,7 @@ const makeCatalog = () => {
   const storage = {
     async get(key) { return structuredClone(storageRows.get(key)); },
     async deleteAll() { effects.doWrites++; storageRows.clear(); alarm = null; },
+    async setAlarm(at) { alarm = at; },
     async transaction(callback) {
       await callback({
         async put(key, value) { effects.doWrites++; storageRows.set(key, structuredClone(value)); },
@@ -181,7 +182,7 @@ const makeCatalog = () => {
     assert.equal(storageRows.size, 0);
     assert.equal(alarm, null);
   };
-  return {driver, storage, storageRows, faults, effects, row, meta, metaKey, assertSettled, newOwner};
+  return {driver, storage, storageRows, faults, effects, row, meta, metaKey, assertSettled, newOwner, alarmAt:()=>alarm};
 };
 
 const journal = makeCatalog();
@@ -192,6 +193,13 @@ journal.faults.beforeDelete = () => { throw Error('R2 delete unavailable'); };
 await assert.rejects(owner.runTrackCatalog103(id), /R2 delete unavailable/);
 assert.equal(journal.storageRows.size, 1);
 assert.equal(journal.meta().track.title, 'alpha');
+const parkedJournal=structuredClone([...journal.storageRows]);
+const parkedEffects={...journal.effects};
+const oldAlarm=journal.alarmAt();
+assert.equal(await parkTrackCatalogMutation103(journal.storage, oldAlarm),true);
+assert.equal(journal.alarmAt(),oldAlarm+15*60_000);
+assert.deepEqual([...journal.storageRows],parkedJournal);
+assert.deepEqual(journal.effects,parkedEffects);
 journal.faults.beforeDelete = null;
 owner = journal.newOwner(); // Restart with only the same durable storage.
 await owner.runTrackCatalog103();

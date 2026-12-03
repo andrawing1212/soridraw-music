@@ -84,10 +84,28 @@ export async function releaseDueCommonPublicLikeWindow448({
      schemaVersion:1,kind:CHECKPOINT_KIND_448,windowId,
      requestedTrackCount:planRequested,published:false,publicTrackCount:0,
      receiptStatus:'PENDING',
+     ...(syncCatalog?{catalogRequired103:true}:{}),
      claim:{rows:planRows},
    };
    // MUST precede the track_stats write. If DO storage fails here, the old
    // public count is untouched and the whole due window can retry safely.
+   await savePublicLikeCheckpoint416(storage,checkpoint);
+ }
+
+ // Preserve the obligation across feature switches. Older checkpoints from
+ // the initial catalog writer already contain the exact previous count.
+ const catalogRequired103=checkpoint.catalogRequired103===true ||
+   planRows.some(row=>Number.isSafeInteger(row.publishedLikeCount));
+ const acceptedThrough103=Number.isSafeInteger(checkpoint.catalogAcceptedThrough) &&
+   checkpoint.catalogAcceptedThrough>=0 && checkpoint.catalogAcceptedThrough<=planRows.length
+   ?checkpoint.catalogAcceptedThrough:0;
+ if(catalogRequired103&&acceptedThrough103<planRows.length&&!syncCatalog)
+   throw Object.assign(Error('448_CATALOG_RECOVERY_PAUSED'),{
+     catalogAdmissionPending:true,catalogRecoveryPaused:true});
+ // A legacy pending window may encounter the new writer after activation.
+ // Persist this duty BEFORE apply/projection or the first outbound request.
+ if(syncCatalog&&!catalogRequired103){
+   checkpoint={...checkpoint,catalogRequired103:true};
    await savePublicLikeCheckpoint416(storage,checkpoint);
  }
 
@@ -99,8 +117,12 @@ export async function releaseDueCommonPublicLikeWindow448({
  if(syncCatalog){
    // Keep at most six outgoing DO requests in flight. Only checkpoint rows
    // still visible in the existing exact public read can move the index.
-   const savedOffset=checkpoint.catalogAcceptedThrough;
-   const start=Number.isSafeInteger(savedOffset)&&savedOffset>=0&&savedOffset<=planRows.length?savedOffset:0;
+   const start=acceptedThrough103;
+   const persistAccepted=async offset=>storage.transaction(async tx=>{
+     const stored=await tx.get(PUBLIC_LIKE_RELEASE_KEY_416);
+     if(stored?.windowId!==windowId)throw Error('416_PUBLIC_CHECKPOINT_WINDOW_LOST');
+     await tx.put(PUBLIC_LIKE_RELEASE_KEY_416,{...stored,catalogAcceptedThrough:offset});
+   });
    for(let offset=start;offset<planRows.length;offset+=6){
      const results=await Promise.allSettled(planRows.slice(offset,offset+6).map(async row=>{
        const state=projection.catalogStates.get(row.trackId);
@@ -115,15 +137,14 @@ export async function releaseDueCommonPublicLikeWindow448({
        // The existing release checkpoint owns admission failures. A restart
        // retries only its remaining exact tracks. A 202 was already journaled
        // by the per-track owner and is safe for the window to acknowledge.
-       if(offset>start)await storage.transaction(async tx=>{
-         const stored=await tx.get(PUBLIC_LIKE_RELEASE_KEY_416);
-         if(stored?.windowId===windowId)
-           await tx.put(PUBLIC_LIKE_RELEASE_KEY_416,{...stored,catalogAcceptedThrough:offset});
-       });
+       if(offset>start)await persistAccepted(offset);
        throw Object.assign(Error(String(failed.reason?.message||failed.reason),{cause:failed.reason}),
          {catalogAdmissionPending:true});
      }
    }
+   // Remember a completed handoff before callback/manifest failures or a
+   // feature switch can interrupt release. No work for an already accepted set.
+   if(start<planRows.length)await persistAccepted(planRows.length);
  }
  const rows=Array.isArray(projection?.releaseRows)?projection.releaseRows:[];
  let receiptStatus='NO_PUBLIC_TRACKS',manifestReads=0,manifestWrites=0;

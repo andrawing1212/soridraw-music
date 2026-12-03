@@ -14,7 +14,7 @@ import { curatedSignalEnabled1526, markCuratedProjectionReady1526,
 import baseWorker from './preview-worker.js';
 import {
   catalogWriterEnabled103, catalogWriterName103,
-  catalogWriterTrackId103, runTrackCatalogMutation103,
+  catalogWriterTrackId103, runTrackCatalogMutation103, parkTrackCatalogMutation103,
 } from '../runtime/track-catalog-writer-103.mjs';
 import {handleNotificationPreferencesApi003}
  from '../runtime/notification-preferences-api-003.mjs';
@@ -2082,11 +2082,16 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
   }
 
   async alarm() {
-    if (this.env?.EXPLORE_CATALOG_WRITER_103 &&
+    // The local scheduler namespace identifies the instance even when the
+    // shared alias has been removed during a rollback. Never run global like
+    // work inside a per-track instance or lose its outstanding journal.
+    if (this.env?.EXPLORE_LIKE_BATCH_SCHEDULER &&
         !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(EXPLORE_LIKE_BATCH_SCHEDULER_NAME_103))) {
-      if (catalogWriterEnabled103(this.env)) {
+      if (catalogWriterEnabled103(this.env) && this.env.EXPLORE_CATALOG_WRITER_103) {
         try { await this.runTrackCatalog103(); }
         catch (error) { if (!error?.catalogRetryArmed) throw error; }
+      } else {
+        await parkTrackCatalogMutation103(this.ctx.storage);
       }
       return;
     }
@@ -2137,7 +2142,7 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
       // failing like/public window prevent the independent curated journal
       // from reaching its own bounded recovery attempt.
       if (error?.catalogAdmissionPending) {
-        try { await this.ensurePublicAlarm416(Date.now() + 60_000); }
+        try { await this.ensurePublicAlarm416(Date.now() + (error.catalogRecoveryPaused ? 15 * 60_000 : 60_000)); }
         catch (alarmError) { likeAlarmError472 = alarmError; }
       } else {
         likeAlarmError472 = error;

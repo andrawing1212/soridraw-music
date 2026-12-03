@@ -22189,7 +22189,6 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
   const shared = scope === 'shared';
   const bucket = shared ? env.PROFILE_MEDIA : env.EXPLORE_CACHE;
   if (!bucket || !env.PROFILE_MEDIA) throw Error('PUBLICATION_PROJECTION_BUCKET_UNAVAILABLE');
-  let sharedCard;
   const cardKey = exploreSharedTrackCardKey062(trackId);
   const readCurrentCard = async () => {
     const object = await env.PROFILE_MEDIA.get(cardKey);
@@ -22213,7 +22212,6 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
         Number(proof.publicationVersion103 || 0) !== publicationVersion) {
       throw Error('PUBLICATION_SHARED_PROJECTION_PENDING');
     }
-    sharedCard = proof.card;
   }
   const sharedProfileKey = exploreSharedProfileR2Key060(ownerUid);
   const profileKey = shared ? sharedProfileKey : exploreProfileR2Key(ownerUid);
@@ -22230,12 +22228,26 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     allowNextSongApply:item.allowNextSongApply,allowFollowerSave:item.allowFollowerSave,
     profilePinned:item.profilePinned,
   };
-  let seedLikes = Number(sharedCard?.likeCount ?? sharedCard?.stats?.likeCount ?? item.stats?.likeCount ?? item.likeCount ?? 0);
-  const projectedLikes = old => shared ? old?.likeCount ?? old?.stats?.likeCount ?? seedLikes : seedLikes;
-  const mergeItem = old => contentOnly ? mergeMusicNotePublicContent511(old,contentPatch)
+  const mergeItem = (old,likes) => contentOnly ? mergeMusicNotePublicContent511(old,contentPatch)
     : optionsOnly && old ? {...old,...optionPatch} : {
-    ...old,...item,stats:{...old?.stats,...item.stats,likeCount:projectedLikes(old)},
-    likeCount:projectedLikes(old),
+    ...old,...item,stats:{...old?.stats,...item.stats,likeCount:likes},likeCount:likes,
+  };
+  const likeCountOf = card => Number(card.likeCount ?? card.stats?.likeCount ?? 0);
+  // Resolve the count after loading the destination ETag, including every
+  // CAS retry. Only the shared 448 destination owns its existing count.
+  const localCounts = new Map();
+  let localCardEtag;
+  const projectItem = async (old,destination) => {
+    const snapshot = (!shared || !old) && await readCurrentCard();
+    const source = snapshot ? snapshot.card : old;
+    const likes = likeCountOf(source);
+    if (!shared) {
+      localCounts.set(destination,likes);
+      localCardEtag = snapshot.etag;
+    }
+    const next = mergeItem(old,likes);
+    if (shared || (next.likeCount === likes && next.stats?.likeCount === likes)) return next;
+    return {...next,likeCount:likes,stats:{...next.stats,likeCount:likes}};
   };
 
   let ownerBundle;
@@ -22248,12 +22260,10 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
           throw Error('PUBLICATION_PROJECTION_CARD_IDENTITY');
         }
         if (contentOnly && !previous?.card) throw Error('PUBLICATION_PROJECTION_CARD_UNAVAILABLE');
-        const card = mergeItem(previous?.card);
+        const card = mergeItem(previous?.card,likeCountOf(previous?.card || item));
         if (previous && JSON.stringify(card) === JSON.stringify(previous.card)) return previous;
         return {...previous,schemaVersion:EXPLORE_SHARED_TRACK_CARD_SCHEMA_062,trackId,card,updatedAt:Date.now()};
       },!contentOnly);
-      sharedCard = cardBundle.card;
-      seedLikes = projectedLikes(sharedCard);
       if (contentOnly) await patchMusicNoteContentCatalog511(env,cardBundle.card,claim.catalogChanged === true);
     }
     if (!contentOnly && (operation !== 'options' ||
@@ -22295,11 +22305,12 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
           return JSON.stringify(current.payload.data) === JSON.stringify(ranked.payload.data)
             ? current : {...current,payload:{...current.payload,data:ranked.payload.data},updatedAt:Date.now()};
         }
+        const feedItem = await projectItem(existing,key);
         if (!existing) {
-          const {card} = await readCurrentCard();
-          seedLikes = Number(card.likeCount ?? card.stats?.likeCount ?? 0);
+          feedItem.commentCount ??= feedItem.stats?.commentCount ?? 0;
+          feedItem.playCount ??= feedItem.stats?.playCount ?? 0;
         }
-        const next = sharedFeedNext069(current,sort,{...operationForFeed,item:mergeItem(existing)});
+        const next = sharedFeedNext069(current,sort,{...operationForFeed,item:feedItem});
         if (next && sort === 'popular' && !existing && (current.payload.data.items.length >= EXPLORE_R2_FEED_LIMIT ||
             object?.customMetadata?.stage416Public === '1')) {
           // Reuse 448's indexed ordering when a publication would displace a
@@ -22315,22 +22326,23 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
         }
         return next || current;
       }
+      if (!shared && operationForFeed.kind === 'options') {
+        const existing = current.payload.data.items.find(card => sharedFeedId069(card) === trackId);
+        if (!existing) return current;
+        return sharedFeedNext069(current,sort,{kind:'options',trackId,patch:await projectItem(existing,key)}) || current;
+      }
       return sharedFeedNext069(current,sort,operationForFeed) || current;
     },!shared);
   }
 
   await mutatePublicationObject103(bucket,profileKey,async previous => {
-    if (!previous && !shared && profileBundle) return profileBundle;
+    if (!previous && !shared) previous = profileBundle;
     if (!validExploreProfileR2Bundle020(previous)) throw Error('PUBLICATION_PROFILE_INVALID');
     const data = previous.body.data;
     const existing = data.items.find(card => getProfileTrackId019(card) === trackId);
     let items = data.items.filter(card => getProfileTrackId019(card) !== trackId);
     if (isPublic && (existing || (!contentOnly && !optionsOnly))) {
-      if (!existing) {
-        const {card} = await readCurrentCard();
-        seedLikes = Number(card.likeCount ?? card.stats?.likeCount ?? 0);
-      }
-      items.push(mergeItem(existing));
+      items.push(await projectItem(existing,profileKey));
     }
     items = sortProfileTracks019(items).slice(0,PUBLIC_PROFILE_FIRST_VIEW_LIMIT);
     let receipt = contentOnly ? null : receipts.readOwnerPublicationReceipt103(ownerBundle);
@@ -22363,7 +22375,15 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     return next;
   },!shared);
 
-  if (!shared) return null;
+  if (!shared) {
+    // A release can also finish between two different destination writes.
+    // Keep the durable obligation until all emitted counts agree.
+    if (new Set(localCounts.values()).size > 1 ||
+        (localCardEtag && (await env.PROFILE_MEDIA.head(cardKey))?.etag !== localCardEtag)) {
+      throw Error('PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED');
+    }
+    return null;
+  }
   // The state object and card have different ETags. Validate the exact card
   // after committing its snapshot; a concurrent 448 write retries only state.
   for (let retry = 0; retry < 6; retry++) {

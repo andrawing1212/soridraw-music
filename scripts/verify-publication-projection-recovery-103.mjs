@@ -545,5 +545,67 @@ assert.equal(stateRace,true);
 assert.deepEqual(shared.objects.get(keys[3]).value.payload.data.items.map(x=>x.id),competitors.map(x=>x.id));
 assert.equal(shared.objects.get(stateKey(ids[0])).value.card.likeCount,1);
 console.log('PUBLICATION_RECOVERY_AFTER_448_TOP40_EVICTION=PASS');
+// Publication proof stays at 3. The normal 448 writer changes the shared
+// projections after proof was committed, without refreshing publication state.
+const localRow={...observed,updated_at:now+10};
+setCardCount(3);
+await worker.reconcilePublicationProjection103(env,'shared',attempt,localRow,receipts);
+const releaseCount=async count=>{
+  sqlite.prepare('UPDATE track_stats SET like_count=?,updated_at=updated_at+1 WHERE track_id=?').run(count,ids[0]);
+  sqlite.prepare('UPDATE explore_derived_tracks SET likes=? WHERE id=?').run(count,ids[0]);
+  await materializePublicLikeProjection416({db:d1,r2:shared,trackIds:[ids[0]]});
+  assert.equal(shared.objects.get(stateKey(ids[0])).value.card.likeCount,3);
+};
+await releaseCount(1);
+const localLatest=feedKey('feed-v1','latest');
+const latestBundle=local.objects.get(localLatest).value;
+local.seed(localLatest,{...latestBundle,payload:{data:{items:[]}}});
+local.objects.delete(localProfile);
+const runLocal=()=>worker.reconcilePublicationProjection103(env,'local',attempt,localRow,receipts);
+const assertLocalLikes=count=>{
+  for(const items of [local.objects.get(localLatest).value.payload.data.items,
+      local.objects.get(localProfile).value.body.data.items]){
+    const card=items.find(item=>item.id===ids[0]);
+    assert.deepEqual([card.likeCount,card.stats.likeCount],[count,count]);
+  }
+};
+local.fault=localProfile;
+await assert.rejects(runLocal(),/acknowledgment lost/);
+assertLocalLikes(1);
+const writesBeforeReplay=local.writes;
+await runLocal();
+assertLocalLikes(1);
+assert.equal(local.writes,writesBeforeReplay);
+
+// A conflicting PUT changes the local ETag while a second release changes
+// the shared count. The next CAS attempt must obtain the new count.
+await releaseCount(4);
+const priorLocalPut=local.put.bind(local);
+let collided=false;
+local.put=async(key,...args)=>{
+  if(!collided && key===localLatest){
+    collided=true;
+    await releaseCount(2);
+    local.seed(key,{...local.objects.get(key).value,concurrent:true});
+  }
+  return priorLocalPut(key,...args);
+};
+await runLocal();
+assert.equal(collided,true);
+assertLocalLikes(2);
+assert.equal(local.objects.get(localLatest).value.concurrent,true);
+
+// A release between successful destination writes cannot settle a split snapshot.
+await releaseCount(5);
+let changedBetween=false;
+local.put=async(key,...args)=>{
+  const saved=await priorLocalPut(key,...args);
+  if(saved && !changedBetween && key===localLatest){changedBetween=true;await releaseCount(1);}
+  return saved;
+};
+await assert.rejects(runLocal(),/PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED/);
+await runLocal();
+assertLocalLikes(1);
+console.log('LOCAL_448_FIRST_REPLAY_CAS_AND_LOST_ACK=PASS');
 sqlite.close();
 console.log('PUBLICATION_PROJECTION_FENCE_AND_FULL_RECOVERY_SQLITE_STORAGE_FIXTURES=PASS');

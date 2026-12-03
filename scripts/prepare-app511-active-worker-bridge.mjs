@@ -12,6 +12,7 @@ import {verifyMergedCurated511} from './app511-curated-live-merge.mjs';
 import {patchProductionCache103} from './app511-production-cache-compat.mjs';
 import {patchProductionAdapter103,patchLocalClient103} from './app511-production-publication-bridge.mjs';
 import {prepareVersionPlan511,assertActivationHold511} from './app511-version-release-plan.mjs';
+import {verifyProductionCacheWorkerd511} from './verify-app511-production-cache-workerd.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const PRE='soridraw-explore-preview',PRO='soridraw-explore-api';
 const PRE_PIN='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',PRO_PIN='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
@@ -80,6 +81,9 @@ async function main(){
   await linkedNamed(prodCandidate,'production-main.mjs');
   const result=prepareVersionPlan511({preMeta,prodMeta,preMods:mods,prodMods:productionModules,preCandidate:candidate,prodCandidate,preSchedule,prodSchedule});
   assert.equal(assertActivationHold511(result.plan),false);
+  assert.equal(result.digest,'f88fa1d63b4840f0c34b6f64f1c00c3d6f7c673943fd1a5dff29befeaac83d4f','PLAN_DRIFT');
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  await verifyProductionCacheWorkerd511(candidate,prodCandidate,preMeta,prodMeta);
   console.log('APP511_CACHE_AND_VERSION_PREPARATION_ONLY=PASS;RELEASE=HOLD;CLOUD_WRITES=0');
  }
  await Promise.all([active(PRE,PRE_PIN),active(PRO,PRO_PIN)]);

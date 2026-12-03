@@ -8,7 +8,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const sha=s=>createHash('sha256').update(s).digest('hex');
-const id='music_note_owner_a',secret='synthetic-production-cache-app511',endpoint='https://fixture.invalid/publication';
+const id='music_note_owner_a',secret='synthetic-production-cache-app511-32byte-key',endpoint='https://fixture.run.app/publication';
 const SP='internal/explore/shared-profile-v113/owner.json',LP='internal/explore/profile-first-view-v1/owner.json';
 const OWN='derived/music-note-publications/v1/owner.json',CARD='internal/explore/shared-track-card-v115/'+id+'.json';
 const STATE='internal/explore/publication-state-v429/'+id+'.json',CAT='internal/explore/catalog-v1/meta/'+id+'.json';

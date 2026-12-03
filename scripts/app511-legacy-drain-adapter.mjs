@@ -4,6 +4,7 @@
  // global admission barrier may authorize executing it. It can drain shared
  // queues, not merely TEST-origin rows. No live authority implementation here.
 import assert from 'node:assert/strict';
+import {runOwnedCurated511} from './app511-owned-curated-handoff.mjs';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import vm from 'node:vm';
@@ -42,7 +43,8 @@ async function legacyIsolationAlarm511(object,invoke) {
 }
 `;
 function tsFor(){return createRequire(import.meta.url)(process.env.APP511_TYPESCRIPT_PATH||'typescript');}
-export function prepareLegacyAdapter511(source){
+export function prepareLegacyAdapter511(source,owned=false){
+ if(owned)assert.equal(hash(source),'897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3','PINNED_HANDOFF_SOURCE');
  const ts=tsFor(),parse=s=>{const f=ts.createSourceFile('legacy.mjs',s,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);assert.equal(f.parseDiagnostics.length,0,'SOURCE_PARSE');return f;};
  const f=parse(source);
  const exp=f.statements.filter(n=>ts.isExportDeclaration(n)&&n.exportClause&&ts.isNamedExports(n.exportClause)).flatMap(n=>n.exportClause.elements);
@@ -99,16 +101,19 @@ export function prepareLegacyAdapter511(source){
  const begin=am.body.getStart(f)+1,end=am.body.end-1,old=source.slice(begin,end);
  // Keep legacy alarm body byte-identical. A storage failure is NOT silently
  // treated as successful completion. No additional DO class or migration.
- edits.push({at:begin,end:begin,replacement:' return legacyIsolationAlarm511(this, async()=>{'});
+ if(owned)assert(names.has('runCuratedRepair468'),'CURATED_OWNER_MISSING');
+ edits.push({at:begin,end:begin,replacement:(owned?
+  ' return this.ctx.blockConcurrencyWhile(()=>runOwnedCurated511(this, env=>new '+className+'(this.ctx,env).#runCuratedRepair468())); ':'')+' return legacyIsolationAlarm511(this, async()=>{'});
  edits.push({at:end,end,replacement:'\n });'});
  assert(!source.includes('legacyIsolationDenied511')&&!source.includes('legacyIsolationAlarm511'),'HELPER_COLLISION');
  const ordered=edits.sort((a,b)=>b.at-a.at);
  let candidate=source;
  for(const e of ordered)candidate=candidate.slice(0,e.at)+e.replacement+candidate.slice(e.end);
- candidate=helper+'\n'+candidate;
+ const prefix=owned?runOwnedCurated511.toString()+'\n'+helper:helper;
+ candidate=prefix+'\n'+candidate;
  parse(candidate);
  // Exact undo verifies no other legacy bytes changed.
- let undo=candidate.slice(helper.length+1);
+ let undo=candidate.slice(prefix.length+1);
  for(const e of [...ordered].reverse())undo=undo.slice(0,e.at)+undo.slice(e.at+e.replacement.length);
  assert.equal(undo,source,'EXACT_REVERSE');
  // Exact inverse already proves only guard insertions and private markers.

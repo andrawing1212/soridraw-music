@@ -101,6 +101,20 @@ function nextCommand(s){
 // No implementation of a live authority port is supplied by this module.
 // releaseAuthority releases only the per-operation lease, NEVER the separate
 // durable admission fence; reopening writers is an external handoff.
+// The trusted inventory port must cover all writers, queues, in-flight events
+// and namespaces under the same held fence. A single DO receipt is insufficient.
+export function verifyLegacyHandoff511(proof,attempt,digest,fenceId){
+ if(!proof||proof.attempt!==attempt||proof.planDigest!==digest||proof.fenceId!==fenceId||
+    proof.inventoryClosed!==true||proof.externalWritersFenced!==true||proof.otherWorkSettled!==true||
+    !Array.isArray(proof.curatedTickets)||!Array.isArray(proof.receipts))return false;
+ const expected=new Set();
+ for(const ticket of proof.curatedTickets){
+  if(!/^[a-f0-9]{64}$/.test(ticket?.owner)||!Number.isSafeInteger(ticket.generation)||ticket.generation<1)return false;
+  expected.add(JSON.stringify([attempt,digest,fenceId,ticket.owner,ticket.generation]));
+ }
+ if(expected.size!==proof.curatedTickets.length||proof.receipts.length!==expected.size)return false;
+ return proof.receipts.every(r=>r?.done===true&&(r.effect===null||HEX.test(r.effect))&&expected.delete(r.identity));
+}
 export function createController511({plan,digest,ports,fixture=false}){
  gate(plan,digest,fixture);
  const required=['readJournal','compareAndSwapJournal','observeLive','observeVersion','readSourceHead','verifyApproval','verifyPreconditions','readAdmissionFence','acquireAuthority','assertAuthority','releaseAuthority','stage','activate','smoke','proveOperationAck'];
@@ -117,6 +131,11 @@ export function createController511({plan,digest,ports,fixture=false}){
    const f=await ports.readAdmissionFence({attempt:s.attempt,planDigest:digest,lease});
    require(f?.verified===true&&f.held===true&&f.attempt===s.attempt&&f.planDigest===digest&&HEX.test(f.id),'DURABLE_ADMISSION_FENCE');
    require(!s.fenceId||s.fenceId===f.id,'ADMISSION_FENCE_DRIFT');
+   if(!s.recovery&&phase==='ADMISSION_ON'&&(!fixture||ports.readLegacyHandoff)){
+    require(typeof ports.readLegacyHandoff==='function','LEGACY_HANDOFF_INCOMPLETE');
+    const proof=await ports.readLegacyHandoff({attempt:s.attempt,planDigest:digest,fenceId:f.id,lease});
+    require(verifyLegacyHandoff511(proof,s.attempt,digest,f.id),'LEGACY_HANDOFF_INCOMPLETE');
+   }
    return f.id;
   }
   return null;

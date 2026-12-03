@@ -1,41 +1,36 @@
-name: APP511 independent QA runtime preparation (no cloud)
+name: APP511 approved isolated physical DO handoff
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - cloudflare/explore-worker/experiments/app511-qa-handoff-entry.mjs
-      - cloudflare/explore-worker/wrangler.app511-handoff-qa.json
+      - scripts/app511-qa-physical-handoff.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
+concurrency:
+  group: qa-app511-active-worker-bridge-1539
+  cancel-in-progress: false
 jobs:
-  source_guard:
+  physical_qa:
     if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check exact QA-only runtime and bundle without deployment
+      - name: Bundle exact approved QA candidate
         run: |
           set -euo pipefail
-          node --check cloudflare/explore-worker/experiments/app511-qa-handoff-entry.mjs
-          node --input-type=module - <<'NODE'
-          import assert from 'node:assert/strict';
-          import fs from 'node:fs';
-          const x=JSON.parse(fs.readFileSync('cloudflare/explore-worker/wrangler.app511-handoff-qa.json','utf8'));
-          assert.equal(x.account_id,'b60fcd62c679c64db19f0b0e0c2f3429');
-          assert.equal(x.name,'soridraw-qa-app511-handoff');
-          assert.equal(x.workers_dev,false);
-          assert.equal(x.preview_urls,false);
-          assert.deepEqual(x.durable_objects.bindings,[{name:'APP511_QA_DO',class_name:'App511QaHandoff'}]);
-          assert.deepEqual(x.migrations,[{tag:'app511-qa-v1',new_sqlite_classes:['App511QaHandoff']}]);
-          for(const k of ['d1_databases','r2_buckets','services','routes','triggers','kv_namespaces'])assert.equal(x[k],undefined);
-          NODE
+          test "$(git rev-parse HEAD^)" = dd7bf80067a04bbc9cc5648a905e5970eba8e9fe
+          git diff --exit-code HEAD^ HEAD -- cloudflare/explore-worker/runtime scripts/app511-existing-settlement-receipt.mjs scripts/app511-handoff-evidence-reader.mjs cloudflare/explore-worker/wrangler.app511-handoff-qa.json .deploy
+          node --check scripts/app511-qa-physical-handoff.mjs
           npx --yes esbuild@0.25.12 cloudflare/explore-worker/experiments/app511-qa-handoff-entry.mjs --bundle --format=esm --platform=node --external:cloudflare:workers --outfile="$RUNNER_TEMP/app511-qa-bundle.mjs"
-          node --check "$RUNNER_TEMP/app511-qa-bundle.mjs"
-          echo 'APP511_QA_RUNTIME_SOURCE_BUNDLE=PASS; CLOUD_MUTATIONS=0; LIVE_QA=NOT_RUN'
+      - name: One bounded physical QA run and close temporary ingress
+        env:
+          CLOUDFLARE_QA_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_QA_DEPLOY_TOKEN }}
+        run: node scripts/app511-qa-physical-handoff.mjs "$RUNNER_TEMP/app511-qa-bundle.mjs"

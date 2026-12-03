@@ -21,6 +21,8 @@ const roleId=(env,role)=>env.APP511_QA_DO.idFromName('app511-qa:'+role);
 const stub=(env,role)=>env.APP511_QA_DO.get(roleId(env,role));
 const equal=(a,b)=>hash(a)===hash(b);
 export class App511QaHandoff extends DurableObject{
+ boot=crypto.randomUUID();
+ async ownerBoot(){this.role('owner');return this.boot;}
  role(role){hold(this.ctx.id.toString()===roleId(this.env,role).toString(),'ROLE');}
  async seedOwner(){
   this.role('owner');
@@ -99,9 +101,9 @@ export class App511QaHandoff extends DurableObject{
   hold(equal(s.meta,after)&&equal(s.markers,['qa-new'])&&s.writes===3,'OBSERVED_EFFECT');
   return {...ids,resultDigest:hash(x.result),observationDigest:hash(s)};
  }
- async drain(){
+ async drain(dropAck=false){
   this.role('owner');
-  return this.ctx.blockConcurrencyWhile(async()=>{
+  const receipt=await this.ctx.blockConcurrencyWhile(async()=>{
    const a=stub(this.env,'authority'),e=stub(this.env,'effects'),g=await a.grant();
    const storage=this.ctx.storage;
    const driver={
@@ -113,6 +115,10 @@ export class App511QaHandoff extends DurableObject{
    };
    return runExistingSettlement511({grant:g,owner:this.ctx.id.toString(),storage,driver,authority:{assertHeld:g=>a.assertHeld(g),verifySettlement:x=>a.verifySettlement(x)},ledger:{get:id=>a.ledgerGet(id),compareAndSwap:(id,old,next)=>a.ledgerCas(id,old,next)}});
   });
+  // The exact receipt is durable before the intentional instance reset.
+  // No production data, no repeating alarm or automatic replay.
+  if(dropAck){hold(receipt?.done===true,'ACK_BOUNDARY');this.ctx.abort('APP511_QA intentional lost receipt ACK',{retryAlarm:false});}
+  return receipt;
  }
  async proof(){
   this.role('authority');
@@ -152,8 +158,9 @@ export default {async fetch(req,env){
    await e.seedEffects();return Response.json(await a.sealOwner(await o.seedOwner()));
   }
   if(u.pathname==='/drain')return Response.json(await o.drain());
+  if(u.pathname==='/drain-lost-ack')return Response.json(await o.drain(true));
   if(u.pathname==='/proof')return Response.json(await a.proof());
-  if(u.pathname==='/status')return Response.json(await a.status());
+  if(u.pathname==='/status')return Response.json({...await a.status(),ownerBoot:await o.ownerBoot()});
   return new Response('Not found',{status:404});
  }catch{return Response.json({status:'APP511_QA_HOLD',releaseAllowed:false},{status:409});}
 }};

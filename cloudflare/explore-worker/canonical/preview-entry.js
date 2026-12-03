@@ -12,6 +12,10 @@ import {
 import { curatedSignalEnabled1526, markCuratedProjectionReady1526,
   unresolvedCuratedTracks1526, deliverCuratedProjection1526 } from '../runtime/curated-revision-signal-1526.mjs';
 import baseWorker from './preview-worker.js';
+import {
+  catalogWriterEnabled103, catalogWriterName103,
+  catalogWriterTrackId103, runTrackCatalogMutation103,
+} from '../runtime/track-catalog-writer-103.mjs';
 import {handleNotificationPreferencesApi003}
  from '../runtime/notification-preferences-api-003.mjs';
 import {handleUnifiedNotificationsApi004}
@@ -1663,6 +1667,14 @@ const EXPLORE_LIKE_ALARM_FALLBACK_MS_194 = 15 * 1000;
 const waitExploreLikeDelay194 = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 export class ExploreLikeBatchScheduler103 extends DurableObject {
+  runTrackCatalog103(trackId) {
+    const running = (this.trackCatalogTail103 ?? Promise.resolve()).then(() =>
+      runTrackCatalogMutation103(this.ctx.storage, baseWorker.createTrackCatalogDriver103(this.env), trackId));
+    this.trackCatalogTail103 = running.catch(() => {});
+    this.ctx.waitUntil(this.trackCatalogTail103);
+    return running;
+  }
+
   // One global durable curated repair journal for this Worker environment.
   // No periodic polling. The alarm is armed only by a real relevant mutation.
   async runCuratedRepair468() {
@@ -1867,6 +1879,20 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname === '/track-catalog-103') {
+      const trackId = catalogWriterTrackId103(await request.text());
+      if (!trackId || !catalogWriterEnabled103(this.env) ||
+          !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(catalogWriterName103(trackId)))) {
+        return new Response(null, {status: 503});
+      }
+      try {
+        await this.runTrackCatalog103(trackId);
+        return new Response(null, {status: 204});
+      } catch (error) {
+        if (!error?.catalogRetryArmed) throw error;
+        return new Response(null, {status: 202});
+      }
+    }
     if (request.method === 'POST' && url.pathname.startsWith('/curated-repair-468/')) {
       if (!curatedSharedWriterEnabled471(this.env)) {
         return Response.json({ ok: false, error: 'CURATED_REPAIR_DISABLED_468' }, { status: 503 });
@@ -2053,6 +2079,14 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
   }
 
   async alarm() {
+    if (this.env?.EXPLORE_CATALOG_WRITER_103 &&
+        !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(EXPLORE_LIKE_BATCH_SCHEDULER_NAME_103))) {
+      if (catalogWriterEnabled103(this.env)) {
+        try { await this.runTrackCatalog103(); }
+        catch (error) { if (!error?.catalogRetryArmed) throw error; }
+      }
+      return;
+    }
     let likeAlarmError472 = null;
     try {
       const publicWindowEnabled448=

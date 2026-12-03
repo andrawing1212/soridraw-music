@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import {runTrackCatalogMutation103} from '../cloudflare/explore-worker/runtime/track-catalog-writer-103.mjs';
 
 const worker=fs.readFileSync('cloudflare/explore-worker/canonical/preview-worker.js','utf8');
 const client=fs.readFileSync('src/services/explorePublicationService.ts','utf8');
@@ -106,3 +107,204 @@ async function testContentProjection511(workerSource) {
 }
 await testContentProjection511(worker);
 console.log('APP511_PARTIAL_PROJECTION_HOLD_AND_UNCHANGED_R2_ZERO_WRITES=PASS');
+
+// Run the materialized catalog writer and the same DO serialization used by
+// the entry point. Only storage and the already-committed track row are faked.
+const catalogStart = worker.indexOf('const EXPLORE_R2_CATALOG_SCHEMA_066');
+const catalogEnd = worker.indexOf('async function syncExploreCatalogTrack066(', catalogStart);
+const catalog = new Function('readPublicShareBundle015', worker.slice(catalogStart, catalogEnd) +
+  '\nreturn {createTrackCatalogDriver103, catalogMarkerKeys066, catalogMetaKey066};')(() => null);
+const makeCatalog = () => {
+  const objects = new Map();
+  const storageRows = new Map();
+  let alarm = null, revision = 0;
+  const effects = {gets: 0, puts: 0, deletes: 0, canonicalReads: 0, doWrites: 0};
+  const faults = {beforeDelete: null, beforePut: null, beforeRead: null};
+  const bucket = {
+    async get(key) {
+      effects.gets++;
+      const object = objects.get(key);
+      return object ? {...object, text: async () => object.raw} : null;
+    },
+    async put(key, raw, options) {
+      effects.puts++;
+      await faults.beforePut?.(key);
+      const previous = objects.get(key);
+      if (options.onlyIf?.etagMatches && previous?.etag !== options.onlyIf.etagMatches) return null;
+      if (options.onlyIf?.etagDoesNotMatch === '*' && previous) return null;
+      const etag = String(++revision);
+      objects.set(key, {raw, etag});
+      return {etag};
+    },
+    async delete(keys) {
+      effects.deletes++;
+      await faults.beforeDelete?.(keys);
+      keys.forEach(key => objects.delete(key));
+    },
+  };
+  const storage = {
+    async get(key) { return structuredClone(storageRows.get(key)); },
+    async deleteAll() { effects.doWrites++; storageRows.clear(); alarm = null; },
+    async transaction(callback) {
+      await callback({
+        async put(key, value) { effects.doWrites++; storageRows.set(key, structuredClone(value)); },
+        async setAlarm(at) { alarm = at; },
+      });
+    },
+  };
+  const row = {id, owner_uid: 'owner', title: 'alpha', primary_genre: 'folk',
+    published_at: 10, like_count: 0, profile_pinned: 0, is_public: 1, status: 'published'};
+  const catalogEnv = {PROFILE_MEDIA: bucket, DB: {prepare(sql) {
+    assert.match(sql, /FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id=\?/);
+    return {bind(trackId) {
+      assert.equal(trackId, id);
+      return {async first() {
+        effects.canonicalReads++;
+        await faults.beforeRead?.();
+        return {...row};
+      }};
+    }};
+  }}};
+  const driver = catalog.createTrackCatalogDriver103(catalogEnv);
+  const lockBody = entry.slice(entry.indexOf('  runTrackCatalog103(trackId) {'),
+    entry.indexOf('  // One global durable curated repair journal'));
+  const newOwner = () => {
+    const executor = new Function('runTrackCatalogMutation103', 'baseWorker',
+      'return {' + lockBody + '};')(runTrackCatalogMutation103, catalog);
+    return {...executor, ctx: {storage, waitUntil() {}}, env: catalogEnv};
+  };
+  const metaKey = catalog.catalogMetaKey066(id);
+  const meta = () => JSON.parse(objects.get(metaKey).raw);
+  const markerKeys = () => [...objects.keys()].filter(key => key !== metaKey).sort();
+  const assertSettled = () => {
+    assert.deepEqual(markerKeys(), meta().markerKeys);
+    assert.equal(storageRows.size, 0);
+    assert.equal(alarm, null);
+  };
+  return {driver, storage, storageRows, faults, effects, row, meta, metaKey, assertSettled, newOwner};
+};
+
+const journal = makeCatalog();
+let owner = journal.newOwner();
+await owner.runTrackCatalog103(id);
+journal.row.title = 'beta';
+journal.faults.beforeDelete = () => { throw Error('R2 delete unavailable'); };
+await assert.rejects(owner.runTrackCatalog103(id), /R2 delete unavailable/);
+assert.equal(journal.storageRows.size, 1);
+assert.equal(journal.meta().track.title, 'alpha');
+journal.faults.beforeDelete = null;
+owner = journal.newOwner(); // Restart with only the same durable storage.
+await owner.runTrackCatalog103();
+assert.equal(journal.meta().track.title, 'beta');
+journal.assertSettled();
+
+// Delete succeeds, metadata commit fails, and the current title reuses an old
+// key. Recovery must recreate that exact key even though meta still lists it.
+journal.row.title = 'gamma';
+journal.faults.beforePut = key => {
+  if (key === journal.metaKey) throw Error('R2 metadata unavailable');
+};
+await assert.rejects(owner.runTrackCatalog103(id), /R2 metadata unavailable/);
+journal.row.title = 'beta';
+journal.faults.beforePut = null;
+await journal.newOwner().runTrackCatalog103();
+assert.equal(journal.meta().track.title, 'beta');
+journal.assertSettled();
+
+let releaseDelete, beganDelete;
+const blocked = new Promise(resolve => { releaseDelete = resolve; });
+const entered = new Promise(resolve => { beganDelete = resolve; });
+journal.row.title = 'delta';
+journal.faults.beforeDelete = async () => {
+  journal.faults.beforeDelete = null;
+  beganDelete();
+  await blocked;
+};
+const edit = owner.runTrackCatalog103(id);
+await entered;
+journal.row.is_public = 0;
+const hiding = owner.runTrackCatalog103(id);
+const readsBeforeRelease = journal.effects.canonicalReads;
+await Promise.resolve();
+assert.equal(journal.effects.canonicalReads, readsBeforeRelease, 'private waits for the in-flight marker delete');
+releaseDelete();
+await Promise.all([edit, hiding]);
+assert.equal(journal.meta().public, false);
+journal.assertSettled();
+
+// A delayed unlike notification cannot restore a private track. A real
+// republish and pin/count changes then share one catalog and exact marker set.
+journal.row.like_count = 3;
+await owner.runTrackCatalog103(id);
+assert.equal(journal.meta().public, false);
+journal.row.is_public = 1;
+journal.row.title = 'beta';
+journal.row.profile_pinned = 1;
+await owner.runTrackCatalog103(id);
+assert.equal(journal.meta().track.likeCount, 3);
+assert.equal(journal.meta().track.profilePinned, true);
+journal.assertSettled();
+const noOpWrites = {...journal.effects};
+await owner.runTrackCatalog103(id);
+for (const key of ['puts', 'deletes', 'doWrites']) assert.equal(journal.effects[key], noOpWrites[key]);
+
+journal.row.like_count = 4;
+journal.faults.beforeRead = () => { throw Error('canonical read unavailable'); };
+await assert.rejects(owner.runTrackCatalog103(id), /canonical read unavailable/);
+assert.equal(journal.storageRows.size, 1);
+journal.faults.beforeRead = null;
+await journal.newOwner().runTrackCatalog103();
+assert.equal(journal.meta().track.likeCount, 4);
+journal.assertSettled();
+
+journal.row.is_public = 0;
+journal.faults.beforeDelete = () => { throw Error('private cleanup unavailable'); };
+await assert.rejects(owner.runTrackCatalog103(id), /private cleanup unavailable/);
+assert.equal(journal.meta().public, false, 'hide immediately even during marker cleanup trouble');
+journal.row.is_public = 1;
+journal.faults.beforeDelete = null;
+await journal.newOwner().runTrackCatalog103();
+assert.equal(journal.meta().public, true);
+journal.assertSettled();
+console.log('APP511_SHARED_CATALOG_ORDER_AND_DURABLE_EXACT_KEY_RECOVERY=PASS');
+
+const triggerStart = worker.indexOf('async function patchMusicNoteContentCatalog511(');
+const triggerEnd = worker.indexOf('async function patchMusicNotePublicProjections511(', triggerStart);
+const contentCatalog = new Function('readPublicShareBundle015',
+  worker.slice(catalogStart, catalogEnd) + worker.slice(triggerStart, triggerEnd) +
+  '\nreturn patchMusicNoteContentCatalog511;')(() => null);
+const matching = journal.meta();
+let probeReads = 0, requests = 0, responseStatus = 204;
+const triggerEnv = {
+  SORIDRAW_R2_CATALOG_V1: '1',
+  SORIDRAW_CATALOG_ALL_WRITERS_READY_103: '1',
+  PROFILE_MEDIA: {async get() {
+    probeReads++;
+    return {text: async () => JSON.stringify(matching)};
+  }},
+  EXPLORE_CATALOG_WRITER_103: {
+    idFromName(name) { assert.equal(name, 'track-catalog-103:' + id); return name; },
+    get() { return {async fetch(url, init) {
+      assert.equal(url, 'https://soridraw.internal/track-catalog-103');
+      assert.equal(init.body, id);
+      requests++;
+      return new Response(null, {status: responseStatus});
+    }}; },
+  },
+};
+const matchingCard = {id, ownerUid: 'owner', title: matching.track.title, primaryGenre: 'folk'};
+await contentCatalog(triggerEnv, matchingCard, false);
+assert.equal(probeReads, 1, 'unchanged settlement reuses its existing catalog read');
+assert.equal(requests, 0, 'unchanged settlement must not contact the DO');
+
+responseStatus = 202;
+await assert.rejects(contentCatalog(triggerEnv, {...matchingCard, title: 'epsilon'}, true),
+  /TRACK_CATALOG_MUTATION_PENDING/);
+assert.equal(probeReads, 1, 'known changes skip the old preflight read');
+assert.equal(requests, 1);
+
+triggerEnv.SORIDRAW_CATALOG_ALL_WRITERS_READY_103 = '0';
+await assert.rejects(contentCatalog(triggerEnv, {...matchingCard, title: 'epsilon'}, true),
+  /TRACK_CATALOG_WRITER_CUTOVER_REQUIRED/);
+assert.equal(requests, 1, 'mixed-version gate prevents direct content writes');
+console.log('APP511_CATALOG_NOOP_COST_AND_MIXED_WRITER_FENCE=PASS');

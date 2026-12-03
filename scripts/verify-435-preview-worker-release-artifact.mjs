@@ -11,6 +11,7 @@ const hashPath='cloudflare/explore-worker/canonical/source-sha256.txt';
 const patch100='cloudflare/explore-worker/patches/100-music-note-next-song-legacy-parity.mjs';
 const patch101='cloudflare/explore-worker/patches/101-publication-live-convergence.mjs';
 const patch102='cloudflare/explore-worker/patches/102-music-note-content-only-511.mjs';
+const patch103='cloudflare/explore-worker/patches/103-track-catalog-writer.mjs';
 
 const git=(args,{trim=true,...options}={})=>{
   const r=spawnSync('git',args,{
@@ -51,11 +52,20 @@ try{
     encoding:'utf8',env:{...process.env,SORIDRAW_REMOTE_WORKER_DIR:temp},
   });
   assert.equal(delta.status,0,delta.stderr||delta.stdout);
+  const app511 = readFileSync(join(temp,'worker.js'),'utf8');
+  assert.equal(createHash('sha256').update(app511,'utf8').digest('hex'),
+    '8538d7cf237890f5719f2667f0fad4605babd741c8bbe472711aa63409f76be5');
+  console.log('APP511_WORKER_EXACT_DELTA_RECONSTRUCTION=PASS');
+
+  const catalogDelta = spawnSync(process.execPath,[resolve(patch103)],{
+    encoding:'utf8',env:{...process.env,SORIDRAW_REMOTE_WORKER_DIR:temp},
+  });
+  assert.equal(catalogDelta.status,0,catalogDelta.stderr||catalogDelta.stdout);
   const canonical=readFileSync(workerPath,'utf8');
   assert.equal(canonical,readFileSync(join(temp,'worker.js'),'utf8'),
-    'canonical PREVIEW Worker must equal audited base + patch100 + patch101 + exact APP511 delta');
-  assert.equal(createHash('sha256').update(canonical,'utf8').digest('hex'),'8538d7cf237890f5719f2667f0fad4605babd741c8bbe472711aa63409f76be5');
-  console.log('APP511_WORKER_EXACT_DELTA_RECONSTRUCTION=PASS');
+    'canonical PREVIEW Worker must equal the audited materialization plus the shared catalog delta');
+  assert.equal(createHash('sha256').update(canonical,'utf8').digest('hex'),'ce77f23bea99c2530fc9cb3c2d5e2207a49d2f229c85c7180fa5a146c5db2e0f');
+  console.log('SHARED_TRACK_CATALOG_EXACT_DELTA_RECONSTRUCTION=PASS');
 
   for(const marker of [
     'SORIDRAW_MUSIC_NOTE_LEGACY_NEXT_SONG_PARITY_427_20261018',

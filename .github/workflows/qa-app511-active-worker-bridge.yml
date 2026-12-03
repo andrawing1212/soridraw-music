@@ -1,10 +1,9 @@
-name: APP511 legacy isolation design verification (offline)
+name: APP511 legacy adapter source preparation (no deployment)
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/app511-legacy-isolation-plan.mjs
-      - scripts/verify-app511-legacy-isolation-plan.mjs
+      - scripts/app511-legacy-drain-adapter.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -12,7 +11,7 @@ concurrency:
   group: qa-app511-active-worker-bridge-1539
   cancel-in-progress: false
 jobs:
-  design:
+  adapter:
     if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -24,10 +23,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify new design only, no cloud authentication
+      - name: Check only new isolation adapter
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = d8888266a718c8870192f314f94ac475ca9b98b6
-          git diff --exit-code d8888266a718c8870192f314f94ac475ca9b98b6 HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-release-readonly-ports.mjs scripts/app511-version-release-plan.mjs scripts/verify-app511-legacy-exclusion-readonly.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
-          node --check scripts/app511-legacy-isolation-plan.mjs
-          node scripts/verify-app511-legacy-isolation-plan.mjs
+          test "$(git rev-parse HEAD^)" = 81f33f94bc7ccdc8d56016daa2e5b63ffc394c42
+          git diff --exit-code 81f33f94bc7ccdc8d56016daa2e5b63ffc394c42 HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-legacy-isolation-plan.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
+          npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
+          APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node scripts/app511-legacy-drain-adapter.mjs --self-test
+      - name: Prepare source against exact legacy module via management GET
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node scripts/app511-legacy-drain-adapter.mjs --live-source-readonly

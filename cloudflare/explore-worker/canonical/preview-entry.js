@@ -16,6 +16,16 @@ import {
   catalogWriterEnabled103, catalogWriterName103,
   catalogWriterTrackId103, runTrackCatalogMutation103, parkTrackCatalogMutation103,
 } from '../runtime/track-catalog-writer-103.mjs';
+import {
+  publicationRecoveryEnv103,publicationRecoveryName103,acknowledgeSharedPublication103,refreshSharedPublication103,
+} from '../runtime/publication-recovery-client-103.mjs';
+import {
+  readPublicationRecovery103,reservePublicationRecovery103,drainPublicationRecovery103,
+  acknowledgePublicationLocal103,
+} from '../runtime/publication-projection-recovery-103.mjs';
+import {
+  applyOwnerPublication103,readOwnerPublicationReceipt103,projectPublicationProfileCount103,hasPublicationProfileReceipt103,
+} from '../runtime/publication-projection-receipt-103.mjs';
 import {handleNotificationPreferencesApi003}
  from '../runtime/notification-preferences-api-003.mjs';
 import {handleUnifiedNotificationsApi004}
@@ -1668,6 +1678,24 @@ const EXPLORE_LIKE_ALARM_FALLBACK_MS_194 = 15 * 1000;
 const waitExploreLikeDelay194 = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 export class ExploreLikeBatchScheduler103 extends DurableObject {
+  queuePublicationRecovery103(action) {
+    const running = (this.trackPublicationTail103 ?? Promise.resolve()).then(action);
+    this.trackPublicationTail103 = running.catch(() => {});
+    this.ctx.waitUntil(this.trackPublicationTail103);
+    return running;
+  }
+
+  drainPublicationRecovery103(recheck = false) {
+    return drainPublicationRecovery103(this.ctx.storage,this.env.DB,{
+      project:(scope,claim,row) => baseWorker.reconcilePublicationProjection103(this.env,scope,claim,row,{
+        applyOwnerPublication103,readOwnerPublicationReceipt103,projectPublicationProfileCount103,hasPublicationProfileReceipt103,
+        refreshShared:claim => refreshSharedPublication103(this.env,claim),
+      }),
+      acknowledgeShared:(claim,version) => acknowledgeSharedPublication103(this.env,claim,version),
+      notify:state => baseWorker.publishPublicationInvalidation431(this.env,state,state.updatedAt),
+    },catalogWriterEnabled103(this.env) && Boolean(this.env.EXPLORE_CATALOG_WRITER_103),Date.now(),recheck);
+  }
+
   runTrackCatalog103(trackId, likeChange) {
     const running = (this.trackCatalogTail103 ?? Promise.resolve()).then(() =>
       runTrackCatalogMutation103(this.ctx.storage, baseWorker.createTrackCatalogDriver103(this.env), trackId, likeChange));
@@ -1880,6 +1908,30 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname.startsWith('/music-note-publication-103/')) {
+      const {scope,claim} = await request.json();
+      const trackId = catalogWriterTrackId103(claim?.trackId);
+      if (!trackId || !['shared','local'].includes(scope) ||
+          !catalogWriterEnabled103(this.env) || !this.env.EXPLORE_CATALOG_WRITER_103 ||
+          !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(publicationRecoveryName103(scope,trackId)))) {
+        return new Response(null,{status:503});
+      }
+      return this.queuePublicationRecovery103(async () => {
+        const action = url.pathname.split('/').at(-1);
+        if (action === 'reserve') return Response.json(await reservePublicationRecovery103(this.ctx.storage,claim,scope));
+        if (action === 'ack' && scope === 'shared') {
+          const ack = await acknowledgePublicationLocal103(this.ctx.storage,claim.attemptId,claim.projectedVersion);
+          if (ack !== 'acknowledged') return Response.json({status:ack});
+          return Response.json(await this.drainPublicationRecovery103());
+        }
+        if (action === 'settle' || (scope === 'shared' && action === 'refresh')) {
+          const active = await readPublicationRecovery103(this.ctx.storage);
+          if (!active || active.claim.attemptId !== claim.attemptId) return Response.json({status:'settled'});
+          return Response.json(await this.drainPublicationRecovery103(action === 'refresh'));
+        }
+        return new Response(null,{status:404});
+      });
+    }
     if (request.method === 'POST' && url.pathname === '/track-catalog-103') {
       const event = request.headers.get('Content-Type') === 'application/json'
         ? await request.json() : {trackId: await request.text()};
@@ -2087,6 +2139,10 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
     // work inside a per-track instance or lose its outstanding journal.
     if (this.env?.EXPLORE_LIKE_BATCH_SCHEDULER &&
         !this.ctx.id.equals(this.env.EXPLORE_LIKE_BATCH_SCHEDULER.idFromName(EXPLORE_LIKE_BATCH_SCHEDULER_NAME_103))) {
+      if (await readPublicationRecovery103(this.ctx.storage)) {
+        await this.queuePublicationRecovery103(() => this.drainPublicationRecovery103(true));
+        return;
+      }
       if (catalogWriterEnabled103(this.env) && this.env.EXPLORE_CATALOG_WRITER_103) {
         try { await this.runTrackCatalog103(); }
         catch (error) { if (!error?.catalogRetryArmed) throw error; }
@@ -3462,6 +3518,7 @@ export default {
   },
 
   async fetch(request, env, ctx) {
+    if (env?.SORIDRAW_CATALOG_ALL_WRITERS_READY_103 === '1') env = publicationRecoveryEnv103(env);
     const url = new URL(request.url);
     // APP544: HMAC-authenticated Firebase Admin epoch registration route.
     // Compile gate OFF; no new Worker path, D1 access or secret in service.

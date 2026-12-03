@@ -10,7 +10,8 @@ const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}
 const hold=(ok,why)=>{if(!ok)throw Error('APP511_EVIDENCE_HOLD_'+why);};
 const kinds=['aggregate035-066-069','user075','public-window416-448','track-catalog103','publication103','other-inflight'];
 import {projectionScope511,validateAggregateProjection511} from './app511-owned-075-projection.mjs';
-export function createLegacyHandoffReader511({readSealedInventory,assertInventoryHeld,readOwnerJournal}={}){
+import {existingWorkIdentity511,verifyExistingSettlement511} from './app511-existing-settlement-receipt.mjs';
+export function createLegacyHandoffReader511({readSealedInventory,assertInventoryHeld,readOwnerJournal,readSettlementReceipt}={}){
  hold([readSealedInventory,assertInventoryHeld,readOwnerJournal].every(f=>typeof f==='function'),'TRUSTED_PORTS_MISSING');
  return async function readLegacyHandoff(context){
   const {attempt,planDigest,fenceId,lease}=context;
@@ -30,10 +31,20 @@ export function createLegacyHandoffReader511({readSealedInventory,assertInventor
    seen.add(s.kind);
    // Never synthesize a completion for unfinished aggregate/publication/
    // inflight work. Even empty scopes rely on the authenticated sealed list.
-   hold(['user075','aggregate035-066-069'].includes(s.kind)||s.work.length===0,'UNIMPLEMENTED_'+s.kind);
+   hold(s.kind!=='other-inflight'||s.work.length===0,'UNIMPLEMENTED_'+s.kind);
    const work=[];
    for(const w of s.work){
     const g=w?.grant;
+    if(['public-window416-448','track-catalog103','publication103'].includes(s.kind)){
+     hold(typeof readSettlementReceipt==='function'&&g?.kind===s.kind&&g.attempt===attempt&&g.planDigest===planDigest&&g.fenceId===fenceId,'SETTLEMENT_PORT');
+     const {identity,obligationDigest}=existingWorkIdentity511(g);
+     hold(w.identity===identity&&w.obligationDigest===obligationDigest,'EXISTING_IDENTITY');
+     await check();
+     const snap=await readSettlementReceipt({...context,seal,owner:g.owner,identity});
+     hold(snap?.seal===seal&&snap.owner===g.owner&&snap.identity===identity&&verifyExistingSettlement511(g,snap.receipt),'EXISTING_RECEIPT');
+     work.push({identity,obligationDigest});receipts.push({identity,obligationDigest,kind:s.kind,phase:'SETTLED_VERIFIED',done:true,effect:snap.receipt.effect});
+     continue;
+    }
     const aggregate=s.kind==='aggregate035-066-069';
     hold(g?.kind===(aggregate?'global-like-wave-035-066-069':'global-like-user-wave075')&&g.attempt===attempt&&g.planDigest===planDigest&&g.fenceId===fenceId&&hex(g.owner)&&
       Number.isSafeInteger(g.cutoff)&&g.cutoff>0&&(aggregate||Array.isArray(g.from)&&Array.isArray(g.rows)&&g.rows.length>0&&g.rows.length<=32)&&uuid(g.signalWindowId)&&Number.isSafeInteger(g.signalDeadline)&&g.signalDeadline>0,'075_GRANT');

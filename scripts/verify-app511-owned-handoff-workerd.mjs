@@ -74,7 +74,11 @@ const waitUntil=when=>new Promise(resolve=>setTimeout(resolve,Math.max(0,when-Da
 try{
  await init(raw);
  const db=await mf.getD1Database('DB');
- await db.exec("CREATE TABLE tracks(id TEXT,is_public INTEGER,status TEXT); CREATE TABLE curated_picks(track_id TEXT,curator_uid TEXT,collection_key TEXT,curator_role TEXT,sort_order INTEGER,starts_at INTEGER,ends_at INTEGER,updated_at INTEGER); INSERT INTO curated_picks VALUES('private-track','fixture','soridraw','editor',1,NULL,NULL,1);");
+ const schema=await readFile(new URL('../cloudflare/explore-worker/scripts/fixtures/canonical-schema.sql',import.meta.url),'utf8');
+ for(const ddl of schema.match(/^CREATE TABLE .*;$/gm))await db.exec(ddl);
+ await db.exec("CREATE TABLE IF NOT EXISTS curated_picks(track_id TEXT,curator_uid TEXT,collection_key TEXT,curator_role TEXT,sort_order INTEGER,starts_at INTEGER,ends_at INTEGER,updated_at INTEGER)");
+ await db.prepare("INSERT INTO tracks(id,owner_uid,source_type,source_id,suno_url_primary,is_public,status,published_at,created_at,updated_at) VALUES('private-track','fixture','music_note','fixture','',0,'published',1,1,1)").run();
+ await db.prepare("INSERT INTO curated_picks(track_id,curator_uid,collection_key,curator_role,sort_order,updated_at) VALUES('private-track','fixture','soridraw','editor',1,1)").run();
  const seed=await (await run('seed')).json();
  assert.equal(seed.generation,1,JSON.stringify(seed));
  const ticket='curated-projection-repair-468';

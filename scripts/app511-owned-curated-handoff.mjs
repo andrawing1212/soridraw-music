@@ -24,7 +24,13 @@ export async function runOwnedCurated511(object,invoke) {
       (!journal.released&&await authority.hasReceipt(journal.identity,journal.effect?.digest??null)!==true))hold('PRIOR_OWNER');
    journal=null;
   }
-  const pending=await storage.get(tickets);
+  // Mixed owners cannot produce a completion receipt. A bounded prefix is
+  // sufficient: at most three keys are known, so a fourth is always unknown.
+  const local=await storage.list({limit:4});
+  if([...local.keys()].some(k=>k!==key&&k!==tickets&&k!=='curated-repair-sequence-468')){
+   await park();return;
+  }
+  const pending=local.get(tickets);
   if(pending){
    const list=pending.tickets;
    if(!Array.isArray(list)||list.length!==1||list[0].generation!==grant.generation||!(list[0].confirmedAt>0))hold('TICKETS');
@@ -70,9 +76,6 @@ export async function runOwnedCurated511(object,invoke) {
    if(await storage.get(tickets)){await park();return;}
   }else if(!journal)hold('NO_ACCEPTED_TICKET');
   await assertOwner();
-  // Keep unrelated work discoverable before acknowledging this ticket.
-  const remaining=await storage.list({limit:4});
-  if([...remaining.keys()].some(k=>k!==key&&k!=='curated-repair-sequence-468'))await park();
   if(journal.released)return;
   if(journal.effect){
    const saved=await object.env.PROFILE_MEDIA.get(target);

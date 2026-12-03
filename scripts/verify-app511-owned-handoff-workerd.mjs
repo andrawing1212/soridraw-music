@@ -37,7 +37,7 @@ export class Scheduler extends Legacy {
    const reservation=await call('reserve',{trackIds:['private-track']});
    const generation=reservation.data?.generation??reservation.generation;
    const confirmation=await call('confirm',{generation});
-   await this.ctx.storage.put('active-scheduled-at-194',12345);
+   if(new URL(req.url).searchParams.has('mixed'))await this.ctx.storage.put('active-scheduled-at-194',12345);
    await this.ctx.storage.setAlarm(Date.now()+3600000);
    return Response.json({reservation,confirmation,generation});
   }
@@ -46,9 +46,9 @@ export class Scheduler extends Legacy {
   return super.fetch(req);
  }
 }
-export default {fetch(req,env){return env.SCHED.get(env.SCHED.idFromName('legacy')).fetch(req);}};
+export default {fetch(req,env){return env.SCHED.get(env.SCHED.idFromName(new URL(req.url).searchParams.has('mixed')?'mixed':'legacy')).fetch(req);}};
 `;
-let mf,grant,owner,receipt,puts=0,releases=0,network=0,allowAck=false;
+let mf,grant,owner,mixedOwner,receipt,puts=0,releases=0,network=0,allowAck=false;
 const firstReceipt=Promise.withResolvers();
 const controller=controllerFixture(new Map());
 const {attempt,digest:planDigest}=controller;
@@ -83,6 +83,7 @@ try{
  await db.exec("CREATE TABLE IF NOT EXISTS curated_picks(track_id TEXT,curator_uid TEXT,collection_key TEXT,curator_role TEXT,sort_order INTEGER,starts_at INTEGER,ends_at INTEGER,updated_at INTEGER)");
  await db.prepare("INSERT INTO tracks(id,owner_uid,source_type,source_id,suno_url_primary,is_public,status,published_at,created_at,updated_at) VALUES('private-track','fixture','music_note','fixture','',0,'published',1,1,1)").run();
  await db.prepare("INSERT INTO curated_picks(track_id,curator_uid,collection_key,curator_role,sort_order,updated_at) VALUES('private-track','fixture','soridraw','editor',1,1)").run();
+ const mixedSeed=await (await run('seed?mixed')).json();assert.equal(mixedSeed.generation,1);
  const seed=await (await run('seed')).json();
  assert.equal(seed.generation,1,JSON.stringify(seed));
  const ticket='curated-projection-repair-468';
@@ -91,11 +92,15 @@ try{
  assert.equal((await run('alarm')).status,200);
  assert.deepEqual((await state())[ticket],initial);assert.equal(puts,0);
  grant={attempt,planDigest,fenceId,kind:'curated468',generation:1};
+ assert.equal((await run('alarm?mixed')).status,200);mixedOwner=owner;
+ const mixed=await (await run('state?mixed')).json();
+ assert.equal(mixed[ticket].tickets[0].generation,1);assert.equal(mixed['active-scheduled-at-194'],12345);assert.equal(puts,0);assert.equal(releases,0);
  await waitUntil(initial.tickets[0].confirmedAt+5000);
  await run('alarm');
  const afterFirst=await state(),failed=afterFirst[ticket];assert.equal(failed.failures,1);
  assert.equal(puts,1,'exactly one committed R2 write before restart');
  const first=await (await mf.getR2Bucket('PROFILE_MEDIA')).get(target);assert(first);
+ const firstVersion=first.version;assert.equal(typeof firstVersion,'string');
  assert.deepEqual(JSON.parse(await first.text()).memberIds,['private-track']);
  await init(candidate.candidate);
  // The real persisted alarm drives the retry. Synchronize on delivery instead
@@ -106,15 +111,18 @@ try{
  assert(receipt?.done);assert.equal(releases,1);
  await init(candidate.candidate);allowAck=true;assert.equal((await run('alarm')).status,200);
  assert.equal((await run('alarm')).status,200);
- const final=await state();assert.equal(final[ticket],undefined);assert.equal(final['active-scheduled-at-194'],12345);
- assert.equal((await (await mf.getR2Bucket('PROFILE_MEDIA')).head(target)).version,first.version);
+ const final=await state();assert.equal(final[ticket],undefined);assert.equal(final['app511-owned-curated-handoff'].released,true);
+ assert.equal((await (await mf.getR2Bucket('PROFILE_MEDIA')).head(target)).version,firstVersion);
  assert.equal(puts,1);assert.equal(releases,2);assert.equal(network,0);
  const proof={attempt,planDigest,fenceId,inventoryClosed:true,externalWritersFenced:true,otherWorkSettled:false,
   curatedTickets:[{owner,generation:1}],receipts:[receipt]};
  await controller.start();await controller.until('OFF_READY');await controller.c.openAdmission(attempt);
  controller.ports.readLegacyHandoff=async()=>proof;
  const before=controller.writes.length;await assert.rejects(controller.step,/LEGACY_HANDOFF_INCOMPLETE/);assert.equal(controller.writes.length,before);
- // Model an independently settled global queue in the controller fixture only.
- proof.otherWorkSettled=true;await controller.until('ON_READY_FENCED');
+ // Even if a global observer reports idle, a known mixed owner with no
+ // receipt still blocks the actual controller. The isolated run ends fenced.
+ proof.otherWorkSettled=true;proof.curatedTickets.push({owner:mixedOwner,generation:1});
+ assert.notEqual(owner,mixedOwner);await assert.rejects(controller.step,/LEGACY_HANDOFF_INCOMPLETE/);
+ assert.equal(controller.writes.length,before);
  console.log(JSON.stringify({candidate:candidate.candidateSha,original:candidate.originalSha,runtimeDate,runtimeVersion,puts,releases,network,legacyTicketRecovered:true,mixedWorkHeld:true}));
 }finally{if(mf)await mf.dispose();await rm(dir,{recursive:true,force:true});}

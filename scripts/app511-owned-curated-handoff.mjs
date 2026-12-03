@@ -21,7 +21,7 @@ export async function runOwnedCurated511(object,invoke) {
   if(journal && journal.identity!==identity){
    // A new grant alone does not prove delivery of the previous receipt.
    if(!journal.done||grant.generation<=journal.generation||
-      await authority.hasReceipt(journal.identity,journal.effect?.digest??null)!==true)hold('PRIOR_OWNER');
+      (!journal.released&&await authority.hasReceipt(journal.identity,journal.effect?.digest??null)!==true))hold('PRIOR_OWNER');
    journal=null;
   }
   const pending=await storage.get(tickets);
@@ -70,6 +70,10 @@ export async function runOwnedCurated511(object,invoke) {
    if(await storage.get(tickets)){await park();return;}
   }else if(!journal)hold('NO_ACCEPTED_TICKET');
   await assertOwner();
+  // Keep unrelated work discoverable before acknowledging this ticket.
+  const remaining=await storage.list({limit:4});
+  if([...remaining.keys()].some(k=>k!==key&&k!=='curated-repair-sequence-468'))await park();
+  if(journal.released)return;
   if(journal.effect){
    const saved=await object.env.PROFILE_MEDIA.get(target);
    if(!saved||await hash(await saved.text())!==journal.effect.digest)hold('R2_READBACK');
@@ -77,8 +81,6 @@ export async function runOwnedCurated511(object,invoke) {
   if(!journal.done){journal.done=true;await storage.put(key,journal);}
   // A lost ACK resends the same receipt; never invokes the removed ticket.
   if(await authority.release(grant,{identity,effect:journal.effect?.digest??null,done:true})!==true)hold('ACK');
-  // Other jobs may share the same alarm. Never delete their records or alarm.
-  const remaining=await storage.list({limit:4});
-  if([...remaining.keys()].some(k=>k!==key&&k!=='curated-repair-sequence-468'))await park();
+  journal.released=true;await storage.put(key,journal);
  }catch(error){await park();throw error;}
 }

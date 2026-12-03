@@ -10,6 +10,9 @@ import {createHash} from 'node:crypto';
 const {Miniflare}=createRequire(process.env.APP511_RUNTIME_TOOLS)('miniflare');
 const raw=await readFile(process.env.APP511_LOCAL_MODULE,'utf8');
 const candidate=prepareLegacyAdapter511(raw,true);
+const runtimeVersion=createRequire(process.env.APP511_RUNTIME_TOOLS)('workerd/package.json').version;
+const supported=/^1\.(\d{4})(\d{2})(\d{2})\./.exec(runtimeVersion).slice(1).join('-');
+const runtimeDate=supported<'2026-08-28'?supported:'2026-08-28';
 const dir=await mkdtemp(join(tmpdir(),'owned-511-'));
 const target='internal/explore/shared-curated-v466/soridraw-40.json';
 const fixture=`
@@ -45,7 +48,8 @@ export class Scheduler extends Legacy {
 }
 export default {fetch(req,env){return env.SCHED.get(env.SCHED.idFromName('legacy')).fetch(req);}};
 `;
-let mf,grant,owner,receipt,puts=0,releases=0,network=0;
+let mf,grant,owner,receipt,puts=0,releases=0,network=0,allowAck=false;
+const firstReceipt=Promise.withResolvers();
 const controller=controllerFixture(new Map());
 const {attempt,digest:planDigest}=controller;
 const fenceId=createHash('sha256').update('durable fence').digest('hex');
@@ -53,7 +57,7 @@ const init=async contents=>{
  if(mf)await mf.dispose();
  mf=new Miniflare({name:'fixture',modulesRoot:dir,
   modules:[{type:'ESModule',path:join(dir,'fixture.mjs'),contents:fixture},{type:'ESModule',path:join(dir,'legacy.mjs'),contents}],
-  compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],
+  compatibilityDate:runtimeDate,compatibilityFlags:['nodejs_compat'],
   bindings:{SORIDRAW_CURATED_SHARED_V466:'1',SORIDRAW_CURATED_ALL_WRITERS_READY466:'1'},
   durableObjects:{SCHED:{className:'Scheduler',useSQLite:true}},durableObjectsPersist:join(dir,'do'),
   d1Databases:['DB'],d1Persist:join(dir,'db'),r2Buckets:['PROFILE_MEDIA'],r2Persist:join(dir,'r2'),
@@ -64,7 +68,7 @@ const init=async contents=>{
    if(path==='/held')return Response.json(JSON.stringify(await req.json())===JSON.stringify({...grant,owner}));
    if(path==='/put')return Response.json(++puts===1);
    assert.equal(path,'/release');const r=await req.json();if(receipt)assert.deepEqual(r,receipt);receipt=r;
-   return Response.json(++releases>1);
+   releases++;firstReceipt.resolve();return Response.json(allowAck);
   }}});
  await mf.ready;
 };
@@ -90,29 +94,18 @@ try{
  await waitUntil(initial.tickets[0].confirmedAt+5000);
  await run('alarm');
  const afterFirst=await state(),failed=afterFirst[ticket];assert.equal(failed.failures,1);
- if(!puts){
-  // Diagnose swallowed errors on a disposable copy only. No source bytes or
-  // stack excerpts in logs; success must always execute the exact candidate.
-  const ts=createRequire(import.meta.url)(process.env.APP511_TYPESCRIPT_PATH);
-  const script=ts.createSourceFile('local.mjs',candidate.candidate,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
-  const edits=[];const visit=n=>{
-   if(ts.isCatchClause(n)){
-    const variable=n.variableDeclaration?.name.getText(script)??'caught511';
-    if(!n.variableDeclaration)edits.push([n.block.getStart(script),'('+variable+')']);
-    edits.push([n.block.getStart(script)+1,' console.warn("isolated caught",String('+variable+'?.message??"error").slice(0,160)); ']);
-   }
-   ts.forEachChild(n,visit);
-  };visit(script);
-  let diagnostic=candidate.candidate;
-  for(const [at,insert] of edits.sort((a,b)=>b[0]-a[0]))diagnostic=diagnostic.slice(0,at)+insert+diagnostic.slice(at);
-  await init(diagnostic);await waitUntil(failed.nextAttemptAt);await run('alarm');
-  assert.fail('Exact candidate deferred before R2 PUT, intent='+Boolean(afterFirst['app511-owned-curated-handoff']?.effect));
- }
+ assert.equal(puts,1,'exactly one committed R2 write before restart');
  const first=await (await mf.getR2Bucket('PROFILE_MEDIA')).get(target);assert(first);
  assert.deepEqual(JSON.parse(await first.text()).memberIds,['private-track']);
- await init(candidate.candidate);await waitUntil(failed.nextAttemptAt);
- await run('alarm');assert(receipt?.done);assert.equal(releases,1);
- await init(candidate.candidate);assert.equal((await run('alarm')).status,200);
+ await init(candidate.candidate);
+ // The real persisted alarm drives the retry. Synchronize on delivery instead
+ // of racing a manually invoked alarm against workerd's scheduled event.
+ let timeout;
+ try{await Promise.race([firstReceipt.promise,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('persisted retry did not deliver')),30000);})]);}
+ finally{clearTimeout(timeout);}
+ assert(receipt?.done);assert.equal(releases,1);
+ await init(candidate.candidate);allowAck=true;assert.equal((await run('alarm')).status,200);
+ assert.equal((await run('alarm')).status,200);
  const final=await state();assert.equal(final[ticket],undefined);assert.equal(final['active-scheduled-at-194'],12345);
  assert.equal((await (await mf.getR2Bucket('PROFILE_MEDIA')).head(target)).version,first.version);
  assert.equal(puts,1);assert.equal(releases,2);assert.equal(network,0);
@@ -123,5 +116,5 @@ try{
  const before=controller.writes.length;await assert.rejects(controller.step,/LEGACY_HANDOFF_INCOMPLETE/);assert.equal(controller.writes.length,before);
  // Model an independently settled global queue in the controller fixture only.
  proof.otherWorkSettled=true;await controller.until('ON_READY_FENCED');
- console.log(JSON.stringify({candidate:candidate.candidateSha,original:candidate.originalSha,puts,releases,network,legacyTicketRecovered:true,mixedWorkHeld:true}));
+ console.log(JSON.stringify({candidate:candidate.candidateSha,original:candidate.originalSha,runtimeDate,runtimeVersion,puts,releases,network,legacyTicketRecovered:true,mixedWorkHeld:true}));
 }finally{if(mf)await mf.dispose();await rm(dir,{recursive:true,force:true});}

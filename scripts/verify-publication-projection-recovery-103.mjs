@@ -429,5 +429,54 @@ const raced=await contentRoute(actor,racedEnv,{});
 assert.equal(raced.data.outcome,'not-public');
 assert.equal(readTrack(ids[0]).title,'Concurrent title');
 assert.equal(d1.writes,beforeRace);
+// Reproduce a legacy OFF write that drops the owner receipt while the profile
+// keeps its old revision. Resume the same source and keep non-note tracks.
+const offWriter=loadRoute('syncMusicNotePublicationR2AfterMutationCore044',
+  'async function syncMusicNotePublicationR2AfterMutation(...args)',{
+    MUSIC_NOTE_PUBLICATION_R2_SCHEMA_VERSION:1,
+    readMusicNotePublicationR2Payload:async()=>shared.objects.get(ownerBundle).value,
+    writeMusicNotePublicationR2Payload:async(_env,_uid,next)=>shared.seed(ownerBundle,next),
+  });
+assert.equal((await offWriter(env,'owner','a',{status:'private',trackId:ids[0]})).ok,true);
+assert.equal(shared.objects.get(ownerBundle).value.publicationProjection103,undefined);
+for(const [bucket,key] of [[shared,sharedProfile],[local,localProfile]]){
+  const bundle=structuredClone(bucket.objects.get(key).value);
+  bundle.body.data.profile.trackCount=0;
+  assert.ok(bundle.publicationProjection103.revision>1);
+  bucket.seed(key,bundle);
+}
+sqlite.prepare('UPDATE tracks SET is_public=1,updated_at=? WHERE id=?').run(now+5,ids[0]);
+const staleRow={...readTrack(ids[0]),like_count:2};
+const attempt=target(0,'rollback-republish',0,'publish');
+const keys=[cardKey(ids[0]),sharedProfile,...['latest','popular'].map(sort=>feedKey('shared-feed-v112',sort))];
+const updateLikes=(key,bundle,count)=>{
+  const field=key===keys[0]?[bundle.card]:key===sharedProfile?bundle.body.data.items:bundle.payload.data.items;
+  if(!field.some(item=>item.id===ids[0])) field.push({id:ids[0],ownerUid:'owner'});
+  const card=field.find(item=>item.id===ids[0]);
+  card.likeCount=count;
+  card.stats={...card.stats,likeCount:count};
+  return card;
+};
+for(const count of [3,1]){
+  for(const key of keys){
+    const bundle=structuredClone(shared.objects.get(key).value);
+    updateLikes(key,bundle,count);
+    shared.seed(key,bundle);
+  }
+  await worker.reconcilePublicationProjection103(env,'shared',attempt,staleRow,receipts);
+  await worker.reconcilePublicationProjection103(env,'local',attempt,staleRow,receipts);
+  for(const key of keys){
+    const bundle=shared.objects.get(key).value;
+    const items=key===keys[0]?[bundle.card]:key===sharedProfile?bundle.body.data.items:bundle.payload.data.items;
+    const card=items.find(item=>item.id===ids[0]);
+    assert.deepEqual([card.likeCount,card.stats.likeCount],[count,count]);
+  }
+  for(const [bucket,key] of [[shared,sharedProfile],[local,localProfile]]){
+    const bundle=bucket.objects.get(key).value;
+    assert.equal(bundle.body.data.profile.trackCount,1);
+    assert.deepEqual(bundle.publicationProjection103,shared.objects.get(ownerBundle).value.publicationProjection103);
+  }
+}
+console.log('OFF_ON_PROFILE_RECEIPT_AND_448_LIKE_INTERLEAVING=PASS');
 sqlite.close();
 console.log('PUBLICATION_PROJECTION_FENCE_AND_FULL_RECOVERY_SQLITE_STORAGE_FIXTURES=PASS');

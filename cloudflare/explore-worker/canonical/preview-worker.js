@@ -22189,6 +22189,7 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
   const shared = scope === 'shared';
   const bucket = shared ? env.PROFILE_MEDIA : env.EXPLORE_CACHE;
   if (!bucket || !env.PROFILE_MEDIA) throw Error('PUBLICATION_PROJECTION_BUCKET_UNAVAILABLE');
+  let sharedCard;
   if (!shared) {
     const readProof = async () => {
       const object = await env.PROFILE_MEDIA.get(publicationStateKey429(trackId));
@@ -22203,6 +22204,7 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
         Number(proof.publicationVersion103 || 0) !== publicationVersion) {
       throw Error('PUBLICATION_SHARED_PROJECTION_PENDING');
     }
+    sharedCard = proof.card;
   }
   const sharedProfileKey = exploreSharedProfileR2Key060(ownerUid);
   const profileKey = shared ? sharedProfileKey : exploreProfileR2Key(ownerUid);
@@ -22219,10 +22221,12 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     allowNextSongApply:item.allowNextSongApply,allowFollowerSave:item.allowFollowerSave,
     profilePinned:item.profilePinned,
   };
+  let seedLikes = Number(sharedCard?.likeCount ?? sharedCard?.stats?.likeCount ?? item.stats?.likeCount ?? item.likeCount ?? 0);
+  const projectedLikes = old => old?.likeCount ?? old?.stats?.likeCount ?? seedLikes;
   const mergeItem = old => contentOnly ? mergeMusicNotePublicContent511(old,contentPatch)
     : optionsOnly && old ? {...old,...optionPatch} : {
-    ...old,...item,stats:{...old?.stats,...item.stats},
-    likeCount:Number(item.stats?.likeCount ?? item.likeCount ?? 0),
+    ...old,...item,stats:{...old?.stats,...item.stats,likeCount:projectedLikes(old)},
+    likeCount:projectedLikes(old),
   };
 
   let ownerBundle;
@@ -22240,6 +22244,8 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
         if (previous && JSON.stringify(card) === JSON.stringify(previous.card)) return previous;
         return {...previous,schemaVersion:EXPLORE_SHARED_TRACK_CARD_SCHEMA_062,trackId,card,updatedAt:Date.now()};
       },!contentOnly);
+      sharedCard = cardBundle.card;
+      seedLikes = projectedLikes(sharedCard);
       if (contentOnly) await patchMusicNoteContentCatalog511(env,cardBundle.card,claim.catalogChanged === true);
     }
     if (!contentOnly && (operation !== 'options' ||
@@ -22271,6 +22277,10 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
       const fallback = !previous && !shared && await env.PROFILE_MEDIA.get(exploreSharedFeedR2Key059(sort));
       const current = previous || (fallback && JSON.parse(await fallback.text()));
       if (!Array.isArray(current?.payload?.data?.items)) throw Error('PUBLICATION_FEED_INVALID');
+      if (operationForFeed.kind === 'publish') {
+        const existing = current.payload.data.items.find(card => sharedFeedId069(card) === trackId);
+        return sharedFeedNext069(current,sort,{...operationForFeed,item:mergeItem(existing)}) || current;
+      }
       return sharedFeedNext069(current,sort,operationForFeed) || current;
     },!shared);
   }
@@ -22283,8 +22293,15 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     let items = data.items.filter(card => getProfileTrackId019(card) !== trackId);
     if (isPublic && (existing || (!contentOnly && !optionsOnly))) items.push(mergeItem(existing));
     items = sortProfileTracks019(items).slice(0,PUBLIC_PROFILE_FIRST_VIEW_LIMIT);
-    const receipt = contentOnly ? null : receipts.readOwnerPublicationReceipt103(ownerBundle);
-    const needBaseline = receipt?.revision > 0 && !receipts.hasPublicationProfileReceipt103(previous);
+    let receipt = contentOnly ? null : receipts.readOwnerPublicationReceipt103(ownerBundle);
+    if (receipt && previous.publicationProjection103 && !receipts.hasPublicationProfileReceipt103(previous,receipt)) {
+      // A legacy writer can replace the owner snapshot between profile CAS attempts.
+      const object = await env.PROFILE_MEDIA.get(musicNotePublicationR2Key(ownerUid));
+      const current = object && JSON.parse(await object.text());
+      if (!current?.publicationProjection103?.generation) throw Error('PUBLICATION_OWNER_RECEIPT_PENDING');
+      receipt = receipts.readOwnerPublicationReceipt103(current);
+    }
+    const needBaseline = receipt?.revision > 0 && !receipts.hasPublicationProfileReceipt103(previous,receipt);
     const otherTracks = needBaseline ? await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM tracks WHERE owner_uid=? AND is_public=1 AND status='published' AND source_type IS NOT 'music_note'"
     ).bind(ownerUid).first() : null;
@@ -22315,7 +22332,7 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     return {
       schemaVersion:1,trackId,ownerUid,status:isPublic ? 'public' : 'private',publicationVersion103:publicationVersion,
       updatedAt:Math.max(Date.now(),Number(previous?.updatedAt || 0)+1),
-      ...(isPublic ? {card:mergeItem(previous?.card)} : {}),
+      ...(isPublic ? {card:sharedCard} : {}),
     };
   },!contentOnly);
   return {trackId,ownerUid,status:state.status,updatedAt:state.updatedAt};
@@ -30974,7 +30991,8 @@ async function writeExploreSharedProfile060(env, bundle) {
       }
       if (env?.SORIDRAW_CATALOG_ALL_WRITERS_READY_103 === '1' &&
           validExploreProfileR2Bundle020(stored412) && stored412.publicationProjection103 &&
-          Number(stored412.publicationProjection103.revision) > Number(candidate412.publicationProjection103?.revision || 0)) {
+          (stored412.publicationProjection103.generation !== candidate412.publicationProjection103?.generation ||
+           Number(stored412.publicationProjection103.revision) > Number(candidate412.publicationProjection103?.revision || 0))) {
         const source = candidate412.body.data;
         const settled = stored412.body.data;
         candidate412 = {

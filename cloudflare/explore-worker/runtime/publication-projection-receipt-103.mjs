@@ -17,19 +17,23 @@ export function applyOwnerPublication103(bundle, sourceId, state, version) {
   }
   const previous = Object.hasOwn(bundle.states, sourceId) ? bundle.states[sourceId] : null;
   if (previous && previous.trackId !== state.trackId) throw Error('PUBLICATION_OWNER_STATE_IDENTITY');
-  if (Number(previous?.publicationVersion103 || 0) >= version) return bundle;
+  const alreadyApplied = Number(previous?.publicationVersion103 || 0) >= version;
+  if (alreadyApplied && bundle[receiptKey]?.generation) return bundle;
+  if (alreadyApplied) state = previous;
 
   const receipt = readReceipt(bundle[receiptKey]);
   const delta = Number(state.status === 'public') - Number(previous?.status === 'public');
-  const publicNotes = receipt.publicNotes ?? Object.values(bundle.states)
+  const publicNotes = (receipt.generation ? receipt.publicNotes : null) ?? Object.values(bundle.states)
     .reduce((total,entry) => total + Number(entry?.status === 'public'),0);
   return {
     ...bundle,
-    states:{...bundle.states,[sourceId]:{...state,publicationVersion103:version}},
+    states:{...bundle.states,[sourceId]:{...state,publicationVersion103:alreadyApplied ? previous.publicationVersion103 : version}},
     itemCount:Number(bundle.itemCount ?? Object.keys(bundle.states).length) + Number(!previous),
     updatedAt:Math.max(Number(bundle.updatedAt || 0),version),
     [receiptKey]:{
-      revision:receipt.revision + 1,visibilityDelta:receipt.visibilityDelta + delta,
+      generation:receipt.generation || crypto.randomUUID(),
+      revision:(receipt.generation ? receipt.revision : 0) + 1,
+      visibilityDelta:(receipt.generation ? receipt.visibilityDelta : 0) + delta,
       publicNotes:publicNotes + delta,
     },
   };
@@ -41,24 +45,25 @@ export function readOwnerPublicationReceipt103(bundle) {
 
 // Profile count and the watermark are committed by the caller's single ETag
 // PUT. A successful but unacknowledged PUT cannot reapply its count.
-export function hasPublicationProfileReceipt103(bundle) {
-  return bundle?.[receiptKey] != null;
+export function hasPublicationProfileReceipt103(bundle, incoming) {
+  return Boolean(incoming?.generation && bundle?.[receiptKey]?.generation === incoming.generation);
 }
 
 export function projectPublicationProfileCount103(bundle, incoming, otherPublicTracks) {
   const previous = readReceipt(bundle?.[receiptKey]);
   const next = readReceipt(incoming);
-  if (previous.revision >= next.revision) return null;
+  const sameGeneration = hasPublicationProfileReceipt103(bundle,next);
+  if (sameGeneration && previous.revision >= next.revision) return null;
   const profile = bundle?.body?.data?.profile;
   if (!profile) throw Error('PUBLICATION_PROFILE_MISSING');
   const count = Number(profile.trackCount ?? profile.track_count);
   if (!Number.isSafeInteger(count) || count < 0) throw Error('PUBLICATION_PROFILE_COUNT_INVALID');
   // A rebuilt legacy profile may already contain the current canonical count.
   // Initialize from exact owner data instead of replaying the entire delta.
-  if (!hasPublicationProfileReceipt103(bundle) && !Number.isSafeInteger(otherPublicTracks)) {
+  if (!sameGeneration && !Number.isSafeInteger(otherPublicTracks)) {
     throw Error('PUBLICATION_PROFILE_BASELINE_REQUIRED');
   }
-  const trackCount = hasPublicationProfileReceipt103(bundle)
+  const trackCount = sameGeneration
     ? count + next.visibilityDelta - previous.visibilityDelta : otherPublicTracks + next.publicNotes;
   if (trackCount < 0) throw Error('PUBLICATION_PROFILE_BASELINE_MISMATCH');
   return {trackCount,[receiptKey]:next};

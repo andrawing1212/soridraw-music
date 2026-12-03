@@ -41,8 +41,10 @@ export class Scheduler extends DurableObject {
     if(u.searchParams.has('lose'))throw Error('lost committed D1 ACK');
     return response;
   }};
-  try{return Response.json(await this.ctx.blockConcurrencyWhile(()=>runOwnedLikeWave511({db,storage:this.ctx.storage,owner:grant.owner,grant,authority:{assertHeld:async()=>!u.searchParams.has('deny')},legacy})));}
-  catch(e){return Response.json({error:String(e.message)},{status:503});}
+  return this.ctx.blockConcurrencyWhile(async()=>{
+   try{return Response.json(await runOwnedLikeWave511({db,storage:this.ctx.storage,owner:grant.owner,grant,authority:{assertHeld:async()=>!u.searchParams.has('deny')},legacy}));}
+   catch(e){return Response.json({error:String(e.message)},{status:503});}
+  });
  }
 }
 export default {fetch(req,env){const owner=new URL(req.url).searchParams.has('unknown')?'unknown-fixture':'shared-like-batch';return env.SCHED.get(env.SCHED.idFromName(owner)).fetch(req);}};
@@ -70,7 +72,7 @@ try{
   await db.prepare('INSERT INTO explore_like_batches_'+x.kind+' VALUES(?,?,?,?,?)').bind(x.id,i===1?'remove-me':'user-'+i,100+i,1,JSON.stringify([{trackId:'song',liked:i!==1}])).run();
  }
  const baseline=await checkMembership();
- let response=await run('?deny');assert.equal(response.status,503);assert.equal(await state(),null);assert.deepEqual(await checkMembership(),baseline);
+ let response=await run('?deny');assert.equal(response.status,503,await response.clone().text());assert.equal(await state(),null);assert.deepEqual(await checkMembership(),baseline);
  response=await run('',{...grant,batches:ids.slice(1)});assert.equal(response.status,503);assert.equal(await state(),null);assert.deepEqual(await checkMembership(),baseline);
  response=await run('?lose');assert.equal(response.status,503);assert.match((await response.json()).error,/lost committed D1 ACK/);
  const intent=await state();assert.equal(intent.phase,'INTENT');assert.deepEqual(intent.projectionTracks,['song']);

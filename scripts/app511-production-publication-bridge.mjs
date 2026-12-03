@@ -1,7 +1,7 @@
 // Source-only candidate delta: no deployment, no cloud writes.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,writeFileSync,copyFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,copyFileSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -61,7 +61,8 @@ export async function testProductionAdapter103(activeSource,clientSource){
   const {publicationRecoveryEnv103}=await import(pathToFileURL(join(dir,'client.mjs')));
   const calls=[];
   const id=(ns,name)=>({ns,name,equals(other){return this.ns===other?.ns&&this.name===other?.name;}});
-  const namespace=ns=>({idFromName:name=>id(ns,name),get(identity){assert.equal(identity.ns,ns);return {async fetch(req){
+  const namespace=ns=>({idFromName:name=>id(ns,name),get(identity){assert.equal(identity.ns,ns);return {async fetch(input,init){
+   const req=new Request(input,init);
    const route=new URL(req.url).pathname,body=await req.json();
    calls.push({ns,name:identity.name,route,scope:body.scope});
    if(route.endsWith('/reserve'))return Response.json(body.claim);
@@ -109,3 +110,31 @@ export async function testProductionAdapter103(activeSource,clientSource){
   return {adapter,client};
  }finally{rmSync(dir,{recursive:true,force:true});}
 }
+
+async function verifyExactLiveAdapter(){
+ const token=process.env.CLOUDFLARE_API_TOKEN;
+ assert(token&&token.length>10,'TOKEN_REQUIRED');
+ const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers';
+ const pre='soridraw-explore-preview',prod='soridraw-explore-api';
+ const prePin='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',prodPin='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
+ const get=async path=>{
+  const res=await fetch(root+path,{method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(30000)});
+  assert(res.ok,'CF_GET_HTTP_'+res.status);
+  const j=await res.json();assert(j.success===true&&j.result,'CF_GET_RESPONSE');return j.result;
+ };
+ const active=async(name,pin)=>{
+  const v=(await get('/scripts/'+name+'/deployments?per_page=1')).deployments?.[0]?.versions;
+  assert(v?.length===1&&v[0].version_id===pin&&Number(v[0].percentage)===100,'ACTIVE_VERSION_DRIFT');
+ };
+ await Promise.all([active(pre,prePin),active(prod,prodPin)]);
+ const bundle=await get('/workers/'+prod+'/versions/'+prodPin+'?include=modules');
+ const matches=bundle.modules?.filter(m=>m.name==='release-shared-like-scheduler.mjs');
+ assert.equal(matches?.length,1,'ACTIVE_ADAPTER_MODULE_HOLD');
+ const source=Buffer.from(matches[0].content_base64,'base64').toString('utf8');
+ // Test errors contain only local synthetic inputs. Do not log live source or token.
+ try{await testProductionAdapter103(source,readFileSync('cloudflare/explore-worker/runtime/publication-recovery-client-103.mjs','utf8'));}
+ catch(e){console.error('SYNTHETIC_FIXTURE_FAILURE',e?.name,e?.stack?.split('\n').filter(x=>x.includes('app511-production-publication-bridge.mjs')).slice(0,4).join('\n'));throw Error('LOCAL_BRIDGE_FIXTURE_HOLD');}
+ await Promise.all([active(pre,prePin),active(prod,prodPin)]);
+ console.log('APP511_TARGETED_PRODUCTION_BRIDGE=COMPLETE;RELEASE=HOLD;CLOUD_WRITES=0');
+}
+if(process.argv[2]==='--verify-live')await verifyExactLiveAdapter();

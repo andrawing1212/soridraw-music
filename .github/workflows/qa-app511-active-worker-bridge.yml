@@ -3,7 +3,7 @@ on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/prepare-app511-active-worker-bridge.mjs
+      - scripts/app511-production-publication-bridge.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
   prepare:
     if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,26 +23,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Exact source and local-only checks
-        shell: bash
+      - name: Exact scope and syntax
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 883d66fd99489e1fff46f72c29596fddba3b9763
+          test "$(git rev-parse HEAD^)" = 9ccb233c4046fda8681ab3a16985b79b714de355
           git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a HEAD -- cloudflare/explore-worker
-          node --check scripts/prepare-app511-active-worker-bridge.mjs
-          node scripts/prepare-app511-active-worker-bridge.mjs --self-test
-          mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-old-bundle" "$RUNNER_TEMP/app511-new-bundle"
-          git archive 7be07013f9dfa34762e9a74da0e70668f39e364f cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-old"
-          cd cloudflare/explore-worker
-          npm install --no-audit --no-fund --package-lock=false
-          wrangler="$PWD/node_modules/wrangler/bin/wrangler.js"
-          node "$wrangler" deploy --config canonical/wrangler.preview.jsonc --dry-run --outdir "$RUNNER_TEMP/app511-new-bundle"
-          cd "$RUNNER_TEMP/app511-old/cloudflare/explore-worker"
-          node "$wrangler" deploy --config canonical/wrangler.preview.jsonc --dry-run --outdir "$RUNNER_TEMP/app511-old-bundle"
-          test -f "$RUNNER_TEMP/app511-old-bundle/preview-entry.js"
-          test -f "$RUNNER_TEMP/app511-new-bundle/preview-entry.js"
-      - name: Compare exact active source and attempt reversible local composition
+          node --check scripts/app511-production-publication-bridge.mjs
+      - name: Verify only corrected synthetic routing against pinned live adapter
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          node --experimental-vm-modules scripts/prepare-app511-active-worker-bridge.mjs "$RUNNER_TEMP/app511-old-bundle/preview-entry.js" "$RUNNER_TEMP/app511-new-bundle/preview-entry.js"
+        run: node scripts/app511-production-publication-bridge.mjs --verify-live

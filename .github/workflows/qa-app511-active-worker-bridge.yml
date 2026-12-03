@@ -1,10 +1,10 @@
-name: APP511 existing public signal receipt integration (isolated)
+name: APP511 exact global handoff evidence gate (isolated)
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/app511-owned-075-signal.mjs
-      - scripts/verify-app511-owned-075-signal.mjs
+      - scripts/app511-worker-release-controller.mjs
+      - scripts/verify-app511-global-handoff-evidence.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -23,7 +23,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify only new signal receipt integration
+      - name: Verify only global handoff evidence gate
         run: |
-          npm install --prefix "$RUNNER_TEMP/app511-tools" --no-audit --no-fund typescript@5.8.3
-          APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-tools/package.json" node scripts/verify-app511-owned-075-signal.mjs
+          node scripts/verify-app511-global-handoff-evidence.mjs

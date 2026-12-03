@@ -103,6 +103,32 @@ function nextCommand(s){
 // durable admission fence; reopening writers is an external handoff.
 // The trusted inventory port must cover all writers, queues, in-flight events
 // and namespaces under the same held fence. A single DO receipt is insufficient.
+// Exact inventory and receipts from a trusted, continuously fenced port.
+// These are structural evidence checks, NOT proof of an actual live fence.
+// Each category, including an empty category, needs a sealed inventory digest.
+const GLOBAL_WORK_511=['aggregate035-066-069','user075','public-window416-448','track-catalog103','publication103','other-inflight'];
+export function globalHandoffEvidence511(proof,attempt,digest,fenceId){
+ const g=proof?.globalWork;
+ if(!g||g.attempt!==attempt||g.planDigest!==digest||g.fenceId!==fenceId||!Array.isArray(g.scopes)||!Array.isArray(g.receipts)||g.scopes.length!==GLOBAL_WORK_511.length)return null;
+ const categories=new Set(GLOBAL_WORK_511),expected=new Map();
+ for(const s of g.scopes){
+  if(!categories.delete(s?.kind)||!HEX.test(s.inventoryDigest)||!Array.isArray(s.work)||s.work.length>10000)return null;
+  for(const w of s.work){
+   if(!HEX.test(w?.identity)||!HEX.test(w?.obligationDigest)||expected.has(w.identity))return null;
+   expected.set(w.identity,{kind:s.kind,obligationDigest:w.obligationDigest});
+  }
+ }
+ if(g.receipts.length!==expected.size)return null;
+ for(const r of g.receipts){
+  const w=expected.get(r?.identity);
+  if(!w||r.kind!==w.kind||r.obligationDigest!==w.obligationDigest||r.done!==true||!HEX.test(r.effect))return null;
+  // A 075 D1 or R2 intermediate checkpoint is not a signal receipt.
+  if(r.kind==='user075'&&r.phase!=='SIGNAL_VERIFIED')return null;
+  if(r.kind!=='user075'&&r.phase!=='SETTLED_VERIFIED')return null;
+  expected.delete(r.identity);
+ }
+ return hash({attempt,digest,fenceId,scopes:g.scopes.map(s=>({kind:s.kind,inventoryDigest:s.inventoryDigest,work:[...s.work].sort((a,b)=>a.identity.localeCompare(b.identity))})).sort((a,b)=>a.kind.localeCompare(b.kind)),receipts:[...g.receipts].sort((a,b)=>a.identity.localeCompare(b.identity))});
+}
 export function verifyLegacyHandoff511(proof,attempt,digest,fenceId){
  if(!proof||proof.attempt!==attempt||proof.planDigest!==digest||proof.fenceId!==fenceId||
     proof.inventoryClosed!==true||proof.externalWritersFenced!==true||proof.otherWorkSettled!==true||
@@ -140,7 +166,13 @@ export function createController511({plan,digest,ports,fixture=false}){
     // equivalent proof is allowed; dropping or replacing a receipt is not.
     // This is continuity of the trusted port's evidence, not proof that
     // actual external writers are fenced.
-    handoffDigest=hash(proof.receipts.map(r=>({identity:r.identity,effect:r.effect})).sort((a,b)=>a.identity.localeCompare(b.identity)));
+    // Previous synthetic fixture cases remain reusable; a real controller
+    // or any fixture providing globalWork must pass the new exact inventory.
+    // Never let the former otherWorkSettled boolean authorize real ON.
+    const globalDigest=(!fixture||proof.globalWork!==undefined)?globalHandoffEvidence511(proof,s.attempt,digest,f.id):null;
+    require(fixture&&proof.globalWork===undefined||globalDigest,'GLOBAL_HANDOFF_INCOMPLETE');
+    const curated=proof.receipts.map(r=>({identity:r.identity,effect:r.effect})).sort((a,b)=>a.identity.localeCompare(b.identity));
+    handoffDigest=globalDigest?hash({curated,globalDigest}):hash(curated);
     require(!s.legacyHandoffDigest||s.legacyHandoffDigest===handoffDigest,'LEGACY_HANDOFF_DRIFT');
     require(s.legacyHandoffDigest||(!s.pending&&!s.everOnIntent),'LEGACY_HANDOFF_UNPINNED');
    }

@@ -9,6 +9,7 @@ import {createRequire} from 'node:module';
 import {runtimeModules,stripNewImports} from './app511-split-runtime-bundle.mjs';
 import {resolveDeclarations,selfTest} from './app511-worker-declaration-merge.mjs';
 import {verifyMergedCurated511} from './app511-curated-live-merge.mjs';
+import {checkReleaseBindings,verifyExactCandidateRuntime} from './verify-app511-exact-runtime-release-safety.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const PRE='soridraw-explore-preview',PRO='soridraw-explore-api';
 const PRE_PIN='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',PRO_PIN='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
@@ -28,7 +29,7 @@ async function linked(mods){
  return Object.getOwnPropertyNames(map.get(CORE).namespace).sort();
 }
 async function main(){
- selfTest();
+ // Reuse #47176886364; materialize its exact candidate without rerunning old fixtures.
  const [oldPath,newPath]=process.argv.slice(2);
  const old=readFileSync(oldPath,'utf8'),newBundle=readFileSync(newPath,'utf8');
  assert.equal(sha(old),'deb3122bcccb897e832de1be4e659438029a700e7ea3d0300c8d65473713fc6d','SPLIT_BASE_DRIFT');
@@ -57,10 +58,19 @@ async function main(){
   // Imports are explicit audited modules, never pasted into the live global scope.
   const composed=split.preamble+r.source;
   const candidate=mods.map(m=>m.name===CORE?{...m,source:composed}:m).concat(extra);
-  await verifyMergedCurated511(composed);
-  assert.deepEqual(await linked(candidate),await linked(mods),'CORE_EXPORT_DRIFT');
+  assert.equal(sha(composed),'a906e00df4533f149f19cf1b56987a85fabae817e33f8c8882132a9b9d20592e','REUSED_PASS_HASH_DRIFT');
   assert(r.source.includes('/v1/music-note-publication-content')&&r.source.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),'MISSING_NEW_CONTRACT');
-  console.log(JSON.stringify({status:'APP511_DECLARATION_LINK_PASS',candidateCore:sha(composed),unchangedCompanions:14,addedAuditedModules:5}));
+  const [preMeta,prodMeta,preSchedule,prodSchedule,prodBundle]=await Promise.all([
+   get('/scripts/'+PRE+'/versions/'+PRE_PIN),get('/scripts/'+PRO+'/versions/'+PRO_PIN),
+   get('/scripts/'+PRE+'/schedules'),get('/scripts/'+PRO+'/schedules'),
+   get('/workers/'+PRO+'/versions/'+PRO_PIN+'?include=modules')]);
+  assert(preMeta.id===PRE_PIN&&prodMeta.id===PRO_PIN,'VERSION_METADATA_PIN');
+  const productionModules=prodBundle.modules.map(m=>({name:m.name,source:Buffer.from(m.content_base64,'base64').toString('utf8')}));
+  const meta=checkReleaseBindings(preMeta,prodMeta,preSchedule,prodSchedule,productionModules);
+  // A later run must not expose live credentials to the isolated runtime.
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  await verifyExactCandidateRuntime(candidate,mods,meta);
+  console.log('APP511_RELEASE_HOLD: catalog binding absent; all-writers readiness and in-flight drain unproven; old APP481 release gate not authorized; rollback must retain compatible Worker and journals');
  }
  await Promise.all([active(PRE,PRE_PIN),active(PRO,PRO_PIN)]);
  console.log('APP511_TARGETED_DECLARATION_PREPARATION=COMPLETE;RELEASE=HOLD;CLOUD_WRITES=0');

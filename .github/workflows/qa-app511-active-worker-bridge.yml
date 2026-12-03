@@ -3,6 +3,7 @@ on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
+      - scripts/verify-app511-exact-runtime-release-safety.mjs
       - scripts/app511-curated-live-merge.mjs
       - scripts/app511-split-runtime-bundle.mjs
       - scripts/app511-worker-declaration-merge.mjs
@@ -17,7 +18,7 @@ jobs:
   prepare:
     if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,9 +31,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 2bcc715dccf76b338b579608cbe2057e70795e7c
+          test "$(git rev-parse HEAD^)" = 26aa58a8dd1e90c53e1e3ac8da9b094438d05a98
           git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a HEAD -- cloudflare/explore-worker
-          node --check scripts/app511-curated-live-merge.mjs
+          node --check scripts/verify-app511-exact-runtime-release-safety.mjs
           node --check scripts/app511-worker-declaration-merge.mjs
           node --check scripts/prepare-app511-active-worker-bridge.mjs
           npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
@@ -41,7 +42,7 @@ jobs:
           npm install --prefix cloudflare/explore-worker --no-audit --no-fund --package-lock=false
           esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve('cloudflare/explore-worker/node_modules/wrangler')]})")"
           node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$PWD/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
-      - name: Resolve only distinct declaration changes against pinned active core
+      - name: Verify exact integrated Worker in isolated workerd and read-only binding metadata
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |

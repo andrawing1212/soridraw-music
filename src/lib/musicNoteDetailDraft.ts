@@ -352,11 +352,15 @@ export const acknowledgeMusicNoteDraftSettlement=async(uid:string,sourceId:strin
   });
 };
 // The write-ahead marker is committed before the first network POST.
-// If the response is lost and neither ACK store has evidence, do not replay.
+// A lost ACK may resume only the exact existing content-only obligation;
+// never reset or replay the canonical original mutation.
 export const beginMusicNoteDraftPublication=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>
   withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
     const receipt:MusicNoteDraftSettlement|undefined=await requestValue(store.get(settlementKeyFor(uid,sourceId)));
-    if(!receipt||receipt.ownerUid!==uid||receipt.sourceId!==sourceId||receipt.attemptId!==attemptId||receipt.state==='rejected'||!receipt.publicationPending||withRejectionProof(receipt)?.publicationStage)return 'conflict';
+    if(!receipt||receipt.ownerUid!==uid||receipt.sourceId!==sourceId||receipt.attemptId!==attemptId||receipt.state==='rejected'||!receipt.publicationPending)return 'conflict';
+    const stage=withRejectionProof(receipt)?.publicationStage;
+    if(stage==='done')return 'conflict';
+    if(stage==='started')return 'stored';
     store.put({...receipt,publicationStage:'started'});
     return 'stored';
   });

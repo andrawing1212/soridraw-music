@@ -777,11 +777,13 @@ type MusicNotePublicationSettlementHooks = { beforeSend: () => Promise<void>; co
 export const refreshExploreMusicNotePublicationContent428 = async (
   user: User,
   sourceId: string,
-  currentState: ExploreMusicNotePublicationState,
+  currentState: ExploreMusicNotePublicationState | null,
   settlement: MusicNotePublicationSettlementHooks,
 ): Promise<void> => {
   const normalizedSourceId = String(sourceId || '').trim();
-  if (!normalizedSourceId || !currentState.registered || currentState.status !== 'public') {
+  // null is the exact journaled recovery path. Server canonical visibility
+  // remains authoritative; this endpoint cannot publish or change options.
+  if (!normalizedSourceId || (currentState !== null && (!currentState.registered || currentState.status !== 'public'))) {
     throw new ExploreApiError('PUBLICATION_CONTENT_STATE_REQUIRED', '공개곡 갱신 대상을 확인하지 못했습니다.');
   }
   const trackId = getMusicNoteTrackId(user.uid, normalizedSourceId);
@@ -803,7 +805,7 @@ export const refreshExploreMusicNotePublicationContent428 = async (
         (error.status === 403 && error.code === 'AUTHENTICATION_REQUIRED') ||
         (error.status === 404 && ['NOT_FOUND','SOURCE_TRACK_NOT_FOUND'].includes(error.code)) ||
         (error.status === 409 && error.code === 'PUBLICATION_CONTENT_CONFLICT') ||
-        (error.status === 503 && error.code === 'CURATED_REPAIR_PREFLIGHT_REQUIRED_468')
+        (error.status === 503 && ['CURATED_REPAIR_PREFLIGHT_REQUIRED_468','TRACK_CATALOG_WRITER_CUTOVER_REQUIRED'].includes(error.code))
       )))) await settlement.rejected();
     throw error;
   }

@@ -226,7 +226,7 @@ async function refreshCuratedShared466(request, env, ctx, forceTrackIds = []) {
     env, (id) => resolveSharedCuratedTrack466(request, env, ctx, id),
     { forceTrackIds },
   );
-  if (result.ok) await clearCuratedSharedEdge466(new URL(request.url));
+  if (result.ok && result.unchanged !== true) await clearCuratedSharedEdge466(new URL(request.url));
   return result;
 }
 
@@ -899,6 +899,7 @@ async function syncCuratedPublicationResults307(request, env, results, ctx) {
         if (Object.prototype.hasOwnProperty.call(track, key)) content[key] = track[key];
       }
       projectedTrack20261128 = { ...previous.track, ...content };
+      if (JSON.stringify(projectedTrack20261128) === JSON.stringify(previous.track)) continue;
     }
     const previousCount20261128 = previous?.track?.likeCount ?? previous?.track?.stats?.likeCount;
     if (result?.directMetadata20261128 === true && Number.isSafeInteger(previousCount20261128) && previousCount20261128 >= 0) {

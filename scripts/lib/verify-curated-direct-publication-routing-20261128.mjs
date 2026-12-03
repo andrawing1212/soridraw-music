@@ -79,6 +79,9 @@ export async function verifyCuratedDirectPublicationRouting(source) {
     assert.equal(content.saved.payload.data.items[0].track.title,'new');
     assert.equal(content.saved.payload.data.items[0].track.likeCount,7);
     assert.equal(content.saved.payload.data.items[0].track.coverUrl,'cover');
+    const unchanged=await run({path:'/v1/music-note-publication-content',shadow:false,
+      responseData:{trackId:id,contentOnly:true,outcome:'unchanged',snapshotItem:{...old}}});
+    assert.equal(unchanged.saved,null);assert.deepEqual(unchanged.calls,['base']);
     const skipped=await run({path:'/v1/music-note-publication-content',shadow:false,
       responseData:{trackId:id,contentOnly:true,outcome:'not-public'}});
     assert.equal(skipped.saved,null);assert.deepEqual(skipped.calls,['base']);

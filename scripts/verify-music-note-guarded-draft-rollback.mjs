@@ -79,7 +79,7 @@ export function createPage(uid){
   await hooks.beforeSend();publicationCalls++;
   if(publicationRejected){await hooks.rejected();throw Error('synthetic definite SOURCE_ACCESS_DENIED');}
   if(privateBeforeProjection){publicSong=false;await hooks.confirmed();return;}
-  if(!publicSong)throw Error('unexpected private request');
+  if(!publicSong){if(state===null){await hooks.confirmed();return;}throw Error('unexpected private request');}
   localStorage.setItem('qa-public:'+JSON.stringify([uid,id]),JSON.stringify(canonical(id)));
   if(publicationUnknown)throw Error('synthetic lost network response after public update');
   await hooks.confirmed();return state;
@@ -550,8 +550,8 @@ try{
  });
  assert.equal(becamePrivate.state.canonicalCalls,1);assert.equal(becamePrivate.state.publicationCalls,1);assert.equal(becamePrivate.canonical.lyrics.korean,'private stays private');assert.equal(becamePrivate.public,null);assert.equal(becamePrivate.local.settlement,undefined);
  console.log('PUBLIC_TO_PRIVATE_DURING_CONTENT_SETTLEMENT=PASS');
- // Lost server response is not permission to repeat a POST. The durable
- // started marker remains even if both local ACK stores are unavailable.
+ // A lost response leaves the durable started marker. Reopening resumes
+ // only the content-only endpoint, never the canonical original mutation.
  const unknown=await page.evaluate(async()=>{
   const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='projection-unknown-qa',a=createPage(uid);a.publicSong(true);a.publicationUnknown(true);
   await a.open('A');await a.queue('A',{lyrics:{korean:'unknown ack'}},JSON.stringify({korean:'initial'}));await a.flush('manual','A');
@@ -563,7 +563,7 @@ try{
   const {createPage}=await import('/page.js'),n=await import('/new.js'),uid='projection-unknown-qa',a=createPage(uid);a.publicSong(true);
   await a.open('A');return {state:a.stats('A'),local:await n.inspectMusicNoteDetailDraft(uid,'A')};
  });
- assert.equal(heldProjection.state.publicationCalls,0);assert.equal(heldProjection.local.settlement.publicationPending,true);assert.equal(heldProjection.state.refresh,true);
+ assert.equal(heldProjection.state.canonicalCalls,0);assert.equal(heldProjection.state.publicationCalls,1);assert.equal(heldProjection.state.publicationReads,0);assert.equal(heldProjection.local.settlement,undefined);
  console.log('FRESH_PUBLICATION_STATE_AND_DURABLE_NO_DUPLICATE_POST=PASS');
  console.log('PUBLICATION_ACK_FAILURE_AND_DURABLE_REJECTION_RESTORE=PASS');
  console.log('ACTUAL_PAGE_CALLBACKS_ABA_OTHER_TAB_REOPEN_AND_OTHER_SONG_ADMISSION=PASS; SYNTHETIC_CANONICAL_AND_UI_ADAPTER; REAL_INDEXEDDB');

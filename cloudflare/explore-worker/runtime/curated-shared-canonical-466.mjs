@@ -128,6 +128,11 @@ export async function reconcileCuratedShared466(env, resolveTrack, {
     if (before.snapshot && !forced.size && matchesCanonicalCurated466(rows, before.snapshot))
       return { ok: true, snapshot: before.snapshot, object: before.object, unchanged: true, reads: attempt + 1 };
     const next = await buildSnapshot466(rows, resolveTrack, before.snapshot, forced);
+    // Forced reconciliation can confirm identical materialized content without
+    // creating another shared revision or invalidating an unchanged edge key.
+    if (before.snapshot && matchesCanonicalCurated466(rows, before.snapshot) &&
+        JSON.stringify(next.payload) === JSON.stringify(before.snapshot.payload))
+      return { ok: true, snapshot: before.snapshot, object: before.object, unchanged: true, reads: attempt + 1 };
     const onlyIf = before.object
       ? { etagMatches: String(before.object.etag || '').trim() }
       : new Headers({ 'If-None-Match': '*' });

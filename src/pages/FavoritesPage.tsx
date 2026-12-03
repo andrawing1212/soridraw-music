@@ -1981,10 +1981,12 @@ export default function FavoritesPage({
     }
     // Only actual metadata edits or their explicit recovery spend this exact
     // read; stale local private/public options can never certify completion.
-    const publicationState=await getExploreMusicNotePublicationStateForSettlement(user,sourceId);
+    // Recover only the exact existing content obligation. A missing public
+    // projection cannot prove that the canonical row has become private.
+    const recoveringProjection=local.settlement.publicationStage==='started';
+    const publicationState=recoveringProjection?null:await getExploreMusicNotePublicationStateForSettlement(user,sourceId);
     if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
-    if(publicationState.status==='public'&&publicationState.registered){
-      if(local.settlement.publicationStage==='started')throw new Error('music-note-publication-outcome-unresolved');
+    if(recoveringProjection||(publicationState?.status==='public'&&publicationState.registered)){
       await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState,{
         beforeSend:async()=>{
           if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');

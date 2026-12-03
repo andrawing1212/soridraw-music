@@ -1,0 +1,30 @@
+{
+  "name": "soridraw-qa-app511-handoff",
+  "account_id": "b60fcd62c679c64db19f0b0e0c2f3429",
+  "main": "./experiments/app511-qa-handoff-entry.mjs",
+  "compatibility_date": "2026-08-28",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "APP511_QA_DO",
+        "class_name": "App511QaHandoff"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "app511-qa-v1",
+      "new_sqlite_classes": [
+        "App511QaHandoff"
+      ]
+    }
+  ]
+}

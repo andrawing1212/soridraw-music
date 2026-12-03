@@ -22168,7 +22168,7 @@ async function mutatePublicationObject103(bucket, key, transform, create = false
     if (!object && !create) throw Error('PUBLICATION_PROJECTION_OBJECT_UNAVAILABLE');
     if (object && !object.etag) throw Error('PUBLICATION_PROJECTION_ETAG_UNAVAILABLE');
     const previous = object ? JSON.parse(await object.text()) : null;
-    const next = await transform(previous);
+    const next = await transform(previous,object);
     if (next === previous) return previous;
     const saved = await bucket.put(key,JSON.stringify(next),{
       onlyIf:object ? {etagMatches:object.etag} : {etagDoesNotMatch:'*'},
@@ -22190,6 +22190,15 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
   const bucket = shared ? env.PROFILE_MEDIA : env.EXPLORE_CACHE;
   if (!bucket || !env.PROFILE_MEDIA) throw Error('PUBLICATION_PROJECTION_BUCKET_UNAVAILABLE');
   let sharedCard;
+  const cardKey = exploreSharedTrackCardKey062(trackId);
+  const readCurrentCard = async () => {
+    const object = await env.PROFILE_MEDIA.get(cardKey);
+    const current = object && JSON.parse(await object.text()).card;
+    if (!object?.etag || current?.id !== trackId || current.ownerUid !== ownerUid) {
+      throw Error('PUBLICATION_PROJECTION_CARD_UNAVAILABLE');
+    }
+    return {card:current,etag:object.etag};
+  };
   if (!shared) {
     const readProof = async () => {
       const object = await env.PROFILE_MEDIA.get(publicationStateKey429(trackId));
@@ -22222,7 +22231,7 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     profilePinned:item.profilePinned,
   };
   let seedLikes = Number(sharedCard?.likeCount ?? sharedCard?.stats?.likeCount ?? item.stats?.likeCount ?? item.likeCount ?? 0);
-  const projectedLikes = old => old?.likeCount ?? old?.stats?.likeCount ?? seedLikes;
+  const projectedLikes = old => shared ? old?.likeCount ?? old?.stats?.likeCount ?? seedLikes : seedLikes;
   const mergeItem = old => contentOnly ? mergeMusicNotePublicContent511(old,contentPatch)
     : optionsOnly && old ? {...old,...optionPatch} : {
     ...old,...item,stats:{...old?.stats,...item.stats,likeCount:projectedLikes(old)},
@@ -22231,7 +22240,6 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
 
   let ownerBundle;
   if (shared) {
-    const cardKey = exploreSharedTrackCardKey062(trackId);
     if (!isPublic) {
       if (await bucket.head(cardKey)) await bucket.delete(cardKey);
     } else {
@@ -22273,13 +22281,39 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     : {kind:'publish',trackId,item:{...item,likeCount:Number(item.stats?.likeCount || 0)}};
   for (const sort of ['latest','popular']) {
     const key = shared ? exploreSharedFeedR2Key059(sort) : exploreFeedR2Key(sort);
-    await mutatePublicationObject103(bucket,key,async previous => {
+    await mutatePublicationObject103(bucket,key,async (previous,object) => {
       const fallback = !previous && !shared && await env.PROFILE_MEDIA.get(exploreSharedFeedR2Key059(sort));
       const current = previous || (fallback && JSON.parse(await fallback.text()));
       if (!Array.isArray(current?.payload?.data?.items)) throw Error('PUBLICATION_FEED_INVALID');
       if (operationForFeed.kind === 'publish') {
         const existing = current.payload.data.items.find(card => sharedFeedId069(card) === trackId);
-        return sharedFeedNext069(current,sort,{...operationForFeed,item:mergeItem(existing)}) || current;
+        if (!shared && sort === 'popular') {
+          // 448 owns the exact shared top page, including the displaced last item.
+          const authority = previous && await env.PROFILE_MEDIA.get(exploreSharedFeedR2Key059(sort));
+          const ranked = previous ? authority && JSON.parse(await authority.text()) : current;
+          if (!Array.isArray(ranked?.payload?.data?.items)) throw Error('PUBLICATION_FEED_INVALID');
+          return JSON.stringify(current.payload.data) === JSON.stringify(ranked.payload.data)
+            ? current : {...current,payload:{...current.payload,data:ranked.payload.data},updatedAt:Date.now()};
+        }
+        if (!existing) {
+          const {card} = await readCurrentCard();
+          seedLikes = Number(card.likeCount ?? card.stats?.likeCount ?? 0);
+        }
+        const next = sharedFeedNext069(current,sort,{...operationForFeed,item:mergeItem(existing)});
+        if (next && sort === 'popular' && !existing && (current.payload.data.items.length >= EXPLORE_R2_FEED_LIMIT ||
+            object?.customMetadata?.stage416Public === '1')) {
+          // Reuse 448's indexed ordering when a publication would displace a
+          // member of a full page. The surrounding ETag fences a later release.
+          const ranked = await env.DB.prepare(`
+            SELECT 1 AS present FROM (
+              SELECT d.id FROM explore_derived_tracks AS d INDEXED BY idx_explore_rank_popular
+              JOIN tracks AS c ON c.id=d.id WHERE c.is_public=1 AND c.status='published'
+              ORDER BY d.likes DESC,d.published_at DESC,d.id DESC LIMIT 40
+            ) WHERE id=?
+          `).bind(trackId).first();
+          if (!ranked) return current;
+        }
+        return next || current;
       }
       return sharedFeedNext069(current,sort,operationForFeed) || current;
     },!shared);
@@ -22291,7 +22325,13 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     const data = previous.body.data;
     const existing = data.items.find(card => getProfileTrackId019(card) === trackId);
     let items = data.items.filter(card => getProfileTrackId019(card) !== trackId);
-    if (isPublic && (existing || (!contentOnly && !optionsOnly))) items.push(mergeItem(existing));
+    if (isPublic && (existing || (!contentOnly && !optionsOnly))) {
+      if (!existing) {
+        const {card} = await readCurrentCard();
+        seedLikes = Number(card.likeCount ?? card.stats?.likeCount ?? 0);
+      }
+      items.push(mergeItem(existing));
+    }
     items = sortProfileTracks019(items).slice(0,PUBLIC_PROFILE_FIRST_VIEW_LIMIT);
     let receipt = contentOnly ? null : receipts.readOwnerPublicationReceipt103(ownerBundle);
     if (receipt && previous.publicationProjection103 && !receipts.hasPublicationProfileReceipt103(previous,receipt)) {
@@ -22324,18 +22364,30 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
   },!shared);
 
   if (!shared) return null;
-  const state = await mutatePublicationObject103(bucket,publicationStateKey429(trackId),previous => {
-    if (previous && (previous.trackId !== trackId || previous.ownerUid !== ownerUid)) {
-      throw Error('PUBLICATION_PROJECTION_STATE_IDENTITY');
+  // The state object and card have different ETags. Validate the exact card
+  // after committing its snapshot; a concurrent 448 write retries only state.
+  for (let retry = 0; retry < 6; retry++) {
+    let snapshot;
+    const state = await mutatePublicationObject103(bucket,publicationStateKey429(trackId),async previous => {
+      if (previous && (previous.trackId !== trackId || previous.ownerUid !== ownerUid)) {
+        throw Error('PUBLICATION_PROJECTION_STATE_IDENTITY');
+      }
+      const version = Number(previous?.publicationVersion103 || 0);
+      if (version > publicationVersion) return previous;
+      snapshot = isPublic ? await readCurrentCard() : null;
+      if (version === publicationVersion && (!isPublic ||
+          JSON.stringify(previous.card) === JSON.stringify(snapshot.card))) return previous;
+      return {
+        schemaVersion:1,trackId,ownerUid,status:isPublic ? 'public' : 'private',publicationVersion103:publicationVersion,
+        updatedAt:Math.max(Date.now(),Number(previous?.updatedAt || 0)+1),
+        ...(snapshot ? {card:snapshot.card} : {}),
+      };
+    },!contentOnly);
+    if (!snapshot || (await bucket.head(cardKey))?.etag === snapshot.etag) {
+      return {trackId,ownerUid,status:state.status,updatedAt:state.updatedAt};
     }
-    if (Number(previous?.publicationVersion103 || 0) >= publicationVersion) return previous;
-    return {
-      schemaVersion:1,trackId,ownerUid,status:isPublic ? 'public' : 'private',publicationVersion103:publicationVersion,
-      updatedAt:Math.max(Date.now(),Number(previous?.updatedAt || 0)+1),
-      ...(isPublic ? {card:sharedCard} : {}),
-    };
-  },!contentOnly);
-  return {trackId,ownerUid,status:state.status,updatedAt:state.updatedAt};
+  }
+  throw Error('PUBLICATION_PROJECTION_CONTENTION');
 }
 
 async function publicationRun103(env, recovery, claims, statement) {

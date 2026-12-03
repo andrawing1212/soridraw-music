@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {materializePublicLikeProjection416} from '../cloudflare/explore-worker/runtime/public-like-projection-416.mjs';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import worker from '../cloudflare/explore-worker/canonical/preview-worker.js';
@@ -478,5 +479,71 @@ for(const count of [3,1]){
   }
 }
 console.log('OFF_ON_PROFILE_RECEIPT_AND_448_LIKE_INTERLEAVING=PASS');
+// Pause publication after its card read, let the real 448 projector complete
+// the entire release, then resume with the obsolete 3-like canonical row.
+sqlite.exec('CREATE TABLE explore_derived_tracks(id TEXT PRIMARY KEY,likes INTEGER,published_at INTEGER); CREATE INDEX idx_explore_rank_popular ON explore_derived_tracks(likes DESC,published_at DESC,id DESC)');
+const competitors=Array.from({length:40},(_,index)=>({
+  id:'competitor-'+String(index).padStart(2,'0'),ownerUid:'other',publishedAt:1,likeCount:2,stats:{likeCount:2},
+})).reverse();
+for(const other of competitors){
+  sqlite.prepare("INSERT INTO tracks(id,is_public,status) VALUES(?,1,'published')").run(other.id);
+  sqlite.prepare('INSERT INTO explore_derived_tracks VALUES(?,2,1)').run(other.id);
+  shared.seed(cardKey(other.id),{trackId:other.id,card:other});
+}
+sqlite.prepare('INSERT INTO explore_derived_tracks VALUES(?,1,1)').run(ids[0]);
+sqlite.prepare('INSERT OR REPLACE INTO track_stats(track_id,like_count,updated_at) VALUES(?,1,?)').run(ids[0],now+7);
+for(const key of keys){
+  const bundle=structuredClone(shared.objects.get(key).value);
+  const card=updateLikes(key,bundle,3);
+  if(key===keys[3])bundle.payload.data.items=[card,...competitors.slice(0,39)];
+  shared.seed(key,bundle);
+}
+const normalGet=shared.get.bind(shared);
+let released=false;
+shared.get=async key=>{
+  if(!released && key===ownerBundle){
+    released=true;
+    const result=await materializePublicLikeProjection416({db:d1,r2:shared,trackIds:[ids[0]]});
+    assert.equal(result.r2Writes,4);
+  }
+  return normalGet(key);
+};
+const observed={...staleRow,updated_at:now+8,like_count:3};
+await worker.reconcilePublicationProjection103(env,'shared',attempt,observed,receipts);
+await worker.reconcilePublicationProjection103(env,'local',attempt,observed,receipts);
+assert.equal(released,true);
+for(const [bucket,kind,profileKey] of [[shared,'shared-feed-v112',sharedProfile],[local,'feed-v1',localProfile]]){
+  const ranked=bucket.objects.get(feedKey(kind,'popular')).value.payload.data.items;
+  assert.deepEqual(ranked.map(card=>card.id),competitors.map(card=>card.id));
+  const latest=bucket.objects.get(feedKey(kind,'latest')).value.payload.data.items;
+  const items=bucket.objects.get(profileKey).value.body.data.items;
+  for(const list of [latest,items]){
+    const card=list.find(card=>card.id===ids[0]);
+    assert.deepEqual([card.likeCount,card.stats.likeCount],[1,1]);
+  }
+}
+for(const key of [cardKey(ids[0]),stateKey(ids[0])]){
+  const card=shared.objects.get(key).value.card;
+  assert.deepEqual([card.likeCount,card.stats.likeCount],[1,1]);
+}
+// While the bounded rank still excludes the target, a card count alone
+// must not evict the last member. Also lose the card ETag during state PUT.
+const originalPut=shared.put.bind(shared);
+let stateRace=false;
+const setCardCount=count=>{
+  const bundle=structuredClone(shared.objects.get(keys[0]).value);
+  updateLikes(keys[0],bundle,count);
+  shared.seed(keys[0],bundle);
+};
+setCardCount(3);
+shared.put=async (key,...args)=>{
+  if(key===stateKey(ids[0]) && !stateRace){stateRace=true;setCardCount(1);}
+  return originalPut(key,...args);
+};
+await worker.reconcilePublicationProjection103(env,'shared',attempt,{...observed,updated_at:now+9},receipts);
+assert.equal(stateRace,true);
+assert.deepEqual(shared.objects.get(keys[3]).value.payload.data.items.map(x=>x.id),competitors.map(x=>x.id));
+assert.equal(shared.objects.get(stateKey(ids[0])).value.card.likeCount,1);
+console.log('PUBLICATION_RECOVERY_AFTER_448_TOP40_EVICTION=PASS');
 sqlite.close();
 console.log('PUBLICATION_PROJECTION_FENCE_AND_FULL_RECOVERY_SQLITE_STORAGE_FIXTURES=PASS');

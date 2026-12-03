@@ -3,7 +3,7 @@
 // Use only in an explicit future approved Worker release's temporary directory.
 // No live deployment, D1 change or backend activation is performed here.
 import {createHash} from 'node:crypto';
-export const CANONICAL_SHA_543='2d894f1789a9b799b867617aa7d8c66f6c8bb7335dbe83038b369cb8cad8df78';
+export const CANONICAL_SHA_543='e152618b509755c744620c3be485b63c423f3300430230d61563c12457ccc651';
 const ORIGINAL="  const now = Date.now();\n  const stats = await adjustExploreFollowCountersDelta(env, authContext.uid, targetUid, shouldFollow, now);\n  await patchExploreFirstViewFollowCounts(env, authContext.uid, targetUid, stats, now);";
 const REPLACEMENT="  const now = Date.now();\n  // APP543: no additional query until separately approved, deployed and\n  // per-owner Firebase Admin enrollment is durably bound to canonical D1.\n  // The overlay354 path returns above; historical unenrolled accounts use\n  // the original counter writer unchanged.\n  const ownerEpoch543 = await resolveOwnerFollowWriter543({\n    env, targetUid, mode: followCutover348.mode,\n  });\n  const stats = ownerEpoch543\n    ? await adjustExploreFollowCountersDelta540(\n        env, authContext.uid, targetUid, shouldFollow, now, ownerEpoch543)\n    : await adjustExploreFollowCountersDelta(\n        env, authContext.uid, targetUid, shouldFollow, now);\n  await patchExploreFirstViewFollowCounts(env, authContext.uid, targetUid, stats, now);";
 const IMPORTS="import {resolveOwnerFollowWriter543} from '../runtime/owner-follow-writer-543.mjs';\nimport {adjustExploreFollowCountersDelta540} from '../runtime/owner-follow-inline-canonical-540.mjs';\n";

@@ -4,6 +4,7 @@ export async function runOwnedCurated511(object,invoke) {
  const storage=object.ctx.storage,owner=object.ctx.id.toString();
  const key='app511-owned-curated-handoff',tickets='curated-projection-repair-468';
  const target='internal/explore/shared-curated-v466/soridraw-40.json';
+ const likeMarker='active-scheduled-at-194';
  const authority=object.env.APP511_LEGACY_DRAIN_AUTHORITY;
  const hold=reason=>{throw Error('HOLD_511_'+reason);};
  const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -11,7 +12,11 @@ export async function runOwnedCurated511(object,invoke) {
  try {
   const grant=await authority?.acquire(owner);
   if(!grant){await park();return;}
-  if(grant.owner!==owner||grant.kind!=='curated468'||!Number.isSafeInteger(grant.generation)||grant.generation<1||
+  const mixed=grant.kind==='curated468-mixed194';
+  const marker=mixed?grant.parkedLikeMarker:null;
+  if(grant.owner!==owner||(!mixed&&grant.kind!=='curated468')||
+     (mixed&&(!Number.isSafeInteger(marker)||marker<=0))||
+     !Number.isSafeInteger(grant.generation)||grant.generation<1||
      !/^[a-f0-9]{64}$/.test(grant.fenceId)||!/^[a-f0-9]{64}$/.test(grant.planDigest)||
      !/^[a-f0-9-]{36}$/.test(grant.attempt))hold('GRANT');
   const identity=JSON.stringify([grant.attempt,grant.planDigest,grant.fenceId,owner,grant.generation]);
@@ -24,18 +29,26 @@ export async function runOwnedCurated511(object,invoke) {
       (!journal.released&&await authority.hasReceipt(journal.identity,journal.effect?.digest??null)!==true))hold('PRIOR_OWNER');
    journal=null;
   }
-  // Mixed owners cannot produce a completion receipt. A bounded prefix is
-  // sufficient: at most three keys are known, so a fourth is always unknown.
-  const local=await storage.list({limit:4});
-  if([...local.keys()].some(k=>k!==key&&k!==tickets&&k!=='curated-repair-sequence-468')){
+  // A separately scoped grant may make curated progress on a mixed owner.
+  // It is NOT a grant to drain likes, clear the marker or issue a completion
+  // receipt. Pin its exact marker so a later ordinary grant cannot downgrade
+  // an incomplete mixed handoff. Reject every unknown storage key.
+  if(journal&&(journal.mixedMarker??null)!==marker)hold('GRANT_SCOPE_DRIFT');
+  const local=await storage.list({limit:mixed?5:4});
+  if([...local.keys()].some(k=>k!==key&&k!==tickets&&k!=='curated-repair-sequence-468'&&!(mixed&&k===likeMarker))){
    await park();return;
   }
+  if(mixed&&local.get(likeMarker)!==marker)hold('LIKE_MARKER_DRIFT');
   const pending=local.get(tickets);
+  if(mixed&&journal?.curatedDone===true){
+   if(pending)hold('REOPENED');
+   await park();return;
+  }
   if(pending){
    const list=pending.tickets;
    if(!Array.isArray(list)||list.length!==1||list[0].generation!==grant.generation||!(list[0].confirmedAt>0))hold('TICKETS');
-   if(journal?.done)hold('REOPENED');
-   if(!journal){journal={identity,generation:grant.generation,done:false};await storage.put(key,journal);}
+   if(journal?.done||journal?.curatedDone)hold('REOPENED');
+   if(!journal){journal={identity,generation:grant.generation,done:false,...(mixed?{mixedMarker:marker}: {})};await storage.put(key,journal);}
    // Invoke only this ticket processor. The old general alarm may also
    // dequeue unrelated global likes. No other binding is forwarded.
    const bucket=object.env.PROFILE_MEDIA,db=object.env.DB;
@@ -80,6 +93,14 @@ export async function runOwnedCurated511(object,invoke) {
   if(journal.effect){
    const saved=await object.env.PROFILE_MEDIA.get(target);
    if(!saved||await hash(await saved.text())!==journal.effect.digest)hold('R2_READBACK');
+  }
+  if(mixed){
+   // The original curated method is allowed to settle only its own ticket.
+   // The global queue and marker must be handed off separately under the
+   // continuous global fence. Never tell release() this owner is complete.
+   if(await storage.get(likeMarker)!==marker)hold('LIKE_MARKER_DRIFT');
+   journal.curatedDone=true;await storage.put(key,journal);
+   await park();return;
   }
   if(!journal.done){journal.done=true;await storage.put(key,journal);}
   // A lost ACK resends the same receipt; never invokes the removed ticket.

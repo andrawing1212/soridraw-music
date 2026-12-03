@@ -1,10 +1,12 @@
-name: APP511 handoff proof continuity (no cloud)
+name: APP511 mixed-owner partial recovery in isolated workerd
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
+      - scripts/app511-owned-curated-handoff.mjs
+      - scripts/verify-app511-mixed-handoff-workerd.mjs
       - scripts/app511-worker-release-controller.mjs
-      - scripts/verify-app511-handoff-proof-continuity.mjs
+      - scripts/app511-legacy-drain-adapter.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -19,15 +21,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify receipt continuity only
+      - name: Read only the pinned immutable module
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD^)" = e0fb93ea83885fdcf0ec8920111b2159a896a6a4
-          git diff --exit-code e0fb93ea83885fdcf0ec8920111b2159a896a6a4 HEAD -- cloudflare/explore-worker scripts/app511-owned-curated-handoff.mjs scripts/app511-legacy-drain-adapter.mjs .deploy
-          node --check scripts/app511-worker-release-controller.mjs
-          node scripts/verify-app511-handoff-proof-continuity.mjs
+          node --input-type=module <<'JS'
+          import {writeFile} from 'node:fs/promises';
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/workers/soridraw-explore-test/versions/fc9763d0-017e-4865-a172-ff92881de41e?include=modules',{redirect:'error',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,Accept:'application/json'}});
+          assert(r.ok,'immutable source GET status '+r.status);
+          const {result}=await r.json();assert.equal(result.modules.length,1);
+          const source=Buffer.from(result.modules[0].content_base64,'base64');
+          assert.equal(createHash('sha256').update(source).digest('hex'),'897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3');
+          await writeFile(process.env.RUNNER_TEMP+'/legacy-511.mjs',source,{mode:0o600,flag:'wx'});
+          JS
+      - name: Verify only the new mixed-owner path with temporary DO, D1 and R2
+        run: |
+          npm install --prefix "$RUNNER_TEMP/app511-tools" --no-audit --no-fund typescript@5.8.3 miniflare@4
+          APP511_LOCAL_MODULE="$RUNNER_TEMP/legacy-511.mjs" APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-tools/node_modules/typescript" APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-tools/package.json" node scripts/verify-app511-mixed-handoff-workerd.mjs
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/legacy-511.mjs"

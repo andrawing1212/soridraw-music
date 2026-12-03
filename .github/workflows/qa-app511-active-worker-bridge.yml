@@ -28,8 +28,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 8791d620b51a6798c3a8f0dd8c3de76756421fa8
-          git diff --exit-code 8791d620b51a6798c3a8f0dd8c3de76756421fa8 HEAD -- cloudflare/explore-worker scripts/prepare-app511-active-worker-bridge.mjs scripts/app511-version-release-plan.mjs scripts/app511-production-cache-compat.mjs scripts/verify-app511-production-cache-workerd.mjs scripts/verify-482-preview-writer-release-gate.mjs .github/workflows/cloudflare-explore-preview-release.yml .deploy
+          test "$(git rev-parse HEAD^)" = b6de1f71c4aa6b8b68d906e06b1b2f686d3a5e9f
+          git diff --exit-code b6de1f71c4aa6b8b68d906e06b1b2f686d3a5e9f HEAD -- cloudflare/explore-worker scripts/prepare-app511-active-worker-bridge.mjs scripts/app511-version-release-plan.mjs scripts/app511-production-cache-compat.mjs scripts/verify-app511-production-cache-workerd.mjs scripts/verify-482-preview-writer-release-gate.mjs .github/workflows/cloudflare-explore-preview-release.yml .deploy
           node --check scripts/app511-worker-release-controller.mjs
           node --check scripts/verify-app511-worker-release-controller.mjs
           node scripts/verify-app511-worker-release-controller.mjs

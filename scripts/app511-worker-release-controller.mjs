@@ -99,18 +99,27 @@ function nextCommand(s){
 // hold an exclusive fenced lease over both Worker versions and journal. The
 // provider lacks atomic GET->deployment CAS; a boolean in a file is NOT proof.
 // No implementation of a live authority port is supplied by this module.
+// releaseAuthority releases only the per-operation lease, NEVER the separate
+// durable admission fence; reopening writers is an external handoff.
 export function createController511({plan,digest,ports,fixture=false}){
  gate(plan,digest,fixture);
- const required=['readJournal','compareAndSwapJournal','observeLive','observeVersion','readSourceHead','verifyApproval','verifyPreconditions','acquireAuthority','assertAuthority','releaseAuthority','stage','activate','smoke','proveOperationAck'];
+ const required=['readJournal','compareAndSwapJournal','observeLive','observeVersion','readSourceHead','verifyApproval','verifyPreconditions','readAdmissionFence','acquireAuthority','assertAuthority','releaseAuthority','stage','activate','smoke','proveOperationAck'];
  require(ports&&required.every(k=>typeof ports[k]==='function'),'PORTS');
  // Fixture switch is deliberately not a CLI or a live adapter; real wiring
  // must independently pin trusted code, approval and exclusive authority.
  async function checkContext(s,lease,phase){
   require(await ports.readSourceHead()===plan.sourceSha,'SOURCE_DRIFT');
   require(await ports.assertAuthority(lease,{attempt:s.attempt,planDigest:digest,phase})===true,'AUTHORITY_LOST');
-  // During admission and compatible recovery this must prove admission is
-  // fenced, all legacy writers drained, and no unknown writer can mutate.
+  // OFF requires proven old-client/write compatibility. ON requires exact
+  // runtime and all writers drained. The durable fence outlives leases.
   require(await ports.verifyPreconditions({attempt:s.attempt,planDigest:digest,phase,lease})===true,'PRECONDITIONS');
+  if(phase==='ADMISSION_ON'||s.everOnIntent||s.fenceId){
+   const f=await ports.readAdmissionFence({attempt:s.attempt,planDigest:digest,lease});
+   require(f?.verified===true&&f.held===true&&f.attempt===s.attempt&&f.planDigest===digest&&HEX.test(f.id),'DURABLE_ADMISSION_FENCE');
+   require(!s.fenceId||s.fenceId===f.id,'ADMISSION_FENCE_DRIFT');
+   return f.id;
+  }
+  return null;
  }
  async function current(s){
   const observed=await Promise.all(NAMES.map(n=>ports.observeLive(n)));
@@ -132,7 +141,7 @@ export function createController511({plan,digest,ports,fixture=false}){
    checkBaseline(targetFor(plan,i),b);
    return {baseline:{...liveIdentity(b),digest:baselineDigest(b)},live:liveIdentity(b),off:null,on:null};
   });
-  const s={attempt,planDigest:digest,revision:0,phase:'OFF',status:'PENDING_APPROVAL',targets,pending:null,recovery:false,everOnIntent:false,approved:{},usedApprovals:[]};
+  const s={attempt,planDigest:digest,revision:0,phase:'OFF',status:'PENDING_APPROVAL',targets,pending:null,needsSmoke:null,fenceId:null,recovery:false,everOnIntent:false,approved:{},usedApprovals:[]};
   require(await ports.compareAndSwapJournal(attempt,null,clone(s))===true,'JOURNAL_CREATE');return s;
  }
  async function checkApproval(s,phase){
@@ -171,19 +180,27 @@ export function createController511({plan,digest,ports,fixture=false}){
    t[i].live=liveIdentity(ack);
   }
   // Persist ownership ACK before smoke or any further operation.
-  return save(s,{targets:t,pending:null,status:'IN_PROGRESS'});
+  return save(s,{targets:t,pending:null,needsSmoke:cmd.kind==='activate'?{worker:cmd.worker,admission:cmd.admission}:null,status:'IN_PROGRESS'});
+ }
+ async function verifyPendingSmoke(s,lease,phase){
+  if(!s.needsSmoke)return s;
+  const ok=await ports.smoke({attempt:s.attempt,planDigest:digest,...s.needsSmoke,targets:clone(s.targets),lease,recovery:s.recovery});
+  await checkContext(s,lease,phase);await current(s);
+  if(ok!==true)return save(s,{needsSmoke:null,status:s.recovery?'RECOVERY_SMOKE_HOLD':'RECOVERY_REQUIRED',recovery:true});
+  return save(s,{needsSmoke:null});
  }
  async function advance(attempt,modulesByWorker){
   let s=await ports.readJournal(attempt);
   require(s&&s.planDigest===digest&&!s.pending,'PENDING_OR_UNKNOWN_OPERATION');
-  require(['PENDING_APPROVAL','IN_PROGRESS','OFF_READY','RECOVERY_REQUIRED'].includes(s.status),'TERMINAL_STATE');
+  require(['PENDING_APPROVAL','IN_PROGRESS','RECOVERY_REQUIRED'].includes(s.status),'TERMINAL_STATE');
   if(s.status==='RECOVERY_REQUIRED')require(s.recovery===true,'RECOVERY_NOT_REQUESTED');
   const phase=approvedPhase(s);
   const proof=await checkApproval(s,phase);
   const lease=await ports.acquireAuthority({attempt,planDigest:digest,phase});
   require(lease,'EXCLUSIVE_AUTHORITY');
   try{
-   await checkContext(s,lease,phase);await current(s);
+   const fenceId=await checkContext(s,lease,phase);await current(s);
+   if(fenceId&&!s.fenceId)s=await save(s,{fenceId});
    if(!s.approved[phase])s=await save(s,{approved:{...s.approved,[phase]:proof},usedApprovals:[...s.usedApprovals,proof.approvalId]});
    // Verify both existing active versions before any operation, including
    // the exact previously staged runtime, metadata and module hashes.
@@ -195,14 +212,18 @@ export function createController511({plan,digest,ports,fixture=false}){
      require(key&&verifyVersion511(targetFor(plan,i),b,live,key.toUpperCase())===t[key].digest,'ACTIVE_STAGED_DRIFT');
     }
    }
+   // Resume the exact acknowledged smoke before another provider mutation.
+   if(s.needsSmoke)return await verifyPendingSmoke(s,lease,phase);
    const cmd=nextCommand(s);
    if(!cmd){
     if(s.recovery){
      require(await ports.smoke({attempt,planDigest:digest,admission:'OFF',targets:clone(s.targets),recovery:true,lease})===true,'RECOVERY_SMOKE');
-     return save(s,{status:'RECOVERED',phase:'RECOVER'});
+     await checkContext(s,lease,phase);await current(s);
+     return save(s,{status:s.fenceId?'RECOVERED_FENCED':'RECOVERED',phase:'RECOVER'});
     }
     require(await ports.smoke({attempt,planDigest:digest,admission:s.phase,targets:clone(s.targets),lease})===true,'PHASE_SMOKE');
-    return save(s,{status:s.phase==='OFF'?'OFF_READY':'ON_READY'});
+    await checkContext(s,lease,phase);await current(s);
+    return save(s,{status:s.phase==='OFF'?'OFF_READY':'ON_READY_FENCED'});
    }
    const i=NAMES.indexOf(cmd.worker),t=s.targets[i],b=await baseline(s,i);
    let payload=null;
@@ -216,12 +237,9 @@ export function createController511({plan,digest,ports,fixture=false}){
    s=await save(s,{pending:cmd,everOnIntent:s.everOnIntent||(cmd.kind==='activate'&&cmd.admission==='ON'),status:'INTENT'});
    await checkContext(s,lease,phase);await current(s);
    const ack=cmd.kind==='stage'?await ports.stage({command:cmd,payload,lease}):await ports.activate({command:cmd,expectedLive:t.live,lease});
+   await checkContext(s,lease,phase);
    s=await acceptAck(s,cmd,ack);
-   if(cmd.kind==='activate'){
-    const ok=await ports.smoke({attempt,planDigest:digest,worker:cmd.worker,admission:cmd.admission,targets:clone(s.targets),lease});
-    if(ok!==true)return save(s,{status:'RECOVERY_REQUIRED',recovery:true});
-   }
-   return s;
+   return await verifyPendingSmoke(s,lease,phase);
   }finally{await ports.releaseAuthority(lease);}
  }
  async function openAdmission(attempt){
@@ -233,8 +251,8 @@ export function createController511({plan,digest,ports,fixture=false}){
  }
  async function requestRecovery(attempt){
   const s=await ports.readJournal(attempt);
-  require(s?.planDigest===digest&&!s.pending&&['IN_PROGRESS','OFF_READY','ON_READY','RECOVERY_REQUIRED','PENDING_APPROVAL'].includes(s.status),'RECOVERY_UNKNOWN_OR_TERMINAL');
-  return save(s,{recovery:true,status:'RECOVERY_REQUIRED'});
+  require(s?.planDigest===digest&&!s.pending&&['IN_PROGRESS','OFF_READY','ON_READY_FENCED','RECOVERY_REQUIRED','PENDING_APPROVAL'].includes(s.status),'RECOVERY_UNKNOWN_OR_TERMINAL');
+  return save(s,{recovery:true,needsSmoke:null,status:'RECOVERY_REQUIRED'});
  }
  async function reconcileUnknown(attempt){
   const s=await ports.readJournal(attempt);
@@ -250,7 +268,7 @@ export function createController511({plan,digest,ports,fixture=false}){
    const proof=await ports.proveOperationAck({command:s.pending,lease});
    require(proof?.verified===true&&proof.operationId===s.pending.operationId&&proof.ack,'UNKNOWN_ACK_HOLD');
    const settled=await acceptAck(s,s.pending,proof.ack);
-   return save(settled,{status:'RECOVERY_REQUIRED',recovery:true});
+   return save(settled,{needsSmoke:null,status:'RECOVERY_REQUIRED',recovery:true});
   }finally{await ports.releaseAuthority(lease);}
  }
  return {start,advance,openAdmission,requestRecovery,reconcileUnknown};

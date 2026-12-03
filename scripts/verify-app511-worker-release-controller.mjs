@@ -8,7 +8,7 @@ const N=['soridraw-explore-preview','soridraw-explore-api'],F='SORIDRAW_CATALOG_
 const copy=structuredClone;
 function fixture(){
  let serial=100,failSmoke=false,loseAck=false,concurrent=false,mutateReadback=false,allow=true,preconditions=true,authority=true,proof=null,ack=null,source='a'.repeat(40);
- let lock=false,writes=[],journals=new Map(),versions=new Map(),live=new Map();
+ let lock=false,writes=[],journals=new Map(),versions=new Map(),live=new Map(),fenceHeld=true,fenceId=sha('durable fence'),crashSmoke=false,smokeCalls=0;
  const mods={},runtime={compatibility_date:'2026-08-28',compatibility_flags:['nodejs_compat'],usage_model:'standard'};
  const target=i=>{
   const name=N[i],id=uid(i+1),entry=i?'entry.mjs':'owner-follow-entry-607.mjs';
@@ -31,6 +31,7 @@ function fixture(){
   readSourceHead:async()=>source,
   verifyApproval:async x=>allow?{...x,verified:true,evidenceDigest:sha('review '+x.phase),approvalId:sha('approval '+x.phase)}:null,
   verifyPreconditions:async()=>preconditions,
+  readAdmissionFence:async x=>({...x,verified:true,held:fenceHeld,id:fenceId}),
   acquireAuthority:async()=>{if(lock||!authority)return null;lock=true;return 'lease';},
   assertAuthority:async()=>lock&&authority,
   releaseAuthority:async()=>{lock=false;},
@@ -53,13 +54,13 @@ function fixture(){
    if(concurrent)live.get(c.worker).deployment=uid(serial++);
    if(loseAck)throw Error('lost activation response');return copy(ack);
   },
-  smoke:async()=>!failSmoke,
+  smoke:async()=>{smokeCalls++;if(crashSmoke)throw Error('smoke interrupted');return !failSmoke;},
   proveOperationAck:async()=>proof?{verified:true,operationId:ack.operationId,ack:copy(ack)}:null,
  };
  const c=createController511({plan,digest,ports,fixture:true});
  const step=()=>c.advance(attempt,mods),start=()=>c.start(attempt),state=()=>ports.readJournal(attempt);
  const until=async status=>{for(let i=0;i<12;i++){if((await state()).status===status)return;await step();}assert.fail('state not reached '+status);};
- return {c,ports,plan,digest,attempt,step,start,state,until,writes,live,versions,set:o=>{if('allow'in o)allow=o.allow;if('authority'in o)authority=o.authority;if('preconditions'in o)preconditions=o.preconditions;if('failSmoke'in o)failSmoke=o.failSmoke;if('loseAck'in o)loseAck=o.loseAck;if('concurrent'in o)concurrent=o.concurrent;if('mutateReadback'in o)mutateReadback=o.mutateReadback;if('proof'in o)proof=o.proof;if('source'in o)source=o.source;}};
+ return {c,ports,plan,digest,attempt,step,start,state,until,writes,live,versions,smokeCalls:()=>smokeCalls,set:o=>{if('fenceHeld'in o)fenceHeld=o.fenceHeld;if('fenceId'in o)fenceId=o.fenceId;if('crashSmoke'in o)crashSmoke=o.crashSmoke;if('allow'in o)allow=o.allow;if('authority'in o)authority=o.authority;if('preconditions'in o)preconditions=o.preconditions;if('failSmoke'in o)failSmoke=o.failSmoke;if('loseAck'in o)loseAck=o.loseAck;if('concurrent'in o)concurrent=o.concurrent;if('mutateReadback'in o)mutateReadback=o.mutateReadback;if('proof'in o)proof=o.proof;if('source'in o)source=o.source;}};
 }
 let f=fixture();await f.start();
 await assert.rejects(()=>f.c.start(f.attempt),/ATTEMPT_REUSED/);
@@ -71,8 +72,8 @@ f.set({source:f.plan.sourceSha});await f.until('OFF_READY');
 assert.deepEqual(f.writes.map(x=>[x.kind,x.admission]),[['stage','OFF'],['stage','OFF'],['activate','OFF'],['activate','OFF']]);
 await f.c.openAdmission(f.attempt);f.set({allow:false});await assert.rejects(f.step,/APPROVAL/);assert.equal(f.writes.length,4);
 f.set({allow:true,preconditions:false});await assert.rejects(f.step,/PRECONDITIONS/);assert.equal(f.writes.length,4);
-f.set({preconditions:true});await f.until('ON_READY');assert.equal((await f.state()).everOnIntent,true);
-await f.c.requestRecovery(f.attempt);await f.until('RECOVERED');
+f.set({preconditions:true});await f.until('ON_READY_FENCED');assert.equal((await f.state()).everOnIntent,true);
+await f.c.requestRecovery(f.attempt);await f.until('RECOVERED_FENCED');
 const s=await f.state();assert(s.targets.every(t=>t.live.version===t.off.version&&t.live.version!==t.baseline.version));
 assert.equal(f.writes.filter(x=>x.kind==='activate').length,6);
 console.log('APP511_CONTROLLER_SEPARATE_APPROVAL_OFF_ON_AND_COMPATIBLE_RECOVERY=PASS');
@@ -92,10 +93,31 @@ f.set({concurrent:false,proof:true});await assert.rejects(()=>f.c.reconcileUnkno
 console.log('APP511_CONTROLLER_CONCURRENT_DEPLOYMENT_NO_OVERWRITE=PASS');
 f=fixture();await f.start();await f.until('OFF_READY');await f.c.openAdmission(f.attempt);await f.step();await f.step();f.set({loseAck:true});
 await assert.rejects(f.step,/lost activation/);assert.equal((await f.state()).everOnIntent,true);
-f.set({loseAck:false,proof:true});await f.c.reconcileUnknown(f.attempt);await f.until('RECOVERED');
+f.set({loseAck:false,proof:true});await f.c.reconcileUnknown(f.attempt);await f.until('RECOVERED_FENCED');
 assert((await f.state()).targets.every(t=>t.live.version===t.off.version));
 console.log('APP511_CONTROLLER_ON_ACK_LOSS_NEVER_OLD_ROLLBACK=PASS');
 f=fixture();await f.start();const saved=f.ports.compareAndSwapJournal;f.ports.compareAndSwapJournal=async()=>false;await assert.rejects(f.step,/JOURNAL_CAS/);assert.equal(f.writes.length,0);f.ports.compareAndSwapJournal=saved;
 console.log('APP511_CONTROLLER_JOURNAL_CAS_BEFORE_MUTATION=PASS');
 assert.throws(()=>createController511({plan:f.plan,digest:f.digest,ports:f.ports}),/PINNED_PLAN/);
 console.log('APP511_CONTROLLER_EXACT_PLAN_GUARD=PASS;LIVE_TRANSPORT=NOT_CONNECTED;CLOUD_WRITES=0');
+
+f=fixture();await f.start();await f.until('OFF_READY');await f.c.openAdmission(f.attempt);
+f.set({fenceHeld:false});await assert.rejects(f.step,/DURABLE_ADMISSION_FENCE/);assert.equal(f.writes.length,4);
+f.set({fenceHeld:true});await f.step();await f.step();await f.step();
+assert.equal((await f.state()).everOnIntent,true);
+const partialCount=f.writes.length;
+f.set({fenceHeld:false});await assert.rejects(f.step,/DURABLE_ADMISSION_FENCE/);assert.equal(f.writes.length,partialCount);
+f.set({fenceHeld:true,fenceId:sha('replacement fence')});await assert.rejects(f.step,/ADMISSION_FENCE_DRIFT/);assert.equal(f.writes.length,partialCount);
+f.set({fenceId:sha('durable fence')});await f.until('ON_READY_FENCED');
+assert.equal((await f.state()).fenceId,sha('durable fence'));
+console.log('APP511_CONTROLLER_DURABLE_FENCE_ACROSS_PHASES=PASS');
+f=fixture();await f.start();await f.step();await f.step();f.set({crashSmoke:true});
+await assert.rejects(f.step,/smoke interrupted/);assert((await f.state()).needsSmoke);assert.equal(f.writes.length,3);
+f.set({crashSmoke:false});const before=f.smokeCalls();await f.step();
+assert.equal(f.smokeCalls(),before+1);assert.equal(f.writes.length,3);assert.equal((await f.state()).needsSmoke,null);
+await f.until('OFF_READY');
+console.log('APP511_CONTROLLER_ACK_SMOKE_RESUME_NO_EXTRA_MUTATION=PASS');
+f=fixture();await f.start();await f.step();await f.step();f.set({failSmoke:true});await f.step();
+await f.step();assert.equal((await f.state()).status,'RECOVERY_SMOKE_HOLD');const n=f.writes.length;
+await assert.rejects(f.step,/TERMINAL_STATE/);assert.equal(f.writes.length,n);
+console.log('APP511_CONTROLLER_FAILED_RECOVERY_SMOKE_HOLD=PASS');

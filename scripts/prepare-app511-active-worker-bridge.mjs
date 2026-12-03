@@ -127,6 +127,14 @@ async function main(){
  const shared=q.bindings.get('RELEASE_SHARED_LIKE_SCHEDULER');
  const sharedId=shared?.type==='durable_object_namespace'?(shared.namespace_id??shared.id??null):null;
  console.log(JSON.stringify({status:'APP511_SHARED_AUTHORITY_METADATA',productionSharedAliasMatchesPreview:sharedId&&doId(p)?sharedId===doId(p):'UNEXPOSED',catalogWriterBindingPresent:[p.bindings.has('EXPLORE_CATALOG_WRITER_103'),q.bindings.has('EXPLORE_CATALOG_WRITER_103')],productionAdapterPresent:!!adapter,adapterDigest:adapter?sha(adapterSource):null,adapterHasLocalPublicationRoute:adapterSource.includes('/music-note-publication-103/'),adapterProjectsExistingScheduler:adapterSource.includes('composeSharedScheduler')&&adapterSource.includes('RELEASE_SHARED_LIKE_SCHEDULER')}));
+ // Reuse #47170548545; run only new production local publication compatibility.
+ assert.equal(sha(old),'0fe8627348b4c880d5a966adbccdedc4cb951f16c1fa20b3374a1f757ef16c88','BASE_BUNDLE_DRIFT');
+ assert.equal(sha(next),'c6cb8876efb1f9d02e12a1c889185cd3853e17698d31c5834100898634a8e185','CANDIDATE_BUNDLE_DRIFT');
+ const {testProductionAdapter103}=await import('./app511-production-publication-bridge.mjs');
+ await testProductionAdapter103(adapterSource,readFileSync('cloudflare/explore-worker/runtime/publication-recovery-client-103.mjs','utf8'));
+ await Promise.all([active(PRE,PRE_PIN),active(PRO,PRO_PIN)]);
+ console.log('APP511_TARGETED_PRODUCTION_BRIDGE=COMPLETE;RELEASE=HOLD;CLOUD_WRITES=0');
+ return;
  const result=transplant(core.source,hunks);
  if(result.source!==null){
   assert(transplant(result.source,inverse(hunks)).source===core.source,'LIVE_DELTA_REVERSE');

@@ -15,8 +15,13 @@ const metadata=JSON.parse(cli('gcloud projects describe soridraw-app --format=js
 assert.equal(metadata.projectId,project);assert.equal(String(metadata.projectNumber),number);
 const token=cli('gcloud auth print-access-token');assert(token.length>30,'QA_ACCESS_TOKEN');
 const auth={Authorization:'Bearer '+token};
-const instanceResponse=await fetch('https://firebasedatabase.googleapis.com/v1beta/projects/'+number+'/locations/asia-southeast1/instances/'+instance,{headers:auth,redirect:'error',signal:AbortSignal.timeout(15000)});
-assert(instanceResponse.ok,'QA_RTDB_METADATA_HTTP_'+instanceResponse.status);
+const managementAuth={...auth,'x-goog-user-project':project};
+const instanceResponse=await fetch('https://firebasedatabase.googleapis.com/v1beta/projects/'+number+'/locations/asia-southeast1/instances/'+instance,{headers:managementAuth,redirect:'error',signal:AbortSignal.timeout(15000)});
+if(!instanceResponse.ok){
+ const err=await instanceResponse.json().catch(()=>({}));
+ const detail=err?.error?.details?.find(x=>x['@type']==='type.googleapis.com/google.rpc.ErrorInfo');
+ throw Error('QA_RTDB_METADATA_HTTP_'+instanceResponse.status+' STATUS='+String(err?.error?.status??'UNKNOWN')+' REASON='+String(detail?.reason??'UNKNOWN')+' CONSUMER='+String(detail?.metadata?.consumer??'UNKNOWN'));
+}
 const inst=await instanceResponse.json();
 assert.equal(inst.name,'projects/'+number+'/locations/asia-southeast1/instances/'+instance);
 assert.equal(String(inst.databaseUrl).replace(/\/$/,''),origin,'QA_DATABASE_URL');

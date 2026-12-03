@@ -1,0 +1,141 @@
+name: APP511 existing free D1 minimal real integration
+on:
+  push:
+    branches: [qa/app511-active-worker-bridge-1539]
+    paths: [.github/workflows/qa-app511-d1-integration.yml]
+permissions:
+  contents: read
+concurrency:
+  group: qa-app511-active-worker-bridge-1539
+  cancel-in-progress: false
+jobs:
+  d1:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Existing QA D1 only; isolated synthetic tables; cleanup
+        env:
+          CLOUDFLARE_QA_DATA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = bfaf5b6e5f4b4d18a7871e2856c2273c181095d5
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-d1-integration.yml
+          node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {planPublicLikeCountsFromMembership448,applyPublicLikeCountPlan448} from './cloudflare/explore-worker/runtime/public-like-canonical-settle-448.mjs';
+          import {observePublicationCommit103} from './cloudflare/explore-worker/runtime/publication-commit-fence-103.mjs';
+          import {existingPendingDigest511,existingWorkIdentity511,runExistingSettlement511,verifyExistingSettlement511} from './scripts/app511-existing-settlement-receipt.mjs';
+          import {createLegacyHandoffReader511} from './scripts/app511-handoff-evidence-reader.mjs';
+          import {globalHandoffEvidence511} from './scripts/app511-worker-release-controller.mjs';
+          const e=process.env,run=e.GITHUB_RUN_ID;
+          assert(e.GITHUB_REPOSITORY==='andrawing1212/soridraw-music'&&e.GITHUB_REF==='refs/heads/qa/app511-active-worker-bridge-1539'&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&/^\d{8,20}$/.test(run));
+          const token=e.CLOUDFLARE_QA_DATA_TOKEN;assert(typeof token==='string'&&token.length>=20,'QA_DATA_TOKEN');
+          const root='https://api.cloudflare.com/client/v4/accounts/b60fcd62c679c64db19f0b0e0c2f3429/d1/database';
+          const prefix='app511qa_'+run+'_',names={tracks:prefix+'tracks',track_stats:prefix+'track_stats',likes:prefix+'likes'};
+          const all=Object.values(names),track='app511-qa-'+run+'-track',uid='app511-qa-'+run+'-owner',source='app511-qa-'+run+'-source';
+          const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+          let database=null,calls=0,writes=0,reads=0,cleaned=false,owned=false,passed=false;
+          async function api(path,body){
+           assert(path===root||database&&path===root+'/'+database+'/query','D1_SCOPE');
+           assert(++calls<=25,'D1_API_BUDGET');
+           const res=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(15000)});
+           const j=await res.json();assert(res.ok&&j.success===true,'D1_HTTP_'+res.status+'_CODES_'+JSON.stringify(j.errors?.map(x=>x.code)||[]));return j.result;
+          }
+          async function sql(statement,params=[]){
+           assert(typeof statement==='string'&&statement.length<3000&&Array.isArray(params)&&params.length<=10);
+           const result=(await api(root+'/'+database+'/query',{sql:statement,params}))?.[0];
+           assert(result?.success===true&&Array.isArray(result.results),'D1_QUERY');
+           const r=Number(result.meta?.rows_read),w=Number(result.meta?.rows_written);
+           assert(Number.isSafeInteger(r)&&r>=0&&Number.isSafeInteger(w)&&w>=0,'D1_META');
+           reads+=r;writes+=w;assert(reads<=1000&&writes<=100,'D1_FIXTURE_BUDGET');return result;
+          }
+          const checkTables=async()=>sql('SELECT name FROM sqlite_master WHERE type=\'table\' AND name IN (?,?,?)',all);
+          const claim={attemptId:'00000000-0000-4000-8000-000000000513',trackId:track,ownerUid:uid,sourceId:source,version:Date.now()-1000,deadline:Date.now()+30000,beforePublic:0};
+          let queryCount=0;
+          const adapter={prepare(original){
+           const normalized=original.replace(/\s+/g,' ').trim();
+           const isPlan=/^SELECT t\.id AS track_id,/.test(normalized)&&normalized.includes('LEFT JOIN likes l')&&normalized.endsWith('GROUP BY t.id,s.like_count');
+           const isApply=/^INSERT INTO track_stats\(/.test(normalized)&&normalized.includes('ON CONFLICT(track_id)')&&normalized.endsWith('RETURNING track_id,like_count');
+           const isObserve=/^SELECT \(CAST\(unixepoch\('subsec'\)/.test(normalized)&&normalized.includes('AS publication_fence_closed')&&normalized.includes("t.source_type='music_note'")&&normalized.endsWith('s.track_id=t.id');
+           assert(Number(isPlan)+Number(isApply)+Number(isObserve)===1,'UNAPPROVED_RUNTIME_SQL');
+           const rewritten=original.replace(/\b(track_stats|tracks|likes)\b/g,x=>names[x]);
+           assert(!/\b(track_stats|tracks|likes)\b/.test(rewritten),'TABLE_REWRITE');
+           return {bind(...args){
+            if(isPlan)assert.deepEqual(args,[track]);
+            if(isApply){assert.equal(args.length,3);assert.equal(args[0],track);assert.equal(args[1],1);assert(Number.isSafeInteger(args[2]));}
+            if(isObserve)assert.deepEqual(args,[claim.deadline,track,uid,source]);
+            const execute=async()=>{queryCount++;return sql(rewritten,args);};
+            return {all:execute,first:async()=>{const r=await execute();assert.equal(r.results.length,1);return r.results[0];}};
+           }};
+          }};
+          class Journal{
+           constructor(){this.rows=new Map();this.alarm=null;}
+           async get(k){return structuredClone(this.rows.get(k));}
+           async put(k,v){this.rows.set(k,structuredClone(v));}
+           async list({prefix='',limit=1001}={}){return new Map([...this.rows].filter(([k])=>k.startsWith(prefix)).slice(0,limit).map(([k,v])=>[k,structuredClone(v)]));}
+           async setAlarm(v){this.alarm=v;} async getAlarm(){return this.alarm;} async deleteAll(){this.rows.clear();this.alarm=null;}
+           async transaction(f){return f(this);}
+          }
+          try{
+           const list=await api(root),dbs=Array.isArray(list)?list:list?.databases;
+           assert(Array.isArray(dbs)&&dbs.length===1&&dbs[0].name==='soridraw-qa-app768-d1'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(dbs[0].uuid),'EXISTING_QA_DB_SCOPE');database=dbs[0].uuid;
+           assert.equal((await checkTables()).results.length,0,'FIXTURE_ALREADY_EXISTS');owned=true;
+           await sql('CREATE TABLE '+names.tracks+' (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, source_type TEXT NOT NULL, source_id TEXT NOT NULL, updated_at INTEGER NOT NULL, is_public INTEGER NOT NULL, status TEXT NOT NULL)');
+           await sql('CREATE TABLE '+names.track_stats+' (track_id TEXT PRIMARY KEY, like_count INTEGER NOT NULL, comment_count INTEGER NOT NULL, play_count INTEGER NOT NULL, updated_at INTEGER NOT NULL)');
+           await sql('CREATE TABLE '+names.likes+' (track_id TEXT NOT NULL, user_uid TEXT NOT NULL, PRIMARY KEY(track_id,user_uid))');
+           await sql('INSERT INTO '+names.tracks+' VALUES (?,?,?,?,?,?,?)',[track,uid,'music_note',source,claim.version,1,'published']);
+           await sql('INSERT INTO '+names.track_stats+' VALUES (?,?,?,?,?)',[track,0,0,0,claim.version]);
+           await sql('INSERT INTO '+names.likes+' VALUES (?,?)',[track,uid]);
+           const planned=await planPublicLikeCountsFromMembership448(adapter,[track]);
+           assert.deepEqual(planned.changedRows,[{trackId:track,targetLikeCount:1,publishedLikeCount:0}]);assert.equal(planned.d1Writes,0);
+           const applied=await applyPublicLikeCountPlan448(adapter,planned.changedRows,Date.now());
+           assert.equal(applied.d1Writes,1);assert.deepEqual(applied.appliedTrackIds,[track]);
+           const w=writes,repeated=await applyPublicLikeCountPlan448(adapter,planned.changedRows,Date.now());
+           assert.equal(repeated.d1Writes,0);assert.equal(writes,w,'RETRY_PHYSICAL_WRITES');
+           const observed=await observePublicationCommit103(adapter,claim);
+           assert.equal(observed.status,'committed');assert.equal(observed.row.like_count,1);assert.equal(observed.row.id,track);
+           console.log('APP511_REAL_D1_CANONICAL_COUNT=PASS; APPLY_W1; REPLAY_W0');
+           // Reuse actual publication recovery on real D1 observations. Only the journal,
+           // projection and receiver ports are simulated here. No R2/Firebase request.
+           const shared=new Journal(),local=new Journal(),journalKey='music-note-publication-recovery-103';
+           for(const [j,scope] of [[shared,'shared'],[local,'local']])await j.put(journalKey,{claim,scope,complete:false,localAcknowledged:false});
+           const attempt='00000000-0000-4000-8000-000000000514',planDigest=hash(['qa',run]),fenceId=hash([attempt,planDigest]),owner=hash(['shared',run]),localOwner=hash(['local',run]),lease={id:hash(['lease',run])};
+           const grant={kind:'publication103',attempt,planDigest,fenceId,owner,target:{trackId:track,ownerUid:uid,sourceId:source,attemptId:claim.attemptId,version:claim.version,localOwner}};
+           grant.pendingDigest=await existingPendingDigest511(grant,shared,local);
+           const ids=existingWorkIdentity511(grant),projects=[],signals=[];let receipt=null;
+           const authority={assertHeld:async g=>hash(g)===hash(grant),verifySettlement:async x=>{
+            assert.deepEqual(projects.map(p=>p.scope),['shared','local']);assert.equal(signals.length,1);
+            assert.equal((await shared.list()).size,0);assert.equal((await local.list()).size,0);
+            return {...ids,resultDigest:hash(x.result),observationDigest:hash({projects,signals})};
+           }};
+           const ledger={get:async i=>{assert.equal(i,ids.identity);return structuredClone(receipt);},compareAndSwap:async(i,old,next)=>{assert.equal(i,ids.identity);if(hash(old)!==hash(receipt))return false;receipt=structuredClone(next);return true;}};
+           const callbacks={project:async(scope,target,row)=>{assert.equal(target.trackId,track);assert.equal(row.id,track);assert.equal(row.like_count,1);const p={scope,trackId:track,version:row.updated_at};projects.push(p);return p;},notify:async p=>{assert.equal(p.scope,'shared');signals.push(p);return 'PUBLISHED';}};
+           const options={grant,owner,storage:shared,localStorage:local,localOwner,authority,ledger,db:adapter,callbacks};
+           const settled=await runExistingSettlement511(options);
+           assert(verifyExistingSettlement511(grant,settled));
+           const q=queryCount;assert.deepEqual(await runExistingSettlement511(options),settled);assert.equal(queryCount,q);assert.equal(projects.length,2);assert.equal(signals.length,1);
+           const kinds=['aggregate035-066-069','user075','public-window416-448','track-catalog103','publication103','other-inflight'];
+           const inventory={attempt,planDigest,fenceId,inventoryClosed:true,externalWritersFenced:true,curatedTickets:[],curatedReceipts:[],scopes:kinds.map(kind=>({kind,inventoryDigest:hash([kind,run]),work:kind==='publication103'?[{...ids,grant}]:[]}))};
+           const seal=hash(inventory);
+           const reader=createLegacyHandoffReader511({readSealedInventory:async()=>inventory,assertInventoryHeld:async x=>x.seal===seal&&x.attempt===attempt&&x.planDigest===planDigest&&x.fenceId===fenceId&&hash(x.lease)===hash(lease),readOwnerJournal:async()=>{throw Error('UNSUPPORTED_SCOPE');},readSettlementReceipt:async x=>({seal,owner,identity:x.identity,receipt:await ledger.get(x.identity)})});
+           assert(globalHandoffEvidence511(await reader({attempt,planDigest,fenceId,lease}),attempt,planDigest,fenceId));
+           passed=true;console.log('APP511_REAL_D1_PUBLICATION_RECEIPT=PASS; RETRY_D1_QUERIES=0; R2_FIREBASE_SIMULATED_ONLY; RELEASE=HOLD');
+          }finally{
+           if(owned){
+            // Only these previously absent, run-qualified names. No broad user cleanup.
+            for(const name of all)await sql('DROP TABLE IF EXISTS '+name);
+            assert.equal((await checkTables()).results.length,0,'FIXTURE_CLEANUP');cleaned=true;
+           }
+           console.log(JSON.stringify({status:'APP511_D1_INTEGRATION_FINAL',passed,cleaned,calls,reads,writes,queryCount,realR2Requests:0,realFirebaseRequests:0,productionMutations:0}));
+           if(!passed||!cleaned)process.exitCode=2;
+          }
+          NODE

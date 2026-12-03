@@ -22,7 +22,7 @@ if(process.argv.includes('--public-changed')){
   const w=await storage.get('stage416/public/current');
   const g=await grant('public-window416-448',{mode,windowId:w.windowId,deadlineAtMs:w.deadlineAtMs},storage);
   let canonical=mode==='416'?3:2,d1Writes=0,r2Writes=0,calls=0;
-  const db={prepare(sql){return {bind:(...args)=>({all:async()=>{
+  const db={prepare(sql){return {all:async()=>{assert.match(sql,/SELECT d\.id FROM explore_derived_tracks/);return {results:[{id:'song'}]};},bind:(...args)=>({all:async()=>{
    if(/SELECT t\.id AS track_id/.test(sql))return {results:[{track_id:'song',published_like_count:canonical,target_like_count:3}]};
    if(/INSERT INTO track_stats/.test(sql)){assert.equal(args[0],'song');assert.equal(args[1],3);canonical=3;d1Writes++;return {results:[{track_id:'song',like_count:3}],meta:{changes:1}};}
    if(/SELECT t\.id,t\.owner_uid/.test(sql))return {results:[{id:'song',owner_uid:'artist',like_count:canonical,like_updated_at:now}]};

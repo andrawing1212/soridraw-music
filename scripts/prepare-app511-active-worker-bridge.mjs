@@ -8,6 +8,7 @@ import {posix,resolve} from 'node:path';
 import {createRequire} from 'node:module';
 import {runtimeModules,stripNewImports} from './app511-split-runtime-bundle.mjs';
 import {resolveDeclarations,selfTest} from './app511-worker-declaration-merge.mjs';
+import {verifyMergedCurated511} from './app511-curated-live-merge.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const PRE='soridraw-explore-preview',PRO='soridraw-explore-api';
 const PRE_PIN='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',PRO_PIN='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
@@ -56,6 +57,7 @@ async function main(){
   // Imports are explicit audited modules, never pasted into the live global scope.
   const composed=split.preamble+r.source;
   const candidate=mods.map(m=>m.name===CORE?{...m,source:composed}:m).concat(extra);
+  await verifyMergedCurated511(composed);
   assert.deepEqual(await linked(candidate),await linked(mods),'CORE_EXPORT_DRIFT');
   assert(r.source.includes('/v1/music-note-publication-content')&&r.source.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),'MISSING_NEW_CONTRACT');
   console.log(JSON.stringify({status:'APP511_DECLARATION_LINK_PASS',candidateCore:sha(composed),unchangedCompanions:14,addedAuditedModules:5}));

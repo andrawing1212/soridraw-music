@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
+import vm from 'node:vm';
 const ts=createRequire(import.meta.url)(process.env.APP511_TYPESCRIPT_PATH||'typescript');
 const sha=s=>createHash('sha256').update(s).digest('hex');
 function parse(s){const f=ts.createSourceFile('scope.mjs',s,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);assert.equal(f.parseDiagnostics.length,0,'MANUAL_SYNTAX');return f;}
@@ -56,7 +57,7 @@ function curatedSync(source,next){
  assert.equal(projected.initializer.getText(f),'track','MANUAL_PROJECTED_INITIAL');
  assert(prev.end<=projectStatement.getStart(f)&&projectStatement.end<=count.getStart(f),'MANUAL_CONTENT_ORDER');
  const oldAssign=only(all(n,x=>ts.isBinaryExpression(x)&&x.operatorToken.kind===ts.SyntaxKind.EqualsToken&&x.left.getText(f)==='projectedTrack20261128'&&compact(x.right.getText(f))===compact('{ ...track, likeCount: previousCount20261128 }')),'COUNT_ASSIGN');
- const stats=only(all(n,x=>ts.isIfStatement(x)&&compact(x.expression.getText(f)).includes('track.stats')&&x.statement.getText(f).includes('projectedTrack20261128.stats')),'COUNT_STATS');
+ const stats=only(all(n,x=>ts.isIfStatement(x)&&compact(x.expression.getText(f)).includes('track.stats')&&x.thenStatement.getText(f).includes('projectedTrack20261128.stats')),'COUNT_STATS');
  const statsText=stats.getText(f).replace(/\btrack\.stats\b/g,'projectedTrack20261128.stats');
  return edit(source,[
   {start:n.body.getStart(f)+1,end:n.body.getStart(f)+1,text:'\n  '+contentFilter},
@@ -115,4 +116,71 @@ export function manualCuratedLiveMerge(key,active,base,next){
   console.log(JSON.stringify({status:'APP511_MANUAL_1521_MERGE_HOLD',symbol:key,reason:e?.code==='ERR_ASSERTION'?String(e.message).split('\n')[0]:'MANUAL_'+(e?.name||'ERROR')}));
   return null;
  }
+}
+
+// Directly exercise the merged functions with synthetic objects. No live
+// reads/writes or Cloudflare bindings in this context.
+export async function verifyMergedCurated511(source){
+ const f=parse(source);
+ const reconcile=fn(f,'reconcileCuratedShared466').getText(f),sync=fn(f,'syncCuratedPublicationResults307').getText(f);
+ const build=(code,name,env)=>vm.runInNewContext(code+'\n'+name,{...env,Headers,__name:x=>x,console:{warn(){},log(){}}});
+ const row={track_id:'synthetic-track',track_title:'Current',is_public:1,status:'published'};
+ const originalTrack={id:'synthetic-track',title:'Current',lyrics:'old',updatedAt:10,likeCount:7,stats:{likeCount:7,playCount:3},audioUrl:'synthetic-audio',allowNextSongApply:false};
+ const snapshot={schemaVersion:466,collection:'soridraw',memberIds:['synthetic-track'],payload:{ok:true,data:{items:[{track:originalTrack,curation:{sortOrder:0}}]}}};
+ const obj={etag:'e1',httpEtag:'e1'};
+ let readCount=0,puts=0,latest=snapshot,etag=obj,changed=false;
+ const db={},bucket={async put(key,value,options){assert.equal(key,'synthetic-shared');assert.equal(options.onlyIf.etagMatches,'e1');puts++;latest=JSON.parse(value);etag={etag:'e2'};return etag;}};
+ const makeReconcile=build(reconcile,'reconcileCuratedShared466',{
+  CURATED_SHARED_KEY_466:'synthetic-shared',
+  getCuratedShared466:async()=>({object:etag,snapshot:latest}),
+  readCanonicalCurated466:async()=>[row],
+  matchesCanonicalCurated466:(rows,s)=>rows[0].track_title===s.payload.data.items[0].track.title,
+  buildSnapshot466:async()=>({...snapshot,payload:{...snapshot.payload,data:{items:[{track:{...originalTrack,lyrics:changed?'new':'old'},curation:{sortOrder:0}}]}}}),
+ });
+ const reads=async()=>{readCount++;return [row];};
+ const equal=await makeReconcile({DB:db,PROFILE_MEDIA:bucket},async()=>originalTrack,{forceTrackIds:['synthetic-track'],readRows:reads});
+ assert(equal.ok&&equal.unchanged===true&&puts===0&&readCount===2,'CURATED_NOOP_AND_PREWRITE');
+ changed=true;readCount=0;
+ const result=await makeReconcile({DB:db,PROFILE_MEDIA:bucket},async()=>originalTrack,{forceTrackIds:['synthetic-track'],readRows:reads});
+ assert(result.ok&&puts===1&&readCount===3&&latest.payload.data.items[0].track.lyrics==='new','CURATED_CHANGED_AND_POSTWRITE');
+ // Legacy visible cache: preserve membership, counts, media, permissions and
+ // skip a stale/absent/private content-only result. Exact ETag remains used.
+ let legacy={schemaVersion:1,collection:'soridraw',memberIds:['synthetic-track','synthetic-absent'],payload:{ok:true,data:{items:[{track:originalTrack,curation:{sortOrder:0}}]}}};
+ let writes=0,edge=0,shared=false,repairs=[];
+ const legacyBucket={async get(){return {etag:'old-etag',text:async()=>JSON.stringify(legacy)};},async put(key,body,opts){assert.equal(opts.onlyIf.etagMatches,'old-etag');legacy=JSON.parse(body);writes++;return {etag:'next-etag'};}};
+ const syncFn=build(sync,'syncCuratedPublicationResults307',{
+  SORIDRAW_CURATED_R2_KEY_307:'legacy',SORIDRAW_CURATED_COLLECTION_307:'soridraw',
+  sharedCuratedEnabled466:()=>shared,curatedWriterShadowEnabled471:()=>true,
+  curatedBucket307:()=>legacyBucket,clearCuratedEdge307:async()=>{edge++;},
+  getCuratedShared466:async()=>({object:obj,snapshot:{memberIds:[]}}),
+  refreshCuratedShared466:async(_r,_e,_c,ids)=>{repairs.push([...ids]);return {ok:true};},
+  URL,
+ });
+ const req={url:'https://example.invalid/v1/music-note-publication-content'},env={},ctx={};
+ const content=(id,track,status='public')=>({ok:true,trackId:id,status,snapshotItem:track,directMetadata20261128:true,contentOnly511:true});
+ await syncFn(req,env,[content('synthetic-track',null,'private'),content('synthetic-absent',{id:'synthetic-absent',updatedAt:20}),content('synthetic-track',{id:'synthetic-track',updatedAt:9,lyrics:'stale'}),content('synthetic-track',{id:'synthetic-track',updatedAt:10,lyrics:'old'})],ctx,[]);
+ assert.equal(writes,0,'CURATED_CONTENT_SKIP_WRITE');assert.equal(edge,0);
+ await syncFn(req,env,[content('synthetic-track',{id:'synthetic-track',updatedAt:20,lyrics:'new',title:'Current',likeCount:900,stats:{likeCount:900},audioUrl:'wrong',allowNextSongApply:true})],ctx,['synthetic-track']);
+ const track=legacy.payload.data.items[0].track;
+ assert.equal(writes,1);assert.equal(edge,1);assert.equal(track.lyrics,'new');assert.equal(track.likeCount,7);assert.equal(track.stats.likeCount,7);assert.equal(track.audioUrl,'synthetic-audio');assert.equal(track.allowNextSongApply,false);
+ shared=true;
+ await syncFn(req,env,[content('synthetic-track',null,'private')],ctx,['synthetic-track']);
+ assert.equal(repairs.length,1,'CURATED_RESERVED_REPAIR_PRESERVED');assert.equal(repairs[0].length,0);
+ // Extract the actual merged wrapper declarations and exercise routing only.
+ // All other request paths and existing receipt/ACK blocks remain byte intact.
+ const wrapper=only(all(f,n=>ts.isMethodDeclaration(n)&&n.name?.text==='fetch'&&n.body?.statements.some(s=>s.getText(f).includes('isTrackVisibilityMutation307 ='))),'VERIFY_FETCH');
+ const directNames=['isContentOnly511','directPublicationBody','directSourceType','directSourceId','isDirectMusicNotePublication20261128','isDirectLibraryPublication','isDirectCuratedPublication'];
+ const declarations=directNames.map(name=>statementFor(only(all(wrapper,n=>ts.isVariableDeclaration(n)&&n.name.getText(f)===name),name)).getText(f));
+ const routing=vm.runInNewContext('(async(request,env)=>{const url=new URL(request.url);'+declarations.join('\n')+'\nreturn {isContentOnly511,isDirectMusicNotePublication20261128,isDirectLibraryPublication,isDirectCuratedPublication,directSourceId};})',{URL,curatedSharedWriterEnabled471:()=>true,__name:x=>x});
+ const route=(url,body)=>routing(new Request('https://example.invalid'+url,{method:'POST',body:JSON.stringify(body)}),{});
+ let rr=await route('/v1/music-note-publication-content',{sourceType:'music_note',sourceId:'song'});
+ assert(rr.isContentOnly511&&rr.isDirectCuratedPublication&&rr.isDirectMusicNotePublication20261128&&!rr.isDirectLibraryPublication);
+ rr=await route('/v1/publications',{sourceType:'suno_library',sourceId:'library'});
+ assert(!rr.isContentOnly511&&rr.isDirectLibraryPublication&&rr.isDirectCuratedPublication);
+ rr=await route('/v1/music-note-publication-content',{sourceType:'suno_library',sourceId:'library'});
+ assert(rr.isContentOnly511&&!rr.isDirectCuratedPublication);
+ rr=await route('/v1/music-note-publication-content',{sourceType:'music_note',firebaseTrackId:'song'});
+ assert(rr.isContentOnly511&&!rr.isDirectCuratedPublication);
+ console.log('APP511_MERGED_CURATED_NOOP_CAS_AND_CONTENT_OWNERSHIP=PASS');
+ console.log('APP511_MERGED_WRAPPER_ROUTE_AND_1521_LIBRARY_PRESERVATION=PASS');
 }

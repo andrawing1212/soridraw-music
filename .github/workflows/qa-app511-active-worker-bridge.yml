@@ -24,15 +24,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check only newly added read ports
+      - name: Verify only targeted legacy source inspector
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = ef693db76b6b931cd21dc1b1b678369f0f2aae4e
-          git diff --exit-code ef693db76b6b931cd21dc1b1b678369f0f2aae4e HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-version-release-plan.mjs scripts/prepare-app511-active-worker-bridge.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
+          test "$(git rev-parse HEAD^)" = 1c8169bed5a7371835bbba7b36fd57286079f2e6
+          git diff --exit-code 1c8169bed5a7371835bbba7b36fd57286079f2e6 HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-version-release-plan.mjs scripts/prepare-app511-active-worker-bridge.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
           node --check scripts/app511-release-readonly-ports.mjs
-          node scripts/verify-app511-release-readonly-ports.mjs
-      - name: Read exact existing versions and account writer metadata
+          npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
+      - name: Inspect exact legacy writer code and production service references (management GET only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/app511-release-readonly-ports.mjs --live-readonly
+        run: APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node scripts/app511-release-readonly-ports.mjs --legacy-source-readonly

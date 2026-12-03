@@ -12,8 +12,10 @@ assert.equal(ast.parseDiagnostics.length,0);
 const names=['selectExploreLikeAggregateBoundary039','exploreLikeAggregateSnapshotCte039','processExploreLikeAggregateWave035'];
 for(const n of names)assert.equal(ast.statements.filter(s=>ts.isFunctionDeclaration(s)&&s.name?.text===n).length,1,'missing exact '+n);
 const wave=ast.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name?.text===names[2]).getText(ast);
-assert.match(wave,/__SORIDRAW_COMMON_PUBLIC_LIKE_WINDOW_ACTIVE/);
-assert.match(wave,/commonPublicDeferred448/);
+assert.doesNotMatch(wave,/__SORIDRAW_COMMON_PUBLIC_LIKE_WINDOW_ACTIVE/);
+assert.match(wave,/INSERT INTO track_stats/);
+assert.match(wave,/UPDATE track_stats/);
+assert.match(wave,/env\.DB\.batch\(statements\)/);
 assert.match(raw,/EXPLORE_LIKE_AGGREGATE_MAX_MUTATIONS_035/);
 const legacy=raw+'\nexport {'+names.join(',')+',EXPLORE_LIKE_AGGREGATE_MAX_MUTATIONS_035 as max};';
 const adapter=await readFile(new URL('./app511-owned-like-wave.mjs',import.meta.url),'utf8');
@@ -33,6 +35,7 @@ export class Scheduler extends DurableObject {
   if(u.pathname==='/batch-count')return Response.json(await this.ctx.storage.get('fixture-batch-count')??0);
   const grant={...await req.json(),owner:this.ctx.id.toString()};
   const db={prepare:(...a)=>this.env.DB.prepare(...a),batch:async stmts=>{
+    if(u.searchParams.has('before'))throw Error('fixture precommit response unknown');
     const response=await this.env.DB.batch(stmts);
     await this.ctx.storage.put('fixture-batch-count',1+(await this.ctx.storage.get('fixture-batch-count')??0));
     if(u.searchParams.has('lose'))throw Error('lost committed D1 ACK');
@@ -42,7 +45,7 @@ export class Scheduler extends DurableObject {
   catch(e){return Response.json({error:String(e.message)},{status:503});}
  }
 }
-export default {fetch(req,env){return env.SCHED.get(env.SCHED.idFromName('shared-like-batch')).fetch(req);}};
+export default {fetch(req,env){const owner=new URL(req.url).searchParams.has('unknown')?'unknown-fixture':'shared-like-batch';return env.SCHED.get(env.SCHED.idFromName(owner)).fetch(req);}};
 `;
 let mf,network=0;
 async function init(){
@@ -74,7 +77,7 @@ try{
  for(const x of ids)assert.equal((await db.prepare('SELECT COUNT(*) n FROM explore_like_batches_'+x.kind).first()).n,0);
  const members=[{track_id:'song',user_uid:'user-0'},{track_id:'song',user_uid:'user-2'}];
  assert.deepEqual(await checkMembership(),members);
- assert.equal((await db.prepare("SELECT like_count FROM track_stats WHERE track_id='song'").first()).like_count,7);
+ assert.equal((await db.prepare("SELECT like_count FROM track_stats WHERE track_id='song'").first()).like_count,8);
  await init();
  response=await run('',{...grant,fenceId:'c'.repeat(64)});assert.equal(response.status,503);assert.equal((await state()).phase,'INTENT');
  response=await run();assert.equal(response.status,200);assert.deepEqual(await response.json(),{phase:'D1_SETTLED_PROJECTION_PENDING',projectionTracks:['song'],fullHandoff:false});
@@ -82,6 +85,15 @@ try{
  // Verify one batch invocation survived across restarts, without using
  // an exposed completion route or counting an absent row as a public ACK.
  assert.equal(await (await mf.dispatchFetch('https://fixture.invalid/batch-count')).json(),1);
+ // An intent with surviving work is not automatically replayed. This is
+ // a separate synthetic owner, with no concurrent operation in the fixture.
+ const db2=await mf.getD1Database('DB');
+ const unknownGrant={...grant,batches:[{kind:'069',id:'l069_0000000000200_b'}]};
+ await db2.prepare('INSERT INTO explore_like_batches_069 VALUES(?,?,?,?,?)').bind(unknownGrant.batches[0].id,'unknown-user',200,1,JSON.stringify([{trackId:'song',liked:true}])).run();
+ response=await run('?unknown&before',unknownGrant);assert.equal(response.status,503);assert.match((await response.json()).error,/fixture precommit response unknown/);
+ await init();response=await run('?unknown',unknownGrant);assert.equal(response.status,503);assert.match((await response.json()).error,/UNRESOLVED_INTENT/);
+ const db3=await mf.getD1Database('DB');assert.equal((await db3.prepare('SELECT COUNT(*) n FROM explore_like_batches_069 WHERE batch_id=?').bind(unknownGrant.batches[0].id).first()).n,1);
+ assert.deepEqual(await checkMembership(),members);
  assert.equal(network,0);
- console.log(JSON.stringify({status:'APP511_LEGACY_LIKE_WAVE_ACK_LOSS_RECOVERY_PASS',runtimeDate,runtimeVersion,threeQueueKinds:true,membershipVerified:true,publicProjectionPending:true,network,releaseAllowed:false}));
+ console.log(JSON.stringify({status:'APP511_LEGACY_LIKE_WAVE_ACK_LOSS_RECOVERY_PASS',runtimeDate,runtimeVersion,threeQueueKinds:true,membershipVerified:true,canonicalCountVerified:true,unknownIntentHeld:true,publicProjectionPending:true,network,releaseAllowed:false}));
 }finally{if(mf)await mf.dispose();await rm(dir,{recursive:true,force:true});}

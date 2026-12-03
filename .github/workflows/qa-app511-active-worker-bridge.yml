@@ -28,5 +28,5 @@ jobs:
           CLOUDFLARE_QA_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_QA_DEPLOY_TOKEN }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 6e92bb35934664b8e8a6d1949918ddda81d61b6a
+          test "$(git rev-parse HEAD^)" = e118749df14095c02df415f6d42c77e18cb2b799
           node scripts/app511-qa-existing-runtime-preflight.mjs

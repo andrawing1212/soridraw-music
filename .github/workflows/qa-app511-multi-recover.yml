@@ -1,0 +1,54 @@
+name: APP511 QA exact original traffic recovery only
+on:
+  push:
+    branches: [qa/app511-active-worker-bridge-1539]
+    paths: [.github/workflows/qa-app511-multi-recover.yml]
+permissions:
+  contents: read
+concurrency:
+  group: qa-app511-active-worker-bridge-1539
+  cancel-in-progress: false
+jobs:
+  recovery:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify original traffic; recover only owned candidate if needed
+        env:
+          CLOUDFLARE_QA_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_QA_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = ff89f587de1377d7acc8ce40fbf9d7d9f62c06e9
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-multi-recover.yml
+          node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          const e=process.env;
+          assert(e.GITHUB_REPOSITORY==='andrawing1212/soridraw-music'&&e.GITHUB_REF==='refs/heads/qa/app511-active-worker-bridge-1539'&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1');
+          const token=e.CLOUDFLARE_QA_DEPLOY_TOKEN;assert(typeof token==='string'&&token.length>=20);
+          const root='https://api.cloudflare.com/client/v4/accounts/b60fcd62c679c64db19f0b0e0c2f3429/workers',script='/scripts/soridraw-qa-app511-handoff',deploy=script+'/deployments',route=script+'/subdomain';
+          const baseline='483fc813-3dcb-4cca-89ed-d76a28090025',candidate='ddff75ef-c252-42c0-a0b3-c91bf75b012e',marker='APP511_MULTI_QA_47227586195';
+          let calls=0,writes=0;
+          async function api(path,body){
+           assert([deploy+'?per_page=1',route,deploy].includes(path));
+           assert(++calls<=6);if(body){assert.equal(path,deploy);assert.equal(++writes,1);assert.deepEqual(body.versions,[{version_id:baseline,percentage:100}]);}
+           const res=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(20000)});
+           const j=await res.json();if(!res.ok||j.success!==true){console.log('APP511_QA_RECOVERY_PROVIDER_HTTP='+res.status+' CODES='+JSON.stringify(j.errors?.map(x=>x.code)||[]));throw Error('PROVIDER_REJECTED');}return j.result;
+          }
+          async function live(){const row=(await api(deploy+'?per_page=1')).deployments?.[0];assert(row?.versions?.length===1&&Number(row.versions[0].percentage)===100);return row;}
+          const id=row=>row.versions[0].version_id;
+          const closed=await api(route);assert(closed.enabled===false&&closed.previews_enabled===false,'INGRESS_DRIFT');
+          const before=await live();console.log('APP511_QA_RECOVERY_CURRENT='+id(before));
+          if(id(before)===baseline){console.log('APP511_QA_RECOVERY=PASS; ORIGINAL_ALREADY_ACTIVE; WRITES=0');}
+          else {
+           assert(id(before)===candidate&&before.annotations?.['workers/message']===marker,'EXTERNAL_TRAFFIC_DRIFT');
+           let failure=false;
+           try{await api(deploy,{strategy:'percentage',versions:[{version_id:baseline,percentage:100}],annotations:{'workers/message':marker+'_RECOVER'}});}catch{failure=true;}
+           const after=await live();assert.equal(id(after),baseline,'ORIGINAL_NOT_RESTORED');console.log('APP511_QA_RECOVERY=PASS; RESTORED; ACK_UNKNOWN='+failure);
+          }
+          const end=await api(route);assert(end.enabled===false&&end.previews_enabled===false);console.log('APP511_QA_RECOVERY_FINAL=PASS; INGRESS=CLOSED; ORIGINAL=100; API_CALLS='+calls+'; DEPLOY_WRITES='+writes+'; NO_REPLAY=TRUE');
+          NODE

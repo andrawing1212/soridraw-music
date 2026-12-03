@@ -27,7 +27,8 @@ await f.start();await f.until('OFF_READY');await f.c.openAdmission(attempt);
 const before=f.writes.length;
 await assert.rejects(f.step,/INVENTORY_OR_FENCE_UNVERIFIED/);assert.equal(reads,0);
 allowed=true;inv.scopes[0].work=[{identity:sha('pending aggregate')}];
-await assert.rejects(f.step,/UNIMPLEMENTED_aggregate/);assert.equal(reads,0);
+// Aggregate is now supported, but an inventory item without its exact grant is not.
+await assert.rejects(f.step,/075_GRANT/);assert.equal(reads,0);
 inv=structuredClone(inventory);wrongOwner=true;
 await assert.rejects(f.step,/JOURNAL_PROVENANCE/);wrongOwner=false;
 js['app511-owned-075-signal'].phase='SIGNAL_INTENT';

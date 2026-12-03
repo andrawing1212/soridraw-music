@@ -1,16 +1,10 @@
-name: APP511 exact active Worker bridge preparation (GET only)
+name: APP511 controller-only offline verification
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/verify-app511-production-cache-workerd.mjs
-      - scripts/app511-production-cache-compat.mjs
-      - scripts/app511-version-release-plan.mjs
-      - scripts/verify-app511-exact-runtime-release-safety.mjs
-      - scripts/app511-curated-live-merge.mjs
-      - scripts/app511-split-runtime-bundle.mjs
-      - scripts/app511-worker-declaration-merge.mjs
-      - scripts/prepare-app511-active-worker-bridge.mjs
+      - scripts/app511-worker-release-controller.mjs
+      - scripts/verify-app511-worker-release-controller.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
 permissions:
   contents: read
@@ -18,10 +12,10 @@ concurrency:
   group: qa-app511-active-worker-bridge-1539
   cancel-in-progress: false
 jobs:
-  prepare:
+  controller:
     if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,29 +24,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Materialize only inputs for changed overlap resolver
+      - name: Verify only new offline controller
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 4c211fda087a5ae1de2bca483d3112cb6bc3bd07
-          git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a HEAD -- cloudflare/explore-worker
-          node --check scripts/verify-app511-exact-runtime-release-safety.mjs
-          node --check scripts/app511-worker-declaration-merge.mjs
-          node --check scripts/prepare-app511-active-worker-bridge.mjs
-          npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
-          node --check scripts/app511-production-cache-compat.mjs
-          node --check scripts/verify-app511-production-cache-workerd.mjs
-          runtime_version="$(npm view miniflare version --json | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8"))')"
-          [[ "$runtime_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          npm install --prefix "$RUNNER_TEMP/app511-runtime" --no-audit --no-fund "miniflare@$runtime_version"
-          printf 'APP511_RUNTIME_TOOLS=%s/app511-runtime/package.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-split"
-          git archive 7be07013f9dfa34762e9a74da0e70668f39e364f cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-old"
-          npm install --prefix cloudflare/explore-worker --no-audit --no-fund --package-lock=false
-          esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve('cloudflare/explore-worker/node_modules/wrangler')]})")"
-          node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$PWD/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
-      - name: Prepare compatible production cache and version-specific release plan (GET only)
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node --experimental-vm-modules scripts/prepare-app511-active-worker-bridge.mjs "$RUNNER_TEMP/app511-split/old.js" "$RUNNER_TEMP/app511-split/new.js"
+          test "$(git rev-parse HEAD^)" = 8791d620b51a6798c3a8f0dd8c3de76756421fa8
+          git diff --exit-code 8791d620b51a6798c3a8f0dd8c3de76756421fa8 HEAD -- cloudflare/explore-worker scripts/prepare-app511-active-worker-bridge.mjs scripts/app511-version-release-plan.mjs scripts/app511-production-cache-compat.mjs scripts/verify-app511-production-cache-workerd.mjs scripts/verify-482-preview-writer-release-gate.mjs .github/workflows/cloudflare-explore-preview-release.yml .deploy
+          node --check scripts/app511-worker-release-controller.mjs
+          node --check scripts/verify-app511-worker-release-controller.mjs
+          node scripts/verify-app511-worker-release-controller.mjs

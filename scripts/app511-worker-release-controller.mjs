@@ -131,14 +131,22 @@ export function createController511({plan,digest,ports,fixture=false}){
    const f=await ports.readAdmissionFence({attempt:s.attempt,planDigest:digest,lease});
    require(f?.verified===true&&f.held===true&&f.attempt===s.attempt&&f.planDigest===digest&&HEX.test(f.id),'DURABLE_ADMISSION_FENCE');
    require(!s.fenceId||s.fenceId===f.id,'ADMISSION_FENCE_DRIFT');
-   if(!s.recovery&&phase==='ADMISSION_ON'&&(!fixture||ports.readLegacyHandoff)){
+   let handoffDigest=null;
+   if(!s.recovery&&phase==='ADMISSION_ON'&&(!fixture||ports.readLegacyHandoff||s.legacyHandoffDigest)){
     require(typeof ports.readLegacyHandoff==='function','LEGACY_HANDOFF_INCOMPLETE');
     const proof=await ports.readLegacyHandoff({attempt:s.attempt,planDigest:digest,fenceId:f.id,lease});
     require(verifyLegacyHandoff511(proof,s.attempt,digest,f.id),'LEGACY_HANDOFF_INCOMPLETE');
+    // Pin the exact verified owner/generation and receipt set. A reordered
+    // equivalent proof is allowed; dropping or replacing a receipt is not.
+    // This is continuity of the trusted port's evidence, not proof that
+    // actual external writers are fenced.
+    handoffDigest=hash(proof.receipts.map(r=>({identity:r.identity,effect:r.effect})).sort((a,b)=>a.identity.localeCompare(b.identity)));
+    require(!s.legacyHandoffDigest||s.legacyHandoffDigest===handoffDigest,'LEGACY_HANDOFF_DRIFT');
+    require(s.legacyHandoffDigest||(!s.pending&&!s.everOnIntent),'LEGACY_HANDOFF_UNPINNED');
    }
-   return f.id;
+   return {fenceId:f.id,handoffDigest};
   }
-  return null;
+  return {fenceId:null,handoffDigest:null};
  }
  async function current(s){
   const observed=await Promise.all(NAMES.map(n=>ports.observeLive(n)));
@@ -160,7 +168,7 @@ export function createController511({plan,digest,ports,fixture=false}){
    checkBaseline(targetFor(plan,i),b);
    return {baseline:{...liveIdentity(b),digest:baselineDigest(b)},live:liveIdentity(b),off:null,on:null};
   });
-  const s={attempt,planDigest:digest,revision:0,phase:'OFF',status:'PENDING_APPROVAL',targets,pending:null,needsSmoke:null,fenceId:null,recovery:false,everOnIntent:false,approved:{},usedApprovals:[]};
+  const s={attempt,planDigest:digest,revision:0,phase:'OFF',status:'PENDING_APPROVAL',targets,pending:null,needsSmoke:null,fenceId:null,legacyHandoffDigest:null,recovery:false,everOnIntent:false,approved:{},usedApprovals:[]};
   require(await ports.compareAndSwapJournal(attempt,null,clone(s))===true,'JOURNAL_CREATE');return s;
  }
  async function checkApproval(s,phase){
@@ -218,8 +226,8 @@ export function createController511({plan,digest,ports,fixture=false}){
   const lease=await ports.acquireAuthority({attempt,planDigest:digest,phase});
   require(lease,'EXCLUSIVE_AUTHORITY');
   try{
-   const fenceId=await checkContext(s,lease,phase);await current(s);
-   if(fenceId&&!s.fenceId)s=await save(s,{fenceId});
+   const {fenceId,handoffDigest}=await checkContext(s,lease,phase);await current(s);
+   if((fenceId&&!s.fenceId)||(handoffDigest&&!s.legacyHandoffDigest))s=await save(s,{fenceId:fenceId||s.fenceId,legacyHandoffDigest:handoffDigest||s.legacyHandoffDigest||null});
    if(!s.approved[phase])s=await save(s,{approved:{...s.approved,[phase]:proof},usedApprovals:[...s.usedApprovals,proof.approvalId]});
    // Verify both existing active versions before any operation, including
    // the exact previously staged runtime, metadata and module hashes.

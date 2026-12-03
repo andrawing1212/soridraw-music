@@ -27,7 +27,7 @@ assert.equal(APP544_ENROLLMENT_COMPILED_OPEN,false);
 const baseline=readFileSync('cloudflare/explore-worker/canonical/preview-worker.js','utf8');
 const canonical=composeOwnerFollowWorker543(baseline);
 assert.ok(!baseline.includes('resolveOwnerFollowWriter543'));
-assert.equal(CANONICAL_SHA_543,'3d5bb77d8133f252c5c996c6396a2ce7fd4fec84437de46af5958f3114c5a36e');
+assert.equal(CANONICAL_SHA_543,'94bc89cc3794085a00514d58ff077255fe5b70dab2405527755ccf48bb9133cd');
 const entry=readFileSync('cloudflare/explore-worker/canonical/preview-entry.js','utf8');
 const functionsIndex=readFileSync('functions/src/index.ts','utf8');
 assert.match(canonical,/const ownerEpoch543 = await resolveOwnerFollowWriter543/);

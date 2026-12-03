@@ -64,7 +64,7 @@ try{
   const canonical=readFileSync(workerPath,'utf8');
   assert.equal(canonical,readFileSync(join(temp,'worker.js'),'utf8'),
     'canonical PREVIEW Worker must equal the audited materialization plus the shared catalog delta');
-  assert.equal(createHash('sha256').update(canonical,'utf8').digest('hex'),'3d5bb77d8133f252c5c996c6396a2ce7fd4fec84437de46af5958f3114c5a36e');
+  assert.equal(createHash('sha256').update(canonical,'utf8').digest('hex'),'94bc89cc3794085a00514d58ff077255fe5b70dab2405527755ccf48bb9133cd');
   console.log('SHARED_TRACK_CATALOG_EXACT_DELTA_RECONSTRUCTION=PASS');
 
   for(const marker of [

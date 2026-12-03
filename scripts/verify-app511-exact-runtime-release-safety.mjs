@@ -21,8 +21,12 @@ export function checkReleaseBindings(pre,prod,preSchedule,prodSchedule,productio
  const a=bindingMap(pre),b=bindingMap(prod);
  assert(same(a.get('DB'),b.get('DB'),'d1'),'SHARED_CANONICAL_D1_DRIFT');
  assert(sameR2(a.get('PROFILE_MEDIA'),b.get('PROFILE_MEDIA')),'SHARED_PROFILE_MEDIA_DRIFT');
- assert(a.get('EXPLORE_CACHE')?.type==='r2_bucket'&&b.get('EXPLORE_CACHE')?.type==='r2_bucket'&&a.get('EXPLORE_CACHE').bucket_name!==b.get('EXPLORE_CACHE').bucket_name,'LOCAL_CACHE_ISOLATION');
- assert(!sameR2(a.get('PROFILE_MEDIA'),a.get('EXPLORE_CACHE'))&&!sameR2(b.get('PROFILE_MEDIA'),b.get('EXPLORE_CACHE')),'LOCAL_SHARED_CACHE_COLLISION');
+ const cacheA=a.get('EXPLORE_CACHE'),cacheB=b.get('EXPLORE_CACHE');
+ const cacheIsolated=cacheA?.type==='r2_bucket'&&cacheB?.type==='r2_bucket'&&typeof cacheA.bucket_name==='string'&&typeof cacheB.bucket_name==='string'&&cacheA.bucket_name!==cacheB.bucket_name&&!sameR2(a.get('PROFILE_MEDIA'),cacheA)&&!sameR2(b.get('PROFILE_MEDIA'),cacheB);
+ const describeCache=m=>[...m.values()].filter(x=>x.type==='r2_bucket').map(x=>({name:x.name,bucket:x.bucket_name}));
+ console.log(JSON.stringify({status:cacheIsolated?'APP511_LOCAL_CACHE_BINDINGS_PASS':'APP511_LOCAL_CACHE_BINDINGS_HOLD',preview:describeCache(a),production:describeCache(b),productionCachePresent:!!cacheB,productionCacheType:cacheB?.type??null,localR2Isolated:cacheIsolated}));
+ // Continue isolated runtime testing even when a deployment dependency is
+ // missing. Never convert a binding HOLD to a release PASS.
  assert(same(a.get(LOCAL),b.get(SHARED),'durable_object_namespace'),'EXISTING_SHARED_SCHEDULER_DRIFT');
  assert(b.get(LOCAL)?.type==='durable_object_namespace'&&idOf(b.get(LOCAL))&&idOf(a.get(LOCAL))!==idOf(b.get(LOCAL)),'PRODUCTION_LOCAL_DO_ISOLATION');
  assert([a,b].every(m=>flag(m,FLAG)==='ABSENT'||flag(m,FLAG)==='OFF'),'UNAPPROVED_CATALOG_ADMISSION');
@@ -36,8 +40,8 @@ export function checkReleaseBindings(pre,prod,preSchedule,prodSchedule,productio
  const proposedProduction=new Map(b);proposedProduction.set(CATALOG,{...b.get(SHARED),name:CATALOG});
  assert(same(proposedPreview.get(CATALOG),proposedProduction.get(CATALOG),'durable_object_namespace'),'PLANNED_AUTHORITY_ID');
  assert([...a].every(([k,x])=>proposedPreview.get(k)===x)&&[...b].every(([k,x])=>proposedProduction.get(k)===x),'EXISTING_BINDINGS_CHANGED');
- console.log(JSON.stringify({status:'APP511_SHARED_BINDINGS_GET_ONLY_PASS',sharedD1:true,sharedR2:true,localR2Isolated:true,localDOIsolated:true,existingCommonScheduler:true,previewBindingCount:a.size,productionBindingCount:b.size,publicationEndpointAndSecretPresent:hasEndpoint,plannedAliasSameAuthority:true,addedBindingPerEnvironment:1,actualAliasPresent:[false,false],admission:[flag(a,FLAG),flag(b,FLAG)],previewCronCount:preSchedule.schedules.length,productionCronCount:prodSchedule.schedules.length,productionHasNewWriter:oldProd,cloudWrites:0}));
- return {compatibilityDate:pre.resources.script_runtime.compatibility_date,compatibilityFlags:pre.resources.script_runtime.compatibility_flags||[],oldProd,hasEndpoint};
+ console.log(JSON.stringify({status:'APP511_SHARED_AUTHORITY_GET_ONLY_PASS',sharedD1:true,sharedR2:true,localR2Isolated:cacheIsolated,localDOIsolated:true,existingCommonScheduler:true,previewBindingCount:a.size,productionBindingCount:b.size,publicationEndpointAndSecretPresent:hasEndpoint,plannedAliasSameAuthority:true,addedBindingPerEnvironment:1,actualAliasPresent:[false,false],admission:[flag(a,FLAG),flag(b,FLAG)],previewCronCount:preSchedule.schedules.length,productionCronCount:prodSchedule.schedules.length,productionHasNewWriter:oldProd,cloudWrites:0}));
+ return {compatibilityDate:pre.resources.script_runtime.compatibility_date,compatibilityFlags:pre.resources.script_runtime.compatibility_flags||[],oldProd,hasEndpoint,cacheIsolated};
 }
 export async function verifyExactCandidateRuntime(candidate,original,meta){
  assert.equal(sha(candidate.find(m=>m.name===CORE).source),PIN,'EXACT_CANDIDATE_DRIFT');
@@ -94,7 +98,8 @@ export default {async fetch(req,env,ctx){
    d1Databases:{DB:'fixture-db'},r2Buckets:{PROFILE_MEDIA:'fixture-shared',EXPLORE_CACHE:'fixture-local'},
    durableObjectsPersist:join(directory,'do'),d1Persist:join(directory,'d1'),r2Persist:join(directory,'r2'),
    outboundService:async()=>{network++;throw Error('OUTBOUND_NETWORK_DENIED');}});
-  await mf.ready;
+  try{await mf.ready;}catch(e){console.log('APP511_WORKERD_START_HOLD',e?.name,e?.code??'NO_CODE');throw e;}
+  console.log('APP511_WORKERD_START_PASS',enabled?'ON':'OFF');
  };
  const trackId='music_note_fixture_owner_song';
  const call=async(action,data={},expected=200)=>{
@@ -111,6 +116,7 @@ export default {async fetch(req,env,ctx){
   const target={trackId,ownerUid:'fixture_owner',sourceId:'song',beforePublic:1,previousVersion:1,operation:'private'};
   const bad=await mf.dispatchFetch('https://fixture.invalid/v1/music-note-publication-content',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sourceType:'music_note',sourceId:'song',title:'new'})});
   assert([400,401,403].includes(bad.status),'CONTENT_UNAUTHENTICATED_STATUS_'+bad.status);
+  console.log('APP511_WORKERD_CONTENT_AUTH_REJECTION_PASS',bad.status);
   assert.equal((await db.prepare('SELECT updated_at FROM tracks').first()).updated_at,1,'UNAUTHENTICATED_WRITE');
   const claim=await call('reserve',{claim:target});
   for(const scope of ['shared','local']){

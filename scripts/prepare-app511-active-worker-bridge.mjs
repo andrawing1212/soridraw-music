@@ -69,7 +69,7 @@ async function main(){
   const meta=checkReleaseBindings(preMeta,prodMeta,preSchedule,prodSchedule,productionModules);
   // A later run must not expose live credentials to the isolated runtime.
   delete process.env.CLOUDFLARE_API_TOKEN;
-  await verifyExactCandidateRuntime(candidate,mods,meta);
+  try{await verifyExactCandidateRuntime(candidate,mods,meta);}catch(e){console.log('APP511_RUNTIME_HOLD',e?.name,e?.code??'NO_CODE',e?.code==='ERR_ASSERTION'?e.message.split('\n')[0]:'');throw e;}
   console.log('APP511_RELEASE_HOLD: catalog binding absent; all-writers readiness and in-flight drain unproven; old APP481 release gate not authorized; rollback must retain compatible Worker and journals');
  }
  await Promise.all([active(PRE,PRE_PIN),active(PRO,PRO_PIN)]);

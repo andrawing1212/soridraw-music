@@ -31,7 +31,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 26aa58a8dd1e90c53e1e3ac8da9b094438d05a98
+          test "$(git rev-parse HEAD^)" = 6521b9bd7881fee852a63fc5e8555d6dd01d6fb6
           git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a HEAD -- cloudflare/explore-worker
           node --check scripts/verify-app511-exact-runtime-release-safety.mjs
           node --check scripts/app511-worker-declaration-merge.mjs

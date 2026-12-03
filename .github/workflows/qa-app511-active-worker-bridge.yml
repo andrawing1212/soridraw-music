@@ -26,8 +26,8 @@ jobs:
       - name: Check only new isolation adapter
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 81f33f94bc7ccdc8d56016daa2e5b63ffc394c42
-          git diff --exit-code 81f33f94bc7ccdc8d56016daa2e5b63ffc394c42 HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-legacy-isolation-plan.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
+          test "$(git rev-parse HEAD^)" = ae292529477fb5abc14f3f5678dbd1ad19c8e91e
+          git diff --exit-code ae292529477fb5abc14f3f5678dbd1ad19c8e91e HEAD -- cloudflare/explore-worker scripts/app511-worker-release-controller.mjs scripts/app511-legacy-isolation-plan.mjs .deploy .github/workflows/cloudflare-explore-preview-release.yml
           npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
           APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node scripts/app511-legacy-drain-adapter.mjs --self-test
       - name: Prepare source against exact legacy module via management GET

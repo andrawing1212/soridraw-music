@@ -44,12 +44,19 @@ async function legacyIsolationAlarm511(object,invoke) {
 function tsFor(){return createRequire(import.meta.url)(process.env.APP511_TYPESCRIPT_PATH||'typescript');}
 export function prepareLegacyAdapter511(source){
  const ts=tsFor(),parse=s=>{const f=ts.createSourceFile('legacy.mjs',s,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);assert.equal(f.parseDiagnostics.length,0,'SOURCE_PARSE');return f;};
- const f=parse(source),classes=f.statements.filter(n=>ts.isClassDeclaration(n)&&n.name?.text==='ExploreLikeBatchScheduler103');
+ const f=parse(source);
+ const exp=f.statements.filter(n=>ts.isExportDeclaration(n)&&n.exportClause&&ts.isNamedExports(n.exportClause)).flatMap(n=>n.exportClause.elements);
+ const exports=exp.filter(n=>n.name.text==='ExploreLikeBatchScheduler103');
+ assert.equal(exports.length,1,'SCHEDULER_EXPORT');
+ const className=(exports[0].propertyName??exports[0].name).text;
+ const classes=f.statements.filter(n=>ts.isClassDeclaration(n)&&n.name?.text===className);
+ for(const statement of f.statements.filter(ts.isVariableStatement))for(const d of statement.declarationList.declarations){
+  if(d.name.getText(f)===className&&d.initializer&&ts.isClassExpression(d.initializer))classes.push(d.initializer);
+ }
  assert.equal(classes.length,1,'EXACT_LEGACY_SCHEDULER');
  const klass=classes[0],method=(owner,n)=>owner.members.filter(m=>ts.isMethodDeclaration(m)&&m.name.getText(f)===n);
  const fetches=method(klass,'fetch'),alarms=method(klass,'alarm');
  assert.equal(fetches.length,1,'SCHEDULER_FETCH');assert.equal(alarms.length,1,'SCHEDULER_ALARM');
- const exp=f.statements.filter(n=>ts.isExportDeclaration(n)&&n.exportClause&&ts.isNamedExports(n.exportClause)).flatMap(n=>n.exportClause.elements);
  const defaults=exp.filter(n=>n.name.text==='default');assert.equal(defaults.length,1,'DEFAULT_EXPORT');
  const entryName=defaults[0].propertyName?.text;assert(entryName,'DEFAULT_ENTRY_NAME');
  const entryDecl=f.statements.filter(ts.isVariableStatement).flatMap(n=>n.declarationList.declarations).filter(n=>n.name.getText(f)===entryName);
@@ -65,6 +72,22 @@ export function prepareLegacyAdapter511(source){
  const external=exp.map(n=>n.name.text);assert(external.every(n=>n==='default'||n==='ExploreLikeBatchScheduler103'),'UNKNOWN_EXPORT');
  assert(klass.members.every(m=>!ts.isGetAccessor(m)&&!ts.isSetAccessor(m)),'UNKNOWN_ACCESSOR');
  const edits=[];
+ // DO RPC can invoke public methods without fetch. Privatize internal
+ // methods and direct this.method references, refusing dynamic dispatch.
+ const internal=klass.members.filter(m=>ts.isMethodDeclaration(m)&&!['fetch','alarm'].includes(m.name.getText(f)));
+ assert(internal.every(m=>ts.isIdentifier(m.name)&&!m.modifiers?.some(x=>x.kind===ts.SyntaxKind.StaticKeyword)),'INTERNAL_METHOD_SHAPE');
+ const names=new Set(internal.map(m=>m.name.text));
+ assert.equal(names.size,internal.length,'DUPLICATE_METHOD');
+ for(const m of internal)edits.push({at:m.name.getStart(f),end:m.name.getStart(f),replacement:'#'});
+ const scan=(n,inClass=false)=>{
+  inClass=inClass||n===klass;
+  if(ts.isPropertyAccessExpression(n)&&names.has(n.name.text)){
+   assert(inClass&&n.expression.kind===ts.SyntaxKind.ThisKeyword,'EXTERNAL_INTERNAL_METHOD_REFERENCE');
+   edits.push({at:n.name.getStart(f),end:n.name.getStart(f),replacement:'#'});
+  }
+  if(inClass&&ts.isElementAccessExpression(n)&&n.expression.kind===ts.SyntaxKind.ThisKeyword)throw Error('DYNAMIC_INTERNAL_METHOD_ACCESS');
+  ts.forEachChild(n,x=>scan(x,inClass));
+ };scan(f);
  for(const x of obj.properties){
   assert(ts.isMethodDeclaration(x)&&x.body,'ENTRY_METHOD');
   const n=x.name.getText(f);
@@ -88,13 +111,15 @@ export function prepareLegacyAdapter511(source){
  let undo=candidate.slice(helper.length+1);
  for(const e of [...ordered].reverse())undo=undo.slice(0,e.at)+undo.slice(e.at+e.replacement.length);
  assert.equal(undo,source,'EXACT_REVERSE');
- assert(candidate.includes(old),'OLD_ALARM_BODY_DRIFT');
- return {candidate,originalSha:hash(source),candidateSha:hash(candidate),className:'ExploreLikeBatchScheduler103',entryName,handlers,publicMethods:klass.members.filter(ts.isMethodDeclaration).map(m=>m.name.getText(f)),liveDeployable:false};
+ // Exact inverse already proves only guard insertions and private markers.
+ assert(old.length>0,'OLD_ALARM_EMPTY');
+ return {candidate,originalSha:hash(source),candidateSha:hash(candidate),className:'ExploreLikeBatchScheduler103',entryName,handlers,privatizedRpcMethods:[...names].sort(),liveDeployable:false};
 }
 export async function verifyAdapterPolicy511(){
  const fake=String.raw`class ExploreLikeBatchScheduler103 extends Base {
  async fetch(r){this.calls.push('new-write');return new Response('ok')}
- async alarm(){this.calls.push('old-alarm');if(this.fail)throw Error('legacy-fail')}
+ async runOld(){this.calls.push('old-alarm');if(this.fail)throw Error('legacy-fail')}
+ async alarm(){await this.runOld()}
 }
 var entry={async fetch(){throw Error('legacy-write')},async scheduled(){throw Error('legacy-cron')}};
 export {ExploreLikeBatchScheduler103,entry as default};
@@ -109,6 +134,7 @@ export {ExploreLikeBatchScheduler103,entry as default};
  const ctx={storage,id:{toString:()=> 'synthetic-old-object'}};
  let x=new Scheduler(ctx,{});
  assert.equal((await x.fetch(new Request('https://fixture.invalid/schedule',{method:'POST'}))).status,503);
+ assert.equal(typeof x.runOld,'undefined');
  await x.alarm();assert.equal(x.calls.length,0);assert.equal(state.pending.accepted,'prior-work');assert(state.alarm>Date.now());
  let acquired=0,released=0,allowed=true;
  const authority={acquire:async id=>{assert.equal(id,'synthetic-old-object');acquired++;return allowed?'lease':null;},release:async l=>{assert.equal(l,'lease');released++;}};
@@ -117,7 +143,8 @@ export {ExploreLikeBatchScheduler103,entry as default};
  x.fail=true;await assert.rejects(()=>x.alarm(),/legacy-fail/);assert.equal(released,2);assert(state.alarm>Date.now());
  allowed=false;await x.alarm();assert.equal(x.calls.length,2);assert.equal(released,2);assert.equal(acquired,3);
  assert.throws(()=>prepareLegacyAdapter511(fake.replace('async scheduled(){','async unknown(){')),/UNKNOWN_ENTRY_HANDLER/);
- console.log('APP511_LEGACY_ADAPTER_NEW_INGRESS_AND_DO_DENIED=PASS');
+ assert.equal(prepareLegacyAdapter511(fake.replace('class ExploreLikeBatchScheduler103 extends','var ExploreLikeBatchScheduler103 = class extends')).privatizedRpcMethods[0],'runOld');
+ console.log('APP511_LEGACY_ADAPTER_NEW_INGRESS_DO_AND_RPC_DENIED=PASS');
  console.log('APP511_LEGACY_ADAPTER_NO_AUTHORITY_PARKS_EXISTING_ALARM=PASS');
  console.log('APP511_LEGACY_ADAPTER_SYNTHETIC_LEASE_RETAINS_OLD_ALARM_AND_RETRY=PASS');
 }

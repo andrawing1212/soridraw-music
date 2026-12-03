@@ -30,6 +30,8 @@ async function main(){
  selfTest();
  const [oldPath,newPath]=process.argv.slice(2);
  const old=readFileSync(oldPath,'utf8'),newBundle=readFileSync(newPath,'utf8');
+ assert.equal(sha(old),'deb3122bcccb897e832de1be4e659438029a700e7ea3d0300c8d65473713fc6d','SPLIT_BASE_DRIFT');
+ assert.equal(sha(newBundle),'d4f48fa0f1f19cf6eeedf6594a89d3b82fd2400d028a321ff9604a61353ce77f','SPLIT_CANDIDATE_DRIFT');
  const ts=createRequire(import.meta.url)(process.env.APP511_TYPESCRIPT_PATH);
  const split=stripNewImports(newBundle,ts),next=split.source;
  const extra=runtimeModules(resolve('cloudflare/explore-worker'));

@@ -45,6 +45,74 @@ function apply(source,edits){
  }
  return {result:out+source.slice(cursor),undo};
 }
+// Only the five actual overlaps identified by #47174870483 may use this
+// second-stage resolver. Token edits merge disjoint changes on a single line;
+// overlapping edits are not guessed. Parse + round-trip verify the full result.
+const exactOverlap=new Set(['decl:reconcileCuratedShared466','decl:handleMusicNoteVisibility047','decl:handleMusicNotePublicationBatch048','decl:syncCuratedPublicationResults307','var:preview_entry_default3']);
+function tokens(source){
+ const sf=parse(source),out=[];
+ const walk=n=>{
+  const children=n.getChildren(sf);
+  if(children.length){for(const c of children)walk(c);return;}
+  const start=n.getStart(sf),end=n.end;
+  if(end>start&&n.kind!==ts.SyntaxKind.EndOfFileToken)out.push({start,end,text:source.slice(start,end),kind:n.kind});
+ };
+ walk(sf);
+ let cursor=0;
+ for(const t of out){
+  assert(t.start>=cursor&&/^\s*$/.test(source.slice(cursor,t.start)),'TOKEN_COVERAGE_HOLD');
+  cursor=t.end;
+ }
+ assert(/^\s*$/.test(source.slice(cursor)),'TOKEN_TRAILER_HOLD');
+ return out;
+}
+const encode=rows=>rows.map(t=>JSON.stringify([t.kind,t.text])).join('\n');
+function decode(lines){return lines?lines.split('\n').map(x=>JSON.parse(x)):[];}
+function tokenDiff(a,b){
+ const dir=mkdtempSync(join(tmpdir(),'app511-token-'));
+ try{
+  const ap=join(dir,'a'),bp=join(dir,'b');
+  writeFileSync(ap,a+'\n');writeFileSync(bp,b+'\n');
+  const r=spawnSync('git',['diff','--no-index','--no-color','--no-ext-diff','--unified=0','--',ap,bp],{encoding:'utf8',maxBuffer:32*1024*1024});
+  assert([0,1].includes(r.status),'TOKEN_DIFF_HOLD');
+  const hunks=[];let h;
+  for(const line of r.stdout.split('\n')){
+   const m=/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+   if(m){h={a:+m[1],an:+(m[2]??1),b:+m[3],bn:+(m[4]??1)};hunks.push(h);}
+  }
+  return hunks;
+ }finally{rmSync(dir,{recursive:true,force:true});}
+}
+function tokenMerge(a,b,n){
+ // TS's printer gives explicit statement terminators and canonical trivia.
+ // Preserve the live raw text when its token stream is already identical.
+ try{
+  const aa=tokens(a.norm),bb=tokens(b.norm),nn=tokens(n.norm);
+  const x=encode(aa),y=encode(bb),z=encode(nn);
+  const merged=mergeText(x,y,z);
+  if(merged===null||mergeText(merged,z,y)!==x)return null;
+  const mergedTokens=decode(merged);
+  let live=a.norm,lt=aa;
+  try{const raw=tokens(a.raw);if(encode(raw)===x){live=a.raw;lt=raw;}}catch{}
+  const edits=[];
+  for(const h of tokenDiff(x,merged)){
+   const start=h.an===0?h.a:h.a-1,end=start+h.an;
+   const from=start<lt.length?lt[start].start:live.length;
+   const to=h.an===0?from:lt[end-1].end;
+   const newStart=h.bn===0?h.b:h.b-1;
+   const text=mergedTokens.slice(newStart,newStart+h.bn).map(t=>t[1]).join(' ');
+   // A separator avoids accidentally joining operators/identifiers.
+   edits.push({start:from,end:to,text:' '+text+' '});
+  }
+  const patch=apply(live,edits);
+  assert.equal(apply(patch.result,patch.undo).result,live,'TOKEN_REVERSE_HOLD');
+  assert.equal(encode(tokens(patch.result)),merged,'TOKEN_STREAM_HOLD');
+  const formatted=printer.printFile(parse(patch.result)).trim();
+  assert.equal(encode(tokens(formatted)),merged,'TOKEN_AST_ROUNDTRIP_HOLD');
+  return patch.result;
+ }catch{return null;}
+}
+
 function nested(rec){
  let n=rec.n;
  if(ts.isVariableStatement(n)&&n.declarationList.declarations.length===1)n=n.declarationList.declarations[0].initializer;
@@ -86,7 +154,10 @@ function mergeIndexes(A,B,N,{member=false,separator='\n'}={}){
     // Accept a normalized merge only with an exact normalized reverse proof.
     const normalized=mergeText(a.norm,b.norm,n.norm);
     if(normalized!==null&&mergeText(normalized,n.norm,b.norm)===a.norm){text=normalized;stats.merged++;}
-    else text=member?null:nestedMerge(a,b,n);
+    else {
+     text=!member&&exactOverlap.has(a.k)?tokenMerge(a,b,n):null;
+     if(text===null)text=member?null:nestedMerge(a,b,n);
+    }
     if(text!==null)stats.nestedMerged++;
     else{hold(id,'BOTH_EDITED_DECLARATION');continue;}
    }
@@ -129,6 +200,14 @@ export function selfTest(){
  r=resolveDeclarations(ca,cb,cn);assert.equal(r.conflicts.length,0);assert(r.source.includes('return 3')&&r.source.includes('return 4'));
  const ob='const x=1;\nconst foo={\n a(){return 1;},\n b(){return 2;}\n};\nconst y=1;\n';
  r=resolveDeclarations(ob.replace('return 1','return 3'),ob,ob.replace('return 2','return 4'));assert.equal(r.conflicts.length,0);assert(r.source.includes('return 3')&&r.source.includes('return 4'));
+ const tb='function f(a,b){return a+b;}';
+ const ta='function f(a,b){return a*2+b;}';
+ const tn='function f(a,b){return a+b*3;}';
+ const rec=s=>({raw:s,norm:printer.printFile(parse(s)).trim()});
+ const t=tokenMerge(rec(ta),rec(tb),rec(tn));
+ assert(t&&encode(tokens(t))===encode(tokens('function f(a,b){return a*2+b*3;}')),'TOKEN_DISJOINT_FIXTURE');
+ assert.equal(tokenMerge(rec(ta),rec(tb),rec('function f(a,b){return a*4+b;}')),null,'TOKEN_OVERLAP_FIXTURE');
  console.log('APP511_DECLARATION_EXACT_LIVE_PRESERVATION_AND_OVERLAP_HOLD=PASS');
+ console.log('APP511_TARGETED_TOKEN_MERGE_AND_REVERSE=PASS');
 }
 if(process.argv[2]==='--self-test')selfTest();

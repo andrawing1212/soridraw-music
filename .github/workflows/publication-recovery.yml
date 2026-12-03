@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6f31164c7b10646d1db38c89cdff63f9e054f361
+          ref: 95dec400738643cfefa5d9ce7bbc5736c5736d6a
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Verify candidate and install isolated test runtime
         run: |
-          test "$(git rev-parse HEAD)" = '6f31164c7b10646d1db38c89cdff63f9e054f361'
+          test "$(git rev-parse HEAD)" = '95dec400738643cfefa5d9ce7bbc5736c5736d6a'
           npm install --prefix "$RUNNER_TEMP/qa" --no-audit --no-fund miniflare@4 esbuild@0.25
       - name: Publication transactions and projections
         run: node scripts/verify-publication-projection-recovery-103.mjs

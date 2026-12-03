@@ -71,10 +71,11 @@ const projectionStart = favorites.indexOf('const refreshExploreMusicNotePublicat
 const projectionEnd = favorites.indexOf('const restoreDefinitelyRejectedDetailDraft=', projectionStart);
 assert.ok(projectionStart >= 0 && projectionEnd > projectionStart);
 const projection = favorites.slice(projectionStart, projectionEnd);
-assert.match(projection, /publicationState\.status\s*===\s*'public'\s*&&\s*publicationState\.registered/);
-assert.match(projection, /await getExploreMusicNotePublicationStateForSettlement\(user,sourceId\)/);
+assert.match(projection, /if\(recoveringProjection\|\|\(publicationState\?\.status==='public'&&publicationState\.registered\)\)/);
+assert.match(projection, /publicationState=recoveringProjection\?null:await getExploreMusicNotePublicationStateForSettlement\(user,sourceId\)/);
 assert.match(projection, /await refreshExploreMusicNotePublicationContent428\(user,sourceId,publicationState,\{/);
-assert.match(projection, /publicationStage==='started'\)throw/);
+assert.match(projection, /local\.settlement\?\.attemptId!==attemptId\)throw/);
+assert.match(projection, /recoveringProjection=local\.settlement\.publicationStage==='started'/);
 assert.match(projection, /await beginMusicNoteDraftPublication\(uid,sourceId,attemptId\)/);
 assert.match(projection, /await confirmMusicNoteDraftPublication\(uid,sourceId,attemptId\)/);
 assert.doesNotMatch(projection, /\bupdateFavorite\s*\(|\brestoreRejectedMusicNoteDraftSettlement\s*\(/);

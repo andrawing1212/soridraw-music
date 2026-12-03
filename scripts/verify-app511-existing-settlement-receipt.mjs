@@ -14,6 +14,42 @@ const journal=new Map();let deny=false,observed=true;
 const ledger={get:async k=>structuredClone(journal.get(k)),compareAndSwap:async(k,old,next)=>{if(JSON.stringify(journal.get(k)??null)!==JSON.stringify(old))return false;journal.set(k,structuredClone(next));return true;}};
 const authority={assertHeld:async()=>!deny,verifySettlement:async x=>observed?{identity:x.identity,obligationDigest:x.obligationDigest,resultDigest:hash(x.result),observationDigest:hash(['fixture observation',x.result])}:null};
 const grant=async(kind,target,storage,localStorage,who=owner)=>{const g={kind,target,owner:who,attempt:f.attempt,planDigest:f.digest,fenceId:fence};g.pendingDigest=await existingPendingDigest511(g,storage,localStorage);return g;};
+if(process.argv.includes('--public-changed')){
+ // Direct coverage of the additional 416 and changed 448 connections.
+ // Original D1/projection/release functions run against synthetic ports.
+ for(const mode of ['416','448']){
+  const storage=store();await joinPublicLikeChangedTracks416(storage,['song'],base,5);
+  const w=await storage.get('stage416/public/current');
+  const g=await grant('public-window416-448',{mode,windowId:w.windowId,deadlineAtMs:w.deadlineAtMs},storage);
+  let canonical=mode==='416'?3:2,d1Writes=0,r2Writes=0,calls=0;
+  const db={prepare(sql){return {bind:(...args)=>({all:async()=>{
+   if(/SELECT t\.id AS track_id/.test(sql))return {results:[{track_id:'song',published_like_count:canonical,target_like_count:3}]};
+   if(/INSERT INTO track_stats/.test(sql)){assert.equal(args[0],'song');assert.equal(args[1],3);canonical=3;d1Writes++;return {results:[{track_id:'song',like_count:3}],meta:{changes:1}};}
+   if(/SELECT t\.id,t\.owner_uid/.test(sql))return {results:[{id:'song',owner_uid:'artist',like_count:canonical,like_updated_at:now}]};
+   if(/SELECT d\.id FROM explore_derived_tracks/.test(sql))return {results:[{id:'song'}]};
+   throw Error('unexpected public SQL');
+  }})};}};
+  const song={id:'song',ownerUid:'artist',likeCount:2,stats:{likeCount:2},publishedAt:1};
+  const feed={payload:{data:{items:[song],nextCursor:null}}};
+  const objects=new Map([
+   ['internal/explore/shared-track-card-v115/song.json',{card:song}],
+   ['internal/explore/shared-profile-v113/artist.json',{revision:1,body:{data:{items:[song],revision:1}}}],
+   ['internal/explore/shared-feed-v112/latest-40.json',feed],
+   ['internal/explore/shared-feed-v112/popular-40.json',feed],
+  ]);
+  const r2={get:async key=>{const v=objects.get(key);return v?{etag:hash(v),text:async()=>JSON.stringify(v)}:null;},
+   put:async(key,raw,opt)=>{assert.equal(opt.onlyIf.etagMatches,hash(objects.get(key)));objects.set(key,JSON.parse(raw));r2Writes++;return {etag:hash(objects.get(key))};}};
+  const args={grant:g,owner,storage,ledger,authority,db,r2,now,releaseEndpoint:'https://fixture.cloudfunctions.net/publicLikeRelease416Candidate',releaseSecret:'synthetic-only-secret-for-public-release',http:async(url,init)=>{
+   calls++;const claim=JSON.parse(init.body);assert.equal(claim.windowId,w.windowId);assert.deepEqual(claim.rows,[{trackId:'song',ownerUid:'artist'}]);assert.match(init.headers['X-Soridraw-416-Public-Release-Signature'],/^[a-f0-9]{64}$/);
+   return {ok:true,json:async()=>({ok:true,data:{status:'PUBLISHED',windowId:w.windowId,count:1}})};
+  }};
+  const result=await runExistingSettlement511(args);
+  assert.equal(result.result.status,'RELEASED');assert.equal(canonical,3);assert.equal(d1Writes,mode==='448'?1:0);assert.equal(r2Writes,4);assert.equal(calls,1);
+  assert.deepEqual(await runExistingSettlement511(args),result);assert.equal(calls,1);assert.equal(r2Writes,4);
+  assert.equal(await storage.get('stage416/public/current'),undefined);
+ }
+ console.log('APP511_EXISTING_416_448_CHANGED_PUBLIC_RECEIPT=PASS; SYNTHETIC_PORTS_ONLY; RELEASE=HOLD');
+}else{
 const db={prepare(sql){return {bind:()=>({all:async()=>{assert.match(sql,/SELECT t\.id AS track_id/);return {results:[{track_id:'song',published_like_count:2,target_like_count:2}],meta:{changes:0}};}})};}};
 const window=store();await joinPublicLikeChangedTracks416(window,['song'],base,5);
 const w=await window.get('stage416/public/current');
@@ -53,3 +89,4 @@ await f.start();await f.until('OFF_READY');await f.c.openAdmission(f.attempt);co
 journal.set(pr.identity,{...pr,effect:'0'.repeat(64)});await assert.rejects(f.step,/EXISTING_RECEIPT/);assert.equal(f.writes.length,before);
 journal.set(pr.identity,pr);await f.step();assert.equal(f.writes.length,before+1);
 console.log('APP511_EXISTING_448_103_SETTLEMENT_CONTROLLER=PASS; AUTHORITY_OBSERVATION_SYNTHETIC; LIVE_PORTS=UNCONNECTED; RELEASE=HOLD');
+}

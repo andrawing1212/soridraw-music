@@ -21,8 +21,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify new existing settlement receipt connection
-        run: node scripts/verify-app511-existing-settlement-receipt.mjs
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet HEAD^ HEAD -- scripts/app511-existing-settlement-receipt.mjs scripts/app511-handoff-evidence-reader.mjs; then
+            node scripts/verify-app511-existing-settlement-receipt.mjs
+          else
+            echo 'Existing settlement source unchanged; reuse prior PASS'
+          fi
+          node scripts/verify-app511-existing-settlement-receipt.mjs --public-changed

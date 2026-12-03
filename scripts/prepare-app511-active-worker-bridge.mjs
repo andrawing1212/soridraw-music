@@ -1,7 +1,8 @@
 // Source preparation only: no cloud mutation, no deployment authority.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import { posix } from 'node:path';
@@ -36,6 +37,26 @@ function transplant(text,hunks){
  }
  return {conflicts,source:conflicts.length?null:result.slice(1)};
 }
+// A second, local-only preparation method for conflicting exact contexts.
+// Git's three-way merge keeps disjoint live changes; any overlap stays HOLD.
+function threeWay(active,base,next){
+ const dir=mkdtempSync(posix.join(tmpdir(),'app511-bridge-'));
+ try{
+  const paths=['active','base','next'].map(n=>posix.join(dir,n));
+  [active,base,next].forEach((v,i)=>writeFileSync(paths[i],v));
+  const r=spawnSync('git',['merge-file','--diff3','-p','-L','ACTIVE','-L','BASE','-L','CANDIDATE',...paths],{encoding:'utf8',maxBuffer:32*1024*1024});
+  assert(Number.isInteger(r.status)&&r.status>=0&&r.status<=127,'THREE_WAY_TOOL_FAILURE');
+  if(r.status===0)return {source:r.stdout,conflicts:[]};
+  const conflicts=[];let offset=0;
+  for(const m of r.stdout.matchAll(/^<<<<<<< ACTIVE\n[\s\S]*?^\|\|\|\|\|\|\| BASE\n([\s\S]*?)^=======\n[\s\S]*?^>>>>>>> CANDIDATE$/gm)){
+   const start=base.indexOf(m[1],offset);
+   if(start>=0)offset=start+m[1].length;
+   const line=start<0||!m[1]?null:base.slice(0,start).split('\n').length;
+   conflicts.push({baseLine:line,baseLines:m[1].split('\n').length-1});
+  }
+  return {source:null,conflicts,conflictCount:r.status};
+ }finally{rmSync(dir,{recursive:true,force:true});}
+}
 const inverse=hunks=>hunks.slice().reverse().map(h=>({...h,before:h.after,after:h.before}));
 function selftest(){
  const d='@@ -2,3 +2,3 @@\n left\n-old\n+new\n right\n';
@@ -44,7 +65,13 @@ function selftest(){
  assert.equal(transplant(a.replace('old','different'),h).source,null);
  assert.equal(transplant(a+a,h).conflicts[0].reason,'AMBIGUOUS');
  assert.throws(()=>parse('@@ -1,2 +1,2 @@\n-x\n+y\n'));
+ const baseline='a\nb\nc\nd\ne\nf\n',live='A\nb\nc\nd\ne\nf\n',target='a\nb\nc\nd\ne\nF\n';
+ const merged=threeWay(live,baseline,target);
+ assert.equal(merged.source,'A\nb\nc\nd\ne\nF\n');
+ assert.equal(threeWay(merged.source,target,baseline).source,live);
+ assert.equal(threeWay(live,baseline,target.replace('a\n','B\n')).source,null);
  console.log('APP511_BRIDGE_EXACT_ANCHOR_AND_REVERSE_SELFTEST=PASS');
+ console.log('APP511_BRIDGE_DISJOINT_THREE_WAY_AND_OVERLAP_HOLD_SELFTEST=PASS');
 }
 async function linked(mods){
  const ctx=vm.createContext({}),map=new Map();
@@ -93,6 +120,13 @@ async function main(){
  const flag=(m,n)=>{const b=m.bindings.get(n);if(!b)return 'ABSENT';if(b.type!=='plain_text')return 'UNKNOWN';const v=b.text??b.value;return v==='1'?'ON':v==='0'?'OFF':'UNKNOWN';};
  const name='EXPLORE_LIKE_BATCH_SCHEDULER';const doId=m=>{const b=m.bindings.get(name);return b?.type==='durable_object_namespace'?(b.namespace_id??b.id??null):null;};
  console.log(JSON.stringify({source:SOURCE,preview:PRE_PIN,production:PRO_PIN,activeCore:CORE_SHA,modules:mods.length,previewBindings:p.bindings.size,productionBindings:q.bindings.size,cronCount:schedule.schedules.length,catalogFlags:[flag(p,'SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),flag(q,'SORIDRAW_CATALOG_ALL_WRITERS_READY_103')],sharedSchedulerIdentity:doId(p)&&doId(q)?doId(p)===doId(q):'UNEXPOSED',deltaHunks:hunks.length,beforeBundle:sha(old),afterBundle:sha(next)}));
+ // Distinguish the legacy PROD scheduler from the existing shared adapter.
+ const productionBundle=await get('/workers/'+PRO+'/versions/'+PRO_PIN+'?include=modules');
+ const adapter=productionBundle.modules?.find(m=>m.name==='release-shared-like-scheduler.mjs');
+ const adapterSource=adapter?Buffer.from(adapter.content_base64,'base64').toString('utf8'):'';
+ const shared=q.bindings.get('RELEASE_SHARED_LIKE_SCHEDULER');
+ const sharedId=shared?.type==='durable_object_namespace'?(shared.namespace_id??shared.id??null):null;
+ console.log(JSON.stringify({status:'APP511_SHARED_AUTHORITY_METADATA',productionSharedAliasMatchesPreview:sharedId&&doId(p)?sharedId===doId(p):'UNEXPOSED',catalogWriterBindingPresent:[p.bindings.has('EXPLORE_CATALOG_WRITER_103'),q.bindings.has('EXPLORE_CATALOG_WRITER_103')],productionAdapterPresent:!!adapter,adapterDigest:adapter?sha(adapterSource):null,adapterHasLocalPublicationRoute:adapterSource.includes('/music-note-publication-103/'),adapterProjectsExistingScheduler:adapterSource.includes('composeSharedScheduler')&&adapterSource.includes('RELEASE_SHARED_LIKE_SCHEDULER')}));
  const result=transplant(core.source,hunks);
  if(result.source!==null){
   assert(transplant(result.source,inverse(hunks)).source===core.source,'LIVE_DELTA_REVERSE');
@@ -100,7 +134,26 @@ async function main(){
   const orig=await linked(mods),changed=await linked(candidate);assert.deepEqual(changed,orig,'CORE_EXPORT_DRIFT');
   assert(result.source.includes('/v1/music-note-publication-content')&&result.source.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),'MISSING_NEW_CONTRACT');
   console.log(JSON.stringify({status:'EXACT_LOCAL_TRANSPLANT_PASS',candidateCore:sha(result.source),unchangedCompanions:14,exportsPreserved:true}));
- }else console.log(JSON.stringify({status:'ACTIVE_SOURCE_TRANSPLANT_HOLD',conflicts:result.conflicts}));
+ }else{
+  console.log(JSON.stringify({status:'ACTIVE_SOURCE_TRANSPLANT_HOLD',conflicts:result.conflicts}));
+  const merged=threeWay(core.source,old,next);
+  if(merged.source!==null){
+   const reversed=threeWay(merged.source,next,old);
+   assert(reversed.source===core.source,'THREE_WAY_REVERSE_NOT_EXACT');
+   const candidate=mods.map(m=>m.name===CORE?{...m,source:merged.source}:m);
+   assert.deepEqual(await linked(candidate),await linked(mods),'CORE_EXPORT_DRIFT');
+   assert(merged.source.includes('/v1/music-note-publication-content')&&merged.source.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),'MISSING_NEW_CONTRACT');
+   console.log(JSON.stringify({status:'REVERSIBLE_LOCAL_THREE_WAY_PASS',candidateCore:sha(merged.source),unchangedCompanions:14,exportsPreserved:true}));
+  }else{
+   const lines=old.split('\n');
+   const hints=merged.conflicts.map(x=>{
+    const recent=x.baseLine?lines.slice(Math.max(0,x.baseLine-150),x.baseLine).reverse():[];
+    const symbol=recent.map(l=>/^\s*(?:async\s+)?function\s+([\w$]+)\s*\(/.exec(l)?.[1]).find(Boolean)??null;
+    return {...x,nearbyFunction:symbol};
+   });
+   console.log(JSON.stringify({status:'THREE_WAY_OVERLAP_HOLD',conflictCount:merged.conflictCount,conflicts:hints}));
+  }
+ }
  await Promise.all([active(PRE,PRE_PIN),active(PRO,PRO_PIN)]);
  console.log('APP511_ACTIVE_SOURCE_PREFLIGHT=COMPLETE;RELEASE=HOLD;CLOUD_WRITES=0');
 }

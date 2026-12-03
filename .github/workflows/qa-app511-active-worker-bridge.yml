@@ -27,7 +27,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 0c65c73665c516c7ab548b1634ae10430be2598a
+          test "$(git rev-parse HEAD^)" = c71bd31dfc901e1be6af7a0a67806554f912d2bf
           git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a HEAD -- cloudflare/explore-worker
           node --check scripts/prepare-app511-active-worker-bridge.mjs
           node scripts/prepare-app511-active-worker-bridge.mjs --self-test

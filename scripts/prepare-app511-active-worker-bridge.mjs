@@ -9,13 +9,15 @@ import {createRequire} from 'node:module';
 import {runtimeModules,stripNewImports} from './app511-split-runtime-bundle.mjs';
 import {resolveDeclarations,selfTest} from './app511-worker-declaration-merge.mjs';
 import {verifyMergedCurated511} from './app511-curated-live-merge.mjs';
-import {checkReleaseBindings,verifyExactCandidateRuntime} from './verify-app511-exact-runtime-release-safety.mjs';
+import {patchProductionCache103} from './app511-production-cache-compat.mjs';
+import {patchProductionAdapter103,patchLocalClient103} from './app511-production-publication-bridge.mjs';
+import {prepareVersionPlan511,assertActivationHold511} from './app511-version-release-plan.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const PRE='soridraw-explore-preview',PRO='soridraw-explore-api';
 const PRE_PIN='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',PRO_PIN='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
 const CORE='preview-entry.mjs',MAIN='owner-follow-entry-607.mjs';
 const CORE_SHA='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4';
-async function linked(mods){
+async function linkedNamed(mods,coreName=CORE){
  const ctx=vm.createContext({}),map=new Map();
  for(const m of mods){assert(!map.has(m.name));map.set(m.name,new vm.SourceTextModule(m.source,{context:ctx,identifier:m.name}));}
  const cloud=new vm.SyntheticModule(['DurableObject','WorkerEntrypoint','RpcTarget','env','ctx','waitUntil','exports'],function(){},{context:ctx});
@@ -26,7 +28,7 @@ async function linked(mods){
   assert(map.has(name),'MISSING_MODULE_IMPORT');return map.get(name);
  };
  for(const m of map.values())if(m.status==='unlinked')await m.link(resolve);
- return Object.getOwnPropertyNames(map.get(CORE).namespace).sort();
+ return Object.getOwnPropertyNames(map.get(coreName).namespace).sort();
 }
 async function main(){
  // Reuse #47176886364; materialize its exact candidate without rerunning old fixtures.
@@ -66,27 +68,19 @@ async function main(){
    get('/workers/'+PRO+'/versions/'+PRO_PIN+'?include=modules')]);
   assert(preMeta.id===PRE_PIN&&prodMeta.id===PRO_PIN,'VERSION_METADATA_PIN');
   const productionModules=prodBundle.modules.map(m=>({name:m.name,source:Buffer.from(m.content_base64,'base64').toString('utf8')}));
-  // The metadata and scheduler identity checks from #47178290620 are reused.
-  // Inspect only the actual production cache access contract against the
-  // immutable active module. Never bind a substitute to a shared data bucket.
+  // Reuse #47178584247's existing PREVIEW runtime and binding PASS.
   const prodCore=productionModules.find(m=>m.name==='production-main.mjs');
-  assert(prodCore,'PRODUCTION_CORE_MODULE_MISSING');
-  const sf=ts.createSourceFile('active.mjs',prodCore.source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
-  assert.equal(sf.parseDiagnostics.length,0);
-  const cacheHelpers=[];
-  for(const node of sf.statements){
-   const code=node.getText(sf);
-   if(code.length<3000&&code.includes('EXPLORE_CACHE')&&code.includes('PROFILE_MEDIA')&&(ts.isVariableStatement(node)||ts.isFunctionDeclaration(node))){
-    const name=ts.isFunctionDeclaration(node)?node.name?.text:node.declarationList.declarations[0]?.name.getText(sf);
-    if(name&&/^[\w$]+$/.test(name))cacheHelpers.push({name,profileFallback:/EXPLORE_CACHE[\s\S]{0,160}(?:\|\||\?\?)[\s\S]{0,160}PROFILE_MEDIA/.test(code),environmentGuard:code.includes('SORIDRAW_ENVIRONMENT')});
-   }
-  }
-  console.log(JSON.stringify({status:'APP511_PRODUCTION_CACHE_CONTRACT',activeCore:sha(prodCore.source),helpers:cacheHelpers}));
-  const meta=checkReleaseBindings(preMeta,prodMeta,preSchedule,prodSchedule,productionModules);
-  // A later run must not expose live credentials to the isolated runtime.
-  delete process.env.CLOUDFLARE_API_TOKEN;
-  try{await verifyExactCandidateRuntime(candidate,mods,meta);}catch(e){console.log('APP511_RUNTIME_HOLD',e?.name,e?.code??'NO_CODE',e?.code==='ERR_ASSERTION'?e.message.split('\n')[0]:'');throw e;}
-  console.log('APP511_RELEASE_HOLD: catalog binding absent; all-writers readiness and in-flight drain unproven; old APP481 release gate not authorized; rollback must retain compatible Worker and journals');
+  assert(prodCore&&sha(prodCore.source)==='6c67fce027f438d6e9b68a4e4ec22621c5fe19d94e408d6251c106360b7150e0','PRODUCTION_CORE_PIN');
+  const prod=resolveDeclarations(prodCore.source,old,next);
+  console.log(JSON.stringify({status:'APP511_PRODUCTION_COMPOSITION',conflicts:prod.conflicts,stats:prod.stats}));
+  assert(prod.source!==null,'PRODUCTION_COMPOSITION_HOLD');
+  const prodComposed=patchProductionCache103(prodCore.source,split.preamble+prod.source);
+  const prodCandidate=productionModules.map(m=>m.name==='production-main.mjs'?{...m,source:prodComposed}:m.name==='release-shared-like-scheduler.mjs'?{...m,source:patchProductionAdapter103(m.source)}:m).concat(extra.map(m=>m.name==='app511/publication-recovery-client-103.mjs'?{...m,source:patchLocalClient103(m.source)}:m));
+  // Link existing production ingress + new exact modules; do not evaluate live data.
+  await linkedNamed(prodCandidate,'production-main.mjs');
+  const result=prepareVersionPlan511({preMeta,prodMeta,preMods:mods,prodMods:productionModules,preCandidate:candidate,prodCandidate,preSchedule,prodSchedule});
+  assert.equal(assertActivationHold511(result.plan),false);
+  console.log('APP511_CACHE_AND_VERSION_PREPARATION_ONLY=PASS;RELEASE=HOLD;CLOUD_WRITES=0');
  }
  await Promise.all([active(PRE,PRE_PIN),active(PRO,PRO_PIN)]);
  console.log('APP511_TARGETED_DECLARATION_PREPARATION=COMPLETE;RELEASE=HOLD;CLOUD_WRITES=0');

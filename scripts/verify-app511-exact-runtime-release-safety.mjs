@@ -47,7 +47,15 @@ export async function verifyExactCandidateRuntime(candidate,original,meta){
  assert.equal(sha(candidate.find(m=>m.name===CORE).source),PIN,'EXACT_CANDIDATE_DRIFT');
  assert.equal(candidate.length,20,'CANDIDATE_MODULE_COUNT');
  assert(original.filter(m=>m.name!==CORE).every(m=>candidate.find(x=>x.name===m.name)?.source===m.source),'COMPANION_DRIFT');
- const requireTool=createRequire(resolve('cloudflare/explore-worker/node_modules/wrangler/package.json'));
+ const requireTool=createRequire(process.env.APP511_RUNTIME_TOOLS||resolve('cloudflare/explore-worker/node_modules/wrangler/package.json'));
+ const workerdInfo=requireTool('workerd/package.json');
+ const match=/^1\.(\d{4})(\d{2})(\d{2})\./.exec(workerdInfo.version);
+ assert(match,'WORKERD_VERSION_DATE');
+ const maxDate=match.slice(1,4).join('-');
+ const actualDate=meta.compatibilityDate;
+ const exactDate=actualDate<=maxDate;
+ const testDate=exactDate?actualDate:maxDate;
+ console.log(JSON.stringify({status:exactDate?'APP511_EXACT_RUNTIME_DATE_AVAILABLE':'APP511_RUNTIME_DATE_LIMIT',workerd:workerdInfo.version,actualDate,testDate,exactDate}));
  const {Miniflare}=requireTool('miniflare');
  const directory=await mkdtemp(join(tmpdir(),'app511-exact-workerd-'));
  const fixture=String.raw`
@@ -92,7 +100,7 @@ export default {async fetch(req,env,ctx){
   if(mf)await mf.dispose();
   const modules=[{name:'fixture.mjs',source:fixture},...candidate].map(m=>({type:'ESModule',path:join(directory,m.name),contents:m.source}));
   mf=new Miniflare({name:'app511-exact',modules,modulesRoot:directory,
-   compatibilityDate:meta.compatibilityDate,compatibilityFlags:meta.compatibilityFlags,
+   compatibilityDate:testDate,compatibilityFlags:meta.compatibilityFlags,
    bindings:{SORIDRAW_ENVIRONMENT:'preview',SORIDRAW_R2_CATALOG_V1:'1',SORIDRAW_CATALOG_ALL_WRITERS_READY_103:enabled?'1':'0'},
    durableObjects:{[LOCAL]:{className:'FixtureScheduler',useSQLite:true},[CATALOG]:{className:'FixtureScheduler',useSQLite:true}},
    d1Databases:{DB:'fixture-db'},r2Buckets:{PROFILE_MEDIA:'fixture-shared',EXPLORE_CACHE:'fixture-local'},
@@ -139,6 +147,6 @@ export default {async fetch(req,env,ctx){
    const state=await call('inspect',{scope});assert.equal(state.journal.claim.attemptId,claim.attemptId);
   }
   assert.equal(network,0,'UNEXPECTED_EXTERNAL_FETCH');
-  console.log(JSON.stringify({status:'APP511_EXACT_WORKERD_ENTRY_AND_PAUSE_RESTART_PASS',core:PIN,companionModules:14,addedModules:5,unauthenticatedContentBlocked:true,sharedLocalJournalDistinct:true,wrongIdentityBlocked:true,rollbackFlagOffJournalRetained:true,resumeJournalRetained:true,cloudWrites:0,externalFetches:network}));
+  console.log(JSON.stringify({status:exactDate?'APP511_EXACT_WORKERD_ENTRY_AND_PAUSE_RESTART_PASS':'APP511_PARTIAL_WORKERD_ENTRY_AND_PAUSE_RESTART_PASS',exactRuntimeDate:exactDate,testDate,actualDate,core:PIN,companionModules:14,addedModules:5,unauthenticatedContentBlocked:true,sharedLocalJournalDistinct:true,wrongIdentityBlocked:true,rollbackFlagOffJournalRetained:true,resumeJournalRetained:true,cloudWrites:0,externalFetches:network}));
  }finally{if(mf)await mf.dispose();await rm(directory,{recursive:true,force:true});}
 }

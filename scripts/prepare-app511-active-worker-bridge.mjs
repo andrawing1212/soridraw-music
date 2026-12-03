@@ -66,6 +66,22 @@ async function main(){
    get('/workers/'+PRO+'/versions/'+PRO_PIN+'?include=modules')]);
   assert(preMeta.id===PRE_PIN&&prodMeta.id===PRO_PIN,'VERSION_METADATA_PIN');
   const productionModules=prodBundle.modules.map(m=>({name:m.name,source:Buffer.from(m.content_base64,'base64').toString('utf8')}));
+  // The metadata and scheduler identity checks from #47178290620 are reused.
+  // Inspect only the actual production cache access contract against the
+  // immutable active module. Never bind a substitute to a shared data bucket.
+  const prodCore=productionModules.find(m=>m.name==='production-main.mjs');
+  assert(prodCore,'PRODUCTION_CORE_MODULE_MISSING');
+  const sf=ts.createSourceFile('active.mjs',prodCore.source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  assert.equal(sf.parseDiagnostics.length,0);
+  const cacheHelpers=[];
+  for(const node of sf.statements){
+   const code=node.getText(sf);
+   if(code.length<3000&&code.includes('EXPLORE_CACHE')&&code.includes('PROFILE_MEDIA')&&(ts.isVariableStatement(node)||ts.isFunctionDeclaration(node))){
+    const name=ts.isFunctionDeclaration(node)?node.name?.text:node.declarationList.declarations[0]?.name.getText(sf);
+    if(name&&/^[\w$]+$/.test(name))cacheHelpers.push({name,profileFallback:/EXPLORE_CACHE[\s\S]{0,160}(?:\|\||\?\?)[\s\S]{0,160}PROFILE_MEDIA/.test(code),environmentGuard:code.includes('SORIDRAW_ENVIRONMENT')});
+   }
+  }
+  console.log(JSON.stringify({status:'APP511_PRODUCTION_CACHE_CONTRACT',activeCore:sha(prodCore.source),helpers:cacheHelpers}));
   const meta=checkReleaseBindings(preMeta,prodMeta,preSchedule,prodSchedule,productionModules);
   // A later run must not expose live credentials to the isolated runtime.
   delete process.env.CLOUDFLARE_API_TOKEN;

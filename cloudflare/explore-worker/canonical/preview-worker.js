@@ -22237,6 +22237,7 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
   // CAS retry. Only the shared 448 destination owns its existing count.
   const localCounts = new Map();
   let localCardEtag;
+  let localPopularEtag;
   const projectItem = async (old,destination) => {
     const snapshot = (!shared || !old) && await readCurrentCard();
     const source = snapshot ? snapshot.card : old;
@@ -22299,9 +22300,30 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
         const existing = current.payload.data.items.find(card => sharedFeedId069(card) === trackId);
         if (!shared && sort === 'popular') {
           // 448 owns the exact shared top page, including the displaced last item.
-          const authority = previous && await env.PROFILE_MEDIA.get(exploreSharedFeedR2Key059(sort));
+          const authority = previous ? await env.PROFILE_MEDIA.get(exploreSharedFeedR2Key059(sort)) : fallback;
           const ranked = previous ? authority && JSON.parse(await authority.text()) : current;
-          if (!Array.isArray(ranked?.payload?.data?.items)) throw Error('PUBLICATION_FEED_INVALID');
+          if (!authority?.etag || !Array.isArray(ranked?.payload?.data?.items)) throw Error('PUBLICATION_FEED_INVALID');
+          // Card is written before popular by 448: a stable card alone is
+          // insufficient to prove that the shared rank page has settled.
+          const snapshot = await readCurrentCard();
+          const likes = likeCountOf(snapshot.card);
+          const rankedItem = ranked.payload.data.items.find(card => sharedFeedId069(card) === trackId);
+          if (rankedItem && likeCountOf(rankedItem) !== likes) {
+            throw Error('PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED');
+          }
+          if (!rankedItem && ranked.payload.data.items.length >= EXPLORE_R2_FEED_LIMIT) {
+            const member = await env.DB.prepare(`
+              SELECT 1 AS present FROM (
+                SELECT d.id FROM explore_derived_tracks AS d INDEXED BY idx_explore_rank_popular
+                JOIN tracks AS c ON c.id=d.id WHERE c.is_public=1 AND c.status='published'
+                ORDER BY d.likes DESC,d.published_at DESC,d.id DESC LIMIT 40
+              ) WHERE id=?
+            `).bind(trackId).first();
+            if (member) throw Error('PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED');
+          }
+          localCounts.set(key,likes);
+          localCardEtag = snapshot.etag;
+          localPopularEtag = authority.etag;
           return JSON.stringify(current.payload.data) === JSON.stringify(ranked.payload.data)
             ? current : {...current,payload:{...current.payload,data:ranked.payload.data},updatedAt:Date.now()};
         }
@@ -22379,6 +22401,7 @@ async function reconcilePublicationProjection103(env, scope, claim, row, receipt
     // A release can also finish between two different destination writes.
     // Keep the durable obligation until all emitted counts agree.
     if (new Set(localCounts.values()).size > 1 ||
+        (localPopularEtag && (await env.PROFILE_MEDIA.head(exploreSharedFeedR2Key059('popular')))?.etag !== localPopularEtag) ||
         (localCardEtag && (await env.PROFILE_MEDIA.head(cardKey))?.etag !== localCardEtag)) {
       throw Error('PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED');
     }

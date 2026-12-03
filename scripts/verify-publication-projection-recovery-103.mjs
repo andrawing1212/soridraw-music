@@ -607,5 +607,65 @@ await assert.rejects(runLocal(),/PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED/);
 await runLocal();
 assertLocalLikes(1);
 console.log('LOCAL_448_FIRST_REPLAY_CAS_AND_LOST_ACK=PASS');
+
+/* 448 writes card before the popular page. A local publish must not settle
+ * against either a partially released page or a page changed after copying. */
+local.put=priorLocalPut;
+const localPopular=feedKey('feed-v1','popular');
+const sharedPopular=feedKey('shared-feed-v112','popular');
+await releaseCount(4);
+await runLocal();
+let duringPopular=false;
+shared.put=async(key,...args)=>{
+  if(key===sharedPopular && !duringPopular){
+    duringPopular=true;
+    await assert.rejects(runLocal(),/PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED/);
+  }
+  return originalPut(key,...args);
+};
+await releaseCount(1);
+assert.equal(duringPopular,true);
+shared.put=originalPut;
+await runLocal();
+assertLocalLikes(1);
+assert.deepEqual(local.objects.get(localPopular).value.payload.data.items.map(x=>x.id),competitors.map(x=>x.id));
+// Inverse crossing: absence is not proof when the full page has not yet
+// admitted a newly ranked track.
+duringPopular=false;
+shared.put=async(key,...args)=>{
+  if(key===sharedPopular && !duringPopular){
+    duringPopular=true;
+    await assert.rejects(runLocal(),/PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED/);
+  }
+  return originalPut(key,...args);
+};
+await releaseCount(4);
+assert.equal(duringPopular,true);
+shared.put=originalPut;
+await runLocal();
+assertLocalLikes(4);
+assert.equal(local.objects.get(localPopular).value.payload.data.items.find(x=>x.id===ids[0]).likeCount,4);
+// The card can remain identical while the authority page changes after
+// local PUT. A page ETag change must leave the durable claim unsettled.
+const previousRank=structuredClone(local.objects.get(localPopular).value);
+local.seed(localPopular,{...previousRank,payload:{data:{items:[]}}});
+let rankChanged=false;
+local.put=async(key,...args)=>{
+  const saved=await priorLocalPut(key,...args);
+  if(saved && key===localPopular && !rankChanged){
+    rankChanged=true;
+    const latestRank=structuredClone(shared.objects.get(sharedPopular).value);
+    shared.seed(sharedPopular,{...latestRank,updatedAt:Date.now()+1});
+  }
+  return saved;
+};
+await assert.rejects(runLocal(),/PUBLICATION_LOCAL_LIKE_SNAPSHOT_CHANGED/);
+assert.equal(rankChanged,true);
+local.put=priorLocalPut;
+await runLocal();
+const settledWrites=local.writes;
+await runLocal();
+assert.equal(local.writes,settledWrites);
+console.log('LOCAL_448_POPULAR_PARTIAL_RELEASE_AND_ETAG=PASS');
 sqlite.close();
 console.log('PUBLICATION_PROJECTION_FENCE_AND_FULL_RECOVERY_SQLITE_STORAGE_FIXTURES=PASS');

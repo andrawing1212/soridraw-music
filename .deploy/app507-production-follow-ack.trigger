@@ -1,6 +1,0 @@
-release=app507_production_follow_ack
-approval=director_20261201_production_follow_ack_only
-target_worker=soridraw-explore-api
-previous_version=6ef25207-a1ea-482a-81d4-5df620660b28
-source_base=4eeff9b52bd2a9b78989db721cbbb697d6217b54
-no_shared_data_rules_test_hosting_change=true

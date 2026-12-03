@@ -1,7 +1,0 @@
-product_sha=2b510ec77b2dd197bcec3935489a2720072cb867
-function_name=masterSetSplitFrameMode
-shared_rtdb_rules_change=false
-shared_user_data_change=false
-cloudflare_change=false
-stage416_activation=false
-test_production_change=false

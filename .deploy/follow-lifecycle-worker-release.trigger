@@ -1,8 +1,0 @@
-target=81e7cd09a1ceb8800625c0e2dfa1e62eba921eb8
-mode=test-production-explore-worker-lifecycle-resume-readonly
-approval=user_explicit_follow_w1w2_shared_authority_approved_2026-10-07T07:18:24Z
-reason=resume_all_environment_lifecycle_under_readonly_one_way_latch_before_active_overlay
-requested=2026-10-07T17:10:48+09:00
-user_data_migration=false
-legacy_relation_rewrite=false
-overlay_user_rows_write=false

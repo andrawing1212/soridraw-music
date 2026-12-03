@@ -1,0 +1,78 @@
+name: APP511 existing QA R2 exact catalog effects
+on:
+  push:
+    branches: [qa/app511-active-worker-bridge-1539]
+    paths: [.github/workflows/qa-app511-r2-integration.yml]
+permissions:
+  contents: read
+concurrency:
+  group: qa-app511-active-worker-bridge-1539
+  cancel-in-progress: false
+jobs:
+  r2:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact run-scoped R2 catalog effects and cleanup
+        env:
+          CLOUDFLARE_QA_DATA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 00166ce39cc7742d71b475d69a393e609df094b4
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-r2-integration.yml
+          node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {existingPendingDigest511,existingWorkIdentity511,runExistingSettlement511,verifyExistingSettlement511} from './scripts/app511-existing-settlement-receipt.mjs';
+          const e=process.env,run=e.GITHUB_RUN_ID;
+          assert(e.GITHUB_REPOSITORY==='andrawing1212/soridraw-music'&&e.GITHUB_REF==='refs/heads/qa/app511-active-worker-bridge-1539'&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&/^\d{8,20}$/.test(run));
+          const token=e.CLOUDFLARE_QA_DATA_TOKEN;assert(typeof token==='string'&&token.length>=20);
+          const root='https://api.cloudflare.com/client/v4/accounts/b60fcd62c679c64db19f0b0e0c2f3429/r2/buckets/soridraw-qa-app768-r2/objects/';
+          const prefix='app511-qa/'+run+'/',track='app511-r2-'+run;
+          const keys=['meta','old','new'],owned=new Set(),hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+          let calls=0,gets=0,puts=0,deletes=0,passed=false,cleaned=false;
+          async function request(k,method,body){
+           assert(keys.includes(k)&&['GET','PUT','DELETE'].includes(method)&&++calls<=40,'R2_SCOPE_OR_BUDGET');
+           if(method==='GET')gets++;if(method==='PUT'){assert(typeof body==='string'&&body.length<2048);puts++;}if(method==='DELETE'){assert(owned.has(k));deletes++;}
+           const res=await fetch(root+prefix+k+'.json',{method,headers:{Authorization:'Bearer '+token,...(method==='PUT'?{'Content-Type':'application/json','cf-r2-storage-class':'Standard'}:{})},...(body?{body}:{}),redirect:'error',signal:AbortSignal.timeout(15000)});
+           if(method==='GET'){if(res.status===404)return null;assert(res.ok,'GET_HTTP_'+res.status);return JSON.parse(await res.text());}
+           const j=await res.json();assert(res.ok&&j.success===true,method+'_HTTP_'+res.status+'_CODES_'+JSON.stringify(j.errors?.map(x=>x.code)||[]));
+           if(method==='PUT'){assert.equal(j.result.key,prefix+k+'.json');assert.equal(j.result.storage_class,'Standard');}
+           return true;
+          }
+          const get=k=>request(k,'GET'),put=async(k,v)=>{assert(owned.has(k));return request(k,'PUT',JSON.stringify(v));},del=k=>request(k,'DELETE');
+          const before={trackId:track,signature:'before',public:true,markerKeys:['old'],likeUpdatedAt:1},after={trackId:track,signature:'after',public:true,markerKeys:['new'],likeUpdatedAt:2};
+          const pendingKey='track-catalog-mutation-103';
+          class Journal{constructor(){this.rows=new Map();this.alarm=null;}async get(k){return structuredClone(this.rows.get(k));}async put(k,v){this.rows.set(k,structuredClone(v));}async list(){return new Map([...this.rows].map(([k,v])=>[k,structuredClone(v)]));}async transaction(f){return f(this);}async setAlarm(v){this.alarm=v;}async getAlarm(){return this.alarm;}async deleteAll(){this.rows.clear();this.alarm=null;}}
+          const storage=new Journal();
+          try{
+           for(const k of keys)assert.equal(await get(k),null,'SYNTHETIC_KEY_ALREADY_EXISTS');
+           keys.forEach(k=>owned.add(k));
+           await put('meta',before);await put('old',{trackId:track});
+           await storage.put(pendingKey,{trackId:track,possibleKeys:['old'],possiblyRemoved:[],failures:0});
+           const grant={kind:'track-catalog103',attempt:'00000000-0000-4000-8000-000000000515',planDigest:hash(['plan',run]),fenceId:hash(['fence',run]),owner:hash(['owner',run]),target:{trackId:track}};
+           grant.pendingDigest=await existingPendingDigest511(grant,storage);const ids=existingWorkIdentity511(grant);let receipt=null;
+           const driver={read:async t=>{assert.equal(t,track);return {previous:await get('meta'),next:after};},keys:(t,ks)=>{assert.equal(t,track);assert(ks.every(k=>['old','new'].includes(k)));return ks;},add:async(k,n)=>{assert.equal(k,'new');assert.deepEqual(n,after);await put(k,{trackId:track});},remove:async ks=>{assert.deepEqual(ks,['old']);await del('old');},commit:async v=>{assert.deepEqual(v,after);await put('meta',v);}};
+           const ledger={get:async i=>{assert.equal(i,ids.identity);return structuredClone(receipt);},compareAndSwap:async(i,o,n)=>{assert.equal(i,ids.identity);if(hash(o)!==hash(receipt))return false;receipt=structuredClone(n);return true;}};
+           const authority={assertHeld:async g=>hash(g)===hash(grant),verifySettlement:async x=>{const actual=await get('meta'),marker=await get('new'),removed=await get('old');assert.deepEqual(actual,after);assert.deepEqual(marker,{trackId:track});assert.equal(removed,null);return {...ids,resultDigest:hash(x.result),observationDigest:hash({actual,marker,removed})};}};
+           const opts={grant,owner:grant.owner,storage,driver,ledger,authority};
+           const w=puts+deletes,settled=await runExistingSettlement511(opts);assert(verifyExistingSettlement511(grant,settled));assert.equal(puts+deletes-w,3);
+           const n=calls;assert.deepEqual(await runExistingSettlement511(opts),settled);assert.equal(calls,n,'REPLAY_R2_REQUESTS');
+           passed=true;console.log('APP511_REAL_R2_CATALOG_EFFECT=PASS; EFFECT_OPERATIONS=3; REPLAY_R2_REQUESTS=0; REST_DRIVER_SYNTHETIC_ONLY; RELEASE=HOLD');
+          }finally{
+           if(owned.size===3){
+            const errors=[];for(const k of owned){try{if(await get(k)!==null)await del(k);assert.equal(await get(k),null);}catch(err){errors.push(k+':'+err.message);}}
+            cleaned=errors.length===0;if(!cleaned)console.log('APP511_R2_CLEANUP_HOLD='+JSON.stringify(errors));
+           }
+           console.log(JSON.stringify({status:'APP511_R2_FINAL',passed,cleaned,calls,gets,puts,deletes,productionMutations:0,newResources:0}));
+           if(!passed||!cleaned)process.exitCode=2;
+          }
+          NODE

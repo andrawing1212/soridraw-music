@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6d8da8954649f943ffc79cd66bb01073de7b72fe
+          ref: 68801539152ff998b6cd5405de54ce93e050ef28
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Verify candidate and install isolated test runtime
         run: |
-          test "$(git rev-parse HEAD)" = '6d8da8954649f943ffc79cd66bb01073de7b72fe'
+          test "$(git rev-parse HEAD)" = '68801539152ff998b6cd5405de54ce93e050ef28'
           npm install --prefix "$RUNNER_TEMP/qa" --no-audit --no-fund miniflare@4 esbuild@0.25 tsx@4.21.0
       - run: npm ci --prefix functions --ignore-scripts --no-audit --no-fund
       - name: APP545 auth connector with repository TypeScript loader

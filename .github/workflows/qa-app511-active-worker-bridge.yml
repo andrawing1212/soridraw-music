@@ -1,10 +1,10 @@
-name: APP511 exact legacy 075 cursor and projection intent (isolated)
+name: APP511 exact legacy 075 R2 projection recovery (isolated)
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
     paths:
-      - scripts/app511-owned-user-wave075.mjs
-      - scripts/verify-app511-owned-user-wave075-workerd.mjs
+      - scripts/app511-owned-075-projection.mjs
+      - scripts/verify-app511-owned-075-projection-workerd.mjs
       - scripts/app511-worker-release-controller.mjs
       - scripts/app511-legacy-drain-adapter.mjs
       - .github/workflows/qa-app511-active-worker-bridge.yml
@@ -40,9 +40,9 @@ jobs:
           assert.equal(createHash('sha256').update(source).digest('hex'),'897bfd8b7793f34ed74ea16d2249798c6529a48170c4b338f508521f756fd5f3');
           await writeFile(process.env.RUNNER_TEMP+'/legacy-511.mjs',source,{mode:0o600,flag:'wx'});
           JS
-      - name: Verify only 075 cursor and projection obligations
+      - name: Verify only 075 public R2 projection and lost ACK
         run: |
           npm install --prefix "$RUNNER_TEMP/app511-tools" --no-audit --no-fund typescript@5.8.3 miniflare@4
-          APP511_LOCAL_MODULE="$RUNNER_TEMP/legacy-511.mjs" APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-tools/node_modules/typescript" APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-tools/package.json" node scripts/verify-app511-owned-user-wave075-workerd.mjs
+          APP511_LOCAL_MODULE="$RUNNER_TEMP/legacy-511.mjs" APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-tools/node_modules/typescript" APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-tools/package.json" node scripts/verify-app511-owned-075-projection-workerd.mjs
       - if: always()
         run: rm -f "$RUNNER_TEMP/legacy-511.mjs"

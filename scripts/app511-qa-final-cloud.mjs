@@ -38,7 +38,7 @@ async function runPhysicalFinal511({send,hash,base64,bundle,key,token,runId,scen
  const bundleDigest=hash(bundle);
  let calls=0,requests=0,baseline=null,candidate=null,namespace=null,attempted=false,routeTouched=false,verified=false,closed=false,restored=false,step="preflight",failure=null;
  const start=clock(),forward=()=>hold(clock()-start<240000,"FORWARD_BUDGET");
- function allowed(path,method){if(method==="GET")return ["/subdomain",script+"/settings",routePath,deploy+"?per_page=1"].includes(path)||[baseline,candidate].filter(Boolean).some(id=>path===script+"/versions/"+id||path===version+"/"+id+"?include=modules");return method==="POST"&&[version+"?deploy=false",deploy,deploy+"?force=true",routePath].includes(path);}
+ function allowed(path,method){if(method==="GET")return ["/subdomain",routePath,deploy+"?per_page=1"].includes(path)||[baseline,candidate].filter(Boolean).some(id=>path===script+"/versions/"+id||path===version+"/"+id+"?include=modules");return method==="POST"&&[version+"?deploy=false",deploy,deploy+"?force=true",routePath].includes(path);}
  async function api(path,method="GET",payload,cleanup=false){
   hold(allowed(path,method),"API_SCOPE");hold(++calls<=30,"API_BUDGET");if(!cleanup){forward();hold(calls<=23,"FORWARD_API_BUDGET");}
   const res=await send(root+path,{method,headers:{Authorization:"Bearer "+token,Accept:"application/json",...(payload?{"Content-Type":"application/json"}:{})},...(payload?{body:JSON.stringify(payload)}:{}),redirect:"error",signal:timeout(15000)});
@@ -47,14 +47,15 @@ async function runPhysicalFinal511({send,hash,base64,bundle,key,token,runId,scen
  async function active(cleanup=false){const row=(await api(deploy+"?per_page=1","GET",undefined,cleanup))?.deployments?.[0];hold(row&&uuid.test(row.id)&&row.versions?.length===1&&uuid.test(row.versions[0].version_id)&&Number(row.versions[0].percentage)===100,"TRAFFIC_SCOPE");return row;}
  const liveId=row=>row.versions[0].version_id,owns=row=>liveId(row)===candidate&&row.annotations?.["workers/message"]===marker;
  function bindingScope(bs,expanded=false){hold(Array.isArray(bs)&&bs.length===(expanded?4:2),"BINDINGS_COUNT");const d=bs.find(x=>x.name==="APP511_QA_DO"),s=bs.find(x=>x.name==="APP511_QA_RUN_KEY");hold(d?.type==="durable_object_namespace"&&d.class_name==="App511QaHandoff"&&(!d.script_name||d.script_name===target)&&hex.test(d.namespace_id??"")&&s?.type==="secret_text","BINDINGS_SCOPE");if(expanded){const db=bs.find(x=>x.name==="APP511_QA_DB"),r2=bs.find(x=>x.name==="APP511_QA_R2");hold(db?.type==="d1"&&(db.id??db.database_id)===dbId&&r2?.type==="r2_bucket"&&r2.bucket_name==="soridraw-qa-app768-r2","STORAGE_BINDINGS");}return d.namespace_id;}
- async function snapshot(id,expected){const meta=await api(script+"/versions/"+id),code=await api(version+"/"+id+"?include=modules");hold(meta?.id===id&&code?.id===id&&bindingScope(meta.resources?.bindings,id===candidate)===namespace,"NAMESPACE_DRIFT");const rt=meta.resources?.script_runtime;hold(rt?.compatibility_date==="2026-08-28"&&JSON.stringify(rt.compatibility_flags)===JSON.stringify(["nodejs_compat"]),"RUNTIME_DRIFT");hold(code.modules?.length===1&&code.modules[0].name==="entry.mjs"&&typeof code.modules[0].content_base64==="string"&&hash(base64.decode(code.modules[0].content_base64))===expected,"BUNDLE_DRIFT");}
+ async function snapshot(id,expected){const meta=await api(script+"/versions/"+id),code=await api(version+"/"+id+"?include=modules");hold(meta?.id===id&&code?.id===id,"VERSION_ID");const observedNamespace=bindingScope(meta.resources?.bindings,id===candidate);if(id===baseline&&namespace===null)namespace=observedNamespace;hold(observedNamespace===namespace,"NAMESPACE_DRIFT");const rt=meta.resources?.script_runtime;hold(rt?.compatibility_date==="2026-08-28"&&JSON.stringify(rt.compatibility_flags)===JSON.stringify(["nodejs_compat"]),"RUNTIME_DRIFT");hold(code.modules?.length===1&&code.modules[0].name==="entry.mjs"&&typeof code.modules[0].content_base64==="string"&&hash(base64.decode(code.modules[0].content_base64))===expected,"BUNDLE_DRIFT");}
  async function routeState(cleanup=false){const x=await api(routePath,"GET",undefined,cleanup);hold(typeof x?.enabled==="boolean"&&x.previews_enabled===false,"ROUTE_SCOPE");return x.enabled;}
  async function setRoute(enabled,cleanup=false){await api(routePath,"POST",{enabled,previews_enabled:false},cleanup);}
  async function switchTo(id,annotation,cleanup=false){hold(id===baseline||id===candidate,"SWITCH_TARGET");const r=await api(cleanup?deploy+"?force=true":deploy,"POST",{strategy:"percentage",versions:[{version_id:id,percentage:100}],annotations:{"workers/message":annotation}},cleanup);hold(uuid.test(r?.id??""),"DEPLOY_ACK");return r.id;}
  try{
   const initial=await active();baseline=liveId(initial);hold(baseline==="483fc813-3dcb-4cca-89ed-d76a28090025","ORIGINAL_VERSION");
-  const settings=await api(script+"/settings");namespace=bindingScope(settings?.bindings);
-  hold(await routeState()===false,"INGRESS_NOT_CLOSED");
+  // Script-level settings can describe the latest uploaded version rather than
+  // the currently deployed version. Use the exact active version metadata.
+  closed=await routeState()===false;hold(closed,"INGRESS_NOT_CLOSED");
   const sub=(await api("/subdomain"))?.subdomain;hold(sub==="soridraw-qa","SUBDOMAIN");
   await snapshot(baseline,oldDigest);
   log("APP511_QA_FINAL_ORIGINAL_BUNDLE_NAMESPACE_CLOSED=PASS");
@@ -74,9 +75,9 @@ async function runPhysicalFinal511({send,hash,base64,bundle,key,token,runId,scen
  }catch(e){failure=String(e?.message??"UNKNOWN").replace(/[^a-zA-Z0-9_,.-]/g,"_").slice(0,180);log("APP511_QA_FINAL_HOLD="+step+":"+failure);}
  finally{
   if(routeTouched){try{await setRoute(false,true);closed=await routeState(true)===false;hold(closed,"INGRESS_OPEN");log("APP511_QA_FINAL_INGRESS_CLOSED=PASS");}catch{log("APP511_QA_FINAL_INGRESS_CLOSED=UNVERIFIED");}}
-  else closed=true;
+  // If no ingress mutation occurred, retain only the actual readback result.
   if(attempted){try{const now=await active(true);if(owns(now)){const ack=await switchTo(baseline,marker+"_RESTORE",true);const end=await active(true);hold(end.id===ack&&liveId(end)===baseline&&end.annotations?.["workers/message"]===marker+"_RESTORE","RESTORE_READBACK");restored=true;}else if(liveId(now)===baseline)restored=true;else hold(false,"EXTERNAL_TRAFFIC_DRIFT");log("APP511_QA_FINAL_ORIGINAL_TRAFFIC_RESTORED=PASS");}catch{log("APP511_QA_FINAL_ORIGINAL_TRAFFIC_RESTORED=UNVERIFIED");}}
-  else restored=true;
+  else restored=baseline==="483fc813-3dcb-4cca-89ed-d76a28090025";
   log(JSON.stringify({status:"APP511_QA_FINAL_FINAL",verified,closed,restored,attempted,routeTouched,calls,requests,paidBindings:0,productionMutations:0,baseline,candidate,failure}));
  }
  return {verified,closed,restored,attempted,routeTouched,calls,requests,failure};

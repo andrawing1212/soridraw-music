@@ -6220,7 +6220,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
     return (
       <>
-        <div className="soridraw-responsive-top-controls flex flex-col xl:flex-row xl:items-center gap-3">
+        <div className="soridraw-responsive-top-controls soridraw-stable-top-controls flex flex-col xl:flex-row xl:items-center gap-3">
           <div className={`soridraw-responsive-search-slot flex min-w-0 flex-1 items-center gap-2${isLibrarySearchFocused || activeSearchTerm ? ' is-search-active' : ''}${activeSearchTerm ? ' has-search-value' : ''}`}>
             <div className="soridraw-responsive-search relative flex-1 min-w-0 group overflow-hidden">
               <div className="soridraw-responsive-search-icon absolute inset-y-0 left-4 z-10 flex items-center pointer-events-none">
@@ -6416,7 +6416,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const renderLibraryModeTabs = () => {
     if (isSharedView) return null;
     return (
-      <div className="flex items-center gap-2 max-w-full whitespace-nowrap">
+      <div className="soridraw-stable-mode-viewport flex items-center gap-2 max-w-full whitespace-nowrap">
         <div className="soridraw-library-mode-tabs grid grid-cols-3 gap-0 p-1 bg-white/5 backdrop-blur-md rounded-2xl border border-black/20 w-full max-w-[480px]">
           <button
             onClick={() => setLibraryViewMode('workspace')}

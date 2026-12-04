@@ -24,7 +24,7 @@ jobs:
       - name: Pin approved source and exact one-run manifest
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^^)" = 3e82d15fad88edbbc5a13998385d20e9612c793e
+          test "$(git rev-parse HEAD^^)" = 9a75a83fca03cb349840934a1865aa4c091aad14
           test "$(git diff --name-only HEAD^^ HEAD^)" = .github/workflows/qa-app511-final-chain.yml
           test "$(git diff --name-only HEAD^ HEAD)" = .deploy/app511-qa-final-run.json
           test "$(git hash-object cloudflare/explore-worker/experiments/app511-qa-final-chain-entry.mjs)" = 871675ff16f14f9677553beb6872a6685eb49228

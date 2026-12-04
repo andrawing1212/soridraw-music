@@ -1,6 +1,6 @@
 {
-  "run": "a8538a7c-a6c1-4556-9790-0b1fdafb3218",
-  "keyDigest": "147a281dac7b720404b64c006cb936dd2521b92371712d3f40ead4d8dfe4a5e3",
-  "endpoint": "https://asia-northeast3-soridraw-app.cloudfunctions.net/app511qaa8538a7ca6c145569790",
-  "issuedAt": 1796346590956
+  "run": "28257f4f-a5a3-4fa7-bbed-b49eff10f5ad",
+  "keyDigest": "cd13f255d498ce7826caf119f7e59c4cd3e582a7d7a59f8c3e3bcaf45c6a19c6",
+  "endpoint": "https://asia-northeast3-soridraw-app.cloudfunctions.net/app511qa28257f4fa5a34fa7bbed",
+  "issuedAt": 1796348167082
 }

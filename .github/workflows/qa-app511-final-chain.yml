@@ -1,0 +1,41 @@
+name: APP511 isolated final real chain
+on:
+  push:
+    branches: [qa/app511-active-worker-bridge-1539]
+    paths: [.deploy/app511-qa-final-run.json]
+permissions:
+  contents: read
+concurrency:
+  group: qa-app511-active-worker-bridge-1539
+  cancel-in-progress: false
+jobs:
+  final_chain:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pin approved source and exact one-run manifest
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^^)" = 4a41a80961ca64192228b6abb64d5d69811f213e
+          test "$(git diff --name-only HEAD^^ HEAD^)" = .github/workflows/qa-app511-final-chain.yml
+          test "$(git diff --name-only HEAD^ HEAD)" = .deploy/app511-qa-final-run.json
+          test "$(git hash-object cloudflare/explore-worker/experiments/app511-qa-final-chain-entry.mjs)" = 35a017c127dc90c49dc889edc27f337d6c35f8f7
+          test "$(git hash-object scripts/app511-qa-final-cloud.mjs)" = 2f3f59445c5a5dcc1a91f2d83689fe6f313ad586
+          test "$(git hash-object scripts/app511-qa-final-local.mjs)" = 4dcb9caa73431c2500359c907bc932fc6e1b5c07
+          npx --yes esbuild@0.25.12 cloudflare/explore-worker/experiments/app511-qa-final-chain-entry.mjs --bundle --format=esm --platform=node --external:cloudflare:workers --outfile="$RUNNER_TEMP/app511-final.mjs"
+          node --check "$RUNNER_TEMP/app511-final.mjs"
+          node --check scripts/app511-qa-final-cloud.mjs
+          node --check scripts/app511-qa-final-local.mjs
+      - name: Physical QA Worker, existing D1 and R2, restore and clean
+        env:
+          CLOUDFLARE_QA_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_QA_DEPLOY_TOKEN }}
+          CLOUDFLARE_QA_DATA_TOKEN: ${{ secrets.CLOUDFLARE_QA_DATA_TOKEN }}
+        run: node scripts/app511-qa-final-cloud.mjs

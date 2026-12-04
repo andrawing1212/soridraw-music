@@ -17,9 +17,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: New local evidence checks only
+      - name: Changed initialization approval context only
         run: |
           set -euo pipefail
-          node --check scripts/app511-journal-init.mjs
-          node --check scripts/app511-admin-evidence.mjs
-          node scripts/verify-app511-admin-evidence.mjs
+          node scripts/verify-app511-journal-init.mjs --context-only

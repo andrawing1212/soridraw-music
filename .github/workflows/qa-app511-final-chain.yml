@@ -24,12 +24,13 @@ jobs:
       - name: Pin approved source and exact one-run manifest
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^^)" = 7083d6bb650e554330465da8ad2074ab572f9d1e
+          test "$(git rev-parse HEAD^^)" = 3aae9b3e55f7f02ba3e4c9c4c02c2435228cb1b7
           test "$(git diff --name-only HEAD^^ HEAD^)" = .github/workflows/qa-app511-final-chain.yml
           test "$(git diff --name-only HEAD^ HEAD)" = .deploy/app511-qa-final-run.json
           test "$(git hash-object cloudflare/explore-worker/experiments/app511-qa-final-chain-entry.mjs)" = 4c4705c3736799935c1a2a59c243fb70d81285bd
           test "$(git hash-object scripts/app511-qa-final-cloud.mjs)" = 993767d9dfb90d927c687e4fb7bb7dfa7f3948b1
           test "$(git hash-object scripts/app511-qa-final-local.mjs)" = cab0e63a90ba523a6e0386a7a4f96589ed2287f3
+          test "$(git hash-object functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
           npx --yes esbuild@0.25.12 cloudflare/explore-worker/experiments/app511-qa-final-chain-entry.mjs --bundle --format=esm --platform=node --external:cloudflare:workers --outfile="$RUNNER_TEMP/app511-final.mjs"
           node --check "$RUNNER_TEMP/app511-final.mjs"
           node --check scripts/app511-qa-final-cloud.mjs

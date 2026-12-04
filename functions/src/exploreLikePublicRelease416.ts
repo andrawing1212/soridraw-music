@@ -177,14 +177,41 @@ export async function publishPublicLikeRelease416(
  },undefined,false);
  if(!signalResult.committed)signalChanged=false;
 
- const completed=await markerRef.transaction((rawState:unknown)=>{
-   if(sameMarker416(rawState,data,digest,'PUBLISHED'))return;
-   if(!sameMarker416(rawState,data,digest,'PENDING'))
-     throw Error('416_PUBLIC_RELEASE_MARKER_LOST');
+ const completeMarker=(rawState:unknown)=>{
+   // A cold SDK cache can initially supply null even after reservation
+   // committed. Never throw inside a retryable updater or recreate/delete
+   // a marker on completion; only the exact PENDING identity may advance.
+   if(!sameMarker416(rawState,data,digest,'PENDING'))return;
    return {...(rawState as ReleaseMarker416),status:'PUBLISHED',
      updatedAtMs:nowMs,publishedAtMs:nowMs};
- },undefined,false);
- if(!completed.committed&&!sameMarker416(completed.snapshot.val(),data,digest,'PUBLISHED'))
+ };
+ let completed=await markerRef.transaction(completeMarker,undefined,false);
+ if(!completed.committed&&completed.snapshot.val()===null){
+   // Only the cold-cache path needs a read. Keep the value listener alive
+   // through the retry so the SDK does not discard the freshly loaded node.
+   // Do not use set(), return null, or blindly replace a missing marker.
+   let listener:(snapshot:typeof completed.snapshot)=>void=()=>{};
+   let timer:ReturnType<typeof setTimeout>|undefined;
+   try{
+     const observed=await new Promise<unknown>((resolve,reject)=>{
+       listener=snapshot=>resolve(snapshot.val());
+       timer=setTimeout(()=>reject(Error('416_PUBLIC_RELEASE_MARKER_READ_TIMEOUT')),5000);
+       markerRef.on('value',listener,reject);
+     });
+     if(!sameMarker416(observed,data,digest,'PENDING')&&
+        !sameMarker416(observed,data,digest,'PUBLISHED'))
+       throw Error('416_PUBLIC_RELEASE_MARKER_LOST');
+     completed=await markerRef.transaction(completeMarker,undefined,false);
+   }finally{
+     if(timer!==undefined)clearTimeout(timer);
+     markerRef.off('value',listener);
+   }
+ }
+ const finalMarker=completed.snapshot.val();
+ if(!sameMarker416(finalMarker,data,digest,'PUBLISHED')){
+   if(!sameMarker416(finalMarker,data,digest,'PENDING'))
+     throw Error('416_PUBLIC_RELEASE_MARKER_LOST');
    throw Error('416_PUBLIC_RELEASE_CHECKPOINT_FAILED');
+ }
  return {status:'PUBLISHED',windowId:data.windowId,count:totalCount416(data),signalChanged};
 }

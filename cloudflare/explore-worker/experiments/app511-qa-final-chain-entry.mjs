@@ -22,6 +22,10 @@ const rkeys=new Map([
  ['internal/explore/shared-feed-v112/popular-40.json','popular.json'],
 ]);
 const key=k=>{hold(rkeys.has(k),'R2_KEY');return 'app511-qa-final/'+run+'/'+rkeys.get(k);};
+const errorCode=e=>{
+ const msg=String(e?.message??'');
+ return /^(?:QA511_[A-Z0-9_]+|(?:416|448)_PUBLIC_[A-Z0-9_]+|APP511_EXISTING_HOLD_[A-Z0-9_]+)$/.test(msg)?msg:'QA511_FINAL_UNCLASSIFIED';
+};
 const stateKey='qa-final-state',windowKey='stage416/public/current',checkpointKey='stage416/public/release';
 const planDigest=hash(['APP511_QA_FINAL',run]),fenceId=hash([run,planDigest]);
 const roleId=(env,role)=>env.APP511_QA_DO.idFromName('app511-qa-final:'+run+':'+role);
@@ -81,34 +85,44 @@ async function cleanup(env){
 }
 export class App511QaHandoff extends DurableObject{
  boot=crypto.randomUUID();
+ running=false;
  role(r){hold(this.ctx.id.toString()===roleId(this.env,r).toString(),'ROLE');}
  async seal(g){this.role('authority');hold(g.owner===roleId(this.env,'owner').toString()&&g.attempt===run&&g.planDigest===planDigest&&g.fenceId===fenceId,'GRANT_SCOPE');await this.ctx.storage.transaction(async tx=>{const old=await tx.get('grant');hold(!old||hash(old)===hash(g),'GRANT_DRIFT');if(!old)await tx.put('grant',g);});return g;}
  async getGrant(){this.role('authority');return this.ctx.storage.get('grant');}
  async assertHeld(g){this.role('authority');const a=await this.getGrant();return Boolean(a&&hash(a)===hash(g));}
  async ledgerGet(i){this.role('authority');const g=await this.getGrant();hold(g&&existingWorkIdentity511(g).identity===i,'LEDGER_ID');return (await this.ctx.storage.get('receipt'))??null;}
  async ledgerCas(i,old,next){this.role('authority');return this.ctx.storage.transaction(async tx=>{const g=await tx.get('grant'),cur=(await tx.get('receipt'))??null;hold(g&&existingWorkIdentity511(g).identity===i,'LEDGER_SCOPE');if(hash(cur)!==hash(old))return false;hold(cur===null?next.phase==='INTENT'&&next.identity===i:cur.phase==='INTENT'&&verifyExistingSettlement511(g,next),'LEDGER_TRANSITION');await tx.put('receipt',next);return true;});}
- async status(){this.role('owner');const s=await this.ctx.storage.get(stateKey);return {run,phase:s?.phase??'EMPTY',boot:this.boot,finished:s?.phase==='FINISHED'};}
+ async status(){this.role('owner');const s=await this.ctx.storage.get(stateKey);return {run,phase:s?.phase??'EMPTY',boot:this.boot,finished:s?.phase==='FINISHED',failure:s?.failure??null,failedAt:s?.failedAt??null};}
  async execute(action,secret,idToken){
   this.role('owner');
   hold(rawHash(secret)===keyDigest,'AUTH');
   const storage=this.ctx.storage,p=ports(this.env),a=stub(this.env,'authority');
-  let lose=false,lastAck=null;
+  let lose=false,lastAck=null,step='START';
   const http=async(url,init)=>{
    hold(url===endpoint&&init.method==='POST'&&typeof idToken==='string'&&idToken.length<6000,'RECEIVER_SCOPE');
    const claim=JSON.parse(init.body);hold(claim.windowId===run&&claim.rows?.length===1&&claim.rows[0].trackId===track&&claim.rows[0].ownerUid===uid,'CLAIM_SCOPE');
    p.count.receiverCalls++;hold(p.count.receiverCalls===1,'RECEIVER_LIMIT');
    const response=await fetch(endpoint,{...init,headers:{...init.headers,Authorization:'Bearer '+idToken},redirect:'error',signal:AbortSignal.timeout(20000)});
-   const ack=await response.clone().json();hold(response.ok&&ack?.ok===true&&ack.data?.windowId===run&&ack.data.count===1,'RECEIVER_ACK');
+   const ack=await response.clone().json().catch(()=>null);
+   if(!response.ok){
+    const detail=String(ack?.error?.code??'');
+    hold(false,'RECEIVER_HTTP_'+response.status+(/^(?:416_[A-Z0-9_]+|QA_RECEIVER_HOLD)$/.test(detail)?'_'+detail:''));
+   }
+   if(ack?.ok!==true){const code=String(ack?.error?.code??'');hold(false,/^416_[A-Z0-9_]+$/.test(code)?'RECEIVER_'+code:'RECEIVER_BODY');}
+   hold(ack.data?.windowId===run&&ack.data.count===1,'RECEIVER_ACK');
    lastAck=ack.data;
    if(lose){hold(lastAck.status==='PUBLISHED'&&lastAck.signalChanged===true,'FIRST_SIGNAL');throw Error('QA511_INTENTIONAL_ACK_LOST');}
    hold(lastAck.status==='DUPLICATE'&&lastAck.signalChanged===false,'DUPLICATE_SIGNAL');return response;
   };
-  const result=await this.ctx.blockConcurrencyWhile(async()=>{
+  hold(!this.running,'BUSY');this.running=true;
+  let result;
+  try{result=await (async()=>{
    let state=await storage.get(stateKey);
    if(action==='legacy'){
-    hold(!state,'ALREADY_STARTED');const deadlineAtMs=await seed(this.env,storage);lose=true;
+    hold(!state,'ALREADY_STARTED');step='SEED';const deadlineAtMs=await seed(this.env,storage);lose=true;step='LEGACY_RELEASE';
     try{await releaseDueCommonPublicLikeWindow448({db:p.db,r2:p.r2,storage,releaseEndpoint:endpoint,releaseSecret:secret,http});throw Error('EXPECTED_ACK_LOSS');}
-    catch(e){hold(e.message==='QA511_INTENTIONAL_ACK_LOST','LEGACY_FAILURE');}
+    catch(e){if(e.message!=='QA511_INTENTIONAL_ACK_LOST')throw e;}
+    step='LEGACY_OBSERVATION';
     hold(lastAck?.status==='PUBLISHED'&&p.count.d1Writes===1&&p.count.r2Puts===4&&p.count.receiverCalls===1,'LEGACY_EFFECTS');
     const observation=await observe(this.env);hold((await storage.get(checkpointKey))?.published===false,'CHECKPOINT');
     await storage.put(stateKey,{phase:'LEGACY_ACK_LOST',deadlineAtMs,observation,oldBoot:this.boot});
@@ -116,13 +130,13 @@ export class App511QaHandoff extends DurableObject{
    }
    hold(state,'NOT_STARTED');
    if(action==='handoff'||action==='replay'){
-    let g;
+    let g;step='GRANT';
     if(action==='handoff'){
      hold(state.phase==='LEGACY_ACK_LOST'&&state.oldBoot!==this.boot,'RESTART_NOT_PROVEN');
      g={kind:'public-window416-448',attempt:run,planDigest,fenceId,owner:this.ctx.id.toString(),target:{mode:'448',windowId:run,deadlineAtMs:state.deadlineAtMs}};
      g.pendingDigest=await existingPendingDigest511(g,storage);await a.seal(g);
     }else {hold(state.phase==='SETTLED','REPLAY_PHASE');g=await a.getGrant();}
-    const receipt=await runExistingSettlement511({grant:g,owner:this.ctx.id.toString(),storage,db:p.db,r2:p.r2,releaseEndpoint:endpoint,releaseSecret:secret,http,authority:{
+    step='SETTLEMENT';const receipt=await runExistingSettlement511({grant:g,owner:this.ctx.id.toString(),storage,db:p.db,r2:p.r2,releaseEndpoint:endpoint,releaseSecret:secret,http,authority:{
      assertHeld:g=>a.assertHeld(g),verifySettlement:async x=>{
       const observation=await observe(this.env);hold(observation===state.observation&&lastAck?.status==='DUPLICATE','EFFECT_DRIFT');
       return {...existingWorkIdentity511(g),resultDigest:hash(x.result),observationDigest:hash({observation,lastAck})};
@@ -132,9 +146,16 @@ export class App511QaHandoff extends DurableObject{
     else hold(state.effect===receipt.effect,'RECEIPT_DRIFT');
     return {phase:'SETTLED',effect:receipt.effect,...p.count,releaseAllowed:false};
    }
-   if(action==='finish'){hold(state.phase==='SETTLED','FINISH_PHASE');await cleanup(this.env);await storage.put(stateKey,{...state,phase:'FINISHED'});return {phase:'FINISHED',cleaned:true,releaseAllowed:false};}
+   if(action==='finish'){step='CLEANUP';hold(state.phase==='SETTLED','FINISH_PHASE');await cleanup(this.env);await storage.put(stateKey,{...state,phase:'FINISHED'});return {phase:'FINISHED',cleaned:true,releaseAllowed:false};}
    throw Error('QA511_ACTION');
-  });
+  })();}catch(e){
+   const failure=errorCode(e);
+   // Only the synthetic run's status record; never replace the legacy
+   // checkpoint or settlement receipt. No retry of ambiguous side effects.
+   const state=await storage.get(stateKey);
+   if(state&&state.phase!=='FINISHED')await storage.put(stateKey,{...state,phase:'FAILED',failure,failedAt:step});
+   return {failure,failedAt:step,releaseAllowed:false};
+  }finally{this.running=false;}
   if(result.abort)this.ctx.abort('QA511 deliberate receiver ACK loss and restart',{retryAlarm:false});
   return result;
  }
@@ -151,6 +172,7 @@ export default {async fetch(req,env){
   const body=JSON.parse(raw),secret=body.key,idToken=body.idToken??'';
   if(typeof secret!=='string'||! /^[a-f0-9]{64}$/.test(secret)||!timingSafeEqual(Buffer.from(rawHash(secret)),Buffer.from(keyDigest)))return new Response('Not found',{status:404});
   if(['legacy','handoff'].includes(action))hold(typeof idToken==='string'&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(idToken)&&idToken.length<6000,'TOKEN_FORMAT');
-  return Response.json(await owner.execute(action,secret,idToken));
- }catch(e){const code=String(e?.message??'HOLD').match(/QA511_[A-Z0-9_]+/)?.[0]??'QA511_HOLD';return Response.json({code,releaseAllowed:false},{status:409});}
+  const result=await owner.execute(action,secret,idToken);
+  return Response.json(result,{status:result?.failure?409:200});
+ }catch(e){const code=errorCode(e);return Response.json({code,releaseAllowed:false},{status:409});}
 }};

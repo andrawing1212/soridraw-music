@@ -1,0 +1,56 @@
+name: APP511 standard token ruleset visibility diagnostic
+on:
+  push:
+    branches: [qa/app511-active-worker-bridge-1539]
+    paths: [.github/workflows/qa-app511-ruleset-readonly-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  visibility:
+    if: >-
+      github.repository_id == '1188157610' &&
+      github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' &&
+      github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Inspect two ruleset responses with standard token only
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect)
+          token = os.environ['GH_READ_TOKEN']
+          results = []
+          for rid, types, actors in [
+              (28754646, ['deletion', 'non_fast_forward'], []),
+              (28758248, ['update'], [{'actor_id':6059763,'actor_type':'Integration','bypass_mode':'always'}])
+          ]:
+              req = urllib.request.Request(
+                  'https://api.github.com/repos/andrawing1212/soridraw-music/rulesets/' + str(rid),
+                  headers={'Authorization':'Bearer '+token, 'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'},
+                  method='GET')
+              out = {'id':rid, 'http':None, 'bypass_visible':False, 'shape_matches':False, 'bypass_matches':False}
+              try:
+                  with opener.open(req, timeout=15) as response:
+                      out['http'] = response.status
+                      d = json.load(response)
+                  out['bypass_visible'] = isinstance(d.get('bypass_actors'), list)
+                  out['shape_matches'] = (d.get('id') == rid and d.get('target') == 'branch' and d.get('enforcement') == 'active' and d.get('conditions',{}).get('ref_name') == {'include':['refs/heads/journal/app511-worker-transition'],'exclude':[]} and sorted(x.get('type') for x in d.get('rules',[])) == types)
+                  out['bypass_matches'] = out['bypass_visible'] and d['bypass_actors'] == actors
+              except urllib.error.HTTPError as exc:
+                  out['http'] = exc.code
+              except Exception:
+                  out['error'] = 'READ_FAILED'
+              results.append(out)
+              print('APP511_RULESET_VISIBILITY='+json.dumps(out,sort_keys=True),flush=True)
+          ok = all(x['http']==200 and x['shape_matches'] and x['bypass_matches'] for x in results)
+          print('APP511_STANDARD_TOKEN_PREFLIGHT='+('VISIBLE' if ok else 'HOLD')+'; GET_ONLY; DEDICATED_APP_AUTH=0; JOURNAL_WRITES=0; CLOUD_WRITES=0')
+          PY

@@ -45,6 +45,14 @@ async function io511(label,fn){
   throw Error('QA511_FINAL_'+label+'_'+category,{cause:e});
  }
 }
+// Keep the existing Worker compatibility date. redirect:"error" is not
+// supported without a newer compatibility date/flag. Never follow redirects
+// carrying the private invocation credential or HMAC signature.
+async function receiverFetch511(url,init){
+ const response=await fetch(url,{...init,redirect:'manual',signal:AbortSignal.timeout(20000)});
+ if(response.status>=300&&response.status<400)throw Error('QA511_FINAL_RECEIVER_REDIRECT_BLOCKED');
+ return response;
+}
 function ports(env){
  const count={d1Writes:0,r2Puts:0,receiverCalls:0};
  const db={prepare(sql){
@@ -118,7 +126,7 @@ export class App511QaHandoff extends DurableObject{
    hold(url===endpoint&&init.method==='POST'&&typeof idToken==='string'&&idToken.length<6000,'RECEIVER_SCOPE');
    const claim=JSON.parse(init.body);hold(claim.windowId===run&&claim.rows?.length===1&&claim.rows[0].trackId===track&&claim.rows[0].ownerUid===uid,'CLAIM_SCOPE');
    p.count.receiverCalls++;hold(p.count.receiverCalls===1,'RECEIVER_LIMIT');
-   const response=await io511('RECEIVER_FETCH',()=>fetch(endpoint,{...init,headers:{...init.headers,Authorization:'Bearer '+idToken},redirect:'error',signal:AbortSignal.timeout(20000)}));
+   const response=await io511('RECEIVER_FETCH',()=>receiverFetch511(endpoint,{...init,headers:{...init.headers,Authorization:'Bearer '+idToken}}));
    const ack=await response.clone().json().catch(()=>null);
    if(!response.ok){
     const detail=String(ack?.error?.code??'');

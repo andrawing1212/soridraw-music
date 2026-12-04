@@ -2,7 +2,7 @@
 // No cloud mutations or user data access. A partial merge is never a releasable artifact.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {posix,resolve} from 'node:path';
 import {createRequire} from 'node:module';
@@ -34,7 +34,10 @@ async function linkedNamed(mods,coreName=CORE){
 }
 async function main(){
  // Reuse #47176886364; materialize its exact candidate without rerunning old fixtures.
- const [oldPath,newPath]=process.argv.slice(2);
+ const [oldPath,newPath,mode,out]=process.argv.slice(2);
+ const materialize=mode==='--materialize-only';
+ assert((!mode&&!out)||(materialize&&out&&process.argv.length===6),'MODE');
+ let prepared=null;
  const old=readFileSync(oldPath,'utf8'),newBundle=readFileSync(newPath,'utf8');
  assert.equal(sha(old),'deb3122bcccb897e832de1be4e659438029a700e7ea3d0300c8d65473713fc6d','SPLIT_BASE_DRIFT');
  assert.equal(sha(newBundle),'d4f48fa0f1f19cf6eeedf6594a89d3b82fd2400d028a321ff9604a61353ce77f','SPLIT_CANDIDATE_DRIFT');
@@ -79,18 +82,26 @@ async function main(){
   const prodComposed=patchProductionCache103(prodCore.source,split.preamble+prod.source);
   const prodCandidate=productionModules.map(m=>m.name==='production-main.mjs'?{...m,source:prodComposed}:m.name==='release-shared-like-scheduler.mjs'?{...m,source:patchProductionAdapter103(m.source)}:m).concat(extra.map(m=>m.name==='app511/publication-recovery-client-103.mjs'?{...m,source:patchLocalClient103(m.source)}:m));
   // Link existing production ingress + new exact modules; do not evaluate live data.
-  await linkedNamed(prodCandidate,'production-main.mjs');
+  if(!materialize)await linkedNamed(prodCandidate,'production-main.mjs');
   const result=prepareVersionPlan511({preMeta,prodMeta,preMods:mods,prodMods:productionModules,preCandidate:candidate,prodCandidate,preSchedule,prodSchedule});
   assert.equal(assertActivationHold511(result.plan),false);
   assert.equal(result.digest,'f88fa1d63b4840f0c34b6f64f1c00c3d6f7c673943fd1a5dff29befeaac83d4f','PLAN_DRIFT');
   const latest=rebasePinnedPlan511(result.plan);
   assert.equal(assertActivationHold511(latest.plan),false);
   console.log(JSON.stringify({status:'APP511_REBASED_PLAN_PREPARATION_ONLY',sourceSha:latest.plan.sourceSha,receiverSourceBlob:latest.plan.receiverSourceBlob,planSha256:latest.digest,releasePinSha256:APP511_RELEASE_PIN_SHA256,releaseAllowed:false,cloudWrites:0}));
+  prepared=latest;
   delete process.env.CLOUDFLARE_API_TOKEN;
-  await verifyProductionCacheWorkerd511(candidate,prodCandidate,preMeta,prodMeta);
-  console.log('APP511_CACHE_AND_VERSION_PREPARATION_ONLY=PASS;RELEASE=HOLD;CLOUD_WRITES=0');
+  if(!materialize){
+   await verifyProductionCacheWorkerd511(candidate,prodCandidate,preMeta,prodMeta);
+   console.log('APP511_CACHE_AND_VERSION_PREPARATION_ONLY=PASS;RELEASE=HOLD;CLOUD_WRITES=0');
+  }
  }
  await Promise.all([active(PRE,PRE_PIN),active(PRO,PRO_PIN)]);
- console.log('APP511_TARGETED_DECLARATION_PREPARATION=COMPLETE;RELEASE=HOLD;CLOUD_WRITES=0');
+ if(materialize){
+  assert(prepared,'PLAN_NOT_MATERIALIZED');
+  // Publish only the derived plan (hashes, metadata pins), never raw provider responses.
+  writeFileSync(out,JSON.stringify(prepared,null,2)+'\n',{flag:'wx',mode:0o600});
+  console.log('APP511_MATERIALIZED_PLAN_SHA256='+prepared.digest+'; PRIOR_TESTS_REUSED; RELEASE=HOLD; CLOUD_WRITES=0');
+ }else console.log('APP511_TARGETED_DECLARATION_PREPARATION=COMPLETE;RELEASE=HOLD;CLOUD_WRITES=0');
 }
 await main().catch(e=>{console.error('APP511_DECLARATION_HOLD',e?.code==='ERR_ASSERTION'?e.message.split('\n')[0]:e?.name||'ERROR');process.exitCode=1;});

@@ -40,7 +40,7 @@ async function rt(path,method='GET',tag){
  hold(res.ok,'RTDB_'+method+'_HTTP_'+res.status);return {data:await res.json(),tag:res.headers.get('etag')};
 }
 async function call(action){
- hold(['status','legacy','handoff','replay','finish'].includes(action),'WORKER_SCOPE');
+ hold(['status','legacy','restart','handoff','replay','finish'].includes(action),'WORKER_SCOPE');
  const body=action==='status'?undefined:JSON.stringify({key,...(['legacy','handoff'].includes(action)?{idToken}:{})});
  const r=await fetch(worker+action,{method:'POST',...(body?{headers:{'Content-Type':'application/json'},body}:{}),redirect:'error',signal:AbortSignal.timeout(action==='status'?5000:45000)});
  return {status:r.status,body:await r.json().catch(()=>null)};
@@ -139,11 +139,21 @@ export async function app511QaReceiver(req,res){
  const safeCode=x=>typeof x==='string'&&/^(?:QA511_[A-Z0-9_]+|(?:416|448)_PUBLIC_[A-Z0-9_]+|APP511_EXISTING_HOLD_[A-Z0-9_]+)$/.test(x)?x:'UNKNOWN';
  const lost=await call('legacy');
  if(lost.body?.failure)throw Error('LEGACY_'+safeCode(lost.body.failure)+'_AT_'+String(lost.body.failedAt).replace(/[^A-Z_]/g,'').slice(0,40));
- hold(lost.status===409||lost.status>=500,'EXPECTED_LOST_ACK_HTTP_'+lost.status);
- let state=null;
- for(let i=0;i<6;i++){const s=await call('status');if(s.status===200&&s.body?.phase==='FAILED')throw Error('LEGACY_'+safeCode(s.body.failure)+'_AT_'+String(s.body.failedAt).replace(/[^A-Z_]/g,'').slice(0,40));if(s.status===200&&s.body?.phase==='LEGACY_ACK_LOST'&&s.body.boot!==before.body.boot){state=s.body;break;}await pause(1000);}
- hold(state,'DO_RESTART_NOT_PROVEN');
+ hold(lost.status===200&&lost.body?.phase==='LEGACY_ACK_LOST'&&lost.body.receiverPublished===true&&typeof lost.body.oldBoot==='string','LEGACY_CHECKPOINT_NOT_PROVEN_HTTP_'+lost.status);
  const first=await readSignals();
+ console.log('APP511_FINAL_LIVE_RECEIVER_AND_DURABLE_CHECKPOINT=PASS');
+ const restart=await call('restart');
+ hold(restart.status===409||restart.status>=500,'EXPECTED_RESTART_HTTP_'+restart.status);
+ let state=null,lastPhase='UNKNOWN',lastStatus=0;
+ for(let i=0;i<12;i++){
+  const s=await call('status');lastStatus=s.status;
+  lastPhase=typeof s.body?.phase==='string'&&/^[A-Z_]+$/.test(s.body.phase)?s.body.phase:'UNKNOWN';
+  if(s.status===200&&s.body?.phase==='FAILED')throw Error('RESTART_'+safeCode(s.body.failure)+'_AT_'+String(s.body.failedAt).replace(/[^A-Z_]/g,'').slice(0,40));
+  if(s.status===200&&s.body?.phase==='LEGACY_ACK_LOST'&&s.body.restartProven===true&&s.body.boot!==lost.body.oldBoot){state=s.body;break;}
+  await pause(1000);
+ }
+ hold(state,'DO_RESTART_NOT_PROVEN_HTTP_'+lastStatus+'_PHASE_'+lastPhase);
+ console.log('APP511_FINAL_DURABLE_RESTART=PASS');
  const settled=await call('handoff');
  hold(settled.status===200&&settled.body?.phase==='SETTLED'&&settled.body.d1Writes===0&&settled.body.r2Puts===0&&settled.body.receiverCalls===1&&settled.body.releaseAllowed===false,'HANDOFF_FAILED_'+safeCode(settled.body?.failure??settled.body?.code)+'_HTTP_'+settled.status);
  const replay=await call('replay');hold(replay.status===200&&replay.body?.effect===settled.body.effect&&replay.body.d1Writes===0&&replay.body.r2Puts===0&&replay.body.receiverCalls===0,'REPLAY_FAILED');

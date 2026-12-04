@@ -30,7 +30,7 @@ export function makeWorkerMutationPorts511({plan,digest,token,request=fetch,jour
   const phase=s.recovery?'RECOVER':s.phase==='ON'?'ADMISSION_ON':s.phase==='OFF'?'COMPATIBLE_OFF':null;
   need(phase&&s.approved?.[phase]?.verified===true&&(s.recovery?kind==='activate'&&command.admission==='OFF':s.phase===command.admission),'PHASE');
   const context={attempt:command.attempt,planDigest:digest,phase,lease};
-  const approval=await controls.verifyApproval({...context,sourceSha:plan.sourceSha});
+  const approval=await controls.verifyApproval({attempt:command.attempt,planDigest:digest,phase,sourceSha:plan.sourceSha});
   need(approval?.verified===true&&same(s.approved[phase],approval),'APPROVAL');
   need(await reads.readSourceHead()===plan.sourceSha,'SOURCE');
   need(await controls.assertAuthority(lease,context)===true&&await controls.verifyPreconditions(context)===true,'AUTHORITY');

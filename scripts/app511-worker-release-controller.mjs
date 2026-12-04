@@ -76,7 +76,7 @@ function operation(s,kind,i,version,admission){
  return {...command,operationId:hash(command)};
 }
 function targetFor(plan,i){return i===0?plan.preview:plan.production;}
-function approvedPhase(s){return s.phase==='OFF'?'COMPATIBLE_OFF':s.phase==='ON'?'ADMISSION_ON':'RECOVER';}
+function approvedPhase(s){return s.recovery?'RECOVER':s.phase==='OFF'?'COMPATIBLE_OFF':s.phase==='ON'?'ADMISSION_ON':'RECOVER';}
 function nextCommand(s){
  if(s.recovery){
   // After ANY ON intent, the old binary is unsafe even if ON ACK was lost.

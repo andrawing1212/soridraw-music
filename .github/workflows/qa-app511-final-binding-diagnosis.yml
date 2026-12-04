@@ -2,7 +2,7 @@ name: APP511 exact active QA binding diagnosis
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
-    paths: [.github/workflows/qa-app511-final-binding-diagnosis.yml]
+    paths: [.deploy/app511-qa-binding-check.txt]
 permissions:
   contents: read
 concurrency:
@@ -16,15 +16,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Read exact active version and script settings without mutation
         env:
           CLOUDFLARE_QA_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_QA_DEPLOY_TOKEN }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 476b8fa03dbf1e4b468cce866768b3a17ab6675a
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-final-binding-diagnosis.yml
+          test "$(git rev-parse HEAD^^)" = 9aa455d278b6173f5ffbe9022665d8d9d500a490
+          test "$(git diff --name-only HEAD^^ HEAD^)" = .github/workflows/qa-app511-final-binding-diagnosis.yml
+          test "$(git diff --name-only HEAD^ HEAD)" = .deploy/app511-qa-binding-check.txt
+          test "$(cat .deploy/app511-qa-binding-check.txt)" = APP511_READ_ONLY_BINDINGS
           test "$(git hash-object scripts/app511-qa-final-cloud.mjs)" = 993767d9dfb90d927c687e4fb7bb7dfa7f3948b1
           node --check scripts/app511-qa-final-cloud.mjs
           node --check scripts/app511-qa-final-local.mjs

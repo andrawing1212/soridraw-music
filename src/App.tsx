@@ -1132,6 +1132,7 @@ import { writeGeminiAutoModelFallback } from './services/geminiModelPreferences'
 import { buildEmailVerificationActionSettings } from './constants/emailVerification';
 import { sanitizeForFirestore } from './lib/utils';
 import { isMusicNoteItemRemoved } from './lib/musicNoteSavedState';
+import { buildRecentLinkedNoteTitleIndex, projectRecentLinkedNoteTitle } from './lib/recentLinkedNoteTitle508.mjs';
 import { FIRESTORE_READ_CACHE_KEYS, FIRESTORE_READ_CACHE_TTL_MS, readFirestoreReadCache, writeFirestoreReadCache } from './lib/firestoreReadCache';
 import GenreHierarchySelector from './components/GenreHierarchySelector';
 import MusicApiGenerateModal, { LanguageCode, MusicApiTargetOption, SunoModelVersion, RapMode, GenerationEngineVersion, V1LyricWritingStyle, readStoredV1LyricWritingStyle, writeStoredV1LyricWritingStyle } from './components/MusicApiGenerateModal';
@@ -5450,8 +5451,17 @@ function App() {
   const [recentSongEditFocus, setRecentSongEditFocus] = useState<RecentSongEditFocus>('title');
   const [isSavingRecentSongEdit, setIsSavingRecentSongEdit] = useState(false);
   const [isTogglingCurrentStudioFavorite, setIsTogglingCurrentStudioFavorite] = useState(false);
-  const [, setFavoriteUiVersion] = useState(0);
+  const [favoriteUiVersion, setFavoriteUiVersion] = useState(0);
   useEffect(() => favoritesStore.subscribe(() => setFavoriteUiVersion((version) => version + 1)), []);
+  // APP508 partial release: only use already loaded owned Music Note data for display.
+  const recentLinkedNoteTitleIndex = useMemo(() => buildRecentLinkedNoteTitleIndex(
+    favoritesStore.getFavorites(), String(user?.uid || ''), isMusicNoteItemRemoved,
+  ), [user?.uid, favoriteUiVersion]);
+  const getRecentLinkedTitleView = (song: SongResult): SongResult => {
+    const uid = String(user?.uid || '');
+    if (!uid || auth.currentUser?.uid !== uid || (!history.includes(song) && song !== result)) return song;
+    return projectRecentLinkedNoteTitle(song, recentLinkedNoteTitleIndex, uid);
+  };
   const [generationModelNotice, setGenerationModelNotice] = useState<string | null>(null);
   // Decoupled favorites store adapter to prevent Studio UI from re-rendering when favorites change.
   // app302: Studio-heart pending intent is an initiating-device-only optimistic layer.
@@ -18297,7 +18307,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 selectedKeywords={liveSelectedKeywordItems}
                 onRemoveSelectedKeyword={removeLiveSelectedKeyword}
                 formatTime={formatStudioDashboardTime}
-                formatSongTitle={formatTitleWithoutGenre}
+                formatSongTitle={(song) => formatTitleWithoutGenre(getRecentLinkedTitleView(song))}
                 formatSongGenre={formatStudioDashboardGenre}
                 onOpenGenerationOptions={() => setShowMainGenerationModal(true)}
                 onOpenSong={(song, index) => {
@@ -19740,7 +19750,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   ) : (
                     <div className="soridraw-result-mobile-title-content relative min-h-[92px] pt-0">
                       {(() => {
-                        const entries = getTitleOnlyEntriesForDisplay(result);
+                        const entries = getTitleOnlyEntriesForDisplay(getRecentLinkedTitleView(result));
                         const isRecent = isInLatestGenerationBatch(result);
                         const hasAddedLyricsLanguage = Boolean((result.appliedKeywords as any)?.hasAddedLyricsLanguage);
                         const titleTone = hasAddedLyricsLanguage ? 'added-language' : (isRecent ? 'recent' : 'default');
@@ -19954,7 +19964,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                           );
                         }
 
-                        const entries = getTitleOnlyEntriesForDisplay(result);
+                        const entries = getTitleOnlyEntriesForDisplay(getRecentLinkedTitleView(result));
                         const genrePrefix = getResolvedGenre(result) || getSubGenre(result) || 'Song';
                         const isRecent = isInLatestGenerationBatch(result);
                         const hasAddedLyricsLanguage = Boolean((result.appliedKeywords as any)?.hasAddedLyricsLanguage);
@@ -21074,7 +21084,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       selectedKeywords={liveSelectedKeywordItems}
                       onRemoveSelectedKeyword={removeLiveSelectedKeyword}
                       formatTime={formatStudioDashboardTime}
-                      formatSongTitle={formatTitleWithoutGenre}
+                      formatSongTitle={(song) => formatTitleWithoutGenre(getRecentLinkedTitleView(song))}
                       formatSongGenre={formatStudioDashboardGenre}
                       onOpenGenerationOptions={() => setShowMainGenerationModal(true)}
                       onOpenSong={(song, index) => {

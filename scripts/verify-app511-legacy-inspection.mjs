@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {inspectLegacyHandoff511} from './app511-legacy-inspection.mjs';
+const owner='a'.repeat(64),grant={kind:'legacy-inventory',owner,attempt:'00000000-0000-4000-8000-000000000511',planDigest:'b'.repeat(64),fenceId:'c'.repeat(64),generation:1};
+let rows=new Map([['curated-projection-repair-468',{tickets:[{generation:1,confirmedAt:7,privateValue:'not-returned'}]}],['unknown-user-key',{privateValue:'not-returned'}]]);
+let held=true,checks=0,reads=0,inLock=false,drop=false;
+const storage={async list(o){assert(inLock);assert.equal(o.limit,65);reads++;return rows;},async getAlarm(){assert(inLock);return 12345;},async put(){throw Error('WRITE');},async delete(){throw Error('WRITE');}};
+const object={ctx:{id:{toString:()=>owner},storage,async blockConcurrencyWhile(fn){inLock=true;try{return await fn();}finally{inLock=false;}}},env:{APP511_LEGACY_DRAIN_AUTHORITY:{async assertHeld(g){assert.deepEqual(g,grant);checks++;return held&&!(drop&&checks%2===0);}}}};
+const proof=await inspectLegacyHandoff511(object,grant);assert.equal(proof.entries.length,2);assert.equal(proof.unclassified,1);assert.equal(proof.alarm,12345);assert.equal(proof.settled,false);assert.equal(checks,2);assert.match(proof.digest,/^[a-f0-9]{64}$/);assert(!JSON.stringify(proof).includes('not-returned'));assert(!JSON.stringify(proof).includes('unknown-user-key'));
+assert.deepEqual(await inspectLegacyHandoff511(object,grant),proof);
+const before=reads;await assert.rejects(()=>inspectLegacyHandoff511(object,{...grant,owner:'wrong'}),/GRANT/);assert.equal(reads,before);
+held=false;await assert.rejects(()=>inspectLegacyHandoff511(object,grant),/FENCE/);assert.equal(reads,before);held=true;checks=0;drop=true;await assert.rejects(()=>inspectLegacyHandoff511(object,grant),/FENCE/);drop=false;
+rows=new Map(Array.from({length:65},(_,i)=>['unknown-'+i,{}]));await assert.rejects(()=>inspectLegacyHandoff511(object,grant),/INVENTORY_LIMIT/);
+rows=new Map([['bad',new Date()]]);await assert.rejects(()=>inspectLegacyHandoff511(object,grant),/VALUE_TYPE/);
+console.log('APP511_LEGACY_PRIVATE_INSPECTION_DELTA=PASS; SYNTHETIC_STORAGE_ONLY; NO_LIVE_HANDOFF');

@@ -107,6 +107,13 @@ export async function app511QaReceiver(req,res){
   const rev=json(['run','revisions','describe',revision,...options,'--format=json']);image=rev.status?.imageDigest??null;
  }catch{image=null;}
  console.log('APP511_FINAL_PRIVATE_QA_RECEIVER=PASS');
+ idToken=gc(['auth','print-identity-token']);hold(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(idToken)&&idToken.length<6000,'QA_ID_TOKEN');
+ // Verify existing invocation authorization before starting Cloudflare.
+ // An intentionally invalid claim cannot write to RTDB.
+ const test=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+idToken,'Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(30000)});
+ const testBody=await test.json().catch(()=>null);
+ hold(test.status===400&&testBody?.ok===false,'PRIVATE_RECEIVER_PREFLIGHT_HTTP_'+test.status);
+ console.log('APP511_FINAL_PRIVATE_RECEIVER_INVOCATION=PASS; NO_SIGNAL_WRITE');
  // Publish only a one-time public digest and exact QA receiver URL. Neither
  // the HMAC secret nor Google credentials are committed, logged or sent to GitHub.
  const manifest='.deploy/app511-qa-final-run.json';
@@ -116,17 +123,20 @@ export async function app511QaReceiver(req,res){
  let ready=false;
  for(let i=0;i<80;i++){try{const s=await call('status');if(s.status===200&&s.body?.run===run&&s.body.phase==='EMPTY'){ready=true;break;}}catch{}await pause(3000);}
  hold(ready,'QA_WORKER_NOT_READY');
- idToken=gc(['auth','print-identity-token']);hold(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(idToken)&&idToken.length<6000,'QA_ID_TOKEN');
+
  // Only this short-lived Google ID token is forwarded, via TLS, to the
  // pinned user's own QA Worker. It is never persisted or used for admin APIs.
  const before=await call('status');hold(before.status===200&&before.body.phase==='EMPTY','START_PHASE');
- const lost=await call('legacy');hold(lost.status===409||lost.status>=500,'EXPECTED_LOST_ACK');
+ const safeCode=x=>typeof x==='string'&&/^(?:QA511_[A-Z0-9_]+|(?:416|448)_PUBLIC_[A-Z0-9_]+|APP511_EXISTING_HOLD_[A-Z0-9_]+)$/.test(x)?x:'UNKNOWN';
+ const lost=await call('legacy');
+ if(lost.body?.failure)throw Error('LEGACY_'+safeCode(lost.body.failure)+'_AT_'+String(lost.body.failedAt).replace(/[^A-Z_]/g,'').slice(0,40));
+ hold(lost.status===409||lost.status>=500,'EXPECTED_LOST_ACK_HTTP_'+lost.status);
  let state=null;
- for(let i=0;i<6;i++){const s=await call('status');if(s.status===200&&s.body?.phase==='LEGACY_ACK_LOST'&&s.body.boot!==before.body.boot){state=s.body;break;}await pause(1000);}
+ for(let i=0;i<6;i++){const s=await call('status');if(s.status===200&&s.body?.phase==='FAILED')throw Error('LEGACY_'+safeCode(s.body.failure)+'_AT_'+String(s.body.failedAt).replace(/[^A-Z_]/g,'').slice(0,40));if(s.status===200&&s.body?.phase==='LEGACY_ACK_LOST'&&s.body.boot!==before.body.boot){state=s.body;break;}await pause(1000);}
  hold(state,'DO_RESTART_NOT_PROVEN');
  const first=await readSignals();
  const settled=await call('handoff');
- hold(settled.status===200&&settled.body?.phase==='SETTLED'&&settled.body.d1Writes===0&&settled.body.r2Puts===0&&settled.body.receiverCalls===1&&settled.body.releaseAllowed===false,'HANDOFF_FAILED_'+String(settled.body?.code??settled.status));
+ hold(settled.status===200&&settled.body?.phase==='SETTLED'&&settled.body.d1Writes===0&&settled.body.r2Puts===0&&settled.body.receiverCalls===1&&settled.body.releaseAllowed===false,'HANDOFF_FAILED_'+safeCode(settled.body?.failure??settled.body?.code)+'_HTTP_'+settled.status);
  const replay=await call('replay');hold(replay.status===200&&replay.body?.effect===settled.body.effect&&replay.body.d1Writes===0&&replay.body.r2Puts===0&&replay.body.receiverCalls===0,'REPLAY_FAILED');
  assert.deepEqual(await readSignals(),first,'RTDB_REPLAY_CHANGED_SIGNAL');
  idToken='';
@@ -153,11 +163,22 @@ export async function app511QaReceiver(req,res){
  // receiver image/source objects may be removed, after Function deletion.
  if(deployAttempted&&functionCleaned){
   let a=false,b=false;
+  // Check independently: a missing image must never skip source cleanup.
   try{
-   if(typeof image==='string'&&image.startsWith(region+'-docker.pkg.dev/'+project+'/')&&image.includes(name)&&/@sha256:[a-f0-9]{64}$/.test(image)){gc(['artifacts','docker','images','delete',image,'--project='+project,'--delete-tags','--quiet']);a=true;}
-   if(sourceObject&&typeof sourceObject.bucket==='string'&&sourceObject.bucket.includes(number)&&typeof sourceObject.object==='string'&&sourceObject.object.includes(name)&&/^\d+$/.test(String(sourceObject.generation))){gc(['storage','rm','gs://'+sourceObject.bucket+'/'+sourceObject.object+'#'+sourceObject.generation,'--project='+project,'--quiet']);b=true;}
-  }catch(err){console.log('APP511_FINAL_BUILD_ARTIFACT_HOLD='+String(err.message).slice(0,140));}
-  artifactCleanup=a&&b?'EXACT_DELETE_COMPLETED':'UNVERIFIED_OR_PARTIAL';
+   if(typeof image==='string'&&image.startsWith(region+'-docker.pkg.dev/'+project+'/')&&image.includes(name)&&/@sha256:[a-f0-9]{64}$/.test(image)){
+    try{gc(['artifacts','docker','images','delete',image,'--project='+project,'--delete-tags','--quiet']);}
+    catch(err){if(!String(err.message).includes('NOT_FOUND'))throw err;}
+    a=true;
+   }
+  }catch(err){console.log('APP511_FINAL_IMAGE_CLEANUP_HOLD='+String(err.message).slice(0,140));}
+  try{
+   if(sourceObject&&typeof sourceObject.bucket==='string'&&sourceObject.bucket.includes(number)&&typeof sourceObject.object==='string'&&sourceObject.object.includes(name)&&/^\d+$/.test(String(sourceObject.generation))){
+    try{gc(['storage','rm','gs://'+sourceObject.bucket+'/'+sourceObject.object+'#'+sourceObject.generation,'--project='+project,'--quiet']);}
+    catch(err){if(!String(err.message).includes('NOT_FOUND')&&!String(err.message).includes('No URLs matched'))throw err;}
+    b=true;
+   }
+  }catch(err){console.log('APP511_FINAL_SOURCE_CLEANUP_HOLD='+String(err.message).slice(0,140));}
+  artifactCleanup=a&&b?'EXACT_DELETE_OR_ABSENCE':'UNVERIFIED_OR_PARTIAL';
  }
  access='';if(dir)rmSync(dir,{recursive:true,force:true});
  console.log(JSON.stringify({status:'APP511_FINAL_LOCAL',run,passed,workerFinished,functionCleaned,rtCleaned,artifactCleanup,pushed,productionMutations:0,iamGrants:0,newPaidServices:0}));

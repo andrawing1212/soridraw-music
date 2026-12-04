@@ -23,8 +23,12 @@ jobs:
           CLOUDFLARE_QA_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_QA_DEPLOY_TOKEN }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 08ddb647368018bcf3ad54e1cc3902acd34880bf
+          test "$(git rev-parse HEAD^)" = 476b8fa03dbf1e4b468cce866768b3a17ab6675a
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-final-binding-diagnosis.yml
+          test "$(git hash-object scripts/app511-qa-final-cloud.mjs)" = 993767d9dfb90d927c687e4fb7bb7dfa7f3948b1
+          node --check scripts/app511-qa-final-cloud.mjs
+          node --check scripts/app511-qa-final-local.mjs
+          node --check cloudflare/explore-worker/experiments/app511-qa-final-chain-entry.mjs
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {createHash} from 'node:crypto';

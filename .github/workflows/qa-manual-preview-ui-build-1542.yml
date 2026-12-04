@@ -1,0 +1,66 @@
+name: UI batch 1 PR1542 isolated candidate build (NO DEPLOY)
+on:
+  push:
+    branches: [qa/manual-preview-ui-build-1542]
+    paths:
+      - '.github/workflows/qa-manual-preview-ui-build-1542.yml'
+permissions:
+  contents: read
+jobs:
+  candidate-build:
+    if: github.repository_id == '1188157610' && github.ref == 'refs/heads/qa/manual-preview-ui-build-1542'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 'e5e434aeb256f490f1044a06fa0dd94d7d9ccbaf'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Pin exact candidate and verify changed display wiring
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'e5e434aeb256f490f1044a06fa0dd94d7d9ccbaf'
+          test "$(git hash-object src/lib/recentLinkedNoteTitle508.mjs)" = '66373f30a72896a3d83f8cec1a743cf7a8bce9dd'
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const app=readFileSync('src/App.tsx','utf8');
+          assert.equal(app.split('formatSongTitle={(song) => formatTitleWithoutGenre(getRecentLinkedTitleView(song))}').length-1,2);
+          assert.equal(app.split('getTitleOnlyEntriesForDisplay(getRecentLinkedTitleView(result))').length-1,2);
+          assert.equal(app.split('getRecentLinkedTitleView(').length-1,4);
+          assert.ok(app.includes('auth.currentUser?.uid !== uid || (!history.includes(song) && song !== result)'));
+          assert.ok(app.includes('favoritesStore.getFavorites(), String(user?.uid || \'\'), isMusicNoteItemRemoved'));
+          for (const p of ['src/pages/FavoritesPage.tsx','src/pages/SunoLibraryPage.tsx']) {
+            const s=readFileSync(p,'utf8');
+            assert.ok(s.includes('soridraw-stable-mode-viewport'));
+            assert.ok(s.includes('soridraw-stable-top-controls'));
+          }
+          const css=readFileSync('src/components/studio/studioLayout.css','utf8');
+          assert.ok(css.includes('APP458_CANONICAL_COMPACT_TOP_CONTROLS_ALL_SHELLS'));
+          assert.ok(css.includes('APP461_COMPACT_SUMMARY_GROW_WITH_CONTENT'));
+          console.log('UI_BATCH1_WIRING=PASS');
+          console.log('APP508_DISPLAY_ONLY_WIRING=PASS');
+          JS
+      - name: Build and typecheck exact production candidate without credentials
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit
+          npm run build
+          test -s dist/index.html
+          test -s dist/app-version.json
+          git rev-parse HEAD > "$RUNNER_TEMP/UI_BATCH1_CANDIDATE_SHA.txt"
+          (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/UI_BATCH1_DIST_SHA256.txt"
+          echo 'APP508_BUILD=PASS; DEPLOY=NOT_PERFORMED'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ui-batch1-pr1542-build-qa-not-deployment-approved
+          path: |
+            dist/
+            ${{ runner.temp }}/UI_BATCH1_CANDIDATE_SHA.txt
+            ${{ runner.temp }}/UI_BATCH1_DIST_SHA256.txt
+          if-no-files-found: error
+          retention-days: 7

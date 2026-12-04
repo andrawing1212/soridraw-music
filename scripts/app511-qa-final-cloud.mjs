@@ -89,7 +89,7 @@ try{
  for(const k of keys)assert(await absent(k),'OBJECT_COLLISION');
  cleanupAllowed=true;
  result=await runPhysicalFinal511({send:fetch,hash:x=>createHash('sha256').update(x).digest('hex'),base64:{encode:x=>Buffer.from(x).toString('base64'),decode:x=>Buffer.from(x,'base64')},bundle:readFileSync(e.RUNNER_TEMP+'/app511-final.mjs'),key:manifest.keyDigest,token:e.CLOUDFLARE_QA_DEPLOY_TOKEN,runId:e.GITHUB_RUN_ID,scenario:async call=>{
-  for(let i=0;i<36;i++){const r=await call();if(r.status===200&&r.body?.run===manifest.run&&r.body?.finished===true&&r.body.phase==='FINISHED')return;await new Promise(r=>setTimeout(r,5000));}throw Error('LOCAL_CLIENT_DID_NOT_FINISH');
+  for(let i=0;i<36;i++){const r=await call();if(r.status===200&&r.body?.run===manifest.run){if(r.body?.finished===true&&r.body.phase==='FINISHED')return;if(r.body.phase==='FAILED'){const failure=String(r.body.failure??'');const stage=String(r.body.failedAt??'');throw Error('CLIENT_FAILED_'+(/^(?:QA511_[A-Z0-9_]+|(?:416|448)_PUBLIC_[A-Z0-9_]+|APP511_EXISTING_HOLD_[A-Z0-9_]+)$/.test(failure)?failure:'UNKNOWN')+'_AT_'+(/^[A-Z_]{1,40}$/.test(stage)?stage:'UNKNOWN'));}}await new Promise(r=>setTimeout(r,5000));}throw Error('LOCAL_CLIENT_DID_NOT_FINISH');
  },sleep:ms=>new Promise(r=>setTimeout(r,ms)),log:console.log,clock:Date.now,timeout:ms=>AbortSignal.timeout(ms),dbId,manifest});
 }finally{
  // Never clean while the candidate can still be called. On an uncertain

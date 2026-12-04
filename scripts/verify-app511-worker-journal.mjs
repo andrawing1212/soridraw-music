@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createWorkerJournal511} from './app511-worker-journal.mjs';
+const dir=mkdtempSync(join(tmpdir(),'app511-journal-'));
+const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+const origin=join(dir,'remote.git'),a=join(dir,'a'),b=join(dir,'b');
+const ref='refs/heads/journal/app511-worker-transition',sourceSha='1'.repeat(40),planDigest='2'.repeat(64),attempt='12345678-1234-4234-8234-123456789abc';
+try{
+ git(dir,'init','--bare',origin);git(dir,'clone',origin,a);
+ const empty=git(a,'mktree');
+ const genesis=git(a,'-c','user.name=test','-c','user.email=test@invalid.local','commit-tree',empty,'-m',JSON.stringify({schema:511,kind:'worker-transition-journal',sourceSha,planDigest,state:null}));
+ git(a,'push','origin',genesis+':'+ref);git(dir,'clone',origin,b);
+ const opts={sourceSha,planDigest,genesisSha:genesis,fixtureOrigin:origin};
+ const p=createWorkerJournal511({...opts,cwd:a}),q=createWorkerJournal511({...opts,cwd:b});
+ assert.throws(()=>createWorkerJournal511({...opts,cwd:a,fixtureOrigin:undefined}),/ORIGIN/);
+ assert.equal(await p.readJournal(attempt),null);assert.equal(await q.readJournal(attempt),null);
+ const first={attempt,planDigest,revision:0,phase:'OFF',status:'PENDING_APPROVAL',pending:null,everOnIntent:false,fenceId:null};
+ assert.equal(await p.compareAndSwapJournal(attempt,null,first),true);
+ assert.equal(await q.compareAndSwapJournal(attempt,null,first),false);
+ const intent={...first,revision:1,phase:'ON',status:'INTENT',pending:{operationId:'synthetic'},everOnIntent:true,fenceId:'3'.repeat(64)};
+ assert.equal(await q.compareAndSwapJournal(attempt,0,intent),true);
+ assert.equal(await p.compareAndSwapJournal(attempt,0,intent),false);
+ const restarted=createWorkerJournal511({...opts,cwd:a});assert.deepEqual(await restarted.readJournal(attempt),intent);
+ await assert.rejects(()=>restarted.compareAndSwapJournal(attempt,1,{...intent,revision:2,everOnIntent:false}),/SAFETY_REGRESSION/);
+ await assert.rejects(()=>restarted.compareAndSwapJournal(attempt,1,{...intent,revision:2,fenceId:null}),/SAFETY_REGRESSION/);
+ await assert.rejects(()=>restarted.readJournal('87654321-1234-4234-8234-123456789abc'),/OTHER_ATTEMPT/);
+ const wrong=createWorkerJournal511({...opts,cwd:b,planDigest:'4'.repeat(64)});await assert.rejects(()=>wrong.readJournal(attempt),/STATE_PIN/);
+ assert.deepEqual(await p.readJournal(attempt),intent);
+ console.log('APP511_WORKER_GIT_JOURNAL_CAS_RESTART_AND_HOLD=PASS; LOCAL_BARE_REPO_ONLY; LIVE_AUTHORITY=UNVERIFIED; DEPLOY=0');
+}finally{rmSync(dir,{recursive:true,force:true});}

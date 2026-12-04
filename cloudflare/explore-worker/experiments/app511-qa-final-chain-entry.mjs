@@ -30,16 +30,32 @@ const stateKey='qa-final-state',windowKey='stage416/public/current',checkpointKe
 const planDigest=hash(['APP511_QA_FINAL',run]),fenceId=hash([run,planDigest]);
 const roleId=(env,role)=>env.APP511_QA_DO.idFromName('app511-qa-final:'+run+':'+role);
 const stub=(env,role)=>env.APP511_QA_DO.get(roleId(env,role));
+// Rewrite only table/index positions and the qualified stats table.
+// The popular rank's d.likes is a column, not the likes table.
+function rewriteSql511(sql){
+ return sql.replace(/\b(FROM|JOIN|INTO|INDEXED BY)\s+(tracks|track_stats|likes|explore_derived_tracks|idx_explore_rank_popular)\b/g,(_,verb,k)=>verb+' '+names[k]).replace(/\btrack_stats(?=\.)/g,names.track_stats);
+}
+async function io511(label,fn){
+ try{return await fn();}
+ catch(e){
+  const code=errorCode(e);
+  if(code!=='QA511_FINAL_UNCLASSIFIED')throw e;
+  const msg=String(e?.message??'');
+  const category=/no such column/i.test(msg)?'NO_SUCH_COLUMN':/no such table/i.test(msg)?'NO_SUCH_TABLE':/no such index/i.test(msg)?'NO_SUCH_INDEX':/timeout|timed out/i.test(msg)?'TIMEOUT':'IO_ERROR';
+  throw Error('QA511_FINAL_'+label+'_'+category,{cause:e});
+ }
+}
 function ports(env){
  const count={d1Writes:0,r2Puts:0,receiverCalls:0};
  const db={prepare(sql){
   const q=sql.replace(/\s+/g,' ').trim();
   hold(!q.includes(';')&&(/^SELECT t\.id AS track_id,/.test(q)||/^INSERT INTO track_stats\(/.test(q)||/^SELECT t\.id,t\.owner_uid,/.test(q)||/^SELECT d\.id FROM explore_derived_tracks AS d /.test(q)),'SQL_SCOPE');
-  const rewritten=sql.replace(/\b(tracks|track_stats|likes|explore_derived_tracks|idx_explore_rank_popular)\b/g,k=>names[k]);
-  const wrap=stmt=>({all:async()=>{const r=await stmt.all();count.d1Writes+=Number(r.meta?.changes||0);return r;}});
+  const rewritten=rewriteSql511(sql);
+  const label=/^SELECT t\.id AS track_id,/.test(q)?'D1_PLAN':/^INSERT INTO/.test(q)?'D1_APPLY':/^SELECT t\.id,t\.owner_uid,/.test(q)?'D1_CANONICAL':'D1_RANK';
+  const wrap=stmt=>({all:async()=>{const r=await io511(label,()=>stmt.all());count.d1Writes+=Number(r.meta?.changes||0);return r;}});
   const p=env.APP511_QA_DB.prepare(rewritten);return {...wrap(p),bind(...args){hold(args.length<=4&&args.every(x=>typeof x==='number'||x===track),'SQL_ARGS');return wrap(p.bind(...args));}};
  }};
- const r2={get:k=>env.APP511_QA_R2.get(key(k)),put:async(k,v,o)=>{hold(typeof v==='string'&&v.length<16000&&o?.onlyIf?.etagMatches,'CAS_ONLY');count.r2Puts++;return env.APP511_QA_R2.put(key(k),v,{...o,storageClass:'Standard'});}};
+ const r2={get:k=>io511('R2_GET',()=>env.APP511_QA_R2.get(key(k))),put:async(k,v,o)=>{hold(typeof v==='string'&&v.length<16000&&o?.onlyIf?.etagMatches,'CAS_ONLY');count.r2Puts++;return io511('R2_CAS',()=>env.APP511_QA_R2.put(key(k),v,{...o,storageClass:'Standard'}));}};
  return {db,r2,count};
 }
 async function seed(env,storage){
@@ -102,7 +118,7 @@ export class App511QaHandoff extends DurableObject{
    hold(url===endpoint&&init.method==='POST'&&typeof idToken==='string'&&idToken.length<6000,'RECEIVER_SCOPE');
    const claim=JSON.parse(init.body);hold(claim.windowId===run&&claim.rows?.length===1&&claim.rows[0].trackId===track&&claim.rows[0].ownerUid===uid,'CLAIM_SCOPE');
    p.count.receiverCalls++;hold(p.count.receiverCalls===1,'RECEIVER_LIMIT');
-   const response=await fetch(endpoint,{...init,headers:{...init.headers,Authorization:'Bearer '+idToken},redirect:'error',signal:AbortSignal.timeout(20000)});
+   const response=await io511('RECEIVER_FETCH',()=>fetch(endpoint,{...init,headers:{...init.headers,Authorization:'Bearer '+idToken},redirect:'error',signal:AbortSignal.timeout(20000)}));
    const ack=await response.clone().json().catch(()=>null);
    if(!response.ok){
     const detail=String(ack?.error?.code??'');

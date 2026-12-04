@@ -12,6 +12,7 @@ import {verifyMergedCurated511} from './app511-curated-live-merge.mjs';
 import {patchProductionCache103} from './app511-production-cache-compat.mjs';
 import {patchProductionAdapter103,patchLocalClient103} from './app511-production-publication-bridge.mjs';
 import {prepareVersionPlan511,assertActivationHold511} from './app511-version-release-plan.mjs';
+import {rebasePinnedPlan511,APP511_RELEASE_PIN_SHA256} from './app511-release-pin.mjs';
 import {verifyProductionCacheWorkerd511} from './verify-app511-production-cache-workerd.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const PRE='soridraw-explore-preview',PRO='soridraw-explore-api';
@@ -82,6 +83,9 @@ async function main(){
   const result=prepareVersionPlan511({preMeta,prodMeta,preMods:mods,prodMods:productionModules,preCandidate:candidate,prodCandidate,preSchedule,prodSchedule});
   assert.equal(assertActivationHold511(result.plan),false);
   assert.equal(result.digest,'f88fa1d63b4840f0c34b6f64f1c00c3d6f7c673943fd1a5dff29befeaac83d4f','PLAN_DRIFT');
+  const latest=rebasePinnedPlan511(result.plan);
+  assert.equal(assertActivationHold511(latest.plan),false);
+  console.log(JSON.stringify({status:'APP511_REBASED_PLAN_PREPARATION_ONLY',sourceSha:latest.plan.sourceSha,receiverSourceBlob:latest.plan.receiverSourceBlob,planSha256:latest.digest,releasePinSha256:APP511_RELEASE_PIN_SHA256,releaseAllowed:false,cloudWrites:0}));
   delete process.env.CLOUDFLARE_API_TOKEN;
   await verifyProductionCacheWorkerd511(candidate,prodCandidate,preMeta,prodMeta);
   console.log('APP511_CACHE_AND_VERSION_PREPARATION_ONLY=PASS;RELEASE=HOLD;CLOUD_WRITES=0');

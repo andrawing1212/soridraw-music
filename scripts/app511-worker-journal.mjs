@@ -3,16 +3,24 @@
 // The caller must independently verify dedicated ref protection and authority.
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {journalGitEnvironment511} from './app511-journal-auth.mjs';
 const REF='refs/heads/journal/app511-worker-transition';
 const ORIGIN='https://github.com/andrawing1212/soridraw-music';
 const EMPTY='4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const SHA=/^[a-f0-9]{40}$/,HEX=/^[a-f0-9]{64}$/,UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const need=(ok,reason)=>{if(!ok)throw Error('APP511_JOURNAL_HOLD_'+reason);};
-export function createWorkerJournal511({cwd,sourceSha,planDigest,genesisSha,fixtureOrigin}={}){
+export function createWorkerJournal511({cwd,sourceSha,planDigest,genesisSha,fixtureOrigin,pushToken}={}){
  need(typeof cwd==='string'&&cwd&&SHA.test(sourceSha)&&HEX.test(planDigest)&&SHA.test(genesisSha),'PINS');
- const git=(args,input)=>execFileSync('git',args,{cwd,input,encoding:'utf8',timeout:20000,stdio:[input===undefined?'ignore':'pipe','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
+ const auth=network=>journalGitEnvironment511({fixture:fixtureOrigin!==undefined,token:pushToken,network});
+ const git=(args,input)=>{
+  const env=auth(['ls-remote','fetch','push'].includes(args[0]));
+  try{return execFileSync('git',args,{cwd,input,encoding:'utf8',timeout:20000,stdio:[input===undefined?'ignore':'pipe','pipe','pipe'],env}).trim();}
+  catch{throw Error('APP511_JOURNAL_HOLD_GIT_'+args[0]);}
+ };
  const origin=git(['remote','get-url','origin']),push=git(['remote','get-url','--push','origin']);
  need(origin===push&&(fixtureOrigin===undefined?[ORIGIN,ORIGIN+'.git'].includes(origin):origin===fixtureOrigin&&origin.startsWith('/')),'ORIGIN');
+ // Fail before network access when the dedicated App token is absent.
+ auth(true);
  const pin={schema:511,kind:'worker-transition-journal',sourceSha,planDigest};
  const samePin=x=>x?.schema===pin.schema&&x.kind===pin.kind&&x.sourceSha===sourceSha&&x.planDigest===planDigest;
  function remote(){

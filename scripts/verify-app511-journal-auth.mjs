@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import {journalGitEnvironment511} from './app511-journal-auth.mjs';
+const token='synthetic-installation-token-only';
+const base={GIT_CONFIG_COUNT:'9',APP511_JOURNAL_APP_TOKEN:'synthetic-inherited-token'};
+assert.throws(()=>journalGitEnvironment511({network:true,env:base}),/TOKEN_REQUIRED/);
+assert.throws(()=>journalGitEnvironment511({network:true,token:'invalid\nvalue',env:base}),/TOKEN_REQUIRED/);
+assert.throws(()=>journalGitEnvironment511({network:true,fixture:true,token,env:base}),/FIXTURE_TOKEN/);
+const local=journalGitEnvironment511({network:false,token,env:base});
+assert(!Object.hasOwn(local,'APP511_JOURNAL_APP_TOKEN'));
+assert(!Object.hasOwn(local,'GIT_CONFIG_VALUE_1'));
+const auth=journalGitEnvironment511({network:true,token,env:base});
+assert.equal(auth.GIT_CONFIG_COUNT,'4');
+assert.equal(auth.GIT_CONFIG_KEY_0,'http.https://github.com/.extraheader');
+assert.equal(auth.GIT_CONFIG_VALUE_0,'');
+assert.equal(auth.GIT_CONFIG_KEY_1,auth.GIT_CONFIG_KEY_0);
+assert.equal(auth.GIT_CONFIG_VALUE_1,'AUTHORIZATION: basic '+Buffer.from('x-access-token:'+token).toString('base64'));
+assert.equal(auth.GIT_CONFIG_KEY_2,'http.followRedirects');
+assert.equal(auth.GIT_CONFIG_VALUE_2,'false');
+assert.equal(auth.GIT_CONFIG_KEY_3,'credential.helper');
+assert.equal(auth.GIT_CONFIG_VALUE_3,'');
+assert(!Object.hasOwn(auth,'APP511_JOURNAL_APP_TOKEN'));
+assert.equal(auth.GIT_TERMINAL_PROMPT,'0');
+assert.equal(journalGitEnvironment511({network:true,fixture:true,env:{}}).GIT_TERMINAL_PROMPT,'0');
+console.log('APP511_JOURNAL_AUTH_EXPLICIT_TOKEN_AND_SCOPED_ENV=PASS; SYNTHETIC_ONLY; CLOUD_WRITES=0');
+// Exercise the actual changed journal constructor and subprocess path locally.
+const {execFileSync}=await import('node:child_process');
+const {mkdtempSync,rmSync}=await import('node:fs');
+const {tmpdir}=await import('node:os');
+const {join}=await import('node:path');
+const {createWorkerJournal511}=await import('./app511-worker-journal.mjs');
+const root=mkdtempSync(join(tmpdir(),'app511-auth-fixture-'));
+const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+try{
+ const remote=join(root,'remote.git'),cwd=join(root,'client');
+ git(root,'init','--bare',remote);git(root,'clone',remote,cwd);
+ const sourceSha='1'.repeat(40),planDigest='2'.repeat(64);
+ const tree=git(cwd,'mktree');
+ const genesisSha=git(cwd,'-c','user.name=fixture','-c','user.email=fixture@invalid.local','commit-tree',tree,'-m',JSON.stringify({schema:511,kind:'worker-transition-journal',sourceSha,planDigest,state:null}));
+ git(cwd,'push','origin',genesisSha+':refs/heads/journal/app511-worker-transition');
+ const base={cwd,sourceSha,planDigest,genesisSha};
+ assert.throws(()=>createWorkerJournal511({...base,fixtureOrigin:remote,pushToken:token}),/FIXTURE_TOKEN/);
+ const local=createWorkerJournal511({...base,fixtureOrigin:remote});
+ const attempt='12345678-1234-4234-8234-123456789abc';
+ assert.equal(await local.readJournal(attempt),null);
+ const state={attempt,planDigest,revision:0,phase:'OFF',status:'PENDING_APPROVAL',pending:null,everOnIntent:false,fenceId:null};
+ assert.equal(await local.compareAndSwapJournal(attempt,null,state),true);
+ assert.deepEqual(await createWorkerJournal511({...base,fixtureOrigin:remote}).readJournal(attempt),state);
+ assert.equal(await local.compareAndSwapJournal(attempt,null,state),false);
+ git(cwd,'remote','set-url','origin','https://github.com/andrawing1212/soridraw-music');
+ // Constructor only: no real network, token mint or credential use.
+ assert.throws(()=>createWorkerJournal511(base),/TOKEN_REQUIRED/);
+ assert.throws(()=>createWorkerJournal511({...base,pushToken:'short'}),/TOKEN_REQUIRED/);
+}finally{rmSync(root,{recursive:true,force:true});}
+console.log('APP511_JOURNAL_AUTH_WIRED_CONSTRUCTOR_AND_LOCAL_CAS=PASS; NO_LIVE_AUTH; CLOUD_WRITES=0');

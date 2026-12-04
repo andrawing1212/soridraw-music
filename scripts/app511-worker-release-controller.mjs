@@ -3,13 +3,12 @@
 // independently verified before use. This module cannot itself deploy.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {assertPinnedPlan511} from './app511-release-pin.mjs';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const HEX=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const NAMES=['soridraw-explore-preview','soridraw-explore-api'];
 const FLAG='SORIDRAW_CATALOG_ALL_WRITERS_READY_103',ALIAS='EXPLORE_CATALOG_WRITER_103';
-const PLAN='f88fa1d63b4840f0c34b6f64f1c00c3d6f7c673943fd1a5dff29befeaac83d4f';
-const SOURCE='0c65c73665c516c7ab548b1634ae10430be2598a';
 const require=(ok,why)=>{if(!ok)throw Error('APP511_CONTROLLER_HOLD_'+why);};
 const canonical=v=>Array.isArray(v)?v.map(canonical):v!==null&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const hash=v=>sha(JSON.stringify(canonical(v)));
@@ -21,7 +20,7 @@ const listModules=mods=>mods.map(m=>({name:m.name,sha256:sha(m.source)})).sort((
 function normalizedModules(xs){map(xs);require(xs.every(m=>HEX.test(m.sha256)),'MODULE_HASH');return [...xs].sort((a,b)=>a.name.localeCompare(b.name));}
 function gate(plan,digest,fixture){
  require(sha(JSON.stringify(plan))===digest,'PLAN_DIGEST');
- require(fixture||(digest===PLAN&&plan.sourceSha===SOURCE),'PINNED_PLAN');
+ if(!fixture)require(assertPinnedPlan511(plan,digest),'PINNED_PLAN');
  require(plan.schema===511&&plan.mode==='PREPARATION_ONLY'&&plan.releaseAllowed===false&&plan.approval===null,'PREPARATION_CONTRACT');
  require(eq([plan.preview.worker,plan.production.worker],NAMES),'TARGETS');
  for(const p of [plan.preview,plan.production]){

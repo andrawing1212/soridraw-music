@@ -1,0 +1,20 @@
+name: APP511 execution port connection check
+on:
+  push:
+    branches: [qa/app511-active-worker-bridge-1539]
+    paths: [.github/workflows/qa-app511-execution-ports.yml, scripts/app511-release-execution-ports.mjs, scripts/verify-app511-release-execution-ports.mjs]
+permissions:
+  contents: read
+jobs:
+  local:
+    if: github.repository_id == '1188157610' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: node scripts/verify-app511-release-execution-ports.mjs

@@ -3,7 +3,7 @@
 // Provider mutations require the controller's persisted intent AND the actual
 // independently supplied authority/approval/fence ports. No default allow.
 import {createHash} from 'node:crypto';
-import {createController511,makeVersionPayload511} from './app511-worker-release-controller.mjs';
+import {createController511,makeVersionPayload511,verifyLegacyHandoff511,globalHandoffEvidence511} from './app511-worker-release-controller.mjs';
 import {createWorkerJournal511} from './app511-worker-journal.mjs';
 import {makeReadonlyPorts511} from './app511-release-readonly-ports.mjs';
 import {assertPinnedPlan511} from './app511-release-pin.mjs';
@@ -85,5 +85,67 @@ export function createApp511Execution({plan,digest,cwd,pushToken,cloudflareToken
  const reads=makeReadonlyPorts511({token:cloudflareToken,readSourceHead});
  const transport=makeWorkerMutationPorts511({plan,digest,token:cloudflareToken,journal,reads,controls});
  const ports={...reads,...Object.fromEntries(CONTROL.map(k=>[k,controls[k].bind(controls)])),...journal,...transport};
- return createController511({plan,digest,ports});
+ const controller=createController511({plan,digest,ports});
+ return {...controller,runPhase:createPhaseRunner511({plan,digest,journal,controller,reads,controls})};
+}
+
+// Run an already approved phase in one bounded call. Do not infer approval
+// for another phase, restart a pending operation or recover without approval.
+// Real authority/fence/receipt ports are required from the authenticated caller.
+export function createPhaseRunner511({plan,digest,journal,controller,reads,controls}){
+ need(assertPinnedPlan511(plan,digest),'PLAN');
+ need(typeof journal?.readJournal==='function'&&typeof controller?.start==='function'&&typeof controller?.advance==='function'&&typeof controller?.openAdmission==='function'&&typeof controller?.requestRecovery==='function','RUNNER_PORTS');
+ const phaseOf=s=>s.recovery?'RECOVER':s.phase==='ON'?'ADMISSION_ON':s.phase==='OFF'?'COMPATIBLE_OFF':null;
+ const checkProof=(p,attempt,phase)=>p?.verified===true&&p.attempt===attempt&&p.planDigest===digest&&p.sourceSha===plan.sourceSha&&p.phase===phase&&HEX.test(p.evidenceDigest)&&HEX.test(p.approvalId);
+ async function prepare(attempt,phase,s,fn){
+  const context={attempt,planDigest:digest,phase};
+  const proof=await controls.verifyApproval({...context,sourceSha:plan.sourceSha});
+  need(checkProof(proof,attempt,phase),'RUNNER_APPROVAL');
+  need(!s?.approved?.[phase]||same(s.approved[phase],proof),'RUNNER_APPROVAL_DRIFT');
+  need(s?.approved?.[phase]||!s?.usedApprovals?.includes(proof.approvalId),'RUNNER_APPROVAL_REPLAY');
+  need(await reads.readSourceHead()===plan.sourceSha,'RUNNER_SOURCE');
+  const lease=await controls.acquireAuthority(context);
+  need(lease,'RUNNER_AUTHORITY');
+  try{
+   const live={...context,lease};
+   need(await controls.assertAuthority(lease,live)===true&&await controls.verifyPreconditions(live)===true,'RUNNER_PRECONDITIONS');
+   if(phase==='ADMISSION_ON'||s?.everOnIntent||s?.fenceId){
+    const f=await controls.readAdmissionFence(live);
+    need(f?.verified===true&&f.held===true&&f.attempt===attempt&&f.planDigest===digest&&HEX.test(f.id)&&(!s?.fenceId||f.id===s.fenceId),'RUNNER_FENCE');
+    if(phase==='ADMISSION_ON'){
+     const handoff=await controls.readLegacyHandoff({...live,fenceId:f.id});
+     need(verifyLegacyHandoff511(handoff,attempt,digest,f.id)&&globalHandoffEvidence511(handoff,attempt,digest,f.id),'RUNNER_HANDOFF');
+    }
+   }
+   need(same(await journal.readJournal(attempt),s),'RUNNER_JOURNAL_DRIFT');
+   return await fn();
+  }finally{await controls.releaseAuthority(lease);}
+ }
+ return async function runPhase({attempt,phase,modulesByWorker}){
+  need(UUID.test(attempt)&&['COMPATIBLE_OFF','ADMISSION_ON','RECOVER'].includes(phase),'RUNNER_PHASE');
+  let s=await journal.readJournal(attempt);
+  need(!s||s.attempt===attempt&&s.planDigest===digest&&!s.pending,'RUNNER_PENDING_OR_UNKNOWN');
+  const terminal=phase==='COMPATIBLE_OFF'?'OFF_READY':phase==='ADMISSION_ON'?'ON_READY_FENCED':null;
+  const done=x=>terminal?x.status===terminal:['RECOVERED','RECOVERED_FENCED'].includes(x.status);
+  if(s&&done(s))return s;
+  if(!s){
+   need(phase==='COMPATIBLE_OFF','RUNNER_OFF_FIRST');
+   s=await prepare(attempt,phase,null,()=>controller.start(attempt));
+  }else if(phase==='ADMISSION_ON'&&s.status==='OFF_READY'){
+   s=await prepare(attempt,phase,s,()=>controller.openAdmission(attempt));
+  }else if(phase==='RECOVER'&&!s.recovery){
+   s=await prepare(attempt,phase,s,()=>controller.requestRecovery(attempt));
+  }
+  for(let i=0;i<8;i++){
+   need(s&&!s.pending&&phaseOf(s)===phase,'RUNNER_STATE');
+   if(done(s))return s;
+   need(['PENDING_APPROVAL','IN_PROGRESS','RECOVERY_REQUIRED'].includes(s.status)&&(!s.recovery||phase==='RECOVER'),'RUNNER_RECOVERY_OR_HOLD');
+   const old=s.revision;
+   s=await controller.advance(attempt,modulesByWorker);
+   need(s?.attempt===attempt&&s.planDigest===digest&&s.revision>old&&!s.pending,'RUNNER_PROGRESS');
+   if(done(s))return s;
+   need(!s.recovery||phase==='RECOVER','RUNNER_SEPARATE_RECOVERY_APPROVAL');
+  }
+  throw Error('APP511_EXECUTION_HOLD_RUNNER_STEP_LIMIT');
+ };
 }

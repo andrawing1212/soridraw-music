@@ -2,7 +2,7 @@ name: APP511 execution port connection check
 on:
   push:
     branches: [qa/app511-active-worker-bridge-1539]
-    paths: [.github/workflows/qa-app511-execution-ports.yml, scripts/app511-release-execution-ports.mjs, scripts/verify-app511-release-execution-ports.mjs]
+    paths: [.github/workflows/qa-app511-execution-ports.yml, scripts/app511-release-execution-ports.mjs, scripts/verify-app511-release-execution-ports.mjs, scripts/verify-app511-release-phase-runner.mjs]
 permissions:
   contents: read
 jobs:
@@ -17,4 +17,4 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - run: node scripts/verify-app511-release-execution-ports.mjs
+      - run: node scripts/verify-app511-release-phase-runner.mjs

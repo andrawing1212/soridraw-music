@@ -116,7 +116,7 @@ export class App511QaHandoff extends DurableObject{
  async assertHeld(g){this.role('authority');const a=await this.getGrant();return Boolean(a&&hash(a)===hash(g));}
  async ledgerGet(i){this.role('authority');const g=await this.getGrant();hold(g&&existingWorkIdentity511(g).identity===i,'LEDGER_ID');return (await this.ctx.storage.get('receipt'))??null;}
  async ledgerCas(i,old,next){this.role('authority');return this.ctx.storage.transaction(async tx=>{const g=await tx.get('grant'),cur=(await tx.get('receipt'))??null;hold(g&&existingWorkIdentity511(g).identity===i,'LEDGER_SCOPE');if(hash(cur)!==hash(old))return false;hold(cur===null?next.phase==='INTENT'&&next.identity===i:cur.phase==='INTENT'&&verifyExistingSettlement511(g,next),'LEDGER_TRANSITION');await tx.put('receipt',next);return true;});}
- async status(){this.role('owner');const s=await this.ctx.storage.get(stateKey);return {run,phase:s?.phase??'EMPTY',boot:this.boot,finished:s?.phase==='FINISHED',failure:s?.failure??null,failedAt:s?.failedAt??null};}
+ async status(){this.role('owner');const s=await this.ctx.storage.get(stateKey);return {run,phase:s?.phase??'EMPTY',boot:this.boot,finished:s?.phase==='FINISHED',restartProven:s?.phase==='LEGACY_ACK_LOST'&&typeof s.oldBoot==='string'&&s.oldBoot!==this.boot,failure:s?.failure??null,failedAt:s?.failedAt??null};}
  async execute(action,secret,idToken){
   this.role('owner');
   hold(rawHash(secret)===keyDigest,'AUTH');
@@ -150,9 +150,17 @@ export class App511QaHandoff extends DurableObject{
     hold(lastAck?.status==='PUBLISHED'&&p.count.d1Writes===1&&p.count.r2Puts===4&&p.count.receiverCalls===1,'LEGACY_EFFECTS');
     const observation=await observe(this.env);hold((await storage.get(checkpointKey))?.published===false,'CHECKPOINT');
     await storage.put(stateKey,{phase:'LEGACY_ACK_LOST',deadlineAtMs,observation,oldBoot:this.boot});
-    return {abort:true};
+    await storage.sync();
+    return {phase:'LEGACY_ACK_LOST',oldBoot:this.boot,receiverPublished:true,releaseAllowed:false};
    }
    hold(state,'NOT_STARTED');
+   if(action==='restart'){
+    step='RESTART';
+    hold(state.phase==='LEGACY_ACK_LOST'&&state.oldBoot===this.boot,'RESTART_PHASE');
+    hold((await storage.get(checkpointKey))?.published===false,'CHECKPOINT');
+    await storage.sync();
+    return {abort:true};
+   }
    if(action==='handoff'||action==='replay'){
     let g;step='GRANT';
     if(action==='handoff'){
@@ -190,7 +198,7 @@ export default {async fetch(req,env){
  if(req.method!=='POST'||!path.startsWith(base)||new URL(req.url).search)return new Response('Not found',{status:404});
  const action=path.slice(base.length),owner=stub(env,'owner');
  if(action==='status')return Response.json(await owner.status());
- if(!['legacy','handoff','replay','finish'].includes(action))return new Response('Not found',{status:404});
+ if(!['legacy','restart','handoff','replay','finish'].includes(action))return new Response('Not found',{status:404});
  try{
   const raw=await req.text();hold(raw.length<8192,'REQUEST_SIZE');
   const body=JSON.parse(raw),secret=body.key,idToken=body.idToken??'';

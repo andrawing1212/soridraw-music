@@ -1,0 +1,50 @@
+name: APP511 exact active QA binding diagnosis
+on:
+  push:
+    branches: [qa/app511-active-worker-bridge-1539]
+    paths: [.github/workflows/qa-app511-final-binding-diagnosis.yml]
+permissions:
+  contents: read
+concurrency:
+  group: qa-app511-active-worker-bridge-1539
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Read exact active version and script settings without mutation
+        env:
+          CLOUDFLARE_QA_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_QA_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 08ddb647368018bcf3ad54e1cc3902acd34880bf
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-final-binding-diagnosis.yml
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          const target='soridraw-qa-app511-handoff',base='https://api.cloudflare.com/client/v4/accounts/b60fcd62c679c64db19f0b0e0c2f3429/workers';
+          const baseline='483fc813-3dcb-4cca-89ed-d76a28090025',candidate='ce37d0bf-615a-45ca-91b4-ad486f5a9a7a',script='/scripts/'+target;
+          let calls=0;
+          async function get(path){
+            assert(++calls<=6);
+            const res=await fetch(base+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_QA_DEPLOY_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)});
+            const j=await res.json();assert(res.ok&&j.success===true,'HTTP_'+res.status);return j.result;
+          }
+          const live=(await get(script+'/deployments?per_page=1')).deployments[0];
+          assert(live.versions.length===1&&live.versions[0].version_id===baseline&&Number(live.versions[0].percentage)===100,'ORIGINAL_TRAFFIC');
+          const route=await get(script+'/subdomain');assert(route.enabled===false&&route.previews_enabled===false,'INGRESS');
+          const settings=await get(script+'/settings'),original=await get(script+'/versions/'+baseline),recent=await get(script+'/versions/'+candidate);
+          const shapes=bs=>bs.map(b=>({name:b.name,type:b.type,...(b.type==='durable_object_namespace'?{namespace_id:b.namespace_id,class_name:b.class_name,script_name:b.script_name}:{}),...(b.type==='d1'?{id:b.id??b.database_id}:{}),...(b.type==='r2_bucket'?{bucket_name:b.bucket_name}:{})})).sort((a,b)=>a.name.localeCompare(b.name));
+          const a=shapes(original.resources.bindings),b=shapes(settings.bindings),c=shapes(recent.resources.bindings);
+          const mod=await get('/workers/'+target+'/versions/'+baseline+'?include=modules');
+          assert(mod.id===baseline&&mod.modules.length===1&&mod.modules[0].name==='entry.mjs'&&createHash('sha256').update(Buffer.from(mod.modules[0].content_base64,'base64')).digest('hex')==='ac8f2d70743d9bcf84874e675821686877a6d1cf8792951613b576e86ac8bc65','ORIGINAL_BUNDLE');
+          console.log(JSON.stringify({status:'APP511_BINDING_DIAGNOSIS',active:a,settings:b,inactive:c,activeEqualsSettings:JSON.stringify(a)===JSON.stringify(b),inactiveEqualsSettings:JSON.stringify(c)===JSON.stringify(b),calls,mutations:0}));
+          assert(a.length===2&&a.some(x=>x.name==='APP511_QA_DO'&&x.type==='durable_object_namespace')&&a.some(x=>x.name==='APP511_QA_RUN_KEY'&&x.type==='secret_text'),'ACTIVE_BINDING_SCOPE');
+          console.log('APP511_ACTIVE_ORIGINAL_VERSION=PASS; INGRESS=CLOSED; READ_ONLY=TRUE');
+          NODE

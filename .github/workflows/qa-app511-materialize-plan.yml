@@ -27,26 +27,27 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 0d9dd50e882dd983c6f8b07bdaf828a09d83636e
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/qa-app511-materialize-plan.yml scripts/prepare-app511-active-worker-bridge.mjs)"
+          test "$(git rev-parse HEAD^)" = 412083ef7d9f12ad03e3740f965ce36c969dbef1
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
-          git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a HEAD -- cloudflare/explore-worker
           git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a 971b666f078a310b79971da518b18a4fde4d26af -- cloudflare/explore-worker
           node --check scripts/prepare-app511-active-worker-bridge.mjs
           npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
-          mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-split"
+          mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-split" "$RUNNER_TEMP/app511-release"
           git archive 7be07013f9dfa34762e9a74da0e70668f39e364f cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-old"
-          npm install --prefix cloudflare/explore-worker --no-audit --no-fund --package-lock=false
-          esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve('cloudflare/explore-worker/node_modules/wrangler')]})")"
+          git archive 971b666f078a310b79971da518b18a4fde4d26af cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-release"
+          npm install --prefix "$RUNNER_TEMP/app511-release/cloudflare/explore-worker" --no-audit --no-fund --package-lock=false
+          esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve(process.env.RUNNER_TEMP,'app511-release/cloudflare/explore-worker/node_modules/wrangler')]})")"
           test "$(node -e 'process.stdout.write(require(process.argv[1]).version)' "$esbuild_path")" = 0.28.1
-          node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$PWD/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
+          node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$RUNNER_TEMP/app511-release/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
       - name: Derive plan from exact pinned versions (GET only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
-          APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node scripts/prepare-app511-active-worker-bridge.mjs "$RUNNER_TEMP/app511-split/old.js" "$RUNNER_TEMP/app511-split/new.js" --materialize-only "$RUNNER_TEMP/app511-plan.json"
+          cd "$RUNNER_TEMP/app511-release"
+          APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node "$GITHUB_WORKSPACE/scripts/prepare-app511-active-worker-bridge.mjs" "$RUNNER_TEMP/app511-split/old.js" "$RUNNER_TEMP/app511-split/new.js" --materialize-only "$RUNNER_TEMP/app511-plan.json"
       - name: Verify derived plan and record exact bytes
         run: |
           set -euo pipefail

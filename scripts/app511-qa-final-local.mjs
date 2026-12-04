@@ -121,7 +121,16 @@ export async function app511QaReceiver(req,res){
  git('add','--',manifest);git('commit','-m','qa(app511): run isolated final chain '+suffix,'--',manifest);git('push','origin','HEAD:refs/heads/'+branch);pushed=true;
  console.log('APP511_FINAL_CLOUDFLARE_WORKFLOW_STARTED');
  let ready=false;
- for(let i=0;i<80;i++){try{const s=await call('status');if(s.status===200&&s.body?.run===run&&s.body.phase==='EMPTY'){ready=true;break;}}catch{}await pause(3000);}
+ // Actions queue time is separate from the physical runner's forward
+ // budget. Keep the receiver alive across the manifest admission window,
+ // but still use a fixed deadline and never automatically re-submit.
+ const readyDeadline=Date.now()+15*60_000;
+ let nextProgress=Date.now()+30_000;
+ while(Date.now()<readyDeadline){
+  try{const s=await call('status');if(s.status===200&&s.body?.run===run&&s.body.phase==='EMPTY'){ready=true;break;}}catch{}
+  if(Date.now()>=nextProgress){console.log('APP511_FINAL_AWAITING_QA_WORKER');nextProgress=Date.now()+30_000;}
+  await pause(3000);
+ }
  hold(ready,'QA_WORKER_NOT_READY');
 
  // Only this short-lived Google ID token is forwarded, via TLS, to the

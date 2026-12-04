@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {assertPinnedPlan511} from './app511-release-pin.mjs';
 import {journalGitEnvironment511} from './app511-journal-auth.mjs';
 import {createWorkerJournal511} from './app511-worker-journal.mjs';
+import {assertEvidenceCommit511,assertVisibleRules511,assertEvidenceRecord511,TRUST_CONFIRM} from './app511-admin-evidence.mjs';
 export const REPO='andrawing1212/soridraw-music',REF='refs/heads/journal/app511-worker-transition';
 export const SOURCE='971b666f078a310b79971da518b18a4fde4d26af',DIGEST='2b91c7a9a5a00077598461b30c3335befb821ecff326d39d9129af46fd51f813';
 const BLOB='a13c9ee66154c75f7997958964841d942eb25f8d',EMPTY='4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -17,7 +18,7 @@ export function assertInitContext511(e){
  need(e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&e.GITHUB_ACTOR_ID==='268937716'&&e.GITHUB_RUN_ATTEMPT==='1','ACTOR_REF');
  need(e.GITHUB_WORKFLOW_REF===REPO+'/.github/workflows/app511-journal-init.yml@refs/heads/main','WORKFLOW');
  need(SHA.test(e.GITHUB_WORKFLOW_SHA||'')&&e.GITHUB_SHA===e.GITHUB_WORKFLOW_SHA&&e.APP511_APPROVED_MAIN===e.GITHUB_SHA,'APPROVED_MAIN');
- need(e.APP511_APPROVED_PLAN===DIGEST&&e.APP511_CONFIRM==='INITIALIZE_EMPTY_JOURNAL_ONLY','APPROVAL');
+ need(e.APP511_APPROVED_PLAN===DIGEST&&e.APP511_CONFIRM===TRUST_CONFIRM&&SHA.test(e.APP511_APPROVED_CODE||'')&&/^[a-f0-9]{64}$/.test(e.APP511_APPROVED_EVIDENCE||''),'APPROVAL');
 }
 export function assertRules511(protect,writer){
  const exact=(r,id)=>r?.id===id&&r.enforcement==='active'&&JSON.stringify(r.conditions?.ref_name?.include)===JSON.stringify([REF])&&JSON.stringify(r.conditions?.ref_name?.exclude)==='[]';
@@ -32,7 +33,7 @@ function verifyPlan(){
  const r=JSON.parse(bytes);need(r.digest===DIGEST&&r.plan?.sourceSha===SOURCE&&r.plan.releaseAllowed===false&&r.plan.approval===null,'PLAN');
  assertPinnedPlan511(r.plan,r.digest);
 }
-async function preflight(e){
+async function preflight(e,expectedGenesis=null){
  assertInitContext511(e);verifyPlan();
  need(typeof e.APP511_READ_TOKEN==='string'&&e.APP511_READ_TOKEN.length>20,'READ_TOKEN');
  const get=async(path,absent=false)=>{
@@ -40,10 +41,13 @@ async function preflight(e){
   if(absent&&r.status===404)return null;
   need(r.status===200,'GET_'+r.status);return r.json();
  };
- const [repo,main,preview,protect,writer,journal]=await Promise.all([get(''),get('/git/ref/heads/main'),get('/git/ref/heads/preview'),get('/rulesets/28754646'),get('/rulesets/28758248'),get('/git/ref/heads/journal/app511-worker-transition',true)]);
+ const [repo,main,preview,protect,writer,journal,commit]=await Promise.all([get(''),get('/git/ref/heads/main'),get('/git/ref/heads/preview'),get('/rulesets/28754646'),get('/rulesets/28758248'),get('/git/ref/heads/journal/app511-worker-transition',true),get('/commits/'+e.GITHUB_SHA)]);
  need(repo.id===1188157610&&repo.owner?.id===268937716,'REPO_ID');
  need(main.object?.sha===e.GITHUB_SHA&&preview.object?.sha===SOURCE,'SOURCE_DRIFT');
- assertRules511(protect,writer);need(journal===null,'ALREADY_EXISTS');
+ const record=assertEvidenceCommit511({bytes:readFileSync(new URL('./app511-admin-evidence.json',import.meta.url)),commit,approvedMain:e.GITHUB_SHA,approvedCode:e.APP511_APPROVED_CODE,approvedEvidence:e.APP511_APPROVED_EVIDENCE});
+ assertVisibleRules511(record,protect,writer);
+ need(expectedGenesis===null?journal===null:journal?.object?.sha===expectedGenesis,'JOURNAL_REF');
+ return record;
 }
 // Local Git only; a unique parentless commit cannot fast-forward any existing ref.
 export function createEmptyGenesis511(cwd){
@@ -74,6 +78,8 @@ async function initialize(e){
    const m=new Map(entries.map(x=>[x[1],x[0]]));need(m.size===entries.length&&m.get('refs/heads/main')===e.GITHUB_SHA&&m.get('refs/heads/preview')===SOURCE,'SOURCE_DRIFT');return m;
   };
   need(!heads().has(REF),'ALREADY_EXISTS');
+  const evidence=await preflight(e);
+  assertEvidenceRecord511(evidence,Date.now());
   // Print the intended SHA before the single create attempt for ACK-unknown recovery.
   console.log('APP511_GENESIS_INTENT='+genesis);
   try{
@@ -81,8 +87,9 @@ async function initialize(e){
    need(heads().get(REF)===genesis,'GENESIS_READBACK');
    const reader=createWorkerJournal511({cwd,sourceSha:SOURCE,planDigest:DIGEST,genesisSha:genesis,pushToken:e.APP511_JOURNAL_APP_TOKEN});
    need(await reader.readJournal(randomUUID())===null&&heads().get(REF)===genesis,'GENESIS_STATE');
+   await preflight(e,genesis);
   }catch{throw Error('APP511_INIT_HOLD_ACK_UNKNOWN_NO_RETRY');}
-  console.log('APP511_EMPTY_GENESIS_VERIFIED='+genesis+'; RELEASE=HOLD');
+  console.log('APP511_EMPTY_GENESIS_READBACK='+genesis+'; ADMIN_POSTCHECK_REQUIRED; RELEASE=HOLD');
  }finally{rmSync(cwd,{recursive:true,force:true});}
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){

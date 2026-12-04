@@ -7,6 +7,14 @@ on:
         required: true
         type: string
         description: Exact reviewed main workflow commit
+      approved_code_sha:
+        required: true
+        type: string
+        description: Exact reviewed code commit (parent of evidence commit)
+      approved_evidence_sha256:
+        required: true
+        type: string
+        description: SHA-256 of the fresh admin observation file
       approved_plan_sha256:
         required: true
         type: string
@@ -14,7 +22,7 @@ on:
       confirm:
         required: true
         type: string
-        description: INITIALIZE_EMPTY_JOURNAL_ONLY
+        description: INITIALIZE_EMPTY_JOURNAL_ONLY_ADMIN_FREEZE
 permissions:
   contents: read
 concurrency:
@@ -29,12 +37,14 @@ jobs:
       github.workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app511-journal-init.yml@refs/heads/main' &&
       inputs.approved_main_sha == github.workflow_sha && github.sha == github.workflow_sha &&
       inputs.approved_plan_sha256 == '2b91c7a9a5a00077598461b30c3335befb821ecff326d39d9129af46fd51f813' &&
-      inputs.confirm == 'INITIALIZE_EMPTY_JOURNAL_ONLY'
+      inputs.confirm == 'INITIALIZE_EMPTY_JOURNAL_ONLY_ADMIN_FREEZE'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: app511-journal-writer
     env:
       APP511_APPROVED_MAIN: ${{ inputs.approved_main_sha }}
+      APP511_APPROVED_CODE: ${{ inputs.approved_code_sha }}
+      APP511_APPROVED_EVIDENCE: ${{ inputs.approved_evidence_sha256 }}
       APP511_APPROVED_PLAN: ${{ inputs.approved_plan_sha256 }}
       APP511_CONFIRM: ${{ inputs.confirm }}
     steps:

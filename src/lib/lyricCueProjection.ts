@@ -1,7 +1,7 @@
 // Display-only projection. Never pass this value to generation, history or storage.
 // The generated grammar treats standalone square-bracket lines as arrangement cues;
 // known structural and singer labels remain, including translated structural labels.
-const section = /^(?:(?:final\s+)?(?:chorus|hook)|verse|pre[-\s]?chorus|post[-\s]?chorus|refrain|rap(?:\s+(?:section|verse))?|bridge|intro|opening|outro|ending|build[-\s]?up|drop|break(?:down)?|stop|pause|instrumental(?:\s+opening)?|interlude|(?:guitar|drum|bass|piano|saxophone)\s+solo|drum\s+break|solo|theme\s+[ab]|main\s+theme|climax|couplet|pré[-\s]?refrain|refrain\s+final|pont|introduction|intermède|conclusion|estrofa|verso|pre[-\s]?coro|coro(?:\s+final)?|puente|introducción|interludio|final|strophe|refrain|vorrefrain|brücke|zwischenspiel|schluss|schlussrefrain|куплет|припев|предприпев|бридж|вступление|проигрыш|финальный припев|финал|主歌|副歌|预副歌|前副歌|橋段|桥段|前奏|间奏|間奏|尾奏|最终副歌|最終副歌|ヴァース|バース|サビ|プレコーラス|コーラス|ブリッジ|イントロ|アウトロ|間奏|ラストサビ|ท่อนร้อง|ท่อนฮุก|ท่อนก่อนฮุก|ท่อนเชื่อม|บทนำ|ท่อนจบ|ท่อนดนตรี|인트로|벌스|프리\s?코러스|코러스|후렴|브리지|아웃트로|간주|전주|절|후렴구)(?:\s*(?:\d+|[a-z]))?$/iu;
+const section = /^(?:(?:final\s+)?(?:chorus|hook)|verse|pre[-\s]?chorus|post[-\s]?chorus|refrain|rap(?:\s+(?:section|verse))?|bridge|intro|opening|outro|ending|build[-\s]?up|drop|break(?:down)?|stop|pause|instrumental(?:\s+opening)?|interlude|(?:guitar|drum|bass|piano|saxophone)\s+solo|drum\s+break|solo|theme\s+[ab]|main\s+theme|climax|couplet|pré[-\s]?refrain|refrain\s+final|pont|introduction|intermède|conclusion|estrofa|verso|pre[-\s]?coro|coro(?:\s+final)?|puente|introducción|interludio|final|strophe|refrain|vorrefrain|brücke|zwischenspiel|schluss|schlussrefrain|куплет|припев|предприпев|бридж|вступление|проигрыш|финальный припев|финал|主歌|副歌|预副歌|前副歌|橋段|桥段|前奏|间奏|間奏|尾奏|最终副歌|最終副歌|ヴァース|バース|サビ|プレコーラス|コーラス|ブリッジ|イントロ|アウトロ|間奏|ラストサビ|ท่อนร้อง|ท่อนฮุก|ท่อนก่อนฮุก|ท่อนเชื่อม|บทนำ|ท่อนจบ|ท่อนดนตรี|인트로|벌스|프리\s?코러스|코러스|후렴|브리지|브릿지|아웃트로|간주|전주|절|후렴구)(?:\s*(?:\d+|[a-z]))?$/iu;
 const singer = /^(?:(?:male|female|vocal)\s+[a-z](?:\s+(?:male|female))?(?:\s+(?:main|lead|sub|rap|rapper)(?:\/(?:main|lead|sub|rap|rapper))*)?|(?:male|female)\s+(?:main|lead|sub|rap|rapper)|(?:main|lead|sub|rap|rapper)\s+vocal|all(?:\s+(?:male|female))?\s+voices|together|duet|group|solo|voice\s+[a-z])$/i;
 
 export function lyricCueCustomSectionNames(value: unknown): string[] {
@@ -22,7 +22,7 @@ const sectionAliases: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Final Hook',['Final Hook','Gancho final','Финальный хук','最後のフック','마지막 훅']],
   ['Refrain',['Refrain']],
   ['Rap Section',['Rap Section','Rap Verse','Rap','Partie rap','Sección de rap','Rap-Teil','Рэп','ラップ','랩','랩 섹션']],
-  ['Bridge',['Bridge','Pont','Puente','Brücke','Бридж','橋段','桥段','ブリッジ','ท่อนเชื่อม','브리지']],
+  ['Bridge',['Bridge','Pont','Puente','Brücke','Бридж','橋段','桥段','ブリッジ','ท่อนเชื่อม','브리지','브릿지']],
   ['Post-Chorus',['Post-Chorus','Post Chorus','Postchorus','Post-refrain','Post-coro','후렴 후']],
   ['Build-Up',['Build-Up','Build Up','Buildup','Montée','Subida','Aufbau','Нарастание','빌드업']],
   ['Drop',['Drop','ドロップ','드롭']],

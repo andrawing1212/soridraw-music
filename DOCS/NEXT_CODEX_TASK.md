@@ -21,22 +21,24 @@
 
 ## 다음 작업 — 파일 소유권 정리 후 작은 후보부터 (제안, GPT 배분 확정 대기)
 
-**중복 확인 결과 (2026-12-06, 읽기 전용 비교):** #1553 head `0ca7a5f48`은 #1555의 `lyricCueProjection.ts`, #1558의 알림 파일 14개, #1557의 `App.tsx` 2줄을 이미 동일하게 포함한다. #1553은 main보다 문서 커밋 3개 뒤에 있다.
+**중복 확인 결과 (2026-12-06, 읽기 전용 비교):** #1553 head `0ca7a5f48`은 #1555의 `lyricCueProjection.ts`, #1558의 알림 파일 14개, #1557의 `App.tsx` 2줄을 이미 동일하게 포함한다.
 
-**원칙:** 작은 독립 PR을 먼저 main에 넣고, #1553은 그 뒤 main 기준으로 갱신해 중복분을 자연히 없앤다. #1553의 남은 범위는 알림 연결(`App.tsx`·`StudioLeftRail.tsx`), Explore/Music Note QA 보정, Worker 소스로 좁혀진다.
+**#1553 의존성 (GPT 재검토 #7447462984, 2026-12-06 재확인):** #1553의 base `qa/title-and-next-song`(`e1b6bb3`)은 main과 분기되어 있다(공통 조상 `91e003c`, main 쪽 문서 커밋 3개 / QA 쪽 #1551·#1552 커밋 3개). #1553 변경 파일 중 5개(`App.tsx`, `ExploreShell.tsx`, `ExplorePage.tsx`, `FavoritesPage.tsx`, `SunoLibraryPage.tsx`)가 #1551·#1552 변경 파일과 겹치고, #1553 코드는 #1552 함수 `resolveNextSongApplyRoute`·`stageNextSongKeywords`를 직접 사용한다. 따라서 #1553은 중복 제거만으로 main에 맞출 수 없다. #1551·#1552의 미승인 데이터 경로를 main에 끌어들이지 않고 #1553의 독립 변경만 분리할 수 있는지 먼저 판단해야 한다.
+
+**#1558:** 연결되지 않은 알림 모듈이다. TEST origin preflight는 403이고 TEST에서는 inbox가 의도적으로 꺼져 있어 실제 수신을 검증할 수 없다(#1558 댓글). 연결 범위와 TEST/Worker 의존성이 확인될 때까지 보류한다.
 
 | 순서 | 작업 | 제안 담당 | 소유 파일 | 완료 기준 |
 |---|---|---|---|---|
-| 1 | #1555 `[브릿지]`→Bridge | Claude Code | `src/lib/lyricCueProjection.ts` | 최신 main 갱신, 관련 검사, TypeScript/Build, GPT 검토 |
+| 1 | #1555 `[브릿지]`→Bridge | Claude Code | `src/lib/lyricCueProjection.ts` | 최신 main 기준 갱신, 관련 검사, TypeScript/Build, GPT 검토 |
 | 2 | #1557 Gemini 키 없음 → My Page | Claude Code | `src/App.tsx` (2줄) | 위와 같음. TEST 실기기 확인 대상 |
-| 3 | #1558 알림 모듈(미연결) | Claude Code | `src/services/notifications/*`, `src/components/studio/Notification*`, `notificationPanel.css` | main 병합 후보로 검토. 연결은 #1553 |
-| 4 | #1553 main 기준 갱신 | Codex | #1553 고유 파일만(위 1~3 파일은 손대지 않음) | 1~3 병합 후 rebase/merge로 중복 제거, 남은 diff 보고 |
-| 5 | PREVIEW↔PRODUCTION 남은 UI 차이 확인(Studio LeftRail/GlobalPlayer 등) | Claude Code | 읽기 전용 비교 → 차이 확인 시 별도 PR | 차이 없으면 종료 기록 |
+| 3 | #1553 독립 변경 분리 판단 | GPT 판단 → 배정 | 읽기 전용 분석 | #1551·#1552 없이 성립하는 변경과 의존하는 변경을 나눈 목록. 1~2 처리 후 |
+| — | #1558 알림 모듈 | 보류 | — | 연결 범위·TEST/Worker 의존성 확인 후 재배정 |
+| — | PREVIEW↔PRODUCTION 남은 UI 차이 확인 | GPT 배정 시 | 읽기 전용 비교 | 차이 없으면 종료 기록 |
 
 - #1556(관리자 비교 문서)은 GPT 확인 후 병합 또는 닫기.
-- #1551/#1552(`App.tsx`, 사용자 데이터 경로)는 위 순서 뒤에, TEST 격리 확인 후 합성 계정으로 검증.
+- #1551/#1552(`App.tsx`, 사용자 데이터 경로)는 TEST 자원 격리 확인 후 합성 계정으로 검증. 그 전에는 main에 넣지 않는다.
 - #1553의 Worker 소스 변경은 서버 변경이므로 별도 승인 전까지 mainline으로 가져오지 않는다.
-- 위 1~3과 4는 같은 파일을 다루므로 동시에 진행하지 않는다.
+- #1555·#1557 파일과 #1553은 겹치므로 #1553 작업은 1~2가 끝난 뒤에 시작한다. 같은 파일을 동시에 수정하지 않는다.
 
 ## 첫 개발 우선순위
 - PREVIEW와 현재 main의 UI 차이를 다시 좁혀 비교한다.

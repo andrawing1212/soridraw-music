@@ -12,7 +12,7 @@ import {
   queueMusicNoteFolderStructureBatch,
   resumeMusicNoteFolderStructureBatch,
 } from '../services/musicNoteFolderStructureBatch';
-import React, { useState, useEffect, useLayoutEffect, useRef, useDeferredValue } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useDeferredValue, useCallback } from 'react';
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
 import { createPortal } from 'react-dom';

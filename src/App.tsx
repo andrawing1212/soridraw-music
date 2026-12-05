@@ -1,4 +1,5 @@
 import LyricCueSwitch from './components/music/LyricCueSwitch';
+import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
 import { resolveStoredAuthoredLyricDraft } from './lib/musicNoteNextSongRecipe';
 import { projectLyricCues, lyricCueCustomSectionNames } from './lib/lyricCueProjection';
@@ -183,6 +184,7 @@ import { SORIDRAW_PROFILE_AVATAR_EVENT } from './services/profileAvatarAuthority
 import { recoverFromStaleChunkError, shouldShowStaleChunkRecovery } from './services/chunkLoadRecovery';
 import StudioPageFrame from './components/studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/StudioLeftRail';
+import type { CreationNotice } from './components/studio/StudioCreationNotifications';
 import MusicNoteLoadingState from './components/music/MusicNoteLoadingState';
 import StudioRightRail from './components/studio/StudioRightRail';
 import StudioSplitWorkspace, { StudioBuilderPane, StudioResultPane } from './components/studio/StudioSplitWorkspace';
@@ -10848,11 +10850,6 @@ const toggleCycleVariantSelection = (
 
     const uid = currentUser.uid;
     const localVersion = readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid);
-    const remoteVersion = readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, uid);
-    if (remoteVersion > 0 && localVersion >= remoteVersion) {
-      markCacheDiagnostic('musicNote', 'CACHE', 0);
-      return { ok: true, message: '변경된 뮤직노트가 없습니다.' };
-    }
 
     let timeoutId: number | null = null;
     try {
@@ -10863,7 +10860,8 @@ const toggleCycleVariantSelection = (
         readListBundleFromServerOnce('musicNote', uid),
         timeoutPromise,
       ]);
-      if (!bundle) return { ok: false, message: '뮤직노트 변경 캐시가 아직 준비되지 않았습니다.' };
+      if (!bundle) return { ok: false, message: '서버에서 최신 뮤직노트 목록을 확인하지 못했습니다.' };
+      if (auth.currentUser?.uid !== uid) return { ok: false, message: '로그인 상태를 확인해주세요.' };
 
       const localDeletedIds = getFavoriteDeletedTombstoneIds(uid);
       if (bundle.deletedIds.length > 0) {
@@ -10875,36 +10873,38 @@ const toggleCycleVariantSelection = (
         const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
         return !favoriteId || !localDeletedIds.has(favoriteId);
       });
-      const previous = favoritesStore.getFavorites();
+      const previous = stripStudioHeartPendingLayerFromFavorites(uid,
+        stripStudioHeartRemotePreviewLayerFromFavorites(uid, favoritesStore.getFavorites()));
       const bundleVersion = Number(bundle.updatedAtMs || 0);
-      const localNewer = (Array.isArray(previous) ? previous : []).filter((favorite: any) => {
+      const incomingIds = new Set(incoming.map((favorite: any) => String(favorite?.id || favorite?.firestoreId || "").trim()));
+      const retainedLocal = (Array.isArray(previous) ? previous : []).filter((favorite: any) => {
         if (!favorite || isFavoriteSoftRemoved(favorite)) return false;
-        if (favorite?.__studioHeartPendingLocal === true) return false;
         const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
         if (favoriteId && localDeletedIds.has(favoriteId)) return false;
+        // An absent derived Catalog row does not confirm a canonical deletion.
+        if (bundle.schemaVersion === 1001 && favoriteId && !incomingIds.has(favoriteId)) return true;
         const favoriteVersion = Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)
           || getTimestampMs(favorite?.updatedAt)
           || getTimestampMs(favorite?.createdAt)
           || 0;
         return bundleVersion > 0 && favoriteVersion > bundleVersion;
       });
-      const mergedFirstPage = mergeFavoritePages(localNewer, incoming);
+      const mergedFirstPage = mergeFavoritePages(incoming, retainedLocal);
       const merged = mergeFavoriteFirstPageWithCache(
         mergedFirstPage,
         Array.isArray(previous) ? previous : [],
         !bundle.hasMore,
       );
       setFavorites(merged);
-      writeFavoritesCache(uid, merged);
-      favoritesStore.setFavorites(merged);
+      writeFavoritesCache(uid, merged, { publishDerived: false });
       favoritePaginationCursorRef.current = bundle.cursorCreatedAtMs > 0 ? new Date(bundle.cursorCreatedAtMs) : null;
       favoritePaginationExhaustedRef.current = !bundle.hasMore;
       favoritePaginationFallbackModeRef.current = false;
       setHasMoreFavorites(bundle.hasMore);
-      const nextLocalVersion = Math.max(localVersion, bundleVersion);
+      const nextLocalVersion = Math.max(localVersion, bundleVersion, readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid));
       if (nextLocalVersion > 0) writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, nextLocalVersion);
       markCacheDiagnostic('musicNote', 'SYNC', 1);
-      return { ok: true, message: '변경된 뮤직노트만 동기화했습니다.' };
+      return { ok: true, message: '서버 목록을 확인하고 최신 변경사항을 반영했습니다.' };
     } catch (error: any) {
       if (String(error?.message || '').includes('MUSIC_NOTE_SYNC_TIMEOUT')) {
         return { ok: false, message: '동기화 응답이 지연되어 중단했습니다. 다시 시도해주세요.' };
@@ -17828,6 +17828,37 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
     });
   };
 
+  // Same account-scoped Recent history used by Studio. Read only when the bell opens.
+  const readStudioCreationNotices = (): CreationNotice[] => {
+    const uid = user?.uid;
+    if (!uid || auth.currentUser?.uid !== uid) return [];
+    const rows = loadRecentSongsCache(uid)?.history ?? [];
+    const notices = new Map<string, CreationNotice>();
+    for (const song of rows.slice(0, 10)) {
+      if (!song) continue;
+      const snapshot = song as SongResult & { uid?: string; ownerUid?: string; createdAtMs?: number };
+      if ((snapshot.uid && snapshot.uid !== uid) || (snapshot.ownerUid && snapshot.ownerUid !== uid)) continue;
+      const key = buildRecentSongSyncKey(song);
+      const createdAt = getTimestampMs(snapshot.createdAtMs || snapshot.createdAt || snapshot.updatedAt);
+      const title = formatTitleWithoutGenre(projectRecentLinkedNoteTitle(song, recentLinkedNoteTitleIndex, uid));
+      if (key && createdAt > 0 && title && !notices.has(key)) {
+        notices.set(key, { uid, key, title, createdAt, timeLabel: formatStudioDashboardTime(createdAt) });
+      }
+    }
+    return [...notices.values()].sort((a, b) => b.createdAt - a.createdAt);
+  };
+
+  const openStudioCreationNotice = (notice: CreationNotice) => {
+    if (user?.uid !== notice.uid || auth.currentUser?.uid !== notice.uid) return;
+    const matching = history.filter((song) => buildRecentSongSyncKey(song) === notice.key);
+    if (location.pathname === "/studio") navigateStudioWorkspaceView("recent");
+    else {
+      selectStudioWorkspaceView("recent");
+      navigate("/studio?view=recent");
+    }
+    if (matching.length === 1) openStudioDashboardSong(matching[0], history.indexOf(matching[0]));
+  };
+
   const openStudioDashboardSong = (song: SongResult, index: number) => {
     clearCompletedGenerationForSong(song);
     setHistoryIndex(index);
@@ -18339,7 +18370,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         } />
         <Route path="/explore" element={
           canAccessNavigationMenu('explore') ? (
-            <ExploreShellLazy isAdminUser={isAdminUser} updateFavorite={updateFavorite} />
+            <ExploreShellLazy isAdminUser={isAdminUser} updateFavorite={updateFavorite} readCreationNotices={readStudioCreationNotices} />
           ) : (
             <FeatureUnavailablePage label="익스플로어" fallbackPath={navigationFallbackPath} />
           )
@@ -18352,6 +18383,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             leftRail={
               <StudioLeftRail
                 activeWorkspace={studioWorkspaceView}
+                readCreationNotices={readStudioCreationNotices}
+                onOpenCreationNotice={openStudioCreationNotice}
                 onCreate={() => {
                   navigateStudioWorkspaceView('create');
                   window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: window.scrollX, behavior: 'auto' }));
@@ -20924,32 +20957,22 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                           <div className="soridraw-lyric-card-header p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                             <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                               <Languages className="w-4 h-4 text-[#e3a13a]" />
-                              가사 언어 추가
+                              {displayLyricLanguages.includes("ko") ? "외국어 가사" : "가사 언어 추가"}
                             </h3>
                           </div>
-                          <div data-soridraw-selectable-text="true" className="flex-1 p-6 overflow-y-auto custom-scrollbar flex flex-col justify-center gap-4">
-                            <div className="text-center space-y-2">
-                              <p className="text-sm font-bold text-[var(--text-primary)]">다른 언어 가사가 필요해?</p>
-                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                                현재 곡의 제목과 가사를 기준으로<br />추가 언어 가사를 생성합니다.
-                              </p>
+                          {isAddingLyricsLanguage && addingLyricsLanguageTarget ? (
+                            <div role="status" aria-live="polite" className="flex flex-1 items-center justify-center p-6 text-center text-sm font-semibold text-[var(--text-primary)]">
+                              {lyricLanguageLabels[addingLyricsLanguageTarget]?.ko || addingLyricsLanguageTarget} 가사를 생성하고 있습니다.
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              {missingLyricLanguages.map((lang) => (
-                                <button
-                                  key={lang}
-                                  onClick={() => handleAddLyricsLanguage(lang)}
-                                  disabled={isAddingLyricsLanguage}
-                                  className="px-3 py-3 rounded-2xl border border-[#e3a13a]/35 bg-[#e3a13a]/15 hover:bg-[#e3a13a] hover:text-white text-[#e3a13a] text-xs font-black transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                  {addingLyricsLanguageTarget === lang ? '생성 중...' : `${lyricLanguageLabels[lang]?.ko || lang} 추가`}
-                                </button>
-                              ))}
-                            </div>
-                            <p className="text-[10px] text-center text-[var(--text-secondary)]">
-                              가사 언어는 최대 2개까지 표시됩니다.
-                            </p>
-                          </div>
+                          ) : (
+                            <LyricLanguageAddCard
+                              key={buildRecentSongSyncKey(result)}
+                              options={missingLyricLanguages.map((lang) => ({ value: lang, label: lyricLanguageLabels[lang]?.ko || lang }))}
+                              sourceLabel="현재 곡의 제목과 가사"
+                              disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
+                              onGenerate={(lang) => void handleAddLyricsLanguage(lang)}
+                            />
+                          )}
                         </div>
                       ) : null;
 
@@ -21128,6 +21151,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   leftRail={
                     <StudioLeftRail
                       activeWorkspace="music-note"
+                      readCreationNotices={readStudioCreationNotices}
+                      onOpenCreationNotice={openStudioCreationNotice}
                       onCreate={() => {
                         selectStudioWorkspaceView('create');
                         navigate('/studio');

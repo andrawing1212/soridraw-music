@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { collection, query, collectionGroup, where, getDocs, doc, getDoc, getDocFromServer, updateDoc, setDoc, serverTimestamp, orderBy, limit, startAfter, writeBatch } from '../lib/firestoreMeasured';
-import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
+import { resolveNextSongApplyRoute, stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { mergeMusicNoteNextSongClickRecipe455, resolveMusicNoteNextSongRecipe } from '../lib/musicNoteNextSongRecipe';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { useGlobalPlayerControls } from '../contexts/GlobalPlayerContext';
@@ -5009,7 +5009,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const serialized = JSON.stringify(appliedKeywords);
     stageNextSongKeywords(serialized);
     setTimeout(() => {
-      navigate(`/studio?applyPending=1&t=${Date.now()}`);
+      navigate(resolveNextSongApplyRoute(Date.now()));
     }, 700);
   };
 

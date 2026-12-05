@@ -84,10 +84,12 @@ export default function AdminAppSettingsPage() {
   const [savedSettings, setSavedSettings] = useState<NavigationVisibilitySettings>(initialNavigationSettings);
   const [draftSettings, setDraftSettings] = useState<NavigationVisibilitySettings>(initialNavigationSettings);
   const [isLoading, setIsLoading] = useState(true);
+  const [navigationLoadFailed, setNavigationLoadFailed] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [message, setMessage] = useState('');
   const [clicheDraft, setClicheDraft] = useState<LyricClicheDraft>(DEFAULT_CLICHE_DRAFT);
   const [isClicheLoading, setIsClicheLoading] = useState(true);
+  const [clicheLoadFailed, setClicheLoadFailed] = useState(false);
   const [isSavingCliche, setIsSavingCliche] = useState(false);
   const [clicheMessage, setClicheMessage] = useState('');
   const [cacheDiagnosticsEnabled, setCacheDiagnosticsEnabledState] = useState(() => readCacheDiagnosticsEnabled(auth.currentUser?.uid || null));
@@ -137,6 +139,7 @@ export default function AdminAppSettingsPage() {
         if (isMounted) {
           // Never replace the administrator's last explicit state with app defaults
           // merely because an update/session could not reach Firestore.
+          setNavigationLoadFailed(true);
           const preservedSettings = readStoredNavigationVisibilitySettings();
           setSavedSettings(preservedSettings);
           setDraftSettings(preservedSettings);
@@ -185,7 +188,10 @@ export default function AdminAppSettingsPage() {
         writeFirestoreReadCache(FIRESTORE_READ_CACHE_KEYS.lyricClicheGuard, nextClicheGuard);
       } catch (error) {
         console.error('Failed to load lyric cliche guard settings:', error);
-        if (isMounted) setClicheMessage('클리셰 설정을 불러오지 못했습니다. Firestore 권한을 확인해주세요.');
+        if (isMounted) {
+          setClicheLoadFailed(true);
+          setClicheMessage('클리셰 설정을 불러오지 못했습니다. Firestore 권한을 확인해주세요.');
+        }
       } finally {
         if (isMounted) setIsClicheLoading(false);
       }
@@ -204,7 +210,7 @@ export default function AdminAppSettingsPage() {
   };
 
   const saveNavigationSettings = async () => {
-    if (!hasUnsavedNavigationChanges || isSavingSettings) return;
+    if (isLoading || navigationLoadFailed || isSavingSettings || !hasUnsavedNavigationChanges) return;
 
     setIsSavingSettings(true);
     setMessage('');
@@ -230,6 +236,7 @@ export default function AdminAppSettingsPage() {
   };
 
   const saveClicheGuard = async () => {
+    if (isClicheLoading || clicheLoadFailed || isSavingCliche) return;
     setIsSavingCliche(true);
     setClicheMessage('');
     try {
@@ -311,7 +318,7 @@ export default function AdminAppSettingsPage() {
                   </div>
                   <AccessModeSelector
                     value={accessMode}
-                    disabled={isLoading || isSavingSettings}
+                    disabled={isLoading || navigationLoadFailed || isSavingSettings}
                     onChange={(mode) => updateMenuAccessMode(item.key, mode)}
                   />
                 </div>
@@ -326,7 +333,7 @@ export default function AdminAppSettingsPage() {
             <button
               type="button"
               onClick={saveNavigationSettings}
-              disabled={isLoading || isSavingSettings || !hasUnsavedNavigationChanges}
+              disabled={isLoading || navigationLoadFailed || isSavingSettings || !hasUnsavedNavigationChanges}
               className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#BBA8CA] px-5 py-3 text-sm font-black text-[#1b161d] transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isSavingSettings ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -355,7 +362,7 @@ export default function AdminAppSettingsPage() {
                 <textarea
                   value={clicheDraft.hardBanText}
                   onChange={(event) => setClicheDraft((prev) => ({ ...prev, hardBanText: event.target.value }))}
-                  disabled={isClicheLoading || isSavingCliche}
+                  disabled={isClicheLoading || clicheLoadFailed || isSavingCliche}
                   placeholder={'미로\n궤도\n신기루'}
                   className="mt-2 h-44 w-full resize-y rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/20 focus:border-[#D8A4A2]/55 disabled:opacity-60"
                 />
@@ -365,7 +372,7 @@ export default function AdminAppSettingsPage() {
                 <textarea
                   value={clicheDraft.softBanText}
                   onChange={(event) => setClicheDraft((prev) => ({ ...prev, softBanText: event.target.value }))}
-                  disabled={isClicheLoading || isSavingCliche}
+                  disabled={isClicheLoading || clicheLoadFailed || isSavingCliche}
                   placeholder={'비\n바람\n그림자'}
                   className="mt-2 h-44 w-full resize-y rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/20 focus:border-[#BBA8CA]/55 disabled:opacity-60"
                 />
@@ -379,7 +386,7 @@ export default function AdminAppSettingsPage() {
               <button
                 type="button"
                 onClick={saveClicheGuard}
-                disabled={isClicheLoading || isSavingCliche}
+                disabled={isClicheLoading || clicheLoadFailed || isSavingCliche}
                 className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#D8A4A2] px-5 py-3 text-sm font-black text-[#211615] transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
               >
                 {isSavingCliche ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

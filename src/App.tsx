@@ -4351,6 +4351,20 @@ function Navigation({
       >
         <div className="flex w-full min-w-0 items-center gap-1 overflow-visible">
           <div className="soridraw-compact-nav-scroll flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden">
+            {isSplitRailNavigation && (
+              <button
+                type="button"
+                data-soridraw-compact-home-brand="true"
+                onClick={() => goToTopNav(preferredLandingPath)}
+                aria-label="홈"
+                title="홈"
+                className="flex h-11 shrink-0 items-center rounded-xl px-2 text-left transition-all hover:bg-white/[0.04]"
+              >
+                <span className="font-display text-[22px] font-black leading-none tracking-tight text-[#f4f4f5]">
+                  SORiDRAW
+                </span>
+              </button>
+            )}
             {(isSplitRailNavigation ? [] : topNavItems.filter((item) => item.key !== 'myPage' && !(isRailLessNavigationViewport && item.key === 'lab'))).map((item) => {
               const Icon = item.icon;
               return (

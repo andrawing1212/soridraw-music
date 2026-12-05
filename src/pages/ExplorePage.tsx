@@ -1,3 +1,4 @@
+import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { EXPLORE_VIEWER_GENRES_EVENT, readExploreViewerGenres } from '../services/exploreCreatorProfileCache';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
 import { rankExploreCreators } from '../services/exploreCreatorRecommendations';
@@ -3789,8 +3790,8 @@ export default function ExplorePage() {
         throw new Error('이 곡은 적용할 설정 정보가 없어요.');
       }
       const serialized = JSON.stringify(nextSong);
-      sessionStorage.setItem('pendingAppliedKeywords', serialized);
-      localStorage.setItem('pendingAppliedKeywordsBackup', serialized);
+      // Quota-safe same-tab handoff (memory + best-effort storage).
+      stageNextSongKeywords(serialized);
       await flushExploreLikeBoundary094();
       closeMoreSheet();
       navigate('/studio?applyPending=1');

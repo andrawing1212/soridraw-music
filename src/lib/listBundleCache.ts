@@ -2,7 +2,7 @@ import { doc, getDocFromServer, serverTimestamp, setDoc, updateDoc } from './fir
 import { db } from '../firebase';
 import { isMusicNoteItemRemoved } from './musicNoteSavedState';
 import { markCacheDiagnosticWrite } from './cacheDiagnostics';
-import { isPreviewAdaptiveListIndexEnabled, readPreviewAdaptiveListIndexV2 } from './adaptiveListIndexV2';
+import { isPreviewAdaptiveListIndexEnabled, readAdaptiveListIndexForManualMusicNoteSync, readPreviewAdaptiveListIndexV2 } from './adaptiveListIndexV2';
 import { USER_PROFILE_CACHE_EVENT } from './userProfileCache';
 import { readCatalogProfileRevision, shouldRefreshCatalogForProfile } from './catalogWarmCachePolicy';
 
@@ -502,9 +502,9 @@ export const readListBundleFromServerOnce = async (
   uid: string,
 ): Promise<ListBundleSnapshot | null> => {
   if (!uid) return null;
-  const adaptiveBundle = await readPreviewAdaptiveListIndexV2(kind, uid);
-  if (adaptiveBundle) return adaptiveBundle;
-  if (isPreviewAdaptiveListIndexEnabled()) return null;
+  if (isPreviewAdaptiveListIndexEnabled()) {
+    return kind === "musicNote" ? readAdaptiveListIndexForManualMusicNoteSync(uid) : null;
+  }
   const snapshot = await getDocFromServer(getBundleRef(kind, uid));
   if (!snapshot.exists()) return null;
   const data = snapshot.data() || {};

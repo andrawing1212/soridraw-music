@@ -105,7 +105,7 @@ import { getResolvedGenre, resolveKeywordsForDisplay, getKeywordMeta } from '../
 import { matchesStoredSongSearch } from '../lib/songMetadataSearch';
 import { USER_PROFILE_CACHE_EVENT, readUserProfileCache, writeUserProfileCache } from '../lib/userProfileCache';
 import { getMusicNoteDetailSourceVersion, getOrLoadMusicNoteDetail, getOrLoadMusicNoteOriginalRecipe456, patchMusicNoteDetailCache } from '../lib/musicNoteDetailCache';
-import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
+import { resolveNextSongApplyRoute, stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { resolveMusicNoteNextSongRecipe, mergeMusicNoteNextSongClickRecipe455, resolveStoredAuthoredLyricDraft, recoverLinkedSunoOriginalDirectInputs } from '../lib/musicNoteNextSongRecipe';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
 import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, writeMusicNoteDetailDraft } from '../lib/musicNoteDetailDraft';
@@ -5347,7 +5347,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
     requestAnimationFrame(() => {
       window.dispatchEvent(new CustomEvent('soridraw:clear-interaction-hints'));
-      navigate(`/studio?applyPending=1&t=${Date.now()}`);
+      navigate(resolveNextSongApplyRoute(Date.now()));
     });
   };
 
@@ -6963,12 +6963,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     if (isMusicNoteSharedView) return 0;
 
     const isKorean = (text: string) => /[ㄱ-ㅎ|ㅏ-ㅣ|가-힣]/.test(text);
+    const compareId = String(a.firestoreId || a.id || '').localeCompare(String(b.firestoreId || b.id || ''));
+    const compareCreatedAt = getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
 
     switch (sortBy) {
       case 'latest':
-        return getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
+        return compareCreatedAt || compareId;
       case 'oldest':
-        return getTimestampMs(a.createdAtMs || a.createdAt) - getTimestampMs(b.createdAtMs || b.createdAt);
+        return -compareCreatedAt || compareId;
       case 'genre-1':
         return (getDisplaySubGenre(a) || '').localeCompare(getDisplaySubGenre(b) || '');
       case 'genre-2': {

@@ -1,3 +1,9 @@
+## LOCAL QA — 환경 차이 수정 후보 (2026-12-05 KST)
+- 기준 QA 커밋: e1b6bb3. Claude의 #1551과 #1552를 포함한 별도 작업 브랜치에서 검증.
+- 읽기 전용 공개 응답 비교: TEST 추천곡 12개, PREVIEW·PRODUCTION 16개. 최신곡 상위 40개의 순서·제목·좋아요 수 지문은 세 환경에서 일치. 추천곡 원격 projection 차이는 별도 운영 범위.
+- 후보 범위: 추천곡 revision/응답 경합 및 제목·공개 좋아요 표시, 최신곡의 변경 카드 정렬, 뮤직노트 수동 GET과 로컬 행 보존, 관리자 설정 조회 실패 시 저장 보호, 다음곡 적용 시 데스크톱 분할 화면 유지.
+- 배포/서버 설정/사용자 데이터 변경 없음. 인증된 브라우저 간 실제 동기화, 관리자 화면의 전체 범위 및 미이식 기능은 미검증.
+
 ## CURRENT — APP508 PREVIEW Hosting deployed / actual curated 15 vs 12 drift / PRODUCTION HOLD (2026-12-01 KST)
 - Director PC video evidence PR #1509 comment #7311377235: signed-in list data partially matches; APP507 passive navigation scoped SDK R1/W0, D1 rows R0/W0, R2 A0/B23. Expired Library audio excluded. No actual same-origin upgrade proof.
 - APP508 linked Music Note title projection (no additional Recent canonical write, exact identity only, detached/unsaved/other-owner protected) PR #1520 candidate 84bd17d9, nine source/product checks PASS, merged preview 04432200cad60be09e2d33face00cb9562e833b8. Actual Hosting artifact #46650985688 and writer #46651198246 SUCCESS; idle receipt fec9d8ede40202871748af709aefbd53cf4ca7e7, version 98a9635669633b4d, release 1796129851536000. 2026-12-01 22:12 KST 디렉터 실사용 확인: 최근 생성곡 ‘점프!’ 표시 및 해당 저장 하트 유지 PASS. 이 정확한 사례 재검사 금지; 다른 목록 불일치와 전체 PC/mobile proof는 별도 미확인. No production deployment.

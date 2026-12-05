@@ -112,6 +112,7 @@ import {
   setSoridrawCuratedTrack307,
   type ExploreCurationAccess307,
 } from '../services/exploreCurationService';
+import { formatExploreDisplayTitle } from '../lib/exploreTitleDisplay';
 import '../components/explore/explore.css';
 
 type ExploreSort = 'recommended' | 'latest' | 'popular';
@@ -4307,7 +4308,7 @@ export default function ExplorePage() {
                   {moreTrack.coverUrl ? <img src={moreTrack.coverUrl} alt="" referrerPolicy="no-referrer" /> : <Music2 />}
                 </div>
                 <div>
-                  <strong>{moreTrack.title}</strong>
+                  <strong>{formatExploreDisplayTitle(moreTrack.title)}</strong>
                   <span>{moreTrack.displayName}</span>
                 </div>
               </div>

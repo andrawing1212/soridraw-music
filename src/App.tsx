@@ -105,6 +105,7 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
   ChevronRight,
   Pin,
   PinOff,

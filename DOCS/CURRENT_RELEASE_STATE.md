@@ -3,6 +3,9 @@
 - 읽기 전용 공개 응답 비교: TEST 추천곡 12개, PREVIEW·PRODUCTION 16개. 최신곡 상위 40개의 순서·제목·좋아요 수 지문은 세 환경에서 일치. 추천곡 원격 projection 차이는 별도 운영 범위.
 - 후보 범위: 추천곡 revision/응답 경합 및 제목·공개 좋아요 표시, 최신곡의 변경 카드 정렬, 뮤직노트 수동 GET과 로컬 행 보존, 관리자 설정 조회 실패 시 저장 보호, 다음곡 적용 시 데스크톱 분할 화면 유지.
 - 후속 로컬 검증에서 #1554의 관리자 추천곡 응답 순서 보호를 통합했고, Catalog 요청 도중 도착한 최신 변경 신호를 보존하도록 보강했다. Studio 결과의 외국어 가사 언어 선택 UI를 이식했으며 기존 생성 호출을 사용한다.
+- 후속 공개 응답: TEST의 추천곡 revision/body는 v307 R2 HEAD/GET, PREVIEW·PRODUCTION은 공유 v466 R2 HEAD/GET을 반환한다. limit=20과 19 모두 TEST 12곡, PREVIEW·PRODUCTION 16곡이며 각 환경의 R2 revision은 limit에 관계없이 동일했다. TEST Hosting만 교체해도 Worker의 데이터 경로 차이는 남는다.
+- TEST Hosting 대상은 projects/soridraw/sites/soridraw-test이며 앱의 Auth·데이터 프로젝트 soridraw-app-866a5와 구분한다.
+- 생성 완료 알림은 계정별 최근 생성 로컬 캐시에서만 표시한다. 활동·공지·메시지용 서버 알림은 별도 검증 범위다.
 - 배포/서버 설정/사용자 데이터 변경 없음. 인증된 브라우저 간 실제 동기화, 관리자 화면의 전체 범위 및 미이식 기능은 미검증.
 
 ## CURRENT — APP508 PREVIEW Hosting deployed / actual curated 15 vs 12 drift / PRODUCTION HOLD (2026-12-01 KST)

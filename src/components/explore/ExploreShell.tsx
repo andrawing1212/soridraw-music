@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { auth } from '../../firebase';
 import StudioPageFrame from '../studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from '../studio/StudioLeftRail';
+import type { CreationNotice } from '../studio/StudioCreationNotifications';
 import ExplorePage from '../../pages/ExplorePage';
 import type {PublicationTitleUpdater} from '../../lib/publicationTitleEdit';
 import { flushSoridrawPageSync } from '../../lib/pageSyncCoordinator';
@@ -11,9 +12,10 @@ import { flushSoridrawPageSync } from '../../lib/pageSyncCoordinator';
 type ExploreShellProps = {
   isAdminUser?: boolean;
   updateFavorite?: PublicationTitleUpdater;
+  readCreationNotices: () => CreationNotice[];
 };
 
-export default function ExploreShell({ isAdminUser = false, updateFavorite }: ExploreShellProps) {
+export default function ExploreShell({ isAdminUser = false, updateFavorite, readCreationNotices }: ExploreShellProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
@@ -53,6 +55,8 @@ export default function ExploreShell({ isAdminUser = false, updateFavorite }: Ex
       activeWorkspace={'__explore__' as StudioWorkspaceView}
       onCreate={() => go('/studio')}
       onRecentSongs={() => go('/studio?view=recent')}
+      readCreationNotices={readCreationNotices}
+      onOpenCreationNotice={() => { void go('/studio?view=recent'); }}
       onMusicNote={() => go('/history')}
       onLibrary={() => go('/suno-library')}
       onExplore={() => { void go('/explore'); }}

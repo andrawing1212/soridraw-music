@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Bell,
   ChevronDown,
   ChevronRight,
   Ellipsis,
@@ -18,6 +17,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../../services/profileAvatarAuthority';
+import StudioCreationNotifications, { type CreationNotice } from './StudioCreationNotifications';
 
 export type StudioWorkspaceView = 'create' | 'recent' | 'music-note' | 'library';
 
@@ -25,6 +25,8 @@ type StudioLeftRailProps = {
   activeWorkspace: StudioWorkspaceView;
   onCreate: () => void;
   onRecentSongs: () => void;
+  readCreationNotices: () => CreationNotice[];
+  onOpenCreationNotice: (notice: CreationNotice) => void;
   onMusicNote: () => void;
   onLibrary: () => void;
   onExplore?: () => void;
@@ -63,6 +65,8 @@ export default function StudioLeftRail({
   activeWorkspace,
   onCreate,
   onRecentSongs,
+  readCreationNotices,
+  onOpenCreationNotice,
   onMusicNote,
   onLibrary,
   onExplore,
@@ -412,16 +416,12 @@ export default function StudioLeftRail({
               <FlaskConical className="h-5 w-5" />
               <span>Labs</span>
             </button>
-            <button
-              type="button"
-              className="soridraw-studio-rail-item soridraw-studio-rail-bottom-item"
-              aria-label="알림"
-              onMouseEnter={(event) => showRailTooltip(event.currentTarget, '알림')}
-              onMouseLeave={hideRailTooltip}
-            >
-              <Bell className="h-5 w-5" />
-              <span>알림</span>
-            </button>
+            <StudioCreationNotifications
+              readNotices={readCreationNotices}
+              onOpenNotice={onOpenCreationNotice}
+              onTriggerEnter={(button) => showRailTooltip(button, "알림")}
+              onTriggerLeave={hideRailTooltip}
+            />
             <button
               type="button"
               className="soridraw-studio-rail-item soridraw-studio-rail-bottom-item"

@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 'cfecebd20f28cf0c9113a8050cd98858409e1db4'
+          ref: 'cbbabf9995ad2738a9f858e0aff7c55c38b571d0'
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -22,7 +22,7 @@ jobs:
       - name: Pin exact candidate and verify changed display wiring
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'cfecebd20f28cf0c9113a8050cd98858409e1db4'
+          test "$(git rev-parse HEAD)" = 'cbbabf9995ad2738a9f858e0aff7c55c38b571d0'
           test "$(git hash-object src/lib/recentLinkedNoteTitle508.mjs)" = '66373f30a72896a3d83f8cec1a743cf7a8bce9dd'
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
@@ -43,6 +43,12 @@ jobs:
           assert.ok(css.includes('APP461_COMPACT_SUMMARY_GROW_WITH_CONTENT'));
           assert.ok(css.includes('Music Space is the reference separator'));
           assert.ok(css.includes('APP463_MUSIC_NOTE_SONG_KEYWORD_12PX'));
+          import {execFileSync} from 'node:child_process';
+          const gitHash=(p)=>execFileSync('git',['hash-object',p],{encoding:'utf8'}).trim();
+          assert.equal(gitHash('src/index.css'),'3a8af12f765976963f4d9e85ee4ca2f52492fa1f');
+          assert.equal(gitHash('src/components/explore/explore.css'),'17cea2d8869269435cc65b9575bf7dffe434a42d');
+          assert.equal(gitHash('src/components/explore/exploreNavigation.css'),'5242428d56b1ee73023ac361a751699c57d2699b');
+          console.log('GLOBAL_PREVIEW_CSS_HASHES=PASS');
           const note=readFileSync('src/pages/FavoritesPage.tsx','utf8');
           const lib=readFileSync('src/pages/SunoLibraryPage.tsx','utf8');
           assert.ok(note.includes('soridraw-musicnote-tab-list-divider'));

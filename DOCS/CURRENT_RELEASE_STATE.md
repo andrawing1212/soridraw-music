@@ -1,3 +1,15 @@
+## CURRENT — Music Note Catalog pending recovery candidate (2026-12-06 KST)
+
+- 통합 기준: Claude client + Codex Worker 후보 `9be8e9fc98ac54b1474798196c2df31d016dc55d`.
+- PREVIEW app519의 durable Catalog pending outbox를 `src/lib/userDataEngine.ts`에 재사용했다. 정확한 committed Catalog summary/tombstone만 `localStorage`에 저장하며 1 MiB 상한, UID/kind key, dirtyRevision 복구, bounded retry/409 재동기화, 서버 ACK 이후 pending 제거를 적용했다.
+- 일반 방문/변경 없는 새로고침에는 새 Catalog 요청을 만들지 않는다. Firestore read/write, Worker 설정, R2/사용자 원본 데이터 변경은 추가하지 않았다. pending 기록 저장은 실제 확정 mutation 때만 발생한다.
+- 회귀 검사: `test/qaPreviewParity.test.mjs` 12/12 PASS (새로고침 후 복구·ACK 삭제 포함); Worker Catalog folder journal/ACK/409/retry test PASS; TypeScript PASS; Vite build PASS. GitHub Actions run [47567670591](https://github.com/andrawing1212/soridraw-music/actions/runs/47567670591) SUCCESS (Node 22.23.5; package.json의 Node 20.x engine warning만 발생).
+- 검증용 임시 branch-only workflow는 성공 후 제거했다. 최종 코드 후보 commit은 별도 기록 예정.
+- **아직 미검증:** 실제 브라우저에서 Firestore commit → delta 발행 → Worker/R2 ACK → 새로고침 복구까지의 통합 흐름, 두 기기 폴더 목록 수렴. 이 확인 전 TEST/PRODUCTION 승격 및 Worker 배포 금지.
+- 병합·배포·서버 설정 변경·사용자 데이터 변경 없음.
+
+---
+
 ## LOCAL QA — 환경 차이 수정 후보 (2026-12-05 KST)
 - 기준 QA 커밋: e1b6bb3. Claude의 #1551과 #1552를 포함한 별도 작업 브랜치에서 검증.
 - 읽기 전용 공개 응답 비교: TEST 추천곡 12개, PREVIEW·PRODUCTION 16개. 최신곡 상위 40개의 순서·제목·좋아요 수 지문은 세 환경에서 일치. 추천곡 원격 projection 차이는 별도 운영 범위.

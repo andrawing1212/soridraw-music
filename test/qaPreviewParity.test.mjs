@@ -289,3 +289,86 @@ test('Music Note validates a warm Catalog once per tab session, Library stays ca
   assert.equal(await read('musicNote', 'owner'), local);
   assert.equal(calls.length, 1);
 });
+
+test('committed folder changes publish exact Catalog rows with PREVIEW retry path', async () => {
+  const engine = source('src/lib/userDataEngine.ts');
+  const consts = sliceBetween(engine, '// PREVIEW app521: one publish', '\nlet catalogDbPromise');
+  const delta = sliceBetween(engine, 'const stableItemHash', '\nconst publishRemoteCatalogDelta');
+  const queue = sliceBetween(engine, 'const flushCatalogPendingPublishOnce521', '\nexport const getPendingCatalogPublishCount')
+    .replace(/export const/g, 'const');
+  const timers = [];
+  let dirty = 1;
+  let local = { revision: 10, itemCount: 2, items: [
+    { id: 'A', createdAtMs: 2, noteFolderIds: ['default'] },
+    { id: 'B', createdAtMs: 1, noteFolderIds: ['x'] },
+  ] };
+  const published = [];
+  const replies = [];
+  const remoteReads = [];
+  const context = {
+    console: { warn() {} },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    Date,
+    CATALOG_MAX_ITEMS: 5000, CATALOG_DELTA_MAX_CHANGES: 5000, CATALOG_SCHEMA_VERSION: 4,
+    normalizeCatalogItems: (_kind, items) => items.map((item) => ({ ...item })),
+    isValidSnapshot: () => true,
+    makeCatalogMutationId: () => 'm',
+    isPreviewCatalogEnabled: () => true,
+    catalogKey: (kind, uid) => `${uid}:${kind}`,
+    catalogPendingPublishes: new Map(),
+    catalogPublishTimers: new Map(),
+    readAdaptiveListIndexDirtyRevision: () => dirty,
+    clearAdaptiveListIndexDirtyRevision: (_kind, revision) => { if (dirty === revision) dirty = 0; },
+    readCatalogSnapshotFromLocalCache: async () => local,
+    readKnownRemoteCatalogRevision: () => 0,
+    readRemoteCatalogSnapshot: async () => { remoteReads.push(1); local = { ...local, revision: 20 }; return local; },
+    publishRemoteCatalogDelta: async (_uid, body) => { published.push(body); return replies.shift(); },
+    writeCatalogSnapshotToLocalCache: async (_k, _u, snap) => { local = snap; },
+  };
+  runInNewContext(`${transpile(consts + delta + queue)}
+    this.schedule = scheduleCatalogSnapshotPublishIfDirty;
+    this.pending = catalogPendingPublishes;`, context);
+  const runTimer = async () => { const t = timers.shift(); t.fn(); for (let i = 0; i < 20; i++) await null; return t.ms; };
+
+  // Local IndexedDB already shows A in 'default' while shared R2 missed it.
+  context.schedule('musicNote', 'u', [{ id: 'A', createdAtMs: 2, noteFolderIds: ['default'] }], { confirmedChangedIds: ['A'] });
+  // A later App full-list write merges instead of overwriting the committed row.
+  context.schedule('musicNote', 'u', [{ id: 'B', createdAtMs: 1, noteFolderIds: ['x'] }], { deletedIds: [] });
+  assert.equal(timers.length, 1, 'only the committed stage starts automatic delivery');
+  assert.deepEqual([...context.pending.get('u:musicNote').confirmedChangedIds], ['A']);
+
+  replies.push({ conflict: true, revision: 20, itemCount: 2 });
+  assert.equal(await runTimer(), 1200);
+  assert.equal(published.length, 1);
+  assert.deepEqual([...published[0].upserts.map((item) => item.id)], ['A'], 'unchanged-looking committed row is still sent');
+  assert.equal(remoteReads.length, 1, '409 refreshes the shared revision');
+  assert.ok(context.pending.has('u:musicNote'), 'conflict keeps the intent');
+
+  replies.push({ revision: 21, itemCount: 2 });
+  assert.equal(await runTimer(), 3000, 'bounded PREVIEW retry delay');
+  assert.equal(published[1].baseRevision, 20);
+  assert.equal(context.pending.has('u:musicNote'), false, 'ACK clears the intent');
+  assert.equal(timers.length, 0);
+});
+
+test('folder commit hook stages only confirmed rows; shared folder delete patches locally', () => {
+  const sync = source('src/services/userDomainSyncService.ts');
+  const stage = sliceBetween(sync, 'export const stageCommittedMusicNoteMembershipDelta', '\naddV1MutationPostSuccessHook')
+    .replace('export const', 'const');
+  const calls = [];
+  const context = {
+    projectCatalogItemForSync: (_kind, item) => item,
+    scheduleCatalogSnapshotPublishIfDirty: (...args) => calls.push(args),
+  };
+  runInNewContext(`${transpile(stage)}\nthis.stage = stageCommittedMusicNoteMembershipDelta;`, context);
+  context.stage({ domain: 'musicNote', operation: 'folder-update', uid: 'u', documentIds: ['A'],
+    syncItems: [{ id: 'A', uid: 'u' }, { id: 'Z', uid: 'u' }, { id: 'B', uid: 'other' }] });
+  context.stage({ domain: 'musicNote', operation: 'save', uid: 'u', documentIds: ['C'], syncItems: [{ id: 'C' }] });
+  assert.equal(calls.length, 1);
+  assert.deepEqual([...calls[0][3].confirmedChangedIds], ['A']);
+
+  const page = source('src/pages/FavoritesPage.tsx');
+  assert.match(page, /commitMusicNoteFolderUpdates\(affectedIds, fallbackUpdates, 'folder-delete'\);\s*\/\/[^\n]*\n\s*patchMusicNoteFolderMoveLocally\(affectedIds, fallbackUpdates\);/);
+  assert.doesNotMatch(page, /const syncItems = chunk\.slice\(0, 10\)/);
+});

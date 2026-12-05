@@ -2798,7 +2798,9 @@ updates: draft.updates,
       chunk.forEach((id) => {
         batch.update(doc(db, 'favorites', id), updates);
       });
-      const syncItems = chunk.slice(0, 10).map((id) => {
+      // Every committed row feeds the exact Catalog delta; the RTDB signal
+      // bounds its own payload to 10 ids (truncated flag) in buildSignal.
+      const syncItems = chunk.map((id) => {
         const source = sourceFavorites.find((item: any) => String(item?.firestoreId || item?.id || '') === id);
         return source ? { ...source, ...updates, id, firestoreId: id, updatedAtMs: Date.now() } : null;
       }).filter(Boolean);
@@ -7288,7 +7290,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       } else {
         const affectedSongs = favorites.filter((song) => getMusicNoteFolderIdFromSong(song, mode) === folder.id);
         const fallbackUpdates = { sharedNoteFolderId: 'default', sharedNoteFolderTitle: '기본', sharedNoteFolderUpdatedAt: Date.now() };
-        await commitMusicNoteFolderUpdates(affectedSongs.map((song) => song.id), fallbackUpdates, 'folder-delete');
+        const affectedIds = affectedSongs.map((song) => song.id);
+        await commitMusicNoteFolderUpdates(affectedIds, fallbackUpdates, 'folder-delete');
+        // Same-device signals do not reread Firestore, so patch this device now.
+        patchMusicNoteFolderMoveLocally(affectedIds, fallbackUpdates);
       }
       setMusicNoteFolderDeleteArgs(null);
       showFavoriteToast('폴더를 삭제했습니다. 곡은 기본 폴더로 이동했습니다.');

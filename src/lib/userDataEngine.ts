@@ -41,6 +41,8 @@ type CatalogPublishOptions = {
   complete?: boolean;
   expectedItemCount?: number | null;
   deletedIds?: string[];
+  // PREVIEW app521: ids of rows a successful Firestore mutation actually changed.
+  confirmedChangedIds?: string[];
 };
 
 type CatalogDelta = {
@@ -156,7 +158,15 @@ const catalogPendingPublishes = new Map<string, {
   uid: string;
   sourceItems: any[];
   options: CatalogPublishOptions;
+  // Only exact committed rows may replay an upsert even when this browser's
+  // local Catalog already matches while the shared R2 Catalog missed it.
+  confirmedChangedIds?: string[];
 }>();
+// PREVIEW app521: one publish per committed changed-item batch, two bounded retries.
+const MUSIC_NOTE_CATALOG_AFTER_COMMIT_MS_521 = 1_200;
+const MUSIC_NOTE_CATALOG_RETRY_DELAYS_521 = [3_000, 12_000] as const;
+const catalogPublishInFlight521 = new Map<string, Promise<void>>();
+const catalogPublishRetryCount521 = new Map<string, number>();
 let catalogDbPromise: Promise<IDBDatabase | null> | null = null;
 let legacyDbCleanupRequested = false;
 
@@ -891,9 +901,11 @@ const buildCatalogDelta = (
   sourceItems: any[],
   revision: number,
   explicitDeletedIds: string[] = [],
+  confirmedChangedIds: string[] = [],
 ): { delta: CatalogDelta; nextSnapshot: SoridrawCatalogSnapshot } | null => {
   const projectedItems = normalizeCatalogItems(kind, sourceItems);
   if (projectedItems.length > CATALOG_MAX_ITEMS) return null;
+  const confirmed = kind === 'musicNote' ? new Set(confirmedChangedIds) : new Set<string>();
   const previousById = new Map(previous.items.map((item) => [String(item.id), item]));
   const nextById = new Map(previous.items.map((item) => [String(item.id), item]));
   const upserts: any[] = [];
@@ -903,7 +915,9 @@ const buildCatalogDelta = (
   for (const item of projectedItems) {
     const id = String(item.id);
     const prior = previousById.get(id);
-    if (!prior || stableItemHash(prior) !== stableItemHash(item)) {
+    // A successful exact-item canonical mutation must not vanish because
+    // local IndexedDB already had the same row while shared R2 missed it.
+    if (!prior || stableItemHash(prior) !== stableItemHash(item) || confirmed.has(id)) {
       upserts.push(item);
       nextById.set(id, item);
     }
@@ -984,7 +998,7 @@ const publishRemoteCatalogDelta = async (
   }
 };
 
-const flushCatalogPendingPublish = async (key: string): Promise<void> => {
+const flushCatalogPendingPublishOnce521 = async (key: string): Promise<void> => {
   const pending = catalogPendingPublishes.get(key);
   if (!pending) return;
   const { kind, uid, sourceItems, options } = pending;
@@ -1021,6 +1035,7 @@ const flushCatalogPendingPublish = async (key: string): Promise<void> => {
     sourceItems,
     currentDirtyRevision,
     explicitDeletedIds,
+    pending.confirmedChangedIds || [],
   );
   if (!built) {
     console.warn(`[userDataEngine] ${kind} catalog delta deferred: change set is not safely representable.`);
@@ -1028,8 +1043,7 @@ const flushCatalogPendingPublish = async (key: string): Promise<void> => {
   }
 
   if (built.delta.upserts.length === 0 && built.delta.deletedIds.length === 0) {
-    clearAdaptiveListIndexDirtyRevision(kind, currentDirtyRevision);
-    catalogPendingPublishes.delete(key);
+    clearCatalogPending521(key, pending, currentDirtyRevision);
     return;
   }
 
@@ -1049,8 +1063,67 @@ const flushCatalogPendingPublish = async (key: string): Promise<void> => {
     revision: published.revision,
   };
   await writeCatalogSnapshotToLocalCache(kind, uid, confirmedSnapshot);
-  clearAdaptiveListIndexDirtyRevision(kind, currentDirtyRevision);
+  clearCatalogPending521(key, pending, currentDirtyRevision);
+};
+
+// An older HTTP ACK may never erase a newer staged mutation or clear the live
+// Firestore dirty counter for it (PREVIEW clearCatalogPending519, memory only).
+const clearCatalogPending521 = (key: string, pending: unknown, dirtyRevision: number): void => {
+  if (catalogPendingPublishes.get(key) !== pending) return;
+  const kind = (pending as { kind: SoridrawCatalogKind }).kind;
+  clearAdaptiveListIndexDirtyRevision(kind, dirtyRevision);
   catalogPendingPublishes.delete(key);
+};
+
+const flushCatalogPendingPublish = (key: string): Promise<void> => {
+  const active = catalogPublishInFlight521.get(key);
+  if (active) return active;
+  const job = flushCatalogPendingPublishOnce521(key).finally(() => {
+    catalogPublishInFlight521.delete(key);
+  });
+  catalogPublishInFlight521.set(key, job);
+  return job;
+};
+
+// PREVIEW app521 retry path: committed Music Note rows publish ~1.2s after the
+// Firestore commit, retry twice (3s, 12s) and never send competing CAS deltas.
+// A still-failing intent stays queued for the existing page-exit flush.
+const scheduleCommittedMusicNoteCatalogFlush521 = (key: string, delayMs = MUSIC_NOTE_CATALOG_AFTER_COMMIT_MS_521): void => {
+  const existing = catalogPublishTimers.get(key);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    catalogPublishTimers.delete(key);
+    const active = catalogPublishInFlight521.get(key);
+    if (active) {
+      void active.then(
+        () => { if (catalogPendingPublishes.has(key)) scheduleCommittedMusicNoteCatalogFlush521(key); },
+        () => { if (catalogPendingPublishes.has(key)) scheduleCommittedMusicNoteCatalogFlush521(key); },
+      );
+      return;
+    }
+    if (!catalogPendingPublishes.has(key)) return;
+    const before = catalogPendingPublishes.get(key);
+    void flushCatalogPendingPublish(key).catch((error) => {
+      console.warn('[userDataEngine] committed Music Note Catalog auto publish deferred.', error);
+    }).finally(() => {
+      const stillPending = catalogPendingPublishes.get(key);
+      if (!stillPending) {
+        catalogPublishRetryCount521.delete(key);
+        return;
+      }
+      if (stillPending !== before) {
+        catalogPublishRetryCount521.delete(key);
+        scheduleCommittedMusicNoteCatalogFlush521(key);
+        return;
+      }
+      const attempt = catalogPublishRetryCount521.get(key) || 0;
+      if (attempt < MUSIC_NOTE_CATALOG_RETRY_DELAYS_521.length) {
+        catalogPublishRetryCount521.set(key, attempt + 1);
+        scheduleCommittedMusicNoteCatalogFlush521(key, MUSIC_NOTE_CATALOG_RETRY_DELAYS_521[attempt]);
+      }
+    });
+  }, delayMs);
+  catalogPublishTimers.set(key, timer);
 };
 
 export const scheduleCatalogSnapshotPublishIfDirty = (
@@ -1063,15 +1136,47 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
   const dirtyRevision = readAdaptiveListIndexDirtyRevision(kind);
   if (dirtyRevision <= 0) return;
   const key = catalogKey(kind, uid);
-  const existingTimer = catalogPublishTimers.get(key);
-  if (existingTimer) clearTimeout(existingTimer);
-  catalogPublishTimers.delete(key);
+  const previous = catalogPendingPublishes.get(key);
+  // Consecutive writes may each report only their own rows. Merge pending rows
+  // instead of letting a later list overwrite an unpublished committed change.
+  const byId = new Map<string, any>(
+    normalizeCatalogItems(kind, previous?.sourceItems || []).map((item) => [String(item.id), item]),
+  );
+  const deleted = new Set<string>(previous?.options.deletedIds || []);
+  const confirmed = new Set<string>(previous?.confirmedChangedIds || []);
+  const normalizedIncoming = normalizeCatalogItems(kind, sourceItems);
+  const incomingIds = new Set(normalizedIncoming.map((item) => String(item.id)));
+  let stagedConfirmed = false;
+  if (kind === 'musicNote' && !(options.deletedIds || []).length) {
+    for (const id of options.confirmedChangedIds || []) {
+      if (incomingIds.has(id)) { confirmed.add(id); stagedConfirmed = true; }
+    }
+  }
+  for (const item of normalizedIncoming) {
+    const id = String(item.id);
+    byId.set(id, item);
+    deleted.delete(id);
+  }
+  for (const id of options.deletedIds || []) {
+    const safeId = String(id || '').trim();
+    if (!safeId) continue;
+    deleted.add(safeId);
+    byId.delete(safeId);
+    confirmed.delete(safeId);
+  }
   catalogPendingPublishes.set(key, {
     kind,
     uid,
-    sourceItems: [...sourceItems],
-    options: { ...options },
+    sourceItems: Array.from(byId.values()),
+    options: { ...(previous?.options || {}), ...options, deletedIds: Array.from(deleted) },
+    confirmedChangedIds: [...confirmed].filter((id) => byId.has(id)),
   });
+  // Only an exact committed Music Note mutation starts automatic delivery.
+  // Other callers keep the existing page-exit cadence (no extra Worker calls).
+  if (stagedConfirmed) {
+    catalogPublishRetryCount521.delete(key);
+    scheduleCommittedMusicNoteCatalogFlush521(key);
+  }
 };
 
 export const getPendingCatalogPublishCount = (uid: string): number => [...catalogPendingPublishes.values()]

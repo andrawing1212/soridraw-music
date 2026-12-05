@@ -3970,18 +3970,26 @@ function Navigation({
   const allTopNavItems: Array<{ key: NavigationMenuKey; path: string; label: string; icon: React.ElementType; clearSuno?: boolean }> = [
     { key: 'home', path: '/', label: '홈', icon: HomeIcon },
     { key: 'explore', path: '/explore', label: '익스플로어', icon: ExploreCompass },
-    { key: 'studio', path: '/studio', label: '스튜디오', icon: Zap },
+    { key: 'studio', path: '/studio', label: '워크스페이스', icon: Zap },
     { key: 'musicNote', path: '/history', label: '뮤직노트', icon: HeartIcon },
     { key: 'library', path: '/suno-library', label: '라이브러리', icon: Library, clearSuno: true },
     { key: 'lab', path: '/lab', label: '실험실', icon: FlaskConical },
     { key: 'myPage', path: '/my-page', label: '마이페이지', icon: UserIcon },
   ];
+  // PREVIEW parity: Split admin Home keeps the full header layout while
+  // regular PC Split workspaces move route navigation into the left rail.
+  const isSplitAdminHomeNavigation = displayMode === 'studio-black'
+    && location.pathname === '/'
+    && isAdminUser;
   const topNavItems = allTopNavItems.filter((item) => canShowMenu(item.key));
   const preferredLandingPath = menuVisibility.home
     ? '/'
     : topNavItems[0]?.path || (isAdminUser ? '/admin/users' : '/');
 
   const isRailLessNavigationViewport = useMediaQuery('(max-width: 1099px)');
+  const isSplitRailNavigation = displayMode === 'studio-black'
+    && !isRailLessNavigationViewport
+    && (location.pathname === '/studio' || location.pathname === '/explore' || location.pathname === '/history');
   const isCompactStudioMobileNavigation = isRailLessNavigationViewport;
   const shouldUseStudioWorkspaceMobileNavigation = displayMode === 'studio-black'
     && studioCompactMobileLayout
@@ -4114,6 +4122,7 @@ function Navigation({
     <>
       {/* Top Navigation */}
       <div
+        data-soridraw-full-admin-home={isSplitAdminHomeNavigation ? 'true' : undefined}
         className="soridraw-top-navigation absolute left-0 z-[60] hidden w-full items-center justify-between gap-3 border-b border-white/10 bg-[#101010]/92 px-5 py-3.5 shadow-[0_10px_34px_rgba(0,0,0,0.28)] backdrop-blur-xl min-[1600px]:flex"
       >
         <button
@@ -4127,7 +4136,7 @@ function Navigation({
         </button>
 
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 overflow-visible">
-          {topNavItems.map((item) => {
+          {!isSplitRailNavigation && topNavItems.map((item) => {
             const Icon = item.icon;
             const active = isActivePath(item.path);
             const signalActive = item.path === '/suno-library' && sunoLibrarySignal;
@@ -4156,7 +4165,7 @@ function Navigation({
               </button>
             );
           })}
-          {isAdminUser && (
+          {isAdminUser && !isSplitRailNavigation && (
             <button
               type="button"
               onClick={() => goToTopNav('/admin/users')}
@@ -4341,7 +4350,7 @@ function Navigation({
       >
         <div className="flex w-full min-w-0 items-center gap-1 overflow-visible">
           <div className="soridraw-compact-nav-scroll flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden">
-            {topNavItems.filter((item) => item.key !== 'myPage' && !(isRailLessNavigationViewport && item.key === 'lab')).map((item) => {
+            {(isSplitRailNavigation ? [] : topNavItems.filter((item) => item.key !== 'myPage' && !(isRailLessNavigationViewport && item.key === 'lab'))).map((item) => {
               const Icon = item.icon;
               return (
                 <button

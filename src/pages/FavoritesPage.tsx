@@ -6992,13 +6992,34 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
     return (
       <div className="soridraw-musicnote-region-top mt-4 md:mt-5 space-y-3" data-selection-keep="true">
-        <h3 className="soridraw-musicnote-folder-heading px-2 text-[12px] md:text-sm font-bold text-[#FFC1BC]/80 tracking-wide">
-          {isShared ? '공유 받은 노트' : '나의 노트폴더'}
-        </h3>
-        <div
-          ref={(element) => { musicNoteFolderBarRefs.current[mode] = element; }}
-          className="soridraw-folder-drag-scrollbar flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-        >
+        <div className="soridraw-musicnote-folder-header flex min-h-7 items-center gap-2 px-2">
+          <h3 className="soridraw-musicnote-folder-heading text-sm font-bold text-[#FFC1BC]/80 tracking-wide">
+            {isShared ? '공유 받은 노트' : '나의 노트폴더'}
+          </h3>
+          <button
+            type="button"
+            onClick={() => handleAddMusicNoteFolder(mode)}
+            aria-label={isShared ? '공유 받은 노트 폴더 추가' : '나의 노트폴더 추가'}
+            className="soridraw-musicnote-folder-add inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-secondary)] p-0 text-white/55 shadow-btn transition-all hover:bg-white/5 hover:text-white"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            className="soridraw-folder-scroll-arrow shrink-0"
+            aria-label="노트 폴더 왼쪽으로 이동"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: -220, behavior: 'smooth' });
+            }}
+          ><span aria-hidden="true">◀</span></button>
+          <div
+            ref={(element) => { musicNoteFolderBarRefs.current[mode] = element; }}
+            className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+          >
           {folders.map((folder) => {
             const dragKey = getMusicNoteFolderDragKey(mode, folder.id);
             const isDraggingFolder = musicNoteFolderDragging?.mode === mode && musicNoteFolderDragging.folderId === folder.id;
@@ -7052,13 +7073,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => handleAddMusicNoteFolder(mode)}
-            className="soridraw-musicnote-folder-add shrink-0 px-3 py-2 rounded-xl text-sm font-bold transition-all bg-[var(--bg-secondary)] text-white/40 hover:bg-white/5 hover:text-white flex items-center gap-1 shadow-btn"
-          >
-            <span className="text-lg font-light leading-none">+</span>
-          </button>
           {(() => {
             const activeFolder = folders.find((folder) => folder.id === selectedId);
             if (!activeFolder || activeFolder.isDefault || activeFolder.id === 'default') return null;
@@ -7081,6 +7095,17 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               </div>
             );
           })()}
+          </div>
+          <button
+            type="button"
+            className="soridraw-folder-scroll-arrow shrink-0"
+            aria-label="노트 폴더 오른쪽으로 이동"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: 220, behavior: 'smooth' });
+            }}
+          ><span aria-hidden="true">▶</span></button>
         </div>
       </div>
     );

@@ -101,7 +101,9 @@ import {
 import { getResolvedGenre, resolveKeywordsForDisplay, getKeywordMeta } from '../lib/songUtils';
 import { matchesStoredSongSearch } from '../lib/songMetadataSearch';
 import { USER_PROFILE_CACHE_EVENT, readUserProfileCache, writeUserProfileCache } from '../lib/userProfileCache';
-import { getMusicNoteDetailSourceVersion, getOrLoadMusicNoteDetail, patchMusicNoteDetailCache } from '../lib/musicNoteDetailCache';
+import { getMusicNoteDetailSourceVersion, getOrLoadMusicNoteDetail, getOrLoadMusicNoteOriginalRecipe456, patchMusicNoteDetailCache } from '../lib/musicNoteDetailCache';
+import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
+import { resolveMusicNoteNextSongRecipe, mergeMusicNoteNextSongClickRecipe455, resolveStoredAuthoredLyricDraft, recoverLinkedSunoOriginalDirectInputs } from '../lib/musicNoteNextSongRecipe';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
 import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, writeMusicNoteDetailDraft } from '../lib/musicNoteDetailDraft';
 import { flushSoridrawPageSync, registerPageSyncHandler } from '../lib/pageSyncCoordinator';
@@ -5287,34 +5289,55 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       // ignore transient UI cleanup failures
     }
 
+    // Click-only exact original was already merged with version-compatible
+    // durable edits. Re-resolving it would refill explicit canonical null/[]
+    // from old requestPayload, silently undoing a user's cleared settings.
+    const exactRecipeVerified462 = song?.__musicNoteNextSongOriginalVerified462 === true
+      && song?.appliedKeywords && typeof song.appliedKeywords === 'object'
+      && !Array.isArray(song.appliedKeywords);
+    const resolvedRecipe = exactRecipeVerified462
+      ? song.appliedKeywords
+      : resolveMusicNoteNextSongRecipe(song);
+    const normalizedSong = { ...song, appliedKeywords: resolvedRecipe };
+    const authoredLyrics = resolveStoredAuthoredLyricDraft(resolvedRecipe);
     const pendingKeywords = {
-      ...song.appliedKeywords,
-      genre: getSongGenreValues(song),
-      subGenre: getSongSubGenreValues(song),
-      mood: getSongMoodValues(song),
-      theme: getSongThemeValues(song),
-      situation: song.appliedKeywords?.situation,
-      situationSummary: getSongSituationSummary(song),
-      style: getSongStyleValues(song),
-      instrumentSound: getSongInstrumentSoundValues(song),
-      tempo: song.appliedKeywords?.tempo ?? null,
-      lyricsLength: song.appliedKeywords?.lyricsLength ?? 'normal',
-      maleCount: song.appliedKeywords?.maleCount ?? 0,
-      femaleCount: song.appliedKeywords?.femaleCount ?? 0,
-      rapEnabled: song.appliedKeywords?.rapEnabled ?? false,
-      isKoreanEnglishMix: song.appliedKeywords?.isKoreanEnglishMix ?? false,
-      vocal: song.appliedKeywords?.vocal ?? null,
-      kpopMode: song.appliedKeywords?.kpopMode ?? 0,
-      citypopMode: song.appliedKeywords?.citypopMode ?? 0,
-      songStructure: song.appliedKeywords?.songStructure ?? '2',
-      customStructure: song.appliedKeywords?.customStructure ?? [],
-      userInput: song.appliedKeywords?.userInput ?? song.userInput ?? (song as any).commandInput ?? (song as any).directInput ?? (song as any).customPrompt ?? '',
-      lyricDraft: '',
-      isLyricMode: false,
+      ...resolvedRecipe,
+      // The display helper may infer a genre from the generated [Genre]
+      // prompt. On an exact original, an explicit empty/null genre is a
+      // deliberate setting and must not become an inferred new command.
+      genre: exactRecipeVerified462 && (resolvedRecipe.genre === null
+        || (Array.isArray(resolvedRecipe.genre) && resolvedRecipe.genre.length === 0))
+        ? [] : getSongGenreValues(normalizedSong),
+      subGenre: getSongSubGenreValues(normalizedSong),
+      mood: getSongMoodValues(normalizedSong),
+      theme: getSongThemeValues(normalizedSong),
+      situation: resolvedRecipe.situation,
+      situationSummary: getSongSituationSummary(normalizedSong),
+      style: getSongStyleValues(normalizedSong),
+      instrumentSound: getSongInstrumentSoundValues(normalizedSong),
+      tempo: resolvedRecipe.tempo ?? null,
+      lyricsLength: resolvedRecipe.lyricsLength ?? 'normal',
+      maleCount: resolvedRecipe.maleCount ?? 0,
+      femaleCount: resolvedRecipe.femaleCount ?? 0,
+      rapEnabled: resolvedRecipe.rapEnabled ?? false,
+      isKoreanEnglishMix: resolvedRecipe.isKoreanEnglishMix ?? false,
+      vocal: resolvedRecipe.vocal ?? null,
+      kpopMode: resolvedRecipe.kpopMode ?? 0,
+      citypopMode: resolvedRecipe.citypopMode ?? 0,
+      songStructure: resolvedRecipe.songStructure ?? '2',
+      customStructure: resolvedRecipe.customStructure ?? [],
+      userInput: String(resolvedRecipe.userInput ?? ''),
+      // Only the original Direct Lyrics draft may be reapplied. Never copy
+      // finished lyrics, regenerated lyrics or the displayed result text.
+      lyricDraft: authoredLyrics.lyricDraft,
+      isLyricMode: authoredLyrics.isLyricMode,
+      lyricMode: authoredLyrics.lyricMode,
     };
     const serialized = JSON.stringify(pendingKeywords);
-    sessionStorage.setItem('pendingAppliedKeywords', serialized);
-    localStorage.setItem('pendingAppliedKeywordsBackup', serialized);
+    // app468: a full browser store must not block the click-to-Studio handoff.
+    // Keep the exact selected recipe in same-tab memory as well as best-effort
+    // legacy session/local storage; do not clear unrelated user data.
+    stageNextSongKeywords(serialized);
     setSelectedSong(null);
     setActiveFavoriteMenuId(null);
 
@@ -6359,7 +6382,17 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     }
   };
 
-  const hydrateCatalogFavorite = async (song: any): Promise<any> => {
+  type NextSongOriginalFailure = 'login' | 'source-id' | 'missing' | 'owner' | 'network' | 'permission' | 'unknown';
+  const musicNoteOriginalErrorCode = (error: unknown): string =>
+    String((error as { code?: unknown } | null)?.code || '').toLowerCase().replace(/^firestore\//, '');
+  const isTransientMusicNoteOriginalError = (error: unknown): boolean =>
+    ['unavailable', 'deadline-exceeded', 'network-request-failed'].includes(musicNoteOriginalErrorCode(error));
+
+  const nextSongOriginalFailureRef = useRef<NextSongOriginalFailure>('unknown');
+  const hydrateCatalogFavorite = async (song: any, requireStoredRecipe = false): Promise<any> => {
+    const reportOriginalFailure = (reason: NextSongOriginalFailure): void => {
+      if (requireStoredRecipe) nextSongOriginalFailureRef.current = reason;
+    };
     // app267 — shared-note rows are also compact Catalog summaries. Their full
     // lyrics/prompt stay in the canonical favorites document, so hydrate exactly
     // that one document on explicit detail open. Page entry remains Catalog-only.
@@ -6373,21 +6406,117 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         !String(song?.prompt || '').trim()
         || !String(song?.lyrics?.korean || song?.lyrics?.english || song?.lyrics?.foreign || '').trim()
       );
-    if ((!song?.__catalogSummary && !legacySharedNoteNeedsHydration273) || !user?.uid || isMusicNoteSharedView) return song;
+    if (requireStoredRecipe && !user?.uid && !isMusicNoteSharedView) {
+      reportOriginalFailure?.('login');
+      return null;
+    }
+    if ((!requireStoredRecipe && !song?.__catalogSummary && !legacySharedNoteNeedsHydration273) || !user?.uid || isMusicNoteSharedView) return song;
     const sourceId = getFavoriteDocumentId(song);
-    if (!sourceId) return song;
+    if (!sourceId) {
+      if (requireStoredRecipe) reportOriginalFailure?.('source-id');
+      return requireStoredRecipe ? null : song;
+    }
     const sourceVersion = getMusicNoteDetailSourceVersion(song);
     try {
-      const detail = await getOrLoadMusicNoteDetail({
-        uid: user.uid,
-        sourceId,
-        sourceVersion,
-        loader: async () => {
-          const snapshot = await getDoc(doc(db, 'favorites', sourceId));
-          return snapshot.exists() ? (snapshot.data() || {}) : null;
-        },
-      });
-      if (!detail) return song;
+      const detail = await (requireStoredRecipe
+        ? getOrLoadMusicNoteOriginalRecipe456({
+            uid: user.uid,
+            sourceId,
+            sourceVersion,
+            // Only an explicit Next Song click verifies this exact owned
+            // original document. Old same-version detail cache is insufficient.
+            loader: async () => {
+              const sourceRef = doc(db, 'favorites', sourceId);
+              let snapshot;
+              try {
+                snapshot = await getDocFromServer(sourceRef);
+              } catch (error) {
+                // Retry once only for a transient server/network failure on
+                // an explicit user click. Never trust a stale cache instead.
+                if (!isTransientMusicNoteOriginalError(error)) throw error;
+                snapshot = await getDocFromServer(sourceRef);
+              }
+              if (!snapshot.exists()) {
+                reportOriginalFailure?.('missing');
+                return null;
+              }
+              const original = snapshot.data() || {};
+              const ownerUid = String((original as any).uid || (original as any).ownerUid || '').trim();
+              if (ownerUid && ownerUid !== user.uid) {
+                reportOriginalFailure?.('owner');
+                return null;
+              }
+              return original;
+            },
+          })
+        : getOrLoadMusicNoteDetail({
+            uid: user.uid,
+            sourceId,
+            sourceVersion,
+            loader: async () => {
+              const snapshot = await getDoc(doc(db, 'favorites', sourceId));
+              return snapshot.exists() ? (snapshot.data() || {}) : null;
+            },
+          }));
+      if (!detail) return requireStoredRecipe ? null : song;
+      if (requireStoredRecipe) {
+        // Old rows can be shown as full local cards while their persisted
+        // requestPayload command exists only in the original one-song document.
+        // Explicit Next Song is the only path that requests this exact detail.
+        // Keep newer per-device visible data and explicitly stored commands;
+        // fill missing historical recipe fields from the original, never from
+        // generated prompt/lyrics.
+        const pendingDraft = await readMusicNoteDetailDraft(user.uid, sourceId);
+        const originalVersion = getMusicNoteDetailSourceVersion(detail);
+        const pendingBase = Number(pendingDraft?.baseVersion || 0);
+        // Only a durable pending edit known to be based on this original can
+        // override it. A stale same-device draft is not proof of newer truth.
+        const verifiedPendingUpdates = !(pendingDraft as any)?.storageConflict && pendingDraft?.updates && (
+          (originalVersion > 0 && pendingBase > 0 && pendingBase >= originalVersion)
+          || (originalVersion <= 0 && pendingBase <= 0)
+        ) ? pendingDraft.updates : null;
+        const mergedRecipe = mergeMusicNoteNextSongClickRecipe455(song, detail, verifiedPendingUpdates);
+        let recoveredRecipe = mergedRecipe;
+        // Old Music API tracks (including April 2026 records) may retain
+        // authored text in requestPayload.appliedKeywords even when a later
+        // favorite summary has lost it. Query ONLY the explicitly linked own
+        // Suno track after this user clicked Next Song. Never search by title,
+        // task ID, or generated lyrics; missing links stay partial.
+        const linkedTrackId = String((detail as any).sourceTrackId || (detail as any).trackId || '').trim();
+        const needsOriginalText = !String(mergedRecipe.userInput || '').trim()
+          || (!String(mergedRecipe.lyricDraft || '').trim() && mergedRecipe.isLyricMode !== false);
+        if (needsOriginalText && !isSharedMusicNoteItem(song)
+            && linkedTrackId && linkedTrackId.length <= 240
+            && !linkedTrackId.includes('/') && !linkedTrackId.includes('\\')) {
+          try {
+            const linkedSnapshot = await getDocFromServer(
+              doc(db, 'suno_tracks', user.uid, 'tracks', linkedTrackId)
+            );
+            if (linkedSnapshot.exists()) {
+              const linkedOriginal = linkedSnapshot.data() || {};
+              const linkedOwner = String((linkedOriginal as any).ownerUid || (linkedOriginal as any).uid || '').trim();
+              if (!linkedOwner || linkedOwner === user.uid) {
+                recoveredRecipe = recoverLinkedSunoOriginalDirectInputs(
+                  detail, linkedOriginal, mergedRecipe, verifiedPendingUpdates,
+                );
+              }
+            }
+          } catch (error) {
+            // Exact linked source may no longer exist. Existing favorite
+            // settings still apply; no fallback scan or speculative rewrite.
+            console.warn('Music Note linked historical original unavailable:', error);
+          }
+        }
+        return {
+          ...song,
+          __musicNoteNextSongOriginalVerified462: true,
+          appliedKeywords: recoveredRecipe,
+          requestPayload: song?.requestPayload ?? detail.requestPayload,
+          id: sourceId,
+          firestoreId: sourceId,
+          __catalogSummary: false,
+        };
+      }
       return {
         ...song,
         ...detail,
@@ -6397,8 +6526,42 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       };
     } catch (error) {
       console.warn('music note detail hydration failed:', error);
-      return song;
+      if (requireStoredRecipe) {
+        const code = musicNoteOriginalErrorCode(error);
+        reportOriginalFailure?.(
+          isTransientMusicNoteOriginalError(error) ? 'network'
+          : code === 'permission-denied' || code === 'unauthenticated' ? 'permission' : 'unknown'
+        );
+      }
+      return requireStoredRecipe ? null : song;
     }
+  };
+
+  // Owned Music Note actions must not silently apply stale cache on offline,
+  // missing or mismatched canonical original. Shared views are explicitly
+  // different: they only have their already shared recipe and no owned doc.
+  const applyStoredRecipeToNext = async (song: any) => {
+    if (isMusicNoteSharedView) {
+      applyKeywordsToNext(song);
+      return;
+    }
+    nextSongOriginalFailureRef.current = 'unknown';
+    const hydrated = await hydrateCatalogFavorite(song, true);
+    if (hydrated?.__musicNoteNextSongOriginalVerified462 !== true) {
+      const failureReason = nextSongOriginalFailureRef.current;
+      const message: Record<NextSongOriginalFailure, string> = {
+        login: '로그인 상태를 확인한 뒤 다시 시도해주세요.',
+        'source-id': '이 곡의 원본 연결 ID가 없어 설정을 불러올 수 없습니다.',
+        missing: '이 곡의 원본 문서를 찾지 못했습니다. 설정 복구 확인이 필요합니다.',
+        owner: '원본 곡의 소유자가 현재 계정과 일치하지 않습니다.',
+        network: '원본 확인 중 연결이 불안정했습니다. 잠시 후 다시 시도해주세요.',
+        permission: '원본 설정 접근 권한을 확인하지 못했습니다. 로그인 상태를 확인해주세요.',
+        unknown: '원본 설정을 확인하지 못했습니다. 다시 시도해주세요.',
+      };
+      showFavoriteToast(message[failureReason]);
+      return;
+    }
+    applyKeywordsToNext(hydrated);
   };
 
   const openFavoriteDetail = async (song: any) => {
@@ -6559,7 +6722,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     }
 
     if (action === 'apply') {
-      void hydrateCatalogFavorite(song).then((hydrated) => applyKeywordsToNext(hydrated));
+      void applyStoredRecipeToNext(song);
       return;
     }
 
@@ -9389,7 +9552,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <div className="-mt-1 flex shrink-0 items-center gap-2">
                       {!isEditing && (
                         <button
-                          onClick={() => applyKeywordsToNext(selectedSong)}
+                          onClick={() => { void applyStoredRecipeToNext(selectedSong); }}
                           onMouseEnter={() => onHover({ id: 'popup-apply-next', label: '다음 곡에 적용', description: '이 곡의 모든 설정을 다음 곡 생성에 적용합니다.' })}
                           onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                           onTouchStart={() => onLongPressStart({ id: 'popup-apply-next', label: '다음 곡에 적용', description: '이 곡의 모든 설정을 다음 곡 생성에 적용합니다.' })}

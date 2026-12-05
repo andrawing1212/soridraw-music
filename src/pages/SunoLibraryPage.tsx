@@ -7563,11 +7563,26 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             
             {libraryViewMode === 'playlist' && (
             <div className="space-y-3">
-              <h3 className="soridraw-library-folder-heading text-sm font-bold text-white/50 px-2 uppercase tracking-wider">나의 플레이리스트</h3>
-              <div
-                ref={(element) => { playlistBarRefs.current.normal = element; }}
-                className="soridraw-folder-drag-scrollbar flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-              >
+              <div className="soridraw-library-folder-header flex min-h-7 items-center gap-2 px-2">
+                <h3 className="soridraw-library-folder-heading text-sm font-bold text-[#D8CCFF] uppercase tracking-wider">나의 플레이리스트</h3>
+                <button
+                  type="button"
+                  onClick={() => handleAddPlaylist('normal')}
+                  aria-label="나의 플레이리스트 폴더 추가"
+                  className="soridraw-library-folder-add inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-secondary)] p-0 text-white/55 shadow-btn transition-all hover:bg-white/5 hover:text-white"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
+                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 왼쪽으로 이동"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
+                  <span aria-hidden="true">◀</span>
+                </button>
+                <div
+                  ref={(element) => { playlistBarRefs.current.normal = element; }}
+                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+                >
                 {visibleNormalPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('normal', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleNormalPlaylists[0]?.id;
@@ -7618,24 +7633,39 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                     </button>
                   );
                 })}
-                <button 
-                  onClick={() => handleAddPlaylist('normal')}
-                  className="soridraw-library-folder-add shrink-0 px-3 py-2 rounded-xl text-sm font-bold transition-all bg-[var(--bg-secondary)] text-white/40 hover:bg-white/5 hover:text-white flex items-center gap-1 shadow-btn"
-                >
-                  <span className="text-lg font-light leading-none">+</span>
-                </button>
                 {renderActivePlaylistManageButtons('normal')}
+                </div>
+                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 오른쪽으로 이동"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
+                  <span aria-hidden="true">▶</span>
+                </button>
               </div>
             </div>
             )}
 
             {libraryViewMode === 'sharedPlaylist' && (
             <div className="space-y-3">
-              <h3 className="soridraw-library-folder-heading text-sm font-bold text-white/50 px-2 uppercase tracking-wider">공유 받은 곡</h3>
-              <div
-                ref={(element) => { playlistBarRefs.current.shared = element; }}
-                className="soridraw-folder-drag-scrollbar flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-              >
+              <div className="soridraw-library-folder-header flex min-h-7 items-center gap-2 px-2">
+                <h3 className="soridraw-library-folder-heading text-sm font-bold text-[#D8CCFF] uppercase tracking-wider">공유 받은 곡</h3>
+                <button
+                  type="button"
+                  onClick={() => handleAddPlaylist('shared')}
+                  aria-label="공유 받은 곡 폴더 추가"
+                  className="soridraw-library-folder-add inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-secondary)] p-0 text-white/55 shadow-btn transition-all hover:bg-white/5 hover:text-white"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
+                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 왼쪽으로 이동"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
+                  <span aria-hidden="true">◀</span>
+                </button>
+                <div
+                  ref={(element) => { playlistBarRefs.current.shared = element; }}
+                  data-soridraw-folder-section="shared"
+                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+                >
                 {visibleSharedPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('shared', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleSharedPlaylists[0]?.id;
@@ -7687,13 +7717,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                     </button>
                   );
                 })}
-                <button 
-                  onClick={() => handleAddPlaylist('shared')}
-                  className="soridraw-library-folder-add shrink-0 px-3 py-2 rounded-xl text-sm font-bold transition-all bg-[var(--bg-secondary)] text-white/40 hover:bg-white/5 hover:text-white flex items-center gap-1 shadow-btn"
-                >
-                  <span className="text-lg font-light leading-none">+</span>
-                </button>
                 {renderActivePlaylistManageButtons('shared')}
+                </div>
+                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 오른쪽으로 이동"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
+                  <span aria-hidden="true">▶</span>
+                </button>
               </div>
             </div>
             )}

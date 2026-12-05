@@ -6287,6 +6287,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <button
                     key={opt.value}
                     onClick={() => setWorkspaceColorFilter(opt.value)}
+                    aria-pressed={workspaceColorFilter === opt.value}
+                    data-soridraw-filter-dot="true"
                     className="group flex h-7 w-7 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
                   >
                     <div
@@ -6310,7 +6312,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 {showLibraryFilterPopup && (
                   <div
                     data-floating-menu="true"
-                    className="absolute right-0 top-[52px] z-[120] w-[210px] overflow-hidden rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
+                    className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[210px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                     onClick={(event) => event.stopPropagation()}
                   >
                     {(['all', 'completed', 'favorite', 'public', 'private', 'trash'] as const).map((f) => (
@@ -6352,6 +6354,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <button
                     key={opt.value}
                     onClick={() => setPlaylistColorFilter(opt.value)}
+                    aria-pressed={playlistColorFilter === opt.value}
+                    data-soridraw-filter-dot="true"
                     className="group flex h-7 w-7 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
                   >
                     <div
@@ -6375,7 +6379,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 {showLibraryFilterPopup && (
                   <div
                     data-floating-menu="true"
-                    className="absolute right-0 top-[52px] z-[120] w-[220px] overflow-hidden rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
+                    className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[220px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                     onClick={(event) => event.stopPropagation()}
                   >
                     <p className="px-3 pb-1 pt-1 text-[10px] font-black uppercase tracking-[0.12em] text-white/30">정렬</p>

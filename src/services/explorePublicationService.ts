@@ -718,6 +718,59 @@ export const getExploreMusicNotePublicationState = async (
   };
 };
 
+// Explicit public-settings dialog: the user actually requested publication.
+// Preserve the established title + publication options behavior separately.
+export const publishExploreMusicNoteTitleAndOptions428 = async (
+  user: User,
+  sourceId: string,
+  currentState: ExploreMusicNotePublicationState,
+): Promise<ExploreMusicNotePublicationState> => {
+  const normalizedSourceId = String(sourceId || '').trim();
+  if (!normalizedSourceId) {
+    throw new ExploreApiError('SOURCE_ID_REQUIRED', '뮤직노트 원본 ID를 확인하지 못했습니다.');
+  }
+  if (currentState.status !== 'public' || !currentState.registered) {
+    return { ...currentState };
+  }
+
+  // app428: detail edits become public metadata only after the existing
+  // canonical Music Note save settles. Reuse the one-track semantic publication
+  // path so title/genre/search/share projections update without per-keystroke
+  // writes or Feed/profile scans.
+  const payload = await requestExplore(user, '/v1/publications', {
+    method: 'POST',
+    body: JSON.stringify({
+      sourceType: 'music_note',
+      sourceId: normalizedSourceId,
+      allowNextSongApply: currentState.allowNextSongApply,
+      allowFollowerSave: currentState.allowFollowerSave,
+      profilePinned: currentState.profilePinned,
+    }),
+  });
+  const data = payload?.data || {};
+  const nextState: ExploreMusicNotePublicationState = {
+    status: 'public',
+    trackId: String(data?.trackId || currentState.trackId || getMusicNoteTrackId(user.uid, normalizedSourceId)),
+    registered: true,
+    allowNextSongApply: Boolean(data?.allowNextSongApply ?? currentState.allowNextSongApply),
+    allowFollowerSave: Boolean(data?.allowFollowerSave ?? currentState.allowFollowerSave),
+    profilePinned: Boolean(data?.profilePinned ?? currentState.profilePinned),
+  };
+
+  patchPublicationStateBySourceId(user.uid, normalizedSourceId, nextState);
+  if (data?.snapshotItem && typeof data.snapshotItem === 'object' && !Array.isArray(data.snapshotItem)) {
+    upsertExploreFeedSessionCacheRow(nextState.trackId, data.snapshotItem as Record<string, unknown>);
+    upsertExplorePublicProfileFirstViewTrack(user.uid, data.snapshotItem as Record<string, unknown>);
+  }
+  await publishPublicationSyncBestEffort(
+    user.uid,
+    normalizedSourceId,
+    nextState,
+    data?.snapshotItem,
+  );
+  return { ...nextState };
+};
+
 export const refreshExploreMusicNotePublicationSource = async (
   user: User,
   sourceId: string,

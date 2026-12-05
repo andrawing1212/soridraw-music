@@ -39,6 +39,9 @@ type Props = {
   onClose: () => void;
   recentHistory?: readonly unknown[];
   onOpenRecentSong?: (noticeId: string) => boolean;
+  // Generation-complete notices already have one owner (StudioCreationNotifications).
+  // Keep them out of this panel unless the integration makes the panel that owner.
+  showCreationSection?: boolean;
 };
 
 const TYPES: Array<{ key: NotificationCategory; label: string; detail: string }> = [
@@ -121,7 +124,7 @@ const validInternalSharePath = (path: string | undefined): string | null => {
   return path;
 };
 
-export default function NotificationPanel({ open, anchorRef, onClose, recentHistory: suppliedRecentHistory = [], onOpenRecentSong }: Props) {
+export default function NotificationPanel({ open, anchorRef, onClose, recentHistory: suppliedRecentHistory = [], onOpenRecentSong, showCreationSection = false }: Props) {
   const navigate = useNavigate();
   const location=useLocation();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -302,7 +305,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   const visualExample = isNotificationVisualPreview();
   // Keep real local generation history when the authenticated inbox is enabled.
   // The server inbox carries social/admin records, not the Recent metadata log.
-  const localGenerationEnabled = visualExample || NOTIFICATION_INBOX_ENABLED_004;
+  const localGenerationEnabled = showCreationSection && (visualExample || NOTIFICATION_INBOX_ENABLED_004);
   // PREVIEW-only genuine creation history: derived from the already-loaded
   // account's Recent Studio snapshot, never from an extra remote query.
   // Shared social/administrator notification delivery remains disabled.
@@ -354,8 +357,9 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
       ? (remoteInbox.uid===uid ? [...remoteInbox.items,...localCompletions] : [...localCompletions])
       : [...localCompletions];
     // Real inbox only, including during initial loading, empty tabs and errors.
-    return collapseRepeatedFollowNoticesByActor554(genuineRows).filter(row=>!isPreviewSample(row));
-  },[visualExample,localCompletions,remoteInbox,uid]);
+    return collapseRepeatedFollowNoticesByActor554(genuineRows).filter(row=>
+      !isPreviewSample(row) && (showCreationSection || row.category!=='complete'));
+  },[visualExample,localCompletions,remoteInbox,uid,showCreationSection]);
   const rows=useMemo(()=>allRows.filter(row=>
     notificationSectionFor(row.category)===activeSection),[allRows,activeSection]);
   const [noteMediaVersion,setNoteMediaVersion]=useState(0);
@@ -425,7 +429,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   }, [open, uid, rows, settingsOpen, recentHistory, noteMediaVersion, localNoteCatalog, activeSection]);
 
   const {dots,acknowledge,unseenCreationIds}=useNotificationDots017(
-    uid,recentHistory,remoteInbox.uid===uid?remoteInbox.items:[],effectivePreferences);
+    uid,recentHistory,remoteInbox.uid===uid?remoteInbox.items:[],effectivePreferences,{includeCreation:showCreationSection});
   // Keep creation indicators visible for the entire viewing session. Mark
   // only creation rows actually shown in this panel, once it closes/unmounts.
   const viewedCreations=useRef(new Map<string,InboxNotification>());
@@ -619,7 +623,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
               disabled={accountSyncLocked} label="전체 알림" />
           </label>
           <div className="soridraw-notification-settings-divider" aria-hidden="true" />
-          {TYPES.map((item) => (
+          {TYPES.filter(item => showCreationSection || item.key !== 'complete').map((item) => (
             <label key={item.key}
               className={`soridraw-notification-setting-row${masterEnabled && !accountSyncLocked ? '' : ' is-disabled'}`}
               aria-disabled={!masterEnabled || accountSyncLocked}>
@@ -643,7 +647,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
             ['activity','활동·소식'],
             ['creation','생성 기록'],
             ['announcement','공지'],
-          ] as const).map(([section,label])=>(
+          ] as const).filter(([section])=>showCreationSection||section!=='creation').map(([section,label])=>(
             <button key={section} type="button"
               className={`soridraw-notification-tab${activeSection===section?' is-active':''}`}
               aria-pressed={activeSection===section}

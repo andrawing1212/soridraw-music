@@ -10,7 +10,10 @@ import {NOTIFICATION_DOT_EVENT_017,notificationSeenKey017,
 // Hook subscribes only to local changes. No polling or network reads.
 export function useNotificationDots017(uid:string,recentHistory:readonly unknown[]=[],
  remoteItems:readonly InboxNotification[]=[],
- remoteSettings?:({master:boolean}&NotificationPreferences)|null){
+ remoteSettings?:({master:boolean}&NotificationPreferences)|null,
+ // Completion notices have a single owner; include them only when this
+ // panel is that owner, so the same creation never shows two pink dots.
+ {includeCreation=false}:{includeCreation?:boolean}={}){
  const [version,refreshVersion]=useState(0);
  useEffect(()=>{
   if(!uid||typeof window==='undefined')return;
@@ -30,11 +33,11 @@ export function useNotificationDots017(uid:string,recentHistory:readonly unknown
   };
  },[uid]);
  const rows=useMemo(()=>uid?[
-  ...remoteItems,
-  ...((isNotificationVisualPreview() || NOTIFICATION_INBOX_ENABLED_004)?mergeCompletedGenerationNotices016(
+  ...remoteItems.filter(row=>includeCreation||row.category!=='complete'),
+  ...(includeCreation&&(isNotificationVisualPreview() || NOTIFICATION_INBOX_ENABLED_004)?mergeCompletedGenerationNotices016(
    projectCompletedExistingGenerations004(recentHistory),
    readCompletedGenerationLog016(uid)):[]),
- ]:[],[uid,remoteItems,recentHistory,version]);
+ ]:[],[uid,remoteItems,recentHistory,version,includeCreation]);
  const preferences=useMemo(()=>{
   if(remoteSettings)return remoteSettings;
   const p=readNotificationPreferences(uid);

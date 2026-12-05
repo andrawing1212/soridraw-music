@@ -4473,6 +4473,130 @@ updates: draft.updates,
     event.stopPropagation();
   };
 
+  // Music Note keyword arrows are visual controls only. A single held control
+  // scrolls continuously via rAF; no React state, observer per row, or server I/O.
+  const keywordScrollHoldRef = useRef<{
+    button: HTMLButtonElement;
+    strip: HTMLElement;
+    pointerId: number;
+    direction: -1 | 1;
+    maxScroll: number;
+    lastFrameAt: number;
+    frameId: number | null;
+  } | null>(null);
+  const keywordScrollRefreshFrameRef = useRef<number | null>(null);
+  // A held arrow can reach an edge before pointer-up. Keep its originating
+  // pointer marked until the synthetic click has crossed the card boundary.
+  const keywordNavClickPointerRef = useRef<number | null>(null);
+  const keywordNavClickTimerRef = useRef<number | null>(null);
+  const scheduleKeywordNavClickGuardClear = useCallback((pointerId: number) => {
+    if (keywordNavClickPointerRef.current !== pointerId) return;
+    if (keywordNavClickTimerRef.current !== null) window.clearTimeout(keywordNavClickTimerRef.current);
+    keywordNavClickTimerRef.current = window.setTimeout(() => {
+      if (keywordNavClickPointerRef.current === pointerId) keywordNavClickPointerRef.current = null;
+      keywordNavClickTimerRef.current = null;
+    }, 0);
+  }, []);
+
+  const refreshFavoriteKeywordArrows = useCallback((strip: HTMLElement) => {
+    const host = strip.parentElement;
+    if (!host) return;
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const canLeft = maxScroll > 1 && strip.scrollLeft > 1;
+    const canRight = maxScroll > 1 && strip.scrollLeft < maxScroll - 1;
+    const left = host.querySelector<HTMLButtonElement>('.soridraw-musicnote-keyword-nav--left');
+    const right = host.querySelector<HTMLButtonElement>('.soridraw-musicnote-keyword-nav--right');
+    // The active button stays mounted through release, even at the scroll edge.
+    // Hiding it under a held pointer otherwise retargets click to the song card.
+    const heldButton = keywordScrollHoldRef.current?.button;
+    if (left && left !== heldButton && left.hidden !== !canLeft) left.hidden = !canLeft;
+    if (right && right !== heldButton && right.hidden !== !canRight) right.hidden = !canRight;
+  }, []);
+
+  const scheduleFavoriteKeywordArrowRefresh = useCallback(() => {
+    if (keywordScrollRefreshFrameRef.current !== null) return;
+    keywordScrollRefreshFrameRef.current = window.requestAnimationFrame(() => {
+      keywordScrollRefreshFrameRef.current = null;
+      document.querySelectorAll<HTMLElement>('.soridraw-musicnote-keyword-scroll > .soridraw-musicnote-song-keywords')
+        .forEach(refreshFavoriteKeywordArrows);
+    });
+  }, [refreshFavoriteKeywordArrows]);
+
+  const attachFavoriteKeywordScrollStrip = useCallback((element: HTMLDivElement | null) => {
+    if (element) scheduleFavoriteKeywordArrowRefresh();
+  }, [scheduleFavoriteKeywordArrowRefresh]);
+
+  const stopFavoriteKeywordArrowHold = useCallback((pointerId?: number) => {
+    const hold = keywordScrollHoldRef.current;
+    if (!hold || (pointerId !== undefined && hold.pointerId !== pointerId)) return;
+    keywordScrollHoldRef.current = null;
+    if (hold.frameId !== null) window.cancelAnimationFrame(hold.frameId);
+    if (hold.pointerId >= 0) {
+      try {
+        if (hold.button.hasPointerCapture(hold.pointerId)) hold.button.releasePointerCapture(hold.pointerId);
+      } catch { /* Capture can already have ended on pointer-up or hidden arrow. */ }
+    }
+    refreshFavoriteKeywordArrows(hold.strip);
+  }, [refreshFavoriteKeywordArrows]);
+
+  const startFavoriteKeywordArrowHold = useCallback((button: HTMLButtonElement, direction: -1 | 1, pointerId: number) => {
+    stopFavoriteKeywordArrowHold();
+    const strip = button.parentElement?.querySelector<HTMLElement>('.soridraw-musicnote-song-keywords');
+    if (!strip) return;
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    if (maxScroll <= 1 || (direction < 0 ? strip.scrollLeft <= 1 : strip.scrollLeft >= maxScroll - 1)) {
+      refreshFavoriteKeywordArrows(strip);
+      return;
+    }
+    const hold = { button, strip, pointerId, direction, maxScroll, lastFrameAt: 0, frameId: null as number | null };
+    keywordScrollHoldRef.current = hold;
+    if (pointerId >= 0) {
+      try { button.setPointerCapture(pointerId); } catch { /* Capture may be unavailable; window pointer-up also stops. */ }
+    }
+    const tick = (now: number) => {
+      if (keywordScrollHoldRef.current !== hold) return;
+      const elapsed = hold.lastFrameAt ? Math.min(120, Math.max(0, now - hold.lastFrameAt)) : 0;
+      hold.lastFrameAt = now;
+      // Exact time-based speed, independent of click frequency or rAF frame rate.
+      if (elapsed > 0) {
+        strip.scrollLeft = Math.max(0, Math.min(maxScroll, strip.scrollLeft + direction * 280 * elapsed / 1000));
+      }
+      if ((direction < 0 && strip.scrollLeft <= 1) || (direction > 0 && strip.scrollLeft >= maxScroll - 1)) {
+        // End scrolling, not the pointer hold; release owns button hiding.
+        hold.frameId = null;
+        return;
+      }
+      hold.frameId = window.requestAnimationFrame(tick);
+    };
+    hold.frameId = window.requestAnimationFrame(tick);
+  }, [refreshFavoriteKeywordArrows, stopFavoriteKeywordArrowHold]);
+
+  useEffect(() => {
+    const stopOnBlur = () => stopFavoriteKeywordArrowHold();
+    const stopOnWindowPointerUp = (event: PointerEvent) => {
+      stopFavoriteKeywordArrowHold(event.pointerId);
+      scheduleKeywordNavClickGuardClear(event.pointerId);
+    };
+    window.addEventListener('blur', stopOnBlur);
+    window.addEventListener('pointerup', stopOnWindowPointerUp);
+    window.addEventListener('pointercancel', stopOnWindowPointerUp);
+    window.addEventListener('resize', scheduleFavoriteKeywordArrowRefresh, { passive: true });
+    window.addEventListener('soridraw-split-drag-end', scheduleFavoriteKeywordArrowRefresh);
+    return () => {
+      stopFavoriteKeywordArrowHold();
+      if (keywordNavClickTimerRef.current !== null) window.clearTimeout(keywordNavClickTimerRef.current);
+      keywordNavClickPointerRef.current = null;
+      keywordNavClickTimerRef.current = null;
+      if (keywordScrollRefreshFrameRef.current !== null) window.cancelAnimationFrame(keywordScrollRefreshFrameRef.current);
+      keywordScrollRefreshFrameRef.current = null;
+      window.removeEventListener('blur', stopOnBlur);
+      window.removeEventListener('pointerup', stopOnWindowPointerUp);
+      window.removeEventListener('pointercancel', stopOnWindowPointerUp);
+      window.removeEventListener('resize', scheduleFavoriteKeywordArrowRefresh);
+      window.removeEventListener('soridraw-split-drag-end', scheduleFavoriteKeywordArrowRefresh);
+    };
+  }, [scheduleFavoriteKeywordArrowRefresh, scheduleKeywordNavClickGuardClear, stopFavoriteKeywordArrowHold]);
+
   const handleHorizontalListWheel = (event: React.WheelEvent<HTMLElement>) => {
     if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     event.currentTarget.scrollLeft += event.deltaY;
@@ -7261,6 +7385,78 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         }
         .favorite-mobile-title-strip:active { cursor: grabbing; }
         .favorite-mobile-title-strip::-webkit-scrollbar { display: none; }
+        /* Flat, stationary glyph controls outside the existing draggable strip. */
+        .soridraw-musicnote-keyword-scroll {
+          position: relative;
+          min-width: 0;
+          flex: 1 1 auto;
+          max-width: min(100%, 680px);
+        }
+        :root body #root .soridraw-app-root .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-keyword-scroll > .soridraw-musicnote-song-keywords {
+          width: 100% !important;
+          max-width: 100% !important;
+          padding-left: 17px !important;
+          padding-right: 17px !important;
+        }
+        .soridraw-musicnote-keyword-nav,
+        .soridraw-musicnote-keyword-nav:active {
+          position: absolute;
+          inset-block: 0;
+          top: 0 !important;
+          bottom: 0 !important;
+          z-index: 2;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 17px;
+          height: 100% !important;
+          min-height: 0 !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          transform: none !important;
+          translate: none !important;
+          border: 0 !important;
+          border-radius: 0 !important;
+          outline: 0;
+          box-shadow: none !important;
+          background: transparent !important;
+          background-image: none !important;
+          color: #fff !important;
+          font-size: 9px;
+          line-height: 1;
+          cursor: pointer;
+          touch-action: none;
+          user-select: none;
+        }
+        .soridraw-musicnote-keyword-nav:hover,
+        .soridraw-musicnote-keyword-nav:active { color: #fff !important; }
+        .soridraw-musicnote-keyword-nav:focus-visible { outline: 1px solid #ff7a72; }
+        .soridraw-musicnote-keyword-nav[hidden] { display: none !important; }
+        .soridraw-musicnote-keyword-nav--left { left: 0; }
+        .soridraw-musicnote-keyword-nav--right { right: 0; }
+        @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+          .soridraw-musicnote-keyword-nav { opacity: 0; pointer-events: none; }
+          .soridraw-musicnote-keyword-scroll:hover .soridraw-musicnote-keyword-nav:not([hidden]),
+          .soridraw-musicnote-keyword-scroll:focus-within .soridraw-musicnote-keyword-nav:not([hidden]) {
+            opacity: 1;
+            pointer-events: auto;
+          }
+        }
+        /* Music Note song-list mobile mode is determined by the actual page/pane,
+           not merely the window width. Keep state icons and title visible. */
+        @media (max-width: 767px) {
+          .soridraw-musicnote-keyword-scroll { display: none !important; }
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+        .soridraw-musicnote-keyword-scroll,
+        :root body #root .soridraw-app-root
+        .soridraw-studio-result-pane[data-pane-mode="mobile"]
+        .soridraw-musicnote-theme .soridraw-musicnote-keyword-scroll {
+          display: none !important;
+        }
+
       `}</style>
       {studioWorkspaceHeroHost
         ? createPortal(musicNotePageHeader, studioWorkspaceHeroHost)
@@ -7790,16 +7986,77 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                             </button>
                           </div>
                         )}
-                        <div
-                          className="soridraw-musicnote-song-keywords favorite-keyword-strip flex h-5 min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-md pr-2"
-                          onPointerDown={handleHorizontalListPointerDown}
-                          onPointerMove={handleHorizontalListPointerMove}
-                          onPointerUp={finishHorizontalListPointerDrag}
-                          onPointerCancel={finishHorizontalListPointerDrag}
-                          onClickCapture={consumeHorizontalListClick}
-                          onWheel={handleHorizontalListWheel}
+                        <div className="soridraw-musicnote-keyword-scroll min-w-0 flex-1"
+                          onMouseEnter={(event) => {
+                            const strip = event.currentTarget.querySelector<HTMLElement>('.soridraw-musicnote-song-keywords');
+                            if (strip) refreshFavoriteKeywordArrows(strip);
+                          }}
+                          onFocusCapture={(event) => {
+                            const strip = event.currentTarget.querySelector<HTMLElement>('.soridraw-musicnote-song-keywords');
+                            if (strip) refreshFavoriteKeywordArrows(strip);
+                          }}
                         >
-                          {renderFavoriteKeywordChips(song)}
+                          <div
+                            ref={attachFavoriteKeywordScrollStrip}
+                            className="soridraw-musicnote-song-keywords favorite-keyword-strip flex h-5 min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-md pr-2"
+                            onPointerDown={handleHorizontalListPointerDown}
+                            onPointerMove={handleHorizontalListPointerMove}
+                            onPointerUp={finishHorizontalListPointerDrag}
+                            onPointerCancel={finishHorizontalListPointerDrag}
+                            onClickCapture={consumeHorizontalListClick}
+                            onWheel={handleHorizontalListWheel}
+                            onScroll={(event) => refreshFavoriteKeywordArrows(event.currentTarget)}
+                          >
+                            {renderFavoriteKeywordChips(song)}
+                          </div>
+                          {([-1, 1] as const).map((direction) => (
+                            <button
+                              key={direction}
+                              type="button"
+                              hidden
+                              data-no-card-long-press="true"
+                              data-musicnote-keyword-nav="true"
+                              className={`soridraw-musicnote-keyword-nav soridraw-musicnote-keyword-nav--${direction < 0 ? 'left' : 'right'}`}
+                              aria-label={direction < 0 ? '곡 키워드 왼쪽으로 스크롤' : '곡 키워드 오른쪽으로 스크롤'}
+                              onPointerDown={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                keywordNavClickPointerRef.current = event.pointerId;
+                                if (keywordNavClickTimerRef.current !== null) window.clearTimeout(keywordNavClickTimerRef.current);
+                                keywordNavClickTimerRef.current = null;
+                                startFavoriteKeywordArrowHold(event.currentTarget, direction, event.pointerId);
+                              }}
+                              onPointerUp={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                stopFavoriteKeywordArrowHold(event.pointerId);
+                              }}
+                              onPointerCancel={(event) => {
+                                event.stopPropagation();
+                                stopFavoriteKeywordArrowHold(event.pointerId);
+                              }}
+                              onLostPointerCapture={(event) => stopFavoriteKeywordArrowHold(event.pointerId)}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onMouseUp={(event) => event.stopPropagation()}
+                              onTouchStart={(event) => event.stopPropagation()}
+                              onTouchEnd={(event) => event.stopPropagation()}
+                              onTouchCancel={(event) => event.stopPropagation()}
+                              onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}
+                              onKeyDown={(event) => {
+                                if (event.key !== ' ' && event.key !== 'Enter') return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                if (!event.repeat) startFavoriteKeywordArrowHold(event.currentTarget, direction, -1);
+                              }}
+                              onKeyUp={(event) => {
+                                if (event.key !== ' ' && event.key !== 'Enter') return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                stopFavoriteKeywordArrowHold(-1);
+                              }}
+                              onBlur={() => stopFavoriteKeywordArrowHold(-1)}
+                            >{direction < 0 ? '◀' : '▶'}</button>
+                          ))}
                         </div>
                       </div>
                     </div>

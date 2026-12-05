@@ -1119,10 +1119,8 @@ const flushCatalogPendingPublishOnce521 = async (key: string): Promise<void> => 
   clearCatalogPending521(key, pending, currentDirtyRevision);
 };
 
-// An older HTTP ACK may never erase a newer staged mutation or clear the live
-// Firestore dirty counter for it (PREVIEW clearCatalogPending519, memory only).
+// An older HTTP ACK may never erase a newer staged mutation or clear its dirty marker.
 const clearCatalogPending521 = (key: string, pending: CatalogPendingPublish519, dirtyRevision: number): void => {
-  // An older HTTP ACK may not erase a newer staged mutation or its dirty marker.
   if (catalogPendingPublishes.get(key) !== pending) return;
   clearAdaptiveListIndexDirtyRevision(pending.kind, dirtyRevision);
   catalogPendingPublishes.delete(key);

@@ -376,9 +376,9 @@ test('folder commit hook stages only confirmed rows; shared folder delete patche
 
 test('committed Music Note Catalog pending intent survives reload until server ACK', async () => {
   const engine = source('src/lib/userDataEngine.ts');
-  const state = sliceBetween(engine, 'const catalogPublishTimers =', '\\nlet catalogDbPromise');
-  const delta = sliceBetween(engine, 'const stableItemHash', '\\nconst publishRemoteCatalogDelta');
-  const queue = sliceBetween(engine, 'const flushCatalogPendingPublishOnce521', '\\nexport const getCatalogRenderBatchSize')
+  const state = sliceBetween(engine, 'const catalogPublishTimers =', '\nlet catalogDbPromise');
+  const delta = sliceBetween(engine, 'const stableItemHash', '\nconst publishRemoteCatalogDelta');
+  const queue = sliceBetween(engine, 'const flushCatalogPendingPublishOnce521', '\nexport const getCatalogRenderBatchSize')
     .replace(/export const/g, 'const');
   const storage = new Map();
   const published = [];

@@ -1158,6 +1158,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [searchTerm, setSearchTerm] = useState(() => readLibrarySearchSession(LIBRARY_WORKSPACE_SEARCH_SESSION_KEY));
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const [isLibrarySearchFocused, setIsLibrarySearchFocused] = useState(false);
+  const [isLibrarySearchCollapsed, setIsLibrarySearchCollapsed] = useState(false);
   const librarySearchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -6223,13 +6224,32 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const clearActiveLibrarySearch = () => {
       if (isWorkspaceMode) setSearchTerm('');
       else setPlaylistSearchTerm('');
+      setIsLibrarySearchCollapsed(false);
       setIsLibrarySearchFocused(false);
       librarySearchInputRef.current?.blur();
+    };
+    const collapseLibrarySearchAfterAction = () => {
+      if (!activeSearchTerm.trim()) return;
+      if (libraryPageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
+      setIsLibrarySearchCollapsed(true);
+      setIsLibrarySearchFocused(false);
+      librarySearchInputRef.current?.blur();
+    };
+    const expandLibrarySearch = () => {
+      setIsLibrarySearchCollapsed(false);
+      window.requestAnimationFrame(() => librarySearchInputRef.current?.focus());
     };
 
     return (
       <>
-        <div className="soridraw-responsive-top-controls soridraw-stable-top-controls flex flex-col xl:flex-row xl:items-center gap-3">
+        <div
+          className="soridraw-responsive-top-controls soridraw-stable-top-controls flex flex-col xl:flex-row xl:items-center gap-3"
+          data-soridraw-search-folded={isLibrarySearchCollapsed && Boolean(activeSearchTerm.trim()) ? 'true' : 'false'}
+          onClickCapture={(event) => {
+            const target = event.target as HTMLElement;
+            if (!target.closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) collapseLibrarySearchAfterAction();
+          }}
+        >
           <div className={`soridraw-responsive-search-slot flex min-w-0 flex-1 items-center gap-2${isLibrarySearchFocused || activeSearchTerm ? ' is-search-active' : ''}${activeSearchTerm ? ' has-search-value' : ''}`}>
             <div className="soridraw-responsive-search relative flex-1 min-w-0 group overflow-hidden">
               <div className="soridraw-responsive-search-icon absolute inset-y-0 left-4 z-10 flex items-center pointer-events-none">
@@ -6242,12 +6262,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 onChange={(e) => {
                   if (isWorkspaceMode) setSearchTerm(e.target.value);
                   else setPlaylistSearchTerm(e.target.value);
+                  setIsLibrarySearchCollapsed(false);
                 }}
-                onFocus={() => setIsLibrarySearchFocused(true)}
+                onFocus={() => { setIsLibrarySearchCollapsed(false); setIsLibrarySearchFocused(true); }}
                 onBlur={() => setIsLibrarySearchFocused(false)}
-                className={`soridraw-responsive-search-input w-full h-[46px] pl-12 ${activeSearchTerm ? 'pr-11' : 'pr-4'} rounded-2xl bg-white/[0.145] border border-white/[0.14] outline-none focus:bg-white/[0.17] focus:border-[#A98BFF]/45 transition-all text-sm text-[var(--text-primary)]`}
+                className={`soridraw-responsive-search-input w-full h-[46px] pl-12 ${isLibrarySearchFocused || activeSearchTerm ? 'pr-11' : 'pr-4'} rounded-2xl bg-white/[0.145] border border-white/[0.14] outline-none focus:bg-white/[0.17] focus:border-[#A98BFF]/45 transition-all text-sm text-[var(--text-primary)]`}
               />
-              {activeSearchTerm && (
+              {(isLibrarySearchFocused || Boolean(activeSearchTerm)) && (
                 <button
                   type="button"
                   className="soridraw-responsive-search-clear absolute right-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.07] hover:text-[#C9BAFF]"
@@ -6270,6 +6291,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               )}
             </div>
           </div>
+          {isLibrarySearchCollapsed && Boolean(activeSearchTerm.trim()) && (
+            <div className="soridraw-compact-search-controls hidden" role="group" aria-label="검색 제어">
+              <button type="button" aria-label="검색창 펼치기" onClick={expandLibrarySearch}><Search className="h-4 w-4" /></button>
+              <button type="button" aria-label="검색어 지우기" onClick={clearActiveLibrarySearch}><X className="h-4 w-4" /></button>
+            </div>
+          )}
 
           {isWorkspaceMode ? (
             <>

@@ -17047,3 +17047,138 @@ html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-stud
   }
 }
 
+
+
+/* PREVIEW UI batch 2: Note/Library visual parity. */
+/* Music Space is the reference separator. Show the same 1px line in
+ * Note Space / My Note / Shared Note (Classic Dark phone + Studio Black).
+ * Playlist lists use the same line in the EXISTING gap; no border or spacer
+ * element changes list/card geometry. Keep public shared-note pages untouched. */
+:is(html[data-soridraw-theme="studio-black"],
+    html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme .soridraw-musicnote-tab-list-divider,
+    .soridraw-library-theme .soridraw-library-list-start-divider) {
+  position: relative !important;
+  --soridraw-list-start-gap: 21px;
+}
+:is(html[data-soridraw-theme="studio-black"],
+    html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme .soridraw-musicnote-tab-list-divider,
+    .soridraw-library-theme .soridraw-library-list-start-divider)::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--soridraw-list-start-gap) * -0.5);
+  left: 6px;
+  right: 6px;
+  height: 1px;
+  transform: translateY(-50%);
+  background: rgba(255, 255, 255, 0.15);
+  pointer-events: none;
+}
+
+/* The Library stroke was 1 screen pixel above the Note stroke in the
+ * director's same-row PC recording. Adjust paint only, not list geometry.
+ * Applies to Library in both Studio Black and Classic Dark, while keeping
+ * the previously approved mobile Note Space margin and line unchanged. */
+:is(html[data-soridraw-theme="studio-black"],
+    html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+body #root .soridraw-app-root
+.soridraw-library-theme .soridraw-library-list-start-divider::before {
+  transform: translateY(calc(-50% + 1px));
+}
+@media (max-width: 660px) {
+  :is(html[data-soridraw-theme="studio-black"],
+      html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+  body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme .soridraw-musicnote-tab-list-divider,
+      .soridraw-library-theme .soridraw-library-list-start-divider) {
+    --soridraw-list-start-gap: 13px;
+  }
+}
+/* Between pane-mobile 661px and Tailwind md 768px, the Note/playlist
+ * wrapper is still mt-[13px]. Music Space retains its old line placement. */
+@media (min-width: 661px) and (max-width: 767px) {
+  :is(html[data-soridraw-theme="studio-black"],
+      html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+  body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme .soridraw-musicnote-tab-list-divider,
+      .soridraw-library-theme .soridraw-library-folder-list-start-divider) {
+    --soridraw-list-start-gap: 13px;
+  }
+}
+
+/* Physical mobile Classic layout only (2026-11-02 director video):
+ * 1. The playlist folder heading and chip row sit 4px above Music Note
+ *    because Library uses mt-3 while the Note folder uses mt-4.
+ *    Match the Note's 16px top offset; desktop/split layouts are untouched.
+ * 2. Paint divider strokes in the middle of the EXISTING empty space.
+ *    Changing this custom property moves only ::before, not cards or gaps.
+ *    Workspace: 13px -> 12px (line ~0.5px down, symmetric around gap).
+ *    Playlists: 13px -> 20px (line ~3.5px up, centered between chips/card).
+ *    No extra border element, padding, or content margin. */
+@media (max-width: 767px) {
+  html[data-soridraw-theme="classic"] body #root .soridraw-app-root
+  .soridraw-library-theme .soridraw-library-mobile-playlist-region {
+    margin-top: 16px !important;
+  }
+
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  .soridraw-library-theme
+  .soridraw-library-list-start-divider.soridraw-perf-layout-region-list {
+    --soridraw-list-start-gap: 12px !important;
+  }
+
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  .soridraw-library-theme
+  .soridraw-library-folder-list-start-divider {
+    --soridraw-list-start-gap: 20px !important;
+  }
+
+  /* Note Space only: match Music Space's 12px list margin and
+   * 12px separator offset. The 1px pseudo-line is centered in the gap.
+   * Do not change Note folders, Library, or any PC geometry. */
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  .soridraw-musicnote-theme .soridraw-musicnote-note-space-centered-divider {
+    --soridraw-list-start-gap: 12px !important;
+  }
+}
+
+/* Desktop Music Note and Library bottom "Show more" share the exact
+ * same resting / hover surfaces; no change to mobile buttons or geometry. */
+@media (min-width: 768px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme button.soridraw-musicnote-load-more-button,
+      .soridraw-library-theme button.soridraw-library-load-more-button),
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme button.soridraw-musicnote-load-more-button,
+      .soridraw-library-theme button.soridraw-library-load-more-button) {
+    background-color: #242424 !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme button.soridraw-musicnote-load-more-button:hover,
+      .soridraw-library-theme button.soridraw-library-load-more-button:hover),
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme button.soridraw-musicnote-load-more-button:hover,
+      .soridraw-library-theme button.soridraw-library-load-more-button:hover) {
+    background-color: #333336 !important;
+  }
+}
+
+
+/* APP463_MUSIC_NOTE_SONG_KEYWORD_12PX
+ * Music Note saved-song list only. Existing 8px narrow-pane and 9px base
+ * keyword labels are difficult to read. Preserve the 18/20px strip height,
+ * overflow-x scrolling, metadata colors, card geometry and hit targets.
+ * The scroll strip still contains each keyword on a single line. */
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme .soridraw-musicnote-song-keywords > .soridraw-musicnote-keyword-chip,
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme.soridraw-responsive-content-page .soridraw-musicnote-song-keywords > .soridraw-musicnote-keyword-chip {
+  font-size: 12px !important;
+  line-height: 1.1 !important;
+}
+

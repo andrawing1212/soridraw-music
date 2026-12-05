@@ -7405,7 +7405,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           <p className="text-[var(--text-secondary)]">검색 결과가 없습니다.</p>
         </div>
       ) : (
-        <div className="soridraw-musicnote-list-start-divider soridraw-perf-layout-region-list mt-[13px] md:mt-[21px] space-y-5" data-selection-keep="true">
+        <div className={`soridraw-musicnote-list-start-divider ${!isMusicNoteSharedView ? 'soridraw-musicnote-tab-list-divider' : ''} ${!isMusicNoteSharedView && musicNoteViewMode === 'noteSpace' ? 'soridraw-musicnote-note-space-centered-divider' : ''} soridraw-perf-layout-region-list mt-[13px] md:mt-[21px] space-y-5`} data-selection-keep="true">
           <div className="space-y-2 md:space-y-3" data-selection-keep="true">
             {filteredFavorites.slice(0, visibleCount).map((song) => {
               const isSelected = selectedSongIds.includes(song.id);
@@ -7860,7 +7860,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 onMouseEnter={() => onHover({ id: 'load-more', label: '더보기', description: '저장된 곡을 20개 더 보여줍니다.' })}
                 onMouseLeave={() => onHover(null)}
                 className={cn(
-                  "px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-black/20 flex items-center gap-2 group shadow-[var(--shadow-md)]",
+                  "soridraw-musicnote-load-more-button px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-black/20 flex items-center gap-2 group shadow-[var(--shadow-md)]",
                   isLoadingMoreFavorites && "cursor-wait opacity-60"
                 )}
               >

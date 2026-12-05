@@ -7528,7 +7528,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   onMouseLeave={() => setShowWorkspaceMoreTooltip(false)}
                   onFocus={() => setShowWorkspaceMoreTooltip(true)}
                   onBlur={() => setShowWorkspaceMoreTooltip(false)}
-                  className={`px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-[var(--border-color)] flex items-center gap-2 group shadow-[var(--shadow-md)] ${isLoadingMoreWorkspaceTracks ? 'cursor-wait opacity-60' : ''}`}
+                  className={`soridraw-library-load-more-button px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-[var(--border-color)] flex items-center gap-2 group shadow-[var(--shadow-md)] ${isLoadingMoreWorkspaceTracks ? 'cursor-wait opacity-60' : ''}`}
                 >
                   <span className="text-[#A98BFF] text-xl leading-none group-hover:rotate-90 transition-transform">+</span>
                   {isLoadingMoreWorkspaceTracks
@@ -7549,7 +7549,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
 
         {(libraryViewMode === 'playlist' || libraryViewMode === 'sharedPlaylist') && (
-          <div className="space-y-5 mt-3" data-selection-keep="true">
+          <div className="soridraw-library-mobile-playlist-region space-y-5 mt-3" data-selection-keep="true">
             {/* Playlist Tabs Layout */}
             
             {libraryViewMode === 'playlist' && (
@@ -7661,7 +7661,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 <Loader2 className="w-6 h-6 animate-spin text-[#A98BFF]" />
               </div>
             ) : playlistItems.length > 0 ? (
-              <div className="flex flex-col gap-2 mt-3 pt-3 border-t border-black/15" data-selection-keep="true">
+              <div className="soridraw-library-list-start-divider soridraw-library-folder-list-start-divider flex flex-col gap-2 mt-[13px] md:mt-[21px]" data-selection-keep="true">
                 {(() => {
                   const normalizedPlaylistSearch = deferredPlaylistSearchTerm.trim().toLowerCase();
                   let items = playlistItems.filter(item => {
@@ -8135,7 +8135,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                               event.stopPropagation();
                               setPlaylistVisibleCount((prev) => Math.min(prev + WORKSPACE_PAGE_SIZE, items.length));
                             }}
-                            className="px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-[var(--border-color)] flex items-center gap-2 group shadow-[var(--shadow-md)]"
+                            className="soridraw-library-load-more-button px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-[var(--border-color)] flex items-center gap-2 group shadow-[var(--shadow-md)]"
                           >
                             <span className="text-[#A98BFF] text-xl leading-none group-hover:rotate-90 transition-transform">+</span>
                             {`더보기 (${Math.max(0, items.length - playlistVisibleCount)}곡 남음)`}

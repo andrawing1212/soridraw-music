@@ -292,7 +292,7 @@ test('Music Note validates a warm Catalog once per tab session, Library stays ca
 
 test('committed folder changes publish exact Catalog rows with PREVIEW retry path', async () => {
   const engine = source('src/lib/userDataEngine.ts');
-  const consts = sliceBetween(engine, '// PREVIEW app521: one publish', '\nlet catalogDbPromise');
+  const consts = sliceBetween(engine, 'const catalogPublishTimers =', '\nlet catalogDbPromise');
   const delta = sliceBetween(engine, 'const stableItemHash', '\nconst publishRemoteCatalogDelta');
   const queue = sliceBetween(engine, 'const flushCatalogPendingPublishOnce521', '\nexport const getPendingCatalogPublishCount')
     .replace(/export const/g, 'const');
@@ -443,7 +443,7 @@ test('committed Music Note Catalog pending intent survives reload until server A
   assert.equal(reloadedTab.pendingCount('owner'), 1, 'startup restores the durable intent');
   await reloadedTab.flush('owner');
   assert.equal(published.length, 1, 'restored intent publishes exactly one delta');
-  assert.deepEqual(published[0].upserts.map((item) => item.id), ['A']);
+  assert.deepEqual(Array.from(published[0].upserts, (item) => item.id), ['A']);
   assert.deepEqual(Array.from(published[0].upserts[0].noteFolderIds), ['new']);
   assert.equal(storage.size, 0, 'successful ACK removes the persisted pending record');
   assert.equal(reloadedTab.pendingCount('owner'), 0);

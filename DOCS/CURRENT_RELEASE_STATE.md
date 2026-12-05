@@ -1,12 +1,20 @@
 ## CURRENT — Manual partial-release baseline / PREVIEW parity continuation (2026-12-06 KST)
 
 ### 실제 기준과 배포 상태
-- **GitHub main:** `91e003cdf4295186d8ffb9d208bdb600e3fa608f`.
+- **GitHub main:** `1cbfe91cd6626cbf01b995413bcd18cc0f229181`.
 - **PRODUCTION 실제 Hosting:** `soridraw-production-91e003c` / source `91e003cdf`. PR #1550 comment #7437263405에 정식 Hosting 배포 기록이 있다. `soridraw.com`과 `soridraw.web.app`에서 66/66 파일 일치, 로그인 화면 로딩 확인. app-version 377 유지. 이 증거를 재사용하고 동일 빌드 검사를 반복하지 않는다.
 - **PREVIEW 참조 브랜치:** `971b666f078a310b79971da518b18a4fde4d26af`. PREVIEW는 이식할 기능·UI의 원본이다. 현재 실제 PREVIEW Hosting 배포 SHA/파일 동일성은 이번 체크포인트에서 새로 확인하지 않았으므로 미확인으로 둔다.
 - **TEST:** 디렉터 지침에 따라 사용·배포·설정 변경하지 않는다. 과거 TEST 증거는 정확한 후보/범위와 현재 소스가 일치할 때만 재사용한다.
 - **정식앱 코드 기준:** 새 작업은 최신 main에서 독립 브랜치로 시작한다. 배포 전에는 main과 마지막 PRODUCTION 실제 릴리스 태그/아티팩트를 비교한다. main push만으로 정식 배포 완료라고 판단하지 않는다.
 - **배포 방식:** PREVIEW 기능의 독립 수동 이식 및 PRODUCTION Hosting 부분 배포. 자동 승격·역방향 배포 시스템 신규 개발은 보류. 정식 배포는 디렉터의 명시 승인 후 기존 수동 스크립트와 롤백 절차를 사용한다. 서버·공유 데이터 변경은 별도 승인 대상이다.
+
+### 에이전트 운영 — Claude Code 로컬 개발 책임자
+- Claude Code는 PC 로컬 저장소에서 개발 책임자로 작업 계획·구현·검사·Codex 병렬 배정·통합·PR을 맡는다.
+- Codex는 Claude Code가 지정한 별도 작업공간/브랜치에서 파일 소유권을 분리해 독립 기능을 구현한다.
+- GPT는 GitHub 실제 기록·검사 증거·회귀·데이터/비용/보안/배포 위험을 독립 검토하고, 남은 문제를 해결한다. 중복 지시로 개발 흐름을 이중 통제하지 않는다.
+- 디렉터는 제품 방향과 PRODUCTION 배포를 최종 결정한다.
+- 저장소에 `AGENTS.md`가 있으므로 Claude Code 설정을 위한 별도 중복 규칙 파일은 만들지 않는다. `CLAUDE.md`는 `AGENTS.md`와 상태 문서를 읽도록 연결하는 얇은 진입점으로만 둔다.
+- GitHub 기본 흐름은 최신 main에서 작업 브랜치 생성 → 변경·검사 → PR → GPT 독립 검토 → 안전한 일반 코드 병합이다. main/preview 직접 push, 강제 push, 정식 배포는 금지한다.
 
 ### 이미 정식앱에 반영된 기능 — 기존 PASS 재사용
 - PREVIEW UI batch 1: 상단/좌측 내비게이션, Studio 레이아웃, Explore, Music Note/Library 툴바·목록 UI 등 (#1542 후보 및 후속 release/manual batch).
@@ -17,14 +25,14 @@
 - Gemini 엔진/생성 모달 lazy load (#1548).
 - 관리자 진단 패널 lazy load (#1549).
 - 새로 생성·번역되는 가사의 비영어 섹션 태그 정규화. 기존 가사 대량 변경 없음 (#1550).
-- 최신 main/정식 릴리스 `91e003cdf`에는 위 변경이 포함되어 있다. 각 PR의 PASS와 정식 배포 기록을 재사용한다.
+- 정식 릴리스 태그 `soridraw-production-91e003c`의 앱 소스는 `91e003cdf`다. 현재 main `1cbfe91`은 해당 소스 위에 PR #1559의 문서 전용 변경 1건만 추가되어 있어 앱 소스는 동일하다. 각 PR의 PASS와 정식 배포 기록을 재사용한다.
 
 ### 미완료 및 별도 후보
 - 전체 PREVIEW↔PRODUCTION UI parity는 아직 실로그인 PC·모바일의 모든 대상 화면을 확인한 상태가 아니다. 소스·빌드 PASS와 모든 실사용 PASS를 혼동하지 않는다.
 - #1542에서 서버/기능 의존성 때문에 제외한 알림 inbox·알림 점/이미지 캐시, 가사 언어 추가·버전 이력, PREVIEW Lite split-engine에 결합된 Music Note/Library 분할 패널은 순수 CSS 이식으로 처리하지 않는다.
 - PR #1551(공개 제목 편집), #1552(원본 레시피 기반 다음 곡 적용)는 main 기준 Draft/Open 후보다. 사용자 데이터 변경 경로의 최종 검증과 명시 승인이 끝나기 전 정식 적용하지 않는다.
 - PR #1553은 `qa/title-and-next-song` 기반 Draft/Open 후보이며 최신 후보 `0ca7a5f482348edcae9041bf9d9104313c49d15f`. Claude/Codex Catalog 통합과 GPT pending 복구가 포함됐지만 실제 Worker/R2 ACK·reload·두 번째 기기 수렴은 미검증이다. mainline 후보로 간주하거나 자동 병합하지 않는다. TEST 배포/검증은 추가로 진행하지 않는다. 기존 댓글 #7445207698 및 #7445338161의 증거/잔여 항목을 재사용한다.
-- 운영 지침 문서 정리는 PR #1559에서 진행한다.
+- PR #1559는 2026-12-06 `1cbfe91`로 병합 완료(문서 6개만 변경, 앱 코드·서버·배포 변경 없음). 현재 운영 책임자는 Claude Code 로컬이며, Codex는 병렬 개발, GPT는 독립 감독·검토자다.
 
 ### 다음 우선순위
 1. PR #1542를 기준으로 현재 main과 PREVIEW의 남은 화면 차이만 좁혀 비교한다. 상단 메뉴·좌측 레일·Studio 카드·Music Note 목록·Explore 카드/더보기는 이미 반영된 범위를 다시 만들지 않는다.

@@ -1,4 +1,5 @@
 import LyricCueSwitch from './components/music/LyricCueSwitch';
+import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
 import { resolveStoredAuthoredLyricDraft } from './lib/musicNoteNextSongRecipe';
 import { projectLyricCues, lyricCueCustomSectionNames } from './lib/lyricCueProjection';
@@ -20922,32 +20923,22 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                           <div className="soridraw-lyric-card-header p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                             <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                               <Languages className="w-4 h-4 text-[#e3a13a]" />
-                              가사 언어 추가
+                              {displayLyricLanguages.includes("ko") ? "외국어 가사" : "가사 언어 추가"}
                             </h3>
                           </div>
-                          <div data-soridraw-selectable-text="true" className="flex-1 p-6 overflow-y-auto custom-scrollbar flex flex-col justify-center gap-4">
-                            <div className="text-center space-y-2">
-                              <p className="text-sm font-bold text-[var(--text-primary)]">다른 언어 가사가 필요해?</p>
-                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                                현재 곡의 제목과 가사를 기준으로<br />추가 언어 가사를 생성합니다.
-                              </p>
+                          {isAddingLyricsLanguage && addingLyricsLanguageTarget ? (
+                            <div role="status" aria-live="polite" className="flex flex-1 items-center justify-center p-6 text-center text-sm font-semibold text-[var(--text-primary)]">
+                              {lyricLanguageLabels[addingLyricsLanguageTarget]?.ko || addingLyricsLanguageTarget} 가사를 생성하고 있습니다.
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              {missingLyricLanguages.map((lang) => (
-                                <button
-                                  key={lang}
-                                  onClick={() => handleAddLyricsLanguage(lang)}
-                                  disabled={isAddingLyricsLanguage}
-                                  className="px-3 py-3 rounded-2xl border border-[#e3a13a]/35 bg-[#e3a13a]/15 hover:bg-[#e3a13a] hover:text-white text-[#e3a13a] text-xs font-black transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                  {addingLyricsLanguageTarget === lang ? '생성 중...' : `${lyricLanguageLabels[lang]?.ko || lang} 추가`}
-                                </button>
-                              ))}
-                            </div>
-                            <p className="text-[10px] text-center text-[var(--text-secondary)]">
-                              가사 언어는 최대 2개까지 표시됩니다.
-                            </p>
-                          </div>
+                          ) : (
+                            <LyricLanguageAddCard
+                              key={buildRecentSongSyncKey(result)}
+                              options={missingLyricLanguages.map((lang) => ({ value: lang, label: lyricLanguageLabels[lang]?.ko || lang }))}
+                              sourceLabel="현재 곡의 제목과 가사"
+                              disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
+                              onGenerate={(lang) => void handleAddLyricsLanguage(lang)}
+                            />
+                          )}
                         </div>
                       ) : null;
 

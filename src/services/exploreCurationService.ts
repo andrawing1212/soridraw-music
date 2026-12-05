@@ -531,33 +531,41 @@ export const getManagedSoridrawCuratedTracks307 = async (
   force = false,
 ): Promise<Array<Record<string, unknown>>> => {
   const uid = String(user?.uid || '').trim();
-  const cached = uid ? readManagedCuratedCache309(uid) : null;
+  if (!uid) return [];
+  const cached = readManagedCuratedCache309(uid);
   const prior = captureCuratedAuthority20261202();
-  if (!force && cached && cached.revision &&
-      (!prior.revision || prior.revision === cached.revision) &&
-      Date.now() >= cached.checkedAt && Date.now() - cached.checkedAt < SORIDRAW_MANAGED_CURATED_RECHECK_MS_309) {
+  const readCurrentManagedCache = () => {
+    if (prior.epoch !== curatedReadEpoch20261202) {
+      throw new Error('Managed curated request superseded.');
+    }
+    return readManagedCuratedCache309(uid);
+  };
+  if (!force && cached?.revision && (!prior.revision || prior.revision === cached.revision)
+      && Date.now() >= cached.checkedAt && Date.now() - cached.checkedAt < SORIDRAW_MANAGED_CURATED_RECHECK_MS_309) {
     const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
-    syncPublicCuratedCacheFromManaged311(items, cached.revision, cached.checkedAt);
+    if (!prior.revision) syncPublicCuratedCacheFromManaged311(items, cached.revision, cached.checkedAt);
     recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-local-309');
     return items;
   }
 
-  let currentRevision = '';
+  let revision = '';
   if (!force && cached?.revision) {
     try {
-      currentRevision = await fetchCuratedRevision309();
-      if (currentRevision && currentRevision === cached.revision) {
-        if (prior.epoch !== curatedReadEpoch20261202) throw new Error('Managed curated request superseded.');
-        const checkedAt = Date.now();
-        const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
-        writeManagedCuratedCache309(uid, items, cached.revision, checkedAt);
-        if (sameCuratedAuthority20261202(prior)) syncPublicCuratedCacheFromManaged311(items, cached.revision, checkedAt);
-        recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-revision-309');
-        return items;
-      }
+      revision = await fetchCuratedRevision309();
     } catch (error) {
+      const current = readCurrentManagedCache();
       console.warn('[app309] managed curation revision unavailable; keeping local cache.', error);
-      return cached.items;
+      return current?.items ?? cached.items;
+    }
+    const current = readCurrentManagedCache();
+    if (current && current !== cached) return current.items;
+    if (revision === cached.revision && (!prior.revision || prior.revision === revision)) {
+      const checkedAt = Date.now();
+      const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
+      writeManagedCuratedCache309(uid, items, cached.revision, checkedAt);
+      if (sameCuratedAuthority20261202(prior)) syncPublicCuratedCacheFromManaged311(items, cached.revision, checkedAt);
+      recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-revision-309');
+      return items;
     }
   }
 
@@ -565,24 +573,22 @@ export const getManagedSoridrawCuratedTracks307 = async (
     user,
     `/v1/manage/curated?collection=${SORIDRAW_CURATED_COLLECTION_307}&limit=50`,
   );
-  const items = Array.isArray(payload?.data?.items)
-    ? payload.data.items
-      .map((item: any) => item?.track)
-      .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    : [];
-
-  if (uid) {
-    // The actual manager body revision is authoritative, not an older HEAD.
-    currentRevision = String(payload?.data?.revision || '').trim();
-    if (!currentRevision) throw new Error('Managed curated body revision unavailable.');
-    if (prior.epoch !== curatedReadEpoch20261202) throw new Error('Managed curated request superseded.');
-    const checkedAt = Date.now();
-    const projected = carryPublicCuratedTitles20261128(items, currentRevision);
-    writeManagedCuratedCache309(uid, projected, currentRevision, checkedAt);
-    if (sameCuratedAuthority20261202(prior)) syncPublicCuratedCacheFromManaged311(projected, currentRevision, checkedAt);
-    return projected;
+  const current = readCurrentManagedCache();
+  if (current && current !== cached) return current.items;
+  const bodyRevision = String(payload?.data?.revision || '').trim();
+  if (!bodyRevision || !Array.isArray(payload?.data?.items)) {
+    throw new Error('Managed curated snapshot unavailable.');
   }
-  return items;
+  const items = payload.data.items
+    .map((item: any) => item?.track)
+    .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  const checkedAt = Date.now();
+  const projected = carryPublicCuratedTitles20261128(items, bodyRevision);
+  writeManagedCuratedCache309(uid, projected, bodyRevision, checkedAt);
+  if ((!revision || bodyRevision === revision) && sameCuratedAuthority20261202(prior)) {
+    syncPublicCuratedCacheFromManaged311(projected, bodyRevision, checkedAt);
+  }
+  return projected;
 };
 
 export const getExploreManagerPermissions307 = async (

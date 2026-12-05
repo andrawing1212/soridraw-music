@@ -1,7 +1,7 @@
 import { onAuthStateChanged } from 'firebase/auth';
 import { onValue, ref, runTransaction, set, type Unsubscribe } from 'firebase/database';
 import { auth, realtimeDb } from '../firebase';
-import { projectCatalogItemForSync, rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
+import { projectCatalogItemForSync, rememberMusicNoteMediaPreview, scheduleCatalogSnapshotPublishIfDirty } from '../lib/userDataEngine';
 import {
   addV1MutationPostSuccessHook,
   type V1MutationBoundaryContext,
@@ -932,7 +932,38 @@ const startDomainSubscriptions = (uid: string) => {
 // SORIDRAW_USER_DOMAIN_SYNC_STAGE2A_20260905
 // Mutation-only publisher: app entry, reload, cache hydration and ordinary reads never call set().
 // The payload is fixed-size and contains at most 10 document IDs.
+// PREVIEW stageCommittedMusicNoteMembershipDelta (folder branch only).
+// Folder membership is canonical per favorite. After a successful Firestore
+// folder batch, stage exactly the committed rows for the shared R2 Catalog so a
+// stale Catalog cannot keep showing the old folder. Never a list rebuild.
+export const stageCommittedMusicNoteMembershipDelta = (
+  context: Readonly<V1MutationBoundaryContext>,
+): void => {
+  if (context.domain !== 'musicNote'
+    || (context.operation !== 'folder-update' && context.operation !== 'folder-delete')
+    || !context.uid || !Array.isArray(context.syncItems)) return;
+  const confirmedIds = new Set((context.documentIds || []).map(id => String(id || '').trim()).filter(Boolean));
+  const exactItems: Record<string, unknown>[] = [];
+  for (const value of context.syncItems) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const source = value as Record<string, any>;
+    const id = String(source.firestoreId || source.id || '').trim();
+    if (!id || !confirmedIds.has(id) || String(source.uid || context.uid) !== context.uid) continue;
+    const item = projectCatalogItemForSync('musicNote', { ...source, uid: context.uid, id, firestoreId: id });
+    if (item) exactItems.push(item);
+  }
+  if (exactItems.length) {
+    scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, exactItems, {
+      confirmedChangedIds: exactItems.map(item => String(item.id || '')),
+    });
+  }
+};
+
 addV1MutationPostSuccessHook(async (context, result) => {
+  // Stage the exact confirmed rows synchronously, before RTDB awaits.
+  // RTDB delivery failure must not suppress R2 canonical delivery.
+  try { stageCommittedMusicNoteMembershipDelta(context); }
+  catch (error) { console.warn('Music Note exact Catalog stage deferred.', error); }
   await publishSignal(context, result);
 });
 

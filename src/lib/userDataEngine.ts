@@ -41,6 +41,8 @@ type CatalogPublishOptions = {
   complete?: boolean;
   expectedItemCount?: number | null;
   deletedIds?: string[];
+  // PREVIEW app521: ids of rows a successful Firestore mutation actually changed.
+  confirmedChangedIds?: string[];
 };
 
 type CatalogDelta = {
@@ -115,7 +117,7 @@ const MUSIC_NOTE_SUMMARY_KEYS = new Set([
   'isLocked', 'liked', 'isLiked', 'personalLiked', 'favoriteLiked', 'isFavorite',
   'isPublic', 'exploreTrackId', 'explorePublicationId',
   'hidden', 'favoriteHidden', 'favoriteRemoved', 'favoriteRemovedAt', 'saved', 'deletedAt', 'trashedAt',
-  'color', 'favoriteColor', 'noteColor', 'folderId', 'folderIds', 'musicNoteFolderIds',
+  'color', 'favoriteColor', 'noteColor', 'folderId', 'folderIds', 'musicNoteFolderIds', 'noteFolderIds',
   'noteFolderId', 'noteFolderTitle', 'noteFolderUpdatedAt', 'myNoteFolderId', 'favoriteFolderId',
   'sharedNoteFolderId', 'sharedNoteFolderTitle', 'sharedNoteFolderUpdatedAt', 'sharedNoteFolder', 'noteSharedFolderId',
   'sharedNoteShareId', 'isSharedMusicNote', 'sharedReadOnly', 'sourceType', 'originalFavoriteId',
@@ -151,12 +153,73 @@ export const readLastCatalogReadSource = (
 // received a server-authoritative Catalog response for the UID/kind.
 const catalogRemoteValidatedSessionKeys = new Set<string>();
 const catalogPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const catalogPendingPublishes = new Map<string, {
+const catalogPublishInFlight521 = new Map<string, Promise<void>>();
+const catalogPublishRetryCount521 = new Map<string, number>();
+// PREVIEW app521: one publish per committed changed-item batch, two bounded retries.
+const MUSIC_NOTE_CATALOG_AFTER_COMMIT_MS_521 = 1_200;
+const MUSIC_NOTE_CATALOG_RETRY_DELAYS_521 = [3_000, 12_000] as const;
+type CatalogPendingPublish519 = {
   kind: SoridrawCatalogKind;
   uid: string;
   sourceItems: any[];
   options: CatalogPublishOptions;
-}>();
+  dirtyRevision: number;
+  // Only exact committed rows may replay an upsert even when this browser's
+  // local Catalog already matches while the shared R2 Catalog missed it.
+  confirmedChangedIds?: string[];
+};
+const catalogPendingPublishes = new Map<string, CatalogPendingPublish519>();
+// app519: Keep only compact Catalog summaries/tombstones so a committed
+// Firestore mutation survives reload before its R2 delta receives an ACK.
+const CATALOG_PENDING_KEY_519 = 'soridraw_catalog_pending_v1:';
+const CATALOG_PENDING_MAX_BYTES_519 = 1024 * 1024;
+const pendingStorageKey519 = (kind: SoridrawCatalogKind, uid: string) =>
+  CATALOG_PENDING_KEY_519 + encodeURIComponent(uid) + ':' + kind;
+const persistCatalogPending519 = (pending: CatalogPendingPublish519): boolean => {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    const payload = JSON.stringify(pending);
+    if (utf8Size(payload) > CATALOG_PENDING_MAX_BYTES_519) return false;
+    localStorage.setItem(pendingStorageKey519(pending.kind, pending.uid), payload);
+    return true;
+  } catch { return false; }
+};
+const restoreCatalogPending519 = (kind: SoridrawCatalogKind, uid: string): CatalogPendingPublish519 | null => {
+  const key = catalogKey(kind, uid);
+  const existing = catalogPendingPublishes.get(key);
+  if (existing) return existing;
+  if (typeof localStorage === 'undefined' || !uid || !isPreviewCatalogEnabled()) return null;
+  try {
+    const raw = localStorage.getItem(pendingStorageKey519(kind, uid));
+    if (!raw || utf8Size(raw) > CATALOG_PENDING_MAX_BYTES_519) return null;
+    const stored = JSON.parse(raw);
+    if (stored?.kind !== kind || stored.uid !== uid
+      || !Number.isSafeInteger(stored.dirtyRevision) || stored.dirtyRevision <= 0
+      || !Array.isArray(stored.sourceItems) || stored.sourceItems.length > CATALOG_DELTA_MAX_CHANGES
+      || !Array.isArray(stored.options?.deletedIds)) return null;
+    const sourceItems = normalizeCatalogItems(kind, stored.sourceItems);
+    if (sourceItems.length !== stored.sourceItems.length) return null;
+    const confirmedChangedIds: unknown[] = Array.isArray(stored.confirmedChangedIds)
+      ? stored.confirmedChangedIds : [];
+    if (confirmedChangedIds.length > CATALOG_DELTA_MAX_CHANGES
+      || confirmedChangedIds.some(id => typeof id !== 'string' || !id || id.length > 240
+        || !sourceItems.some(item => String(item.id) === id))) return null;
+    const deletedIds = stored.options.deletedIds;
+    if (deletedIds.length > CATALOG_DELTA_MAX_CHANGES
+      || deletedIds.some((id: unknown) => typeof id !== 'string' || !id || id.length > 240)) return null;
+    const pending: CatalogPendingPublish519 = {
+      kind, uid, sourceItems,
+      options: { deletedIds: [...deletedIds] },
+      dirtyRevision: stored.dirtyRevision,
+      confirmedChangedIds: confirmedChangedIds as string[],
+    };
+    catalogPendingPublishes.set(key, pending);
+    // A committed mutation survives tab close; normal visits without pending
+    // data still schedule nothing and issue no additional Catalog requests.
+    if (kind === 'musicNote') scheduleCommittedMusicNoteCatalogFlush521(key);
+    return pending;
+  } catch { return null; }
+};
 let catalogDbPromise: Promise<IDBDatabase | null> | null = null;
 let legacyDbCleanupRequested = false;
 
@@ -508,9 +571,11 @@ export const writeCatalogSnapshotToLocalCache = async (
   const visibleSnapshot = kind === 'musicNote'
     ? applyMusicNoteMediaOverlaysToSnapshot(uid, snapshot)
     : snapshot;
+  const current = catalogMemory.get(key);
+  if (current && current.revision > visibleSnapshot.revision) return false;
   catalogMemory.set(key, visibleSnapshot);
   const database = await openCatalogDb();
-  if (!database) return false;
+  if (!database || catalogMemory.get(key) !== visibleSnapshot) return false;
   try {
     return await new Promise((resolve) => {
       const transaction = database.transaction(CATALOG_DB_STORE, 'readwrite');
@@ -541,6 +606,10 @@ export const readCatalogSnapshotFromLocalCache = async (
     return visibleMemory;
   }
   const indexedSnapshot = await readCatalogFromIndexedDb(kind, uid);
+  const current = catalogMemory.get(key);
+  if (current && isValidSnapshot(kind, current) && (!indexedSnapshot || current.revision >= indexedSnapshot.revision)) {
+    return current;
+  }
   if (!indexedSnapshot) return null;
   const visibleIndexed = kind === 'musicNote'
     ? applyMusicNoteMediaOverlaysToSnapshot(uid, indexedSnapshot)
@@ -653,11 +722,35 @@ const applyCatalogSyncResponse = (
   return isValidSnapshot(kind, next) && next.itemCount === payload.itemCount ? next : null;
 };
 
+// A locally high revision is not evidence that this browser has the other
+// browsers' Music Note membership (folder moves keep updatedAtMs, and the
+// profile hint may not carry syncVersions.musicNote). PREVIEW validates R2 once
+// per tab session; later entries within 5 minutes reuse the validated cache.
+const MUSIC_NOTE_SESSION_VERIFY_TTL_MS = 5 * 60_000;
+const musicNoteCatalogVerifiedKey = (key: string) => `soridraw_catalog_verified_v1:${key}`;
+const markMusicNoteCatalogSessionVerified = (key: string, revision: number) => {
+  if (typeof sessionStorage === 'undefined') return;
+  try { sessionStorage.setItem(musicNoteCatalogVerifiedKey(key), `${revision}:${Date.now()}`); } catch { /* optional */ }
+};
+const isMusicNoteCatalogSessionVerified = (key: string, localRevision: number, knownRemoteRevision: number) => {
+  if (typeof sessionStorage === 'undefined') return false;
+  try {
+    const [revision, at] = String(sessionStorage.getItem(musicNoteCatalogVerifiedKey(key)) || '').split(':').map(Number);
+    return revision === localRevision && Date.now() - at < MUSIC_NOTE_SESSION_VERIFY_TTL_MS && knownRemoteRevision <= localRevision;
+  } catch {
+    return false;
+  }
+};
+
 const readRemoteCatalogSnapshot = async (
   kind: SoridrawCatalogKind,
   uid: string,
   minimumRevision = 0,
   localSnapshot: SoridrawCatalogSnapshot | null = null,
+  manualRead = false,
+  // PREVIEW parity: first Music Note entry of a tab session. Full snapshot only
+  // (a divergent local base cannot anchor a delta), never bootstrap/rebuild.
+  verifyOnly = false,
 ): Promise<SoridrawCatalogSnapshot | null> => {
   if (!uid || !isPreviewCatalogEnabled()) return null;
   const user = auth.currentUser;
@@ -667,9 +760,9 @@ const readRemoteCatalogSnapshot = async (
   }
 
   markCatalogRuntimeDiagnostic(kind, { stage: 'START', attempt: 0, httpStatus: 0, remoteItemCount: 0, revision: 0, errorCode: '' });
-  const retryDelays = [0, 350, 1000];
+  const retryDelays = manualRead ? [0] : [0, 350, 1000];
   let lastError: unknown = null;
-  let allowDeltaSync = Boolean(localSnapshot && minimumRevision <= 0);
+  let allowDeltaSync = !manualRead && !verifyOnly && Boolean(localSnapshot && minimumRevision <= 0);
   let sharedBootstrapAttempted = false;
   for (let attempt = 0; attempt < retryDelays.length; attempt += 1) {
     if (retryDelays[attempt] > 0) await catalogWait(retryDelays[attempt]);
@@ -699,7 +792,7 @@ const readRemoteCatalogSnapshot = async (
       // 409 only when its shared R2 state cannot satisfy the already-known profile
       // revision. Only then may this user/kind perform one authenticated canonical
       // bootstrap. App-version changes and healthy warm entry never reach this path.
-      if (response.status === 409 && !sharedBootstrapAttempted) {
+      if (response.status === 409 && !manualRead && !verifyOnly && !sharedBootstrapAttempted) {
         const repair = await response.json().catch(() => ({}));
         if (String(repair?.code || '') === 'CATALOG_REPAIR_REQUIRED') {
           sharedBootstrapAttempted = true;
@@ -745,21 +838,34 @@ const readRemoteCatalogSnapshot = async (
         throw new Error('CATALOG_PAYLOAD_INVALID');
       }
       markCatalogRuntimeDiagnostic(kind, { stage: 'SNAPSHOT', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(resolved.itemCount || 0), revision: Number(resolved.revision || 0), errorCode: '' });
-      // Never replace a newer local catalog with an older R2 base while another device's
-      // delta is still converging. Keep the newer local snapshot and retry only on a later
-      // invalidation signal.
-      if (localSnapshot && resolved.revision < localSnapshot.revision) {
-        catalogRemoteValidatedSessionKeys.add(catalogKey(kind, uid));
-        markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(localSnapshot.itemCount || 0), revision: Number(localSnapshot.revision || 0), errorCode: 'REMOTE_OLDER_THAN_LOCAL' });
-        return localSnapshot;
+      if (auth.currentUser?.uid !== uid) return null;
+      const key = catalogKey(kind, uid);
+      const current = catalogMemory.get(key) ?? localSnapshot;
+      const requiredRevision = Math.max(minimumRevision, readKnownRemoteCatalogRevision(kind, uid));
+      // A profile signal or local settlement may have advanced while the GET was in flight.
+      if (resolved.revision < Math.max(requiredRevision, current?.revision ?? 0)) {
+        // Verification proved the local Catalog is not behind R2: keep it as is.
+        if (verifyOnly && current && resolved.revision <= current.revision && requiredRevision <= current.revision) {
+          markMusicNoteCatalogSessionVerified(key, current.revision);
+          markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(current.itemCount || 0), revision: Number(current.revision || 0), errorCode: 'REMOTE_OLDER_THAN_LOCAL' });
+          return current;
+        }
+        markCatalogRuntimeDiagnostic(kind, { stage: "ERROR", errorCode: "REMOTE_OLDER_THAN_CURRENT" });
+        return null;
       }
+      // A manual check returns a view to merge without replacing the durable Catalog.
+      if (manualRead) return applyMusicNoteMediaOverlaysToSnapshot(uid, resolved);
       const visibleResolved = kind === 'musicNote'
         ? applyMusicNoteMediaOverlaysToSnapshot(uid, resolved)
         : resolved;
       await writeCatalogSnapshotToLocalCache(kind, uid, visibleResolved);
-      catalogRemoteValidatedSessionKeys.add(catalogKey(kind, uid));
-      markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(visibleResolved.itemCount || 0), revision: Number(visibleResolved.revision || 0), errorCode: '' });
-      return visibleResolved;
+      if (auth.currentUser?.uid !== uid) return null;
+      const latest = catalogMemory.get(key) ?? visibleResolved;
+      if (latest.revision < readKnownRemoteCatalogRevision(kind, uid)) return null;
+      catalogRemoteValidatedSessionKeys.add(key);
+      if (kind === 'musicNote') markMusicNoteCatalogSessionVerified(key, latest.revision);
+      markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(latest.itemCount || 0), revision: Number(latest.revision || 0), errorCode: '' });
+      return latest;
     } catch (error) {
       lastError = error;
       const errorCode = String((error as any)?.message || error || 'CATALOG_UNKNOWN_ERROR');
@@ -769,6 +875,21 @@ const readRemoteCatalogSnapshot = async (
   }
   console.warn(`[userDataEngine] ${kind} catalog snapshot read unavailable after retry.`, lastError);
   return null;
+};
+
+// Only the Music Note Sync button uses this GET-only path.
+const manualMusicNoteReads = new Map<string, Promise<SoridrawCatalogSnapshot | null>>();
+export const readMusicNoteCatalogForManualSync = async (uid: string) => {
+  if (!uid || auth.currentUser?.uid !== uid || !isPreviewCatalogEnabled()) return null;
+  const existing = manualMusicNoteReads.get(uid);
+  if (existing) return existing;
+  const request = (async () => {
+    const local = await readCatalogSnapshotFromLocalCache("musicNote", uid);
+    const minimumRevision = readKnownRemoteCatalogRevision("musicNote", uid);
+    return readRemoteCatalogSnapshot("musicNote", uid, minimumRevision, local, true);
+  })().finally(() => manualMusicNoteReads.delete(uid));
+  manualMusicNoteReads.set(uid, request);
+  return request;
 };
 
 export const readCatalogSnapshotCacheFirst = async (
@@ -782,12 +903,13 @@ export const readCatalogSnapshotCacheFirst = async (
   const promise = (async () => {
     const local = await readCatalogSnapshotFromLocalCache(kind, uid);
     const knownRemoteRevision = readKnownRemoteCatalogRevision(kind, uid);
-    const sessionValidated = catalogRemoteValidatedSessionKeys.has(key);
+    const sessionValidated = catalogRemoteValidatedSessionKeys.has(key)
+      || (kind === 'musicNote' && !!local && isMusicNoteCatalogSessionVerified(key, local.revision, knownRemoteRevision));
 
     // 1054: a V5 Catalog is server-authored and may survive app restarts without
     // a redundant Worker GET when the already-paid users profile invalidation token
     // proves it is current. Unknown profile state remains fail-safe and validates remotely.
-    if (local && canUseWarmCatalogWithoutRemote({
+    if (local && (kind !== 'musicNote' || sessionValidated) && canUseWarmCatalogWithoutRemote({
       localRevision: local.revision,
       profileRevision: knownRemoteRevision,
       sessionValidated,
@@ -800,7 +922,9 @@ export const readCatalogSnapshotCacheFirst = async (
     // above already returned with zero Worker/Firestore work. A cold/missing/stale
     // device passes this revision fence; only an explicit shared-Catalog 409 may
     // trigger one bounded canonical bootstrap for this user/kind.
-    const remote = await readRemoteCatalogSnapshot(kind, uid, knownRemoteRevision, local);
+    const verifyOnly = kind === 'musicNote' && !sessionValidated;
+    // The old profile hint must not turn this validation into a 409 failure.
+    const remote = await readRemoteCatalogSnapshot(kind, uid, verifyOnly ? 0 : knownRemoteRevision, local, false, verifyOnly);
     if (remote) {
       catalogLastReadSources.set(key, 'remote');
       return remote;
@@ -808,16 +932,15 @@ export const readCatalogSnapshotCacheFirst = async (
 
     // A server-unvalidated local snapshot must not masquerade as complete Catalog.
     // The caller can keep its legacy localStorage list as provisional paint/error fallback.
-    if (!sessionValidated) {
+    const latestLocal = catalogMemory.get(key) ?? local;
+    const latestKnownRevision = readKnownRemoteCatalogRevision(kind, uid);
+    if (!catalogRemoteValidatedSessionKeys.has(key) || auth.currentUser?.uid !== uid
+        || (latestLocal && latestKnownRevision > latestLocal.revision)) {
       catalogLastReadSources.set(key, 'none');
       return null;
     }
-    if (local && knownRemoteRevision > local.revision) {
-      catalogLastReadSources.set(key, 'none');
-      return null;
-    }
-    catalogLastReadSources.set(key, local ? 'cache' : 'none');
-    return local;
+    catalogLastReadSources.set(key, latestLocal ? 'cache' : 'none');
+    return latestLocal;
   })().finally(() => catalogReadInFlight.delete(key));
   catalogReadInFlight.set(key, promise);
   return promise;
@@ -831,9 +954,11 @@ const buildCatalogDelta = (
   sourceItems: any[],
   revision: number,
   explicitDeletedIds: string[] = [],
+  confirmedChangedIds: string[] = [],
 ): { delta: CatalogDelta; nextSnapshot: SoridrawCatalogSnapshot } | null => {
   const projectedItems = normalizeCatalogItems(kind, sourceItems);
   if (projectedItems.length > CATALOG_MAX_ITEMS) return null;
+  const confirmed = kind === 'musicNote' ? new Set(confirmedChangedIds) : new Set<string>();
   const previousById = new Map(previous.items.map((item) => [String(item.id), item]));
   const nextById = new Map(previous.items.map((item) => [String(item.id), item]));
   const upserts: any[] = [];
@@ -843,7 +968,9 @@ const buildCatalogDelta = (
   for (const item of projectedItems) {
     const id = String(item.id);
     const prior = previousById.get(id);
-    if (!prior || stableItemHash(prior) !== stableItemHash(item)) {
+    // A successful exact-item canonical mutation must not vanish because
+    // local IndexedDB already had the same row while shared R2 missed it.
+    if (!prior || stableItemHash(prior) !== stableItemHash(item) || confirmed.has(id)) {
       upserts.push(item);
       nextById.set(id, item);
     }
@@ -924,15 +1051,15 @@ const publishRemoteCatalogDelta = async (
   }
 };
 
-const flushCatalogPendingPublish = async (key: string): Promise<void> => {
+const flushCatalogPendingPublishOnce521 = async (key: string): Promise<void> => {
   const pending = catalogPendingPublishes.get(key);
   if (!pending) return;
   const { kind, uid, sourceItems, options } = pending;
   const currentDirtyRevision = readAdaptiveListIndexDirtyRevision(kind);
-  if (currentDirtyRevision <= 0) {
-    catalogPendingPublishes.delete(key);
-    return;
-  }
+  // The Firestore dirty counter is memory-only; after reload the persisted
+  // committed intent's revision remains the valid delta revision.
+  const pendingRevision = Math.max(currentDirtyRevision, pending.dirtyRevision);
+  if (pendingRevision <= 0) return;
 
   let previous = await readCatalogSnapshotFromLocalCache(kind, uid);
 
@@ -959,8 +1086,9 @@ const flushCatalogPendingPublish = async (key: string): Promise<void> => {
     kind,
     previous,
     sourceItems,
-    currentDirtyRevision,
+    pendingRevision,
     explicitDeletedIds,
+    pending.confirmedChangedIds || [],
   );
   if (!built) {
     console.warn(`[userDataEngine] ${kind} catalog delta deferred: change set is not safely representable.`);
@@ -968,8 +1096,7 @@ const flushCatalogPendingPublish = async (key: string): Promise<void> => {
   }
 
   if (built.delta.upserts.length === 0 && built.delta.deletedIds.length === 0) {
-    clearAdaptiveListIndexDirtyRevision(kind, currentDirtyRevision);
-    catalogPendingPublishes.delete(key);
+    clearCatalogPending521(key, pending, pendingRevision);
     return;
   }
 
@@ -989,8 +1116,68 @@ const flushCatalogPendingPublish = async (key: string): Promise<void> => {
     revision: published.revision,
   };
   await writeCatalogSnapshotToLocalCache(kind, uid, confirmedSnapshot);
-  clearAdaptiveListIndexDirtyRevision(kind, currentDirtyRevision);
+  clearCatalogPending521(key, pending, currentDirtyRevision);
+};
+
+// An older HTTP ACK may never erase a newer staged mutation or clear its dirty marker.
+const clearCatalogPending521 = (key: string, pending: CatalogPendingPublish519, dirtyRevision: number): void => {
+  if (catalogPendingPublishes.get(key) !== pending) return;
+  clearAdaptiveListIndexDirtyRevision(pending.kind, dirtyRevision);
   catalogPendingPublishes.delete(key);
+  if (typeof localStorage !== 'undefined') {
+    try { localStorage.removeItem(pendingStorageKey519(pending.kind, pending.uid)); } catch {}
+  }
+};
+
+const flushCatalogPendingPublish = (key: string): Promise<void> => {
+  const active = catalogPublishInFlight521.get(key);
+  if (active) return active;
+  const job = flushCatalogPendingPublishOnce521(key).finally(() => {
+    catalogPublishInFlight521.delete(key);
+  });
+  catalogPublishInFlight521.set(key, job);
+  return job;
+};
+
+// PREVIEW app521 retry path: committed Music Note rows publish ~1.2s after the
+// Firestore commit, retry twice (3s, 12s) and never send competing CAS deltas.
+// A still-failing intent stays queued for the existing page-exit flush.
+const scheduleCommittedMusicNoteCatalogFlush521 = (key: string, delayMs = MUSIC_NOTE_CATALOG_AFTER_COMMIT_MS_521): void => {
+  const existing = catalogPublishTimers.get(key);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    catalogPublishTimers.delete(key);
+    const active = catalogPublishInFlight521.get(key);
+    if (active) {
+      void active.then(
+        () => { if (catalogPendingPublishes.has(key)) scheduleCommittedMusicNoteCatalogFlush521(key); },
+        () => { if (catalogPendingPublishes.has(key)) scheduleCommittedMusicNoteCatalogFlush521(key); },
+      );
+      return;
+    }
+    if (!catalogPendingPublishes.has(key)) return;
+    const before = catalogPendingPublishes.get(key);
+    void flushCatalogPendingPublish(key).catch((error) => {
+      console.warn('[userDataEngine] committed Music Note Catalog auto publish deferred.', error);
+    }).finally(() => {
+      const stillPending = catalogPendingPublishes.get(key);
+      if (!stillPending) {
+        catalogPublishRetryCount521.delete(key);
+        return;
+      }
+      if (stillPending !== before) {
+        catalogPublishRetryCount521.delete(key);
+        scheduleCommittedMusicNoteCatalogFlush521(key);
+        return;
+      }
+      const attempt = catalogPublishRetryCount521.get(key) || 0;
+      if (attempt < MUSIC_NOTE_CATALOG_RETRY_DELAYS_521.length) {
+        catalogPublishRetryCount521.set(key, attempt + 1);
+        scheduleCommittedMusicNoteCatalogFlush521(key, MUSIC_NOTE_CATALOG_RETRY_DELAYS_521[attempt]);
+      }
+    });
+  }, delayMs);
+  catalogPublishTimers.set(key, timer);
 };
 
 export const scheduleCatalogSnapshotPublishIfDirty = (
@@ -1003,22 +1190,67 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
   const dirtyRevision = readAdaptiveListIndexDirtyRevision(kind);
   if (dirtyRevision <= 0) return;
   const key = catalogKey(kind, uid);
-  const existingTimer = catalogPublishTimers.get(key);
-  if (existingTimer) clearTimeout(existingTimer);
-  catalogPublishTimers.delete(key);
-  catalogPendingPublishes.set(key, {
+  const previous = restoreCatalogPending519(kind, uid);
+  // Consecutive writes may each report only their own rows. Merge pending rows
+  // instead of letting a later list overwrite an unpublished committed change.
+  const byId = new Map<string, any>(
+    normalizeCatalogItems(kind, previous?.sourceItems || []).map((item) => [String(item.id), item]),
+  );
+  const deleted = new Set<string>(previous?.options.deletedIds || []);
+  const confirmed = new Set<string>(previous?.confirmedChangedIds || []);
+  const normalizedIncoming = normalizeCatalogItems(kind, sourceItems);
+  const incomingIds = new Set(normalizedIncoming.map((item) => String(item.id)));
+  let stagedConfirmed = false;
+  if (kind === 'musicNote' && !(options.deletedIds || []).length) {
+    for (const id of options.confirmedChangedIds || []) {
+      if (incomingIds.has(id)) { confirmed.add(id); stagedConfirmed = true; }
+    }
+  }
+  for (const item of normalizedIncoming) {
+    const id = String(item.id);
+    byId.set(id, item);
+    deleted.delete(id);
+  }
+  for (const id of options.deletedIds || []) {
+    const safeId = String(id || '').trim();
+    if (!safeId) continue;
+    deleted.add(safeId);
+    byId.delete(safeId);
+    confirmed.delete(safeId);
+  }
+  const pending: CatalogPendingPublish519 = {
     kind,
     uid,
-    sourceItems: [...sourceItems],
-    options: { ...options },
-  });
+    sourceItems: Array.from(byId.values()),
+    options: { ...(previous?.options || {}), ...options, deletedIds: Array.from(deleted) },
+    dirtyRevision: Math.max(dirtyRevision, previous?.dirtyRevision || 0),
+    confirmedChangedIds: [...confirmed].filter((id) => byId.has(id)),
+  };
+  catalogPendingPublishes.set(key, pending);
+  if (!persistCatalogPending519(pending)) {
+    console.warn('[userDataEngine] Catalog pending intent could not be persisted; in-memory retry remains active.');
+  }
+  // Only an exact committed Music Note mutation starts automatic delivery.
+  // Other callers keep the existing page-exit cadence (no extra Worker calls).
+  if (stagedConfirmed) {
+    catalogPublishRetryCount521.delete(key);
+    scheduleCommittedMusicNoteCatalogFlush521(key);
+  }
 };
 
-export const getPendingCatalogPublishCount = (uid: string): number => [...catalogPendingPublishes.values()]
-  .filter((pending) => pending.uid === uid && readAdaptiveListIndexDirtyRevision(pending.kind) > 0)
-  .length;
+export const getPendingCatalogPublishCount = (uid: string): number => {
+  if (!uid) return 0;
+  restoreCatalogPending519('musicNote', uid);
+  restoreCatalogPending519('library', uid);
+  return [...catalogPendingPublishes.values()]
+    .filter((pending) => pending.uid === uid && pending.dirtyRevision > 0)
+    .length;
+};
 
 export const flushPendingCatalogPublishes = async (uid: string): Promise<void> => {
+  if (!uid) return;
+  restoreCatalogPending519('musicNote', uid);
+  restoreCatalogPending519('library', uid);
   const keys = [...catalogPendingPublishes.entries()]
     .filter(([, pending]) => pending.uid === uid)
     .map(([key]) => key);

@@ -109,6 +109,11 @@ import {
   getExploreCurationAccess307,
   getManagedSoridrawCuratedTracks307,
   getSoridrawCuratedTracks307,
+  patchSoridrawCuratedPublishedLikeCount523,
+  patchSoridrawCuratedPublicationTitle20261128,
+  projectSoridrawCuratedPublishedLikeCounts524,
+  readCachedSoridrawCuratedTracks307,
+  readSoridrawCuratedPublishedLikeCount524,
   revalidateSoridrawCuratedTracks335,
   setSoridrawCuratedTrack307,
   type ExploreCurationAccess307,
@@ -656,40 +661,6 @@ const formatCount = (value: number) => {
   return String(value);
 };
 
-// SORIDRAW_EXPLORE_TITLE_DISPLAY_218_20260928
-// Published titles may arrive as quoted single-language titles or quoted
-// bilingual pairs such as '한국어' | 'English'. Keep the stored title intact
-// and normalize only the Explore card display.
-const stripExploreTitleWrapperQuotes218 = (value: string) => {
-  const trimmed = value.trim();
-  if (!trimmed) return '';
-  const pairs: Array<[string, string]> = [
-    ["'", "'"],
-    ['"', '"'],
-    ['‘', '’'],
-    ['“', '”'],
-  ];
-  for (const [open, close] of pairs) {
-    if (
-      trimmed.length > open.length + close.length
-      && trimmed.startsWith(open)
-      && trimmed.endsWith(close)
-    ) {
-      return trimmed.slice(open.length, trimmed.length - close.length).trim();
-    }
-  }
-  return trimmed
-    .replace(/^[‘’“”'"]+/, '')
-    .replace(/[‘’“”'"]+$/, '')
-    .trim();
-};
-
-const normalizeExploreDisplayTitle218 = (value: string) => value
-  .split(/\s*[|│]\s*/)
-  .map(stripExploreTitleWrapperQuotes218)
-  .filter(Boolean)
-  .join(' | ');
-
 const getExploreCardDisplayTitle = (track: ExploreTrack) => {
   const raw = safeText(track.title, '제목 없는 곡');
   const genreMatch = raw.match(/^\s*(\[[^\]\r\n]{1,80}\])\s*(.*)$/);
@@ -702,10 +673,14 @@ const getExploreCardDisplayTitle = (track: ExploreTrack) => {
     ? safeText(selectedGenres.find((value) => safeText(value)))
     : safeText(selectedGenres);
   const fallbackGenre = safeText(track.primaryGenre) || selectedGenre;
-  const normalizedFallbackGenre = fallbackGenre.replace(/^\[|\]$/g, '').trim();
-  const genre = titleGenre || (normalizedFallbackGenre ? `[${normalizedFallbackGenre}]` : '');
+  const rawGenre = (titleGenre || fallbackGenre).replace(/^\[|\]$/g, '').trim();
+  const genreKey = normalizeExploreGenreCatalogKey342(rawGenre);
+  const knownGenre = EXPLORE_GENRE_LOOKUP_342.get(genreKey)
+    || EXPLORE_GENRE_LOOKUP_342.get(compactExploreGenreCatalogKey342(rawGenre));
+  const genreLabel = safeText(knownGenre?.labelKo) || safeText(knownGenre?.label) || formatUnknownExploreGenre342(rawGenre);
+  const genre = genreLabel ? '[' + genreLabel + ']' : '';
   const titleSource = (genreMatch?.[2] ?? raw).trim();
-  const title = normalizeExploreDisplayTitle218(titleSource) || '제목 없는 곡';
+  const title = formatExploreDisplayTitle(titleSource) || '제목 없는 곡';
   return { genre, title };
 };
 
@@ -1938,6 +1913,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const [tracks, setTracks] = useState<ExploreTrack[]>([]);
   const [popularTracks, setPopularTracks] = useState<ExploreTrack[]>([]);
   const [curatedTracks307, setCuratedTracks307] = useState<ExploreTrack[]>([]);
+  const [curatedPromotionScrollKey, advanceCuratedPromotionScrollKey] = useState(0);
   const [curatedLoading307, setCuratedLoading307] = useState(true);
   const [managedCuratedTracks307, setManagedCuratedTracks307] = useState<ExploreTrack[]>([]);
   const [managedCuratedLoading307, setManagedCuratedLoading307] = useState(false);
@@ -2238,7 +2214,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             // The invalidation is sent when W1 is accepted. Only an R2 card
             // written at/after that signal can be trusted as the new public count.
             if (!card || card.updatedAt < row.at) continue;
+            if (publicLikePendingRowsRef192.current.get(row.trackId) !== row) continue;
             settled.set(row.trackId, card.likeCount);
+            patchSoridrawCuratedPublishedLikeCount523(row.trackId, card.likeCount, card.updatedAt);
             publicLikePendingRowsRef192.current.delete(row.trackId);
             publicLikeRefreshAttemptsRef192.current.delete(row.trackId);
             const ownerUid = card.ownerUid || row.ownerUid;
@@ -2394,7 +2372,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   useEffect(() => {
     if (profileUid || submittedQuery) return undefined;
     let cancelled = false;
-    setCuratedLoading307(true);
+    const cached = readCachedSoridrawCuratedTracks307();
+    if (cached.length) setCuratedTracks307(cached.map(normalizeTrack).filter((track) => Boolean(track.id)));
+    setCuratedLoading307(!cached.length);
     void getSoridrawCuratedTracks307(false)
       .then((rows) => {
         if (cancelled) return;
@@ -2416,14 +2396,17 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     void getManagedSoridrawCuratedTracks307(user)
       .then((rows) => {
         if (cancelled) return;
-        const normalized = rows.map(normalizeTrack).filter((track) => Boolean(track.id));
-        setManagedCuratedTracks307(normalized);
+        const normalized = projectSoridrawCuratedPublishedLikeCounts524(rows)
+          .map(normalizeTrack).filter((track) => Boolean(track.id));
+        setManagedCuratedTracks307(overlayExploreLikeDisplayCounts(user.uid, normalized));
         // SORIDRAW_CURATED_MANAGER_PUBLIC_STATE_PARITY_311_20261003
         // Manager and public feed share the same curated R2 snapshot. When a
         // cross-device change is observed in the manager view, patch the public
         // feed state immediately too instead of showing the older local list
         // when the manager closes.
-        setCuratedTracks307(normalized.slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304));
+        const publicCards = readCachedSoridrawCuratedTracks307()
+          .map(normalizeTrack).filter((track) => Boolean(track.id));
+        setCuratedTracks307(overlayExploreLikeDisplayCounts(user.uid, publicCards).slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304));
       })
       .catch((reason) => {
         if (!cancelled) setSocialNotice(reason instanceof Error ? reason.message : '승격 곡 목록을 불러오지 못했어요.');
@@ -2529,10 +2512,23 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
 
       if (!snapshotRow) return;
+      const normalized = normalizeTrack(snapshotRow);
+      if (normalized.id !== trackId || normalized.ownerUid !== uid) return;
+      const confirmedCount = readSoridrawCuratedPublishedLikeCount524(trackId);
+      if (confirmedCount !== null) {
+        normalized.likeCount = confirmedCount;
+        snapshotRow = { ...snapshotRow, likeCount: confirmedCount };
+      }
       upsertExploreFeedSessionCacheRow(trackId, snapshotRow);
       upsertExplorePublicProfileFirstViewTrack(uid, snapshotRow);
-      const normalized = normalizeTrack(snapshotRow);
-      if (!normalized.id) return;
+      if (patchSoridrawCuratedPublicationTitle20261128(uid, trackId, snapshotRow, signal.at)) {
+        const patchTitle = (previous: ExploreTrack[]) => previous.map((track) =>
+          track.id === trackId && track.ownerUid === uid && track.title !== normalized.title
+            ? { ...track, title: normalized.title }
+            : track);
+        setCuratedTracks307(patchTitle);
+        setManagedCuratedTracks307(patchTitle);
+      }
 
       if (!profileUid && isExploreFeedRequest(requestUrl)) {
         setTracks((previous) => {
@@ -2542,7 +2538,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             next[index] = { ...next[index], ...normalized };
             return overlayActorLikeCounts120(next);
           }
-          return overlayActorLikeCounts120([normalized, ...previous].slice(0, 40));
+          if (new URL(requestUrl).searchParams.get("sort") !== "latest") return previous;
+          return overlayActorLikeCounts120([normalized, ...previous].sort(comparePublicProfileTracks).slice(0, 40));
         });
         setPopularTracks((previous) => previous.map((track) => (
           track.id === normalized.id ? { ...track, ...normalized } : track
@@ -4201,6 +4198,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         setManagedCuratedTracks307((previous) => previous.some((item) => item.id === track.id)
           ? previous
           : [track, ...previous]);
+        advanceCuratedPromotionScrollKey((key) => key + 1);
         setSocialNotice('SORIDRAW 추천곡으로 승격했어요.');
       } else {
         setCuratedTracks307((previous) => previous.filter((item) => item.id !== track.id));
@@ -4282,6 +4280,22 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       avatarUrl: track.avatarUrl || null, track,
     }));
   }, [sort, submittedQuery, profileUid, user?.uid, profile, curatedTracks307, tracks, popularTracks, dislikedTrackIds, viewerGenresRevision346]);
+  const visibleCuratedTracks524 = useMemo(() => {
+    const onScreenCounts = new Map<string, number>();
+    for (const track of [...tracks, ...popularTracks]) {
+      if (track?.id && Number.isSafeInteger(track.likeCount) && track.likeCount >= 0)
+        onScreenCounts.set(track.id, track.likeCount);
+    }
+    const neutral = curatedTracks307.map((track) => {
+      const confirmed = readSoridrawCuratedPublishedLikeCount524(track.id);
+      const otherCount = confirmed ?? onScreenCounts.get(track.id);
+      return otherCount === undefined || otherCount === track.likeCount
+        ? track : { ...track, likeCount: otherCount };
+    });
+    const viewerUid = auth.currentUser?.uid || user?.uid || '';
+    return viewerUid ? overlayExploreLikeDisplayCounts(viewerUid, neutral) : neutral;
+  }, [curatedTracks307, tracks, popularTracks, user?.uid]);
+
   const recommendationModel221 = sort === 'recommended' && !submittedQuery
     ? { ...buildExploreRecommendationModel221(visibleFeedTracks, user?.uid || ''), creators: recommendedCreators345 }
     : { picks: [], genres: [], creators: [] };
@@ -5048,8 +5062,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                   itemCount={Math.min(EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304, curatedTracks307.length)}
                   trackClassName="soridraw-explore-recommend-track--picks"
                   mobileGroupSize={2}
+                  resetToStartKey={String(curatedPromotionScrollKey)}
                 >
-                  {curatedTracks307.slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304).map((track) => renderTrackCard(track))}
+                  {visibleCuratedTracks524.slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304).map((track) => renderTrackCard(track))}
                 </ExploreRecommendationRail>
               )}
               {curatedLoading307 && curatedTracks307.length === 0 && (

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 
 const page = readFileSync('src/pages/ExplorePage.tsx', 'utf8');
 const action = readFileSync('src/services/exploreTrackActionService.ts', 'utf8');
@@ -46,7 +47,13 @@ const ownSource = functionRange(action, 'getExploreOwnMusicNoteApplyKeywords');
 assert.match(ownSource, /getDoc\(doc\(db, 'favorites', normalizedSourceId\)\)/, 'own legacy recovery must read only one source Music Note document');
 assert.doesNotMatch(ownSource, /getDocs\(|collection\(|collectionGroup\(/, 'own legacy recovery must never scan a collection');
 assert.match(ownSource, /ownerUid && ownerUid !== user\.uid/, 'own source recovery must reject a mismatched owner');
-assert.match(ownSource, /data\?\.userInput/, 'own source recovery must restore top-level command input when needed');
+assert.match(ownSource, /resolveMusicNoteNextSongRecipe\(data\)/);
+const recipe = readFileSync('src/lib/musicNoteNextSongRecipe.ts', 'utf8');
+const compileRecipe = ts.transpileModule(recipe.replace(/^export /gm, ''),
+  { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText;
+const resolveRecipe = new Function(compileRecipe + '\nreturn resolveMusicNoteNextSongRecipe;')();
+assert.equal(resolveRecipe({ userInput: 'original command', prompt: 'generated text' }).userInput, 'original command');
+assert.equal(resolveRecipe({ prompt: 'generated text', lyrics: 'generated lyrics' }).userInput, undefined);
 
 const legacy = functionRange(action, 'buildExploreLegacyApplyKeywords');
 for (const kind of ['genre', 'style', 'mood', 'theme', 'sound']) {

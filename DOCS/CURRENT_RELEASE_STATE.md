@@ -1,3 +1,25 @@
+## CURRENT — Music Note Catalog pending recovery candidate (2026-12-06 KST)
+
+- 통합 기준: Claude client + Codex Worker 후보 `9be8e9fc98ac54b1474798196c2df31d016dc55d`.
+- PREVIEW app519의 durable Catalog pending outbox를 `src/lib/userDataEngine.ts`에 재사용했다. 정확한 committed Catalog summary/tombstone만 `localStorage`에 저장하며 1 MiB 상한, UID/kind key, dirtyRevision 복구, bounded retry/409 재동기화, 서버 ACK 이후 pending 제거를 적용했다.
+- 일반 방문/변경 없는 새로고침에는 새 Catalog 요청을 만들지 않는다. Firestore read/write, Worker 설정, R2/사용자 원본 데이터 변경은 추가하지 않았다. pending 기록 저장은 실제 확정 mutation 때만 발생한다.
+- 회귀 검사: `test/qaPreviewParity.test.mjs` 12/12 PASS (새로고침 후 복구·ACK 삭제 포함); Worker Catalog folder journal/ACK/409/retry test PASS; TypeScript PASS; Vite build PASS. GitHub Actions run [47567670591](https://github.com/andrawing1212/soridraw-music/actions/runs/47567670591) SUCCESS (Node 22.23.5; package.json의 Node 20.x engine warning만 발생).
+- 검증용 임시 branch-only workflow는 성공 후 제거했다. 최종 코드 후보 commit은 별도 기록 예정.
+- **아직 미검증:** 실제 브라우저에서 Firestore commit → delta 발행 → Worker/R2 ACK → 새로고침 복구까지의 통합 흐름, 두 기기 폴더 목록 수렴. 이 확인 전 TEST/PRODUCTION 승격 및 Worker 배포 금지.
+- 병합·배포·서버 설정 변경·사용자 데이터 변경 없음.
+
+---
+
+## LOCAL QA — 환경 차이 수정 후보 (2026-12-05 KST)
+- 기준 QA 커밋: e1b6bb3. Claude의 #1551과 #1552를 포함한 별도 작업 브랜치에서 검증.
+- 읽기 전용 공개 응답 비교: TEST 추천곡 12개, PREVIEW·PRODUCTION 16개. 최신곡 상위 40개의 순서·제목·좋아요 수 지문은 세 환경에서 일치. 추천곡 원격 projection 차이는 별도 운영 범위.
+- 후보 범위: 추천곡 revision/응답 경합 및 제목·공개 좋아요 표시, 최신곡의 변경 카드 정렬, 뮤직노트 수동 GET과 로컬 행 보존, 관리자 설정 조회 실패 시 저장 보호, 다음곡 적용 시 데스크톱 분할 화면 유지.
+- 후속 로컬 검증에서 #1554의 관리자 추천곡 응답 순서 보호를 통합했고, Catalog 요청 도중 도착한 최신 변경 신호를 보존하도록 보강했다. Studio 결과의 외국어 가사 언어 선택 UI를 이식했으며 기존 생성 호출을 사용한다.
+- 후속 공개 응답: TEST의 추천곡 revision/body는 v307 R2 HEAD/GET, PREVIEW·PRODUCTION은 공유 v466 R2 HEAD/GET을 반환한다. limit=20과 19 모두 TEST 12곡, PREVIEW·PRODUCTION 16곡이며 각 환경의 R2 revision은 limit에 관계없이 동일했다. TEST Hosting만 교체해도 Worker의 데이터 경로 차이는 남는다.
+- TEST Hosting 대상은 projects/soridraw/sites/soridraw-test이며 앱의 Auth·데이터 프로젝트 soridraw-app-866a5와 구분한다.
+- 생성 완료 알림은 계정별 최근 생성 로컬 캐시에서만 표시한다. 활동·공지·메시지용 서버 알림은 별도 검증 범위다.
+- 배포/서버 설정/사용자 데이터 변경 없음. 인증된 브라우저 간 실제 동기화, 관리자 화면의 전체 범위 및 미이식 기능은 미검증.
+
 ## CURRENT — APP508 PREVIEW Hosting deployed / actual curated 15 vs 12 drift / PRODUCTION HOLD (2026-12-01 KST)
 - Director PC video evidence PR #1509 comment #7311377235: signed-in list data partially matches; APP507 passive navigation scoped SDK R1/W0, D1 rows R0/W0, R2 A0/B23. Expired Library audio excluded. No actual same-origin upgrade proof.
 - APP508 linked Music Note title projection (no additional Recent canonical write, exact identity only, detached/unsaved/other-owner protected) PR #1520 candidate 84bd17d9, nine source/product checks PASS, merged preview 04432200cad60be09e2d33face00cb9562e833b8. Actual Hosting artifact #46650985688 and writer #46651198246 SUCCESS; idle receipt fec9d8ede40202871748af709aefbd53cf4ca7e7, version 98a9635669633b4d, release 1796129851536000. 2026-12-01 22:12 KST 디렉터 실사용 확인: 최근 생성곡 ‘점프!’ 표시 및 해당 저장 하트 유지 PASS. 이 정확한 사례 재검사 금지; 다른 목록 불일치와 전체 PC/mobile proof는 별도 미확인. No production deployment.

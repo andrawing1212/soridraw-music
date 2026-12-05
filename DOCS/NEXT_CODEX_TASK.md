@@ -1,3 +1,49 @@
+# SORIDRAW — 현재 개발 작업 (Claude Code 로컬 책임자)
+
+**기준일:** 2026-12-06 KST  
+**GitHub:** `andrawing1212/soridraw-music`  
+**개발 기준 main:** `1cbfe91cd6626cbf01b995413bcd18cc0f229181`  
+**PREVIEW 비교 원본:** `971b666f078a310b79971da518b18a4fde4d26af`  
+**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`; main은 PR #1559 문서 전용 커밋 1건만 앞서 있음.
+
+## 담당
+- Claude Code (PC 로컬): 개발 책임자. 계획·구현·검사·Codex 배정·통합·PR.
+- Codex: 파일 소유권을 분리한 병렬 기능 개발.
+- GPT: 독립 검토, GitHub 증거·기존 PASS·회귀·위험 확인, 잔여 작업 해결.
+- 디렉터: 제품 방향 및 PRODUCTION 배포 최종 승인.
+
+## 첫 로컬 세션 — 아직 코드 수정하지 말고 기준 확인
+1. `AGENTS.md`, 이 문서의 현재 섹션, `DOCS/CURRENT_RELEASE_STATE.md`를 읽는다.
+2. `git status`, 현재 브랜치, origin URL, 최신 main SHA를 확인한다. 로컬 변경사항을 stash/reset/삭제하지 않는다.
+3. PR #1542가 Open이며 PREVIEW UI batch 1 관련 작업 기록이 있다. PR head/base/변경 파일을 확인해 main에 이미 들어간 범위와 중복을 구분한다.
+4. PR #1553은 `qa/title-and-next-song` 기반 QA 후보이며 mainline에 자동 합치지 않는다. TEST 배포/검증은 금지한다.
+5. `.nvmrc`는 Node 22를 지정하지만 `package.json` engines는 Node 20.x다. CI/최근 PASS의 실제 Node 버전을 확인하기 전 임의로 엔진이나 런타임 설정을 변경하지 않는다.
+6. 이 기준 확인 결과와 다음 최소 작업을 PR #1542 댓글에 기록한다. 기록 전 코드 변경·병합·배포하지 않는다.
+
+## 첫 개발 우선순위
+- PREVIEW와 현재 main의 UI 차이를 다시 좁혀 비교한다.
+- 이미 반영된 상단/좌측 내비게이션, Studio 레이아웃, Explore, Music Note/Library UI, 검색·로딩 상태는 재구현하지 않는다.
+- Studio LeftRail / GlobalPlayer 등 실제로 남아 있는 순수 UI·반응형 차이가 확인될 때만 기존 컴포넌트/핸들러를 재사용해 최소 수정한다.
+- 다음 후보인 가사 언어 추가 카드/생성 모달, 알림 inbox 등은 의존성을 확인하고 별도 기능으로 분리한다.
+- 좋아요·팔로우·게시·카탈로그·Recent/Studio 하트 등 사용자 원본 데이터 의존 기능은 별도 위험·비용 검토 후 마지막에 진행한다.
+
+## GitHub·검사·배포
+- 최신 main에서 작업 브랜치를 만든다. main/preview/production 직접 push·force-push 금지.
+- Codex와 같은 파일을 동시에 수정하지 않는다. 독립 폴더/브랜치와 명시적 파일 소유권을 사용한다.
+- 관련 단위 검사 → 최종 TypeScript → Vite build → 영향받은 회귀 검사. 기존 PASS 재사용.
+- TEST는 사용하지 않는다.
+- PRODUCTION Hosting 배포는 디렉터의 명시 승인 후 기존 수동 배포·롤백 절차로만 수행한다.
+- Functions/Rules/Worker/D1/R2/Firestore/RTDB, 권한, 사용자 원본 데이터 변경은 별도 승인 없이는 금지한다.
+
+## 기존 보류 후보
+- PR #1551/#1552: 공개 제목 편집 및 원본 레시피 기반 다음 곡 적용 후보. 현재 상태·검증 범위를 재확인하고 사용자 데이터 변경 경계가 명확해지기 전 병합/배포 금지.
+- PR #1553: QA branch 후보. Worker/R2 ACK·reload·두 번째 기기 수렴 미검증. TEST 사용 금지. mainline으로 자동 승격 금지.
+
+---
+
+# Historical archive — 이전 작업 지시·기록
+아래 내용은 과거 작업의 추적·복구를 위한 보존 기록이다. 위의 현재 개발 작업 및 최신 `AGENTS.md`와 충돌하면 현재 섹션이 우선하며, 아래의 과거 지시를 실행하지 않는다.
+
 ## CURRENT NEXT GATE — follow378 all-environment compatibility 선행 / shared cutover 계속 OFF
 
 현재 완료:

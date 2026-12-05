@@ -1,4 +1,4 @@
-import { normalizeLyricSectionTags, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
+import { englishLyricSectionLabels, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { Type, type GoogleGenAI } from "@google/genai";
 import { auth } from "../firebase";
 import { createGeminiServerProxy } from "./geminiProxyClient";
@@ -36091,8 +36091,8 @@ export async function generateSong(
     if (guarded.lyrics && !params.isNoLyrics && !(params.isLyricMode && params.lyricMode === 'preserve')) {
       const names = lyricCueCustomSectionNames(params.customStructure);
       const slots = getV1SelectedLyricSlotLanguages(params);
-      guarded.lyrics.korean = normalizeLyricSectionTags(String(guarded.lyrics.korean || ''),names,slots.koreanSlotLanguage || 'ko');
-      guarded.lyrics.english = normalizeLyricSectionTags(String(guarded.lyrics.english || ''),names,slots.englishSlotLanguage || 'en');
+      guarded.lyrics.korean = englishLyricSectionLabels(String(guarded.lyrics.korean || ''),names);
+      guarded.lyrics.english = englishLyricSectionLabels(String(guarded.lyrics.english || ''),names);
       const applied = guarded.appliedKeywords as any;
       if (applied?.lyricsByLanguage) {
         if (slots.koreanSlotLanguage) applied.lyricsByLanguage[slots.koreanSlotLanguage] = guarded.lyrics.korean;
@@ -38156,7 +38156,7 @@ ${storedV1StoryContext}
     clicheGuardParams as unknown as GenerateSongParams,
   );
   lyrics = applySectionCueOutputPolicy(lyrics, clicheGuardParams as unknown as GenerateSongParams);
-  lyrics = normalizeLyricSectionTags(lyrics,lyricCueCustomSectionNames(applied.customStructure),targetLanguage);
+  lyrics = englishLyricSectionLabels(lyrics,lyricCueCustomSectionNames(applied.customStructure));
 
   if (!lyrics) {
     throw new Error("정상적인 가사를 다시 생성하지 못했습니다. 다시 시도해주세요.");
@@ -38237,7 +38237,7 @@ Translate the provided song title and lyrics into ${targetLanguage}.
         lyrics: String(response?.text || "").trim(),
       };
     }
-    result.lyrics = normalizeLyricSectionTags(result.lyrics,[],targetLanguage);
+    result.lyrics = englishLyricSectionLabels(result.lyrics);
     finishGeminiAuditSession(auditSessionId, 'success', { resultLabel: `${targetLanguage} 제목·가사 번역` });
     return result;
   } catch (error) {
@@ -38283,7 +38283,7 @@ Translate the provided text into ${targetLanguage}.
       handleGeminiError(error, "translateLyrics");
     }
 
-    const result = normalizeLyricSectionTags(response?.text || "",[],targetLanguage);
+    const result = englishLyricSectionLabels(response?.text || "");
     finishGeminiAuditSession(auditSessionId, 'success', { resultLabel: `${targetLanguage} 가사 번역` });
     return result;
   } catch (error) {

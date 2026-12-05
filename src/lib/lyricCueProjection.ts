@@ -72,6 +72,27 @@ export function normalizeLyricSectionTags(value:string, customNames:readonly str
   }).join('\n');
 }
 
+// Generation / storage path. Only standard section names written in a
+// non-English script are replaced by their English label. The original number,
+// colon cue/singer anchor, English labels and user-created names stay exactly
+// as written, so the generator's numbered-section rules (Verse 1/2, a single
+// Pre-Chorus 1, unnumbered Drop/Break/Stop, ...) are never changed here.
+export function englishLyricSectionLabels(value:string, customNames:readonly string[] = []):string {
+  const names=new Set(customNames.map(sectionKey).filter(Boolean));
+  return value.split('\n').map(line=>{
+    const match=line.match(/^(\s*)\[([^\]:：\n]+)((?:[:：][^\]\n]*)?)\](\s*)$/);
+    if(!match)return line;
+    const raw=match[2].trim();
+    if(/^[ -~]*$/.test(raw))return line;
+    const numberPart=raw.match(/\s*\d+$/)?.[0]||'';
+    const base=raw.slice(0,raw.length-numberPart.length).trim();
+    if(names.has(sectionKey(raw))||names.has(sectionKey(base)))return line;
+    const canonical=canonicalSections.get(sectionKey(base));
+    if(!canonical)return line;
+    return match[1]+'['+canonical+(numberPart?' '+numberPart.trim():'')+match[3]+']'+match[4];
+  }).join('\n');
+}
+
 // Custom section names are accepted when explicitly supplied by the song.
 export function projectLyricCues(value: string, showCues: boolean, customNames: readonly string[] = [], language = ''): string {
   value = normalizeLyricSectionTags(value,customNames,language);

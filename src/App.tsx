@@ -10337,16 +10337,23 @@ const toggleCycleVariantSelection = (
                   if (favorite?.__studioHeartPendingLocal === true) return false;
                   const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
                   if (favoriteId && localDeletedIds.has(favoriteId)) return false;
-                  const favoriteVersion = Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)
-                    || getTimestampMs(favorite?.updatedAt)
-                    || getTimestampMs(favorite?.createdAt)
-                    || 0;
+                  const favoriteVersion = Math.max(
+                    Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)
+                      || getTimestampMs(favorite?.updatedAt)
+                      || getTimestampMs(favorite?.createdAt)
+                      || 0,
+                    // Folder save/move/remove keeps updatedAtMs. An unconfirmed
+                    // local folder change newer than this Catalog must survive.
+                    Number(favorite?.noteFolderUpdatedAt || 0),
+                    Number(favorite?.sharedNoteFolderUpdatedAt || 0),
+                  );
                   return bundleVersion > 0 && favoriteVersion > bundleVersion;
                 });
                 const authoritative = isFullMusicNoteCatalog
                   ? mergeFavoritePages(catalogFavorites, localNewer)
                   : mergeFavoriteFirstPageWithCache(catalogFavorites, previous, false);
-                writeFavoritesCache(currentUser.uid, authoritative);
+                // Reading the Catalog must never publish a derived Catalog (PREVIEW parity).
+                writeFavoritesCache(currentUser.uid, authoritative, { publishDerived: false });
                 return authoritative;
               });
 
@@ -10883,10 +10890,15 @@ const toggleCycleVariantSelection = (
         if (favoriteId && localDeletedIds.has(favoriteId)) return false;
         // An absent derived Catalog row does not confirm a canonical deletion.
         if (bundle.schemaVersion === 1001 && favoriteId && !incomingIds.has(favoriteId)) return true;
-        const favoriteVersion = Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)
-          || getTimestampMs(favorite?.updatedAt)
-          || getTimestampMs(favorite?.createdAt)
-          || 0;
+        // Folder changes keep updatedAtMs; an unconfirmed local one must survive.
+        const favoriteVersion = Math.max(
+          Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)
+            || getTimestampMs(favorite?.updatedAt)
+            || getTimestampMs(favorite?.createdAt)
+            || 0,
+          Number(favorite?.noteFolderUpdatedAt || 0),
+          Number(favorite?.sharedNoteFolderUpdatedAt || 0),
+        );
         return bundleVersion > 0 && favoriteVersion > bundleVersion;
       });
       const mergedFirstPage = mergeFavoritePages(incoming, retainedLocal);

@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 'cbbabf9995ad2738a9f858e0aff7c55c38b571d0'
+          ref: '16d95d2911c6b4c9bfacc91a91d5f290520d9f82'
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -22,7 +22,7 @@ jobs:
       - name: Pin exact candidate and verify changed display wiring
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'cbbabf9995ad2738a9f858e0aff7c55c38b571d0'
+          test "$(git rev-parse HEAD)" = '16d95d2911c6b4c9bfacc91a91d5f290520d9f82'
           test "$(git hash-object src/lib/recentLinkedNoteTitle508.mjs)" = '66373f30a72896a3d83f8cec1a743cf7a8bce9dd'
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
@@ -49,6 +49,15 @@ jobs:
           assert.equal(gitHash('src/components/explore/explore.css'),'17cea2d8869269435cc65b9575bf7dffe434a42d');
           assert.equal(gitHash('src/components/explore/exploreNavigation.css'),'5242428d56b1ee73023ac361a751699c57d2699b');
           console.log('GLOBAL_PREVIEW_CSS_HASHES=PASS');
+          const noteFolder=readFileSync('src/pages/FavoritesPage.tsx','utf8');
+          const libFolder=readFileSync('src/pages/SunoLibraryPage.tsx','utf8');
+          assert.ok(noteFolder.includes('mobileNoteEditKey'));
+          assert.ok(noteFolder.includes('data-mobile-edit-armed'));
+          assert.ok(noteFolder.includes('soridraw-folder-hover-edit'));
+          assert.ok(libFolder.includes('mobileLibraryEditKey'));
+          assert.equal(libFolder.split('data-mobile-edit-armed').length-1,2);
+          assert.equal(libFolder.split('soridraw-folder-hover-edit').length-1,2);
+          console.log('FOLDER_EDIT_AFFORDANCE=PASS');
           const note=readFileSync('src/pages/FavoritesPage.tsx','utf8');
           const lib=readFileSync('src/pages/SunoLibraryPage.tsx','utf8');
           assert.ok(note.includes('soridraw-musicnote-tab-list-divider'));

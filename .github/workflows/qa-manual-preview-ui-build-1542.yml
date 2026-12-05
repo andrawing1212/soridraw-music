@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '16d95d2911c6b4c9bfacc91a91d5f290520d9f82'
+          ref: '0291a412e68ec737eae5d12a39f763eee10c01ea'
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -22,7 +22,7 @@ jobs:
       - name: Pin exact candidate and verify changed display wiring
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '16d95d2911c6b4c9bfacc91a91d5f290520d9f82'
+          test "$(git rev-parse HEAD)" = '0291a412e68ec737eae5d12a39f763eee10c01ea'
           test "$(git hash-object src/lib/recentLinkedNoteTitle508.mjs)" = '66373f30a72896a3d83f8cec1a743cf7a8bce9dd'
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
@@ -43,6 +43,8 @@ jobs:
           assert.ok(css.includes('APP461_COMPACT_SUMMARY_GROW_WITH_CONTENT'));
           assert.ok(css.includes('Music Space is the reference separator'));
           assert.ok(css.includes('APP463_MUSIC_NOTE_SONG_KEYWORD_12PX'));
+          assert.equal(gitHash('src/components/studio/studioLayout.css'),'2e09888a22597d9deb4b3f8f33ed0b708a82d9fc');
+          console.log('STUDIO_LAYOUT_PREVIEW_HASH=PASS');
           import {execFileSync} from 'node:child_process';
           const gitHash=(p)=>execFileSync('git',['hash-object',p],{encoding:'utf8'}).trim();
           assert.equal(gitHash('src/index.css'),'3a8af12f765976963f4d9e85ee4ca2f52492fa1f');

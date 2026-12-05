@@ -1,3 +1,5 @@
+import LyricCueSwitch from './components/music/LyricCueSwitch';
+import { projectLyricCues, lyricCueCustomSectionNames } from './lib/lyricCueProjection';
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
 import {
   acknowledgeRecentSongsSignalVersion,
@@ -7487,6 +7489,7 @@ function App() {
     lyricWritingStyle?: V1LyricWritingStyle;
   } | null>(null);
   const [isAddingLyricsLanguage, setIsAddingLyricsLanguage] = useState(false);
+  const [lyricCardCues, setLyricCardCues] = useState({ko:true,foreign:true});
   const [addingLyricsLanguageTarget, setAddingLyricsLanguageTarget] = useState<LanguageCode | null>(null);
   const [recentSongRegeneratingTarget, setRecentSongRegeneratingTarget] = useState<string | null>(null);
   const [recentSongLocalVersionHistory, setRecentSongLocalVersionHistory] = useState<Record<string, RecentSongLocalVersionHistoryItem>>({});
@@ -14785,10 +14788,10 @@ ${keywords}
 ${songTitleCopy}
 
 [Lyrics - English]
-${normalizeLyricsForDisplay(result.lyrics.english)}
+${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.english),lyricCardCues.foreign,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String((result.appliedKeywords as any)?.secondaryLanguage||'en'))}
 
 [Lyrics - Korean]
-${normalizeLyricsForDisplay(result.lyrics.korean)}
+${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.korean),lyricCardCues.ko,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),'ko')}
 
 [Music Prompt]
 ${normalizePromptForDisplay(result.prompt)}
@@ -20903,6 +20906,11 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         if (!lyricsText) return null;
                         const label = lyricLanguageLabels[lang]?.ko || lang;
                         const copyType = `lyrics-${lang}`;
+                        const cueSlot = lang === 'ko' ? 'ko' : 'foreign';
+                        const showCardCues = lyricCardCues[cueSlot];
+                        const cueCustomNames = lyricCueCustomSectionNames(result.appliedKeywords?.customStructure);
+                        const visibleLyrics = projectLyricCues(normalizeLyricsForDisplay(lyricsText),showCardCues,cueCustomNames,lang);
+                        const editingThisLyric = isRecentSongSectionEditing('lyrics');
 
                         return (
                           <div key={lang} aria-busy={recentSongRegeneratingTarget === `lyrics-${lang}`} className="soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-[#e3a13a]/[0.16] overflow-hidden flex flex-col group/lyrics shadow-[0_14px_36px_rgba(0,0,0,0.26)] hover:border-[#e3a13a]/[0.15] transition-colors duration-150">
@@ -20912,6 +20920,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                 <span className="soridraw-lyric-card-title">{label} 가사</span>
                               </h3>
                               <div className="soridraw-lyric-card-actions flex items-center gap-2">
+                                <LyricCueSwitch enabled={showCardCues} disabled={editingThisLyric} onChange={enabled=>setLyricCardCues(prev=>({...prev,[cueSlot]:enabled}))}/>
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -20929,7 +20938,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                 {renderRecentSongInlineEditActions('lyrics', `edit-${copyType}`, `${label} 가사 수정`, '보관함 저장 전 제목, 프롬프트, 가사를 수정합니다.', 'section')}
                                 <button
                                   type="button"
-                                  onClick={() => copyToClipboard(isRecentSongSectionEditing('lyrics') && recentSongEditDraft ? getRecentSongLyricsDraftValue(lang) : normalizeLyricsForDisplay(lyricsText), copyType)}
+                                  onClick={() => copyToClipboard(editingThisLyric && recentSongEditDraft ? projectLyricCues(normalizeLyricsForDisplay(getRecentSongLyricsDraftValue(lang)),showCardCues,cueCustomNames,lang) : visibleLyrics, copyType)}
                                   onMouseEnter={() => setHoveredItem({ id: `copy-${copyType}`, label: `${label} 가사 복사`, description: `${label} 가사 전체를 복사합니다.` })}
                                   onMouseLeave={() => setHoveredItem(null)}
                                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e3a13a]/[0.12] hover:bg-[#e3a13a]/[0.18] text-[#e3a13a]/85 hover:text-[#f4bc63] transition-all border border-[#e3a13a]/[0.16] active:scale-95 shadow-btn"
@@ -20955,7 +20964,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                 <>
                                   <div className="flex-1" />
                                   <pre className="whitespace-pre-wrap font-sans text-[var(--text-secondary)] leading-relaxed text-sm md:text-base w-full text-center">
-                                    {renderLyricsWithCueHighlight(lyricsText)}
+                                    {renderLyricsWithCueHighlight(visibleLyrics)}
                                   </pre>
                                   <div className="flex-1" />
                                 </>

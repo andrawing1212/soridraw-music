@@ -1,3 +1,5 @@
+import LyricCueSwitch from '../components/music/LyricCueSwitch';
+import { projectLyricCues, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import {
   MUSIC_NOTE_SYNC_EVENT,
@@ -1278,6 +1280,9 @@ export default function FavoritesPage({
   const sortPopupTimerRef = useRef<NodeJS.Timeout | null>(null);
   const sortPopupRef = useRef<HTMLDivElement>(null);
   const [copiedType, setCopiedType] = useState<string | null>(null);
+  // Display-only cue projection; never fed back to editing, saving or generation.
+  const [noteLyricCardCues,setNoteLyricCardCues]=useState({korean:true,english:true});
+  const noteCueLyrics=(song:any,slot:'korean'|'english',text:string)=>projectLyricCues(normalizeFavoriteLyricsForDisplay(text),noteLyricCardCues[slot],lyricCueCustomSectionNames(song?.appliedKeywords?.customStructure),slot==='korean'?'ko':String(song?.appliedKeywords?.secondaryLanguage||'en'));
   const [favoriteMemoDrafts, setFavoriteMemoDrafts] = useState<Record<string, string>>({});
   const [favoriteMemoSavingIds, setFavoriteMemoSavingIds] = useState<Record<string, boolean>>({});
   const [favoriteMemoExpanded, setFavoriteMemoExpanded] = useState(false);
@@ -5184,10 +5189,10 @@ ${keywords}
 ${songTitleCopy}
 
 [Lyrics - English]
-${normalizeFavoriteLyricsForDisplay(song.lyrics.english || '')}
+${noteCueLyrics(song,'english',song.lyrics.english || '')}
 
 [Lyrics - Korean]
-${normalizeFavoriteLyricsForDisplay(song.lyrics.korean || '')}
+${noteCueLyrics(song,'korean',song.lyrics.korean || '')}
 
 [Music Prompt]
 ${normalizeFavoritePromptForDisplay(song.prompt || '')}
@@ -9760,6 +9765,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         )}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
+                        {selectedSong.lyrics?.korean&&<LyricCueSwitch enabled={noteLyricCardCues.korean} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,korean:enabled}))}/>}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                           <>
                             {isKoreanLyricsEditChanged && (
@@ -9795,7 +9801,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </button>
                         )}
                         <button
-                          onClick={() => copyToClipboard(isEditing && activeEditSection === 'lyrics-ko' ? editedKoreanLyrics : normalizeFavoriteLyricsForDisplay(selectedSong.lyrics?.korean || ''), 'lyrics-korean')}
+                          onClick={() => copyToClipboard(noteCueLyrics(selectedSong,'korean',isEditing && activeEditSection === 'lyrics-ko' ? editedKoreanLyrics : selectedSong.lyrics?.korean || ''), 'lyrics-korean')}
                           onMouseEnter={() => onHover({ id: 'detail-lyrics-ko-copy', label: '한글 가사 복사', description: '한글 가사를 복사합니다.' })}
                           onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                           onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-ko-copy', label: '한글 가사 복사', description: '한글 가사를 복사합니다.' })}
@@ -9815,7 +9821,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       />
                     ) : (
                       <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">
-                        {normalizeFavoriteLyricsForDisplay(selectedSong.lyrics?.korean || '')}
+                        {noteCueLyrics(selectedSong,'korean',selectedSong.lyrics?.korean || '')}
                       </div>
                     )}
                   </section>
@@ -9857,6 +9863,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         )}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
+                        {selectedSong.lyrics?.english&&<LyricCueSwitch enabled={noteLyricCardCues.english} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,english:enabled}))}/>}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                           <>
                             {isForeignLyricsEditChanged && (
@@ -9892,7 +9899,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </button>
                         )}
                         <button
-                          onClick={() => copyToClipboard(isEditing && activeEditSection === 'lyrics-en' ? editedEnglishLyrics : normalizeFavoriteLyricsForDisplay(selectedSong.lyrics?.english || ''), 'lyrics-foreign')}
+                          onClick={() => copyToClipboard(noteCueLyrics(selectedSong,'english',isEditing && activeEditSection === 'lyrics-en' ? editedEnglishLyrics : selectedSong.lyrics?.english || ''), 'lyrics-foreign')}
                           onMouseEnter={() => onHover({ id: 'detail-lyrics-foreign-copy', label: '외국어 가사 복사', description: '외국어 가사를 복사합니다.' })}
                           onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                           onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-foreign-copy', label: '외국어 가사 복사', description: '외국어 가사를 복사합니다.' })}
@@ -9912,7 +9919,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       />
                     ) : (
                       <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
-                        {normalizeFavoriteLyricsForDisplay(selectedSong.lyrics?.english || '')}
+                        {noteCueLyrics(selectedSong,'english',selectedSong.lyrics?.english || '')}
                       </div>
                     )}
                   </section>

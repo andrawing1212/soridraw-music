@@ -1231,6 +1231,15 @@ export default function FavoritesPage({
   const [musicNoteFolderPicker, setMusicNoteFolderPicker] = useState<{ mode: MusicNoteFolderMode; songIds: string[] } | null>(null);
   const [musicNoteFolderCreateTitle, setMusicNoteFolderCreateTitle] = useState<string | null>(null);
   const [musicNoteFolderRenameArgs, setMusicNoteFolderRenameArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder; newTitle: string } | null>(null);
+  const [mobileNoteEditKey, setMobileNoteEditKey] = useState<string | null>(null);
+  useEffect(() => {
+    const onOutsideFolderTap = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.soridraw-musicnote-folder-button')) return;
+      setMobileNoteEditKey(null);
+    };
+    document.addEventListener('pointerdown', onOutsideFolderTap, true);
+    return () => document.removeEventListener('pointerdown', onOutsideFolderTap, true);
+  }, []);
   const [musicNoteFolderDeleteArgs, setMusicNoteFolderDeleteArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder } | null>(null);
   const [musicNoteFolderDragging, setMusicNoteFolderDragging] = useState<{ mode: MusicNoteFolderMode; folderId: string } | null>(null);
   const musicNoteFolderButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -7006,11 +7015,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 onClick={() => {
                   if (musicNoteFolderSuppressClickRef.current === dragKey) return;
                   setSelectedId(folder.id);
+                  setMobileNoteEditKey(isDefaultFolder ? null : dragKey);
                   resetVisibleCount();
                   exitSelectionMode('ui');
                 }}
                 aria-pressed={selectedId === folder.id}
                 data-active={selectedId === folder.id ? 'true' : 'false'}
+                data-mobile-edit-armed={mobileNoteEditKey === dragKey && selectedId === folder.id ? 'true' : 'false'}
                 className={cn(
                   'soridraw-musicnote-folder-button shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all border select-none inline-flex items-center gap-1.5',
                   !isDefaultFolder && 'cursor-grab active:cursor-grabbing touch-pan-x',
@@ -7023,6 +7034,21 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               >
                 {isShared && <Share2 className="w-3.5 h-3.5 shrink-0" />}
                 <span>{folder.title}</span>
+                {!isDefaultFolder && (
+                  <span
+                    className="soridraw-folder-hover-edit"
+                    title="폴더 편집"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onPointerUp={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setMusicNoteFolderRenameArgs({ mode, folder, newTitle: folder.title });
+                    }}
+                  >
+                    <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                )}
               </button>
             );
           })}

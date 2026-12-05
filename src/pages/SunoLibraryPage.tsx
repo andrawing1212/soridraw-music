@@ -1127,6 +1127,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [playlistItems, activePlaylistId, playlistLocalColorMap]);
 
   const [renameModalArgs, setRenameModalArgs] = useState<{ playlist: Playlist, newTitle: string } | null>(null);
+  const [mobileLibraryEditKey, setMobileLibraryEditKey] = useState<string | null>(null);
+  useEffect(() => {
+    const onOutsideFolderTap = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.soridraw-library-folder-button')) return;
+      setMobileLibraryEditKey(null);
+    };
+    document.addEventListener('pointerdown', onOutsideFolderTap, true);
+    return () => document.removeEventListener('pointerdown', onOutsideFolderTap, true);
+  }, []);
   const [moveModalArgs, setMoveModalArgs] = useState<{ item: PlaylistItem } | null>(null);
   type PlaylistSaveTarget = { group: any; item: any; audioUrl: string; idx: number };
   const [playlistSavePicker, setPlaylistSavePicker] = useState<{ isShared: boolean; targets: PlaylistSaveTarget[]; playlists: Playlist[] } | null>(null);
@@ -7575,9 +7584,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedNormalPlaylistId(playlist.id!);
                         setActivePlaylistSection('normal');
+                        setMobileLibraryEditKey(isDefaultPlaylist ? null : dragKey);
                       }}
                       aria-pressed={activePlaylistSection === 'normal' && selectedNormalPlaylistId === playlist.id}
                       data-active={activePlaylistSection === 'normal' && selectedNormalPlaylistId === playlist.id ? 'true' : 'false'}
+                      data-mobile-edit-armed={mobileLibraryEditKey === dragKey && selectedNormalPlaylistId === playlist.id ? 'true' : 'false'}
                       className={`soridraw-library-folder-button shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all border select-none ${
                         !isDefaultPlaylist && !(playlist as any).isFallback ? 'cursor-grab active:cursor-grabbing touch-pan-x' : 'touch-pan-x'
                       } ${
@@ -7589,6 +7600,21 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       }`}
                     >
                       {playlist.title}
+                      {!isDefaultPlaylist && !(playlist as any).isFallback && (
+                        <span
+                          className="soridraw-folder-hover-edit"
+                          title="폴더 편집"
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onPointerUp={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            handleRenamePlaylist(playlist);
+                          }}
+                        >
+                          <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -7626,9 +7652,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedSharedPlaylistId(playlist.id!);
                         setActivePlaylistSection('shared');
+                        setMobileLibraryEditKey(isDefaultPlaylist ? null : dragKey);
                       }}
                       aria-pressed={activePlaylistSection === 'shared' && selectedSharedPlaylistId === playlist.id}
                       data-active={activePlaylistSection === 'shared' && selectedSharedPlaylistId === playlist.id ? 'true' : 'false'}
+                      data-mobile-edit-armed={mobileLibraryEditKey === dragKey && selectedSharedPlaylistId === playlist.id ? 'true' : 'false'}
                       className={`soridraw-library-folder-button shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all border flex items-center gap-1.5 touch-pan-x select-none ${
                         !isDefaultPlaylist && !(playlist as any).isFallback ? 'cursor-grab active:cursor-grabbing touch-pan-x' : 'touch-pan-x'
                       } ${
@@ -7641,6 +7669,21 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       {playlist.title}
+                      {!isDefaultPlaylist && !(playlist as any).isFallback && (
+                        <span
+                          className="soridraw-folder-hover-edit"
+                          title="폴더 편집"
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onPointerUp={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            handleRenamePlaylist(playlist);
+                          }}
+                        >
+                          <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                      )}
                     </button>
                   );
                 })}

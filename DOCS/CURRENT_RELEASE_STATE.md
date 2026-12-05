@@ -1,7 +1,7 @@
 ## CURRENT — Manual partial-release baseline / PREVIEW parity continuation (2026-12-06 KST)
 
 ### 실제 기준과 배포 상태
-- **GitHub main:** `1cbfe91cd6626cbf01b995413bcd18cc0f229181`.
+- **GitHub main:** `38e632141d98830e7658f7a80623a55e103e0494` (PR #1560 문서 전용 병합). 2026-12-06 Claude Code 로컬 기준 확인.
 - **PRODUCTION 실제 Hosting:** `soridraw-production-91e003c` / source `91e003cdf`. PR #1550 comment #7437263405에 정식 Hosting 배포 기록이 있다. `soridraw.com`과 `soridraw.web.app`에서 66/66 파일 일치, 로그인 화면 로딩 확인. app-version 377 유지. 이 증거를 재사용하고 동일 빌드 검사를 반복하지 않는다.
 - **PREVIEW 참조 브랜치:** `971b666f078a310b79971da518b18a4fde4d26af`. PREVIEW는 이식할 기능·UI의 원본이다. 현재 실제 PREVIEW Hosting 배포 SHA/파일 동일성은 이번 체크포인트에서 새로 확인하지 않았으므로 미확인으로 둔다.
 - **TEST:** 디렉터 지침에 따라 사용·배포·설정 변경하지 않는다. 과거 TEST 증거는 정확한 후보/범위와 현재 소스가 일치할 때만 재사용한다.
@@ -25,16 +25,25 @@
 - Gemini 엔진/생성 모달 lazy load (#1548).
 - 관리자 진단 패널 lazy load (#1549).
 - 새로 생성·번역되는 가사의 비영어 섹션 태그 정규화. 기존 가사 대량 변경 없음 (#1550).
-- 정식 릴리스 태그 `soridraw-production-91e003c`의 앱 소스는 `91e003cdf`다. 현재 main `1cbfe91`은 해당 소스 위에 PR #1559의 문서 전용 변경 1건만 추가되어 있어 앱 소스는 동일하다. 각 PR의 PASS와 정식 배포 기록을 재사용한다.
+- 정식 릴리스 태그 `soridraw-production-91e003c`의 앱 소스는 `91e003cdf`다. 현재 main `38e6321`은 해당 소스 위에 PR #1559·#1560의 문서 전용 변경 2건만 추가되어 있어 앱 소스는 동일하다.
+- #1542/#1543/#1544의 내용은 main에 이미 포함됨(#1542 head `6057dadf2`가 main의 조상). 세 PR은 Draft/Open으로 남아 있으며 정리(close) 대상이다. 닫기 전 디렉터 확인.
+- 빌드 Node 기준: 정식 배포 재현 빌드는 Node 20.20.2 + `npm ci` + `npm run build` (PR #1542 comment #7435286939). `package.json` engines 20.x와 일치. `.nvmrc`(22)는 변경하지 않는다. 각 PR의 PASS와 정식 배포 기록을 재사용한다.
 
 ### 미완료 및 별도 후보
 - 전체 PREVIEW↔PRODUCTION UI parity는 아직 실로그인 PC·모바일의 모든 대상 화면을 확인한 상태가 아니다. 소스·빌드 PASS와 모든 실사용 PASS를 혼동하지 않는다.
 - #1542에서 서버/기능 의존성 때문에 제외한 알림 inbox·알림 점/이미지 캐시, 가사 언어 추가·버전 이력, PREVIEW Lite split-engine에 결합된 Music Note/Library 분할 패널은 순수 CSS 이식으로 처리하지 않는다.
 - PR #1551(공개 제목 편집), #1552(원본 레시피 기반 다음 곡 적용)는 main 기준 Draft/Open 후보다. 사용자 데이터 변경 경로의 최종 검증과 명시 승인이 끝나기 전 정식 적용하지 않는다.
 - PR #1553은 `qa/title-and-next-song` 기반 Draft/Open 후보이며 최신 후보 `0ca7a5f482348edcae9041bf9d9104313c49d15f`. Claude/Codex Catalog 통합과 GPT pending 복구가 포함됐지만 실제 Worker/R2 ACK·reload·두 번째 기기 수렴은 미검증이다. mainline 후보로 간주하거나 자동 병합하지 않는다. TEST 배포/검증은 추가로 진행하지 않는다. 기존 댓글 #7445207698 및 #7445338161의 증거/잔여 항목을 재사용한다.
-- PR #1559는 2026-12-06 `1cbfe91`로 병합 완료(문서 6개만 변경, 앱 코드·서버·배포 변경 없음). 현재 운영 책임자는 Claude Code 로컬이며, Codex는 병렬 개발, GPT는 독립 감독·검토자다.
+- PR #1559는 2026-12-06 `1cbfe91`로, PR #1560은 `38e6321`로 병합 완료(문서만 변경, 앱 코드·서버·배포 변경 없음). 현재 운영 책임자는 Claude Code 로컬이며, Codex는 병렬 개발, GPT는 독립 감독·검토자다.
+- 2026-12-05 생성된 main 기준 Draft 후보(미병합, 정식 미반영):
+  - #1555 `[브릿지]`→Bridge 섹션 라벨 (`src/lib/lyricCueProjection.ts` 1개, 기존 가사 변경 없음).
+  - #1556 관리자 화면 PREVIEW 비교 문서(문서 1개). 관리자 기능 코드는 동일로 판정.
+  - #1557 개인 Gemini 키 없을 때 My Page 이동 (`src/App.tsx` 1개).
+  - #1558 PREVIEW 알림 패널 모듈 단독 추가(미연결, 15개 파일). 연결 지점은 #1553 범위.
+- **파일 중복 주의:** #1553(39개 파일)은 #1558의 알림 파일 전체, #1555의 `lyricCueProjection.ts`, #1551/#1552/#1557의 `src/App.tsx`와 겹치고 Worker 소스(`cloudflare/media-worker/src/index.js`)도 포함한다. 같은 파일을 두 PR이 동시에 진행하지 않도록 Claude Code가 파일 소유권을 정한 뒤 순서대로 병합한다. #1553의 Worker 변경은 서버 변경이므로 별도 승인 범위다.
 
 ### 다음 우선순위
+0. 작은 독립 후보 먼저: #1555(파일 1개, #1553과 겹치는 부분 정리 후), #1557(`App.tsx` 순서 확정 후). 알림은 #1558/#1553 중 한 PR로 소유권 일원화.
 1. PR #1542를 기준으로 현재 main과 PREVIEW의 남은 화면 차이만 좁혀 비교한다. 상단 메뉴·좌측 레일·Studio 카드·Music Note 목록·Explore 카드/더보기는 이미 반영된 범위를 다시 만들지 않는다.
 2. 남은 Studio LeftRail/GlobalPlayer 등 순수 표시 차이가 실제로 확인될 때만 최소 수정한다. 차이가 없으면 종료한다.
 3. 이후 가사 언어 추가 카드와 생성 모달 의존성을 별도 기능으로 검토한다.

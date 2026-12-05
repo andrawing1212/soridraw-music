@@ -2,9 +2,9 @@
 
 **기준일:** 2026-12-06 KST  
 **GitHub:** `andrawing1212/soridraw-music`  
-**개발 기준 main:** `1cbfe91cd6626cbf01b995413bcd18cc0f229181`  
+**개발 기준 main:** `38e632141d98830e7658f7a80623a55e103e0494`  
 **PREVIEW 비교 원본:** `971b666f078a310b79971da518b18a4fde4d26af`  
-**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`; main은 PR #1559 문서 전용 커밋 1건만 앞서 있음.
+**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`; main은 PR #1559·#1560 문서 전용 커밋 2건만 앞서 있음.
 
 ## 담당
 - Claude Code (PC 로컬): 개발 책임자. 계획·구현·검사·Codex 배정·통합·PR.
@@ -12,13 +12,18 @@
 - GPT: 독립 검토, GitHub 증거·기존 PASS·회귀·위험 확인, 잔여 작업 해결.
 - 디렉터: 제품 방향 및 PRODUCTION 배포 최종 승인.
 
-## 첫 로컬 세션 — 아직 코드 수정하지 말고 기준 확인
-1. `AGENTS.md`, 이 문서의 현재 섹션, `DOCS/CURRENT_RELEASE_STATE.md`를 읽는다.
-2. `git status`, 현재 브랜치, origin URL, 최신 main SHA를 확인한다. 로컬 변경사항을 stash/reset/삭제하지 않는다.
-3. PR #1542가 Open이며 PREVIEW UI batch 1 관련 작업 기록이 있다. PR head/base/변경 파일을 확인해 main에 이미 들어간 범위와 중복을 구분한다.
-4. PR #1553은 `qa/title-and-next-song` 기반 QA 후보이며 mainline에 자동 합치지 않는다. TEST 배포/검증은 금지한다.
-5. `.nvmrc`는 Node 22를 지정하지만 `package.json` engines는 Node 20.x다. CI/최근 PASS의 실제 Node 버전을 확인하기 전 임의로 엔진이나 런타임 설정을 변경하지 않는다.
-6. 이 기준 확인 결과와 다음 최소 작업을 PR #1542 댓글에 기록한다. 기록 전 코드 변경·병합·배포하지 않는다.
+## 첫 로컬 세션 기준 확인 — 완료 (2026-12-06)
+- AGENTS.md·상태 문서·main·열린 PR 확인 완료. 결과는 PR #1542 댓글과 `DOCS/CURRENT_RELEASE_STATE.md` 현재 섹션에 기록.
+- #1542/#1543/#1544 내용은 main에 이미 포함. Draft로 남아 있어 디렉터 확인 후 닫기.
+- Node: 정식 재현 빌드는 Node 20.20.2(engines 20.x). `.nvmrc`·engines는 변경하지 않음.
+- PR #1553은 `qa/title-and-next-song` 기반 QA 후보이며 mainline에 자동 합치지 않는다. TEST 배포/검증은 금지한다.
+
+## 다음 작업 — 파일 소유권 정리 후 작은 후보부터
+1. #1553(Codex, QA 브랜치)과 main 기준 후보의 파일 중복 정리: 알림 파일은 #1558 또는 #1553 한쪽만, `lyricCueProjection.ts`는 #1555, `src/App.tsx`는 #1557 → #1551 → #1552 순서로 한 번에 하나씩.
+2. #1555 검사 후 병합 후보로 올림(파일 1개, 사용자 데이터 변경 없음).
+3. #1557 검사 후 병합 후보로 올림(`App.tsx` 1개).
+4. #1556 문서 PR은 결과만 확인 후 병합 또는 닫기.
+5. #1553의 Worker 소스 변경은 서버 변경이므로 별도 승인 전까지 mainline으로 가져오지 않는다.
 
 ## 첫 개발 우선순위
 - PREVIEW와 현재 main의 UI 차이를 다시 좁혀 비교한다.

@@ -16272,7 +16272,7 @@ ${normalizePromptForDisplay(result.prompt)}
 
     const sizeClass = variant === 'title'
       ? 'h-11 w-8 sm:w-9 rounded-xl text-sm'
-      : 'h-11 w-8 rounded-xl text-sm';
+      : 'soridraw-lyric-version-button h-8 w-8 rounded-full text-sm';
     const label = target === 'title' ? '제목' : '가사';
 
     return (
@@ -16286,11 +16286,12 @@ ${normalizePromptForDisplay(result.prompt)}
           disabled={!meta.canPrev || Boolean(recentSongRegeneratingTarget)}
           onMouseEnter={() => setHoveredItem({ id: `local-prev-${target}`, label: `${label} 이전 버전`, description: '이번 화면에서 새로고침했던 이전 버전을 불러옵니다. 새로고침하면 사라지는 임시 기록입니다.' })}
           onMouseLeave={() => setHoveredItem(null)}
-          className={`flex shrink-0 items-center justify-center bg-white/5 hover:bg-white/15 text-[var(--text-primary)] transition-all border border-white/10 active:scale-95 shadow-sm disabled:opacity-30 disabled:cursor-not-allowed ${sizeClass}`}
+          className={`flex shrink-0 items-center justify-center text-[var(--text-primary)] transition-all active:scale-95 disabled:cursor-not-allowed ${variant === 'title' ? 'bg-white/5 hover:bg-white/15 border border-white/10 shadow-sm disabled:opacity-30' : ''} ${sizeClass}`}
           title={`${label} 이전 버전`}
         >
-          <span className="font-black leading-none">{'<'}</span>
+          {variant === 'title' ? <span className="font-black leading-none">{'<'}</span> : <ChevronLeft className="h-4 w-4" />}
         </button>
+        <span className={variant === 'title' ? 'text-xs tabular-nums text-[var(--text-secondary)]' : 'soridraw-lyric-version-count text-xs tabular-nums text-[var(--text-primary)]'}>{meta.index + 1}/{meta.total}</span>
         <button
           type="button"
           onClick={(e) => {
@@ -16300,10 +16301,10 @@ ${normalizePromptForDisplay(result.prompt)}
           disabled={!meta.canNext || Boolean(recentSongRegeneratingTarget)}
           onMouseEnter={() => setHoveredItem({ id: `local-next-${target}`, label: `${label} 다음 버전`, description: '이번 화면에서 새로고침했던 다음 버전을 불러옵니다. 새로고침하면 사라지는 임시 기록입니다.' })}
           onMouseLeave={() => setHoveredItem(null)}
-          className={`flex shrink-0 items-center justify-center bg-white/5 hover:bg-white/15 text-[var(--text-primary)] transition-all border border-white/10 active:scale-95 shadow-sm disabled:opacity-30 disabled:cursor-not-allowed ${sizeClass}`}
+          className={`flex shrink-0 items-center justify-center text-[var(--text-primary)] transition-all active:scale-95 disabled:cursor-not-allowed ${variant === 'title' ? 'bg-white/5 hover:bg-white/15 border border-white/10 shadow-sm disabled:opacity-30' : ''} ${sizeClass}`}
           title={`${label} 다음 버전`}
         >
-          <span className="font-black leading-none">{'>'}</span>
+          {variant === 'title' ? <span className="font-black leading-none">{'>'}</span> : <ChevronRight className="h-4 w-4" />}
         </button>
       </div>
     );
@@ -20851,8 +20852,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       const missingLyricLanguages = getMissingLyricLanguages(result);
 
                       const renderAddLyricsLanguageCard = () => missingLyricLanguages.length > 0 ? (
-                        <div className="soridraw-result-lyrics-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-dashed border-[#e3a13a]/[0.22] overflow-hidden flex flex-col shadow-[0_14px_36px_rgba(0,0,0,0.26)] transition-colors duration-150">
-                          <div className="p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
+                        <div className="soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-dashed border-[#e3a13a]/[0.22] overflow-hidden flex flex-col shadow-[0_14px_36px_rgba(0,0,0,0.26)] transition-colors duration-150">
+                          <div className="soridraw-lyric-card-header p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                             <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                               <Languages className="w-4 h-4 text-[#e3a13a]" />
                               가사 언어 추가
@@ -20891,13 +20892,13 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         const copyType = `lyrics-${lang}`;
 
                         return (
-                          <div key={lang} className="soridraw-result-lyrics-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-[#e3a13a]/[0.16] overflow-hidden flex flex-col group/lyrics shadow-[0_14px_36px_rgba(0,0,0,0.26)] hover:border-[#e3a13a]/[0.15] transition-colors duration-150">
-                            <div className="p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
+                          <div key={lang} aria-busy={recentSongRegeneratingTarget === `lyrics-${lang}`} className="soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-[#e3a13a]/[0.16] overflow-hidden flex flex-col group/lyrics shadow-[0_14px_36px_rgba(0,0,0,0.26)] hover:border-[#e3a13a]/[0.15] transition-colors duration-150">
+                            <div className="soridraw-lyric-card-header p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                               <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                                 <Music className="w-4 h-4 text-[#e3a13a]" />
-                                {label} 가사
+                                <span className="soridraw-lyric-card-title">{label} 가사</span>
                               </h3>
-                              <div className="flex items-center gap-2">
+                              <div className="soridraw-lyric-card-actions flex items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -20912,7 +20913,6 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                 >
                                   {recentSongRegeneratingTarget === `lyrics-${lang}` ? <Loader2 className="w-5 h-5 animate-spin opacity-90" /> : <RefreshCw className="w-5 h-5 opacity-80" />}
                                 </button>
-                                {renderRecentSongLocalVersionButtons(`lyrics-${lang}` as RecentSongLocalVersionTarget, 'section')}
                                 {renderRecentSongInlineEditActions('lyrics', `edit-${copyType}`, `${label} 가사 수정`, '보관함 저장 전 제목, 프롬프트, 가사를 수정합니다.', 'section')}
                                 <button
                                   type="button"
@@ -20923,6 +20923,11 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                 >
                                   {copiedType === copyType ? <Check className="w-5 h-5 text-green-500" /> : <Copy className="w-5 h-5" />}
                                 </button>
+                              </div>
+                            </div>
+                            <div className="soridraw-lyric-history-controls">
+                              <div className="soridraw-lyric-history-nav">
+                                {renderRecentSongLocalVersionButtons(`lyrics-${lang}` as RecentSongLocalVersionTarget, 'section')}
                               </div>
                             </div>
                             <div data-soridraw-selectable-text="true" className="soridraw-result-lyrics-scroll flex-1 p-5 sm:p-8 overflow-y-scroll custom-scrollbar flex flex-col items-center h-full">

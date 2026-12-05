@@ -16,6 +16,8 @@ import { auth, db } from '../firebase';
 import { GENRES, GENRE_HIERARCHY } from '../constants';
 import { doc, getDoc, updateDoc } from '../lib/firestoreMeasured';
 import { favoritesStore } from '../hooks/useFavoritesStore';
+import { useFolderStripMouseScroll } from '../lib/folderStripMouseScroll';
+import { useExploreArrowHoldScroll } from '../lib/exploreArrowHoldScroll';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import { recordCloudflareResponse } from '../lib/cloudflareDiagnostics';
 import { USER_PROFILE_CACHE_EVENT, readUserProfileCache } from '../lib/userProfileCache';
@@ -1083,6 +1085,53 @@ const handleExploreGenreRowWheel342 = (event: React.WheelEvent<HTMLDivElement>) 
   row.scrollLeft = next;
   event.preventDefault();
 };
+
+
+// PREVIEW parity: horizontal genre chips use the same mouse pan and
+// press-and-hold arrow behavior as the approved Preview UI. This is visual
+// interaction only and does not change recommendation data or selection state.
+function ExploreGenreScrollRow({ label, children }: { label: string; children: React.ReactNode }) {
+  const shellRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [hasOverflow, setHasOverflow] = useState(false);
+  const mouseScroll = useFolderStripMouseScroll(() => {}, () => false);
+  const bindGenreArrowHold = useExploreArrowHoldScroll(rowRef);
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    const row = rowRef.current;
+    if (!shell || !row) return;
+    const syncOverflow = () => setHasOverflow(row.scrollWidth > shell.clientWidth);
+    syncOverflow();
+    const observer = new ResizeObserver(syncOverflow);
+    observer.observe(shell);
+    observer.observe(row);
+    Array.from(row.children).forEach((chip) => observer.observe(chip));
+    return () => observer.disconnect();
+  }, [children]);
+
+  const moveGenreRow = (direction: -1 | 1) => {
+    rowRef.current?.scrollBy({ left: direction * 220, behavior: 'smooth' });
+  };
+
+  return (
+    <div ref={shellRef} className="soridraw-explore-genre-scroll-shell" data-overflow={hasOverflow ? 'true' : undefined}>
+      <button type="button" className="soridraw-explore-genre-scroll-arrow"
+        aria-label={`${label} 왼쪽으로 이동`} {...bindGenreArrowHold(-1)} onClick={() => moveGenreRow(-1)}>
+        <ChevronLeft aria-hidden="true" />
+      </button>
+      <div ref={rowRef}
+        className="soridraw-explore-recommend-keywords soridraw-explore-recommend-genre-row"
+        aria-label={label} onWheel={handleExploreGenreRowWheel342} {...mouseScroll}>
+        {children}
+      </div>
+      <button type="button" className="soridraw-explore-genre-scroll-arrow"
+        aria-label={`${label} 오른쪽으로 이동`} {...bindGenreArrowHold(1)} onClick={() => moveGenreRow(1)}>
+        <ChevronRight aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
 
 const EXPLORE_RAIL_RELEASE_ALIGN_DELAY_MS_261 = 100;
 const EXPLORE_MOBILE_SHORT_DRAG_MAX_MS_241 = 240;
@@ -5034,42 +5083,34 @@ export default function ExplorePage() {
                   toolbar={(
                     <div className="soridraw-explore-recommend-genre-rows" aria-label="추천 장르 선택">
                       {majorRecommendationGenres343.length > 0 && (
-                        <div
-                          className="soridraw-explore-recommend-keywords soridraw-explore-recommend-genre-row"
-                          aria-label="대분류 장르"
-                          onWheel={handleExploreGenreRowWheel342}
-                        >
-                        {majorRecommendationGenres343.map((genre) => (
-                          <button
-                            key={genre.id}
-                            type="button"
-                            className={activeRecommendationGenre221.id === genre.id ? 'is-active' : undefined}
-                            onClick={() => setRecommendationGenreId221(genre.id)}
-                            aria-pressed={activeRecommendationGenre221.id === genre.id}
-                          >
-                            {genre.label}
-                          </button>
-                        ))}
-                        </div>
+                        <ExploreGenreScrollRow label="대분류 장르">
+                          {majorRecommendationGenres343.map((genre) => (
+                            <button
+                              key={genre.id}
+                              type="button"
+                              className={activeRecommendationGenre221.id === genre.id ? 'is-active' : undefined}
+                              onClick={() => setRecommendationGenreId221(genre.id)}
+                              aria-pressed={activeRecommendationGenre221.id === genre.id}
+                            >
+                              {genre.label}
+                            </button>
+                          ))}
+                        </ExploreGenreScrollRow>
                       )}
                       {detailRecommendationGenres343.length > 0 && (
-                        <div
-                          className="soridraw-explore-recommend-keywords soridraw-explore-recommend-genre-row"
-                          aria-label="세부 장르"
-                          onWheel={handleExploreGenreRowWheel342}
-                        >
-                        {detailRecommendationGenres343.map((genre) => (
-                          <button
-                            key={genre.id}
-                            type="button"
-                            className={activeRecommendationGenre221.id === genre.id ? 'is-active' : undefined}
-                            onClick={() => setRecommendationGenreId221(genre.id)}
-                            aria-pressed={activeRecommendationGenre221.id === genre.id}
-                          >
-                            {genre.label}
-                          </button>
-                        ))}
-                        </div>
+                        <ExploreGenreScrollRow label="세부 장르">
+                          {detailRecommendationGenres343.map((genre) => (
+                            <button
+                              key={genre.id}
+                              type="button"
+                              className={activeRecommendationGenre221.id === genre.id ? 'is-active' : undefined}
+                              onClick={() => setRecommendationGenreId221(genre.id)}
+                              aria-pressed={activeRecommendationGenre221.id === genre.id}
+                            >
+                              {genre.label}
+                            </button>
+                          ))}
+                        </ExploreGenreScrollRow>
                       )}
                     </div>
                   )}

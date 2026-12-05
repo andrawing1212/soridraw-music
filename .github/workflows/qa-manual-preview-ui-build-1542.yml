@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 'e5e434aeb256f490f1044a06fa0dd94d7d9ccbaf'
+          ref: 'cfecebd20f28cf0c9113a8050cd98858409e1db4'
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -22,7 +22,7 @@ jobs:
       - name: Pin exact candidate and verify changed display wiring
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'e5e434aeb256f490f1044a06fa0dd94d7d9ccbaf'
+          test "$(git rev-parse HEAD)" = 'cfecebd20f28cf0c9113a8050cd98858409e1db4'
           test "$(git hash-object src/lib/recentLinkedNoteTitle508.mjs)" = '66373f30a72896a3d83f8cec1a743cf7a8bce9dd'
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
@@ -41,6 +41,15 @@ jobs:
           const css=readFileSync('src/components/studio/studioLayout.css','utf8');
           assert.ok(css.includes('APP458_CANONICAL_COMPACT_TOP_CONTROLS_ALL_SHELLS'));
           assert.ok(css.includes('APP461_COMPACT_SUMMARY_GROW_WITH_CONTENT'));
+          assert.ok(css.includes('Music Space is the reference separator'));
+          assert.ok(css.includes('APP463_MUSIC_NOTE_SONG_KEYWORD_12PX'));
+          const note=readFileSync('src/pages/FavoritesPage.tsx','utf8');
+          const lib=readFileSync('src/pages/SunoLibraryPage.tsx','utf8');
+          assert.ok(note.includes('soridraw-musicnote-tab-list-divider'));
+          assert.ok(note.includes('soridraw-musicnote-load-more-button'));
+          assert.ok(lib.includes('soridraw-library-folder-list-start-divider'));
+          assert.ok(lib.includes('soridraw-library-mobile-playlist-region'));
+          assert.equal(lib.split('soridraw-library-load-more-button').length-1,2);
           console.log('UI_BATCH1_WIRING=PASS');
           console.log('APP508_DISPLAY_ONLY_WIRING=PASS');
           JS

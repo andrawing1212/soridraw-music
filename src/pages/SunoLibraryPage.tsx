@@ -1127,6 +1127,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [playlistItems, activePlaylistId, playlistLocalColorMap]);
 
   const [renameModalArgs, setRenameModalArgs] = useState<{ playlist: Playlist, newTitle: string } | null>(null);
+  const [mobileLibraryEditKey, setMobileLibraryEditKey] = useState<string | null>(null);
+  useEffect(() => {
+    const onOutsideFolderTap = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.soridraw-library-folder-button')) return;
+      setMobileLibraryEditKey(null);
+    };
+    document.addEventListener('pointerdown', onOutsideFolderTap, true);
+    return () => document.removeEventListener('pointerdown', onOutsideFolderTap, true);
+  }, []);
   const [moveModalArgs, setMoveModalArgs] = useState<{ item: PlaylistItem } | null>(null);
   type PlaylistSaveTarget = { group: any; item: any; audioUrl: string; idx: number };
   const [playlistSavePicker, setPlaylistSavePicker] = useState<{ isShared: boolean; targets: PlaylistSaveTarget[]; playlists: Playlist[] } | null>(null);
@@ -1149,6 +1158,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [searchTerm, setSearchTerm] = useState(() => readLibrarySearchSession(LIBRARY_WORKSPACE_SEARCH_SESSION_KEY));
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const [isLibrarySearchFocused, setIsLibrarySearchFocused] = useState(false);
+  const [isLibrarySearchCollapsed, setIsLibrarySearchCollapsed] = useState(false);
   const librarySearchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -6214,13 +6224,32 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const clearActiveLibrarySearch = () => {
       if (isWorkspaceMode) setSearchTerm('');
       else setPlaylistSearchTerm('');
+      setIsLibrarySearchCollapsed(false);
       setIsLibrarySearchFocused(false);
       librarySearchInputRef.current?.blur();
+    };
+    const collapseLibrarySearchAfterAction = () => {
+      if (!activeSearchTerm.trim()) return;
+      if (libraryPageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
+      setIsLibrarySearchCollapsed(true);
+      setIsLibrarySearchFocused(false);
+      librarySearchInputRef.current?.blur();
+    };
+    const expandLibrarySearch = () => {
+      setIsLibrarySearchCollapsed(false);
+      window.requestAnimationFrame(() => librarySearchInputRef.current?.focus());
     };
 
     return (
       <>
-        <div className="soridraw-responsive-top-controls flex flex-col xl:flex-row xl:items-center gap-3">
+        <div
+          className="soridraw-responsive-top-controls soridraw-stable-top-controls flex flex-col xl:flex-row xl:items-center gap-3"
+          data-soridraw-search-folded={isLibrarySearchCollapsed && Boolean(activeSearchTerm.trim()) ? 'true' : 'false'}
+          onClickCapture={(event) => {
+            const target = event.target as HTMLElement;
+            if (!target.closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) collapseLibrarySearchAfterAction();
+          }}
+        >
           <div className={`soridraw-responsive-search-slot flex min-w-0 flex-1 items-center gap-2${isLibrarySearchFocused || activeSearchTerm ? ' is-search-active' : ''}${activeSearchTerm ? ' has-search-value' : ''}`}>
             <div className="soridraw-responsive-search relative flex-1 min-w-0 group overflow-hidden">
               <div className="soridraw-responsive-search-icon absolute inset-y-0 left-4 z-10 flex items-center pointer-events-none">
@@ -6233,12 +6262,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 onChange={(e) => {
                   if (isWorkspaceMode) setSearchTerm(e.target.value);
                   else setPlaylistSearchTerm(e.target.value);
+                  setIsLibrarySearchCollapsed(false);
                 }}
-                onFocus={() => setIsLibrarySearchFocused(true)}
+                onFocus={() => { setIsLibrarySearchCollapsed(false); setIsLibrarySearchFocused(true); }}
                 onBlur={() => setIsLibrarySearchFocused(false)}
-                className={`soridraw-responsive-search-input w-full h-[46px] pl-12 ${activeSearchTerm ? 'pr-11' : 'pr-4'} rounded-2xl bg-white/[0.145] border border-white/[0.14] outline-none focus:bg-white/[0.17] focus:border-[#A98BFF]/45 transition-all text-sm text-[var(--text-primary)]`}
+                className={`soridraw-responsive-search-input w-full h-[46px] pl-12 ${isLibrarySearchFocused || activeSearchTerm ? 'pr-11' : 'pr-4'} rounded-2xl bg-white/[0.145] border border-white/[0.14] outline-none focus:bg-white/[0.17] focus:border-[#A98BFF]/45 transition-all text-sm text-[var(--text-primary)]`}
               />
-              {activeSearchTerm && (
+              {(isLibrarySearchFocused || Boolean(activeSearchTerm)) && (
                 <button
                   type="button"
                   className="soridraw-responsive-search-clear absolute right-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.07] hover:text-[#C9BAFF]"
@@ -6261,6 +6291,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               )}
             </div>
           </div>
+          {isLibrarySearchCollapsed && Boolean(activeSearchTerm.trim()) && (
+            <div className="soridraw-compact-search-controls hidden" role="group" aria-label="검색 제어">
+              <button type="button" aria-label="검색창 펼치기" onClick={expandLibrarySearch}><Search className="h-4 w-4" /></button>
+              <button type="button" aria-label="검색어 지우기" onClick={clearActiveLibrarySearch}><X className="h-4 w-4" /></button>
+            </div>
+          )}
 
           {isWorkspaceMode ? (
             <>
@@ -6278,6 +6314,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <button
                     key={opt.value}
                     onClick={() => setWorkspaceColorFilter(opt.value)}
+                    aria-pressed={workspaceColorFilter === opt.value}
+                    data-soridraw-filter-dot="true"
                     className="group flex h-7 w-7 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
                   >
                     <div
@@ -6301,7 +6339,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 {showLibraryFilterPopup && (
                   <div
                     data-floating-menu="true"
-                    className="absolute right-0 top-[52px] z-[120] w-[210px] overflow-hidden rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
+                    className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[210px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                     onClick={(event) => event.stopPropagation()}
                   >
                     {(['all', 'completed', 'favorite', 'public', 'private', 'trash'] as const).map((f) => (
@@ -6343,6 +6381,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <button
                     key={opt.value}
                     onClick={() => setPlaylistColorFilter(opt.value)}
+                    aria-pressed={playlistColorFilter === opt.value}
+                    data-soridraw-filter-dot="true"
                     className="group flex h-7 w-7 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
                   >
                     <div
@@ -6366,7 +6406,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 {showLibraryFilterPopup && (
                   <div
                     data-floating-menu="true"
-                    className="absolute right-0 top-[52px] z-[120] w-[220px] overflow-hidden rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
+                    className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[220px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                     onClick={(event) => event.stopPropagation()}
                   >
                     <p className="px-3 pb-1 pt-1 text-[10px] font-black uppercase tracking-[0.12em] text-white/30">정렬</p>
@@ -6416,7 +6456,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const renderLibraryModeTabs = () => {
     if (isSharedView) return null;
     return (
-      <div className="flex items-center gap-2 max-w-full whitespace-nowrap">
+      <div className="soridraw-stable-mode-viewport flex items-center gap-2 max-w-full whitespace-nowrap">
         <div className="soridraw-library-mode-tabs grid grid-cols-3 gap-0 p-1 bg-white/5 backdrop-blur-md rounded-2xl border border-black/20 w-full max-w-[480px]">
           <button
             onClick={() => setLibraryViewMode('workspace')}
@@ -7528,7 +7568,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   onMouseLeave={() => setShowWorkspaceMoreTooltip(false)}
                   onFocus={() => setShowWorkspaceMoreTooltip(true)}
                   onBlur={() => setShowWorkspaceMoreTooltip(false)}
-                  className={`px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-[var(--border-color)] flex items-center gap-2 group shadow-[var(--shadow-md)] ${isLoadingMoreWorkspaceTracks ? 'cursor-wait opacity-60' : ''}`}
+                  className={`soridraw-library-load-more-button px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-[var(--border-color)] flex items-center gap-2 group shadow-[var(--shadow-md)] ${isLoadingMoreWorkspaceTracks ? 'cursor-wait opacity-60' : ''}`}
                 >
                   <span className="text-[#A98BFF] text-xl leading-none group-hover:rotate-90 transition-transform">+</span>
                   {isLoadingMoreWorkspaceTracks
@@ -7549,16 +7589,31 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
 
         {(libraryViewMode === 'playlist' || libraryViewMode === 'sharedPlaylist') && (
-          <div className="space-y-5 mt-3" data-selection-keep="true">
+          <div className="soridraw-library-mobile-playlist-region space-y-5 mt-3" data-selection-keep="true">
             {/* Playlist Tabs Layout */}
             
             {libraryViewMode === 'playlist' && (
             <div className="space-y-3">
-              <h3 className="soridraw-library-folder-heading text-sm font-bold text-white/50 px-2 uppercase tracking-wider">나의 플레이리스트</h3>
-              <div
-                ref={(element) => { playlistBarRefs.current.normal = element; }}
-                className="soridraw-folder-drag-scrollbar flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-              >
+              <div className="soridraw-library-folder-header flex min-h-7 items-center gap-2 px-2">
+                <h3 className="soridraw-library-folder-heading text-sm font-bold text-[#D8CCFF] uppercase tracking-wider">나의 플레이리스트</h3>
+                <button
+                  type="button"
+                  onClick={() => handleAddPlaylist('normal')}
+                  aria-label="나의 플레이리스트 폴더 추가"
+                  className="soridraw-library-folder-add inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-secondary)] p-0 text-white/55 shadow-btn transition-all hover:bg-white/5 hover:text-white"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
+                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 왼쪽으로 이동"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
+                  <span aria-hidden="true">◀</span>
+                </button>
+                <div
+                  ref={(element) => { playlistBarRefs.current.normal = element; }}
+                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+                >
                 {visibleNormalPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('normal', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleNormalPlaylists[0]?.id;
@@ -7575,9 +7630,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedNormalPlaylistId(playlist.id!);
                         setActivePlaylistSection('normal');
+                        setMobileLibraryEditKey(isDefaultPlaylist ? null : dragKey);
                       }}
                       aria-pressed={activePlaylistSection === 'normal' && selectedNormalPlaylistId === playlist.id}
                       data-active={activePlaylistSection === 'normal' && selectedNormalPlaylistId === playlist.id ? 'true' : 'false'}
+                      data-mobile-edit-armed={mobileLibraryEditKey === dragKey && selectedNormalPlaylistId === playlist.id ? 'true' : 'false'}
                       className={`soridraw-library-folder-button shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all border select-none ${
                         !isDefaultPlaylist && !(playlist as any).isFallback ? 'cursor-grab active:cursor-grabbing touch-pan-x' : 'touch-pan-x'
                       } ${
@@ -7589,27 +7646,57 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       }`}
                     >
                       {playlist.title}
+                      {!isDefaultPlaylist && !(playlist as any).isFallback && (
+                        <span
+                          className="soridraw-folder-hover-edit"
+                          title="폴더 편집"
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onPointerUp={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            handleRenamePlaylist(playlist);
+                          }}
+                        >
+                          <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                      )}
                     </button>
                   );
                 })}
-                <button 
-                  onClick={() => handleAddPlaylist('normal')}
-                  className="soridraw-library-folder-add shrink-0 px-3 py-2 rounded-xl text-sm font-bold transition-all bg-[var(--bg-secondary)] text-white/40 hover:bg-white/5 hover:text-white flex items-center gap-1 shadow-btn"
-                >
-                  <span className="text-lg font-light leading-none">+</span>
-                </button>
                 {renderActivePlaylistManageButtons('normal')}
+                </div>
+                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 오른쪽으로 이동"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
+                  <span aria-hidden="true">▶</span>
+                </button>
               </div>
             </div>
             )}
 
             {libraryViewMode === 'sharedPlaylist' && (
             <div className="space-y-3">
-              <h3 className="soridraw-library-folder-heading text-sm font-bold text-white/50 px-2 uppercase tracking-wider">공유 받은 곡</h3>
-              <div
-                ref={(element) => { playlistBarRefs.current.shared = element; }}
-                className="soridraw-folder-drag-scrollbar flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-              >
+              <div className="soridraw-library-folder-header flex min-h-7 items-center gap-2 px-2">
+                <h3 className="soridraw-library-folder-heading text-sm font-bold text-[#D8CCFF] uppercase tracking-wider">공유 받은 곡</h3>
+                <button
+                  type="button"
+                  onClick={() => handleAddPlaylist('shared')}
+                  aria-label="공유 받은 곡 폴더 추가"
+                  className="soridraw-library-folder-add inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-secondary)] p-0 text-white/55 shadow-btn transition-all hover:bg-white/5 hover:text-white"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
+                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 왼쪽으로 이동"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
+                  <span aria-hidden="true">◀</span>
+                </button>
+                <div
+                  ref={(element) => { playlistBarRefs.current.shared = element; }}
+                  data-soridraw-folder-section="shared"
+                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+                >
                 {visibleSharedPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('shared', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleSharedPlaylists[0]?.id;
@@ -7626,9 +7713,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedSharedPlaylistId(playlist.id!);
                         setActivePlaylistSection('shared');
+                        setMobileLibraryEditKey(isDefaultPlaylist ? null : dragKey);
                       }}
                       aria-pressed={activePlaylistSection === 'shared' && selectedSharedPlaylistId === playlist.id}
                       data-active={activePlaylistSection === 'shared' && selectedSharedPlaylistId === playlist.id ? 'true' : 'false'}
+                      data-mobile-edit-armed={mobileLibraryEditKey === dragKey && selectedSharedPlaylistId === playlist.id ? 'true' : 'false'}
                       className={`soridraw-library-folder-button shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all border flex items-center gap-1.5 touch-pan-x select-none ${
                         !isDefaultPlaylist && !(playlist as any).isFallback ? 'cursor-grab active:cursor-grabbing touch-pan-x' : 'touch-pan-x'
                       } ${
@@ -7641,16 +7730,30 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       {playlist.title}
+                      {!isDefaultPlaylist && !(playlist as any).isFallback && (
+                        <span
+                          className="soridraw-folder-hover-edit"
+                          title="폴더 편집"
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onPointerUp={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            handleRenamePlaylist(playlist);
+                          }}
+                        >
+                          <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                      )}
                     </button>
                   );
                 })}
-                <button 
-                  onClick={() => handleAddPlaylist('shared')}
-                  className="soridraw-library-folder-add shrink-0 px-3 py-2 rounded-xl text-sm font-bold transition-all bg-[var(--bg-secondary)] text-white/40 hover:bg-white/5 hover:text-white flex items-center gap-1 shadow-btn"
-                >
-                  <span className="text-lg font-light leading-none">+</span>
-                </button>
                 {renderActivePlaylistManageButtons('shared')}
+                </div>
+                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 오른쪽으로 이동"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
+                  <span aria-hidden="true">▶</span>
+                </button>
               </div>
             </div>
             )}
@@ -7661,7 +7764,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 <Loader2 className="w-6 h-6 animate-spin text-[#A98BFF]" />
               </div>
             ) : playlistItems.length > 0 ? (
-              <div className="flex flex-col gap-2 mt-3 pt-3 border-t border-black/15" data-selection-keep="true">
+              <div className="soridraw-library-list-start-divider soridraw-library-folder-list-start-divider flex flex-col gap-2 mt-[13px] md:mt-[21px]" data-selection-keep="true">
                 {(() => {
                   const normalizedPlaylistSearch = deferredPlaylistSearchTerm.trim().toLowerCase();
                   let items = playlistItems.filter(item => {
@@ -8135,7 +8238,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                               event.stopPropagation();
                               setPlaylistVisibleCount((prev) => Math.min(prev + WORKSPACE_PAGE_SIZE, items.length));
                             }}
-                            className="px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-[var(--border-color)] flex items-center gap-2 group shadow-[var(--shadow-md)]"
+                            className="soridraw-library-load-more-button px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-[var(--border-color)] flex items-center gap-2 group shadow-[var(--shadow-md)]"
                           >
                             <span className="text-[#A98BFF] text-xl leading-none group-hover:rotate-90 transition-transform">+</span>
                             {`더보기 (${Math.max(0, items.length - playlistVisibleCount)}곡 남음)`}

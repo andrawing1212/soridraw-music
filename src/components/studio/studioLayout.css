@@ -75,7 +75,7 @@
 @media (min-width: 1100px) {
   :root[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame {
     display: grid;
-    grid-template-columns: 214px minmax(0, 1fr) 292px;
+    grid-template-columns: 232px minmax(0, 1fr) 292px;
     width: 100%;
     min-height: 100vh;
     align-items: start;
@@ -1382,16 +1382,23 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
 :root[data-soridraw-theme="studio-black"] .soridraw-result-prompt-card pre,
 :root[data-soridraw-theme="studio-black"] .soridraw-result-prompt-card textarea,
 :root[data-soridraw-theme="studio-black"] .soridraw-result-lyrics-card pre,
-:root[data-soridraw-theme="studio-black"] .soridraw-result-lyrics-card textarea {
-  color: #c8c8cb !important;
+:root[data-soridraw-theme="studio-black"] .soridraw-result-lyrics-card textarea,
+:root[data-soridraw-device="phone"][data-soridraw-color-mode="dark"] .soridraw-result-prompt-card pre,
+:root[data-soridraw-device="phone"][data-soridraw-color-mode="dark"] .soridraw-result-prompt-card textarea,
+:root[data-soridraw-device="phone"][data-soridraw-color-mode="dark"] .soridraw-result-lyrics-card pre,
+:root[data-soridraw-device="phone"][data-soridraw-color-mode="dark"] .soridraw-result-lyrics-card textarea {
+  color: #ffffff !important;
+  font-weight: 400 !important;
   -webkit-text-fill-color: currentColor !important;
 }
 
 /* 195 — Keep semantic lyric cues in their original accent color.
  * Only plain lyric text follows the neutral white/gray text palette.
  */
-:root[data-soridraw-theme="studio-black"] .soridraw-result-lyrics-card pre span.font-semibold {
-  color: rgba(205, 140, 49, 0.55) !important;
+:root[data-soridraw-theme="studio-black"] .soridraw-result-lyrics-card pre span.font-semibold,
+:root[data-soridraw-device="phone"][data-soridraw-color-mode="dark"] .soridraw-result-lyrics-card pre span.font-semibold {
+  color: #f4bc63 !important;
+  font-weight: 400 !important;
   -webkit-text-fill-color: currentColor !important;
 }
 
@@ -2045,7 +2052,8 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
 
 html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-studio-result-content .soridraw-result-prompt-card :is(pre, textarea),
 html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-studio-result-content .soridraw-result-lyrics-card :is(pre, textarea) {
-  color: var(--sb-nav-muted) !important;
+  color: #ffffff !important;
+  font-weight: 400 !important;
   -webkit-text-fill-color: currentColor !important;
 }
 
@@ -2424,16 +2432,6 @@ html[data-soridraw-theme="studio-black"] body > .soridraw-studio-action-collapse
     /* 536 — PC/tablet/mobile can change tab size, but the visible
      * yellow lower edge stays on the shared 12px baseline. */
     bottom: var(--soridraw-action-collapsed-bottom) !important;
-  }
-
-  /* Generation modal and lower hint belong to the builder pane only. */
-  html[data-soridraw-theme="studio-black"] body #root .music-api-generate-modal--main {
-    max-width: min(520px, calc(var(--soridraw-studio-builder-width, 520px) - 24px)) !important;
-    translate: calc(
-      var(--soridraw-studio-builder-left, 0px)
-      + (var(--soridraw-studio-builder-width, 100vw) * 0.5)
-      - 50vw
-    ) 0 !important;
   }
 
   /* The description overlay now receives the owning pane's live center and
@@ -2993,16 +2991,6 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
   background: #202021 !important;
   background-color: #202021 !important;
   border-color: #8f7548 !important;
-}
-
-/* 261: Studio Black popup backdrops should read mainly as a brightness shift,
- * not as a frosted-glass blur. Scope this to the active Studio route so Classic
- * and non-Studio pages keep their existing modal treatment. */
-html[data-soridraw-theme="studio-black"].soridraw-studio-route-active
-body.soridraw-studio-route-active
-:is(.fixed.inset-0, .absolute.inset-0)[class*="backdrop-blur"] {
-  backdrop-filter: blur(0.2px) !important;
-  -webkit-backdrop-filter: blur(0.2px) !important;
 }
 
 /* 262: Recent-result surfaces use a deeper neutral charcoal while the Applied
@@ -3596,6 +3584,19 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
   }
 }
 
+/* Recent title desktop footer: match the existing mobile icon sizes only. */
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+.soridraw-result-title-card .soridraw-result-title-footer-controls > button > svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+.soridraw-result-title-card .soridraw-result-title-footer-controls > div > button > svg {
+  width: 20px !important;
+  height: 20px !important;
+}
+
 /* 288: Keep the visible song title mathematically centered.
  * The inline edit pencil is positioned outside the title's layout box, so it
  * never contributes to the measured width on either PC or compact/mobile. */
@@ -3708,7 +3709,7 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
     position: fixed !important;
     z-index: 145 !important;
     top: 72px !important;
-    left: 172px !important;
+    left: calc(var(--soridraw-studio-left-rail-width, 232px) - 42px) !important;
     width: 30px !important;
     height: 30px !important;
     min-width: 30px !important;
@@ -4237,7 +4238,7 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
   .soridraw-studio-page-frame:not(.is-left-rail-collapsed)
   .soridraw-studio-left-rail-collapse-toggle {
     top: 72px !important;
-    left: 172px !important;
+    left: calc(var(--soridraw-studio-left-rail-width, 232px) - 42px) !important;
   }
 
   html[data-soridraw-theme="studio-black"]
@@ -4660,7 +4661,7 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
 @media (min-width: 1100px) {
   html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
   .soridraw-studio-page-frame {
-    --soridraw-studio-left-rail-width: 214px;
+    --soridraw-studio-left-rail-width: 232px;
     --soridraw-studio-right-rail-width: 292px;
     display: grid !important;
     grid-template-columns:
@@ -5701,7 +5702,7 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
 
 
 /* Keep accent-selected Library controls green after neutral button cleanup. */
-.dark .soridraw-library-theme button[class*="bg-[#A98BFF]"],
+.dark .soridraw-library-theme button[class*="bg-[#A98BFF]"]:not([data-selection-checkbox="true"]),
 .dark .soridraw-library-theme button[class*="bg-emerald"],
 .dark .soridraw-library-theme button[class*="bg-green"] {
   background-color: var(--page-accent) !important;
@@ -5754,7 +5755,7 @@ button:not(:disabled):is([class*="bg-[#FF7A72]"], [class*="bg-brand-orange"]):ho
 }
 
 .dark .soridraw-library-theme
-button:not(:disabled):is([class*="bg-[#A98BFF]"], [class*="bg-emerald"], [class*="bg-green"]):hover {
+button:not(:disabled):not([data-selection-checkbox="true"]):is([class*="bg-[#A98BFF]"], [class*="bg-emerald"], [class*="bg-green"]):hover {
   background-color: #8ac982 !important;
 }
 
@@ -6554,7 +6555,7 @@ h1.text-3xl.md\:text-5xl {
     display: block !important;
     position: fixed !important;
     top: 102px !important;
-    left: calc(var(--soridraw-studio-left-rail-width, 214px) - 1px) !important;
+    left: calc(var(--soridraw-studio-left-rail-width, 232px) - 1px) !important;
     right: calc(var(--soridraw-studio-right-rail-width, 292px) - 1px) !important;
     width: auto !important;
     height: 1px !important;
@@ -6640,21 +6641,6 @@ h1.text-3xl.md\:text-5xl {
  * visible viewport is capped so a wide PC card shows roughly ten chips and
  * narrower panes reveal proportionally fewer before horizontal drag/scroll. */
 @media (min-width: 1100px) {
-  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-  .soridraw-studio-result-pane > .soridraw-studio-workspace-page--music-note
-  > .soridraw-musicnote-page-shell {
-    padding-left: 12px !important;
-    padding-right: 10px !important;
-  }
-
-  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-  .soridraw-studio-result-pane[data-pane-mode="mobile"]
-  > .soridraw-studio-workspace-page--music-note
-  > .soridraw-musicnote-page-shell {
-    padding-left: 7px !important;
-    padding-right: 6px !important;
-  }
-
   html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
   .soridraw-studio-result-pane[data-pane-mode="desktop"]
   .soridraw-musicnote-song-row {
@@ -6796,15 +6782,18 @@ h1.text-3xl.md\:text-5xl {
 }
 
 
-/* 370: Compact Music Note / Suno Library navigation labels using the actual
- * result-pane mode. This avoids browser-width md styles keeping oversized
- * text inside a narrow split pane. Folder data and labels remain complete. */
+/* 370/447: Compact Music Note / Suno Library navigation labels using
+ * the real result-pane mode. Keep the approved three-tab width capped at 480px
+ * EVEN while the pane is flagged mobile: the previous max-width:100% override
+ * stretched all three buttons as a narrow Result grew during a divider drag,
+ * then snapped to the base 480px cap when its mode became desktop.
+ * Below 480px the row still fits its actual pane; external mobile is unchanged. */
 @media (min-width: 1100px) {
   html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
   .soridraw-studio-result-pane[data-pane-mode="mobile"]
   :is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs) {
     width: 100% !important;
-    max-width: 100% !important;
+    max-width: 480px !important;
   }
 
   html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
@@ -6817,24 +6806,9 @@ h1.text-3xl.md\:text-5xl {
 
   html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
   .soridraw-studio-result-pane[data-pane-mode="mobile"]
-  :is(.soridraw-musicnote-folder-heading, .soridraw-library-folder-heading) {
-    font-size: 9.5px !important;
+  .soridraw-library-folder-heading {
+    font-size: 14px !important;
     letter-spacing: 0.04em !important;
-  }
-
-  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-  .soridraw-studio-result-pane[data-pane-mode="mobile"]
-  :is(.soridraw-musicnote-folder-button, .soridraw-library-folder-button) {
-    padding: 6px 9px !important;
-    font-size: 10px !important;
-    line-height: 1.1 !important;
-  }
-
-  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-  .soridraw-studio-result-pane[data-pane-mode="mobile"]
-  :is(.soridraw-musicnote-folder-add, .soridraw-library-folder-add) {
-    padding: 6px 8px !important;
-    font-size: 10px !important;
   }
 
   html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
@@ -7504,10 +7478,13 @@ html.soridraw-split-dragging :is(.soridraw-musicnote-theme, .soridraw-library-th
   pointer-events: auto !important;
 }
 
+/* Studio-wide detail dialogs already declare their own blur amounts
+ * (Music Note 5px / Library 2px). Keep the split-only dim surface while
+ * allowing those existing backdrop classes to render when the modal opens.
+ * No effect or additional compositor layer exists when the popup is closed;
+ * split drag/resize and admin-only performance A/B guards remain untouched. */
 .soridraw-detail-modal-portal-scope.is-studio-center-overlay .soridraw-detail-modal-backdrop {
   background: rgba(0, 0, 0, 0.56) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 .soridraw-detail-modal-portal-scope.is-studio-center-overlay .soridraw-musicnote-detail-panel {
@@ -7655,7 +7632,7 @@ html.soridraw-split-dragging :is(.soridraw-musicnote-theme, .soridraw-library-th
  * button backgrounds, so the active state uses a dedicated stable hook rather
  * than relying only on an arbitrary utility-class substring. */
 .soridraw-musicnote-mode-tab--active {
-  background-color: rgba(255, 92, 82, 0.78) !important;
+  background-color: #FF7A72 !important;
   color: #ffffff !important;
 }
 
@@ -8443,8 +8420,123 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
   }
 }
 
-/* 516 — Library uses the same search-to-first-track divider midpoint as Music Note.
- * Only the painted line position is shared; Library track spacing itself is unchanged. */
+/* Music Space is the reference separator. Show the same 1px line in
+ * Note Space / My Note / Shared Note (Classic Dark phone + Studio Black).
+ * Playlist lists use the same line in the EXISTING gap; no border or spacer
+ * element changes list/card geometry. Keep public shared-note pages untouched. */
+:is(html[data-soridraw-theme="studio-black"],
+    html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme .soridraw-musicnote-tab-list-divider,
+    .soridraw-library-theme .soridraw-library-list-start-divider) {
+  position: relative !important;
+  --soridraw-list-start-gap: 21px;
+}
+:is(html[data-soridraw-theme="studio-black"],
+    html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme .soridraw-musicnote-tab-list-divider,
+    .soridraw-library-theme .soridraw-library-list-start-divider)::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--soridraw-list-start-gap) * -0.5);
+  left: 6px;
+  right: 6px;
+  height: 1px;
+  transform: translateY(-50%);
+  background: rgba(255, 255, 255, 0.15);
+  pointer-events: none;
+}
+
+/* The Library stroke was 1 screen pixel above the Note stroke in the
+ * director's same-row PC recording. Adjust paint only, not list geometry.
+ * Applies to Library in both Studio Black and Classic Dark, while keeping
+ * the previously approved mobile Note Space margin and line unchanged. */
+:is(html[data-soridraw-theme="studio-black"],
+    html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+body #root .soridraw-app-root
+.soridraw-library-theme .soridraw-library-list-start-divider::before {
+  transform: translateY(calc(-50% + 1px));
+}
+@media (max-width: 660px) {
+  :is(html[data-soridraw-theme="studio-black"],
+      html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+  body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme .soridraw-musicnote-tab-list-divider,
+      .soridraw-library-theme .soridraw-library-list-start-divider) {
+    --soridraw-list-start-gap: 13px;
+  }
+}
+/* Between pane-mobile 661px and Tailwind md 768px, the Note/playlist
+ * wrapper is still mt-[13px]. Music Space retains its old line placement. */
+@media (min-width: 661px) and (max-width: 767px) {
+  :is(html[data-soridraw-theme="studio-black"],
+      html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+  body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme .soridraw-musicnote-tab-list-divider,
+      .soridraw-library-theme .soridraw-library-folder-list-start-divider) {
+    --soridraw-list-start-gap: 13px;
+  }
+}
+
+/* Physical mobile Classic layout only (2026-11-02 director video):
+ * 1. The playlist folder heading and chip row sit 4px above Music Note
+ *    because Library uses mt-3 while the Note folder uses mt-4.
+ *    Match the Note's 16px top offset; desktop/split layouts are untouched.
+ * 2. Paint divider strokes in the middle of the EXISTING empty space.
+ *    Changing this custom property moves only ::before, not cards or gaps.
+ *    Workspace: 13px -> 12px (line ~0.5px down, symmetric around gap).
+ *    Playlists: 13px -> 20px (line ~3.5px up, centered between chips/card).
+ *    No extra border element, padding, or content margin. */
+@media (max-width: 767px) {
+  html[data-soridraw-theme="classic"] body #root .soridraw-app-root
+  .soridraw-library-theme .soridraw-library-mobile-playlist-region {
+    margin-top: 16px !important;
+  }
+
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  .soridraw-library-theme
+  .soridraw-library-list-start-divider.soridraw-perf-layout-region-list {
+    --soridraw-list-start-gap: 12px !important;
+  }
+
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  .soridraw-library-theme
+  .soridraw-library-folder-list-start-divider {
+    --soridraw-list-start-gap: 20px !important;
+  }
+
+  /* Note Space only: match Music Space's 12px list margin and
+   * 12px separator offset. The 1px pseudo-line is centered in the gap.
+   * Do not change Note folders, Library, or any PC geometry. */
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  .soridraw-musicnote-theme .soridraw-musicnote-note-space-centered-divider {
+    --soridraw-list-start-gap: 12px !important;
+  }
+}
+
+/* Desktop Music Note and Library bottom "Show more" share the exact
+ * same resting / hover surfaces; no change to mobile buttons or geometry. */
+@media (min-width: 768px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme button.soridraw-musicnote-load-more-button,
+      .soridraw-library-theme button.soridraw-library-load-more-button),
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme button.soridraw-musicnote-load-more-button,
+      .soridraw-library-theme button.soridraw-library-load-more-button) {
+    background-color: #242424 !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme button.soridraw-musicnote-load-more-button:hover,
+      .soridraw-library-theme button.soridraw-library-load-more-button:hover),
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme button.soridraw-musicnote-load-more-button:hover,
+      .soridraw-library-theme button.soridraw-library-load-more-button:hover) {
+    background-color: #333336 !important;
+  }
+}
 
 /* 416 — Brighten the Music Note / Suno Library search fields with the same
  * cool-neutral gray family used by the surrounding Studio Black controls.
@@ -11239,24 +11331,9 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
 
 :root body #root .soridraw-app-root
 :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
-:is(.soridraw-musicnote-folder-heading, .soridraw-library-folder-heading) {
-  font-size: 9.5px !important;
+.soridraw-library-folder-heading {
+  font-size: 14px !important;
   letter-spacing: 0.04em !important;
-}
-
-:root body #root .soridraw-app-root
-:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
-:is(.soridraw-musicnote-folder-button, .soridraw-library-folder-button) {
-  padding: 6px 9px !important;
-  font-size: 10px !important;
-  line-height: 1.1 !important;
-}
-
-:root body #root .soridraw-app-root
-:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
-:is(.soridraw-musicnote-folder-add, .soridraw-library-folder-add) {
-  padding: 6px 8px !important;
-  font-size: 10px !important;
 }
 
 :root body #root .soridraw-app-root
@@ -15667,8 +15744,8 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root 
 /* 1030 — Split Recent horizontal breathing room.
  * Recent is already approved by hand. Keep its app206 spacing frozen. */
 @media (min-width: 1100px) {
-  html[data-soridraw-theme="studio-black"][data-soridraw-lite-workspace="recent"]
-  body #root .soridraw-app-root
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame[data-workspace-view="recent"]
   .soridraw-lite-studio-split-workspace:not(.is-builder-collapsed):not(.is-result-collapsed)
   > .soridraw-studio-result-pane
   > .soridraw-studio-result-content {
@@ -15686,12 +15763,12 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root 
  * Builder scroll shell, divider, result panes, Create scrollbar correction and
  * mobile stay unchanged. */
 @media (min-width: 1100px) {
-  html[data-soridraw-theme="studio-black"]:is(
-    [data-soridraw-lite-workspace="recent"],
-    [data-soridraw-lite-workspace="music-note"],
-    [data-soridraw-lite-workspace="library"]
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame:is(
+    [data-workspace-view="recent"],
+    [data-workspace-view="music-note"],
+    [data-workspace-view="library"]
   )
-  body #root .soridraw-app-root
   .soridraw-lite-studio-split-workspace:not(.is-builder-collapsed):not(.is-result-collapsed)
   > .soridraw-studio-builder-pane
   > :is(
@@ -15926,3 +16003,2285 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root 
   }
 }
 
+
+
+/* APP457_FIXED_TABS_COLOR_SEARCH_CONTRACT
+ * Music Note and Library share one passive top-row layout during the Studio
+ * result-pane split drag. No resize observer, animation frame, React updates,
+ * pointer handler or change to the divider engine is introduced here.
+ * The three menu buttons retain their 480px design width as the result pane
+ * grows/shrinks; their viewport may scroll when the pane is narrower.
+ * The color filter never consumes extra flex space; only search gets it.
+ * Standalone page / external mobile menu sizing is not changed. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-mode-viewport {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-mode-viewport::-webkit-scrollbar {
+    display: none;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-mode-viewport
+  > :is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs) {
+    flex: 0 0 480px !important;
+    width: 480px !important;
+    min-width: 480px !important;
+    max-width: 480px !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-top-controls
+  .soridraw-responsive-color-filter {
+    flex: 0 1 auto !important;
+    width: max-content !important;
+    min-width: 0 !important;
+    max-width: calc(100% - 96px) !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-top-controls
+  .soridraw-responsive-search-slot:not(.is-search-active) {
+    flex: 1 1 42px !important;
+    width: auto !important;
+    min-width: 42px !important;
+    max-width: none !important;
+  }
+}
+
+/* An empty but focused search is just as cancellable as a typed search.
+ * Keep the X hit target clear of input text/caret in both screen profiles. */
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+.soridraw-responsive-search-slot.is-search-active
+.soridraw-responsive-search-input {
+  padding-right: 40px !important;
+}
+
+
+/* APP453_STABLE_MOBILE_COLOR_SPLIT_TOP_CONTROLS
+ * Real-device app452 fix: Studio Black result-pane Music Note / Library only.
+ * Reuse the mobile refresh+seven-dot palette for every split width. The filter
+ * retains its current icon/label behavior; only the search takes spare width.
+ * No drag handler, React per-frame update or standalone/mobile override. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-mode-viewport {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    overflow: visible !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-mode-viewport
+  > :is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs) {
+    box-sizing: border-box !important;
+    flex: 0 1 480px !important;
+    width: min(100%, 480px) !important;
+    min-width: 0 !important;
+    max-width: 480px !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-responsive-content-page
+  .soridraw-stable-top-controls {
+    width: 100% !important;
+    min-width: 0 !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-color-filter {
+    box-sizing: border-box !important;
+    flex: 0 0 auto !important;
+    width: max-content !important;
+    min-width: max-content !important;
+    max-width: none !important;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+    overflow: hidden !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-top-controls
+  .soridraw-responsive-color-filter > button:not(.soridraw-color-reset-button) {
+    flex: 0 0 28px !important;
+    width: 28px !important;
+    min-width: 28px !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-top-controls
+  .soridraw-color-reset-button {
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex: 0 0 34px !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
+    padding: 0 !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-top-controls
+  .soridraw-color-reset-text { display: none !important; }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-top-controls
+  .soridraw-color-reset-icon { display: block !important; }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot,
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active) {
+    flex: 1 1 42px !important;
+    width: auto !important;
+    min-width: 42px !important;
+    max-width: none !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-top-controls
+  .soridraw-responsive-search-icon {
+    left: 16px !important;
+    right: auto !important;
+    transform: none !important;
+    translate: none !important;
+  }
+  /* Match the visible X to its full 32px square click target. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane .soridraw-stable-top-controls
+  .soridraw-responsive-search-clear {
+    position: absolute !important;
+    top: 7px !important;
+    bottom: auto !important;
+    right: 8px !important;
+    transform: none !important;
+    translate: none !important;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+    z-index: 40 !important;
+    pointer-events: auto !important;
+  }
+}
+
+
+/* APP454_SPLIT_MOBILE_SEARCH_OVERLAY
+ * USER VIDEO (2026-10-22): only at the Music Note / Library RESULT PANE's
+ * actual <=660px mobile content mode, keep search collapsed at the same
+ * 42x46 button size as filter. The search field is an absolutely positioned
+ * 260px overlay on focus / retained query, growing RIGHT over the unchanged
+ * color dots. Its 42px flex footprint, color tray and filter never move.
+ * This is passive CSS: no new measurement/observer/React drag-frame work.
+ * Standalone mobile and non-mobile result widths stay exactly as app453. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot,
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active) {
+    position: relative !important;
+    flex: 0 0 42px !important;
+    width: 42px !important;
+    min-width: 42px !important;
+    max-width: 42px !important;
+    height: 46px !important;
+    overflow: visible !important;
+    transition: none !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active) {
+    z-index: 80 !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    width: 42px !important;
+    min-width: 42px !important;
+    max-width: none !important;
+    height: 46px !important;
+    transition: width 140ms ease !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search {
+    width: 260px !important;
+  }
+
+  /* The inactive 42px icon is centered; opened 260px field has a normal
+   * left inset. No centering transform follows the splitter. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-icon {
+    left: 13px !important;
+    right: auto !important;
+    transform: none !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search-icon {
+    left: 16px !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search-input {
+    padding-left: 44px !important;
+    padding-right: 44px !important;
+    color: var(--text-primary) !important;
+    -webkit-text-fill-color: currentColor !important;
+    caret-color: currentColor !important;
+  }
+}
+
+
+/* APP455_SPLIT_SEARCH_FILTER_CONTINUOUS_FLEX
+ * 2026-10-22 user real video: narrow result top-row left an empty trailing
+ * gap and three controls appeared to move/snap instead of growing naturally.
+ * In page-mobile split widths, let search and filter share remaining space;
+ * cap filter once full label+chevron fits, then search alone takes every
+ * additional pixel. The existing mobile seven-dot palette stays invariant.
+ * Focused search still opens the 260px rightward overlay above the palette.
+ * CSS only; no per-drag layout read, ResizeObserver, or React state. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls {
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    gap: 6px !important;
+    overflow: visible !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot,
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active) {
+    flex: 1 1 42px !important;
+    width: auto !important;
+    min-width: 42px !important;
+    max-width: none !important;
+    height: 46px !important;
+    transition: none !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search {
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: none !important;
+    transition: none !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search {
+    width: max(260px, 100%) !important;
+  }
+
+  /* This existing wrapper also owns the sort popup. It is not the pane
+   * resize owner; the inline-size query affects only two small icon labels. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button) {
+    box-sizing: border-box !important;
+    container-type: inline-size;
+    flex: 1 1 42px !important;
+    width: auto !important;
+    min-width: 42px !important;
+    max-width: 104px !important;
+    height: 46px !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button)
+  > .soridraw-responsive-filter-button {
+    box-sizing: border-box !important;
+    display: flex !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 46px !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    padding: 0 4px !important;
+  }
+}
+
+/* Reveal filter text only when the expanding button has reached its final
+ * 104px size. It does not trigger a second layout width calculation. */
+@container (min-width: 103px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button)
+  > .soridraw-responsive-filter-button :is(.soridraw-filter-label, .soridraw-filter-chevron) {
+    display: inline !important;
+  }
+}
+
+
+/* APP456_CENTERED_SEARCH_CONTINUOUS_RESET
+ * Real-device app455 final polish. Only the Studio Black RESULT-paned
+ * Music Note/Library controls are affected (desktop browser split).
+ *
+ * Give the ROW an inline-size query owner: the refresh/reset button widens
+ * continuously with the result pane, from a 34px mobile pill to a 52px
+ * wide pill. The 16px refresh glyph stays centered; no text/icon swap and
+ * no palette dots resized. This avoids the previously abrupt reset-only
+ * width change at the mobile/tablet handoff.
+ *
+ * The search icon stays centered while search and filter are sharing growth.
+ * After the filter is fully expanded, the search icon travels smoothly to
+ * a 16px left inset while only search keeps growing. The 260px focused
+ * input overlay from app454 is left anchored and stays above the colors.
+ * All calculations are CSS-only; no pointer/resize hot-path hooks. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls {
+    container-type: inline-size;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-color-reset-button {
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    flex: 0 0 auto !important;
+    width: clamp(34px, calc(33.333cqi - 95.333px), 52px) !important;
+    min-width: 34px !important;
+    max-width: 52px !important;
+    height: 36px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-color-reset-text {
+    display: none !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-color-reset-icon {
+    display: block !important;
+    flex: 0 0 16px !important;
+    width: 16px !important;
+    height: 16px !important;
+  }
+
+  /* Source row retains app455 flex sharing and filter's 104px cap. A
+   * 42px search icon starts at 13px, exactly centered. Search widths up
+   * to 104px remain centered; widths 104..160px move smoothly toward
+   * left:16px, after which it stays at 16px as search alone stretches.
+   * No switch tied to the 660px responsive breakpoint. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot {
+    container-type: inline-size;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:not(:focus-within):not(.is-search-active)
+  .soridraw-responsive-search-icon {
+    left: max(
+      min(16px, calc(50cqi - 8px)),
+      calc(50cqi - 8px - max(0px, 100cqi - 104px))
+    ) !important;
+    right: auto !important;
+    transform: none !important;
+    translate: none !important;
+  }
+}
+
+
+/* APP457_NO_MOBILE_TABLET_CONTROL_HANDOFF
+ * Two app456 real-device videos show the search placeholder and old controls
+ * briefly moving at the pane-mobile -> tablet switch. The result row must
+ * have ONE geometry contract for both modes, rather than switching from
+ * app455's mobile flex layout to the older tablet flex/placeholder rules.
+ * Applies only to Studio Black split Music Note/Library result surfaces.
+ * Passive CSS only; splitter pointer/rAF and backends are untouched. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls {
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    gap: 6px !important;
+    overflow: visible !important;
+    container-type: inline-size;
+  }
+
+  /* Search and filter share initial growth. The filter stops at 104px;
+   * all subsequent width flows continuously into search. Same in both
+   * mobile and tablet pane modes, including the 660px handoff. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot,
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active) {
+    position: relative !important;
+    container-type: inline-size;
+    flex: 1 1 42px !important;
+    width: auto !important;
+    min-width: 42px !important;
+    max-width: none !important;
+    height: 46px !important;
+    overflow: visible !important;
+    transition: none !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search {
+    position: relative !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: none !important;
+    height: 46px !important;
+    transition: none !important;
+  }
+
+  /* Preserve the usable overlay when a narrow field is focused or has
+   * a query, without letting its larger surface resize the control row. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active) {
+    z-index: 80 !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search {
+    position: absolute !important;
+    width: max(260px, 100%) !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button) {
+    box-sizing: border-box !important;
+    container-type: inline-size;
+    flex: 1 1 42px !important;
+    width: auto !important;
+    min-width: 42px !important;
+    max-width: 104px !important;
+    height: 46px !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button)
+  > .soridraw-responsive-filter-button {
+    box-sizing: border-box !important;
+    display: flex !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 46px !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    padding: 0 4px !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button)
+  > .soridraw-responsive-filter-button :is(.soridraw-filter-label, .soridraw-filter-chevron) {
+    display: none !important;
+  }
+
+  /* Search glyph follows the SAME position function on either side of
+   * the responsive breakpoint. Small button: centered. After filter
+   * completion: glide to the left 16px inset. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:not(:focus-within):not(.is-search-active)
+  .soridraw-responsive-search-icon {
+    left: max(
+      min(16px, calc(50cqi - 8px)),
+      calc(50cqi - 8px - max(0px, 100cqi - 104px))
+    ) !important;
+    right: auto !important;
+    transform: none !important;
+    translate: none !important;
+  }
+
+  /* The text is rendered off-canvas/hidden when small and fades into an
+   * already-sized search box; it never owns the row's layout width. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-placeholder {
+    display: flex !important;
+    opacity: 0 !important;
+    transition: opacity 120ms ease !important;
+    pointer-events: none !important;
+  }
+}
+
+/* Both of these @container queries depend on the immediately enclosing
+ * search-slot or filter-wrapper, NOT the pane-responsive mode attribute.
+ * Existing DOM markup and user actions are unchanged. */
+@container (min-width: 200px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls .soridraw-responsive-search-placeholder {
+    opacity: 1 !important;
+  }
+}
+@container (min-width: 103px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button)
+  > .soridraw-responsive-filter-button :is(.soridraw-filter-label, .soridraw-filter-chevron) {
+    display: inline !important;
+  }
+}
+
+
+/* APP458_CANONICAL_COMPACT_TOP_CONTROLS_ALL_SHELLS
+ * The app457 Studio Black split-result compact row is the permanent visual
+ * source of truth for Music Note + Library, including Library playlist mode.
+ * Apply the SAME search/color/filter behavior to narrow detached/external
+ * windows, standalone dark mode and real phone viewports. The responsive page
+ * flag is width-owned by each page, independent of shell/theme.
+ *
+ * DO NOT move this into split CSS: mobile <=1099px is intentionally a separate
+ * viewport scope with identical behavior and no extra React/resize work.
+ * Keep all seven color dots, reset icon, filter and 3 top tabs. */
+@media (max-width: 1099px) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls {
+    box-sizing: border-box !important;
+    container-type: inline-size;
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 6px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    overflow: visible !important;
+  }
+
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot,
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active) {
+    box-sizing: border-box !important;
+    position: relative !important;
+    container-type: inline-size;
+    flex: 1 1 42px !important;
+    width: auto !important;
+    min-width: 42px !important;
+    max-width: none !important;
+    height: 46px !important;
+    overflow: visible !important;
+    transition: none !important;
+  }
+
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search {
+    position: relative !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: none !important;
+    height: 46px !important;
+    overflow: visible !important;
+    transition: none !important;
+  }
+
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active) {
+    z-index: 80 !important;
+  }
+
+  /* Focused search grows over (not through) the unchanged palette and filter.
+   * Query/X hit region remains open even in a 42px collapsed slot. */
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search {
+    position: absolute !important;
+    width: max(260px, 100%) !important;
+  }
+
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-input {
+    width: 100% !important;
+    min-width: 0 !important;
+    padding-left: 44px !important;
+    padding-right: 44px !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search-input {
+    color: var(--text-primary) !important;
+    -webkit-text-fill-color: currentColor !important;
+    caret-color: currentColor !important;
+    padding-right: 44px !important;
+  }
+
+  /* Center the collapsed magnifier during shared growth; once filter is
+   * complete, carry it toward the 16px left inset without a mode switch. */
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:not(:focus-within):not(.is-search-active)
+  .soridraw-responsive-search-icon {
+    left: max(
+      min(16px, calc(50cqi - 8px)),
+      calc(50cqi - 8px - max(0px, 100cqi - 104px))
+    ) !important;
+    right: auto !important;
+    transform: none !important;
+    translate: none !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search-icon {
+    left: 16px !important;
+    right: auto !important;
+    transform: none !important;
+    translate: none !important;
+  }
+
+  /* Only available search width controls visibility of the hint. */
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-placeholder {
+    display: flex !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    overflow: hidden !important;
+    transition: opacity 120ms ease !important;
+  }
+
+  /* Palette owns its intrinsic row width; the seven dot buttons never
+   * shrink to make space for search or filter. */
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-color-filter {
+    box-sizing: border-box !important;
+    flex: 0 0 auto !important;
+    width: max-content !important;
+    min-width: max-content !important;
+    max-width: none !important;
+    gap: 6px !important;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+    overflow: hidden !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-color-filter > button:not(.soridraw-color-reset-button) {
+    box-sizing: border-box !important;
+    flex: 0 0 28px !important;
+    width: 28px !important;
+    min-width: 28px !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-color-reset-button {
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    flex: 0 0 auto !important;
+    width: clamp(34px, calc(33.333cqi - 95.333px), 52px) !important;
+    min-width: 34px !important;
+    max-width: 52px !important;
+    height: 36px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+    white-space: nowrap !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-color-reset-text {
+    display: none !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-color-reset-icon {
+    display: block !important;
+    flex: 0 0 16px !important;
+    width: 16px !important;
+    height: 16px !important;
+  }
+
+  /* Filter is a width-capped flex sibling: a single funnel until the
+   * full label fits, no vertically wrapped '필터'. */
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button) {
+    box-sizing: border-box !important;
+    container-type: inline-size;
+    flex: 1 1 42px !important;
+    width: auto !important;
+    min-width: 42px !important;
+    max-width: 104px !important;
+    height: 46px !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button)
+  > .soridraw-responsive-filter-button {
+    box-sizing: border-box !important;
+    display: flex !important;
+    align-items: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 46px !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    padding: 0 4px !important;
+    white-space: nowrap !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button)
+  > .soridraw-responsive-filter-button :is(.soridraw-filter-label, .soridraw-filter-chevron) {
+    display: none !important;
+    white-space: nowrap !important;
+  }
+
+  /* Three tabs stay fully inside the content width just like the split pane. */
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-mode-viewport {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    overflow: visible !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-mode-viewport > :is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs) {
+    box-sizing: border-box !important;
+    width: min(100%, 480px) !important;
+    max-width: 480px !important;
+    min-width: 0 !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-clear {
+    position: absolute !important;
+    top: 7px !important;
+    bottom: auto !important;
+    right: 8px !important;
+    width: 32px !important;
+    min-width: 32px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    transform: none !important;
+    translate: none !important;
+    pointer-events: auto !important;
+    z-index: 40 !important;
+  }
+}
+
+/* Search/filter width thresholds refer to their OWN inline-size containers.
+ * The label and placeholder cannot perturb button row geometry. */
+@container (min-width: 103px) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls > div:has(> .soridraw-responsive-filter-button)
+  > .soridraw-responsive-filter-button :is(.soridraw-filter-label, .soridraw-filter-chevron) {
+    display: inline !important;
+  }
+}
+@container (min-width: 200px) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-placeholder {
+    opacity: 1 !important;
+  }
+}
+
+/* Physical phones as narrow as 320px: the seven COLOR DOTS remain identical
+ * in diameter, only the invisible click button spacing is compacted. */
+@media (max-width: 399px) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-color-filter {
+    gap: 3px !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-color-filter > button:not(.soridraw-color-reset-button) {
+    flex: 0 0 20px !important;
+    width: 20px !important;
+    min-width: 20px !important;
+  }
+}
+
+
+/* APP459_COMPACT_ROW_FIT_WITHOUT_COLLISION
+ * App458 physical screen recording: at narrow external/phone widths the
+ * color tray's intrinsic button hit boxes + two 42px sibling controls exceed
+ * the real content width. The search background can then bleed into colors
+ * and the filter clips offscreen. The accepted seven color dots and reset
+ * glyph DO NOT change size; only the transparent button hit spacing adapts.
+ *
+ * This is measured with CSS row cqi, NOT window width. Thus detached,
+ * standalone/dark, and a narrow Studio Black split RESULT all use the same
+ * width-to-spacing rule without resizing JS or extra drag-time reads.
+ *
+ * Row min budget: 42 search + 42 filter + 12 gaps, leaving width - 96 for
+ * reset + 7 invisible dot buttons + 7 gaps + tray inner 10px. */
+@container (max-width: 420px) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-color-filter {
+    gap: clamp(2px, calc((100cqi - 290px) / 20), 6px) !important;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-color-filter > button:not(.soridraw-color-reset-button) {
+    box-sizing: border-box !important;
+    flex: 0 0 clamp(14px, calc((100cqi - 150px) / 8), 28px) !important;
+    width: clamp(14px, calc((100cqi - 150px) / 8), 28px) !important;
+    min-width: clamp(14px, calc((100cqi - 150px) / 8), 28px) !important;
+    max-width: clamp(14px, calc((100cqi - 150px) / 8), 28px) !important;
+    padding: 0 !important;
+    justify-content: center !important;
+  }
+}
+
+/* The RESTING search button must never paint over palette dots.
+ * Focus/query intentionally raises the search field above the palette as
+ * the user-approved 260px popup; its size is capped to the actual small
+ * viewport so the X and typed characters remain accessible on a phone. */
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls
+.soridraw-responsive-search-slot:not(:focus-within):not(.is-search-active)
+.soridraw-responsive-search {
+  overflow: hidden !important;
+  max-width: 100% !important;
+}
+@media (max-width: 1099px) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-search-slot:is(:focus-within, .is-search-active)
+  .soridraw-responsive-search {
+    width: max(100%, min(260px, calc(100vw - 24px))) !important;
+  }
+}
+
+
+/* APP460_STANDALONE_IDLE_SEARCH_PILL_EXACT_FIT
+ * User Classic Dark mobile screenshot: collapsed search has a squared-off
+ * right edge next to the palette, unlike the approved split inner search.
+ * Give only the INACTIVE outer-mobile search an exactly slot-sized 46px
+ * rounded surface with zero intrinsic min width. Its own rounded clipping
+ * prevents the child flex/input surface bleeding into the color bar.
+ * No active/focused search modification, so 260px overlay and X stay valid.
+ * No split >=1100 or backend changes. */
+@media (max-width: 1099px) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls
+  .soridraw-responsive-search-slot:not(:focus-within):not(.is-search-active) {
+    position: relative !important;
+    overflow: visible !important;
+    min-width: 42px !important;
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls
+  .soridraw-responsive-search-slot:not(:focus-within):not(.is-search-active)
+  .soridraw-responsive-search {
+    box-sizing: border-box !important;
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    flex: none !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 46px !important;
+    border-radius: 16px !important;
+    overflow: hidden !important;
+    clip-path: inset(0 round 16px);
+  }
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls
+  .soridraw-responsive-search-slot:not(:focus-within):not(.is-search-active)
+  .soridraw-responsive-search-input {
+    box-sizing: border-box !important;
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 46px !important;
+    border-radius: 16px !important;
+  }
+}
+
+/* APP461_COMPACT_SUMMARY_GROW_WITH_CONTENT
+ * Classic normal Studio at all PC/phone widths, never Studio Black split.
+ * Keep the selected keyword font constant
+ * while its dashed summary grows downward with the real content height.
+ * Studio Black split panes and drag-time responsive/card contracts remain untouched. */
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main {
+  --soridraw-compact-summary-font-size: 13px;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+:is([data-studio-menu="genre"], [data-studio-menu="style"], [data-studio-menu="sound"], [data-studio-menu="mood"], [data-studio-menu="theme"])
+> .soridraw-expand-summary.soridraw-menu-summary-box {
+  box-sizing: border-box !important;
+  height: auto !important;
+  min-height: 64px !important;
+  max-height: none !important;
+  overflow: hidden !important;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+:is([data-studio-menu="genre"], [data-studio-menu="style"], [data-studio-menu="sound"], [data-studio-menu="mood"], [data-studio-menu="theme"])
+> .soridraw-menu-summary-box
+:is(.soridraw-menu-summary-text--selected, .soridraw-cycle-summary-text[data-selected-count], .soridraw-category-summary-text[data-summary-density], .soridraw-genre-summary-items[data-item-count]) {
+  font-size: var(--soridraw-compact-summary-font-size) !important;
+  line-height: 1.35 !important;
+  letter-spacing: -0.015em !important;
+  max-height: none !important;
+  overflow: visible !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  word-break: keep-all !important;
+  -webkit-line-clamp: unset !important;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+.soridraw-menu-summary-box .soridraw-cycle-summary-text {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-content: center !important;
+  gap: 2px 6px !important;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+.soridraw-menu-summary-box .soridraw-menu-summary-token {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  overflow-wrap: anywhere !important;
+  white-space: normal !important;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+.soridraw-menu-summary-box .soridraw-category-summary-text {
+  display: block !important;
+  -webkit-box-orient: initial !important;
+  -webkit-line-clamp: unset !important;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+.soridraw-menu-summary-box .soridraw-genre-summary-items {
+  flex-wrap: wrap !important;
+  gap: 4px 6px !important;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+.soridraw-menu-summary-box .soridraw-genre-summary-item {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+.soridraw-menu-summary-box .soridraw-genre-summary-item-label {
+  min-width: 0 !important;
+  max-width: none !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+}
+
+html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+.soridraw-menu-summary-box .soridraw-genre-summary-role {
+  font-size: 10px !important;
+}
+
+/* Preserve Classic FHD's existing 52px resting summary height.
+ * Above that baseline, extra selected lines may still extend downward. */
+@media (min-width: 1024px) {
+  html[data-soridraw-theme="classic"] body #root .soridraw-app-root .soridraw-studio-main
+  :is([data-studio-menu="genre"], [data-studio-menu="style"], [data-studio-menu="sound"], [data-studio-menu="mood"], [data-studio-menu="theme"])
+  > .soridraw-expand-summary.soridraw-menu-summary-box {
+    min-height: 52px !important;
+  }
+}
+
+/* APP462_SCROLLBAR_SPLITTER_EXCLUSIVE_HIT_ZONES
+ * The native Builder scrollbar sits immediately LEFT of the visible split
+ * boundary. The old centered 16px splitter button overlays that scrollbar.
+ * Keep the exact same fixed left coordinate, 1px painted line, and 16px
+ * effective horizontal-resize hit width, but use the RIGHT half-plane only.
+ * No splitter rAF/pointer changes and no scroll pane geometry changes.
+ *
+ * Existing button left = boundary - 8px. Expanding its transparent box to
+ * 24px then clipping its leftmost 8px leaves the full [boundary, boundary+16)
+ * for horizontal resizing, and releases [boundary-8, boundary) to the native
+ * vertical scrollbar. The 1px painted line stays at boundary. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body > button.soridraw-studio-splitter.soridraw-lite-studio-splitter {
+    width: 24px !important;
+    justify-content: flex-start !important;
+    clip-path: inset(0 0 0 8px);
+  }
+
+  html[data-soridraw-theme="studio-black"] body > button.soridraw-studio-splitter.soridraw-lite-studio-splitter > span {
+    margin-left: 8px !important;
+  }
+}
+
+/* Folder chips keep the JSX desktop baseline (14px / 8px 16px) during
+ * every PC <-> mobile pane transition. Removing the old 10px overrides
+ * and mobile-only restoration prevents a frame of shrink/restore.
+ * The existing scroll strip remains the original drag/reorder owner. */
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+.soridraw-folder-scroll-shell .soridraw-folder-drag-scrollbar {
+  min-width: 0 !important;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none;
+}
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+.soridraw-folder-scroll-shell .soridraw-folder-drag-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+.soridraw-folder-scroll-shell .soridraw-folder-scroll-arrow {
+  flex: 0 0 18px !important;
+  width: 18px !important;
+  min-width: 18px !important;
+  height: 36px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  background-image: none !important;
+  color: #fff !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer;
+  touch-action: manipulation;
+  /* Center the glyph on the folder labels rather than the scroll strip padding. */
+  transform: translateY(-4px) !important;
+}
+
+
+/* Music Note folder heading: 14px on wide Studio Black; 16px mobile below.
+ * Legacy 9.5px grouped heading rules now apply only to Library folders. */
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+.soridraw-musicnote-theme.soridraw-responsive-content-page
+.soridraw-musicnote-folder-header > .soridraw-musicnote-folder-heading {
+  font-size: 14px !important;
+  line-height: 1.25 !important;
+  color: rgba(255, 193, 188, 0.8) !important;
+}
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+.soridraw-musicnote-theme.soridraw-responsive-content-page
+.soridraw-musicnote-folder-header > .soridraw-musicnote-folder-add {
+  display: inline-flex !important;
+  width: 28px !important;
+  min-width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  align-items: center !important;
+  justify-content: center !important;
+  line-height: 1 !important;
+}
+
+/* Library playlist headings use the same readable purple on Classic Dark
+ * phones and Studio Black desktop/split panes. Other themes stay unchanged. */
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+.soridraw-library-theme.soridraw-responsive-content-page
+.soridraw-library-folder-header > .soridraw-library-folder-heading,
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+.soridraw-library-theme .soridraw-library-folder-header > .soridraw-library-folder-heading {
+  color: #D8CCFF !important;
+}
+
+/* Actual phones use Classic Dark (themePreferences.ts), not Studio Black.
+ * Both mobile and desktop: 14px, including a narrow PC split pane. */
+@media (max-width: 1099px) {
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  .soridraw-musicnote-theme .soridraw-musicnote-folder-header > .soridraw-musicnote-folder-heading,
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-musicnote-theme .soridraw-musicnote-folder-header > .soridraw-musicnote-folder-heading {
+    font-size: 14px !important;
+    line-height: 1.25 !important;
+  }
+}
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-result-pane[data-pane-mode="mobile"]
+  .soridraw-musicnote-folder-header > .soridraw-musicnote-folder-heading {
+    font-size: 14px !important;
+    line-height: 1.25 !important;
+  }
+}
+
+/* Folder creation buttons are visible beside headings on Studio Black PC.
+ * The phone's existing Classic Dark button styling remains untouched. */
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+:is(.soridraw-musicnote-folder-header, .soridraw-library-folder-header)
+> :is(.soridraw-musicnote-folder-add, .soridraw-library-folder-add) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex: 0 0 28px !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: #2c2c2e !important;
+  color: rgba(255, 255, 255, 0.75) !important;
+}
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+:is(.soridraw-musicnote-folder-header, .soridraw-library-folder-header)
+> :is(.soridraw-musicnote-folder-add, .soridraw-library-folder-add):hover {
+  background: #333336 !important;
+}
+
+/* Music Note / Library three-button typography and touch contract.
+ * A physical phone is Classic Dark; Studio Black applies to desktop split panes.
+ * Both use 14px labels. Keep the existing 46px shell/40px buttons unchanged. */
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+:is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs)
+> :is(.soridraw-musicnote-mode-tab, .soridraw-library-mode-tab),
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page
+:is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs)
+> :is(.soridraw-musicnote-mode-tab, .soridraw-library-mode-tab) {
+  font-size: 14px !important;
+}
+
+/* Selected labels use the same dark text in Classic Dark phone and Studio Black PC.
+ * Keep the existing coral/purple selected fills and menu selection behavior. */
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+.soridraw-musicnote-mode-tabs > .soridraw-musicnote-mode-tab:is([aria-pressed="true"], [data-active="true"]),
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+.soridraw-library-mode-tabs > .soridraw-library-mode-tab:is([aria-pressed="true"], [data-active="true"]) {
+  color: #101010 !important;
+  -webkit-text-fill-color: #101010 !important;
+}
+
+/* One Music Note selected-color contract for Classic (phone/light) and Studio Black (PC).
+ * Tabs and folder chips stay fully opaque #FF7A72 on press, hover, focus and release.
+ * Do not alter navigation/folder selection events or the separate Library purple theme. */
+:root body #root .soridraw-app-root .soridraw-musicnote-theme
+:is(.soridraw-musicnote-mode-tabs > .soridraw-musicnote-mode-tab,
+    .soridraw-folder-drag-scrollbar > .soridraw-musicnote-folder-button):is([aria-pressed="true"], [data-active="true"]),
+:root body #root .soridraw-app-root .soridraw-musicnote-theme
+:is(.soridraw-musicnote-mode-tabs > .soridraw-musicnote-mode-tab,
+    .soridraw-folder-drag-scrollbar > .soridraw-musicnote-folder-button):is([aria-pressed="true"], [data-active="true"]):is(:hover, :active, :focus) {
+  background: #FF7A72 !important;
+  background-color: #FF7A72 !important;
+  background-image: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+}
+
+/* Touch :hover persists until another target receives focus on Android.
+ * Disable that temporary brightness only for the three navigation tabs. */
+@media (hover: none) and (pointer: coarse) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs)
+  > :is(.soridraw-musicnote-mode-tab, .soridraw-library-mode-tab) {
+    -webkit-tap-highlight-color: transparent;
+    transition: none !important;
+    filter: none !important;
+    opacity: 1 !important;
+  }
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs)
+  > :is(.soridraw-musicnote-mode-tab, .soridraw-library-mode-tab):not([aria-pressed="true"]):not([data-active="true"]):is(:hover, :active, :focus) {
+    background: transparent !important;
+    background-color: transparent !important;
+    color: rgba(255, 255, 255, 0.6) !important;
+    -webkit-text-fill-color: rgba(255, 255, 255, 0.6) !important;
+  }
+  html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+  .soridraw-library-mode-tabs > .soridraw-library-mode-tab:is([aria-pressed="true"], [data-active="true"]):is(:hover, :active, :focus) {
+    background: rgba(169, 139, 255, 0.78) !important;
+    background-color: rgba(169, 139, 255, 0.78) !important;
+  }
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  :is(.soridraw-musicnote-mode-tabs, .soridraw-library-mode-tabs)
+  > :is(.soridraw-musicnote-mode-tab, .soridraw-library-mode-tab):not([aria-pressed="true"]):not([data-active="true"]):is(:hover, :active, :focus)::before {
+    background: transparent !important;
+  }
+}
+
+
+/* Selected Music Note / Library navigation: S Pen or mouse HOVER is separate
+ * from touchscreen PRESS. PointerEnter sets this dataset only for pen/mouse;
+ * PointerDown clears it. Keep previously approved selection fill immutable.
+ * Non-selected hover gets a neutral preview; selected hover changes TEXT only. */
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+:is(.soridraw-musicnote-mode-tabs > .soridraw-musicnote-mode-tab,
+    .soridraw-library-mode-tabs > .soridraw-library-mode-tab)[data-soridraw-pointer-hover="true"]:not([aria-pressed="true"]) {
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  background-color: rgba(255,255,255,0.08) !important;
+}
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+:is(.soridraw-musicnote-mode-tabs > .soridraw-musicnote-mode-tab,
+    .soridraw-library-mode-tabs > .soridraw-library-mode-tab)[data-soridraw-pointer-hover="true"][aria-pressed="true"] {
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+}
+
+/* Library top selected tabs also keep their purple fill during a TOUCH.
+ * The previous Classic :hover color #B79FFF must not latch on a phone.
+ * Genuine pen/mouse hover is still visible via white text (above). */
+:root body #root .soridraw-app-root .soridraw-library-theme
+.soridraw-library-mode-tabs > .soridraw-library-mode-tab:is([aria-pressed="true"],[data-active="true"]),
+:root body #root .soridraw-app-root .soridraw-library-theme
+.soridraw-library-mode-tabs > .soridraw-library-mode-tab:is([aria-pressed="true"],[data-active="true"]):is(:hover,:active,:focus) {
+  background: #A98BFF !important;
+  background-color: #A98BFF !important;
+  opacity: 1 !important;
+}
+
+/* Shared Library folder chips: match the same unselected control surface as
+ * My List. The earlier shared-only bg-[#2c2c2e] utility bypassed the existing
+ * bg-secondary neutral-control selector; CSS !important could leave it dark
+ * until hover. Restore the shared JSX to My List's classes and own the dark
+ * neutral/hover fills here. Selected purple, Classic Light and drag are intact. */
+:is(html[data-soridraw-theme="studio-black"],
+    html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+body #root .soridraw-app-root .soridraw-library-theme
+.soridraw-folder-drag-scrollbar[data-soridraw-folder-section="shared"]
+> .soridraw-library-folder-button:not([aria-pressed="true"]):not([data-active="true"]) {
+  background: var(--soridraw-page-control-surface, #242426) !important;
+}
+:is(html[data-soridraw-theme="studio-black"],
+    html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"])
+body #root .soridraw-app-root .soridraw-library-theme
+.soridraw-folder-drag-scrollbar[data-soridraw-folder-section="shared"]
+> .soridraw-library-folder-button:not([aria-pressed="true"]):not([data-active="true"]):hover {
+  background: var(--soridraw-page-control-hover, #333336) !important;
+}
+
+/* Keep selected folder colors and BLACK text constant during hover, including
+ * the phone's synthesized :hover (previous Library folder green flash). */
+:root body #root .soridraw-app-root .soridraw-musicnote-theme
+.soridraw-folder-drag-scrollbar > .soridraw-musicnote-folder-button:is([aria-pressed="true"],[data-active="true"]),
+:root body #root .soridraw-app-root .soridraw-musicnote-theme
+.soridraw-folder-drag-scrollbar > .soridraw-musicnote-folder-button:is([aria-pressed="true"],[data-active="true"]):is(:hover,:active,:focus) {
+  background: #FF7A72 !important;
+  background-color: #FF7A72 !important;
+  color: #101010 !important;
+  -webkit-text-fill-color: #101010 !important;
+}
+:root body #root .soridraw-app-root .soridraw-library-theme
+.soridraw-folder-drag-scrollbar > .soridraw-library-folder-button:is([aria-pressed="true"],[data-active="true"]),
+:root body #root .soridraw-app-root .soridraw-library-theme
+.soridraw-folder-drag-scrollbar > .soridraw-library-folder-button:is([aria-pressed="true"],[data-active="true"]):is(:hover,:active,:focus) {
+  background: #A98BFF !important;
+  background-color: #A98BFF !important;
+  color: #101010 !important;
+  -webkit-text-fill-color: #101010 !important;
+}
+
+/* "All colors" selected means a solid, readable button, not a pale pink/purple
+ * tile with white text. Applies to the refresh icon on narrow phone screens. */
+:root body #root .soridraw-app-root .soridraw-musicnote-theme
+.soridraw-responsive-color-filter > .soridraw-color-reset-button[aria-pressed="true"],
+:root body #root .soridraw-app-root .soridraw-musicnote-theme
+.soridraw-responsive-color-filter > .soridraw-color-reset-button[aria-pressed="true"]:is(:hover,:active,:focus) {
+  background: #FF7A72 !important;
+  background-color: #FF7A72 !important;
+  color: #101010 !important;
+  -webkit-text-fill-color: #101010 !important;
+}
+:root body #root .soridraw-app-root .soridraw-library-theme
+.soridraw-responsive-color-filter > .soridraw-color-reset-button[aria-pressed="true"],
+:root body #root .soridraw-app-root .soridraw-library-theme
+.soridraw-responsive-color-filter > .soridraw-color-reset-button[aria-pressed="true"]:is(:hover,:active,:focus) {
+  background: #A98BFF !important;
+  background-color: #A98BFF !important;
+  color: #101010 !important;
+  -webkit-text-fill-color: #101010 !important;
+}
+
+/* Strong, compact selected indicator around each color DOT. Use a pseudo-ring
+ * inside the existing 14-28px invisible hitbox; no new width/height, no layout
+ * reflow, no extra data reads. Overrides earlier reset of ring/box-shadow. */
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+.soridraw-responsive-color-filter > button[data-soridraw-filter-dot="true"] {
+  position: relative !important;
+}
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+.soridraw-responsive-color-filter > button[data-soridraw-filter-dot="true"][aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border: 2px solid #f5f5f5;
+  border-radius: 999px;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.32);
+}
+html[data-soridraw-color-mode="light"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+.soridraw-responsive-color-filter > button[data-soridraw-filter-dot="true"][aria-pressed="true"]::after {
+  border-color: #202022;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.65);
+}
+
+
+/* Context menu polish: preserve Classic Dark Music Note #2a2a2a; Studio Black
+ * more menus match the #1d1d1f filter dropdown. Library uses the same surface
+ * per theme. Only the open popup carries the deeper shadow. */
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme [data-more-menu-panel="true"],
+    .soridraw-library-theme [data-soridraw-library-more-menu="true"]) {
+  background: #2a2a2a !important;
+  background-color: #2a2a2a !important;
+  background-image: none !important;
+}
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme [data-more-menu-panel="true"],
+    .soridraw-library-theme [data-soridraw-library-more-menu="true"]) {
+  background: #1d1d1f !important;
+  background-color: #1d1d1f !important;
+  background-image: none !important;
+}
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme [data-more-menu-panel="true"],
+    .soridraw-library-theme [data-soridraw-library-more-menu="true"],
+    .soridraw-musicnote-theme .soridraw-menu-filter-popup,
+    .soridraw-library-theme .soridraw-menu-filter-popup),
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme [data-more-menu-panel="true"],
+    .soridraw-library-theme [data-soridraw-library-more-menu="true"],
+    .soridraw-musicnote-theme .soridraw-menu-filter-popup,
+    .soridraw-library-theme .soridraw-menu-filter-popup) {
+  box-shadow: 0 18px 44px rgba(0,0,0,0.45), 0 4px 14px rgba(0,0,0,0.28) !important;
+}
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme [data-more-menu-button="true"],
+    .soridraw-library-theme [data-playlist-more-menu-button="true"],
+    .soridraw-library-theme [data-library-workspace-more-button="true"])[aria-expanded="true"] {
+  box-shadow: 0 4px 14px rgba(0,0,0,0.3) !important;
+}
+
+
+/* Anchor selection actions to the actual live Result pane scrollport. The
+ * zero-height sticky host follows split width natively, without per-frame JS. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"]
+  .soridraw-lite-studio-split-workspace > .soridraw-studio-result-pane
+  > .soridraw-studio-result-selection-bar-host {
+    position: sticky;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 0;
+    min-height: 0;
+    z-index: 170;
+    overflow: visible;
+    pointer-events: none;
+  }
+  html[data-soridraw-theme="studio-black"]
+  .soridraw-studio-result-selection-bar-host > [data-selection-action-bar="true"] {
+    position: absolute !important;
+    bottom: 24px !important;
+    left: 50% !important;
+    right: auto !important;
+    width: max-content;
+    max-width: calc(100% - 24px) !important;
+    /* Tailwind v4's -translate-x-1/2 already centers via the translate property.
+     * Do not apply a second transform: it shifts the bar left by half its width. */
+    pointer-events: auto !important;
+    background: #242424 !important;
+    background-color: #242424 !important;
+    /* Clear separation from a dark song list without adding a border or moving the bar. */
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 12px 28px rgba(0, 0, 0, 0.84), 0 28px 72px rgba(0, 0, 0, 0.76) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+/* Targeted contrast/visibility repair for the Music Note selection controls.
+ * Outranks Studio Black's #root-wide shadow reset and generic button surface.
+ * The existing selection-bar geometry and all other Studio/Library styling stay unchanged. */
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+[data-selection-action-bar="true"] {
+  /* Both Music Note and Library, including the Result-pane portal.
+     Dark-only soft depth; no bright outer halo or new outline. */
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.46),
+    0 18px 38px rgba(0, 0, 0, 0.36) !important;
+}
+/* Portaled Music Note selection bar and modals live directly under body.
+ * Use the Lite split engine's existing root geometry for horizontal anchoring;
+ * viewport-fixed positioning never follows the pane's scroll content. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body
+  :is(
+    [data-music-note-selection-bar="true"][data-music-note-split-selection="true"],
+    [data-library-selection-action-bar="true"][data-library-split-selection="true"]
+  ) {
+    position: fixed !important;
+    left: calc((var(--soridraw-studio-result-left, 50vw) + 100vw - var(--soridraw-studio-result-right, 0px)) / 2) !important;
+    right: auto !important;
+    bottom: 24px !important;
+    max-width: max(0px, calc(100vw - var(--soridraw-studio-result-left, 50vw) - var(--soridraw-studio-result-right, 0px) - 24px)) !important;
+    pointer-events: auto !important;
+  }
+}
+
+/* Library selection bar: preserve Music Note's full-size five actions, but
+ * shrink the tracks together when the RESULT pane (not the viewport) gets
+ * narrower. Tailwind md:min-w-* follows window width and previously made the
+ * portaled bar scroll horizontally in a phone-width right pane. No new
+ * observer, splitter geometry or scroll handler is required. */
+html[data-soridraw-theme="studio-black"] body > [data-library-selection-action-bar="true"] {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 72px));
+  width: max-content;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+}
+html[data-soridraw-theme="studio-black"] body >
+[data-library-selection-action-bar="true"][data-library-selection-trash="true"] {
+  grid-template-columns: minmax(0, 82px) minmax(0, 72px) minmax(0, 82px) minmax(0, 72px);
+}
+html[data-soridraw-theme="studio-black"] body >
+[data-library-selection-action-bar="true"] > button {
+  min-width: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+html[data-soridraw-theme="studio-black"] body
+[data-music-note-selection-bar="true"] {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.46),
+              0 18px 38px rgba(0, 0, 0, 0.36) !important;
+}
+/* Copy and native share are equal peers, with warm neutral surfaces and white text. */
+html[data-soridraw-theme="studio-black"] body
+[data-music-note-share-action="copy"],
+html[data-soridraw-theme="studio-black"] body
+[data-music-note-share-action="share"] {
+  background: #444447 !important;
+  background-color: #444447 !important;
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  opacity: 1 !important;
+}
+html[data-soridraw-theme="studio-black"] body
+[data-music-note-share-action="copy"]:hover,
+html[data-soridraw-theme="studio-black"] body
+[data-music-note-share-action="share"]:hover {
+  background: #555559 !important;
+  background-color: #555559 !important;
+}
+html[data-soridraw-theme="studio-black"] body
+[data-music-note-share-action="close"] {
+  background: #37373d !important;
+  background-color: #37373d !important;
+  color: #f5f5f7 !important;
+  -webkit-text-fill-color: #f5f5f7 !important;
+  opacity: 1 !important;
+}
+html[data-soridraw-theme="studio-black"] body
+[data-music-note-share-action="close"]:hover {
+  background: #484850 !important;
+  background-color: #484850 !important;
+}
+html[data-soridraw-theme="studio-black"] body
+[data-music-note-share-action]:disabled {
+  opacity: 0.78 !important;
+}
+
+/* APP463_MUSIC_NOTE_SONG_KEYWORD_12PX
+ * Music Note saved-song list only. Existing 8px narrow-pane and 9px base
+ * keyword labels are difficult to read. Preserve the 18/20px strip height,
+ * overflow-x scrolling, metadata colors, card geometry and hit targets.
+ * The scroll strip still contains each keyword on a single line. */
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme .soridraw-musicnote-song-keywords > .soridraw-musicnote-keyword-chip,
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme.soridraw-responsive-content-page .soridraw-musicnote-song-keywords > .soridraw-musicnote-keyword-chip {
+  font-size: 12px !important;
+  line-height: 1.1 !important;
+}
+
+/* APP464_NATIVE_RESIZE_GENERATE_AND_TABLET_CREATE_GUTTERS
+ * A native OS-window resize already has exact fresh X/width from 750's CSS
+ * resize-anchor geometry, but the floating portal also inherits a separate
+ * compositor translate/scale (797) that belongs to divider drags. Applying
+ * both transforms can push the Generate row past the Builder's right edge
+ * while the outer window is moving. Suspend only that drag transform during
+ * native resize, then hand back to the untouched resting/split-drag owner.
+ * No new JS resize observer, layout reads or pointer hot-path changes. */
+html[data-soridraw-theme="studio-black"].soridraw-window-resizing
+body > .soridraw-studio-action-bar--tracking[data-soridraw-placement="floating"] {
+  transform: none !important;
+}
+
+/* The tablet (1100..1599px) Create-only composition used the original full
+ * Builder child width while Music Note/Library use the approved 1031 inset:
+ * min(100% - 24px, max content). Give Create the same 12px per side content
+ * gutter WITHOUT moving the Builder's native scrollbar, pane shell, or
+ * changing its card grid/gaps. Wide PC and external Compact remain unchanged. */
+@media (min-width: 1100px) and (max-width: 1599.98px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame[data-workspace-view="create"]
+  .soridraw-lite-studio-split-workspace.is-create-vertical
+  > .soridraw-studio-builder-pane
+  > :is(.soridraw-studio-builder-pane-masthead-host, :not(.soridraw-studio-pane-masthead-host)) {
+    width: min(calc(100% - 24px), var(--soridraw-studio-full-pane-max-width, 1500px)) !important;
+    max-width: var(--soridraw-studio-full-pane-max-width, 1500px) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    box-sizing: border-box !important;
+  }
+}
+
+/* APP465_TABLET_ONEPANE_GUTTERS_AND_RAIL_SCROLLBAR
+ * Recent / Music Note / Library: normal split and Create have accepted gutters.
+ * 1031 excluded the builder-only one-pane state, leaving 779's old 36px
+ * right-only pane padding. On tablet, match Create's centered child inset:
+ * main has 18px left, pane keeps 18px right; 12px on each child => 30/30.
+ * Keep the full-width scroll shell and the native scrollbar at the rail.
+ *
+ * In result-only, the 18px reserved Studio main right gutter can persist
+ * despite 777's right:-18px (one-pane geometry has a different owner).
+ * Release that gutter only here and return it to the result pane's padding:
+ * the content stays on its existing 36px visual guide, while the scrollbar
+ * reaches the right rail. No pointer, rAF, or general split path changes. */
+@media (min-width: 1100px) and (max-width: 1599.98px) {
+  html[data-soridraw-theme="studio-black"][data-soridraw-result-collapsed="true"]
+  body #root .soridraw-app-root
+  .soridraw-studio-page-frame:is(
+    [data-workspace-view="recent"],
+    [data-workspace-view="music-note"],
+    [data-workspace-view="library"]
+  )
+  .soridraw-lite-studio-split-workspace.is-result-collapsed
+  > .soridraw-studio-builder-pane {
+    padding-right: 18px !important;
+  }
+
+  html[data-soridraw-theme="studio-black"][data-soridraw-result-collapsed="true"]
+  body #root .soridraw-app-root
+  .soridraw-studio-page-frame:is(
+    [data-workspace-view="recent"],
+    [data-workspace-view="music-note"],
+    [data-workspace-view="library"]
+  )
+  .soridraw-lite-studio-split-workspace.is-result-collapsed
+  > .soridraw-studio-builder-pane
+  > :is(
+    .soridraw-studio-builder-pane-masthead-host,
+    :not(.soridraw-studio-pane-masthead-host)
+  ) {
+    width: min(calc(100% - 24px), var(--soridraw-studio-full-pane-max-width, 1500px)) !important;
+    max-width: var(--soridraw-studio-full-pane-max-width, 1500px) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    box-sizing: border-box !important;
+  }
+
+  html[data-soridraw-theme="studio-black"][data-soridraw-builder-collapsed="true"]
+  body #root .soridraw-app-root
+  .soridraw-studio-page-frame:is(
+    [data-workspace-view="recent"],
+    [data-workspace-view="music-note"],
+    [data-workspace-view="library"]
+  )
+  .soridraw-studio-main {
+    padding-right: 0 !important;
+  }
+
+  html[data-soridraw-theme="studio-black"][data-soridraw-builder-collapsed="true"]
+  body #root .soridraw-app-root
+  .soridraw-studio-page-frame:is(
+    [data-workspace-view="recent"],
+    [data-workspace-view="music-note"],
+    [data-workspace-view="library"]
+  )
+  .soridraw-lite-studio-split-workspace.is-builder-collapsed
+  > .soridraw-studio-result-pane {
+    right: 0 !important;
+    padding-right: 36px !important;
+    box-sizing: border-box !important;
+  }
+}
+
+
+/* The relocated rail menus belong only to Split; Classic remains unchanged. */
+html:not([data-soridraw-theme="studio-black"]) .soridraw-split-rail-only {
+  display: none !important;
+}
+
+/* Button-only Studio Black rail/pane fold: native View Transition snapshots
+ * animate actual before/after pane bounds. No layout transition is added to
+ * Lite V2 splitter dragging, native window resize, Classic, or mobile. */
+@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+  /* Keep the global top menu and both horizontal boundaries completely stable.
+   * The root snapshot otherwise cross-fades the entire page (including the
+   * navigation underline) while the fold panels animate. The fixed 110px
+   * masthead divider must also paint above animated pane snapshots. */
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition]
+  .soridraw-top-navigation {
+    view-transition-name: soridraw-fold-static-navigation;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition]
+  .soridraw-studio-page-frame > .soridraw-studio-masthead-divider {
+    view-transition-name: soridraw-fold-static-divider;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition]::view-transition-old(root) {
+    animation: none;
+    opacity: 0;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition]::view-transition-new(root) {
+    animation: none;
+    opacity: 1;
+  }
+  html::view-transition-group(soridraw-fold-static-navigation),
+  html::view-transition-group(soridraw-fold-static-divider) {
+    animation: none;
+    z-index: 100;
+  }
+  html::view-transition-old(soridraw-fold-static-navigation),
+  html::view-transition-old(soridraw-fold-static-divider) {
+    animation: none;
+    opacity: 0;
+  }
+  html::view-transition-new(soridraw-fold-static-navigation),
+  html::view-transition-new(soridraw-fold-static-divider) {
+    animation: none;
+    opacity: 1;
+  }
+
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]
+  .soridraw-studio-page-frame > .soridraw-studio-left-panel {
+    view-transition-name: soridraw-fold-left-rail;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]
+  .soridraw-studio-page-frame > .soridraw-studio-page-center {
+    view-transition-name: soridraw-fold-center;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]
+  .soridraw-studio-page-frame > .soridraw-studio-dashboard-panel {
+    view-transition-name: soridraw-fold-right-rail;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]
+  .soridraw-studio-page-frame > .soridraw-studio-left-rail-collapse-toggle {
+    view-transition-name: soridraw-fold-left-button;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]
+  .soridraw-studio-page-frame > .soridraw-studio-right-rail-collapse-toggle {
+    view-transition-name: soridraw-fold-right-button;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"]
+  .soridraw-lite-studio-split-workspace > .soridraw-studio-builder-pane {
+    view-transition-name: soridraw-fold-builder;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"]
+  .soridraw-lite-studio-split-workspace > .soridraw-studio-result-pane {
+    view-transition-name: soridraw-fold-result;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"]
+  body > .soridraw-lite-studio-builder-toggle {
+    view-transition-name: soridraw-fold-builder-button;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"]
+  body > .soridraw-lite-studio-result-toggle {
+    view-transition-name: soridraw-fold-result-button;
+  }
+
+  html::view-transition-group(soridraw-fold-left-rail),
+  html::view-transition-group(soridraw-fold-center),
+  html::view-transition-group(soridraw-fold-right-rail),
+  html::view-transition-group(soridraw-fold-left-button),
+  html::view-transition-group(soridraw-fold-right-button),
+  html::view-transition-group(soridraw-fold-builder),
+  html::view-transition-group(soridraw-fold-result),
+  html::view-transition-group(soridraw-fold-builder-button),
+  html::view-transition-group(soridraw-fold-result-button) {
+    animation-duration: 260ms;
+    animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+  }
+  html::view-transition-old(soridraw-fold-left-rail),
+  html::view-transition-new(soridraw-fold-left-rail),
+  html::view-transition-old(soridraw-fold-center),
+  html::view-transition-new(soridraw-fold-center),
+  html::view-transition-old(soridraw-fold-right-rail),
+  html::view-transition-new(soridraw-fold-right-rail),
+  html::view-transition-old(soridraw-fold-builder),
+  html::view-transition-new(soridraw-fold-builder),
+  html::view-transition-old(soridraw-fold-result),
+  html::view-transition-new(soridraw-fold-result) {
+    animation-duration: 260ms;
+    animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+  }
+
+  /* Only the panel that remains visible must use the new responsive layout
+   * throughout its width animation. Hiding an outgoing panel's old bitmap
+   * would make that panel vanish immediately instead of folding closed. */
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]::view-transition-old(soridraw-fold-center),
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"][data-soridraw-fold-survivor="builder"]::view-transition-old(soridraw-fold-builder),
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"][data-soridraw-fold-survivor="result"]::view-transition-old(soridraw-fold-result) {
+    animation: none;
+    opacity: 0;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]::view-transition-new(soridraw-fold-center),
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"][data-soridraw-fold-survivor="builder"]::view-transition-new(soridraw-fold-builder),
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"][data-soridraw-fold-survivor="result"]::view-transition-new(soridraw-fold-result) {
+    animation: none;
+    opacity: 1;
+    object-fit: cover;
+    object-position: top;
+  }
+
+  /* The target layout is rendered once in its settled position. Do not
+   * translate/resize the center or surviving pane bitmap: that caused a
+   * visible left/right sway while card columns changed in the snapshot.
+   * The rail still folds at 260ms; its moving boundary reveals the steady
+   * center beneath. Neither top coordinate nor height is animated. */
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]::view-transition-group(soridraw-fold-center),
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"]::view-transition-group(soridraw-fold-builder),
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"]::view-transition-group(soridraw-fold-result) {
+    animation: none;
+    transform-origin: top left;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]::view-transition-group(soridraw-fold-left-rail),
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]::view-transition-group(soridraw-fold-right-rail) {
+    z-index: 2;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="rail"]::view-transition-group(soridraw-fold-center) {
+    z-index: 1;
+  }
+
+  /* The pane being toggled opens/closes as a clipped edge, never as a
+   * horizontally sliding screenshot over the surviving content. This avoids
+   * the two superimposed layouts that were visible near 22s in the video. */
+  @keyframes soridraw-fold-clip-builder-out {
+    from { clip-path: inset(0 0 0 0); }
+    to { clip-path: inset(0 100% 0 0); }
+  }
+  @keyframes soridraw-fold-clip-builder-in {
+    from { clip-path: inset(0 100% 0 0); }
+    to { clip-path: inset(0 0 0 0); }
+  }
+  @keyframes soridraw-fold-clip-result-out {
+    from { clip-path: inset(0 0 0 0); }
+    to { clip-path: inset(0 0 0 100%); }
+  }
+  @keyframes soridraw-fold-clip-result-in {
+    from { clip-path: inset(0 0 0 100%); }
+    to { clip-path: inset(0 0 0 0); }
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"][data-soridraw-fold-survivor="result"][data-soridraw-builder-collapsed="true"]::view-transition-old(soridraw-fold-builder) {
+    animation: soridraw-fold-clip-builder-out 260ms cubic-bezier(.22, 1, .36, 1) both;
+    opacity: 1;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"][data-soridraw-fold-survivor="result"]:not([data-soridraw-builder-collapsed="true"])::view-transition-new(soridraw-fold-builder) {
+    animation: soridraw-fold-clip-builder-in 260ms cubic-bezier(.22, 1, .36, 1) both;
+    opacity: 1;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"][data-soridraw-fold-survivor="builder"][data-soridraw-result-collapsed="true"]::view-transition-old(soridraw-fold-result) {
+    animation: soridraw-fold-clip-result-out 260ms cubic-bezier(.22, 1, .36, 1) both;
+    opacity: 1;
+  }
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition="pane"][data-soridraw-fold-survivor="builder"]:not([data-soridraw-result-collapsed="true"])::view-transition-new(soridraw-fold-result) {
+    animation: soridraw-fold-clip-result-in 260ms cubic-bezier(.22, 1, .36, 1) both;
+    opacity: 1;
+  }
+}
+
+/* APP_WIDE_SPLIT_SHARED_READING_WIDTH_20261103
+ * Director video 2026-11-02 20:25: after the content is comfortably desktop,
+ * further splitter movement should grow ONLY the black outer breathing room.
+ * Use the existing Studio Black content-width variable for Sori Studio,
+ * full-pane Builder/Result and Create; keep real pane/scrollbar full width.
+ * Recent uses its existing 12px content padding; Music Note/Library keep
+ * their existing page padding, search controls and list/card geometry.
+ * Do not change the 660/820/1080px responsive handoffs or pointer hot path. */
+@media (min-width: 1600px) {
+  html[data-soridraw-theme="studio-black"] {
+    --soridraw-studio-full-pane-max-width: 1300px;
+  }
+
+  /* The Result masthead follows the same centered content guide as Builder.
+   * Its title/search row stays a real part of the pane, not a floating portal. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame:is(
+    [data-workspace-view="recent"],
+    [data-workspace-view="music-note"],
+    [data-workspace-view="library"]
+  )
+  .soridraw-lite-studio-split-workspace:not(.is-create-vertical):not(.is-builder-collapsed):not(.is-result-collapsed)
+  > .soridraw-studio-result-pane
+  > .soridraw-studio-result-pane-masthead-host {
+    width: min(calc(100% - 24px), var(--soridraw-studio-full-pane-max-width)) !important;
+    max-width: var(--soridraw-studio-full-pane-max-width) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Keep each actual scrollport at the divider/rail. Cap only its child.
+   * Recent keeps 12px inner padding, so 1300px of usable UI plus 24px
+   * gives the same maximum reading width as Sori Studio's 1300px cards. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame[data-workspace-view="recent"]
+  .soridraw-lite-studio-split-workspace:not(.is-create-vertical):not(.is-builder-collapsed):not(.is-result-collapsed)
+  > .soridraw-studio-result-pane
+  > .soridraw-studio-result-content,
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame:is(
+    [data-workspace-view="music-note"],
+    [data-workspace-view="library"]
+  )
+  .soridraw-lite-studio-split-workspace:not(.is-create-vertical):not(.is-builder-collapsed):not(.is-result-collapsed)
+  > .soridraw-studio-result-pane
+  > .soridraw-studio-workspace-page {
+    width: min(100%, calc(var(--soridraw-studio-full-pane-max-width) + 24px)) !important;
+    max-width: calc(var(--soridraw-studio-full-pane-max-width) + 24px) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    box-sizing: border-box !important;
+  }
+}
+
+
+/* SORIDRAW_MUSIC_SEARCH_SEPARATE_MOBILE_CONTROLS_20261104
+ * Director Android 22153 + 2026-11-04 screenshot showed layered X/magnifier.
+ * Stop trying to lay out buttons INSIDE an active overlay input. When the
+ * retained-query search is folded, the original input SLOT is display:none
+ * (value and filtering still live in React); two independent sibling buttons
+ * occupy the 70px slot freed by hiding orange from BOTH TOP FILTER BARS.
+ * The complete saved color palettes continue to accept legacy orange.
+ * Applies to Music Note and Library workspace/playlists only in their own
+ * already-published mobile responsive mode, including a narrow split pane.
+ * Existing drag/resize/PC/tablet layouts and search overlay stay untouched. */
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme)
+.soridraw-compact-search-controls {
+  display: none !important;
+}
+
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls[data-soridraw-search-folded="true"]
+> .soridraw-responsive-search-slot {
+  display: none !important;
+}
+
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls[data-soridraw-search-folded="true"]
+> .soridraw-compact-search-controls {
+  box-sizing: border-box !important;
+  position: relative !important;
+  display: flex !important;
+  flex: 0 0 70px !important;
+  width: 70px !important;
+  min-width: 70px !important;
+  max-width: 70px !important;
+  height: 46px !important;
+  gap: 2px !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  flex-wrap: nowrap !important;
+  overflow: hidden !important;
+  z-index: 3 !important;
+}
+
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls[data-soridraw-search-folded="true"]
+> .soridraw-compact-search-controls > button {
+  box-sizing: border-box !important;
+  position: static !important;
+  display: flex !important;
+  flex: 0 0 34px !important;
+  width: 34px !important;
+  min-width: 34px !important;
+  max-width: 34px !important;
+  height: 46px !important;
+  min-height: 46px !important;
+  align-items: center !important;
+  justify-content: center !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  outline-offset: -2px;
+  border-radius: 14px !important;
+  background: #2c2c2e !important;
+  color: #f5f5f5 !important;
+  pointer-events: auto !important;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls[data-soridraw-search-folded="true"]
+> .soridraw-compact-search-controls > button:focus-visible {
+  outline: 2px solid currentColor !important;
+}
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls[data-soridraw-search-folded="true"]
+> .soridraw-compact-search-controls > button:active {
+  background: #333336 !important;
+}
+
+/* A folded search has an active query, not an inactive button.
+ * Tint both control glyphs with the page brand while matching the usual
+ * dark toolbar button surface. No geometry or click handler changes. */
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme.soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls[data-soridraw-search-folded="true"]
+> .soridraw-compact-search-controls {
+  --soridraw-search-active-accent: #FF7A72;
+}
+:root body #root .soridraw-app-root
+.soridraw-library-theme.soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls[data-soridraw-search-folded="true"]
+> .soridraw-compact-search-controls {
+  --soridraw-search-active-accent: #A98BFF;
+}
+
+
+/* Search magnifier stays neutral; only the X shows the active query.
+ * Folded controls are separate button siblings, so do not reflow them. */
+:root body #root .soridraw-app-root
+:is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+.soridraw-stable-top-controls[data-soridraw-search-folded="true"]
+> .soridraw-compact-search-controls > button:last-child {
+  color: var(--soridraw-search-active-accent, #FF7A72) !important;
+}
+
+/* Expanded search (desktop and mobile): tint ONLY a non-empty query's
+ * clear X, never the idle magnifier or another text-input button.
+ * Library workspace/playlist both use this shared search slot. */
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme .soridraw-stable-top-controls
+.soridraw-responsive-search-slot.has-search-value
+.soridraw-responsive-search-clear {
+  color: #FF7A72 !important;
+}
+:root body #root .soridraw-app-root
+.soridraw-library-theme .soridraw-stable-top-controls
+.soridraw-responsive-search-slot.has-search-value
+.soridraw-responsive-search-clear {
+  color: #A98BFF !important;
+}
+
+/* The two new controls replace one orange 20–28px filter dot. At 320px,
+ * reduce only the invisible dot hitbox; keep the 14px painted circle. */
+@container (max-width: 420px) {
+  :root body #root .soridraw-app-root
+  :is(.soridraw-musicnote-theme, .soridraw-library-theme).soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+  .soridraw-stable-top-controls .soridraw-responsive-color-filter
+  > button[data-soridraw-filter-dot="true"] {
+    box-sizing: border-box !important;
+    flex: 0 0 clamp(14px, calc((100cqi - 158px) / 8), 28px) !important;
+    width: clamp(14px, calc((100cqi - 158px) / 8), 28px) !important;
+    min-width: clamp(14px, calc((100cqi - 158px) / 8), 28px) !important;
+    max-width: clamp(14px, calc((100cqi - 158px) / 8), 28px) !important;
+  }
+}
+
+/* 2026-11-04 Search toolbar visual parity (Music Note & Library).
+ * Selected "all colors" resets to a neutral button; only the icon/text
+ * receives the page accent. Preserve all stored color values and filter state. */
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme .soridraw-stable-top-controls
+.soridraw-responsive-color-filter > .soridraw-color-reset-button[aria-pressed="true"] {
+  background: transparent !important;
+  background-color: transparent !important;
+  color: #FF7A72 !important;
+}
+:root body #root .soridraw-app-root
+.soridraw-library-theme .soridraw-stable-top-controls
+.soridraw-responsive-color-filter > .soridraw-color-reset-button[aria-pressed="true"] {
+  background: transparent !important;
+  background-color: transparent !important;
+  color: #A98BFF !important;
+}
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme .soridraw-stable-top-controls
+.soridraw-responsive-color-filter > .soridraw-color-reset-button[aria-pressed="true"] .soridraw-color-reset-icon {
+  color: #FF7A72 !important;
+}
+:root body #root .soridraw-app-root
+.soridraw-library-theme .soridraw-stable-top-controls
+.soridraw-responsive-color-filter > .soridraw-color-reset-button[aria-pressed="true"] .soridraw-color-reset-icon {
+  color: #A98BFF !important;
+}
+
+/* Existing PC/tablet input outline colors were hidden by earlier common
+ * Studio field rules. Only a focused or non-empty search gets its accent;
+ * the box stays the same size and the idle/other input fields are unchanged. */
+:root body #root .soridraw-app-root
+.soridraw-musicnote-theme.soridraw-responsive-content-page:not([data-soridraw-responsive-mode="mobile"])
+.soridraw-stable-top-controls
+.soridraw-responsive-search-slot:is(.has-search-value, :focus-within)
+.soridraw-responsive-search-input {
+  border: 1px solid rgba(255, 122, 114, 0.76) !important;
+}
+:root body #root .soridraw-app-root
+.soridraw-library-theme.soridraw-responsive-content-page:not([data-soridraw-responsive-mode="mobile"])
+.soridraw-stable-top-controls
+.soridraw-responsive-search-slot:is(.has-search-value, :focus-within)
+.soridraw-responsive-search-input {
+  border: 1px solid rgba(169, 139, 255, 0.76) !important;
+}
+
+/* Recent lyric generation: a last-painted, isolated pseudo-element avoids
+ * the desktop first-child header/background rules and never intercepts input. */
+.soridraw-result-lyrics-card { position: relative; isolation: isolate; }
+.soridraw-result-lyrics-card[aria-busy="true"]::after {
+  content: ""; position: absolute; inset: 0; z-index: 40;
+  pointer-events: none; border-radius: inherit;
+  box-shadow: inset 0 0 36px 6px rgba(255,179,54,.72), inset 0 0 12px 1px rgba(255,201,95,.48);
+  animation: soridraw-lyric-inner-pulse 2.8s ease-in-out infinite;
+  opacity: .85;
+}
+@keyframes soridraw-lyric-inner-pulse { 0%,100% { opacity:.28; } 50% { opacity:1; } }
+@media (prefers-reduced-motion: reduce) {
+  .soridraw-result-lyrics-card[aria-busy="true"]::after { animation: none; opacity: .75; }
+}
+.soridraw-lyric-history-controls {
+  display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  align-items: center; gap: 4px; padding: 4px 12px; flex-shrink: 0;
+  container-type: inline-size;
+}
+.soridraw-lyric-history-nav { grid-column: 2; justify-self: center; }
+.soridraw-lyric-language-change { grid-column: 3; justify-self: end; white-space: nowrap; }
+@container (max-width: 330px) {
+  .soridraw-lyric-language-change { font-size: 10px; gap: 2px; padding-inline: 4px; }
+  .soridraw-lyric-language-change svg { width: 12px; height: 12px; }
+}
+@media (max-width: 767px) {
+  .soridraw-result-lyrics-content-card { aspect-ratio: auto; height: clamp(470px, 130vw, 560px); }
+  .soridraw-result-lyrics-content-card > .soridraw-result-lyrics-scroll { min-height: 0; height: 0; flex: 1 1 0%; }
+}
+:root[data-soridraw-theme="studio-black"] .soridraw-studio-result-pane[data-pane-mode="mobile"] .soridraw-result-lyrics-card.soridraw-result-lyrics-content-card {
+  height: 520px !important; min-height: 520px !important; max-height: 520px !important;
+}
+
+/* Studio Black normally removes every shadow, including pseudo-elements.
+ * Exception: the active lyric-generation indicator only. Same glow as mobile. */
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+.soridraw-result-lyrics-card[aria-busy="true"]::after {
+  box-shadow: inset 0 0 36px 6px rgba(255,179,54,.72), inset 0 0 12px 1px rgba(255,201,95,.48) !important;
+}
+
+/* Same generation feedback and local version controls in owned Music Note detail.
+ * Keep the Note's existing red controls and all unrelated layout unchanged. */
+.soridraw-musicnote-lyric-card {position:relative;isolation:isolate;overflow:hidden;}
+.soridraw-musicnote-lyric-card[aria-busy="true"]::after {
+  content:"";position:absolute;inset:0;z-index:40;pointer-events:none;border-radius:inherit;
+  box-shadow:inset 0 0 36px 6px rgba(255,179,54,.72),inset 0 0 12px 1px rgba(255,201,95,.48);
+  animation:soridraw-lyric-inner-pulse 2.8s ease-in-out infinite;
+}
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-musicnote-lyric-card[aria-busy="true"]::after {
+  box-shadow:inset 0 0 36px 6px rgba(255,179,54,.72),inset 0 0 12px 1px rgba(255,201,95,.48)!important;
+}
+@media(prefers-reduced-motion:reduce){.soridraw-musicnote-lyric-card[aria-busy="true"]::after{animation:none;opacity:.75;}}
+@media(max-width:767px){.soridraw-musicnote-lyric-body{height:440px;max-height:440px;}}
+
+/* Lyric cards: same header footprint and compact history controls; no title
+ * navigation, storage, or shared theme surface changes. */
+.soridraw-lyric-card-header { flex-shrink:0; }
+.soridraw-lyric-history-controls .soridraw-lyric-version-button,
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-lyric-history-controls .soridraw-lyric-version-button {
+  width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;
+  border:0!important;border-radius:999px!important;box-shadow:none!important;
+  background:color-mix(in srgb,currentColor 11%,transparent)!important;
+}
+.soridraw-lyric-history-controls .soridraw-lyric-version-button:hover:not(:disabled),
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-lyric-history-controls .soridraw-lyric-version-button:hover:not(:disabled) {background:color-mix(in srgb,currentColor 19%,transparent)!important;}
+.soridraw-lyric-history-controls .soridraw-lyric-version-button:disabled,
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-lyric-history-controls .soridraw-lyric-version-button:disabled {background:transparent!important;opacity:.34!important;}
+.soridraw-lyric-history-controls .soridraw-lyric-version-count {font-weight:600;white-space:nowrap;}
+.soridraw-lyric-history-controls .soridraw-lyric-language-change,
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-lyric-history-controls .soridraw-lyric-language-change {
+  border:0!important;border-radius:10px!important;min-height:30px;
+  background:color-mix(in srgb,var(--text-primary,#fff) 10%,transparent)!important;
+}
+.soridraw-lyric-history-controls .soridraw-lyric-language-change:hover:not(:disabled),
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-lyric-history-controls .soridraw-lyric-language-change:hover:not(:disabled),
+.soridraw-lyric-picker-back:hover {background:color-mix(in srgb,var(--text-primary,#fff) 17%,transparent)!important;}
+.soridraw-lyric-picker-back {color:var(--text-primary,#fff);}
+@keyframes soridraw-lyric-picker-enter {from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:translateX(0)}}
+@media(prefers-reduced-motion:no-preference){.soridraw-lyric-picker-transition{animation:soridraw-lyric-picker-enter 180ms ease-out both;}}
+
+
+/* Output lyric cards only: same readable vertical area regardless of split width.
+ * Do not change split engine, generation cue settings, or persistent lyric data. */
+@media (min-width:768px) {
+  .soridraw-result-lyrics-content-card { aspect-ratio:auto; height:520px; min-height:520px; max-height:520px; }
+  :root[data-soridraw-theme="studio-black"] .soridraw-studio-result-content .soridraw-result-lyrics-card.soridraw-result-lyrics-content-card { aspect-ratio:auto!important;height:520px!important;min-height:520px!important;max-height:520px!important; }
+  .soridraw-musicnote-lyric-body {height:440px;max-height:440px;}
+}
+.soridraw-result-lyrics-content-card > .soridraw-result-lyrics-scroll {height:0!important;min-height:0!important;flex:1 1 0%!important;}
+.soridraw-lyric-card-header > h3 {min-width:0;flex:1;}
+.soridraw-lyric-card-header > h3 > svg {flex-shrink:0;}
+.soridraw-lyric-card-title {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.soridraw-lyric-card-actions {flex-shrink:0;flex-wrap:nowrap;gap:4px;align-items:center;max-width:100%;}
+.soridraw-lyric-card-actions > button:not(.soridraw-lyric-cue-switch),
+.soridraw-lyric-card-actions > div > button {flex-shrink:0;}
+html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.soridraw-musicnote-theme .soridraw-musicnote-lyric-card) button.soridraw-lyric-cue-switch {
+  position:relative;width:44px;height:24px;min-width:44px;min-height:24px;flex:0 0 auto;
+  margin-inline-end:6px;
+  padding:0!important;border:0!important;border-radius:999px!important;box-shadow:none!important;
+  background:#4a4a4a!important;cursor:pointer;
+}
+html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.soridraw-musicnote-theme .soridraw-musicnote-lyric-card) button.soridraw-lyric-cue-switch[aria-checked="true"] {background:#ffb400!important;}
+.soridraw-lyric-cue-switch > span {position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff!important;transition:transform .18s;}
+.soridraw-lyric-cue-switch[aria-checked="true"] > span {transform:translateX(20px);}
+.soridraw-lyric-cue-switch:disabled {opacity:.5;cursor:not-allowed;}
+.soridraw-lyric-cue-switch:focus-visible {outline:2px solid #ffb400!important;outline-offset:2px;}
+/* The two-card split can become narrower than a phone even on a large screen.
+ * Flex the controls to fit the header itself, not the browser width. */
+.soridraw-lyric-card-header:has(.soridraw-lyric-card-actions) {container-type:inline-size;}
+.soridraw-musicnote-lyric-card > div:has(> .soridraw-lyric-card-actions) {container-type:inline-size;}
+@container (max-width:380px) {
+  html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.soridraw-musicnote-theme .soridraw-musicnote-lyric-card) .soridraw-lyric-card-actions {gap:3px;}
+  html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.soridraw-musicnote-theme .soridraw-musicnote-lyric-card) .soridraw-lyric-card-actions button:not(.soridraw-lyric-cue-switch) {width:30px!important;height:30px!important;min-width:30px!important;min-height:30px!important;padding:0!important;}
+  html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.soridraw-musicnote-theme .soridraw-musicnote-lyric-card) .soridraw-lyric-card-actions button:not(.soridraw-lyric-cue-switch) svg {width:16px!important;height:16px!important;}
+  html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.soridraw-musicnote-theme .soridraw-musicnote-lyric-card) button.soridraw-lyric-cue-switch {width:36px;min-width:36px;height:20px;min-height:20px;}
+  .soridraw-lyric-card-actions > button.soridraw-lyric-cue-switch {margin-inline-end:4px;}
+  .soridraw-lyric-cue-switch > span {width:14px;height:14px;}
+  .soridraw-lyric-cue-switch[aria-checked="true"] > span {transform:translateX(16px);}
+}
+@media (prefers-reduced-motion:reduce) {.soridraw-lyric-cue-switch > span {transition:none;}}

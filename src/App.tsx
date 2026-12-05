@@ -105,6 +105,7 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
   ChevronRight,
   Pin,
   PinOff,
@@ -3970,18 +3971,26 @@ function Navigation({
   const allTopNavItems: Array<{ key: NavigationMenuKey; path: string; label: string; icon: React.ElementType; clearSuno?: boolean }> = [
     { key: 'home', path: '/', label: '홈', icon: HomeIcon },
     { key: 'explore', path: '/explore', label: '익스플로어', icon: ExploreCompass },
-    { key: 'studio', path: '/studio', label: '스튜디오', icon: Zap },
+    { key: 'studio', path: '/studio', label: '워크스페이스', icon: Zap },
     { key: 'musicNote', path: '/history', label: '뮤직노트', icon: HeartIcon },
     { key: 'library', path: '/suno-library', label: '라이브러리', icon: Library, clearSuno: true },
     { key: 'lab', path: '/lab', label: '실험실', icon: FlaskConical },
     { key: 'myPage', path: '/my-page', label: '마이페이지', icon: UserIcon },
   ];
+  // PREVIEW parity: Split admin Home keeps the full header layout while
+  // regular PC Split workspaces move route navigation into the left rail.
+  const isSplitAdminHomeNavigation = displayMode === 'studio-black'
+    && location.pathname === '/'
+    && isAdminUser;
   const topNavItems = allTopNavItems.filter((item) => canShowMenu(item.key));
   const preferredLandingPath = menuVisibility.home
     ? '/'
     : topNavItems[0]?.path || (isAdminUser ? '/admin/users' : '/');
 
   const isRailLessNavigationViewport = useMediaQuery('(max-width: 1099px)');
+  const isSplitRailNavigation = displayMode === 'studio-black'
+    && !isRailLessNavigationViewport
+    && (location.pathname === '/studio' || location.pathname === '/explore' || location.pathname === '/history');
   const isCompactStudioMobileNavigation = isRailLessNavigationViewport;
   const shouldUseStudioWorkspaceMobileNavigation = displayMode === 'studio-black'
     && studioCompactMobileLayout
@@ -4114,6 +4123,7 @@ function Navigation({
     <>
       {/* Top Navigation */}
       <div
+        data-soridraw-full-admin-home={isSplitAdminHomeNavigation ? 'true' : undefined}
         className="soridraw-top-navigation absolute left-0 z-[60] hidden w-full items-center justify-between gap-3 border-b border-white/10 bg-[#101010]/92 px-5 py-3.5 shadow-[0_10px_34px_rgba(0,0,0,0.28)] backdrop-blur-xl min-[1600px]:flex"
       >
         <button
@@ -4127,7 +4137,7 @@ function Navigation({
         </button>
 
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 overflow-visible">
-          {topNavItems.map((item) => {
+          {!isSplitRailNavigation && topNavItems.map((item) => {
             const Icon = item.icon;
             const active = isActivePath(item.path);
             const signalActive = item.path === '/suno-library' && sunoLibrarySignal;
@@ -4156,7 +4166,7 @@ function Navigation({
               </button>
             );
           })}
-          {isAdminUser && (
+          {isAdminUser && !isSplitRailNavigation && (
             <button
               type="button"
               onClick={() => goToTopNav('/admin/users')}
@@ -4341,7 +4351,21 @@ function Navigation({
       >
         <div className="flex w-full min-w-0 items-center gap-1 overflow-visible">
           <div className="soridraw-compact-nav-scroll flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden">
-            {topNavItems.filter((item) => item.key !== 'myPage' && !(isRailLessNavigationViewport && item.key === 'lab')).map((item) => {
+            {isSplitRailNavigation && (
+              <button
+                type="button"
+                data-soridraw-compact-home-brand="true"
+                onClick={() => goToTopNav(preferredLandingPath)}
+                aria-label="홈"
+                title="홈"
+                className="flex h-11 shrink-0 items-center rounded-xl px-2 text-left transition-all hover:bg-white/[0.04]"
+              >
+                <span className="font-display text-[22px] font-black leading-none tracking-tight text-[#f4f4f5]">
+                  SORiDRAW
+                </span>
+              </button>
+            )}
+            {(isSplitRailNavigation ? [] : topNavItems.filter((item) => item.key !== 'myPage' && !(isRailLessNavigationViewport && item.key === 'lab'))).map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -16263,7 +16287,7 @@ ${normalizePromptForDisplay(result.prompt)}
 
     const sizeClass = variant === 'title'
       ? 'h-11 w-8 sm:w-9 rounded-xl text-sm'
-      : 'h-11 w-8 rounded-xl text-sm';
+      : 'soridraw-lyric-version-button h-8 w-8 rounded-full text-sm';
     const label = target === 'title' ? '제목' : '가사';
 
     return (
@@ -16277,11 +16301,12 @@ ${normalizePromptForDisplay(result.prompt)}
           disabled={!meta.canPrev || Boolean(recentSongRegeneratingTarget)}
           onMouseEnter={() => setHoveredItem({ id: `local-prev-${target}`, label: `${label} 이전 버전`, description: '이번 화면에서 새로고침했던 이전 버전을 불러옵니다. 새로고침하면 사라지는 임시 기록입니다.' })}
           onMouseLeave={() => setHoveredItem(null)}
-          className={`flex shrink-0 items-center justify-center bg-white/5 hover:bg-white/15 text-[var(--text-primary)] transition-all border border-white/10 active:scale-95 shadow-sm disabled:opacity-30 disabled:cursor-not-allowed ${sizeClass}`}
+          className={`flex shrink-0 items-center justify-center text-[var(--text-primary)] transition-all active:scale-95 disabled:cursor-not-allowed ${variant === 'title' ? 'bg-white/5 hover:bg-white/15 border border-white/10 shadow-sm disabled:opacity-30' : ''} ${sizeClass}`}
           title={`${label} 이전 버전`}
         >
-          <span className="font-black leading-none">{'<'}</span>
+          {variant === 'title' ? <span className="font-black leading-none">{'<'}</span> : <ChevronLeft className="h-4 w-4" />}
         </button>
+        <span className={variant === 'title' ? 'text-xs tabular-nums text-[var(--text-secondary)]' : 'soridraw-lyric-version-count text-xs tabular-nums text-[var(--text-primary)]'}>{meta.index + 1}/{meta.total}</span>
         <button
           type="button"
           onClick={(e) => {
@@ -16291,10 +16316,10 @@ ${normalizePromptForDisplay(result.prompt)}
           disabled={!meta.canNext || Boolean(recentSongRegeneratingTarget)}
           onMouseEnter={() => setHoveredItem({ id: `local-next-${target}`, label: `${label} 다음 버전`, description: '이번 화면에서 새로고침했던 다음 버전을 불러옵니다. 새로고침하면 사라지는 임시 기록입니다.' })}
           onMouseLeave={() => setHoveredItem(null)}
-          className={`flex shrink-0 items-center justify-center bg-white/5 hover:bg-white/15 text-[var(--text-primary)] transition-all border border-white/10 active:scale-95 shadow-sm disabled:opacity-30 disabled:cursor-not-allowed ${sizeClass}`}
+          className={`flex shrink-0 items-center justify-center text-[var(--text-primary)] transition-all active:scale-95 disabled:cursor-not-allowed ${variant === 'title' ? 'bg-white/5 hover:bg-white/15 border border-white/10 shadow-sm disabled:opacity-30' : ''} ${sizeClass}`}
           title={`${label} 다음 버전`}
         >
-          <span className="font-black leading-none">{'>'}</span>
+          {variant === 'title' ? <span className="font-black leading-none">{'>'}</span> : <ChevronRight className="h-4 w-4" />}
         </button>
       </div>
     );
@@ -18278,6 +18303,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 onRecentSongs={() => navigateStudioWorkspaceView('recent')}
                 onMusicNote={() => navigateStudioWorkspaceView('music-note')}
                 onLibrary={() => navigateStudioWorkspaceView('library')}
+                onExplore={() => navigate('/explore')}
+                showExplore={menuVisibilityForCurrentUser.explore}
+                isExploreActive={false}
                 onSearch={openGlobalSearchModal}
                 onApiSettings={() => navigate('/suno-api-settings')}
                 onLab={() => navigate('/lab')}
@@ -20839,8 +20867,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       const missingLyricLanguages = getMissingLyricLanguages(result);
 
                       const renderAddLyricsLanguageCard = () => missingLyricLanguages.length > 0 ? (
-                        <div className="soridraw-result-lyrics-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-dashed border-[#e3a13a]/[0.22] overflow-hidden flex flex-col shadow-[0_14px_36px_rgba(0,0,0,0.26)] transition-colors duration-150">
-                          <div className="p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
+                        <div className="soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-dashed border-[#e3a13a]/[0.22] overflow-hidden flex flex-col shadow-[0_14px_36px_rgba(0,0,0,0.26)] transition-colors duration-150">
+                          <div className="soridraw-lyric-card-header p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                             <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                               <Languages className="w-4 h-4 text-[#e3a13a]" />
                               가사 언어 추가
@@ -20879,13 +20907,13 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         const copyType = `lyrics-${lang}`;
 
                         return (
-                          <div key={lang} className="soridraw-result-lyrics-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-[#e3a13a]/[0.16] overflow-hidden flex flex-col group/lyrics shadow-[0_14px_36px_rgba(0,0,0,0.26)] hover:border-[#e3a13a]/[0.15] transition-colors duration-150">
-                            <div className="p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
+                          <div key={lang} aria-busy={recentSongRegeneratingTarget === `lyrics-${lang}`} className="soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-[#e3a13a]/[0.16] overflow-hidden flex flex-col group/lyrics shadow-[0_14px_36px_rgba(0,0,0,0.26)] hover:border-[#e3a13a]/[0.15] transition-colors duration-150">
+                            <div className="soridraw-lyric-card-header p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                               <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                                 <Music className="w-4 h-4 text-[#e3a13a]" />
-                                {label} 가사
+                                <span className="soridraw-lyric-card-title">{label} 가사</span>
                               </h3>
-                              <div className="flex items-center gap-2">
+                              <div className="soridraw-lyric-card-actions flex items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -20900,7 +20928,6 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                 >
                                   {recentSongRegeneratingTarget === `lyrics-${lang}` ? <Loader2 className="w-5 h-5 animate-spin opacity-90" /> : <RefreshCw className="w-5 h-5 opacity-80" />}
                                 </button>
-                                {renderRecentSongLocalVersionButtons(`lyrics-${lang}` as RecentSongLocalVersionTarget, 'section')}
                                 {renderRecentSongInlineEditActions('lyrics', `edit-${copyType}`, `${label} 가사 수정`, '보관함 저장 전 제목, 프롬프트, 가사를 수정합니다.', 'section')}
                                 <button
                                   type="button"
@@ -20911,6 +20938,11 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                 >
                                   {copiedType === copyType ? <Check className="w-5 h-5 text-green-500" /> : <Copy className="w-5 h-5" />}
                                 </button>
+                              </div>
+                            </div>
+                            <div className="soridraw-lyric-history-controls">
+                              <div className="soridraw-lyric-history-nav">
+                                {renderRecentSongLocalVersionButtons(`lyrics-${lang}` as RecentSongLocalVersionTarget, 'section')}
                               </div>
                             </div>
                             <div data-soridraw-selectable-text="true" className="soridraw-result-lyrics-scroll flex-1 p-5 sm:p-8 overflow-y-scroll custom-scrollbar flex flex-col items-center h-full">
@@ -21055,6 +21087,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         clearSunoLibrarySignal();
                         navigate('/suno-library');
                       }}
+                      onExplore={() => navigate('/explore')}
+                      showExplore={menuVisibilityForCurrentUser.explore}
+                      isExploreActive={false}
                       onSearch={openGlobalSearchModal}
                       onApiSettings={() => navigate('/suno-api-settings')}
                       onLab={() => navigate('/lab')}

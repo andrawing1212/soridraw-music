@@ -12,7 +12,7 @@ import {
   queueMusicNoteFolderStructureBatch,
   resumeMusicNoteFolderStructureBatch,
 } from '../services/musicNoteFolderStructureBatch';
-import React, { useState, useEffect, useLayoutEffect, useRef, useDeferredValue } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useDeferredValue, useCallback } from 'react';
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
 import { createPortal } from 'react-dom';
@@ -1231,6 +1231,15 @@ export default function FavoritesPage({
   const [musicNoteFolderPicker, setMusicNoteFolderPicker] = useState<{ mode: MusicNoteFolderMode; songIds: string[] } | null>(null);
   const [musicNoteFolderCreateTitle, setMusicNoteFolderCreateTitle] = useState<string | null>(null);
   const [musicNoteFolderRenameArgs, setMusicNoteFolderRenameArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder; newTitle: string } | null>(null);
+  const [mobileNoteEditKey, setMobileNoteEditKey] = useState<string | null>(null);
+  useEffect(() => {
+    const onOutsideFolderTap = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.soridraw-musicnote-folder-button')) return;
+      setMobileNoteEditKey(null);
+    };
+    document.addEventListener('pointerdown', onOutsideFolderTap, true);
+    return () => document.removeEventListener('pointerdown', onOutsideFolderTap, true);
+  }, []);
   const [musicNoteFolderDeleteArgs, setMusicNoteFolderDeleteArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder } | null>(null);
   const [musicNoteFolderDragging, setMusicNoteFolderDragging] = useState<{ mode: MusicNoteFolderMode; folderId: string } | null>(null);
   const musicNoteFolderButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -1629,6 +1638,24 @@ export default function FavoritesPage({
   const favoriteDetailDraftPersistInFlightRef = useRef<Promise<void> | null>(null);
   const [favoriteDetailSaveStatus, setFavoriteDetailSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved'>('idle');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [isMusicNoteSearchCollapsed, setIsMusicNoteSearchCollapsed] = useState(false);
+  const collapseMusicNoteSearchAfterAction = () => {
+    if (!searchQuery.trim()) return;
+    if (musicNotePageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
+    setIsMusicNoteSearchCollapsed(true);
+    setIsSearchFocused(false);
+    musicNoteSearchInputRef.current?.blur();
+  };
+  const expandMusicNoteSearch = () => {
+    setIsMusicNoteSearchCollapsed(false);
+    window.requestAnimationFrame(() => musicNoteSearchInputRef.current?.focus());
+  };
+  const clearMusicNoteSearchVisual = () => {
+    setSearchQuery('');
+    setIsMusicNoteSearchCollapsed(false);
+    setIsSearchFocused(false);
+    musicNoteSearchInputRef.current?.blur();
+  };
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [isShaking, setIsShaking] = useState(false);
   const [selectedSongIds, setSelectedSongIds] = useState<string[]>([]);
@@ -4446,6 +4473,130 @@ updates: draft.updates,
     event.stopPropagation();
   };
 
+  // Music Note keyword arrows are visual controls only. A single held control
+  // scrolls continuously via rAF; no React state, observer per row, or server I/O.
+  const keywordScrollHoldRef = useRef<{
+    button: HTMLButtonElement;
+    strip: HTMLElement;
+    pointerId: number;
+    direction: -1 | 1;
+    maxScroll: number;
+    lastFrameAt: number;
+    frameId: number | null;
+  } | null>(null);
+  const keywordScrollRefreshFrameRef = useRef<number | null>(null);
+  // A held arrow can reach an edge before pointer-up. Keep its originating
+  // pointer marked until the synthetic click has crossed the card boundary.
+  const keywordNavClickPointerRef = useRef<number | null>(null);
+  const keywordNavClickTimerRef = useRef<number | null>(null);
+  const scheduleKeywordNavClickGuardClear = useCallback((pointerId: number) => {
+    if (keywordNavClickPointerRef.current !== pointerId) return;
+    if (keywordNavClickTimerRef.current !== null) window.clearTimeout(keywordNavClickTimerRef.current);
+    keywordNavClickTimerRef.current = window.setTimeout(() => {
+      if (keywordNavClickPointerRef.current === pointerId) keywordNavClickPointerRef.current = null;
+      keywordNavClickTimerRef.current = null;
+    }, 0);
+  }, []);
+
+  const refreshFavoriteKeywordArrows = useCallback((strip: HTMLElement) => {
+    const host = strip.parentElement;
+    if (!host) return;
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const canLeft = maxScroll > 1 && strip.scrollLeft > 1;
+    const canRight = maxScroll > 1 && strip.scrollLeft < maxScroll - 1;
+    const left = host.querySelector<HTMLButtonElement>('.soridraw-musicnote-keyword-nav--left');
+    const right = host.querySelector<HTMLButtonElement>('.soridraw-musicnote-keyword-nav--right');
+    // The active button stays mounted through release, even at the scroll edge.
+    // Hiding it under a held pointer otherwise retargets click to the song card.
+    const heldButton = keywordScrollHoldRef.current?.button;
+    if (left && left !== heldButton && left.hidden !== !canLeft) left.hidden = !canLeft;
+    if (right && right !== heldButton && right.hidden !== !canRight) right.hidden = !canRight;
+  }, []);
+
+  const scheduleFavoriteKeywordArrowRefresh = useCallback(() => {
+    if (keywordScrollRefreshFrameRef.current !== null) return;
+    keywordScrollRefreshFrameRef.current = window.requestAnimationFrame(() => {
+      keywordScrollRefreshFrameRef.current = null;
+      document.querySelectorAll<HTMLElement>('.soridraw-musicnote-keyword-scroll > .soridraw-musicnote-song-keywords')
+        .forEach(refreshFavoriteKeywordArrows);
+    });
+  }, [refreshFavoriteKeywordArrows]);
+
+  const attachFavoriteKeywordScrollStrip = useCallback((element: HTMLDivElement | null) => {
+    if (element) scheduleFavoriteKeywordArrowRefresh();
+  }, [scheduleFavoriteKeywordArrowRefresh]);
+
+  const stopFavoriteKeywordArrowHold = useCallback((pointerId?: number) => {
+    const hold = keywordScrollHoldRef.current;
+    if (!hold || (pointerId !== undefined && hold.pointerId !== pointerId)) return;
+    keywordScrollHoldRef.current = null;
+    if (hold.frameId !== null) window.cancelAnimationFrame(hold.frameId);
+    if (hold.pointerId >= 0) {
+      try {
+        if (hold.button.hasPointerCapture(hold.pointerId)) hold.button.releasePointerCapture(hold.pointerId);
+      } catch { /* Capture can already have ended on pointer-up or hidden arrow. */ }
+    }
+    refreshFavoriteKeywordArrows(hold.strip);
+  }, [refreshFavoriteKeywordArrows]);
+
+  const startFavoriteKeywordArrowHold = useCallback((button: HTMLButtonElement, direction: -1 | 1, pointerId: number) => {
+    stopFavoriteKeywordArrowHold();
+    const strip = button.parentElement?.querySelector<HTMLElement>('.soridraw-musicnote-song-keywords');
+    if (!strip) return;
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    if (maxScroll <= 1 || (direction < 0 ? strip.scrollLeft <= 1 : strip.scrollLeft >= maxScroll - 1)) {
+      refreshFavoriteKeywordArrows(strip);
+      return;
+    }
+    const hold = { button, strip, pointerId, direction, maxScroll, lastFrameAt: 0, frameId: null as number | null };
+    keywordScrollHoldRef.current = hold;
+    if (pointerId >= 0) {
+      try { button.setPointerCapture(pointerId); } catch { /* Capture may be unavailable; window pointer-up also stops. */ }
+    }
+    const tick = (now: number) => {
+      if (keywordScrollHoldRef.current !== hold) return;
+      const elapsed = hold.lastFrameAt ? Math.min(120, Math.max(0, now - hold.lastFrameAt)) : 0;
+      hold.lastFrameAt = now;
+      // Exact time-based speed, independent of click frequency or rAF frame rate.
+      if (elapsed > 0) {
+        strip.scrollLeft = Math.max(0, Math.min(maxScroll, strip.scrollLeft + direction * 280 * elapsed / 1000));
+      }
+      if ((direction < 0 && strip.scrollLeft <= 1) || (direction > 0 && strip.scrollLeft >= maxScroll - 1)) {
+        // End scrolling, not the pointer hold; release owns button hiding.
+        hold.frameId = null;
+        return;
+      }
+      hold.frameId = window.requestAnimationFrame(tick);
+    };
+    hold.frameId = window.requestAnimationFrame(tick);
+  }, [refreshFavoriteKeywordArrows, stopFavoriteKeywordArrowHold]);
+
+  useEffect(() => {
+    const stopOnBlur = () => stopFavoriteKeywordArrowHold();
+    const stopOnWindowPointerUp = (event: PointerEvent) => {
+      stopFavoriteKeywordArrowHold(event.pointerId);
+      scheduleKeywordNavClickGuardClear(event.pointerId);
+    };
+    window.addEventListener('blur', stopOnBlur);
+    window.addEventListener('pointerup', stopOnWindowPointerUp);
+    window.addEventListener('pointercancel', stopOnWindowPointerUp);
+    window.addEventListener('resize', scheduleFavoriteKeywordArrowRefresh, { passive: true });
+    window.addEventListener('soridraw-split-drag-end', scheduleFavoriteKeywordArrowRefresh);
+    return () => {
+      stopFavoriteKeywordArrowHold();
+      if (keywordNavClickTimerRef.current !== null) window.clearTimeout(keywordNavClickTimerRef.current);
+      keywordNavClickPointerRef.current = null;
+      keywordNavClickTimerRef.current = null;
+      if (keywordScrollRefreshFrameRef.current !== null) window.cancelAnimationFrame(keywordScrollRefreshFrameRef.current);
+      keywordScrollRefreshFrameRef.current = null;
+      window.removeEventListener('blur', stopOnBlur);
+      window.removeEventListener('pointerup', stopOnWindowPointerUp);
+      window.removeEventListener('pointercancel', stopOnWindowPointerUp);
+      window.removeEventListener('resize', scheduleFavoriteKeywordArrowRefresh);
+      window.removeEventListener('soridraw-split-drag-end', scheduleFavoriteKeywordArrowRefresh);
+    };
+  }, [scheduleFavoriteKeywordArrowRefresh, scheduleKeywordNavClickGuardClear, stopFavoriteKeywordArrowHold]);
+
   const handleHorizontalListWheel = (event: React.WheelEvent<HTMLElement>) => {
     if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     event.currentTarget.scrollLeft += event.deltaY;
@@ -6983,13 +7134,34 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
     return (
       <div className="soridraw-musicnote-region-top mt-4 md:mt-5 space-y-3" data-selection-keep="true">
-        <h3 className="soridraw-musicnote-folder-heading px-2 text-[12px] md:text-sm font-bold text-[#FFC1BC]/80 tracking-wide">
-          {isShared ? '공유 받은 노트' : '나의 노트폴더'}
-        </h3>
-        <div
-          ref={(element) => { musicNoteFolderBarRefs.current[mode] = element; }}
-          className="soridraw-folder-drag-scrollbar flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-        >
+        <div className="soridraw-musicnote-folder-header flex min-h-7 items-center gap-2 px-2">
+          <h3 className="soridraw-musicnote-folder-heading text-sm font-bold text-[#FFC1BC]/80 tracking-wide">
+            {isShared ? '공유 받은 노트' : '나의 노트폴더'}
+          </h3>
+          <button
+            type="button"
+            onClick={() => handleAddMusicNoteFolder(mode)}
+            aria-label={isShared ? '공유 받은 노트 폴더 추가' : '나의 노트폴더 추가'}
+            className="soridraw-musicnote-folder-add inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-secondary)] p-0 text-white/55 shadow-btn transition-all hover:bg-white/5 hover:text-white"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            className="soridraw-folder-scroll-arrow shrink-0"
+            aria-label="노트 폴더 왼쪽으로 이동"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: -220, behavior: 'smooth' });
+            }}
+          ><span aria-hidden="true">◀</span></button>
+          <div
+            ref={(element) => { musicNoteFolderBarRefs.current[mode] = element; }}
+            className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+          >
           {folders.map((folder) => {
             const dragKey = getMusicNoteFolderDragKey(mode, folder.id);
             const isDraggingFolder = musicNoteFolderDragging?.mode === mode && musicNoteFolderDragging.folderId === folder.id;
@@ -7006,11 +7178,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 onClick={() => {
                   if (musicNoteFolderSuppressClickRef.current === dragKey) return;
                   setSelectedId(folder.id);
+                  setMobileNoteEditKey(isDefaultFolder ? null : dragKey);
                   resetVisibleCount();
                   exitSelectionMode('ui');
                 }}
                 aria-pressed={selectedId === folder.id}
                 data-active={selectedId === folder.id ? 'true' : 'false'}
+                data-mobile-edit-armed={mobileNoteEditKey === dragKey && selectedId === folder.id ? 'true' : 'false'}
                 className={cn(
                   'soridraw-musicnote-folder-button shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-all border select-none inline-flex items-center gap-1.5',
                   !isDefaultFolder && 'cursor-grab active:cursor-grabbing touch-pan-x',
@@ -7023,16 +7197,24 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               >
                 {isShared && <Share2 className="w-3.5 h-3.5 shrink-0" />}
                 <span>{folder.title}</span>
+                {!isDefaultFolder && (
+                  <span
+                    className="soridraw-folder-hover-edit"
+                    title="폴더 편집"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onPointerUp={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setMusicNoteFolderRenameArgs({ mode, folder, newTitle: folder.title });
+                    }}
+                  >
+                    <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                )}
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => handleAddMusicNoteFolder(mode)}
-            className="soridraw-musicnote-folder-add shrink-0 px-3 py-2 rounded-xl text-sm font-bold transition-all bg-[var(--bg-secondary)] text-white/40 hover:bg-white/5 hover:text-white flex items-center gap-1 shadow-btn"
-          >
-            <span className="text-lg font-light leading-none">+</span>
-          </button>
           {(() => {
             const activeFolder = folders.find((folder) => folder.id === selectedId);
             if (!activeFolder || activeFolder.isDefault || activeFolder.id === 'default') return null;
@@ -7055,6 +7237,17 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               </div>
             );
           })()}
+          </div>
+          <button
+            type="button"
+            className="soridraw-folder-scroll-arrow shrink-0"
+            aria-label="노트 폴더 오른쪽으로 이동"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: 220, behavior: 'smooth' });
+            }}
+          ><span aria-hidden="true">▶</span></button>
         </div>
       </div>
     );
@@ -7192,13 +7385,85 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         }
         .favorite-mobile-title-strip:active { cursor: grabbing; }
         .favorite-mobile-title-strip::-webkit-scrollbar { display: none; }
+        /* Flat, stationary glyph controls outside the existing draggable strip. */
+        .soridraw-musicnote-keyword-scroll {
+          position: relative;
+          min-width: 0;
+          flex: 1 1 auto;
+          max-width: min(100%, 680px);
+        }
+        :root body #root .soridraw-app-root .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-keyword-scroll > .soridraw-musicnote-song-keywords {
+          width: 100% !important;
+          max-width: 100% !important;
+          padding-left: 17px !important;
+          padding-right: 17px !important;
+        }
+        .soridraw-musicnote-keyword-nav,
+        .soridraw-musicnote-keyword-nav:active {
+          position: absolute;
+          inset-block: 0;
+          top: 0 !important;
+          bottom: 0 !important;
+          z-index: 2;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 17px;
+          height: 100% !important;
+          min-height: 0 !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          transform: none !important;
+          translate: none !important;
+          border: 0 !important;
+          border-radius: 0 !important;
+          outline: 0;
+          box-shadow: none !important;
+          background: transparent !important;
+          background-image: none !important;
+          color: #fff !important;
+          font-size: 9px;
+          line-height: 1;
+          cursor: pointer;
+          touch-action: none;
+          user-select: none;
+        }
+        .soridraw-musicnote-keyword-nav:hover,
+        .soridraw-musicnote-keyword-nav:active { color: #fff !important; }
+        .soridraw-musicnote-keyword-nav:focus-visible { outline: 1px solid #ff7a72; }
+        .soridraw-musicnote-keyword-nav[hidden] { display: none !important; }
+        .soridraw-musicnote-keyword-nav--left { left: 0; }
+        .soridraw-musicnote-keyword-nav--right { right: 0; }
+        @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+          .soridraw-musicnote-keyword-nav { opacity: 0; pointer-events: none; }
+          .soridraw-musicnote-keyword-scroll:hover .soridraw-musicnote-keyword-nav:not([hidden]),
+          .soridraw-musicnote-keyword-scroll:focus-within .soridraw-musicnote-keyword-nav:not([hidden]) {
+            opacity: 1;
+            pointer-events: auto;
+          }
+        }
+        /* Music Note song-list mobile mode is determined by the actual page/pane,
+           not merely the window width. Keep state icons and title visible. */
+        @media (max-width: 767px) {
+          .soridraw-musicnote-keyword-scroll { display: none !important; }
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page[data-soridraw-responsive-mode="mobile"]
+        .soridraw-musicnote-keyword-scroll,
+        :root body #root .soridraw-app-root
+        .soridraw-studio-result-pane[data-pane-mode="mobile"]
+        .soridraw-musicnote-theme .soridraw-musicnote-keyword-scroll {
+          display: none !important;
+        }
+
       `}</style>
       {studioWorkspaceHeroHost
         ? createPortal(musicNotePageHeader, studioWorkspaceHeroHost)
         : musicNotePageHeader}
 
       {!isMusicNoteSharedView && (
-      <div className="soridraw-musicnote-region-top flex items-center gap-2 max-w-full whitespace-nowrap" data-selection-keep="true">
+      <div className="soridraw-musicnote-region-top soridraw-stable-mode-viewport flex items-center gap-2 max-w-full whitespace-nowrap" data-selection-keep="true">
         <div className="soridraw-musicnote-mode-tabs grid grid-cols-3 gap-0 p-1 bg-white/5 backdrop-blur-md rounded-2xl border border-black/20 w-full max-w-[480px] shadow-[var(--shadow-md)]">
           {musicNoteTabs.map((tab) => (
             <button
@@ -7232,7 +7497,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
       {!isMusicNoteSharedView && (
       <div className="soridraw-musicnote-region-top mt-2 md:mt-3 space-y-4 md:space-y-5">
-        <div className="soridraw-responsive-top-controls flex flex-col xl:flex-row xl:items-center gap-3">
+        <div
+          className="soridraw-responsive-top-controls soridraw-stable-top-controls flex flex-col xl:flex-row xl:items-center gap-3"
+          data-soridraw-search-folded={isMusicNoteSearchCollapsed && Boolean(searchQuery.trim()) ? 'true' : 'false'}
+          onClickCapture={(event) => {
+            const target = event.target as HTMLElement;
+            if (!target.closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) collapseMusicNoteSearchAfterAction();
+          }}
+        >
           <div className={cn(
             "soridraw-responsive-search-slot flex min-w-0 flex-1 items-center gap-2",
             (isSearchFocused || Boolean(searchQuery)) && "is-search-active",
@@ -7246,30 +7518,28 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               ref={musicNoteSearchInputRef}
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { setSearchQuery(e.target.value); setIsMusicNoteSearchCollapsed(false); }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   runFavoriteServerSearch();
                 }
               }}
-              onFocus={() => setIsSearchFocused(true)}
+              onFocus={() => { setIsMusicNoteSearchCollapsed(false); setIsSearchFocused(true); }}
               onBlur={() => setIsSearchFocused(false)}
               className={cn(
                 "soridraw-responsive-search-input w-full h-[46px] bg-white/[0.145] border border-white/[0.14] rounded-2xl pl-12 text-sm text-[var(--text-primary)] focus:outline-none focus:bg-white/[0.17] focus:border-[#FF7A72]/50 transition-all",
-                searchQuery ? "pr-11" : "pr-4",
+                (isSearchFocused || searchQuery) ? "pr-11" : "pr-4",
               )}
             />
-            {searchQuery && (
+            {(isSearchFocused || Boolean(searchQuery)) && (
               <button
                 type="button"
                 className="soridraw-responsive-search-clear absolute right-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.07] hover:text-[#FF9A94]"
                 aria-label="검색어 지우기"
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={(event) => {
-                  setSearchQuery('');
-                  setIsSearchFocused(false);
-                  musicNoteSearchInputRef.current?.blur();
+                  clearMusicNoteSearchVisual();
                   event.currentTarget.blur();
                 }}
               >
@@ -7283,6 +7553,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             )}
             </div>
           </div>
+          {isMusicNoteSearchCollapsed && Boolean(searchQuery.trim()) && (
+            <div className="soridraw-compact-search-controls hidden" role="group" aria-label="검색 제어">
+              <button type="button" aria-label="검색창 펼치기" onClick={expandMusicNoteSearch}><Search className="h-4 w-4" /></button>
+              <button type="button" aria-label="검색어 지우기" onClick={clearMusicNoteSearchVisual}><X className="h-4 w-4" /></button>
+            </div>
+          )}
 
           <div className="soridraw-responsive-color-filter flex h-[46px] items-center gap-1.5 bg-[var(--bg-secondary)] border border-black/20 p-1 rounded-2xl shrink-0 overflow-x-auto hide-scrollbar">
             <button
@@ -7298,6 +7574,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               <button
                 key={color.value}
                 onClick={() => setFavoriteColorFilter(color.value)}
+                aria-label={`색상: ${color.value}`}
+                aria-pressed={favoriteColorFilter === color.value}
+                data-soridraw-filter-dot="true"
                 className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${favoriteColorFilter === color.value ? 'ring-2 ring-offset-2 ring-offset-[var(--bg-secondary)] ring-white scale-110' : 'hover:scale-110 brightness-75 hover:brightness-100'}`}
               >
                 <div className="w-3.5 h-3.5 rounded-full" style={{ backgroundColor: color.color }}></div>
@@ -7328,7 +7607,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0 }}
-                  className="absolute right-0 top-[52px] z-[120] w-[210px] overflow-hidden rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
+                  className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[210px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                   onClick={(event) => event.stopPropagation()}
                 >
                   {(['latest', 'oldest', 'genre', 'title', 'locked'] as const).map((mode) => {
@@ -7405,7 +7684,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           <p className="text-[var(--text-secondary)]">검색 결과가 없습니다.</p>
         </div>
       ) : (
-        <div className="soridraw-musicnote-list-start-divider soridraw-perf-layout-region-list mt-[13px] md:mt-[21px] space-y-5" data-selection-keep="true">
+        <div className={`soridraw-musicnote-list-start-divider ${!isMusicNoteSharedView ? 'soridraw-musicnote-tab-list-divider' : ''} ${!isMusicNoteSharedView && musicNoteViewMode === 'noteSpace' ? 'soridraw-musicnote-note-space-centered-divider' : ''} soridraw-perf-layout-region-list mt-[13px] md:mt-[21px] space-y-5`} data-selection-keep="true">
           <div className="space-y-2 md:space-y-3" data-selection-keep="true">
             {filteredFavorites.slice(0, visibleCount).map((song) => {
               const isSelected = selectedSongIds.includes(song.id);
@@ -7707,16 +7986,77 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                             </button>
                           </div>
                         )}
-                        <div
-                          className="soridraw-musicnote-song-keywords favorite-keyword-strip flex h-5 min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-md pr-2"
-                          onPointerDown={handleHorizontalListPointerDown}
-                          onPointerMove={handleHorizontalListPointerMove}
-                          onPointerUp={finishHorizontalListPointerDrag}
-                          onPointerCancel={finishHorizontalListPointerDrag}
-                          onClickCapture={consumeHorizontalListClick}
-                          onWheel={handleHorizontalListWheel}
+                        <div className="soridraw-musicnote-keyword-scroll min-w-0 flex-1"
+                          onMouseEnter={(event) => {
+                            const strip = event.currentTarget.querySelector<HTMLElement>('.soridraw-musicnote-song-keywords');
+                            if (strip) refreshFavoriteKeywordArrows(strip);
+                          }}
+                          onFocusCapture={(event) => {
+                            const strip = event.currentTarget.querySelector<HTMLElement>('.soridraw-musicnote-song-keywords');
+                            if (strip) refreshFavoriteKeywordArrows(strip);
+                          }}
                         >
-                          {renderFavoriteKeywordChips(song)}
+                          <div
+                            ref={attachFavoriteKeywordScrollStrip}
+                            className="soridraw-musicnote-song-keywords favorite-keyword-strip flex h-5 min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-md pr-2"
+                            onPointerDown={handleHorizontalListPointerDown}
+                            onPointerMove={handleHorizontalListPointerMove}
+                            onPointerUp={finishHorizontalListPointerDrag}
+                            onPointerCancel={finishHorizontalListPointerDrag}
+                            onClickCapture={consumeHorizontalListClick}
+                            onWheel={handleHorizontalListWheel}
+                            onScroll={(event) => refreshFavoriteKeywordArrows(event.currentTarget)}
+                          >
+                            {renderFavoriteKeywordChips(song)}
+                          </div>
+                          {([-1, 1] as const).map((direction) => (
+                            <button
+                              key={direction}
+                              type="button"
+                              hidden
+                              data-no-card-long-press="true"
+                              data-musicnote-keyword-nav="true"
+                              className={`soridraw-musicnote-keyword-nav soridraw-musicnote-keyword-nav--${direction < 0 ? 'left' : 'right'}`}
+                              aria-label={direction < 0 ? '곡 키워드 왼쪽으로 스크롤' : '곡 키워드 오른쪽으로 스크롤'}
+                              onPointerDown={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                keywordNavClickPointerRef.current = event.pointerId;
+                                if (keywordNavClickTimerRef.current !== null) window.clearTimeout(keywordNavClickTimerRef.current);
+                                keywordNavClickTimerRef.current = null;
+                                startFavoriteKeywordArrowHold(event.currentTarget, direction, event.pointerId);
+                              }}
+                              onPointerUp={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                stopFavoriteKeywordArrowHold(event.pointerId);
+                              }}
+                              onPointerCancel={(event) => {
+                                event.stopPropagation();
+                                stopFavoriteKeywordArrowHold(event.pointerId);
+                              }}
+                              onLostPointerCapture={(event) => stopFavoriteKeywordArrowHold(event.pointerId)}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onMouseUp={(event) => event.stopPropagation()}
+                              onTouchStart={(event) => event.stopPropagation()}
+                              onTouchEnd={(event) => event.stopPropagation()}
+                              onTouchCancel={(event) => event.stopPropagation()}
+                              onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}
+                              onKeyDown={(event) => {
+                                if (event.key !== ' ' && event.key !== 'Enter') return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                if (!event.repeat) startFavoriteKeywordArrowHold(event.currentTarget, direction, -1);
+                              }}
+                              onKeyUp={(event) => {
+                                if (event.key !== ' ' && event.key !== 'Enter') return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                stopFavoriteKeywordArrowHold(-1);
+                              }}
+                              onBlur={() => stopFavoriteKeywordArrowHold(-1)}
+                            >{direction < 0 ? '◀' : '▶'}</button>
+                          ))}
                         </div>
                       </div>
                     </div>
@@ -7860,7 +8200,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 onMouseEnter={() => onHover({ id: 'load-more', label: '더보기', description: '저장된 곡을 20개 더 보여줍니다.' })}
                 onMouseLeave={() => onHover(null)}
                 className={cn(
-                  "px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-black/20 flex items-center gap-2 group shadow-[var(--shadow-md)]",
+                  "soridraw-musicnote-load-more-button px-8 py-4 rounded-2xl bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] font-bold transition-all border border-black/20 flex items-center gap-2 group shadow-[var(--shadow-md)]",
                   isLoadingMoreFavorites && "cursor-wait opacity-60"
                 )}
               >
@@ -9384,7 +9724,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
 
                 <div className="grid gap-5 xl:grid-cols-2">
-                  <section className="rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
+                  <section className="soridraw-musicnote-lyric-card rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics ko</div>
@@ -9420,7 +9760,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                           <>
                             {isKoreanLyricsEditChanged && (
@@ -9472,16 +9812,16 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <textarea
                         value={editedKoreanLyrics}
                         onChange={(e) => setEditedKoreanLyrics(e.target.value)}
-                        className="custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 outline-none transition-all focus:border-[#FF7A72]/30"
+                        className="soridraw-musicnote-lyric-body custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 outline-none transition-all focus:border-[#FF7A72]/30"
                       />
                     ) : (
-                      <div className="custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">
+                      <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">
                         {normalizeFavoriteLyricsForDisplay(selectedSong.lyrics?.korean || '')}
                       </div>
                     )}
                   </section>
 
-                  <section className="rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
+                  <section className="soridraw-musicnote-lyric-card rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div>
@@ -9517,7 +9857,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                           <>
                             {isForeignLyricsEditChanged && (
@@ -9569,10 +9909,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <textarea
                         value={editedEnglishLyrics}
                         onChange={(e) => setEditedEnglishLyrics(e.target.value)}
-                        className="custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 italic outline-none transition-all focus:border-[#FF7A72]/30"
+                        className="soridraw-musicnote-lyric-body custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 italic outline-none transition-all focus:border-[#FF7A72]/30"
                       />
                     ) : (
-                      <div className="custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
+                      <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
                         {normalizeFavoriteLyricsForDisplay(selectedSong.lyrics?.english || '')}
                       </div>
                     )}

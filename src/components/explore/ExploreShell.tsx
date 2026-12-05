@@ -50,9 +50,12 @@ export default function ExploreShell({ isAdminUser = false }: ExploreShellProps)
     <StudioLeftRail
       activeWorkspace={'__explore__' as StudioWorkspaceView}
       onCreate={() => go('/studio')}
-      onRecentSongs={() => go('/studio')}
+      onRecentSongs={() => go('/studio?view=recent')}
       onMusicNote={() => go('/history')}
       onLibrary={() => go('/suno-library')}
+      onExplore={() => { void go('/explore'); }}
+      showExplore
+      isExploreActive
       onSearch={() => go('/')}
       onApiSettings={() => go('/suno-api-settings')}
       onLab={() => go('/lab')}

@@ -1,29 +1,42 @@
-# SORIDRAW — 현재 개발 작업 (Claude Code 로컬 책임자)
+# SORIDRAW — 현재 개발 작업
 
 **기준일:** 2026-12-06 KST  
 **GitHub:** `andrawing1212/soridraw-music`  
-**개발 기준 main:** `38e632141d98830e7658f7a80623a55e103e0494`  
-**PREVIEW 비교 원본:** `971b666f078a310b79971da518b18a4fde4d26af`  
-**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`; main은 PR #1559·#1560 문서 전용 커밋 2건만 앞서 있음.
+**개발 기준 main:** `4d1484518e0fd98534a0a95f3c40313b6d0dd4ec`  
+**환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`  
+**PREVIEW 비교 원본(이식 기간 한정):** `971b666f078a310b79971da518b18a4fde4d26af`  
+**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`; main은 PR #1559·#1560·#1562 문서 전용 커밋 3건만 앞서 있음.
 
 ## 담당
-- Claude Code (PC 로컬): 개발 책임자. 계획·구현·검사·Codex 배정·통합·PR.
-- Codex: 파일 소유권을 분리한 병렬 기능 개발.
-- GPT: 독립 검토, GitHub 증거·기존 PASS·회귀·위험 확인, 잔여 작업 해결.
-- 디렉터: 제품 방향 및 PRODUCTION 배포 최종 승인.
+- GPT: 전체 개발 총괄·감독. 제품 목표 해석, 우선순위 결정, Claude/Codex 업무 배분, 작업 지시, GitHub 기준 감독, 독립 검토 및 통합 관리.
+- Claude Code: PC 로컬 주 개발자. 실제 코드 구현, 검사, 오류 해결, Codex와의 일상적인 개발 조율 및 PR 관리.
+- Codex: GPT 또는 개발 책임자가 지정한 별도 작업공간에서 파일 소유권을 분리해 병렬 개발.
+- 디렉터: 제품 방향과 최종 사용자 경험 결정, PRODUCTION 배포 최종 승인.
 
 ## 첫 로컬 세션 기준 확인 — 완료 (2026-12-06)
 - AGENTS.md·상태 문서·main·열린 PR 확인 완료. 결과는 PR #1542 댓글과 `DOCS/CURRENT_RELEASE_STATE.md` 현재 섹션에 기록.
-- #1542/#1543/#1544 내용은 main에 이미 포함. Draft로 남아 있어 디렉터 확인 후 닫기.
+- #1542/#1543/#1544: closed, not merged; commits already contained in main. 커밋·브랜치 기록 보존. 실기기 검증 PASS를 뜻하지 않음.
 - Node: 정식 재현 빌드는 Node 20.20.2(engines 20.x). `.nvmrc`·engines는 변경하지 않음.
-- PR #1553은 `qa/title-and-next-song` 기반 QA 후보이며 mainline에 자동 합치지 않는다. TEST 배포/검증은 금지한다.
+- PR #1553은 `qa/title-and-next-song` 기반 QA 후보이며 mainline에 자동 합치지 않는다. 이 후보에 한해 Worker/공유 데이터 변경이 포함되므로 TEST 격리·별도 승인 확인 전 TEST 배포/쓰기 검증을 하지 않는다.
 
-## 다음 작업 — 파일 소유권 정리 후 작은 후보부터
-1. #1553(Codex, QA 브랜치)과 main 기준 후보의 파일 중복 정리: 알림 파일은 #1558 또는 #1553 한쪽만, `lyricCueProjection.ts`는 #1555, `src/App.tsx`는 #1557 → #1551 → #1552 순서로 한 번에 하나씩.
-2. #1555 검사 후 병합 후보로 올림(파일 1개, 사용자 데이터 변경 없음).
-3. #1557 검사 후 병합 후보로 올림(`App.tsx` 1개).
-4. #1556 문서 PR은 결과만 확인 후 병합 또는 닫기.
-5. #1553의 Worker 소스 변경은 서버 변경이므로 별도 승인 전까지 mainline으로 가져오지 않는다.
+## 다음 작업 — 파일 소유권 정리 후 작은 후보부터 (제안, GPT 배분 확정 대기)
+
+**중복 확인 결과 (2026-12-06, 읽기 전용 비교):** #1553 head `0ca7a5f48`은 #1555의 `lyricCueProjection.ts`, #1558의 알림 파일 14개, #1557의 `App.tsx` 2줄을 이미 동일하게 포함한다. #1553은 main보다 문서 커밋 3개 뒤에 있다.
+
+**원칙:** 작은 독립 PR을 먼저 main에 넣고, #1553은 그 뒤 main 기준으로 갱신해 중복분을 자연히 없앤다. #1553의 남은 범위는 알림 연결(`App.tsx`·`StudioLeftRail.tsx`), Explore/Music Note QA 보정, Worker 소스로 좁혀진다.
+
+| 순서 | 작업 | 제안 담당 | 소유 파일 | 완료 기준 |
+|---|---|---|---|---|
+| 1 | #1555 `[브릿지]`→Bridge | Claude Code | `src/lib/lyricCueProjection.ts` | 최신 main 갱신, 관련 검사, TypeScript/Build, GPT 검토 |
+| 2 | #1557 Gemini 키 없음 → My Page | Claude Code | `src/App.tsx` (2줄) | 위와 같음. TEST 실기기 확인 대상 |
+| 3 | #1558 알림 모듈(미연결) | Claude Code | `src/services/notifications/*`, `src/components/studio/Notification*`, `notificationPanel.css` | main 병합 후보로 검토. 연결은 #1553 |
+| 4 | #1553 main 기준 갱신 | Codex | #1553 고유 파일만(위 1~3 파일은 손대지 않음) | 1~3 병합 후 rebase/merge로 중복 제거, 남은 diff 보고 |
+| 5 | PREVIEW↔PRODUCTION 남은 UI 차이 확인(Studio LeftRail/GlobalPlayer 등) | Claude Code | 읽기 전용 비교 → 차이 확인 시 별도 PR | 차이 없으면 종료 기록 |
+
+- #1556(관리자 비교 문서)은 GPT 확인 후 병합 또는 닫기.
+- #1551/#1552(`App.tsx`, 사용자 데이터 경로)는 위 순서 뒤에, TEST 격리 확인 후 합성 계정으로 검증.
+- #1553의 Worker 소스 변경은 서버 변경이므로 별도 승인 전까지 mainline으로 가져오지 않는다.
+- 위 1~3과 4는 같은 파일을 다루므로 동시에 진행하지 않는다.
 
 ## 첫 개발 우선순위
 - PREVIEW와 현재 main의 UI 차이를 다시 좁혀 비교한다.
@@ -36,13 +49,13 @@
 - 최신 main에서 작업 브랜치를 만든다. main/preview/production 직접 push·force-push 금지.
 - Codex와 같은 파일을 동시에 수정하지 않는다. 독립 폴더/브랜치와 명시적 파일 소유권을 사용한다.
 - 관련 단위 검사 → 최종 TypeScript → Vite build → 영향받은 회귀 검사. 기존 PASS 재사용.
-- TEST는 사용하지 않는다.
+- TEST는 격리된 온라인 PC·모바일 실기기 검증 환경으로 사용한다(합성 계정·데이터). 실제 자원 격리가 확인되지 않은 작업은 쓰기 검증을 보류한다.
 - PRODUCTION Hosting 배포는 디렉터의 명시 승인 후 기존 수동 배포·롤백 절차로만 수행한다.
 - Functions/Rules/Worker/D1/R2/Firestore/RTDB, 권한, 사용자 원본 데이터 변경은 별도 승인 없이는 금지한다.
 
 ## 기존 보류 후보
 - PR #1551/#1552: 공개 제목 편집 및 원본 레시피 기반 다음 곡 적용 후보. 현재 상태·검증 범위를 재확인하고 사용자 데이터 변경 경계가 명확해지기 전 병합/배포 금지.
-- PR #1553: QA branch 후보. Worker/R2 ACK·reload·두 번째 기기 수렴 미검증. TEST 사용 금지. mainline으로 자동 승격 금지.
+- PR #1553: QA branch 후보. Worker/R2 ACK·reload·두 번째 기기 수렴 미검증. 이 후보에 한해 TEST 격리·별도 승인 전 TEST 배포/쓰기 검증 금지. mainline으로 자동 승격 금지.
 
 ---
 

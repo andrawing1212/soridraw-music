@@ -7349,6 +7349,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               <button
                 key={color.value}
                 onClick={() => setFavoriteColorFilter(color.value)}
+                aria-label={`색상: ${color.value}`}
+                aria-pressed={favoriteColorFilter === color.value}
+                data-soridraw-filter-dot="true"
                 className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${favoriteColorFilter === color.value ? 'ring-2 ring-offset-2 ring-offset-[var(--bg-secondary)] ring-white scale-110' : 'hover:scale-110 brightness-75 hover:brightness-100'}`}
               >
                 <div className="w-3.5 h-3.5 rounded-full" style={{ backgroundColor: color.color }}></div>
@@ -7379,7 +7382,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0 }}
-                  className="absolute right-0 top-[52px] z-[120] w-[210px] overflow-hidden rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
+                  className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[210px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                   onClick={(event) => event.stopPropagation()}
                 >
                   {(['latest', 'oldest', 'genre', 'title', 'locked'] as const).map((mode) => {
@@ -9435,7 +9438,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
 
                 <div className="grid gap-5 xl:grid-cols-2">
-                  <section className="rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
+                  <section className="soridraw-musicnote-lyric-card rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics ko</div>
@@ -9471,7 +9474,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                           <>
                             {isKoreanLyricsEditChanged && (
@@ -9523,16 +9526,16 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <textarea
                         value={editedKoreanLyrics}
                         onChange={(e) => setEditedKoreanLyrics(e.target.value)}
-                        className="custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 outline-none transition-all focus:border-[#FF7A72]/30"
+                        className="soridraw-musicnote-lyric-body custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 outline-none transition-all focus:border-[#FF7A72]/30"
                       />
                     ) : (
-                      <div className="custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">
+                      <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">
                         {normalizeFavoriteLyricsForDisplay(selectedSong.lyrics?.korean || '')}
                       </div>
                     )}
                   </section>
 
-                  <section className="rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
+                  <section className="soridraw-musicnote-lyric-card rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div>
@@ -9568,7 +9571,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                           <>
                             {isForeignLyricsEditChanged && (
@@ -9620,10 +9623,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <textarea
                         value={editedEnglishLyrics}
                         onChange={(e) => setEditedEnglishLyrics(e.target.value)}
-                        className="custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 italic outline-none transition-all focus:border-[#FF7A72]/30"
+                        className="soridraw-musicnote-lyric-body custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 italic outline-none transition-all focus:border-[#FF7A72]/30"
                       />
                     ) : (
-                      <div className="custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
+                      <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
                         {normalizeFavoriteLyricsForDisplay(selectedSong.lyrics?.english || '')}
                       </div>
                     )}

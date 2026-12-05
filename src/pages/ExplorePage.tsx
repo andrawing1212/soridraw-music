@@ -109,6 +109,7 @@ import {
   getExploreCurationAccess307,
   getManagedSoridrawCuratedTracks307,
   getSoridrawCuratedTracks307,
+  readCachedSoridrawCuratedTracks307,
   revalidateSoridrawCuratedTracks335,
   setSoridrawCuratedTrack307,
   type ExploreCurationAccess307,
@@ -2423,7 +2424,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         // cross-device change is observed in the manager view, patch the public
         // feed state immediately too instead of showing the older local list
         // when the manager closes.
-        setCuratedTracks307(normalized.slice(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304));
+        const publicRows = readCachedSoridrawCuratedTracks307();
+        if (publicRows) setCuratedTracks307(publicRows.map(normalizeTrack).filter((track) => Boolean(track.id)));
       })
       .catch((reason) => {
         if (!cancelled) setSocialNotice(reason instanceof Error ? reason.message : '승격 곡 목록을 불러오지 못했어요.');

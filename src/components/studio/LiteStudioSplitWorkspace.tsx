@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { runStudioFoldTransition } from './studioFoldTransition';
 import { getStudioActionFloatingGutter, resolveStudioActionFloatingGeometry } from '../../lib/studioActionBarGeometry';
 import './liteSplitWorkspace.css';
 import {
@@ -70,6 +71,7 @@ type ExternalControls = {
   collapsedActionButton: HTMLElement | null;
   heroShell: HTMLElement | null;
   workspaceHeroHost: HTMLElement | null;
+  musicNoteSelectionBar: HTMLElement | null;
 };
 
 type ExternalGeometryCache = {
@@ -106,10 +108,16 @@ const getStorageKey = (profile: SplitProfile) => profile === 'tablet' ? TABLET_S
 const getLegacyStorageKey = (profile: SplitProfile) => profile === 'tablet' ? LEGACY_TABLET_STORAGE_KEY : LEGACY_WIDE_STORAGE_KEY;
 
 const getSplitBounds = (layoutWidth: number): SplitBounds => {
-  if (getSplitProfile() !== 'tablet' || !Number.isFinite(layoutWidth) || layoutWidth <= 1) {
+  if (!Number.isFinite(layoutWidth) || layoutWidth <= 1) {
     return { min: MIN_PERCENT, max: MAX_PERCENT };
   }
   const safeWidth = Math.max(layoutWidth, 1);
+  // app459: preserve the existing tablet 430px protection, but compute it
+  // from the REAL center workspace width for wide-PC and shrunken windows
+  // too. A wide desktop can still reach the original 24% bound once 24%
+  // itself is >=430px. No divider hot-path reads or new mode boundaries.
+  // If <860px is available, two 430px panes are geometrically impossible:
+  // keep the divider centered rather than crush one pane any further.
   const minimumPaneWidth = Math.min(TABLET_MIN_PANE_PX, safeWidth / 2);
   const minimumPercent = (minimumPaneWidth / safeWidth) * 100;
   const min = Math.max(MIN_PERCENT, minimumPercent);
@@ -122,9 +130,13 @@ const clampToBounds = (value: number, bounds: SplitBounds) => Math.min(bounds.ma
 const readStoredPercent = (profile: SplitProfile = getSplitProfile()) => {
   if (typeof window === 'undefined') return DEFAULT_PERCENT;
   try {
-    const current = Number(window.localStorage.getItem(getStorageKey(profile)));
+    // Number(null) is 0, not NaN. Missing keys must use the intended 50/50
+    // default (or a valid legacy preference), never the 24% minimum.
+    const currentRaw = window.localStorage.getItem(getStorageKey(profile));
+    const current = currentRaw === null || !currentRaw.trim() ? NaN : Number(currentRaw);
     if (Number.isFinite(current)) return clampToBounds(current, { min: MIN_PERCENT, max: MAX_PERCENT });
-    const legacy = Number(window.localStorage.getItem(getLegacyStorageKey(profile)));
+    const legacyRaw = window.localStorage.getItem(getLegacyStorageKey(profile));
+    const legacy = legacyRaw === null || !legacyRaw.trim() ? NaN : Number(legacyRaw);
     return Number.isFinite(legacy) ? clampToBounds(legacy, { min: MIN_PERCENT, max: MAX_PERCENT }) : DEFAULT_PERCENT;
   } catch {
     return DEFAULT_PERCENT;
@@ -195,7 +207,11 @@ const readPurePaneHybridSignature = (
       ? 'compact'
       : 'desktop';
   const resultBand = safeResultWidth < resultMobileBreakpoint ? 'mobile' : 'desktop';
-  return `${builderBand}:${resultBand}`;
+  // app445: Builder content also changes from tablet to PC at 1080px.
+  // Include this *discrete* boundary so Hybrid never leaves the Builder's
+  // content-mode/Generate-bar contract stale until pointer-up.
+  const builderContentBand = readContentResponsiveMode(safeBuilderWidth);
+  return `${builderBand}:${builderContentBand}:${resultBand}`;
 };
 
 const readDragBoundarySignature = (
@@ -345,6 +361,7 @@ export default function LiteStudioSplitWorkspace({
     collapsedActionButton: null,
     heroShell: null,
     workspaceHeroHost: null,
+    musicNoteSelectionBar: null,
   });
   const externalGeometryCacheRef = useRef<ExternalGeometryCache>(createEmptyExternalGeometryCache());
   // 797 — The Generate bar keeps a stable layout width while the splitter is
@@ -378,6 +395,10 @@ export default function LiteStudioSplitWorkspace({
     // CSS and widened the live style-invalidation surface.
     current.heroShell = document.querySelector<HTMLElement>('.soridraw-studio-hero > .soridraw-studio-shell');
     current.workspaceHeroHost = document.getElementById('soridraw-studio-workspace-hero-host');
+    // Resolve the portaled selection bar once at pointer-down, not in each drag frame.
+    current.musicNoteSelectionBar = workspaceViewRef.current === 'music-note'
+      ? document.querySelector<HTMLElement>('body > [data-music-note-selection-bar="true"][data-music-note-split-selection="true"]')
+      : null;
     externalGeometryCacheRef.current = createEmptyExternalGeometryCache();
     generationBarLiveBaseRef.current = { node: null, width: 0, mode: null };
     return current;
@@ -745,9 +766,25 @@ export default function LiteStudioSplitWorkspace({
     const nodeChanged = base.node !== bar;
     const modeChanged = base.mode !== liveMode;
     const widthRatio = base.width > 0 ? actionGeometry.width / base.width : 1;
+    // app448: the outer portal scaleX also scales INNER Generate buttons.
+    // app447 limited this drift to <4px only for Compact (<=820px); the
+    // PC/full bar could still drift by up to 8% and then visibly snap when
+    // pointer-up removes scaleX. Keep the same 4px bound in BOTH designs.
+    // This reuses existing width/geometry math without extra DOM reads,
+    // root writes, React renders or changes to the 660/820/1080 boundaries.
+    // Leave the existing 8% safety condition as a fallback, not as the
+    // primary full-bar tolerance; layout width still rebases only at 4px.
+    const compactButtonDriftTooLarge = roundedBuilderWidth <= BUILDER_COMPACT_MAX
+      && base.width > 0
+      && Math.abs(actionGeometry.width - base.width) >= 4;
+    const fullButtonDriftTooLarge = roundedBuilderWidth > BUILDER_COMPACT_MAX
+      && base.width > 0
+      && Math.abs(actionGeometry.width - base.width) >= 4;
     const needsRebase = nodeChanged
       || base.width <= 0
       || modeChanged
+      || compactButtonDriftTooLarge
+      || fullButtonDriftTooLarge
       || widthRatio < 0.92
       || widthRatio > 1.08;
 
@@ -817,6 +854,25 @@ export default function LiteStudioSplitWorkspace({
     syncGenerationBarGeometry(roundedBuilderWidth);
   }, [syncGenerationBarGeometry]);
 
+  // app446 — one release-only geometry handoff for the floating Generate bar.
+  // During Pure Pane Hybrid the portal follows cached, compositor-scaled
+  // geometry. Its temporary width/X are removed at pointer-up; commit the
+  // *actual current* action anchor's resting geometry first so the CSS owner
+  // never falls back to a stale pre-drag --soridraw-action-fixed-* value.
+  // This read is at pointer-up ONLY, never in the pointermove/rAF hot path.
+  const commitRestingGenerationBarGeometry = useCallback(() => {
+    if (generationBarPerfMode !== 'normal') return;
+    const { floatingActionBar, actionAnchor } = externalRef.current;
+    if (!floatingActionBar || !actionAnchor || floatingActionBar.dataset.soridrawPlacement !== 'floating') return;
+    const rect = actionAnchor.getBoundingClientRect();
+    if (!Number.isFinite(rect.width) || rect.width <= 0) return;
+    const gutter = getStudioActionFloatingGutter(window.innerWidth, modeRef.current.builder);
+    const geometry = resolveStudioActionFloatingGeometry(rect.left, rect.width, gutter);
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--soridraw-action-fixed-left', `${geometry.left}px`);
+    rootStyle.setProperty('--soridraw-action-fixed-width', `${geometry.width}px`);
+  }, [generationBarPerfMode]);
+
   const clearLiveExternalGeometry = useCallback(() => {
     const controls = externalRef.current;
     // 781: live split-edge controls use direct inline coordinates only while
@@ -830,6 +886,9 @@ export default function LiteStudioSplitWorkspace({
     resultToggleRef.current?.style.removeProperty('right');
     resultToggleRef.current?.style.removeProperty('--soridraw-lite-studio-result-toggle-left');
     controls.heroShell?.style.removeProperty('--soridraw-studio-builder-width');
+    // Return selection-bar position ownership to the committed root CSS vars.
+    controls.musicNoteSelectionBar?.style.removeProperty('left');
+    controls.musicNoteSelectionBar?.style.removeProperty('max-width');
     if (controls.floatingActionBar && !document.documentElement.classList.contains('soridraw-window-resizing')) {
       // 794: live drag geometry is direct/non-inherited. Remove both the new
       // properties and any stale 790~793 custom-property values before resting
@@ -936,14 +995,12 @@ export default function LiteStudioSplitWorkspace({
     splitter?.style.setProperty('left', `${viewportSplitterLeft}px`, 'important');
   }, [clearDirectBenchmarkGeometry]);
 
-  // 781 — The two minimum-width collapse controls must have the same live
-  // boundary owner as the divider. The production Pure Pane path deliberately
-  // skips `syncExternalGeometry`, so leaving minimum-state + button geometry in
-  // that auxiliary lane made the previously visible edge button stay on the
-  // opposite side while the divider crossed to the other minimum. Keep this
-  // tiny shared rule inside the split engine itself: switch the two minimum
-  // flags only when the threshold actually changes, and position only the
-  // currently visible edge control from the exact live splitter coordinate.
+  // Keep both split-pane collapse buttons attached to the live boundary.
+  // The 12px inset was previously applied only by resting CSS: Pure Pane Hybrid
+  // skips external geometry on drag, and the root splitter variable is not
+  // committed until pointer-up. Write both button X positions from the same
+  // already-calculated splitterLeft as the panes; restore CSS ownership on release.
+  // The minimum-edge flags still change only when their thresholds change.
   const syncMinimumCollapseControls = useCallback((
     nextPercent: number,
     bounds: SplitBounds,
@@ -974,21 +1031,18 @@ export default function LiteStudioSplitWorkspace({
 
     if (!livePosition) return;
     const roundedSplitterLeft = Math.max(0, Math.round(splitterLeft));
-    if (builderAtMinimum && builderToggleRef.current) {
-      builderToggleRef.current.style.removeProperty('right');
-      builderToggleRef.current.style.setProperty(
-        'left',
-        `${Math.max(0, roundedSplitterLeft - 43)}px`,
-        'important',
-      );
+    // Match the resting Studio Black CSS offsets (-55/+21) at EVERY drag X,
+    // including both minimum edges. Inline-important wins over tablet rules
+    // that intentionally keep the root split variable unchanged until release.
+    const builderLeft = `${Math.max(0, roundedSplitterLeft - 55)}px`;
+    const resultLeft = `${roundedSplitterLeft + 21}px`;
+    const builderToggle = builderToggleRef.current;
+    const resultToggle = resultToggleRef.current;
+    if (builderToggle && builderToggle.style.left !== builderLeft) {
+      builderToggle.style.setProperty('left', builderLeft, 'important');
     }
-    if (resultAtMinimum && resultToggleRef.current) {
-      resultToggleRef.current.style.removeProperty('right');
-      resultToggleRef.current.style.setProperty(
-        'left',
-        `${Math.min(window.innerWidth - 43, roundedSplitterLeft + 9)}px`,
-        'important',
-      );
+    if (resultToggle && resultToggle.style.left !== resultLeft) {
+      resultToggle.style.setProperty('left', resultLeft, 'important');
     }
   }, []);
 
@@ -1052,6 +1106,18 @@ export default function LiteStudioSplitWorkspace({
     const builderWidth = builderCollapsedRef.current ? 0 : resultCollapsedRef.current ? safeWidth : Math.round(safeWidth * (nextPercent / 100));
     const resultWidth = Math.max(0, safeWidth - builderWidth);
     const splitterLeft = metricsRef.current.left + builderWidth;
+
+    // Track Music Note's portaled bar on the same drag frame in ALL
+    // selectable split modes, using cached coordinates without DOM reads.
+    if (live && draggingRef.current && workspaceViewRef.current === 'music-note') {
+      const selectionBar = externalRef.current.musicNoteSelectionBar;
+      if (selectionBar) {
+        const resultLeft = splitterLeft + 18;
+        const resultRight = metricsRef.current.left + safeWidth;
+        selectionBar.style.setProperty('left', `${Math.round((resultLeft + resultRight) / 2)}px`, 'important');
+        selectionBar.style.setProperty('max-width', `${Math.max(0, Math.round(resultRight - resultLeft - 24))}px`, 'important');
+      }
+    }
 
     if (pureGeometryDiagnosticLive) {
       const viewportSplitterLeft = Math.max(0, Math.round(splitterLeft - 8));
@@ -1183,6 +1249,21 @@ export default function LiteStudioSplitWorkspace({
         if (dragBoundarySignatureRef.current !== hybridSignature) {
           dragBoundarySignatureRef.current = hybridSignature;
 
+          // app445: Hybrid used to publish only 660/820 Builder pane modes.
+          // The Builder's separate PC/tablet content threshold is 1080px,
+          // so its root visual mode and Generate bar could remain stale while
+          // the actual card container already crossed that boundary.
+          // Publish only once per real content-mode change. No DOM reads,
+          // React rerenders, extra observers or continuous width broadcasts.
+          const builderContentMode = readContentResponsiveMode(builderWidth);
+          if (contentResponsiveModeRef.current.builder !== builderContentMode) {
+            contentResponsiveModeRef.current.builder = builderContentMode;
+            const root = document.documentElement;
+            if (root.dataset.soridrawBuilderContentMode !== builderContentMode) {
+              root.dataset.soridrawBuilderContentMode = builderContentMode;
+            }
+          }
+
           // Only the pane composition contract changes here. Do not run the
           // continuous content-width broadcast used by Pure Pane Live: 7/5-column
           // grids already react from actual pane width in CSS. This one call only
@@ -1220,10 +1301,8 @@ export default function LiteStudioSplitWorkspace({
       // from this same rAF frame; all other external/root work stays deferred.
       syncGenerationBarGeometry(builderWidth);
 
-      // Keep the split-edge collapse UI correct even on the Pure Pane
-      // production hot path, which intentionally returns before auxiliary
-      // external-geometry synchronization. This is threshold-only state plus
-      // one tiny button position write at an actual minimum edge.
+      // Keep BOTH collapse buttons on the same live splitter X and 12px inset,
+      // without updating inherited root variables or measuring the DOM.
       syncMinimumCollapseControls(nextPercent, bounds, safeWidth, splitterLeft, true);
 
       if (perfEnabled && live) {
@@ -1364,8 +1443,10 @@ export default function LiteStudioSplitWorkspace({
     metricsRef.current = {
       left: rect.left,
       width: Math.max(1, rect.width),
+      // During native resize, retain the last settled left rail edge.
+      // layout.rect.left can move independently; resize-end reads the rail.
       leftRailEdge: nativeWindowResize
-        ? rect.left
+        ? metricsRef.current.leftRailEdge
         : leftRailRect && leftRailRect.width > 0 ? leftRailRect.right : rect.left,
     };
 
@@ -1557,6 +1638,9 @@ export default function LiteStudioSplitWorkspace({
     const safeWidth = Math.max(1, metricsRef.current.width);
     const builderWidth = builderCollapsedRef.current ? 0 : resultCollapsedRef.current ? safeWidth : Math.round(safeWidth * (percentRef.current / 100));
     commitRootMeasurements(builderWidth, metricsRef.current.left + builderWidth);
+    // Handoff before clearing compositor X/scale/width so the resting portal
+    // resolves to the same final command-anchor geometry immediately.
+    commitRestingGenerationBarGeometry();
     clearLiveExternalGeometry();
     readExternalControls();
     window.dispatchEvent(new CustomEvent('soridraw-split-drag-end'));
@@ -1569,7 +1653,7 @@ export default function LiteStudioSplitWorkspace({
     }
     window.requestAnimationFrame(connectTopCardObserver);
     try { window.localStorage.setItem(getStorageKey(splitProfileRef.current), String(percentRef.current)); } catch { /* optional */ }
-  }, [applyPercent, clearLiveExternalGeometry, clearV2DragContentFreeze, commitRootMeasurements, connectTopCardObserver, finishDragScrollLocks, flushPointer, readExternalControls, v2DragPerfMode]);
+  }, [applyPercent, clearLiveExternalGeometry, clearV2DragContentFreeze, commitRestingGenerationBarGeometry, commitRootMeasurements, connectTopCardObserver, finishDragScrollLocks, flushPointer, readExternalControls, v2DragPerfMode]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (builderCollapsedRef.current || resultCollapsedRef.current || window.innerWidth < 1100) return;
@@ -1736,13 +1820,25 @@ export default function LiteStudioSplitWorkspace({
     return () => window.removeEventListener(SPLIT_PERF_MANUAL_DRAG_ARM_EVENT, handleManualPerfArm as EventListener);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // CSS for Recent/Music Note/Library gutters reads this root attribute.
+    // Publish it before the first paint of the new workspace, not in useEffect.
     const root = document.documentElement;
     const nextWorkspace = workspaceView || 'create';
     root.dataset.soridrawLiteWorkspace = nextWorkspace;
     return () => {
       if (root.dataset.soridrawLiteWorkspace === nextWorkspace) delete root.dataset.soridrawLiteWorkspace;
     };
+  }, [workspaceView]);
+
+  useLayoutEffect(() => {
+    // Reuse the same pane for every Studio result page, but not its previous
+    // page's vertical scroll. Old Music Note/Library scroll anchoring otherwise
+    // persists for a frame when Recent replaces the list with result cards.
+    if (workspaceView === 'recent' || workspaceView === 'music-note' || workspaceView === 'library') {
+      const resultPane = resultRef.current;
+      if (resultPane && resultPane.scrollTop !== 0) resultPane.scrollTop = 0;
+    }
   }, [workspaceView]);
 
   useLayoutEffect(() => {
@@ -1756,8 +1852,9 @@ export default function LiteStudioSplitWorkspace({
     runtimeLayoutModeRef.current = nextLayoutMode;
     benchmarkLayoutModeRef.current = nextLayoutMode;
     if (nextLayoutMode === 'css-var') clearDirectBenchmarkGeometry();
-    const frame = window.requestAnimationFrame(() => refreshMetrics());
-    return () => window.cancelAnimationFrame(frame);
+    // Reconcile the new page's real pane geometry in the same layout commit.
+    // The old rAF allowed one painted frame of the previous page's geometry.
+    refreshMetrics();
   }, [clearDirectBenchmarkGeometry, refreshMetrics, runtimeProfile, workspaceView]);
 
   useEffect(() => {
@@ -2196,7 +2293,19 @@ export default function LiteStudioSplitWorkspace({
     // geometry in the same layout phase instead of one rAF later, otherwise the
     // builder masthead/search can visibly overshoot before snapping back.
     const handleFrameResize = () => {
-      if (!draggingRef.current) refreshMetrics();
+      if (draggingRef.current) return;
+      // The frame owns rail collapse/expand only at its discrete 1600px
+      // boundary. Native resize frames deliberately hold the settled rail
+      // edge, so refresh it exactly here, after the new rail grid is committed.
+      // Do not read the rail on every native resize frame.
+      if (document.documentElement.classList.contains('soridraw-window-resizing')) {
+        const leftRail = document.querySelector<HTMLElement>('.soridraw-studio-left-panel');
+        const leftRailRect = leftRail?.getBoundingClientRect();
+        if (leftRailRect && leftRailRect.width > 0) {
+          metricsRef.current.leftRailEdge = leftRailRect.right;
+        }
+      }
+      refreshMetrics();
     };
     window.addEventListener('resize', handleWindowResize, { passive: true });
     window.addEventListener('soridraw-studio-frame-resize', handleFrameResize as EventListener);
@@ -2242,10 +2351,10 @@ export default function LiteStudioSplitWorkspace({
     };
   }, [clearLiveExternalGeometry, readExternalControls, refreshMetrics, scheduleMetricsRefresh, syncResultTitleHeight]);
 
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(connectTopCardObserver);
+  useLayoutEffect(() => {
+    // Remove stale Recent top-card height before Music Note/Library first paint.
+    connectTopCardObserver();
     return () => {
-      window.cancelAnimationFrame(frame);
       topCardObserverRef.current?.disconnect();
       topCardObserverRef.current = null;
       resultRef.current?.style.removeProperty('--soridraw-studio-top-card-height');
@@ -2295,10 +2404,10 @@ export default function LiteStudioSplitWorkspace({
       ref={builderToggleRef}
       type="button"
       className={`soridraw-studio-builder-collapse-toggle soridraw-lite-studio-builder-toggle${isBuilderCollapsed ? ' is-collapsed' : ''}`}
-      onClick={() => {
+      onClick={() => runStudioFoldTransition('pane', () => {
         setIsResultCollapsed(false);
         setIsBuilderCollapsed((current) => !current);
-      }}
+      })}
       aria-label={isBuilderCollapsed ? '곡 만들기 영역 펼치기' : '곡 만들기 영역 접기'}
       title={isBuilderCollapsed ? '곡 만들기 영역 펼치기' : '곡 만들기 영역 접기'}
       aria-expanded={!isBuilderCollapsed}
@@ -2313,10 +2422,10 @@ export default function LiteStudioSplitWorkspace({
       ref={resultToggleRef}
       type="button"
       className={`soridraw-studio-result-collapse-toggle soridraw-lite-studio-result-toggle${isResultCollapsed ? ' is-collapsed' : ''}`}
-      onClick={() => {
+      onClick={() => runStudioFoldTransition('pane', () => {
         setIsBuilderCollapsed(false);
         setIsResultCollapsed((current) => !current);
-      }}
+      })}
       aria-label={isResultCollapsed ? '생성 결과 영역 펼치기' : '생성 결과 영역 접기'}
       title={isResultCollapsed ? '생성 결과 영역 펼치기' : '생성 결과 영역 접기'}
       aria-expanded={!isResultCollapsed}

@@ -599,6 +599,8 @@ const COLOR_OPTIONS = [
   { value: 'blue', color: '#3b82f6', label: '파랑' },
   { value: 'purple', color: '#a855f7', label: '보라' }
 ];
+// Filter UI is six colors like Music Note; original saved orange remains valid.
+const COLOR_FILTER_OPTIONS = COLOR_OPTIONS.filter((color) => color.value !== 'orange');
 
 const getColorHex = (colorTag?: string | null) => {
   const found = COLOR_OPTIONS.find(c => c.value === colorTag);
@@ -6324,6 +6326,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               <div className="soridraw-responsive-color-filter flex h-[46px] items-center gap-1.5 bg-[var(--bg-secondary)] border border-black/20 p-1 rounded-2xl shrink-0 overflow-x-auto hide-scrollbar">
                 <button
                   onClick={() => setWorkspaceColorFilter('all')}
+                  aria-pressed={workspaceColorFilter === 'all'}
                   className={`soridraw-color-reset-button h-9 text-xs font-bold px-4 transition-all rounded-xl ${workspaceColorFilter === 'all' ? 'text-[#D8CCFF] bg-[#A98BFF]/24' : 'text-white/40 hover:text-white/70'}`}
                   aria-label="전체 색상 보기"
                 >
@@ -6331,7 +6334,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <RefreshCw className="soridraw-color-reset-icon hidden h-4 w-4" />
                 </button>
                 <div className="w-px h-3 bg-white/10 mx-1"></div>
-                {COLOR_OPTIONS.map(opt => (
+                {COLOR_FILTER_OPTIONS.map(opt => (
                   <button
                     key={opt.value}
                     onClick={() => setWorkspaceColorFilter(opt.value)}
@@ -6383,6 +6386,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               <div className="soridraw-responsive-color-filter flex h-[46px] items-center gap-1 bg-[var(--bg-secondary)] rounded-2xl p-1 px-2 border border-black/15 shrink-0 overflow-x-auto hide-scrollbar">
                 <button
                   onClick={() => setPlaylistColorFilter('all')}
+                  aria-pressed={playlistColorFilter === 'all'}
                   className={`soridraw-color-reset-button h-9 text-xs font-bold px-4 transition-all rounded-xl ${playlistColorFilter === 'all' ? 'text-[#D8CCFF] bg-[#A98BFF]/24' : 'text-white/40 hover:text-white/70'}`}
                   aria-label="전체 색상 보기"
                 >
@@ -6390,15 +6394,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <RefreshCw className="soridraw-color-reset-icon hidden h-4 w-4" />
                 </button>
                 <div className="w-px h-3 bg-white/10 mx-1"></div>
-                {[
-                  { value: 'gray', color: '#6b7280' },
-                  { value: 'red', color: '#ef4444' },
-                  { value: 'orange', color: '#f97316' },
-                  { value: 'yellow', color: '#eab308' },
-                  { value: 'green', color: '#22c55e' },
-                  { value: 'blue', color: '#3b82f6' },
-                  { value: 'purple', color: '#a855f7' }
-                ].map(opt => (
+                {COLOR_FILTER_OPTIONS.map(opt => (
                   <button
                     key={opt.value}
                     onClick={() => setPlaylistColorFilter(opt.value)}

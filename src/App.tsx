@@ -18287,6 +18287,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 onRecentSongs={() => navigateStudioWorkspaceView('recent')}
                 onMusicNote={() => navigateStudioWorkspaceView('music-note')}
                 onLibrary={() => navigateStudioWorkspaceView('library')}
+                onExplore={() => navigate('/explore')}
+                showExplore={menuVisibilityForCurrentUser.explore}
+                isExploreActive={false}
                 onSearch={openGlobalSearchModal}
                 onApiSettings={() => navigate('/suno-api-settings')}
                 onLab={() => navigate('/lab')}
@@ -21064,6 +21067,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         clearSunoLibrarySignal();
                         navigate('/suno-library');
                       }}
+                      onExplore={() => navigate('/explore')}
+                      showExplore={menuVisibilityForCurrentUser.explore}
+                      isExploreActive={false}
                       onSearch={openGlobalSearchModal}
                       onApiSettings={() => navigate('/suno-api-settings')}
                       onLab={() => navigate('/lab')}

@@ -2,7 +2,7 @@ import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { EXPLORE_VIEWER_GENRES_EVENT, readExploreViewerGenres } from '../services/exploreCreatorProfileCache';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
 import { rankExploreCreators } from '../services/exploreCreatorRecommendations';
-import { readCachedExplorePublicProfile } from '../services/exploreProfileFirstViewService';
+import { readCachedExplorePublicProfile, readCachedExplorePublicProfileFirstView684 } from '../services/exploreProfileFirstViewService';
 // SORIDRAW_EXPLORE_8E5_SOCIAL_PUBLIC_PROFILE
 // SORIDRAW_EXPLORE_8E5_PROFILE_EDIT_UI_975
 // SORIDRAW_PROFILE_REVISION_DIAGNOSTICS_1000
@@ -20,7 +20,8 @@ import { favoritesStore } from '../hooks/useFavoritesStore';
 import { useFolderStripMouseScroll } from '../lib/folderStripMouseScroll';
 import { useExploreArrowHoldScroll } from '../lib/exploreArrowHoldScroll';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
-import { recordCloudflareResponse } from '../lib/cloudflareDiagnostics';
+import { recordCloudflareLocalCacheHit, recordCloudflareResponse,
+  recordCloudflareFollowReason727 } from '../lib/cloudflareDiagnostics';
 import { USER_PROFILE_CACHE_EVENT, readUserProfileCache } from '../lib/userProfileCache';
 import {
   readExploreFeedSessionCache,
@@ -62,12 +63,21 @@ import {
 } from '../services/explorePublicLikeSyncService';
 import {
   getExploreFollowState,
+  getExploreOwnProfileFollowCounts,
   getExploreFollowingUids312,
   getExploreProfileConnections,
+  invalidateExploreProfileConnections377,
   patchExploreFollowLocalState377,
+  readExploreFollowMembership379,
+  readExploreFollowingExactCount379,
+  readExploreProfileConnectionExactCount379,
+  readExploreProfileConnectionLastServerAt528,
+  readExploreProfileConnectionsLocal681,
+  shouldRefreshOwnerFollowersOnOpen528,
   getExplorePublicProfile,
   getExplorePublicProfileTracks,
   setExploreFollow,
+  primeExploreFollowExitAuth712,
   type ExploreFollowState,
   type ExploreProfileConnection,
   type ExploreProfileConnectionDirection,
@@ -77,6 +87,35 @@ import {
   publishExploreFollowSync377,
   subscribeExploreFollowSync377,
 } from '../services/exploreFollowSyncService';
+import {shouldHoldOwnFollowingPage682} from '../services/exploreFollowingPopupConsistency682';
+import {createExploreFollowVisitReuse715,observeExploreFollowViewer725,
+  observePublicFollowRevision726,readVerifiedFollowReturn726,
+  rememberVerifiedFollowReturn726,acceptActorFollowRevision727,
+  explainFollowReadMiss727,explainFollowSaveMiss727,
+  canReuseVerifiedFollowChoice724,canRememberPostAckFollowChoice724}
+  from '../services/exploreFollowVisitReuse715';
+import {readExploreFollowLocalChoice685,rememberExploreFollowLocalChoice685,
+  shouldKeepExploreFollowChoice685,shouldIgnoreExploreFollowSignal685,
+  clearExploreFollowLocalChoice695}
+  from '../services/exploreFollowChoice685';
+import {EXPLORE_FOLLOW_SETTLED_EVENT_681,announceExploreFollowSettled681,
+  type ExploreFollowSettled681} from '../services/exploreFollowPendingResume681';
+import {resolveFollowCounts662,shouldApplyActorFollowSignal662,displayOwnPendingFollowing689}
+ from '../services/exploreFollowCountAuthority662';
+import {overlayOwnFollowingPending690} from '../services/exploreOwnFollowingPending690';
+import { createOwnerEpochGate538, normalizeOwnerEpochSignal538 } from '../services/exploreOwnerFollowerEpochCore538';
+import {PUBLIC_FOLLOW_VISITOR_668_ENABLED,subscribePublicProfileFollow668} from '../services/explorePublicFollowSync668';
+import {
+  EXPLORE_OWNER_FOLLOW_REALTIME_542_ENABLED,
+  readOwnerFollowerSeenVersion542,
+  rememberOwnerFollowerSeenVersion542,
+  subscribeExploreOwnerFollower542,
+  isOwnerFollowListenerHost797,
+} from '../services/exploreOwnerFollowerSync542';
+import {
+  queueExploreFollowFinalState380,
+  readPendingExploreFollowIntents380,
+} from '../services/exploreFollowBatchService380';
 import { syncSoridrawProfileAvatarAuthority } from '../services/profileAvatarAuthority';
 import ExploreProfileEditModal from '../components/explore/ExploreProfileEditModal';
 import ExplorePublicationSettingsModal from '../components/explore/ExplorePublicationSettingsModal';
@@ -537,6 +576,24 @@ const safeExternalSocialHref244 = (value: unknown) => {
   } catch {
     return '';
   }
+};
+
+// APP525: provisional follower count belongs only to the actor's UI.
+const computeFollowTargetDisplay525 = (
+  baseCount: number, wasFollowing: boolean, willFollow: boolean,
+): number => Math.max(0, Math.floor(Number(baseCount || 0))
+  + Number(willFollow) - Number(wasFollowing));
+
+const readPendingTargetFollowerCount525 = (
+  viewerUid: string, targetUid: string,
+): number | null => {
+  const viewer=String(viewerUid || '').trim();
+  const target=String(targetUid || '').trim();
+  if(!viewer || !target || viewer===target)return null;
+  const pending=readPendingExploreFollowIntents380(viewer)
+    .find(row=>row.targetUid===target);
+  return pending ? computeFollowTargetDisplay525(
+    pending.baseTargetFollowerCount,pending.baseFollowing,pending.desiredFollowing) : null;
 };
 
 const safeCount = (value: unknown) => {
@@ -1934,25 +1991,59 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const [profileLikedLoading, setProfileLikedLoading] = useState(false);
   const [profileLikedError, setProfileLikedError] = useState('');
   const [profileLoading, setProfileLoading] = useState(false);
+  const [profileCountsVerifying, setProfileCountsVerifying] = useState(false);
   const [profileError, setProfileError] = useState('');
   const [followState, setFollowState] = useState<ExploreFollowState | null>(null);
-  const [followBusyUid, setFollowBusyUid] = useState('');
-  const followInFlightTargetsRef = useRef<Set<string>>(new Set());
+  const [followSavingUid685,setFollowSavingUid685] = useState('');
+  // The existing persisted follow final-state queue serializes rapid taps
+  // without locking the visible button while the server settles.
   const activeProfileUidRef = useRef('');
   activeProfileUidRef.current = profile?.uid || profileUid || '';
-  const followBusy = Boolean(profile?.uid && followBusyUid === profile.uid);
   // SORIDRAW_EXPLORE_PROFILE_CONNECTIONS_376_20261007
   // Connection cards are fetched only after an explicit followers/following click.
   // Reopening the same list in this mounted Explore session reuses the bounded page.
   const [profileConnectionsOpen376, setProfileConnectionsOpen376] = useState<ExploreProfileConnectionDirection | null>(null);
+  const profileConnectionsOpen376Ref = useRef<ExploreProfileConnectionDirection | null>(null);
+  profileConnectionsOpen376Ref.current = profileConnectionsOpen376;
   const [profileConnectionsItems376, setProfileConnectionsItems376] = useState<ExploreProfileConnection[]>([]);
   const [profileConnectionsNextCursor376, setProfileConnectionsNextCursor376] = useState<string | null>(null);
   const [profileConnectionsLoading376, setProfileConnectionsLoading376] = useState(false);
   const [profileConnectionsLoadingMore376, setProfileConnectionsLoadingMore376] = useState(false);
   const [profileConnectionsError376, setProfileConnectionsError376] = useState('');
-  const profileConnectionsCache376Ref = useRef<Map<string, { items: ExploreProfileConnection[]; nextCursor: string | null }>>(new Map());
+  const [profileConnectionsIncomplete661,setProfileConnectionsIncomplete661] = useState(false);
+  // Exact authenticated one-target GET counters outlive a stale R2 recheck.
+  const verifiedVisitedProfileUid661Ref = useRef('');
+  // Only a successfully verified first-view target GET establishes authority.
+  const verifiedVisitedCounts668Ref=useRef<{uid:string;readStartedAt:number}|null>(null);
+  const newestPublicFollow668Ref=useRef<{uid:string;generation:string;revision:number;followerCount:number;followingCount:number;observedAt:number}|null>(null);
+  // APP726 observes the last public revision per viewer/target across Explore
+  // route remounts, without persisting it or adding a RTDB subscription.
+  // APP715: 10-second authenticated visit snapshot, never persisted or used
+  // for mutations, errors or initial user/account recovery.
+  const followVisitCache715Ref=useRef<ReturnType<typeof createExploreFollowVisitReuse715>|null>(null);
+  if(!followVisitCache715Ref.current)
+    followVisitCache715Ref.current=createExploreFollowVisitReuse715();
+  // APP720: session-only lease. True only after the existing actor RTDB
+  // onValue subscription has delivered a snapshot in the visible online tab.
+  const followStreamReady720Ref=useRef('');
+  const [verifiedVisitedSignalUid669,setVerifiedVisitedSignalUid669]=useState('');
+  const profileConnectionsCache376Ref = useRef<Map<string, { items: ExploreProfileConnection[]; nextCursor: string | null; countComplete?: boolean; hasUnresolvedProfiles?: boolean }>>(new Map());
   const profileConnectionsRequest376Ref = useRef(0);
+  const ownFollowersLastCheck523Ref = useRef<Map<string, number>>(new Map());
+  // APP657: a viewer's cached copy of SOMEONE ELSE's connections has no
+  // cross-account invalidation signal. Only an explicit list click may spend
+  // one canonical page GET; bound subsequent clicks by two minutes per tab.
+  const publicConnectionsLastCheck657Ref = useRef<Map<string, number>>(new Map());
+  // APP529: source-only until trusted server/outbox deployment is approved.
+  const ownerFollowerConfirmed529Ref = useRef<{uid:string;count:number;version:number;at:number}|null>(null);
+  const ownVerifiedCount662Ref = useRef<{uid:string;requestedAt:number}|null>(null);
+  // APP528: one bounded explicit canonical check per two minutes, even after
+  // reload. A real changed-follow signal still invalidates its list immediately.
+  const OWN_FOLLOWERS_EXPLICIT_RECHECK_MS_523 = 120_000;
   const followSignalVersion377Ref = useRef(0);
+  const followSignalUid662Ref=useRef('');
+  const ownCountRequest662Ref=useRef<{uid:string;at:number}|null>(null);
+  const latestActorSignal662Ref=useRef<{uid:string;at:number;count:number}|null>(null);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
 
   useEffect(() => {
@@ -2913,9 +3004,35 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     };
   }, [requestUrl, profileUid, user?.uid]);
 
+  // APP715/720: no long-lived lease across account, tab or connectivity
+  // boundaries. Existing 10s fallback remains; no focus, timer or server poll.
+  useEffect(() => {
+    observeExploreFollowViewer725(user?.uid);
+    followStreamReady720Ref.current='';
+    // A same-account Explore remount must not discard another instance's
+    // still-pending one-pair GET. An actual account change is fenced above.
+    followVisitCache715Ref.current?.invalidate(false);
+    const onBoundary720=()=>{
+      followStreamReady720Ref.current='';
+      followVisitCache715Ref.current?.invalidate();
+    };
+    const onHidden715=()=>{
+      if(document.visibilityState==='hidden')onBoundary720();
+    };
+    document.addEventListener('visibilitychange',onHidden715);
+    window.addEventListener('offline',onBoundary720);
+    window.addEventListener('online',onBoundary720);
+    return ()=>{
+      document.removeEventListener('visibilitychange',onHidden715);
+      window.removeEventListener('offline',onBoundary720);
+      window.removeEventListener('online',onBoundary720);
+    };
+  },[user?.uid]);
+
   useEffect(() => {
     if (!profileUid) {
       setProfile(null);
+      setProfileCountsVerifying(false);
       setProfileTracks([]);
       setProfileCollection('public');
       setProfileLikedTracks([]);
@@ -2928,15 +3045,101 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     }
 
     let cancelled = false;
+    verifiedVisitedProfileUid661Ref.current = '';
+    // The profile's public RTDB listener can be installed as soon as its
+    // public shell is visible. An exact per-target GET must not be required
+    // merely to *start listening* for later server-confirmed notifications.
+    verifiedVisitedCounts668Ref.current=null;
+    newestPublicFollow668Ref.current=null;
+    setVerifiedVisitedSignalUid669('');
     setProfileCollection('public');
     // 088: entering this user's own profile from Explore must not discard the
     // optimistic liked cards created moments earlier in the same page session.
     setProfileLikedTracks((previous) => profileUid === user?.uid ? previous : []);
     setProfileLikedLoading(false);
     setProfileLikedError('');
-    setProfileLoading(true);
+    // APP684: the earlier fix painted only the owner's cached shell. For an
+    // already visited C/A public profile it cleared the entire screen and
+    // restored the full-screen loader until first-view/R2 finished. Paint
+    // the SAME validated cached first-view (profile + tracks) for every
+    // revisited profile without a new server read. Verify social counts
+    // independently and never treat this shell as a canonical follow ACK.
+    const cachedFirstView684=readCachedExplorePublicProfileFirstView684(profileUid);
+    const cachedProfile684=cachedFirstView684?.profile||null;
+    if(cachedFirstView684){
+      const cachedTracks684=cachedFirstView684.tracks.map(normalizeTrack)
+        .filter(track=>track.id).sort(comparePublicProfileTracks);
+      setProfileTracks(overlayActorLikeCounts120(cachedTracks684));
+    }else setProfileTracks([]);
+    setProfileLoading(!cachedFirstView684);
+    setProfileCountsVerifying(Boolean(user));
+    // A persisted local choice takes priority; otherwise only a previously
+    // known membership may paint an early button while one target GET verifies.
+    const cachedPending684=user&&cachedProfile684&&user.uid!==cachedProfile684.uid
+      ?readPendingExploreFollowIntents380(user.uid)
+        .find(row=>row.targetUid===cachedProfile684.uid):null;
+    const cachedMembership684=user&&cachedProfile684&&user.uid!==cachedProfile684.uid
+      ?readExploreFollowMembership379(user.uid,cachedProfile684.uid):null;
+    const recentChoice685=user&&cachedProfile684&&user.uid!==cachedProfile684.uid
+      ?readExploreFollowLocalChoice685(user.uid,cachedProfile684.uid):null;
+    const visibleChoice685=recentChoice685&&Date.now()-recentChoice685.at<=30_000
+      ?recentChoice685:null;
+    // A cached shell must not flash the old 2 while this actor's durable
+    // pending unfollow already says 1. Paint the count and button together.
+    const firstFollower690=cachedPending684?computeFollowTargetDisplay525(
+      cachedPending684.baseTargetFollowerCount,
+      cachedPending684.baseFollowing,cachedPending684.desiredFollowing)
+      :visibleChoice685?.settled&&
+        typeof visibleChoice685.targetFollowerCount==='number'
+        ?visibleChoice685.targetFollowerCount:null;
+    setProfile(cachedProfile684&&firstFollower690!==null
+      ?{...cachedProfile684,followerCount:firstFollower690}:cachedProfile684);
+    setFollowSavingUid685(cachedPending684?.targetUid||'');
+    setFollowState(cachedProfile684&&user&&user.uid!==cachedProfile684.uid&&
+      (cachedPending684||visibleChoice685||cachedMembership684!==null)?{
+        isFollowing:cachedPending684?.desiredFollowing??
+          visibleChoice685?.following??cachedMembership684??false,
+        followerCount:cachedPending684?computeFollowTargetDisplay525(
+          cachedPending684.baseTargetFollowerCount,
+          cachedPending684.baseFollowing,cachedPending684.desiredFollowing)
+          :visibleChoice685?.settled&&
+            typeof visibleChoice685.targetFollowerCount==='number'
+            ?visibleChoice685.targetFollowerCount
+            :cachedProfile684.followerCount,
+        followingCount:cachedProfile684.followingCount,
+      }:null);
     setProfileError('');
     setSocialNotice('');
+
+    // The owner summary is verified only once on each real own-profile entry.
+    // It wins over older persisted list and first-view counters, including an
+    // asynchronously revalidated first-view response from a stale Edge shell.
+    let verifiedOwnCounts: Pick<ExplorePublicProfile, 'followerCount' | 'followingCount'> | null = null;
+    let targetFirstViewResolved666 = false;
+    let queuedTargetRevalidation666: {profile:ExplorePublicProfile;tracks:Array<Record<string,unknown>>}|null = null;
+    const ownCountsRequestedAt = Date.now();
+    // APP683: capture the initial profile-entry/GET boundary even when the
+    // optional follow-state GET does not return an exact counter envelope.
+    // Only newer, server-signed public RTDB revisions may repaint this visit.
+    if(user&&profileUid!==user.uid)
+      verifiedVisitedCounts668Ref.current={uid:profileUid,readStartedAt:ownCountsRequestedAt};
+    if(user&&profileUid===user.uid){
+      ownCountRequest662Ref.current={uid:user.uid,at:ownCountsRequestedAt};
+      ownVerifiedCount662Ref.current=null;
+    }
+    const ownCountsTask = user && profileUid === user.uid
+      ? getExploreOwnProfileFollowCounts(user)
+          .then((counts) => {
+            if (!cancelled && auth.currentUser?.uid === user.uid) {
+              verifiedOwnCounts = counts;
+              ownVerifiedCount662Ref.current={uid:user.uid,requestedAt:ownCountsRequestedAt};
+            }
+          })
+          .catch((error) => {
+            console.warn('Explore own follower summary unavailable:', error);
+            if (!cancelled) setSocialNotice('팔로워·팔로잉 숫자를 최신으로 확인하지 못했어요.');
+          })
+      : null;
 
     const applyProfileFirstView = (nextProfile: ExplorePublicProfile, rows: Array<Record<string, unknown>>, authoritative = false) => {
       if (cancelled) return;
@@ -2944,10 +3147,144 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       normalizedTracks.sort(comparePublicProfileTracks);
       const displayTracks = overlayActorLikeCounts120(normalizedTracks);
       if (authoritative) syncSharedPublicCountsToLocal110(normalizedTracks);
-      setProfile(nextProfile);
-      setProfileTracks(displayTracks);
+
+      // app379: follow overlay freezes legacy D1 counters, so a stale response
+      // must never overwrite an exact device-local count. Reconcile both own
+      // social counters from complete local relation caches when available.
+      let displayProfile379 = nextProfile;
       if (user?.uid === nextProfile.uid) {
-        void syncSoridrawProfileAvatarAuthority(user, nextProfile.avatarUrl)
+        if (verifiedOwnCounts) {
+          // A bounded one-target authenticated count read is the first-load
+          // authority. Exact list pages fetched AFTER the read started win.
+          const newerFollowers = readExploreProfileConnectionLastServerAt528(nextProfile.uid, 'followers')
+            > ownCountsRequestedAt
+            ? readExploreProfileConnectionExactCount379(nextProfile.uid, 'followers') : null;
+          const newerFollowing = readExploreProfileConnectionLastServerAt528(nextProfile.uid, 'following')
+            > ownCountsRequestedAt
+            ? readExploreProfileConnectionExactCount379(nextProfile.uid, 'following') : null;
+          const confirmed = {
+            followerCount: newerFollowers ?? verifiedOwnCounts.followerCount,
+            followingCount: newerFollowing ?? verifiedOwnCounts.followingCount,
+          };
+          const ownerSignal = ownerFollowerConfirmed529Ref.current;
+          if (ownerSignal?.uid === nextProfile.uid &&
+              ownerSignal.at > ownCountsRequestedAt) confirmed.followerCount = ownerSignal.count;
+          const actorSignal662=latestActorSignal662Ref.current;
+          if(actorSignal662?.uid===nextProfile.uid &&
+             shouldApplyActorFollowSignal662(actorSignal662.at,ownCountsRequestedAt))
+            confirmed.followingCount=actorSignal662.count;
+          displayProfile379 = { ...nextProfile, ...confirmed };
+          if (nextProfile.followerCount !== confirmed.followerCount ||
+              nextProfile.followingCount !== confirmed.followingCount) {
+            patchExplorePublicProfileFirstViewProfile(nextProfile.uid, confirmed);
+          }
+        } else {
+          // If the targeted server request failed, keep existing exact local
+          // list fallback rather than inventing a zero count.
+          const exactFollowing379 =
+            readExploreProfileConnectionExactCount379(nextProfile.uid, 'following')
+            ?? readExploreFollowingExactCount379(nextProfile.uid);
+          const exactFollowers379 =
+            readExploreProfileConnectionExactCount379(nextProfile.uid, 'followers');
+          const socialPatch379: Partial<ExplorePublicProfile> = {};
+          if (exactFollowing379 !== null) socialPatch379.followingCount = exactFollowing379;
+          if (exactFollowers379 !== null) socialPatch379.followerCount = exactFollowers379;
+          if (Object.keys(socialPatch379).length > 0) {
+            displayProfile379 = { ...nextProfile, ...socialPatch379 };
+            if (socialPatch379.followingCount !== nextProfile.followingCount ||
+                socialPatch379.followerCount !== nextProfile.followerCount) {
+              patchExplorePublicProfileFirstViewProfile(nextProfile.uid, socialPatch379);
+            }
+          }
+        }
+      }
+
+      // APP657: a verified, fully loaded relation page is better evidence of
+      // another user's exact count than an asynchronously retained R2
+      // first-view value. This changes no server reads on profile entry.
+      // Explicit list opens below remain the only third-party recheck trigger.
+      if (user?.uid !== nextProfile.uid) {
+        const exactFollowing657 = readExploreProfileConnectionExactCount379(
+          nextProfile.uid, 'following',
+        );
+        const exactFollowers657 = readExploreProfileConnectionExactCount379(
+          nextProfile.uid, 'followers',
+        );
+        if (exactFollowing657 !== null &&
+            readExploreProfileConnectionLastServerAt528(nextProfile.uid,'following') > 0) {
+          displayProfile379 = {...displayProfile379, followingCount:exactFollowing657};
+        }
+        if (exactFollowers657 !== null &&
+            readExploreProfileConnectionLastServerAt528(nextProfile.uid,'followers') > 0) {
+          displayProfile379 = {...displayProfile379, followerCount:exactFollowers657};
+        }
+      }
+
+      // APP689: a recent canonical ACK on this same account must not be
+      // replaced by an older R2 first-view count after repeated reloads.
+      // This 30s local receipt is owner-of-action only; it never publishes
+      // provisional values or changes another visitor's public profile.
+      if(user?.uid&&user.uid!==displayProfile379.uid){
+        const latestChoice689=readExploreFollowLocalChoice685(user.uid,displayProfile379.uid);
+        if(latestChoice689?.settled&&Date.now()-latestChoice689.at<=30_000&&
+           typeof latestChoice689.targetFollowerCount==='number')
+          displayProfile379={...displayProfile379,
+            followerCount:latestChoice689.targetFollowerCount};
+      }
+
+      // APP689: same-account route changes must not wait for the five-second
+      // canonical write to show the owner's own optimistic Following number.
+      // This is a local display override only; shared profile caches retain
+      // server-confirmed counts and third-party visitors never see this value.
+      if(user?.uid===displayProfile379.uid){
+        const ownPending689=readPendingExploreFollowIntents380(user.uid);
+        if(ownPending689.length)
+          displayProfile379={...displayProfile379,followingCount:
+            displayOwnPendingFollowing689(displayProfile379.followingCount,ownPending689)};
+      }
+
+      // APP692: public RTDB counts have a canonical per-profile revision.
+      // A materialized profile/list GET has no comparable revision and may
+      // still be stale even if it started after the event was published.
+      // Keep the newest confirmed public revision while this profile is open.
+      const publicRevision692=newestPublicFollow668Ref.current;
+      if(user?.uid!==displayProfile379.uid&&
+         publicRevision692?.uid===displayProfile379.uid)
+        displayProfile379={...displayProfile379,
+          followerCount:publicRevision692.followerCount,
+          followingCount:publicRevision692.followingCount};
+
+      // An async cached profile response cannot erase B's unsent follow intent.
+      const pendingFollowerCount525 = user?.uid
+        ? readPendingTargetFollowerCount525(user.uid,displayProfile379.uid) : null;
+      if(pendingFollowerCount525!==null)
+        displayProfile379={...displayProfile379,followerCount:pendingFollowerCount525};
+      // APP666: a late R2/cache revalidation cannot repaint a target's two
+      // counts after the authenticated per-target follow-state GET verified them.
+      const newerConfirmedLocal681 =
+        newestPublicFollow668Ref.current?.uid===displayProfile379.uid ||
+        (verifiedVisitedProfileUid661Ref.current===displayProfile379.uid &&
+         (verifiedVisitedCounts668Ref.current?.readStartedAt||0)>ownCountsRequestedAt);
+      const activeChoice690=user?.uid&&user.uid!==displayProfile379.uid
+        ?readExploreFollowLocalChoice685(user.uid,displayProfile379.uid):null;
+      const ownPendingTarget690=user?.uid
+        ?readPendingExploreFollowIntents380(user.uid)
+           .some(row=>row.targetUid===displayProfile379.uid):false;
+      const protectActorCount690=ownPendingTarget690||
+        (activeChoice690?.settled===true&&
+         typeof activeChoice690.targetFollowerCount==='number'&&
+         Date.now()-activeChoice690.at<=30_000);
+      setProfile(previous => (authoritative||newerConfirmedLocal681) &&
+        !protectActorCount690 &&
+        user?.uid !== displayProfile379.uid &&
+        verifiedVisitedProfileUid661Ref.current === displayProfile379.uid &&
+        previous?.uid === displayProfile379.uid
+        ? {...displayProfile379, followerCount:previous.followerCount,
+           followingCount:previous.followingCount}
+        : displayProfile379);
+      setProfileTracks(displayTracks);
+      if (user?.uid === displayProfile379.uid) {
+        void syncSoridrawProfileAvatarAuthority(user, displayProfile379.avatarUrl)
           .catch((avatarSyncError) => console.warn('Explore own profile avatar authority sync failed.', avatarSyncError));
       }
     };
@@ -2963,7 +3300,21 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     getExplorePublicProfileFirstView(profileUid, {
       expectedPublicationSignalVersion: expectedPublicationSignalVersion357,
       onRevalidated: ({ profile: refreshedProfile, tracks: refreshedRows }) => {
-        applyProfileFirstView(refreshedProfile, refreshedRows, true);
+        // APP666: for a visited third-party profile wait for the already
+        // scheduled authenticated follow-state GET before first painting counts.
+        // Queue only this returned R2 response; do not add any network reads.
+        if (user?.uid && user.uid !== refreshedProfile.uid &&
+            !targetFirstViewResolved666) {
+          queuedTargetRevalidation666={profile:refreshedProfile,tracks:refreshedRows};
+          return;
+        }
+        // The owner's initial authenticated counter snapshot must finish
+        // before any stale materialized/Edge revalidation can repaint counts.
+        if (ownCountsTask) {
+          void ownCountsTask.then(() => applyProfileFirstView(refreshedProfile, refreshedRows, true));
+        } else {
+          applyProfileFirstView(refreshedProfile, refreshedRows, true);
+        }
       },
       onInvalidated: (message) => {
         if (cancelled) return;
@@ -2974,16 +3325,200 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       },
     })
       .then(async ({ profile: nextProfile, tracks: rows }) => {
-        if (cancelled) return;
+        // Resolve a public handle to its canonical UID before attaching the
+        // visitor stream. The route query may be a handle, not a Firebase UID.
+        if(user&&user.uid!==nextProfile.uid&&
+           verifiedVisitedCounts668Ref.current?.uid!==nextProfile.uid)
+          verifiedVisitedCounts668Ref.current={uid:nextProfile.uid,
+            readStartedAt:ownCountsRequestedAt};
+        // Show the already loaded public profile immediately. Follow-state and
+        // owner-count verification must not keep the entire page on a spinner.
         applyProfileFirstView(nextProfile, rows);
-
+        setProfileLoading(false);
+        if (ownCountsTask) {
+          await ownCountsTask;
+          if (cancelled) return;
+          applyProfileFirstView(nextProfile, rows);
+          setProfileCountsVerifying(false);
+        }
+        if (cancelled) return;
         if (user && user.uid !== nextProfile.uid) {
+          // A pending click survives navigation/reload. Keep its last choice
+          // visible while the single canonical follow-state check completes.
+          const queuedFollow = readPendingExploreFollowIntents380(user.uid)
+            .find(row => row.targetUid === nextProfile.uid);
+          if (queuedFollow) {
+            setFollowSavingUid685(nextProfile.uid);
+            setFollowState({
+            isFollowing: queuedFollow.desiredFollowing,
+            followerCount: computeFollowTargetDisplay525(
+              queuedFollow.baseTargetFollowerCount,
+              queuedFollow.baseFollowing, queuedFollow.desiredFollowing),
+            followingCount: nextProfile.followingCount,
+            });
+          }
           try {
-            const nextFollowState = await getExploreFollowState(user, nextProfile.uid);
-            if (!cancelled) setFollowState(nextFollowState);
+            const followReadStartedAt685=Date.now();
+            const visit715=followVisitCache715Ref.current!;
+            const visitGeneration715=visit715.version();
+            const recentChoiceRecord715=()=>{
+              const choice=readExploreFollowLocalChoice685(user.uid,nextProfile.uid);
+              const age=choice?Date.now()-choice.at:Infinity;
+              return age>=0&&age<=30_000?choice:null;
+            };
+            const recentChoice715=()=>recentChoiceRecord715()!==null;
+            // APP724: pending/new choices still require canonical verification.
+            // After one exact post-ACK GET, reusing that snapshot avoids a new
+            // Worker/D1/R2 read on every navigation during the same 30s fence.
+            // Keep the existing original-request join only for unchanged visits.
+            const reusableFollow716=!queuedFollow&&!recentChoice715();
+            const signalQualified720=()=>followStreamReady720Ref.current===user.uid&&
+              auth.currentUser?.uid===user.uid&&
+              document.visibilityState==='visible'&&
+              (typeof navigator==='undefined'||navigator.onLine!==false);
+            const currentRecentChoice724=recentChoiceRecord715();
+            const targetPublic726=newestPublicFollow668Ref.current?.uid===nextProfile.uid
+              ?newestPublicFollow668Ref.current:null;
+            // Exact GET result is reusable after navigation only when the
+            // existing actor and public RTDB streams have both confirmed the
+            // *same* revision. Pending clicks and newer local receipts still
+            // require canonical GET, not an optimistic or stale display hint.
+            // Capture WHY a new GET is necessary without adding a server call.
+            // Exact reason codes are stored only in the opt-in CACHE LIVE panel.
+            const missReason727=explainFollowReadMiss727(
+              user.uid,nextProfile.uid,Date.now(),targetPublic726,
+              signalQualified720(),currentRecentChoice724,Boolean(queuedFollow));
+            const returnedVerified726=!queuedFollow
+              ?readVerifiedFollowReturn726(user.uid,nextProfile.uid,Date.now(),
+                targetPublic726,signalQualified720(),currentRecentChoice724):null;
+            const candidateFollow715=!queuedFollow
+              ?visit715.read(user.uid,nextProfile.uid,Date.now(),signalQualified720()):null;
+            const cachedFollow715=returnedVerified726??(currentRecentChoice724
+              ?canReuseVerifiedFollowChoice724(currentRecentChoice724,candidateFollow715,Date.now())
+                ?candidateFollow715:null
+              :candidateFollow715);
+            // APP725: join one in-flight exact-pair read even during the
+            // post-click 30s fence. An unconfirmed click is never shared,
+            // and a GET started before the latest receipt is never joined.
+            const fetchedFollow716=cachedFollow715?null:
+              await visit715.runOrJoin(user.uid,nextProfile.uid,
+                ()=>getExploreFollowState(user, nextProfile.uid, true),
+                followReadStartedAt685,
+                reusableFollow716?0:(recentChoiceRecord715()?.at??0),
+                Boolean(queuedFollow));
+            if(!cachedFollow715&&!fetchedFollow716?.shared)
+              recordCloudflareFollowReason727(missReason727);
+            const nextFollowState=cachedFollow715??fetchedFollow716!.state;
+            // A joined response was started by the earlier visit: use its
+            // ORIGINAL request time for all stale-response and receipt fences.
+            const effectiveReadStartedAt716=fetchedFollow716?.startedAt??followReadStartedAt685;
+            if(cachedFollow715)
+              recordCloudflareLocalCacheHit('/v1/profiles/:id/follow-state',
+                'LOCAL REVISIT · 기존 RTDB 신호/검증 캐시');
+            else if(fetchedFollow716?.shared)
+              recordCloudflareLocalCacheHit('/v1/profiles/:id/follow-state',
+                'LOCAL JOIN · 진행 중인 조회 공유');
+            const postAckVerified724=canRememberPostAckFollowChoice724(
+              recentChoiceRecord715(),nextFollowState,effectiveReadStartedAt716,Date.now());
+            if(!cachedFollow715&&!cancelled&&fetchedFollow716?.current725!==false&&
+              (!recentChoice715()||postAckVerified724)&&
+              !readPendingExploreFollowIntents380(user.uid)
+                .some(row=>row.targetUid===nextProfile.uid)){
+              const remembered715=visit715.remember(user.uid,nextProfile.uid,nextFollowState,
+                effectiveReadStartedAt716,
+                fetchedFollow716?.generation??visitGeneration715,
+                Date.now(),signalQualified720());
+              if(remembered715){
+                const publicProof727=newestPublicFollow668Ref.current?.uid===nextProfile.uid
+                  ?newestPublicFollow668Ref.current:null;
+                const actorReady727=signalQualified720();
+                const saved727=rememberVerifiedFollowReturn726(
+                  user.uid,nextProfile.uid,nextFollowState,
+                  effectiveReadStartedAt716,Date.now(),publicProof727,actorReady727);
+                recordCloudflareFollowReason727(saved727?'SAVE_OK':
+                  explainFollowSaveMiss727(nextFollowState,effectiveReadStartedAt716,
+                    publicProof727,actorReady727));
+              }else recordCloudflareFollowReason727('SAVE_LOCAL_REJECT');
+            }
+            if (!cancelled) {
+              // First visible third-party counts use the authenticated GET,
+              // not the potentially different stale R2 first-view caches.
+              // A newer settled follow has already updated this profile.
+              // The in-flight old GET must not repaint that canonical count.
+              const newerPublicSignal683 =
+                newestPublicFollow668Ref.current?.uid===nextProfile.uid ||
+                (verifiedVisitedProfileUid661Ref.current===nextProfile.uid &&
+                 (verifiedVisitedCounts668Ref.current?.readStartedAt||0)>ownCountsRequestedAt);
+              if(!newerPublicSignal683)applyProfileFirstView(nextProfile, rows);
+              const pending525=readPendingExploreFollowIntents380(user.uid)
+                .find(row=>row.targetUid===nextProfile.uid);
+              // A GET started before this click/ACK can return the previous
+              // relation after the pending outbox has already been cleared.
+              const keepChoice685=!pending525&&shouldKeepExploreFollowChoice685(
+                user.uid,nextProfile.uid,nextFollowState.isFollowing,
+                effectiveReadStartedAt716);
+              const latestReceipt689=readExploreFollowLocalChoice685(user.uid,nextProfile.uid);
+              const confirmedFollower689=latestReceipt689?.settled&&
+                Date.now()-latestReceipt689.at<=30_000&&
+                typeof latestReceipt689.targetFollowerCount==='number'&&
+                !newerPublicSignal683
+                  ?latestReceipt689.targetFollowerCount:null;
+              const savedChoice685=keepChoice685?latestReceipt689:null;
+              setFollowSavingUid685(pending525?.targetUid||'');
+              setFollowState(previous=>pending525 ? {
+                ...nextFollowState,
+                isFollowing:pending525.desiredFollowing,
+                followerCount:computeFollowTargetDisplay525(
+                  pending525.baseTargetFollowerCount,
+                  pending525.baseFollowing,pending525.desiredFollowing),
+              } : keepChoice685&&savedChoice685
+                ?{...nextFollowState,isFollowing:savedChoice685.following,
+                    followerCount:confirmedFollower689??previous?.followerCount??nextFollowState.followerCount,
+                    followingCount:previous?.followingCount??nextFollowState.followingCount,
+                    countVerified661:false}
+                : confirmedFollower689!==null
+                ?{...nextFollowState,followerCount:confirmedFollower689}
+                : newerPublicSignal683&&previous
+                ?{...previous,isFollowing:nextFollowState.isFollowing}
+                : verifiedVisitedProfileUid661Ref.current===nextProfile.uid &&
+                  nextFollowState.countVerified661!==true && previous
+                ?{...previous,isFollowing:
+                  readExploreFollowMembership379(user.uid,nextProfile.uid)??previous.isFollowing}
+                :nextFollowState);
+              // The existing authenticated GET already verifies the target
+              // count. Reuse it instead of a stale first-view R2 cache, with
+              // zero extra reads. Pending optimistic choices keep priority.
+              if(!pending525&&!keepChoice685&&confirmedFollower689===null&&
+                 nextFollowState.countVerified661===true&&!newerPublicSignal683){
+                const exact661={
+                  followerCount:nextFollowState.followerCount,
+                  followingCount:nextFollowState.followingCount,
+                };
+                verifiedVisitedProfileUid661Ref.current=nextProfile.uid;
+                verifiedVisitedCounts668Ref.current={uid:nextProfile.uid,readStartedAt:ownCountsRequestedAt};
+                setVerifiedVisitedSignalUid669(nextProfile.uid);
+                patchExplorePublicProfileFirstViewProfile(nextProfile.uid,exact661);
+                setProfile(previous=>previous?.uid===nextProfile.uid
+                  ?{...previous,...exact661}:previous);
+              }
+            }
           } catch (reason) {
             console.warn('Explore follow state load failed:', reason);
-            if (!cancelled) setFollowState(null);
+            if (!cancelled) {
+              // Do not erase a pending local choice on transient GET failure.
+              if (!readPendingExploreFollowIntents380(user.uid)
+                .some(row => row.targetUid === nextProfile.uid)) setFollowState(null);
+              setSocialNotice('팔로우 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+            }
+          }
+          if (!cancelled) setProfileCountsVerifying(false);
+          // Apply any earlier completed R2 refresh only AFTER the authenticated
+          // follow-state snapshot; the verified-count guard above preserves it.
+          targetFirstViewResolved666=true;
+          if(queuedTargetRevalidation666){
+            const queued=queuedTargetRevalidation666;
+            queuedTargetRevalidation666=null;
+            applyProfileFirstView(queued.profile,queued.tracks,true);
           }
         } else {
           setFollowState(null);
@@ -2991,6 +3526,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       })
       .catch((reason: unknown) => {
         if (cancelled) return;
+        setProfileCountsVerifying(false);
         console.error('Explore public profile load failed:', reason);
         setProfile(null);
         setProfileTracks([]);
@@ -3003,25 +3539,298 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     return () => { cancelled = true; };
   }, [profileUid, user, profilePublicationSyncVersion357]);
 
+  // app380: a real pending follow choice survives browser reload/update. Resume
+  // only persisted user mutations; ordinary startup with no pending edge stays
+  // Worker0/D1 R0 and does not create any follow request.
+  useEffect(() => {
+    const activeUser380 = user;
+    const viewerUid380 = String(activeUser380?.uid || '').trim();
+    if (!activeUser380 || !viewerUid380) return;
+
+    const pending380 = readPendingExploreFollowIntents380(viewerUid380);
+    if(pending380.length)followVisitCache715Ref.current?.invalidate();
+    for (const record380 of pending380) {
+      const targetUid380 = String(record380.targetUid || '').trim();
+      if (!targetUid380 || targetUid380 === viewerUid380) continue;
+
+      patchExploreFollowLocalState377(
+        viewerUid380,
+        targetUid380,
+        record380.desiredFollowing,
+        record380.targetProfile,
+        { deferTargetFollowers: true },
+      );
+
+      // Previously queued legacy clicks resume without another trailing wait.
+      // Old rejected cooldowns must not keep an unconfirmed follower count.
+      const hadCooldown380 = Number(record380.notBefore || 0) > Date.now();
+
+      queueExploreFollowFinalState380({
+        ...record380,
+        immediate: false,
+        initialDelayMs: 0,
+        restoredNotBefore: record380.notBefore,
+        restoredUpdatedAt: record380.updatedAt,
+        restoredRetryUsed: record380.retryUsed,
+        restoredSuspended: record380.suspended || hadCooldown380,
+        commit: (following380) => setExploreFollow(
+          activeUser380,targetUid380,following380,record380.targetProfile),
+        exitCommit: (following380) => setExploreFollow(
+            activeUser380,targetUid380,following380,
+            record380.targetProfile,{exitKeepalive:true}),
+        onSettled: (settlement380) => {
+          const confirmed380 = Boolean(settlement380.result.isFollowing);
+          const delta380 = Number(confirmed380) - Number(settlement380.baseFollowing);
+          const exactActor380 = settlement380.result.actorCountVerified662===true
+            ? settlement380.result.actorFollowingCount??null
+            : readExploreProfileConnectionExactCount379(viewerUid380, 'following')
+              ?? readExploreFollowingExactCount379(viewerUid380);
+          const actorCount380 = exactActor380 !== null
+            ? exactActor380
+            : settlement380.baseActorFollowingCount === null
+              ? null
+              : Math.max(0, Math.floor(settlement380.baseActorFollowingCount) + delta380);
+          const targetFollower380 = settlement380.result.countVerified661===true
+            ? settlement380.result.followerCount
+            : Math.max(0,Math.floor(settlement380.baseTargetFollowerCount)+delta380);
+          const targetFollowing380 = settlement380.result.countVerified661===true
+            ? settlement380.result.followingCount
+            : Math.max(0,Math.floor(settlement380.baseTargetFollowingCount));
+
+          // Cached +/- deltas may paint a provisional UI, but must never
+          // become a persistent/public "canonical" profile count.
+          if (settlement380.result.countVerified661===true) {
+            patchExplorePublicProfileFirstViewProfile(targetUid380, {
+              followerCount: targetFollower380,
+              followingCount: targetFollowing380,
+            });
+          }
+          if (settlement380.result.actorCountVerified662===true && actorCount380 !== null) {
+            patchExplorePublicProfileFirstViewProfile(viewerUid380, {
+              followingCount: actorCount380,
+            });
+          }
+
+          if (auth.currentUser?.uid === viewerUid380) {
+            setFollowingUids312((previous) => {
+              const next = new Set(previous);
+              if (confirmed380) next.add(targetUid380);
+              else next.delete(targetUid380);
+              return next;
+            });
+            setFollowState((previous) => {
+              if (activeProfileUidRef.current !== targetUid380) return previous;
+              return {
+                isFollowing: confirmed380,
+                followerCount: targetFollower380,
+                followingCount: targetFollowing380,
+                ...(actorCount380 === null ? {} : { actorFollowingCount: actorCount380 }),
+              };
+            });
+            setProfile((previous) => {
+              if (!previous) return previous;
+              if (previous.uid === targetUid380) {
+                return {
+                  ...previous,
+                  followerCount: targetFollower380,
+                  followingCount: targetFollowing380,
+                };
+              }
+              if (previous.uid === viewerUid380 && actorCount380 !== null) {
+                return { ...previous, followingCount: actorCount380 };
+              }
+              return previous;
+            });
+          }
+
+          announceExploreFollowSettled681({
+            viewerUid:viewerUid380,targetUid:targetUid380,following:confirmed380,
+            actorFollowingCount:settlement380.result.actorCountVerified662===true?actorCount380:null,
+            targetFollowerCount:settlement380.result.countVerified661===true?targetFollower380:null,
+            targetFollowingCount:settlement380.result.countVerified661===true?targetFollowing380:null,
+          });
+          // APP664: never broadcast a provisional local delta as a server
+          // settled fact. Only a changed edge with both canonical counts may
+          // notify the actor's other devices. Existing owner relay is separate.
+          if (confirmed380 !== settlement380.baseFollowing &&
+              settlement380.result.countVerified661===true &&
+              settlement380.result.actorCountVerified662===true &&
+              actorCount380 !== null) {
+            void publishExploreFollowSync377(viewerUid380, {
+              targetUid: targetUid380,
+              following: confirmed380,
+              actorFollowingCount: actorCount380,
+              targetFollowerCount: targetFollower380,
+            }).catch((reason) => {
+              console.warn('[app380] resumed follow final-state live sync deferred:', reason);
+            });
+          }
+        },
+        onDeferred: () => {
+          if (auth.currentUser?.uid === viewerUid380 && activeProfileUidRef.current === targetUid380) {
+            setSocialNotice('팔로우 변경이 서버 보호 제한으로 대기 중입니다. 아직 저장되지 않았습니다.');
+          }
+        },
+        onError: (failure380) => {
+          patchExploreFollowLocalState377(
+            viewerUid380,
+            targetUid380,
+            failure380.baseFollowing,
+            record380.targetProfile,
+          );
+          patchExplorePublicProfileFirstViewProfile(targetUid380, {
+            followerCount: failure380.baseTargetFollowerCount,
+            followingCount: failure380.baseTargetFollowingCount,
+          });
+          if (failure380.baseActorFollowingCount !== null) {
+            patchExplorePublicProfileFirstViewProfile(viewerUid380, {
+              followingCount: failure380.baseActorFollowingCount,
+            });
+          }
+          if (auth.currentUser?.uid === viewerUid380 && activeProfileUidRef.current === targetUid380) {
+            setFollowState({
+              isFollowing: failure380.baseFollowing,
+              followerCount: failure380.baseTargetFollowerCount,
+              followingCount: failure380.baseTargetFollowingCount,
+              ...(failure380.baseActorFollowingCount === null
+                ? {}
+                : { actorFollowingCount: failure380.baseActorFollowingCount }),
+            });
+            setSocialNotice(
+              failure380.error instanceof Error
+                ? failure380.error.message
+                : '팔로우 처리에 실패했어요.',
+            );
+          }
+        },
+      });
+    }
+  }, [user?.uid]);
+
+  // APP681: a settled local mutation may finish after navigating away from
+  // the target profile. Update the open owner page and Following popup without
+  // requiring a visit back to the followed target or any background polling.
+  useEffect(() => {
+    const viewerUid681=String(user?.uid||'').trim();
+    if(!viewerUid681)return undefined;
+    const onSettled681=(event:Event)=>{
+      const row=(event as CustomEvent<ExploreFollowSettled681>).detail;
+      if(!row||row.viewerUid!==viewerUid681||auth.currentUser?.uid!==viewerUid681)return;
+      followVisitCache715Ref.current?.invalidate();
+      if(row.targetUid===activeProfileUidRef.current)
+        setFollowSavingUid685('');
+      if(row.actorFollowingCount!==null){
+        latestActorSignal662Ref.current={
+          uid:viewerUid681,at:Date.now(),count:row.actorFollowingCount,
+        };
+        setProfile(previous=>previous?.uid===viewerUid681
+          ?{...previous,followingCount:row.actorFollowingCount!}:previous);
+      }
+      setFollowingUids312(previous=>{
+        const next=new Set(previous);
+        if(row.following)next.add(row.targetUid);
+        else next.delete(row.targetUid);
+        return next;
+      });
+      setFollowState(previous=>
+        activeProfileUidRef.current===row.targetUid&&previous
+          ?{...previous,isFollowing:row.following,
+            ...(row.targetFollowerCount===null?{}:{followerCount:row.targetFollowerCount})}
+          :previous);
+      if(row.targetFollowerCount!==null &&
+         activeProfileUidRef.current===row.targetUid){
+        verifiedVisitedProfileUid661Ref.current=row.targetUid;
+        verifiedVisitedCounts668Ref.current={uid:row.targetUid,readStartedAt:Date.now()};
+      }
+      if(row.targetFollowerCount!==null)
+        setProfile(previous=>previous?.uid===row.targetUid
+          ?{...previous,followerCount:row.targetFollowerCount!}:previous);
+      profileConnectionsCache376Ref.current.delete(viewerUid681+':following');
+      profileConnectionsCache376Ref.current.delete(row.targetUid+':followers');
+      if(profileConnectionsOpen376Ref.current==='following'&&
+         activeProfileUidRef.current===viewerUid681){
+        // Only project the already-patched persisted page. Never issue a new
+        // implicit network GET from the settlement event.
+        const page=readExploreProfileConnectionsLocal681(viewerUid681,'following');
+        if(page){
+          profileConnectionsRequest376Ref.current+=1;
+          profileConnectionsCache376Ref.current.set(viewerUid681+':following',page);
+          setProfileConnectionsItems376(page.items);
+          setProfileConnectionsNextCursor376(page.nextCursor);
+          setProfileConnectionsIncomplete661(page.hasUnresolvedProfiles===true);
+        }else{
+          // A missing local page requires the existing explicit list-open path;
+          // do not leave a known-stale popup visible as if it were confirmed.
+          profileConnectionsCache376Ref.current.delete(viewerUid681+':following');
+          // Fence a stale list request already in flight during the settlement.
+          profileConnectionsRequest376Ref.current+=1;
+          setProfileConnectionsOpen376(null);
+          setSocialNotice('팔로잉 목록이 변경됐습니다. 다시 열어 최신 상태를 확인해 주세요.');
+        }
+      }
+    };
+    window.addEventListener(EXPLORE_FOLLOW_SETTLED_EVENT_681,onSettled681);
+    return ()=>window.removeEventListener(EXPLORE_FOLLOW_SETTLED_EVENT_681,onSettled681);
+  },[user?.uid]);
+
   // app377: same-account PC/mobile follow convergence is driven by one bounded
   // RTDB signal. Receiving it patches only local caches/UI; D1/Firestore I/O is 0.
   useEffect(() => {
     const viewerUid377 = String(user?.uid || '').trim();
     if (!viewerUid377) return undefined;
+    if(followSignalUid662Ref.current!==viewerUid377){
+      followSignalUid662Ref.current=viewerUid377;
+      followSignalVersion377Ref.current=0;
+      latestActorSignal662Ref.current=null;
+      ownCountRequest662Ref.current=null;
+    }
+    followStreamReady720Ref.current='';
     return subscribeExploreFollowSync377(viewerUid377, (signal377) => {
       if (signal377.version <= followSignalVersion377Ref.current) return;
       followSignalVersion377Ref.current = signal377.version;
+      // Older retained remote events cannot undo an explicit local click/ACK.
+      if(readPendingExploreFollowIntents380(viewerUid377)
+          .some(row=>row.targetUid===signal377.targetUid)||
+         shouldIgnoreExploreFollowSignal685(
+           viewerUid377,signal377.targetUid,signal377.at))return;
+      // Retained actor RTDB snapshots must never replace a newer self
+      // authenticated count after page navigation, reload or modal reopen.
+      const ownRequest662=ownCountRequest662Ref.current;
+      if(ownRequest662?.uid===viewerUid377 &&
+         !shouldApplyActorFollowSignal662(signal377.at,ownRequest662.at))return;
+      // APP727: remember only an actually APPLIED server signal. A newer
+      // signal blocked by a pending local click or newer canonical GET must
+      // remain eligible for recovery on a later route mount.
+      if(!acceptActorFollowRevision727(viewerUid377,signal377.version))return;
+      latestActorSignal662Ref.current={
+        uid:viewerUid377,at:signal377.at,count:signal377.actorFollowingCount,
+      };
 
+      followVisitCache715Ref.current?.invalidate();
+      const previousMembership379 = readExploreFollowMembership379(
+        viewerUid377,
+        signal377.targetUid,
+      );
+      const previousTargetProfile379 = readCachedExplorePublicProfile(signal377.targetUid);
       patchExploreFollowLocalState377(
         viewerUid377,
         signal377.targetUid,
         signal377.following,
       );
+      // A newer signed/validated RTDB relation beats this device's earlier
+      // local receipt and must also survive its next profile revisit.
+      rememberExploreFollowLocalChoice685(viewerUid377,
+        signal377.targetUid,signal377.following,true);
+      // A post-commit signal is newer than an unchanged local list. In 1:N
+      // cases the old membership/target ±1 calculation is not canonical.
+      const resolvedSignalActorFollowing379 = signal377.actorFollowingCount;
+      const resolvedSignalTargetFollower379 = signal377.targetFollowerCount;
+
       patchExplorePublicProfileFirstViewProfile(viewerUid377, {
-        followingCount: signal377.actorFollowingCount,
+        followingCount: resolvedSignalActorFollowing379,
       });
       patchExplorePublicProfileFirstViewProfile(signal377.targetUid, {
-        followerCount: signal377.targetFollowerCount,
+        followerCount: resolvedSignalTargetFollower379,
       });
 
       profileConnectionsCache376Ref.current.delete(`${viewerUid377}:following`);
@@ -3037,25 +3846,27 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         if (activeProfileUidRef.current !== signal377.targetUid) return previous;
         return {
           isFollowing: signal377.following,
-          followerCount: signal377.targetFollowerCount,
+          followerCount: resolvedSignalTargetFollower379,
           followingCount: previous?.followingCount || 0,
-          actorFollowingCount: signal377.actorFollowingCount,
+          actorFollowingCount: resolvedSignalActorFollowing379,
         };
       });
       setProfile((previous) => {
         if (!previous) return previous;
         if (previous.uid === viewerUid377) {
-          return { ...previous, followingCount: signal377.actorFollowingCount };
+          return { ...previous, followingCount: resolvedSignalActorFollowing379 };
         }
         if (previous.uid === signal377.targetUid) {
-          return { ...previous, followerCount: signal377.targetFollowerCount };
+          return { ...previous, followerCount: resolvedSignalTargetFollower379 };
         }
         return previous;
       });
 
       // Only an actually changed relation may spend this bounded list refresh.
+      // APP721: read the current open modal through the existing ref so opening
+      // or closing a modal cannot tear down/reopen the same RTDB subscription.
       // Ordinary reopen/reload stays persistent-cache local.
-      const openDirection377 = profileConnectionsOpen376;
+      const openDirection377 = profileConnectionsOpen376Ref.current;
       const openUid377 = activeProfileUidRef.current;
       const affectedOpen377 =
         (openDirection377 === 'following' && openUid377 === viewerUid377) ||
@@ -3072,6 +3883,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             );
             setProfileConnectionsItems376(page377.items);
             setProfileConnectionsNextCursor376(page377.nextCursor);
+            setProfileConnectionsIncomplete661(page377.hasUnresolvedProfiles===true);
           })
           .catch((reason) => {
             if (request377 !== profileConnectionsRequest376Ref.current) return;
@@ -3083,8 +3895,18 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             }
           });
       }
+    },(available720)=>{
+      if(auth.currentUser?.uid!==viewerUid377)return;
+      if(!available720){
+        followStreamReady720Ref.current='';
+        followVisitCache715Ref.current?.invalidate();
+        return;
+      }
+      if(document.visibilityState==='visible'&&
+         (typeof navigator==='undefined'||navigator.onLine!==false))
+        followStreamReady720Ref.current=viewerUid377;
     });
-  }, [user?.uid, profileConnectionsOpen376]);
+  }, [user?.uid]);
 
   // app335: warm public-profile entry/reload is Worker 0. Preserve eventual
   // cross-device freshness by doing the existing 60s shared-R2 check only after
@@ -3100,7 +3922,53 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           const normalizedTracks = refreshedRows.map(normalizeTrack).filter((track) => track.id);
           normalizedTracks.sort(comparePublicProfileTracks);
           syncSharedPublicCountsToLocal110(normalizedTracks);
-          setProfile(refreshedProfile);
+          let displayRefreshedProfile379 = refreshedProfile;
+          if (user?.uid === refreshedProfile.uid) {
+            const exactFollowing379 =
+              readExploreProfileConnectionExactCount379(refreshedProfile.uid, 'following')
+              ?? readExploreFollowingExactCount379(refreshedProfile.uid);
+            const exactFollowers379 =
+              readExploreProfileConnectionExactCount379(refreshedProfile.uid, 'followers');
+            const socialPatch379: Partial<ExplorePublicProfile> = {};
+            if (exactFollowing379 !== null) socialPatch379.followingCount = exactFollowing379;
+            if (exactFollowers379 !== null) socialPatch379.followerCount = exactFollowers379;
+            if (Object.keys(socialPatch379).length > 0) {
+              displayRefreshedProfile379 = { ...refreshedProfile, ...socialPatch379 };
+              patchExplorePublicProfileFirstViewProfile(refreshedProfile.uid, socialPatch379);
+            }
+          }
+          // The same exact list authority applies on delayed first-view
+          // revalidation; otherwise a stale R2 refresh repaints 2 back to 1.
+          if(user?.uid!==refreshedProfile.uid){
+            const checkedFollowing657 = readExploreProfileConnectionExactCount379(
+              refreshedProfile.uid,'following');
+            const checkedFollowers657 = readExploreProfileConnectionExactCount379(
+              refreshedProfile.uid,'followers');
+            if(checkedFollowing657!==null &&
+               readExploreProfileConnectionLastServerAt528(refreshedProfile.uid,'following')>0)
+              displayRefreshedProfile379={...displayRefreshedProfile379,followingCount:checkedFollowing657};
+            if(checkedFollowers657!==null &&
+               readExploreProfileConnectionLastServerAt528(refreshedProfile.uid,'followers')>0)
+              displayRefreshedProfile379={...displayRefreshedProfile379,followerCount:checkedFollowers657};
+          }
+          const pending525=user?.uid
+            ? readPendingTargetFollowerCount525(user.uid,displayRefreshedProfile379.uid)
+            : null;
+          if(pending525!==null)
+            displayRefreshedProfile379={...displayRefreshedProfile379,followerCount:pending525};
+          // APP661: a delayed public/R2 refresh cannot overwrite the already
+          // verified own account counters or one-target authenticated counts.
+          // Follow change events still update the current profile directly.
+          setProfile(previous=>{
+            if(!previous||previous.uid!==displayRefreshedProfile379.uid)
+              return displayRefreshedProfile379;
+            const confirmed661=previous.uid===user?.uid||
+              previous.uid===verifiedVisitedProfileUid661Ref.current;
+            if(!confirmed661)return displayRefreshedProfile379;
+            return {...displayRefreshedProfile379,
+              followerCount:previous.followerCount,
+              followingCount:previous.followingCount};
+          });
           setProfileTracks(overlayActorLikeCounts120(normalizedTracks));
         },
         onInvalidated: (message) => {
@@ -3408,6 +4276,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     profileConnectionsRequest376Ref.current += 1;
     setProfileConnectionsOpen376(null);
     setProfileConnectionsError376('');
+    setProfileConnectionsIncomplete661(false);
     setProfileConnectionsLoading376(false);
     setProfileConnectionsLoadingMore376(false);
   };
@@ -3418,31 +4287,112 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
     setProfileConnectionsOpen376(direction);
     setProfileConnectionsError376('');
+    setProfileConnectionsIncomplete661(false);
     const key = profileConnectionCacheKey376(targetUid, direction);
-    const cached = profileConnectionsCache376Ref.current.get(key);
-    if (cached) {
+    const cached = profileConnectionsCache376Ref.current.get(key)
+      || readExploreProfileConnectionsLocal681(targetUid,direction);
+    // APP682: a server-confirmed own Following total and an older persisted
+    // connection list are different authorities. Never display two cards under
+    // a verified count of one; refresh only when the owner explicitly opens it.
+    const ownFollowing682=direction==='following'&&targetUid===user?.uid;
+    const exactOwnFollowing682=ownFollowing682&&!profileCountsVerifying&&
+      (ownVerifiedCount662Ref.current?.uid===targetUid||
+        latestActorSignal662Ref.current?.uid===targetUid)
+      ?profile?.followingCount??null:null;
+    const staleOwnFollowing682=ownFollowing682&&Boolean(cached)&&
+      (exactOwnFollowing682===null||
+        shouldHoldOwnFollowingPage682(cached,exactOwnFollowing682));
+    // B's unfollow reaches B's own RTDB channel, not A's. Only A's
+    // explicit own-followers popup can recheck this exact public list.
+    const ownFollowers523 = direction === 'followers' && targetUid === user?.uid;
+    // Do not use an in-memory-only timer: a plain reload used to reset this
+    // gate and force the same unchanged D1 list query again.
+    const lastCheck523 = ownFollowers523
+      ? Math.max(
+          ownFollowersLastCheck523Ref.current.get(key) || 0,
+          readExploreProfileConnectionLastServerAt528(targetUid, direction),
+        )
+      : 0;
+    // With cross-account push intentionally OFF, a newly opened own-follower
+    // list must check the canonical page once. Re-clicks inside the same open
+    // modal still use the existing 120-second cost guard.
+    const refreshOwn523 = ownFollowers523 &&
+      (profileConnectionsOpen376 !== 'followers' ||
+        shouldRefreshOwnerFollowersOnOpen528(
+          lastCheck523, Date.now(), OWN_FOLLOWERS_EXPLICIT_RECHECK_MS_523,
+        ));
+    // APP657: public relation lists of OTHER users can change without a
+    // same-account RTDB signal. Refresh on an explicit open, never on mere
+    // profile entry, reload, focus, idle or background visibility.
+    const publicLast657 = publicConnectionsLastCheck657Ref.current.get(key) || 0;
+    const refreshPublic657 = targetUid !== user?.uid &&
+      profileConnectionsOpen376 !== direction &&
+      shouldRefreshOwnerFollowersOnOpen528(
+        publicLast657, Date.now(), OWN_FOLLOWERS_EXPLICIT_RECHECK_MS_523,
+      );
+    const forceConnections657 = refreshOwn523 || refreshPublic657 || staleOwnFollowing682;
+    if (staleOwnFollowing682) {
+      // Stale persisted cards must not flash beneath the exact count.
+      profileConnectionsCache376Ref.current.delete(key);
+      setProfileConnectionsItems376([]);
+      setProfileConnectionsNextCursor376(null);
+    }
+    if (cached&&!staleOwnFollowing682) {
       setProfileConnectionsItems376(cached.items);
       setProfileConnectionsNextCursor376(cached.nextCursor);
-      setProfileConnectionsLoading376(false);
-      return;
+      setProfileConnectionsIncomplete661(cached.hasUnresolvedProfiles===true);
+      if (!forceConnections657) {
+        setProfileConnectionsLoading376(false);
+        return;
+      }
     }
+    if (refreshOwn523) ownFollowersLastCheck523Ref.current.set(key, Date.now());
+    // Record only after a successful server response; navigating away during
+    // the pending GET must not leave the stale cache artificially fresh.
 
     const requestId = ++profileConnectionsRequest376Ref.current;
-    setProfileConnectionsItems376([]);
-    setProfileConnectionsNextCursor376(null);
+    if (!cached||staleOwnFollowing682) {
+      setProfileConnectionsItems376([]);
+      setProfileConnectionsNextCursor376(null);
+    }
     setProfileConnectionsLoading376(true);
     try {
-      const page = await getExploreProfileConnections(targetUid, direction);
+      const page = await getExploreProfileConnections(targetUid, direction, null, forceConnections657);
       if (
         requestId !== profileConnectionsRequest376Ref.current
         || activeProfileUidRef.current !== targetUid
       ) return;
+      // Even a fresh HTTP response may be older than the canonical actor
+      // count (R2 materialization lag). Never overwrite a verified count
+      // with the length of an inconsistent list.
+      // A complete freshly fetched server list is newer evidence than the
+      // owner summary GET started before the popup opened. Its identities and
+      // exact length must settle together (1 vs 2 can mean the COUNT was stale).
+      // An incomplete server list cannot prove a different total: don't show
+      // it as an exact 2-person list under a verified count of 1.
+      if(ownFollowing682&&page.countComplete!==true&&!page.nextCursor&&
+         shouldHoldOwnFollowingPage682(page,exactOwnFollowing682)){
+        invalidateExploreProfileConnections377(targetUid,'following');
+        profileConnectionsCache376Ref.current.delete(key);
+        setProfileConnectionsItems376([]);
+        setProfileConnectionsNextCursor376(null);
+        setProfileConnectionsError376('팔로잉 목록을 확인 중입니다. 잠시 후 다시 열어 주세요.');
+        return;
+      }
       profileConnectionsCache376Ref.current.set(key, page);
+      if (refreshPublic657) publicConnectionsLastCheck657Ref.current.set(key, Date.now());
       setProfileConnectionsItems376(page.items);
       setProfileConnectionsNextCursor376(page.nextCursor);
-      // app377: a complete bounded relation page is exact authority for small
-      // profiles. Repair a stale cached count locally without another server read.
-      if (!page.nextCursor) {
+      setProfileConnectionsIncomplete661(page.hasUnresolvedProfiles===true);
+      // The Worker certifies every effective relation had a public card.
+      // An R2-missing row must not quietly reduce the displayed total.
+      // APP693: the owner's authenticated Following summary is the scalar
+      // authority. A complete relation list can still be an older snapshot
+      // during a 5-second follow change or a fast page re-entry. It may
+      // populate the popup, but MUST NOT repaint the own profile's scalar
+      // from 1 to stale 2 (which the owner summary later resets to 1).
+      if (!page.nextCursor && page.countComplete === true &&
+          !(targetUid===user?.uid&&direction==='following')) {
         const exactCount377 = page.items.length;
         const exactPatch377 = direction === 'followers'
           ? { followerCount: exactCount377 }
@@ -3453,6 +4403,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           : previous);
       }
     } catch (reason) {
+      if (refreshOwn523) ownFollowersLastCheck523Ref.current.delete(key);
+      if (refreshPublic657) publicConnectionsLastCheck657Ref.current.delete(key);
       if (requestId !== profileConnectionsRequest376Ref.current) return;
       console.warn('[app376] profile connections load failed:', reason);
       setProfileConnectionsError376(
@@ -3465,17 +4417,254 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     }
   };
 
+  // APP542: the owner-only, Auth-epoch-fenced 532 signal is observed only
+  // while the owner's own profile AND browser tab are visible.
+  // Compile-time OFF until the
+  // separately approved RTDB Rules, Auth issuer and durable D1 writer ship.
+  useEffect(()=>{
+    if(!EXPLORE_OWNER_FOLLOW_REALTIME_542_ENABLED)return;
+    const ownerUid=String(user?.uid||'').trim();
+    if(!ownerUid||profile?.uid!==ownerUid||
+       !isOwnerFollowListenerHost797(ownerUid))return;
+    let stopped=false;
+    let visibleSubscription=false;
+    let subscriptionGeneration=0;
+    let unsubscribe=()=>{};
+    let gate:ReturnType<typeof createOwnerEpochGate538>|null=null;
+    // A hidden tab never keeps the owner RTDB listener or starts a D1 poll.
+    let initialSnapshotHandled=false;
+    let currentOwnerSignalAt=0;
+    let publicFallbackRevision542:{generation:string;revision:number}|null=null;
+    const applyOwnerCount542=(count:number,version:number,isNewEvent:boolean)=>{
+            if(auth.currentUser?.uid!==ownerUid||
+               activeProfileUidRef.current!==ownerUid)return;
+            const previousMarker=ownerFollowerConfirmed529Ref.current;
+            // Retained snapshots older than an authenticated profile-entry read
+            // cannot replace the newer verified owner follower count.
+            const verifiedRead=ownVerifiedCount662Ref.current;
+            if(verifiedRead?.uid===ownerUid &&
+               currentOwnerSignalAt<=verifiedRead.requestedAt)return;
+            // The same retained signal is allowed to repaint without a new
+            // followers-list read; new canonical revisions invalidate only A.
+            const confirmedNewEvent=isNewEvent&&initialSnapshotHandled;
+            // An initial retained snapshot can be newer than the browser's
+            // persisted seen revision even if the total count is unchanged
+            // (one unfollow plus one follow). Invalidate only the owner list
+            // cache; preserve the zero-GET cold-snapshot rule.
+            const changedList=isNewEvent||
+              (!previousMarker&&profile?.followerCount!==count);
+            ownerFollowerConfirmed529Ref.current={uid:ownerUid,count,version,at:currentOwnerSignalAt};
+            if(changedList){
+              invalidateExploreProfileConnections377(ownerUid,'followers');
+              profileConnectionsCache376Ref.current.delete(ownerUid+':followers');
+              // Only a NEW authenticated server-confirmed revision may refresh
+              // an already-open followers modal. The first retained RTDB value
+              // must not produce a D1 GET, and a hidden modal never reads.
+              if(confirmedNewEvent&&profileConnectionsOpen376Ref.current==='followers'){
+                const requestId=++profileConnectionsRequest376Ref.current;
+                setProfileConnectionsLoading376(true);
+                setProfileConnectionsLoadingMore376(false);
+                setProfileConnectionsError376('');
+                void getExploreProfileConnections(ownerUid,'followers',null,true)
+                  .then(page=>{
+                    if(stopped||auth.currentUser?.uid!==ownerUid||
+                       activeProfileUidRef.current!==ownerUid||
+                       profileConnectionsOpen376Ref.current!=='followers'||
+                       requestId!==profileConnectionsRequest376Ref.current)return;
+                    profileConnectionsCache376Ref.current.set(ownerUid+':followers',page);
+                    setProfileConnectionsItems376(page.items);
+                    setProfileConnectionsNextCursor376(page.nextCursor);
+                    setProfileConnectionsIncomplete661(page.hasUnresolvedProfiles===true);
+                    // Page length is never the canonical follower COUNT,
+                    // especially when the followers list has further pages.
+                  })
+                  .catch(reason=>{
+                    if(stopped||requestId!==profileConnectionsRequest376Ref.current)return;
+                    console.warn('[app542] owner followers live-page refresh failed:',reason);
+                    setProfileConnectionsError376('팔로워 목록을 새로 가져오지 못했습니다.');
+                  })
+                  .finally(()=>{
+                    if(!stopped&&requestId===profileConnectionsRequest376Ref.current)
+                      setProfileConnectionsLoading376(false);
+                  });
+              }
+            }
+            patchExplorePublicProfileFirstViewProfile(ownerUid,{followerCount:count});
+            setProfile(prev=>prev?.uid===ownerUid&&prev.followerCount!==count
+              ?{...prev,followerCount:count}:prev);
+    };
+    const detachOwnerFollower542=()=>{
+      if(!visibleSubscription)return;
+      visibleSubscription=false;
+      subscriptionGeneration+=1;
+      unsubscribe();unsubscribe=()=>{};
+      gate?.dispose();gate=null;
+      initialSnapshotHandled=false;
+    };
+    const attachOwnerFollower542=()=>{
+      if(stopped||visibleSubscription||document.visibilityState!=='visible')return;
+      visibleSubscription=true;
+      const generation=++subscriptionGeneration;
+      // The first retained snapshot after each attach repairs the count,
+      // never forcing a canonical D1 list GET just because the tab resumed.
+      void subscribeExploreOwnerFollower542(ownerUid,(signal,epoch)=>{
+      if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
+         document.visibilityState!=='visible'||auth.currentUser?.uid!==ownerUid||
+         activeProfileUidRef.current!==ownerUid)return;
+      const validOwnerSignal=normalizeOwnerEpochSignal538(signal,ownerUid,epoch);
+      if(!validOwnerSignal)return;
+      currentOwnerSignalAt=validOwnerSignal.at;
+      if(!gate){
+        gate=createOwnerEpochGate538({
+          ownerUid,authEpoch:epoch,
+          applyCount:applyOwnerCount542,
+          initialSeenVersion:readOwnerFollowerSeenVersion542(ownerUid,epoch),
+          rememberVersion:(version,seenEpoch)=>
+            rememberOwnerFollowerSeenVersion542(ownerUid,seenEpoch,version),
+        });
+      }
+      gate.receive(signal);
+      initialSnapshotHandled=true;
+      },signal=>{
+        if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
+           document.visibilityState!=='visible'||auth.currentUser?.uid!==ownerUid||
+           activeProfileUidRef.current!==ownerUid)return;
+        const prior=publicFallbackRevision542;
+        if(prior&&(prior.generation!==signal.generation||signal.revision<prior.revision))return;
+        const isNewEvent=!prior||signal.revision>prior.revision;
+        publicFallbackRevision542={generation:signal.generation,revision:signal.revision};
+        // Retain the existing owner first-view freshness fence; never turn
+        // a delayed server event into a newer one using the receive clock.
+        currentOwnerSignalAt=signal.at;
+        applyOwnerCount542(signal.followerCount,signal.revision,isNewEvent);
+      },()=>{
+        if(!stopped&&visibleSubscription&&generation===subscriptionGeneration&&
+           document.visibilityState==='visible'&&auth.currentUser?.uid===ownerUid&&
+           activeProfileUidRef.current===ownerUid)initialSnapshotHandled=true;
+      }).then(stop=>{
+        // Async subscription completion after hide/unmount cannot leak a listener.
+        if(stopped||!visibleSubscription||generation!==subscriptionGeneration||
+           document.visibilityState!=='visible')stop();
+        else unsubscribe=stop;
+      }).catch(()=>{/* No background canonical GET or polling on failure. */});
+    };
+    const onOwnerVisibility542=()=>{
+      if(document.visibilityState==='visible')attachOwnerFollower542();
+      else detachOwnerFollower542();
+    };
+    document.addEventListener('visibilitychange',onOwnerVisibility542);
+    attachOwnerFollower542();
+    return ()=>{
+      stopped=true;
+      document.removeEventListener('visibilitychange',onOwnerVisibility542);
+      detachOwnerFollower542();
+      ownerFollowerConfirmed529Ref.current=null;
+    };
+  },[profile?.uid,user?.uid]);
+
+  // A delayed R2 profile response must not overwrite the newest confirmed
+  // owner-private scalar. This effect has zero work while APP542 is OFF.
+  useEffect(()=>{
+    if(!EXPLORE_OWNER_FOLLOW_REALTIME_542_ENABLED)return;
+    const row=ownerFollowerConfirmed529Ref.current;
+    const verifiedRead=ownVerifiedCount662Ref.current;
+    if(row&&row.uid===user?.uid&&profile?.uid===row.uid&&
+       (!verifiedRead||verifiedRead.uid!==row.uid||row.at>verifiedRead.requestedAt)&&
+       profile.followerCount!==row.count){
+      patchExplorePublicProfileFirstViewProfile(row.uid,{followerCount:row.count});
+      setProfile(prev=>prev?.uid===row.uid?{...prev,followerCount:row.count}:prev);
+    }
+  },[profile?.uid,profile?.followerCount,user?.uid]);
+
+  // APP668: one visible *visited* public profile, never a global follower bus.
+  // Disabled until the exact public pair issuer, account-deletion revocation
+  // and additive LIVE RTDB Rules are verified and deployed together.
+  useEffect(()=>{
+    if(!PUBLIC_FOLLOW_VISITOR_668_ENABLED)return;
+    const viewedUid=String(profile?.uid||'').trim();
+    const principal=auth.currentUser;
+    // APP683: a successful exact count GET is a *snapshot authority*,
+    // never a prerequisite for a live, server-confirmed public counter stream.
+    // Otherwise a failed/partial GET silently disables all A-viewing-C updates.
+    if(!principal||!viewedUid||viewedUid===principal.uid||
+       user?.uid!==principal.uid)return;
+    let stopped=false;
+    let detach=()=>{};
+    const attach=()=>{
+      if(stopped||document.visibilityState!=='visible')return;
+      // Subscribe as soon as the public profile is visible. Waiting for
+      // an optional first-view GET can leave this tab disconnected forever
+      // when that request fails or finishes after the first effect run.
+      // The callback still fences against the most recent verified read.
+      // It must never replace the more recent, confirmed first-view count.
+      detach=subscribePublicProfileFollow668(viewedUid,signal=>{
+        if(stopped||auth.currentUser!==principal||
+           activeProfileUidRef.current!==viewedUid||
+           document.visibilityState!=='visible')return;
+        // APP692: receipt order comes from the server's per-profile revision,
+        // NOT from comparing a server publish time with this browser's GET
+        // start time. That cross-clock comparison drops valid retained events
+        // when the first-view/R2 response is stale after a quick reload.
+        const currentPublic=newestPublicFollow668Ref.current;
+        if(currentPublic?.uid===viewedUid&&
+           currentPublic.generation===signal.generation&&
+           signal.revision<=currentPublic.revision)return;
+        if(readPendingExploreFollowIntents380(principal.uid)
+           .some(intent=>intent.targetUid===viewedUid))return;
+        // APP726: remounting a profile replays its retained snapshot. That
+        // SAME revision is not a new server change and must not erase the
+        // verified return cache. Genuine new revisions still invalidate it.
+        if(observePublicFollowRevision726(principal.uid,viewedUid,
+             signal.generation,signal.revision))
+          followVisitCache715Ref.current?.invalidate();
+        const count={followerCount:signal.followerCount,
+          followingCount:signal.followingCount};
+        newestPublicFollow668Ref.current={uid:viewedUid,
+          generation:signal.generation,revision:signal.revision,
+          observedAt:Date.now(),...count};
+        verifiedVisitedProfileUid661Ref.current=viewedUid;
+        // Fence all earlier profile / follow-state fetches from repainting
+        // this newer verified server event after their promises resolve.
+        verifiedVisitedCounts668Ref.current={uid:viewedUid,readStartedAt:Date.now()};
+        patchExplorePublicProfileFirstViewProfile(viewedUid,count);
+        setProfile(previous=>previous?.uid===viewedUid
+          ?{...previous,...count}:previous);
+        setFollowState(previous=>previous?{...previous,...count}:previous);
+        invalidateExploreProfileConnections377(viewedUid,'followers');
+        invalidateExploreProfileConnections377(viewedUid,'following');
+        profileConnectionsCache376Ref.current.delete(viewedUid+':followers');
+        profileConnectionsCache376Ref.current.delete(viewedUid+':following');
+      });
+    };
+    const onVisibility=()=>{
+      detach();detach=()=>{};
+      if(document.visibilityState==='visible')attach();
+    };
+    document.addEventListener('visibilitychange',onVisibility);
+    attach();
+    return ()=>{stopped=true;document.removeEventListener('visibilitychange',onVisibility);detach();};
+  },[profile?.uid,profileUid,user?.uid,verifiedVisitedSignalUid669]);
+
+  // APP527: A's profile must not spend D1/R2 on window focus, blank-space
+  // clicks or visibility changes. The app525 15-second fallback previously
+  // repeated forced follower-list queries without any confirmed relation
+  // change. A direct click on the Followers counter still uses the existing
+  // bounded explicit recheck above; remote confirmed push is separately
+  // staged in OFF-gated app526 and must not be impersonated by polling.
+
   const loadMoreProfileConnections376 = async () => {
     const targetUid = String(profile?.uid || '').trim();
     const direction = profileConnectionsOpen376;
     const cursor = profileConnectionsNextCursor376;
     if (!targetUid || !direction || !cursor || profileConnectionsLoadingMore376) return;
+    const requestId = profileConnectionsRequest376Ref.current;
 
     setProfileConnectionsLoadingMore376(true);
     setProfileConnectionsError376('');
     try {
       const page = await getExploreProfileConnections(targetUid, direction, cursor);
-      if (activeProfileUidRef.current !== targetUid || profileConnectionsOpen376 !== direction) return;
+      if (activeProfileUidRef.current !== targetUid || profileConnectionsOpen376 !== direction ||
+          requestId !== profileConnectionsRequest376Ref.current) return;
       const seen = new Set(profileConnectionsItems376.map((item) => item.uid));
       const merged = [...profileConnectionsItems376];
       page.items.forEach((item) => {
@@ -3489,13 +4678,15 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       profileConnectionsCache376Ref.current.set(key, next);
       setProfileConnectionsItems376(merged);
       setProfileConnectionsNextCursor376(page.nextCursor);
+      setProfileConnectionsIncomplete661(page.hasUnresolvedProfiles===true);
     } catch (reason) {
       console.warn('[app376] profile connections next page failed:', reason);
       setProfileConnectionsError376(
         reason instanceof Error ? reason.message : '팔로우 목록을 더 불러오지 못했어요.',
       );
     } finally {
-      setProfileConnectionsLoadingMore376(false);
+      if (requestId === profileConnectionsRequest376Ref.current)
+        setProfileConnectionsLoadingMore376(false);
     }
   };
 
@@ -3603,104 +4794,247 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     }
     const targetUid = profile.uid;
     const viewerUid = user.uid;
-    if (viewerUid === targetUid || followInFlightTargetsRef.current.has(targetUid)) return;
+    if (viewerUid === targetUid || !followState) return;
+    // Every click is accepted during the five-second collection window.
+    // The pending record retains the canonical starting state and count,
+    // so repeated toggles cannot stack provisional +/- counts.
+    const previousPending = readPendingExploreFollowIntents380(viewerUid)
+      .find(row=>row.targetUid===targetUid);
+    const previousFollowing = followState.isFollowing;
+    const requestedFollow = !previousFollowing;
+    const baseFollowing = previousPending?.baseFollowing ?? previousFollowing;
+    // The actor's recent exact server ACK outranks an older saved Followers
+    // list. That list may still say 2 after the verified count became 1.
+    // Starting the next click from the stale 2 would incorrectly paint 3.
+    const exactReceipt690=readExploreFollowLocalChoice685(viewerUid,targetUid);
+    const recentExact690=exactReceipt690?.settled===true&&
+      Date.now()-exactReceipt690.at<=30_000&&
+      typeof exactReceipt690.targetFollowerCount==='number'
+        ?exactReceipt690.targetFollowerCount:null;
+    const previousTargetCount = previousPending?.baseTargetFollowerCount ??
+      recentExact690 ?? profile.followerCount;
+    const previousTargetFollowingCount = profile.followingCount;
+    const previousActorCount = previousPending?.baseActorFollowingCount ??
+      readCachedExplorePublicProfile(viewerUid)?.followingCount
+      ?? readExploreProfileConnectionExactCount379(viewerUid, 'following')
+      ?? readExploreFollowingExactCount379(viewerUid)
+      ?? null;
 
-    const nextShouldFollow = !Boolean(followState?.isFollowing);
-    const previousFollowState = followState;
-    const previousProfile = profile;
-    const previousFollowingIncluded = followingLoadedUid312 === viewerUid
-      ? followingUids312.has(targetUid)
-      : null;
-    const optimisticFollowerCount = Math.max(0, Number(profile.followerCount || 0) + (nextShouldFollow ? 1 : -1));
-    const optimisticState: ExploreFollowState = {
-      isFollowing: nextShouldFollow,
-      followerCount: optimisticFollowerCount,
-      followingCount: Number(profile.followingCount || 0),
-    };
-
-    followInFlightTargetsRef.current.add(targetUid);
-    setFollowBusyUid(targetUid);
-    setFollowState(optimisticState);
-    if (followingLoadedUid312 === viewerUid) {
-      setFollowingUids312((previous) => {
-        const next = new Set(previous);
-        if (nextShouldFollow) next.add(targetUid);
-        else next.delete(targetUid);
-        return next;
+    const paint = (following: boolean, persistConfirmed: boolean, canonical?: ExploreFollowState|null) => {
+      const {followerCount,followingCount,actorFollowingCount}=resolveFollowCounts662({
+        previousFollowing:baseFollowing,following,
+        baseFollowerCount:previousTargetCount,
+        baseFollowingCount:previousTargetFollowingCount,
+        baseActorFollowingCount:previousActorCount,
+        canonical:persistConfirmed?canonical:null,
       });
-    }
-    patchExplorePublicProfileFirstViewProfile(targetUid, {
-      followerCount: optimisticFollowerCount,
-      followingCount: optimisticState.followingCount,
-    });
-    setProfile((previous) => previous?.uid === targetUid
-      ? { ...previous, followerCount: optimisticFollowerCount }
-      : previous);
-
-    try {
-      const result = await setExploreFollow(user, targetUid, nextShouldFollow);
-      if (auth.currentUser?.uid !== viewerUid) return;
-
-      if (activeProfileUidRef.current === targetUid) setFollowState(result);
+      if (persistConfirmed) {
+        patchExploreFollowLocalState377(viewerUid, targetUid, following, profile);
+        if (canonical?.countVerified661===true) {
+          patchExplorePublicProfileFirstViewProfile(targetUid, {
+            followerCount, followingCount,
+          });
+        }
+        if (canonical?.actorCountVerified662===true && actorFollowingCount !== null) {
+          patchExplorePublicProfileFirstViewProfile(viewerUid, {
+            followingCount: actorFollowingCount,
+          });
+        }
+        profileConnectionsCache376Ref.current.delete(`${targetUid}:followers`);
+        profileConnectionsCache376Ref.current.delete(`${viewerUid}:following`);
+      }
       if (followingLoadedUid312 === viewerUid) {
         setFollowingUids312((previous) => {
           const next = new Set(previous);
-          if (result.isFollowing) next.add(targetUid);
+          if (following) next.add(targetUid);
           else next.delete(targetUid);
           return next;
         });
       }
-      patchExplorePublicProfileFirstViewProfile(targetUid, {
-        followerCount: result.followerCount,
-        followingCount: result.followingCount,
-      });
-      if (Number.isFinite(Number(result.actorFollowingCount))) {
-        patchExplorePublicProfileFirstViewProfile(viewerUid, {
-          followingCount: Math.max(0, Math.floor(Number(result.actorFollowingCount || 0))),
-        });
+      if (activeProfileUidRef.current === targetUid) {
+        // Local counts move immediately; only the canonical ACK persists
+        // shared/public caches. Reversal within five seconds restores baseline.
+        setFollowState({ isFollowing: following,
+          followerCount,
+          followingCount,
+          ...(actorFollowingCount === null ? {} : { actorFollowingCount }) });
+        setProfile((previous) => previous?.uid === targetUid
+          ? { ...previous, followerCount,
+              ...(persistConfirmed&&canonical?.countVerified661===true
+                ? {followingCount}: {}) }:previous);
       }
-      setProfile((previous) => previous?.uid === targetUid ? {
-        ...previous,
-        followerCount: result.followerCount,
-        followingCount: result.followingCount,
-      } : previous);
+      return { followerCount, actorFollowingCount };
+    };
 
-      // app377: canonical mutation already succeeded. Broadcast only the tiny
-      // changed relation/count signal; a transient RTDB failure must not roll
-      // back the accepted follow mutation.
-      if (Number.isFinite(Number(result.actorFollowingCount))) {
-        void publishExploreFollowSync377(viewerUid, {
-          targetUid,
-          following: result.isFollowing,
-          actorFollowingCount: Math.max(0, Math.floor(Number(result.actorFollowingCount || 0))),
-          targetFollowerCount: Math.max(0, Math.floor(Number(result.followerCount || 0))),
-        }).catch((reason) => {
-          console.warn('[app377] follow live sync publish deferred:', reason);
+    setSocialNotice('');
+    // Warm existing Firebase credentials while this document is alive.
+    // pagehide has no time to await them; never block the instant button paint.
+    primeExploreFollowExitAuth712(user);
+    // Save the newest button choice before queuing a server mutation.
+    followVisitCache715Ref.current?.invalidate();
+    rememberExploreFollowLocalChoice685(viewerUid,targetUid,requestedFollow,false);
+    setFollowSavingUid685(targetUid);
+    // Paint the last local choice at once; only a confirmed server ACK may
+    // update canonical caches or publish the cross-device notification.
+    paint(requestedFollow, false);
+    queueExploreFollowFinalState380({
+      viewerUid, targetUid,
+      desiredFollowing: requestedFollow,
+      immediate: false, initialDelayMs: 5_000,
+      baseFollowing,
+      baseTargetFollowerCount: previousTargetCount,
+      baseTargetFollowingCount: previousTargetFollowingCount,
+      baseActorFollowingCount: previousActorCount,
+      targetProfile: {
+        uid: targetUid,
+        nickname: profile.nickname,
+        avatarUrl: profile.avatarUrl,
+        handle: profile.handle,
+      },
+      commit: (following) => setExploreFollow(user,targetUid,following,profile),
+      exitCommit: (following) => setExploreFollow(
+          user,targetUid,following,profile,{exitKeepalive:true}),
+      onBusy: (busy) => {
+        if(!busy) setFollowSavingUid685('');
+      },
+      onSettled: (settlement) => {
+        if (auth.currentUser?.uid !== viewerUid) return;
+        const confirmed = settlement.result;
+        rememberExploreFollowLocalChoice685(viewerUid,targetUid,
+          confirmed.isFollowing,true,Date.now(),
+          confirmed.countVerified661===true?confirmed.followerCount:null);
+        setFollowSavingUid685('');
+        const settled = paint(confirmed.isFollowing, true, confirmed);
+        if (confirmed.isFollowing !== settlement.desiredFollowing &&
+            activeProfileUidRef.current === targetUid)
+          setSocialNotice('팔로우 상태가 변경되었습니다. 다시 확인해 주세요.');
+        announceExploreFollowSettled681({
+          viewerUid,targetUid,following:confirmed.isFollowing,
+          actorFollowingCount:confirmed.actorCountVerified662===true
+            ?confirmed.actorFollowingCount??null:null,
+          targetFollowerCount:confirmed.countVerified661===true
+            ?confirmed.followerCount:null,
+          targetFollowingCount:confirmed.countVerified661===true
+            ?confirmed.followingCount:null,
         });
-      }
-    } catch (reason) {
-      if (auth.currentUser?.uid === viewerUid) {
-        if (activeProfileUidRef.current === targetUid) setFollowState(previousFollowState);
-        if (previousFollowingIncluded !== null) {
-          setFollowingUids312((previous) => {
-            const next = new Set(previous);
-            if (previousFollowingIncluded) next.add(targetUid);
-            else next.delete(targetUid);
-            return next;
-          });
+        if (confirmed.isFollowing !== settlement.baseFollowing &&
+            confirmed.countVerified661 === true &&
+            confirmed.actorCountVerified662 === true &&
+            settled.actorFollowingCount !== null) {
+          void publishExploreFollowSync377(viewerUid, {
+            targetUid, following: confirmed.isFollowing,
+            actorFollowingCount: settled.actorFollowingCount,
+            targetFollowerCount: settled.followerCount,
+          }).catch((reason) => console.warn('Explore follow actor signal unavailable:', reason));
         }
-        patchExplorePublicProfileFirstViewProfile(targetUid, {
-          followerCount: previousProfile.followerCount,
-          followingCount: previousProfile.followingCount,
-        });
-        setProfile((previous) => previous?.uid === targetUid ? previousProfile : previous);
-        console.error('Explore follow failed:', reason);
-        setSocialNotice(reason instanceof Error ? reason.message : '팔로우 처리에 실패했어요.');
-      }
-    } finally {
-      followInFlightTargetsRef.current.delete(targetUid);
-      setFollowBusyUid((current) => current === targetUid ? '' : current);
-    }
+      },
+      onError: (failure) => {
+        // A failed response can happen after the canonical writer committed.
+        // Recheck only this target once, never scan the entire Explore feed.
+        void getExploreFollowState(user, targetUid, true)
+          .catch(() => null).then(async (latest) => {
+            if (auth.currentUser?.uid !== viewerUid) return;
+            // APP697: if the exact follow-state endpoint is stale after a
+            // failed FOLLOW write, a bounded canonical follower page can
+            // POSITIVELY prove a pre-existing edge. Never infer absence from
+            // a partial/missing page, and never issue this read on page entry.
+            // APP698: the canonical retry itself may be unavailable and
+            // localStorage may have lost the short-lived choice on reload.
+            // Neither condition may suppress one positive-only public proof.
+            // APP699: safe one-pair evidence from the same existing GETs;
+            // never log UIDs or tokens, and never add another network request.
+            let pairEvidence699 = 'NO_PUBLIC_CHECK';
+            const clickChoice698 = readExploreFollowLocalChoice685(viewerUid,targetUid);
+            if (latest?.isFollowing !== true &&
+                failure.desiredFollowing === true &&
+                clickChoice698?.following !== false &&
+                !readPendingExploreFollowIntents380(viewerUid)
+                  .some(row => row.targetUid === targetUid)) {
+              let confirmedByFollowerPage697 = false;
+              try {
+                const page697 = await getExploreProfileConnections(
+                  targetUid, 'followers', null, true);
+                confirmedByFollowerPage697 =
+                  page697.items.some(row => row.uid === viewerUid);
+                pairEvidence699 = confirmedByFollowerPage697 ? 'ACTOR_IN_PUBLIC_LIST' :
+                  !page697.nextCursor && page697.items.length < 30
+                    ? 'ACTOR_MISSING_PUBLIC_LIST'
+                    : 'PUBLIC_LIST_INCOMPLETE';
+              } catch {
+                pairEvidence699 = 'PUBLIC_LIST_UNAVAILABLE';
+              }
+              if (auth.currentUser?.uid !== viewerUid) return;
+              const currentChoice698 = readExploreFollowLocalChoice685(viewerUid,targetUid);
+              // A newer opposite click or more recent same-pair choice wins;
+              // never overwrite that interaction with this older recovery.
+              if (currentChoice698?.following === false ||
+                  (clickChoice698 && currentChoice698 &&
+                    currentChoice698.at > clickChoice698.at) ||
+                  readPendingExploreFollowIntents380(viewerUid)
+                    .some(row => row.targetUid === targetUid)) return;
+              if (confirmedByFollowerPage697) {
+                clearExploreFollowLocalChoice695(viewerUid,targetUid);
+                rememberExploreFollowLocalChoice685(viewerUid,targetUid,true,true);
+                patchExploreFollowLocalState377(viewerUid,targetUid,true,profile);
+                setFollowSavingUid685('');
+                if (followingLoadedUid312 === viewerUid)
+                  setFollowingUids312(previous => new Set(previous).add(targetUid));
+                if (activeProfileUidRef.current === targetUid) {
+                  // Only membership is proven here; keep public/count data
+                  // unchanged until the existing exact count path verifies it.
+                  setFollowState(previous => previous
+                    ? {...previous,isFollowing:true} : previous);
+                  setSocialNotice('');
+                }
+                return;
+              }
+            }
+            // This callback may outlive the profile being viewed.
+            // APP696: a failed one-target GET must not mint a 10-minute
+            // settled receipt for the pre-click base, or repaint unknown data
+            // as verified. Only a confirmed server reply may settle this pair.
+            clearExploreFollowLocalChoice695(viewerUid,targetUid);
+            setFollowSavingUid685('');
+            const code = String((failure.error as {code?:unknown})?.code || '').trim();
+            const status = Number((failure.error as {status?:unknown})?.status || 0);
+            // APP700: missing transport code is not proof of a server ban.
+            // Classify only known local messages; never expose arbitrary
+            // exception contents, tokens or user identifiers in the UI.
+            const cause700 = String((failure.error as {message?:unknown})?.message || '');
+            const localCause700 = cause700.includes('팔로우 응답 순서를 확인하지 못했습니다')
+              ? 'REVISION_ACK_INVALID'
+              : cause700.includes('팔로우 저장 정보를 확인하지 못했습니다')
+              ? 'ORDER_STATE_INVALID'
+              : cause700.includes('팔로우 변경을 서버에 저장하지 못했습니다')
+              ? 'LOCAL_RETRY_GUARD'
+              : /(?:Failed to fetch|NetworkError|Load failed)/i.test(cause700)
+              ? 'NETWORK_FAILURE'
+              : 'WRITE_UNKNOWN';
+            const detail = /^[A-Z][A-Z0-9_]{2,63}$/.test(code) ? code :
+              Number.isSafeInteger(status) && status >= 400 && status < 600 ? String(status) : localCause700;
+            const diagnosis699 = ` [요청:${failure.desiredFollowing ? 'FOLLOW' : 'UNFOLLOW'} · 저장:${detail} · 상태:${latest ? latest.isFollowing ? 'TRUE' : 'FALSE' : 'UNAVAILABLE'} · 목록:${pairEvidence699}]`;
+            if (!latest) {
+              if (activeProfileUidRef.current === targetUid)
+                setSocialNotice('팔로우 저장 결과를 확인하지 못했습니다.' +
+                  diagnosis699 + ' 잠시 후 다시 확인해 주세요.');
+              return;
+            }
+            const restored = latest.isFollowing;
+            rememberExploreFollowLocalChoice685(viewerUid,targetUid,restored,true,
+              Date.now(),latest.countVerified661===true?latest.followerCount:null);
+            patchExploreFollowLocalState377(viewerUid,targetUid,restored,profile);
+            if (activeProfileUidRef.current !== targetUid) return;
+            paint(restored,true,latest);
+            if (latest.isFollowing !== failure.desiredFollowing)
+              setSocialNotice('팔로우 변경을 저장하지 못했습니다.' +
+                diagnosis699 + ' 다시 시도해 주세요.');
+          });
+      },
+      onDeferred: () => {
+        if (activeProfileUidRef.current === targetUid)
+          setSocialNotice('팔로우 변경이 서버 보호 제한으로 대기 중입니다. 아직 저장되지 않았습니다.');
+      },
+    });
   };
 
   const closeMoreSheet = () => {
@@ -4633,6 +5967,25 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     const direction = profileConnectionsOpen376;
     if (!direction || !profile) return null;
     const emptyLabel = direction === 'followers' ? '아직 팔로워가 없어요.' : '아직 팔로잉한 사람이 없어요.';
+    const ownPending690=direction==='following'&&profile.uid===user?.uid
+      ?readPendingExploreFollowIntents380(user.uid):[];
+    const visibleItems690=ownPending690.length
+      ?overlayOwnFollowingPending690(profileConnectionsItems376,ownPending690,(uid)=>{
+        const known=readCachedExplorePublicProfile(uid);
+        return known?.uid===uid?{...known,followedAt:Date.now()}:null;
+      })
+      :profileConnectionsItems376;
+    // APP691: the own Following header and the visible exact first page
+    // must not show different numbers. Use its item count only when that
+    // cached page is explicitly certified complete; the provisional pending
+    // overlay is applied to both the cards and the number in this modal.
+    // Never pretend a paginated/incomplete list is the full follower total.
+    const ownFollowingPage691=direction==='following'&&profile.uid===user?.uid
+      ?profileConnectionsCache376Ref.current.get(profile.uid+':following')
+        ||readExploreProfileConnectionsLocal681(profile.uid,'following'):null;
+    const ownFollowingCount691=ownFollowingPage691?.countComplete===true&&
+      !profileConnectionsNextCursor376&&!profileConnectionsIncomplete661
+        ?visibleItems690.length:profile.followingCount;
 
     return (
       <div
@@ -4667,7 +6020,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                 className={direction === 'following' ? 'is-active' : undefined}
                 onClick={() => void openProfileConnections376('following')}
               >
-                팔로잉 <strong>{formatCount(profile.followingCount)}</strong>
+                팔로잉 <strong>{formatCount(ownFollowingCount691)}</strong>
               </button>
             </div>
             <button
@@ -4681,19 +6034,26 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           </header>
 
           <div className="soridraw-explore-connections-body-376">
-            {profileConnectionsLoading376 ? (
+            {profileConnectionsIncomplete661 && !profileConnectionsLoading376 && (
+              <div className="soridraw-explore-connections-state-376" role="status">
+                일부 공개 프로필 정보를 확인하지 못했습니다. 팔로우 숫자를 임의로 줄이지 않았습니다.
+              </div>
+            )}
+            {profileConnectionsLoading376 && visibleItems690.length===0 ? (
               <div className="soridraw-explore-connections-state-376" role="status">
                 <Loader2 className="soridraw-explore-spinner" aria-hidden="true" />
                 목록을 불러오는 중
               </div>
-            ) : profileConnectionsError376 && profileConnectionsItems376.length === 0 ? (
+            ) : profileConnectionsError376 && visibleItems690.length === 0 ? (
               <div className="soridraw-explore-connections-state-376">{profileConnectionsError376}</div>
-            ) : profileConnectionsItems376.length === 0 ? (
-              <div className="soridraw-explore-connections-state-376">{emptyLabel}</div>
+            ) : visibleItems690.length === 0 ? (
+              <div className="soridraw-explore-connections-state-376">
+                {profileConnectionsIncomplete661 ? '표시 가능한 사용자 정보가 없습니다.' : emptyLabel}
+              </div>
             ) : (
               <>
                 <div className="soridraw-explore-connections-list-376">
-                  {profileConnectionsItems376.map((person) => (
+                  {visibleItems690.map((person) => (
                     <button
                       key={person.uid}
                       type="button"
@@ -4788,7 +6148,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                       <button
                         type="button"
                         onClick={toggleFollow}
-                        disabled={followBusy}
+                        disabled={!followState}
+                        aria-busy={followSavingUid685===profile.uid}
                         className={`soridraw-explore-follow-button${followState?.isFollowing ? ' is-following' : ''}`}
                       >
                         {followState?.isFollowing ? <UserCheck aria-hidden="true" /> : <UserPlus aria-hidden="true" />}
@@ -4843,7 +6204,14 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                 profile={profile}
                 onClose={() => setProfileEditOpen(false)}
                 onSaved={(nextProfile) => {
-                  setProfile(nextProfile);
+                  // Profile editing cannot change social relations. Preserve the
+                  // already-displayed exact follower/following counters.
+                  const nextProfile379 = {
+                    ...nextProfile,
+                    followerCount: profile.followerCount,
+                    followingCount: profile.followingCount,
+                  };
+                  setProfile(nextProfile379);
 
                   const ownerCardPatch = {
                     ownerHandle: nextProfile.handle,

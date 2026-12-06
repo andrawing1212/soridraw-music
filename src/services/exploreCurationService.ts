@@ -406,6 +406,12 @@ const fetchCuratedRevision309 = async () => {
 
 // Preserve local paint; entry/resume reuse the existing 60-second revision
 // budget. No timer and no authenticated manager read on the public path.
+// APP511 (PREVIEW parity): the persistent cache still paints immediately, but
+// the first read in a new app runtime performs one revision check so a curated
+// change made while the app was closed appears on launch. Afterwards the
+// existing 60-second budget applies. One attempt per runtime, success or not:
+// a Worker without a revision header must not turn every entry into a request.
+let curatedStartupChecked511 = false;
 let curatedReadEpoch20261202 = 0;
 let curatedReadInFlight20261202: { epoch: number; task: Promise<Array<Record<string, unknown>>> } | null = null;
 const captureCuratedAuthority20261202 = () => {
@@ -445,7 +451,7 @@ const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthor
 };
 export const getSoridrawCuratedTracks307 = async (force = false): Promise<Array<Record<string, unknown>>> => {
   const cached = readCuratedCache307();
-  if (!force && cached && cached.revision && Date.now() >= cached.checkedAt &&
+  if (!force && curatedStartupChecked511 && cached && cached.revision && Date.now() >= cached.checkedAt &&
       Date.now() - cached.checkedAt < SORIDRAW_CURATED_RECHECK_MS_307) {
     recordCloudflareLocalCacheHit('/v1/curated?soridraw=1', 'soridraw-curated-local-335');
     return cached.items;
@@ -472,6 +478,7 @@ export const getSoridrawCuratedTracks307 = async (force = false): Promise<Array<
   curatedReadInFlight20261202 = { epoch: prior.epoch, task };
   try { return await task; }
   finally {
+    curatedStartupChecked511 = true;
     if (curatedReadInFlight20261202?.task === task) curatedReadInFlight20261202 = null;
   }
 };

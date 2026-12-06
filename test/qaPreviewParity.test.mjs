@@ -240,3 +240,52 @@ test('Studio split uses 50/50 when no split preference is stored', () => {
   store.set('soridraw_lite_studio_split_percent_v2', '60');
   assert.equal(read('wide'), 60);
 });
+
+test('Music Note validates a warm Catalog once per tab session, Library stays cache-first', async () => {
+  const engine = source('src/lib/userDataEngine.ts');
+  const helpers = sliceBetween(engine, 'const MUSIC_NOTE_SESSION_VERIFY_TTL_MS', '\nconst readRemoteCatalogSnapshot');
+  const cacheFirst = sliceBetween(engine, 'export const readCatalogSnapshotCacheFirst', '\nconst stableItemHash')
+    .replace('export const', 'const');
+  const policy = source('src/lib/catalogWarmCachePolicy.ts').replace(/^export /gm, '');
+  const store = new Map();
+  const sessionStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  // Real failure state: stale local Catalog revision above an old profile hint.
+  const local = { revision: 1791243318076, items: [] };
+  const remote = { revision: 1796472063465, items: [] };
+  const calls = [];
+  const validated = new Set();
+  const context = {
+    sessionStorage, Date,
+    catalogKey: (kind, uid) => `${uid}:${kind}`,
+    catalogReadInFlight: new Map(),
+    catalogLastReadSources: new Map(),
+    catalogRemoteValidatedSessionKeys: validated,
+    auth: { currentUser: { uid: 'owner' } },
+    readCatalogSnapshotFromLocalCache: async () => local,
+    readKnownRemoteCatalogRevision: () => 1790812720087,
+    readRemoteCatalogSnapshot: async (kind, uid, minimum, localSnapshot, manual, verifyOnly) => {
+      calls.push({ kind, minimum, manual, verifyOnly });
+      validated.add(`${uid}:${kind}`);
+      context.markMusicNoteCatalogSessionVerified(`${uid}:${kind}`, remote.revision);
+      return remote;
+    },
+  };
+  runInNewContext(`${transpile(policy + helpers + cacheFirst)}
+    this.readCatalogSnapshotCacheFirst = readCatalogSnapshotCacheFirst;
+    this.markMusicNoteCatalogSessionVerified = markMusicNoteCatalogSessionVerified;`, context);
+  const read = context.readCatalogSnapshotCacheFirst;
+
+  assert.equal(await read('musicNote', 'owner'), remote, 'stale warm cache must be validated on first entry');
+  assert.deepEqual(calls, [{ kind: 'musicNote', minimum: 0, manual: false, verifyOnly: true }]);
+  assert.equal(await read('library', 'owner'), local, 'Library keeps warm cache without a request');
+  assert.equal(calls.length, 1);
+
+  // A new tab within 5 minutes reuses the validated revision with zero reads.
+  validated.clear();
+  local.revision = remote.revision;
+  assert.equal(await read('musicNote', 'owner'), local);
+  assert.equal(calls.length, 1);
+});

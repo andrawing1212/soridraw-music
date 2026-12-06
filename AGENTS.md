@@ -88,3 +88,10 @@
 
 ## 작업 종료 시 반드시 갱신
 코드/백엔드/배포 상태가 달라지면 같은 작업 안에서 `DOCS/CURRENT_RELEASE_STATE.md`를 갱신한다. 새 채팅은 이 문서를 기준으로 이어간다.
+
+
+## ECC 선별 도입 규칙
+- ECC(Everything Claude Code)는 개발 보조 프레임워크로만 사용하며, SORIDRAW의 디렉터 지시·운영 정책·현재 릴리스 상태를 대체하지 않는다.
+- ECC 기능의 채택 범위, 금지 동작, Claude Code/Codex 로컬 설치 절차 및 GPT 적용 방식은 `DOCS/ECC_SELECTIVE_ADOPTION.md`를 따른다.
+- ECC 전체 설치, 검토하지 않은 Hook/MCP 활성화, 자동 수정·권한 변경, 전체 테스트/커버리지 강제는 금지한다.
+- GPT는 ECC 플러그인을 직접 설치했다고 주장하지 않는다. GitHub의 AGENTS.md와 관련 Skill을 공통 기준으로 사용한다.

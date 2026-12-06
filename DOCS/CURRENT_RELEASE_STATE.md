@@ -17,7 +17,7 @@
 - PR 설명에 기록된 Node 20.20.2 tsc/build, qaPreviewParity 16/16 및 Worker Catalog 폴더 테스트 PASS는 작성자의 로컬 검사 보고다. 현재 수정 commit 이후의 재실행 증거는 없고, GitHub check-runs도 확인되지 않았다. 이를 새 후보 PASS로 간주하지 않는다.
 
 ### 병렬 이식 PR — C2+C3 (Issue #1583, branch feat/preview-parity-c2)
-- 기준 main bbf37a456(#1584 포함), PREVIEW 참조 971b666f0. #1581 표 9(팔로우 클라이언트)·5(다음 곡 원본 확인 진단)·4 일부(즐겨찾기 원본 링크·RTDB 압축 신호 미디어 보존)를 이식한다.
+- 기준 main 5aca07904(#1584·#1586 포함), PREVIEW 참조 971b666f0. #1581 표 9(팔로우 클라이언트)·5(다음 곡 원본 확인 진단)·4 일부(즐겨찾기 원본 링크·RTDB 압축 신호 미디어 보존)를 이식한다.
 - 제외: QA/카나리 634·575·608·658·713, Studio 하트 handoff(8), 다중 폴더(#1584), 상세 초안 settlement·가사 지문 확장(main에 없는 Music Note 가사 이력 기능 전제 + 저장마다 Firestore 트랜잭션·발행 상태 읽기 추가), 관리자 진단 7번의 나머지 도구.
 - 서버·Functions·Rules·Worker·D1·R2·사용자 데이터 변경 0, 배포 0. app version은 올리지 않았다(정식 후보 지정 시 별도).
 

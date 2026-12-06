@@ -578,3 +578,115 @@ test('committed Catalog intent survives Worker failure and settles on an old-Wor
   assert.equal(storage.size, 0, 'ACK clears the persisted intent');
   assert.deepEqual(Array.from(local.items[0].musicNoteFolderIds), ['new', 'x']);
 });
+
+test('Color outbox and receipts preserve reset, account scope and the newest click', () => {
+  const saved = new Map();
+  const localStorage = {
+    get length() { return saved.size; },
+    key: (i) => [...saved.keys()][i] ?? null,
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, String(value)),
+    removeItem: (key) => saved.delete(key),
+  };
+  const load = (name, extra = {}) => {
+    const exports = {};
+    const script = ts.transpileModule(source('src/lib/' + name + '.ts'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    runInNewContext(script, { exports, localStorage, console, ...extra });
+    return exports;
+  };
+
+  const outbox = load('colorPendingOutbox');
+  const first = outbox.stageColorPending('owner', 'musicNote', 'note-a', 'red');
+  const reset = outbox.stageColorPending('owner', 'musicNote', 'note-a', 'gray');
+  const newest = outbox.stageColorPending('owner', 'musicNote', 'note-a', 'red');
+  assert.equal(outbox.acknowledgeColorPending('owner', 'musicNote', first), false);
+  assert.equal(outbox.acknowledgeColorPending('owner', 'musicNote', reset), false);
+  assert.equal(load('colorPendingOutbox').readColorPending('owner', 'musicNote', 'note-a').token, newest.token);
+  assert.equal(outbox.readColorPending('other', 'musicNote', 'note-a'), null);
+  assert.equal(outbox.acknowledgeColorPending('owner', 'musicNote', newest), true);
+  assert.equal(outbox.listColorPending('owner', 'musicNote').length, 0);
+
+  const receipts = load('libraryColorReceipts');
+  const key = 'workspace:colorTags:track-a:0';
+  receipts.rememberLibraryColorReceipts('owner', 20, [{ key, scope: 'workspace', color: 'gray' }], 'remote');
+  receipts.rememberLibraryColorReceipts('owner', 19, [{ key, scope: 'workspace', color: 'red' }], 'remote');
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [{ id: 'track-a' }]).length, 0);
+  assert.equal(receipts.readLibraryColorReceipts('owner')[key].color, 'gray');
+  assert.equal(receipts.readLibraryColorReceipts('other')[key], undefined);
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [{ id: 'track-a', colorTags: { 0: null } }])[0], key);
+  assert.equal(receipts.readLibraryColorReceipts('owner')[key], undefined);
+
+  const events = [];
+  const recovery = load('colorLocalRecovery', {
+    window: { dispatchEvent: (event) => events.push(event) },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+  });
+  localStorage.setItem('soridraw.favoriteColorTags.owner', JSON.stringify({ 'note-a': 'gray' }));
+  assert.equal(recovery.applyInspectedColorsToDevice('owner', 'soridraw.favoriteColorTags', {
+    'note-a': 'red', 'note-b': 'blue', rejected: 'invalid',
+  }), 1);
+  assert.deepEqual(JSON.parse(localStorage.getItem('soridraw.favoriteColorTags.owner')), {
+    'note-a': 'gray', 'note-b': 'blue',
+  });
+  assert.equal(events[0].detail.uid, 'owner');
+  assert.equal(localStorage.getItem('soridraw.favoriteColorTags.other'), null);
+});
+
+test('Music Note and Library preserve device colors when an old Catalog omits color fields', () => {
+  const favorite = source('src/pages/FavoritesPage.tsx');
+  const library = source('src/pages/SunoLibraryPage.tsx');
+  const getNote = runInNewContext(transpile(favorite.slice(
+    favorite.indexOf('  const getFavoriteColorValue'),
+    favorite.indexOf('  const getFavoriteColorHex'),
+  )) + '\ngetFavoriteColorValue;', {
+    favoriteColorMap: { 'note-a': 'blue' },
+    FAVORITE_COLOR_OPTIONS: ['gray', 'blue', 'red'].map((value) => ({ value })),
+    favoriteLocalColorHoldRef: { current: new Map() },
+    favoriteRemoteColorRef: { current: new Map() },
+    pendingFavoriteColorIdsRef: { current: new Set() },
+  });
+  assert.equal(getNote({ id: 'note-a' }), 'blue');
+  assert.equal(getNote({ id: 'note-a', favoriteColorTag: null, colorTag: 'red' }), 'gray');
+  assert.equal(getNote({ id: 'note-a', colorTag: 'red' }), 'red');
+
+  const getWorkspace = runInNewContext(transpile(library.slice(
+    library.indexOf('  const getWorkspaceItemColor'),
+    library.indexOf('  const isWorkspaceItemVisible'),
+  )) + '\ngetWorkspaceItemColor;', {
+    getWorkspaceColorField: () => 'colorTags',
+    getWorkspaceColorKey: () => 'workspace:colorTags:track-a:0',
+    workspaceLocalColorMap: { 'workspace:colorTags:track-a:0': 'blue' },
+    workspaceLocalColorHoldRef: { current: new Map() },
+    remoteWorkspaceColorRef: { current: new Map() },
+    pendingWorkspaceColorKeysRef: { current: new Set() },
+  });
+  assert.equal(getWorkspace({ id: 'track-a' }, 0), 'blue');
+  assert.equal(getWorkspace({ id: 'track-a', colorTags: { 0: null } }, 0), 'gray');
+  assert.equal(getWorkspace({ id: 'track-a', colorTags: { 0: 'red' } }, 0), 'red');
+});
+
+test('Color preview batches changed rows on the existing account path without leaking another account', async () => {
+  const service = source('src/services/userDomainSyncService.ts');
+  const block = service.slice(service.indexOf('export const COLOR_SELECTION_SYNC_EVENT'),
+    service.indexOf('const RECENT_SONGS_SYNC_EVENT')).replaceAll('export ', '');
+  const signals = [];
+  const auth = { currentUser: { uid: 'owner' } };
+  const publish = runInNewContext(transpile(block) + '\npublishColorSelectionPreview;', {
+    auth, realtimeDb: {}, MAX_SYNC_ITEM_JSON_CHARS: 24_000,
+    ref: (_db, path) => path,
+    getDeviceId: () => 'fixture-device',
+    runTransaction: async (path, mutate) => {
+      assert.equal(path, 'userSync/owner/musicNote');
+      signals.push(mutate(signals.at(-1)));
+    },
+  });
+  const changes = Array.from({ length: 32 }, (_, i) => ({ scope: 'musicNote', key: 'note-' + i, color: 'purple' }));
+  await publish('other', changes);
+  assert.equal(signals.length, 0);
+  await publish('owner', [...changes, { scope: 'invalid', key: 'bad', color: 'red' }]);
+  assert.deepEqual(signals.map((signal) => signal.affectedCount), [30, 2]);
+  assert.ok(signals[1].version > signals[0].version);
+  assert.deepEqual(signals.flatMap((signal) => JSON.parse(signal.itemJson).changes), changes);
+});

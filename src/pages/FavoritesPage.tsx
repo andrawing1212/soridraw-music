@@ -1,8 +1,12 @@
+import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
+import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
 import { projectLyricCues, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import {
   MUSIC_NOTE_SYNC_EVENT,
+  COLOR_SELECTION_SYNC_EVENT,
+  publishColorSelectionPreview,
   publishMusicNoteDetailPreviewDelta,
   publishMusicNoteStructureDelta,
   publishMusicNoteSunoMediaDelta,
@@ -77,7 +81,6 @@ import { twMerge } from 'tailwind-merge';
 import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
-import { updatePlaylistItemColor } from '../services/playlistService';
 import { favoritesStore } from '../hooks/useFavoritesStore';
 import {
   getExploreMusicNotePublicationState,
@@ -2139,17 +2142,21 @@ updates: draft.updates,
   }, [user?.uid]);
   const [favoriteContextMenuPosition, setFavoriteContextMenuPosition] = useState<{ songId: string; top: number; left: number } | null>(null);
   const [favoriteColorMap, setFavoriteColorMap] = useState<Record<string, string>>({});
+  const [favoriteColorHydratedUid, setFavoriteColorHydratedUid] = useState<string | null>(null);
   const [activeFavoriteColorMenuId, setActiveFavoriteColorMenuId] = useState<string | null>(null);
   const [favoriteColorFilter, setFavoriteColorFilter] = useState<string>('all');
   const [, setFavoriteColorSyncTick] = useState(0);
   const [isFavoriteAdminUser, setIsFavoriteAdminUser] = useState(false);
   const [favoriteUserProfile, setFavoriteUserProfile] = useState<any | null>(null);
-  const lastFavoriteServerColorMapRef = useRef<Record<string, string>>({});
   const favoriteColorMapRef = useRef<Record<string, string>>({});
   const favoriteColorBaselineRef = useRef<string>('{}');
   const favoriteColorDirtyRef = useRef(false);
   const pendingFavoriteColorIdsRef = useRef<Set<string>>(new Set());
   const favoriteColorsAutoSyncingRef = useRef(false);
+  const favoriteColorAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const favoriteColorAutoRetryRef = useRef(0);
+  const favoriteRemoteColorRef = useRef<Map<string,{color:string;version:number}>>(new Map());
+  const favoriteLocalColorHoldRef = useRef<Map<string,string>>(new Map());
   const favoritesRef = useRef<any[]>(favorites || []);
   const favoriteUserRef = useRef<User | null>(user);
   const [lastSelectionAction, setLastSelectionAction] = useState<'none' | 'lock' | 'unlock'>('none');
@@ -2236,7 +2243,27 @@ updates: draft.updates,
   const FAVORITE_COLOR_FILTER_OPTIONS = FAVORITE_COLOR_OPTIONS.filter((color) => color.value !== 'orange');
 
   const getFavoriteColorValue = (song: any): string => {
-    return favoriteColorMap[song?.id] || song?.favoriteColorTag || song?.colorTag || 'gray';
+    // A deliberate unsaved click wins locally. Otherwise canonical values,
+    // including a deliberate server gray/null reset, win over old device maps.
+    const local = favoriteColorMap[song?.id];
+    const isValid = (value: unknown) => FAVORITE_COLOR_OPTIONS.some(option => option.value === value);
+    // A just-selected color must survive its async ACK and stale list snapshots.
+    // A NEWER inbound click replaces this local hold; an older inbound click
+    // is cleared by a later explicit local click.
+    const id = String(song?.id || '');
+    const hold = favoriteLocalColorHoldRef.current.get(id);
+    if (hold && isValid(hold)) return hold;
+    const remote = favoriteRemoteColorRef.current.get(id);
+    if (remote && isValid(remote.color)) return remote.color;
+    if (pendingFavoriteColorIdsRef.current.has(id) && isValid(local)) return local;
+    if (song && Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag')) {
+      return isValid(song.favoriteColorTag) ? song.favoriteColorTag : 'gray';
+    }
+    if (song && Object.prototype.hasOwnProperty.call(song, 'colorTag')) {
+      return isValid(song.colorTag) ? song.colorTag : 'gray';
+    }
+    const legacy = [song?.favoriteColor, song?.noteColor, song?.color].find(isValid);
+    return (legacy as string | undefined) || (isValid(local) ? local : 'gray');
   };
 
   const getFavoriteColorHex = (songId: string, song?: any) => {
@@ -3686,95 +3713,96 @@ updates: draft.updates,
       console.warn('color map save failed', error);
     }
   };
-  const getUnifiedColorSyncDescription = () => `색상 변경사항은 이 페이지를 나갈 때 1회 자동 저장됩니다.
-페이지 안에서는 로컬 상태만 바뀌며, 변경이 없으면 저장하지 않습니다.
-필요하면 이 버튼으로 즉시 저장할 수 있습니다.`;
+  const getUnifiedColorSyncDescription = () => `색상 선택 즉시 기기 간 알림과 자동 저장이 시작됩니다.
+저장이 끝나기 전에 앱을 닫으면 다음 실행 때 미완료 변경을 다시 처리합니다.
+필요하면 이 버튼으로 저장을 다시 시도할 수 있습니다.`;
 
   const handleSyncFavoriteColors = async () => {
     if (!user) {
       showFavoriteToast('로그인이 필요합니다.');
       return;
     }
-    const count = getFavoriteColorSyncCount();
-    if (!isFavoriteAdminUser && count >= 5) {
+    if (!isFavoriteAdminUser && getFavoriteColorSyncCount() >= 5) {
       showFavoriteToast('오늘 색상 동기화 횟수를 모두 사용했습니다. 내일 다시 동기화됩니다.');
       return;
     }
-
-    const existingIds = new Set(activeFavoriteSource.map(song => song.id));
-    const favoriteMap = { ...readLocalColorMap('soridraw.favoriteColorTags'), ...favoriteColorMap };
-    const workspaceMap = readLocalColorMap('soridraw.library.workspaceColorTags');
-    const playlistMap = readLocalColorMap('soridraw.library.playlistColorTags');
-
-    const favoriteEntries = Object.entries(favoriteMap).filter(([id]) => existingIds.has(id));
-    const workspaceEntries = Object.entries(workspaceMap);
-    const playlistEntries = Object.entries(playlistMap);
-
-    if (favoriteEntries.length === 0 && workspaceEntries.length === 0 && playlistEntries.length === 0) {
+    if (!pendingFavoriteColorIdsRef.current.size) {
       showFavoriteToast('동기화할 색상 변경 내역이 없습니다.');
       return;
     }
-
-    try {
-      await Promise.all(favoriteEntries.map(([id, color]) => updateFavorite(id, { favoriteColorTag: color === 'gray' ? null : color } as any)));
-
-      for (const [key, color] of workspaceEntries) {
-        const [, colorField, trackId, idx] = key.split(':');
-        if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) continue;
-        await updateDoc(doc(db, 'suno_tracks', user.uid, 'tracks', trackId), {
-          [`${colorField}.${idx}`]: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        });
-      }
-
-      for (const [key, color] of playlistEntries) {
-        const [, playlistId, itemId] = key.split(':');
-        if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') continue;
-        await updatePlaylistItemColor(user.uid, playlistId, itemId, color === 'gray' ? null : color);
-      }
-
-      markFavoriteColorSynced();
-      showFavoriteToast(`색상 설정을 동기화했습니다. 오늘 남은 횟수: ${isFavoriteAdminUser ? '무제한' : `${Math.max(0, 5 - getFavoriteColorSyncCount())}회`}`);
-    } catch (error) {
-      console.error('unified color sync failed', error);
-      showFavoriteToast('색상 동기화에 실패했습니다.');
-    }
+    favoriteColorAutoRetryRef.current = 0;
+    await syncFavoriteColorsOnExit(false);
   };
 
+  const scheduleFavoriteColorAutoSave = (delayMs = 220): void => {
+    if (favoriteColorAutoSaveTimerRef.current) clearTimeout(favoriteColorAutoSaveTimerRef.current);
+    favoriteColorAutoSaveTimerRef.current = setTimeout(() => {
+      favoriteColorAutoSaveTimerRef.current = null;
+      void syncFavoriteColorsOnExit(true);
+    }, delayMs);
+  };
 
   const syncFavoriteColorsOnExit = async (silent = true) => {
     const currentUser = favoriteUserRef.current;
-    if (!currentUser || favoriteColorsAutoSyncingRef.current) return;
+    if (!currentUser || auth.currentUser?.uid !== currentUser.uid || favoriteColorsAutoSyncingRef.current) return;
 
-    // Page entry/exit, server hydration and cache restoration must never write.
-    // Only explicit color clicks are eligible for an exit sync.
+    // Only explicit color clicks or their durable startup recovery may write.
+    // Page hydration and unchanged route entry remain zero-write.
     if (!favoriteColorDirtyRef.current) return;
 
     const currentMap = favoriteColorMapRef.current || {};
-    const currentSerialized = serializeColorMap(currentMap);
     const existingIds = new Set((favoritesRef.current || []).map(song => song?.id).filter(Boolean));
-    const entries: [string, string][] = Array.from(pendingFavoriteColorIdsRef.current)
-      .filter((id) => existingIds.has(id))
-      .map((id): [string, string] => [id, currentMap[id] || 'gray']);
+    const entries = Array.from(pendingFavoriteColorIdsRef.current)
+      .filter(id => existingIds.has(id))
+      .map(id => ({ id, color: currentMap[id] || 'gray',
+        pending: readColorPending(currentUser.uid, 'musicNote', id) }));
     if (entries.length === 0) return;
 
     favoriteColorsAutoSyncingRef.current = true;
+    let failed = false;
     try {
-      await Promise.all(entries.map(([id, color]) => updateFavorite(id, { favoriteColorTag: color === 'gray' ? null : color } as any)));
-      pendingFavoriteColorIdsRef.current.clear();
-      favoriteColorBaselineRef.current = currentSerialized;
-      favoriteColorDirtyRef.current = false;
-      if (!silent) showFavoriteToast('색상 변경사항을 저장했습니다.');
-    } catch (error) {
-      console.error('favorite color exit sync failed', error);
-      if (!silent) showFavoriteToast('색상 변경사항 저장에 실패했습니다.');
+      // Each successful row ACK is independent. An old response cannot clear
+      // a newer click on the same song (including red -> gray -> red).
+      for (const entry of entries) {
+        if (auth.currentUser?.uid !== currentUser.uid) return;
+        if (entry.pending && readColorPending(currentUser.uid, 'musicNote', entry.id)?.token !== entry.pending.token) continue;
+        try {
+          await updateFavorite(entry.id, { favoriteColorTag: entry.color === 'gray' ? null : entry.color } as any);
+          if (auth.currentUser?.uid !== currentUser.uid) return;
+          if (favoriteColorMapRef.current[entry.id] === entry.color
+            && (!entry.pending || readColorPending(currentUser.uid, 'musicNote', entry.id)?.token === entry.pending.token)) {
+            pendingFavoriteColorIdsRef.current.delete(entry.id);
+            if (entry.pending) acknowledgeColorPending(currentUser.uid, 'musicNote', entry.pending);
+          }
+        } catch (error) {
+          failed = true;
+          console.warn('favorite color write retained for retry', entry.id, error);
+        }
+      }
+      favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+      if (!favoriteColorDirtyRef.current) {
+        favoriteColorBaselineRef.current = serializeColorMap(favoriteColorMapRef.current);
+      }
+      if (!silent && !failed) markFavoriteColorSynced();
+      if (!silent) showFavoriteToast(failed ? '색상 변경사항 저장에 실패했습니다.' : '색상 변경사항을 저장했습니다.');
     } finally {
       favoriteColorsAutoSyncingRef.current = false;
+      if (auth.currentUser?.uid === currentUser.uid && failed && favoriteColorDirtyRef.current && favoriteColorAutoRetryRef.current < 2) {
+        favoriteColorAutoRetryRef.current += 1;
+        scheduleFavoriteColorAutoSave(favoriteColorAutoRetryRef.current === 1 ? 3000 : 12000);
+      } else if (auth.currentUser?.uid === currentUser.uid && !failed && favoriteColorDirtyRef.current) {
+        // A newer click occurred while the previous write was in flight.
+        scheduleFavoriteColorAutoSave();
+      } else if (!favoriteColorDirtyRef.current) {
+        favoriteColorAutoRetryRef.current = 0;
+      }
     }
   };
 
   useEffect(() => {
     return () => {
+      if (favoriteColorAutoSaveTimerRef.current) clearTimeout(favoriteColorAutoSaveTimerRef.current);
+      favoriteColorAutoSaveTimerRef.current = null;
       void syncFavoriteColorsOnExit(true);
     };
   }, [user?.uid]);
@@ -3906,75 +3934,116 @@ updates: draft.updates,
   useEffect(() => {
     try {
       const loaded = readLocalColorMap('soridraw.favoriteColorTags');
-      setFavoriteColorMap(loaded);
-      favoriteColorMapRef.current = loaded;
-      favoriteColorBaselineRef.current = serializeColorMap(loaded);
+      const next = { ...loaded };
       pendingFavoriteColorIdsRef.current.clear();
-      favoriteColorDirtyRef.current = false;
+      favoriteRemoteColorRef.current.clear();
+      favoriteLocalColorHoldRef.current.clear();
+      for (const entry of user?.uid ? listColorPending(user.uid, 'musicNote') : []) {
+        pendingFavoriteColorIdsRef.current.add(entry.key);
+        next[entry.key] = entry.color;
+      }
+      setFavoriteColorMap(next);
+      favoriteColorMapRef.current = next;
+      favoriteColorBaselineRef.current = serializeColorMap(loaded);
+      favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+      setFavoriteColorHydratedUid(user?.uid || 'anonymous');
     } catch (error) {
       console.warn('favorite color map load failed', error);
     }
   }, [user?.uid]);
 
   useEffect(() => {
-    writeLocalColorMap('soridraw.favoriteColorTags', favoriteColorMap);
-  }, [favoriteColorMap, user?.uid]);
+    if (!user?.uid || favoriteColorHydratedUid !== user.uid
+      || pendingFavoriteColorIdsRef.current.size === 0 || favorites.length === 0) return;
+    const activeIds = new Set(favorites.map(song => String(song?.id || '')));
+    if ([...pendingFavoriteColorIdsRef.current].some(id => activeIds.has(id))) {
+      scheduleFavoriteColorAutoSave(450);
+    }
+  }, [user?.uid, favoriteColorHydratedUid, favorites]);
 
   useEffect(() => {
-    const serverMap: Record<string, string> = {};
+    const onRemoteColor = (event: Event) => {
+      const detail = (event as CustomEvent<{uid?:string;version?:number;changes?:Array<{scope:string;key:string;color:string}>}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid || !Array.isArray(detail.changes)) return;
+      const version = Number(detail.version || 0);
+      const accepted = detail.changes.filter(c => c.scope === 'musicNote'
+        && c.key && !pendingFavoriteColorIdsRef.current.has(c.key) && FAVORITE_COLOR_OPTIONS.some(option => option.value === c.color)
+        && version > Number(favoriteRemoteColorRef.current.get(c.key)?.version || 0));
+      if (!accepted.length) return;
+      const next = { ...favoriteColorMapRef.current };
+      for (const change of accepted) {
+        favoriteLocalColorHoldRef.current.delete(change.key);
+        favoriteRemoteColorRef.current.set(change.key, {color:change.color,version});
+        next[change.key] = change.color;
+      }
+      favoriteColorMapRef.current = next;
+      setFavoriteColorMap(next);
+      // The live selection stays visible until superseded by an explicit
+      // click, not until an arbitrary two-minute timeout. Cache hydration
+      // must never resurrect a stale color while the page remains open.
+      // Remote visual state is not a new local Firestore mutation.
+    };
+    window.addEventListener(COLOR_SELECTION_SYNC_EVENT, onRemoteColor as EventListener);
+    return () => window.removeEventListener(COLOR_SELECTION_SYNC_EVENT, onRemoteColor as EventListener);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    // Never write the initial empty React state over an existing device map
+    // before that account's scoped map has been hydrated.
+    if (favoriteColorHydratedUid !== (user?.uid || 'anonymous')) return;
+    writeLocalColorMap('soridraw.favoriteColorTags', favoriteColorMap);
+  }, [favoriteColorMap, favoriteColorHydratedUid, user?.uid]);
+
+  useEffect(() => {
+    const applyRecoveredColors = (event: Event) => {
+      const detail = (event as CustomEvent<{uid?:string; baseKey?:string}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid
+        || detail.baseKey !== 'soridraw.favoriteColorTags') return;
+      const recovered = readLocalColorMap('soridraw.favoriteColorTags');
+      setFavoriteColorMap(previous => {
+        let next: Record<string,string> | null = null;
+        for (const [id, color] of Object.entries(recovered)) {
+          if (pendingFavoriteColorIdsRef.current.has(id) ||
+            !FAVORITE_COLOR_OPTIONS.some(option => option.value === color) ||
+            Object.prototype.hasOwnProperty.call(previous, id)) continue;
+          if (!next) next = { ...previous };
+          next[id] = color;
+        }
+        return next || previous;
+      });
+    };
+    window.addEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+    return () => window.removeEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    // Absence of a color field in a legacy/R2 Catalog summary is NOT the same
+    // as an explicit server-side gray reset. Never erase a device's surviving
+    // color merely because a projected row omitted the canonical color field.
+    const authoritative = new Map<string, string>();
     for (const song of favorites || []) {
-      if (!song?.id) continue;
-      const rawColor = song.favoriteColorTag || song.colorTag || null;
-      if (rawColor && rawColor !== 'gray') serverMap[song.id] = rawColor;
+      const id = String(song?.id || '').trim();
+      if (!id) continue;
+      const hasModern = Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag');
+      const hasAlias = Object.prototype.hasOwnProperty.call(song, 'colorTag');
+      if (!hasModern && !hasAlias) continue;
+      const value = hasModern ? song.favoriteColorTag : song.colorTag;
+      authoritative.set(id, FAVORITE_COLOR_OPTIONS.some(option => option.value === value)
+        ? String(value) : 'gray');
     }
-
-    const previous = lastFavoriteServerColorMapRef.current || {};
-    const allIds = new Set([...Object.keys(previous), ...Object.keys(serverMap)]);
-    if (allIds.size === 0) {
-      lastFavoriteServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    if (favoriteColorDirtyRef.current) {
-      lastFavoriteServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    let changed = false;
-    setFavoriteColorMap((prev) => {
-      const next = { ...prev };
-      for (const id of allIds) {
-        const before = previous[id] || 'gray';
-        const current = serverMap[id] || 'gray';
-        if (before !== current) {
-          changed = true;
-          if (current === 'gray') delete next[id];
-          else next[id] = current;
-        }
+    if (authoritative.size === 0 || favoriteColorDirtyRef.current) return;
+    setFavoriteColorMap(prev => {
+      let next: Record<string, string> | null = null;
+      for (const [id, current] of authoritative) {
+        if (pendingFavoriteColorIdsRef.current.has(id)) continue;
+        const old = prev[id] || 'gray';
+        if (old === current) continue;
+        if (!next) next = { ...prev };
+        if (current === 'gray') delete next[id];
+        else next[id] = current;
       }
-      return changed ? next : prev;
+      return next || prev;
     });
-
-    if (changed) {
-      try {
-        const merged = { ...readLocalColorMap('soridraw.favoriteColorTags') };
-        for (const id of allIds) {
-          const before = previous[id] || 'gray';
-          const current = serverMap[id] || 'gray';
-          if (before !== current) {
-            if (current === 'gray') delete merged[id];
-            else merged[id] = current;
-          }
-        }
-        writeLocalColorMap('soridraw.favoriteColorTags', merged);
-        favoriteColorMapRef.current = merged;
-        favoriteColorBaselineRef.current = serializeColorMap(merged);
-        favoriteColorDirtyRef.current = false;
-      } catch (error) {
-        console.warn('favorite server color merge failed', error);
-      }
-    }
-    lastFavoriteServerColorMapRef.current = serverMap;
   }, [favorites]);
 
   useEffect(() => {
@@ -5677,15 +5746,27 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       ? selectedSongIds
       : [song.id];
 
-    targetIds.forEach((id) => { if (id) pendingFavoriteColorIdsRef.current.add(id); });
-    setFavoriteColorMap(prev => {
-      const next = { ...prev };
-      targetIds.forEach(id => { next[id] = color; });
-      writeLocalColorMap('soridraw.favoriteColorTags', next);
-      favoriteColorMapRef.current = next;
-      favoriteColorDirtyRef.current = serializeColorMap(next) !== favoriteColorBaselineRef.current;
-      return next;
+    const next = { ...favoriteColorMapRef.current };
+    const changes: Array<{scope:'musicNote';key:string;color:'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}> = [];
+    targetIds.forEach(id => {
+      if (!id) return;
+      pendingFavoriteColorIdsRef.current.add(id);
+      next[id] = color;
+      favoriteRemoteColorRef.current.delete(id);
+      favoriteLocalColorHoldRef.current.set(id, color);
+      if (user?.uid) stageColorPending(user.uid, 'musicNote', id, color);
+      changes.push({scope:'musicNote',key:id,color:color as (typeof changes)[number]['color']});
     });
+    favoriteColorMapRef.current = next;
+    setFavoriteColorMap(next);
+    writeLocalColorMap('soridraw.favoriteColorTags', next);
+    favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+    favoriteColorAutoRetryRef.current = 0;
+    if (user?.uid && changes.length) {
+      void publishColorSelectionPreview(user.uid, changes).catch(error =>
+        console.warn('[color] Music Note live preview deferred until canonical sync', error));
+      scheduleFavoriteColorAutoSave();
+    }
 
     setActiveFavoriteColorMenuId(null);
     if (isSelectionMode) exitSelectionMode();

@@ -12015,6 +12015,8 @@ const toggleCycleVariantSelection = (
       await runV1MutationBoundary({
         domain: 'musicNote',
         operation: 'update',
+        colorCatalogChanged: Boolean(currentFavorite) && Object.keys(updates).length === 1
+          && Object.prototype.hasOwnProperty.call(updates, 'favoriteColorTag'),
         uid: user?.uid || currentFavorite?.uid || '',
         documentIds: [id],
         affectedCount: 1,

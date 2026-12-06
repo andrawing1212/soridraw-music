@@ -1,8 +1,10 @@
+import { rememberLibraryColorReceipts } from '../lib/libraryColorReceipts';
+import { readColorPending } from '../lib/colorPendingOutbox';
 import { onAuthStateChanged } from 'firebase/auth';
 import { onValue, ref, runTransaction, set, type Unsubscribe } from 'firebase/database';
 import { auth, realtimeDb } from '../firebase';
 import { hasRecentSongsCacheRecoveryFence } from '../lib/recentSongsSyncGate';
-import { projectCatalogItemForSync, rememberMusicNoteMediaPreview, scheduleCatalogSnapshotPublishIfDirty } from '../lib/userDataEngine';
+import { projectCatalogItemForSync, readCatalogSnapshotFromLocalCache, rememberMusicNoteMediaPreview, scheduleCatalogSnapshotPublishIfDirty } from '../lib/userDataEngine';
 import {
   addV1MutationPostSuccessHook,
   type V1MutationBoundaryContext,
@@ -53,6 +55,50 @@ const RECENT_ACKNOWLEDGED_SIGNAL_BASE = 'soridraw_recent_songs_acknowledged_sign
 const RECENT_RETAINED_DRAFT_GAP_BASE_460 = 'soridraw_recent_retained_draft_gap_460';
 const RECENT_RETAINED_DRAFT_VERIFIED_BASE_460 = 'soridraw_recent_retained_draft_verified_460';
 export const MUSIC_NOTE_SYNC_EVENT = 'soridraw:music-note-sync-version';
+export const COLOR_SELECTION_SYNC_EVENT = 'soridraw:color-selection-live-v1';
+
+// Only exact user-clicked color fields travel in the already-authorized
+// UID-owned Music Note RTDB signal. This is visual preview, never a
+// canonical Firestore write or Catalog revision.
+export type ColorSelectionPreview = {
+  scope: 'musicNote' | 'workspace' | 'playlist';
+  key: string;
+  color: 'gray' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple';
+};
+const COLOR_SELECTION_VALUES = new Set(['gray','red','orange','yellow','green','blue','purple']);
+const validColorPreview = (v: any): v is ColorSelectionPreview =>
+  !!v && typeof v === 'object'
+  && ['musicNote','workspace','playlist'].includes(v.scope)
+  && typeof v.key === 'string' && v.key.length > 0 && v.key.length <= 350
+  && COLOR_SELECTION_VALUES.has(v.color);
+
+// One RTDB update per explicit click batch, no polling or Firestore read.
+// A closed browser may not finish network IO; canonical recovery uses the
+// independently durable per-UID color pending outbox.
+export const publishColorSelectionPreview = async (
+  uid: string, changes: ColorSelectionPreview[],
+): Promise<void> => {
+  const safeUid = String(uid || '').trim();
+  if (!safeUid || auth.currentUser?.uid !== safeUid || !Array.isArray(changes) || changes.length === 0) return;
+  const valid = changes.filter(validColorPreview);
+  if (!valid.length) return;
+  const location = ref(realtimeDb, 'userSync/' + safeUid + '/musicNote');
+  for (let offset = 0; offset < valid.length; offset += 30) {
+    if (auth.currentUser?.uid !== safeUid) return;
+    const batch = valid.slice(offset, offset + 30);
+    const itemJson = JSON.stringify({ __colorSelectionPreviewV1: true, changes: batch });
+    if (itemJson.length > MAX_SYNC_ITEM_JSON_CHARS) continue;
+    await runTransaction(location, current => {
+      const now = Date.now();
+      const version = Math.max(now, Math.floor(Number(current?.version || 0)) + 1);
+      return {
+        version, at: now, originDeviceId: getDeviceId('musicNote'),
+        operation: 'color-preview', affectedCount: batch.length, documentIds: [],
+        truncated: false, itemJson,
+      };
+    }, { applyLocally: true });
+  }
+};
 const RECENT_SONGS_SYNC_EVENT = 'soridraw:recent-songs-sync-version-v2';
 const MAX_DOCUMENT_IDS = 10;
 const MAX_SYNC_ITEM_JSON_CHARS = 24000;
@@ -854,6 +900,43 @@ const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomai
   if (typeof window === 'undefined') return;
 
   if (kind === 'musicNote') {
+    if (signal.operation === 'color-preview') {
+      // Preserve Music Note's proven behavior. Only Library scopes get a
+      // durable, UID-local receipt; it is never a canonical Firestore write.
+      if (signal.originDeviceId === getDeviceId('musicNote')) return;
+      try {
+        const raw = signal.itemJson ? JSON.parse(signal.itemJson) : null;
+        if (raw?.__colorSelectionPreviewV1 !== true || !Array.isArray(raw.changes)
+          || raw.changes.length < 1 || raw.changes.length > 30
+          || !raw.changes.every(validColorPreview)) return;
+        const libraryChanges=raw.changes.filter(
+          (change:ColorSelectionPreview)=>change.scope==='workspace'||change.scope==='playlist'
+        );
+        if(initialRetained){
+          // A retained signal is NOT automatically a fresh click. Only accept
+          // unseen Library changes when no unsaved local click conflicts and
+          // the already-cached canonical Catalog cannot prove a newer state.
+          const eligible=libraryChanges.filter(
+            (change:ColorSelectionPreview)=>!readColorPending(uid,change.scope as 'workspace'|'playlist',change.key)
+          );
+          if(!eligible.length)return;
+          void readCatalogSnapshotFromLocalCache('library',uid).then(cached=>{
+            if(cached && cached.revision>=signal.version)return;
+            const accepted=rememberLibraryColorReceipts(uid,signal.version,eligible,'remote');
+            if(accepted.length && typeof window!=='undefined')
+              window.dispatchEvent(new CustomEvent(COLOR_SELECTION_SYNC_EVENT,
+                {detail:{uid,version:signal.version,changes:accepted}}));
+          }).catch(()=>{});
+          return;
+        }
+        if(libraryChanges.length)
+          rememberLibraryColorReceipts(uid,signal.version,libraryChanges,'remote',true);
+        window.dispatchEvent(new CustomEvent(COLOR_SELECTION_SYNC_EVENT, {
+          detail:{uid,version:signal.version,changes:raw.changes},
+        }));
+      } catch {}
+      return;
+    }
     // app350 — persist only bounded media fields before the UI event. This is
     // device-local cache state (no Firestore/D1/RTDB write) and survives a PC
     // reload while the canonical Catalog catches up with the Detail draft.
@@ -954,9 +1037,12 @@ const startDomainSubscriptions = (uid: string) => {
   stopDomainSubscriptions();
   activeUid = safeUid;
 
+  let firstMusicNoteSnapshot = true;
   unsubscribeMusicNote = onValue(ref(realtimeDb, `userSync/${safeUid}/musicNote`), (snapshot) => {
+    const initialRetained = firstMusicNoteSnapshot;
+    firstMusicNoteSnapshot = false;
     const signal = normalizeSignal(snapshot.val());
-    if (signal) dispatchSignal(safeUid, 'musicNote', signal);
+    if (signal) dispatchSignal(safeUid, 'musicNote', signal, initialRetained);
   }, (error) => {
     console.warn('Music Note RTDB sync signal unavailable; Firestore fallback remains active.', error);
   });
@@ -1022,10 +1108,24 @@ export const stageCommittedMusicNoteMembershipDelta = (
   }
 };
 
+const stageCommittedMusicNoteColor = (context: Readonly<V1MutationBoundaryContext>): void => {
+  const id = context.documentIds?.[0];
+  if (context.domain !== 'musicNote' || context.operation !== 'update'
+    || !context.colorCatalogChanged || !context.uid || auth.currentUser?.uid !== context.uid
+    || !id || context.documentIds?.length !== 1) return;
+  const source = context.syncItem as Record<string, unknown> | undefined;
+  if (!source || source.uid !== context.uid || String(source.firestoreId || source.id) !== id) return;
+  const item = projectCatalogItemForSync('musicNote', source);
+  if (item) scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [item]);
+};
+
 addV1MutationPostSuccessHook(async (context, result) => {
   // Stage the exact confirmed rows synchronously, before RTDB awaits.
   // RTDB delivery failure must not suppress R2 canonical delivery.
-  try { stageCommittedMusicNoteMembershipDelta(context); }
+  try {
+    stageCommittedMusicNoteMembershipDelta(context);
+    stageCommittedMusicNoteColor(context);
+  }
   catch (error) { console.warn('Music Note exact Catalog stage deferred.', error); }
   await publishSignal(context, result);
 });

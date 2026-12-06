@@ -10,6 +10,7 @@ import {
   publishMusicNoteSaveStateDelta,
   publishMusicNoteHeartPreviewDelta,
   publishRecentSongEditPreviewDelta,
+  MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION,
   readPendingMusicNoteSyncSignal,
   readRecentSongsAcknowledgedSignalVersion,
   readRecentSongsPendingSignalVersion,
@@ -5336,22 +5337,37 @@ function App() {
   // workspace in the URL history only for user navigation while preserving
   // every existing split geometry/query option.
   const navigateStudioWorkspaceView = useCallback((view: StudioWorkspaceView) => {
-    const previousView = studioWorkspaceView;
-    selectStudioWorkspaceView(view);
-    if (previousView === view) return;
-    if (location.pathname !== '/studio' || readSoridrawDisplayMode() !== 'studio-black') return;
+    // The URL is the sole owner of in-Studio workspace navigation. Changing the
+    // page state before navigate() let the passive URL-sync effect see the OLD
+    // address and briefly restore the previous Result page, causing overlap.
+    if (location.pathname !== '/studio' || readSoridrawDisplayMode() !== 'studio-black') {
+      selectStudioWorkspaceView(view);
+      return;
+    }
 
     const nextParams = new URLSearchParams(location.search);
     if (nextParams.get('view') === view) return;
     nextParams.set('view', view);
     const query = nextParams.toString();
     navigate(`/studio${query ? `?${query}` : ''}`);
-  }, [location.pathname, location.search, navigate, selectStudioWorkspaceView, studioWorkspaceView]);
+  }, [location.pathname, location.search, navigate, selectStudioWorkspaceView]);
 
-  // Browser Back/Forward (including mouse thumb buttons) restores the exact
-  // split workspace represented by that history entry. /studio without an
-  // explicit view remains the canonical Create entry.
-  useEffect(() => {
+  // app441: After returning from Explore, the previous Studio state may still
+  // be present for the first render. The left rail alone must highlight the
+  // requested URL view immediately; the existing layout effect still owns the
+  // actual workspace transition. No pane/CSS/drag geometry is changed.
+  const studioRailActiveWorkspace: StudioWorkspaceView = (() => {
+    if (location.pathname !== '/studio' || readSoridrawDisplayMode() !== 'studio-black') return studioWorkspaceView;
+    const requestedView = new URLSearchParams(location.search).get('view');
+    return requestedView === 'recent' || requestedView === 'music-note' || requestedView === 'library'
+      ? requestedView
+      : 'create';
+  })();
+
+  // Browser Back/Forward and external Explore links resolve the URL before the
+  // first visible frame. Avoid a passive effect after paint and never compete
+  // with an in-flight route change from the Studio rail.
+  useLayoutEffect(() => {
     if (location.pathname !== '/studio' || readSoridrawDisplayMode() !== 'studio-black') return;
     const requestedView = new URLSearchParams(location.search).get('view');
     const nextView: StudioWorkspaceView = requestedView === 'recent'
@@ -10653,6 +10669,7 @@ const toggleCycleVariantSelection = (
 
     const uid = currentUser.uid;
     const normalizedOperation = String(operation || '').trim();
+    const isColorPreviewGap = normalizedOperation === MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION;
     const isHeartPreviewSave = normalizedOperation === 'heart-preview-save';
     const isHeartPreviewUnsave = normalizedOperation === 'heart-preview-unsave';
     const isHeartPreview = isHeartPreviewSave || isHeartPreviewUnsave;
@@ -10660,7 +10677,8 @@ const toggleCycleVariantSelection = (
     // 1010 — own-device canonical invalidation does not need a server delta query.
     // app290 heart preview is different: it is only a live UI signal and must not
     // advance the Firestore/catalog document version before the 30s batch commits.
-    if (originDeviceId && originDeviceId === getMusicNoteDeviceId()) {
+    if (originDeviceId && originDeviceId === getMusicNoteDeviceId()
+      && !isColorPreviewGap) {
       if (isHeartPreview) {
         const previewDocumentId = String((Array.isArray(documentIds) ? documentIds[0] : '') || '').trim();
         writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
@@ -10927,7 +10945,7 @@ const toggleCycleVariantSelection = (
     }
 
     if (musicNoteFreshBootstrapUids.has(uid)) {
-      writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
+      if (!isColorPreviewGap) writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
       writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
       return;
     }
@@ -10965,7 +10983,7 @@ const toggleCycleVariantSelection = (
       );
 
       if (snapshot.docs.length < FAVORITES_PAGE_SIZE || maxSeenVersion >= remoteVersion) {
-        writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
+        writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, isColorPreviewGap ? maxSeenVersion : remoteVersion);
         writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
       } else if (maxSeenVersion > localVersion) {
         writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, maxSeenVersion);
@@ -12026,6 +12044,8 @@ const toggleCycleVariantSelection = (
       await runV1MutationBoundary({
         domain: 'musicNote',
         operation: 'update',
+        colorCatalogChanged: Boolean(currentFavorite) && Object.keys(updates).length === 1
+          && Object.prototype.hasOwnProperty.call(updates, 'favoriteColorTag'),
         uid: user?.uid || currentFavorite?.uid || '',
         documentIds: [id],
         affectedCount: 1,
@@ -13801,6 +13821,9 @@ const unlockAllFavorites = async () => {
     setMaleCount(0);
     setFemaleCount(0);
     setVocalMembers([{ id: 'member_default_solo', gender: 'neutral', roles: ['main'] }]);
+    // Full reset must restore the default rap preference, not only the legacy boolean.
+    // The rapMode effect persists AUTO and keeps explicit OFF/ON until a full reset.
+    setRapMode('auto');
     setRapEnabled(false);
     setCustomStructure([]);
 
@@ -19193,7 +19216,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             compactMobileLayout={isStudioCompactMobileLayout}
             leftRail={
               <StudioLeftRail
-                activeWorkspace={studioWorkspaceView}
+                activeWorkspace={studioRailActiveWorkspace}
                 recentHistory={history}
                 onOpenRecentSong={openNotificationRecentSong}
                 onCreate={() => {

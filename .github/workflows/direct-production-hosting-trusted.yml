@@ -1,0 +1,93 @@
+name: Direct production Hosting trusted release
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Validate exact release request
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node -e 'const fs=require("fs"); const x=JSON.parse(fs.readFileSync(".deploy/production-hosting.trigger","utf8")); if(!/^[a-f0-9]{40}$/.test(x.source)||x.mode!=="hosting-only")process.exit(1)'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+      - name: Package static files only
+        run: |
+          set -euo pipefail
+          test -s dist/index.html
+          test -s dist/app-version.json
+          test -z "$(find dist -type l -print)"
+          tar -C dist -czf "$RUNNER_TEMP/hosting.tgz" .
+          sha256sum "$RUNNER_TEMP/hosting.tgz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: production-hosting-${{ github.sha }}
+          path: ${{ runner.temp }}/hosting.tgz
+          if-no-files-found: error
+          retention-days: 2
+  deploy:
+    needs: build
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: hosting-writer
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: production-hosting-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Prepare fixed Hosting configuration and deployment CLI before authentication
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release/dist"
+          tar -xzf "$RUNNER_TEMP/bundle/hosting.tgz" -C "$RUNNER_TEMP/release/dist"
+          test -s "$RUNNER_TEMP/release/dist/index.html"
+          test -z "$(find "$RUNNER_TEMP/release/dist" -type l -print)"
+          cat > "$RUNNER_TEMP/release/firebase.json" <<'JSON'
+          {"hosting":{"site":"soridraw","public":"dist","rewrites":[{"source":"**","destination":"/index.html"}],"headers":[{"source":"**","headers":[{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"Referrer-Policy","value":"strict-origin-when-cross-origin"},{"key":"Permissions-Policy","value":"camera=(), microphone=(), geolocation=()"},{"key":"X-Frame-Options","value":"SAMEORIGIN"}]}]}}
+          JSON
+          npm install --prefix "$RUNNER_TEMP/cli" firebase-tools@14.22.0 --no-audit --no-fund
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        id: auth
+        with:
+          workload_identity_provider: projects/450781969193/locations/global/workloadIdentityPools/soridraw-hosting-github/providers/app738-writer
+          service_account: soridraw-hosting-writer@soridraw.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 600s
+      - name: Capture rollback version and deploy production Hosting only
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          curl --fail --silent --show-error -H "Authorization: Bearer $ACCESS_TOKEN" https://firebasehosting.googleapis.com/v1beta1/sites/soridraw/channels/live > "$RUNNER_TEMP/before.json"
+          node -e 'const x=require(process.env.RUNNER_TEMP+"/before.json");if(!/^sites\/soridraw\/versions\/[a-zA-Z0-9_-]+$/.test(x.release?.version?.name||""))process.exit(1);console.log("Rollback version:",x.release.version.name)'
+          "$RUNNER_TEMP/cli/node_modules/.bin/firebase" deploy --only hosting --project soridraw --config firebase.json --non-interactive
+      - name: Verify public version and index bytes
+        run: |
+          set -euo pipefail
+          for host in soridraw.com soridraw.web.app; do
+            curl --retry 4 --retry-all-errors --fail --silent --show-error "https://$host/app-version.json?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-version"
+            cmp "$RUNNER_TEMP/release/dist/app-version.json" "$RUNNER_TEMP/live-version"
+            curl --retry 4 --retry-all-errors --fail --silent --show-error "https://$host/index.html?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-index"
+            cmp "$RUNNER_TEMP/release/dist/index.html" "$RUNNER_TEMP/live-index"
+          done

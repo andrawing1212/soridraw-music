@@ -14,4 +14,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: andrawing1212/soridraw-music/.github/workflows/direct-production-hosting-trusted.yml@0b01627ba18d39508aa7f53dc88a72359c55e961
+    uses: andrawing1212/soridraw-music/.github/workflows/direct-production-hosting-trusted.yml@9f095e9ffc83e4bb64b4662edf5cc0919cf0f172

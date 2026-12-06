@@ -1,4 +1,8 @@
-import { runV1MutationBoundary } from '../data/v1MutationBoundary';
+import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
+import { readLibraryColorReceipts, rememberLibraryColorReceipts, LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT } from '../lib/libraryColorReceipts';
+import { confirmMatchingLibraryWorkspaceReceipts, confirmMatchingLibraryPlaylistReceipts } from '../lib/libraryColorReceipts';
+import { COLOR_SELECTION_SYNC_EVENT, publishColorSelectionPreview, type ColorSelectionPreview } from '../services/userDomainSyncService';
+import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useDeferredValue } from 'react';
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
@@ -851,20 +855,21 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const deferredPlaylistSearchTerm = useDeferredValue(playlistSearchTerm);
   const [workspaceColorFilter, setWorkspaceColorFilter] = useState<string>('all');
   const [workspaceLocalColorMap, setWorkspaceLocalColorMap] = useState<Record<string, string>>({});
+  const [libraryColorHydratedUid, setLibraryColorHydratedUid] = useState<string | null>(null);
   const [playlistLocalColorMap, setPlaylistLocalColorMap] = useState<Record<string, string>>({});
-  const [, setLibraryColorSyncTick] = useState(0);
+  const [libraryColorSyncTick, setLibraryColorSyncTick] = useState(0);
   const [isLibraryAdminUser, setIsLibraryAdminUser] = useState(false);
-  const lastWorkspaceServerColorMapRef = React.useRef<Record<string, string>>({});
-  const lastPlaylistServerColorMapRef = React.useRef<Record<string, string>>({});
   const pendingWorkspaceColorKeysRef = React.useRef<Set<string>>(new Set());
   const pendingPlaylistColorKeysRef = React.useRef<Set<string>>(new Set());
   const workspaceLocalColorMapRef = React.useRef<Record<string, string>>({});
   const playlistLocalColorMapRef = React.useRef<Record<string, string>>({});
-  const workspaceColorBaselineRef = React.useRef<string>('{}');
-  const playlistColorBaselineRef = React.useRef<string>('{}');
-  const workspaceColorDirtyRef = React.useRef(false);
-  const playlistColorDirtyRef = React.useRef(false);
   const libraryColorsAutoSyncingRef = React.useRef(false);
+  const libraryColorAutoSaveTimerRef = React.useRef<ReturnType<typeof setTimeout>|null>(null);
+  const libraryColorAutoRetryRef = React.useRef(0);
+  const remoteWorkspaceColorRef = React.useRef<Map<string,{color:string;version:number}>>(new Map());
+  const remotePlaylistColorRef = React.useRef<Map<string,{color:string;version:number}>>(new Map());
+  const workspaceLocalColorHoldRef = React.useRef<Map<string,string>>(new Map());
+  const playlistLocalColorHoldRef = React.useRef<Map<string,string>>(new Map());
   const libraryUserRef = React.useRef(user);
   
   const [likesCache, setLikesCache] = useState<Record<string, { likeCount: number, likedByMe: boolean }>>({});
@@ -961,20 +966,45 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     try {
       const loadedWorkspaceMap = readLocalColorMap('soridraw.library.workspaceColorTags');
       const loadedPlaylistMap = readLocalColorMap('soridraw.library.playlistColorTags');
-      setWorkspaceLocalColorMap(loadedWorkspaceMap);
-      setPlaylistLocalColorMap(loadedPlaylistMap);
-      workspaceLocalColorMapRef.current = loadedWorkspaceMap;
-      playlistLocalColorMapRef.current = loadedPlaylistMap;
-      workspaceColorBaselineRef.current = serializeColorMap(loadedWorkspaceMap);
-      playlistColorBaselineRef.current = serializeColorMap(loadedPlaylistMap);
+      const workspaceNext = { ...loadedWorkspaceMap };
+      const playlistNext = { ...loadedPlaylistMap };
       pendingWorkspaceColorKeysRef.current.clear();
       pendingPlaylistColorKeysRef.current.clear();
-      workspaceColorDirtyRef.current = false;
-      playlistColorDirtyRef.current = false;
+      remoteWorkspaceColorRef.current.clear();
+      remotePlaylistColorRef.current.clear();
+      workspaceLocalColorHoldRef.current.clear();
+      playlistLocalColorHoldRef.current.clear();
+      // Rehydrate only explicit per-UID color receipts, never a guessed gray
+      // from a missing old Catalog field or the cumulative CACHE LIVE counter.
+      const receipts=readLibraryColorReceipts(user?.uid||'');
+      for(const [key,receipt] of Object.entries(receipts)){
+        if(key.startsWith('workspace:')){
+          remoteWorkspaceColorRef.current.set(key,{color:receipt.color,version:receipt.source==='local'?0:receipt.version});
+          workspaceNext[key]=receipt.color;
+        }else if(key.startsWith('playlist:')){
+          remotePlaylistColorRef.current.set(key,{color:receipt.color,version:receipt.source==='local'?0:receipt.version});
+          playlistNext[key]=receipt.color;
+        }
+      }
+      for (const entry of user?.uid ? listColorPending(user.uid, 'workspace') : []) {
+        pendingWorkspaceColorKeysRef.current.add(entry.key);
+        workspaceNext[entry.key] = entry.color;
+        workspaceLocalColorHoldRef.current.set(entry.key,entry.color);
+      }
+      for (const entry of user?.uid ? listColorPending(user.uid, 'playlist') : []) {
+        pendingPlaylistColorKeysRef.current.add(entry.key);
+        playlistNext[entry.key] = entry.color;
+        playlistLocalColorHoldRef.current.set(entry.key,entry.color);
+      }
+      setWorkspaceLocalColorMap(workspaceNext);
+      setPlaylistLocalColorMap(playlistNext);
+      workspaceLocalColorMapRef.current = workspaceNext;
+      playlistLocalColorMapRef.current = playlistNext;
+      setLibraryColorHydratedUid(user?.uid || 'anonymous');
     } catch (error) {
       console.warn('load library color map failed:', error);
     }
@@ -992,159 +1022,172 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     libraryUserRef.current = user;
   }, [user]);
 
+  // Live color is a UID-owned RTDB preview, not an additional canonical write.
+  useEffect(() => {
+    const onRemoteColor = (event: Event) => {
+      const detail=(event as CustomEvent<{uid?:string;version?:number;changes?:Array<{scope:string;key:string;color:string}>}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid || !Array.isArray(detail.changes)) return;
+      const version=Number(detail.version||0);
+      const workspace={...workspaceLocalColorMapRef.current};
+      const playlist={...playlistLocalColorMapRef.current};
+      let workspaceChanged=false, playlistChanged=false;
+      for (const change of detail.changes) {
+        if (!change.key || !COLOR_OPTIONS.some(c=>c.value===change.color)) continue;
+        if (change.scope==='workspace' && !pendingWorkspaceColorKeysRef.current.has(change.key)
+          && version>Number(remoteWorkspaceColorRef.current.get(change.key)?.version||0)) {
+          workspaceLocalColorHoldRef.current.delete(change.key);
+          remoteWorkspaceColorRef.current.set(change.key,{color:change.color,version});
+          workspace[change.key]=change.color;
+          workspaceChanged=true;
+        }
+        if (change.scope==='playlist' && !pendingPlaylistColorKeysRef.current.has(change.key)
+          && version>Number(remotePlaylistColorRef.current.get(change.key)?.version||0)) {
+          playlistLocalColorHoldRef.current.delete(change.key);
+          remotePlaylistColorRef.current.set(change.key,{color:change.color,version});
+          playlist[change.key]=change.color;
+          playlistChanged=true;
+        }
+      }
+      if (workspaceChanged) {workspaceLocalColorMapRef.current=workspace;setWorkspaceLocalColorMap(workspace);}
+      if (playlistChanged) {playlistLocalColorMapRef.current=playlist;setPlaylistLocalColorMap(playlist);}
+      if (workspaceChanged || playlistChanged) setLibraryColorSyncTick(tick => tick + 1);
+      // A later explicit click replaces this color. Never expire live state
+      // after two minutes and accidentally show a stale cached Catalog.
+    };
+    window.addEventListener(COLOR_SELECTION_SYNC_EVENT,onRemoteColor as EventListener);
+    return()=>window.removeEventListener(COLOR_SELECTION_SYNC_EVENT,onRemoteColor as EventListener);
+  }, [user?.uid]);
+
+  useEffect(()=>{
+    const onConfirmed=(event:Event)=>{
+      const detail=(event as CustomEvent<{uid?:string;keys?:string[]}>).detail;
+      if(!user?.uid || detail?.uid!==user.uid || !Array.isArray(detail.keys))return;
+      let workspace=false,playlist=false;
+      for(const key of detail.keys){
+        if (key.startsWith('workspace:') && !pendingWorkspaceColorKeysRef.current.has(key)) {
+          remoteWorkspaceColorRef.current.delete(key);
+          workspaceLocalColorHoldRef.current.delete(key);
+          workspace = true;
+        }
+        if (key.startsWith('playlist:') && !pendingPlaylistColorKeysRef.current.has(key)) {
+          remotePlaylistColorRef.current.delete(key);
+          playlistLocalColorHoldRef.current.delete(key);
+          playlist = true;
+        }
+      }
+      if(workspace)setWorkspaceLocalColorMap(prev=>({...prev}));
+      if(playlist)setPlaylistLocalColorMap(prev=>({...prev}));
+    };
+    window.addEventListener(LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT,onConfirmed as EventListener);
+    return()=>window.removeEventListener(LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT,onConfirmed as EventListener);
+  },[user?.uid]);
+
   // 906: route hydration/remount is cache-only. Do not mirror the visible
   // tracks state back to Firestore merely because the Library page mounted.
 
   useEffect(() => {
+    if (libraryColorHydratedUid !== (user?.uid || 'anonymous')) return;
     writeLocalColorMap('soridraw.library.workspaceColorTags', workspaceLocalColorMap);
-  }, [workspaceLocalColorMap, user?.uid]);
+  }, [workspaceLocalColorMap, libraryColorHydratedUid, user?.uid]);
 
   useEffect(() => {
+    const applyRecoveredColors = (event: Event) => {
+      const detail = (event as CustomEvent<{uid?:string; baseKey?:string}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid ||
+        detail.baseKey !== 'soridraw.library.workspaceColorTags') return;
+      const recovered = readLocalColorMap('soridraw.library.workspaceColorTags');
+      setWorkspaceLocalColorMap(previous => {
+        let next: Record<string,string> | null = null;
+        for (const [key, color] of Object.entries(recovered)) {
+          if (pendingWorkspaceColorKeysRef.current.has(key) ||
+            !COLOR_OPTIONS.some(option => option.value === color) ||
+            Object.prototype.hasOwnProperty.call(previous, key)) continue;
+          if (!next) next = { ...previous };
+          next[key] = color;
+        }
+        return next || previous;
+      });
+    };
+    window.addEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+    return () => window.removeEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (libraryColorHydratedUid !== (user?.uid || 'anonymous')) return;
     writeLocalColorMap('soridraw.library.playlistColorTags', playlistLocalColorMap);
-  }, [playlistLocalColorMap, user?.uid]);
+  }, [playlistLocalColorMap, libraryColorHydratedUid, user?.uid]);
 
   useEffect(() => {
-    const serverMap: Record<string, string> = {};
-    const loadedTrackIds = new Set<string>();
-
+    const uid = user?.uid;
+    if (!uid || libraryColorHydratedUid !== uid || isSharedView) return;
+    const confirmed = confirmMatchingLibraryWorkspaceReceipts(uid, tracks, pendingWorkspaceColorKeysRef.current);
+    if (confirmed.length) window.dispatchEvent(new CustomEvent(LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT, {
+      detail: { uid, keys: confirmed },
+    }));
+    const authoritative = new Map<string, string>();
     for (const track of tracks || []) {
       const trackId = track?.id || track?.trackId;
       if (!trackId) continue;
-      loadedTrackIds.add(String(trackId));
-      for (const colorField of ['colorTags', 'favoriteColorTags']) {
-        const source = track?.[colorField] || {};
-        Object.entries(source).forEach(([idx, color]) => {
-          serverMap[`workspace:${colorField}:${trackId}:${idx}`] = color && color !== 'gray' ? String(color) : 'gray';
-        });
-      }
-    }
-
-    const localWorkspaceMap = { ...readLocalColorMap('soridraw.library.workspaceColorTags'), ...workspaceLocalColorMap };
-    Object.keys(localWorkspaceMap).forEach((key) => {
-      const [, colorField, trackId, idx] = key.split(':');
-      if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) return;
-      if (loadedTrackIds.has(trackId) && serverMap[key] === undefined) serverMap[key] = 'gray';
-    });
-
-    const previous = lastWorkspaceServerColorMapRef.current || {};
-    const allKeys = new Set([...Object.keys(previous), ...Object.keys(serverMap)]);
-    if (allKeys.size === 0) {
-      lastWorkspaceServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    if (workspaceColorDirtyRef.current) {
-      lastWorkspaceServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    let changed = false;
-    setWorkspaceLocalColorMap((prev) => {
-      const next = { ...prev };
-      for (const key of allKeys) {
-        if (pendingWorkspaceColorKeysRef.current.has(key)) continue;
-        const before = previous[key] || 'gray';
-        const current = serverMap[key] || 'gray';
-        if (before !== current) {
-          changed = true;
-          if (current === 'gray') delete next[key];
-          else next[key] = current;
+      for (const field of ['colorTags', 'favoriteColorTags']) {
+        const source = track?.[field];
+        // A Catalog version that does not project these keys does not have
+        // permission to clear a previously retained local color.
+        if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+        for (const [idx, value] of Object.entries(source)) {
+          authoritative.set(`workspace:${field}:${trackId}:${idx}`,
+            value && value !== 'gray' ? String(value) : 'gray');
         }
       }
-      return changed ? next : prev;
-    });
-    if (changed) {
-      try {
-        const merged = { ...readLocalColorMap('soridraw.library.workspaceColorTags') };
-        for (const key of allKeys) {
-          if (pendingWorkspaceColorKeysRef.current.has(key)) continue;
-          const before = previous[key] || 'gray';
-          const current = serverMap[key] || 'gray';
-          if (before !== current) {
-            if (current === 'gray') delete merged[key];
-            else merged[key] = current;
-          }
-        }
-        writeLocalColorMap('soridraw.library.workspaceColorTags', merged);
-        workspaceLocalColorMapRef.current = merged;
-        workspaceColorBaselineRef.current = serializeColorMap(merged);
-        workspaceColorDirtyRef.current = false;
-      } catch (error) {
-        console.warn('workspace server color merge failed:', error);
-      }
     }
-    lastWorkspaceServerColorMapRef.current = serverMap;
-  }, [tracks, workspaceLocalColorMap]);
+    if (!authoritative.size) return;
+    setWorkspaceLocalColorMap(prev => {
+      let next: Record<string, string> | null = null;
+      for (const [key, value] of authoritative) {
+        if (pendingWorkspaceColorKeysRef.current.has(key)
+          || remoteWorkspaceColorRef.current.has(key)) continue;
+        if (prev[key] === value) continue;
+        if (!next) next = { ...prev };
+        next[key] = value;
+      }
+      return next || prev;
+    });
+  }, [tracks, libraryColorHydratedUid, user?.uid, isSharedView, libraryColorSyncTick]);
 
   useEffect(() => {
-    const serverMap: Record<string, string> = {};
-    const loadedPlaylistId = activePlaylistId || 'unknown';
-
+    const uid = user?.uid;
+    if (!uid || libraryColorHydratedUid !== uid || isSharedView || !activePlaylistId
+      || loadedPlaylistItemsSnapshotRef.current?.playlistId !== activePlaylistId) return;
+    const confirmed = confirmMatchingLibraryPlaylistReceipts(
+      uid, activePlaylistId, playlistItems, pendingPlaylistColorKeysRef.current,
+    );
+    if (confirmed.length) window.dispatchEvent(new CustomEvent(LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT, {
+      detail: { uid, keys: confirmed },
+    }));
+    const authoritative = new Map<string, string>();
+    const active = activePlaylistId || 'unknown';
     for (const item of playlistItems || []) {
-      const playlistId = (item as any)?.playlistId || loadedPlaylistId;
-      const itemId = (item as any)?.id || 'unknown';
-      const color = (item as any)?.colorTag;
-      if (playlistId !== 'unknown' && itemId !== 'unknown') {
-        serverMap[`playlist:${playlistId}:${itemId}`] = color && color !== 'gray' ? String(color) : 'gray';
-      }
+      const playlistId = (item as any)?.playlistId || active;
+      const itemId = (item as any)?.id;
+      if (!itemId || playlistId === 'unknown') continue;
+      // A missing colorTag is an unknown old-client summary, NOT gray.
+      if (!Object.prototype.hasOwnProperty.call(item, 'colorTag')) continue;
+      const color = (item as any).colorTag;
+      authoritative.set(`playlist:${playlistId}:${itemId}`,
+        color && color !== 'gray' ? String(color) : 'gray');
     }
-
-    const localPlaylistMap = { ...readLocalColorMap('soridraw.library.playlistColorTags'), ...playlistLocalColorMap };
-    Object.keys(localPlaylistMap).forEach((key) => {
-      const [, playlistId, itemId] = key.split(':');
-      if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') return;
-      if (playlistId === loadedPlaylistId && serverMap[key] === undefined) serverMap[key] = 'gray';
+    if (!authoritative.size) return;
+    setPlaylistLocalColorMap(prev => {
+      let next: Record<string, string> | null = null;
+      for (const [key, value] of authoritative) {
+        if (pendingPlaylistColorKeysRef.current.has(key)
+          || remotePlaylistColorRef.current.has(key)) continue;
+        if (prev[key] === value) continue;
+        if (!next) next = { ...prev };
+        next[key] = value;
+      }
+      return next || prev;
     });
-
-    const previous = lastPlaylistServerColorMapRef.current || {};
-    const allKeys = new Set([...Object.keys(previous), ...Object.keys(serverMap)]);
-    if (allKeys.size === 0) {
-      lastPlaylistServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    if (playlistColorDirtyRef.current) {
-      lastPlaylistServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    let changed = false;
-    setPlaylistLocalColorMap((prev) => {
-      const next = { ...prev };
-      for (const key of allKeys) {
-        if (pendingPlaylistColorKeysRef.current.has(key)) continue;
-        const before = previous[key] || 'gray';
-        const current = serverMap[key] || 'gray';
-        if (before !== current) {
-          changed = true;
-          if (current === 'gray') delete next[key];
-          else next[key] = current;
-        }
-      }
-      return changed ? next : prev;
-    });
-    if (changed) {
-      try {
-        const merged = { ...readLocalColorMap('soridraw.library.playlistColorTags') };
-        for (const key of allKeys) {
-          if (pendingPlaylistColorKeysRef.current.has(key)) continue;
-          const before = previous[key] || 'gray';
-          const current = serverMap[key] || 'gray';
-          if (before !== current) {
-            if (current === 'gray') delete merged[key];
-            else merged[key] = current;
-          }
-        }
-        writeLocalColorMap('soridraw.library.playlistColorTags', merged);
-        playlistLocalColorMapRef.current = merged;
-        playlistColorBaselineRef.current = serializeColorMap(merged);
-        playlistColorDirtyRef.current = false;
-      } catch (error) {
-        console.warn('playlist server color merge failed:', error);
-      }
-    }
-    lastPlaylistServerColorMapRef.current = serverMap;
-  }, [playlistItems, activePlaylistId, playlistLocalColorMap]);
+  }, [playlistItems, activePlaylistId, libraryColorHydratedUid, user?.uid, isSharedView, libraryColorSyncTick]);
 
   const [renameModalArgs, setRenameModalArgs] = useState<{ playlist: Playlist, newTitle: string } | null>(null);
   const [mobileLibraryEditKey, setMobileLibraryEditKey] = useState<string | null>(null);
@@ -2225,7 +2268,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const COLOR_SYNC_USAGE_KEY = 'soridraw.colorSyncUsage.v1';
   const getColorSyncDateKey = () => new Date().toISOString().slice(0, 10);
   const getScopedColorStorageKey = (baseKey: string) => `${baseKey}.${user?.uid || 'anonymous'}`;
-  const serializeColorMap = (value: Record<string, string>) => JSON.stringify(Object.entries(value || {}).sort(([a], [b]) => a.localeCompare(b)));
   const getColorSyncUsageStorageKey = () => getScopedColorStorageKey(COLOR_SYNC_USAGE_KEY);
   const getLibraryColorSyncCount = () => {
     try {
@@ -2263,38 +2305,59 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       console.warn('library color map save failed:', error);
     }
   };
-  const getUnifiedColorSyncDescription = () => `색상 변경사항은 이 페이지를 나갈 때 1회 자동 저장됩니다.
-페이지 안에서는 로컬 상태만 바뀌며, 변경이 없으면 저장하지 않습니다.
-필요하면 이 버튼으로 즉시 저장할 수 있습니다.`;
+  const getUnifiedColorSyncDescription = () => `색상 선택 즉시 기기 간 알림과 자동 저장이 시작됩니다.
+저장이 끝나기 전에 앱을 닫으면 다음 실행 때 미완료 변경을 다시 처리합니다.
+필요하면 이 버튼으로 저장을 다시 시도할 수 있습니다.`;
 
-  const handleChangeColor = async (item: PlaylistItem, color: string | null) => {
+  const handleChangeColor = async (item: PlaylistItem, color: string | null, skipLivePreview = false) => {
     if (!activePlaylistId || !item.id) return;
     const targetPlaylistId = (item as any)?.playlistId || activePlaylistId;
     const key = getPlaylistColorKey(targetPlaylistId, item.id);
     const nextColor = color || 'gray';
     pendingPlaylistColorKeysRef.current.add(key);
-    setPlaylistLocalColorMap(prev => {
-      const next = { ...prev, [key]: nextColor };
-      writeLocalColorMap('soridraw.library.playlistColorTags', next);
-      playlistLocalColorMapRef.current = next;
-      playlistColorDirtyRef.current = serializeColorMap(next) !== playlistColorBaselineRef.current;
-      return next;
-    });
-    setPlaylistItems(prev => prev.map(row => row.id === item.id ? { ...row, colorTag: nextColor === 'gray' ? null : nextColor } : row));
+    remotePlaylistColorRef.current.delete(key);
+    playlistLocalColorHoldRef.current.set(key,nextColor);
+    if(user?.uid)rememberLibraryColorReceipts(user.uid,Date.now(),
+      [{scope:'playlist',key,color:nextColor as 'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}],'local',true);
+    const next={...playlistLocalColorMapRef.current,[key]:nextColor};
+    playlistLocalColorMapRef.current=next;
+    setPlaylistLocalColorMap(next);
+    writeLocalColorMap('soridraw.library.playlistColorTags',next);
+    if(user?.uid) {
+      stageColorPending(user.uid,'playlist',key,nextColor);
+      if (!skipLivePreview) {
+        void publishColorSelectionPreview(user.uid,[{scope:'playlist',key,color:nextColor as 'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}])
+          .catch(error=>console.warn('[color] Library playlist live preview deferred',error));
+      }
+      libraryColorAutoRetryRef.current=0;
+      scheduleLibraryColorAutoSave();
+    }
   };
 
   const getPlaylistItemColor = (item: PlaylistItem, playlistId = activePlaylistId): string => {
-    const local = playlistLocalColorMap[getPlaylistColorKey(playlistId, item?.id)];
-    return local || item?.colorTag || 'gray';
+    const key = getPlaylistColorKey(playlistId, item?.id);
+    const local = playlistLocalColorMap[key];
+    const localHold=playlistLocalColorHoldRef.current.get(key);
+    if(localHold) return localHold;
+    const remote=remotePlaylistColorRef.current.get(key);
+    if(remote) return remote.color;
+    if (pendingPlaylistColorKeysRef.current.has(key)) return local || 'gray';
+    if (item && Object.prototype.hasOwnProperty.call(item, 'colorTag')) return item.colorTag || 'gray';
+    return local || 'gray';
   };
 
   const getWorkspaceItemColor = (group: any, idx: number): string => {
     const colorField = getWorkspaceColorField();
-    const local = workspaceLocalColorMap[getWorkspaceColorKey(group, idx, colorField)];
-    if (local) return local;
+    const key = getWorkspaceColorKey(group, idx, colorField);
+    const local = workspaceLocalColorMap[key];
+    const localHold=workspaceLocalColorHoldRef.current.get(key);
+    if(localHold) return localHold;
+    const remote=remoteWorkspaceColorRef.current.get(key);
+    if(remote) return remote.color;
+    if (pendingWorkspaceColorKeysRef.current.has(key)) return local || 'gray';
     const source = colorField === 'favoriteColorTags' ? group?.favoriteColorTags : group?.colorTags;
-    const raw = source?.[String(idx)] ?? source?.[idx] ?? null;
-    return raw || 'gray';
+    if (source && Object.prototype.hasOwnProperty.call(source, String(idx))) return source[String(idx)] || 'gray';
+    return local || 'gray';
   };
 
   const isWorkspaceItemVisible = (group: any, item: any, idx: number): boolean => {
@@ -2310,7 +2373,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     return workspaceColorFilter === 'gray' ? color === 'gray' : color === workspaceColorFilter;
   };
 
-  const handleChangeWorkspaceColor = async (group: any, idx: number, color: string | null) => {
+  const handleChangeWorkspaceColor = async (group: any, idx: number, color: string | null, skipLivePreview = false) => {
     if (!group?.id) {
       showToast("색상 정보를 저장할 수 없습니다.");
       return;
@@ -2320,28 +2383,50 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const nextColor = color || 'gray';
     const key = getWorkspaceColorKey(group, idx, colorField);
     pendingWorkspaceColorKeysRef.current.add(key);
-    setWorkspaceLocalColorMap(prev => {
-      const next = { ...prev, [key]: nextColor };
-      writeLocalColorMap('soridraw.library.workspaceColorTags', next);
-      workspaceLocalColorMapRef.current = next;
-      workspaceColorDirtyRef.current = serializeColorMap(next) !== workspaceColorBaselineRef.current;
-      return next;
-    });
-    setTracks((prev) => prev.map((track) => {
-      if (track.id !== group.id) return track;
-      return {
-        ...track,
-        [colorField]: {
-          ...(track?.[colorField] || {}),
-          [String(idx)]: nextColor === 'gray' ? null : nextColor,
-        }
-      };
-    }));
-    if (colorField === 'favoriteColorTags') {
-      group.favoriteColorTags = { ...(group.favoriteColorTags || {}), [String(idx)]: nextColor === 'gray' ? null : nextColor };
-    } else {
-      group.colorTags = { ...(group.colorTags || {}), [String(idx)]: nextColor === 'gray' ? null : nextColor };
+    remoteWorkspaceColorRef.current.delete(key);
+    workspaceLocalColorHoldRef.current.set(key,nextColor);
+    if(user?.uid)rememberLibraryColorReceipts(user.uid,Date.now(),
+      [{scope:'workspace',key,color:nextColor as 'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}],'local',true);
+    const next={...workspaceLocalColorMapRef.current,[key]:nextColor};
+    workspaceLocalColorMapRef.current=next;
+    setWorkspaceLocalColorMap(next);
+    writeLocalColorMap('soridraw.library.workspaceColorTags',next);
+    if(user?.uid) {
+      stageColorPending(user.uid,'workspace',key,nextColor);
+      if (!skipLivePreview) {
+        void publishColorSelectionPreview(user.uid,[{scope:'workspace',key,color:nextColor as 'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}])
+          .catch(error=>console.warn('[color] Library workspace live preview deferred',error));
+      }
+      libraryColorAutoRetryRef.current=0;
+      scheduleLibraryColorAutoSave();
     }
+
+  };
+
+  // A saved local color map is not server authority. Only stage an exact
+  // workspace row AFTER its Firestore color update has committed. Reuse the
+  // already-loaded full Catalog row; no extra Firestore query or collection scan.
+  const stageConfirmedWorkspaceColors = (
+    uid: string,
+    confirmed: Array<{ trackId: string; field: 'colorTags' | 'favoriteColorTags'; index: string; color: string }>,
+  ): void => {
+    if (!uid || confirmed.length === 0 || auth.currentUser?.uid !== uid) return;
+    const byId = new Map<string, any>();
+    const cacheRows = libraryWorkspaceSession?.uid === uid ? libraryWorkspaceSession.tracks : [];
+    for (const { trackId, field, index, color } of confirmed) {
+      const source = byId.get(trackId)
+        || tracks.find((track: any) => String(track?.id || '') === trackId)
+        || cacheRows.find((track: any) => String(track?.id || '') === trackId);
+      if (!source) continue; // Never publish a partial item.
+      byId.set(trackId, {
+        ...source,
+        [field]: { ...(source[field] || {}), [index]: color === 'gray' ? null : color },
+      });
+    }
+    if (!byId.size) return;
+    schedulePreviewAdaptiveListIndexPublishIfDirty('library', uid, [...byId.values()], {
+      hasMore: true, complete: false,
+    });
   };
 
   const handleSyncLibraryColors = async () => {
@@ -2349,126 +2434,135 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       showToast('로그인이 필요합니다.');
       return;
     }
-    const count = getLibraryColorSyncCount();
-    if (!isLibraryAdminUser && count >= 5) {
+    if (!isLibraryAdminUser && getLibraryColorSyncCount() >= 5) {
       showToast('오늘 색상 동기화 횟수를 모두 사용했습니다.');
       return;
     }
-
-    const favoriteMap = readLocalColorMap('soridraw.favoriteColorTags');
-    const workspaceMap = { ...readLocalColorMap('soridraw.library.workspaceColorTags'), ...workspaceLocalColorMap };
-    const playlistMap = { ...readLocalColorMap('soridraw.library.playlistColorTags'), ...playlistLocalColorMap };
-
-    const favoriteEntries = Object.entries(favoriteMap);
-    const workspaceEntries = Object.entries(workspaceMap);
-    const playlistEntries = Object.entries(playlistMap);
-
-    if (favoriteEntries.length === 0 && workspaceEntries.length === 0 && playlistEntries.length === 0) {
+    if (!pendingWorkspaceColorKeysRef.current.size && !pendingPlaylistColorKeysRef.current.size) {
       showToast('동기화할 색상 변경 내역이 없습니다.');
       return;
     }
-
-    try {
-      for (const [id, color] of favoriteEntries) {
-        if (!id) continue;
-        await runV1MutationBoundary({ domain: 'musicNote', operation: 'color-sync', uid: user.uid, documentIds: [id], affectedCount: 1 }, updateDoc(doc(db, 'favorites', id), {
-          favoriteColorTag: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        }));
-      }
-
-      for (const [key, color] of workspaceEntries) {
-        const [, colorField, trackId, idx] = key.split(':');
-        if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) continue;
-        const trackRef = doc(db, 'suno_tracks', user.uid, 'tracks', trackId);
-        await updateDoc(trackRef, {
-          [`${colorField}.${idx}`]: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        });
-      }
-
-      for (const [key, color] of playlistEntries) {
-        const [, playlistId, itemId] = key.split(':');
-        if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') continue;
-        await updatePlaylistItemColor(user.uid, playlistId, itemId, (color === 'gray' ? null : color) as any);
-      }
-
-      pendingWorkspaceColorKeysRef.current.clear();
-      pendingPlaylistColorKeysRef.current.clear();
-      workspaceColorBaselineRef.current = serializeColorMap(workspaceLocalColorMapRef.current || {});
-      playlistColorBaselineRef.current = serializeColorMap(playlistLocalColorMapRef.current || {});
-      workspaceColorDirtyRef.current = false;
-      playlistColorDirtyRef.current = false;
-      markLibraryColorSynced();
-      showToast(`색상 설정을 동기화했습니다. 오늘 남은 횟수: ${isLibraryAdminUser ? '무제한' : `${Math.max(0, 5 - getLibraryColorSyncCount())}회`}`);
-    } catch (error) {
-      console.error('unified color sync failed:', error);
-      showToast('색상 동기화에 실패했습니다.');
-    }
+    libraryColorAutoRetryRef.current = 0;
+    await syncLibraryColorsOnExit(false);
   };
 
+  const scheduleLibraryColorAutoSave = (delayMs = 220): void => {
+    if (libraryColorAutoSaveTimerRef.current) clearTimeout(libraryColorAutoSaveTimerRef.current);
+    libraryColorAutoSaveTimerRef.current = setTimeout(() => {
+      libraryColorAutoSaveTimerRef.current = null;
+      void syncLibraryColorsOnExit();
+    }, delayMs);
+  };
 
   const syncLibraryColorsOnExit = async (silent = true) => {
-    const currentUser = libraryUserRef.current;
-    if (!currentUser || libraryColorsAutoSyncingRef.current) return;
+    const uid = libraryUserRef.current?.uid;
+    if (!uid || auth.currentUser?.uid !== uid || libraryColorsAutoSyncingRef.current) return;
 
-    // Cache/server hydration can change the local maps while entering or leaving
-    // the page. Those changes are not user mutations and must stay write-free.
-    const workspaceChanged = workspaceColorDirtyRef.current;
-    const playlistChanged = playlistColorDirtyRef.current;
-    if (!workspaceChanged && !playlistChanged) return;
+    const workspace = [...pendingWorkspaceColorKeysRef.current].map(key => ({
+      key,
+      color: workspaceLocalColorMapRef.current[key] || 'gray',
+      pending: readColorPending(uid, 'workspace', key),
+    }));
+    const playlist = [...pendingPlaylistColorKeysRef.current].map(key => ({
+      key,
+      color: playlistLocalColorMapRef.current[key] || 'gray',
+      pending: readColorPending(uid, 'playlist', key),
+    }));
+    if (!workspace.length && !playlist.length) return;
 
-    const workspaceMap = workspaceLocalColorMapRef.current || {};
-    const playlistMap = playlistLocalColorMapRef.current || {};
-    const workspaceSerialized = serializeColorMap(workspaceMap);
-    const playlistSerialized = serializeColorMap(playlistMap);
-    const workspaceEntries: [string, string][] = workspaceChanged
-      ? Array.from(pendingWorkspaceColorKeysRef.current).map((key): [string, string] => [key, workspaceMap[key] || 'gray'])
-      : [];
-    const playlistEntries: [string, string][] = playlistChanged
-      ? Array.from(pendingPlaylistColorKeysRef.current).map((key): [string, string] => [key, playlistMap[key] || 'gray'])
-      : [];
-    // A dirty flag without an explicit pending key is never enough to justify
-    // a server write. Preserve state and wait for an explicit mutation.
-    if (workspaceEntries.length === 0 && playlistEntries.length === 0) return;
-
+    const attemptedKeys = new Set([...workspace, ...playlist].map(entry => entry.key));
     libraryColorsAutoSyncingRef.current = true;
+    let failed = false;
+    let settled = false;
+    const confirmed: Array<{ trackId: string; field: 'colorTags' | 'favoriteColorTags'; index: string; color: string }> = [];
     try {
-      for (const [key, color] of workspaceEntries) {
-        const [, colorField, trackId, idx] = key.split(':');
-        if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) continue;
-        await updateDoc(doc(db, 'suno_tracks', currentUser.uid, 'tracks', trackId), {
-          [`${colorField}.${idx}`]: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        });
+      for (const entry of workspace) {
+        if (auth.currentUser?.uid !== uid) return;
+        if (!pendingWorkspaceColorKeysRef.current.has(entry.key)) continue;
+        const [, field, trackId, index] = entry.key.split(':');
+        if (!trackId || !/^\d+$/.test(index) || (field !== 'colorTags' && field !== 'favoriteColorTags')) continue;
+        const current = readColorPending(uid, 'workspace', entry.key);
+        if (current?.token !== entry.pending?.token) continue;
+        try {
+          await updateDoc(doc(db, 'suno_tracks', uid, 'tracks', trackId), {
+            [field + '.' + index]: entry.color === 'gray' ? null : entry.color,
+            updatedAt: serverTimestamp(),
+          });
+          confirmed.push({ trackId, field, index, color: entry.color });
+          if (entry.pending) acknowledgeColorPending(uid, 'workspace', entry.pending);
+          if (auth.currentUser?.uid === uid && workspaceLocalColorMapRef.current[entry.key] === entry.color
+            && !readColorPending(uid, 'workspace', entry.key)) {
+            pendingWorkspaceColorKeysRef.current.delete(entry.key);
+            settled = true;
+          }
+        } catch (error) {
+          failed = true;
+          console.warn('Library workspace color retained for retry', error);
+        }
       }
-
-      for (const [key, color] of playlistEntries) {
-        const [, playlistId, itemId] = key.split(':');
+      for (const entry of playlist) {
+        if (auth.currentUser?.uid !== uid) return;
+        if (!pendingPlaylistColorKeysRef.current.has(entry.key)) continue;
+        const [, playlistId, itemId] = entry.key.split(':');
         if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') continue;
-        await updatePlaylistItemColor(currentUser.uid, playlistId, itemId, (color === 'gray' ? null : color) as any);
+        const current = readColorPending(uid, 'playlist', entry.key);
+        if (current?.token !== entry.pending?.token) continue;
+        try {
+          await updatePlaylistItemColor(uid, playlistId, itemId, entry.color === 'gray' ? null : entry.color);
+          if (entry.pending) acknowledgeColorPending(uid, 'playlist', entry.pending);
+          if (auth.currentUser?.uid === uid && playlistLocalColorMapRef.current[entry.key] === entry.color
+            && !readColorPending(uid, 'playlist', entry.key)) {
+            pendingPlaylistColorKeysRef.current.delete(entry.key);
+            settled = true;
+          }
+        } catch (error) {
+          failed = true;
+          console.warn('Library playlist color retained for retry', error);
+        }
       }
-
-      pendingWorkspaceColorKeysRef.current.clear();
-      pendingPlaylistColorKeysRef.current.clear();
-      workspaceColorBaselineRef.current = workspaceSerialized;
-      playlistColorBaselineRef.current = playlistSerialized;
-      workspaceColorDirtyRef.current = false;
-      playlistColorDirtyRef.current = false;
-      if (!silent) showToast('색상 변경사항을 저장했습니다.');
-    } catch (error) {
-      console.error('library color exit sync failed:', error);
-      if (!silent) showToast('색상 변경사항 저장에 실패했습니다.');
+      if (auth.currentUser?.uid !== uid) return;
+      try {
+        stageConfirmedWorkspaceColors(uid, confirmed);
+      } catch (error) {
+        console.warn('Library color Catalog staging unavailable', error);
+      }
+      if (!silent) {
+        if (!failed) markLibraryColorSynced();
+        showToast(failed ? '색상 변경사항 저장에 실패했습니다.' : '색상 변경사항을 저장했습니다.');
+      }
     } finally {
       libraryColorsAutoSyncingRef.current = false;
+      if (auth.currentUser?.uid === uid) {
+        if (settled) setLibraryColorSyncTick(tick => tick + 1);
+        if (failed && libraryColorAutoRetryRef.current < 2) {
+          libraryColorAutoRetryRef.current += 1;
+          scheduleLibraryColorAutoSave(libraryColorAutoRetryRef.current === 1 ? 3000 : 12000);
+        } else if (!failed && (workspace.some(entry => readColorPending(uid, 'workspace', entry.key)?.token !== entry.pending?.token && pendingWorkspaceColorKeysRef.current.has(entry.key))
+          || playlist.some(entry => readColorPending(uid, 'playlist', entry.key)?.token !== entry.pending?.token && pendingPlaylistColorKeysRef.current.has(entry.key))
+          || [...pendingWorkspaceColorKeysRef.current, ...pendingPlaylistColorKeysRef.current].some(key => !attemptedKeys.has(key)))) {
+          scheduleLibraryColorAutoSave();
+        } else if (!failed) {
+          libraryColorAutoRetryRef.current = 0;
+        }
+      }
     }
   };
 
   useEffect(() => {
     return () => {
+      if(libraryColorAutoSaveTimerRef.current) clearTimeout(libraryColorAutoSaveTimerRef.current);
+      libraryColorAutoSaveTimerRef.current=null;
       void syncLibraryColorsOnExit(true);
     };
   }, [user?.uid]);
+
+  useEffect(() => {
+    if(!user?.uid ||libraryColorHydratedUid!==user.uid)return;
+    if((pendingWorkspaceColorKeysRef.current.size>0 && tracks.length>0)
+      ||(pendingPlaylistColorKeysRef.current.size>0 && playlistItems.length>0)){
+      scheduleLibraryColorAutoSave(500);
+    }
+  },[user?.uid,libraryColorHydratedUid,tracks,playlistItems]);
 
   const handleToggleWorkspaceFavorite = async (group: any, nextValue?: boolean) => {
     if (!user) {
@@ -5406,17 +5500,32 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
   const handleBulkChangeColor = async (color: string | null) => {
     if (selectedTrackCount === 0) return;
+    const changes: ColorSelectionPreview[] = [];
+    const nextColor = (color || 'gray') as ColorSelectionPreview['color'];
     try {
       for (const selection of selectedTrackList) {
         if (selection.context === 'workspace') {
-          await handleChangeWorkspaceColor(selection.group, selection.idx, color);
+          if (!selection.group?.id) continue;
+          await handleChangeWorkspaceColor(selection.group, selection.idx, color, true);
+          changes.push({scope:'workspace',key:getWorkspaceColorKey(selection.group,selection.idx),color:nextColor});
         } else {
-          await handleChangeColor(selection.item as PlaylistItem, color);
+          const item = selection.item as PlaylistItem;
+          if (!activePlaylistId || !item.id) continue;
+          await handleChangeColor(item, color, true);
+          changes.push({scope:'playlist',key:getPlaylistColorKey((item as any)?.playlistId || activePlaylistId,item.id),color:nextColor});
         }
+      }
+      if (changes.length === 0) {
+        showToast('변경할 곡이 없습니다.');
+        return;
+      }
+      if (user?.uid) {
+        void publishColorSelectionPreview(user.uid, changes).catch(error =>
+          console.warn('[color] Library bulk live preview deferred', error));
       }
       setActiveColorMenu(null);
       clearMultiSelect();
-      showToast(`${selectedTrackCount}곡 색상이 변경되었습니다.`);
+      showToast(`${changes.length}곡 색상이 변경되었습니다.`);
     } catch (e) {
       console.error(e);
       showToast('선택한 곡 색상 변경에 실패했습니다.');

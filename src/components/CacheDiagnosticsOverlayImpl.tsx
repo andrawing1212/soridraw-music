@@ -1,3 +1,4 @@
+import ColorHistoryReadOnlyDiagnostic from './ColorHistoryReadOnlyDiagnostic';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { auth, functions, httpsCallable } from '../firebase';
 import {
@@ -710,6 +711,7 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
                 </p>
                 <RecentSongsExactCountDiagnostic />
                 <NextSongOriginalReadOnlyDiagnostic />
+                <ColorHistoryReadOnlyDiagnostic />
               </div>
             ) : null}
           </section>

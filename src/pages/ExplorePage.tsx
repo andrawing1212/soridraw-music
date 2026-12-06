@@ -2490,12 +2490,21 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     };
   }, [user?.uid]);
 
+  // PREVIEW parity: show already-cached curated cards before the first paint on
+  // a warm Explore entry. Source is the account-neutral device cache only; no
+  // Worker/D1 request here. The network/revision effect below is unchanged.
+  useLayoutEffect(() => {
+    if (profileUid || submittedQuery) return;
+    const cached = readCachedSoridrawCuratedTracks307();
+    if (!cached.length) return;
+    setCuratedTracks307(cached.map(normalizeTrack).filter((track) => Boolean(track.id)));
+    setCuratedLoading307(false);
+  }, [profileUid, submittedQuery]);
+
   useEffect(() => {
     if (profileUid || submittedQuery) return undefined;
     let cancelled = false;
-    const cached = readCachedSoridrawCuratedTracks307();
-    if (cached.length) setCuratedTracks307(cached.map(normalizeTrack).filter((track) => Boolean(track.id)));
-    setCuratedLoading307(!cached.length);
+    setCuratedLoading307(!readCachedSoridrawCuratedTracks307().length);
     void getSoridrawCuratedTracks307(false)
       .then((rows) => {
         if (cancelled) return;
@@ -2690,7 +2699,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     };
   }, [user?.uid, requestUrl, profileUid]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // PREVIEW parity: resolve the already-cached home/latest feed before the
+    // first visible frame. The existing network/revision gates are unchanged.
     // SORIDRAW_EXPLORE_SEARCH_LOCAL_ZERO_REENTRY_340_20261004
     // Exact warm searches are served from the device for two minutes: Worker 0 / D1 R0.
     const feedRequest = isExploreFeedRequest(requestUrl);
@@ -2878,7 +2889,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   // app304 — Latest and Popular now share the Explore home screen. The Worker
   // R2 first-page contract remains limit=40, while this UI exposes only 20
   // cards per section. Warm re-entry stays session-cache first and D1-free.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // PREVIEW parity: populate a warm popular rail before paint, without
+    // changing its fetch rules.
     // app424 one-time bypass is consumed before any early return: a resume
     // that happens during search/profile must not leak into a later, ordinary
     // return to the home screen as a delayed forced revision read.

@@ -5,7 +5,7 @@ import { Bell, Check, ChevronRight, Heart, Mail, Megaphone, Music2, Settings2, U
 import { auth } from '../../firebase';
 import { useGlobalPlayerControls } from '../../contexts/GlobalPlayerContext';
 import {
-  getExploreFollowState, readExploreFollowMembership379, readExploreFollowingExactCount379,
+  readExploreFollowMembership379, readExploreFollowingExactCount379,
   readExploreProfileConnectionExactCount379, setExploreFollow,
 } from '../../services/exploreSocialService';
 import { queueExploreFollowFinalState380, readPendingExploreFollowIntents380 } from '../../services/exploreFollowBatchService380';
@@ -557,50 +557,41 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     };
     setFollowBusy(targetUid);
     setNotice('');
-    const followerCount = readExploreProfileConnectionExactCount379(targetUid, 'followers');
-    const followingCount = readExploreProfileConnectionExactCount379(targetUid, 'following');
-    const baseActorFollowingCount = readExploreFollowingExactCount379(uid);
-    let base = pending ?? (localFollowing !== null && followerCount !== null && followingCount !== null
-      ? {
-          baseFollowing: localFollowing,
-          baseTargetFollowerCount: followerCount,
-          baseTargetFollowingCount: followingCount,
-          baseActorFollowingCount,
-        }
-      : null);
     const reportFailure = () => {
       if (auth.currentUser !== user) return;
       setFollowBusy(null);
       setNotice('팔로우를 처리하지 못했습니다. 프로필에서 다시 시도해 주세요.');
     };
-    if (!base) {
-      // Explore uses the outbox base to render counts during navigation and reload.
-      const verified = await getExploreFollowState(user, targetUid, true).catch(() => null);
-      if (auth.currentUser !== user) return;
-      if (verified?.countVerified661 !== true) {
+    const showFollowing = (following: boolean) => {
+      if (auth.currentUser === user) setFollowed(previous => ({ ...previous, [targetUid]: following }));
+    };
+    const followerCount = target?.followerCount;
+    const followingCount = target?.followingCount;
+    // First-view profiles normalize missing counts to zero. A complete local
+    // connection list distinguishes a recorded zero from an unknown count.
+    const knownCount = (count: number | undefined, direction: 'followers' | 'following'): count is number =>
+      typeof count === 'number' && Number.isSafeInteger(count) &&
+      (count > 0 || (count === 0 && readExploreProfileConnectionExactCount379(targetUid, direction) === 0));
+    if (localFollowing === null || target?.uid !== targetUid ||
+        !knownCount(followerCount, 'followers') || !knownCount(followingCount, 'following')) {
+      try {
+        const result = await setExploreFollow(user, targetUid, true, targetProfile);
+        showFollowing(result.isFollowing);
+      } catch {
         reportFailure();
-        return;
+      } finally {
+        if (auth.currentUser === user) setFollowBusy(null);
       }
-      base = {
-        baseFollowing: verified.isFollowing,
-        baseTargetFollowerCount: verified.followerCount,
-        baseTargetFollowingCount: verified.followingCount,
-        baseActorFollowingCount,
-      };
-    }
-    if (base.baseFollowing && !pending) {
-      setFollowed(previous => ({ ...previous, [targetUid]: true }));
-      setFollowBusy(null);
       return;
     }
     queueExploreFollowFinalState380({
       viewerUid: uid,
       targetUid,
       desiredFollowing: true,
-      baseFollowing: base.baseFollowing,
-      baseTargetFollowerCount: base.baseTargetFollowerCount,
-      baseTargetFollowingCount: base.baseTargetFollowingCount,
-      baseActorFollowingCount: base.baseActorFollowingCount,
+      baseFollowing: localFollowing,
+      baseTargetFollowerCount: followerCount,
+      baseTargetFollowingCount: followingCount,
+      baseActorFollowingCount: readExploreFollowingExactCount379(uid),
       targetProfile,
       commit: (following) => auth.currentUser === user
         ? setExploreFollow(user, targetUid, following, targetProfile)
@@ -608,10 +599,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
       onBusy: (busy) => {
         if (!busy && auth.currentUser === user) setFollowBusy(null);
       },
-      onSettled: ({ result }) => {
-        if (auth.currentUser !== user) return;
-        setFollowed((previous) => ({ ...previous, [targetUid]: result.isFollowing }));
-      },
+      onSettled: ({ result }) => showFollowing(result.isFollowing),
       onError: reportFailure,
     });
   };

@@ -21,23 +21,33 @@ import {join} from 'node:path';
 
 const DECL = /^(?:export\s+default\b|(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|(?:export\s+)?(?:const|let|var|class)\s+([A-Za-z_$][\w$]*))/;
 
+// 주석 제거는 보수적으로: 줄의 첫 비공백이 `//`인 줄 주석과, 줄 첫 비공백이 `/*`로 시작하는 블록 주석만 지운다.
+// 줄 중간의 `//`·`/*`(정규식 리터럴 `///g`, 문자열 안 URL, 줄 끝 주석)는 코드로 남긴다.
+// 줄 끝 주석만 다른 경우는 본문 차이(HOLD_REVIEW)로 보수적으로 처리된다. 거짓 PASS보다 거짓 HOLD를 택한다.
 const stripComments = (source) => {
-  let out = '';
-  let quote = '';
-  for (let i = 0; i < source.length; i += 1) {
-    const c = source[i];
-    const n = source[i + 1];
-    if (quote) {
-      out += c;
-      if (c === '\\') { out += n ?? ''; i += 1; } else if (c === quote) quote = '';
+  const out = [];
+  let inBlock = false;
+  for (const line of source.split(/\r?\n/)) {
+    const t = line.trimStart();
+    if (inBlock) {
+      const close = line.indexOf('*/');
+      if (close < 0) continue;
+      inBlock = false;
+      const rest = line.slice(close + 2);
+      if (rest.trim()) out.push(rest);
       continue;
     }
-    if (c === '/' && n === '/') { while (i < source.length && source[i] !== '\n') i += 1; out += '\n'; continue; }
-    if (c === '/' && n === '*') { i += 2; while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i += 1; i += 1; continue; }
-    if (c === "'" || c === '"' || c === '`') quote = c;
-    out += c;
+    if (t.startsWith('//')) continue;
+    if (t.startsWith('/*')) {
+      const close = t.indexOf('*/', 2);
+      if (close < 0) { inBlock = true; continue; }
+      const rest = t.slice(close + 2);
+      if (rest.trim()) out.push(rest);
+      continue;
+    }
+    out.push(line);
   }
-  return out;
+  return out.join('\n');
 };
 const normalize = (text) => stripComments(text).replace(/\s+/g, ' ').trim();
 
@@ -118,6 +128,16 @@ function selfTest() {
   const r2 = compare(extraString, main, rt, rt);
   assert.equal(r2.verdict, 'HOLD');
   assert.deepEqual(r2.liveOnlyStrings, ['colorTag']);
+  // 정규식 리터럴 안의 `//`를 줄 주석으로 잘라 뒤쪽 코드 차이를 숨기면 안 된다(리뷰 지적 사례).
+  const reMain = "const f = (s) => s.replace(/\\//g, '_');\n";
+  const reLive = "const f = (s) => s.replace(/\\//g, '_').replace(/=/g, '');\n";
+  assert.notEqual(compare(reLive, reMain, rt, rt).verdict, 'PASS', 'REGEX_SLASH_HIDES_DIFF');
+  assert.equal(compare(reLive, reMain, rt, rt).verdict, 'HOLD_REVIEW');
+  const reColor = "const f = (s) => s.replace(/\\//g, '_'); const k = 'favoriteColorTag';\n";
+  assert.deepEqual(compare(reColor, reMain, rt, rt).liveOnlyStrings, ['favoriteColorTag']);
+  // 줄 전체 주석·블록 주석은 무시, 줄 끝 주석 차이는 보수적으로 HOLD_REVIEW
+  assert.equal(compare('// note\n/* a\n b */\n' + reMain, reMain, rt, rt).verdict, 'PASS');
+  assert.equal(compare(reMain.replace(';\n', '; // tail\n'), reMain, rt, rt).verdict, 'HOLD_REVIEW');
   // 2) runtime 차이·미확인 → HOLD
   assert.equal(compare(same, main, {...rt, compatibility_flags: ['nodejs_compat']}, rt).verdict, 'HOLD');
   assert.equal(compare(same, main, null, rt).runtime.status, 'UNVERIFIED');

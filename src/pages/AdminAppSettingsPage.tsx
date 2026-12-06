@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
 import { Compass, FlaskConical, Heart, Home, Library, Loader2, ShieldAlert, SlidersHorizontal, User as UserIcon, Zap } from 'lucide-react';
 import AdminPageLayout from '../components/AdminPageLayout';
+import NotificationAdminSchedule from '../components/NotificationAdminSchedule';
+import MasterSplitFramePanel from '../components/MasterSplitFramePanel';
 import { auth, db, functions, httpsCallable } from '../firebase';
 import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
 import { FIRESTORE_READ_CACHE_KEYS, FIRESTORE_READ_CACHE_TTL_MS, readFirestoreReadCache, writeFirestoreReadCache } from '../lib/firestoreReadCache';
@@ -288,6 +290,7 @@ export default function AdminAppSettingsPage() {
       description="상단 메뉴와 페이지 이용 범위를 한 번에 관리합니다."
     >
       <div className="space-y-5">
+        <MasterSplitFramePanel />
         <div className="rounded-3xl bg-[var(--bg-secondary)] p-5 shadow-sm md:p-6">
           <div className="mb-5 flex items-start gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/[0.05] text-[#BBA8CA]">
@@ -395,6 +398,11 @@ export default function AdminAppSettingsPage() {
             </div>
           </div>
         </div>
+
+        {/* PREVIEW parity (2026-12-06): Stage416 like-batch and Stage420 like-abuse
+            master panels are not ported. They depend on PREVIEW-only like
+            transport/proof services, and the feature is OFF on TEST/PRODUCTION. */}
+        <NotificationAdminSchedule />
 
         <div className="flex items-center justify-between gap-4 rounded-3xl bg-[var(--bg-secondary)] px-5 py-4 shadow-sm md:px-6">
           <div className="min-w-0">

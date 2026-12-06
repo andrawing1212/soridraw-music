@@ -162,6 +162,7 @@ audit_result=PASS
 | 반대편 불변 확인 | 정식 트래픽 `b19828b2` 불변 | PREVIEW 트래픽 불변 |
 | parity smoke | 정식 vs PREVIEW `/v1/curated` | 후보 고정 vs base의 공개 GET 응답 비교 |
 | 승인 입력 | `APPLY_CURATED_1526_RUNTIME_ONLY` | 새 승인 문구(예: `APPLY_PRODUCTION_431_ENDPOINT_ONLY`) |
+| 업로드 후 동일성 검사(**바꾸지 않고 유지**) | 모듈 목록·해시, bindings(활성 + 승인 차이분), `script_runtime` 비교(195~196행: `migration_tag` 제외 전체 `deepEqual` — `limits`(cpu_ms)·`usage_model`·compatibility 포함, 후보 `migration_tag`는 없거나 라이브와 같음), 트래픽 불변 | 같음. 업로드 본문에는 compatibility만 들어가므로 정식에 `limits`·`usage_model`·DO `migration_tag`가 있으면 이 검사에서 차이가 나 **트래픽 변경 전에 중단**한다. 그 경우 업로드 본문에 라이브 값을 넣는 변경을 별도 검토 |
 
 - 실행: 위 고정값 변경을 main 대상 PR로 검토·병합(PR 이벤트에서는 오프라인 self-test만 돎) → 디렉터 승인 후 main에서 `workflow_dispatch`(`approval=<승인 문구>`). 함수 단계(2)가 끝난 뒤에만.
 - 실사용 검증: 정식에서 테스트 곡 1개 공개→비공개 → 다른 기기 정식 탐색 화면 즉시 반영, `gcloud functions logs read publicationRelease431Production --region asia-northeast3`에 `PUBLISHED`, Worker 로그에 `431_PUBLICATION_RELEASE_CALLBACK_NOT_CONFIRMED` 없음.

@@ -10846,11 +10846,6 @@ const toggleCycleVariantSelection = (
 
     const uid = currentUser.uid;
     const localVersion = readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid);
-    const remoteVersion = readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, uid);
-    if (remoteVersion > 0 && localVersion >= remoteVersion) {
-      markCacheDiagnostic('musicNote', 'CACHE', 0);
-      return { ok: true, message: '변경된 뮤직노트가 없습니다.' };
-    }
 
     let timeoutId: number | null = null;
     try {
@@ -10861,7 +10856,8 @@ const toggleCycleVariantSelection = (
         readListBundleFromServerOnce('musicNote', uid),
         timeoutPromise,
       ]);
-      if (!bundle) return { ok: false, message: '뮤직노트 변경 캐시가 아직 준비되지 않았습니다.' };
+      if (!bundle) return { ok: false, message: '서버에서 최신 뮤직노트 목록을 확인하지 못했습니다.' };
+      if (auth.currentUser?.uid !== uid) return { ok: false, message: '로그인 상태를 확인해주세요.' };
 
       const localDeletedIds = getFavoriteDeletedTombstoneIds(uid);
       if (bundle.deletedIds.length > 0) {
@@ -10873,36 +10869,38 @@ const toggleCycleVariantSelection = (
         const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
         return !favoriteId || !localDeletedIds.has(favoriteId);
       });
-      const previous = favoritesStore.getFavorites();
+      const previous = stripStudioHeartPendingLayerFromFavorites(uid,
+        stripStudioHeartRemotePreviewLayerFromFavorites(uid, favoritesStore.getFavorites()));
       const bundleVersion = Number(bundle.updatedAtMs || 0);
-      const localNewer = (Array.isArray(previous) ? previous : []).filter((favorite: any) => {
+      const incomingIds = new Set(incoming.map((favorite: any) => String(favorite?.id || favorite?.firestoreId || "").trim()));
+      const retainedLocal = (Array.isArray(previous) ? previous : []).filter((favorite: any) => {
         if (!favorite || isFavoriteSoftRemoved(favorite)) return false;
-        if (favorite?.__studioHeartPendingLocal === true) return false;
         const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
         if (favoriteId && localDeletedIds.has(favoriteId)) return false;
+        // An absent derived Catalog row does not confirm a canonical deletion.
+        if (bundle.schemaVersion === 1001 && favoriteId && !incomingIds.has(favoriteId)) return true;
         const favoriteVersion = Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)
           || getTimestampMs(favorite?.updatedAt)
           || getTimestampMs(favorite?.createdAt)
           || 0;
         return bundleVersion > 0 && favoriteVersion > bundleVersion;
       });
-      const mergedFirstPage = mergeFavoritePages(localNewer, incoming);
+      const mergedFirstPage = mergeFavoritePages(incoming, retainedLocal);
       const merged = mergeFavoriteFirstPageWithCache(
         mergedFirstPage,
         Array.isArray(previous) ? previous : [],
         !bundle.hasMore,
       );
       setFavorites(merged);
-      writeFavoritesCache(uid, merged);
-      favoritesStore.setFavorites(merged);
+      writeFavoritesCache(uid, merged, { publishDerived: false });
       favoritePaginationCursorRef.current = bundle.cursorCreatedAtMs > 0 ? new Date(bundle.cursorCreatedAtMs) : null;
       favoritePaginationExhaustedRef.current = !bundle.hasMore;
       favoritePaginationFallbackModeRef.current = false;
       setHasMoreFavorites(bundle.hasMore);
-      const nextLocalVersion = Math.max(localVersion, bundleVersion);
+      const nextLocalVersion = Math.max(localVersion, bundleVersion, readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid));
       if (nextLocalVersion > 0) writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, nextLocalVersion);
       markCacheDiagnostic('musicNote', 'SYNC', 1);
-      return { ok: true, message: '변경된 뮤직노트만 동기화했습니다.' };
+      return { ok: true, message: '서버 목록을 확인하고 최신 변경사항을 반영했습니다.' };
     } catch (error: any) {
       if (String(error?.message || '').includes('MUSIC_NOTE_SYNC_TIMEOUT')) {
         return { ok: false, message: '동기화 응답이 지연되어 중단했습니다. 다시 시도해주세요.' };

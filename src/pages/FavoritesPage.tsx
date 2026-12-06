@@ -6737,12 +6737,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     if (isMusicNoteSharedView) return 0;
 
     const isKorean = (text: string) => /[ㄱ-ㅎ|ㅏ-ㅣ|가-힣]/.test(text);
+    const compareId = String(a.firestoreId || a.id || '').localeCompare(String(b.firestoreId || b.id || ''));
+    const compareCreatedAt = getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
 
     switch (sortBy) {
       case 'latest':
-        return getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
+        return compareCreatedAt || compareId;
       case 'oldest':
-        return getTimestampMs(a.createdAtMs || a.createdAt) - getTimestampMs(b.createdAtMs || b.createdAt);
+        return -compareCreatedAt || compareId;
       case 'genre-1':
         return (getDisplaySubGenre(a) || '').localeCompare(getDisplaySubGenre(b) || '');
       case 'genre-2': {

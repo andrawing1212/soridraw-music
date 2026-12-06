@@ -1,7 +1,14 @@
 ## CURRENT — Manual partial-release baseline / PREVIEW parity continuation (2026-12-06 KST)
 
+### A묶음 통합 후보 (#1576, LOCAL)
+
+- 개발 기준은 GitHub main `14150d416`(#1574·#1573 포함), 마지막 확인된 정식 Hosting 소스는 `soridraw-production-91e003c`(`91e003cdf`)다.
+- 공개 제목 편집(#1551), 원본 레시피 기반 다음 곡(#1552), 기존 Recent 캐시로 열리는 왼쪽 레일 알림 패널(#1558)을 통합했다. #1554 지연 응답과 #1525 레일 초기 위치, #1553의 기존 화면 정합은 #1563과 현행 main에서 유지한다.
+- 원격 활동·공지 inbox와 계정 설정 동기화는 비활성이다. 다중 폴더는 Catalog 경로에서 폴더 배열을 보존하는 media-worker 및 Catalog 발행·복구 작업과 함께 별도 승인 대상으로 남긴다.
+- 로그인 후 화면 확인은 별도로 남아 있다. 서버·Rules·Worker·사용자 데이터 변경 및 배포 없음.
+
 ### 실제 기준과 배포 상태
-- **GitHub main:** `2a3a523` (2026-12-06). 정식앱(`91e003c`) 이후 코드 3건이 병합되어 있고 모두 **정식 미배포**: #1555(`dd6be12`), #1557(`19bdcd4`), #1563(`2a3a523`).
+- **GitHub main:** `14150d416` (2026-12-06). 정식앱(`91e003cdf`) 이후 #1555·#1557·#1563·#1573·#1574가 병합됐다. #1576은 이 기준에서 준비한 LOCAL 후보로, 정식 Hosting 릴리스와 별도다.
 - **환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`. 이 문서의 환경 문구가 그것과 다르면 정책 문서가 우선한다.
 - **PRODUCTION 실제 Hosting:** `soridraw-production-91e003c` / source `91e003cdf`. PR #1550 comment #7437263405에 정식 Hosting 배포 기록이 있다. `soridraw.com`과 `soridraw.web.app`에서 66/66 파일 일치, 로그인 화면 로딩 확인. app-version 377 유지. 이 증거를 재사용하고 동일 빌드 검사를 반복하지 않는다.
 - **환경 역할:**

@@ -193,6 +193,18 @@ const sliceBetween = (code, startMarker, endMarker) => {
   return code.slice(start, end);
 };
 
+test('A-batch notification panel opens account-local creation history with remote reads and writes off', () => {
+  const trigger = source('src/components/studio/StudioCreationNotifications.tsx');
+  const panel = source('src/components/studio/NotificationPanel.tsx');
+  const inbox = source('src/services/notifications/notificationInbox004.ts');
+  const accounts = source('src/services/notifications/notificationAccountSyncCore003.ts');
+  assert.match(trigger, /setNotices\(open \? null : readNotices\(\)\)/);
+  assert.match(panel, /creationNotices\.filter\(\(notice\) => notice\.uid === uid\)/);
+  assert.match(inbox, /NOTIFICATION_INBOX_ENABLED_004: boolean = false/);
+  assert.match(accounts, /NOTIFICATION_ACCOUNT_SYNC_ENABLED_003 = false/);
+  assert.doesNotMatch(panel, /setExploreFollow/);
+});
+
 test('Studio split uses 50/50 when no split preference is stored', () => {
   const code = source('src/components/studio/LiteStudioSplitWorkspace.tsx');
   const consts = sliceBetween(code, 'const WIDE_STORAGE_KEY', '\nconst getSplitProfile');

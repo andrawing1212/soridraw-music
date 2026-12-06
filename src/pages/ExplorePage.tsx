@@ -1,3 +1,4 @@
+import NotificationCacheableImage from '../components/studio/NotificationCacheableImage';
 import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { EXPLORE_VIEWER_GENRES_EVENT, readExploreViewerGenres } from '../services/exploreCreatorProfileCache';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
@@ -1443,6 +1444,22 @@ function ExploreRecommendationRail({
     scroller.scrollTo({ left: target, behavior: 'smooth' });
   };
 
+  // PREVIEW parity: press-and-hold on a rail edge arrow keeps scrolling, the
+  // same visual interaction as the genre chip rows. No data/fetch change.
+  const bindRailArrowHold = useExploreArrowHoldScroll(scrollerRef, {
+    onStart: () => {
+      railPointerActiveRef261.current = true;
+      railReleaseAlignPendingRef261.current = false;
+      railReleaseMomentumSettleRef263.current = false;
+      clearRailAlignTimer251();
+      revealRailControls251();
+    },
+    onEnd: () => {
+      railPointerActiveRef261.current = false;
+      scheduleExploreRailAlign251(true);
+    },
+  });
+
   const handleRailPointerDown241 = (event: React.PointerEvent<HTMLDivElement>) => {
     railPointerActiveRef261.current = true;
     railReleaseAlignPendingRef261.current = false;
@@ -1538,6 +1555,7 @@ function ExploreRecommendationRail({
         <button
           type="button"
           className="soridraw-explore-recommend-edge soridraw-explore-recommend-edge--left"
+          {...bindRailArrowHold(-1)}
           onClick={() => moveRail(-1, 'viewport')}
           disabled={!canScrollLeft}
           aria-label={`${title} 이전 ${itemLabel} 보기`}
@@ -1610,6 +1628,7 @@ function ExploreRecommendationRail({
         <button
           type="button"
           className="soridraw-explore-recommend-edge soridraw-explore-recommend-edge--right"
+          {...bindRailArrowHold(1)}
           onClick={() => moveRail(1, 'viewport')}
           disabled={!canScrollRight}
           aria-label={`${title} 다음 ${itemLabel} 보기`}
@@ -1637,7 +1656,7 @@ function ExploreCreatorCard221({
     >
       <span className="soridraw-explore-recommend-creator-avatar" aria-hidden="true">
         {creator.avatarUrl
-          ? <img src={creator.avatarUrl} alt="" referrerPolicy="no-referrer" />
+          ? <NotificationCacheableImage src={creator.avatarUrl} alt="" referrerPolicy="no-referrer" />
           : creator.displayName.charAt(0).toUpperCase()}
       </span>
       <strong>{creator.displayName}</strong>
@@ -1739,7 +1758,7 @@ function ExploreTrackCard({
         {variant === 'profilePinnedBanner' ? (
           <div className="soridraw-explore-pinned-banner-235">
             {track.coverUrl && !imageFailed && (
-              <img
+              <NotificationCacheableImage
                 className="soridraw-explore-pinned-banner-blur-235"
                 src={track.coverUrl}
                 alt=""
@@ -1750,7 +1769,7 @@ function ExploreTrackCard({
             )}
             <div className="soridraw-explore-pinned-banner-image-235">
               {track.coverUrl && !imageFailed ? (
-                <img
+                <NotificationCacheableImage
                   src={track.coverUrl}
                   alt=""
                   loading="lazy"
@@ -1776,7 +1795,7 @@ function ExploreTrackCard({
           <div className="soridraw-explore-cover-button">
             <span className="soridraw-explore-cover-shell">
               {track.coverUrl && !imageFailed ? (
-                <img
+                <NotificationCacheableImage
                   src={track.coverUrl}
                   alt=""
                   loading="lazy"
@@ -1856,17 +1875,20 @@ function ExploreTrackCard({
               >
                 <Reply className="soridraw-explore-share-icon" aria-hidden="true" />
               </button>
-
-              <button
-                type="button"
-                className="soridraw-explore-pinned-action-255 soridraw-explore-pinned-more-255"
-                onClick={() => onOpenMore(track)}
-                aria-label="곡 더보기"
-                title="더보기"
-              >
-                <EllipsisVertical aria-hidden="true" />
-              </button>
             </div>
+
+            <button
+              type="button"
+              className="soridraw-explore-pinned-action-255 soridraw-explore-pinned-more-255"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenMore(track);
+              }}
+              aria-label="곡 더보기"
+              title="더보기"
+            >
+              <EllipsisVertical aria-hidden="true" />
+            </button>
 
             <button
               type="button"
@@ -1900,7 +1922,7 @@ function ExploreTrackCard({
             title={track.ownerUid ? `${track.displayName} 공개 프로필` : track.displayName}
           >
             <span className="soridraw-explore-avatar" aria-hidden="true">
-              {track.avatarUrl ? <img src={track.avatarUrl} alt="" referrerPolicy="no-referrer" /> : track.displayName.charAt(0).toUpperCase()}
+              {track.avatarUrl ? <NotificationCacheableImage src={track.avatarUrl} alt="" referrerPolicy="no-referrer" /> : track.displayName.charAt(0).toUpperCase()}
             </span>
             <span>{track.displayName}</span>
           </button>
@@ -3318,7 +3340,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         : displayProfile379);
       setProfileTracks(displayTracks);
       if (user?.uid === displayProfile379.uid) {
-        void syncSoridrawProfileAvatarAuthority(user, nextProfile.avatarUrl)
+        void syncSoridrawProfileAvatarAuthority(user, displayProfile379.avatarUrl)
           .catch((avatarSyncError) => console.warn('Explore own profile avatar authority sync failed.', avatarSyncError));
       }
     };
@@ -5738,7 +5760,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             <>
               <div className="soridraw-explore-more-track">
                 <div className="soridraw-explore-more-cover" aria-hidden="true">
-                  {moreTrack.coverUrl ? <img src={moreTrack.coverUrl} alt="" referrerPolicy="no-referrer" /> : <Music2 />}
+                  {moreTrack.coverUrl ? <NotificationCacheableImage src={moreTrack.coverUrl} alt="" referrerPolicy="no-referrer" /> : <Music2 />}
                 </div>
                 <div>
                   <strong>{formatExploreDisplayTitle(moreTrack.title)}</strong>
@@ -6096,7 +6118,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                     >
                       <span className="soridraw-explore-connection-avatar-376" aria-hidden="true">
                         {person.avatarUrl
-                          ? <img src={person.avatarUrl} alt="" referrerPolicy="no-referrer" />
+                          ? <NotificationCacheableImage src={person.avatarUrl} alt="" referrerPolicy="no-referrer" />
                           : (person.nickname || 'S').charAt(0).toUpperCase()}
                       </span>
                       <span className="soridraw-explore-connection-copy-376">
@@ -6167,7 +6189,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
               <div className="soridraw-explore-profile-content">
                 <div className="soridraw-explore-profile-avatar-column-244">
                   <div className="soridraw-explore-profile-avatar" aria-hidden="true">
-                    {profile.avatarUrl ? <img src={profile.avatarUrl} alt="" referrerPolicy="no-referrer" /> : profile.nickname.charAt(0).toUpperCase()}
+                    {profile.avatarUrl ? <NotificationCacheableImage src={profile.avatarUrl} alt="" referrerPolicy="no-referrer" /> : profile.nickname.charAt(0).toUpperCase()}
                   </div>
                   {profile.bio && <p className="soridraw-explore-profile-bio">{profile.bio}</p>}
                 </div>
@@ -6205,6 +6227,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                       type="button"
                       className="soridraw-explore-profile-stat-button-376"
                       onClick={() => void openProfileConnections376('following')}
+                      disabled={Boolean(user?.uid===profile.uid&&profileCountsVerifying)}
                       aria-label={`팔로잉 ${formatCount(profile.followingCount)}명 보기`}
                     >
                       팔로잉 <strong>{formatCount(profile.followingCount)}</strong>
@@ -6269,8 +6292,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                     patchExplorePublicProfileFirstViewTrack(nextProfile.uid, trackId, ownerCardPatch);
                   });
 
-                  rememberExplorePublicProfileFirstViewProfile(nextProfile);
-                  if (nextProfile.handle) setSearchParams({ profile: `@${nextProfile.handle}` }, { replace: true });
+                  rememberExplorePublicProfileFirstViewProfile(nextProfile379);
+                  if (nextProfile379.handle) setSearchParams({ profile: `@${nextProfile379.handle}` }, { replace: true });
                 }}
               />
             )}

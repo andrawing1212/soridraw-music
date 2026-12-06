@@ -274,7 +274,14 @@ const cleanValue = (value: any, depth = 0): any => {
   return next;
 };
 
-const isMusicNoteCatalogItem = (item: any) => !isMusicNoteItemRemoved(item);
+const isMusicNoteCatalogItem = (item: any) => (
+  !isMusicNoteItemRemoved(item)
+  // Live heart overlays are *not* Firestore-confirmed favorites. A different
+  // canonical mutation may be dirty while these temporary rows are visible.
+  && item?.__studioHeartPendingLocal !== true
+  && item?.__studioHeartRemotePreviewLocal !== true
+  && item?.__studioHeartRemotePreview !== true
+);
 
 export const projectCatalogItemForSync = (kind: SoridrawCatalogKind, sourceItem: any): any | null => {
   if (!sourceItem || typeof sourceItem !== 'object' || Array.isArray(sourceItem)) return null;
@@ -416,6 +423,12 @@ const applyMusicNoteMediaOverlaysToSnapshot = (
 // app350 — RTDB Suno/card media is a durable device-local overlay, not a
 // canonical write intent. This lets a receiving PC survive reload/restart even
 // when the server Catalog has not incorporated the Detail draft yet.
+// Explicit Studio re-save only: the exact media a Trash move preserved locally.
+export const readPreservedMusicNoteMedia = (uid: string, documentId: string): Record<string, any> => {
+  const record = readMusicNoteMediaOverlays(uid)[String(documentId || '').trim()];
+  return record ? { ...record.patch } : {};
+};
+
 export const rememberMusicNoteMediaPreview = (
   uid: string,
   sourceItem: unknown,
@@ -879,6 +892,30 @@ const readRemoteCatalogSnapshot = async (
 };
 
 // Only the Music Note Sync button uses this GET-only path.
+// app426: reached only after a real remote canonical Music Note mutation.
+// Bypasses the warm-cache short-circuit so a device that missed retained RTDB
+// item signals can catch up from R2. Full snapshot only, never a bootstrap,
+// Firestore scan or publish; a missing shared Catalog is simply deferred.
+const catalogKnownMutationRefreshInFlight = new Map<string, Promise<SoridrawCatalogSnapshot | null>>();
+export const refreshCatalogSnapshotAfterKnownMutation = async (
+  kind: SoridrawCatalogKind,
+  uid: string,
+): Promise<SoridrawCatalogSnapshot | null> => {
+  if (!uid || auth.currentUser?.uid !== uid || !isPreviewCatalogEnabled()) return null;
+  const key = catalogKey(kind, uid);
+  const existing = catalogKnownMutationRefreshInFlight.get(key);
+  if (existing) return existing;
+  const promise = (async () => {
+    const local = await readCatalogSnapshotFromLocalCache(kind, uid);
+    const remote = await readRemoteCatalogSnapshot(kind, uid, 0, local, false, true);
+    if (!remote) return null;
+    catalogLastReadSources.set(key, 'remote');
+    return remote;
+  })().finally(() => catalogKnownMutationRefreshInFlight.delete(key));
+  catalogKnownMutationRefreshInFlight.set(key, promise);
+  return promise;
+};
+
 const manualMusicNoteReads = new Map<string, Promise<SoridrawCatalogSnapshot | null>>();
 export const readMusicNoteCatalogForManualSync = async (uid: string) => {
   if (!uid || auth.currentUser?.uid !== uid || !isPreviewCatalogEnabled()) return null;

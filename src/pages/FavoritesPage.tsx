@@ -1,8 +1,12 @@
+import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
+import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
 import { projectLyricCues, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import {
   MUSIC_NOTE_SYNC_EVENT,
+  COLOR_SELECTION_SYNC_EVENT,
+  publishColorSelectionPreview,
   publishMusicNoteDetailPreviewDelta,
   publishMusicNoteStructureDelta,
   publishMusicNoteSunoMediaDelta,
@@ -81,7 +85,6 @@ import { twMerge } from 'tailwind-merge';
 import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
-import { updatePlaylistItemColor } from '../services/playlistService';
 import { favoritesStore } from '../hooks/useFavoritesStore';
 import {
   getExploreMusicNotePublicationState,
@@ -1265,6 +1268,11 @@ export default function FavoritesPage({
   const [selectedSharedNoteFolderId, setSelectedSharedNoteFolderId] = useState('default');
   const [musicNoteFolderPicker, setMusicNoteFolderPicker] = useState<{ mode: MusicNoteFolderMode; songIds: string[] } | null>(null);
   const [musicNoteFolderCreateTitle, setMusicNoteFolderCreateTitle] = useState<string | null>(null);
+  const [musicNoteFolderTargetId, setMusicNoteFolderTargetId] = useState<string | null>(null);
+  const [musicNoteFolderTargetIds, setMusicNoteFolderTargetIds] = useState<string[]>([]);
+  const [musicNoteFolderInitialIds, setMusicNoteFolderInitialIds] = useState<string[]>([]);
+  const folderPickerBusyRef = useRef(false);
+  const [folderPickerBusy, setFolderPickerBusy] = useState(false);
   const [musicNoteFolderRenameArgs, setMusicNoteFolderRenameArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder; newTitle: string; isCreate?: boolean } | null>(null);
   const folderCreateBusyRef = useRef(false);
   const folderDeleteBusyRef = useRef(false);
@@ -2174,17 +2182,20 @@ updates: draft.updates,
   }, [user?.uid]);
   const [favoriteContextMenuPosition, setFavoriteContextMenuPosition] = useState<{ songId: string; top: number; left: number } | null>(null);
   const [favoriteColorMap, setFavoriteColorMap] = useState<Record<string, string>>({});
+  const [favoriteColorHydratedUid, setFavoriteColorHydratedUid] = useState<string | null>(null);
   const [activeFavoriteColorMenuId, setActiveFavoriteColorMenuId] = useState<string | null>(null);
   const [favoriteColorFilter, setFavoriteColorFilter] = useState<string>('all');
-  const [, setFavoriteColorSyncTick] = useState(0);
+  const [favoriteColorSyncTick, setFavoriteColorSyncTick] = useState(0);
   const [isFavoriteAdminUser, setIsFavoriteAdminUser] = useState(false);
   const [favoriteUserProfile, setFavoriteUserProfile] = useState<any | null>(null);
-  const lastFavoriteServerColorMapRef = useRef<Record<string, string>>({});
   const favoriteColorMapRef = useRef<Record<string, string>>({});
   const favoriteColorBaselineRef = useRef<string>('{}');
   const favoriteColorDirtyRef = useRef(false);
   const pendingFavoriteColorIdsRef = useRef<Set<string>>(new Set());
   const favoriteColorsAutoSyncingRef = useRef(false);
+  const favoriteColorAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const favoriteColorAutoRetryRef = useRef(0);
+  const favoriteRemoteColorRef = useRef<Map<string,{color:string;version:number}>>(new Map());
   const favoritesRef = useRef<any[]>(favorites || []);
   const favoriteUserRef = useRef<User | null>(user);
   const [lastSelectionAction, setLastSelectionAction] = useState<'none' | 'lock' | 'unlock'>('none');
@@ -2270,8 +2281,28 @@ updates: draft.updates,
   // Filter UI is six colors (PREVIEW parity); saved orange remains valid.
   const FAVORITE_COLOR_FILTER_OPTIONS = FAVORITE_COLOR_OPTIONS.filter((color) => color.value !== 'orange');
 
+  const hasConfirmedFavoriteColor = (song: any, preview: { color: string; version: number }): boolean => {
+    if (!Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag')) return false;
+    const value = song.favoriteColorTag;
+    if (value !== null && !FAVORITE_COLOR_OPTIONS.some(option => option.value === value)) return false;
+    return (value ?? 'gray') === preview.color || Number(song.updatedAtMs || 0) > preview.version;
+  };
+
   const getFavoriteColorValue = (song: any): string => {
-    return favoriteColorMap[song?.id] || song?.favoriteColorTag || song?.colorTag || 'gray';
+    const id = String(song?.id || '');
+    const local = favoriteColorMap[id];
+    const isValid = (value: unknown) => FAVORITE_COLOR_OPTIONS.some(option => option.value === value);
+    if (pendingFavoriteColorIdsRef.current.has(id) && isValid(local)) return local;
+    const remote = favoriteRemoteColorRef.current.get(id);
+    if (song && remote && isValid(remote.color) && !hasConfirmedFavoriteColor(song, remote)) return remote.color;
+    if (song && Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag')) {
+      return isValid(song.favoriteColorTag) ? song.favoriteColorTag : 'gray';
+    }
+    if (song && Object.prototype.hasOwnProperty.call(song, 'colorTag')) {
+      return isValid(song.colorTag) ? song.colorTag : 'gray';
+    }
+    const legacy = [song?.favoriteColor, song?.noteColor, song?.color].find(isValid);
+    return (legacy as string | undefined) || (isValid(local) ? local : 'gray');
   };
 
   const getFavoriteColorHex = (songId: string, song?: any) => {
@@ -2795,11 +2826,64 @@ updates: draft.updates,
     }
   };
 
+  const closeMusicNoteFolderPicker = () => {
+    if (folderPickerBusyRef.current) return;
+    if (window.history.state?.favoritesOverlay === 'folder-picker') {
+      window.history.back();
+    } else {
+      setMusicNoteFolderPicker(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!musicNoteFolderPicker) return;
+    window.history.pushState({ ...window.history.state, favoritesOverlay: 'folder-picker' }, '', window.location.href);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onBack = (event: PopStateEvent) => {
+      event.stopImmediatePropagation();
+      if (folderPickerBusyRef.current) {
+        window.history.pushState({ ...event.state, favoritesOverlay: 'folder-picker' }, '', window.location.href);
+        return;
+      }
+      setMusicNoteFolderPicker(null);
+      setMusicNoteFolderCreateTitle(null);
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      closeMusicNoteFolderPicker();
+    };
+    window.addEventListener('popstate', onBack, true);
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('popstate', onBack, true);
+      window.removeEventListener('keydown', onEscape);
+    };
+  }, [musicNoteFolderPicker]);
+
   const openMusicNoteFolderPicker = (songIds: string[], preferredMode?: MusicNoteFolderMode) => {
     const safeSongIds = Array.from(new Set(songIds.filter(Boolean)));
     if (safeSongIds.length === 0) return;
     const mode: MusicNoteFolderMode = preferredMode || (musicNoteViewMode === 'sharedNote' ? 'sharedNote' : 'myNote');
+    // All folders common to the selected canonical songs start checked. For
+    // a single song this is its exact existing shortcut set; no folder is
+    // prechecked for an unassigned original.
+    const source = favoritesStore.getFavorites();
+    const savedSets = safeSongIds.map((id) => {
+      const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
+        || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
+      return mode === 'myNote' ? getMyNoteFolderIdsFromSong(song) : [];
+    });
+    const existing = mode === 'myNote' && savedSets.length > 0
+      ? savedSets[0].filter(id => savedSets.every(ids => ids.includes(id)))
+      : [];
     setMusicNoteFolderPicker({ mode, songIds: safeSongIds });
+    setMusicNoteFolderTargetId(null);
+    setMusicNoteFolderTargetIds(existing);
+    setMusicNoteFolderInitialIds(existing);
     setMusicNoteFolderCreateTitle(null);
     setActiveFavoriteMenuId(null);
   };
@@ -2928,103 +3012,99 @@ updates: draft.updates,
     };
   };
 
-  // Adds one My Note folder shortcut to the selected originals (PREVIEW parity);
-  // existing memberships are kept. Server reads happen only for selected songs
-  // whose cached summary lacks the membership array, never on page entry.
-  const addSongsToMyNoteFolder = async (targetSongIds: string[], folderId: string, folders: MusicNoteFolder[]) => {
-    const uid = user?.uid;
-    if (!uid) return 0;
-    const source = favoritesStore.getFavorites();
-    const selectedSources = targetSongIds.map(id => {
-      const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
-        || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
-      if (!song || !getFavoriteDocumentId(song)) throw new Error('FOLDER_SOURCE_NOT_FOUND');
-      return song;
-    });
-    const exactSources: any[] = [];
-    for (let index = 0; index < selectedSources.length; index += 10) {
-      const group = selectedSources.slice(index, index + 10);
-      const hydrated = await Promise.all(group.map(async (song) => {
-        if (Array.isArray(song.noteFolderIds) || Array.isArray(song.musicNoteFolderIds)) return song;
-        const id = getFavoriteDocumentId(song);
-        const snap = await getDocFromServer(doc(db, 'favorites', id));
-        if (!snap.exists()) throw new Error('FOLDER_CANONICAL_MISSING');
-        const original = snap.data() as Record<string, any>;
-        if (String(original.uid || '') !== uid || isFavoriteSoftRemoved(original) || isFavoriteInTrash(original)) {
-          throw new Error('FOLDER_CANONICAL_OWNER_OR_STATE_MISMATCH');
-        }
-        return { ...song, ...original, id, firestoreId: id };
-      }));
-      exactSources.push(...hydrated);
-    }
-    if (auth.currentUser?.uid !== uid) throw new Error('FOLDER_ACCOUNT_CHANGED');
-    const patches = exactSources.flatMap((song) => {
-      const before = getMyNoteFolderIdsFromSong(song);
-      if (before.includes(folderId)) return [];
-      return [{ id: getFavoriteDocumentId(song), updates: buildMyNoteFolderMembershipPatch([...before, folderId], folders) }];
-    });
-    if (patches.length === 0) return 0;
-    await commitMusicNoteIndividualFolderPatches(patches, 'folder-update', exactSources);
-    patchMusicNoteIndividualFolderChangesLocally(patches);
-    return patches.length;
-  };
-
+  // Adds one My Note picker operation's edited shortcuts without replacing other memberships.
   const saveSongsToMusicNoteFolder = async (
     folderId: string,
-    folderOverride?: MusicNoteFolder,
-    pickerOverride?: { mode: MusicNoteFolderMode; songIds: string[] }
   ) => {
-    if (!user?.uid) return;
-    const picker = pickerOverride || musicNoteFolderPicker;
+    const uid = user?.uid;
+    if (!uid || folderPickerBusyRef.current || auth.currentUser?.uid !== uid) return;
+    const picker = musicNoteFolderPicker;
     if (!picker) return;
-    const mode = picker.mode;
-    const folders = mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
-    const folder = folderOverride || folders.find((item) => item.id === folderId) || folders[0];
-    if (!folder) return;
-
-    const targetSongIds: string[] = Array.from(new Set<string>(picker.songIds.filter((id): id is string => Boolean(id))));
+    const folders = picker.mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
+    const targetSongIds = [...new Set(picker.songIds.filter(Boolean))];
     if (targetSongIds.length === 0) return;
 
-    const updates = mode === 'sharedNote'
-      ? { sharedNoteFolderId: folder.id, sharedNoteFolderTitle: folder.title, sharedNoteFolderUpdatedAt: Date.now() }
-      : { noteFolderId: folder.id, noteFolderTitle: folder.title, noteFolderUpdatedAt: Date.now() };
-
-    // 폴더를 누르는 순간 폴더 선택창만 닫고, 선택모드는 유지한다.
-    // 모바일에서 선택 액션바가 동시에 사라지면 폴더 목록이 튕겨 보일 수 있다.
-    setMusicNoteFolderPicker(null);
-    setMusicNoteFolderCreateTitle(null);
-    setFavoriteSelectionMoreOpen(false);
-
-    if (mode === 'sharedNote') {
-      setMusicNoteViewMode('sharedNote');
-      setSelectedSharedNoteFolderId(folder.id);
-    } else {
-      setMusicNoteViewMode('myNote');
-      setSelectedMyNoteFolderId(folder.id);
-    }
-
+    folderPickerBusyRef.current = true;
+    setFolderPickerBusy(true);
+    let closeAfterSave = false;
     try {
-      if (mode === 'myNote') {
-        const knownFolders = folders.some(item => item.id === folder.id) ? folders : [...folders, folder];
-        const changed = await addSongsToMyNoteFolder(targetSongIds, folder.id, knownFolders);
-        showFavoriteToast(changed > 0 ? `${folder.title} 폴더에 저장했습니다.` : '이미 이 폴더에 저장된 곡입니다.');
+      if (picker.mode === 'myNote') {
+        // Existing checked folders are preserved. Only changed folder links
+        // affect each selected original; other originals/folders are untouched.
+        const added = musicNoteFolderTargetIds.filter(id => !musicNoteFolderInitialIds.includes(id));
+        const removed = musicNoteFolderInitialIds.filter(id => !musicNoteFolderTargetIds.includes(id));
+        const source = favoritesStore.getFavorites();
+        const selectedSources = targetSongIds.map(id => {
+          const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
+            || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
+          if (!song || !getFavoriteDocumentId(song)) throw new Error('FOLDER_SOURCE_NOT_FOUND');
+          return song;
+        });
+        const exactSources: any[] = [];
+        // An older shared Catalog could strip noteFolderIds. Check only those
+        // deliberately selected originals before adding/removing folders.
+        // No collection scan, no page-entry read, no mutation on read failure.
+        for (let index = 0; index < selectedSources.length; index += 10) {
+          const group = selectedSources.slice(index, index + 10);
+          const hydrated = await Promise.all(group.map(async (song) => {
+            if (Array.isArray(song.noteFolderIds) || Array.isArray(song.musicNoteFolderIds)) return song;
+            const id = getFavoriteDocumentId(song);
+            const snap = await getDocFromServer(doc(db, 'favorites', id));
+            if (!snap.exists()) throw new Error('FOLDER_CANONICAL_MISSING');
+            const original = snap.data() as Record<string, any>;
+            if (String(original.uid || '') !== uid || isFavoriteSoftRemoved(original) || isFavoriteInTrash(original)) {
+              throw new Error('FOLDER_CANONICAL_OWNER_OR_STATE_MISMATCH');
+            }
+            // A previously saved multi-folder link can be correct in Firestore
+            // while absent from the old R2/catalog summary. A deliberate Save
+            // may repair this missing projection even if membership is unchanged.
+            return { ...song, ...original, id, firestoreId: id, __musicNoteFolderCatalogWasIncomplete: true };
+          }));
+          exactSources.push(...hydrated);
+        }
+        if (auth.currentUser?.uid !== uid) throw new Error('FOLDER_ACCOUNT_CHANGED');
+        const patches = exactSources.flatMap((song) => {
+          const before = getMyNoteFolderIdsFromSong(song);
+          const after = [...before.filter(existingId => !removed.includes(existingId))];
+          for (const addedId of added) if (!after.includes(addedId)) after.push(addedId);
+          const unchanged = before.length === after.length && before.every((existingId, i) => after[i] === existingId);
+          if (!getFavoriteDocumentId(song) || (unchanged && song.__musicNoteFolderCatalogWasIncomplete !== true)) return [];
+          return [{ id: getFavoriteDocumentId(song), updates: buildMyNoteFolderMembershipPatch(after, folders) }];
+        });
+        if (patches.length === 0) {
+          showFavoriteToast('변경된 폴더가 없습니다.');
+          return;
+        }
+        await commitMusicNoteIndividualFolderPatches(patches, 'folder-update', exactSources);
+        patchMusicNoteIndividualFolderChangesLocally(patches);
+        showFavoriteToast(`${patches.length}곡의 폴더 저장을 변경했습니다.`);
+        // Keep Note Space and the bottom selection bar: another destination
+        // can be added without losing the original song selection.
       } else {
+        // Shared Note retains its existing single-folder contract.
+        const folder = folders.find(item => item.id === folderId);
+        if (!folder) return;
+        const updates = {
+          sharedNoteFolderId: folder.id, sharedNoteFolderTitle: folder.title,
+          sharedNoteFolderUpdatedAt: Date.now(),
+        };
         await commitMusicNoteFolderUpdates(targetSongIds, updates);
         patchMusicNoteFolderMoveLocally(targetSongIds, updates);
         showFavoriteToast(`${folder.title} 폴더에 저장했습니다.`);
       }
-      if (isSelectionMode) {
-        exitSelectionMode();
-      }
+      closeAfterSave = true;
     } catch (error) {
       console.error('save music note folder failed:', error);
       showFavoriteToast('폴더 저장에 실패했습니다.');
+    } finally {
+      folderPickerBusyRef.current = false;
+      setFolderPickerBusy(false);
+      if (closeAfterSave) closeMusicNoteFolderPicker();
     }
   };
 
-
   const commitCreateAndSaveMusicNoteFolder = async () => {
-    if (!user?.uid || !musicNoteFolderPicker) return;
+    if (!user?.uid || !musicNoteFolderPicker || folderPickerBusyRef.current) return;
 
     const picker = musicNoteFolderPicker;
     const mode = picker.mode;
@@ -3048,6 +3128,8 @@ updates: draft.updates,
       return;
     }
 
+    folderPickerBusyRef.current = true;
+    setFolderPickerBusy(true);
     const now = Date.now();
     const nextFolder: MusicNoteFolder = {
       id: `note-${mode}-${now}`,
@@ -3060,20 +3142,27 @@ updates: draft.updates,
 
     if (mode === 'sharedNote') {
       setSharedNoteFolders(nextFolders);
-      setSelectedSharedNoteFolderId(nextFolder.id);
     } else {
       setMyNoteFolders(nextFolders);
-      setSelectedMyNoteFolderId(nextFolder.id);
     }
 
     try {
       await persistMusicNoteFolders(mode, nextFolders);
-      await saveSongsToMusicNoteFolder(nextFolder.id, nextFolder, picker);
+      // Folder creation selects a pending destination; actual songs move on confirm.
+      if (mode === 'myNote') {
+        setMusicNoteFolderTargetIds(prev => prev.includes(nextFolder.id) ? prev : [...prev, nextFolder.id]);
+      } else {
+        setMusicNoteFolderTargetId(nextFolder.id);
+      }
+      setMusicNoteFolderCreateTitle(null);
     } catch (error) {
       console.error('create and save music note folder failed:', error);
       if (mode === 'sharedNote') setSharedNoteFolders(folders);
       else setMyNoteFolders(folders);
       showFavoriteToast('새 폴더 저장에 실패했습니다.');
+    } finally {
+      folderPickerBusyRef.current = false;
+      setFolderPickerBusy(false);
     }
   };
 
@@ -3800,95 +3889,99 @@ updates: draft.updates,
       console.warn('color map save failed', error);
     }
   };
-  const getUnifiedColorSyncDescription = () => `색상 변경사항은 이 페이지를 나갈 때 1회 자동 저장됩니다.
-페이지 안에서는 로컬 상태만 바뀌며, 변경이 없으면 저장하지 않습니다.
-필요하면 이 버튼으로 즉시 저장할 수 있습니다.`;
+  const getUnifiedColorSyncDescription = () => `색상 선택 즉시 기기 간 알림과 자동 저장이 시작됩니다.
+저장이 끝나기 전에 앱을 닫으면 다음 실행 때 미완료 변경을 다시 처리합니다.
+필요하면 이 버튼으로 저장을 다시 시도할 수 있습니다.`;
 
   const handleSyncFavoriteColors = async () => {
     if (!user) {
       showFavoriteToast('로그인이 필요합니다.');
       return;
     }
-    const count = getFavoriteColorSyncCount();
-    if (!isFavoriteAdminUser && count >= 5) {
+    if (!isFavoriteAdminUser && getFavoriteColorSyncCount() >= 5) {
       showFavoriteToast('오늘 색상 동기화 횟수를 모두 사용했습니다. 내일 다시 동기화됩니다.');
       return;
     }
-
-    const existingIds = new Set(activeFavoriteSource.map(song => song.id));
-    const favoriteMap = { ...readLocalColorMap('soridraw.favoriteColorTags'), ...favoriteColorMap };
-    const workspaceMap = readLocalColorMap('soridraw.library.workspaceColorTags');
-    const playlistMap = readLocalColorMap('soridraw.library.playlistColorTags');
-
-    const favoriteEntries = Object.entries(favoriteMap).filter(([id]) => existingIds.has(id));
-    const workspaceEntries = Object.entries(workspaceMap);
-    const playlistEntries = Object.entries(playlistMap);
-
-    if (favoriteEntries.length === 0 && workspaceEntries.length === 0 && playlistEntries.length === 0) {
+    if (!pendingFavoriteColorIdsRef.current.size) {
       showFavoriteToast('동기화할 색상 변경 내역이 없습니다.');
       return;
     }
-
-    try {
-      await Promise.all(favoriteEntries.map(([id, color]) => updateFavorite(id, { favoriteColorTag: color === 'gray' ? null : color } as any)));
-
-      for (const [key, color] of workspaceEntries) {
-        const [, colorField, trackId, idx] = key.split(':');
-        if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) continue;
-        await updateDoc(doc(db, 'suno_tracks', user.uid, 'tracks', trackId), {
-          [`${colorField}.${idx}`]: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        });
-      }
-
-      for (const [key, color] of playlistEntries) {
-        const [, playlistId, itemId] = key.split(':');
-        if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') continue;
-        await updatePlaylistItemColor(user.uid, playlistId, itemId, color === 'gray' ? null : color);
-      }
-
-      markFavoriteColorSynced();
-      showFavoriteToast(`색상 설정을 동기화했습니다. 오늘 남은 횟수: ${isFavoriteAdminUser ? '무제한' : `${Math.max(0, 5 - getFavoriteColorSyncCount())}회`}`);
-    } catch (error) {
-      console.error('unified color sync failed', error);
-      showFavoriteToast('색상 동기화에 실패했습니다.');
-    }
+    favoriteColorAutoRetryRef.current = 0;
+    await syncFavoriteColorsOnExit(false);
   };
 
+  const scheduleFavoriteColorAutoSave = (delayMs = 220): void => {
+    if (favoriteColorAutoSaveTimerRef.current) clearTimeout(favoriteColorAutoSaveTimerRef.current);
+    favoriteColorAutoSaveTimerRef.current = setTimeout(() => {
+      favoriteColorAutoSaveTimerRef.current = null;
+      void syncFavoriteColorsOnExit(true);
+    }, delayMs);
+  };
 
   const syncFavoriteColorsOnExit = async (silent = true) => {
     const currentUser = favoriteUserRef.current;
-    if (!currentUser || favoriteColorsAutoSyncingRef.current) return;
+    if (!currentUser || auth.currentUser?.uid !== currentUser.uid || favoriteColorsAutoSyncingRef.current) return;
 
-    // Page entry/exit, server hydration and cache restoration must never write.
-    // Only explicit color clicks are eligible for an exit sync.
+    // Only explicit color clicks or their durable startup recovery may write.
+    // Page hydration and unchanged route entry remain zero-write.
     if (!favoriteColorDirtyRef.current) return;
 
     const currentMap = favoriteColorMapRef.current || {};
-    const currentSerialized = serializeColorMap(currentMap);
     const existingIds = new Set((favoritesRef.current || []).map(song => song?.id).filter(Boolean));
-    const entries: [string, string][] = Array.from(pendingFavoriteColorIdsRef.current)
-      .filter((id) => existingIds.has(id))
-      .map((id): [string, string] => [id, currentMap[id] || 'gray']);
+    const entries = Array.from(pendingFavoriteColorIdsRef.current)
+      .filter(id => existingIds.has(id))
+      .map(id => ({ id, color: currentMap[id] || 'gray',
+        pending: readColorPending(currentUser.uid, 'musicNote', id) }));
     if (entries.length === 0) return;
 
     favoriteColorsAutoSyncingRef.current = true;
+    let failed = false;
+    let settled = false;
     try {
-      await Promise.all(entries.map(([id, color]) => updateFavorite(id, { favoriteColorTag: color === 'gray' ? null : color } as any)));
-      pendingFavoriteColorIdsRef.current.clear();
-      favoriteColorBaselineRef.current = currentSerialized;
-      favoriteColorDirtyRef.current = false;
-      if (!silent) showFavoriteToast('색상 변경사항을 저장했습니다.');
-    } catch (error) {
-      console.error('favorite color exit sync failed', error);
-      if (!silent) showFavoriteToast('색상 변경사항 저장에 실패했습니다.');
+      // Each successful row ACK is independent. An old response cannot clear
+      // a newer click on the same song (including red -> gray -> red).
+      for (const entry of entries) {
+        if (auth.currentUser?.uid !== currentUser.uid) return;
+        if (entry.pending && readColorPending(currentUser.uid, 'musicNote', entry.id)?.token !== entry.pending.token) continue;
+        try {
+          await updateFavorite(entry.id, { favoriteColorTag: entry.color === 'gray' ? null : entry.color } as any);
+          if (auth.currentUser?.uid !== currentUser.uid) return;
+          if (favoriteColorMapRef.current[entry.id] === entry.color
+            && (!entry.pending || readColorPending(currentUser.uid, 'musicNote', entry.id)?.token === entry.pending.token)) {
+            if (entry.pending) acknowledgeColorPending(currentUser.uid, 'musicNote', entry.pending);
+            pendingFavoriteColorIdsRef.current.delete(entry.id);
+            settled = true;
+          }
+        } catch (error) {
+          failed = true;
+          console.warn('favorite color write retained for retry', entry.id, error);
+        }
+      }
+      favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+      if (!favoriteColorDirtyRef.current) {
+        favoriteColorBaselineRef.current = serializeColorMap(favoriteColorMapRef.current);
+      }
+      if (!silent && !failed) markFavoriteColorSynced();
+      if (!silent) showFavoriteToast(failed ? '색상 변경사항 저장에 실패했습니다.' : '색상 변경사항을 저장했습니다.');
     } finally {
       favoriteColorsAutoSyncingRef.current = false;
+      if (settled && auth.currentUser?.uid === currentUser.uid) setFavoriteColorSyncTick(tick => tick + 1);
+      if (auth.currentUser?.uid === currentUser.uid && failed && favoriteColorDirtyRef.current && favoriteColorAutoRetryRef.current < 2) {
+        favoriteColorAutoRetryRef.current += 1;
+        scheduleFavoriteColorAutoSave(favoriteColorAutoRetryRef.current === 1 ? 3000 : 12000);
+      } else if (auth.currentUser?.uid === currentUser.uid && !failed && favoriteColorDirtyRef.current) {
+        // A newer click occurred while the previous write was in flight.
+        scheduleFavoriteColorAutoSave();
+      } else if (!favoriteColorDirtyRef.current) {
+        favoriteColorAutoRetryRef.current = 0;
+      }
     }
   };
 
   useEffect(() => {
     return () => {
+      if (favoriteColorAutoSaveTimerRef.current) clearTimeout(favoriteColorAutoSaveTimerRef.current);
+      favoriteColorAutoSaveTimerRef.current = null;
       void syncFavoriteColorsOnExit(true);
     };
   }, [user?.uid]);
@@ -4020,76 +4113,117 @@ updates: draft.updates,
   useEffect(() => {
     try {
       const loaded = readLocalColorMap('soridraw.favoriteColorTags');
-      setFavoriteColorMap(loaded);
-      favoriteColorMapRef.current = loaded;
-      favoriteColorBaselineRef.current = serializeColorMap(loaded);
+      const next = { ...loaded };
       pendingFavoriteColorIdsRef.current.clear();
-      favoriteColorDirtyRef.current = false;
+      favoriteRemoteColorRef.current.clear();
+      for (const entry of user?.uid ? listColorPending(user.uid, 'musicNote') : []) {
+        pendingFavoriteColorIdsRef.current.add(entry.key);
+        next[entry.key] = entry.color;
+      }
+      setFavoriteColorMap(next);
+      favoriteColorMapRef.current = next;
+      favoriteColorBaselineRef.current = serializeColorMap(loaded);
+      favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+      setFavoriteColorHydratedUid(user?.uid || 'anonymous');
     } catch (error) {
       console.warn('favorite color map load failed', error);
     }
   }, [user?.uid]);
 
   useEffect(() => {
-    writeLocalColorMap('soridraw.favoriteColorTags', favoriteColorMap);
-  }, [favoriteColorMap, user?.uid]);
+    if (!user?.uid || favoriteColorHydratedUid !== user.uid
+      || pendingFavoriteColorIdsRef.current.size === 0 || favorites.length === 0) return;
+    const activeIds = new Set(favorites.map(song => String(song?.id || '')));
+    if ([...pendingFavoriteColorIdsRef.current].some(id => activeIds.has(id))) {
+      scheduleFavoriteColorAutoSave(450);
+    }
+  }, [user?.uid, favoriteColorHydratedUid, favorites]);
 
   useEffect(() => {
-    const serverMap: Record<string, string> = {};
+    const onRemoteColor = (event: Event) => {
+      const detail = (event as CustomEvent<{uid?:string;version?:number;changes?:Array<{scope:string;key:string;color:string}>}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid || !Array.isArray(detail.changes)) return;
+      const version = Number(detail.version || 0);
+      const accepted = detail.changes.filter(c => c.scope === 'musicNote'
+        && c.key && !pendingFavoriteColorIdsRef.current.has(c.key) && FAVORITE_COLOR_OPTIONS.some(option => option.value === c.color)
+        && version > Number(favoriteRemoteColorRef.current.get(c.key)?.version || 0));
+      if (!accepted.length) return;
+      const next = { ...favoriteColorMapRef.current };
+      for (const change of accepted) {
+        favoriteRemoteColorRef.current.set(change.key, {color:change.color,version});
+        next[change.key] = change.color;
+      }
+      favoriteColorMapRef.current = next;
+      setFavoriteColorMap(next);
+      setFavoriteColorSyncTick(tick => tick + 1);
+      // Remote visual state is not a new local Firestore mutation.
+    };
+    window.addEventListener(COLOR_SELECTION_SYNC_EVENT, onRemoteColor as EventListener);
+    return () => window.removeEventListener(COLOR_SELECTION_SYNC_EVENT, onRemoteColor as EventListener);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    // Never write the initial empty React state over an existing device map
+    // before that account's scoped map has been hydrated.
+    if (favoriteColorHydratedUid !== (user?.uid || 'anonymous')) return;
+    writeLocalColorMap('soridraw.favoriteColorTags', favoriteColorMap);
+  }, [favoriteColorMap, favoriteColorHydratedUid, user?.uid]);
+
+  useEffect(() => {
+    const applyRecoveredColors = (event: Event) => {
+      const detail = (event as CustomEvent<{uid?:string; baseKey?:string}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid
+        || detail.baseKey !== 'soridraw.favoriteColorTags') return;
+      const recovered = readLocalColorMap('soridraw.favoriteColorTags');
+      setFavoriteColorMap(previous => {
+        let next: Record<string,string> | null = null;
+        for (const [id, color] of Object.entries(recovered)) {
+          if (pendingFavoriteColorIdsRef.current.has(id) ||
+            !FAVORITE_COLOR_OPTIONS.some(option => option.value === color) ||
+            Object.prototype.hasOwnProperty.call(previous, id)) continue;
+          if (!next) next = { ...previous };
+          next[id] = color;
+        }
+        return next || previous;
+      });
+    };
+    window.addEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+    return () => window.removeEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    // Absence of a color field in a legacy/R2 Catalog summary is NOT the same
+    // as an explicit server-side gray reset. Never erase a device's surviving
+    // color merely because a projected row omitted the canonical color field.
+    if (favoriteColorHydratedUid !== (user?.uid || 'anonymous')) return;
+    const authoritative = new Map<string, string>();
     for (const song of favorites || []) {
-      if (!song?.id) continue;
-      const rawColor = song.favoriteColorTag || song.colorTag || null;
-      if (rawColor && rawColor !== 'gray') serverMap[song.id] = rawColor;
+      const id = String(song?.id || '').trim();
+      if (!id || pendingFavoriteColorIdsRef.current.has(id)) continue;
+      const remote = favoriteRemoteColorRef.current.get(id);
+      if (remote && !hasConfirmedFavoriteColor(song, remote)) continue;
+      if (remote) favoriteRemoteColorRef.current.delete(id);
+      const hasModern = Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag');
+      const hasAlias = Object.prototype.hasOwnProperty.call(song, 'colorTag');
+      if (!hasModern && !hasAlias) continue;
+      const value = hasModern ? song.favoriteColorTag : song.colorTag;
+      authoritative.set(id, FAVORITE_COLOR_OPTIONS.some(option => option.value === value)
+        ? String(value) : 'gray');
     }
-
-    const previous = lastFavoriteServerColorMapRef.current || {};
-    const allIds = new Set([...Object.keys(previous), ...Object.keys(serverMap)]);
-    if (allIds.size === 0) {
-      lastFavoriteServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    if (favoriteColorDirtyRef.current) {
-      lastFavoriteServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    let changed = false;
-    setFavoriteColorMap((prev) => {
-      const next = { ...prev };
-      for (const id of allIds) {
-        const before = previous[id] || 'gray';
-        const current = serverMap[id] || 'gray';
-        if (before !== current) {
-          changed = true;
-          if (current === 'gray') delete next[id];
-          else next[id] = current;
-        }
+    if (authoritative.size === 0) return;
+    setFavoriteColorMap(prev => {
+      let next: Record<string, string> | null = null;
+      for (const [id, current] of authoritative) {
+        if (pendingFavoriteColorIdsRef.current.has(id)) continue;
+        const old = prev[id] || 'gray';
+        if (old === current) continue;
+        if (!next) next = { ...prev };
+        if (current === 'gray') delete next[id];
+        else next[id] = current;
       }
-      return changed ? next : prev;
+      return next || prev;
     });
-
-    if (changed) {
-      try {
-        const merged = { ...readLocalColorMap('soridraw.favoriteColorTags') };
-        for (const id of allIds) {
-          const before = previous[id] || 'gray';
-          const current = serverMap[id] || 'gray';
-          if (before !== current) {
-            if (current === 'gray') delete merged[id];
-            else merged[id] = current;
-          }
-        }
-        writeLocalColorMap('soridraw.favoriteColorTags', merged);
-        favoriteColorMapRef.current = merged;
-        favoriteColorBaselineRef.current = serializeColorMap(merged);
-        favoriteColorDirtyRef.current = false;
-      } catch (error) {
-        console.warn('favorite server color merge failed', error);
-      }
-    }
-    lastFavoriteServerColorMapRef.current = serverMap;
-  }, [favorites]);
+  }, [favorites, favoriteColorHydratedUid, user?.uid, favoriteColorSyncTick]);
 
   useEffect(() => {
     const closeMenus = () => {
@@ -5278,6 +5412,7 @@ updates: draft.updates,
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (musicNoteFolderPicker) return;
         if (musicNoteShareInfo) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -5301,7 +5436,7 @@ updates: draft.updates,
       window.removeEventListener('keydown', handleKeyDown);
       if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
     };
-  }, [selectedSong, isSelectionMode, musicNoteShareInfo, musicNoteDeleteDialog, confirmToggleLock, confirmDeleteAll, confirmUnlockAll, confirmLockAll]);
+  }, [selectedSong, isSelectionMode, musicNoteFolderPicker, musicNoteShareInfo, musicNoteDeleteDialog, confirmToggleLock, confirmDeleteAll, confirmUnlockAll, confirmLockAll]);
 
   const handleSelectedLock = async () => {
     if (pendingSelectionAction === 'lock' || pendingSelectionAction === 'unlock') {
@@ -5787,15 +5922,26 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       ? selectedSongIds
       : [song.id];
 
-    targetIds.forEach((id) => { if (id) pendingFavoriteColorIdsRef.current.add(id); });
-    setFavoriteColorMap(prev => {
-      const next = { ...prev };
-      targetIds.forEach(id => { next[id] = color; });
-      writeLocalColorMap('soridraw.favoriteColorTags', next);
-      favoriteColorMapRef.current = next;
-      favoriteColorDirtyRef.current = serializeColorMap(next) !== favoriteColorBaselineRef.current;
-      return next;
+    const next = { ...favoriteColorMapRef.current };
+    const changes: Array<{scope:'musicNote';key:string;color:'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}> = [];
+    targetIds.forEach(id => {
+      if (!id) return;
+      pendingFavoriteColorIdsRef.current.add(id);
+      next[id] = color;
+      favoriteRemoteColorRef.current.delete(id);
+      if (user?.uid) stageColorPending(user.uid, 'musicNote', id, color);
+      changes.push({scope:'musicNote',key:id,color:color as (typeof changes)[number]['color']});
     });
+    favoriteColorMapRef.current = next;
+    setFavoriteColorMap(next);
+    writeLocalColorMap('soridraw.favoriteColorTags', next);
+    favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+    favoriteColorAutoRetryRef.current = 0;
+    if (user?.uid && changes.length) {
+      void publishColorSelectionPreview(user.uid, changes).catch(error =>
+        console.warn('[color] Music Note live preview deferred until canonical sync', error));
+      scheduleFavoriteColorAutoSave();
+    }
 
     setActiveFavoriteColorMenuId(null);
     if (isSelectionMode) exitSelectionMode();
@@ -9560,8 +9706,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {musicNoteFolderPicker && (
+      {musicNoteFolderPicker && typeof document !== 'undefined' && createPortal(
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
@@ -9569,13 +9714,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             animate={{ opacity: 1 }}
             exit={{ opacity: 1 }}
             transition={{ duration: 0 }}
-            className={cn(
-              "fixed inset-0 z-[220] flex items-end justify-center bg-black/55 px-4 backdrop-blur-sm md:items-center",
-              isSelectionMode && selectedSongIds.length > 0
-                ? "pb-[128px] md:pb-[142px]"
-                : "pb-6 md:pb-0"
-            )}
-            onClick={() => { setMusicNoteFolderPicker(null); setMusicNoteFolderCreateTitle(null); }}
+            className="fixed inset-0 z-[220] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget) {
+                closeMusicNoteFolderPicker();
+              }
+            }}
           >
             <motion.div
               data-selection-keep="true"
@@ -9584,7 +9730,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0 }}
-              className="w-full max-w-[420px] overflow-hidden rounded-[28px] border border-[#FF7A72]/25 bg-[#181818] p-5 shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+              className="w-full max-w-[420px] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              role="dialog"
+              aria-modal="true"
+              aria-label="폴더 저장"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -9595,32 +9744,53 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     {musicNoteFolderPicker.mode === 'sharedNote' ? '공유 노트 폴더를 선택하세요.' : '마이 노트 폴더를 선택하세요.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setMusicNoteFolderPicker(null); setMusicNoteFolderCreateTitle(null); }}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 transition-all hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button type="button" aria-label="선택한 폴더로 저장 확인" title="선택한 폴더로 저장"
+                    disabled={folderPickerBusy || (musicNoteFolderPicker.mode === 'myNote'
+                      ? musicNoteFolderTargetIds.length === musicNoteFolderInitialIds.length
+                        && musicNoteFolderTargetIds.every(id => musicNoteFolderInitialIds.includes(id))
+                      : !musicNoteFolderTargetId)}
+                    onClick={() => { void saveSongsToMusicNoteFolder(musicNoteFolderTargetId || ''); }}
+                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FF8C85] text-[#1a1a1a] transition-colors hover:bg-[#FFAAA4] disabled:cursor-not-allowed disabled:bg-[#303033] disabled:text-white/25">
+                    <Check className="h-5 w-5" strokeWidth={3} />
+                  </button>
+                  <button type="button" aria-label="폴더 선택 취소"
+                    disabled={folderPickerBusy}
+                    onClick={closeMusicNoteFolderPicker}
+                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2c2c2e] text-white/55 transition-colors hover:bg-[#38383b] hover:text-white">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="mt-5 grid gap-2">
                 {(musicNoteFolderPicker.mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders).map((folder) => {
-                  const selectedId = musicNoteFolderPicker.mode === 'sharedNote' ? selectedSharedNoteFolderId : selectedMyNoteFolderId;
+                  const isChecked = musicNoteFolderPicker.mode === 'myNote'
+                    ? musicNoteFolderTargetIds.includes(folder.id) : musicNoteFolderTargetId === folder.id;
                   return (
                     <button
                       key={folder.id}
                       type="button"
-                      onClick={() => saveSongsToMusicNoteFolder(folder.id)}
+                      aria-pressed={isChecked}
+                      disabled={folderPickerBusy}
+                      onClick={() => {
+                        if (musicNoteFolderPicker.mode !== 'myNote') {
+                          setMusicNoteFolderTargetId(folder.id);
+                        } else {
+                          setMusicNoteFolderTargetIds(prev => prev.includes(folder.id)
+                            ? prev.filter(id => id !== folder.id)
+                            : [...prev, folder.id]);
+                        }
+                      }}
                       className={cn(
-                        'flex h-12 items-center justify-between rounded-2xl border px-4 text-sm font-bold transition-all',
-                        selectedId === folder.id
-                          ? 'border-[#FF7A72]/45 bg-[#FF7A72]/22 text-white'
-                          : 'border-white/10 bg-white/[0.035] text-white/72 hover:border-[#FF7A72]/32 hover:text-white'
+                        'flex h-12 items-center justify-between rounded-2xl px-4 text-sm font-bold transition-colors',
+                        isChecked
+                          ? 'bg-[#38383b] text-white'
+                          : 'bg-[#262628] text-white/75 hover:bg-[#303033] hover:text-white'
                       )}
                     >
                       <span className="inline-flex items-center gap-2"><FolderOutput className="h-4 w-4 text-[#FFC1BC]" />{folder.title}</span>
-                      {selectedId === folder.id && <Check className="h-4 w-4 text-[#FFC1BC]" />}
+                      {isChecked && <Check className="h-4 w-4 text-[#FFC1BC]" />}
                     </button>
                   );
                 })}
@@ -9629,19 +9799,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   <button
                     type="button"
                     onClick={() => setMusicNoteFolderCreateTitle('')}
-                    className="mt-1 flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-[#FF7A72]/35 bg-[#FF7A72]/8 px-4 text-sm font-black text-[#FFC1BC] transition-all hover:bg-[#FF7A72]/14 hover:text-white"
+                    className="mt-1 flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#303033] px-4 text-sm font-black text-[#FFC1BC] transition-colors hover:bg-[#3b3b3e]"
                   >
                     <Plus className="h-4 w-4" /> 새 폴더 만들기
                   </button>
                 ) : (
-                  <div className="mt-1 flex h-12 items-center gap-2 rounded-2xl border border-[#FF7A72]/35 bg-black/20 px-3">
+                  <div className="mt-1 flex h-12 items-center gap-2 rounded-2xl bg-[#262628] px-3">
                     <input
                       type="text"
                       value={musicNoteFolderCreateTitle}
                       onChange={(event) => setMusicNoteFolderCreateTitle(event.target.value)}
                       onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
                         if (event.key === 'Enter') commitCreateAndSaveMusicNoteFolder();
-                        if (event.key === 'Escape') setMusicNoteFolderCreateTitle(null);
+                        if (event.key === 'Escape') { event.stopPropagation(); setMusicNoteFolderCreateTitle(null); }
                       }}
                       placeholder="새 폴더명"
                       maxLength={20}
@@ -9650,6 +9821,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     />
                     <button
                       type="button"
+                      disabled={folderPickerBusy}
                       onClick={commitCreateAndSaveMusicNoteFolder}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FF7A72]/18 text-[#FFC1BC] transition-all hover:bg-[#FF7A72]/28 hover:text-white"
                       aria-label="새 폴더 생성 후 저장"
@@ -9668,9 +9840,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
               </div>
             </motion.div>
-          </motion.div>
+          </motion.div>,
+          document.body
         )}
-      </AnimatePresence>
 
       <AnimatePresence>
         {favoriteToastMessage && (

@@ -836,7 +836,7 @@ test('Music Note and Library preserve device colors when an old Catalog omits co
   const favorite = source('src/pages/FavoritesPage.tsx');
   const library = source('src/pages/SunoLibraryPage.tsx');
   const getNote = runInNewContext(transpile(favorite.slice(
-    favorite.indexOf('  const getFavoriteColorValue'),
+    favorite.indexOf('  const hasConfirmedFavoriteColor'),
     favorite.indexOf('  const getFavoriteColorHex'),
   )) + '\ngetFavoriteColorValue;', {
     favoriteColorMap: { 'note-a': 'blue' },
@@ -863,6 +863,55 @@ test('Music Note and Library preserve device colors when an old Catalog omits co
   assert.equal(getWorkspace({ id: 'track-a' }, 0), 'blue');
   assert.equal(getWorkspace({ id: 'track-a', colorTags: { 0: null } }, 0), 'gray');
   assert.equal(getWorkspace({ id: 'track-a', colorTags: { 0: 'red' } }, 0), 'red');
+});
+
+test('Music Note retires confirmed previews and shows newer colors without remounting', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const getterStart = page.indexOf('  const hasConfirmedFavoriteColor');
+  const getter = page.slice(getterStart < 0 ? page.indexOf('  const getFavoriteColorValue') : getterStart,
+    page.indexOf('  const getFavoriteColorHex'));
+  const effectBody = page.indexOf('    // Absence of a color field in a legacy/R2 Catalog summary');
+  const effect = page.slice(page.lastIndexOf('  useEffect(', effectBody),
+    page.indexOf('\n\n  useEffect(', effectBody));
+  const remote = new Map([['note-a', { color: 'red', version: 10 }]]);
+  const pending = new Set();
+  const ctx = {
+    favorites: [], useEffect: (effect) => effect(),
+    user: { uid: 'owner' }, favoriteColorHydratedUid: 'owner', favoriteColorSyncTick: 0,
+    favoriteRemoteColorRef: { current: remote }, favoriteLocalColorHoldRef: { current: new Map() },
+    pendingFavoriteColorIdsRef: { current: pending }, favoriteColorDirtyRef: { current: false },
+    favoriteColorMap: { 'note-a': 'red' },
+    FAVORITE_COLOR_OPTIONS: ['gray', 'red', 'blue', 'green'].map(value => ({ value })),
+    setFavoriteColorMap: (update) => { ctx.favoriteColorMap = update(ctx.favoriteColorMap); },
+  };
+  const [getColor, merge] = runInNewContext(transpile(getter + '\nconst merge = () => {\n' + effect + '\n};')
+    + '\n[getFavoriteColorValue, merge];', ctx);
+  const row = (favoriteColorTag, updatedAtMs) => ({ id: 'note-a', favoriteColorTag, updatedAtMs });
+  const stale = row('blue', 9);
+  ctx.favorites = [stale];
+  merge();
+  assert.equal(getColor(stale), 'red');
+  ctx.favorites = [{ id: 'note-a', updatedAtMs: 11 }];
+  merge();
+  assert.equal(remote.has('note-a'), true, 'old Catalog omissions do not retire a preview');
+
+  pending.add('note-a');
+  ctx.favoriteColorMap['note-a'] = 'red';
+  const newer = row('blue', 12);
+  ctx.favorites = [newer];
+  merge();
+  assert.equal(getColor(newer), 'red', 'a click awaiting its own ACK stays visible');
+  assert.equal(remote.has('note-a'), true);
+  pending.delete('note-a');
+
+  merge();
+  assert.equal(remote.has('note-a'), false, 'a newer committed color retires a missed preview');
+  assert.equal(getColor(newer), 'blue');
+  remote.set('note-a', { color: 'gray', version: 20 });
+  ctx.favorites = [row(null, 20)];
+  merge();
+  assert.equal(remote.has('note-a'), false, 'an explicit matching reset retires the preview');
+  assert.equal(getColor(row('green', 21)), 'green', 'subsequent committed colors appear without remounting');
 });
 
 test('Library color previews retain the preceding Music Note save for a reconnecting device', async () => {

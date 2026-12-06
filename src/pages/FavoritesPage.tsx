@@ -2145,7 +2145,7 @@ updates: draft.updates,
   const [favoriteColorHydratedUid, setFavoriteColorHydratedUid] = useState<string | null>(null);
   const [activeFavoriteColorMenuId, setActiveFavoriteColorMenuId] = useState<string | null>(null);
   const [favoriteColorFilter, setFavoriteColorFilter] = useState<string>('all');
-  const [, setFavoriteColorSyncTick] = useState(0);
+  const [favoriteColorSyncTick, setFavoriteColorSyncTick] = useState(0);
   const [isFavoriteAdminUser, setIsFavoriteAdminUser] = useState(false);
   const [favoriteUserProfile, setFavoriteUserProfile] = useState<any | null>(null);
   const favoriteColorMapRef = useRef<Record<string, string>>({});
@@ -2156,7 +2156,6 @@ updates: draft.updates,
   const favoriteColorAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const favoriteColorAutoRetryRef = useRef(0);
   const favoriteRemoteColorRef = useRef<Map<string,{color:string;version:number}>>(new Map());
-  const favoriteLocalColorHoldRef = useRef<Map<string,string>>(new Map());
   const favoritesRef = useRef<any[]>(favorites || []);
   const favoriteUserRef = useRef<User | null>(user);
   const [lastSelectionAction, setLastSelectionAction] = useState<'none' | 'lock' | 'unlock'>('none');
@@ -2242,20 +2241,20 @@ updates: draft.updates,
   // Filter UI is six colors (PREVIEW parity); saved orange remains valid.
   const FAVORITE_COLOR_FILTER_OPTIONS = FAVORITE_COLOR_OPTIONS.filter((color) => color.value !== 'orange');
 
+  const hasConfirmedFavoriteColor = (song: any, preview: { color: string; version: number }): boolean => {
+    if (!Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag')) return false;
+    const value = song.favoriteColorTag;
+    if (value !== null && !FAVORITE_COLOR_OPTIONS.some(option => option.value === value)) return false;
+    return (value ?? 'gray') === preview.color || Number(song.updatedAtMs || 0) > preview.version;
+  };
+
   const getFavoriteColorValue = (song: any): string => {
-    // A deliberate unsaved click wins locally. Otherwise canonical values,
-    // including a deliberate server gray/null reset, win over old device maps.
-    const local = favoriteColorMap[song?.id];
-    const isValid = (value: unknown) => FAVORITE_COLOR_OPTIONS.some(option => option.value === value);
-    // A just-selected color must survive its async ACK and stale list snapshots.
-    // A NEWER inbound click replaces this local hold; an older inbound click
-    // is cleared by a later explicit local click.
     const id = String(song?.id || '');
-    const hold = favoriteLocalColorHoldRef.current.get(id);
-    if (hold && isValid(hold)) return hold;
-    const remote = favoriteRemoteColorRef.current.get(id);
-    if (remote && isValid(remote.color)) return remote.color;
+    const local = favoriteColorMap[id];
+    const isValid = (value: unknown) => FAVORITE_COLOR_OPTIONS.some(option => option.value === value);
     if (pendingFavoriteColorIdsRef.current.has(id) && isValid(local)) return local;
+    const remote = favoriteRemoteColorRef.current.get(id);
+    if (song && remote && isValid(remote.color) && !hasConfirmedFavoriteColor(song, remote)) return remote.color;
     if (song && Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag')) {
       return isValid(song.favoriteColorTag) ? song.favoriteColorTag : 'gray';
     }
@@ -3760,6 +3759,7 @@ updates: draft.updates,
 
     favoriteColorsAutoSyncingRef.current = true;
     let failed = false;
+    let settled = false;
     try {
       // Each successful row ACK is independent. An old response cannot clear
       // a newer click on the same song (including red -> gray -> red).
@@ -3771,8 +3771,9 @@ updates: draft.updates,
           if (auth.currentUser?.uid !== currentUser.uid) return;
           if (favoriteColorMapRef.current[entry.id] === entry.color
             && (!entry.pending || readColorPending(currentUser.uid, 'musicNote', entry.id)?.token === entry.pending.token)) {
-            pendingFavoriteColorIdsRef.current.delete(entry.id);
             if (entry.pending) acknowledgeColorPending(currentUser.uid, 'musicNote', entry.pending);
+            pendingFavoriteColorIdsRef.current.delete(entry.id);
+            settled = true;
           }
         } catch (error) {
           failed = true;
@@ -3787,6 +3788,7 @@ updates: draft.updates,
       if (!silent) showFavoriteToast(failed ? '색상 변경사항 저장에 실패했습니다.' : '색상 변경사항을 저장했습니다.');
     } finally {
       favoriteColorsAutoSyncingRef.current = false;
+      if (settled && auth.currentUser?.uid === currentUser.uid) setFavoriteColorSyncTick(tick => tick + 1);
       if (auth.currentUser?.uid === currentUser.uid && failed && favoriteColorDirtyRef.current && favoriteColorAutoRetryRef.current < 2) {
         favoriteColorAutoRetryRef.current += 1;
         scheduleFavoriteColorAutoSave(favoriteColorAutoRetryRef.current === 1 ? 3000 : 12000);
@@ -3937,7 +3939,6 @@ updates: draft.updates,
       const next = { ...loaded };
       pendingFavoriteColorIdsRef.current.clear();
       favoriteRemoteColorRef.current.clear();
-      favoriteLocalColorHoldRef.current.clear();
       for (const entry of user?.uid ? listColorPending(user.uid, 'musicNote') : []) {
         pendingFavoriteColorIdsRef.current.add(entry.key);
         next[entry.key] = entry.color;
@@ -3972,15 +3973,12 @@ updates: draft.updates,
       if (!accepted.length) return;
       const next = { ...favoriteColorMapRef.current };
       for (const change of accepted) {
-        favoriteLocalColorHoldRef.current.delete(change.key);
         favoriteRemoteColorRef.current.set(change.key, {color:change.color,version});
         next[change.key] = change.color;
       }
       favoriteColorMapRef.current = next;
       setFavoriteColorMap(next);
-      // The live selection stays visible until superseded by an explicit
-      // click, not until an arbitrary two-minute timeout. Cache hydration
-      // must never resurrect a stale color while the page remains open.
+      setFavoriteColorSyncTick(tick => tick + 1);
       // Remote visual state is not a new local Firestore mutation.
     };
     window.addEventListener(COLOR_SELECTION_SYNC_EVENT, onRemoteColor as EventListener);
@@ -4020,10 +4018,14 @@ updates: draft.updates,
     // Absence of a color field in a legacy/R2 Catalog summary is NOT the same
     // as an explicit server-side gray reset. Never erase a device's surviving
     // color merely because a projected row omitted the canonical color field.
+    if (favoriteColorHydratedUid !== (user?.uid || 'anonymous')) return;
     const authoritative = new Map<string, string>();
     for (const song of favorites || []) {
       const id = String(song?.id || '').trim();
-      if (!id) continue;
+      if (!id || pendingFavoriteColorIdsRef.current.has(id)) continue;
+      const remote = favoriteRemoteColorRef.current.get(id);
+      if (remote && !hasConfirmedFavoriteColor(song, remote)) continue;
+      if (remote) favoriteRemoteColorRef.current.delete(id);
       const hasModern = Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag');
       const hasAlias = Object.prototype.hasOwnProperty.call(song, 'colorTag');
       if (!hasModern && !hasAlias) continue;
@@ -4031,7 +4033,7 @@ updates: draft.updates,
       authoritative.set(id, FAVORITE_COLOR_OPTIONS.some(option => option.value === value)
         ? String(value) : 'gray');
     }
-    if (authoritative.size === 0 || favoriteColorDirtyRef.current) return;
+    if (authoritative.size === 0) return;
     setFavoriteColorMap(prev => {
       let next: Record<string, string> | null = null;
       for (const [id, current] of authoritative) {
@@ -4044,7 +4046,7 @@ updates: draft.updates,
       }
       return next || prev;
     });
-  }, [favorites]);
+  }, [favorites, favoriteColorHydratedUid, user?.uid, favoriteColorSyncTick]);
 
   useEffect(() => {
     const closeMenus = () => {
@@ -5753,7 +5755,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       pendingFavoriteColorIdsRef.current.add(id);
       next[id] = color;
       favoriteRemoteColorRef.current.delete(id);
-      favoriteLocalColorHoldRef.current.set(id, color);
       if (user?.uid) stageColorPending(user.uid, 'musicNote', id, color);
       changes.push({scope:'musicNote',key:id,color:color as (typeof changes)[number]['color']});
     });

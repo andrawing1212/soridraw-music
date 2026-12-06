@@ -16642,14 +16642,13 @@ ${normalizePromptForDisplay(result.prompt)}
     const visible = focus === 'lyrics' && lyricLang ? readLocalLyricView(result,lyricLang) : null;
     recentLyricEditorRef.current = visible && lyricLang ? {source:result,lang:lyricLang,visible:{...visible.entry},key:visible.key} : null;
 
-    const visibleTitle = getRecentLinkedTitleView(result);
-    const titleMap = getTitleLanguageMap(visibleTitle);
+    const titleMap = getTitleLanguageMap(result);
     const lyricsMap = getLyricsLanguageMap(result);
     const displayLanguages = getDisplayLyricLanguages(result);
     const fallbackSecondary = (((result.appliedKeywords as any)?.secondaryLanguage || displayLanguages.find((lang) => lang !== 'ko') || 'en') as LanguageCode);
     const secondaryLanguage = fallbackSecondary === 'ko' ? 'en' : fallbackSecondary;
-    const initialKoreanTitle = stripDisplayTitlePart(titleMap.ko || visibleTitle.koreanTitle || '');
-    const initialSecondaryTitle = stripDisplayTitlePart(titleMap[secondaryLanguage] || visibleTitle.englishTitle || '');
+    const initialKoreanTitle = stripDisplayTitlePart(titleMap.ko || result.koreanTitle || '');
+    const initialSecondaryTitle = stripDisplayTitlePart(titleMap[secondaryLanguage] || result.englishTitle || '');
 
     const openedDraft: RecentSongEditDraft = {
       koreanTitle: initialKoreanTitle,

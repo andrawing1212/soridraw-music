@@ -38,75 +38,10 @@ function setter(ctx,key) {
   return (value) => { ctx[key] = typeof value === 'function' ? value(ctx[key]) : value; };
 }
 
-// Follow: immediate paint before delayed settlement + exact rollback.
-{
-  const d = deferred();
-  const ctx = {
-    console, Error, Set, Number, Boolean, Math,
-    profileUid:'target',
-    profile:{ uid:'target', followerCount:4, followingCount:2 },
-    user:{ uid:'viewer' },
-    followState:{ isFollowing:false, followerCount:4, followingCount:2 },
-    followingLoadedUid312:'viewer',
-    followingUids312:new Set(),
-    followInFlightTargetsRef:{ current:new Set() },
-    activeProfileUidRef:{ current:'target' },
-    auth:{ currentUser:{ uid:'viewer' } },
-    followBusyUid:'',
-    socialNotice:'',
-    setFollowBusyUid:null, setFollowState:null, setFollowingUids312:null, setProfile:null, setSocialNotice:null,
-    patchExplorePublicProfileFirstViewProfile:()=>{},
-    setExploreFollow:async()=>d.promise,
-  };
-  for (const key of ['followBusyUid','followState','followingUids312','profile','socialNotice']) {
-    ctx['set'+key[0].toUpperCase()+key.slice(1)] = setter(ctx,key);
-  }
-  const handler = loadHandler('toggleFollow',ctx);
-  const pending = handler();
-  assert.equal(ctx.followState.isFollowing,true);
-  assert.equal(ctx.profile.followerCount,5);
-  assert.equal(ctx.followingUids312.has('target'),true);
-  assert.equal(ctx.followInFlightTargetsRef.current.has('target'),true);
-  d.resolve({ isFollowing:true, followerCount:5, followingCount:2 });
-  await pending;
-  assert.equal(ctx.followInFlightTargetsRef.current.has('target'),false);
-  assert.equal(ctx.profile.followerCount,5);
-}
-{
-  const d = deferred();
-  const ctx = {
-    console, Error, Set, Number, Boolean, Math,
-    profileUid:'target',
-    profile:{ uid:'target', followerCount:5, followingCount:2 },
-    user:{ uid:'viewer' },
-    followState:{ isFollowing:true, followerCount:5, followingCount:2 },
-    followingLoadedUid312:'viewer',
-    followingUids312:new Set(['target']),
-    followInFlightTargetsRef:{ current:new Set() },
-    activeProfileUidRef:{ current:'target' },
-    auth:{ currentUser:{ uid:'viewer' } },
-    followBusyUid:'',
-    socialNotice:'',
-    setFollowBusyUid:null, setFollowState:null, setFollowingUids312:null, setProfile:null, setSocialNotice:null,
-    patchExplorePublicProfileFirstViewProfile:()=>{},
-    setExploreFollow:async()=>d.promise,
-  };
-  for (const key of ['followBusyUid','followState','followingUids312','profile','socialNotice']) {
-    ctx['set'+key[0].toUpperCase()+key.slice(1)] = setter(ctx,key);
-  }
-  const handler = loadHandler('toggleFollow',ctx);
-  const pending = handler();
-  assert.equal(ctx.followState.isFollowing,false);
-  assert.equal(ctx.profile.followerCount,4);
-  assert.equal(ctx.followingUids312.has('target'),false);
-  d.reject(new Error('follow rejected'));
-  await pending;
-  assert.equal(ctx.followState.isFollowing,true);
-  assert.equal(ctx.profile.followerCount,5);
-  assert.equal(ctx.followingUids312.has('target'),true);
-  assert.match(String(ctx.socialNotice||''),/follow rejected|실패/);
-}
-console.log('APP356_EXPLORE_FOLLOW_IMMEDIATE_ROLLBACK=PASS');
+// Follow: the APP356/650 immediate single-write model was superseded by the
+// PREVIEW APP380/688 five-second final-state batch (ported by #1583). Its
+// immediate paint, net-zero W0, rollback and reload recovery are verified by
+// verify-389 --follow-only, verify-712-*, verify-662, verify-684 and verify-685.
 
 const collections = ['tracks','popularTracks','curatedTracks307','managedCuratedTracks307','profileTracks','profileLikedTracks'];
 function publicationContext(d, privateConfirm=false) {

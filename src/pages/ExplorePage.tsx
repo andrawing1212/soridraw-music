@@ -3284,7 +3284,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         : displayProfile379);
       setProfileTracks(displayTracks);
       if (user?.uid === displayProfile379.uid) {
-        void syncSoridrawProfileAvatarAuthority(user, displayProfile379.avatarUrl)
+        void syncSoridrawProfileAvatarAuthority(user, nextProfile.avatarUrl)
           .catch((avatarSyncError) => console.warn('Explore own profile avatar authority sync failed.', avatarSyncError));
       }
     };

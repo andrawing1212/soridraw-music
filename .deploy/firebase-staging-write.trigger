@@ -1,1 +1,1 @@
-2026-12-07 synthetic ZIP and inactive identical ruleset only
+2026-12-07 v2 content-type only, functions retry only

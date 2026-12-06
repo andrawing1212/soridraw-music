@@ -2,16 +2,15 @@
 
 **기준일:** 2026-12-06 KST  
 **GitHub:** `andrawing1212/soridraw-music`  
-**개발 기준 main:** `4d1484518e0fd98534a0a95f3c40313b6d0dd4ec`  
+**개발 기준 main:** `19bdcd4` (#1555·#1557 병합 포함)  
 **환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`  
 **PREVIEW 비교 원본(이식 기간 한정):** `971b666f078a310b79971da518b18a4fde4d26af`  
-**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`; main은 PR #1559·#1560·#1562 문서 전용 커밋 3건만 앞서 있음.
+**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`. main은 문서 커밋 3건 + 정식 미배포 코드 2건(#1555, #1557)이 앞서 있음.
 
-## 담당
-- GPT: 전체 개발 총괄·감독. 제품 목표 해석, 우선순위 결정, Claude/Codex 업무 배분, 작업 지시, GitHub 기준 감독, 독립 검토 및 통합 관리.
-- Claude Code: PC 로컬 주 개발자. 실제 코드 구현, 검사, 오류 해결, Codex와의 일상적인 개발 조율 및 PR 관리.
-- Codex: GPT 또는 개발 책임자가 지정한 별도 작업공간에서 파일 소유권을 분리해 병렬 개발.
-- 디렉터: 제품 방향과 최종 사용자 경험 결정, PRODUCTION 배포 최종 승인.
+## 담당 (2026-12-06 디렉터 확정)
+- GPT·Claude Code: 공동 개발 총괄. 방향·우선순위·다음 작업·Codex 배분을 함께 판단하고, 서로의 승인을 기다리느라 승인된 범위의 작업을 멈추지 않는다. Claude Code는 구현·검사·PR·일반 코드 병합·Codex 조율, GPT는 독립 검토·위험 판단·잔여 문제를 주도한다.
+- Codex: 공동 총괄이 지정한 별도 작업공간에서 파일 소유권을 분리해 병렬 개발.
+- 디렉터: 제품 방향과 최종 결정, PRODUCTION 배포 최종 승인.
 
 ## 첫 로컬 세션 기준 확인 — 완료 (2026-12-06)
 - AGENTS.md·상태 문서·main·열린 PR 확인 완료. 결과는 PR #1542 댓글과 `DOCS/CURRENT_RELEASE_STATE.md` 현재 섹션에 기록.
@@ -19,7 +18,7 @@
 - Node: 정식 재현 빌드는 Node 20.20.2(engines 20.x). `.nvmrc`·engines는 변경하지 않음.
 - PR #1553은 `qa/title-and-next-song` 기반 QA 후보이며 mainline에 자동 합치지 않는다. 이 후보에 한해 Worker/공유 데이터 변경이 포함되므로 TEST 격리·별도 승인 확인 전 TEST 배포/쓰기 검증을 하지 않는다.
 
-## 다음 작업 — 파일 소유권 정리 후 작은 후보부터 (제안, GPT 배분 확정 대기)
+## 다음 작업
 
 **중복 확인 결과 (2026-12-06, 읽기 전용 비교):** #1553 head `0ca7a5f48`은 #1555의 `lyricCueProjection.ts`, #1558의 알림 파일 14개, #1557의 `App.tsx` 2줄을 이미 동일하게 포함한다.
 
@@ -27,18 +26,17 @@
 
 **#1558:** 연결되지 않은 알림 모듈이다. TEST origin preflight는 403이고 TEST에서는 inbox가 의도적으로 꺼져 있어 실제 수신을 검증할 수 없다(#1558 댓글). 연결 범위와 TEST/Worker 의존성이 확인될 때까지 보류한다.
 
-| 순서 | 작업 | 제안 담당 | 소유 파일 | 완료 기준 |
+| 순서 | 작업 | 담당 | 소유 파일 | 상태 |
 |---|---|---|---|---|
-| 1 | #1555 `[브릿지]`→Bridge | Claude Code | `src/lib/lyricCueProjection.ts` | 최신 main 기준 갱신, 관련 검사, TypeScript/Build, GPT 검토 |
-| 2 | #1557 Gemini 키 없음 → My Page | Claude Code | `src/App.tsx` (2줄) | 위와 같음. TEST 실기기 확인 대상 |
-| 3 | #1553 독립 변경 분리 판단 | GPT 판단 → 배정 | 읽기 전용 분석 | #1551·#1552 없이 성립하는 변경과 의존하는 변경을 나눈 목록. 1~2 처리 후 |
+| 1 | #1555 `[브릿지]`→Bridge | Claude Code | `src/lib/lyricCueProjection.ts` | main 병합 `dd6be12`. 정식 미배포 |
+| 2 | #1557 Gemini 키 없음 → My Page | Claude Code | `src/App.tsx` (2줄) | main 병합 `19bdcd4`. 정식 미배포, TEST 실기기 확인 대상 |
+| 3 | #1553 독립 변경 분류 → main 기준 새 PR 이식 | Claude Code (Codex와 조율) | #1553 중 독립 분류된 파일 | 진행 중. 분류·결과는 #1553 댓글 |
 | — | #1558 알림 모듈 | 보류 | — | 연결 범위·TEST/Worker 의존성 확인 후 재배정 |
-| — | PREVIEW↔PRODUCTION 남은 UI 차이 확인 | GPT 배정 시 | 읽기 전용 비교 | 차이 없으면 종료 기록 |
 
-- #1556(관리자 비교 문서)은 GPT 확인 후 병합 또는 닫기.
+- #1556(관리자 비교 문서)은 공동 총괄 확인 후 병합 또는 닫기.
 - #1551/#1552(`App.tsx`, 사용자 데이터 경로)는 TEST 자원 격리 확인 후 합성 계정으로 검증. 그 전에는 main에 넣지 않는다.
 - #1553의 Worker 소스 변경은 서버 변경이므로 별도 승인 전까지 mainline으로 가져오지 않는다.
-- #1555·#1557 파일과 #1553은 겹치므로 #1553 작업은 1~2가 끝난 뒤에 시작한다. 같은 파일을 동시에 수정하지 않는다.
+- 3번 진행 중에는 Codex가 #1553의 같은 파일을 동시에 수정하지 않는다(#1553 댓글로 조율).
 
 ## 첫 개발 우선순위
 - PREVIEW와 현재 main의 UI 차이를 다시 좁혀 비교한다.

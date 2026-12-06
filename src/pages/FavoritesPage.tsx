@@ -1,8 +1,12 @@
+import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
+import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
 import { projectLyricCues, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import {
   MUSIC_NOTE_SYNC_EVENT,
+  COLOR_SELECTION_SYNC_EVENT,
+  publishColorSelectionPreview,
   publishMusicNoteDetailPreviewDelta,
   publishMusicNoteStructureDelta,
   publishMusicNoteSunoMediaDelta,
@@ -13,7 +17,9 @@ import {
   markMusicNoteFolderStructureCommitted,
   queueMusicNoteFolderStructureBatch,
   resumeMusicNoteFolderStructureBatch,
+  MUSIC_NOTE_FOLDER_QUOTA_RISK_EVENT,
 } from '../services/musicNoteFolderStructureBatch';
+import { useFolderStripMouseScroll } from '../lib/folderStripMouseScroll';
 import React, { useState, useEffect, useLayoutEffect, useRef, useDeferredValue, useCallback } from 'react';
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
@@ -22,6 +28,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { translateLyrics } from '../services/geminiService';
 import MusicApiGenerateModal, { LanguageCode, SunoModelVersion } from '../components/MusicApiGenerateModal';
 import StudioCenterModalPortal from '../components/studio/StudioCenterModalPortal';
+import MusicNoteLoadingState from '../components/music/MusicNoteLoadingState';
+import NotificationCacheableImage from '../components/studio/NotificationCacheableImage';
 import CacheDiagnosticBadge from '../components/CacheDiagnosticBadge';
 
 const SORIDRAW_930_ROUTE_USER_READ_CACHE = true;
@@ -77,7 +85,6 @@ import { twMerge } from 'tailwind-merge';
 import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
-import { updatePlaylistItemColor } from '../services/playlistService';
 import { favoritesStore } from '../hooks/useFavoritesStore';
 import {
   getExploreMusicNotePublicationState,
@@ -1226,6 +1233,8 @@ export default function FavoritesPage({
   const [sharedMusicNoteTitle, setSharedMusicNoteTitle] = useState('공유 뮤직노트');
   const [showMusicNoteKakaoWarning, setShowMusicNoteKakaoWarning] = useState(false);
   const [musicNoteShareInfo, setMusicNoteShareInfo] = useState<{ songs: any[]; mode: 'default' | 'pc-panel'; shareId?: string; isPublic?: boolean } | null>(null);
+  const [musicNoteShareBusy, setMusicNoteShareBusy] = useState(false);
+  const musicNoteShareBusyRef = useRef(false);
   const isKakaoInAppBrowser = /KAKAOTALK/i.test(navigator.userAgent || '');
   const musicNoteShareParam = new URLSearchParams(window.location.search).get('note');
   const isMusicNoteShareRoute = Boolean(musicNoteShareParam);
@@ -1233,17 +1242,21 @@ export default function FavoritesPage({
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const musicNoteSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [isMusicNoteSearchCollapsed, setIsMusicNoteSearchCollapsed] = useState(false);
-  // One same-URL history entry while a new search is being typed. A first
-  // browser/Android Back consumes the entry and clears ONLY the query.
+  // A non-empty query owns one same-URL entry, so Back clears the search first.
   const musicNoteSearchBackArmedRef = useRef(false);
   const musicNoteSearchBackReleaseRef = useRef(false);
+  const musicNoteSearchBackLocationRef = useRef<{ href: string; overlay?: string } | null>(null);
   const releaseMusicNoteSearchBack = () => {
-    if (musicNoteSearchBackArmedRef.current
-      && window.history.state?.soridrawSearchDraft === 'music-note') {
+    const entry = musicNoteSearchBackLocationRef.current;
+    const state = window.history.state;
+    if (musicNoteSearchBackArmedRef.current && entry?.href === window.location.href
+      && state?.soridrawSearchDraft === 'music-note'
+      && !state.soridrawFilterPopup && state.favoritesOverlay === entry.overlay) {
       musicNoteSearchBackReleaseRef.current = true;
       window.history.back();
     }
     musicNoteSearchBackArmedRef.current = false;
+    musicNoteSearchBackLocationRef.current = null;
   };
   const armMusicNoteSearchBack = () => {
     if (musicNoteSearchBackArmedRef.current) return;
@@ -1254,12 +1267,14 @@ export default function FavoritesPage({
       );
     }
     musicNoteSearchBackArmedRef.current = true;
+    musicNoteSearchBackLocationRef.current = {
+      href: window.location.href,
+      overlay: window.history.state?.favoritesOverlay,
+    };
   };
   const changeMusicNoteSearch = (value: string) => {
     setSearchQuery(value);
-    // Keep the same-URL Back entry while the input is focused, even when empty.
-    // Otherwise Android Back can leave Music Note instead of closing search.
-    if (!value.trim() && document.activeElement !== musicNoteSearchInputRef.current) {
+    if (!value.trim()) {
       releaseMusicNoteSearchBack();
       return;
     }
@@ -1275,6 +1290,7 @@ export default function FavoritesPage({
       if (sortPopupBackArmedRef.current || !musicNoteSearchBackArmedRef.current
         || window.history.state?.soridrawSearchDraft === 'music-note') return;
       musicNoteSearchBackArmedRef.current = false;
+      musicNoteSearchBackLocationRef.current = null;
       setSearchQuery('');
       setIsMusicNoteSearchCollapsed(false);
       setIsSearchFocused(false);
@@ -1282,7 +1298,10 @@ export default function FavoritesPage({
       event.stopImmediatePropagation();
     };
     window.addEventListener('popstate', onSearchBack, true);
-    return () => window.removeEventListener('popstate', onSearchBack, true);
+    return () => {
+      window.removeEventListener('popstate', onSearchBack, true);
+      releaseMusicNoteSearchBack();
+    };
   }, []);
   // The query itself remains the single filter authority; folding is visual only.
   const collapseMusicNoteSearchAfterAction = () => {
@@ -1336,7 +1355,14 @@ export default function FavoritesPage({
   const [selectedSharedNoteFolderId, setSelectedSharedNoteFolderId] = useState('default');
   const [musicNoteFolderPicker, setMusicNoteFolderPicker] = useState<{ mode: MusicNoteFolderMode; songIds: string[] } | null>(null);
   const [musicNoteFolderCreateTitle, setMusicNoteFolderCreateTitle] = useState<string | null>(null);
-  const [musicNoteFolderRenameArgs, setMusicNoteFolderRenameArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder; newTitle: string } | null>(null);
+  const [musicNoteFolderTargetId, setMusicNoteFolderTargetId] = useState<string | null>(null);
+  const [musicNoteFolderTargetIds, setMusicNoteFolderTargetIds] = useState<string[]>([]);
+  const [musicNoteFolderInitialIds, setMusicNoteFolderInitialIds] = useState<string[]>([]);
+  const folderPickerBusyRef = useRef(false);
+  const [folderPickerBusy, setFolderPickerBusy] = useState(false);
+  const [musicNoteFolderRenameArgs, setMusicNoteFolderRenameArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder; newTitle: string; isCreate?: boolean } | null>(null);
+  const folderCreateBusyRef = useRef(false);
+  const folderDeleteBusyRef = useRef(false);
   const [mobileNoteEditKey, setMobileNoteEditKey] = useState<string | null>(null);
   useEffect(() => {
     const onOutsideFolderTap = (event: PointerEvent) => {
@@ -1347,10 +1373,26 @@ export default function FavoritesPage({
     return () => document.removeEventListener('pointerdown', onOutsideFolderTap, true);
   }, []);
   const [musicNoteFolderDeleteArgs, setMusicNoteFolderDeleteArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder } | null>(null);
+  const musicNoteFolderDeleteReady = musicNoteFolderDeleteArgs !== null;
   const [musicNoteFolderDragging, setMusicNoteFolderDragging] = useState<{ mode: MusicNoteFolderMode; folderId: string } | null>(null);
   const musicNoteFolderButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const musicNoteFolderBarRefs = useRef<Record<MusicNoteFolderMode, HTMLDivElement | null>>({ myNote: null, sharedNote: null });
+  const newlyCreatedMusicNoteFolderRevealRef = useRef<{ mode: MusicNoteFolderMode; id: string } | null>(null);
+  useLayoutEffect(() => {
+    const pending = newlyCreatedMusicNoteFolderRevealRef.current;
+    if (!pending || musicNoteViewMode !== pending.mode) return;
+    const folders = pending.mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
+    if (!folders.some(folder => folder.id === pending.id)) return;
+    const container = musicNoteFolderBarRefs.current[pending.mode];
+    const button = musicNoteFolderButtonRefs.current[`${pending.mode}:${pending.id}`];
+    if (!container || !button) return;
+    // Reveal only the new folder in its own horizontal rail (not the page).
+    newlyCreatedMusicNoteFolderRevealRef.current = null;
+    const delta = button.getBoundingClientRect().right - container.getBoundingClientRect().right + 12;
+    if (delta > 0) container.scrollTo({ left: container.scrollLeft + delta, behavior: 'smooth' });
+  }, [musicNoteViewMode, myNoteFolders, sharedNoteFolders]);
   const musicNoteFolderPressTimerRef = useRef<number | null>(null);
+  const musicNoteFolderEditHistoryRef = useRef(false);
   const musicNoteFolderDragRef = useRef<{
     mode: MusicNoteFolderMode;
     folderId: string;
@@ -1358,6 +1400,8 @@ export default function FavoritesPage({
     startX: number;
     startY: number;
     active: boolean;
+    moved: boolean;
+    originalIds: string;
     target?: HTMLButtonElement | null;
     windowMoveHandler?: (event: PointerEvent) => void;
     windowEndHandler?: (event: PointerEvent) => void;
@@ -2210,17 +2254,20 @@ updates: draft.updates,
   }, [user?.uid]);
   const [favoriteContextMenuPosition, setFavoriteContextMenuPosition] = useState<{ songId: string; top: number; left: number } | null>(null);
   const [favoriteColorMap, setFavoriteColorMap] = useState<Record<string, string>>({});
+  const [favoriteColorHydratedUid, setFavoriteColorHydratedUid] = useState<string | null>(null);
   const [activeFavoriteColorMenuId, setActiveFavoriteColorMenuId] = useState<string | null>(null);
   const [favoriteColorFilter, setFavoriteColorFilter] = useState<string>('all');
-  const [, setFavoriteColorSyncTick] = useState(0);
+  const [favoriteColorSyncTick, setFavoriteColorSyncTick] = useState(0);
   const [isFavoriteAdminUser, setIsFavoriteAdminUser] = useState(false);
   const [favoriteUserProfile, setFavoriteUserProfile] = useState<any | null>(null);
-  const lastFavoriteServerColorMapRef = useRef<Record<string, string>>({});
   const favoriteColorMapRef = useRef<Record<string, string>>({});
   const favoriteColorBaselineRef = useRef<string>('{}');
   const favoriteColorDirtyRef = useRef(false);
   const pendingFavoriteColorIdsRef = useRef<Set<string>>(new Set());
   const favoriteColorsAutoSyncingRef = useRef(false);
+  const favoriteColorAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const favoriteColorAutoRetryRef = useRef(0);
+  const favoriteRemoteColorRef = useRef<Map<string,{color:string;version:number}>>(new Map());
   const favoritesRef = useRef<any[]>(favorites || []);
   const favoriteUserRef = useRef<User | null>(user);
   const [lastSelectionAction, setLastSelectionAction] = useState<'none' | 'lock' | 'unlock'>('none');
@@ -2306,8 +2353,28 @@ updates: draft.updates,
   // Filter UI is six colors (PREVIEW parity); saved orange remains valid.
   const FAVORITE_COLOR_FILTER_OPTIONS = FAVORITE_COLOR_OPTIONS.filter((color) => color.value !== 'orange');
 
+  const hasConfirmedFavoriteColor = (song: any, preview: { color: string; version: number }): boolean => {
+    if (!Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag')) return false;
+    const value = song.favoriteColorTag;
+    if (value !== null && !FAVORITE_COLOR_OPTIONS.some(option => option.value === value)) return false;
+    return (value ?? 'gray') === preview.color || Number(song.updatedAtMs || 0) > preview.version;
+  };
+
   const getFavoriteColorValue = (song: any): string => {
-    return favoriteColorMap[song?.id] || song?.favoriteColorTag || song?.colorTag || 'gray';
+    const id = String(song?.id || '');
+    const local = favoriteColorMap[id];
+    const isValid = (value: unknown) => FAVORITE_COLOR_OPTIONS.some(option => option.value === value);
+    if (pendingFavoriteColorIdsRef.current.has(id) && isValid(local)) return local;
+    const remote = favoriteRemoteColorRef.current.get(id);
+    if (song && remote && isValid(remote.color) && !hasConfirmedFavoriteColor(song, remote)) return remote.color;
+    if (song && Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag')) {
+      return isValid(song.favoriteColorTag) ? song.favoriteColorTag : 'gray';
+    }
+    if (song && Object.prototype.hasOwnProperty.call(song, 'colorTag')) {
+      return isValid(song.colorTag) ? song.colorTag : 'gray';
+    }
+    const legacy = [song?.favoriteColor, song?.noteColor, song?.color].find(isValid);
+    return (legacy as string | undefined) || (isValid(local) ? local : 'gray');
   };
 
   const getFavoriteColorHex = (songId: string, song?: any) => {
@@ -2315,7 +2382,7 @@ updates: draft.updates,
     return FAVORITE_COLOR_OPTIONS.find(c => c.value === saved)?.color || '#6b7280';
   };
 
-  const showFavoriteToast = (message: string) => {
+  const showFavoriteToast = (message: string, displayMs = 2200) => {
     if (favoriteToastTimerRef.current) {
       clearTimeout(favoriteToastTimerRef.current);
     }
@@ -2323,8 +2390,18 @@ updates: draft.updates,
     favoriteToastTimerRef.current = setTimeout(() => {
       setFavoriteToastMessage(null);
       favoriteToastTimerRef.current = null;
-    }, 2200);
+    }, displayMs);
   };
+
+  useEffect(() => {
+    const onFolderStorageRisk506 = (event: Event) => {
+      const detail = (event as CustomEvent<{ uid?: string }>).detail;
+      if (!user?.uid || detail?.uid !== user.uid) return;
+      showFavoriteToast('기기 저장공간 부족: 폴더 변경을 서버에 저장하는 중입니다. 저장 완료 전 앱을 닫지 마세요.', 10000);
+    };
+    window.addEventListener(MUSIC_NOTE_FOLDER_QUOTA_RISK_EVENT, onFolderStorageRisk506);
+    return () => window.removeEventListener(MUSIC_NOTE_FOLDER_QUOTA_RISK_EVENT, onFolderStorageRisk506);
+  }, [user?.uid]);
 
   const handleManualFavoriteSync = async () => {
     if (!onManualSyncFavorites || isManualSyncingFavorites) return;
@@ -2821,11 +2898,64 @@ updates: draft.updates,
     }
   };
 
+  const closeMusicNoteFolderPicker = () => {
+    if (folderPickerBusyRef.current) return;
+    if (window.history.state?.favoritesOverlay === 'folder-picker') {
+      window.history.back();
+    } else {
+      setMusicNoteFolderPicker(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!musicNoteFolderPicker) return;
+    window.history.pushState({ ...window.history.state, favoritesOverlay: 'folder-picker' }, '', window.location.href);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onBack = (event: PopStateEvent) => {
+      event.stopImmediatePropagation();
+      if (folderPickerBusyRef.current) {
+        window.history.pushState({ ...event.state, favoritesOverlay: 'folder-picker' }, '', window.location.href);
+        return;
+      }
+      setMusicNoteFolderPicker(null);
+      setMusicNoteFolderCreateTitle(null);
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      closeMusicNoteFolderPicker();
+    };
+    window.addEventListener('popstate', onBack, true);
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('popstate', onBack, true);
+      window.removeEventListener('keydown', onEscape);
+    };
+  }, [musicNoteFolderPicker]);
+
   const openMusicNoteFolderPicker = (songIds: string[], preferredMode?: MusicNoteFolderMode) => {
     const safeSongIds = Array.from(new Set(songIds.filter(Boolean)));
     if (safeSongIds.length === 0) return;
     const mode: MusicNoteFolderMode = preferredMode || (musicNoteViewMode === 'sharedNote' ? 'sharedNote' : 'myNote');
+    // All folders common to the selected canonical songs start checked. For
+    // a single song this is its exact existing shortcut set; no folder is
+    // prechecked for an unassigned original.
+    const source = favoritesStore.getFavorites();
+    const savedSets = safeSongIds.map((id) => {
+      const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
+        || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
+      return mode === 'myNote' ? getMyNoteFolderIdsFromSong(song) : [];
+    });
+    const existing = mode === 'myNote' && savedSets.length > 0
+      ? savedSets[0].filter(id => savedSets.every(ids => ids.includes(id)))
+      : [];
     setMusicNoteFolderPicker({ mode, songIds: safeSongIds });
+    setMusicNoteFolderTargetId(null);
+    setMusicNoteFolderTargetIds(existing);
+    setMusicNoteFolderInitialIds(existing);
     setMusicNoteFolderCreateTitle(null);
     setActiveFavoriteMenuId(null);
   };
@@ -2954,103 +3084,99 @@ updates: draft.updates,
     };
   };
 
-  // Adds one My Note folder shortcut to the selected originals (PREVIEW parity);
-  // existing memberships are kept. Server reads happen only for selected songs
-  // whose cached summary lacks the membership array, never on page entry.
-  const addSongsToMyNoteFolder = async (targetSongIds: string[], folderId: string, folders: MusicNoteFolder[]) => {
-    const uid = user?.uid;
-    if (!uid) return 0;
-    const source = favoritesStore.getFavorites();
-    const selectedSources = targetSongIds.map(id => {
-      const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
-        || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
-      if (!song || !getFavoriteDocumentId(song)) throw new Error('FOLDER_SOURCE_NOT_FOUND');
-      return song;
-    });
-    const exactSources: any[] = [];
-    for (let index = 0; index < selectedSources.length; index += 10) {
-      const group = selectedSources.slice(index, index + 10);
-      const hydrated = await Promise.all(group.map(async (song) => {
-        if (Array.isArray(song.noteFolderIds) || Array.isArray(song.musicNoteFolderIds)) return song;
-        const id = getFavoriteDocumentId(song);
-        const snap = await getDocFromServer(doc(db, 'favorites', id));
-        if (!snap.exists()) throw new Error('FOLDER_CANONICAL_MISSING');
-        const original = snap.data() as Record<string, any>;
-        if (String(original.uid || '') !== uid || isFavoriteSoftRemoved(original) || isFavoriteInTrash(original)) {
-          throw new Error('FOLDER_CANONICAL_OWNER_OR_STATE_MISMATCH');
-        }
-        return { ...song, ...original, id, firestoreId: id };
-      }));
-      exactSources.push(...hydrated);
-    }
-    if (auth.currentUser?.uid !== uid) throw new Error('FOLDER_ACCOUNT_CHANGED');
-    const patches = exactSources.flatMap((song) => {
-      const before = getMyNoteFolderIdsFromSong(song);
-      if (before.includes(folderId)) return [];
-      return [{ id: getFavoriteDocumentId(song), updates: buildMyNoteFolderMembershipPatch([...before, folderId], folders) }];
-    });
-    if (patches.length === 0) return 0;
-    await commitMusicNoteIndividualFolderPatches(patches, 'folder-update', exactSources);
-    patchMusicNoteIndividualFolderChangesLocally(patches);
-    return patches.length;
-  };
-
+  // Adds one My Note picker operation's edited shortcuts without replacing other memberships.
   const saveSongsToMusicNoteFolder = async (
     folderId: string,
-    folderOverride?: MusicNoteFolder,
-    pickerOverride?: { mode: MusicNoteFolderMode; songIds: string[] }
   ) => {
-    if (!user?.uid) return;
-    const picker = pickerOverride || musicNoteFolderPicker;
+    const uid = user?.uid;
+    if (!uid || folderPickerBusyRef.current || auth.currentUser?.uid !== uid) return;
+    const picker = musicNoteFolderPicker;
     if (!picker) return;
-    const mode = picker.mode;
-    const folders = mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
-    const folder = folderOverride || folders.find((item) => item.id === folderId) || folders[0];
-    if (!folder) return;
-
-    const targetSongIds: string[] = Array.from(new Set<string>(picker.songIds.filter((id): id is string => Boolean(id))));
+    const folders = picker.mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
+    const targetSongIds = [...new Set(picker.songIds.filter(Boolean))];
     if (targetSongIds.length === 0) return;
 
-    const updates = mode === 'sharedNote'
-      ? { sharedNoteFolderId: folder.id, sharedNoteFolderTitle: folder.title, sharedNoteFolderUpdatedAt: Date.now() }
-      : { noteFolderId: folder.id, noteFolderTitle: folder.title, noteFolderUpdatedAt: Date.now() };
-
-    // 폴더를 누르는 순간 폴더 선택창만 닫고, 선택모드는 유지한다.
-    // 모바일에서 선택 액션바가 동시에 사라지면 폴더 목록이 튕겨 보일 수 있다.
-    setMusicNoteFolderPicker(null);
-    setMusicNoteFolderCreateTitle(null);
-    setFavoriteSelectionMoreOpen(false);
-
-    if (mode === 'sharedNote') {
-      setMusicNoteViewMode('sharedNote');
-      setSelectedSharedNoteFolderId(folder.id);
-    } else {
-      setMusicNoteViewMode('myNote');
-      setSelectedMyNoteFolderId(folder.id);
-    }
-
+    folderPickerBusyRef.current = true;
+    setFolderPickerBusy(true);
+    let closeAfterSave = false;
     try {
-      if (mode === 'myNote') {
-        const knownFolders = folders.some(item => item.id === folder.id) ? folders : [...folders, folder];
-        const changed = await addSongsToMyNoteFolder(targetSongIds, folder.id, knownFolders);
-        showFavoriteToast(changed > 0 ? `${folder.title} 폴더에 저장했습니다.` : '이미 이 폴더에 저장된 곡입니다.');
+      if (picker.mode === 'myNote') {
+        // Existing checked folders are preserved. Only changed folder links
+        // affect each selected original; other originals/folders are untouched.
+        const added = musicNoteFolderTargetIds.filter(id => !musicNoteFolderInitialIds.includes(id));
+        const removed = musicNoteFolderInitialIds.filter(id => !musicNoteFolderTargetIds.includes(id));
+        const source = favoritesStore.getFavorites();
+        const selectedSources = targetSongIds.map(id => {
+          const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
+            || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
+          if (!song || !getFavoriteDocumentId(song)) throw new Error('FOLDER_SOURCE_NOT_FOUND');
+          return song;
+        });
+        const exactSources: any[] = [];
+        // An older shared Catalog could strip noteFolderIds. Check only those
+        // deliberately selected originals before adding/removing folders.
+        // No collection scan, no page-entry read, no mutation on read failure.
+        for (let index = 0; index < selectedSources.length; index += 10) {
+          const group = selectedSources.slice(index, index + 10);
+          const hydrated = await Promise.all(group.map(async (song) => {
+            if (Array.isArray(song.noteFolderIds) || Array.isArray(song.musicNoteFolderIds)) return song;
+            const id = getFavoriteDocumentId(song);
+            const snap = await getDocFromServer(doc(db, 'favorites', id));
+            if (!snap.exists()) throw new Error('FOLDER_CANONICAL_MISSING');
+            const original = snap.data() as Record<string, any>;
+            if (String(original.uid || '') !== uid || isFavoriteSoftRemoved(original) || isFavoriteInTrash(original)) {
+              throw new Error('FOLDER_CANONICAL_OWNER_OR_STATE_MISMATCH');
+            }
+            // A previously saved multi-folder link can be correct in Firestore
+            // while absent from the old R2/catalog summary. A deliberate Save
+            // may repair this missing projection even if membership is unchanged.
+            return { ...song, ...original, id, firestoreId: id, __musicNoteFolderCatalogWasIncomplete: true };
+          }));
+          exactSources.push(...hydrated);
+        }
+        if (auth.currentUser?.uid !== uid) throw new Error('FOLDER_ACCOUNT_CHANGED');
+        const patches = exactSources.flatMap((song) => {
+          const before = getMyNoteFolderIdsFromSong(song);
+          const after = [...before.filter(existingId => !removed.includes(existingId))];
+          for (const addedId of added) if (!after.includes(addedId)) after.push(addedId);
+          const unchanged = before.length === after.length && before.every((existingId, i) => after[i] === existingId);
+          if (!getFavoriteDocumentId(song) || (unchanged && song.__musicNoteFolderCatalogWasIncomplete !== true)) return [];
+          return [{ id: getFavoriteDocumentId(song), updates: buildMyNoteFolderMembershipPatch(after, folders) }];
+        });
+        if (patches.length === 0) {
+          showFavoriteToast('변경된 폴더가 없습니다.');
+          return;
+        }
+        await commitMusicNoteIndividualFolderPatches(patches, 'folder-update', exactSources);
+        patchMusicNoteIndividualFolderChangesLocally(patches);
+        showFavoriteToast(`${patches.length}곡의 폴더 저장을 변경했습니다.`);
+        // Keep Note Space and the bottom selection bar: another destination
+        // can be added without losing the original song selection.
       } else {
+        // Shared Note retains its existing single-folder contract.
+        const folder = folders.find(item => item.id === folderId);
+        if (!folder) return;
+        const updates = {
+          sharedNoteFolderId: folder.id, sharedNoteFolderTitle: folder.title,
+          sharedNoteFolderUpdatedAt: Date.now(),
+        };
         await commitMusicNoteFolderUpdates(targetSongIds, updates);
         patchMusicNoteFolderMoveLocally(targetSongIds, updates);
         showFavoriteToast(`${folder.title} 폴더에 저장했습니다.`);
       }
-      if (isSelectionMode) {
-        exitSelectionMode();
-      }
+      closeAfterSave = true;
     } catch (error) {
       console.error('save music note folder failed:', error);
       showFavoriteToast('폴더 저장에 실패했습니다.');
+    } finally {
+      folderPickerBusyRef.current = false;
+      setFolderPickerBusy(false);
+      if (closeAfterSave) closeMusicNoteFolderPicker();
     }
   };
 
-
   const commitCreateAndSaveMusicNoteFolder = async () => {
-    if (!user?.uid || !musicNoteFolderPicker) return;
+    if (!user?.uid || !musicNoteFolderPicker || folderPickerBusyRef.current) return;
 
     const picker = musicNoteFolderPicker;
     const mode = picker.mode;
@@ -3074,6 +3200,8 @@ updates: draft.updates,
       return;
     }
 
+    folderPickerBusyRef.current = true;
+    setFolderPickerBusy(true);
     const now = Date.now();
     const nextFolder: MusicNoteFolder = {
       id: `note-${mode}-${now}`,
@@ -3086,20 +3214,27 @@ updates: draft.updates,
 
     if (mode === 'sharedNote') {
       setSharedNoteFolders(nextFolders);
-      setSelectedSharedNoteFolderId(nextFolder.id);
     } else {
       setMyNoteFolders(nextFolders);
-      setSelectedMyNoteFolderId(nextFolder.id);
     }
 
     try {
       await persistMusicNoteFolders(mode, nextFolders);
-      await saveSongsToMusicNoteFolder(nextFolder.id, nextFolder, picker);
+      // Folder creation selects a pending destination; actual songs move on confirm.
+      if (mode === 'myNote') {
+        setMusicNoteFolderTargetIds(prev => prev.includes(nextFolder.id) ? prev : [...prev, nextFolder.id]);
+      } else {
+        setMusicNoteFolderTargetId(nextFolder.id);
+      }
+      setMusicNoteFolderCreateTitle(null);
     } catch (error) {
       console.error('create and save music note folder failed:', error);
       if (mode === 'sharedNote') setSharedNoteFolders(folders);
       else setMyNoteFolders(folders);
       showFavoriteToast('새 폴더 저장에 실패했습니다.');
+    } finally {
+      folderPickerBusyRef.current = false;
+      setFolderPickerBusy(false);
     }
   };
 
@@ -3826,95 +3961,99 @@ updates: draft.updates,
       console.warn('color map save failed', error);
     }
   };
-  const getUnifiedColorSyncDescription = () => `색상 변경사항은 이 페이지를 나갈 때 1회 자동 저장됩니다.
-페이지 안에서는 로컬 상태만 바뀌며, 변경이 없으면 저장하지 않습니다.
-필요하면 이 버튼으로 즉시 저장할 수 있습니다.`;
+  const getUnifiedColorSyncDescription = () => `색상 선택 즉시 기기 간 알림과 자동 저장이 시작됩니다.
+저장이 끝나기 전에 앱을 닫으면 다음 실행 때 미완료 변경을 다시 처리합니다.
+필요하면 이 버튼으로 저장을 다시 시도할 수 있습니다.`;
 
   const handleSyncFavoriteColors = async () => {
     if (!user) {
       showFavoriteToast('로그인이 필요합니다.');
       return;
     }
-    const count = getFavoriteColorSyncCount();
-    if (!isFavoriteAdminUser && count >= 5) {
+    if (!isFavoriteAdminUser && getFavoriteColorSyncCount() >= 5) {
       showFavoriteToast('오늘 색상 동기화 횟수를 모두 사용했습니다. 내일 다시 동기화됩니다.');
       return;
     }
-
-    const existingIds = new Set(activeFavoriteSource.map(song => song.id));
-    const favoriteMap = { ...readLocalColorMap('soridraw.favoriteColorTags'), ...favoriteColorMap };
-    const workspaceMap = readLocalColorMap('soridraw.library.workspaceColorTags');
-    const playlistMap = readLocalColorMap('soridraw.library.playlistColorTags');
-
-    const favoriteEntries = Object.entries(favoriteMap).filter(([id]) => existingIds.has(id));
-    const workspaceEntries = Object.entries(workspaceMap);
-    const playlistEntries = Object.entries(playlistMap);
-
-    if (favoriteEntries.length === 0 && workspaceEntries.length === 0 && playlistEntries.length === 0) {
+    if (!pendingFavoriteColorIdsRef.current.size) {
       showFavoriteToast('동기화할 색상 변경 내역이 없습니다.');
       return;
     }
-
-    try {
-      await Promise.all(favoriteEntries.map(([id, color]) => updateFavorite(id, { favoriteColorTag: color === 'gray' ? null : color } as any)));
-
-      for (const [key, color] of workspaceEntries) {
-        const [, colorField, trackId, idx] = key.split(':');
-        if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) continue;
-        await updateDoc(doc(db, 'suno_tracks', user.uid, 'tracks', trackId), {
-          [`${colorField}.${idx}`]: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        });
-      }
-
-      for (const [key, color] of playlistEntries) {
-        const [, playlistId, itemId] = key.split(':');
-        if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') continue;
-        await updatePlaylistItemColor(user.uid, playlistId, itemId, color === 'gray' ? null : color);
-      }
-
-      markFavoriteColorSynced();
-      showFavoriteToast(`색상 설정을 동기화했습니다. 오늘 남은 횟수: ${isFavoriteAdminUser ? '무제한' : `${Math.max(0, 5 - getFavoriteColorSyncCount())}회`}`);
-    } catch (error) {
-      console.error('unified color sync failed', error);
-      showFavoriteToast('색상 동기화에 실패했습니다.');
-    }
+    favoriteColorAutoRetryRef.current = 0;
+    await syncFavoriteColorsOnExit(false);
   };
 
+  const scheduleFavoriteColorAutoSave = (delayMs = 220): void => {
+    if (favoriteColorAutoSaveTimerRef.current) clearTimeout(favoriteColorAutoSaveTimerRef.current);
+    favoriteColorAutoSaveTimerRef.current = setTimeout(() => {
+      favoriteColorAutoSaveTimerRef.current = null;
+      void syncFavoriteColorsOnExit(true);
+    }, delayMs);
+  };
 
   const syncFavoriteColorsOnExit = async (silent = true) => {
     const currentUser = favoriteUserRef.current;
-    if (!currentUser || favoriteColorsAutoSyncingRef.current) return;
+    if (!currentUser || auth.currentUser?.uid !== currentUser.uid || favoriteColorsAutoSyncingRef.current) return;
 
-    // Page entry/exit, server hydration and cache restoration must never write.
-    // Only explicit color clicks are eligible for an exit sync.
+    // Only explicit color clicks or their durable startup recovery may write.
+    // Page hydration and unchanged route entry remain zero-write.
     if (!favoriteColorDirtyRef.current) return;
 
     const currentMap = favoriteColorMapRef.current || {};
-    const currentSerialized = serializeColorMap(currentMap);
     const existingIds = new Set((favoritesRef.current || []).map(song => song?.id).filter(Boolean));
-    const entries: [string, string][] = Array.from(pendingFavoriteColorIdsRef.current)
-      .filter((id) => existingIds.has(id))
-      .map((id): [string, string] => [id, currentMap[id] || 'gray']);
+    const entries = Array.from(pendingFavoriteColorIdsRef.current)
+      .filter(id => existingIds.has(id))
+      .map(id => ({ id, color: currentMap[id] || 'gray',
+        pending: readColorPending(currentUser.uid, 'musicNote', id) }));
     if (entries.length === 0) return;
 
     favoriteColorsAutoSyncingRef.current = true;
+    let failed = false;
+    let settled = false;
     try {
-      await Promise.all(entries.map(([id, color]) => updateFavorite(id, { favoriteColorTag: color === 'gray' ? null : color } as any)));
-      pendingFavoriteColorIdsRef.current.clear();
-      favoriteColorBaselineRef.current = currentSerialized;
-      favoriteColorDirtyRef.current = false;
-      if (!silent) showFavoriteToast('색상 변경사항을 저장했습니다.');
-    } catch (error) {
-      console.error('favorite color exit sync failed', error);
-      if (!silent) showFavoriteToast('색상 변경사항 저장에 실패했습니다.');
+      // Each successful row ACK is independent. An old response cannot clear
+      // a newer click on the same song (including red -> gray -> red).
+      for (const entry of entries) {
+        if (auth.currentUser?.uid !== currentUser.uid) return;
+        if (entry.pending && readColorPending(currentUser.uid, 'musicNote', entry.id)?.token !== entry.pending.token) continue;
+        try {
+          await updateFavorite(entry.id, { favoriteColorTag: entry.color === 'gray' ? null : entry.color } as any);
+          if (auth.currentUser?.uid !== currentUser.uid) return;
+          if (favoriteColorMapRef.current[entry.id] === entry.color
+            && (!entry.pending || readColorPending(currentUser.uid, 'musicNote', entry.id)?.token === entry.pending.token)) {
+            if (entry.pending) acknowledgeColorPending(currentUser.uid, 'musicNote', entry.pending);
+            pendingFavoriteColorIdsRef.current.delete(entry.id);
+            settled = true;
+          }
+        } catch (error) {
+          failed = true;
+          console.warn('favorite color write retained for retry', entry.id, error);
+        }
+      }
+      favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+      if (!favoriteColorDirtyRef.current) {
+        favoriteColorBaselineRef.current = serializeColorMap(favoriteColorMapRef.current);
+      }
+      if (!silent && !failed) markFavoriteColorSynced();
+      if (!silent) showFavoriteToast(failed ? '색상 변경사항 저장에 실패했습니다.' : '색상 변경사항을 저장했습니다.');
     } finally {
       favoriteColorsAutoSyncingRef.current = false;
+      if (settled && auth.currentUser?.uid === currentUser.uid) setFavoriteColorSyncTick(tick => tick + 1);
+      if (auth.currentUser?.uid === currentUser.uid && failed && favoriteColorDirtyRef.current && favoriteColorAutoRetryRef.current < 2) {
+        favoriteColorAutoRetryRef.current += 1;
+        scheduleFavoriteColorAutoSave(favoriteColorAutoRetryRef.current === 1 ? 3000 : 12000);
+      } else if (auth.currentUser?.uid === currentUser.uid && !failed && favoriteColorDirtyRef.current) {
+        // A newer click occurred while the previous write was in flight.
+        scheduleFavoriteColorAutoSave();
+      } else if (!favoriteColorDirtyRef.current) {
+        favoriteColorAutoRetryRef.current = 0;
+      }
     }
   };
 
   useEffect(() => {
     return () => {
+      if (favoriteColorAutoSaveTimerRef.current) clearTimeout(favoriteColorAutoSaveTimerRef.current);
+      favoriteColorAutoSaveTimerRef.current = null;
       void syncFavoriteColorsOnExit(true);
     };
   }, [user?.uid]);
@@ -4046,76 +4185,117 @@ updates: draft.updates,
   useEffect(() => {
     try {
       const loaded = readLocalColorMap('soridraw.favoriteColorTags');
-      setFavoriteColorMap(loaded);
-      favoriteColorMapRef.current = loaded;
-      favoriteColorBaselineRef.current = serializeColorMap(loaded);
+      const next = { ...loaded };
       pendingFavoriteColorIdsRef.current.clear();
-      favoriteColorDirtyRef.current = false;
+      favoriteRemoteColorRef.current.clear();
+      for (const entry of user?.uid ? listColorPending(user.uid, 'musicNote') : []) {
+        pendingFavoriteColorIdsRef.current.add(entry.key);
+        next[entry.key] = entry.color;
+      }
+      setFavoriteColorMap(next);
+      favoriteColorMapRef.current = next;
+      favoriteColorBaselineRef.current = serializeColorMap(loaded);
+      favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+      setFavoriteColorHydratedUid(user?.uid || 'anonymous');
     } catch (error) {
       console.warn('favorite color map load failed', error);
     }
   }, [user?.uid]);
 
   useEffect(() => {
-    writeLocalColorMap('soridraw.favoriteColorTags', favoriteColorMap);
-  }, [favoriteColorMap, user?.uid]);
+    if (!user?.uid || favoriteColorHydratedUid !== user.uid
+      || pendingFavoriteColorIdsRef.current.size === 0 || favorites.length === 0) return;
+    const activeIds = new Set(favorites.map(song => String(song?.id || '')));
+    if ([...pendingFavoriteColorIdsRef.current].some(id => activeIds.has(id))) {
+      scheduleFavoriteColorAutoSave(450);
+    }
+  }, [user?.uid, favoriteColorHydratedUid, favorites]);
 
   useEffect(() => {
-    const serverMap: Record<string, string> = {};
+    const onRemoteColor = (event: Event) => {
+      const detail = (event as CustomEvent<{uid?:string;version?:number;changes?:Array<{scope:string;key:string;color:string}>}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid || !Array.isArray(detail.changes)) return;
+      const version = Number(detail.version || 0);
+      const accepted = detail.changes.filter(c => c.scope === 'musicNote'
+        && c.key && !pendingFavoriteColorIdsRef.current.has(c.key) && FAVORITE_COLOR_OPTIONS.some(option => option.value === c.color)
+        && version > Number(favoriteRemoteColorRef.current.get(c.key)?.version || 0));
+      if (!accepted.length) return;
+      const next = { ...favoriteColorMapRef.current };
+      for (const change of accepted) {
+        favoriteRemoteColorRef.current.set(change.key, {color:change.color,version});
+        next[change.key] = change.color;
+      }
+      favoriteColorMapRef.current = next;
+      setFavoriteColorMap(next);
+      setFavoriteColorSyncTick(tick => tick + 1);
+      // Remote visual state is not a new local Firestore mutation.
+    };
+    window.addEventListener(COLOR_SELECTION_SYNC_EVENT, onRemoteColor as EventListener);
+    return () => window.removeEventListener(COLOR_SELECTION_SYNC_EVENT, onRemoteColor as EventListener);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    // Never write the initial empty React state over an existing device map
+    // before that account's scoped map has been hydrated.
+    if (favoriteColorHydratedUid !== (user?.uid || 'anonymous')) return;
+    writeLocalColorMap('soridraw.favoriteColorTags', favoriteColorMap);
+  }, [favoriteColorMap, favoriteColorHydratedUid, user?.uid]);
+
+  useEffect(() => {
+    const applyRecoveredColors = (event: Event) => {
+      const detail = (event as CustomEvent<{uid?:string; baseKey?:string}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid
+        || detail.baseKey !== 'soridraw.favoriteColorTags') return;
+      const recovered = readLocalColorMap('soridraw.favoriteColorTags');
+      setFavoriteColorMap(previous => {
+        let next: Record<string,string> | null = null;
+        for (const [id, color] of Object.entries(recovered)) {
+          if (pendingFavoriteColorIdsRef.current.has(id) ||
+            !FAVORITE_COLOR_OPTIONS.some(option => option.value === color) ||
+            Object.prototype.hasOwnProperty.call(previous, id)) continue;
+          if (!next) next = { ...previous };
+          next[id] = color;
+        }
+        return next || previous;
+      });
+    };
+    window.addEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+    return () => window.removeEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    // Absence of a color field in a legacy/R2 Catalog summary is NOT the same
+    // as an explicit server-side gray reset. Never erase a device's surviving
+    // color merely because a projected row omitted the canonical color field.
+    if (favoriteColorHydratedUid !== (user?.uid || 'anonymous')) return;
+    const authoritative = new Map<string, string>();
     for (const song of favorites || []) {
-      if (!song?.id) continue;
-      const rawColor = song.favoriteColorTag || song.colorTag || null;
-      if (rawColor && rawColor !== 'gray') serverMap[song.id] = rawColor;
+      const id = String(song?.id || '').trim();
+      if (!id || pendingFavoriteColorIdsRef.current.has(id)) continue;
+      const remote = favoriteRemoteColorRef.current.get(id);
+      if (remote && !hasConfirmedFavoriteColor(song, remote)) continue;
+      if (remote) favoriteRemoteColorRef.current.delete(id);
+      const hasModern = Object.prototype.hasOwnProperty.call(song, 'favoriteColorTag');
+      const hasAlias = Object.prototype.hasOwnProperty.call(song, 'colorTag');
+      if (!hasModern && !hasAlias) continue;
+      const value = hasModern ? song.favoriteColorTag : song.colorTag;
+      authoritative.set(id, FAVORITE_COLOR_OPTIONS.some(option => option.value === value)
+        ? String(value) : 'gray');
     }
-
-    const previous = lastFavoriteServerColorMapRef.current || {};
-    const allIds = new Set([...Object.keys(previous), ...Object.keys(serverMap)]);
-    if (allIds.size === 0) {
-      lastFavoriteServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    if (favoriteColorDirtyRef.current) {
-      lastFavoriteServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    let changed = false;
-    setFavoriteColorMap((prev) => {
-      const next = { ...prev };
-      for (const id of allIds) {
-        const before = previous[id] || 'gray';
-        const current = serverMap[id] || 'gray';
-        if (before !== current) {
-          changed = true;
-          if (current === 'gray') delete next[id];
-          else next[id] = current;
-        }
+    if (authoritative.size === 0) return;
+    setFavoriteColorMap(prev => {
+      let next: Record<string, string> | null = null;
+      for (const [id, current] of authoritative) {
+        if (pendingFavoriteColorIdsRef.current.has(id)) continue;
+        const old = prev[id] || 'gray';
+        if (old === current) continue;
+        if (!next) next = { ...prev };
+        if (current === 'gray') delete next[id];
+        else next[id] = current;
       }
-      return changed ? next : prev;
+      return next || prev;
     });
-
-    if (changed) {
-      try {
-        const merged = { ...readLocalColorMap('soridraw.favoriteColorTags') };
-        for (const id of allIds) {
-          const before = previous[id] || 'gray';
-          const current = serverMap[id] || 'gray';
-          if (before !== current) {
-            if (current === 'gray') delete merged[id];
-            else merged[id] = current;
-          }
-        }
-        writeLocalColorMap('soridraw.favoriteColorTags', merged);
-        favoriteColorMapRef.current = merged;
-        favoriteColorBaselineRef.current = serializeColorMap(merged);
-        favoriteColorDirtyRef.current = false;
-      } catch (error) {
-        console.warn('favorite server color merge failed', error);
-      }
-    }
-    lastFavoriteServerColorMapRef.current = serverMap;
-  }, [favorites]);
+  }, [favorites, favoriteColorHydratedUid, user?.uid, favoriteColorSyncTick]);
 
   useEffect(() => {
     const closeMenus = () => {
@@ -5304,7 +5484,12 @@ updates: draft.updates,
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (musicNoteDeleteDialog) {
+        if (musicNoteFolderPicker) return;
+        if (musicNoteShareInfo) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          closeMusicNoteShareModal();
+        } else if (musicNoteDeleteDialog) {
           e.preventDefault();
           e.stopImmediatePropagation();
           if (!musicNoteDeleteBusyRef.current) setMusicNoteDeleteDialog(null);
@@ -5323,7 +5508,7 @@ updates: draft.updates,
       window.removeEventListener('keydown', handleKeyDown);
       if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
     };
-  }, [selectedSong, isSelectionMode, musicNoteDeleteDialog, confirmToggleLock, confirmDeleteAll, confirmUnlockAll, confirmLockAll]);
+  }, [selectedSong, isSelectionMode, musicNoteFolderPicker, musicNoteShareInfo, musicNoteDeleteDialog, confirmToggleLock, confirmDeleteAll, confirmUnlockAll, confirmLockAll]);
 
   const handleSelectedLock = async () => {
     if (pendingSelectionAction === 'lock' || pendingSelectionAction === 'unlock') {
@@ -5851,15 +6036,26 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       ? selectedSongIds
       : [song.id];
 
-    targetIds.forEach((id) => { if (id) pendingFavoriteColorIdsRef.current.add(id); });
-    setFavoriteColorMap(prev => {
-      const next = { ...prev };
-      targetIds.forEach(id => { next[id] = color; });
-      writeLocalColorMap('soridraw.favoriteColorTags', next);
-      favoriteColorMapRef.current = next;
-      favoriteColorDirtyRef.current = serializeColorMap(next) !== favoriteColorBaselineRef.current;
-      return next;
+    const next = { ...favoriteColorMapRef.current };
+    const changes: Array<{scope:'musicNote';key:string;color:'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}> = [];
+    targetIds.forEach(id => {
+      if (!id) return;
+      pendingFavoriteColorIdsRef.current.add(id);
+      next[id] = color;
+      favoriteRemoteColorRef.current.delete(id);
+      if (user?.uid) stageColorPending(user.uid, 'musicNote', id, color);
+      changes.push({scope:'musicNote',key:id,color:color as (typeof changes)[number]['color']});
     });
+    favoriteColorMapRef.current = next;
+    setFavoriteColorMap(next);
+    writeLocalColorMap('soridraw.favoriteColorTags', next);
+    favoriteColorDirtyRef.current = pendingFavoriteColorIdsRef.current.size > 0;
+    favoriteColorAutoRetryRef.current = 0;
+    if (user?.uid && changes.length) {
+      void publishColorSelectionPreview(user.uid, changes).catch(error =>
+        console.warn('[color] Music Note live preview deferred until canonical sync', error));
+      scheduleFavoriteColorAutoSave();
+    }
 
     setActiveFavoriteColorMenuId(null);
     if (isSelectionMode) exitSelectionMode();
@@ -6154,38 +6350,76 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     openMusicNoteShareModal(targets, 'default');
   };
 
-  const handleMusicNotePublicShare = async () => {
-    if (!musicNoteShareInfo) return;
-    try {
-      const shareUrl = await createMusicNoteShareDocument(musicNoteShareInfo.songs, { isPublic: true });
-      const title = musicNoteShareInfo.songs.length === 1 ? getCombinedFavoriteTitle(musicNoteShareInfo.songs[0]) : `SORIDRAW 선택한 ${musicNoteShareInfo.songs.length}곡`;
-      const text = musicNoteShareInfo.songs.length === 1 ? 'SORIDRAW Music Note 공유곡입니다.' : `SORIDRAW Music Note에서 선택한 ${musicNoteShareInfo.songs.length}곡입니다.`;
+  const closeMusicNoteShareModal = () => {
+    if (musicNoteShareBusyRef.current) return;
+    if (window.history.state?.favoritesOverlay === 'share-links') {
+      window.history.back();
+    } else {
+      setMusicNoteShareInfo(null);
+    }
+  };
 
-      if (navigator.share) {
+  useEffect(() => {
+    if (!musicNoteShareInfo) return;
+    window.history.pushState({ ...window.history.state, favoritesOverlay: 'share-links' }, '', window.location.href);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onBack = (event: PopStateEvent) => {
+      event.stopImmediatePropagation();
+      if (musicNoteShareBusyRef.current) {
+        window.history.pushState({ ...event.state, favoritesOverlay: 'share-links' }, '', window.location.href);
+      } else {
+        setMusicNoteShareInfo(null);
+      }
+    };
+    window.addEventListener('popstate', onBack, true);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('popstate', onBack, true);
+    };
+  }, [Boolean(musicNoteShareInfo)]);
+
+  const handleMusicNoteLinkAction = async (method: 'copy' | 'share') => {
+    if (!musicNoteShareInfo || musicNoteShareBusyRef.current) return;
+    musicNoteShareBusyRef.current = true;
+    setMusicNoteShareBusy(true);
+    let closeAfterShare = false;
+    try {
+      // Sharing only writes the independent link document, never the original song.
+      const shareUrl = await createMusicNoteShareDocument(musicNoteShareInfo.songs, { isPublic: true });
+      if (method === 'share' && typeof navigator.share === 'function') {
+        const title = musicNoteShareInfo.songs.length === 1
+          ? getCombinedFavoriteTitle(musicNoteShareInfo.songs[0])
+          : `SORIDRAW 선택한 ${musicNoteShareInfo.songs.length}곡`;
         try {
-          await navigator.share({ title, text, url: shareUrl });
-          showFavoriteToast('공유 링크를 보냈습니다.');
-          setMusicNoteShareInfo(null);
+          await navigator.share({ title, url: shareUrl });
+          closeAfterShare = true;
           return;
         } catch (error: any) {
+          // OS/browser share sheet cancellation is not an error or a success toast.
           if (error?.name === 'AbortError') return;
         }
       }
-
-      const copied = await copyTextWithFallback(`${title}\n${shareUrl}`);
+      const copied = await copyTextWithFallback(shareUrl);
       if (!copied) throw new Error('clipboard-failed');
-      showFavoriteToast(musicNoteShareInfo.songs.length > 1 ? '선택한 곡 공유 링크가 복사되었습니다.' : '공유 링크가 복사되었습니다.');
-      setMusicNoteShareInfo(null);
+      closeAfterShare = true;
+      if (method === 'copy') showFavoriteToast('복사되었습니다');
     } catch (error: any) {
       if (error?.message !== 'login-required') {
-        console.error('music note share failed:', error);
-        showFavoriteToast('공유 처리 중 오류가 발생했습니다.');
+        console.error('music note link action failed:', error);
+        showFavoriteToast('공유 링크 처리에 실패했습니다.');
       }
+    } finally {
+      musicNoteShareBusyRef.current = false;
+      setMusicNoteShareBusy(false);
+      if (closeAfterShare) closeMusicNoteShareModal();
     }
   };
 
   const handleMusicNotePublicStatus = async () => {
-    if (!musicNoteShareInfo) return;
+    if (!musicNoteShareInfo || musicNoteShareBusyRef.current) return;
+    musicNoteShareBusyRef.current = true;
+    setMusicNoteShareBusy(true);
     try {
       await createMusicNoteShareDocument(musicNoteShareInfo.songs, { isPublic: true });
       showFavoriteToast('공개 상태로 전환되었습니다.');
@@ -6194,11 +6428,16 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         console.error('music note public update failed:', error);
         showFavoriteToast('공개 전환 중 오류가 발생했습니다.');
       }
+    } finally {
+      musicNoteShareBusyRef.current = false;
+      setMusicNoteShareBusy(false);
     }
   };
 
   const handleMusicNotePrivateStatus = async () => {
-    if (!musicNoteShareInfo) return;
+    if (!musicNoteShareInfo || musicNoteShareBusyRef.current) return;
+    musicNoteShareBusyRef.current = true;
+    setMusicNoteShareBusy(true);
     try {
       await createMusicNoteShareDocument(musicNoteShareInfo.songs, { isPublic: false });
       showFavoriteToast('비공개 상태로 전환되었습니다.');
@@ -6207,6 +6446,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         console.error('music note private update failed:', error);
         showFavoriteToast('비공개 전환 중 오류가 발생했습니다.');
       }
+    } finally {
+      musicNoteShareBusyRef.current = false;
+      setMusicNoteShareBusy(false);
     }
   };
 
@@ -7268,10 +7510,16 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     return songMatchesMusicNoteSearch(song) && songMatchesMusicNoteFilters(song);
   });
 
+  // One pass: preserve the first song with each canonical duplicate key.
+  // Avoid a nested list.findIndex for every shared-note card as the catalog
+  // grows. This is local-only; it does not read/write Firebase or change sort.
+  const seenSharedNoteDuplicateKeys = new Set<string>();
   const dedupedFilteredFavorites = musicNoteViewMode === 'sharedNote' && !isMusicNoteSharedView
-    ? filteredFavoriteBase.filter((song, index, list) => {
+    ? filteredFavoriteBase.filter((song) => {
         const key = getMusicNoteDuplicateKey(song);
-        return list.findIndex(item => getMusicNoteDuplicateKey(item) === key) === index;
+        if (seenSharedNoteDuplicateKeys.has(key)) return false;
+        seenSharedNoteDuplicateKeys.add(key);
+        return true;
       })
     : filteredFavoriteBase;
 
@@ -7326,38 +7574,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     { id: 'sharedNote' as const, label: '공유 노트', description: '공유받은 곡을 저장하고 조회 전용으로 관리할 공간입니다.' },
   ];
 
-  const handleAddMusicNoteFolder = async (mode: MusicNoteFolderMode) => {
+  const handleAddMusicNoteFolder = (mode: MusicNoteFolderMode) => {
     const folders = mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
     if (folders.length >= 10) {
       showFavoriteToast('최대 개수까지 생성되었습니다.');
       return;
     }
-
-    const now = Date.now();
-    const nextFolder: MusicNoteFolder = {
-      id: `note-${mode}-${now}`,
-      title: '새폴더',
-      order: folders.length + 1,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const nextFolders = [...folders, nextFolder];
-
-    if (mode === 'sharedNote') {
-      setSharedNoteFolders(nextFolders);
-      setSelectedSharedNoteFolderId(nextFolder.id);
-    } else {
-      setMyNoteFolders(nextFolders);
-      setSelectedMyNoteFolderId(nextFolder.id);
-    }
-
-    try {
-      await persistMusicNoteFolders(mode, nextFolders);
-      showFavoriteToast('폴더를 추가했습니다.');
-    } catch (error) {
-      console.error('add music note folder failed:', error);
-      showFavoriteToast('폴더 추가에 실패했습니다.');
-    }
+    // A local-only draft; Cancel must never create or write a folder.
+    setMusicNoteFolderDeleteArgs(null);
+    setMusicNoteFolderRenameArgs({
+      mode,
+      folder: { id: '__new_folder_draft__', title: '새폴더', order: folders.length + 1 },
+      newTitle: '새폴더',
+      isCreate: true,
+    });
   };
 
   const commitRenameMusicNoteFolder = async () => {
@@ -7378,6 +7608,46 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     }
 
     const folders = mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
+    if (musicNoteFolderRenameArgs.isCreate) {
+      if (folderCreateBusyRef.current) return;
+      if (folders.length >= 10) {
+        showFavoriteToast('최대 개수까지 생성되었습니다.');
+        return;
+      }
+      if (folders.some((item) => item.title === trimmedTitle)) {
+        showFavoriteToast('같은 이름의 폴더가 이미 있습니다.');
+        return;
+      }
+      folderCreateBusyRef.current = true;
+      const now = Date.now();
+      const nextFolder: MusicNoteFolder = {
+        id: `note-${mode}-${now}`,
+        title: trimmedTitle,
+        order: folders.length + 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const nextFolders = [...folders, nextFolder];
+      try {
+        newlyCreatedMusicNoteFolderRevealRef.current = { mode, id: nextFolder.id };
+        if (mode === 'sharedNote') {
+          setSharedNoteFolders(nextFolders);
+          setSelectedSharedNoteFolderId(nextFolder.id);
+        } else {
+          setMyNoteFolders(nextFolders);
+          setSelectedMyNoteFolderId(nextFolder.id);
+        }
+        await persistMusicNoteFolders(mode, nextFolders);
+        closeMusicNoteFolderEditor();
+        showFavoriteToast('폴더를 추가했습니다.');
+      } catch (error) {
+        console.error('add music note folder failed:', error);
+        showFavoriteToast('폴더 추가에 실패했습니다.');
+      } finally {
+        folderCreateBusyRef.current = false;
+      }
+      return;
+    }
     if (folders.some((item) => item.id !== folder.id && item.title === trimmedTitle)) {
       showFavoriteToast('같은 이름의 폴더가 이미 있습니다.');
       return;
@@ -7396,7 +7666,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       // Legacy per-song title copies remain untouched for backward readability,
       // so rename is one structure write instead of rewriting every song.
       await persistMusicNoteFolders(mode, nextFolders);
-      setMusicNoteFolderRenameArgs(null);
+      closeMusicNoteFolderEditor();
       showFavoriteToast('폴더 이름이 변경되었습니다.');
     } catch (error) {
       console.error('rename music note folder failed:', error);
@@ -7404,17 +7674,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     }
   };
 
-  const openDeleteMusicNoteFolder = (mode: MusicNoteFolderMode, folder: MusicNoteFolder) => {
-    if (folder.isDefault || folder.id === 'default') {
-      showFavoriteToast('기본 폴더는 삭제할 수 없습니다.');
-      return;
-    }
-    setMusicNoteFolderDeleteArgs({ mode, folder });
-  };
-
-  const commitDeleteMusicNoteFolder = async () => {
-    if (!musicNoteFolderDeleteArgs || !user?.uid) return;
-    const { mode, folder } = musicNoteFolderDeleteArgs;
+  const commitDeleteMusicNoteFolder = async ({ mode, folder }: { mode: MusicNoteFolderMode; folder: MusicNoteFolder }) => {
+    if (!user?.uid || folderDeleteBusyRef.current) return;
     if (folder.isDefault || folder.id === 'default') {
       showFavoriteToast('기본 폴더는 삭제할 수 없습니다.');
       return;
@@ -7426,6 +7687,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       mode === 'sharedNote' ? DEFAULT_SHARED_NOTE_FOLDERS : DEFAULT_MY_NOTE_FOLDERS
     );
 
+    folderDeleteBusyRef.current = true;
     if (mode === 'sharedNote') {
       setSharedNoteFolders(nextFolders);
       if (selectedSharedNoteFolderId === folder.id) setSelectedSharedNoteFolderId('default');
@@ -7457,10 +7719,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         patchMusicNoteFolderMoveLocally(affectedIds, fallbackUpdates);
       }
       setMusicNoteFolderDeleteArgs(null);
+      closeMusicNoteFolderEditor();
       showFavoriteToast('폴더를 삭제했습니다. 곡은 기본 폴더로 이동했습니다.');
     } catch (error) {
       console.error('delete music note folder failed:', error);
       showFavoriteToast('폴더 삭제에 실패했습니다.');
+    } finally {
+      folderDeleteBusyRef.current = false;
     }
   };
 
@@ -7565,7 +7830,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     const startX = event.clientX;
     const startY = event.clientY;
     const target = event.currentTarget;
-    musicNoteFolderDragRef.current = { mode, folderId: folder.id, pointerId, startX, startY, active: false, target };
+    musicNoteFolderDragRef.current = { mode, folderId: folder.id, pointerId, startX, startY, active: false, moved: false, originalIds: getMusicNoteFoldersByMode(mode).map(item => item.id).join('|'), target };
 
     musicNoteFolderPressTimerRef.current = window.setTimeout(() => {
       const drag = musicNoteFolderDragRef.current;
@@ -7578,6 +7843,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         if (!currentDrag?.active || currentDrag.pointerId !== pointerId) return;
         if (nativeEvent.pointerType === 'touch') return;
         nativeEvent.preventDefault();
+        if (Math.abs(nativeEvent.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollMusicNoteFolderBar(currentDrag.mode, nativeEvent.clientX);
         reorderMusicNoteFoldersByPointer(currentDrag.mode, currentDrag.folderId, nativeEvent.clientX);
       };
@@ -7587,18 +7854,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         const touch = nativeEvent.touches?.[0];
         if (!touch) return;
         nativeEvent.preventDefault();
+        if (Math.abs(touch.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollMusicNoteFolderBar(currentDrag.mode, touch.clientX);
         reorderMusicNoteFoldersByPointer(currentDrag.mode, currentDrag.folderId, touch.clientX);
       };
       const handleWindowPointerEnd = (nativeEvent: PointerEvent) => {
         const currentDrag = musicNoteFolderDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishMusicNoteFolderDrag();
+        void finishMusicNoteFolderDrag(undefined, nativeEvent.type === 'pointercancel');
       };
-      const handleWindowTouchEnd = () => {
+      const handleWindowTouchEnd = (nativeEvent: TouchEvent) => {
         const currentDrag = musicNoteFolderDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishMusicNoteFolderDrag();
+        void finishMusicNoteFolderDrag(undefined, nativeEvent.type === 'touchcancel');
       };
       drag.windowMoveHandler = handleWindowPointerMove;
       drag.windowEndHandler = handleWindowPointerEnd;
@@ -7633,13 +7902,21 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     if (!drag.active) return;
     if (event.pointerType === 'touch') return;
     event.preventDefault();
+    if (Math.abs(event.clientX - drag.startX) <= 8) return;
+    drag.moved = true;
     // Keep the drag responsive while the cursor is still inside the original folder button.
     // Touch dragging is handled by the window-level touch listener so native scroll does not trap it.
     autoScrollMusicNoteFolderBar(drag.mode, event.clientX);
     reorderMusicNoteFoldersByPointer(drag.mode, drag.folderId, event.clientX);
   };
 
-  const finishMusicNoteFolderDrag = async (event?: React.PointerEvent<HTMLButtonElement>) => {
+  const openMusicNoteFolderEditor = (mode: MusicNoteFolderMode, folder: MusicNoteFolder) => {
+    if (folder.isDefault || folder.id === 'default') return;
+    setMusicNoteFolderDeleteArgs(null);
+    setMusicNoteFolderRenameArgs({ mode, folder, newTitle: folder.title });
+  };
+
+  const finishMusicNoteFolderDrag = async (event?: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
     if (musicNoteFolderPressTimerRef.current) window.clearTimeout(musicNoteFolderPressTimerRef.current);
     musicNoteFolderPressTimerRef.current = null;
 
@@ -7675,6 +7952,26 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     }
 
     setMusicNoteFolderDragging(null);
+    if (cancelled) {
+      if (drag.moved) {
+        const current = getMusicNoteFoldersByMode(drag.mode);
+        const initialIds = drag.originalIds.split('|');
+        const initialSet = new Set(initialIds);
+        const restored = [
+          ...initialIds.map(id => current.find(item => item.id === id)).filter((item): item is MusicNoteFolder => Boolean(item)),
+          ...current.filter(item => !initialSet.has(item.id)),
+        ].map((item, index) => ({ ...item, order: index + 1 }));
+        setMusicNoteFoldersByMode(drag.mode, restored);
+      }
+      return;
+    }
+    if (!drag.moved) {
+      const folder = getMusicNoteFoldersByMode(drag.mode).find(item => item.id === drag.folderId);
+      if (folder) openMusicNoteFolderEditor(drag.mode, folder);
+      return;
+    }
+    const currentIds = getMusicNoteFoldersByMode(drag.mode).map(item => item.id).join('|');
+    if (currentIds === drag.originalIds) return;
     try {
       await persistMusicNoteFolders(drag.mode, getMusicNoteFoldersByMode(drag.mode));
       showFavoriteToast('폴더 순서를 변경했습니다.');
@@ -7683,6 +7980,58 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       showFavoriteToast('폴더 순서 저장에 실패했습니다.');
     }
   };
+
+  const folderMouseScroll = useFolderStripMouseScroll(
+    () => { void finishMusicNoteFolderDrag(undefined, true); },
+    () => Boolean(musicNoteFolderDragRef.current?.active),
+  );
+
+  const closeMusicNoteFolderEditor = () => {
+    if (musicNoteFolderEditHistoryRef.current && window.history.state?.favoritesOverlay === 'folder-edit') {
+      window.history.back();
+      return;
+    }
+    musicNoteFolderEditHistoryRef.current = false;
+    setMusicNoteFolderRenameArgs(null);
+    setMusicNoteFolderDeleteArgs(null);
+  };
+
+  useEffect(() => {
+    if (!musicNoteFolderRenameArgs) return;
+    // A dedicated history entry keeps Back/Escape within the folder editor.
+    if (!musicNoteFolderEditHistoryRef.current) {
+      window.history.pushState({ ...window.history.state, favoritesOverlay: 'folder-edit' }, '', window.location.href);
+      musicNoteFolderEditHistoryRef.current = true;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    const previousOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'contain';
+
+    const onBack = (event: PopStateEvent) => {
+      if (!musicNoteFolderEditHistoryRef.current) return;
+      musicNoteFolderEditHistoryRef.current = false;
+      setMusicNoteFolderRenameArgs(null);
+      setMusicNoteFolderDeleteArgs(null);
+      // Prevent the page's existing Back handler from closing a song/selection.
+      event.stopImmediatePropagation();
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeMusicNoteFolderEditor();
+    };
+    window.addEventListener('popstate', onBack, true);
+    window.addEventListener('keydown', onEscape, true);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.overscrollBehavior = previousOverscroll;
+      window.removeEventListener('popstate', onBack, true);
+      window.removeEventListener('keydown', onEscape, true);
+    };
+  }, [Boolean(musicNoteFolderRenameArgs)]);
 
   const renderMusicNoteFolderBar = (mode: 'myNote' | 'sharedNote') => {
     const isShared = mode === 'sharedNote';
@@ -7706,20 +8055,21 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           </button>
         </div>
         <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            className="soridraw-folder-scroll-arrow shrink-0"
-            aria-label="노트 폴더 왼쪽으로 이동"
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: -220, behavior: 'smooth' });
-            }}
-          ><span aria-hidden="true">◀</span></button>
-          <div
-            ref={(element) => { musicNoteFolderBarRefs.current[mode] = element; }}
-            className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-          >
+        <button
+          type="button"
+          className="soridraw-folder-scroll-arrow shrink-0"
+          aria-label="노트 폴더 왼쪽으로 이동"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: - 220, behavior: 'smooth' });
+          }}
+        ><span aria-hidden="true">◀</span></button>
+        <div
+          ref={(element) => { musicNoteFolderBarRefs.current[mode] = element; }}
+          {...folderMouseScroll}
+          className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+        >
           {folders.map((folder) => {
             const dragKey = getMusicNoteFolderDragKey(mode, folder.id);
             const isDraggingFolder = musicNoteFolderDragging?.mode === mode && musicNoteFolderDragging.folderId === folder.id;
@@ -7732,7 +8082,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 onPointerDown={(event) => handleMusicNoteFolderPointerDown(event, mode, folder)}
                 onPointerMove={handleMusicNoteFolderPointerMove}
                 onPointerUp={finishMusicNoteFolderDrag}
-                onPointerCancel={finishMusicNoteFolderDrag}
+                onPointerCancel={(event) => { void finishMusicNoteFolderDrag(event, true); }}
                 onClick={() => {
                   if (musicNoteFolderSuppressClickRef.current === dragKey) return;
                   setSelectedId(folder.id);
@@ -7749,7 +8099,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   isDefaultFolder && 'touch-pan-x',
                   isDraggingFolder && 'soridraw-folder-drag-active touch-none z-10',
                   selectedId === folder.id
-                    ? 'bg-[#FF7A72]/78 text-white border-[#FF7A72]/55 shadow-lg'
+                    ? 'bg-[#FF7A72] text-white border-[#FF7A72]/55 shadow-lg'
                     : 'bg-[var(--bg-secondary)] border-white/10 text-white/70 hover:bg-white/5 hover:text-white'
                 )}
               >
@@ -7764,7 +8114,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      setMusicNoteFolderRenameArgs({ mode, folder, newTitle: folder.title });
+                      openMusicNoteFolderEditor(mode, folder);
                     }}
                   >
                     <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -7773,39 +8123,17 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               </button>
             );
           })}
-          {(() => {
-            const activeFolder = folders.find((folder) => folder.id === selectedId);
-            if (!activeFolder || activeFolder.isDefault || activeFolder.id === 'default') return null;
-            return (
-              <div className="shrink-0 inline-flex items-center overflow-hidden rounded-xl bg-[var(--bg-secondary)] shadow-btn border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setMusicNoteFolderRenameArgs({ mode, folder: activeFolder, newTitle: activeFolder.title })}
-                  className="h-9 w-9 flex items-center justify-center text-white/45 hover:text-[#FFC1BC] hover:bg-white/5 transition-all"
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openDeleteMusicNoteFolder(mode, activeFolder)}
-                  className="h-9 w-9 flex items-center justify-center text-white/45 hover:text-red-400 hover:bg-red-400/10 transition-all"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            );
-          })()}
-          </div>
-          <button
-            type="button"
-            className="soridraw-folder-scroll-arrow shrink-0"
-            aria-label="노트 폴더 오른쪽으로 이동"
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: 220, behavior: 'smooth' });
-            }}
-          ><span aria-hidden="true">▶</span></button>
+        </div>
+        <button
+          type="button"
+          className="soridraw-folder-scroll-arrow shrink-0"
+          aria-label="노트 폴더 오른쪽으로 이동"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: 220, behavior: 'smooth' });
+          }}
+        ><span aria-hidden="true">▶</span></button>
         </div>
       </div>
     );
@@ -7887,9 +8215,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     </motion.div>
   );
 
+  const musicNotePreparing = (isFavoritesLoading && activeFavoriteSource.length === 0) || sharedMusicNoteLoading;
+  const isMusicNoteEmbedded = Boolean(studioWorkspaceHeroHost);
+
   return (
     <div 
       ref={musicNotePageRootRef}
+      style={musicNotePreparing ? { minHeight: isMusicNoteEmbedded ? 320 : '100vh' } : undefined}
       className={cn(
         "soridraw-responsive-content-page soridraw-musicnote-theme soridraw-musicnote-page-shell mx-auto w-full max-w-[1548px] px-4 md:px-6 pt-24 pb-12 font-sans relative",
         isSelectionMode ? "select-none" : ""
@@ -8112,6 +8444,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           height: 32px !important;
         }
       `}</style>
+      {!musicNotePreparing && (
+      <>
       {studioWorkspaceHeroHost
         ? createPortal(musicNotePageHeader, studioWorkspaceHeroHost)
         : musicNotePageHeader}
@@ -8193,9 +8527,11 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               onFocus={() => {
                 setIsMusicNoteSearchCollapsed(false);
                 setIsSearchFocused(true);
-                armMusicNoteSearchBack();
               }}
-              onBlur={() => setIsSearchFocused(false)}
+              onBlur={(event) => {
+                setIsSearchFocused(false);
+                if (!event.currentTarget.value.trim()) releaseMusicNoteSearchBack();
+              }}
               className={cn(
                 "soridraw-responsive-search-input w-full h-[46px] bg-white/[0.145] border border-white/[0.14] rounded-2xl pl-12 text-sm text-[var(--text-primary)] focus:outline-none focus:bg-white/[0.17] focus:border-[#FF7A72]/50 transition-all",
                 (isSearchFocused || searchQuery) ? "pr-11" : "pr-4",
@@ -8333,11 +8669,11 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         renderMusicNoteFolderBar(musicNoteViewMode)
       )}
 
-      {((isFavoritesLoading && activeFavoriteSource.length === 0) || sharedMusicNoteLoading) ? (
-        <div className="mt-2 md:mt-3 min-h-[40vh] flex flex-col items-center justify-center text-center bg-[var(--card-bg)] rounded-3xl border border-black/20 p-12 shadow-[var(--shadow-md)]">
-          <Loader2 className="w-12 h-12 text-[#FF7A72] animate-spin mb-4" />
-          <p className="text-[var(--text-secondary)] text-lg font-medium">노트를 불러오는 중...</p>
-        </div>
+      </>
+      )}
+
+      {musicNotePreparing ? (
+        <MusicNoteLoadingState embedded={isMusicNoteEmbedded} overlay />
       ) : activeFavoriteSource.length === 0 ? (
         <div className="mt-2 md:mt-3 min-h-[40vh] flex flex-col items-center justify-center text-center bg-[var(--card-bg)] rounded-3xl border border-black/20 p-12 shadow-[var(--shadow-md)]">
           <Music className="w-12 h-12 text-[var(--text-secondary)]/20 mb-4" />
@@ -8484,7 +8820,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         )}
                         {getFavoriteSunoCoverUrl(song) ? (
                           <>
-                            <img
+                            <NotificationCacheableImage
                               src={getFavoriteSunoCoverUrl(song)}
                               alt=""
                               className="absolute inset-0 h-full w-full object-cover opacity-100 brightness-110 contrast-105 transition-transform duration-300 group-hover:scale-105"
@@ -8884,8 +9220,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         </div>
       )}
 
-      <AnimatePresence>
-        {musicNoteFolderRenameArgs && (
+        {musicNoteFolderRenameArgs && typeof document !== 'undefined' && createPortal(
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
@@ -8893,22 +9228,25 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             animate={{ opacity: 1 }}
             exit={{ opacity: 1 }}
             transition={{ duration: 0 }}
-            className="fixed inset-0 z-[155] flex items-center justify-center bg-black/55 px-4 backdrop-blur-sm"
-            onClick={() => setMusicNoteFolderRenameArgs(null)}
+            className="fixed inset-0 z-[520] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => { if (event.target === event.currentTarget) closeMusicNoteFolderEditor(); }}
           >
             <motion.div
               initial={{ opacity: 1, y: 0, scale: 1 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0 }}
-              className="w-full max-w-[380px] overflow-hidden rounded-[24px] border border-[#FF7A72]/25 bg-[#181818] shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+              className="w-full max-w-[380px] max-h-[calc(100dvh-32px)] overflow-y-auto rounded-[24px] border border-[#FF7A72]/25 bg-[#181818] shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+              role="dialog" aria-modal="true" aria-label="뮤직노트 폴더 편집"
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-                <h3 className="text-base font-black text-white">폴더 이름 변경</h3>
+                <h3 className="text-base font-black text-white">{musicNoteFolderRenameArgs.isCreate ? '폴더 생성' : '폴더 편집'}</h3>
                 <button
                   type="button"
-                  onClick={() => setMusicNoteFolderRenameArgs(null)}
+                  onClick={closeMusicNoteFolderEditor}
                   className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.06] text-white/55 transition-all hover:text-white"
                 >
                   <X className="h-4 w-4" />
@@ -8924,14 +9262,18 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   }}
                   placeholder="폴더 이름 (최대 20자)"
                   maxLength={20}
-                  autoFocus
                   className="w-full rounded-2xl border border-white/10 bg-[#111] px-4 py-3 text-sm font-bold text-white outline-none transition-colors focus:border-[#FF7A72]/55"
                 />
               </div>
+              {!musicNoteFolderRenameArgs.isCreate && musicNoteFolderDeleteReady && (
+                <p className="px-5 pb-3 text-xs font-bold leading-5 text-red-300">
+                  다시 삭제를 누르면 폴더가 삭제됩니다. 폴더 안의 곡은 기본 폴더로 이동합니다.
+                </p>
+              )}
               <div className="flex justify-end gap-2 border-t border-white/10 bg-black/20 px-5 py-4">
                 <button
                   type="button"
-                  onClick={() => setMusicNoteFolderRenameArgs(null)}
+                  onClick={closeMusicNoteFolderEditor}
                   className="px-4 py-2 text-sm font-bold text-white/50 transition-colors hover:text-white"
                 >
                   취소
@@ -8941,72 +9283,48 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   onClick={commitRenameMusicNoteFolder}
                   className="rounded-xl bg-[#FF7A72]/85 px-4 py-2 text-sm font-black text-white transition-colors hover:bg-[#FF7A72]"
                 >
-                  저장
+                  {musicNoteFolderRenameArgs.isCreate ? '생성' : '저장'}
                 </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {musicNoteFolderDeleteArgs && (
-          <motion.div
-            data-selection-keep="true"
-            data-floating-menu="true"
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={{ duration: 0 }}
-            className="fixed inset-0 z-[155] flex items-center justify-center bg-black/55 px-4 backdrop-blur-sm"
-            onClick={() => setMusicNoteFolderDeleteArgs(null)}
-          >
-            <motion.div
-              initial={{ opacity: 1, y: 0, scale: 1 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0 }}
-              className="w-full max-w-[380px] overflow-hidden rounded-[24px] border border-red-400/25 bg-[#181818] shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className="border-b border-white/10 px-5 py-4">
-                <h3 className="text-base font-black text-white">폴더 삭제</h3>
-                <p className="mt-1 text-xs leading-5 text-white/45">
-                  <span className="font-bold text-white/80">{musicNoteFolderDeleteArgs.folder.title}</span> 폴더를 삭제할까요? 안의 곡은 기본 폴더로 이동합니다.
-                </p>
-              </div>
-              <div className="flex justify-end gap-2 bg-black/20 px-5 py-4">
+                {!musicNoteFolderRenameArgs.isCreate && (
                 <button
                   type="button"
-                  onClick={() => setMusicNoteFolderDeleteArgs(null)}
-                  className="px-4 py-2 text-sm font-bold text-white/50 transition-colors hover:text-white"
-                >
-                  취소
-                </button>
-                <button
-                  type="button"
-                  onClick={commitDeleteMusicNoteFolder}
-                  className="rounded-xl bg-red-500/18 px-4 py-2 text-sm font-black text-red-300 transition-colors hover:bg-red-500/28"
+                  onClick={() => {
+                    if (!musicNoteFolderDeleteArgs) {
+                      setMusicNoteFolderDeleteArgs({ mode: musicNoteFolderRenameArgs.mode, folder: musicNoteFolderRenameArgs.folder });
+                      return;
+                    }
+                    void commitDeleteMusicNoteFolder(musicNoteFolderDeleteArgs);
+                  }}
+                  className="rounded-xl bg-red-500/15 px-4 py-2 text-sm font-black text-red-400 transition-colors hover:bg-red-500/25"
                 >
                   삭제
                 </button>
+                )}
               </div>
             </motion.div>
-          </motion.div>
+          </motion.div>, document.body
         )}
-      </AnimatePresence>
 
+      {(() => {
+        const resultPane = isStudioDesktopViewport
+          && typeof document !== 'undefined'
+          && document.documentElement.dataset.soridrawTheme === 'studio-black'
+          ? document.getElementById('soridraw-studio-result-pane')
+          : null;
+        const selectionActionBar = (
       <AnimatePresence>
-        {isSelectionMode && selectedSongIds.length > 0 && !musicNoteFolderPicker && !musicNoteDeleteDialog && (
+        {isSelectionMode && selectedSongIds.length > 0 && !musicNoteFolderPicker && !musicNoteShareInfo && !musicNoteDeleteDialog && (
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
             data-selection-action-bar="true"
+            data-music-note-selection-bar="true"
+            data-music-note-split-selection={resultPane ? 'true' : undefined}
             initial={{ opacity: 0, y: 24, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 24, scale: 0.96 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed bottom-5 left-1/2 z-[170] flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-[34px] border border-white/10 bg-[#242424]/78 px-3 py-2.5 shadow-[0_18px_60px_rgba(0,0,0,0.45)] backdrop-blur-2xl favorite-keyword-strip md:bottom-7 md:gap-3 md:px-5 md:py-3"
+            className="fixed bottom-5 left-1/2 z-[170] flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-[34px] border border-white/10 bg-[#242424] px-3 py-2.5 shadow-[0_8px_22px_rgba(0,0,0,0.46),0_18px_38px_rgba(0,0,0,0.36)] favorite-keyword-strip md:bottom-7 md:gap-3 md:px-5 md:py-3"
             onClick={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
           >
@@ -9036,43 +9354,26 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   <Trash2 className="h-6 w-6 md:h-7 md:w-7" />
                   <span className="text-[12px] font-black md:text-sm">영구삭제</span>
                 </button>
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={(event) => { event.preventDefault(); event.stopPropagation(); setFavoriteSelectionMoreOpen(false); showFavoriteToast('아직 준비중입니다.'); }}
-                    onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                    onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                    onTouchStart={(event) => event.stopPropagation()}
-                    data-selection-keep="true"
-                    data-floating-menu="true"
-                    className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                  >
-                    <MoreVertical className="h-6 w-6 md:h-7 md:w-7" />
-                    <span className="text-[12px] font-black md:text-sm">더보기</span>
-                  </button>
-                  <AnimatePresence>
-                    {favoriteSelectionMoreOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                        transition={{ duration: 0.16 }}
-                        data-selection-keep="true"
-                        data-floating-menu="true"
-                        data-more-menu-panel="true"
-                        className="absolute bottom-[calc(100%+12px)] right-0 z-[260] w-48 overflow-hidden rounded-2xl border border-white/10 bg-[#1f1f1f]/95 py-2 text-sm text-white shadow-2xl backdrop-blur-xl"
-                      >
-                        <button onClick={selectAllVisibleFavorites} className="flex w-full items-center gap-3 px-4 py-2.5 text-left font-bold text-white/80 hover:bg-white/5"><CheckSquare className="h-4 w-4" />전체선택</button>
-                        <button onClick={() => exitSelectionMode()} className="flex w-full items-center gap-3 px-4 py-2.5 text-left font-bold text-white/80 hover:bg-white/5"><Square className="h-4 w-4" />선택해제</button>
-                        <button onClick={handleSelectionRestoreFromTrash} className="flex w-full items-center gap-3 px-4 py-2.5 text-left font-bold text-white/80 hover:bg-white/5"><RefreshCw className="h-4 w-4" />복구</button>
-                        <button onClick={handleSelectionPermanentDeleteFromTrash} className="flex w-full items-center gap-3 px-4 py-2.5 text-left font-bold text-red-400 hover:bg-red-500/10"><Trash2 className="h-4 w-4" />영구 삭제</button>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => exitSelectionMode()}
+                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
+                >
+                  <X className="h-6 w-6 md:h-7 md:w-7" />
+                  <span className="text-[12px] font-black md:text-sm">닫기</span>
+                </button>
               </>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={handleSelectionQuickLock}
+                  aria-label={areSelectedSongsAllLocked ? '선택한 곡 잠금 해제' : '선택한 곡 잠금'}
+                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
+                >
+                  {areSelectedSongsAllLocked ? <Unlock className="h-6 w-6 md:h-7 md:w-7" /> : <Lock className="h-6 w-6 md:h-7 md:w-7" />}
+                  <span className="text-[12px] font-black md:text-sm">{areSelectedSongsAllLocked ? '잠금 해제' : '잠금'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleSelectionMoveToFolder}
@@ -9083,15 +9384,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 </button>
                 <button
                   type="button"
-                  onClick={handleSelectionQuickLock}
-                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                >
-                  {areSelectedSongsAllLocked ? <Unlock className="h-6 w-6 md:h-7 md:w-7" /> : <Lock className="h-6 w-6 md:h-7 md:w-7" />}
-                  <span className="text-[12px] font-black md:text-sm">잠금</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setFavoriteSelectionMoreOpen(false); shareSelectedFavoriteSongs(); }}
+                  onClick={() => { setFavoriteSelectionMoreOpen(false); void shareSelectedFavoriteSongs(); }}
                   className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
                 >
                   <Share2 className="h-6 w-6 md:h-7 md:w-7" />
@@ -9105,43 +9398,27 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   <Trash2 className="h-6 w-6 md:h-7 md:w-7" />
                   <span className="text-[12px] font-black md:text-sm">삭제</span>
                 </button>
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={(event) => { event.preventDefault(); event.stopPropagation(); setFavoriteSelectionMoreOpen(false); showFavoriteToast('아직 준비중입니다.'); }}
-                    onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                    onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                    onTouchStart={(event) => event.stopPropagation()}
-                    data-selection-keep="true"
-                    data-floating-menu="true"
-                    className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                  >
-                    <MoreVertical className="h-6 w-6 md:h-7 md:w-7" />
-                    <span className="text-[12px] font-black md:text-sm">더보기</span>
-                  </button>
-                  <AnimatePresence>
-                    {favoriteSelectionMoreOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                        transition={{ duration: 0.16 }}
-                        data-selection-keep="true"
-                        data-floating-menu="true"
-                        data-more-menu-panel="true"
-                        className="absolute bottom-[calc(100%+12px)] right-0 z-[260] w-48 overflow-hidden rounded-2xl border border-white/10 bg-[#1f1f1f]/95 py-2 text-sm text-white shadow-2xl backdrop-blur-xl"
-                      >
-                        <button onClick={selectAllVisibleFavorites} className="flex w-full items-center gap-3 px-4 py-2.5 text-left font-bold text-white/80 hover:bg-white/5"><CheckSquare className="h-4 w-4" />전체선택</button>
-                        <button onClick={() => exitSelectionMode()} className="flex w-full items-center gap-3 px-4 py-2.5 text-left font-bold text-white/80 hover:bg-white/5"><Square className="h-4 w-4" />선택해제</button>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => exitSelectionMode()}
+                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
+                >
+                  <X className="h-6 w-6 md:h-7 md:w-7" />
+                  <span className="text-[12px] font-black md:text-sm">닫기</span>
+                </button>
               </>
             )}
           </motion.div>
         )}
       </AnimatePresence>
+        );
+        // The viewport owns vertical anchoring. The Result pane scrollport
+        // cannot own a zero-height sticky bar (it jumps to its top on return).
+        // Root split geometry controls horizontal centering without a new observer.
+        return typeof document !== 'undefined'
+          ? createPortal(selectionActionBar, document.body)
+          : selectionActionBar;
+      })()}
 
       <AnimatePresence>
         {showMusicNoteKakaoWarning && isMusicNoteSharedView && (
@@ -9195,47 +9472,63 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {musicNoteShareInfo && (
+      {musicNoteShareInfo && typeof document !== 'undefined' && createPortal(
           <motion.div
             initial={{ opacity: 1 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 1 }}
             transition={{ duration: 0 }}
+            data-selection-keep="true"
             className="fixed inset-0 z-[240] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
-            onClick={() => setMusicNoteShareInfo(null)}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget) closeMusicNoteShareModal();
+            }}
           >
             <motion.div
               initial={{ opacity: 1, scale: 1 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0 }}
-              className="relative w-full max-w-sm overflow-hidden rounded-2xl border border-[#FF7A72]/25 bg-[#1a1a1a] p-6 shadow-2xl"
+              className="relative w-full max-w-sm overflow-hidden rounded-2xl bg-[#1a1a1a] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              role="dialog" aria-modal="true" aria-label="공유 링크"
               onClick={(event) => event.stopPropagation()}
               onPointerDown={(event) => event.stopPropagation()}
             >
               <button
                 type="button"
-                onClick={() => setMusicNoteShareInfo(null)}
+                disabled={musicNoteShareBusy}
+                onClick={closeMusicNoteShareModal}
                 className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 transition-all hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
 
               <div className="mb-6 text-center">
-                <h2 className="mb-1 text-xl font-black tracking-tight text-white">공유 설정</h2>
-                <p className="text-xs font-medium lowercase text-white/40">공유할 방법을 선택해주세요.</p>
+                <h2 className="mb-1 text-xl font-black tracking-tight text-white">공유 링크</h2>
+                <p className="text-xs font-medium lowercase text-white/40">링크 복사 또는 링크 공유를 선택해주세요.</p>
               </div>
 
-              <div className="space-y-6">
+              <div className="space-y-3">
                 <button
                   type="button"
-                  onClick={handleMusicNotePublicShare}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#FF7A72] py-4 text-base font-black text-white shadow-lg shadow-[#FF7A72]/18 transition-all hover:bg-[#FF7A72]/90"
+                  disabled={musicNoteShareBusy}
+                  onClick={() => { void handleMusicNoteLinkAction('copy'); }}
+                  data-music-note-share-action="copy"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#444447] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:cursor-wait disabled:opacity-60"
                 >
-                  <Share2 className="h-5 w-5" /> 링크 공유하기
+                  <Copy className="h-5 w-5" /> 링크 복사
                 </button>
-
+                <button
+                  type="button"
+                  disabled={musicNoteShareBusy}
+                  onClick={() => { void handleMusicNoteLinkAction('share'); }}
+                  data-music-note-share-action="share"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#444447] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:cursor-wait disabled:opacity-60"
+                >
+                  <Share2 className="h-5 w-5" /> 링크 공유
+                </button>
                 <div className="pt-4 border-t border-black/15">
                   <div className="mb-3 text-center text-[10px] font-bold uppercase tracking-widest text-white/30">공개 범위 설정</div>
                   <div className="flex gap-2">
@@ -9246,6 +9539,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <button
                         key={btn.id}
                         type="button"
+                        aria-pressed={btn.active}
+                        disabled={musicNoteShareBusy}
                         onClick={btn.action}
                         className={`flex-1 rounded-xl border py-3 text-sm font-bold transition-all ${
                           btn.active
@@ -9260,19 +9555,19 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     ))}
                   </div>
                 </div>
-
                 <button
                   type="button"
-                  onClick={() => setMusicNoteShareInfo(null)}
-                  className="w-full py-3 text-[10px] font-black uppercase tracking-widest text-white/20 transition-all hover:text-white/60"
+                  onClick={closeMusicNoteShareModal}
+                  data-music-note-share-action="close"
+                  className="w-full rounded-xl bg-white/[0.07] py-3 text-xs font-bold text-white/75 transition-colors hover:bg-white/[0.13] hover:text-white"
                 >
                   닫기
                 </button>
               </div>
             </motion.div>
-          </motion.div>
+          </motion.div>,
+          document.body
         )}
-      </AnimatePresence>
 
       {musicNoteDeleteDialog && typeof document !== 'undefined' && createPortal(
         <div data-selection-keep="true" data-floating-menu="true"
@@ -9513,8 +9808,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {musicNoteFolderPicker && (
+      {musicNoteFolderPicker && typeof document !== 'undefined' && createPortal(
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
@@ -9522,13 +9816,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             animate={{ opacity: 1 }}
             exit={{ opacity: 1 }}
             transition={{ duration: 0 }}
-            className={cn(
-              "fixed inset-0 z-[220] flex items-end justify-center bg-black/55 px-4 backdrop-blur-sm md:items-center",
-              isSelectionMode && selectedSongIds.length > 0
-                ? "pb-[128px] md:pb-[142px]"
-                : "pb-6 md:pb-0"
-            )}
-            onClick={() => { setMusicNoteFolderPicker(null); setMusicNoteFolderCreateTitle(null); }}
+            className="fixed inset-0 z-[220] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget) {
+                closeMusicNoteFolderPicker();
+              }
+            }}
           >
             <motion.div
               data-selection-keep="true"
@@ -9537,7 +9832,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0 }}
-              className="w-full max-w-[420px] overflow-hidden rounded-[28px] border border-[#FF7A72]/25 bg-[#181818] p-5 shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+              className="w-full max-w-[420px] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              role="dialog"
+              aria-modal="true"
+              aria-label="폴더 저장"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -9548,32 +9846,53 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     {musicNoteFolderPicker.mode === 'sharedNote' ? '공유 노트 폴더를 선택하세요.' : '마이 노트 폴더를 선택하세요.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setMusicNoteFolderPicker(null); setMusicNoteFolderCreateTitle(null); }}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 transition-all hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button type="button" aria-label="선택한 폴더로 저장 확인" title="선택한 폴더로 저장"
+                    disabled={folderPickerBusy || (musicNoteFolderPicker.mode === 'myNote'
+                      ? musicNoteFolderTargetIds.length === musicNoteFolderInitialIds.length
+                        && musicNoteFolderTargetIds.every(id => musicNoteFolderInitialIds.includes(id))
+                      : !musicNoteFolderTargetId)}
+                    onClick={() => { void saveSongsToMusicNoteFolder(musicNoteFolderTargetId || ''); }}
+                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FF8C85] text-[#1a1a1a] transition-colors hover:bg-[#FFAAA4] disabled:cursor-not-allowed disabled:bg-[#303033] disabled:text-white/25">
+                    <Check className="h-5 w-5" strokeWidth={3} />
+                  </button>
+                  <button type="button" aria-label="폴더 선택 취소"
+                    disabled={folderPickerBusy}
+                    onClick={closeMusicNoteFolderPicker}
+                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2c2c2e] text-white/55 transition-colors hover:bg-[#38383b] hover:text-white">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="mt-5 grid gap-2">
                 {(musicNoteFolderPicker.mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders).map((folder) => {
-                  const selectedId = musicNoteFolderPicker.mode === 'sharedNote' ? selectedSharedNoteFolderId : selectedMyNoteFolderId;
+                  const isChecked = musicNoteFolderPicker.mode === 'myNote'
+                    ? musicNoteFolderTargetIds.includes(folder.id) : musicNoteFolderTargetId === folder.id;
                   return (
                     <button
                       key={folder.id}
                       type="button"
-                      onClick={() => saveSongsToMusicNoteFolder(folder.id)}
+                      aria-pressed={isChecked}
+                      disabled={folderPickerBusy}
+                      onClick={() => {
+                        if (musicNoteFolderPicker.mode !== 'myNote') {
+                          setMusicNoteFolderTargetId(folder.id);
+                        } else {
+                          setMusicNoteFolderTargetIds(prev => prev.includes(folder.id)
+                            ? prev.filter(id => id !== folder.id)
+                            : [...prev, folder.id]);
+                        }
+                      }}
                       className={cn(
-                        'flex h-12 items-center justify-between rounded-2xl border px-4 text-sm font-bold transition-all',
-                        selectedId === folder.id
-                          ? 'border-[#FF7A72]/45 bg-[#FF7A72]/22 text-white'
-                          : 'border-white/10 bg-white/[0.035] text-white/72 hover:border-[#FF7A72]/32 hover:text-white'
+                        'flex h-12 items-center justify-between rounded-2xl px-4 text-sm font-bold transition-colors',
+                        isChecked
+                          ? 'bg-[#38383b] text-white'
+                          : 'bg-[#262628] text-white/75 hover:bg-[#303033] hover:text-white'
                       )}
                     >
                       <span className="inline-flex items-center gap-2"><FolderOutput className="h-4 w-4 text-[#FFC1BC]" />{folder.title}</span>
-                      {selectedId === folder.id && <Check className="h-4 w-4 text-[#FFC1BC]" />}
+                      {isChecked && <Check className="h-4 w-4 text-[#FFC1BC]" />}
                     </button>
                   );
                 })}
@@ -9582,19 +9901,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   <button
                     type="button"
                     onClick={() => setMusicNoteFolderCreateTitle('')}
-                    className="mt-1 flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-[#FF7A72]/35 bg-[#FF7A72]/8 px-4 text-sm font-black text-[#FFC1BC] transition-all hover:bg-[#FF7A72]/14 hover:text-white"
+                    className="mt-1 flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#303033] px-4 text-sm font-black text-[#FFC1BC] transition-colors hover:bg-[#3b3b3e]"
                   >
                     <Plus className="h-4 w-4" /> 새 폴더 만들기
                   </button>
                 ) : (
-                  <div className="mt-1 flex h-12 items-center gap-2 rounded-2xl border border-[#FF7A72]/35 bg-black/20 px-3">
+                  <div className="mt-1 flex h-12 items-center gap-2 rounded-2xl bg-[#262628] px-3">
                     <input
                       type="text"
                       value={musicNoteFolderCreateTitle}
                       onChange={(event) => setMusicNoteFolderCreateTitle(event.target.value)}
                       onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
                         if (event.key === 'Enter') commitCreateAndSaveMusicNoteFolder();
-                        if (event.key === 'Escape') setMusicNoteFolderCreateTitle(null);
+                        if (event.key === 'Escape') { event.stopPropagation(); setMusicNoteFolderCreateTitle(null); }
                       }}
                       placeholder="새 폴더명"
                       maxLength={20}
@@ -9603,6 +9923,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     />
                     <button
                       type="button"
+                      disabled={folderPickerBusy}
                       onClick={commitCreateAndSaveMusicNoteFolder}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FF7A72]/18 text-[#FFC1BC] transition-all hover:bg-[#FF7A72]/28 hover:text-white"
                       aria-label="새 폴더 생성 후 저장"
@@ -9621,9 +9942,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
               </div>
             </motion.div>
-          </motion.div>
+          </motion.div>,
+          document.body
         )}
-      </AnimatePresence>
 
       <AnimatePresence>
         {favoriteToastMessage && (
@@ -10252,7 +10573,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           >
                             <div className="soridraw-musicnote-suno-cover-media relative aspect-[16/9] bg-black/25">
                               {link?.coverUrl ? (
-                                <img
+                                <NotificationCacheableImage
                                   src={link.coverUrl}
                                   alt={`수노 URL ${index + 1} 커버`}
                                   className="soridraw-musicnote-suno-cover-image h-full w-full object-cover"

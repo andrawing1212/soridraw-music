@@ -1,106 +1,26 @@
-name: app380 approved Production Media three-field release
+name: S1 existing read-only server inventory
 on:
   push:
     branches: [diag/app380-worker-active-source]
     paths: ['.github/workflows/app380-production-worker-source-readonly.yml']
 permissions:
   contents: read
-concurrency:
-  group: soridraw-media-shared-r2-mutation
-  cancel-in-progress: false
 jobs:
-  release:
+  inventory:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 8
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
-      OLD: 41b74bf4-812b-4088-878d-f1b24a207869
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 971b666f078a310b79971da518b18a4fde4d26af
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Pin existing protected source and install tooling
-        shell: bash
+          ref: a3f0234552e46a38923ce51367ae66241e74d846
+      - name: Existing S1 inventory and readiness (read-only)
         run: |
-          set -euo pipefail
-          test "$(git hash-object cloudflare/media-worker/src/index.js)" = 8b2c4362c090d84efca35859fc499bed7d305b08
-          test "$(git hash-object .deploy/release-media-worker-runtime.mjs)" = a4ca103b0216a452935daab9d5222b51764db9d8
-          test "$(git hash-object cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js)" = be1a5f2cfa94a0c62130ff7ed5fe4f1f6f043889
-          cd cloudflare/media-worker
-          npm install --no-audit --no-fund
-      - name: Verify existing live code and exact three-field candidate
-        shell: bash
+          node ops/server-s1/00-readonly-inventory.mjs --no-firebase
+          node ops/server-s1/40-curated-catalog-readiness.mjs
+      - name: Existing S1 media comparison (read-only)
         run: |
-          set -euo pipefail
-          node .deploy/release-media-worker-runtime.mjs production verify
-          cat > "$RUNNER_TEMP/check.cjs" <<'NODE'
-          const fs=require('fs'), assert=require('assert/strict'), crypto=require('crypto');
-          const api='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID;
-          const headers={Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN};
-          const worker='soridraw-media', old=process.env.OLD;
-          const get=async p=>{const r=await fetch(api+p,{headers,redirect:'error'}); assert(r.ok,'GET '+r.status);const j=await r.json();assert(j.success!==false);return j.result};
-          const active=async()=>{const d=await get('/workers/scripts/'+worker+'/deployments');const v=(d.deployments||d)[0].versions;assert.equal(v.length,1);assert.equal(v[0].percentage,100);return v[0].version_id};
-          const moduleBytes=async id=>{const v=await get('/workers/workers/'+worker+'/versions/'+id+'?include=modules');assert.equal(v.id,id);assert.equal(v.modules.length,1);return Buffer.from(v.modules[0].content_base64,'base64')};
-          const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
-          const allow=/(?:const|var|let) MUSIC_NOTE_CATALOG_FIELDS\s*=\s*\[[\s\S]*?\];/g;
-          const patch=s=>{
-            const m=[...s.matchAll(allow)];assert.equal(m.length,1,'unique allowlist');
-            let a=m[0][0];for(const [from,to] of [['musicNoteFolderIds','noteFolderIds'],['noteFolderId','noteFolderUpdatedAt'],['sharedNoteFolderId','sharedNoteFolderUpdatedAt']]){
-              assert(!a.includes('"'+to+'"')&&!a.includes("'"+to+"'"));
-              const rx=new RegExp("(['\"])"+from+"\\1","g"); const hits=[...a.matchAll(rx)];assert.equal(hits.length,1);
-              a=a.replace(rx,(_,q)=>q+from+q+', '+q+to+q);
-            }
-            return s.replace(m[0][0],a)
-          };
-          const norm=s=>s;
-          (async()=>{
-            assert.equal(await active(),old);
-            const live=await moduleBytes(old);
-            assert.equal(hash(live),'cf6c86115676cafdcc45a768fbe5fb447d09b9daf698654c8f60f55268c9f775');
-            const settings=await get('/workers/scripts/'+worker+'/settings');
-            const cfg=JSON.parse(fs.readFileSync('cloudflare/media-worker/wrangler.jsonc')).env.production;
-            const b=settings.bindings;
-            for(const [k,v] of Object.entries(cfg.vars)){const x=b.find(x=>x.name===k&&x.type==='plain_text');assert.equal(x?.text??x?.value,v,'binding '+k)}
-            assert.equal(b.filter(x=>x.type==='plain_text').length,Object.keys(cfg.vars).length);
-            assert.equal(b.filter(x=>x.type==='r2_bucket').length,2);
-            assert(b.some(x=>x.name==='MEDIA_SIGNING_SECRET'&&x.type==='secret_text'));
-            const source='cloudflare/media-worker/src/index.js';
-            if(process.argv[2]==='prepare'){
-              fs.writeFileSync(process.env.RUNNER_TEMP+'/expected.js',patch(live.toString('utf8')));
-              fs.writeFileSync(source,patch(live.toString('utf8')));
-              console.log('PINNED_ACTIVE_SOURCE_AND_THREE_FIELD_PATCH=PASS');
-            }else{
-              const expected=fs.readFileSync(process.env.RUNNER_TEMP+'/expected.js','utf8');
-              const actual=process.argv[2]==='verify'?await moduleBytes(process.env.NEW):fs.readFileSync('cloudflare/media-worker/.release-system/production/bundle/index.js');
-              assert.equal(hash(norm(actual.toString('utf8'))),hash(norm(expected)),'candidate differs outside approved patch');
-              console.log('EXACT_PATCH=PASS '+process.argv[2]);
-            }
-          })().catch(e=>{console.error(e.message);process.exit(1)});
-          NODE
-          node "$RUNNER_TEMP/check.cjs" prepare
-          node --check cloudflare/media-worker/src/index.js
-          # Preserve the already bundled module without rebundling.
-          sed -i "s/'--dry-run', '--outdir'/'--no-bundle', '--dry-run', '--outdir'/; s/'versions', 'upload', '--config'/'versions', 'upload', '--no-bundle', '--config'/" .deploy/release-media-worker-runtime.mjs
-          node .deploy/release-media-worker-runtime.mjs production dry-run
-          node "$RUNNER_TEMP/check.cjs" build
-      - name: Upload inactive version and activate only exact patch
-        shell: bash
-        run: |
-          set -euo pipefail
-          node .deploy/release-media-worker-runtime.mjs production upload | tee "$RUNNER_TEMP/upload.log"
-          NEW="$(sed -n 's/^PRODUCTION_MEDIA_WORKER_UPLOADED_VERSION=//p' "$RUNNER_TEMP/upload.log" | tail -1)"
-          export NEW
-          [[ "$NEW" =~ ^[a-f0-9-]{36}$ ]]
-          test "$NEW" != "$OLD"
-          node "$RUNNER_TEMP/check.cjs" verify
-          node "$RUNNER_TEMP/check.cjs" verify
-          RELEASE_MEDIA_WORKER_VERSION="$NEW" node .deploy/release-media-worker-runtime.mjs production activate
-          if ! curl -fsS --max-time 20 https://soridraw-media.andrawing1212.workers.dev/health | jq -e '.ok==true and .catalogWriterFence518.sourceInstalled==true and .catalogWriterFence518.canonicalEnabled==false' >/dev/null; then
-            RELEASE_MEDIA_WORKER_VERSION="$OLD" node .deploy/release-media-worker-runtime.mjs production restore
-            exit 1
-          fi
-          echo "PRODUCTION_APP380_RELEASE=PASS VERSION=$NEW"
+          npm --prefix cloudflare/media-worker install --no-audit --no-fund --no-package-lock
+          node ops/server-s1/10-media-live-diff.mjs

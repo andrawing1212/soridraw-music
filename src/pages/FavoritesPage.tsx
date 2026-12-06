@@ -114,7 +114,7 @@ import { resolveNextSongApplyRoute, stageNextSongKeywords } from '../lib/nextSon
 import { stageNextSongOriginalProbeSelection } from '../lib/nextSongOriginalProbe';
 import { resolveMusicNoteNextSongRecipe, mergeMusicNoteNextSongClickRecipe455, resolveStoredAuthoredLyricDraft, recoverLinkedSunoOriginalDirectInputs } from '../lib/musicNoteNextSongRecipe';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
-import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, writeMusicNoteDetailDraft } from '../lib/musicNoteDetailDraft';
+import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, writeMusicNoteDetailDraft, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
 import { flushSoridrawPageSync, registerPageSyncHandler } from '../lib/pageSyncCoordinator';
 
 
@@ -134,6 +134,7 @@ type MusicNoteDetailPendingPatch = {
   baseVersion: number;
   updatedAtMs: number;
   updates: Record<string, any>;
+  storedDraft?: Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updatedAtMs' | 'updates'>;
 };
 
 const mergeMusicNoteDetailPatch = (base: Record<string, any>, patch: Record<string, any>) => ({
@@ -1876,19 +1877,20 @@ export default function FavoritesPage({
           const rebasedUpdates = pruneFavoriteDetailPatchAgainstBaseline(pending.songId, newerPending.updates);
           if (Object.keys(rebasedUpdates).length === 0) {
             favoriteDetailPendingPatchRef.current = null;
-            await clearMusicNoteDetailDraft(user.uid, pending.songId, newerPending);
+            await clearMusicNoteDetailDraft(user.uid, pending.songId, newerPending.storedDraft ?? newerPending);
           } else {
             const rebasedPending: MusicNoteDetailPendingPatch = {
               ...newerPending,
               baseVersion: committedVersion,
               updatedAtMs: Date.now(),
               updates: rebasedUpdates,
+              storedDraft: undefined,
             };
             favoriteDetailPendingPatchRef.current = rebasedPending;
             await writeMusicNoteDetailDraft(user.uid, rebasedPending.songId, rebasedPending.baseVersion, rebasedPending.updates, rebasedPending.updatedAtMs);
           }
         } else {
-          await clearMusicNoteDetailDraft(user.uid, pending.songId, pending);
+          await clearMusicNoteDetailDraft(user.uid, pending.songId, pending.storedDraft ?? pending);
         }
         setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current ? 'pending' : 'saved');
       } catch (error) {
@@ -1902,7 +1904,8 @@ export default function FavoritesPage({
         );
         if (Object.keys(restoredUpdates).length === 0) {
           favoriteDetailPendingPatchRef.current = null;
-          await clearMusicNoteDetailDraft(user.uid, pending.songId, pending);
+          const draft = newerPending?.songId === pending.songId ? newerPending : pending;
+          await clearMusicNoteDetailDraft(user.uid, pending.songId, draft.storedDraft ?? draft);
           setFavoriteDetailSaveStatus('idle');
           return;
         }
@@ -2060,7 +2063,7 @@ export default function FavoritesPage({
       setFavoriteDetailSaveStatus(favoriteDetailFlushInFlightRef.current ? 'saving' : 'idle');
       clearFavoriteDetailFlushTimer();
       const clearTask = existing?.songId === safeSongId
-        ? clearMusicNoteDetailDraft(user.uid, safeSongId, existing)
+        ? clearMusicNoteDetailDraft(user.uid, safeSongId, existing.storedDraft ?? existing)
         : Promise.resolve();
       const trackedClearTask = clearTask.finally(() => {
         if (favoriteDetailDraftPersistInFlightRef.current === trackedClearTask) {
@@ -7015,6 +7018,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 baseVersion: recovered.baseVersion,
                 updatedAtMs: recovered.updatedAtMs,
                 updates: recoveredUpdates,
+                storedDraft: recovered,
               };
               scheduleFavoriteDetailFlush();
             } else {

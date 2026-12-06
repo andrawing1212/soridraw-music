@@ -1,10 +1,11 @@
+import { useFolderStripMouseScroll } from '../lib/folderStripMouseScroll';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useDeferredValue } from 'react';
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Settings, Zap, Music, RefreshCw, Loader2, AlertCircle, 
   Search, Filter, PlayCircle, MoreVertical, Download, 
@@ -147,7 +148,6 @@ const LIBRARY_WORKSPACE_CACHE_SCHEMA_VERSION = '3';
 const LIBRARY_WORKSPACE_CACHE_SCHEMA_STORAGE_BASE = 'soridraw_library_workspace_cache_schema_v3';
 const LIBRARY_WORKSPACE_CACHE_DB_NAME = 'soridraw_library_workspace_cache_v3';
 const LIBRARY_WORKSPACE_CACHE_STORE = 'workspace';
-let libraryActiveUiUid: string | null = null;
 const libraryWorkspaceInMemoryCache = new Map<string, any[]>();
 const libraryWorkspaceCacheWriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let libraryWorkspaceCacheDbPromise: Promise<IDBDatabase | null> | null = null;
@@ -788,7 +788,19 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
   }, [isStudioDesktopViewport]);
 
-  const [tracks, setTracks] = useState<any[]>([]);
+  const { search } = useLocation();
+  const sharedTrackId = new URLSearchParams(search).get('track');
+  const isSharedView = Boolean(sharedTrackId);
+  const renderedWorkspaceUidRef = useRef<string | null>(
+    (auth.currentUser || appUser)?.uid || null,
+  );
+  const [tracks, setTracks] = useState<any[]>(() => {
+    const uid = renderedWorkspaceUidRef.current;
+    if (!uid || isSharedView) return [];
+    return libraryWorkspaceSession?.uid === uid
+      ? libraryWorkspaceSession.tracks
+      : readLibraryWorkspaceTrackCache(uid);
+  });
   // Local-only lookup: playlist search can reuse lyrics/keywords already loaded
   // in the user's workspace without a Firestore scan or per-result request.
   const playlistSearchTrackById = useMemo(() => {
@@ -801,12 +813,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
     return index;
   }, [tracks]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => {
+    const uid = renderedWorkspaceUidRef.current;
+    return isSharedView || !uid || (tracks.length === 0
+      && !(libraryWorkspaceSession?.uid === uid && libraryWorkspaceSession.ready));
+  });
   const [statusChecking, setStatusChecking] = useState<string | null>(null);
   const [user, setUser] = useState<any>(() => appUser || auth.currentUser);
   const [remainingCredits, setRemainingCredits] = useState<number | null>(() => readStoredSunoCredits(auth.currentUser?.uid).credits);
   const [remainingCreditsUpdatedAt, setRemainingCreditsUpdatedAt] = useState<number | null>(() => readStoredSunoCredits(auth.currentUser?.uid).updatedAt);
-  const [isSharedView, setIsSharedView] = useState(false);
   const [isSharedOwner, setIsSharedOwner] = useState(false);
   const [sharedTrackLoading, setSharedTrackLoading] = useState(false);
   const [sharedError, setSharedError] = useState(false);
@@ -828,6 +843,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     startX: number;
     startY: number;
     active: boolean;
+    moved: boolean;
+    originalIds: string;
     originalOrders: Record<string, number>;
     target?: HTMLButtonElement | null;
     windowMoveHandler?: (event: PointerEvent) => void;
@@ -1146,7 +1163,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     lastPlaylistServerColorMapRef.current = serverMap;
   }, [playlistItems, activePlaylistId, playlistLocalColorMap]);
 
-  const [renameModalArgs, setRenameModalArgs] = useState<{ playlist: Playlist, newTitle: string } | null>(null);
+  const [renameModalArgs, setRenameModalArgs] = useState<{
+    type: 'normal' | 'shared';
+    newTitle: string;
+    playlist?: Playlist;
+  } | null>(null);
+  const [playlistFolderDeleteReady, setPlaylistFolderDeleteReady] = useState(false);
+  const [folderEditorBusy, setFolderEditorBusy] = useState(false);
+  const folderEditorBusyRef = useRef(false);
   const [mobileLibraryEditKey, setMobileLibraryEditKey] = useState<string | null>(null);
   useEffect(() => {
     const onOutsideFolderTap = (event: PointerEvent) => {
@@ -1600,17 +1624,30 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     });
   };
 
-  useEffect(() => {
-    const searchParams = new URL(window.location.href).searchParams;
-    const trackId = searchParams.get('track');
+  const workspaceScope = sharedTrackId ? `share:${sharedTrackId}` : `workspace:${appUser?.uid || auth.currentUser?.uid || ''}`;
+  const previousWorkspaceScopeRef = useRef(workspaceScope);
+  useLayoutEffect(() => {
+    if (previousWorkspaceScopeRef.current === workspaceScope) return;
+    previousWorkspaceScopeRef.current = workspaceScope;
+    setTracks([]);
+    setLoading(true);
+    setSharedTrackLoading(isSharedView);
+    setSharedError(false);
+    setIsSharedOwner(false);
+    setIsSharedPlayerMode(isSharedView);
+    setWorkspaceVisibleCount(WORKSPACE_PAGE_SIZE);
+  }, [isSharedView, workspaceScope]);
 
+  useEffect(() => {
+    const trackId = sharedTrackId;
     if (trackId) {
-      setIsSharedView(true);
       setIsSharedPlayerMode(true);
       setSharedTrackLoading(true);
+      let requestVersion = 0;
 
       const unsubAuth = auth.onAuthStateChanged(async (currentUser) => {
-        const resolvedUser = currentUser || appUser || auth.currentUser;
+        const request = ++requestVersion;
+        const resolvedUser = currentUser;
         setUser(resolvedUser);
         try {
           console.log("shared track search start", { trackId, isSharedView: true, hasUser: !!resolvedUser });
@@ -1618,6 +1655,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           if (resolvedUser) {
             const trackRef = doc(db, 'suno_tracks', resolvedUser.uid, 'tracks', trackId);
             const snap = await getDoc(trackRef);
+            if (request !== requestVersion) return;
             if (snap.exists() && !snap.data().hidden) {
               setTracks([{ id: snap.id, ...snap.data() }]);
               setIsSharedOwner(true);
@@ -1628,6 +1666,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           }
 
           const shareSnap = await getDoc(doc(db, 'suno_shares', trackId));
+          if (request !== requestVersion) return;
           if (shareSnap.exists() && shareSnap.data().isPublic) {
             const shareData = shareSnap.data();
             let safeSunoData = shareData.sunoData || [];
@@ -1653,6 +1692,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         limit(50)
           );
           const querySnapshot = await getDocs(q);
+          if (request !== requestVersion) return;
           console.log("public tracks count", querySnapshot.size);
           
           let publicTrack = null;
@@ -1677,29 +1717,35 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             setTracks([]);
           }
         } catch (e: any) {
+          if (request !== requestVersion) return;
           console.error("shared track query failed", e);
           setTracks([]);
           // Private shares are intentionally unreadable by Firestore rules.
           // Treat permission-denied as an unavailable/private track, not as a system error.
           setSharedError(e?.code && e.code !== 'permission-denied');
         } finally {
-          setSharedTrackLoading(false);
-          setLoading(false);
+          if (request === requestVersion) {
+            setSharedTrackLoading(false);
+            setLoading(false);
+          }
         }
       });
-      return () => unsubAuth();
+      return () => {
+        requestVersion += 1;
+        unsubAuth();
+      };
     }
 
     let unsubscribeWorkspaceView: (() => void) | null = null;
     const unsubscribeAuth = auth.onAuthStateChanged((currentUser) => {
-      const resolvedUser = currentUser || appUser || auth.currentUser;
+      const resolvedUser = currentUser;
       setUser(resolvedUser);
       const nextLibraryUiUid = resolvedUser?.uid || null;
-      if (libraryActiveUiUid !== nextLibraryUiUid) {
+      if (renderedWorkspaceUidRef.current !== nextLibraryUiUid) {
         // Account A/B active state must never cross even for one render.
         setTracks([]);
         setWorkspaceVisibleCount(WORKSPACE_PAGE_SIZE);
-        libraryActiveUiUid = nextLibraryUiUid;
+        renderedWorkspaceUidRef.current = nextLibraryUiUid;
       }
 
       if (unsubscribeWorkspaceView) {
@@ -1753,7 +1799,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       unsubscribeAuth();
       if (unsubscribeWorkspaceView) unsubscribeWorkspaceView();
     };
-  }, [appUser?.uid]);
+  }, [appUser?.uid, sharedTrackId]);
 
 
   const loadMoreWorkspaceTracks = async () => {
@@ -1972,11 +2018,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       return;
     }
 
-    setRenameModalArgs({ playlist, newTitle: playlist.title });
+    setPlaylistFolderDeleteReady(false);
+    setRenameModalArgs({ playlist, type: playlist.type, newTitle: playlist.title });
   };
 
-  const handleDeletePlaylist = async (playlist: Playlist) => {
-    if (!user || (playlist as any).isFallback) return;
+  const handleDeletePlaylist = async (playlist: Playlist, fromEditor = false) => {
+    if (!user || !playlist.id || (playlist as any).isFallback || folderEditorBusyRef.current) return;
 
     const isNormal = playlist.type === 'normal';
     const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
@@ -1991,7 +2038,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       return;
     }
 
-    setPlaylistConfirmAction({
+    let deleted = false;
+    const deleteAction = {
       title: '플레이리스트 삭제',
       message: '이 플레이리스트를 삭제할까요? 저장된 곡도 내 목록에서 함께 제거됩니다.',
       confirmLabel: '삭제',
@@ -2018,40 +2066,83 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             }
           }
           showToast('플레이리스트가 삭제되었습니다.');
+          deleted = true;
         } catch (error) {
           console.error(error);
           showToast('삭제에 실패했습니다.');
         }
       }
-    });
+    };
+    if (!fromEditor) {
+      setPlaylistConfirmAction(deleteAction);
+      return;
+    }
+    folderEditorBusyRef.current = true;
+    setFolderEditorBusy(true);
+    try {
+      await deleteAction.onConfirm();
+    } finally {
+      folderEditorBusyRef.current = false;
+      setFolderEditorBusy(false);
+    }
+    if (deleted) closeModal();
   };
 
-  const handleAddPlaylist = async (type: 'normal' | 'shared') => {
+  const handleAddPlaylist = (type: 'normal' | 'shared') => {
     if (!user) return;
-    const isNormal = type === 'normal';
-    const listCount = isNormal ? actualNormalPlaylists.length : actualSharedPlaylists.length;
-    const maxCount = isNormal ? 10 : 10;
-
-    if (listCount >= maxCount) {
+    const list = type === 'normal' ? actualNormalPlaylists : actualSharedPlaylists;
+    if (list.length >= 10) {
       showToast('최대 개수까지 생성되었습니다.');
       return;
     }
+    setPlaylistFolderDeleteReady(false);
+    setRenameModalArgs({ type, newTitle: '새폴더' });
+  };
 
-    const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
-    const newTitle = '새폴더';
-    const newOrder = currentList.length > 0 ? Math.max(...currentList.map(p => p.order)) + 1 : 1;
-
-    try {
-      const newId = await createPlaylist(user.uid, type, newTitle, newOrder);
-      if (isNormal) {
-        setSelectedNormalPlaylistId(newId);
-      } else {
-        setSelectedSharedPlaylistId(newId);
-      }
-    } catch (e) {
-      console.error(e);
-      showToast('플레이리스트 생성에 실패했습니다.');
+  const commitLibraryFolderEditor = async () => {
+    if (!user || !renameModalArgs || folderEditorBusyRef.current) return;
+    const { playlist, type, newTitle } = renameModalArgs;
+    const title = newTitle.trim();
+    if (!title || title.length > 20) {
+      showToast(!title ? '이름을 입력해주세요.' : '이름은 최대 20자까지 가능합니다.');
+      return;
     }
+    const isNormal = type === 'normal';
+    const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
+    if (playlist && (!playlist.id || !currentList.some(folder => folder.id === playlist.id))) {
+      showToast('폴더를 찾을 수 없습니다.');
+      return;
+    }
+    if (!playlist && currentList.length >= 10) {
+      showToast('최대 개수까지 생성되었습니다.');
+      return;
+    }
+    if (currentList.some(folder => folder.id !== playlist?.id && folder.title === title)) {
+      showToast('같은 이름의 플레이리스트가 이미 있습니다.');
+      return;
+    }
+    folderEditorBusyRef.current = true;
+    setFolderEditorBusy(true);
+    let saved = false;
+    try {
+      if (playlist) {
+        if (title !== playlist.title) await renamePlaylist(user.uid, playlist.id!, title);
+        showToast('플레이리스트 이름이 변경되었습니다.');
+      } else {
+        const order = Math.max(0, ...currentList.map(folder => folder.order)) + 1;
+        const newId = await createPlaylist(user.uid, type, title, order);
+        if (isNormal) setSelectedNormalPlaylistId(newId);
+        else setSelectedSharedPlaylistId(newId);
+      }
+      saved = true;
+    } catch (error) {
+      console.error(error);
+      showToast(playlist ? '이름 변경에 실패했습니다.' : '플레이리스트 생성에 실패했습니다.');
+    } finally {
+      folderEditorBusyRef.current = false;
+      setFolderEditorBusy(false);
+    }
+    if (saved) closeModal();
   };
 
   useEffect(() => {
@@ -5956,12 +6047,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen || !!bulkMoveModalOpen;
 
   const closeModal = () => {
-    if (playlistSaveBusyRef.current) return;
+    if (playlistSaveBusyRef.current || folderEditorBusyRef.current) return;
     modalHistoryPushedRef.current = false;
     setSharePopupInfo(null);
     setShowDetails(null);
     setDeleteTarget(null);
     setRenameModalArgs(null);
+    setPlaylistFolderDeleteReady(false);
     setMoveModalArgs(null);
     dismissPlaylistSavePicker();
     setBulkShareModalOpen(false);
@@ -6688,7 +6780,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         .filter((entry) => Boolean(entry.id))
         .map((entry) => [entry.id!, Number(entry.order || 0)]),
     );
-    playlistDragRef.current = { section, playlistId: playlist.id, pointerId, startX, startY, active: false, originalOrders, target };
+    playlistDragRef.current = { section, playlistId: playlist.id, pointerId, startX, startY, active: false, moved: false, originalIds: getPlaylistsBySectionForDrag(section).map(item => item.id).join('|'), originalOrders, target };
 
     playlistPressTimerRef.current = window.setTimeout(() => {
       const drag = playlistDragRef.current;
@@ -6701,6 +6793,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         if (!currentDrag?.active || currentDrag.pointerId !== pointerId) return;
         if (nativeEvent.pointerType === 'touch') return;
         nativeEvent.preventDefault();
+        if (!currentDrag.moved && Math.abs(nativeEvent.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollPlaylistBar(currentDrag.section, nativeEvent.clientX);
         reorderPlaylistsByPointer(currentDrag.section, currentDrag.playlistId, nativeEvent.clientX);
       };
@@ -6710,18 +6804,20 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         const touch = nativeEvent.touches?.[0];
         if (!touch) return;
         nativeEvent.preventDefault();
+        if (!currentDrag.moved && Math.abs(touch.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollPlaylistBar(currentDrag.section, touch.clientX);
         reorderPlaylistsByPointer(currentDrag.section, currentDrag.playlistId, touch.clientX);
       };
       const handleWindowPointerEnd = (nativeEvent: PointerEvent) => {
         const currentDrag = playlistDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishPlaylistDrag();
+        void finishPlaylistDrag(undefined, nativeEvent.type === 'pointercancel');
       };
-      const handleWindowTouchEnd = () => {
+      const handleWindowTouchEnd = (nativeEvent: TouchEvent) => {
         const currentDrag = playlistDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishPlaylistDrag();
+        void finishPlaylistDrag(undefined, nativeEvent.type === 'touchcancel');
       };
       drag.windowMoveHandler = handleWindowPointerMove;
       drag.windowEndHandler = handleWindowPointerEnd;
@@ -6756,13 +6852,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     if (!drag.active) return;
     if (event.pointerType === 'touch') return;
     event.preventDefault();
+    if (!drag.moved && Math.abs(event.clientX - drag.startX) <= 8) return;
+    drag.moved = true;
     // Keep the drag responsive while the cursor is still inside the original playlist button.
     // Touch dragging is handled by the window-level touch listener so native scroll does not trap it.
     autoScrollPlaylistBar(drag.section, event.clientX);
     reorderPlaylistsByPointer(drag.section, drag.playlistId, event.clientX);
   };
 
-  const finishPlaylistDrag = async (event?: React.PointerEvent<HTMLButtonElement>) => {
+  const finishPlaylistDrag = async (event?: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
     if (playlistPressTimerRef.current) window.clearTimeout(playlistPressTimerRef.current);
     playlistPressTimerRef.current = null;
 
@@ -6798,6 +6896,22 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
 
     setPlaylistDragging(null);
+    if (!drag.moved) {
+      if (!cancelled) {
+        const folder = getPlaylistsBySectionForDrag(drag.section).find(item => item.id === drag.playlistId);
+        if (folder) handleRenamePlaylist(folder);
+      }
+      return;
+    }
+    if (cancelled || getPlaylistsBySectionForDrag(drag.section).map(item => item.id).join('|') === drag.originalIds) {
+      const restored = playlistsRef.current.map(item => {
+        const previousOrder = item.id ? drag.originalOrders[item.id] : undefined;
+        return previousOrder === undefined ? item : { ...item, order: previousOrder };
+      });
+      playlistsRef.current = restored;
+      setPlaylists(restored);
+      return;
+    }
     try {
       await persistPlaylistOrder(drag.section, drag.playlistId, drag.originalOrders);
       showToast('플레이리스트 순서를 변경했습니다.');
@@ -6806,6 +6920,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       showToast('플레이리스트 순서 저장에 실패했습니다.');
     }
   };
+
+  const folderMouseScroll = useFolderStripMouseScroll(
+    () => { void finishPlaylistDrag(undefined, true); },
+    () => Boolean(playlistDragRef.current?.active),
+  );
 
   const renderActivePlaylistManageButtons = (section: 'normal' | 'shared') => {
     const list = section === 'normal' ? visibleNormalPlaylists : visibleSharedPlaylists;
@@ -7071,75 +7190,96 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           }
         }
       `}</style>
-      <AnimatePresence>
-        {renameModalArgs && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25"
-               onClick={() => setRenameModalArgs(null)}>
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-[#2a2a2a] w-full max-w-sm rounded-2xl flex flex-col overflow-hidden border border-black/20"
-            >
-              <div className="p-4 border-b border-black/15 flex items-center justify-between">
-                <h3 className="font-bold text-white">플레이리스트 이름 변경</h3>
-                <button onClick={() => setRenameModalArgs(null)} className="p-1 rounded-full bg-white/10 text-white/70 hover:bg-white/20 hover:text-white transition-colors">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="p-4 flex flex-col gap-4">
-                <input 
-                  type="text" 
-                  value={renameModalArgs.newTitle} 
-                  onChange={e => setRenameModalArgs({ ...renameModalArgs, newTitle: e.target.value })}
-                  placeholder="플레이리스트 이름 (최대 20자)"
-                  maxLength={20}
-                  className="w-full bg-[#1a1a1a] text-white rounded-xl px-4 py-3 outline-none border border-black/15 focus:border-[#A98BFF]/45 transition-colors"
-                  autoFocus
-                  onKeyDown={async (e) => {
-                    if (e.key === 'Enter') {
-                      if (!user || (renameModalArgs.playlist as any).isFallback) return;
-                      const trimmedTitle = renameModalArgs.newTitle.trim();
-                      if (!trimmedTitle) { showToast('이름을 입력해주세요.'); return; }
-                      if (trimmedTitle.length > 20) { showToast('이름은 최대 20자까지 가능합니다.'); return; }
-                      const isNormal = renameModalArgs.playlist.type === 'normal';
-                      const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
-                      if (currentList.some(p => p.id !== renameModalArgs.playlist.id && p.title === trimmedTitle)) {
-                        showToast('같은 이름의 플레이리스트가 이미 있습니다.'); return;
-                      }
-                      try {
-                        await renamePlaylist(user.uid, renameModalArgs.playlist.id!, trimmedTitle);
-                        setRenameModalArgs(null);
-                        showToast('플레이리스트 이름이 변경되었습니다.');
-                      } catch (error) { showToast('이름 변경에 실패했습니다.'); }
+      {renameModalArgs && createPortal(
+        <div
+          data-selection-keep="true"
+          data-floating-menu="true"
+          className="fixed inset-0 z-[520] flex items-center justify-center overflow-y-auto bg-black/55 p-4 backdrop-blur-sm"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (event.target === event.currentTarget) closeModal();
+          }}
+        >
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="library-folder-editor-title"
+            initial={{ scale: 0.95, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="flex max-h-[calc(100dvh-32px)] w-full max-w-sm flex-col overflow-y-auto rounded-2xl border border-black/20 bg-[#2a2a2a]"
+          >
+            <div className="flex items-center justify-between border-b border-black/15 p-4">
+              <h3 id="library-folder-editor-title" className="font-bold text-white">
+                {renameModalArgs.playlist ? '폴더 편집' : '폴더 생성'}
+              </h3>
+              <button
+                type="button"
+                aria-label="폴더 편집창 닫기"
+                disabled={folderEditorBusy}
+                onClick={closeModal}
+                className="rounded-full bg-white/10 p-1 text-white/70 transition-colors hover:bg-white/20 hover:text-white disabled:opacity-50"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-4">
+              <input
+                type="text"
+                aria-label="플레이리스트 이름"
+                value={renameModalArgs.newTitle}
+                onChange={(event) => {
+                  setPlaylistFolderDeleteReady(false);
+                  setRenameModalArgs({ ...renameModalArgs, newTitle: event.target.value });
+                }}
+                placeholder="플레이리스트 이름 (최대 20자)"
+                maxLength={20}
+                disabled={folderEditorBusy}
+                className="w-full rounded-xl border border-black/15 bg-[#1a1a1a] px-4 py-3 text-white outline-none transition-colors focus:border-[#A98BFF]/45"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void commitLibraryFolderEditor();
+                  }
+                }}
+              />
+            </div>
+            {playlistFolderDeleteReady && (
+              <p role="status" className="px-4 pb-3 text-xs font-bold leading-5 text-red-300">
+                다시 삭제를 누르면 폴더와 목록의 곡이 삭제됩니다.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 border-t border-black/15 bg-[#1a1a1a]/50 p-4">
+              <button type="button" disabled={folderEditorBusy} onClick={closeModal}
+                className="px-4 py-2 font-bold text-white/50 transition-colors hover:text-white disabled:opacity-50">
+                취소
+              </button>
+              <button type="button" disabled={folderEditorBusy} onClick={() => { void commitLibraryFolderEditor(); }}
+                className="rounded-xl bg-[#A98BFF] px-4 py-2 font-bold text-white transition-colors hover:bg-[#A98BFF]/90 disabled:opacity-50">
+                {renameModalArgs.playlist ? '저장' : '생성'}
+              </button>
+              {renameModalArgs.playlist && (
+                <button
+                  type="button"
+                  aria-label={playlistFolderDeleteReady ? '폴더 삭제 확인' : '폴더 삭제'}
+                  disabled={folderEditorBusy}
+                  onClick={() => {
+                    if (playlistFolderDeleteReady && renameModalArgs.playlist) {
+                      void handleDeletePlaylist(renameModalArgs.playlist, true);
+                    } else {
+                      setPlaylistFolderDeleteReady(true);
                     }
                   }}
-                />
-              </div>
-              <div className="p-4 bg-[#1a1a1a]/50 flex justify-end gap-2 border-t border-black/15">
-                <button className="px-4 py-2 font-bold text-white/50 hover:text-white transition-colors" onClick={() => setRenameModalArgs(null)}>취소</button>
-                <button className="px-4 py-2 font-bold bg-[#A98BFF] text-white rounded-xl hover:bg-[#A98BFF]/90 transition-colors" onClick={async () => {
-                  if (!user || (renameModalArgs.playlist as any).isFallback) return;
-                  const trimmedTitle = renameModalArgs.newTitle.trim();
-                  if (!trimmedTitle) { showToast('이름을 입력해주세요.'); return; }
-                  if (trimmedTitle.length > 20) { showToast('이름은 최대 20자까지 가능합니다.'); return; }
-                  const isNormal = renameModalArgs.playlist.type === 'normal';
-                  const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
-                  if (currentList.some(p => p.id !== renameModalArgs.playlist.id && p.title === trimmedTitle)) {
-                    showToast('같은 이름의 플레이리스트가 이미 있습니다.'); return;
-                  }
-                  try {
-                    await renamePlaylist(user.uid, renameModalArgs.playlist.id!, trimmedTitle);
-                    setRenameModalArgs(null);
-                    showToast('플레이리스트 이름이 변경되었습니다.');
-                  } catch (error) { showToast('이름 변경에 실패했습니다.'); }
-                }}>저장</button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+                  className="rounded-xl bg-red-500/15 px-4 py-2 font-bold text-red-400 hover:bg-red-500/25 disabled:opacity-50"
+                >
+                  삭제
+                </button>
+              )}
+            </div>
+          </motion.div>
+        </div>,
+        document.body
+      )}
 
       <AnimatePresence>
         {isSharedView && showKakaoWarning && (
@@ -7200,7 +7340,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
         {libraryViewMode === 'workspace' && (
           <>
-        {loading || sharedTrackLoading ? (
+        {(loading || sharedTrackLoading) && (!tracks.length || isSharedView) ? (
           <MusicListLoadingState />
         ) : (!(user || appUser || auth.currentUser) && !isSharedView) ? (
           <div className="!mt-2 md:!mt-3 pt-0 flex flex-col items-center justify-center py-16 text-center">
@@ -7558,7 +7698,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
 
         {(libraryViewMode === 'playlist' || libraryViewMode === 'sharedPlaylist') && (
-          <div className="soridraw-library-mobile-playlist-region space-y-5 mt-3" data-selection-keep="true">
+          <div className="soridraw-library-mobile-playlist-region mt-3" data-selection-keep="true">
             {/* Playlist Tabs Layout */}
             
             {libraryViewMode === 'playlist' && (
@@ -7575,14 +7715,21 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
               <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 왼쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">◀</span>
-                </button>
-                <div
-                  ref={(element) => { playlistBarRefs.current.normal = element; }}
-                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-                >
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="나의 플레이리스트 폴더 왼쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.normal?.scrollBy({ left: - 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">◀</span></button>
+              <div
+                ref={(element) => { playlistBarRefs.current.normal = element; }}
+                {...folderMouseScroll}
+                className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+              >
                 {visibleNormalPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('normal', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleNormalPlaylists[0]?.id;
@@ -7594,7 +7741,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       onPointerDown={(event) => handlePlaylistPointerDown(event, 'normal', playlist)}
                       onPointerMove={handlePlaylistPointerMove}
                       onPointerUp={finishPlaylistDrag}
-                      onPointerCancel={finishPlaylistDrag}
+                      onPointerCancel={(event) => { void finishPlaylistDrag(event, true); }}
                       onClick={() => {
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedNormalPlaylistId(playlist.id!);
@@ -7634,11 +7781,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   );
                 })}
                 {renderActivePlaylistManageButtons('normal')}
-                </div>
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 오른쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">▶</span>
-                </button>
+              </div>
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="나의 플레이리스트 폴더 오른쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.normal?.scrollBy({ left: 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">▶</span></button>
               </div>
             </div>
             )}
@@ -7657,15 +7810,22 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
               <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 왼쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">◀</span>
-                </button>
-                <div
-                  ref={(element) => { playlistBarRefs.current.shared = element; }}
-                  data-soridraw-folder-section="shared"
-                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-                >
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="공유 플레이리스트 폴더 왼쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.shared?.scrollBy({ left: - 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">◀</span></button>
+              <div
+                ref={(element) => { playlistBarRefs.current.shared = element; }}
+                {...folderMouseScroll}
+                data-soridraw-folder-section="shared"
+                className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+              >
                 {visibleSharedPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('shared', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleSharedPlaylists[0]?.id;
@@ -7677,7 +7837,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       onPointerDown={(event) => handlePlaylistPointerDown(event, 'shared', playlist)}
                       onPointerMove={handlePlaylistPointerMove}
                       onPointerUp={finishPlaylistDrag}
-                      onPointerCancel={finishPlaylistDrag}
+                      onPointerCancel={(event) => { void finishPlaylistDrag(event, true); }}
                       onClick={() => {
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedSharedPlaylistId(playlist.id!);
@@ -7718,11 +7878,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   );
                 })}
                 {renderActivePlaylistManageButtons('shared')}
-                </div>
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 오른쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">▶</span>
-                </button>
+              </div>
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="공유 플레이리스트 폴더 오른쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.shared?.scrollBy({ left: 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">▶</span></button>
               </div>
             </div>
             )}
@@ -8202,7 +8368,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 })()}
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center py-12 text-center border-t border-black/15 mt-3">
+              <div className="soridraw-library-list-start-divider soridraw-library-folder-list-start-divider flex flex-col items-center justify-center py-12 text-center mt-[13px] md:mt-[21px]">
                 <Music className="w-12 h-12 text-[#A98BFF]/40 mb-4" />
                 <h2 className="text-xl font-bold mb-2">
                   {activePlaylistSection === 'normal' ? '아직 저장된 곡이 없습니다.' : '아직 저장된 공유곡이 없습니다.'}

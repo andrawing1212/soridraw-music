@@ -4,7 +4,7 @@ import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Settings, Zap, Music, RefreshCw, Loader2, AlertCircle, 
   Search, Filter, PlayCircle, MoreVertical, Download, 
@@ -147,7 +147,6 @@ const LIBRARY_WORKSPACE_CACHE_SCHEMA_VERSION = '3';
 const LIBRARY_WORKSPACE_CACHE_SCHEMA_STORAGE_BASE = 'soridraw_library_workspace_cache_schema_v3';
 const LIBRARY_WORKSPACE_CACHE_DB_NAME = 'soridraw_library_workspace_cache_v3';
 const LIBRARY_WORKSPACE_CACHE_STORE = 'workspace';
-let libraryActiveUiUid: string | null = null;
 const libraryWorkspaceInMemoryCache = new Map<string, any[]>();
 const libraryWorkspaceCacheWriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let libraryWorkspaceCacheDbPromise: Promise<IDBDatabase | null> | null = null;
@@ -788,7 +787,19 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
   }, [isStudioDesktopViewport]);
 
-  const [tracks, setTracks] = useState<any[]>([]);
+  const { search } = useLocation();
+  const sharedTrackId = new URLSearchParams(search).get('track');
+  const isSharedView = Boolean(sharedTrackId);
+  const renderedWorkspaceUidRef = useRef<string | null>(
+    (auth.currentUser || appUser)?.uid || null,
+  );
+  const [tracks, setTracks] = useState<any[]>(() => {
+    const uid = renderedWorkspaceUidRef.current;
+    if (!uid || isSharedView) return [];
+    return libraryWorkspaceSession?.uid === uid
+      ? libraryWorkspaceSession.tracks
+      : readLibraryWorkspaceTrackCache(uid);
+  });
   // Local-only lookup: playlist search can reuse lyrics/keywords already loaded
   // in the user's workspace without a Firestore scan or per-result request.
   const playlistSearchTrackById = useMemo(() => {
@@ -801,12 +812,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
     return index;
   }, [tracks]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => {
+    const uid = renderedWorkspaceUidRef.current;
+    return isSharedView || !uid || (tracks.length === 0
+      && !(libraryWorkspaceSession?.uid === uid && libraryWorkspaceSession.ready));
+  });
   const [statusChecking, setStatusChecking] = useState<string | null>(null);
   const [user, setUser] = useState<any>(() => appUser || auth.currentUser);
   const [remainingCredits, setRemainingCredits] = useState<number | null>(() => readStoredSunoCredits(auth.currentUser?.uid).credits);
   const [remainingCreditsUpdatedAt, setRemainingCreditsUpdatedAt] = useState<number | null>(() => readStoredSunoCredits(auth.currentUser?.uid).updatedAt);
-  const [isSharedView, setIsSharedView] = useState(false);
   const [isSharedOwner, setIsSharedOwner] = useState(false);
   const [sharedTrackLoading, setSharedTrackLoading] = useState(false);
   const [sharedError, setSharedError] = useState(false);
@@ -1600,17 +1614,30 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     });
   };
 
-  useEffect(() => {
-    const searchParams = new URL(window.location.href).searchParams;
-    const trackId = searchParams.get('track');
+  const workspaceScope = sharedTrackId ? `share:${sharedTrackId}` : `workspace:${appUser?.uid || auth.currentUser?.uid || ''}`;
+  const previousWorkspaceScopeRef = useRef(workspaceScope);
+  useLayoutEffect(() => {
+    if (previousWorkspaceScopeRef.current === workspaceScope) return;
+    previousWorkspaceScopeRef.current = workspaceScope;
+    setTracks([]);
+    setLoading(true);
+    setSharedTrackLoading(isSharedView);
+    setSharedError(false);
+    setIsSharedOwner(false);
+    setIsSharedPlayerMode(isSharedView);
+    setWorkspaceVisibleCount(WORKSPACE_PAGE_SIZE);
+  }, [isSharedView, workspaceScope]);
 
+  useEffect(() => {
+    const trackId = sharedTrackId;
     if (trackId) {
-      setIsSharedView(true);
       setIsSharedPlayerMode(true);
       setSharedTrackLoading(true);
+      let requestVersion = 0;
 
       const unsubAuth = auth.onAuthStateChanged(async (currentUser) => {
-        const resolvedUser = currentUser || appUser || auth.currentUser;
+        const request = ++requestVersion;
+        const resolvedUser = currentUser;
         setUser(resolvedUser);
         try {
           console.log("shared track search start", { trackId, isSharedView: true, hasUser: !!resolvedUser });
@@ -1618,6 +1645,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           if (resolvedUser) {
             const trackRef = doc(db, 'suno_tracks', resolvedUser.uid, 'tracks', trackId);
             const snap = await getDoc(trackRef);
+            if (request !== requestVersion) return;
             if (snap.exists() && !snap.data().hidden) {
               setTracks([{ id: snap.id, ...snap.data() }]);
               setIsSharedOwner(true);
@@ -1628,6 +1656,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           }
 
           const shareSnap = await getDoc(doc(db, 'suno_shares', trackId));
+          if (request !== requestVersion) return;
           if (shareSnap.exists() && shareSnap.data().isPublic) {
             const shareData = shareSnap.data();
             let safeSunoData = shareData.sunoData || [];
@@ -1653,6 +1682,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         limit(50)
           );
           const querySnapshot = await getDocs(q);
+          if (request !== requestVersion) return;
           console.log("public tracks count", querySnapshot.size);
           
           let publicTrack = null;
@@ -1677,29 +1707,35 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             setTracks([]);
           }
         } catch (e: any) {
+          if (request !== requestVersion) return;
           console.error("shared track query failed", e);
           setTracks([]);
           // Private shares are intentionally unreadable by Firestore rules.
           // Treat permission-denied as an unavailable/private track, not as a system error.
           setSharedError(e?.code && e.code !== 'permission-denied');
         } finally {
-          setSharedTrackLoading(false);
-          setLoading(false);
+          if (request === requestVersion) {
+            setSharedTrackLoading(false);
+            setLoading(false);
+          }
         }
       });
-      return () => unsubAuth();
+      return () => {
+        requestVersion += 1;
+        unsubAuth();
+      };
     }
 
     let unsubscribeWorkspaceView: (() => void) | null = null;
     const unsubscribeAuth = auth.onAuthStateChanged((currentUser) => {
-      const resolvedUser = currentUser || appUser || auth.currentUser;
+      const resolvedUser = currentUser;
       setUser(resolvedUser);
       const nextLibraryUiUid = resolvedUser?.uid || null;
-      if (libraryActiveUiUid !== nextLibraryUiUid) {
+      if (renderedWorkspaceUidRef.current !== nextLibraryUiUid) {
         // Account A/B active state must never cross even for one render.
         setTracks([]);
         setWorkspaceVisibleCount(WORKSPACE_PAGE_SIZE);
-        libraryActiveUiUid = nextLibraryUiUid;
+        renderedWorkspaceUidRef.current = nextLibraryUiUid;
       }
 
       if (unsubscribeWorkspaceView) {
@@ -1753,7 +1789,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       unsubscribeAuth();
       if (unsubscribeWorkspaceView) unsubscribeWorkspaceView();
     };
-  }, [appUser?.uid]);
+  }, [appUser?.uid, sharedTrackId]);
 
 
   const loadMoreWorkspaceTracks = async () => {
@@ -7200,7 +7236,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
         {libraryViewMode === 'workspace' && (
           <>
-        {loading || sharedTrackLoading ? (
+        {(loading || sharedTrackLoading) && (!tracks.length || isSharedView) ? (
           <MusicListLoadingState />
         ) : (!(user || appUser || auth.currentUser) && !isSharedView) ? (
           <div className="!mt-2 md:!mt-3 pt-0 flex flex-col items-center justify-center py-16 text-center">

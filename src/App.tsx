@@ -13801,6 +13801,9 @@ const unlockAllFavorites = async () => {
     setMaleCount(0);
     setFemaleCount(0);
     setVocalMembers([{ id: 'member_default_solo', gender: 'neutral', roles: ['main'] }]);
+    // Full reset must restore the default rap preference, not only the legacy boolean.
+    // The rapMode effect persists AUTO and keeps explicit OFF/ON until a full reset.
+    setRapMode('auto');
     setRapEnabled(false);
     setCustomStructure([]);
 

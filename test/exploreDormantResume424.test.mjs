@@ -1,0 +1,251 @@
+// PREVIEW→정식 E2 (#1593): app424 앱 복귀 감지 이식 검증.
+// - 실제 소스(exploreDormantResume424.ts, checkExplorePersonalLikeRevision127,
+//   revision 요청 캐시 게이트)를 그대로 잘라 실행한다. 복사 구현이 아니다.
+// - local-first-like-sync 동결 기준: 좋아요 쓰기 경로(클릭 핸들러, outbox, 묶음 전송,
+//   같은 계정 수신)는 이식 전 main(45d52a440)과 바이트 단위로 같아야 한다.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+
+const source = (path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+const slice = (text, startMarker, endMarker) => {
+  const start = text.indexOf(startMarker);
+  const end = text.indexOf(endMarker, start + startMarker.length);
+  assert.ok(start >= 0 && end > start, `block not found: ${startMarker}`);
+  return text.slice(start, end);
+};
+const transpile = (code, module = ts.ModuleKind.None) => ts.transpileModule(code, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module },
+}).outputText;
+
+const dormantSource = source('src/services/exploreDormantResume424.ts');
+const likeService = source('src/services/exploreLikeService.ts');
+const page = source('src/pages/ExplorePage.tsx');
+const revisionCache = source('src/services/exploreRevisionRequestCache.ts');
+
+const memoryStorage = () => {
+  const map = new Map();
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, String(value)); },
+    removeItem: (key) => { map.delete(key); },
+  };
+};
+
+const loadDormantModule = ({ localStorage, sessionStorage }) => {
+  const listeners = { document: [], window: [] };
+  const document = {
+    visibilityState: 'visible',
+    addEventListener: (type, fn) => listeners.document.push([type, fn]),
+  };
+  const window = {
+    localStorage,
+    sessionStorage,
+    addEventListener: (type, fn) => listeners.window.push([type, fn]),
+  };
+  const exports = {};
+  runInNewContext(transpile(dormantSource, ts.ModuleKind.CommonJS), {
+    exports, window, document, Date, Number, String, Map,
+  });
+  return { ...exports, listeners, document };
+};
+
+test('424 복귀 토큰: 실제 hidden/pagehide 후 15초 이상일 때만, 채널별 1회', () => {
+  const localStorage = memoryStorage();
+  const sessionStorage = memoryStorage();
+  const mod = loadDormantModule({ localStorage, sessionStorage });
+  const T0 = 1_800_000_000_000;
+
+  // 숨김 기록이 없으면(앱 업데이트·새로고침·SPA 이동) 절대 true가 아니다.
+  assert.equal(mod.takeExploreDormantResume424('private', T0), false);
+  assert.equal(mod.takeExploreDormantResume424('public', T0), false);
+
+  mod.installExploreDormantResumeClock424();
+  mod.installExploreDormantResumeClock424(); // 중복 설치 무시
+  assert.deepEqual(mod.listeners.document.map(([type]) => type), ['visibilitychange']);
+  assert.deepEqual(mod.listeners.window.map(([type]) => type), ['pagehide']);
+
+  // visible 상태의 visibilitychange는 숨김으로 기록하지 않는다.
+  mod.listeners.document[0][1]();
+  assert.equal(localStorage.getItem('soridraw:explore:last-hidden-at:424'), null);
+
+  // 짧은 전환(<15초)은 복귀가 아니다.
+  localStorage.setItem('soridraw:explore:last-hidden-at:424', String(T0));
+  assert.equal(mod.takeExploreDormantResume424('private', T0 + 14_999), false);
+  assert.equal(mod.takeExploreDormantResume424('public', T0 + 14_999), false);
+
+  // 1분 복귀: 채널별 정확히 1회.
+  assert.equal(mod.takeExploreDormantResume424('private', T0 + 60_000), true);
+  assert.equal(mod.takeExploreDormantResume424('private', T0 + 61_000), false);
+  assert.equal(mod.takeExploreDormantResume424('public', T0 + 60_000), true);
+  assert.equal(mod.takeExploreDormantResume424('public', T0 + 240_000), false);
+
+  // 같은 탭 세션의 새 모듈 인스턴스(재마운트)도 같은 epoch를 다시 쓰지 않는다.
+  const remount = loadDormantModule({ localStorage, sessionStorage });
+  assert.equal(remount.takeExploreDormantResume424('private', T0 + 300_000), false);
+  assert.equal(remount.takeExploreDormantResume424('public', T0 + 300_000), false);
+
+  // 새 hidden epoch(4분 뒤 다시 백그라운드) → 다시 1회씩.
+  const T1 = T0 + 400_000;
+  localStorage.setItem('soridraw:explore:last-hidden-at:424', String(T1));
+  assert.equal(remount.takeExploreDormantResume424('private', T1 + 240_000), true);
+  assert.equal(remount.takeExploreDormantResume424('public', T1 + 240_000), true);
+  assert.equal(remount.takeExploreDormantResume424('public', T1 + 241_000), false);
+
+  // 미래 시각·비정상 값은 거부.
+  localStorage.setItem('soridraw:explore:last-hidden-at:424', String(T1 + 10_000_000));
+  assert.equal(remount.takeExploreDormantResume424('private', T1 + 500_000), false);
+  localStorage.setItem('soridraw:explore:last-hidden-at:424', 'garbage');
+  assert.equal(remount.takeExploreDormantResume424('public', T1 + 500_000), false);
+
+  // pagehide는 숨김 시각만 로컬에 남긴다.
+  const before = Date.now();
+  mod.listeners.window[0][1]();
+  assert.ok(Number(localStorage.getItem('soridraw:explore:last-hidden-at:424')) >= before);
+});
+
+test('424 복귀 시계 자체는 서버·DB 호출·타이머가 없다', () => {
+  assert.doesNotMatch(dormantSource, /fetch\(|requestExploreLike|firebase|firestore|\.prepare\(|setInterval\(|setTimeout\(/);
+  assert.doesNotMatch(dormantSource, /^import /m, 'no dependency on like/write services');
+});
+
+test('좋아요 쓰기 경로 동결: 이식 전 main과 바이트 동일', () => {
+  // exploreLikeService.ts 전체 중 읽기 전용 revision 확인 함수 하나만 바뀌었다.
+  // (클릭 상태 계산, outbox, 20초/페이지 이탈 묶음 전송, RTDB 신호, 캐시 모두 포함)
+  const revisionFnStart = likeService.indexOf('export const checkExplorePersonalLikeRevision127');
+  const revisionFnEnd = likeService.indexOf('\n};\n', revisionFnStart) + 4;
+  assert.ok(revisionFnStart > 0 && revisionFnEnd > revisionFnStart);
+  const restOfService = likeService.slice(0, revisionFnStart) + likeService.slice(revisionFnEnd);
+  assert.equal(sha256(restOfService),
+    '147c42e28805c4a01c4de268c77be6429d744f929e72944902b8ec47e052b68d',
+    'exploreLikeService.ts outside checkExplorePersonalLikeRevision127 must stay identical to main 45d52a440');
+
+  // Explore 하트 클릭 핸들러(로컬 우선 표시 → setExploreTrackLike) 불변.
+  const toggleLike = slice(page, '  const toggleLike = async (track: ExploreTrack) => {', '\n  const selectLatestPublicScope312');
+  assert.equal(sha256(toggleLike),
+    '0deb9c5ad996fd72b2106f5d805d83cca654a45510ec42e175479e62b757e3bd',
+    'toggleLike must stay identical to main 45d52a440');
+  assert.doesNotMatch(toggleLike, /Dormant|424/);
+
+  // 같은 계정 다른 기기 수신(onRemote)·재조정(onGap) 불변.
+  const receiver = slice(page, '    const onRemote = ', '    const onResume = ');
+  assert.equal(sha256(receiver),
+    'cddd78532720b8fae87a9040937a4e3552701be6deca4372f495e8ebfb62b6ee',
+    'same-account like receiver must stay identical to main 45d52a440');
+
+  // 복귀 토큰은 정확히 세 곳(개인 revision 1, 공개 Feed 2)에서만 소비된다.
+  const takes = [...page.matchAll(/takeExploreDormantResume424\('(private|public)'\)/g)].map((m) => m[1]);
+  assert.deepEqual(takes, ['private', 'public', 'public']);
+  const onResume = slice(page, '    const onResume = ', '    const unsubscribeLikeUi139');
+  assert.match(onResume, /checkExplorePersonalLikeRevision127\(user, takeExploreDormantResume424\('private'\)\)/);
+  assert.match(page, /document\.addEventListener\('visibilitychange', onResume\)/);
+  assert.doesNotMatch(onResume, /setExploreTrackLike|likeHydrationKeyRef\.current = ''/);
+});
+
+const loadRevisionCheck = (state) => {
+  const fn = slice(likeService, 'export const checkExplorePersonalLikeRevision127', '\nconst readSignalRetry127')
+    .replace('export const', 'const');
+  const calls = state.calls;
+  // 의도적으로 필요한 이름만 제공한다. 쓰기 함수(setExploreTrackLike, outbox,
+  // 묶음 전송 등)를 부르면 ReferenceError로 테스트가 실패한다.
+  const context = {
+    Date: { now: () => state.now },
+    auth: { currentUser: { uid: 'u1' } },
+    EXPLORE_LIKE_LEGACY_CHECK_MS_127: 5 * 60_000,
+    EXPLORE_LIKE_R2_REVISION_127: 'r2rev',
+    EXPLORE_LIKE_ACCOUNT_INVALIDATION_EVENT: 'inv',
+    revisionCheckInFlight127: new Map(),
+    readExploreLikeRevisionCheckAt334: () => state.checkedAt,
+    writeExploreLikeRevisionCheckAt334: (_uid, at) => { state.checkedAt = at; calls.localWrites++; },
+    requestPersonalLikeRevision127: async () => { calls.revisionGet++; return state.serverRevision; },
+    scopedLikeKey127: (key, uid) => `${key}:${uid}`,
+    readLikeLocal127: () => state.localRevision,
+    writeLikeLocal127: (_key, value) => { state.localRevision = value; calls.localWrites++; },
+    hasLocalLikeCatalog135: () => state.hasLocalCatalog,
+    invalidateExplorePersonalLikeBaseline127: () => { calls.localInvalidate++; },
+    ensurePersonalLikeBaseline127: async () => { calls.baselineGet++; },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    window: { dispatchEvent: (event) => { calls.events.push(event.detail.reason); } },
+  };
+  return runInNewContext(`${transpile(fn)}\ncheckExplorePersonalLikeRevision127;`, context);
+};
+
+test('개인 좋아요 revision: 평상시 5분 게이트 유지, 실제 복귀만 1회 우회 · 서버 쓰기 0', async () => {
+  const newState = (over = {}) => ({
+    now: 10_000_000,
+    checkedAt: 10_000_000 - 60_000, // 1분 전에 확인함(핫 탭)
+    serverRevision: 'rev-A',
+    localRevision: 'rev-A',
+    hasLocalCatalog: true,
+    calls: { revisionGet: 0, baselineGet: 0, localWrites: 0, localInvalidate: 0, events: [] },
+    ...over,
+  });
+
+  // 1) 일반 진입/짧은 전환(복귀 아님): main과 같이 읽기 0.
+  let state = newState();
+  await loadRevisionCheck(state)({ uid: 'u1' });
+  assert.deepEqual([state.calls.revisionGet, state.calls.baselineGet], [0, 0]);
+
+  // 2) 실제 복귀, revision 동일: revision GET 1회만, 스냅샷 0.
+  state = newState();
+  await loadRevisionCheck(state)({ uid: 'u1' }, true);
+  assert.deepEqual([state.calls.revisionGet, state.calls.baselineGet, state.calls.events.length], [1, 0, 0]);
+
+  // 3) 실제 복귀, 다른 기기에서 변경됨: revision 1 + 스냅샷 1 + 기존 재조정 이벤트 1.
+  state = newState({ serverRevision: 'rev-B' });
+  await loadRevisionCheck(state)({ uid: 'u1' }, true);
+  assert.deepEqual([state.calls.revisionGet, state.calls.baselineGet], [1, 1]);
+  assert.deepEqual(state.calls.events, ['personal-r2-revision-changed']);
+  assert.equal(state.localRevision, 'rev-B');
+
+  // 4) 로컬 revision 표식은 없지만 로컬 카탈로그가 있으면 화면 재조정 이벤트를 보낸다(424).
+  state = newState({ serverRevision: 'rev-B', localRevision: '' });
+  await loadRevisionCheck(state)({ uid: 'u1' }, true);
+  assert.deepEqual(state.calls.events, ['personal-r2-revision-changed']);
+  state = newState({ serverRevision: 'rev-B', localRevision: '', hasLocalCatalog: false });
+  await loadRevisionCheck(state)({ uid: 'u1' }, true);
+  assert.deepEqual(state.calls.events, []);
+
+  // 5) 5분 지난 일반 resume은 main과 동일하게 1회 확인.
+  state = newState({ checkedAt: 10_000_000 - 5 * 60_000 });
+  await loadRevisionCheck(state)({ uid: 'u1' });
+  assert.equal(state.calls.revisionGet, 1);
+});
+
+test('공개 Feed: 복귀 1회만 2분 게이트·1분 캐시 우회, 일반 이동은 기존 캐시 유지', () => {
+  const requestBlock = slice(page, '    const requestRevisionCheck = (actualDormantResume424 = false) => {', '\n    };\n');
+  assert.match(requestBlock, /!actualDormantResume424 && lastCheckedAt > 0/);
+  assert.match(requestBlock, /!actualDormantResume424 &&\s*now - feedRevisionEventAtRef\.current/);
+  assert.match(requestBlock, /if \(actualDormantResume424\) \{\s*dormantFeedRevisionUrlRef424\.current = requestUrl;\s*dormantPopularRevisionRef424\.current = true;/);
+  assert.match(page, /if \(dormantForcedFeed424\) dormantFeedRevisionUrlRef424\.current = ''/);
+  assert.match(page, /if \(dormantForcedPopular424\) dormantPopularRevisionRef424\.current = false/);
+  assert.match(page, /const shouldRevalidate = dormantForcedFeed424 \|\| shouldRevalidateExploreFeedOnEntry126/);
+  assert.match(page, /if \(!dormantForcedPopular424 &&\s*!shouldRevalidateExploreFeedOnEntry126/);
+  assert.equal((page.match(/revisionUrl424\.searchParams\.set\('__soridraw_dormant_resume', '1'\)/g) || []).length, 2);
+  // 이미 visible로 다시 열린 모바일 브라우저: 마운트 시 1회 복구.
+  assert.match(page, /if \(document\.visibilityState === 'visible' &&\s*takeExploreDormantResume424\('public'\)\) requestRevisionCheck\(true\);/);
+
+  // 실제 revision 요청 캐시 게이트를 실행한다.
+  const cacheSource = slice(revisionCache, 'const revisionUrl = revisionTarget.toString();', 'const sort = revisionTarget.searchParams.get');
+  const resolve = new Function('revisionTarget', 'readEntry', 'rememberDeltaFromBody', 'cachedResponse',
+    `${cacheSource}\nreturn { dormantReopen424, cached };`);
+  let cacheReads = 0;
+  const entry = { body: '{"ok":true,"data":{"revision":"stale"}}' };
+  const readEntry = () => { cacheReads++; return entry; };
+  const dormant = resolve(new URL('https://w.example/v1/feed-revision?sort=latest&__soridraw_dormant_resume=1'), readEntry, () => {}, () => entry);
+  assert.equal(dormant.dormantReopen424, true);
+  assert.equal(dormant.cached, null);
+  assert.equal(cacheReads, 0);
+  const ordinary = resolve(new URL('https://w.example/v1/feed-revision?sort=latest'), readEntry, () => {}, () => entry);
+  assert.equal(ordinary, entry, 'ordinary navigation keeps the 1-minute revision cache');
+  assert.match(revisionCache, /!dormantReopen424 && cachedFeedRevision && hasRecentExploreAccountLikePatch/);
+});
+
+test('appUpdateNotice: 420 강제 업데이트 분기는 이식하지 않음', () => {
+  const notice = source('src/services/appUpdateNotice.ts');
+  assert.doesNotMatch(notice, /420|likeUpgrade|LIKE_UPGRADE/);
+});

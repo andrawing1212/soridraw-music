@@ -58,7 +58,7 @@ main 소스(`cloudflare/media-worker/src`)와 정식의 차이 — **main을 그
   - 활성 모듈과 runtime은 기존 GET 경로(app380 워크플로의 `/workers/workers/soridraw-media/versions/<id>?include=modules`, `/scripts/soridraw-media/versions/<id>`)로 받은 것을 쓴다.
   - 비교 범위: 0열 최상위 선언(화살표 함수·상수 배열 포함) 본문을 주석·공백 정규화 후 비교, 모든 문자열 리터럴, `compatibility_date`/`compatibility_flags`. 바인딩 값·secret은 범위 밖.
   - 판정: 라이브 전용 선언·문자열 또는 runtime 차이/미제공 → `HOLD`(exit 3, 배포 금지). 같은 이름 선언 본문만 다름 → `HOLD_REVIEW`(exit 4, `changed/*.live.js`·`*.main.js` 사람 검토 전 배포 금지). 모두 같을 때만 `PASS`(exit 0).
-  - 회귀 고정 시험 `--self-test`: 실제 사례(정식 배포 소스 preview `71e11ad` vs main `src/index.js`)가 반드시 `HOLD`이고 `favoriteColorTag`·`colorTag`·`colorTags`·`favoriteColorTags`·`inspect-exact`를 검출해야 통과. 2026-12-06 결과: HOLD, 라이브 전용 문자열 12·선언 5(`catalogColorFields`, `existingCatalogColorRowsForDelta`, `preserveExistingCatalogColors`, `readStrictCatalogObjectForInspection`, `readStrictCatalogStateForInspection`)·본문 차이 5.
+  - 회귀 고정 시험 `--self-test`: 실제 사례(정식 배포 소스 preview `71e11ad` vs main `253f7bd02`의 `src/index.js`·`wrangler.jsonc`, 둘 다 커밋 고정이라 이후 역이식·브랜치와 무관)가 반드시 `HOLD`이고 `favoriteColorTag`·`colorTag`·`colorTags`·`favoriteColorTags`·`inspect-exact`를 검출해야 통과. 2026-12-06 결과: HOLD, 라이브 전용 문자열 12·선언 5(`catalogColorFields`, `existingCatalogColorRowsForDelta`, `preserveExistingCatalogColors`, `readStrictCatalogObjectForInspection`, `readStrictCatalogStateForInspection`)·본문 차이 5.
 
 ### 1-3. 되돌리기
 

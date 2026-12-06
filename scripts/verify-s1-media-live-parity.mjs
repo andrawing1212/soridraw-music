@@ -122,10 +122,14 @@ function selfTest() {
   assert.equal(compare(same, main, {...rt, compatibility_flags: ['nodejs_compat']}, rt).verdict, 'HOLD');
   assert.equal(compare(same, main, null, rt).runtime.status, 'UNVERIFIED');
   assert.equal(compare(same, main, null, rt).verdict, 'HOLD');
-  // 3) 실제 회귀 사례(#1584 댓글): 정식 배포 소스 preview 71e11ad vs main 소스 → 반드시 HOLD, 색상 필드 4개 검출
+  // 3) 실제 회귀 사례(#1584 댓글): 정식 배포 소스 preview 71e11ad vs main 253f7bd02 소스 → 반드시 HOLD, 색상 필드 4개 검출
   const live = execFileSync('git', ['show', '71e11ad842faf7f6841f919e83c4f0c4af355169:cloudflare/media-worker/src/index.js'], {encoding: 'utf8', maxBuffer: 64 << 20});
-  const mainSource = readFileSync('cloudflare/media-worker/src/index.js', 'utf8');
-  const sameRuntime = candidateRuntimeFromWrangler(process.cwd());
+  // 입력은 모두 커밋 고정: 이후 main 역이식(색상 보존 추가)이나 다른 브랜치 체크아웃과 무관하게 같은 사례를 시험한다.
+  const MAIN_BASE = '253f7bd02cfb41f6e1c4aa91cfe24ddedba46bd0';
+  const gitShow = (path) => execFileSync('git', ['show', `${MAIN_BASE}:${path}`], {encoding: 'utf8', maxBuffer: 64 << 20});
+  const mainSource = gitShow('cloudflare/media-worker/src/index.js');
+  const mainCfg = JSON.parse(gitShow('cloudflare/media-worker/wrangler.jsonc'));
+  const sameRuntime = {compatibility_date: mainCfg.compatibility_date, compatibility_flags: mainCfg.compatibility_flags || []};
   const real = compare(live, mainSource, sameRuntime, sameRuntime);
   assert.equal(real.verdict, 'HOLD', 'KNOWN_COLOR_REGRESSION_NOT_DETECTED');
   for (const field of ['favoriteColorTag', 'colorTag', 'colorTags', 'favoriteColorTags']) {

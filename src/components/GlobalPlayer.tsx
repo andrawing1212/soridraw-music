@@ -8,7 +8,9 @@ import {
 import { useGlobalPlayer } from '../contexts/GlobalPlayerContext';
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { auth, db } from '../firebase';
-import { doc, getDoc, updateDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
+import { doc, getDoc, getDocFromServer, updateDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
+import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
+import { mergeMusicNoteNextSongClickRecipe455, resolveMusicNoteNextSongRecipe } from '../lib/musicNoteNextSongRecipe';
 import { ensureDefaultPlaylists, getPrimaryNormalPlaylist, addPlaylistItem } from '../services/playlistService';
 import { downloadSunoAudioWithRecovery } from '../services/sunoAudioRecovery';
 // SORIDRAW_SUNO_AUDIO_URL_AUTO_RECOVERY_955
@@ -704,11 +706,37 @@ export default function GlobalPlayer() {
     if (!currentTrack) return;
     const group = currentTrack.parent || {};
 
-    let appliedKeywords =
-      group.appliedKeywords ||
-      group?.requestPayload?.appliedKeywords ||
-      (currentTrack as any)?.appliedKeywords ||
-      null;
+    const clickedSource = {
+      ...group,
+      ...(currentTrack as any),
+      appliedKeywords: (currentTrack as any)?.appliedKeywords || group.appliedKeywords,
+      requestPayload: (currentTrack as any)?.requestPayload || group.requestPayload,
+    };
+    let appliedKeywords: Record<string, any> | null = resolveMusicNoteNextSongRecipe(clickedSource);
+    const clickUser = auth.currentUser;
+    const clickTrackId = String(
+      isPlaylistTrack
+        ? (group?.sourceId || group?.trackId || (currentTrack as any)?.sourceId || (currentTrack as any)?.trackId || '')
+        : (group?.id || group?.trackId || group?.taskId || '')
+    ).trim();
+
+    if (clickUser && clickTrackId && !isSharedPlaylistTrack) {
+      // An explicit click verifies the exact owned original (one read per
+      // click, never on page entry). Never infer the user's words from the
+      // generated prompt or output lyrics.
+      try {
+        const snapshot = await getDocFromServer(doc(db, 'suno_tracks', clickUser.uid, 'tracks', clickTrackId));
+        if (snapshot.exists()) {
+          const original: any = snapshot.data() || {};
+          const ownerUid = String(original.ownerUid || original.uid || '').trim();
+          if (!ownerUid || ownerUid === clickUser.uid) {
+            appliedKeywords = mergeMusicNoteNextSongClickRecipe455(clickedSource, original);
+          }
+        }
+      } catch (error) {
+        console.warn('Global player next-song exact original unavailable:', error);
+      }
+    }
 
     if (!appliedKeywords || Object.keys(appliedKeywords).length === 0) {
       const currentUser = auth.currentUser;
@@ -723,7 +751,7 @@ export default function GlobalPlayer() {
           const sourceSnapshot = await getDoc(doc(db, 'suno_tracks', currentUser.uid, 'tracks', sourceTrackId));
           if (sourceSnapshot.exists()) {
             const sourceData: any = sourceSnapshot.data() || {};
-            appliedKeywords = sourceData?.appliedKeywords || sourceData?.requestPayload?.appliedKeywords || null;
+            appliedKeywords = resolveMusicNoteNextSongRecipe(sourceData);
             if (appliedKeywords && Object.keys(appliedKeywords).length > 0) {
               group.appliedKeywords = appliedKeywords;
             }
@@ -740,8 +768,8 @@ export default function GlobalPlayer() {
     }
 
     const serialized = JSON.stringify(appliedKeywords);
-    sessionStorage.setItem('pendingAppliedKeywords', serialized);
-    localStorage.setItem('pendingAppliedKeywordsBackup', serialized);
+    // Quota-safe same-tab handoff (memory + best-effort storage).
+    stageNextSongKeywords(serialized);
 
     if (!auth.currentUser) {
       if (confirm('로그인 후 다음 곡에 설정이 적용됩니다. 로그인 화면으로 이동할까요?')) {

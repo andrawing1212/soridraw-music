@@ -1,4 +1,6 @@
 import LyricCueSwitch from './components/music/LyricCueSwitch';
+import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
+import { resolveStoredAuthoredLyricDraft } from './lib/musicNoteNextSongRecipe';
 import { projectLyricCues, lyricCueCustomSectionNames } from './lib/lyricCueProjection';
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
 import {
@@ -12077,7 +12079,18 @@ const unlockAllFavorites = async () => {
       .filter(Boolean) as string[]));
 
     setSelectedGenres([]);
-    setSubGenre(explicitCustomGenreInput ? [makeCustomKeywordId(CUSTOM_GENRE_PREFIX, explicitCustomGenreInput)] : limitFusionGenreIds(restoredGenreIds));
+    // Before dedicated custom fields, a single typed menu value could live
+    // directly under genre/subGenre. Only treat an unrecognized ORIGINAL
+    // value as custom; never infer text from a generated music prompt.
+    const legacyGenreValues = [
+      ...(Array.isArray(appliedKeywords.subGenre) ? appliedKeywords.subGenre : []),
+      ...(Array.isArray(appliedKeywords.genre) ? appliedKeywords.genre : []),
+    ].map(value => String(value || '').trim()).filter(Boolean);
+    const legacyGenreCustom = !explicitCustomGenreInput && restoredGenreIds.length === 0
+      && legacyGenreValues.length === 1 ? legacyGenreValues[0] : '';
+    setSubGenre(explicitCustomGenreInput || legacyGenreCustom
+      ? [makeCustomKeywordId(CUSTOM_GENRE_PREFIX, explicitCustomGenreInput || legacyGenreCustom)]
+      : limitFusionGenreIds(restoredGenreIds));
 
     const rawMoodValues = Array.isArray(appliedKeywords.mood) ? appliedKeywords.mood : [];
     const rawThemeValues = Array.isArray(appliedKeywords.theme) ? appliedKeywords.theme : [];
@@ -12120,18 +12133,26 @@ const unlockAllFavorites = async () => {
     }
     const rawAppliedStyleValues = normalizeStringList(appliedKeywords.style ?? appliedKeywords.theme ?? []);
     const migratedStyleSoundIds = explicitCustomStyleInput ? [] : resolveMovedStyleSoundIds(rawAppliedStyleValues);
-    const styleIds = explicitCustomStyleInput
-      ? [makeCustomKeywordId(CUSTOM_STYLE_PREFIX, explicitCustomStyleInput)]
-      : limitHybridStyleIds(
-          resolveStyleIds(rawAppliedStyleValues),
-          getHybridStyleLimitForGenreCount(Math.min(MAX_FUSION_GENRES, restoredGenreIds.length || (explicitCustomGenreInput ? 1 : 0))),
-        );
-    const rawInstrumentSoundIds = explicitCustomSoundInput
-      ? [makeCustomKeywordId(CUSTOM_SOUND_PREFIX, explicitCustomSoundInput)]
-      : Array.from(new Set([
-          ...resolveSoundTextureIds(appliedKeywords.instrumentSound ?? []),
-          ...migratedStyleSoundIds,
-        ]));
+    const resolvedLegacyStyleIds = limitHybridStyleIds(
+      resolveStyleIds(rawAppliedStyleValues),
+      getHybridStyleLimitForGenreCount(Math.min(MAX_FUSION_GENRES, restoredGenreIds.length || (explicitCustomGenreInput ? 1 : 0))),
+    );
+    // The old style fallback reads theme for display. It must NOT turn a
+    // theme into a fabricated custom style when the actual style is absent.
+    const originalStyleValues = normalizeStringList(appliedKeywords.style ?? []);
+    const legacyCustomStyle = !explicitCustomStyleInput && resolvedLegacyStyleIds.length === 0
+      && originalStyleValues.length === 1 && migratedStyleSoundIds.length === 0
+      ? originalStyleValues[0] : '';
+    const styleIds = explicitCustomStyleInput || legacyCustomStyle
+      ? [makeCustomKeywordId(CUSTOM_STYLE_PREFIX, explicitCustomStyleInput || legacyCustomStyle)]
+      : resolvedLegacyStyleIds;
+    const originalSoundValues = normalizeStringList(appliedKeywords.instrumentSound ?? []);
+    const resolvedLegacySoundIds = resolveSoundTextureIds(originalSoundValues);
+    const legacyCustomSound = !explicitCustomSoundInput && resolvedLegacySoundIds.length === 0
+      && originalSoundValues.length === 1 ? originalSoundValues[0] : '';
+    const rawInstrumentSoundIds = explicitCustomSoundInput || legacyCustomSound
+      ? [makeCustomKeywordId(CUSTOM_SOUND_PREFIX, explicitCustomSoundInput || legacyCustomSound)]
+      : Array.from(new Set([...resolvedLegacySoundIds, ...migratedStyleSoundIds]));
 
     // SORIDRAW_RECOMMENDED_SOUND_COMBO_NEXT_APPLY_FIX: 다음곡 적용 시 추천조합으로 자동 선택된 실제 악기들을 UI 강조 상태까지 복원
     const restoreRecommendedSoundComboFromAppliedKeywords = (ids: string[]) => {
@@ -12289,8 +12310,12 @@ const unlockAllFavorites = async () => {
       setTempoEnabled(true);
     }
 
-    setIsLyricMode(false);
-    setLyricDraft('');
+    // Recover only a stored author's Direct Lyrics draft; generated lyrics
+    // are never repurposed as user-typed input.
+    const authoredLyrics = resolveStoredAuthoredLyricDraft(appliedKeywords as any);
+    setIsLyricMode(authoredLyrics.isLyricMode);
+    setLyricDraft(authoredLyrics.lyricDraft);
+    setLyricMode(authoredLyrics.lyricMode);
 
     // Restore command window prompt content
     const resolvedUserInput = String(
@@ -13425,14 +13450,23 @@ const unlockAllFavorites = async () => {
     let isCancelled = false;
 
     const applyPendingKeywordsIfAny = async () => {
-      const pending =
-        sessionStorage.getItem('pendingAppliedKeywords') ||
-        localStorage.getItem('pendingAppliedKeywordsBackup');
+      // The click can stage the exact recipe in memory if browser storage is
+      // full or blocked. The latest same-tab click wins over an old backup.
+      const pending = readNextSongKeywords();
 
       if (!pending) return false;
 
+      let keywords: any;
       try {
-        const keywords = JSON.parse(pending);
+        keywords = JSON.parse(pending);
+      } catch (e) {
+        // An unreadable handoff can never be applied; drop only these keys.
+        console.error('Failed to parse pending keywords', e);
+        clearNextSongKeywords(pending);
+        return false;
+      }
+
+      try {
 
         // Mark Home as initialized before applying pending data.
         // Without this, opening a shared song from an external browser and navigating
@@ -13444,14 +13478,13 @@ const unlockAllFavorites = async () => {
         if (isCancelled) return true;
 
         applyKeywordsToNext(keywords);
-        sessionStorage.removeItem('pendingAppliedKeywords');
-        localStorage.removeItem('pendingAppliedKeywordsBackup');
+        clearNextSongKeywords(pending);
         window.scrollTo(0, 0);
         return true;
       } catch (e) {
-        console.error('Failed to parse pending keywords', e);
-        sessionStorage.removeItem('pendingAppliedKeywords');
-        localStorage.removeItem('pendingAppliedKeywordsBackup');
+        // Keep an unapplied recipe after a transient error so returning to
+        // Studio can retry it.
+        console.error('Failed to apply pending next-song keywords:', e);
         return false;
       }
     };

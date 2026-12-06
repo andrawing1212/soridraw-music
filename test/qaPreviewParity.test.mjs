@@ -308,24 +308,39 @@ test('notification focus stays on the panel and returns to its trigger on close'
   assert.match(css, /\.soridraw-notification-tab:hover:not\(\.is-active\):not\(:disabled\)\{/);
 });
 
-test('notification follow uses the shared five-second queue before sending its mutation', async () => {
+test('notification follow uses a known local base or existing intent before falling back to a direct write', async () => {
   const panel = source('src/components/studio/NotificationPanel.tsx');
   const handler = sliceBetween(panel, '  const follow =', '  const playSong =');
   const batch = source('src/services/exploreFollowBatchService380.ts').replace(/^export /gm, '');
+  const explore = sliceBetween(source('src/pages/ExplorePage.tsx'),
+    'const computeFollowTargetDisplay525 =', '\nconst safeCount =');
   const user = { uid: 'viewer' };
   const auth = { currentUser: user };
   const timers = new Map();
   const stored = new Map();
   const sends = [];
+  const reads = [];
   let now = 1000;
   let timerId = 0;
-  const follow = runInNewContext(transpile(batch + '\n' + handler) + '\nfollow;', {
+  const [follow, readPending, readDisplayCount, queueFollow] = runInNewContext(
+    transpile([batch, handler, explore].join('\n')) +
+    '\n[follow, readPendingExploreFollowIntents380, readPendingTargetFollowerCount525, queueExploreFollowFinalState380];', {
     auth,
     uid: user.uid,
     followBusy: null,
     followed: {},
     isPreviewSample: () => false,
-    readCachedExplorePublicProfileFirstView684: () => null,
+    readCachedExplorePublicProfileFirstView684: target => target.startsWith('cold') ? null
+      : { profile: { uid: target, followerCount: 10, followingCount: 6 } },
+    readExploreFollowMembership379: (_viewer, target) => target === 'already' || target === 'cold-pending' ? true
+      : target === 'unknown-membership' ? null : false,
+    readExploreFollowingExactCount379: () => null,
+    readExploreProfileConnectionExactCount379: () => null,
+    getExploreFollowState: async (actor, target, forceServer) => {
+      reads.push([actor.uid, target, forceServer]);
+      return { isFollowing: target === 'already', followerCount: 67, followingCount: 4,
+        countVerified661: target !== 'unverified' };
+    },
     setFollowBusy: () => {},
     setFollowed: () => {},
     setNotice: () => {},
@@ -354,16 +369,51 @@ test('notification follow uses the shared five-second queue before sending its m
     }
     await new Promise(resolve => setImmediate(resolve));
   };
-  follow({ actorUid: 'target', actorName: 'Artist' });
-  assert.equal(sends.length, 0);
+  await follow({ actorUid: 'cold', actorName: 'No profile cache' });
+  assert.equal(readPending('viewer').length, 0, 'cold click cannot project a count over Explore');
+  assert.equal(readDisplayCount('viewer', 'cold'), null);
+  assert.deepEqual(sends, [['viewer', 'cold', true]]);
+  await follow({ actorUid: 'unknown-membership', actorName: 'Unknown membership' });
+  assert.equal(readPending('viewer').length, 0);
+  assert.deepEqual(sends[1], ['viewer', 'unknown-membership', true]);
+  assert.equal(reads.length, 0);
+  await follow({ actorUid: 'already', actorName: 'Already followed' });
+  assert.equal(readPending('viewer').length, 0);
+  assert.equal(sends.length, 2);
+
+  await follow({ actorUid: 'warm', actorName: 'Cached' });
+  assert.equal(readPending('viewer')[0].baseTargetFollowerCount, 10);
+  assert.equal(readDisplayCount('viewer', 'warm'), 11);
   await tick(4999);
-  assert.equal(sends.length, 0);
+  assert.equal(sends.length, 2);
   await tick(1);
-  assert.deepEqual(sends, [['viewer', 'target', true]]);
-  follow({ actorUid: 'other', actorName: 'Other' });
+  assert.deepEqual(sends[2], ['viewer', 'warm', true]);
+  assert.equal(sends.length, 3);
+
+  queueFollow({
+    viewerUid: 'viewer', targetUid: 'cold-pending', desiredFollowing: false, baseFollowing: true,
+    baseTargetFollowerCount: 27, baseTargetFollowingCount: 9, baseActorFollowingCount: 12,
+    targetProfile: { uid: 'cold-pending', nickname: 'Artist', avatarUrl: '', handle: '' },
+    commit: async following => {
+      sends.push(['viewer', 'cold-pending', following]);
+      return { isFollowing: following, followerCount: 26, followingCount: 9 };
+    },
+    onSettled: () => {},
+    onError: () => {},
+  });
+  assert.equal(readDisplayCount('viewer', 'cold-pending'), 26);
+  await follow({ actorUid: 'cold-pending', actorName: 'Artist' });
+  assert.equal(sends.length, 3, 'cold click with a pending unfollow must not write directly');
+  assert.equal(readPending('viewer')[0].desiredFollowing, true);
+  assert.equal(readDisplayCount('viewer', 'cold-pending'), 27);
+  await tick(5000);
+  assert.equal(sends.length, 3, 'opposite pending intents must settle without either write');
+  assert.equal(readPending('viewer').length, 0);
+
+  await follow({ actorUid: 'switch-account', actorName: 'Cached' });
   auth.currentUser = { uid: 'different' };
   await tick(5000);
-  assert.equal(sends.length, 1);
+  assert.equal(sends.length, 3);
 });
 
 test('Studio split uses 50/50 when no split preference is stored', () => {
@@ -738,4 +788,303 @@ test('committed Catalog intent survives Worker failure and settles on an old-Wor
   assert.deepEqual(Array.from(published[1].upserts[0].musicNoteFolderIds), ['new', 'x']);
   assert.equal(storage.size, 0, 'ACK clears the persisted intent');
   assert.deepEqual(Array.from(local.items[0].musicNoteFolderIds), ['new', 'x']);
+});
+
+test('Color outbox and receipts preserve reset, account scope and the newest click', () => {
+  const saved = new Map();
+  const localStorage = {
+    get length() { return saved.size; },
+    key: (i) => [...saved.keys()][i] ?? null,
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, String(value)),
+    removeItem: (key) => saved.delete(key),
+  };
+  const load = (name, extra = {}) => {
+    const exports = {};
+    const script = ts.transpileModule(source('src/lib/' + name + '.ts'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    runInNewContext(script, { exports, localStorage, console, ...extra });
+    return exports;
+  };
+
+  const outbox = load('colorPendingOutbox');
+  const first = outbox.stageColorPending('owner', 'musicNote', 'note-a', 'red');
+  const reset = outbox.stageColorPending('owner', 'musicNote', 'note-a', 'gray');
+  const newest = outbox.stageColorPending('owner', 'musicNote', 'note-a', 'red');
+  assert.equal(outbox.acknowledgeColorPending('owner', 'musicNote', first), false);
+  assert.equal(outbox.acknowledgeColorPending('owner', 'musicNote', reset), false);
+  assert.equal(load('colorPendingOutbox').readColorPending('owner', 'musicNote', 'note-a').token, newest.token);
+  assert.equal(outbox.readColorPending('other', 'musicNote', 'note-a'), null);
+  assert.equal(outbox.acknowledgeColorPending('owner', 'musicNote', newest), true);
+  assert.equal(outbox.listColorPending('owner', 'musicNote').length, 0);
+
+  const receipts = load('libraryColorReceipts');
+  const key = 'workspace:colorTags:track-a:0';
+  receipts.rememberLibraryColorReceipts('owner', 20, [{ key, scope: 'workspace', color: 'gray' }], 'remote');
+  receipts.rememberLibraryColorReceipts('owner', 19, [{ key, scope: 'workspace', color: 'red' }], 'remote');
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [{ id: 'track-a' }]).length, 0);
+  assert.equal(receipts.readLibraryColorReceipts('owner')[key].color, 'gray');
+  assert.equal(receipts.readLibraryColorReceipts('other')[key], undefined);
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [{ id: 'track-a', colorTags: { 0: null } }])[0], key);
+  assert.equal(receipts.readLibraryColorReceipts('owner')[key], undefined);
+
+
+  const playlistKey = 'playlist:folder-a:item-a';
+  receipts.rememberLibraryColorReceipts('owner', 100, [
+    { key, scope: 'workspace', color: 'red' },
+    { key: playlistKey, scope: 'playlist', color: 'red' },
+  ], 'local');
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [
+    { id: 'track-a', colorTags: { 0: 'blue' }, updatedAt: 99 },
+  ]).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [
+    { id: 'track-a', updatedAt: 101 },
+  ]).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [
+    { id: 'track-a', colorTags: { 0: 'blue' }, updatedAt: 101 },
+  ], new Set([key])).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [
+    { id: 'track-a', colorTags: { 0: 'blue' }, updatedAt: { toMillis: () => 101 } },
+  ])[0], key);
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-b', [
+    { id: 'item-a', colorTag: 'blue', updatedAt: 101 },
+  ]).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-a', [
+    { id: 'item-a', updatedAt: 101 },
+  ]).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-a', [
+    { id: 'item-a', colorTag: 'blue', colorUpdatedAtMs: 101 },
+  ], new Set([playlistKey])).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-a', [
+    { id: 'item-a', colorTag: 'blue', colorUpdatedAtMs: 101 },
+  ])[0], playlistKey);
+  receipts.rememberLibraryColorReceipts('owner', 102, [
+    { key: playlistKey, scope: 'playlist', color: 'gray' },
+  ], 'remote');
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-a', [
+    { id: 'item-a', colorTag: null },
+  ])[0], playlistKey);
+
+  const events = [];
+  const recovery = load('colorLocalRecovery', {
+    window: { dispatchEvent: (event) => events.push(event) },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+  });
+  localStorage.setItem('soridraw.favoriteColorTags.owner', JSON.stringify({ 'note-a': 'gray' }));
+  assert.equal(recovery.applyInspectedColorsToDevice('owner', 'soridraw.favoriteColorTags', {
+    'note-a': 'red', 'note-b': 'blue', rejected: 'invalid',
+  }), 1);
+  assert.deepEqual(JSON.parse(localStorage.getItem('soridraw.favoriteColorTags.owner')), {
+    'note-a': 'gray', 'note-b': 'blue',
+  });
+  assert.equal(events[0].detail.uid, 'owner');
+  assert.equal(localStorage.getItem('soridraw.favoriteColorTags.other'), null);
+});
+
+test('Music Note and Library preserve device colors when an old Catalog omits color fields', () => {
+  const favorite = source('src/pages/FavoritesPage.tsx');
+  const library = source('src/pages/SunoLibraryPage.tsx');
+  const getNote = runInNewContext(transpile(favorite.slice(
+    favorite.indexOf('  const hasConfirmedFavoriteColor'),
+    favorite.indexOf('  const getFavoriteColorHex'),
+  )) + '\ngetFavoriteColorValue;', {
+    favoriteColorMap: { 'note-a': 'blue' },
+    FAVORITE_COLOR_OPTIONS: ['gray', 'blue', 'red'].map((value) => ({ value })),
+    favoriteLocalColorHoldRef: { current: new Map() },
+    favoriteRemoteColorRef: { current: new Map() },
+    pendingFavoriteColorIdsRef: { current: new Set() },
+  });
+  assert.equal(getNote({ id: 'note-a' }), 'blue');
+  assert.equal(getNote({ id: 'note-a', favoriteColorTag: null, colorTag: 'red' }), 'gray');
+  assert.equal(getNote({ id: 'note-a', colorTag: 'red' }), 'red');
+
+  const getWorkspace = runInNewContext(transpile(library.slice(
+    library.indexOf('  const getWorkspaceItemColor'),
+    library.indexOf('  const isWorkspaceItemVisible'),
+  )) + '\ngetWorkspaceItemColor;', {
+    getWorkspaceColorField: () => 'colorTags',
+    getWorkspaceColorKey: () => 'workspace:colorTags:track-a:0',
+    workspaceLocalColorMap: { 'workspace:colorTags:track-a:0': 'blue' },
+    workspaceLocalColorHoldRef: { current: new Map() },
+    remoteWorkspaceColorRef: { current: new Map() },
+    pendingWorkspaceColorKeysRef: { current: new Set() },
+  });
+  assert.equal(getWorkspace({ id: 'track-a' }, 0), 'blue');
+  assert.equal(getWorkspace({ id: 'track-a', colorTags: { 0: null } }, 0), 'gray');
+  assert.equal(getWorkspace({ id: 'track-a', colorTags: { 0: 'red' } }, 0), 'red');
+});
+
+test('Music Note retires confirmed previews and shows newer colors without remounting', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const getterStart = page.indexOf('  const hasConfirmedFavoriteColor');
+  const getter = page.slice(getterStart < 0 ? page.indexOf('  const getFavoriteColorValue') : getterStart,
+    page.indexOf('  const getFavoriteColorHex'));
+  const effectBody = page.indexOf('    // Absence of a color field in a legacy/R2 Catalog summary');
+  const effect = page.slice(page.lastIndexOf('  useEffect(', effectBody),
+    page.indexOf('\n\n  useEffect(', effectBody));
+  const remote = new Map([['note-a', { color: 'red', version: 10 }]]);
+  const pending = new Set();
+  const ctx = {
+    favorites: [], useEffect: (effect) => effect(),
+    user: { uid: 'owner' }, favoriteColorHydratedUid: 'owner', favoriteColorSyncTick: 0,
+    favoriteRemoteColorRef: { current: remote }, favoriteLocalColorHoldRef: { current: new Map() },
+    pendingFavoriteColorIdsRef: { current: pending }, favoriteColorDirtyRef: { current: false },
+    favoriteColorMap: { 'note-a': 'red' },
+    FAVORITE_COLOR_OPTIONS: ['gray', 'red', 'blue', 'green'].map(value => ({ value })),
+    setFavoriteColorMap: (update) => { ctx.favoriteColorMap = update(ctx.favoriteColorMap); },
+  };
+  const [getColor, merge] = runInNewContext(transpile(getter + '\nconst merge = () => {\n' + effect + '\n};')
+    + '\n[getFavoriteColorValue, merge];', ctx);
+  const row = (favoriteColorTag, updatedAtMs) => ({ id: 'note-a', favoriteColorTag, updatedAtMs });
+  const stale = row('blue', 9);
+  ctx.favorites = [stale];
+  merge();
+  assert.equal(getColor(stale), 'red');
+  ctx.favorites = [{ id: 'note-a', updatedAtMs: 11 }];
+  merge();
+  assert.equal(remote.has('note-a'), true, 'old Catalog omissions do not retire a preview');
+
+  pending.add('note-a');
+  ctx.favoriteColorMap['note-a'] = 'red';
+  const newer = row('blue', 12);
+  ctx.favorites = [newer];
+  merge();
+  assert.equal(getColor(newer), 'red', 'a click awaiting its own ACK stays visible');
+  assert.equal(remote.has('note-a'), true);
+  pending.delete('note-a');
+
+  merge();
+  assert.equal(remote.has('note-a'), false, 'a newer committed color retires a missed preview');
+  assert.equal(getColor(newer), 'blue');
+  remote.set('note-a', { color: 'gray', version: 20 });
+  ctx.favorites = [row(null, 20)];
+  merge();
+  assert.equal(remote.has('note-a'), false, 'an explicit matching reset retires the preview');
+  assert.equal(getColor(row('green', 21)), 'green', 'subsequent committed colors appear without remounting');
+});
+
+test('Music Note ACK releases the local color before an older client commits a different color', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const helper = page.indexOf('  const hasConfirmedFavoriteColor');
+  const getter = page.slice(helper < 0 ? page.indexOf('  const getFavoriteColorValue') : helper,
+    page.indexOf('  const getFavoriteColorHex'));
+  const saveStart = page.indexOf('  const syncFavoriteColorsOnExit =');
+  const save = page.slice(saveStart, page.indexOf('\n\n  useEffect(', saveStart));
+  const uid = 'owner';
+  const intent = { key: 'note-a', color: 'red', token: 'click-red' };
+  const selected = { 'note-a': 'red' };
+  const durable = new Map([['note-a', intent]]);
+  const pending = new Set(['note-a']);
+  const requests = [];
+  const [getColor, flush] = runInNewContext(transpile(getter + '\n' + save)
+    + '\n[getFavoriteColorValue, syncFavoriteColorsOnExit];', {
+    FAVORITE_COLOR_OPTIONS: ['gray', 'red', 'blue'].map(value => ({ value })),
+    favoriteColorMap: selected, favoriteColorMapRef: { current: selected },
+    favoriteLocalColorHoldRef: { current: new Map([['note-a', 'red']]) },
+    favoriteRemoteColorRef: { current: new Map() },
+    pendingFavoriteColorIdsRef: { current: pending }, favoriteColorDirtyRef: { current: true },
+    favoriteColorsAutoSyncingRef: { current: false }, favoriteColorAutoRetryRef: { current: 0 },
+    auth: { currentUser: { uid } }, favoriteUserRef: { current: { uid } },
+    favoritesRef: { current: [{ id: 'note-a' }] }, favoriteColorBaselineRef: { current: '' },
+    serializeColorMap: JSON.stringify, setFavoriteColorSyncTick: () => {},
+    updateFavorite: async (id, fields) => requests.push([id, fields.favoriteColorTag]),
+    readColorPending: (_uid, _scope, key) => durable.get(key),
+    acknowledgeColorPending: (_uid, _scope, entry) => durable.delete(entry.key),
+  });
+  assert.equal(getColor({ id: 'note-a', favoriteColorTag: null }), 'red');
+  await flush();
+  assert.deepEqual(requests, [['note-a', 'red']]);
+  assert.equal(durable.has('note-a'), false);
+  assert.equal(pending.has('note-a'), false);
+
+  // An older client sends only the canonical update, without a color preview.
+  assert.equal(getColor({ id: 'note-a', favoriteColorTag: 'blue' }), 'blue',
+    'a committed color from an older client replaces the acknowledged local click');
+});
+
+test('Library color previews retain the preceding Music Note save for a reconnecting device', async () => {
+  const service = source('src/services/userDomainSyncService.ts');
+  const publisher = service.slice(service.indexOf('export const COLOR_SELECTION_SYNC_EVENT'),
+    service.indexOf('const RECENT_SONGS_SYNC_EVENT')).replaceAll('export ', '');
+  const receiver = service.slice(service.indexOf('const normalizeSignal ='),
+    service.indexOf("  // 'edit-preview' is a live draft")) + '};';
+  const signals = [];
+  const events = [];
+  const versions = new Map();
+  const pending = new Map();
+  const auth = { currentUser: { uid: 'owner' } };
+  let device = 'pc';
+  const [publish, dispatch] = runInNewContext(transpile(publisher + '\n' + receiver)
+    + '\n[publishColorSelectionPreview, dispatchSignal];', {
+    auth, realtimeDb: {}, MAX_SYNC_ITEM_JSON_CHARS: 24_000, MAX_DOCUMENT_IDS: 10,
+    MUSIC_NOTE_SYNC_EVENT: 'music-note', MUSIC_NOTE_REMOTE_VERSION_BASE: 'remote',
+    MUSIC_NOTE_LOCAL_VERSION_BASE: 'local',
+    ref: (_db, path) => path,
+    getDeviceId: () => device,
+    runTransaction: async (path, mutate) => {
+      assert.equal(path, 'userSync/owner/musicNote');
+      signals.push(mutate(signals.at(-1)));
+    },
+    scopedVersionKey: (base, uid) => base + ':' + uid,
+    readLocalNumber: (key) => versions.get(key) || 0,
+    writeLocalNumberMax: (key, version) => versions.set(key, Math.max(versions.get(key) || 0, version)),
+    rememberMusicNotePendingSignal: (uid, signal) => pending.set(uid, signal),
+    readColorPending: () => null,
+    readCatalogSnapshotFromLocalCache: async () => null,
+    rememberLibraryColorReceipts: (_uid, _version, changes) => changes,
+    window: { dispatchEvent: (event) => events.push(event) },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+  });
+  const v1 = {
+    at: 10, version: 10, originDeviceId: 'pc', operation: 'save',
+    affectedCount: 1, documentIds: ['note-a'], truncated: false,
+    itemJson: JSON.stringify({ id: 'note-a', title: 'Saved song' }),
+  };
+  signals.push(v1);
+  const changes = Array.from({ length: 32 }, (_, i) => ({ scope: 'workspace', key: 'track-' + i, color: 'purple' }));
+  await publish('other', changes);
+  assert.equal(signals.length, 1);
+  await publish('owner', [...changes, { scope: 'invalid', key: 'bad', color: 'red' }]);
+  const previews = signals.slice(1);
+  assert.deepEqual(previews.map((signal) => signal.affectedCount), [30, 2]);
+  assert.ok(previews[1].version > previews[0].version);
+  assert.deepEqual(previews.flatMap((signal) => JSON.parse(signal.itemJson).changes), changes);
+
+  device = 'phone';
+  dispatch('owner', 'musicNote', previews[1], true);
+  assert.equal(events[0]?.type, 'music-note', 'replay the saved note before showing a retained color');
+  assert.equal(events[0].detail.version, v1.version);
+  assert.equal(events[0].detail.documentIds[0], 'note-a');
+  assert.deepEqual(JSON.parse(events[0].detail.itemJson), { id: 'note-a', title: 'Saved song' });
+  assert.equal(pending.get('owner').version, v1.version, 'recover even when the App listener mounts after RTDB');
+  assert.equal(versions.get('remote:owner'), v1.version, 'the preview must not move the canonical watermark');
+  assert.equal(versions.has('local:owner'), false);
+  dispatch('owner', 'musicNote', previews[1], true);
+  assert.equal(events.filter((event) => event.type === 'music-note').length, 1);
+
+  const oldPreview = {
+    ...previews[1], itemJson: JSON.stringify({ __colorSelectionPreviewV1: true, changes: changes.slice(0, 1) }),
+  };
+  device = oldPreview.originDeviceId;
+  dispatch('legacy', 'musicNote', oldPreview, true);
+  const gap = pending.get('legacy');
+  assert.equal(gap.operation, 'color-preview-gap');
+  assert.equal(gap.documentIds.length, 0);
+  assert.equal(gap.truncated, true);
+  assert.equal(versions.has('local:legacy'), false);
+
+  signals.length = 0;
+  await publish('owner', changes.slice(0, 1));
+  dispatch('no-predecessor', 'musicNote', signals[0], true);
+  assert.equal(pending.has('no-predecessor'), false, 'no catch-up when the publisher saw an empty path');
+
+  signals.length = 0;
+  signals.push({ ...v1, itemJson: JSON.stringify({ title: 'x'.repeat(23_950) }) });
+  await publish('owner', changes);
+  const bounded = JSON.parse(signals.at(-1).itemJson).musicNoteSignal;
+  assert.equal(bounded.operation, 'color-preview-gap');
+  assert.equal(bounded.version, v1.version, 'oversized rows keep the actual predecessor watermark');
+  assert.equal(bounded.itemJson, undefined);
+  assert.ok(signals.every((signal) => signal.itemJson.length <= 24_000));
 });

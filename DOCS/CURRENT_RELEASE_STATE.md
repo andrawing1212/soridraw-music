@@ -1,33 +1,64 @@
-## CURRENT — app379 정식 배포 완료 / app380 B묶음 준비 (2026-12-06 KST)
+## CURRENT — app380 정식 Hosting 배포 완료 / media Worker 별도 확인 대기 (2026-12-06 KST)
 
-### 마지막 실제 정식 배포
-- GitHub main: **aa086c49662209353d165a384379a4ffe7b8ba52**; 정식앱 app 379.
-- 정식 릴리스 태그: **soridraw-production-aa086c4**. PR #1579 댓글 #7451425014의 실제 배포 기록을 기준으로 한다.
-- soridraw.com 69/69, soridraw.web.app 69/69 파일 일치. 로그아웃 상태 PC·모바일에서 Home·Studio·Explore·Music Note·Library 진입 시 JS 예외 0건. App Check 403은 headless 검사 제약으로 기록됐다.
-- 직전 롤백 후보: app 378 / **b78ce04d4ab04f696ad157a89743c58d41d1b156**; Hosting release **f7d12902a57f2839**. 복구 명령: firebase hosting:clone soridraw:@f7d12902a57f2839 soridraw:live.
-- 로그인 실사용 확인은 아직 PENDING: 공개 제목 편집, 다음 곡 원본 레시피 복원, 사이드바 생성 기록 패널. app379 배포를 새로 반복하지 않는다.
+### 실제 정식 배포 기준
+- GitHub `main`: **bbf37a456beccdd9f51f7bf778de363afccd6a41** (PR #1584 merge commit).
+- 현재 앱 버전: **app 380**.
+- 정식 릴리스 태그: **soridraw-production-bbf37a4** → `bbf37a456beccdd9f51f7bf778de363afccd6a41`.
+- 마지막 이전 정식 버전: app379 / tag **soridraw-production-aa086c4** / source `aa086c49662209353d165a384379a4ffe7b8ba52`.
+- GitHub PR #1584 comment **#7452260738**의 2026-12-06 14:20 KST 배포 기록: `soridraw.com` 69/69, `soridraw.web.app` 69/69, TEST Hosting 69/69(파일 동기화 기록이며 TEST 기능/쓰기 검증을 뜻하지 않음), app 380, entry `index-zObbmYwS.js`, JavaScript 예외 0건.
+- 이 배포 기록은 PR 댓글에 남은 실행 결과다. GPT가 Firebase Hosting writer/CLI를 직접 실행한 것으로 기록하지 않는다.
+- app379 이전 배포 때 확인한 app378 release `f7d12902a57f2839`는 이번 app380의 직전 롤백 지점이 아니다. app380 장애 시 app379 빌드 또는 Firebase Hosting 콘솔의 직전 릴리스로 복구하고, 실행 직전 정확한 release ID를 기록한다.
 
-### 다음 정식 후보 — PR #1584 (app 380)
-- 기준 main aa086c49662209353d165a384379a4ffe7b8ba52, PREVIEW 참조 971b666f078a310b79971da518b18a4fde4d26af.
-- 현재 PR 후보 head: **7ec2e3a844be0562b7cb6a76d657b881ecb96086** (branch feat/preview-parity-batch-b).
-- B묶음은 My Note 다중 폴더, 확정된 폴더 변경의 Catalog delta 발행, 새로고침 복구용 pending outbox, media-worker Catalog 필드 보존이다. 사용자 데이터 migration/backfill은 포함하지 않는다.
-- 후보 app version은 380이다. 현재 정식 app379와 같은 버전을 재사용하지 않는다.
-- 독립 검토에서 Firestore 폴더 변경이 성공했더라도 선택 행이 favoritesStore가 아닌 server-search/page source에만 존재하면 Catalog syncItems가 누락될 수 있는 경로를 확인했다. 후보 코드에서 activeFavoriteSource/favorites fallback을 추가하고 회귀 단언을 보완했다.
-- 기존 Worker가 musicNoteFolderIds와 noteFolderId를 보존하면 별칭 경로로 다중 폴더가 읽히는 소스 호환 테스트가 있다. 하지만 실제 활성 soridraw-media Worker의 버전·소스 fingerprint는 아직 직접 확인되지 않았다.
-- PR 설명에 기록된 Node 20.20.2 tsc/build, qaPreviewParity 16/16 및 Worker Catalog 폴더 테스트 PASS는 작성자의 로컬 검사 보고다. 현재 수정 commit 이후의 재실행 증거는 없고, GitHub check-runs도 확인되지 않았다. 이를 새 후보 PASS로 간주하지 않는다.
+### app380 변경 및 검증 기록
+- PR #1584는 2026-12-06 14:14:52 KST 병합됐다. merge commit **bbf37a456beccdd9f51f7bf778de363afccd6a41**.
+- 포함: My Note 다중 폴더(`noteFolderIds` + `musicNoteFolderIds` 별칭, 기존 `noteFolderId` 첫 폴더 유지), 확정된 폴더 변경 Catalog delta, 새로고침 복구 pending outbox, media-worker Catalog 필드 3개 보존.
+- GPT 독립 검토에서 Firestore 변경 성공 행이 favoritesStore가 아닌 server-search/page source에만 있을 때 Catalog syncItems가 누락될 수 있는 경로를 찾아 source fallback과 회귀 단언을 추가했다.
+- 디렉터 PR comment **#7452128360**: 수정 후 TypeScript PASS, `qaPreviewParity` 16/16, media-worker folder test PASS, verify 204·218·524 PASS 및 구 Worker 호환 근거 확인을 기록했다.
+- Actions **#47612103312**의 SUCCESS는 read-only synthetic parity job만 실행됐다. active runtime/public baseline/shared backend/readiness job은 SKIPPED이며 TypeScript/build/실서비스 검증 증거가 아니다.
+- PR #1584의 로컬 재검사 PASS와 GitHub Actions PASS를 구분한다. 정식 Hosting 배포 기록은 별도 PR comment **#7452260738**을 근거로 한다.
 
-### 환경·배포 제한
-- TEST 앱은 src/firebase.js에서 PRODUCTION과 같은 Firebase 프로젝트 soridraw-app-866a5를 사용한다. 따라서 TEST 로그인 폴더 쓰기 검증은 실제 사용자 데이터에 기록될 수 있어 금지한다. 화면·읽기 확인만 가능하며, 쓰기 실검증에는 TEST 전용 Firebase/Auth/Firestore/RTDB/Storage 격리가 먼저 필요하다.
-- PR #1584는 Cloudflare Worker 소스도 포함하지만 실제 Worker 배포는 하지 않았다. Worker·Rules·Functions·D1/R2·사용자 데이터 변경은 Hosting 배포와 별도 승인 범위다.
-- APP738 direct-promotion workflow의 APP738_PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED_HOLD는 해당 자동 경로를 차단한다. 이를 우회하거나 해제하지 않는다. app379 정식 배포는 기존 수동 Firebase Hosting 경로와 명시된 롤백 지점으로 완료됐다. 다음 Hosting 배포도 정확한 후보·파일 해시·live/rollback snapshot 확인 후 디렉터 명시 승인으로만 수행한다.
-- 현재 app379의 main/PRODUCTION 정합은 확인됐다. app380 B묶음은 TEST 쓰기 격리, 활성 Worker 정합, 수정 후 검사 결과가 미확인이다. 따라서 **app380 정식 배포 준비 중 / 아직 배포 승인 가능 상태 아님**으로 기록한다.
+### 2026-12-06 Cloudflare Production dashboard read-only confirmation
+- Director supplied screenshots from the actual Cloudflare `soridraw-media` Production dashboard (Settings → Runtime variables and secrets / Bindings / Runtime / Builds / Trigger events).
+- Active deployment shown in Deployments: version `41b74bf4`, 100% traffic, deployed 12 days ago, 0 req/sec at screenshot time, error rate 0%.
+- Runtime variables visibly confirmed: `FIREBASE_PROJECT_ID=soridraw-app-866a5`, `FIREBASE_PROJECT_NUMBER=91309780603`, `FIREBASE_WEB_APP_ID=1:91309780603:web:cde703895e2cf31ecffcde`, `ARCHIVE_MIN_AGE_DAYS=14`, `SIGNED_URL_TTL_SECONDS=1800`, `SORIDRAW_SHARED_CATALOG_V1=1`; `MEDIA_SIGNING_SECRET` exists as encrypted Secret. `ALLOWED_ORIGINS` is present, but its full value is truncated in the screenshot and is not asserted byte-for-byte.
+- Production bindings visibly confirmed: `CATALOG` → `soridraw-user-catalog`; `MEDIA` → `soridraw-media`.
+- Runtime visibly confirmed: compatibility date `2026-09-01`; Cache Disabled.
+- Builds shows Git repository `Connect` (not connected). No Cron triggers, Queue consumers, or email routing rules shown. No deployment token was created.
+- The visible Production runtime variables/bindings match the corresponding values and bucket bindings declared under `env.production` in main `cloudflare/media-worker/wrangler.jsonc`, except full `ALLOWED_ORIGINS` equality cannot be established from the truncated UI value.
+- This is a read-only screenshot-based configuration confirmation, not a live source fingerprint or code diff. The active version's source contents and rollback selection have not been verified. No setting, secret, binding, Worker, R2 object, user data, or traffic was changed.
+- Next: inspect the existing active version/source and its available prior rollback version using Cloudflare's version/deployment UI/API without editing or deploying. Compare the exact app380 Worker source to the active source and re-use existing Worker compatibility tests. Do not deploy until source and rollback are confirmed and Director explicitly approves the production Worker deployment.
 
-### 다음 작업
-1. PR #1584의 수정 commit만 대상으로 Node 20.20.2 tsc/build, 기존 qaPreviewParity 및 Worker Catalog 폴더 테스트를 실행한다. 기존 main에서 이미 실패하는 unrelated verify는 반복하지 않는다.
-2. TEST Firebase 쓰기 격리를 해결하지 못하면 TEST에서 쓰기 검증을 시도하지 않는다. 정확한 활성 media Worker 버전·기능 호환성 확인 전에는 Worker 또는 Catalog dependent feature를 실배포하지 않는다.
-3. 사전 조건을 통과한 정확한 Hosting 후보만 디렉터 승인 후 기존 수동 Hosting/rollback 절차로 배포한다. 배포 후 로그인 PC·모바일 실사용은 별도 PENDING으로 기록한다.
+### 2026-12-06 editor/version selector inspection (read-only)
+- Director opened the Production Worker editor. The top version selector displayed only `41b74bf4 (Active) Latest` with `Cancel` and `Apply`; no older version was available in that selector. `Apply` was not pressed. No code edit, Save, Deploy, or version change occurred.
+- The editor preview request to the bare Worker root returned `NOT_FOUND` in the screenshot; the connected browser context later showed a `403 Forbidden origin` response for the same root URL. This is not a valid route-level health check and is not counted as a Worker outage or a successful functional test.
+- Older deployments are visible in the Deployments history screenshot, but the supplied view did not expose a source fingerprint or a confirmed rollback target. Do not infer that a prior version is a safe rollback solely from its age or row presence.
+- Cloudflare's current Workers documentation says versions include code, bindings, and compatibility settings; the dashboard's supported version/rollback workflow is managed from Deployments, and rollback changes traffic to 100% for the selected version while leaving connected storage resources unchanged. Rollback safety therefore requires checking compatibility with the current R2 data shape first. (Official docs: https://developers.cloudflare.com/workers/versions-and-deployments/ and https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
+- No further screenshot is required for the work that can be completed from GitHub. Cloudflare active-source fingerprint, exact previous version metadata, and rollback readiness remain **unverified** because no authenticated Cloudflare API/CLI session is available to the development workflow. No API token was requested or created.
+- The app380 Worker change in PR #1584 remains limited to adding three Catalog projection fields (`noteFolderIds`, `noteFolderUpdatedAt`, `sharedNoteFolderUpdatedAt`) to the existing allowlist; no endpoint, storage schema, or R2 operation was changed. Existing folder Worker regression test PASS is reused. Since the live version is shown as deployed 12 days before app380's Dec 6 merge, it predates the app380 merge date; whether it already contains equivalent manually deployed fields cannot be established from the dashboard screenshots.
+- Production Worker deployment remains **not performed**. Because the Worker writes projection data through the shared `soridraw-user-catalog` R2 binding, deployment is held until exact active source/rollback target can be verified and Director explicitly approves the specific production Worker promotion.
 
-### 이미 정식앱에 반영된 기능 — 기존 PASS 재사용
+### media Worker 및 환경 제한
+- Cloudflare `soridraw-media` Worker는 **미배포**다. PR #1584의 Worker 변경은 소스에만 반영됐다.
+- 구 Worker가 `musicNoteFolderIds`와 `noteFolderId`를 보존하는 소스/합성 호환 검사는 PASS다. 실제 활성 Worker version/source fingerprint 및 현재 traffic은 아직 직접 확인하지 않았다. 따라서 live Worker 호환을 독립 확인한 것으로 확대 보고하지 않는다.
+- 디렉터 지시: Hosting을 먼저 배포하고 media Worker는 Cloudflare 로그인 후 별도 처리한다. Worker 배포 전 활성 version, source/bindings, traffic, 직전 rollback version을 읽기 전용으로 확인한다. Worker 배포는 Hosting과 분리하며 기존 production Worker version으로 즉시 복구할 수 있어야 한다.
+- TEST 앱은 `src/firebase.js`에서 PRODUCTION과 동일한 Firebase 프로젝트 **soridraw-app-866a5**를 사용한다. TEST 로그인 폴더 쓰기는 실제 사용자 데이터에 기록될 수 있으므로 금지한다. Hosting 파일 동기화 69/69는 데이터 격리나 쓰기 실검증 PASS가 아니다.
+- PREVIEW와 PRODUCTION은 사용자 원본 데이터를 공유한다. 사용자 데이터 삭제·복사·대량수정·migration 및 서버/권한 변경은 별도 명시 승인을 요구한다.
+- APP738 direct-promotion workflow의 `APP738_PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED_HOLD`는 계속 유지한다. 해당 HOLD를 우회하거나 임의 해제하지 않는다. 이번 app380 Hosting 결과를 APP738 자동 배포 경로의 PASS로 해석하지 않는다.
+- Hosting 배포와 Worker/Rules/Functions/D1/R2/Firestore/RTDB/권한 변경을 분리한다. 이번 app380 Hosting 배포에서 공유 서버·Rules·권한·사용자 원본 데이터 변경은 0건으로 기록됐다.
+
+### 현재 판정 및 다음 단계
+- app380 소스: main 병합 완료.
+- app380 PRODUCTION Hosting: **배포 완료 기록 확인** (PR #1584 comment #7452260738).
+- 정식 릴리스 태그: **soridraw-production-bbf37a4**.
+- Cloudflare media Worker: **미배포 / 활성 버전 live 확인 대기**.
+- TEST 로그인·폴더 쓰기 검증: **금지** (PRODUCTION과 Firebase 프로젝트 공유).
+- 사용자 로그인 PC·모바일에서 다중 폴더 생성/제거/삭제 및 두 기기 수렴: **실사용 PENDING**. 배포 후 확인 결과를 사전 검사 PASS와 구분한다.
+1. Cloudflare 로그인 후 active `soridraw-media` Worker version, source fingerprint, production traffic, bindings, 직전 rollback version을 읽기 전용 확인한다.
+2. 실제 활성 Worker와 기존 클라이언트 호환을 확인한 뒤, 필요한 경우에만 PR #1584의 Worker source를 기존 production Worker 절차로 별도 배포한다. 새 DB/Rules/Functions/공유 데이터 변경은 섞지 않는다.
+3. Worker 확인 후 로그인한 실제 사용자 환경에서 PC·모바일 My Note 다중 폴더 동작과 새로고침 복구를 검증한다. TEST에서는 쓰기 검증하지 않는다.
+4. 기존 app380 Hosting 및 app379 복구 지점을 유지하고, 추가 정식 배포는 정확한 후보·롤백 지점과 디렉터 승인 후에만 수행한다.
+
+### 이미 정식앱에 반영된 기능 — app379 기존 PASS 재사용
 - PREVIEW UI batch 1: 상단/좌측 내비게이션, Studio 레이아웃, Explore, Music Note/Library 툴바·목록 UI.
 - Music Note/Library 로딩 상태 및 로컬 검색, 가사 카드 큐 표시·복사, Explore 제목 표시, lazy CSS preload 1회 복구, Gemini 생성 모달 lazy load, 관리자 진단 패널 lazy load.
 - 비영어 가사 섹션 태그 정규화, 공개 제목 편집, 원본 레시피 기반 다음 곡, Recent 생성 기록 기반 사이드바 알림 패널은 app379 (#1579)에 포함됐다. 원격 활동·공지 inbox와 계정 설정 동기화는 비활성이다.

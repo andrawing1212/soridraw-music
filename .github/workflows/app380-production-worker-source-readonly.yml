@@ -12,12 +12,28 @@ permissions:
 jobs:
   inspect-production-worker:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: e1a30fc9ef497fda1d34f4ab3dc1da45
       WORKER: soridraw-media
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install existing Worker toolchain
+        working-directory: cloudflare/media-worker
+        run: npm install --no-audit --no-fund
+      - name: Existing Production dry-run and live read-only smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          node .deploy/release-media-worker-runtime.mjs production verify
       - name: Inspect immutable active version and app380 projection fields (GET only)
         shell: bash
         run: |

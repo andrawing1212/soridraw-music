@@ -31,5 +31,6 @@ export default function LyricLanguageAddCard({ options, sourceLabel, disabled, o
         {choice?.value === 'ko' ? '한글 추가 생성' : '외국어 추가 생성'}
       </button>
     </div>
+    <p className="text-center text-xs text-[var(--text-secondary,#aaa)]">생성 버튼을 누르는 순간 기준 확정</p>
   </div>;
 }

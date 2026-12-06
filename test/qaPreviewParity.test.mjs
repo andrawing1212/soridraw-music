@@ -312,20 +312,34 @@ test('notification follow uses the shared five-second queue before sending its m
   const panel = source('src/components/studio/NotificationPanel.tsx');
   const handler = sliceBetween(panel, '  const follow =', '  const playSong =');
   const batch = source('src/services/exploreFollowBatchService380.ts').replace(/^export /gm, '');
+  const explore = sliceBetween(source('src/pages/ExplorePage.tsx'),
+    'const computeFollowTargetDisplay525 =', '\nconst safeCount =');
   const user = { uid: 'viewer' };
   const auth = { currentUser: user };
   const timers = new Map();
   const stored = new Map();
   const sends = [];
+  const reads = [];
   let now = 1000;
   let timerId = 0;
-  const follow = runInNewContext(transpile(batch + '\n' + handler) + '\nfollow;', {
+  const [follow, readPending, readDisplayCount] = runInNewContext(
+    transpile([batch, handler, explore].join('\n')) + '\n[follow, readPendingExploreFollowIntents380, readPendingTargetFollowerCount525];', {
     auth,
     uid: user.uid,
     followBusy: null,
     followed: {},
     isPreviewSample: () => false,
-    readCachedExplorePublicProfileFirstView684: () => null,
+    readCachedExplorePublicProfileFirstView684: target => target === 'unverified'
+      ? { profile: { uid: target, followerCount: 0, followingCount: 0 } } : null,
+    readExploreFollowMembership379: (_viewer, target) => target === 'warm' ? false : null,
+    readExploreFollowingExactCount379: () => null,
+    readExploreProfileConnectionExactCount379: (target, direction) => target === 'warm'
+      ? direction === 'followers' ? 10 : 6 : null,
+    getExploreFollowState: async (actor, target, forceServer) => {
+      reads.push([actor.uid, target, forceServer]);
+      return { isFollowing: target === 'already', followerCount: 67, followingCount: 4,
+        countVerified661: target !== 'unverified' };
+    },
     setFollowBusy: () => {},
     setFollowed: () => {},
     setNotice: () => {},
@@ -354,13 +368,23 @@ test('notification follow uses the shared five-second queue before sending its m
     }
     await new Promise(resolve => setImmediate(resolve));
   };
-  follow({ actorUid: 'target', actorName: 'Artist' });
+  await follow({ actorUid: 'target', actorName: 'Artist' });
+  assert.deepEqual(reads, [['viewer', 'target', true]]);
+  assert.equal(readPending('viewer')[0].baseTargetFollowerCount, 67);
+  assert.equal(readDisplayCount('viewer', 'target'), 68);
   assert.equal(sends.length, 0);
   await tick(4999);
   assert.equal(sends.length, 0);
   await tick(1);
   assert.deepEqual(sends, [['viewer', 'target', true]]);
-  follow({ actorUid: 'other', actorName: 'Other' });
+  await follow({ actorUid: 'already', actorName: 'Already followed' });
+  await follow({ actorUid: 'unverified', actorName: 'Unverified' });
+  assert.equal(readPending('viewer').length, 0);
+  assert.equal(sends.length, 1);
+
+  await follow({ actorUid: 'warm', actorName: 'Cached' });
+  assert.equal(reads.length, 3);
+  assert.equal(readDisplayCount('viewer', 'warm'), 11);
   auth.currentUser = { uid: 'different' };
   await tick(5000);
   assert.equal(sends.length, 1);

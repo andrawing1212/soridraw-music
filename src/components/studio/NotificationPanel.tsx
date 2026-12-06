@@ -4,8 +4,11 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Bell, Check, ChevronRight, Heart, Mail, Megaphone, Music2, Settings2, UserRoundPlus, X } from 'lucide-react';
 import { auth } from '../../firebase';
 import { useGlobalPlayerControls } from '../../contexts/GlobalPlayerContext';
-import { setExploreFollow } from '../../services/exploreSocialService';
-import { queueExploreFollowFinalState380 } from '../../services/exploreFollowBatchService380';
+import {
+  getExploreFollowState, readExploreFollowMembership379, readExploreFollowingExactCount379,
+  readExploreProfileConnectionExactCount379, setExploreFollow,
+} from '../../services/exploreSocialService';
+import { queueExploreFollowFinalState380, readPendingExploreFollowIntents380 } from '../../services/exploreFollowBatchService380';
 import {
   NOTIFICATION_EXAMPLE_ROWS, NOTIFICATION_PREFERENCES_DEFAULT,
   isNotificationVisualPreview, collapseRepeatedFollowNoticesByActor554, readNotificationMasterEnabled,
@@ -533,13 +536,19 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     const actorUid = String(row.actorUid || '').trim();
     if (actorUid) closeAndNavigate('/explore?profile=' + encodeURIComponent(actorUid));
   };
-  const follow = (row: InboxNotification) => {
+  const follow = async (row: InboxNotification) => {
     const user = auth.currentUser;
     const targetUid = row.actorUid?.trim();
     if (isPreviewSample(row) || !user || user.uid !== uid || !targetUid || targetUid === uid ||
         followBusy || followed[targetUid]) return;
     const target = readCachedExplorePublicProfileFirstView684(targetUid)?.profile;
-    const viewer = readCachedExplorePublicProfileFirstView684(uid)?.profile;
+    const pending = readPendingExploreFollowIntents380(uid).find(intent => intent.targetUid === targetUid);
+    if (pending?.desiredFollowing) return;
+    const localFollowing = readExploreFollowMembership379(uid, targetUid);
+    if (localFollowing === true && !pending) {
+      setFollowed(previous => ({ ...previous, [targetUid]: true }));
+      return;
+    }
     const targetProfile = {
       uid: targetUid,
       nickname: target?.nickname || row.actorName,
@@ -548,14 +557,50 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     };
     setFollowBusy(targetUid);
     setNotice('');
+    const followerCount = readExploreProfileConnectionExactCount379(targetUid, 'followers');
+    const followingCount = readExploreProfileConnectionExactCount379(targetUid, 'following');
+    const baseActorFollowingCount = readExploreFollowingExactCount379(uid);
+    let base = pending ?? (localFollowing !== null && followerCount !== null && followingCount !== null
+      ? {
+          baseFollowing: localFollowing,
+          baseTargetFollowerCount: followerCount,
+          baseTargetFollowingCount: followingCount,
+          baseActorFollowingCount,
+        }
+      : null);
+    const reportFailure = () => {
+      if (auth.currentUser !== user) return;
+      setFollowBusy(null);
+      setNotice('팔로우를 처리하지 못했습니다. 프로필에서 다시 시도해 주세요.');
+    };
+    if (!base) {
+      // Explore uses the outbox base to render counts during navigation and reload.
+      const verified = await getExploreFollowState(user, targetUid, true).catch(() => null);
+      if (auth.currentUser !== user) return;
+      if (verified?.countVerified661 !== true) {
+        reportFailure();
+        return;
+      }
+      base = {
+        baseFollowing: verified.isFollowing,
+        baseTargetFollowerCount: verified.followerCount,
+        baseTargetFollowingCount: verified.followingCount,
+        baseActorFollowingCount,
+      };
+    }
+    if (base.baseFollowing && !pending) {
+      setFollowed(previous => ({ ...previous, [targetUid]: true }));
+      setFollowBusy(null);
+      return;
+    }
     queueExploreFollowFinalState380({
       viewerUid: uid,
       targetUid,
       desiredFollowing: true,
-      baseFollowing: false,
-      baseTargetFollowerCount: target?.followerCount ?? 0,
-      baseTargetFollowingCount: target?.followingCount ?? 0,
-      baseActorFollowingCount: viewer?.followingCount ?? null,
+      baseFollowing: base.baseFollowing,
+      baseTargetFollowerCount: base.baseTargetFollowerCount,
+      baseTargetFollowingCount: base.baseTargetFollowingCount,
+      baseActorFollowingCount: base.baseActorFollowingCount,
       targetProfile,
       commit: (following) => auth.currentUser === user
         ? setExploreFollow(user, targetUid, following, targetProfile)
@@ -567,9 +612,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
         if (auth.currentUser !== user) return;
         setFollowed((previous) => ({ ...previous, [targetUid]: result.isFollowing }));
       },
-      onError: () => {
-        if (auth.currentUser === user) setNotice('팔로우를 처리하지 못했습니다. 프로필에서 다시 시도해 주세요.');
-      },
+      onError: reportFailure,
     });
   };
   const playSong = (row: InboxNotification) => {
@@ -745,7 +788,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
               ) : row.category === 'follow' ? (
                 <button type="button" className="soridraw-notification-follow"
                   disabled={isPreviewSample(row) || !row.actorUid || row.actorUid === uid || followed[row.actorUid] || Boolean(followBusy)}
-                  onClick={() => follow(row)}>
+                  onClick={() => void follow(row)}>
                   {row.actorUid && followed[row.actorUid] ? '팔로잉' : '팔로우'}
                 </button>
               ) : row.category==='complete' ? (

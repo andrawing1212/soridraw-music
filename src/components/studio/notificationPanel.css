@@ -56,7 +56,8 @@
 .soridraw-notification-tab.is-active{
   background:#424245;color:#f7f7f8;
 }
-.soridraw-notification-tab:hover:not(.is-active){background:#323235;color:#ededf0}
+.soridraw-notification-tab:disabled{opacity:.55;cursor:default}
+.soridraw-notification-tab:hover:not(.is-active):not(:disabled){background:#323235;color:#ededf0}
 .soridraw-notification-tab:focus-visible{
   outline:2px solid #f4f4f5;outline-offset:2px;
 }

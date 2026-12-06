@@ -296,6 +296,76 @@ test('inbox checks release host, only GETs on open, reuses rapid reopen and isol
   assert.equal(calls[3][2], 'Bearer next');
 });
 
+test('notification focus stays on the panel and returns to its trigger on close', () => {
+  const panel = source('src/components/studio/NotificationPanel.tsx');
+  assert.match(panel, /if \(open\) closeButtonRef\.current\?\.focus\(\)/);
+  assert.match(panel, /if \(selectedMessage\) detailCloseRef\.current\?\.focus\(\)/);
+  const escape = sliceBetween(panel, '    const onKeyDown =', "    document.addEventListener('mousedown'");
+  assert.match(escape, /onClose\(\);\s*anchorRef\.current\?\.focus\(\)/);
+  assert.match(panel, /ref=\{closeButtonRef\} onClick=\{\(\) => \{ onClose\(\); anchorRef\.current\?\.focus\(\); \}\}/);
+  const css = source('src/components/studio/notificationPanel.css');
+  assert.match(css, /\.soridraw-notification-tab:disabled\{/);
+  assert.match(css, /\.soridraw-notification-tab:hover:not\(\.is-active\):not\(:disabled\)\{/);
+});
+
+test('notification follow uses the shared five-second queue before sending its mutation', async () => {
+  const panel = source('src/components/studio/NotificationPanel.tsx');
+  const handler = sliceBetween(panel, '  const follow =', '  const playSong =');
+  const batch = source('src/services/exploreFollowBatchService380.ts').replace(/^export /gm, '');
+  const user = { uid: 'viewer' };
+  const auth = { currentUser: user };
+  const timers = new Map();
+  const stored = new Map();
+  const sends = [];
+  let now = 1000;
+  let timerId = 0;
+  const follow = runInNewContext(transpile(batch + '\n' + handler) + '\nfollow;', {
+    auth,
+    uid: user.uid,
+    followBusy: null,
+    followed: {},
+    isPreviewSample: () => false,
+    readCachedExplorePublicProfileFirstView684: () => null,
+    setFollowBusy: () => {},
+    setFollowed: () => {},
+    setNotice: () => {},
+    setExploreFollow: async (actor, target, following) => {
+      sends.push([actor.uid, target, following]);
+      return { isFollowing: following, followerCount: 1, followingCount: 0 };
+    },
+    Date: { now: () => now },
+    localStorage: {
+      getItem: key => stored.get(key) ?? null,
+      setItem: (key, value) => stored.set(key, value),
+      removeItem: key => stored.delete(key),
+    },
+    setTimeout: (callback, delay) => {
+      timers.set(++timerId, { callback, due: now + delay });
+      return timerId;
+    },
+    clearTimeout: id => timers.delete(id),
+  });
+  const tick = async (ms) => {
+    now += ms;
+    for (const [id, timer] of timers) {
+      if (timer.due > now) continue;
+      timers.delete(id);
+      timer.callback();
+    }
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  follow({ actorUid: 'target', actorName: 'Artist' });
+  assert.equal(sends.length, 0);
+  await tick(4999);
+  assert.equal(sends.length, 0);
+  await tick(1);
+  assert.deepEqual(sends, [['viewer', 'target', true]]);
+  follow({ actorUid: 'other', actorName: 'Other' });
+  auth.currentUser = { uid: 'different' };
+  await tick(5000);
+  assert.equal(sends.length, 1);
+});
+
 test('Studio split uses 50/50 when no split preference is stored', () => {
   const code = source('src/components/studio/LiteStudioSplitWorkspace.tsx');
   const consts = sliceBetween(code, 'const WIDE_STORAGE_KEY', '\nconst getSplitProfile');

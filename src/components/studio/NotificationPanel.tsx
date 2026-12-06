@@ -5,6 +5,7 @@ import { Bell, Check, ChevronRight, Heart, Mail, Megaphone, Music2, Settings2, U
 import { auth } from '../../firebase';
 import { useGlobalPlayerControls } from '../../contexts/GlobalPlayerContext';
 import { setExploreFollow } from '../../services/exploreSocialService';
+import { queueExploreFollowFinalState380 } from '../../services/exploreFollowBatchService380';
 import {
   NOTIFICATION_EXAMPLE_ROWS, NOTIFICATION_PREFERENCES_DEFAULT,
   isNotificationVisualPreview, collapseRepeatedFollowNoticesByActor554, readNotificationMasterEnabled,
@@ -270,6 +271,11 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   }, [open]);
 
   useEffect(() => {
+    setFollowBusy(null);
+    setFollowed({});
+  }, [uid]);
+
+  useEffect(() => {
     if (selectedMessage) detailCloseRef.current?.focus();
   }, [selectedMessage]);
 
@@ -527,17 +533,44 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     const actorUid = String(row.actorUid || '').trim();
     if (actorUid) closeAndNavigate('/explore?profile=' + encodeURIComponent(actorUid));
   };
-  const follow = async (row: InboxNotification) => {
-    if ((visualExample && isPreviewSample(row)) || !row.actorUid || !auth.currentUser ||
-        row.actorUid === auth.currentUser.uid || followBusy) return;
-    setFollowBusy(row.actorUid);
+  const follow = (row: InboxNotification) => {
+    const user = auth.currentUser;
+    const targetUid = row.actorUid?.trim();
+    if (isPreviewSample(row) || !user || user.uid !== uid || !targetUid || targetUid === uid ||
+        followBusy || followed[targetUid]) return;
+    const target = readCachedExplorePublicProfileFirstView684(targetUid)?.profile;
+    const viewer = readCachedExplorePublicProfileFirstView684(uid)?.profile;
+    const targetProfile = {
+      uid: targetUid,
+      nickname: target?.nickname || row.actorName,
+      avatarUrl: target?.avatarUrl || '',
+      handle: target?.handle || '',
+    };
+    setFollowBusy(targetUid);
     setNotice('');
-    try {
-      const result = await setExploreFollow(auth.currentUser, row.actorUid, true);
-      if (result.isFollowing) setFollowed((previous) => ({ ...previous, [row.actorUid!]: true }));
-    } catch {
-      setNotice('팔로우를 처리하지 못했습니다. 프로필에서 다시 시도해 주세요.');
-    } finally { setFollowBusy(null); }
+    queueExploreFollowFinalState380({
+      viewerUid: uid,
+      targetUid,
+      desiredFollowing: true,
+      baseFollowing: false,
+      baseTargetFollowerCount: target?.followerCount ?? 0,
+      baseTargetFollowingCount: target?.followingCount ?? 0,
+      baseActorFollowingCount: viewer?.followingCount ?? null,
+      targetProfile,
+      commit: (following) => auth.currentUser === user
+        ? setExploreFollow(user, targetUid, following, targetProfile)
+        : Promise.reject(new Error('NOTIFICATION_FOLLOW_ACCOUNT_CHANGED')),
+      onBusy: (busy) => {
+        if (!busy && auth.currentUser === user) setFollowBusy(null);
+      },
+      onSettled: ({ result }) => {
+        if (auth.currentUser !== user) return;
+        setFollowed((previous) => ({ ...previous, [targetUid]: result.isFollowing }));
+      },
+      onError: () => {
+        if (auth.currentUser === user) setNotice('팔로우를 처리하지 못했습니다. 프로필에서 다시 시도해 주세요.');
+      },
+    });
   };
   const playSong = (row: InboxNotification) => {
     if (row.category==='complete'||isPreviewSample(row) || auth.currentUser?.uid !== uid) return;
@@ -711,8 +744,8 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
                 </button>
               ) : row.category === 'follow' ? (
                 <button type="button" className="soridraw-notification-follow"
-                  disabled={(visualExample && isPreviewSample(row)) || !row.actorUid || followed[row.actorUid] || followBusy === row.actorUid}
-                  onClick={() => void follow(row)}>
+                  disabled={isPreviewSample(row) || !row.actorUid || row.actorUid === uid || followed[row.actorUid] || Boolean(followBusy)}
+                  onClick={() => follow(row)}>
                   {row.actorUid && followed[row.actorUid] ? '팔로잉' : '팔로우'}
                 </button>
               ) : row.category==='complete' ? (

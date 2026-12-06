@@ -10,7 +10,7 @@ import {
   Search, Filter, PlayCircle, MoreVertical, Download, 
   Share2, Star, Trash2, Info, ChevronRight, ChevronDown, X, Play,
   Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Volume2, VolumeX,
-  Twitter, Facebook, Mail, Link, Copy, Send, MessageCircle, Edit2, Heart, FolderOutput, Globe2, Plus, Check, CheckSquare, Square, ListChecks, Palette, Lock
+  Link, Copy, Edit2, Heart, FolderOutput, Globe2, Plus, Check, CheckSquare, Square, ListChecks, Palette, Lock
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { collection, query, collectionGroup, where, getDocs, doc, getDoc, getDocFromServer, updateDoc, setDoc, serverTimestamp, orderBy, limit, startAfter, writeBatch } from '../lib/firestoreMeasured';
@@ -1486,6 +1486,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [playlistConfirmAction, setPlaylistConfirmAction] = useState<PlaylistConfirmAction | null>(null);
   const [isPlaylistConfirming, setIsPlaylistConfirming] = useState(false);
   const [bulkShareModalOpen, setBulkShareModalOpen] = useState(false);
+  const [libraryShareBusy, setLibraryShareBusy] = useState(false);
+  const libraryShareBusyRef = useRef(false);
+  const bulkShareLinkRef = useRef<{ selection: string; url: string } | null>(null);
   const [bulkMoveModalOpen, setBulkMoveModalOpen] = useState(false);
   const [moveSourceId, setMoveSourceId] = useState<string | null>(null);
   const [moveTargetIds, setMoveTargetIds] = useState<string[]>([]);
@@ -3984,7 +3987,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     await runDownload(url, title);
   };
 
-  const [sharePopupInfo, setSharePopupInfo] = useState<{ group: any, item: any, idx?: number, mode: 'default' | 'pc-panel' } | null>(null);
+  const [sharePopupInfo, setSharePopupInfo] = useState<{ group: any, item: any, idx?: number } | null>(null);
   const [shareToastInfo, setShareToastInfo] = useState<string | null>(null);
 
   const canManageSharePrivacy = (info: typeof sharePopupInfo) => {
@@ -4591,7 +4594,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
 
   const handleShare = (group: any, item: any, idx: number) => {
-    setSharePopupInfo({ group, item, idx, mode: 'default' });
+    setSharePopupInfo({ group, item, idx });
   };
 
   const getSharePageUrl = (group?: any, idx?: number) => {
@@ -4661,10 +4664,41 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
   };
 
-  const handlePublicShare = async () => {
+  const deliverLibraryShareLink = async (method: 'copy' | 'share', title: string, url: string) => {
+    if (method === 'share' && navigator.share) {
+      try {
+        await navigator.share({ title, url });
+        return true;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') return false;
+      }
+    }
+    await navigator.clipboard.writeText(url);
+    showToast('공유 링크가 복사되었습니다.');
+    return true;
+  };
+
+  const runLibraryShareAction = async (action: () => Promise<boolean | void>) => {
+    if (libraryShareBusyRef.current) return;
+    libraryShareBusyRef.current = true;
+    setLibraryShareBusy(true);
+    let close = false;
+    try {
+      close = await action() === true;
+    } catch (error) {
+      console.error('Library share action failed:', error);
+      showToast('공유 처리 중 오류가 발생했습니다.');
+    } finally {
+      libraryShareBusyRef.current = false;
+      setLibraryShareBusy(false);
+    }
+    if (close) closeModal();
+  };
+
+  const handlePublicShare = async (method: 'copy' | 'share') => {
     if (!sharePopupInfo) return;
     const { group, item, idx } = sharePopupInfo;
-    try {
+    await runLibraryShareAction(async () => {
       if (user) {
         if (!group.isPlaylistItem) {
           const trackRef = doc(db, 'suno_tracks', user.uid, 'tracks', group.id);
@@ -4715,35 +4749,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       const shareUrl = getSharePageUrl(group, idx);
       const title = item?.title || item?.name || group.title || 'SORIDRAW Music';
 
-      try {
-        if (navigator.share) {
-          await navigator.share({
-            title,
-            text: '공유 음악 재생하기🎵',
-            url: shareUrl,
-          });
-          closeModal();
-          return;
-        }
-
-        await navigator.clipboard.writeText(shareUrl);
-        showToast("공유 링크가 복사되었습니다.");
-        closeModal();
-      } catch (e: any) {
-        if (e?.name === 'AbortError') return;
-        console.error('Native share failed:', e);
-        try {
-          await navigator.clipboard.writeText(shareUrl);
-          showToast("공유 링크가 복사되었습니다.");
-          closeModal();
-        } catch {
-          showToast("공유에 실패했습니다.");
-        }
-      }
-    } catch (e) {
-      console.error(e);
-      showToast('공유 처리 중 오류가 발생했습니다.');
-    }
+      return deliverLibraryShareLink(method, title, shareUrl);
+    });
   };
 
   const handlePublicStatus = async () => {
@@ -4835,72 +4842,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       showToast('비공개 전환 중 오류가 발생했습니다.');
     }
   };
-
-  const handlePlatformShare = async (platform: string) => {
-    if (!sharePopupInfo) return;
-    const { group, item, idx } = sharePopupInfo;
-    const shareUrl = getSharePageUrl(group, idx);
-    const title = item?.title || item?.name || group.title || 'SORIDRAW Music';
-
-    try {
-      if (platform === 'copy') {
-        if (navigator.share) {
-          try {
-            await navigator.share({
-              title,
-              text: '공유 음악 재생하기🎵',
-              url: shareUrl,
-            });
-          } catch (e: any) {
-            if (e?.name === 'AbortError') return;
-            await navigator.clipboard.writeText(shareUrl);
-            showToast("공유 링크가 복사되었습니다.");
-          }
-        } else {
-          await navigator.clipboard.writeText(shareUrl);
-          showToast("공유 링크가 복사되었습니다.");
-        }
-      } else if (platform === 'email') {
-        window.location.href = `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(shareUrl)}`;
-      } else if (platform === 'facebook') {
-        window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, '_blank');
-      } else if (platform === 'twitter') {
-        window.open(`https://twitter.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(shareUrl)}`, '_blank');
-      } else if (platform === 'telegram') {
-        window.open(`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(title)}`, '_blank');
-      } else if (platform === 'kakao' || platform === 'kakao_me') {
-        const kakao = (window as any).Kakao;
-        if (kakao && kakao.isInitialized()) {
-          try {
-            kakao.Share.sendDefault({
-              objectType: 'feed',
-              content: {
-                title: title,
-                description: '공유 음악 재생하기🎵',
-                imageUrl: getImageUrl(item, group) || 'https://soridraw-music.vercel.app/og-image.png',
-                link: {
-                  mobileWebUrl: shareUrl,
-                  webUrl: shareUrl,
-                },
-              },
-            });
-          } catch (e) {
-            console.error("Kakao share failed", e);
-            showToast("카카오톡 공유에 실패했습니다.");
-          }
-        } else {
-          showToast("카카오톡 SDK가 초기화되지 않았습니다.");
-        }
-      } else {
-        await navigator.clipboard.writeText(shareUrl);
-        showToast("링크가 복사되었습니다. 원하는 앱에 붙여넣어 공유해주세요.");
-      }
-    } catch(e) {
-      console.error("Platform share failed:", e);
-      showToast("공유 실패");
-    }
-  };
-
 
   const resolveSunoAppliedKeywords = (...sources: any[]) => {
     for (const source of sources) {
@@ -5600,37 +5541,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
   };
 
-  const handleBulkAllLinkShare = async () => {
-    if (selectedTrackCount === 0) return;
-
-    try {
-      const shareUrl = await createBulkSharePage();
-      const title = `SORIDRAW 선택한 ${selectedTrackCount}곡`;
-      const text = `SORIDRAW에서 선택한 ${selectedTrackCount}곡을 한 페이지로 공유합니다.`;
-
-      if (navigator.share) {
-        try {
-          await navigator.share({
-            title,
-            text,
-            url: shareUrl,
-          });
-        } catch (e: any) {
-          if (e?.name === 'AbortError') return;
-          await navigator.clipboard.writeText(`${title}\n${shareUrl}`);
-          showToast('공유 링크가 복사되었습니다.');
-        }
-      } else {
-        await navigator.clipboard.writeText(`${title}\n${shareUrl}`);
-        showToast('공유 링크가 복사되었습니다.');
-      }
-
-      setBulkShareModalOpen(false);
-      setBulkMenuState(null);
-    } catch (e) {
-      console.error(e);
-      showToast('선택한 곡 링크 공유에 실패했습니다.');
-    }
+  const handleBulkLinkAction = async (method: 'copy' | 'share') => {
+    if (!user || !selectedTrackCount || selectedTrackList.some(isUnavailableSharedSelection)) return;
+    const selection = JSON.stringify([user.uid, ...selectedTrackList.map(item => item.key)]);
+    await runLibraryShareAction(async () => {
+      const cached = bulkShareLinkRef.current;
+      const url = cached?.selection === selection ? cached.url : await createBulkSharePage();
+      bulkShareLinkRef.current = { selection, url };
+      return deliverLibraryShareLink(method, 'SORIDRAW 선택한 ' + selectedTrackCount + '곡', url);
+    });
   };
 
   const handleBulkPrivateShare = async () => {
@@ -5956,7 +5875,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen || !!bulkMoveModalOpen;
 
   const closeModal = () => {
-    if (playlistSaveBusyRef.current) return;
+    if (playlistSaveBusyRef.current || libraryShareBusyRef.current) return;
+    bulkShareLinkRef.current = null;
     modalHistoryPushedRef.current = false;
     setSharePopupInfo(null);
     setShowDetails(null);
@@ -8145,7 +8065,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                                   e.stopPropagation(); 
                                   if (isUnavailable) return;
                                   const fakeItem = { ...item, id: item.sourceId, trackId: item.sourceId, duration: item.duration, audio_url: item.audioUrl, image_url: item.imageUrl, ownerNickname: item.ownerNickname, creatorNickname: item.creatorNickname, creatorDisplayId: getPlaylistItemCreatorName(item), ownerEmail: item.ownerEmail, creatorEmail: item.creatorEmail, isPlaylistItem: true };
-                                  setSharePopupInfo({ group: fakeItem, item: fakeItem, idx: undefined, mode: 'default' });
+                                  setSharePopupInfo({ group: fakeItem, item: fakeItem, idx: undefined });
                                   setActivePlaylistItemMenu(null); 
                                 }}
                                 className={isUnavailable ? blockedPlaylistActionClass : normalPlaylistActionClass}
@@ -8238,108 +8158,72 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      {/* Share Modal */}
-      <AnimatePresence>
-        {sharePopupInfo && (
-          <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/25" onClick={closeModal}>
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-sm bg-[#1a1a1a] border border-black/20 rounded-2xl p-6 shadow-2xl relative overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <div className="text-center mb-6">
-                <h2 className="text-xl font-black tracking-tight text-white mb-1">공유 설정</h2>
-                <p className="text-xs text-white/40 font-medium lowercase">공유할 방법을 선택해주세요.</p>
-              </div>
-              
-              {sharePopupInfo.mode === 'default' ? (
-                <div className="space-y-6">
-                  <button
-                    onClick={handlePublicShare}
-                    className="w-full py-4 bg-[#A98BFF] text-white rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-[#A98BFF]/90 transition-all shadow-lg shadow-[#A98BFF]/18"
-                  >
-                    <Share2 className="w-5 h-5" /> 링크 공유하기
-                  </button>
-                  
-                  {canManageSharePrivacy(sharePopupInfo) && (
-                    <div className="pt-4 border-t border-black/15">
-                      <div className="text-[10px] text-white/30 mb-3 font-bold uppercase tracking-widest text-center">공개 범위 설정</div>
-                      <div className="flex gap-2">
-                        {[
-                          { id: 'public', label: '공개', active: sharePopupInfo.group?.isPublic, action: handlePublicStatus, color: 'green' },
-                          { id: 'private', label: '비공개', active: !sharePopupInfo.group?.isPublic, action: handlePrivateShare, color: 'red' }
-                        ].map(btn => (
-                          <button
-                            key={btn.id}
-                            onClick={btn.action}
-                            className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all border ${
-                              btn.active 
-                                ? btn.color === 'green' ? 'bg-green-500/10 text-green-400 border-green-500/30' : 'bg-red-500/10 text-red-400 border-red-500/30'
-                                : 'bg-white/5 text-white/40 border-black/15 hover:bg-white/10 hover:text-white'
-                            }`}
-                          >
-                            {btn.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  <button
-                    onClick={() => handlePlatformShare('copy')}
-                    className="w-full py-4 bg-white text-black rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-white/90 transition-all shadow-lg"
-                  >
-                    <Share2 className="w-5 h-5" /> 공유하기
-                  </button>
-
-                  <div className="grid grid-cols-4 gap-y-6 gap-x-2">
-                    {[
-                      { id: 'kakao', label: '카카오톡', icon: MessageCircle, bgColor: 'bg-[#FEE500]', iconColor: 'text-[#3C1E1E]', disabled: !(window as any).Kakao?.isInitialized() },
-                      { id: 'email', label: '이메일', icon: Mail, bgColor: 'bg-white/10', iconColor: 'text-white' },
-                      { id: 'facebook', label: 'Facebook', icon: Facebook, bgColor: 'bg-[#1877F2]', iconColor: 'text-white' },
-                      { id: 'twitter', label: 'X (Twitter)', icon: Twitter, bgColor: 'bg-black border border-white/20', iconColor: 'text-white' },
-                      { id: 'telegram', label: '텔레그램', icon: Send, bgColor: 'bg-[#0088cc]', iconColor: 'text-white' },
-                    ].map(platform => (
-                      <button
-                        key={platform.id}
-                        disabled={platform.disabled}
-                        onClick={() => handlePlatformShare(platform.id)}
-                        className={`flex flex-col items-center gap-2 group transition-opacity ${platform.disabled ? 'opacity-30 cursor-not-allowed' : 'opacity-100'}`}
-                      >
-                        <div className={`w-12 h-12 rounded-xl ${platform.bgColor} flex items-center justify-center transition-all group-hover:scale-110 shadow-lg`}>
-                          <platform.icon className={`w-6 h-6 ${platform.iconColor}`} />
-                        </div>
-                        <span className="text-[10px] font-bold text-white/50 group-hover:text-white transition-colors text-center">
-                          {platform.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    onClick={() => setSharePopupInfo(prev => prev ? { ...prev, mode: 'default' } : null)}
-                    className="w-full py-3 text-xs text-white/50 hover:text-white transition-all font-bold tracking-tight"
-                  >
-                    기본 설정으로 돌아가기
-                  </button>
-                </div>
+      {(sharePopupInfo || (bulkShareModalOpen && multiSelectMode)) && createPortal(
+        <div data-selection-keep="true" data-floating-menu="true"
+          className="fixed inset-0 z-[240] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (event.target === event.currentTarget) closeModal();
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-labelledby="library-share-title" aria-busy={libraryShareBusy}
+            className="relative w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+          >
+            <button type="button" aria-label="공유창 닫기" onClick={closeModal} disabled={libraryShareBusy}
+              className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 transition-all hover:text-white disabled:opacity-50">
+              <X className="h-4 w-4" />
+            </button>
+            <div className="mb-6 text-center">
+              <h2 id="library-share-title" className="mb-1 text-xl font-black tracking-tight">공유 링크</h2>
+              <p className="text-xs font-medium text-white/40">
+                {sharePopupInfo ? '링크 복사 또는 링크 공유를 선택해주세요.' : '선택한 곡의 링크 복사 또는 링크 공유를 선택해주세요.'}
+              </p>
+              {sharePopupInfo && canManageSharePrivacy(sharePopupInfo) && !sharePopupInfo.group?.isPublic && (
+                <p className="mt-2 text-xs text-white/65">링크를 만들면 곡이 공개됩니다.</p>
               )}
-              
-              <button
-                onClick={closeModal}
-                className="w-full py-3 text-white/20 text-[10px] font-black uppercase tracking-widest hover:text-white/60 transition-all mt-4"
-              >
+            </div>
+            <div className="space-y-3">
+              {(['copy', 'share'] as const).map(method => (
+                <button key={method} type="button" disabled={libraryShareBusy}
+                  onClick={() => {
+                    if (sharePopupInfo) void handlePublicShare(method);
+                    else void handleBulkLinkAction(method);
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#444447] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:opacity-50">
+                  {method === 'copy' ? <Copy className="h-5 w-5" /> : <Share2 className="h-5 w-5" />}
+                  {method === 'copy' ? '링크 복사' : '링크 공유'}
+                </button>
+              ))}
+              {(sharePopupInfo ? canManageSharePrivacy(sharePopupInfo)
+                : !isSharedView && libraryViewMode !== 'sharedPlaylist' && canBulkManageSharePrivacy()) && (
+                <details className="rounded-xl bg-white/[0.04] p-3 text-xs">
+                  <summary className="cursor-pointer font-bold text-white/70">공개 범위 설정</summary>
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" disabled={libraryShareBusy}
+                      aria-pressed={sharePopupInfo ? !!sharePopupInfo.group?.isPublic : undefined}
+                      className="flex-1 rounded-lg bg-white/[0.07] py-2 font-bold hover:bg-white/10 disabled:opacity-50"
+                      onClick={() => { void runLibraryShareAction(sharePopupInfo ? handlePublicStatus : handleBulkAllPublic); }}>
+                      {sharePopupInfo ? '공개' : '모두 공개'}
+                    </button>
+                    <button type="button" disabled={libraryShareBusy}
+                      aria-pressed={sharePopupInfo ? !sharePopupInfo.group?.isPublic : undefined}
+                      className="flex-1 rounded-lg bg-white/[0.07] py-2 font-bold hover:bg-white/10 disabled:opacity-50"
+                      onClick={() => { void runLibraryShareAction(sharePopupInfo ? handlePrivateShare : handleBulkPrivateShare); }}>
+                      {sharePopupInfo ? '비공개' : '모두 비공개'}
+                    </button>
+                  </div>
+                </details>
+              )}
+              <button type="button" onClick={closeModal} disabled={libraryShareBusy}
+                className="w-full rounded-xl bg-white/[0.07] py-3 text-xs font-bold text-white/75 transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50">
                 닫기
               </button>
-            </motion.div>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>,
+        document.body
+      )}
 
       <AnimatePresence>
         {multiSelectMode && selectedTrackCount > 0 && !bulkMoveModalOpen && !bulkShareModalOpen && (
@@ -8582,58 +8466,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               )}
             </motion.div>
           </>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {bulkShareModalOpen && multiSelectMode && (
-          <div className="fixed inset-0 z-[220] flex items-center justify-center p-4 bg-black/25" onClick={() => setBulkShareModalOpen(false)}>
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-sm bg-[#1a1a1a] border border-black/20 rounded-2xl p-6 shadow-2xl relative overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="text-center mb-6">
-                <h2 className="text-xl font-black tracking-tight text-white mb-1">선택한 곡 공유</h2>
-                <p className="text-xs text-white/40 font-medium">선택한 {selectedTrackCount}곡에 적용할 공유 방식을 선택해주세요.</p>
-              </div>
-
-              <div className="space-y-3">
-                {!isSharedView && libraryViewMode !== 'sharedPlaylist' && canBulkManageSharePrivacy() && (
-                  <>
-                    <button
-                      onClick={handleBulkAllPublic}
-                      className="w-full py-4 bg-[#A98BFF] text-white rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-[#A98BFF]/90 transition-all shadow-lg shadow-[#A98BFF]/18"
-                    >
-                      <Globe2 className="w-5 h-5" /> All 공개
-                    </button>
-                    <button
-                      onClick={handleBulkPrivateShare}
-                      className="w-full py-4 bg-white/5 text-white rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-white/10 transition-all border border-black/20"
-                    >
-                      <X className="w-5 h-5" /> All 비공개
-                    </button>
-                  </>
-                )}
-
-                <button
-                  onClick={handleBulkAllLinkShare}
-                  className="w-full py-4 bg-white text-black rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-white/90 transition-all shadow-lg"
-                >
-                  <Share2 className="w-5 h-5" /> All 링크공유하기
-                </button>
-              </div>
-
-              <button
-                onClick={() => setBulkShareModalOpen(false)}
-                className="w-full py-3 text-white/20 text-[10px] font-black uppercase tracking-widest hover:text-white/60 transition-all mt-4"
-              >
-                닫기
-              </button>
-            </motion.div>
-          </div>
         )}
       </AnimatePresence>
 

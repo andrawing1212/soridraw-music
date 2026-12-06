@@ -1264,6 +1264,11 @@ export default function FavoritesPage({
   const [selectedSharedNoteFolderId, setSelectedSharedNoteFolderId] = useState('default');
   const [musicNoteFolderPicker, setMusicNoteFolderPicker] = useState<{ mode: MusicNoteFolderMode; songIds: string[] } | null>(null);
   const [musicNoteFolderCreateTitle, setMusicNoteFolderCreateTitle] = useState<string | null>(null);
+  const [musicNoteFolderTargetId, setMusicNoteFolderTargetId] = useState<string | null>(null);
+  const [musicNoteFolderTargetIds, setMusicNoteFolderTargetIds] = useState<string[]>([]);
+  const [musicNoteFolderInitialIds, setMusicNoteFolderInitialIds] = useState<string[]>([]);
+  const folderPickerBusyRef = useRef(false);
+  const [folderPickerBusy, setFolderPickerBusy] = useState(false);
   const [musicNoteFolderRenameArgs, setMusicNoteFolderRenameArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder; newTitle: string; isCreate?: boolean } | null>(null);
   const folderCreateBusyRef = useRef(false);
   const folderDeleteBusyRef = useRef(false);
@@ -2817,11 +2822,64 @@ updates: draft.updates,
     }
   };
 
+  const closeMusicNoteFolderPicker = () => {
+    if (folderPickerBusyRef.current) return;
+    if (window.history.state?.favoritesOverlay === 'folder-picker') {
+      window.history.back();
+    } else {
+      setMusicNoteFolderPicker(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!musicNoteFolderPicker) return;
+    window.history.pushState({ ...window.history.state, favoritesOverlay: 'folder-picker' }, '', window.location.href);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onBack = (event: PopStateEvent) => {
+      event.stopImmediatePropagation();
+      if (folderPickerBusyRef.current) {
+        window.history.pushState({ ...event.state, favoritesOverlay: 'folder-picker' }, '', window.location.href);
+        return;
+      }
+      setMusicNoteFolderPicker(null);
+      setMusicNoteFolderCreateTitle(null);
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      closeMusicNoteFolderPicker();
+    };
+    window.addEventListener('popstate', onBack, true);
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('popstate', onBack, true);
+      window.removeEventListener('keydown', onEscape);
+    };
+  }, [musicNoteFolderPicker]);
+
   const openMusicNoteFolderPicker = (songIds: string[], preferredMode?: MusicNoteFolderMode) => {
     const safeSongIds = Array.from(new Set(songIds.filter(Boolean)));
     if (safeSongIds.length === 0) return;
     const mode: MusicNoteFolderMode = preferredMode || (musicNoteViewMode === 'sharedNote' ? 'sharedNote' : 'myNote');
+    // All folders common to the selected canonical songs start checked. For
+    // a single song this is its exact existing shortcut set; no folder is
+    // prechecked for an unassigned original.
+    const source = favoritesStore.getFavorites();
+    const savedSets = safeSongIds.map((id) => {
+      const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
+        || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
+      return mode === 'myNote' ? getMyNoteFolderIdsFromSong(song) : [];
+    });
+    const existing = mode === 'myNote' && savedSets.length > 0
+      ? savedSets[0].filter(id => savedSets.every(ids => ids.includes(id)))
+      : [];
     setMusicNoteFolderPicker({ mode, songIds: safeSongIds });
+    setMusicNoteFolderTargetId(null);
+    setMusicNoteFolderTargetIds(existing);
+    setMusicNoteFolderInitialIds(existing);
     setMusicNoteFolderCreateTitle(null);
     setActiveFavoriteMenuId(null);
   };
@@ -2950,103 +3008,99 @@ updates: draft.updates,
     };
   };
 
-  // Adds one My Note folder shortcut to the selected originals (PREVIEW parity);
-  // existing memberships are kept. Server reads happen only for selected songs
-  // whose cached summary lacks the membership array, never on page entry.
-  const addSongsToMyNoteFolder = async (targetSongIds: string[], folderId: string, folders: MusicNoteFolder[]) => {
-    const uid = user?.uid;
-    if (!uid) return 0;
-    const source = favoritesStore.getFavorites();
-    const selectedSources = targetSongIds.map(id => {
-      const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
-        || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
-      if (!song || !getFavoriteDocumentId(song)) throw new Error('FOLDER_SOURCE_NOT_FOUND');
-      return song;
-    });
-    const exactSources: any[] = [];
-    for (let index = 0; index < selectedSources.length; index += 10) {
-      const group = selectedSources.slice(index, index + 10);
-      const hydrated = await Promise.all(group.map(async (song) => {
-        if (Array.isArray(song.noteFolderIds) || Array.isArray(song.musicNoteFolderIds)) return song;
-        const id = getFavoriteDocumentId(song);
-        const snap = await getDocFromServer(doc(db, 'favorites', id));
-        if (!snap.exists()) throw new Error('FOLDER_CANONICAL_MISSING');
-        const original = snap.data() as Record<string, any>;
-        if (String(original.uid || '') !== uid || isFavoriteSoftRemoved(original) || isFavoriteInTrash(original)) {
-          throw new Error('FOLDER_CANONICAL_OWNER_OR_STATE_MISMATCH');
-        }
-        return { ...song, ...original, id, firestoreId: id };
-      }));
-      exactSources.push(...hydrated);
-    }
-    if (auth.currentUser?.uid !== uid) throw new Error('FOLDER_ACCOUNT_CHANGED');
-    const patches = exactSources.flatMap((song) => {
-      const before = getMyNoteFolderIdsFromSong(song);
-      if (before.includes(folderId)) return [];
-      return [{ id: getFavoriteDocumentId(song), updates: buildMyNoteFolderMembershipPatch([...before, folderId], folders) }];
-    });
-    if (patches.length === 0) return 0;
-    await commitMusicNoteIndividualFolderPatches(patches, 'folder-update', exactSources);
-    patchMusicNoteIndividualFolderChangesLocally(patches);
-    return patches.length;
-  };
-
+  // Adds one My Note picker operation's edited shortcuts without replacing other memberships.
   const saveSongsToMusicNoteFolder = async (
     folderId: string,
-    folderOverride?: MusicNoteFolder,
-    pickerOverride?: { mode: MusicNoteFolderMode; songIds: string[] }
   ) => {
-    if (!user?.uid) return;
-    const picker = pickerOverride || musicNoteFolderPicker;
+    const uid = user?.uid;
+    if (!uid || folderPickerBusyRef.current || auth.currentUser?.uid !== uid) return;
+    const picker = musicNoteFolderPicker;
     if (!picker) return;
-    const mode = picker.mode;
-    const folders = mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
-    const folder = folderOverride || folders.find((item) => item.id === folderId) || folders[0];
-    if (!folder) return;
-
-    const targetSongIds: string[] = Array.from(new Set<string>(picker.songIds.filter((id): id is string => Boolean(id))));
+    const folders = picker.mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
+    const targetSongIds = [...new Set(picker.songIds.filter(Boolean))];
     if (targetSongIds.length === 0) return;
 
-    const updates = mode === 'sharedNote'
-      ? { sharedNoteFolderId: folder.id, sharedNoteFolderTitle: folder.title, sharedNoteFolderUpdatedAt: Date.now() }
-      : { noteFolderId: folder.id, noteFolderTitle: folder.title, noteFolderUpdatedAt: Date.now() };
-
-    // 폴더를 누르는 순간 폴더 선택창만 닫고, 선택모드는 유지한다.
-    // 모바일에서 선택 액션바가 동시에 사라지면 폴더 목록이 튕겨 보일 수 있다.
-    setMusicNoteFolderPicker(null);
-    setMusicNoteFolderCreateTitle(null);
-    setFavoriteSelectionMoreOpen(false);
-
-    if (mode === 'sharedNote') {
-      setMusicNoteViewMode('sharedNote');
-      setSelectedSharedNoteFolderId(folder.id);
-    } else {
-      setMusicNoteViewMode('myNote');
-      setSelectedMyNoteFolderId(folder.id);
-    }
-
+    folderPickerBusyRef.current = true;
+    setFolderPickerBusy(true);
+    let closeAfterSave = false;
     try {
-      if (mode === 'myNote') {
-        const knownFolders = folders.some(item => item.id === folder.id) ? folders : [...folders, folder];
-        const changed = await addSongsToMyNoteFolder(targetSongIds, folder.id, knownFolders);
-        showFavoriteToast(changed > 0 ? `${folder.title} 폴더에 저장했습니다.` : '이미 이 폴더에 저장된 곡입니다.');
+      if (picker.mode === 'myNote') {
+        // Existing checked folders are preserved. Only changed folder links
+        // affect each selected original; other originals/folders are untouched.
+        const added = musicNoteFolderTargetIds.filter(id => !musicNoteFolderInitialIds.includes(id));
+        const removed = musicNoteFolderInitialIds.filter(id => !musicNoteFolderTargetIds.includes(id));
+        const source = favoritesStore.getFavorites();
+        const selectedSources = targetSongIds.map(id => {
+          const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
+            || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
+          if (!song || !getFavoriteDocumentId(song)) throw new Error('FOLDER_SOURCE_NOT_FOUND');
+          return song;
+        });
+        const exactSources: any[] = [];
+        // An older shared Catalog could strip noteFolderIds. Check only those
+        // deliberately selected originals before adding/removing folders.
+        // No collection scan, no page-entry read, no mutation on read failure.
+        for (let index = 0; index < selectedSources.length; index += 10) {
+          const group = selectedSources.slice(index, index + 10);
+          const hydrated = await Promise.all(group.map(async (song) => {
+            if (Array.isArray(song.noteFolderIds) || Array.isArray(song.musicNoteFolderIds)) return song;
+            const id = getFavoriteDocumentId(song);
+            const snap = await getDocFromServer(doc(db, 'favorites', id));
+            if (!snap.exists()) throw new Error('FOLDER_CANONICAL_MISSING');
+            const original = snap.data() as Record<string, any>;
+            if (String(original.uid || '') !== uid || isFavoriteSoftRemoved(original) || isFavoriteInTrash(original)) {
+              throw new Error('FOLDER_CANONICAL_OWNER_OR_STATE_MISMATCH');
+            }
+            // A previously saved multi-folder link can be correct in Firestore
+            // while absent from the old R2/catalog summary. A deliberate Save
+            // may repair this missing projection even if membership is unchanged.
+            return { ...song, ...original, id, firestoreId: id, __musicNoteFolderCatalogWasIncomplete: true };
+          }));
+          exactSources.push(...hydrated);
+        }
+        if (auth.currentUser?.uid !== uid) throw new Error('FOLDER_ACCOUNT_CHANGED');
+        const patches = exactSources.flatMap((song) => {
+          const before = getMyNoteFolderIdsFromSong(song);
+          const after = [...before.filter(existingId => !removed.includes(existingId))];
+          for (const addedId of added) if (!after.includes(addedId)) after.push(addedId);
+          const unchanged = before.length === after.length && before.every((existingId, i) => after[i] === existingId);
+          if (!getFavoriteDocumentId(song) || (unchanged && song.__musicNoteFolderCatalogWasIncomplete !== true)) return [];
+          return [{ id: getFavoriteDocumentId(song), updates: buildMyNoteFolderMembershipPatch(after, folders) }];
+        });
+        if (patches.length === 0) {
+          showFavoriteToast('변경된 폴더가 없습니다.');
+          return;
+        }
+        await commitMusicNoteIndividualFolderPatches(patches, 'folder-update', exactSources);
+        patchMusicNoteIndividualFolderChangesLocally(patches);
+        showFavoriteToast(`${patches.length}곡의 폴더 저장을 변경했습니다.`);
+        // Keep Note Space and the bottom selection bar: another destination
+        // can be added without losing the original song selection.
       } else {
+        // Shared Note retains its existing single-folder contract.
+        const folder = folders.find(item => item.id === folderId);
+        if (!folder) return;
+        const updates = {
+          sharedNoteFolderId: folder.id, sharedNoteFolderTitle: folder.title,
+          sharedNoteFolderUpdatedAt: Date.now(),
+        };
         await commitMusicNoteFolderUpdates(targetSongIds, updates);
         patchMusicNoteFolderMoveLocally(targetSongIds, updates);
         showFavoriteToast(`${folder.title} 폴더에 저장했습니다.`);
       }
-      if (isSelectionMode) {
-        exitSelectionMode();
-      }
+      closeAfterSave = true;
     } catch (error) {
       console.error('save music note folder failed:', error);
       showFavoriteToast('폴더 저장에 실패했습니다.');
+    } finally {
+      folderPickerBusyRef.current = false;
+      setFolderPickerBusy(false);
+      if (closeAfterSave) closeMusicNoteFolderPicker();
     }
   };
 
-
   const commitCreateAndSaveMusicNoteFolder = async () => {
-    if (!user?.uid || !musicNoteFolderPicker) return;
+    if (!user?.uid || !musicNoteFolderPicker || folderPickerBusyRef.current) return;
 
     const picker = musicNoteFolderPicker;
     const mode = picker.mode;
@@ -3070,6 +3124,8 @@ updates: draft.updates,
       return;
     }
 
+    folderPickerBusyRef.current = true;
+    setFolderPickerBusy(true);
     const now = Date.now();
     const nextFolder: MusicNoteFolder = {
       id: `note-${mode}-${now}`,
@@ -3082,20 +3138,27 @@ updates: draft.updates,
 
     if (mode === 'sharedNote') {
       setSharedNoteFolders(nextFolders);
-      setSelectedSharedNoteFolderId(nextFolder.id);
     } else {
       setMyNoteFolders(nextFolders);
-      setSelectedMyNoteFolderId(nextFolder.id);
     }
 
     try {
       await persistMusicNoteFolders(mode, nextFolders);
-      await saveSongsToMusicNoteFolder(nextFolder.id, nextFolder, picker);
+      // Folder creation selects a pending destination; actual songs move on confirm.
+      if (mode === 'myNote') {
+        setMusicNoteFolderTargetIds(prev => prev.includes(nextFolder.id) ? prev : [...prev, nextFolder.id]);
+      } else {
+        setMusicNoteFolderTargetId(nextFolder.id);
+      }
+      setMusicNoteFolderCreateTitle(null);
     } catch (error) {
       console.error('create and save music note folder failed:', error);
       if (mode === 'sharedNote') setSharedNoteFolders(folders);
       else setMyNoteFolders(folders);
       showFavoriteToast('새 폴더 저장에 실패했습니다.');
+    } finally {
+      folderPickerBusyRef.current = false;
+      setFolderPickerBusy(false);
     }
   };
 
@@ -5345,6 +5408,7 @@ updates: draft.updates,
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (musicNoteFolderPicker) return;
         if (musicNoteDeleteDialog) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -5364,7 +5428,7 @@ updates: draft.updates,
       window.removeEventListener('keydown', handleKeyDown);
       if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
     };
-  }, [selectedSong, isSelectionMode, musicNoteDeleteDialog, confirmToggleLock, confirmDeleteAll, confirmUnlockAll, confirmLockAll]);
+  }, [selectedSong, isSelectionMode, musicNoteFolderPicker, musicNoteDeleteDialog, confirmToggleLock, confirmDeleteAll, confirmUnlockAll, confirmLockAll]);
 
   const handleSelectedLock = async () => {
     if (pendingSelectionAction === 'lock' || pendingSelectionAction === 'unlock') {
@@ -9590,8 +9654,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {musicNoteFolderPicker && (
+      {musicNoteFolderPicker && typeof document !== 'undefined' && createPortal(
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
@@ -9599,13 +9662,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             animate={{ opacity: 1 }}
             exit={{ opacity: 1 }}
             transition={{ duration: 0 }}
-            className={cn(
-              "fixed inset-0 z-[220] flex items-end justify-center bg-black/55 px-4 backdrop-blur-sm md:items-center",
-              isSelectionMode && selectedSongIds.length > 0
-                ? "pb-[128px] md:pb-[142px]"
-                : "pb-6 md:pb-0"
-            )}
-            onClick={() => { setMusicNoteFolderPicker(null); setMusicNoteFolderCreateTitle(null); }}
+            className="fixed inset-0 z-[220] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget) {
+                closeMusicNoteFolderPicker();
+              }
+            }}
           >
             <motion.div
               data-selection-keep="true"
@@ -9614,7 +9678,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0 }}
-              className="w-full max-w-[420px] overflow-hidden rounded-[28px] border border-[#FF7A72]/25 bg-[#181818] p-5 shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+              className="w-full max-w-[420px] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              role="dialog"
+              aria-modal="true"
+              aria-label="폴더 저장"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -9625,32 +9692,53 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     {musicNoteFolderPicker.mode === 'sharedNote' ? '공유 노트 폴더를 선택하세요.' : '마이 노트 폴더를 선택하세요.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setMusicNoteFolderPicker(null); setMusicNoteFolderCreateTitle(null); }}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 transition-all hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button type="button" aria-label="선택한 폴더로 저장 확인" title="선택한 폴더로 저장"
+                    disabled={folderPickerBusy || (musicNoteFolderPicker.mode === 'myNote'
+                      ? musicNoteFolderTargetIds.length === musicNoteFolderInitialIds.length
+                        && musicNoteFolderTargetIds.every(id => musicNoteFolderInitialIds.includes(id))
+                      : !musicNoteFolderTargetId)}
+                    onClick={() => { void saveSongsToMusicNoteFolder(musicNoteFolderTargetId || ''); }}
+                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FF8C85] text-[#1a1a1a] transition-colors hover:bg-[#FFAAA4] disabled:cursor-not-allowed disabled:bg-[#303033] disabled:text-white/25">
+                    <Check className="h-5 w-5" strokeWidth={3} />
+                  </button>
+                  <button type="button" aria-label="폴더 선택 취소"
+                    disabled={folderPickerBusy}
+                    onClick={closeMusicNoteFolderPicker}
+                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2c2c2e] text-white/55 transition-colors hover:bg-[#38383b] hover:text-white">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="mt-5 grid gap-2">
                 {(musicNoteFolderPicker.mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders).map((folder) => {
-                  const selectedId = musicNoteFolderPicker.mode === 'sharedNote' ? selectedSharedNoteFolderId : selectedMyNoteFolderId;
+                  const isChecked = musicNoteFolderPicker.mode === 'myNote'
+                    ? musicNoteFolderTargetIds.includes(folder.id) : musicNoteFolderTargetId === folder.id;
                   return (
                     <button
                       key={folder.id}
                       type="button"
-                      onClick={() => saveSongsToMusicNoteFolder(folder.id)}
+                      aria-pressed={isChecked}
+                      disabled={folderPickerBusy}
+                      onClick={() => {
+                        if (musicNoteFolderPicker.mode !== 'myNote') {
+                          setMusicNoteFolderTargetId(folder.id);
+                        } else {
+                          setMusicNoteFolderTargetIds(prev => prev.includes(folder.id)
+                            ? prev.filter(id => id !== folder.id)
+                            : [...prev, folder.id]);
+                        }
+                      }}
                       className={cn(
-                        'flex h-12 items-center justify-between rounded-2xl border px-4 text-sm font-bold transition-all',
-                        selectedId === folder.id
-                          ? 'border-[#FF7A72]/45 bg-[#FF7A72]/22 text-white'
-                          : 'border-white/10 bg-white/[0.035] text-white/72 hover:border-[#FF7A72]/32 hover:text-white'
+                        'flex h-12 items-center justify-between rounded-2xl px-4 text-sm font-bold transition-colors',
+                        isChecked
+                          ? 'bg-[#38383b] text-white'
+                          : 'bg-[#262628] text-white/75 hover:bg-[#303033] hover:text-white'
                       )}
                     >
                       <span className="inline-flex items-center gap-2"><FolderOutput className="h-4 w-4 text-[#FFC1BC]" />{folder.title}</span>
-                      {selectedId === folder.id && <Check className="h-4 w-4 text-[#FFC1BC]" />}
+                      {isChecked && <Check className="h-4 w-4 text-[#FFC1BC]" />}
                     </button>
                   );
                 })}
@@ -9659,19 +9747,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   <button
                     type="button"
                     onClick={() => setMusicNoteFolderCreateTitle('')}
-                    className="mt-1 flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-[#FF7A72]/35 bg-[#FF7A72]/8 px-4 text-sm font-black text-[#FFC1BC] transition-all hover:bg-[#FF7A72]/14 hover:text-white"
+                    className="mt-1 flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#303033] px-4 text-sm font-black text-[#FFC1BC] transition-colors hover:bg-[#3b3b3e]"
                   >
                     <Plus className="h-4 w-4" /> 새 폴더 만들기
                   </button>
                 ) : (
-                  <div className="mt-1 flex h-12 items-center gap-2 rounded-2xl border border-[#FF7A72]/35 bg-black/20 px-3">
+                  <div className="mt-1 flex h-12 items-center gap-2 rounded-2xl bg-[#262628] px-3">
                     <input
                       type="text"
                       value={musicNoteFolderCreateTitle}
                       onChange={(event) => setMusicNoteFolderCreateTitle(event.target.value)}
                       onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
                         if (event.key === 'Enter') commitCreateAndSaveMusicNoteFolder();
-                        if (event.key === 'Escape') setMusicNoteFolderCreateTitle(null);
+                        if (event.key === 'Escape') { event.stopPropagation(); setMusicNoteFolderCreateTitle(null); }
                       }}
                       placeholder="새 폴더명"
                       maxLength={20}
@@ -9680,6 +9769,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     />
                     <button
                       type="button"
+                      disabled={folderPickerBusy}
                       onClick={commitCreateAndSaveMusicNoteFolder}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FF7A72]/18 text-[#FFC1BC] transition-all hover:bg-[#FF7A72]/28 hover:text-white"
                       aria-label="새 폴더 생성 후 저장"
@@ -9698,9 +9788,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
               </div>
             </motion.div>
-          </motion.div>
+          </motion.div>,
+          document.body
         )}
-      </AnimatePresence>
 
       <AnimatePresence>
         {favoriteToastMessage && (

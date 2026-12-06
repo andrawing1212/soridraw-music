@@ -21,7 +21,7 @@ import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { useGlobalPlayerControls } from '../contexts/GlobalPlayerContext';
 import { applyRecoveredSunoAudioUrl, downloadSunoAudioWithRecovery, recoverSunoAudioUrl } from '../services/sunoAudioRecovery';
 // SORIDRAW_SUNO_AUDIO_URL_AUTO_RECOVERY_955
-import { applyLibraryPlaylistSyncSignalToCache, ensureDefaultPlaylists, refreshPlaylistsFromServer, getPlaylistsByType, createPlaylist, renamePlaylist, reorderPlaylist, deletePlaylist, addPlaylistItem, deletePlaylistItem, movePlaylistItem, updatePlaylistItemColor, swapPlaylistItemOrder, getTrackGlobalId, getLibraryPlaylistSyncDeviceId, subscribeLibraryPlaylistSync, toggleTrackLike, flushLibraryPlaylistRenameBatch, resumeLibraryPlaylistRenameBatch, flushLibraryPlaylistOrderBatch, resumeLibraryPlaylistOrderBatch } from '../services/playlistService';
+import { applyLibraryPlaylistSyncSignalToCache, ensureDefaultPlaylists, refreshPlaylistsFromServer, getPlaylistsByType, createPlaylist, renamePlaylist, reorderPlaylist, deletePlaylist, addPlaylistItem, deletePlaylistItem, updatePlaylistItemColor, swapPlaylistItemOrder, getTrackGlobalId, getLibraryPlaylistSyncDeviceId, subscribeLibraryPlaylistSync, toggleTrackLike, flushLibraryPlaylistRenameBatch, resumeLibraryPlaylistRenameBatch, flushLibraryPlaylistOrderBatch, resumeLibraryPlaylistOrderBatch } from '../services/playlistService';
 import {
   flushLibraryPlaylistRevisionBatch,
   markLibraryPlaylistRevisionCommitted,
@@ -29,6 +29,7 @@ import {
   resumeLibraryPlaylistRevisionBatch,
 } from '../services/libraryPlaylistRevisionBatch';
 import { Playlist, PlaylistItem } from '../types';
+import { applyLibraryFolderMove } from '../lib/libraryFolderMove';
 import { USER_PROFILE_CACHE_EVENT, readUserProfileCache, writeUserProfileCache } from '../lib/userProfileCache';
 import SunoTrackDetailModal from '../components/SunoTrackDetailModal';
 import CacheDiagnosticBadge from '../components/CacheDiagnosticBadge';
@@ -1486,6 +1487,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [isPlaylistConfirming, setIsPlaylistConfirming] = useState(false);
   const [bulkShareModalOpen, setBulkShareModalOpen] = useState(false);
   const [bulkMoveModalOpen, setBulkMoveModalOpen] = useState(false);
+  const [moveSourceId, setMoveSourceId] = useState<string | null>(null);
+  const [moveTargetIds, setMoveTargetIds] = useState<string[]>([]);
+  const [libraryMoveBusy, setLibraryMoveBusy] = useState(false);
+  const libraryMoveBusyRef = useRef(false);
   const [librarySelectionMoreOpen, setLibrarySelectionMoreOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DeleteAction | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -2208,6 +2213,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       return;
     }
 
+    setMoveSourceId(activePlaylistId);
+    setMoveTargetIds([activePlaylistId]);
     setMoveModalArgs({ item });
   };
 
@@ -5666,42 +5673,56 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     showToast(changed > 0 ? `${changed}곡을 비공개로 전환했습니다.` : '비공개로 전환할 수 있는 원곡이 없습니다.');
   };
 
-  const handleBulkMoveToPlaylist = async (targetPlaylistId: string) => {
-    if (!user || !activePlaylistId || !targetPlaylistId) return;
-    if (selectedTrackList.some(isUnavailableSharedSelection)) {
+  const moveFolders = (activePlaylistSection === 'shared' ? actualSharedPlaylists : actualNormalPlaylists)
+    .filter((folder): folder is Playlist & { id: string } => !!folder.id && !(folder as any).isFallback);
+  const hasMoveDestination = moveTargetIds.some(id => id !== moveSourceId);
+
+  const handleConfirmLibraryMove = async () => {
+    if (!user || libraryMoveBusyRef.current || !moveSourceId || !hasMoveDestination) return;
+    if (activePlaylistId !== moveSourceId || moveTargetIds.some(id => !moveFolders.some(folder => folder.id === id))) {
+      showToast('폴더 목록이 변경되었습니다. 다시 선택해주세요.');
+      return;
+    }
+    if (!moveModalArgs && selectedTrackList.some(isUnavailableSharedSelection)) {
       showToast('비공개로 전환된 공유곡은 폴더 이동할 수 없습니다.');
       return;
     }
-    const targets = selectedTrackList.filter((selection) => selection.context !== 'workspace' && (selection.item as any)?.id);
-    if (targets.length === 0) {
+    const items = moveModalArgs
+      ? [moveModalArgs.item]
+      : selectedTrackList.filter(selection => selection.context !== 'workspace' && (selection.item as PlaylistItem).id)
+        .map(selection => selection.item as PlaylistItem);
+    if (!items.length) {
       showToast('이동할 플레이리스트 곡이 없습니다.');
       return;
     }
 
-    const fromPlaylistId = activePlaylistId;
-    const targetItems = targets.map((selection) => selection.item as PlaylistItem);
-
-    // 폴더 선택창만 닫고 선택모드는 유지한다.
-    // 모바일에서 선택 액션바/모달이 동시에 사라지면 폴더 목록이 튕겨 보일 수 있다.
-    setBulkMoveModalOpen(false);
-    setBulkMenuState(null);
-
-    let moved = 0;
-    for (const item of targetItems) {
-      try {
-        await movePlaylistItem(user.uid, fromPlaylistId, targetPlaylistId, item);
-        moved += 1;
-      } catch (e: any) {
-        if (e?.message !== 'DUPLICATE') console.error('bulk move failed:', e);
+    libraryMoveBusyRef.current = true;
+    setLibraryMoveBusy(true);
+    try {
+      const { completed, failures } = await applyLibraryFolderMove(
+        items, moveSourceId, moveTargetIds,
+        (folderId, data) => addPlaylistItem(user.uid, folderId, data),
+        (folderId, itemId) => deletePlaylistItem(user.uid, folderId, itemId),
+      );
+      if (failures.size) {
+        console.error('Library multiple-folder assignment failed:', [...failures.values()]);
+        if (!moveModalArgs) {
+          const completedItems = new Set(items.filter(item => !failures.has(item)));
+          setSelectedTrackMap(previous => Object.fromEntries(
+            Object.entries(previous).filter(([, selection]) => !completedItems.has(selection.item as PlaylistItem)),
+          ));
+        }
+        showToast(`${completed}곡 완료, ${failures.size}곡 실패. 실패한 곡은 원본 폴더를 확인해주세요.`);
+        return;
       }
+      closeModal();
+      if (multiSelectMode) clearMultiSelect();
+      showToast(`${completed}곡의 폴더 선택을 완료했습니다.`);
+    } finally {
+      libraryMoveBusyRef.current = false;
+      setLibraryMoveBusy(false);
     }
-
-    if (moved > 0) {
-      clearMultiSelect();
-    }
-    showToast(moved > 0 ? `${moved}곡을 폴더 이동했습니다.` : '이미 대상 폴더에 있는 곡입니다.');
   };
-
   const handleBulkRestoreSelectedFromTrash = async () => {
     if (!user || selectedTrackCount === 0) return;
     setLibrarySelectionMoreOpen(false);
@@ -5850,6 +5871,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         showToast('비공개로 전환된 공유곡은 폴더 이동할 수 없습니다.');
         return;
       }
+      if (!activePlaylistId) return;
+      setMoveSourceId(activePlaylistId);
+      setMoveTargetIds([activePlaylistId]);
       setBulkMoveModalOpen(true);
       return;
     }
@@ -7111,69 +7135,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                     showToast('플레이리스트 이름이 변경되었습니다.');
                   } catch (error) { showToast('이름 변경에 실패했습니다.'); }
                 }}>저장</button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {moveModalArgs && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25"
-               onClick={() => setMoveModalArgs(null)}>
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-[#2a2a2a] w-full max-w-sm rounded-2xl flex flex-col overflow-hidden border border-black/20 max-h-[80vh]"
-            >
-              <div className="p-4 border-b border-black/15 flex items-center justify-between shrink-0">
-                <h3 className="font-bold text-white">폴더 이동</h3>
-                <button onClick={() => setMoveModalArgs(null)} className="p-1 rounded-full bg-white/10 text-white/70 hover:bg-white/20 hover:text-white transition-colors">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="p-4 overflow-y-auto flex flex-col gap-2">
-                {(() => {
-                  const isShared = moveModalArgs.item.sourceType === 'shared_track';
-                  const targetLists = isShared ? actualSharedPlaylists : actualNormalPlaylists;
-                  const availableLists = targetLists.filter(p => !(p as any).isFallback && p.id !== activePlaylistId);
-                  
-                  return availableLists.map(list => (
-                    <button
-                      key={list.id}
-                      onClick={async () => {
-                        if (!user || !activePlaylistId) return;
-                        try {
-                          await movePlaylistItem(user.uid, activePlaylistId, list.id!, moveModalArgs.item);
-                          showToast("플레이리스트를 이동했습니다.");
-                          setMoveModalArgs(null);
-                        } catch (error: any) {
-                          if (error?.message === 'DUPLICATE') {
-                            showToast("이미 대상 플레이리스트에 있는 곡입니다.");
-                            return;
-                          }
-                          console.error("move playlist item failed:", {
-                            error,
-                            fromPlaylistId: activePlaylistId,
-                            toPlaylistId: list.id,
-                            itemId: moveModalArgs.item?.id,
-                            item: moveModalArgs.item,
-                            activePlaylistType: activePlaylistSection
-                          });
-                          showToast("곡 이동에 실패했습니다."); 
-                        }
-                      }}
-                      className="w-full text-left px-4 py-3 bg-white/5 hover:bg-white/10 rounded-xl transition-colors font-medium text-white flex items-center"
-                    >
-                      [{list.title}]
-                    </button>
-                  ));
-                })()}
-              </div>
-              <div className="p-4 bg-[#1a1a1a]/50 flex justify-end gap-2 border-t border-black/15 shrink-0">
-                <button className="px-4 py-2 font-bold bg-white/10 text-white rounded-xl hover:bg-white/20 transition-colors" onClick={() => setMoveModalArgs(null)}>닫기</button>
               </div>
             </motion.div>
           </div>
@@ -8600,10 +8561,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   {(libraryViewMode === 'playlist' || libraryViewMode === 'sharedPlaylist') && (
                     <button
                       disabled={hasUnavailableSharedSelection}
-                      onClick={() => {
-                        if (hasUnavailableSharedSelection) { showToast('비공개로 전환된 공유곡은 폴더 이동할 수 없습니다.'); return; }
-                        setBulkMenuState(null); setBulkMoveModalOpen(true);
-                      }}
+                      onClick={handleLibrarySelectionMove}
                       className={hasUnavailableSharedSelection ? blockedBulkActionClass : normalBulkActionClass}
                     >
                       <FolderOutput className="w-4 h-4" />
@@ -8808,51 +8766,75 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {bulkMoveModalOpen && multiSelectMode && (
-          <div data-selection-keep="true" data-floating-menu="true" className="fixed inset-0 z-[220] flex items-center justify-center p-4 bg-black/25" onClick={() => setBulkMoveModalOpen(false)}>
-            <motion.div
-              data-selection-keep="true"
-              data-floating-menu="true"
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 1 }}
-              transition={{ duration: 0.08 }}
-              className="w-full max-w-sm bg-[#1a1a1a] border border-black/20 rounded-2xl p-5 shadow-2xl relative overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-black tracking-tight text-white">폴더 이동</h2>
-                  <p className="text-xs text-white/40 mt-1">선택한 {selectedTrackCount}곡을 이동할 폴더를 선택해주세요.</p>
-                </div>
-                <button onClick={() => setBulkMoveModalOpen(false)} className="p-2 rounded-full text-white/40 hover:text-white hover:bg-white/5">
-                  <X className="w-4 h-4" />
+      {((bulkMoveModalOpen && multiSelectMode) || moveModalArgs) && createPortal(
+        <div
+          data-selection-keep="true"
+          data-floating-menu="true"
+          className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            if (event.target === event.currentTarget && !libraryMoveBusyRef.current) closeModal();
+          }}
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.08, ease: [0.22, 1, 0.36, 1] }}
+            className="max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="library-folder-move-title"
+            aria-busy={libraryMoveBusy}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h3 id="library-folder-move-title" className="mt-1 text-lg font-black text-white">폴더 저장</h3>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="선택한 폴더로 저장 확인"
+                  disabled={libraryMoveBusy || !hasMoveDestination}
+                  onClick={() => void handleConfirmLibraryMove()}
+                  className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#A98BFF] text-[#181818] transition-colors hover:bg-[#C5AEFF] disabled:cursor-not-allowed disabled:bg-[#303033] disabled:text-white/25"
+                >
+                  {libraryMoveBusy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Check className="h-5 w-5" strokeWidth={3} />}
+                </button>
+                <button
+                  type="button"
+                  aria-label="폴더 선택 취소"
+                  disabled={libraryMoveBusy}
+                  onClick={closeModal}
+                  className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2c2c2e] text-white/55 transition-colors hover:bg-[#38383b] hover:text-white disabled:opacity-40"
+                >
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-
-              <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-1">
-                {(() => {
-                  const lists = activePlaylistSection === 'shared' ? actualSharedPlaylists : actualNormalPlaylists;
-                  const availableLists = lists.filter(p => !(p as any).isFallback && p.id !== activePlaylistId);
-                  if (availableLists.length === 0) {
-                    return <div className="px-4 py-8 text-center text-sm text-white/40">이동할 수 있는 다른 폴더가 없습니다.</div>;
-                  }
-                  return availableLists.map(list => (
-                    <button
-                      key={list.id}
-                      onClick={() => handleBulkMoveToPlaylist(list.id!)}
-                      className="w-full px-4 py-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-black/15 text-left text-sm font-bold text-white/80 hover:text-white transition-all"
-                    >
-                      {list.title}
-                    </button>
-                  ));
-                })()}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            </div>
+            <p className="mt-3 text-xs leading-5 text-white/45">현재 폴더의 체크를 해제하면 새 폴더에 저장한 뒤 현재 폴더에서 제거합니다.</p>
+            <div className="mt-5 grid max-h-[50vh] gap-2 overflow-y-auto pr-1">
+              {moveFolders.map(({ id, title }) => {
+                const checked = moveTargetIds.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={checked}
+                    disabled={libraryMoveBusy}
+                    onClick={() => setMoveTargetIds(previous =>
+                      previous.includes(id) ? previous.filter(targetId => targetId !== id) : [...previous, id])}
+                    className={checked
+                      ? 'flex h-12 items-center justify-between rounded-2xl bg-[#38383b] px-4 text-sm font-bold text-white disabled:opacity-50'
+                      : 'flex h-12 items-center justify-between rounded-2xl bg-[#262628] px-4 text-sm font-bold text-white/75 hover:bg-[#303033] disabled:opacity-50'}
+                  >
+                    <span className="inline-flex items-center gap-2"><FolderOutput className="h-4 w-4 text-[#D8CCFF]" />{title}</span>
+                    {checked && <Check className="h-4 w-4 text-[#D8CCFF]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </motion.div>
+        </div>, document.body
+      )}
 
       <AnimatePresence>
         {activeMenuState && (

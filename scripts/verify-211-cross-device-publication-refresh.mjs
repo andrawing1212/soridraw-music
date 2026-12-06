@@ -14,7 +14,7 @@ const session = readFileSync('src/services/exploreSessionCache.ts', 'utf8');
 // Actual TTL expiry and mutation signals still own bounded freshness checks.
 assert.match(revision, /app334: the one-minute revision response cache survives browser reloads/);
 assert.doesNotMatch(revision, /browserReloaded211|reloadedRevisionUrls211|bypassReloadCache211/);
-assert.match(revision, /const cached = readEntry\(revisionUrl\)/);
+assert.match(revision, /const cached = dormantReopen424 \? null : readEntry\(revisionUrl\)/);
 
 // Public profile: keep the existing persistent validatedAt window, but do not
 // force one Worker request merely because navigation.type === reload.
@@ -77,9 +77,9 @@ assert.match(session, /const EXPLORE_FEED_CACHE_SCHEMA_VERSION = 3;/);
 assert.match(profile, /const PROFILE_FIRST_VIEW_SCHEMA_VERSION = 6;/);
 assert.doesNotMatch(revision, /invalidateExploreFeedSessionCache\(/);
 
-assert.doesNotMatch(page, /window\.addEventListener\('pageshow', requestRevisionCheck\)/);
-assert.doesNotMatch(page, /window\.addEventListener\('focus', requestRevisionCheck\)/);
+assert.doesNotMatch(page, /window\.addEventListener\('pageshow', (?:requestRevisionCheck|onVisible424)\)/);
+assert.doesNotMatch(page, /window\.addEventListener\('focus', (?:requestRevisionCheck|onVisible424)\)/);
 assert.doesNotMatch(page, /window\.addEventListener\('pointerdown', requestActivityRevisionCheck/);
-assert.match(page, /document\.addEventListener\('visibilitychange', requestRevisionCheck\)/);
+assert.match(page, /document\.addEventListener\('visibilitychange', onVisible424\)/);
 
 console.log('PASS 211/335: warm browser entry/reload and ordinary clicks are Worker-free for Feed/profile/curation/publication checks; bounded freshness moves to real tab resume or targeted mutation signals; same-source republish remains visibility-only.');

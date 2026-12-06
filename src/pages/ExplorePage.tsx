@@ -12,6 +12,7 @@ import { readCachedExplorePublicProfile, readCachedExplorePublicProfileFirstView
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Crown, Disc3, EllipsisVertical, Grid3X3, Heart, Instagram, List, Loader2, Music2, NotebookTabs, Pencil, Play, RefreshCw, Reply, Search, Settings, ThumbsDown, UserCheck, UserPlus, X, Youtube } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { takeExploreDormantResume424 } from '../services/exploreDormantResume424';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { auth, db } from '../firebase';
 import { GENRES, GENRE_HIERARCHY } from '../constants';
@@ -2081,6 +2082,11 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const feedRevisionEventAtRef = useRef(0);
   const feedRevisionActivityAtRef = useRef(0);
   const feedRevisionRequestedUrlRef = useRef('');
+  // app424 genuine dormant resumes are consumed separately by Latest/Popular.
+  // A single intentional reopen may bypass the hot-tab 2-minute gate once;
+  // ordinary route changes never set either flag.
+  const dormantFeedRevisionUrlRef424 = useRef('');
+  const dormantPopularRevisionRef424 = useRef(false);
   const likeInteractionVersionRef090 = useRef(0);
   // 192: a single Explore-level public-count listener. It never changes
   // another account's personal filled-heart state.
@@ -2444,7 +2450,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       // revision. Do not reset hydration or re-run /v1/me/likes on every focus.
       // A real revision change dispatches the existing account invalidation
       // event, which then performs one targeted reconciliation for visible IDs.
-      void checkExplorePersonalLikeRevision127(user).catch((reason) => {
+      // Only true dormant resumes bypass the normal 5-minute metadata gate;
+      // ordinary page mount / SPA navigation still stays entirely local.
+      void checkExplorePersonalLikeRevision127(user, takeExploreDormantResume424('private')).catch((reason) => {
         console.warn('Explore like revision resume check failed:', reason);
       });
     };
@@ -2668,6 +2676,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       ? readExploreFeedSessionCache(requestUrl)
       : readExploreSearchCache340(requestUrl);
     const revisionCheckKey154 = exploreFeedRevisionCheckKey154(user?.uid || null, requestUrl);
+    const dormantForcedFeed424 = dormantFeedRevisionUrlRef424.current === requestUrl;
+    if (dormantForcedFeed424) dormantFeedRevisionUrlRef424.current = '';
     const controller = new AbortController();
 
     const fetchPayload = async (url: string): Promise<ExploreApiResponse> => {
@@ -2683,7 +2693,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
     const fetchRevision = async (): Promise<string | null> => {
       if (!feedRequest) return null;
-      const response = await fetch(buildExploreFeedRevisionUrl(requestUrl), {
+      const revisionUrl424 = new URL(buildExploreFeedRevisionUrl(requestUrl));
+      if (dormantForcedFeed424) revisionUrl424.searchParams.set('__soridraw_dormant_resume', '1');
+      const response = await fetch(revisionUrl424.toString(), {
         method: 'GET',
         headers: { Accept: 'application/json' },
         signal: controller.signal,
@@ -2770,7 +2782,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
       const revalidateRequested = feedRequest && feedRevisionRequestedUrlRef.current === requestUrl;
       const lastCheckedAt = readExploreFeedLastRevisionCheckAt334(revisionCheckKey154);
-      const shouldRevalidate = shouldRevalidateExploreFeedOnEntry126(
+      const shouldRevalidate = dormantForcedFeed424 || shouldRevalidateExploreFeedOnEntry126(
         feedRequest,
         revalidateRequested,
         lastCheckedAt,
@@ -2845,6 +2857,11 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   // R2 first-page contract remains limit=40, while this UI exposes only 20
   // cards per section. Warm re-entry stays session-cache first and D1-free.
   useEffect(() => {
+    // app424 one-time bypass is consumed before any early return: a resume
+    // that happens during search/profile must not leak into a later, ordinary
+    // return to the home screen as a delayed forced revision read.
+    const dormantForcedPopular424 = dormantPopularRevisionRef424.current;
+    if (dormantForcedPopular424) dormantPopularRevisionRef424.current = false;
     if (profileUid || submittedQuery.trim()) return;
 
     const requestUrl304 = EXPLORE_POPULAR_FEED_REQUEST_URL_304;
@@ -2853,7 +2870,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     const controller304 = new AbortController();
 
     const fetchPopularRevision304 = async (): Promise<string | null> => {
-      const response = await fetch(buildExploreFeedRevisionUrl(requestUrl304), {
+      const revisionUrl424 = new URL(buildExploreFeedRevisionUrl(requestUrl304));
+      if (dormantForcedPopular424) revisionUrl424.searchParams.set('__soridraw_dormant_resume', '1');
+      const response = await fetch(revisionUrl424.toString(), {
         method: 'GET',
         headers: { Accept: 'application/json' },
         signal: controller304.signal,
@@ -2920,7 +2939,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
 
       const lastCheckedAt304 = readExploreFeedLastRevisionCheckAt334(revisionCheckKey304);
-      if (!shouldRevalidateExploreFeedOnEntry126(true, feedRevisionSignal > 0, lastCheckedAt304, Date.now())) {
+      if (!dormantForcedPopular424 &&
+          !shouldRevalidateExploreFeedOnEntry126(true, feedRevisionSignal > 0, lastCheckedAt304, Date.now())) {
         return () => controller304.abort();
       }
 
@@ -2973,15 +2993,21 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   useEffect(() => {
     if (!isExploreFeedRequest(requestUrl) || profileUid) return;
 
-    const requestRevisionCheck = () => {
+    const requestRevisionCheck = (actualDormantResume424 = false) => {
       if (document.visibilityState !== 'visible') return;
       const now = Date.now();
       const revisionKey = exploreFeedRevisionCheckKey154(user?.uid || null, requestUrl);
       const lastCheckedAt = readExploreFeedLastRevisionCheckAt334(revisionKey);
-      if (lastCheckedAt > 0 && now - lastCheckedAt < EXPLORE_FEED_REVISION_EVENT_DEDUPE_MS) return;
-      if (now - feedRevisionEventAtRef.current < EXPLORE_FEED_REVISION_EVENT_DEDUPE_MS) return;
+      if (!actualDormantResume424 && lastCheckedAt > 0 &&
+          now - lastCheckedAt < EXPLORE_FEED_REVISION_EVENT_DEDUPE_MS) return;
+      if (!actualDormantResume424 &&
+          now - feedRevisionEventAtRef.current < EXPLORE_FEED_REVISION_EVENT_DEDUPE_MS) return;
       feedRevisionEventAtRef.current = now;
       feedRevisionRequestedUrlRef.current = requestUrl;
+      if (actualDormantResume424) {
+        dormantFeedRevisionUrlRef424.current = requestUrl;
+        dormantPopularRevisionRef424.current = true;
+      }
       setFeedRevisionSignal((value) => value + 1);
 
       // app335: SORIDRAW recommendation revision is checked only alongside a real
@@ -2998,9 +3024,17 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     // app335: route entry, reload, focus, pageshow and ordinary pointer clicks are
     // not change signals. Revalidate only after a real hidden→visible tab resume;
     // mutation-specific like/publication signals keep their own targeted paths.
-    document.addEventListener('visibilitychange', requestRevisionCheck);
+    const onVisible424 = () => {
+      if (document.visibilityState !== 'visible') return;
+      requestRevisionCheck(takeExploreDormantResume424('public'));
+    };
+    document.addEventListener('visibilitychange', onVisible424);
+    // A reopened mobile browser may begin *already visible* and never emit
+    // visibilitychange. Recover one true dormant epoch on initial Explore mount.
+    if (document.visibilityState === 'visible' &&
+        takeExploreDormantResume424('public')) requestRevisionCheck(true);
     return () => {
-      document.removeEventListener('visibilitychange', requestRevisionCheck);
+      document.removeEventListener('visibilitychange', onVisible424);
     };
   }, [requestUrl, profileUid, user?.uid]);
 

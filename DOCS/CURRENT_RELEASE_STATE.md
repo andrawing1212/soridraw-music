@@ -1,38 +1,42 @@
-## CURRENT — app380 main 병합 완료 / PRODUCTION app379 유지 (2026-12-06 KST)
+## CURRENT — app380 정식 Hosting 배포 완료 / media Worker 별도 확인 대기 (2026-12-06 KST)
 
 ### 실제 정식 배포 기준
-- GitHub main: **bbf37a456beccdd9f51f7bf778de363afccd6a41** (PR #1584 merge commit).
-- 현재 main app version: **380**.
-- 마지막 실제 PRODUCTION 배포는 app379, tag **soridraw-production-aa086c4**, source main **aa086c49662209353d165a384379a4ffe7b8ba52**.
-- PR #1579 comment #7451425014: soridraw.com / soridraw.web.app 각각 69/69 파일 일치, 로그아웃 PC·모바일 Home·Studio·Explore·Music Note·Library 진입 시 JS 예외 0건.
-- 직전 Hosting 롤백 후보: app378 / **b78ce04d4ab04f696ad157a89743c58d41d1b156**, Hosting release **f7d12902a57f2839**. 복구 명령: firebase hosting:clone soridraw:@f7d12902a57f2839 soridraw:live.
-- 현재 main과 PRODUCTION은 app380 대 app379로 **의도된 미배포 차이**가 있다. main 병합을 정식 배포로 간주하지 않는다.
+- GitHub `main`: **bbf37a456beccdd9f51f7bf778de363afccd6a41** (PR #1584 merge commit).
+- 현재 앱 버전: **app 380**.
+- 정식 릴리스 태그: **soridraw-production-bbf37a4** → `bbf37a456beccdd9f51f7bf778de363afccd6a41`.
+- 마지막 이전 정식 버전: app379 / tag **soridraw-production-aa086c4** / source `aa086c49662209353d165a384379a4ffe7b8ba52`.
+- GitHub PR #1584 comment **#7452260738**의 2026-12-06 14:20 KST 배포 기록: `soridraw.com` 69/69, `soridraw.web.app` 69/69, TEST Hosting 69/69(파일 동기화 기록이며 TEST 기능/쓰기 검증을 뜻하지 않음), app 380, entry `index-zObbmYwS.js`, JavaScript 예외 0건.
+- 이 배포 기록은 PR 댓글에 남은 실행 결과다. GPT가 Firebase Hosting writer/CLI를 직접 실행한 것으로 기록하지 않는다.
+- app379 이전 배포 때 확인한 app378 release `f7d12902a57f2839`는 이번 app380의 직전 롤백 지점이 아니다. app380 장애 시 app379 빌드 또는 Firebase Hosting 콘솔의 직전 릴리스로 복구하고, 실행 직전 정확한 release ID를 기록한다.
 
 ### app380 변경 및 검증 기록
-- PR #1584는 디렉터가 2026-12-06 05:14:52Z 병합했다. merge commit **bbf37a456beccdd9f51f7bf778de363afccd6a41**.
-- 포함: My Note 다중 폴더 (noteFolderIds + musicNoteFolderIds 별칭, 기존 noteFolderId 첫 폴더 유지), 확정 폴더 변경 Catalog delta, 새로고침 복구 pending outbox, media-worker Catalog 필드 3개 보존.
+- PR #1584는 2026-12-06 14:14:52 KST 병합됐다. merge commit **bbf37a456beccdd9f51f7bf778de363afccd6a41**.
+- 포함: My Note 다중 폴더(`noteFolderIds` + `musicNoteFolderIds` 별칭, 기존 `noteFolderId` 첫 폴더 유지), 확정된 폴더 변경 Catalog delta, 새로고침 복구 pending outbox, media-worker Catalog 필드 3개 보존.
 - GPT 독립 검토에서 Firestore 변경 성공 행이 favoritesStore가 아닌 server-search/page source에만 있을 때 Catalog syncItems가 누락될 수 있는 경로를 찾아 source fallback과 회귀 단언을 추가했다.
-- 디렉터 PR comment #7452128360에 수정 후 tsc PASS, qaPreviewParity 16/16, media-worker folder test PASS, verify 204·218·524 PASS 및 구 Worker 호환 근거 확인을 기록했다. 이 기록은 디렉터가 남긴 재검사 결과다. 해당 merge SHA의 GitHub check-runs/Actions에는 별도의 tsc/build 실행이 확인되지 않으므로 이를 GitHub CI 증거와 혼동하지 않는다.
-- app380은 아직 정식 배포되지 않았다. 실제 활성 soridraw-media Worker 버전·소스 fingerprint는 독립적인 live 확인이 없다. 구 Worker 호환성은 저장소 소스/합성 투영 검사 근거다.
-- 디렉터 comment #7452128360의 지시: **Hosting 먼저 배포, media Worker는 Cloudflare 로그인 후 별도 배포**. 이 지시는 Worker 배포를 Hosting과 분리하며, Hosting 배포가 완료됐다는 뜻은 아니다.
+- 디렉터 PR comment **#7452128360**: 수정 후 TypeScript PASS, `qaPreviewParity` 16/16, media-worker folder test PASS, verify 204·218·524 PASS 및 구 Worker 호환 근거 확인을 기록했다.
+- Actions **#47612103312**의 SUCCESS는 read-only synthetic parity job만 실행됐다. active runtime/public baseline/shared backend/readiness job은 SKIPPED이며 TypeScript/build/실서비스 검증 증거가 아니다.
+- PR #1584의 로컬 재검사 PASS와 GitHub Actions PASS를 구분한다. 정식 Hosting 배포 기록은 별도 PR comment **#7452260738**을 근거로 한다.
 
-### 환경·배포 제한
-- TEST 앱은 src/firebase.js에서 PRODUCTION과 동일한 Firebase 프로젝트 **soridraw-app-866a5**를 사용한다. TEST 로그인 폴더 쓰기는 실제 사용자 데이터에 기록될 수 있으므로 금지한다. 화면·읽기 확인만 허용하며, 쓰기 검증에는 TEST 전용 Firebase/Auth/Firestore/RTDB/Storage 격리가 먼저 필요하다.
-- PR #1584는 Cloudflare Worker 소스만 변경했고 실제 Worker/Rules/Functions/D1/R2/공유 데이터 변경은 0건이다. Worker는 디렉터 지시에 따라 Hosting과 분리해 별도 검토한다.
-- APP738 direct-promotion workflow의 APP738_PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED_HOLD는 해당 자동 경로를 차단한다. 이를 우회하거나 임의 해제하지 않는다. APP738 production-trusted 경로는 별도 Hosting writer journal, exact evidence, Cloudflare writer inventory 및 external-writer coordination을 요구한다. 이를 충족하지 않은 채 임의 명령으로 실행하지 않는다.
-- 기존 수동 Firebase Hosting 경로는 app379 배포에 사용됐으며, 다음 배포 전 정확한 main SHA, Node 20.20.2 빌드, dist 파일 해시, app-version 380, 두 live Hosting 호스트 및 app379 롤백 release를 고정해야 한다.
-- 이 대화에서 사용할 수 있는 연결 도구에는 Firebase Hosting writer/CLI 실행 권한이 노출되지 않았다. 따라서 GitHub 코드·문서 준비는 가능하지만 이 세션에서 실제 Firebase Hosting 배포가 실행됐다고 주장하지 않는다.
+### media Worker 및 환경 제한
+- Cloudflare `soridraw-media` Worker는 **미배포**다. PR #1584의 Worker 변경은 소스에만 반영됐다.
+- 구 Worker가 `musicNoteFolderIds`와 `noteFolderId`를 보존하는 소스/합성 호환 검사는 PASS다. 실제 활성 Worker version/source fingerprint 및 현재 traffic은 아직 직접 확인하지 않았다. 따라서 live Worker 호환을 독립 확인한 것으로 확대 보고하지 않는다.
+- 디렉터 지시: Hosting을 먼저 배포하고 media Worker는 Cloudflare 로그인 후 별도 처리한다. Worker 배포 전 활성 version, source/bindings, traffic, 직전 rollback version을 읽기 전용으로 확인한다. Worker 배포는 Hosting과 분리하며 기존 production Worker version으로 즉시 복구할 수 있어야 한다.
+- TEST 앱은 `src/firebase.js`에서 PRODUCTION과 동일한 Firebase 프로젝트 **soridraw-app-866a5**를 사용한다. TEST 로그인 폴더 쓰기는 실제 사용자 데이터에 기록될 수 있으므로 금지한다. Hosting 파일 동기화 69/69는 데이터 격리나 쓰기 실검증 PASS가 아니다.
+- PREVIEW와 PRODUCTION은 사용자 원본 데이터를 공유한다. 사용자 데이터 삭제·복사·대량수정·migration 및 서버/권한 변경은 별도 명시 승인을 요구한다.
+- APP738 direct-promotion workflow의 `APP738_PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED_HOLD`는 계속 유지한다. 해당 HOLD를 우회하거나 임의 해제하지 않는다. 이번 app380 Hosting 결과를 APP738 자동 배포 경로의 PASS로 해석하지 않는다.
+- Hosting 배포와 Worker/Rules/Functions/D1/R2/Firestore/RTDB/권한 변경을 분리한다. 이번 app380 Hosting 배포에서 공유 서버·Rules·권한·사용자 원본 데이터 변경은 0건으로 기록됐다.
 
 ### 현재 판정 및 다음 단계
 - app380 소스: main 병합 완료.
-- app380 Hosting 배포: **미실행**.
-- PRODUCTION 현재 버전: app379 유지.
-- Cloudflare media Worker: 미배포.
-- 사용자 데이터/서버/Rules/권한 변경: 0.
-1. 정확한 main SHA bbf37a456beccdd9f51f7bf778de363afccd6a41에서 Node 20.20.2 npm ci, tsc, build 및 이미 PASS한 app380 대상 테스트를 재사용/확인하고 dist 및 각 파일 해시를 고정한다.
-2. 기존 수동 Firebase Hosting writer를 실제 사용할 수 있는 실행 환경에서 app380 Hosting만 배포한다. 배포 전 app379 live/rollback snapshot을 다시 확인하고, 배포 후 soridraw.com과 soridraw.web.app 파일 동일성을 검증한다.
-3. Cloudflare 로그인 후 active soridraw-media version/source를 읽기 전용 확인한다. 디렉터가 지시한 대로 Hosting과 별도 단계로 처리하며, Worker 배포는 별도 승인·복구 조건 확인 후 수행한다.
-4. TEST 쓰기 격리 전에는 TEST에서 로그인·폴더 쓰기 검증을 하지 않는다. 배포 후 실제 로그인 PC·모바일 폴더 수렴은 별도 실사용 PENDING으로 기록한다.
+- app380 PRODUCTION Hosting: **배포 완료 기록 확인** (PR #1584 comment #7452260738).
+- 정식 릴리스 태그: **soridraw-production-bbf37a4**.
+- Cloudflare media Worker: **미배포 / 활성 버전 live 확인 대기**.
+- TEST 로그인·폴더 쓰기 검증: **금지** (PRODUCTION과 Firebase 프로젝트 공유).
+- 사용자 로그인 PC·모바일에서 다중 폴더 생성/제거/삭제 및 두 기기 수렴: **실사용 PENDING**. 배포 후 확인 결과를 사전 검사 PASS와 구분한다.
+1. Cloudflare 로그인 후 active `soridraw-media` Worker version, source fingerprint, production traffic, bindings, 직전 rollback version을 읽기 전용 확인한다.
+2. 실제 활성 Worker와 기존 클라이언트 호환을 확인한 뒤, 필요한 경우에만 PR #1584의 Worker source를 기존 production Worker 절차로 별도 배포한다. 새 DB/Rules/Functions/공유 데이터 변경은 섞지 않는다.
+3. Worker 확인 후 로그인한 실제 사용자 환경에서 PC·모바일 My Note 다중 폴더 동작과 새로고침 복구를 검증한다. TEST에서는 쓰기 검증하지 않는다.
+4. 기존 app380 Hosting 및 app379 복구 지점을 유지하고, 추가 정식 배포는 정확한 후보·롤백 지점과 디렉터 승인 후에만 수행한다.
 
 ### 이미 정식앱에 반영된 기능 — app379 기존 PASS 재사용
 - PREVIEW UI batch 1: 상단/좌측 내비게이션, Studio 레이아웃, Explore, Music Note/Library 툴바·목록 UI.

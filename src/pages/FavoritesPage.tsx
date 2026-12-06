@@ -1101,26 +1101,6 @@ const getMusicNoteFolderIdFromSong = (song: any, mode: MusicNoteFolderMode): str
   return '__unassigned__';
 };
 
-// PREVIEW parity: My Note folder membership is a set of shortcuts.
-const getMyNoteFolderIdsFromSong = (song: any): string[] => {
-  if (!song) return [];
-  // An explicit empty array means unassigned. Legacy songs without this array
-  // retain their single folder without any read-time server migration.
-  const storedIds = Array.isArray(song.noteFolderIds)
-    ? song.noteFolderIds
-    : Array.isArray(song.musicNoteFolderIds) ? song.musicNoteFolderIds : null;
-  if (storedIds) {
-    const ids = [...new Set<string>(storedIds.map((id: unknown) => String(id || '').trim()).filter(Boolean))];
-    // An old single-folder client can still move the legacy primary. Merge it
-    // without a destructive backfill; our own writes always keep both aligned.
-    const primary = String(song.noteFolderId || '').trim();
-    if (primary && !ids.includes(primary)) ids.push(primary);
-    return ids;
-  }
-  const legacy = String(song.noteFolderId || song.myNoteFolderId || song.favoriteFolderId || song.folderId || '').trim();
-  return legacy ? [legacy] : [];
-};
-
 const isFavoriteSoftRemoved = (song: any): boolean => Boolean(
   song?.favoriteRemoved === true
   || song?.saved === false
@@ -2807,107 +2787,6 @@ updates: draft.updates,
     }
   };
 
-  // Write only songs whose membership changed, one canonical favorite update
-  // per song, chunked through the existing mutation/sync boundary.
-  const commitMusicNoteIndividualFolderPatches = async (
-    patches: { id: string; updates: Record<string, any> }[],
-    operation: 'folder-update' | 'folder-delete' = 'folder-update',
-    exactSources: any[] = [],
-  ) => {
-    const sourceFavorites = favoritesStore.getFavorites();
-    const exactById = new Map(exactSources.map(song => [getFavoriteDocumentId(song), song]));
-    for (let index = 0; index < patches.length; index += MUSIC_NOTE_FOLDER_WRITE_BATCH_LIMIT) {
-      const chunk = patches.slice(index, index + MUSIC_NOTE_FOLDER_WRITE_BATCH_LIMIT);
-      const batch = writeBatch(db);
-      for (const { id, updates } of chunk) batch.update(doc(db, 'favorites', id), updates);
-      const syncItems = chunk.map(({ id, updates }) => {
-        const source = exactById.get(id) || sourceFavorites.find((song: any) => getFavoriteDocumentId(song) === id);
-        return source ? { ...source, ...updates, id, firestoreId: id, updatedAtMs: Date.now() } : null;
-      }).filter(Boolean);
-      await runV1MutationBoundary({
-        domain: 'musicNote', operation, uid: user?.uid || '',
-        documentIds: chunk.map(({ id }) => id), affectedCount: chunk.length, syncItems,
-      }, batch.commit());
-    }
-  };
-
-  const patchMusicNoteIndividualFolderChangesLocally = (
-    patches: { id: string; updates: Record<string, any> }[],
-  ) => {
-    const byId = new Map(patches.map(({ id, updates }) => [id, updates]));
-    const patchList = (songs: any[]) => (songs || []).map(song => {
-      const patch = byId.get(getFavoriteDocumentId(song));
-      return patch ? { ...song, ...patch } : song;
-    });
-    favoritesStore.setFavorites(patchList(favoritesStore.getFavorites()));
-    setServerSearchFavorites(prev => patchList(prev));
-    setSelectedSong(prev => prev ? patchList([prev])[0] : prev);
-    if (!user?.uid) return;
-    try {
-      const key = `soridraw_favorites_cache_${user.uid}`;
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const cached = JSON.parse(raw);
-        if (Array.isArray(cached)) localStorage.setItem(key, JSON.stringify(patchList(cached)));
-      }
-    } catch (error) {
-      console.warn('music note multi-folder local cache patch failed:', error);
-    }
-  };
-
-  const buildMyNoteFolderMembershipPatch = (ids: string[], folders: MusicNoteFolder[]) => {
-    const primary = ids[0] || null;
-    return {
-      noteFolderIds: ids,
-      // Alias read by older catalog projections, so the full membership survives.
-      musicNoteFolderIds: ids,
-      noteFolderId: primary,
-      noteFolderTitle: primary ? (folders.find(folder => folder.id === primary)?.title || null) : null,
-      noteFolderUpdatedAt: Date.now(),
-    };
-  };
-
-  // Adds one My Note folder shortcut to the selected originals (PREVIEW parity);
-  // existing memberships are kept. Server reads happen only for selected songs
-  // whose cached summary lacks the membership array, never on page entry.
-  const addSongsToMyNoteFolder = async (targetSongIds: string[], folderId: string, folders: MusicNoteFolder[]) => {
-    const uid = user?.uid;
-    if (!uid) return 0;
-    const source = favoritesStore.getFavorites();
-    const selectedSources = targetSongIds.map(id => {
-      const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
-        || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
-      if (!song || !getFavoriteDocumentId(song)) throw new Error('FOLDER_SOURCE_NOT_FOUND');
-      return song;
-    });
-    const exactSources: any[] = [];
-    for (let index = 0; index < selectedSources.length; index += 10) {
-      const group = selectedSources.slice(index, index + 10);
-      const hydrated = await Promise.all(group.map(async (song) => {
-        if (Array.isArray(song.noteFolderIds) || Array.isArray(song.musicNoteFolderIds)) return song;
-        const id = getFavoriteDocumentId(song);
-        const snap = await getDocFromServer(doc(db, 'favorites', id));
-        if (!snap.exists()) throw new Error('FOLDER_CANONICAL_MISSING');
-        const original = snap.data() as Record<string, any>;
-        if (String(original.uid || '') !== uid || isFavoriteSoftRemoved(original) || isFavoriteInTrash(original)) {
-          throw new Error('FOLDER_CANONICAL_OWNER_OR_STATE_MISMATCH');
-        }
-        return { ...song, ...original, id, firestoreId: id };
-      }));
-      exactSources.push(...hydrated);
-    }
-    if (auth.currentUser?.uid !== uid) throw new Error('FOLDER_ACCOUNT_CHANGED');
-    const patches = exactSources.flatMap((song) => {
-      const before = getMyNoteFolderIdsFromSong(song);
-      if (before.includes(folderId)) return [];
-      return [{ id: getFavoriteDocumentId(song), updates: buildMyNoteFolderMembershipPatch([...before, folderId], folders) }];
-    });
-    if (patches.length === 0) return 0;
-    await commitMusicNoteIndividualFolderPatches(patches, 'folder-update', exactSources);
-    patchMusicNoteIndividualFolderChangesLocally(patches);
-    return patches.length;
-  };
-
   const saveSongsToMusicNoteFolder = async (
     folderId: string,
     folderOverride?: MusicNoteFolder,
@@ -2943,15 +2822,9 @@ updates: draft.updates,
     }
 
     try {
-      if (mode === 'myNote') {
-        const knownFolders = folders.some(item => item.id === folder.id) ? folders : [...folders, folder];
-        const changed = await addSongsToMyNoteFolder(targetSongIds, folder.id, knownFolders);
-        showFavoriteToast(changed > 0 ? `${folder.title} 폴더에 저장했습니다.` : '이미 이 폴더에 저장된 곡입니다.');
-      } else {
-        await commitMusicNoteFolderUpdates(targetSongIds, updates);
-        patchMusicNoteFolderMoveLocally(targetSongIds, updates);
-        showFavoriteToast(`${folder.title} 폴더에 저장했습니다.`);
-      }
+      await commitMusicNoteFolderUpdates(targetSongIds, updates);
+      patchMusicNoteFolderMoveLocally(targetSongIds, updates);
+      showFavoriteToast(`${folder.title} 폴더에 저장했습니다.`);
       if (isSelectionMode) {
         exitSelectionMode();
       }
@@ -3027,27 +2900,8 @@ updates: draft.updates,
       : { noteFolderId: null, noteFolderTitle: null, noteFolderUpdatedAt: Date.now() };
 
     try {
-      if (mode === 'myNote') {
-        // Remove only the current folder shortcut; other folders keep the song.
-        const folderId = selectedMyNoteFolderId;
-        const source = favoritesStore.getFavorites();
-        const patches = safeSongIds.flatMap(id => {
-          const song = source.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id)
-            || activeFavoriteSource.find((item: any) => getFavoriteDocumentId(item) === id || String(item?.id || '') === id);
-          if (!song || !getFavoriteDocumentId(song)) return [];
-          const existing = getMyNoteFolderIdsFromSong(song);
-          if (!existing.includes(folderId)) return [];
-          const remaining = existing.filter(existingId => existingId !== folderId);
-          return [{ id: getFavoriteDocumentId(song), updates: buildMyNoteFolderMembershipPatch(remaining, myNoteFolders) }];
-        });
-        if (patches.length > 0) {
-          await commitMusicNoteIndividualFolderPatches(patches);
-          patchMusicNoteIndividualFolderChangesLocally(patches);
-        }
-      } else {
-        await commitMusicNoteFolderUpdates(safeSongIds, updates);
-        patchMusicNoteFolderMoveLocally(safeSongIds, updates);
-      }
+      await commitMusicNoteFolderUpdates(safeSongIds, updates);
+      patchMusicNoteFolderMoveLocally(safeSongIds, updates);
       showFavoriteToast(`${safeSongIds.length}곡을 현재 폴더에서 제거했습니다.`);
       return true;
     } catch (error) {
@@ -6828,7 +6682,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     const matchesFolder = musicNoteViewMode === 'noteSpace'
       ? !isSharedNoteOnly
       : musicNoteViewMode === 'myNote'
-        ? !isSharedNoteOnly && getMyNoteFolderIdsFromSong(song).includes(selectedMyNoteFolderId)
+        ? !isSharedNoteOnly && getMusicNoteFolderIdFromSong(song, 'myNote') === selectedMyNoteFolderId
         : isSharedNoteOnly && getMusicNoteFolderIdFromSong(song, 'sharedNote') === selectedSharedNoteFolderId;
     return matchesColor && matchesTrashState && matchesFolder;
   };
@@ -7047,23 +6901,11 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
     try {
       await persistMusicNoteFolders(mode, nextFolders, { immediate: true });
-      if (mode === 'myNote') {
-        const patches = favorites.flatMap((song) => {
-          const existing = getMyNoteFolderIdsFromSong(song);
-          if (!existing.includes(folder.id)) return [];
-          const remaining = existing.filter(id => id !== folder.id);
-          // Default-folder fallback only when the last shortcut is deleted.
-          const nextIds = remaining.length > 0 ? remaining : ['default'];
-          const id = getFavoriteDocumentId(song);
-          return id ? [{ id, updates: buildMyNoteFolderMembershipPatch(nextIds, nextFolders) }] : [];
-        });
-        await commitMusicNoteIndividualFolderPatches(patches, 'folder-delete');
-        patchMusicNoteIndividualFolderChangesLocally(patches);
-      } else {
-        const affectedSongs = favorites.filter((song) => getMusicNoteFolderIdFromSong(song, mode) === folder.id);
-        const fallbackUpdates = { sharedNoteFolderId: 'default', sharedNoteFolderTitle: '기본', sharedNoteFolderUpdatedAt: Date.now() };
-        await commitMusicNoteFolderUpdates(affectedSongs.map((song) => song.id), fallbackUpdates, 'folder-delete');
-      }
+      const affectedSongs = favorites.filter((song) => getMusicNoteFolderIdFromSong(song, mode) === folder.id);
+      const fallbackUpdates = mode === 'sharedNote'
+        ? { sharedNoteFolderId: 'default', sharedNoteFolderTitle: '기본', sharedNoteFolderUpdatedAt: Date.now() }
+        : { noteFolderId: 'default', noteFolderTitle: '기본', noteFolderUpdatedAt: Date.now() };
+      await commitMusicNoteFolderUpdates(affectedSongs.map((song) => song.id), fallbackUpdates, 'folder-delete');
       setMusicNoteFolderDeleteArgs(null);
       showFavoriteToast('폴더를 삭제했습니다. 곡은 기본 폴더로 이동했습니다.');
     } catch (error) {

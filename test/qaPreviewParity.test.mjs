@@ -214,20 +214,6 @@ const sliceBetween = (code, startMarker, endMarker) => {
   return code.slice(start, end);
 };
 
-test('My Note folders read multi-folder membership like PREVIEW', () => {
-  const page = source('src/pages/FavoritesPage.tsx');
-  const fn = sliceBetween(page, 'const getMyNoteFolderIdsFromSong =', '\nconst isFavoriteSoftRemoved');
-  const read = runInNewContext(`${transpile(fn)}\ngetMyNoteFolderIdsFromSong;`, {});
-  // Real PREVIEW shape: catalog keeps only the alias, primary is the first folder.
-  assert.deepEqual(Array.from(read({ noteFolderId: '3', musicNoteFolderIds: ['3', 'ain'] })), ['3', 'ain']);
-  assert.deepEqual(Array.from(read({ noteFolderIds: ['a'], noteFolderId: 'b' })), ['a', 'b']);
-  assert.deepEqual(Array.from(read({ noteFolderIds: [] })), []);
-  assert.deepEqual(Array.from(read({ noteFolderId: 'legacy' })), ['legacy']);
-  assert.deepEqual(Array.from(read({})), []);
-  assert.match(page, /getMyNoteFolderIdsFromSong\(song\)\.includes\(selectedMyNoteFolderId\)/);
-  assert.match(source('src/lib/userDataEngine.ts'), /'musicNoteFolderIds', 'noteFolderIds'/);
-});
-
 test('Studio split uses 50/50 when no split preference is stored', () => {
   const code = source('src/components/studio/LiteStudioSplitWorkspace.tsx');
   const consts = sliceBetween(code, 'const WIDE_STORAGE_KEY', '\nconst getSplitProfile');

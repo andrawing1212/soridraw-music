@@ -5384,11 +5384,23 @@ function App() {
     }
 
     const nextParams = new URLSearchParams(location.search);
-    if (nextParams.get('view') === view) return;
+    const requestedUrlView = nextParams.get('view');
+    const currentUrlView: StudioWorkspaceView = requestedUrlView === 'recent'
+      || requestedUrlView === 'music-note'
+      || requestedUrlView === 'library'
+      ? requestedUrlView
+      : 'create';
+    // Re-selecting the already active workspace must still raise the layout
+    // request id so a collapsed Builder/Result pane is restored. Only a real
+    // view change is routed through the URL (avoids the Result overlap).
+    if (currentUrlView === view || studioWorkspaceView === view) {
+      selectStudioWorkspaceView(view);
+      if (currentUrlView === view) return;
+    }
     nextParams.set('view', view);
     const query = nextParams.toString();
     navigate(`/studio${query ? `?${query}` : ''}`);
-  }, [location.pathname, location.search, navigate, selectStudioWorkspaceView]);
+  }, [location.pathname, location.search, navigate, selectStudioWorkspaceView, studioWorkspaceView]);
 
   // app441: After returning from Explore, the previous Studio state may still
   // be present for the first render. The left rail alone must highlight the

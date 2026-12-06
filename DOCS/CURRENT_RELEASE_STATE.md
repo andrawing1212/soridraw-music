@@ -1,9 +1,12 @@
 ## CURRENT — Manual partial-release baseline / PREVIEW parity continuation (2026-12-06 KST)
 
 ### 실제 기준과 배포 상태
-- **GitHub main:** `2a3a523` (2026-12-06). 정식앱(`91e003c`) 이후 코드 3건이 병합되어 있고 모두 **정식 미배포**: #1555(`dd6be12`), #1557(`19bdcd4`), #1563(`2a3a523`).
+- **GitHub main:** `1320326` (2026-12-06). 앱 코드는 정식 배포본 `dcb4671`과 동일하다(이후 문서 커밋만 있음). #1555(`dd6be12`), #1557(`19bdcd4`), #1563(`2a3a523`) **정식 배포 완료(2026-12-06 11:33 KST)**.
 - **환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`. 이 문서의 환경 문구가 그것과 다르면 정책 문서가 우선한다.
-- **PRODUCTION 실제 Hosting:** `soridraw-production-91e003c` / source `91e003cdf`. PR #1550 comment #7437263405에 정식 Hosting 배포 기록이 있다. `soridraw.com`과 `soridraw.web.app`에서 66/66 파일 일치, 로그인 화면 로딩 확인. app-version 377 유지. 이 증거를 재사용하고 동일 빌드 검사를 반복하지 않는다.
+- **PRODUCTION 실제 Hosting:** `soridraw-production-dcb4671` / source `dcb467168`. 사이트 `soridraw`, 버전 `55110499faed2189`, 릴리스 `1796524394057000`(2026-12-06 11:33 KST), `index.html` `e5345d3d…`, 엔트리 `index-BXYJxIO6.js`, app-version 377. 디렉터 승인(TEST 확인 후 정식) 후 기존 `Deploy-SORIDRAW-dcb4671.ps1`로 Hosting만 배포했다. `soridraw.com`과 `soridraw.web.app` 66/66 바이트 일치, 홈·Studio·Explore·Library의 PC·모바일 로그아웃 화면에서 JS 예외 0건. 기록: PR #1563 comment #7450073377. **로그인 실사용 PC·모바일 확인은 PENDING.**
+  - 직전 정식: `soridraw-production-91e003c` / source `91e003cdf` / 버전 `baed6716756bd64a` / 릴리스 `1796470293831000`. 2026-12-06 배포 전 재확인 결과 12/5 보고와 실제 서버 66/66이 일치했다. 롤백: `Downloads\SORIDRAW-dcb4671`에서 `Deploy-SORIDRAW-dcb4671.ps1 -Rollback` 실행. 직전 라이브와 바이트까지 같은 dist는 `Downloads\SORIDRAW-91e003c\release`.
+  - TEST(`soridraw-test`): 같은 dist를 버전 `6c5855ea397b374b`, 릴리스 `1796524051561000`(11:27 KST)으로 배포했다. 이전 TEST는 `edf83baef8f54096`(#1553 QA 빌드).
+  - 재현 빌드 기준: Node 20.20.2 + **npm 10.8.2** `npm ci` + `npm run build`. npm 11은 lockfile의 플랫폼 optional 의존성 누락으로 `npm ci`를 거부한다. Windows 로컬 빌드는 `@rollup/rollup-win32-x64-msvc`, `@tailwindcss/oxide-win32-x64-msvc`, `lightningcss-win32-x64-msvc`를 `--no-save`로 추가해야 한다. 이 경우 JS는 동일하고 CSS의 oklab 소수점만 플랫폼별로 다르다(시각적 영향 없음).
 - **환경 역할:**
   - LOCAL: 실제 개발, 로컬 미리보기, 기본 검사.
   - TEST (`test.soridraw.com`): 계속 유지하는 온라인 PC·모바일 실기기 검증 환경. **격리 미충족(2026-12-06 소스 확인):** TEST 앱은 Explore·Media Worker만 `-test` 주소를 쓰고, Firebase 설정(`src/firebase.js`)은 호스트와 관계없이 `soridraw-app-866a5` 하나라 Auth·Firestore·RTDB·Storage를 PRODUCTION과 공유한다. 따라서 TEST에서 로그인 후 데이터 쓰기 검증은 정식 데이터에 기록되므로 금지. 화면·읽기 확인만 가능. 격리하려면 TEST 전용 Firebase 프로젝트와 앱 설정 분기가 필요(서버·권한 변경, 디렉터 승인 범위). `-test` Worker의 D1/R2 바인딩 격리는 미확인.
@@ -40,7 +43,7 @@
 - PR #1551(공개 제목 편집), #1552(원본 레시피 기반 다음 곡 적용)는 main 기준 Draft/Open 후보다. 사용자 데이터 변경 경로의 최종 검증과 명시 승인이 끝나기 전 정식 적용하지 않는다.
 - PR #1553은 `qa/title-and-next-song` 기반 Draft/Open 후보이며 최신 후보 `0ca7a5f482348edcae9041bf9d9104313c49d15f`. Claude/Codex Catalog 통합과 GPT pending 복구가 포함됐지만 실제 Worker/R2 ACK·reload·두 번째 기기 수렴은 미검증이다. mainline 후보로 간주하거나 자동 병합하지 않는다. **이 후보에 한한 제한:** Worker/공유 데이터 변경을 포함하므로 TEST 자원 격리와 별도 승인이 확인되기 전 TEST 배포/쓰기 검증을 진행하지 않는다(전체 TEST 정책과 별개). 기존 댓글 #7445207698 및 #7445338161의 증거/잔여 항목을 재사용한다.
 - PR #1559(`1cbfe91`), #1560(`38e6321`), #1562(`4d14845`) 병합 완료(문서만 변경, 앱 코드·서버·배포 변경 없음).
-- **main 병합 완료·정식 미배포:** #1555 `[브릿지]`→Bridge(`dd6be12`), #1557 Gemini 키 없음 → My Page(`19bdcd4`), #1563 #1553 독립 변경 이식(`2a3a523`: 추천곡 revision·늦은 응답 방어, 최신곡 순서, 수동 동기화 GET 전용, 관리자 설정 저장 방어, Studio 생성 완료 알림, 가사 언어 추가 카드, Studio 분할 화면 PREVIEW 동일, 6색 필터, Music Note 카드 통일, Catalog 세션 확인). 독립 데이터 안전성 검토 후 지적 3건 수정(#1563 댓글). 실기기 미확인. 다음 정식 배포 후보.
+- **main 병합 완료·정식 배포 완료(2026-12-06 11:33 KST, `dcb4671`, 로그인 실사용 확인 PENDING):** #1555 `[브릿지]`→Bridge(`dd6be12`), #1557 Gemini 키 없음 → My Page(`19bdcd4`), #1563 #1553 독립 변경 이식(`2a3a523`: 추천곡 revision·늦은 응답 방어, 최신곡 순서, 수동 동기화 GET 전용, 관리자 설정 저장 방어, Studio 생성 완료 알림, 가사 언어 추가 카드, Studio 분할 화면 PREVIEW 동일, 6색 필터, Music Note 카드 통일, Catalog 세션 확인). 독립 데이터 안전성 검토 후 지적 3건 수정(#1563 댓글). 실기기 미확인. 다음 정식 배포 후보.
 - **서버 승인 필요 묶음(#1553에서 분리, 보류):** media-worker Catalog 폴더 필드 보존(`9be8e9f`), 폴더 변경 Catalog 발행·복구(`053c3ff`·`2ccc0de`·`d10b24e`), My Note 다중 폴더 읽기·쓰기(`df0881b` 일부). 한 묶음으로 Worker 승인 후 진행.
 - 2026-12-05 생성된 main 기준 Draft 후보(미병합, 정식 미반영):
   - #1556 관리자 화면 PREVIEW 비교 문서(문서 1개). 관리자 기능 코드는 동일로 판정.
@@ -49,7 +52,7 @@
 - **#1553 의존성:** base `qa/title-and-next-song`은 main과 분기(공통 조상 `91e003c`, QA 쪽에 #1551·#1552). #1553은 #1551·#1552와 파일 5개가 겹치고 #1552 함수 2개(`resolveNextSongApplyRoute`, `stageNextSongKeywords`)를 사용하므로 중복 제거만으로 main에 맞출 수 없다. #1551·#1552 없이 성립하는 변경을 먼저 분리 판단한다(GPT 재검토 #7447462984).
 
 ### 다음 우선순위
-0. **다음:** (a) main `2a3a523` 정식 배포 후보 패키지 준비 → 디렉터 승인 후 수동 Hosting 배포. (b) Codex: 서버 승인 묶음을 main 기준 draft로 정리(배포·데이터 쓰기 금지). (c) TEST 격리용 Firebase 분리 여부는 디렉터 결정 사항. #1551·#1552는 TEST 격리 또는 별도 승인 전 보류. #1558 보류.
+0. **다음:** (a) ~~main `2a3a523` 정식 배포~~ → `dcb4671` 정식 배포 완료(2026-12-06). 남은 것은 디렉터 로그인 PC·모바일 실사용 확인. 정식앱 배포와 PREVIEW UI 이전이 최우선(디렉터 2026-12-06); Issue #1566은 일시 보류. (b) Codex: 서버 승인 묶음을 main 기준 draft로 정리(배포·데이터 쓰기 금지). (c) TEST 격리용 Firebase 분리 여부는 디렉터 결정 사항. #1551·#1552는 TEST 격리 또는 별도 승인 전 보류. #1558 보류.
 1. PR #1542를 기준으로 현재 main과 PREVIEW의 남은 화면 차이만 좁혀 비교한다. 상단 메뉴·좌측 레일·Studio 카드·Music Note 목록·Explore 카드/더보기는 이미 반영된 범위를 다시 만들지 않는다.
 2. 남은 Studio LeftRail/GlobalPlayer 등 순수 표시 차이가 실제로 확인될 때만 최소 수정한다. 차이가 없으면 종료한다.
 3. 이후 가사 언어 추가 카드와 생성 모달 의존성을 별도 기능으로 검토한다.

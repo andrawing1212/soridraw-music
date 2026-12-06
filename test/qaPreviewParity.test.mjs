@@ -865,26 +865,88 @@ test('Music Note and Library preserve device colors when an old Catalog omits co
   assert.equal(getWorkspace({ id: 'track-a', colorTags: { 0: 'red' } }, 0), 'red');
 });
 
-test('Color preview batches changed rows on the existing account path without leaking another account', async () => {
+test('Library color previews retain the preceding Music Note save for a reconnecting device', async () => {
   const service = source('src/services/userDomainSyncService.ts');
-  const block = service.slice(service.indexOf('export const COLOR_SELECTION_SYNC_EVENT'),
+  const publisher = service.slice(service.indexOf('export const COLOR_SELECTION_SYNC_EVENT'),
     service.indexOf('const RECENT_SONGS_SYNC_EVENT')).replaceAll('export ', '');
+  const receiver = service.slice(service.indexOf('const normalizeSignal ='),
+    service.indexOf("  // 'edit-preview' is a live draft")) + '};';
   const signals = [];
+  const events = [];
+  const versions = new Map();
+  const pending = new Map();
   const auth = { currentUser: { uid: 'owner' } };
-  const publish = runInNewContext(transpile(block) + '\npublishColorSelectionPreview;', {
-    auth, realtimeDb: {}, MAX_SYNC_ITEM_JSON_CHARS: 24_000,
+  let device = 'pc';
+  const [publish, dispatch] = runInNewContext(transpile(publisher + '\n' + receiver)
+    + '\n[publishColorSelectionPreview, dispatchSignal];', {
+    auth, realtimeDb: {}, MAX_SYNC_ITEM_JSON_CHARS: 24_000, MAX_DOCUMENT_IDS: 10,
+    MUSIC_NOTE_SYNC_EVENT: 'music-note', MUSIC_NOTE_REMOTE_VERSION_BASE: 'remote',
+    MUSIC_NOTE_LOCAL_VERSION_BASE: 'local',
     ref: (_db, path) => path,
-    getDeviceId: () => 'fixture-device',
+    getDeviceId: () => device,
     runTransaction: async (path, mutate) => {
       assert.equal(path, 'userSync/owner/musicNote');
       signals.push(mutate(signals.at(-1)));
     },
+    scopedVersionKey: (base, uid) => base + ':' + uid,
+    readLocalNumber: (key) => versions.get(key) || 0,
+    writeLocalNumberMax: (key, version) => versions.set(key, Math.max(versions.get(key) || 0, version)),
+    rememberMusicNotePendingSignal: (uid, signal) => pending.set(uid, signal),
+    readColorPending: () => null,
+    readCatalogSnapshotFromLocalCache: async () => null,
+    rememberLibraryColorReceipts: (_uid, _version, changes) => changes,
+    window: { dispatchEvent: (event) => events.push(event) },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
   });
-  const changes = Array.from({ length: 32 }, (_, i) => ({ scope: 'musicNote', key: 'note-' + i, color: 'purple' }));
+  const v1 = {
+    at: 10, version: 10, originDeviceId: 'pc', operation: 'save',
+    affectedCount: 1, documentIds: ['note-a'], truncated: false,
+    itemJson: JSON.stringify({ id: 'note-a', title: 'Saved song' }),
+  };
+  signals.push(v1);
+  const changes = Array.from({ length: 32 }, (_, i) => ({ scope: 'workspace', key: 'track-' + i, color: 'purple' }));
   await publish('other', changes);
-  assert.equal(signals.length, 0);
+  assert.equal(signals.length, 1);
   await publish('owner', [...changes, { scope: 'invalid', key: 'bad', color: 'red' }]);
-  assert.deepEqual(signals.map((signal) => signal.affectedCount), [30, 2]);
-  assert.ok(signals[1].version > signals[0].version);
-  assert.deepEqual(signals.flatMap((signal) => JSON.parse(signal.itemJson).changes), changes);
+  const previews = signals.slice(1);
+  assert.deepEqual(previews.map((signal) => signal.affectedCount), [30, 2]);
+  assert.ok(previews[1].version > previews[0].version);
+  assert.deepEqual(previews.flatMap((signal) => JSON.parse(signal.itemJson).changes), changes);
+
+  device = 'phone';
+  dispatch('owner', 'musicNote', previews[1], true);
+  assert.equal(events[0]?.type, 'music-note', 'replay the saved note before showing a retained color');
+  assert.equal(events[0].detail.version, v1.version);
+  assert.equal(events[0].detail.documentIds[0], 'note-a');
+  assert.deepEqual(JSON.parse(events[0].detail.itemJson), { id: 'note-a', title: 'Saved song' });
+  assert.equal(pending.get('owner').version, v1.version, 'recover even when the App listener mounts after RTDB');
+  assert.equal(versions.get('remote:owner'), v1.version, 'the preview must not move the canonical watermark');
+  assert.equal(versions.has('local:owner'), false);
+  dispatch('owner', 'musicNote', previews[1], true);
+  assert.equal(events.filter((event) => event.type === 'music-note').length, 1);
+
+  const oldPreview = {
+    ...previews[1], itemJson: JSON.stringify({ __colorSelectionPreviewV1: true, changes: changes.slice(0, 1) }),
+  };
+  device = oldPreview.originDeviceId;
+  dispatch('legacy', 'musicNote', oldPreview, true);
+  const gap = pending.get('legacy');
+  assert.equal(gap.operation, 'color-preview-gap');
+  assert.equal(gap.documentIds.length, 0);
+  assert.equal(gap.truncated, true);
+  assert.equal(versions.has('local:legacy'), false);
+
+  signals.length = 0;
+  await publish('owner', changes.slice(0, 1));
+  dispatch('no-predecessor', 'musicNote', signals[0], true);
+  assert.equal(pending.has('no-predecessor'), false, 'no catch-up when the publisher saw an empty path');
+
+  signals.length = 0;
+  signals.push({ ...v1, itemJson: JSON.stringify({ title: 'x'.repeat(23_950) }) });
+  await publish('owner', changes);
+  const bounded = JSON.parse(signals.at(-1).itemJson).musicNoteSignal;
+  assert.equal(bounded.operation, 'color-preview-gap');
+  assert.equal(bounded.version, v1.version, 'oversized rows keep the actual predecessor watermark');
+  assert.equal(bounded.itemJson, undefined);
+  assert.ok(signals.every((signal) => signal.itemJson.length <= 24_000));
 });

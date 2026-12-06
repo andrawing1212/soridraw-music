@@ -10,6 +10,7 @@ import {
   publishMusicNoteSaveStateDelta,
   publishMusicNoteHeartPreviewDelta,
   publishRecentSongEditPreviewDelta,
+  MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION,
   readPendingMusicNoteSyncSignal,
   readRecentSongsAcknowledgedSignalVersion,
   readRecentSongsPendingSignalVersion,
@@ -10653,6 +10654,7 @@ const toggleCycleVariantSelection = (
 
     const uid = currentUser.uid;
     const normalizedOperation = String(operation || '').trim();
+    const isColorPreviewGap = normalizedOperation === MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION;
     const isHeartPreviewSave = normalizedOperation === 'heart-preview-save';
     const isHeartPreviewUnsave = normalizedOperation === 'heart-preview-unsave';
     const isHeartPreview = isHeartPreviewSave || isHeartPreviewUnsave;
@@ -10660,7 +10662,8 @@ const toggleCycleVariantSelection = (
     // 1010 — own-device canonical invalidation does not need a server delta query.
     // app290 heart preview is different: it is only a live UI signal and must not
     // advance the Firestore/catalog document version before the 30s batch commits.
-    if (originDeviceId && originDeviceId === getMusicNoteDeviceId()) {
+    if (originDeviceId && originDeviceId === getMusicNoteDeviceId()
+      && !isColorPreviewGap) {
       if (isHeartPreview) {
         const previewDocumentId = String((Array.isArray(documentIds) ? documentIds[0] : '') || '').trim();
         writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
@@ -10927,7 +10930,7 @@ const toggleCycleVariantSelection = (
     }
 
     if (musicNoteFreshBootstrapUids.has(uid)) {
-      writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
+      if (!isColorPreviewGap) writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
       writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
       return;
     }
@@ -10965,7 +10968,7 @@ const toggleCycleVariantSelection = (
       );
 
       if (snapshot.docs.length < FAVORITES_PAGE_SIZE || maxSeenVersion >= remoteVersion) {
-        writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
+        writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, isColorPreviewGap ? maxSeenVersion : remoteVersion);
         writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
       } else if (maxSeenVersion > localVersion) {
         writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, maxSeenVersion);

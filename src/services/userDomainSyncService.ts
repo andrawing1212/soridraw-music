@@ -56,6 +56,7 @@ const RECENT_RETAINED_DRAFT_GAP_BASE_460 = 'soridraw_recent_retained_draft_gap_4
 const RECENT_RETAINED_DRAFT_VERIFIED_BASE_460 = 'soridraw_recent_retained_draft_verified_460';
 export const MUSIC_NOTE_SYNC_EVENT = 'soridraw:music-note-sync-version';
 export const COLOR_SELECTION_SYNC_EVENT = 'soridraw:color-selection-live-v1';
+export const MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION = 'color-preview-gap';
 
 // Only exact user-clicked color fields travel in the already-authorized
 // UID-owned Music Note RTDB signal. This is visual preview, never a
@@ -86,11 +87,22 @@ export const publishColorSelectionPreview = async (
   for (let offset = 0; offset < valid.length; offset += 30) {
     if (auth.currentUser?.uid !== safeUid) return;
     const batch = valid.slice(offset, offset + 30);
-    const itemJson = JSON.stringify({ __colorSelectionPreviewV1: true, changes: batch });
-    if (itemJson.length > MAX_SYNC_ITEM_JSON_CHARS) continue;
+    const payload = { __colorSelectionPreviewV1: true, changes: batch };
+    if (JSON.stringify({ ...payload, musicNoteSignal: null }).length > MAX_SYNC_ITEM_JSON_CHARS) continue;
     await runTransaction(location, current => {
       const now = Date.now();
       const version = Math.max(now, Math.floor(Number(current?.version || 0)) + 1);
+      const previous = normalizeSignal(current);
+      const retained = previous?.operation === 'color-preview' ? readCoveredMusicNoteSignal(previous) : null;
+      const covered = previous?.operation === 'color-preview'
+        ? retained === undefined ? toMusicNoteColorGap(previous) : retained
+        : previous;
+      let itemJson = JSON.stringify({ ...payload, musicNoteSignal: covered });
+      if (covered && itemJson.length > MAX_SYNC_ITEM_JSON_CHARS) {
+        // Keep the actual predecessor version when its full payload cannot fit.
+        itemJson = JSON.stringify({ ...payload, musicNoteSignal: toMusicNoteColorGap(covered) });
+      }
+      if (itemJson.length > MAX_SYNC_ITEM_JSON_CHARS) return undefined;
       return {
         version, at: now, originDeviceId: getDeviceId('musicNote'),
         operation: 'color-preview', affectedCount: batch.length, documentIds: [],
@@ -896,13 +908,37 @@ const normalizeSignal = (raw: unknown): UserDomainSyncSignal | null => {
   };
 };
 
+const toMusicNoteColorGap = (signal: UserDomainSyncSignal): UserDomainSyncSignal => ({
+  version: signal.version, at: signal.at, originDeviceId: signal.originDeviceId,
+  operation: MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION, affectedCount: 0, documentIds: [], truncated: true,
+});
+
+const readCoveredMusicNoteSignal = (preview: UserDomainSyncSignal): UserDomainSyncSignal | null | undefined => {
+  try {
+    const payload = JSON.parse(preview.itemJson || '');
+    if (payload?.__colorSelectionPreviewV1 !== true) return;
+    if (payload.musicNoteSignal === null) return null;
+    const covered = normalizeSignal(payload.musicNoteSignal);
+    if (covered && covered.operation !== 'color-preview' && covered.version < preview.version) return covered;
+  } catch {}
+};
+
 const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomainSyncSignal, initialRetained = false): void => {
   if (typeof window === 'undefined') return;
 
   if (kind === 'musicNote') {
     if (signal.operation === 'color-preview') {
-      // Preserve Music Note's proven behavior. Only Library scopes get a
-      // durable, UID-local receipt; it is never a canonical Firestore write.
+      // Replay the original signal before handling the color payload. A later
+      // color batch carries it forward without advancing its version.
+      const covered = readCoveredMusicNoteSignal(signal);
+      const previousVersion = readLocalNumber(scopedVersionKey(MUSIC_NOTE_REMOTE_VERSION_BASE, uid));
+      if (covered && covered.version > previousVersion) {
+        dispatchSignal(uid, kind, covered, initialRetained);
+      } else if (covered === undefined && initialRetained && signal.version > previousVersion) {
+        // Older clients retain only the preview. Use the existing bounded
+        // catch-up path, with no color payload or exact document ids.
+        dispatchSignal(uid, kind, toMusicNoteColorGap(signal), true);
+      }
       if (signal.originDeviceId === getDeviceId('musicNote')) return;
       try {
         const raw = signal.itemJson ? JSON.parse(signal.itemJson) : null;
@@ -962,6 +998,7 @@ const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomai
       signal.originDeviceId === getDeviceId('musicNote')
       && signal.operation !== 'heart-preview-save'
       && signal.operation !== 'heart-preview-unsave'
+      && signal.operation !== MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION
     ) {
       // A canonical local mutation already patched Music Note cache/state.
       // Heart preview is intentionally non-canonical and must not advance the

@@ -308,24 +308,39 @@ test('notification focus stays on the panel and returns to its trigger on close'
   assert.match(css, /\.soridraw-notification-tab:hover:not\(\.is-active\):not\(:disabled\)\{/);
 });
 
-test('notification follow uses the shared five-second queue before sending its mutation', async () => {
+test('notification follow uses a known local base or existing intent before falling back to a direct write', async () => {
   const panel = source('src/components/studio/NotificationPanel.tsx');
   const handler = sliceBetween(panel, '  const follow =', '  const playSong =');
   const batch = source('src/services/exploreFollowBatchService380.ts').replace(/^export /gm, '');
+  const explore = sliceBetween(source('src/pages/ExplorePage.tsx'),
+    'const computeFollowTargetDisplay525 =', '\nconst safeCount =');
   const user = { uid: 'viewer' };
   const auth = { currentUser: user };
   const timers = new Map();
   const stored = new Map();
   const sends = [];
+  const reads = [];
   let now = 1000;
   let timerId = 0;
-  const follow = runInNewContext(transpile(batch + '\n' + handler) + '\nfollow;', {
+  const [follow, readPending, readDisplayCount, queueFollow] = runInNewContext(
+    transpile([batch, handler, explore].join('\n')) +
+    '\n[follow, readPendingExploreFollowIntents380, readPendingTargetFollowerCount525, queueExploreFollowFinalState380];', {
     auth,
     uid: user.uid,
     followBusy: null,
     followed: {},
     isPreviewSample: () => false,
-    readCachedExplorePublicProfileFirstView684: () => null,
+    readCachedExplorePublicProfileFirstView684: target => target.startsWith('cold') ? null
+      : { profile: { uid: target, followerCount: 10, followingCount: 6 } },
+    readExploreFollowMembership379: (_viewer, target) => target === 'already' || target === 'cold-pending' ? true
+      : target === 'unknown-membership' ? null : false,
+    readExploreFollowingExactCount379: () => null,
+    readExploreProfileConnectionExactCount379: () => null,
+    getExploreFollowState: async (actor, target, forceServer) => {
+      reads.push([actor.uid, target, forceServer]);
+      return { isFollowing: target === 'already', followerCount: 67, followingCount: 4,
+        countVerified661: target !== 'unverified' };
+    },
     setFollowBusy: () => {},
     setFollowed: () => {},
     setNotice: () => {},
@@ -354,16 +369,51 @@ test('notification follow uses the shared five-second queue before sending its m
     }
     await new Promise(resolve => setImmediate(resolve));
   };
-  follow({ actorUid: 'target', actorName: 'Artist' });
-  assert.equal(sends.length, 0);
+  await follow({ actorUid: 'cold', actorName: 'No profile cache' });
+  assert.equal(readPending('viewer').length, 0, 'cold click cannot project a count over Explore');
+  assert.equal(readDisplayCount('viewer', 'cold'), null);
+  assert.deepEqual(sends, [['viewer', 'cold', true]]);
+  await follow({ actorUid: 'unknown-membership', actorName: 'Unknown membership' });
+  assert.equal(readPending('viewer').length, 0);
+  assert.deepEqual(sends[1], ['viewer', 'unknown-membership', true]);
+  assert.equal(reads.length, 0);
+  await follow({ actorUid: 'already', actorName: 'Already followed' });
+  assert.equal(readPending('viewer').length, 0);
+  assert.equal(sends.length, 2);
+
+  await follow({ actorUid: 'warm', actorName: 'Cached' });
+  assert.equal(readPending('viewer')[0].baseTargetFollowerCount, 10);
+  assert.equal(readDisplayCount('viewer', 'warm'), 11);
   await tick(4999);
-  assert.equal(sends.length, 0);
+  assert.equal(sends.length, 2);
   await tick(1);
-  assert.deepEqual(sends, [['viewer', 'target', true]]);
-  follow({ actorUid: 'other', actorName: 'Other' });
+  assert.deepEqual(sends[2], ['viewer', 'warm', true]);
+  assert.equal(sends.length, 3);
+
+  queueFollow({
+    viewerUid: 'viewer', targetUid: 'cold-pending', desiredFollowing: false, baseFollowing: true,
+    baseTargetFollowerCount: 27, baseTargetFollowingCount: 9, baseActorFollowingCount: 12,
+    targetProfile: { uid: 'cold-pending', nickname: 'Artist', avatarUrl: '', handle: '' },
+    commit: async following => {
+      sends.push(['viewer', 'cold-pending', following]);
+      return { isFollowing: following, followerCount: 26, followingCount: 9 };
+    },
+    onSettled: () => {},
+    onError: () => {},
+  });
+  assert.equal(readDisplayCount('viewer', 'cold-pending'), 26);
+  await follow({ actorUid: 'cold-pending', actorName: 'Artist' });
+  assert.equal(sends.length, 3, 'cold click with a pending unfollow must not write directly');
+  assert.equal(readPending('viewer')[0].desiredFollowing, true);
+  assert.equal(readDisplayCount('viewer', 'cold-pending'), 27);
+  await tick(5000);
+  assert.equal(sends.length, 3, 'opposite pending intents must settle without either write');
+  assert.equal(readPending('viewer').length, 0);
+
+  await follow({ actorUid: 'switch-account', actorName: 'Cached' });
   auth.currentUser = { uid: 'different' };
   await tick(5000);
-  assert.equal(sends.length, 1);
+  assert.equal(sends.length, 3);
 });
 
 test('Studio split uses 50/50 when no split preference is stored', () => {

@@ -1,4 +1,5 @@
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
+import { musicNoteLyricSlots, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, stepRecentLyricLocalView, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
 import { projectLyricCues, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import {
@@ -39,6 +40,8 @@ import {
   X,
   Trash2,
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   ArrowRight,
   Maximize2,
   Minimize2,
@@ -1184,6 +1187,18 @@ export default function FavoritesPage({
   showMusicApiGeneration?: boolean;
 }) {
   const [selectedSong, setSelectedSong] = useState<any | null>(null);
+  const [isFavoriteDetailOpening, setIsFavoriteDetailOpening] = useState(false);
+  const favoriteDetailOpenRequestRef = useRef(0);
+  const favoriteDetailOwnerRef = useRef(user?.uid);
+  const [noteLyricCursors, setNoteLyricCursors] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (favoriteDetailOwnerRef.current === user?.uid) return;
+    favoriteDetailOwnerRef.current = user?.uid;
+    favoriteDetailOpenRequestRef.current += 1;
+    setIsFavoriteDetailOpening(false);
+    setSelectedSong(null);
+    setNoteLyricCursors({});
+  }, [user?.uid]);
   const musicNotePageRootRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
@@ -1254,7 +1269,7 @@ export default function FavoritesPage({
     || song?.sharedNoteFolderId
   );
   const shouldHideSunoUrlControls = (song: any) => Boolean(isMusicNoteSharedView || isSharedMusicNoteItem(song) || musicNoteViewMode === 'sharedNote');
-  const isSelectedSongReadOnly = Boolean(isMusicNoteSharedView || isSharedMusicNoteItem(selectedSong) || musicNoteViewMode === 'sharedNote');
+  const isSelectedSongReadOnly = Boolean(isFavoriteDetailOpening || selectedSong?.__catalogSummary || isMusicNoteSharedView || isSharedMusicNoteItem(selectedSong) || musicNoteViewMode === 'sharedNote');
   const [myNoteFolders, setMyNoteFolders] = useState<MusicNoteFolder[]>(DEFAULT_MY_NOTE_FOLDERS);
   const [sharedNoteFolders, setSharedNoteFolders] = useState<MusicNoteFolder[]>(DEFAULT_SHARED_NOTE_FOLDERS);
   const [selectedMyNoteFolderId, setSelectedMyNoteFolderId] = useState('default');
@@ -1861,7 +1876,7 @@ export default function FavoritesPage({
           const rebasedUpdates = pruneFavoriteDetailPatchAgainstBaseline(pending.songId, newerPending.updates);
           if (Object.keys(rebasedUpdates).length === 0) {
             favoriteDetailPendingPatchRef.current = null;
-            await clearMusicNoteDetailDraft(user.uid, pending.songId);
+            await clearMusicNoteDetailDraft(user.uid, pending.songId, newerPending);
           } else {
             const rebasedPending: MusicNoteDetailPendingPatch = {
               ...newerPending,
@@ -1870,10 +1885,10 @@ export default function FavoritesPage({
               updates: rebasedUpdates,
             };
             favoriteDetailPendingPatchRef.current = rebasedPending;
-            await writeMusicNoteDetailDraft(user.uid, rebasedPending.songId, rebasedPending.baseVersion, rebasedPending.updates);
+            await writeMusicNoteDetailDraft(user.uid, rebasedPending.songId, rebasedPending.baseVersion, rebasedPending.updates, rebasedPending.updatedAtMs);
           }
         } else {
-          await clearMusicNoteDetailDraft(user.uid, pending.songId);
+          await clearMusicNoteDetailDraft(user.uid, pending.songId, pending);
         }
         setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current ? 'pending' : 'saved');
       } catch (error) {
@@ -1887,7 +1902,7 @@ export default function FavoritesPage({
         );
         if (Object.keys(restoredUpdates).length === 0) {
           favoriteDetailPendingPatchRef.current = null;
-          await clearMusicNoteDetailDraft(user.uid, pending.songId);
+          await clearMusicNoteDetailDraft(user.uid, pending.songId, pending);
           setFavoriteDetailSaveStatus('idle');
           return;
         }
@@ -1899,7 +1914,7 @@ export default function FavoritesPage({
         };
         favoriteDetailPendingPatchRef.current = restored;
         setFavoriteDetailSaveStatus('pending');
-        await writeMusicNoteDetailDraft(user.uid, restored.songId, restored.baseVersion, restored.updates);
+        await writeMusicNoteDetailDraft(user.uid, restored.songId, restored.baseVersion, restored.updates, restored.updatedAtMs);
       } finally {
         favoriteDetailFlushInFlightRef.current = null;
       }
@@ -2044,7 +2059,9 @@ export default function FavoritesPage({
       favoriteDetailPendingPatchRef.current = null;
       setFavoriteDetailSaveStatus(favoriteDetailFlushInFlightRef.current ? 'saving' : 'idle');
       clearFavoriteDetailFlushTimer();
-      const clearTask = clearMusicNoteDetailDraft(user.uid, safeSongId);
+      const clearTask = existing?.songId === safeSongId
+        ? clearMusicNoteDetailDraft(user.uid, safeSongId, existing)
+        : Promise.resolve();
       const trackedClearTask = clearTask.finally(() => {
         if (favoriteDetailDraftPersistInFlightRef.current === trackedClearTask) {
           favoriteDetailDraftPersistInFlightRef.current = null;
@@ -2065,7 +2082,7 @@ export default function FavoritesPage({
     favoriteDetailPendingPatchRef.current = pending;
     setFavoriteDetailSaveStatus('pending');
 
-    const persistTask = writeMusicNoteDetailDraft(user.uid, safeSongId, baseVersion, updates);
+    const persistTask = writeMusicNoteDetailDraft(user.uid, safeSongId, baseVersion, updates, pending.updatedAtMs);
     const trackedPersistTask = persistTask.finally(() => {
       if (favoriteDetailDraftPersistInFlightRef.current === trackedPersistTask) {
         favoriteDetailDraftPersistInFlightRef.current = null;
@@ -2095,7 +2112,7 @@ sourceId: draft.sourceId,
 sourceVersion: committedVersion,
 updates: draft.updates,
         });
-        await clearMusicNoteDetailDraft(uid, draft.sourceId);
+        await clearMusicNoteDetailDraft(uid, draft.sourceId, draft);
       } catch (error) {
         firstError ||= error;
       }
@@ -4222,7 +4239,7 @@ updates: draft.updates,
   // the newly opened song's id, which caused destructive overwrite on back.
 
   const buildFavoriteDraftPayload = async () => {
-    if (!selectedSong?.id) return null;
+    if (isFavoriteDetailOpening || !selectedSong?.id) return null;
 
     const selectedSongId = String(selectedSong.id || '');
     if (
@@ -4377,6 +4394,62 @@ updates: draft.updates,
     } finally {
       favoriteDraftCommitRef.current = false;
     }
+  };
+
+  const readNoteLyricView = (song: any, slot: MusicNoteLyricSlot) => {
+    const current = musicNoteLyricSlots(song)[slot];
+    const key = recentLyricCursorKey(user?.uid || '', getFavoriteDocumentId(song), current.lane);
+    let archive;
+    try {
+      archive = readRecentLyricHistory(song?.lyricGenerationHistoryV1)[current.lane];
+    } catch {
+      // Older or invalid history entries must not hide the current lyrics.
+    }
+    return { key, ...resolveRecentLyricLocalView(archive, current, noteLyricCursors[key]) };
+  };
+
+  const navigateNoteLyric = (slot: MusicNoteLyricSlot, direction: 'prev' | 'next') => {
+    if (!selectedSong || isEditing || isFavoriteDetailOpening) return;
+    const view = readNoteLyricView(selectedSong, slot);
+    const step = stepRecentLyricLocalView(view, direction);
+    if (!step) return;
+    setNoteLyricCursors(previous => {
+      const next = { ...previous };
+      delete next[view.key];
+      if (step.cursor !== null) next[view.key] = step.cursor;
+      return Object.fromEntries(Object.entries(next).slice(-30));
+    });
+  };
+
+  const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
+    const view = readNoteLyricView(selectedSong, slot);
+    const total = view.entries.length;
+    if (total < 2) return null;
+    return (
+      <div className="soridraw-lyric-history-controls mb-3 flex items-center gap-1">
+        <button type="button" aria-label="이전 가사" disabled={isEditing || view.index <= 0}
+          onClick={() => navigateNoteLyric(slot, 'prev')}
+          className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <span aria-live="polite" className="soridraw-lyric-version-count text-xs tabular-nums text-white/85">{view.index + 1}/{total}</span>
+        <button type="button" aria-label="다음 가사" disabled={isEditing || view.index >= total - 1}
+          onClick={() => navigateNoteLyric(slot, 'next')}
+          className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+    );
+  };
+
+  const noteLyricDisplay = (slot: MusicNoteLyricSlot, editedText?: string) => {
+    const { entry } = readNoteLyricView(selectedSong, slot);
+    return projectLyricCues(
+      normalizeFavoriteLyricsForDisplay(editedText ?? entry.text),
+      noteLyricCardCues[slot],
+      lyricCueCustomSectionNames(selectedSong?.appliedKeywords?.customStructure),
+      entry.lang,
+    );
   };
 
   const handleSave = async () => {
@@ -5163,6 +5236,8 @@ updates: draft.updates,
   }, [isSelectionMode]);
 
   const closeSelectedSong = async (source: 'ui' | 'history' = 'ui') => {
+    favoriteDetailOpenRequestRef.current += 1;
+    setIsFavoriteDetailOpening(false);
     const shouldPopOverlayHistory = source === 'ui' && detailHistoryPushedRef.current;
 
     // 081: closing the detail modal is local-only; the page exit owns server sync.
@@ -6896,72 +6971,94 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
   };
 
   const openFavoriteDetail = async (song: any) => {
-    const hydrated = await hydrateCatalogFavorite(song);
-    let nextSong = hydrated;
-    const sourceId = getFavoriteDocumentId(hydrated || song);
-    const currentVersion = getMusicNoteDetailSourceVersion(hydrated);
+    if (!song) return;
+    const uid = auth.currentUser?.uid;
+    if (user?.uid && uid !== user.uid) return;
+    const requestId = ++favoriteDetailOpenRequestRef.current;
+    const isCurrentRequest = () => favoriteDetailOpenRequestRef.current === requestId && auth.currentUser?.uid === uid;
+    setSelectedSong(song);
+    setIsFavoriteDetailOpening(true);
 
-    if (sourceId) {
-      favoriteDetailServerBaselineRef.current = { songId: sourceId, data: hydrated };
-    }
+    try {
+      const hydrated = await hydrateCatalogFavorite(song);
+      if (!isCurrentRequest()) return;
+      let nextSong = hydrated;
+      const sourceId = getFavoriteDocumentId(hydrated || song);
+      const currentVersion = getMusicNoteDetailSourceVersion(hydrated);
 
-    if (user?.uid && sourceId && !isMusicNoteSharedView && !isSharedMusicNoteItem(hydrated)) {
-      const recovered = await readMusicNoteDetailDraft(user.uid, sourceId);
-      if (recovered?.updates && Object.keys(recovered.updates).length > 0) {
-        const compatible = recovered.baseVersion <= 0 || currentVersion <= 0 || currentVersion <= recovered.baseVersion;
-        const recoveredMediaVersion = Math.max(
-        Number(recovered.updates?.sunoShareUrlUpdatedAt || 0),
-        Number(recovered.updates?.sunoCoverFetchedAt || 0),
-        Number(recovered.updatedAtMs || 0),
-      );
-      const hydratedMediaVersion = Math.max(
-        Number(hydrated?.sunoShareUrlUpdatedAt || 0),
-        Number(hydrated?.sunoCoverFetchedAt || 0),
-      );
-      const mediaVersionCompatible = recoveredMediaVersion > 0
-        && (hydratedMediaVersion <= 0 || hydratedMediaVersion <= recoveredMediaVersion);
-      if (compatible || mediaVersionCompatible) {
-        const recoveredUpdates = pruneFavoriteDetailPatchAgainstBaseline(sourceId, recovered.updates);
-          if (Object.keys(recoveredUpdates).length > 0) {
-            nextSong = mergeMusicNoteDetailDraft(hydrated, recoveredUpdates);
-            favoriteDetailPendingPatchRef.current = {
-              songId: sourceId,
-              baseVersion: recovered.baseVersion || currentVersion,
-              updatedAtMs: recovered.updatedAtMs || Date.now(),
-              updates: recoveredUpdates,
-            };
-            scheduleFavoriteDetailFlush();
+      if (sourceId) {
+        favoriteDetailServerBaselineRef.current = { songId: sourceId, data: hydrated };
+      }
+
+      if (user?.uid && sourceId && !isMusicNoteSharedView && !isSharedMusicNoteItem(hydrated)) {
+        const recovered = await readMusicNoteDetailDraft(user.uid, sourceId);
+        if (!isCurrentRequest()) return;
+        if (recovered?.updates && Object.keys(recovered.updates).length > 0) {
+          const compatible = recovered.baseVersion <= 0 || currentVersion <= 0 || currentVersion <= recovered.baseVersion;
+          const recoveredMediaVersion = Math.max(
+            Number(recovered.updates?.sunoShareUrlUpdatedAt || 0),
+            Number(recovered.updates?.sunoCoverFetchedAt || 0),
+            Number(recovered.updatedAtMs || 0),
+          );
+          const hydratedMediaVersion = Math.max(
+            Number(hydrated?.sunoShareUrlUpdatedAt || 0),
+            Number(hydrated?.sunoCoverFetchedAt || 0),
+          );
+          const mediaVersionCompatible = recoveredMediaVersion > 0
+            && (hydratedMediaVersion <= 0 || hydratedMediaVersion <= recoveredMediaVersion);
+          if (compatible || mediaVersionCompatible) {
+            const recoveredUpdates = pruneFavoriteDetailPatchAgainstBaseline(sourceId, recovered.updates);
+            if (Object.keys(recoveredUpdates).length > 0) {
+              nextSong = mergeMusicNoteDetailDraft(hydrated, recoveredUpdates);
+              favoriteDetailPendingPatchRef.current = {
+                songId: sourceId,
+                baseVersion: recovered.baseVersion,
+                updatedAtMs: recovered.updatedAtMs,
+                updates: recoveredUpdates,
+              };
+              scheduleFavoriteDetailFlush();
+            } else {
+              favoriteDetailPendingPatchRef.current = null;
+              void clearMusicNoteDetailDraft(user.uid, sourceId, recovered);
+            }
           } else {
-            favoriteDetailPendingPatchRef.current = null;
-            void clearMusicNoteDetailDraft(user.uid, sourceId);
+            console.warn('music note detail recovery kept pending because server version advanced', { sourceId });
           }
-        } else {
-          console.warn('music note detail recovery kept pending because server version advanced', { sourceId });
         }
       }
-    }
 
-    setSelectedSong(nextSong);
-    // app353 — opening Detail proves the exact row already has this media. The list
-    // patch below is only transient; route re-entry reloads the authoritative Catalog.
-    // Promote only the bounded media fields into the existing local overlay so the
-    // same stale Catalog cannot erase the thumbnail again.
-    if (sourceId && user?.uid) {
-      const mediaVersion = Math.max(
-        Number(nextSong?.sunoShareUrlUpdatedAt || 0),
-        Number(nextSong?.sunoCoverFetchedAt || 0),
-        Number(getMusicNoteDetailSourceVersion(nextSong) || 0),
-        1,
-      );
-      rememberMusicNoteMediaPreview(user.uid, {
-        ...nextSong,
-        id: sourceId,
-        firestoreId: sourceId,
-      }, mediaVersion);
+      popupOpenedSongIdRef.current = null;
+      activeFavoriteEditorSongIdRef.current = null;
+      favoriteEditorReadySongIdRef.current = null;
+      setSelectedSong({ ...nextSong });
+      // app353 — opening Detail proves the exact row already has this media. The list
+      // patch below is only transient; route re-entry reloads the authoritative Catalog.
+      // Promote only the bounded media fields into the existing local overlay so the
+      // same stale Catalog cannot erase the thumbnail again.
+      if (sourceId && user?.uid) {
+        const mediaVersion = Math.max(
+          Number(nextSong?.sunoShareUrlUpdatedAt || 0),
+          Number(nextSong?.sunoCoverFetchedAt || 0),
+          Number(getMusicNoteDetailSourceVersion(nextSong) || 0),
+          1,
+        );
+        rememberMusicNoteMediaPreview(user.uid, {
+          ...nextSong,
+          id: sourceId,
+          firestoreId: sourceId,
+        }, mediaVersion);
+      }
+      // A catalog row can predate its detailed Suno metadata. Reuse the detail we just
+      // loaded rather than fetching every list item or waiting for another server read.
+      if (sourceId) syncFavoriteSunoCardMedia(sourceId, nextSong);
+    } catch (error) {
+      if (isCurrentRequest()) {
+        console.warn("Music Note detail could not open:", error);
+        void closeSelectedSong();
+      }
+    } finally {
+      if (isCurrentRequest()) setIsFavoriteDetailOpening(false);
     }
-    // A catalog row can predate its detailed Suno metadata. Reuse the detail we just
-    // loaded rather than fetching every list item or waiting for another server read.
-    if (sourceId) syncFavoriteSunoCardMedia(sourceId, nextSong);
   };
 
   const executeFavoriteMenuAction = (action: 'details' | 'select' | 'apply' | 'share' | 'sunoOpen' | 'sunoUrl' | 'sunoRemove' | 'favorite' | 'folder' | 'saveSharedNote' | 'delete' | 'restore' | 'permanentDelete' | 'selectAll' | 'clearSelection' | 'lock' | 'unlock' | 'lockSelected' | 'unlockSelected' | 'shareSelected' | 'favoriteSelected' | 'unfavoriteSelected' | 'folderSelected' | 'deleteSelected' | 'restoreSelected' | 'permanentDeleteSelected', song: any) => {
@@ -9760,8 +9857,18 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               exit={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ duration: 0 }}
               className="soridraw-musicnote-detail-panel relative flex w-full max-w-[1120px] flex-col overflow-hidden rounded-[32px] border border-white/10 bg-[#131313] shadow-[0_40px_140px_rgba(0,0,0,0.58)] max-h-[92vh] musicnote-edit-mobile-boost"
+              aria-busy={isFavoriteDetailOpening}
               onClick={(e) => e.stopPropagation()}
             >
+              {isFavoriteDetailOpening && (
+                <div className="absolute inset-0 z-[400] flex flex-col items-center justify-center gap-3 bg-[#131313]/95 text-sm text-white/70" role="status" aria-live="polite">
+                  <Loader2 aria-hidden="true" className="h-6 w-6 animate-spin text-[#FF7A72]" />
+                  곡 상세 정보를 확인하는 중...
+                  <button type="button" autoFocus onClick={() => void closeSelectedSong()} className="mt-2 rounded-xl bg-white/10 px-4 py-2 text-xs text-white/80">
+                    닫기
+                  </button>
+                </div>
+              )}
               <style>{`
                   .musicnote-edit-mobile-boost {
                     --mn-edit-hot: #FF6F5F;
@@ -9812,7 +9919,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               }} />
               <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(172,107,105,0.10),transparent_34%),radial-gradient(circle_at_bottom_right,rgba(172,107,105,0.08),transparent_28%)]" />
 
-              <div className="relative flex items-center justify-between gap-4 border-b border-black/20 px-5 py-4 md:px-8 md:py-5">
+              <div inert={isFavoriteDetailOpening} className="relative flex items-center justify-between gap-4 border-b border-black/20 px-5 py-4 md:px-8 md:py-5">
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2 text-[11px] font-bold uppercase tracking-[0.32em] text-[#FF8C85]">
                     <span className="shrink-0">music note detail</span>
@@ -9861,7 +9968,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 </div>
               </div>
 
-              <div ref={detailScrollContainerRef} className="relative flex-1 overflow-y-auto overscroll-contain custom-scrollbar px-4 py-4 md:px-8 md:py-7 space-y-5" style={{ overscrollBehavior: 'contain' }}>
+              <div inert={isFavoriteDetailOpening} ref={detailScrollContainerRef} className="relative flex-1 overflow-y-auto overscroll-contain custom-scrollbar px-4 py-4 md:px-8 md:py-7 space-y-5" style={{ overscrollBehavior: 'contain' }}>
                 <section className="rounded-[30px] border border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.03),rgba(255,255,255,0.015))] px-5 py-5 md:px-7 md:py-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -10462,7 +10569,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         )}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
-                        {selectedSong.lyrics?.korean&&<LyricCueSwitch enabled={noteLyricCardCues.korean} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,korean:enabled}))}/>}
+                        {readNoteLyricView(selectedSong, 'korean').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues.korean} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,korean:enabled}))}/>}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                           <>
                             {isKoreanLyricsEditChanged && (
@@ -10487,6 +10594,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </>
                         ) : !isEditing && !isSelectedSongReadOnly && (
                           <button
+                            disabled={readNoteLyricView(selectedSong, 'korean').historical}
                             onClick={() => { setIsEditing(true); setActiveEditSection('lyrics-ko'); }}
                             onMouseEnter={() => onHover({ id: 'detail-lyrics-ko-edit', label: '한글 가사 수정', description: '한글 가사를 수정합니다.' })}
                             onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
@@ -10498,7 +10606,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </button>
                         )}
                         <button
-                          onClick={() => copyToClipboard(noteCueLyrics(selectedSong,'korean',isEditing && activeEditSection === 'lyrics-ko' ? editedKoreanLyrics : selectedSong.lyrics?.korean || ''), 'lyrics-korean')}
+                          onClick={() => copyToClipboard(noteLyricDisplay('korean', isEditing && activeEditSection === 'lyrics-ko' ? editedKoreanLyrics : undefined), 'lyrics-korean')}
                           onMouseEnter={() => onHover({ id: 'detail-lyrics-ko-copy', label: '한글 가사 복사', description: '한글 가사를 복사합니다.' })}
                           onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                           onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-ko-copy', label: '한글 가사 복사', description: '한글 가사를 복사합니다.' })}
@@ -10510,6 +10618,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       </div>
                     </div>
 
+                    {renderNoteLyricNavigation('korean')}
                     {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                       <textarea
                         value={editedKoreanLyrics}
@@ -10518,7 +10627,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       />
                     ) : (
                       <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">
-                        {noteCueLyrics(selectedSong,'korean',selectedSong.lyrics?.korean || '')}
+                        {noteLyricDisplay('korean')}
                       </div>
                     )}
                   </section>
@@ -10560,7 +10669,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         )}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
-                        {selectedSong.lyrics?.english&&<LyricCueSwitch enabled={noteLyricCardCues.english} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,english:enabled}))}/>}
+                        {readNoteLyricView(selectedSong, 'english').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues.english} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,english:enabled}))}/>}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                           <>
                             {isForeignLyricsEditChanged && (
@@ -10585,6 +10694,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </>
                         ) : !isEditing && !isSelectedSongReadOnly && (
                           <button
+                            disabled={readNoteLyricView(selectedSong, 'english').historical}
                             onClick={() => { setIsEditing(true); setActiveEditSection('lyrics-en'); }}
                             onMouseEnter={() => onHover({ id: 'detail-lyrics-foreign-edit', label: '외국어 가사 수정', description: '외국어 가사를 수정합니다.' })}
                             onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
@@ -10596,7 +10706,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </button>
                         )}
                         <button
-                          onClick={() => copyToClipboard(noteCueLyrics(selectedSong,'english',isEditing && activeEditSection === 'lyrics-en' ? editedEnglishLyrics : selectedSong.lyrics?.english || ''), 'lyrics-foreign')}
+                          onClick={() => copyToClipboard(noteLyricDisplay('english', isEditing && activeEditSection === 'lyrics-en' ? editedEnglishLyrics : undefined), 'lyrics-foreign')}
                           onMouseEnter={() => onHover({ id: 'detail-lyrics-foreign-copy', label: '외국어 가사 복사', description: '외국어 가사를 복사합니다.' })}
                           onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                           onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-foreign-copy', label: '외국어 가사 복사', description: '외국어 가사를 복사합니다.' })}
@@ -10608,6 +10718,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       </div>
                     </div>
 
+                    {renderNoteLyricNavigation('english')}
                     {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                       <textarea
                         value={editedEnglishLyrics}
@@ -10616,7 +10727,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       />
                     ) : (
                       <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
-                        {noteCueLyrics(selectedSong,'english',selectedSong.lyrics?.english || '')}
+                        {noteLyricDisplay('english')}
                       </div>
                     )}
                   </section>

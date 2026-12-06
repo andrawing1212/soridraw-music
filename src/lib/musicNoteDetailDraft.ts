@@ -84,6 +84,7 @@ export const writeMusicNoteDetailDraft = async (
   sourceId: string,
   baseVersion: number,
   updates: Record<string, any>,
+  updatedAtMs = Date.now(),
 ): Promise<void> => {
   const safeUid = String(uid || '').trim();
   const safeSourceId = String(sourceId || '').trim();
@@ -97,7 +98,7 @@ export const writeMusicNoteDetailDraft = async (
     uid: safeUid,
     sourceId: safeSourceId,
     baseVersion: Math.max(0, Math.floor(Number(baseVersion || 0))),
-    updatedAtMs: Date.now(),
+    updatedAtMs,
     updates: cleanedUpdates,
   };
   try {
@@ -133,7 +134,11 @@ export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteD
   }
 };
 
-export const clearMusicNoteDetailDraft = async (uid: string, sourceId: string): Promise<void> => {
+export const clearMusicNoteDetailDraft = async (
+  uid: string,
+  sourceId: string,
+  expected: Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updatedAtMs' | 'updates'>,
+): Promise<void> => {
   const safeUid = String(uid || '').trim();
   const safeSourceId = String(sourceId || '').trim();
   if (!safeUid || !safeSourceId) return;
@@ -145,7 +150,18 @@ export const clearMusicNoteDetailDraft = async (uid: string, sourceId: string): 
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();
-      tx.objectStore(DB_STORE).delete(keyFor(safeUid, safeSourceId));
+      const store = tx.objectStore(DB_STORE);
+      const key = keyFor(safeUid, safeSourceId);
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const current: MusicNoteDetailPendingDraft | undefined = request.result;
+        if (current?.uid === safeUid && current.sourceId === safeSourceId
+          && current.baseVersion === Math.max(0, Math.floor(Number(expected.baseVersion || 0)))
+          && current.updatedAtMs === expected.updatedAtMs
+          && JSON.stringify(current.updates) === JSON.stringify(clean(expected.updates))) {
+          store.delete(key);
+        }
+      };
     });
   } catch {
     // Best effort only.

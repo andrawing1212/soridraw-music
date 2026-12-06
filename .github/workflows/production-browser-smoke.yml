@@ -1,0 +1,58 @@
+name: Production browser smoke
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/production-browser-smoke.trigger']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Install pinned browser test package
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Public desktop and mobile smoke
+        run: |
+          mkdir -p "$RUNNER_TEMP/screens"
+          cd "$RUNNER_TEMP/browser"
+          cat > smoke.cjs <<'JS'
+          const { chromium, devices } = require('playwright');
+          const path = require('node:path');
+          (async () => {
+            const browser=await chromium.launch({headless:true});
+            let failures=0;
+            try {
+              for(const [name,options] of [['desktop',{viewport:{width:1440,height:900}}],['mobile',devices['Pixel 7']]]){
+                const context=await browser.newContext(options);
+                const page=await context.newPage();
+                const errors=[];
+                page.on('pageerror',e=>errors.push(e.name));
+                try {
+                  const response=await page.goto('https://soridraw.com/',{waitUntil:'domcontentloaded',timeout:45000});
+                  if(!response?.ok())throw Error('HOME_HTTP');
+                  await page.waitForFunction(()=>document.querySelector('#root')?.children.length>0,{timeout:30000});
+                  await page.screenshot({path:path.join(process.env.RUNNER_TEMP,'screens',name+'.png')});
+                  const version=await page.request.get('https://soridraw.com/app-version.json');
+                  if(!version.ok())throw Error('VERSION_HTTP');
+                  console.log(name,'version',JSON.stringify(await version.json()),'pageErrors',errors.length);
+                  if(errors.length)failures++;
+                }catch(e){console.error(name,e.name);failures++;}
+                await context.close();
+              }
+            }finally{await browser.close();}
+            if(failures)process.exitCode=1;
+          })().catch(e=>{console.error(e.name);process.exitCode=1;});
+          JS
+          node smoke.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: production-public-browser-screens
+          path: ${{ runner.temp }}/screens
+          retention-days: 3

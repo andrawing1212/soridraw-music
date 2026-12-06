@@ -28,7 +28,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           request=.deploy/production-hosting-rollback.trigger
           test -f "$request" && test ! -L "$request"
-          jq -e '(.source|test("^[0-9a-f]{40}$")) and (.target|test("^[0-9a-f]{16}$")) and (.expected_live|test("^[0-9a-f]{16}$")) and (.mode=="clone-check" or .mode=="restore-live") and (.target!=.expected_live)' "$request" >/dev/null
+          jq -e '(.source|test("^[0-9a-f]{40}$")) and (.target|test("^[0-9a-f]{16}$")) and ((.expected_live|test("^[0-9a-f]{16}$")) or (.mode=="clone-check" and .expected_live=="capture")) and (.mode=="clone-check" or .mode=="restore-live") and (.target!=.expected_live)' "$request" >/dev/null
           source=$(jq -r .source "$request")
           git merge-base --is-ancestor "$source" "$GITHUB_SHA"
           test "$(git diff --name-only "$source" "$GITHUB_SHA")" = "$request"
@@ -59,6 +59,12 @@ jobs:
           api=https://firebasehosting.googleapis.com/v1beta1/sites/soridraw
           auth=(-H "Authorization: Bearer $TOKEN")
           live() { curl -fsS "${auth[@]}" "$api/channels/live" | jq -er '.release.version.name'; }
+          if [ "$MODE" = clone-check ] && [ "$EXPECTED" = capture ]; then
+            current=$(live)
+            [[ "$current" =~ ^sites/soridraw/versions/[0-9a-f]{16}$ ]]
+            EXPECTED=${current##*/}
+          fi
+          test "$TARGET" != "$EXPECTED"
           test "$(live)" = "sites/soridraw/versions/$EXPECTED"
           curl -fsS "${auth[@]}" "$api/versions/$TARGET" | jq -e --arg target "sites/soridraw/versions/$TARGET" '.name==$target and .status=="FINALIZED"' >/dev/null
           test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"

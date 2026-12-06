@@ -618,6 +618,43 @@ test('Color outbox and receipts preserve reset, account scope and the newest cli
   assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [{ id: 'track-a', colorTags: { 0: null } }])[0], key);
   assert.equal(receipts.readLibraryColorReceipts('owner')[key], undefined);
 
+
+  const playlistKey = 'playlist:folder-a:item-a';
+  receipts.rememberLibraryColorReceipts('owner', 100, [
+    { key, scope: 'workspace', color: 'red' },
+    { key: playlistKey, scope: 'playlist', color: 'red' },
+  ], 'local');
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [
+    { id: 'track-a', colorTags: { 0: 'blue' }, updatedAt: 99 },
+  ]).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [
+    { id: 'track-a', updatedAt: 101 },
+  ]).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [
+    { id: 'track-a', colorTags: { 0: 'blue' }, updatedAt: 101 },
+  ], new Set([key])).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryWorkspaceReceipts('owner', [
+    { id: 'track-a', colorTags: { 0: 'blue' }, updatedAt: { toMillis: () => 101 } },
+  ])[0], key);
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-b', [
+    { id: 'item-a', colorTag: 'blue', updatedAt: 101 },
+  ]).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-a', [
+    { id: 'item-a', updatedAt: 101 },
+  ]).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-a', [
+    { id: 'item-a', colorTag: 'blue', colorUpdatedAtMs: 101 },
+  ], new Set([playlistKey])).length, 0);
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-a', [
+    { id: 'item-a', colorTag: 'blue', colorUpdatedAtMs: 101 },
+  ])[0], playlistKey);
+  receipts.rememberLibraryColorReceipts('owner', 102, [
+    { key: playlistKey, scope: 'playlist', color: 'gray' },
+  ], 'remote');
+  assert.equal(receipts.confirmMatchingLibraryPlaylistReceipts('owner', 'folder-a', [
+    { id: 'item-a', colorTag: null },
+  ])[0], playlistKey);
+
   const events = [];
   const recovery = load('colorLocalRecovery', {
     window: { dispatchEvent: (event) => events.push(event) },

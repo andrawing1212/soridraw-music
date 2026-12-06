@@ -60,27 +60,65 @@ export const rememberLibraryColorReceipts=(
   if(accepted.length)write(uid,next);
   return accepted;
 };
-// Only a genuinely fetched canonical Catalog row with the SAME explicit
-// color can retire a workspace receipt. Missing fields do not mean gray.
-export const confirmMatchingLibraryWorkspaceReceipts=(
-  uid:string,items:any[],
-):string[]=>{
-  if(!uid || !Array.isArray(items) || !items.length)return [];
-  const receipts=readLibraryColorReceipts(uid);
-  const byId=new Map(items.map(item=>[String(item?.id||item?.trackId||''),item]));
-  const confirmed:string[]=[];
-  for(const [key,receipt] of Object.entries(receipts)){
-    const match=/^workspace:(colorTags|favoriteColorTags):([^:]+):(\d+)$/.exec(key);
-    if(!match)continue;
-    const row=byId.get(match[2]);
-    const map=row?.[match[1]];
-    if(!map || typeof map!=='object' || Array.isArray(map)
-      || !Object.prototype.hasOwnProperty.call(map,match[3]))continue;
-    const canonical=map[match[3]]||'gray';
-    if(canonical!==receipt.color)continue;
+// Explicit null means gray. A missing color never settles a receipt.
+const readCanonicalColor = (source: unknown, field: string): LibraryColorReceiptColor | undefined => {
+  if (!source || typeof source !== 'object' || !Object.prototype.hasOwnProperty.call(source, field)) return;
+  const value = (source as Record<string, unknown>)[field];
+  if (value === null) return 'gray';
+  if (typeof value === 'string' && COLORS.has(value)) return value as LibraryColorReceiptColor;
+};
+
+const toMillis = (value: any): number => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value?.toMillis === 'function') return value.toMillis();
+  if (typeof value?.seconds === 'number') return value.seconds * 1000 + Math.floor((value.nanoseconds || 0) / 1e6);
+  if (typeof value === 'string' || value instanceof Date) return new Date(value).getTime() || 0;
+  return 0;
+};
+
+const confirmLibraryColorReceipts = (
+  uid: string,
+  pending: ReadonlySet<string>,
+  canonicalForKey: (key: string) => { color: LibraryColorReceiptColor; version: number } | undefined,
+): string[] => {
+  const receipts = readLibraryColorReceipts(uid);
+  const confirmed: string[] = [];
+  for (const [key, receipt] of Object.entries(receipts)) {
+    if (pending.has(key)) continue;
+    const canonical = canonicalForKey(key);
+    if (!canonical || (canonical.color !== receipt.color && canonical.version <= receipt.version)) continue;
     delete receipts[key];
     confirmed.push(key);
   }
-  if(confirmed.length)write(uid,receipts);
+  if (confirmed.length) write(uid, receipts);
   return confirmed;
+};
+
+export const confirmMatchingLibraryWorkspaceReceipts = (
+  uid: string, items: any[], pending: ReadonlySet<string> = new Set(),
+): string[] => {
+  if (!uid || !items.length) return [];
+  const byId = new Map(items.map(item => [String(item?.id || item?.trackId || ''), item]));
+  return confirmLibraryColorReceipts(uid, pending, key => {
+    const match = /^workspace:(colorTags|favoriteColorTags):([^:]+):(\d+)$/.exec(key);
+    if (!match) return;
+    const row = byId.get(match[2]);
+    const color = readCanonicalColor(row?.[match[1]], match[3]);
+    if (color) return { color, version: Math.max(toMillis(row.updatedAt), toMillis(row.updatedAtMs)) };
+  });
+};
+
+export const confirmMatchingLibraryPlaylistReceipts = (
+  uid: string, playlistId: string, items: any[], pending: ReadonlySet<string> = new Set(),
+): string[] => {
+  if (!uid || !playlistId || !items.length) return [];
+  const prefix = 'playlist:' + playlistId + ':';
+  const byId = new Map(items.filter(item => !item?.playlistId || item.playlistId === playlistId)
+    .map(item => [String(item?.id || ''), item]));
+  return confirmLibraryColorReceipts(uid, pending, key => {
+    if (!key.startsWith(prefix)) return;
+    const row = byId.get(key.slice(prefix.length));
+    const color = readCanonicalColor(row, 'colorTag');
+    if (color) return { color, version: Math.max(toMillis(row.updatedAt), toMillis(row.colorUpdatedAtMs)) };
+  });
 };

@@ -791,7 +791,7 @@ export const applyLibraryPlaylistSyncSignalToCache = async (
     const colorTag = payload.colorTag === null ? null : String(payload.colorTag || '').trim() || null;
     await Promise.all([
       writeLibraryPlaylistItemsCache(safeUid, playlistId, sortPlaylistItems(currentItems.items.map((item) => (
-        item.id === itemId ? { ...item, colorTag } : item
+        item.id === itemId ? { ...item, colorTag, colorUpdatedAtMs: version } : item
       ))), version),
       writeLibraryPlaylistListCache(safeUid, withTouchedRevisions(previousList, [playlistId]), version),
     ]);
@@ -1257,7 +1257,7 @@ export const updatePlaylistItemColor = async (uid: string, playlistId: string, i
   markLibraryPlaylistRevisionCommitted(uid, syncVersion);
   await Promise.all([
     patchLibraryPlaylistItemsCache(uid, playlistId, (items) => items.map((item) => (
-      item.id === itemId ? { ...item, colorTag } : item
+      item.id === itemId ? { ...item, colorTag, colorUpdatedAtMs: syncVersion } : item
     )), syncVersion),
     patchLibraryPlaylistListCache(uid, (items) => items.map((playlist) => (
       playlist.id === playlistId ? { ...playlist, itemsRevision: syncVersion } as Playlist : playlist

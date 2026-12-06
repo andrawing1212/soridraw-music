@@ -27,7 +27,7 @@ import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { useGlobalPlayerControls } from '../contexts/GlobalPlayerContext';
 import { applyRecoveredSunoAudioUrl, downloadSunoAudioWithRecovery, recoverSunoAudioUrl } from '../services/sunoAudioRecovery';
 // SORIDRAW_SUNO_AUDIO_URL_AUTO_RECOVERY_955
-import { applyLibraryPlaylistSyncSignalToCache, ensureDefaultPlaylists, refreshPlaylistsFromServer, getPlaylistsByType, createPlaylist, renamePlaylist, reorderPlaylist, deletePlaylist, addPlaylistItem, deletePlaylistItem, updatePlaylistItemColor, swapPlaylistItemOrder, getTrackGlobalId, getLibraryPlaylistSyncDeviceId, subscribeLibraryPlaylistSync, toggleTrackLike, flushLibraryPlaylistRenameBatch, resumeLibraryPlaylistRenameBatch, flushLibraryPlaylistOrderBatch, resumeLibraryPlaylistOrderBatch } from '../services/playlistService';
+import { applyLibraryPlaylistSyncSignalToCache, recoverLibraryPlaylistGapExactDocument, ensureDefaultPlaylists, refreshPlaylistsFromServer, getPlaylistsByType, createPlaylist, renamePlaylist, reorderPlaylist, deletePlaylist, addPlaylistItem, deletePlaylistItem, updatePlaylistItemColor, swapPlaylistItemOrder, getTrackGlobalId, getLibraryPlaylistSyncDeviceId, subscribeLibraryPlaylistSync, toggleTrackLike, flushLibraryPlaylistRenameBatch, resumeLibraryPlaylistRenameBatch, flushLibraryPlaylistOrderBatch, resumeLibraryPlaylistOrderBatch } from '../services/playlistService';
 import {
   flushLibraryPlaylistRevisionBatch,
   markLibraryPlaylistRevisionCommitted,
@@ -1862,8 +1862,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         markLibraryPlaylistRevisionCommitted(uid, signal.syncVersion);
       }
       if (signal.originDeviceId === getLibraryPlaylistSyncDeviceId()) return;
-      void applyLibraryPlaylistSyncSignalToCache(uid, signal).then((applied) => {
-        if (applied) markCacheDiagnostic('library', 'CACHE', 0);
+      void applyLibraryPlaylistSyncSignalToCache(uid, signal).then(async (applied) => {
+        if (applied) {
+          markCacheDiagnostic('library', 'CACHE', 0);
+          return;
+        }
+        await recoverLibraryPlaylistGapExactDocument(uid, signal);
+      }).catch((error) => {
+        console.warn('[Library sync] local delta merge unavailable; cache preserved.', error);
       });
     });
   }, [user?.uid, isSharedView]);

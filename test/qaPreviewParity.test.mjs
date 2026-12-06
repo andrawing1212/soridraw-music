@@ -9,7 +9,7 @@ const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 
-test('Music Note manual sync reads once and preserves newer local/remote state', async () => {
+test('Music Note sync fences stale responses for manual and background reads', async () => {
   const engine = source('src/lib/userDataEngine.ts');
   const start = engine.indexOf('const readRemoteCatalogSnapshot =');
   const end = engine.indexOf('export const readCatalogSnapshotCacheFirst', start);
@@ -21,8 +21,8 @@ test('Music Note manual sync reads once and preserves newer local/remote state',
   let knownRevision = 6;
   let localRevision = 5;
   let responseGate = null;
-  const getManual = runInNewContext(transpile(engine.slice(start, end).replace('export const', 'const'))
-    + '\nreadMusicNoteCatalogForManualSync;', {
+  const [getManual, getBackground] = runInNewContext(transpile(engine.slice(start, end).replace('export const', 'const'))
+    + '\n[readMusicNoteCatalogForManualSync, readRemoteCatalogSnapshot];', {
     auth,
     console: { warn() {} },
     isPreviewCatalogEnabled: () => true,
@@ -68,6 +68,15 @@ test('Music Note manual sync reads once and preserves newer local/remote state',
   knownRevision = 7;
   release();
   assert.equal(await inFlight, null, 'a newer revision during the request fences its response');
+
+  knownRevision = 6;
+  responseGate = new Promise((resolve) => { release = resolve; });
+  const staleBackground = getBackground('musicNote', 'owner', 6, { revision: 5 });
+  await new Promise((resolve) => setImmediate(resolve));
+  knownRevision = 7;
+  release();
+  assert.equal(await staleBackground, null, 'late background response must not commit or start a repair');
+  assert.equal(calls.filter((call) => call.init.method !== 'GET').length, 0);
 });
 
 test('Next Song keeps the current result only in a desktop Studio Black split', () => {
@@ -138,4 +147,31 @@ test('admin settings save handlers refuse to replace settings after a failed rea
   });
   await saveNavigation();
   await saveCliche();
+});
+
+
+test('Studio language selection invokes generation only on the explicit button', () => {
+  const code = source('src/components/music/LyricLanguageAddCard.tsx')
+    .replace(/^import .*;\r?$/gm, '')
+    .replace('export default function', 'function');
+  const generated = [];
+  let selected = '';
+  const Card = runInNewContext(ts.transpileModule(code, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  }).outputText + '\nLyricLanguageAddCard;', {
+    React: { createElement: (type, props, ...children) => ({ type, props, children }) },
+    useState: () => [selected, (value) => { selected = value; }],
+    Languages: 'icon',
+  });
+  const props = {
+    options: [{ value: 'en', label: '영어' }, { value: 'ja', label: '일본어' }],
+    sourceLabel: '현재 곡', disabled: false, onGenerate: (lang) => generated.push(lang),
+  };
+  const tree = Card(props);
+  tree.children[0].props.onChange({ target: { value: 'ja' } });
+  assert.deepEqual(generated, []);
+  Card({ ...props, disabled: true }).children[1].children[2].props.onClick();
+  assert.deepEqual(generated, []);
+  Card(props).children[1].children[2].props.onClick();
+  assert.deepEqual(generated, ['ja']);
 });

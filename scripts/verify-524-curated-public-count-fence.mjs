@@ -90,7 +90,7 @@ console.log('APP524_POPULAR_CURATED_RENDER_PARITY_NO_EXTRA_READS_OR_WRITES=PASS'
 
 const whole20261202=source.replace(/^import .*;\s*$/gm,'').replace(/\bexport const /g,'const ').replace(/\bexport type /g,'type ');
 const actual20261202=ts.transpileModule(whole20261202,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
-let now20261202=120000,requests20261202=[],revision20261202='r1',rows20261202=[{id:'one',title:'One',likeCount:2}],defer20261202=null,failRevision20261202=false;
+let now20261202=120000,requests20261202=[],revision20261202='r1',rows20261202=[{id:'one',title:'One',likeCount:2}],defer20261202=null,deferManaged=null,failRevision20261202=false;
 const ls20261202=new Map();
 const env20261202={
  EXPLORE_API_BASE:'https://fixture.invalid',
@@ -106,10 +106,10 @@ const env20261202={
      return {ok:true,json:async()=>({ok:true,data:{revision:revision20261202}})};
    }
    const response={ok:true,headers:{get:()=>revision20261202},json:async()=>({ok:true,data:{revision:revision20261202,items:rows20261202.map(track=>({track}))}})};
-   if(defer20261202&&url.includes('/v1/curated?')){
+   if ((defer20261202 && url.includes('/v1/curated?')) || (deferManaged && url.includes('/v1/manage/curated?'))) {
      const saved=JSON.parse(JSON.stringify(await response.json()));
      const oldRevision=revision20261202;
-     await defer20261202;
+     await (url.includes('/v1/manage/curated?') ? deferManaged : defer20261202);
      return {ok:true,headers:{get:()=>oldRevision},json:async()=>saved};
    }
    return response;
@@ -147,5 +147,25 @@ revision20261202='r4';rows20261202=[{id:'four',title:'Four',likeCount:5}];
 const managed20261202=await client20261202.manage(uid20261202,true);
 assert.equal(managed20261202[0].id,'four');
 assert.equal(client20261202.read().revision,'r4','manager uses actual body revision');
+let releaseManaged;
+deferManaged=new Promise(resolve=>{releaseManaged=resolve;});
+const olderManager=client20261202.manage(uid20261202,true);
+await new Promise(resolve=>setImmediate(resolve));
+deferManaged=null;
+revision20261202='r5'; rows20261202=[{id:'five',title:'Five',likeCount:6}];
+const newerManager=await client20261202.manage(uid20261202,true);
+releaseManaged();
+assert.equal(newerManager[0].id,'five');
+assert.equal((await olderManager)[0].id,'five','late manager response must use the already accepted view');
+assert.equal(client20261202.read().revision,'r5');
+
+deferManaged=new Promise(resolve=>{releaseManaged=resolve;});
+const managerBeforeRemoval=client20261202.manage(uid20261202,true);
+const rejectedAfterRemoval=assert.rejects(managerBeforeRemoval,/superseded/);
+await new Promise(resolve=>setImmediate(resolve));
+client20261202.invalidate();
+releaseManaged();
+await rejectedAfterRemoval;
+assert.equal(client20261202.read(),null,'old manager response cannot refill invalidated public cache');
 assert.doesNotMatch(source,/setInterval\(/);
 console.log('APP1521_VISIBLE_CURATED_ENTRY_RESUME_DEDUPE_STALE_BODY_AND_MANAGER_REVISION=PASS');

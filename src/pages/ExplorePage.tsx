@@ -2,6 +2,7 @@ import NotificationCacheableImage from '../components/studio/NotificationCacheab
 import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { EXPLORE_VIEWER_GENRES_EVENT, readExploreViewerGenres } from '../services/exploreCreatorProfileCache';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
+import { resolveExploreProfileMediaUrl } from '../services/exploreProfileMediaUrl';
 import { rankExploreCreators } from '../services/exploreCreatorRecommendations';
 import { readCachedExplorePublicProfile, readCachedExplorePublicProfileFirstView684 } from '../services/exploreProfileFirstViewService';
 // SORIDRAW_EXPLORE_8E5_SOCIAL_PUBLIC_PROFILE
@@ -1656,7 +1657,7 @@ function ExploreCreatorCard221({
     >
       <span className="soridraw-explore-recommend-creator-avatar" aria-hidden="true">
         {creator.avatarUrl
-          ? <NotificationCacheableImage src={creator.avatarUrl} alt="" referrerPolicy="no-referrer" />
+          ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(creator.avatarUrl)} alt="" referrerPolicy="no-referrer" />
           : creator.displayName.charAt(0).toUpperCase()}
       </span>
       <strong>{creator.displayName}</strong>
@@ -1922,7 +1923,7 @@ function ExploreTrackCard({
             title={track.ownerUid ? `${track.displayName} 공개 프로필` : track.displayName}
           >
             <span className="soridraw-explore-avatar" aria-hidden="true">
-              {track.avatarUrl ? <NotificationCacheableImage src={track.avatarUrl} alt="" referrerPolicy="no-referrer" /> : track.displayName.charAt(0).toUpperCase()}
+              {track.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(track.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : track.displayName.charAt(0).toUpperCase()}
             </span>
             <span>{track.displayName}</span>
           </button>
@@ -3045,8 +3046,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
       setFeedRevisionSignal((value) => value + 1);
 
-      // app335: SORIDRAW recommendation revision is checked only alongside a real
-      // post-entry activity/resume, never merely because the page was opened/reloaded.
+      // Entry and resume share a bounded recommendation revision check and reuse in-flight requests.
       void revalidateSoridrawCuratedTracks335()
         .then((rows) => {
           setCuratedTracks307(rows.map(normalizeTrack).filter((track) => Boolean(track.id)));
@@ -6131,7 +6131,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                     >
                       <span className="soridraw-explore-connection-avatar-376" aria-hidden="true">
                         {person.avatarUrl
-                          ? <NotificationCacheableImage src={person.avatarUrl} alt="" referrerPolicy="no-referrer" />
+                          ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(person.avatarUrl)} alt="" referrerPolicy="no-referrer" />
                           : (person.nickname || 'S').charAt(0).toUpperCase()}
                       </span>
                       <span className="soridraw-explore-connection-copy-376">
@@ -6195,14 +6195,14 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             <section className={`soridraw-explore-profile-head${profile.backgroundUrl ? ' has-background' : ''}${user?.uid === profile.uid ? ' is-own-profile-313' : ''}`}>
               {profile.backgroundUrl && (
                 <div className="soridraw-explore-profile-background" aria-hidden="true">
-                  <img src={profile.backgroundUrl} alt="" referrerPolicy="no-referrer" />
+                  <img src={resolveExploreProfileMediaUrl(profile.backgroundUrl)} alt="" referrerPolicy="no-referrer" />
                   <span />
                 </div>
               )}
               <div className="soridraw-explore-profile-content">
                 <div className="soridraw-explore-profile-avatar-column-244">
                   <div className="soridraw-explore-profile-avatar" aria-hidden="true">
-                    {profile.avatarUrl ? <NotificationCacheableImage src={profile.avatarUrl} alt="" referrerPolicy="no-referrer" /> : profile.nickname.charAt(0).toUpperCase()}
+                    {profile.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(profile.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : profile.nickname.charAt(0).toUpperCase()}
                   </div>
                   {profile.bio && <p className="soridraw-explore-profile-bio">{profile.bio}</p>}
                 </div>

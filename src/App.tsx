@@ -1134,7 +1134,7 @@ import {
   deleteField,
   query as firestoreQuery
 } from './lib/firestoreMeasured';
-import { auth, googleProvider, db, functions, httpsCallable, getFirebaseAppCheckToken } from './firebase';
+import { auth, googleProvider, db, functions, httpsCallable, getFirebaseAppCheckToken, readRememberLoginPreference, writeRememberLoginPreference } from './firebase';
 import { startUserPresence } from './services/presenceService';
 import { writeGeminiAutoModelFallback } from './services/geminiModelPreferences';
 import { buildEmailVerificationActionSettings } from './constants/emailVerification';
@@ -1179,7 +1179,8 @@ const isPureInstrumentalBgmGenreSelection = (ids: Array<string | null | undefine
   const cleanIds = ids.filter((id): id is string => Boolean(id));
   return cleanIds.length > 0 && cleanIds.every(isInstrumentalBgmGenreId);
 };
-import { signInWithPopup, getRedirectResult, signOut, onAuthStateChanged, setPersistence, browserSessionPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, fetchSignInMethodsForEmail, type User } from 'firebase/auth';
+import { signInWithPopup, getRedirectResult, signOut, onAuthStateChanged, setPersistence, browserSessionPersistence, browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, fetchSignInMethodsForEmail, type User } from 'firebase/auth';
+import { isRecoverableAuthStorageError, probeAuthStorageCapacity, resolveAuthPersistence, recoverAuthPersistenceAfterWriteFailure, type AuthStorageMode } from './lib/authStorageRecovery';
 
 type AuthMode = 'login' | 'signup' | 'reset';
 type EmailVerificationGate = 'idle' | 'checking' | 'required';
@@ -5417,13 +5418,7 @@ function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authPasswordConfirm, setAuthPasswordConfirm] = useState('');
   const [authMessage, setAuthMessage] = useState<string | null>(null);
-  const [rememberLogin, setRememberLogin] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('rememberLogin') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [rememberLogin, setRememberLogin] = useState<boolean>(readRememberLoginPreference);
   const [userRole, setUserRole] = useState<UserRole>('free');
   const [staffRole, setStaffRole] = useState<StaffRole>(null);
   const [adminPermissions, setAdminPermissions] = useState<AdminPermissions>({ ...EMPTY_ADMIN_PERMISSIONS });
@@ -7691,9 +7686,67 @@ function App() {
     return `인증 처리 중 오류가 발생했습니다. (${code})`;
   };
 
+  // app498: quota-limited browsers must still be able to sign in without
+  // deleting app drafts, local-first caches, or Firebase user data.
+  // app500: keep existing signed-in accounts intact. For NEW sign-ins, prefer
+  // Firebase IndexedDB durability before trying localStorage, then session/memory.
+  const authPersistenceFallbackModeRef = useRef<AuthStorageMode | null>(null);
+  const authPersistenceActiveModeRef = useRef<AuthStorageMode | null>(null);
+  const authPreferenceStorageFullRef = useRef(false);
+  // A user switching the remember-login checkbox explicitly requests a new
+  // policy. Do not reuse a temporary fallback from the previous preference.
+  useEffect(() => {
+    authPersistenceFallbackModeRef.current = null;
+    authPersistenceActiveModeRef.current = null;
+  }, [rememberLogin]);
+  const applyAuthPersistence = async (mode: AuthStorageMode): Promise<void> => {
+    // Web Storage quota and IndexedDB quota are not interchangeable.
+    // Never reject IndexedDB because a localStorage 4KB probe fails.
+    if (mode === 'local' || mode === 'session') {
+      probeAuthStorageCapacity(mode === 'local' ? localStorage : sessionStorage);
+    }
+    await setPersistence(auth, mode === 'indexeddb'
+      ? indexedDBLocalPersistence
+      : mode === 'local'
+        ? browserLocalPersistence
+        : mode === 'session'
+          ? browserSessionPersistence
+          : inMemoryPersistence);
+  };
+
   const prepareAuthAttempt = async () => {
-    localStorage.setItem('rememberLogin', String(rememberLogin));
-    await setPersistence(auth, rememberLogin ? browserLocalPersistence : browserSessionPersistence);
+    // Do not start a NEW login or setPersistence during old-account hydration.
+    // A stale currentUser=null before Auth is ready could migrate an existing
+    // user's session or change another tab's login state.
+    await auth.authStateReady();
+    if (auth.currentUser) return null;
+    // A small first-party cookie preserves the preference when Web Storage is full.
+    // The return value indicates localStorage only: IndexedDB remains eligible.
+    const preferenceStorageFull = !writeRememberLoginPreference(rememberLogin);
+    authPreferenceStorageFullRef.current = preferenceStorageFull;
+
+    const recoveredMode = authPersistenceFallbackModeRef.current;
+    if (recoveredMode) {
+      try {
+        await applyAuthPersistence(recoveredMode);
+        authPersistenceActiveModeRef.current = recoveredMode;
+        return recoveredMode;
+      } catch (error) {
+        if (!isRecoverableAuthStorageError(error) || recoveredMode === 'memory') throw error;
+        const nextMode = await recoverAuthPersistenceAfterWriteFailure(
+          recoveredMode, applyAuthPersistence, preferenceStorageFull,
+        );
+        authPersistenceFallbackModeRef.current = nextMode;
+        authPersistenceActiveModeRef.current = nextMode;
+        return nextMode;
+      }
+    }
+
+    const preferredMode = rememberLogin ? 'local' : 'session';
+    const mode = await resolveAuthPersistence(preferredMode, applyAuthPersistence, preferenceStorageFull);
+    authPersistenceActiveModeRef.current = mode;
+    authPersistenceFallbackModeRef.current = mode === 'indexeddb' || mode === preferredMode ? null : mode;
+    return mode;
   };
 
   const handleLogin = () => {
@@ -7893,9 +7946,42 @@ function App() {
       setAuthPassword('');
       setAuthPasswordConfirm('');
       setIsAuthModalOpen(false);
+      if (rememberLogin && (authPersistenceActiveModeRef.current === 'session'
+        || authPersistenceActiveModeRef.current === 'memory')) {
+        setToast({ message: '로그인은 연결되었지만 장기 저장은 실패했습니다. 브라우저를 닫으면 다시 로그인해야 할 수 있습니다.', visible: true });
+        window.setTimeout(() => setToast(previous => ({ ...previous, visible: false })), 5000);
+      }
     } catch (error: any) {
       console.error('Email auth error:', error);
-      setAuthMessage(getEmailAuthErrorMessage(error));
+      // An email credential write may fail after IndexedDB availability
+      // passed. Preserve any already-authenticated account, and let the user
+      // retry manually with the next storage backend (never replay credentials).
+      if (isRecoverableAuthStorageError(error) && auth.currentUser) {
+        setAuthMessage('계정은 연결되었지만 로그인 저장 공간이 부족할 수 있습니다. 작성 중인 내용은 먼저 보관해주세요.');
+      } else if (isRecoverableAuthStorageError(error) && authMode === 'login'
+        && authPersistenceActiveModeRef.current && authPersistenceActiveModeRef.current !== 'memory') {
+        try {
+          const nextMode = await recoverAuthPersistenceAfterWriteFailure(
+            authPersistenceActiveModeRef.current,
+            applyAuthPersistence,
+            authPreferenceStorageFullRef.current,
+          );
+          authPersistenceActiveModeRef.current = nextMode;
+          authPersistenceFallbackModeRef.current = nextMode;
+          setAuthMessage(nextMode === 'local' || nextMode === 'indexeddb'
+            ? '다른 영구 저장 방법을 준비했습니다. 이메일 로그인을 다시 눌러주세요.'
+            : '브라우저 저장 공간이 부족해 임시 로그인 방식으로 전환했습니다. 이메일 로그인을 다시 눌러주세요. 브라우저를 닫으면 로그인이 풀릴 수 있습니다.');
+        } catch (recoveryError) {
+          console.error('[Auth] Non-destructive email persistence recovery failed:', recoveryError);
+          setAuthMessage(getEmailAuthErrorMessage(error));
+        }
+      } else if (isRecoverableAuthStorageError(error) && authMode === 'signup') {
+        // A signup request can have completed remotely even when its local
+        // Auth persistence failed; a blind repeated signup could be unsafe.
+        setAuthMessage('가입 처리가 이미 완료되었을 수 있습니다. 회원가입을 반복하지 말고 이메일 로그인으로 확인해주세요. 앱 데이터는 삭제하지 않았습니다.');
+      } else {
+        setAuthMessage(getEmailAuthErrorMessage(error));
+      }
     } finally {
       setIsLoggingIn(false);
     }
@@ -7997,6 +8083,9 @@ function App() {
       const code = error?.code || 'unknown';
       const currentDomain = window.location.hostname;
 
+      if (isRecoverableAuthStorageError(error)) {
+        return '브라우저 저장 공간 문제로 로그인 정보를 저장하지 못했습니다. 앱 데이터는 삭제하지 않았습니다. 다시 로그인하거나 다른 브라우저를 이용해주세요.';
+      }
       if (code === 'auth/unauthorized-domain') {
         return `Firebase Auth 승인 도메인에 ${currentDomain}을 추가해야 Google 로그인이 가능합니다.`;
       }
@@ -8033,6 +8122,36 @@ function App() {
         console.log(`[Auth] Popup attempt failed/cancelled with code: ${popupError.code}`);
         const authErrorMessage = getAuthErrorMessage(popupError);
         
+        if (isRecoverableAuthStorageError(popupError)) {
+          // A popup may have already committed Firebase Auth before a later
+          // storage write fails; never migrate a newly authenticated account.
+          if (auth.currentUser) {
+            showAuthError('로그인은 연결되었습니다. 브라우저 저장 공간이 부족할 수 있으니 작성 중인 내용은 먼저 보관해주세요.');
+            return;
+          }
+          const failedMode = authPersistenceActiveModeRef.current;
+          if (!failedMode || failedMode === 'memory') {
+            showAuthError('이 브라우저의 Google 인증 저장 공간 오류가 계속됩니다. 다른 브라우저에서 로그인해주세요. 앱 데이터는 삭제하지 않았습니다.');
+            return;
+          }
+          try {
+            // A credential write can fail after the initial preflight.
+            // Try the remaining durable store before reducing login lifetime.
+            const nextMode = await recoverAuthPersistenceAfterWriteFailure(
+              failedMode, applyAuthPersistence, authPreferenceStorageFullRef.current,
+            );
+            authPersistenceActiveModeRef.current = nextMode;
+            authPersistenceFallbackModeRef.current = nextMode;
+            showAuthError(nextMode === 'indexeddb' || nextMode === 'local'
+              ? '다른 영구 저장 방법을 준비했습니다. Google 로그인을 다시 눌러주세요.'
+              : '브라우저 저장 공간 오류를 감지해 임시 로그인 방식으로 전환했습니다. Google 로그인을 다시 눌러주세요. 앱을 닫으면 로그인이 해제될 수 있습니다.');
+          } catch (recoveryError) {
+            console.error('[Auth] Non-destructive persistence recovery failed:', recoveryError);
+            showAuthError(getAuthErrorMessage(popupError));
+          }
+          return;
+        }
+
         if (popupError.code === 'auth/popup-closed-by-user') {
           console.log("[Auth] Login cancelled: User closed the popup.");
           showAuthError(authErrorMessage);
@@ -8058,6 +8177,13 @@ function App() {
           await ensureAuthUserDocument(result.user);
         } catch (dbErr) {
           console.error("Failed to sync Google user document:", dbErr);
+        }
+        // app467: successful session fallback does not need an intrusive
+        // full-screen toast. Keep the essential warning for memory-only
+        // authentication, which may be lost on refresh or tab closure.
+        if (rememberLogin && (authPersistenceActiveModeRef.current === 'session'
+          || authPersistenceActiveModeRef.current === 'memory')) {
+          showAuthError('로그인은 연결되었지만 이 브라우저에서 장기 저장은 실패했습니다. 브라우저를 닫으면 다시 로그인해야 할 수 있습니다.');
         }
       }
     } catch (error: any) {
@@ -9731,7 +9857,9 @@ const toggleCycleVariantSelection = (
   useEffect(() => { userRef.current = user; }, [user]);
 
   useEffect(() => {
-    localStorage.setItem('rememberLogin', String(rememberLogin));
+    // Authentication state stays in Firebase's storage; only this boolean
+    // preference is copied to a quota-independent first-party cookie.
+    writeRememberLoginPreference(rememberLogin);
   }, [rememberLogin]);
 
   const [toast, setToast] = useState<{ message: string; visible: boolean }>({ message: '', visible: false });

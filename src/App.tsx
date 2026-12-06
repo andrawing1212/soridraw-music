@@ -190,7 +190,9 @@ import { SORIDRAW_PROFILE_AVATAR_EVENT } from './services/profileAvatarAuthority
 import { recoverFromStaleChunkError, shouldShowStaleChunkRecovery } from './services/chunkLoadRecovery';
 import StudioPageFrame from './components/studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/StudioLeftRail';
-import type { CreationNotice } from './components/studio/StudioCreationNotifications';
+import { findNotificationRecentIndex, projectCompletedExistingGenerations004 } from './services/notifications/notificationInbox004';
+import { notificationRecentSnapshot } from './services/notifications/notificationLocalLinks.mjs';
+import { rememberCompletedGenerationLog016 } from './services/notifications/notificationRecentLog016';
 import MusicNoteLoadingState from './components/music/MusicNoteLoadingState';
 import StudioRightRail from './components/studio/StudioRightRail';
 import StudioSplitWorkspace, { StudioBuilderPane, StudioResultPane } from './components/studio/StudioSplitWorkspace';
@@ -7528,7 +7530,15 @@ function App() {
     }
 
     if (songs.length > 0) {
-      const preferredIndex = options?.preferredIndex ?? null;
+      const pending = notificationRecentSelectionRef.current;
+      const exactIndex = pending && pending.uid === auth.currentUser?.uid &&
+        (!pending.applied || findNotificationRecentIndex([resultRef.current], pending.id) >= 0)
+        ? findNotificationRecentIndex(songs, pending.id) : -1;
+      if (pending) {
+        if (pending.applied || exactIndex < 0) notificationRecentSelectionRef.current = null;
+        else pending.applied = true;
+      }
+      const preferredIndex = exactIndex >= 0 ? exactIndex : (options?.preferredIndex ?? null);
       const nextIndex = preferredIndex !== null && preferredIndex >= 0 && preferredIndex < songs.length ? preferredIndex : 0;
       setHistoryIndex(nextIndex);
       historyIndexRef.current = nextIndex;
@@ -9914,6 +9924,7 @@ const toggleCycleVariantSelection = (
   const pinnedStylesRef = useRef(pinnedStyles);
   const pinnedInstrumentSoundsRef = useRef(pinnedInstrumentSounds);
   const historyRef = useRef(history);
+  const notificationRecentSelectionRef = useRef<{ uid: string; id: string; applied: boolean } | null>(null);
   const historyIndexRef = useRef(historyIndex);
   const resultRef = useRef(result);
   const preserveHistoryIndexOnNextSnapshotRef = useRef<number | null>(null);
@@ -12766,6 +12777,7 @@ const unlockAllFavorites = async () => {
   // Firestore remains the source of truth, but Studio verifies it with one server read instead of a persistent listener.
   useEffect(() => {
     if (!user) {
+      notificationRecentSelectionRef.current = null;
       recentSongsReadyToCacheRef.current = false;
       setHistory([]);
       setResult(null);
@@ -14967,6 +14979,10 @@ const saveRecentSong = async (newSong: any) => saveRecentSongsBatch([newSong]);
         generatedResults.forEach((song) => ensureLiveSoridrawSongId(song));
         markRecentGeneratedUnconfirmed(user.uid, generatedResults);
         const existingLocal = loadRecentSongsCache(user.uid)?.history || [];
+        if (auth.currentUser?.uid === user.uid) {
+          const priorRecent = notificationRecentSnapshot(user.uid, existingLocal, null);
+          rememberCompletedGenerationLog016(user.uid, projectCompletedExistingGenerations004([...generatedResults, ...priorRecent]));
+        }
         const localHistory = [...generatedResults, ...existingLocal].slice(0, 10);
         if (!saveRecentSongsCache(user.uid, {
           history: localHistory,
@@ -18640,38 +18656,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
     });
   };
 
-  // Same account-scoped Recent history used by Studio. Read only when the bell opens.
-  const readStudioCreationNotices = (): CreationNotice[] => {
-    const uid = user?.uid;
-    if (!uid || auth.currentUser?.uid !== uid) return [];
-    const rows = loadRecentSongsCache(uid)?.history ?? [];
-    const notices = new Map<string, CreationNotice>();
-    for (const song of rows.slice(0, 10)) {
-      if (!song) continue;
-      const snapshot = song as SongResult & { uid?: string; ownerUid?: string; createdAtMs?: number };
-      if ((snapshot.uid && snapshot.uid !== uid) || (snapshot.ownerUid && snapshot.ownerUid !== uid)) continue;
-      const key = buildRecentSongSyncKey(song);
-      const createdAt = getTimestampMs(snapshot.createdAtMs || snapshot.createdAt || snapshot.updatedAt);
-      const title = formatTitleWithoutGenre(projectRecentLinkedNoteTitle(song, recentLinkedNoteTitleIndex, uid));
-      if (key && createdAt > 0 && title && !notices.has(key)) {
-        notices.set(key, { uid, key, title, createdAt, timeLabel: formatStudioDashboardTime(createdAt) });
-      }
-    }
-    return [...notices.values()].sort((a, b) => b.createdAt - a.createdAt);
-  };
-
-  const openStudioCreationNotice = (notice: CreationNotice) => {
-    if (user?.uid !== notice.uid || auth.currentUser?.uid !== notice.uid) return;
-    const matching = history.filter((song) => buildRecentSongSyncKey(song) === notice.key);
-    if (location.pathname === "/studio") navigateStudioWorkspaceView("recent");
-    else {
-      selectStudioWorkspaceView("recent");
-      navigate("/studio?view=recent");
-    }
-    if (matching.length === 1) openStudioDashboardSong(matching[0], history.indexOf(matching[0]));
-  };
-
   const openStudioDashboardSong = (song: SongResult, index: number) => {
+    notificationRecentSelectionRef.current = null;
     clearCompletedGenerationForSong(song);
     setHistoryIndex(index);
     setResult(song);
@@ -18679,6 +18665,21 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
     window.requestAnimationFrame(() => {
       resultAreaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
+  };
+
+  const openNotificationRecentSong = (noticeId: string): boolean => {
+    if (!user?.uid || auth.currentUser?.uid !== user.uid || !canAccessNavigationMenu('studio')) return false;
+    const outsideStudio = location.pathname !== '/studio';
+    const current = notificationRecentSnapshot(user.uid, historyRef.current, window.localStorage, outsideStudio) as SongResult[];
+    const index = findNotificationRecentIndex(current, noticeId);
+    if (index < 0 || !current[index]) return false;
+    if (outsideStudio) {
+      selectStudioWorkspaceView('recent');
+      navigate('/studio?view=recent');
+    } else navigateStudioWorkspaceView('recent');
+    openStudioDashboardSong(current[index], index);
+    if (outsideStudio) notificationRecentSelectionRef.current = { uid: user.uid, id: noticeId, applied: false };
+    return true;
   };
 
   return (
@@ -19182,7 +19183,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         } />
         <Route path="/explore" element={
           canAccessNavigationMenu('explore') ? (
-            <ExploreShellLazy isAdminUser={isAdminUser} readCreationNotices={readStudioCreationNotices} updateFavorite={updateFavorite} />
+            <ExploreShellLazy isAdminUser={isAdminUser} recentHistory={history} updateFavorite={updateFavorite} onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined} />
           ) : (
             <FeatureUnavailablePage label="익스플로어" fallbackPath={navigationFallbackPath} />
           )
@@ -19195,8 +19196,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             leftRail={
               <StudioLeftRail
                 activeWorkspace={studioWorkspaceView}
-                readCreationNotices={readStudioCreationNotices}
-                onOpenCreationNotice={openStudioCreationNotice}
+                recentHistory={history}
+                onOpenRecentSong={openNotificationRecentSong}
                 onCreate={() => {
                   navigateStudioWorkspaceView('create');
                   window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: window.scrollX, behavior: 'auto' }));
@@ -21989,8 +21990,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   leftRail={
                     <StudioLeftRail
                       activeWorkspace="music-note"
-                      readCreationNotices={readStudioCreationNotices}
-                      onOpenCreationNotice={openStudioCreationNotice}
+                      recentHistory={history}
+                      onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined}
                       onCreate={() => {
                         selectStudioWorkspaceView('create');
                         navigate('/studio');

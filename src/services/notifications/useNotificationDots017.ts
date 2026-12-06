@@ -1,7 +1,8 @@
 import {useEffect,useMemo,useState} from 'react';
 import type {InboxNotification,NotificationPreferences,NotificationSection} from './notificationModel';
-import {isNotificationVisualPreview,readNotificationMasterEnabled,readNotificationPreferences} from './notificationModel';
-import {NOTIFICATION_INBOX_ENABLED_004,projectCompletedExistingGenerations004} from './notificationInbox004';
+import {readNotificationMasterEnabled,readNotificationPreferences} from './notificationModel';
+import {notificationRecentSnapshot} from './notificationLocalLinks.mjs';
+import {projectCompletedExistingGenerations004} from './notificationInbox004';
 import {mergeCompletedGenerationNotices016,readCompletedGenerationLog016,
  notificationRecentLogKey016} from './notificationRecentLog016';
 import {NOTIFICATION_DOT_EVENT_017,notificationSeenKey017,
@@ -10,10 +11,7 @@ import {NOTIFICATION_DOT_EVENT_017,notificationSeenKey017,
 // Hook subscribes only to local changes. No polling or network reads.
 export function useNotificationDots017(uid:string,recentHistory:readonly unknown[]=[],
  remoteItems:readonly InboxNotification[]=[],
- remoteSettings?:({master:boolean}&NotificationPreferences)|null,
- // Completion notices have a single owner; include them only when this
- // panel is that owner, so the same creation never shows two pink dots.
- {includeCreation=false}:{includeCreation?:boolean}={}){
+ remoteSettings?:({master:boolean}&NotificationPreferences)|null){
  const [version,refreshVersion]=useState(0);
  useEffect(()=>{
   if(!uid||typeof window==='undefined')return;
@@ -33,11 +31,11 @@ export function useNotificationDots017(uid:string,recentHistory:readonly unknown
   };
  },[uid]);
  const rows=useMemo(()=>uid?[
-  ...remoteItems.filter(row=>includeCreation||row.category!=='complete'),
-  ...(includeCreation&&(isNotificationVisualPreview() || NOTIFICATION_INBOX_ENABLED_004)?mergeCompletedGenerationNotices016(
-   projectCompletedExistingGenerations004(recentHistory),
-   readCompletedGenerationLog016(uid)):[]),
- ]:[],[uid,remoteItems,recentHistory,version,includeCreation]);
+  ...remoteItems,
+  ...mergeCompletedGenerationNotices016(
+   projectCompletedExistingGenerations004(notificationRecentSnapshot(uid,recentHistory,null)),
+   readCompletedGenerationLog016(uid)),
+ ]:[],[uid,remoteItems,recentHistory,version]);
  const preferences=useMemo(()=>{
   if(remoteSettings)return remoteSettings;
   const p=readNotificationPreferences(uid);

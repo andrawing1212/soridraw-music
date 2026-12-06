@@ -32,10 +32,23 @@
 - 기존 Worker가 musicNoteFolderIds와 noteFolderId를 보존하면 별칭 경로로 다중 폴더가 읽히는 소스 호환 테스트가 있다. 하지만 실제 활성 soridraw-media Worker의 버전·소스 fingerprint는 아직 직접 확인되지 않았다.
 - PR 설명에 기록된 Node 20.20.2 tsc/build, qaPreviewParity 16/16 및 Worker Catalog 폴더 테스트 PASS는 작성자의 로컬 검사 보고다. 현재 수정 commit 이후의 재실행 증거는 없고, GitHub check-runs도 확인되지 않았다. 이를 새 후보 PASS로 간주하지 않는다.
 
+### 라이브러리 여러 폴더 이동 — Issue #1595 (2026-12-06 KST)
+
+- 최초 기준은 main `45d52a440` (app 383)이며, #1594 병합 후 `253f7bd02` (app 384)로 리베이스했다. PREVIEW 참조 `971b666f0`. 단일·다중 곡 이동에 여러 폴더 선택을 적용한다.
+- 원본은 기본 선택이다. 원본 체크를 해제한 경우 곡별로 모든 대상 저장이 확인된 뒤 원본을 제거한다. 부분 실패 시 해당 곡의 원본을 유지하고 이미 저장한 대상은 재시도에서 중복으로 처리한다.
+- 기존 Firestore 및 RTDB 저장 경로를 재사용한다. app 버전, 서버·Rules·Worker, 사용자 데이터, 배포 변경 0. GitHub PR 검토와 병합 후 TEST 실기기 확인이 남아 있다.
+
 ### 병렬 이식 PR — C2+C3 (Issue #1583, branch feat/preview-parity-c2)
 - 기준 main 5aca07904(#1584·#1586 포함), PREVIEW 참조 971b666f0. #1581 표 9(팔로우 클라이언트)·5(다음 곡 원본 확인 진단)·4 일부(즐겨찾기 원본 링크·RTDB 압축 신호 미디어 보존)를 이식한다.
 - 제외: QA/카나리 634·575·608·658·713, Studio 하트 handoff(8), 다중 폴더(#1584), 상세 초안 settlement·가사 지문 확장(main에 없는 Music Note 가사 이력 기능 전제 + 저장마다 Firestore 트랜잭션·발행 상태 읽기 추가), 관리자 진단 7번의 나머지 도구.
 - 서버·Functions·Rules·Worker·D1·R2·사용자 데이터 변경 0, 배포 0. app version은 올리지 않았다(정식 후보 지정 시 별도).
+
+## 검토 후보 — E1 알림 활동·공지 탭 (Issue #1591, 2026-12-06 KST)
+
+- 기준 main `45d52a4408977f1f9cf0b27914616a0c9b29e4ef` (app 383), PREVIEW `971b666f078a310b79971da518b18a4fde4d26af`.
+- 정식/PREVIEW의 허용 호스트와 해당 Worker 조합에서만 알림 inbox를 연다. 생성 기록은 기존 계정별 Recent 데이터와 로컬 생성 기록에서 한 알림 패널로 표시한다. TEST 및 API 불일치 시 원격 inbox는 꺼진다.
+- 인증 성공 응답은 동일 로그인 세션의 메모리에서 15초 재사용한다. 탭 전환이나 타이머로 조회하지 않는다. 서버·Rules·Worker·사용자 데이터의 운영 변경과 배포는 없으며 app 버전 지정은 총괄이 병합 시 처리한다.
+- 알림의 팔로우 버튼도 #1589의 기존 5초 최종 상태 큐를 사용한다. 알림 패널의 열기·닫기·Escape 포커스 처리는 #1579 동작을 유지한다.
 
 ### 환경·배포 제한
 - TEST 앱은 src/firebase.js에서 PRODUCTION과 같은 Firebase 프로젝트 soridraw-app-866a5를 사용한다. 따라서 TEST 로그인 폴더 쓰기 검증은 실제 사용자 데이터에 기록될 수 있어 금지한다. 화면·읽기 확인만 가능하며, 쓰기 실검증에는 TEST 전용 Firebase/Auth/Firestore/RTDB/Storage 격리가 먼저 필요하다.

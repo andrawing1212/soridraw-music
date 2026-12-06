@@ -69,7 +69,9 @@ jobs:
           curl -fsS "${auth[@]}" "$api/versions/$TARGET" | jq -e --arg target "sites/soridraw/versions/$TARGET" '.name==$target and .status=="FINALIZED"' >/dev/null
           test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
           cli="$RUNNER_TEMP/cli/node_modules/.bin/firebase"
-          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/recovery/dist"
+          cd "$RUNNER_TEMP/recovery"
+          printf '%s\n' '{"hosting":{"site":"soridraw","public":"dist"}}' > firebase.json
           if [ "$MODE" = clone-check ]; then
             channel="recovery-check-$GITHUB_RUN_ID"
             "$cli" hosting:channel:create "$channel" --site soridraw --expires 1h --project soridraw --non-interactive
@@ -79,6 +81,8 @@ jobs:
             test "$cloned" = "sites/soridraw/versions/$TARGET"
             test "$(live)" = "sites/soridraw/versions/$EXPECTED"
             echo "RECOVERY_CLONE_CHECK=PASS LIVE_UNCHANGED=PASS"
+            "$cli" hosting:channel:delete "$channel" --site soridraw --project soridraw --force --non-interactive
+            trap - EXIT
           else
             test "$(live)" = "sites/soridraw/versions/$EXPECTED"
             "$cli" hosting:clone "soridraw:@$TARGET" soridraw:live --project soridraw --non-interactive

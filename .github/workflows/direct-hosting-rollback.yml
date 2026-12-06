@@ -13,4 +13,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: andrawing1212/soridraw-music/.github/workflows/direct-hosting-rollback-trusted.yml@0e35b42bc37c41872166ec13cb03bd77df049ef5
+    uses: andrawing1212/soridraw-music/.github/workflows/direct-hosting-rollback-trusted.yml@main

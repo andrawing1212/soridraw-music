@@ -16,12 +16,12 @@ await check('FUNCTIONS_STAGING',async()=>{
  const result=await api('FUNCTIONS_GENERATE_UPLOAD_URL',froot+'/locations/us-central1/functions:generateUploadUrl',{});
  const u=new URL(result.uploadUrl);assert(u.protocol==='https:'&&(u.hostname==='storage.googleapis.com'||u.hostname.endsWith('.storage.googleapis.com')));
  const zip=readFileSync(process.env.PROBE_ZIP);assert(zip.length>0&&zip.length<100000);
- const put=await fetch(u,{method:'PUT',headers:{'Content-Type':'application/zip','x-goog-content-length-range':'0,104857600'},body:zip,redirect:'error',signal:AbortSignal.timeout(60000)});
+ const put=await fetch(u,{method:'PUT',headers:{'Content-Type':'application/zip'},body:zip,redirect:'error',signal:AbortSignal.timeout(60000)});
  assert(put.ok,'FUNCTIONS_SOURCE_PUT_HTTP_'+put.status);
  console.log('FUNCTIONS_SOURCE_PUT=PASS; SYNTHETIC_ARCHIVE_ONLY; NO_BUILD_OR_DEPLOY');
  assert.equal(hash(await api('FUNCTIONS_METADATA_AFTER',path)),hash(before),'LIVE_FUNCTION_DRIFT');
 });
-await check('FIRESTORE_STAGING',async()=>{
+if(process.env.FUNCTIONS_ONLY!=='1')await check('FIRESTORE_STAGING',async()=>{
  const path=rules+'/releases/cloud.firestore';
  const before=await api('FIRESTORE_RELEASE_BEFORE',path);
  assert(before.rulesetName?.startsWith('projects/'+project+'/rulesets/'));

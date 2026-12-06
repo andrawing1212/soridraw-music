@@ -1,1 +1,1 @@
-2026-12-07 isolated update and recovery only
+2026-12-07 RTDB quota project explicit retry only

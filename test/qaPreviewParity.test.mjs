@@ -206,3 +206,37 @@ test('creation notices read the current account cache only on demand', () => {
   assert.equal(read().length, 0);
   assert.deepEqual(reads, ['account']);
 });
+
+const sliceBetween = (code, startMarker, endMarker) => {
+  const start = code.indexOf(startMarker);
+  const end = code.indexOf(endMarker, start + startMarker.length);
+  assert.ok(start >= 0 && end > start, `missing ${startMarker}`);
+  return code.slice(start, end);
+};
+
+test('My Note folders read multi-folder membership like PREVIEW', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const fn = sliceBetween(page, 'const getMyNoteFolderIdsFromSong =', '\nconst isFavoriteSoftRemoved');
+  const read = runInNewContext(`${transpile(fn)}\ngetMyNoteFolderIdsFromSong;`, {});
+  // Real PREVIEW shape: catalog keeps only the alias, primary is the first folder.
+  assert.deepEqual(Array.from(read({ noteFolderId: '3', musicNoteFolderIds: ['3', 'ain'] })), ['3', 'ain']);
+  assert.deepEqual(Array.from(read({ noteFolderIds: ['a'], noteFolderId: 'b' })), ['a', 'b']);
+  assert.deepEqual(Array.from(read({ noteFolderIds: [] })), []);
+  assert.deepEqual(Array.from(read({ noteFolderId: 'legacy' })), ['legacy']);
+  assert.deepEqual(Array.from(read({})), []);
+  assert.match(page, /getMyNoteFolderIdsFromSong\(song\)\.includes\(selectedMyNoteFolderId\)/);
+  assert.match(source('src/lib/userDataEngine.ts'), /'musicNoteFolderIds', 'noteFolderIds'/);
+});
+
+test('Studio split uses 50/50 when no split preference is stored', () => {
+  const code = source('src/components/studio/LiteStudioSplitWorkspace.tsx');
+  const consts = sliceBetween(code, 'const WIDE_STORAGE_KEY', '\nconst getSplitProfile');
+  const fns = sliceBetween(code, 'const getStorageKey =', '\nconst getSplitBounds')
+    + sliceBetween(code, 'const clampToBounds =', '\nconst readStoredCollapse');
+  const store = new Map();
+  const window = { localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null) } };
+  const read = runInNewContext(`${transpile(consts + fns)}\nreadStoredPercent;`, { window });
+  assert.equal(read('wide'), 50);
+  store.set('soridraw_lite_studio_split_percent_v2', '60');
+  assert.equal(read('wide'), 60);
+});

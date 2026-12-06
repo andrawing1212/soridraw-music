@@ -10,6 +10,7 @@ import { useMediaQuery } from '../lib/mediaQueryStore';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
 import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
+import { stageNextSongOriginalProbeSelection } from '../lib/nextSongOriginalProbe';
 import { mergeMusicNoteNextSongClickRecipe455, resolveMusicNoteNextSongRecipe } from '../lib/musicNoteNextSongRecipe';
 import { ensureDefaultPlaylists, getPrimaryNormalPlaylist, addPlaylistItem } from '../services/playlistService';
 import { downloadSunoAudioWithRecovery } from '../services/sunoAudioRecovery';
@@ -769,6 +770,16 @@ export default function GlobalPlayer() {
 
     const serialized = JSON.stringify(appliedKeywords);
     // Quota-safe same-tab handoff (memory + best-effort storage).
+    // Memory-only probe metadata for the admin read-only diagnostic.
+    stageNextSongOriginalProbeSelection({
+      uid: (!isSharedPlaylistTrack && (!group.ownerUid || group.ownerUid === clickUser?.uid)) ? String(clickUser?.uid || '') : '',
+      origin: 'player',
+      trackId: clickTrackId,
+      playlistId: isPlaylistTrack ? String(group?.playlistId || (currentTrack as any)?.playlistId || '') : '',
+      playlistItemId: isPlaylistTrack ? String((currentTrack as any)?.id || '') : '',
+      stableSongId: String((currentTrack as any)?.soridrawSongId || group?.soridrawSongId || ''),
+      taskId: String((currentTrack as any)?.taskId || group?.taskId || ''),
+    });
     stageNextSongKeywords(serialized);
 
     if (!auth.currentUser) {

@@ -106,6 +106,7 @@ import { matchesStoredSongSearch } from '../lib/songMetadataSearch';
 import { USER_PROFILE_CACHE_EVENT, readUserProfileCache, writeUserProfileCache } from '../lib/userProfileCache';
 import { getMusicNoteDetailSourceVersion, getOrLoadMusicNoteDetail, getOrLoadMusicNoteOriginalRecipe456, patchMusicNoteDetailCache } from '../lib/musicNoteDetailCache';
 import { resolveNextSongApplyRoute, stageNextSongKeywords } from '../lib/nextSongPendingBridge';
+import { stageNextSongOriginalProbeSelection } from '../lib/nextSongOriginalProbe';
 import { resolveMusicNoteNextSongRecipe, mergeMusicNoteNextSongClickRecipe455, resolveStoredAuthoredLyricDraft, recoverLinkedSunoOriginalDirectInputs } from '../lib/musicNoteNextSongRecipe';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
 import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, writeMusicNoteDetailDraft } from '../lib/musicNoteDetailDraft';
@@ -5499,6 +5500,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     // Keep the exact selected recipe in same-tab memory as well as best-effort
     // legacy session/local storage; do not clear unrelated user data.
     stageNextSongKeywords(serialized);
+    stageNextSongOriginalProbeSelection({
+      uid: (!isMusicNoteShareRoute && !song?.sharedReadOnly && (!song?.uid || song.uid === user?.uid)) ? String(user?.uid || '') : '',
+      origin: 'musicNote',
+      favoriteId: String(song?.firestoreId || song?.id || ''),
+      stableSongId: String(song?.soridrawSongId || song?.recentSongSyncKey || song?.id || ''),
+      trackId: String(song?.sourceTrackId || song?.trackId || ''),
+      taskId: String(song?.taskId || ''),
+    });
     setSelectedSong(null);
     setActiveFavoriteMenuId(null);
 

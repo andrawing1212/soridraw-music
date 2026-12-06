@@ -2205,6 +2205,8 @@ updates: draft.updates,
     { value: 'blue', color: '#3b82f6', label: '파랑' },
     { value: 'purple', color: '#a855f7', label: '보라' },
   ];
+  // Filter UI is six colors (PREVIEW parity); saved orange remains valid.
+  const FAVORITE_COLOR_FILTER_OPTIONS = FAVORITE_COLOR_OPTIONS.filter((color) => color.value !== 'orange');
 
   const getFavoriteColorValue = (song: any): string => {
     return favoriteColorMap[song?.id] || song?.favoriteColorTag || song?.colorTag || 'gray';
@@ -6737,12 +6739,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     if (isMusicNoteSharedView) return 0;
 
     const isKorean = (text: string) => /[ㄱ-ㅎ|ㅏ-ㅣ|가-힣]/.test(text);
+    const compareId = String(a.firestoreId || a.id || '').localeCompare(String(b.firestoreId || b.id || ''));
+    const compareCreatedAt = getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
 
     switch (sortBy) {
       case 'latest':
-        return getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
+        return compareCreatedAt || compareId;
       case 'oldest':
-        return getTimestampMs(a.createdAtMs || a.createdAt) - getTimestampMs(b.createdAtMs || b.createdAt);
+        return -compareCreatedAt || compareId;
       case 'genre-1':
         return (getDisplaySubGenre(a) || '').localeCompare(getDisplaySubGenre(b) || '');
       case 'genre-2': {
@@ -7461,6 +7465,102 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           display: none !important;
         }
 
+        /* One visual song-card baseline for PC/tablet/mobile and split resizing.
+           Previous pane-mode and page-mode rules competed on fonts and spacing;
+           retain the 88px rows and 50x64 covers, only the available text width
+           changes. The keyword strip remains a separate visibility exception. */
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-row {
+          height: 88px !important;
+          min-height: 88px !important;
+          max-height: 88px !important;
+          padding: 12px 10px !important;
+          gap: 10px !important;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-media {
+          width: 50px !important;
+          min-width: 50px !important;
+          max-width: 50px !important;
+          height: 64px !important;
+          min-height: 64px !important;
+          max-height: 64px !important;
+          flex: 0 0 50px !important;
+          border-radius: 12px !important;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-media > svg {
+          width: 24px !important;
+          height: 24px !important;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-copy {
+          padding-left: 4px !important;
+          padding-right: 4px !important;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-meta {
+          gap: 8px !important;
+          padding-right: 64px;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-genre {
+          font-size: 12px !important;
+          line-height: 1.1 !important;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-title {
+          margin-top: 5px !important;
+          font-size: 15px !important;
+          line-height: 1.12 !important;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-creator {
+          font-size: 10px !important;
+          line-height: 1 !important;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-state-actions {
+          gap: 5px !important;
+        }
+
+        /* Stable mobile-reference anchors, independent of the copy's width. */
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-date {
+          position: absolute !important;
+          top: 10px !important;
+          right: 44px !important;
+          margin: 0 !important;
+          font-size: 9px !important;
+          line-height: 1 !important;
+          white-space: nowrap !important;
+          pointer-events: none;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-actions {
+          position: absolute !important;
+          top: 2px !important;
+          right: 4px !important;
+          gap: 2px !important;
+          z-index: 1;
+        }
+        :root body #root .soridraw-app-root
+        .soridraw-musicnote-theme.soridraw-responsive-content-page
+        .soridraw-musicnote-song-card .soridraw-musicnote-song-actions > div > button {
+          width: 32px !important;
+          height: 32px !important;
+        }
       `}</style>
       {studioWorkspaceHeroHost
         ? createPortal(musicNotePageHeader, studioWorkspaceHeroHost)
@@ -7567,6 +7667,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           <div className="soridraw-responsive-color-filter flex h-[46px] items-center gap-1.5 bg-[var(--bg-secondary)] border border-black/20 p-1 rounded-2xl shrink-0 overflow-x-auto hide-scrollbar">
             <button
               onClick={() => setFavoriteColorFilter('all')}
+              aria-pressed={favoriteColorFilter === 'all'}
               className={`soridraw-color-reset-button h-9 text-xs font-bold px-4 transition-all rounded-xl ${favoriteColorFilter === 'all' ? 'bg-[#FF7A72]/24 text-[#FFC1BC]' : 'bg-transparent text-white/60 hover:text-white/75'}`}
               aria-label="전체 색상 보기"
             >
@@ -7574,7 +7675,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               <RefreshCw className="soridraw-color-reset-icon hidden h-4 w-4" />
             </button>
             <div className="w-px h-3 bg-white/10 mx-1"></div>
-            {FAVORITE_COLOR_OPTIONS.map((color) => (
+            {FAVORITE_COLOR_FILTER_OPTIONS.map((color) => (
               <button
                 key={color.value}
                 onClick={() => setFavoriteColorFilter(color.value)}
@@ -8070,6 +8171,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         <button
                           data-floating-menu="true"
                           data-more-menu-button="true"
+                          aria-label="곡 더보기"
+                          aria-expanded={activeFavoriteMenuId === song.id}
                           onMouseDown={(event) => event.stopPropagation()}
                           onClick={(event) => {
                             event.stopPropagation();

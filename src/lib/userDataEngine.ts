@@ -508,9 +508,11 @@ export const writeCatalogSnapshotToLocalCache = async (
   const visibleSnapshot = kind === 'musicNote'
     ? applyMusicNoteMediaOverlaysToSnapshot(uid, snapshot)
     : snapshot;
+  const current = catalogMemory.get(key);
+  if (current && current.revision > visibleSnapshot.revision) return false;
   catalogMemory.set(key, visibleSnapshot);
   const database = await openCatalogDb();
-  if (!database) return false;
+  if (!database || catalogMemory.get(key) !== visibleSnapshot) return false;
   try {
     return await new Promise((resolve) => {
       const transaction = database.transaction(CATALOG_DB_STORE, 'readwrite');
@@ -541,6 +543,10 @@ export const readCatalogSnapshotFromLocalCache = async (
     return visibleMemory;
   }
   const indexedSnapshot = await readCatalogFromIndexedDb(kind, uid);
+  const current = catalogMemory.get(key);
+  if (current && isValidSnapshot(kind, current) && (!indexedSnapshot || current.revision >= indexedSnapshot.revision)) {
+    return current;
+  }
   if (!indexedSnapshot) return null;
   const visibleIndexed = kind === 'musicNote'
     ? applyMusicNoteMediaOverlaysToSnapshot(uid, indexedSnapshot)
@@ -653,11 +659,35 @@ const applyCatalogSyncResponse = (
   return isValidSnapshot(kind, next) && next.itemCount === payload.itemCount ? next : null;
 };
 
+// A locally high revision is not evidence that this browser has the other
+// browsers' Music Note membership (folder moves keep updatedAtMs, and the
+// profile hint may not carry syncVersions.musicNote). PREVIEW validates R2 once
+// per tab session; later entries within 5 minutes reuse the validated cache.
+const MUSIC_NOTE_SESSION_VERIFY_TTL_MS = 5 * 60_000;
+const musicNoteCatalogVerifiedKey = (key: string) => `soridraw_catalog_verified_v1:${key}`;
+const markMusicNoteCatalogSessionVerified = (key: string, revision: number) => {
+  if (typeof sessionStorage === 'undefined') return;
+  try { sessionStorage.setItem(musicNoteCatalogVerifiedKey(key), `${revision}:${Date.now()}`); } catch { /* optional */ }
+};
+const isMusicNoteCatalogSessionVerified = (key: string, localRevision: number, knownRemoteRevision: number) => {
+  if (typeof sessionStorage === 'undefined') return false;
+  try {
+    const [revision, at] = String(sessionStorage.getItem(musicNoteCatalogVerifiedKey(key)) || '').split(':').map(Number);
+    return revision === localRevision && Date.now() - at < MUSIC_NOTE_SESSION_VERIFY_TTL_MS && knownRemoteRevision <= localRevision;
+  } catch {
+    return false;
+  }
+};
+
 const readRemoteCatalogSnapshot = async (
   kind: SoridrawCatalogKind,
   uid: string,
   minimumRevision = 0,
   localSnapshot: SoridrawCatalogSnapshot | null = null,
+  manualRead = false,
+  // PREVIEW parity: first Music Note entry of a tab session. Full snapshot only
+  // (a divergent local base cannot anchor a delta), never bootstrap/rebuild.
+  verifyOnly = false,
 ): Promise<SoridrawCatalogSnapshot | null> => {
   if (!uid || !isPreviewCatalogEnabled()) return null;
   const user = auth.currentUser;
@@ -667,9 +697,9 @@ const readRemoteCatalogSnapshot = async (
   }
 
   markCatalogRuntimeDiagnostic(kind, { stage: 'START', attempt: 0, httpStatus: 0, remoteItemCount: 0, revision: 0, errorCode: '' });
-  const retryDelays = [0, 350, 1000];
+  const retryDelays = manualRead ? [0] : [0, 350, 1000];
   let lastError: unknown = null;
-  let allowDeltaSync = Boolean(localSnapshot && minimumRevision <= 0);
+  let allowDeltaSync = !manualRead && !verifyOnly && Boolean(localSnapshot && minimumRevision <= 0);
   let sharedBootstrapAttempted = false;
   for (let attempt = 0; attempt < retryDelays.length; attempt += 1) {
     if (retryDelays[attempt] > 0) await catalogWait(retryDelays[attempt]);
@@ -699,7 +729,7 @@ const readRemoteCatalogSnapshot = async (
       // 409 only when its shared R2 state cannot satisfy the already-known profile
       // revision. Only then may this user/kind perform one authenticated canonical
       // bootstrap. App-version changes and healthy warm entry never reach this path.
-      if (response.status === 409 && !sharedBootstrapAttempted) {
+      if (response.status === 409 && !manualRead && !verifyOnly && !sharedBootstrapAttempted) {
         const repair = await response.json().catch(() => ({}));
         if (String(repair?.code || '') === 'CATALOG_REPAIR_REQUIRED') {
           sharedBootstrapAttempted = true;
@@ -745,21 +775,34 @@ const readRemoteCatalogSnapshot = async (
         throw new Error('CATALOG_PAYLOAD_INVALID');
       }
       markCatalogRuntimeDiagnostic(kind, { stage: 'SNAPSHOT', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(resolved.itemCount || 0), revision: Number(resolved.revision || 0), errorCode: '' });
-      // Never replace a newer local catalog with an older R2 base while another device's
-      // delta is still converging. Keep the newer local snapshot and retry only on a later
-      // invalidation signal.
-      if (localSnapshot && resolved.revision < localSnapshot.revision) {
-        catalogRemoteValidatedSessionKeys.add(catalogKey(kind, uid));
-        markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(localSnapshot.itemCount || 0), revision: Number(localSnapshot.revision || 0), errorCode: 'REMOTE_OLDER_THAN_LOCAL' });
-        return localSnapshot;
+      if (auth.currentUser?.uid !== uid) return null;
+      const key = catalogKey(kind, uid);
+      const current = catalogMemory.get(key) ?? localSnapshot;
+      const requiredRevision = Math.max(minimumRevision, readKnownRemoteCatalogRevision(kind, uid));
+      // A profile signal or local settlement may have advanced while the GET was in flight.
+      if (resolved.revision < Math.max(requiredRevision, current?.revision ?? 0)) {
+        // Verification proved the local Catalog is not behind R2: keep it as is.
+        if (verifyOnly && current && resolved.revision <= current.revision && requiredRevision <= current.revision) {
+          markMusicNoteCatalogSessionVerified(key, current.revision);
+          markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(current.itemCount || 0), revision: Number(current.revision || 0), errorCode: 'REMOTE_OLDER_THAN_LOCAL' });
+          return current;
+        }
+        markCatalogRuntimeDiagnostic(kind, { stage: "ERROR", errorCode: "REMOTE_OLDER_THAN_CURRENT" });
+        return null;
       }
+      // A manual check returns a view to merge without replacing the durable Catalog.
+      if (manualRead) return applyMusicNoteMediaOverlaysToSnapshot(uid, resolved);
       const visibleResolved = kind === 'musicNote'
         ? applyMusicNoteMediaOverlaysToSnapshot(uid, resolved)
         : resolved;
       await writeCatalogSnapshotToLocalCache(kind, uid, visibleResolved);
-      catalogRemoteValidatedSessionKeys.add(catalogKey(kind, uid));
-      markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(visibleResolved.itemCount || 0), revision: Number(visibleResolved.revision || 0), errorCode: '' });
-      return visibleResolved;
+      if (auth.currentUser?.uid !== uid) return null;
+      const latest = catalogMemory.get(key) ?? visibleResolved;
+      if (latest.revision < readKnownRemoteCatalogRevision(kind, uid)) return null;
+      catalogRemoteValidatedSessionKeys.add(key);
+      if (kind === 'musicNote') markMusicNoteCatalogSessionVerified(key, latest.revision);
+      markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(latest.itemCount || 0), revision: Number(latest.revision || 0), errorCode: '' });
+      return latest;
     } catch (error) {
       lastError = error;
       const errorCode = String((error as any)?.message || error || 'CATALOG_UNKNOWN_ERROR');
@@ -769,6 +812,21 @@ const readRemoteCatalogSnapshot = async (
   }
   console.warn(`[userDataEngine] ${kind} catalog snapshot read unavailable after retry.`, lastError);
   return null;
+};
+
+// Only the Music Note Sync button uses this GET-only path.
+const manualMusicNoteReads = new Map<string, Promise<SoridrawCatalogSnapshot | null>>();
+export const readMusicNoteCatalogForManualSync = async (uid: string) => {
+  if (!uid || auth.currentUser?.uid !== uid || !isPreviewCatalogEnabled()) return null;
+  const existing = manualMusicNoteReads.get(uid);
+  if (existing) return existing;
+  const request = (async () => {
+    const local = await readCatalogSnapshotFromLocalCache("musicNote", uid);
+    const minimumRevision = readKnownRemoteCatalogRevision("musicNote", uid);
+    return readRemoteCatalogSnapshot("musicNote", uid, minimumRevision, local, true);
+  })().finally(() => manualMusicNoteReads.delete(uid));
+  manualMusicNoteReads.set(uid, request);
+  return request;
 };
 
 export const readCatalogSnapshotCacheFirst = async (
@@ -782,12 +840,13 @@ export const readCatalogSnapshotCacheFirst = async (
   const promise = (async () => {
     const local = await readCatalogSnapshotFromLocalCache(kind, uid);
     const knownRemoteRevision = readKnownRemoteCatalogRevision(kind, uid);
-    const sessionValidated = catalogRemoteValidatedSessionKeys.has(key);
+    const sessionValidated = catalogRemoteValidatedSessionKeys.has(key)
+      || (kind === 'musicNote' && !!local && isMusicNoteCatalogSessionVerified(key, local.revision, knownRemoteRevision));
 
     // 1054: a V5 Catalog is server-authored and may survive app restarts without
     // a redundant Worker GET when the already-paid users profile invalidation token
     // proves it is current. Unknown profile state remains fail-safe and validates remotely.
-    if (local && canUseWarmCatalogWithoutRemote({
+    if (local && (kind !== 'musicNote' || sessionValidated) && canUseWarmCatalogWithoutRemote({
       localRevision: local.revision,
       profileRevision: knownRemoteRevision,
       sessionValidated,
@@ -800,7 +859,11 @@ export const readCatalogSnapshotCacheFirst = async (
     // above already returned with zero Worker/Firestore work. A cold/missing/stale
     // device passes this revision fence; only an explicit shared-Catalog 409 may
     // trigger one bounded canonical bootstrap for this user/kind.
-    const remote = await readRemoteCatalogSnapshot(kind, uid, knownRemoteRevision, local);
+    // Verification needs a local Catalog to verify. A device with no local copy
+    // keeps the existing first-load path so its Music Note is not left empty.
+    const verifyOnly = kind === 'musicNote' && !sessionValidated && !!local;
+    // The old profile hint must not turn this validation into a 409 failure.
+    const remote = await readRemoteCatalogSnapshot(kind, uid, verifyOnly ? 0 : knownRemoteRevision, local, false, verifyOnly);
     if (remote) {
       catalogLastReadSources.set(key, 'remote');
       return remote;
@@ -808,16 +871,15 @@ export const readCatalogSnapshotCacheFirst = async (
 
     // A server-unvalidated local snapshot must not masquerade as complete Catalog.
     // The caller can keep its legacy localStorage list as provisional paint/error fallback.
-    if (!sessionValidated) {
+    const latestLocal = catalogMemory.get(key) ?? local;
+    const latestKnownRevision = readKnownRemoteCatalogRevision(kind, uid);
+    if (!catalogRemoteValidatedSessionKeys.has(key) || auth.currentUser?.uid !== uid
+        || (latestLocal && latestKnownRevision > latestLocal.revision)) {
       catalogLastReadSources.set(key, 'none');
       return null;
     }
-    if (local && knownRemoteRevision > local.revision) {
-      catalogLastReadSources.set(key, 'none');
-      return null;
-    }
-    catalogLastReadSources.set(key, local ? 'cache' : 'none');
-    return local;
+    catalogLastReadSources.set(key, latestLocal ? 'cache' : 'none');
+    return latestLocal;
   })().finally(() => catalogReadInFlight.delete(key));
   catalogReadInFlight.set(key, promise);
   return promise;

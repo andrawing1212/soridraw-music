@@ -28,6 +28,8 @@ type CuratedCache307 = {
   revision: string;
   checkedAt: number;
   items: Array<Record<string, unknown>>;
+  // Last R2-settled PUBLIC likes, not a viewer's optimistic count.
+  settledPublicLikes524?: Record<string, { likeCount: number; updatedAt: number }>;
 };
 
 type ManagedCuratedCache309 = {
@@ -141,11 +143,20 @@ const readCuratedCache307 = (): CuratedCache307 | null => {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CuratedCache307>;
     if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed?.items)) return null;
+    const settledPublicLikes524: NonNullable<CuratedCache307['settledPublicLikes524']> = {};
+    for (const [id, raw] of Object.entries(parsed.settledPublicLikes524 || {})) {
+      if (!id || id.length > 512 || !raw ||
+          !Number.isSafeInteger(raw.likeCount) || raw.likeCount < 0 ||
+          !Number.isSafeInteger(raw.updatedAt) || raw.updatedAt <= 0) continue;
+      settledPublicLikes524[id] = { likeCount: raw.likeCount, updatedAt: raw.updatedAt };
+      if (Object.keys(settledPublicLikes524).length >= 20) break;
+    }
     memoryCache307 = {
       schemaVersion: 1,
       revision: String(parsed.revision || ''),
       checkedAt: Math.max(0, Number(parsed.checkedAt || 0)),
       items: parsed.items as Array<Record<string, unknown>>,
+      settledPublicLikes524,
     };
     return memoryCache307;
   } catch {
@@ -153,20 +164,102 @@ const readCuratedCache307 = (): CuratedCache307 | null => {
   }
 };
 
-const writeCuratedCache307 = (
-  items: Array<Record<string, unknown>>,
-  revision: string,
-  checkedAt = Date.now(),
-) => {
-  const next: CuratedCache307 = { schemaVersion: 1, revision: String(revision || ''), checkedAt, items };
-  memoryCache307 = next;
-  if (typeof localStorage !== 'undefined') {
-    try { localStorage.setItem(SORIDRAW_CURATED_CACHE_KEY_307, JSON.stringify(next)); } catch {}
-  }
-  return next;
+// app406: synchronous, account-neutral curated snapshot for auth restoration.
+ // No HTTP and no cache mutation. Never return a viewer-optimistic count here.
+export const readCachedSoridrawCuratedTracks307 = (): Array<Record<string, unknown>> =>
+  readCuratedCache307()?.items || [];
+
+
+ // APP524_CURATED_MEMBERSHIP_NEVER_OVERRIDES_PUBLISHED_LIKES
+ // Curation revision changes membership, not public likeCount.
+ // Keep R2-confirmed counts in the existing neutral cache, no new key/reads.
+ const overlayCuratedPublishedLikeCounts524 = (
+   items: Array<Record<string, unknown>>,
+   known: NonNullable<CuratedCache307['settledPublicLikes524']>,
+ ): Array<Record<string, unknown>> => items.map((item) => {
+   const count = known[String(item?.id || '').trim()]?.likeCount;
+   return count === undefined || Number(item.likeCount) === count
+     ? item : { ...item, likeCount: count };
+ });
+
+ const writeCuratedCache307 = (
+   items: Array<Record<string, unknown>>,
+   revision: string,
+   checkedAt = Date.now(),
+   published?: { trackId: string; likeCount: number; updatedAt: number },
+ ) => {
+   const prev = readCuratedCache307();
+   const knownTitles = prev?.revision === String(revision || '')
+     ? new Map(prev.items.map(item => [String(item.id || '').trim(), item]))
+     : new Map<string, Record<string, unknown>>();
+   items = items.map(item => {
+     const known = knownTitles.get(String(item.id || '').trim());
+     const knownAt = Number(known?.__curatedTitleConfirmedAt20261128 || 0);
+     if (!known || !knownAt || knownAt <= Number(item.__curatedTitleConfirmedAt20261128 || 0) ||
+         String(known.ownerUid ?? known.owner_uid ?? '') !== String(item.ownerUid ?? item.owner_uid ?? '')) return item;
+     return { ...item, title: known.title, __curatedTitleConfirmedAt20261128: knownAt };
+   });
+   const known = { ...(prev?.settledPublicLikes524 || {}) };
+   if (published) {
+     const last = known[published.trackId];
+     if (!last || published.updatedAt >= last.updatedAt)
+       known[published.trackId] = { likeCount: published.likeCount, updatedAt: published.updatedAt };
+   }
+   const ids = new Set(items.map(row => String(row?.id || '').trim()).filter(Boolean));
+   const retained = Object.fromEntries(Object.entries(known)
+     .filter(([id]) => ids.has(id))
+     .sort((a,b) => b[1].updatedAt - a[1].updatedAt)
+     .slice(0,20)) as NonNullable<CuratedCache307['settledPublicLikes524']>;
+   const next: CuratedCache307 = {
+     schemaVersion: 1, revision: String(revision || ''), checkedAt,
+     items: overlayCuratedPublishedLikeCounts524(items, retained),
+     settledPublicLikes524: retained,
+   };
+   memoryCache307 = next;
+   if (typeof localStorage !== 'undefined') {
+     try { localStorage.setItem(SORIDRAW_CURATED_CACHE_KEY_307, JSON.stringify(next)); } catch {}
+   }
+   return next;
+ };
+ // Do not truncate the administrator's managed 50-song list to the public
+ // 20-song snapshot; reuse only confirmed per-song counts.
+ export const projectSoridrawCuratedPublishedLikeCounts524 = (
+   items: Array<Record<string, unknown>>,
+ ): Array<Record<string, unknown>> => overlayCuratedPublishedLikeCounts524(
+   items, readCuratedCache307()?.settledPublicLikes524 || {},
+ );
+
+// A real settled R2 card outranks any independently cached curated/Feed row.
+export const readSoridrawCuratedPublishedLikeCount524 = (trackId: string): number | null => {
+  const id = String(trackId || '').trim();
+  const value = readCuratedCache307()?.settledPublicLikes524?.[id]?.likeCount;
+  return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
+};
+
+// APP523_PUBLIC_CURATED_COUNT_PUBLISHED_ONLY
+// A curation membership revision does not change when an actual public like
+// count is published. Preserve the latest settled R2 card in the existing
+// account-neutral curated snapshot, not an actor's optimistic count.
+
+export const patchSoridrawCuratedPublishedLikeCount523 = (
+  trackId: string, publishedCount: number, updatedAt = Date.now(),
+): boolean => {
+  const id = String(trackId || '').trim();
+  if (!id || !Number.isSafeInteger(publishedCount) || publishedCount < 0 ||
+      !Number.isSafeInteger(updatedAt) || updatedAt <= 0) return false;
+  const cached = readCuratedCache307();
+  if (!cached || !cached.items.some((item) => String(item.id || '').trim() === id)) return false;
+  const prior = cached.settledPublicLikes524?.[id];
+  if (prior && (prior.updatedAt > updatedAt || prior.likeCount === publishedCount)) return false;
+  // Even an unchanged number must be recorded once when genuinely settled
+  // so a stale admin R2 membership snapshot cannot later override it.
+  writeCuratedCache307(cached.items, cached.revision, cached.checkedAt,
+    { trackId: id, likeCount: publishedCount, updatedAt });
+  return true;
 };
 
 export const invalidateSoridrawCuratedCache307 = () => {
+  curatedReadEpoch20261202 += 1;
   memoryCache307 = null;
   if (typeof localStorage !== 'undefined') {
     try { localStorage.removeItem(SORIDRAW_CURATED_CACHE_KEY_307); } catch {}
@@ -227,16 +320,76 @@ const invalidateManagedCuratedCache309 = (uid: string) => {
   }
 };
 
+
+/** Confirmed public metadata only: never change membership, likes or freshness. */
+export const mergeCuratedPublicationTitle20261128 = <T extends Record<string, unknown>>(
+  items: T[], ownerUid: string, trackId: string, snapshot: Record<string, unknown>,
+  at: number,
+): T[] => {
+  const title = typeof snapshot.title === 'string' ? snapshot.title.trim() : '';
+  if (!ownerUid || !trackId || String(snapshot.id || '').trim() !== trackId ||
+      String(snapshot.ownerUid ?? snapshot.owner_uid ?? '').trim() !== ownerUid ||
+      !title || !Number.isSafeInteger(at) || at <= 0) return items;
+  let changed = false;
+  const next = items.map(item => {
+    if (String(item.id || '').trim() !== trackId ||
+        String(item.ownerUid ?? item.owner_uid ?? '').trim() !== ownerUid ||
+        Number(item.__curatedTitleConfirmedAt20261128 || 0) >= at) return item;
+    changed = true;
+    return { ...item, title, __curatedTitleConfirmedAt20261128: at };
+  });
+  return changed ? next : items;
+};
+
+export const patchSoridrawCuratedPublicationTitle20261128 = (
+  ownerUid: string, trackId: string, snapshot: Record<string, unknown>, at: number,
+  viewerUid = ownerUid,
+) => {
+  const title = typeof snapshot.title === 'string' ? snapshot.title.trim() : '';
+  if (!ownerUid || !trackId || String(snapshot.id || '').trim() !== trackId ||
+      String(snapshot.ownerUid ?? snapshot.owner_uid ?? '').trim() !== ownerUid ||
+      !title || !Number.isSafeInteger(at) || at <= 0) return false;
+  const cached = readCuratedCache307();
+  const managed = viewerUid ? readManagedCuratedCache309(viewerUid) : null;
+  const stale = [...(cached?.items || []), ...(managed?.items || [])].some(item =>
+    String(item.id || '').trim() === trackId &&
+    String(item.ownerUid ?? item.owner_uid ?? '').trim() === ownerUid &&
+    Number(item.__curatedTitleConfirmedAt20261128 || 0) >= at && item.title !== title);
+  if (stale) return false;
+  if (cached) {
+    const items = mergeCuratedPublicationTitle20261128(cached.items, ownerUid, trackId, snapshot, at);
+    if (items !== cached.items) writeCuratedCache307(items, cached.revision, cached.checkedAt);
+  }
+  if (managed) {
+    const items = mergeCuratedPublicationTitle20261128(managed.items, ownerUid, trackId, snapshot, at);
+    if (items !== managed.items) writeManagedCuratedCache309(viewerUid, items, managed.revision, managed.checkedAt);
+  }
+  return true;
+};
+
 // SORIDRAW_CURATED_MANAGER_PUBLIC_CACHE_PARITY_311_20261003
 // Manager and public SORIDRAW recommendation views are two views of the same
 // curated R2 snapshot. Whenever the manager has a newer snapshot, seed the
 // public cache too so closing the manager can never reveal an older feed.
+
+const carryPublicCuratedTitles20261128 = (items: Array<Record<string, unknown>>, revision: string) => {
+  const known = readCuratedCache307();
+  if (!known || known.revision !== revision) return items;
+  let next = items;
+  for (const row of known.items) {
+    const at = Number(row.__curatedTitleConfirmedAt20261128 || 0);
+    if (at > 0) next = mergeCuratedPublicationTitle20261128(next,
+      String(row.ownerUid ?? row.owner_uid ?? '').trim(), String(row.id || '').trim(), row, at);
+  }
+  return next;
+};
+
 const syncPublicCuratedCacheFromManaged311 = (
   items: Array<Record<string, unknown>>,
   revision: string,
   checkedAt = Date.now(),
 ) => {
-  writeCuratedCache307(items.slice(0, 20), revision, checkedAt);
+  return writeCuratedCache307(items.slice(0, 20), revision, checkedAt);
 };
 
 const fetchCuratedRevision309 = async () => {
@@ -251,7 +404,24 @@ const fetchCuratedRevision309 = async () => {
   return String(payload?.data?.revision || '').trim();
 };
 
-const fetchCuratedBody307 = async () => {
+// Preserve local paint; entry/resume reuse the existing 60-second revision
+// budget. No timer and no authenticated manager read on the public path.
+let curatedReadEpoch20261202 = 0;
+let curatedReadInFlight20261202: { epoch: number; task: Promise<Array<Record<string, unknown>>> } | null = null;
+const captureCuratedAuthority20261202 = () => {
+  const cached = readCuratedCache307();
+  return { epoch: curatedReadEpoch20261202, revision: cached?.revision, checkedAt: cached?.checkedAt };
+};
+const sameCuratedAuthority20261202 = (prior: ReturnType<typeof captureCuratedAuthority20261202>) => {
+  const current = captureCuratedAuthority20261202();
+  return prior.epoch === current.epoch && prior.revision === current.revision && prior.checkedAt === current.checkedAt;
+};
+const retainedCuratedAuthority20261202 = () => {
+  const current = readCuratedCache307();
+  if (!current) throw new Error('Curated request superseded by a newer mutation.');
+  return current.items;
+};
+const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthority20261202>, expectedRevision = "") => {
   const path = `/v1/curated?collection=${SORIDRAW_CURATED_COLLECTION_307}&limit=20`;
   const response = await fetch(`${EXPLORE_API_BASE}${path}`, {
     method: 'GET',
@@ -262,53 +432,51 @@ const fetchCuratedBody307 = async () => {
   if (!response.ok || payload?.ok !== true || !Array.isArray(payload?.data?.items)) {
     throw new Error(errorMessage(payload, 'SORIDRAW 추천곡을 불러오지 못했습니다.'));
   }
+  const revision = String(response.headers.get('X-SORIDRAW-Curated-Revision') || payload?.data?.revision || '').trim();
+  // The production Worker's D1 fallback can answer without a revision. Show the
+  // list as before instead of failing the rail; the next revision check refreshes it.
+  if (!sameCuratedAuthority20261202(prior) || (expectedRevision && revision && revision !== expectedRevision)) {
+    return retainedCuratedAuthority20261202();
+  }
   const items = payload.data.items
     .map((item: any) => item?.track)
     .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
-  const revision = String(response.headers.get('X-SORIDRAW-Curated-Revision') || payload?.data?.revision || '').trim();
-  writeCuratedCache307(items, revision);
-  return items;
+  return writeCuratedCache307(items, revision).items;
 };
-
 export const getSoridrawCuratedTracks307 = async (force = false): Promise<Array<Record<string, unknown>>> => {
   const cached = readCuratedCache307();
-  // app335: normal Explore entry/reload is not a curated-data change signal.
-  // A healthy device snapshot paints locally forever until an explicit activity
-  // revalidation below, or a same-device curator mutation invalidates it.
-  if (!force && cached) {
+  if (!force && cached && cached.revision && Date.now() >= cached.checkedAt &&
+      Date.now() - cached.checkedAt < SORIDRAW_CURATED_RECHECK_MS_307) {
     recordCloudflareLocalCacheHit('/v1/curated?soridraw=1', 'soridraw-curated-local-335');
     return cached.items;
   }
-  if (cached) {
-    const revisionPath = `/v1/curated-revision?collection=${SORIDRAW_CURATED_COLLECTION_307}`;
-    try {
-      const response = await fetch(`${EXPLORE_API_BASE}${revisionPath}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      recordCloudflareResponse(response, revisionPath);
-      const payload = await readJson(response);
-      const revision = String(payload?.data?.revision || '').trim();
-      if (response.ok && payload?.ok === true && revision && revision === cached.revision) {
-        writeCuratedCache307(cached.items, cached.revision, Date.now());
-        return cached.items;
+  const prior = captureCuratedAuthority20261202();
+  const existing = curatedReadInFlight20261202;
+  if (existing?.epoch === prior.epoch) return existing.task;
+  const task = (async () => {
+    if (cached) {
+      let revision = '';
+      try { revision = await fetchCuratedRevision309(); }
+      catch (error) { console.warn('[app335] SORIDRAW curated revision unavailable; keeping local cache.', error); }
+      if (!sameCuratedAuthority20261202(prior)) return retainedCuratedAuthority20261202();
+      const current = readCuratedCache307();
+      if (!current) return retainedCuratedAuthority20261202();
+      if (!revision) return current.items;
+      if (revision === current.revision) {
+        return writeCuratedCache307(current.items, current.revision, Date.now()).items;
       }
-    } catch (error) {
-      console.warn('[app335] SORIDRAW curated activity revalidation unavailable; keeping local cache.', error);
-      return cached.items;
+      return fetchCuratedBody307(prior, revision);
     }
+    return fetchCuratedBody307(prior);
+  })();
+  curatedReadInFlight20261202 = { epoch: prior.epoch, task };
+  try { return await task; }
+  finally {
+    if (curatedReadInFlight20261202?.task === task) curatedReadInFlight20261202 = null;
   }
-  return fetchCuratedBody307();
 };
-
-export const revalidateSoridrawCuratedTracks335 = async (): Promise<Array<Record<string, unknown>>> => {
-  const cached = readCuratedCache307();
-  if (cached && Date.now() - cached.checkedAt < SORIDRAW_CURATED_RECHECK_MS_307) {
-    recordCloudflareLocalCacheHit('/v1/curated?soridraw=1', 'soridraw-curated-recent-335');
-    return cached.items;
-  }
-  return getSoridrawCuratedTracks307(true);
-};
+export const revalidateSoridrawCuratedTracks335 = async (): Promise<Array<Record<string, unknown>>> =>
+  getSoridrawCuratedTracks307(false);
 
 export const getExploreCurationAccess307 = async (
   user: User,
@@ -364,27 +532,41 @@ export const getManagedSoridrawCuratedTracks307 = async (
   force = false,
 ): Promise<Array<Record<string, unknown>>> => {
   const uid = String(user?.uid || '').trim();
-  const cached = uid ? readManagedCuratedCache309(uid) : null;
-  if (!force && cached && Date.now() - cached.checkedAt < SORIDRAW_MANAGED_CURATED_RECHECK_MS_309) {
-    syncPublicCuratedCacheFromManaged311(cached.items, cached.revision, cached.checkedAt);
+  if (!uid) return [];
+  const cached = readManagedCuratedCache309(uid);
+  const prior = captureCuratedAuthority20261202();
+  const readCurrentManagedCache = () => {
+    if (prior.epoch !== curatedReadEpoch20261202) {
+      throw new Error('Managed curated request superseded.');
+    }
+    return readManagedCuratedCache309(uid);
+  };
+  if (!force && cached?.revision && (!prior.revision || prior.revision === cached.revision)
+      && Date.now() >= cached.checkedAt && Date.now() - cached.checkedAt < SORIDRAW_MANAGED_CURATED_RECHECK_MS_309) {
+    const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
+    if (!prior.revision) syncPublicCuratedCacheFromManaged311(items, cached.revision, cached.checkedAt);
     recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-local-309');
-    return cached.items;
+    return items;
   }
 
-  let currentRevision = '';
+  let revision = '';
   if (!force && cached?.revision) {
     try {
-      currentRevision = await fetchCuratedRevision309();
-      if (currentRevision && currentRevision === cached.revision) {
-        const checkedAt = Date.now();
-        writeManagedCuratedCache309(uid, cached.items, cached.revision, checkedAt);
-        syncPublicCuratedCacheFromManaged311(cached.items, cached.revision, checkedAt);
-        recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-revision-309');
-        return cached.items;
-      }
+      revision = await fetchCuratedRevision309();
     } catch (error) {
+      const current = readCurrentManagedCache();
       console.warn('[app309] managed curation revision unavailable; keeping local cache.', error);
-      return cached.items;
+      return current?.items ?? cached.items;
+    }
+    const current = readCurrentManagedCache();
+    if (current && current !== cached) return current.items;
+    if (revision === cached.revision && (!prior.revision || prior.revision === revision)) {
+      const checkedAt = Date.now();
+      const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
+      writeManagedCuratedCache309(uid, items, cached.revision, checkedAt);
+      if (sameCuratedAuthority20261202(prior)) syncPublicCuratedCacheFromManaged311(items, cached.revision, checkedAt);
+      recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-revision-309');
+      return items;
     }
   }
 
@@ -392,24 +574,22 @@ export const getManagedSoridrawCuratedTracks307 = async (
     user,
     `/v1/manage/curated?collection=${SORIDRAW_CURATED_COLLECTION_307}&limit=50`,
   );
-  const items = Array.isArray(payload?.data?.items)
-    ? payload.data.items
-      .map((item: any) => item?.track)
-      .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    : [];
-
-  if (uid) {
-    if (!currentRevision) {
-      currentRevision = readCuratedCache307()?.revision || '';
-      if (!currentRevision) {
-        try { currentRevision = await fetchCuratedRevision309(); } catch {}
-      }
-    }
-    const checkedAt = Date.now();
-    writeManagedCuratedCache309(uid, items, currentRevision, checkedAt);
-    syncPublicCuratedCacheFromManaged311(items, currentRevision, checkedAt);
+  const current = readCurrentManagedCache();
+  if (current && current !== cached) return current.items;
+  const bodyRevision = String(payload?.data?.revision || '').trim();
+  if (!bodyRevision || !Array.isArray(payload?.data?.items)) {
+    throw new Error('Managed curated snapshot unavailable.');
   }
-  return items;
+  const items = payload.data.items
+    .map((item: any) => item?.track)
+    .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  const checkedAt = Date.now();
+  const projected = carryPublicCuratedTitles20261128(items, bodyRevision);
+  writeManagedCuratedCache309(uid, projected, bodyRevision, checkedAt);
+  if ((!revision || bodyRevision === revision) && sameCuratedAuthority20261202(prior)) {
+    syncPublicCuratedCacheFromManaged311(projected, bodyRevision, checkedAt);
+  }
+  return projected;
 };
 
 export const getExploreManagerPermissions307 = async (

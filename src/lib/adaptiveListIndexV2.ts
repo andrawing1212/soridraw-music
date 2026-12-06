@@ -1,5 +1,6 @@
 import {
   readCatalogSnapshotCacheFirst,
+  readMusicNoteCatalogForManualSync,
   readLastCatalogReadSource,
   scheduleCatalogSnapshotPublishIfDirty,
   type SoridrawCatalogKind,
@@ -93,6 +94,19 @@ export const readPreviewAdaptiveListIndexV2 = async (
     updatedAtMs: snapshot.generatedAtMs,
     catalogRevision: snapshot.revision,
     fromCache: readLastCatalogReadSource(kind, uid) === 'cache',
+  };
+};
+
+export const readAdaptiveListIndexForManualMusicNoteSync = async (uid: string): Promise<AdaptiveListIndexSnapshot | null> => {
+  if (!isPreviewAdaptiveListIndexEnabled()) return null;
+  const snapshot = await readMusicNoteCatalogForManualSync(uid);
+  if (!snapshot) return null;
+  const finalItem = snapshot.items[snapshot.items.length - 1];
+  return {
+    schemaVersion: 1001, kind: "musicNote", items: snapshot.items, itemCount: snapshot.itemCount,
+    cursorCreatedAtMs: finalItem ? getItemCreatedAtMs(finalItem) : 0,
+    hasMore: false, deletedIds: [], updatedAtMs: snapshot.generatedAtMs,
+    catalogRevision: snapshot.revision, fromCache: false,
   };
 };
 

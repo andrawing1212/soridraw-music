@@ -3754,6 +3754,7 @@ const formatGeneratedDateTimeLabel = (value: any): string => {
 
 import { GlobalPlayerProvider } from './contexts/GlobalPlayerContext';
 import GlobalPlayer from './components/GlobalPlayer';
+import { pickOwnedSunoOriginalLinkForFavorite } from './lib/musicNoteFavoriteSourceLink';
 
 const CACHED_USER_ROLE_STORAGE_KEY = 'soridraw_cached_user_role_v1';
 
@@ -11572,6 +11573,9 @@ const toggleCycleVariantSelection = (
         soridrawSongId: favoriteSoridrawSongId,
         recentSongSyncKey: recentSongSyncKey || buildRecentSongSyncKey(song),
         ...buildLegacyRecentFavoriteBridge(song),
+        // Copy a known owned Suno document link into THIS existing favorite W1.
+        // No new reads, migrations or guesses from song IDs, task IDs or titles.
+        ...pickOwnedSunoOriginalLinkForFavorite(song, user.uid),
         title: song.title,
         koreanTitle: song.koreanTitle ?? '',
         englishTitle: song.englishTitle ?? '',

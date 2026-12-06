@@ -1,0 +1,37 @@
+name: Firebase staging write capability
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/firebase-staging-write.trigger']
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        id: auth
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+      - name: Retry v2 source PUT only
+        env:
+          FUNCTIONS_ONLY: '1'
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          export PROBE_ZIP="$RUNNER_TEMP/capability.zip"
+          python3 -c 'import zipfile,os; z=zipfile.ZipFile(os.environ["PROBE_ZIP"],"w"); z.writestr("README.txt","Synthetic staging capability probe. Never deploy."); z.close()'
+          node --check scripts/firebase-staging-write-capability.mjs
+          node scripts/firebase-staging-write-capability.mjs

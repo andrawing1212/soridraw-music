@@ -1,0 +1,29 @@
+name: Isolated Worker activation and rollback
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/worker-isolated-rollback.trigger']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm install --prefix cloudflare/explore-worker --no-audit --no-fund
+      - name: Activate two versions and restore original on isolated Worker
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = andrawing1212/soridraw-music
+          test "$GITHUB_REF" = refs/heads/main
+          export PROBE_NAME="soridraw-rollback-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          node scripts/worker-isolated-rollback.mjs

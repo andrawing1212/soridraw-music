@@ -1,0 +1,33 @@
+name: Firebase inactive capability check
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/firebase-inactive-capability.trigger']
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        id: auth
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/firebase.database,https://www.googleapis.com/auth/userinfo.email
+      - name: Check staging authorization and existing rules without release
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          node --check scripts/firebase-inactive-capability.mjs
+          node scripts/firebase-inactive-capability.mjs

@@ -1,0 +1,42 @@
+name: Remaining isolated backend update and recovery
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/final-backend-probes.trigger']
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+jobs:
+  functions:
+    if: false # #1629 already PASS; do not repeat
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Private synthetic function A to B to A
+        run: bash scripts/final-function-update-probe.sh
+  rtdb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        id: auth
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/firebase.database,https://www.googleapis.com/auth/userinfo.email
+      - name: Isolated RTDB rules update and recovery
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: node scripts/final-rtdb-rules-probe.mjs

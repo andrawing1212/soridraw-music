@@ -1,0 +1,17 @@
+name: SORIDRAW direct production Hosting
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/production-hosting.trigger']
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+jobs:
+  hosting:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    permissions:
+      contents: read
+      id-token: write
+    uses: andrawing1212/soridraw-music/.github/workflows/direct-production-hosting-trusted.yml@main

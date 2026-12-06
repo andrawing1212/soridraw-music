@@ -1,0 +1,16 @@
+name: SORIDRAW direct Hosting recovery
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/production-hosting-rollback.trigger']
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+jobs:
+  recovery:
+    permissions:
+      contents: read
+      id-token: write
+    uses: andrawing1212/soridraw-music/.github/workflows/direct-hosting-rollback-trusted.yml@main

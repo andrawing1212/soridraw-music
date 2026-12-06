@@ -1,0 +1,48 @@
+name: Isolated R2 object capability
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/r2-object-capability.trigger']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm install --prefix cloudflare/explore-worker --no-audit --no-fund
+      - name: Create unique bucket, write/read/delete synthetic object, remove bucket
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = andrawing1212/soridraw-music
+          test "$GITHUB_REF" = refs/heads/main
+          bucket="soridraw-object-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [[ "$bucket" =~ ^soridraw-object-[0-9]+-[0-9]+$ ]]
+          wrangler="$PWD/cloudflare/explore-worker/node_modules/wrangler/bin/wrangler.js"
+          cd "$RUNNER_TEMP"
+          printf 'synthetic-r2-capability\n' > probe.txt
+          node "$wrangler" r2 bucket create "$bucket"
+          cleanup() {
+            node "$wrangler" r2 object delete "$bucket/probe.txt" --remote || true
+            node "$wrangler" r2 bucket delete "$bucket"
+          }
+          trap cleanup EXIT
+          node "$wrangler" r2 object put "$bucket/probe.txt" --file probe.txt --remote
+          echo R2_OBJECT_PUT=PASS
+          node "$wrangler" r2 object get "$bucket/probe.txt" --file actual.txt --remote
+          cmp probe.txt actual.txt
+          echo R2_OBJECT_READ=PASS
+          node "$wrangler" r2 object delete "$bucket/probe.txt" --remote
+          echo R2_OBJECT_DELETE=PASS
+          node "$wrangler" r2 bucket delete "$bucket"
+          trap - EXIT
+          echo R2_TEMP_BUCKET_CLEANUP=PASS

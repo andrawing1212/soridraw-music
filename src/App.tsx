@@ -1196,12 +1196,12 @@ import { readStoredV1LyricWritingStyle, writeStoredV1LyricWritingStyle } from '.
 
 const RAP_MODE_STORAGE_KEY = 'soridraw_rap_mode';
 const readStoredRapMode = (): RapMode => {
-  if (typeof window === 'undefined') return 'off';
+  if (typeof window === 'undefined') return 'auto';
   try {
     const stored = String(window.localStorage.getItem(RAP_MODE_STORAGE_KEY) || '').toLowerCase();
     if (stored === 'auto' || stored === 'off' || stored === 'on') return stored;
   } catch {}
-  return 'off';
+  return 'auto';
 };
 const writeStoredRapMode = (mode: RapMode) => {
   if (typeof window === 'undefined') return;

@@ -17,6 +17,17 @@
 - Actions **#47612103312**의 SUCCESS는 read-only synthetic parity job만 실행됐다. active runtime/public baseline/shared backend/readiness job은 SKIPPED이며 TypeScript/build/실서비스 검증 증거가 아니다.
 - PR #1584의 로컬 재검사 PASS와 GitHub Actions PASS를 구분한다. 정식 Hosting 배포 기록은 별도 PR comment **#7452260738**을 근거로 한다.
 
+### 2026-12-06 Cloudflare Production dashboard read-only confirmation
+- Director supplied screenshots from the actual Cloudflare `soridraw-media` Production dashboard (Settings → Runtime variables and secrets / Bindings / Runtime / Builds / Trigger events).
+- Active deployment shown in Deployments: version `41b74bf4`, 100% traffic, deployed 12 days ago, 0 req/sec at screenshot time, error rate 0%.
+- Runtime variables visibly confirmed: `FIREBASE_PROJECT_ID=soridraw-app-866a5`, `FIREBASE_PROJECT_NUMBER=91309780603`, `FIREBASE_WEB_APP_ID=1:91309780603:web:cde703895e2cf31ecffcde`, `ARCHIVE_MIN_AGE_DAYS=14`, `SIGNED_URL_TTL_SECONDS=1800`, `SORIDRAW_SHARED_CATALOG_V1=1`; `MEDIA_SIGNING_SECRET` exists as encrypted Secret. `ALLOWED_ORIGINS` is present, but its full value is truncated in the screenshot and is not asserted byte-for-byte.
+- Production bindings visibly confirmed: `CATALOG` → `soridraw-user-catalog`; `MEDIA` → `soridraw-media`.
+- Runtime visibly confirmed: compatibility date `2026-09-01`; Cache Disabled.
+- Builds shows Git repository `Connect` (not connected). No Cron triggers, Queue consumers, or email routing rules shown. No deployment token was created.
+- The visible Production runtime variables/bindings match the corresponding values and bucket bindings declared under `env.production` in main `cloudflare/media-worker/wrangler.jsonc`, except full `ALLOWED_ORIGINS` equality cannot be established from the truncated UI value.
+- This is a read-only screenshot-based configuration confirmation, not a live source fingerprint or code diff. The active version's source contents and rollback selection have not been verified. No setting, secret, binding, Worker, R2 object, user data, or traffic was changed.
+- Next: inspect the existing active version/source and its available prior rollback version using Cloudflare's version/deployment UI/API without editing or deploying. Compare the exact app380 Worker source to the active source and re-use existing Worker compatibility tests. Do not deploy until source and rollback are confirmed and Director explicitly approves the production Worker deployment.
+
 ### media Worker 및 환경 제한
 - Cloudflare `soridraw-media` Worker는 **미배포**다. PR #1584의 Worker 변경은 소스에만 반영됐다.
 - 구 Worker가 `musicNoteFolderIds`와 `noteFolderId`를 보존하는 소스/합성 호환 검사는 PASS다. 실제 활성 Worker version/source fingerprint 및 현재 traffic은 아직 직접 확인하지 않았다. 따라서 live Worker 호환을 독립 확인한 것으로 확대 보고하지 않는다.

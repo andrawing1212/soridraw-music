@@ -90,8 +90,9 @@
 코드/백엔드/배포 상태가 달라지면 같은 작업 안에서 `DOCS/CURRENT_RELEASE_STATE.md`를 갱신한다. 새 채팅은 이 문서를 기준으로 이어간다.
 
 
-## ECC 선별 도입 규칙
-- ECC(Everything Claude Code)는 개발 보조 프레임워크로만 사용하며, SORIDRAW의 디렉터 지시·운영 정책·현재 릴리스 상태를 대체하지 않는다.
-- ECC 기능의 채택 범위, 금지 동작, Claude Code/Codex 로컬 설치 절차 및 GPT 적용 방식은 `DOCS/ECC_SELECTIVE_ADOPTION.md`를 따른다.
-- ECC 전체 설치, 검토하지 않은 Hook/MCP 활성화, 자동 수정·권한 변경, 전체 테스트/커버리지 강제는 금지한다.
-- GPT는 ECC 플러그인을 직접 설치했다고 주장하지 않는다. GitHub의 AGENTS.md와 관련 Skill을 공통 기준으로 사용한다.
+## ECC 제한적 활용 규칙
+- 기존 SORIDRAW 오케스트레이터(GPT·Claude Code 공동 총괄)가 유일한 지휘 체계다. ECC는 지휘·작업 배분·우선순위·파일 소유권·승인·병합·배포 권한이 없는 전문 도구 상자다.
+- ECC는 Code Explorer, TypeScript Reviewer, React Reviewer, Performance Optimizer, Security Reviewer, Build Error Resolver의 전문 분석 기능만 필요할 때 사용한다.
+- Planner/Architect 총괄 기능, Agent Orchestration, 자동 에이전트 호출·병렬 실행, Loop Operator, 자동 리뷰·수정은 사용하지 않는다.
+- ECC 전체 플러그인, Hook, MCP를 설치·활성화하지 않는다. 설치·권한·설정 변경은 별도 검토와 디렉터 승인 전까지 금지한다.
+- 상세 범위와 우선순위는 `DOCS/ECC_SELECTIVE_ADOPTION.md`를 따른다. GPT는 ECC 플러그인을 직접 설치했다고 주장하지 않는다.

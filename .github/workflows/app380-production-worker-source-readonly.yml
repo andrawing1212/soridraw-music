@@ -56,7 +56,7 @@ jobs:
             }
             return s.replace(m[0][0],a)
           };
-          const norm=s=>s.replace(allow,m=>m.replace(/\s+/g,''));
+          const norm=s=>s;
           (async()=>{
             assert.equal(await active(),old);
             const live=await moduleBytes(old);
@@ -71,7 +71,7 @@ jobs:
             const source='cloudflare/media-worker/src/index.js';
             if(process.argv[2]==='prepare'){
               fs.writeFileSync(process.env.RUNNER_TEMP+'/expected.js',patch(live.toString('utf8')));
-              fs.writeFileSync(source,patch(fs.readFileSync(source,'utf8')));
+              fs.writeFileSync(source,patch(live.toString('utf8')));
               console.log('PINNED_ACTIVE_SOURCE_AND_THREE_FIELD_PATCH=PASS');
             }else{
               const expected=fs.readFileSync(process.env.RUNNER_TEMP+'/expected.js','utf8');
@@ -82,6 +82,9 @@ jobs:
           })().catch(e=>{console.error(e.message);process.exit(1)});
           NODE
           node "$RUNNER_TEMP/check.cjs" prepare
+          node --check cloudflare/media-worker/src/index.js
+          # Preserve the already bundled module without rebundling.
+          sed -i "s/'--dry-run', '--outdir'/'--no-bundle', '--dry-run', '--outdir'/; s/'versions', 'upload', '--config'/'versions', 'upload', '--no-bundle', '--config'/" .deploy/release-media-worker-runtime.mjs
           node .deploy/release-media-worker-runtime.mjs production dry-run
           node "$RUNNER_TEMP/check.cjs" build
       - name: Upload inactive version and activate only exact patch
@@ -93,6 +96,7 @@ jobs:
           export NEW
           [[ "$NEW" =~ ^[a-f0-9-]{36}$ ]]
           test "$NEW" != "$OLD"
+          node "$RUNNER_TEMP/check.cjs" verify
           node "$RUNNER_TEMP/check.cjs" verify
           RELEASE_MEDIA_WORKER_VERSION="$NEW" node .deploy/release-media-worker-runtime.mjs production activate
           if ! curl -fsS --max-time 20 https://soridraw-media.andrawing1212.workers.dev/health | jq -e '.ok==true and .catalogWriterFence518.sourceInstalled==true and .catalogWriterFence518.canonicalEnabled==false' >/dev/null; then

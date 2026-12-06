@@ -6,14 +6,16 @@ import StudioPageFrame from '../studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from '../studio/StudioLeftRail';
 import type { CreationNotice } from '../studio/StudioCreationNotifications';
 import ExplorePage from '../../pages/ExplorePage';
+import type {PublicationTitleUpdater} from '../../lib/publicationTitleEdit';
 import { flushSoridrawPageSync } from '../../lib/pageSyncCoordinator';
 
 type ExploreShellProps = {
   isAdminUser?: boolean;
   readCreationNotices: () => CreationNotice[];
+  updateFavorite?: PublicationTitleUpdater;
 };
 
-export default function ExploreShell({ isAdminUser = false, readCreationNotices }: ExploreShellProps) {
+export default function ExploreShell({ isAdminUser = false, readCreationNotices, updateFavorite }: ExploreShellProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
@@ -87,7 +89,7 @@ export default function ExploreShell({ isAdminUser = false, readCreationNotices 
   return (
     <div className="soridraw-explore-app-shell">
       <StudioPageFrame workspaceView="explore" leftRail={leftRail} rightRail={null} lockViewport={false}>
-        <ExplorePage />
+        <ExplorePage updateFavorite={updateFavorite} />
       </StudioPageFrame>
     </div>
   );

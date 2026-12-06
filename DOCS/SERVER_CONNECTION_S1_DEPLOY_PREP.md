@@ -54,6 +54,11 @@ main 소스(`cloudflare/media-worker/src`)와 정식의 차이 — **main을 그
   1. 단일 정식 Worker의 작은 차이분: `app380-production-worker-source-readonly.yml` 방식 — `OLD=<현재 활성 버전>`, 활성 바이트 SHA-256 고정, 허용 차이분만 정규식 치환, `--no-bundle` 업로드, 바이트 비교 후 활성화, health 실패 시 자동 restore. 트리거는 그 브랜치의 워크플로 파일 push.
   2. 3개 Worker 공동 코드 변경: `cloudflare-media-color-compat-rollout.yml`(preview, `.deploy/media-color-compat-release.trigger` push) 또는 `app518-media-fence-off-bootstrap.yml`(main, `workflow_dispatch`, `commit_sha` + 승인 문구). 둘 다 직전 활성 버전 ID가 워크플로에 고정돼 있어 재사용 시 고정값을 현재 값(`230aa3c1` 등)으로 바꿔야 한다.
 - **선행 코드 작업(배포 아님):** main 소스를 정식의 상위집합으로 맞추는 역이식 PR — preview `390aa307`의 `cloudflare/media-worker/src/*`(색상 보존·`inspect-exact`·app518 fence·outbox) + `.deploy/release-media-worker-runtime.mjs` app518 경계 + 3필드. 병합 후 dry-run 번들을 `230aa3c1` 모듈과 비교해 차이가 3필드 외에 없음을 확인. 그 전에는 main 기반 media 배포를 하지 않는다.
+- **라이브 코드 보존 판정(오프라인, 클라우드 호출 없음):** `node scripts/verify-s1-media-live-parity.mjs --live <활성 모듈.js> --candidate <후보 번들 또는 src/index.js> --live-runtime <script_runtime.json>`
+  - 활성 모듈과 runtime은 기존 GET 경로(app380 워크플로의 `/workers/workers/soridraw-media/versions/<id>?include=modules`, `/scripts/soridraw-media/versions/<id>`)로 받은 것을 쓴다.
+  - 비교 범위: 0열 최상위 선언(화살표 함수·상수 배열 포함) 본문을 주석·공백 정규화 후 비교, 모든 문자열 리터럴, `compatibility_date`/`compatibility_flags`. 바인딩 값·secret은 범위 밖.
+  - 판정: 라이브 전용 선언·문자열 또는 runtime 차이/미제공 → `HOLD`(exit 3, 배포 금지). 같은 이름 선언 본문만 다름 → `HOLD_REVIEW`(exit 4, `changed/*.live.js`·`*.main.js` 사람 검토 전 배포 금지). 모두 같을 때만 `PASS`(exit 0).
+  - 회귀 고정 시험 `--self-test`: 실제 사례(정식 배포 소스 preview `71e11ad` vs main `src/index.js`)가 반드시 `HOLD`이고 `favoriteColorTag`·`colorTag`·`colorTags`·`favoriteColorTags`·`inspect-exact`를 검출해야 통과. 2026-12-06 결과: HOLD, 라이브 전용 문자열 12·선언 5(`catalogColorFields`, `existingCatalogColorRowsForDelta`, `preserveExistingCatalogColors`, `readStrictCatalogObjectForInspection`, `readStrictCatalogStateForInspection`)·본문 차이 5.
 
 ### 1-3. 되돌리기
 
@@ -202,7 +207,14 @@ audit_result=PASS
 | 좋아요 Stage416 개인 창 / Stage420 | PREVIEW에서도 OFF | — | 이전 대상 아님(#1581) |
 | 팔로우 Candidate 함수(`enrollOwnerFollow544Candidate`, `verifyOwnerFollowEpoch547Candidate`) | 정식 팔로우는 이미 동작 | QA·PREVIEW 전용 런타임 이전 제외 | PREVIEW 종료 시 정리 |
 
-## 6. 확인하지 못한 것
+## 6. 후속(리뷰 제안 기록)
+
+- 3절 재사용 스크립트의 0% 단계 실행 버전 확인: `app1526-curated-worker-release.mjs`는 이미 일회 nonce 헤더(`x-soridraw-app1526-challenge` → 응답 `x-soridraw-app1526-execution: <버전>:<nonce>`)로 실제 실행 버전을 증명한다. 정식용 고정값 변경 시 이 확인을 유지한다(차이분 C).
+- 이미 반영된 상태에서 재실행 시 안내 출력(현재 스크립트는 사전 assert에서 중단) — 정식용 고정값 PR에서 문구 보강.
+- 103 writer 판정에서 조회 실패 Worker가 있으면 HOLD — 103 정식 빌더 PR에서 반영.
+- 첫 커밋의 `ops/server-s1/*`(새 배포 스크립트)은 총괄 지시로 삭제됐다. 그 스크립트에 대한 리뷰 지적은 재사용 경로(3-2 runtime 검사 유지)와 위 media 판정기로 반영했다.
+
+## 7. 확인하지 못한 것
 
 - Cloudflare 정식 Explore 활성 버전·bindings(101 마커, HMAC secret 유무)는 이 세션에서 직접 읽지 못했다(로컬 토큰 없음, 새 워크플로 금지). 3-2 실행 1단계(GET)가 확인하고 조건 불충족이면 중단한다. 먼저 읽기만 하려면 같은 스크립트를 업로드 전 단계에서 멈추는 dry 모드로 실행하는 것을 권장.
 - 로컬 `gcloud`가 동작하지 않아 secret·서비스 계정은 워크플로 단계에서 확인된다.

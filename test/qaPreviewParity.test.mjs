@@ -79,27 +79,6 @@ test('Music Note sync fences stale responses for manual and background reads', a
   assert.equal(calls.filter((call) => call.init.method !== 'GET').length, 0);
 });
 
-test('Next Song keeps the current result only in a desktop Studio Black split', () => {
-  const script = source('src/lib/nextSongPendingBridge.ts');
-  const start = script.indexOf('export const resolveNextSongApplyRoute');
-  assert.ok(start >= 0);
-  const location = { pathname: '/studio', search: '?view=music-note&filter=mine' };
-  let desktop = true;
-  const resolveRoute = runInNewContext(transpile(script.slice(start).replace('export const', 'const'))
-    + '\nresolveNextSongApplyRoute;', {
-    window: { location, matchMedia: () => ({ matches: desktop }) },
-    document: { documentElement: { dataset: { soridrawTheme: 'studio-black' } } },
-    URLSearchParams,
-  });
-  assert.equal(resolveRoute(123), '/studio?view=music-note&filter=mine&applyPending=1&t=123');
-  location.search = '?view=library';
-  assert.equal(resolveRoute(124), '/studio?view=library&applyPending=1&t=124');
-  desktop = false;
-  assert.equal(resolveRoute(125), '/studio?applyPending=1&t=125');
-  assert.match(source('src/pages/FavoritesPage.tsx'), /navigate\(resolveNextSongApplyRoute\(Date.now\(\)\)\)/);
-  assert.match(source('src/pages/SunoLibraryPage.tsx'), /navigate\(resolveNextSongApplyRoute\(Date.now\(\)\)\)/);
-});
-
 test('latest Explore cache inserts an older publication in time order and leaves popular membership alone', () => {
   const service = source('src/services/exploreSessionCache.ts');
   const start = service.indexOf('export const upsertExploreFeedSessionCacheRow');

@@ -1,24 +1,42 @@
-# SORIDRAW — 현재 개발 작업 (Claude Code 로컬 책임자)
+# SORIDRAW — 현재 개발 작업
 
 **기준일:** 2026-12-06 KST  
 **GitHub:** `andrawing1212/soridraw-music`  
-**개발 기준 main:** `1cbfe91cd6626cbf01b995413bcd18cc0f229181`  
-**PREVIEW 비교 원본:** `971b666f078a310b79971da518b18a4fde4d26af`  
-**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`; main은 PR #1559 문서 전용 커밋 1건만 앞서 있음.
+**개발 기준 main:** `19bdcd4` (#1555·#1557 병합 포함)  
+**환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`  
+**PREVIEW 비교 원본(이식 기간 한정):** `971b666f078a310b79971da518b18a4fde4d26af`  
+**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`. main은 문서 커밋 3건 + 정식 미배포 코드 2건(#1555, #1557)이 앞서 있음.
 
-## 담당
-- Claude Code (PC 로컬): 개발 책임자. 계획·구현·검사·Codex 배정·통합·PR.
-- Codex: 파일 소유권을 분리한 병렬 기능 개발.
-- GPT: 독립 검토, GitHub 증거·기존 PASS·회귀·위험 확인, 잔여 작업 해결.
-- 디렉터: 제품 방향 및 PRODUCTION 배포 최종 승인.
+## 담당 (2026-12-06 디렉터 확정)
+- GPT·Claude Code: 공동 개발 총괄. 방향·우선순위·다음 작업·Codex 배분을 함께 판단하고, 서로의 승인을 기다리느라 승인된 범위의 작업을 멈추지 않는다. Claude Code는 구현·검사·PR·일반 코드 병합·Codex 조율, GPT는 독립 검토·위험 판단·잔여 문제를 주도한다.
+- Codex: 공동 총괄이 지정한 별도 작업공간에서 파일 소유권을 분리해 병렬 개발.
+- 디렉터: 제품 방향과 최종 결정, PRODUCTION 배포 최종 승인.
 
-## 첫 로컬 세션 — 아직 코드 수정하지 말고 기준 확인
-1. `AGENTS.md`, 이 문서의 현재 섹션, `DOCS/CURRENT_RELEASE_STATE.md`를 읽는다.
-2. `git status`, 현재 브랜치, origin URL, 최신 main SHA를 확인한다. 로컬 변경사항을 stash/reset/삭제하지 않는다.
-3. PR #1542가 Open이며 PREVIEW UI batch 1 관련 작업 기록이 있다. PR head/base/변경 파일을 확인해 main에 이미 들어간 범위와 중복을 구분한다.
-4. PR #1553은 `qa/title-and-next-song` 기반 QA 후보이며 mainline에 자동 합치지 않는다. TEST 배포/검증은 금지한다.
-5. `.nvmrc`는 Node 22를 지정하지만 `package.json` engines는 Node 20.x다. CI/최근 PASS의 실제 Node 버전을 확인하기 전 임의로 엔진이나 런타임 설정을 변경하지 않는다.
-6. 이 기준 확인 결과와 다음 최소 작업을 PR #1542 댓글에 기록한다. 기록 전 코드 변경·병합·배포하지 않는다.
+## 첫 로컬 세션 기준 확인 — 완료 (2026-12-06)
+- AGENTS.md·상태 문서·main·열린 PR 확인 완료. 결과는 PR #1542 댓글과 `DOCS/CURRENT_RELEASE_STATE.md` 현재 섹션에 기록.
+- #1542/#1543/#1544: closed, not merged; commits already contained in main. 커밋·브랜치 기록 보존. 실기기 검증 PASS를 뜻하지 않음.
+- Node: 정식 재현 빌드는 Node 20.20.2(engines 20.x). `.nvmrc`·engines는 변경하지 않음.
+- PR #1553은 `qa/title-and-next-song` 기반 QA 후보이며 mainline에 자동 합치지 않는다. 이 후보에 한해 Worker/공유 데이터 변경이 포함되므로 TEST 격리·별도 승인 확인 전 TEST 배포/쓰기 검증을 하지 않는다.
+
+## 다음 작업
+
+**중복 확인 결과 (2026-12-06, 읽기 전용 비교):** #1553 head `0ca7a5f48`은 #1555의 `lyricCueProjection.ts`, #1558의 알림 파일 14개, #1557의 `App.tsx` 2줄을 이미 동일하게 포함한다.
+
+**#1553 의존성 (GPT 재검토 #7447462984, 2026-12-06 재확인):** #1553의 base `qa/title-and-next-song`(`e1b6bb3`)은 main과 분기되어 있다(공통 조상 `91e003c`, main 쪽 문서 커밋 3개 / QA 쪽 #1551·#1552 커밋 3개). #1553 변경 파일 중 5개(`App.tsx`, `ExploreShell.tsx`, `ExplorePage.tsx`, `FavoritesPage.tsx`, `SunoLibraryPage.tsx`)가 #1551·#1552 변경 파일과 겹치고, #1553 코드는 #1552 함수 `resolveNextSongApplyRoute`·`stageNextSongKeywords`를 직접 사용한다. 따라서 #1553은 중복 제거만으로 main에 맞출 수 없다. #1551·#1552의 미승인 데이터 경로를 main에 끌어들이지 않고 #1553의 독립 변경만 분리할 수 있는지 먼저 판단해야 한다.
+
+**#1558:** 연결되지 않은 알림 모듈이다. TEST origin preflight는 403이고 TEST에서는 inbox가 의도적으로 꺼져 있어 실제 수신을 검증할 수 없다(#1558 댓글). 연결 범위와 TEST/Worker 의존성이 확인될 때까지 보류한다.
+
+| 순서 | 작업 | 담당 | 소유 파일 | 상태 |
+|---|---|---|---|---|
+| 1 | #1555 `[브릿지]`→Bridge | Claude Code | `src/lib/lyricCueProjection.ts` | main 병합 `dd6be12`. 정식 미배포 |
+| 2 | #1557 Gemini 키 없음 → My Page | Claude Code | `src/App.tsx` (2줄) | main 병합 `19bdcd4`. 정식 미배포, TEST 실기기 확인 대상 |
+| 3 | #1553 독립 변경 분류 → main 기준 새 PR 이식 | Claude Code (Codex와 조율) | #1553 중 독립 분류된 파일 | 진행 중. 분류·결과는 #1553 댓글 |
+| — | #1558 알림 모듈 | 보류 | — | 연결 범위·TEST/Worker 의존성 확인 후 재배정 |
+
+- #1556(관리자 비교 문서)은 공동 총괄 확인 후 병합 또는 닫기.
+- #1551/#1552(`App.tsx`, 사용자 데이터 경로)는 TEST 자원 격리 확인 후 합성 계정으로 검증. 그 전에는 main에 넣지 않는다.
+- #1553의 Worker 소스 변경은 서버 변경이므로 별도 승인 전까지 mainline으로 가져오지 않는다.
+- 3번 진행 중에는 Codex가 #1553의 같은 파일을 동시에 수정하지 않는다(#1553 댓글로 조율).
 
 ## 첫 개발 우선순위
 - PREVIEW와 현재 main의 UI 차이를 다시 좁혀 비교한다.
@@ -31,13 +49,13 @@
 - 최신 main에서 작업 브랜치를 만든다. main/preview/production 직접 push·force-push 금지.
 - Codex와 같은 파일을 동시에 수정하지 않는다. 독립 폴더/브랜치와 명시적 파일 소유권을 사용한다.
 - 관련 단위 검사 → 최종 TypeScript → Vite build → 영향받은 회귀 검사. 기존 PASS 재사용.
-- TEST는 사용하지 않는다.
+- TEST는 격리된 온라인 PC·모바일 실기기 검증 환경으로 사용한다(합성 계정·데이터). 실제 자원 격리가 확인되지 않은 작업은 쓰기 검증을 보류한다.
 - PRODUCTION Hosting 배포는 디렉터의 명시 승인 후 기존 수동 배포·롤백 절차로만 수행한다.
 - Functions/Rules/Worker/D1/R2/Firestore/RTDB, 권한, 사용자 원본 데이터 변경은 별도 승인 없이는 금지한다.
 
 ## 기존 보류 후보
 - PR #1551/#1552: 공개 제목 편집 및 원본 레시피 기반 다음 곡 적용 후보. 현재 상태·검증 범위를 재확인하고 사용자 데이터 변경 경계가 명확해지기 전 병합/배포 금지.
-- PR #1553: QA branch 후보. Worker/R2 ACK·reload·두 번째 기기 수렴 미검증. TEST 사용 금지. mainline으로 자동 승격 금지.
+- PR #1553: QA branch 후보. Worker/R2 ACK·reload·두 번째 기기 수렴 미검증. 이 후보에 한해 TEST 격리·별도 승인 전 TEST 배포/쓰기 검증 금지. mainline으로 자동 승격 금지.
 
 ---
 

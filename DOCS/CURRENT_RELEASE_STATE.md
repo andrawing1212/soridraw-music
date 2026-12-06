@@ -1,20 +1,25 @@
 ## CURRENT — Manual partial-release baseline / PREVIEW parity continuation (2026-12-06 KST)
 
 ### 실제 기준과 배포 상태
-- **GitHub main:** `1cbfe91cd6626cbf01b995413bcd18cc0f229181`.
+- **GitHub main:** `19bdcd4` (2026-12-06). `4d14845` 위에 #1555(`dd6be12`, `lyricCueProjection.ts`)·#1557(`19bdcd4`, `App.tsx` +2) 코드 2건이 병합됨.
+- **환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`. 이 문서의 환경 문구가 그것과 다르면 정책 문서가 우선한다.
 - **PRODUCTION 실제 Hosting:** `soridraw-production-91e003c` / source `91e003cdf`. PR #1550 comment #7437263405에 정식 Hosting 배포 기록이 있다. `soridraw.com`과 `soridraw.web.app`에서 66/66 파일 일치, 로그인 화면 로딩 확인. app-version 377 유지. 이 증거를 재사용하고 동일 빌드 검사를 반복하지 않는다.
-- **PREVIEW 참조 브랜치:** `971b666f078a310b79971da518b18a4fde4d26af`. PREVIEW는 이식할 기능·UI의 원본이다. 현재 실제 PREVIEW Hosting 배포 SHA/파일 동일성은 이번 체크포인트에서 새로 확인하지 않았으므로 미확인으로 둔다.
-- **TEST:** 디렉터 지침에 따라 사용·배포·설정 변경하지 않는다. 과거 TEST 증거는 정확한 후보/범위와 현재 소스가 일치할 때만 재사용한다.
+- **환경 역할:**
+  - LOCAL: 실제 개발, 로컬 미리보기, 기본 검사.
+  - TEST (`test.soridraw.com`): 계속 유지하는 격리된 온라인 PC·모바일 실기기 검증 환경. PRODUCTION 원본 데이터와 분리된 합성 계정·데이터만 사용한다. TEST의 실제 프로젝트·Worker·DB·Storage·Auth·도메인 격리가 확인되지 않은 작업은 쓰기·수정·삭제 검증을 보류한다.
+  - PREVIEW (`preview.soridraw.com`, 브랜치 `971b666f078a310b79971da518b18a4fde4d26af`): 정식앱 이식용 임시 참조 환경. 이식과 검증이 끝나면 폐지한다(자원 삭제는 별도 승인). 실제 PREVIEW Hosting 배포 SHA/파일 동일성은 이번 체크포인트에서 새로 확인하지 않았으므로 미확인.
+  - PRODUCTION (`soridraw.com`): 최종 정식 서비스.
+- **개발 흐름:** PREVIEW 참조(이식 기간) → LOCAL 구현·기본 검사 → GitHub PR → 공동 총괄 검토 후 main 병합 → TEST 실기기 검증 → 디렉터 승인 → PRODUCTION 배포.
 - **정식앱 코드 기준:** 새 작업은 최신 main에서 독립 브랜치로 시작한다. 배포 전에는 main과 마지막 PRODUCTION 실제 릴리스 태그/아티팩트를 비교한다. main push만으로 정식 배포 완료라고 판단하지 않는다.
-- **배포 방식:** PREVIEW 기능의 독립 수동 이식 및 PRODUCTION Hosting 부분 배포. 자동 승격·역방향 배포 시스템 신규 개발은 보류. 정식 배포는 디렉터의 명시 승인 후 기존 수동 스크립트와 롤백 절차를 사용한다. 서버·공유 데이터 변경은 별도 승인 대상이다.
+- **배포 방식:** PRODUCTION Hosting 배포는 디렉터의 명시 승인 후 기존 수동 스크립트와 롤백 절차를 사용한다. 자동 승격·역방향 배포 시스템 신규 개발은 보류. 서버·공유 자원·사용자 데이터 변경은 별도 승인 대상이다.
 
-### 에이전트 운영 — Claude Code 로컬 개발 책임자
-- Claude Code는 PC 로컬 저장소에서 개발 책임자로 작업 계획·구현·검사·Codex 병렬 배정·통합·PR을 맡는다.
-- Codex는 Claude Code가 지정한 별도 작업공간/브랜치에서 파일 소유권을 분리해 독립 기능을 구현한다.
-- GPT는 GitHub 실제 기록·검사 증거·회귀·데이터/비용/보안/배포 위험을 독립 검토하고, 남은 문제를 해결한다. 중복 지시로 개발 흐름을 이중 통제하지 않는다.
-- 디렉터는 제품 방향과 PRODUCTION 배포를 최종 결정한다.
-- 저장소에 `AGENTS.md`가 있으므로 Claude Code 설정을 위한 별도 중복 규칙 파일은 만들지 않는다. `CLAUDE.md`는 `AGENTS.md`와 상태 문서를 읽도록 연결하는 얇은 진입점으로만 둔다.
-- GitHub 기본 흐름은 최신 main에서 작업 브랜치 생성 → 변경·검사 → PR → GPT 독립 검토 → 안전한 일반 코드 병합이다. main/preview 직접 push, 강제 push, 정식 배포는 금지한다.
+### 에이전트 운영 (2026-12-06 디렉터 확정)
+- **GPT·Claude Code: 공동 개발 총괄.** 둘 다 개발 방향·우선순위·다음 작업을 판단하고 Codex 작업을 배분한다. 서로의 승인을 기다리느라 승인된 범위의 작업을 멈추지 않는다. 판단이 갈리면 GitHub에 근거를 남기고 디렉터가 결정한다.
+  - Claude Code(PC 로컬): 구현·검사·오류 해결·PR, 검사를 통과한 일반 코드 PR의 main 병합, Codex 일상 조율.
+  - GPT: GitHub 기준 독립 검토, 회귀·데이터·비용·보안·배포 위험 판단, 잔여 문제 해결.
+- **Codex:** 공동 총괄이 지정한 별도 작업공간에서 파일 소유권을 분리해 병렬 개발.
+- **디렉터:** 제품 방향과 최종 결정, PRODUCTION 배포 최종 승인.
+- 정식 배포와 서버·공유 자원·사용자 데이터 변경은 공동 총괄 권한 밖이며 디렉터 승인 범위다. main/preview 직접 push, 강제 push는 금지한다.
 
 ### 이미 정식앱에 반영된 기능 — 기존 PASS 재사용
 - PREVIEW UI batch 1: 상단/좌측 내비게이션, Studio 레이아웃, Explore, Music Note/Library 툴바·목록 UI 등 (#1542 후보 및 후속 release/manual batch).
@@ -25,16 +30,25 @@
 - Gemini 엔진/생성 모달 lazy load (#1548).
 - 관리자 진단 패널 lazy load (#1549).
 - 새로 생성·번역되는 가사의 비영어 섹션 태그 정규화. 기존 가사 대량 변경 없음 (#1550).
-- 정식 릴리스 태그 `soridraw-production-91e003c`의 앱 소스는 `91e003cdf`다. 현재 main `1cbfe91`은 해당 소스 위에 PR #1559의 문서 전용 변경 1건만 추가되어 있어 앱 소스는 동일하다. 각 PR의 PASS와 정식 배포 기록을 재사용한다.
+- 정식 릴리스 태그 `soridraw-production-91e003c`의 앱 소스는 `91e003cdf`다. 현재 main `19bdcd4`는 그 위에 문서 커밋 3건과 **아직 정식 미배포인 코드 2건(#1555, #1557)**을 더한 상태다.
+- #1542/#1543/#1544: **closed, not merged; commits already contained in main** (#1542 head `6057dadf2`가 main의 조상). 기존 커밋과 브랜치 기록은 보존한다. 이 상태 정정은 실로그인 PC·모바일 실기기 검증 PASS를 뜻하지 않는다.
+- 빌드 Node 기준: 정식 배포 재현 빌드는 Node 20.20.2 + `npm ci` + `npm run build` (PR #1542 comment #7435286939). `package.json` engines 20.x와 일치. `.nvmrc`(22)는 변경하지 않는다. 각 PR의 PASS와 정식 배포 기록을 재사용한다.
 
 ### 미완료 및 별도 후보
 - 전체 PREVIEW↔PRODUCTION UI parity는 아직 실로그인 PC·모바일의 모든 대상 화면을 확인한 상태가 아니다. 소스·빌드 PASS와 모든 실사용 PASS를 혼동하지 않는다.
 - #1542에서 서버/기능 의존성 때문에 제외한 알림 inbox·알림 점/이미지 캐시, 가사 언어 추가·버전 이력, PREVIEW Lite split-engine에 결합된 Music Note/Library 분할 패널은 순수 CSS 이식으로 처리하지 않는다.
 - PR #1551(공개 제목 편집), #1552(원본 레시피 기반 다음 곡 적용)는 main 기준 Draft/Open 후보다. 사용자 데이터 변경 경로의 최종 검증과 명시 승인이 끝나기 전 정식 적용하지 않는다.
-- PR #1553은 `qa/title-and-next-song` 기반 Draft/Open 후보이며 최신 후보 `0ca7a5f482348edcae9041bf9d9104313c49d15f`. Claude/Codex Catalog 통합과 GPT pending 복구가 포함됐지만 실제 Worker/R2 ACK·reload·두 번째 기기 수렴은 미검증이다. mainline 후보로 간주하거나 자동 병합하지 않는다. TEST 배포/검증은 추가로 진행하지 않는다. 기존 댓글 #7445207698 및 #7445338161의 증거/잔여 항목을 재사용한다.
-- PR #1559는 2026-12-06 `1cbfe91`로 병합 완료(문서 6개만 변경, 앱 코드·서버·배포 변경 없음). 현재 운영 책임자는 Claude Code 로컬이며, Codex는 병렬 개발, GPT는 독립 감독·검토자다.
+- PR #1553은 `qa/title-and-next-song` 기반 Draft/Open 후보이며 최신 후보 `0ca7a5f482348edcae9041bf9d9104313c49d15f`. Claude/Codex Catalog 통합과 GPT pending 복구가 포함됐지만 실제 Worker/R2 ACK·reload·두 번째 기기 수렴은 미검증이다. mainline 후보로 간주하거나 자동 병합하지 않는다. **이 후보에 한한 제한:** Worker/공유 데이터 변경을 포함하므로 TEST 자원 격리와 별도 승인이 확인되기 전 TEST 배포/쓰기 검증을 진행하지 않는다(전체 TEST 정책과 별개). 기존 댓글 #7445207698 및 #7445338161의 증거/잔여 항목을 재사용한다.
+- PR #1559(`1cbfe91`), #1560(`38e6321`), #1562(`4d14845`) 병합 완료(문서만 변경, 앱 코드·서버·배포 변경 없음).
+- **main 병합 완료·정식 미배포:** #1555 `[브릿지]`→Bridge(`dd6be12`), #1557 Gemini 키 없음 → My Page(`19bdcd4`). 둘 다 tsc/build PASS, 실기기 미확인. 다음 정식 배포 후보에 포함.
+- 2026-12-05 생성된 main 기준 Draft 후보(미병합, 정식 미반영):
+  - #1556 관리자 화면 PREVIEW 비교 문서(문서 1개). 관리자 기능 코드는 동일로 판정.
+  - #1558 PREVIEW 알림 패널 모듈 단독 추가(미연결, 15개 파일). **보류:** TEST origin preflight 403, TEST inbox는 의도적으로 꺼져 있어 실제 수신 검증 불가. 연결 범위·TEST/Worker 의존성 확인 후 재배정.
+- **파일 중복 주의:** #1553(39개 파일)은 #1558의 알림 파일 전체, #1555의 `lyricCueProjection.ts`, #1551/#1552/#1557의 `src/App.tsx`와 겹치고 Worker 소스(`cloudflare/media-worker/src/index.js`)도 포함한다. 같은 파일을 두 PR이 동시에 진행하지 않도록 공동 총괄이 정한 파일 소유권에 따라 Claude Code가 Codex와 조율해 순서대로 병합한다. #1553의 Worker 변경은 서버 변경이므로 별도 승인 범위다.
+- **#1553 의존성:** base `qa/title-and-next-song`은 main과 분기(공통 조상 `91e003c`, QA 쪽에 #1551·#1552). #1553은 #1551·#1552와 파일 5개가 겹치고 #1552 함수 2개(`resolveNextSongApplyRoute`, `stageNextSongKeywords`)를 사용하므로 중복 제거만으로 main에 맞출 수 없다. #1551·#1552 없이 성립하는 변경을 먼저 분리 판단한다(GPT 재검토 #7447462984).
 
 ### 다음 우선순위
+0. **진행 중 (Claude Code):** #1553에서 #1551·#1552 없이 성립하는 변경을 분류해 main 기준 새 PR로 이식. 분류 결과는 #1553 댓글에 기록. #1558은 보류.
 1. PR #1542를 기준으로 현재 main과 PREVIEW의 남은 화면 차이만 좁혀 비교한다. 상단 메뉴·좌측 레일·Studio 카드·Music Note 목록·Explore 카드/더보기는 이미 반영된 범위를 다시 만들지 않는다.
 2. 남은 Studio LeftRail/GlobalPlayer 등 순수 표시 차이가 실제로 확인될 때만 최소 수정한다. 차이가 없으면 종료한다.
 3. 이후 가사 언어 추가 카드와 생성 모달 의존성을 별도 기능으로 검토한다.

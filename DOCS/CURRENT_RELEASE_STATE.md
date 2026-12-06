@@ -1,3 +1,28 @@
+## CURRENT — 일반 ChatGPT 정식 Hosting 실행·복구 및 RTDB 정리 (2026-12-07 KST)
+
+- 확인 기준 `main`은 `46400cc68773d89b6f1a07a92f8c216acf81bf6f`다. 정식 앱은 app385이며 Firebase Hosting `soridraw`의 live version은 `341222fdbec3fb8b`, release는 `1796568213536000`이다. 두 정식 호스트의 `/app-version.json`에서 385를 확인했다. 마지막 배포 SHA `c770e88bd2fa015a351648d2c8bd782c43f664f3` 이후 차이는 운영 스크립트·워크플로·트리거에 한정됐다. 동일 앱의 재배포는 생략했다. [정식 도메인](https://soridraw.com/app-version.json) · [Firebase 도메인](https://soridraw.web.app/app-version.json) · [GitHub 비교](https://github.com/andrawing1212/soridraw-music/compare/c770e88bd2fa015a351648d2c8bd782c43f664f3...46400cc68773d89b6f1a07a92f8c216acf81bf6f)
+- 일반 ChatGPT 프로젝트의 `정식앱 배포 작업` 채팅에 기록된 PR #1608 병합 및 완료 보고를 실제 Actions와 대조했다. `andrawing1212`의 main push로 TypeScript(`npm run lint`), 빌드, Firebase Hosting 배포, 두 호스트의 전체 산출물 바이트 검사가 성공했다. 공개 PC·모바일 검사도 통과했다. 이 기록은 GitHub 파일 수정·PR 병합 도구가 제공된 해당 채팅의 실행 근거다. 일반 ChatGPT의 표준 읽기 전용 GitHub 연결만 제공되는 채팅에서는 트리거 PR을 만들거나 병합할 수 없다. 이번 인계에서는 기존 성공 기록을 재사용했다. [배포 PR](https://github.com/andrawing1212/soridraw-music/pull/1608#issuecomment-7459296543) · [배포 Actions](https://github.com/andrawing1212/soridraw-music/actions/runs/47662351283) · [공개 PC·모바일 검사](https://github.com/andrawing1212/soridraw-music/actions/runs/47663545584) · [OpenAI GitHub 연결 안내](https://help.openai.com/en/articles/11145903-connecting-github-to-chatgpt)
+- 직전 복구점 `b7f7c3568dc17e2e`는 실제 배포 로그에 있다. 이후 동일 Hosting 계정의 main 기반 WIF와 REST 복구를 검증했다. 임시 채널에서 이전 버전 활성화, live 불변, 채널 삭제가 모두 성공했다. live 강등과 로그인 상태의 실기기 기능 확인은 미실행이다. GitHub `hosting-writer` 환경은 main 브랜치만 허용하고 필수 검토자가 없다. GCP 프로젝트 `soridraw`의 기존 `soridraw-hosting-writer@soridraw.iam.gserviceaccount.com`과 `soridraw-hosting-github/app738-writer` 연결을 사용한다. [복구 Actions](https://github.com/andrawing1212/soridraw-music/actions/runs/47667244750) · [복구 PR](https://github.com/andrawing1212/soridraw-music/pull/1615#issuecomment-7459922207)
+
+### 다음 정식 배포 요청의 실행 방법
+
+1. GitHub 파일 수정·PR 병합이 가능한 `정식앱 배포 작업` 채팅에서 최신 `main` SHA와 현재 live 앱·버전을 읽는다. 제품 PR의 검증 결과와 서버 의존성을 확인한다. 앱 변경이 포함된 PR부터 병합하고 해당 후보가 최신 `main`일 때 배포 요청을 작성한다. Hosting 이외의 운영 적용에는 별도 범위가 필요하다.
+2. 최신 후보 SHA에서 별도 브랜치를 만들고 `.deploy/production-hosting.trigger` 한 파일에 `{"source":"<40자리 후보 main SHA>","mode":"hosting-only"}`를 저장한다. 파일 하나만 든 PR을 `main`에 병합한다. 기존 배포 실행을 기다리는 동안 main의 후속 병합을 피한다. 배포기가 후보와 요청 커밋의 차이 및 배포 직전 최신 main을 검사한다. 권한 읽기 확인만 필요하면 동일 경로의 `auth-check` 모드를 사용한다. [기존 배포 워크플로](https://github.com/andrawing1212/soridraw-music/blob/main/.github/workflows/direct-production-hosting.yml)
+3. 병합 SHA의 push Actions에서 TypeScript·빌드, `Rollback version`, Hosting 배포, 두 호스트 전체 파일 비교가 모두 성공했는지 확인한다. 새 앱 버전·Hosting version·Actions URL·복구점을 기록한다. 제품에 필요한 기존 검사와 공개 PC·모바일 검사를 재사용하고, 로그인 실사용 결과는 확인 후 기록한다.
+4. 복구가 필요하면 현재 live 및 복구할 Firebase Hosting version ID를 다시 조회한다. 최신 `main`에서 `.deploy/production-hosting-rollback.trigger` 한 파일만 바꾼 PR을 만들고 `{"source":"<40자리 현재 main SHA>","target":"<16자리 복구 버전>","expected_live":"<16자리 현재 live 버전>","mode":"restore-live"}`를 넣어 병합한다. 실행 로그에서 실제 버전 전환을 확인하고 두 정식 호스트가 기대 앱 버전을 제공하는지 확인한다. 기존 성공과 달라진 복구 경로만 임시 채널의 `clone-check`로 먼저 검증한다. [기존 복구 워크플로](https://github.com/andrawing1212/soridraw-music/blob/main/.github/workflows/direct-hosting-rollback.yml)
+
+채팅 요청 예시
+
+> 최신 main과 live를 확인하고 이번 제품 후보를 정식 Hosting에 배포해. 이 문서의 직접 배포 트리거 PR을 사용하고, 기존 검사 결과와 후보의 변경 범위를 확인해. Actions 완료와 정식 두 주소를 확인한 뒤 앱 버전, 실행 링크와 복구점을 알려줘. 실제로 문제가 생기면 정확한 복구 버전을 확인해 기존 복구 경로를 실행해.
+
+### 백엔드 실행 증거와 RTDB 정리
+
+- 기존 격리 증거를 재사용한다. Functions 임시 서비스 A→B→A 및 정리, Firestore 비기본 규칙 릴리스 복구·정리, 임시 Worker 활성화·복구, D1 합성 데이터 쓰기·읽기·정리, R2 임시 객체·버킷 정리까지 실행됐다. 실제 Explore·Media Worker는 비활성 업로드 권한을 검증했다. 운영 Functions·규칙·Worker·D1·R2를 변경하는 제품 후보는 해당 서비스의 기존 실행 경로와 운영 연결을 후보별로 확인한다. [Functions](https://github.com/andrawing1212/soridraw-music/pull/1629#issuecomment-7460952197) · [Firestore](https://github.com/andrawing1212/soridraw-music/pull/1628#issuecomment-7460839421) · [Worker](https://github.com/andrawing1212/soridraw-music/pull/1627#issuecomment-7460757838) · [Explore](https://github.com/andrawing1212/soridraw-music/pull/1618#issuecomment-7460221646) · [Media](https://github.com/andrawing1212/soridraw-music/pull/1616) · [D1](https://github.com/andrawing1212/soridraw-music/pull/1624#issuecomment-7460477823) · [R2](https://github.com/andrawing1212/soridraw-music/pull/1625#issuecomment-7460518673)
+- RTDB는 프로젝트 `soridraw-app-866a5` (`91309780603`), `us-central1`의 `soridraw-probe-47675122191-1`만 처리했다. 기존 Actions 실패의 DELETE 400은 인스턴스 비활성화가 선행되지 않은 결과다. 실제 초기 규칙 GET에 기본 블록 주석이 있어 기존 엄격한 JSON 파서가 처리하지 못하는 것도 확인했다. Google Cloud 로그인 계정 `andrawing1212@gmail.com`의 기존 권한으로 정확한 리소스·URL·빈 DB를 확인하고 기본 주석을 제거해 규칙을 비교했다. 모두 거부 A→B→A의 각 적용 직후 GET 일치, `DISABLED` 및 `DELETED` 상태를 읽어 확인했다. 새 인스턴스 생성, 기존 Actions 재실행, 운영 데이터 읽기·변경은 없었다. 이 증거는 로컬 계정의 격리 검증이다. [기존 실패 Actions](https://github.com/andrawing1212/soridraw-music/actions/runs/47675122191) · [실행 인계 PR](https://github.com/andrawing1212/soridraw-music/pull/1630)
+- APP738 자동 승격 HOLD를 유지한다. 이번 작업은 직접 배포·복구 및 격리 검증의 실행 기록을 갱신했다. PRODUCTION Hosting, 사용자 데이터, 공유 서버, IAM 및 TEST에는 이번에 새 변경을 적용하지 않았다.
+
+---
+
 ## CURRENT — 정식·TEST app383 응답 확인 (2026-12-06 KST)
 
 - GitHub main `45d52a440`(#1590)은 app383 후보이며, 정식 두 호스트와 TEST의 `/app-version.json`에서 383 응답을 확인했다. PREVIEW는 511(`971b666f0`)이다. app383의 라이브 파일 전체 해시, 릴리스 태그 및 로그인 실사용은 이 점검에서 확인하지 못했다. 마지막 확인된 정식 태그는 app382 `soridraw-production-df1551a`다.

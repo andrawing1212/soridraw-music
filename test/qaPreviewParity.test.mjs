@@ -254,3 +254,14 @@ test('Music Note validates a warm Catalog once per tab session, Library stays ca
   assert.equal(await read('musicNote', 'owner'), local);
   assert.equal(calls.length, 1);
 });
+
+test('PR1563 review fixes: no revival on Sync, first load on empty devices, curated without revision', () => {
+  const app = source('src/App.tsx');
+  const sync = app.slice(app.indexOf('const refreshFavoritesFromServerFirstPage'), app.indexOf('const refreshFavoritesFromServerFirstPage') + 6000);
+  assert.ok(!/!incomingIds\.has\(/.test(sync), 'Sync must not keep every row missing from the Catalog');
+  assert.match(sync, /favoriteVersion > bundleVersion/);
+  assert.match(source('src/lib/userDataEngine.ts'), /const verifyOnly = kind === 'musicNote' && !sessionValidated && !!local;/);
+  const curated = source('src/services/exploreCurationService.ts');
+  assert.ok(!curated.includes("throw new Error('Curated body revision unavailable.')"));
+  assert.match(curated, /expectedRevision && revision && revision !== expectedRevision/);
+});

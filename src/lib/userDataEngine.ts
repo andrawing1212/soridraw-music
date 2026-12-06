@@ -859,7 +859,9 @@ export const readCatalogSnapshotCacheFirst = async (
     // above already returned with zero Worker/Firestore work. A cold/missing/stale
     // device passes this revision fence; only an explicit shared-Catalog 409 may
     // trigger one bounded canonical bootstrap for this user/kind.
-    const verifyOnly = kind === 'musicNote' && !sessionValidated;
+    // Verification needs a local Catalog to verify. A device with no local copy
+    // keeps the existing first-load path so its Music Note is not left empty.
+    const verifyOnly = kind === 'musicNote' && !sessionValidated && !!local;
     // The old profile hint must not turn this validation into a 409 failure.
     const remote = await readRemoteCatalogSnapshot(kind, uid, verifyOnly ? 0 : knownRemoteRevision, local, false, verifyOnly);
     if (remote) {

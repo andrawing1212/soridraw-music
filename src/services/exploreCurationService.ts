@@ -433,8 +433,9 @@ const fetchCuratedBody307 = async (prior: ReturnType<typeof captureCuratedAuthor
     throw new Error(errorMessage(payload, 'SORIDRAW 추천곡을 불러오지 못했습니다.'));
   }
   const revision = String(response.headers.get('X-SORIDRAW-Curated-Revision') || payload?.data?.revision || '').trim();
-  if (!revision) throw new Error('Curated body revision unavailable.');
-  if (!sameCuratedAuthority20261202(prior) || (expectedRevision && revision !== expectedRevision)) {
+  // The production Worker's D1 fallback can answer without a revision. Show the
+  // list as before instead of failing the rail; the next revision check refreshes it.
+  if (!sameCuratedAuthority20261202(prior) || (expectedRevision && revision && revision !== expectedRevision)) {
     return retainedCuratedAuthority20261202();
   }
   const items = payload.data.items

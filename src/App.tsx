@@ -10881,13 +10881,13 @@ const toggleCycleVariantSelection = (
       const previous = stripStudioHeartPendingLayerFromFavorites(uid,
         stripStudioHeartRemotePreviewLayerFromFavorites(uid, favoritesStore.getFavorites()));
       const bundleVersion = Number(bundle.updatedAtMs || 0);
-      const incomingIds = new Set(incoming.map((favorite: any) => String(favorite?.id || favorite?.firestoreId || "").trim()));
       const retainedLocal = (Array.isArray(previous) ? previous : []).filter((favorite: any) => {
         if (!favorite || isFavoriteSoftRemoved(favorite)) return false;
         const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
         if (favoriteId && localDeletedIds.has(favoriteId)) return false;
-        // An absent derived Catalog row does not confirm a canonical deletion.
-        if (bundle.schemaVersion === 1001 && favoriteId && !incomingIds.has(favoriteId)) return true;
+        // Keep only rows newer than the Catalog. Keeping every row that is absent
+        // from it would revive songs removed on another device (Catalog bundles
+        // carry no tombstones) and a later publish could re-add them for all devices.
         // Folder changes keep updatedAtMs; an unconfirmed local one must survive.
         const favoriteVersion = Math.max(
           Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)

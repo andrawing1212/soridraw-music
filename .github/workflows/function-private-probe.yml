@@ -1,0 +1,60 @@
+name: Private temporary Functions deployment probe
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/function-private-probe.trigger']
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Build deploy and remove a private synthetic function
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = andrawing1212/soridraw-music
+          test "$GITHUB_REF" = refs/heads/main
+          project=soridraw-app-866a5
+          region=us-central1
+          fn="capability-probe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [[ "$fn" =~ ^capability-probe-[0-9]+-[0-9]+$ ]]
+          mkdir -p "$RUNNER_TEMP/probe"
+          cd "$RUNNER_TEMP/probe"
+          printf '%s\n' '{"name":"private-capability-probe","version":"1.0.0","main":"index.js","dependencies":{"@google-cloud/functions-framework":"3.4.6"}}' > package.json
+          printf '%s\n' 'exports.probe=(req,res)=>res.status(200).send("synthetic capability only");' > index.js
+          # Unique name; a failed lookup is only accepted for explicit NOT_FOUND.
+          if gcloud functions describe "$fn" --gen2 --region="$region" --project="$project" >before.txt 2>before.err; then
+            echo NAME_COLLISION; exit 1
+          fi
+          grep -Eqi 'NOT_FOUND|not found|does not exist' before.err
+          cleanup() {
+            if gcloud functions describe "$fn" --gen2 --region="$region" --project="$project" --format='value(name)' >owned.txt 2>cleanup.err; then
+              grep -Fxq "projects/$project/locations/$region/functions/$fn" owned.txt
+              gcloud functions delete "$fn" --gen2 --region="$region" --project="$project" --quiet
+              echo FUNCTION_TEMP_DELETE=PASS
+            elif grep -Eqi 'NOT_FOUND|not found|does not exist' cleanup.err; then
+              echo FUNCTION_TEMP_ABSENT=PASS
+            else
+              cat cleanup.err; return 1
+            fi
+          }
+          trap cleanup EXIT
+          gcloud functions deploy "$fn" --gen2 --project="$project" --region="$region" --runtime=nodejs22 --source=. --entry-point=probe --trigger-http --no-allow-unauthenticated --min-instances=0 --max-instances=1 --memory=256Mi --timeout=10s --service-account=91309780603-compute@developer.gserviceaccount.com --build-service-account="projects/$project/serviceAccounts/91309780603-compute@developer.gserviceaccount.com" --quiet
+          gcloud functions describe "$fn" --gen2 --region="$region" --project="$project" --format=json >deployed.json
+          python3 -c 'import json; d=json.load(open("deployed.json")); assert d["state"]=="ACTIVE"; assert d["buildConfig"]["runtime"]=="nodejs22"; print("FUNCTION_BUILD_DEPLOY=PASS")'
+          gcloud run services get-iam-policy "$fn" --region="$region" --project="$project" --format=json >policy.json
+          python3 -c 'import json; d=json.load(open("policy.json")); assert not any(m in ("allUsers","allAuthenticatedUsers") for b in d.get("bindings",[]) for m in b.get("members",[])); print("FUNCTION_PRIVATE_IAM=PASS")'
+          cleanup
+          trap - EXIT

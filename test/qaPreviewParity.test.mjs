@@ -193,6 +193,20 @@ const sliceBetween = (code, startMarker, endMarker) => {
   return code.slice(start, end);
 };
 
+test('My Note folders read multi-folder membership like PREVIEW', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const fn = sliceBetween(page, 'const getMyNoteFolderIdsFromSong =', '\nconst isFavoriteSoftRemoved');
+  const read = runInNewContext(`${transpile(fn)}\ngetMyNoteFolderIdsFromSong;`, {});
+  // Real PREVIEW shape: catalog keeps only the alias, primary is the first folder.
+  assert.deepEqual(Array.from(read({ noteFolderId: '3', musicNoteFolderIds: ['3', 'ain'] })), ['3', 'ain']);
+  assert.deepEqual(Array.from(read({ noteFolderIds: ['a'], noteFolderId: 'b' })), ['a', 'b']);
+  assert.deepEqual(Array.from(read({ noteFolderIds: [] })), []);
+  assert.deepEqual(Array.from(read({ noteFolderId: 'legacy' })), ['legacy']);
+  assert.deepEqual(Array.from(read({})), []);
+  assert.match(page, /getMyNoteFolderIdsFromSong\(song\)\.includes\(selectedMyNoteFolderId\)/);
+  assert.match(source('src/lib/userDataEngine.ts'), /'musicNoteFolderIds', 'noteFolderIds'/);
+});
+
 test('Studio split uses 50/50 when no split preference is stored', () => {
   const code = source('src/components/studio/LiteStudioSplitWorkspace.tsx');
   const consts = sliceBetween(code, 'const WIDE_STORAGE_KEY', '\nconst getSplitProfile');
@@ -264,4 +278,163 @@ test('PR1563 review fixes: no revival on Sync, first load on empty devices, cura
   const curated = source('src/services/exploreCurationService.ts');
   assert.ok(!curated.includes("throw new Error('Curated body revision unavailable.')"));
   assert.match(curated, /expectedRevision && revision && revision !== expectedRevision/);
+});
+
+test('committed folder changes publish exact Catalog rows with PREVIEW retry path', async () => {
+  const engine = source('src/lib/userDataEngine.ts');
+  const consts = sliceBetween(engine, 'const catalogPublishTimers =', '\nlet catalogDbPromise');
+  const delta = sliceBetween(engine, 'const stableItemHash', '\nconst publishRemoteCatalogDelta');
+  const queue = sliceBetween(engine, 'const flushCatalogPendingPublishOnce521', '\nexport const getPendingCatalogPublishCount')
+    .replace(/export const/g, 'const');
+  const timers = [];
+  let dirty = 1;
+  let local = { revision: 10, itemCount: 2, items: [
+    { id: 'A', createdAtMs: 2, noteFolderIds: ['default'] },
+    { id: 'B', createdAtMs: 1, noteFolderIds: ['x'] },
+  ] };
+  const published = [];
+  const replies = [];
+  const remoteReads = [];
+  const context = {
+    console: { warn() {} },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    Date,
+    CATALOG_MAX_ITEMS: 5000, CATALOG_DELTA_MAX_CHANGES: 5000, CATALOG_SCHEMA_VERSION: 4,
+    normalizeCatalogItems: (_kind, items) => items.map((item) => ({ ...item })),
+    isValidSnapshot: () => true,
+    makeCatalogMutationId: () => 'm',
+    isPreviewCatalogEnabled: () => true,
+    catalogKey: (kind, uid) => `${uid}:${kind}`,
+    catalogPendingPublishes: new Map(),
+    catalogPublishTimers: new Map(),
+    readAdaptiveListIndexDirtyRevision: () => dirty,
+    clearAdaptiveListIndexDirtyRevision: (_kind, revision) => { if (dirty === revision) dirty = 0; },
+    readCatalogSnapshotFromLocalCache: async () => local,
+    readKnownRemoteCatalogRevision: () => 0,
+    readRemoteCatalogSnapshot: async () => { remoteReads.push(1); local = { ...local, revision: 20 }; return local; },
+    publishRemoteCatalogDelta: async (_uid, body) => { published.push(body); return replies.shift(); },
+    writeCatalogSnapshotToLocalCache: async (_k, _u, snap) => { local = snap; },
+  };
+  runInNewContext(`${transpile(consts + delta + queue)}
+    this.schedule = scheduleCatalogSnapshotPublishIfDirty;
+    this.pending = catalogPendingPublishes;`, context);
+  const runTimer = async () => { const t = timers.shift(); t.fn(); for (let i = 0; i < 20; i++) await null; return t.ms; };
+
+  // Local IndexedDB already shows A in 'default' while shared R2 missed it.
+  context.schedule('musicNote', 'u', [{ id: 'A', createdAtMs: 2, noteFolderIds: ['default'] }], { confirmedChangedIds: ['A'] });
+  // A later App full-list write merges instead of overwriting the committed row.
+  context.schedule('musicNote', 'u', [{ id: 'B', createdAtMs: 1, noteFolderIds: ['x'] }], { deletedIds: [] });
+  assert.equal(timers.length, 1, 'only the committed stage starts automatic delivery');
+  assert.deepEqual([...context.pending.get('u:musicNote').confirmedChangedIds], ['A']);
+
+  replies.push({ conflict: true, revision: 20, itemCount: 2 });
+  assert.equal(await runTimer(), 1200);
+  assert.equal(published.length, 1);
+  assert.deepEqual([...published[0].upserts.map((item) => item.id)], ['A'], 'unchanged-looking committed row is still sent');
+  assert.equal(remoteReads.length, 1, '409 refreshes the shared revision');
+  assert.ok(context.pending.has('u:musicNote'), 'conflict keeps the intent');
+
+  replies.push({ revision: 21, itemCount: 2 });
+  assert.equal(await runTimer(), 3000, 'bounded PREVIEW retry delay');
+  assert.equal(published[1].baseRevision, 20);
+  assert.equal(context.pending.has('u:musicNote'), false, 'ACK clears the intent');
+  assert.equal(timers.length, 0);
+});
+
+test('folder commit hook stages only confirmed rows; shared folder delete patches locally', () => {
+  const sync = source('src/services/userDomainSyncService.ts');
+  const stage = sliceBetween(sync, 'export const stageCommittedMusicNoteMembershipDelta', '\naddV1MutationPostSuccessHook')
+    .replace('export const', 'const');
+  const calls = [];
+  const context = {
+    projectCatalogItemForSync: (_kind, item) => item,
+    scheduleCatalogSnapshotPublishIfDirty: (...args) => calls.push(args),
+  };
+  runInNewContext(`${transpile(stage)}\nthis.stage = stageCommittedMusicNoteMembershipDelta;`, context);
+  context.stage({ domain: 'musicNote', operation: 'folder-update', uid: 'u', documentIds: ['A'],
+    syncItems: [{ id: 'A', uid: 'u' }, { id: 'Z', uid: 'u' }, { id: 'B', uid: 'other' }] });
+  context.stage({ domain: 'musicNote', operation: 'save', uid: 'u', documentIds: ['C'], syncItems: [{ id: 'C' }] });
+  assert.equal(calls.length, 1);
+  assert.deepEqual([...calls[0][3].confirmedChangedIds], ['A']);
+
+  const page = source('src/pages/FavoritesPage.tsx');
+  assert.match(page, /commitMusicNoteFolderUpdates\(affectedIds, fallbackUpdates, 'folder-delete'\);\s*\/\/[^\n]*\n\s*patchMusicNoteFolderMoveLocally\(affectedIds, fallbackUpdates\);/);
+  assert.doesNotMatch(page, /const syncItems = chunk\.slice\(0, 10\)/);
+});
+
+
+test('committed Music Note Catalog pending intent survives reload until server ACK', async () => {
+  const engine = source('src/lib/userDataEngine.ts');
+  const state = sliceBetween(engine, 'const catalogPublishTimers =', '\nlet catalogDbPromise');
+  const delta = sliceBetween(engine, 'const stableItemHash', '\nconst publishRemoteCatalogDelta');
+  const queue = sliceBetween(engine, 'const flushCatalogPendingPublishOnce521', '\nexport const getCatalogRenderBatchSize')
+    .replace(/export const/g, 'const');
+  const storage = new Map();
+  const published = [];
+  const makeContext = (dirty) => {
+    let local = {
+      schemaVersion: 4, authority: 'server', kind: 'musicNote', revision: 10,
+      items: [{ id: 'A', firestoreId: 'A', createdAtMs: 2, noteFolderIds: ['old'] }],
+      itemCount: 1, complete: true, generatedAtMs: 10,
+    };
+    const context = {
+      console: { warn() {} }, Date, TextEncoder,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      localStorage: {
+        getItem: (key) => storage.has(key) ? storage.get(key) : null,
+        setItem: (key, value) => storage.set(key, String(value)),
+        removeItem: (key) => storage.delete(key),
+      },
+      utf8Size: (value) => new TextEncoder().encode(value).length,
+      CATALOG_MAX_ITEMS: 5000, CATALOG_DELTA_MAX_CHANGES: 5000, CATALOG_SCHEMA_VERSION: 4,
+      normalizeCatalogItems: (_kind, items) => items.map((item) => ({
+        id: item.id, firestoreId: item.firestoreId || item.id, createdAtMs: item.createdAtMs || 1,
+        ...(item.noteFolderIds ? { noteFolderIds: [...item.noteFolderIds] } : {}),
+      })),
+      isValidSnapshot: (_kind, snapshot) => snapshot.itemCount === snapshot.items.length,
+      makeCatalogMutationId: () => 'pending-recovery-test',
+      isPreviewCatalogEnabled: () => true,
+      catalogKey: (kind, uid) => `${uid}:${kind}`,
+      readAdaptiveListIndexDirtyRevision: () => dirty,
+      clearAdaptiveListIndexDirtyRevision: (_kind, revision) => { if (dirty === revision) dirty = 0; },
+      readCatalogSnapshotFromLocalCache: async () => local,
+      readKnownRemoteCatalogRevision: () => 0,
+      readRemoteCatalogSnapshot: async () => local,
+      publishRemoteCatalogDelta: async (_uid, body) => {
+        published.push(body);
+        return { revision: body.revision, itemCount: body.nextItemCount };
+      },
+      writeCatalogSnapshotToLocalCache: async (_kind, _uid, snapshot) => { local = snapshot; },
+    };
+    runInNewContext(`${transpile(state + delta + queue)}
+      this.schedule = scheduleCatalogSnapshotPublishIfDirty;
+      this.pendingCount = getPendingCatalogPublishCount;
+      this.flush = flushPendingCatalogPublishes;`, context);
+    return context;
+  };
+
+  const firstTab = makeContext(1);
+  firstTab.schedule('musicNote', 'owner', [
+    { id: 'A', createdAtMs: 2, noteFolderIds: ['new'], rawLyrics: 'must-not-be-persisted' },
+  ], { confirmedChangedIds: ['A'] });
+  assert.equal(storage.size, 1, 'one compact pending record is persisted for the account/catalog');
+  const [storageKey, raw] = [...storage.entries()][0];
+  assert.equal(storageKey, 'soridraw_catalog_pending_v1:owner:musicNote');
+  const saved = JSON.parse(raw);
+  assert.equal(saved.dirtyRevision, 1);
+  assert.deepEqual(Array.from(saved.confirmedChangedIds), ['A']);
+  assert.equal(saved.sourceItems[0].rawLyrics, undefined, 'raw lyric content is not persisted');
+
+  // Simulate a browser reload: in-memory maps and Firestore dirty counter reset,
+  // while localStorage remains available to the new tab.
+  const reloadedTab = makeContext(0);
+  assert.equal(reloadedTab.pendingCount('owner'), 1, 'startup restores the durable intent');
+  await reloadedTab.flush('owner');
+  assert.equal(published.length, 1, 'restored intent publishes exactly one delta');
+  assert.deepEqual(Array.from(published[0].upserts, (item) => item.id), ['A']);
+  assert.deepEqual(Array.from(published[0].upserts[0].noteFolderIds), ['new']);
+  assert.equal(storage.size, 0, 'successful ACK removes the persisted pending record');
+  assert.equal(reloadedTab.pendingCount('owner'), 0);
 });

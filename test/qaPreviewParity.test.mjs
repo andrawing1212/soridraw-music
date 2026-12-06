@@ -509,10 +509,10 @@ test('folder delete keeps songs: default fallback only when the last My Note sho
 
 test('folder Catalog commit resolves rows from server-search/page sources outside favoritesStore', () => {
   const page = source('src/pages/FavoritesPage.tsx');
-  const commit = sliceBetween(page, 'const commitMusicNoteIndividualFolderPatches =', '\\n  // Adds one My Note');
-  assert.match(commit, /exactById\\.get\\(id\\)/);
-  assert.match(commit, /activeFavoriteSource\\.find/);
-  assert.match(commit, /favorites\\.find/);
+  const commit = sliceBetween(page, 'const commitMusicNoteIndividualFolderPatches =', '\n  // Adds one My Note');
+  assert.match(commit, /exactById\.get\(id\)/);
+  assert.match(commit, /activeFavoriteSource\.find/);
+  assert.match(commit, /favorites\.find/);
 });
 test('committed Catalog intent survives Worker failure and settles on an old-Worker ACK', async () => {
   const engine = source('src/lib/userDataEngine.ts');

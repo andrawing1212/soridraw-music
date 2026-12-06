@@ -1,3 +1,4 @@
+import { useFolderStripMouseScroll } from '../lib/folderStripMouseScroll';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useDeferredValue } from 'react';
 import { useMediaQuery } from '../lib/mediaQueryStore';
@@ -828,6 +829,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     startX: number;
     startY: number;
     active: boolean;
+    moved: boolean;
+    originalIds: string;
     originalOrders: Record<string, number>;
     target?: HTMLButtonElement | null;
     windowMoveHandler?: (event: PointerEvent) => void;
@@ -6741,7 +6744,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         .filter((entry) => Boolean(entry.id))
         .map((entry) => [entry.id!, Number(entry.order || 0)]),
     );
-    playlistDragRef.current = { section, playlistId: playlist.id, pointerId, startX, startY, active: false, originalOrders, target };
+    playlistDragRef.current = { section, playlistId: playlist.id, pointerId, startX, startY, active: false, moved: false, originalIds: getPlaylistsBySectionForDrag(section).map(item => item.id).join('|'), originalOrders, target };
 
     playlistPressTimerRef.current = window.setTimeout(() => {
       const drag = playlistDragRef.current;
@@ -6754,6 +6757,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         if (!currentDrag?.active || currentDrag.pointerId !== pointerId) return;
         if (nativeEvent.pointerType === 'touch') return;
         nativeEvent.preventDefault();
+        if (!currentDrag.moved && Math.abs(nativeEvent.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollPlaylistBar(currentDrag.section, nativeEvent.clientX);
         reorderPlaylistsByPointer(currentDrag.section, currentDrag.playlistId, nativeEvent.clientX);
       };
@@ -6763,18 +6768,20 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         const touch = nativeEvent.touches?.[0];
         if (!touch) return;
         nativeEvent.preventDefault();
+        if (!currentDrag.moved && Math.abs(touch.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollPlaylistBar(currentDrag.section, touch.clientX);
         reorderPlaylistsByPointer(currentDrag.section, currentDrag.playlistId, touch.clientX);
       };
       const handleWindowPointerEnd = (nativeEvent: PointerEvent) => {
         const currentDrag = playlistDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishPlaylistDrag();
+        void finishPlaylistDrag(undefined, nativeEvent.type === 'pointercancel');
       };
-      const handleWindowTouchEnd = () => {
+      const handleWindowTouchEnd = (nativeEvent: TouchEvent) => {
         const currentDrag = playlistDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishPlaylistDrag();
+        void finishPlaylistDrag(undefined, nativeEvent.type === 'touchcancel');
       };
       drag.windowMoveHandler = handleWindowPointerMove;
       drag.windowEndHandler = handleWindowPointerEnd;
@@ -6809,13 +6816,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     if (!drag.active) return;
     if (event.pointerType === 'touch') return;
     event.preventDefault();
+    if (!drag.moved && Math.abs(event.clientX - drag.startX) <= 8) return;
+    drag.moved = true;
     // Keep the drag responsive while the cursor is still inside the original playlist button.
     // Touch dragging is handled by the window-level touch listener so native scroll does not trap it.
     autoScrollPlaylistBar(drag.section, event.clientX);
     reorderPlaylistsByPointer(drag.section, drag.playlistId, event.clientX);
   };
 
-  const finishPlaylistDrag = async (event?: React.PointerEvent<HTMLButtonElement>) => {
+  const finishPlaylistDrag = async (event?: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
     if (playlistPressTimerRef.current) window.clearTimeout(playlistPressTimerRef.current);
     playlistPressTimerRef.current = null;
 
@@ -6851,6 +6860,22 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
 
     setPlaylistDragging(null);
+    if (!drag.moved) {
+      if (!cancelled) {
+        const folder = getPlaylistsBySectionForDrag(drag.section).find(item => item.id === drag.playlistId);
+        if (folder) handleRenamePlaylist(folder);
+      }
+      return;
+    }
+    if (cancelled || getPlaylistsBySectionForDrag(drag.section).map(item => item.id).join('|') === drag.originalIds) {
+      const restored = playlistsRef.current.map(item => {
+        const previousOrder = item.id ? drag.originalOrders[item.id] : undefined;
+        return previousOrder === undefined ? item : { ...item, order: previousOrder };
+      });
+      playlistsRef.current = restored;
+      setPlaylists(restored);
+      return;
+    }
     try {
       await persistPlaylistOrder(drag.section, drag.playlistId, drag.originalOrders);
       showToast('플레이리스트 순서를 변경했습니다.');
@@ -6859,6 +6884,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       showToast('플레이리스트 순서 저장에 실패했습니다.');
     }
   };
+
+  const folderMouseScroll = useFolderStripMouseScroll(
+    () => { void finishPlaylistDrag(undefined, true); },
+    () => Boolean(playlistDragRef.current?.active),
+  );
 
   const renderActivePlaylistManageButtons = (section: 'normal' | 'shared') => {
     const list = section === 'normal' ? visibleNormalPlaylists : visibleSharedPlaylists;
@@ -7632,7 +7662,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
 
         {(libraryViewMode === 'playlist' || libraryViewMode === 'sharedPlaylist') && (
-          <div className="soridraw-library-mobile-playlist-region space-y-5 mt-3" data-selection-keep="true">
+          <div className="soridraw-library-mobile-playlist-region mt-3" data-selection-keep="true">
             {/* Playlist Tabs Layout */}
             
             {libraryViewMode === 'playlist' && (
@@ -7649,14 +7679,21 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
               <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 왼쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">◀</span>
-                </button>
-                <div
-                  ref={(element) => { playlistBarRefs.current.normal = element; }}
-                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-                >
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="나의 플레이리스트 폴더 왼쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.normal?.scrollBy({ left: - 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">◀</span></button>
+              <div
+                ref={(element) => { playlistBarRefs.current.normal = element; }}
+                {...folderMouseScroll}
+                className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+              >
                 {visibleNormalPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('normal', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleNormalPlaylists[0]?.id;
@@ -7668,7 +7705,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       onPointerDown={(event) => handlePlaylistPointerDown(event, 'normal', playlist)}
                       onPointerMove={handlePlaylistPointerMove}
                       onPointerUp={finishPlaylistDrag}
-                      onPointerCancel={finishPlaylistDrag}
+                      onPointerCancel={(event) => { void finishPlaylistDrag(event, true); }}
                       onClick={() => {
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedNormalPlaylistId(playlist.id!);
@@ -7708,11 +7745,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   );
                 })}
                 {renderActivePlaylistManageButtons('normal')}
-                </div>
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 오른쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">▶</span>
-                </button>
+              </div>
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="나의 플레이리스트 폴더 오른쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.normal?.scrollBy({ left: 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">▶</span></button>
               </div>
             </div>
             )}
@@ -7731,15 +7774,22 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
               <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 왼쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">◀</span>
-                </button>
-                <div
-                  ref={(element) => { playlistBarRefs.current.shared = element; }}
-                  data-soridraw-folder-section="shared"
-                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-                >
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="공유 플레이리스트 폴더 왼쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.shared?.scrollBy({ left: - 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">◀</span></button>
+              <div
+                ref={(element) => { playlistBarRefs.current.shared = element; }}
+                {...folderMouseScroll}
+                data-soridraw-folder-section="shared"
+                className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+              >
                 {visibleSharedPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('shared', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleSharedPlaylists[0]?.id;
@@ -7751,7 +7801,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       onPointerDown={(event) => handlePlaylistPointerDown(event, 'shared', playlist)}
                       onPointerMove={handlePlaylistPointerMove}
                       onPointerUp={finishPlaylistDrag}
-                      onPointerCancel={finishPlaylistDrag}
+                      onPointerCancel={(event) => { void finishPlaylistDrag(event, true); }}
                       onClick={() => {
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedSharedPlaylistId(playlist.id!);
@@ -7792,11 +7842,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   );
                 })}
                 {renderActivePlaylistManageButtons('shared')}
-                </div>
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 오른쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">▶</span>
-                </button>
+              </div>
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="공유 플레이리스트 폴더 오른쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.shared?.scrollBy({ left: 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">▶</span></button>
               </div>
             </div>
             )}
@@ -8276,7 +8332,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 })()}
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center py-12 text-center border-t border-black/15 mt-3">
+              <div className="soridraw-library-list-start-divider soridraw-library-folder-list-start-divider flex flex-col items-center justify-center py-12 text-center mt-[13px] md:mt-[21px]">
                 <Music className="w-12 h-12 text-[#A98BFF]/40 mb-4" />
                 <h2 className="text-xl font-bold mb-2">
                   {activePlaylistSection === 'normal' ? '아직 저장된 곡이 없습니다.' : '아직 저장된 공유곡이 없습니다.'}

@@ -6,6 +6,7 @@ import {
   addV1MutationPostSuccessHook,
   type V1MutationBoundaryContext,
 } from '../data/v1MutationBoundary';
+import { appendBoundedMusicNoteMediaFallback452 } from '../lib/musicNoteCompactMediaSync452';
 
 export type UserDomainSyncKind = 'musicNote' | 'recentSongs';
 
@@ -240,7 +241,8 @@ const projectMusicNoteItemForSignal = (
 
   // Extreme fallback. The canonical Firestore document is untouched; this only
   // bounds the transient changed-item signal and keeps receiver Firestore reads at 0.
-  return {
+  // APP452: keep exact Suno URL/artwork fields whole within the same budget.
+  return appendBoundedMusicNoteMediaFallback452({
     __catalogSummary: true,
     __musicNoteCompactActiveSync: true,
     id,
@@ -265,7 +267,7 @@ const projectMusicNoteItemForSignal = (
     saved: true,
     createdAtMs: toSyncTimestamp(source.createdAtMs || source.createdAt),
     updatedAtMs: toSyncTimestamp(source.updatedAtMs || source.updatedAt),
-  };
+  }, projected);
 };
 
 const projectRecentSongForSync = (raw: unknown): Record<string, unknown> | null => {

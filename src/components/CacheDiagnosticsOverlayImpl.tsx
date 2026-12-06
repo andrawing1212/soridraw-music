@@ -27,6 +27,7 @@ import { favoritesStore } from '../hooks/useFavoritesStore';
 import RecentSongsExactCountDiagnostic from './RecentSongsExactCountDiagnostic';
 import { CATALOG_RUNTIME_DIAGNOSTICS_UPDATE_EVENT, readCatalogRuntimeDiagnostic, resetCatalogRuntimeDiagnostics, type CatalogRuntimeDiagnosticKind, type CatalogRuntimeDiagnosticState } from '../lib/catalogRuntimeDiagnostics';
 import { PAGE_SYNC_DIAGNOSTICS_UPDATE_EVENT, readPageSyncDiagnostics, resetPageSyncDiagnostics, type PageSyncDiagnosticState } from '../lib/pageSyncCoordinator';
+import NextSongOriginalReadOnlyDiagnostic from './NextSongOriginalReadOnlyDiagnostic';
 
 const SORIDRAW_PROFILE_REVISION_DIAGNOSTICS_1000 = true;
 const SORIDRAW_CACHE_LIVE_CLOUDFLARE_MOBILE_DOCK_977 = true;
@@ -708,6 +709,7 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
                   일상 비용 계측과 별개인 문제 해결 도구입니다. 서버 조회는 버튼을 눌러야 실행됩니다.
                 </p>
                 <RecentSongsExactCountDiagnostic />
+                <NextSongOriginalReadOnlyDiagnostic />
               </div>
             ) : null}
           </section>

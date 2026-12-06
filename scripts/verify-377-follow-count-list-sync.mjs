@@ -12,14 +12,22 @@ assert.match(service, /expiresAt: null/);
 assert.match(service, /recordCloudflareLocalCacheHit\([\s\S]*?Worker 0 · D1 R0/);
 assert.match(service, /invalidateExploreProfileConnections377\(viewer, 'following'\)/);
 assert.match(service, /invalidateExploreProfileConnections377\(target, 'followers'\)/);
-assert.match(service, /actorFollowingCount: toCount\(row\?\.actorFollowingCount/);
+assert.match(service, /actorFollowingCount: toCount\(actorFollowing662\)/);
+assert.match(service, /row\?\.canonicalCounts662===true/);
 
 const connections = service.slice(
   service.indexOf('export const getExploreProfileConnections'),
   service.indexOf('export const getExplorePublicProfileTracks'),
 );
-assert.match(connections, /if \(!normalizedCursor\) \{[\s\S]*?readProfileConnectionCache377/);
-assert.match(connections, /if \(!normalizedCursor\) writeProfileConnectionCache377/);
+// app523: warm relation views stay local/R0 unless the owner explicitly
+// requests a fresh bounded followers page after an external account change.
+assert.match(connections, /if \(!normalizedCursor && !forceServer\) \{[\s\S]*?readProfileConnectionCache377/);
+assert.match(page, /direction === 'followers' && targetUid === user\?\.uid/);
+assert.match(page, /OWN_FOLLOWERS_EXPLICIT_RECHECK_MS_523 = 120_000/);
+assert.match(page, /readExploreProfileConnectionLastServerAt528\(targetUid, direction\)/);
+assert.match(page, /shouldRefreshOwnerFollowersOnOpen528\(/);
+assert.match(page, /getExploreProfileConnections\(targetUid, direction, null, forceConnections657\)/);
+assert.match(connections, /if \(!normalizedCursor && isCurrentProfileConnectionGeneration548\(cacheKey548, requestGeneration548\)\) \{\s*writeProfileConnectionCache377/);
 assert.equal((connections.match(/requestPublic\(/g) || []).length, 1, 'cold relation list must use one bounded request');
 
 assert.match(sync, /SORIDRAW_EXPLORE_FOLLOW_LIVE_SYNC_377_20261007/);
@@ -36,7 +44,8 @@ assert.match(page, /publishExploreFollowSync377\(viewerUid/);
 assert.match(page, /subscribeExploreFollowSync377\(viewerUid377/);
 assert.match(page, /patchExplorePublicProfileFirstViewProfile\(viewerUid, \{[\s\S]*?followingCount/);
 assert.match(page, /patchExplorePublicProfileFirstViewProfile\(signal377\.targetUid, \{[\s\S]*?followerCount/);
-assert.match(page, /if \(!page\.nextCursor\) \{[\s\S]*?exactCount377 = page\.items\.length/);
+assert.match(page, /if \(!page\.nextCursor && page\.countComplete === true &&\s*!\(targetUid===user\?\.uid&&direction==='following'\)\) \{[\s\S]*?exactCount377 = page\.items\.length/);
+assert.match(service, /countComplete: payload\?\.data\?\.countComplete === true/);
 
 const marker = 'SORIDRAW_FOLLOW_ACTOR_COUNT_RESPONSE_096_20261007';
 assert.match(worker, new RegExp(marker));

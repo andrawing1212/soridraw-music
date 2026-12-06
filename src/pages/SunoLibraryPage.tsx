@@ -15,6 +15,7 @@ import {
 import { auth, db } from '../firebase';
 import { collection, query, collectionGroup, where, getDocs, doc, getDoc, getDocFromServer, updateDoc, setDoc, serverTimestamp, orderBy, limit, startAfter, writeBatch } from '../lib/firestoreMeasured';
 import { resolveNextSongApplyRoute, stageNextSongKeywords } from '../lib/nextSongPendingBridge';
+import { stageNextSongOriginalProbeSelection } from '../lib/nextSongOriginalProbe';
 import { mergeMusicNoteNextSongClickRecipe455, resolveMusicNoteNextSongRecipe } from '../lib/musicNoteNextSongRecipe';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { useGlobalPlayerControls } from '../contexts/GlobalPlayerContext';
@@ -5010,6 +5011,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
     const serialized = JSON.stringify(appliedKeywords);
     stageNextSongKeywords(serialized);
+    stageNextSongOriginalProbeSelection({
+      uid: isSharedSource ? '' : activeUid,
+      origin: 'library',
+      trackId: sourceTrackId,
+      playlistId: isPlaylistSource ? String(group?.playlistId || item?.playlistId || '') : '',
+      playlistItemId: isPlaylistSource ? String(item?.id || group?.itemId || '') : '',
+      stableSongId: String(item?.soridrawSongId || group?.soridrawSongId || item?.recentSongSyncKey || ''),
+      taskId: String(item?.taskId || group?.taskId || ''),
+    });
     setTimeout(() => {
       navigate(resolveNextSongApplyRoute(Date.now()));
     }, 700);

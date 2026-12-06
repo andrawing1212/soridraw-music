@@ -13,9 +13,12 @@ import { startPreviewVersionSignal } from './services/versionSignalService';
 import { startAppUpdateNotice } from './services/appUpdateNotice';
 import { installChunkLoadRecovery } from './services/chunkLoadRecovery';
 import { installExploreRevisionRequestCache } from './services/exploreRevisionRequestCache';
+import { startExploreFollowPendingResume681 } from './services/exploreFollowPendingResume681';
 
 installChunkLoadRecovery();
 installExploreRevisionRequestCache();
+// Recovery happens on any route, and is idle unless a real follow intent exists.
+startExploreFollowPendingResume681();
 void startPreviewVersionSignal();
 startAppUpdateNotice();
 

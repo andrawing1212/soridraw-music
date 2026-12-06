@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node -e 'const fs=require("fs"); const x=JSON.parse(fs.readFileSync(".deploy/production-hosting.trigger","utf8")); if(!/^[a-f0-9]{40}$/.test(x.source)||x.mode!=="hosting-only")process.exit(1)'
+          node -e 'const fs=require("fs"); const x=JSON.parse(fs.readFileSync(".deploy/production-hosting.trigger","utf8")); if(!/^[a-f0-9]{40}$/.test(x.source)||!["hosting-only","auth-check"].includes(x.mode))process.exit(1)'
           SOURCE=$(node -p 'JSON.parse(require("fs").readFileSync(".deploy/production-hosting.trigger","utf8")).source')
           git cat-file -e "$SOURCE^{commit}"
           test "$(git diff --name-only "$SOURCE" "$GITHUB_SHA")" = .deploy/production-hosting.trigger
@@ -79,16 +79,28 @@ jobs:
           token_format: access_token
           access_token_lifetime: 600s
       - name: Capture rollback version and deploy production Hosting only
+        id: release
         env:
           ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/release"
-          test "$(git ls-remote https://github.com/andrawing1212/soridraw-music.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          main_sha=$(curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/heads/main" | jq -er .object.sha)
+          test "$main_sha" = "$GITHUB_SHA"
+          mode=$(curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/.deploy/production-hosting.trigger?ref=$GITHUB_SHA" | jq -er .mode)
+          test "$mode" = auth-check || test "$mode" = hosting-only
           curl --fail --silent --show-error -H "Authorization: Bearer $ACCESS_TOKEN" https://firebasehosting.googleapis.com/v1beta1/sites/soridraw/channels/live > "$RUNNER_TEMP/before.json"
           node -e 'const x=require(process.env.RUNNER_TEMP+"/before.json");if(!/^sites\/soridraw\/versions\/[a-zA-Z0-9_-]+$/.test(x.release?.version?.name||""))process.exit(1);console.log("Rollback version:",x.release.version.name)'
+          if [ "$mode" = auth-check ]; then
+            echo "DIRECT_PRODUCTION_AUTH_READ=PASS; no Hosting write"
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           "$RUNNER_TEMP/cli/node_modules/.bin/firebase" deploy --only hosting --project soridraw --config firebase.json --non-interactive
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
       - name: Verify public version and index bytes
+        if: steps.release.outputs.deployed == 'true'
         run: |
           set -euo pipefail
           for host in soridraw.com soridraw.web.app; do
@@ -97,7 +109,7 @@ jobs:
             curl --retry 4 --retry-all-errors --fail --silent --show-error "https://$host/index.html?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-index"
             cmp "$RUNNER_TEMP/release/dist/index.html" "$RUNNER_TEMP/live-index"
             while IFS= read -r -d '' file; do
-              rel="${file#\"$RUNNER_TEMP/release/dist/\"}"
+              rel="${file#"$RUNNER_TEMP/release/dist/"}"
               urlpath=$(node -p 'process.argv[1].split("/").map(encodeURIComponent).join("/")' "$rel")
               curl --fail --silent --show-error --retry 2 "https://$host/$urlpath?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-file"
               cmp "$file" "$RUNNER_TEMP/live-file"

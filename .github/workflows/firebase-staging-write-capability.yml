@@ -25,8 +25,9 @@ jobs:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/cloud-platform
-      - name: Stage synthetic ZIP and identical inactive ruleset only
+      - name: Retry v2 source PUT only
         env:
+          FUNCTIONS_ONLY: '1'
           ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: |
           set -euo pipefail

@@ -308,7 +308,7 @@ test('notification focus stays on the panel and returns to its trigger on close'
   assert.match(css, /\.soridraw-notification-tab:hover:not\(\.is-active\):not\(:disabled\)\{/);
 });
 
-test('notification follow queues only a known local base and otherwise sends once without an outbox', async () => {
+test('notification follow uses a known local base or existing intent before falling back to a direct write', async () => {
   const panel = source('src/components/studio/NotificationPanel.tsx');
   const handler = sliceBetween(panel, '  const follow =', '  const playSong =');
   const batch = source('src/services/exploreFollowBatchService380.ts').replace(/^export /gm, '');
@@ -322,16 +322,17 @@ test('notification follow queues only a known local base and otherwise sends onc
   const reads = [];
   let now = 1000;
   let timerId = 0;
-  const [follow, readPending, readDisplayCount] = runInNewContext(
-    transpile([batch, handler, explore].join('\n')) + '\n[follow, readPendingExploreFollowIntents380, readPendingTargetFollowerCount525];', {
+  const [follow, readPending, readDisplayCount, queueFollow] = runInNewContext(
+    transpile([batch, handler, explore].join('\n')) +
+    '\n[follow, readPendingExploreFollowIntents380, readPendingTargetFollowerCount525, queueExploreFollowFinalState380];', {
     auth,
     uid: user.uid,
     followBusy: null,
     followed: {},
     isPreviewSample: () => false,
-    readCachedExplorePublicProfileFirstView684: target => target === 'cold' ? null
+    readCachedExplorePublicProfileFirstView684: target => target.startsWith('cold') ? null
       : { profile: { uid: target, followerCount: 10, followingCount: 6 } },
-    readExploreFollowMembership379: (_viewer, target) => target === 'already' ? true
+    readExploreFollowMembership379: (_viewer, target) => target === 'already' || target === 'cold-pending' ? true
       : target === 'unknown-membership' ? null : false,
     readExploreFollowingExactCount379: () => null,
     readExploreProfileConnectionExactCount379: () => null,
@@ -388,6 +389,26 @@ test('notification follow queues only a known local base and otherwise sends onc
   await tick(1);
   assert.deepEqual(sends[2], ['viewer', 'warm', true]);
   assert.equal(sends.length, 3);
+
+  queueFollow({
+    viewerUid: 'viewer', targetUid: 'cold-pending', desiredFollowing: false, baseFollowing: true,
+    baseTargetFollowerCount: 27, baseTargetFollowingCount: 9, baseActorFollowingCount: 12,
+    targetProfile: { uid: 'cold-pending', nickname: 'Artist', avatarUrl: '', handle: '' },
+    commit: async following => {
+      sends.push(['viewer', 'cold-pending', following]);
+      return { isFollowing: following, followerCount: 26, followingCount: 9 };
+    },
+    onSettled: () => {},
+    onError: () => {},
+  });
+  assert.equal(readDisplayCount('viewer', 'cold-pending'), 26);
+  await follow({ actorUid: 'cold-pending', actorName: 'Artist' });
+  assert.equal(sends.length, 3, 'cold click with a pending unfollow must not write directly');
+  assert.equal(readPending('viewer')[0].desiredFollowing, true);
+  assert.equal(readDisplayCount('viewer', 'cold-pending'), 27);
+  await tick(5000);
+  assert.equal(sends.length, 3, 'opposite pending intents must settle without either write');
+  assert.equal(readPending('viewer').length, 0);
 
   await follow({ actorUid: 'switch-account', actorName: 'Cached' });
   auth.currentUser = { uid: 'different' };

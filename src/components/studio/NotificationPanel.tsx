@@ -549,7 +549,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
       setFollowed(previous => ({ ...previous, [targetUid]: true }));
       return;
     }
-    const targetProfile = {
+    const targetProfile = pending?.targetProfile ?? {
       uid: targetUid,
       nickname: target?.nickname || row.actorName,
       avatarUrl: target?.avatarUrl || '',
@@ -572,8 +572,17 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     const knownCount = (count: number | undefined, direction: 'followers' | 'following'): count is number =>
       typeof count === 'number' && Number.isSafeInteger(count) &&
       (count > 0 || (count === 0 && readExploreProfileConnectionExactCount379(targetUid, direction) === 0));
-    if (localFollowing === null || target?.uid !== targetUid ||
-        !knownCount(followerCount, 'followers') || !knownCount(followingCount, 'following')) {
+    // A newer choice for an existing pair must update its queued intent.
+    const base = pending ?? (localFollowing !== null && target?.uid === targetUid &&
+      knownCount(followerCount, 'followers') && knownCount(followingCount, 'following')
+      ? {
+          baseFollowing: localFollowing,
+          baseTargetFollowerCount: followerCount,
+          baseTargetFollowingCount: followingCount,
+          baseActorFollowingCount: readExploreFollowingExactCount379(uid),
+        }
+      : null);
+    if (!base) {
       try {
         const result = await setExploreFollow(user, targetUid, true, targetProfile);
         showFollowing(result.isFollowing);
@@ -588,10 +597,10 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
       viewerUid: uid,
       targetUid,
       desiredFollowing: true,
-      baseFollowing: localFollowing,
-      baseTargetFollowerCount: followerCount,
-      baseTargetFollowingCount: followingCount,
-      baseActorFollowingCount: readExploreFollowingExactCount379(uid),
+      baseFollowing: base.baseFollowing,
+      baseTargetFollowerCount: base.baseTargetFollowerCount,
+      baseTargetFollowingCount: base.baseTargetFollowingCount,
+      baseActorFollowingCount: base.baseActorFollowingCount,
       targetProfile,
       commit: (following) => auth.currentUser === user
         ? setExploreFollow(user, targetUid, following, targetProfile)

@@ -88,8 +88,11 @@ for (const required of [
   'const localVersion = readRecentSongsLocalVersion(user.uid)',
   'const pendingSignalVersion = readRecentSongsPendingSignalVersion(user.uid)',
   'const acknowledgedSignalVersion = readRecentSongsAcknowledgedSignalVersion(user.uid)',
-  'const needsServerRead = needsRecentSongsServerRead({',
-  'hasLocalCache: Boolean(latestCache)',
+  // #1588: the recovery fence / one-time retained-draft gap can force ONE read;
+  // an unchanged warm cache still resolves to zero reads.
+  'const needsServerRead = hasRecentSongsCacheRecoveryFence(user.uid) || unverifiedRetainedGap || needsRecentSongsServerRead({',
+  'Boolean(latestCache?.history?.length)',
+  'hasLocalCache: hasVerifiedVisibleCache',
   'profileVersion: remoteVersion',
   'localDocumentVersion: localVersion',
   'pendingSignalVersion',
@@ -101,7 +104,8 @@ for (const required of [
 assert.ok(recent.indexOf('if (!needsServerRead)') < recent.indexOf('void getDocFromServer(ref)'), 'Recent Songs server read precedes cache escape');
 for (const required of [
   '!gate.hasLocalCache',
-  'gate.profileVersion > gate.localDocumentVersion',
+  // #1588: a profile/doc pair already checked against Firestore is not reread.
+  'gate.profileVersion > Math.max(gate.localDocumentVersion, gate.verifiedProfileVersion || 0)',
   'gate.pendingSignalVersion > gate.acknowledgedSignalVersion',
 ]) assert.ok(recentSongsGate.includes(required), `Recent Songs pure gate missing: ${required}`);
 

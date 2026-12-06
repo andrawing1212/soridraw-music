@@ -19,7 +19,16 @@ assert.doesNotMatch(restoreBlock, /location\.pathname/, 'pending Recent edit tim
 assert.match(app, /const isEditPreview = String\(detail\.operation \|\| ''\) === 'edit-preview';/);
 assert.match(app, /const localPending = recentSongTextWritePendingRef\.current;/);
 assert.match(app, /isSameRecentSongSyncItem\(localPending\.syncItem, incoming\)/);
-assert.match(app, /if \(isEditPreview\) \{[\s\S]*?must never fall[\s\S]*?return;[\s\S]*?\}/);
+// #1588 (PREVIEW app435/460): a live edit-preview stays RTDB-only. Only the FIRST
+// retained draft after attaching may run the one-time, already-guarded canonical
+// gap read (it can hide older settled changes); it is never ACKed as canonical.
+const editPreviewStart = app.indexOf('      if (isEditPreview) {');
+assert.ok(editPreviewStart >= 0);
+const editPreviewEnd = app.indexOf('\n        return;\n      }', editPreviewStart);
+assert.ok(editPreviewEnd > editPreviewStart);
+const editPreviewBlock = app.slice(editPreviewStart, editPreviewEnd);
+assert.match(editPreviewBlock, /if \(detail\.initialRetained === true\s*&& needsRecentSongsRetainedDraftGapRead460\(/);
+assert.doesNotMatch(editPreviewBlock, /acknowledgeRecentSongsSignalVersion|writeRecentSongsLocalVersion|getDocFromServer/);
 
 const editStart = app.indexOf('  const saveRecentSongEdit = async');
 const editEnd = app.indexOf('  const handleRecentSongTitleInputKeyDown', editStart);

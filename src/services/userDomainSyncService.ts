@@ -1,6 +1,7 @@
 import { onAuthStateChanged } from 'firebase/auth';
 import { onValue, ref, runTransaction, set, type Unsubscribe } from 'firebase/database';
 import { auth, realtimeDb } from '../firebase';
+import { hasRecentSongsCacheRecoveryFence } from '../lib/recentSongsSyncGate';
 import { projectCatalogItemForSync, rememberMusicNoteMediaPreview, scheduleCatalogSnapshotPublishIfDirty } from '../lib/userDataEngine';
 import {
   addV1MutationPostSuccessHook,
@@ -47,6 +48,10 @@ const RECENT_LOCAL_VERSION_BASE = 'soridraw_recent_songs_local_sync_version_v2';
 // version. Persist both signal and acknowledgement across Studio navigation.
 const RECENT_PENDING_SIGNAL_BASE = 'soridraw_recent_songs_pending_signal_v3';
 const RECENT_ACKNOWLEDGED_SIGNAL_BASE = 'soridraw_recent_songs_acknowledged_signal_v3';
+// A retained live draft can mask earlier canonical row changes on a closed device.
+// This is a one-time *gap verification* token, never a Firestore document version.
+const RECENT_RETAINED_DRAFT_GAP_BASE_460 = 'soridraw_recent_retained_draft_gap_460';
+const RECENT_RETAINED_DRAFT_VERIFIED_BASE_460 = 'soridraw_recent_retained_draft_verified_460';
 export const MUSIC_NOTE_SYNC_EVENT = 'soridraw:music-note-sync-version';
 const RECENT_SONGS_SYNC_EVENT = 'soridraw:recent-songs-sync-version-v2';
 const MAX_DOCUMENT_IDS = 10;
@@ -116,6 +121,22 @@ export const readPendingMusicNoteSyncSignal = (uid: string): UserDomainSyncSigna
   } catch {
     return null;
   }
+};
+
+export const readRecentSongsRetainedDraftGap460 = (uid: string): number =>
+  readLocalNumber(scopedVersionKey(RECENT_RETAINED_DRAFT_GAP_BASE_460, uid));
+
+export const readRecentSongsVerifiedRetainedDraftGap460 = (uid: string): number =>
+  readLocalNumber(scopedVersionKey(RECENT_RETAINED_DRAFT_VERIFIED_BASE_460, uid));
+
+export const rememberRecentSongsRetainedDraftGap460 = (uid: string, signalVersion: number): void => {
+  if (!uid) return;
+  writeLocalNumberMax(scopedVersionKey(RECENT_RETAINED_DRAFT_GAP_BASE_460, uid), signalVersion);
+};
+
+export const verifyRecentSongsRetainedDraftGap460 = (uid: string, verifiedVersion: number): void => {
+  if (!uid) return;
+  writeLocalNumberMax(scopedVersionKey(RECENT_RETAINED_DRAFT_VERIFIED_BASE_460, uid), verifiedVersion);
 };
 
 export const readRecentSongsPendingSignalVersion = (uid: string): number =>
@@ -297,6 +318,7 @@ const projectRecentSongForSync = (raw: unknown): Record<string, unknown> | null 
       genre: source.genre ?? null,
       prompt: source.prompt ?? '',
       lyrics: source.lyrics ?? null,
+      ...(source.lyricGenerationHistoryV1 ? { lyricGenerationHistoryV1: source.lyricGenerationHistoryV1 } : {}),
       favoriteFirestoreId: source.favoriteFirestoreId ?? null,
       musicNoteFavoriteId: source.musicNoteFavoriteId ?? null,
       recentFavoriteDetachedAt: source.recentFavoriteDetachedAt ?? null,
@@ -307,7 +329,14 @@ const projectRecentSongForSync = (raw: unknown): Record<string, unknown> | null 
       appliedKeywords: {
         generationBatchId: applied.generationBatchId ?? null,
         generationIndex: applied.generationIndex ?? null,
+        lyricsByLanguage: Object.fromEntries(Object.entries(applied.lyricsByLanguage || {}).filter(([key, value]) =>
+          (key !== 'ko' && key !== applied.secondaryLanguage) || (value !== source.lyrics?.korean && value !== source.lyrics?.english))),
         secondaryLanguage: applied.secondaryLanguage ?? null,
+        lyricLanguages: applied.lyricLanguages ?? null,
+        hasAddedLyricsLanguage: applied.hasAddedLyricsLanguage ?? null,
+        addedLyricsLanguage: applied.addedLyricsLanguage ?? null,
+        addedLyricsLanguageAt: applied.addedLyricsLanguageAt ?? null,
+        isNoLyrics: applied.isNoLyrics ?? null,
         titleLanguages: applied.titleLanguages ?? null,
         titlesByLanguage: applied.titlesByLanguage ?? null,
         editedInStudio: applied.editedInStudio ?? null,
@@ -316,11 +345,18 @@ const projectRecentSongForSync = (raw: unknown): Record<string, unknown> | null 
     };
     try {
       if (JSON.stringify(preview).length <= MAX_SYNC_ITEM_JSON_CHARS) return preview;
+      if (source.lyricGenerationHistoryV1) {
+        delete preview.lyricGenerationHistoryV1;
+        preview.__recentSongPartial = true;
+        preview.__recentSongHistoryIncomplete = true;
+        if (JSON.stringify(preview).length <= MAX_SYNC_ITEM_JSON_CHARS) return preview;
+      }
     } catch {}
     return {
       __recentSongSync: true,
       __recentSongPartial: true,
       __recentSongEditPreview: true,
+      ...(source.lyricGenerationHistoryV1 ? { __recentSongHistoryIncomplete:true } : {}),
       id: source.id ?? null,
       taskId: source.taskId ?? null,
       sourceId: source.sourceId ?? null,
@@ -355,6 +391,7 @@ const projectRecentSongForSync = (raw: unknown): Record<string, unknown> | null 
     genre: source.genre ?? null,
     prompt: source.prompt ?? '',
     lyrics: source.lyrics ?? null,
+    ...(source.lyricGenerationHistoryV1 ? { lyricGenerationHistoryV1: source.lyricGenerationHistoryV1 } : {}),
     appliedKeywords: source.appliedKeywords ?? null,
     userInput: source.userInput ?? null,
     situationSummary: source.situationSummary ?? null,
@@ -373,6 +410,7 @@ const projectRecentSongForSync = (raw: unknown): Record<string, unknown> | null 
   return {
     __recentSongSync: true,
     __recentSongPartial: true,
+    ...(source.lyricGenerationHistoryV1 ? { __recentSongHistoryIncomplete:true } : {}),
     id: source.id ?? null,
     taskId: source.taskId ?? null,
     sourceId: source.sourceId ?? null,
@@ -394,6 +432,11 @@ const projectRecentSongForSync = (raw: unknown): Record<string, unknown> | null 
       generationBatchId: applied.generationBatchId ?? null,
       generationIndex: applied.generationIndex ?? null,
       secondaryLanguage: applied.secondaryLanguage ?? null,
+        lyricLanguages: applied.lyricLanguages ?? null,
+        hasAddedLyricsLanguage: applied.hasAddedLyricsLanguage ?? null,
+        addedLyricsLanguage: applied.addedLyricsLanguage ?? null,
+        addedLyricsLanguageAt: applied.addedLyricsLanguageAt ?? null,
+        isNoLyrics: applied.isNoLyrics ?? null,
       titleLanguages: applied.titleLanguages ?? null,
       titlesByLanguage: applied.titlesByLanguage ?? null,
       editedInStudio: applied.editedInStudio ?? null,
@@ -807,7 +850,7 @@ const normalizeSignal = (raw: unknown): UserDomainSyncSignal | null => {
   };
 };
 
-const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomainSyncSignal): void => {
+const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomainSyncSignal, initialRetained = false): void => {
   if (typeof window === 'undefined') return;
 
   if (kind === 'musicNote') {
@@ -857,7 +900,19 @@ const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomai
     return;
   }
 
-  if (signal.originDeviceId === getDeviceId('recentSongs')) {
+  // 'edit-preview' is a live draft, not a successful Firestore aggregate
+  // mutation. Never publish its timestamp as the canonical document revision
+  // or mark it settled. The first retained draft on a newly attached device
+  // may have overwritten older canonical RTDB notifications, so preserve an
+  // unresolved catch-up fence only for that initial replay.
+  if (signal.operation === 'edit-preview') {
+    // A live edit is always RTDB-only. Only the *first retained* preview
+    // after attaching an origin may hide older canonical changes to other songs.
+    // Save a distinct bounded gap token, not a canonical version or ACK.
+    if (initialRetained) rememberRecentSongsRetainedDraftGap460(uid, signal.version);
+  } else if (signal.originDeviceId === getDeviceId('recentSongs') && !initialRetained && !hasRecentSongsCacheRecoveryFence(uid)) {
+    // A live ACK of our own confirmed write is safe. A retained old own-device
+    // signal is not proof of complete membership after offline changes.
     // Recent-song writes save the aggregate document before this mirror fires.
     // Advance the local gate so the existing event consumer does not reread that
     // same document on the device that just wrote it.
@@ -873,6 +928,7 @@ const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomai
       originDeviceId: signal.originDeviceId,
       operation: signal.operation,
       itemJson: signal.itemJson || '',
+      initialRetained,
     },
   }));
 };
@@ -905,9 +961,14 @@ const startDomainSubscriptions = (uid: string) => {
     console.warn('Music Note RTDB sync signal unavailable; Firestore fallback remains active.', error);
   });
 
+  // A new subscriber receives only the latest retained RTDB item. It cannot
+  // prove that other songs changed while this origin was offline or closed.
+  let firstRecentSnapshot = true;
   unsubscribeRecentSongs = onValue(ref(realtimeDb, `userSync/${safeUid}/recentSongs`), (snapshot) => {
+    const initialRetained = firstRecentSnapshot;
+    firstRecentSnapshot = false;
     const signal = normalizeSignal(snapshot.val());
-    if (signal) dispatchSignal(safeUid, 'recentSongs', signal);
+    if (signal) dispatchSignal(safeUid, 'recentSongs', signal, initialRetained);
   }, (error) => {
     console.warn('Recent-song RTDB sync signal unavailable; Firestore fallback remains active.', error);
   });

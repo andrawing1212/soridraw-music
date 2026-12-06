@@ -3,6 +3,7 @@ import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
 import { resolveStoredAuthoredLyricDraft } from './lib/musicNoteNextSongRecipe';
 import { projectLyricCues, lyricCueCustomSectionNames } from './lib/lyricCueProjection';
+import { isLyricLanguageChoiceBlocked } from './lib/recentUnconfirmedRecovery436';
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
 import {
   acknowledgeRecentSongsSignalVersion,
@@ -12,6 +13,9 @@ import {
   readPendingMusicNoteSyncSignal,
   readRecentSongsAcknowledgedSignalVersion,
   readRecentSongsPendingSignalVersion,
+  readRecentSongsRetainedDraftGap460,
+  readRecentSongsVerifiedRetainedDraftGap460,
+  verifyRecentSongsRetainedDraftGap460,
   rememberRecentSongsPendingSignalVersion,
 } from './services/userDomainSyncService';
 import { recoverSoridrawPendingSync } from './lib/pageSyncCoordinator';
@@ -19,7 +23,9 @@ import {
   queueMusicNoteFavoriteCountDelta,
   resumeMusicNoteFavoriteCountDelta,
 } from './services/musicNoteFavoriteCountBatch';
-import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck } from './lib/recentSongsSyncGate';
+import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck, canAcknowledgeRecentSongsInlineSignal, needsRecentSongsRetainedDraftGapRead460, shouldDeferRecentSongsServerReadForPendingText, hasRecentSongsCacheRecoveryFence, markRecentSongsCacheRecoveryFence, stageRecentLyricOrCommitExact } from './lib/recentSongsSyncGate';
+import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, assertRecentLyricHistoryBudget, recentLyricBytes, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
+import { protectRecentCanonicalSnapshotFromPreview453, pickRecentSongLiveTextPreview457, pickRecentSongLiveAppliedKeywords457 } from './lib/recentSongCanonicalPreviewGuard453';
 import './data/v2PreviewShadowMirror';
 import { createSoridrawSongId, isSoridrawSongId } from './data/v2LiveMutation';
 import {
@@ -350,12 +356,13 @@ const SORIDRAW_907_SESSION_READ_GUARDS = true;
 const SORIDRAW_905_RECENT_SONGS_CACHE_LIVE_ACCOUNTING = true;
 const recentSongsSessionVerifiedUids = new Set<string>();
 const recentSongsSessionReadInFlightUids = new Set<string>();
+const recentUnconfirmedRecoveryAttemptedUids436 = new Set<string>();
 const RECENT_SONGS_LOCAL_SYNC_VERSION_STORAGE_BASE = 'soridraw_recent_songs_local_sync_version_v2';
 const RECENT_SONGS_SYNC_VERSION_EVENT = 'soridraw:recent-songs-sync-version-v2';
 const RECENT_SONG_TEXT_BATCH_MS = 150_000;
 const RECENT_SONG_TEXT_PENDING_STORAGE_BASE = 'soridraw_recent_text_pending_v2';
 type RecentSongTextPendingMarker = {
-  operation: 'regenerate' | 'edit' | 'pre-favorite-edit';
+  operation: 'regenerate' | 'edit' | 'pre-favorite-edit' | 'add-lyrics-language';
   activeIndex: number;
   mutationEpoch: number;
   updatedAtMs: number;
@@ -368,7 +375,7 @@ const readRecentSongTextPendingMarker = (uid: string): RecentSongTextPendingMark
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     const operation = String(parsed?.operation || '');
-    if (!['regenerate', 'edit', 'pre-favorite-edit'].includes(operation)) return null;
+    if (!['regenerate', 'edit', 'pre-favorite-edit', 'add-lyrics-language'].includes(operation)) return null;
     return {
       operation: operation as RecentSongTextPendingMarker['operation'],
       activeIndex: Math.floor(Number(parsed?.activeIndex ?? -1)),
@@ -466,6 +473,9 @@ const persistRecentSongsDocument = async (
   ref: any,
   songs: any[],
   expectedMutationEpoch?: number,
+  changedTextSong?: any,
+  onCommittedTextRow?: (row: any) => void,
+  requireExactTextRow = false,
 ): Promise<number | null> => {
   const uid = String(ref?.id || '').trim();
 
@@ -479,13 +489,46 @@ const persistRecentSongsDocument = async (
     }
 
     const previousVersion = uid ? readRecentSongsLocalVersion(uid) : 0;
-    const syncVersion = Math.max(Date.now(), previousVersion + 1);
+    let syncVersion = Math.max(Date.now(), previousVersion + 1);
 
-    await setDoc(ref, sanitizeForFirestore({ songs, syncVersion }), { merge: true });
+    const editedStableId = changedTextSong ? getLiveSoridrawSongId(changedTextSong) : null;
+    if (requireExactTextRow && (!editedStableId || auth.currentUser?.uid !== uid)) return null;
+    if (editedStableId) {
+      // A settled 150s text edit modifies only its own canonical row. A
+      // different device may have recovered/generated a tenth song while
+      // this device held a 9-song local draft. Never write that stale 9-row
+      // aggregate back over the authoritative ten.
+      const settledVersion = await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists()) return null;
+        const stored = snapshot.data() as Record<string, any>;
+        const authoritative = stored?.songs;
+        if (!Array.isArray(authoritative)) return null;
+        if (requireExactTextRow && auth.currentUser?.uid !== uid) return null;
+        if (uid && Number.isFinite(expectedMutationEpoch)
+          && Number(expectedMutationEpoch) !== readRecentSongsMutationEpoch(uid)) return null;
+        const merged = patchExactRecentTextRow436(
+          authoritative, changedTextSong, getLiveSoridrawSongId);
+        if (!merged) return null;
+        const serverVersion = Math.max(0, Number(stored?.syncVersion || 0));
+        const nextVersion = Math.max(Date.now(), previousVersion + 1, serverVersion + 1);
+        transaction.set(ref, sanitizeForFirestore({
+          songs: merged, syncVersion: nextVersion,
+        }), { merge: true });
+        return { version: nextVersion, row: merged.find(song => getLiveSoridrawSongId(song) === editedStableId) };
+      });
+      if (!settledVersion) return null; // removed/ambiguous song stays guarded
+      syncVersion = settledVersion.version;
+      if (settledVersion.row) onCommittedTextRow?.(settledVersion.row);
+    } else {
+      // Legacy no-stable-ID records keep their existing behavior; never
+      // invent or reassign an identity just to force a canonical update.
+      await setDoc(ref, sanitizeForFirestore({ songs, syncVersion }), { merge: true });
+    }
     markCacheDiagnostic('recentSongs', 'SYNC', 0, 1);
 
     if (!uid) return syncVersion;
-    writeRecentSongsLocalVersion(uid, syncVersion);
+    if (!hasRecentSongsCacheRecoveryFence(uid)) writeRecentSongsLocalVersion(uid, syncVersion);
 
     try {
       await updateDoc(doc(db, 'users', uid), { 'syncVersions.recentSongs': syncVersion });
@@ -1130,6 +1173,7 @@ import {
   writeBatch,
   getDocs,
   getDocFromServer,
+  runTransaction,
   increment,
   deleteField,
   query as firestoreQuery
@@ -5464,6 +5508,15 @@ function App() {
     koreanLyrics: string;
     secondaryLyrics: string;
   };
+  const sameRecentSongDraft = (a: RecentSongEditDraft, b: RecentSongEditDraft): boolean =>
+    a.koreanTitle === b.koreanTitle &&
+    a.secondaryTitle === b.secondaryTitle &&
+    a.secondaryLanguage === b.secondaryLanguage &&
+    a.showKoreanTitleInput === b.showKoreanTitleInput &&
+    a.showSecondaryTitleInput === b.showSecondaryTitleInput &&
+    a.prompt === b.prompt &&
+    a.koreanLyrics === b.koreanLyrics &&
+    a.secondaryLyrics === b.secondaryLyrics;
   type RecentSongLocalVersionTarget = 'title' | `lyrics-${LanguageCode}`;
   type RecentSongLocalTitleVersion = {
     type: 'title';
@@ -5487,6 +5540,13 @@ function App() {
   const [isRecentSongEditOpen, setIsRecentSongEditOpen] = useState(false);
   const [recentSongInlineEditMode, setRecentSongInlineEditMode] = useState<RecentSongEditFocus | null>(null);
   const [recentSongEditDraft, setRecentSongEditDraft] = useState<RecentSongEditDraft | null>(null);
+  const recentSongEditOpenedRef = useRef<{
+    uid: string;
+    historyIndex: number;
+    songKey: string;
+    draft: RecentSongEditDraft;
+  } | null>(null);
+  const recentLyricEditorRef = useRef<{source:SongResult; lang:LanguageCode; visible:ReturnType<typeof resolveRecentLyricLocalView>['entry']; key:string} | null>(null);
   const [recentSongEditFocus, setRecentSongEditFocus] = useState<RecentSongEditFocus>('title');
   const [isSavingRecentSongEdit, setIsSavingRecentSongEdit] = useState(false);
   const [isTogglingCurrentStudioFavorite, setIsTogglingCurrentStudioFavorite] = useState(false);
@@ -7503,9 +7563,21 @@ function App() {
   const [isAddingLyricsLanguage, setIsAddingLyricsLanguage] = useState(false);
   const [lyricCardCues, setLyricCardCues] = useState({ko:true,foreign:true});
   const [addingLyricsLanguageTarget, setAddingLyricsLanguageTarget] = useState<LanguageCode | null>(null);
+  const [lyricsLanguageChange, setLyricsLanguageChange] = useState<{lang: LanguageCode; songKey: string} | null>(null);
+  const [replacingLyricsLanguage, setReplacingLyricsLanguage] = useState<LanguageCode | null>(null);
+  const lyricGenerationInFlight = useRef(false);
+  const [lyricGenerationSongKey, setLyricGenerationSongKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!lyricsLanguageChange) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setLyricsLanguageChange(null); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [lyricsLanguageChange]);
   const [recentSongRegeneratingTarget, setRecentSongRegeneratingTarget] = useState<string | null>(null);
   const [recentSongLocalVersionHistory, setRecentSongLocalVersionHistory] = useState<Record<string, RecentSongLocalVersionHistoryItem>>({});
   const recentSongLocalVersionHistoryRef = useRef<Record<string, RecentSongLocalVersionHistoryItem>>({});
+  const [, setLyricReadingCursors] = useState<Record<string,string>>({});
+  const lyricReadingCursorsRef = useRef<Record<string,string>>({});
 
   const pushStudioModalHistory = useCallback((modalName: string) => {
     if (typeof window === 'undefined') return;
@@ -11581,6 +11653,7 @@ const toggleCycleVariantSelection = (
         englishTitle: song.englishTitle ?? '',
         genre: resolvedGenre,
         lyrics: song.lyrics,
+        ...(song.lyricGenerationHistoryV1 ? { lyricGenerationHistoryV1: song.lyricGenerationHistoryV1 } : {}),
         prompt: song.prompt,
         appliedKeywords: song.appliedKeywords,
         userInput: song.userInput ?? (song.appliedKeywords as any)?.userInput ?? '',
@@ -12737,12 +12810,33 @@ const unlockAllFavorites = async () => {
       const cachedProfile = readUserProfileCache(user.uid);
       const remoteVersion = Number((cachedProfile as any)?.syncVersions?.recentSongs || 0);
       const localVersion = readRecentSongsLocalVersion(user.uid);
+      // Only the exact profile/doc pair already checked against Firestore may
+      // skip a repeated unchanged reentry; no canonical version is fabricated.
+      const checkedKey = `soridraw_recent_profile_checked_v1_${user.uid}`;
+      let verifiedProfileVersion = 0;
+      try {
+        if (localStorage.getItem(checkedKey) === `${remoteVersion}:${localVersion}`) {
+          verifiedProfileVersion = remoteVersion;
+        }
+      } catch {}
       const pendingSignalVersion = readRecentSongsPendingSignalVersion(user.uid);
       const acknowledgedSignalVersion = readRecentSongsAcknowledgedSignalVersion(user.uid);
-      const needsServerRead = needsRecentSongsServerRead({
-        hasLocalCache: Boolean(latestCache),
+      const retainedGapVersion = readRecentSongsRetainedDraftGap460(user.uid);
+      const unverifiedRetainedGap = needsRecentSongsRetainedDraftGapRead460(
+        retainedGapVersion,
+        readRecentSongsVerifiedRetainedDraftGap460(user.uid),
+      );
+      // An empty local snapshot after logout is NOT proof the account's
+      // canonical recent-song collection is empty. Validate it exactly once
+      // after fresh authentication; avoid repeated reads for a server-verified
+      // legitimately empty account in the same signed-in session.
+      const hasVerifiedVisibleCache = Boolean(latestCache?.history?.length)
+        || Boolean(latestCache && recentSongsSessionVerifiedUids.has(user.uid));
+      const needsServerRead = hasRecentSongsCacheRecoveryFence(user.uid) || unverifiedRetainedGap || needsRecentSongsServerRead({
+        hasLocalCache: hasVerifiedVisibleCache,
         profileVersion: remoteVersion,
         localDocumentVersion: localVersion,
+        verifiedProfileVersion,
         pendingSignalVersion,
         acknowledgedSignalVersion,
       });
@@ -12754,21 +12848,53 @@ const unlockAllFavorites = async () => {
       }
       // In-flight local mutations and locally saved text edits must never be
       // overwritten by an older remote snapshot.
-      if (recentSongsSaveInFlightRef.current > 0 || recentSongTextWritePendingRef.current?.uid === user.uid || hasRecentSongTextPendingMarker(user.uid)) return;
+      // A stale text-edit marker without any surviving primary cache is not
+      // a draft to protect. It must not permanently block the canonical
+      // read after login; the UID's backup remains untouched.
+      if (recentSongsSaveInFlightRef.current > 0 || shouldDeferRecentSongsServerReadForPendingText({
+        hasPendingMarker: hasRecentSongTextPendingMarker(user.uid),
+        cachedSongCount: latestCache?.history?.length || 0,
+        pendingInMemorySongCount: recentSongTextWritePendingRef.current?.uid === user.uid
+          ? recentSongTextWritePendingRef.current.songs.length : 0,
+      })) return;
       if (recentSongsSessionReadInFlightUids.has(user.uid)) return;
       recentSongsSessionReadInFlightUids.add(user.uid);
       const recentReadMutationEpoch = readRecentSongsMutationEpoch(user.uid);
       const readSignalVersion = pendingSignalVersion;
+      const retainedGapAtRead = unverifiedRetainedGap ? retainedGapVersion : 0;
 
       void getDocFromServer(ref)
         .then((snap) => {
           if (cancelledRecentSongsRead || snap.metadata.fromCache) return;
           if (recentReadMutationEpoch !== readRecentSongsMutationEpoch(user.uid)) return;
-          if (recentSongsSaveInFlightRef.current > 0 || recentSongTextWritePendingRef.current?.uid === user.uid || hasRecentSongTextPendingMarker(user.uid)) return;
+          const currentCache = loadRecentSongsCache(user.uid);
+          if (recentSongsSaveInFlightRef.current > 0 || shouldDeferRecentSongsServerReadForPendingText({
+            hasPendingMarker: hasRecentSongTextPendingMarker(user.uid),
+            cachedSongCount: currentCache?.history?.length || 0,
+            pendingInMemorySongCount: recentSongTextWritePendingRef.current?.uid === user.uid
+              ? recentSongTextWritePendingRef.current.songs.length : 0,
+          })) return;
 
           const firestoreSongs = snap.exists() ? normalizeRecentSongList(snap.data().songs || []) : [];
           const documentVersion = Number(snap.exists() ? (snap.data() as any)?.syncVersion || 0 : 0);
-          const currentCache = loadRecentSongsCache(user.uid);
+          // app520: a missing canonical document must not erase the only
+          // UID-scoped local backup left by an older logout-cache regression.
+          // A real existing empty document is an intentional empty state and
+          // must NOT revive stale backup songs. This is local display/cache
+          // recovery only: never recreate or modify Firestore on login.
+          if (!snap.exists() && !currentCache?.history?.length) {
+            const localBackup = loadRecentSongsBackup(user.uid);
+            if (localBackup.length > 0 && auth.currentUser?.uid === user.uid) {
+              const cachedBackup = saveRecentSongsCache(user.uid, {
+                history: localBackup,
+                historyIndex: 0,
+                latestGenerationBatchId: (localBackup[0]?.appliedKeywords as any)?.generationBatchId || null,
+              });
+              applyRecentSongsState(localBackup, { preferredIndex: 0 });
+              recentSongsReadyToCacheRef.current = cachedBackup;
+              return;
+            }
+          }
           const confirmedSongIds = new Set(firestoreSongs.map((song) => getLiveSoridrawSongId(song)).filter(Boolean));
           const legacyUnconfirmedSong = (currentCache?.history || []).some((song: any) => {
             const songId = getLiveSoridrawSongId(song);
@@ -12791,7 +12917,15 @@ const unlockAllFavorites = async () => {
             console.warn('Unconfirmed recent song preserved locally; server is still missing it.');
             return;
           }
-          acknowledgeRecentGeneratedSongs(user.uid, firestoreSongs);
+          const protectedRecent453 = protectRecentCanonicalSnapshotFromPreview453(
+            firestoreSongs,
+            currentCache?.history || [],
+            getLiveSoridrawSongId,
+          );
+          const visibleServerHistory453 = protectedRecent453.songs;
+          if (!protectedRecent453.hasUnsettledPreview) {
+            acknowledgeRecentGeneratedSongs(user.uid, firestoreSongs);
+          }
           // A PC-generated song can be visible locally before its background
           // save reaches Firestore. Preserve it if there is no canonical doc.
           if (!snap.exists() && Array.isArray(currentCache?.history) && currentCache.history.length > 0) {
@@ -12804,18 +12938,41 @@ const unlockAllFavorites = async () => {
           const nextIndex = firestoreSongs.length ? preferredIndex : -1;
           const latestBatchId = (firestoreSongs[0]?.appliedKeywords as any)?.generationBatchId || null;
           const cachedSuccessfully = saveRecentSongsCache(user.uid, {
-            history: firestoreSongs,
+            history: visibleServerHistory453,
             historyIndex: nextIndex,
             latestGenerationBatchId: latestBatchId,
           });
 
-          if (documentVersion > 0) writeRecentSongsLocalVersion(user.uid, documentVersion);
+          // Canonical document revision is verified by this read even if a separate
+          // RTDB text preview has not settled. Keep its draft marker independent.
+          if (cachedSuccessfully && documentVersion > 0) {
+            // Server revision is proven only after durable cache persistence.
+            // If storage failed, leave prior revision/gap for safe next visit.
+            writeRecentSongsLocalVersion(user.uid, documentVersion);
+          }
+          // The profile hint may stay ahead of the real document on older
+          // clients. The same checked pair needs no second billed read.
+          if (cachedSuccessfully && snap.exists()
+            && remoteVersion > readRecentSongsLocalVersion(user.uid)) {
+            try {
+              localStorage.setItem(checkedKey,
+                `${remoteVersion}:${readRecentSongsLocalVersion(user.uid)}`);
+            } catch {}
+          }
           markCacheDiagnostic('recentSongs', 'SYNC', 1, 0);
           preserveHistoryIndexOnNextSnapshotRef.current = null;
-          applyRecentSongsState(firestoreSongs, { preferredIndex: nextIndex, latestBatchId });
+          applyRecentSongsState(visibleServerHistory453, { preferredIndex: nextIndex, latestBatchId });
+          // The one canonical aggregate read has recovered all *settled*
+          // earlier songs that may be obscured by the retained draft. This is
+          // NOT an ACK of the draft itself or a 150s commit.
+          if (cachedSuccessfully && retainedGapAtRead > 0) {
+            verifyRecentSongsRetainedDraftGap460(user.uid, retainedGapAtRead);
+          }
           recentSongsReadyToCacheRef.current = true;
           recentSongsSessionVerifiedUids.add(user.uid);
 
+          // Only confirmed-change pending signals are acknowledged here. The
+          // retained edit-preview has its own gap token and is never ACKed.
           if (cachedSuccessfully && readSignalVersion > 0) {
             acknowledgeRecentSongsSignalVersion(user.uid, readSignalVersion);
           }
@@ -12849,12 +13006,16 @@ const unlockAllFavorites = async () => {
         });
     };
 
-    const applyRecentSongSignalItem = (itemJson: string): { applied: boolean; partial: boolean } => {
-      if (!itemJson) return { applied: false, partial: false };
+    const applyRecentSongSignalItem = (itemJson: string): {
+      applied: boolean;
+      cachedSuccessfully: boolean;
+      partial: boolean;
+    } => {
+      if (!itemJson) return { applied: false, cachedSuccessfully: false, partial: false };
       let incoming: any = null;
       try { incoming = JSON.parse(itemJson); } catch {}
       if (!incoming || incoming.__recentSongSync !== true || Array.isArray(incoming)) {
-        return { applied: false, partial: false };
+        return { applied: false, cachedSuccessfully: false, partial: false };
       }
 
       const localPending = recentSongTextWritePendingRef.current;
@@ -12866,19 +13027,28 @@ const unlockAllFavorites = async () => {
         // Preserve the newest local draft/outbox. Remote preview/canonical state
         // can reconcile after this pending local edit commits; it must not replace
         // the durable cache that crash recovery depends on.
-        return { applied: false, partial: incoming.__recentSongPartial === true };
+        return { applied: false, cachedSuccessfully: false, partial: incoming.__recentSongPartial === true };
       }
 
       const currentHistory = historyRef.current;
       const targetIndex = currentHistory.findIndex((song) => isSameRecentSongSyncItem(song, incoming));
-      if (targetIndex < 0) return { applied: false, partial: incoming.__recentSongPartial === true };
+      if (targetIndex < 0) return { applied: false, cachedSuccessfully: false, partial: incoming.__recentSongPartial === true };
 
       const currentSong = currentHistory[targetIndex] as any;
+      if (incoming.__recentSongHistoryIncomplete === true && incoming.__recentSongEditPreview !== true) return { applied:false,cachedSuccessfully:false,partial:true };
+      if (incoming.lyricGenerationHistoryV1 && Number(incoming.appliedKeywords?.editedInStudioAt || 0) < Number(currentSong.appliedKeywords?.editedInStudioAt || 0)) return {applied:false,cachedSuccessfully:false,partial:true};
       const incomingApplied = incoming.appliedKeywords && typeof incoming.appliedKeywords === 'object'
         ? incoming.appliedKeywords as Record<string, any>
         : null;
-      let mergedAppliedKeywords = incomingApplied
-        ? { ...(currentSong.appliedKeywords || {}), ...incomingApplied }
+      const safeIncomingApplied = incoming.__recentSongEditPreview === true
+        ? pickRecentSongLiveAppliedKeywords457(incomingApplied)
+        : incomingApplied;
+      let mergedAppliedKeywords = safeIncomingApplied
+        ? { ...(currentSong.appliedKeywords || {}), ...safeIncomingApplied,
+            ...(safeIncomingApplied.lyricsByLanguage ? {
+              lyricsByLanguage: { ...(currentSong.appliedKeywords?.lyricsByLanguage || {}), ...safeIncomingApplied.lyricsByLanguage },
+            } : {}),
+          }
         : currentSong.appliedKeywords;
 
       if (
@@ -12921,19 +13091,35 @@ const unlockAllFavorites = async () => {
         };
       }
 
+      const safeIncoming = incoming.__recentSongEditPreview === true
+        ? pickRecentSongLiveTextPreview457(incoming)
+        : incoming;
       const merged = normalizeFavoriteTitleFields({
         ...currentSong,
-        ...incoming,
-        lyrics: incoming.lyrics && typeof incoming.lyrics === 'object'
-          ? { ...(currentSong.lyrics || {}), ...(incoming.lyrics || {}) }
+        // A live text draft cannot edit saved-heart, public/lock state or
+        // media identity. Those only change through their canonical domains.
+        ...safeIncoming,
+        lyrics: safeIncoming.lyrics && typeof safeIncoming.lyrics === 'object'
+          ? { ...(currentSong.lyrics || {}), ...(safeIncoming.lyrics || {}) }
           : currentSong.lyrics,
         appliedKeywords: mergedAppliedKeywords,
       } as SongResult) as SongResult;
+      // A settled canonical changed-item signal clears the transient draft
+      // marker. A live edit-preview retains it until canonical has caught up.
+      if (incoming.__recentSongEditPreview !== true && incoming.__recentSongPartial !== true) {
+        delete (merged as any).__recentSongEditPreview;
+      }
+      if (incoming.lyricGenerationHistoryV1) {
+        try { merged.lyricGenerationHistoryV1 = mergeRecentLyricHistory(currentSong.lyricGenerationHistoryV1,incoming.lyricGenerationHistoryV1); }
+        catch { return {applied:false,cachedSuccessfully:false,partial:true}; }
+      }
+      if (incoming.__recentSongHistoryIncomplete === true) (merged as any).__recentSongHistoryIncomplete = true;
+      else if (incoming.lyricGenerationHistoryV1) delete (merged as any).__recentSongHistoryIncomplete;
       const nextHistory = currentHistory.map((song, index) => index === targetIndex ? merged : song);
       historyRef.current = nextHistory;
       setHistory(nextHistory);
       recentSongsReadyToCacheRef.current = true;
-      saveRecentSongsCache(user.uid, {
+      const cachedSuccessfully = saveRecentSongsCache(user.uid, {
         history: nextHistory,
         historyIndex: historyIndexRef.current,
         latestGenerationBatchId: (nextHistory[0]?.appliedKeywords as any)?.generationBatchId || latestGenerationBatchId || null,
@@ -12943,7 +13129,8 @@ const unlockAllFavorites = async () => {
         setResult(merged);
       }
       markCacheDiagnostic('recentSongs', 'SYNC', 0, 0);
-      return { applied: true, partial: incoming.__recentSongPartial === true };
+      // Paint live UI regardless; only a durable local cache write may ACK.
+      return { applied: true, cachedSuccessfully, partial: incoming.__recentSongPartial === true };
     };
 
     const handleRecentSongsVersionSignal = (event: Event) => {
@@ -12951,6 +13138,7 @@ const unlockAllFavorites = async () => {
         uid?: string;
         version?: number;
         resumeAfterRead?: boolean;
+        initialRetained?: boolean;
         originDeviceId?: string;
         operation?: string;
         itemJson?: string;
@@ -12965,15 +13153,36 @@ const unlockAllFavorites = async () => {
       const itemResult = applyRecentSongSignalItem(String(detail.itemJson || ''));
 
       if (isEditPreview) {
-        // Preview is RTDB-only by design. Whether the item was applied, missing
-        // from this device, or fenced by a newer local draft, it must never fall
-        // through to the canonical Firestore aggregate read path.
+        // A live preview remains RTDB-only. An initial retained preview, however,
+        // may conceal older canonical changes on another device because RTDB
+        // retains only its latest row. The 451 gate reads a canonical snapshot
+        // only when that initial changed signal has not yet been ACKed. Existing
+        // local drafts/outbox still outrank older server data.
+        // Live text stays RTDB-only. A *new* first retained draft may hide
+        // older settled edits to other songs on an offline device; verify that
+        // gap at most once using the existing guarded canonical aggregate read.
+        if (detail.initialRetained === true
+          && needsRecentSongsRetainedDraftGapRead460(
+            readRecentSongsRetainedDraftGap460(user.uid),
+            readRecentSongsVerifiedRetainedDraftGap460(user.uid),
+          )) {
+          runRecentSongsServerSyncIfNeeded();
+        }
         return;
       }
 
-      if (itemResult.applied && !itemResult.partial && Number.isFinite(signaledVersion) && signaledVersion > 0) {
-        // A canonical recent-song mutation carried the changed item itself, so
-        // the receiving device can acknowledge it without rereading the aggregate
+      if (!hasRecentSongsCacheRecoveryFence(user.uid) && canAcknowledgeRecentSongsInlineSignal({
+        itemApplied: itemResult.applied,
+        itemPersisted: itemResult.cachedSuccessfully,
+        itemPartial: itemResult.partial,
+        signalVersion: signaledVersion,
+        initialRetained: detail.initialRetained === true,
+      })) {
+        // Only a live, non-retained canonical change can be acknowledged by
+        // the exact changed-item update. The first retained change may hide
+        // older songs missed while this device was closed; in that case read the
+        // canonical aggregate once, without clearing local unconfirmed edits.
+        // The receiving device can acknowledge a live edit without rereading the aggregate
         // user_recent_songs document.
         writeRecentSongsLocalVersion(user.uid, signaledVersion);
         acknowledgeRecentSongsSignalVersion(user.uid, signaledVersion);
@@ -13001,8 +13210,93 @@ const unlockAllFavorites = async () => {
     };
   }, [user, location.pathname]);
 
+  // Only a prior real generation that did not reach Firestore is eligible
+  // for bounded recovery. Healthy caches and route re-entry make zero requests.
+  // Do not erase/replace the only local copy when the provenance is uncertain.
   useEffect(() => {
-    if (!user || !recentSongsReadyToCacheRef.current) return;
+    const uid = String(user?.uid || '').trim();
+    if (!uid || location.pathname !== '/studio') return;
+    if (recentUnconfirmedRecoveryAttemptedUids436.has(uid)) return;
+    const unconfirmedIds = readRecentUnconfirmedGeneratedIds(uid);
+    if (!unconfirmedIds.length) return;
+    const localCache = loadRecentSongsCache(uid);
+    if (!localCache?.history?.length) return;
+    const presentIds = new Set(localCache.history.map((song) => getLiveSoridrawSongId(song)).filter(Boolean));
+    if (!unconfirmedIds.some((id) => presentIds.has(id))) return;
+    if (recentSongsSaveInFlightRef.current > 0
+      || recentSongTextWritePendingRef.current?.uid === uid
+      || hasRecentSongTextPendingMarker(uid)) return;
+    const mutationEpoch = readRecentSongsMutationEpoch(uid);
+    recentUnconfirmedRecoveryAttemptedUids436.add(uid);
+    const recentRef = doc(db, 'user_recent_songs', uid);
+
+    void runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(recentRef);
+      if (!snapshot.exists()) return null; // missing document might be an explicit clear
+      if (mutationEpoch !== readRecentSongsMutationEpoch(uid)
+        || recentSongsSaveInFlightRef.current > 0
+        || hasRecentSongTextPendingMarker(uid)) return null;
+      const actualCache = loadRecentSongsCache(uid);
+      if (!actualCache?.history?.length) return null;
+      const canonical = normalizeRecentSongList(snapshot.data()?.songs || []);
+      const canonicalVersion = Number(snapshot.data()?.syncVersion || 0);
+      const plan = planRecentUnconfirmedRecovery436(
+        canonical, actualCache.history, readRecentUnconfirmedGeneratedIds(uid),
+        canonicalVersion, getLiveSoridrawSongId,
+      );
+      if (!plan) return null;
+      const syncVersion = Math.max(Date.now(), canonicalVersion + 1);
+      transaction.set(recentRef, sanitizeForFirestore({ songs: plan.songs, syncVersion }), { merge: true });
+      return { ...plan, syncVersion };
+    }).then(async (recovered) => {
+      if (!recovered) return;
+      // Canonical transaction has committed. Only now acknowledge original
+      // generated IDs, then send the normal single changed-domain signal.
+      acknowledgeRecentGeneratedSongs(uid, recovered.songs);
+      if (!hasRecentSongsCacheRecoveryFence(uid)) writeRecentSongsLocalVersion(uid, recovered.syncVersion);
+      await runV1MutationBoundary({
+        domain: 'recent', operation: 'save-batch', uid,
+        affectedCount: recovered.recovered.length,
+        mirrorTargets: buildRecentMirrorTargets(recovered.recovered, 'upsert'),
+      }, Promise.resolve(recovered.syncVersion));
+      if (auth.currentUser?.uid !== uid) return;
+      try {
+        await updateDoc(doc(db, 'users', uid), { 'syncVersions.recentSongs': recovered.syncVersion });
+        const profile = readUserProfileCache(uid);
+        if (profile) writeUserProfileCache(uid, {
+          ...profile, syncVersions: { ...(profile.syncVersions || {}), recentSongs: recovered.syncVersion },
+        });
+      } catch (error) {
+        console.warn('Recovered recent song, but profile version announcement needs retry.', error);
+      }
+      if (mutationEpoch !== readRecentSongsMutationEpoch(uid)
+        || recentSongTextWritePendingRef.current?.uid === uid) return;
+      const currentLocal = loadRecentSongsCache(uid);
+      if (!currentLocal) return;
+      const newerUnconfirmed = readRecentUnconfirmedGeneratedIds(uid);
+      if (newerUnconfirmed.length > 0) return;
+      const visible = normalizeRecentSongList(recovered.songs);
+      const cached = saveRecentSongsCache(uid, {
+        history: visible,
+        historyIndex: currentLocal.historyIndex,
+        latestGenerationBatchId: currentLocal.latestGenerationBatchId,
+      });
+      if (cached) {
+        recentSongsReadyToCacheRef.current = true;
+        applyRecentSongsState(visible, {
+          preferredIndex: currentLocal.historyIndex,
+          latestBatchId: currentLocal.latestGenerationBatchId,
+        });
+      }
+    }).catch((error) => {
+      // The generated row stays in its UID-local cache and durable marker;
+      // a later app session may retry. No polling, forced purge, or bulk write.
+      console.warn('Only-copy recent generation recovery deferred.', error);
+    });
+  }, [user?.uid, location.pathname]);
+
+  useEffect(() => {
+    if (!user || !recentSongsReadyToCacheRef.current || auth.currentUser?.uid !== user.uid) return;
     saveRecentSongsCache(user.uid, {
       history,
       historyIndex,
@@ -15121,6 +15415,7 @@ ${normalizePromptForDisplay(result.prompt)}
       ...languageOrder,
     ].filter((lang, index, arr) => arr.indexOf(lang) === index) as LanguageCode[];
 
+    if (song?.lyricGenerationHistoryV1 && stored.length) return stored.filter(lang => Boolean(map[lang]?.trim())).slice(0,2);
     return ordered.filter((lang) => Boolean(map[lang]?.trim())).slice(0, 2);
   };
 
@@ -15197,6 +15492,85 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
 
+  const lyricHistoryLane = (song: SongResult, lang: LanguageCode): LyricHistoryLane => {
+    const active = getDisplayLyricLanguages(song);
+    return lang === 'ko' ? 'ko' : (!active.includes('ko') && active.length === 2 && active[1] === lang ? 'secondForeign' : 'foreign');
+  };
+  const lyricHistoryEntry = (song: SongResult, lang: LanguageCode, at: number): LyricHistoryEntry | null => {
+    const text = getLyricsByLanguage(song, lang);
+    if (!text) return null;
+    const title = getTitleLanguageMap(song)[lang] || (lang === 'ko' ? song.koreanTitle : song.englishTitle) || '';
+    return { id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : at + '-' + Math.random().toString(36).slice(2), at, lang, text, title };
+  };
+  const readLyricLane = (song: SongResult, lang: LanguageCode) => {
+    if ((song as any).__recentSongHistoryIncomplete === true) return undefined;
+    try { return readRecentLyricHistory(song.lyricGenerationHistoryV1)[lyricHistoryLane(song,lang)]; }
+    catch { return undefined; }
+  };
+  const withLyricHistory = (before: SongResult, after: SongResult, oldLang: LanguageCode | null, newLang: LanguageCode): SongResult => {
+    const at = Math.max(Date.now(), Number((before.appliedKeywords as any)?.editedInStudioAt || 0)+1);
+    const lane = oldLang ? lyricHistoryLane(before,oldLang) : lyricHistoryLane(after,newLang);
+    const item = lyricHistoryEntry(after,newLang,at);
+    if (!item) throw new Error('empty-lyric-version');
+    const history = appendRecentLyricVersion(before.lyricGenerationHistoryV1,lane,
+      oldLang ? lyricHistoryEntry(before,oldLang,Math.min(at-1,Number((before.appliedKeywords as any)?.editedInStudioAt || before.updatedAt || before.createdAt || 0))) : null,item);
+    const next = { ...after, lyricGenerationHistoryV1: history, updatedAt: at, appliedKeywords: { ...after.appliedKeywords, editedInStudioAt: at } } as SongResult;
+    const rows = historyRef.current.map((row,index) => index === historyIndexRef.current ? next : row);
+    assertRecentLyricHistoryBudget(history,rows);
+    return next;
+  };
+  const selectLyricHistoryVersion = (song: SongResult, oldLang: LanguageCode, entry: LyricHistoryEntry, history: LyricHistoryV1): SongResult => {
+    const lang = entry.lang as LanguageCode;
+    const languages = getDisplayLyricLanguages(song).map(x => x === oldLang ? lang : x);
+    if (new Set(languages).size !== languages.length) throw new Error('lyric-version-language-conflict');
+    const lyrics = getLyricsLanguageMap(song), titles = getTitleLanguageMap(song);
+    lyrics[lang] = entry.text;
+    if (entry.title) titles[lang] = entry.title;
+    const primary = languages.includes('ko') ? 'ko' : languages[0];
+    const secondary = (languages.find(x => x !== primary) || (primary !== 'ko' ? primary : ((song.appliedKeywords as any)?.secondaryLanguage || 'en'))) as LanguageCode;
+    const at = Math.max(Date.now(),Number((song.appliedKeywords as any)?.editedInStudioAt || 0)+1);
+    return { ...song, lyricGenerationHistoryV1: history, updatedAt: at,
+      koreanTitle: primary === 'ko' || languages.length > 1 ? (titles[primary] || song.koreanTitle || '') : '',
+      englishTitle: languages.includes(secondary) ? (titles[secondary] || '') : '',
+      lyrics: { korean: primary === 'ko' || languages.length > 1 ? (lyrics[primary] || '') : '', english: languages.includes(secondary) ? (lyrics[secondary] || '') : '' },
+      appliedKeywords: { ...song.appliedKeywords, lyricLanguages: languages, titleLanguages: languages,
+        secondaryLanguage: secondary, lyricsByLanguage: lyrics, titlesByLanguage: titles, editedInStudioAt: at } as any,
+    };
+  };
+  const ensureLyricGenerationCapacity = (song: SongResult) => {
+    if ((song as any).__recentSongHistoryIncomplete === true) throw new Error('recent-lyric-history-syncing');
+    if (recentLyricBytes(song.lyricGenerationHistoryV1) > 40000 || recentLyricBytes(historyRef.current) > 780000)
+      throw new Error('recent-lyric-history-capacity');
+  };
+  const prepareLyricEdit = async (song: SongResult) => {
+    const pending = recentSongTextWritePendingRef.current;
+    if (pending?.syncItem && buildRecentSongSyncKey(pending.syncItem) !== buildRecentSongSyncKey(song)) {
+      await flushRecentSongTextWrite();
+      if (recentSongTextWritePendingRef.current) throw new Error('recent-lyric-pending-other-song');
+    }
+  };
+  const latestLyricEditTarget = (source: SongResult, sourceUid: string): SongResult => {
+    const current = historyRef.current[historyIndexRef.current];
+    if (!current || String(auth.currentUser?.uid || '') !== sourceUid || buildRecentSongSyncKey(current) !== buildRecentSongSyncKey(source)
+      || JSON.stringify(current.lyrics) !== JSON.stringify(source.lyrics)
+      || JSON.stringify(current.appliedKeywords?.lyricLanguages) !== JSON.stringify(source.appliedKeywords?.lyricLanguages)
+      || JSON.stringify(current.lyricGenerationHistoryV1) !== JSON.stringify(source.lyricGenerationHistoryV1)
+      || current.koreanTitle !== source.koreanTitle || current.englishTitle !== source.englishTitle)
+      throw new Error('recent-lyric-song-changed');
+    return current;
+  };
+  const lyricGenerationFailureMessage = (error: unknown, fallback: string) => {
+    const message = error instanceof Error ? error.message : '';
+    if (message.includes('history-capacity')) return '가사 이력 저장 한도에 도달했습니다. 기존 가사는 유지됩니다.';
+    if (message.includes('local-capacity')) return '브라우저에 새 가사를 저장하지 못했습니다. 기존 가사는 유지됩니다.';
+    if (message.includes('exact-save-failed')) return '새 가사의 서버 저장이 완료되지 않았습니다. 기존 가사는 유지됩니다.';
+    if (message.includes('empty-regenerated-lyrics') || message.includes('empty-translated-lyrics') || message.includes('empty-lyric-version')) return '새 가사를 받지 못했습니다. 기존 가사는 유지됩니다.';
+    if (message.includes('history-syncing')) return '다른 기기의 가사 이력을 동기화하는 중입니다.';
+    if (message.includes('pending-other-song')) return '이전 곡의 저장이 완료되지 않았습니다. 다시 시도해주세요.';
+    if (message.includes('song-changed')) return '곡 상태가 변경되었습니다. 다시 시도해주세요.';
+    if (message.includes('language-conflict')) return '다른 가사 카드에서 이미 사용하는 언어입니다.';
+    return fallback;
+  };
   const getRecentSongStableLocalVersionBaseKey = (song: SongResult | null | undefined): string => {
     if (!song) return 'empty-song';
     const applied = (song.appliedKeywords || {}) as any;
@@ -15347,8 +15721,35 @@ ${normalizePromptForDisplay(result.prompt)}
     });
   };
 
+  const readLocalLyricView = (song: SongResult, lang: LanguageCode) => {
+    const key = recentLyricCursorKey(String(user?.uid || ''),buildRecentSongSyncKey(song),lyricHistoryLane(song,lang));
+    const current = {lang,text:getLyricsByLanguage(song,lang),title:getTitleLanguageMap(song)[lang] || (lang === 'ko' ? song.koreanTitle : song.englishTitle) || ''};
+    // State subscribes the render; the ref captures the latest click immediately.
+    return {key,...resolveRecentLyricLocalView(readLyricLane(song,lang),current,lyricReadingCursorsRef.current[key])};
+  };
+  const setLocalLyricCursor = (key:string, cursor:string|null) => {
+    const next = {...lyricReadingCursorsRef.current};
+    if (cursor === null) delete next[key]; else next[key] = cursor;
+    // At most 30 local reading positions; no song payload or shared state.
+    const bounded = Object.fromEntries(Object.entries(next).slice(-30));
+    lyricReadingCursorsRef.current = bounded;
+    setLyricReadingCursors(bounded);
+  };
+  const studioLyricLanguageChoiceBlocked = (song: SongResult, slot: LanguageCode, target: LanguageCode, fromPicker = true, busy = false) => {
+    const otherLanguages = getDisplayLyricLanguages(song).filter(lang => lang !== slot).flatMap(lang => [lang,readLocalLyricView(song,lang).entry.lang]);
+    return isLyricLanguageChoiceBlocked(target,fromPicker ? readLocalLyricView(song,slot).entry.lang : undefined,otherLanguages,busy);
+  };
+  const captureStudioKoreanSource = (song: SongResult) =>
+    captureDisplayedKoreanLyric(getDisplayLyricLanguages(song).includes('ko') ? readLocalLyricView(song,'ko') : undefined);
   const getRecentSongLocalVersionMeta = (song: SongResult | null | undefined, target: RecentSongLocalVersionTarget) => {
     const key = getRecentSongLocalVersionKey(song, target);
+    if (song && target !== 'title') {
+      const lang = target.replace(/^lyrics-/, '') as LanguageCode;
+      const view = readLocalLyricView(song,lang);
+      const total = view.entries.length;
+      const index = view.index;
+      return { key, total, index, canPrev: total > 1 && index > 0, canNext: total > 1 && index >= 0 && index < total-1 };
+    }
     const item = recentSongLocalVersionHistory[key];
     const total = item?.values?.length || 0;
     const index = item?.index ?? -1;
@@ -15361,10 +15762,22 @@ ${normalizePromptForDisplay(result.prompt)}
     };
   };
 
-  const handleNavigateRecentSongLocalVersion = (target: RecentSongLocalVersionTarget, direction: 'prev' | 'next') => {
+  const handleNavigateRecentSongLocalVersion = async (target: RecentSongLocalVersionTarget, direction: 'prev' | 'next') => {
     const activeSong = resultRef.current;
-    if (!activeSong) return;
+    if (!activeSong || isRecentSongEditOpen || recentSongInlineEditMode) return;
+    if (target !== 'title') {
+      if (!user?.uid || (activeSong as any).__recentSongHistoryIncomplete === true) return;
+      const lang = target.replace(/^lyrics-/, '') as LanguageCode;
+      const key = recentLyricCursorKey(user.uid,buildRecentSongSyncKey(activeSong),lyricHistoryLane(activeSong,lang));
+      const current = {lang,text:getLyricsByLanguage(activeSong,lang),title:getTitleLanguageMap(activeSong)[lang] || (lang === 'ko' ? activeSong.koreanTitle : activeSong.englishTitle) || ''};
+      const view = resolveRecentLyricLocalView(readLyricLane(activeSong,lang),current,lyricReadingCursorsRef.current[key]);
+      const step = stepRecentLyricLocalView(view,direction);
+      if (step) setLocalLyricCursor(key,step.cursor);
+      return;
+    }
 
+    // Title selection still mutates the current result; lyric browsing above does not.
+    if (lyricGenerationInFlight.current) return;
     const key = getRecentSongLocalVersionKey(activeSong, target);
     const item = recentSongLocalVersionHistoryRef.current[key] || recentSongLocalVersionHistory[key];
     if (!item || item.values.length <= 1) return;
@@ -15397,6 +15810,36 @@ ${normalizePromptForDisplay(result.prompt)}
         index: nextIndex,
       },
     }));
+  };
+
+  // A real edit creates a new history entry; browsing alone never applies a version.
+  const saveDisplayedLyricEdit = async (editor:NonNullable<typeof recentLyricEditorRef.current>, text:string) => {
+    const uid = String(user?.uid || '');
+    if (!uid || lyricGenerationInFlight.current || !text.trim()) throw new Error('recent-lyric-invalid-edit');
+    const source = editor.source;
+    lyricGenerationInFlight.current = true;
+    try {
+      await prepareLyricEdit(source);
+      const latest = latestLyricEditTarget(source,uid);
+      ensureLyricGenerationCapacity(latest);
+      const laneKey = lyricHistoryLane(latest,editor.lang);
+      const at = Math.max(Date.now(),Number((latest.appliedKeywords as any)?.editedInStudioAt || 0)+1);
+      const entry:LyricHistoryEntry = { id:typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : at+'-'+Math.random().toString(36).slice(2), at, lang:editor.visible.lang,text:text.trim(),title:editor.visible.title };
+      const archive = appendRecentLyricVersion(latest.lyricGenerationHistoryV1,laneKey,lyricHistoryEntry(latest,editor.lang,Math.min(at-1,Number(latest.updatedAt || latest.createdAt || 0))),entry);
+      const nextSong = selectLyricHistoryVersion(latest,editor.lang,entry,archive);
+      const nextHistory = historyRef.current.map((song,index)=>index===historyIndexRef.current?nextSong:song);
+      assertRecentLyricHistoryBudget(archive,nextHistory);
+      const serverSave = persistLyricHistoryLocallyOrExactly(latest,nextSong,uid,'add-lyrics-language');
+      if (serverSave) await serverSave;
+      else {
+        resultRef.current=nextSong;historyRef.current=nextHistory;
+        setResult(nextSong);setHistory(nextHistory);
+        preserveHistoryIndexOnNextSnapshotRef.current=historyIndexRef.current;
+        recentSongsReadyToCacheRef.current=true;
+        queueRecentSongTextWrite(uid,nextHistory,'add-lyrics-language',buildRecentMirrorTargets([nextSong],'upsert'));
+      }
+      setLocalLyricCursor(editor.key,null);
+    } finally { lyricGenerationInFlight.current=false; }
   };
 
   const buildSongRegenerationPayload = (song: SongResult, geminiApiKey: string) => {
@@ -15476,12 +15919,16 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
   const recentSongTextWriteTimerRef = useRef<number | null>(null);
-  const recentSongTextWritePendingRef = useRef<{ uid: string; songs: any[]; operation: 'regenerate' | 'edit' | 'pre-favorite-edit'; mirrorTargets?: V1MutationMirrorTarget[]; mutationEpoch: number; syncItem?: any } | null>(null);
+  const recentSongTextWritePendingRef = useRef<{ uid: string; songs: any[]; operation: 'regenerate' | 'edit' | 'pre-favorite-edit' | 'add-lyrics-language'; mirrorTargets?: V1MutationMirrorTarget[]; mutationEpoch: number; syncItem?: any } | null>(null);
 
+  // Explicit flushes and the trailing timer must share one canonical write.
+  const recentSongTextFlushInFlightRef = useRef<Promise<void> | null>(null);
   const flushRecentSongTextWrite = useCallback(async () => {
+    if (recentSongTextFlushInFlightRef.current) return recentSongTextFlushInFlightRef.current;
     const pending = recentSongTextWritePendingRef.current;
     if (!pending?.uid || !Array.isArray(pending.songs)) return;
 
+    const task = (async () => {
     if (recentSongTextWriteTimerRef.current !== null) {
       window.clearTimeout(recentSongTextWriteTimerRef.current);
       recentSongTextWriteTimerRef.current = null;
@@ -15501,10 +15948,31 @@ ${normalizePromptForDisplay(result.prompt)}
         return;
       }
       const ref = doc(db, "user_recent_songs", pending.uid);
+      const signalItem = pending.syncItem?.lyricGenerationHistoryV1 ? { ...pending.syncItem } : pending.syncItem;
+      let committedRow: any = null;
       const persistedVersion = await runV1MutationBoundary(
-        { domain: 'recent', operation: pending.operation, uid: pending.uid, affectedCount: 1, mirrorTargets: pending.mirrorTargets, syncItem: pending.syncItem },
-        persistRecentSongsDocument(ref, pending.songs, pending.mutationEpoch),
+        { domain: 'recent', operation: pending.operation, uid: pending.uid, affectedCount: 1, mirrorTargets: pending.mirrorTargets, syncItem: signalItem },
+        pending.syncItem?.lyricGenerationHistoryV1
+          ? persistRecentSongsDocument(ref, pending.songs, pending.mutationEpoch, pending.syncItem, row => {
+              committedRow = row;
+              for (const key of Object.keys(signalItem)) delete signalItem[key];
+              Object.assign(signalItem,row);
+            })
+          : persistRecentSongsDocument(ref, pending.songs, pending.mutationEpoch, pending.syncItem),
       );
+      if (persistedVersion && committedRow && recentSongTextWritePendingRef.current === pending && auth.currentUser?.uid === pending.uid) {
+        const targetId = getLiveSoridrawSongId(committedRow);
+        const index = historyRef.current.findIndex(row => targetId && getLiveSoridrawSongId(row) === targetId);
+        if (index >= 0) {
+          const local = historyRef.current[index];
+          const reconciled = { ...local, title: committedRow.title, koreanTitle: committedRow.koreanTitle, englishTitle: committedRow.englishTitle, lyrics: committedRow.lyrics, lyricGenerationHistoryV1: committedRow.lyricGenerationHistoryV1, appliedKeywords: { ...local.appliedKeywords, ...pickRecentSongLiveAppliedKeywords457(committedRow.appliedKeywords) } } as SongResult;
+          const rows = historyRef.current.map((row,i) => i === index ? reconciled : row);
+          historyRef.current = rows; setHistory(rows);
+          if (historyIndexRef.current === index) { resultRef.current = reconciled; setResult(reconciled); }
+          saveRecentSongsCache(pending.uid,{history:rows,historyIndex:historyIndexRef.current,
+            latestGenerationBatchId: (rows[0]?.appliedKeywords as any)?.generationBatchId || null});
+        }
+      }
       if (!persistedVersion) {
         clearPendingIfCurrent();
         return;
@@ -15515,16 +15983,25 @@ ${normalizePromptForDisplay(result.prompt)}
       // The same pending payload stays in memory + local cache/marker. A later
       // edit, explicit flush, or reload can retry it without losing the draft.
       console.error('Failed to flush batched recent-song text edits:', error);
+      if (pending.syncItem?.lyricGenerationHistoryV1 && auth.currentUser?.uid === pending.uid)
+        showToast('가사 이력 서버 저장이 완료되지 않았습니다. 기존 기록과 저장 대기 상태를 유지합니다.');
+    }
+    })();
+    recentSongTextFlushInFlightRef.current = task;
+    try {
+      await task;
+    } finally {
+      if (recentSongTextFlushInFlightRef.current === task) recentSongTextFlushInFlightRef.current = null;
     }
   }, []);
 
-  const queueRecentSongTextWrite = useCallback((uid: string, songs: any[], operation: 'regenerate' | 'edit' | 'pre-favorite-edit', mirrorTargets?: V1MutationMirrorTarget[]) => {
+  const queueRecentSongTextWrite = useCallback((uid: string, songs: any[], operation: 'regenerate' | 'edit' | 'pre-favorite-edit' | 'add-lyrics-language', mirrorTargets?: V1MutationMirrorTarget[]) => {
     if (!uid || !Array.isArray(songs)) return;
 
     const activeIndex = historyIndexRef.current;
     let nextSongs = songs;
 
-    if (activeIndex >= 0 && activeIndex < songs.length) {
+    if (operation !== 'add-lyrics-language' && activeIndex >= 0 && activeIndex < songs.length) {
       const detachedSong = { ...(songs[activeIndex] as any) };
       delete detachedSong.favoriteFirestoreId;
       delete detachedSong.musicNoteFavoriteId;
@@ -15537,7 +16014,7 @@ ${normalizePromptForDisplay(result.prompt)}
       setResult(detachedSong as SongResult);
     }
 
-    // Local persistence only. No timer and no pagehide Firestore flush.
+    // Local persistence only. No pagehide Firestore flush; the trailing timer settles it.
     saveRecentSongsCache(uid, {
       history: nextSongs,
       historyIndex: activeIndex,
@@ -15583,11 +16060,21 @@ ${normalizePromptForDisplay(result.prompt)}
     if (!marker) return;
     if (marker.mutationEpoch !== readRecentSongsMutationEpoch(uid)) {
       clearRecentSongTextPendingMarker(uid);
+      // The earlier Studio read effect may have deferred behind this marker.
+      // Give it one immediate chance after the invalid guard is gone.
+      window.dispatchEvent(new CustomEvent(RECENT_SONGS_SYNC_VERSION_EVENT, {
+        detail: { uid, version: readRecentSongsPendingSignalVersion(uid), resumeAfterRead: true },
+      }));
       return;
     }
     const cache = loadRecentSongsCache(uid);
     if (!cache?.history?.length) {
       clearRecentSongTextPendingMarker(uid);
+      // With no primary cache there is no durable text draft to overwrite.
+      // Resume the canonical verification without creating any server write.
+      window.dispatchEvent(new CustomEvent(RECENT_SONGS_SYNC_VERSION_EVENT, {
+        detail: { uid, version: readRecentSongsPendingSignalVersion(uid), resumeAfterRead: true },
+      }));
       return;
     }
     const activeIndex = marker.activeIndex >= 0 && marker.activeIndex < cache.history.length
@@ -15621,7 +16108,82 @@ ${normalizePromptForDisplay(result.prompt)}
     };
   }, [user?.uid, flushRecentSongTextWrite]);
 
-  const persistRegeneratedCurrentSong = async (nextSong: SongResult) => {
+  // Only the demonstrated browser-cache failure uses the existing exact-row
+  // canonical transaction immediately. The normal 150-second outbox stays intact.
+  // Return true when already committed; callers must not queue another write.
+  const persistLyricHistoryLocallyOrExactly = (
+    source: SongResult, nextSong: SongResult, uid: string,
+    operation: 'regenerate' | 'add-lyrics-language',
+  ): false | Promise<number> => {
+    latestLyricEditTarget(source,uid);
+    const initialIndex = historyIndexRef.current;
+    const rows = historyRef.current.map((song,index) => index === initialIndex ? nextSong : song);
+    const outcome = stageRecentLyricOrCommitExact(
+      () => saveRecentSongsCache(uid,{history:rows,historyIndex:initialIndex,latestGenerationBatchId:(rows[0]?.appliedKeywords as any)?.generationBatchId || null}),
+      async () => {
+        const stableId = getLiveSoridrawSongId(source);
+        // Never take the legacy whole-aggregate fallback or recreate a deleted row.
+        if (!stableId || getLiveSoridrawSongId(nextSong) !== stableId) throw new Error('recent-lyric-local-capacity');
+        if (recentSongTextWritePendingRef.current) await flushRecentSongTextWrite();
+        latestLyricEditTarget(source,uid);
+        if (recentSongTextWritePendingRef.current || hasRecentSongTextPendingMarker(uid) || recentSongsSaveInFlightRef.current > 0)
+          throw new Error('recent-lyric-pending-other-song');
+        // If even the tiny recovery fence cannot be made durable, do not claim
+        // the edit is saved or allow an old local cache to masquerade as current.
+        if (!markRecentSongsCacheRecoveryFence(uid)) throw new Error('recent-lyric-local-capacity');
+        const epoch = readRecentSongsMutationEpoch(uid);
+        const signalItem = { ...nextSong };
+        let committedRow: any = null;
+        recentSongsSaveInFlightRef.current += 1;
+        try {
+          const version = await runV1MutationBoundary(
+            { domain:'recent',operation,uid,affectedCount:1,mirrorTargets:buildRecentMirrorTargets([nextSong],'upsert'),syncItem:signalItem },
+            persistRecentSongsDocument(doc(db,'user_recent_songs',uid),rows,epoch,nextSong,row => {
+              committedRow = row;
+              for (const key of Object.keys(signalItem)) delete (signalItem as any)[key];
+              Object.assign(signalItem,row);
+            },true),
+          );
+          if (!version || !committedRow) throw new Error('recent-lyric-exact-save-failed');
+          // Do not overwrite a newer edit, another account, or another selection.
+          if (auth.currentUser?.uid === uid && epoch === readRecentSongsMutationEpoch(uid)) {
+            const index = historyRef.current.findIndex(song => getLiveSoridrawSongId(song) === stableId);
+            const current = historyRef.current[index];
+            if (current && JSON.stringify(current.lyrics) === JSON.stringify(source.lyrics)
+              && JSON.stringify(current.appliedKeywords?.lyricLanguages) === JSON.stringify(source.appliedKeywords?.lyricLanguages)
+              && JSON.stringify(current.lyricGenerationHistoryV1) === JSON.stringify(source.lyricGenerationHistoryV1)
+              && current.koreanTitle === source.koreanTitle && current.englishTitle === source.englishTitle
+              && Number((current.appliedKeywords as any)?.editedInStudioAt || 0) === Number((source.appliedKeywords as any)?.editedInStudioAt || 0)) {
+              const applied = { ...current, title:committedRow.title,koreanTitle:committedRow.koreanTitle,englishTitle:committedRow.englishTitle,
+                lyrics:committedRow.lyrics,lyricGenerationHistoryV1:committedRow.lyricGenerationHistoryV1,
+                updatedAt:Math.max(Number(current.updatedAt || 0),Number(committedRow.appliedKeywords?.editedInStudioAt || 0)),
+                appliedKeywords:{...current.appliedKeywords,...pickRecentSongLiveAppliedKeywords457(committedRow.appliedKeywords)} } as SongResult;
+              if (operation === 'regenerate') {
+                delete (applied as any).favoriteFirestoreId;
+                delete (applied as any).musicNoteFavoriteId;
+                (applied as any).recentFavoriteDetachedAt = Date.now();
+              }
+              const updated = historyRef.current.map((song,i) => i === index ? applied : song);
+              historyRef.current = updated; setHistory(updated);
+              if (historyIndexRef.current === index) { resultRef.current = applied; setResult(applied); }
+              recentSongsReadyToCacheRef.current = true;
+              // Best effort only; the fence remains until a full canonical read
+              // is successfully cached, not merely an exact-row ACK.
+              saveRecentSongsCache(uid,{history:updated,historyIndex:historyIndexRef.current,latestGenerationBatchId:(updated[0]?.appliedKeywords as any)?.generationBatchId || null});
+            }
+          }
+          return version;
+        } finally {
+          recentSongsSaveInFlightRef.current = Math.max(0,recentSongsSaveInFlightRef.current-1);
+        }
+      },
+    );
+    return outcome.mode === 'server' ? outcome.value : false;
+  };
+
+  const persistRegeneratedCurrentSong = async (nextSong: SongResult, source: SongResult) => {
+    const serverSave = user?.uid && persistLyricHistoryLocallyOrExactly(source,nextSong,user.uid,'regenerate');
+    if (serverSave) { await serverSave; return; }
     const currentIndex = historyIndexRef.current;
     const currentHistory = historyRef.current;
     const nextHistory = currentIndex >= 0 && currentHistory[currentIndex]
@@ -15644,7 +16206,7 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
   const handleRegenerateCurrentSongPart = async (target: 'title' | { type: 'lyrics'; lang: LanguageCode }) => {
-    if (!resultRef.current || recentSongRegeneratingTarget) return;
+    if (!resultRef.current || recentSongRegeneratingTarget || lyricGenerationInFlight.current) return;
     if (!user) {
       showToast('로그인이 필요합니다.');
       handleLogin();
@@ -15656,15 +16218,27 @@ ${normalizePromptForDisplay(result.prompt)}
     }
 
     const activeSong = resultRef.current;
+    const viewed = target === 'title' ? null : readLocalLyricView(activeSong,target.lang);
+    const koreanSource = captureStudioKoreanSource(activeSong);
+    if (target !== 'title' && viewed && viewed.entry.lang !== target.lang) {
+      if (target.lang === 'ko') return;
+      await handleAddLyricsLanguage(viewed.entry.lang as LanguageCode,target.lang);
+      return;
+    }
+    const startCursor = viewed ? lyricReadingCursorsRef.current[viewed.key] : undefined;
     const targetKey = target === 'title' ? 'title' : `lyrics-${target.lang}`;
     const targetLabel = target === 'title' ? '제목' : `${lyricLanguageLabels[target.lang]?.ko || target.lang} 가사`;
+    lyricGenerationInFlight.current = true;
 
     try {
+      ensureLyricGenerationCapacity(activeSong);
+      await prepareLyricEdit(activeSong);
+      latestLyricEditTarget(activeSong,user.uid);
       setIsRecentSongEditOpen(false);
       setRecentSongInlineEditMode(null);
       setRecentSongEditDraft(null);
+      setLyricGenerationSongKey(buildRecentSongSyncKey(activeSong));
       setRecentSongRegeneratingTarget(targetKey);
-      showToast(`${targetLabel}를 다시 생성합니다.`);
 
       const personalGeminiApiKey = await resolveGoogleGeminiApiKey(user);
       if (!personalGeminiApiKey) {
@@ -15683,11 +16257,13 @@ ${normalizePromptForDisplay(result.prompt)}
       const currentLanguages = getSongRegenerationLanguages(activeSong);
       const secondaryLanguage = (previousApplied.secondaryLanguage || currentLanguages.find((lang) => lang !== 'ko') || 'en') as LanguageCode;
       const targetLang = target.lang;
-      const currentLyrics = (existingLyricsMap[targetLang] || '').trim();
+      const currentLyrics = (viewed?.entry.text || existingLyricsMap[targetLang] || '').trim();
       const siblingLang = currentLanguages.find((lang) => lang !== targetLang);
       const siblingLyrics = siblingLang ? (existingLyricsMap[siblingLang] || '').trim() : '';
 
-      const regenerated = await runWithTimeout(
+      const regenerated = targetLang !== 'ko' && koreanSource
+        ? {lyrics:await runWithTimeout(translateLyrics(koreanSource.text,lyricLanguageLabels[targetLang].api,personalGeminiApiKey),45000,'recent-song-lyrics-regenerate-timeout'),geminiModelInfo:undefined}
+        : await runWithTimeout(
         regenerateLyricsOnly({
           title: formatTitleWithoutGenre(activeSong),
           prompt: activeSong.prompt || '',
@@ -15718,20 +16294,22 @@ ${normalizePromptForDisplay(result.prompt)}
       const nextLanguages = currentLanguages.includes(targetLang)
         ? currentLanguages
         : [...currentLanguages, targetLang].slice(0, 2) as LanguageCode[];
-      const nextSecondaryLanguage = nextLanguages.find((lang) => lang !== 'ko') || secondaryLanguage;
+      const regenerationPrimary = nextLanguages.includes('ko') ? 'ko' : nextLanguages[0];
+      const nextSecondaryLanguage = (nextLanguages.find(lang => lang !== regenerationPrimary) || (regenerationPrimary !== 'ko' ? regenerationPrimary : secondaryLanguage)) as LanguageCode;
       const geminiModelInfo = regenerated.geminiModelInfo || activeSong.geminiModelInfo;
 
+      const latest = latestLyricEditTarget(activeSong,user.uid);
       const nextSong: SongResult = {
-        ...activeSong,
+        ...latest,
         lyrics: {
-          ...(activeSong.lyrics || { korean: '', english: '' }),
-          korean: nextLyricsByLanguage.ko || activeSong.lyrics?.korean || '',
-          english: nextSecondaryLanguage ? (nextLyricsByLanguage[nextSecondaryLanguage] || activeSong.lyrics?.english || '') : '',
+          ...(latest.lyrics || { korean: '', english: '' }),
+          korean: regenerationPrimary === 'ko' || nextLanguages.length > 1 ? (nextLyricsByLanguage[regenerationPrimary] || '') : '',
+          english: nextLanguages.includes(nextSecondaryLanguage) ? (nextLyricsByLanguage[nextSecondaryLanguage] || '') : '',
         },
         updatedAt: Date.now(),
         geminiModelInfo,
         appliedKeywords: {
-          ...previousApplied,
+          ...latest.appliedKeywords,
           lyricLanguages: nextLanguages,
           secondaryLanguage: nextSecondaryLanguage,
           lyricsByLanguage: nextLyricsByLanguage,
@@ -15750,38 +16328,49 @@ ${normalizePromptForDisplay(result.prompt)}
         } as any,
       } as SongResult;
 
-      await persistRegeneratedCurrentSong(nextSong);
-      registerRecentSongLocalVersion(activeSong, nextSong, `lyrics-${target.lang}` as RecentSongLocalVersionTarget);
+      const recorded = withLyricHistory(latest,nextSong,targetLang,targetLang);
+      await persistRegeneratedCurrentSong(recorded,latest);
+      if (viewed && lyricReadingCursorsRef.current[viewed.key] === startCursor) setLocalLyricCursor(viewed.key,null);
       showToast(`${targetLabel}를 다시 생성했습니다.`);
     } catch (error) {
       console.error('Failed to regenerate generated song part:', error);
       const message = error instanceof Error && error.message.includes('timeout')
         ? `${targetLabel} 재생성 시간이 너무 오래 걸립니다. 잠시 후 다시 시도해주세요.`
         : `${targetLabel} 재생성에 실패했습니다.`;
-      showToast(message);
+      showToast(lyricGenerationFailureMessage(error,message));
     } finally {
+      lyricGenerationInFlight.current = false;
       setRecentSongRegeneratingTarget(null);
+      setLyricGenerationSongKey(null);
     }
   };
 
-  const handleAddLyricsLanguage = async (targetLanguage: LanguageCode) => {
-    if (!result || isAddingLyricsLanguage) return;
+  const handleAddLyricsLanguage = async (targetLanguage: LanguageCode, replaceLanguage?: LanguageCode, fromPicker = false) => {
+    if (!result || isAddingLyricsLanguage || lyricGenerationInFlight.current) return;
+    if (!user?.uid) { showToast('로그인이 필요합니다.'); handleLogin(); return; }
 
-    const activeSong = result;
+    const activeSong = resultRef.current || result;
+    const sourceUid = String(user?.uid || '');
+    const sourceKey = buildRecentSongSyncKey(activeSong);
     const existingLanguages = getGeneratedLyricLanguages(activeSong);
-    if (existingLanguages.includes(targetLanguage)) {
-      showToast('이미 생성된 가사 언어입니다.');
+    if (replaceLanguage && (!existingLanguages.includes(replaceLanguage) || replaceLanguage === 'ko' || targetLanguage === 'ko')) return;
+    if ((existingLanguages.includes(targetLanguage) && targetLanguage !== replaceLanguage) ||
+        (replaceLanguage && studioLyricLanguageChoiceBlocked(activeSong,replaceLanguage,targetLanguage,fromPicker))) {
+      showToast('이미 표시된 가사 언어입니다.');
       return;
     }
-    if (existingLanguages.length >= 2) {
+    if (!replaceLanguage && existingLanguages.length >= 2) {
       showToast('가사 언어는 최대 2개까지 표시됩니다.');
       return;
     }
 
     const existingLyricsMap = getLyricsLanguageMap(activeSong);
     const existingTitleMap = getTitleLanguageMap(activeSong);
-    const sourceLanguage = existingLanguages[0] || 'ko';
-    const sourceLyrics = existingLyricsMap[sourceLanguage]?.trim() || activeSong.lyrics?.korean?.trim() || activeSong.lyrics?.english?.trim() || '';
+    const koreanSource = targetLanguage === 'ko' ? null : captureStudioKoreanSource(activeSong);
+    const sourceLanguage = koreanSource ? 'ko' : (existingLanguages.find(lang => lang !== replaceLanguage) || existingLanguages[0] || 'ko');
+    const sourceLyrics = koreanSource?.text || existingLyricsMap[sourceLanguage]?.trim() || activeSong.lyrics?.korean?.trim() || activeSong.lyrics?.english?.trim() || '';
+    const replacingView = replaceLanguage ? readLocalLyricView(activeSong,replaceLanguage) : null;
+    const startCursor = replacingView ? lyricReadingCursorsRef.current[replacingView.key] : undefined;
     if (!sourceLyrics) {
       showToast('기준이 될 가사가 없습니다. 먼저 가사가 포함된 곡을 생성해주세요.');
       return;
@@ -15789,7 +16378,14 @@ ${normalizePromptForDisplay(result.prompt)}
 
     const label = lyricLanguageLabels[targetLanguage];
 
+    lyricGenerationInFlight.current = true;
     try {
+      ensureLyricGenerationCapacity(activeSong);
+      await prepareLyricEdit(activeSong);
+      latestLyricEditTarget(activeSong,sourceUid);
+      setLyricsLanguageChange(null);
+      setReplacingLyricsLanguage(replaceLanguage || null);
+      setLyricGenerationSongKey(sourceKey);
       setIsAddingLyricsLanguage(true);
       setAddingLyricsLanguageTarget(targetLanguage);
 
@@ -15801,7 +16397,7 @@ ${normalizePromptForDisplay(result.prompt)}
       }
 
       const currentHistoryIndex = historyIndexRef.current;
-      const sourceTitle = (existingTitleMap[sourceLanguage] || activeSong.koreanTitle || activeSong.englishTitle || activeSong.title || '')
+      const sourceTitle = (koreanSource?.title || existingTitleMap[sourceLanguage] || activeSong.koreanTitle || activeSong.englishTitle || activeSong.title || '')
         .replace(/^\[[^\]]+\]\s*/, '')
         .replace(/^['"]|['"]$/g, '')
         .trim();
@@ -15852,8 +16448,24 @@ ${normalizePromptForDisplay(result.prompt)}
         throw new Error('empty-translated-lyrics');
       }
 
-      const previousApplied = (activeSong.appliedKeywords || {}) as any;
-      const nextLanguages = Array.from(new Set([...existingLanguages, targetLanguage])).slice(0, 2) as LanguageCode[];
+      // Translation may finish after navigation or a newer edit. Do not write
+      // the old array position or replace a different song/account.
+      if (sourceUid && String(auth.currentUser?.uid || '') !== sourceUid) return;
+      const latestHistory = historyRef.current;
+      const targetIndex = latestHistory.findIndex(song => sourceKey && buildRecentSongSyncKey(song) === sourceKey);
+      if (targetIndex < 0 || targetIndex !== historyIndexRef.current || currentHistoryIndex !== targetIndex
+        || JSON.stringify(latestHistory[targetIndex].lyrics) !== JSON.stringify(activeSong.lyrics)
+        || JSON.stringify(latestHistory[targetIndex].appliedKeywords?.lyricLanguages) !== JSON.stringify(activeSong.appliedKeywords?.lyricLanguages)
+        || JSON.stringify(latestHistory[targetIndex].lyricGenerationHistoryV1) !== JSON.stringify(activeSong.lyricGenerationHistoryV1)
+        || latestHistory[targetIndex].koreanTitle !== activeSong.koreanTitle
+        || latestHistory[targetIndex].englishTitle !== activeSong.englishTitle) {
+        showToast('곡 상태가 변경되었습니다. 다시 시도해주세요.');
+        return;
+      }
+      const latestSong = latestHistory[targetIndex];
+      const previousApplied = (latestSong.appliedKeywords || {}) as any;
+      const languageEditedAt = Date.now();
+      const nextLanguages = (replaceLanguage ? existingLanguages.map(lang => lang === replaceLanguage ? targetLanguage : lang) : [...existingLanguages,targetLanguage]).slice(0,2) as LanguageCode[];
       const nextLyricsByLanguage: Partial<Record<LanguageCode, string>> = {
         ...existingLyricsMap,
         [targetLanguage]: translatedLyrics,
@@ -15862,16 +16474,18 @@ ${normalizePromptForDisplay(result.prompt)}
         ...existingTitleMap,
         [targetLanguage]: translatedTitle,
       };
-      const firstForeignLanguage = nextLanguages.find((lang) => lang !== 'ko') || previousApplied.secondaryLanguage || 'en';
+      const primaryLanguage = nextLanguages.includes('ko') ? 'ko' : nextLanguages[0];
+      const firstForeignLanguage = (nextLanguages.find(lang => lang !== primaryLanguage) || (primaryLanguage !== 'ko' ? primaryLanguage : previousApplied.secondaryLanguage || 'en')) as LanguageCode;
 
-      const nextSong: SongResult = {
-        ...activeSong,
-        koreanTitle: nextTitlesByLanguage.ko || activeSong.koreanTitle || '',
-        englishTitle: firstForeignLanguage ? (nextTitlesByLanguage[firstForeignLanguage as LanguageCode] || activeSong.englishTitle || '') : (activeSong.englishTitle || ''),
+      const languageSong: SongResult & { recentSongSyncKey: string } = {
+        ...latestSong,
+        recentSongSyncKey: sourceKey,
+        koreanTitle: primaryLanguage === 'ko' || nextLanguages.length > 1 ? (nextTitlesByLanguage[primaryLanguage] || '') : '',
+        englishTitle: nextLanguages.includes(firstForeignLanguage) ? (nextTitlesByLanguage[firstForeignLanguage] || '') : '',
         lyrics: {
           ...(activeSong.lyrics || { korean: '', english: '' }),
-          korean: nextLyricsByLanguage.ko || activeSong.lyrics?.korean || '',
-          english: firstForeignLanguage ? (nextLyricsByLanguage[firstForeignLanguage as LanguageCode] || '') : '',
+          korean: primaryLanguage === 'ko' || nextLanguages.length > 1 ? (nextLyricsByLanguage[primaryLanguage] || '') : '',
+          english: nextLanguages.includes(firstForeignLanguage) ? (nextLyricsByLanguage[firstForeignLanguage] || '') : '',
         },
         appliedKeywords: {
           ...previousApplied,
@@ -15883,45 +16497,53 @@ ${normalizePromptForDisplay(result.prompt)}
           isNoLyrics: false,
           hasAddedLyricsLanguage: true,
           addedLyricsLanguage: targetLanguage,
-          addedLyricsLanguageAt: Date.now(),
+          addedLyricsLanguageAt: languageEditedAt,
+          editedInStudioAt: languageEditedAt,
         } as any,
       };
 
-      setResult(nextSong);
-      if (currentHistoryIndex >= 0) {
-        setHistoryIndex(currentHistoryIndex);
-        historyIndexRef.current = currentHistoryIndex;
-        preserveHistoryIndexOnNextSnapshotRef.current = currentHistoryIndex;
+      const nextSong = withLyricHistory(latestSong,languageSong,replaceLanguage || null,targetLanguage);
+      const serverSave = persistLyricHistoryLocallyOrExactly(latestSong,nextSong,sourceUid,'add-lyrics-language');
+      if (serverSave) {
+        await serverSave;
+        if (replacingView && lyricReadingCursorsRef.current[replacingView.key] === startCursor) setLocalLyricCursor(replacingView.key,null);
+        showToast(`${label.ko} 가사를 추가 생성했습니다.`);
+        return;
       }
-      setHistory(prev => {
-        const next = prev.map((song, index) => index === currentHistoryIndex ? nextSong : song);
-        if (currentHistoryIndex < 0) return prev;
-        if (user) {
-          const ref = doc(db, "user_recent_songs", user.uid);
-          runV1MutationBoundary({ domain: 'recent', operation: 'add-lyrics-language', uid: user.uid, affectedCount: 1, mirrorTargets: buildRecentMirrorTargets([nextSong], 'upsert') }, persistRecentSongsDocument(ref, next, readRecentSongsMutationEpoch(user.uid)))
-            .then((version) => { if (version) markCacheDiagnostic('recentSongs', 'SYNC', 0, 1); })
-            .catch((error) => {
-            console.error('Failed to persist added lyric language:', error);
-          });
-        }
-        return next;
-      });
+      const nextHistory = latestHistory.map((song, index) => index === targetIndex ? nextSong : song);
+      resultRef.current = nextSong;
+      historyRef.current = nextHistory;
+      historyIndexRef.current = targetIndex;
+      preserveHistoryIndexOnNextSnapshotRef.current = targetIndex;
+      recentSongsReadyToCacheRef.current = true;
+      setResult(nextSong);
+      setHistory(nextHistory);
+      setHistoryIndex(targetIndex);
+      if (user?.uid) {
+        queueRecentSongTextWrite(user.uid, nextHistory, 'add-lyrics-language', buildRecentMirrorTargets([nextSong], 'upsert'));
+      }
 
+      if (replacingView && lyricReadingCursorsRef.current[replacingView.key] === startCursor) setLocalLyricCursor(replacingView.key,null);
       showToast(`${label.ko} 가사를 추가 생성했습니다.`);
     } catch (error) {
       console.error('Failed to add lyric language:', error);
       const message = error instanceof Error && error.message.includes('timeout')
         ? '가사 언어 추가 생성 시간이 너무 오래 걸립니다. 잠시 후 다시 시도해주세요.'
         : '가사 언어 추가 생성에 실패했습니다. 다시 시도해주세요.';
-      showToast(message);
+      showToast(lyricGenerationFailureMessage(error,message));
     } finally {
+      lyricGenerationInFlight.current = false;
       setIsAddingLyricsLanguage(false);
       setAddingLyricsLanguageTarget(null);
+      setReplacingLyricsLanguage(null);
+      setLyricGenerationSongKey(null);
     }
   };
 
-  const openRecentSongEditor = (focus: RecentSongEditFocus = 'title') => {
-    if (!result) return;
+  const openRecentSongEditor = (focus: RecentSongEditFocus = 'title', lyricLang?:LanguageCode) => {
+    if (!result || lyricGenerationInFlight.current || isSavingRecentSongEdit) return;
+    const visible = focus === 'lyrics' && lyricLang ? readLocalLyricView(result,lyricLang) : null;
+    recentLyricEditorRef.current = visible && lyricLang ? {source:result,lang:lyricLang,visible:{...visible.entry},key:visible.key} : null;
 
     const titleMap = getTitleLanguageMap(result);
     const lyricsMap = getLyricsLanguageMap(result);
@@ -15931,7 +16553,7 @@ ${normalizePromptForDisplay(result.prompt)}
     const initialKoreanTitle = stripDisplayTitlePart(titleMap.ko || result.koreanTitle || '');
     const initialSecondaryTitle = stripDisplayTitlePart(titleMap[secondaryLanguage] || result.englishTitle || '');
 
-    setRecentSongEditDraft({
+    const openedDraft: RecentSongEditDraft = {
       koreanTitle: initialKoreanTitle,
       secondaryTitle: initialSecondaryTitle,
       secondaryLanguage,
@@ -15940,9 +16562,16 @@ ${normalizePromptForDisplay(result.prompt)}
       // SORIDRAW_596: edit draft starts from the same text shown on screen.
       // This only syncs UI/edit/copy text and does not change generation output.
       prompt: normalizePromptForDisplay(result.prompt || ''),
-      koreanLyrics: normalizeLyricsForDisplay(lyricsMap.ko || result.lyrics?.korean || ''),
-      secondaryLyrics: normalizeLyricsForDisplay(lyricsMap[secondaryLanguage] || result.lyrics?.english || ''),
-    });
+      koreanLyrics: normalizeLyricsForDisplay(lyricLang === 'ko' && visible ? visible.entry.text : (lyricsMap.ko || result.lyrics?.korean || '')),
+      secondaryLyrics: normalizeLyricsForDisplay(lyricLang && lyricLang !== 'ko' && visible ? visible.entry.text : (lyricsMap[secondaryLanguage] || result.lyrics?.english || '')),
+    };
+    recentSongEditOpenedRef.current = {
+      uid: String(user?.uid || '').trim(),
+      historyIndex: historyIndexRef.current,
+      songKey: buildRecentSongSyncKey(result),
+      draft: openedDraft,
+    };
+    setRecentSongEditDraft(openedDraft);
     setRecentSongEditFocus(focus);
     setRecentSongInlineEditMode(focus);
     setIsRecentSongEditOpen(false);
@@ -15950,6 +16579,8 @@ ${normalizePromptForDisplay(result.prompt)}
 
   const closeRecentSongEditor = () => {
     if (isSavingRecentSongEdit) return;
+    recentSongEditOpenedRef.current = null;
+    recentLyricEditorRef.current = null;
     setIsRecentSongEditOpen(false);
     setRecentSongInlineEditMode(null);
     setRecentSongEditDraft(null);
@@ -16034,6 +16665,34 @@ ${normalizePromptForDisplay(result.prompt)}
       return;
     }
 
+    const opened = recentSongEditOpenedRef.current;
+    // Save with no field changes is not a mutation. In particular do not
+    // bump editedInStudioAt or publish RTDB / pending Firestore W2.
+    if (opened &&
+        opened.uid === String(user?.uid || '').trim() &&
+        opened.historyIndex === currentIndex &&
+        opened.songKey === buildRecentSongSyncKey(currentHistory[currentIndex]) &&
+        sameRecentSongDraft(opened.draft, recentSongEditDraft)) {
+      closeRecentSongEditor();
+      showToast('변경한 내용이 없습니다.');
+      return;
+    }
+
+    if (recentLyricEditorRef.current) {
+      const editor = recentLyricEditorRef.current;
+      const text = editor.lang === 'ko' ? recentSongEditDraft.koreanLyrics : recentSongEditDraft.secondaryLyrics;
+      if (!text.trim()) { showToast('가사를 입력해주세요.'); return; }
+      setIsSavingRecentSongEdit(true);
+      try {
+        await saveDisplayedLyricEdit(editor,text);
+        recentLyricEditorRef.current=null;
+        recentSongEditOpenedRef.current=null;
+        setIsRecentSongEditOpen(false);setRecentSongInlineEditMode(null);setRecentSongEditDraft(null);
+        showToast('가사 수정본이 저장되었습니다.');
+      } catch(error) { showToast(lyricGenerationFailureMessage(error,'가사 수정 저장에 실패했습니다.')); }
+      finally {setIsSavingRecentSongEdit(false);}
+      return;
+    }
     const nextSong = buildEditedRecentSong(currentHistory[currentIndex], recentSongEditDraft);
     const nextHistory = currentHistory.map((song, index) => index === currentIndex ? nextSong : song);
 
@@ -16058,6 +16717,7 @@ ${normalizePromptForDisplay(result.prompt)}
       setIsRecentSongEditOpen(false);
       setRecentSongInlineEditMode(null);
       setRecentSongEditDraft(null);
+      recentSongEditOpenedRef.current = null;
       showToast('생성곡 수정본이 저장되었습니다.');
     } catch (error) {
       console.error('Failed to update recent generated song:', error);
@@ -16117,6 +16777,7 @@ ${normalizePromptForDisplay(result.prompt)}
 
   const handleToggleCurrentStudioFavorite = async () => {
     if (isTogglingCurrentStudioFavorite) return;
+    if (recentLyricEditorRef.current && recentSongInlineEditMode === 'lyrics' && recentSongEditDraft) {showToast('가사 수정을 저장하거나 취소한 후 이용해주세요.');return;}
     const snapshot = getStudioFavoriteSaveSnapshot();
     if (!snapshot) return;
 
@@ -16491,6 +17152,8 @@ ${normalizePromptForDisplay(result.prompt)}
       ? 'h-11 w-8 sm:w-9 rounded-xl text-sm'
       : 'soridraw-lyric-version-button h-8 w-8 rounded-full text-sm';
     const label = target === 'title' ? '제목' : '가사';
+    const navigationBusy = Boolean(recentSongInlineEditMode) || isRecentSongEditOpen
+      || (target === 'title' && (Boolean(recentSongRegeneratingTarget) || isAddingLyricsLanguage));
 
     return (
       <div className="flex items-center gap-1" aria-label={`${label} 이전/다음 버전`}>
@@ -16500,8 +17163,8 @@ ${normalizePromptForDisplay(result.prompt)}
             e.stopPropagation();
             handleNavigateRecentSongLocalVersion(target, 'prev');
           }}
-          disabled={!meta.canPrev || Boolean(recentSongRegeneratingTarget)}
-          onMouseEnter={() => setHoveredItem({ id: `local-prev-${target}`, label: `${label} 이전 버전`, description: '이번 화면에서 새로고침했던 이전 버전을 불러옵니다. 새로고침하면 사라지는 임시 기록입니다.' })}
+          disabled={!meta.canPrev || navigationBusy}
+          onMouseEnter={() => setHoveredItem({ id: `local-prev-${target}`, label: `${label} 이전 버전`, description: '저장된 이전 가사 버전을 불러옵니다.' })}
           onMouseLeave={() => setHoveredItem(null)}
           className={`flex shrink-0 items-center justify-center text-[var(--text-primary)] transition-all active:scale-95 disabled:cursor-not-allowed ${variant === 'title' ? 'bg-white/5 hover:bg-white/15 border border-white/10 shadow-sm disabled:opacity-30' : ''} ${sizeClass}`}
           title={`${label} 이전 버전`}
@@ -16515,8 +17178,8 @@ ${normalizePromptForDisplay(result.prompt)}
             e.stopPropagation();
             handleNavigateRecentSongLocalVersion(target, 'next');
           }}
-          disabled={!meta.canNext || Boolean(recentSongRegeneratingTarget)}
-          onMouseEnter={() => setHoveredItem({ id: `local-next-${target}`, label: `${label} 다음 버전`, description: '이번 화면에서 새로고침했던 다음 버전을 불러옵니다. 새로고침하면 사라지는 임시 기록입니다.' })}
+          disabled={!meta.canNext || navigationBusy}
+          onMouseEnter={() => setHoveredItem({ id: `local-next-${target}`, label: `${label} 다음 버전`, description: '저장된 다음 가사 버전을 불러옵니다.' })}
           onMouseLeave={() => setHoveredItem(null)}
           className={`flex shrink-0 items-center justify-center text-[var(--text-primary)] transition-all active:scale-95 disabled:cursor-not-allowed ${variant === 'title' ? 'bg-white/5 hover:bg-white/15 border border-white/10 shadow-sm disabled:opacity-30' : ''} ${sizeClass}`}
           title={`${label} 다음 버전`}
@@ -16532,9 +17195,10 @@ ${normalizePromptForDisplay(result.prompt)}
     hoverId: string,
     label: string,
     description: string,
-    variant: 'title-desktop' | 'title-mobile' | 'title-inline' | 'section' = 'section'
+    variant: 'title-desktop' | 'title-mobile' | 'title-inline' | 'section' = 'section',
+    lyricLang?:LanguageCode
   ) => {
-    const isEditing = isRecentSongSectionEditing(focus);
+    const isEditing = isRecentSongSectionEditing(focus) && (!lyricLang || recentLyricEditorRef.current?.lang === lyricLang);
     const wrapperClass = variant === 'title-mobile'
       ? 'flex items-center justify-center gap-1'
       : 'flex items-center justify-center gap-1';
@@ -16583,7 +17247,7 @@ ${normalizePromptForDisplay(result.prompt)}
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          openRecentSongEditor(focus);
+          openRecentSongEditor(focus,lyricLang);
         }}
         onMouseEnter={() => setHoveredItem({ id: hoverId, label, description })}
         onMouseLeave={() => setHoveredItem(null)}
@@ -21098,44 +21762,71 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       const displayLyricLanguages = getDisplayLyricLanguages(result);
                       const missingLyricLanguages = getMissingLyricLanguages(result);
 
+                      const generationIsForCurrentSong = lyricGenerationSongKey !== null && lyricGenerationSongKey === buildRecentSongSyncKey(result);
+                      const addingFirstLanguage = generationIsForCurrentSong && isAddingLyricsLanguage && !replacingLyricsLanguage;
+                      const renderLyricsGenerationProgress = (lang: LanguageCode) => (
+                        <div role="status" aria-live="polite" className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+                          <div aria-hidden="true" className="flex h-12 items-center justify-center gap-1.5 text-[#e3a13a]">
+                            {[14,30,44,24,40,29,14].map((height,i) => <span key={i} className="w-1.5 rounded-full bg-current motion-safe:animate-pulse" style={{height,animationDelay:`${i*120}ms`}} />)}
+                          </div>
+                          <div className="font-bold text-[var(--text-primary)]">{lyricLanguageLabels[lang]?.ko || lang} 가사를 생성하고 있습니다</div>
+                          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">현재 곡을 바탕으로 새 가사를 생성하는 중입니다.</p>
+                        </div>
+                      );
                       const renderAddLyricsLanguageCard = () => missingLyricLanguages.length > 0 ? (
-                        <div className="soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-dashed border-[#e3a13a]/[0.22] overflow-hidden flex flex-col shadow-[0_14px_36px_rgba(0,0,0,0.26)] transition-colors duration-150">
-                          <div className="soridraw-lyric-card-header p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
+                        <div aria-busy={addingFirstLanguage} className="relative soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-dashed border-[#e3a13a]/[0.22] overflow-hidden flex flex-col shadow-[0_14px_36px_rgba(0,0,0,0.26)] transition-colors duration-150">
+                          <div className="soridraw-lyric-card-header shrink-0 p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                             <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                               <Languages className="w-4 h-4 text-[#e3a13a]" />
-                              {displayLyricLanguages.includes("ko") ? "외국어 가사" : "가사 언어 추가"}
+                              {displayLyricLanguages.includes('ko') ? '외국어 가사' : '가사 언어 추가'}
                             </h3>
+                            <span aria-hidden="true" className="h-11 w-0 shrink-0" />
                           </div>
-                          {isAddingLyricsLanguage && addingLyricsLanguageTarget ? (
-                            <div role="status" aria-live="polite" className="flex flex-1 items-center justify-center p-6 text-center text-sm font-semibold text-[var(--text-primary)]">
-                              {lyricLanguageLabels[addingLyricsLanguageTarget]?.ko || addingLyricsLanguageTarget} 가사를 생성하고 있습니다.
-                            </div>
-                          ) : (
-                            <LyricLanguageAddCard
-                              key={buildRecentSongSyncKey(result)}
-                              options={missingLyricLanguages.map((lang) => ({ value: lang, label: lyricLanguageLabels[lang]?.ko || lang }))}
-                              sourceLabel="현재 곡의 제목과 가사"
-                              disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
-                              onGenerate={(lang) => void handleAddLyricsLanguage(lang)}
-                            />
-                          )}
+                          {addingFirstLanguage && addingLyricsLanguageTarget ? renderLyricsGenerationProgress(addingLyricsLanguageTarget) : <LyricLanguageAddCard
+                            key={buildRecentSongSyncKey(result)}
+                            options={missingLyricLanguages.map(lang=>({value:lang,label:lyricLanguageLabels[lang]?.ko||lang}))}
+                            sourceLabel={captureStudioKoreanSource(result) ? `한글 ${readLocalLyricView(result,'ko').index+1}번 가사` : '현재 곡의 제목과 가사'}
+                            disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
+                            onGenerate={lang=>void handleAddLyricsLanguage(lang)}
+                          />}
                         </div>
                       ) : null;
 
                       const renderLyricsCard = (lang: LanguageCode) => {
-                        const lyricsText = getLyricsByLanguage(result, lang);
+                        const localView = readLocalLyricView(result,lang);
+                        const historical = localView.historical;
+                        const editingThisLyric = isRecentSongSectionEditing('lyrics') && recentLyricEditorRef.current?.lang === lang;
+                        const visibleLang = historical ? localView.entry.lang as LanguageCode : lang;
+                        const lyricsText = historical ? localView.entry.text : getLyricsByLanguage(result,lang);
                         if (!lyricsText) return null;
-                        const label = lyricLanguageLabels[lang]?.ko || lang;
+                        const label = lyricLanguageLabels[visibleLang]?.ko || visibleLang;
                         const copyType = `lyrics-${lang}`;
                         const cueSlot = lang === 'ko' ? 'ko' : 'foreign';
                         const showCardCues = lyricCardCues[cueSlot];
                         const cueCustomNames = lyricCueCustomSectionNames(result.appliedKeywords?.customStructure);
-                        const visibleLyrics = projectLyricCues(normalizeLyricsForDisplay(lyricsText),showCardCues,cueCustomNames,lang);
-                        const editingThisLyric = isRecentSongSectionEditing('lyrics');
+                        const visibleLyrics = projectLyricCues(normalizeLyricsForDisplay(lyricsText),showCardCues,cueCustomNames,visibleLang);
+                        const cardBusy = generationIsForCurrentSong && (recentSongRegeneratingTarget === `lyrics-${lang}` || (isAddingLyricsLanguage && replacingLyricsLanguage === lang));
+
+                        const pickerOpen = lyricsLanguageChange?.songKey === buildRecentSongSyncKey(result) && lyricsLanguageChange.lang === lang;
+                        if (pickerOpen) return (
+                          <div key={lang} className="relative soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl overflow-hidden flex flex-col">
+                            <div className="soridraw-lyric-card-header shrink-0 p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
+                              <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm"><Languages className="w-4 h-4 text-[#e3a13a]" />외국어 가사</h3>
+                              <button type="button" aria-label="가사로 돌아가기" title="가사로 돌아가기" className="soridraw-lyric-picker-back flex h-11 w-11 items-center justify-center rounded-xl" onClick={()=>setLyricsLanguageChange(null)}><ArrowLeft className="h-5 w-5" /></button>
+                            </div>
+                            <LyricLanguageAddCard replacing
+                              key={buildRecentSongSyncKey(result)+':'+lang}
+                              options={(['en','ja','zh','es','fr','de','ru','th'] as LanguageCode[]).map(target=>({value:target,label:lyricLanguageLabels[target].ko+(target===visibleLang?' (현재)':''),disabled:studioLyricLanguageChoiceBlocked(result,lang,target)}))}
+                              sourceLabel={captureStudioKoreanSource(result) ? `한글 ${readLocalLyricView(result,'ko').index+1}번 가사` : '현재 곡의 제목과 가사'}
+                              disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
+                              onGenerate={target=>void handleAddLyricsLanguage(target,lang,true)}
+                            />
+                          </div>
+                        );
 
                         return (
-                          <div key={lang} aria-busy={recentSongRegeneratingTarget === `lyrics-${lang}`} className="soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-[#e3a13a]/[0.16] overflow-hidden flex flex-col group/lyrics shadow-[0_14px_36px_rgba(0,0,0,0.26)] hover:border-[#e3a13a]/[0.15] transition-colors duration-150">
-                            <div className="soridraw-lyric-card-header p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
+                          <div key={lang} aria-busy={cardBusy} className="relative soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl border border-[#e3a13a]/[0.16] overflow-hidden flex flex-col group/lyrics shadow-[0_14px_36px_rgba(0,0,0,0.26)] hover:border-[#e3a13a]/[0.15] transition-colors duration-150">
+                            <div className="soridraw-lyric-card-header shrink-0 p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                               <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                                 <Music className="w-4 h-4 text-[#e3a13a]" />
                                 <span className="soridraw-lyric-card-title">{label} 가사</span>
@@ -21148,18 +21839,18 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                     e.stopPropagation();
                                     handleRegenerateCurrentSongPart({ type: 'lyrics', lang });
                                   }}
-                                  disabled={Boolean(recentSongRegeneratingTarget)}
+                                  disabled={Boolean(recentSongInlineEditMode) || Boolean(recentSongRegeneratingTarget) || isAddingLyricsLanguage}
                                   onMouseEnter={() => setHoveredItem({ id: `regenerate-${copyType}`, label: `${label} 가사 다시 생성`, description: `${label} 가사만 독립적으로 다시 생성합니다.` })}
                                   onMouseLeave={() => setHoveredItem(null)}
                                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/5 hover:bg-white/15 text-[var(--text-primary)] transition-all border border-white/10 active:scale-95 shadow-btn disabled:opacity-50 disabled:cursor-not-allowed"
                                   title={`${label} 가사 다시 생성`}
                                 >
-                                  {recentSongRegeneratingTarget === `lyrics-${lang}` ? <Loader2 className="w-5 h-5 animate-spin opacity-90" /> : <RefreshCw className="w-5 h-5 opacity-80" />}
+                                  <RefreshCw className="w-5 h-5 opacity-80" />
                                 </button>
-                                {renderRecentSongInlineEditActions('lyrics', `edit-${copyType}`, `${label} 가사 수정`, '보관함 저장 전 제목, 프롬프트, 가사를 수정합니다.', 'section')}
+                                {renderRecentSongInlineEditActions('lyrics', `edit-${copyType}`, `${label} 가사 수정`, '현재 표시된 가사를 수정합니다.', 'section',lang)}
                                 <button
                                   type="button"
-                                  onClick={() => copyToClipboard(editingThisLyric && recentSongEditDraft ? projectLyricCues(normalizeLyricsForDisplay(getRecentSongLyricsDraftValue(lang)),showCardCues,cueCustomNames,lang) : visibleLyrics, copyType)}
+                                  onClick={() => copyToClipboard(editingThisLyric && recentSongEditDraft ? projectLyricCues(normalizeLyricsForDisplay(getRecentSongLyricsDraftValue(lang)),showCardCues,cueCustomNames,visibleLang) : visibleLyrics, copyType)}
                                   onMouseEnter={() => setHoveredItem({ id: `copy-${copyType}`, label: `${label} 가사 복사`, description: `${label} 가사 전체를 복사합니다.` })}
                                   onMouseLeave={() => setHoveredItem(null)}
                                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e3a13a]/[0.12] hover:bg-[#e3a13a]/[0.18] text-[#e3a13a]/85 hover:text-[#f4bc63] transition-all border border-[#e3a13a]/[0.16] active:scale-95 shadow-btn"
@@ -21169,12 +21860,11 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                               </div>
                             </div>
                             <div className="soridraw-lyric-history-controls">
-                              <div className="soridraw-lyric-history-nav">
-                                {renderRecentSongLocalVersionButtons(`lyrics-${lang}` as RecentSongLocalVersionTarget, 'section')}
-                              </div>
+                              <div className="soridraw-lyric-history-nav">{(result as any).__recentSongHistoryIncomplete === true ? <span className="text-xs text-[var(--text-secondary)]">이력 동기화 중</span> : renderRecentSongLocalVersionButtons(`lyrics-${lang}` as RecentSongLocalVersionTarget,'section')}</div>
+                              {lang !== 'ko' && <button type="button" className="soridraw-lyric-language-change flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-[#e3a13a] disabled:opacity-40" disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)} onClick={() => setLyricsLanguageChange({lang,songKey:buildRecentSongSyncKey(result)})}><Languages className="h-4 w-4" />외국어추가</button>}
                             </div>
                             <div data-soridraw-selectable-text="true" className="soridraw-result-lyrics-scroll flex-1 p-5 sm:p-8 overflow-y-scroll custom-scrollbar flex flex-col items-center h-full">
-                              {isRecentSongSectionEditing('lyrics') && recentSongEditDraft ? (
+                              {editingThisLyric && recentSongEditDraft ? (
                                 <textarea
                                   value={getRecentSongLyricsDraftValue(lang)}
                                   onChange={(event) => updateRecentSongLyricsDraftValue(lang, event.target.value)}

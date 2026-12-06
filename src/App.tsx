@@ -11656,9 +11656,16 @@ const toggleCycleVariantSelection = (
     };
   }, [user?.uid]);
 
-  const updateFavorite = async (id: string, updates: Partial<any>) => {
+  const updateFavorite = async (id: string, updates: Partial<any>, _lyricExpectedFingerprint?: string, sourceForTitleEdit?: Record<string, any>) => {
     const safeFavoriteDocumentId = String(id || '').trim();
-    const currentFavorite = favoritesStore.getFavorites().find((favorite) => (
+    // Explore title edits pass the exact, freshly read Music Note source. Only the
+    // signed-in owner's same document is accepted; anything else is rejected.
+    const source = sourceForTitleEdit && user?.uid && auth.currentUser?.uid === user.uid
+      && String(sourceForTitleEdit.firestoreId || sourceForTitleEdit.id || '').trim() === safeFavoriteDocumentId
+      && String(sourceForTitleEdit.uid || sourceForTitleEdit.ownerUid || '').trim() === user.uid
+      ? sourceForTitleEdit : null;
+    if (sourceForTitleEdit && !source) throw new Error('music-note-title-source-mismatch');
+    const currentFavorite = source || favoritesStore.getFavorites().find((favorite) => (
       String(favorite?.firestoreId || favorite?.id || '').trim() === safeFavoriteDocumentId
     ));
     let sanitizedUpdates = sanitizeForFirestore(updates);
@@ -18301,7 +18308,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         } />
         <Route path="/explore" element={
           canAccessNavigationMenu('explore') ? (
-            <ExploreShellLazy isAdminUser={isAdminUser} />
+            <ExploreShellLazy isAdminUser={isAdminUser} updateFavorite={updateFavorite} />
           ) : (
             <FeatureUnavailablePage label="익스플로어" fallbackPath={navigationFallbackPath} />
           )

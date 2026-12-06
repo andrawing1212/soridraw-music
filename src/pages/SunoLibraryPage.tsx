@@ -306,6 +306,22 @@ const getLibraryWorkspaceTrackCreatedAtMs = (track: any): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+// Old/new playlist order is based on already stored per-item timestamps only.
+const getLibraryPlaylistItemAddedAtMs = (item: any): number => {
+  const raw = item?.addedAt;
+  if (!raw) return 0;
+  if (typeof raw?.toMillis === 'function') return raw.toMillis();
+  if (typeof raw?.seconds === 'number') return raw.seconds * 1000;
+  if (typeof raw?._seconds === 'number') return raw._seconds * 1000;
+  if (typeof raw?.toDate === 'function') return raw.toDate().getTime();
+  if (typeof raw === 'number') return raw;
+  if (typeof raw === 'string') {
+    const result = new Date(raw).getTime();
+    return Number.isFinite(result) ? result : 0;
+  }
+  return 0;
+};
+
 const mergeLibraryWorkspaceSessionTracks = (incoming: any[], previous: any[] = []): any[] => {
   const map = new Map<string, any>();
   (Array.isArray(previous) ? previous : []).forEach((track: any) => {
@@ -793,7 +809,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
   }, [isStudioDesktopViewport]);
 
-  const { search } = useLocation();
+  const { pathname, search } = useLocation();
   const sharedTrackId = new URLSearchParams(search).get('track');
   const isSharedView = Boolean(sharedTrackId);
   const renderedWorkspaceUidRef = useRef<string | null>(
@@ -867,6 +883,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [playlistVisibleCount, setPlaylistVisibleCount] = useState(WORKSPACE_PAGE_SIZE);
   const [loadingPlaylistItems, setLoadingPlaylistItems] = useState(false);
   const [playlistSortMode, setPlaylistSortMode] = useState<'added' | 'genre' | 'custom'>('added');
+  const [playlistMenuFilter, setPlaylistMenuFilter] = useState<'all' | 'latest' | 'oldest' | 'favorite' | 'public'>('all');
   const [playlistVisibilityFilter, setPlaylistVisibilityFilter] = useState<'all' | 'public' | 'private'>('all');
   const [playlistColorFilter, setPlaylistColorFilter] = useState<string>('all');
   const [playlistSearchTerm, setPlaylistSearchTerm] = useState(() => readLibrarySearchSession(LIBRARY_PLAYLIST_SEARCH_SESSION_KEY));
@@ -1260,8 +1277,61 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     writeLibrarySearchSession(LIBRARY_PLAYLIST_SEARCH_SESSION_KEY, playlistSearchTerm);
   }, [playlistSearchTerm]);
   const [filter, setFilter] = useState<'all' | 'completed' | 'favorite' | 'public' | 'private' | 'trash'>('all');
+  const [workspaceSortMode, setWorkspaceSortMode] = useState<'default' | 'latest' | 'oldest'>('default');
   const [showLibraryFilterPopup, setShowLibraryFilterPopup] = useState(false);
   const libraryFilterPopupRef = useRef<HTMLDivElement | null>(null);
+  const libraryFilterBackArmedRef = useRef(false);
+  const libraryFilterBackReleaseRef = useRef(false);
+  const toggleLibraryFilterPopup = () => {
+    if (showLibraryFilterPopup) {
+      setShowLibraryFilterPopup(false);
+      return;
+    }
+    if (!libraryFilterBackArmedRef.current) {
+      window.history.pushState(
+        { ...window.history.state, soridrawFilterPopup: 'library' },
+        '', window.location.href,
+      );
+      libraryFilterBackArmedRef.current = true;
+    }
+    setShowLibraryFilterPopup(true);
+  };
+  useEffect(() => {
+    if (showLibraryFilterPopup || !libraryFilterBackArmedRef.current) return;
+    if (window.history.state?.soridrawFilterPopup === 'library') {
+      libraryFilterBackReleaseRef.current = true;
+      window.history.back();
+    }
+    libraryFilterBackArmedRef.current = false;
+  }, [showLibraryFilterPopup]);
+  useEffect(() => {
+    const onFilterBack = (event: PopStateEvent) => {
+      if (libraryFilterBackReleaseRef.current) {
+        libraryFilterBackReleaseRef.current = false;
+        event.stopImmediatePropagation();
+        if (librarySearchReleaseAfterFilterRef.current) releaseLibrarySearchBack();
+        return;
+      }
+      if (!libraryFilterBackArmedRef.current
+        || window.history.state?.soridrawFilterPopup === 'library') return;
+      libraryFilterBackArmedRef.current = false;
+      setShowLibraryFilterPopup(false);
+      event.stopImmediatePropagation();
+      if (librarySearchReleaseAfterFilterRef.current) releaseLibrarySearchBack();
+    };
+    const onFilterEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !libraryFilterBackArmedRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setShowLibraryFilterPopup(false);
+    };
+    window.addEventListener('popstate', onFilterBack, true);
+    window.addEventListener('keydown', onFilterEscape, true);
+    return () => {
+      window.removeEventListener('popstate', onFilterBack, true);
+      window.removeEventListener('keydown', onFilterEscape, true);
+    };
+  }, []);
   const [workspaceVisibleCount, setWorkspaceVisibleCount] = useState(WORKSPACE_PAGE_SIZE);
   const [hasMoreWorkspaceServerTracks, setHasMoreWorkspaceServerTracks] = useState(false);
   const [isLoadingMoreWorkspaceTracks, setIsLoadingMoreWorkspaceTracks] = useState(false);
@@ -1275,8 +1345,19 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         setShowLibraryFilterPopup(false);
       }
     };
+    // The menu stays open at rest; scroll, resize and click-away dismiss it.
+    const closeOnMotion = (event: Event) => {
+      if (event.target instanceof Node && libraryFilterPopupRef.current?.contains(event.target)) return;
+      setShowLibraryFilterPopup(false);
+    };
     document.addEventListener('mousedown', handleLibraryFilterOutside);
-    return () => document.removeEventListener('mousedown', handleLibraryFilterOutside);
+    window.addEventListener('scroll', closeOnMotion, true);
+    window.addEventListener('resize', closeOnMotion);
+    return () => {
+      document.removeEventListener('mousedown', handleLibraryFilterOutside);
+      window.removeEventListener('scroll', closeOnMotion, true);
+      window.removeEventListener('resize', closeOnMotion);
+    };
   }, []);
 
   useEffect(() => {
@@ -1287,13 +1368,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     if (libraryViewMode === 'workspace') {
       setWorkspaceVisibleCount(WORKSPACE_PAGE_SIZE);
     }
-  }, [libraryViewMode, deferredSearchTerm, filter, workspaceColorFilter]);
+  }, [libraryViewMode, deferredSearchTerm, filter, workspaceColorFilter, workspaceSortMode]);
 
   useEffect(() => {
     if (libraryViewMode === 'playlist' || libraryViewMode === 'sharedPlaylist') {
       setPlaylistVisibleCount(WORKSPACE_PAGE_SIZE);
     }
-  }, [libraryViewMode, activePlaylistId, deferredPlaylistSearchTerm, playlistVisibilityFilter, playlistColorFilter, playlistSortMode]);
+  }, [libraryViewMode, activePlaylistId, deferredPlaylistSearchTerm, playlistVisibilityFilter, playlistColorFilter, playlistSortMode, playlistMenuFilter]);
 
   useEffect(() => {
     setMultiSelectMode(false);
@@ -1331,8 +1412,130 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [bulkMenuState, setBulkMenuState] = useState<{ top: number; right: number; anchorEl?: HTMLElement | null } | null>(null);
   const selectedTrackList = useMemo(() => Object.values(selectedTrackMap), [selectedTrackMap]);
   const selectedTrackCount = selectedTrackList.length;
+  // Dismiss only transient menus. Selected tracks and selection mode survive.
+  useEffect(() => {
+    const onSplitDragStart = () => {
+      setShowLibraryFilterPopup(false);
+      setActiveMenuState(null);
+      setActivePlaylistItemMenu(null);
+      setPlaylistItemContextMenuPosition(null);
+      setActiveColorMenu(null);
+      setBulkMenuState(null);
+      setLibrarySelectionMoreOpen(false);
+    };
+    window.addEventListener('soridraw-split-drag-start', onSplitDragStart);
+    return () => window.removeEventListener('soridraw-split-drag-start', onSplitDragStart);
+  }, []);
+
   const isLibraryTrashMode = filter === 'trash' && libraryViewMode === 'workspace';
   const libraryPageRootRef = useRef<HTMLDivElement | null>(null);
+  // A synthetic same-URL history entry exists only while a typed search
+  // is active. Its first browser/Android Back clears the query, not the page.
+  const librarySearchBackArmedRef = useRef(false);
+  const librarySearchBackReleaseRef = useRef(false);
+  const librarySearchReleaseAfterFilterRef = useRef(false);
+  const librarySearchBackModeRef = useRef<'workspace' | 'playlist'>('workspace');
+  const libraryHistoryCleanupPendingRef = useRef(false);
+  const releaseLibrarySearchBack = () => {
+    if (!librarySearchBackArmedRef.current) return;
+    const state = window.history.state;
+    if (state?.soridrawFilterPopup === 'library') {
+      librarySearchReleaseAfterFilterRef.current = true;
+      return;
+    }
+    librarySearchReleaseAfterFilterRef.current = false;
+    librarySearchBackArmedRef.current = false;
+    if (state?.soridrawSearchDraft === 'library') {
+      librarySearchBackReleaseRef.current = true;
+      window.history.back();
+    }
+  };
+  const armLibrarySearchBack = (mode: 'workspace' | 'playlist') => {
+    librarySearchBackModeRef.current = mode;
+    if (librarySearchBackArmedRef.current || librarySearchBackReleaseRef.current
+      || libraryFilterBackArmedRef.current || libraryFilterBackReleaseRef.current) return;
+    if (window.history.state?.soridrawSearchDraft !== 'library') {
+      window.history.pushState(
+        { ...window.history.state, soridrawSearchDraft: 'library' },
+        '', window.location.href,
+      );
+    }
+    librarySearchBackArmedRef.current = true;
+  };
+  const changeLibrarySearch = (value: string, mode: 'workspace' | 'playlist') => {
+    if (mode === 'workspace') setSearchTerm(value);
+    else setPlaylistSearchTerm(value);
+    if (!value.trim()) {
+      releaseLibrarySearchBack();
+      return;
+    }
+    armLibrarySearchBack(mode);
+  };
+  const resetLibrarySearch = (mode: 'workspace' | 'playlist') => {
+    if (mode === 'workspace') setSearchTerm('');
+    else setPlaylistSearchTerm('');
+    setIsLibrarySearchCollapsed(false);
+    setIsLibrarySearchFocused(false);
+    librarySearchInputRef.current?.blur();
+    releaseLibrarySearchBack();
+  };
+  useEffect(() => {
+    const onSearchBack = (event: PopStateEvent) => {
+      if (librarySearchBackReleaseRef.current) {
+        librarySearchBackReleaseRef.current = false;
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (libraryFilterBackArmedRef.current || !librarySearchBackArmedRef.current
+        || window.history.state?.soridrawSearchDraft === 'library') return;
+      librarySearchBackArmedRef.current = false;
+      if (librarySearchBackModeRef.current === 'workspace') setSearchTerm('');
+      else setPlaylistSearchTerm('');
+      setIsLibrarySearchCollapsed(false);
+      setIsLibrarySearchFocused(false);
+      librarySearchInputRef.current?.blur();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('popstate', onSearchBack, true);
+    return () => window.removeEventListener('popstate', onSearchBack, true);
+  }, []);
+
+  useEffect(() => {
+    const entryCount = () => Number(window.history.state?.soridrawSearchDraft === 'library')
+      + Number(window.history.state?.soridrawFilterPopup === 'library');
+    const enteredAt = window.location.href;
+    const finishCleanup = () => {
+      libraryHistoryCleanupPendingRef.current = false;
+    };
+    if (entryCount() && !libraryHistoryCleanupPendingRef.current) {
+      // Returning from another route may land on an abandoned same-URL entry.
+      libraryHistoryCleanupPendingRef.current = true;
+      window.history.go(-entryCount());
+    }
+    window.addEventListener('popstate', finishCleanup);
+    return () => {
+      window.removeEventListener('popstate', finishCleanup);
+      const active = librarySearchBackArmedRef.current || libraryFilterBackArmedRef.current;
+      librarySearchBackArmedRef.current = false;
+      libraryFilterBackArmedRef.current = false;
+      librarySearchReleaseAfterFilterRef.current = false;
+      if (active && window.location.href === enteredAt && entryCount()) {
+        window.history.go(-entryCount());
+      }
+    };
+  }, [pathname, search]);
+
+  const collapseLibrarySearchAfterAction = () => {
+    const term = libraryViewMode === 'workspace' ? searchTerm : playlistSearchTerm;
+    if (!term.trim() || libraryPageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
+    setIsLibrarySearchCollapsed(true);
+    setIsLibrarySearchFocused(false);
+    librarySearchInputRef.current?.blur();
+  };
+  const expandLibrarySearch = () => {
+    setIsLibrarySearchCollapsed(false);
+    window.requestAnimationFrame(() => librarySearchInputRef.current?.focus());
+  };
 
   useLayoutEffect(() => {
     const root = libraryPageRootRef.current;
@@ -3583,7 +3786,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [user?.uid]);
 
   const filteredTracks = useMemo(() => {
-    return tracks.filter(t => {
+    const results = tracks.filter(t => {
       if (filter === 'trash') {
         const hasHiddenItem = extractSunoData(t).some((i: any) => i.hidden);
         if (!t.hidden && !hasHiddenItem) return false;
@@ -3605,7 +3808,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
       return matchesSearch && matchesFilter && matchesColor;
     });
-  }, [tracks, deferredSearchTerm, filter, workspaceColorFilter]);
+    if (workspaceSortMode !== 'default') {
+      const direction = workspaceSortMode === 'latest' ? -1 : 1;
+      return results.sort((a, b) => direction * (
+        getLibraryWorkspaceTrackCreatedAtMs(a) - getLibraryWorkspaceTrackCreatedAtMs(b)
+      ));
+    }
+    return results;
+  }, [tracks, deferredSearchTerm, filter, workspaceColorFilter, workspaceSortMode]);
 
   const displayedWorkspaceTracks = useMemo(() => {
     if (libraryViewMode !== 'workspace') return filteredTracks;
@@ -4619,6 +4829,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const normalizedPlaylistSearch = deferredPlaylistSearchTerm.trim().toLowerCase();
     let items = playlistItems.filter((item) => {
       if (!matchesPlaylistVisibilityFilter(item)) return false;
+      if (playlistMenuFilter === 'favorite') {
+        if (item?.sourceType === 'shared_track') return false;
+        const id = String(item?.sourceId || (item as any)?.trackId || (item as any)?.parentTrackId || '');
+        const source = playlistSearchTrackById.get(id);
+        if (!Boolean(source?.favorite ?? (item as any)?.favorite)) return false;
+      }
       if (playlistColorFilter === 'all') return true;
       const itemColor = getPlaylistItemColor(item);
       if (playlistColorFilter === 'gray') return itemColor === 'gray';
@@ -4631,7 +4847,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       });
     }
 
-    if (playlistSortMode === 'added') {
+    if (playlistMenuFilter === 'latest' || playlistMenuFilter === 'oldest') {
+      const direction = playlistMenuFilter === 'latest' ? -1 : 1;
+      items.sort((a, b) => direction * (
+        getLibraryPlaylistItemAddedAtMs(a) - getLibraryPlaylistItemAddedAtMs(b)
+      ) || a.order - b.order);
+    } else if (playlistSortMode === 'added') {
       items = [...items].sort((a, b) => {
         if (a.order !== b.order) return a.order - b.order;
         const timeA = a.addedAt ? (typeof a.addedAt.toMillis === 'function' ? a.addedAt.toMillis() : 0) : 0;
@@ -6389,28 +6610,69 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [playlistItems, tracks, activePlaylistId, libraryViewMode, user, isSharedView]);
 
 
+
+  type LibraryMenuOption = 'all' | 'latest' | 'oldest' | 'favorite' | 'locked' | 'public' | 'trash';
+  const libraryMenuOptions: Array<{ value: LibraryMenuOption; label: string }> = [
+    { value: 'all', label: '전체' },
+    { value: 'latest', label: '최신' },
+    { value: 'oldest', label: '오래된' },
+    { value: 'favorite', label: '좋아요' },
+    { value: 'locked', label: '잠금' },
+    { value: 'public', label: '공개' },
+    { value: 'trash', label: '휴지통' },
+  ];
+  const renderLibraryFilterChoices = (workspace: boolean) => (
+    <>
+      {libraryMenuOptions.map(({ value, label }, index) => {
+        // Library has no supported lock flag. Folder trash is not the same as
+        // workspace trash; both remain visible but inactive until implemented.
+        const deferred = value === 'locked' || (!workspace && value === 'trash');
+        const sorted = value === 'latest' || value === 'oldest';
+        const selected = workspace
+          ? (sorted ? workspaceSortMode === value : workspaceSortMode === 'default' && filter === value)
+          : playlistMenuFilter === value;
+        return (
+          <React.Fragment key={value}>
+            {index === libraryMenuOptions.length - 1 && <div className="my-1 h-px bg-white/[0.07]" />}
+            <button
+              type="button"
+              disabled={deferred}
+              aria-pressed={!deferred && selected}
+              title={deferred ? '추후 지원 예정' : undefined}
+              onClick={() => {
+                if (value === 'locked') return;
+                if (workspace) {
+                  setWorkspaceSortMode(sorted ? value : 'default');
+                  setFilter(sorted ? 'all' : value);
+                } else if (value !== 'trash') {
+                  setPlaylistMenuFilter(value);
+                  setPlaylistSortMode('added');
+                  setPlaylistVisibilityFilter(value === 'public' ? 'public' : 'all');
+                }
+                setShowLibraryFilterPopup(false);
+              }}
+              className={[
+                'flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all',
+                deferred ? 'cursor-not-allowed text-white/25'
+                  : selected ? 'bg-[#A98BFF]/16 text-[#D8CCFF]'
+                  : 'text-white/66 hover:bg-white/[0.06] hover:text-white',
+              ].join(' ')}
+            >
+              <span>{label}</span>
+              {deferred ? <span className="text-[9px] font-medium text-white/25">준비 중</span>
+                : selected ? <Check className="h-3.5 w-3.5" /> : null}
+            </button>
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+
   const renderLibraryTopControls = () => {
     if (isSharedView) return null;
     const isWorkspaceMode = libraryViewMode === 'workspace';
     const activeSearchTerm = isWorkspaceMode ? searchTerm : playlistSearchTerm;
-    const clearActiveLibrarySearch = () => {
-      if (isWorkspaceMode) setSearchTerm('');
-      else setPlaylistSearchTerm('');
-      setIsLibrarySearchCollapsed(false);
-      setIsLibrarySearchFocused(false);
-      librarySearchInputRef.current?.blur();
-    };
-    const collapseLibrarySearchAfterAction = () => {
-      if (!activeSearchTerm.trim()) return;
-      if (libraryPageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
-      setIsLibrarySearchCollapsed(true);
-      setIsLibrarySearchFocused(false);
-      librarySearchInputRef.current?.blur();
-    };
-    const expandLibrarySearch = () => {
-      setIsLibrarySearchCollapsed(false);
-      window.requestAnimationFrame(() => librarySearchInputRef.current?.focus());
-    };
+    const clearActiveLibrarySearch = () => resetLibrarySearch(isWorkspaceMode ? 'workspace' : 'playlist');
 
     return (
       <>
@@ -6418,8 +6680,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           className="soridraw-responsive-top-controls soridraw-stable-top-controls flex flex-col xl:flex-row xl:items-center gap-3"
           data-soridraw-search-folded={isLibrarySearchCollapsed && Boolean(activeSearchTerm.trim()) ? 'true' : 'false'}
           onClickCapture={(event) => {
-            const target = event.target as HTMLElement;
-            if (!target.closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) collapseLibrarySearchAfterAction();
+            if (!(event.target as Element).closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) {
+              collapseLibrarySearchAfterAction();
+            }
           }}
         >
           <div className={`soridraw-responsive-search-slot flex min-w-0 flex-1 items-center gap-2${isLibrarySearchFocused || activeSearchTerm ? ' is-search-active' : ''}${activeSearchTerm ? ' has-search-value' : ''}`}>
@@ -6431,20 +6694,34 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 ref={librarySearchInputRef}
                 type="text"
                 value={activeSearchTerm}
-                onChange={(e) => {
-                  if (isWorkspaceMode) setSearchTerm(e.target.value);
-                  else setPlaylistSearchTerm(e.target.value);
+                onChange={(e) => changeLibrarySearch(e.target.value, isWorkspaceMode ? 'workspace' : 'playlist')}
+                onFocus={() => {
                   setIsLibrarySearchCollapsed(false);
+                  setIsLibrarySearchFocused(true);
                 }}
-                onFocus={() => { setIsLibrarySearchCollapsed(false); setIsLibrarySearchFocused(true); }}
-                onBlur={() => setIsLibrarySearchFocused(false)}
+                onBlur={(event) => {
+                  setIsLibrarySearchFocused(false);
+                  if (!event.currentTarget.value.trim()) releaseLibrarySearchBack();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    clearActiveLibrarySearch();
+                    return;
+                  }
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    collapseLibrarySearchAfterAction();
+                  }
+                }}
                 className={`soridraw-responsive-search-input w-full h-[46px] pl-12 ${isLibrarySearchFocused || activeSearchTerm ? 'pr-11' : 'pr-4'} rounded-2xl bg-white/[0.145] border border-white/[0.14] outline-none focus:bg-white/[0.17] focus:border-[#A98BFF]/45 transition-all text-sm text-[var(--text-primary)]`}
               />
               {(isLibrarySearchFocused || Boolean(activeSearchTerm)) && (
                 <button
                   type="button"
                   className="soridraw-responsive-search-clear absolute right-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.07] hover:text-[#C9BAFF]"
-                  aria-label="검색어 지우기"
+                  aria-label="검색 취소"
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     clearActiveLibrarySearch();
@@ -6465,8 +6742,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           </div>
           {isLibrarySearchCollapsed && Boolean(activeSearchTerm.trim()) && (
             <div className="soridraw-compact-search-controls hidden" role="group" aria-label="검색 제어">
-              <button type="button" aria-label="검색창 펼치기" onClick={expandLibrarySearch}><Search className="h-4 w-4" /></button>
-              <button type="button" aria-label="검색어 지우기" onClick={clearActiveLibrarySearch}><X className="h-4 w-4" /></button>
+              <button type="button" aria-label="검색창 펼치기" onClick={expandLibrarySearch}>
+                <Search className="h-4 w-4" />
+              </button>
+              <button type="button" aria-label="검색어 지우기" onClick={clearActiveLibrarySearch}>
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
 
@@ -6487,6 +6768,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <button
                     key={opt.value}
                     onClick={() => setWorkspaceColorFilter(opt.value)}
+                    aria-label={`색상: ${opt.value}`}
                     aria-pressed={workspaceColorFilter === opt.value}
                     data-soridraw-filter-dot="true"
                     className="group flex h-7 w-7 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
@@ -6501,38 +6783,34 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               <div ref={libraryFilterPopupRef} className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={(event) => { event.stopPropagation(); setShowLibraryFilterPopup((prev) => !prev); }}
+                  onClick={(event) => { event.stopPropagation(); toggleLibraryFilterPopup(); }}
                   className={`soridraw-responsive-filter-button flex h-[46px] items-center gap-2 rounded-2xl bg-[var(--bg-secondary)] px-4 text-xs font-black transition-all ${showLibraryFilterPopup ? 'bg-white/[0.09] text-white' : 'text-white/70 hover:bg-white/[0.08] hover:text-white'}`}
                   aria-expanded={showLibraryFilterPopup}
                 >
                   <Filter className="h-4 w-4" />
-                  <span className="soridraw-filter-label">필터{filter !== 'all' ? ' (1)' : ''}</span>
+                  <span className="soridraw-filter-label">필터{filter !== 'all' || workspaceSortMode !== 'default' ? ' (1)' : ''}</span>
                   <ChevronDown className={`soridraw-filter-chevron h-3.5 w-3.5 transition-transform ${showLibraryFilterPopup ? 'rotate-180' : ''}`} />
                 </button>
+                <AnimatePresence>
                 {showLibraryFilterPopup && (
-                  <div
+                  <motion.div
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 4 }}
+                    transition={{ duration: 0.15, ease: "easeOut" }}
                     data-floating-menu="true"
                     className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[210px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                     onClick={(event) => event.stopPropagation()}
                   >
-                    {(['all', 'completed', 'favorite', 'public', 'private', 'trash'] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => { setFilter(f); setShowLibraryFilterPopup(false); }}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all ${filter === f ? 'bg-[#A98BFF]/16 text-[#D8CCFF]' : 'text-white/66 hover:bg-white/[0.06] hover:text-white'}`}
-                      >
-                        <span>{f === 'all' ? '전체' : f === 'completed' ? '완료' : f === 'favorite' ? '즐겨찾기' : f === 'public' ? '공개' : f === 'private' ? '비공개' : '휴지통'}</span>
-                        {filter === f && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    ))}
-                  </div>
+                    {renderLibraryFilterChoices(true)}
+                  </motion.div>
                 )}
+                </AnimatePresence>
               </div>
             </>
           ) : (
             <>
-              <div className="soridraw-responsive-color-filter flex h-[46px] items-center gap-1 bg-[var(--bg-secondary)] rounded-2xl p-1 px-2 border border-black/15 shrink-0 overflow-x-auto hide-scrollbar">
+              <div className="soridraw-responsive-color-filter flex h-[46px] items-center gap-1.5 bg-[var(--bg-secondary)] border border-black/20 p-1 rounded-2xl shrink-0 overflow-x-auto hide-scrollbar">
                 <button
                   onClick={() => setPlaylistColorFilter('all')}
                   aria-pressed={playlistColorFilter === 'all'}
@@ -6547,6 +6825,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <button
                     key={opt.value}
                     onClick={() => setPlaylistColorFilter(opt.value)}
+                    aria-label={`색상: ${opt.value}`}
                     aria-pressed={playlistColorFilter === opt.value}
                     data-soridraw-filter-dot="true"
                     className="group flex h-7 w-7 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
@@ -6561,55 +6840,58 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               <div ref={libraryFilterPopupRef} className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={(event) => { event.stopPropagation(); setShowLibraryFilterPopup((prev) => !prev); }}
+                  onClick={(event) => { event.stopPropagation(); toggleLibraryFilterPopup(); }}
                   className={`soridraw-responsive-filter-button flex h-[46px] items-center gap-2 rounded-2xl bg-[var(--bg-secondary)] px-4 text-xs font-black transition-all ${showLibraryFilterPopup ? 'bg-white/[0.09] text-white' : 'text-white/70 hover:bg-white/[0.08] hover:text-white'}`}
                   aria-expanded={showLibraryFilterPopup}
                 >
                   <Filter className="h-4 w-4" />
-                  <span className="soridraw-filter-label">필터{(playlistSortMode !== 'added' ? 1 : 0) + (playlistVisibilityFilter !== 'all' ? 1 : 0) > 0 ? ` (${(playlistSortMode !== 'added' ? 1 : 0) + (playlistVisibilityFilter !== 'all' ? 1 : 0)})` : ''}</span>
+                  <span className="soridraw-filter-label">필터{playlistMenuFilter !== 'all' || playlistSortMode !== 'added' || playlistVisibilityFilter !== 'all' ? ' (1)' : ''}</span>
                   <ChevronDown className={`soridraw-filter-chevron h-3.5 w-3.5 transition-transform ${showLibraryFilterPopup ? 'rotate-180' : ''}`} />
                 </button>
+                <AnimatePresence>
                 {showLibraryFilterPopup && (
-                  <div
+                  <motion.div
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 4 }}
+                    transition={{ duration: 0.15, ease: "easeOut" }}
                     data-floating-menu="true"
                     className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[220px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                     onClick={(event) => event.stopPropagation()}
                   >
-                    <p className="px-3 pb-1 pt-1 text-[10px] font-black uppercase tracking-[0.12em] text-white/30">정렬</p>
-                    {[
-                      { value: 'added', label: '저장순' },
-                      { value: 'genre', label: '장르순' },
-                      { value: 'custom', label: '사용자' }
-                    ].map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => { setPlaylistSortMode(opt.value as any); setShowLibraryFilterPopup(false); }}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all ${playlistSortMode === opt.value ? 'bg-[#A98BFF]/16 text-[#D8CCFF]' : 'text-white/66 hover:bg-white/[0.06] hover:text-white'}`}
-                      >
-                        <span>{opt.label}</span>
-                        {playlistSortMode === opt.value && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    ))}
-                    <div className="my-1 h-px bg-white/[0.07]" />
-                    <p className="px-3 pb-1 pt-1 text-[10px] font-black uppercase tracking-[0.12em] text-white/30">공개 상태</p>
-                    {[
-                      { value: 'all', label: '전체' },
-                      { value: 'public', label: '공개' },
-                      { value: 'private', label: '비공개' }
-                    ].map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => { setPlaylistVisibilityFilter(opt.value as any); setShowLibraryFilterPopup(false); }}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all ${playlistVisibilityFilter === opt.value ? 'bg-[#A98BFF]/16 text-[#D8CCFF]' : 'text-white/66 hover:bg-white/[0.06] hover:text-white'}`}
-                      >
-                        <span>{opt.label}</span>
-                        {playlistVisibilityFilter === opt.value && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    ))}
-                  </div>
+                    {renderLibraryFilterChoices(false)}
+                    <details className="mt-1 border-t border-white/[0.07] pt-1">
+                      <summary className="cursor-pointer rounded-xl px-3 py-2.5 text-xs font-bold text-white/66">
+                        추가 정렬 및 필터
+                      </summary>
+                      {([
+                        { value: 'genre', label: '장르순' },
+                        { value: 'custom', label: '사용자' },
+                        { value: 'private', label: '비공개' },
+                      ] as const).map(({ value, label }) => {
+                        const selected = value === 'private' ? playlistVisibilityFilter === value : playlistSortMode === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={selected}
+                            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold ${selected ? 'bg-[#A98BFF]/16 text-[#D8CCFF]' : 'text-white/66 hover:bg-white/[0.06] hover:text-white'}`}
+                            onClick={() => {
+                              setPlaylistMenuFilter('all');
+                              setPlaylistSortMode(value === 'private' ? 'added' : value);
+                              setPlaylistVisibilityFilter(value === 'private' ? 'private' : 'all');
+                              setShowLibraryFilterPopup(false);
+                            }}
+                          >
+                            {label}
+                            {selected && <Check className="h-3.5 w-3.5" />}
+                          </button>
+                        );
+                      })}
+                    </details>
+                  </motion.div>
                 )}
+                </AnimatePresence>
               </div>
             </>
           )}
@@ -6628,6 +6910,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             onClick={() => setLibraryViewMode('workspace')}
             aria-pressed={libraryViewMode === 'workspace'}
             data-active={libraryViewMode === 'workspace' ? 'true' : 'false'}
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'pen' || event.pointerType === 'mouse') event.currentTarget.dataset.soridrawPointerHover = 'true';
+            }}
+            onPointerLeave={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
+            onPointerDown={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
             className={`soridraw-library-mode-tab min-w-0 whitespace-nowrap px-2 md:px-5 py-2.5 rounded-xl font-bold text-[11px] sm:text-xs md:text-sm truncate ${libraryViewMode === 'workspace' ? 'soridraw-library-mode-tab--active bg-[#A98BFF]/78 text-white shadow-lg' : 'text-white/60 hover:text-white'}`}
           >
             뮤직 스페이스
@@ -6635,6 +6922,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           <button
             aria-pressed={libraryViewMode === 'playlist'}
             data-active={libraryViewMode === 'playlist' ? 'true' : 'false'}
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'pen' || event.pointerType === 'mouse') event.currentTarget.dataset.soridrawPointerHover = 'true';
+            }}
+            onPointerLeave={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
+            onPointerDown={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
             onClick={() => {
               if (libraryViewMode !== 'playlist') {
                 setLibraryViewMode('playlist');
@@ -6651,6 +6943,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           <button
             aria-pressed={libraryViewMode === 'sharedPlaylist'}
             data-active={libraryViewMode === 'sharedPlaylist' ? 'true' : 'false'}
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'pen' || event.pointerType === 'mouse') event.currentTarget.dataset.soridrawPointerHover = 'true';
+            }}
+            onPointerLeave={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
+            onPointerDown={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
             onClick={() => {
               if (libraryViewMode !== 'sharedPlaylist') {
                 setLibraryViewMode('sharedPlaylist');
@@ -7939,37 +8236,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             ) : playlistItems.length > 0 ? (
               <div className="soridraw-library-list-start-divider soridraw-library-folder-list-start-divider flex flex-col gap-2 mt-[13px] md:mt-[21px]" data-selection-keep="true">
                 {(() => {
-                  const normalizedPlaylistSearch = deferredPlaylistSearchTerm.trim().toLowerCase();
-                  let items = playlistItems.filter(item => {
-                    if (!matchesPlaylistVisibilityFilter(item)) return false;
-                    if (playlistColorFilter === 'all') return true;
-                    const itemColor = getPlaylistItemColor(item);
-                    if (playlistColorFilter === 'gray') return itemColor === 'gray';
-                    return itemColor === playlistColorFilter;
-                  });
-
-                  if (normalizedPlaylistSearch) {
-                    items = items.filter(item => {
-                      return playlistItemMatchesStoredSearch(item, normalizedPlaylistSearch);
-                    });
-                  }
-
-                  if (playlistSortMode === 'added') {
-                    items = items.sort((a, b) => {
-                      if (a.order !== b.order) return a.order - b.order;
-                      const timeA = a.addedAt ? (typeof a.addedAt.toMillis === 'function' ? a.addedAt.toMillis() : 0) : 0;
-                      const timeB = b.addedAt ? (typeof b.addedAt.toMillis === 'function' ? b.addedAt.toMillis() : 0) : 0;
-                      return timeA - timeB;
-                    });
-                  } else if (playlistSortMode === 'genre') {
-                    items = items.sort((a, b) => {
-                      const genreA = (a.genreLabels && a.genreLabels[0]) || '';
-                      const genreB = (b.genreLabels && b.genreLabels[0]) || '';
-                      return genreA.localeCompare(genreB);
-                    });
-                  } else if (playlistSortMode === 'custom') {
-                    items = items.sort((a, b) => a.order - b.order);
-                  }
+                  // Keep display + bulk selection on the exact same sorted source.
+                  const items = getVisiblePlaylistItemsForSelection();
 
                   const displayedItems = items.slice(0, playlistVisibleCount);
                   const hasMorePlaylistItems = playlistVisibleCount < items.length;

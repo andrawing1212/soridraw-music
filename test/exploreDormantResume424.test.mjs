@@ -36,7 +36,9 @@ const memoryStorage = () => {
   };
 };
 
-const loadDormantModule = ({ localStorage, sessionStorage }) => {
+// 실제 모듈을 가짜 시계·가짜 document/window로 실행한다. 이벤트 순서는 브라우저와 같이
+// main.tsx의 시계 리스너가 Explore 리스너보다 먼저 실행된다.
+const loadDormantModule = ({ localStorage, sessionStorage, clock }) => {
   const listeners = { document: [], window: [] };
   const document = {
     visibilityState: 'visible',
@@ -49,63 +51,127 @@ const loadDormantModule = ({ localStorage, sessionStorage }) => {
   };
   const exports = {};
   runInNewContext(transpile(dormantSource, ts.ModuleKind.CommonJS), {
-    exports, window, document, Date, Number, String, Map,
+    exports, window, document, Number, String, Map, Math,
+    Date: { now: () => clock.t },
   });
-  return { ...exports, listeners, document };
+  const fire = (target, type) => listeners[target].filter(([t]) => t === type).forEach(([, fn]) => fn());
+  const env = {
+    ...exports,
+    listeners,
+    hide: () => { document.visibilityState = 'hidden'; fire('document', 'visibilitychange'); },
+    show: () => { document.visibilityState = 'visible'; fire('document', 'visibilitychange'); },
+    pagehide: () => fire('window', 'pagehide'),
+    pageshow: () => fire('window', 'pageshow'),
+    take: (channel) => exports.takeExploreDormantResume424(channel, clock.t),
+  };
+  return env;
 };
 
-test('424 복귀 토큰: 실제 hidden/pagehide 후 15초 이상일 때만, 채널별 1회', () => {
+const HIDDEN_KEY = 'soridraw:explore:last-hidden-at:424';
+
+test('424 복귀 토큰: 실제 숨김→복귀가 15초 이상일 때만, 채널별 1회', () => {
   const localStorage = memoryStorage();
   const sessionStorage = memoryStorage();
-  const mod = loadDormantModule({ localStorage, sessionStorage });
-  const T0 = 1_800_000_000_000;
+  const clock = { t: 1_800_000_000_000 };
+  const mod = loadDormantModule({ localStorage, sessionStorage, clock });
 
-  // 숨김 기록이 없으면(앱 업데이트·새로고침·SPA 이동) 절대 true가 아니다.
-  assert.equal(mod.takeExploreDormantResume424('private', T0), false);
-  assert.equal(mod.takeExploreDormantResume424('public', T0), false);
-
+  // 설치 전이나 숨김 기록이 없으면(앱 업데이트·새로고침·SPA 이동) 절대 true가 아니다.
+  assert.equal(mod.take('private'), false);
   mod.installExploreDormantResumeClock424();
   mod.installExploreDormantResumeClock424(); // 중복 설치 무시
   assert.deepEqual(mod.listeners.document.map(([type]) => type), ['visibilitychange']);
-  assert.deepEqual(mod.listeners.window.map(([type]) => type), ['pagehide']);
+  assert.deepEqual(mod.listeners.window.map(([type]) => type), ['pagehide', 'pageshow']);
+  clock.t += 60_000;
+  assert.equal(mod.take('private'), false);
+  assert.equal(mod.take('public'), false);
 
   // visible 상태의 visibilitychange는 숨김으로 기록하지 않는다.
-  mod.listeners.document[0][1]();
-  assert.equal(localStorage.getItem('soridraw:explore:last-hidden-at:424'), null);
+  mod.show();
+  assert.equal(localStorage.getItem(HIDDEN_KEY), null);
 
-  // 짧은 전환(<15초)은 복귀가 아니다.
-  localStorage.setItem('soridraw:explore:last-hidden-at:424', String(T0));
-  assert.equal(mod.takeExploreDormantResume424('private', T0 + 14_999), false);
-  assert.equal(mod.takeExploreDormantResume424('public', T0 + 14_999), false);
+  // [리뷰 재현] 3초 전환 → 복귀 시 false → 20초 뒤 정렬/장르 변경·다른 라우트에서
+  // Explore 진입(마운트 take)도 false. 이 epoch는 다음 실제 숨김 전까지 소비 불가.
+  mod.hide();
+  clock.t += 3_000;
+  mod.show();
+  assert.equal(mod.take('private'), false);
+  assert.equal(mod.take('public'), false);
+  clock.t += 17_000; // 숨김 시작 기준 20초
+  assert.equal(mod.take('public'), false, 'filter/route change after a short switch is not a resume');
+  assert.equal(mod.take('private'), false);
+  clock.t += 600_000;
+  assert.equal(mod.take('public'), false, 'short epoch stays ineligible no matter how late it is asked');
 
-  // 1분 복귀: 채널별 정확히 1회.
-  assert.equal(mod.takeExploreDormantResume424('private', T0 + 60_000), true);
-  assert.equal(mod.takeExploreDormantResume424('private', T0 + 61_000), false);
-  assert.equal(mod.takeExploreDormantResume424('public', T0 + 60_000), true);
-  assert.equal(mod.takeExploreDormantResume424('public', T0 + 240_000), false);
+  // 아직 숨겨진 상태(복귀 미기록)에서는 시간이 지나도 false.
+  mod.hide();
+  clock.t += 60_000;
+  assert.equal(mod.take('public'), false, 'no resume recorded yet');
 
-  // 같은 탭 세션의 새 모듈 인스턴스(재마운트)도 같은 epoch를 다시 쓰지 않는다.
-  const remount = loadDormantModule({ localStorage, sessionStorage });
-  assert.equal(remount.takeExploreDormantResume424('private', T0 + 300_000), false);
-  assert.equal(remount.takeExploreDormantResume424('public', T0 + 300_000), false);
+  // 실제 1분 숨김 후 복귀: 채널별 정확히 1회.
+  mod.show();
+  assert.equal(mod.take('private'), true);
+  assert.equal(mod.take('private'), false);
+  clock.t += 180_000; // 같은 epoch 안에서 나중에 마운트돼도 public은 1회만
+  assert.equal(mod.take('public'), true);
+  assert.equal(mod.take('public'), false);
 
-  // 새 hidden epoch(4분 뒤 다시 백그라운드) → 다시 1회씩.
-  const T1 = T0 + 400_000;
-  localStorage.setItem('soridraw:explore:last-hidden-at:424', String(T1));
-  assert.equal(remount.takeExploreDormantResume424('private', T1 + 240_000), true);
-  assert.equal(remount.takeExploreDormantResume424('public', T1 + 240_000), true);
-  assert.equal(remount.takeExploreDormantResume424('public', T1 + 241_000), false);
+  // 같은 탭 세션의 새 모듈 인스턴스도 같은 epoch를 다시 쓰지 않는다(sessionStorage).
+  const remount = loadDormantModule({ localStorage, sessionStorage, clock });
+  remount.installExploreDormantResumeClock424();
+  assert.equal(remount.take('private'), false);
+  assert.equal(remount.take('public'), false);
+
+  // 새 epoch: 4분 숨김 → 복귀 → 다시 1회씩. 14.999초 숨김은 false.
+  remount.hide();
+  clock.t += 14_999;
+  remount.show();
+  assert.equal(remount.take('public'), false);
+  remount.hide();
+  clock.t += 240_000;
+  remount.show();
+  assert.equal(remount.take('private'), true);
+  assert.equal(remount.take('public'), true);
+  assert.equal(remount.take('public'), false);
+
+  // bfcache 복원(pageshow)도 복귀 시각이다.
+  remount.pagehide();
+  clock.t += 30_000;
+  remount.pageshow();
+  assert.equal(remount.take('public'), true);
+
+  // 다른 탭이 이 탭의 복귀 이후 숨김을 기록하면(hiddenAt > resumedAt) false.
+  clock.t += 1_000;
+  localStorage.setItem(HIDDEN_KEY, String(clock.t));
+  clock.t += 60_000;
+  assert.equal(remount.take('private'), false);
 
   // 미래 시각·비정상 값은 거부.
-  localStorage.setItem('soridraw:explore:last-hidden-at:424', String(T1 + 10_000_000));
-  assert.equal(remount.takeExploreDormantResume424('private', T1 + 500_000), false);
-  localStorage.setItem('soridraw:explore:last-hidden-at:424', 'garbage');
-  assert.equal(remount.takeExploreDormantResume424('public', T1 + 500_000), false);
+  localStorage.setItem(HIDDEN_KEY, String(clock.t + 10_000_000));
+  assert.equal(remount.take('private'), false);
+  localStorage.setItem(HIDDEN_KEY, 'garbage');
+  assert.equal(remount.take('public'), false);
+});
 
-  // pagehide는 숨김 시각만 로컬에 남긴다.
-  const before = Date.now();
-  mod.listeners.window[0][1]();
-  assert.ok(Number(localStorage.getItem('soridraw:explore:last-hidden-at:424')) >= before);
+test('424 재실행: 페이지 시작 시각이 복귀 시각, 빠른 새로고침은 복귀 아님', () => {
+  const localStorage = memoryStorage();
+  const clock = { t: 1_900_000_000_000 };
+  // 앱 종료(pagehide) 후 5분 뒤 다시 실행된 새 탭.
+  localStorage.setItem(HIDDEN_KEY, String(clock.t));
+  clock.t += 300_000;
+  const relaunch = loadDormantModule({ localStorage, sessionStorage: memoryStorage(), clock });
+  relaunch.installExploreDormantResumeClock424();
+  clock.t += 5_000; // Explore 마운트가 조금 늦어도 복귀 시각은 실행 시각
+  assert.equal(relaunch.take('public'), true);
+  assert.equal(relaunch.take('private'), true);
+
+  // 새로고침: pagehide 2초 뒤 다시 실행 → false (마운트가 20초 뒤여도 false).
+  relaunch.pagehide();
+  clock.t += 2_000;
+  const reload = loadDormantModule({ localStorage, sessionStorage: memoryStorage(), clock });
+  reload.installExploreDormantResumeClock424();
+  clock.t += 20_000;
+  assert.equal(reload.take('public'), false);
+  assert.equal(reload.take('private'), false);
 });
 
 test('424 복귀 시계 자체는 서버·DB 호출·타이머가 없다', () => {

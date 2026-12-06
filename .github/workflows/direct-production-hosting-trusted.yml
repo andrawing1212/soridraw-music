@@ -13,6 +13,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
@@ -21,6 +22,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node -e 'const fs=require("fs"); const x=JSON.parse(fs.readFileSync(".deploy/production-hosting.trigger","utf8")); if(!/^[a-f0-9]{40}$/.test(x.source)||x.mode!=="hosting-only")process.exit(1)'
+          SOURCE=$(node -p 'JSON.parse(require("fs").readFileSync(".deploy/production-hosting.trigger","utf8")).source')
+          git cat-file -e "$SOURCE^{commit}"
+          test "$(git diff --name-only "$SOURCE" "$GITHUB_SHA")" = .deploy/production-hosting.trigger
+          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run build
@@ -79,6 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/release"
+          test "$(git ls-remote https://github.com/andrawing1212/soridraw-music.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           curl --fail --silent --show-error -H "Authorization: Bearer $ACCESS_TOKEN" https://firebasehosting.googleapis.com/v1beta1/sites/soridraw/channels/live > "$RUNNER_TEMP/before.json"
           node -e 'const x=require(process.env.RUNNER_TEMP+"/before.json");if(!/^sites\/soridraw\/versions\/[a-zA-Z0-9_-]+$/.test(x.release?.version?.name||""))process.exit(1);console.log("Rollback version:",x.release.version.name)'
           "$RUNNER_TEMP/cli/node_modules/.bin/firebase" deploy --only hosting --project soridraw --config firebase.json --non-interactive
@@ -90,4 +96,10 @@ jobs:
             cmp "$RUNNER_TEMP/release/dist/app-version.json" "$RUNNER_TEMP/live-version"
             curl --retry 4 --retry-all-errors --fail --silent --show-error "https://$host/index.html?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-index"
             cmp "$RUNNER_TEMP/release/dist/index.html" "$RUNNER_TEMP/live-index"
+            while IFS= read -r -d '' file; do
+              rel="${file#\"$RUNNER_TEMP/release/dist/\"}"
+              urlpath=$(node -p 'process.argv[1].split("/").map(encodeURIComponent).join("/")' "$rel")
+              curl --fail --silent --show-error --retry 2 "https://$host/$urlpath?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-file"
+              cmp "$file" "$RUNNER_TEMP/live-file"
+            done < <(find "$RUNNER_TEMP/release/dist" -type f -print0)
           done

@@ -1,67 +1,37 @@
-## CURRENT — Manual partial-release baseline / PREVIEW parity continuation (2026-12-06 KST)
+## CURRENT — app379 정식 배포 완료 / app380 B묶음 준비 (2026-12-06 KST)
 
-### A묶음 통합 후보 (#1576, LOCAL)
+### 마지막 실제 정식 배포
+- GitHub main: **aa086c49662209353d165a384379a4ffe7b8ba52**; 정식앱 app 379.
+- 정식 릴리스 태그: **soridraw-production-aa086c4**. PR #1579 댓글 #7451425014의 실제 배포 기록을 기준으로 한다.
+- soridraw.com 69/69, soridraw.web.app 69/69 파일 일치. 로그아웃 상태 PC·모바일에서 Home·Studio·Explore·Music Note·Library 진입 시 JS 예외 0건. App Check 403은 headless 검사 제약으로 기록됐다.
+- 직전 롤백 후보: app 378 / **b78ce04d4ab04f696ad157a89743c58d41d1b156**; Hosting release **f7d12902a57f2839**. 복구 명령: firebase hosting:clone soridraw:@f7d12902a57f2839 soridraw:live.
+- 로그인 실사용 확인은 아직 PENDING: 공개 제목 편집, 다음 곡 원본 레시피 복원, 사이드바 생성 기록 패널. app379 배포를 새로 반복하지 않는다.
 
-- 개발 기준은 GitHub main `14150d416`(#1574·#1573 포함), 마지막 확인된 정식 Hosting 소스는 `soridraw-production-91e003c`(`91e003cdf`)다.
-- 공개 제목 편집(#1551), 원본 레시피 기반 다음 곡(#1552), 기존 Recent 캐시로 열리는 왼쪽 레일 알림 패널(#1558)을 통합했다. #1554 지연 응답과 #1525 레일 초기 위치, #1553의 기존 화면 정합은 #1563과 현행 main에서 유지한다.
-- 원격 활동·공지 inbox와 계정 설정 동기화는 비활성이다. 다중 폴더는 Catalog 경로에서 폴더 배열을 보존하는 media-worker 및 Catalog 발행·복구 작업과 함께 별도 승인 대상으로 남긴다.
-- 로그인 후 화면 확인은 별도로 남아 있다. 서버·Rules·Worker·사용자 데이터 변경 및 배포 없음.
+### 다음 정식 후보 — PR #1584 (app 380)
+- 기준 main aa086c49662209353d165a384379a4ffe7b8ba52, PREVIEW 참조 971b666f078a310b79971da518b18a4fde4d26af.
+- 현재 PR 후보 head: **7ec2e3a844be0562b7cb6a76d657b881ecb96086** (branch feat/preview-parity-batch-b).
+- B묶음은 My Note 다중 폴더, 확정된 폴더 변경의 Catalog delta 발행, 새로고침 복구용 pending outbox, media-worker Catalog 필드 보존이다. 사용자 데이터 migration/backfill은 포함하지 않는다.
+- 후보 app version은 380이다. 현재 정식 app379와 같은 버전을 재사용하지 않는다.
+- 독립 검토에서 Firestore 폴더 변경이 성공했더라도 선택 행이 favoritesStore가 아닌 server-search/page source에만 존재하면 Catalog syncItems가 누락될 수 있는 경로를 확인했다. 후보 코드에서 activeFavoriteSource/favorites fallback을 추가하고 회귀 단언을 보완했다.
+- 기존 Worker가 musicNoteFolderIds와 noteFolderId를 보존하면 별칭 경로로 다중 폴더가 읽히는 소스 호환 테스트가 있다. 하지만 실제 활성 soridraw-media Worker의 버전·소스 fingerprint는 아직 직접 확인되지 않았다.
+- PR 설명에 기록된 Node 20.20.2 tsc/build, qaPreviewParity 16/16 및 Worker Catalog 폴더 테스트 PASS는 작성자의 로컬 검사 보고다. 현재 수정 commit 이후의 재실행 증거는 없고, GitHub check-runs도 확인되지 않았다. 이를 새 후보 PASS로 간주하지 않는다.
 
-### 실제 기준과 배포 상태
-- **GitHub main:** `14150d416` (2026-12-06). 정식앱(`91e003cdf`) 이후 #1555·#1557·#1563·#1573·#1574가 병합됐다. #1576은 이 기준에서 준비한 LOCAL 후보로, 정식 Hosting 릴리스와 별도다.
-- **환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`. 이 문서의 환경 문구가 그것과 다르면 정책 문서가 우선한다.
-- **PRODUCTION 실제 Hosting:** `soridraw-production-91e003c` / source `91e003cdf`. PR #1550 comment #7437263405에 정식 Hosting 배포 기록이 있다. `soridraw.com`과 `soridraw.web.app`에서 66/66 파일 일치, 로그인 화면 로딩 확인. app-version 377 유지. 이 증거를 재사용하고 동일 빌드 검사를 반복하지 않는다.
-- **환경 역할:**
-  - LOCAL: 실제 개발, 로컬 미리보기, 기본 검사.
-  - TEST (`test.soridraw.com`): 계속 유지하는 온라인 PC·모바일 실기기 검증 환경. **격리 미충족(2026-12-06 소스 확인):** TEST 앱은 Explore·Media Worker만 `-test` 주소를 쓰고, Firebase 설정(`src/firebase.js`)은 호스트와 관계없이 `soridraw-app-866a5` 하나라 Auth·Firestore·RTDB·Storage를 PRODUCTION과 공유한다. 따라서 TEST에서 로그인 후 데이터 쓰기 검증은 정식 데이터에 기록되므로 금지. 화면·읽기 확인만 가능. 격리하려면 TEST 전용 Firebase 프로젝트와 앱 설정 분기가 필요(서버·권한 변경, 디렉터 승인 범위). `-test` Worker의 D1/R2 바인딩 격리는 미확인.
-  - PREVIEW (`preview.soridraw.com`, 브랜치 `971b666f078a310b79971da518b18a4fde4d26af`): 정식앱 이식용 임시 참조 환경. 이식과 검증이 끝나면 폐지한다(자원 삭제는 별도 승인). 실제 PREVIEW Hosting 배포 SHA/파일 동일성은 이번 체크포인트에서 새로 확인하지 않았으므로 미확인.
-  - PRODUCTION (`soridraw.com`): 최종 정식 서비스.
-- **개발 흐름:** PREVIEW 참조(이식 기간) → LOCAL 구현·기본 검사 → GitHub PR → 공동 총괄 검토 후 main 병합 → TEST 실기기 검증 → 디렉터 승인 → PRODUCTION 배포.
-- **정식앱 코드 기준:** 새 작업은 최신 main에서 독립 브랜치로 시작한다. 배포 전에는 main과 마지막 PRODUCTION 실제 릴리스 태그/아티팩트를 비교한다. main push만으로 정식 배포 완료라고 판단하지 않는다.
-- **배포 방식:** PRODUCTION Hosting 배포는 디렉터의 명시 승인 후 기존 수동 스크립트와 롤백 절차를 사용한다. 자동 승격·역방향 배포 시스템 신규 개발은 보류. 서버·공유 자원·사용자 데이터 변경은 별도 승인 대상이다.
+### 환경·배포 제한
+- TEST 앱은 src/firebase.js에서 PRODUCTION과 같은 Firebase 프로젝트 soridraw-app-866a5를 사용한다. 따라서 TEST 로그인 폴더 쓰기 검증은 실제 사용자 데이터에 기록될 수 있어 금지한다. 화면·읽기 확인만 가능하며, 쓰기 실검증에는 TEST 전용 Firebase/Auth/Firestore/RTDB/Storage 격리가 먼저 필요하다.
+- PR #1584는 Cloudflare Worker 소스도 포함하지만 실제 Worker 배포는 하지 않았다. Worker·Rules·Functions·D1/R2·사용자 데이터 변경은 Hosting 배포와 별도 승인 범위다.
+- APP738 direct-promotion workflow의 APP738_PRODUCTION_EXCLUSIVE_WRITER_UNVERIFIED_HOLD는 해당 자동 경로를 차단한다. 이를 우회하거나 해제하지 않는다. app379 정식 배포는 기존 수동 Firebase Hosting 경로와 명시된 롤백 지점으로 완료됐다. 다음 Hosting 배포도 정확한 후보·파일 해시·live/rollback snapshot 확인 후 디렉터 명시 승인으로만 수행한다.
+- 현재 app379의 main/PRODUCTION 정합은 확인됐다. app380 B묶음은 TEST 쓰기 격리, 활성 Worker 정합, 수정 후 검사 결과가 미확인이다. 따라서 **app380 정식 배포 준비 중 / 아직 배포 승인 가능 상태 아님**으로 기록한다.
 
-### 에이전트 운영 (2026-12-06 디렉터 확정)
-- **GPT·Claude Code: 공동 개발 총괄.** 둘 다 개발 방향·우선순위·다음 작업을 판단하고 Codex 작업을 배분한다. 서로의 승인을 기다리느라 승인된 범위의 작업을 멈추지 않는다. 판단이 갈리면 GitHub에 근거를 남기고 디렉터가 결정한다.
-  - Claude Code(PC 로컬): 구현·검사·오류 해결·PR, 검사를 통과한 일반 코드 PR의 main 병합, Codex 일상 조율.
-  - GPT: GitHub 기준 독립 검토, 회귀·데이터·비용·보안·배포 위험 판단, 잔여 문제 해결.
-- **Codex:** 공동 총괄이 지정한 별도 작업공간에서 파일 소유권을 분리해 병렬 개발.
-- **디렉터:** 제품 방향과 최종 결정, PRODUCTION 배포 최종 승인.
-- 정식 배포와 서버·공유 자원·사용자 데이터 변경은 공동 총괄 권한 밖이며 디렉터 승인 범위다. main/preview 직접 push, 강제 push는 금지한다.
+### 다음 작업
+1. PR #1584의 수정 commit만 대상으로 Node 20.20.2 tsc/build, 기존 qaPreviewParity 및 Worker Catalog 폴더 테스트를 실행한다. 기존 main에서 이미 실패하는 unrelated verify는 반복하지 않는다.
+2. TEST Firebase 쓰기 격리를 해결하지 못하면 TEST에서 쓰기 검증을 시도하지 않는다. 정확한 활성 media Worker 버전·기능 호환성 확인 전에는 Worker 또는 Catalog dependent feature를 실배포하지 않는다.
+3. 사전 조건을 통과한 정확한 Hosting 후보만 디렉터 승인 후 기존 수동 Hosting/rollback 절차로 배포한다. 배포 후 로그인 PC·모바일 실사용은 별도 PENDING으로 기록한다.
 
 ### 이미 정식앱에 반영된 기능 — 기존 PASS 재사용
-- PREVIEW UI batch 1: 상단/좌측 내비게이션, Studio 레이아웃, Explore, Music Note/Library 툴바·목록 UI 등 (#1542 후보 및 후속 release/manual batch).
-- Music Note/Library 로딩 상태 및 로컬 검색 (#1543/#1544).
-- 가사 카드 큐 on/off 표시·복사 (#1545).
-- Explore 제목 표시 정리 (#1546).
-- 오래된 lazy CSS preload 실패의 1회 복구 (#1547).
-- Gemini 엔진/생성 모달 lazy load (#1548).
-- 관리자 진단 패널 lazy load (#1549).
-- 새로 생성·번역되는 가사의 비영어 섹션 태그 정규화. 기존 가사 대량 변경 없음 (#1550).
-- 정식 릴리스 태그 `soridraw-production-91e003c`의 앱 소스는 `91e003cdf`다. 현재 main `19bdcd4`는 그 위에 문서 커밋 3건과 **아직 정식 미배포인 코드 2건(#1555, #1557)**을 더한 상태다.
-- #1542/#1543/#1544: **closed, not merged; commits already contained in main** (#1542 head `6057dadf2`가 main의 조상). 기존 커밋과 브랜치 기록은 보존한다. 이 상태 정정은 실로그인 PC·모바일 실기기 검증 PASS를 뜻하지 않는다.
-- 빌드 Node 기준: 정식 배포 재현 빌드는 Node 20.20.2 + `npm ci` + `npm run build` (PR #1542 comment #7435286939). `package.json` engines 20.x와 일치. `.nvmrc`(22)는 변경하지 않는다. 각 PR의 PASS와 정식 배포 기록을 재사용한다.
-
-### 미완료 및 별도 후보
-- 전체 PREVIEW↔PRODUCTION UI parity는 아직 실로그인 PC·모바일의 모든 대상 화면을 확인한 상태가 아니다. 소스·빌드 PASS와 모든 실사용 PASS를 혼동하지 않는다.
-- #1542에서 서버/기능 의존성 때문에 제외한 알림 inbox·알림 점/이미지 캐시, 가사 언어 추가·버전 이력, PREVIEW Lite split-engine에 결합된 Music Note/Library 분할 패널은 순수 CSS 이식으로 처리하지 않는다.
-- PR #1551(공개 제목 편집), #1552(원본 레시피 기반 다음 곡 적용)는 main 기준 Draft/Open 후보다. 사용자 데이터 변경 경로의 최종 검증과 명시 승인이 끝나기 전 정식 적용하지 않는다.
-- PR #1553은 `qa/title-and-next-song` 기반 Draft/Open 후보이며 최신 후보 `0ca7a5f482348edcae9041bf9d9104313c49d15f`. Claude/Codex Catalog 통합과 GPT pending 복구가 포함됐지만 실제 Worker/R2 ACK·reload·두 번째 기기 수렴은 미검증이다. mainline 후보로 간주하거나 자동 병합하지 않는다. **이 후보에 한한 제한:** Worker/공유 데이터 변경을 포함하므로 TEST 자원 격리와 별도 승인이 확인되기 전 TEST 배포/쓰기 검증을 진행하지 않는다(전체 TEST 정책과 별개). 기존 댓글 #7445207698 및 #7445338161의 증거/잔여 항목을 재사용한다.
-- PR #1559(`1cbfe91`), #1560(`38e6321`), #1562(`4d14845`) 병합 완료(문서만 변경, 앱 코드·서버·배포 변경 없음).
-- **main 병합 완료·정식 미배포:** #1555 `[브릿지]`→Bridge(`dd6be12`), #1557 Gemini 키 없음 → My Page(`19bdcd4`), #1563 #1553 독립 변경 이식(`2a3a523`: 추천곡 revision·늦은 응답 방어, 최신곡 순서, 수동 동기화 GET 전용, 관리자 설정 저장 방어, Studio 생성 완료 알림, 가사 언어 추가 카드, Studio 분할 화면 PREVIEW 동일, 6색 필터, Music Note 카드 통일, Catalog 세션 확인). 독립 데이터 안전성 검토 후 지적 3건 수정(#1563 댓글). 실기기 미확인. 다음 정식 배포 후보.
-- **서버 승인 필요 묶음(#1553에서 분리, 보류):** media-worker Catalog 폴더 필드 보존(`9be8e9f`), 폴더 변경 Catalog 발행·복구(`053c3ff`·`2ccc0de`·`d10b24e`), My Note 다중 폴더 읽기·쓰기(`df0881b` 일부). 한 묶음으로 Worker 승인 후 진행.
-- 2026-12-05 생성된 main 기준 Draft 후보(미병합, 정식 미반영):
-  - #1556 관리자 화면 PREVIEW 비교 문서(문서 1개). 관리자 기능 코드는 동일로 판정.
-  - #1558 PREVIEW 알림 패널 모듈 단독 추가(미연결, 15개 파일). **보류:** TEST origin preflight 403, TEST inbox는 의도적으로 꺼져 있어 실제 수신 검증 불가. 연결 범위·TEST/Worker 의존성 확인 후 재배정.
-- **파일 중복 주의:** #1553(39개 파일)은 #1558의 알림 파일 전체, #1555의 `lyricCueProjection.ts`, #1551/#1552/#1557의 `src/App.tsx`와 겹치고 Worker 소스(`cloudflare/media-worker/src/index.js`)도 포함한다. 같은 파일을 두 PR이 동시에 진행하지 않도록 공동 총괄이 정한 파일 소유권에 따라 Claude Code가 Codex와 조율해 순서대로 병합한다. #1553의 Worker 변경은 서버 변경이므로 별도 승인 범위다.
-- **#1553 의존성:** base `qa/title-and-next-song`은 main과 분기(공통 조상 `91e003c`, QA 쪽에 #1551·#1552). #1553은 #1551·#1552와 파일 5개가 겹치고 #1552 함수 2개(`resolveNextSongApplyRoute`, `stageNextSongKeywords`)를 사용하므로 중복 제거만으로 main에 맞출 수 없다. #1551·#1552 없이 성립하는 변경을 먼저 분리 판단한다(GPT 재검토 #7447462984).
-
-### 다음 우선순위
-0. **다음:** (a) main `2a3a523` 정식 배포 후보 패키지 준비 → 디렉터 승인 후 수동 Hosting 배포. (b) Codex: 서버 승인 묶음을 main 기준 draft로 정리(배포·데이터 쓰기 금지). (c) TEST 격리용 Firebase 분리 여부는 디렉터 결정 사항. #1551·#1552는 TEST 격리 또는 별도 승인 전 보류. #1558 보류.
-1. PR #1542를 기준으로 현재 main과 PREVIEW의 남은 화면 차이만 좁혀 비교한다. 상단 메뉴·좌측 레일·Studio 카드·Music Note 목록·Explore 카드/더보기는 이미 반영된 범위를 다시 만들지 않는다.
-2. 남은 Studio LeftRail/GlobalPlayer 등 순수 표시 차이가 실제로 확인될 때만 최소 수정한다. 차이가 없으면 종료한다.
-3. 이후 가사 언어 추가 카드와 생성 모달 의존성을 별도 기능으로 검토한다.
-4. 알림 패널은 inbox 인증·서버 경로 근거가 있을 때만 별도 검토한다.
-5. 좋아요·팔로우·게시·카탈로그·Recent/Studio 하트 등 사용자 원본 데이터 의존 작업은 마지막에 기능별로 분리한다.
+- PREVIEW UI batch 1: 상단/좌측 내비게이션, Studio 레이아웃, Explore, Music Note/Library 툴바·목록 UI.
+- Music Note/Library 로딩 상태 및 로컬 검색, 가사 카드 큐 표시·복사, Explore 제목 표시, lazy CSS preload 1회 복구, Gemini 생성 모달 lazy load, 관리자 진단 패널 lazy load.
+- 비영어 가사 섹션 태그 정규화, 공개 제목 편집, 원본 레시피 기반 다음 곡, Recent 생성 기록 기반 사이드바 알림 패널은 app379 (#1579)에 포함됐다. 원격 활동·공지 inbox와 계정 설정 동기화는 비활성이다.
+- PREVIEW와 PRODUCTION은 기존 사용자 원본 데이터를 공유한다. 사용자 데이터 삭제·복사·대량수정·migration 및 서버/권한 변경은 별도 명시 승인을 요구한다.
 
 서버·사용자 데이터·권한·TEST·PRODUCTION은 이 문서 갱신으로 변경하지 않았다.
 ---

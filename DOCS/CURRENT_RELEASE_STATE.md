@@ -9,7 +9,7 @@
 
 ### 다음 정식 후보 — PR #1584 (app 380)
 - 기준 main aa086c49662209353d165a384379a4ffe7b8ba52, PREVIEW 참조 971b666f078a310b79971da518b18a4fde4d26af.
-- 현재 PR 후보 head: **6e18c8ec8d83364dba3a1c540b6c73f83973d1ac** (branch feat/preview-parity-batch-b).
+- 현재 PR 후보 head: **7ec2e3a844be0562b7cb6a76d657b881ecb96086** (branch feat/preview-parity-batch-b).
 - B묶음은 My Note 다중 폴더, 확정된 폴더 변경의 Catalog delta 발행, 새로고침 복구용 pending outbox, media-worker Catalog 필드 보존이다. 사용자 데이터 migration/backfill은 포함하지 않는다.
 - 후보 app version은 380이다. 현재 정식 app379와 같은 버전을 재사용하지 않는다.
 - 독립 검토에서 Firestore 폴더 변경이 성공했더라도 선택 행이 favoritesStore가 아닌 server-search/page source에만 존재하면 Catalog syncItems가 누락될 수 있는 경로를 확인했다. 후보 코드에서 activeFavoriteSource/favorites fallback을 추가하고 회귀 단언을 보완했다.

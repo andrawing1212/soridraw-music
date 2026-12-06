@@ -13,7 +13,9 @@ import {
   markMusicNoteFolderStructureCommitted,
   queueMusicNoteFolderStructureBatch,
   resumeMusicNoteFolderStructureBatch,
+  MUSIC_NOTE_FOLDER_QUOTA_RISK_EVENT,
 } from '../services/musicNoteFolderStructureBatch';
+import { useFolderStripMouseScroll } from '../lib/folderStripMouseScroll';
 import React, { useState, useEffect, useLayoutEffect, useRef, useDeferredValue, useCallback } from 'react';
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
@@ -1264,7 +1266,9 @@ export default function FavoritesPage({
   const [musicNoteFolderInitialIds, setMusicNoteFolderInitialIds] = useState<string[]>([]);
   const folderPickerBusyRef = useRef(false);
   const [folderPickerBusy, setFolderPickerBusy] = useState(false);
-  const [musicNoteFolderRenameArgs, setMusicNoteFolderRenameArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder; newTitle: string } | null>(null);
+  const [musicNoteFolderRenameArgs, setMusicNoteFolderRenameArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder; newTitle: string; isCreate?: boolean } | null>(null);
+  const folderCreateBusyRef = useRef(false);
+  const folderDeleteBusyRef = useRef(false);
   const [mobileNoteEditKey, setMobileNoteEditKey] = useState<string | null>(null);
   useEffect(() => {
     const onOutsideFolderTap = (event: PointerEvent) => {
@@ -1275,10 +1279,26 @@ export default function FavoritesPage({
     return () => document.removeEventListener('pointerdown', onOutsideFolderTap, true);
   }, []);
   const [musicNoteFolderDeleteArgs, setMusicNoteFolderDeleteArgs] = useState<{ mode: MusicNoteFolderMode; folder: MusicNoteFolder } | null>(null);
+  const musicNoteFolderDeleteReady = musicNoteFolderDeleteArgs !== null;
   const [musicNoteFolderDragging, setMusicNoteFolderDragging] = useState<{ mode: MusicNoteFolderMode; folderId: string } | null>(null);
   const musicNoteFolderButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const musicNoteFolderBarRefs = useRef<Record<MusicNoteFolderMode, HTMLDivElement | null>>({ myNote: null, sharedNote: null });
+  const newlyCreatedMusicNoteFolderRevealRef = useRef<{ mode: MusicNoteFolderMode; id: string } | null>(null);
+  useLayoutEffect(() => {
+    const pending = newlyCreatedMusicNoteFolderRevealRef.current;
+    if (!pending || musicNoteViewMode !== pending.mode) return;
+    const folders = pending.mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
+    if (!folders.some(folder => folder.id === pending.id)) return;
+    const container = musicNoteFolderBarRefs.current[pending.mode];
+    const button = musicNoteFolderButtonRefs.current[`${pending.mode}:${pending.id}`];
+    if (!container || !button) return;
+    // Reveal only the new folder in its own horizontal rail (not the page).
+    newlyCreatedMusicNoteFolderRevealRef.current = null;
+    const delta = button.getBoundingClientRect().right - container.getBoundingClientRect().right + 12;
+    if (delta > 0) container.scrollTo({ left: container.scrollLeft + delta, behavior: 'smooth' });
+  }, [musicNoteViewMode, myNoteFolders, sharedNoteFolders]);
   const musicNoteFolderPressTimerRef = useRef<number | null>(null);
+  const musicNoteFolderEditHistoryRef = useRef(false);
   const musicNoteFolderDragRef = useRef<{
     mode: MusicNoteFolderMode;
     folderId: string;
@@ -1286,6 +1306,8 @@ export default function FavoritesPage({
     startX: number;
     startY: number;
     active: boolean;
+    moved: boolean;
+    originalIds: string;
     target?: HTMLButtonElement | null;
     windowMoveHandler?: (event: PointerEvent) => void;
     windowEndHandler?: (event: PointerEvent) => void;
@@ -2258,7 +2280,7 @@ updates: draft.updates,
     return FAVORITE_COLOR_OPTIONS.find(c => c.value === saved)?.color || '#6b7280';
   };
 
-  const showFavoriteToast = (message: string) => {
+  const showFavoriteToast = (message: string, displayMs = 2200) => {
     if (favoriteToastTimerRef.current) {
       clearTimeout(favoriteToastTimerRef.current);
     }
@@ -2266,8 +2288,18 @@ updates: draft.updates,
     favoriteToastTimerRef.current = setTimeout(() => {
       setFavoriteToastMessage(null);
       favoriteToastTimerRef.current = null;
-    }, 2200);
+    }, displayMs);
   };
+
+  useEffect(() => {
+    const onFolderStorageRisk506 = (event: Event) => {
+      const detail = (event as CustomEvent<{ uid?: string }>).detail;
+      if (!user?.uid || detail?.uid !== user.uid) return;
+      showFavoriteToast('기기 저장공간 부족: 폴더 변경을 서버에 저장하는 중입니다. 저장 완료 전 앱을 닫지 마세요.', 10000);
+    };
+    window.addEventListener(MUSIC_NOTE_FOLDER_QUOTA_RISK_EVENT, onFolderStorageRisk506);
+    return () => window.removeEventListener(MUSIC_NOTE_FOLDER_QUOTA_RISK_EVENT, onFolderStorageRisk506);
+  }, [user?.uid]);
 
   const handleManualFavoriteSync = async () => {
     if (!onManualSyncFavorites || isManualSyncingFavorites) return;
@@ -7315,38 +7347,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     { id: 'sharedNote' as const, label: '공유 노트', description: '공유받은 곡을 저장하고 조회 전용으로 관리할 공간입니다.' },
   ];
 
-  const handleAddMusicNoteFolder = async (mode: MusicNoteFolderMode) => {
+  const handleAddMusicNoteFolder = (mode: MusicNoteFolderMode) => {
     const folders = mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
     if (folders.length >= 10) {
       showFavoriteToast('최대 개수까지 생성되었습니다.');
       return;
     }
-
-    const now = Date.now();
-    const nextFolder: MusicNoteFolder = {
-      id: `note-${mode}-${now}`,
-      title: '새폴더',
-      order: folders.length + 1,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const nextFolders = [...folders, nextFolder];
-
-    if (mode === 'sharedNote') {
-      setSharedNoteFolders(nextFolders);
-      setSelectedSharedNoteFolderId(nextFolder.id);
-    } else {
-      setMyNoteFolders(nextFolders);
-      setSelectedMyNoteFolderId(nextFolder.id);
-    }
-
-    try {
-      await persistMusicNoteFolders(mode, nextFolders);
-      showFavoriteToast('폴더를 추가했습니다.');
-    } catch (error) {
-      console.error('add music note folder failed:', error);
-      showFavoriteToast('폴더 추가에 실패했습니다.');
-    }
+    // A local-only draft; Cancel must never create or write a folder.
+    setMusicNoteFolderDeleteArgs(null);
+    setMusicNoteFolderRenameArgs({
+      mode,
+      folder: { id: '__new_folder_draft__', title: '새폴더', order: folders.length + 1 },
+      newTitle: '새폴더',
+      isCreate: true,
+    });
   };
 
   const commitRenameMusicNoteFolder = async () => {
@@ -7367,6 +7381,46 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     }
 
     const folders = mode === 'sharedNote' ? sharedNoteFolders : myNoteFolders;
+    if (musicNoteFolderRenameArgs.isCreate) {
+      if (folderCreateBusyRef.current) return;
+      if (folders.length >= 10) {
+        showFavoriteToast('최대 개수까지 생성되었습니다.');
+        return;
+      }
+      if (folders.some((item) => item.title === trimmedTitle)) {
+        showFavoriteToast('같은 이름의 폴더가 이미 있습니다.');
+        return;
+      }
+      folderCreateBusyRef.current = true;
+      const now = Date.now();
+      const nextFolder: MusicNoteFolder = {
+        id: `note-${mode}-${now}`,
+        title: trimmedTitle,
+        order: folders.length + 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const nextFolders = [...folders, nextFolder];
+      try {
+        newlyCreatedMusicNoteFolderRevealRef.current = { mode, id: nextFolder.id };
+        if (mode === 'sharedNote') {
+          setSharedNoteFolders(nextFolders);
+          setSelectedSharedNoteFolderId(nextFolder.id);
+        } else {
+          setMyNoteFolders(nextFolders);
+          setSelectedMyNoteFolderId(nextFolder.id);
+        }
+        await persistMusicNoteFolders(mode, nextFolders);
+        closeMusicNoteFolderEditor();
+        showFavoriteToast('폴더를 추가했습니다.');
+      } catch (error) {
+        console.error('add music note folder failed:', error);
+        showFavoriteToast('폴더 추가에 실패했습니다.');
+      } finally {
+        folderCreateBusyRef.current = false;
+      }
+      return;
+    }
     if (folders.some((item) => item.id !== folder.id && item.title === trimmedTitle)) {
       showFavoriteToast('같은 이름의 폴더가 이미 있습니다.');
       return;
@@ -7385,7 +7439,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       // Legacy per-song title copies remain untouched for backward readability,
       // so rename is one structure write instead of rewriting every song.
       await persistMusicNoteFolders(mode, nextFolders);
-      setMusicNoteFolderRenameArgs(null);
+      closeMusicNoteFolderEditor();
       showFavoriteToast('폴더 이름이 변경되었습니다.');
     } catch (error) {
       console.error('rename music note folder failed:', error);
@@ -7393,17 +7447,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     }
   };
 
-  const openDeleteMusicNoteFolder = (mode: MusicNoteFolderMode, folder: MusicNoteFolder) => {
-    if (folder.isDefault || folder.id === 'default') {
-      showFavoriteToast('기본 폴더는 삭제할 수 없습니다.');
-      return;
-    }
-    setMusicNoteFolderDeleteArgs({ mode, folder });
-  };
-
-  const commitDeleteMusicNoteFolder = async () => {
-    if (!musicNoteFolderDeleteArgs || !user?.uid) return;
-    const { mode, folder } = musicNoteFolderDeleteArgs;
+  const commitDeleteMusicNoteFolder = async ({ mode, folder }: { mode: MusicNoteFolderMode; folder: MusicNoteFolder }) => {
+    if (!user?.uid || folderDeleteBusyRef.current) return;
     if (folder.isDefault || folder.id === 'default') {
       showFavoriteToast('기본 폴더는 삭제할 수 없습니다.');
       return;
@@ -7415,6 +7460,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       mode === 'sharedNote' ? DEFAULT_SHARED_NOTE_FOLDERS : DEFAULT_MY_NOTE_FOLDERS
     );
 
+    folderDeleteBusyRef.current = true;
     if (mode === 'sharedNote') {
       setSharedNoteFolders(nextFolders);
       if (selectedSharedNoteFolderId === folder.id) setSelectedSharedNoteFolderId('default');
@@ -7446,10 +7492,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         patchMusicNoteFolderMoveLocally(affectedIds, fallbackUpdates);
       }
       setMusicNoteFolderDeleteArgs(null);
+      closeMusicNoteFolderEditor();
       showFavoriteToast('폴더를 삭제했습니다. 곡은 기본 폴더로 이동했습니다.');
     } catch (error) {
       console.error('delete music note folder failed:', error);
       showFavoriteToast('폴더 삭제에 실패했습니다.');
+    } finally {
+      folderDeleteBusyRef.current = false;
     }
   };
 
@@ -7554,7 +7603,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     const startX = event.clientX;
     const startY = event.clientY;
     const target = event.currentTarget;
-    musicNoteFolderDragRef.current = { mode, folderId: folder.id, pointerId, startX, startY, active: false, target };
+    musicNoteFolderDragRef.current = { mode, folderId: folder.id, pointerId, startX, startY, active: false, moved: false, originalIds: getMusicNoteFoldersByMode(mode).map(item => item.id).join('|'), target };
 
     musicNoteFolderPressTimerRef.current = window.setTimeout(() => {
       const drag = musicNoteFolderDragRef.current;
@@ -7567,6 +7616,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         if (!currentDrag?.active || currentDrag.pointerId !== pointerId) return;
         if (nativeEvent.pointerType === 'touch') return;
         nativeEvent.preventDefault();
+        if (Math.abs(nativeEvent.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollMusicNoteFolderBar(currentDrag.mode, nativeEvent.clientX);
         reorderMusicNoteFoldersByPointer(currentDrag.mode, currentDrag.folderId, nativeEvent.clientX);
       };
@@ -7576,18 +7627,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         const touch = nativeEvent.touches?.[0];
         if (!touch) return;
         nativeEvent.preventDefault();
+        if (Math.abs(touch.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollMusicNoteFolderBar(currentDrag.mode, touch.clientX);
         reorderMusicNoteFoldersByPointer(currentDrag.mode, currentDrag.folderId, touch.clientX);
       };
       const handleWindowPointerEnd = (nativeEvent: PointerEvent) => {
         const currentDrag = musicNoteFolderDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishMusicNoteFolderDrag();
+        void finishMusicNoteFolderDrag(undefined, nativeEvent.type === 'pointercancel');
       };
-      const handleWindowTouchEnd = () => {
+      const handleWindowTouchEnd = (nativeEvent: TouchEvent) => {
         const currentDrag = musicNoteFolderDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishMusicNoteFolderDrag();
+        void finishMusicNoteFolderDrag(undefined, nativeEvent.type === 'touchcancel');
       };
       drag.windowMoveHandler = handleWindowPointerMove;
       drag.windowEndHandler = handleWindowPointerEnd;
@@ -7622,13 +7675,21 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     if (!drag.active) return;
     if (event.pointerType === 'touch') return;
     event.preventDefault();
+    if (Math.abs(event.clientX - drag.startX) <= 8) return;
+    drag.moved = true;
     // Keep the drag responsive while the cursor is still inside the original folder button.
     // Touch dragging is handled by the window-level touch listener so native scroll does not trap it.
     autoScrollMusicNoteFolderBar(drag.mode, event.clientX);
     reorderMusicNoteFoldersByPointer(drag.mode, drag.folderId, event.clientX);
   };
 
-  const finishMusicNoteFolderDrag = async (event?: React.PointerEvent<HTMLButtonElement>) => {
+  const openMusicNoteFolderEditor = (mode: MusicNoteFolderMode, folder: MusicNoteFolder) => {
+    if (folder.isDefault || folder.id === 'default') return;
+    setMusicNoteFolderDeleteArgs(null);
+    setMusicNoteFolderRenameArgs({ mode, folder, newTitle: folder.title });
+  };
+
+  const finishMusicNoteFolderDrag = async (event?: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
     if (musicNoteFolderPressTimerRef.current) window.clearTimeout(musicNoteFolderPressTimerRef.current);
     musicNoteFolderPressTimerRef.current = null;
 
@@ -7664,6 +7725,26 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     }
 
     setMusicNoteFolderDragging(null);
+    if (cancelled) {
+      if (drag.moved) {
+        const current = getMusicNoteFoldersByMode(drag.mode);
+        const initialIds = drag.originalIds.split('|');
+        const initialSet = new Set(initialIds);
+        const restored = [
+          ...initialIds.map(id => current.find(item => item.id === id)).filter((item): item is MusicNoteFolder => Boolean(item)),
+          ...current.filter(item => !initialSet.has(item.id)),
+        ].map((item, index) => ({ ...item, order: index + 1 }));
+        setMusicNoteFoldersByMode(drag.mode, restored);
+      }
+      return;
+    }
+    if (!drag.moved) {
+      const folder = getMusicNoteFoldersByMode(drag.mode).find(item => item.id === drag.folderId);
+      if (folder) openMusicNoteFolderEditor(drag.mode, folder);
+      return;
+    }
+    const currentIds = getMusicNoteFoldersByMode(drag.mode).map(item => item.id).join('|');
+    if (currentIds === drag.originalIds) return;
     try {
       await persistMusicNoteFolders(drag.mode, getMusicNoteFoldersByMode(drag.mode));
       showFavoriteToast('폴더 순서를 변경했습니다.');
@@ -7672,6 +7753,58 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       showFavoriteToast('폴더 순서 저장에 실패했습니다.');
     }
   };
+
+  const folderMouseScroll = useFolderStripMouseScroll(
+    () => { void finishMusicNoteFolderDrag(undefined, true); },
+    () => Boolean(musicNoteFolderDragRef.current?.active),
+  );
+
+  const closeMusicNoteFolderEditor = () => {
+    if (musicNoteFolderEditHistoryRef.current && window.history.state?.favoritesOverlay === 'folder-edit') {
+      window.history.back();
+      return;
+    }
+    musicNoteFolderEditHistoryRef.current = false;
+    setMusicNoteFolderRenameArgs(null);
+    setMusicNoteFolderDeleteArgs(null);
+  };
+
+  useEffect(() => {
+    if (!musicNoteFolderRenameArgs) return;
+    // A dedicated history entry keeps Back/Escape within the folder editor.
+    if (!musicNoteFolderEditHistoryRef.current) {
+      window.history.pushState({ ...window.history.state, favoritesOverlay: 'folder-edit' }, '', window.location.href);
+      musicNoteFolderEditHistoryRef.current = true;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    const previousOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'contain';
+
+    const onBack = (event: PopStateEvent) => {
+      if (!musicNoteFolderEditHistoryRef.current) return;
+      musicNoteFolderEditHistoryRef.current = false;
+      setMusicNoteFolderRenameArgs(null);
+      setMusicNoteFolderDeleteArgs(null);
+      // Prevent the page's existing Back handler from closing a song/selection.
+      event.stopImmediatePropagation();
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeMusicNoteFolderEditor();
+    };
+    window.addEventListener('popstate', onBack, true);
+    window.addEventListener('keydown', onEscape, true);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.overscrollBehavior = previousOverscroll;
+      window.removeEventListener('popstate', onBack, true);
+      window.removeEventListener('keydown', onEscape, true);
+    };
+  }, [Boolean(musicNoteFolderRenameArgs)]);
 
   const renderMusicNoteFolderBar = (mode: 'myNote' | 'sharedNote') => {
     const isShared = mode === 'sharedNote';
@@ -7695,20 +7828,21 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           </button>
         </div>
         <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            className="soridraw-folder-scroll-arrow shrink-0"
-            aria-label="노트 폴더 왼쪽으로 이동"
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: -220, behavior: 'smooth' });
-            }}
-          ><span aria-hidden="true">◀</span></button>
-          <div
-            ref={(element) => { musicNoteFolderBarRefs.current[mode] = element; }}
-            className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-          >
+        <button
+          type="button"
+          className="soridraw-folder-scroll-arrow shrink-0"
+          aria-label="노트 폴더 왼쪽으로 이동"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: - 220, behavior: 'smooth' });
+          }}
+        ><span aria-hidden="true">◀</span></button>
+        <div
+          ref={(element) => { musicNoteFolderBarRefs.current[mode] = element; }}
+          {...folderMouseScroll}
+          className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+        >
           {folders.map((folder) => {
             const dragKey = getMusicNoteFolderDragKey(mode, folder.id);
             const isDraggingFolder = musicNoteFolderDragging?.mode === mode && musicNoteFolderDragging.folderId === folder.id;
@@ -7721,7 +7855,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 onPointerDown={(event) => handleMusicNoteFolderPointerDown(event, mode, folder)}
                 onPointerMove={handleMusicNoteFolderPointerMove}
                 onPointerUp={finishMusicNoteFolderDrag}
-                onPointerCancel={finishMusicNoteFolderDrag}
+                onPointerCancel={(event) => { void finishMusicNoteFolderDrag(event, true); }}
                 onClick={() => {
                   if (musicNoteFolderSuppressClickRef.current === dragKey) return;
                   setSelectedId(folder.id);
@@ -7738,7 +7872,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   isDefaultFolder && 'touch-pan-x',
                   isDraggingFolder && 'soridraw-folder-drag-active touch-none z-10',
                   selectedId === folder.id
-                    ? 'bg-[#FF7A72]/78 text-white border-[#FF7A72]/55 shadow-lg'
+                    ? 'bg-[#FF7A72] text-white border-[#FF7A72]/55 shadow-lg'
                     : 'bg-[var(--bg-secondary)] border-white/10 text-white/70 hover:bg-white/5 hover:text-white'
                 )}
               >
@@ -7753,7 +7887,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      setMusicNoteFolderRenameArgs({ mode, folder, newTitle: folder.title });
+                      openMusicNoteFolderEditor(mode, folder);
                     }}
                   >
                     <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -7762,39 +7896,17 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               </button>
             );
           })}
-          {(() => {
-            const activeFolder = folders.find((folder) => folder.id === selectedId);
-            if (!activeFolder || activeFolder.isDefault || activeFolder.id === 'default') return null;
-            return (
-              <div className="shrink-0 inline-flex items-center overflow-hidden rounded-xl bg-[var(--bg-secondary)] shadow-btn border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setMusicNoteFolderRenameArgs({ mode, folder: activeFolder, newTitle: activeFolder.title })}
-                  className="h-9 w-9 flex items-center justify-center text-white/45 hover:text-[#FFC1BC] hover:bg-white/5 transition-all"
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openDeleteMusicNoteFolder(mode, activeFolder)}
-                  className="h-9 w-9 flex items-center justify-center text-white/45 hover:text-red-400 hover:bg-red-400/10 transition-all"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            );
-          })()}
-          </div>
-          <button
-            type="button"
-            className="soridraw-folder-scroll-arrow shrink-0"
-            aria-label="노트 폴더 오른쪽으로 이동"
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: 220, behavior: 'smooth' });
-            }}
-          ><span aria-hidden="true">▶</span></button>
+        </div>
+        <button
+          type="button"
+          className="soridraw-folder-scroll-arrow shrink-0"
+          aria-label="노트 폴더 오른쪽으로 이동"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            musicNoteFolderBarRefs.current[mode]?.scrollBy({ left: 220, behavior: 'smooth' });
+          }}
+        ><span aria-hidden="true">▶</span></button>
         </div>
       </div>
     );
@@ -8858,8 +8970,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         </div>
       )}
 
-      <AnimatePresence>
-        {musicNoteFolderRenameArgs && (
+        {musicNoteFolderRenameArgs && typeof document !== 'undefined' && createPortal(
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
@@ -8867,22 +8978,25 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             animate={{ opacity: 1 }}
             exit={{ opacity: 1 }}
             transition={{ duration: 0 }}
-            className="fixed inset-0 z-[155] flex items-center justify-center bg-black/55 px-4 backdrop-blur-sm"
-            onClick={() => setMusicNoteFolderRenameArgs(null)}
+            className="fixed inset-0 z-[520] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => { if (event.target === event.currentTarget) closeMusicNoteFolderEditor(); }}
           >
             <motion.div
               initial={{ opacity: 1, y: 0, scale: 1 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0 }}
-              className="w-full max-w-[380px] overflow-hidden rounded-[24px] border border-[#FF7A72]/25 bg-[#181818] shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+              className="w-full max-w-[380px] max-h-[calc(100dvh-32px)] overflow-y-auto rounded-[24px] border border-[#FF7A72]/25 bg-[#181818] shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+              role="dialog" aria-modal="true" aria-label="뮤직노트 폴더 편집"
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-                <h3 className="text-base font-black text-white">폴더 이름 변경</h3>
+                <h3 className="text-base font-black text-white">{musicNoteFolderRenameArgs.isCreate ? '폴더 생성' : '폴더 편집'}</h3>
                 <button
                   type="button"
-                  onClick={() => setMusicNoteFolderRenameArgs(null)}
+                  onClick={closeMusicNoteFolderEditor}
                   className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.06] text-white/55 transition-all hover:text-white"
                 >
                   <X className="h-4 w-4" />
@@ -8898,14 +9012,18 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   }}
                   placeholder="폴더 이름 (최대 20자)"
                   maxLength={20}
-                  autoFocus
                   className="w-full rounded-2xl border border-white/10 bg-[#111] px-4 py-3 text-sm font-bold text-white outline-none transition-colors focus:border-[#FF7A72]/55"
                 />
               </div>
+              {!musicNoteFolderRenameArgs.isCreate && musicNoteFolderDeleteReady && (
+                <p className="px-5 pb-3 text-xs font-bold leading-5 text-red-300">
+                  다시 삭제를 누르면 폴더가 삭제됩니다. 폴더 안의 곡은 기본 폴더로 이동합니다.
+                </p>
+              )}
               <div className="flex justify-end gap-2 border-t border-white/10 bg-black/20 px-5 py-4">
                 <button
                   type="button"
-                  onClick={() => setMusicNoteFolderRenameArgs(null)}
+                  onClick={closeMusicNoteFolderEditor}
                   className="px-4 py-2 text-sm font-bold text-white/50 transition-colors hover:text-white"
                 >
                   취소
@@ -8915,60 +9033,27 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   onClick={commitRenameMusicNoteFolder}
                   className="rounded-xl bg-[#FF7A72]/85 px-4 py-2 text-sm font-black text-white transition-colors hover:bg-[#FF7A72]"
                 >
-                  저장
+                  {musicNoteFolderRenameArgs.isCreate ? '생성' : '저장'}
                 </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {musicNoteFolderDeleteArgs && (
-          <motion.div
-            data-selection-keep="true"
-            data-floating-menu="true"
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={{ duration: 0 }}
-            className="fixed inset-0 z-[155] flex items-center justify-center bg-black/55 px-4 backdrop-blur-sm"
-            onClick={() => setMusicNoteFolderDeleteArgs(null)}
-          >
-            <motion.div
-              initial={{ opacity: 1, y: 0, scale: 1 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0 }}
-              className="w-full max-w-[380px] overflow-hidden rounded-[24px] border border-red-400/25 bg-[#181818] shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className="border-b border-white/10 px-5 py-4">
-                <h3 className="text-base font-black text-white">폴더 삭제</h3>
-                <p className="mt-1 text-xs leading-5 text-white/45">
-                  <span className="font-bold text-white/80">{musicNoteFolderDeleteArgs.folder.title}</span> 폴더를 삭제할까요? 안의 곡은 기본 폴더로 이동합니다.
-                </p>
-              </div>
-              <div className="flex justify-end gap-2 bg-black/20 px-5 py-4">
+                {!musicNoteFolderRenameArgs.isCreate && (
                 <button
                   type="button"
-                  onClick={() => setMusicNoteFolderDeleteArgs(null)}
-                  className="px-4 py-2 text-sm font-bold text-white/50 transition-colors hover:text-white"
-                >
-                  취소
-                </button>
-                <button
-                  type="button"
-                  onClick={commitDeleteMusicNoteFolder}
-                  className="rounded-xl bg-red-500/18 px-4 py-2 text-sm font-black text-red-300 transition-colors hover:bg-red-500/28"
+                  onClick={() => {
+                    if (!musicNoteFolderDeleteArgs) {
+                      setMusicNoteFolderDeleteArgs({ mode: musicNoteFolderRenameArgs.mode, folder: musicNoteFolderRenameArgs.folder });
+                      return;
+                    }
+                    void commitDeleteMusicNoteFolder(musicNoteFolderDeleteArgs);
+                  }}
+                  className="rounded-xl bg-red-500/15 px-4 py-2 text-sm font-black text-red-400 transition-colors hover:bg-red-500/25"
                 >
                   삭제
                 </button>
+                )}
               </div>
             </motion.div>
-          </motion.div>
+          </motion.div>, document.body
         )}
-      </AnimatePresence>
 
       <AnimatePresence>
         {isSelectionMode && selectedSongIds.length > 0 && !musicNoteFolderPicker && !musicNoteDeleteDialog && (

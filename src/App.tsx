@@ -182,6 +182,7 @@ import { SORIDRAW_PROFILE_AVATAR_EVENT } from './services/profileAvatarAuthority
 import { recoverFromStaleChunkError, shouldShowStaleChunkRecovery } from './services/chunkLoadRecovery';
 import StudioPageFrame from './components/studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/StudioLeftRail';
+import type { CreationNotice } from './components/studio/StudioCreationNotifications';
 import MusicNoteLoadingState from './components/music/MusicNoteLoadingState';
 import StudioRightRail from './components/studio/StudioRightRail';
 import StudioSplitWorkspace, { StudioBuilderPane, StudioResultPane } from './components/studio/StudioSplitWorkspace';
@@ -17789,6 +17790,37 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
     });
   };
 
+  // Same account-scoped Recent history used by Studio. Read only when the bell opens.
+  const readStudioCreationNotices = (): CreationNotice[] => {
+    const uid = user?.uid;
+    if (!uid || auth.currentUser?.uid !== uid) return [];
+    const rows = loadRecentSongsCache(uid)?.history ?? [];
+    const notices = new Map<string, CreationNotice>();
+    for (const song of rows.slice(0, 10)) {
+      if (!song) continue;
+      const snapshot = song as SongResult & { uid?: string; ownerUid?: string; createdAtMs?: number };
+      if ((snapshot.uid && snapshot.uid !== uid) || (snapshot.ownerUid && snapshot.ownerUid !== uid)) continue;
+      const key = buildRecentSongSyncKey(song);
+      const createdAt = getTimestampMs(snapshot.createdAtMs || snapshot.createdAt || snapshot.updatedAt);
+      const title = formatTitleWithoutGenre(projectRecentLinkedNoteTitle(song, recentLinkedNoteTitleIndex, uid));
+      if (key && createdAt > 0 && title && !notices.has(key)) {
+        notices.set(key, { uid, key, title, createdAt, timeLabel: formatStudioDashboardTime(createdAt) });
+      }
+    }
+    return [...notices.values()].sort((a, b) => b.createdAt - a.createdAt);
+  };
+
+  const openStudioCreationNotice = (notice: CreationNotice) => {
+    if (user?.uid !== notice.uid || auth.currentUser?.uid !== notice.uid) return;
+    const matching = history.filter((song) => buildRecentSongSyncKey(song) === notice.key);
+    if (location.pathname === "/studio") navigateStudioWorkspaceView("recent");
+    else {
+      selectStudioWorkspaceView("recent");
+      navigate("/studio?view=recent");
+    }
+    if (matching.length === 1) openStudioDashboardSong(matching[0], history.indexOf(matching[0]));
+  };
+
   const openStudioDashboardSong = (song: SongResult, index: number) => {
     clearCompletedGenerationForSong(song);
     setHistoryIndex(index);
@@ -18300,7 +18332,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         } />
         <Route path="/explore" element={
           canAccessNavigationMenu('explore') ? (
-            <ExploreShellLazy isAdminUser={isAdminUser} />
+            <ExploreShellLazy isAdminUser={isAdminUser} readCreationNotices={readStudioCreationNotices} />
           ) : (
             <FeatureUnavailablePage label="익스플로어" fallbackPath={navigationFallbackPath} />
           )
@@ -18313,6 +18345,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             leftRail={
               <StudioLeftRail
                 activeWorkspace={studioWorkspaceView}
+                readCreationNotices={readStudioCreationNotices}
+                onOpenCreationNotice={openStudioCreationNotice}
                 onCreate={() => {
                   navigateStudioWorkspaceView('create');
                   window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: window.scrollX, behavior: 'auto' }));
@@ -21079,6 +21113,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   leftRail={
                     <StudioLeftRail
                       activeWorkspace="music-note"
+                      readCreationNotices={readStudioCreationNotices}
+                      onOpenCreationNotice={openStudioCreationNotice}
                       onCreate={() => {
                         selectStudioWorkspaceView('create');
                         navigate('/studio');

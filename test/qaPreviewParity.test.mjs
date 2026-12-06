@@ -175,3 +175,34 @@ test('Studio language selection invokes generation only on the explicit button',
   Card(props).children[1].children[2].props.onClick();
   assert.deepEqual(generated, ['ja']);
 });
+
+
+test('creation notices read the current account cache only on demand', () => {
+  const app = source('src/App.tsx');
+  const start = app.indexOf('  const readStudioCreationNotices =');
+  const end = app.indexOf('  const openStudioCreationNotice =', start);
+  assert.ok(start >= 0 && end > start);
+  const reads = [];
+  const auth = { currentUser: { uid: 'account' } };
+  const songs = [
+    { id: 'first', createdAt: 100, title: 'First', uid: 'account' },
+    { id: 'other', createdAt: 300, title: 'Other account', ownerUid: 'another' },
+    { id: 'second', createdAt: 200, title: 'Second' },
+  ];
+  const read = runInNewContext(transpile(app.slice(start, end)) + '\nreadStudioCreationNotices;', {
+    auth,
+    user: { uid: 'account' },
+    loadRecentSongsCache: (uid) => { reads.push(uid); return { history: songs }; },
+    buildRecentSongSyncKey: (song) => song.id,
+    getTimestampMs: (value) => value,
+    formatTitleWithoutGenre: (song) => song.title,
+    projectRecentLinkedNoteTitle: (song) => song,
+    recentLinkedNoteTitleIndex: new Map(),
+    formatStudioDashboardTime: String,
+  });
+  assert.deepEqual(reads, []);
+  assert.equal(Array.from(read(), (notice) => notice.title).join(','), 'Second,First');
+  auth.currentUser.uid = 'different';
+  assert.equal(read().length, 0);
+  assert.deepEqual(reads, ['account']);
+});

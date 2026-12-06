@@ -4,7 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Bell, Check, ChevronRight, Heart, Mail, Megaphone, Music2, Settings2, UserRoundPlus, X } from 'lucide-react';
 import { auth } from '../../firebase';
 import { useGlobalPlayerControls } from '../../contexts/GlobalPlayerContext';
-import type { CreationNotice } from './StudioCreationNotifications';
+import { setExploreFollow } from '../../services/exploreSocialService';
 import {
   NOTIFICATION_EXAMPLE_ROWS, NOTIFICATION_PREFERENCES_DEFAULT,
   isNotificationVisualPreview, collapseRepeatedFollowNoticesByActor554, readNotificationMasterEnabled,
@@ -17,7 +17,7 @@ import {
   loadNotificationAccountSettings003, saveNotificationAccountSettings003,
   type NotificationAccountSettings003,
 } from '../../services/notifications/notificationAccountSync003';
-import {NOTIFICATION_INBOX_ENABLED_004,loadOwnNotifications004,
+import {NOTIFICATION_INBOX_ENABLED_004,readOwnNotificationInbox004,invalidateOwnNotificationInbox004,
   projectCompletedExistingGenerations004,findNotificationRecentIndex}
   from '../../services/notifications/notificationInbox004';
 import {readCompletedGenerationLog016,mergeCompletedGenerationNotices016,
@@ -25,7 +25,8 @@ import {readCompletedGenerationLog016,mergeCompletedGenerationNotices016,
 import {useNotificationDots017} from '../../services/notifications/useNotificationDots017';
 import {NOTIFICATION_DOT_EVENT_017,acknowledgeNotificationTab017} from '../../services/notifications/notificationDotState017';
 import { notificationImageCache } from '../../services/notifications/notificationImageCache.mjs';
-import { readNotificationCachedProfile, readNotificationFeedImage, readNotificationFeedTrack, restoreNotificationFeedMetadata } from '../../services/notifications/notificationExploreAdapter';
+import { readCachedExplorePublicProfileFirstView684 } from '../../services/exploreProfileFirstViewService';
+import { readNotificationFeedImage, readNotificationFeedTrack, restoreNotificationFeedMetadata } from '../../services/exploreSessionCache';
 import { EXPLORE_API_BASE } from '../../config/exploreEnvironment';
 import { favoritesStore } from '../../hooks/useFavoritesStore';
 import { isMusicNoteItemRemoved } from '../../lib/musicNoteSavedState';
@@ -38,11 +39,7 @@ type Props = {
   anchorRef: React.RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   recentHistory?: readonly unknown[];
-  creationNotices?: readonly CreationNotice[];
   onOpenRecentSong?: (noticeId: string) => boolean;
-  // Generation-complete notices already have one owner (StudioCreationNotifications).
-  // Keep them out of this panel unless the integration makes the panel that owner.
-  showCreationSection?: boolean;
 };
 
 const TYPES: Array<{ key: NotificationCategory; label: string; detail: string }> = [
@@ -125,7 +122,7 @@ const validInternalSharePath = (path: string | undefined): string | null => {
   return path;
 };
 
-export default function NotificationPanel({ open, anchorRef, onClose, recentHistory: suppliedRecentHistory = [], onOpenRecentSong, creationNotices, showCreationSection = false }: Props) {
+export default function NotificationPanel({ open, anchorRef, onClose, recentHistory: suppliedRecentHistory = [], onOpenRecentSong }: Props) {
   const navigate = useNavigate();
   const location=useLocation();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -133,7 +130,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   const detailCloseRef = useRef<HTMLButtonElement>(null);
   const { playTrack } = useGlobalPlayerControls();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const initialSection = showCreationSection && !NOTIFICATION_INBOX_ENABLED_004 ? 'creation' : 'activity';
+  const initialSection = NOTIFICATION_INBOX_ENABLED_004 || isNotificationVisualPreview() ? 'activity' : 'creation';
   const [activeSection, setActiveSection] = useState<NotificationSection>(initialSection);
   const [prefs, setPrefs] = useState<NotificationPreferences>(NOTIFICATION_PREFERENCES_DEFAULT);
   const [masterEnabled, setMasterEnabled] = useState(true);
@@ -153,6 +150,8 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   const [settingsSyncBusy, setSettingsSyncBusy] = useState(false);
   const syncGenerationRef = useRef(0);
   const [position, setPosition] = useState({ left: 80, top: 12 });
+  const [followBusy, setFollowBusy] = useState<string | null>(null);
+  const [followed, setFollowed] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState('');
   const [selectedMessage, setSelectedMessage] = useState<InboxNotification | null>(null);
   const uid = auth.currentUser?.uid || '';
@@ -220,20 +219,18 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     const current = auth.currentUser;
     if (!current || current.uid !== uid) return;
     let live = true;
-    const controller = new AbortController();
-    // Do not display cached social rows after a re-open or account switch.
-    // Local 30-day generation metadata remains independently available.
+    // Clear the rendered result before loading the active session's inbox.
     setRemoteInbox({uid:'',items:[],preferences:null});
     setRemoteLoading(true);
     setRemoteAuthProof027({uid:current.uid,state:'checking',count:0,httpCode:''});
-    void loadOwnNotifications004(current,controller.signal).then(({items,preferences}) => {
-      if (!live || auth.currentUser?.uid !== uid) return;
+    void readOwnNotificationInbox004(current).then(({items,preferences}) => {
+      if (!live || auth.currentUser !== current) return;
       setRemoteInbox({uid:current.uid,items,preferences});
       // Reached only after Firebase ID token + AppCheck GET 200 and JSON
       // owner-scoped payload validation. Sample rows are NOT included here.
       setRemoteAuthProof027({uid:current.uid,state:'verified',count:items.length,httpCode:''});
     }).catch((error:unknown) => {
-      if (!live || auth.currentUser?.uid !== uid) return;
+      if (!live || auth.currentUser !== current) return;
       const message=error instanceof Error?error.message:'';
       const httpCode=/^NOTIFICATION_INBOX_HTTP_([1-5][0-9]{2})$/.exec(message)?.[1]||'';
       setRemoteAuthProof027({uid:current.uid,state:'failed',count:0,httpCode});
@@ -241,7 +238,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     }).finally(() => {
       if (live) setRemoteLoading(false);
     });
-    return () => { live = false; controller.abort(); };
+    return () => { live = false; };
   }, [open, uid, remoteRefreshKey]);
 
   useLayoutEffect(() => {
@@ -309,15 +306,10 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   // Preview-only samples remain testable even though the shared collector is
   // OFF. Never present them as actual users or mix them into real sections.
   const visualExample = isNotificationVisualPreview();
-  // Keep real local generation history when the authenticated inbox is enabled.
-  // The server inbox carries social/admin records, not the Recent metadata log.
-  const localGenerationEnabled = showCreationSection && (visualExample || NOTIFICATION_INBOX_ENABLED_004);
-  // PREVIEW-only genuine creation history: derived from the already-loaded
-  // account's Recent Studio snapshot, never from an extra remote query.
-  // Shared social/administrator notification delivery remains disabled.
+  // Creation history comes from the current account's local Recent data.
   const [localLogVersion,setLocalLogVersion]=useState(0);
   useEffect(()=>{
-    if(!open||!localGenerationEnabled||!uid)return;
+    if(!open||!uid)return;
     // Other tabs on this browser can finish generating while this inbox is
     // open. Storage events are local-only; they issue no server requests.
     const onStorage=(event:StorageEvent)=>{
@@ -331,27 +323,19 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
       window.removeEventListener('storage',onStorage);
       window.removeEventListener(NOTIFICATION_DOT_EVENT_017,onLocalChange);
     };
-  },[open,localGenerationEnabled,uid]);
+  },[open,uid]);
   const recentHistory=useMemo(()=>{
-    if(creationNotices||!open||!uid||auth.currentUser?.uid!==uid)return suppliedRecentHistory;
+    if(!open||!uid||auth.currentUser?.uid!==uid)return [];
     try{return notificationRecentSnapshot(uid,suppliedRecentHistory,window.localStorage,location.pathname!=='/studio');}
     catch{return location.pathname==='/studio'?suppliedRecentHistory:[];}
-  },[open,uid,suppliedRecentHistory,location.pathname,localLogVersion,creationNotices]);
+  },[open,uid,suppliedRecentHistory,location.pathname,localLogVersion]);
   const localCompletions = useMemo(() => (
-    creationNotices
-      ? creationNotices.filter((notice) => notice.uid === uid).map((notice): InboxNotification => ({
-          id: notice.key,
-          category: 'complete',
-          actorName: 'SORIDRAW',
-          text: notice.title + ' 생성이 완료되었습니다.',
-          createdAt: notice.createdAt,
-        }))
-      : localGenerationEnabled && uid && auth.currentUser?.uid === uid
+    open && uid && auth.currentUser?.uid === uid
       ? mergeCompletedGenerationNotices016(
           projectCompletedExistingGenerations004(recentHistory),
           readCompletedGenerationLog016(uid))
       : []
-  ), [creationNotices, localGenerationEnabled, uid, recentHistory, open, localLogVersion]);
+  ), [uid, recentHistory, open, localLogVersion]);
   // The already-authenticated inbox read includes canonical account preferences
   // at no additional D1 query. Never hide its valid rows behind a stale local
   // setting from a different device. Confirmed changes win by revision.
@@ -371,15 +355,14 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
       ? (remoteInbox.uid===uid ? [...remoteInbox.items,...localCompletions] : [...localCompletions])
       : [...localCompletions];
     // Real inbox only, including during initial loading, empty tabs and errors.
-    return collapseRepeatedFollowNoticesByActor554(genuineRows).filter(row=>
-      !isPreviewSample(row) && (showCreationSection || row.category!=='complete'));
-  },[visualExample,localCompletions,remoteInbox,uid,showCreationSection]);
+    return collapseRepeatedFollowNoticesByActor554(genuineRows).filter(row=>!isPreviewSample(row));
+  },[visualExample,localCompletions,remoteInbox,uid]);
   const rows=useMemo(()=>allRows.filter(row=>
     notificationSectionFor(row.category)===activeSection),[allRows,activeSection]);
   const [noteMediaVersion,setNoteMediaVersion]=useState(0);
   const [localNoteCatalog,setLocalNoteCatalog]=useState<{uid:string;items:any[]|null}>({uid:'',items:null});
   useEffect(()=>{
-    if(!NOTIFICATION_INBOX_ENABLED_004||!open||activeSection!=='activity'||!uid||auth.currentUser?.uid!==uid)return;
+    if(!open||activeSection!=='activity'||!uid||auth.currentUser?.uid!==uid)return;
     let live=true;
     // Existing account Catalog only: memory/IndexedDB, never remote fallback.
     void readCatalogSnapshotFromLocalCache('musicNote',uid).then(snapshot=>{
@@ -388,17 +371,17 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     return ()=>{live=false;};
   },[open,activeSection,uid,noteMediaVersion]);
   useEffect(()=>{
-    if(!NOTIFICATION_INBOX_ENABLED_004||!open||!uid||activeSection!=='activity')return;
+    if(!open||!uid||activeSection!=='activity')return;
     return favoritesStore.subscribe(()=>setNoteMediaVersion(v=>v+1));
   },[open,uid,activeSection]);
   const artwork = useMemo(() => {
     const result = new Map<string, { avatar: string[]; cover: string[]; recentIndex: number; audioUrl: string; shareUrl: string; coverUrl: string }>();
     if (!open || !uid || auth.currentUser?.uid !== uid || settingsOpen) return result;
-    const profiles = new Map<string, ReturnType<typeof readNotificationCachedProfile>>();
+    const profiles = new Map<string, ReturnType<typeof readCachedExplorePublicProfileFirstView684>>();
     const profileFor = (owner: string) => {
       if (!owner) return null;
       if (!profiles.has(owner)) {
-        const cached = readNotificationCachedProfile(owner);
+        const cached = readCachedExplorePublicProfileFirstView684(owner);
         profiles.set(owner, cached?.profile.uid === owner ? cached : null);
       }
       return profiles.get(owner) || null;
@@ -420,9 +403,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
         actor && row.category !== 'complete' ? readNotificationFeedImage(actor) : ''];
       // Creation history is navigation only. No Music Note/media lookup.
       if(row.category==='complete'){
-        const recentIndex=creationNotices
-          ? creationNotices.findIndex((notice) => notice.uid === uid && notice.key === row.id)
-          : findNotificationRecentIndex(recentHistory,row.id);
+        const recentIndex=findNotificationRecentIndex(recentHistory,row.id);
         result.set(row.id,{avatar,cover:[],recentIndex,audioUrl:'',shareUrl:'',coverUrl:''});
         continue;
       }
@@ -442,11 +423,10 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
         shareUrl:media.shareUrl,coverUrl:media.coverUrl||notificationHttps(row.song?.coverUrl) });
     }
     return result;
-  }, [open, uid, rows, settingsOpen, recentHistory, noteMediaVersion, localNoteCatalog, activeSection, creationNotices]);
+  }, [open, uid, rows, settingsOpen, recentHistory, noteMediaVersion, localNoteCatalog, activeSection]);
 
   const {dots,acknowledge,unseenCreationIds}=useNotificationDots017(
-    uid,recentHistory,creationNotices ? allRows : remoteInbox.uid===uid?remoteInbox.items:[],
-    effectivePreferences,{includeCreation:showCreationSection});
+    uid,recentHistory,remoteInbox.uid===uid?remoteInbox.items:[],effectivePreferences);
   // Keep creation indicators visible for the entire viewing session. Mark
   // only creation rows actually shown in this panel, once it closes/unmounts.
   const viewedCreations=useRef(new Map<string,InboxNotification>());
@@ -463,6 +443,8 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   },[open,uid,initialSection]);
   useEffect(()=>{
     if(!open||!uid||settingsOpen)return;
+    // Reopening resets to activity; do not acknowledge a stale creation tab
+    // from the previous render before that reset commits.
     if(activeSection==='activity')creationSessionReady.current=true;
     if(activeSection==='creation'&&creationSessionReady.current){
       for(const row of rows)if(row.category==='complete'&&!isPreviewSample(row))
@@ -497,7 +479,10 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
         saveNotificationPreferences(uid, confirmed);
         // Refresh only after an actual confirmed user change. This is not
         // a panel-open loop, timer, or cross-account polling.
-        if(result.status==='saved')setRemoteRefreshKey(value=>value+1);
+        if(result.status==='saved'){
+          invalidateOwnNotificationInbox004(user);
+          setRemoteRefreshKey(value=>value+1);
+        }
         if(result.status==='conflict')
           setNotice('다른 기기에서 변경한 알림 설정을 먼저 적용했습니다. 다시 원하는 항목을 선택해 주세요.');
       })
@@ -542,6 +527,18 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     const actorUid = String(row.actorUid || '').trim();
     if (actorUid) closeAndNavigate('/explore?profile=' + encodeURIComponent(actorUid));
   };
+  const follow = async (row: InboxNotification) => {
+    if ((visualExample && isPreviewSample(row)) || !row.actorUid || !auth.currentUser ||
+        row.actorUid === auth.currentUser.uid || followBusy) return;
+    setFollowBusy(row.actorUid);
+    setNotice('');
+    try {
+      const result = await setExploreFollow(auth.currentUser, row.actorUid, true);
+      if (result.isFollowing) setFollowed((previous) => ({ ...previous, [row.actorUid!]: true }));
+    } catch {
+      setNotice('팔로우를 처리하지 못했습니다. 프로필에서 다시 시도해 주세요.');
+    } finally { setFollowBusy(null); }
+  };
   const playSong = (row: InboxNotification) => {
     if (row.category==='complete'||isPreviewSample(row) || auth.currentUser?.uid !== uid) return;
     const media=artwork.get(row.id);
@@ -566,7 +563,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   const canPlayRow=(row:InboxNotification)=>row.category!=='complete'&&Boolean(artwork.get(row.id)?.audioUrl||
     artwork.get(row.id)?.shareUrl||hasPlayableSong(row));
   const openRecent=(row:InboxNotification)=>{
-    if(auth.currentUser?.uid!==uid||(artwork.get(row.id)?.recentIndex??-1)<0)return;
+    if(auth.currentUser?.uid!==uid||findNotificationRecentIndex(recentHistory,row.id)<0)return;
     if(onOpenRecentSong?.(row.id))onClose();
   };
 
@@ -626,7 +623,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
               disabled={accountSyncLocked} label="전체 알림" />
           </label>
           <div className="soridraw-notification-settings-divider" aria-hidden="true" />
-          {TYPES.filter(item => showCreationSection || item.key !== 'complete').map((item) => (
+          {TYPES.map((item) => (
             <label key={item.key}
               className={`soridraw-notification-setting-row${masterEnabled && !accountSyncLocked ? '' : ' is-disabled'}`}
               aria-disabled={!masterEnabled || accountSyncLocked}>
@@ -650,11 +647,11 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
             ['activity','활동·소식'],
             ['creation','생성 기록'],
             ['announcement','공지'],
-          ] as const).filter(([section])=>showCreationSection||section!=='creation').map(([section,label])=>(
+          ] as const).map(([section,label])=>(
             <button key={section} type="button"
               className={`soridraw-notification-tab${activeSection===section?' is-active':''}`}
               aria-pressed={activeSection===section}
-              disabled={!NOTIFICATION_INBOX_ENABLED_004 && section !== 'creation'}
+              disabled={!NOTIFICATION_INBOX_ENABLED_004 && !visualExample && section!=='creation'}
               onClick={()=>setActiveSection(section)}>
               {label}
               {dots[section] && <span className="soridraw-notification-pink-dot" aria-label="새 알림" />}
@@ -711,6 +708,12 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
                   aria-label={row.category === 'announcement' ? '공지사항 자세히 보기' : '개인 메시지 자세히 보기'}
                   onClick={() => setSelectedMessage(row)}>
                   <ChevronRight size={20} aria-hidden="true" />
+                </button>
+              ) : row.category === 'follow' ? (
+                <button type="button" className="soridraw-notification-follow"
+                  disabled={(visualExample && isPreviewSample(row)) || !row.actorUid || followed[row.actorUid] || followBusy === row.actorUid}
+                  onClick={() => void follow(row)}>
+                  {row.actorUid && followed[row.actorUid] ? '팔로잉' : '팔로우'}
                 </button>
               ) : row.category==='complete' ? (
                 <span className="soridraw-notification-end-icon" data-type={row.category}

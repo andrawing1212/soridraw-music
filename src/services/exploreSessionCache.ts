@@ -252,6 +252,40 @@ const isFeedRequest = (url: string) => {
   }
 };
 
+// Restore only the exact existing home-feed snapshots. No network or full storage scan.
+export const restoreNotificationFeedMetadata = (apiBase:string):void => {
+  for(const sort of ['popular','latest']){
+    const url=apiBase+'/v1/feed?sort='+sort+'&limit=40';
+    if(!exploreFeedMemoryCache.has(url))readExploreFeedSessionCache(url);
+  }
+};
+// Notification display metadata from existing public feed cache.
+export const readNotificationFeedImage = (ownerUid: string, trackId?: string): string => {
+  if (!ownerUid) return '';
+  let inspected = 0;
+  for (const entry of exploreFeedMemoryCache.values()) {
+    for (const row of entry.rows) {
+      if (++inspected > 1200) return '';
+      if (row.ownerUid !== ownerUid) continue;
+      if (trackId && String(row.id || row.trackId || '') !== trackId) continue;
+      const value = trackId ? row.coverUrl : (row.ownerAvatarUrl || row.avatarUrl);
+      if (typeof value === 'string' && value) return value;
+    }
+  }
+  return '';
+};
+// Existing public feed memory only: exact recipient and public track identity.
+export const readNotificationFeedTrack = (ownerUid: string, trackId: string): Record<string, unknown> | null => {
+  if (!ownerUid || !trackId) return null;
+  let inspected = 0;
+  for (const entry of exploreFeedMemoryCache.values()) {
+    for (const row of entry.rows) {
+      if (++inspected > 1200) return null;
+      if (row.ownerUid === ownerUid && String(row.id || row.trackId || '') === trackId) return row;
+    }
+  }
+  return null;
+};
 const getFeedCacheKey = (url: string) => `explore-feed:${url}`;
 const cloneRows = (rows: Array<Record<string, unknown>>) => rows.map((row) => ({ ...row }));
 const normalizeRevision = (value: unknown) => {

@@ -1,6 +1,8 @@
+import NotificationCacheableImage from './NotificationCacheableImage';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Bell,
   ChevronDown,
   ChevronRight,
   Ellipsis,
@@ -12,21 +14,23 @@ import {
   Search,
   Settings,
   User,
-  Shield,
   Compass,
+  Shield,
   LogOut,
 } from 'lucide-react';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../../services/profileAvatarAuthority';
-import StudioCreationNotifications, { type CreationNotice } from './StudioCreationNotifications';
+import NotificationPanel from './NotificationPanel';
+import {auth} from '../../firebase';
+import {useNotificationDots017} from '../../services/notifications/useNotificationDots017';
 
 export type StudioWorkspaceView = 'create' | 'recent' | 'music-note' | 'library';
 
 type StudioLeftRailProps = {
   activeWorkspace: StudioWorkspaceView;
+  recentHistory?: readonly unknown[];
+  onOpenRecentSong?: (noticeId:string)=>boolean;
   onCreate: () => void;
   onRecentSongs: () => void;
-  readCreationNotices: () => CreationNotice[];
-  onOpenCreationNotice: (notice: CreationNotice) => void;
   onMusicNote: () => void;
   onLibrary: () => void;
   onExplore?: () => void;
@@ -63,10 +67,10 @@ const PROFILE_MENU_GAP = 8;
 // SORIDRAW_NAV_PERMISSION_RAIL_953
 export default function StudioLeftRail({
   activeWorkspace,
+  recentHistory,
+  onOpenRecentSong,
   onCreate,
   onRecentSongs,
-  readCreationNotices,
-  onOpenCreationNotice,
   onMusicNote,
   onLibrary,
   onExplore,
@@ -87,6 +91,9 @@ export default function StudioLeftRail({
 }: StudioLeftRailProps) {
   const profileInitial = String(profileName || 'S').trim().charAt(0).toUpperCase() || 'S';
   const profileButtonRef = useRef<HTMLButtonElement>(null);
+  const notificationButtonRef = useRef<HTMLButtonElement>(null);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const {dots:railDots017}=useNotificationDots017(auth.currentUser?.uid||'',recentHistory);
   const menuRef = useRef<HTMLDivElement>(null);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<MenuPosition>({ top: 0, left: 0 });
@@ -286,7 +293,7 @@ export default function StudioLeftRail({
           >
             <span className="soridraw-studio-rail-profile-avatar" aria-hidden="true">
               {effectiveProfilePhotoURL ? (
-                <img src={effectiveProfilePhotoURL} alt="" referrerPolicy="no-referrer" />
+                <NotificationCacheableImage src={effectiveProfilePhotoURL} alt="" referrerPolicy="no-referrer" />
               ) : (
                 <span>{profileInitial}</span>
               )}
@@ -416,12 +423,27 @@ export default function StudioLeftRail({
               <FlaskConical className="h-5 w-5" />
               <span>Labs</span>
             </button>
-            <StudioCreationNotifications
-              readNotices={readCreationNotices}
-              onOpenNotice={onOpenCreationNotice}
-              onTriggerEnter={(button) => showRailTooltip(button, "알림")}
-              onTriggerLeave={hideRailTooltip}
-            />
+            <button
+              type="button"
+              className="soridraw-studio-rail-item soridraw-studio-rail-bottom-item soridraw-notification-rail-trigger"
+              aria-label="알림"
+              ref={notificationButtonRef}
+              aria-expanded={notificationOpen}
+              aria-haspopup="dialog"
+              onClick={() => {
+                hideRailTooltip();
+                closeProfileMenu();
+                setNotificationOpen(value => !value);
+              }}
+              onMouseEnter={(event) => showRailTooltip(event.currentTarget, '알림')}
+              onMouseLeave={hideRailTooltip}
+            >
+              <Bell className="h-5 w-5" />
+              <span>알림</span>
+              {(railDots017.activity||railDots017.creation||railDots017.announcement)&&
+                <span className="soridraw-notification-pink-dot soridraw-notification-rail-dot"
+                  aria-label="새 알림" />}
+            </button>
             <button
               type="button"
               className="soridraw-studio-rail-item soridraw-studio-rail-bottom-item"
@@ -437,6 +459,8 @@ export default function StudioLeftRail({
         </div>
       </aside>
       {profileMenu}
+      <NotificationPanel open={notificationOpen} recentHistory={recentHistory} onOpenRecentSong={onOpenRecentSong} anchorRef={notificationButtonRef}
+        onClose={() => setNotificationOpen(false)} />
       {railTooltipPortal}
     </>
   );

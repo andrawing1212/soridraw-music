@@ -21,6 +21,12 @@
 - 제외: QA/카나리 634·575·608·658·713, Studio 하트 handoff(8), 다중 폴더(#1584), 상세 초안 settlement·가사 지문 확장(main에 없는 Music Note 가사 이력 기능 전제 + 저장마다 Firestore 트랜잭션·발행 상태 읽기 추가), 관리자 진단 7번의 나머지 도구.
 - 서버·Functions·Rules·Worker·D1·R2·사용자 데이터 변경 0, 배포 0. app version은 올리지 않았다(정식 후보 지정 시 별도).
 
+## 검토 후보 — E1 알림 활동·공지 탭 (Issue #1591, 2026-12-06 KST)
+
+- 기준 main `45d52a4408977f1f9cf0b27914616a0c9b29e4ef` (app 383), PREVIEW `971b666f078a310b79971da518b18a4fde4d26af`.
+- 정식/PREVIEW의 허용 호스트와 해당 Worker 조합에서만 알림 inbox를 연다. 생성 기록은 기존 계정별 Recent 데이터와 로컬 생성 기록에서 한 알림 패널로 표시한다. TEST 및 API 불일치 시 원격 inbox는 꺼진다.
+- 인증 성공 응답은 동일 로그인 세션의 메모리에서 15초 재사용한다. 탭 전환이나 타이머로 조회하지 않는다. 서버·Rules·Worker·사용자 데이터의 운영 변경과 배포는 없으며 app 버전 지정은 총괄이 병합 시 처리한다.
+
 ### 환경·배포 제한
 - TEST 앱은 src/firebase.js에서 PRODUCTION과 같은 Firebase 프로젝트 soridraw-app-866a5를 사용한다. 따라서 TEST 로그인 폴더 쓰기 검증은 실제 사용자 데이터에 기록될 수 있어 금지한다. 화면·읽기 확인만 가능하며, 쓰기 실검증에는 TEST 전용 Firebase/Auth/Firestore/RTDB/Storage 격리가 먼저 필요하다.
 - PR #1584는 Cloudflare Worker 소스도 포함하지만 실제 Worker 배포는 하지 않았다. Worker·Rules·Functions·D1/R2·사용자 데이터 변경은 Hosting 배포와 별도 승인 범위다.

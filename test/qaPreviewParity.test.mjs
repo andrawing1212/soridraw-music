@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { notificationCreationLink, notificationGenerationTime, notificationRecentKey, notificationRecentSnapshot } from '../src/services/notifications/notificationLocalLinks.mjs';
 
 const source = (path) => readFileSync(path, 'utf8');
 const transpile = (code) => ts.transpileModule(code, {
@@ -156,36 +157,6 @@ test('Studio language selection invokes generation only on the explicit button',
 });
 
 
-test('creation notices read the current account cache only on demand', () => {
-  const app = source('src/App.tsx');
-  const start = app.indexOf('  const readStudioCreationNotices =');
-  const end = app.indexOf('  const openStudioCreationNotice =', start);
-  assert.ok(start >= 0 && end > start);
-  const reads = [];
-  const auth = { currentUser: { uid: 'account' } };
-  const songs = [
-    { id: 'first', createdAt: 100, title: 'First', uid: 'account' },
-    { id: 'other', createdAt: 300, title: 'Other account', ownerUid: 'another' },
-    { id: 'second', createdAt: 200, title: 'Second' },
-  ];
-  const read = runInNewContext(transpile(app.slice(start, end)) + '\nreadStudioCreationNotices;', {
-    auth,
-    user: { uid: 'account' },
-    loadRecentSongsCache: (uid) => { reads.push(uid); return { history: songs }; },
-    buildRecentSongSyncKey: (song) => song.id,
-    getTimestampMs: (value) => value,
-    formatTitleWithoutGenre: (song) => song.title,
-    projectRecentLinkedNoteTitle: (song) => song,
-    recentLinkedNoteTitleIndex: new Map(),
-    formatStudioDashboardTime: String,
-  });
-  assert.deepEqual(reads, []);
-  assert.equal(Array.from(read(), (notice) => notice.title).join(','), 'Second,First');
-  auth.currentUser.uid = 'different';
-  assert.equal(read().length, 0);
-  assert.deepEqual(reads, ['account']);
-});
-
 const sliceBetween = (code, startMarker, endMarker) => {
   const start = code.indexOf(startMarker);
   const end = code.indexOf(endMarker, start + startMarker.length);
@@ -193,16 +164,136 @@ const sliceBetween = (code, startMarker, endMarker) => {
   return code.slice(start, end);
 };
 
-test('A-batch notification panel opens account-local creation history with remote reads and writes off', () => {
-  const trigger = source('src/components/studio/StudioCreationNotifications.tsx');
+const localLinks = {
+  notificationCreationLink, notificationGenerationTime, notificationRecentKey, notificationRecentSnapshot,
+};
+
+const inboxFixture = ({ hostname = 'soridraw.com', api, fetch, auth = {}, Date: clock = Date } = {}) => {
+  const hostCode = source('src/services/notifications/notificationPreviewHost022.ts').replace(/^export /gm, '');
+  const inboxCode = source('src/services/notifications/notificationInbox004.ts');
+  const localLog = source('src/services/notifications/notificationRecentLog016.ts')
+    .replace(/^import .*\n/gm, '').replace(/^export /gm, '');
+  return runInNewContext(transpile(
+    hostCode + '\n' + inboxCode.slice(inboxCode.indexOf('// Stage022')).replace(/^export /gm, '') + '\n' + localLog
+  ) + '\n({ enabled: NOTIFICATION_INBOX_ENABLED_004, projectCompletedExistingGenerations004, findNotificationRecentIndex, mergeCompletedGenerationNotices016, readOwnNotificationInbox004 });', {
+    ...localLinks,
+    Date: clock,
+    window: { location: { hostname } },
+    auth,
+    fetch,
+    EXPLORE_API_BASE: api ?? 'https://soridraw-explore-api.andrawing1212.workers.dev',
+    getFirebaseAppCheckToken: async () => 'app-check',
+    parseNotificationAccountSettings003: (value) => value,
+  });
+};
+
+test('one notification panel owns generation notices and opens the exact account-local Recent row', () => {
+  const app = source('src/App.tsx');
+  const rail = source('src/components/studio/StudioLeftRail.tsx');
+  const shell = source('src/components/explore/ExploreShell.tsx');
   const panel = source('src/components/studio/NotificationPanel.tsx');
-  const inbox = source('src/services/notifications/notificationInbox004.ts');
-  const accounts = source('src/services/notifications/notificationAccountSyncCore003.ts');
-  assert.match(trigger, /setNotices\(open \? null : readNotices\(\)\)/);
-  assert.match(panel, /creationNotices\.filter\(\(notice\) => notice\.uid === uid\)/);
-  assert.match(inbox, /NOTIFICATION_INBOX_ENABLED_004: boolean = false/);
-  assert.match(accounts, /NOTIFICATION_ACCOUNT_SYNC_ENABLED_003 = false/);
-  assert.doesNotMatch(panel, /setExploreFollow/);
+  assert.equal((rail.match(/<NotificationPanel\b/g) ?? []).length, 1);
+  assert.doesNotMatch(app + rail + shell + panel, /StudioCreationNotifications|readCreationNotices|notificationExploreAdapter/);
+  assert.match(shell, /onOpenRecentSong=\{onOpenRecentSong\}/);
+  assert.match(panel, /onOpenRecentSong\?\.\(row\.id\)/);
+  assert.match(panel, /mergeCompletedGenerationNotices016\(/);
+  assert.match(panel, /disabled=\{!NOTIFICATION_INBOX_ENABLED_004 && !visualExample && section!=='creation'\}/);
+
+  const fixture = inboxFixture({ hostname: 'test.soridraw.com' });
+  const createdAt = Date.now() - 5000;
+  const songs = [
+    { id: 'first', createdAt, title: 'First', uid: 'account', soridrawSongId: 'first' },
+    { id: 'other', createdAt, title: 'Other account', ownerUid: 'another', soridrawSongId: 'other' },
+    { id: 'second', createdAt, title: 'Second', soridrawSongId: 'second' },
+  ];
+  const reads = [];
+  const storage = { getItem: key => { reads.push(key); return JSON.stringify({ history: songs }); } };
+  const recent = notificationRecentSnapshot('account', [], storage, true);
+  const projected = fixture.projectCompletedExistingGenerations004(recent);
+  const rows = fixture.mergeCompletedGenerationNotices016(projected, [
+    { ...projected[0], id: 'generated:older-alias' },
+  ]);
+  assert.equal(fixture.enabled, false);
+  assert.deepEqual(Array.from(rows, notice => notice.id), ['generated:first', 'generated:second']);
+  assert.equal(fixture.findNotificationRecentIndex(recent, 'generated:second'), 2);
+
+  const auth = { currentUser: { uid: 'account' } };
+  const navigations = [];
+  const opened = [];
+  const open = runInNewContext(transpile(sliceBetween(app, '  const openNotificationRecentSong =', '\n  return ('))
+    + '\nopenNotificationRecentSong;', {
+    auth,
+    user: { uid: 'account' },
+    window: { localStorage: storage },
+    historyRef: { current: [] },
+    notificationRecentSelectionRef: { current: null },
+    notificationRecentSnapshot,
+    findNotificationRecentIndex: fixture.findNotificationRecentIndex,
+    canAccessNavigationMenu: () => true,
+    location: { pathname: '/explore' },
+    selectStudioWorkspaceView: () => {},
+    navigate: (path) => navigations.push(path),
+    openStudioDashboardSong: (song, index) => opened.push([song.id, index]),
+  });
+  assert.deepEqual(reads, ['soridraw_recent_songs_cache_account']);
+  assert.equal(open('generated:second'), true);
+  assert.deepEqual(opened, [['second', 2]]);
+  assert.deepEqual(navigations, ['/studio?view=recent']);
+  assert.equal(open('generated:other'), false);
+  auth.currentUser = { uid: 'another' };
+  assert.equal(open('generated:second'), false);
+  assert.equal(reads.length, 3);
+});
+
+test('inbox checks release host, only GETs on open, reuses rapid reopen and isolates login sessions', async () => {
+  const previewApi = 'https://soridraw-explore-preview.andrawing1212.workers.dev';
+  assert.equal(inboxFixture({ hostname: 'preview.soridraw.com', api: previewApi }).enabled, true);
+  assert.equal(inboxFixture({ hostname: 'soridraw.web.app' }).enabled, true);
+  for (const hostname of ['localhost', 'test.soridraw.com', 'soridraw-test.web.app', 'preview.soridraw.com']) {
+    assert.equal(inboxFixture({ hostname }).enabled, false, hostname);
+  }
+  assert.equal(inboxFixture({ api: previewApi }).enabled, false);
+  assert.match(source('src/services/notifications/notificationAccountSyncCore003.ts'), /NOTIFICATION_ACCOUNT_SYNC_ENABLED_003 = false/);
+
+  const panel = source('src/components/studio/NotificationPanel.tsx');
+  const effect = sliceBetween(panel, '  // One account-scoped GET only on explicit inbox open', '  useLayoutEffect(() =>');
+  assert.match(effect, /if \(!open \|\| !NOTIFICATION_INBOX_ENABLED_004\) return/);
+  assert.match(effect, /\[open, uid, remoteRefreshKey\]/);
+  assert.equal((panel.match(/readOwnNotificationInbox004\(current\)/g) ?? []).length, 1);
+  assert.doesNotMatch(panel + source('src/services/notifications/useNotificationDots017.ts'), /setInterval|setTimeout/);
+
+  const owner = { getIdToken: async () => 'owner' };
+  const auth = { currentUser: owner };
+  const calls = [];
+  let now = 1000;
+  let status = 200;
+  const fixture = inboxFixture({
+    auth,
+    Date: { now: () => now },
+    fetch: async (url, init) => {
+      calls.push([url, init.method, init.headers.Authorization]);
+      return { status, ok: status === 200, json: async () => ({ ok: true, data: { items: [], preferences: {} } }) };
+    },
+  });
+  assert.equal(calls.length, 0);
+  const first = fixture.readOwnNotificationInbox004(owner);
+  assert.equal(fixture.readOwnNotificationInbox004(owner), first);
+  await first;
+  now += 14_999;
+  assert.equal(fixture.readOwnNotificationInbox004(owner), first);
+  assert.equal(calls.length, 1);
+  now += 1;
+  status = 503;
+  await assert.rejects(fixture.readOwnNotificationInbox004(owner), /HTTP_503/);
+  status = 200;
+  await fixture.readOwnNotificationInbox004(owner);
+  const nextLogin = { getIdToken: async () => 'next' };
+  auth.currentUser = nextLogin;
+  await assert.rejects(fixture.readOwnNotificationInbox004(owner), /AUTH_UNAVAILABLE/);
+  await fixture.readOwnNotificationInbox004(nextLogin);
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every(([url, method]) => method === 'GET' && url.endsWith('/v1/me/notifications/inbox')));
+  assert.equal(calls[3][2], 'Bearer next');
 });
 
 test('Studio split uses 50/50 when no split preference is stored', () => {

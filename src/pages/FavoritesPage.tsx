@@ -2829,7 +2829,14 @@ updates: draft.updates,
       const batch = writeBatch(db);
       for (const { id, updates } of chunk) batch.update(doc(db, 'favorites', id), updates);
       const syncItems = chunk.map(({ id, updates }) => {
-        const source = exactById.get(id) || sourceFavorites.find((song: any) => getFavoriteDocumentId(song) === id);
+        // A selected row may come from serverSearchFavorites and not yet exist
+        // in favoritesStore. The Firestore commit still succeeded, so resolve
+        // its exact source from the active page/search lists before staging
+        // the matching Catalog delta.
+        const source = exactById.get(id)
+          || sourceFavorites.find((song: any) => getFavoriteDocumentId(song) === id)
+          || activeFavoriteSource.find((song: any) => getFavoriteDocumentId(song) === id)
+          || favorites.find((song: any) => getFavoriteDocumentId(song) === id);
         return source ? { ...source, ...updates, id, firestoreId: id, updatedAtMs: Date.now() } : null;
       }).filter(Boolean);
       await runV1MutationBoundary({

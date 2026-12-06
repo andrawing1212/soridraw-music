@@ -1,3 +1,4 @@
+import ColorHistoryReadOnlyDiagnostic from './ColorHistoryReadOnlyDiagnostic';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { auth, functions, httpsCallable } from '../firebase';
 import {
@@ -25,9 +26,9 @@ import { inspectBrowserStorageCapacity504, type BrowserStorageAudit504 } from '.
 import { hasAdminPermission } from '../constants/adminPermissions';
 import { favoritesStore } from '../hooks/useFavoritesStore';
 import RecentSongsExactCountDiagnostic from './RecentSongsExactCountDiagnostic';
+import NextSongOriginalReadOnlyDiagnostic from './NextSongOriginalReadOnlyDiagnostic';
 import { CATALOG_RUNTIME_DIAGNOSTICS_UPDATE_EVENT, readCatalogRuntimeDiagnostic, resetCatalogRuntimeDiagnostics, type CatalogRuntimeDiagnosticKind, type CatalogRuntimeDiagnosticState } from '../lib/catalogRuntimeDiagnostics';
 import { PAGE_SYNC_DIAGNOSTICS_UPDATE_EVENT, readPageSyncDiagnostics, resetPageSyncDiagnostics, type PageSyncDiagnosticState } from '../lib/pageSyncCoordinator';
-import NextSongOriginalReadOnlyDiagnostic from './NextSongOriginalReadOnlyDiagnostic';
 
 const SORIDRAW_PROFILE_REVISION_DIAGNOSTICS_1000 = true;
 const SORIDRAW_CACHE_LIVE_CLOUDFLARE_MOBILE_DOCK_977 = true;
@@ -132,11 +133,34 @@ const getFreeCapacityTone = (daily: number | null) => {
   return 'text-[#ff9d9d]';
 };
 
+// APP727: short labels for the opt-in, local-only CACHE LIVE reason trace.
+const followReasonLabels727:Record<string,string>={
+  GET_PENDING:'저장 대기',GET_NEW_CHOICE:'미확정 선택',
+  GET_COLD:'검증 결과 없음',GET_ACTOR_NOT_READY:'본인 알림 미확인',
+  GET_PUBLIC_NOT_READY:'상대 알림 미확인',GET_EXPIRED:'30초 만료',
+  GET_PUBLIC_CHANGED:'상대 변경 버전 차이',GET_COUNTS_CHANGED:'팔로워 숫자 차이',
+  GET_CHOICE_CHANGED:'최근 선택 차이',GET_OTHER:'추가 확인 필요',
+  SAVE_ACTOR_NOT_READY:'본인 알림 준비 전',SAVE_PUBLIC_NOT_READY:'상대 알림 준비 전',
+  SAVE_PUBLIC_LATE:'상대 알림이 조회보다 늦게 옴',
+  SAVE_COUNT_UNVERIFIED:'숫자 검증 미완료',SAVE_COUNTS_CHANGED:'숫자 일치하지 않음',
+  SAVE_REVISION_CHANGED:'변경 버전 일치하지 않음',
+  SAVE_LOCAL_REJECT:'조회 결과 재사용 조건 불충족',
+  SAVE_OK:'안전한 결과 저장',
+};
+const showFollowReason727=(code:string)=>followReasonLabels727[code]||code;
+
 const getCloudflarePathLabel = (path: string) => {
   if (path === '/v1/publications') return '최초 공개 등록';
   if (path === '/v1/me/music-note-publications/batch') return '공개상태 묶음';
   if (path === '/v1/feed') return '피드';
   if (path === '/v1/feed-revision') return '피드 변경 확인';
+  if (path === '/v1/public-like-cards') return '공개곡 좋아요 숫자 확인';
+  if (path === '/v1/curated') return 'SORIDRAW 추천곡';
+  if (path === '/v1/curated-revision') return '추천곡 변경 확인';
+  if (path === '/v1/me/explore-management-access') return '추천곡 관리 권한 확인';
+  if (path === '/v1/me/likes-revision') return '내 좋아요 변경 확인';
+  if (path === '/v1/me/liked-tracks') return '내 좋아요 곡 확인';
+  if (path === '/v1/me/likes/batch') return '좋아요 변경 묶음 저장';
   if (path === '/v1/me/likes') return '좋아요 상태';
   if (path === '/v1/me/following-bundle') return '팔로우 상태 묶음';
   if (/^\/v1\/profiles\/[^/]+\/followers$/.test(path)) return '팔로워 목록';
@@ -148,6 +172,9 @@ const getCloudflarePathLabel = (path: string) => {
   if (path === '/v1/tracks/:id/like') return '좋아요 변경';
   if (path === '/v1/tracks/:id/visibility') return '공개상태 변경';
   if (path === '/v1/profiles/:id/first-view') return '공개프로필';
+  // The diagnostic key stays untouched for accounting, but endpoint
+  // addresses must never be exposed as user-facing section headings.
+  if (path.startsWith('/v1/')) return '기타 서버 요청';
   return path || '기타';
 };
 
@@ -195,6 +222,39 @@ const getCallableErrorMessage = (error: any) => {
 
 const SORIDRAW_925_CACHE_LIVE_LARGE_SOURCE_TRACE = true;
 
+
+type DiagnosticGroupTone = 'mint' | 'violet' | 'blue' | 'amber' | 'neutral';
+const diagnosticGroupColors: Record<DiagnosticGroupTone, string> = {
+  mint: 'text-[#9fddb9]',
+  violet: 'text-[#c6b5ff]',
+  blue: 'text-[#9fc7ff]',
+  amber: 'text-[#ffbf66]',
+  neutral: 'text-white/90',
+};
+
+function DiagnosticGroup({ title, hint, tone = 'neutral', children }: {
+  title: string;
+  hint?: string;
+  tone?: DiagnosticGroupTone;
+  children: React.ReactNode;
+}) {
+  return (
+    <details className="group mt-1.5 rounded-xl bg-[#202023] px-2.5 py-2">
+      <summary className="flex min-w-0 cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1">
+          <span className={`text-[12px] font-black tracking-[0.02em] ${diagnosticGroupColors[tone]}`}>{title}</span>
+          {hint ? <span className="ml-1 text-[10px] font-semibold text-white/40">{hint}</span> : null}
+        </span>
+        <span className="shrink-0 text-[10px] font-bold text-white/55">
+          <span className="group-open:hidden">펼치기</span>
+          <span className="hidden group-open:inline">접기</span>
+        </span>
+      </summary>
+      <div className="mt-2 space-y-1">{children}</div>
+    </details>
+  );
+}
+
 export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: boolean }) {
   const [, setAccessRevision] = useState(0);
   const currentUid = String(auth.currentUser?.uid || '');
@@ -214,9 +274,9 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
   const [serverLoading, setServerLoading] = useState(false);
   const [serverError, setServerError] = useState('');
   const [storageAudit504, setStorageAudit504] = useState<BrowserStorageAudit504 | null>(null);
+  // Keep one-off source/recovery tools unmounted until an administrator opens them.
+  const [manualOriginalToolsOpen, setManualOriginalToolsOpen] = useState(false);
   const [storageAuditBusy504, setStorageAuditBusy504] = useState(false);
-  // Keep the one-off Recent inspection unmounted until an administrator opens it.
-  const [manualRecentToolOpen, setManualRecentToolOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const serverLoadingRef = useRef(false);
   const dragRef = useRef<{
@@ -238,6 +298,10 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
     };
   }, []);
 
+  const persistPosition = useCallback((next: PanelPosition) => {
+    try { window.localStorage.setItem(PANEL_POSITION_STORAGE_KEY, JSON.stringify(next)); } catch {}
+  }, []);
+
   // Manually inspect storage sizes only. No page-entry reads, writes, purge,
   // server traffic or telemetry. Works with a full/blocked localStorage.
   const inspectStorage504 = async () => {
@@ -249,10 +313,6 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
       setStorageAuditBusy504(false);
     }
   };
-
-  const persistPosition = useCallback((next: PanelPosition) => {
-    try { window.localStorage.setItem(PANEL_POSITION_STORAGE_KEY, JSON.stringify(next)); } catch {}
-  }, []);
 
   const loadServerUsage = useCallback(async () => {
     if (!canUseDiagnostics || !enabled || serverLoadingRef.current) return;
@@ -453,13 +513,16 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
     .slice(0, 4);
   const cloudflareMetered = cloudflare.meteredResponses > 0;
   const cloudflarePathEntries = Object.entries(cloudflare.paths || {})
-    .filter(([, state]) => state.localCacheHits > 0 || state.workerRequests > 0 || state.d1RowsRead > 0 || state.d1RowsWritten > 0)
-    .sort((a, b) => {
-      const aScore = a[1].localCacheHits + a[1].d1RowsRead + a[1].d1RowsWritten + a[1].workerRequests;
-      const bScore = b[1].localCacheHits + b[1].d1RowsRead + b[1].d1RowsWritten + b[1].workerRequests;
-      return bScore - aScore;
-    })
-    .slice(0, 5);
+    .filter(([, state]) =>
+      state.localCacheHits > 0 || state.workerRequests > 0 ||
+      state.d1RowsRead > 0 || state.d1RowsWritten > 0 ||
+      state.r2ClassA > 0 || state.r2ClassB > 0)
+    .sort((a, b) =>
+      (b[1].r2ClassB + b[1].r2ClassA) - (a[1].r2ClassB + a[1].r2ClassA) ||
+      (b[1].d1RowsRead + b[1].d1RowsWritten) - (a[1].d1RowsRead + a[1].d1RowsWritten) ||
+      b[1].workerRequests - a[1].workerRequests)
+    // Source already limits stored path groups to 24; avoid hiding metered routes.
+    .slice(0, 24);
   const hasR2Usage = cloudflare.r2ClassA > 0 || cloudflare.r2ClassB > 0;
 
   if (docked && isMobile) {
@@ -540,11 +603,12 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
 
       {!collapsed ? (
         <>
-          <div className="space-y-0.5">
+          <>
             <div className="mb-1.5 flex items-center justify-between gap-2 rounded-lg bg-white/[0.035] px-2 py-1.5 text-[10px] font-bold">
               <span className="text-white/70">이번 실행 진단</span>
               <span className="text-white/38">업데이트 적용 시 자동 초기화</span>
             </div>
+            <DiagnosticGroup title="무료 사용 기준" hint="D1 · Firestore" tone="mint">
             <div className="mb-1.5 rounded-xl bg-[#9fddb9]/[0.07] px-2.5 py-2">
               <div className="mb-1 text-[10px] font-black tracking-[0.05em] text-[#9fddb9]/80">무료한도 기준 · 30일 값은 단순 환산</div>
               <div className="text-[11px] font-bold leading-4 text-white/72">
@@ -556,6 +620,8 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
               <div className="mt-0.5 text-[9px] font-bold text-white/35">실제 무료한도는 매일 초기화되며 30일 한도가 따로 있는 것은 아님</div>
             </div>
 
+            </DiagnosticGroup>
+            <DiagnosticGroup title="앱 · Cloudflare 사용량" hint={`SDK R ${formatNumber(actual.reads)} · Worker ${formatNumber(cloudflare.workerRequests)}`} tone="violet">
             <div className="whitespace-nowrap text-[12px] font-bold text-white/76">{formatActualUsage(actual)}</div>
             <div className="whitespace-nowrap text-[12px] font-bold text-[#c6b5ff]">
               Cloudflare 앱 · LOCAL {formatNumber(cloudflare.localCacheHits)} · Worker {formatNumber(cloudflare.workerRequests)}
@@ -578,9 +644,22 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
       <span>Firestore R {formatNumber(pageSync.firestoreReads)} · W {formatNumber(pageSync.firestoreWrites)}</span>
     </div>
   </div>
+            {hasR2Usage ? (
+              <div className="whitespace-nowrap text-[10px] font-bold text-[#c6b5ff]/72">
+                R2 · Class A {formatNumber(cloudflare.r2ClassA)} · Class B {formatNumber(cloudflare.r2ClassB)}
+              </div>
+            ) : null}
+            {cloudflare.unmeteredResponses > 0 ? (
+              <div className="whitespace-nowrap text-[10px] font-bold text-[#c6b5ff]/55">
+                계측 전 응답 {formatNumber(cloudflare.unmeteredResponses)} · 초기화 권장
+              </div>
+            ) : null}
+            </DiagnosticGroup>
             {cloudflarePathEntries.length > 0 ? (
+              <DiagnosticGroup title="Cloudflare 요청 상세" hint={`${cloudflarePathEntries.length}개 경로`} tone="violet">
               <div className="mt-1 space-y-1 rounded-lg bg-[#c6b5ff]/[0.055] px-2 py-1.5">
                 <div className="mb-0.5 text-[10px] font-black tracking-[0.04em] text-[#c6b5ff]/70">CLOUDFLARE 요청 상세 · 이번 실행</div>
+                 <div className="text-[9px] text-white/40">R2 수치는 이미 받은 서버 응답에 기록된 값입니다. 새 조회 없이 표시하며 실제 청구량과 다를 수 있습니다.</div>
                 {cloudflarePathEntries.map(([path, state]) => {
                   const requestCount = Math.max(1, state.workerRequests);
                   const avgRead = Math.ceil(state.d1RowsRead / requestCount);
@@ -597,6 +676,9 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
                         <span className="shrink-0 whitespace-nowrap tabular-nums">D1 쿼리 R {formatNumber(state.d1ReadQueries)} · W {formatNumber(state.d1WriteQueries)}</span>
                         <span className="shrink-0 whitespace-nowrap tabular-nums">이번 실행 행 R {formatNumber(state.d1RowsRead)} · W {formatNumber(state.d1RowsWritten)}</span>
                       </div>
+                       <div className="text-[10px] font-bold tabular-nums text-[#c6b5ff]/75">
+                         R2 읽기(Class B) {formatNumber(state.r2ClassB)} · 저장(Class A) {formatNumber(state.r2ClassA)}
+                       </div>
                       <div className="flex min-w-0 items-center justify-between gap-2 text-[10px] font-black">
                         <span className="shrink-0 whitespace-nowrap tabular-nums text-white/52">요청당 평균 R {formatNumber(avgRead)} · W {formatNumber(avgWrite)}</span>
                         <span className={`shrink-0 whitespace-nowrap tabular-nums ${getFreeCapacityTone(freeDaily)}`}>
@@ -611,21 +693,28 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
                           <span className="shrink-0 whitespace-nowrap tabular-nums">검증 {formatNumber(state.revisionChecks)} · 304 {formatNumber(state.notModifiedResponses)} · 200 {formatNumber(state.fullResponses)} · {formatNumber(state.lastDurationMs)}ms</span>
                         </div>
                       ) : null}
+                      {path==='팔로우 상태 확인'&&Boolean(state.followTrace727?.length)?(
+                        <div className="mt-0.5 rounded-md bg-white/[0.025] px-1.5 py-1 text-[10px] font-bold text-white/65">
+                          <div>APP727 서버 조회·재사용 판단 사유 (최근 {state.followTrace727!.length}건)</div>
+                          <div className="mt-0.5 leading-4">
+                            {state.followTrace727!.map((reason,index)=>(
+                              <span key={index} className="mr-2 inline-block">{showFollowReason727(reason)}</span>
+                            ))}
+                          </div>
+                          <div className="mt-0.5 text-white/40">
+                            {Object.entries(state.followReasonCounts727||{}).map(([reason,count])=>
+                              `${showFollowReason727(reason)} ${count}`).join(' · ')}
+                          </div>
+                        </div>
+                      ):null}
                     </div>
                   );
                 })}
               </div>
+              </DiagnosticGroup>
             ) : null}
-            {hasR2Usage ? (
-              <div className="whitespace-nowrap text-[10px] font-bold text-[#c6b5ff]/72">
-                R2 · Class A {formatNumber(cloudflare.r2ClassA)} · Class B {formatNumber(cloudflare.r2ClassB)}
-              </div>
-            ) : null}
-            {cloudflare.unmeteredResponses > 0 ? (
-              <div className="whitespace-nowrap text-[10px] font-bold text-[#c6b5ff]/55">
-                계측 전 응답 {formatNumber(cloudflare.unmeteredResponses)} · 초기화 권장
-              </div>
-            ) : null}
+            {(topReadSources.length > 0 || topWriteSources.length > 0) ? (
+              <DiagnosticGroup title="브라우저 SDK 발생처" hint="읽기 · 쓰기" tone="neutral">
             {topWriteSources.length > 0 ? (
               <div className="mt-1 rounded-lg bg-white/[0.025] px-2 py-1.5">
                 <div className="mb-0.5 text-[10px] font-black tracking-[0.05em] text-white/42">SDK WRITE 발생처</div>
@@ -652,6 +741,9 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
                 </div>
               </div>
             ) : null}
+              </DiagnosticGroup>
+            ) : null}
+            <DiagnosticGroup title="실제 서버 지표" hint={serverLoading ? "조회 중" : serverUsage ? `오늘 읽기 ${formatNumber(todayOps?.reads)}` : "서버 ↻ 버튼으로 조회"} tone="blue">
             <div className="mt-1.5 border-t border-white/[0.06] pt-1.5 text-[10px] font-black tracking-[0.04em] text-[#9fc7ff]/62">
               실제 서버 지표 · 오늘 / 최근 {CLOUD_WINDOW_MINUTES}분
             </div>
@@ -678,8 +770,9 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
             {serverError && serverUsage ? (
               <div className="text-[10px] font-bold leading-4 text-[#ff9d9d]/85">{serverError}</div>
             ) : null}
-          </div>
-
+            </DiagnosticGroup>
+          </>
+            <DiagnosticGroup title="카탈로그 조회 상태" hint="뮤직노트" tone="amber">
           <div className="mt-2 rounded-xl bg-[#ffbf66]/[0.07] px-2.5 py-2">
             <div className="mb-1 text-[10px] font-black tracking-[0.05em] text-[#ffbf66]/75">CATALOG BROWSER PATH</div>
             <div className="flex min-w-0 items-center justify-between gap-2 text-[11px] font-bold text-white/72">
@@ -692,28 +785,31 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
             </div>
           </div>
 
-          <section className="mt-2 rounded-xl border border-white/10 bg-white/[0.035] px-2.5 py-2">
+            </DiagnosticGroup>
+          <section className="mt-2 rounded-xl bg-white/[0.045] px-2.5 py-2 text-[11px] text-white/75">
             <button
               type="button"
-              aria-expanded={manualRecentToolOpen}
-              aria-controls="cache-live-recent-exact-count-tool"
-              onClick={() => setManualRecentToolOpen((open) => !open)}
+              aria-expanded={manualOriginalToolsOpen}
+              aria-controls="cache-live-original-recovery-tools"
+              onClick={() => setManualOriginalToolsOpen((open) => !open)}
               className="flex w-full items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-[12px] font-black text-white/95"
             >
-              <span>최근곡 원본 진단 <span className="font-medium text-white/45">· 수동 도구</span></span>
-              <span className="shrink-0 text-white/60">{manualRecentToolOpen ? '접기' : '펼치기'}</span>
+              <span>원본·복구 진단 <span className="font-medium text-white/45">· 수동 도구</span></span>
+              <span className="shrink-0 text-white/60">{manualOriginalToolsOpen ? '접기' : '펼치기'}</span>
             </button>
-            {manualRecentToolOpen ? (
-              <div id="cache-live-recent-exact-count-tool" className="mt-2">
+            {manualOriginalToolsOpen ? (
+              <div id="cache-live-original-recovery-tools" className="mt-2">
                 <p className="text-[10px] leading-4 text-white/50">
-                  일상 비용 계측과 별개인 문제 해결 도구입니다. 서버 조회는 버튼을 눌러야 실행됩니다.
+                  일상 비용 계측과 별개인 문제 해결 도구입니다. 각 서버 조회는 해당 버튼을 눌러야 실행됩니다.
                 </p>
                 <RecentSongsExactCountDiagnostic />
                 <NextSongOriginalReadOnlyDiagnostic />
+                <ColorHistoryReadOnlyDiagnostic />
               </div>
             ) : null}
           </section>
 
+          <DiagnosticGroup title="기기 저장공간" hint="수동 측정 · 읽기 전용" tone="neutral">
           <section className="mt-2 rounded-xl bg-white/[0.035] px-2.5 py-2 text-[10px] text-white/65">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-black">기기 저장공간 · 읽기 전용</span>
@@ -752,6 +848,8 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
             )}
           </section>
 
+          </DiagnosticGroup>
+          <DiagnosticGroup title="페이지별 사용량" hint="섹션 · 최근곡 · 뮤직노트 · 라이브러리" tone="neutral">
           <div className="mt-2 space-y-1">
             {rows.map(({ domain, label }) => {
               const state = states[domain];
@@ -766,6 +864,7 @@ export default function CacheDiagnosticsOverlayImpl({ isAdmin }: { isAdmin: bool
             })}
           </div>
 
+          </DiagnosticGroup>
         </>
       ) : null}
     </div>

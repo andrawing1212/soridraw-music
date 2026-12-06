@@ -1,13 +1,18 @@
 import type {User} from 'firebase/auth';
-import {getFirebaseAppCheckToken} from '../../firebase';
+import {auth,getFirebaseAppCheckToken} from '../../firebase';
 import {EXPLORE_API_BASE} from '../../config/exploreEnvironment';
+import {canUseReleaseInbox} from './notificationPreviewHost022';
 import type {InboxNotification} from './notificationModel';
 import {notificationRecentKey,notificationGenerationTime,notificationCreationLink} from './notificationLocalLinks.mjs';
 import {parseNotificationAccountSettings003,
   type NotificationAccountSettings003} from './notificationAccountSyncCore003';
 
-// Remote inbox requires the separately approved Explore Worker release.
-export const NOTIFICATION_INBOX_ENABLED_004: boolean = false;
+// Stage022: the already deployed PREVIEW Worker permits authenticated inbox
+// GET only. Release host/API pairs only; TEST and mismatched overrides remain OFF.
+// This constant never triggers a request until the notification panel opens.
+export const NOTIFICATION_INBOX_ENABLED_004=
+  typeof window!=='undefined' &&
+  canUseReleaseInbox(window.location.hostname,EXPLORE_API_BASE);
 const LIMIT_004=30;
 const limitText=(value:unknown,max:number)=>
   typeof value==='string'?value.trim().slice(0,max):'';
@@ -88,7 +93,7 @@ export async function loadOwnNotifications004(user:User,signal?:AbortSignal):
   const [jwt,appCheck]=await Promise.all([
     user.getIdToken(),getFirebaseAppCheckToken()
   ]);
-  if(!jwt||!appCheck)throw Error('NOTIFICATION_INBOX_AUTH_UNAVAILABLE');
+  if(!jwt||!appCheck||auth.currentUser!==user)throw Error('NOTIFICATION_INBOX_AUTH_UNAVAILABLE');
   const response=await fetch(EXPLORE_API_BASE+'/v1/me/notifications/inbox',{
     method:'GET',cache:'no-store',signal,
     headers:{Authorization:'Bearer '+jwt,'X-Firebase-AppCheck':appCheck,
@@ -119,4 +124,34 @@ export async function loadOwnNotifications004(user:User,signal?:AbortSignal):
     } as InboxNotification;
   });
   return {items:parsed,preferences};
+}
+
+const INBOX_REUSE_MS = 15_000;
+let inboxRequest: {
+  user: User;
+  expiresAt: number;
+  result: ReturnType<typeof loadOwnNotifications004>;
+} | undefined;
+
+export function invalidateOwnNotificationInbox004(user: User) {
+  if (inboxRequest?.user === user) inboxRequest = undefined;
+}
+
+// Keep one memory-only result per active Firebase session, including an in-flight reopen.
+export function readOwnNotificationInbox004(user: User) {
+  if (auth.currentUser !== user) return Promise.reject(Error('NOTIFICATION_INBOX_AUTH_UNAVAILABLE'));
+  if (inboxRequest?.user === user && inboxRequest.expiresAt > Date.now()) return inboxRequest.result;
+  const entry = {
+    user,
+    expiresAt: Infinity,
+    result: loadOwnNotifications004(user).then(result => {
+      entry.expiresAt = Date.now() + INBOX_REUSE_MS;
+      return result;
+    }).catch(error => {
+      if (inboxRequest === entry) inboxRequest = undefined;
+      throw error;
+    }),
+  };
+  inboxRequest = entry;
+  return entry.result;
 }

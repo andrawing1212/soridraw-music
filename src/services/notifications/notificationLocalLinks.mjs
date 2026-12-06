@@ -95,12 +95,14 @@ export function notificationMedia(source){
 // An explicit empty snapshot must not revive previous songs.
 export function notificationRecentSnapshot(uid,history,storage,preferCache=false){
  if(!uid)return [];
- const live=Array.isArray(history)?history.slice(0,10):[];
+ const ownRecent=rows=>rows.slice(0,10).map(song=>
+  (song?.uid&&song.uid!==uid)||(song?.ownerUid&&song.ownerUid!==uid)?null:song);
+ const live=Array.isArray(history)?ownRecent(history):[];
  if(!preferCache&&live.length)return live;
  try{
   const raw=storage?.getItem('soridraw_recent_songs_cache_'+uid);
   const value=raw?JSON.parse(raw):null;
-  if(Array.isArray(value?.history))return value.history.slice(0,10);
+  if(Array.isArray(value?.history))return ownRecent(value.history);
  }catch{}
  return preferCache?[]:live;
 }

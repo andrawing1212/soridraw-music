@@ -9023,22 +9023,26 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {playlistSavePicker && (
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
             className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
-            onClick={closeModal}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget && !playlistSaveBusyRef.current) closeModal();
+            }}
           >
             <motion.div
               data-selection-keep="true"
               data-floating-menu="true"
-              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              initial={false}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 0, scale: 1 }}
               transition={{ duration: 0.08, ease: [0.22, 1, 0.36, 1] }}
-              className="max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              className="max-h-[calc(100dvh-24px)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
               role="dialog"
               aria-modal="true"
               aria-labelledby="library-playlist-save-title"
@@ -9150,7 +9154,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
 
       {((bulkMoveModalOpen && multiSelectMode) || moveModalArgs) && createPortal(
         <div
@@ -9167,14 +9171,20 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.08, ease: [0.22, 1, 0.36, 1] }}
-            className="max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+            className="max-h-[calc(100dvh-24px)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
             role="dialog"
             aria-modal="true"
             aria-labelledby="library-folder-move-title"
             aria-busy={libraryMoveBusy}
           >
             <div className="flex items-start justify-between gap-3">
-              <h3 id="library-folder-move-title" className="mt-1 text-lg font-black text-white">폴더 저장</h3>
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-[0.24em] text-[#D8CCFF]/75">playlist folder</p>
+                <h3 id="library-folder-move-title" className="mt-1 text-lg font-black text-white">폴더 저장</h3>
+                <p className="mt-1 text-xs leading-5 text-white/45">
+                  {moveModalArgs ? '곡을 보관할 폴더를 선택하세요.' : '선택한 곡을 보관할 폴더를 선택하세요.'}
+                </p>
+              </div>
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
@@ -9196,8 +9206,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
             </div>
-            <p className="mt-3 text-xs leading-5 text-white/45">현재 폴더의 체크를 해제하면 새 폴더에 저장한 뒤 현재 폴더에서 제거합니다.</p>
-            <div className="mt-5 grid max-h-[50vh] gap-2 overflow-y-auto pr-1">
+            <p className="mt-3 text-xs leading-5 text-white/45">현재 폴더의 체크를 해제하면 새 폴더에 저장한 뒤 현재 폴더에서만 제거합니다.</p>
+            <div className="mt-4 grid max-h-[50vh] gap-2 overflow-y-auto pr-1">
               {moveFolders.map(({ id, title }) => {
                 const checked = moveTargetIds.includes(id);
                 return (
@@ -9281,14 +9291,16 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {playlistConfirmAction && (
           <div
             data-floating-menu="true"
             data-selection-keep="true"
             className="fixed inset-0 z-[10000] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
-            onClick={() => {
-              if (!isPlaylistConfirming) setPlaylistConfirmAction(null);
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget && !isPlaylistConfirming) setPlaylistConfirmAction(null);
             }}
           >
             <motion.div
@@ -9350,7 +9362,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
 
       {/* Details Modal */}
       <SunoTrackDetailModal
@@ -9363,13 +9375,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         }}
       />
 
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {deleteTarget && (
           <div
             data-floating-menu="true"
             data-selection-keep="true"
             className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
-            onClick={() => { if (!isDeleting) closeModal(); }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget && !isDeleting) closeModal();
+            }}
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -9426,7 +9442,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
     </div>
   );
 }

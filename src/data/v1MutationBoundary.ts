@@ -60,6 +60,8 @@ export interface V1MutationBoundaryContext {
   // The sync service projects this through the same catalog summary allow-list,
   // so RTDB never receives the full detail document.
   syncItem?: unknown;
+  // Set only for an exact color-only change to a known Music Note row.
+  colorCatalogChanged?: boolean;
   // Optional bounded changed-item summaries for one canonical mutation that touches
   // multiple Music Note rows (for example a folder move/rename).
   syncItems?: readonly unknown[];

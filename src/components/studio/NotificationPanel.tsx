@@ -4,8 +4,11 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Bell, Check, ChevronRight, Heart, Mail, Megaphone, Music2, Settings2, UserRoundPlus, X } from 'lucide-react';
 import { auth } from '../../firebase';
 import { useGlobalPlayerControls } from '../../contexts/GlobalPlayerContext';
-import { setExploreFollow } from '../../services/exploreSocialService';
-import { queueExploreFollowFinalState380 } from '../../services/exploreFollowBatchService380';
+import {
+  readExploreFollowMembership379, readExploreFollowingExactCount379,
+  readExploreProfileConnectionExactCount379, setExploreFollow,
+} from '../../services/exploreSocialService';
+import { queueExploreFollowFinalState380, readPendingExploreFollowIntents380 } from '../../services/exploreFollowBatchService380';
 import {
   NOTIFICATION_EXAMPLE_ROWS, NOTIFICATION_PREFERENCES_DEFAULT,
   isNotificationVisualPreview, collapseRepeatedFollowNoticesByActor554, readNotificationMasterEnabled,
@@ -533,14 +536,20 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     const actorUid = String(row.actorUid || '').trim();
     if (actorUid) closeAndNavigate('/explore?profile=' + encodeURIComponent(actorUid));
   };
-  const follow = (row: InboxNotification) => {
+  const follow = async (row: InboxNotification) => {
     const user = auth.currentUser;
     const targetUid = row.actorUid?.trim();
     if (isPreviewSample(row) || !user || user.uid !== uid || !targetUid || targetUid === uid ||
         followBusy || followed[targetUid]) return;
     const target = readCachedExplorePublicProfileFirstView684(targetUid)?.profile;
-    const viewer = readCachedExplorePublicProfileFirstView684(uid)?.profile;
-    const targetProfile = {
+    const pending = readPendingExploreFollowIntents380(uid).find(intent => intent.targetUid === targetUid);
+    if (pending?.desiredFollowing) return;
+    const localFollowing = readExploreFollowMembership379(uid, targetUid);
+    if (localFollowing === true && !pending) {
+      setFollowed(previous => ({ ...previous, [targetUid]: true }));
+      return;
+    }
+    const targetProfile = pending?.targetProfile ?? {
       uid: targetUid,
       nickname: target?.nickname || row.actorName,
       avatarUrl: target?.avatarUrl || '',
@@ -548,14 +557,50 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     };
     setFollowBusy(targetUid);
     setNotice('');
+    const reportFailure = () => {
+      if (auth.currentUser !== user) return;
+      setFollowBusy(null);
+      setNotice('팔로우를 처리하지 못했습니다. 프로필에서 다시 시도해 주세요.');
+    };
+    const showFollowing = (following: boolean) => {
+      if (auth.currentUser === user) setFollowed(previous => ({ ...previous, [targetUid]: following }));
+    };
+    const followerCount = target?.followerCount;
+    const followingCount = target?.followingCount;
+    // First-view profiles normalize missing counts to zero. A complete local
+    // connection list distinguishes a recorded zero from an unknown count.
+    const knownCount = (count: number | undefined, direction: 'followers' | 'following'): count is number =>
+      typeof count === 'number' && Number.isSafeInteger(count) &&
+      (count > 0 || (count === 0 && readExploreProfileConnectionExactCount379(targetUid, direction) === 0));
+    // A newer choice for an existing pair must update its queued intent.
+    const base = pending ?? (localFollowing !== null && target?.uid === targetUid &&
+      knownCount(followerCount, 'followers') && knownCount(followingCount, 'following')
+      ? {
+          baseFollowing: localFollowing,
+          baseTargetFollowerCount: followerCount,
+          baseTargetFollowingCount: followingCount,
+          baseActorFollowingCount: readExploreFollowingExactCount379(uid),
+        }
+      : null);
+    if (!base) {
+      try {
+        const result = await setExploreFollow(user, targetUid, true, targetProfile);
+        showFollowing(result.isFollowing);
+      } catch {
+        reportFailure();
+      } finally {
+        if (auth.currentUser === user) setFollowBusy(null);
+      }
+      return;
+    }
     queueExploreFollowFinalState380({
       viewerUid: uid,
       targetUid,
       desiredFollowing: true,
-      baseFollowing: false,
-      baseTargetFollowerCount: target?.followerCount ?? 0,
-      baseTargetFollowingCount: target?.followingCount ?? 0,
-      baseActorFollowingCount: viewer?.followingCount ?? null,
+      baseFollowing: base.baseFollowing,
+      baseTargetFollowerCount: base.baseTargetFollowerCount,
+      baseTargetFollowingCount: base.baseTargetFollowingCount,
+      baseActorFollowingCount: base.baseActorFollowingCount,
       targetProfile,
       commit: (following) => auth.currentUser === user
         ? setExploreFollow(user, targetUid, following, targetProfile)
@@ -563,13 +608,8 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
       onBusy: (busy) => {
         if (!busy && auth.currentUser === user) setFollowBusy(null);
       },
-      onSettled: ({ result }) => {
-        if (auth.currentUser !== user) return;
-        setFollowed((previous) => ({ ...previous, [targetUid]: result.isFollowing }));
-      },
-      onError: () => {
-        if (auth.currentUser === user) setNotice('팔로우를 처리하지 못했습니다. 프로필에서 다시 시도해 주세요.');
-      },
+      onSettled: ({ result }) => showFollowing(result.isFollowing),
+      onError: reportFailure,
     });
   };
   const playSong = (row: InboxNotification) => {
@@ -745,7 +785,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
               ) : row.category === 'follow' ? (
                 <button type="button" className="soridraw-notification-follow"
                   disabled={isPreviewSample(row) || !row.actorUid || row.actorUid === uid || followed[row.actorUid] || Boolean(followBusy)}
-                  onClick={() => follow(row)}>
+                  onClick={() => void follow(row)}>
                   {row.actorUid && followed[row.actorUid] ? '팔로잉' : '팔로우'}
                 </button>
               ) : row.category==='complete' ? (

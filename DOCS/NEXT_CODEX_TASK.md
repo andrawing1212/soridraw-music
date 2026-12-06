@@ -2,10 +2,10 @@
 
 **기준일:** 2026-12-06 KST  
 **GitHub:** `andrawing1212/soridraw-music`  
-**개발 기준 main:** `19bdcd4` (#1555·#1557 병합 포함)  
+**개발 기준 main:** `2a3a523` (#1555·#1557·#1563 병합, 정식 미배포)  
 **환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`  
 **PREVIEW 비교 원본(이식 기간 한정):** `971b666f078a310b79971da518b18a4fde4d26af`  
-**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`. main은 문서 커밋 3건 + 정식 미배포 코드 2건(#1555, #1557)이 앞서 있음.
+**PRODUCTION 앱 코드 기준:** tag `soridraw-production-91e003c` → `91e003cdf`. main은 정식 미배포 코드 3건(#1555, #1557, #1563)이 앞서 있음.
 
 ## 담당 (2026-12-06 디렉터 확정)
 - GPT·Claude Code: 공동 개발 총괄. 방향·우선순위·다음 작업·Codex 배분을 함께 판단하고, 서로의 승인을 기다리느라 승인된 범위의 작업을 멈추지 않는다. Claude Code는 구현·검사·PR·일반 코드 병합·Codex 조율, GPT는 독립 검토·위험 판단·잔여 문제를 주도한다.
@@ -30,13 +30,15 @@
 |---|---|---|---|---|
 | 1 | #1555 `[브릿지]`→Bridge | Claude Code | `src/lib/lyricCueProjection.ts` | main 병합 `dd6be12`. 정식 미배포 |
 | 2 | #1557 Gemini 키 없음 → My Page | Claude Code | `src/App.tsx` (2줄) | main 병합 `19bdcd4`. 정식 미배포, TEST 실기기 확인 대상 |
-| 3 | #1553 독립 변경 분류 → main 기준 새 PR 이식 | Claude Code (Codex와 조율) | #1553 중 독립 분류된 파일 | 진행 중. 분류·결과는 #1553 댓글 |
+| 3 | #1553 독립 변경 분류 → main 기준 새 PR 이식 | Claude Code | — | #1563 병합 `2a3a523`. 정식 미배포 |
+| 4 | 정식 배포 후보 `2a3a523` 패키지 준비 | Claude Code | — | 디렉터 승인 대기 |
+| 5 | 서버 승인 묶음 draft(`9be8e9f`·`053c3ff`·`2ccc0de`·`d10b24e`·`df0881b` 다중 폴더) | Codex | main 기준 새 브랜치 | Worker 범위·롤백·쓰기 수 기록, 배포·데이터 쓰기 금지 |
 | — | #1558 알림 모듈 | 보류 | — | 연결 범위·TEST/Worker 의존성 확인 후 재배정 |
 
 - #1556(관리자 비교 문서)은 공동 총괄 확인 후 병합 또는 닫기.
 - #1551/#1552(`App.tsx`, 사용자 데이터 경로)는 TEST 자원 격리 확인 후 합성 계정으로 검증. 그 전에는 main에 넣지 않는다.
 - #1553의 Worker 소스 변경은 서버 변경이므로 별도 승인 전까지 mainline으로 가져오지 않는다.
-- 3번 진행 중에는 Codex가 #1553의 같은 파일을 동시에 수정하지 않는다(#1553 댓글로 조율).
+- #1563 병합으로 #1553 독립 파일 소유권은 해제됨. 5번은 main 기준 새 브랜치에서 진행한다.
 
 ## 첫 개발 우선순위
 - PREVIEW와 현재 main의 UI 차이를 다시 좁혀 비교한다.

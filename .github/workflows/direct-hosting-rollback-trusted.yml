@@ -1,0 +1,84 @@
+name: Trusted production Hosting recovery
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: hosting-writer
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: |
+            /.deploy/production-hosting-rollback.trigger
+          sparse-checkout-cone-mode: false
+      - name: Validate exact recovery request
+        id: request
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          request=.deploy/production-hosting-rollback.trigger
+          test -f "$request" && test ! -L "$request"
+          jq -e '(.source|test("^[0-9a-f]{40}$")) and (.target|test("^[0-9a-f]{16}$")) and (.expected_live|test("^[0-9a-f]{16}$")) and (.mode=="clone-check" or .mode=="restore-live") and (.target!=.expected_live)' "$request" >/dev/null
+          source=$(jq -r .source "$request")
+          git merge-base --is-ancestor "$source" "$GITHUB_SHA"
+          test "$(git diff --name-only "$source" "$GITHUB_SHA")" = "$request"
+          for field in mode target expected_live; do
+            printf '%s=%s\n' "$field" "$(jq -r ".$field" "$request")" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Install fixed Hosting CLI before auth
+        run: npm install --prefix "$RUNNER_TEMP/cli" firebase-tools@14.22.0 --no-audit --no-fund
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        id: auth
+        with:
+          workload_identity_provider: projects/450781969193/locations/global/workloadIdentityPools/soridraw-hosting-github/providers/app738-writer
+          service_account: soridraw-hosting-writer@soridraw.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 600s
+      - name: Verify source version and execute scoped recovery
+        env:
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+          MODE: ${{ steps.request.outputs.mode }}
+          TARGET: ${{ steps.request.outputs.target }}
+          EXPECTED: ${{ steps.request.outputs.expected_live }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=https://firebasehosting.googleapis.com/v1beta1/sites/soridraw
+          auth=(-H "Authorization: Bearer $TOKEN")
+          live() { curl -fsS "${auth[@]}" "$api/channels/live" | jq -er '.release.version.name'; }
+          test "$(live)" = "sites/soridraw/versions/$EXPECTED"
+          curl -fsS "${auth[@]}" "$api/versions/$TARGET" | jq -e --arg target "sites/soridraw/versions/$TARGET" '.name==$target and .status=="FINALIZED"' >/dev/null
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          cli="$RUNNER_TEMP/cli/node_modules/.bin/firebase"
+          cd "$RUNNER_TEMP"
+          if [ "$MODE" = clone-check ]; then
+            channel="recovery-check-$GITHUB_RUN_ID"
+            "$cli" hosting:channel:create "$channel" --site soridraw --expires 1h --project soridraw --non-interactive
+            trap '"$cli" hosting:channel:delete "$channel" --site soridraw --project soridraw --force --non-interactive || true' EXIT
+            "$cli" hosting:clone "soridraw:@$TARGET" "soridraw:$channel" --project soridraw --non-interactive
+            cloned=$(curl -fsS "${auth[@]}" "$api/channels/$channel" | jq -er '.release.version.name')
+            test "$cloned" = "sites/soridraw/versions/$TARGET"
+            test "$(live)" = "sites/soridraw/versions/$EXPECTED"
+            echo "RECOVERY_CLONE_CHECK=PASS LIVE_UNCHANGED=PASS"
+          else
+            test "$(live)" = "sites/soridraw/versions/$EXPECTED"
+            "$cli" hosting:clone "soridraw:@$TARGET" soridraw:live --project soridraw --non-interactive
+            test "$(live)" = "sites/soridraw/versions/$TARGET"
+            for host in soridraw.com soridraw.web.app; do
+              curl -fsS "https://$host/app-version.json?recovery=$GITHUB_RUN_ID" | jq -e '.version!=null'
+            done
+            echo "RECOVERY_LIVE_VERSION=PASS previous=$EXPECTED restored=$TARGET"
+          fi

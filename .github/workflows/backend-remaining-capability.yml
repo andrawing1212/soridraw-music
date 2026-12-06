@@ -24,6 +24,7 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/cloud-platform
       - name: Inspect build identity and SQL authorization without writes
         env:
+          CF_ONLY: '1'
           ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/backend-remaining-capability.mjs

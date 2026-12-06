@@ -5982,6 +5982,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         '.soridraw-library-workspace-track-row',
         '.soridraw-library-workspace-header',
         '.soridraw-library-playlist-row',
+        '.soridraw-library-mobile-playlist-region',
+        '[data-selection-keep="true"]',
         '[data-selection-action-bar="true"]',
         '[data-floating-menu="true"]',
         '.soridraw-studio-splitter',

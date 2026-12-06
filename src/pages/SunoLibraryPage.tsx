@@ -4337,6 +4337,35 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     clearLibraryLongPressTimer();
   };
 
+  // Android long-press can emit a native contextmenu event immediately after
+  // (or just before) the 500ms selection timer. It is not a second user action.
+  // Keep genuine desktop right-click menus available.
+  const suppressLibraryTouchContextMenu = (event: React.MouseEvent, selection: MultiSelectedTrack) => {
+    const native = event.nativeEvent as MouseEvent & {
+      sourceCapabilities?: { firesTouchEvents?: boolean };
+      pointerType?: string;
+    };
+    const touchGenerated = native.sourceCapabilities?.firesTouchEvents === true || native.pointerType === 'touch';
+    const alreadyEntered = libraryLongPressTriggeredRef.current || librarySuppressNextCardClickRef.current;
+    const pendingLongPress = libraryLongPressTimerRef.current !== null;
+    if (!touchGenerated && !alreadyEntered && !pendingLongPress) return false;
+
+    // Some devices dispatch contextmenu before the long-press timer callback.
+    // Complete the intended selection, never open the bulk more-menu.
+    if (!multiSelectMode && pendingLongPress && !alreadyEntered) {
+      libraryLongPressTriggeredRef.current = true;
+      librarySuppressNextCardClickRef.current = true;
+      librarySuppressNextCardClickKeyRef.current = selection.key;
+      enterMultiSelectWith(selection);
+    }
+    clearLibraryLongPressTimer();
+    setActiveMenuState(null);
+    setActivePlaylistItemMenu(null);
+    setPlaylistItemContextMenuPosition(null);
+    setBulkMenuState(null);
+    return true;
+  };
+
   const consumeLibrarySuppressedClick = (event: any, selectionKey?: string) => {
     if (!libraryLongPressTriggeredRef.current && !librarySuppressNextCardClickRef.current) return false;
 
@@ -4493,12 +4522,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     setBulkMenuState(null);
   };
 
-  const openBulkMenuFromButton = (button: HTMLButtonElement) => {
-    if (!multiSelectMode) return;
-    const position = computeFloatingMenuPosition(button, 300);
-    setBulkMenuState({ ...position, anchorEl: button });
-  };
-
   useEffect(() => {
     if (!multiSelectMode) {
       multiSelectHistoryPushedRef.current = false;
@@ -4511,6 +4534,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
 
     const handlePopState = () => {
+      if (modalHistoryPushedRef.current) return; // Back dismisses the top popup, not selection.
       clearMultiSelect();
       multiSelectHistoryPushedRef.current = false;
     };
@@ -5881,12 +5905,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     await handleBulkPlaylistSave();
   };
 
-  const handleLibrarySelectionLock = () => {
-    setLibrarySelectionMoreOpen(false);
-    clearMultiSelect();
-    showToast('라이브러리 잠금 기능은 다음 단계에서 연결합니다.');
-  };
-
   const handleDeleteClick = (groupId: string, itemIndex: number, group: any, action: 'hide' | 'restore' | 'permanentDelete') => {
     setDeleteTarget({ groupId, itemIndex, group, action });
     setDeleteError(null);
@@ -5954,6 +5972,25 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
   };
   const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen || !!bulkMoveModalOpen;
+
+  useEffect(() => {
+    if (!multiSelectMode || isModalOpen || playlistConfirmAction) return;
+    const handleOutsideSelection = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest([
+        '.soridraw-library-workspace-track-row',
+        '.soridraw-library-workspace-header',
+        '.soridraw-library-playlist-row',
+        '[data-selection-action-bar="true"]',
+        '[data-floating-menu="true"]',
+        '.soridraw-studio-splitter',
+      ].join(', '))) return;
+      clearMultiSelect();
+    };
+    document.addEventListener('pointerdown', handleOutsideSelection, true);
+    return () => document.removeEventListener('pointerdown', handleOutsideSelection, true);
+  }, [multiSelectMode, isModalOpen, playlistConfirmAction]);
 
   const closeModal = () => {
     if (playlistSaveBusyRef.current) return;
@@ -7320,6 +7357,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                           onContextMenu={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
+                            if (suppressLibraryTouchContextMenu(event, selection)) return;
                             handleLibraryCardLongPressEnd();
                             setActiveColorMenu(null);
                             setActivePlaylistItemMenu(null);
@@ -7490,14 +7528,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                             <button
                               type="button"
                               data-floating-menu="true"
+                              data-library-workspace-more-button="true"
+                              disabled={multiSelectMode}
+                              aria-expanded={!multiSelectMode && activeMenuState?.id === `${group.id}-${idx}`}
                               onMouseDown={(e) => e.stopPropagation()}
                               onClick={(e) => { 
                                 e.stopPropagation();
                                 setPlaylistItemContextMenuPosition(null);
-                                if (multiSelectMode) {
-                                  openBulkMenuFromButton(e.currentTarget);
-                                  return;
-                                }
+                                if (multiSelectMode) return;
                                 const id = `${group.id}-${idx}`;
                                 if (activeMenuState?.id === id) {
                                   setActiveMenuState(null);
@@ -7513,7 +7551,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                                   });
                                 }
                               }}
-                              className={`w-10 h-10 flex items-center justify-center transition-all ${multiSelectMode ? 'text-[#A98BFF] hover:text-[#A98BFF]/80' : 'rounded-full hover:bg-white/10 text-white/50'}`}
+                              className={`w-10 h-10 flex items-center justify-center transition-all ${multiSelectMode ? 'cursor-not-allowed text-white/15' : 'rounded-full hover:bg-white/10 text-white/50'}`}
                             >
                               <MoreVertical className="w-4 h-4" />
                             </button>
@@ -7813,6 +7851,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       onContextMenu={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
+                        if (suppressLibraryTouchContextMenu(event, selection)) return;
                         handleLibraryCardLongPressEnd();
                         setActiveMenuState(null);
                         setActiveColorMenu(null);
@@ -8058,23 +8097,27 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                           <button 
                             data-floating-menu="true"
                             data-playlist-more-menu-button="true"
+                            disabled={multiSelectMode}
+                            aria-expanded={!multiSelectMode && activePlaylistItemMenu === item.id}
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
                               e.stopPropagation();
                               setPlaylistItemContextMenuPosition(null);
-                              if (multiSelectMode) {
-                                openBulkMenuFromButton(e.currentTarget);
-                                return;
-                              }
+                              if (multiSelectMode) return;
                               setActivePlaylistItemMenu(activePlaylistItemMenu === item.id ? null : item.id!);
                               setActiveColorMenu(null);
                             }}
-                            className={`p-2 -mr-2 transition-colors ${multiSelectMode ? 'text-[#A98BFF] hover:text-[#A98BFF]/80' : 'rounded-full text-white/40 hover:text-white'}`}
+                            className={`p-2 -mr-2 transition-colors ${multiSelectMode ? 'cursor-not-allowed text-white/15' : 'rounded-full text-white/40 hover:text-white'}`}
                           >
                             <MoreVertical className="w-4 h-4" />
                           </button>
-                          {activePlaylistItemMenu === item.id && (
-                            <div
+                          <AnimatePresence>
+                          {!multiSelectMode && activePlaylistItemMenu === item.id && (
+                            <motion.div
+                              initial={{ opacity: 0, y: 4 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, y: 4 }}
+                              transition={{ duration: 0.15, ease: "easeOut" }}
                               data-floating-menu="true"
                               data-more-menu-panel="true" data-soridraw-library-more-menu="true"
                               className={`soridraw-library-more-menu-panel absolute w-40 max-h-[calc(100vh-24px)] bg-[#2a2a2a] rounded-xl shadow-xl overflow-y-auto z-20 border border-black/15 text-sm py-1 ${playlistItemContextMenuPosition?.id === item.id ? '' : 'right-0 top-8'}`}
@@ -8173,8 +8216,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                               >
                                 <span className="flex items-center gap-2"><Trash2 className="w-4 h-4 opacity-70" />리스트 삭제</span>
                               </button>
-                            </div>
+                            </motion.div>
                           )}
+                          </AnimatePresence>
                         </div>
                       </div>
                     </div>
@@ -8341,120 +8385,111 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {multiSelectMode && selectedTrackCount > 0 && !bulkMoveModalOpen && !bulkShareModalOpen && (
-          <motion.div
-            data-selection-keep="true"
-            data-floating-menu="true"
-            data-selection-action-bar="true"
-            initial={{ opacity: 0, y: 24, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 24, scale: 0.96 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed bottom-5 left-1/2 z-[170] flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-[34px] border border-white/10 bg-[#242424]/78 px-3 py-2.5 shadow-[0_18px_60px_rgba(0,0,0,0.45)] backdrop-blur-2xl favorite-keyword-strip md:bottom-7 md:gap-3 md:px-5 md:py-3"
-            onClick={(event) => event.stopPropagation()}
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            {isLibraryTrashMode ? (
-              <>
-                <button
-                  type="button"
-                  onClick={selectAllVisibleTracks}
-                  className="flex min-w-[70px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[82px] md:px-3"
-                >
-                  <CheckSquare className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">전체선택</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBulkRestoreSelectedFromTrash}
-                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                >
-                  <RefreshCw className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">복구</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBulkPermanentDeleteSelectedFromTrash}
-                  className="flex min-w-[70px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-red-500/10 md:min-w-[82px] md:px-3"
-                >
-                  <Trash2 className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">영구삭제</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); setLibrarySelectionMoreOpen(false); setBulkMenuState(null); showToast('아직 준비중입니다.'); }}
-                  onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                  onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                  onTouchStart={(event) => event.stopPropagation()}
-                  data-selection-keep="true"
-                  data-floating-menu="true"
-                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                >
-                  <MoreVertical className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">더보기</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={handleLibrarySelectionMove}
-                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                >
-                  <FolderOutput className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">이동</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLibrarySelectionLock}
-                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                >
-                  <Lock className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">잠금</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setLibrarySelectionMoreOpen(false); setBulkShareModalOpen(true); setBulkMenuState(null); }}
-                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                >
-                  <Share2 className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">공유</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBulkDeleteSelected}
-                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-red-500/10 md:min-w-[72px] md:px-3"
-                >
-                  <Trash2 className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">삭제</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); setLibrarySelectionMoreOpen(false); setBulkMenuState(null); showToast('아직 준비중입니다.'); }}
-                  onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                  onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                  onTouchStart={(event) => event.stopPropagation()}
-                  data-selection-keep="true"
-                  data-floating-menu="true"
-                  className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
-                >
-                  <MoreVertical className="h-6 w-6 md:h-7 md:w-7" />
-                  <span className="text-[12px] font-black md:text-sm">더보기</span>
-                </button>
-              </>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {createPortal(
+        <AnimatePresence>
+          {multiSelectMode && selectedTrackCount > 0 && !isModalOpen && !playlistConfirmAction && (
+            <motion.div
+              data-selection-keep="true"
+              data-floating-menu="true"
+              data-selection-action-bar="true"
+              data-library-selection-action-bar="true"
+              data-library-selection-trash={isLibraryTrashMode ? 'true' : undefined}
+              data-library-split-selection={studioWorkspaceHeroHost ? 'true' : undefined}
+              initial={{ opacity: 0, y: 24, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.96 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="fixed bottom-5 left-1/2 z-[170] flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-[34px] border border-white/10 bg-[#242424] px-3 py-2.5 shadow-[0_18px_60px_rgba(0,0,0,0.45)] favorite-keyword-strip md:bottom-7 md:gap-3 md:px-5 md:py-3"
+              onClick={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              {isLibraryTrashMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={selectAllVisibleTracks}
+                    className="flex min-w-[70px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[82px] md:px-3"
+                  >
+                    <CheckSquare className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">전체선택</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkRestoreSelectedFromTrash}
+                    className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
+                  >
+                    <RefreshCw className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">복구</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkPermanentDeleteSelectedFromTrash}
+                    className="flex min-w-[70px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-red-500/10 md:min-w-[82px] md:px-3"
+                  >
+                    <Trash2 className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">영구삭제</span>
+                  </button>
+                  <button type="button" onClick={() => clearMultiSelect()} data-selection-keep="true"
+                    className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3">
+                    <X className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">닫기</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled title="추후 지원 예정"
+                    className="cursor-not-allowed opacity-30 flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
+                  >
+                    <Lock className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">잠금</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLibrarySelectionMove}
+                    className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
+                  >
+                    <FolderOutput className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">이동</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setLibrarySelectionMoreOpen(false); setBulkShareModalOpen(true); setBulkMenuState(null); }}
+                    className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3"
+                  >
+                    <Share2 className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">공유</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteSelected}
+                    className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-red-500/10 md:min-w-[72px] md:px-3"
+                  >
+                    <Trash2 className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">삭제</span>
+                  </button>
+                  <button type="button" onClick={() => clearMultiSelect()} data-selection-keep="true"
+                    className="flex min-w-[62px] flex-col items-center justify-center gap-1 rounded-2xl px-2.5 py-1.5 text-white transition-all hover:bg-white/8 md:min-w-[72px] md:px-3">
+                    <X className="h-6 w-6 md:h-7 md:w-7" />
+                    <span className="text-[12px] font-black md:text-sm">닫기</span>
+                  </button>
+                </>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
       <AnimatePresence>
         {bulkMenuState && multiSelectMode && (
           <>
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              transition={{ duration: 0.15, ease: "easeOut" }}
               data-selection-keep="true" data-floating-menu="true" data-more-menu-panel="true" data-soridraw-library-more-menu="true" className="soridraw-library-more-menu-panel fixed z-[9999] w-56 bg-[var(--bg-secondary)] border border-[#A98BFF]/22 rounded-xl shadow-2xl py-2 overflow-hidden pointer-events-auto"
               style={{ top: bulkMenuState.top, right: bulkMenuState.right }}
               onClick={(e) => e.stopPropagation()}

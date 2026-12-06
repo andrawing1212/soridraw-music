@@ -7,6 +7,14 @@
 - 원격 활동·공지 inbox와 계정 설정 동기화는 비활성이다. 다중 폴더는 Catalog 경로에서 폴더 배열을 보존하는 media-worker 및 Catalog 발행·복구 작업과 함께 별도 승인 대상으로 남긴다.
 - 로그인 후 화면 확인은 별도로 남아 있다. 서버·Rules·Worker·사용자 데이터 변경 및 배포 없음.
 
+### B묶음 통합 후보 (#1580, LOCAL)
+
+- 기준 main `aa086c496`(A묶음 #1579, app 379 정식 배포 완료). 브랜치 `feat/preview-parity-batch-b`.
+- My Note 다중 폴더(`noteFolderIds` + 별칭 `musicNoteFolderIds`, 기존 `noteFolderId`는 첫 폴더로 유지), 확정된 폴더 변경의 Catalog 즉시 발행(1.2초 후, 재시도 3초·12초), 새로고침 후에도 남는 Catalog pending outbox(`soridraw_catalog_pending_v1:*`, 1 MiB 상한), media-worker Catalog 필드 3개(`noteFolderIds`, `noteFolderUpdatedAt`, `sharedNoteFolderUpdatedAt`) 보존을 통합했다. #1563의 `verifyOnly … && !!local` 보호는 유지했다.
+- 구 `soridraw-media` Worker 호환: 엔드포인트·ACK 형식이 같고, 구 Worker가 버리는 `noteFolderIds` 대신 `musicNoteFolderIds`로 소속이 유지된다(테스트로 확인). Worker 배포는 Hosting보다 먼저 하는 것을 권장하지만 필수 순서는 아니다.
+- 검사: Node 20.20.2 tsc·build, qaPreviewParity 16/16, media-worker Catalog 폴더 테스트 PASS. 관련 verify 중 실패 22건은 기준 main에서도 같은 지점에서 실패한다.
+- 서버·Rules·Worker·사용자 데이터 변경 및 배포 없음. 로그인 후 두 기기 폴더 수렴 확인은 남아 있다.
+
 ### 실제 기준과 배포 상태
 - **GitHub main:** `14150d416` (2026-12-06). 정식앱(`91e003cdf`) 이후 #1555·#1557·#1563·#1573·#1574가 병합됐다. #1576은 이 기준에서 준비한 LOCAL 후보로, 정식 Hosting 릴리스와 별도다.
 - **환경 정책 단일 기준:** `DOCS/ENVIRONMENT_OPERATING_POLICY.md`. 이 문서의 환경 문구가 그것과 다르면 정책 문서가 우선한다.

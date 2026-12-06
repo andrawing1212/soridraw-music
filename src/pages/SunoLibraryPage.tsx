@@ -1158,6 +1158,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [moveModalArgs, setMoveModalArgs] = useState<{ item: PlaylistItem } | null>(null);
   type PlaylistSaveTarget = { group: any; item: any; audioUrl: string; idx: number };
   const [playlistSavePicker, setPlaylistSavePicker] = useState<{ isShared: boolean; targets: PlaylistSaveTarget[]; playlists: Playlist[] } | null>(null);
+  const [playlistSaveTargetIds, setPlaylistSaveTargetIds] = useState<string[]>([]);
+  const [playlistSaveBusy, setPlaylistSaveBusy] = useState(false);
+  const playlistSaveBusyRef = useRef(false);
   const [playlistSaveCreateTitle, setPlaylistSaveCreateTitle] = useState<string | null>(null);
 
   const isKakaoInAppBrowser = /KAKAOTALK/i.test(navigator.userAgent || '');
@@ -5034,37 +5037,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     item: any,
     url: string,
     idx: number,
-    targetPlaylistOverride?: Playlist,
-    options?: { silent?: boolean }
-  ): Promise<'saved' | 'duplicate' | 'failed' | 'blocked'> => {
-    const silent = Boolean(options?.silent);
-    if (!user) {
-      if (!silent) showToast("로그인이 필요합니다.");
-      return 'blocked';
-    }
+    destinations: Playlist[],
+  ): Promise<{ saved: number; failedIds: string[] }> => {
+    const destinationIds = destinations.flatMap(({ id }) => id ? [id] : []);
+    if (!user) return { saved: 0, failedIds: destinationIds };
 
     const isShared = getPlaylistSaveIsShared(group, item);
-
-    try {
-      await ensureDefaultPlaylists(user.uid);
-    } catch (e) {
-      console.error("Failed to ensure default playlists", e);
-    }
-
-    let targetPlaylist: Playlist | undefined = targetPlaylistOverride;
-    if (!targetPlaylist?.id) {
-      try {
-        const dbLists = await getPlaylistsByType(user.uid, isShared ? "shared" : "normal");
-        targetPlaylist = dbLists.find((list) => !(list as any).isFallback) || dbLists[0];
-      } catch (e) {
-        console.error("Failed to fetch target playlists", e);
-      }
-    }
-
-    if (!targetPlaylist?.id || (targetPlaylist as any).isFallback) {
-      if (!silent) showToast(`저장할 ${isShared ? '공유 받은 곡 ' : ''}플레이리스트가 없습니다.`);
-      return 'blocked';
-    }
 
     const finalAudioUrl =
       url ||
@@ -5078,10 +5056,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       group?.sourceStreamAudioUrl ||
       "";
 
-    if (!finalAudioUrl) {
-      if (!silent) showToast("저장할 오디오 URL이 없습니다.");
-      return 'blocked';
-    }
+    if (!finalAudioUrl) return { saved: 0, failedIds: destinationIds };
 
     const safeShareId =
       group?.shareId ||
@@ -5101,10 +5076,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
     if (isShared) {
       const isPublic = await ensureSharedItemIsPublic(sourceId, false);
-      if (!isPublic) {
-        if (!silent) showToast('원곡자가 비공개로 전환하여 플레이리스트에 저장할 수 없습니다.');
-        return 'blocked';
-      }
+      if (!isPublic) return { saved: 0, failedIds: destinationIds };
     }
 
     const creatorMeta = resolveCreatorSnapshot(group, item, { fallbackToCurrentUser: !isShared });
@@ -5155,30 +5127,23 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       itemData.genreLabels = labels;
     }
 
-    try {
-      await addPlaylistItem(user.uid, targetPlaylist.id!, itemData);
-      if (!silent) showToast(`'${targetPlaylist.title}' 플레이리스트에 저장되었습니다.`);
-      return 'saved';
-    } catch (error: any) {
-      console.error("shared playlist save failed:", {
-        error,
-        targetPlaylist,
-        finalAudioUrl,
-        sourceId,
-        group,
-        item,
-        isSharedView
-      });
-      if (error.message === 'DUPLICATE') {
-        if (!silent) showToast("이미 이 플레이리스트에 저장된 곡입니다.");
-        return 'duplicate';
+    let saved = 0;
+    const failedIds: string[] = [];
+    for (const destinationId of destinationIds) {
+      try {
+        await addPlaylistItem(user.uid, destinationId, itemData);
+        saved += 1;
+      } catch (error: any) {
+        if (error?.message === 'DUPLICATE') continue;
+        console.error('Playlist save failed:', error);
+        failedIds.push(destinationId);
       }
-      if (!silent) showToast("플레이리스트 저장에 실패했습니다.");
-      return 'failed';
     }
+    return { saved, failedIds };
   };
 
   const openPlaylistSavePicker = async (targets: PlaylistSaveTarget[]) => {
+    if (playlistSaveBusyRef.current) return;
     if (!user) {
       showToast("로그인이 필요합니다.");
       return;
@@ -5240,44 +5205,60 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       return;
     }
 
+    if (playlistSaveBusyRef.current) return;
     setPlaylistSavePicker({ isShared, targets: safeTargets, playlists: targetLists });
+    setPlaylistSaveTargetIds([]);
     setPlaylistSaveCreateTitle(null);
     setActiveMenuState(null);
     setBulkMenuState(null);
   };
 
-  const savePlaylistPickerTargets = async (targetPlaylist: Playlist) => {
-    if (!playlistSavePicker) return;
-    const picker = playlistSavePicker;
+  const dismissPlaylistSavePicker = () => {
+    if (playlistSaveBusyRef.current) return;
     setPlaylistSavePicker(null);
+    setPlaylistSaveTargetIds([]);
     setPlaylistSaveCreateTitle(null);
-    setBulkMenuState(null);
+  };
 
+  const savePlaylistPickerTargets = async () => {
+    if (!playlistSavePicker || playlistSaveBusyRef.current) return;
+    const picker = playlistSavePicker;
+    const destinations = picker.playlists.filter((playlist) =>
+      playlist.id && playlistSaveTargetIds.includes(playlist.id) && !(playlist as any).isFallback);
+    if (destinations.length === 0) return;
+
+    playlistSaveBusyRef.current = true;
+    setPlaylistSaveBusy(true);
     let saved = 0;
-    let duplicate = 0;
-    let failed = 0;
-    for (const target of picker.targets) {
-      const result = await handleSavePlaylist(target.group, target.item, target.audioUrl, target.idx, targetPlaylist, { silent: true });
-      if (result === 'saved') saved += 1;
-      else if (result === 'duplicate') duplicate += 1;
-      else failed += 1;
+    const failedIds = new Set<string>();
+    try {
+      for (const target of picker.targets) {
+        const result = await handleSavePlaylist(target.group, target.item, target.audioUrl, target.idx, destinations);
+        saved += result.saved;
+        result.failedIds.forEach((id) => failedIds.add(id));
+      }
+    } catch (error) {
+      console.error('Playlist save failed:', error);
+      showToast('플레이리스트 저장을 완료하지 못했습니다. 다시 확인해주세요.');
+      return;
+    } finally {
+      playlistSaveBusyRef.current = false;
+      setPlaylistSaveBusy(false);
     }
 
-    if (saved > 0) {
-      if (multiSelectMode) {
-        clearMultiSelect();
-      }
-      showToast(picker.targets.length > 1 ? `${targetPlaylist.title} 플레이리스트에 ${saved}곡 저장되었습니다.` : `'${targetPlaylist.title}' 플레이리스트에 저장되었습니다.`);
-    } else if (duplicate > 0 && failed === 0) {
-      showToast('이미 이 플레이리스트에 저장된 곡입니다.');
-    } else {
-      showToast('플레이리스트 저장에 실패했습니다.');
+    if (failedIds.size > 0) {
+      setPlaylistSaveTargetIds([...failedIds]);
+      showToast('저장에 실패한 폴더가 있습니다. 선택한 폴더를 다시 확인해주세요.');
+      return;
     }
+    dismissPlaylistSavePicker();
+    if (multiSelectMode) clearMultiSelect();
+    showToast(saved > 0 ? `${saved}건의 폴더 저장을 완료했습니다.` : '이미 선택한 폴더에 저장된 곡입니다.');
   };
 
 
   const commitCreateAndSavePlaylist = async () => {
-    if (!user || !playlistSavePicker) return;
+    if (!user || !playlistSavePicker || playlistSaveBusyRef.current) return;
 
     const picker = playlistSavePicker;
     const type: 'normal' | 'shared' = picker.isShared ? 'shared' : 'normal';
@@ -5303,6 +5284,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
     const newOrder = currentList.length > 0 ? Math.max(...currentList.map((playlist) => playlist.order || 0)) + 1 : 1;
 
+    playlistSaveBusyRef.current = true;
+    setPlaylistSaveBusy(true);
     try {
       const newId = await createPlaylist(user.uid, type, trimmedTitle, newOrder);
       const nextPlaylist: Playlist = {
@@ -5313,17 +5296,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         isDefault: false,
       };
 
-      if (type === 'normal') {
-        setSelectedNormalPlaylistId(newId);
-      } else {
-        setSelectedSharedPlaylistId(newId);
-      }
-
+      setPlaylistSavePicker({ ...picker, playlists: [...currentList, nextPlaylist] });
+      setPlaylistSaveTargetIds((previous) => [...previous, newId]);
       setPlaylistSaveCreateTitle(null);
-      await savePlaylistPickerTargets(nextPlaylist);
     } catch (error) {
       console.error('create and save playlist failed:', error);
-      showToast('새 폴더 저장에 실패했습니다.');
+      showToast('새 폴더를 만들지 못했습니다.');
+    } finally {
+      playlistSaveBusyRef.current = false;
+      setPlaylistSaveBusy(false);
     }
   };
 
@@ -5951,12 +5932,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen || !!bulkMoveModalOpen;
 
   const closeModal = () => {
+    if (playlistSaveBusyRef.current) return;
     modalHistoryPushedRef.current = false;
     setSharePopupInfo(null);
     setShowDetails(null);
     setDeleteTarget(null);
     setRenameModalArgs(null);
     setMoveModalArgs(null);
+    dismissPlaylistSavePicker();
     setBulkShareModalOpen(false);
     setBulkMoveModalOpen(false);
   };
@@ -8701,8 +8684,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
-            className={`fixed inset-0 z-[220] flex items-end justify-center bg-black/55 px-4 backdrop-blur-sm md:items-center ${multiSelectMode && selectedTrackCount > 0 ? 'pb-[128px] md:pb-[142px]' : 'pb-6 md:pb-0'}`}
-            onClick={() => { setPlaylistSavePicker(null); setPlaylistSaveCreateTitle(null); }}
+            className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+            onClick={closeModal}
           >
             <motion.div
               data-selection-keep="true"
@@ -8711,38 +8694,61 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 0, scale: 1 }}
               transition={{ duration: 0.08, ease: [0.22, 1, 0.36, 1] }}
-              className="w-full max-w-[420px] overflow-hidden rounded-[28px] border border-[#A98BFF]/25 bg-[#181818] p-5 shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+              className="max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="library-playlist-save-title"
+              aria-busy={playlistSaveBusy}
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-[0.24em] text-[#D8CCFF]/75">playlist folder</p>
-                  <h3 className="mt-1 text-lg font-black text-white">플레이리스트 저장</h3>
+                  <h3 id="library-playlist-save-title" className="mt-1 text-lg font-black text-white">플레이리스트 저장</h3>
                   <p className="mt-1 text-xs leading-5 text-white/45">
                     {playlistSavePicker.isShared ? '공유 받은 곡 플레이리스트를 선택하세요.' : '저장할 플레이리스트를 선택하세요.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setPlaylistSavePicker(null); setPlaylistSaveCreateTitle(null); }}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 transition-all hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="플레이리스트 저장 확인"
+                    title="선택한 폴더에 저장"
+                    disabled={playlistSaveTargetIds.length === 0 || playlistSaveBusy}
+                    onClick={() => { void savePlaylistPickerTargets(); }}
+                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#A98BFF] text-[#181818] transition-colors hover:bg-[#C5AEFF] disabled:cursor-not-allowed disabled:bg-[#303033] disabled:text-white/25"
+                  >
+                    {playlistSaveBusy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Check className="h-5 w-5" strokeWidth={3} />}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="플레이리스트 선택 취소"
+                    disabled={playlistSaveBusy}
+                    onClick={closeModal}
+                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2c2c2e] text-white/55 transition-colors hover:bg-[#38383b] hover:text-white disabled:opacity-40"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="mt-5 grid gap-2 max-h-[50vh] overflow-y-auto pr-1">
                 {playlistSavePicker.playlists.map((playlist) => {
-                  const selectedId = playlistSavePicker.isShared ? selectedSharedPlaylistId : selectedNormalPlaylistId;
+                  const id = playlist.id;
+                  if (!id) return null;
+                  const checked = playlistSaveTargetIds.includes(id);
                   return (
                     <button
-                      key={playlist.id}
+                      key={id}
                       type="button"
-                      onClick={() => savePlaylistPickerTargets(playlist)}
-                      className={`flex h-12 items-center justify-between rounded-2xl border px-4 text-sm font-bold transition-all ${selectedId === playlist.id ? 'border-[#A98BFF]/45 bg-[#A98BFF]/22 text-white' : 'border-white/10 bg-white/[0.035] text-white/72 hover:border-[#A98BFF]/32 hover:text-white'}`}
+                      aria-pressed={checked}
+                      disabled={playlistSaveBusy}
+                      onClick={() => setPlaylistSaveTargetIds((previous) =>
+                        previous.includes(id) ? previous.filter((targetId) => targetId !== id) : [...previous, id])}
+                      className={`flex h-12 items-center justify-between rounded-2xl px-4 text-sm font-bold transition-colors disabled:opacity-50 ${checked ? 'bg-[#38383b] text-white' : 'bg-[#262628] text-white/75 hover:bg-[#303033] hover:text-white'}`}
                     >
                       <span className="inline-flex items-center gap-2"><FolderOutput className="h-4 w-4 text-[#D8CCFF]" />{playlist.title}</span>
-                      {selectedId === playlist.id && <CheckSquare className="h-4 w-4 text-[#D8CCFF]" />}
+                      {checked && <Check className="h-4 w-4 text-[#D8CCFF]" />}
                     </button>
                   );
                 })}
@@ -8750,20 +8756,26 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 {playlistSaveCreateTitle === null ? (
                   <button
                     type="button"
+                    disabled={playlistSaveBusy}
                     onClick={() => setPlaylistSaveCreateTitle('')}
-                    className="mt-1 flex h-12 items-center justify-center gap-2 rounded-2xl border border-dashed border-[#A98BFF]/35 bg-[#A98BFF]/8 px-4 text-sm font-black text-[#D8CCFF] transition-all hover:bg-[#A98BFF]/14 hover:text-white"
+                    className="mt-1 flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#303033] px-4 text-sm font-black text-[#D8CCFF] transition-colors hover:bg-[#3b3b3e] disabled:opacity-50"
                   >
                     <Plus className="h-4 w-4" /> 새 폴더 만들기
                   </button>
                 ) : (
-                  <div className="mt-1 flex h-12 items-center gap-2 rounded-2xl border border-[#A98BFF]/35 bg-black/20 px-3">
+                  <div className="mt-1 flex h-12 items-center gap-2 rounded-2xl bg-[#262628] px-3">
                     <input
                       type="text"
                       value={playlistSaveCreateTitle}
+                      disabled={playlistSaveBusy}
                       onChange={(event) => setPlaylistSaveCreateTitle(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter') commitCreateAndSavePlaylist();
-                        if (event.key === 'Escape') setPlaylistSaveCreateTitle(null);
+                        if (event.nativeEvent.isComposing) return;
+                        if (event.key === 'Enter') void commitCreateAndSavePlaylist();
+                        if (event.key === 'Escape') {
+                          event.stopPropagation();
+                          setPlaylistSaveCreateTitle(null);
+                        }
                       }}
                       placeholder="새 폴더명"
                       maxLength={20}
@@ -8772,14 +8784,16 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                     />
                     <button
                       type="button"
+                      disabled={playlistSaveBusy}
                       onClick={commitCreateAndSavePlaylist}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#A98BFF]/18 text-[#D8CCFF] transition-all hover:bg-[#A98BFF]/28 hover:text-white"
-                      aria-label="새 폴더 생성 후 저장"
+                      aria-label="새 폴더 생성 후 선택"
                     >
                       <Check className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
+                      disabled={playlistSaveBusy}
                       onClick={() => setPlaylistSaveCreateTitle(null)}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-white/45 transition-all hover:text-white"
                       aria-label="새 폴더 생성 취소"

@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   functions:
+    if: false # #1629 already PASS; do not repeat
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

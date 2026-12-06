@@ -8902,7 +8902,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       <AnimatePresence>
         {playlistConfirmAction && (
           <div
-            className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-black/35"
+            data-floating-menu="true"
+            data-selection-keep="true"
+            className="fixed inset-0 z-[10000] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
             onClick={() => {
               if (!isPlaylistConfirming) setPlaylistConfirmAction(null);
             }}
@@ -8912,29 +8914,30 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 16 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] overflow-hidden rounded-3xl border border-black/20 bg-[var(--bg-secondary)] shadow-2xl"
+              className="relative max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              role="dialog"
+              aria-modal="true"
+              aria-label={playlistConfirmAction.title}
             >
-              <div className="px-5 pt-5 pb-4 border-b border-black/15">
-                <div className={`mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border ${playlistConfirmAction.danger ? 'border-red-400/25 bg-red-400/10 text-red-400' : 'border-[#A98BFF]/25 bg-[#A98BFF]/10 text-[#A98BFF]'}`}>
-                  <Trash2 className="h-5 w-5" />
-                </div>
-                <h3 className="text-center text-lg font-black text-white tracking-tight">
+              <button
+                type="button"
+                aria-label="삭제 확인창 닫기"
+                disabled={isPlaylistConfirming}
+                onClick={() => setPlaylistConfirmAction(null)}
+                className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 hover:text-white disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <div className="mb-6 px-8 pt-2 text-center">
+                <h3 className="mb-2 text-xl font-black tracking-tight text-white">
                   {playlistConfirmAction.title}
                 </h3>
-                <p className="mt-2 text-center text-sm leading-relaxed text-white/55">
+                <p className="text-xs font-medium leading-5 text-white/55">
                   {playlistConfirmAction.message}
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 p-4 bg-black/10">
-                <button
-                  type="button"
-                  disabled={isPlaylistConfirming}
-                  onClick={() => setPlaylistConfirmAction(null)}
-                  className="h-11 rounded-2xl border border-black/20 bg-white/5 text-sm font-bold text-white/65 transition-all hover:bg-white/10 hover:text-white disabled:opacity-40"
-                >
-                  취소
-                </button>
+              <div className="space-y-3">
                 <button
                   type="button"
                   disabled={isPlaylistConfirming}
@@ -8948,10 +8951,18 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       setIsPlaylistConfirming(false);
                     }
                   }}
-                  className={`h-11 rounded-2xl text-sm font-black text-white transition-all disabled:opacity-50 flex items-center justify-center gap-2 ${playlistConfirmAction.danger ? 'bg-red-500 hover:bg-red-500/90 shadow-lg shadow-red-500/15' : 'bg-[#A98BFF] hover:bg-[#A98BFF]/90 shadow-lg shadow-[#A98BFF]/15'}`}
+                  className={`flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold transition-colors disabled:opacity-50 ${playlistConfirmAction.danger ? 'bg-[#75464B] text-white hover:bg-[#86555B]' : 'bg-[#A98BFF] text-[#181818] hover:bg-[#BFA5FF]'}`}
                 >
                   {isPlaylistConfirming && <Loader2 className="h-4 w-4 animate-spin" />}
                   {playlistConfirmAction.confirmLabel}
+                </button>
+                <button
+                  type="button"
+                  disabled={isPlaylistConfirming}
+                  onClick={() => setPlaylistConfirmAction(null)}
+                  className="w-full rounded-xl bg-[#444447] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:opacity-50"
+                >
+                  취소
                 </button>
               </div>
             </motion.div>
@@ -8972,19 +8983,27 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
       <AnimatePresence>
         {deleteTarget && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/25" onClick={closeModal}>
+          <div
+            data-floating-menu="true"
+            data-selection-keep="true"
+            className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
+            onClick={() => { if (!isDeleting) closeModal(); }}
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm bg-[var(--bg-secondary)] border border-[#A98BFF]/28 rounded-3xl shadow-2xl p-6"
+              className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="library-delete-confirmation-title"
             >
               <div className="flex flex-col items-center text-center">
-                 <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center mb-4 border border-red-500/20">
-                    <AlertCircle className="w-6 h-6 text-red-500" />
+                 <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[#75464B]/25">
+                    <AlertCircle className="h-6 w-6 text-[#CD9196]" />
                  </div>
-                 <h3 className="text-xl font-bold mb-2">
+                 <h3 id="library-delete-confirmation-title" className="mb-2 text-xl font-bold">
                    {deleteTarget.action === 'permanentDelete' ? '이 곡을 영구 삭제할까요?' : 
                     deleteTarget.action === 'restore' ? '이 곡을 복구할까요?' : 
                     '이 곡을 휴지통으로 이동할까요?'}
@@ -9005,17 +9024,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                    <button
                      onClick={closeModal}
                      disabled={isDeleting}
-                     className="flex-1 py-3 px-4 rounded-xl font-bold bg-white/5 hover:bg-white/10 transition-all text-white/70 hover:text-white disabled:opacity-50"
+                     className="flex-1 rounded-xl bg-[#444447] px-4 py-3 font-bold text-white transition-colors hover:bg-[#555559] disabled:opacity-50"
                    >
                      취소
                    </button>
                    <button
                      onClick={confirmDelete}
                      disabled={isDeleting}
-                     className={`flex-1 py-3 px-4 rounded-xl font-bold transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg ${
-                       deleteTarget.action === 'permanentDelete' ? 'bg-red-500 hover:bg-red-600 text-white shadow-red-500/20' :
-                       deleteTarget.action === 'restore' ? 'bg-green-500 hover:bg-green-600 text-white shadow-green-500/20' :
-                       'bg-orange-500 hover:bg-orange-600 text-white shadow-orange-500/20'
+                     className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3 font-bold text-white transition-colors disabled:opacity-50 ${
+                       deleteTarget.action === 'restore' ? 'bg-[#47685C] hover:bg-[#567D6E]' : 'bg-[#75464B] hover:bg-[#86555B]'
                      }`}
                    >
                      {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : 

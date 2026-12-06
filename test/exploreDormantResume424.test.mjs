@@ -311,6 +311,33 @@ test('공개 Feed: 복귀 1회만 2분 게이트·1분 캐시 우회, 일반 이
   assert.match(revisionCache, /!dormantReopen424 && cachedFeedRevision && hasRecentExploreAccountLikePatch/);
 });
 
+test('Popular 복귀 표식은 검색/프로필 early return 전에 소비(늦은 강제 읽기 없음)', () => {
+  const popularStart = page.indexOf('const dormantForcedPopular424 = dormantPopularRevisionRef424.current;');
+  const earlyReturn = page.indexOf('if (profileUid || submittedQuery.trim()) return;', popularStart - 600);
+  assert.ok(popularStart > 0 && earlyReturn > popularStart,
+    'dormant Popular flag must be consumed before the search/profile early return');
+  assert.match(page.slice(popularStart, earlyReturn),
+    /if \(dormantForcedPopular424\) dormantPopularRevisionRef424\.current = false;/);
+});
+
+test('복귀 응답은 일반 캐시 키로 저장, 서버 요청에만 표식 유지', async () => {
+  const block = slice(revisionCache, 'const serverUrl = new URL(revisionUrl);', '      return response;\n');
+  const run = new Function('revisionUrl', 'cachedFeedRevision', 'originalFetch', 'inputWithUrl', 'input', 'init',
+    'rememberDeltaFromBody', 'revisionTarget', 'writeEntry',
+    `return (async () => { ${block} return { serverUrl: serverUrl.toString() }; })();`);
+  const writes = [];
+  const fetched = [];
+  const response = new Response('{"ok":true,"data":{"revision":"fresh"}}', { status: 200 });
+  const result = await run(
+    'https://w.example/v1/feed-revision?sort=latest&__soridraw_dormant_resume=1', 'old',
+    async (url) => { fetched.push(url); return response; }, (_input, url) => url, null, undefined,
+    () => {}, null, (key) => writes.push(key));
+  assert.deepEqual(fetched, ['https://w.example/v1/feed-revision?sort=latest&__soridraw_dormant_resume=1&knownRevision=old']);
+  assert.deepEqual(writes, ['https://w.example/v1/feed-revision?sort=latest'],
+    'fresh dormant answer must refresh the ordinary 1-minute cache key');
+  assert.ok(result.serverUrl.includes('__soridraw_dormant_resume=1'));
+});
+
 test('appUpdateNotice: 420 강제 업데이트 분기는 이식하지 않음', () => {
   const notice = source('src/services/appUpdateNotice.ts');
   assert.doesNotMatch(notice, /420|likeUpgrade|LIKE_UPGRADE/);

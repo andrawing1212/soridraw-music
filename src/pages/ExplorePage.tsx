@@ -2857,13 +2857,16 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   // R2 first-page contract remains limit=40, while this UI exposes only 20
   // cards per section. Warm re-entry stays session-cache first and D1-free.
   useEffect(() => {
+    // app424 one-time bypass is consumed before any early return: a resume
+    // that happens during search/profile must not leak into a later, ordinary
+    // return to the home screen as a delayed forced revision read.
+    const dormantForcedPopular424 = dormantPopularRevisionRef424.current;
+    if (dormantForcedPopular424) dormantPopularRevisionRef424.current = false;
     if (profileUid || submittedQuery.trim()) return;
 
     const requestUrl304 = EXPLORE_POPULAR_FEED_REQUEST_URL_304;
     const cachedRows304 = readExploreFeedSessionCache(requestUrl304);
     const revisionCheckKey304 = exploreFeedRevisionCheckKey154(user?.uid || null, requestUrl304);
-    const dormantForcedPopular424 = dormantPopularRevisionRef424.current;
-    if (dormantForcedPopular424) dormantPopularRevisionRef424.current = false;
     const controller304 = new AbortController();
 
     const fetchPopularRevision304 = async (): Promise<string | null> => {

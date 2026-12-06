@@ -357,7 +357,12 @@ export const installExploreRevisionRequestCache = () => {
         try {
           const body = await response.clone().text();
           rememberDeltaFromBody(revisionTarget, body);
-          writeEntry(revisionUrl, response, body);
+          // app424: a fresh dormant-resume answer refreshes the ORDINARY cache
+          // key, so the next normal navigation reuses it instead of an older
+          // entry. The marker stays on the server request only.
+          const cacheKeyUrl424 = new URL(revisionUrl);
+          cacheKeyUrl424.searchParams.delete('__soridraw_dormant_resume');
+          writeEntry(cacheKeyUrl424.toString(), response, body);
         } catch {
           // Revalidation remains server-backed if the small cache write fails.
         }

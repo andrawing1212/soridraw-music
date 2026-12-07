@@ -9,15 +9,15 @@
 
 | 역할 ID | 책임 | 현재 배정 |
 |---|---|---|
-| LEAD | 공동 총괄 GPT/Claude Code 협업, 전체 우선순위·작업 배분·통합·병합 및 배포 순서 조율 | 현재 전체 이식 목표, 아래 역할별 PR/Issue |
-| LIBRARY | 라이브러리 곡·폴더·선택·저장 | [#1647](https://github.com/andrawing1212/soridraw-music/pull/1647), [#1650](https://github.com/andrawing1212/soridraw-music/pull/1650) |
-| NOTE | 뮤직노트·상세·가사 이력·저장 | [#1649](https://github.com/andrawing1212/soridraw-music/pull/1649) |
-| STUDIO | Studio·생성·저장하트·관련 동기화 | [#1660](https://github.com/andrawing1212/soridraw-music/pull/1660) |
-| EXPLORE | 커뮤니티·공개곡·관련 서버 연결 준비 | [#1592](https://github.com/andrawing1212/soridraw-music/issues/1592) |
+| LEAD | 공동 총괄 GPT/Claude Code 협업, 전체 우선순위·작업 배분·통합·병합 및 배포 순서 조율 | GPT LEAD · app396 통합 [#1681](https://github.com/andrawing1212/soridraw-music/pull/1681), [#1592](https://github.com/andrawing1212/soridraw-music/issues/1592) |
+| LIBRARY | 라이브러리 곡·폴더·선택·저장 | GPT LIBRARY · [#1602](https://github.com/andrawing1212/soridraw-music/issues/1602) |
+| NOTE | 뮤직노트·상세·가사 이력·저장 | Codex NOTE · [#1681](https://github.com/andrawing1212/soridraw-music/pull/1681), [#1601](https://github.com/andrawing1212/soridraw-music/issues/1601) |
+| STUDIO | Studio·생성·저장하트·관련 동기화 | GPT STUDIO · [#1603](https://github.com/andrawing1212/soridraw-music/issues/1603) |
+| EXPLORE | 커뮤니티·공개곡·관련 서버 연결 준비 | GPT EXPLORE · [#1592](https://github.com/andrawing1212/soridraw-music/issues/1592), 후속 [#1604](https://github.com/andrawing1212/soridraw-music/issues/1604) |
 | REVIEW | 구현자와 분리된 독립 리뷰·검증 | LEAD가 후보별 지정; 기존 리뷰 활용 |
 | SERVER | 공통 백엔드·보안·비용·서버 연결 | 필요시 LEAD가 배정; 기존 승인 범위 준수 |
 
-역할은 고정 직책이 아니라 작업 책임을 구분하는 ID다. GPT·Claude Code·Codex 등 어떤 적합한 에이전트도 맡거나 교대할 수 있다. 하나의 에이전트가 여러 역할을 맡을 수 있으나 자기 구현을 독립 리뷰했다고 보고하지 않는다. 현재 GPT LEAD는 LIBRARY 겸임. Claude Code는 기존 공동 총괄 및 로컬 개발 책임을 유지한다. 디렉터는 제품 방향과 승인 정책에 따른 최종 결정만 담당한다.
+역할은 고정 직책이 아니라 작업 책임을 구분하는 ID다. GPT·Claude Code·Codex 등 어떤 적합한 에이전트도 맡거나 교대할 수 있다. 하나의 에이전트가 여러 역할을 맡을 수 있으나 자기 구현을 독립 리뷰했다고 보고하지 않는다. 현재 app396은 GPT LEAD 총괄, GPT LIBRARY/STUDIO/EXPLORE 및 Codex NOTE 담당으로 확정. Claude Code는 사용량 소진으로 이번 실행 배정에서 제외하며 기존 공동 총괄 역할 자체는 유지한다. 디렉터는 제품 방향과 승인 정책에 따른 최종 결정만 담당한다.
 
 ## 2. 채팅방 시작·재개
 

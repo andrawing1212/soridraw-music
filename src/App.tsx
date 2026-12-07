@@ -12363,7 +12363,7 @@ const toggleCycleVariantSelection = (
           }
         } catch {}
       }
-      if (handoffSeq) {
+      if (STUDIO_HEART_HANDOFF_ENABLED && handoffSeq) {
         handoffClaim = await claimStudioHeartHandoff(uid, safeDocumentId, {
           seq: handoffSeq, desiredSaved: intent.desiredSaved,
         });
@@ -12402,7 +12402,7 @@ const toggleCycleVariantSelection = (
       const beforeWrite = readStudioHeartPendingIntent(uid, safeDocumentId);
       if (!beforeWrite || beforeWrite.updatedAtMs !== intent.updatedAtMs) {
         if (handoffClaim) await releaseStudioHeartHandoff(uid, safeDocumentId, handoffClaim.receipt.seq, handoffClaim.token);
-        scheduleStudioHeartPendingIntent(safeDocumentId, 1_000);
+        scheduleStudioHeartPendingIntent(safeDocumentId);
         return;
       }
 
@@ -12457,7 +12457,7 @@ const toggleCycleVariantSelection = (
         updateStudioHeartPendingIntent(uid, safeDocumentId, (current) =>
           rebaseStudioHeartPendingAfterCommit(current, intent, confirmedFavorite)
         );
-        scheduleStudioHeartPendingIntent(safeDocumentId, 1_000);
+        scheduleStudioHeartPendingIntent(safeDocumentId);
       }
     } catch (error) {
       console.warn('Studio heart canonical batch commit failed.', error);
@@ -12480,7 +12480,7 @@ const toggleCycleVariantSelection = (
       const latest = readStudioHeartPendingIntent(uid, safeDocumentId);
       if (latest && latest.updatedAtMs !== intent.updatedAtMs
         && !studioHeartIntentTimersRef.current.has(safeDocumentId)) {
-        scheduleStudioHeartPendingIntent(safeDocumentId, 1_000);
+        scheduleStudioHeartPendingIntent(safeDocumentId);
       }
     }
   };

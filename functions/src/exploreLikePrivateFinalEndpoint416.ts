@@ -24,6 +24,14 @@ const makeFinalReceipt416=(config:Stage416EnvironmentConfig)=>onRequest({
  if(req.method!=='POST'){res.status(405).json({ok:false});return;}
  const rawBody=(req as typeof req & {rawBody?:Buffer}).rawBody;
  if(!Buffer.isBuffer(rawBody)){res.status(400).json({ok:false});return;}
+ // The shared 448 window is scheduled by its Worker/DO, not the retired
+ // signed 416 register/task routes. Do not fall back to immediate public
+ // notification or enqueue a legacy task for a production/test receipt.
+ // PREVIEW retains its existing deferred-public contract.
+ if(config.environment!=='preview'){
+   res.status(503).json({ok:false,error:{code:'416_FINAL_HANDOFF_DISABLED'}});
+   return;
+ }
  const signature=String(req.header('X-Soridraw-416-Final-Signature')||'');
  try{
    const raw=rawBody.toString('utf8');

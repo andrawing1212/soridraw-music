@@ -80,12 +80,41 @@ async function main(){
   console.log(JSON.stringify({status:'APP511_PRODUCTION_COMPOSITION',conflicts:prod.conflicts,stats:prod.stats}));
   assert(prod.source!==null,'PRODUCTION_COMPOSITION_HOLD');
   const prodComposed=patchProductionCache103(prodCore.source,split.preamble+prod.source);
-  const prodCandidate=productionModules.map(m=>m.name==='production-main.mjs'?{...m,source:prodComposed}:m.name==='release-shared-like-scheduler.mjs'?{...m,source:patchProductionAdapter103(m.source)}:m).concat(extra.map(m=>m.name==='app511/publication-recovery-client-103.mjs'?{...m,source:patchLocalClient103(m.source)}:m));
+  assert.equal(sha(prodComposed),'204260d05c1befe0dfd06abf86da38a1070eaf24aec48afcbd53709b0bfad8af','PRODUCTION_103_EXACT_CORE');
+  console.log('PRODUCTION_103_EXACT_CORE=PASS');
+  const ast=ts.createSourceFile('candidate.mjs',prodComposed,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  const names=['handleMusicNotePublicationContent511','syncCuratedPublicationResults307','catalogOwnerFieldsChanged103'];
+  const found=Object.fromEntries(names.map(name=>[name,ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name)]));
+  assert(found[names[0]]&&found[names[1]],'CONTENT_OR_CURATED_CONTRACT_MISSING');
+  const curated=found[names[1]].getText(ast);
+  const note1681Contract={contentRoute:prodComposed.includes('/v1/music-note-publication-content'),writerFence:prodComposed.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),curatedContentOnly:curated.includes('contentOnly511'),curatedMissingObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_PENDING_475'),curatedInvalidObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_INVALID_475'),curatedConflictGuard:curated.includes('CURATED_LEGACY_CONFLICT_475'),curatedFunctionSha256:sha(curated)};
+  console.log('NOTE1681_EXACT_CONTRACT='+JSON.stringify(note1681Contract));
+  assert(note1681Contract.contentRoute&&note1681Contract.writerFence,'CONTENT_WRITER_CONTRACT_MISSING');
+  const original=curated;
+  const walk=n=>{const out=[n];ts.forEachChild(n,x=>{out.push(...walk(x));});return out;};
+  const nodes=walk(found[names[1]]);
+  const guards=nodes.filter(n=>ts.isIfStatement(n)&&n.thenStatement.getText(ast).includes('throw Error(')&&/CURATED_(LEGACY_(BUCKET|OBJECT)|PUBLIC_DETAIL)_/.test(n.thenStatement.getText(ast)));
+  const edits=[];
+  const isStrict='results.some(item => item?.ok === true && item?.contentOnly511 === true && item?.status === "public")';
+  for(const g of guards){
+    const condition=g.expression.getText(ast);
+    if(condition!=='curatedWriterShadowEnabled471(env)')continue;
+    edits.push({start:g.expression.getStart(ast)-found[names[1]].getStart(ast),end:g.expression.end-found[names[1]].getStart(ast),text:'('+condition+' || '+isStrict+')'});
+  }
+  const absent=nodes.filter(n=>ts.isIfStatement(n)&&n.expression.getText(ast).replace(/\s+/g,'')==='result.contentOnly511&&!previous');
+  assert.equal(absent.length,1,'CURATED_ABSENT_GUARD_ANCHOR');
+  edits.push({start:absent[0].thenStatement.getStart(ast)-found[names[1]].getStart(ast),end:absent[0].thenStatement.end-found[names[1]].getStart(ast),text:'throw Error("CURATED_CONTENT_MEMBER_DETAIL_PENDING_1681");'});
+  assert(edits.length>=5,'CURATED_MINIMAL_GUARD_ANCHORS');
+  let fixed=original;for(const e of edits.sort((a,b)=>b.start-a.start))fixed=fixed.slice(0,e.start)+e.text+fixed.slice(e.end);
+  assert.equal(sha(fixed),'beda024b3cc5290b68809fa990d97c091cd3695c563db9b2b14eeffd40f5e9ab','REUSED_CURATED_FIX');
+  const repairedCore=prodComposed.slice(0,found[names[1]].getStart(ast))+fixed+prodComposed.slice(found[names[1]].end);
+  assert.equal(sha(repairedCore),'76738138b8330032a67fde38c3091da45de8fcbebb2f88567ecc878f842c0f43','REUSED_CORE_PIN');
+  const prodCandidate=productionModules.map(m=>m.name==='production-main.mjs'?{...m,source:repairedCore}:m.name==='release-shared-like-scheduler.mjs'?{...m,source:patchProductionAdapter103(m.source)}:m).concat(extra.map(m=>m.name==='app511/publication-recovery-client-103.mjs'?{...m,source:patchLocalClient103(m.source)}:m));
   // Link existing production ingress + new exact modules; do not evaluate live data.
   if(!materialize)await linkedNamed(prodCandidate,'production-main.mjs');
   const result=prepareVersionPlan511({preMeta,prodMeta,preMods:mods,prodMods:productionModules,preCandidate:candidate,prodCandidate,preSchedule,prodSchedule});
   assert.equal(assertActivationHold511(result.plan),false);
-  assert.equal(result.digest,'f88fa1d63b4840f0c34b6f64f1c00c3d6f7c673943fd1a5dff29befeaac83d4f','PLAN_DRIFT');
+  assert.equal(result.digest,'fdf44a672449aa48584e2fb7c95421fc9e8fbf27cd0b914686834afe758a7962','PLAN_DRIFT');
   const latest=rebasePinnedPlan511(result.plan);
   assert.equal(assertActivationHold511(latest.plan),false);
   console.log(JSON.stringify({status:'APP511_REBASED_PLAN_PREPARATION_ONLY',sourceSha:latest.plan.sourceSha,receiverSourceBlob:latest.plan.receiverSourceBlob,planSha256:latest.digest,releasePinSha256:APP511_RELEASE_PIN_SHA256,releaseAllowed:false,cloudWrites:0}));

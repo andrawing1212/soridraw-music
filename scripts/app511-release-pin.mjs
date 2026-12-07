@@ -5,7 +5,7 @@ const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex
 export const APP511_RELEASE_PIN=Object.freeze({
  schema:511,
  workerSource:'0c65c73665c516c7ab548b1634ae10430be2598a',
- workerPlanSha256:'f88fa1d63b4840f0c34b6f64f1c00c3d6f7c673943fd1a5dff29befeaac83d4f',
+ workerPlanSha256:'fdf44a672449aa48584e2fb7c95421fc9e8fbf27cd0b914686834afe758a7962',
  releaseSource:'971b666f078a310b79971da518b18a4fde4d26af',
  receiverSourceBlob:'d2db99b58b10cbf6ae30a4ea57a224961286b1fe'
 });

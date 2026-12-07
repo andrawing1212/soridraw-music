@@ -213,3 +213,49 @@ test('adding a foreign language archives the previous version and navigation sta
   assert.equal(original.lyrics.english, 'English baseline');
   assert.notEqual(lyrics.musicNoteLyricFingerprint(original), lyrics.musicNoteLyricFingerprint(saved));
 });
+
+test('publication media selection waits for durable draft admission before any preview or public mutation', async () => {
+  const fn = extractFunction(source('src/pages/FavoritesPage.tsx'), 'submitFavoriteExplorePublicationDialog');
+  for (const fail of [true, false]) {
+    const user = { uid: 'owner' };
+    const song = { id: 'note', mainSunoIndex: 0, sunoLinks: [{url:'a'}, {url:'b'}] };
+    const state = { status:'public', registered:true, trackId:'track', allowNextSongApply:false };
+    const options = { allowNextSongApply:true };
+    let visible = { note: state };
+    const calls = [];
+    let accept, reject;
+    const admission = new Promise((resolve, rejectPromise) => { accept=resolve; reject=rejectPromise; });
+    const exports = {};
+    const noop = () => {};
+    const inFlight = new Set();
+    runInNewContext(transpile(fn + '\nexports.submit = submitFavoriteExplorePublicationDialog;'), {
+      exports, user, auth:{currentUser:user}, selectedSong:song,
+      explorePublicationDialog:{song,sourceId:'note',state,options,initialSunoIndex:0,selectedSunoIndex:1,titleDraft:null},
+      explorePublicationBusyId:null, explorePublicationMutationInFlightRef:{current:inFlight},
+      buildPublicationTitlePatch:()=>null, getFavoriteDocumentId:s=>s?.id,
+      favoritesStore:{getFavorites:()=>[song]}, getFavoriteSunoLinks:s=>s.sunoLinks,
+      getFavoriteSunoMainIndex:s=>s.mainSunoIndex, isConnectedFavoriteSunoLink:()=>true,
+      buildFavoriteSunoMainSelectionUpdates:(_s,i)=>({mainSunoIndex:i}),
+      queueFavoriteDetailPatch:()=>{calls.push('admission');return admission;},
+      syncFavoriteSunoCardMedia:()=>calls.push('preview'),
+      publishFavoriteSunoMediaDraft:async()=>{calls.push('signal');},
+      setSelectedSong:()=>calls.push('detail'),
+      refreshExploreMusicNotePublicationSource:async()=>{calls.push('publication');return {...state,...options};},
+      setExplorePublicationStateBySongId:update=>{visible=update(visible);},
+      setExplorePublicationDialog:noop,setExplorePublicationPrivateConfirm:noop,
+      showFavoriteToast:noop,getExplorePublicationErrorMessage:String,console:{error:noop},
+    });
+    const work=exports.submit();
+    assert.deepEqual(calls,['admission'],'no downstream effect while admission is pending');
+    if(fail) reject(new Error('music-note-draft-storage-unavailable')); else accept();
+    await work;
+    if(fail){
+      assert.deepEqual(calls,['admission']);
+      assert.equal(visible.note,state,'restore exact previous public state');
+    }else{
+      assert.deepEqual(calls,['admission','preview','signal','detail','publication']);
+      assert.equal(visible.note.allowNextSongApply,true);
+    }
+    assert.equal(inFlight.size,0);
+  }
+});

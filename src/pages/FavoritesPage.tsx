@@ -7404,7 +7404,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         // app333: selecting the public Suno source is a normal Music Note edit.
         // Keep it local-first and let the existing 60s/page-exit canonical batch settle
         // Firestore once, instead of paying an immediate favorites write before Explore.
-        queueFavoriteDetailPatch(sourceId, primaryUpdates);
+        await queueFavoriteDetailPatch(sourceId, primaryUpdates);
+        if (auth.currentUser?.uid !== user.uid) throw new Error('로그인 상태를 확인해주세요.');
         syncFavoriteSunoCardMedia(sourceId, primaryUpdates);
         await publishFavoriteSunoMediaDraft(sourceId, primaryUpdates);
         setSelectedSong((current: any) => (

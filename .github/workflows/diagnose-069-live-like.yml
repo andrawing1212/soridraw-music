@@ -125,7 +125,7 @@ jobs:
           NODE
 
       - name: Persist privacy-safe same-track canonical proof and read plan
-        if: ${{ github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'repair(preview): one-time supervised like queue replay') && !startsWith(github.event.head_commit.message, 'diag(preview): verify queue recovery final state')) }}
+        if: "${{ github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'repair(preview): one-time supervised like queue replay') && !startsWith(github.event.head_commit.message, 'diag(preview): verify queue recovery final state')) }}"
         shell: bash
         run: |
           set -euo pipefail

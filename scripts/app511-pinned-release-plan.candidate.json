@@ -1,0 +1,748 @@
+{
+  "plan": {
+    "schema": 511,
+    "sourceSha": "971b666f078a310b79971da518b18a4fde4d26af",
+    "preview": {
+      "worker": "soridraw-explore-preview",
+      "activeVersion": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473",
+      "entry": "owner-follow-entry-607.mjs",
+      "core": "preview-entry.mjs",
+      "compatibilityDate": "2026-08-28",
+      "compatibilityFlags": [],
+      "inheritedBindings": 45,
+      "proposedBindings": [
+        {
+          "name": "BOOTSTRAP_TOKEN",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "CURATED_PRODUCTION_CACHE_1521",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "DB",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "ENV_NAME",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "EXPLORE_CACHE",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "EXPLORE_LIKE_BATCH_SCHEDULER",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "EXPLORE_MIRROR_TOKEN",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "LIKE_RATE_LIMITER",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "OWNER_FOLLOW_RESERVATION_SERVICE_600",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "PROD_BASE",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "PROFILE_MEDIA",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "RATE_DB",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_CURATED_ALL_WRITERS_READY466",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_CURATED_SHARED_V466",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_CURATED_WRITER_SHADOW471",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_ENVIRONMENT",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_FOLLOW_AUTHORITY_LIFECYCLE_378",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_NOTIFICATION_INBOX_READ_ONLY_019",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_NOTIFICATION_RETENTION_013",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_NOTIFICATION_SCHEMA_READY_013",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_DO_BRIDGE_SECRET_600",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_DO_STANDALONE_600",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_AUTH_PROOF_547",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_BIND_544",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_BRIDGE_READY_607",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_CANARY_UID_574",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_ENDPOINT_539",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_ENROLL_HMAC_544",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_GENERAL_PREVIEW_653",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_HMAC_539",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_RECEIVER_VERIFIED_607",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_SOURCE_BOUNDARY_653",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_W2_PUSH_555",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PRIVATE_FINAL416_ENDPOINT",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PUBLICATION_R2_ONLY_READ_V1",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PUBLICATION_RELEASE431_ENDPOINT",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PUBLIC_FOLLOW_ENDPOINT_669",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PUBLIC_FOLLOW_READY_669",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PUBLIC_FOLLOW_SCOPE_669",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PUBLIC_FOLLOW_UNENROLLED_680",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_PUBLIC_RELEASE416_ENDPOINT",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_R2_CATALOG_V1",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "SORIDRAW_R2_HYBRID_READ_V1",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "TARGET_BASE",
+          "type": "inherit",
+          "version_id": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473"
+        },
+        {
+          "name": "EXPLORE_CATALOG_WRITER_103",
+          "type": "durable_object_namespace",
+          "namespace_id": "186f808d1e4c4dffb2320ff2ad737388"
+        }
+      ],
+      "originalModules": [
+        {
+          "name": "app605/owner-follow-auth-epoch-532.mjs",
+          "sha256": "16c5475d578e862bd24000e860188c24a9abf5d6412a027642345d2f8d920cac"
+        },
+        {
+          "name": "app605/owner-follow-commit-proof-557.mjs",
+          "sha256": "35cc3e1d667aa590f5b104964385705c86693fe5f7c110d287e2923b7509d508"
+        },
+        {
+          "name": "app605/owner-follow-http-539.mjs",
+          "sha256": "4fe5e77c7786b9acff289dc6dcecac105989f52aaabb67b83d22ff1255aaa8e9"
+        },
+        {
+          "name": "app605/owner-follow-outbox-529.mjs",
+          "sha256": "adfde3a8db099bbca7a2cf42f72ec94f5ea1be77ffc6992da878440cfac94631"
+        },
+        {
+          "name": "app605/owner-follow-postcommit-555.mjs",
+          "sha256": "1040400326f1e43d12e3a248616146cfa80c303d7e2a2711eaa2b24092db72df"
+        },
+        {
+          "name": "app605/owner-follow-qa-boundary-577.mjs",
+          "sha256": "d412949a70caaaa536cdc898ca32e1b438d0fe75d62707822beb7911bff87b40"
+        },
+        {
+          "name": "app605/owner-follow-service-601.mjs",
+          "sha256": "ab7b7e0a741bb4a4dce4e34b644f8d56a9130e9726b9807f206897631a8db2c5"
+        },
+        {
+          "name": "app605/public-follow-dual-ack-671.mjs",
+          "sha256": "60a5599cf4d3d3f294a47d41fc74d9325ae92c28911c867af7f313c9d131969b"
+        },
+        {
+          "name": "app605/public-follow-http-669.mjs",
+          "sha256": "64518224529c809b9ee46b3db97bec88e6722bab18f38010430f15c4763b7e77"
+        },
+        {
+          "name": "app605/public-follow-proven-pair-669.mjs",
+          "sha256": "71c9b2015b04939c7b3d30acbcf18df0c652c2d1207d258998871b195f61e6e1"
+        },
+        {
+          "name": "app607/owner-follow-current-auth-547.mjs",
+          "sha256": "e9c35433acfe67fddb1f2ad5b2fa39b800d8228dc4f51ff6017b4cbd72229354"
+        },
+        {
+          "name": "app607/owner-follow-enrollment-544.mjs",
+          "sha256": "8caaddafc2facf3bdd859db807062b4f4da33077213be7c3fddbfade650375c2"
+        },
+        {
+          "name": "app607/owner-follow-precommit-557.mjs",
+          "sha256": "e74be14adae93b20d33c1022d0799a6b84821b4561e77e4c6f2fa396c773574d"
+        },
+        {
+          "name": "owner-follow-entry-607.mjs",
+          "sha256": "94d96147c57d741362935b3742e5d582174c387d671a0eaa3e9c9cdf6a8f7b91"
+        },
+        {
+          "name": "preview-entry.mjs",
+          "sha256": "1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4"
+        }
+      ],
+      "candidateModules": [
+        {
+          "name": "app511/publication-commit-fence-103.mjs",
+          "sha256": "3d41b0b92f1750b33465b6b60018a21843fe1f48223ebff0c5233f8ba7a09746"
+        },
+        {
+          "name": "app511/publication-projection-receipt-103.mjs",
+          "sha256": "528a8395e6e89ec0b4356824916128337b2a1ee704d493d82dc3357bb5bce32d"
+        },
+        {
+          "name": "app511/publication-projection-recovery-103.mjs",
+          "sha256": "0c7c55c99922ed80ba907d893c11b1442a6fcb556438849171a9ba9673855d3a"
+        },
+        {
+          "name": "app511/publication-recovery-client-103.mjs",
+          "sha256": "3c6452c8fdd7efdd0d4e03c192c001e2dd59a7485531b3b5664b02bcd052575f"
+        },
+        {
+          "name": "app511/track-catalog-writer-103.mjs",
+          "sha256": "a4a811146a8aca9279685b7b67f60d01f627846ae53cc0660dcd95ca38a51c1e"
+        },
+        {
+          "name": "app605/owner-follow-auth-epoch-532.mjs",
+          "sha256": "16c5475d578e862bd24000e860188c24a9abf5d6412a027642345d2f8d920cac"
+        },
+        {
+          "name": "app605/owner-follow-commit-proof-557.mjs",
+          "sha256": "35cc3e1d667aa590f5b104964385705c86693fe5f7c110d287e2923b7509d508"
+        },
+        {
+          "name": "app605/owner-follow-http-539.mjs",
+          "sha256": "4fe5e77c7786b9acff289dc6dcecac105989f52aaabb67b83d22ff1255aaa8e9"
+        },
+        {
+          "name": "app605/owner-follow-outbox-529.mjs",
+          "sha256": "adfde3a8db099bbca7a2cf42f72ec94f5ea1be77ffc6992da878440cfac94631"
+        },
+        {
+          "name": "app605/owner-follow-postcommit-555.mjs",
+          "sha256": "1040400326f1e43d12e3a248616146cfa80c303d7e2a2711eaa2b24092db72df"
+        },
+        {
+          "name": "app605/owner-follow-qa-boundary-577.mjs",
+          "sha256": "d412949a70caaaa536cdc898ca32e1b438d0fe75d62707822beb7911bff87b40"
+        },
+        {
+          "name": "app605/owner-follow-service-601.mjs",
+          "sha256": "ab7b7e0a741bb4a4dce4e34b644f8d56a9130e9726b9807f206897631a8db2c5"
+        },
+        {
+          "name": "app605/public-follow-dual-ack-671.mjs",
+          "sha256": "60a5599cf4d3d3f294a47d41fc74d9325ae92c28911c867af7f313c9d131969b"
+        },
+        {
+          "name": "app605/public-follow-http-669.mjs",
+          "sha256": "64518224529c809b9ee46b3db97bec88e6722bab18f38010430f15c4763b7e77"
+        },
+        {
+          "name": "app605/public-follow-proven-pair-669.mjs",
+          "sha256": "71c9b2015b04939c7b3d30acbcf18df0c652c2d1207d258998871b195f61e6e1"
+        },
+        {
+          "name": "app607/owner-follow-current-auth-547.mjs",
+          "sha256": "e9c35433acfe67fddb1f2ad5b2fa39b800d8228dc4f51ff6017b4cbd72229354"
+        },
+        {
+          "name": "app607/owner-follow-enrollment-544.mjs",
+          "sha256": "8caaddafc2facf3bdd859db807062b4f4da33077213be7c3fddbfade650375c2"
+        },
+        {
+          "name": "app607/owner-follow-precommit-557.mjs",
+          "sha256": "e74be14adae93b20d33c1022d0799a6b84821b4561e77e4c6f2fa396c773574d"
+        },
+        {
+          "name": "owner-follow-entry-607.mjs",
+          "sha256": "94d96147c57d741362935b3742e5d582174c387d671a0eaa3e9c9cdf6a8f7b91"
+        },
+        {
+          "name": "preview-entry.mjs",
+          "sha256": "a906e00df4533f149f19cf1b56987a85fabae817e33f8c8882132a9b9d20592e"
+        }
+      ],
+      "schedules": [
+        "37 * * * *"
+      ],
+      "admission": "OFF",
+      "rollback": {
+        "previousVersion": "f9d0076b-e3b6-4743-b06f-a6ac4aa4f473",
+        "oldVersionAllowedOnlyBeforeAdmissionEverOpened": true,
+        "afterAdmission": "PARK_AND_RETAIN_COMPATIBLE_CODE_ALIAS_AND_JOURNALS",
+        "requiresOwnedActiveVersion": true
+      }
+    },
+    "production": {
+      "worker": "soridraw-explore-api",
+      "activeVersion": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32",
+      "entry": "entry.mjs",
+      "core": "production-main.mjs",
+      "compatibilityDate": "2026-08-28",
+      "compatibilityFlags": [],
+      "inheritedBindings": 32,
+      "proposedBindings": [
+        {
+          "name": "CURATED_PRODUCTION_CACHE_1521",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "DB",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "EXPLORE_LIKE_BATCH_SCHEDULER",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "EXPLORE_MIRROR_PREVIEW",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "EXPLORE_MIRROR_TEST",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "EXPLORE_MIRROR_TOKEN",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "LIKE_RATE_LIMITER",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "OWNER_FOLLOW_RESERVATION_SERVICE_600",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "PROFILE_MEDIA",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "RATE_DB",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "RELEASE_SHARED_LIKE_SCHEDULER",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_CURATED_ALL_WRITERS_READY466",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_CURATED_SHARED_V466",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_CURATED_WRITER_SHADOW471",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_ENVIRONMENT",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_FOLLOW_AUTHORITY_LIFECYCLE_378",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_NOTIFICATION_INBOX_READ_ONLY_019",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_NOTIFICATION_SCHEMA_READY_013",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_OWNER_DO_BRIDGE_SECRET_600",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_OWNER_DO_STANDALONE_600",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_BRIDGE_READY_607",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_PRODUCTION_797",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_RECEIVER_VERIFIED_607",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_OWNER_FOLLOW_W2_PUSH_555",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_PRIVATE_FINAL416_ENDPOINT",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_PUBLICATION_R2_ONLY_READ_V1",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_PUBLICATION_RELEASE431_ENDPOINT",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_PUBLIC_FOLLOW_UNENROLLED_680",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_PUBLIC_RELEASE416_ENDPOINT",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_R2_CATALOG_V1",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "SORIDRAW_R2_HYBRID_READ_V1",
+          "type": "inherit",
+          "version_id": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32"
+        },
+        {
+          "name": "EXPLORE_CATALOG_WRITER_103",
+          "type": "durable_object_namespace",
+          "namespace_id": "186f808d1e4c4dffb2320ff2ad737388"
+        }
+      ],
+      "originalModules": [
+        {
+          "name": "app605/owner-follow-auth-epoch-532.mjs",
+          "sha256": "16c5475d578e862bd24000e860188c24a9abf5d6412a027642345d2f8d920cac"
+        },
+        {
+          "name": "app605/owner-follow-commit-proof-557.mjs",
+          "sha256": "35cc3e1d667aa590f5b104964385705c86693fe5f7c110d287e2923b7509d508"
+        },
+        {
+          "name": "app605/owner-follow-http-539.mjs",
+          "sha256": "4fe5e77c7786b9acff289dc6dcecac105989f52aaabb67b83d22ff1255aaa8e9"
+        },
+        {
+          "name": "app605/owner-follow-outbox-529.mjs",
+          "sha256": "adfde3a8db099bbca7a2cf42f72ec94f5ea1be77ffc6992da878440cfac94631"
+        },
+        {
+          "name": "app605/owner-follow-postcommit-555.mjs",
+          "sha256": "1040400326f1e43d12e3a248616146cfa80c303d7e2a2711eaa2b24092db72df"
+        },
+        {
+          "name": "app605/owner-follow-qa-boundary-577.mjs",
+          "sha256": "d412949a70caaaa536cdc898ca32e1b438d0fe75d62707822beb7911bff87b40"
+        },
+        {
+          "name": "app605/owner-follow-service-601.mjs",
+          "sha256": "11eba83263755bd819778ce9085ce66681b9414915155209aad010c2c0eb02b7"
+        },
+        {
+          "name": "app605/public-follow-dual-ack-671.mjs",
+          "sha256": "60a5599cf4d3d3f294a47d41fc74d9325ae92c28911c867af7f313c9d131969b"
+        },
+        {
+          "name": "app605/public-follow-http-669.mjs",
+          "sha256": "64518224529c809b9ee46b3db97bec88e6722bab18f38010430f15c4763b7e77"
+        },
+        {
+          "name": "app605/public-follow-proven-pair-669.mjs",
+          "sha256": "71c9b2015b04939c7b3d30acbcf18df0c652c2d1207d258998871b195f61e6e1"
+        },
+        {
+          "name": "app607/owner-follow-precommit-557.mjs",
+          "sha256": "d20cd68063167a55e48bd55fd6564532376083d78fd9f948a8d627610f673095"
+        },
+        {
+          "name": "entry.mjs",
+          "sha256": "77a115467f34a80dfbe8b11aa9f186d561dddc7796035d4add96b9293f2749b1"
+        },
+        {
+          "name": "production-follow-797.mjs",
+          "sha256": "8c30881bad3f7cab96eca95a5d907041b5e33df3a3b30e025a762b8a63f9c160"
+        },
+        {
+          "name": "production-main.mjs",
+          "sha256": "6c67fce027f438d6e9b68a4e4ec22621c5fe19d94e408d6251c106360b7150e0"
+        },
+        {
+          "name": "release-shared-like-scheduler.mjs",
+          "sha256": "e6a8da734db817bfb127399a35ba6f3790cfef8c9b67a57b44ab6feb724ed23a"
+        }
+      ],
+      "candidateModules": [
+        {
+          "name": "app511/publication-commit-fence-103.mjs",
+          "sha256": "3d41b0b92f1750b33465b6b60018a21843fe1f48223ebff0c5233f8ba7a09746"
+        },
+        {
+          "name": "app511/publication-projection-receipt-103.mjs",
+          "sha256": "528a8395e6e89ec0b4356824916128337b2a1ee704d493d82dc3357bb5bce32d"
+        },
+        {
+          "name": "app511/publication-projection-recovery-103.mjs",
+          "sha256": "0c7c55c99922ed80ba907d893c11b1442a6fcb556438849171a9ba9673855d3a"
+        },
+        {
+          "name": "app511/publication-recovery-client-103.mjs",
+          "sha256": "e72f71ceacaa26b281e8a249656035f1d02d9afbb5ef942cb01ea0261d46d70b"
+        },
+        {
+          "name": "app511/track-catalog-writer-103.mjs",
+          "sha256": "a4a811146a8aca9279685b7b67f60d01f627846ae53cc0660dcd95ca38a51c1e"
+        },
+        {
+          "name": "app605/owner-follow-auth-epoch-532.mjs",
+          "sha256": "16c5475d578e862bd24000e860188c24a9abf5d6412a027642345d2f8d920cac"
+        },
+        {
+          "name": "app605/owner-follow-commit-proof-557.mjs",
+          "sha256": "35cc3e1d667aa590f5b104964385705c86693fe5f7c110d287e2923b7509d508"
+        },
+        {
+          "name": "app605/owner-follow-http-539.mjs",
+          "sha256": "4fe5e77c7786b9acff289dc6dcecac105989f52aaabb67b83d22ff1255aaa8e9"
+        },
+        {
+          "name": "app605/owner-follow-outbox-529.mjs",
+          "sha256": "adfde3a8db099bbca7a2cf42f72ec94f5ea1be77ffc6992da878440cfac94631"
+        },
+        {
+          "name": "app605/owner-follow-postcommit-555.mjs",
+          "sha256": "1040400326f1e43d12e3a248616146cfa80c303d7e2a2711eaa2b24092db72df"
+        },
+        {
+          "name": "app605/owner-follow-qa-boundary-577.mjs",
+          "sha256": "d412949a70caaaa536cdc898ca32e1b438d0fe75d62707822beb7911bff87b40"
+        },
+        {
+          "name": "app605/owner-follow-service-601.mjs",
+          "sha256": "11eba83263755bd819778ce9085ce66681b9414915155209aad010c2c0eb02b7"
+        },
+        {
+          "name": "app605/public-follow-dual-ack-671.mjs",
+          "sha256": "60a5599cf4d3d3f294a47d41fc74d9325ae92c28911c867af7f313c9d131969b"
+        },
+        {
+          "name": "app605/public-follow-http-669.mjs",
+          "sha256": "64518224529c809b9ee46b3db97bec88e6722bab18f38010430f15c4763b7e77"
+        },
+        {
+          "name": "app605/public-follow-proven-pair-669.mjs",
+          "sha256": "71c9b2015b04939c7b3d30acbcf18df0c652c2d1207d258998871b195f61e6e1"
+        },
+        {
+          "name": "app607/owner-follow-precommit-557.mjs",
+          "sha256": "d20cd68063167a55e48bd55fd6564532376083d78fd9f948a8d627610f673095"
+        },
+        {
+          "name": "entry.mjs",
+          "sha256": "77a115467f34a80dfbe8b11aa9f186d561dddc7796035d4add96b9293f2749b1"
+        },
+        {
+          "name": "production-follow-797.mjs",
+          "sha256": "8c30881bad3f7cab96eca95a5d907041b5e33df3a3b30e025a762b8a63f9c160"
+        },
+        {
+          "name": "production-main.mjs",
+          "sha256": "76738138b8330032a67fde38c3091da45de8fcbebb2f88567ecc878f842c0f43"
+        },
+        {
+          "name": "release-shared-like-scheduler.mjs",
+          "sha256": "411bfce0141978ff165defbe24d2f65a87932111dee7a1b82c6b604841adc258"
+        }
+      ],
+      "schedules": [],
+      "admission": "OFF",
+      "rollback": {
+        "previousVersion": "b19828b2-e6d4-4b70-8b5b-2afe2bccfc32",
+        "oldVersionAllowedOnlyBeforeAdmissionEverOpened": true,
+        "afterAdmission": "PARK_AND_RETAIN_COMPATIBLE_CODE_ALIAS_AND_JOURNALS",
+        "requiresOwnedActiveVersion": true
+      }
+    },
+    "mode": "PREPARATION_ONLY",
+    "approval": null,
+    "releaseAllowed": false,
+    "hardHolds": [
+      "INDEPENDENT_REVIEW",
+      "EXACT_RUNTIME_COMPATIBILITY",
+      "ALL_WRITERS_AND_IN_FLIGHT_DRAIN",
+      "POST_ADMISSION_COMPATIBLE_ROLLBACK",
+      "DIRECTOR_EXACT_APPROVAL"
+    ],
+    "activationOrder": [
+      "STAGE_COMPATIBLE_OFF_BOTH",
+      "VERIFY_EXACT_MODULES_BINDINGS_AND_RUNTIME",
+      "VERIFY_WRITER_CLOSURE_AND_DRAIN",
+      "SEPARATE_APPROVED_ADMISSION",
+      "HOSTING_ONLY_AFTER_BACKEND_READY"
+    ],
+    "receiverSourceBlob": "d2db99b58b10cbf6ae30a4ea57a224961286b1fe"
+  },
+  "digest": "500ade02d88a232f5668c0368a12e3b772b41ff9ae3faa197f248e894a1a9cd4"
+}

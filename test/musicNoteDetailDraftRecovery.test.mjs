@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -12,6 +13,8 @@ const transpile = (code) => ts.transpileModule(code, {
 function extractFunction(page, name) {
   const start = page.indexOf(`  const ${name} =`);
   assert.notEqual(start, -1, name);
+  const lineEnd = page.indexOf('\n', start);
+  if (page.slice(start, lineEnd).endsWith(';')) return page.slice(start, lineEnd);
   const end = page.indexOf('\n  };', start);
   assert.notEqual(end, -1, name);
   return page.slice(start, end + '\n  };'.length);
@@ -19,14 +22,15 @@ function extractFunction(page, name) {
 
 function createDraftStorage() {
   const records = new Map();
+  const keyFor = (key) => JSON.stringify(key);
   const database = {
     transaction() {
       const transaction = {
         objectStore: () => ({
-          get: (key) => request(() => records.get(key)),
+          get: (key) => request(() => records.get(keyFor(key))),
           getAll: () => request(() => [...records.values()]),
-          put: (record) => request(() => records.set(record.key, record)),
-          delete: (key) => records.delete(key),
+          put: (record) => request(() => { records.set(keyFor(record.key), structuredClone(record)); }),
+          delete: (key) => request(() => records.delete(keyFor(key))),
         }),
       };
       function request(value) {
@@ -34,10 +38,11 @@ function createDraftStorage() {
         queueMicrotask(() => {
           result.result = structuredClone(value());
           result.onsuccess?.();
-          transaction.oncomplete?.();
         });
         return result;
       }
+      // IndexedDB completes after the request callbacks and their continuations.
+      setImmediate(() => transaction.oncomplete?.());
       return transaction;
     },
   };
@@ -49,7 +54,10 @@ function createDraftStorage() {
     },
   };
   const exports = {};
-  runInNewContext(transpile(source('src/lib/musicNoteDetailDraft.ts')), { exports, indexedDB });
+  runInNewContext(transpile(source('src/lib/musicNoteGuardedDraft.ts')), {
+    exports, indexedDB, crypto: { randomUUID },
+    navigator: { locks: { request: async (_key, _options, work) => work() } },
+  });
   return exports;
 }
 
@@ -60,7 +68,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   await drafts.writeMusicNoteDetailDraft(user.uid, song.id, 100, {
     prompt: 'already saved',
     lyrics: { korean: 'edited' },
-  }, 101);
+  });
 
   const writes = [];
   const exports = {};
@@ -69,6 +77,9 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   const page = source('src/pages/FavoritesPage.tsx');
   const names = [
     'pruneFavoriteDetailPatchAgainstBaseline',
+    'draftConflictKey',
+    'markDetailDraftStorageConflict',
+    'requireDraftRefreshAfterMissing',
     'openFavoriteDetail',
     'flushFavoriteDetailPendingPatch',
     'flushAllMusicNoteLocalChangesForPageExit',
@@ -82,9 +93,20 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     console,
     favoriteDetailOpenRequestRef: { current: 0 },
     favoriteDetailServerBaselineRef: emptyRef(),
-    favoriteDetailPendingPatchRef: emptyRef(),
-    favoriteDetailDraftPersistInFlightRef: emptyRef(),
-    favoriteDetailFlushInFlightRef: emptyRef(),
+    favoriteDetailPendingPatchRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailDraftPersistInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailFlushInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    detailDraftStorageConflictsRef: { current: new Set() },
+    detailDraftRefreshNeededRef: { current: new Set() },
+    noteLyricEditorRef: emptyRef(),
+    noteLyricRemotePendingRef: emptyRef(),
+    noteLyricConflictRef: emptyRef(),
+    showFavoriteToast: noop,
+    setNoteLyricPicker: noop,
+    refreshExploreMusicNotePublicationContent428AfterSettlement: (_uid, _id, _attempt, needed, ack) => {
+      assert.equal(needed, false, 'legacy draft should not create a publication obligation');
+      drafts.requireMusicNoteDraftStored(ack);
+    },
     popupOpenedSongIdRef: emptyRef(),
     activeFavoriteEditorSongIdRef: emptyRef(),
     favoriteEditorReadySongIdRef: emptyRef(),
@@ -92,7 +114,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     isSharedMusicNoteItem: () => false,
     isMusicNoteCardStateDirty: () => false,
     hydrateCatalogFavorite: async (value) => value,
-    getFavoriteDocumentId: (value) => value.id,
+    getFavoriteDocumentId: (value) => value?.id ?? '',
     getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs,
     mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
     normalizeFavoritePromptForDisplay: String,
@@ -100,8 +122,6 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     setSelectedSong: noop,
     setIsFavoriteDetailOpening: noop,
     setFavoriteDetailSaveStatus: noop,
-    clearFavoriteDetailFlushTimer: noop,
-    scheduleFavoriteDetailFlush: noop,
     rememberMusicNoteMediaPreview: noop,
     syncFavoriteSunoCardMedia: noop,
     patchMusicNoteDetailCache: noop,
@@ -111,7 +131,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   });
 
   await exports.openFavoriteDetail(song);
-  await exports.flushFavoriteDetailPendingPatch('manual');
+  await exports.flushFavoriteDetailPendingPatch('manual', song.id);
   assert.deepEqual(writes, [{ id: song.id, updates: { lyrics: { korean: 'edited' } } }]);
 
   song.prompt = 'changed on another device';
@@ -131,7 +151,9 @@ test('list refresh cannot turn hydrated detail back into a catalog summary', () 
     let result;
     runInNewContext(transpile(updater), {
       latestSong,
-      favoriteDetailPendingPatchRef: { current: null },
+      favoriteDetailPendingPatchRef: { current: { get: () => undefined } },
+      user: { uid: 'account' },
+      getFavoriteDocumentId: (song) => song.id,
       setSelectedSong: update => { result = update(prev); },
     });
     return result;
@@ -142,4 +164,52 @@ test('list refresh cannot turn hydrated detail back into a catalog summary', () 
   assert.equal(apply(hydrated, summary).prompt, 'original');
   assert.equal(apply(summary, summary).__catalogSummary, true);
   assert.equal(apply(summary, hydrated).__catalogSummary, false);
+});
+
+test('guarded lyrics never settle a different account or song and cannot replay after an uncertain save', async () => {
+  const drafts = createDraftStorage();
+  const lyric = { lyrics: { korean: 'draft' }, lyricGenerationHistoryV1: { ko: { entries: [] } } };
+  await drafts.writeMusicNoteDetailDraft('owner', 'song-a', 100, { noteMemo: 'legacy' });
+  const legacy = await drafts.readMusicNoteDetailDraft('owner', 'song-a');
+  const updates = { ...legacy.updates, ...lyric };
+  assert.equal(await drafts.writeMusicNoteDetailDraft('owner', 'song-a', 100, updates, 'server baseline', legacy), 'stored');
+  await drafts.writeMusicNoteDetailDraft('owner', 'song-b', 200, { lyrics: { english: 'another song' } }, 'other baseline');
+  assert.equal(await drafts.readMusicNoteDetailDraft('other-account', 'song-a'), null);
+  const stored = await drafts.readMusicNoteDetailDraft('owner', 'song-a');
+  assert.equal(stored.lyricExpectedFingerprint, 'server baseline');
+  assert.equal(stored.updates.noteMemo, 'legacy');
+
+  const attempt = await drafts.beginMusicNoteDraftSettlement('owner', 'song-a', stored, updates);
+  await assert.rejects(drafts.requireCurrentMusicNoteDraft('owner', 'song-a', stored), /draft-storage-conflict/);
+  assert.equal((await drafts.readMusicNoteDetailDraft('owner', 'song-b')).updates.lyrics.english, 'another song');
+  assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement('owner', 'song-a', attempt), 'stored');
+  assert.equal((await drafts.readMusicNoteDetailDraft('owner', 'song-a')).storageConflict, true, 'pending Explore receipt stays visible');
+  assert.equal(await drafts.cleanupMusicNoteDraftSettlement('owner', 'song-a', attempt), 'stale');
+  assert.equal(await drafts.beginMusicNoteDraftPublication('owner', 'song-a', attempt), 'stored');
+  assert.equal(await drafts.confirmMusicNoteDraftPublication('owner', 'song-a', attempt), 'stored');
+  assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement('owner', 'song-a', attempt, 'ack', true), 'stored');
+  assert.equal(await drafts.cleanupMusicNoteDraftSettlement('owner', 'song-a', attempt), 'cleared');
+  assert.equal(await drafts.readMusicNoteDetailDraft('owner', 'song-a'), null);
+});
+
+test('adding a foreign language archives the previous version and navigation stays local', () => {
+  const lyrics = {};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')), { exports: lyrics, TextEncoder });
+  const original = { lyrics: { korean: 'Korean baseline', english: 'English baseline' },
+    koreanTitle: 'Korean title', englishTitle: 'English title', appliedKeywords: { lyricLanguages: ['ko', 'en'] } };
+  const next = { id: 'foreign-ja', at: 101, lang: 'ja', text: 'Japanese version', title: 'Japanese title' };
+  const patch = lyrics.buildMusicNoteLyricVersionPatch(original, 'english', next);
+  const saved = { ...original, ...patch };
+  const lane = saved.lyricGenerationHistoryV1.foreign;
+  const current = lyrics.musicNoteLyricSlots(saved).english;
+  const view = lyrics.resolveRecentLyricLocalView(lane, current);
+  const previous = lyrics.resolveRecentLyricLocalView(lane, current, lyrics.stepRecentLyricLocalView(view, 'prev').cursor);
+  assert.equal(current.lang, 'ja');
+  assert.equal(previous.entry.lang, 'en');
+  assert.equal(previous.entry.text, 'English baseline');
+  assert.equal(lyrics.stepRecentLyricLocalView(previous, 'next').cursor, null);
+  assert.equal(lane.selectedId, next.id);
+  assert.equal(saved.lyrics.korean, original.lyrics.korean);
+  assert.equal(original.lyrics.english, 'English baseline');
+  assert.notEqual(lyrics.musicNoteLyricFingerprint(original), lyrics.musicNoteLyricFingerprint(saved));
 });

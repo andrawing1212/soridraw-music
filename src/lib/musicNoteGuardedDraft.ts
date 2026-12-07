@@ -88,8 +88,9 @@ const withRejectionProof=(receipt?:MusicNoteDraftSettlement):MusicNoteDraftSettl
 const removeProjectionProof=(uid:string,sourceId:string,attemptId:string)=>{
   try{const key=projectionProofKey(uid,sourceId);if(localStorage.getItem(key)===attemptId)localStorage.removeItem(key);}catch{/* exact old attempt cannot authorize a new one */}
 };
-export const musicNoteDraftNeedsPublication=(updates:Record<string,any>):boolean=>
-  ['title','displayGenre','koreanTitle','englishTitle','lyrics','prompt','appliedKeywords'].some(key=>Object.prototype.hasOwnProperty.call(updates||{},key));
+export const musicNoteDraftNeedsPublication = (draft: DraftSnapshot): boolean =>
+  draft.lyricExpectedFingerprint !== undefined &&
+  ['lyrics', 'koreanTitle', 'englishTitle', 'appliedKeywords'].some(key => Object.hasOwn(draft.updates, key));
 const isGuarded = (draft?: DraftSnapshot): boolean => draft?.lyricExpectedFingerprint !== undefined;
 
 const clean = (value: any, depth = 0): any => {
@@ -205,7 +206,7 @@ const loadPair = async (store: IDBObjectStore, uid: string, sourceId: string): P
 };
 const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.migrationFailed || (pair.settlement && (pair.settlement.state!=='settled'||pair.settlement.publicationPending)) || (pair.guarded && (pair.legacy || pair.guarded.conflicts.length)));
 const visibleDraft = (pair: DraftPair): MusicNoteDetailPendingDraft | null => {
-  const draft = pair.guarded?.draft || pair.legacy || (pair.settlement&&pair.settlement.state!=='settled'?pair.settlement.snapshot:undefined);
+  const draft = pair.guarded?.draft || pair.legacy || (pair.settlement && (pair.settlement.state !== 'settled' || pair.settlement.publicationPending) ? pair.settlement.snapshot : undefined);
   return draft ? { ...draft, ...(pairHasConflict(pair) ? { storageConflict: true as const } : {}) } : null;
 };
 
@@ -328,7 +329,7 @@ export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,e
     const pair=await loadPair(store,uid,sourceId);
     const current=pair.guarded?.draft||pair.legacy;
     if(pairHasConflict(pair)||!current||!sameMusicNoteDraft(current,expected))return 'conflict';
-    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,state:'sending',publicationPending:musicNoteDraftNeedsPublication(sentUpdates),snapshot:current,sentUpdates:clean(sentUpdates)};
+    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,state:'sending',publicationPending:musicNoteDraftNeedsPublication({...current, updates: sentUpdates}),snapshot:current,sentUpdates:clean(sentUpdates)};
     store.put(settlement);
     store.delete(pair.guarded?.key||current.key);
     return 'stored';

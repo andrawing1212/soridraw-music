@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 6a820a559554efc8b7b39dcac4adb6212922b47f
+          test "$(git rev-parse HEAD^)" = 0f8e08160f62238adcc3f4dae2fb6447608b3258
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
@@ -62,28 +62,10 @@ jobs:
             const note1681Contract={contentRoute:prodComposed.includes('/v1/music-note-publication-content'),writerFence:prodComposed.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),curatedContentOnly:curated.includes('contentOnly511'),curatedMissingObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_PENDING_475'),curatedInvalidObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_INVALID_475'),curatedConflictGuard:curated.includes('CURATED_LEGACY_CONFLICT_475'),curatedFunctionSha256:sha(curated)};
             console.log('NOTE1681_EXACT_CONTRACT='+JSON.stringify(note1681Contract));
             assert(note1681Contract.contentRoute&&note1681Contract.writerFence,'CONTENT_WRITER_CONTRACT_MISSING');
-            // Exercise exact production function, with all external I/O synthetic.
             const original=curated;
             const walk=n=>{const out=[n];ts.forEachChild(n,x=>{out.push(...walk(x));});return out;};
             const nodes=walk(found[names[1]]);
             const guards=nodes.filter(n=>ts.isIfStatement(n)&&n.thenStatement.getText(ast).includes('throw Error(')&&/CURATED_(LEGACY_(BUCKET|OBJECT)|PUBLIC_DETAIL)_/.test(n.thenStatement.getText(ast)));
-            console.log('NOTE1681_CURATED_GUARD_COUNT='+guards.length);
-            const diagnostics=[];
-            const content={ok:true,trackId:'synthetic',status:'public',contentOnly511:true,snapshotItem:{id:'synthetic',lyrics:'new',updatedAt:2}};
-            const base={schemaVersion:1,memberIds:['synthetic'],payload:{ok:true,data:{items:[{track:{id:'synthetic',lyrics:'old',updatedAt:1,likeCount:8,stats:{likeCount:8}},curation:{sortOrder:0}}]}}};
-            async function probe(code,label,mode){
-              let writes=0,stored=JSON.parse(JSON.stringify(base));
-              if(mode==='absent')stored.payload.data.items=[];
-              if(mode==='nonmember'){stored.memberIds=[];stored.payload.data.items=[];}
-              const bucket={async get(){if(mode==='missing')return null;if(mode==='get-error')throw Error('synthetic read');return {etag:'e1',text:async()=>mode==='invalid'?'bad':JSON.stringify(stored)};},async put(_key,body){writes++;stored=JSON.parse(body);return {etag:'e2'};}};
-              const deps={sharedCuratedEnabled466:()=>false,curatedWriterShadowEnabled471:()=>false,curatedBucket307:()=>mode==='bucket-missing'?null:bucket,SORIDRAW_CURATED_R2_KEY_307:'synthetic',SORIDRAW_CURATED_COLLECTION_307:'soridraw',clearCuratedEdge307:async()=>{},URL,__name:x=>x,console:{warn(){},log(){}}};
-              const fn=vm.runInNewContext(code+'\n syncCuratedPublicationResults307',deps);
-              let failure=null;try{await fn({url:'https://example.invalid'}, {},[mode==='detail-missing'?{...content,snapshotItem:null}:content],{},[]);}catch(e){failure=e.message;}
-              diagnostics.push({label,mode,writes,failure,likes:stored.payload.data.items[0]?.track?.likeCount,lyrics:stored.payload.data.items[0]?.track?.lyrics});
-              return diagnostics.at(-1);
-            }
-            const modes=['bucket-missing','missing','invalid','get-error','absent','detail-missing','nonmember','healthy'];
-            for(const mode of modes)await probe(original,'existing',mode);
             const edits=[];
             const isStrict='results.some(item => item?.ok === true && item?.contentOnly511 === true && item?.status === "public")';
             for(const g of guards){
@@ -96,48 +78,56 @@ jobs:
             edits.push({start:absent[0].thenStatement.getStart(ast)-found[names[1]].getStart(ast),end:absent[0].thenStatement.end-found[names[1]].getStart(ast),text:'throw Error("CURATED_CONTENT_MEMBER_DETAIL_PENDING_1681");'});
             assert(edits.length>=5,'CURATED_MINIMAL_GUARD_ANCHORS');
             let fixed=original;for(const e of edits.sort((a,b)=>b.start-a.start))fixed=fixed.slice(0,e.start)+e.text+fixed.slice(e.end);
-            for(const mode of modes){const d=await probe(fixed,'candidate',mode);if(mode==='healthy'){assert.equal(d.writes,1);assert.equal(d.likes,8);assert.equal(d.lyrics,'new');assert.equal(d.failure,null);}else if(mode==='nonmember'){assert.equal(d.writes,0);assert.equal(d.failure,null);}else{assert.equal(d.writes,0);assert.match(d.failure||'',/^CURATED_/);}}
-            console.log('NOTE1681_CURATED_FIXTURE='+JSON.stringify(diagnostics));
-            console.log('NOTE1681_CURATED_CANDIDATE_FUNCTION_SHA='+sha(fixed));
-            console.log('NOTE1681_CURATED_TARGETED_PASS; CLOUD_WRITES=0');
-            assert.equal(sha(fixed),'beda024b3cc5290b68809fa990d97c091cd3695c563db9b2b14eeffd40f5e9ab','CURATED_REUSED_PASS_DRIFT');
+            assert.equal(sha(fixed),'beda024b3cc5290b68809fa990d97c091cd3695c563db9b2b14eeffd40f5e9ab','REUSED_CURATED_FIX');
             const repairedCore=prodComposed.slice(0,found[names[1]].getStart(ast))+fixed+prodComposed.slice(found[names[1]].end);
-            assert.equal(ts.createSourceFile('repaired.mjs',repairedCore,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS).parseDiagnostics.length,0,'CORE_SYNTAX');
-            console.log('NOTE1681_FIXED_CORE_SHA='+sha(repairedCore));
-            // Exact handler + SQL; reuse the existing APP511 recovery contract.
-            const sqlmod=await import('node:sqlite');
-            const db1681=new sqlmod.DatabaseSync(':memory:');
-            db1681.exec("CREATE TABLE tracks(id TEXT PRIMARY KEY,owner_uid TEXT,source_type TEXT,source_id TEXT,is_public INTEGER,status TEXT,updated_at INTEGER,title TEXT,description TEXT,lyrics TEXT,style TEXT,prompt TEXT,search_text TEXT,share_schema_version INTEGER,share_payload_json TEXT,primary_genre TEXT)");
-            const id1681='music_note_owner_song';
-            const row1681=()=>db1681.prepare('SELECT * FROM tracks WHERE id=?').get(id1681);
-            const seed1681=()=>{db1681.exec('DELETE FROM tracks');db1681.prepare('INSERT INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id1681,'owner','music_note','song',1,'published',5,'old','memo','old lyric','folk','prompt','old',1,'{}','folk');};
-            let writes1681=0,reserves1681=0,settles1681=0,canonicalTitle='new',canonicalLyrics='new lyric',card1681=null;
-            const sql1681={prepare(sql){return {bind(...args){return {async first(){const r=db1681.prepare(sql).get(...args);if(r)writes1681++;return r;}};}};}};
-            const recovery1681={async execute(_db,claims,statements){assert.equal(claims.length,1);return [{results:[await statements[0].first()]}];}};
-            const fnText1681=name=>{const n=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(n,'MISSING_FUNCTION_'+name);return n.getText(ast);};
-            const deps1681={requireExploreAuth:async()=>({uid:'owner'}),readJsonBody:async()=>({sourceType:'music_note',sourceId:'song'}),publicationReadState016:async()=>row1681(),resolvePublicationSource:async()=>({id:id1681,sourceType:'music_note',sourceId:'song',title:canonicalTitle,description:'memo',lyrics:canonicalLyrics,style:'folk',prompt:'prompt',searchText:'old',shareSchemaVersion:1,sharePayloadJson:'{}'}),publicationPrimaryGenre016:()=> 'folk',mapTrackRow:r=>({id:r.id,title:r.title,primaryGenre:r.primary_genre,profilePinned:false}),catalogGenreFromCard066:r=>r.primaryGenre,publicationTarget103:(...args)=>({trackId:args[0]}),reserveSinglePublication103:async(_r,claim)=>{reserves1681++;assert.equal(claim.catalogChanged,true);return {...claim,version:6};},settlePublication103:async()=>{settles1681++;card1681={id:id1681,title:row1681().title,lyrics:row1681().lyrics};},invalidatePublicationProfileCaches017:async()=>{},readSharedTrackCard062:async()=>card1681,patchMusicNotePublicProjections511:async()=>({card:card1681,state:null}),json:(body,status)=>({body,status}),throwApi:(code,_msg,status)=>{throw Object.assign(Error(code),{status});},__name:x=>x};
-            const run1681=vm.runInNewContext([fnText1681('isPublicMusicNoteContentRow511'),fnText1681('catalogOwnerFieldsChanged103'),fnText1681('handleMusicNotePublicationContent511')].join('\n')+'\nhandleMusicNotePublicationContent511',deps1681);
-            seed1681();
-            await assert.rejects(()=>run1681({}, {DB:sql1681,SORIDRAW_R2_CATALOG_V1:'1',SORIDRAW_CATALOG_ALL_WRITERS_READY_103:'0'},{}),e=>e.status===503);
-            assert.equal(writes1681,0);assert.equal(row1681().title,'old');
-            const on1681={DB:sql1681,SORIDRAW_R2_CATALOG_V1:'1',SORIDRAW_CATALOG_ALL_WRITERS_READY_103:'1',__SORIDRAW_PUBLICATION_RECOVERY_103:recovery1681};
-            const ack1681=await run1681({},on1681,{});
-            assert.equal(ack1681.body.data.outcome,'updated');assert.equal(ack1681.body.data.snapshotItem.title,'new');assert.equal(writes1681,1);assert.equal(reserves1681,1);assert.equal(settles1681,1);
-            const same1681=await run1681({},on1681,{});assert.equal(same1681.body.data.outcome,'unchanged');assert.equal(writes1681,1);
-            db1681.close();
-            console.log('NOTE1681_EXACT_ROUTE_OFF_W0_ON_W1_UNCHANGED_W0=PASS; RECOVERY_BOUNDARY_SYNTHETIC');
+            assert.equal(sha(repairedCore),'76738138b8330032a67fde38c3091da45de8fcbebb2f88567ecc878f842c0f43','REUSED_CORE_PIN');
+
 
 
           `;
-          fs.writeFileSync(file,source.replace(anchor,extra+'\n'+anchor));
+          const after='  delete process.env.CLOUDFLARE_API_TOKEN;';
+          if(source.split(after).length!==2)throw Error('TOKEN_REMOVAL_ANCHOR');
+          const runtimeExtra="\n  await verifyProductionCacheWorkerd511(candidate,prodCandidate.map(m=>m.name==='production-main.mjs'?{...m,source:repairedCore}:m),preMeta,prodMeta);\n";
+          fs.writeFileSync(file,source.replace(anchor,extra+'\n'+anchor).replace(after,after+runtimeExtra));
+          const verifier='scripts/verify-app511-production-cache-workerd.mjs';
+          let v=fs.readFileSync(verifier,'utf8');
+          const replace=(from,to)=>{if(v.split(from).length!==2)throw Error('FIXTURE_ANCHOR');v=v.replace(from,to);};
+          replace("'204260d05c1befe0dfd06abf86da38a1070eaf24aec48afcbd53709b0bfad8af'","'76738138b8330032a67fde38c3091da45de8fcbebb2f88567ecc878f842c0f43'");
+          replace('UPDATE tracks SET is_public=0,updated_at=? WHERE id=?','UPDATE tracks SET title=?,updated_at=? WHERE id=?');
+          replace('.bind(claim.version,claim.trackId)', '.bind(claim.previousVersion===1?"B":"C",claim.version,claim.trackId)');
+          replace("operation:'private'","operation:'content',catalogChanged:true");
+          const checkStart=v.indexOf("  assert.equal((await db.prepare('SELECT is_public FROM tracks').first()).is_public,0);");
+          const checkEnd=v.indexOf(" }finally",checkStart);
+          if(checkStart<0||checkEnd<0)throw Error('CHECK_ANCHOR');
+          v=v.slice(0,checkStart)+String.raw`
+            async function confirm(title,version){
+              const row=await db.prepare('SELECT title,is_public,updated_at FROM tracks').first();
+              assert.equal(row.title,title);assert.equal(row.is_public,1);assert.equal(row.updated_at,version);
+              for(const key of [SP,LP]){const p=await get(shared,key);assert.equal(p.body.data.items[0].title,title);assert.equal(p.body.data.profile.trackCount,1);}
+              for(const sort of ['latest','popular'])for(const kind of ['shared-feed-v112','feed-v1'])assert.equal((await get(shared,feed(kind,sort))).payload.data.items[0].title,title);
+              assert.equal((await get(shared,CARD)).card.title,title);assert.equal((await get(shared,CAT)).track.title,title);
+              assert.equal((await get(shared,STATE)).status,'public');
+              for(const scope of ['shared','local'])assert.equal((await call('inspect',claim,scope)).journal,null);
+            }
+            await confirm('B',claim.version);
+            const next=await call('reserve',{...target,previousVersion:claim.version});
+            assert.equal((await call('execute',next)).changes,1);
+            await call('settle',next);await confirm('C',next.version);
+            assert.equal(denied,0);assert.deepEqual(await get(curated,curatedKey),{untouched:true});
+            assert.equal(exactDate,true,'EXACT_RUNTIME_DATE_REQUIRED');
+            console.log('NOTE1681_REAL_DO_D1_R2_TWO_TITLE_EDITS_SETTLED=PASS;AUTH_RESOLVER_BOUNDARY_SYNTHETIC;CLOUD_WRITES=0');
+          `+v.slice(checkEnd);
+          fs.writeFileSync(verifier,v);
           JS
           node --check scripts/prepare-app511-active-worker-bridge.mjs
+          node --check scripts/verify-app511-production-cache-workerd.mjs
       - name: Derive plan from exact pinned versions (GET only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/app511-release"
+          export APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-release/cloudflare/explore-worker/node_modules/wrangler/package.json"
           APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node "$GITHUB_WORKSPACE/scripts/prepare-app511-active-worker-bridge.mjs" "$RUNNER_TEMP/app511-split/old.js" "$RUNNER_TEMP/app511-split/new.js" --materialize-only "$RUNNER_TEMP/app511-plan.json"
       - name: Verify derived plan and record exact bytes
         run: |

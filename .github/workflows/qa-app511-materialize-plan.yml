@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = aa76ce095b19b462bfebf4088c1d6f0ed15ff4b7
+          test "$(git rev-parse HEAD^)" = b81f167ac4200287b1fc490e1e1598c0aed914c8
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe

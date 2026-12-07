@@ -167,5 +167,44 @@ client20261202.invalidate();
 releaseManaged();
 await rejectedAfterRemoval;
 assert.equal(client20261202.read(),null,'old manager response cannot refill invalidated public cache');
+// #1554: another account's warm manager cache survives the acting account's
+// mutation invalidation. It cannot seed an absent public cache without revision proof.
+deferManaged=null;
+const otherManager={uid:'other-fixture',getIdToken:async()=> 'fixture'};
+await client20261202.manage(otherManager,true);
+client20261202.invalidate();
+revision20261202='r6'; rows20261202=[];
+const beforeOther=requests20261202.length;
+assert.equal((await client20261202.manage(otherManager,false)).length,0,'removed song must not return from other manager cache');
+assert.equal(client20261202.read().revision,'r6');
+assert.equal(client20261202.read().items.length,0);
+assert.equal(requests20261202.length-beforeOther,2,'missing public authority needs revision and changed body only');
+const beforeWarmOther=requests20261202.length;
+await client20261202.manage(otherManager,false);
+assert.equal(requests20261202.length,beforeWarmOther,'matching warm public/manager revision still R0');
+client20261202.invalidate();
+const beforeSameOther=requests20261202.length;
+await client20261202.manage(otherManager,false);
+assert.equal(client20261202.read().revision,'r6');
+assert.equal(requests20261202.length-beforeSameOther,1,'confirmed unchanged revision needs no list GET');
+client20261202.invalidate();
+failRevision20261202=true;
+await assert.rejects(client20261202.manage(otherManager,false),/unavailable/);
+assert.equal(client20261202.read(),null,'unconfirmed manager cache cannot repopulate public membership');
+failRevision20261202=false;
+// A late authenticated list may not paint over a newer public snapshot either.
+revision20261202='r7'; rows20261202=[{id:'late',title:'Late',likeCount:1}];
+deferManaged=new Promise(resolve=>{releaseManaged=resolve;});
+const lateOther=client20261202.manage(otherManager,true);
+const lateRejected=assert.rejects(lateOther,/superseded/);
+await new Promise(resolve=>setImmediate(resolve));
+client20261202.write([{id:'current',title:'Current',likeCount:2}],'r8',now20261202+1);
+releaseManaged();
+await lateRejected;
+assert.equal(client20261202.read().revision,'r8');
+assert.equal(client20261202.read().items[0].id,'current');
+deferManaged=null;
+console.log('APP1554_OTHER_MANAGER_CACHE_REQUIRES_PUBLIC_REVISION_AUTHORITY=PASS');
+
 assert.doesNotMatch(source,/setInterval\(/);
 console.log('APP1521_VISIBLE_CURATED_ENTRY_RESUME_DEDUPE_STALE_BODY_AND_MANAGER_REVISION=PASS');

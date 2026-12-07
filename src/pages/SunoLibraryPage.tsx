@@ -1274,6 +1274,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const libraryLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const libraryLongPressStartPointRef = useRef<{ x: number; y: number } | null>(null);
   const libraryCardClickStartPointRef = useRef<{ x: number; y: number } | null>(null);
+  const libraryLastTouchAtRef = useRef(0);
   const libraryLongPressTriggeredRef = useRef(false);
   const librarySuppressNextCardClickRef = useRef(false);
   const librarySuppressNextCardClickKeyRef = useRef<string | null>(null);
@@ -4279,6 +4280,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
 
   const handleLibraryCardLongPressStart = (event: any, selection: MultiSelectedTrack) => {
+    if ('touches' in event) libraryLastTouchAtRef.current = Date.now();
     clearLibraryLongPressTimer();
     if (typeof event?.button === 'number' && event.button !== 0) return;
     if (multiSelectMode) return;
@@ -4348,7 +4350,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const touchGenerated = native.sourceCapabilities?.firesTouchEvents === true || native.pointerType === 'touch';
     const alreadyEntered = libraryLongPressTriggeredRef.current || librarySuppressNextCardClickRef.current;
     const pendingLongPress = libraryLongPressTimerRef.current !== null;
-    if (!touchGenerated && !alreadyEntered && !pendingLongPress) return false;
+    const mouseGenerated = !touchGenerated && (native.pointerType === 'mouse' || native.sourceCapabilities?.firesTouchEvents === false);
+    const recentTouch = libraryLastTouchAtRef.current > 0 && Date.now() - libraryLastTouchAtRef.current < 1500;
+    // Unconsumed mouse drag click guards are not evidence of a touch gesture.
+    if (!touchGenerated && (mouseGenerated || !recentTouch || (!alreadyEntered && !pendingLongPress))) return false;
 
     // Some devices dispatch contextmenu before the long-press timer callback.
     // Complete the intended selection, never open the bulk more-menu.

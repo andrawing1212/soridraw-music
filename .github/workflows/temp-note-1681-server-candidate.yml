@@ -1,0 +1,58 @@
+name: NOTE 1681 production content-only candidate QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/temp-note-1681-server-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: ${{ github.repository_id == '1188157610' && github.event.pull_request.number == 1681 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: GET exact active production modules only
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/soridraw-1681-source"
+          mkdir -p "$SRC"
+          SRC="$SRC" node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto');
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token) throw Error('existing Cloudflare credential unavailable');
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45', worker='soridraw-explore-api';
+          const expectedVersion='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
+          const expected={'entry.mjs':'77a115467f34a80dfbe8b11aa9f186d561dddc7796035d4add96b9293f2749b1','production-main.mjs':'6c67fce027f438d6e9b68a4e4ec22621c5fe19d94e408d6251c106360b7150e0'};
+          const base='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers';
+          const headers={Authorization:'Bearer '+token,Accept:'application/json'};
+          async function get(path){const r=await fetch(base+path,{method:'GET',headers,redirect:'error'});if(!r.ok)throw Error('Cloudflare GET '+r.status);const body=await r.json();if(body.success===false)throw Error('Cloudflare GET rejected');return body.result;}
+          async function pin(){const d=await get('/scripts/'+worker+'/deployments');const versions=(d.deployments||d)[0]?.versions;if(versions?.length!==1||Number(versions[0].percentage)!==100||String(versions[0].version_id)!==expectedVersion)throw Error('ACTIVE_VERSION_PIN_MISMATCH');}
+          (async()=>{await pin();const v=await get('/workers/'+worker+'/versions/'+expectedVersion+'?include=modules');for(const [name,hash] of Object.entries(expected)){const m=v.modules?.find(x=>x.name===name);if(!m?.content_base64)throw Error('MODULE_MISSING_'+name);const bytes=Buffer.from(m.content_base64,'base64');const actual=crypto.createHash('sha256').update(bytes).digest('hex');if(actual!==hash)throw Error('MODULE_SHA_MISMATCH_'+name);fs.writeFileSync(process.env.SRC+'/'+name,bytes,{mode:0o600});}await pin();console.log('ACTIVE_PIN_AND_TWO_MODULE_HASHES=PASS');})().catch(e=>{console.error(e.message);process.exit(1)});
+          NODE
+      - name: Reproduce exact server candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/soridraw-1681-source"
+          node cloudflare/explore-worker/patches/104-production-music-note-content-only-1681.mjs "$SRC"
+          node --check "$SRC/production-main.candidate.mjs"
+      - name: Run isolated SQL and R2 regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/soridraw-1681-source"
+          SORIDRAW_PRODUCTION_CANDIDATE="$SRC/production-main.candidate.mjs" node scripts/verify-production-music-note-content-only-1681.mjs
+      - name: Remove production source
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/soridraw-1681-source"

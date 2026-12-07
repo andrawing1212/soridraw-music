@@ -5739,7 +5739,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       };
 
       setPlaylistSavePicker({ ...picker, playlists: [...currentList, nextPlaylist] });
-      setPlaylistSaveTargetIds((previous) => [...previous, newId]);
+      setPlaylistSaveTargetIds((previous) => previous.includes(newId) ? previous : [...previous, newId]);
       setPlaylistSaveCreateTitle(null);
     } catch (error) {
       console.error('create and save playlist failed:', error);

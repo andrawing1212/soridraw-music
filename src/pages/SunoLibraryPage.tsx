@@ -5158,10 +5158,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
   };
 
-  const deliverLibraryShareLink = async (method: 'copy' | 'share', title: string, url: string) => {
+  const deliverLibraryShareLink = async (method: 'copy' | 'share', title: string, url: string, text?: string) => {
     if (method === 'share' && navigator.share) {
       try {
-        await navigator.share({ title, url });
+        await navigator.share({ title, url, ...(text ? { text } : {}) });
         return true;
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') return false;
@@ -5243,7 +5243,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       const shareUrl = getSharePageUrl(group, idx);
       const title = item?.title || item?.name || group.title || 'SORIDRAW Music';
 
-      return deliverLibraryShareLink(method, title, shareUrl);
+      return deliverLibraryShareLink(method, title, shareUrl, '공유 음악 재생하기🎵');
     });
   };
 

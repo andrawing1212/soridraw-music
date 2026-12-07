@@ -1397,7 +1397,58 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [activeMenuState, setActiveMenuState] = useState<MenuState | null>(null);
   const [activePlaylistItemMenu, setActivePlaylistItemMenu] = useState<string | null>(null);
   const [playlistItemContextMenuPosition, setPlaylistItemContextMenuPosition] = useState<{ id: string; top: number; left: number } | null>(null);
-  const [activeColorMenu, setActiveColorMenu] = useState<string | null>(null);
+  type LibraryColorTarget =
+    | { id: string; kind: 'workspace'; group: any; idx: number }
+    | { id: string; kind: 'playlist'; item: PlaylistItem };
+  const [colorPortalMenu, setActiveColorMenu] = useState<(LibraryColorTarget & {
+    left: number;
+    top: number;
+    anchor: HTMLButtonElement;
+  }) | null>(null);
+  const activeColorMenu = colorPortalMenu?.id;
+  const openLibraryColorPortal = (event: React.MouseEvent<HTMLButtonElement>, target: LibraryColorTarget) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (activeColorMenu === target.id) {
+      setActiveColorMenu(null);
+      return;
+    }
+    const anchor = event.currentTarget;
+    const bounds = anchor.getBoundingClientRect();
+    const left = Math.max(8, Math.min(bounds.left, window.innerWidth - 250 - 8));
+    const top = bounds.bottom + 54 > window.innerHeight ? Math.max(8, bounds.top - 54) : bounds.bottom + 8;
+    setActiveColorMenu({ ...target, left, top, anchor });
+    setActiveMenuState(null);
+    setActivePlaylistItemMenu(null);
+    setPlaylistItemContextMenuPosition(null);
+    setBulkMenuState(null);
+  };
+
+  useEffect(() => {
+    setActiveColorMenu(null);
+  }, [user?.uid, libraryViewMode, activePlaylistId]);
+
+  useEffect(() => {
+    if (!colorPortalMenu) return;
+    const close = () => setActiveColorMenu(null);
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close();
+      colorPortalMenu.anchor.focus({ preventScroll: true });
+    };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('soridraw-split-drag-start', close);
+    window.addEventListener('keydown', closeOnEscape, true);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('soridraw-split-drag-start', close);
+      window.removeEventListener('keydown', closeOnEscape, true);
+    };
+  }, [colorPortalMenu]);
   type MultiSelectContext = 'workspace' | 'playlist' | 'sharedPlaylist';
   type MultiSelectedTrack = {
     key: string;
@@ -7377,6 +7428,43 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         }
       }}
     >
+      {colorPortalMenu && createPortal(
+        <div
+          data-floating-menu="true"
+          data-selection-keep="true"
+          data-library-color-portal="true"
+          role="group"
+          aria-label="곡 색상 선택"
+          className="fixed z-[99999] flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-2 rounded-xl bg-[#2a2a2a] p-2 shadow-2xl"
+          style={{ left: colorPortalMenu.left, top: colorPortalMenu.top }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {COLOR_OPTIONS.map(({ value, color, label }) => (
+            <button
+              key={value}
+              type="button"
+              data-no-card-long-press="true"
+              aria-label={label + ' 색상 선택'}
+              onClick={() => {
+                if (multiSelectMode && selectedTrackCount > 0) {
+                  void handleBulkChangeColor(value);
+                } else if (colorPortalMenu.kind === 'workspace') {
+                  void handleChangeWorkspaceColor(colorPortalMenu.group, colorPortalMenu.idx, value);
+                } else {
+                  void handleChangeColor(colorPortalMenu.item, value);
+                }
+                setActiveColorMenu(null);
+                colorPortalMenu.anchor.focus({ preventScroll: true });
+              }}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
+            >
+              <span className="block h-4 w-4 rounded-full" style={{ backgroundColor: color }} />
+            </button>
+          ))}
+        </div>,
+        document.body
+      )}
       <style>{`
         .suno-playing-ring {
           background: conic-gradient(
@@ -7883,38 +7971,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                           
                           <div className="flex-1 min-w-0 pr-2 flex items-center gap-3 relative">
                             <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const colorMenuId = `workspace-${group.id}-${idx}`;
-                                setActiveColorMenu(activeColorMenu === colorMenuId ? null : colorMenuId);
-                                setActiveMenuState(null);
-                                setActivePlaylistItemMenu(null);
-                                setBulkMenuState(null);
-                              }}
+                              type="button" data-no-card-long-press="true" aria-label="라이브러리 곡 색상"
+                              aria-expanded={activeColorMenu === `workspace-${group.id}-${idx}`}
+                              onClick={(event) => openLibraryColorPortal(event, { id: `workspace-${group.id}-${idx}`, kind: 'workspace', group, idx })}
+                              data-library-color-dot="workspace"
                               className="w-3 h-3 rounded-full shrink-0 hover:scale-110 transition-transform"
-                              style={{ backgroundColor: getColorHex(getWorkspaceItemColor(group, idx)) }}
-                            />
-                            {activeColorMenu === `workspace-${group.id}-${idx}` && (
-                              <div data-floating-menu="true" className="absolute left-0 top-7 z-[400] flex items-center gap-2 rounded-xl bg-[#2a2a2a] p-2 shadow-xl" onClick={(e) => e.stopPropagation()}>
-                                {COLOR_OPTIONS.map(c => (
-                                  <button
-                                    key={c.value}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      if (multiSelectMode && selectedTrackCount > 0) {
-                                        handleBulkChangeColor(c.value);
-                                      } else {
-                                        handleChangeWorkspaceColor(group, idx, c.value);
-                                        setActiveColorMenu(null);
-                                      }
-                                    }}
-                                    className="flex h-6 w-6 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 outline-none transition-transform hover:scale-110"
-                                  >
-                                    <span className="block h-4 w-4 rounded-full" style={{ backgroundColor: c.color }} />
-                                  </button>
-                                ))}
-                              </div>
-                            )}
+                            >
+                              <span data-library-color-swatch="workspace" className="block w-full h-full rounded-full"
+                                style={{ backgroundColor: getColorHex(getWorkspaceItemColor(group, idx)) }} />
+                            </button>
                             <h4 className={`soridraw-library-item-title-wrap text-sm md:text-base font-bold transition-colors min-w-0 flex-1 max-w-full overflow-hidden ${isCurrent ? 'text-[#A98BFF]' : 'text-[var(--text-primary)] group-hover:text-white'}`}>
                               <span className="soridraw-library-item-title suno-mobile-title-strip">
                                 {itemTitleParts.genre && (
@@ -8424,40 +8489,16 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       <div className={`flex flex-col ml-3 flex-1 min-w-0 ${isUnavailable ? 'opacity-50 grayscale' : ''}`}>
                         <div className="flex items-center gap-2 relative">
                           {/* Color Point */}
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); setActiveColorMenu(activeColorMenu === item.id ? null : item.id!); setActivePlaylistItemMenu(null); setBulkMenuState(null); }}
+                          <button
+                            type="button" data-no-card-long-press="true" aria-label="재생목록 곡 색상"
+                            aria-expanded={activeColorMenu === item.id}
+                            onClick={(event) => { if (item.id) openLibraryColorPortal(event, { id: item.id, kind: 'playlist', item }); }}
+                            data-library-color-dot="playlist"
                             className="w-3 h-3 rounded-full shrink-0 flex items-center justify-center hover:scale-110 transition-transform"
-                            style={{ backgroundColor: getColorHex(getPlaylistItemColor(item)) }}
-                          />
-                          {activeColorMenu === item.id && (
-                            <div data-floating-menu="true" className="absolute left-0 top-7 z-[400] flex items-center gap-2 rounded-xl bg-[#2a2a2a] p-2 shadow-xl" onClick={(e) => e.stopPropagation()}>
-                              {[
-                                { value: 'gray', color: '#6b7280' },
-                                { value: 'red', color: '#ef4444' },
-                                { value: 'orange', color: '#f97316' },
-                                { value: 'yellow', color: '#eab308' },
-                                { value: 'green', color: '#22c55e' },
-                                { value: 'blue', color: '#3b82f6' },
-                                { value: 'purple', color: '#a855f7' }
-                              ].map(c => (
-                                <button
-                                  key={c.value}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (multiSelectMode && selectedTrackCount > 0) {
-                                      handleBulkChangeColor(c.value);
-                                    } else {
-                                      handleChangeColor(item, c.value);
-                                      setActiveColorMenu(null);
-                                    }
-                                  }}
-                                  className="flex h-6 w-6 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 outline-none transition-transform hover:scale-110"
-                                >
-                                  <span className="block h-4 w-4 rounded-full" style={{ backgroundColor: c.color }} />
-                                </button>
-                              ))}
-                            </div>
-                          )}
+                          >
+                            <span data-library-color-swatch="playlist" className="block w-full h-full rounded-full"
+                              style={{ backgroundColor: getColorHex(getPlaylistItemColor(item)) }} />
+                          </button>
                           
                           <h3 className={`soridraw-library-item-title-wrap text-sm font-bold min-w-0 flex-1 max-w-full overflow-hidden ${isActive ? 'text-[#A98BFF]' : 'text-white'}`}>
                             {(() => {

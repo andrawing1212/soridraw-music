@@ -1,0 +1,27 @@
+name: APP396 isolated UI integration
+on:
+  push:
+    branches: [qa/app396-library-studio-integration]
+    paths: ['.github/workflows/qa-app396-integration.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a0e3bb724d69ae218ee9b463ad47aa0b9f9b4f9d
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Verify exact integration candidate
+        run: |
+          test "$(git rev-parse HEAD)" = a0e3bb724d69ae218ee9b463ad47aa0b9f9b4f9d
+          test "$(git rev-parse HEAD:src/App.tsx)" = ef200b9d740017e7963d3b82a1275e10d7a3cede
+          test "$(git rev-parse HEAD:src/pages/SunoLibraryPage.tsx)" = ba421c25d9c24a8ecf5cc1ed1f2ad9d940afa140
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build

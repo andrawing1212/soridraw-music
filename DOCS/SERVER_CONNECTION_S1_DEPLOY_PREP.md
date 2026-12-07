@@ -59,6 +59,7 @@ main 소스(`cloudflare/media-worker/src`)와 정식의 차이 — **main을 그
   - `--candidate`: 라이브 활성 모듈은 wrangler가 묶은 **단일 번들**이므로, 후보도 번들로 비교한다 — `wrangler deploy --dry-run --env production --outdir <폴더>`(또는 `.deploy/release-media-worker-runtime.mjs production dry-run`)의 산출물 `index.js`. 원본 `src/index.js`를 넣으면 번들에 섞인 의존성(jose 등)이 라이브 전용으로 잡혀 HOLD가 난다. 원본 대 원본 비교(예: 회귀 시험의 `71e11ad` vs `253f7bd02`)일 때만 `src/index.js`를 쓴다.
   - `--live-runtime` 형식: Cloudflare API 응답 원문이 아니라 활성 버전 `result.resources.script_runtime` 객체를 펼친 JSON. 최소 `{"compatibility_date":"2026-09-01","compatibility_flags":[]}`(다른 키는 무시).
   - 비교 범위: 0열 최상위 선언(화살표 함수·상수 배열 포함) 본문을 주석·공백 정규화 후 비교, 모든 문자열 리터럴, `compatibility_date`/`compatibility_flags`. 바인딩 값·secret은 범위 밖.
+  - **검사 한계:** 주석 제거가 줄 단위이므로 여러 줄 템플릿 리터럴 내부에서 첫 비공백이 `//`인 줄도 주석으로 잘못 제거해 템플릿 내용 차이를 놓칠 수 있다(거짓 PASS 가능). 이 판정기의 PASS만으로 전체 코드 동일성을 보증하지 않으며 정식 배포 전에는 활성 모듈 바이트·변경분·바인딩을 별도 비교한다.
   - 판정: 라이브 전용 선언·문자열 또는 runtime 차이/미제공 → `HOLD`(exit 3, 배포 금지). 같은 이름 선언 본문만 다름 → `HOLD_REVIEW`(exit 4, `changed/*.live.js`·`*.main.js` 사람 검토 전 배포 금지). 모두 같을 때만 `PASS`(exit 0).
   - 회귀 고정 시험 `--self-test`: 실제 사례(정식 배포 소스 preview `71e11ad` vs main `253f7bd02`의 `src/index.js`·`wrangler.jsonc`, 둘 다 커밋 고정이라 이후 역이식·브랜치와 무관)가 반드시 `HOLD`이고 `favoriteColorTag`·`colorTag`·`colorTags`·`favoriteColorTags`·`inspect-exact`를 검출해야 통과. 2026-12-06 결과: HOLD, 라이브 전용 문자열 12·선언 5(`catalogColorFields`, `existingCatalogColorRowsForDelta`, `preserveExistingCatalogColors`, `readStrictCatalogObjectForInspection`, `readStrictCatalogStateForInspection`)·본문 차이 5.
 

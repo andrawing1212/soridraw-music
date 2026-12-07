@@ -147,8 +147,8 @@ function selfTest() {
   assert.equal(compare(multiTailComment, multiMain, rt, rt).verdict, 'HOLD_REVIEW', 'MULTILINE_TAIL_COMMENT_REQUIRES_REVIEW');
   // 알려진 범위 한계: 템플릿 리터럴의 줄 시작 // 는 코드가 아닌 주석으로 잘못 제거될 수 있다.
   // 이 판정기는 파서가 아니므로 템플릿 내용 차이까지 PASS 안전 증명으로 취급하면 안 된다.
-  const templateMain = "const template = `first\\n  // reference A\\nlast`;\\n";
-  const templateLive = "const template = `first\\n  // reference B\\nlast`;\\n";
+  const templateMain = "const template = `first\n  // reference A\nlast`;\n";
+  const templateLive = "const template = `first\n  // reference B\nlast`;\n";
   assert.equal(compare(templateLive, templateMain, rt, rt).verdict, 'PASS', 'KNOWN_TEMPLATE_COMMENT_BLIND_SPOT');
 
   // 2) runtime 차이·미확인 → HOLD

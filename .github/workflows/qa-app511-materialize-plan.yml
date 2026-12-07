@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 1a873796d2d8e678b1d1e2aad926dba0b8feb7ac
+          test "$(git rev-parse HEAD^)" = 6a820a559554efc8b7b39dcac4adb6212922b47f
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
@@ -100,6 +100,33 @@ jobs:
             console.log('NOTE1681_CURATED_FIXTURE='+JSON.stringify(diagnostics));
             console.log('NOTE1681_CURATED_CANDIDATE_FUNCTION_SHA='+sha(fixed));
             console.log('NOTE1681_CURATED_TARGETED_PASS; CLOUD_WRITES=0');
+            assert.equal(sha(fixed),'beda024b3cc5290b68809fa990d97c091cd3695c563db9b2b14eeffd40f5e9ab','CURATED_REUSED_PASS_DRIFT');
+            const repairedCore=prodComposed.slice(0,found[names[1]].getStart(ast))+fixed+prodComposed.slice(found[names[1]].end);
+            assert.equal(ts.createSourceFile('repaired.mjs',repairedCore,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS).parseDiagnostics.length,0,'CORE_SYNTAX');
+            console.log('NOTE1681_FIXED_CORE_SHA='+sha(repairedCore));
+            // Exact handler + SQL; reuse the existing APP511 recovery contract.
+            const sqlmod=await import('node:sqlite');
+            const db1681=new sqlmod.DatabaseSync(':memory:');
+            db1681.exec("CREATE TABLE tracks(id TEXT PRIMARY KEY,owner_uid TEXT,source_type TEXT,source_id TEXT,is_public INTEGER,status TEXT,updated_at INTEGER,title TEXT,description TEXT,lyrics TEXT,style TEXT,prompt TEXT,search_text TEXT,share_schema_version INTEGER,share_payload_json TEXT,primary_genre TEXT)");
+            const id1681='music_note_owner_song';
+            const row1681=()=>db1681.prepare('SELECT * FROM tracks WHERE id=?').get(id1681);
+            const seed1681=()=>{db1681.exec('DELETE FROM tracks');db1681.prepare('INSERT INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id1681,'owner','music_note','song',1,'published',5,'old','memo','old lyric','folk','prompt','old',1,'{}','folk');};
+            let writes1681=0,reserves1681=0,settles1681=0,canonicalTitle='new',canonicalLyrics='new lyric',card1681=null;
+            const sql1681={prepare(sql){return {bind(...args){return {async first(){const r=db1681.prepare(sql).get(...args);if(r)writes1681++;return r;}};}};}};
+            const recovery1681={async execute(_db,claims,statements){assert.equal(claims.length,1);return [{results:[await statements[0].first()]}];}};
+            const fnText1681=name=>{const n=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(n,'MISSING_FUNCTION_'+name);return n.getText(ast);};
+            const deps1681={requireExploreAuth:async()=>({uid:'owner'}),readJsonBody:async()=>({sourceType:'music_note',sourceId:'song'}),publicationReadState016:async()=>row1681(),resolvePublicationSource:async()=>({id:id1681,sourceType:'music_note',sourceId:'song',title:canonicalTitle,description:'memo',lyrics:canonicalLyrics,style:'folk',prompt:'prompt',searchText:'old',shareSchemaVersion:1,sharePayloadJson:'{}'}),publicationPrimaryGenre016:()=> 'folk',mapTrackRow:r=>({id:r.id,title:r.title,primaryGenre:r.primary_genre,profilePinned:false}),catalogGenreFromCard066:r=>r.primaryGenre,publicationTarget103:(...args)=>({trackId:args[0]}),reserveSinglePublication103:async(_r,claim)=>{reserves1681++;assert.equal(claim.catalogChanged,true);return {...claim,version:6};},settlePublication103:async()=>{settles1681++;card1681={id:id1681,title:row1681().title,lyrics:row1681().lyrics};},invalidatePublicationProfileCaches017:async()=>{},readSharedTrackCard062:async()=>card1681,patchMusicNotePublicProjections511:async()=>({card:card1681,state:null}),json:(body,status)=>({body,status}),throwApi:(code,_msg,status)=>{throw Object.assign(Error(code),{status});},__name:x=>x};
+            const run1681=vm.runInNewContext([fnText1681('isPublicMusicNoteContentRow511'),fnText1681('catalogOwnerFieldsChanged103'),fnText1681('handleMusicNotePublicationContent511')].join('\n')+'\nhandleMusicNotePublicationContent511',deps1681);
+            seed1681();
+            await assert.rejects(()=>run1681({}, {DB:sql1681,SORIDRAW_R2_CATALOG_V1:'1',SORIDRAW_CATALOG_ALL_WRITERS_READY_103:'0'},{}),e=>e.status===503);
+            assert.equal(writes1681,0);assert.equal(row1681().title,'old');
+            const on1681={DB:sql1681,SORIDRAW_R2_CATALOG_V1:'1',SORIDRAW_CATALOG_ALL_WRITERS_READY_103:'1',__SORIDRAW_PUBLICATION_RECOVERY_103:recovery1681};
+            const ack1681=await run1681({},on1681,{});
+            assert.equal(ack1681.body.data.outcome,'updated');assert.equal(ack1681.body.data.snapshotItem.title,'new');assert.equal(writes1681,1);assert.equal(reserves1681,1);assert.equal(settles1681,1);
+            const same1681=await run1681({},on1681,{});assert.equal(same1681.body.data.outcome,'unchanged');assert.equal(writes1681,1);
+            db1681.close();
+            console.log('NOTE1681_EXACT_ROUTE_OFF_W0_ON_W1_UNCHANGED_W0=PASS; RECOVERY_BOUNDARY_SYNTHETIC');
+
 
           `;
           fs.writeFileSync(file,source.replace(anchor,extra+'\n'+anchor));

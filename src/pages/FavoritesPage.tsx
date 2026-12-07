@@ -8573,10 +8573,15 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               onTouchEnd={onLongPressEnd}
               aria-pressed={musicNoteViewMode === tab.id}
               data-active={musicNoteViewMode === tab.id ? 'true' : 'false'}
+              onPointerEnter={(event) => {
+                if (event.pointerType === 'pen' || event.pointerType === 'mouse') event.currentTarget.dataset.soridrawPointerHover = 'true';
+              }}
+              onPointerLeave={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
+              onPointerDown={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
               className={cn(
                 'soridraw-musicnote-mode-tab min-w-0 whitespace-nowrap px-2 md:px-5 py-2.5 rounded-xl font-bold text-[11px] sm:text-xs md:text-sm truncate transition-all',
                 musicNoteViewMode === tab.id
-                  ? 'soridraw-musicnote-mode-tab--active bg-[#FF7A72]/78 text-white shadow-lg'
+                  ? 'soridraw-musicnote-mode-tab--active bg-[#FF7A72] text-white shadow-lg'
                   : 'text-white/60 hover:text-white'
               )}
             >

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Link2, Loader2, Pencil, Plus, RefreshCw, UserRound, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { resolveExploreProfileMediaUrl } from '../../services/exploreProfileMediaUrl';
 import {
   saveExplorePublicProfileUnified,
   updateExplorePublicProfile,
@@ -250,7 +251,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
         <div className="soridraw-explore-profile-edit-scroll">
           <label className="soridraw-explore-profile-edit-label">배경 이미지</label>
           <button type="button" className="soridraw-explore-profile-background-picker" onClick={() => backgroundInputRef.current?.click()} disabled={saving}>
-            {backgroundPreview ? <img src={backgroundPreview} alt="" /> : <span><ImagePlus aria-hidden="true" /> 배경 이미지 선택</span>}
+            {backgroundPreview ? <img src={resolveExploreProfileMediaUrl(backgroundPreview)} alt="" /> : <span><ImagePlus aria-hidden="true" /> 배경 이미지 선택</span>}
             <span className="soridraw-explore-profile-image-edit-badge"><Pencil aria-hidden="true" /></span>
           </button>
           <input ref={backgroundInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
@@ -261,7 +262,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
 
           <label className="soridraw-explore-profile-edit-label">프로필 사진</label>
           <button type="button" className="soridraw-explore-profile-avatar-picker" onClick={() => avatarInputRef.current?.click()} disabled={saving}>
-            {avatarPreview ? <img src={avatarPreview} alt="" /> : <UserRound aria-hidden="true" />}
+            {avatarPreview ? <img src={resolveExploreProfileMediaUrl(avatarPreview)} alt="" /> : <UserRound aria-hidden="true" />}
             <span className="soridraw-explore-profile-image-edit-badge"><Pencil aria-hidden="true" /></span>
           </button>
           <input ref={avatarInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {

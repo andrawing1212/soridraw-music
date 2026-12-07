@@ -1495,7 +1495,12 @@ export default function FavoritesPage({
   const [favoriteMemoExpanded, setFavoriteMemoExpanded] = useState(false);
   const [favoriteToastMessage, setFavoriteToastMessage] = useState<string | null>(null);
   const favoriteToastTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const [isEditing, setIsEditing] = useState(false);
+  const [isEditing, setEditingState] = useState(false);
+  const isEditingRef = useRef(false);
+  const setIsEditing = (editing: boolean) => {
+    isEditingRef.current = editing;
+    setEditingState(editing);
+  };
   const [isSyncEnabled, setIsSyncEnabled] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
   const [originalLyricsKo, setOriginalLyricsKo] = useState('');
@@ -5065,7 +5070,13 @@ export default function FavoritesPage({
         const snapshot=await getDocFromServer(doc(db,'favorites',pending.id));
         const canonical=snapshot.exists()?snapshot.data():null;
         if(!canonical||canonical.uid!==pending.uid||auth.currentUser?.uid!==pending.uid||favoriteDetailOpenRequestRef.current!==request||getFavoriteDocumentId(noteLyricSelectedRef.current)!==pending.id||noteLyricRemoteSeenRef.current[pending.uid+':'+pending.id]!==pending.version)return;
-        if(noteLyricBusyRef.current||noteLyricEditorRef.current||favoriteDetailPendingPatchRef.current.get(pending.uid,pending.id)){if(!noteLyricRemotePendingRef.current||noteLyricRemotePendingRef.current.version<pending.version)noteLyricRemotePendingRef.current=pending;return;}
+        // The title or prompt editor can open while this read is in flight.
+        if (isEditingRef.current || noteLyricBusyRef.current || noteLyricEditorRef.current || favoriteDetailPendingPatchRef.current.get(pending.uid, pending.id)) {
+          if (!noteLyricRemotePendingRef.current || noteLyricRemotePendingRef.current.version < pending.version) {
+            noteLyricRemotePendingRef.current = pending;
+          }
+          return;
+        }
         const patch={lyrics:canonical.lyrics,appliedKeywords:canonical.appliedKeywords,lyricGenerationHistoryV1:canonical.lyricGenerationHistoryV1,koreanTitle:canonical.koreanTitle,englishTitle:canonical.englishTitle,updatedAtMs:canonical.updatedAtMs};
         applyCommittedNoteLyricFields(pending.id,patch);
         await patchMusicNoteDetailCache({uid:pending.uid,sourceId:pending.id,sourceVersion:getMusicNoteDetailSourceVersion(canonical),updates:patch});

@@ -259,3 +259,61 @@ test('publication media selection waits for durable draft admission before any p
     assert.equal(inFlight.size,0);
   }
 });
+
+test('a remote lyric read that finishes during title editing waits for the editor to close', async () => {
+  const page = source('src/pages/FavoritesPage.tsx').replace(/\r\n/g, '\n');
+  const start = page.indexOf('  useEffect(()=>{\n    const pending=noteLyricRemotePendingRef.current;');
+  const end = page.indexOf('  },[noteLyricRemoteTick', start);
+  assert.ok(start >= 0 && end > start, 'find the remote lyric effect');
+  const user = { uid: 'owner' };
+  const song = { uid: user.uid, id: 'song', koreanTitle: 'Saved title', lyrics: { korean: 'Remote lyrics' }, updatedAtMs: 101 };
+  const signal = { uid: user.uid, id: song.id, version: 101 };
+  const pending = { current: signal };
+  const isEditingRef = { current: false };
+  const requests = [];
+  const effects = [];
+  const applied = [];
+  const cached = [];
+  const context = {
+    user, auth: { currentUser: user }, selectedSong: song,
+    isSelectedSongReadOnly: false, isFavoriteDetailOpening: false, isEditing: false, isEditingRef,
+    noteLyricBusyRef: { current: false }, noteLyricEditorRef: { current: null },
+    noteLyricRemotePendingRef: pending, noteLyricSelectedRef: { current: song },
+    noteLyricRemoteSeenRef: { current: { 'owner:song': signal.version } },
+    favoriteDetailPendingPatchRef: { current: new Map() }, favoriteDetailOpenRequestRef: { current: 1 },
+    db: {}, doc: (_db, collection, id) => ({ collection, id }),
+    getFavoriteDocumentId: value => value?.id,
+    getDocFromServer: reference => new Promise(resolve => requests.push({ reference, resolve })),
+    getMusicNoteDetailSourceVersion: value => value.updatedAtMs,
+    applyCommittedNoteLyricFields: (id, patch) => applied.push({ id, patch }),
+    patchMusicNoteDetailCache: patch => cached.push(patch),
+    console, showFavoriteToast: assert.fail,
+    useEffect: fn => effects.push(fn),
+  };
+  // Run the exact effect with a controllable Firestore response and an editor
+  // that starts after the request, before the captured callback resumes.
+  runInNewContext(transpile(page.slice(start, end) + '  });'), context);
+  effects[0]();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].reference.id, song.id);
+  isEditingRef.current = true;
+  requests[0].resolve({ exists: () => true, data: () => song });
+  await new Promise(setImmediate);
+  assert.equal(applied.length, 0, 'remote title must not overwrite the active title editor');
+  assert.equal(cached.length, 0);
+  assert.equal(pending.current, signal);
+
+  context.isEditing = true;
+  effects[0]();
+  assert.equal(requests.length, 1, 'active editing must not trigger another read');
+  isEditingRef.current = false;
+  context.isEditing = false;
+  effects[0]();
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ exists: () => true, data: () => song });
+  await new Promise(setImmediate);
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].patch.koreanTitle, song.koreanTitle);
+  assert.equal(cached.length, 1);
+  assert.equal(pending.current, null);
+});

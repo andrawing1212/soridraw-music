@@ -548,10 +548,9 @@ export const getManagedSoridrawCuratedTracks307 = async (
     }
     return readManagedCuratedCache309(uid);
   };
-  if (!force && cached?.revision && (!prior.revision || prior.revision === cached.revision)
+  if (!force && cached?.revision && prior.revision === cached.revision
       && Date.now() >= cached.checkedAt && Date.now() - cached.checkedAt < SORIDRAW_MANAGED_CURATED_RECHECK_MS_309) {
     const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
-    if (!prior.revision) syncPublicCuratedCacheFromManaged311(items, cached.revision, cached.checkedAt);
     recordCloudflareLocalCacheHit('/v1/manage/curated?soridraw=1', 'soridraw-managed-curated-local-309');
     return items;
   }
@@ -563,11 +562,17 @@ export const getManagedSoridrawCuratedTracks307 = async (
     } catch (error) {
       const current = readCurrentManagedCache();
       console.warn('[app309] managed curation revision unavailable; keeping local cache.', error);
-      return current?.items ?? cached.items;
+      // A missing/different public revision cannot authorize an older manager cache.
+      const fallback = current ?? cached;
+      if (captureCuratedAuthority20261202().revision !== fallback.revision) throw error;
+      return carryPublicCuratedTitles20261128(fallback.items, fallback.revision);
     }
     const current = readCurrentManagedCache();
     if (current && current !== cached) return current.items;
     if (revision === cached.revision && (!prior.revision || prior.revision === revision)) {
+      if (!sameCuratedAuthority20261202(prior) && captureCuratedAuthority20261202().revision !== revision) {
+        throw new Error('Managed curated request superseded.');
+      }
       const checkedAt = Date.now();
       const items = carryPublicCuratedTitles20261128(cached.items, cached.revision);
       writeManagedCuratedCache309(uid, items, cached.revision, checkedAt);
@@ -586,6 +591,10 @@ export const getManagedSoridrawCuratedTracks307 = async (
   const bodyRevision = String(payload?.data?.revision || '').trim();
   if (!bodyRevision || !Array.isArray(payload?.data?.items)) {
     throw new Error('Managed curated snapshot unavailable.');
+  }
+  if ((revision && bodyRevision !== revision) ||
+      (!sameCuratedAuthority20261202(prior) && captureCuratedAuthority20261202().revision !== bodyRevision)) {
+    throw new Error('Managed curated request superseded.');
   }
   const items = payload.data.items
     .map((item: any) => item?.track)

@@ -733,8 +733,12 @@ const getExploreCardDisplayTitle = (track: ExploreTrack) => {
     ? safeText(selectedGenres.find((value) => safeText(value)))
     : safeText(selectedGenres);
   const fallbackGenre = safeText(track.primaryGenre) || selectedGenre;
-  const normalizedFallbackGenre = fallbackGenre.replace(/^\[|\]$/g, '').trim();
-  const genre = titleGenre || (normalizedFallbackGenre ? `[${normalizedFallbackGenre}]` : '');
+  const rawGenre = (titleGenre || fallbackGenre).replace(/^\[|\]$/g, '').trim();
+  const genreKey = normalizeExploreGenreCatalogKey342(rawGenre);
+  const knownGenre = EXPLORE_GENRE_LOOKUP_342.get(genreKey)
+    || EXPLORE_GENRE_LOOKUP_342.get(compactExploreGenreCatalogKey342(rawGenre));
+  const genreLabel = safeText(knownGenre?.labelKo) || safeText(knownGenre?.label) || formatUnknownExploreGenre342(rawGenre);
+  const genre = genreLabel ? '[' + genreLabel + ']' : '';
   const titleSource = (genreMatch?.[2] ?? raw).trim();
   const title = formatExploreDisplayTitle(titleSource) || '제목 없는 곡';
   return { genre, title };

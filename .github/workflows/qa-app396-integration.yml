@@ -1,4 +1,5 @@
 name: APP396 isolated UI integration
+# Re-trigger after diagnose-069 YAML syntax repair; pinned source unchanged.
 on:
   push:
     branches: [qa/app396-library-studio-integration]

@@ -1,14 +1,14 @@
 name: NOTE 1681 production content-only candidate QA
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: [fix/note-1659-tab-hover]
     paths:
       - '.github/workflows/temp-note-1681-server-candidate.yml'
 permissions:
   contents: read
 jobs:
   verify:
-    if: ${{ github.repository_id == '1188157610' && github.event.pull_request.number == 1681 }}
+    if: ${{ github.repository_id == '1188157610' && github.ref == 'refs/heads/fix/note-1659-tab-hover' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

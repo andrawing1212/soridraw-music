@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 1b9a6544bb9f6fee2b31ad9f456c514d39b2b64b
+          test "$(git rev-parse HEAD^)" = 1a873796d2d8e678b1d1e2aad926dba0b8feb7ac
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
@@ -62,6 +62,45 @@ jobs:
             const note1681Contract={contentRoute:prodComposed.includes('/v1/music-note-publication-content'),writerFence:prodComposed.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),curatedContentOnly:curated.includes('contentOnly511'),curatedMissingObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_PENDING_475'),curatedInvalidObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_INVALID_475'),curatedConflictGuard:curated.includes('CURATED_LEGACY_CONFLICT_475'),curatedFunctionSha256:sha(curated)};
             console.log('NOTE1681_EXACT_CONTRACT='+JSON.stringify(note1681Contract));
             assert(note1681Contract.contentRoute&&note1681Contract.writerFence,'CONTENT_WRITER_CONTRACT_MISSING');
+            // Exercise exact production function, with all external I/O synthetic.
+            const original=curated;
+            const walk=n=>{const out=[n];ts.forEachChild(n,x=>{out.push(...walk(x));});return out;};
+            const nodes=walk(found[names[1]]);
+            const guards=nodes.filter(n=>ts.isIfStatement(n)&&n.thenStatement.getText(ast).includes('throw Error(')&&/CURATED_(LEGACY_(BUCKET|OBJECT)|PUBLIC_DETAIL)_/.test(n.thenStatement.getText(ast)));
+            console.log('NOTE1681_CURATED_GUARD_COUNT='+guards.length);
+            const diagnostics=[];
+            const content={ok:true,trackId:'synthetic',status:'public',contentOnly511:true,snapshotItem:{id:'synthetic',lyrics:'new',updatedAt:2}};
+            const base={schemaVersion:1,memberIds:['synthetic'],payload:{ok:true,data:{items:[{track:{id:'synthetic',lyrics:'old',updatedAt:1,likeCount:8,stats:{likeCount:8}},curation:{sortOrder:0}}]}}};
+            async function probe(code,label,mode){
+              let writes=0,stored=JSON.parse(JSON.stringify(base));
+              if(mode==='absent')stored.payload.data.items=[];
+              if(mode==='nonmember'){stored.memberIds=[];stored.payload.data.items=[];}
+              const bucket={async get(){if(mode==='missing')return null;if(mode==='get-error')throw Error('synthetic read');return {etag:'e1',text:async()=>mode==='invalid'?'bad':JSON.stringify(stored)};},async put(_key,body){writes++;stored=JSON.parse(body);return {etag:'e2'};}};
+              const deps={sharedCuratedEnabled466:()=>false,curatedWriterShadowEnabled471:()=>false,curatedBucket307:()=>mode==='bucket-missing'?null:bucket,SORIDRAW_CURATED_R2_KEY_307:'synthetic',SORIDRAW_CURATED_COLLECTION_307:'soridraw',clearCuratedEdge307:async()=>{},URL,__name:x=>x,console:{warn(){},log(){}}};
+              const fn=vm.runInNewContext(code+'\n syncCuratedPublicationResults307',deps);
+              let failure=null;try{await fn({url:'https://example.invalid'}, {},[mode==='detail-missing'?{...content,snapshotItem:null}:content],{},[]);}catch(e){failure=e.message;}
+              diagnostics.push({label,mode,writes,failure,likes:stored.payload.data.items[0]?.track?.likeCount,lyrics:stored.payload.data.items[0]?.track?.lyrics});
+              return diagnostics.at(-1);
+            }
+            const modes=['bucket-missing','missing','invalid','get-error','absent','detail-missing','nonmember','healthy'];
+            for(const mode of modes)await probe(original,'existing',mode);
+            const edits=[];
+            const isStrict='results.some(item => item?.ok === true && item?.contentOnly511 === true && item?.status === "public")';
+            for(const g of guards){
+              const condition=g.expression.getText(ast);
+              if(condition!=='curatedWriterShadowEnabled471(env)')continue;
+              edits.push({start:g.expression.getStart(ast)-found[names[1]].getStart(ast),end:g.expression.end-found[names[1]].getStart(ast),text:'('+condition+' || '+isStrict+')'});
+            }
+            const absent=nodes.filter(n=>ts.isIfStatement(n)&&n.expression.getText(ast).replace(/\s+/g,'')==='result.contentOnly511&&!previous');
+            assert.equal(absent.length,1,'CURATED_ABSENT_GUARD_ANCHOR');
+            edits.push({start:absent[0].thenStatement.getStart(ast)-found[names[1]].getStart(ast),end:absent[0].thenStatement.end-found[names[1]].getStart(ast),text:'throw Error("CURATED_CONTENT_MEMBER_DETAIL_PENDING_1681");'});
+            assert(edits.length>=5,'CURATED_MINIMAL_GUARD_ANCHORS');
+            let fixed=original;for(const e of edits.sort((a,b)=>b.start-a.start))fixed=fixed.slice(0,e.start)+e.text+fixed.slice(e.end);
+            for(const mode of modes){const d=await probe(fixed,'candidate',mode);if(mode==='healthy'){assert.equal(d.writes,1);assert.equal(d.likes,8);assert.equal(d.lyrics,'new');assert.equal(d.failure,null);}else if(mode==='nonmember'){assert.equal(d.writes,0);assert.equal(d.failure,null);}else{assert.equal(d.writes,0);assert.match(d.failure||'',/^CURATED_/);}}
+            console.log('NOTE1681_CURATED_FIXTURE='+JSON.stringify(diagnostics));
+            console.log('NOTE1681_CURATED_CANDIDATE_FUNCTION_SHA='+sha(fixed));
+            console.log('NOTE1681_CURATED_TARGETED_PASS; CLOUD_WRITES=0');
+
           `;
           fs.writeFileSync(file,source.replace(anchor,extra+'\n'+anchor));
           JS

@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = bb0fad8c29941b8ed77f6c7f05dc7aaca8d6b17d
+          test "$(git rev-parse HEAD^)" = 1b9a6544bb9f6fee2b31ad9f456c514d39b2b64b
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
@@ -59,9 +59,9 @@ jobs:
             const found=Object.fromEntries(names.map(name=>[name,ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name)]));
             assert(found[names[0]]&&found[names[1]],'CONTENT_OR_CURATED_CONTRACT_MISSING');
             const curated=found[names[1]].getText(ast);
-            const result={contentRoute:prodComposed.includes('/v1/music-note-publication-content'),writerFence:prodComposed.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),curatedContentOnly:curated.includes('contentOnly511'),curatedMissingObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_PENDING_475'),curatedInvalidObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_INVALID_475'),curatedConflictGuard:curated.includes('CURATED_LEGACY_CONFLICT_475'),curatedFunctionSha256:sha(curated)};
-            console.log('NOTE1681_EXACT_CONTRACT='+JSON.stringify(result));
-            assert(result.contentRoute&&result.writerFence,'CONTENT_WRITER_CONTRACT_MISSING');
+            const note1681Contract={contentRoute:prodComposed.includes('/v1/music-note-publication-content'),writerFence:prodComposed.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),curatedContentOnly:curated.includes('contentOnly511'),curatedMissingObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_PENDING_475'),curatedInvalidObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_INVALID_475'),curatedConflictGuard:curated.includes('CURATED_LEGACY_CONFLICT_475'),curatedFunctionSha256:sha(curated)};
+            console.log('NOTE1681_EXACT_CONTRACT='+JSON.stringify(note1681Contract));
+            assert(note1681Contract.contentRoute&&note1681Contract.writerFence,'CONTENT_WRITER_CONTRACT_MISSING');
           `;
           fs.writeFileSync(file,source.replace(anchor,extra+'\n'+anchor));
           JS

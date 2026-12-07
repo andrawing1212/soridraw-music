@@ -1,0 +1,33 @@
+name: APP396 448 config source-only regression
+on:
+  push:
+    branches: [qa/app396-448-config-handoff]
+    paths: [.github/workflows/qa-app396-448-config-handoff.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_id == '1188157610' && github.ref == 'refs/heads/qa/app396-448-config-handoff' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact source-only candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e75d30793cf790395bfabbdb69d506ac880a6ceb
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app396-448-config-handoff.yml
+          npm install --prefix "$RUNNER_TEMP/ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
+          ln -s "$RUNNER_TEMP/ts/node_modules" node_modules
+          node scripts/verify-app396-448-config-handoff.mjs
+          node --check cloudflare/explore-worker/canonical/preview-entry.js
+      - name: Function compile (no deploy)
+        run: |
+          npm --prefix functions ci --ignore-scripts --no-audit --no-fund
+          npm --prefix functions run build

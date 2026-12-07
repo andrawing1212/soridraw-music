@@ -4641,7 +4641,9 @@ updates: draft.updates,
     const total = view.entries.length;
     if (total < 2) return null;
     return (
-      <div className="soridraw-lyric-history-controls mb-3 flex items-center gap-1">
+      <div className="soridraw-lyric-history-controls">
+        <div className="soridraw-lyric-history-nav">
+          <div className="flex items-center gap-1">
         <button type="button" aria-label="이전 가사" disabled={isEditing || view.index <= 0}
           onClick={() => navigateNoteLyric(slot, 'prev')}
           className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
@@ -4653,6 +4655,8 @@ updates: draft.updates,
           className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
           <ChevronRight className="h-4 w-4" />
         </button>
+          </div>
+        </div>
       </div>
     );
   };

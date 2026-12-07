@@ -4611,6 +4611,11 @@ updates: draft.updates,
     }
   };
 
+  const noteLanguageLabels:Record<string,{ko:string;api:string}> = {
+    ko:{ko:'한글',api:'Korean'},en:{ko:'영어',api:'English'},ja:{ko:'일본어',api:'Japanese'},
+    zh:{ko:'중국어',api:'Chinese'},es:{ko:'스페인어',api:'Spanish'},fr:{ko:'프랑스어',api:'French'},
+    de:{ko:'독일어',api:'German'},ru:{ko:'러시아어',api:'Russian'},th:{ko:'태국어',api:'Thai'},
+  };
   const readNoteLyricView = (song: any, slot: MusicNoteLyricSlot) => {
     const current = musicNoteLyricSlots(song)[slot];
     const key = recentLyricCursorKey(user?.uid || '', getFavoriteDocumentId(song), current.lane);
@@ -4621,6 +4626,11 @@ updates: draft.updates,
       // Older or invalid history entries must not hide the current lyrics.
     }
     return { key, ...resolveRecentLyricLocalView(archive, current, noteLyricCursors[key]) };
+  };
+
+  const noteLyricLabel = (slot: MusicNoteLyricSlot) => {
+    const { entry } = readNoteLyricView(selectedSong, slot);
+    return entry.text.trim() ? (noteLanguageLabels[entry.lang]?.ko || '외국어') : (slot === 'korean' ? '한글' : '외국어');
   };
 
   const navigateNoteLyric = (slot: MusicNoteLyricSlot, direction: 'prev' | 'next') => {
@@ -10877,7 +10887,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics ko</div>
-                        <h4 className="mt-1 text-xl font-bold text-white">한글 가사</h4>
+                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricLabel('korean')} 가사</h4>
                         {!isSelectedSongReadOnly && isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en') && (
                           <div className="mt-3 space-y-2">
                             <button
@@ -10977,7 +10987,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div>
-                        <h4 className="mt-1 text-xl font-bold text-white">외국어 가사</h4>
+                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricLabel('english')} 가사</h4>
                         {!isSelectedSongReadOnly && isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en') && (
                           <div className="mt-3 space-y-2">
                             <button

@@ -580,7 +580,8 @@ const readStoredSunoCredits = (uid?: string | null): { credits: number | null; u
     const updatedRaw = localStorage.getItem(scopedCreditStorageKey(SUNO_REMAINING_CREDITS_UPDATED_AT_KEY, uid))
       || localStorage.getItem(SUNO_REMAINING_CREDITS_UPDATED_AT_KEY)
       || '';
-    const creditValue = Number(creditRaw);
+    // A missing cache entry is unknown, not zero credits.
+    const creditValue = String(creditRaw).trim() === '' ? NaN : Number(creditRaw);
     const updatedValue = Number(updatedRaw);
     return {
       credits: Number.isFinite(creditValue) && creditValue >= 0 ? creditValue : null,

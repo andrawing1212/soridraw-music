@@ -19,6 +19,10 @@ const latestSharedSignalVersionByUid = new Map<string, number>();
 // compatibility version. Ordinary healthy Library edits retain their 60s batch.
 const memoryOnlyPendingUids = new Set<string>();
 const storageFailureRetryBudget = new Map<string, number>();
+// Preserve the quota settlement window across successful clears; otherwise
+// separate canonical ACKs can each trigger another compatibility transaction.
+const nextQuotaSettlementAtByUid = new Map<string, number>();
+const quotaSettlementDelay = (uid: string): number => Math.max(0, (nextQuotaSettlementAtByUid.get(uid) || 0) - Date.now());
 
 const normalizeUid = (uid: string): string => String(uid || '').trim();
 const storageKey = (uid: string): string => `${STORAGE_PREFIX}.${normalizeUid(uid)}`;
@@ -65,7 +69,7 @@ const writePending = (uid: string, value: PendingPlaylistRevision): boolean => {
     storageFailureRetryBudget.delete(safeUid);
   } else {
     memoryOnlyPendingUids.add(safeUid);
-    storageFailureRetryBudget.set(safeUid, 1); // at most one timed retry while offline
+    if (!storageFailureRetryBudget.has(safeUid)) storageFailureRetryBudget.set(safeUid, 1); // one timed retry per pending episode
   }
   return durable;
 };
@@ -146,7 +150,7 @@ export const queueLibraryPlaylistRevisionBatch = (uid: string, syncVersion: numb
   });
   // Canonical playlists are already written by the Library mutation.
   // Only an undurable *compatibility revision* uses an urgent bounded flush.
-  scheduleFlush(safeUid, durable ? LIBRARY_PLAYLIST_REVISION_BATCH_MS : 0);
+  scheduleFlush(safeUid, durable ? LIBRARY_PLAYLIST_REVISION_BATCH_MS : quotaSettlementDelay(safeUid));
 };
 
 // Any path that still writes users.syncVersions.playlists immediately can retire
@@ -168,6 +172,14 @@ export const flushLibraryPlaylistRevisionBatch = async (uid: string): Promise<vo
   const task = (async () => {
     const pending = readPending(safeUid);
     if (!pending) return;
+    if (memoryOnlyPendingUids.has(safeUid)) {
+      const delay = quotaSettlementDelay(safeUid);
+      if (delay > 0) {
+        scheduleFlush(safeUid, delay);
+        return;
+      }
+      nextQuotaSettlementAtByUid.set(safeUid, Date.now() + LIBRARY_PLAYLIST_REVISION_BATCH_MS);
+    }
 
     // If another immediate canonical playlist mutation already advanced the
     // cached profile revision past this batch, no extra Firestore write is needed.
@@ -213,7 +225,7 @@ export const flushLibraryPlaylistRevisionBatch = async (uid: string): Promise<vo
       clearPending(safeUid);
       return;
     }
-    scheduleFlush(safeUid, memoryOnlyPendingUids.has(safeUid) ? 0 : LIBRARY_PLAYLIST_REVISION_BATCH_MS);
+    scheduleFlush(safeUid, memoryOnlyPendingUids.has(safeUid) ? quotaSettlementDelay(safeUid) : LIBRARY_PLAYLIST_REVISION_BATCH_MS);
   })().catch((error) => {
     console.warn('[Library playlist revision batch] flush deferred; pending version remains in memory.', error);
     retryMemoryOnlyPendingOnce(safeUid);

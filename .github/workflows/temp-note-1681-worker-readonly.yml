@@ -1,0 +1,62 @@
+name: NOTE 1681 production Worker read-only compatibility
+on:
+  push:
+    branches: [qa/note-1681-worker-readonly]
+    paths: ['.github/workflows/temp-note-1681-worker-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: ${{ github.repository_id == '1188157610' && github.ref == 'refs/heads/qa/note-1681-worker-readonly' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read exact active Worker (GET only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const crypto = require('node:crypto');
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          if (!token) throw Error('existing token unavailable');
+          const account = 'e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const worker = 'soridraw-explore-api';
+          const base = 'https://api.cloudflare.com/client/v4/accounts/'+account+'/workers';
+          const headers = {Authorization:'Bearer '+token,Accept:'application/json'};
+          async function get(path) {
+            const r = await fetch(base+path,{method:'GET',headers,redirect:'error'});
+            if (!r.ok) throw Error('Cloudflare GET HTTP '+r.status);
+            const body=await r.json();
+            if(body.success===false) throw Error('Cloudflare GET rejected');
+            return body.result;
+          }
+          async function active() {
+            const data=await get('/scripts/'+worker+'/deployments');
+            const d=(data.deployments||data)[0];
+            if(d?.versions?.length!==1||Number(d.versions[0].percentage)!==100)throw Error('single 100% active version required');
+            return String(d.versions[0].version_id);
+          }
+          (async()=>{
+            const id=await active();
+            const url='/workers/'+worker+'/versions/'+id;
+            const v=await get(url+'?include=modules');
+            const meta=await get(url);
+            const modules=v.modules;
+            if(!Array.isArray(modules)||!modules.length)throw Error('exact version modules missing');
+            const markers=['/v1/music-note-publication-content','TRACK_CATALOG_WRITER_CUTOVER_REQUIRED','PUBLICATION_CONTENT_CONFLICT','contentOnly','not-public','CURATED_REPAIR_PREFLIGHT_REQUIRED_468'];
+            const reports=modules.map(m=>{
+              if(typeof m.content_base64!=='string')throw Error('module bytes missing');
+              const bytes=Buffer.from(m.content_base64,'base64');
+              const source=bytes.toString('utf8');
+              return {name:m.name,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length,markers:Object.fromEntries(markers.map(k=>[k,source.includes(k)]))};
+            });
+            const bindings=meta.resources?.bindings||meta.bindings||v.resources?.bindings||v.bindings;
+            if(!Array.isArray(bindings))throw Error('version binding metadata unavailable');
+            const selected=bindings.filter(b=>/^(DB|RATE_DB|PROFILE_MEDIA|SORIDRAW_R2_CATALOG_V1|SORIDRAW_PUBLICATION_RELEASE431_ENDPOINT|SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET)$|103|466|471|CATALOG_WRITER/.test(b.name||'')).map(b=>({name:b.name,type:b.type}));
+            if(await active()!==id)throw Error('active version changed during read');
+            console.log(JSON.stringify({worker,activeVersion:id,moduleCount:modules.length,bindingCount:bindings.length,modules:reports,selectedBindings:selected},null,2));
+            console.log('GET_ONLY=true; NO_DEPLOY=true; NO_DATA_WRITE=true');
+          })().catch(e=>{console.error(e.message);process.exit(1)});
+          NODE

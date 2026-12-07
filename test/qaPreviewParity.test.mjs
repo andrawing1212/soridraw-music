@@ -964,6 +964,45 @@ test('Music Note retires confirmed previews and shows newer colors without remou
   assert.equal(getColor(row('green', 21)), 'green', 'subsequent committed colors appear without remounting');
 });
 
+test('Music Note ACK releases the local color before an older client commits a different color', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const helper = page.indexOf('  const hasConfirmedFavoriteColor');
+  const getter = page.slice(helper < 0 ? page.indexOf('  const getFavoriteColorValue') : helper,
+    page.indexOf('  const getFavoriteColorHex'));
+  const saveStart = page.indexOf('  const syncFavoriteColorsOnExit =');
+  const save = page.slice(saveStart, page.indexOf('\n\n  useEffect(', saveStart));
+  const uid = 'owner';
+  const intent = { key: 'note-a', color: 'red', token: 'click-red' };
+  const selected = { 'note-a': 'red' };
+  const durable = new Map([['note-a', intent]]);
+  const pending = new Set(['note-a']);
+  const requests = [];
+  const [getColor, flush] = runInNewContext(transpile(getter + '\n' + save)
+    + '\n[getFavoriteColorValue, syncFavoriteColorsOnExit];', {
+    FAVORITE_COLOR_OPTIONS: ['gray', 'red', 'blue'].map(value => ({ value })),
+    favoriteColorMap: selected, favoriteColorMapRef: { current: selected },
+    favoriteLocalColorHoldRef: { current: new Map([['note-a', 'red']]) },
+    favoriteRemoteColorRef: { current: new Map() },
+    pendingFavoriteColorIdsRef: { current: pending }, favoriteColorDirtyRef: { current: true },
+    favoriteColorsAutoSyncingRef: { current: false }, favoriteColorAutoRetryRef: { current: 0 },
+    auth: { currentUser: { uid } }, favoriteUserRef: { current: { uid } },
+    favoritesRef: { current: [{ id: 'note-a' }] }, favoriteColorBaselineRef: { current: '' },
+    serializeColorMap: JSON.stringify, setFavoriteColorSyncTick: () => {},
+    updateFavorite: async (id, fields) => requests.push([id, fields.favoriteColorTag]),
+    readColorPending: (_uid, _scope, key) => durable.get(key),
+    acknowledgeColorPending: (_uid, _scope, entry) => durable.delete(entry.key),
+  });
+  assert.equal(getColor({ id: 'note-a', favoriteColorTag: null }), 'red');
+  await flush();
+  assert.deepEqual(requests, [['note-a', 'red']]);
+  assert.equal(durable.has('note-a'), false);
+  assert.equal(pending.has('note-a'), false);
+
+  // An older client sends only the canonical update, without a color preview.
+  assert.equal(getColor({ id: 'note-a', favoriteColorTag: 'blue' }), 'blue',
+    'a committed color from an older client replaces the acknowledged local click');
+});
+
 test('Library color previews retain the preceding Music Note save for a reconnecting device', async () => {
   const service = source('src/services/userDomainSyncService.ts');
   const publisher = service.slice(service.indexOf('export const COLOR_SELECTION_SYNC_EVENT'),

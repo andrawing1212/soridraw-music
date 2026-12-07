@@ -1,7 +1,7 @@
 name: APP511 one-time pinned plan materialization (GET only)
 on:
   push:
-    branches: [qa/app511-active-worker-bridge-1539]
+    branches: [fix/app396-publication-projection]
     paths:
       - .github/workflows/qa-app511-materialize-plan.yml
 permissions:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   materialize:
-    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/fix/app396-publication-projection' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 0f8e08160f62238adcc3f4dae2fb6447608b3258
+          test "$(git rev-parse HEAD^)" = aa76ce095b19b462bfebf4088c1d6f0ed15ff4b7
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
@@ -96,6 +96,19 @@ jobs:
           replace('UPDATE tracks SET is_public=0,updated_at=? WHERE id=?','UPDATE tracks SET title=?,updated_at=? WHERE id=?');
           replace('.bind(claim.version,claim.trackId)', '.bind(claim.previousVersion===1?"B":"C",claim.version,claim.trackId)');
           replace("operation:'private'","operation:'content',catalogChanged:true");
+          // Content-only reconciliation may never create a missing public proof.
+          // Seed an existing public state for this previously private-only fixture.
+          replace('  await put(shared,CARD,{trackId:id,card:profile.body.data.items[0]});',
+            '  await put(shared,CARD,{schemaVersion:1,trackId:id,card:profile.body.data.items[0]});\n  await put(shared,STATE,{schemaVersion:1,trackId:id,ownerUid:"owner",status:"public",publicationVersion103:1,updatedAt:1,card:profile.body.data.items[0]});');
+          // Explicitly exercise missing proof hold, then restore only the synthetic seed.
+          replace("  await call('settle',claim);",String.raw`  const initialState=await get(shared,STATE);
+          await shared.delete(STATE);
+          await assert.rejects(()=>call('settle',claim),/PUBLICATION_PROJECTION_OBJECT_UNAVAILABLE/);
+          assert.equal(await shared.get(STATE),null,'CONTENT_MUST_NOT_CREATE_PUBLIC_STATE');
+          assert((await call('inspect',claim,'shared')).journal,'MISSING_PROOF_OBLIGATION_RETAINED');
+          await put(shared,STATE,initialState);
+          await call('settle',claim);
+          console.log('APP396_MISSING_PUBLIC_PROOF_HOLD_AND_RETRY=PASS');`);
           const checkStart=v.indexOf("  assert.equal((await db.prepare('SELECT is_public FROM tracks').first()).is_public,0);");
           const checkEnd=v.indexOf(" }finally",checkStart);
           if(checkStart<0||checkEnd<0)throw Error('CHECK_ANCHOR');

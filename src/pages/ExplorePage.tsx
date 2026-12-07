@@ -1,6 +1,8 @@
+import NotificationCacheableImage from '../components/studio/NotificationCacheableImage';
 import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { EXPLORE_VIEWER_GENRES_EVENT, readExploreViewerGenres } from '../services/exploreCreatorProfileCache';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
+import { resolveExploreProfileMediaUrl } from '../services/exploreProfileMediaUrl';
 import { rankExploreCreators } from '../services/exploreCreatorRecommendations';
 import { readCachedExplorePublicProfile, readCachedExplorePublicProfileFirstView684 } from '../services/exploreProfileFirstViewService';
 // SORIDRAW_EXPLORE_8E5_SOCIAL_PUBLIC_PROFILE
@@ -1443,6 +1445,22 @@ function ExploreRecommendationRail({
     scroller.scrollTo({ left: target, behavior: 'smooth' });
   };
 
+  // PREVIEW parity: press-and-hold on a rail edge arrow keeps scrolling, the
+  // same visual interaction as the genre chip rows. No data/fetch change.
+  const bindRailArrowHold = useExploreArrowHoldScroll(scrollerRef, {
+    onStart: () => {
+      railPointerActiveRef261.current = true;
+      railReleaseAlignPendingRef261.current = false;
+      railReleaseMomentumSettleRef263.current = false;
+      clearRailAlignTimer251();
+      revealRailControls251();
+    },
+    onEnd: () => {
+      railPointerActiveRef261.current = false;
+      scheduleExploreRailAlign251(true);
+    },
+  });
+
   const handleRailPointerDown241 = (event: React.PointerEvent<HTMLDivElement>) => {
     railPointerActiveRef261.current = true;
     railReleaseAlignPendingRef261.current = false;
@@ -1538,6 +1556,7 @@ function ExploreRecommendationRail({
         <button
           type="button"
           className="soridraw-explore-recommend-edge soridraw-explore-recommend-edge--left"
+          {...bindRailArrowHold(-1)}
           onClick={() => moveRail(-1, 'viewport')}
           disabled={!canScrollLeft}
           aria-label={`${title} 이전 ${itemLabel} 보기`}
@@ -1610,6 +1629,7 @@ function ExploreRecommendationRail({
         <button
           type="button"
           className="soridraw-explore-recommend-edge soridraw-explore-recommend-edge--right"
+          {...bindRailArrowHold(1)}
           onClick={() => moveRail(1, 'viewport')}
           disabled={!canScrollRight}
           aria-label={`${title} 다음 ${itemLabel} 보기`}
@@ -1637,7 +1657,7 @@ function ExploreCreatorCard221({
     >
       <span className="soridraw-explore-recommend-creator-avatar" aria-hidden="true">
         {creator.avatarUrl
-          ? <img src={creator.avatarUrl} alt="" referrerPolicy="no-referrer" />
+          ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(creator.avatarUrl)} alt="" referrerPolicy="no-referrer" />
           : creator.displayName.charAt(0).toUpperCase()}
       </span>
       <strong>{creator.displayName}</strong>
@@ -1739,7 +1759,7 @@ function ExploreTrackCard({
         {variant === 'profilePinnedBanner' ? (
           <div className="soridraw-explore-pinned-banner-235">
             {track.coverUrl && !imageFailed && (
-              <img
+              <NotificationCacheableImage
                 className="soridraw-explore-pinned-banner-blur-235"
                 src={track.coverUrl}
                 alt=""
@@ -1750,7 +1770,7 @@ function ExploreTrackCard({
             )}
             <div className="soridraw-explore-pinned-banner-image-235">
               {track.coverUrl && !imageFailed ? (
-                <img
+                <NotificationCacheableImage
                   src={track.coverUrl}
                   alt=""
                   loading="lazy"
@@ -1776,7 +1796,7 @@ function ExploreTrackCard({
           <div className="soridraw-explore-cover-button">
             <span className="soridraw-explore-cover-shell">
               {track.coverUrl && !imageFailed ? (
-                <img
+                <NotificationCacheableImage
                   src={track.coverUrl}
                   alt=""
                   loading="lazy"
@@ -1856,17 +1876,20 @@ function ExploreTrackCard({
               >
                 <Reply className="soridraw-explore-share-icon" aria-hidden="true" />
               </button>
-
-              <button
-                type="button"
-                className="soridraw-explore-pinned-action-255 soridraw-explore-pinned-more-255"
-                onClick={() => onOpenMore(track)}
-                aria-label="곡 더보기"
-                title="더보기"
-              >
-                <EllipsisVertical aria-hidden="true" />
-              </button>
             </div>
+
+            <button
+              type="button"
+              className="soridraw-explore-pinned-action-255 soridraw-explore-pinned-more-255"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenMore(track);
+              }}
+              aria-label="곡 더보기"
+              title="더보기"
+            >
+              <EllipsisVertical aria-hidden="true" />
+            </button>
 
             <button
               type="button"
@@ -1900,7 +1923,7 @@ function ExploreTrackCard({
             title={track.ownerUid ? `${track.displayName} 공개 프로필` : track.displayName}
           >
             <span className="soridraw-explore-avatar" aria-hidden="true">
-              {track.avatarUrl ? <img src={track.avatarUrl} alt="" referrerPolicy="no-referrer" /> : track.displayName.charAt(0).toUpperCase()}
+              {track.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(track.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : track.displayName.charAt(0).toUpperCase()}
             </span>
             <span>{track.displayName}</span>
           </button>
@@ -2468,12 +2491,21 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     };
   }, [user?.uid]);
 
+  // PREVIEW parity: show already-cached curated cards before the first paint on
+  // a warm Explore entry. Source is the account-neutral device cache only; no
+  // Worker/D1 request here. The network/revision effect below is unchanged.
+  useLayoutEffect(() => {
+    if (profileUid || submittedQuery) return;
+    const cached = readCachedSoridrawCuratedTracks307();
+    if (!cached.length) return;
+    setCuratedTracks307(cached.map(normalizeTrack).filter((track) => Boolean(track.id)));
+    setCuratedLoading307(false);
+  }, [profileUid, submittedQuery]);
+
   useEffect(() => {
     if (profileUid || submittedQuery) return undefined;
     let cancelled = false;
-    const cached = readCachedSoridrawCuratedTracks307();
-    if (cached.length) setCuratedTracks307(cached.map(normalizeTrack).filter((track) => Boolean(track.id)));
-    setCuratedLoading307(!cached.length);
+    setCuratedLoading307(!readCachedSoridrawCuratedTracks307().length);
     void getSoridrawCuratedTracks307(false)
       .then((rows) => {
         if (cancelled) return;
@@ -2668,7 +2700,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     };
   }, [user?.uid, requestUrl, profileUid]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // PREVIEW parity: resolve the already-cached home/latest feed before the
+    // first visible frame. The existing network/revision gates are unchanged.
     // SORIDRAW_EXPLORE_SEARCH_LOCAL_ZERO_REENTRY_340_20261004
     // Exact warm searches are served from the device for two minutes: Worker 0 / D1 R0.
     const feedRequest = isExploreFeedRequest(requestUrl);
@@ -2856,7 +2890,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   // app304 — Latest and Popular now share the Explore home screen. The Worker
   // R2 first-page contract remains limit=40, while this UI exposes only 20
   // cards per section. Warm re-entry stays session-cache first and D1-free.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // PREVIEW parity: populate a warm popular rail before paint, without
+    // changing its fetch rules.
     // app424 one-time bypass is consumed before any early return: a resume
     // that happens during search/profile must not leak into a later, ordinary
     // return to the home screen as a delayed forced revision read.
@@ -3010,8 +3046,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
       setFeedRevisionSignal((value) => value + 1);
 
-      // app335: SORIDRAW recommendation revision is checked only alongside a real
-      // post-entry activity/resume, never merely because the page was opened/reloaded.
+      // Entry and resume share a bounded recommendation revision check and reuse in-flight requests.
       void revalidateSoridrawCuratedTracks335()
         .then((rows) => {
           setCuratedTracks307(rows.map(normalizeTrack).filter((track) => Boolean(track.id)));
@@ -3318,7 +3353,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         : displayProfile379);
       setProfileTracks(displayTracks);
       if (user?.uid === displayProfile379.uid) {
-        void syncSoridrawProfileAvatarAuthority(user, nextProfile.avatarUrl)
+        void syncSoridrawProfileAvatarAuthority(user, displayProfile379.avatarUrl)
           .catch((avatarSyncError) => console.warn('Explore own profile avatar authority sync failed.', avatarSyncError));
       }
     };
@@ -5738,7 +5773,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             <>
               <div className="soridraw-explore-more-track">
                 <div className="soridraw-explore-more-cover" aria-hidden="true">
-                  {moreTrack.coverUrl ? <img src={moreTrack.coverUrl} alt="" referrerPolicy="no-referrer" /> : <Music2 />}
+                  {moreTrack.coverUrl ? <NotificationCacheableImage src={moreTrack.coverUrl} alt="" referrerPolicy="no-referrer" /> : <Music2 />}
                 </div>
                 <div>
                   <strong>{formatExploreDisplayTitle(moreTrack.title)}</strong>
@@ -6096,7 +6131,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                     >
                       <span className="soridraw-explore-connection-avatar-376" aria-hidden="true">
                         {person.avatarUrl
-                          ? <img src={person.avatarUrl} alt="" referrerPolicy="no-referrer" />
+                          ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(person.avatarUrl)} alt="" referrerPolicy="no-referrer" />
                           : (person.nickname || 'S').charAt(0).toUpperCase()}
                       </span>
                       <span className="soridraw-explore-connection-copy-376">
@@ -6160,14 +6195,14 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             <section className={`soridraw-explore-profile-head${profile.backgroundUrl ? ' has-background' : ''}${user?.uid === profile.uid ? ' is-own-profile-313' : ''}`}>
               {profile.backgroundUrl && (
                 <div className="soridraw-explore-profile-background" aria-hidden="true">
-                  <img src={profile.backgroundUrl} alt="" referrerPolicy="no-referrer" />
+                  <img src={resolveExploreProfileMediaUrl(profile.backgroundUrl)} alt="" referrerPolicy="no-referrer" />
                   <span />
                 </div>
               )}
               <div className="soridraw-explore-profile-content">
                 <div className="soridraw-explore-profile-avatar-column-244">
                   <div className="soridraw-explore-profile-avatar" aria-hidden="true">
-                    {profile.avatarUrl ? <img src={profile.avatarUrl} alt="" referrerPolicy="no-referrer" /> : profile.nickname.charAt(0).toUpperCase()}
+                    {profile.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(profile.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : profile.nickname.charAt(0).toUpperCase()}
                   </div>
                   {profile.bio && <p className="soridraw-explore-profile-bio">{profile.bio}</p>}
                 </div>
@@ -6205,6 +6240,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                       type="button"
                       className="soridraw-explore-profile-stat-button-376"
                       onClick={() => void openProfileConnections376('following')}
+                      disabled={Boolean(user?.uid===profile.uid&&profileCountsVerifying)}
                       aria-label={`팔로잉 ${formatCount(profile.followingCount)}명 보기`}
                     >
                       팔로잉 <strong>{formatCount(profile.followingCount)}</strong>
@@ -6269,8 +6305,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                     patchExplorePublicProfileFirstViewTrack(nextProfile.uid, trackId, ownerCardPatch);
                   });
 
-                  rememberExplorePublicProfileFirstViewProfile(nextProfile);
-                  if (nextProfile.handle) setSearchParams({ profile: `@${nextProfile.handle}` }, { replace: true });
+                  rememberExplorePublicProfileFirstViewProfile(nextProfile379);
+                  if (nextProfile379.handle) setSearchParams({ profile: `@${nextProfile379.handle}` }, { replace: true });
                 }}
               />
             )}

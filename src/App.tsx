@@ -10,6 +10,7 @@ import {
   publishMusicNoteSaveStateDelta,
   publishMusicNoteHeartPreviewDelta,
   publishRecentSongEditPreviewDelta,
+  MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION,
   readPendingMusicNoteSyncSignal,
   readRecentSongsAcknowledgedSignalVersion,
   readRecentSongsPendingSignalVersion,
@@ -165,7 +166,8 @@ import {
   PenTool,
   Palette,
   FlaskConical,
-  AlertTriangle
+  AlertTriangle,
+  Bell,
 } from 'lucide-react';
 import { Compass as ExploreCompass } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -190,6 +192,8 @@ import { SORIDRAW_PROFILE_AVATAR_EVENT } from './services/profileAvatarAuthority
 import { recoverFromStaleChunkError, shouldShowStaleChunkRecovery } from './services/chunkLoadRecovery';
 import StudioPageFrame from './components/studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/StudioLeftRail';
+import NotificationPanel from './components/studio/NotificationPanel';
+import { useNotificationDots017 } from './services/notifications/useNotificationDots017';
 import { findNotificationRecentIndex, projectCompletedExistingGenerations004 } from './services/notifications/notificationInbox004';
 import { notificationRecentSnapshot } from './services/notifications/notificationLocalLinks.mjs';
 import { rememberCompletedGenerationLog016 } from './services/notifications/notificationRecentLog016';
@@ -3915,6 +3919,8 @@ function Navigation({
   studioCompactMobileLayout = false,
   studioWorkspaceView = 'create',
   onStudioWorkspaceSelect,
+  recentHistory,
+  onOpenRecentSong,
 }: {
   user: User | null;
   cachedHeaderIdentity: CachedHeaderIdentity | null;
@@ -3931,11 +3937,17 @@ function Navigation({
   studioCompactMobileLayout?: boolean;
   studioWorkspaceView?: StudioWorkspaceView;
   onStudioWorkspaceSelect?: (view: StudioWorkspaceView) => void;
+  recentHistory?: readonly SongResult[];
+  onOpenRecentSong?: (noticeId: string) => boolean;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isMobileNotificationOpen, setIsMobileNotificationOpen] = useState(false);
+  const { dots: mobileDots017 } = useNotificationDots017(user?.uid || '', recentHistory);
+  const mobileProfileButtonRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
+  useEffect(() => { setIsMobileNotificationOpen(false); }, [location.pathname, user?.uid]);
   const menuRef = useRef<HTMLDivElement>(null);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const profileTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -4467,8 +4479,10 @@ function Navigation({
               {headerIdentity ? (
                 <button
                   type="button"
+                  ref={mobileProfileButtonRef}
                   onClick={() => {
                     if (!user || !isAuthReady) return;
+                    setIsMobileNotificationOpen(false);
                     setIsProfileOpen((prev) => !prev);
                     setIsExpanded(false);
                   }}
@@ -4517,6 +4531,23 @@ function Navigation({
                   >
                     <div className="soridraw-account-menu-header">
                       <p className="soridraw-account-menu-kicker">계정 메뉴</p>
+                      <button
+                        type="button"
+                        data-soridraw-mobile-profile-notifications="true"
+                        aria-label="알림 열기"
+                        title="알림"
+                        onClick={() => {
+                          setIsProfileOpen(false);
+                          setIsExpanded(false);
+                          setIsMobileNotificationOpen(true);
+                        }}
+                        className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-xl text-[#bcbcc2] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ffbb22]"
+                      >
+                        <Bell className="h-5 w-5" aria-hidden="true" />
+                        {(mobileDots017.activity || mobileDots017.creation || mobileDots017.announcement) &&
+                          <span className="soridraw-notification-pink-dot soridraw-notification-mobile-dot"
+                            aria-label="새 알림" />}
+                      </button>
                       <p className="soridraw-account-menu-name">{headerIdentity.displayName || 'SORIDRAW User'}</p>
                       <p className="soridraw-account-menu-email">{user.email || ''}</p>
                     </div>
@@ -4695,7 +4726,13 @@ function Navigation({
           </div>
         </div>
       </div>
-
+      <NotificationPanel
+        open={isMobileNotificationOpen && Boolean(user?.uid)}
+        recentHistory={recentHistory}
+        onOpenRecentSong={onOpenRecentSong}
+        anchorRef={mobileProfileButtonRef}
+        onClose={() => setIsMobileNotificationOpen(false)}
+      />
     </>
   );
 }
@@ -4784,7 +4821,10 @@ const fetchGoogleGeminiApiKeyFromServer = async (user: User | null | undefined):
 
 const resolveGoogleGeminiApiKey = async (user: User | null | undefined): Promise<string> => {
   if (!user?.uid) return '';
-  return fetchGoogleGeminiApiKeyFromServer(user);
+  // Real Gemini requests already validate the server-managed key. Do not make a
+  // separate status request: transient status failures must not redirect a valid
+  // user to API registration or clear the registered-key cache.
+  return 'server-managed';
 };
 
 const hasStoredGoogleGeminiApiKey = (uid?: string | null): boolean => {
@@ -5336,22 +5376,49 @@ function App() {
   // workspace in the URL history only for user navigation while preserving
   // every existing split geometry/query option.
   const navigateStudioWorkspaceView = useCallback((view: StudioWorkspaceView) => {
-    const previousView = studioWorkspaceView;
-    selectStudioWorkspaceView(view);
-    if (previousView === view) return;
-    if (location.pathname !== '/studio' || readSoridrawDisplayMode() !== 'studio-black') return;
+    // The URL is the sole owner of in-Studio workspace navigation. Changing the
+    // page state before navigate() let the passive URL-sync effect see the OLD
+    // address and briefly restore the previous Result page, causing overlap.
+    if (location.pathname !== '/studio' || readSoridrawDisplayMode() !== 'studio-black') {
+      selectStudioWorkspaceView(view);
+      return;
+    }
 
     const nextParams = new URLSearchParams(location.search);
-    if (nextParams.get('view') === view) return;
+    const requestedUrlView = nextParams.get('view');
+    const currentUrlView: StudioWorkspaceView = requestedUrlView === 'recent'
+      || requestedUrlView === 'music-note'
+      || requestedUrlView === 'library'
+      ? requestedUrlView
+      : 'create';
+    // Re-selecting the already active workspace must still raise the layout
+    // request id so a collapsed Builder/Result pane is restored. Only a real
+    // view change is routed through the URL (avoids the Result overlap).
+    if (currentUrlView === view || studioWorkspaceView === view) {
+      selectStudioWorkspaceView(view);
+      if (currentUrlView === view) return;
+    }
     nextParams.set('view', view);
     const query = nextParams.toString();
     navigate(`/studio${query ? `?${query}` : ''}`);
-  }, [location.pathname, location.search, navigate, selectStudioWorkspaceView, studioWorkspaceView]);
+  }, [location.pathname, location.search, navigate, selectStudioWorkspaceView]);
 
-  // Browser Back/Forward (including mouse thumb buttons) restores the exact
-  // split workspace represented by that history entry. /studio without an
-  // explicit view remains the canonical Create entry.
-  useEffect(() => {
+  // app441: After returning from Explore, the previous Studio state may still
+  // be present for the first render. The left rail alone must highlight the
+  // requested URL view immediately; the existing layout effect still owns the
+  // actual workspace transition. No pane/CSS/drag geometry is changed.
+  const studioRailActiveWorkspace: StudioWorkspaceView = (() => {
+    if (location.pathname !== '/studio' || readSoridrawDisplayMode() !== 'studio-black') return studioWorkspaceView;
+    const requestedView = new URLSearchParams(location.search).get('view');
+    return requestedView === 'recent' || requestedView === 'music-note' || requestedView === 'library'
+      ? requestedView
+      : 'create';
+  })();
+
+  // Browser Back/Forward and external Explore links resolve the URL before the
+  // first visible frame. Avoid a passive effect after paint and never compete
+  // with an in-flight route change from the Studio rail.
+  useLayoutEffect(() => {
     if (location.pathname !== '/studio' || readSoridrawDisplayMode() !== 'studio-black') return;
     const requestedView = new URLSearchParams(location.search).get('view');
     const nextView: StudioWorkspaceView = requestedView === 'recent'
@@ -7401,6 +7468,18 @@ function App() {
     return Boolean(value.title || value.koreanTitle || value.englishTitle || value.prompt || value.lyrics);
   };
 
+  const getRecentSongIdentityKey = (song: any): string => {
+    // Historical generation IDs may differ between devices; the original
+    // immutable generation batch + index takes precedence over local IDs.
+    const generationKey = getRecentSongGenerationSyncKey(song);
+    if (generationKey) return generationKey;
+    const stableId = getLiveSoridrawSongId(song);
+    if (stableId) return `stable:${stableId}`;
+    const key = [song.id, song.createdAt, song.title, song.koreanTitle, song.englishTitle, song.prompt]
+      .filter(Boolean).join('::');
+    return key || JSON.stringify({ title: song.title || song.koreanTitle || song.englishTitle || '', prompt: song.prompt || '', lyrics: song.lyrics || '' }).slice(0, 500);
+  };
+
   const normalizeRecentSongList = (value: any): SongResult[] => {
     const rawList = Array.isArray(value)
       ? value
@@ -7418,11 +7497,7 @@ function App() {
     return rawList
       .filter(isSongLike)
       .filter((song: any) => {
-        const key = [song.id, song.createdAt, song.title, song.koreanTitle, song.englishTitle, song.prompt]
-          .filter(Boolean)
-          .join('::');
-        const fallbackKey = JSON.stringify({ title: song.title || song.koreanTitle || song.englishTitle || '', prompt: song.prompt || '', lyrics: song.lyrics || '' }).slice(0, 500);
-        const finalKey = key || fallbackKey;
+        const finalKey = getRecentSongIdentityKey(song);
         if (seen.has(finalKey)) return false;
         seen.add(finalKey);
         return true;
@@ -7439,9 +7514,7 @@ function App() {
     const seen = new Set<string>();
     const merged: SongResult[] = [];
     lists.flat().filter(isSongLike).forEach((song: any) => {
-      const key = [song.id, song.createdAt, song.title, song.koreanTitle, song.englishTitle, song.prompt]
-        .filter(Boolean)
-        .join('::') || JSON.stringify({ title: song.title || song.koreanTitle || song.englishTitle || '', prompt: song.prompt || '', lyrics: song.lyrics || '' }).slice(0, 500);
+      const key = getRecentSongIdentityKey(song);
       if (seen.has(key)) return;
       seen.add(key);
       merged.push(song as SongResult);
@@ -7688,6 +7761,10 @@ function App() {
         }
       }
 
+      // app520: clearing the visible Studio on logout must never persist an
+      // empty recent-song list while Firebase still reports the old user.
+      recentSongsReadyToCacheRef.current = false;
+      if (currentUser?.uid) recentSongsSessionVerifiedUids.delete(currentUser.uid);
       setHistory([]);
       setResult(null);
       setHistoryIndex(-1);
@@ -7705,6 +7782,9 @@ function App() {
   };
 
   const performForcedLogout = async ({ silent }: { silent: boolean }) => {
+    // Invalidate session-only empty-list verification before any auth transition.
+    recentSongsReadyToCacheRef.current = false;
+    if (auth.currentUser?.uid) recentSongsSessionVerifiedUids.delete(auth.currentUser.uid);
     try {
       if (!silent) {
         setIsForcedLogoutModalOpen(true);
@@ -10653,6 +10733,7 @@ const toggleCycleVariantSelection = (
 
     const uid = currentUser.uid;
     const normalizedOperation = String(operation || '').trim();
+    const isColorPreviewGap = normalizedOperation === MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION;
     const isHeartPreviewSave = normalizedOperation === 'heart-preview-save';
     const isHeartPreviewUnsave = normalizedOperation === 'heart-preview-unsave';
     const isHeartPreview = isHeartPreviewSave || isHeartPreviewUnsave;
@@ -10660,7 +10741,8 @@ const toggleCycleVariantSelection = (
     // 1010 — own-device canonical invalidation does not need a server delta query.
     // app290 heart preview is different: it is only a live UI signal and must not
     // advance the Firestore/catalog document version before the 30s batch commits.
-    if (originDeviceId && originDeviceId === getMusicNoteDeviceId()) {
+    if (originDeviceId && originDeviceId === getMusicNoteDeviceId()
+      && !isColorPreviewGap) {
       if (isHeartPreview) {
         const previewDocumentId = String((Array.isArray(documentIds) ? documentIds[0] : '') || '').trim();
         writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
@@ -10927,7 +11009,7 @@ const toggleCycleVariantSelection = (
     }
 
     if (musicNoteFreshBootstrapUids.has(uid)) {
-      writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
+      if (!isColorPreviewGap) writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
       writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
       return;
     }
@@ -10965,7 +11047,7 @@ const toggleCycleVariantSelection = (
       );
 
       if (snapshot.docs.length < FAVORITES_PAGE_SIZE || maxSeenVersion >= remoteVersion) {
-        writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
+        writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, isColorPreviewGap ? maxSeenVersion : remoteVersion);
         writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
       } else if (maxSeenVersion > localVersion) {
         writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, maxSeenVersion);
@@ -11183,7 +11265,17 @@ const toggleCycleVariantSelection = (
     }
 
     const notifyFavoriteSuccess = (message: string) => {
-      if (!options?.suppressSuccessToast) showToast(message);
+      if (options?.suppressSuccessToast) return;
+      // Direct (non-batched) Studio fallback keeps its canonical success
+      // boundary; use the same user-facing copy without touching other
+      // Music Note and Library callers.
+      if (options?.trustedRecentStudio && options.intendedAction) {
+        showToast(options.intendedAction === 'save'
+          ? '뮤직노트에 저장되었습니다'
+          : '저장이 해제되었습니다');
+        return;
+      }
+      showToast(message);
     };
 
     const favoriteDeleteId = (song as any)?.favoriteFirestoreId || (song as any)?.firestoreId || (song as any)?.id;
@@ -12026,6 +12118,8 @@ const toggleCycleVariantSelection = (
       await runV1MutationBoundary({
         domain: 'musicNote',
         operation: 'update',
+        colorCatalogChanged: Boolean(currentFavorite) && Object.keys(updates).length === 1
+          && Object.prototype.hasOwnProperty.call(updates, 'favoriteColorTag'),
         uid: user?.uid || currentFavorite?.uid || '',
         documentIds: [id],
         affectedCount: 1,
@@ -13801,7 +13895,12 @@ const unlockAllFavorites = async () => {
     setMaleCount(0);
     setFemaleCount(0);
     setVocalMembers([{ id: 'member_default_solo', gender: 'neutral', roles: ['main'] }]);
+    // Full reset must restore the default rap preference, not only the legacy boolean.
+    // The rapMode effect persists AUTO and keeps explicit OFF/ON until a full reset.
+    setRapMode('auto');
     setRapEnabled(false);
+    setLyricWritingStyle('default');
+    writeStoredV1LyricWritingStyle('default');
     setCustomStructure([]);
 
     setTempoEnabled(true);
@@ -15296,7 +15395,7 @@ ${keywords}
 ${songTitleCopy}
 
 [Lyrics - English]
-${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.english),lyricCardCues.foreign,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String((result.appliedKeywords as any)?.secondaryLanguage||'en'))}
+${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.english),lyricCardCues.foreign,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String((result.appliedKeywords as any)?.secondaryLanguage || getDisplayLyricLanguages(result).find((lang) => lang !== 'ko') || 'en'))}
 
 [Lyrics - Korean]
 ${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.korean),lyricCardCues.ko,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),'ko')}
@@ -15388,6 +15487,7 @@ ${normalizePromptForDisplay(result.prompt)}
 
   const getPlainTitleParts = (song: SongResult | null = result): { korean: string; foreign: string; fallback: string } => {
     if (!song) return { korean: '', foreign: '', fallback: 'Untitled' };
+    song = getRecentLinkedTitleView(song);
     const titleMap = getTitleLanguageMap(song);
     const korean = stripDisplayTitlePart(titleMap.ko || song.koreanTitle || '');
     const foreign = stripDisplayTitlePart(
@@ -16945,7 +17045,9 @@ ${normalizePromptForDisplay(result.prompt)}
                 latestGenerationBatchId: (nextHistory[0]?.appliedKeywords as any)?.generationBatchId || latestGenerationBatchId || null,
               });
             }
-            showToast(intendedFavoriteAction === 'save' ? '저장되었습니다.' : '저장이 해제되었습니다.');
+            showToast(intendedFavoriteAction === 'save'
+              ? '뮤직노트에 저장되었습니다'
+              : '저장이 해제되었습니다');
             return;
           }
           }
@@ -17312,6 +17414,7 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
   const getTitleOnlyEntriesForDisplay = (song: SongResult): Array<{ lang: LanguageCode; line: string }> => {
+    song = getRecentLinkedTitleView(song);
     const generatedLanguages = getGeneratedLyricLanguages(song);
     const displayLanguages = getDisplayLyricLanguages(song);
     const addedLanguage = ((song.appliedKeywords as any)?.addedLyricsLanguage || '') as LanguageCode;
@@ -17333,6 +17436,7 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
   const getTitleLinesForDisplay = (song: SongResult): string[] => {
+    song = getRecentLinkedTitleView(song);
     const generatedLanguages = getGeneratedLyricLanguages(song);
     const displayLanguages = getDisplayLyricLanguages(song);
     const addedLanguage = ((song.appliedKeywords as any)?.addedLyricsLanguage || '') as LanguageCode;
@@ -17536,11 +17640,17 @@ ${normalizePromptForDisplay(result.prompt)}
     selectedPointSounds.length > 0 ||
     userInput !== '' ||
     lyricsLength !== 'normal' ||
+    lyricWritingStyle !== 'default' ||
     songStructure !== '1' ||
+    customStructure.length > 0 ||
     !sectionVocalCueEnabled ||
     !sectionInstrumentCueEnabled ||
     maleCount > 0 ||
     femaleCount > 0 ||
+    vocalMode !== 'solo' ||
+    selectedVocalToneId !== undefined ||
+    hasNonDefaultStudioVocalMembers(vocalMembers) ||
+    rapMode !== 'auto' ||
     rapEnabled ||
     !tempoEnabled ||
     minBPM !== 90 ||
@@ -19149,6 +19259,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       </AnimatePresence>
 
       <Navigation
+        recentHistory={history}
+        onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined}
         user={user}
         cachedHeaderIdentity={cachedHeaderIdentity}
         isAuthReady={isAuthReady}
@@ -19193,7 +19305,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             compactMobileLayout={isStudioCompactMobileLayout}
             leftRail={
               <StudioLeftRail
-                activeWorkspace={studioWorkspaceView}
+                activeWorkspace={studioRailActiveWorkspace}
                 recentHistory={history}
                 onOpenRecentSong={openNotificationRecentSong}
                 onCreate={() => {
@@ -20139,6 +20251,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 setVocalMode('solo');
                 setSelectedVocalToneId(undefined);
                 setVocalMembers([{ id: 'member_default_solo', gender: 'neutral', roles: ['main'] }]);
+                setRapMode('auto');
+                setRapEnabled(false);
               }}
               onHover={setHoveredItem}
               onLongPressStart={handleLongPressStart}
@@ -20419,6 +20533,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                     }}
                     drag={isActionSwipeCollapseMode ? "x" : false}
                     dragConstraints={isActionSwipeCollapseMode ? { left: 0, right: 92 } : undefined}
+                    dragSnapToOrigin
+                    dragMomentum={false}
                     dragElastic={0.12}
                     onDragEnd={(_, info) => {
                       if (!isActionSwipeCollapseMode) return;
@@ -20675,7 +20791,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   ) : (
                     <div className="soridraw-result-mobile-title-content relative min-h-[92px] pt-0">
                       {(() => {
-                        const entries = getTitleOnlyEntriesForDisplay(getRecentLinkedTitleView(result));
+                        const entries = getTitleOnlyEntriesForDisplay(result);
                         const isRecent = isInLatestGenerationBatch(result);
                         const hasAddedLyricsLanguage = Boolean((result.appliedKeywords as any)?.hasAddedLyricsLanguage);
                         const titleTone = hasAddedLyricsLanguage ? 'added-language' : (isRecent ? 'recent' : 'default');
@@ -20889,7 +21005,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                           );
                         }
 
-                        const entries = getTitleOnlyEntriesForDisplay(getRecentLinkedTitleView(result));
+                        const entries = getTitleOnlyEntriesForDisplay(result);
                         const genrePrefix = getResolvedGenre(result) || getSubGenre(result) || 'Song';
                         const isRecent = isInLatestGenerationBatch(result);
                         const hasAddedLyricsLanguage = Boolean((result.appliedKeywords as any)?.hasAddedLyricsLanguage);
@@ -21076,7 +21192,15 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   </h3>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
-                      onClick={() => applyKeywordsToNext(result.appliedKeywords)}
+                      onClick={() => {
+                        applyKeywordsToNext(result.appliedKeywords);
+                        // PC split already displays the Builder beside Recent.
+                        // Keep Recent visible; Classic/compact still navigates
+                        // to Create so the restored settings are shown.
+                        if (readSoridrawDisplayMode() !== 'studio-black' || isStudioCompactMobileLayout) {
+                          navigateStudioWorkspaceView('create');
+                        }
+                      }}
                       onMouseEnter={() => setHoveredItem({ id: 'apply-keywords-all', label: '다음 곡에 적용', description: '이 곡의 모든 설정을 다음 곡 생성에 적용합니다.' })}
                       onMouseLeave={() => setHoveredItem(null)}
                       data-soridraw-button-variant="primary"
@@ -22347,7 +22471,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             initial={{ opacity: 0, y: 20, x: '-50%' }}
             animate={{ opacity: 1, y: 0, x: '-50%' }}
             exit={{ opacity: 0, y: 20, x: '-50%' }}
-            className="fixed bottom-24 left-1/2 z-[100] px-4 py-2 rounded-full bg-[var(--card-bg)] border border-[var(--border-color)] shadow-2xl text-xs font-bold text-[var(--text-primary)] flex items-center gap-2 block whitespace-pre-line text-center"
+            className="fixed bottom-[7.75rem] md:bottom-[8.25rem] left-1/2 z-[100] w-max max-w-[calc(100vw-32px)] md:max-w-[680px] px-5 py-3 rounded-full bg-[var(--card-bg)] border border-[var(--border-color)] shadow-2xl text-xs font-bold text-[var(--text-primary)] flex items-center justify-center gap-2 whitespace-pre-line break-keep text-center"
           >
             <Check className="w-3 h-3 text-brand-orange shrink-0" />
             {toast.message}
@@ -26330,6 +26454,14 @@ function SongStructureIntegratedControlComponent({
     </div>
   );
 
+  const isLyricsResettable =
+    lyricsLength !== 'normal' ||
+    lyricWritingStyle !== 'default' ||
+    songStructure !== '1' ||
+    customStructure.length > 0 ||
+    !sectionVocalCueEnabled ||
+    !sectionInstrumentCueEnabled;
+
   return (
     <>
       <div data-studio-menu="lyrics" className="soridraw-expand-card soridraw-studio-menu-card soridraw-studio-shadow-surface bg-[var(--card-bg)] rounded-3xl p-5 border border-[var(--home-card-border)] flex flex-col h-full relative pb-12 overflow-visible">
@@ -26368,10 +26500,10 @@ function SongStructureIntegratedControlComponent({
               onMouseLeave={() => onHover(null)}
               className={cn(
                 "p-2.5 rounded-xl transition-all border shadow-btn",
-                (lyricsLength !== 'normal' || songStructure !== '1' || (customStructure ?? []).length > 0)
+                isLyricsResettable
                   ? "bg-[#FFB400]/14 border-black/20 text-[#FFD36A] hover:bg-[#FFB400]/20"
                   : "bg-btn-bg border-btn-border text-[var(--text-secondary)] hover:bg-btn-hover",
-                (lyricsLength !== 'normal' || songStructure !== '1' || (customStructure ?? []).length > 0) && "soridraw-active-reset-button"
+                isLyricsResettable && "soridraw-active-reset-button"
               )}
             >
               <Trash2 className="w-4 h-4" />
@@ -28535,6 +28667,14 @@ const createRandomVocalGroupMembers = (
   return genders.map((gender, index) => createRandomVocalMember(gender, index, genders.length, genreHints));
 };
 
+const hasNonDefaultStudioVocalMembers = (members: VocalMember[]): boolean =>
+  members.length !== 1 || members.some((member, index) =>
+    member.gender !== 'neutral' ||
+    !isArrayEqual(member.roles || [], index === 0 ? ['main'] : ['lead']) ||
+    Boolean(member.character) ||
+    Boolean(member.toneId)
+  );
+
 const isDefaultAutoGroupMembers = (members: VocalMember[], maleCount: number, femaleCount: number) => {
   if (maleCount !== 1 || femaleCount !== 1 || members.length !== 2) return false;
   const [first, second] = members;
@@ -29179,6 +29319,13 @@ function VocalControlComponent({
     });
   };
 
+  const isVocalResettable =
+    maleCount > 0 ||
+    femaleCount > 0 ||
+    vocalMode !== 'solo' ||
+    rapMode !== 'auto' ||
+    hasNonDefaultStudioVocalMembers(vocalMembers);
+
   const cycleRapMode = () => {
     const nextMode: RapMode = rapMode === 'auto' ? 'off' : rapMode === 'off' ? 'on' : 'auto';
     onRapModeChange(nextMode);
@@ -29302,10 +29449,10 @@ function VocalControlComponent({
             onTouchCancel={onLongPressEnd}
             className={cn(
               "p-2.5 rounded-xl transition-all border shadow-btn",
-              (maleCount > 0 || femaleCount > 0)
+              isVocalResettable
                 ? "bg-[#FFB400]/14 border-black/20 text-[#FFD36A] hover:bg-[#FFB400]/20"
                 : "bg-btn-bg text-[var(--text-secondary)] border-btn-border hover:bg-btn-hover",
-              (maleCount > 0 || femaleCount > 0) && "soridraw-active-reset-button"
+              isVocalResettable && "soridraw-active-reset-button"
             )}
           >
             <Trash2 className="w-4 h-4" />

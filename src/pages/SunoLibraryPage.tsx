@@ -1,16 +1,22 @@
+import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
+import { readLibraryColorReceipts, rememberLibraryColorReceipts, LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT } from '../lib/libraryColorReceipts';
+import { confirmMatchingLibraryWorkspaceReceipts, confirmMatchingLibraryPlaylistReceipts } from '../lib/libraryColorReceipts';
+import { COLOR_SELECTION_SYNC_EVENT, publishColorSelectionPreview, type ColorSelectionPreview } from '../services/userDomainSyncService';
+import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
+import { useFolderStripMouseScroll } from '../lib/folderStripMouseScroll';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useDeferredValue } from 'react';
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Settings, Zap, Music, RefreshCw, Loader2, AlertCircle, 
   Search, Filter, PlayCircle, MoreVertical, Download, 
   Share2, Star, Trash2, Info, ChevronRight, ChevronDown, X, Play,
   Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Volume2, VolumeX,
-  Twitter, Facebook, Mail, Link, Copy, Send, MessageCircle, Edit2, Heart, FolderOutput, Globe2, Plus, Check, CheckSquare, Square, ListChecks, Palette, Lock
+  Link, Copy, Edit2, Heart, FolderOutput, Globe2, Plus, Check, CheckSquare, Square, ListChecks, Palette, Lock
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { collection, query, collectionGroup, where, getDocs, doc, getDoc, getDocFromServer, updateDoc, setDoc, serverTimestamp, orderBy, limit, startAfter, writeBatch } from '../lib/firestoreMeasured';
@@ -21,7 +27,7 @@ import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { useGlobalPlayerControls } from '../contexts/GlobalPlayerContext';
 import { applyRecoveredSunoAudioUrl, downloadSunoAudioWithRecovery, recoverSunoAudioUrl } from '../services/sunoAudioRecovery';
 // SORIDRAW_SUNO_AUDIO_URL_AUTO_RECOVERY_955
-import { applyLibraryPlaylistSyncSignalToCache, ensureDefaultPlaylists, refreshPlaylistsFromServer, getPlaylistsByType, createPlaylist, renamePlaylist, reorderPlaylist, deletePlaylist, addPlaylistItem, deletePlaylistItem, updatePlaylistItemColor, swapPlaylistItemOrder, getTrackGlobalId, getLibraryPlaylistSyncDeviceId, subscribeLibraryPlaylistSync, toggleTrackLike, flushLibraryPlaylistRenameBatch, resumeLibraryPlaylistRenameBatch, flushLibraryPlaylistOrderBatch, resumeLibraryPlaylistOrderBatch } from '../services/playlistService';
+import { applyLibraryPlaylistSyncSignalToCache, recoverLibraryPlaylistGapExactDocument, ensureDefaultPlaylists, refreshPlaylistsFromServer, getPlaylistsByType, createPlaylist, renamePlaylist, reorderPlaylist, deletePlaylist, addPlaylistItem, deletePlaylistItem, updatePlaylistItemColor, swapPlaylistItemOrder, getTrackGlobalId, getLibraryPlaylistSyncDeviceId, subscribeLibraryPlaylistSync, toggleTrackLike, flushLibraryPlaylistRenameBatch, resumeLibraryPlaylistRenameBatch, flushLibraryPlaylistOrderBatch, resumeLibraryPlaylistOrderBatch } from '../services/playlistService';
 import {
   flushLibraryPlaylistRevisionBatch,
   markLibraryPlaylistRevisionCommitted,
@@ -147,7 +153,6 @@ const LIBRARY_WORKSPACE_CACHE_SCHEMA_VERSION = '3';
 const LIBRARY_WORKSPACE_CACHE_SCHEMA_STORAGE_BASE = 'soridraw_library_workspace_cache_schema_v3';
 const LIBRARY_WORKSPACE_CACHE_DB_NAME = 'soridraw_library_workspace_cache_v3';
 const LIBRARY_WORKSPACE_CACHE_STORE = 'workspace';
-let libraryActiveUiUid: string | null = null;
 const libraryWorkspaceInMemoryCache = new Map<string, any[]>();
 const libraryWorkspaceCacheWriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let libraryWorkspaceCacheDbPromise: Promise<IDBDatabase | null> | null = null;
@@ -299,6 +304,22 @@ const getLibraryWorkspaceTrackCreatedAtMs = (track: any): number => {
   if (typeof value?.seconds === 'number') return value.seconds * 1000;
   const parsed = new Date(value).getTime();
   return Number.isFinite(parsed) ? parsed : 0;
+};
+
+// Old/new playlist order is based on already stored per-item timestamps only.
+const getLibraryPlaylistItemAddedAtMs = (item: any): number => {
+  const raw = item?.addedAt;
+  if (!raw) return 0;
+  if (typeof raw?.toMillis === 'function') return raw.toMillis();
+  if (typeof raw?.seconds === 'number') return raw.seconds * 1000;
+  if (typeof raw?._seconds === 'number') return raw._seconds * 1000;
+  if (typeof raw?.toDate === 'function') return raw.toDate().getTime();
+  if (typeof raw === 'number') return raw;
+  if (typeof raw === 'string') {
+    const result = new Date(raw).getTime();
+    return Number.isFinite(result) ? result : 0;
+  }
+  return 0;
 };
 
 const mergeLibraryWorkspaceSessionTracks = (incoming: any[], previous: any[] = []): any[] => {
@@ -559,7 +580,8 @@ const readStoredSunoCredits = (uid?: string | null): { credits: number | null; u
     const updatedRaw = localStorage.getItem(scopedCreditStorageKey(SUNO_REMAINING_CREDITS_UPDATED_AT_KEY, uid))
       || localStorage.getItem(SUNO_REMAINING_CREDITS_UPDATED_AT_KEY)
       || '';
-    const creditValue = Number(creditRaw);
+    // A missing cache entry is unknown, not zero credits.
+    const creditValue = String(creditRaw).trim() === '' ? NaN : Number(creditRaw);
     const updatedValue = Number(updatedRaw);
     return {
       credits: Number.isFinite(creditValue) && creditValue >= 0 ? creditValue : null,
@@ -788,7 +810,19 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
   }, [isStudioDesktopViewport]);
 
-  const [tracks, setTracks] = useState<any[]>([]);
+  const { pathname, search } = useLocation();
+  const sharedTrackId = new URLSearchParams(search).get('track');
+  const isSharedView = Boolean(sharedTrackId);
+  const renderedWorkspaceUidRef = useRef<string | null>(
+    (auth.currentUser || appUser)?.uid || null,
+  );
+  const [tracks, setTracks] = useState<any[]>(() => {
+    const uid = renderedWorkspaceUidRef.current;
+    if (!uid || isSharedView) return [];
+    return libraryWorkspaceSession?.uid === uid
+      ? libraryWorkspaceSession.tracks
+      : readLibraryWorkspaceTrackCache(uid);
+  });
   // Local-only lookup: playlist search can reuse lyrics/keywords already loaded
   // in the user's workspace without a Firestore scan or per-result request.
   const playlistSearchTrackById = useMemo(() => {
@@ -801,12 +835,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
     return index;
   }, [tracks]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => {
+    const uid = renderedWorkspaceUidRef.current;
+    return isSharedView || !uid || (tracks.length === 0
+      && !(libraryWorkspaceSession?.uid === uid && libraryWorkspaceSession.ready));
+  });
   const [statusChecking, setStatusChecking] = useState<string | null>(null);
   const [user, setUser] = useState<any>(() => appUser || auth.currentUser);
   const [remainingCredits, setRemainingCredits] = useState<number | null>(() => readStoredSunoCredits(auth.currentUser?.uid).credits);
   const [remainingCreditsUpdatedAt, setRemainingCreditsUpdatedAt] = useState<number | null>(() => readStoredSunoCredits(auth.currentUser?.uid).updatedAt);
-  const [isSharedView, setIsSharedView] = useState(false);
   const [isSharedOwner, setIsSharedOwner] = useState(false);
   const [sharedTrackLoading, setSharedTrackLoading] = useState(false);
   const [sharedError, setSharedError] = useState(false);
@@ -828,6 +865,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     startX: number;
     startY: number;
     active: boolean;
+    moved: boolean;
+    originalIds: string;
     originalOrders: Record<string, number>;
     target?: HTMLButtonElement | null;
     windowMoveHandler?: (event: PointerEvent) => void;
@@ -845,26 +884,28 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [playlistVisibleCount, setPlaylistVisibleCount] = useState(WORKSPACE_PAGE_SIZE);
   const [loadingPlaylistItems, setLoadingPlaylistItems] = useState(false);
   const [playlistSortMode, setPlaylistSortMode] = useState<'added' | 'genre' | 'custom'>('added');
+  const [playlistMenuFilter, setPlaylistMenuFilter] = useState<'all' | 'latest' | 'oldest' | 'favorite' | 'public'>('all');
   const [playlistVisibilityFilter, setPlaylistVisibilityFilter] = useState<'all' | 'public' | 'private'>('all');
   const [playlistColorFilter, setPlaylistColorFilter] = useState<string>('all');
   const [playlistSearchTerm, setPlaylistSearchTerm] = useState(() => readLibrarySearchSession(LIBRARY_PLAYLIST_SEARCH_SESSION_KEY));
   const deferredPlaylistSearchTerm = useDeferredValue(playlistSearchTerm);
   const [workspaceColorFilter, setWorkspaceColorFilter] = useState<string>('all');
   const [workspaceLocalColorMap, setWorkspaceLocalColorMap] = useState<Record<string, string>>({});
+  const [libraryColorHydratedUid, setLibraryColorHydratedUid] = useState<string | null>(null);
   const [playlistLocalColorMap, setPlaylistLocalColorMap] = useState<Record<string, string>>({});
-  const [, setLibraryColorSyncTick] = useState(0);
+  const [libraryColorSyncTick, setLibraryColorSyncTick] = useState(0);
   const [isLibraryAdminUser, setIsLibraryAdminUser] = useState(false);
-  const lastWorkspaceServerColorMapRef = React.useRef<Record<string, string>>({});
-  const lastPlaylistServerColorMapRef = React.useRef<Record<string, string>>({});
   const pendingWorkspaceColorKeysRef = React.useRef<Set<string>>(new Set());
   const pendingPlaylistColorKeysRef = React.useRef<Set<string>>(new Set());
   const workspaceLocalColorMapRef = React.useRef<Record<string, string>>({});
   const playlistLocalColorMapRef = React.useRef<Record<string, string>>({});
-  const workspaceColorBaselineRef = React.useRef<string>('{}');
-  const playlistColorBaselineRef = React.useRef<string>('{}');
-  const workspaceColorDirtyRef = React.useRef(false);
-  const playlistColorDirtyRef = React.useRef(false);
   const libraryColorsAutoSyncingRef = React.useRef(false);
+  const libraryColorAutoSaveTimerRef = React.useRef<ReturnType<typeof setTimeout>|null>(null);
+  const libraryColorAutoRetryRef = React.useRef(0);
+  const remoteWorkspaceColorRef = React.useRef<Map<string,{color:string;version:number}>>(new Map());
+  const remotePlaylistColorRef = React.useRef<Map<string,{color:string;version:number}>>(new Map());
+  const workspaceLocalColorHoldRef = React.useRef<Map<string,string>>(new Map());
+  const playlistLocalColorHoldRef = React.useRef<Map<string,string>>(new Map());
   const libraryUserRef = React.useRef(user);
   
   const [likesCache, setLikesCache] = useState<Record<string, { likeCount: number, likedByMe: boolean }>>({});
@@ -961,20 +1002,45 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     try {
       const loadedWorkspaceMap = readLocalColorMap('soridraw.library.workspaceColorTags');
       const loadedPlaylistMap = readLocalColorMap('soridraw.library.playlistColorTags');
-      setWorkspaceLocalColorMap(loadedWorkspaceMap);
-      setPlaylistLocalColorMap(loadedPlaylistMap);
-      workspaceLocalColorMapRef.current = loadedWorkspaceMap;
-      playlistLocalColorMapRef.current = loadedPlaylistMap;
-      workspaceColorBaselineRef.current = serializeColorMap(loadedWorkspaceMap);
-      playlistColorBaselineRef.current = serializeColorMap(loadedPlaylistMap);
+      const workspaceNext = { ...loadedWorkspaceMap };
+      const playlistNext = { ...loadedPlaylistMap };
       pendingWorkspaceColorKeysRef.current.clear();
       pendingPlaylistColorKeysRef.current.clear();
-      workspaceColorDirtyRef.current = false;
-      playlistColorDirtyRef.current = false;
+      remoteWorkspaceColorRef.current.clear();
+      remotePlaylistColorRef.current.clear();
+      workspaceLocalColorHoldRef.current.clear();
+      playlistLocalColorHoldRef.current.clear();
+      // Rehydrate only explicit per-UID color receipts, never a guessed gray
+      // from a missing old Catalog field or the cumulative CACHE LIVE counter.
+      const receipts=readLibraryColorReceipts(user?.uid||'');
+      for(const [key,receipt] of Object.entries(receipts)){
+        if(key.startsWith('workspace:')){
+          remoteWorkspaceColorRef.current.set(key,{color:receipt.color,version:receipt.source==='local'?0:receipt.version});
+          workspaceNext[key]=receipt.color;
+        }else if(key.startsWith('playlist:')){
+          remotePlaylistColorRef.current.set(key,{color:receipt.color,version:receipt.source==='local'?0:receipt.version});
+          playlistNext[key]=receipt.color;
+        }
+      }
+      for (const entry of user?.uid ? listColorPending(user.uid, 'workspace') : []) {
+        pendingWorkspaceColorKeysRef.current.add(entry.key);
+        workspaceNext[entry.key] = entry.color;
+        workspaceLocalColorHoldRef.current.set(entry.key,entry.color);
+      }
+      for (const entry of user?.uid ? listColorPending(user.uid, 'playlist') : []) {
+        pendingPlaylistColorKeysRef.current.add(entry.key);
+        playlistNext[entry.key] = entry.color;
+        playlistLocalColorHoldRef.current.set(entry.key,entry.color);
+      }
+      setWorkspaceLocalColorMap(workspaceNext);
+      setPlaylistLocalColorMap(playlistNext);
+      workspaceLocalColorMapRef.current = workspaceNext;
+      playlistLocalColorMapRef.current = playlistNext;
+      setLibraryColorHydratedUid(user?.uid || 'anonymous');
     } catch (error) {
       console.warn('load library color map failed:', error);
     }
@@ -992,161 +1058,181 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     libraryUserRef.current = user;
   }, [user]);
 
+  // Live color is a UID-owned RTDB preview, not an additional canonical write.
+  useEffect(() => {
+    const onRemoteColor = (event: Event) => {
+      const detail=(event as CustomEvent<{uid?:string;version?:number;changes?:Array<{scope:string;key:string;color:string}>}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid || !Array.isArray(detail.changes)) return;
+      const version=Number(detail.version||0);
+      const workspace={...workspaceLocalColorMapRef.current};
+      const playlist={...playlistLocalColorMapRef.current};
+      let workspaceChanged=false, playlistChanged=false;
+      for (const change of detail.changes) {
+        if (!change.key || !COLOR_OPTIONS.some(c=>c.value===change.color)) continue;
+        if (change.scope==='workspace' && !pendingWorkspaceColorKeysRef.current.has(change.key)
+          && version>Number(remoteWorkspaceColorRef.current.get(change.key)?.version||0)) {
+          workspaceLocalColorHoldRef.current.delete(change.key);
+          remoteWorkspaceColorRef.current.set(change.key,{color:change.color,version});
+          workspace[change.key]=change.color;
+          workspaceChanged=true;
+        }
+        if (change.scope==='playlist' && !pendingPlaylistColorKeysRef.current.has(change.key)
+          && version>Number(remotePlaylistColorRef.current.get(change.key)?.version||0)) {
+          playlistLocalColorHoldRef.current.delete(change.key);
+          remotePlaylistColorRef.current.set(change.key,{color:change.color,version});
+          playlist[change.key]=change.color;
+          playlistChanged=true;
+        }
+      }
+      if (workspaceChanged) {workspaceLocalColorMapRef.current=workspace;setWorkspaceLocalColorMap(workspace);}
+      if (playlistChanged) {playlistLocalColorMapRef.current=playlist;setPlaylistLocalColorMap(playlist);}
+      if (workspaceChanged || playlistChanged) setLibraryColorSyncTick(tick => tick + 1);
+      // A later explicit click replaces this color. Never expire live state
+      // after two minutes and accidentally show a stale cached Catalog.
+    };
+    window.addEventListener(COLOR_SELECTION_SYNC_EVENT,onRemoteColor as EventListener);
+    return()=>window.removeEventListener(COLOR_SELECTION_SYNC_EVENT,onRemoteColor as EventListener);
+  }, [user?.uid]);
+
+  useEffect(()=>{
+    const onConfirmed=(event:Event)=>{
+      const detail=(event as CustomEvent<{uid?:string;keys?:string[]}>).detail;
+      if(!user?.uid || detail?.uid!==user.uid || !Array.isArray(detail.keys))return;
+      let workspace=false,playlist=false;
+      for(const key of detail.keys){
+        if (key.startsWith('workspace:') && !pendingWorkspaceColorKeysRef.current.has(key)) {
+          remoteWorkspaceColorRef.current.delete(key);
+          workspaceLocalColorHoldRef.current.delete(key);
+          workspace = true;
+        }
+        if (key.startsWith('playlist:') && !pendingPlaylistColorKeysRef.current.has(key)) {
+          remotePlaylistColorRef.current.delete(key);
+          playlistLocalColorHoldRef.current.delete(key);
+          playlist = true;
+        }
+      }
+      if(workspace)setWorkspaceLocalColorMap(prev=>({...prev}));
+      if(playlist)setPlaylistLocalColorMap(prev=>({...prev}));
+    };
+    window.addEventListener(LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT,onConfirmed as EventListener);
+    return()=>window.removeEventListener(LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT,onConfirmed as EventListener);
+  },[user?.uid]);
+
   // 906: route hydration/remount is cache-only. Do not mirror the visible
   // tracks state back to Firestore merely because the Library page mounted.
 
   useEffect(() => {
+    if (libraryColorHydratedUid !== (user?.uid || 'anonymous')) return;
     writeLocalColorMap('soridraw.library.workspaceColorTags', workspaceLocalColorMap);
-  }, [workspaceLocalColorMap, user?.uid]);
+  }, [workspaceLocalColorMap, libraryColorHydratedUid, user?.uid]);
 
   useEffect(() => {
+    const applyRecoveredColors = (event: Event) => {
+      const detail = (event as CustomEvent<{uid?:string; baseKey?:string}>).detail;
+      if (!user?.uid || detail?.uid !== user.uid ||
+        detail.baseKey !== 'soridraw.library.workspaceColorTags') return;
+      const recovered = readLocalColorMap('soridraw.library.workspaceColorTags');
+      setWorkspaceLocalColorMap(previous => {
+        let next: Record<string,string> | null = null;
+        for (const [key, color] of Object.entries(recovered)) {
+          if (pendingWorkspaceColorKeysRef.current.has(key) ||
+            !COLOR_OPTIONS.some(option => option.value === color) ||
+            Object.prototype.hasOwnProperty.call(previous, key)) continue;
+          if (!next) next = { ...previous };
+          next[key] = color;
+        }
+        return next || previous;
+      });
+    };
+    window.addEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+    return () => window.removeEventListener(SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT, applyRecoveredColors);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (libraryColorHydratedUid !== (user?.uid || 'anonymous')) return;
     writeLocalColorMap('soridraw.library.playlistColorTags', playlistLocalColorMap);
-  }, [playlistLocalColorMap, user?.uid]);
+  }, [playlistLocalColorMap, libraryColorHydratedUid, user?.uid]);
 
   useEffect(() => {
-    const serverMap: Record<string, string> = {};
-    const loadedTrackIds = new Set<string>();
-
+    const uid = user?.uid;
+    if (!uid || libraryColorHydratedUid !== uid || isSharedView) return;
+    const confirmed = confirmMatchingLibraryWorkspaceReceipts(uid, tracks, pendingWorkspaceColorKeysRef.current);
+    if (confirmed.length) window.dispatchEvent(new CustomEvent(LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT, {
+      detail: { uid, keys: confirmed },
+    }));
+    const authoritative = new Map<string, string>();
     for (const track of tracks || []) {
       const trackId = track?.id || track?.trackId;
       if (!trackId) continue;
-      loadedTrackIds.add(String(trackId));
-      for (const colorField of ['colorTags', 'favoriteColorTags']) {
-        const source = track?.[colorField] || {};
-        Object.entries(source).forEach(([idx, color]) => {
-          serverMap[`workspace:${colorField}:${trackId}:${idx}`] = color && color !== 'gray' ? String(color) : 'gray';
-        });
-      }
-    }
-
-    const localWorkspaceMap = { ...readLocalColorMap('soridraw.library.workspaceColorTags'), ...workspaceLocalColorMap };
-    Object.keys(localWorkspaceMap).forEach((key) => {
-      const [, colorField, trackId, idx] = key.split(':');
-      if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) return;
-      if (loadedTrackIds.has(trackId) && serverMap[key] === undefined) serverMap[key] = 'gray';
-    });
-
-    const previous = lastWorkspaceServerColorMapRef.current || {};
-    const allKeys = new Set([...Object.keys(previous), ...Object.keys(serverMap)]);
-    if (allKeys.size === 0) {
-      lastWorkspaceServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    if (workspaceColorDirtyRef.current) {
-      lastWorkspaceServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    let changed = false;
-    setWorkspaceLocalColorMap((prev) => {
-      const next = { ...prev };
-      for (const key of allKeys) {
-        if (pendingWorkspaceColorKeysRef.current.has(key)) continue;
-        const before = previous[key] || 'gray';
-        const current = serverMap[key] || 'gray';
-        if (before !== current) {
-          changed = true;
-          if (current === 'gray') delete next[key];
-          else next[key] = current;
+      for (const field of ['colorTags', 'favoriteColorTags']) {
+        const source = track?.[field];
+        // A Catalog version that does not project these keys does not have
+        // permission to clear a previously retained local color.
+        if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+        for (const [idx, value] of Object.entries(source)) {
+          authoritative.set(`workspace:${field}:${trackId}:${idx}`,
+            value && value !== 'gray' ? String(value) : 'gray');
         }
       }
-      return changed ? next : prev;
-    });
-    if (changed) {
-      try {
-        const merged = { ...readLocalColorMap('soridraw.library.workspaceColorTags') };
-        for (const key of allKeys) {
-          if (pendingWorkspaceColorKeysRef.current.has(key)) continue;
-          const before = previous[key] || 'gray';
-          const current = serverMap[key] || 'gray';
-          if (before !== current) {
-            if (current === 'gray') delete merged[key];
-            else merged[key] = current;
-          }
-        }
-        writeLocalColorMap('soridraw.library.workspaceColorTags', merged);
-        workspaceLocalColorMapRef.current = merged;
-        workspaceColorBaselineRef.current = serializeColorMap(merged);
-        workspaceColorDirtyRef.current = false;
-      } catch (error) {
-        console.warn('workspace server color merge failed:', error);
-      }
     }
-    lastWorkspaceServerColorMapRef.current = serverMap;
-  }, [tracks, workspaceLocalColorMap]);
+    if (!authoritative.size) return;
+    setWorkspaceLocalColorMap(prev => {
+      let next: Record<string, string> | null = null;
+      for (const [key, value] of authoritative) {
+        if (pendingWorkspaceColorKeysRef.current.has(key)
+          || remoteWorkspaceColorRef.current.has(key)) continue;
+        if (prev[key] === value) continue;
+        if (!next) next = { ...prev };
+        next[key] = value;
+      }
+      return next || prev;
+    });
+  }, [tracks, libraryColorHydratedUid, user?.uid, isSharedView, libraryColorSyncTick]);
 
   useEffect(() => {
-    const serverMap: Record<string, string> = {};
-    const loadedPlaylistId = activePlaylistId || 'unknown';
-
+    const uid = user?.uid;
+    if (!uid || libraryColorHydratedUid !== uid || isSharedView || !activePlaylistId
+      || loadedPlaylistItemsSnapshotRef.current?.playlistId !== activePlaylistId) return;
+    const confirmed = confirmMatchingLibraryPlaylistReceipts(
+      uid, activePlaylistId, playlistItems, pendingPlaylistColorKeysRef.current,
+    );
+    if (confirmed.length) window.dispatchEvent(new CustomEvent(LIBRARY_COLOR_RECEIPT_CONFIRMED_EVENT, {
+      detail: { uid, keys: confirmed },
+    }));
+    const authoritative = new Map<string, string>();
+    const active = activePlaylistId || 'unknown';
     for (const item of playlistItems || []) {
-      const playlistId = (item as any)?.playlistId || loadedPlaylistId;
-      const itemId = (item as any)?.id || 'unknown';
-      const color = (item as any)?.colorTag;
-      if (playlistId !== 'unknown' && itemId !== 'unknown') {
-        serverMap[`playlist:${playlistId}:${itemId}`] = color && color !== 'gray' ? String(color) : 'gray';
-      }
+      const playlistId = (item as any)?.playlistId || active;
+      const itemId = (item as any)?.id;
+      if (!itemId || playlistId === 'unknown') continue;
+      // A missing colorTag is an unknown old-client summary, NOT gray.
+      if (!Object.prototype.hasOwnProperty.call(item, 'colorTag')) continue;
+      const color = (item as any).colorTag;
+      authoritative.set(`playlist:${playlistId}:${itemId}`,
+        color && color !== 'gray' ? String(color) : 'gray');
     }
-
-    const localPlaylistMap = { ...readLocalColorMap('soridraw.library.playlistColorTags'), ...playlistLocalColorMap };
-    Object.keys(localPlaylistMap).forEach((key) => {
-      const [, playlistId, itemId] = key.split(':');
-      if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') return;
-      if (playlistId === loadedPlaylistId && serverMap[key] === undefined) serverMap[key] = 'gray';
+    if (!authoritative.size) return;
+    setPlaylistLocalColorMap(prev => {
+      let next: Record<string, string> | null = null;
+      for (const [key, value] of authoritative) {
+        if (pendingPlaylistColorKeysRef.current.has(key)
+          || remotePlaylistColorRef.current.has(key)) continue;
+        if (prev[key] === value) continue;
+        if (!next) next = { ...prev };
+        next[key] = value;
+      }
+      return next || prev;
     });
+  }, [playlistItems, activePlaylistId, libraryColorHydratedUid, user?.uid, isSharedView, libraryColorSyncTick]);
 
-    const previous = lastPlaylistServerColorMapRef.current || {};
-    const allKeys = new Set([...Object.keys(previous), ...Object.keys(serverMap)]);
-    if (allKeys.size === 0) {
-      lastPlaylistServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    if (playlistColorDirtyRef.current) {
-      lastPlaylistServerColorMapRef.current = serverMap;
-      return;
-    }
-
-    let changed = false;
-    setPlaylistLocalColorMap((prev) => {
-      const next = { ...prev };
-      for (const key of allKeys) {
-        if (pendingPlaylistColorKeysRef.current.has(key)) continue;
-        const before = previous[key] || 'gray';
-        const current = serverMap[key] || 'gray';
-        if (before !== current) {
-          changed = true;
-          if (current === 'gray') delete next[key];
-          else next[key] = current;
-        }
-      }
-      return changed ? next : prev;
-    });
-    if (changed) {
-      try {
-        const merged = { ...readLocalColorMap('soridraw.library.playlistColorTags') };
-        for (const key of allKeys) {
-          if (pendingPlaylistColorKeysRef.current.has(key)) continue;
-          const before = previous[key] || 'gray';
-          const current = serverMap[key] || 'gray';
-          if (before !== current) {
-            if (current === 'gray') delete merged[key];
-            else merged[key] = current;
-          }
-        }
-        writeLocalColorMap('soridraw.library.playlistColorTags', merged);
-        playlistLocalColorMapRef.current = merged;
-        playlistColorBaselineRef.current = serializeColorMap(merged);
-        playlistColorDirtyRef.current = false;
-      } catch (error) {
-        console.warn('playlist server color merge failed:', error);
-      }
-    }
-    lastPlaylistServerColorMapRef.current = serverMap;
-  }, [playlistItems, activePlaylistId, playlistLocalColorMap]);
-
-  const [renameModalArgs, setRenameModalArgs] = useState<{ playlist: Playlist, newTitle: string } | null>(null);
+  const [renameModalArgs, setRenameModalArgs] = useState<{
+    type: 'normal' | 'shared';
+    newTitle: string;
+    playlist?: Playlist;
+  } | null>(null);
+  const [playlistFolderDeleteReady, setPlaylistFolderDeleteReady] = useState(false);
+  const [folderEditorBusy, setFolderEditorBusy] = useState(false);
+  const folderEditorBusyRef = useRef(false);
   const [mobileLibraryEditKey, setMobileLibraryEditKey] = useState<string | null>(null);
   useEffect(() => {
     const onOutsideFolderTap = (event: PointerEvent) => {
@@ -1192,8 +1278,61 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     writeLibrarySearchSession(LIBRARY_PLAYLIST_SEARCH_SESSION_KEY, playlistSearchTerm);
   }, [playlistSearchTerm]);
   const [filter, setFilter] = useState<'all' | 'completed' | 'favorite' | 'public' | 'private' | 'trash'>('all');
+  const [workspaceSortMode, setWorkspaceSortMode] = useState<'default' | 'latest' | 'oldest'>('default');
   const [showLibraryFilterPopup, setShowLibraryFilterPopup] = useState(false);
   const libraryFilterPopupRef = useRef<HTMLDivElement | null>(null);
+  const libraryFilterBackArmedRef = useRef(false);
+  const libraryFilterBackReleaseRef = useRef(false);
+  const toggleLibraryFilterPopup = () => {
+    if (showLibraryFilterPopup) {
+      setShowLibraryFilterPopup(false);
+      return;
+    }
+    if (!libraryFilterBackArmedRef.current) {
+      window.history.pushState(
+        { ...window.history.state, soridrawFilterPopup: 'library' },
+        '', window.location.href,
+      );
+      libraryFilterBackArmedRef.current = true;
+    }
+    setShowLibraryFilterPopup(true);
+  };
+  useEffect(() => {
+    if (showLibraryFilterPopup || !libraryFilterBackArmedRef.current) return;
+    if (window.history.state?.soridrawFilterPopup === 'library') {
+      libraryFilterBackReleaseRef.current = true;
+      window.history.back();
+    }
+    libraryFilterBackArmedRef.current = false;
+  }, [showLibraryFilterPopup]);
+  useEffect(() => {
+    const onFilterBack = (event: PopStateEvent) => {
+      if (libraryFilterBackReleaseRef.current) {
+        libraryFilterBackReleaseRef.current = false;
+        event.stopImmediatePropagation();
+        if (librarySearchReleaseAfterFilterRef.current) releaseLibrarySearchBack();
+        return;
+      }
+      if (!libraryFilterBackArmedRef.current
+        || window.history.state?.soridrawFilterPopup === 'library') return;
+      libraryFilterBackArmedRef.current = false;
+      setShowLibraryFilterPopup(false);
+      event.stopImmediatePropagation();
+      if (librarySearchReleaseAfterFilterRef.current) releaseLibrarySearchBack();
+    };
+    const onFilterEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !libraryFilterBackArmedRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setShowLibraryFilterPopup(false);
+    };
+    window.addEventListener('popstate', onFilterBack, true);
+    window.addEventListener('keydown', onFilterEscape, true);
+    return () => {
+      window.removeEventListener('popstate', onFilterBack, true);
+      window.removeEventListener('keydown', onFilterEscape, true);
+    };
+  }, []);
   const [workspaceVisibleCount, setWorkspaceVisibleCount] = useState(WORKSPACE_PAGE_SIZE);
   const [hasMoreWorkspaceServerTracks, setHasMoreWorkspaceServerTracks] = useState(false);
   const [isLoadingMoreWorkspaceTracks, setIsLoadingMoreWorkspaceTracks] = useState(false);
@@ -1207,8 +1346,19 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         setShowLibraryFilterPopup(false);
       }
     };
+    // The menu stays open at rest; scroll, resize and click-away dismiss it.
+    const closeOnMotion = (event: Event) => {
+      if (event.target instanceof Node && libraryFilterPopupRef.current?.contains(event.target)) return;
+      setShowLibraryFilterPopup(false);
+    };
     document.addEventListener('mousedown', handleLibraryFilterOutside);
-    return () => document.removeEventListener('mousedown', handleLibraryFilterOutside);
+    window.addEventListener('scroll', closeOnMotion, true);
+    window.addEventListener('resize', closeOnMotion);
+    return () => {
+      document.removeEventListener('mousedown', handleLibraryFilterOutside);
+      window.removeEventListener('scroll', closeOnMotion, true);
+      window.removeEventListener('resize', closeOnMotion);
+    };
   }, []);
 
   useEffect(() => {
@@ -1219,13 +1369,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     if (libraryViewMode === 'workspace') {
       setWorkspaceVisibleCount(WORKSPACE_PAGE_SIZE);
     }
-  }, [libraryViewMode, deferredSearchTerm, filter, workspaceColorFilter]);
+  }, [libraryViewMode, deferredSearchTerm, filter, workspaceColorFilter, workspaceSortMode]);
 
   useEffect(() => {
     if (libraryViewMode === 'playlist' || libraryViewMode === 'sharedPlaylist') {
       setPlaylistVisibleCount(WORKSPACE_PAGE_SIZE);
     }
-  }, [libraryViewMode, activePlaylistId, deferredPlaylistSearchTerm, playlistVisibilityFilter, playlistColorFilter, playlistSortMode]);
+  }, [libraryViewMode, activePlaylistId, deferredPlaylistSearchTerm, playlistVisibilityFilter, playlistColorFilter, playlistSortMode, playlistMenuFilter]);
 
   useEffect(() => {
     setMultiSelectMode(false);
@@ -1247,7 +1397,58 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [activeMenuState, setActiveMenuState] = useState<MenuState | null>(null);
   const [activePlaylistItemMenu, setActivePlaylistItemMenu] = useState<string | null>(null);
   const [playlistItemContextMenuPosition, setPlaylistItemContextMenuPosition] = useState<{ id: string; top: number; left: number } | null>(null);
-  const [activeColorMenu, setActiveColorMenu] = useState<string | null>(null);
+  type LibraryColorTarget =
+    | { id: string; kind: 'workspace'; group: any; idx: number }
+    | { id: string; kind: 'playlist'; item: PlaylistItem };
+  const [colorPortalMenu, setActiveColorMenu] = useState<(LibraryColorTarget & {
+    left: number;
+    top: number;
+    anchor: HTMLButtonElement;
+  }) | null>(null);
+  const activeColorMenu = colorPortalMenu?.id;
+  const openLibraryColorPortal = (event: React.MouseEvent<HTMLButtonElement>, target: LibraryColorTarget) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (activeColorMenu === target.id) {
+      setActiveColorMenu(null);
+      return;
+    }
+    const anchor = event.currentTarget;
+    const bounds = anchor.getBoundingClientRect();
+    const left = Math.max(8, Math.min(bounds.left, window.innerWidth - 250 - 8));
+    const top = bounds.bottom + 54 > window.innerHeight ? Math.max(8, bounds.top - 54) : bounds.bottom + 8;
+    setActiveColorMenu({ ...target, left, top, anchor });
+    setActiveMenuState(null);
+    setActivePlaylistItemMenu(null);
+    setPlaylistItemContextMenuPosition(null);
+    setBulkMenuState(null);
+  };
+
+  useEffect(() => {
+    setActiveColorMenu(null);
+  }, [user?.uid, libraryViewMode, activePlaylistId]);
+
+  useEffect(() => {
+    if (!colorPortalMenu) return;
+    const close = () => setActiveColorMenu(null);
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close();
+      colorPortalMenu.anchor.focus({ preventScroll: true });
+    };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('soridraw-split-drag-start', close);
+    window.addEventListener('keydown', closeOnEscape, true);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('soridraw-split-drag-start', close);
+      window.removeEventListener('keydown', closeOnEscape, true);
+    };
+  }, [colorPortalMenu]);
   type MultiSelectContext = 'workspace' | 'playlist' | 'sharedPlaylist';
   type MultiSelectedTrack = {
     key: string;
@@ -1263,8 +1464,130 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [bulkMenuState, setBulkMenuState] = useState<{ top: number; right: number; anchorEl?: HTMLElement | null } | null>(null);
   const selectedTrackList = useMemo(() => Object.values(selectedTrackMap), [selectedTrackMap]);
   const selectedTrackCount = selectedTrackList.length;
+  // Dismiss only transient menus. Selected tracks and selection mode survive.
+  useEffect(() => {
+    const onSplitDragStart = () => {
+      setShowLibraryFilterPopup(false);
+      setActiveMenuState(null);
+      setActivePlaylistItemMenu(null);
+      setPlaylistItemContextMenuPosition(null);
+      setActiveColorMenu(null);
+      setBulkMenuState(null);
+      setLibrarySelectionMoreOpen(false);
+    };
+    window.addEventListener('soridraw-split-drag-start', onSplitDragStart);
+    return () => window.removeEventListener('soridraw-split-drag-start', onSplitDragStart);
+  }, []);
+
   const isLibraryTrashMode = filter === 'trash' && libraryViewMode === 'workspace';
   const libraryPageRootRef = useRef<HTMLDivElement | null>(null);
+  // A synthetic same-URL history entry exists only while a typed search
+  // is active. Its first browser/Android Back clears the query, not the page.
+  const librarySearchBackArmedRef = useRef(false);
+  const librarySearchBackReleaseRef = useRef(false);
+  const librarySearchReleaseAfterFilterRef = useRef(false);
+  const librarySearchBackModeRef = useRef<'workspace' | 'playlist'>('workspace');
+  const libraryHistoryCleanupPendingRef = useRef(false);
+  const releaseLibrarySearchBack = () => {
+    if (!librarySearchBackArmedRef.current) return;
+    const state = window.history.state;
+    if (state?.soridrawFilterPopup === 'library') {
+      librarySearchReleaseAfterFilterRef.current = true;
+      return;
+    }
+    librarySearchReleaseAfterFilterRef.current = false;
+    librarySearchBackArmedRef.current = false;
+    if (state?.soridrawSearchDraft === 'library') {
+      librarySearchBackReleaseRef.current = true;
+      window.history.back();
+    }
+  };
+  const armLibrarySearchBack = (mode: 'workspace' | 'playlist') => {
+    librarySearchBackModeRef.current = mode;
+    if (librarySearchBackArmedRef.current || librarySearchBackReleaseRef.current
+      || libraryFilterBackArmedRef.current || libraryFilterBackReleaseRef.current) return;
+    if (window.history.state?.soridrawSearchDraft !== 'library') {
+      window.history.pushState(
+        { ...window.history.state, soridrawSearchDraft: 'library' },
+        '', window.location.href,
+      );
+    }
+    librarySearchBackArmedRef.current = true;
+  };
+  const changeLibrarySearch = (value: string, mode: 'workspace' | 'playlist') => {
+    if (mode === 'workspace') setSearchTerm(value);
+    else setPlaylistSearchTerm(value);
+    if (!value.trim()) {
+      releaseLibrarySearchBack();
+      return;
+    }
+    armLibrarySearchBack(mode);
+  };
+  const resetLibrarySearch = (mode: 'workspace' | 'playlist') => {
+    if (mode === 'workspace') setSearchTerm('');
+    else setPlaylistSearchTerm('');
+    setIsLibrarySearchCollapsed(false);
+    setIsLibrarySearchFocused(false);
+    librarySearchInputRef.current?.blur();
+    releaseLibrarySearchBack();
+  };
+  useEffect(() => {
+    const onSearchBack = (event: PopStateEvent) => {
+      if (librarySearchBackReleaseRef.current) {
+        librarySearchBackReleaseRef.current = false;
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (libraryFilterBackArmedRef.current || !librarySearchBackArmedRef.current
+        || window.history.state?.soridrawSearchDraft === 'library') return;
+      librarySearchBackArmedRef.current = false;
+      if (librarySearchBackModeRef.current === 'workspace') setSearchTerm('');
+      else setPlaylistSearchTerm('');
+      setIsLibrarySearchCollapsed(false);
+      setIsLibrarySearchFocused(false);
+      librarySearchInputRef.current?.blur();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('popstate', onSearchBack, true);
+    return () => window.removeEventListener('popstate', onSearchBack, true);
+  }, []);
+
+  useEffect(() => {
+    const entryCount = () => Number(window.history.state?.soridrawSearchDraft === 'library')
+      + Number(window.history.state?.soridrawFilterPopup === 'library');
+    const enteredAt = window.location.href;
+    const finishCleanup = () => {
+      libraryHistoryCleanupPendingRef.current = false;
+    };
+    if (entryCount() && !libraryHistoryCleanupPendingRef.current) {
+      // Returning from another route may land on an abandoned same-URL entry.
+      libraryHistoryCleanupPendingRef.current = true;
+      window.history.go(-entryCount());
+    }
+    window.addEventListener('popstate', finishCleanup);
+    return () => {
+      window.removeEventListener('popstate', finishCleanup);
+      const active = librarySearchBackArmedRef.current || libraryFilterBackArmedRef.current;
+      librarySearchBackArmedRef.current = false;
+      libraryFilterBackArmedRef.current = false;
+      librarySearchReleaseAfterFilterRef.current = false;
+      if (active && window.location.href === enteredAt && entryCount()) {
+        window.history.go(-entryCount());
+      }
+    };
+  }, [pathname, search]);
+
+  const collapseLibrarySearchAfterAction = () => {
+    const term = libraryViewMode === 'workspace' ? searchTerm : playlistSearchTerm;
+    if (!term.trim() || libraryPageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
+    setIsLibrarySearchCollapsed(true);
+    setIsLibrarySearchFocused(false);
+    librarySearchInputRef.current?.blur();
+  };
+  const expandLibrarySearch = () => {
+    setIsLibrarySearchCollapsed(false);
+    window.requestAnimationFrame(() => librarySearchInputRef.current?.focus());
+  };
 
   useLayoutEffect(() => {
     const root = libraryPageRootRef.current;
@@ -1487,6 +1810,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [playlistConfirmAction, setPlaylistConfirmAction] = useState<PlaylistConfirmAction | null>(null);
   const [isPlaylistConfirming, setIsPlaylistConfirming] = useState(false);
   const [bulkShareModalOpen, setBulkShareModalOpen] = useState(false);
+  const [libraryShareBusy, setLibraryShareBusy] = useState(false);
+  const libraryShareBusyRef = useRef(false);
+  const bulkShareLinkRef = useRef<{ selection: string; url: string } | null>(null);
   const [bulkMoveModalOpen, setBulkMoveModalOpen] = useState(false);
   const [moveSourceId, setMoveSourceId] = useState<string | null>(null);
   const [moveTargetIds, setMoveTargetIds] = useState<string[]>([]);
@@ -1601,17 +1927,30 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     });
   };
 
-  useEffect(() => {
-    const searchParams = new URL(window.location.href).searchParams;
-    const trackId = searchParams.get('track');
+  const workspaceScope = sharedTrackId ? `share:${sharedTrackId}` : `workspace:${appUser?.uid || auth.currentUser?.uid || ''}`;
+  const previousWorkspaceScopeRef = useRef(workspaceScope);
+  useLayoutEffect(() => {
+    if (previousWorkspaceScopeRef.current === workspaceScope) return;
+    previousWorkspaceScopeRef.current = workspaceScope;
+    setTracks([]);
+    setLoading(true);
+    setSharedTrackLoading(isSharedView);
+    setSharedError(false);
+    setIsSharedOwner(false);
+    setIsSharedPlayerMode(isSharedView);
+    setWorkspaceVisibleCount(WORKSPACE_PAGE_SIZE);
+  }, [isSharedView, workspaceScope]);
 
+  useEffect(() => {
+    const trackId = sharedTrackId;
     if (trackId) {
-      setIsSharedView(true);
       setIsSharedPlayerMode(true);
       setSharedTrackLoading(true);
+      let requestVersion = 0;
 
       const unsubAuth = auth.onAuthStateChanged(async (currentUser) => {
-        const resolvedUser = currentUser || appUser || auth.currentUser;
+        const request = ++requestVersion;
+        const resolvedUser = currentUser;
         setUser(resolvedUser);
         try {
           console.log("shared track search start", { trackId, isSharedView: true, hasUser: !!resolvedUser });
@@ -1619,6 +1958,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           if (resolvedUser) {
             const trackRef = doc(db, 'suno_tracks', resolvedUser.uid, 'tracks', trackId);
             const snap = await getDoc(trackRef);
+            if (request !== requestVersion) return;
             if (snap.exists() && !snap.data().hidden) {
               setTracks([{ id: snap.id, ...snap.data() }]);
               setIsSharedOwner(true);
@@ -1629,6 +1969,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           }
 
           const shareSnap = await getDoc(doc(db, 'suno_shares', trackId));
+          if (request !== requestVersion) return;
           if (shareSnap.exists() && shareSnap.data().isPublic) {
             const shareData = shareSnap.data();
             let safeSunoData = shareData.sunoData || [];
@@ -1654,6 +1995,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         limit(50)
           );
           const querySnapshot = await getDocs(q);
+          if (request !== requestVersion) return;
           console.log("public tracks count", querySnapshot.size);
           
           let publicTrack = null;
@@ -1678,29 +2020,35 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             setTracks([]);
           }
         } catch (e: any) {
+          if (request !== requestVersion) return;
           console.error("shared track query failed", e);
           setTracks([]);
           // Private shares are intentionally unreadable by Firestore rules.
           // Treat permission-denied as an unavailable/private track, not as a system error.
           setSharedError(e?.code && e.code !== 'permission-denied');
         } finally {
-          setSharedTrackLoading(false);
-          setLoading(false);
+          if (request === requestVersion) {
+            setSharedTrackLoading(false);
+            setLoading(false);
+          }
         }
       });
-      return () => unsubAuth();
+      return () => {
+        requestVersion += 1;
+        unsubAuth();
+      };
     }
 
     let unsubscribeWorkspaceView: (() => void) | null = null;
     const unsubscribeAuth = auth.onAuthStateChanged((currentUser) => {
-      const resolvedUser = currentUser || appUser || auth.currentUser;
+      const resolvedUser = currentUser;
       setUser(resolvedUser);
       const nextLibraryUiUid = resolvedUser?.uid || null;
-      if (libraryActiveUiUid !== nextLibraryUiUid) {
+      if (renderedWorkspaceUidRef.current !== nextLibraryUiUid) {
         // Account A/B active state must never cross even for one render.
         setTracks([]);
         setWorkspaceVisibleCount(WORKSPACE_PAGE_SIZE);
-        libraryActiveUiUid = nextLibraryUiUid;
+        renderedWorkspaceUidRef.current = nextLibraryUiUid;
       }
 
       if (unsubscribeWorkspaceView) {
@@ -1754,7 +2102,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       unsubscribeAuth();
       if (unsubscribeWorkspaceView) unsubscribeWorkspaceView();
     };
-  }, [appUser?.uid]);
+  }, [appUser?.uid, sharedTrackId]);
 
 
   const loadMoreWorkspaceTracks = async () => {
@@ -1773,8 +2121,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         markLibraryPlaylistRevisionCommitted(uid, signal.syncVersion);
       }
       if (signal.originDeviceId === getLibraryPlaylistSyncDeviceId()) return;
-      void applyLibraryPlaylistSyncSignalToCache(uid, signal).then((applied) => {
-        if (applied) markCacheDiagnostic('library', 'CACHE', 0);
+      void applyLibraryPlaylistSyncSignalToCache(uid, signal).then(async (applied) => {
+        if (applied) {
+          markCacheDiagnostic('library', 'CACHE', 0);
+          return;
+        }
+        await recoverLibraryPlaylistGapExactDocument(uid, signal);
+      }).catch((error) => {
+        console.warn('[Library sync] local delta merge unavailable; cache preserved.', error);
       });
     });
   }, [user?.uid, isSharedView]);
@@ -1973,11 +2327,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       return;
     }
 
-    setRenameModalArgs({ playlist, newTitle: playlist.title });
+    setPlaylistFolderDeleteReady(false);
+    setRenameModalArgs({ playlist, type: playlist.type, newTitle: playlist.title });
   };
 
-  const handleDeletePlaylist = async (playlist: Playlist) => {
-    if (!user || (playlist as any).isFallback) return;
+  const handleDeletePlaylist = async (playlist: Playlist, fromEditor = false) => {
+    if (!user || !playlist.id || (playlist as any).isFallback || folderEditorBusyRef.current) return;
 
     const isNormal = playlist.type === 'normal';
     const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
@@ -1992,7 +2347,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       return;
     }
 
-    setPlaylistConfirmAction({
+    let deleted = false;
+    const deleteAction = {
       title: '플레이리스트 삭제',
       message: '이 플레이리스트를 삭제할까요? 저장된 곡도 내 목록에서 함께 제거됩니다.',
       confirmLabel: '삭제',
@@ -2019,40 +2375,83 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             }
           }
           showToast('플레이리스트가 삭제되었습니다.');
+          deleted = true;
         } catch (error) {
           console.error(error);
           showToast('삭제에 실패했습니다.');
         }
       }
-    });
+    };
+    if (!fromEditor) {
+      setPlaylistConfirmAction(deleteAction);
+      return;
+    }
+    folderEditorBusyRef.current = true;
+    setFolderEditorBusy(true);
+    try {
+      await deleteAction.onConfirm();
+    } finally {
+      folderEditorBusyRef.current = false;
+      setFolderEditorBusy(false);
+    }
+    if (deleted) closeModal();
   };
 
-  const handleAddPlaylist = async (type: 'normal' | 'shared') => {
+  const handleAddPlaylist = (type: 'normal' | 'shared') => {
     if (!user) return;
-    const isNormal = type === 'normal';
-    const listCount = isNormal ? actualNormalPlaylists.length : actualSharedPlaylists.length;
-    const maxCount = isNormal ? 10 : 10;
-
-    if (listCount >= maxCount) {
+    const list = type === 'normal' ? actualNormalPlaylists : actualSharedPlaylists;
+    if (list.length >= 10) {
       showToast('최대 개수까지 생성되었습니다.');
       return;
     }
+    setPlaylistFolderDeleteReady(false);
+    setRenameModalArgs({ type, newTitle: '새폴더' });
+  };
 
-    const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
-    const newTitle = '새폴더';
-    const newOrder = currentList.length > 0 ? Math.max(...currentList.map(p => p.order)) + 1 : 1;
-
-    try {
-      const newId = await createPlaylist(user.uid, type, newTitle, newOrder);
-      if (isNormal) {
-        setSelectedNormalPlaylistId(newId);
-      } else {
-        setSelectedSharedPlaylistId(newId);
-      }
-    } catch (e) {
-      console.error(e);
-      showToast('플레이리스트 생성에 실패했습니다.');
+  const commitLibraryFolderEditor = async () => {
+    if (!user || !renameModalArgs || folderEditorBusyRef.current) return;
+    const { playlist, type, newTitle } = renameModalArgs;
+    const title = newTitle.trim();
+    if (!title || title.length > 20) {
+      showToast(!title ? '이름을 입력해주세요.' : '이름은 최대 20자까지 가능합니다.');
+      return;
     }
+    const isNormal = type === 'normal';
+    const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
+    if (playlist && (!playlist.id || !currentList.some(folder => folder.id === playlist.id))) {
+      showToast('폴더를 찾을 수 없습니다.');
+      return;
+    }
+    if (!playlist && currentList.length >= 10) {
+      showToast('최대 개수까지 생성되었습니다.');
+      return;
+    }
+    if (currentList.some(folder => folder.id !== playlist?.id && folder.title === title)) {
+      showToast('같은 이름의 플레이리스트가 이미 있습니다.');
+      return;
+    }
+    folderEditorBusyRef.current = true;
+    setFolderEditorBusy(true);
+    let saved = false;
+    try {
+      if (playlist) {
+        if (title !== playlist.title) await renamePlaylist(user.uid, playlist.id!, title);
+        showToast('플레이리스트 이름이 변경되었습니다.');
+      } else {
+        const order = Math.max(0, ...currentList.map(folder => folder.order)) + 1;
+        const newId = await createPlaylist(user.uid, type, title, order);
+        if (isNormal) setSelectedNormalPlaylistId(newId);
+        else setSelectedSharedPlaylistId(newId);
+      }
+      saved = true;
+    } catch (error) {
+      console.error(error);
+      showToast(playlist ? '이름 변경에 실패했습니다.' : '플레이리스트 생성에 실패했습니다.');
+    } finally {
+      folderEditorBusyRef.current = false;
+      setFolderEditorBusy(false);
+    }
+    if (saved) closeModal();
   };
 
   useEffect(() => {
@@ -2226,7 +2625,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const COLOR_SYNC_USAGE_KEY = 'soridraw.colorSyncUsage.v1';
   const getColorSyncDateKey = () => new Date().toISOString().slice(0, 10);
   const getScopedColorStorageKey = (baseKey: string) => `${baseKey}.${user?.uid || 'anonymous'}`;
-  const serializeColorMap = (value: Record<string, string>) => JSON.stringify(Object.entries(value || {}).sort(([a], [b]) => a.localeCompare(b)));
   const getColorSyncUsageStorageKey = () => getScopedColorStorageKey(COLOR_SYNC_USAGE_KEY);
   const getLibraryColorSyncCount = () => {
     try {
@@ -2264,38 +2662,59 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       console.warn('library color map save failed:', error);
     }
   };
-  const getUnifiedColorSyncDescription = () => `색상 변경사항은 이 페이지를 나갈 때 1회 자동 저장됩니다.
-페이지 안에서는 로컬 상태만 바뀌며, 변경이 없으면 저장하지 않습니다.
-필요하면 이 버튼으로 즉시 저장할 수 있습니다.`;
+  const getUnifiedColorSyncDescription = () => `색상 선택 즉시 기기 간 알림과 자동 저장이 시작됩니다.
+저장이 끝나기 전에 앱을 닫으면 다음 실행 때 미완료 변경을 다시 처리합니다.
+필요하면 이 버튼으로 저장을 다시 시도할 수 있습니다.`;
 
-  const handleChangeColor = async (item: PlaylistItem, color: string | null) => {
+  const handleChangeColor = async (item: PlaylistItem, color: string | null, skipLivePreview = false) => {
     if (!activePlaylistId || !item.id) return;
     const targetPlaylistId = (item as any)?.playlistId || activePlaylistId;
     const key = getPlaylistColorKey(targetPlaylistId, item.id);
     const nextColor = color || 'gray';
     pendingPlaylistColorKeysRef.current.add(key);
-    setPlaylistLocalColorMap(prev => {
-      const next = { ...prev, [key]: nextColor };
-      writeLocalColorMap('soridraw.library.playlistColorTags', next);
-      playlistLocalColorMapRef.current = next;
-      playlistColorDirtyRef.current = serializeColorMap(next) !== playlistColorBaselineRef.current;
-      return next;
-    });
-    setPlaylistItems(prev => prev.map(row => row.id === item.id ? { ...row, colorTag: nextColor === 'gray' ? null : nextColor } : row));
+    remotePlaylistColorRef.current.delete(key);
+    playlistLocalColorHoldRef.current.set(key,nextColor);
+    if(user?.uid)rememberLibraryColorReceipts(user.uid,Date.now(),
+      [{scope:'playlist',key,color:nextColor as 'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}],'local',true);
+    const next={...playlistLocalColorMapRef.current,[key]:nextColor};
+    playlistLocalColorMapRef.current=next;
+    setPlaylistLocalColorMap(next);
+    writeLocalColorMap('soridraw.library.playlistColorTags',next);
+    if(user?.uid) {
+      stageColorPending(user.uid,'playlist',key,nextColor);
+      if (!skipLivePreview) {
+        void publishColorSelectionPreview(user.uid,[{scope:'playlist',key,color:nextColor as 'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}])
+          .catch(error=>console.warn('[color] Library playlist live preview deferred',error));
+      }
+      libraryColorAutoRetryRef.current=0;
+      scheduleLibraryColorAutoSave();
+    }
   };
 
   const getPlaylistItemColor = (item: PlaylistItem, playlistId = activePlaylistId): string => {
-    const local = playlistLocalColorMap[getPlaylistColorKey(playlistId, item?.id)];
-    return local || item?.colorTag || 'gray';
+    const key = getPlaylistColorKey(playlistId, item?.id);
+    const local = playlistLocalColorMap[key];
+    const localHold=playlistLocalColorHoldRef.current.get(key);
+    if(localHold) return localHold;
+    const remote=remotePlaylistColorRef.current.get(key);
+    if(remote) return remote.color;
+    if (pendingPlaylistColorKeysRef.current.has(key)) return local || 'gray';
+    if (item && Object.prototype.hasOwnProperty.call(item, 'colorTag')) return item.colorTag || 'gray';
+    return local || 'gray';
   };
 
   const getWorkspaceItemColor = (group: any, idx: number): string => {
     const colorField = getWorkspaceColorField();
-    const local = workspaceLocalColorMap[getWorkspaceColorKey(group, idx, colorField)];
-    if (local) return local;
+    const key = getWorkspaceColorKey(group, idx, colorField);
+    const local = workspaceLocalColorMap[key];
+    const localHold=workspaceLocalColorHoldRef.current.get(key);
+    if(localHold) return localHold;
+    const remote=remoteWorkspaceColorRef.current.get(key);
+    if(remote) return remote.color;
+    if (pendingWorkspaceColorKeysRef.current.has(key)) return local || 'gray';
     const source = colorField === 'favoriteColorTags' ? group?.favoriteColorTags : group?.colorTags;
-    const raw = source?.[String(idx)] ?? source?.[idx] ?? null;
-    return raw || 'gray';
+    if (source && Object.prototype.hasOwnProperty.call(source, String(idx))) return source[String(idx)] || 'gray';
+    return local || 'gray';
   };
 
   const isWorkspaceItemVisible = (group: any, item: any, idx: number): boolean => {
@@ -2311,7 +2730,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     return workspaceColorFilter === 'gray' ? color === 'gray' : color === workspaceColorFilter;
   };
 
-  const handleChangeWorkspaceColor = async (group: any, idx: number, color: string | null) => {
+  const handleChangeWorkspaceColor = async (group: any, idx: number, color: string | null, skipLivePreview = false) => {
     if (!group?.id) {
       showToast("색상 정보를 저장할 수 없습니다.");
       return;
@@ -2321,28 +2740,50 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const nextColor = color || 'gray';
     const key = getWorkspaceColorKey(group, idx, colorField);
     pendingWorkspaceColorKeysRef.current.add(key);
-    setWorkspaceLocalColorMap(prev => {
-      const next = { ...prev, [key]: nextColor };
-      writeLocalColorMap('soridraw.library.workspaceColorTags', next);
-      workspaceLocalColorMapRef.current = next;
-      workspaceColorDirtyRef.current = serializeColorMap(next) !== workspaceColorBaselineRef.current;
-      return next;
-    });
-    setTracks((prev) => prev.map((track) => {
-      if (track.id !== group.id) return track;
-      return {
-        ...track,
-        [colorField]: {
-          ...(track?.[colorField] || {}),
-          [String(idx)]: nextColor === 'gray' ? null : nextColor,
-        }
-      };
-    }));
-    if (colorField === 'favoriteColorTags') {
-      group.favoriteColorTags = { ...(group.favoriteColorTags || {}), [String(idx)]: nextColor === 'gray' ? null : nextColor };
-    } else {
-      group.colorTags = { ...(group.colorTags || {}), [String(idx)]: nextColor === 'gray' ? null : nextColor };
+    remoteWorkspaceColorRef.current.delete(key);
+    workspaceLocalColorHoldRef.current.set(key,nextColor);
+    if(user?.uid)rememberLibraryColorReceipts(user.uid,Date.now(),
+      [{scope:'workspace',key,color:nextColor as 'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}],'local',true);
+    const next={...workspaceLocalColorMapRef.current,[key]:nextColor};
+    workspaceLocalColorMapRef.current=next;
+    setWorkspaceLocalColorMap(next);
+    writeLocalColorMap('soridraw.library.workspaceColorTags',next);
+    if(user?.uid) {
+      stageColorPending(user.uid,'workspace',key,nextColor);
+      if (!skipLivePreview) {
+        void publishColorSelectionPreview(user.uid,[{scope:'workspace',key,color:nextColor as 'gray'|'red'|'orange'|'yellow'|'green'|'blue'|'purple'}])
+          .catch(error=>console.warn('[color] Library workspace live preview deferred',error));
+      }
+      libraryColorAutoRetryRef.current=0;
+      scheduleLibraryColorAutoSave();
     }
+
+  };
+
+  // A saved local color map is not server authority. Only stage an exact
+  // workspace row AFTER its Firestore color update has committed. Reuse the
+  // already-loaded full Catalog row; no extra Firestore query or collection scan.
+  const stageConfirmedWorkspaceColors = (
+    uid: string,
+    confirmed: Array<{ trackId: string; field: 'colorTags' | 'favoriteColorTags'; index: string; color: string }>,
+  ): void => {
+    if (!uid || confirmed.length === 0 || auth.currentUser?.uid !== uid) return;
+    const byId = new Map<string, any>();
+    const cacheRows = libraryWorkspaceSession?.uid === uid ? libraryWorkspaceSession.tracks : [];
+    for (const { trackId, field, index, color } of confirmed) {
+      const source = byId.get(trackId)
+        || tracks.find((track: any) => String(track?.id || '') === trackId)
+        || cacheRows.find((track: any) => String(track?.id || '') === trackId);
+      if (!source) continue; // Never publish a partial item.
+      byId.set(trackId, {
+        ...source,
+        [field]: { ...(source[field] || {}), [index]: color === 'gray' ? null : color },
+      });
+    }
+    if (!byId.size) return;
+    schedulePreviewAdaptiveListIndexPublishIfDirty('library', uid, [...byId.values()], {
+      hasMore: true, complete: false,
+    });
   };
 
   const handleSyncLibraryColors = async () => {
@@ -2350,126 +2791,135 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       showToast('로그인이 필요합니다.');
       return;
     }
-    const count = getLibraryColorSyncCount();
-    if (!isLibraryAdminUser && count >= 5) {
+    if (!isLibraryAdminUser && getLibraryColorSyncCount() >= 5) {
       showToast('오늘 색상 동기화 횟수를 모두 사용했습니다.');
       return;
     }
-
-    const favoriteMap = readLocalColorMap('soridraw.favoriteColorTags');
-    const workspaceMap = { ...readLocalColorMap('soridraw.library.workspaceColorTags'), ...workspaceLocalColorMap };
-    const playlistMap = { ...readLocalColorMap('soridraw.library.playlistColorTags'), ...playlistLocalColorMap };
-
-    const favoriteEntries = Object.entries(favoriteMap);
-    const workspaceEntries = Object.entries(workspaceMap);
-    const playlistEntries = Object.entries(playlistMap);
-
-    if (favoriteEntries.length === 0 && workspaceEntries.length === 0 && playlistEntries.length === 0) {
+    if (!pendingWorkspaceColorKeysRef.current.size && !pendingPlaylistColorKeysRef.current.size) {
       showToast('동기화할 색상 변경 내역이 없습니다.');
       return;
     }
-
-    try {
-      for (const [id, color] of favoriteEntries) {
-        if (!id) continue;
-        await runV1MutationBoundary({ domain: 'musicNote', operation: 'color-sync', uid: user.uid, documentIds: [id], affectedCount: 1 }, updateDoc(doc(db, 'favorites', id), {
-          favoriteColorTag: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        }));
-      }
-
-      for (const [key, color] of workspaceEntries) {
-        const [, colorField, trackId, idx] = key.split(':');
-        if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) continue;
-        const trackRef = doc(db, 'suno_tracks', user.uid, 'tracks', trackId);
-        await updateDoc(trackRef, {
-          [`${colorField}.${idx}`]: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        });
-      }
-
-      for (const [key, color] of playlistEntries) {
-        const [, playlistId, itemId] = key.split(':');
-        if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') continue;
-        await updatePlaylistItemColor(user.uid, playlistId, itemId, (color === 'gray' ? null : color) as any);
-      }
-
-      pendingWorkspaceColorKeysRef.current.clear();
-      pendingPlaylistColorKeysRef.current.clear();
-      workspaceColorBaselineRef.current = serializeColorMap(workspaceLocalColorMapRef.current || {});
-      playlistColorBaselineRef.current = serializeColorMap(playlistLocalColorMapRef.current || {});
-      workspaceColorDirtyRef.current = false;
-      playlistColorDirtyRef.current = false;
-      markLibraryColorSynced();
-      showToast(`색상 설정을 동기화했습니다. 오늘 남은 횟수: ${isLibraryAdminUser ? '무제한' : `${Math.max(0, 5 - getLibraryColorSyncCount())}회`}`);
-    } catch (error) {
-      console.error('unified color sync failed:', error);
-      showToast('색상 동기화에 실패했습니다.');
-    }
+    libraryColorAutoRetryRef.current = 0;
+    await syncLibraryColorsOnExit(false);
   };
 
+  const scheduleLibraryColorAutoSave = (delayMs = 220): void => {
+    if (libraryColorAutoSaveTimerRef.current) clearTimeout(libraryColorAutoSaveTimerRef.current);
+    libraryColorAutoSaveTimerRef.current = setTimeout(() => {
+      libraryColorAutoSaveTimerRef.current = null;
+      void syncLibraryColorsOnExit();
+    }, delayMs);
+  };
 
   const syncLibraryColorsOnExit = async (silent = true) => {
-    const currentUser = libraryUserRef.current;
-    if (!currentUser || libraryColorsAutoSyncingRef.current) return;
+    const uid = libraryUserRef.current?.uid;
+    if (!uid || auth.currentUser?.uid !== uid || libraryColorsAutoSyncingRef.current) return;
 
-    // Cache/server hydration can change the local maps while entering or leaving
-    // the page. Those changes are not user mutations and must stay write-free.
-    const workspaceChanged = workspaceColorDirtyRef.current;
-    const playlistChanged = playlistColorDirtyRef.current;
-    if (!workspaceChanged && !playlistChanged) return;
+    const workspace = [...pendingWorkspaceColorKeysRef.current].map(key => ({
+      key,
+      color: workspaceLocalColorMapRef.current[key] || 'gray',
+      pending: readColorPending(uid, 'workspace', key),
+    }));
+    const playlist = [...pendingPlaylistColorKeysRef.current].map(key => ({
+      key,
+      color: playlistLocalColorMapRef.current[key] || 'gray',
+      pending: readColorPending(uid, 'playlist', key),
+    }));
+    if (!workspace.length && !playlist.length) return;
 
-    const workspaceMap = workspaceLocalColorMapRef.current || {};
-    const playlistMap = playlistLocalColorMapRef.current || {};
-    const workspaceSerialized = serializeColorMap(workspaceMap);
-    const playlistSerialized = serializeColorMap(playlistMap);
-    const workspaceEntries: [string, string][] = workspaceChanged
-      ? Array.from(pendingWorkspaceColorKeysRef.current).map((key): [string, string] => [key, workspaceMap[key] || 'gray'])
-      : [];
-    const playlistEntries: [string, string][] = playlistChanged
-      ? Array.from(pendingPlaylistColorKeysRef.current).map((key): [string, string] => [key, playlistMap[key] || 'gray'])
-      : [];
-    // A dirty flag without an explicit pending key is never enough to justify
-    // a server write. Preserve state and wait for an explicit mutation.
-    if (workspaceEntries.length === 0 && playlistEntries.length === 0) return;
-
+    const attemptedKeys = new Set([...workspace, ...playlist].map(entry => entry.key));
     libraryColorsAutoSyncingRef.current = true;
+    let failed = false;
+    let settled = false;
+    const confirmed: Array<{ trackId: string; field: 'colorTags' | 'favoriteColorTags'; index: string; color: string }> = [];
     try {
-      for (const [key, color] of workspaceEntries) {
-        const [, colorField, trackId, idx] = key.split(':');
-        if (!trackId || idx === undefined || (colorField !== 'colorTags' && colorField !== 'favoriteColorTags')) continue;
-        await updateDoc(doc(db, 'suno_tracks', currentUser.uid, 'tracks', trackId), {
-          [`${colorField}.${idx}`]: color === 'gray' ? null : color,
-          updatedAt: serverTimestamp()
-        });
+      for (const entry of workspace) {
+        if (auth.currentUser?.uid !== uid) return;
+        if (!pendingWorkspaceColorKeysRef.current.has(entry.key)) continue;
+        const [, field, trackId, index] = entry.key.split(':');
+        if (!trackId || !/^\d+$/.test(index) || (field !== 'colorTags' && field !== 'favoriteColorTags')) continue;
+        const current = readColorPending(uid, 'workspace', entry.key);
+        if (current?.token !== entry.pending?.token) continue;
+        try {
+          await updateDoc(doc(db, 'suno_tracks', uid, 'tracks', trackId), {
+            [field + '.' + index]: entry.color === 'gray' ? null : entry.color,
+            updatedAt: serverTimestamp(),
+          });
+          confirmed.push({ trackId, field, index, color: entry.color });
+          if (entry.pending) acknowledgeColorPending(uid, 'workspace', entry.pending);
+          if (auth.currentUser?.uid === uid && workspaceLocalColorMapRef.current[entry.key] === entry.color
+            && !readColorPending(uid, 'workspace', entry.key)) {
+            pendingWorkspaceColorKeysRef.current.delete(entry.key);
+            settled = true;
+          }
+        } catch (error) {
+          failed = true;
+          console.warn('Library workspace color retained for retry', error);
+        }
       }
-
-      for (const [key, color] of playlistEntries) {
-        const [, playlistId, itemId] = key.split(':');
+      for (const entry of playlist) {
+        if (auth.currentUser?.uid !== uid) return;
+        if (!pendingPlaylistColorKeysRef.current.has(entry.key)) continue;
+        const [, playlistId, itemId] = entry.key.split(':');
         if (!playlistId || !itemId || playlistId === 'unknown' || itemId === 'unknown') continue;
-        await updatePlaylistItemColor(currentUser.uid, playlistId, itemId, (color === 'gray' ? null : color) as any);
+        const current = readColorPending(uid, 'playlist', entry.key);
+        if (current?.token !== entry.pending?.token) continue;
+        try {
+          await updatePlaylistItemColor(uid, playlistId, itemId, entry.color === 'gray' ? null : entry.color);
+          if (entry.pending) acknowledgeColorPending(uid, 'playlist', entry.pending);
+          if (auth.currentUser?.uid === uid && playlistLocalColorMapRef.current[entry.key] === entry.color
+            && !readColorPending(uid, 'playlist', entry.key)) {
+            pendingPlaylistColorKeysRef.current.delete(entry.key);
+            settled = true;
+          }
+        } catch (error) {
+          failed = true;
+          console.warn('Library playlist color retained for retry', error);
+        }
       }
-
-      pendingWorkspaceColorKeysRef.current.clear();
-      pendingPlaylistColorKeysRef.current.clear();
-      workspaceColorBaselineRef.current = workspaceSerialized;
-      playlistColorBaselineRef.current = playlistSerialized;
-      workspaceColorDirtyRef.current = false;
-      playlistColorDirtyRef.current = false;
-      if (!silent) showToast('색상 변경사항을 저장했습니다.');
-    } catch (error) {
-      console.error('library color exit sync failed:', error);
-      if (!silent) showToast('색상 변경사항 저장에 실패했습니다.');
+      if (auth.currentUser?.uid !== uid) return;
+      try {
+        stageConfirmedWorkspaceColors(uid, confirmed);
+      } catch (error) {
+        console.warn('Library color Catalog staging unavailable', error);
+      }
+      if (!silent) {
+        if (!failed) markLibraryColorSynced();
+        showToast(failed ? '색상 변경사항 저장에 실패했습니다.' : '색상 변경사항을 저장했습니다.');
+      }
     } finally {
       libraryColorsAutoSyncingRef.current = false;
+      if (auth.currentUser?.uid === uid) {
+        if (settled) setLibraryColorSyncTick(tick => tick + 1);
+        if (failed && libraryColorAutoRetryRef.current < 2) {
+          libraryColorAutoRetryRef.current += 1;
+          scheduleLibraryColorAutoSave(libraryColorAutoRetryRef.current === 1 ? 3000 : 12000);
+        } else if (!failed && (workspace.some(entry => readColorPending(uid, 'workspace', entry.key)?.token !== entry.pending?.token && pendingWorkspaceColorKeysRef.current.has(entry.key))
+          || playlist.some(entry => readColorPending(uid, 'playlist', entry.key)?.token !== entry.pending?.token && pendingPlaylistColorKeysRef.current.has(entry.key))
+          || [...pendingWorkspaceColorKeysRef.current, ...pendingPlaylistColorKeysRef.current].some(key => !attemptedKeys.has(key)))) {
+          scheduleLibraryColorAutoSave();
+        } else if (!failed) {
+          libraryColorAutoRetryRef.current = 0;
+        }
+      }
     }
   };
 
   useEffect(() => {
     return () => {
+      if(libraryColorAutoSaveTimerRef.current) clearTimeout(libraryColorAutoSaveTimerRef.current);
+      libraryColorAutoSaveTimerRef.current=null;
       void syncLibraryColorsOnExit(true);
     };
   }, [user?.uid]);
+
+  useEffect(() => {
+    if(!user?.uid ||libraryColorHydratedUid!==user.uid)return;
+    if((pendingWorkspaceColorKeysRef.current.size>0 && tracks.length>0)
+      ||(pendingPlaylistColorKeysRef.current.size>0 && playlistItems.length>0)){
+      scheduleLibraryColorAutoSave(500);
+    }
+  },[user?.uid,libraryColorHydratedUid,tracks,playlistItems]);
 
   const handleToggleWorkspaceFavorite = async (group: any, nextValue?: boolean) => {
     if (!user) {
@@ -3389,7 +3839,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [user?.uid]);
 
   const filteredTracks = useMemo(() => {
-    return tracks.filter(t => {
+    const results = tracks.filter(t => {
       if (filter === 'trash') {
         const hasHiddenItem = extractSunoData(t).some((i: any) => i.hidden);
         if (!t.hidden && !hasHiddenItem) return false;
@@ -3411,7 +3861,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
       return matchesSearch && matchesFilter && matchesColor;
     });
-  }, [tracks, deferredSearchTerm, filter, workspaceColorFilter]);
+    if (workspaceSortMode !== 'default') {
+      const direction = workspaceSortMode === 'latest' ? -1 : 1;
+      return results.sort((a, b) => direction * (
+        getLibraryWorkspaceTrackCreatedAtMs(a) - getLibraryWorkspaceTrackCreatedAtMs(b)
+      ));
+    }
+    return results;
+  }, [tracks, deferredSearchTerm, filter, workspaceColorFilter, workspaceSortMode]);
 
   const displayedWorkspaceTracks = useMemo(() => {
     if (libraryViewMode !== 'workspace') return filteredTracks;
@@ -3985,7 +4442,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     await runDownload(url, title);
   };
 
-  const [sharePopupInfo, setSharePopupInfo] = useState<{ group: any, item: any, idx?: number, mode: 'default' | 'pc-panel' } | null>(null);
+  const [sharePopupInfo, setSharePopupInfo] = useState<{ group: any, item: any, idx?: number } | null>(null);
   const [shareToastInfo, setShareToastInfo] = useState<string | null>(null);
 
   const canManageSharePrivacy = (info: typeof sharePopupInfo) => {
@@ -4458,6 +4915,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const normalizedPlaylistSearch = deferredPlaylistSearchTerm.trim().toLowerCase();
     let items = playlistItems.filter((item) => {
       if (!matchesPlaylistVisibilityFilter(item)) return false;
+      if (playlistMenuFilter === 'favorite') {
+        if (item?.sourceType === 'shared_track') return false;
+        const id = String(item?.sourceId || (item as any)?.trackId || (item as any)?.parentTrackId || '');
+        const source = playlistSearchTrackById.get(id);
+        if (!Boolean(source?.favorite ?? (item as any)?.favorite)) return false;
+      }
       if (playlistColorFilter === 'all') return true;
       const itemColor = getPlaylistItemColor(item);
       if (playlistColorFilter === 'gray') return itemColor === 'gray';
@@ -4470,7 +4933,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       });
     }
 
-    if (playlistSortMode === 'added') {
+    if (playlistMenuFilter === 'latest' || playlistMenuFilter === 'oldest') {
+      const direction = playlistMenuFilter === 'latest' ? -1 : 1;
+      items.sort((a, b) => direction * (
+        getLibraryPlaylistItemAddedAtMs(a) - getLibraryPlaylistItemAddedAtMs(b)
+      ) || a.order - b.order);
+    } else if (playlistSortMode === 'added') {
       items = [...items].sort((a, b) => {
         if (a.order !== b.order) return a.order - b.order;
         const timeA = a.addedAt ? (typeof a.addedAt.toMillis === 'function' ? a.addedAt.toMillis() : 0) : 0;
@@ -4620,7 +5088,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
 
   const handleShare = (group: any, item: any, idx: number) => {
-    setSharePopupInfo({ group, item, idx, mode: 'default' });
+    setSharePopupInfo({ group, item, idx });
   };
 
   const getSharePageUrl = (group?: any, idx?: number) => {
@@ -4690,10 +5158,41 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
   };
 
-  const handlePublicShare = async () => {
+  const deliverLibraryShareLink = async (method: 'copy' | 'share', title: string, url: string) => {
+    if (method === 'share' && navigator.share) {
+      try {
+        await navigator.share({ title, url });
+        return true;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') return false;
+      }
+    }
+    await navigator.clipboard.writeText(url);
+    showToast('공유 링크가 복사되었습니다.');
+    return true;
+  };
+
+  const runLibraryShareAction = async (action: () => Promise<boolean | void>) => {
+    if (libraryShareBusyRef.current) return;
+    libraryShareBusyRef.current = true;
+    setLibraryShareBusy(true);
+    let close = false;
+    try {
+      close = await action() === true;
+    } catch (error) {
+      console.error('Library share action failed:', error);
+      showToast('공유 처리 중 오류가 발생했습니다.');
+    } finally {
+      libraryShareBusyRef.current = false;
+      setLibraryShareBusy(false);
+    }
+    if (close) closeModal();
+  };
+
+  const handlePublicShare = async (method: 'copy' | 'share') => {
     if (!sharePopupInfo) return;
     const { group, item, idx } = sharePopupInfo;
-    try {
+    await runLibraryShareAction(async () => {
       if (user) {
         if (!group.isPlaylistItem) {
           const trackRef = doc(db, 'suno_tracks', user.uid, 'tracks', group.id);
@@ -4744,35 +5243,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       const shareUrl = getSharePageUrl(group, idx);
       const title = item?.title || item?.name || group.title || 'SORIDRAW Music';
 
-      try {
-        if (navigator.share) {
-          await navigator.share({
-            title,
-            text: '공유 음악 재생하기🎵',
-            url: shareUrl,
-          });
-          closeModal();
-          return;
-        }
-
-        await navigator.clipboard.writeText(shareUrl);
-        showToast("공유 링크가 복사되었습니다.");
-        closeModal();
-      } catch (e: any) {
-        if (e?.name === 'AbortError') return;
-        console.error('Native share failed:', e);
-        try {
-          await navigator.clipboard.writeText(shareUrl);
-          showToast("공유 링크가 복사되었습니다.");
-          closeModal();
-        } catch {
-          showToast("공유에 실패했습니다.");
-        }
-      }
-    } catch (e) {
-      console.error(e);
-      showToast('공유 처리 중 오류가 발생했습니다.');
-    }
+      return deliverLibraryShareLink(method, title, shareUrl);
+    });
   };
 
   const handlePublicStatus = async () => {
@@ -4864,72 +5336,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       showToast('비공개 전환 중 오류가 발생했습니다.');
     }
   };
-
-  const handlePlatformShare = async (platform: string) => {
-    if (!sharePopupInfo) return;
-    const { group, item, idx } = sharePopupInfo;
-    const shareUrl = getSharePageUrl(group, idx);
-    const title = item?.title || item?.name || group.title || 'SORIDRAW Music';
-
-    try {
-      if (platform === 'copy') {
-        if (navigator.share) {
-          try {
-            await navigator.share({
-              title,
-              text: '공유 음악 재생하기🎵',
-              url: shareUrl,
-            });
-          } catch (e: any) {
-            if (e?.name === 'AbortError') return;
-            await navigator.clipboard.writeText(shareUrl);
-            showToast("공유 링크가 복사되었습니다.");
-          }
-        } else {
-          await navigator.clipboard.writeText(shareUrl);
-          showToast("공유 링크가 복사되었습니다.");
-        }
-      } else if (platform === 'email') {
-        window.location.href = `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(shareUrl)}`;
-      } else if (platform === 'facebook') {
-        window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, '_blank');
-      } else if (platform === 'twitter') {
-        window.open(`https://twitter.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(shareUrl)}`, '_blank');
-      } else if (platform === 'telegram') {
-        window.open(`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(title)}`, '_blank');
-      } else if (platform === 'kakao' || platform === 'kakao_me') {
-        const kakao = (window as any).Kakao;
-        if (kakao && kakao.isInitialized()) {
-          try {
-            kakao.Share.sendDefault({
-              objectType: 'feed',
-              content: {
-                title: title,
-                description: '공유 음악 재생하기🎵',
-                imageUrl: getImageUrl(item, group) || 'https://soridraw-music.vercel.app/og-image.png',
-                link: {
-                  mobileWebUrl: shareUrl,
-                  webUrl: shareUrl,
-                },
-              },
-            });
-          } catch (e) {
-            console.error("Kakao share failed", e);
-            showToast("카카오톡 공유에 실패했습니다.");
-          }
-        } else {
-          showToast("카카오톡 SDK가 초기화되지 않았습니다.");
-        }
-      } else {
-        await navigator.clipboard.writeText(shareUrl);
-        showToast("링크가 복사되었습니다. 원하는 앱에 붙여넣어 공유해주세요.");
-      }
-    } catch(e) {
-      console.error("Platform share failed:", e);
-      showToast("공유 실패");
-    }
-  };
-
 
   const resolveSunoAppliedKeywords = (...sources: any[]) => {
     for (const source of sources) {
@@ -5435,17 +5841,32 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
   const handleBulkChangeColor = async (color: string | null) => {
     if (selectedTrackCount === 0) return;
+    const changes: ColorSelectionPreview[] = [];
+    const nextColor = (color || 'gray') as ColorSelectionPreview['color'];
     try {
       for (const selection of selectedTrackList) {
         if (selection.context === 'workspace') {
-          await handleChangeWorkspaceColor(selection.group, selection.idx, color);
+          if (!selection.group?.id) continue;
+          await handleChangeWorkspaceColor(selection.group, selection.idx, color, true);
+          changes.push({scope:'workspace',key:getWorkspaceColorKey(selection.group,selection.idx),color:nextColor});
         } else {
-          await handleChangeColor(selection.item as PlaylistItem, color);
+          const item = selection.item as PlaylistItem;
+          if (!activePlaylistId || !item.id) continue;
+          await handleChangeColor(item, color, true);
+          changes.push({scope:'playlist',key:getPlaylistColorKey((item as any)?.playlistId || activePlaylistId,item.id),color:nextColor});
         }
+      }
+      if (changes.length === 0) {
+        showToast('변경할 곡이 없습니다.');
+        return;
+      }
+      if (user?.uid) {
+        void publishColorSelectionPreview(user.uid, changes).catch(error =>
+          console.warn('[color] Library bulk live preview deferred', error));
       }
       setActiveColorMenu(null);
       clearMultiSelect();
-      showToast(`${selectedTrackCount}곡 색상이 변경되었습니다.`);
+      showToast(`${changes.length}곡 색상이 변경되었습니다.`);
     } catch (e) {
       console.error(e);
       showToast('선택한 곡 색상 변경에 실패했습니다.');
@@ -5629,37 +6050,19 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
   };
 
-  const handleBulkAllLinkShare = async () => {
-    if (selectedTrackCount === 0) return;
-
-    try {
-      const shareUrl = await createBulkSharePage();
-      const title = `SORIDRAW 선택한 ${selectedTrackCount}곡`;
-      const text = `SORIDRAW에서 선택한 ${selectedTrackCount}곡을 한 페이지로 공유합니다.`;
-
-      if (navigator.share) {
-        try {
-          await navigator.share({
-            title,
-            text,
-            url: shareUrl,
-          });
-        } catch (e: any) {
-          if (e?.name === 'AbortError') return;
-          await navigator.clipboard.writeText(`${title}\n${shareUrl}`);
-          showToast('공유 링크가 복사되었습니다.');
-        }
-      } else {
-        await navigator.clipboard.writeText(`${title}\n${shareUrl}`);
-        showToast('공유 링크가 복사되었습니다.');
-      }
-
-      setBulkShareModalOpen(false);
-      setBulkMenuState(null);
-    } catch (e) {
-      console.error(e);
-      showToast('선택한 곡 링크 공유에 실패했습니다.');
+  const handleBulkLinkAction = async (method: 'copy' | 'share') => {
+    if (!user || !selectedTrackCount) return;
+    if (selectedTrackList.some(isUnavailableSharedSelection)) {
+      showToast('비공개로 전환된 공유곡을 선택에서 빼면 링크를 만들 수 있습니다.');
+      return;
     }
+    const selection = JSON.stringify([user.uid, ...selectedTrackList.map(item => item.key)]);
+    await runLibraryShareAction(async () => {
+      const cached = bulkShareLinkRef.current;
+      const url = cached?.selection === selection ? cached.url : await createBulkSharePage();
+      bulkShareLinkRef.current = { selection, url };
+      return deliverLibraryShareLink(method, 'SORIDRAW 선택한 ' + selectedTrackCount + '곡', url);
+    });
   };
 
   const handleBulkPrivateShare = async () => {
@@ -6000,12 +6403,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [multiSelectMode, isModalOpen, playlistConfirmAction]);
 
   const closeModal = () => {
-    if (playlistSaveBusyRef.current) return;
+    if (playlistSaveBusyRef.current || folderEditorBusyRef.current || libraryShareBusyRef.current) return;
+    bulkShareLinkRef.current = null;
     modalHistoryPushedRef.current = false;
     setSharePopupInfo(null);
     setShowDetails(null);
     setDeleteTarget(null);
     setRenameModalArgs(null);
+    setPlaylistFolderDeleteReady(false);
     setMoveModalArgs(null);
     dismissPlaylistSavePicker();
     setBulkShareModalOpen(false);
@@ -6301,28 +6706,69 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [playlistItems, tracks, activePlaylistId, libraryViewMode, user, isSharedView]);
 
 
+
+  type LibraryMenuOption = 'all' | 'latest' | 'oldest' | 'favorite' | 'locked' | 'public' | 'trash';
+  const libraryMenuOptions: Array<{ value: LibraryMenuOption; label: string }> = [
+    { value: 'all', label: '전체' },
+    { value: 'latest', label: '최신' },
+    { value: 'oldest', label: '오래된' },
+    { value: 'favorite', label: '좋아요' },
+    { value: 'locked', label: '잠금' },
+    { value: 'public', label: '공개' },
+    { value: 'trash', label: '휴지통' },
+  ];
+  const renderLibraryFilterChoices = (workspace: boolean) => (
+    <>
+      {libraryMenuOptions.map(({ value, label }, index) => {
+        // Library has no supported lock flag. Folder trash is not the same as
+        // workspace trash; both remain visible but inactive until implemented.
+        const deferred = value === 'locked' || (!workspace && value === 'trash');
+        const sorted = value === 'latest' || value === 'oldest';
+        const selected = workspace
+          ? (sorted ? workspaceSortMode === value : workspaceSortMode === 'default' && filter === value)
+          : playlistMenuFilter === value;
+        return (
+          <React.Fragment key={value}>
+            {index === libraryMenuOptions.length - 1 && <div className="my-1 h-px bg-white/[0.07]" />}
+            <button
+              type="button"
+              disabled={deferred}
+              aria-pressed={!deferred && selected}
+              title={deferred ? '추후 지원 예정' : undefined}
+              onClick={() => {
+                if (value === 'locked') return;
+                if (workspace) {
+                  setWorkspaceSortMode(sorted ? value : 'default');
+                  setFilter(sorted ? 'all' : value);
+                } else if (value !== 'trash') {
+                  setPlaylistMenuFilter(value);
+                  setPlaylistSortMode('added');
+                  setPlaylistVisibilityFilter(value === 'public' ? 'public' : 'all');
+                }
+                setShowLibraryFilterPopup(false);
+              }}
+              className={[
+                'flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all',
+                deferred ? 'cursor-not-allowed text-white/25'
+                  : selected ? 'bg-[#A98BFF]/16 text-[#D8CCFF]'
+                  : 'text-white/66 hover:bg-white/[0.06] hover:text-white',
+              ].join(' ')}
+            >
+              <span>{label}</span>
+              {deferred ? <span className="text-[9px] font-medium text-white/25">준비 중</span>
+                : selected ? <Check className="h-3.5 w-3.5" /> : null}
+            </button>
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+
   const renderLibraryTopControls = () => {
     if (isSharedView) return null;
     const isWorkspaceMode = libraryViewMode === 'workspace';
     const activeSearchTerm = isWorkspaceMode ? searchTerm : playlistSearchTerm;
-    const clearActiveLibrarySearch = () => {
-      if (isWorkspaceMode) setSearchTerm('');
-      else setPlaylistSearchTerm('');
-      setIsLibrarySearchCollapsed(false);
-      setIsLibrarySearchFocused(false);
-      librarySearchInputRef.current?.blur();
-    };
-    const collapseLibrarySearchAfterAction = () => {
-      if (!activeSearchTerm.trim()) return;
-      if (libraryPageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
-      setIsLibrarySearchCollapsed(true);
-      setIsLibrarySearchFocused(false);
-      librarySearchInputRef.current?.blur();
-    };
-    const expandLibrarySearch = () => {
-      setIsLibrarySearchCollapsed(false);
-      window.requestAnimationFrame(() => librarySearchInputRef.current?.focus());
-    };
+    const clearActiveLibrarySearch = () => resetLibrarySearch(isWorkspaceMode ? 'workspace' : 'playlist');
 
     return (
       <>
@@ -6330,8 +6776,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           className="soridraw-responsive-top-controls soridraw-stable-top-controls flex flex-col xl:flex-row xl:items-center gap-3"
           data-soridraw-search-folded={isLibrarySearchCollapsed && Boolean(activeSearchTerm.trim()) ? 'true' : 'false'}
           onClickCapture={(event) => {
-            const target = event.target as HTMLElement;
-            if (!target.closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) collapseLibrarySearchAfterAction();
+            if (!(event.target as Element).closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) {
+              collapseLibrarySearchAfterAction();
+            }
           }}
         >
           <div className={`soridraw-responsive-search-slot flex min-w-0 flex-1 items-center gap-2${isLibrarySearchFocused || activeSearchTerm ? ' is-search-active' : ''}${activeSearchTerm ? ' has-search-value' : ''}`}>
@@ -6343,20 +6790,34 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 ref={librarySearchInputRef}
                 type="text"
                 value={activeSearchTerm}
-                onChange={(e) => {
-                  if (isWorkspaceMode) setSearchTerm(e.target.value);
-                  else setPlaylistSearchTerm(e.target.value);
+                onChange={(e) => changeLibrarySearch(e.target.value, isWorkspaceMode ? 'workspace' : 'playlist')}
+                onFocus={() => {
                   setIsLibrarySearchCollapsed(false);
+                  setIsLibrarySearchFocused(true);
                 }}
-                onFocus={() => { setIsLibrarySearchCollapsed(false); setIsLibrarySearchFocused(true); }}
-                onBlur={() => setIsLibrarySearchFocused(false)}
+                onBlur={(event) => {
+                  setIsLibrarySearchFocused(false);
+                  if (!event.currentTarget.value.trim()) releaseLibrarySearchBack();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    clearActiveLibrarySearch();
+                    return;
+                  }
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    collapseLibrarySearchAfterAction();
+                  }
+                }}
                 className={`soridraw-responsive-search-input w-full h-[46px] pl-12 ${isLibrarySearchFocused || activeSearchTerm ? 'pr-11' : 'pr-4'} rounded-2xl bg-white/[0.145] border border-white/[0.14] outline-none focus:bg-white/[0.17] focus:border-[#A98BFF]/45 transition-all text-sm text-[var(--text-primary)]`}
               />
               {(isLibrarySearchFocused || Boolean(activeSearchTerm)) && (
                 <button
                   type="button"
                   className="soridraw-responsive-search-clear absolute right-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.07] hover:text-[#C9BAFF]"
-                  aria-label="검색어 지우기"
+                  aria-label="검색 취소"
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     clearActiveLibrarySearch();
@@ -6377,8 +6838,12 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           </div>
           {isLibrarySearchCollapsed && Boolean(activeSearchTerm.trim()) && (
             <div className="soridraw-compact-search-controls hidden" role="group" aria-label="검색 제어">
-              <button type="button" aria-label="검색창 펼치기" onClick={expandLibrarySearch}><Search className="h-4 w-4" /></button>
-              <button type="button" aria-label="검색어 지우기" onClick={clearActiveLibrarySearch}><X className="h-4 w-4" /></button>
+              <button type="button" aria-label="검색창 펼치기" onClick={expandLibrarySearch}>
+                <Search className="h-4 w-4" />
+              </button>
+              <button type="button" aria-label="검색어 지우기" onClick={clearActiveLibrarySearch}>
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
 
@@ -6399,6 +6864,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <button
                     key={opt.value}
                     onClick={() => setWorkspaceColorFilter(opt.value)}
+                    aria-label={`색상: ${opt.value}`}
                     aria-pressed={workspaceColorFilter === opt.value}
                     data-soridraw-filter-dot="true"
                     className="group flex h-7 w-7 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
@@ -6413,38 +6879,34 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               <div ref={libraryFilterPopupRef} className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={(event) => { event.stopPropagation(); setShowLibraryFilterPopup((prev) => !prev); }}
+                  onClick={(event) => { event.stopPropagation(); toggleLibraryFilterPopup(); }}
                   className={`soridraw-responsive-filter-button flex h-[46px] items-center gap-2 rounded-2xl bg-[var(--bg-secondary)] px-4 text-xs font-black transition-all ${showLibraryFilterPopup ? 'bg-white/[0.09] text-white' : 'text-white/70 hover:bg-white/[0.08] hover:text-white'}`}
                   aria-expanded={showLibraryFilterPopup}
                 >
                   <Filter className="h-4 w-4" />
-                  <span className="soridraw-filter-label">필터{filter !== 'all' ? ' (1)' : ''}</span>
+                  <span className="soridraw-filter-label">필터{filter !== 'all' || workspaceSortMode !== 'default' ? ' (1)' : ''}</span>
                   <ChevronDown className={`soridraw-filter-chevron h-3.5 w-3.5 transition-transform ${showLibraryFilterPopup ? 'rotate-180' : ''}`} />
                 </button>
+                <AnimatePresence>
                 {showLibraryFilterPopup && (
-                  <div
+                  <motion.div
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 4 }}
+                    transition={{ duration: 0.15, ease: "easeOut" }}
                     data-floating-menu="true"
                     className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[210px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                     onClick={(event) => event.stopPropagation()}
                   >
-                    {(['all', 'completed', 'favorite', 'public', 'private', 'trash'] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => { setFilter(f); setShowLibraryFilterPopup(false); }}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all ${filter === f ? 'bg-[#A98BFF]/16 text-[#D8CCFF]' : 'text-white/66 hover:bg-white/[0.06] hover:text-white'}`}
-                      >
-                        <span>{f === 'all' ? '전체' : f === 'completed' ? '완료' : f === 'favorite' ? '즐겨찾기' : f === 'public' ? '공개' : f === 'private' ? '비공개' : '휴지통'}</span>
-                        {filter === f && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    ))}
-                  </div>
+                    {renderLibraryFilterChoices(true)}
+                  </motion.div>
                 )}
+                </AnimatePresence>
               </div>
             </>
           ) : (
             <>
-              <div className="soridraw-responsive-color-filter flex h-[46px] items-center gap-1 bg-[var(--bg-secondary)] rounded-2xl p-1 px-2 border border-black/15 shrink-0 overflow-x-auto hide-scrollbar">
+              <div className="soridraw-responsive-color-filter flex h-[46px] items-center gap-1.5 bg-[var(--bg-secondary)] border border-black/20 p-1 rounded-2xl shrink-0 overflow-x-auto hide-scrollbar">
                 <button
                   onClick={() => setPlaylistColorFilter('all')}
                   aria-pressed={playlistColorFilter === 'all'}
@@ -6459,6 +6921,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   <button
                     key={opt.value}
                     onClick={() => setPlaylistColorFilter(opt.value)}
+                    aria-label={`색상: ${opt.value}`}
                     aria-pressed={playlistColorFilter === opt.value}
                     data-soridraw-filter-dot="true"
                     className="group flex h-7 w-7 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
@@ -6473,55 +6936,58 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               <div ref={libraryFilterPopupRef} className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={(event) => { event.stopPropagation(); setShowLibraryFilterPopup((prev) => !prev); }}
+                  onClick={(event) => { event.stopPropagation(); toggleLibraryFilterPopup(); }}
                   className={`soridraw-responsive-filter-button flex h-[46px] items-center gap-2 rounded-2xl bg-[var(--bg-secondary)] px-4 text-xs font-black transition-all ${showLibraryFilterPopup ? 'bg-white/[0.09] text-white' : 'text-white/70 hover:bg-white/[0.08] hover:text-white'}`}
                   aria-expanded={showLibraryFilterPopup}
                 >
                   <Filter className="h-4 w-4" />
-                  <span className="soridraw-filter-label">필터{(playlistSortMode !== 'added' ? 1 : 0) + (playlistVisibilityFilter !== 'all' ? 1 : 0) > 0 ? ` (${(playlistSortMode !== 'added' ? 1 : 0) + (playlistVisibilityFilter !== 'all' ? 1 : 0)})` : ''}</span>
+                  <span className="soridraw-filter-label">필터{playlistMenuFilter !== 'all' || playlistSortMode !== 'added' || playlistVisibilityFilter !== 'all' ? ' (1)' : ''}</span>
                   <ChevronDown className={`soridraw-filter-chevron h-3.5 w-3.5 transition-transform ${showLibraryFilterPopup ? 'rotate-180' : ''}`} />
                 </button>
+                <AnimatePresence>
                 {showLibraryFilterPopup && (
-                  <div
+                  <motion.div
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 4 }}
+                    transition={{ duration: 0.15, ease: "easeOut" }}
                     data-floating-menu="true"
                     className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[220px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                     onClick={(event) => event.stopPropagation()}
                   >
-                    <p className="px-3 pb-1 pt-1 text-[10px] font-black uppercase tracking-[0.12em] text-white/30">정렬</p>
-                    {[
-                      { value: 'added', label: '저장순' },
-                      { value: 'genre', label: '장르순' },
-                      { value: 'custom', label: '사용자' }
-                    ].map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => { setPlaylistSortMode(opt.value as any); setShowLibraryFilterPopup(false); }}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all ${playlistSortMode === opt.value ? 'bg-[#A98BFF]/16 text-[#D8CCFF]' : 'text-white/66 hover:bg-white/[0.06] hover:text-white'}`}
-                      >
-                        <span>{opt.label}</span>
-                        {playlistSortMode === opt.value && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    ))}
-                    <div className="my-1 h-px bg-white/[0.07]" />
-                    <p className="px-3 pb-1 pt-1 text-[10px] font-black uppercase tracking-[0.12em] text-white/30">공개 상태</p>
-                    {[
-                      { value: 'all', label: '전체' },
-                      { value: 'public', label: '공개' },
-                      { value: 'private', label: '비공개' }
-                    ].map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => { setPlaylistVisibilityFilter(opt.value as any); setShowLibraryFilterPopup(false); }}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all ${playlistVisibilityFilter === opt.value ? 'bg-[#A98BFF]/16 text-[#D8CCFF]' : 'text-white/66 hover:bg-white/[0.06] hover:text-white'}`}
-                      >
-                        <span>{opt.label}</span>
-                        {playlistVisibilityFilter === opt.value && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    ))}
-                  </div>
+                    {renderLibraryFilterChoices(false)}
+                    <details className="mt-1 border-t border-white/[0.07] pt-1">
+                      <summary className="cursor-pointer rounded-xl px-3 py-2.5 text-xs font-bold text-white/66">
+                        추가 정렬 및 필터
+                      </summary>
+                      {([
+                        { value: 'genre', label: '장르순' },
+                        { value: 'custom', label: '사용자' },
+                        { value: 'private', label: '비공개' },
+                      ] as const).map(({ value, label }) => {
+                        const selected = value === 'private' ? playlistVisibilityFilter === value : playlistSortMode === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={selected}
+                            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold ${selected ? 'bg-[#A98BFF]/16 text-[#D8CCFF]' : 'text-white/66 hover:bg-white/[0.06] hover:text-white'}`}
+                            onClick={() => {
+                              setPlaylistMenuFilter('all');
+                              setPlaylistSortMode(value === 'private' ? 'added' : value);
+                              setPlaylistVisibilityFilter(value === 'private' ? 'private' : 'all');
+                              setShowLibraryFilterPopup(false);
+                            }}
+                          >
+                            {label}
+                            {selected && <Check className="h-3.5 w-3.5" />}
+                          </button>
+                        );
+                      })}
+                    </details>
+                  </motion.div>
                 )}
+                </AnimatePresence>
               </div>
             </>
           )}
@@ -6540,6 +7006,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             onClick={() => setLibraryViewMode('workspace')}
             aria-pressed={libraryViewMode === 'workspace'}
             data-active={libraryViewMode === 'workspace' ? 'true' : 'false'}
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'pen' || event.pointerType === 'mouse') event.currentTarget.dataset.soridrawPointerHover = 'true';
+            }}
+            onPointerLeave={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
+            onPointerDown={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
             className={`soridraw-library-mode-tab min-w-0 whitespace-nowrap px-2 md:px-5 py-2.5 rounded-xl font-bold text-[11px] sm:text-xs md:text-sm truncate ${libraryViewMode === 'workspace' ? 'soridraw-library-mode-tab--active bg-[#A98BFF]/78 text-white shadow-lg' : 'text-white/60 hover:text-white'}`}
           >
             뮤직 스페이스
@@ -6547,6 +7018,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           <button
             aria-pressed={libraryViewMode === 'playlist'}
             data-active={libraryViewMode === 'playlist' ? 'true' : 'false'}
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'pen' || event.pointerType === 'mouse') event.currentTarget.dataset.soridrawPointerHover = 'true';
+            }}
+            onPointerLeave={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
+            onPointerDown={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
             onClick={() => {
               if (libraryViewMode !== 'playlist') {
                 setLibraryViewMode('playlist');
@@ -6563,6 +7039,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           <button
             aria-pressed={libraryViewMode === 'sharedPlaylist'}
             data-active={libraryViewMode === 'sharedPlaylist' ? 'true' : 'false'}
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'pen' || event.pointerType === 'mouse') event.currentTarget.dataset.soridrawPointerHover = 'true';
+            }}
+            onPointerLeave={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
+            onPointerDown={(event) => { delete event.currentTarget.dataset.soridrawPointerHover; }}
             onClick={() => {
               if (libraryViewMode !== 'sharedPlaylist') {
                 setLibraryViewMode('sharedPlaylist');
@@ -6732,7 +7213,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         .filter((entry) => Boolean(entry.id))
         .map((entry) => [entry.id!, Number(entry.order || 0)]),
     );
-    playlistDragRef.current = { section, playlistId: playlist.id, pointerId, startX, startY, active: false, originalOrders, target };
+    playlistDragRef.current = { section, playlistId: playlist.id, pointerId, startX, startY, active: false, moved: false, originalIds: getPlaylistsBySectionForDrag(section).map(item => item.id).join('|'), originalOrders, target };
 
     playlistPressTimerRef.current = window.setTimeout(() => {
       const drag = playlistDragRef.current;
@@ -6745,6 +7226,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         if (!currentDrag?.active || currentDrag.pointerId !== pointerId) return;
         if (nativeEvent.pointerType === 'touch') return;
         nativeEvent.preventDefault();
+        if (!currentDrag.moved && Math.abs(nativeEvent.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollPlaylistBar(currentDrag.section, nativeEvent.clientX);
         reorderPlaylistsByPointer(currentDrag.section, currentDrag.playlistId, nativeEvent.clientX);
       };
@@ -6754,18 +7237,20 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         const touch = nativeEvent.touches?.[0];
         if (!touch) return;
         nativeEvent.preventDefault();
+        if (!currentDrag.moved && Math.abs(touch.clientX - currentDrag.startX) <= 8) return;
+        currentDrag.moved = true;
         autoScrollPlaylistBar(currentDrag.section, touch.clientX);
         reorderPlaylistsByPointer(currentDrag.section, currentDrag.playlistId, touch.clientX);
       };
       const handleWindowPointerEnd = (nativeEvent: PointerEvent) => {
         const currentDrag = playlistDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishPlaylistDrag();
+        void finishPlaylistDrag(undefined, nativeEvent.type === 'pointercancel');
       };
-      const handleWindowTouchEnd = () => {
+      const handleWindowTouchEnd = (nativeEvent: TouchEvent) => {
         const currentDrag = playlistDragRef.current;
         if (!currentDrag || currentDrag.pointerId !== pointerId) return;
-        void finishPlaylistDrag();
+        void finishPlaylistDrag(undefined, nativeEvent.type === 'touchcancel');
       };
       drag.windowMoveHandler = handleWindowPointerMove;
       drag.windowEndHandler = handleWindowPointerEnd;
@@ -6800,13 +7285,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     if (!drag.active) return;
     if (event.pointerType === 'touch') return;
     event.preventDefault();
+    if (!drag.moved && Math.abs(event.clientX - drag.startX) <= 8) return;
+    drag.moved = true;
     // Keep the drag responsive while the cursor is still inside the original playlist button.
     // Touch dragging is handled by the window-level touch listener so native scroll does not trap it.
     autoScrollPlaylistBar(drag.section, event.clientX);
     reorderPlaylistsByPointer(drag.section, drag.playlistId, event.clientX);
   };
 
-  const finishPlaylistDrag = async (event?: React.PointerEvent<HTMLButtonElement>) => {
+  const finishPlaylistDrag = async (event?: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
     if (playlistPressTimerRef.current) window.clearTimeout(playlistPressTimerRef.current);
     playlistPressTimerRef.current = null;
 
@@ -6842,6 +7329,22 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
 
     setPlaylistDragging(null);
+    if (!drag.moved) {
+      if (!cancelled) {
+        const folder = getPlaylistsBySectionForDrag(drag.section).find(item => item.id === drag.playlistId);
+        if (folder) handleRenamePlaylist(folder);
+      }
+      return;
+    }
+    if (cancelled || getPlaylistsBySectionForDrag(drag.section).map(item => item.id).join('|') === drag.originalIds) {
+      const restored = playlistsRef.current.map(item => {
+        const previousOrder = item.id ? drag.originalOrders[item.id] : undefined;
+        return previousOrder === undefined ? item : { ...item, order: previousOrder };
+      });
+      playlistsRef.current = restored;
+      setPlaylists(restored);
+      return;
+    }
     try {
       await persistPlaylistOrder(drag.section, drag.playlistId, drag.originalOrders);
       showToast('플레이리스트 순서를 변경했습니다.');
@@ -6850,6 +7353,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       showToast('플레이리스트 순서 저장에 실패했습니다.');
     }
   };
+
+  const folderMouseScroll = useFolderStripMouseScroll(
+    () => { void finishPlaylistDrag(undefined, true); },
+    () => Boolean(playlistDragRef.current?.active),
+  );
 
   const renderActivePlaylistManageButtons = (section: 'normal' | 'shared') => {
     const list = section === 'normal' ? visibleNormalPlaylists : visibleSharedPlaylists;
@@ -6964,6 +7472,43 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         }
       }}
     >
+      {colorPortalMenu && createPortal(
+        <div
+          data-floating-menu="true"
+          data-selection-keep="true"
+          data-library-color-portal="true"
+          role="group"
+          aria-label="곡 색상 선택"
+          className="fixed z-[99999] flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-2 rounded-xl bg-[#2a2a2a] p-2 shadow-2xl"
+          style={{ left: colorPortalMenu.left, top: colorPortalMenu.top }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {COLOR_OPTIONS.map(({ value, color, label }) => (
+            <button
+              key={value}
+              type="button"
+              data-no-card-long-press="true"
+              aria-label={label + ' 색상 선택'}
+              onClick={() => {
+                if (multiSelectMode && selectedTrackCount > 0) {
+                  void handleBulkChangeColor(value);
+                } else if (colorPortalMenu.kind === 'workspace') {
+                  void handleChangeWorkspaceColor(colorPortalMenu.group, colorPortalMenu.idx, value);
+                } else {
+                  void handleChangeColor(colorPortalMenu.item, value);
+                }
+                setActiveColorMenu(null);
+                colorPortalMenu.anchor.focus({ preventScroll: true });
+              }}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 transition-transform hover:scale-110"
+            >
+              <span className="block h-4 w-4 rounded-full" style={{ backgroundColor: color }} />
+            </button>
+          ))}
+        </div>,
+        document.body
+      )}
       <style>{`
         .suno-playing-ring {
           background: conic-gradient(
@@ -7115,75 +7660,96 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           }
         }
       `}</style>
-      <AnimatePresence>
-        {renameModalArgs && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25"
-               onClick={() => setRenameModalArgs(null)}>
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-[#2a2a2a] w-full max-w-sm rounded-2xl flex flex-col overflow-hidden border border-black/20"
-            >
-              <div className="p-4 border-b border-black/15 flex items-center justify-between">
-                <h3 className="font-bold text-white">플레이리스트 이름 변경</h3>
-                <button onClick={() => setRenameModalArgs(null)} className="p-1 rounded-full bg-white/10 text-white/70 hover:bg-white/20 hover:text-white transition-colors">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="p-4 flex flex-col gap-4">
-                <input 
-                  type="text" 
-                  value={renameModalArgs.newTitle} 
-                  onChange={e => setRenameModalArgs({ ...renameModalArgs, newTitle: e.target.value })}
-                  placeholder="플레이리스트 이름 (최대 20자)"
-                  maxLength={20}
-                  className="w-full bg-[#1a1a1a] text-white rounded-xl px-4 py-3 outline-none border border-black/15 focus:border-[#A98BFF]/45 transition-colors"
-                  autoFocus
-                  onKeyDown={async (e) => {
-                    if (e.key === 'Enter') {
-                      if (!user || (renameModalArgs.playlist as any).isFallback) return;
-                      const trimmedTitle = renameModalArgs.newTitle.trim();
-                      if (!trimmedTitle) { showToast('이름을 입력해주세요.'); return; }
-                      if (trimmedTitle.length > 20) { showToast('이름은 최대 20자까지 가능합니다.'); return; }
-                      const isNormal = renameModalArgs.playlist.type === 'normal';
-                      const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
-                      if (currentList.some(p => p.id !== renameModalArgs.playlist.id && p.title === trimmedTitle)) {
-                        showToast('같은 이름의 플레이리스트가 이미 있습니다.'); return;
-                      }
-                      try {
-                        await renamePlaylist(user.uid, renameModalArgs.playlist.id!, trimmedTitle);
-                        setRenameModalArgs(null);
-                        showToast('플레이리스트 이름이 변경되었습니다.');
-                      } catch (error) { showToast('이름 변경에 실패했습니다.'); }
+      {renameModalArgs && createPortal(
+        <div
+          data-selection-keep="true"
+          data-floating-menu="true"
+          className="fixed inset-0 z-[520] flex items-center justify-center overflow-y-auto bg-black/55 p-4 backdrop-blur-sm"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (event.target === event.currentTarget) closeModal();
+          }}
+        >
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="library-folder-editor-title"
+            initial={{ scale: 0.95, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="flex max-h-[calc(100dvh-32px)] w-full max-w-sm flex-col overflow-y-auto rounded-2xl border border-black/20 bg-[#2a2a2a]"
+          >
+            <div className="flex items-center justify-between border-b border-black/15 p-4">
+              <h3 id="library-folder-editor-title" className="font-bold text-white">
+                {renameModalArgs.playlist ? '폴더 편집' : '폴더 생성'}
+              </h3>
+              <button
+                type="button"
+                aria-label="폴더 편집창 닫기"
+                disabled={folderEditorBusy}
+                onClick={closeModal}
+                className="rounded-full bg-white/10 p-1 text-white/70 transition-colors hover:bg-white/20 hover:text-white disabled:opacity-50"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-4">
+              <input
+                type="text"
+                aria-label="플레이리스트 이름"
+                value={renameModalArgs.newTitle}
+                onChange={(event) => {
+                  setPlaylistFolderDeleteReady(false);
+                  setRenameModalArgs({ ...renameModalArgs, newTitle: event.target.value });
+                }}
+                placeholder="플레이리스트 이름 (최대 20자)"
+                maxLength={20}
+                disabled={folderEditorBusy}
+                className="w-full rounded-xl border border-black/15 bg-[#1a1a1a] px-4 py-3 text-white outline-none transition-colors focus:border-[#A98BFF]/45"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void commitLibraryFolderEditor();
+                  }
+                }}
+              />
+            </div>
+            {playlistFolderDeleteReady && (
+              <p role="status" className="px-4 pb-3 text-xs font-bold leading-5 text-red-300">
+                다시 삭제를 누르면 폴더와 목록의 곡이 삭제됩니다.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 border-t border-black/15 bg-[#1a1a1a]/50 p-4">
+              <button type="button" disabled={folderEditorBusy} onClick={closeModal}
+                className="px-4 py-2 font-bold text-white/50 transition-colors hover:text-white disabled:opacity-50">
+                취소
+              </button>
+              <button type="button" disabled={folderEditorBusy} onClick={() => { void commitLibraryFolderEditor(); }}
+                className="rounded-xl bg-[#A98BFF] px-4 py-2 font-bold text-white transition-colors hover:bg-[#A98BFF]/90 disabled:opacity-50">
+                {renameModalArgs.playlist ? '저장' : '생성'}
+              </button>
+              {renameModalArgs.playlist && (
+                <button
+                  type="button"
+                  aria-label={playlistFolderDeleteReady ? '폴더 삭제 확인' : '폴더 삭제'}
+                  disabled={folderEditorBusy}
+                  onClick={() => {
+                    if (playlistFolderDeleteReady && renameModalArgs.playlist) {
+                      void handleDeletePlaylist(renameModalArgs.playlist, true);
+                    } else {
+                      setPlaylistFolderDeleteReady(true);
                     }
                   }}
-                />
-              </div>
-              <div className="p-4 bg-[#1a1a1a]/50 flex justify-end gap-2 border-t border-black/15">
-                <button className="px-4 py-2 font-bold text-white/50 hover:text-white transition-colors" onClick={() => setRenameModalArgs(null)}>취소</button>
-                <button className="px-4 py-2 font-bold bg-[#A98BFF] text-white rounded-xl hover:bg-[#A98BFF]/90 transition-colors" onClick={async () => {
-                  if (!user || (renameModalArgs.playlist as any).isFallback) return;
-                  const trimmedTitle = renameModalArgs.newTitle.trim();
-                  if (!trimmedTitle) { showToast('이름을 입력해주세요.'); return; }
-                  if (trimmedTitle.length > 20) { showToast('이름은 최대 20자까지 가능합니다.'); return; }
-                  const isNormal = renameModalArgs.playlist.type === 'normal';
-                  const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
-                  if (currentList.some(p => p.id !== renameModalArgs.playlist.id && p.title === trimmedTitle)) {
-                    showToast('같은 이름의 플레이리스트가 이미 있습니다.'); return;
-                  }
-                  try {
-                    await renamePlaylist(user.uid, renameModalArgs.playlist.id!, trimmedTitle);
-                    setRenameModalArgs(null);
-                    showToast('플레이리스트 이름이 변경되었습니다.');
-                  } catch (error) { showToast('이름 변경에 실패했습니다.'); }
-                }}>저장</button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+                  className="rounded-xl bg-red-500/15 px-4 py-2 font-bold text-red-400 hover:bg-red-500/25 disabled:opacity-50"
+                >
+                  삭제
+                </button>
+              )}
+            </div>
+          </motion.div>
+        </div>,
+        document.body
+      )}
 
       <AnimatePresence>
         {isSharedView && showKakaoWarning && (
@@ -7244,7 +7810,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
         {libraryViewMode === 'workspace' && (
           <>
-        {loading || sharedTrackLoading ? (
+        {(loading || sharedTrackLoading) && (!tracks.length || isSharedView) ? (
           <MusicListLoadingState />
         ) : (!(user || appUser || auth.currentUser) && !isSharedView) ? (
           <div className="!mt-2 md:!mt-3 pt-0 flex flex-col items-center justify-center py-16 text-center">
@@ -7450,38 +8016,15 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                           
                           <div className="flex-1 min-w-0 pr-2 flex items-center gap-3 relative">
                             <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const colorMenuId = `workspace-${group.id}-${idx}`;
-                                setActiveColorMenu(activeColorMenu === colorMenuId ? null : colorMenuId);
-                                setActiveMenuState(null);
-                                setActivePlaylistItemMenu(null);
-                                setBulkMenuState(null);
-                              }}
+                              type="button" data-no-card-long-press="true" aria-label="라이브러리 곡 색상"
+                              aria-expanded={activeColorMenu === `workspace-${group.id}-${idx}`}
+                              onClick={(event) => openLibraryColorPortal(event, { id: `workspace-${group.id}-${idx}`, kind: 'workspace', group, idx })}
+                              data-library-color-dot="workspace"
                               className="w-3 h-3 rounded-full shrink-0 hover:scale-110 transition-transform"
-                              style={{ backgroundColor: getColorHex(getWorkspaceItemColor(group, idx)) }}
-                            />
-                            {activeColorMenu === `workspace-${group.id}-${idx}` && (
-                              <div data-floating-menu="true" className="absolute left-0 top-7 z-[400] flex items-center gap-2 rounded-xl bg-[#2a2a2a] p-2 shadow-xl" onClick={(e) => e.stopPropagation()}>
-                                {COLOR_OPTIONS.map(c => (
-                                  <button
-                                    key={c.value}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      if (multiSelectMode && selectedTrackCount > 0) {
-                                        handleBulkChangeColor(c.value);
-                                      } else {
-                                        handleChangeWorkspaceColor(group, idx, c.value);
-                                        setActiveColorMenu(null);
-                                      }
-                                    }}
-                                    className="flex h-6 w-6 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 outline-none transition-transform hover:scale-110"
-                                  >
-                                    <span className="block h-4 w-4 rounded-full" style={{ backgroundColor: c.color }} />
-                                  </button>
-                                ))}
-                              </div>
-                            )}
+                            >
+                              <span data-library-color-swatch="workspace" className="block w-full h-full rounded-full"
+                                style={{ backgroundColor: getColorHex(getWorkspaceItemColor(group, idx)) }} />
+                            </button>
                             <h4 className={`soridraw-library-item-title-wrap text-sm md:text-base font-bold transition-colors min-w-0 flex-1 max-w-full overflow-hidden ${isCurrent ? 'text-[#A98BFF]' : 'text-[var(--text-primary)] group-hover:text-white'}`}>
                               <span className="soridraw-library-item-title suno-mobile-title-strip">
                                 {itemTitleParts.genre && (
@@ -7603,7 +8146,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
 
         {(libraryViewMode === 'playlist' || libraryViewMode === 'sharedPlaylist') && (
-          <div className="soridraw-library-mobile-playlist-region space-y-5 mt-3" data-selection-keep="true">
+          <div className="soridraw-library-mobile-playlist-region mt-3" data-selection-keep="true">
             {/* Playlist Tabs Layout */}
             
             {libraryViewMode === 'playlist' && (
@@ -7620,14 +8163,21 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
               <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 왼쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">◀</span>
-                </button>
-                <div
-                  ref={(element) => { playlistBarRefs.current.normal = element; }}
-                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-                >
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="나의 플레이리스트 폴더 왼쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.normal?.scrollBy({ left: - 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">◀</span></button>
+              <div
+                ref={(element) => { playlistBarRefs.current.normal = element; }}
+                {...folderMouseScroll}
+                className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+              >
                 {visibleNormalPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('normal', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleNormalPlaylists[0]?.id;
@@ -7639,7 +8189,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       onPointerDown={(event) => handlePlaylistPointerDown(event, 'normal', playlist)}
                       onPointerMove={handlePlaylistPointerMove}
                       onPointerUp={finishPlaylistDrag}
-                      onPointerCancel={finishPlaylistDrag}
+                      onPointerCancel={(event) => { void finishPlaylistDrag(event, true); }}
                       onClick={() => {
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedNormalPlaylistId(playlist.id!);
@@ -7679,11 +8229,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   );
                 })}
                 {renderActivePlaylistManageButtons('normal')}
-                </div>
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="나의 플레이리스트 폴더 오른쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.normal?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">▶</span>
-                </button>
+              </div>
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="나의 플레이리스트 폴더 오른쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.normal?.scrollBy({ left: 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">▶</span></button>
               </div>
             </div>
             )}
@@ -7702,15 +8258,22 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
               <div className="soridraw-folder-scroll-shell flex min-w-0 items-center gap-1">
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 왼쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: -220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">◀</span>
-                </button>
-                <div
-                  ref={(element) => { playlistBarRefs.current.shared = element; }}
-                  data-soridraw-folder-section="shared"
-                  className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
-                >
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="공유 플레이리스트 폴더 왼쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.shared?.scrollBy({ left: - 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">◀</span></button>
+              <div
+                ref={(element) => { playlistBarRefs.current.shared = element; }}
+                {...folderMouseScroll}
+                data-soridraw-folder-section="shared"
+                className="soridraw-folder-drag-scrollbar min-w-0 flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar px-2 pb-2"
+              >
                 {visibleSharedPlaylists.map((playlist) => {
                   const dragKey = getPlaylistDragKey('shared', playlist.id!);
                   const isDefaultPlaylist = playlist.id === visibleSharedPlaylists[0]?.id;
@@ -7722,7 +8285,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       onPointerDown={(event) => handlePlaylistPointerDown(event, 'shared', playlist)}
                       onPointerMove={handlePlaylistPointerMove}
                       onPointerUp={finishPlaylistDrag}
-                      onPointerCancel={finishPlaylistDrag}
+                      onPointerCancel={(event) => { void finishPlaylistDrag(event, true); }}
                       onClick={() => {
                         if (playlistSuppressClickRef.current === dragKey) return;
                         setSelectedSharedPlaylistId(playlist.id!);
@@ -7763,11 +8326,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   );
                 })}
                 {renderActivePlaylistManageButtons('shared')}
-                </div>
-                <button type="button" className="soridraw-folder-scroll-arrow shrink-0" aria-label="공유 플레이리스트 폴더 오른쪽으로 이동"
-                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); playlistBarRefs.current.shared?.scrollBy({ left: 220, behavior: 'smooth' }); }}>
-                  <span aria-hidden="true">▶</span>
-                </button>
+              </div>
+              <button
+                type="button"
+                className="soridraw-folder-scroll-arrow shrink-0"
+                aria-label="공유 플레이리스트 폴더 오른쪽으로 이동"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  playlistBarRefs.current.shared?.scrollBy({ left: 220, behavior: 'smooth' });
+                }}
+              ><span aria-hidden="true">▶</span></button>
               </div>
             </div>
             )}
@@ -7778,37 +8347,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             ) : playlistItems.length > 0 ? (
               <div className="soridraw-library-list-start-divider soridraw-library-folder-list-start-divider flex flex-col gap-2 mt-[13px] md:mt-[21px]" data-selection-keep="true">
                 {(() => {
-                  const normalizedPlaylistSearch = deferredPlaylistSearchTerm.trim().toLowerCase();
-                  let items = playlistItems.filter(item => {
-                    if (!matchesPlaylistVisibilityFilter(item)) return false;
-                    if (playlistColorFilter === 'all') return true;
-                    const itemColor = getPlaylistItemColor(item);
-                    if (playlistColorFilter === 'gray') return itemColor === 'gray';
-                    return itemColor === playlistColorFilter;
-                  });
-
-                  if (normalizedPlaylistSearch) {
-                    items = items.filter(item => {
-                      return playlistItemMatchesStoredSearch(item, normalizedPlaylistSearch);
-                    });
-                  }
-
-                  if (playlistSortMode === 'added') {
-                    items = items.sort((a, b) => {
-                      if (a.order !== b.order) return a.order - b.order;
-                      const timeA = a.addedAt ? (typeof a.addedAt.toMillis === 'function' ? a.addedAt.toMillis() : 0) : 0;
-                      const timeB = b.addedAt ? (typeof b.addedAt.toMillis === 'function' ? b.addedAt.toMillis() : 0) : 0;
-                      return timeA - timeB;
-                    });
-                  } else if (playlistSortMode === 'genre') {
-                    items = items.sort((a, b) => {
-                      const genreA = (a.genreLabels && a.genreLabels[0]) || '';
-                      const genreB = (b.genreLabels && b.genreLabels[0]) || '';
-                      return genreA.localeCompare(genreB);
-                    });
-                  } else if (playlistSortMode === 'custom') {
-                    items = items.sort((a, b) => a.order - b.order);
-                  }
+                  // Keep display + bulk selection on the exact same sorted source.
+                  const items = getVisiblePlaylistItemsForSelection();
 
                   const displayedItems = items.slice(0, playlistVisibleCount);
                   const hasMorePlaylistItems = playlistVisibleCount < items.length;
@@ -7995,40 +8535,16 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                       <div className={`flex flex-col ml-3 flex-1 min-w-0 ${isUnavailable ? 'opacity-50 grayscale' : ''}`}>
                         <div className="flex items-center gap-2 relative">
                           {/* Color Point */}
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); setActiveColorMenu(activeColorMenu === item.id ? null : item.id!); setActivePlaylistItemMenu(null); setBulkMenuState(null); }}
+                          <button
+                            type="button" data-no-card-long-press="true" aria-label="재생목록 곡 색상"
+                            aria-expanded={activeColorMenu === item.id}
+                            onClick={(event) => { if (item.id) openLibraryColorPortal(event, { id: item.id, kind: 'playlist', item }); }}
+                            data-library-color-dot="playlist"
                             className="w-3 h-3 rounded-full shrink-0 flex items-center justify-center hover:scale-110 transition-transform"
-                            style={{ backgroundColor: getColorHex(getPlaylistItemColor(item)) }}
-                          />
-                          {activeColorMenu === item.id && (
-                            <div data-floating-menu="true" className="absolute left-0 top-7 z-[400] flex items-center gap-2 rounded-xl bg-[#2a2a2a] p-2 shadow-xl" onClick={(e) => e.stopPropagation()}>
-                              {[
-                                { value: 'gray', color: '#6b7280' },
-                                { value: 'red', color: '#ef4444' },
-                                { value: 'orange', color: '#f97316' },
-                                { value: 'yellow', color: '#eab308' },
-                                { value: 'green', color: '#22c55e' },
-                                { value: 'blue', color: '#3b82f6' },
-                                { value: 'purple', color: '#a855f7' }
-                              ].map(c => (
-                                <button
-                                  key={c.value}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (multiSelectMode && selectedTrackCount > 0) {
-                                      handleBulkChangeColor(c.value);
-                                    } else {
-                                      handleChangeColor(item, c.value);
-                                      setActiveColorMenu(null);
-                                    }
-                                  }}
-                                  className="flex h-6 w-6 items-center justify-center rounded-full !bg-transparent !shadow-none !ring-0 outline-none transition-transform hover:scale-110"
-                                >
-                                  <span className="block h-4 w-4 rounded-full" style={{ backgroundColor: c.color }} />
-                                </button>
-                              ))}
-                            </div>
-                          )}
+                          >
+                            <span data-library-color-swatch="playlist" className="block w-full h-full rounded-full"
+                              style={{ backgroundColor: getColorHex(getPlaylistItemColor(item)) }} />
+                          </button>
                           
                           <h3 className={`soridraw-library-item-title-wrap text-sm font-bold min-w-0 flex-1 max-w-full overflow-hidden ${isActive ? 'text-[#A98BFF]' : 'text-white'}`}>
                             {(() => {
@@ -8195,7 +8711,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                                   e.stopPropagation(); 
                                   if (isUnavailable) return;
                                   const fakeItem = { ...item, id: item.sourceId, trackId: item.sourceId, duration: item.duration, audio_url: item.audioUrl, image_url: item.imageUrl, ownerNickname: item.ownerNickname, creatorNickname: item.creatorNickname, creatorDisplayId: getPlaylistItemCreatorName(item), ownerEmail: item.ownerEmail, creatorEmail: item.creatorEmail, isPlaylistItem: true };
-                                  setSharePopupInfo({ group: fakeItem, item: fakeItem, idx: undefined, mode: 'default' });
+                                  setSharePopupInfo({ group: fakeItem, item: fakeItem, idx: undefined });
                                   setActivePlaylistItemMenu(null); 
                                 }}
                                 className={isUnavailable ? blockedPlaylistActionClass : normalPlaylistActionClass}
@@ -8253,7 +8769,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 })()}
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center py-12 text-center border-t border-black/15 mt-3">
+              <div className="soridraw-library-list-start-divider soridraw-library-folder-list-start-divider flex flex-col items-center justify-center py-12 text-center mt-[13px] md:mt-[21px]">
                 <Music className="w-12 h-12 text-[#A98BFF]/40 mb-4" />
                 <h2 className="text-xl font-bold mb-2">
                   {activePlaylistSection === 'normal' ? '아직 저장된 곡이 없습니다.' : '아직 저장된 공유곡이 없습니다.'}
@@ -8289,108 +8805,72 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      {/* Share Modal */}
-      <AnimatePresence>
-        {sharePopupInfo && (
-          <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/25" onClick={closeModal}>
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-sm bg-[#1a1a1a] border border-black/20 rounded-2xl p-6 shadow-2xl relative overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <div className="text-center mb-6">
-                <h2 className="text-xl font-black tracking-tight text-white mb-1">공유 설정</h2>
-                <p className="text-xs text-white/40 font-medium lowercase">공유할 방법을 선택해주세요.</p>
-              </div>
-              
-              {sharePopupInfo.mode === 'default' ? (
-                <div className="space-y-6">
-                  <button
-                    onClick={handlePublicShare}
-                    className="w-full py-4 bg-[#A98BFF] text-white rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-[#A98BFF]/90 transition-all shadow-lg shadow-[#A98BFF]/18"
-                  >
-                    <Share2 className="w-5 h-5" /> 링크 공유하기
-                  </button>
-                  
-                  {canManageSharePrivacy(sharePopupInfo) && (
-                    <div className="pt-4 border-t border-black/15">
-                      <div className="text-[10px] text-white/30 mb-3 font-bold uppercase tracking-widest text-center">공개 범위 설정</div>
-                      <div className="flex gap-2">
-                        {[
-                          { id: 'public', label: '공개', active: sharePopupInfo.group?.isPublic, action: handlePublicStatus, color: 'green' },
-                          { id: 'private', label: '비공개', active: !sharePopupInfo.group?.isPublic, action: handlePrivateShare, color: 'red' }
-                        ].map(btn => (
-                          <button
-                            key={btn.id}
-                            onClick={btn.action}
-                            className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all border ${
-                              btn.active 
-                                ? btn.color === 'green' ? 'bg-green-500/10 text-green-400 border-green-500/30' : 'bg-red-500/10 text-red-400 border-red-500/30'
-                                : 'bg-white/5 text-white/40 border-black/15 hover:bg-white/10 hover:text-white'
-                            }`}
-                          >
-                            {btn.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  <button
-                    onClick={() => handlePlatformShare('copy')}
-                    className="w-full py-4 bg-white text-black rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-white/90 transition-all shadow-lg"
-                  >
-                    <Share2 className="w-5 h-5" /> 공유하기
-                  </button>
-
-                  <div className="grid grid-cols-4 gap-y-6 gap-x-2">
-                    {[
-                      { id: 'kakao', label: '카카오톡', icon: MessageCircle, bgColor: 'bg-[#FEE500]', iconColor: 'text-[#3C1E1E]', disabled: !(window as any).Kakao?.isInitialized() },
-                      { id: 'email', label: '이메일', icon: Mail, bgColor: 'bg-white/10', iconColor: 'text-white' },
-                      { id: 'facebook', label: 'Facebook', icon: Facebook, bgColor: 'bg-[#1877F2]', iconColor: 'text-white' },
-                      { id: 'twitter', label: 'X (Twitter)', icon: Twitter, bgColor: 'bg-black border border-white/20', iconColor: 'text-white' },
-                      { id: 'telegram', label: '텔레그램', icon: Send, bgColor: 'bg-[#0088cc]', iconColor: 'text-white' },
-                    ].map(platform => (
-                      <button
-                        key={platform.id}
-                        disabled={platform.disabled}
-                        onClick={() => handlePlatformShare(platform.id)}
-                        className={`flex flex-col items-center gap-2 group transition-opacity ${platform.disabled ? 'opacity-30 cursor-not-allowed' : 'opacity-100'}`}
-                      >
-                        <div className={`w-12 h-12 rounded-xl ${platform.bgColor} flex items-center justify-center transition-all group-hover:scale-110 shadow-lg`}>
-                          <platform.icon className={`w-6 h-6 ${platform.iconColor}`} />
-                        </div>
-                        <span className="text-[10px] font-bold text-white/50 group-hover:text-white transition-colors text-center">
-                          {platform.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    onClick={() => setSharePopupInfo(prev => prev ? { ...prev, mode: 'default' } : null)}
-                    className="w-full py-3 text-xs text-white/50 hover:text-white transition-all font-bold tracking-tight"
-                  >
-                    기본 설정으로 돌아가기
-                  </button>
-                </div>
+      {(sharePopupInfo || (bulkShareModalOpen && multiSelectMode)) && createPortal(
+        <div data-selection-keep="true" data-floating-menu="true"
+          className="fixed inset-0 z-[240] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (event.target === event.currentTarget) closeModal();
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-labelledby="library-share-title" aria-busy={libraryShareBusy}
+            className="relative w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+          >
+            <button type="button" aria-label="공유창 닫기" onClick={closeModal} disabled={libraryShareBusy}
+              className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 transition-all hover:text-white disabled:opacity-50">
+              <X className="h-4 w-4" />
+            </button>
+            <div className="mb-6 text-center">
+              <h2 id="library-share-title" className="mb-1 text-xl font-black tracking-tight">공유 링크</h2>
+              <p className="text-xs font-medium text-white/40">
+                {sharePopupInfo ? '링크 복사 또는 링크 공유를 선택해주세요.' : '선택한 곡의 링크 복사 또는 링크 공유를 선택해주세요.'}
+              </p>
+              {sharePopupInfo && canManageSharePrivacy(sharePopupInfo) && !sharePopupInfo.group?.isPublic && (
+                <p className="mt-2 text-xs text-white/65">링크를 만들면 곡이 공개됩니다.</p>
               )}
-              
-              <button
-                onClick={closeModal}
-                className="w-full py-3 text-white/20 text-[10px] font-black uppercase tracking-widest hover:text-white/60 transition-all mt-4"
-              >
+            </div>
+            <div className="space-y-3">
+              {(['copy', 'share'] as const).map(method => (
+                <button key={method} type="button" disabled={libraryShareBusy}
+                  onClick={() => {
+                    if (sharePopupInfo) void handlePublicShare(method);
+                    else void handleBulkLinkAction(method);
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#444447] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:opacity-50">
+                  {method === 'copy' ? <Copy className="h-5 w-5" /> : <Share2 className="h-5 w-5" />}
+                  {method === 'copy' ? '링크 복사' : '링크 공유'}
+                </button>
+              ))}
+              {(sharePopupInfo ? canManageSharePrivacy(sharePopupInfo)
+                : !isSharedView && libraryViewMode !== 'sharedPlaylist' && canBulkManageSharePrivacy()) && (
+                <details className="rounded-xl bg-white/[0.04] p-3 text-xs">
+                  <summary className="cursor-pointer font-bold text-white/70">공개 범위 설정</summary>
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" disabled={libraryShareBusy}
+                      aria-pressed={sharePopupInfo ? !!sharePopupInfo.group?.isPublic : undefined}
+                      className="flex-1 rounded-lg bg-white/[0.07] py-2 font-bold hover:bg-white/10 disabled:opacity-50"
+                      onClick={() => { void runLibraryShareAction(sharePopupInfo ? handlePublicStatus : handleBulkAllPublic); }}>
+                      {sharePopupInfo ? '공개' : '모두 공개'}
+                    </button>
+                    <button type="button" disabled={libraryShareBusy}
+                      aria-pressed={sharePopupInfo ? !sharePopupInfo.group?.isPublic : undefined}
+                      className="flex-1 rounded-lg bg-white/[0.07] py-2 font-bold hover:bg-white/10 disabled:opacity-50"
+                      onClick={() => { void runLibraryShareAction(sharePopupInfo ? handlePrivateShare : handleBulkPrivateShare); }}>
+                      {sharePopupInfo ? '비공개' : '모두 비공개'}
+                    </button>
+                  </div>
+                </details>
+              )}
+              <button type="button" onClick={closeModal} disabled={libraryShareBusy}
+                className="w-full rounded-xl bg-white/[0.07] py-3 text-xs font-bold text-white/75 transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50">
                 닫기
               </button>
-            </motion.div>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>,
+        document.body
+      )}
 
       {createPortal(
         <AnimatePresence>
@@ -8627,74 +9107,26 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {bulkShareModalOpen && multiSelectMode && (
-          <div className="fixed inset-0 z-[220] flex items-center justify-center p-4 bg-black/25" onClick={() => setBulkShareModalOpen(false)}>
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-sm bg-[#1a1a1a] border border-black/20 rounded-2xl p-6 shadow-2xl relative overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="text-center mb-6">
-                <h2 className="text-xl font-black tracking-tight text-white mb-1">선택한 곡 공유</h2>
-                <p className="text-xs text-white/40 font-medium">선택한 {selectedTrackCount}곡에 적용할 공유 방식을 선택해주세요.</p>
-              </div>
-
-              <div className="space-y-3">
-                {!isSharedView && libraryViewMode !== 'sharedPlaylist' && canBulkManageSharePrivacy() && (
-                  <>
-                    <button
-                      onClick={handleBulkAllPublic}
-                      className="w-full py-4 bg-[#A98BFF] text-white rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-[#A98BFF]/90 transition-all shadow-lg shadow-[#A98BFF]/18"
-                    >
-                      <Globe2 className="w-5 h-5" /> All 공개
-                    </button>
-                    <button
-                      onClick={handleBulkPrivateShare}
-                      className="w-full py-4 bg-white/5 text-white rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-white/10 transition-all border border-black/20"
-                    >
-                      <X className="w-5 h-5" /> All 비공개
-                    </button>
-                  </>
-                )}
-
-                <button
-                  onClick={handleBulkAllLinkShare}
-                  className="w-full py-4 bg-white text-black rounded-2xl font-black text-base flex items-center justify-center gap-2 hover:bg-white/90 transition-all shadow-lg"
-                >
-                  <Share2 className="w-5 h-5" /> All 링크공유하기
-                </button>
-              </div>
-
-              <button
-                onClick={() => setBulkShareModalOpen(false)}
-                className="w-full py-3 text-white/20 text-[10px] font-black uppercase tracking-widest hover:text-white/60 transition-all mt-4"
-              >
-                닫기
-              </button>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {playlistSavePicker && (
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
             className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
-            onClick={closeModal}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget && !playlistSaveBusyRef.current) closeModal();
+            }}
           >
             <motion.div
               data-selection-keep="true"
               data-floating-menu="true"
-              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              initial={false}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 0, scale: 1 }}
               transition={{ duration: 0.08, ease: [0.22, 1, 0.36, 1] }}
-              className="max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+              className="max-h-[calc(100dvh-24px)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
               role="dialog"
               aria-modal="true"
               aria-labelledby="library-playlist-save-title"
@@ -8806,7 +9238,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
 
       {((bulkMoveModalOpen && multiSelectMode) || moveModalArgs) && createPortal(
         <div
@@ -8823,14 +9255,20 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.08, ease: [0.22, 1, 0.36, 1] }}
-            className="max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+            className="max-h-[calc(100dvh-24px)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
             role="dialog"
             aria-modal="true"
             aria-labelledby="library-folder-move-title"
             aria-busy={libraryMoveBusy}
           >
             <div className="flex items-start justify-between gap-3">
-              <h3 id="library-folder-move-title" className="mt-1 text-lg font-black text-white">폴더 저장</h3>
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-[0.24em] text-[#D8CCFF]/75">playlist folder</p>
+                <h3 id="library-folder-move-title" className="mt-1 text-lg font-black text-white">폴더 저장</h3>
+                <p className="mt-1 text-xs leading-5 text-white/45">
+                  {moveModalArgs ? '곡을 보관할 폴더를 선택하세요.' : '선택한 곡을 보관할 폴더를 선택하세요.'}
+                </p>
+              </div>
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
@@ -8852,8 +9290,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
             </div>
-            <p className="mt-3 text-xs leading-5 text-white/45">현재 폴더의 체크를 해제하면 새 폴더에 저장한 뒤 현재 폴더에서 제거합니다.</p>
-            <div className="mt-5 grid max-h-[50vh] gap-2 overflow-y-auto pr-1">
+            <p className="mt-3 text-xs leading-5 text-white/45">현재 폴더의 체크를 해제하면 새 폴더에 저장한 뒤 현재 폴더에서만 제거합니다.</p>
+            <div className="mt-4 grid max-h-[50vh] gap-2 overflow-y-auto pr-1">
               {moveFolders.map(({ id, title }) => {
                 const checked = moveTargetIds.includes(id);
                 return (
@@ -8937,14 +9375,16 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {playlistConfirmAction && (
           <div
             data-floating-menu="true"
             data-selection-keep="true"
             className="fixed inset-0 z-[10000] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
-            onClick={() => {
-              if (!isPlaylistConfirming) setPlaylistConfirmAction(null);
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget && !isPlaylistConfirming) setPlaylistConfirmAction(null);
             }}
           >
             <motion.div
@@ -9006,7 +9446,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
 
       {/* Details Modal */}
       <SunoTrackDetailModal
@@ -9019,13 +9459,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         }}
       />
 
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {deleteTarget && (
           <div
             data-floating-menu="true"
             data-selection-keep="true"
             className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
-            onClick={() => { if (!isDeleting) closeModal(); }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.target === event.currentTarget && !isDeleting) closeModal();
+            }}
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -9082,7 +9526,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
     </div>
   );
 }

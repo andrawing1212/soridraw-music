@@ -177,7 +177,8 @@ const getLocalApiStatus = (uid?: string | null) => {
 
 const getRemainingCredits = (uid?: string | null) => {
  try {
- const value = Number(localStorage.getItem(scopedStorageKey('soridraw_suno_remaining_credits', uid)) || '');
+ const raw = localStorage.getItem(scopedStorageKey('soridraw_suno_remaining_credits', uid)) || '';
+ const value = raw.trim() === '' ? NaN : Number(raw);
  return Number.isFinite(value) && value >= 0 ? value : null;
  } catch {
  return null;

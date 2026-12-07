@@ -27,11 +27,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 412083ef7d9f12ad03e3740f965ce36c969dbef1
+          test "$(git rev-parse HEAD^)" = bb0fad8c29941b8ed77f6c7f05dc7aaca8d6b17d
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
           git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a 971b666f078a310b79971da518b18a4fde4d26af -- cloudflare/explore-worker
+          git diff --exit-code 412083ef7d9f12ad03e3740f965ce36c969dbef1 HEAD -- scripts/prepare-app511-active-worker-bridge.mjs scripts/app511-split-runtime-bundle.mjs scripts/app511-worker-declaration-merge.mjs scripts/app511-production-cache-compat.mjs scripts/app511-production-publication-bridge.mjs scripts/app511-version-release-plan.mjs scripts/app511-release-pin.mjs scripts/verify-app511-production-cache-workerd.mjs scripts/app511-curated-live-merge.mjs
           node --check scripts/prepare-app511-active-worker-bridge.mjs
           npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
           mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-split" "$RUNNER_TEMP/app511-release"
@@ -41,6 +42,30 @@ jobs:
           esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve(process.env.RUNNER_TEMP,'app511-release/cloudflare/explore-worker/node_modules/wrangler')]})")"
           test "$(node -e 'process.stdout.write(require(process.argv[1]).version)' "$esbuild_path")" = 0.28.1
           node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$RUNNER_TEMP/app511-release/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
+      - name: Add in-memory exact candidate contract check (no source output)
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const file='scripts/prepare-app511-active-worker-bridge.mjs';
+          let source=fs.readFileSync(file,'utf8');
+          const anchor='  // Link existing production ingress + new exact modules; do not evaluate live data.';
+          if(source.split(anchor).length!==2)throw Error('EXACT_GENERATOR_ANCHOR');
+          const extra = String.raw`
+            assert.equal(sha(prodComposed),'204260d05c1befe0dfd06abf86da38a1070eaf24aec48afcbd53709b0bfad8af','PRODUCTION_103_EXACT_CORE');
+            console.log('PRODUCTION_103_EXACT_CORE=PASS');
+            const ast=ts.createSourceFile('candidate.mjs',prodComposed,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+            const names=['handleMusicNotePublicationContent511','syncCuratedPublicationResults307','catalogOwnerFieldsChanged103'];
+            const found=Object.fromEntries(names.map(name=>[name,ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name)]));
+            assert(found[names[0]]&&found[names[1]],'CONTENT_OR_CURATED_CONTRACT_MISSING');
+            const curated=found[names[1]].getText(ast);
+            const result={contentRoute:prodComposed.includes('/v1/music-note-publication-content'),writerFence:prodComposed.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),curatedContentOnly:curated.includes('contentOnly511'),curatedMissingObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_PENDING_475'),curatedInvalidObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_INVALID_475'),curatedConflictGuard:curated.includes('CURATED_LEGACY_CONFLICT_475'),curatedFunctionSha256:sha(curated)};
+            console.log('NOTE1681_EXACT_CONTRACT='+JSON.stringify(result));
+            assert(result.contentRoute&&result.writerFence,'CONTENT_WRITER_CONTRACT_MISSING');
+          `;
+          fs.writeFileSync(file,source.replace(anchor,extra+'\n'+anchor));
+          JS
+          node --check scripts/prepare-app511-active-worker-bridge.mjs
       - name: Derive plan from exact pinned versions (GET only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

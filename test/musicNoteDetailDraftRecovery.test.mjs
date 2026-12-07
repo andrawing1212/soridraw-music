@@ -5,7 +5,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
-const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -261,7 +261,7 @@ test('publication media selection waits for durable draft admission before any p
 });
 
 test('a remote lyric read that finishes during title editing waits for the editor to close', async () => {
-  const page = source('src/pages/FavoritesPage.tsx').replace(/\r\n/g, '\n');
+  const page = source('src/pages/FavoritesPage.tsx');
   const start = page.indexOf('  useEffect(()=>{\n    const pending=noteLyricRemotePendingRef.current;');
   const end = page.indexOf('  },[noteLyricRemoteTick', start);
   assert.ok(start >= 0 && end > start, 'find the remote lyric effect');
@@ -369,4 +369,27 @@ test('changing the only foreign lyric uses the visible lyric as the translation 
   assert.equal(saved[0].lyrics.korean, 'French text');
   assert.equal(saved[0].lyricGenerationHistoryV1.foreign.entries.length, 3);
   assert.equal(song.lyrics.korean, 'Canonical Japanese text');
+});
+
+test('title editing waits for in-flight lyric generation before accepting input', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const titleHover = page.indexOf("onMouseEnter={() => onHover({ id: 'detail-title-edit'");
+  const titleButton = page.slice(page.lastIndexOf('<button', titleHover), titleHover);
+  const click = titleButton.match(/onClick=\{(\(\) => \{[\s\S]*?\})\}/);
+  assert.ok(click, 'find the title edit button handler');
+
+  const noteLyricBusyRef = { current: true };
+  const edits = [];
+  const startTitleEdit = runInNewContext(click[1], {
+    noteLyricBusyRef,
+    setIsEditing: editing => edits.push(editing),
+    setActiveEditSection: section => edits.push(section),
+  });
+  startTitleEdit();
+  assert.deepEqual(edits, [], 'pending lyric generation must not open a title editor');
+  assert.match(titleButton, /disabled=\{!!noteLyricBusy\}/);
+
+  noteLyricBusyRef.current = false;
+  startTitleEdit();
+  assert.deepEqual(edits, [true, 'title']);
 });

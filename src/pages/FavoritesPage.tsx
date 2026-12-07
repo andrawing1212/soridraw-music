@@ -10853,7 +10853,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="flex items-center gap-2">
                       {!isEditing && !isSelectedSongReadOnly && (
                         <button
+                          disabled={!!noteLyricBusy}
                           onClick={() => {
+                            if (noteLyricBusyRef.current) return;
                             setIsEditing(true);
                             setActiveEditSection('title');
                           }}

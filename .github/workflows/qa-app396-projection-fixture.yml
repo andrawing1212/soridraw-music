@@ -1,0 +1,154 @@
+name: APP396 exact projection fixture (GET only)
+on:
+  push:
+    branches: [fix/app396-publication-projection]
+    paths:
+      - .github/workflows/qa-app396-projection-fixture.yml
+permissions:
+  contents: read
+concurrency:
+  group: qa-app511-active-worker-bridge-1539
+  cancel-in-progress: false
+jobs:
+  materialize:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/fix/app396-publication-projection' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Materialize exact prior inputs, without repeating old tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 14e55241a32297b81a9b83ee701b6cd139c33603
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app396-projection-fixture.yml
+          test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
+          test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
+          git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a 971b666f078a310b79971da518b18a4fde4d26af -- cloudflare/explore-worker
+          git diff --exit-code 412083ef7d9f12ad03e3740f965ce36c969dbef1 HEAD -- scripts/prepare-app511-active-worker-bridge.mjs scripts/app511-split-runtime-bundle.mjs scripts/app511-worker-declaration-merge.mjs scripts/app511-production-cache-compat.mjs scripts/app511-production-publication-bridge.mjs scripts/app511-version-release-plan.mjs scripts/app511-release-pin.mjs scripts/verify-app511-production-cache-workerd.mjs scripts/app511-curated-live-merge.mjs
+          node --check scripts/prepare-app511-active-worker-bridge.mjs
+          npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
+          mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-split" "$RUNNER_TEMP/app511-release"
+          git archive 7be07013f9dfa34762e9a74da0e70668f39e364f cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-old"
+          git archive 971b666f078a310b79971da518b18a4fde4d26af cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-release"
+          npm install --prefix "$RUNNER_TEMP/app511-release/cloudflare/explore-worker" --no-audit --no-fund --package-lock=false
+          esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve(process.env.RUNNER_TEMP,'app511-release/cloudflare/explore-worker/node_modules/wrangler')]})")"
+          test "$(node -e 'process.stdout.write(require(process.argv[1]).version)' "$esbuild_path")" = 0.28.1
+          node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$RUNNER_TEMP/app511-release/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
+      - name: Add in-memory exact candidate contract check (no source output)
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const file='scripts/prepare-app511-active-worker-bridge.mjs';
+          let source=fs.readFileSync(file,'utf8');
+          const anchor='  // Link existing production ingress + new exact modules; do not evaluate live data.';
+          if(source.split(anchor).length!==2)throw Error('EXACT_GENERATOR_ANCHOR');
+          const extra = String.raw`
+            assert.equal(sha(prodComposed),'204260d05c1befe0dfd06abf86da38a1070eaf24aec48afcbd53709b0bfad8af','PRODUCTION_103_EXACT_CORE');
+            console.log('PRODUCTION_103_EXACT_CORE=PASS');
+            const ast=ts.createSourceFile('candidate.mjs',prodComposed,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+            const names=['handleMusicNotePublicationContent511','syncCuratedPublicationResults307','catalogOwnerFieldsChanged103'];
+            const found=Object.fromEntries(names.map(name=>[name,ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name)]));
+            assert(found[names[0]]&&found[names[1]],'CONTENT_OR_CURATED_CONTRACT_MISSING');
+            const curated=found[names[1]].getText(ast);
+            const note1681Contract={contentRoute:prodComposed.includes('/v1/music-note-publication-content'),writerFence:prodComposed.includes('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),curatedContentOnly:curated.includes('contentOnly511'),curatedMissingObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_PENDING_475'),curatedInvalidObjectGuard:curated.includes('CURATED_LEGACY_OBJECT_INVALID_475'),curatedConflictGuard:curated.includes('CURATED_LEGACY_CONFLICT_475'),curatedFunctionSha256:sha(curated)};
+            console.log('NOTE1681_EXACT_CONTRACT='+JSON.stringify(note1681Contract));
+            assert(note1681Contract.contentRoute&&note1681Contract.writerFence,'CONTENT_WRITER_CONTRACT_MISSING');
+            const original=curated;
+            const walk=n=>{const out=[n];ts.forEachChild(n,x=>{out.push(...walk(x));});return out;};
+            const nodes=walk(found[names[1]]);
+            const guards=nodes.filter(n=>ts.isIfStatement(n)&&n.thenStatement.getText(ast).includes('throw Error(')&&/CURATED_(LEGACY_(BUCKET|OBJECT)|PUBLIC_DETAIL)_/.test(n.thenStatement.getText(ast)));
+            const edits=[];
+            const isStrict='results.some(item => item?.ok === true && item?.contentOnly511 === true && item?.status === "public")';
+            for(const g of guards){
+              const condition=g.expression.getText(ast);
+              if(condition!=='curatedWriterShadowEnabled471(env)')continue;
+              edits.push({start:g.expression.getStart(ast)-found[names[1]].getStart(ast),end:g.expression.end-found[names[1]].getStart(ast),text:'('+condition+' || '+isStrict+')'});
+            }
+            const absent=nodes.filter(n=>ts.isIfStatement(n)&&n.expression.getText(ast).replace(/\s+/g,'')==='result.contentOnly511&&!previous');
+            assert.equal(absent.length,1,'CURATED_ABSENT_GUARD_ANCHOR');
+            edits.push({start:absent[0].thenStatement.getStart(ast)-found[names[1]].getStart(ast),end:absent[0].thenStatement.end-found[names[1]].getStart(ast),text:'throw Error("CURATED_CONTENT_MEMBER_DETAIL_PENDING_1681");'});
+            assert(edits.length>=5,'CURATED_MINIMAL_GUARD_ANCHORS');
+            let fixed=original;for(const e of edits.sort((a,b)=>b.start-a.start))fixed=fixed.slice(0,e.start)+e.text+fixed.slice(e.end);
+            assert.equal(sha(fixed),'beda024b3cc5290b68809fa990d97c091cd3695c563db9b2b14eeffd40f5e9ab','REUSED_CURATED_FIX');
+            const repairedCore=prodComposed.slice(0,found[names[1]].getStart(ast))+fixed+prodComposed.slice(found[names[1]].end);
+            assert.equal(sha(repairedCore),'76738138b8330032a67fde38c3091da45de8fcbebb2f88567ecc878f842c0f43','REUSED_CORE_PIN');
+
+
+
+          `;
+          const after='  delete process.env.CLOUDFLARE_API_TOKEN;';
+          if(source.split(after).length!==2)throw Error('TOKEN_REMOVAL_ANCHOR');
+          const runtimeExtra="\n  await verifyProductionCacheWorkerd511(candidate,prodCandidate.map(m=>m.name==='production-main.mjs'?{...m,source:repairedCore}:m),preMeta,prodMeta);\n";
+          fs.writeFileSync(file,source.replace(anchor,extra+'\n'+anchor).replace(after,after+runtimeExtra));
+          const verifier='scripts/verify-app511-production-cache-workerd.mjs';
+          let v=fs.readFileSync(verifier,'utf8');
+          const replace=(from,to)=>{if(v.split(from).length!==2)throw Error('FIXTURE_ANCHOR');v=v.replace(from,to);};
+          replace("'204260d05c1befe0dfd06abf86da38a1070eaf24aec48afcbd53709b0bfad8af'","'76738138b8330032a67fde38c3091da45de8fcbebb2f88567ecc878f842c0f43'");
+          replace('UPDATE tracks SET is_public=0,updated_at=? WHERE id=?','UPDATE tracks SET title=?,updated_at=? WHERE id=?');
+          replace('.bind(claim.version,claim.trackId)', '.bind(claim.previousVersion===1?"B":"C",claim.version,claim.trackId)');
+          replace("operation:'private'","operation:'content',catalogChanged:true");
+          // Content-only reconciliation may never create a missing public proof.
+          // Seed an existing public state for this previously private-only fixture.
+          replace('  await put(shared,CARD,{trackId:id,card:profile.body.data.items[0]});',
+            '  await put(shared,CARD,{schemaVersion:1,trackId:id,card:profile.body.data.items[0]});\n  await put(shared,STATE,{schemaVersion:1,trackId:id,ownerUid:"owner",status:"public",publicationVersion103:1,updatedAt:1,card:profile.body.data.items[0]});');
+          // Explicitly exercise missing proof hold, then restore only the synthetic seed.
+          replace("  await call('settle',claim);",String.raw`  const initialState=await get(shared,STATE);
+          await shared.delete(STATE);
+          await assert.rejects(()=>call('settle',claim),/PUBLICATION_PROJECTION_OBJECT_UNAVAILABLE/);
+          assert.equal(await shared.get(STATE),null,'CONTENT_MUST_NOT_CREATE_PUBLIC_STATE');
+          assert((await call('inspect',claim,'shared')).journal,'MISSING_PROOF_OBLIGATION_RETAINED');
+          await put(shared,STATE,initialState);
+          await call('settle',claim);
+          console.log('APP396_MISSING_PUBLIC_PROOF_HOLD_AND_RETRY=PASS');`);
+          const checkStart=v.indexOf("  assert.equal((await db.prepare('SELECT is_public FROM tracks').first()).is_public,0);");
+          const checkEnd=v.indexOf(" }finally",checkStart);
+          if(checkStart<0||checkEnd<0)throw Error('CHECK_ANCHOR');
+          v=v.slice(0,checkStart)+String.raw`
+            async function confirm(title,version){
+              const row=await db.prepare('SELECT title,is_public,updated_at FROM tracks').first();
+              assert.equal(row.title,title);assert.equal(row.is_public,1);assert.equal(row.updated_at,version);
+              for(const key of [SP,LP]){const p=await get(shared,key);assert.equal(p.body.data.items[0].title,title);assert.equal(p.body.data.profile.trackCount,1);}
+              for(const sort of ['latest','popular'])for(const kind of ['shared-feed-v112','feed-v1'])assert.equal((await get(shared,feed(kind,sort))).payload.data.items[0].title,title);
+              assert.equal((await get(shared,CARD)).card.title,title);assert.equal((await get(shared,CAT)).track.title,title);
+              assert.equal((await get(shared,STATE)).status,'public');
+              for(const scope of ['shared','local'])assert.equal((await call('inspect',claim,scope)).journal,null);
+            }
+            await confirm('B',claim.version);
+            const next=await call('reserve',{...target,previousVersion:claim.version});
+            assert.equal((await call('execute',next)).changes,1);
+            await call('settle',next);await confirm('C',next.version);
+            assert.equal(denied,0);assert.deepEqual(await get(curated,curatedKey),{untouched:true});
+            assert.equal(exactDate,true,'EXACT_RUNTIME_DATE_REQUIRED');
+            console.log('NOTE1681_REAL_DO_D1_R2_TWO_TITLE_EDITS_SETTLED=PASS;AUTH_RESOLVER_BOUNDARY_SYNTHETIC;CLOUD_WRITES=0');
+          `+v.slice(checkEnd);
+          fs.writeFileSync(verifier,v);
+          JS
+          node --check scripts/prepare-app511-active-worker-bridge.mjs
+          node --check scripts/verify-app511-production-cache-workerd.mjs
+      - name: Derive plan from exact pinned versions (GET only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/app511-release"
+          export APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-release/cloudflare/explore-worker/node_modules/wrangler/package.json"
+          APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node "$GITHUB_WORKSPACE/scripts/prepare-app511-active-worker-bridge.mjs" "$RUNNER_TEMP/app511-split/old.js" "$RUNNER_TEMP/app511-split/new.js" --materialize-only "$RUNNER_TEMP/app511-plan.json"
+      - name: Verify derived plan and record exact bytes
+        run: |
+          set -euo pipefail
+          node --input-type=module - "$RUNNER_TEMP/app511-plan.json" <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {assertPinnedPlan511} from './scripts/app511-release-pin.mjs';
+          const record=JSON.parse(readFileSync(process.argv[2],'utf8'));
+          assertPinnedPlan511(record.plan,record.digest);
+          console.log('APP511_PINNED_PLAN_RECORD='+JSON.stringify(record));
+          JS

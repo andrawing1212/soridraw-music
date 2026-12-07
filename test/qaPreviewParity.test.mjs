@@ -1018,6 +1018,9 @@ test('Library color previews retain the preceding Music Note save for a reconnec
   const [publish, dispatch] = runInNewContext(transpile(publisher + '\n' + receiver)
     + '\n[publishColorSelectionPreview, dispatchSignal];', {
     auth, realtimeDb: {}, MAX_SYNC_ITEM_JSON_CHARS: 24_000, MAX_DOCUMENT_IDS: 10,
+    // Same semantics as src/lib/studioHeartConflictRecovery.ts.
+    isUnconfirmedStudioHeartPreview: (op) => op === 'heart-preview-save' || op === 'heart-preview-unsave',
+    shouldApplyStudioHeartSignalOnAttach: (op, retained) => !(retained && (op === 'heart-preview-save' || op === 'heart-preview-unsave')),
     MUSIC_NOTE_SYNC_EVENT: 'music-note', MUSIC_NOTE_REMOTE_VERSION_BASE: 'remote',
     MUSIC_NOTE_LOCAL_VERSION_BASE: 'local',
     ref: (_db, path) => path,

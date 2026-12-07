@@ -10,6 +10,8 @@ import {
   type V1MutationBoundaryContext,
 } from '../data/v1MutationBoundary';
 import { appendBoundedMusicNoteMediaFallback452 } from '../lib/musicNoteCompactMediaSync452';
+import { buildStudioHeartPreviewItem } from '../lib/studioHeartPreviewPayload.js';
+import { isUnconfirmedStudioHeartPreview, shouldApplyStudioHeartSignalOnAttach } from '../lib/studioHeartConflictRecovery';
 
 export type UserDomainSyncKind = 'musicNote' | 'recentSongs';
 
@@ -55,6 +57,17 @@ const RECENT_ACKNOWLEDGED_SIGNAL_BASE = 'soridraw_recent_songs_acknowledged_sign
 const RECENT_RETAINED_DRAFT_GAP_BASE_460 = 'soridraw_recent_retained_draft_gap_460';
 const RECENT_RETAINED_DRAFT_VERIFIED_BASE_460 = 'soridraw_recent_retained_draft_verified_460';
 export const MUSIC_NOTE_SYNC_EVENT = 'soridraw:music-note-sync-version';
+// This is a UI-only receipt for the existing UID-owned RTDB listener's first
+// server snapshot. No additional RTDB subscription/read/write is created.
+// A cached Catalog is not a fresh cross-device membership proof until that
+// initial snapshot has been processed.
+export const MUSIC_NOTE_INITIAL_LIVE_READY_EVENT = 'soridraw:music-note-initial-live-ready';
+let initialMusicNoteLiveReadyUid = '';
+let initialMusicNoteLiveUnavailableUid = '';
+export const isMusicNoteInitialLiveReady = (uid: string): boolean =>
+  Boolean(uid && initialMusicNoteLiveReadyUid === uid);
+export const isMusicNoteInitialLiveUnavailable = (uid: string): boolean =>
+  Boolean(uid && initialMusicNoteLiveUnavailableUid === uid);
 export const COLOR_SELECTION_SYNC_EVENT = 'soridraw:color-selection-live-v1';
 export const MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION = 'color-preview-gap';
 
@@ -140,6 +153,8 @@ const getStoredDeviceId = (storageKey: string, prefix: string): string => {
 const getDeviceId = (kind: UserDomainSyncKind): string => kind === 'musicNote'
   ? getStoredDeviceId(MUSIC_NOTE_DEVICE_STORAGE_KEY, 'mn')
   : getStoredDeviceId(GENERIC_DEVICE_STORAGE_KEY, 'd');
+
+export const getMusicNoteSyncOriginDeviceId = () => getDeviceId('musicNote');
 
 const scopedVersionKey = (base: string, uid: string) => `${base}_${uid}`;
 
@@ -283,11 +298,26 @@ const projectMusicNoteItemForSignal = (
   const id = String(preferredId || source.id || source.firestoreId || '').trim();
   if (!id) return null;
 
+  if (source.__studioHeartRemotePreview === true) {
+    return buildStudioHeartPreviewItem(source, id, projectMusicNoteItemForSignal, MAX_SYNC_ITEM_JSON_CHARS);
+  }
+
+  // A committed Trash move travels as a hidden row so receivers can show it
+  // in Trash; the Catalog projector itself only accepts active rows.
+  const isTrash = source.__musicNoteTrashSync === true && source.hidden === true;
+  const trashState = isTrash ? {
+    __musicNoteTrashSync: true, hidden: true, favoriteHidden: true,
+    trashedAt: toSyncTimestamp(source.trashedAt || source.updatedAtMs),
+    deletedAt: toSyncTimestamp(source.trashedAt || source.updatedAtMs),
+    isPublic: false,
+  } : {};
   const projected = projectCatalogItemForSync('musicNote', {
     ...source,
+    ...(isTrash ? { hidden: false, favoriteHidden: false, deletedAt: null, trashedAt: null, favoriteRemoved: false, saved: true } : {}),
     id,
     firestoreId: id,
   });
+  if (projected && isTrash) Object.assign(projected, trashState);
   if (!projected) return null;
 
   try {
@@ -344,6 +374,7 @@ const projectMusicNoteItemForSignal = (
     favoriteHidden: false,
     favoriteRemoved: false,
     saved: true,
+    ...trashState,
     createdAtMs: toSyncTimestamp(source.createdAtMs || source.createdAt),
     updatedAtMs: toSyncTimestamp(source.updatedAtMs || source.updatedAt),
   }, projected);
@@ -520,7 +551,7 @@ const buildSignal = (
     && Number.isFinite(result) && result > 0 ? Math.floor(result) : 0;
 
   let itemJson = '';
-  let removed = false;
+  let removed = kind === 'musicNote' && context.trashCatalogChanged === true;
   if (kind === 'musicNote') {
     try {
       if (context.syncStructure && typeof context.syncStructure === 'object') {
@@ -580,7 +611,7 @@ const buildSignal = (
     version: persistedRecentVersion || now,
     at: now,
     originDeviceId: getDeviceId(kind),
-    operation: String(context.operation || '').slice(0, 48),
+    operation: kind === 'musicNote' && context.lyricHistoryChanged === true ? 'lyric-history-update' : String(context.operation || '').slice(0, 48),
     affectedCount: Math.max(0, Math.min(1_000_000, Number(context.affectedCount || uniqueIds.length || 1) || 1)),
     documentIds: uniqueIds.slice(0, MAX_DOCUMENT_IDS),
     truncated: uniqueIds.length > MAX_DOCUMENT_IDS,
@@ -634,28 +665,12 @@ export const publishMusicNoteHeartPreviewDelta = async (
   if (!safeUid || !safeDocumentId || !syncItem || typeof syncItem !== 'object' || Array.isArray(syncItem)) return 0;
   const now = Date.now();
   const source = syncItem as Record<string, any>;
-  const projected = projectMusicNoteItemForSignal(source, safeDocumentId) || {
-    __catalogSummary: true,
+  // The signal builder projects this through buildStudioHeartPreviewItem,
+  // which keeps the full song for immediate cross-device display.
+  const projected = {
+    ...source,
     id: safeDocumentId,
     firestoreId: safeDocumentId,
-    title: String(source.title || ''),
-    koreanTitle: String(source.koreanTitle || ''),
-    englishTitle: String(source.englishTitle || ''),
-    soridrawSongId: String(source.soridrawSongId || '').trim() || null,
-    recentSongSyncKey: String(source.recentSongSyncKey || '').trim() || null,
-    recentLegacySourceId: String(source.recentLegacySourceId || '').trim() || null,
-    recentLegacyCreatedAtMs: toSyncTimestamp(source.recentLegacyCreatedAtMs),
-    imageUrl: source.imageUrl ?? source.image_url ?? null,
-    coverUrl: source.coverUrl ?? null,
-    thumbnailUrl: source.thumbnailUrl ?? null,
-    sunoCoverUrl: source.sunoCoverUrl ?? null,
-    sunoImageUrl: source.sunoImageUrl ?? null,
-    sunoArtworkUrl: source.sunoArtworkUrl ?? null,
-    sunoLinks: source.sunoLinks ?? null,
-    sunoShareLinks: source.sunoShareLinks ?? null,
-    mainSunoIndex: source.mainSunoIndex ?? null,
-    createdAtMs: toSyncTimestamp(source.createdAtMs || source.createdAt),
-    updatedAtMs: toSyncTimestamp(source.updatedAtMs || source.updatedAt),
   };
   const item = desiredSaved
     ? {
@@ -927,6 +942,9 @@ const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomai
   if (typeof window === 'undefined') return;
 
   if (kind === 'musicNote') {
+    // An offline recipient may receive a retained preview from a browser
+    // that closed before Firestore commit. Keep live previews immediate.
+    if (!shouldApplyStudioHeartSignalOnAttach(signal.operation, initialRetained)) return;
     if (signal.operation === 'color-preview') {
       // Replay the original signal before handling the color payload. A later
       // color batch carries it forward without advancing its version.
@@ -993,7 +1011,11 @@ const dispatchSignal = (uid: string, kind: UserDomainSyncKind, signal: UserDomai
       } catch {}
     }
     writeLocalNumberMax(scopedVersionKey(MUSIC_NOTE_REMOTE_VERSION_BASE, uid), signal.version);
-    rememberMusicNotePendingSignal(uid, signal);
+    // Replayable local signals must be canonical (or another established
+    // domain operation), never an unconfirmed heart-preview from a closed tab.
+    if (!isUnconfirmedStudioHeartPreview(signal.operation)) {
+      rememberMusicNotePendingSignal(uid, signal);
+    }
     if (
       signal.originDeviceId === getDeviceId('musicNote')
       && signal.operation !== 'heart-preview-save'
@@ -1065,6 +1087,8 @@ const stopDomainSubscriptions = () => {
   unsubscribeMusicNote = null;
   unsubscribeRecentSongs = null;
   unsubscribeExplorePublication = null;
+  initialMusicNoteLiveReadyUid = '';
+  initialMusicNoteLiveUnavailableUid = '';
   activeUid = '';
 };
 
@@ -1080,7 +1104,21 @@ const startDomainSubscriptions = (uid: string) => {
     firstMusicNoteSnapshot = false;
     const signal = normalizeSignal(snapshot.val());
     if (signal) dispatchSignal(safeUid, 'musicNote', signal, initialRetained);
+    if (initialRetained && activeUid === safeUid) {
+      // Dispatch after the changed-item event, so the UI first-paint gate
+      // releases only after the current canonical delta was delivered.
+      initialMusicNoteLiveReadyUid = safeUid;
+      initialMusicNoteLiveUnavailableUid = '';
+      window.dispatchEvent(new CustomEvent(MUSIC_NOTE_INITIAL_LIVE_READY_EVENT, { detail: { uid: safeUid } }));
+    }
   }, (error) => {
+    // A denied/unavailable listener must not trap an otherwise verified
+    // same-UID Catalog behind a permanent loader.
+    if (activeUid === safeUid && !isMusicNoteInitialLiveReady(safeUid)) {
+      initialMusicNoteLiveUnavailableUid = safeUid;
+      window.dispatchEvent(new CustomEvent(MUSIC_NOTE_INITIAL_LIVE_READY_EVENT,
+        { detail: { uid: safeUid, unavailable: true } }));
+    }
     console.warn('Music Note RTDB sync signal unavailable; Firestore fallback remains active.', error);
   });
 
@@ -1156,12 +1194,41 @@ const stageCommittedMusicNoteColor = (context: Readonly<V1MutationBoundaryContex
   if (item) scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [item]);
 };
 
+// A canonical save/restore has ONE exact changed document; a committed Trash
+// move has ONE exact deletion for the active Catalog. Never inferred from a
+// browser list. Runs only after the Firestore write resolved successfully.
+const stageCommittedMusicNoteExactItem = (
+  context: Readonly<V1MutationBoundaryContext>,
+  result: unknown,
+): void => {
+  if (context.domain !== 'musicNote' || !context.uid || auth.currentUser?.uid !== context.uid) return;
+  const source = context.syncItem && typeof context.syncItem === 'object' && !Array.isArray(context.syncItem)
+    ? context.syncItem as Record<string, any> : null;
+  if (!source || String(source.uid || context.uid) !== context.uid) return;
+  const documentIds = (context.documentIds || []).map((id) => String(id || '').trim()).filter(Boolean);
+  if (documentIds.length > 1) return;
+  if (context.operation === 'update' && context.trashCatalogChanged === true) {
+    const id = documentIds[0] || '';
+    if (id && String(source.firestoreId || source.id || '') === id && source.hidden === true
+      && source.favoriteHidden === true && Number(source.trashedAt || 0) > 0) {
+      scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [], { deletedIds: [id] });
+    }
+    return;
+  }
+  if (context.operation !== 'save' && context.operation !== 'restore') return;
+  const documentId = documentIds[0] || resultDocumentId(result);
+  if (!documentId) return;
+  const item = projectCatalogItemForSync('musicNote', { ...source, id: documentId, firestoreId: documentId, uid: context.uid });
+  if (item) scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [item], { confirmedChangedIds: [documentId] });
+};
+
 addV1MutationPostSuccessHook(async (context, result) => {
   // Stage the exact confirmed rows synchronously, before RTDB awaits.
   // RTDB delivery failure must not suppress R2 canonical delivery.
   try {
     stageCommittedMusicNoteMembershipDelta(context);
     stageCommittedMusicNoteColor(context);
+    stageCommittedMusicNoteExactItem(context, result);
   }
   catch (error) { console.warn('Music Note exact Catalog stage deferred.', error); }
   await publishSignal(context, result);

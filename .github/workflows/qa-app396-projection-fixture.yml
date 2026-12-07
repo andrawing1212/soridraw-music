@@ -1,7 +1,7 @@
 name: APP396 exact projection fixture (GET only)
 on:
   push:
-    branches: [fix/app396-publication-projection]
+    branches: [qa/app396-publication-projection]
     paths:
       - .github/workflows/qa-app396-projection-fixture.yml
 permissions:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   materialize:
-    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/fix/app396-publication-projection' && github.run_attempt == 1
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/qa/app396-publication-projection' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 14e55241a32297b81a9b83ee701b6cd139c33603
+          test "$(git rev-parse HEAD^)" = 28acaf4d41da16170e7aa5389cb91f4854e975a2
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app396-projection-fixture.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe

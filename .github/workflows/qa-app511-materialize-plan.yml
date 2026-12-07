@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = b81f167ac4200287b1fc490e1e1598c0aed914c8
+          test "$(git rev-parse HEAD^)" = a41f09d82f2e678857eeb3d3572b6f1c5b93e80d
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-materialize-plan.yml
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
@@ -42,6 +42,13 @@ jobs:
           esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve(process.env.RUNNER_TEMP,'app511-release/cloudflare/explore-worker/node_modules/wrangler')]})")"
           test "$(node -e 'process.stdout.write(require(process.argv[1]).version)' "$esbuild_path")" = 0.28.1
           node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$RUNNER_TEMP/app511-release/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
+      - name: Install separate QA runtime matching deployed compatibility dates
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/app511-runtime"
+          runtime_version="$(npm view miniflare@latest version --json | node -e 'let b="";process.stdin.on("data",x=>b+=x);process.stdin.on("end",()=>{const v=JSON.parse(b);if(typeof v!=="string"||!/^\d+\.\d+\.\d+$/.test(v))process.exit(1);process.stdout.write(v)})')"
+          npm install --prefix "$RUNNER_TEMP/app511-runtime" --no-audit --no-fund --save-exact "miniflare@$runtime_version"
+          node -e 'const r=require("node:module").createRequire(process.argv[1]);console.log("APP511_QA_RUNTIME="+JSON.stringify({miniflare:r("miniflare/package.json").version,workerd:r("workerd/package.json").version}))' "$RUNNER_TEMP/app511-runtime/package.json"
       - name: Add in-memory exact candidate contract check (no source output)
         run: |
           set -euo pipefail
@@ -92,6 +99,7 @@ jobs:
           const verifier='scripts/verify-app511-production-cache-workerd.mjs';
           let v=fs.readFileSync(verifier,'utf8');
           const replace=(from,to)=>{if(v.split(from).length!==2)throw Error('FIXTURE_ANCHOR');v=v.replace(from,to);};
+          replace(" const exactDate=dates.every(d=>d<=maxDate);"," const exactDate=dates.every(d=>d<=maxDate);\n console.log(JSON.stringify({status:'APP511_QA_RUNTIME_DATE_CHECK',dates,maxDate,version,exactDate}));\n assert(exactDate,'EXACT_RUNTIME_DATE_REQUIRED');");
           replace("'204260d05c1befe0dfd06abf86da38a1070eaf24aec48afcbd53709b0bfad8af'","'76738138b8330032a67fde38c3091da45de8fcbebb2f88567ecc878f842c0f43'");
           replace('UPDATE tracks SET is_public=0,updated_at=? WHERE id=?','UPDATE tracks SET title=?,updated_at=? WHERE id=?');
           replace('.bind(claim.version,claim.trackId)', '.bind(claim.previousVersion===1?"B":"C",claim.version,claim.trackId)');
@@ -140,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/app511-release"
-          export APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-release/cloudflare/explore-worker/node_modules/wrangler/package.json"
+          export APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-runtime/package.json"
           APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node "$GITHUB_WORKSPACE/scripts/prepare-app511-active-worker-bridge.mjs" "$RUNNER_TEMP/app511-split/old.js" "$RUNNER_TEMP/app511-split/new.js" --materialize-only "$RUNNER_TEMP/app511-plan.json"
       - name: Verify derived plan and record exact bytes
         run: |

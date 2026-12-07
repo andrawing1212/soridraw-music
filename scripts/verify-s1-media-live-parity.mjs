@@ -138,6 +138,19 @@ function selfTest() {
   // 줄 전체 주석·블록 주석은 무시, 줄 끝 주석 차이는 보수적으로 HOLD_REVIEW
   assert.equal(compare('// note\n/* a\n b */\n' + reMain, reMain, rt, rt).verdict, 'PASS');
   assert.equal(compare(reMain.replace(';\n', '; // tail\n'), reMain, rt, rt).verdict, 'HOLD_REVIEW');
+  // 여러 줄 선언 본문 안의 줄 전체·블록 주석은 의미 없는 차이로 무시한다.
+  const multiMain = "const inspect = (value) => {\n  const status = value ? 'ready' : 'idle';\n  return status;\n};\n";
+  const multiWithComments = "const inspect = (value) => {\n  // 내부 줄 주석\n  /* 내부 블록\n     두 번째 줄 */\n  const status = value ? 'ready' : 'idle';\n  return status;\n};\n";
+  assert.equal(compare(multiWithComments, multiMain, rt, rt).verdict, 'PASS', 'MULTILINE_INTERNAL_COMMENTS_SHOULD_BE_IGNORED');
+  // 선언 본문 내부의 줄 끝 주석은 보수적으로 본문 차이로 남겨 리뷰를 요구한다.
+  const multiTailComment = multiMain.replace("  return status;", "  return status; // trailing annotation");
+  assert.equal(compare(multiTailComment, multiMain, rt, rt).verdict, 'HOLD_REVIEW', 'MULTILINE_TAIL_COMMENT_REQUIRES_REVIEW');
+  // 알려진 범위 한계: 템플릿 리터럴의 줄 시작 // 는 코드가 아닌 주석으로 잘못 제거될 수 있다.
+  // 이 판정기는 파서가 아니므로 템플릿 내용 차이까지 PASS 안전 증명으로 취급하면 안 된다.
+  const templateMain = "const template = `first\n  // reference A\nlast`;\n";
+  const templateLive = "const template = `first\n  // reference B\nlast`;\n";
+  assert.equal(compare(templateLive, templateMain, rt, rt).verdict, 'PASS', 'KNOWN_TEMPLATE_COMMENT_BLIND_SPOT');
+
   // 2) runtime 차이·미확인 → HOLD
   assert.equal(compare(same, main, {...rt, compatibility_flags: ['nodejs_compat']}, rt).verdict, 'HOLD');
   assert.equal(compare(same, main, null, rt).runtime.status, 'UNVERIFIED');
@@ -191,7 +204,7 @@ const report = {
   liveOnlyStrings: result.liveOnlyStrings,
   changedDeclarations: result.changedDeclarations,
   runtime: result.runtime,
-  scope: '최상위 선언 본문(주석·공백 정규화), 문자열 리터럴, compatibility_date/flags. 바인딩 값·secret은 범위 밖',
+  scope: '최상위 선언 본문(줄 단위 주석·공백 정규화), 일반 따옴표 문자열 리터럴, compatibility_date/flags. 템플릿 리터럴 내부에서 첫 비공백이 // 인 줄은 주석으로 오인해 차이를 놓칠 수 있음(거짓 PASS 가능). 바인딩 값·secret은 범위 밖',
 };
 writeFileSync(join(out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
 console.log(JSON.stringify(report, null, 1));

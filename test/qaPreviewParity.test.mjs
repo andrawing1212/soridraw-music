@@ -10,6 +10,32 @@ const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 
+test('Library capture pointerdown preserves selection on load-more and the folder strip', () => {
+  const library = source('src/pages/SunoLibraryPage.tsx');
+  const start = library.indexOf('const handleOutsideSelection =');
+  const end = library.indexOf("document.addEventListener('pointerdown', handleOutsideSelection, true)", start);
+  assert.ok(start >= 0 && end > start);
+
+  let clearCount = 0;
+  class ElementFixture {
+    constructor(matches = []) {
+      this.matches = matches;
+    }
+    closest(selector) {
+      return selector.split(', ').some(value => this.matches.includes(value)) ? this : null;
+    }
+  }
+  const pointerDown = runInNewContext(transpile(library.slice(start, end)) + '\nhandleOutsideSelection;', {
+    Element: ElementFixture,
+    clearMultiSelect: () => { clearCount += 1; },
+  });
+  pointerDown({ target: new ElementFixture(['[data-selection-keep="true"]']) });
+  pointerDown({ target: new ElementFixture(['.soridraw-library-mobile-playlist-region']) });
+  assert.equal(clearCount, 0);
+  pointerDown({ target: new ElementFixture() });
+  assert.equal(clearCount, 1);
+});
+
 test('Music Note sync fences stale responses for manual and background reads', async () => {
   const engine = source('src/lib/userDataEngine.ts');
   const start = engine.indexOf('const readRemoteCatalogSnapshot =');
@@ -1018,6 +1044,9 @@ test('Library color previews retain the preceding Music Note save for a reconnec
   const [publish, dispatch] = runInNewContext(transpile(publisher + '\n' + receiver)
     + '\n[publishColorSelectionPreview, dispatchSignal];', {
     auth, realtimeDb: {}, MAX_SYNC_ITEM_JSON_CHARS: 24_000, MAX_DOCUMENT_IDS: 10,
+    // Same semantics as src/lib/studioHeartConflictRecovery.ts.
+    isUnconfirmedStudioHeartPreview: (op) => op === 'heart-preview-save' || op === 'heart-preview-unsave',
+    shouldApplyStudioHeartSignalOnAttach: (op, retained) => !(retained && (op === 'heart-preview-save' || op === 'heart-preview-unsave')),
     MUSIC_NOTE_SYNC_EVENT: 'music-note', MUSIC_NOTE_REMOTE_VERSION_BASE: 'remote',
     MUSIC_NOTE_LOCAL_VERSION_BASE: 'local',
     ref: (_db, path) => path,

@@ -1,5 +1,5 @@
 import { get, ref } from 'firebase/database';
-import { doc, updateDoc } from '../lib/firestoreMeasured';
+import { doc, runTransaction } from '../lib/firestoreMeasured';
 import { db, realtimeDb } from '../firebase';
 import { readUserProfileCache } from '../lib/userProfileCache';
 
@@ -15,6 +15,14 @@ const timers = new Map<string, number>();
 const inflight = new Map<string, Promise<void>>();
 const pendingMemory = new Map<string, PendingPlaylistRevision>();
 const latestSharedSignalVersionByUid = new Map<string, number>();
+// app507: these flags exist only after the device fails to persist a pending
+// compatibility version. Ordinary healthy Library edits retain their 60s batch.
+const memoryOnlyPendingUids = new Set<string>();
+const storageFailureRetryBudget = new Map<string, number>();
+// Preserve the quota settlement window across successful clears; otherwise
+// separate canonical ACKs can each trigger another compatibility transaction.
+const nextQuotaSettlementAtByUid = new Map<string, number>();
+const quotaSettlementDelay = (uid: string): number => Math.max(0, (nextQuotaSettlementAtByUid.get(uid) || 0) - Date.now());
 
 const normalizeUid = (uid: string): string => String(uid || '').trim();
 const storageKey = (uid: string): string => `${STORAGE_PREFIX}.${normalizeUid(uid)}`;
@@ -42,12 +50,28 @@ const readPending = (uid: string): PendingPlaylistRevision | null => {
   }
 };
 
-const writePending = (uid: string, value: PendingPlaylistRevision): void => {
+const writePending = (uid: string, value: PendingPlaylistRevision): boolean => {
   const safeUid = normalizeUid(uid);
-  if (!safeUid) return;
+  if (!safeUid) return false;
   pendingMemory.set(safeUid, value);
-  if (typeof localStorage === 'undefined') return;
-  try { localStorage.setItem(storageKey(safeUid), JSON.stringify(value)); } catch {}
+  let durable = false;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const serialized = JSON.stringify(value);
+      localStorage.setItem(storageKey(safeUid), serialized);
+      durable = localStorage.getItem(storageKey(safeUid)) === serialized;
+    } catch {
+      // A silently rejected write or QuotaExceededError is not durable.
+    }
+  }
+  if (durable) {
+    memoryOnlyPendingUids.delete(safeUid);
+    storageFailureRetryBudget.delete(safeUid);
+  } else {
+    memoryOnlyPendingUids.add(safeUid);
+    if (!storageFailureRetryBudget.has(safeUid)) storageFailureRetryBudget.set(safeUid, 1); // one timed retry per pending episode
+  }
+  return durable;
 };
 
 const clearPending = (uid: string): void => {
@@ -57,6 +81,8 @@ const clearPending = (uid: string): void => {
   if (timer !== undefined && typeof window !== 'undefined') window.clearTimeout(timer);
   timers.delete(safeUid);
   pendingMemory.delete(safeUid);
+  memoryOnlyPendingUids.delete(safeUid);
+  storageFailureRetryBudget.delete(safeUid);
   if (typeof localStorage !== 'undefined') {
     try { localStorage.removeItem(storageKey(safeUid)); } catch {}
   }
@@ -100,6 +126,14 @@ const scheduleFlush = (uid: string, delayMs = LIBRARY_PLAYLIST_REVISION_BATCH_MS
   timers.set(safeUid, timer);
 };
 
+const retryMemoryOnlyPendingOnce = (uid: string): void => {
+  if (!memoryOnlyPendingUids.has(uid)) return;
+  const remaining = storageFailureRetryBudget.get(uid) || 0;
+  if (remaining <= 0) return; // Avoid a timer loop when the device is offline.
+  storageFailureRetryBudget.set(uid, remaining - 1);
+  scheduleFlush(uid, LIBRARY_PLAYLIST_REVISION_BATCH_MS);
+};
+
 // app295: Folder metadata stays canonical immediately, while the compatibility
 // users.syncVersions.playlists signal is collapsed to one UID-wide write after
 // 60 seconds of quiet. Current app devices still receive each changed-folder
@@ -110,11 +144,13 @@ export const queueLibraryPlaylistRevisionBatch = (uid: string, syncVersion: numb
   if (!safeUid || version <= 0) return;
 
   const current = readPending(safeUid);
-  writePending(safeUid, {
+  const durable = writePending(safeUid, {
     latestVersion: Math.max(version, current?.latestVersion || 0),
     updatedAt: Date.now(),
   });
-  scheduleFlush(safeUid);
+  // Canonical playlists are already written by the Library mutation.
+  // Only an undurable *compatibility revision* uses an urgent bounded flush.
+  scheduleFlush(safeUid, durable ? LIBRARY_PLAYLIST_REVISION_BATCH_MS : quotaSettlementDelay(safeUid));
 };
 
 // Any path that still writes users.syncVersions.playlists immediately can retire
@@ -136,6 +172,14 @@ export const flushLibraryPlaylistRevisionBatch = async (uid: string): Promise<vo
   const task = (async () => {
     const pending = readPending(safeUid);
     if (!pending) return;
+    if (memoryOnlyPendingUids.has(safeUid)) {
+      const delay = quotaSettlementDelay(safeUid);
+      if (delay > 0) {
+        scheduleFlush(safeUid, delay);
+        return;
+      }
+      nextQuotaSettlementAtByUid.set(safeUid, Date.now() + LIBRARY_PLAYLIST_REVISION_BATCH_MS);
+    }
 
     // If another immediate canonical playlist mutation already advanced the
     // cached profile revision past this batch, no extra Firestore write is needed.
@@ -151,25 +195,40 @@ export const flushLibraryPlaylistRevisionBatch = async (uid: string): Promise<vo
     let sharedSignalVersion = latestSharedSignalVersionByUid.get(safeUid) || 0;
     if (sharedSignalVersion < pending.latestVersion) {
       const fetchedSignalVersion = await readLatestSharedSignalVersion(safeUid);
-      if (fetchedSignalVersion === null) return;
+      if (fetchedSignalVersion === null) {
+        retryMemoryOnlyPendingOnce(safeUid);
+        return;
+      }
       sharedSignalVersion = fetchedSignalVersion;
       noteLibraryPlaylistRevisionSignal(safeUid, fetchedSignalVersion);
     }
     const targetVersion = Math.max(pending.latestVersion, sharedSignalVersion, cachedRemote);
     if (targetVersion <= 0) return;
 
-    await updateDoc(doc(db, 'users', safeUid), {
-      'syncVersions.playlists': targetVersion,
-    });
+    // app510: compare against the actual server revision in the same
+    // transaction that writes the new compatibility version. An old tab's
+    // delayed update can never lower a newer app510 transaction's value.
+    // A users/{uid} transaction read occurs only at the 60s settlement (or
+    // exceptional quota flush), never on page entry or normal folder clicks.
+    const userRef = doc(db, 'users', safeUid);
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(userRef);
+      if (!snapshot.exists()) throw new Error('MISSING_USER_REVISION_DOCUMENT');
+      const serverVersion = safeVersion((snapshot.data() as any)?.syncVersions?.playlists);
+      if (serverVersion < targetVersion) {
+        transaction.update(userRef, { 'syncVersions.playlists': targetVersion });
+      }
+    }, { maxAttempts: 2 });
 
     const latest = readPending(safeUid);
     if (!latest || (latest.latestVersion <= targetVersion && latest.updatedAt <= pending.updatedAt)) {
       clearPending(safeUid);
       return;
     }
-    scheduleFlush(safeUid);
+    scheduleFlush(safeUid, memoryOnlyPendingUids.has(safeUid) ? quotaSettlementDelay(safeUid) : LIBRARY_PLAYLIST_REVISION_BATCH_MS);
   })().catch((error) => {
-    console.warn('[Library playlist revision batch] flush deferred; durable pending marker kept.', error);
+    console.warn('[Library playlist revision batch] flush deferred; pending version remains in memory.', error);
+    retryMemoryOnlyPendingOnce(safeUid);
   }).finally(() => {
     inflight.delete(safeUid);
   });

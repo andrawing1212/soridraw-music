@@ -10,7 +10,7 @@ const queueStart = app.indexOf('const queueStudioHeartPendingIntent = (');
 const queueEnd = app.indexOf('  useEffect(() => {', queueStart);
 assert.ok(queueStart >= 0 && queueEnd > queueStart, 'Studio heart queue missing');
 const queue = app.slice(queueStart, queueEnd);
-assert.ok(queue.includes('writeStudioHeartPendingIntent(intent);'), 'durable pending missing');
+assert.ok(queue.includes('writeStudioHeartPendingIntent(intent);') || queue.includes('writeStudioHeartPendingIntentChecked(intent);'), 'durable pending missing');
 assert.ok(queue.includes('scheduleStudioHeartPendingIntent(safeDocumentId);'), '30s trailing scheduler missing');
 assert.ok(queue.includes('setFavorites((previous) => previous);'), 'same-device immediate Music Note missing');
 assert.ok(queue.includes('publishMusicNoteHeartPreviewDelta(uid, safeDocumentId, intent.song, desiredSaved)'), 'PC-mobile immediate preview missing');
@@ -37,7 +37,7 @@ assert.doesNotMatch(app.slice(applyStart, applyEnd), /\b(?:getDoc|getDocs|setDoc
 const publishStart = sync.indexOf('export const publishMusicNoteHeartPreviewDelta = async');
 const publishEnd = sync.indexOf('// app287', publishStart);
 const publish = sync.slice(publishStart, publishEnd);
-assert.ok(publish.includes('projectMusicNoteItemForSignal(source, safeDocumentId)'), 'bounded Music Note media summary missing');
+assert.ok(publish.includes('projectMusicNoteItemForSignal(source, safeDocumentId)') || (publish.includes('buildStudioHeartPreviewItem') && sync.includes('buildStudioHeartPreviewItem(')), 'bounded Music Note media summary missing');
 assert.ok(publish.includes('__studioHeartRemotePreview: true'), 'remote preview marker missing');
 assert.ok(publish.includes("operation: desiredSaved ? 'heart-preview-save' : 'heart-preview-unsave'"), 'preview op changed');
 assert.doesNotMatch(publish, /\b(?:getDoc|getDocs|setDoc|updateDoc|addDoc|deleteDoc)\s*\(/, 'preview publisher added Firestore IO');

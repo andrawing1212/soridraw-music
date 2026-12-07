@@ -12,6 +12,9 @@ import {
   publishRecentSongEditPreviewDelta,
   MUSIC_NOTE_COLOR_PREVIEW_GAP_OPERATION,
   readPendingMusicNoteSyncSignal,
+  MUSIC_NOTE_INITIAL_LIVE_READY_EVENT,
+  isMusicNoteInitialLiveReady,
+  isMusicNoteInitialLiveUnavailable,
   readRecentSongsAcknowledgedSignalVersion,
   readRecentSongsPendingSignalVersion,
   readRecentSongsRetainedDraftGap460,
@@ -25,7 +28,7 @@ import {
   resumeMusicNoteFavoriteCountDelta,
 } from './services/musicNoteFavoriteCountBatch';
 import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck, canAcknowledgeRecentSongsInlineSignal, needsRecentSongsRetainedDraftGapRead460, shouldDeferRecentSongsServerReadForPendingText, hasRecentSongsCacheRecoveryFence, markRecentSongsCacheRecoveryFence, stageRecentLyricOrCommitExact } from './lib/recentSongsSyncGate';
-import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, assertRecentLyricHistoryBudget, recentLyricBytes, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
+import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
 import { protectRecentCanonicalSnapshotFromPreview453, pickRecentSongLiveTextPreview457, pickRecentSongLiveAppliedKeywords457 } from './lib/recentSongCanonicalPreviewGuard453';
 import './data/v2PreviewShadowMirror';
 import { createSoridrawSongId, isSoridrawSongId } from './data/v2LiveMutation';
@@ -35,8 +38,32 @@ import {
   removeStudioHeartPendingIntent,
   updateStudioHeartPendingIntent,
   writeStudioHeartPendingIntent,
+  writeStudioHeartPendingIntentChecked,
+  isStudioHeartOptimisticFavorite,
   type StudioHeartPendingIntent,
+  computeStudioHeartSettleDelay,
+  nextStudioHeartHandoffRecoveryAttempt,
+  studioHeartHandoffRecoveryDelay,
+  type StudioHeartHandoffRecoveryAttempt,
 } from './lib/studioHeartBatch';
+import { admitStudioHeartClick, recordStudioHeartAcceptedClick } from './lib/studioHeartClickGuard';
+import {
+  canProjectStudioHeartCanonicalToRecent,
+  matchStudioHeartCanonicalRecentSongs,
+} from './lib/studioHeartRecentConfirmation';
+import {
+  publishStudioHeartHandoff, claimStudioHeartHandoff, settleStudioHeartHandoff,
+  releaseStudioHeartHandoff, readStudioHeartHandoff, subscribeStudioHeartHandoffs,
+  studioHeartHandoffDeviceId,
+  type StudioHeartHandoffReceipt,
+} from './services/studioHeartHandoff';
+import {
+  canRetireStudioHeartPendingFromCanonical,
+  isStudioHeartRemoteSuperseded,
+  canStudioHeartReceiptTakeOverOlderLocal,
+  rebaseStudioHeartPendingAfterCommit,
+  shouldApplyStudioHeartSignalOnAttach,
+} from './lib/studioHeartConflictRecovery';
 
 const SORIDRAW_EXPLORE_8C_THEME_STATUS_FINAL_951 = true;
 const getLiveSoridrawSongId = (song: any): string | null => {
@@ -51,7 +78,14 @@ const ensureLiveSoridrawSongId = <T extends Record<string, any>>(song: T): T => 
   catch { return { ...song, soridrawSongId }; }
 };
 
+// PREVIEW app5xx cross-device Studio heart handoff. It needs the RTDB path
+// userSync/{uid}/studioHeartHandoffs (Rules not yet released on PRODUCTION).
+// While OFF: no handoff read/write/subscription, and the protected per-song
+// trailing 30-second settlement (app349 baseline) stays unchanged.
+const STUDIO_HEART_HANDOFF_ENABLED = false;
 const STUDIO_HEART_BATCH_MS = 30_000;
+const STUDIO_HEART_SETTLE_MS = STUDIO_HEART_HANDOFF_ENABLED ? 5_000 : STUDIO_HEART_BATCH_MS;
+const STUDIO_HEART_MAX_WAIT_MS = STUDIO_HEART_HANDOFF_ENABLED ? 15_000 : Number.MAX_SAFE_INTEGER;
 const STUDIO_HEART_RETRY_MS = 60_000;
 const buildBatchedRecentFavoriteDocumentId = (uid: string, stableIdentity: string): string => {
   const raw = `${uid}|${stableIdentity}`;
@@ -81,8 +115,10 @@ import { useMediaQuery } from './lib/mediaQueryStore';
 import CacheDiagnosticBadge from './components/CacheDiagnosticBadge';
 import CacheDiagnosticsOverlay from './components/CacheDiagnosticsOverlay';
 import { markCacheDiagnostic } from './lib/cacheDiagnostics';
+import { canUseWarmCatalogWithoutRemote, readCatalogProfileRevision } from './lib/catalogWarmCachePolicy';
 import { scheduleListBundleWrite, subscribeListBundle, readListBundleFromServerOnce } from './lib/listBundleCache';
 import { schedulePreviewAdaptiveListIndexPublishIfDirty } from './lib/adaptiveListIndexV2';
+import { refreshCatalogSnapshotAfterKnownMutation, rememberMusicNoteMediaPreview, readPreservedMusicNoteMedia } from './lib/userDataEngine';
 const SORIDRAW_ADAPTIVE_LIST_INDEX_V2_20260906 = true;
 const SORIDRAW_COMMON_USER_DATA_ENGINE_1033 = true;
 
@@ -174,6 +210,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { buildPreviewSongIntent, renderPreviewCards } from './services/songPreviewEngine';
 import { favoritesStore, useFavorites, useIsSongFavorited } from './hooks/useFavoritesStore';
+import { resolveStudioHeartVisibleSaved } from './lib/studioHeartVisibleSaved';
 import {
   readUserProfileCache,
   readUserProfileCacheStoredAt,
@@ -5652,6 +5689,17 @@ function App() {
   }, [user?.uid]);
   const favorites = favoritesStore.getFavorites();
   const [isFavoritesLoading, setIsFavoritesLoading] = useState(true);
+  // A same-UID warm Catalog is complete but can predate another device's
+  // most recent mutation. Hold its first visible paint until the existing
+  // RTDB subscriber has delivered its initial server state.
+  const musicNoteFirstPaintGateRef = useRef<{
+    uid: string;
+    warmVerified: boolean;
+    catalogReceived: boolean;
+    // A cached Catalog without a matching revision cannot override a newer
+    // already-confirmed Recent heart; wait for a verified full snapshot.
+    catalogSourceVerified: boolean;
+  } | null>(null);
   const FAVORITES_PAGE_SIZE = 20;
   const favoritePaginationCursorRef = useRef<any>(null);
   const favoritePaginationExhaustedRef = useRef(false);
@@ -5682,6 +5730,11 @@ function App() {
     const map = new Map<string, any>();
     [...(current || []), ...(incoming || [])].forEach((item) => {
       if (!item?.id) return;
+      if (item?.__musicNoteTrashSync === true && item.hidden === true && Number(item.updatedAtMs || 0) > 0) {
+        const existing = map.get(item.id);
+        if (!existing || Number(existing.updatedAtMs || 0) <= Number(item.updatedAtMs || 0)) map.set(item.id, item);
+        return;
+      }
       if (isFavoriteSoftRemoved(item)) {
         Array.from(map.entries()).forEach(([cachedId, cachedItem]) => {
           if (doesFavoriteUnsaveSignalMatchFavorite(item, cachedItem)) {
@@ -5691,7 +5744,10 @@ function App() {
         map.delete(item.id);
         return;
       }
-      map.set(item.id, { ...(map.get(item.id) || {}), ...item });
+      const prior = map.get(item.id);
+      if (prior?.__musicNoteTrashSync === true && prior.hidden === true
+        && Number(prior.updatedAtMs || 0) >= Number(item.updatedAtMs || 0)) return;
+      map.set(item.id, { ...(prior || {}), ...item });
     });
     return sortFavoriteList(Array.from(map.values()));
   };
@@ -5950,11 +6006,18 @@ function App() {
     saved: boolean;
     favoriteId: string;
     version: number;
+    confirmed: boolean;
   };
   const RECENT_HEART_AUTHORITY_STORAGE_BASE = 'soridraw_recent_heart_authority_v1';
   const recentHeartAuthorityRef = useRef<Map<string, RecentHeartAuthorityEntry>>(new Map());
   const recentHeartAuthorityUidRef = useRef('');
   const studioHeartIntentTimersRef = useRef<Map<string, number>>(new Map());
+  // Serialize writes for the SAME favorite only. Ten different songs still settle independently.
+  const studioHeartCommitInFlightRef = useRef<Set<string>>(new Set());
+  const studioHeartConflictRecheckOnceRef = useRef<Set<string>>(new Set());
+  // Account-scoped, in-memory last SERVER-ACCEPTED unsettled click per exact song.
+  // Cleared when its durable RTDB slot is removed; never stored as canonical.
+  const studioHeartAcceptedReceiptsRef = useRef<Map<string, StudioHeartHandoffReceipt>>(new Map());
   const studioHeartRemotePreviewRef = useRef<Map<string, {
     documentId: string;
     identityKey: string;
@@ -5963,6 +6026,13 @@ function App() {
     song: any;
     version: number;
   }>>(new Map());
+  const musicNoteCanonicalRecoveryTimerRef = useRef<number | null>(null);
+  const musicNoteCanonicalRecoveryRequestRef = useRef<{
+    uid: string;
+    remoteVersion: number;
+    documentId: string;
+    expectedSaved: boolean;
+  } | null>(null);
 
   const clearStudioHeartIntentTimer = (documentId: string) => {
     const safeDocumentId = String(documentId || '').trim();
@@ -5988,6 +6058,7 @@ function App() {
   )) || null;
 
   clearStudioHeartIntentTimer(safeDocumentId);
+  studioHeartConflictRecheckOnceRef.current.delete(safeDocumentId);
   removeStudioHeartPendingIntent(safeUid, safeDocumentId);
 
   if (!settlingIntent) {
@@ -6044,6 +6115,7 @@ function App() {
     remoteItem: any,
     remoteFavoriteId: string,
     remoteSaved: boolean,
+    remoteVersion: number,
   ) => {
     const safeUid = String(uid || '').trim();
     const safeRemoteId = String(remoteFavoriteId || '').trim();
@@ -6056,7 +6128,10 @@ function App() {
       const sameDocument = Boolean(safeRemoteId && pending.documentId === safeRemoteId);
       const sameIdentity = Boolean(remoteIdentityKey && pending.identityKey === remoteIdentityKey);
       if (!sameDocument && !sameIdentity) continue;
-      if (pending.desiredSaved !== remoteSaved) continue;
+      const preview = studioHeartRemotePreviewRef.current.get(pending.documentId);
+      // A canonical event older than a newer unconfirmed preview is not an ACK.
+      // Require an ordered, matching canonical result before dropping that outbox.
+      if (!canRetireStudioHeartPendingFromCanonical(pending, remoteVersion, remoteSaved, preview)) continue;
       removeStudioHeartIntentLocal(safeUid, pending.documentId);
     }
   };
@@ -6080,32 +6155,32 @@ function App() {
     if (!updated) return;
     if (typeof desiredSaved === 'boolean' && updated.desiredSaved !== desiredSaved) return;
     if (Number.isFinite(expectedUpdatedAtMs) && Number(expectedUpdatedAtMs) > 0 && updated.updatedAtMs !== Number(expectedUpdatedAtMs)) return;
-    if (
-      updated.pendingRemotePreviewVersion > 0
-      && updated.pendingRemotePreviewVersion > updated.signalVersion
-    ) {
-      removeStudioHeartIntentLocal(uid, documentId);
-    }
+    // A newer RTDB preview is not a Firestore commit acknowledgement.
+    // Preserve this device's durable pending intent until canonical settlement.
   };
 
-  const supersedeStudioHeartIntentFromRemotePreview = (uid: string, documentId: string, remoteVersion: number) => {
+  const supersedeStudioHeartIntentFromRemotePreview = (
+    uid: string, documentId: string, remoteVersion: number, remoteSaved: boolean,
+  ) => {
     if (!uid || !documentId || !Number.isFinite(remoteVersion) || remoteVersion <= 0) return;
     const pending = readStudioHeartPendingIntent(uid, documentId);
-    if (!pending) return;
-    if (pending.signalVersion > 0) {
-      if (remoteVersion > pending.signalVersion) removeStudioHeartIntentLocal(uid, documentId);
-      return;
-    }
+    if (!pending || remoteVersion <= pending.signalVersion
+      || remoteVersion <= pending.pendingRemotePreviewVersion) return;
     updateStudioHeartPendingIntent(uid, documentId, (current) => ({
       ...current,
-      pendingRemotePreviewVersion: Math.max(current.pendingRemotePreviewVersion || 0, Math.floor(remoteVersion)),
+      pendingRemotePreviewVersion: Math.floor(remoteVersion),
+      // Persist direction so a reload can distinguish an actual ACK from an
+      // older in-flight canonical write, without reading the server.
+      pendingRemotePreviewSaved: remoteSaved,
     }));
+    studioHeartConflictRecheckOnceRef.current.delete(documentId);
   };
 
   const persistRecentHeartAuthority = (uid: string) => {
     if (!uid || typeof window === 'undefined') return;
     try {
       const entries = Array.from(recentHeartAuthorityRef.current.entries())
+        .filter(([, value]) => value.confirmed === true)
         .map(([key, value]) => ({ key, ...value }))
         .sort((left, right) => right.version - left.version)
         .slice(0, 120);
@@ -6122,6 +6197,7 @@ function App() {
     saved: boolean,
     favoriteId = '',
     version = Date.now(),
+    confirmed = false,
   ) => {
     if (!uid || !song) return;
     const identityKey = buildRecentSongSyncKey(song);
@@ -6133,6 +6209,7 @@ function App() {
       saved,
       favoriteId: String(favoriteId || previous?.favoriteId || '').trim(),
       version: safeVersion,
+      confirmed,
     });
     persistRecentHeartAuthority(uid);
     setFavoriteUiVersion((current) => current + 1);
@@ -6142,6 +6219,34 @@ function App() {
     const identityKey = buildRecentSongSyncKey(song);
     if (!identityKey) return null;
     return recentHeartAuthorityRef.current.get(identityKey) || null;
+  };
+
+  // A remote device may finish a Studio handoff while this device has a
+  // persisted, confirmed-but-now-stale Recent heart. Music Note's canonical
+  // mutation must also settle that exact Recent display authority. Never
+  // override a newer local intent or cross-device preview.
+  const confirmStudioHeartRecentFromCanonical = (
+    uid: string, documentId: string, desiredSaved: boolean, sourceSong: any,
+  ) => {
+    if (!uid || auth.currentUser?.uid !== uid
+      || !canProjectStudioHeartCanonicalToRecent(
+        documentId, desiredSaved,
+        readStudioHeartPendingIntent(uid, documentId),
+        studioHeartRemotePreviewRef.current.get(documentId) || null,
+      )) return;
+    const confirmationVersion = Date.now();
+    const matched = matchStudioHeartCanonicalRecentSongs(
+      historyRef.current || [], documentId, sourceSong || null, isSameRecentSongSyncItem,
+    );
+    for (const recentSong of matched) {
+      rememberRecentHeartAuthority(uid, recentSong, desiredSaved, documentId, confirmationVersion, true);
+    }
+    // The source device may re-open before its Recent list hydrates. The
+    // exact, server-confirmed favorite identity remains replayable later.
+    if (sourceSong && !matched.some((recentSong) =>
+      buildRecentSongSyncKey(recentSong) === buildRecentSongSyncKey(sourceSong))) {
+      rememberRecentHeartAuthority(uid, sourceSong, desiredSaved, documentId, confirmationVersion, true);
+    }
   };
 
   useEffect(() => {
@@ -6156,11 +6261,14 @@ function App() {
         parsed.slice(0, 120).forEach((entry: any) => {
           const key = String(entry?.key || '').trim();
           const version = Math.floor(Number(entry?.version || 0));
-          if (!key || !Number.isFinite(version) || version <= 0 || typeof entry?.saved !== 'boolean') return;
+          // Earlier releases stored optimistic previews without a canonical receipt.
+          if (!key || !Number.isFinite(version) || version <= 0
+            || typeof entry?.saved !== 'boolean' || entry?.confirmed !== true) return;
           recentHeartAuthorityRef.current.set(key, {
             saved: entry.saved,
             favoriteId: String(entry?.favoriteId || '').trim(),
             version,
+            confirmed: true,
           });
         });
       }
@@ -6395,7 +6503,8 @@ function App() {
   const withRemotePreview = overlayStudioHeartRemotePreviewsOnFavorites(safeUid, previewBase);
   const visible = overlayStudioHeartPendingIntentsOnFavorites(safeUid, withRemotePreview);
   favoritesStore.setFavorites(visible);
-  writeFavoritesCache(safeUid, visible);
+  // RTDB preview is local only; never publish it into shared Catalog.
+  writeFavoritesCache(safeUid, visible, { publishDerived: false });
   };
 
   const clearRemoteStudioHeartPreviewFromCanonical = (
@@ -6440,6 +6549,16 @@ function App() {
     for (const intent of pending) {
       const documentId = String(intent.documentId || '').trim();
       if (!documentId) continue;
+      // The server has accepted a later click on the exact same song.
+      // Do not overlay this browser's older ACKed intent while B settles it;
+      // keep the outbox for crash-safe recovery until canonical ACK.
+      const accepted = studioHeartAcceptedReceiptsRef.current.get(documentId);
+      if (canStudioHeartReceiptTakeOverOlderLocal(
+        intent, accepted || null, studioHeartHandoffDeviceId(),
+      )) continue;
+      // Show a newer remote heart immediately without deleting local pending.
+      if (intent.pendingRemotePreviewVersion > intent.signalVersion
+        && studioHeartRemotePreviewRef.current.get(documentId)?.version === intent.pendingRemotePreviewVersion) continue;
 
       // app347 — pending controls membership only. If a newer canonical/local row
       // already exists for this document (for example Detail Suno media changed),
@@ -6520,27 +6639,67 @@ function App() {
 
   const isSongFavorited = useCallback((song: any) => {
     if (!song) return false;
-    // Canonical RTDB heart state from another device outranks stale device-local
-    // Recent/Music Note cache. app302 no longer emits pre-canonical Studio-heart
-    // previews; legacy preview signals remain readable during mixed-version rollout.
+    const uid = String(auth.currentUser?.uid || '').trim();
     const recentHeartAuthority = readRecentHeartAuthority(song);
-    if (recentHeartAuthority) return recentHeartAuthority.saved;
-    if ((song as any)?.recentFavoriteDetachedAt || (song as any)?.recentFavoriteExplicitlyUnsavedAt) return false;
     const statusMap = favoritesStore.getStatusMap();
-    const linkedFavoriteId = String((song as any)?.favoriteFirestoreId || '').trim();
-    // app284 — Once a Recent Song carries an explicit Music Note document link,
-    // that exact document is the heart authority. Do not let an older duplicate
-    // with the same generation/recent key relight the heart after the linked row
-    // was unsaved. Normal songs already follow this one-link/one-active-row shape.
-    if (linkedFavoriteId) return statusMap.has(linkedFavoriteId);
-    if (song.id && statusMap.has(song.id)) return true;
+    const linkedFavoriteId = String(
+      (song as any)?.favoriteFirestoreId || (song as any)?.musicNoteFavoriteId || '',
+    ).trim();
     const stableSongId = getLiveSoridrawSongId(song);
-    if (stableSongId && statusMap.has(`soridraw:${stableSongId}`)) return true;
     const recentSongSyncKey = buildRecentSongSyncKey(song);
-    if (recentSongSyncKey && statusMap.has(`recent:${recentSongSyncKey}`)) return true;
-    const key = buildFavoriteIdentityKey(song);
-    if (key && statusMap.has(key)) return true;
-    return false;
+    const identityKey = String(recentSongSyncKey || stableSongId || '').trim();
+    const pending = uid ? listStudioHeartPendingIntents(uid).find((intent) => (
+      linkedFavoriteId
+        ? intent.documentId === linkedFavoriteId
+        : Boolean(identityKey && intent.identityKey === identityKey)
+    )) || null : null;
+    const remotePreview = linkedFavoriteId
+      ? studioHeartRemotePreviewRef.current.get(linkedFavoriteId) || null
+      : identityKey
+        ? [...studioHeartRemotePreviewRef.current.values()]
+          .find((preview) => preview.identityKey === identityKey) || null
+        : null;
+    const acceptedReceipt = linkedFavoriteId
+      ? studioHeartAcceptedReceiptsRef.current.get(linkedFavoriteId) || null
+      : remotePreview
+        ? studioHeartAcceptedReceiptsRef.current.get(remotePreview.documentId) || null
+        : null;
+    // Only the server-accepted latest order may override a past device-local
+    // confirmed heart. A fresh unACKed local click still takes precedence.
+    const acceptedServerSaved = acceptedReceipt && (
+      !pending || canStudioHeartReceiptTakeOverOlderLocal(
+        pending, acceptedReceipt, studioHeartHandoffDeviceId(),
+      )
+    ) ? acceptedReceipt.desiredSaved : null;
+    // An edited Recent song intentionally detaches from its prior Music Note.
+    // Do not relight that original through a historic favorite ID.
+    if ((song as any)?.recentFavoriteDetachedAt && !pending && !remotePreview) return false;
+    // An explicit document link outranks a same-title/generation duplicate.
+    // Use the SAME visible membership map that drives Music Note; do not
+    // infer a save from the older persisted Recent authority on each update.
+    const musicNoteMembership = linkedFavoriteId
+      ? statusMap.has(linkedFavoriteId)
+      : Boolean(
+        (song.id && statusMap.has(song.id))
+        || (stableSongId && statusMap.has(`soridraw:${stableSongId}`))
+        || (recentSongSyncKey && statusMap.has(`recent:${recentSongSyncKey}`))
+        || (buildFavoriteIdentityKey(song) && statusMap.has(buildFavoriteIdentityKey(song)))
+      );
+    const gate = musicNoteFirstPaintGateRef.current;
+    const catalogVerified = Boolean(
+      uid && gate?.uid === uid && gate.catalogReceived && gate.catalogSourceVerified
+      && musicNoteFullCatalogReadyUids.has(uid)
+      && (isMusicNoteInitialLiveReady(uid) || isMusicNoteInitialLiveUnavailable(uid))
+    );
+    return resolveStudioHeartVisibleSaved({
+      pending,
+      preview: remotePreview,
+      catalogVerified,
+      musicNoteMembership,
+      recentHeartSaved: recentHeartAuthority?.saved ?? null,
+      acceptedServerSaved,
+      legacyUnsaved: Boolean((song as any)?.recentFavoriteExplicitlyUnsavedAt),
+    });
   }, []);
 
   const getFavoriteTitleFingerprint = (song: any): string => normalizeFavoriteSearchValue([
@@ -6705,7 +6864,7 @@ function App() {
   const writeFavoritesCache = (
     uid: string,
     list: any[],
-    options: { publishDerived?: boolean } = {},
+    options: { publishDerived?: boolean; immediate?: boolean; catalogRevision?: number } = {},
   ) => {
     const safeList = filterDeletedFavoriteTombstones(uid, Array.isArray(list) ? list : []);
 
@@ -6745,7 +6904,13 @@ function App() {
     const doDeferredWrite = () => {
       favoritesCacheWriteTimers.delete(uid);
       try {
-        localStorage.setItem(`soridraw_favorites_cache_${uid}`, JSON.stringify(safeList));
+        const serialized = JSON.stringify(safeList);
+        if (localStorage.getItem(`soridraw_favorites_cache_${uid}`) !== serialized) {
+          // Only a changed local list invalidates the previous Catalog first-paint receipt.
+          if (!options.catalogRevision) localStorage.removeItem(`soridraw_favorites_cache_rev_${uid}`);
+          localStorage.setItem(`soridraw_favorites_cache_${uid}`, serialized);
+        }
+        if (options.catalogRevision) localStorage.setItem(`soridraw_favorites_cache_rev_${uid}`, String(options.catalogRevision));
         const maxCountKey = `soridraw_favorites_cache_max_count_${uid}`;
         const previousMax = Number(localStorage.getItem(maxCountKey) || '0') || 0;
         if ((safeList?.length || 0) > previousMax) {
@@ -6756,6 +6921,7 @@ function App() {
       }
     };
 
+    if (options.immediate === true) { doDeferredWrite(); return; }
     // Use requestIdleCallback with high timeout to run when main thread is totally free, or setTimeout as fallback
     if (typeof requestIdleCallback !== 'undefined') {
       const id = requestIdleCallback(doDeferredWrite, { timeout: 1500 });
@@ -10533,6 +10699,34 @@ const toggleCycleVariantSelection = (
           Math.floor(Number(cachedMusicNoteProfile?.favoriteCount || 0) || 0),
         );
         const hasAnyMusicNotePayload = hasMusicNotePayloadCache(currentUser.uid);
+        // A R2-verified IndexedDB Catalog is the first-paint source after reload.
+        // The legacy localStorage list may be older; keep it only as fallback.
+        let preferVerifiedCatalog = false;
+        try {
+          const verified = sessionStorage.getItem(`soridraw_catalog_verified_v1:musicNote:${currentUser.uid}`)?.split(':')[0];
+          preferVerifiedCatalog = !!verified && verified !== localStorage.getItem(`soridraw_favorites_cache_rev_${currentUser.uid}`);
+        } catch {}
+        // A previous R2 Catalog has already verified this UID's local list
+        // when its durable revision receipt survived unchanged. It may paint
+        // while the REQUIRED first-tab R2 validation runs in the background;
+        // it is not promoted to server authority and cannot publish itself.
+        // Never paint an unknown/old local cache or an out-of-date profile.
+        let localCatalogReceipt = 0;
+        try {
+          localCatalogReceipt = Number(
+            localStorage.getItem(`soridraw_favorites_cache_rev_${currentUser.uid}`) || 0,
+          );
+        } catch {}
+        const hasVerifiedWarmMusicNoteList =
+          !musicNoteCacheNeedsFullBootstrap
+          && hasAnyMusicNotePayload
+          && cachedFavoriteCount > 0
+          && canUseWarmCatalogWithoutRemote({
+            localRevision: localCatalogReceipt,
+            profileRevision: readCatalogProfileRevision('musicNote', cachedMusicNoteProfile),
+            sessionValidated: false,
+          });
+
         // 1030 Stage 1: cache is an instant-paint layer, not proof of completeness.
         // A tiny payload must get one bounded first-page repair instead of being
         // trusted forever and hiding the user's saved songs. Once a full 20-item
@@ -10546,13 +10740,24 @@ const toggleCycleVariantSelection = (
           musicNoteFreshBootstrapUids.add(currentUser.uid);
         }
 
-        if (!musicNoteCacheNeedsFullBootstrap && hasMusicNotePayloadCache(currentUser.uid)) {
+        if (!musicNoteCacheNeedsFullBootstrap && hasAnyMusicNotePayload
+          && (!preferVerifiedCatalog || hasVerifiedWarmMusicNoteList)) {
           markCacheDiagnostic('musicNote', 'CACHE', 0);
-          // Do not slice the cache. It costs nothing and prevents existing My Note / Shared Note items from visually disappearing.
-          setFavorites(sortFavoriteList(cachedFavs.filter((favorite) => !isFavoriteSoftRemoved(favorite))));
+          setFavorites(sortFavoriteList(cachedFavs.filter((favorite) => !isFavoriteSoftRemoved(favorite) || favorite?.__musicNoteTrashSync === true)));
         } else {
+          // A cache with no valid Catalog receipt is still withheld until the
+          // route-gated canonical Catalog check completes.
           setFavorites([]);
         }
+        // The warm Catalog may be complete but older than a remote save or
+        // unsave. It cannot paint until the existing RTDB subscription has
+        // processed its first server snapshot; no new network I/O is needed.
+        musicNoteFirstPaintGateRef.current = {
+          uid: currentUser.uid,
+          warmVerified: hasVerifiedWarmMusicNoteList,
+          catalogReceived: false,
+          catalogSourceVerified: false,
+        };
         setIsFavoritesLoading(true);
 
         favoritePaginationCursorRef.current = null;
@@ -10566,14 +10771,19 @@ const toggleCycleVariantSelection = (
         // devices use the private full catalog; navigation itself never scans or pages favorites.
 
         const hasCachedMusicNote = !musicNoteCacheNeedsFullBootstrap
-          && hasAnyMusicNotePayload;
-        if (hasCachedMusicNote) {
+          && hasAnyMusicNotePayload && !preferVerifiedCatalog;
+        // A partial local cache is not proof of full-list readiness. In
+        // particular, one recently changed remote song must not bypass the
+        // Catalog loading gate and appear alone before the other songs.
+        if (hasCachedMusicNote && hasVerifiedWarmMusicNoteList && isMusicNoteInitialLiveReady(currentUser.uid)) {
           favoritePaginationCursorRef.current = null;
           favoritePaginationExhaustedRef.current = true;
           favoritePaginationFallbackModeRef.current = false;
           clearMusicNotePaginationCursor(currentUser.uid);
           setHasMoreFavorites(false);
-          setIsFavoritesLoading(false);
+          // Do not release here: the RTDB initial signal may have arrived
+          // before this auth bootstrap rewrote the local list. The ordered
+          // sync consumer and its first-paint effect release it together.
         }
 
         // 1036: paged favorites onSnapshot removed; full catalog is the bootstrap source.
@@ -10607,6 +10817,17 @@ const toggleCycleVariantSelection = (
                 rememberFavoriteDeletedTombstones(currentUser.uid, bundle.deletedIds);
               }
               const localDeletedIds = getFavoriteDeletedTombstoneIds(currentUser.uid);
+              // app521: a successful changed-item RTDB SAVE is newer than a
+              // still-lagging R2 Catalog. Keep that exact server-confirmed row
+              // until the Catalog revision catches up. Never promote an
+              // optimistic heart preview or an unknown local row to authority.
+              const latestCanonicalSignal = readPendingMusicNoteSyncSignal(currentUser.uid);
+              const confirmedSaveId = latestCanonicalSignal
+                && ['save', 'restore', 'shared-note-save'].includes(latestCanonicalSignal.operation)
+                && latestCanonicalSignal.removed !== true
+                && Number(latestCanonicalSignal.version || 0) > Number(bundle.catalogRevision || 0)
+                ? String(latestCanonicalSignal.documentIds?.[0] || '').trim()
+                : '';
               const catalogFavorites = (bundle.items || []).filter((favorite: any) => {
                 if (isFavoriteSoftRemoved(favorite)) return false;
                 const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
@@ -10622,20 +10843,31 @@ const toggleCycleVariantSelection = (
               setHasMoreFavorites(false);
 
               setFavorites((prev) => {
-                const previous = Array.isArray(prev) ? prev : [];
+                const previous = Array.isArray(prev) && prev.length > 0 ? prev : cachedFavs;
                 const bundleVersion = Number(bundle.updatedAtMs || 0);
                 const localNewer = previous.filter((favorite: any) => {
-                  if (!favorite || isFavoriteSoftRemoved(favorite)) return false;
-                  if (favorite?.__studioHeartPendingLocal === true) return false;
+                  if (!favorite || (isFavoriteSoftRemoved(favorite) && favorite.__musicNoteTrashSync !== true)) return false;
+                  // A speculative RTDB preview must not become canonical.
+                  if (isStudioHeartOptimisticFavorite(favorite)) return false;
                   const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
                   if (favoriteId && localDeletedIds.has(favoriteId)) return false;
+                  // The exact SAVE signal represents committed Firestore state,
+                  // not the earlier optimistic heart. An older Catalog cannot
+                  // discard this row while its changed-item delta is pending.
+                  if (confirmedSaveId && favoriteId === confirmedSaveId) return true;
+                  if (favorite.__musicNoteTrashSync === true && favorite.hidden === true) {
+                    const active = catalogFavorites.find((row: any) => String(row.id || row.firestoreId || '') === favoriteId);
+                    return !active || Number(favorite.updatedAtMs || 0) >= Number(active.updatedAtMs || 0);
+                  }
+                  // Keep only rows newer than the Catalog. Keeping every row absent
+                  // from it would revive songs removed on another device.
+                  // Folder save/move/remove keeps updatedAtMs. An unconfirmed local
+                  // folder change newer than this Catalog must survive.
                   const favoriteVersion = Math.max(
                     Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)
                       || getTimestampMs(favorite?.updatedAt)
                       || getTimestampMs(favorite?.createdAt)
                       || 0,
-                    // Folder save/move/remove keeps updatedAtMs. An unconfirmed
-                    // local folder change newer than this Catalog must survive.
                     Number(favorite?.noteFolderUpdatedAt || 0),
                     Number(favorite?.sharedNoteFolderUpdatedAt || 0),
                   );
@@ -10644,8 +10876,8 @@ const toggleCycleVariantSelection = (
                 const authoritative = isFullMusicNoteCatalog
                   ? mergeFavoritePages(catalogFavorites, localNewer)
                   : mergeFavoriteFirstPageWithCache(catalogFavorites, previous, false);
-                // Reading the Catalog must never publish a derived Catalog (PREVIEW parity).
-                writeFavoritesCache(currentUser.uid, authoritative, { publishDerived: false });
+                // Reading Catalog must never cause a derived Catalog write.
+                writeFavoritesCache(currentUser.uid, authoritative, { publishDerived: false, immediate: true, catalogRevision: Number(bundle.catalogRevision || 0) });
                 return authoritative;
               });
 
@@ -10661,10 +10893,31 @@ const toggleCycleVariantSelection = (
                 );
               }
               markCacheDiagnostic('musicNote', meta.fromCache ? 'CACHE' : 'SYNC', meta.fromCache ? 0 : 1);
-              setIsFavoritesLoading(false);
+              if (musicNoteFirstPaintGateRef.current?.uid === currentUser.uid) {
+                const gate = musicNoteFirstPaintGateRef.current;
+                gate.catalogReceived = true;
+                // A legacy/stale IndexedDB Catalog is not proof that an old
+                // saved heart was unsaved. Verify existing revision evidence,
+                // or accept the already-validated remote Catalog result.
+                gate.catalogSourceVerified = isFullMusicNoteCatalog && (
+                  !meta.fromCache || canUseWarmCatalogWithoutRemote({
+                    localRevision: Number(bundle.catalogRevision || 0),
+                    profileRevision: readCatalogProfileRevision('musicNote', cachedMusicNoteProfile),
+                    sessionValidated: false,
+                  })
+                );
+              }
+              // A Catalog-only event may still precede the retained RTDB
+              // canonical item signal. Render both together rather than
+              // showing old membership for the first second.
+              if (isMusicNoteInitialLiveReady(currentUser.uid)
+                || isMusicNoteInitialLiveUnavailable(currentUser.uid)) setIsFavoritesLoading(false);
             },
             onMissing: (meta) => {
               if (meta.fromCache) return;
+              if (musicNoteFirstPaintGateRef.current?.uid === currentUser.uid)
+                musicNoteFirstPaintGateRef.current.catalogSourceVerified = false;
+              if (preferVerifiedCatalog) setFavorites(sortFavoriteList(cachedFavs));
               musicNoteBundleMissingHandled = true;
               musicNoteFullCatalogReadyUids.delete(currentUser.uid);
               setHasMoreFavorites(false);
@@ -10673,6 +10926,9 @@ const toggleCycleVariantSelection = (
               console.warn('Music Note catalog unavailable; refusing legacy 20-row server pagination.');
             },
             onError: (error) => {
+              if (musicNoteFirstPaintGateRef.current?.uid === currentUser.uid)
+                musicNoteFirstPaintGateRef.current.catalogSourceVerified = false;
+              if (preferVerifiedCatalog) setFavorites(sortFavoriteList(cachedFavs));
               musicNoteFullCatalogReadyUids.delete(currentUser.uid);
               setHasMoreFavorites(false);
               setIsFavoritesLoading(false);
@@ -10718,6 +10974,168 @@ const toggleCycleVariantSelection = (
     setHasMoreFavorites(false);
     markCacheDiagnostic('musicNote', 'CACHE', 0);
   }, []);
+
+  const recoverMusicNoteCatalogAfterRemoteCanonical = async (
+    uid: string,
+    remoteVersion: number,
+    expectedDocumentId: string,
+    expectedSaved: boolean,
+  ) => {
+    const safeUid = String(uid || '').trim();
+    const safeDocumentId = String(expectedDocumentId || '').trim();
+    if (!safeUid || !safeDocumentId) return;
+
+    // app426: canonical RTDB item signals are immediate changed-item patches.
+    // The private R2 Catalog is the bounded catch-up authority for any older
+    // mutations that a closed device may have missed while the single retained
+    // RTDB node advanced. Only a real remote canonical mutation reaches here.
+    const retryDelays = [1200, 1800, 3200];
+    let snapshot: any = null;
+    let expectedMutationSettled = false;
+    for (const delayMs of retryDelays) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, delayMs));
+      snapshot = await refreshCatalogSnapshotAfterKnownMutation('musicNote', safeUid);
+      if (!snapshot) continue;
+      const activeIds = new Set(
+        (Array.isArray(snapshot.items) ? snapshot.items : [])
+          .filter((item: any) => item && !isFavoriteSoftRemoved(item))
+          .map((item: any) => String(item?.firestoreId || item?.id || '').trim())
+          .filter(Boolean),
+      );
+      expectedMutationSettled = expectedSaved
+        ? activeIds.has(safeDocumentId)
+        : !activeIds.has(safeDocumentId);
+      if (expectedMutationSettled) break;
+    }
+    // Never let an older R2 snapshot undo the exact canonical item signal that
+    // triggered this catch-up. If the journal has not settled yet, keep the
+    // already-patched UI and wait for a later real mutation/resume opportunity.
+    if (!snapshot || !expectedMutationSettled) return;
+
+    const localDeletedIds = getFavoriteDeletedTombstoneIds(safeUid);
+    const catalogFavorites = (Array.isArray(snapshot.items) ? snapshot.items : [])
+      .filter((favorite: any) => {
+        if (!favorite || isFavoriteSoftRemoved(favorite)) return false;
+        const favoriteId = String(favorite?.firestoreId || favorite?.id || '').trim();
+        return !favoriteId || !localDeletedIds.has(favoriteId);
+      });
+    const currentVisible = favoritesStore.getFavorites();
+    const currentCanonical = stripStudioHeartPendingLayerFromFavorites(
+      safeUid,
+      stripStudioHeartRemotePreviewLayerFromFavorites(safeUid, currentVisible),
+    );
+    const snapshotTime = Number(snapshot.generatedAtMs || 0);
+    const localNewer = currentCanonical.filter((favorite: any) => {
+      const favoriteId = String(favorite?.firestoreId || favorite?.id || '').trim();
+      if (favoriteId && localDeletedIds.has(favoriteId)) return false;
+      if (favorite.__musicNoteTrashSync === true && favorite.hidden === true) {
+        const active = catalogFavorites.find((row: any) => String(row.id || row.firestoreId || '') === favoriteId);
+        return !active || Number(favorite.updatedAtMs || 0) >= Number(active.updatedAtMs || 0);
+      }
+      // Same rule as the bootstrap/manual paths: absence is not kept, so a
+      // song removed on another device is not revived by this catch-up.
+      // Folder save/move/remove keeps updatedAtMs. An unconfirmed local
+      // folder change newer than this Catalog must survive.
+      const favoriteVersion = Math.max(
+        Number(favorite?.updatedAtMs || favorite?.createdAtMs || 0)
+          || getTimestampMs(favorite?.updatedAt)
+          || getTimestampMs(favorite?.createdAt)
+          || 0,
+        Number(favorite?.noteFolderUpdatedAt || 0),
+        Number(favorite?.sharedNoteFolderUpdatedAt || 0),
+      );
+      return snapshotTime > 0 && favoriteVersion > snapshotTime;
+    });
+    const authoritative = mergeFavoritePages(catalogFavorites, localNewer);
+
+    // Rebuild Recent heart authority from the complete Catalog, but never override
+    // an initiating-device pending intent that has not reached its 30s canonical
+    // settlement yet.
+    const pendingIntents = listStudioHeartPendingIntents(safeUid);
+    const authorityVersion = Math.max(
+      1,
+      Number(snapshot.revision || 0),
+      Number(snapshot.generatedAtMs || 0),
+      Number(remoteVersion || 0),
+    );
+    for (const recentSong of historyRef.current || []) {
+      const recentIdentity = String(buildRecentSongSyncKey(recentSong) || getLiveSoridrawSongId(recentSong) || '').trim();
+      const linkedFavoriteId = String(
+        (recentSong as any)?.favoriteFirestoreId || (recentSong as any)?.musicNoteFavoriteId || '',
+      ).trim();
+      const hasPending = pendingIntents.some((intent) => (
+        (linkedFavoriteId && intent.documentId === linkedFavoriteId)
+        || (recentIdentity && intent.identityKey === recentIdentity)
+      ));
+      if (hasPending) continue;
+
+      const activeFavorite = authoritative.find((favorite: any) => {
+        if (isFavoriteSoftRemoved(favorite)) return false;
+        const favoriteId = String(favorite?.firestoreId || favorite?.id || '').trim();
+        if (linkedFavoriteId && favoriteId === linkedFavoriteId) return true;
+        return isSameRecentSongSyncItem(recentSong, favorite);
+      }) || null;
+      rememberRecentHeartAuthority(
+        safeUid,
+        recentSong,
+        Boolean(activeFavorite),
+        String(activeFavorite?.firestoreId || activeFavorite?.id || linkedFavoriteId || '').trim(),
+        authorityVersion,
+        true,
+      );
+    }
+
+    // app429: Catalog is canonical recovery, but a local +30s save/unsave
+    // intent still owns visible membership until settlement. Re-apply both
+    // existing overlay layers explicitly before replacing the visible store;
+    // keep the durable canonical cache clean.
+    const visibleAfterCatalog429 = overlayStudioHeartPendingIntentsOnFavorites(
+      safeUid,
+      overlayStudioHeartRemotePreviewsOnFavorites(safeUid, authoritative),
+    );
+    favoritesStore.setFavorites(visibleAfterCatalog429);
+    writeFavoritesCache(safeUid, authoritative, { publishDerived: false });
+    writeMusicNoteSyncVersion(
+      MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE,
+      safeUid,
+      Math.max(Number(snapshot.generatedAtMs || 0), Number(remoteVersion || 0)),
+    );
+    markCacheDiagnostic('musicNote', 'SYNC', 0, 0);
+  };
+
+  const queueMusicNoteCatalogRecoveryAfterRemoteCanonical = (
+    uid: string,
+    remoteVersion: number,
+    documentId: string,
+    expectedSaved: boolean,
+  ) => {
+    const safeUid = String(uid || '').trim();
+    const safeDocumentId = String(documentId || '').trim();
+    if (!safeUid || !safeDocumentId) return;
+    musicNoteCanonicalRecoveryRequestRef.current = {
+      uid: safeUid,
+      remoteVersion: Math.max(1, Math.floor(Number(remoteVersion || 0))),
+      documentId: safeDocumentId,
+      expectedSaved,
+    };
+    if (musicNoteCanonicalRecoveryTimerRef.current !== null) {
+      window.clearTimeout(musicNoteCanonicalRecoveryTimerRef.current);
+    }
+    musicNoteCanonicalRecoveryTimerRef.current = window.setTimeout(() => {
+      musicNoteCanonicalRecoveryTimerRef.current = null;
+      const request = musicNoteCanonicalRecoveryRequestRef.current;
+      musicNoteCanonicalRecoveryRequestRef.current = null;
+      if (!request) return;
+      void recoverMusicNoteCatalogAfterRemoteCanonical(
+        request.uid,
+        request.remoteVersion,
+        request.documentId,
+        request.expectedSaved,
+      ).catch((error) => {
+        console.warn('Music Note canonical Catalog catch-up deferred.', error);
+      });
+    }, 600);
+  };
 
   const syncMusicNoteIncrementalFromRemoteVersion = useCallback(async (
     remoteVersion: number,
@@ -10799,9 +11217,11 @@ const toggleCycleVariantSelection = (
           ? [parsedItemPayload]
           : [];
       const remoteItem: any = remoteItems[0] || null;
+      const isTrashSignal = normalizedOperation === 'update' && remoteItem?.__musicNoteTrashSync === true;
       const isRemovalOperation = normalizedOperation === 'unsave'
         || normalizedOperation === 'permanent-delete'
-        || normalizedOperation === 'bulk-delete';
+        || normalizedOperation === 'bulk-delete'
+        || (normalizedOperation === 'update' && removed) || isTrashSignal;
 
       // app285 — Save and unsave must identify the Recent Song the same way.
       // Previously save carried the song identity, but modern unsave often carried
@@ -10829,13 +11249,16 @@ const toggleCycleVariantSelection = (
       // app286 — Record the latest heart direction before trying to patch a
       // possibly stale Recent Songs row. The immutable song key in the RTDB
       // payload is enough to update the open Studio heart without Firestore IO.
-      if (remoteItem && remoteFavoriteId && typeof remoteHeartSaved === 'boolean') {
+      const unresolvedPreview = studioHeartRemotePreviewRef.current.get(remoteFavoriteId);
+      if (remoteItem && remoteFavoriteId && typeof remoteHeartSaved === 'boolean'
+        && (isHeartPreview || !unresolvedPreview || unresolvedPreview.desiredSaved === remoteHeartSaved)) {
         rememberRecentHeartAuthority(
           uid,
           remoteItem,
           remoteHeartSaved,
           remoteFavoriteId,
           remoteVersion,
+          !isHeartPreview,
         );
       }
 
@@ -10881,13 +11304,15 @@ const toggleCycleVariantSelection = (
           nextSong.favoriteFirestoreId = remoteFavoriteId;
           nextSong.musicNoteFavoriteId = remoteFavoriteId;
 
-          if (isRemovalOperation || isHeartPreviewUnsave) {
-            if (recentLegacySourceId) {
+          // A live preview belongs in memory until canonical confirmation.
+          // Do not persist its UNSAVE marker to Recent Songs' durable cache.
+          if (isRemovalOperation) {
+            if (recentLegacySourceId || isTrashSignal || removed) {
               nextSong.recentFavoriteExplicitlyUnsavedAt = Number(
                 remoteItem?.favoriteRemovedAt || remoteItem?.unsavedAt || remoteVersion || Date.now(),
               );
             }
-          } else {
+          } else if (!isHeartPreview) {
             delete nextSong.recentFavoriteExplicitlyUnsavedAt;
             delete nextSong.recentFavoriteDetachedAt;
           }
@@ -10912,6 +11337,11 @@ const toggleCycleVariantSelection = (
       }
 
       if (isHeartPreview) {
+      // Record ordering before rendering, otherwise the older pending overlay
+      // repaints on top of this newer cross-device preview.
+      if (remoteFavoriteId) {
+        supersedeStudioHeartIntentFromRemotePreview(uid, remoteFavoriteId, remoteVersion, isHeartPreviewSave);
+      }
       applyRemoteStudioHeartPreview(
         uid,
         remoteItem,
@@ -10919,9 +11349,6 @@ const toggleCycleVariantSelection = (
         isHeartPreviewSave,
         remoteVersion,
       );
-      if (remoteFavoriteId) {
-        supersedeStudioHeartIntentFromRemotePreview(uid, remoteFavoriteId, remoteVersion);
-      }
       // app348: every signed-in device updates immediately; only the
       // canonical favorite write waits for the per-song 30s final state.
       writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
@@ -10940,16 +11367,17 @@ const toggleCycleVariantSelection = (
           const canonicalRemoteSaved = !isRemovalOperation
             && !removed
             && Boolean(remoteItem && !isFavoriteSoftRemoved(remoteItem));
+          const confirmedId = remoteFavoriteId || exactDocumentIds[0] || '';
+          const newestPreview = studioHeartRemotePreviewRef.current.get(confirmedId);
           reconcileStudioHeartPendingFromCanonicalSignal(
-            uid,
-            remoteItem,
-            remoteFavoriteId || exactDocumentIds[0] || '',
-            canonicalRemoteSaved,
+            uid, remoteItem, confirmedId, canonicalRemoteSaved, remoteVersion,
           );
-          clearRemoteStudioHeartPreviewFromCanonical(uid, exactDocumentIds, remoteItem);
+          if (!newestPreview || newestPreview.desiredSaved === canonicalRemoteSaved) {
+            clearRemoteStudioHeartPreviewFromCanonical(uid, exactDocumentIds, remoteItem);
+          }
         }
 
-        if (isRemovalOperation) {
+        if (isRemovalOperation && !isTrashSignal) {
           rememberFavoriteDeletedTombstones(uid, exactDocumentIds);
         } else if (
           normalizedOperation === 'save'
@@ -10970,10 +11398,10 @@ const toggleCycleVariantSelection = (
             (item) => !changedIds.has(String(item?.id || item?.firestoreId || '').trim())
           );
           for (const item of remoteItems) {
-            if (isFavoriteSoftRemoved(item)) continue;
+            if (isFavoriteSoftRemoved(item) && !isTrashSignal) continue;
             const itemId = String(item?.id || item?.firestoreId || '').trim();
             const previousItem = itemId ? previousById.get(itemId) : null;
-            const incomingItem = item?.__musicNoteCompactActiveSync === true && previousItem
+            const incomingItem = (isTrashSignal && previousItem) || (item?.__musicNoteCompactActiveSync === true && previousItem)
               ? {
                   ...previousItem,
                   ...item,
@@ -10983,12 +11411,23 @@ const toggleCycleVariantSelection = (
                   },
                 }
               : item;
-            next = mergeFavoritePages([incomingItem], next);
+            if (isTrashSignal) {
+              if (previousItem && !isFavoriteSoftRemoved(previousItem)) rememberMusicNoteMediaPreview(uid, previousItem, remoteVersion);
+              next.push({ ...incomingItem, hidden: true, favoriteHidden: true, __musicNoteTrashSync: true });
+            } else {
+              next = mergeFavoritePages([incomingItem], next);
+            }
           }
           const sorted = sortFavoriteList(next);
-          writeFavoritesCache(uid, sorted, { publishDerived: false });
+          writeFavoritesCache(uid, sorted, { publishDerived: false, immediate: true });
           return sorted;
         });
+        queueMusicNoteCatalogRecoveryAfterRemoteCanonical(
+          uid,
+          remoteVersion,
+          remoteFavoriteId || exactDocumentIds[0] || '',
+          !isRemovalOperation && !removed,
+        );
         writeMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, uid, remoteVersion);
         writeMusicNoteSyncVersion(MUSIC_NOTE_RTDB_ACK_VERSION_STORAGE_BASE, uid, remoteVersion);
         markCacheDiagnostic('musicNote', 'SYNC', 0);
@@ -11090,15 +11529,19 @@ const toggleCycleVariantSelection = (
     // document ids and fall back to a route-gated legacy refresh.
     const pendingSignal = readPendingMusicNoteSyncSignal(currentUser.uid);
     if (pendingSignal?.version) {
-      void syncMusicNoteIncrementalFromRemoteVersion(
-        pendingSignal.version,
-        pendingSignal.originDeviceId,
-        pendingSignal.documentIds,
-        pendingSignal.truncated,
-        pendingSignal.operation,
-        pendingSignal.itemJson || '',
-        pendingSignal.removed === true,
-      );
+      // An old app version may have persisted a heart preview. Replaying that
+      // after restart can falsely UNSAVE Recent while Firestore still has the song.
+      if (shouldApplyStudioHeartSignalOnAttach(pendingSignal.operation, true)) {
+        void syncMusicNoteIncrementalFromRemoteVersion(
+          pendingSignal.version,
+          pendingSignal.originDeviceId,
+          pendingSignal.documentIds,
+          pendingSignal.truncated,
+          pendingSignal.operation,
+          pendingSignal.itemJson || '',
+          pendingSignal.removed === true,
+        );
+      }
     } else {
       const pendingRemoteVersion = readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, currentUser.uid);
       if (pendingRemoteVersion > 0) {
@@ -11107,6 +11550,30 @@ const toggleCycleVariantSelection = (
     }
     return () => window.removeEventListener(MUSIC_NOTE_SYNC_VERSION_EVENT, handleMusicNoteSyncVersion as EventListener);
   }, [user, syncMusicNoteIncrementalFromRemoteVersion]);
+
+  // This listener runs after the existing canonical RTDB item consumer.
+  // Its readiness event contains no new song data and makes no remote calls.
+  useEffect(() => {
+    const uid = String(user?.uid || '').trim();
+    if (!uid || typeof window === 'undefined') return;
+    const releaseFirstPaint = () => {
+      const gate = musicNoteFirstPaintGateRef.current;
+      if (!gate || gate.uid !== uid
+        || (!isMusicNoteInitialLiveReady(uid) && !isMusicNoteInitialLiveUnavailable(uid))) return;
+      if (gate.warmVerified || gate.catalogReceived) {
+        setIsFavoritesLoading(false);
+      }
+    };
+    const onInitialLiveReady = (event: Event) => {
+      if ((event as CustomEvent<{ uid?: string }>).detail?.uid !== uid) return;
+      // The current signal listener has already processed the initial
+      // snapshot; defer the paint to the end of that React update.
+      queueMicrotask(releaseFirstPaint);
+    };
+    window.addEventListener(MUSIC_NOTE_INITIAL_LIVE_READY_EVENT, onInitialLiveReady as EventListener);
+    queueMicrotask(releaseFirstPaint);
+    return () => window.removeEventListener(MUSIC_NOTE_INITIAL_LIVE_READY_EVENT, onInitialLiveReady as EventListener);
+  }, [user?.uid]);
 
   const searchFavoritesOnServer = useCallback(async (rawSearchText: string): Promise<any[]> => {
     const currentUser = user || auth.currentUser;
@@ -11735,7 +12202,7 @@ const toggleCycleVariantSelection = (
         'sunoShareUrl', 'sunoUrl', 'sunoSongUrl', 'sunoTitle',
         'sunoDurationSeconds', 'sunoDurationText', 'sunoShareUrlUpdatedAt', 'sunoCoverFetchedAt',
       ] as const;
-      const favoriteMediaPayload = Object.fromEntries(
+      let favoriteMediaPayload = Object.fromEntries(
         favoriteMediaKeys
           .filter((key) => {
             const value = (song as any)?.[key];
@@ -11743,6 +12210,24 @@ const toggleCycleVariantSelection = (
           })
           .map((key) => [key, (song as any)[key]]),
       );
+      const exactResaveId = String((song as any)?.favoriteFirestoreId || '').trim();
+      let preservedOriginal: any = null;
+      let preservedMedia: Record<string, any> = {};
+      if (exactResaveId && options?.intendedAction === 'save'
+        && ((song as any)?.recentFavoriteExplicitlyUnsavedAt
+          || Object.keys(readPreservedMusicNoteMedia(user.uid, exactResaveId)).length > 0)) {
+        // Explicit re-save only. Read the exact original, never scan. Do not
+        // write its media back: a concurrent explicit URL edit must win.
+        const original = await getDocFromServer(doc(db, 'favorites', exactResaveId));
+        if (original.exists()) {
+          preservedOriginal = mapFavoriteFirestoreDoc(original);
+          if (preservedOriginal.uid !== user.uid || preservedOriginal.isLocked) throw new Error('favorite-resave-protected');
+          preservedMedia = Object.fromEntries(favoriteMediaKeys
+            .filter(key => Object.prototype.hasOwnProperty.call(preservedOriginal, key))
+            .map(key => [key, preservedOriginal[key]]));
+          favoriteMediaPayload = {};
+        }
+      }
       const favoritePayload = sanitizeForFirestore({
         uid: user.uid,
         soridrawSongId: favoriteSoridrawSongId,
@@ -11793,7 +12278,7 @@ const toggleCycleVariantSelection = (
           : null;
       if (favoriteDocRef) {
         await runV1MutationBoundary(
-          { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: { ...favoritePayload, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id } },
+          { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: { ...favoritePayload, ...preservedMedia, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id } },
           setDoc(favoriteDocRef, favoritePayload, { merge: true }),
         );
       }
@@ -11806,6 +12291,7 @@ const toggleCycleVariantSelection = (
 
       const localFavorite = sanitizeForFirestore({
         ...song,
+        ...(preservedOriginal || {}),
         ...favoritePayload,
         id: createdFavoriteDocRef.id,
         firestoreId: createdFavoriteDocRef.id,
@@ -11839,24 +12325,96 @@ const toggleCycleVariantSelection = (
     const uid = String(user?.uid || '').trim();
     const safeDocumentId = String(documentId || '').trim();
     if (!uid || !safeDocumentId) return;
-
+    // One in-flight mutation per song; independent songs may still settle in parallel.
+    if (studioHeartCommitInFlightRef.current.has(safeDocumentId)) return;
     clearStudioHeartIntentTimer(safeDocumentId);
     const intent = readStudioHeartPendingIntent(uid, safeDocumentId);
     if (!intent) return;
 
-    if (intent.signalVersion <= 0 && intent.pendingRemotePreviewVersion > 0) {
-      removeStudioHeartPendingIntent(uid, safeDocumentId);
+    if (isStudioHeartRemoteSuperseded(intent)) {
+      if (!studioHeartConflictRecheckOnceRef.current.has(safeDocumentId)) {
+        studioHeartConflictRecheckOnceRef.current.add(safeDocumentId);
+        scheduleStudioHeartPendingIntent(safeDocumentId, STUDIO_HEART_RETRY_MS);
+      }
       return;
     }
 
-    // Multiple toggles inside the trailing window collapse to their final state.
-    // If the final state equals the canonical baseline, there is nothing to write.
-    if (intent.desiredSaved === intent.baselineSaved) {
-      removeStudioHeartIntentLocal(uid, safeDocumentId);
-      return;
-    }
-
+    studioHeartCommitInFlightRef.current.add(safeDocumentId);
+    let handoffClaim: Awaited<ReturnType<typeof claimStudioHeartHandoff>> = null;
+    let handoffSettled = false;
     try {
+      // A fast local click may have reached the timer before its RTDB receipt
+      // returned. One exact-node read is needed only in that exceptional case.
+      let handoffSeq = Number(intent.handoffSeq || 0);
+      if (STUDIO_HEART_HANDOFF_ENABLED && !handoffSeq) {
+        try {
+          const late = await readStudioHeartHandoff(uid, safeDocumentId);
+          if (late?.originDeviceId === studioHeartHandoffDeviceId()
+            && late.updatedAtMs === intent.updatedAtMs && late.desiredSaved === intent.desiredSaved) {
+            handoffSeq = late.seq;
+          } else if (late) {
+            // A different song version is already recorded as latest.
+            // Never replay this older local click on top of its new owner.
+            if (!studioHeartConflictRecheckOnceRef.current.has(safeDocumentId)) {
+              studioHeartConflictRecheckOnceRef.current.add(safeDocumentId);
+              scheduleStudioHeartPendingIntent(safeDocumentId, STUDIO_HEART_RETRY_MS);
+            }
+            return;
+          }
+        } catch {}
+      }
+      if (STUDIO_HEART_HANDOFF_ENABLED && handoffSeq) {
+        handoffClaim = await claimStudioHeartHandoff(uid, safeDocumentId, {
+          seq: handoffSeq, desiredSaved: intent.desiredSaved,
+        });
+        if (!handoffClaim) {
+          // Another device may have finished; NEVER replay an unverified old
+          // receipt over a newer canonical favorite. Only retire if an exact
+          // Firestore read confirms this desired state already settled.
+          const state = await readStudioHeartHandoff(uid, safeDocumentId);
+          if (state) {
+            if (state.seq > handoffSeq || state.desiredSaved !== intent.desiredSaved) {
+              if (!studioHeartConflictRecheckOnceRef.current.has(safeDocumentId)) {
+                studioHeartConflictRecheckOnceRef.current.add(safeDocumentId);
+                scheduleStudioHeartPendingIntent(safeDocumentId, STUDIO_HEART_RETRY_MS);
+              }
+              return;
+            }
+            scheduleStudioHeartPendingIntent(safeDocumentId, 30_000);
+            return;
+          }
+          const serverSnap = await getDoc(doc(db, 'favorites', safeDocumentId));
+          const serverFavorite = serverSnap.exists() ? mapFavoriteFirestoreDoc(serverSnap) : null;
+          if (serverFavorite && serverFavorite.uid !== uid) return;
+          if (Boolean(serverFavorite && !isFavoriteSoftRemoved(serverFavorite)) === intent.desiredSaved) {
+            confirmStudioHeartRecentFromCanonical(uid, safeDocumentId, intent.desiredSaved, intent.song || serverFavorite);
+            removeStudioHeartIntentLocal(uid, safeDocumentId);
+          } else {
+            // Missing receipt plus conflicting canonical is ambiguous, and
+            // blindly replaying it could overwrite a newer other-device click.
+            showToast('저장 충돌 확인 필요 · 서버 기록을 보호했습니다.');
+          }
+          return;
+        }
+      }
+
+      // The local user may have clicked again while the async claim ran.
+      const beforeWrite = readStudioHeartPendingIntent(uid, safeDocumentId);
+      if (!beforeWrite || beforeWrite.updatedAtMs !== intent.updatedAtMs) {
+        if (handoffClaim) await releaseStudioHeartHandoff(uid, safeDocumentId, handoffClaim.receipt.seq, handoffClaim.token);
+        scheduleStudioHeartPendingIntent(safeDocumentId);
+        return;
+      }
+
+      if (intent.desiredSaved === intent.baselineSaved) {
+        if (handoffClaim) {
+          handoffSettled = await settleStudioHeartHandoff(uid, safeDocumentId, handoffClaim.receipt.seq, handoffClaim.token);
+          if (!handoffSettled) return;
+        }
+        removeStudioHeartIntentLocal(uid, safeDocumentId);
+        return;
+      }
+
       const commitSong = normalizeFavoriteTitleFields({
         ...(intent.song || {}),
         favoriteFirestoreId: safeDocumentId,
@@ -11872,9 +12430,34 @@ const toggleCycleVariantSelection = (
         suppressSuccessToast: true,
       });
 
+      if (handoffClaim) {
+        handoffSettled = await settleStudioHeartHandoff(uid, safeDocumentId, handoffClaim.receipt.seq, handoffClaim.token);
+        if (!handoffSettled) {
+          // Receipt was replaced by a newer cross-device click. The later
+          // owner must settle the final state; never acknowledge the old one.
+          return;
+        }
+      }
       const latest = readStudioHeartPendingIntent(uid, safeDocumentId);
-      if (latest && latest.updatedAtMs === intent.updatedAtMs && latest.desiredSaved === intent.desiredSaved) {
+      if (!latest) return;
+      const sameClick = latest.updatedAtMs === intent.updatedAtMs
+        && latest.desiredSaved === intent.desiredSaved;
+      if (sameClick && !isStudioHeartRemoteSuperseded(latest)) {
+        // The initiating click already showed one immediate toast.
+        // Do not repeat a success notification after canonical settlement.
         removeStudioHeartIntentLocal(uid, safeDocumentId);
+      } else {
+        // Same-song click while a prior canonical write was in flight.
+        const confirmedFavorite = intent.desiredSaved
+          ? (favoritesStore.getFavorites().find((item: any) => (
+              String(item?.firestoreId || item?.id || '').trim() === safeDocumentId
+              && !isFavoriteHidden(item)
+            )) || commitSong)
+          : null;
+        updateStudioHeartPendingIntent(uid, safeDocumentId, (current) =>
+          rebaseStudioHeartPendingAfterCommit(current, intent, confirmedFavorite)
+        );
+        scheduleStudioHeartPendingIntent(safeDocumentId);
       }
     } catch (error) {
       console.warn('Studio heart canonical batch commit failed.', error);
@@ -11884,23 +12467,36 @@ const toggleCycleVariantSelection = (
       const retryCount = Math.min(2, previousRetryCount + 1);
       writeStudioHeartPendingIntent({ ...latest, retryCount });
       if (previousRetryCount < 2) {
-        const retryTimer = window.setTimeout(() => {
-          studioHeartIntentTimersRef.current.delete(safeDocumentId);
-          void flushStudioHeartPendingIntent(safeDocumentId);
-        }, STUDIO_HEART_RETRY_MS);
-        studioHeartIntentTimersRef.current.set(safeDocumentId, retryTimer);
+        scheduleStudioHeartPendingIntent(safeDocumentId, STUDIO_HEART_RETRY_MS);
+      } else {
+        showToast('저장 확인 실패 · 같은 기기에서 재접속 시 복구를 시도합니다.');
+      }
+    } finally {
+      if (handoffClaim && !handoffSettled) {
+        void releaseStudioHeartHandoff(uid, safeDocumentId, handoffClaim.receipt.seq, handoffClaim.token)
+          .catch(() => {});
+      }
+      studioHeartCommitInFlightRef.current.delete(safeDocumentId);
+      const latest = readStudioHeartPendingIntent(uid, safeDocumentId);
+      if (latest && latest.updatedAtMs !== intent.updatedAtMs
+        && !studioHeartIntentTimersRef.current.has(safeDocumentId)) {
+        scheduleStudioHeartPendingIntent(safeDocumentId);
       }
     }
   };
 
-  const scheduleStudioHeartPendingIntent = (documentId: string, delayMs = STUDIO_HEART_BATCH_MS) => {
+  const scheduleStudioHeartPendingIntent = (documentId: string, delayMs = STUDIO_HEART_SETTLE_MS) => {
     const safeDocumentId = String(documentId || '').trim();
     if (!safeDocumentId) return;
     clearStudioHeartIntentTimer(safeDocumentId);
+    const pending = user?.uid ? readStudioHeartPendingIntent(user.uid, safeDocumentId) : null;
+    const effectiveDelayMs = pending && delayMs === STUDIO_HEART_SETTLE_MS
+      ? computeStudioHeartSettleDelay(pending, Date.now(), STUDIO_HEART_SETTLE_MS, STUDIO_HEART_MAX_WAIT_MS)
+      : delayMs;
     const timer = window.setTimeout(() => {
       studioHeartIntentTimersRef.current.delete(safeDocumentId);
       void flushStudioHeartPendingIntent(safeDocumentId);
-    }, Math.max(1_000, Math.floor(delayMs)));
+    }, Math.max(1, Math.floor(effectiveDelayMs)));
     studioHeartIntentTimersRef.current.set(safeDocumentId, timer);
   };
 
@@ -11917,7 +12513,7 @@ const toggleCycleVariantSelection = (
     if (!uid || !safeDocumentId || !identityKey) return false;
 
     const existing = readStudioHeartPendingIntent(uid, safeDocumentId);
-    const now = Date.now();
+    const now = Math.max(Date.now(), (existing?.updatedAtMs || 0) + 1);
     const intent: StudioHeartPendingIntent = {
       schemaVersion: 1,
       uid,
@@ -11932,11 +12528,27 @@ const toggleCycleVariantSelection = (
         musicNoteFavoriteId: safeDocumentId,
       },
       updatedAtMs: now,
+      firstQueuedAtMs: existing?.firstQueuedAtMs || existing?.updatedAtMs || now,
+      handoffSeq: 0,
       signalVersion: 0,
-      pendingRemotePreviewVersion: existing?.pendingRemotePreviewVersion || 0,
+      // A later local click supersedes an earlier remote preview.
+      pendingRemotePreviewVersion: 0,
+      pendingRemotePreviewSaved: null,
       retryCount: 0,
     };
-    writeStudioHeartPendingIntent(intent);
+    const durableIntentResult = writeStudioHeartPendingIntentChecked(intent);
+    if (durableIntentResult === 'blocked-existing') {
+      // A previous click is still queued. A direct new write could be reversed
+      // by that older timer, so preserve its durable intent and reject this one.
+      throw new Error('STUDIO_HEART_PENDING_STORAGE_BLOCKED_WITH_EXISTING');
+    }
+    if (durableIntentResult === 'blocked-empty' || durableIntentResult === 'blocked-capacity') {
+      // No old pending action can race with this click. Bypass the batching
+      // queue and let the caller use the existing one-item canonical save path.
+      // No optimistic "saved" toast or phantom Music Note row is published.
+      return false;
+    }
+    studioHeartConflictRecheckOnceRef.current.delete(safeDocumentId);
     scheduleStudioHeartPendingIntent(safeDocumentId);
 
     // app302 option-2:
@@ -11946,6 +12558,25 @@ const toggleCycleVariantSelection = (
     // desiredSaved, so final == baseline still settles at W0.
     rememberRecentHeartAuthority(uid, intent.song, desiredSaved, safeDocumentId, now);
     setFavorites((previous) => previous);
+    // Publish a durable, per-song receipt immediately. If this browser is
+    // closed before the 5s canonical flush, another signed-in device can claim it.
+    if (STUDIO_HEART_HANDOFF_ENABLED) void publishStudioHeartHandoff(uid, safeDocumentId, desiredSaved, intent.song, now)
+      .then((receipt) => {
+        if (!receipt) {
+          // A full receipt inbox or a rejected transaction is NOT an ACK.
+          // Preserve the durable local outbox; never imply cross-device safety.
+          showToast('기기 간 저장 인계를 확인하지 못했습니다. 저장 완료 전 앱을 종료하지 마세요.');
+          return;
+        }
+        updateStudioHeartPendingIntent(uid, safeDocumentId, (latest) =>
+          latest.updatedAtMs === now && latest.desiredSaved === desiredSaved
+            ? { ...latest, handoffSeq: receipt.seq } : latest
+        );
+      })
+      .catch((error) => {
+        console.warn('Studio heart durable cross-device handoff not confirmed.', error);
+        showToast('기기 간 저장 인계를 확인하지 못했습니다. 저장 완료 전 앱을 종료하지 마세요.');
+      });
     void publishMusicNoteHeartPreviewDelta(uid, safeDocumentId, intent.song, desiredSaved)
       .then((version) => {
         if (version > 0) rememberStudioHeartPreviewVersion(
@@ -11965,9 +12596,7 @@ const toggleCycleVariantSelection = (
     if (!uid) return;
     const pendingIntents = listStudioHeartPendingIntents(uid);
     for (const intent of pendingIntents) {
-      const age = Math.max(0, Date.now() - intent.updatedAtMs);
-      const delay = Math.max(1_000, STUDIO_HEART_BATCH_MS - age);
-      scheduleStudioHeartPendingIntent(intent.documentId, delay);
+      scheduleStudioHeartPendingIntent(intent.documentId);
     }
     if (pendingIntents.length > 0) {
       setFavorites((previous) => previous);
@@ -11975,16 +12604,276 @@ const toggleCycleVariantSelection = (
     return () => {
       for (const timer of studioHeartIntentTimersRef.current.values()) window.clearTimeout(timer);
       studioHeartIntentTimersRef.current.clear();
+      if (musicNoteCanonicalRecoveryTimerRef.current !== null) {
+        window.clearTimeout(musicNoteCanonicalRecoveryTimerRef.current);
+        musicNoteCanonicalRecoveryTimerRef.current = null;
+      }
+      musicNoteCanonicalRecoveryRequestRef.current = null;
     };
   }, [user?.uid]);
 
-  const updateFavorite = async (id: string, updates: Partial<any>, _lyricExpectedFingerprint?: string, sourceForTitleEdit?: Record<string, any>) => {
+
+  // Account-private child events carry durable requests, unlike one retained
+  // musicNote preview signal. No polling and no Firestore read on an empty inbox.
+  useEffect(() => {
+    const uid = String(user?.uid || '').trim();
+    studioHeartAcceptedReceiptsRef.current.clear();
+    if (!uid || !STUDIO_HEART_HANDOFF_ENABLED) return;
+    let closed = false;
+    const acceptedPreviewVersions = new Map<string, number>();
+    const scheduled = new Map<string, ReturnType<typeof setTimeout>>();
+    const processing = new Set<string>();
+    const recoverAttempts = new Map<string, StudioHeartHandoffRecoveryAttempt>();
+    const latestReceipts = new Map<string, import('./services/studioHeartHandoff').StudioHeartHandoffReceipt>();
+    const localCommitDeferrals = new Map<string, number>();
+    const clearScheduled = (id: string) => {
+      const timer = scheduled.get(id);
+      if (timer !== undefined) clearTimeout(timer);
+      scheduled.delete(id);
+    };
+    const recover = async (documentId: string, version: number, desiredSaved: boolean) => {
+      if (closed || processing.has(documentId) || auth.currentUser?.uid !== uid) return;
+      const localPending = readStudioHeartPendingIntent(uid, documentId);
+      const received = latestReceipts.get(documentId) || null;
+      // The old rule skipped ALL other-device recoveries when this browser
+      // retained a prior outbox. That deadlocked two-device fast-close tests:
+      // B had an older ACKed click, while A had already published newer intent.
+      const takeoverOlderLocal = canStudioHeartReceiptTakeOverOlderLocal(
+        localPending, received, studioHeartHandoffDeviceId(),
+      );
+      if (localPending && !takeoverOlderLocal) return;
+      if (takeoverOlderLocal && studioHeartCommitInFlightRef.current.has(documentId)) {
+        // Let an older same-song local writer stop before the new owner claims.
+        // Only an already-received receipt is eligible; no server polling.
+        const count = localCommitDeferrals.get(documentId) || 0;
+        if (count < 15) {
+          localCommitDeferrals.set(documentId, count + 1);
+          clearScheduled(documentId);
+          scheduled.set(documentId, setTimeout(() => {
+            scheduled.delete(documentId);
+            void recover(documentId, version, desiredSaved);
+          }, 2_000));
+        }
+        return;
+      }
+      localCommitDeferrals.delete(documentId);
+      if (takeoverOlderLocal) clearStudioHeartIntentTimer(documentId);
+      const nextAttempt = nextStudioHeartHandoffRecoveryAttempt(
+        recoverAttempts.get(documentId) || null, version, Date.now(),
+      );
+      if (!nextAttempt) return;
+      recoverAttempts.set(documentId, nextAttempt);
+      processing.add(documentId);
+      let claim: Awaited<ReturnType<typeof claimStudioHeartHandoff>> = null;
+      let settled = false;
+      try {
+        claim = await claimStudioHeartHandoff(uid, documentId, { seq: version, desiredSaved });
+        if (!claim || closed || auth.currentUser?.uid !== uid) return;
+        const snapshot = await getDoc(doc(db, 'favorites', documentId));
+        const serverFavorite = snapshot.exists() ? mapFavoriteFirestoreDoc(snapshot) : null;
+        if (serverFavorite && String(serverFavorite.uid || '') !== uid) return;
+        const actualSaved = Boolean(serverFavorite && !isFavoriteSoftRemoved(serverFavorite));
+        let settledRecentSource: any = serverFavorite;
+        if (actualSaved !== desiredSaved) {
+          // A stale receipt must not overwrite a later request.
+          const current = await readStudioHeartHandoff(uid, documentId);
+          if (!current || current.seq !== version || current.claimToken !== claim.token
+            || closed || auth.currentUser?.uid !== uid
+            || (takeoverOlderLocal && !canStudioHeartReceiptTakeOverOlderLocal(
+              readStudioHeartPendingIntent(uid, documentId), claim.receipt, studioHeartHandoffDeviceId(),
+            ))) return;
+          let song: any = serverFavorite || {};
+          if (desiredSaved) {
+            if (!claim.receipt.songJson) return;
+            const parsed = JSON.parse(claim.receipt.songJson);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+              || (parsed.uid && parsed.uid !== uid)) return;
+            song = parsed;
+          }
+          settledRecentSource = song;
+          song = normalizeFavoriteTitleFields({
+            ...song, uid, favoriteFirestoreId: documentId, musicNoteFavoriteId: documentId,
+          } as SongResult);
+          await toggleFavorite(song, {
+            trustedRecentStudio: true,
+            intendedAction: desiredSaved ? 'save' : 'unsave',
+            canonicalBaseline: { saved: actualSaved, favorite: serverFavorite },
+            suppressSuccessToast: true,
+          });
+          // Exceptional recovery only: verify canonical before ACK. A stale
+          // local cache/locked song must never be reported as settled.
+          const confirmed = await getDoc(doc(db, 'favorites', documentId));
+          const confirmedFavorite = confirmed.exists() ? mapFavoriteFirestoreDoc(confirmed) : null;
+          if (Boolean(confirmedFavorite && !isFavoriteSoftRemoved(confirmedFavorite)) !== desiredSaved) return;
+        }
+        settled = await settleStudioHeartHandoff(uid, documentId, version, claim.token);
+        if (settled) {
+          // The receipt is now canonical. Retire only the proven older local
+          // outbox, not a fresh unsent click or unrelated pending song.
+          if (takeoverOlderLocal && canStudioHeartReceiptTakeOverOlderLocal(
+            readStudioHeartPendingIntent(uid, documentId), claim.receipt, studioHeartHandoffDeviceId(),
+          )) {
+            clearStudioHeartIntentTimer(documentId);
+            removeStudioHeartPendingIntent(uid, documentId);
+            // If canonical already matched (another device finished first),
+            // toggleFavorite never ran on B. Replace B's stale optimistic row
+            // with the exact canonical snapshot we already read: no new I/O.
+            if (actualSaved === desiredSaved) {
+              if (desiredSaved) forgetFavoriteDeletedTombstones(uid, [documentId]);
+              else rememberFavoriteDeletedTombstones(uid, [documentId]);
+              setFavorites((previous) => {
+                const withoutOlder = (previous || []).filter((favorite) => (
+                  String(favorite?.firestoreId || favorite?.id || '').trim() !== documentId
+                ));
+                const next = desiredSaved && serverFavorite
+                  ? mergeFavoritePages([serverFavorite], withoutOlder)
+                  : withoutOlder;
+                const sorted = sortFavoriteList(next);
+                writeFavoritesCache(uid, sorted);
+                return sorted;
+              });
+            } else {
+              setFavorites((previous) => previous);
+            }
+          }
+          confirmStudioHeartRecentFromCanonical(uid, documentId, desiredSaved, settledRecentSource);
+          clearScheduled(documentId);
+        }
+      } catch (error) {
+        console.warn('Studio heart remote handoff remains pending.', error);
+      } finally {
+        if (claim && !settled) {
+          void releaseStudioHeartHandoff(uid, documentId, version, claim.token).catch(() => {});
+        }
+        processing.delete(documentId);
+        // A second device can publish a newer opposite click while this
+        // slower Firestore claim is in flight. Its timer may have fired during
+        // processing.has(...), so re-arm the latest event after the old work
+        // releases the per-song lock rather than silently losing that click.
+        const newest = latestReceipts.get(documentId);
+        if (!closed && newest && (newest.seq !== version || newest.desiredSaved !== desiredSaved)) {
+          receive(newest);
+          return;
+        }
+        // A rejected/failed claim may produce NO child_changed event.
+        // Reschedule only this outstanding exact receipt, at most twice
+        // more in this session; no idle-account polling or extra reads.
+        const retryDelay = studioHeartHandoffRecoveryDelay(
+          recoverAttempts.get(documentId) || null,
+          latestReceipts.get(documentId) || null,
+          { seq: version, desiredSaved },
+          Date.now(),
+        );
+        if (!settled && !closed && retryDelay !== null) {
+          clearScheduled(documentId);
+          scheduled.set(documentId, setTimeout(() => {
+            scheduled.delete(documentId);
+            void recover(documentId, version, desiredSaved);
+          }, retryDelay));
+        }
+      }
+    };
+    const receive = (receipt: StudioHeartHandoffReceipt) => {
+      if (closed || auth.currentUser?.uid !== uid) return;
+      const id = receipt.documentId;
+      const previousServerReceipt = latestReceipts.get(id);
+      // Out-of-order listener callbacks cannot turn a newer accepted click
+      // back into an older SAVE/UNSAVE. The root RTDB sequence is monotonic.
+      if (previousServerReceipt && previousServerReceipt.seq > receipt.seq) return;
+      latestReceipts.set(id, receipt);
+      const alreadyProjected = studioHeartAcceptedReceiptsRef.current.get(id);
+      if (!alreadyProjected || alreadyProjected.seq < receipt.seq) {
+        const localPending = readStudioHeartPendingIntent(uid, id);
+        const mayProject = !localPending || canStudioHeartReceiptTakeOverOlderLocal(
+          localPending, receipt, studioHeartHandoffDeviceId(),
+        );
+        let source: any = { id, firestoreId:id, favoriteFirestoreId:id, musicNoteFavoriteId:id };
+        if (receipt.desiredSaved) {
+          try {
+            const parsed = JSON.parse(receipt.songJson || 'null');
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+              || (parsed.uid && parsed.uid !== uid)
+              || (parsed.favoriteFirestoreId && parsed.favoriteFirestoreId !== id)
+              || (parsed.musicNoteFavoriteId && parsed.musicNoteFavoriteId !== id)) source = null;
+            else source = { ...parsed, ...source, uid };
+          } catch { source = null; }
+        }
+        if (source) {
+          studioHeartAcceptedReceiptsRef.current.set(id, receipt);
+          if (mayProject) {
+            // Keep the existing Music Note non-canonical overlay mechanism.
+            // No Firestore read/write or new RTDB subscription on first entry.
+            const previousPreview = studioHeartRemotePreviewRef.current.get(id);
+            const presentationVersion = Math.max(receipt.seq, (previousPreview?.version || 0) + 1);
+            acceptedPreviewVersions.set(id, presentationVersion);
+            applyRemoteStudioHeartPreview(uid, source, id, receipt.desiredSaved, presentationVersion);
+          }
+        }
+      }
+      clearScheduled(id);
+      const previousAttempt = recoverAttempts.get(id);
+      if (previousAttempt && previousAttempt.version !== receipt.seq) recoverAttempts.delete(id);
+      const retry = recoverAttempts.get(id);
+      // A failed claim/recovery may emit another pending child_changed. Limit
+      // that signal to a cooldown instead of repeated Firestore reads/writes.
+      if (retry && retry.attempts >= 3) return;
+      const boundary = receipt.status === 'claimed'
+        ? receipt.claimedUntilMs + 500
+        : receipt.updatedAtMs + STUDIO_HEART_SETTLE_MS + 500;
+      const delay = Math.max(250, Math.min(60_500,
+        Math.max(boundary, retry?.retryAfterMs || 0) - Date.now()));
+      scheduled.set(id, setTimeout(() => {
+        scheduled.delete(id);
+        void recover(id, receipt.seq, receipt.desiredSaved);
+      }, delay));
+    };
+    const stop = subscribeStudioHeartHandoffs(uid, receive, (id) => {
+      latestReceipts.delete(id);
+      studioHeartAcceptedReceiptsRef.current.delete(id);
+      localCommitDeferrals.delete(id);
+      clearScheduled(id);
+      recoverAttempts.delete(id);
+      const projectedVersion = acceptedPreviewVersions.get(id);
+      acceptedPreviewVersions.delete(id);
+      // Slot removal ends only that exact non-canonical projection. Do not
+      // clear a later live preview or touch any saved original.
+      if (projectedVersion && studioHeartRemotePreviewRef.current.get(id)?.version === projectedVersion) {
+        clearRemoteStudioHeartPreviewFromCanonical(uid, [id]);
+      } else {
+        setFavoriteUiVersion((version) => version + 1);
+      }
+    });
+    // A real network reconnection can reopen a bounded retry budget.
+    // No heartbeat, interval or Firestore read is added to the idle path.
+    const onReconnected = () => {
+      if (closed || auth.currentUser?.uid !== uid) return;
+      for (const receipt of latestReceipts.values()) {
+        const previous = recoverAttempts.get(receipt.documentId);
+        if (previous?.version === receipt.seq && previous.attempts >= 3
+          && Date.now() >= previous.retryAfterMs) recoverAttempts.delete(receipt.documentId);
+        receive(receipt);
+      }
+    };
+    window.addEventListener('online', onReconnected);
+    return () => {
+      closed = true;
+      window.removeEventListener('online', onReconnected);
+      stop();
+      for (const timer of scheduled.values()) clearTimeout(timer);
+      scheduled.clear();
+      recoverAttempts.clear();
+      latestReceipts.clear();
+      studioHeartAcceptedReceiptsRef.current.clear();
+      acceptedPreviewVersions.clear();
+      localCommitDeferrals.clear();
+    };
+  }, [user?.uid]);
+
+  const updateFavorite = async (id: string, updates: Partial<any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>) => {
     const safeFavoriteDocumentId = String(id || '').trim();
-    // Explore title edits pass the exact, freshly read Music Note source. Only the
-    // signed-in owner's same document is accepted; anything else is rejected.
-    const source = sourceForTitleEdit && user?.uid && auth.currentUser?.uid === user.uid
-      && String(sourceForTitleEdit.firestoreId || sourceForTitleEdit.id || '').trim() === safeFavoriteDocumentId
-      && String(sourceForTitleEdit.uid || sourceForTitleEdit.ownerUid || '').trim() === user.uid
+    const source = sourceForTitleEdit && user?.uid && auth.currentUser?.uid===user.uid
+      && String(sourceForTitleEdit.firestoreId || sourceForTitleEdit.id || '').trim()===safeFavoriteDocumentId
+      && String(sourceForTitleEdit.uid || sourceForTitleEdit.ownerUid || '').trim()===user.uid
       ? sourceForTitleEdit : null;
     if (sourceForTitleEdit && !source) throw new Error('music-note-title-source-mismatch');
     const currentFavorite = source || favoritesStore.getFavorites().find((favorite) => (
@@ -12018,6 +12907,15 @@ const toggleCycleVariantSelection = (
       || sanitizedUpdates.unsavedAt
     );
 
+    // Music Note's delete/restore workflow reports its own accurate action toast.
+    // Do not show the generic "수정되었습니다" for those exact four-field
+    // Trash transitions; title, lyrics, settings and lock toasts stay unchanged.
+    const isMusicNoteTrashStateMutation = ['hidden', 'favoriteHidden', 'deletedAt', 'trashedAt']
+      .every((key) => Object.prototype.hasOwnProperty.call(updates, key));
+    const isTrashMove = isMusicNoteTrashStateMutation && updates.hidden === true;
+    const isTrashRestore = isMusicNoteTrashStateMutation && updates.hidden === false;
+    if (isTrashMove && user?.uid && currentFavorite) rememberMusicNoteMediaPreview(user.uid, currentFavorite);
+
     const applyFavoriteUpdateToLocalState = (targetIds: string[], localIdsToRemove: string[] = []) => {
       const targetIdSet = new Set(targetIds.filter(Boolean));
       const removeIdSet = new Set(localIdsToRemove.filter(Boolean));
@@ -12038,7 +12936,7 @@ const toggleCycleVariantSelection = (
                 : favorite.appliedKeywords,
             };
           });
-        if (user?.uid) writeFavoritesCache(user.uid, sortFavoriteList(next));
+        if (user?.uid) writeFavoritesCache(user.uid, sortFavoriteList(next), { publishDerived: !isMusicNoteTrashStateMutation, immediate: isMusicNoteTrashStateMutation });
         return next;
       });
     };
@@ -12112,19 +13010,56 @@ const toggleCycleVariantSelection = (
       return Array.from(matches.values());
     };
 
+    let canonicalWriteDefinitelyRejected=false;
     try {
-      const favoriteUpdatedAtMs = Date.now();
+      let favoriteUpdatedAtMs = Date.now();
       sanitizedUpdates = sanitizeForFirestore({ ...sanitizedUpdates, updatedAtMs: favoriteUpdatedAtMs });
+      const syncItem = sanitizeForFirestore({ ...(currentFavorite || {}), ...sanitizedUpdates, id, firestoreId: id, ...(isTrashMove ? { __musicNoteTrashSync: true } : {}) });
+      const favoriteRef = doc(db,'favorites',id);
+      // A new lyric version must not overwrite a version saved by another device.
+      // Only this explicit lyric action uses an exact-document transaction.
+      const writeFavorite = lyricExpectedFingerprint !== undefined
+        ? () => runTransaction(db,async transaction=>{
+          const snapshot=await transaction.get(favoriteRef);
+          if(!snapshot.exists()) throw new Error('music-note-lyric-target-missing');
+          const canonical=snapshot.data();
+          if(!user?.uid || auth.currentUser?.uid!==user.uid || canonical.uid!==user.uid || isFavoriteSoftRemoved(canonical) || canonical.hidden===true || canonical.favoriteHidden===true || canonical.sharedReadOnly===true)
+            throw new Error('music-note-lyric-target-unavailable');
+          if(musicNoteLyricFingerprint(canonical)!==lyricExpectedFingerprint) throw new Error('music-note-lyric-concurrent-change');
+          favoriteUpdatedAtMs=Math.max(Date.now(),Number(canonical.updatedAtMs||0)+1);
+          sanitizedUpdates=sanitizeForFirestore({...sanitizedUpdates,updatedAtMs:favoriteUpdatedAtMs,
+            lyrics:{...(canonical.lyrics||{}),...(updates.lyrics||{})},
+            appliedKeywords:{...(canonical.appliedKeywords||{}),...(updates.appliedKeywords||{})}});
+          const merged={...canonical,...sanitizedUpdates,id,firestoreId:id};
+          sanitizedUpdates.searchTokens=buildFavoriteSearchTokens(merged);
+          Object.assign(syncItem,merged,{searchTokens:sanitizedUpdates.searchTokens});
+          transaction.update(favoriteRef,sanitizedUpdates);
+        })
+        : () => updateDoc(favoriteRef,sanitizedUpdates);
+      try {
       await runV1MutationBoundary({
         domain: 'musicNote',
-        operation: 'update',
-        colorCatalogChanged: Boolean(currentFavorite) && Object.keys(updates).length === 1
+        operation: isTrashRestore ? 'restore' : 'update',
+        lyricHistoryChanged: lyricExpectedFingerprint !== undefined,
+        trashCatalogChanged: isTrashMove,
+        // Only an exact, canonical-confirmed swatch edit stages a Catalog
+        // color upsert. Keep the existing 'update' RTDB operation unchanged.
+        colorCatalogChanged: Boolean(currentFavorite)
+          && Object.keys(updates).length === 1
           && Object.prototype.hasOwnProperty.call(updates, 'favoriteColorTag'),
         uid: user?.uid || currentFavorite?.uid || '',
         documentIds: [id],
         affectedCount: 1,
-        syncItem: sanitizeForFirestore({ ...(currentFavorite || {}), ...sanitizedUpdates, id, firestoreId: id }),
-      }, updateDoc(doc(db, 'favorites', id), sanitizedUpdates));
+        syncItem,
+      }, writeFavorite);
+      }catch(error:any){
+        // Only classify a definitive rejection at the canonical write boundary,
+        // not an error in later cache/publication handling. Unknown transport
+        // outcomes must remain fenced against replay.
+        const code=String(error?.code||'').replace(/^firestore\//,'');
+        canonicalWriteDefinitelyRejected=['permission-denied','unauthenticated','not-found','invalid-argument','failed-precondition','already-exists','aborted'].includes(code);
+        throw error;
+      }
       const updatedFavoriteSnapshot = sanitizeForFirestore({
         ...(currentFavorite || {}),
         ...sanitizedUpdates,
@@ -12134,17 +13069,34 @@ const toggleCycleVariantSelection = (
         favoriteKey: (currentFavorite?.favoriteKey || buildFavoriteIdentityKey({ ...(currentFavorite || {}), ...sanitizedUpdates, id })),
         searchTokens: (sanitizedUpdates.searchTokens || (currentFavorite ? buildFavoriteSearchTokens({ ...currentFavorite, ...sanitizedUpdates, id }) : undefined)),
       });
-      if (!isRemovalLikeUpdate) applyFavoriteUpdateToLocalState([id]);
+      if (isTrashMove) {
+        sanitizedUpdates = { ...sanitizedUpdates, __musicNoteTrashSync: true };
+        applyFavoriteUpdateToLocalState([id]);
+        if (user?.uid && currentFavorite) rememberRecentHeartAuthority(user.uid, currentFavorite, false, id, favoriteUpdatedAtMs, true);
+      } else if (!isRemovalLikeUpdate) {
+        if (isTrashRestore && user?.uid) {
+          forgetFavoriteDeletedTombstones(user.uid, [id]);
+          sanitizedUpdates = { ...sanitizedUpdates, __musicNoteTrashSync: false };
+          if (currentFavorite) rememberRecentHeartAuthority(user.uid, currentFavorite, true, id, favoriteUpdatedAtMs, true);
+        }
+        applyFavoriteUpdateToLocalState([id]);
+      }
       if (user?.uid) {
-        patchFavoriteCacheImmediately(user.uid, id, updates);
+        if (!isMusicNoteTrashStateMutation) patchFavoriteCacheImmediately(user.uid, id, lyricExpectedFingerprint !== undefined ? sanitizedUpdates : updates);
         // Cross-device UI sync is now carried by the bounded RTDB mutation signal.
       }
       if ('isLocked' in updates) {
         showToast(updates.isLocked ? "곡을 잠궜습니다." : "잠김이 해제되었습니다.");
-      } else {
+      } else if (!isMusicNoteTrashStateMutation) {
         showToast('수정되었습니다.');
       }
+      if(lyricExpectedFingerprint!==undefined)return sanitizedUpdates;
     } catch (error: any) {
+      // A rejected lyric transaction must not trigger legacy recovery, deletion
+      // or a write to a different favorite.
+      const markCanonicalRejection=(reported:any)=>canonicalWriteDefinitelyRejected&&!isRemovalLikeUpdate&&reported instanceof Error
+        ? Object.assign(reported,{musicNoteCanonicalWriteRejected:true}) : reported;
+      if (lyricExpectedFingerprint !== undefined) throw markCanonicalRejection(error);
       const code = String(error?.code || '');
       const message = String(error?.message || error || '');
       const looksLikeMissingOrBadLocalFavorite = code === 'not-found'
@@ -12163,7 +13115,7 @@ const toggleCycleVariantSelection = (
             const serverIds = serverMatches.map((favorite) => favorite.id);
             const localIdsToRemove = serverIds.includes(id) ? [] : [id];
             applyFavoriteUpdateToLocalState(serverIds, localIdsToRemove);
-            showToast('수정되었습니다.');
+            if (!isMusicNoteTrashStateMutation) showToast('수정되었습니다.');
             return;
           }
 
@@ -12186,8 +13138,9 @@ const toggleCycleVariantSelection = (
         favoritesStore.setFavorites(previousFavoritesSnapshot);
         if (user?.uid) writeFavoritesCache(user.uid, previousFavoritesSnapshot);
       }
-      handleFirestoreError(error, OperationType.UPDATE, 'favorites');
-      throw error;
+      try{handleFirestoreError(error, OperationType.UPDATE, 'favorites');}
+      catch(reported){throw markCanonicalRejection(reported);}
+      throw markCanonicalRejection(error);
     }
   };
 
@@ -16897,8 +17850,22 @@ ${normalizePromptForDisplay(result.prompt)}
     const snapshot = getStudioFavoriteSaveSnapshot();
     if (!snapshot) return;
 
-    setIsTogglingCurrentStudioFavorite(true);
+    // Check before UI/outbox/RTDB changes, but count only toggles that succeed.
     const favoriteToggleStartedAt = Date.now();
+    const clickIdentity = user?.uid ? (
+      buildRecentSongSyncKey(snapshot)
+        || getLiveSoridrawSongId(snapshot)
+        || String((snapshot as any).favoriteFirestoreId || (snapshot as any).id || '').trim()
+    ) : '';
+    if (user?.uid) {
+      const clickDecision = admitStudioHeartClick(user.uid, clickIdentity, favoriteToggleStartedAt, false);
+      if (!clickDecision.allowed) {
+        if (clickDecision.notify) window.alert('저장에 문제가 있다면\n관리자에게 문의하세요.');
+        return;
+      }
+    }
+
+    setIsTogglingCurrentStudioFavorite(true);
     const currentIndex = historyIndexRef.current;
     if (recentSongEditDraft && currentIndex >= 0) {
       const nextHistory = historyRef.current.map((song, index) => index === currentIndex ? snapshot : song);
@@ -16988,9 +17955,9 @@ ${normalizePromptForDisplay(result.prompt)}
         const remoteMusicNoteVersion = readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, user.uid);
         const canDeriveFirstSaveId = Boolean(
           stableBatchIdentity
-          && hasMusicNotePayloadCache(user.uid)
-          && localMusicNoteVersion > 0
           && remoteMusicNoteVersion <= localMusicNoteVersion
+          && (musicNoteFullCatalogReadyUids.has(user.uid)
+            || (hasMusicNotePayloadCache(user.uid) && localMusicNoteVersion > 0))
         );
         const batchDocumentId = canonicalFavoriteId || (
           canDeriveFirstSaveId
@@ -17012,6 +17979,8 @@ ${normalizePromptForDisplay(result.prompt)}
           } else {
           const batchedSong = normalizeFavoriteTitleFields({
             ...heartSnapshot,
+            ...(intendedFavoriteAction === 'save' && exactCanonicalFavorite && !isFavoriteSoftRemoved(exactCanonicalFavorite)
+              ? {} : intendedFavoriteAction === 'save' ? readPreservedMusicNoteMedia(user.uid, batchDocumentId) : {}),
             favoriteFirestoreId: batchDocumentId,
             musicNoteFavoriteId: batchDocumentId,
           } as SongResult) as SongResult;
@@ -17045,6 +18014,11 @@ ${normalizePromptForDisplay(result.prompt)}
                 latestGenerationBatchId: (nextHistory[0]?.appliedKeywords as any)?.generationBatchId || latestGenerationBatchId || null,
               });
             }
+            // The local heart/pending save was accepted. Rejected storage and
+            // locked-song attempts never contribute to the abuse counter.
+            recordStudioHeartAcceptedClick(user.uid, clickIdentity, favoriteToggleStartedAt);
+            // Immediate local-first feedback after the pending mutation is
+            // durably accepted; the 5-second background commit stays silent.
             showToast(intendedFavoriteAction === 'save'
               ? '뮤직노트에 저장되었습니다'
               : '저장이 해제되었습니다');
@@ -17117,8 +18091,10 @@ ${normalizePromptForDisplay(result.prompt)}
             ? (linkedFavoriteId || favoriteLinkBeforeToggle)
             : favoriteLinkBeforeToggle,
           Date.now(),
+          true,
         );
       }
+      if (user?.uid) recordStudioHeartAcceptedClick(user.uid, clickIdentity, favoriteToggleStartedAt);
 
       if (currentIndex >= 0) {
         const currentSongAfterToggle = (historyRef.current[currentIndex] || heartSnapshot) as any;
@@ -17250,6 +18226,9 @@ ${normalizePromptForDisplay(result.prompt)}
       }
     } catch (error) {
       console.warn('Studio favorite toggle failed.', error);
+      if ((error as Error)?.message === 'STUDIO_HEART_PENDING_STORAGE_BLOCKED_WITH_EXISTING') {
+        showToast('브라우저 저장 공간이 부족하여 이번 하트 변경을 저장하지 못했습니다. 이전 저장 대기는 보존했습니다.');
+      }
     } finally {
       const elapsed = Date.now() - favoriteToggleStartedAt;
       if (elapsed < 450) {

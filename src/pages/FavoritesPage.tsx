@@ -4636,12 +4636,20 @@ updates: draft.updates,
     });
   };
 
+  const noteLyricHeading = (slot: MusicNoteLyricSlot) => {
+    const { entry } = readNoteLyricView(selectedSong, slot);
+    const labels: Record<string, string> = {"ko":"한글","en":"영어","ja":"일본어","zh":"중국어","es":"스페인어","fr":"프랑스어","de":"독일어","ru":"러시아어","th":"태국어"};
+    const fallback = slot === 'korean' ? '한글' : '외국어';
+    return entry.text.trim() ? (labels[entry.lang] || '외국어') : fallback;
+  };
+
   const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
     const total = view.entries.length;
     if (total < 2) return null;
     return (
-      <div className="soridraw-lyric-history-controls mb-3 flex items-center gap-1">
+      <div className="soridraw-lyric-history-controls mb-3">
+        <div className="soridraw-lyric-history-nav flex items-center gap-1">
         <button type="button" aria-label="이전 가사" disabled={isEditing || view.index <= 0}
           onClick={() => navigateNoteLyric(slot, 'prev')}
           className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
@@ -4653,6 +4661,7 @@ updates: draft.updates,
           className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
           <ChevronRight className="h-4 w-4" />
         </button>
+        </div>
       </div>
     );
   };
@@ -10873,7 +10882,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics ko</div>
-                        <h4 className="mt-1 text-xl font-bold text-white">한글 가사</h4>
+                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricHeading('korean')} 가사</h4>
                         {!isSelectedSongReadOnly && isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en') && (
                           <div className="mt-3 space-y-2">
                             <button
@@ -10973,7 +10982,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div>
-                        <h4 className="mt-1 text-xl font-bold text-white">외국어 가사</h4>
+                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricHeading('english')} 가사</h4>
                         {!isSelectedSongReadOnly && isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en') && (
                           <div className="mt-3 space-y-2">
                             <button

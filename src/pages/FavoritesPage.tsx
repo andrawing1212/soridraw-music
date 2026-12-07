@@ -4906,7 +4906,8 @@ export default function FavoritesPage({
     noteLyricBusyRef.current=true;setNoteLyricPicker(null);
     setNoteLyricBusy({id,slot,first:!view.current.text.trim()});
     try{
-      const basis=target!=='ko'&&korean?korean:other.entry;
+      const fallbackSource = other.entry.text.trim() ? other.entry : view.entry;
+      const basis = target !== 'ko' && korean ? korean : fallbackSource;
       let text='',title=view.entry.title||view.current.title||source.title||'';
       if(requested!==undefined||!view.current.text.trim()||target!==view.current.lang){
         const bundle=await noteLyricRequest(translateTitleAndLyrics(basis.title||title,basis.text,noteLanguageLabels[target].api,'server-managed'),45000);

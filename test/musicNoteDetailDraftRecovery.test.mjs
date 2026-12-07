@@ -317,3 +317,56 @@ test('a remote lyric read that finishes during title editing waits for the edito
   assert.equal(cached.length, 1);
   assert.equal(pending.current, null);
 });
+
+test('changing the only foreign lyric uses the visible lyric as the translation source', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('  const generateNoteLyric=async');
+  const end = page.indexOf('  const startNoteLyricEdit=', start);
+  assert.ok(start >= 0 && end > start);
+  const fn = page.slice(start, end);
+  const lyrics = {};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')), { exports: lyrics, TextEncoder });
+  const song = {
+    id: 'note', koreanTitle: 'Japanese title', lyrics: { korean: 'Canonical Japanese text' },
+    appliedKeywords: { lyricLanguages: ['ja'] },
+    lyricGenerationHistoryV1: {
+      foreign: { selectedId: 'current', entries: [
+        { id: 'prior', at: 1, lang: 'ja', text: 'Visible Japanese text', title: 'Visible title' },
+        { id: 'current', at: 2, lang: 'ja', text: 'Canonical Japanese text', title: 'Japanese title' },
+      ] },
+    },
+  };
+  const exports = {};
+  const requests = [];
+  const saved = [];
+  const noop = () => {};
+  runInNewContext(transpile(fn + '\nexports.generate = generateNoteLyric;'), {
+    ...lyrics, exports, user: { uid: 'owner' }, noteLyricSelectedRef: { current: song },
+    isSelectedSongReadOnly: false, isFavoriteDetailOpening: false, isEditing: false,
+    noteLyricBusyRef: { current: false }, favoriteDetailOpenRequestRef: { current: 1 },
+    noteLyricConflictRef: { current: null }, detailDraftStorageConflictsRef: { current: new Set() },
+    detailDraftRefreshNeededRef: { current: new Set() }, draftConflictKey: (uid, id) => uid + ':' + id,
+    getFavoriteDocumentId: value => value.id, noteLyricCursorsRef: { current: { foreign: 'prior' } },
+    readNoteLyricView: (value, slot) => {
+      const current = lyrics.musicNoteLyricSlots(value)[slot];
+      const history = lyrics.readRecentLyricHistory(value.lyricGenerationHistoryV1)[current.lane];
+      return { key: current.lane, current, ...lyrics.resolveRecentLyricLocalView(history, current, slot === 'korean' ? 'prior' : undefined) };
+    },
+    noteKoreanSource: () => null, noteLyricRequest: promise => promise,
+    noteLanguageLabels: { ja: { api: 'Japanese' }, fr: { api: 'French' } },
+    translateTitleAndLyrics: async (title, text, language) => {
+      requests.push({ title, text, language });
+      return { title: 'French title', lyrics: 'French text' };
+    },
+    noteLyricEntry: (lang, text, title) => ({ id: 'fr', at: 3, lang, text, title }),
+    commitNoteLyricPatch: async (_song, patch) => { saved.push(patch); },
+    setNoteLyricPicker: noop, setNoteLyricBusy: noop, setNoteLyricCursor: noop,
+    console, showFavoriteToast: assert.fail,
+  });
+  await exports.generate('korean', 'fr');
+  assert.deepEqual(requests, [{ title: 'Visible title', text: 'Visible Japanese text', language: 'French' }]);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].lyrics.korean, 'French text');
+  assert.equal(saved[0].lyricGenerationHistoryV1.foreign.entries.length, 3);
+  assert.equal(song.lyrics.korean, 'Canonical Japanese text');
+});

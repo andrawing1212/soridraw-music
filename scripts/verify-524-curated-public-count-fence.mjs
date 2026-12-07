@@ -192,6 +192,18 @@ failRevision20261202=true;
 await assert.rejects(client20261202.manage(otherManager,false),/unavailable/);
 assert.equal(client20261202.read(),null,'unconfirmed manager cache cannot repopulate public membership');
 failRevision20261202=false;
+// A late authenticated list may not paint over a newer public snapshot either.
+revision20261202='r7'; rows20261202=[{id:'late',title:'Late',likeCount:1}];
+deferManaged=new Promise(resolve=>{releaseManaged=resolve;});
+const lateOther=client20261202.manage(otherManager,true);
+const lateRejected=assert.rejects(lateOther,/superseded/);
+await new Promise(resolve=>setImmediate(resolve));
+client20261202.write([{id:'current',title:'Current',likeCount:2}],'r8',now20261202+1);
+releaseManaged();
+await lateRejected;
+assert.equal(client20261202.read().revision,'r8');
+assert.equal(client20261202.read().items[0].id,'current');
+deferManaged=null;
 console.log('APP1554_OTHER_MANAGER_CACHE_REQUIRES_PUBLIC_REVISION_AUTHORITY=PASS');
 
 assert.doesNotMatch(source,/setInterval\(/);

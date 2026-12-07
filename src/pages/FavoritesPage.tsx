@@ -1241,6 +1241,87 @@ export default function FavoritesPage({
   const [searchQuery, setSearchQuery] = useState(readMusicNoteSearchSession);
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const musicNoteSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const [isMusicNoteSearchCollapsed, setIsMusicNoteSearchCollapsed] = useState(false);
+  // A non-empty query owns one same-URL entry, so Back clears the search first.
+  const musicNoteSearchBackArmedRef = useRef(false);
+  const musicNoteSearchBackReleaseRef = useRef(false);
+  const musicNoteSearchBackLocationRef = useRef<{ href: string; overlay?: string } | null>(null);
+  const releaseMusicNoteSearchBack = () => {
+    const entry = musicNoteSearchBackLocationRef.current;
+    const state = window.history.state;
+    if (musicNoteSearchBackArmedRef.current && entry?.href === window.location.href
+      && state?.soridrawSearchDraft === 'music-note'
+      && !state.soridrawFilterPopup && state.favoritesOverlay === entry.overlay) {
+      musicNoteSearchBackReleaseRef.current = true;
+      window.history.back();
+    }
+    musicNoteSearchBackArmedRef.current = false;
+    musicNoteSearchBackLocationRef.current = null;
+  };
+  const armMusicNoteSearchBack = () => {
+    if (musicNoteSearchBackArmedRef.current) return;
+    if (window.history.state?.soridrawSearchDraft !== 'music-note') {
+      window.history.pushState(
+        { ...window.history.state, soridrawSearchDraft: 'music-note' },
+        '', window.location.href,
+      );
+    }
+    musicNoteSearchBackArmedRef.current = true;
+    musicNoteSearchBackLocationRef.current = {
+      href: window.location.href,
+      overlay: window.history.state?.favoritesOverlay,
+    };
+  };
+  const changeMusicNoteSearch = (value: string) => {
+    setSearchQuery(value);
+    if (!value.trim()) {
+      releaseMusicNoteSearchBack();
+      return;
+    }
+    armMusicNoteSearchBack();
+  };
+  useEffect(() => {
+    const onSearchBack = (event: PopStateEvent) => {
+      if (musicNoteSearchBackReleaseRef.current) {
+        musicNoteSearchBackReleaseRef.current = false;
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (sortPopupBackArmedRef.current || !musicNoteSearchBackArmedRef.current
+        || window.history.state?.soridrawSearchDraft === 'music-note') return;
+      musicNoteSearchBackArmedRef.current = false;
+      musicNoteSearchBackLocationRef.current = null;
+      setSearchQuery('');
+      setIsMusicNoteSearchCollapsed(false);
+      setIsSearchFocused(false);
+      musicNoteSearchInputRef.current?.blur();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('popstate', onSearchBack, true);
+    return () => {
+      window.removeEventListener('popstate', onSearchBack, true);
+      releaseMusicNoteSearchBack();
+    };
+  }, []);
+  // The query itself remains the single filter authority; folding is visual only.
+  const collapseMusicNoteSearchAfterAction = () => {
+    if (!searchQuery.trim()) return;
+    if (musicNotePageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
+    setIsMusicNoteSearchCollapsed(true);
+    setIsSearchFocused(false);
+    musicNoteSearchInputRef.current?.blur();
+  };
+  const expandMusicNoteSearch = () => {
+    setIsMusicNoteSearchCollapsed(false);
+    window.requestAnimationFrame(() => musicNoteSearchInputRef.current?.focus());
+  };
+  const clearMusicNoteSearch = () => {
+    setSearchQuery('');
+    setIsMusicNoteSearchCollapsed(false);
+    setIsSearchFocused(false);
+    musicNoteSearchInputRef.current?.blur();
+    releaseMusicNoteSearchBack();
+  };
   const [serverSearchFavorites, setServerSearchFavorites] = useState<any[]>([]);
   const [isServerSearchLoading, setIsServerSearchLoading] = useState(false);
   const [isManualSyncingFavorites, setIsManualSyncingFavorites] = useState(false);
@@ -1249,9 +1330,15 @@ export default function FavoritesPage({
   const serverSearchRunIdRef = useRef(0);
   const [musicNoteViewMode, setMusicNoteViewMode] = useState<'noteSpace' | 'myNote' | 'sharedNote'>('noteSpace');
   const baseFavoriteSource = isMusicNoteSharedView ? sharedMusicNoteSongs : favorites;
-  const activeFavoriteSource = !isMusicNoteSharedView && deferredSearchQuery.trim()
-    ? mergeMusicNoteSearchSource(baseFavoriteSource, serverSearchFavorites)
-    : baseFavoriteSource;
+  const hasActiveFavoritesSearch = Boolean(deferredSearchQuery.trim());
+  // Checkbox / folder-picker state must not rebuild search result objects
+  // while the source list and the text-search mode are unchanged.
+  const activeFavoriteSource = React.useMemo(
+    () => !isMusicNoteSharedView && hasActiveFavoritesSearch
+      ? mergeMusicNoteSearchSource(baseFavoriteSource, serverSearchFavorites)
+      : baseFavoriteSource,
+    [baseFavoriteSource, serverSearchFavorites, isMusicNoteSharedView, hasActiveFavoritesSearch],
+  );
   const [creatorNameByUid, setCreatorNameByUid] = useState<Record<string, string>>({});
   const isSharedMusicNoteItem = (song: any) => Boolean(
     song?.sharedReadOnly
@@ -1324,8 +1411,10 @@ export default function FavoritesPage({
   const musicNoteFolderSuppressClickRef = useRef<string | null>(null);
   const myNoteFoldersRef = useRef<MusicNoteFolder[]>(DEFAULT_MY_NOTE_FOLDERS);
   const sharedNoteFoldersRef = useRef<MusicNoteFolder[]>(DEFAULT_SHARED_NOTE_FOLDERS);
-  const [sortBy, setSortBy] = useState<'latest' | 'oldest' | 'genre-1' | 'genre-2' | 'title-en' | 'title-ko' | 'locked-top' | 'locked-bottom'>('latest');
-  const [favoriteTrashView, setFavoriteTrashView] = useState(false);
+  const [musicNoteListFilter, setMusicNoteListFilter] = useState<
+    'all' | 'latest' | 'oldest' | 'liked' | 'locked' | 'public' | 'url' | 'trash'
+  >('all');
+  const favoriteTrashView = musicNoteListFilter === 'trash';
   const [showSortPopup, setShowSortPopup] = useState(false);
   const [visibleCount, setVisibleCountState] = useState(() => Math.max(MUSIC_NOTE_VISIBLE_BATCH_SIZE, musicNoteVisibleCountMemory));
   const setVisibleCount = (value: number | ((prev: number) => number)) => {
@@ -1337,7 +1426,8 @@ export default function FavoritesPage({
     });
   };
   const resetVisibleCount = () => setVisibleCount(MUSIC_NOTE_VISIBLE_BATCH_SIZE);
-  const sortPopupTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const sortPopupBackArmedRef = useRef(false);
+  const sortPopupBackReleaseRef = useRef(false);
   const sortPopupRef = useRef<HTMLDivElement>(null);
   const [copiedType, setCopiedType] = useState<string | null>(null);
   // Display-only cue projection; never fed back to editing, saving or generation.
@@ -1713,24 +1803,6 @@ export default function FavoritesPage({
   const favoriteDetailDraftPersistInFlightRef = useRef<Promise<void> | null>(null);
   const [favoriteDetailSaveStatus, setFavoriteDetailSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved'>('idle');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [isMusicNoteSearchCollapsed, setIsMusicNoteSearchCollapsed] = useState(false);
-  const collapseMusicNoteSearchAfterAction = () => {
-    if (!searchQuery.trim()) return;
-    if (musicNotePageRootRef.current?.dataset.soridrawResponsiveMode !== 'mobile') return;
-    setIsMusicNoteSearchCollapsed(true);
-    setIsSearchFocused(false);
-    musicNoteSearchInputRef.current?.blur();
-  };
-  const expandMusicNoteSearch = () => {
-    setIsMusicNoteSearchCollapsed(false);
-    window.requestAnimationFrame(() => musicNoteSearchInputRef.current?.focus());
-  };
-  const clearMusicNoteSearchVisual = () => {
-    setSearchQuery('');
-    setIsMusicNoteSearchCollapsed(false);
-    setIsSearchFocused(false);
-    musicNoteSearchInputRef.current?.blur();
-  };
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [isShaking, setIsShaking] = useState(false);
   const [selectedSongIds, setSelectedSongIds] = useState<string[]>([]);
@@ -5512,43 +5584,85 @@ updates: draft.updates,
     }
   };
 
-  const handleSortChange = (newSort: 'latest' | 'oldest' | 'genre' | 'title' | 'locked') => {
-    setFavoriteTrashView(false);
-    if (newSort === 'title') {
-      setSortBy(prev => prev === 'title-en' ? 'title-ko' : 'title-en');
-    } else if (newSort === 'genre') {
-      setSortBy(prev => prev === 'genre-1' ? 'genre-2' : 'genre-1');
-    } else if (newSort === 'locked') {
-      setSortBy(prev => prev === 'locked-top' ? 'locked-bottom' : 'locked-top');
-    } else {
-      setSortBy(newSort as any);
-    }
-    // Reset timer when a sort option is clicked
-    if (sortPopupTimerRef.current) clearTimeout(sortPopupTimerRef.current);
-    sortPopupTimerRef.current = setTimeout(() => setShowSortPopup(false), 5000);
+  const applyMusicNoteListFilter = (
+    mode: 'all' | 'latest' | 'oldest' | 'liked' | 'locked' | 'public' | 'url' | 'trash',
+  ) => {
+    setMusicNoteListFilter(mode);
+    if (mode === 'trash') setMusicNoteViewMode('noteSpace');
+    if (isSelectionMode) exitSelectionMode('history');
+    resetVisibleCount();
+    setShowSortPopup(false);
   };
 
   const toggleSortPopup = () => {
     if (showSortPopup) {
       setShowSortPopup(false);
-      if (sortPopupTimerRef.current) clearTimeout(sortPopupTimerRef.current);
-    } else {
-      setShowSortPopup(true);
-      if (sortPopupTimerRef.current) clearTimeout(sortPopupTimerRef.current);
-      sortPopupTimerRef.current = setTimeout(() => setShowSortPopup(false), 5000);
+      return;
     }
+    if (!sortPopupBackArmedRef.current) {
+      window.history.pushState(
+        { ...window.history.state, soridrawFilterPopup: 'music-note' },
+        '', window.location.href,
+      );
+      sortPopupBackArmedRef.current = true;
+    }
+    setShowSortPopup(true);
   };
 
-  // Close sort popup when clicking outside
+  // A filter popup uses one same-URL history entry so Android Back dismisses
+  // the popup before the search field or Music Note page history.
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (sortPopupRef.current && !sortPopupRef.current.contains(event.target as Node)) {
-        setShowSortPopup(false);
-        if (sortPopupTimerRef.current) clearTimeout(sortPopupTimerRef.current);
+    if (showSortPopup || !sortPopupBackArmedRef.current) return;
+    if (window.history.state?.soridrawFilterPopup === 'music-note') {
+      sortPopupBackReleaseRef.current = true;
+      window.history.back();
+    }
+    sortPopupBackArmedRef.current = false;
+  }, [showSortPopup]);
+  useEffect(() => {
+    const onFilterBack = (event: PopStateEvent) => {
+      if (sortPopupBackReleaseRef.current) {
+        sortPopupBackReleaseRef.current = false;
+        event.stopImmediatePropagation();
+        return;
       }
+      if (!sortPopupBackArmedRef.current
+        || window.history.state?.soridrawFilterPopup === 'music-note') return;
+      sortPopupBackArmedRef.current = false;
+      setShowSortPopup(false);
+      event.stopImmediatePropagation();
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    const onFilterEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !sortPopupBackArmedRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setShowSortPopup(false);
+    };
+    window.addEventListener('popstate', onFilterBack, true);
+    window.addEventListener('keydown', onFilterEscape, true);
+    return () => {
+      window.removeEventListener('popstate', onFilterBack, true);
+      window.removeEventListener('keydown', onFilterEscape, true);
+    };
+  }, []);
+
+  // No idle expiry; dismiss only on outside click, scroll, resize or split drag.
+  useEffect(() => {
+    const closeOutside = (event: MouseEvent) => {
+      if (sortPopupRef.current && !sortPopupRef.current.contains(event.target as Node)) setShowSortPopup(false);
+    };
+    const closeOnMove = (event: Event) => {
+      if (event.type === 'scroll' && event.target instanceof Node && sortPopupRef.current?.contains(event.target)) return;
+      setShowSortPopup(false);
+    };
+    document.addEventListener('mousedown', closeOutside);
+    window.addEventListener('scroll', closeOnMove, true);
+    window.addEventListener('resize', closeOnMove);
+    return () => {
+      document.removeEventListener('mousedown', closeOutside);
+      window.removeEventListener('scroll', closeOnMove, true);
+      window.removeEventListener('resize', closeOnMove);
+    };
   }, []);
 
   // SORIDRAW_596: detail copy/edit uses the same visible text.
@@ -7370,13 +7484,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     const matchesTrashState = favoriteTrashView
       ? musicNoteViewMode === 'noteSpace' && isTrashed
       : !isTrashed;
+    const matchesListFilter = musicNoteListFilter === 'liked' ? isMusicNoteCardLiked(song)
+      : musicNoteListFilter === 'locked' ? isMusicNoteCardLocked(song)
+      : musicNoteListFilter === 'public'
+        ? (explorePublicationStateBySongId[getFavoriteDocumentId(song)]?.status === 'public'
+          || (!explorePublicationStateBySongId[getFavoriteDocumentId(song)] && song?.isPublic === true))
+      : musicNoteListFilter === 'url' ? Boolean(getFavoriteSunoShareUrl(song))
+      : true;
     const isSharedNoteOnly = isSharedMusicNoteItem(song);
     const matchesFolder = musicNoteViewMode === 'noteSpace'
       ? !isSharedNoteOnly
       : musicNoteViewMode === 'myNote'
         ? !isSharedNoteOnly && getMyNoteFolderIdsFromSong(song).includes(selectedMyNoteFolderId)
         : isSharedNoteOnly && getMusicNoteFolderIdFromSong(song, 'sharedNote') === selectedSharedNoteFolderId;
-    return matchesColor && matchesTrashState && matchesFolder;
+    return matchesColor && matchesTrashState && matchesFolder && matchesListFilter;
   };
 
   const localSearchMatchCount = baseFavoriteSource.filter(song => {
@@ -7436,52 +7557,16 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
   const filteredFavorites = dedupedFilteredFavorites.sort((a, b) => {
     if (isMusicNoteSharedView) return 0;
 
-    const isKorean = (text: string) => /[ㄱ-ㅎ|ㅏ-ㅣ|가-힣]/.test(text);
     const compareId = String(a.firestoreId || a.id || '').localeCompare(String(b.firestoreId || b.id || ''));
     const compareCreatedAt = getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
-
-    switch (sortBy) {
-      case 'latest':
-        return compareCreatedAt || compareId;
-      case 'oldest':
-        return -compareCreatedAt || compareId;
-      case 'genre-1':
-        return (getDisplaySubGenre(a) || '').localeCompare(getDisplaySubGenre(b) || '');
-      case 'genre-2': {
-        const aG = a.appliedKeywords.genre[1] || a.appliedKeywords.genre[0] || '';
-        const bG = b.appliedKeywords.genre[1] || b.appliedKeywords.genre[0] || '';
-        return aG.localeCompare(bG);
-      }
-      case 'title-en': {
-        const aT = (a.englishTitle || a.title || '').toLowerCase();
-        const bT = (b.englishTitle || b.title || '').toLowerCase();
-        return aT.localeCompare(bT);
-      }
-      case 'title-ko': {
-        const aT = a.koreanTitle || a.title || '';
-        const bT = b.koreanTitle || b.title || '';
-        const aIsKo = isKorean(aT);
-        const bIsKo = isKorean(bT);
-        if (aIsKo && !bIsKo) return -1;
-        if (!aIsKo && bIsKo) return 1;
-        return aT.localeCompare(bT);
-      }
-      case 'locked-top':
-        if (isMusicNoteCardLocked(a) !== isMusicNoteCardLocked(b)) return isMusicNoteCardLocked(a) ? -1 : 1;
-        return getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
-      case 'locked-bottom':
-        if (isMusicNoteCardLocked(a) !== isMusicNoteCardLocked(b)) return isMusicNoteCardLocked(a) ? 1 : -1;
-        return getTimestampMs(b.createdAtMs || b.createdAt) - getTimestampMs(a.createdAtMs || a.createdAt);
-      default:
-        return 0;
-    }
+    return (musicNoteListFilter === 'oldest' ? -compareCreatedAt : compareCreatedAt) || compareId;
   });
 
   const canShowCachedMusicNoteMore = visibleCount < filteredFavorites.length;
   // 1036: Music Note mirrors Library full-catalog behavior. More is local-only.
   const shouldShowMusicNoteMoreButton = canShowCachedMusicNoteMore;
 
-  const musicNoteFilterCount = (sortBy !== 'latest' ? 1 : 0) + (favoriteTrashView ? 1 : 0);
+  const musicNoteFilterCount = musicNoteListFilter === 'all' ? 0 : 1;
 
   const musicNoteTabs = [
     { id: 'noteSpace' as const, label: '노트 스페이스', description: '내가 저장한 전체 뮤직노트입니다.' },
@@ -8374,7 +8459,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               type="button"
               onClick={() => {
                 setMusicNoteViewMode(tab.id);
-                setFavoriteTrashView(false);
+
+                setMusicNoteListFilter((current) => current === 'trash' ? 'all' : current);
                 resetVisibleCount();
                 exitSelectionMode('ui');
               }}
@@ -8405,7 +8491,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           data-soridraw-search-folded={isMusicNoteSearchCollapsed && Boolean(searchQuery.trim()) ? 'true' : 'false'}
           onClickCapture={(event) => {
             const target = event.target as HTMLElement;
-            if (!target.closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) collapseMusicNoteSearchAfterAction();
+            if (!target.closest('.soridraw-responsive-search-slot, .soridraw-compact-search-controls')) {
+              collapseMusicNoteSearchAfterAction();
+            }
           }}
         >
           <div className={cn(
@@ -8421,15 +8509,29 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               ref={musicNoteSearchInputRef}
               type="text"
               value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); setIsMusicNoteSearchCollapsed(false); }}
+              onChange={(e) => changeMusicNoteSearch(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  clearMusicNoteSearch();
+                  return;
+                }
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  runFavoriteServerSearch();
+                  void runFavoriteServerSearch();
+                  collapseMusicNoteSearchAfterAction();
                 }
               }}
-              onFocus={() => { setIsMusicNoteSearchCollapsed(false); setIsSearchFocused(true); }}
-              onBlur={() => setIsSearchFocused(false)}
+              onFocus={() => {
+                setIsMusicNoteSearchCollapsed(false);
+                setIsSearchFocused(true);
+              }}
+              onBlur={(event) => {
+                setIsSearchFocused(false);
+                if (!event.currentTarget.value.trim()) releaseMusicNoteSearchBack();
+              }}
               className={cn(
                 "soridraw-responsive-search-input w-full h-[46px] bg-white/[0.145] border border-white/[0.14] rounded-2xl pl-12 text-sm text-[var(--text-primary)] focus:outline-none focus:bg-white/[0.17] focus:border-[#FF7A72]/50 transition-all",
                 (isSearchFocused || searchQuery) ? "pr-11" : "pr-4",
@@ -8439,10 +8541,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               <button
                 type="button"
                 className="soridraw-responsive-search-clear absolute right-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.07] hover:text-[#FF9A94]"
-                aria-label="검색어 지우기"
+                aria-label="검색 취소"
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={(event) => {
-                  clearMusicNoteSearchVisual();
+                  clearMusicNoteSearch();
                   event.currentTarget.blur();
                 }}
               >
@@ -8458,8 +8560,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           </div>
           {isMusicNoteSearchCollapsed && Boolean(searchQuery.trim()) && (
             <div className="soridraw-compact-search-controls hidden" role="group" aria-label="검색 제어">
-              <button type="button" aria-label="검색창 펼치기" onClick={expandMusicNoteSearch}><Search className="h-4 w-4" /></button>
-              <button type="button" aria-label="검색어 지우기" onClick={clearMusicNoteSearchVisual}><X className="h-4 w-4" /></button>
+              <button type="button" aria-label="검색창 펼치기" onClick={expandMusicNoteSearch}>
+                <Search className="h-4 w-4" />
+              </button>
+              <button type="button" aria-label="검색어 지우기" onClick={clearMusicNoteSearch}>
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
 
@@ -8507,52 +8613,48 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               {showSortPopup && (
                 <motion.div
                   data-floating-menu="true"
-                  initial={{ opacity: 1, y: 0 }}
+                  initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0 }}
+                  exit={{ opacity: 0, y: 4 }}
+                  transition={{ duration: 0.15, ease: "easeOut" }}
                   className="soridraw-menu-filter-popup absolute right-0 top-[52px] z-[120] w-[210px] max-h-[70vh] overflow-y-auto rounded-2xl bg-[#1d1d1f] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.48)]"
                   onClick={(event) => event.stopPropagation()}
                 >
-                  {(['latest', 'oldest', 'genre', 'title', 'locked'] as const).map((mode) => {
-                    const active =
-                      (mode === 'latest' && sortBy === 'latest') ||
-                      (mode === 'oldest' && sortBy === 'oldest') ||
-                      (mode === 'genre' && sortBy.startsWith('genre')) ||
-                      (mode === 'title' && sortBy.startsWith('title')) ||
-                      (mode === 'locked' && sortBy.startsWith('locked'));
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => { handleSortChange(mode); setShowSortPopup(false); }}
-                        className={cn(
-                          "flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all",
-                          active ? "bg-[#FF7A72]/16 text-[#FFC1BC]" : "text-white/66 hover:bg-white/[0.06] hover:text-white"
-                        )}
-                      >
-                        <span>{mode === 'latest' ? '최신' : mode === 'oldest' ? '오래된' : mode === 'genre' ? '장르' : mode === 'title' ? '제목' : '잠금'}</span>
-                        {active && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    );
-                  })}
+                  {([
+                    { value: 'all', label: '전체' },
+                    { value: 'latest', label: '최신' },
+                    { value: 'oldest', label: '오래된' },
+                    { value: 'liked', label: '좋아요' },
+                    { value: 'locked', label: '잠금' },
+                    { value: 'public', label: '공개' },
+                    { value: 'url', label: 'URL 등록' },
+                  ] as const).map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={musicNoteListFilter === option.value}
+                      onClick={() => applyMusicNoteListFilter(option.value)}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all",
+                        musicNoteListFilter === option.value ? "bg-[#FF7A72]/16 text-[#FFC1BC]" : "text-white/66 hover:bg-white/[0.06] hover:text-white"
+                      )}
+                    >
+                      <span>{option.label}</span>
+                      {musicNoteListFilter === option.value && <Check className="h-3.5 w-3.5" />}
+                    </button>
+                  ))}
                   <div className="my-1 h-px bg-white/[0.07]" />
                   <button
                     type="button"
-                    onClick={() => {
-                      setMusicNoteViewMode('noteSpace');
-                      setFavoriteTrashView((prev) => !prev);
-                      resetVisibleCount();
-                      exitSelectionMode('ui');
-                      setShowSortPopup(false);
-                    }}
+                    aria-pressed={musicNoteListFilter === 'trash'}
+                    onClick={() => applyMusicNoteListFilter('trash')}
                     className={cn(
                       "flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-all",
-                      favoriteTrashView ? "bg-[#FF7A72]/16 text-[#FFC1BC]" : "text-white/66 hover:bg-white/[0.06] hover:text-white"
+                      musicNoteListFilter === 'trash' ? "bg-[#FF7A72]/16 text-[#FFC1BC]" : "text-white/66 hover:bg-white/[0.06] hover:text-white"
                     )}
                   >
                     <span>휴지통</span>
-                    {favoriteTrashView && <Check className="h-3.5 w-3.5" />}
+                    {musicNoteListFilter === 'trash' && <Check className="h-3.5 w-3.5" />}
                   </button>
                 </motion.div>
               )}

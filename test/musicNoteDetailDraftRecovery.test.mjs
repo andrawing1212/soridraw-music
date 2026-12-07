@@ -119,3 +119,27 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   assert.equal(writes.length, 1, 'must not replay the original draft after the recovered patch settles');
   assert.equal(await drafts.readMusicNoteDetailDraft(user.uid, song.id), null);
 });
+
+test('list refresh cannot turn hydrated detail back into a catalog summary', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('    setSelectedSong((prev: any) => {\n      if (!prev || prev.id !== latestSong.id) return prev;');
+  assert.notEqual(start, -1);
+  const end = page.indexOf('\n    });', start);
+  assert.notEqual(end, -1);
+  const updater = page.slice(start, end + '\n    });'.length);
+  const apply = (prev, latestSong) => {
+    let result;
+    runInNewContext(transpile(updater), {
+      latestSong,
+      favoriteDetailPendingPatchRef: { current: null },
+      setSelectedSong: update => { result = update(prev); },
+    });
+    return result;
+  };
+  const summary = { id: 'note', __catalogSummary: true, prompt: '' };
+  const hydrated = { id: 'note', __catalogSummary: false, prompt: 'original' };
+  assert.equal(apply(hydrated, summary).__catalogSummary, false);
+  assert.equal(apply(hydrated, summary).prompt, 'original');
+  assert.equal(apply(summary, summary).__catalogSummary, true);
+  assert.equal(apply(summary, hydrated).__catalogSummary, false);
+});

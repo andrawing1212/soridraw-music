@@ -4034,6 +4034,8 @@ updates: draft.updates,
       const merged = {
         ...prev,
         ...latestSong,
+        // A compact list row cannot revoke a successfully hydrated detail.
+        __catalogSummary: catalogSummary ? prev.__catalogSummary : latestSong.__catalogSummary,
         // Catalog rows intentionally omit large detail fields. Never let a list refresh
         // replace an already hydrated editor value with an absent/empty summary value.
         prompt: catalogSummary ? prev.prompt : (latestSong.prompt ?? prev.prompt),

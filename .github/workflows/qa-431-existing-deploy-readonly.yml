@@ -1,0 +1,113 @@
+name: QA 431 existing deploy identity read-only
+on:
+  push:
+    branches: [prep/431-production-isolated]
+    paths: ['.github/workflows/qa-431-existing-deploy-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  readonly:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/prep/431-production-isolated'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 019bfc7efdbcf42803ed469b8328b8fd7578bf1e
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/431-production-archive.mjs
+            scripts/431-production-archive-pin.json
+            scripts/431-production-release-preflight.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        id: auth
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email
+      - name: Inspect only permissions and fixed metadata
+        env:
+          DEPLOY_READ_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          node --input-type=module <<'READ_ONLY_431'
+          import {archivePin, sha256, target} from './scripts/431-production-archive.mjs';
+          import {
+            buildPolicyUrls, bucket, cloud, deployPrincipal, functionsUrl, object, parent, runUrl, verifyIdentity,
+          } from './scripts/431-production-release-preflight.mjs';
+
+          const read = cloud.bind(null, process.env.DEPLOY_READ_TOKEN);
+          await verifyIdentity(read, deployPrincipal);
+          console.log('EXACT_EXISTING_DEPLOY_PRINCIPAL PASS');
+
+          async function probe(label, fn) {
+            try {
+              console.log(label + ' ' + ((await fn()) ?? 'PASS'));
+            } catch (error) {
+              console.log(label + ' UNAVAILABLE ' + error.message);
+            }
+          }
+          const urls = buildPolicyUrls;
+          const policy = {body: {options: {requestedPolicyVersion: 3}}};
+          const generation = '1796690260528732';
+          const storage = 'https://storage.googleapis.com/storage/v1/b/' + bucket + '/o/' + encodeURIComponent(object);
+          const candidate = 'publicationRelease431Candidate';
+          const candidateRun = runUrl.replace(/\/[^/]+$/, '/' + candidate.toLowerCase());
+          const api = 'https://cloudfunctions.googleapis.com/v2/';
+          const operations = api + parent + '/operations';
+          const check = [
+            ['PROJECT_METADATA', async () => { await read(urls.project); }],
+            ['PROJECT_IAM_POLICY', async () => { await read(urls.projectIam, policy); }],
+            ['PROJECT_DENY_POLICY_LIST', async () => { await read(urls.deny); }],
+            ['PROJECT_ACCESS_BOUNDARY_LIST', async () => { await read(urls.boundaries); }],
+            ['BUILD_ACCOUNT_METADATA', async () => { await read(urls.account); }],
+            ['ARTIFACT_REPOSITORY_METADATA', async () => { await read(urls.repository); }],
+            ['SOURCE_BUCKET_METADATA', async () => { await read(urls.bucket); }],
+            ['SOURCE_BUCKET_IAM', async () => { await read(urls.bucketIam); }],
+            ['RUNTIME_SECRET_IAM', async () => { await read(urls.secretIam); }],
+            ...['editor', 'cloudfunctions.serviceAgent', 'storage.legacyObjectOwner', 'secretmanager.secretAccessor'].map(role =>
+              ['IAM_ROLE_' + role, async () => { await read('https://iam.googleapis.com/v1/roles/' + role); }]),
+            ['PINNED_GENERATION_METADATA', async () => {
+              const meta = await read(storage + '?' + new URLSearchParams({generation}));
+              if (meta.bucket !== bucket || meta.name !== object || meta.generation !== generation ||
+                  meta.size !== String(archivePin.size)) throw Error('Pinned metadata mismatch');
+            }],
+            ['PINNED_GENERATION_BYTES', async () => {
+              const bytes = await read(storage + '?' + new URLSearchParams({alt:'media', generation}), {binary:true});
+              if (bytes.length !== archivePin.size || sha256(bytes) !== archivePin.sha256) throw Error('Pinned bytes mismatch');
+            }],
+            ['FUNCTION_EXISTING_CANDIDATE_GET', async () => {
+              const fn = await read(functionsUrl + '/' + candidate);
+              if (fn.name !== parent + '/functions/' + candidate || fn.state !== 'ACTIVE') throw Error('Unexpected Candidate metadata');
+            }],
+            ['FUNCTION_EXACT_TARGET_GET', async () =>
+              await read(functionsUrl + '/' + target, {notFound:true}) === null ? 'HTTP_404_TARGET_ABSENT' : 'HTTP_200_TARGET_PRESENT'],
+            ['RUN_EXISTING_CANDIDATE_GET', async () => { await read(candidateRun); }],
+            ['RUN_EXISTING_CANDIDATE_GET_IAM', async () => { await read(candidateRun + ':getIamPolicy'); }],
+            ['RUN_EXACT_TARGET_GET', async () =>
+              await read(runUrl, {notFound:true}) === null ? 'HTTP_404_TARGET_ABSENT' : 'HTTP_200_TARGET_PRESENT'],
+            ['FUNCTIONS_OPERATION_GET_PERMISSION', async () => {
+              const perm = 'cloudfunctions.operations.get';
+              const result = await read('https://cloudresourcemanager.googleapis.com/v1/projects/soridraw-app-866a5:testIamPermissions',
+                {body:{permissions:[perm]}});
+              return result.permissions?.includes(perm) ? 'GRANTED' : 'NOT_RETURNED';
+            }],
+            ['FUNCTIONS_OPERATION_LIST_AND_GET', async () => {
+              const result = await read(operations + '?pageSize=100');
+              const found = result.operations?.find(op => (op.metadata?.target === parent + '/functions/' + candidate ||
+                op.metadata?.target === parent + '/functions/' + target) &&
+                op.name?.startsWith(parent + '/operations/') && /^[a-zA-Z0-9_-]+$/.test(op.name.split('/').at(-1)));
+              if (!found) return 'LIST_PASS_NO_SCOPED_OPERATION_FOUND';
+              const operation = await read(api + found.name);
+              if (operation.name !== found.name) throw Error('Operation identity mismatch');
+              return 'LIST_PASS_SCOPED_GET_PASS';
+            }],
+          ];
+          await Promise.all(check.map(([label, fn]) => probe(label, fn)));
+          console.log('431_READ_ONLY_PROBES_FINISHED');
+          READ_ONLY_431

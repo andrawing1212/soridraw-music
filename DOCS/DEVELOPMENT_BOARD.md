@@ -20,7 +20,7 @@ GPT LEAD와 Claude LEAD는 동등한 공동 총괄이며 GPT팀(GPT/Codex)과 Cl
 | REVIEW | 구현자와 분리된 독립 리뷰·검증 | LEAD가 후보별 지정; 기존 리뷰 활용 |
 | SERVER | 공통 백엔드·보안·비용·서버 연결 | 필요시 LEAD가 배정; 기존 승인 범위 준수 |
 
-역할은 고정 직책이 아니라 작업 책임을 구분하는 ID다. GPT·Claude Code·Codex 등 어떤 적합한 에이전트도 맡거나 교대할 수 있다. 하나의 에이전트가 여러 역할을 맡을 수 있으나 자기 구현을 독립 리뷰했다고 보고하지 않는다. 현재 app396은 GPT LEAD 총괄, GPT LIBRARY/STUDIO/EXPLORE 및 Codex NOTE 담당으로 확정. Claude 팀은 서버 원본 일원화 읽기 전용 조사 및 활성 기능 종료 체크리스트를 인계받도록 #1592/#1575에 요청된 상태다. 실제 세션 실행·인수 확인은 미확인이다. 디렉터는 제품 방향과 승인 정책에 따른 최종 결정만 담당한다.
+역할은 고정 직책이 아니라 작업 책임을 구분하는 ID다. GPT·Claude Code·Codex 등 어떤 적합한 에이전트도 맡거나 교대할 수 있다. 하나의 에이전트가 여러 역할을 맡을 수 있으나 자기 구현을 독립 리뷰했다고 보고하지 않는다. 현재 app396은 GPT LEAD 총괄, GPT LIBRARY/STUDIO/EXPLORE 및 Codex NOTE 담당으로 확정. Claude 팀은 #1709 댓글 7523749227, #1592 댓글 7523808523, #1575 댓글 7523832373으로 검토·조사·체크리스트를 완료했다. 디렉터가 확인한 사용량 소진으로 GPT LEAD가 미완료 작업을 인수한다. 현재 main 병합·배포 조율의 단일 실행 담당은 GPT LEAD다. 디렉터는 제품 방향과 승인 정책에 따른 최종 결정만 담당한다.
 
 ## 2. 채팅방 시작·재개
 
@@ -54,7 +54,7 @@ GPT LEAD와 Claude LEAD는 동등한 공동 총괄이며 GPT팀(GPT/Codex)과 Cl
 | 역할 | 우선 작업 및 파일 경계 | 상태 확인 위치 |
 |---|---|---|
 | GPT LEAD | 공통 통합·교차 리뷰·배포 조율, 기존 서버 전환 HOLD 보호 | #1575 / #1592 |
-| Claude LEAD / SERVER | 라이브 Functions·RTDB Rules·Explore/Media Worker 원본 누락 및 provenance 읽기 전용 조사, 활성 기능 종료 체크리스트. 기존 서버 후보 파일 수정 금지. 인수 미확인 | #1592 댓글 7523506905 / #1575 댓글 7523505762 |
+| GPT LEAD / SERVER (Claude 인수) | S-A 기존 배포 경로 가드 및 원본 보전, S-B~D 라이브 provenance 확인 후 파일 경계 합의. 431/416/448 기존 후보 침범 금지. Claude 사용량 소진 | #1592 댓글 7523808523 / #1575 댓글 7523832373 |
 | GPT LIBRARY | #1602 잔여 Library 기능, #1647/#1650 및 #1707 PASS 재사용 | #1602 |
 | Codex NOTE | #1681 Draft, #1601/#1659. ExplorePage 및 explorePublicationService 포함 7파일의 소유권 유지, 서버 ACK 전 운영 활성화 금지 | #1681 / #1601 |
 | GPT STUDIO | #1603 잔여 Studio 기능, #1639/#1660/#1707 재사용, 30초 저장하트 및 handoff OFF 유지 | #1603 |

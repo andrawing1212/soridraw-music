@@ -1,7 +1,7 @@
 ## CURRENT — app396 / GPT·Claude 공동 개발 기준 (2026-12-09 KST)
 
 - 확인 기준 main `fe0dff29710bed86667ee13796d1f28e20dc7a32`, PREVIEW `971b666f078a310b79971da518b18a4fde4d26af`. 마지막 확인된 정식 Hosting app396, #1708 / [Actions #47907952119](https://github.com/andrawing1212/soridraw-music/actions/runs/47907952119) SUCCESS, 두 정식 호스트 전체 파일 byte 비교 PASS, 복구 version `fa0d64f15a1c1856`. 로그인 실사용은 미완료. 이전 CURRENT 블록은 과거 기록이다. 이번 문서 변경 자체는 새 앱 배포가 아니다.
-- 디렉터 확정: GPT LEAD와 Claude LEAD 동등 공동 총괄, GPT/Codex와 Claude/Claude Code 양팀 공동 개발. [#1575 운영 결정](https://github.com/andrawing1212/soridraw-music/issues/1575#issuecomment-7523505762), [#1592 인계](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7523506905). Claude 인수/실행은 미확인. 기존 기능 담당은 유지한다.
+- 디렉터 확정: GPT LEAD와 Claude LEAD 동등 공동 총괄, GPT/Codex와 Claude/Claude Code 양팀 공동 개발. [#1575 운영 결정](https://github.com/andrawing1212/soridraw-music/issues/1575#issuecomment-7523505762), [#1592 인계](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7523506905). Claude 검토·읽기 전용 조사·체크리스트는 #1709 댓글 7523749227, #1592 댓글 7523808523, #1575 댓글 7523832373에 저장됐다. 사용량 소진 후 GPT LEAD가 미완료 범위를 인수하며 기존 기능 담당은 유지한다.
 - 활성 기능 이전(#1601~1604, NOTE #1681 Draft)과 운영 서버 원본·복구 근거 일원화(#1592)를 병렬 추진한다. Stage416 개인 창/420 cutover 및 알림 계정 동기화 OFF는 이전 필수 활성 기능으로 간주하지 않되 운영 의존성·복구 필요 여부는 별도 판정한다. 416/448 공개 반영 등 활성 기능 의존성은 별도 확인한다.
 - #1592 운영 전환 HOLD 유지: 431 Production ACTIVE 기존 증거, 정상 ACK 미확인; 416/448 Production 수신/설정 및 103 writer fence/drain/receipt 미입증. 승인 범위 밖 실행은 운영 증거에서 제외한다. 기존 PASS 재사용. TEST 공유 자원 쓰기 금지, PREVIEW 폐지 별도 승인.
 - 현재 역할과 작업 위치는 DEVELOPMENT_BOARD.md 및 각 Issue 최신 댓글을 따른다. 실제 서버·권한·데이터 변경 및 배포는 이번 공동 운영 문서 작업 범위가 아니다.

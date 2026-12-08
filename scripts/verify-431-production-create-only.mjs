@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {archivePin, pinnedArchive, sha256, target} from './431-production-archive.mjs';
 import {createPlan, createUrl, submitCreate, verifyApproval} from './431-production-create-only.mjs';
 import {
-  accountResource, auditPrincipal, bucket, deployPrincipal, functionsUrl, parent, release, repository, runUrl,
+  accountResource, auditPrincipal, bucket, buildPolicyUrls, deployPrincipal, functionsUrl, parent, project, release, repository, runUrl,
 } from './431-production-release-preflight.mjs';
 
 const [stage, archive] = process.argv.slice(2);
@@ -46,7 +46,30 @@ const deployRequest = async (url, {body} = {}) => {
 };
 const auditRequest = async (url, options) => {
   if (url.endsWith('/userinfo')) return {email: auditPrincipal, email_verified: true};
-  if (url.endsWith('iam:troubleshoot')) return {overallAccessState: buildDenied ? 'UNKNOWN_INFO' : 'CAN_ACCESS'};
+  const allow = (role, ...members) => ({role, members});
+  const builder = 'serviceAccount:' + release.runtimeServiceAccount;
+  if (url === buildPolicyUrls.project) return {name: 'projects/91309780603', projectId: project, state: 'ACTIVE'};
+  if (url === buildPolicyUrls.deny) return buildDenied ? {policies: [{}]} : {};
+  if (url === buildPolicyUrls.boundaries) return {};
+  if (url === buildPolicyUrls.projectIam) return {bindings: [
+    allow('roles/editor', builder),
+    allow('roles/cloudfunctions.serviceAgent', 'serviceAccount:service-91309780603@gcf-admin-robot.iam.gserviceaccount.com'),
+  ]};
+  if (url === buildPolicyUrls.account) return {email: release.runtimeServiceAccount, projectId: project};
+  if (url === buildPolicyUrls.repository) return {name: repository, format: 'DOCKER', mode: 'STANDARD_REPOSITORY'};
+  if (url === buildPolicyUrls.bucket) return {
+    projectNumber: '91309780603', location: 'ASIA-NORTHEAST3',
+    iamConfiguration: {uniformBucketLevelAccess: {enabled: true}},
+  };
+  if (url === buildPolicyUrls.bucketIam) return {bindings: [
+    allow('roles/storage.legacyObjectOwner', 'projectEditor:' + project),
+  ]};
+  if (url === buildPolicyUrls.secretIam) return {bindings: [allow('roles/secretmanager.secretAccessor', builder)]};
+  if (url.startsWith('https://iam.googleapis.com/v1/roles/')) return {includedPermissions: [
+    'artifactregistry.repositories.downloadArtifacts', 'artifactregistry.repositories.uploadArtifacts',
+    'logging.logEntries.create', 'storage.objects.get', 'storage.objects.create',
+    'cloudbuild.builds.create', 'secretmanager.versions.access',
+  ]};
   if (url === runUrl) return runExists ? {} : null;
   if (url.startsWith(functionsUrl + '?')) {
     const name = inventoryHasTarget ? release.target : candidateName;

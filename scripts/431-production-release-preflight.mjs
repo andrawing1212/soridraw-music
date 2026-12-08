@@ -114,34 +114,98 @@ async function runChecks(checks, report) {
   return results.every(result => result.status === 'fulfilled');
 }
 
+export const buildPolicyUrls = {
+  project: 'https://cloudresourcemanager.googleapis.com/v3/projects/' + project,
+  account: 'https://iam.googleapis.com/v1/' + accountResource,
+  projectIam: 'https://cloudresourcemanager.googleapis.com/v1/projects/' + project + ':getIamPolicy',
+  deny: 'https://iam.googleapis.com/v2/policies/cloudresourcemanager.googleapis.com%2Fprojects%2F' + project + '/denypolicies',
+  boundaries: 'https://iam.googleapis.com/v3/projects/91309780603/locations/global/policyBindings:searchTargetPolicyBindings?' +
+    new URLSearchParams({target: '//cloudresourcemanager.googleapis.com/projects/91309780603'}),
+  bucket: 'https://storage.googleapis.com/storage/v1/b/' + bucket +
+    '?fields=projectNumber,location,iamConfiguration(uniformBucketLevelAccess(enabled)),ipFilter,encryption',
+  bucketIam: 'https://storage.googleapis.com/storage/v1/b/' + bucket + '/iam?optionsRequestedPolicyVersion=3',
+  repository: 'https://artifactregistry.googleapis.com/v1/' + repository,
+  secretIam: 'https://secretmanager.googleapis.com/v1/projects/' + project + '/secrets/' +
+    secret + ':getIamPolicy?options.requestedPolicyVersion=3',
+};
+const roleUrl = 'https://iam.googleapis.com/v1/';
+const buildMember = 'serviceAccount:' + serviceAccount;
+const functionsAgent = 'serviceAccount:service-91309780603@gcf-admin-robot.iam.gserviceaccount.com';
+
+function expectBinding(policy, role, member) {
+  if (!policy.bindings?.some(binding => binding.role === role && !binding.condition && binding.members?.includes(member))) {
+    throw Error('Missing unconditional ' + role + ' binding for ' + member);
+  }
+}
+
+async function expectRolePermissions(request, role, permissions) {
+  const metadata = await request(roleUrl + role);
+  const missing = permissions.filter(permission => !metadata.includedPermissions?.includes(permission));
+  if (missing.length) throw Error(role + ' is missing ' + missing.join(', '));
+}
+
 export async function checkBuild(request, report = console.log) {
   await verifyIdentity(request, auditPrincipal);
-  const projectResource = '//cloudresourcemanager.googleapis.com/projects/91309780603';
-  const gcs = '//storage.googleapis.com/projects/_/buckets/' + bucket;
-  const checks = [
-    ['storage.objects.get', gcs, object],
-    ['storage.objects.get', gcs, target + '/function-source.zip'],
-    ['artifactregistry.repositories.downloadArtifacts', '//artifactregistry.googleapis.com/' + repository],
-    ['artifactregistry.repositories.uploadArtifacts', '//artifactregistry.googleapis.com/' + repository],
-    ['logging.logEntries.create', projectResource],
-    ['secretmanager.versions.access', '//secretmanager.googleapis.com/projects/91309780603/secrets/' + secret],
-  ];
-  return runChecks(checks.map(([permission, fullResourceName, objectName]) => [
-    permission + (objectName ? ' ' + objectName : ''),
-    async () => {
-      const accessTuple = {principal: serviceAccount, fullResourceName, permission};
-      if (objectName) accessTuple.conditionContext = {
-        resource: {
-          service: 'storage.googleapis.com',
-          type: 'storage.googleapis.com/Object',
-          name: 'projects/_/buckets/' + bucket + '/objects/' + objectName,
-        },
-      };
-      const result = await request('https://policytroubleshooter.googleapis.com/v3/iam:troubleshoot',
-        {body: {accessTuple}});
-      if (result.overallAccessState !== 'CAN_ACCESS') throw Error('Access ' + (result.overallAccessState ?? 'unknown'));
-    },
-  ]), report);
+  // Policy Troubleshooter is disabled on the existing projects. Verify the
+  // complete policy path for this pinned standalone project and fail on drift.
+  const urls = buildPolicyUrls;
+  return runChecks([
+    ['Build project inheritance, deny and access boundaries', async () => {
+      const [metadata, deny, boundaries] = await Promise.all([
+        request(urls.project), request(urls.deny), request(urls.boundaries),
+      ]);
+      if (metadata.name !== 'projects/91309780603' || metadata.projectId !== project ||
+          metadata.state !== 'ACTIVE' || metadata.parent ||
+          deny.nextPageToken || deny.policies?.length ||
+          boundaries.nextPageToken || boundaries.policyBindings?.length) {
+        throw Error('Build project topology or restrictive policies changed');
+      }
+    }],
+    ['Build image pull/push, Logging and Functions service agent', async () => {
+      const [policy, imageRepo, account] = await Promise.all([
+        request(urls.projectIam, {body: {options: {requestedPolicyVersion: 3}}}),
+        request(urls.repository), request(urls.account),
+      ]);
+      if (account.email !== serviceAccount || account.projectId !== project || account.disabled === true) {
+        throw Error('Expected enabled build and runtime service account');
+      }
+      if (policy.bindings?.some(binding => binding.members?.some(member =>
+        member === 'allUsers' || member === 'allAuthenticatedUsers'))) {
+        throw Error('Public IAM grant in the target project requires separate review');
+      }
+      if (imageRepo.name !== repository || imageRepo.format !== 'DOCKER' ||
+          imageRepo.mode !== 'STANDARD_REPOSITORY' || imageRepo.kmsKeyName) {
+        throw Error('Build image repository configuration drift');
+      }
+      expectBinding(policy, 'roles/editor', buildMember);
+      expectBinding(policy, 'roles/cloudfunctions.serviceAgent', functionsAgent);
+      await Promise.all([
+        expectRolePermissions(request, 'roles/editor', [
+          'artifactregistry.repositories.downloadArtifacts', 'artifactregistry.repositories.uploadArtifacts', 'logging.logEntries.create',
+        ]),
+        expectRolePermissions(request, 'roles/cloudfunctions.serviceAgent', [
+          'storage.objects.get', 'storage.objects.create', 'cloudbuild.builds.create',
+        ]),
+      ]);
+    }],
+    ['Build source object access', async () => {
+      const [metadata, policy] = await Promise.all([request(urls.bucket), request(urls.bucketIam)]);
+      if (metadata.projectNumber !== '91309780603' || metadata.location !== 'ASIA-NORTHEAST3' ||
+          metadata.iamConfiguration?.uniformBucketLevelAccess?.enabled !== true ||
+          metadata.ipFilter || metadata.encryption?.defaultKmsKeyName) {
+        throw Error('Build bucket ownership or restrictions changed');
+      }
+      // Combined with the verified project Editor grant, this Storage
+      // convenience value grants the builder read access to bucket objects.
+      expectBinding(policy, 'roles/storage.legacyObjectOwner', 'projectEditor:' + project);
+      await expectRolePermissions(request, 'roles/storage.legacyObjectOwner', ['storage.objects.get']);
+    }],
+    ['Runtime Secret accessor policy', async () => {
+      const policy = await request(urls.secretIam);
+      expectBinding(policy, 'roles/secretmanager.secretAccessor', buildMember);
+      await expectRolePermissions(request, 'roles/secretmanager.secretAccessor', ['secretmanager.versions.access']);
+    }],
+  ], report);
 }
 
 export async function checkTarget(request) {

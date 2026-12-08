@@ -23,11 +23,11 @@ node scripts/431-production-release-preflight.mjs --readonly-deploy-iam
 node scripts/431-production-release-preflight.mjs --readonly-build-iam
 ~~~
 
-첫 검사는 발행 주체, 프로젝트 수준 Functions 권한, 지정된 서비스 계정의 actAs, 고정 Secret 버전 메타데이터를 조회한다. 두 번째 검사는 지정된 빌드 계정의 소스 읽기, 이미지 저장소 pull/push, 로그 기록 및 Secret 버전 접근 권한을 평가한다. IAM 검사 POST는 정책을 변경하지 않는다. API 거부, 미사용 또는 불확정 판정이면 HOLD다.
+첫 검사는 발행 주체, 프로젝트 수준 Functions 권한, 지정된 서비스 계정의 actAs, 고정 Secret 버전 메타데이터를 조회한다. 두 번째 검사는 현재 상위 조직이 없는 지정 프로젝트에서 deny 및 접근 경계, 빌드 계정과 Functions 서비스 에이전트의 프로젝트 역할, 지정 버킷의 객체 읽기, 이미지 저장소 pull/push, 로그 기록 및 Secret 버전 접근 정책을 확인한다. Policy Troubleshooter가 미사용 상태여서 해당 정책과 역할을 직접 읽는다. 요청 중 IAM 검사 POST는 읽기 전용이다. 조회 오류나 기준 변경이 있으면 HOLD다.
 
 ## 별도 승인 후 실행 경로
 
-1. 별도로 승인된 작업에서만 고정 ZIP을 계획에 표시된 단일 소스 객체에 저장하고 실제 객체 generation을 기록한다. 이 준비 경로에는 업로더가 없다.
+1. 별도로 승인된 작업에서만 고정 ZIP을 계획에 표시된 단일 소스 객체에 저장하고 실제 객체 generation을 기록한다. 최초 생성 조건 `ifGenerationMatch=0`으로 기존 객체를 보호한다. 이 준비 경로에는 업로더가 없다.
 2. `node scripts/431-production-create-only.mjs --plan GENERATION`으로 생성 대상 및 요청 내용을 검토한다. 계획 다이제스트는 ZIP SHA-256, 저장소와 객체 이름 및 generation, 정확한 배포 요청 전체를 고정한다.
 3. 디렉터가 정확한 계획을 승인하면 Issue #1592에 출력된 `APPROVE 431 CREATE ONLY <계획 SHA-256>` 한 줄을 새 댓글로 남긴다. 승인 댓글은 24시간 동안 유효하다.
 4. 두 IAM 검사 PASS와 승인 댓글이 있는 경우 아래 명령을 사용한다. 기존 GitHub CLI 로그인으로 승인 댓글을 조회한다. 대상 Functions와 Cloud Run의 부재, 업로드된 해당 generation과 로컬의 정확한 ZIP 바이트를 검증한 뒤 Functions v2 create만 한 번 호출한다. 기존 이름은 API에서 ALREADY_EXISTS로 거절된다.

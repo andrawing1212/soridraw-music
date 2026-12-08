@@ -24,6 +24,7 @@
     "noEmit": true
   },
   "exclude": [
-    "functions"
+    "functions",
+    "server-source/recovery"
   ]
 }

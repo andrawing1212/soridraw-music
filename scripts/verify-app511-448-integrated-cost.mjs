@@ -20,7 +20,7 @@ export async function verifyIntegratedCost448(Miniflare,modules,meta,name){
  'import {fixtureRelease,fixtureJoin} from "./'+name+'";',
  'export class Fixture {constructor(ctx,env){this.ctx=ctx;this.env=env;} async fetch(req){',
  'const {action,now}=await req.json();const storage=this.ctx.storage;',
- 'if(action==="join"){await fixtureJoin(storage,["song","song"],now,1);return Response.json(true);}',
+ 'if(action==="join"){await fixtureJoin(storage,["song","song"],now,1);return Response.json({ok:true});}',
  'if(action==="inspect")return Response.json({checkpoint:await storage.get("stage416/public/release")??null,window:await storage.get("stage416/public/current")??null});',
  'let writes=0;const raw=this.env.DB;',
  'const wrap=p=>({bind:(...args)=>wrap(p.bind(...args)),all:async()=>{const r=await p.all();writes+=Number(r.meta?.changes||0);return r;}});',
@@ -45,8 +45,8 @@ export async function verifyIntegratedCost448(Miniflare,modules,meta,name){
   await r2.put('internal/explore/shared-track-card-v115/song.json',JSON.stringify({card}));
   await r2.put('internal/explore/shared-profile-v113/owner.json',JSON.stringify({body:{data:{items:[card]}}}));
   for(const sort of ['latest','popular'])await r2.put('internal/explore/shared-feed-v112/'+sort+'-40.json',JSON.stringify({payload:{data:{items:[card]}}}));
-  const call=async(action,now=base+60000)=>{const r=await mf.dispatchFetch('https://fixture.invalid/',{method:'POST',body:JSON.stringify({action,now})});return {status:r.status,...await r.json()};};
-  await call('join',base);
+  const call=async(action,now=base+60000)=>{const r=await mf.dispatchFetch('https://fixture.invalid/',{method:'POST',body:JSON.stringify({action,now})});const raw=await r.text();let body;try{body=JSON.parse(raw);}catch{throw Error('FIXTURE_HTTP_'+action+'_'+r.status+'_'+raw.slice(0,400));}return {status:r.status,...body};};
+  assert.equal((await call('join',base)).status,200);
   const early=await call('release',base+1000);assert.equal(early.result.status,'NOT_DUE');assert.equal(early.writes,0);
   const failed=await call('release');assert.equal(failed.status,503);assert.match(failed.error,/CALLBACK_NOT_CONFIRMED/);assert.equal(failed.writes,1);
   const pending=await call('inspect');assert.equal(pending.checkpoint.published,false);assert(pending.window);

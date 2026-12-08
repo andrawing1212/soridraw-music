@@ -1,0 +1,60 @@
+name: APP511 448 integrated release cost (GET only)
+on:
+  push:
+    branches: [qa/app511-448-integrated-cost]
+    paths:
+      - .github/workflows/qa-app511-448-integrated-cost.yml
+permissions:
+  contents: read
+concurrency:
+  group: qa-app511-active-worker-bridge-1539
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/qa/app511-448-integrated-cost' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Materialize exact prior inputs, without repeating old tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = e4e72bf4c12d5adb2fbc7de59d048edcdc0bc019
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/qa-app511-448-integrated-cost.yml scripts/materialize-app511-448-cost-only.mjs scripts/verify-app511-448-integrated-cost.mjs | sort)"
+          test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
+          test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
+          git diff --exit-code 0c65c73665c516c7ab548b1634ae10430be2598a 971b666f078a310b79971da518b18a4fde4d26af -- cloudflare/explore-worker
+          git diff --exit-code 412083ef7d9f12ad03e3740f965ce36c969dbef1 HEAD -- scripts/app511-split-runtime-bundle.mjs scripts/app511-worker-declaration-merge.mjs scripts/app511-production-cache-compat.mjs scripts/app511-production-publication-bridge.mjs scripts/app511-version-release-plan.mjs scripts/app511-curated-live-merge.mjs
+          test "$(git rev-parse HEAD:cloudflare/explore-worker/canonical/preview-entry.js)" = 758addfb520d913febe9c106b151e61112e36799
+          node --check scripts/materialize-app511-448-cost-only.mjs
+          node --check scripts/app511-416-448-core-delta.mjs
+          npm install --prefix "$RUNNER_TEMP/app511-ts" --no-audit --no-fund --ignore-scripts typescript@5.8.3
+          mkdir -p "$RUNNER_TEMP/app511-old" "$RUNNER_TEMP/app511-split" "$RUNNER_TEMP/app511-release"
+          git archive 7be07013f9dfa34762e9a74da0e70668f39e364f cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-old"
+          git archive 971b666f078a310b79971da518b18a4fde4d26af cloudflare/explore-worker | tar -x -C "$RUNNER_TEMP/app511-release"
+          npm install --prefix "$RUNNER_TEMP/app511-release/cloudflare/explore-worker" --no-audit --no-fund --package-lock=false
+          esbuild_path="$(node -p "require.resolve('esbuild',{paths:[require('node:path').resolve(process.env.RUNNER_TEMP,'app511-release/cloudflare/explore-worker/node_modules/wrangler')]})")"
+          test "$(node -e 'process.stdout.write(require(process.argv[1]).version)' "$esbuild_path")" = 0.28.1
+          node scripts/app511-split-runtime-bundle.mjs --build "$RUNNER_TEMP/app511-old/cloudflare/explore-worker" "$RUNNER_TEMP/app511-release/cloudflare/explore-worker" "$esbuild_path" "$RUNNER_TEMP/app511-split"
+      - name: Install exact isolated QA runtime
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/app511-runtime"
+          printf '%s\n' '{"private":true,"dependencies":{"miniflare":"4.20260730.0"},"overrides":{"workerd":"1.20260828.1"}}' > "$RUNNER_TEMP/app511-runtime/package.json"
+          npm install --prefix "$RUNNER_TEMP/app511-runtime" --no-audit --no-fund
+          node --check scripts/verify-app511-production-cache-workerd.mjs
+      - name: Verify integrated release cost and ACK recovery
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READONLY_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/app511-release"
+          APP511_RUNTIME_TOOLS="$RUNNER_TEMP/app511-runtime/package.json" APP511_TYPESCRIPT_PATH="$RUNNER_TEMP/app511-ts/node_modules/typescript" node --experimental-vm-modules "$GITHUB_WORKSPACE/scripts/materialize-app511-448-cost-only.mjs" "$RUNNER_TEMP/app511-split/old.js" "$RUNNER_TEMP/app511-split/new.js" --materialize-only "$RUNNER_TEMP/app511-448-plan.json" "$GITHUB_WORKSPACE/cloudflare/explore-worker/canonical/preview-entry.js" "$GITHUB_WORKSPACE/scripts/app511-pinned-release-plan.candidate.json"

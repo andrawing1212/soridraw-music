@@ -96,6 +96,8 @@ const EXPLORE_LIKE_EVENT_BATCH_DELAY_MS_105 = 5 * 1000;
 const COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448 = true;
 const COMMON_PUBLIC_LIKE_CONFIG_ENDPOINT_448 =
   'https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Candidate';
+const COMMON_PUBLIC_LIKE_CONFIG_PRODUCTION_ENDPOINT_448 =
+  'https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Production';
 const COMMON_PUBLIC_LIKE_MINUTES_448 = new Set([1, 3, 5, 10, 20]);
 const EXPLORE_LIKE_BATCH_ROUTE_103 = '/v1/me/likes/batch';
 const EXPLORE_LIKE_BATCH_SCHEDULER_NAME_103 = 'shared-like-batch';
@@ -1538,9 +1540,14 @@ async function handlePublicLikeCards192(request, env) {
 // SORIDRAW_CANONICAL_ATOMIC_DRAIN_RECEIPT_418_20261009
 // Queue intake is NOT final state. Only an atomic D1.batch DELETE RETURNING
 // identifying the exact accepted batch can prove canonical completion.
-async function readCommonPublicLikeMinutes448(http=fetch) {
+async function readCommonPublicLikeMinutes448(env,http=fetch) {
+  const endpoint=env?.SORIDRAW_ENVIRONMENT==='preview'
+    ?COMMON_PUBLIC_LIKE_CONFIG_ENDPOINT_448
+    :env?.SORIDRAW_ENVIRONMENT==='production'
+      ?COMMON_PUBLIC_LIKE_CONFIG_PRODUCTION_ENDPOINT_448:null;
+  if(!endpoint)throw new Error('448_PUBLIC_CONFIG_UNAVAILABLE');
   try {
-    const response=await http(COMMON_PUBLIC_LIKE_CONFIG_ENDPOINT_448,{
+    const response=await http(endpoint,{
       method:'GET',headers:{'Accept':'application/json'}});
     const payload=await response.json().catch(()=>null);
     const minutes=Number(payload?.data?.publicMinutes);
@@ -1761,7 +1768,7 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
     const preflightPublicMinutes448=commonPublicActive448
       ?(currentCommonOpen448
         ?Number(currentPublicWindow416.publicMinutes)
-        :await readCommonPublicLikeMinutes448())
+        :await readCommonPublicLikeMinutes448(this.env))
       :0;
     const preregisterCommonPublicLikeTracks448=async(rawIds)=>{
       const ids=[...new Set((Array.isArray(rawIds)?rawIds:[])
@@ -2056,7 +2063,7 @@ export class ExploreLikeBatchScheduler103 extends DurableObject {
         COMMON_PUBLIC_LIKE_MINUTES_448.has(Number(current448?.publicMinutes));
       const minutes448=open448
         ?Number(current448.publicMinutes)
-        :await readCommonPublicLikeMinutes448();
+        :await readCommonPublicLikeMinutes448(this.env);
       const registered448=await joinPublicLikeChangedTracks416(
         this.ctx.storage,expectedTrackIds448,now,minutes448);
       if(registered448?.joined!==true&&registered448?.staged!==true)

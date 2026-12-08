@@ -12,8 +12,20 @@ const secret416=defineSecret('SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET');
 // may publish the delayed public invalidation after Worker materialization.
 export const STAGE416_PUBLIC_RELEASE_ENDPOINT_ACTIVE=false;
 export const STAGE416_PREVIEW_PUBLIC_RELEASE_ENDPOINT_ACTIVE=true;
+// Source-only production receiver preparation. Keep OFF until the shared 448
+// scheduler, accepted-work drain and exact signed callback authority are proven.
+// The legacy 416 task/registration chain must not be enabled by this flag.
+export const STAGE416_PRODUCTION_PUBLIC_RELEASE_ENDPOINT_ACTIVE=false;
 const publicReleaseEndpointActive416=(config:Stage416EnvironmentConfig)=>
- config.environment==='preview'&&STAGE416_PREVIEW_PUBLIC_RELEASE_ENDPOINT_ACTIVE;
+ (config.environment==='preview'&&STAGE416_PREVIEW_PUBLIC_RELEASE_ENDPOINT_ACTIVE)||
+ (config.environment==='production'&&STAGE416_PRODUCTION_PUBLIC_RELEASE_ENDPOINT_ACTIVE);
+// The common 448 publisher is a single shared stream. A receiver cutover must
+// preserve the existing marker (including PENDING), not start a second ledger.
+// Environment-scoped legacy roots in Stage416EnvironmentConfig are unchanged.
+const publicReleaseMarkerRoot416=(config:Stage416EnvironmentConfig)=>
+ config.environment==='production'
+   ? STAGE416_ENVIRONMENTS.preview.publicReleaseMarkerRoot
+   : config.publicReleaseMarkerRoot;
 const makePublicRelease416=(config:Stage416EnvironmentConfig)=>onRequest({
  region:'asia-northeast3',secrets:[secret416],timeoutSeconds:30,
 },async(req,res)=>{
@@ -28,7 +40,7 @@ const makePublicRelease416=(config:Stage416EnvironmentConfig)=>onRequest({
  try{
    const data=await publishPublicLikeRelease416(
      getDatabase(),rawBody.toString('utf8'),signature,secret416.value(),Date.now(),
-     config.publicReleaseMarkerRoot,'publicSync/exploreLike');
+     publicReleaseMarkerRoot416(config),'publicSync/exploreLike');
    res.status(200).json({ok:true,data});
  }catch(error){
    const code=String((error as Error)?.message||'416_PUBLIC_RELEASE_ERROR');

@@ -6,7 +6,7 @@ import { STAGE416_ENVIRONMENTS } from "./exploreLikeEnvironment416";
 // SORIDRAW_COMMON_PUBLIC_LIKE_WINDOW_448_20261015
 // One tiny public configuration read per NEW shared window, never per user/page.
 // The value is non-sensitive and only controls when public like counts materialize.
-export const publicLikeWindowConfig448Candidate = onRequest(
+const makeCommonPublicLikeConfig448 = () => onRequest(
   { region: "asia-northeast3", timeoutSeconds: 15, minInstances: 0 },
   async (req, res) => {
     if (req.method !== "GET") {
@@ -32,3 +32,7 @@ export const publicLikeWindowConfig448Candidate = onRequest(
     }
   },
 );
+
+// Both receivers read the existing single Master authority. Do not move or copy it.
+export const publicLikeWindowConfig448Candidate = makeCommonPublicLikeConfig448();
+export const publicLikeWindowConfig448Production = makeCommonPublicLikeConfig448();

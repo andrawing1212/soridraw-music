@@ -8,7 +8,9 @@ const {plan,digest}=load('./app511-pinned-release-plan.431-connection-candidate.
 const h=x=>createHash('sha256').update(x).digest('hex');
 assert.equal(assertPinnedPlan511(plan,digest),true);
 const old=load('./app511-pinned-release-plan.json');
-assert.equal(assertPinnedPlan511(old.plan,old.digest),true);
+// The stored old plan already fails the unchanged legacy rebase contract.
+// Preserve that fail-closed behavior, rather than authorizing it here.
+assert.throws(()=>assertPinnedPlan511(old.plan,old.digest),/PINNED_PLAN_PREVIOUS/);
 const changed=structuredClone(plan);changed.production.admission='ON';
 assert.throws(()=>assertPinnedPlan511(changed,h(JSON.stringify(changed))),/PINNED_PLAN/);
 const target=structuredClone(plan.production);

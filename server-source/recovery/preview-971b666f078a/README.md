@@ -57,6 +57,19 @@ The candidate includes the historical `studioHeartHandoffs` schema only as a rul
 **Critical limitation:** this reconstruction is derived from main/PREVIEW source and the exact APP550/APP667 source chain. It is not proof of current live RTDB equality. Historical hashes from #46434408693 remain historical; no current raw live Rules GET was available. `database.rules.json` remains untouched and the candidate is not deployable.
 
 
+## Explore Worker canonical pack
+
+The `cloudflare/` directory now preserves both main and PREVIEW canonical snapshots, plus the PREVIEW source patch chain:
+
+- Main canonical worker SHA256: `43b71e2892cbade0ce33911b7157286bd4c84eb7b516575769130412df34e673`.
+- PREVIEW canonical worker SHA256: `a648cabb17da6e8dbe9ce482ad94f8c8fd5a5e152eaba312954592ac013dc482`.
+- Main and PREVIEW entry/worker/config files are retained separately; both archived Wrangler files still declare the PREVIEW worker name and are not production configs.
+- PREVIEW patches 034, 035, 097, 099, 100, 101, 102 and 103 are preserved. Patch 102→103 exact digest handoff ends at the PREVIEW canonical fingerprint.
+- `cloudflare/verify-canonical-source.mjs` is a read-only local verifier for source blob pins, actual worker SHA256, patch markers and the 102→103 digest handoff.
+
+This is exact source preservation and fingerprint evidence, not a claim that the current active production Worker equals either archived canonical. The historical 2026-11-30 live observation described the live Worker as PREVIEW-family plus notification-host transformation. Current approved Cloudflare GET evidence still shows missing 103 DO/readiness bindings and equal 431 endpoint hashes across environments. GPT EXPLORE retains Worker 101/103 and 431/416/448 ownership. No active Worker, binding, secret, D1/R2, or runtime was changed.
+
+
 ## Reconciliation boundaries
 
 1. Functions: this archive preserves the selected follow-function source closure and its historical export index. It is not added to deployable `functions/src`; the production Functions list still requires a current approved GET inventory and exact source/runtime mapping.

@@ -18,7 +18,7 @@ export async function verifyIntegratedCost448(Miniflare,modules,meta,name){
  const source=core.source+'\nexport {'+symbols[0]+' as fixtureRelease,'+symbols[1]+' as fixtureJoin};';
  const driver=[
  'import {fixtureRelease,fixtureJoin} from "./'+name+'";',
- 'export class Fixture {constructor(ctx,env){this.ctx=ctx;this.env=env;} async fetch(req){',
+ 'export class Fixture {constructor(ctx,env){this.ctx=ctx;this.env=env;} async alarm(){} async fetch(req){',
  'const {action,now}=await req.json();const storage=this.ctx.storage;',
  'if(action==="join"){await fixtureJoin(storage,["song","song"],now,1);return Response.json({ok:true});}',
  'if(action==="inspect")return Response.json({checkpoint:await storage.get("stage416/public/release")??null,window:await storage.get("stage416/public/current")??null});',

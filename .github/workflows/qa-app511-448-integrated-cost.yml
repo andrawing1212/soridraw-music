@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = a9279090a68b1a9cff5433f0ca9eebfa39b55a39
+          test "$(git rev-parse HEAD^)" = 407b180caf6cd04a452994fbeffda5c9a96fafc4
           test "$(git diff --name-only e4e72bf4c12d5adb2fbc7de59d048edcdc0bc019 HEAD | sort)" = "$(printf '%s\n' .github/workflows/qa-app511-448-integrated-cost.yml scripts/materialize-app511-448-cost-only.mjs scripts/verify-app511-448-integrated-cost.mjs | sort)"
           test "$(git rev-parse refs/remotes/origin/preview)" = 971b666f078a310b79971da518b18a4fde4d26af
           test "$(git rev-parse 971b666f078a310b79971da518b18a4fde4d26af:functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe

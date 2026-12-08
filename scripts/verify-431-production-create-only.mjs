@@ -1,10 +1,11 @@
 // Credential-free regression check. All remote responses are supplied in memory.
 import assert from 'node:assert/strict';
+import {generateKeyPairSync, sign} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {archivePin, pinnedArchive, sha256, target} from './431-production-archive.mjs';
-import {createPlan, createUrl, submitCreate, verifyApproval} from './431-production-create-only.mjs';
+import {approvalMessage, createPlan, createUrl, submitCreate, verifyApproval, verifyCreated} from './431-production-create-only.mjs';
 import {
-  accountResource, auditPrincipal, bucket, buildPolicyUrls, deployPrincipal, functionsUrl, parent, project, release, repository, runUrl,
+  accountResource, auditPrincipal, bucket, buildPolicyUrls, deployPrincipal, functionsUrl, parent, project, release, repository, runUrl, secret,
 } from './431-production-release-preflight.mjs';
 
 const [stage, archive] = process.argv.slice(2);
@@ -24,11 +25,23 @@ const approval = {
   body: 'APPROVE 431 CREATE ONLY ' + plan.digest,
 };
 
+// Ephemeral fixture only. The CLI cannot use this key.
+const {privateKey, publicKey: directorKey} = generateKeyPairSync('ed25519');
+const signature = sign(null, Buffer.from(approvalMessage(id, plan.digest)), privateKey);
 assert.throws(() => createPlan('latest'), /immutable/);
-assert.throws(() => verifyApproval(approval, id, createPlan('1796180724872330').digest), /approval/);
-assert.throws(() => verifyApproval({...approval, user: {id: 0}}, id, plan.digest), /approval/);
-assert.throws(() => verifyApproval({...approval, issue_url: 'https://example.test'}, id, plan.digest), /approval/);
-assert.throws(() => verifyApproval(approval, id, plan.digest, Date.now() + 25 * 3600000), /approval/);
+assert.throws(() => verifyApproval(approval, id, plan.digest, undefined, directorKey), /signature/);
+assert.throws(() => verifyApproval(approval, id, plan.digest, signature, null), /not pinned/);
+const wrongKey = generateKeyPairSync('ed25519').publicKey;
+assert.throws(() => verifyApproval(approval, id, plan.digest, signature, wrongKey), /signature/);
+const otherId = '7499946701';
+assert.throws(() => verifyApproval({...approval, id: Number(otherId)}, otherId, plan.digest, signature, directorKey), /signature/);
+const otherDigest = createPlan('1796180724872330').digest;
+assert.throws(() => verifyApproval({...approval, body: 'APPROVE 431 CREATE ONLY ' + otherDigest},
+  id, otherDigest, signature, directorKey), /signature/);
+assert.throws(() => verifyApproval({...approval, user: {id: 0}}, id, plan.digest, signature, directorKey), /approval/);
+assert.throws(() => verifyApproval({...approval, issue_url: 'https://example.test'},
+  id, plan.digest, signature, directorKey), /approval/);
+assert.throws(() => verifyApproval(approval, id, plan.digest, signature, directorKey, Date.now() + 25 * 3600000), /approval/);
 
 const createCalls = [];
 let approvalReads = 0;
@@ -88,12 +101,14 @@ const auditRequest = async (url, options) => {
   return resolvedBytes;
 };
 const params = {
-  generation, bytes, id, deployRequest, auditRequest,
+  generation, bytes, id, signature, directorKey, deployRequest, auditRequest,
   fetchApproval: async () => { approvalReads++; return approval; },
   report: () => {},
 };
 await assert.rejects(submitCreate({...params, bytes: Buffer.from('tampered')}), /pinned/);
 await assert.rejects(submitCreate({...params, id: '7499946699'}), /new director/);
+await assert.rejects(submitCreate({...params, signature: undefined}), /signature/);
+await assert.rejects(submitCreate({...params, directorKey: null}), /not pinned/);
 await assert.rejects(submitCreate({...params, fetchApproval: async () => ({...approval, body: 'approved'})}), /approval/);
 buildDenied = true;
 await assert.rejects(submitCreate(params), /IAM preflight/);
@@ -112,7 +127,7 @@ await assert.rejects(submitCreate({...params, fetchApproval: async () => (++read
 assert.deepEqual(createCalls, []);
 
 approvalReads = 0;
-await submitCreate(params);
+const submitted = await submitCreate(params);
 assert.equal(approvalReads, 2);
 assert.equal(createCalls.length, 1);
 assert.equal(new URL(createUrl).searchParams.get('functionId'), target);
@@ -121,3 +136,53 @@ assert.equal(createCalls[0].buildConfig.source.storageSource.generation, generat
 assert.equal(createCalls[0].serviceConfig.secretEnvironmentVariables[0].version, '1');
 assert.equal(plan.scope.invokerChangeAllowed, false);
 console.log('431_OFFLINE_CREATE_GATE_AND_EXACT_REQUEST_PASS');
+
+
+const approvedSource = submitted.plan.scope.body.buildConfig.source.storageSource;
+const completed = {...submitted.operation, done: true, response: {name: release.target}};
+const existing = {name: candidateName, updateTime: '2026-12-02T03:05:00Z'};
+const created = {
+  name: release.target, state: 'ACTIVE', environment: 'GEN_2',
+  buildConfig: {
+    runtime: release.runtime, entryPoint: target,
+    serviceAccount: release.buildServiceAccount, dockerRepository: release.repository,
+  },
+  serviceConfig: {
+    service: parent + '/services/' + target.toLowerCase(),
+    serviceAccountEmail: release.runtimeServiceAccount, availableMemory: release.memory,
+    timeoutSeconds: release.timeoutSeconds,
+    secretEnvironmentVariables: [{key: secret, secret, version: '1'}],
+  },
+};
+function verifyResponse(buildFields) {
+  return verifyCreated(completed, submitted.inventory, submitted.plan, async url => {
+    if (url.startsWith(functionsUrl + '?')) {
+      return {functions: [existing, {name: release.target, updateTime: '2026-12-08T03:05:00Z'}]};
+    }
+    if (url === functionsUrl + '/' + target) return {
+      ...created, buildConfig: {...created.buildConfig, ...buildFields},
+    };
+    if (url === runUrl || url === runUrl + ':getIamPolicy') return {};
+    assert.fail('Unexpected post-create request ' + url);
+  });
+}
+
+await verifyResponse({source: {storageSource: approvedSource}});
+await verifyResponse({sourceProvenance: {resolvedStorageSource: approvedSource}});
+const {generation: approvedGeneration, ...withoutGeneration} = approvedSource;
+await verifyResponse({
+  source: {storageSource: withoutGeneration},
+  sourceProvenance: {resolvedStorageSource: approvedSource},
+});
+await assert.rejects(verifyResponse({}), /does not prove/);
+await assert.rejects(verifyResponse({source: {storageSource: withoutGeneration}}), /does not prove/);
+for (const field of ['bucket', 'object', 'generation']) {
+  const wrongSource = {...approvedSource, [field]: '123'};
+  await assert.rejects(verifyResponse({source: {storageSource: wrongSource}}), /does not prove/);
+  await assert.rejects(verifyResponse({
+    source: {storageSource: approvedSource},
+    sourceProvenance: {resolvedStorageSource: wrongSource},
+  }), /does not prove/);
+}
+assert.equal(approvedGeneration, generation);
+console.log('431_OFFLINE_DIRECTOR_SIGNATURE_AND_POST_CREATE_SOURCE_PASS');

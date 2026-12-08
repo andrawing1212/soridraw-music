@@ -39,6 +39,24 @@
 - `cloudflare/explore-worker/patches/102-music-note-content-only-511.mjs` — `23f915030102d8377cbba4c6ad7d59aebec780ba` (55013 bytes)
 - `cloudflare/explore-worker/patches/103-track-catalog-writer.mjs` — `20b1ec5ebe21bf0714581389132659dd2cc664fe` (52993 bytes)
 
+## RTDB reconstruction pack (source-only)
+
+The `rtdb/` directory now preserves both exact rules baselines and a deterministic, explicitly non-deployable reconstruction candidate:
+
+- `rtdb/main-database.rules.json` — main base blob `40f4384e67251cab4b9cf6346e410ca684fff317`.
+- `rtdb/preview-database.rules.json` — PREVIEW base blob `25ae33c32479cd5a38fc50ef9bed064dd4083391`.
+- `rtdb/reconstructed-rules.candidate.json` — generated candidate blob `b96b67fc9b9744ad4ed9307248b7d7899358ec99`.
+- `rtdb/reconstruct-rules.mjs` — read-only, local source verifier blob `9f8cd9901d7add7f2d24d1fc41e365a76742dd0d`.
+- `rtdb/README.md` — exact source delta, limitations and reproduction instructions.
+- Exact source copies of APP416 builder, APP418 delta verifier, APP548 owner-rule verifier, and APP667 rule/syntax verifiers are under `scripts/`.
+
+The source comparison found exactly eight PREVIEW-vs-main additive rule paths. The candidate then adds the owner-private 532 root and public-follow 667 child, for exactly ten changed paths against main. The candidate preserves root read/write denial, 532/667 client-write denial, server-only publication/curated write boundaries, and intentionally excludes Stage416 private batch/final roots and Stage420.
+
+The candidate includes the historical `studioHeartHandoffs` schema only as a rule reconstruction input; Studio handoff behavior remains OFF. It is not connected to Firebase configuration or deployment. The in-session structural comparison passed; the archived Node verifier is supplied for later local reproduction and was not executed by this ChatGPT GitHub-only session.
+
+**Critical limitation:** this reconstruction is derived from main/PREVIEW source and the exact APP550/APP667 source chain. It is not proof of current live RTDB equality. Historical hashes from #46434408693 remain historical; no current raw live Rules GET was available. `database.rules.json` remains untouched and the candidate is not deployable.
+
+
 ## Reconciliation boundaries
 
 1. Functions: this archive preserves the selected follow-function source closure and its historical export index. It is not added to deployable `functions/src`; the production Functions list still requires a current approved GET inventory and exact source/runtime mapping.

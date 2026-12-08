@@ -70,6 +70,19 @@ The `cloudflare/` directory now preserves both main and PREVIEW canonical snapsh
 This is exact source preservation and fingerprint evidence, not a claim that the current active production Worker equals either archived canonical. The historical 2026-11-30 live observation described the live Worker as PREVIEW-family plus notification-host transformation. Current approved Cloudflare GET evidence still shows missing 103 DO/readiness bindings and equal 431 endpoint hashes across environments. GPT EXPLORE retains Worker 101/103 and 431/416/448 ownership. No active Worker, binding, secret, D1/R2, or runtime was changed.
 
 
+## Functions follow-source build provenance
+
+The `functions/` directory preserves exact main/PREVIEW Functions index and package inputs, plus a read-only follow-source closure verifier:
+
+- Main index blob `f85b76d1df7cd0e64f5af236bb85fa17d9cb013f`; PREVIEW index blob `ff8c7d20e512d6713eac27a7bc578571c3aaae05`.
+- Main package blob `38b6115af9097891b803e1b165dd1470829aeffb`; PREVIEW package blob `34012584e2aad236be4165c07892dd68c904e962`.
+- Package lock and tsconfig are byte-identical across the two source refs (`c6e9e908...` and `7ce05d03...`).
+- The main/preview `deploy` script is identical and unrestricted at the archived base. PR #1710 is a separate unmerged proposal to guard the npm script; do not assume the main baseline is already protected.
+- The verifier pins the six follow exports and local module dependency closure, checks the 31→72 export map, and asserts the existing compiled-OFF/canary boundaries. It is read-only and was not executed in this GitHub-only session.
+
+This preserves the source needed to reproduce the follow-function closure without copying the entire PREVIEW export index into deployable main. Current exact runtime source generation/digest and normal ACK remain unproven; the archive is not deployable.
+
+
 ## Reconciliation boundaries
 
 1. Functions: this archive preserves the selected follow-function source closure and its historical export index. It is not added to deployable `functions/src`; the production Functions list still requires a current approved GET inventory and exact source/runtime mapping.

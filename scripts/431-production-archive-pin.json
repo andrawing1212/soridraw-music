@@ -1,0 +1,12 @@
+{
+  "source": "971b666f078a310b79971da518b18a4fde4d26af",
+  "files": {
+    "lib/explorePublicationRelease431.js": "31af619c68b7f9af566501dcc9dc797f29024a04e25cb584b634a4e2ad76f4d9",
+    "lib/explorePublicationReleaseEndpoint431.js": "c9a2fdcc4cb8212a74d839e8529f1cbf8a407b48596b21d99a20803931571945",
+    "lib/index.js": "1c90b9531ff6d73f23a082e87a4b1c38008c8e885b4288b621c7730b76c7d1b9",
+    "package-lock.json": "c028419225425a993a34e6aef8b246243813634220037a1375cd2aedbeb5df29",
+    "package.json": "942d6315ce1c90acbf48c57c667b08ea6ed4b1034ebe48caef767e701e09bc31"
+  },
+  "size": 113970,
+  "sha256": "6f83dee3e1fd9ae91c3a086007b295087d83532163f9d782fa1111664a8558ff"
+}

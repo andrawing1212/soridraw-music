@@ -32,10 +32,11 @@ if(existsSync(build))throw Error('Build directory already exists');
 mkdirSync(resolve(build,'src'),{recursive:true});
 for(const m of mods)copyFileSync(resolve(root,'functions/src',m+'.ts'),resolve(build,'src',m+'.ts'));
 for(const f of ['package.json','package-lock.json'])copyFileSync(resolve(root,'functions',f),resolve(build,f));
-const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',npm_config_ignore_scripts:'true'};
+const env={PATH:process.env.PATH,HOME:process.env.HOME,SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,APPDATA:process.env.APPDATA,LOCALAPPDATA:process.env.LOCALAPPDATA,TEMP:process.env.TEMP,CI:'true',npm_config_ignore_scripts:'true'};
 const run=(cmd,args,cwd)=>execFileSync(cmd,args,{cwd,env,stdio:'inherit'});
 if(process.versions.node.split('.')[0]!=='22')throw Error('Node 22 required');
-run('npm',['ci','--ignore-scripts','--no-audit','--no-fund'],build);
+const npm=(args,cwd)=>process.env.npm_execpath?run(process.execPath,[process.env.npm_execpath,...args],cwd):run('npm',args,cwd);
+npm(['ci','--ignore-scripts','--no-audit','--no-fund'],build);
 run(process.execPath,['node_modules/typescript/bin/tsc','--target','ES2022','--module','commonjs','--moduleResolution','node','--strict','--esModuleInterop','--skipLibCheck','--outDir','lib',...mods.map(m=>'src/'+m+'.ts')],build);
 
 mkdirSync(resolve(stage,'lib'),{recursive:true});
@@ -61,8 +62,10 @@ const stagedLock=structuredClone(lock);
 stagedLock.name=pkg.name;
 stagedLock.packages['']={name:pkg.name,dependencies:pkg.dependencies,engines:pkg.engines};
 writeFileSync(resolve(stage,'package-lock.json'),JSON.stringify(stagedLock,null,2)+'\n');
-run('npm',['ci','--omit=dev','--ignore-scripts','--no-audit','--no-fund'],stage);
-run(process.execPath,['-e',"const x=require('./lib/index.js');if(Object.keys(x).join(',')!=='publicationRelease431Production')process.exit(1)"],stage);
+if(process.argv[4]!=='--archive-input-only'){
+  npm(['ci','--omit=dev','--ignore-scripts','--no-audit','--no-fund'],stage);
+  run(process.execPath,['-e',"const x=require('./lib/index.js');if(Object.keys(x).join(',')!=='publicationRelease431Production')process.exit(1)"],stage);
+}
 const files=['package.json','package-lock.json','lib/index.js',...mods.map(m=>'lib/'+m+'.js')];
 writeFileSync(resolve(stage,'PREPARATION.json'),JSON.stringify({source:SHA,files:Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(resolve(stage,f))).digest('hex')])),target:'publicationRelease431Production',runtimeServiceAccount:'91309780603-compute@developer.gserviceaccount.com',secretVersion:'1',releaseAllowed:false,compiledArtifactProvenanceVerified:true,buildIdentityVerified:false,approval:null},null,2)+'\n');
-console.log('431_OFFLINE_STAGING_CREATED; RELEASE_HOLD; BUILD_IAM_UNVERIFIED');
+console.log(process.argv[4]==='--archive-input-only' ? '431_ARCHIVE_INPUT_CREATED; RELEASE_HOLD' : '431_OFFLINE_STAGING_CREATED; RELEASE_HOLD; BUILD_IAM_UNVERIFIED');

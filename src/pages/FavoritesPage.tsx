@@ -8328,7 +8328,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
   );
 
   const musicNotePreparing = (isFavoritesLoading && activeFavoriteSource.length === 0) || sharedMusicNoteLoading;
-  const isMusicNoteEmbedded = Boolean(studioWorkspaceHeroHost);
+  const isMusicNoteEmbedded = window.location.pathname === '/studio' || Boolean(studioWorkspaceHeroHost);
 
   return (
     <div 

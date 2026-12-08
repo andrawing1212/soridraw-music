@@ -1,15 +1,18 @@
 # SORIDRAW 역할별 개발 보드
 
-- 디렉터 확정: 2026-12-07 KST
+- 디렉터 확정: 2026-12-09 KST (장기 GPT·Claude 공동 개발 체계)
 - 공통 기준: [AGENTS.md](../AGENTS.md), [환경 운영 정책](ENVIRONMENT_OPERATING_POLICY.md), [현재 릴리스 상태](CURRENT_RELEASE_STATE.md).
 - 목적: 채팅방 교체·사용량 제한과 무관하게 실제 제품 개발을 이어간다. 별도 에이전트 관리 앱이나 자동화 시스템을 만들지 않는다.
 - 이 문서는 역할과 현재 작업 위치의 색인이다. 최신 지시·SHA·검사·결과는 연결된 GitHub PR/Issue에서 확인한다. 여기 적힌 배정은 실행·완료·배포 증거가 아니다.
 
 ## 1. 역할과 담당 범위
 
+GPT LEAD와 Claude LEAD는 동등한 공동 총괄이며 GPT팀(GPT/Codex)과 Claude팀(Claude/Claude Code)은 모든 개발 역할을 맡을 수 있다. 기존 배정은 인계 전 유지한다. 상세 공동 운영 규칙은 AGENTS.md의 2026-12-09 디렉터 확정 항목을 따른다. PREVIEW 종료 후에도 두 팀 체계를 유지한다. 공통 질의·답변은 #1575, 서버는 #1592의 기존 댓글을 사용하며 원 질문 ID를 참조한다. 상대 팀 실행은 별도 증거로 확인한다.
+
+
 | 역할 ID | 책임 | 현재 배정 |
 |---|---|---|
-| LEAD | 공동 총괄 GPT/Claude Code 협업, 전체 우선순위·작업 배분·통합·병합 및 배포 순서 조율 | GPT LEAD · app396 통합 [#1681](https://github.com/andrawing1212/soridraw-music/pull/1681), [#1592](https://github.com/andrawing1212/soridraw-music/issues/1592) |
+| LEAD | 공동 총괄 GPT/Claude Code 협업, 전체 우선순위·작업 배분·통합·병합 및 배포 순서 조율 | GPT LEAD + Claude LEAD (동등 공동 총괄) · app396 통합 [#1681](https://github.com/andrawing1212/soridraw-music/pull/1681), [#1592](https://github.com/andrawing1212/soridraw-music/issues/1592) |
 | LIBRARY | 라이브러리 곡·폴더·선택·저장 | GPT LIBRARY · [#1602](https://github.com/andrawing1212/soridraw-music/issues/1602) |
 | NOTE | 뮤직노트·상세·가사 이력·저장 | Codex NOTE · [#1681](https://github.com/andrawing1212/soridraw-music/pull/1681), [#1601](https://github.com/andrawing1212/soridraw-music/issues/1601) |
 | STUDIO | Studio·생성·저장하트·관련 동기화 | GPT STUDIO · [#1603](https://github.com/andrawing1212/soridraw-music/issues/1603) |
@@ -17,7 +20,7 @@
 | REVIEW | 구현자와 분리된 독립 리뷰·검증 | LEAD가 후보별 지정; 기존 리뷰 활용 |
 | SERVER | 공통 백엔드·보안·비용·서버 연결 | 필요시 LEAD가 배정; 기존 승인 범위 준수 |
 
-역할은 고정 직책이 아니라 작업 책임을 구분하는 ID다. GPT·Claude Code·Codex 등 어떤 적합한 에이전트도 맡거나 교대할 수 있다. 하나의 에이전트가 여러 역할을 맡을 수 있으나 자기 구현을 독립 리뷰했다고 보고하지 않는다. 현재 app396은 GPT LEAD 총괄, GPT LIBRARY/STUDIO/EXPLORE 및 Codex NOTE 담당으로 확정. Claude Code는 사용량 소진으로 이번 실행 배정에서 제외하며 기존 공동 총괄 역할 자체는 유지한다. 디렉터는 제품 방향과 승인 정책에 따른 최종 결정만 담당한다.
+역할은 고정 직책이 아니라 작업 책임을 구분하는 ID다. GPT·Claude Code·Codex 등 어떤 적합한 에이전트도 맡거나 교대할 수 있다. 하나의 에이전트가 여러 역할을 맡을 수 있으나 자기 구현을 독립 리뷰했다고 보고하지 않는다. 현재 app396은 GPT LEAD 총괄, GPT LIBRARY/STUDIO/EXPLORE 및 Codex NOTE 담당으로 확정. Claude 팀은 #1709 댓글 7523749227, #1592 댓글 7523808523, #1575 댓글 7523832373으로 검토·조사·체크리스트를 완료했다. 디렉터가 확인한 사용량 소진으로 GPT LEAD가 미완료 작업을 인수한다. 현재 main 병합·배포 조율의 단일 실행 담당은 GPT LEAD다. 디렉터는 제품 방향과 승인 정책에 따른 최종 결정만 담당한다.
 
 ## 2. 채팅방 시작·재개
 
@@ -46,15 +49,17 @@
 
 ## 5. 현재 단기 목표 및 작업 경계
 
-**PREVIEW의 유효 기능을 정식앱에 이식하고 검증 후 PREVIEW를 폐지한다.** 현재 기존 PR을 재사용하는 이식 팀으로 운영한다. LEAD가 통합을 담당하고 LIBRARY/NOTE/STUDIO/EXPLORE가 각각 작업한다. REVIEW/SERVER는 필요시 투입한다. 완료 기준은 필수 기능·의존성 이전, 안전한 배포, 필요한 실사용 검증 완료다. PREVIEW 자원 삭제는 별도 승인 범위다.
+**활성 PREVIEW 기능 이전과 실제 운영 서버 원본·복구 근거의 main 일원화를 병렬 추진하고, 검증 후 PREVIEW를 폐지한다.** 현재 기존 PR을 재사용하는 이식 팀으로 운영한다. LEAD가 통합을 담당하고 LIBRARY/NOTE/STUDIO/EXPLORE가 각각 작업한다. REVIEW/SERVER는 필요시 투입한다. 완료 기준은 필수 기능·의존성 이전, 안전한 배포, 필요한 실사용 검증 완료다. PREVIEW 자원 삭제는 별도 승인 범위다.
 
 | 역할 | 우선 작업 및 파일 경계 | 상태 확인 위치 |
 |---|---|---|
-| LIBRARY | #1647 SunoLibraryPage 및 선택 회귀 테스트; #1650 libraryPlaylistRevisionBatch 및 관련 검증 | 각 PR 최신 HEAD/댓글 |
-| NOTE | #1649 FavoritesPage, musicNoteDetailDraft 및 관련 테스트; 공유 파일은 STUDIO와 조율 | #1649 최신 HEAD/댓글 |
-| STUDIO | #1660 저장하트·동기화; 30초 정산 유지, handoff OFF; NOTE와 공통 파일 조율 | #1660 최신 HEAD/댓글 |
-| EXPLORE | #1592 정식 Worker/Functions 연결 준비, 승인 범위 준수; 실제 변경·배포는 공동 총괄 조율 | #1592 최신 댓글 및 연결 PR |
-| LEAD | 배정·의존성·독립 리뷰·병합·배포 순서 조율, LIBRARY 겸임 | 본 보드 및 실제 PR/릴리스 기록 |
+| GPT LEAD | 공통 통합·교차 리뷰·배포 조율, 기존 서버 전환 HOLD 보호 | #1575 / #1592 |
+| GPT LEAD / SERVER (Claude 인수) | S-A 기존 배포 경로 가드 및 원본 보전, S-B~D 라이브 provenance 확인 후 파일 경계 합의. 431/416/448 기존 후보 침범 금지. Claude 사용량 소진 | #1592 댓글 7523808523 / #1575 댓글 7523832373 |
+| GPT LIBRARY | #1602 잔여 Library 기능, #1647/#1650 및 #1707 PASS 재사용 | #1602 |
+| Codex NOTE | #1681 Draft, #1601/#1659. ExplorePage 및 explorePublicationService 포함 7파일의 소유권 유지, 서버 ACK 전 운영 활성화 금지 | #1681 / #1601 |
+| GPT STUDIO | #1603 잔여 Studio 기능, #1639/#1660/#1707 재사용, 30초 저장하트 및 handoff OFF 유지 | #1603 |
+| GPT EXPLORE | #1592 기존 416/448 통합 후보 및 #1604 잔여 기능. NOTE 공유 파일 인계 전 수정 금지 | #1592 / #1604 |
+| REVIEW | 상대 팀 독립 검토 우선, 기존 PASS 재사용, 자기 구현 독립 검토 금지 | 해당 PR |
 
 일반 UI/기능 Hosting 배포는 최신 환경 정책의 오픈 전 위임 범위를 따른다. 서버·공유 데이터·보안·권한은 별도 승인 범위. 기존 PASS를 재사용하고 정확한 후보와 복구 지점을 확인한다. 한국어로 핵심 변경, 실제 완료, 남은 문제, 배포 상태를 간결하게 보고한다.
 

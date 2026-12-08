@@ -16,7 +16,7 @@ const commentsApi = 'repos/andrawing1212/soridraw-music/issues/comments/';
 const approvalPrefix = 'APPROVE 431 CREATE ONLY ';
 // Provision only in an independently reviewed operator revision, using the
 // director's out-of-band verified Ed25519 public key. No runtime override.
-const directorPublicKeyPem = null;
+const directorPublicKeyPem = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAeoAHz0yWUUrpeKdmbks5FH8ObCrNLb4o3iU0i2vwzo4=\n-----END PUBLIC KEY-----\n";
 export const createUrl = functionsUrl + '?' + new URLSearchParams({functionId: target});
 
 export function createPlan(generation) {

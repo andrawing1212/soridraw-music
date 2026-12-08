@@ -13,7 +13,7 @@ const removed=['GIT_CONFIG_PARAMETERS','GIT_CONFIG_KEY_98','GIT_CONFIG_VALUE_98'
 for(const opts of [{network:false},{network:true,fixture:true},{network:true,token}]){
  const result=journalGitEnvironment511({...opts,env:hostile});
  for(const key of removed)assert(!Object.hasOwn(result,key),key);
- assert.equal(result.GIT_CONFIG_GLOBAL,devNull);
+ assert.equal(result.GIT_CONFIG_GLOBAL,process.platform==='win32'?'NUL':devNull);
  assert.equal(result.GIT_CONFIG_NOSYSTEM,'1');
  assert.equal(result.GIT_TERMINAL_PROMPT,'0');
 }

@@ -1,0 +1,86 @@
+# INERT 431 CANDIDATE: separate review and approval are required before registration on main.
+name: APP511 431 initialize empty journal only
+on:
+  workflow_dispatch:
+    inputs:
+      approved_main_sha:
+        required: true
+        type: string
+        description: Exact reviewed main workflow commit
+      approved_code_sha:
+        required: true
+        type: string
+        description: Exact reviewed code commit (parent of evidence commit)
+      approved_evidence_sha256:
+        required: true
+        type: string
+        description: SHA-256 of the fresh admin observation file
+      approved_plan_sha256:
+        required: true
+        type: string
+        description: Exact verified APP511 plan SHA-256
+      approved_genesis_sha:
+        required: true
+        type: string
+        description: Exact reviewed parentless 431 genesis commit
+      confirm:
+        required: true
+        type: string
+        description: INITIALIZE_EMPTY_JOURNAL_ONLY_ADMIN_FREEZE
+permissions:
+  contents: read
+concurrency:
+  group: app511-journal-initialize
+  cancel-in-progress: false
+jobs:
+  initialize:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '268937716' && github.run_attempt == 1 &&
+      github.workflow_ref == 'andrawing1212/soridraw-music/.github/workflows/app511-journal-init-431.yml@refs/heads/main' &&
+      inputs.approved_main_sha == github.workflow_sha && github.sha == github.workflow_sha &&
+      inputs.approved_plan_sha256 == 'f2b70d82cf9a5ea3de80fc07219a03079e5c9199b2821945d5b8f8a644a115c3' &&
+      inputs.confirm == 'INITIALIZE_EMPTY_JOURNAL_ONLY_ADMIN_FREEZE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: app511-journal-writer
+    env:
+      APP511_JOURNAL_PROFILE: '431'
+      APP511_APPROVED_GENESIS: ${{ inputs.approved_genesis_sha }}
+      APP511_APPROVED_MAIN: ${{ inputs.approved_main_sha }}
+      APP511_APPROVED_CODE: ${{ inputs.approved_code_sha }}
+      APP511_APPROVED_EVIDENCE: ${{ inputs.approved_evidence_sha256 }}
+      APP511_APPROVED_PLAN: ${{ inputs.approved_plan_sha256 }}
+      APP511_CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Check reviewed checkout and read-only ruleset and ref preconditions
+        env:
+          APP511_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          node scripts/app511-journal-init.mjs --preflight
+      - name: Mint dedicated repo-scoped token only after preflight
+        id: app511-auth
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: '6059763'
+          private-key: ${{ secrets.APP511_JOURNAL_APP_PRIVATE_KEY }}
+          owner: andrawing1212
+          repositories: soridraw-music
+          permission-contents: write
+      - name: Create only the empty journal root, no deployment
+        env:
+          APP511_READ_TOKEN: ${{ github.token }}
+          APP511_JOURNAL_APP_TOKEN: ${{ steps.app511-auth.outputs.token }}
+          APP511_APP_SLUG: ${{ steps.app511-auth.outputs.app-slug }}
+          APP511_INSTALLATION_ID: ${{ steps.app511-auth.outputs.installation-id }}
+        run: node scripts/app511-journal-init.mjs --initialize

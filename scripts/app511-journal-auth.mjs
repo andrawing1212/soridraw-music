@@ -9,7 +9,7 @@ export function journalGitEnvironment511({fixture=false,token,network=false,env=
  // Disable system/global Git config; the caller's checked local repo is still trusted.
  const result={};
  for(const key of safeEnv)if(typeof env[key]==='string')result[key]=env[key];
- Object.assign(result,{GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:devNull,GIT_CONFIG_COUNT:'0'});
+ Object.assign(result,{GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':devNull,GIT_CONFIG_COUNT:'0'});
  if(!network)return result;
  if(fixture){need(token===undefined,'FIXTURE_TOKEN');return result;}
  need(typeof token==='string'&&token.length>20&&!/\s/.test(token),'TOKEN_REQUIRED');

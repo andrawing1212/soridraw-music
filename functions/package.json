@@ -6,7 +6,7 @@
     "serve": "npm run build && firebase emulators:start --only functions",
     "shell": "npm run build && firebase functions:shell",
     "start": "npm run shell",
-    "deploy": "npm run build && firebase deploy --only functions",
+    "deploy": "node -e \"console.error('HOLD: bulk Functions deployment is disabled until live source reconciliation (#1592). Use only the existing separately approved exact-function release path.'); process.exit(1)\"",
     "logs": "firebase functions:log",
     "inventory:readonly": "node scripts/inventory-readonly.cjs",
     "test:library-bundle": "node scripts/test-library-bundle-freshness.cjs",

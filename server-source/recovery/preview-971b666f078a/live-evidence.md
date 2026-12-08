@@ -13,13 +13,13 @@ The job's individual Functions v2 GET requests returned HTTP 200 / ACTIVE in `as
 | `publishExploreOwnerFollower542` | 2026-11-14T16:13:17.778874519Z |
 | `enrollOwnerFollow544Candidate` | 2026-11-24T11:34:30.179070299Z |
 | `verifyOwnerFollowEpoch547Candidate` | 2026-11-14T16:07:19.687856189Z |
-| `verifyExploreFollowActor713` | Not separately transcribed in the cited summary; source was identified as live in #7523808523 |
+| `publishExplorePublicFollow669` | 2026-11-15T15:29:58.618735383Z |
 | `privateLikeFinalReceipt416Candidate` | 2026-10-12T08:17:41.327718364Z |
 | `publicLikeRelease416Candidate` | 2026-10-15T19:04:12.649961435Z |
 | `publicationRelease431Candidate` | 2026-10-19T14:52:38.607817394Z |
 | `publicLikeWindowConfig448Candidate` | 2026-10-16T04:36:19.289081330Z |
 
-The #7524256529 summary does not provide a separate updateTime for `verifyExploreFollowActor713`; do not infer one.
+`verifyExploreFollowActor713` was identified as live source in #7523808523, but was not an individual GET target in the cited job. Its HTTP status, ACTIVE state and updateTime are not established by this job.
 
 ## Additional 431 evidence
 

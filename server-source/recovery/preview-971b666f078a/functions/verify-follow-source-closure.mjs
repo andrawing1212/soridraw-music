@@ -53,18 +53,21 @@ assert.equal(mainPkg.scripts.deploy,'npm run build && firebase deploy --only fun
 assert.equal(mainPkg.scripts['build:qa578'],undefined);
 assert.equal(previewPkg.scripts['build:qa578'],'tsc -p qa577/tsconfig.json');
 
-const modules=[
- 'exploreOwnerFollowerWebhook542.ts',
- 'ownerFollowScope653.ts',
- 'ownerFollowEnrollment544.ts',
- 'ownerFollowAuthProof547.ts',
- 'ownerFollowLifecycle534.ts',
- 'explorePublicFollowEndpoint669.ts',
- 'explorePublicFollowDeletion669.ts',
- 'explorePublicFollowAuthGeneration669.ts',
- 'explorePublicFollowSignal667.ts',
- 'ownerFollowActorVerify713.ts',
+const modulePins=[
+ ['exploreOwnerFollowerWebhook542.ts','35bdd8394f480de97e5216886b7eb2ff02d2e324'],
+ ['ownerFollowScope653.ts','3d90b427cb52cb32507246bcdc4ada3902c16a53'],
+ ['ownerFollowEnrollment544.ts','53ed59b3e6ae1832cd6f8200b8c5c27313d443b9'],
+ ['ownerFollowAuthProof547.ts','f8c1d896a421d8c3b58b1ce25b4c2ffe776b6f31'],
+ ['ownerFollowLifecycle534.ts','5a6acc4a2fcebe0cb9245b9384102ff7c21a8fa8'],
+ ['explorePublicFollowEndpoint669.ts','4c0c739871b23583f5ea0a5b1701d11d493bc419'],
+ ['explorePublicFollowDeletion669.ts','572b3aa7c7bba293f249e4162809f58186d80f00'],
+ ['explorePublicFollowAuthGeneration669.ts','d62a331b48a9a844b2bce745031375ef6d2573dc'],
+ ['explorePublicFollowSignal667.ts','593f2442d6587871d417585c5341aa7a3fa35aae'],
+ ['ownerFollowActorVerify713.ts','57a0272cb22afec8076fa9c7e4821966c61f1d2d'],
 ];
+for(const [file,sha] of modulePins)pin('./src/'+file,sha);
+
+const modules=modulePins.map(([file])=>file);
 const moduleSet=new Set(modules);
 for(const file of modules){
  const source=read('./src/'+file);

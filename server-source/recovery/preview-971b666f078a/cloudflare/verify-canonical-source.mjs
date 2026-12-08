@@ -50,9 +50,9 @@ const patchPins = [
  ['035-explore-like-deferred-aggregate.mjs','d8c3163f1b17be2b722090a8bcd9946f6e2c9126'],
  ['097-follow-abuse-guard.mjs','31342564b00e6d1c7d0aeda568bd3ea387244bae'],
  ['099-stage416-public-window-defer.mjs','935d7a22f1b8cb91705bf097fe6bbebc0fdfeafd'],
- ['100-music-note-next-song-legacy-parity.mjs','81ca10f31ac724104ae062160086920685e26'],
+ ['100-music-note-next-song-legacy-parity.mjs','81ca10f31ac724104ae062160086920460685e26'],
  ['101-publication-live-convergence.mjs','de7bad7b01f81af57d6bffafbd93381d7c9652d6'],
- ['102-music-note-content-only-511.mjs','23f915030102d8377cbba4c6ad9d59aebec780ba'],
+ ['102-music-note-content-only-511.mjs','23f915030102d8377cbba4c6ad7d59aebec780ba'],
  ['103-track-catalog-writer.mjs','20b1ec5ebe21bf0714581389132659dd2cc664fe'],
 ];
 for (const [name,expected] of patchPins)

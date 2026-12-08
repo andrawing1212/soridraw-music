@@ -19744,8 +19744,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
     });
   };
 
-  const openStudioDashboardSong = (song: SongResult, index: number) => {
-    notificationRecentSelectionRef.current = null;
+  const openStudioDashboardSong = (song: SongResult, index: number, preservePendingSelection = false) => {
+    if (!preservePendingSelection) notificationRecentSelectionRef.current = null;
     clearCompletedGenerationForSong(song);
     setHistoryIndex(index);
     setResult(song);
@@ -23143,9 +23143,16 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       formatSongGenre={formatStudioDashboardGenre}
                       onOpenGenerationOptions={() => setShowMainGenerationModal(true)}
                       onOpenSong={(song, index) => {
+                        // The /history rail can remount Studio and hydrate Recent after this click.
+                        // Reuse the exact UID-scoped notice selection already used by notifications,
+                        // rather than falling back to the previously cached index.
+                        const noticeId = projectCompletedExistingGenerations004([song])[0]?.id;
+                        if (noticeId && user?.uid && auth.currentUser?.uid === user.uid) {
+                          notificationRecentSelectionRef.current = { uid: user.uid, id: noticeId, applied: false };
+                        }
                         selectStudioWorkspaceView('recent');
-                        navigate('/studio');
-                        window.requestAnimationFrame(() => openStudioDashboardSong(song, index));
+                        navigate('/studio?view=recent');
+                        window.requestAnimationFrame(() => openStudioDashboardSong(song, index, true));
                       }}
                       isSongUnread={isStudioDashboardSongUnread}
                       isSongFavorited={isSongFavorited}

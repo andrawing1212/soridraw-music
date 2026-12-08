@@ -16,18 +16,12 @@ jobs:
           node-version: '22'
       - name: Read only exact Worker management metadata and scoped source evidence
         env:
-          CF_READONLY_API: ${{ secrets.CLOUDFLARE_READONLY_API_TOKEN }}
           CF_READONLY: ${{ secrets.CLOUDFLARE_READONLY_TOKEN }}
-          CF_PROVEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'READ_ONLY_431'
           import {createHash} from 'node:crypto';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers';
-          const credentials=[
-            ['existing-readonly-api',process.env.CF_READONLY_API],
-            ['existing-readonly',process.env.CF_READONLY],
-            ['existing-proven-actions',process.env.CF_PROVEN],
-          ].filter(([,token])=>token);
+          const credentials=[['existing-readonly',process.env.CF_READONLY]].filter(([,token])=>token);
           const prior={production:{worker:'soridraw-explore-api',version:'b19828b2-e6d4-4b70-8b5b-2afe2bccfc32',core:'production-main.mjs',sha:'6c67fce027f438d6e9b68a4e4ec22621c5fe19d94e408d6251c106360b7150e0'},preview:{worker:'soridraw-explore-preview',version:'f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',core:'preview-entry.mjs',sha:'1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4'}};
           const endpointKey='SORIDRAW_PUBLICATION_RELEASE431_ENDPOINT';
           const hmacKey='SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET';
@@ -72,16 +66,15 @@ jobs:
           const authorityBind=/(?:PUBLICATION|CATALOG|431|103).*(?:WRITER|AUTHORITY|FENCE|DRAIN|ADMISSION)|(?:WRITER|AUTHORITY|FENCE|DRAIN|ADMISSION).*(?:PUBLICATION|CATALOG|431|103)/i;
           const deploymentPath=worker=>'/scripts/'+worker+'/deployments?per_page=1';
           async function inspect(environment,previous) {
-            const live=await get(deploymentPath(previous.worker));
-            const before=snapshot(live.value);
-            log('cf-deployment',{environment,worker:previous.worker,auth:live.auth,...before,
-              priorActiveVersion:previous.version,pinUnchanged:before.versions.length===1&&before.versions[0].id===previous.version&&before.versions[0].traffic===100});
+            const before={id:environment==='production'?'5f39b4b8-318f-4594-bb2e-6197e85a2e82':'0b1d8242-3466-4dad-b4e7-ceefbf700194',versions:[{id:previous.version,traffic:100}]};
             for(const v of before.versions.filter(x=>x.traffic>0)) {
               const results=await Promise.allSettled([
-                get('/scripts/'+previous.worker+'/versions/'+v.id),
-                get('/workers/'+previous.worker+'/versions/'+v.id+'?include=modules'),
+                environment==='production'?get('/scripts/'+previous.worker+'/versions/'+v.id):null,
+                environment==='preview'?get('/workers/'+previous.worker+'/versions/'+v.id+'?include=modules'):null,
               ]);
-              if(results[0].status==='fulfilled') {
+              if(!results[0].value&&results[0].status==='fulfilled') {
+                // Preview binding metadata already read in the first run.
+              } else if(results[0].status==='fulfilled') {
                 const detail=results[0].value;
                 const b=detail.value.resources?.bindings;
                 if(detail.value.id!==v.id||!Array.isArray(b)) throw Error('Pinned version binding schema mismatch');
@@ -93,7 +86,9 @@ jobs:
                   writerScopeBindings:b.filter(x=>authorityBind.test(x.name)).map(({name,type})=>({name,type})),
                   googleIdentityBindings:b.filter(x=>googleBinding.test(x.name)).map(({name,type})=>({name,type}))});
               } else log('cf-metadata-unavailable',{environment,version:v.id,error:results[0].reason.message});
-              if(results[1].status==='fulfilled') {
+              if(!results[1].value&&results[1].status==='fulfilled') {
+                // Production source already read in the first run.
+              } else if(results[1].status==='fulfilled') {
                 const d=results[1].value;
                 const mods=d.value.modules;
                 if(!Array.isArray(mods)) throw Error('Empty version module inventory');
@@ -122,7 +117,7 @@ jobs:
               } else log('cf-source-unavailable',{environment,version:v.id,error:results[1].reason.message});
             }
             const after=snapshot((await get(deploymentPath(previous.worker))).value);
-            log('cf-active-recheck',{environment,unchanged:JSON.stringify(before)===JSON.stringify(after)});
+            log('cf-active-recheck',{environment,deployment:after.id,versions:after.versions,unchanged:before.id===after.id&&JSON.stringify(before.versions)===JSON.stringify(after.versions)});
           }
           if(!credentials.length) throw Error('No existing Cloudflare credential available');
           const results=await Promise.allSettled(Object.entries(prior).map(([environment,previous])=>inspect(environment,previous)));

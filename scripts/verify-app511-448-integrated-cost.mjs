@@ -14,7 +14,8 @@ export async function verifyIntegratedCost448(Miniflare,modules,meta,name){
  const core=modules.find(m=>m.name===name);assert.equal(hash(core.source),pins[name]);
  assert.equal(meta.resources.script_runtime.compatibility_date,'2026-08-28');
  // Only the test wrapper is appended; all original release/SQL code runs unchanged.
- const source=core.source+'\nexport {releaseDueCommonPublicLikeWindow448 as fixtureRelease,joinPublicLikeChangedTracks416 as fixtureJoin};';
+ const symbols=['releaseDueCommonPublicLikeWindow448','joinPublicLikeChangedTracks416'].map(n=>{const matches=[...core.source.matchAll(new RegExp('(?:async )?function ('+n+'[0-9]*)\\s*\\(','g'))];assert.equal(matches.length,1,'FIXTURE_SYMBOL_'+n);return matches[0][1];});
+ const source=core.source+'\nexport {'+symbols[0]+' as fixtureRelease,'+symbols[1]+' as fixtureJoin};';
  const driver=[
  'import {fixtureRelease,fixtureJoin} from "./'+name+'";',
  'export class Fixture {constructor(ctx,env){this.ctx=ctx;this.env=env;} async fetch(req){',

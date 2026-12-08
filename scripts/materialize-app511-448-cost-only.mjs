@@ -144,7 +144,7 @@ async function main(){
   delete process.env.CLOUDFLARE_API_TOKEN;
   for(const [mods,meta,name] of [[pre448,preMeta,CORE],[prod448,prodMeta,'production-main.mjs']]){
    assert.equal(meta.resources.script_runtime.compatibility_date,'2026-08-28');
-   await verifyIntegratedCost448(Miniflare,mods,meta,name);
+   try{await verifyIntegratedCost448(Miniflare,mods,meta,name);}catch(e){console.error('ISOLATED_QA_FAILURE',e.name,String(e.message).slice(0,600),String(e.stack).split('\n').filter(x=>x.includes('verify-app511-448-integrated-cost')).slice(0,3).join('\n'));throw e;}
   }
 
  }

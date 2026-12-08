@@ -1,3 +1,11 @@
+## CURRENT — app397 Hosting-only 정식 배포 완료 (2026-12-09 KST)
+
+- 정식 앱: **397**. 제품 PR #1721 병합 `58049792066a4beee7a47195fe3414443043ad5d`, 버전 PR #1723 병합 `9f73a89b498ea3b6ca9631ac75cba01b8c1e09e0`, Hosting-only 트리거 PR #1724 배포 commit `a535f7082968bdcc972f69d6c0aad458a3d50f79`.
+- [Actions #48191041002](https://github.com/andrawing1212/soridraw-music/actions/runs/48191041002) build/deploy **SUCCESS**. 정확한 트리거 diff, npm lint/build, Hosting 복구 버전 읽기, 배포, `soridraw.com` 및 `soridraw.web.app`의 전체 정적 파일 바이트 비교 PASS. 배포 직전 복구점: `sites/soridraw/versions/72a94eb9acebf329`.
+- 사용자 기능: 뮤직노트 최근곡 클릭→Studio Recent 이동 시 곡 선택 유지. 기존 UID 격리/캐시 재수화 재사용. TypeScript 아카이브 보관본을 앱 타입 검사 대상에서 제외; 서버·보안 규칙·데이터·권한 변경 없음. 원본 Studio fixture 구버전 오선택/신규 정확 선택 및 UID 격리 PASS. 로그인 상태 PC·태블릿·모바일 실사용 검증은 미완료. 기존 431/416/448 및 서버 활성화 HOLD 유지.
+
+---
+
 ## CURRENT — app396 / GPT·Claude 공동 개발 기준 (2026-12-09 KST)
 
 - 확인 기준 main `fe0dff29710bed86667ee13796d1f28e20dc7a32`, PREVIEW `971b666f078a310b79971da518b18a4fde4d26af`. 마지막 확인된 정식 Hosting app396, #1708 / [Actions #47907952119](https://github.com/andrawing1212/soridraw-music/actions/runs/47907952119) SUCCESS, 두 정식 호스트 전체 파일 byte 비교 PASS, 복구 version `fa0d64f15a1c1856`. 로그인 실사용은 미완료. 이전 CURRENT 블록은 과거 기록이다. 이번 문서 변경 자체는 새 앱 배포가 아니다.

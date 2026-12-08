@@ -54,7 +54,7 @@ assert.equal(mainPkg.scripts['build:qa578'],undefined);
 assert.equal(previewPkg.scripts['build:qa578'],'tsc -p qa577/tsconfig.json');
 
 const modulePins=[
- ['exploreOwnerFollowerWebhook542.ts','35bdd8394f480de97e5216886b7eb2ff02d2e324'],
+ ['exploreOwnerFollowerWebhook542.ts','35bdd8394f480de97a5216886b7eb2ff02d2e324'],
  ['ownerFollowScope653.ts','3d90b427cb52cb32507246bcdc4ada3902c16a53'],
  ['ownerFollowEnrollment544.ts','53ed59b3e6ae1832cd6f8200b8c5c27313d443b9'],
  ['ownerFollowAuthProof547.ts','f8c1d896a421d8c3b58b1ce25b4c2ffe776b6f31'],

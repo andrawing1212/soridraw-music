@@ -9,7 +9,7 @@ import {makeAdditivePublicFollowRules667} from '../scripts/lib/public-follow-rul
 const readText = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const readJson = path => JSON.parse(readText(path));
 const gitBlobSha = text => createHash('sha1')
-  .update('blob '+Buffer.byteLength(text)+'\\0').update(text).digest('hex');
+  .update('blob '+Buffer.byteLength(text)+'\0').update(text).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
 const sort = value => Array.isArray(value) ? value.map(sort)
   : value && typeof value === 'object'

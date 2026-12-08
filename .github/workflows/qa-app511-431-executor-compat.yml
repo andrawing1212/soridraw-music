@@ -1,0 +1,26 @@
+name: APP511 431 executor exact compatibility
+on:
+  push:
+    branches: [qa/app511-431-executor-compat]
+    paths: [.github/workflows/qa-app511-431-executor-compat.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_id == '1188157610' && github.ref == 'refs/heads/qa/app511-431-executor-compat' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify new exact plan compatibility
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 448807fcc7e30cb4f0607e695c146732542ea886
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-431-executor-compat.yml
+          node scripts/verify-app511-431-executor-compat.mjs

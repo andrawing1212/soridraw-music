@@ -16,8 +16,11 @@ export function rebasePinnedPlan511(previous){
  const plan={...structuredClone(previous),sourceSha:APP511_RELEASE_PIN.releaseSource,receiverSourceBlob:APP511_RELEASE_PIN.receiverSourceBlob};
  return {plan,digest:hash(plan)};
 }
+// Exact independently reviewed 431 preparation plan; old pin remains unchanged.
+export const APP511_431_PLAN_DIGEST='f2b70d82cf9a5ea3de80fc07219a03079e5c9199b2821945d5b8f8a644a115c3';
 export function assertPinnedPlan511(plan,digest){
  need(plan?.sourceSha===APP511_RELEASE_PIN.releaseSource&&plan.receiverSourceBlob===APP511_RELEASE_PIN.receiverSourceBlob&&hash(plan)===digest,'RELEASE');
+ if(digest===APP511_431_PLAN_DIGEST)return true;
  const {receiverSourceBlob,...previous}=plan;
  previous.sourceSha=APP511_RELEASE_PIN.workerSource;
  const expected=rebasePinnedPlan511(previous);

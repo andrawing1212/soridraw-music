@@ -9,6 +9,9 @@ const HEX=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const NAMES=['soridraw-explore-preview','soridraw-explore-api'];
 const FLAG='SORIDRAW_CATALOG_ALL_WRITERS_READY_103',ALIAS='EXPLORE_CATALOG_WRITER_103';
+const ENDPOINT431='SORIDRAW_PUBLICATION_RELEASE431_ENDPOINT';
+const OLD431='https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicationRelease431Candidate';
+const NEW431='https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicationRelease431Production';
 const require=(ok,why)=>{if(!ok)throw Error('APP511_CONTROLLER_HOLD_'+why);};
 const canonical=v=>Array.isArray(v)?v.map(canonical):v!==null&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const hash=v=>sha(JSON.stringify(canonical(v)));
@@ -18,6 +21,11 @@ const map=xs=>{require(Array.isArray(xs),'INVENTORY');const m=new Map(xs.map(x=>
 const ns=x=>x?.namespace_id??x?.id??null;
 const listModules=mods=>mods.map(m=>({name:m.name,sha256:sha(m.source)})).sort((a,b)=>a.name.localeCompare(b.name));
 function normalizedModules(xs){map(xs);require(xs.every(m=>HEX.test(m.sha256)),'MODULE_HASH');return [...xs].sort((a,b)=>a.name.localeCompare(b.name));}
+const is431Override=(target,b)=>target.worker===NAMES[1]&&eq(b,{name:ENDPOINT431,type:'plain_text',text:NEW431});
+function checkProposedBindings(target){
+ const bindings=map(target.proposedBindings);
+ require([...bindings.values()].slice(0,-1).every(x=>(x.type==='inherit'&&x.version_id===target.activeVersion&&x.name!==ALIAS)||is431Override(target,x)),'INHERIT');
+}
 function gate(plan,digest,fixture){
  require(sha(JSON.stringify(plan))===digest,'PLAN_DIGEST');
  if(!fixture)require(assertPinnedPlan511(plan,digest),'PINNED_PLAN');
@@ -27,7 +35,7 @@ function gate(plan,digest,fixture){
   require(UUID.test(p.activeVersion)&&p.admission==='OFF'&&p.rollback?.previousVersion===p.activeVersion,'BASELINE');
   require(p.rollback.oldVersionAllowedOnlyBeforeAdmissionEverOpened===true&&p.rollback.requiresOwnedActiveVersion===true,'ROLLBACK_CONTRACT');
   require(p.proposedBindings.at(-1)?.name===ALIAS&&p.proposedBindings.at(-1)?.type==='durable_object_namespace'&&ns(p.proposedBindings.at(-1)),'ALIAS');
-  require(p.proposedBindings.slice(0,-1).every(x=>x.type==='inherit'&&x.version_id===p.activeVersion&&x.name!==ALIAS),'INHERIT');
+  checkProposedBindings(p);
   normalizedModules(p.originalModules);normalizedModules(p.candidateModules);
  }
  require(ns(plan.preview.proposedBindings.at(-1))===ns(plan.production.proposedBindings.at(-1)),'SHARED_AUTHORITY');
@@ -37,7 +45,9 @@ function checkBaseline(target,before){
  require(eq(normalizedModules(before.modules),normalizedModules(target.originalModules)),'BASELINE_MODULES');
  require(eq([...before.schedules].sort(),target.schedules),'BASELINE_SCHEDULES');
  require(before.runtime.compatibility_date===target.compatibilityDate&&eq(before.runtime.compatibility_flags||[],target.compatibilityFlags),'BASELINE_RUNTIME');
+ checkProposedBindings(target);
  const bindings=map(before.bindings);
+ if(target.proposedBindings.some(b=>is431Override(target,b)))require(eq(bindings.get(ENDPOINT431),{name:ENDPOINT431,type:'plain_text',text:OLD431}),'BASELINE_431_ENDPOINT');
  require(!bindings.has(ALIAS)&&(!bindings.has(FLAG)||bindings.get(FLAG).type==='plain_text'&&bindings.get(FLAG).text==='0'),'BASELINE_ADMISSION');
  require(eq([...bindings.keys()].sort(),target.proposedBindings.slice(0,-1).map(x=>x.name).sort()),'BASELINE_BINDINGS');
 }
@@ -63,7 +73,13 @@ export function verifyVersion511(target,baseline,observed,admission){
  require(alias?.type==='durable_object_namespace'&&ns(alias)===ns(target.proposedBindings.at(-1)),'STAGED_ALIAS');
  const expected=new Set([...before.keys(),ALIAS,...(admission==='ON'?[FLAG]:[])]);
  require(after.size===expected.size&&[...after.keys()].every(k=>expected.has(k)),'STAGED_BINDING_COUNT');
- for(const [k,b] of before){if(k===FLAG&&admission==='ON')continue;require(eq(after.get(k),b),'STAGED_INHERITED_BINDING');}
+ checkProposedBindings(target);
+ for(const [k,b] of before){
+  if(k===FLAG&&admission==='ON')continue;
+  const override=target.proposedBindings.find(x=>x.name===k&&is431Override(target,x));
+  if(override){require(eq(b,{name:ENDPOINT431,type:'plain_text',text:OLD431}),'BASELINE_431_ENDPOINT');require(eq(after.get(k),override),'STAGED_431_ENDPOINT');}
+  else require(eq(after.get(k),b),'STAGED_INHERITED_BINDING');
+ }
  if(admission==='ON')require(after.get(FLAG)?.type==='plain_text'&&after.get(FLAG)?.text==='1','STAGED_ON');
  else require(!after.has(FLAG)||after.get(FLAG)?.type==='plain_text'&&after.get(FLAG)?.text==='0','STAGED_OFF');
  return hash({version:observed.version,modules:normalizedModules(observed.modules),runtime:observed.runtime,bindings:[...after.values()].sort((a,b)=>a.name.localeCompare(b.name)),schedules:target.schedules});

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
-const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -12,6 +13,8 @@ const transpile = (code) => ts.transpileModule(code, {
 function extractFunction(page, name) {
   const start = page.indexOf(`  const ${name} =`);
   assert.notEqual(start, -1, name);
+  const lineEnd = page.indexOf('\n', start);
+  if (page.slice(start, lineEnd).endsWith(';')) return page.slice(start, lineEnd);
   const end = page.indexOf('\n  };', start);
   assert.notEqual(end, -1, name);
   return page.slice(start, end + '\n  };'.length);
@@ -19,14 +22,15 @@ function extractFunction(page, name) {
 
 function createDraftStorage() {
   const records = new Map();
+  const keyFor = (key) => JSON.stringify(key);
   const database = {
     transaction() {
       const transaction = {
         objectStore: () => ({
-          get: (key) => request(() => records.get(key)),
+          get: (key) => request(() => records.get(keyFor(key))),
           getAll: () => request(() => [...records.values()]),
-          put: (record) => request(() => records.set(record.key, record)),
-          delete: (key) => records.delete(key),
+          put: (record) => request(() => { records.set(keyFor(record.key), structuredClone(record)); }),
+          delete: (key) => request(() => records.delete(keyFor(key))),
         }),
       };
       function request(value) {
@@ -34,10 +38,11 @@ function createDraftStorage() {
         queueMicrotask(() => {
           result.result = structuredClone(value());
           result.onsuccess?.();
-          transaction.oncomplete?.();
         });
         return result;
       }
+      // IndexedDB completes after the request callbacks and their continuations.
+      setImmediate(() => transaction.oncomplete?.());
       return transaction;
     },
   };
@@ -49,7 +54,10 @@ function createDraftStorage() {
     },
   };
   const exports = {};
-  runInNewContext(transpile(source('src/lib/musicNoteDetailDraft.ts')), { exports, indexedDB });
+  runInNewContext(transpile(source('src/lib/musicNoteGuardedDraft.ts')), {
+    exports, indexedDB, crypto: { randomUUID },
+    navigator: { locks: { request: async (_key, _options, work) => work() } },
+  });
   return exports;
 }
 
@@ -60,7 +68,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   await drafts.writeMusicNoteDetailDraft(user.uid, song.id, 100, {
     prompt: 'already saved',
     lyrics: { korean: 'edited' },
-  }, 101);
+  });
 
   const writes = [];
   const exports = {};
@@ -69,6 +77,9 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   const page = source('src/pages/FavoritesPage.tsx');
   const names = [
     'pruneFavoriteDetailPatchAgainstBaseline',
+    'draftConflictKey',
+    'markDetailDraftStorageConflict',
+    'requireDraftRefreshAfterMissing',
     'openFavoriteDetail',
     'flushFavoriteDetailPendingPatch',
     'flushAllMusicNoteLocalChangesForPageExit',
@@ -82,9 +93,20 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     console,
     favoriteDetailOpenRequestRef: { current: 0 },
     favoriteDetailServerBaselineRef: emptyRef(),
-    favoriteDetailPendingPatchRef: emptyRef(),
-    favoriteDetailDraftPersistInFlightRef: emptyRef(),
-    favoriteDetailFlushInFlightRef: emptyRef(),
+    favoriteDetailPendingPatchRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailDraftPersistInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailFlushInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    detailDraftStorageConflictsRef: { current: new Set() },
+    detailDraftRefreshNeededRef: { current: new Set() },
+    noteLyricEditorRef: emptyRef(),
+    noteLyricRemotePendingRef: emptyRef(),
+    noteLyricConflictRef: emptyRef(),
+    showFavoriteToast: noop,
+    setNoteLyricPicker: noop,
+    refreshExploreMusicNotePublicationContent428AfterSettlement: (_uid, _id, _attempt, needed, ack) => {
+      assert.equal(needed, false, 'legacy draft should not create a publication obligation');
+      drafts.requireMusicNoteDraftStored(ack);
+    },
     popupOpenedSongIdRef: emptyRef(),
     activeFavoriteEditorSongIdRef: emptyRef(),
     favoriteEditorReadySongIdRef: emptyRef(),
@@ -92,7 +114,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     isSharedMusicNoteItem: () => false,
     isMusicNoteCardStateDirty: () => false,
     hydrateCatalogFavorite: async (value) => value,
-    getFavoriteDocumentId: (value) => value.id,
+    getFavoriteDocumentId: (value) => value?.id ?? '',
     getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs,
     mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
     normalizeFavoritePromptForDisplay: String,
@@ -100,8 +122,6 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     setSelectedSong: noop,
     setIsFavoriteDetailOpening: noop,
     setFavoriteDetailSaveStatus: noop,
-    clearFavoriteDetailFlushTimer: noop,
-    scheduleFavoriteDetailFlush: noop,
     rememberMusicNoteMediaPreview: noop,
     syncFavoriteSunoCardMedia: noop,
     patchMusicNoteDetailCache: noop,
@@ -111,7 +131,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   });
 
   await exports.openFavoriteDetail(song);
-  await exports.flushFavoriteDetailPendingPatch('manual');
+  await exports.flushFavoriteDetailPendingPatch('manual', song.id);
   assert.deepEqual(writes, [{ id: song.id, updates: { lyrics: { korean: 'edited' } } }]);
 
   song.prompt = 'changed on another device';
@@ -131,7 +151,9 @@ test('list refresh cannot turn hydrated detail back into a catalog summary', () 
     let result;
     runInNewContext(transpile(updater), {
       latestSong,
-      favoriteDetailPendingPatchRef: { current: null },
+      favoriteDetailPendingPatchRef: { current: { get: () => undefined } },
+      user: { uid: 'account' },
+      getFavoriteDocumentId: (song) => song.id,
       setSelectedSong: update => { result = update(prev); },
     });
     return result;
@@ -142,4 +164,232 @@ test('list refresh cannot turn hydrated detail back into a catalog summary', () 
   assert.equal(apply(hydrated, summary).prompt, 'original');
   assert.equal(apply(summary, summary).__catalogSummary, true);
   assert.equal(apply(summary, hydrated).__catalogSummary, false);
+});
+
+test('guarded lyrics never settle a different account or song and cannot replay after an uncertain save', async () => {
+  const drafts = createDraftStorage();
+  const lyric = { lyrics: { korean: 'draft' }, lyricGenerationHistoryV1: { ko: { entries: [] } } };
+  await drafts.writeMusicNoteDetailDraft('owner', 'song-a', 100, { noteMemo: 'legacy' });
+  const legacy = await drafts.readMusicNoteDetailDraft('owner', 'song-a');
+  const updates = { ...legacy.updates, ...lyric };
+  assert.equal(await drafts.writeMusicNoteDetailDraft('owner', 'song-a', 100, updates, 'server baseline', legacy), 'stored');
+  await drafts.writeMusicNoteDetailDraft('owner', 'song-b', 200, { lyrics: { english: 'another song' } }, 'other baseline');
+  assert.equal(await drafts.readMusicNoteDetailDraft('other-account', 'song-a'), null);
+  const stored = await drafts.readMusicNoteDetailDraft('owner', 'song-a');
+  assert.equal(stored.lyricExpectedFingerprint, 'server baseline');
+  assert.equal(stored.updates.noteMemo, 'legacy');
+
+  const attempt = await drafts.beginMusicNoteDraftSettlement('owner', 'song-a', stored, updates);
+  await assert.rejects(drafts.requireCurrentMusicNoteDraft('owner', 'song-a', stored), /draft-storage-conflict/);
+  assert.equal((await drafts.readMusicNoteDetailDraft('owner', 'song-b')).updates.lyrics.english, 'another song');
+  assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement('owner', 'song-a', attempt), 'stored');
+  assert.equal((await drafts.readMusicNoteDetailDraft('owner', 'song-a')).storageConflict, true, 'pending Explore receipt stays visible');
+  assert.equal(await drafts.cleanupMusicNoteDraftSettlement('owner', 'song-a', attempt), 'stale');
+  assert.equal(await drafts.beginMusicNoteDraftPublication('owner', 'song-a', attempt), 'stored');
+  assert.equal(await drafts.confirmMusicNoteDraftPublication('owner', 'song-a', attempt), 'stored');
+  assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement('owner', 'song-a', attempt, 'ack', true), 'stored');
+  assert.equal(await drafts.cleanupMusicNoteDraftSettlement('owner', 'song-a', attempt), 'cleared');
+  assert.equal(await drafts.readMusicNoteDetailDraft('owner', 'song-a'), null);
+});
+
+test('adding a foreign language archives the previous version and navigation stays local', () => {
+  const lyrics = {};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')), { exports: lyrics, TextEncoder });
+  const original = { lyrics: { korean: 'Korean baseline', english: 'English baseline' },
+    koreanTitle: 'Korean title', englishTitle: 'English title', appliedKeywords: { lyricLanguages: ['ko', 'en'] } };
+  const next = { id: 'foreign-ja', at: 101, lang: 'ja', text: 'Japanese version', title: 'Japanese title' };
+  const patch = lyrics.buildMusicNoteLyricVersionPatch(original, 'english', next);
+  const saved = { ...original, ...patch };
+  const lane = saved.lyricGenerationHistoryV1.foreign;
+  const current = lyrics.musicNoteLyricSlots(saved).english;
+  const view = lyrics.resolveRecentLyricLocalView(lane, current);
+  const previous = lyrics.resolveRecentLyricLocalView(lane, current, lyrics.stepRecentLyricLocalView(view, 'prev').cursor);
+  assert.equal(current.lang, 'ja');
+  assert.equal(previous.entry.lang, 'en');
+  assert.equal(previous.entry.text, 'English baseline');
+  assert.equal(lyrics.stepRecentLyricLocalView(previous, 'next').cursor, null);
+  assert.equal(lane.selectedId, next.id);
+  assert.equal(saved.lyrics.korean, original.lyrics.korean);
+  assert.equal(original.lyrics.english, 'English baseline');
+  assert.notEqual(lyrics.musicNoteLyricFingerprint(original), lyrics.musicNoteLyricFingerprint(saved));
+});
+
+test('publication media selection waits for durable draft admission before any preview or public mutation', async () => {
+  const fn = extractFunction(source('src/pages/FavoritesPage.tsx'), 'submitFavoriteExplorePublicationDialog');
+  for (const fail of [true, false]) {
+    const user = { uid: 'owner' };
+    const song = { id: 'note', mainSunoIndex: 0, sunoLinks: [{url:'a'}, {url:'b'}] };
+    const state = { status:'public', registered:true, trackId:'track', allowNextSongApply:false };
+    const options = { allowNextSongApply:true };
+    let visible = { note: state };
+    const calls = [];
+    let accept, reject;
+    const admission = new Promise((resolve, rejectPromise) => { accept=resolve; reject=rejectPromise; });
+    const exports = {};
+    const noop = () => {};
+    const inFlight = new Set();
+    runInNewContext(transpile(fn + '\nexports.submit = submitFavoriteExplorePublicationDialog;'), {
+      exports, user, auth:{currentUser:user}, selectedSong:song,
+      explorePublicationDialog:{song,sourceId:'note',state,options,initialSunoIndex:0,selectedSunoIndex:1,titleDraft:null},
+      explorePublicationBusyId:null, explorePublicationMutationInFlightRef:{current:inFlight},
+      buildPublicationTitlePatch:()=>null, getFavoriteDocumentId:s=>s?.id,
+      favoritesStore:{getFavorites:()=>[song]}, getFavoriteSunoLinks:s=>s.sunoLinks,
+      getFavoriteSunoMainIndex:s=>s.mainSunoIndex, isConnectedFavoriteSunoLink:()=>true,
+      buildFavoriteSunoMainSelectionUpdates:(_s,i)=>({mainSunoIndex:i}),
+      queueFavoriteDetailPatch:()=>{calls.push('admission');return admission;},
+      syncFavoriteSunoCardMedia:()=>calls.push('preview'),
+      publishFavoriteSunoMediaDraft:async()=>{calls.push('signal');},
+      setSelectedSong:()=>calls.push('detail'),
+      refreshExploreMusicNotePublicationSource:async()=>{calls.push('publication');return {...state,...options};},
+      setExplorePublicationStateBySongId:update=>{visible=update(visible);},
+      setExplorePublicationDialog:noop,setExplorePublicationPrivateConfirm:noop,
+      showFavoriteToast:noop,getExplorePublicationErrorMessage:String,console:{error:noop},
+    });
+    const work=exports.submit();
+    assert.deepEqual(calls,['admission'],'no downstream effect while admission is pending');
+    if(fail) reject(new Error('music-note-draft-storage-unavailable')); else accept();
+    await work;
+    if(fail){
+      assert.deepEqual(calls,['admission']);
+      assert.equal(visible.note,state,'restore exact previous public state');
+    }else{
+      assert.deepEqual(calls,['admission','preview','signal','detail','publication']);
+      assert.equal(visible.note.allowNextSongApply,true);
+    }
+    assert.equal(inFlight.size,0);
+  }
+});
+
+test('a remote lyric read that finishes during title editing waits for the editor to close', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('  useEffect(()=>{\n    const pending=noteLyricRemotePendingRef.current;');
+  const end = page.indexOf('  },[noteLyricRemoteTick', start);
+  assert.ok(start >= 0 && end > start, 'find the remote lyric effect');
+  const user = { uid: 'owner' };
+  const song = { uid: user.uid, id: 'song', koreanTitle: 'Saved title', lyrics: { korean: 'Remote lyrics' }, updatedAtMs: 101 };
+  const signal = { uid: user.uid, id: song.id, version: 101 };
+  const pending = { current: signal };
+  const isEditingRef = { current: false };
+  const requests = [];
+  const effects = [];
+  const applied = [];
+  const cached = [];
+  const context = {
+    user, auth: { currentUser: user }, selectedSong: song,
+    isSelectedSongReadOnly: false, isFavoriteDetailOpening: false, isEditing: false, isEditingRef,
+    noteLyricBusyRef: { current: false }, noteLyricEditorRef: { current: null },
+    noteLyricRemotePendingRef: pending, noteLyricSelectedRef: { current: song },
+    noteLyricRemoteSeenRef: { current: { 'owner:song': signal.version } },
+    favoriteDetailPendingPatchRef: { current: new Map() }, favoriteDetailOpenRequestRef: { current: 1 },
+    db: {}, doc: (_db, collection, id) => ({ collection, id }),
+    getFavoriteDocumentId: value => value?.id,
+    getDocFromServer: reference => new Promise(resolve => requests.push({ reference, resolve })),
+    getMusicNoteDetailSourceVersion: value => value.updatedAtMs,
+    applyCommittedNoteLyricFields: (id, patch) => applied.push({ id, patch }),
+    patchMusicNoteDetailCache: patch => cached.push(patch),
+    console, showFavoriteToast: assert.fail,
+    useEffect: fn => effects.push(fn),
+  };
+  // Run the exact effect with a controllable Firestore response and an editor
+  // that starts after the request, before the captured callback resumes.
+  runInNewContext(transpile(page.slice(start, end) + '  });'), context);
+  effects[0]();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].reference.id, song.id);
+  isEditingRef.current = true;
+  requests[0].resolve({ exists: () => true, data: () => song });
+  await new Promise(setImmediate);
+  assert.equal(applied.length, 0, 'remote title must not overwrite the active title editor');
+  assert.equal(cached.length, 0);
+  assert.equal(pending.current, signal);
+
+  context.isEditing = true;
+  effects[0]();
+  assert.equal(requests.length, 1, 'active editing must not trigger another read');
+  isEditingRef.current = false;
+  context.isEditing = false;
+  effects[0]();
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ exists: () => true, data: () => song });
+  await new Promise(setImmediate);
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].patch.koreanTitle, song.koreanTitle);
+  assert.equal(cached.length, 1);
+  assert.equal(pending.current, null);
+});
+
+test('changing the only foreign lyric uses the visible lyric as the translation source', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('  const generateNoteLyric=async');
+  const end = page.indexOf('  const startNoteLyricEdit=', start);
+  assert.ok(start >= 0 && end > start);
+  const fn = page.slice(start, end);
+  const lyrics = {};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')), { exports: lyrics, TextEncoder });
+  const song = {
+    id: 'note', koreanTitle: 'Japanese title', lyrics: { korean: 'Canonical Japanese text' },
+    appliedKeywords: { lyricLanguages: ['ja'] },
+    lyricGenerationHistoryV1: {
+      foreign: { selectedId: 'current', entries: [
+        { id: 'prior', at: 1, lang: 'ja', text: 'Visible Japanese text', title: 'Visible title' },
+        { id: 'current', at: 2, lang: 'ja', text: 'Canonical Japanese text', title: 'Japanese title' },
+      ] },
+    },
+  };
+  const exports = {};
+  const requests = [];
+  const saved = [];
+  const noop = () => {};
+  runInNewContext(transpile(fn + '\nexports.generate = generateNoteLyric;'), {
+    ...lyrics, exports, user: { uid: 'owner' }, noteLyricSelectedRef: { current: song },
+    isSelectedSongReadOnly: false, isFavoriteDetailOpening: false, isEditing: false,
+    noteLyricBusyRef: { current: false }, favoriteDetailOpenRequestRef: { current: 1 },
+    noteLyricConflictRef: { current: null }, detailDraftStorageConflictsRef: { current: new Set() },
+    detailDraftRefreshNeededRef: { current: new Set() }, draftConflictKey: (uid, id) => uid + ':' + id,
+    getFavoriteDocumentId: value => value.id, noteLyricCursorsRef: { current: { foreign: 'prior' } },
+    readNoteLyricView: (value, slot) => {
+      const current = lyrics.musicNoteLyricSlots(value)[slot];
+      const history = lyrics.readRecentLyricHistory(value.lyricGenerationHistoryV1)[current.lane];
+      return { key: current.lane, current, ...lyrics.resolveRecentLyricLocalView(history, current, slot === 'korean' ? 'prior' : undefined) };
+    },
+    noteKoreanSource: () => null, noteLyricRequest: promise => promise,
+    noteLanguageLabels: { ja: { api: 'Japanese' }, fr: { api: 'French' } },
+    translateTitleAndLyrics: async (title, text, language) => {
+      requests.push({ title, text, language });
+      return { title: 'French title', lyrics: 'French text' };
+    },
+    noteLyricEntry: (lang, text, title) => ({ id: 'fr', at: 3, lang, text, title }),
+    commitNoteLyricPatch: async (_song, patch) => { saved.push(patch); },
+    setNoteLyricPicker: noop, setNoteLyricBusy: noop, setNoteLyricCursor: noop,
+    console, showFavoriteToast: assert.fail,
+  });
+  await exports.generate('korean', 'fr');
+  assert.deepEqual(requests, [{ title: 'Visible title', text: 'Visible Japanese text', language: 'French' }]);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].lyrics.korean, 'French text');
+  assert.equal(saved[0].lyricGenerationHistoryV1.foreign.entries.length, 3);
+  assert.equal(song.lyrics.korean, 'Canonical Japanese text');
+});
+
+test('title editing waits for in-flight lyric generation before accepting input', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const titleHover = page.indexOf("onMouseEnter={() => onHover({ id: 'detail-title-edit'");
+  const titleButton = page.slice(page.lastIndexOf('<button', titleHover), titleHover);
+  const click = titleButton.match(/onClick=\{(\(\) => \{[\s\S]*?\})\}/);
+  assert.ok(click, 'find the title edit button handler');
+
+  const noteLyricBusyRef = { current: true };
+  const edits = [];
+  const startTitleEdit = runInNewContext(click[1], {
+    noteLyricBusyRef,
+    setIsEditing: editing => edits.push(editing),
+    setActiveEditSection: section => edits.push(section),
+  });
+  startTitleEdit();
+  assert.deepEqual(edits, [], 'pending lyric generation must not open a title editor');
+  assert.match(titleButton, /disabled=\{!!noteLyricBusy\}/);
+
+  noteLyricBusyRef.current = false;
+  startTitleEdit();
+  assert.deepEqual(edits, [true, 'title']);
 });

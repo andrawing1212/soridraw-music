@@ -1,0 +1,39 @@
+name: Menu help storage browser regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/lib/menuHelpPreference.ts'
+      - 'scripts/verify-menu-help-browser.cjs'
+      - '.github/workflows/menu-help-browser.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+      - name: Compile exact preference module
+        run: |
+          git rev-parse HEAD
+          git hash-object src/lib/menuHelpPreference.ts
+          ./node_modules/.bin/tsc --strict --target ES2022 --module ESNext --lib ES2022,DOM --skipLibCheck --types node --outDir "$RUNNER_TEMP/menu-module" src/lib/menuHelpPreference.ts
+      - name: Install pinned browser package
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Local-only storage failure regression
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+          MENU_MODULE: ${{ runner.temp }}/menu-module/menuHelpPreference.js
+        run: node scripts/verify-menu-help-browser.cjs

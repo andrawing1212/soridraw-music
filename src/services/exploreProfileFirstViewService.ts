@@ -1,3 +1,5 @@
+import { mergeExplorePublicationCardPreservingLikeCount435 } from './explorePublicationCardMerge435';
+import { readSoridrawCuratedPublishedLikeCount524 } from './exploreCurationService';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
 import {
   readSoridrawPersistentCache,
@@ -334,9 +336,10 @@ export const upsertExplorePublicProfileFirstViewTrack = (
   const trackId = publicProfileTrackId075(row);
   if (!cached || !trackId) return;
   const existing = cached.tracks.find((track) => publicProfileTrackId075(track) === trackId);
+  const settledCount = readSoridrawCuratedPublishedLikeCount524(trackId);
   const tracks = sortPublicProfileTracks075([
     ...cached.tracks.filter((track) => publicProfileTrackId075(track) !== trackId),
-    { ...(existing || {}), ...row },
+    mergeExplorePublicationCardPreservingLikeCount435(existing || {}, row, settledCount),
   ]).slice(0, PROFILE_FIRST_VIEW_LIMIT);
   writeCache(cached.profile.uid || profileRef, {
     ...cached,

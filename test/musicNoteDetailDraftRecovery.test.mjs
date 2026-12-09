@@ -343,6 +343,7 @@ test('changing the only foreign lyric uses the visible lyric as the translation 
   runInNewContext(transpile(fn + '\nexports.generate = generateNoteLyric;'), {
     ...lyrics, exports, user: { uid: 'owner' }, noteLyricSelectedRef: { current: song },
     isSelectedSongReadOnly: false, isFavoriteDetailOpening: false, isEditing: false,
+    notePrivateLyricVerified: true, // Verified private state in this existing translation fixture.
     noteLyricBusyRef: { current: false }, favoriteDetailOpenRequestRef: { current: 1 },
     noteLyricConflictRef: { current: null }, detailDraftStorageConflictsRef: { current: new Set() },
     detailDraftRefreshNeededRef: { current: new Set() }, draftConflictKey: (uid, id) => uid + ':' + id,
@@ -392,4 +393,36 @@ test('title editing waits for in-flight lyric generation before accepting input'
   noteLyricBusyRef.current = false;
   startTitleEdit();
   assert.deepEqual(edits, [true, 'title']);
+});
+
+
+test('private live Worker guard rejects public state and ownership drift', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('  const requireCurrentPrivateLyric=async');
+  const end = page.indexOf('\n  };', start);
+  assert.ok(start >= 0 && end > start, 'private guard source exists');
+  const guardSource = page.slice(start, end + '\n  };'.length);
+  const makeGuard = (state, overrides = {}) => {
+    const exports = {};
+    const context = {
+      exports,
+      user: { uid: 'owner' },
+      auth: { currentUser: { uid: 'owner' } },
+      getExploreMusicNotePublicationStateForSettlement: async () => state,
+      Error,
+      ...overrides,
+    };
+    runInNewContext(transpile(guardSource + '\nexports.guard = requireCurrentPrivateLyric;'), context);
+    return exports.guard;
+  };
+  await assert.doesNotReject(makeGuard({status:'private',registered:false})('owner','song'));
+  await assert.rejects(makeGuard({status:'public',registered:true})('owner','song'), /music-note-private-state-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:true})('owner','song'), /music-note-private-state-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:false})('stranger','song'), /music-note-private-owner-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:false},{auth:{currentUser:{uid:'someone-else'}}})('owner','song'), /music-note-private-owner-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:false})('owner',''), /music-note-private-owner-unverified/);
+  await assert.rejects(makeGuard(null,{getExploreMusicNotePublicationStateForSettlement:async()=>{throw Error('offline')}})('owner','song'), /offline/);
+  assert.match(page, /await requireCurrentPrivateLyric\(uid,pending\.songId\);[\s\S]*?await updateFavorite\(pending\.songId/);
+  assert.match(page, /await requireCurrentPrivateLyric\(uid,draft\.sourceId\);[\s\S]*?await updateFavorite\(draft\.sourceId/);
+  assert.match(page, /notePublicLyricVerified[\s\S]*?setActiveEditSection\('lyrics-ko'\)/);
 });

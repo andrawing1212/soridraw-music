@@ -1,0 +1,209 @@
+name: APP401 once exact immutable media version GET and binary diff
+on:
+  push:
+    branches: [qa/app401-media-source-build-only]
+    paths: ['.github/workflows/app401-media-source-build-only.yml']
+permissions:
+  contents: read
+jobs:
+  get-only-diff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '76a145e5377366a286a486fc35d944c3d770efbb'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Recreate existing pinned bundles offline only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '76a145e5377366a286a486fc35d944c3d770efbb'
+          test "$(git hash-object cloudflare/media-worker/src/index.js)" = '0c87be032a34c8427655c96ce9709a4b99671977'
+          test "$(git hash-object server-source/recovery/preview-971b666f078a/cloudflare/media-worker/src/index.js)" = '8b2c4362c090d84efca35859fc499bed7d305b08'
+          npm --prefix cloudflare/media-worker install --ignore-scripts --no-audit --no-fund --package-lock=false
+          cd cloudflare/media-worker
+          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = '4.147.0'
+          cp src/index.js "$RUNNER_TEMP/actual-candidate-source.js"
+          WRANGLER_SEND_METRICS=false ./node_modules/.bin/wrangler deploy --dry-run --env production --outdir "$RUNNER_TEMP/media-candidate"
+          cp "$GITHUB_WORKSPACE/server-source/recovery/preview-971b666f078a/cloudflare/media-worker/src/index.js" src/index.js
+          WRANGLER_SEND_METRICS=false ./node_modules/.bin/wrangler deploy --dry-run --env production --outdir "$RUNNER_TEMP/media-rebuilt-preview"
+          cp "$RUNNER_TEMP/actual-candidate-source.js" src/index.js
+          test "$(git hash-object src/index.js)" = '0c87be032a34c8427655c96ce9709a4b99671977'
+          echo "EXACT_PREVIOUS_BUNDLE_COMPARISON_INPUTS_READY"
+      - name: GET exactly active immutable version metadata and code (no source output)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          import path from 'node:path';
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(typeof token!=='string'||token.length<10||token.startsWith('\\'))throw Error('HOLD_TOKEN_NOT_VALIDATED');
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const lock=[
+           {label:'PREVIEW',script:'soridraw-media-preview',version:'eca146eb-d50a-44b9-bab3-12fead33fb59',sha:'cf6c86115676cafdcc45a768fbe5fb447d09b9daf698654c8f60f55268c9f775',bytes:114062},
+           {label:'PRODUCTION',script:'soridraw-media',version:'230aa3c1-d0c2-4b84-a8e8-f50f476098e2',sha:'e1fff3ade71001c94eea74eef44490dd4cf0b7131981065463ab9b511e118138',bytes:114131},
+          ];
+          const allow=new Set(lock.flatMap(w=>[
+           '/workers/scripts/'+w.script+'/deployments',
+           '/workers/scripts/'+w.script+'/versions/'+w.version,
+           '/workers/workers/'+w.script+'/versions/'+w.version+'?include=modules'
+          ]));
+          const get=async p=>{
+           if(!allow.has(p))throw Error('HOLD_UNAPPROVED_GET_PATH');
+           const res=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json','Cache-Control':'no-store'},redirect:'error',signal:AbortSignal.timeout(30000)});
+           if(!res.ok)throw Error('HOLD_CF_READ_HTTP_'+res.status+'_ENDPOINT_'+(p.includes('?include=modules')?'MODULE':p.includes('/deployments')?'ACTIVE':'METADATA'));
+           const json=await res.json();if(json?.success!==true||!json.result)throw Error('HOLD_CF_READ_SHAPE_INVALID');
+           return json.result;
+          };
+          async function active(w){
+           const result=await get('/workers/scripts/'+w.script+'/deployments');
+           const ver=result?.deployments?.[0]?.versions;
+           if(!Array.isArray(ver)||ver.length!==1||Number(ver[0]?.percentage)<99.99)throw Error('HOLD_ACTIVE_TRAFFIC_SPLIT_'+w.label);
+           return String(ver[0].version_id||'');
+          }
+          const cfg=JSON.parse(readFileSync('cloudflare/media-worker/wrangler.jsonc','utf8'));
+          const results={};
+          for(const w of lock){
+           if(await active(w)!==w.version)throw Error('HOLD_ACTIVE_BEFORE_DRIFT_'+w.label);
+           const [meta,bundle]=await Promise.all([
+           get('/workers/scripts/'+w.script+'/versions/'+w.version),
+           get('/workers/workers/'+w.script+'/versions/'+w.version+'?include=modules'),
+           ]);
+           if(meta?.id!==w.version||bundle?.id!==w.version||!Array.isArray(bundle.modules)||bundle.modules.length!==1||!bundle.modules[0].content_base64)throw Error('HOLD_IMMUTABLE_MODULE_RESPONSE_'+w.label);
+           const raw=Buffer.from(bundle.modules[0].content_base64,'base64');
+           if(raw.length!==w.bytes||sha(raw)!==w.sha)throw Error('HOLD_ACTIVE_MODULE_BYTES_DRIFT_'+w.label);
+           writeFileSync(path.join(process.env.RUNNER_TEMP,w.label.toLowerCase()+'-immutable.js'),raw,{mode:0o600});
+           const env=w.label==='PRODUCTION'?cfg.env.production:cfg;
+           const exp=[
+            ...Object.entries(env.vars||{}).map(([name,value])=>({name,type:'plain_text',value:String(value)})),
+            ...(env.r2_buckets||[]).map(x=>({name:x.binding,type:'r2_bucket',value:x.bucket_name})),
+            {name:'MEDIA_SIGNING_SECRET',type:'secret_text'},
+           ];
+           const bindings=meta?.resources?.bindings;
+           const runtime=meta?.resources?.script_runtime;
+           const faults=[];
+           if(!Array.isArray(bindings))faults.push('NO_RESOURCES_BINDINGS');
+           else{
+            if(bindings.length!==exp.length)faults.push('COUNT_DIFFERENT');
+            if(new Set(bindings.map(x=>x.name)).size!==bindings.length)faults.push('DUPLICATE_BINDING');
+            if(bindings.some(x=>x?.name==='SORIDRAW_CANONICAL_CATALOG_518'))faults.push('CANONICAL_BINDING_PRESENT');
+            for(const e of exp){
+             const rows=bindings.filter(b=>b.name===e.name);
+             if(rows.length!==1||rows[0].type!==e.type){faults.push('TYPE_OR_NAME_'+e.name);continue;}
+             const b=rows[0];
+             if(e.type==='plain_text'&&String(b.text??b.value??'')!==e.value)faults.push('PLAIN_VALUE_'+e.name);
+             if(e.type==='r2_bucket'&&String(b.bucket_name??b.bucket??'')!==e.value)faults.push('R2_TARGET_'+e.name);
+            }
+            for(const b of bindings){if(!exp.some(x=>x.name===b.name))faults.push('UNEXPECTED_BINDING_'+b.name);}
+           }
+           const flags=runtime?.compatibility_flags??[];
+           if(!runtime||runtime.compatibility_date!==cfg.compatibility_date||!Array.isArray(flags)||JSON.stringify(flags.slice().sort())!==JSON.stringify((cfg.compatibility_flags||[]).slice().sort()))faults.push('RUNTIME_COMPATIBILITY_MISMATCH');
+           if(await active(w)!==w.version)throw Error('HOLD_ACTIVE_AFTER_DRIFT_'+w.label);
+           results[w.label]={
+            active:w.version,moduleSha256:w.sha,moduleBytes:w.bytes,
+            versionMetadataPresent:!!meta?.resources,
+            versionBindingCount:Array.isArray(bindings)?bindings.length:null,
+            sourceExpectedBindingCount:exp.length,
+            runtimeDateMatches:runtime?.compatibility_date===cfg.compatibility_date,
+            runtimeFlagsMatch:Array.isArray(flags)&&JSON.stringify(flags.slice().sort())===JSON.stringify((cfg.compatibility_flags||[]).slice().sort()),
+            bindingAndRuntimeResult:faults.length===0?'PASS':'HOLD',faults,
+            signingSecretNameTypeMatch:Array.isArray(bindings)?bindings.some(b=>b.name==='MEDIA_SIGNING_SECRET'&&b.type==='secret_text'):false,
+            signingSecretValue:'NOT_READ',
+            trafficPinnedBeforeAfter:true,
+           };
+          }
+          console.log('SORIDRAW_MEDIA_1742_IMMUTABLE_METADATA_BEGIN');
+          console.log(JSON.stringify({sourceHead:'76a145e5377366a286a486fc35d944c3d770efbb',results,methods:['GET'],mutations:0,secretMaterial:'NOT_PRINTED'},null,2));
+          console.log('SORIDRAW_MEDIA_1742_IMMUTABLE_METADATA_END');
+          NODE
+      - name: Offline structural byte difference (safe summaries only)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,hashlib,difflib,re,json
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          files={
+          'LIVE_PREVIEW':root/'preview-immutable.js',
+          'LIVE_PRODUCTION':root/'production-immutable.js',
+          'REBUILT_PREVIEW':root/'media-rebuilt-preview/index.js',
+          'REBUILT_CANDIDATE':root/'media-candidate/index.js'
+          }
+          data={key:path.read_bytes() for key,path in files.items()}
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          expected={
+           'LIVE_PREVIEW':('cf6c86115676cafdcc45a768fbe5fb447d09b9daf698654c8f60f55268c9f775',114062),
+           'LIVE_PRODUCTION':('e1fff3ade71001c94eea74eef44490dd4cf0b7131981065463ab9b511e118138',114131),
+           'REBUILT_PREVIEW':('650bb523266dcdf0035108f8820ad60376ff47a8821675b6a89f9debd6e06d1c',114218),
+           'REBUILT_CANDIDATE':('22cb53b7e4aea24164c14899e6a1c644a45bf952fd107cb0b1d03899fda2916a',114293)
+          }
+          for k,(s,n) in expected.items():
+           if digest(data[k])!=s or len(data[k])!=n:raise Exception('HOLD_IMMUTABLE_OR_BUILD_SHA_DRIFT_'+k)
+          def detail(a,b):
+           old=data[a];new=data[b]
+           linesA=old.decode('utf-8').splitlines(keepends=True)
+           linesB=new.decode('utf-8').splitlines(keepends=True)
+           op=[(tag,i,j,k,l) for tag,i,j,k,l in difflib.SequenceMatcher(None,linesA,linesB,autojunk=False).get_opcodes() if tag!='equal']
+           first=next((i for i in range(min(len(old),len(new))) if old[i]!=new[i]),min(len(old),len(new)))
+           codeMarker=('MUSIC_NOTE_CATALOG_FIELDS','noteFolderIds','noteFolderUpdatedAt','sharedNoteFolderUpdatedAt','catalogAuthorityPolicy','jose','sourceMappingURL','wrangler','esbuild','Generated','@license')
+           hunks=[]
+           for tag,i,j,k,l in op[:14]:
+            before=''.join(linesA[i:j]);after=''.join(linesB[k:l])
+            marks=[x for x in codeMarker if x.lower() in (before+after).lower()]
+            hunks.append({'operation':tag,'liveLineSpan':[i+1,j],'builtLineSpan':[k+1,l],'liveBytes':len(before.encode()),'builtBytes':len(after.encode()),'markerNames':marks})
+           def noComments(s):
+            return '\n'.join(v for v in s.splitlines() if not v.strip().startswith('//'))
+           return {'left':a,'right':b,'byteEqual':old==new,'lengthDelta':len(new)-len(old),'firstDifferenceByteOffset':first,'liveLines':len(linesA),'rebuiltLines':len(linesB),'changedLineHunks':len(op),'hunks':hunks,'hunksTruncated':len(op)>14,'allDifferencesCommentLinesOnly':noComments(old.decode('utf-8'))==noComments(new.decode('utf-8'))}
+          report={
+           'modules':{name:{'bytes':len(raw),'sha256':digest(raw)} for name,raw in data.items()},
+           'diffs':[
+             detail('LIVE_PREVIEW','REBUILT_PREVIEW'),
+             detail('LIVE_PRODUCTION','REBUILT_CANDIDATE'),
+             detail('LIVE_PREVIEW','LIVE_PRODUCTION'),
+             detail('REBUILT_PREVIEW','REBUILT_CANDIDATE')
+           ],
+           'rawCodeOutput':'NONE','mutations':0
+          }
+          print('SORIDRAW_MEDIA_1742_ACTUAL_BYTE_DIFF_BEGIN')
+          print(json.dumps(report,indent=2))
+          print('SORIDRAW_MEDIA_1742_ACTUAL_BYTE_DIFF_END')
+          PY
+      - name: Offline normalized code fingerprint (not semantic proof)
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+          const esbuild=require(path.resolve('cloudflare/media-worker/node_modules/esbuild'));
+          const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+          const dir=process.env.RUNNER_TEMP;
+          const names={
+           LIVE_PREVIEW:dir+'/preview-immutable.js',
+           LIVE_PRODUCTION:dir+'/production-immutable.js',
+           REBUILT_PREVIEW:dir+'/media-rebuilt-preview/index.js',
+           REBUILT_CANDIDATE:dir+'/media-candidate/index.js'
+          };
+          const out={};
+          for(const [name,p] of Object.entries(names)){
+           const code=fs.readFileSync(p,'utf8');
+           try{
+            const min=esbuild.transformSync(code,{minify:true,legalComments:'none',target:'es2022',format:'esm',charset:'utf8'}).code;
+            out[name]={normalizedSha256:hash(min),normalizedBytes:Buffer.byteLength(min)};
+           }catch(e){out[name]={normalization:'HOLD_ERROR',category:e.name};}
+          }
+          console.log('SORIDRAW_MEDIA_1742_NORMALIZED_FINGERPRINT_BEGIN');
+          console.log(JSON.stringify({
+           results:out,
+           livePreviewRebuildPreviewNormalizedEqual:out.LIVE_PREVIEW.normalizedSha256===out.REBUILT_PREVIEW.normalizedSha256,
+           liveProductionCandidateNormalizedEqual:out.LIVE_PRODUCTION.normalizedSha256===out.REBUILT_CANDIDATE.normalizedSha256,
+           normalizationIsNotFormalSemanticEquivalence:true
+          },null,2));
+          console.log('SORIDRAW_MEDIA_1742_NORMALIZED_FINGERPRINT_END');
+          NODE

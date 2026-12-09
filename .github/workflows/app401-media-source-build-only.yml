@@ -1,0 +1,74 @@
+name: APP401 exact CF resources metadata and rollback scope
+on:
+  push:
+    branches: [qa/app401-media-source-build-only]
+    paths: ['.github/workflows/app401-media-source-build-only.yml']
+permissions:
+  contents: read
+jobs:
+  exact-fix-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '76a145e5377366a286a486fc35d944c3d770efbb'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Only new two files and real-shaped version resource fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '76a145e5377366a286a486fc35d944c3d770efbb'
+          test "$(git hash-object .deploy/media-version-attestation518.mjs)" = '1384f19ddf0e5dda2dabc95334c9036ad3fd02e7'
+          test "$(git hash-object .deploy/release-media-worker-runtime.mjs)" = '31c3c58bec91cab3c2f389d52c437a057c3db9e7'
+          node --check .deploy/media-version-attestation518.mjs
+          node --check .deploy/release-media-worker-runtime.mjs
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
+          import {attestMediaImmutableVersion518 as verify} from './.deploy/media-version-attestation518.mjs';
+          const id='230aa3c1-d0c2-4b84-a8e8-f50f476098e2';
+          const source=Buffer.from('export default {fetch(){return new Response("ok")}}');
+          const digest=createHash('sha256').update(source).digest('hex');
+          const wanted=[
+            {name:'MEDIA',type:'r2_bucket',bucket_name:'media'},
+            {name:'CATALOG',type:'r2_bucket',bucket_name:'catalog'},
+            {name:'SORIDRAW_SHARED_CATALOG_V1',type:'plain_text',value:'1'},
+            {name:'MEDIA_SIGNING_SECRET',type:'secret_text'}
+          ];
+          const rows=wanted.map(v=>v.type==='plain_text'?{name:v.name,type:v.type,text:v.value}:{...v});
+          const runtime={compatibility_date:'2026-09-01',compatibility_flags:[]};
+          const versionMetadata={id,resources:{bindings:rows,script_runtime:runtime}};
+          const versionBundle={id,main_module:'index.js',modules:[{name:'index.js',content_base64:source.toString('base64')}]};
+          const base={purpose:'target',versionId:id,approvedVersionId:id,approvedCodeSha256:digest,versionMetadata,versionBundle,expectedBindings:wanted,expectedRuntime:runtime};
+          assert.equal(verify(base).codeSha256,digest);
+          assert.equal(verify({...base,purpose:'rollback'}).versionId,id);
+          assert.equal(verify({...base,versionMetadata:{...versionMetadata,resources:{...versionMetadata.resources,script_runtime:{compatibility_date:'2026-09-01'}}}}).versionId,id);
+          const bads=[
+            {...base,versionMetadata:{id,bindings:rows,compatibility_date:'2026-09-01'}},
+            {...base,versionMetadata:{...versionMetadata,resources:undefined}},
+            {...base,versionBundle:{...versionBundle,id:'00000000-0000-0000-0000-000000000000'}},
+            {...base,versionMetadata:{...versionMetadata,id:'00000000-0000-0000-0000-000000000000'}},
+            {...base,versionBundle:{...versionBundle,modules:[]}},
+            {...base,versionMetadata:{...versionMetadata,resources:{...versionMetadata.resources,bindings:undefined}}},
+            {...base,versionMetadata:{...versionMetadata,resources:{...versionMetadata.resources,bindings:[...rows,{name:'SORIDRAW_CANONICAL_CATALOG_518',type:'plain_text',text:''}]}}},
+            {...base,versionMetadata:{...versionMetadata,resources:{...versionMetadata.resources,bindings:rows.filter(x=>x.name!=='MEDIA')}}},
+            {...base,versionMetadata:{...versionMetadata,resources:{...versionMetadata.resources,bindings:rows.map(x=>x.name==='MEDIA'?{...x,bucket_name:'wrong'}:x)}}},
+            {...base,versionMetadata:{...versionMetadata,resources:{...versionMetadata.resources,script_runtime:{...runtime,compatibility_date:'2026-09-02'}}}},
+            {...base,versionMetadata:{...versionMetadata,resources:{...versionMetadata.resources,script_runtime:{...runtime,compatibility_flags:['nodejs_compat']}}}},
+            {...base,approvedCodeSha256:'0'.repeat(64)},
+          ];
+          for(const [i,item] of bads.entries())assert.throws(()=>verify(item),/HOLD_518_/,String(i));
+          const controller=readFileSync('.deploy/release-media-worker-runtime.mjs','utf8');
+          const before=controller.lastIndexOf('const before = await activeVersion();');
+          const target=controller.indexOf("const version = String(process.env.RELEASE_MEDIA_WORKER_VERSION || '').trim();",before);
+          const tryPos=controller.indexOf('try {',before);
+          assert(before>0&&target>before&&target<tryPos);
+          assert(controller.includes('/workers/scripts/')&&controller.includes('?include=modules'));
+          assert(controller.includes('versionMetadata: metadata, versionBundle: bundle, expectedBindings, expectedRuntime'));
+          assert(controller.includes('HOLD_518_AUTOROLLBACK_ACTIVE_DRIFT'));
+          console.log('APP518_SPLIT_RESOURCES_AND_ROLLBACK_SCOPE_PASS');
+          NODE

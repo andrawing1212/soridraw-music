@@ -33,3 +33,49 @@ export function createGuardedClientPort({send,requireExactLyricAck}) {
     return requireExactLyricAck(ack,{uid,sourceId,operationId,expectedEpoch});
   };
 }
+
+export function createAuthenticatedWorkerFenceEndpoint({fence,verifyWorker}) {
+  return async ({authorization,rawBody})=>{
+    // verifyWorker MUST authenticate the exact raw body and a dedicated domain,
+    // including expiry/target audience. A user token is not a service credential.
+    const principal=await verifyWorker(authorization,rawBody,"soridraw-note-song-fence-v1");
+    if(!principal||principal.role!=="publication-writer")throw Error("FENCE_WORKER_AUTH_REQUIRED");
+    const body=JSON.parse(rawBody);
+    if(body.action==="epoch")return fence.readPublicationEpoch({uid:body.uid,sourceId:body.sourceId});
+    if(body.action==="begin")return fence.beginPublication({uid:body.uid,sourceId:body.sourceId,operationId:body.operationId,target:body.target,expectedEpoch:body.expectedEpoch});
+    if(body.action==="settle")return fence.settlePublication(body.ticket,body.proof);
+    throw Error("FENCE_WORKER_ACTION_INVALID");
+  };
+}
+
+export function createWorkerFenceRpcPort({sign,send}) {
+  const call=async body=>{
+    const rawBody=JSON.stringify(body);
+    const authorization=await sign(rawBody,"soridraw-note-song-fence-v1");
+    const result=await send({authorization,rawBody});
+    if(!result||typeof result!=="object")throw Error("FENCE_ACK_UNKNOWN");
+    return result;
+  };
+  return {
+    readPublicationEpoch:async r=>{
+      const a=await call({action:"epoch",...r});
+      if(a.uid!==r.uid||a.sourceId!==r.sourceId||!Number.isSafeInteger(a.epoch)||a.epoch<0)throw Error("FENCE_ACK_UNKNOWN");
+      return a;
+    },
+    beginPublication:async r=>{
+      const a=await call({action:"begin",...r});
+      const identity=x=>x?.uid===r.uid&&x.sourceId===r.sourceId&&x.operationId===r.operationId&&x.epoch===r.expectedEpoch+1;
+      if(a.replayed===true){
+        if(!identity(a.ack)||!["committed","definitively-unsent"].includes(a.ack.outcome))throw Error("FENCE_ACK_UNKNOWN");
+        return a;
+      }
+      if(!identity(a)||a.target!==r.target||a.expectedEpoch!==r.expectedEpoch)throw Error("FENCE_ACK_UNKNOWN");
+      return a;
+    },
+    settlePublication:async(ticket,proof)=>{
+      const a=await call({action:"settle",ticket,proof});
+      if(a.uid!==ticket.uid||a.sourceId!==ticket.sourceId||a.operationId!==ticket.operationId||a.epoch!==ticket.epoch||a.outcome!==proof.outcome)throw Error("FENCE_ACK_UNKNOWN");
+      return a;
+    }
+  };
+}

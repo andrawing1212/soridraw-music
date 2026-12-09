@@ -1,4 +1,4 @@
-name: APP401 historical esbuild resolution isolated follow-up
+name: APP401 exact Nov23 media release controller historical build path
 on:
   push:
     branches: [qa/app401-media-source-build-only]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  esbuild-only:
+  historical-controller-build-only:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -17,56 +17,32 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Resolve esbuild publication state at active November 23 media release
+      - name: Restore exact archived Preview source and November published jose; actual release-controller offline dry-run config
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = '76a145e5377366a286a486fc35d944c3d770efbb'
           test "$(git hash-object server-source/recovery/preview-971b666f078a/cloudflare/media-worker/src/index.js)" = '8b2c4362c090d84efca35859fc499bed7d305b08'
-          cd cloudflare/media-worker
-          npm install --no-audit --no-fund --package-lock=false --ignore-scripts
+          npm --prefix cloudflare/media-worker install --no-audit --no-fund --ignore-scripts --package-lock=false
+          npm --prefix cloudflare/media-worker install --ignore-scripts --no-audit --no-fund --no-save --package-lock=false jose@6.2.18
+          test "$(node -p "require('./cloudflare/media-worker/node_modules/jose/package.json').version")" = '6.2.18'
+          test "$(node -p "require('./cloudflare/media-worker/node_modules/wrangler/package.json').version")" = '4.147.0'
+          test "$(node -p "require('./cloudflare/media-worker/node_modules/esbuild/package.json').version")" = '0.28.1'
+          cp cloudflare/media-worker/src/index.js "$RUNNER_TEMP/exact-candidate-source.js"
+          cp server-source/recovery/preview-971b666f078a/cloudflare/media-worker/src/index.js cloudflare/media-worker/src/index.js
+          CLOUDFLARE_API_TOKEN=OFFLINE_DRY_RUN_ONLY WRANGLER_SEND_METRICS=false node .deploy/release-media-worker-runtime.mjs preview dry-run
+          test "$(git hash-object cloudflare/media-worker/src/index.js)" = '8b2c4362c090d84efca35859fc499bed7d305b08'
           node - <<'NODE'
-          const fs=require('node:fs'),child=require('node:child_process');
-          const current=require('./node_modules/esbuild/package.json').version;
-          const wrapper=require('./node_modules/wrangler/package.json');
-          if(wrapper.version!=='4.147.0')throw Error('WRANGLER_VERSION_CHANGED');
-          const esbuildSpec=wrapper.dependencies?.esbuild??'NOT_DIRECT_DEPENDENCY';
-          const times=JSON.parse(child.execFileSync('npm',['view','esbuild','time','--json'],{encoding:'utf8',timeout:75000,maxBuffer:1024*1024*5}));
-          const cutoff=Date.parse('2026-11-23T15:11:21Z');
-          const list=Object.entries(times)
-            .filter(([v,date])=>/^0\.[0-9]+\.[0-9]+$/.test(v)&&Date.parse(date)<=cutoff)
-            .sort((a,b)=>{const x=a[0].split('.').map(Number),y=b[0].split('.').map(Number);return y[1]-x[1]||y[2]-x[2]});
-          if(list.length===0)throw Error('NO_HISTORICAL_ESBUILD_PUBLISHED');
-          const [old,time]=list[0];
-          fs.appendFileSync(process.env.GITHUB_ENV,'HIST_ESBUILD='+old+'\n');
-          console.log('APP401_ESBUILD_HIST_LAST_PUBLISHED='+old+' AT '+time);
-          console.log('APP401_ESBUILD_CURRENT_RESOLVED='+current);
-          console.log('APP401_WRANGLER_ESBUILD_DEPENDENCY_SPEC='+esbuildSpec);
-          console.log('APP401_HIST_JOSE_VERSION_FROM_PREVIOUS_RUN=6.2.18');
-          NODE
-      - name: One historic-esbuild plus historic-jose pinned dry-run without cloud changes
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd cloudflare/media-worker
-          npm install --ignore-scripts --no-audit --no-fund --no-save --package-lock=false "jose@6.2.18" "esbuild@$HIST_ESBUILD"
-          test "$(node -p "require('./node_modules/jose/package.json').version")" = 6.2.18
-          node - <<'NODE'
-          const pkg=require('./node_modules/esbuild/package.json');
-          console.log('APP401_PINNED_ESBUILD_NODE_MODULES='+pkg.version);
-          console.log('APP401_PINNED_WRANGLER='+require('./node_modules/wrangler/package.json').version);
-          NODE
-          cp src/index.js "$RUNNER_TEMP/pre-rebuild-source.js"
-          cp "$GITHUB_WORKSPACE/server-source/recovery/preview-971b666f078a/cloudflare/media-worker/src/index.js" src/index.js
-          WRANGLER_SEND_METRICS=false ./node_modules/.bin/wrangler deploy --dry-run --env production --outdir "$RUNNER_TEMP/historic-both-rebuild"
-          cp "$RUNNER_TEMP/pre-rebuild-source.js" src/index.js
-          test "$(git hash-object src/index.js)" = '0c87be032a34c8427655c96ce9709a4b99671977'
-          node - <<'NODE'
-          const crypto=require('node:crypto'),fs=require('node:fs');
-          const b=fs.readFileSync(process.env.RUNNER_TEMP+'/historic-both-rebuild/index.js'),sha=crypto.createHash('sha256').update(b).digest('hex');
+          const fs=require('node:fs'),crypto=require('node:crypto');
+          const b=fs.readFileSync('cloudflare/media-worker/.release-system/preview/bundle/index.js');
+          const sha=crypto.createHash('sha256').update(b).digest('hex');
           const live='cf6c86115676cafdcc45a768fbe5fb447d09b9daf698654c8f60f55268c9f775';
-          console.log('APP401_BOTH_HISTORIC_REBUILT_SHA256='+sha);
-          console.log('APP401_BOTH_HISTORIC_REBUILT_BYTES='+b.length);
-          console.log('APP401_EXACT_LIVE_PREVIEW_BYTE_MATCH='+(sha===live?'PASS':'HOLD'));
-          console.log('APP401_ZERO_CLOUDFLARE_CALLS_OR_MUTATIONS=true');
+          console.log('APP401_CONTROLLER_SOURCE_ARCHIVE=8b2c4362c090d84efca35859fc499bed7d305b08');
+          console.log('APP401_CONTROLLER_HIST_JOSE=6.2.18_ESBUILD=0.28.1_WRANGLER=4.147.0');
+          console.log('APP401_CONTROLLER_BUNDLE_SHA256='+sha);
+          console.log('APP401_CONTROLLER_BUNDLE_BYTES='+b.length);
+          console.log('APP401_CONTROLLER_IMMUTABLE_LIVE_MATCH='+(sha===live?'PASS':'HOLD'));
+          console.log('APP401_CONTROLLER_ACTION_DRY_RUN_ONLY_CLOUD_CALLS_0');
           NODE
+          cp "$RUNNER_TEMP/exact-candidate-source.js" cloudflare/media-worker/src/index.js
+          test "$(git hash-object cloudflare/media-worker/src/index.js)" = '0c87be032a34c8427655c96ce9709a4b99671977'

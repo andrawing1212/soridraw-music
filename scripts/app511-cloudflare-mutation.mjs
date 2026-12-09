@@ -21,7 +21,7 @@ export function cloudflareMutationPorts511({plan,digest,accountId,token,readJour
   check(command?.kind===kind&&uuid(command.attempt)&&hex(command.operationId)&&command.planDigest===digest&&['OFF','ON'].includes(command.admission),'COMMAND');
   const {operationId,...fields}=command;check(hash(fields)===operationId,'OPERATION_ID');
   const target=targets.find(t=>t.worker===command.worker);check(target,'TARGET');
-  const s=await readJournal(command.attempt);
+  const s=structuredClone(await readJournal(command.attempt));
   check(s?.status==='INTENT'&&s.planDigest===digest&&same(s.pending,command),'JOURNAL_INTENT');
   const i=targets.indexOf(target),t=s.targets[i];
   check(t&&uuid(t.live?.version)&&uuid(t.live?.deployment),'JOURNAL_TARGET');
@@ -31,6 +31,10 @@ export function cloudflareMutationPorts511({plan,digest,accountId,token,readJour
  async function current(s){
   const live=await Promise.all(targets.map(t=>read.observeLive(t.worker)));
   check(live.every((x,i)=>x.version===s.targets[i].live.version&&x.deployment===s.targets[i].live.deployment&&same(x.schedules,targets[i].schedules)),'ACTIVE_DRIFT');
+ }
+ async function revalidate(command,lease,kind,original){
+  const fresh=await context(command,lease,kind);
+  check(same(fresh.s,original),'JOURNAL_DRIFT');
  }
  async function post(path,body){
   const response=await fetchImpl(root+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(45000),body:JSON.stringify(body)});
@@ -44,7 +48,7 @@ export function cloudflareMutationPorts511({plan,digest,accountId,token,readJour
   const modules=payload.modules.map(m=>{const b=Buffer.from(m.content_base64,'base64');check(b.toString('base64')===m.content_base64&&Buffer.from(b.toString('utf8')).equals(b),'MODULE_ENCODING');return {name:m.name,source:b.toString('utf8')}});
   const exact=makeVersionPayload511(target,baseline,modules,command.admission);
   check(same(payload,exact),'PAYLOAD');
-  await current(s);await context(command,lease,'stage');
+  await current(s);await revalidate(command,lease,'stage',s);
   const result=await post('/workers/'+target.worker+'/versions?deploy=false',{...exact,annotations:{'workers/message':'APP511 '+command.operationId}});
   check(uuid(result?.id)&&result.id!==t.baseline.version&&result.id!==t.off?.version&&result.id!==t.on?.version,'STAGE_ACK');
   verifyVersion511(target,baseline,await read.observeVersion(target.worker,result.id),command.admission);
@@ -61,11 +65,13 @@ export function cloudflareMutationPorts511({plan,digest,accountId,token,readJour
    check(want?.version===command.version&&(!s.recovery?s.phase===command.admission:command.admission==='OFF'),'TARGET_VERSION');
    check(verifyVersion511(target,baseline,await read.observeVersion(target.worker,command.version),command.admission)===want.digest,'TARGET_DIGEST');
   }
-  await current(s);await context(command,lease,'activate');
+  await current(s);await revalidate(command,lease,'activate',s);
   const result=await post('/scripts/'+target.worker+'/deployments',{strategy:'percentage',versions:[{version_id:command.version,percentage:100}],annotations:{'workers/message':'APP511 '+command.operationId}});
   check(uuid(result?.id)&&result.id!==t.live.deployment,'ACTIVATE_ACK');
-  const live=await read.observeLive(target.worker);
-  check(live.version===command.version&&live.deployment===result.id,'ACTIVATE_READBACK');
+  const expected=structuredClone(s);
+  expected.targets[targets.indexOf(target)].live={version:command.version,deployment:result.id};
+  await current(expected);
+  await revalidate(command,lease,'activate',s);
   return {operationId:command.operationId,worker:target.worker,kind:'activate',version:command.version,deployment:result.id};
  }
  // A lost response cannot be proved by matching active version alone.

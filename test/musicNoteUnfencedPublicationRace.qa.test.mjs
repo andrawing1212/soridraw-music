@@ -44,7 +44,7 @@ test('unfenced D1 publication between Worker GET and Firestore transaction is re
   publication='public';
   const writerExports={};
   const writerContext={
-    exports:writerExports,lyricExpectedFingerprint:'unchanged-fingerprint',favoriteRef:{id:'note-id'},
+    exports:writerExports,id:'note-id',favoriteUpdatedAtMs:Date.now(),lyricExpectedFingerprint:'unchanged-fingerprint',favoriteRef:{id:'note-id'},
     db:{},user:{uid:'owner'},auth:{currentUser:{uid:'owner'}},canonicalWriteDefinitelyRejected:false,
     isFavoriteSoftRemoved:()=>false,
     musicNoteLyricFingerprint:()=> 'unchanged-fingerprint',

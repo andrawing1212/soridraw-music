@@ -9,6 +9,9 @@ export function createSongFence({transaction, fingerprint, prepareLyricPatch, di
     if(!g || g.uid!==uid || g.sourceId!==id || !["private","public"].includes(g.visibility) ||
        !Number.isSafeInteger(g.epoch) || g.epoch<0 || g.allWritersVerified!==true) fail("FENCE_UNAVAILABLE");
   };
+  const requireActiveSong = (song,uid) => {
+    if(!song||song.uid!==uid||song.hidden===true||song.favoriteHidden===true||song.sharedReadOnly===true||song.deletedAt||song.trashedAt||song.favoriteRemoved===true||song.saved===false)fail("FENCE_SONG_UNAVAILABLE");
+  };
   const nextEpoch = g => { if(g.epoch>=Number.MAX_SAFE_INTEGER) fail("FENCE_EPOCH_EXHAUSTED"); return g.epoch+1; };
   const beginPublication = async ({uid,sourceId:id,operationId:op,target,expectedEpoch}) => {
     identity(uid,id,op); if(!["private","public"].includes(target)) fail("FENCE_BAD_TARGET");
@@ -58,7 +61,7 @@ export function createSongFence({transaction, fingerprint, prepareLyricPatch, di
       }
       if(g.pending||g.visibility!=="private"||g.epoch!==expectedEpoch)fail("FENCE_NOT_PRIVATE");
       const song=await tx.getSong();
-      if(!song||song.uid!==uid||song.hidden===true||song.favoriteHidden===true||song.sharedReadOnly===true||song.deletedAt||song.trashedAt||song.favoriteRemoved===true||song.saved===false)fail("FENCE_SONG_UNAVAILABLE");
+      requireActiveSong(song,uid);
       if(fingerprint(song)!==expectedFingerprint)fail("FENCE_LYRIC_CONFLICT");
       // Must be existing trusted canonical merge/sanitizer, not a raw client update.
       const updates=prepareLyricPatch(song,patch);
@@ -76,6 +79,7 @@ export function createSongFence({transaction, fingerprint, prepareLyricPatch, di
     return transaction(uid,id,async tx=>{
       const g=await tx.getGate();gateCheck(g,uid,id);
       if(g.pending||g.visibility!=="private")fail("FENCE_NOT_PRIVATE");
+      requireActiveSong(await tx.getSong(),uid);
       return {uid,sourceId:id,epoch:g.epoch};
     });
   };

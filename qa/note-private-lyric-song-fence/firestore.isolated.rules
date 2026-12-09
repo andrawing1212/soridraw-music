@@ -1,0 +1,37 @@
+// ISOLATED SYNTHETIC QA ONLY. Never deploy this as the application's full rules.
+// Candidate contract: Admin SDK owns gate writes; a protected favorite's direct
+// lyric/history mutation is allowed only through the authenticated server route
+// while private or a publication is pending. Other existing product rules must
+// be merged and regression-tested separately before any live use.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function gatePath(id) {
+      return /databases/$(database)/documents/_musicNoteSongFences/$(id);
+    }
+    function protectedSong(id) { return exists(gatePath(id)); }
+    function owner() { return request.auth != null && resource.data.uid == request.auth.uid; }
+    function directProtectedEditAllowed(id) {
+      let g = get(gatePath(id)).data;
+      return g.uid == request.auth.uid && g.sourceId == id &&
+        g.allWritersVerified == true && g.visibility == 'public' && g.pending == null;
+    }
+    function touchesProtectedContent() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'lyrics','lyricGenerationHistoryV1','koreanTitle','englishTitle','title',
+        'appliedKeywords','prompt','searchTokens','uid','hidden','favoriteHidden',
+        'deletedAt','trashedAt','favoriteRemoved','saved','sharedReadOnly'
+      ]);
+    }
+    match /_musicNoteSongFences/{id} {
+      allow read, write: if false;
+    }
+    match /favorites/{id} {
+      allow read: if owner();
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid && !protectedSong(id);
+      allow update: if owner() && request.resource.data.uid == resource.data.uid &&
+        (!protectedSong(id) || !touchesProtectedContent() || directProtectedEditAllowed(id));
+      allow delete: if owner() && !protectedSong(id);
+    }
+  }
+}

@@ -1,3 +1,5 @@
+import { mergeExplorePublicationCardPreservingLikeCount435 } from './explorePublicationCardMerge435';
+import { readSoridrawCuratedPublishedLikeCount524 } from './exploreCurationService';
 import {
   readSoridrawPersistentCache,
   removeSoridrawPersistentCachesBySourceType,
@@ -421,11 +423,12 @@ export const upsertExploreFeedSessionCacheRow = (
 ) => {
   const normalizedId = String(trackId || '').trim();
   if (!normalizedId) return;
+  const settledCount = readSoridrawCuratedPublishedLikeCount524(normalizedId);
   rewriteLoadedFeedRows075((url, rows) => {
     const index = rows.findIndex((item) => String(item.id || item.trackId || '').trim() === normalizedId);
     if (index >= 0) {
       const next = [...rows];
-      next[index] = { ...next[index], ...row };
+      next[index] = mergeExplorePublicationCardPreservingLikeCount435(next[index], row, settledCount);
       return next;
     }
     try {
@@ -435,7 +438,7 @@ export const upsertExploreFeedSessionCacheRow = (
       return null;
     }
     const limit = Math.max(1, rows.length || 40);
-    return [{ ...row }, ...rows].sort((a, b) => {
+    return [mergeExplorePublicationCardPreservingLikeCount435<Record<string, unknown>>({}, row, settledCount), ...rows].sort((a, b) => {
       const publishedAt = (entry: Record<string, unknown>) => Number(entry.publishedAt ?? entry.published_at) || 0;
       return publishedAt(b) - publishedAt(a)
         || String(b.id ?? b.trackId ?? '').localeCompare(String(a.id ?? a.trackId ?? ''));

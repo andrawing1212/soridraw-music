@@ -4657,11 +4657,21 @@ updates: draft.updates,
     { value: 'ru', label: '러시아어' }, { value: 'th', label: '태국어' },
   ];
 
+  const otherLyricViewForAddition = readNoteLyricView(selectedSong, 'korean');
+  const otherCurrentLyricForAddition = musicNoteLyricSlots(selectedSong).korean;
+  const noteAvailableForeignLanguageOptions = noteForeignLanguageOptions.filter(({ value }) =>
+    !(otherCurrentLyricForAddition.text.trim() && otherCurrentLyricForAddition.lang === value) &&
+    !(otherLyricViewForAddition.entry.text.trim() && otherLyricViewForAddition.entry.lang === value)
+  );
+  const noteForeignLyricSourceLabel = otherLyricViewForAddition.entry.lang === 'ko' && otherLyricViewForAddition.entry.text.trim()
+    ? `한글 ${otherLyricViewForAddition.index + 1}번 가사`
+    : '현재 곡의 제목과 가사';
+
   const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
     const total = view.entries.length;
     const currentLyric = musicNoteLyricSlots(selectedSong)[slot];
-    const canAddForeignLanguage = !isSelectedSongReadOnly && slot === 'english' && currentLyric.lang !== 'ko' && Boolean(currentLyric.text.trim());
+    const canAddForeignLanguage = !isSelectedSongReadOnly && currentLyric.lang !== 'ko' && Boolean(currentLyric.text.trim());
     if (total < 2 && !canAddForeignLanguage) return null;
     return (
       <div className="soridraw-lyric-history-controls mb-3 flex flex-wrap items-center gap-2">
@@ -11110,8 +11120,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         <div className="space-y-1">
                           <LyricLanguageAddCard
                             key={getFavoriteDocumentId(selectedSong)}
-                            options={noteForeignLanguageOptions}
-                            sourceLabel={`한글 ${readNoteLyricView(selectedSong, 'korean').index + 1}번 가사`}
+                            options={noteAvailableForeignLanguageOptions}
+                            sourceLabel={noteForeignLyricSourceLabel}
                             disabled={true}
                             onGenerate={() => undefined}
                             accent="note"

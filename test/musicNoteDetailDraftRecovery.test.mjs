@@ -344,6 +344,7 @@ test('changing the only foreign lyric uses the visible lyric as the translation 
     ...lyrics, exports, user: { uid: 'owner' }, noteLyricSelectedRef: { current: song },
     isSelectedSongReadOnly: false, isFavoriteDetailOpening: false, isEditing: false,
     notePrivateLyricVerified: true, // Verified private state in this existing translation fixture.
+    requireCurrentPrivateLyric: async () => {},
     noteLyricBusyRef: { current: false }, favoriteDetailOpenRequestRef: { current: 1 },
     noteLyricConflictRef: { current: null }, detailDraftStorageConflictsRef: { current: new Set() },
     detailDraftRefreshNeededRef: { current: new Set() }, draftConflictKey: (uid, id) => uid + ':' + id,
@@ -425,4 +426,35 @@ test('private live Worker guard rejects public state and ownership drift', async
   assert.match(page, /await requireCurrentPrivateLyric\(uid,pending\.songId\);[\s\S]*?await updateFavorite\(pending\.songId/);
   assert.match(page, /await requireCurrentPrivateLyric\(uid,draft\.sourceId\);[\s\S]*?await updateFavorite\(draft\.sourceId/);
   assert.match(page, /notePublicLyricVerified[\s\S]*?setActiveEditSection\('lyrics-ko'\)/);
+});
+
+
+test('private preflight occurs before AI spend and before durable sending receipts', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const flushStart = page.indexOf('  const flushFavoriteDetailPendingPatch = async');
+  const flushEnd = page.indexOf('  const queueFavoriteDetailPatch = async',flushStart);
+  assert.ok(flushStart >= 0 && flushEnd > flushStart, 'flush contract exists');
+  const flush = page.slice(flushStart, flushEnd);
+  const primaryPrivate = flush.indexOf('await requireCurrentPrivateLyric(uid,pending.songId);');
+  const primaryReceipt = flush.indexOf('attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates);');
+  const primaryWrite = flush.indexOf('const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint);');
+  assert.ok(primaryPrivate >= 0 && primaryPrivate < primaryReceipt && primaryReceipt < primaryWrite,
+    'no local sending receipt or canonical write before live privacy preflight');
+  assert.match(flush, /canonicalWriteAttempted=true;\s*const committed=await updateFavorite\(pending\.songId/);
+  assert.match(flush, /\(!canonicalWriteAttempted\|\|rejected\)/, 'provably unsent attempts must restore their recovery draft');
+  assert.match(flush, /!canonicalCommitted&&\(!canonicalWriteAttempted\|\|rejected\)/,
+    'ambiguous canonical outcomes must retain their journal rather than auto-replay');
+  const recoveryStart = page.indexOf('  const flushAllMusicNoteLocalChangesForPageExit = async');
+  const recoveryEnd = page.indexOf('  const queueFavoriteDetailPatch = async',recoveryStart);
+  assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart, 'page exit recovery exists');
+  const recovery = page.slice(recoveryStart,recoveryEnd);
+  assert.ok(recovery.indexOf('await requireCurrentPrivateLyric(uid,draft.sourceId);') <
+    recovery.indexOf('const attemptId=await beginMusicNoteDraftSettlement(uid,draft.sourceId,stored,draft.updates);'),
+    'page exit recovery must read current privacy before sending receipt');
+  assert.match(recovery, /!canonicalCommitted&&\(!canonicalWriteAttempted\|\|/);
+  const generation = page.slice(page.indexOf('  const generateNoteLyric=async'),page.indexOf('  const startNoteLyricEdit=',page.indexOf('  const generateNoteLyric=async')));
+  const aiPreflight = generation.indexOf('await requireCurrentPrivateLyric(uid,id);');
+  assert.ok(aiPreflight >= 0 && aiPreflight < generation.indexOf('translateTitleAndLyrics(') &&
+    aiPreflight < generation.indexOf('regenerateLyricsOnly('),
+    'do not request paid AI work with stale private state');
 });

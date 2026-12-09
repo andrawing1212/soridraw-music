@@ -1,3 +1,14 @@
+## CURRENT — app398 Hosting-only 정식 배포 완료 (2026-12-09 KST)
+
+- 정식앱: **398**. 클라이언트 안전성 기능 PR **#1713~#1717** 각각 기존 정확 HEAD의 독립 REVIEW/Actions PASS 후 순차 병합. app397 이후 적용: 무한 새로고침 방지, 앱 업데이트 알림 응답 역전 차단, MP3 복구 시 다른 곡 오선택 방지, 반응형 조회 불필요 리스너 제거, 메뉴 도움말 설정 보호.
+- 버전 PR **#1727** main merge `c5bf769939267d7ab13aaf26b539cbf9d2ddcd2e`; Hosting-only trigger PR **#1728**, 배포 main `1623aac2a3658c6862203dbc425a7c720f663d2f`.
+- [Actions #48192261147](https://github.com/andrawing1212/soridraw-music/actions/runs/48192261147) build/deploy **SUCCESS**: exact source→trigger 단일 파일 변경 검사, npm ci/lint/build, artifact packaging, 기존 Google WIF 인증, Firebase Hosting 배포, 두 도메인 `soridraw.com` / `soridraw.web.app`의 배포된 정적 파일·버전 byte compare 검사 완료. 실제 배포 전 rollback version: **`sites/soridraw/versions/d48d5338a7297757`** (배포 로그 job 147923427581).
+- 이번 경로는 Firebase Hosting 정적 앱만 변경. Functions/RTDB Rules/Cloudflare Worker/D1/R2/IAM/사용자 데이터 변경·배포 없음. #1592의 **431 정상 ACK, 416/448 Production receiver/authority/fence/drain 및 Worker 103** 운영 RELEASE HOLD 유지.
+- **실사용 후속 PENDING**: 로그인 PC·태블릿·모바일에서 새로고침 복구, 알림 순서, 오디오 ID 동일성, 반응형 성능, 메뉴 설정을 실제 확인하지 않음. 기존 CI/격리 테스트 PASS를 실사용 PASS로 확대하지 않는다.
+- 다음 일반 UI 후보: Library #1719 별도 GPT LEAD 독립 소스·격리검토 PASS, main 병합은 app398 배포와 별도. Studio #1726 Draft는 NOTE #1681의 `FavoritesPage.tsx` 소유권과 병합 순서 조율 후 적용. TEST 공유 Firebase 격리 전에는 사용자 데이터 쓰기 검증 금지.
+
+---
+
 ## CURRENT — app397 Hosting-only 정식 배포 완료 (2026-12-09 KST)
 
 - 정식 앱: **397**. 제품 PR #1721 병합 `58049792066a4beee7a47195fe3414443043ad5d`, 버전 PR #1723 병합 `9f73a89b498ea3b6ca9631ac75cba01b8c1e09e0`, Hosting-only 트리거 PR #1724 배포 commit `a535f7082968bdcc972f69d6c0aad458a3d50f79`.

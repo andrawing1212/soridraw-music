@@ -1,3 +1,13 @@
+## CURRENT — app402 Hosting-only 정식 배포 완료 (2026-12-10 KST)
+
+- 정식앱 **402**. P0 Explore #1750: 지연된 공개곡 publication 캐시 갱신으로 확정 좋아요 수가 과거 값으로 덮이지 않도록 보호. P0 Music Note #1751: PREVIEW의 한글/외국어 `가사 다시 생성` 아이콘·빈 외국어 카드 언어 선택/추가 UI 복원, 외국어 전용 곡의 원문 라벨 및 중복 언어 표시 보정, 최초 Studio 결과 pane masthead 연결을 pre-paint로 조정. 가사 생성 버튼은 103/431 정상 ACK와 저장 보호 검증 전까지 **비활성 유지**.
+- 코드 PR #1750 main merge `40422d62668609592f3c12f275cd5adcbae3b3e9`, 코드 PR #1751 main merge `fcac1568d725ba487866dc5af0c42cd51c346332`, 버전-only #1752 main merge `9cffdf1f7eef33a2e96882f9704eec1158ce62a5`, 기존 Hosting-only trigger #1753 main merge `bb3c667a778d5297461a1484170f495f24b53ac3`.
+- [Actions #48331252984](https://github.com/andrawing1212/soridraw-music/actions/runs/48331252984) **SUCCESS**. `hosting / build` job `148400055008`: exact source pin, npm ci, TypeScript lint, Vite build, dist bundle PASS. `hosting / deploy` job `148400886533`: 기존 keyless Hosting WIF 인증, Firebase Hosting `soridraw` 배포 완료 **2026-12-10 00:04:10 KST**, 양 정식 도메인 `soridraw.com` / `soridraw.web.app`의 app-version.json, index.html 및 전체 정적 파일 byte compare PASS.
+- 배포 직전 실제 Hosting 복구점 `sites/soridraw/versions/a9cdba6c1943a117` (app401). 최초 #1750 독립 SOURCE PASS/14·14 focused 및 #1751 REVIEW FAIL 2건 수정 후 별도 NOTE SOURCE PASS, 기존 #48330093389 TypeScript/빌드 PASS 재사용, APP402 통합 전체 TypeScript/빌드 PASS는 위 정식 Actions에서 확인.
+- **로그인 실사용 PENDING:** PC 1440·Tablet 820·Mobile 390에서 가사 카드 배치·언어 선택, `곡만들기→스튜디오→뮤직노트` UI 겹침·튀는 현상 및 Explore PC↔모바일 좋아요 실제 동기화. pre-paint 코드는 배포됐지만 영상 증상 개선을 실사용 PASS로 주장하지 않음. #1592/103/431/416/448 전역 authority/fence/drain/normal ACK, 원 Codex NOTE #1681 Draft, Media Worker #1742 HOLD 유지. TEST 공유 자원 쓰기 금지. 이번 배포 Functions/Worker/Rules/IAM/R2/D1/사용자 원본 데이터 변경 없음. PREVIEW 자원 삭제 0.
+
+---
+
 ## CURRENT — app401 Hosting-only 정식 배포 완료 (2026-12-09 KST)
 
 - 정식앱 **401**. #1746 앱 업데이트 자동 복구 실패 시 무한 대기 방지 및 기존 다시 시도 버튼 표시. 기존 60초 reload 보호, storage marker 검증, 사용자 데이터 유지. 독립 제품 소스 검토 #7547377459 PASS, 최신 후보 `441e593fd7a360055d0e9ca8ace782c855fabfd4`에서 검토 제품 blob 동일 확인. [Actions #48277289788](https://github.com/andrawing1212/soridraw-music/actions/runs/48277289788) 전체 lint/build 및 실제 Chromium 6/6 PASS (복구 실패 throw/discard의 React 버튼 표시 포함).

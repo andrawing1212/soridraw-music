@@ -4996,6 +4996,16 @@ export default function FavoritesPage({
         const other=readNoteLyricView(editor.source,otherSlot);
         const target=editor.slot==='korean'?(Object.keys(noteLanguageLabels).find(x=>noteLanguageLabels[x].api===foreignTargetLanguage)||other.entry.lang):'ko';
         if(target!==editor.visible.lang){
+          // Linked editing can spend AI credits: revalidate the exact owner, open
+          // note and latest private state before requesting a paid translation.
+          const sourceId=getFavoriteDocumentId(editor.source);
+          const linkedEditCurrent=()=>Boolean(sourceId&&user?.uid===uid&&auth.currentUser?.uid===uid
+            &&favoriteDetailOpenRequestRef.current===editor.request&&noteLyricEditorRef.current===editor
+            &&getFavoriteDocumentId(noteLyricSelectedRef.current)===sourceId
+            &&!isSelectedSongReadOnly);
+          if(!linkedEditCurrent())throw new Error('music-note-lyric-target-unavailable');
+          await requireCurrentPrivateLyric(uid,sourceId);
+          if(!linkedEditCurrent())throw new Error('music-note-lyric-target-unavailable');
           const translated=String(await noteLyricRequest(translateLyrics(text,buildLyricContentOnlyTranslationTarget(noteLanguageLabels[target]?.api||foreignTargetLanguage),'server-managed'),45000)).trim();
           if(!translated)throw new Error('music-note-lyric-empty');
           const intermediate=mergeMusicNoteDetailDraft(editor.source,patch);

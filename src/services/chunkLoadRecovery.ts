@@ -29,20 +29,21 @@ export const isStaleChunkLoadError = (value: unknown): boolean => {
 const recoverySignature = (value: unknown): string => errorMessage(value).trim().slice(0, 800);
 
 // Render a neutral update state only while a single safe reload is eligible.
-// If the same chunk fails again inside 60 seconds, reveal the real error.
+// Any second stale-asset failure inside 60 seconds must reveal the error,
+// even if a different lazy chunk failed.
 export const shouldShowStaleChunkRecovery = (value: unknown): boolean => {
   if (typeof window === 'undefined' || !isStaleChunkLoadError(value)) return false;
   if (reloadStarted) return true;
   try {
     const raw = window.sessionStorage.getItem(RECOVERY_STORAGE_KEY);
     if (raw) {
-      const previous = JSON.parse(raw) as { signature?: string; at?: number };
+      const previous = JSON.parse(raw) as { at?: number };
       const age = Date.now() - Number(previous?.at || 0);
-      if (previous?.signature === recoverySignature(value) &&
-          age >= 0 && age < RECOVERY_COOLDOWN_MS) return false;
+      if (age >= 0 && age < RECOVERY_COOLDOWN_MS) return false;
     }
   } catch {
-    // Storage-disabled browsers may still attempt the one safe reload.
+    // Without persistent tab storage there is no cross-reload guard.
+    return false;
   }
   return true;
 };
@@ -52,9 +53,12 @@ export const recoverFromStaleChunkError = (value: unknown): boolean => {
   if (!shouldShowStaleChunkRecovery(value)) return false;
   const signature = recoverySignature(value);
   try {
-    window.sessionStorage.setItem(RECOVERY_STORAGE_KEY, JSON.stringify({ signature, at: Date.now() }));
+    const marker = JSON.stringify({ signature, at: Date.now() });
+    window.sessionStorage.setItem(RECOVERY_STORAGE_KEY, marker);
+    if (window.sessionStorage.getItem(RECOVERY_STORAGE_KEY) !== marker) return false;
   } catch {
-    // Never clear app caches, auth, or user drafts on failed local storage.
+    // Never auto-reload without a persisted guard or clear user data.
+    return false;
   }
   reloadStarted = true;
   try {

@@ -4663,7 +4663,8 @@ updates: draft.updates,
     !(otherCurrentLyricForAddition.text.trim() && otherCurrentLyricForAddition.lang === value) &&
     !(otherLyricViewForAddition.entry.text.trim() && otherLyricViewForAddition.entry.lang === value)
   );
-  const noteForeignLyricSourceLabel = otherLyricViewForAddition.entry.lang === 'ko' && otherLyricViewForAddition.entry.text.trim()
+  const noteForeignLyricSourceLabel = otherCurrentLyricForAddition.lang === 'ko' && otherCurrentLyricForAddition.text.trim()
+    && otherLyricViewForAddition.entry.lang === 'ko' && otherLyricViewForAddition.entry.text.trim()
     ? `한글 ${otherLyricViewForAddition.index + 1}번 가사`
     : '현재 곡의 제목과 가사';
 

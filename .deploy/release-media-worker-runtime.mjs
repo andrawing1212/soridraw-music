@@ -166,9 +166,23 @@ async function verifyApprovedImmutableMediaVersion(versionId, purpose) {
     throw new Error('HOLD_518_APPROVED_IMMUTABLE_VERSION_AND_SHA_REQUIRED');
   }
   const metadata = await cfGet(`${apiBase}/workers/workers/${target.worker}/versions/${versionId}?include=modules`);
+  const expectedBindings = [
+    ...Object.entries(SOURCE_ENV.vars || {}).map(([name, value]) => ({
+      name, type: 'plain_text', value: String(value),
+    })),
+    ...sourceR2.map(({binding, bucket_name}) => ({
+      name: binding, type: 'r2_bucket', bucket_name,
+    })),
+    { name: 'MEDIA_SIGNING_SECRET', type: 'secret_text' },
+  ];
+  const expectedRuntime = {
+    compatibility_date: String(SOURCE_CONFIG.compatibility_date || '').slice(0, 10),
+    compatibility_flags: Array.isArray(SOURCE_CONFIG.compatibility_flags)
+      ? SOURCE_CONFIG.compatibility_flags : [],
+  };
   const approved = attestMediaImmutableVersion518({
     purpose, versionId, approvedVersionId, approvedCodeSha256,
-    versionMetadata: metadata,
+    versionMetadata: metadata, expectedBindings, expectedRuntime,
   });
   console.log(`${mode.toUpperCase()}_APP518_APPROVED_${purpose.toUpperCase()}_VERSION_CODE=PASS version=${approved.versionId}`);
 }
@@ -370,8 +384,15 @@ try {
 } catch (error) {
   if (deployed) {
     try {
+      // Do not roll back over a concurrent operator's newly active version.
+      if (await activeVersion() !== version) {
+        throw new Error('HOLD_518_AUTOROLLBACK_TARGET_NOT_ACTIVE');
+      }
       await verifyApprovedImmutableMediaVersion(before, 'rollback');
       await verifyLegacyMediaMutationAllowed518('restore');
+      if (await activeVersion() !== version) {
+        throw new Error('HOLD_518_AUTOROLLBACK_ACTIVE_DRIFT');
+      }
       run(process.execPath, [WRANGLER, 'rollback', before, '--name', target.worker, '--config', CONFIG_PATH, '--message', `automatic ${mode} media rollback after release smoke failure`], WORKER_DIR);
       console.error(`${mode.toUpperCase()}_MEDIA_WORKER_ROLLBACK=ATTEMPTED`);
     } catch (rollbackError) {

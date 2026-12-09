@@ -8,6 +8,7 @@ const DIGEST = /^[0-9a-f]{64}$/i;
 
 export function attestMediaImmutableVersion518({
   purpose, versionId, approvedVersionId, approvedCodeSha256, versionMetadata,
+  expectedBindings, expectedRuntime,
 } = {}) {
   if (!['target', 'rollback'].includes(purpose)) throw new Error('HOLD_518_UNKNOWN_ATTESTATION_PURPOSE');
   if (!UUID.test(String(versionId || ''))
@@ -34,6 +35,45 @@ export function attestMediaImmutableVersion518({
   const observed = createHash('sha256').update(binary).digest('hex');
   if (observed !== approvedCodeSha256.toLowerCase()) {
     throw new Error('HOLD_518_TARGET_MODULE_APPROVED_CODE_SHA_MISMATCH');
+  }
+  // A matching code digest is NOT enough: each immutable Worker version also
+  // carries R2/secret/plain_text bindings and compatibility settings. Never
+  // activate an older or wrongly configured version under a compatible code hash.
+  const actual = versionMetadata.bindings;
+  if (!Array.isArray(actual) || !Array.isArray(expectedBindings)
+    || !expectedBindings.length || actual.length !== expectedBindings.length
+    || new Set(actual.map((row) => row?.name)).size !== actual.length
+    || new Set(expectedBindings.map((row) => row?.name)).size !== expectedBindings.length
+    || actual.some((row) => row?.name === 'SORIDRAW_CANONICAL_CATALOG_518')
+    || expectedBindings.some((row) => row?.name === 'SORIDRAW_CANONICAL_CATALOG_518')) {
+    throw new Error('HOLD_518_VERSION_BINDING_SET_UNVERIFIED');
+  }
+  const byName = new Map(actual.map((row) => [row.name, row]));
+  for (const expected of expectedBindings) {
+    const row = byName.get(expected.name);
+    if (!row || row.type !== expected.type) {
+      throw new Error('HOLD_518_VERSION_BINDING_TYPE_MISMATCH');
+    }
+    if (expected.type === 'plain_text'
+      && (row.text ?? row.value) !== expected.value) {
+      throw new Error('HOLD_518_VERSION_PLAIN_VALUE_MISMATCH');
+    }
+    if (expected.type === 'r2_bucket'
+      && (row.bucket_name ?? row.bucket) !== expected.bucket_name) {
+      throw new Error('HOLD_518_VERSION_R2_TARGET_MISMATCH');
+    }
+    if (!['plain_text', 'r2_bucket', 'secret_text'].includes(expected.type)) {
+      throw new Error('HOLD_518_UNEXPECTED_BINDING_TYPE');
+    }
+  }
+  if (!expectedRuntime
+    || typeof expectedRuntime.compatibility_date !== 'string'
+    || !Array.isArray(expectedRuntime.compatibility_flags)
+    || versionMetadata.compatibility_date !== expectedRuntime.compatibility_date
+    || !Array.isArray(versionMetadata.compatibility_flags)
+    || JSON.stringify([...versionMetadata.compatibility_flags].sort())
+      !== JSON.stringify([...expectedRuntime.compatibility_flags].sort())) {
+    throw new Error('HOLD_518_VERSION_RUNTIME_COMPATIBILITY_UNVERIFIED');
   }
   return { purpose, versionId, codeSha256: observed };
 }

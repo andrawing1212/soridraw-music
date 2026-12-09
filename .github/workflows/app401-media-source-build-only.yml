@@ -1,0 +1,80 @@
+name: APP401 focused immutable media version metadata and rollback guard
+on:
+  push:
+    branches: [qa/app401-media-source-build-only]
+    paths: ['.github/workflows/app401-media-source-build-only.yml']
+permissions:
+  contents: read
+jobs:
+  safety-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '2276ac5c79b602afcf0775d69c0cd3d1346c1b5f'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Fail-closed immutable version metadata and rollback ordering only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '2276ac5c79b602afcf0775d69c0cd3d1346c1b5f'
+          test "$(git hash-object .deploy/media-version-attestation518.mjs)" = 'fdb3789129fbdbe86af40687dab09d39f117788f'
+          test "$(git hash-object .deploy/release-media-worker-runtime.mjs)" = '779b42e6f936d7a8ec8f90c789da3ca3f0573e48'
+          node --check .deploy/media-version-attestation518.mjs
+          node --check .deploy/release-media-worker-runtime.mjs
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
+          import {attestMediaImmutableVersion518 as attest} from './.deploy/media-version-attestation518.mjs';
+          const id='230aa3c1-d0c2-4b84-a8e8-f50f476098e2';
+          const data=Buffer.from('export default {fetch(){return new Response("ok")}}\n');
+          const digest=createHash('sha256').update(data).digest('hex');
+          const expectedBindings=[
+            {name:'MEDIA',type:'r2_bucket',bucket_name:'bucket-media'},
+            {name:'CATALOG',type:'r2_bucket',bucket_name:'bucket-catalog'},
+            {name:'SORIDRAW_SHARED_CATALOG_V1',type:'plain_text',value:'1'},
+            {name:'ALLOWED_ORIGINS',type:'plain_text',value:'https://example.invalid'},
+            {name:'MEDIA_SIGNING_SECRET',type:'secret_text'},
+          ];
+          const bindings=[
+            {name:'MEDIA',type:'r2_bucket',bucket_name:'bucket-media'},
+            {name:'CATALOG',type:'r2_bucket',bucket_name:'bucket-catalog'},
+            {name:'SORIDRAW_SHARED_CATALOG_V1',type:'plain_text',text:'1'},
+            {name:'ALLOWED_ORIGINS',type:'plain_text',text:'https://example.invalid'},
+            {name:'MEDIA_SIGNING_SECRET',type:'secret_text'},
+          ];
+          const runtime={compatibility_date:'2026-09-01',compatibility_flags:[]};
+          const meta={id,modules:[{name:'index.js',content_base64:data.toString('base64')}],main_module:'index.js',bindings,compatibility_date:'2026-09-01',compatibility_flags:[]};
+          const base={purpose:'target',versionId:id,approvedVersionId:id,approvedCodeSha256:digest,versionMetadata:meta,expectedBindings,expectedRuntime:runtime};
+          assert.equal(attest(base).codeSha256,digest);
+          assert.equal(attest({...base,purpose:'rollback'}).versionId,id);
+          const bads=[
+            {...base,expectedBindings:undefined},
+            {...base,expectedRuntime:undefined},
+            {...base,versionMetadata:{...meta,bindings:undefined}},
+            {...base,versionMetadata:{...meta,bindings:[...bindings,bindings[0]]}},
+            {...base,versionMetadata:{...meta,bindings:[...bindings,{name:'SORIDRAW_CANONICAL_CATALOG_518',type:'plain_text',text:''}]}},
+            {...base,versionMetadata:{...meta,bindings:bindings.filter(b=>b.name!=='CATALOG')}},
+            {...base,versionMetadata:{...meta,bindings:bindings.map(b=>b.name==='MEDIA'?{...b,bucket_name:'wrong'}:b)}},
+            {...base,versionMetadata:{...meta,bindings:bindings.map(b=>b.name==='CATALOG'?{...b,type:'plain_text'}:b)}},
+            {...base,versionMetadata:{...meta,bindings:bindings.map(b=>b.name==='ALLOWED_ORIGINS'?{...b,text:'wrong'}:b)}},
+            {...base,versionMetadata:{...meta,compatibility_date:'2026-09-02'}},
+            {...base,versionMetadata:{...meta,compatibility_flags:undefined}},
+            {...base,versionMetadata:{...meta,compatibility_flags:['nodejs_compat']}},
+            {...base,approvedCodeSha256:'0'.repeat(64)},
+            {...base,approvedVersionId:'00000000-0000-0000-0000-000000000000'},
+          ];
+          for(const [i,item] of bads.entries())assert.throws(()=>attest(item),/HOLD_518_/,String(i));
+          const source=readFileSync('.deploy/release-media-worker-runtime.mjs','utf8');
+          assert(source.includes('versionMetadata: metadata, expectedBindings, expectedRuntime'));
+          assert(source.includes("if (await activeVersion() !== version) {\n        throw new Error('HOLD_518_AUTOROLLBACK_TARGET_NOT_ACTIVE');"));
+          assert(source.includes("if (await activeVersion() !== version) {\n        throw new Error('HOLD_518_AUTOROLLBACK_ACTIVE_DRIFT');"));
+          const rollback=source.indexOf("if (await activeVersion() !== version) {\n        throw new Error('HOLD_518_AUTOROLLBACK_ACTIVE_DRIFT');");
+          const mut=source.indexOf("run(process.execPath, [WRANGLER, 'rollback'",rollback);
+          assert(rollback>0&&mut>rollback);
+          console.log('APP518_IMMUTABLE_VERSION_BINDINGS_RUNTIME_AND_ROLLBACK_GUARDS_PASS');
+          NODE

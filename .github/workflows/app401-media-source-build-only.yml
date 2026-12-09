@@ -1,0 +1,45 @@
+name: APP401 media exact source-only build
+on:
+  push:
+    branches: [qa/app401-media-source-build-only]
+    paths: ['.github/workflows/app401-media-source-build-only.yml']
+permissions:
+  contents: read
+jobs:
+  media-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 'ff6c28115306e3651fe409afcc679ead9b1473b1'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Exact source pins and syntax
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'ff6c28115306e3651fe409afcc679ead9b1473b1'
+          test "$(git hash-object cloudflare/media-worker/src/index.js)" = '0c87be032a34c8427655c96ce9709a4b99671977'
+          test "$(git hash-object cloudflare/media-worker/src/catalogAuthorityPolicy518.js)" = '9cb480283d5680f8a939bac4ed17e892f2603dc0'
+          test "$(git hash-object cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js)" = 'be1a5f2cfa94a0c62130ff7ed5fe4f1f6f043889'
+          test "$(git hash-object cloudflare/media-worker/src/catalogCutoverOutbox.js)" = 'ec9f2cda9d7d9c308ea4b7aaee9115dd5691e458'
+          test "$(git hash-object .deploy/release-media-worker-runtime.mjs)" = 'a4ca103b0216a452935daab9d5222b51764db9d8'
+          test "$(git hash-object cloudflare/media-worker/package.json)" = '81f2a797c30dfd1d7e700e542bbd29c88987198f'
+          node --check cloudflare/media-worker/src/index.js
+          node --check cloudflare/media-worker/src/catalogAuthorityPolicy518.js
+          node --check cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js
+          node --check cloudflare/media-worker/src/catalogCutoverOutbox.js
+          node --check .deploy/release-media-worker-runtime.mjs
+          echo 'MEDIA_1742_EXACT_SYNTAX_PASS'
+      - name: Offline Cloudflare-free production bundle dry-run only
+        run: |
+          set -euo pipefail
+          npm --prefix cloudflare/media-worker install --ignore-scripts --no-audit --no-fund --package-lock=false
+          cd cloudflare/media-worker
+          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = '4.147.0'
+          WRANGLER_SEND_METRICS=false ./node_modules/.bin/wrangler deploy --dry-run --env production --outdir "$RUNNER_TEMP/media-candidate"
+          test -s "$RUNNER_TEMP/media-candidate/index.js"
+          node --check "$RUNNER_TEMP/media-candidate/index.js"
+          echo 'MEDIA_1742_ISOLATED_BUNDLE_PASS'

@@ -1,6 +1,7 @@
 import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
+import LyricLanguageAddCard from '../components/music/LyricLanguageAddCard';
 import { musicNoteLyricSlots, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, stepRecentLyricLocalView, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
 import { projectLyricCues, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
@@ -74,6 +75,7 @@ import {
   ChevronDown,
   ChevronUp,
   RefreshCw,
+  Languages,
   Settings,
   Loader2,
   MessageCircle,
@@ -1215,7 +1217,9 @@ export default function FavoritesPage({
   const [studioWorkspaceHeroHost, setStudioWorkspaceHeroHost] = useState<HTMLElement | null>(null);
   const isStudioDesktopViewport = useMediaQuery('(min-width: 1100px)');
 
-  useEffect(() => {
+  // Resolve the Studio result-pane portal before paint to avoid a transient
+  // inline Music Note header and the subsequent layout jump on route entry.
+  useLayoutEffect(() => {
     const syncStudioWorkspaceHeroHost = () => {
       const root = document.documentElement;
       // 462: keep the active right-page masthead in the real result-pane
@@ -4643,13 +4647,36 @@ updates: draft.updates,
     return entry.text.trim() ? (labels[entry.lang] || '외국어') : fallback;
   };
 
+  // The PREVIEW card controls are restored without enabling the unverified
+  // lyric-generation/publication write path (103/431 ACK HOLD).
+  const noteLyricGenerationHoldMessage = '가사 생성은 서버 저장 검증 후 사용할 수 있습니다.';
+  const noteForeignLanguageOptions: Array<{ value: LanguageCode; label: string }> = [
+    { value: 'en', label: '영어' }, { value: 'ja', label: '일본어' },
+    { value: 'zh', label: '중국어' }, { value: 'es', label: '스페인어' },
+    { value: 'fr', label: '프랑스어' }, { value: 'de', label: '독일어' },
+    { value: 'ru', label: '러시아어' }, { value: 'th', label: '태국어' },
+  ];
+
+  const otherLyricViewForAddition = readNoteLyricView(selectedSong, 'korean');
+  const otherCurrentLyricForAddition = musicNoteLyricSlots(selectedSong).korean;
+  const noteAvailableForeignLanguageOptions = noteForeignLanguageOptions.filter(({ value }) =>
+    !(otherCurrentLyricForAddition.text.trim() && otherCurrentLyricForAddition.lang === value) &&
+    !(otherLyricViewForAddition.entry.text.trim() && otherLyricViewForAddition.entry.lang === value)
+  );
+  const noteForeignLyricSourceLabel = otherCurrentLyricForAddition.lang === 'ko' && otherCurrentLyricForAddition.text.trim()
+    && otherLyricViewForAddition.entry.lang === 'ko' && otherLyricViewForAddition.entry.text.trim()
+    ? `한글 ${otherLyricViewForAddition.index + 1}번 가사`
+    : '현재 곡의 제목과 가사';
+
   const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
     const total = view.entries.length;
-    if (total < 2) return null;
+    const currentLyric = musicNoteLyricSlots(selectedSong)[slot];
+    const canAddForeignLanguage = !isSelectedSongReadOnly && currentLyric.lang !== 'ko' && Boolean(currentLyric.text.trim());
+    if (total < 2 && !canAddForeignLanguage) return null;
     return (
-      <div className="soridraw-lyric-history-controls mb-3">
-        <div className="soridraw-lyric-history-nav flex items-center gap-1">
+      <div className="soridraw-lyric-history-controls mb-3 flex flex-wrap items-center gap-2">
+        {total > 1 && <div className="soridraw-lyric-history-nav flex items-center gap-1">
         <button type="button" aria-label="이전 가사" disabled={isEditing || view.index <= 0}
           onClick={() => navigateNoteLyric(slot, 'prev')}
           className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
@@ -4661,7 +4688,13 @@ updates: draft.updates,
           className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
           <ChevronRight className="h-4 w-4" />
         </button>
-        </div>
+        </div>}
+        {canAddForeignLanguage && (
+          <button type="button" disabled aria-label="외국어 추가 생성" title={noteLyricGenerationHoldMessage}
+            className="soridraw-lyric-language-change flex items-center gap-1 rounded-xl bg-[#FF7A72]/10 px-3 py-2 text-xs font-bold text-[#FFC1BC] disabled:opacity-40">
+            <Languages className="h-4 w-4" />외국어추가
+          </button>
+        )}
       </div>
     );
   };
@@ -10916,6 +10949,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {readNoteLyricView(selectedSong, 'korean').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues.korean} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,korean:enabled}))}/>}
+                        {!isSelectedSongReadOnly && Boolean(readNoteLyricView(selectedSong, 'korean').entry.text.trim()) && (
+                          <button type="button" disabled aria-label="한글 가사 다시 생성" title={noteLyricGenerationHoldMessage}
+                            className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.045] text-white/82 disabled:opacity-40">
+                            <RefreshCw className="h-4 w-4" />
+                          </button>
+                        )}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                           <>
                             {isKoreanLyricsEditChanged && (
@@ -11016,6 +11055,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {readNoteLyricView(selectedSong, 'english').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues.english} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,english:enabled}))}/>}
+                        {!isSelectedSongReadOnly && Boolean(readNoteLyricView(selectedSong, 'english').entry.text.trim()) && (
+                          <button type="button" disabled aria-label="외국어 가사 다시 생성" title={noteLyricGenerationHoldMessage}
+                            className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.045] text-white/82 disabled:opacity-40">
+                            <RefreshCw className="h-4 w-4" />
+                          </button>
+                        )}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                           <>
                             {isForeignLyricsEditChanged && (
@@ -11072,9 +11117,23 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         className="soridraw-musicnote-lyric-body custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 italic outline-none transition-all focus:border-[#FF7A72]/30"
                       />
                     ) : (
-                      <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
-                        {noteLyricDisplay('english')}
-                      </div>
+                      !isSelectedSongReadOnly && !readNoteLyricView(selectedSong, 'english').entry.text.trim() && Boolean(musicNoteLyricSlots(selectedSong).korean.text.trim()) ? (
+                        <div className="space-y-1">
+                          <LyricLanguageAddCard
+                            key={getFavoriteDocumentId(selectedSong)}
+                            options={noteAvailableForeignLanguageOptions}
+                            sourceLabel={noteForeignLyricSourceLabel}
+                            disabled={true}
+                            onGenerate={() => undefined}
+                            accent="note"
+                          />
+                          <p role="status" className="px-4 pb-2 text-center text-xs text-white/55">{noteLyricGenerationHoldMessage}</p>
+                        </div>
+                      ) : (
+                        <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
+                          {noteLyricDisplay('english')}
+                        </div>
+                      )
                     )}
                   </section>
                 </div>

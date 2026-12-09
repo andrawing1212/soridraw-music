@@ -9,9 +9,10 @@ import ts from 'typescript';
 const service = readFileSync(new URL('../src/services/explorePublicationService.ts', import.meta.url), 'utf8');
 const marker = 'export const refreshExploreMusicNotePublicationContent428 = async (';
 const start = service.indexOf(marker);
+const helperAt = service.indexOf('const isDefinitiveMusicNotePublicationRejection = (');
 const end = service.indexOf('\nexport const publishExploreMusicNoteTitleAndOptions428', start);
-assert.ok(start >= 0 && end > start, 'exact content-only handler must exist');
-const handler = service.slice(start, end);
+assert.ok(helperAt >= 0 && helperAt < start && end > start, 'exact content-only handler and its rejection helper must exist');
+const handler = service.slice(helperAt, end);
 const javascript = ts.transpileModule(handler, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;

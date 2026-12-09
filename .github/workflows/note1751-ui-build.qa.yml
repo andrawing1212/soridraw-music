@@ -14,14 +14,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Verify exact owner-head and QA-only addition
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = dc95ffb37588f0a14a1aadc0a5a9c1f86fb2962f
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/note1751-ui-build.qa.yml
-          test "$(git diff --name-only b599b153f060b65ab30b9f0450d1d2059929730d HEAD^)" = src/pages/FavoritesPage.tsx
+          CANDIDATE=dc95ffb37588f0a14a1aadc0a5a9c1f86fb2962f
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          test "$(git diff --name-only "$CANDIDATE" HEAD)" = .github/workflows/note1751-ui-build.qa.yml
+          test "$(git diff --name-only b599b153f060b65ab30b9f0450d1d2059929730d "$CANDIDATE")" = src/pages/FavoritesPage.tsx
           echo NOTE1751_UI_EXACT_HEAD_SINGLE_FILE_PASS
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:

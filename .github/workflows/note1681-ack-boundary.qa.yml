@@ -1,0 +1,37 @@
+name: NOTE1681 guarded publication ACK isolated QA
+on:
+  push:
+    branches: [qa/note1681-fdb0c255-build]
+    paths:
+      - '.github/workflows/note1681-ack-boundary.qa.yml'
+permissions:
+  contents: read
+jobs:
+  ack-boundary:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/note1681-fdb0c255-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout private isolated QA
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Guard exact unchanged merged product and QA-only additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          CANDIDATE=fdb0c255e916fa1160c2b557a293ce0a1aea4936
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = 898be15784ee1a0a329752ee16614a895787b5a8
+          test "$(git diff --name-only "$CANDIDATE" HEAD | LC_ALL=C sort)" = "$(printf '%s\n' .github/workflows/note1681-ack-boundary.qa.yml test/note1681PublicationAckBoundary.qa.test.mjs)"
+          test "$(git rev-parse "$CANDIDATE^2")" = ab4fdc07e706720432a88a065368d68d41a0ffae
+          echo NOTE1681_ACK_QA_PINNED_PRODUCT_UNCHANGED_PASS
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install exact dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run focused 503 and content ACK contract tests
+        run: node --test test/note1681PublicationAckBoundary.qa.test.mjs

@@ -30,7 +30,7 @@ function fixture(){
   });tail=task.catch(()=>{});return task;
  }};
  const auth={verifyIdToken:async(token,revoked)=>{assert.equal(revoked,true);if(token!=='token-u')throw Error('invalid');return {uid:'u'};}};
- const h=createFirebaseFenceHandlers({db,auth,subtle,secret,audience,now,fingerprint:s=>s.lyrics.korean,prepareLyricPatch:(_s,p)=>p});
+ const h=createFirebaseFenceHandlers({db,auth,subtle,secret,audience,now,fingerprint:s=>s.lyrics.korean,prepareLyricPatch:(s,p)=>({...p,lyrics:{...s.lyrics,...p.lyrics},updatedAtMs:Math.max(1700000000000,Number(s.updatedAtMs||0)+1)})});
  const fakeFetch=async(url,init)=>{
   assert.equal(init.redirect,'error');
   const handler=url.endsWith('/worker')?h.worker:h.user;
@@ -47,8 +47,9 @@ function fixture(){
 }
 test('HTTP integration: canonical lyric save, exact ACK replay, then publication',async()=>{
  const x=fixture();assert.equal((await x.client.eligibility('u','s')).epoch,0);
- assert.equal((await x.client.save(x.req)).epoch,1);
- assert.equal((await x.client.save(x.req)).replayed,true);
+ const ack=await x.client.save(x.req);assert.equal(ack.epoch,1);
+ assert.deepEqual(ack.committedUpdates,{lyrics:{korean:'new'},updatedAtMs:1700000000000});
+ const replay=await x.client.save(x.req);assert.equal(replay.replayed,true);assert.deepEqual(replay.committedUpdates,ack.committedUpdates);
  const state=await x.worker.readPublicationEpoch({uid:'u',sourceId:'s'});
  const p={uid:'u',sourceId:'s',operationId:'pub1',target:'public',expectedEpoch:state.epoch};
  await x.worker.guardedPublication(p);await x.worker.guardedPublication(p);

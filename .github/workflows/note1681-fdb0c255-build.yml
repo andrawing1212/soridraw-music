@@ -15,7 +15,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Verify exact merge candidate and QA-only diff
         shell: bash
         run: |
@@ -23,8 +23,8 @@ jobs:
           test "$(git rev-parse HEAD^)" = "fdb0c255e916fa1160c2b557a293ce0a1aea4936"
           test "$(git rev-parse HEAD^{tree})" != ""
           test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/note1681-fdb0c255-build.yml"
-          test "$(git rev-parse HEAD^^)" = "88cd332acb2535fbe52c057352d4ce916c5b7f80"
-          test "$(git rev-parse HEAD^^2)" = "ab4fdc07e706720432a88a065368d68d41a0ffae"
+          test "$(git rev-parse HEAD^1^1)" = "88cd332acb2535fbe52c057352d4ce916c5b7f80"
+          test "$(git rev-parse HEAD^1^2)" = "ab4fdc07e706720432a88a065368d68d41a0ffae"
           grep -F "const isMusicNoteEmbedded = window.location.pathname === '/studio' || Boolean(studioWorkspaceHeroHost);" src/pages/FavoritesPage.tsx
           echo NOTE1681_EXACT_CANDIDATE_AND_MAIN_LOADING_PRESERVED_PASS
       - name: Setup Node

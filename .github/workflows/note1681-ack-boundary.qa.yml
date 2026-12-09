@@ -4,6 +4,7 @@ on:
     branches: [qa/note1681-fdb0c255-build]
     paths:
       - '.github/workflows/note1681-ack-boundary.qa.yml'
+      - 'test/note1681PublicationAckBoundary.qa.test.mjs'
 permissions:
   contents: read
 jobs:

@@ -1,0 +1,25 @@
+name: APP403 Note private guard focused safety
+on:
+  push:
+    branches:
+      - qa/note-private-lyric-app402-build
+    paths:
+      - '.github/workflows/qa-note-private-lyric-safety.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: TypeScript only changed source
+        run: npm run lint
+      - name: Private gate + recovery tests
+        run: node --test test/musicNoteDetailDraftRecovery.test.mjs

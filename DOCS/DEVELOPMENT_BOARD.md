@@ -53,13 +53,13 @@ GPT LEAD와 Claude LEAD는 동등한 공동 총괄이며 GPT팀(GPT/Codex)과 Cl
 
 | 역할 | 우선 작업 및 파일 경계 | 상태 확인 위치 |
 |---|---|---|
-| GPT LEAD | 공통 통합·교차 리뷰·배포 조율, 기존 서버 전환 HOLD 보호 | #1575 / #1592 |
+| GPT LEAD | 공통 통합·배포 조율. 비공개곡 가사 분리 후보 [#1756](https://github.com/andrawing1212/soridraw-music/pull/1756) 코드·10/10 검사 PASS, 독립 REVIEW·공개 전환 경합 증명 전 Draft/병합·배포 HOLD; 103 전체 전환 보류 | #1756 / #1575 / #1592 |
 | GPT LEAD / SERVER (Claude 인수) | S-A 기존 배포 경로 가드 및 원본 보전, S-B~D 라이브 provenance 확인 후 파일 경계 합의. 431/416/448 기존 후보 침범 금지. Claude 사용량 소진 | #1592 댓글 7523808523 / #1575 댓글 7523832373 |
 | GPT LIBRARY | #1602 잔여 Library 기능, #1647/#1650 및 #1707 PASS 재사용 | #1602 |
-| Codex NOTE | #1681 Draft, #1601/#1659. ExplorePage 및 explorePublicationService 포함 7파일의 소유권 유지, 서버 ACK 전 운영 활성화 금지 | #1681 / #1601 |
+| Codex NOTE | 원본 #1681 Draft 7파일·검사 결과 보존(사용량 제한 전 신규 배정 보류). GPT LEAD의 별도 #1756 파생 브랜치와 동시 수정 금지, 서버 ACK·안전성 검증 전 활성화 금지 | #1681 / #1601 / #1756 |
 | GPT STUDIO | #1603 잔여 Studio 기능, #1639/#1660/#1707 재사용, 30초 저장하트 및 handoff OFF 유지 | #1603 |
 | GPT EXPLORE | #1592 기존 416/448 통합 후보 및 #1604 잔여 기능. NOTE 공유 파일 인계 전 수정 금지 | #1592 / #1604 |
-| REVIEW | 상대 팀 독립 검토 우선, 기존 PASS 재사용, 자기 구현 독립 검토 금지 | 해당 PR |
+| GPT REVIEW | #1756 exact HEAD `2b1de716c9cf7dbd62e6cdc7ccdf50f4175ed475` 독립 검토. 기존 10/10 PASS 재사용, Worker GET→Firestore 경합·복구·데이터/비용 회귀만 검토 후 PR에 PASS/FAIL 기록. 실행 결과 미확인, **🟢 진행해** (GitHub 지시 ≠ 실제 에이전트 실행) | #1756 댓글 7558907351 / #1592 |
 
 일반 UI/기능 Hosting 배포는 최신 환경 정책의 오픈 전 위임 범위를 따른다. 서버·공유 데이터·보안·권한은 별도 승인 범위. 기존 PASS를 재사용하고 정확한 후보와 복구 지점을 확인한다. 한국어로 핵심 변경, 실제 완료, 남은 문제, 배포 상태를 간결하게 보고한다.
 

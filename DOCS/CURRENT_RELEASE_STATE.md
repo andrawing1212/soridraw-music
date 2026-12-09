@@ -1,3 +1,12 @@
+## CURRENT — app401 Hosting-only 정식 배포 완료 (2026-12-09 KST)
+
+- 정식앱 **401**. #1746 앱 업데이트 자동 복구 실패 시 무한 대기 방지 및 기존 다시 시도 버튼 표시. 기존 60초 reload 보호, storage marker 검증, 사용자 데이터 유지. 독립 제품 소스 검토 #7547377459 PASS, 최신 후보 `441e593fd7a360055d0e9ca8ace782c855fabfd4`에서 검토 제품 blob 동일 확인. [Actions #48277289788](https://github.com/andrawing1212/soridraw-music/actions/runs/48277289788) 전체 lint/build 및 실제 Chromium 6/6 PASS (복구 실패 throw/discard의 React 버튼 표시 포함).
+- #1746 main merge `6ae19de3e62d5fec2b9ad7109fd7ed70562318b9`; 버전 #1747 `bb80995c8cd574698a2c95429f9c3183ffd0b17b`; Hosting-only #1748 `4a94b61b7f9f342a1282d399182d458bf5be00bd`.
+- [Actions #48277991905](https://github.com/andrawing1212/soridraw-music/actions/runs/48277991905) **SUCCESS**, build job 148212697964 / deploy job 148213386580 모두 성공. 2026-12-09 19:10:04 KST Hosting release complete. 정확 배포 요청·전체 lint/build·정적 파일 패키징·기존 Google 인증·Hosting 배포 및 두 정식 도메인 `soridraw.com` / `soridraw.web.app`의 app-version.json/index.html/전체 dist 정적 파일 byte compare PASS. 배포 전 복구점 `sites/soridraw/versions/2e49bb7fa36ca71c` (app400).
+- 로그인 PC/태블릿/모바일 실사용 PENDING. 이번 변경은 Hosting-only; Functions/Rules/Worker/IAM/사용자 데이터 변경 없음. #1732 RTDB 원본 일원화 유지, #1592/431/416/448/103, #1681 NOTE 및 #1742 media HOLD 유지. TEST 공유 자원 쓰기 금지.
+
+---
+
 ## CURRENT — app400 Hosting-only 정식 배포 완료 (2026-12-09 KST)
 
 - 정식앱 **400**. #1722 가사 언어 선택 stale 보호: 선택 언어 비활성/삭제 시 다른 언어 자동 생성 방지. 기존 TSX/JSX 6/6 PASS 및 독립 소스 검토 #7537875722. main merge `c1243ff655bd3e239ff3ec6992a7294b01185e7b`; 버전 #1735 `5a2039f0a1920473aaba0b3288a60c49efdea879`, Hosting-only #1736 `9d4544aa1b6917efc27ba13928f37b69f64957a9`.

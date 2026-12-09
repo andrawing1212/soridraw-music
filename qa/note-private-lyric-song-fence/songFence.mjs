@@ -68,7 +68,11 @@ export function createSongFence({transaction, fingerprint, prepareLyricPatch, di
       const allowed=new Set(["lyrics","koreanTitle","englishTitle","appliedKeywords","lyricGenerationHistoryV1","updatedAtMs","searchTokens"]);
       if(!updates||!Object.keys(updates).length||Object.keys(updates).some(k=>!allowed.has(k)))fail("FENCE_PATCH_INVALID");
       const epoch=nextEpoch(g);
-      const ack={ok:true,uid,sourceId:id,operationId:op,epoch,outcome:"committed"};
+      // Return the exact canonical patch, never a client estimate. The receipt is
+      // intentionally bounded: the full history must not silently exceed Firestore limits.
+      const committedUpdates=JSON.parse(JSON.stringify(updates));
+      if(JSON.stringify(committedUpdates).length>120000)fail("FENCE_ACK_CAPACITY");
+      const ack={ok:true,uid,sourceId:id,operationId:op,epoch,outcome:"committed",committedUpdates};
       tx.updateSong(updates);
       tx.setGate({...g,epoch,lastLyric:{operationId:op,requestDigest,ack}});
       return ack;

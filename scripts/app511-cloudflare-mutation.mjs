@@ -53,6 +53,7 @@ export function cloudflareMutationPorts511({plan,digest,accountId,token,readJour
   check(uuid(result?.id)&&result.id!==t.baseline.version&&result.id!==t.off?.version&&result.id!==t.on?.version,'STAGE_ACK');
   verifyVersion511(target,baseline,await read.observeVersion(target.worker,result.id),command.admission);
   await current(s);
+  await revalidate(command,lease,'stage',s);
   return {operationId:command.operationId,worker:target.worker,kind:'stage',version:result.id};
  }
  async function activate({command,expectedLive,lease}){

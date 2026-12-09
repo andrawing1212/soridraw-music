@@ -67,7 +67,11 @@ export function makeVersionPayload511(target,baseline,modules,admission){
 export function verifyVersion511(target,baseline,observed,admission){
  require(UUID.test(observed.version)&&observed.version!==baseline.version,'STAGED_VERSION');
  require(eq(normalizedModules(observed.modules),normalizedModules(target.candidateModules)),'STAGED_MODULES');
- require(eq(observed.runtime,baseline.runtime),'STAGED_RUNTIME');
+ // Inactive versions may omit the migration tag (existing exact upload contract).
+ // A supplied tag must still match, and every other runtime field is exact.
+ const {migration_tag:baseTag,...baseRuntime}=baseline.runtime;
+ const {migration_tag:observedTag,...observedRuntime}=observed.runtime;
+ require((observedTag===undefined||observedTag===baseTag)&&eq(observedRuntime,baseRuntime),'STAGED_RUNTIME');
  require(eq([...observed.schedules].sort(),target.schedules),'STAGED_SCHEDULES');
  const before=map(baseline.bindings),after=map(observed.bindings),alias=after.get(ALIAS);
  require(alias?.type==='durable_object_namespace'&&ns(alias)===ns(target.proposedBindings.at(-1)),'STAGED_ALIAS');

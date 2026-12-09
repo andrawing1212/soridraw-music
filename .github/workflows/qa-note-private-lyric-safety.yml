@@ -5,6 +5,7 @@ on:
       - qa/note-private-lyric-app402-build
     paths:
       - '.github/workflows/qa-note-private-lyric-safety.yml'
+      - 'test/musicNoteDetailDraftRecovery.test.mjs'
 permissions:
   contents: read
 jobs:

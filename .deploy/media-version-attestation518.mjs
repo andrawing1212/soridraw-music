@@ -8,7 +8,7 @@ const DIGEST = /^[0-9a-f]{64}$/i;
 
 export function attestMediaImmutableVersion518({
   purpose, versionId, approvedVersionId, approvedCodeSha256, versionMetadata,
-  expectedBindings, expectedRuntime,
+  versionBundle, expectedBindings, expectedRuntime,
 } = {}) {
   if (!['target', 'rollback'].includes(purpose)) throw new Error('HOLD_518_UNKNOWN_ATTESTATION_PURPOSE');
   if (!UUID.test(String(versionId || ''))
@@ -17,15 +17,20 @@ export function attestMediaImmutableVersion518({
     || !DIGEST.test(String(approvedCodeSha256 || ''))) {
     throw new Error('HOLD_518_APPROVED_IMMUTABLE_VERSION_AND_SHA_REQUIRED');
   }
+  // Cloudflare's existing approved APP1526 GET contract is intentionally split:
+  // /workers/scripts/<script>/versions/<id> => resources.bindings/script_runtime
+  // /workers/workers/<script>/versions/<id>?include=modules => module bytes.
   if (!versionMetadata || versionMetadata.id !== versionId
-    || !Array.isArray(versionMetadata.modules)
-    || versionMetadata.modules.length !== 1) {
+    || !versionBundle || versionBundle.id !== versionId
+    || !Array.isArray(versionBundle.modules)
+    || versionBundle.modules.length !== 1) {
     throw new Error('HOLD_518_TARGET_VERSION_MODULE_SHAPE_UNVERIFIED');
   }
-  const module = versionMetadata.modules[0];
+  const module = versionBundle.modules[0];
   if (typeof module?.content_base64 !== 'string'
     || !module.content_base64 || module.content_base64.length > 30 * 1024 * 1024
-    || (versionMetadata.main_module && module.name !== versionMetadata.main_module)) {
+    || (versionMetadata.main_module && module.name !== versionMetadata.main_module)
+    || (versionBundle.main_module && module.name !== versionBundle.main_module)) {
     throw new Error('HOLD_518_TARGET_MODULE_CONTENT_UNVERIFIED');
   }
   const binary = Buffer.from(module.content_base64, 'base64');
@@ -39,7 +44,7 @@ export function attestMediaImmutableVersion518({
   // A matching code digest is NOT enough: each immutable Worker version also
   // carries R2/secret/plain_text bindings and compatibility settings. Never
   // activate an older or wrongly configured version under a compatible code hash.
-  const actual = versionMetadata.bindings;
+  const actual = versionMetadata.resources?.bindings;
   if (!Array.isArray(actual) || !Array.isArray(expectedBindings)
     || !expectedBindings.length || actual.length !== expectedBindings.length
     || new Set(actual.map((row) => row?.name)).size !== actual.length
@@ -66,12 +71,14 @@ export function attestMediaImmutableVersion518({
       throw new Error('HOLD_518_UNEXPECTED_BINDING_TYPE');
     }
   }
+  const runtime = versionMetadata.resources?.script_runtime;
+  const liveFlags = runtime?.compatibility_flags ?? [];
   if (!expectedRuntime
     || typeof expectedRuntime.compatibility_date !== 'string'
     || !Array.isArray(expectedRuntime.compatibility_flags)
-    || versionMetadata.compatibility_date !== expectedRuntime.compatibility_date
-    || !Array.isArray(versionMetadata.compatibility_flags)
-    || JSON.stringify([...versionMetadata.compatibility_flags].sort())
+    || !runtime || runtime.compatibility_date !== expectedRuntime.compatibility_date
+    || !Array.isArray(liveFlags)
+    || JSON.stringify([...liveFlags].sort())
       !== JSON.stringify([...expectedRuntime.compatibility_flags].sort())) {
     throw new Error('HOLD_518_VERSION_RUNTIME_COMPATIBILITY_UNVERIFIED');
   }

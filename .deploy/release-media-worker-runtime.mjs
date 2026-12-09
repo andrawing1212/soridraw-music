@@ -165,7 +165,10 @@ async function verifyApprovedImmutableMediaVersion(versionId, purpose) {
   if (!approvedVersionId || !approvedCodeSha256) {
     throw new Error('HOLD_518_APPROVED_IMMUTABLE_VERSION_AND_SHA_REQUIRED');
   }
-  const metadata = await cfGet(`${apiBase}/workers/workers/${target.worker}/versions/${versionId}?include=modules`);
+  const [metadata, bundle] = await Promise.all([
+    cfGet(`${apiBase}/workers/scripts/${target.worker}/versions/${versionId}`),
+    cfGet(`${apiBase}/workers/workers/${target.worker}/versions/${versionId}?include=modules`),
+  ]);
   const expectedBindings = [
     ...Object.entries(SOURCE_ENV.vars || {}).map(([name, value]) => ({
       name, type: 'plain_text', value: String(value),
@@ -182,7 +185,7 @@ async function verifyApprovedImmutableMediaVersion(versionId, purpose) {
   };
   const approved = attestMediaImmutableVersion518({
     purpose, versionId, approvedVersionId, approvedCodeSha256,
-    versionMetadata: metadata, expectedBindings, expectedRuntime,
+    versionMetadata: metadata, versionBundle: bundle, expectedBindings, expectedRuntime,
   });
   console.log(`${mode.toUpperCase()}_APP518_APPROVED_${purpose.toUpperCase()}_VERSION_CODE=PASS version=${approved.versionId}`);
 }
@@ -364,9 +367,10 @@ if (action === 'upload') {
 }
 
 const before = await activeVersion();
+// The catch rollback branch must retain the exact attempted target version.
+const version = String(process.env.RELEASE_MEDIA_WORKER_VERSION || '').trim();
 let deployed = false;
 try {
-  const version = String(process.env.RELEASE_MEDIA_WORKER_VERSION || '').trim();
   if (!/^[0-9a-f-]{36}$/i.test(version)) throw new Error('RELEASE_MEDIA_WORKER_VERSION is required for activate');
   if (version === before) throw new Error('HOLD_518_TARGET_ALREADY_ACTIVE');
   await verifyApprovedImmutableMediaVersion(version, 'target');

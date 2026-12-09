@@ -67,7 +67,7 @@ jobs:
                   return route.abort();
                 });
                 await page.routeWebSocket('**/*',ws=>ws.close());
-                page.on('pageerror',e=>errors.push(String(e.name)));
+                page.on('pageerror',e=>errors.push({name:String(e.name),message:String(e.message).slice(0,280),stack:String(e.stack||'').split('\\n').slice(0,3).join(' / ').slice(0,500)}));
                 let http=0;
                 try {
                   const resp=await page.goto('http://127.0.0.1:4173/qa/library-synthetic-auth.html',{

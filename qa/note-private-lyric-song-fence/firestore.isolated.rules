@@ -1,8 +1,8 @@
-// ISOLATED SYNTHETIC QA ONLY. Never deploy this as the application's full rules.
-// Candidate contract: Admin SDK owns gate writes; a protected favorite's direct
-// lyric/history mutation is allowed only through the authenticated server route
-// while private or a publication is pending. Other existing product rules must
-// be merged and regression-tested separately before any live use.
+// ISOLATED QA ONLY. Not a production rules replacement.
+// Normal legacy edits remain legal when no publication is in flight.
+// Version-history changes for a protected song require the trusted server.
+// Ordinary lyric edits remain compatible: this does NOT claim to prevent
+// old clients from editing plain lyrics, or to authorize private AI generation.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -10,13 +10,26 @@ service cloud.firestore {
       return /databases/$(database)/documents/_musicNoteSongFences/$(id);
     }
     function protectedSong(id) { return exists(gatePath(id)); }
-    function owner() { return request.auth != null && resource.data.uid == request.auth.uid; }
-    function directProtectedEditAllowed(id) {
-      let g = get(gatePath(id)).data;
-      return g.uid == request.auth.uid && g.sourceId == id &&
-        g.allWritersVerified == true && g.visibility == 'public' && g.pending == null;
+    function authenticated() { return request.auth != null; }
+    function userPath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function isAdmin() {
+      return authenticated() && exists(userPath()) &&
+        (get(userPath()).data.get('staffRole','') in ['master','admin'] ||
+         (!('staffRole' in get(userPath()).data) && get(userPath()).data.get('role','') == 'admin'));
     }
-    function touchesProtectedContent() {
+    function authorized() {
+      return authenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+    function idleGate(id) {
+      let g = get(gatePath(id)).data;
+      return g.uid == resource.data.uid && g.sourceId == id &&
+        g.allWritersVerified == true && g.pending == null &&
+        g.visibility in ['private','public'];
+    }
+    function changesHistory() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['lyricGenerationHistoryV1']);
+    }
+    function changesPublicationSource() {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny([
         'lyrics','lyricGenerationHistoryV1','koreanTitle','englishTitle','title',
         'appliedKeywords','prompt','searchTokens','uid','hidden','favoriteHidden',
@@ -27,11 +40,17 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /favorites/{id} {
-      allow read: if owner();
-      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid && !protectedSong(id);
-      allow update: if owner() && request.resource.data.uid == resource.data.uid &&
-        (!protectedSong(id) || !touchesProtectedContent() || directProtectedEditAllowed(id));
-      allow delete: if owner() && !protectedSong(id);
+      allow read: if authorized();
+      allow create: if authenticated() && request.resource.data.uid == request.auth.uid && !protectedSong(id);
+      allow update: if authorized() &&
+        (!protectedSong(id) ||
+         (request.resource.data.uid == resource.data.uid && !changesHistory() &&
+          (!changesPublicationSource() || idleGate(id))));
+      // A private idle gate can retain a tombstone after physical removal;
+      // recreating the same protected ID is forbidden until trusted reconciliation.
+      // A public or pending song must first complete its existing unpublish path.
+      allow delete: if authorized() && (!protectedSong(id) ||
+        (idleGate(id) && get(gatePath(id)).data.visibility == 'private'));
     }
   }
 }

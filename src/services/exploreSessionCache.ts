@@ -438,7 +438,7 @@ export const upsertExploreFeedSessionCacheRow = (
       return null;
     }
     const limit = Math.max(1, rows.length || 40);
-    return [mergeExplorePublicationCardPreservingLikeCount435({}, row, settledCount), ...rows].sort((a, b) => {
+    return [mergeExplorePublicationCardPreservingLikeCount435<Record<string, unknown>>({}, row, settledCount), ...rows].sort((a, b) => {
       const publishedAt = (entry: Record<string, unknown>) => Number(entry.publishedAt ?? entry.published_at) || 0;
       return publishedAt(b) - publishedAt(a)
         || String(b.id ?? b.trackId ?? '').localeCompare(String(a.id ?? a.trackId ?? ''));

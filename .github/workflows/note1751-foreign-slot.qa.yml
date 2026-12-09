@@ -1,0 +1,52 @@
+name: NOTE1751 foreign-only slot exact QA
+on:
+  push:
+    branches: [qa/note1751-foreign-slot-fix]
+    paths: ['.github/workflows/note1751-foreign-slot.qa.yml']
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/note1751-foreign-slot-fix'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pin exact code and changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          CANDIDATE=7e7536d247be3345524840cd2d12f8c175cb8f7c
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          test "$(git diff --name-only "$CANDIDATE" HEAD)" = .github/workflows/note1751-foreign-slot.qa.yml
+          test "$(git diff --name-only dc95ffb37588f0a14a1aadc0a5a9c1f86fb2962f "$CANDIDATE")" = src/pages/FavoritesPage.tsx
+          echo NOTE1751_FOREIGN_EXACT_HUNK_PASS
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Compile and build
+        run: |
+          npm run lint
+          npm run build
+      - name: Focus only foreign-slot behavior contract
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const s=readFileSync('src/pages/FavoritesPage.tsx','utf8');
+          assert.match(s,/const canAddForeignLanguage = !isSelectedSongReadOnly && currentLyric.lang !== 'ko' && Boolean\(currentLyric.text.trim\(\)\)/);
+          assert.match(s,/const noteAvailableForeignLanguageOptions = noteForeignLanguageOptions.filter/);
+          assert.match(s,/otherCurrentLyricForAddition\.text\.trim\(\) && otherCurrentLyricForAddition\.lang === value/);
+          assert.match(s,/otherLyricViewForAddition\.entry\.text\.trim\(\) && otherLyricViewForAddition\.entry\.lang === value/);
+          assert.match(s,/const noteForeignLyricSourceLabel = otherLyricViewForAddition\.entry\.lang === 'ko'/);
+          assert.match(s,/\? `한글 \$\{otherLyricViewForAddition\.index \+ 1\}번 가사`/);
+          assert.match(s,/: '현재 곡의 제목과 가사';/);
+          assert.match(s,/<LyricLanguageAddCard[\s\S]*?options=\{noteAvailableForeignLanguageOptions\}[\s\S]*?sourceLabel=\{noteForeignLyricSourceLabel\}[\s\S]*?disabled=\{true\}[\s\S]*?onGenerate=\{\(\) => undefined\}/);
+          console.log('NOTE1751_FOREIGN_ONLY_AND_FAIL_CLOSED_SOURCE_PASS');
+          NODE

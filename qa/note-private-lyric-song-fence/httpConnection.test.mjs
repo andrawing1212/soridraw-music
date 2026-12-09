@@ -67,3 +67,11 @@ test('HTTP integration: user token cannot call Worker endpoint; identity drift f
  await assert.rejects(()=>x.client.save(x.req),/FENCE_AUTH_REQUIRED/);
  assert.deepEqual(x.stats(),{songWrites:0,d1Writes:0});
 });
+test('HTTP eligibility rejects missing, wrong-owner, hidden, trashed, deleted and read-only canonical songs',async()=>{
+ const states=[null,{uid:'other'},{uid:'u',hidden:true},{uid:'u',favoriteHidden:true},{uid:'u',sharedReadOnly:true},{uid:'u',deletedAt:1},{uid:'u',trashedAt:1},{uid:'u',favoriteRemoved:true},{uid:'u',saved:false}];
+ for(const song of states){
+  const x=fixture();if(song===null)x.data.delete('favorites/s');else x.data.set('favorites/s',song);
+  await assert.rejects(()=>x.client.eligibility('u','s'),/FENCE_ACK_UNKNOWN/);
+  assert.deepEqual(x.stats(),{songWrites:0,d1Writes:0});
+ }
+});

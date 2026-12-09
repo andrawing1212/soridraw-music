@@ -53,6 +53,7 @@ const UPDATE_NOTICE_HOSTS = new Set([
 ]);
 let started = false;
 let lastCheckedAt = 0;
+let latestCheckId = 0;
 let activeCheckTimer: number | null = null;
 let completedNoticeTimer: number | null = null;
 const attachRetryTimers = new Map<string, number>();
@@ -267,14 +268,17 @@ const checkForUpdate = async (force = false) => {
   const now = Date.now();
   if (!force && now - lastCheckedAt < MIN_CHECK_INTERVAL_MS) return;
   lastCheckedAt = now;
+  const checkId = ++latestCheckId;
 
   try {
     const response = await fetch(`${VERSION_URL}?t=${now}`, { cache: 'no-store' });
+    if (checkId !== latestCheckId) return;
     if (!response.ok) {
       removeUpdateNotice();
       return;
     }
     const payload = await response.json() as { version?: string | number };
+    if (checkId !== latestCheckId) return;
     const remoteVersion = String(payload?.version || '').trim();
     if (!remoteVersion || remoteVersion === CURRENT_APP_VERSION) {
       removeUpdateNotice();
@@ -282,6 +286,7 @@ const checkForUpdate = async (force = false) => {
     }
     showUpdateNotice();
   } catch {
+    if (checkId !== latestCheckId) return;
     // 업데이트 확인에 실패하면 현재 앱을 방해하지 않고 다음 주기/복귀 때 다시 확인한다.
     removeUpdateNotice();
   }

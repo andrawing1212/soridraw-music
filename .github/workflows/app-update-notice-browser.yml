@@ -1,0 +1,40 @@
+name: App update notice browser regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/services/appUpdateNotice.ts'
+      - 'scripts/verify-app-update-notice-browser.cjs'
+      - '.github/workflows/app-update-notice-browser.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+      - name: Compile exact update notice module
+        run: |
+          git rev-parse HEAD
+          git hash-object src/services/appUpdateNotice.ts
+          printf 'declare const __SORIDRAW_APP_VERSION__: string;\n' > "$RUNNER_TEMP/app-version.d.ts"
+          ./node_modules/.bin/tsc --strict --target ES2022 --module ESNext --lib ES2022,DOM --skipLibCheck --types node --outDir "$RUNNER_TEMP/notice-module" "$RUNNER_TEMP/app-version.d.ts" src/services/appUpdateNotice.ts
+      - name: Install pinned browser package
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Local-only browser response ordering regression
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+          NOTICE_MODULE: ${{ runner.temp }}/notice-module/appUpdateNotice.js
+        run: node scripts/verify-app-update-notice-browser.cjs

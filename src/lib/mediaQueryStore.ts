@@ -43,8 +43,12 @@ const subscribeMediaQuery = (query: string, listener: Listener) => {
 };
 
 const getMediaQuerySnapshot = (query: string, fallback: boolean) => {
-  const entry = getOrCreateEntry(query);
-  return entry ? entry.mql.matches : fallback;
+  const existing = mediaQueryEntries.get(query);
+  if (existing) return existing.mql.matches;
+  // A snapshot read (including an abandoned React render) is not a subscription.
+  // Only subscribeMediaQuery owns the shared native listener and its cleanup.
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return fallback;
+  return window.matchMedia(query).matches;
 };
 
 /**

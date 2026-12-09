@@ -3,7 +3,7 @@
 - 정식앱: **399**. Library #1719 헤더 첫 표시 개선과 Studio/Music Note #1726 모바일·태블릿 embedded 로딩 높이 개선. 각각 기존 CI 및 GPT LEAD 독립 검토 PASS 재사용. #1726 main merge `04f6353862e8bbb156311c8f1ce98fa139d2c072`, NOTE #1681의 다른 hunks/브랜치 소유권·Draft/HOLD 유지.
 - 버전 PR #1730 main merge `3f4b8c18c45368c8983745c727e5122898fad39b`, Hosting-only trigger PR #1731 배포 SHA `0efd9e1df7cb567add88719b6d6ff1f2fa5b7b48`. [Actions #48201367792](https://github.com/andrawing1212/soridraw-music/actions/runs/48201367792) build/deploy **SUCCESS** (jobs 147954241756/147954902104): exact source diff, npm ci/lint/build, 기존 인증, Hosting 배포, 두 정식 도메인 전체 정적 파일 byte 검증 PASS. 배포 전 rollback `sites/soridraw/versions/a4cae1c497fc5e86`.
 - 로그인 PC/태블릿/모바일 실화면·실사용은 PENDING. 기존 사용자 데이터·서버·Rules·권한 변경 없음.
-- 병렬 서버 원본 복구: 디렉터의 GET-only RTDB 운영 semantic hash 일치 #1592 댓글 #7536439974, source-only PR #1732 exact HEAD `7116d20899f53afb8080f23a02f1a7bc32a4dd69` 준비, `database.rules.json` exact archive blob `b96b67fc9b9744ad4ed9307248b7d7899358ec99` readback PASS. 독립 검토 전 미병합. 운영 규칙 재배포 불필요, raw byte 동일성 미확인. 431 정상 ACK, 416/448 Production receiver, Worker 103 authority/fence/drain 및 build provenance HOLD 유지. TEST 공유 자원 쓰기 금지.
+- 병렬 서버 원본 복구: 디렉터의 GET-only RTDB 운영 semantic hash 일치 #1592 댓글 #7536439974, source-only PR #1732 exact HEAD `7116d20899f53afb8080f23a02f1a7bc32a4dd69` 준비, `database.rules.json` exact archive blob `b96b67fc9b9744ad4ed9307248b7d7899358ec99` readback PASS. 독립 REVIEW #7536763120 PASS 후 main 병합 `59629cd6bd1f724e6bcdd6deb60398b581fb35bf`, canonical blob readback PASS. 운영 규칙 재배포 불필요·미실행, raw byte 동일성 미확인. 431 정상 ACK, 416/448 Production receiver, Worker 103 authority/fence/drain 및 build provenance HOLD 유지. TEST 공유 자원 쓰기 금지.
 
 ---
 

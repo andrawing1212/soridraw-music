@@ -1,11 +1,13 @@
 import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
+import LyricLanguageAddCard from '../components/music/LyricLanguageAddCard';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
-import { musicNoteLyricSlots, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, stepRecentLyricLocalView, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
+import { captureDisplayedKoreanLyric, musicNoteLyricFingerprint, buildMusicNoteLyricVersionPatch, isLyricLanguageChoiceBlocked, type LyricHistoryEntry, musicNoteLyricSlots, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, stepRecentLyricLocalView, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
 import { projectLyricCues, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import {
   MUSIC_NOTE_SYNC_EVENT,
+  getMusicNoteSyncOriginDeviceId,
   COLOR_SELECTION_SYNC_EVENT,
   publishColorSelectionPreview,
   publishMusicNoteDetailPreviewDelta,
@@ -26,7 +28,7 @@ import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
-import { translateLyrics } from '../services/geminiService';
+import { translateLyrics, translateTitleAndLyrics, regenerateLyricsOnly } from '../services/geminiService';
 import MusicApiGenerateModal, { LanguageCode, SunoModelVersion } from '../components/MusicApiGenerateModal';
 import StudioCenterModalPortal from '../components/studio/StudioCenterModalPortal';
 import MusicNoteLoadingState from '../components/music/MusicNoteLoadingState';
@@ -76,6 +78,7 @@ import {
   RefreshCw,
   Settings,
   Loader2,
+  Languages,
   MessageCircle,
   Mail,
   Facebook,
@@ -99,6 +102,8 @@ import {
   publishMusicNoteToExplore,
   refreshExploreMusicNotePublicationSource,
   publishExploreMusicNoteTitleAndOptions428,
+  getExploreMusicNotePublicationStateForSettlement,
+  refreshExploreMusicNotePublicationContent428,
   setExploreTrackPublicationOptions,
   setExploreTrackVisibility,
   type ExploreMusicNotePublicationState,
@@ -119,7 +124,29 @@ import { resolveNextSongApplyRoute, stageNextSongKeywords } from '../lib/nextSon
 import { stageNextSongOriginalProbeSelection } from '../lib/nextSongOriginalProbe';
 import { resolveMusicNoteNextSongRecipe, mergeMusicNoteNextSongClickRecipe455, resolveStoredAuthoredLyricDraft, recoverLinkedSunoOriginalDirectInputs } from '../lib/musicNoteNextSongRecipe';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
-import { clearMusicNoteDetailDraft, listMusicNoteDetailDrafts, mergeMusicNoteDetailDraft, readMusicNoteDetailDraft, writeMusicNoteDetailDraft, type MusicNoteDetailPendingDraft } from '../lib/musicNoteDetailDraft';
+import {
+  acknowledgeMusicNoteDraftSettlement,
+  beginMusicNoteDraftPublication,
+  beginMusicNoteDraftSettlement,
+  cleanupMusicNoteDraftSettlement,
+  clearMusicNoteDetailDraft,
+  confirmMusicNoteDraftPublication,
+  inspectMusicNoteDetailDraft,
+  listMusicNoteDetailDrafts,
+  mergeMusicNoteDetailDraft,
+  musicNoteDraftNeedsPublication,
+  musicNoteSettlementEffectPresent,
+  MusicNoteSongWorkIndex,
+  readMusicNoteDetailDraft,
+  recordRejectedMusicNoteDraftSettlement,
+  reopenRejectedMusicNoteDraftPublication,
+  requireCurrentMusicNoteDraft,
+  requireMusicNoteDraftStored,
+  restoreRejectedMusicNoteDraftSettlement,
+  withMusicNoteDraftLock,
+  writeMusicNoteDetailDraft,
+  type MusicNoteDetailPendingDraft,
+} from '../lib/musicNoteGuardedDraft';
 import { flushSoridrawPageSync, registerPageSyncHandler } from '../lib/pageSyncCoordinator';
 
 
@@ -131,7 +158,6 @@ const MUSIC_NOTE_VISIBLE_BATCH_SIZE = 20;
 const SORIDRAW_MUSIC_NOTE_MORE_VISIBILITY_1032 = true;
 const SORIDRAW_901_MUSIC_NOTE_10_INCREMENTAL_SYNC = true;
 const MUSIC_NOTE_FOLDER_WRITE_BATCH_LIMIT = 450;
-const MUSIC_NOTE_DETAIL_IDLE_FLUSH_MS = 60_000;
 let musicNoteVisibleCountMemory = MUSIC_NOTE_VISIBLE_BATCH_SIZE;
 
 type MusicNoteDetailPendingPatch = {
@@ -139,7 +165,8 @@ type MusicNoteDetailPendingPatch = {
   baseVersion: number;
   updatedAtMs: number;
   updates: Record<string, any>;
-  storedDraft?: Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updatedAtMs' | 'updates'>;
+  lyricExpectedFingerprint?: string;
+  storedDraft?: Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
 };
 
 const mergeMusicNoteDetailPatch = (base: Record<string, any>, patch: Record<string, any>) => ({
@@ -1174,7 +1201,7 @@ export default function FavoritesPage({
 }: { 
   favorites: any[]; 
   toggleFavorite: (song: any) => void | Promise<void>; 
-  updateFavorite: (id: string, updates: Partial<any>) => void | Promise<void>;
+  updateFavorite: (id: string, updates: Record<string, any>, lyricExpectedFingerprint?: string) => void | Record<string, any> | Promise<void | Record<string, any>>;
   clearAllFavorites: () => void;
   unlockAllFavorites: () => void;
   lockAllFavorites: () => void;
@@ -1193,17 +1220,31 @@ export default function FavoritesPage({
   showMusicApiGeneration?: boolean;
 }) {
   const [selectedSong, setSelectedSong] = useState<any | null>(null);
+  const noteLyricSelectedRef=useRef<any>(null);
+  noteLyricSelectedRef.current=selectedSong;
+  const [,setNoteLyricCursors]=useState<Record<string,string>>({});
+  const noteLyricCursorsRef=useRef<Record<string,string>>({});
+  const noteLyricBusyRef=useRef(false);
+  const noteLyricConflictRef=useRef<string|null>(null);
+  const detailDraftStorageConflictsRef = useRef(new Set<string>());
+  const [noteLyricBusy,setNoteLyricBusy]=useState<{id:string;slot:MusicNoteLyricSlot;first:boolean}|null>(null);
+  const [noteLyricPicker,setNoteLyricPicker]=useState<{id:string;slot:MusicNoteLyricSlot}|null>(null);
+  const noteLyricEditorRef=useRef<{source:any;slot:MusicNoteLyricSlot;visible:ReturnType<typeof resolveRecentLyricLocalView>['entry'];initialText:string;key:string;request:number}|null>(null);
+  const noteLyricRemotePendingRef=useRef<{uid:string;id:string;version:number}|null>(null);
+  const noteLyricRemoteSeenRef=useRef<Record<string,number>>({});
+  const [noteLyricRemoteTick,setNoteLyricRemoteTick]=useState(0);
   const [isFavoriteDetailOpening, setIsFavoriteDetailOpening] = useState(false);
   const favoriteDetailOpenRequestRef = useRef(0);
   const favoriteDetailOwnerRef = useRef(user?.uid);
-  const [noteLyricCursors, setNoteLyricCursors] = useState<Record<string, string>>({});
+
   useEffect(() => {
     if (favoriteDetailOwnerRef.current === user?.uid) return;
     favoriteDetailOwnerRef.current = user?.uid;
     favoriteDetailOpenRequestRef.current += 1;
     setIsFavoriteDetailOpening(false);
     setSelectedSong(null);
-    setNoteLyricCursors({});
+    noteLyricCursorsRef.current={};setNoteLyricCursors({});
+    noteLyricSelectedRef.current=null;noteLyricEditorRef.current=null;noteLyricRemotePendingRef.current=null;setNoteLyricPicker(null);
   }, [user?.uid]);
   const musicNotePageRootRef = useRef<HTMLDivElement | null>(null);
 
@@ -1454,7 +1495,12 @@ export default function FavoritesPage({
   const [favoriteMemoExpanded, setFavoriteMemoExpanded] = useState(false);
   const [favoriteToastMessage, setFavoriteToastMessage] = useState<string | null>(null);
   const favoriteToastTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const [isEditing, setIsEditing] = useState(false);
+  const [isEditing, setEditingState] = useState(false);
+  const isEditingRef = useRef(false);
+  const setIsEditing = (editing: boolean) => {
+    isEditingRef.current = editing;
+    setEditingState(editing);
+  };
   const [isSyncEnabled, setIsSyncEnabled] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
   const [originalLyricsKo, setOriginalLyricsKo] = useState('');
@@ -1791,8 +1837,8 @@ export default function FavoritesPage({
     editedPrompt !== originalPrompt
   );
   const isTitleEditChanged = titleEditHasChanged;
-  const isKoreanLyricsEditChanged = Boolean(selectedSong && editedKoreanLyrics !== originalLyricsKo);
-  const isForeignLyricsEditChanged = Boolean(selectedSong && editedEnglishLyrics !== originalLyricsEn);
+  const isKoreanLyricsEditChanged = Boolean(selectedSong && editedKoreanLyrics !== (noteLyricEditorRef.current?.slot==='korean'?noteLyricEditorRef.current.initialText:originalLyricsKo));
+  const isForeignLyricsEditChanged = Boolean(selectedSong && editedEnglishLyrics !== (noteLyricEditorRef.current?.slot==='english'?noteLyricEditorRef.current.initialText:originalLyricsEn));
   const isPromptEditChanged = Boolean(selectedSong && editedPrompt !== originalPrompt);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(0); // 0: none, 1: warning, 2: execute
   const [confirmUnlockAll, setConfirmUnlockAll] = useState(0);
@@ -1812,11 +1858,12 @@ export default function FavoritesPage({
   const deleteTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { title: string; korean: string; english: string; prompt: string; isEditing: boolean; activeEditSection: 'title' | 'lyrics-ko' | 'lyrics-en' | 'prompt' | null; foreignTargetLanguage?: string }>>({});
   const favoriteDraftCommitRef = useRef(false);
-  const favoriteDetailPendingPatchRef = useRef<MusicNoteDetailPendingPatch | null>(null);
+  const favoriteDetailPendingPatchRef = useRef(new MusicNoteSongWorkIndex<MusicNoteDetailPendingPatch>());
+  const detailDraftRefreshNeededRef = useRef(new Set<string>());
+  const detailDraftVerifiedSettlementRef = useRef(new MusicNoteSongWorkIndex<string>());
   const favoriteDetailServerBaselineRef = useRef<{ songId: string; data: any } | null>(null);
-  const favoriteDetailFlushTimerRef = useRef<number | null>(null);
-  const favoriteDetailFlushInFlightRef = useRef<Promise<void> | null>(null);
-  const favoriteDetailDraftPersistInFlightRef = useRef<Promise<void> | null>(null);
+  const favoriteDetailFlushInFlightRef = useRef(new MusicNoteSongWorkIndex<Promise<void>>());
+  const favoriteDetailDraftPersistInFlightRef = useRef(new MusicNoteSongWorkIndex<Promise<void>>());
   const [favoriteDetailSaveStatus, setFavoriteDetailSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved'>('idle');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -1850,13 +1897,6 @@ export default function FavoritesPage({
   const explorePublicationHydratedUidRef = useRef<string | null>(null);
   const [musicNoteCardState, setMusicNoteCardState] = useState<MusicNoteCardStateSnapshot>(EMPTY_MUSIC_NOTE_CARD_STATE);
   const musicNoteCardStateRef = useRef<MusicNoteCardStateSnapshot>(EMPTY_MUSIC_NOTE_CARD_STATE);
-
-  const clearFavoriteDetailFlushTimer = () => {
-    if (favoriteDetailFlushTimerRef.current !== null) {
-      window.clearTimeout(favoriteDetailFlushTimerRef.current);
-      favoriteDetailFlushTimerRef.current = null;
-    }
-  };
 
   const getComparableFavoriteSunoState = (song: any) => {
     const state = buildFavoriteSunoEditorState(song);
@@ -1921,97 +1961,171 @@ export default function FavoritesPage({
     return next;
   };
 
-  const flushFavoriteDetailPendingPatch = async (reason: 'idle' | 'detail-close' | 'page-exit' | 'manual' = 'manual') => {
-    if (favoriteDetailFlushInFlightRef.current) return favoriteDetailFlushInFlightRef.current;
-    const pending = favoriteDetailPendingPatchRef.current;
-    if (!pending || !user?.uid || Object.keys(pending.updates || {}).length === 0) return;
-
-    clearFavoriteDetailFlushTimer();
-    if (favoriteDetailDraftPersistInFlightRef.current) {
-      await favoriteDetailDraftPersistInFlightRef.current;
+  // Coexisting rollback/new-version drafts must never be auto-settled or cleared.
+  const draftConflictKey = (uid: string, songId: string) => JSON.stringify([uid, songId]);
+  const markDetailDraftStorageConflict = (uid: string, songId: string, message = '같은 곡의 임시 저장본이 겹칩니다. 기존 기록을 보호하기 위해 자동 저장을 중단했습니다.') => {
+    const key = draftConflictKey(uid, songId);
+    if (!detailDraftStorageConflictsRef.current.has(key)) {
+      showFavoriteToast(message);
     }
-    favoriteDetailPendingPatchRef.current = null;
-    setFavoriteDetailSaveStatus('saving');
+    detailDraftStorageConflictsRef.current.add(key);
+    if (auth.currentUser?.uid === uid && activeFavoriteEditorSongIdRef.current === songId) {
+      noteLyricConflictRef.current = songId;
+      setFavoriteDetailSaveStatus('pending');
+    }
+  };
 
-    const task = (async () => {
+  const requireDraftRefreshAfterMissing = (uid:string,songId:string) => {
+    // Another tab may have settled or discarded this row. Do not resend it,
+    // claim an ACK, or permanently classify an absent row as a collision.
+    detailDraftStorageConflictsRef.current.delete(draftConflictKey(uid,songId));
+    detailDraftRefreshNeededRef.current.add(draftConflictKey(uid,songId));
+    if(auth.currentUser?.uid===uid){
+      if(activeFavoriteEditorSongIdRef.current===songId)setFavoriteDetailSaveStatus('idle');
+      showFavoriteToast('다른 탭에서 임시 저장 상태가 변경됐습니다. 곡을 다시 열어 최신 내용을 확인해주세요.');
+    }
+  };
+
+  // Same existing app428 single-track refresh, shared by the normal and
+  // exceptional recovery paths. An unavailable local ACK must not suppress it.
+  const refreshExploreMusicNotePublicationContent428AfterSettlement=async(
+    uid:string,sourceId:string,attemptId:string,needsPublication:boolean,ackResult:Awaited<ReturnType<typeof acknowledgeMusicNoteDraftSettlement>>,proof:'ack'|'observed'='ack',
+  )=>{
+    if(ackResult==='conflict')requireMusicNoteDraftStored(ackResult);
+    if(!needsPublication){requireMusicNoteDraftStored(ackResult);return;}
+    if(!user||auth.currentUser?.uid!==uid||user.uid!==uid)throw new Error('music-note-draft-owner-changed');
+    const local=await inspectMusicNoteDetailDraft(uid,sourceId);
+    if(local.status!=='ready'||local.settlement?.attemptId!==attemptId)throw new Error('music-note-draft-storage-conflict');
+    if(local.settlement.publicationStage==='done'){
+      // Successful projection ACK survives an unsuccessful final journal put.
+      requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
+      return;
+    }
+    // Only actual metadata edits or their explicit recovery spend this exact
+    // read; stale local private/public options can never certify completion.
+    // Recover only the exact existing content obligation. A missing public
+    // projection cannot prove that the canonical row has become private.
+    const recoveringProjection=local.settlement.publicationStage==='started';
+    const publicationState=recoveringProjection?null:await getExploreMusicNotePublicationStateForSettlement(user,sourceId);
+    if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
+    if(recoveringProjection||(publicationState?.status==='public'&&publicationState.registered)){
+      await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState,{
+        beforeSend:async()=>{
+          if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
+          requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId));
+        },
+        confirmed:async()=>requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId)),
+        rejected:async()=>requireMusicNoteDraftStored(await reopenRejectedMusicNoteDraftPublication(uid,sourceId,attemptId)),
+      });
+      // Content settlement never owns the publication visibility state.
+    }else{
+      // A current exact-track 404 confirms that no public projection is due.
+      requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId));
+    }
+    requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
+  };
+  const restoreDefinitelyRejectedDetailDraft=async(uid:string,sourceId:string,attemptId:string)=>{
+    const recorded=await recordRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId);
+    return recorded==='stored'&&await restoreRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId)==='stored';
+  };
+
+  const flushFavoriteDetailPendingPatch = async (reason: 'page-exit' | 'manual' = 'manual', sourceId?: string) => {
+    if (!user?.uid) return;
+    const uid = user.uid;
+    if (reason === 'page-exit' && !sourceId) {
+      const ids=new Set([...favoriteDetailPendingPatchRef.current.ids(uid),...favoriteDetailDraftPersistInFlightRef.current.ids(uid)]);
+      for(const id of ids)await flushFavoriteDetailPendingPatch(reason,id);
+      return;
+    }
+    const id=String(sourceId||getFavoriteDocumentId(selectedSong)).trim();
+    if(!id)return;
+    const existingTask=favoriteDetailFlushInFlightRef.current.get(uid,id);
+    if(existingTask)return existingTask;
+    if(!favoriteDetailPendingPatchRef.current.get(uid,id)&&!favoriteDetailDraftPersistInFlightRef.current.get(uid,id))return;
+    // Only this song waits for its prior canonical save. Other songs can
+    // admit local drafts immediately, even while the network is stalled.
+    const task = withMusicNoteDraftLock(uid, id, async () => {
+      const pending = favoriteDetailPendingPatchRef.current.get(uid,id);
+      if (!pending || auth.currentUser?.uid !== uid || !Object.keys(pending.updates || {}).length) return;
+      let canonicalCommitted = false;
+      let attemptId:string|undefined;
       try {
-        await updateFavorite(pending.songId, pending.updates);
+        if (detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, pending.songId))) return;
+        const stored = await requireCurrentMusicNoteDraft(uid, pending.songId, pending.storedDraft || pending);
+        if (auth.currentUser?.uid !== uid || favoriteDetailPendingPatchRef.current.get(uid,id) !== pending) return;
+        if(!stored){
+          favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
+          requireDraftRefreshAfterMissing(uid,id);
+          return;
+        }
+        attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates);
+        if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
+        if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('saving');
+        let committedUpdates=pending.updates;
+        if(pending.lyricExpectedFingerprint!==undefined){
+          const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint);
+          if(!committed)throw new Error('music-note-lyric-save-failed');
+          committedUpdates=committed;
+        }else{
+          await updateFavorite(pending.songId, pending.updates);
+        }
+
+        canonicalCommitted = true;
+        const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,id,attemptId);
         const latest = favoritesStore.getFavorites().find((song: any) => getFavoriteDocumentId(song) === pending.songId);
-        const committedVersion = getMusicNoteDetailSourceVersion(latest) || Date.now();
-        await patchMusicNoteDetailCache({
-          uid: user.uid,
-          sourceId: pending.songId,
-          sourceVersion: committedVersion,
-          updates: pending.updates,
-        });
+        const committedVersion = getMusicNoteDetailSourceVersion(committedUpdates) || getMusicNoteDetailSourceVersion(latest) || Date.now();
+        try {
+          await patchMusicNoteDetailCache({
+            uid: user.uid,
+            sourceId: pending.songId,
+            sourceVersion: committedVersion,
+            updates: committedUpdates,
+          });
+        } catch (error) { console.warn('Committed Music Note cache refresh deferred:', error); }
 
         const baselineEntry = favoriteDetailServerBaselineRef.current;
-        if (baselineEntry?.songId === pending.songId) {
+        if (auth.currentUser?.uid === uid && baselineEntry?.songId === pending.songId) {
           favoriteDetailServerBaselineRef.current = {
             songId: pending.songId,
             data: mergeMusicNoteDetailDraft(baselineEntry.data, {
-              ...pending.updates,
+              ...committedUpdates,
               updatedAtMs: committedVersion,
             }),
           };
         }
 
-        const newerPending = favoriteDetailPendingPatchRef.current;
-        if (newerPending && newerPending.songId === pending.songId) {
-          const rebasedUpdates = pruneFavoriteDetailPatchAgainstBaseline(pending.songId, newerPending.updates);
-          if (Object.keys(rebasedUpdates).length === 0) {
-            favoriteDetailPendingPatchRef.current = null;
-            await clearMusicNoteDetailDraft(user.uid, pending.songId, newerPending.storedDraft ?? newerPending);
-          } else {
-            const rebasedPending: MusicNoteDetailPendingPatch = {
-              ...newerPending,
-              baseVersion: committedVersion,
-              updatedAtMs: Date.now(),
-              updates: rebasedUpdates,
-              storedDraft: undefined,
-            };
-            favoriteDetailPendingPatchRef.current = rebasedPending;
-            await writeMusicNoteDetailDraft(user.uid, rebasedPending.songId, rebasedPending.baseVersion, rebasedPending.updates, rebasedPending.updatedAtMs);
-          }
-        } else {
-          await clearMusicNoteDetailDraft(user.uid, pending.songId, pending.storedDraft ?? pending);
-        }
-        setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current ? 'pending' : 'saved');
-      } catch (error) {
-        console.error(`music note detail draft flush failed (${reason})`, error);
-        const newerPending = favoriteDetailPendingPatchRef.current;
-        const restoredUpdates = pruneFavoriteDetailPatchAgainstBaseline(
-          pending.songId,
-          newerPending && newerPending.songId === pending.songId
-            ? mergeMusicNoteDetailPatch(pending.updates, newerPending.updates)
-            : pending.updates,
-        );
-        if (Object.keys(restoredUpdates).length === 0) {
-          favoriteDetailPendingPatchRef.current = null;
-          const draft = newerPending?.songId === pending.songId ? newerPending : pending;
-          await clearMusicNoteDetailDraft(user.uid, pending.songId, draft.storedDraft ?? draft);
-          setFavoriteDetailSaveStatus('idle');
+        await refreshExploreMusicNotePublicationContent428AfterSettlement(uid, id, attemptId, musicNoteDraftNeedsPublication(pending), ackResult);
+        const cleared = await cleanupMusicNoteDraftSettlement(uid,id,attemptId);
+        favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
+        if (cleared !== 'cleared') {
+          markDetailDraftStorageConflict(uid, pending.songId,'서버 저장은 완료됐지만 기기 정리를 마치지 못했습니다. 곡을 다시 열어주세요.');
           return;
         }
-        const restored: MusicNoteDetailPendingPatch = {
-          songId: pending.songId,
-          baseVersion: pending.baseVersion || newerPending?.baseVersion || 0,
-          updatedAtMs: Date.now(),
-          updates: restoredUpdates,
-        };
-        favoriteDetailPendingPatchRef.current = restored;
-        setFavoriteDetailSaveStatus('pending');
-        await writeMusicNoteDetailDraft(user.uid, restored.songId, restored.baseVersion, restored.updates, restored.updatedAtMs);
-      } finally {
-        favoriteDetailFlushInFlightRef.current = null;
+        if(auth.currentUser?.uid===uid && activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current.get(uid,id) ? 'pending' : 'saved');
+      } catch (error) {
+        console.error(`music note detail draft flush failed (${reason})`, error);
+        // Only exact, explicitly rejected lyric transactions can restore the
+        // pending row. All ambiguous outcomes stay in the hidden sending journal.
+        const message=String((error as any)?.message||'');
+        const rejected=(error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message);
+        const restored=attemptId&&!canonicalCommitted&&rejected
+          ? await restoreDefinitelyRejectedDetailDraft(uid,id,attemptId) : false;
+        if(attemptId&&!restored)favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
+        if (canonicalCommitted || (attemptId&&!restored) || message.includes('draft-storage-conflict')) {
+          markDetailDraftStorageConflict(uid,pending.songId,canonicalCommitted ? '가사는 저장됐습니다. 공개곡 갱신 또는 기기 정리를 확인하려면 곡을 다시 열어주세요.' : attemptId?'저장 결과 또는 기기 정리를 확인하지 못했습니다. 임시본을 보존했으니 곡을 다시 열어주세요.':undefined);
+        } else {
+          if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('pending');
+          if(String((error as any)?.message||'').includes('music-note-lyric-concurrent-change')){
+            markDetailDraftStorageConflict(uid, pending.songId, '다른 기기의 가사와 임시 저장본이 겹칩니다. 기존 가사와 임시 저장본을 보존했습니다.');
+          }
+        }
       }
-    })();
-
-    favoriteDetailFlushInFlightRef.current = task;
+    }).catch(error => {
+      console.warn('Music Note draft lock unavailable:', error);
+      showFavoriteToast('임시 저장본을 안전하게 확인할 수 없어 저장을 중단했습니다.');
+    }).finally(() => { favoriteDetailFlushInFlightRef.current.deleteExact(uid,id,task); });
+    favoriteDetailFlushInFlightRef.current.set(uid,id,task);
     return task;
-  };
-
-  const scheduleFavoriteDetailFlush = () => {
   };
 
   // Keep the Music Note row's small Suno media summary in sync with Detail & Edit.
@@ -2084,9 +2198,6 @@ export default function FavoritesPage({
     if (!uid || isMusicNoteSharedView || !Array.isArray(favorites) || favorites.length === 0) return;
     let cancelled = false;
     void (async () => {
-      if (favoriteDetailDraftPersistInFlightRef.current) {
-        await favoriteDetailDraftPersistInFlightRef.current;
-      }
       const drafts = await listMusicNoteDetailDrafts(uid);
       if (cancelled || drafts.length === 0) return;
       const byId = new Map(favoritesStore.getFavorites().map((song: any) => [getFavoriteDocumentId(song), song]));
@@ -2118,89 +2229,147 @@ export default function FavoritesPage({
     return () => { cancelled = true; };
   }, [user?.uid, favorites, isMusicNoteSharedView]);
 
-  const queueFavoriteDetailPatch = (songId: string, patch: Record<string, any>) => {
+  const queueFavoriteDetailPatch = async (songId: string, patch: Record<string, any>, lyricExpectedFingerprint?:string) => {
     const safeSongId = String(songId || '').trim();
     if (!safeSongId || !user?.uid || !patch || Object.keys(patch).length === 0) return;
-
-    const existing = favoriteDetailPendingPatchRef.current;
-    const baselineEntry = favoriteDetailServerBaselineRef.current;
-    const currentSong = selectedSong?.id === safeSongId
-      ? selectedSong
-      : favoritesStore.getFavorites().find((song: any) => String(song?.id || '') === safeSongId);
-    const baseVersion = existing?.songId === safeSongId
-      ? existing.baseVersion
-      : getMusicNoteDetailSourceVersion(baselineEntry?.songId === safeSongId ? baselineEntry.data : currentSong);
-    const mergedUpdates = existing?.songId === safeSongId
-      ? mergeMusicNoteDetailPatch(existing.updates, patch)
-      : mergeMusicNoteDetailPatch({}, patch);
-    const updates = pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
-
-    setSelectedSong((current: any) => {
-      if (!current || String(current.id || '') !== safeSongId) return current;
-      return mergeMusicNoteDetailDraft(current, patch);
-    });
-
-    if (Object.keys(updates).length === 0) {
-      // A reverted URL edit must also restore the row's cached cover and play target.
-      if (baselineEntry?.songId === safeSongId) syncFavoriteSunoCardMedia(safeSongId, baselineEntry.data);
-      favoriteDetailPendingPatchRef.current = null;
-      setFavoriteDetailSaveStatus(favoriteDetailFlushInFlightRef.current ? 'saving' : 'idle');
-      clearFavoriteDetailFlushTimer();
-      const clearTask = existing?.songId === safeSongId
-        ? clearMusicNoteDetailDraft(user.uid, safeSongId, existing.storedDraft ?? existing)
-        : Promise.resolve();
-      const trackedClearTask = clearTask.finally(() => {
-        if (favoriteDetailDraftPersistInFlightRef.current === trackedClearTask) {
-          favoriteDetailDraftPersistInFlightRef.current = null;
-        }
-      });
-      favoriteDetailDraftPersistInFlightRef.current = trackedClearTask;
-      return;
-    }
-
-    // Paint the chosen Suno cover in the list as soon as the local draft is accepted.
-    syncFavoriteSunoCardMedia(safeSongId, patch);
-    const pending: MusicNoteDetailPendingPatch = {
-      songId: safeSongId,
-      baseVersion,
-      updatedAtMs: Date.now(),
-      updates,
-    };
-    favoriteDetailPendingPatchRef.current = pending;
-    setFavoriteDetailSaveStatus('pending');
-
-    const persistTask = writeMusicNoteDetailDraft(user.uid, safeSongId, baseVersion, updates, pending.updatedAtMs);
-    const trackedPersistTask = persistTask.finally(() => {
-      if (favoriteDetailDraftPersistInFlightRef.current === trackedPersistTask) {
-        favoriteDetailDraftPersistInFlightRef.current = null;
+    const uid = user.uid;
+    // Pending admission is not saved. Warn while awaiting local durability.
+    const warnUnaccepted = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warnUnaccepted);
+    const admission = withMusicNoteDraftLock(uid, safeSongId, async () => {
+      if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
+      const key=draftConflictKey(uid,safeSongId);
+      if(detailDraftRefreshNeededRef.current.has(key))throw new Error('music-note-draft-refresh-required');
+      if (detailDraftStorageConflictsRef.current.has(key)) throw new Error('music-note-draft-storage-conflict');
+      const existing = favoriteDetailPendingPatchRef.current.get(uid,safeSongId);
+      const prior = existing?.storedDraft || existing;
+      const local=await inspectMusicNoteDetailDraft(uid,safeSongId);
+      if(local.status==='unavailable')throw new Error('music-note-draft-storage-unavailable');
+      if(local.settlement&&(local.settlement.state!=='settled'||local.settlement.publicationPending))throw new Error('music-note-draft-storage-conflict');
+      if(!prior&&local.settlement?.state==='settled'&&!local.draft&&detailDraftVerifiedSettlementRef.current.get(uid,safeSongId)!==local.settlement.attemptId){
+        requireDraftRefreshAfterMissing(uid,safeSongId);
+        throw new Error('music-note-draft-refresh-required');
       }
+      if(prior && !await requireCurrentMusicNoteDraft(uid,safeSongId,prior)){
+        if(existing)favoriteDetailPendingPatchRef.current.deleteExact(uid,safeSongId,existing);
+        requireDraftRefreshAfterMissing(uid,safeSongId);
+        throw new Error('music-note-draft-refresh-required');
+      }
+      const baselineEntry = favoriteDetailServerBaselineRef.current;
+      const currentSong = selectedSong?.id === safeSongId
+        ? selectedSong
+        : favoritesStore.getFavorites().find((song: any) => String(song?.id || '') === safeSongId);
+      const baseVersion = existing?.songId === safeSongId
+        ? existing.baseVersion
+        : getMusicNoteDetailSourceVersion(baselineEntry?.songId === safeSongId ? baselineEntry.data : currentSong);
+      const mergedUpdates = existing?.songId === safeSongId
+        ? mergeMusicNoteDetailPatch(existing.updates, patch)
+        : mergeMusicNoteDetailPatch({}, patch);
+      const updates = pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
+      const pending: MusicNoteDetailPendingPatch = {
+        songId: safeSongId,
+        baseVersion,
+        updatedAtMs: Date.now(),
+        updates,
+        lyricExpectedFingerprint:(existing?.songId===safeSongId?existing.lyricExpectedFingerprint:undefined)??lyricExpectedFingerprint,
+      };
+
+      if (Object.keys(updates).length === 0) {
+        const cleared = await clearMusicNoteDetailDraft(uid, safeSongId, prior);
+        if (cleared !== 'cleared') throw new Error(cleared === 'stale' ? 'music-note-draft-storage-conflict' : 'music-note-draft-storage-unavailable');
+        if (baselineEntry?.songId === safeSongId) syncFavoriteSunoCardMedia(safeSongId, baselineEntry.data);
+        if(existing)favoriteDetailPendingPatchRef.current.deleteExact(uid,safeSongId,existing);
+        if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current.get(uid,safeSongId) ? 'pending' : 'idle');
+      } else {
+        const result = await writeMusicNoteDetailDraft(uid, safeSongId, baseVersion, updates, pending.lyricExpectedFingerprint, prior);
+        // Quota/transaction failure: preserve prior row and editor input.
+        // No optimistic success or memory-only pending edit.
+        requireMusicNoteDraftStored(result);
+        if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
+        favoriteDetailPendingPatchRef.current.set(uid,safeSongId,pending);
+        if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus('pending');
+        syncFavoriteSunoCardMedia(safeSongId, patch);
+      }
+      setSelectedSong((current: any) => {
+        if (auth.currentUser?.uid !== uid || getFavoriteDocumentId(current) !== safeSongId) return current;
+        return mergeMusicNoteDetailDraft(current, patch);
+      });
+    }).catch(error => {
+      if (auth.currentUser?.uid === uid) {
+        if (String((error as any)?.message||'').includes('draft-storage-conflict')) markDetailDraftStorageConflict(uid, safeSongId);
+        else if(!String((error as any)?.message||'').includes('draft-refresh-required'))showFavoriteToast('기기에 수정 내용을 저장하지 못했습니다. 저장되지 않았으니 입력 내용을 확인하고 다시 시도해주세요.');
+      }
+      throw error;
+    }).finally(() => {
+      window.removeEventListener('beforeunload', warnUnaccepted);
     });
-    favoriteDetailDraftPersistInFlightRef.current = trackedPersistTask;
-    scheduleFavoriteDetailFlush();
+    const tracked = admission.then(() => {}, () => {});
+    favoriteDetailDraftPersistInFlightRef.current.set(uid,safeSongId,tracked);
+    void tracked.then(() => favoriteDetailDraftPersistInFlightRef.current.deleteExact(uid,safeSongId,tracked));
+    await admission;
   };
 
   const flushAllMusicNoteLocalChangesForPageExit = async () => {
     if (!user?.uid) return;
     const uid = user.uid;
-    if (favoriteDetailDraftPersistInFlightRef.current) await favoriteDetailDraftPersistInFlightRef.current;
+    await Promise.all(favoriteDetailDraftPersistInFlightRef.current.values(uid));
+    const attempted=new Set(favoriteDetailPendingPatchRef.current.ids(uid));
     await flushFavoriteDetailPendingPatch('page-exit');
-    const stillPendingSongId = favoriteDetailPendingPatchRef.current?.songId || '';
-    let firstError: unknown = stillPendingSongId ? new Error('current detail draft still pending') : null;
+    // A canonical ACK with failed local cleanup must remain a failed sync,
+    // even if the in-memory entry was retired to avoid an immediate replay.
+    let firstError: unknown = favoriteDetailPendingPatchRef.current.ids(uid).length ||
+      [...attempted].some(id=>detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)))
+      ? new Error('current detail draft still pending') : null;
     const drafts = await listMusicNoteDetailDrafts(uid);
     for (const draft of drafts) {
-      if (!draft?.sourceId || draft.sourceId === stillPendingSongId) continue;
+      if (!draft?.sourceId) continue;
+      if (draft.storageConflict || detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, draft.sourceId))) {
+        markDetailDraftStorageConflict(uid, draft.sourceId);
+        firstError ||= new Error('music-note-draft-storage-conflict');
+        continue;
+      }
+      if(attempted.has(draft.sourceId)||favoriteDetailPendingPatchRef.current.get(uid,draft.sourceId))continue;
       try {
-        await updateFavorite(draft.sourceId, draft.updates);
+        await withMusicNoteDraftLock(uid, draft.sourceId, async () => {
+        if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
+        const stored = await requireCurrentMusicNoteDraft(uid, draft.sourceId, draft);
+        if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
+        if(!stored)return; // Already absent: do not replay or permanently block.
+        const attemptId=await beginMusicNoteDraftSettlement(uid,draft.sourceId,stored,draft.updates);
+        let committedUpdates=draft.updates;
+        let canonicalCommitted=false;
+        try{
+          if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
+          if(draft.lyricExpectedFingerprint!==undefined){
+            const committed=await updateFavorite(draft.sourceId,draft.updates,draft.lyricExpectedFingerprint);
+            if(!committed)throw new Error('music-note-lyric-save-failed');
+            committedUpdates=committed;
+          }else await updateFavorite(draft.sourceId, draft.updates);
+          canonicalCommitted=true;
+          const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,draft.sourceId,attemptId);
+          await refreshExploreMusicNotePublicationContent428AfterSettlement(uid,draft.sourceId,attemptId,musicNoteDraftNeedsPublication(draft),ackResult);
+        }catch(error){
+          const message=String((error as any)?.message||'');
+          if(!canonicalCommitted&&((error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message))){
+            await restoreDefinitelyRejectedDetailDraft(uid,draft.sourceId,attemptId);
+          }
+          throw error;
+        }
         const latest = favoritesStore.getFavorites().find((song: any) => String(song?.id || '') === draft.sourceId);
-        const committedVersion = getMusicNoteDetailSourceVersion(latest) || Date.now();
-        await patchMusicNoteDetailCache({
-uid,
-sourceId: draft.sourceId,
-sourceVersion: committedVersion,
-updates: draft.updates,
+        const committedVersion = getMusicNoteDetailSourceVersion(committedUpdates) || getMusicNoteDetailSourceVersion(latest) || Date.now();
+        try {
+          await patchMusicNoteDetailCache({
+            uid,
+            sourceId: draft.sourceId,
+            sourceVersion: committedVersion,
+            updates: committedUpdates,
+          });
+        } catch (error) { console.warn('Committed Music Note cache refresh deferred:', error); }
+        const cleared = await cleanupMusicNoteDraftSettlement(uid,draft.sourceId,attemptId);
+        if (cleared !== 'cleared') throw new Error('music-note-draft-storage-conflict');
         });
-        await clearMusicNoteDetailDraft(uid, draft.sourceId, draft);
       } catch (error) {
+        if (String((error as any)?.message||'').includes('draft-storage-conflict')) markDetailDraftStorageConflict(uid, draft.sourceId);
         firstError ||= error;
       }
     }
@@ -2208,6 +2377,21 @@ updates: draft.updates,
       try { await flushMusicNoteCardStateServerWrite(uid); } catch (error) { firstError ||= error; }
     }
     if (firstError) throw firstError;
+  };
+
+  // Stage414: a hidden event and the existing page-exit sync must not race
+  // each other into committing the same IndexedDB detail/card draft twice.
+  const musicNoteExitFlushInFlightRef = useRef<Promise<void> | null>(null);
+  const flushMusicNoteLocalPendingSingleFlight = (): Promise<void> => {
+    const existing = musicNoteExitFlushInFlightRef.current;
+    if (existing) return existing;
+    const task = flushAllMusicNoteLocalChangesForPageExit();
+    musicNoteExitFlushInFlightRef.current = task;
+    void task.then(
+      () => { if (musicNoteExitFlushInFlightRef.current === task) musicNoteExitFlushInFlightRef.current = null; },
+      () => { if (musicNoteExitFlushInFlightRef.current === task) musicNoteExitFlushInFlightRef.current = null; },
+    );
+    return task;
   };
 
   useEffect(() => {
@@ -2220,14 +2404,24 @@ updates: draft.updates,
       count: async () => {
         const drafts = await listMusicNoteDetailDrafts(uid);
         const ids = new Set(drafts.map((draft) => draft.sourceId));
-        const inMemoryPending = favoriteDetailPendingPatchRef.current?.songId;
-        const detailCount = drafts.length + (inMemoryPending && !ids.has(inMemoryPending) ? 1 : 0);
+        for(const id of favoriteDetailPendingPatchRef.current.ids(uid))ids.add(id);
+        for(const id of favoriteDetailDraftPersistInFlightRef.current.ids(uid))ids.add(id);
+        const detailCount = ids.size;
         return detailCount + (isMusicNoteCardStateDirty(uid) ? 1 : 0);
       },
-      flush: flushAllMusicNoteLocalChangesForPageExit,
+      flush: flushMusicNoteLocalPendingSingleFlight,
     });
+
+    const flushOnPageHide = () => {
+      // Direct best-effort exit attempt; the coordinator intentionally skips
+      // page-close network work, while the durable IndexedDB draft remains safe.
+      void flushMusicNoteLocalPendingSingleFlight()
+        .catch((error) => console.warn('[414] Music Note closing draft retained for retry:', error));
+    };
+    window.addEventListener('pagehide', flushOnPageHide);
+
     return () => {
-      clearFavoriteDetailFlushTimer();
+      window.removeEventListener('pagehide', flushOnPageHide);
       void flushSoridrawPageSync(activeUser, 'music-note-exit')
         .catch((error) => console.warn('[081] Music Note page sync pending:', error))
         .finally(unregister);
@@ -2609,7 +2803,7 @@ updates: draft.updates,
     setFavoriteMemoSavingIds(prev => ({ ...prev, [song.id]: true }));
     try {
       const now = Date.now();
-      queueFavoriteDetailPatch(song.id, {
+      await queueFavoriteDetailPatch(song.id, {
         musicNoteMemo: nextMemo,
         noteMemo: nextMemo,
         memoUpdatedAt: now,
@@ -3842,7 +4036,7 @@ updates: draft.updates,
       }
 
       if (source === 'detail') {
-        queueFavoriteDetailPatch(song.id, updates);
+        await queueFavoriteDetailPatch(song.id, updates);
         await publishFavoriteSunoMediaDraft(song.id, updates);
       } else {
         await updateFavorite(song.id, updates);
@@ -3906,7 +4100,7 @@ updates: draft.updates,
         sunoCoverFetchedAt: null,
       };
       if (source === 'detail') {
-        queueFavoriteDetailPatch(song.id, updates);
+        await queueFavoriteDetailPatch(song.id, updates);
         await publishFavoriteSunoMediaDraft(song.id, updates);
       } else {
         await updateFavorite(song.id, updates);
@@ -4106,7 +4300,7 @@ updates: draft.updates,
     setSelectedSong((prev: any) => {
       if (!prev || prev.id !== latestSong.id) return prev;
       const catalogSummary = latestSong?.__catalogSummary === true;
-      const pending = favoriteDetailPendingPatchRef.current;
+      const pending = favoriteDetailPendingPatchRef.current.get(user?.uid || '', getFavoriteDocumentId(prev));
       const merged = {
         ...prev,
         ...latestSong,
@@ -4142,7 +4336,7 @@ updates: draft.updates,
     ));
     if (!latestSong) return;
 
-    const pending = favoriteDetailPendingPatchRef.current;
+    const pending = favoriteDetailPendingPatchRef.current.get(user?.uid || '', selectedSongId);
     const pendingHasSunoMedia = pending?.songId === selectedSongId && [
       'sunoLinks', 'sunoShareUrl', 'mainSunoIndex', 'sunoCoverUrl',
     ].some((key) => Object.prototype.hasOwnProperty.call(pending.updates || {}, key));
@@ -4173,7 +4367,7 @@ updates: draft.updates,
     ));
     if (!latestSong) return;
 
-    const pending = favoriteDetailPendingPatchRef.current;
+    const pending = favoriteDetailPendingPatchRef.current.get(user?.uid || '', selectedSongId);
     const pendingHasTitle = pending?.songId === selectedSongId && [
       'title', 'koreanTitle', 'englishTitle', 'displayGenre',
     ].some((key) => Object.prototype.hasOwnProperty.call(pending.updates || {}, key));
@@ -4383,7 +4577,7 @@ updates: draft.updates,
       activeFavoriteEditorSongIdRef.current = selectedSongId;
       favoriteEditorReadySongIdRef.current = selectedSongId;
       popupOpenedSongIdRef.current = selectedSongId;
-      setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current?.songId === selectedSongId ? 'pending' : 'idle');
+      setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current.get(user?.uid || '', selectedSongId) ? 'pending' : 'idle');
       skipNextFavoriteDraftSaveRef.current = false;
 
       setOriginalLyricsKo(sourceKorean);
@@ -4571,8 +4765,8 @@ updates: draft.updates,
     favoriteDraftCommitRef.current = true;
     try {
       // 031: Detail edits are local-first. Multiple section saves are merged into one
-      // pending patch and only flushed after 60s idle or when the detail/page exits.
-      queueFavoriteDetailPatch(payload.targetSongId, payload.updates);
+      // pending patch and flushed on page exit or explicit sync.
+      await queueFavoriteDetailPatch(payload.targetSongId, payload.updates);
 
       const hasCatalogVisibleTitleChange = [
         'title', 'koreanTitle', 'englishTitle', 'displayGenre',
@@ -4582,7 +4776,7 @@ updates: draft.updates,
           await publishMusicNoteDetailPreviewDelta(user.uid, payload.targetSongId, payload.nextSong);
         } catch (error) {
           // The local draft remains authoritative for this edit and will still
-          // reach Firestore through the existing 60s/page-exit batch.
+          // reach Firestore through the existing page-exit batch.
           console.warn('Music Note title cross-device preview unavailable.', error);
         }
       }
@@ -4611,72 +4805,288 @@ updates: draft.updates,
     }
   };
 
-  const readNoteLyricView = (song: any, slot: MusicNoteLyricSlot) => {
-    const current = musicNoteLyricSlots(song)[slot];
-    const key = recentLyricCursorKey(user?.uid || '', getFavoriteDocumentId(song), current.lane);
+  const noteLanguageLabels:Record<string,{ko:string;api:string}> = {
+    ko:{ko:'한글',api:'Korean'},en:{ko:'영어',api:'English'},ja:{ko:'일본어',api:'Japanese'},
+    zh:{ko:'중국어',api:'Chinese'},es:{ko:'스페인어',api:'Spanish'},fr:{ko:'프랑스어',api:'French'},
+    de:{ko:'독일어',api:'German'},ru:{ko:'러시아어',api:'Russian'},th:{ko:'태국어',api:'Thai'},
+  };
+  const readNoteLyricView = (song:any,slot:MusicNoteLyricSlot) => {
+    const current=musicNoteLyricSlots(song)[slot];
+    const key=recentLyricCursorKey(String(user?.uid||''),getFavoriteDocumentId(song),current.lane);
     let archive;
-    try {
-      archive = readRecentLyricHistory(song?.lyricGenerationHistoryV1)[current.lane];
-    } catch {
-      // Older or invalid history entries must not hide the current lyrics.
-    }
-    return { key, ...resolveRecentLyricLocalView(archive, current, noteLyricCursors[key]) };
+    try {archive=readRecentLyricHistory(song?.lyricGenerationHistoryV1)[current.lane];}catch{archive=undefined;}
+    return {key,current,...resolveRecentLyricLocalView(archive,current,noteLyricCursorsRef.current[key])};
   };
-
-  const navigateNoteLyric = (slot: MusicNoteLyricSlot, direction: 'prev' | 'next') => {
-    if (!selectedSong || isEditing || isFavoriteDetailOpening) return;
-    const view = readNoteLyricView(selectedSong, slot);
-    const step = stepRecentLyricLocalView(view, direction);
-    if (!step) return;
-    setNoteLyricCursors(previous => {
-      const next = { ...previous };
-      delete next[view.key];
-      if (step.cursor !== null) next[view.key] = step.cursor;
-      return Object.fromEntries(Object.entries(next).slice(-30));
-    });
+  const setNoteLyricCursor=(key:string,cursor:string|null)=>{
+    const next={...noteLyricCursorsRef.current};
+    if(cursor===null)delete next[key];else next[key]=cursor;
+    const bounded=Object.fromEntries(Object.entries(next).slice(-30));
+    noteLyricCursorsRef.current=bounded;setNoteLyricCursors(bounded);
   };
-
+  const navigateNoteLyric=(slot:MusicNoteLyricSlot,direction:'prev'|'next')=>{
+    const song=noteLyricSelectedRef.current;
+    if(!song||isEditing||isFavoriteDetailOpening)return;
+    const view=readNoteLyricView(song,slot);
+    const step=stepRecentLyricLocalView(view,direction);
+    if(step)setNoteLyricCursor(view.key,step.cursor);
+  };
+  const noteKoreanSource=(song:any)=>{
+    const slots=musicNoteLyricSlots(song);
+    const slot=(['korean','english'] as const).find(x=>slots[x].lang==='ko'&&slots[x].text.trim());
+    return captureDisplayedKoreanLyric(slot?readNoteLyricView(song,slot):undefined);
+  };
+  const noteLyricEntry=(lang:string,text:string,title:string):LyricHistoryEntry=>{
+    const at=Date.now();
+    return {id:typeof crypto.randomUUID==='function'?crypto.randomUUID():at+'-'+Math.random().toString(36).slice(2),at,lang,text:text.trim(),title};
+  };
+  const noteLyricRequest=<T,>(work:Promise<T>,ms:number):Promise<T>=>{
+    let timer:ReturnType<typeof setTimeout>;
+    return Promise.race([work,new Promise<T>((_,reject)=>{timer=setTimeout(()=>reject(new Error('music-note-lyric-timeout')),ms);})]).finally(()=>clearTimeout(timer));
+  };
+  const applyCommittedNoteLyricFields=(id:string,patch:Record<string,any>,committed=true)=>{
+    const current=noteLyricSelectedRef.current;
+    if(!current||getFavoriteDocumentId(current)!==id)return;
+    const next=mergeMusicNoteDetailDraft(current,patch);
+    noteLyricSelectedRef.current=next;setSelectedSong(next);
+    setOriginalLyricsKo(normalizeFavoriteLyricsForDisplay(next.lyrics?.korean||''));
+    setOriginalLyricsEn(normalizeFavoriteLyricsForDisplay(next.lyrics?.english||''));
+    setEditedKoreanLyrics(normalizeFavoriteLyricsForDisplay(next.lyrics?.korean||''));
+    setEditedEnglishLyrics(normalizeFavoriteLyricsForDisplay(next.lyrics?.english||''));
+    setOriginalKoreanTitle(cleanTitlePart(next.koreanTitle||''));setEditedKoreanTitle(cleanTitlePart(next.koreanTitle||''));
+    setOriginalEnglishTitle(cleanTitlePart(next.englishTitle||''));setEditedEnglishTitle(cleanTitlePart(next.englishTitle||''));
+    const baseline=favoriteDetailServerBaselineRef.current;
+    if(committed&&baseline?.songId===id)favoriteDetailServerBaselineRef.current={songId:id,data:mergeMusicNoteDetailDraft(baseline.data,patch)};
+  };
+  const commitNoteLyricPatch=async(source:any,patch:Record<string,any>,request:number,uid:string)=>{
+    const id=getFavoriteDocumentId(source);
+    const expected=musicNoteLyricFingerprint(source);
+    const stillOpen=()=>auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===request&&getFavoriteDocumentId(noteLyricSelectedRef.current)===id;
+    if(!id||!stillOpen()||noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)))throw new Error('music-note-lyric-target-unavailable');
+    const settling=favoriteDetailFlushInFlightRef.current.get(uid,id);
+    if(settling)await settling;
+    if(!stillOpen()||musicNoteLyricFingerprint(noteLyricSelectedRef.current)!==expected)throw new Error('music-note-lyric-concurrent-change');
+    // Preserve the existing page-exit batch and the original server baseline.
+    const baseline=favoriteDetailServerBaselineRef.current;
+    if(baseline?.songId!==id)throw new Error('music-note-lyric-target-unavailable');
+    const admitting=favoriteDetailDraftPersistInFlightRef.current.get(uid,id);
+    if(admitting)await admitting;
+    if(!stillOpen() || musicNoteLyricFingerprint(noteLyricSelectedRef.current) !== expected)throw new Error('music-note-lyric-concurrent-change');
+    const pending=favoriteDetailPendingPatchRef.current.get(uid,id);
+    const guardedFingerprint=pending?.songId===id&&pending.lyricExpectedFingerprint!==undefined
+      ?pending.lyricExpectedFingerprint:musicNoteLyricFingerprint(baseline.data);
+    await queueFavoriteDetailPatch(id,patch,guardedFingerprint);
+    if(!stillOpen())return;
+    applyCommittedNoteLyricFields(id,patch,false);
+    showFavoriteToast('가사 이력이 저장 대기 중입니다.');
+  };
+  const noteLyricError=(error:unknown)=>{
+    const message=String((error as any)?.message||error||'');
+    return message.includes('draft-refresh-required')?'곡을 다시 열어 최신 내용을 확인해주세요.'
+      :message.includes('draft-storage-unavailable')||message.includes('draft-lock-unavailable')?'기기에 가사를 저장하지 못했습니다. 저장되지 않았으니 다시 시도해주세요.'
+      :message.includes('draft-storage-conflict')?'같은 곡의 임시 저장본이 겹칩니다. 기존 기록은 보호됩니다.'
+      :message.includes('capacity')?'가사 이력 저장 한도에 도달했습니다. 기존 가사는 유지됩니다.'
+      :message.includes('concurrent')?'다른 기기 또는 기존 수정 내용이 변경되었습니다. 다시 시도해주세요.'
+      :message.includes('timeout')?'가사 생성 시간이 너무 오래 걸립니다. 다시 시도해주세요.'
+      :'가사 생성 또는 저장에 실패했습니다. 기존 가사는 유지됩니다.';
+  };
+  const generateNoteLyric=async(slot:MusicNoteLyricSlot,requested?:LanguageCode)=>{
+    const source=noteLyricSelectedRef.current;
+    const uid=String(user?.uid||'');
+    if(!source||!uid||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing)return;
+    const id=getFavoriteDocumentId(source),request=favoriteDetailOpenRequestRef.current;
+    if (detailDraftRefreshNeededRef.current.has(draftConflictKey(uid,id))) { showFavoriteToast(noteLyricError(new Error('draft-refresh-required'))); return; }
+    if(noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id))){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
+    const view=readNoteLyricView(source,slot),other=readNoteLyricView(source,slot==='korean'?'english':'korean');
+    const target=(requested||view.entry.lang) as LanguageCode;
+    const korean=noteKoreanSource(source);
+    const startCursor=noteLyricCursorsRef.current[view.key];
+    const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
+    if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages))return;
+    if(!view.entry.text.trim()&&!other.entry.text.trim()){showFavoriteToast('기준이 될 가사가 없습니다.');return;}
+    noteLyricBusyRef.current=true;setNoteLyricPicker(null);
+    setNoteLyricBusy({id,slot,first:!view.current.text.trim()});
+    try{
+      const fallbackSource = other.entry.text.trim() ? other.entry : view.entry;
+      const basis = target !== 'ko' && korean ? korean : fallbackSource;
+      let text='',title=view.entry.title||view.current.title||source.title||'';
+      if(requested!==undefined||!view.current.text.trim()||target!==view.current.lang){
+        const bundle=await noteLyricRequest(translateTitleAndLyrics(basis.title||title,basis.text,noteLanguageLabels[target].api,'server-managed'),45000);
+        text=String(bundle.lyrics||'').trim();title=String(bundle.title||title).trim();
+      }else if(target!=='ko'&&korean){
+        text=String(await noteLyricRequest(translateLyrics(korean.text,noteLanguageLabels[target].api,'server-managed'),45000)).trim();
+      }else{
+        const result=await noteLyricRequest(regenerateLyricsOnly({title,prompt:source.prompt||'',targetLanguage:target,targetLanguageName:noteLanguageLabels[target].api,currentLyrics:view.entry.text,siblingLyrics:other.entry.text,appliedKeywords:source.appliedKeywords||{},geminiApiKey:'server-managed'}),55000);
+        text=String(result.lyrics||'').trim();
+      }
+      if(!text)throw new Error('music-note-lyric-empty');
+      const patch=buildMusicNoteLyricVersionPatch(source,slot,noteLyricEntry(target,text,title));
+      await commitNoteLyricPatch(source,patch,request,uid);
+      if(noteLyricCursorsRef.current[view.key]===startCursor)setNoteLyricCursor(view.key,null);
+    }catch(error){console.error('Music Note lyric generation failed:',error);showFavoriteToast(noteLyricError(error));}
+    finally{noteLyricBusyRef.current=false;setNoteLyricBusy(null);}
+  };
+  const startNoteLyricEdit=(slot:MusicNoteLyricSlot)=>{
+    const source=noteLyricSelectedRef.current;
+    if(!source||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing)return;
+    if(noteLyricConflictRef.current===getFavoriteDocumentId(source)||detailDraftStorageConflictsRef.current.has(draftConflictKey(String(user?.uid||''),getFavoriteDocumentId(source)))){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
+    const view=readNoteLyricView(source,slot);
+    const initialText=normalizeFavoriteLyricsForDisplay(view.entry.text);
+    noteLyricEditorRef.current={source,slot,visible:{...view.entry},initialText,key:view.key,request:favoriteDetailOpenRequestRef.current};
+    if(slot==='korean')setEditedKoreanLyrics(initialText);else setEditedEnglishLyrics(initialText);
+    setIsEditing(true);setActiveEditSection(slot==='korean'?'lyrics-ko':'lyrics-en');
+  };
+  const saveNoteLyricEdit=async()=>{
+    const editor=noteLyricEditorRef.current,uid=String(user?.uid||'');
+    if(!editor||!uid||noteLyricBusyRef.current)return;
+    const text=(editor.slot==='korean'?editedKoreanLyrics:editedEnglishLyrics).trim();
+    if(!text){showFavoriteToast('가사를 입력해주세요.');return;}
+    if(text===editor.initialText.trim()){cancelModalEditing();return;}
+    noteLyricBusyRef.current=true;setIsTranslating(true);
+    try{
+      let patch=buildMusicNoteLyricVersionPatch(editor.source,editor.slot,noteLyricEntry(editor.visible.lang,text,editor.visible.title));
+      // Preserve the existing opt-in manual edit linking; no implicit translation.
+      if(isSyncEnabled){
+        const otherSlot=editor.slot==='korean'?'english':'korean';
+        const other=readNoteLyricView(editor.source,otherSlot);
+        const target=editor.slot==='korean'?(Object.keys(noteLanguageLabels).find(x=>noteLanguageLabels[x].api===foreignTargetLanguage)||other.entry.lang):'ko';
+        if(target!==editor.visible.lang){
+          const translated=String(await noteLyricRequest(translateLyrics(text,buildLyricContentOnlyTranslationTarget(noteLanguageLabels[target]?.api||foreignTargetLanguage),'server-managed'),45000)).trim();
+          if(!translated)throw new Error('music-note-lyric-empty');
+          const intermediate=mergeMusicNoteDetailDraft(editor.source,patch);
+          const linked=buildMusicNoteLyricVersionPatch(intermediate,otherSlot,noteLyricEntry(target,translated,other.entry.title));
+          patch=mergeMusicNoteDetailDraft(patch,linked) as typeof patch;
+        }
+      }
+      await commitNoteLyricPatch(editor.source,patch,editor.request,uid);
+      setNoteLyricCursor(editor.key,null);
+      if(auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===editor.request&&noteLyricEditorRef.current===editor){
+        noteLyricEditorRef.current=null;setIsEditing(false);setActiveEditSection(null);setIsSyncEnabled(false);
+      }
+    }catch(error){console.error('Music Note lyric edit failed:',error);showFavoriteToast(noteLyricError(error));}
+    finally{noteLyricBusyRef.current=false;setIsTranslating(false);}
+  };
+  const noteCueCustomNames=()=>lyricCueCustomSectionNames(selectedSong?.appliedKeywords?.customStructure);
   const noteLyricHeading = (slot: MusicNoteLyricSlot) => {
     const { entry } = readNoteLyricView(selectedSong, slot);
-    const labels: Record<string, string> = {"ko":"한글","en":"영어","ja":"일본어","zh":"중국어","es":"스페인어","fr":"프랑스어","de":"독일어","ru":"러시아어","th":"태국어"};
-    const fallback = slot === 'korean' ? '한글' : '외국어';
-    return entry.text.trim() ? (labels[entry.lang] || '외국어') : fallback;
+    if (!entry.text.trim()) return slot === 'korean' ? '한글' : '외국어';
+    return noteLanguageLabels[entry.lang]?.ko || '외국어';
   };
-
+  const noteLyricText = (slot: MusicNoteLyricSlot) => normalizeFavoriteLyricsForDisplay(readNoteLyricView(selectedSong, slot).entry.text);
+  const noteLyricIsBusy = (slot: MusicNoteLyricSlot) => noteLyricBusy?.id === getFavoriteDocumentId(selectedSong) && noteLyricBusy.slot === slot;
   const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
     const total = view.entries.length;
-    if (total < 2) return null;
+    const canChooseLanguage = !isSelectedSongReadOnly && Boolean(view.current.text.trim()) && view.current.lang !== 'ko';
+    if (total < 2 && !canChooseLanguage) return null;
     return (
       <div className="soridraw-lyric-history-controls mb-3">
-        <div className="soridraw-lyric-history-nav flex items-center gap-1">
-        <button type="button" aria-label="이전 가사" disabled={isEditing || view.index <= 0}
-          onClick={() => navigateNoteLyric(slot, 'prev')}
-          className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
-          <ChevronLeft className="h-4 w-4" />
-        </button>
-        <span aria-live="polite" className="soridraw-lyric-version-count text-xs tabular-nums text-white/85">{view.index + 1}/{total}</span>
-        <button type="button" aria-label="다음 가사" disabled={isEditing || view.index >= total - 1}
-          onClick={() => navigateNoteLyric(slot, 'next')}
-          className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
-          <ChevronRight className="h-4 w-4" />
-        </button>
-        </div>
+        {total > 1 && (
+          <div className="soridraw-lyric-history-nav flex items-center gap-1">
+            <button type="button" aria-label="이전 가사" disabled={isEditing || view.index <= 0}
+              onClick={() => navigateNoteLyric(slot, 'prev')}
+              className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span aria-live="polite" className="soridraw-lyric-version-count text-xs tabular-nums text-white/85">{view.index + 1}/{total}</span>
+            <button type="button" aria-label="다음 가사" disabled={isEditing || view.index >= total - 1}
+              onClick={() => navigateNoteLyric(slot, 'next')}
+              className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {canChooseLanguage && (
+          <button type="button" disabled={isEditing || !!noteLyricBusy || isFavoriteDetailOpening}
+            onClick={() => setNoteLyricPicker({ id: getFavoriteDocumentId(selectedSong), slot })}
+            className="soridraw-lyric-language-change flex items-center gap-1 rounded-xl bg-[#FF7A72]/10 px-3 py-2 text-xs font-bold text-[#FFC1BC] disabled:opacity-40">
+            <Languages className="h-4 w-4" />외국어추가
+          </button>
+        )}
       </div>
     );
   };
-
-  const noteLyricDisplay = (slot: MusicNoteLyricSlot, editedText?: string) => {
-    const { entry } = readNoteLyricView(selectedSong, slot);
-    return projectLyricCues(
-      normalizeFavoriteLyricsForDisplay(editedText ?? entry.text),
-      noteLyricCardCues[slot],
-      lyricCueCustomSectionNames(selectedSong?.appliedKeywords?.customStructure),
-      entry.lang,
-    );
+  const noteLyricPickerOpen=(slot:MusicNoteLyricSlot)=>!isSelectedSongReadOnly&&noteLyricPicker?.id===getFavoriteDocumentId(selectedSong)&&noteLyricPicker.slot===slot;
+  const renderNoteLyricPickerCard=(slot:MusicNoteLyricSlot)=>{
+    const visible=readNoteLyricView(selectedSong,slot).entry.lang;
+    const other=readNoteLyricView(selectedSong,slot==='korean'?'english':'korean');
+    const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
+    const korean=noteKoreanSource(selectedSong);
+    return <>
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0"><div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div><h4 className="mt-1 text-xl font-bold text-white">외국어 가사</h4></div>
+        <button type="button" aria-label="가사로 돌아가기" title="가사로 돌아가기" className="soridraw-lyric-picker-back flex h-10 w-10 items-center justify-center rounded-xl" onClick={()=>setNoteLyricPicker(null)}><ArrowLeft className="h-5 w-5"/></button>
+      </div>
+      <LyricLanguageAddCard replacing key={getFavoriteDocumentId(selectedSong)+':'+slot}
+        options={Object.keys(noteLanguageLabels).filter(lang=>lang!=='ko').map(lang=>({value:lang as LanguageCode,label:noteLanguageLabels[lang].ko+(lang===visible?' (현재)':''),disabled:isLyricLanguageChoiceBlocked(lang,visible,otherLanguages)}))}
+        sourceLabel={korean ? `한글 ${other.index+1}번 가사` : '현재 곡의 제목과 가사'}
+        disabled={isEditing||!!noteLyricBusy||isFavoriteDetailOpening}
+        onGenerate={lang=>void generateNoteLyric(slot,lang)}
+        accent="note"
+      />
+    </>;
+  };
+  const renderNoteLyricBody=(slot:MusicNoteLyricSlot)=>{
+    const view=readNoteLyricView(selectedSong,slot);
+    if(noteLyricIsBusy(slot)&&noteLyricBusy?.first)return <div role="status" aria-live="polite" className="flex h-[380px] flex-col items-center justify-center gap-3 text-sm"><Music className="h-8 w-8 text-[#FFC1BC] motion-safe:animate-pulse"/>가사를 생성하고 있습니다.</div>;
+    if(!view.entry.text.trim()&&!isSelectedSongReadOnly&&slot==='english'&&musicNoteLyricSlots(selectedSong).korean.text.trim()){
+      const other=readNoteLyricView(selectedSong,'korean');
+      const korean=noteKoreanSource(selectedSong);
+      return <LyricLanguageAddCard
+        key={getFavoriteDocumentId(selectedSong)}
+        options={Object.keys(noteLanguageLabels).filter(lang=>lang!=='ko'&&lang!==other.current.lang&&lang!==other.entry.lang).map(lang=>({value:lang as LanguageCode,label:noteLanguageLabels[lang].ko}))}
+        sourceLabel={korean ? `한글 ${other.index+1}번 가사` : '현재 곡의 제목과 가사'}
+        disabled={isEditing||!!noteLyricBusy||isFavoriteDetailOpening}
+        onGenerate={lang=>void generateNoteLyric(slot,lang)}
+        accent="note"
+      />;
+    }
+    return <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-auto rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">{projectLyricCues(noteLyricText(slot),noteLyricCardCues[slot],noteCueCustomNames(),view.entry.lang)}</div>;
   };
 
+  // Existing UID-scoped signal; only an actual saved lyric change to an open
+  // exact note may fetch its full archive. No page-entry or arrow-click reads.
+  useEffect(()=>{
+    const uid=String(user?.uid||'');
+    if(!uid||isSelectedSongReadOnly||!selectedSong?.id)return;
+    const id=getFavoriteDocumentId(selectedSong);
+    const onSignal=(event:Event)=>{
+      const signal=(event as CustomEvent).detail;
+      if(signal?.uid!==uid||signal.operation!=='lyric-history-update'||signal.originDeviceId===getMusicNoteSyncOriginDeviceId()||!signal.documentIds?.includes(id))return;
+      const version=Number(signal.version||0),key=uid+':'+id;
+      if(version<=(noteLyricRemoteSeenRef.current[key]||0))return;
+      noteLyricRemoteSeenRef.current[key]=version;
+      noteLyricRemotePendingRef.current={uid,id,version};
+      setNoteLyricRemoteTick(v=>v+1);
+    };
+    window.addEventListener(MUSIC_NOTE_SYNC_EVENT,onSignal);
+    return()=>window.removeEventListener(MUSIC_NOTE_SYNC_EVENT,onSignal);
+  },[user?.uid,selectedSong?.id,isSelectedSongReadOnly]);
+  useEffect(()=>{
+    const pending=noteLyricRemotePendingRef.current;
+    if(!pending||pending.uid!==user?.uid||pending.id!==getFavoriteDocumentId(selectedSong)||isSelectedSongReadOnly||isFavoriteDetailOpening||isEditing||noteLyricBusyRef.current||favoriteDetailPendingPatchRef.current.get(pending.uid,pending.id))return;
+    noteLyricRemotePendingRef.current=null;
+    const request=favoriteDetailOpenRequestRef.current;
+    void (async()=>{
+      try{
+        const snapshot=await getDocFromServer(doc(db,'favorites',pending.id));
+        const canonical=snapshot.exists()?snapshot.data():null;
+        if(!canonical||canonical.uid!==pending.uid||auth.currentUser?.uid!==pending.uid||favoriteDetailOpenRequestRef.current!==request||getFavoriteDocumentId(noteLyricSelectedRef.current)!==pending.id||noteLyricRemoteSeenRef.current[pending.uid+':'+pending.id]!==pending.version)return;
+        // The title or prompt editor can open while this read is in flight.
+        if (isEditingRef.current || noteLyricBusyRef.current || noteLyricEditorRef.current || favoriteDetailPendingPatchRef.current.get(pending.uid, pending.id)) {
+          if (!noteLyricRemotePendingRef.current || noteLyricRemotePendingRef.current.version < pending.version) {
+            noteLyricRemotePendingRef.current = pending;
+          }
+          return;
+        }
+        const patch={lyrics:canonical.lyrics,appliedKeywords:canonical.appliedKeywords,lyricGenerationHistoryV1:canonical.lyricGenerationHistoryV1,koreanTitle:canonical.koreanTitle,englishTitle:canonical.englishTitle,updatedAtMs:canonical.updatedAtMs};
+        applyCommittedNoteLyricFields(pending.id,patch);
+        await patchMusicNoteDetailCache({uid:pending.uid,sourceId:pending.id,sourceVersion:getMusicNoteDetailSourceVersion(canonical),updates:patch});
+      }catch(error){console.warn('Music Note exact lyric refresh failed:',error);showFavoriteToast('다른 기기의 새 가사를 불러오지 못했습니다. 다시 열어주세요.');}
+    })();
+  },[noteLyricRemoteTick,user?.uid,selectedSong?.id,isSelectedSongReadOnly,isFavoriteDetailOpening,isEditing,noteLyricBusy,isTranslating,favoriteDetailSaveStatus]);
+
   const handleSave = async () => {
+    if(noteLyricEditorRef.current){await saveNoteLyricEdit();return;}
     if (isSelectedSongReadOnly) {
       setIsEditing(false);
       setActiveEditSection(null);
@@ -4684,7 +5094,12 @@ updates: draft.updates,
       showFavoriteToast('공유 노트는 수정할 수 없습니다.');
       return;
     }
-    await commitFavoriteDraftIfNeeded();
+    try {
+      await commitFavoriteDraftIfNeeded();
+    } catch (error) {
+      console.warn('Music Note detail draft was not saved:', error);
+      return;
+    }
     setIsEditing(false);
     setActiveEditSection(null);
     setIsSyncEnabled(false);
@@ -5460,14 +5875,12 @@ updates: draft.updates,
   }, [isSelectionMode]);
 
   const closeSelectedSong = async (source: 'ui' | 'history' = 'ui') => {
+    noteLyricEditorRef.current=null;setNoteLyricPicker(null);noteLyricRemotePendingRef.current=null;
     favoriteDetailOpenRequestRef.current += 1;
     setIsFavoriteDetailOpening(false);
     const shouldPopOverlayHistory = source === 'ui' && detailHistoryPushedRef.current;
 
-    // 081: closing the detail modal is local-only; the page exit owns server sync.
-
-    // End the detail session only after the bounded flush attempt so async completion
-    // can never reopen or attach to another song.
+    // Closing the detail is local-only. Page exit or explicit sync flushes the durable draft.
     popupOpenedSongIdRef.current = null;
     activeFavoriteEditorSongIdRef.current = null;
     favoriteEditorReadySongIdRef.current = null;
@@ -5502,6 +5915,7 @@ updates: draft.updates,
 
   const cancelModalEditing = () => {
     if (!selectedSong) return;
+    noteLyricEditorRef.current=null;
 
     const normalizedTitles = getNormalizedTitles(selectedSong);
 
@@ -6931,8 +7345,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       try {
         // Main keeps one pending Music Note detail patch; settle it first if it
         // targets this song, and refuse while any unsaved local draft remains.
-        if (favoriteDetailPendingPatchRef.current?.songId === sourceId || favoriteDetailFlushInFlightRef.current) await flushFavoriteDetailPendingPatch('manual');
-        if (favoriteDetailPendingPatchRef.current?.songId === sourceId || await readMusicNoteDetailDraft(user.uid,sourceId)) throw new Error('뮤직노트의 임시 수정사항을 먼저 저장해주세요.');
+        const uid = user.uid;
+        if (favoriteDetailPendingPatchRef.current.get(uid, sourceId) || favoriteDetailDraftPersistInFlightRef.current.get(uid, sourceId) || favoriteDetailFlushInFlightRef.current.get(uid, sourceId)) {
+          await flushFavoriteDetailPendingPatch('manual', sourceId);
+        }
+        const localDraft = await inspectMusicNoteDetailDraft(uid, sourceId);
+        if (localDraft.status !== 'ready' || localDraft.draft || detailDraftRefreshNeededRef.current.has(draftConflictKey(uid, sourceId)) || detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, sourceId))) throw new Error('뮤직노트의 임시 수정사항을 먼저 저장해주세요.');
         if (auth.currentUser?.uid !== user.uid) throw new Error('로그인 상태를 확인해주세요.');
         const current = favoritesStore.getFavorites().find((item:any)=>getFavoriteDocumentId(item)===sourceId) || latestSong;
         if (!isPublicationTitleSource(current,user.uid,sourceId)) throw new Error('수정할 수 있는 원본 곡을 확인하지 못했습니다.');
@@ -7023,7 +7441,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         // app333: selecting the public Suno source is a normal Music Note edit.
         // Keep it local-first and let the existing 60s/page-exit canonical batch settle
         // Firestore once, instead of paying an immediate favorites write before Explore.
-        queueFavoriteDetailPatch(sourceId, primaryUpdates);
+        await queueFavoriteDetailPatch(sourceId, primaryUpdates);
+        if (auth.currentUser?.uid !== user.uid) throw new Error('로그인 상태를 확인해주세요.');
         syncFavoriteSunoCardMedia(sourceId, primaryUpdates);
         await publishFavoriteSunoMediaDraft(sourceId, primaryUpdates);
         setSelectedSong((current: any) => (
@@ -7300,6 +7719,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
   const openFavoriteDetail = async (song: any) => {
     if (!song) return;
+    noteLyricEditorRef.current=null;setNoteLyricPicker(null);noteLyricRemotePendingRef.current=null;noteLyricConflictRef.current=null;
     const uid = auth.currentUser?.uid;
     if (user?.uid && uid !== user.uid) return;
     const requestId = ++favoriteDetailOpenRequestRef.current;
@@ -7308,54 +7728,163 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     setIsFavoriteDetailOpening(true);
 
     try {
-      const hydrated = await hydrateCatalogFavorite(song);
+      let hydrated = await hydrateCatalogFavorite(song);
       if (!isCurrentRequest()) return;
       let nextSong = hydrated;
       const sourceId = getFavoriteDocumentId(hydrated || song);
-      const currentVersion = getMusicNoteDetailSourceVersion(hydrated);
+      let currentVersion = getMusicNoteDetailSourceVersion(hydrated);
 
       if (sourceId) {
         favoriteDetailServerBaselineRef.current = { songId: sourceId, data: hydrated };
       }
 
       if (user?.uid && sourceId && !isMusicNoteSharedView && !isSharedMusicNoteItem(hydrated)) {
-        const recovered = await readMusicNoteDetailDraft(user.uid, sourceId);
-        if (!isCurrentRequest()) return;
-        if (recovered?.updates && Object.keys(recovered.updates).length > 0) {
+        const uid=user.uid;
+        const key=draftConflictKey(uid,sourceId);
+        const local=await inspectMusicNoteDetailDraft(uid,sourceId);
+        if (favoriteDetailOpenRequestRef.current !== requestId || auth.currentUser?.uid!==uid) return;
+        const recovered=local.status==='ready'?local.draft:null;
+        if(local.status==='unavailable'){
+          // Never clear a collision marker on an unsuccessful local read.
+          showFavoriteToast('기기의 임시 저장 상태를 확인하지 못했습니다. 다시 열어주세요.');
+          detailDraftRefreshNeededRef.current.add(key);
+        }else if(local.settlement&&!local.hasActiveDraft){
+          // A receipt survives reloads and other tabs. Only this explicit
+          // recovery path waits on this song and reads one owned canonical doc.
+          detailDraftRefreshNeededRef.current.add(key);
+          try{
+            const fresh=await withMusicNoteDraftLock(uid,sourceId,async()=>{
+              const state=await inspectMusicNoteDetailDraft(uid,sourceId);
+              if(state.status!=='ready'||state.hasActiveDraft||(!state.settlement&&state.draft))throw new Error('music-note-draft-state-changed');
+              if(auth.currentUser?.uid!==uid||favoriteDetailOpenRequestRef.current!==requestId)throw new Error('music-note-draft-owner-changed');
+              const snap=await getDocFromServer(doc(db,'favorites',sourceId));
+              if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw new Error('music-note-draft-settlement-not-server-confirmed');
+              const data=snap.exists()?snap.data():null;
+              if(!data||String(data.uid||data.ownerUid||'')!==uid)throw new Error('music-note-draft-owner-changed');
+              if(auth.currentUser?.uid!==uid||favoriteDetailOpenRequestRef.current!==requestId)throw new Error('music-note-draft-owner-changed');
+              const verified=await inspectMusicNoteDetailDraft(uid,sourceId);
+              if(verified.status!=='ready'||verified.hasActiveDraft||verified.settlement?.attemptId!==state.settlement?.attemptId||(!verified.settlement&&verified.draft))throw new Error('music-note-draft-state-changed');
+              const receipt=verified.settlement;
+              if(receipt){
+                const effectPresent=receipt.state!=='settled'&&musicNoteSettlementEffectPresent(receipt,data);
+                if(receipt.state==='rejected'&&!effectPresent){
+                  // Only a durable definitive rejection permits restoration.
+                  // If another device advanced the original, retain the draft
+                  // instead of automatically applying an obsolete edit.
+                  const unchanged=receipt.snapshot.baseVersion>0&&getMusicNoteDetailSourceVersion(data)===receipt.snapshot.baseVersion&&
+                    (receipt.snapshot.lyricExpectedFingerprint===undefined||receipt.snapshot.lyricExpectedFingerprint===musicNoteLyricFingerprint(data));
+                  if(!unchanged)throw new Error('music-note-draft-settlement-unresolved');
+                  requireMusicNoteDraftStored(await restoreRejectedMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId));
+                  const restored=await inspectMusicNoteDetailDraft(uid,sourceId);
+                  if(restored.status!=='ready'||!restored.draft||restored.draft.storageConflict||restored.settlement)throw new Error('music-note-draft-state-changed');
+                  detailDraftVerifiedSettlementRef.current.delete(uid,sourceId);
+                  return {data,restored:restored.draft};
+                }
+                if(receipt.state!=='settled'&&!effectPresent&&receipt.publicationStage!=='done')throw new Error('music-note-draft-settlement-unresolved');
+                const proof=receipt.proof||'observed';
+                const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId,proof);
+                await refreshExploreMusicNotePublicationContent428AfterSettlement(uid,sourceId,receipt.attemptId,receipt.publicationPending===true,ackResult,proof);
+                // Cleanup is optional only after both canonical and projection
+                // obligations are complete; a failed delete cannot cause replay.
+                await cleanupMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId);
+                detailDraftVerifiedSettlementRef.current.set(uid,sourceId,receipt.attemptId);
+              }else detailDraftVerifiedSettlementRef.current.delete(uid,sourceId);
+              const finalState=await inspectMusicNoteDetailDraft(uid,sourceId);
+              if(finalState.status!=='ready'||finalState.draft||finalState.hasActiveDraft||(finalState.settlement&&finalState.settlement.attemptId!==receipt?.attemptId))throw new Error('music-note-draft-state-changed');
+              return {data,restored:null};
+            });
+            if(auth.currentUser?.uid!==uid||favoriteDetailOpenRequestRef.current!==requestId)return;
+            favoriteDetailPendingPatchRef.current.delete(uid,sourceId);
+            hydrated={...hydrated,...fresh.data,id:sourceId,firestoreId:sourceId,__catalogSummary:false};
+            nextSong=hydrated;
+            currentVersion=getMusicNoteDetailSourceVersion(hydrated);
+            favoriteDetailServerBaselineRef.current={songId:sourceId,data:hydrated};
+            if(fresh.restored){
+              const restored=fresh.restored;
+              nextSong=mergeMusicNoteDetailDraft(hydrated,restored.updates);
+              favoriteDetailPendingPatchRef.current.set(uid,sourceId,{songId:sourceId,baseVersion:restored.baseVersion,updatedAtMs:restored.updatedAtMs,updates:restored.updates,lyricExpectedFingerprint:restored.lyricExpectedFingerprint,storedDraft:restored});
+              setFavoriteDetailSaveStatus('pending');
+            }
+            detailDraftRefreshNeededRef.current.delete(key);
+            detailDraftStorageConflictsRef.current.delete(key);
+            if(noteLyricConflictRef.current===sourceId)noteLyricConflictRef.current=null;
+          }catch(error){
+            console.warn('Music Note settlement recovery deferred:',error);
+            showFavoriteToast('저장 결과를 확인하지 못했습니다. 임시본을 보존하고 자동 재전송을 중단했습니다.');
+          }
+        }else if(!recovered){
+          const previous=favoriteDetailPendingPatchRef.current.get(uid,sourceId);
+          if(previous||detailDraftRefreshNeededRef.current.has(key)||detailDraftStorageConflictsRef.current.has(key)){
+            // Only the exceptional explicit reopen requires a fresh owned doc;
+            // ordinary opens and background paths retain their existing costs.
+            detailDraftRefreshNeededRef.current.add(key);
+            try{
+              const snap=await getDocFromServer(doc(db,'favorites',sourceId));
+              const data=snap.exists()?snap.data():null;
+              if(!data||String(data.uid||data.ownerUid||'')!==uid)throw new Error('music-note-draft-owner-changed');
+              if(favoriteDetailOpenRequestRef.current!==requestId||auth.currentUser?.uid!==uid)return;
+              const verified=await inspectMusicNoteDetailDraft(uid,sourceId);
+              if(favoriteDetailOpenRequestRef.current!==requestId||auth.currentUser?.uid!==uid)return;
+              if(verified.status!=='ready'||verified.draft)throw new Error('music-note-draft-state-changed');
+              if(previous)favoriteDetailPendingPatchRef.current.deleteExact(uid,sourceId,previous);
+              hydrated={...hydrated,...data,id:sourceId,firestoreId:sourceId,__catalogSummary:false};
+              nextSong=hydrated;
+              currentVersion=getMusicNoteDetailSourceVersion(hydrated);
+              favoriteDetailServerBaselineRef.current={songId:sourceId,data:hydrated};
+              detailDraftRefreshNeededRef.current.delete(key);
+              detailDraftStorageConflictsRef.current.delete(key);
+              if(noteLyricConflictRef.current===sourceId)noteLyricConflictRef.current=null;
+            }catch(error){console.warn('Music Note exceptional draft refresh deferred:',error);showFavoriteToast('최신 원본을 확인하지 못했습니다. 다시 열어주세요.');}
+          }
+        }else if (recovered.storageConflict) {
+          markDetailDraftStorageConflict(user.uid, sourceId);
+        } else if (recovered.updates && Object.keys(recovered.updates).length > 0) {
           const compatible = recovered.baseVersion <= 0 || currentVersion <= 0 || currentVersion <= recovered.baseVersion;
           const recoveredMediaVersion = Math.max(
-            Number(recovered.updates?.sunoShareUrlUpdatedAt || 0),
-            Number(recovered.updates?.sunoCoverFetchedAt || 0),
-            Number(recovered.updatedAtMs || 0),
-          );
-          const hydratedMediaVersion = Math.max(
-            Number(hydrated?.sunoShareUrlUpdatedAt || 0),
-            Number(hydrated?.sunoCoverFetchedAt || 0),
-          );
-          const mediaVersionCompatible = recoveredMediaVersion > 0
-            && (hydratedMediaVersion <= 0 || hydratedMediaVersion <= recoveredMediaVersion);
-          if (compatible || mediaVersionCompatible) {
-            const recoveredUpdates = pruneFavoriteDetailPatchAgainstBaseline(sourceId, recovered.updates);
+          Number(recovered.updates?.sunoShareUrlUpdatedAt || 0),
+          Number(recovered.updates?.sunoCoverFetchedAt || 0),
+          Number(recovered.updatedAtMs || 0),
+        );
+        const hydratedMediaVersion = Math.max(
+          Number(hydrated?.sunoShareUrlUpdatedAt || 0),
+          Number(hydrated?.sunoCoverFetchedAt || 0),
+        );
+        const mediaVersionCompatible = recoveredMediaVersion > 0
+          && (hydratedMediaVersion <= 0 || hydratedMediaVersion <= recoveredMediaVersion);
+        const lyricCompatible=recovered.lyricExpectedFingerprint===undefined||recovered.lyricExpectedFingerprint===musicNoteLyricFingerprint(hydrated);
+        if ((compatible || mediaVersionCompatible) && lyricCompatible) {
+          const recoveredUpdates = pruneFavoriteDetailPatchAgainstBaseline(sourceId, recovered.updates);
             if (Object.keys(recoveredUpdates).length > 0) {
               nextSong = mergeMusicNoteDetailDraft(hydrated, recoveredUpdates);
-              favoriteDetailPendingPatchRef.current = {
+              detailDraftStorageConflictsRef.current.delete(key);
+              detailDraftRefreshNeededRef.current.delete(key);
+              favoriteDetailPendingPatchRef.current.set(uid,sourceId,{
                 songId: sourceId,
-                baseVersion: recovered.baseVersion,
-                updatedAtMs: recovered.updatedAtMs,
+                baseVersion: recovered.baseVersion || currentVersion,
+                updatedAtMs: recovered.updatedAtMs || Date.now(),
                 updates: recoveredUpdates,
+                lyricExpectedFingerprint:recovered.lyricExpectedFingerprint,
                 storedDraft: recovered,
-              };
-              scheduleFavoriteDetailFlush();
+              });
             } else {
-              favoriteDetailPendingPatchRef.current = null;
-              void clearMusicNoteDetailDraft(user.uid, sourceId, recovered);
+              const previous=favoriteDetailPendingPatchRef.current.get(uid,sourceId);
+              await withMusicNoteDraftLock(uid, sourceId, async () => {
+                const stored=await requireCurrentMusicNoteDraft(uid,sourceId,recovered);
+                if(stored&&await clearMusicNoteDetailDraft(uid,sourceId,stored)!=='cleared')throw new Error('music-note-draft-storage-conflict');
+                if(previous)favoriteDetailPendingPatchRef.current.deleteExact(uid,sourceId,previous);
+                detailDraftStorageConflictsRef.current.delete(key);
+                detailDraftRefreshNeededRef.current.delete(key);
+              }).catch(error => {markDetailDraftStorageConflict(uid,sourceId);console.warn('Music Note draft cleanup deferred:', error);});
             }
           } else {
+            detailDraftStorageConflictsRef.current.add(key);
+            if(!lyricCompatible){noteLyricConflictRef.current=sourceId;showFavoriteToast('다른 기기의 가사와 임시 저장본이 겹칩니다. 두 기록을 보존했습니다.');}
             console.warn('music note detail recovery kept pending because server version advanced', { sourceId });
           }
         }
       }
 
+      if (!isCurrentRequest()) return;
       popupOpenedSongIdRef.current = null;
       activeFavoriteEditorSongIdRef.current = null;
       favoriteEditorReadySongIdRef.current = null;
@@ -10324,7 +10853,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="flex items-center gap-2">
                       {!isEditing && !isSelectedSongReadOnly && (
                         <button
+                          disabled={!!noteLyricBusy}
                           onClick={() => {
+                            if (noteLyricBusyRef.current) return;
                             setIsEditing(true);
                             setActiveEditSection('title');
                           }}
@@ -10878,7 +11409,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
 
                 <div className="grid gap-5 xl:grid-cols-2">
-                  <section className="soridraw-musicnote-lyric-card rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
+                  <section aria-busy={noteLyricIsBusy('korean')} className="soridraw-musicnote-lyric-card rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
+                    {noteLyricPickerOpen('korean') ? renderNoteLyricPickerCard('korean') : <>
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics ko</div>
@@ -10915,7 +11447,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         )}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
-                        {readNoteLyricView(selectedSong, 'korean').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues.korean} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,korean:enabled}))}/>}
+                        {noteLyricText('korean')&&<LyricCueSwitch enabled={noteLyricCardCues.korean} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,korean:enabled}))}/>}
+                        {!isSelectedSongReadOnly&&noteLyricText('korean')&&<button type="button" title="가사 다시 생성" disabled={isEditing||!!noteLyricBusy||isFavoriteDetailOpening} onClick={()=>void generateNoteLyric('korean')} className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.045] text-white/82 disabled:opacity-40"><RefreshCw className="h-4 w-4"/></button>}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                           <>
                             {isKoreanLyricsEditChanged && (
@@ -10940,8 +11473,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </>
                         ) : !isEditing && !isSelectedSongReadOnly && (
                           <button
-                            disabled={readNoteLyricView(selectedSong, 'korean').historical}
-                            onClick={() => { setIsEditing(true); setActiveEditSection('lyrics-ko'); }}
+                            disabled={!!noteLyricBusy||isFavoriteDetailOpening}
+                            onClick={() => startNoteLyricEdit('korean')}
                             onMouseEnter={() => onHover({ id: 'detail-lyrics-ko-edit', label: '한글 가사 수정', description: '한글 가사를 수정합니다.' })}
                             onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                             onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-ko-edit', label: '한글 가사 수정', description: '한글 가사를 수정합니다.' })}
@@ -10952,7 +11485,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </button>
                         )}
                         <button
-                          onClick={() => copyToClipboard(noteLyricDisplay('korean', isEditing && activeEditSection === 'lyrics-ko' ? editedKoreanLyrics : undefined), 'lyrics-korean')}
+                          onClick={() => copyToClipboard(projectLyricCues(normalizeFavoriteLyricsForDisplay(isEditing && activeEditSection === 'lyrics-ko' ? editedKoreanLyrics : noteLyricText('korean')),noteLyricCardCues.korean,noteCueCustomNames(),readNoteLyricView(selectedSong,'korean').entry.lang), 'lyrics-korean')}
                           onMouseEnter={() => onHover({ id: 'detail-lyrics-ko-copy', label: '한글 가사 복사', description: '한글 가사를 복사합니다.' })}
                           onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                           onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-ko-copy', label: '한글 가사 복사', description: '한글 가사를 복사합니다.' })}
@@ -10972,13 +11505,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         className="soridraw-musicnote-lyric-body custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 outline-none transition-all focus:border-[#FF7A72]/30"
                       />
                     ) : (
-                      <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">
-                        {noteLyricDisplay('korean')}
-                      </div>
+                      renderNoteLyricBody('korean')
                     )}
+                  </>}
                   </section>
 
-                  <section className="soridraw-musicnote-lyric-card rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
+                  <section aria-busy={noteLyricIsBusy('english')} className="soridraw-musicnote-lyric-card rounded-[28px] border border-white/10 bg-white/[0.02] p-5 md:p-6">
+                    {noteLyricPickerOpen('english') ? renderNoteLyricPickerCard('english') : <>
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div>
@@ -11015,7 +11548,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         )}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
-                        {readNoteLyricView(selectedSong, 'english').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues.english} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,english:enabled}))}/>}
+                        {noteLyricText('english')&&<LyricCueSwitch enabled={noteLyricCardCues.english} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,english:enabled}))}/>}
+                        {!isSelectedSongReadOnly&&noteLyricText('english')&&<button type="button" title="가사 다시 생성" disabled={isEditing||!!noteLyricBusy||isFavoriteDetailOpening} onClick={()=>void generateNoteLyric('english')} className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.045] text-white/82 disabled:opacity-40"><RefreshCw className="h-4 w-4"/></button>}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                           <>
                             {isForeignLyricsEditChanged && (
@@ -11040,8 +11574,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </>
                         ) : !isEditing && !isSelectedSongReadOnly && (
                           <button
-                            disabled={readNoteLyricView(selectedSong, 'english').historical}
-                            onClick={() => { setIsEditing(true); setActiveEditSection('lyrics-en'); }}
+                            disabled={!!noteLyricBusy||isFavoriteDetailOpening}
+                            onClick={() => startNoteLyricEdit('english')}
                             onMouseEnter={() => onHover({ id: 'detail-lyrics-foreign-edit', label: '외국어 가사 수정', description: '외국어 가사를 수정합니다.' })}
                             onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                             onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-foreign-edit', label: '외국어 가사 수정', description: '외국어 가사를 수정합니다.' })}
@@ -11052,7 +11586,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </button>
                         )}
                         <button
-                          onClick={() => copyToClipboard(noteLyricDisplay('english', isEditing && activeEditSection === 'lyrics-en' ? editedEnglishLyrics : undefined), 'lyrics-foreign')}
+                          onClick={() => copyToClipboard(projectLyricCues(normalizeFavoriteLyricsForDisplay(isEditing && activeEditSection === 'lyrics-en' ? editedEnglishLyrics : noteLyricText('english')),noteLyricCardCues.english,noteCueCustomNames(),readNoteLyricView(selectedSong,'english').entry.lang), 'lyrics-foreign')}
                           onMouseEnter={() => onHover({ id: 'detail-lyrics-foreign-copy', label: '외국어 가사 복사', description: '외국어 가사를 복사합니다.' })}
                           onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                           onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-foreign-copy', label: '외국어 가사 복사', description: '외국어 가사를 복사합니다.' })}
@@ -11072,10 +11606,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         className="soridraw-musicnote-lyric-body custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 italic outline-none transition-all focus:border-[#FF7A72]/30"
                       />
                     ) : (
-                      <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
-                        {noteLyricDisplay('english')}
-                      </div>
+                      renderNoteLyricBody('english')
                     )}
+                  </>}
                   </section>
                 </div>
 

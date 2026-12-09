@@ -88,7 +88,7 @@ for(const name of Object.keys(locked.packages).filter(k=>k)){
 }
 assert.deepEqual(pkg.dependencies,locked.packages[''].dependencies,'ROOT_DEPENDENCIES_LOCK_MATCH');
 assert.equal(Object.keys(locked.packages).length,originalPackages.length,'TRANSITIVE_PACKAGES_UNCHANGED');
-const lockText=JSON.stringify(locked,null,2)+'\\n';
+const lockText=JSON.stringify(locked,null,2)+'\n';
 const lockDigest=sha256(Buffer.from(lockText));
 const manifest={schema:448,mode:'PREPARATION_ONLY',releaseAllowed:false,approval:null,
  target:TARGET,region:'asia-northeast3',project:'soridraw-app-866a5',

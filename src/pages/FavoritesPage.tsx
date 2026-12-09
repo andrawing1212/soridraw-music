@@ -4811,17 +4811,19 @@ export default function FavoritesPage({
 
   // Private-only app402 candidate: the live Worker must verify current privacy.
   // Any unknown/public status fails closed; no general publish fallback.
-  const [notePrivateLyricEligibility,setNotePrivateLyricEligibility]=useState<{uid:string;id:string}|null>(null);
+  const [notePrivateLyricEligibility,setNotePrivateLyricEligibility]=useState<{uid:string;id:string;status:'private'|'public'}|null>(null);
   const notePrivateLyricSourceId=selectedSong?getFavoriteDocumentId(selectedSong):'';
-  const notePrivateLyricVerified=Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&!isSelectedSongReadOnly);
+  const notePrivateLyricVerified=Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='private'&&!isSelectedSongReadOnly);
+  const notePublicLyricVerified=Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='public'&&!isSelectedSongReadOnly);
   useEffect(()=>{
     const uid=String(user?.uid||''),id=notePrivateLyricSourceId;
     let cancelled=false;
     setNotePrivateLyricEligibility(null);
     if(!uid||!id||isSelectedSongReadOnly)return()=>{cancelled=true;};
     void getExploreMusicNotePublicationStateForSettlement(user!,id).then(state=>{
-      if(!cancelled&&auth.currentUser?.uid===uid&&state.status==='private'&&state.registered===false)
-        setNotePrivateLyricEligibility({uid,id});
+      if(cancelled||auth.currentUser?.uid!==uid)return;
+      if(state.status==='private'&&state.registered===false)setNotePrivateLyricEligibility({uid,id,status:'private'});
+      else if(state.status==='public'&&state.registered===true)setNotePrivateLyricEligibility({uid,id,status:'public'});
     }).catch(()=>{/* No proof means no private mutation. */});
     return()=>{cancelled=true;};
   },[user?.uid,notePrivateLyricSourceId,isSelectedSongReadOnly]);
@@ -5004,7 +5006,7 @@ export default function FavoritesPage({
   const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
     const total = view.entries.length;
-    const canChooseLanguage = !isSelectedSongReadOnly && Boolean(view.current.text.trim()) && view.current.lang !== 'ko';
+    const canChooseLanguage = notePrivateLyricVerified && !isSelectedSongReadOnly && Boolean(view.current.text.trim()) && view.current.lang !== 'ko';
     if (total < 2 && !canChooseLanguage) return null;
     return (
       <div className="soridraw-lyric-history-controls mb-3">
@@ -5033,7 +5035,7 @@ export default function FavoritesPage({
       </div>
     );
   };
-  const noteLyricPickerOpen=(slot:MusicNoteLyricSlot)=>!isSelectedSongReadOnly&&noteLyricPicker?.id===getFavoriteDocumentId(selectedSong)&&noteLyricPicker.slot===slot;
+  const noteLyricPickerOpen=(slot:MusicNoteLyricSlot)=>notePrivateLyricVerified&&!isSelectedSongReadOnly&&noteLyricPicker?.id===getFavoriteDocumentId(selectedSong)&&noteLyricPicker.slot===slot;
   const renderNoteLyricPickerCard=(slot:MusicNoteLyricSlot)=>{
     const visible=readNoteLyricView(selectedSong,slot).entry.lang;
     const other=readNoteLyricView(selectedSong,slot==='korean'?'english':'korean');
@@ -11538,8 +11540,11 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </>
                         ) : !isEditing && !isSelectedSongReadOnly && (
                           <button
-                            disabled={!!noteLyricBusy||isFavoriteDetailOpening}
-                            onClick={() => startNoteLyricEdit('korean')}
+                            disabled={!!noteLyricBusy||isFavoriteDetailOpening||(!notePrivateLyricVerified&&!notePublicLyricVerified)||readNoteLyricView(selectedSong,'korean').historical}
+                            onClick={() => {
+                              if(notePrivateLyricVerified)startNoteLyricEdit('korean');
+                              else if(notePublicLyricVerified){setIsEditing(true);setActiveEditSection('lyrics-ko');}
+                            }}
                             onMouseEnter={() => onHover({ id: 'detail-lyrics-ko-edit', label: '한글 가사 수정', description: '한글 가사를 수정합니다.' })}
                             onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                             onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-ko-edit', label: '한글 가사 수정', description: '한글 가사를 수정합니다.' })}
@@ -11644,8 +11649,11 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           </>
                         ) : !isEditing && !isSelectedSongReadOnly && (
                           <button
-                            disabled={!!noteLyricBusy||isFavoriteDetailOpening}
-                            onClick={() => startNoteLyricEdit('english')}
+                            disabled={!!noteLyricBusy||isFavoriteDetailOpening||(!notePrivateLyricVerified&&!notePublicLyricVerified)||readNoteLyricView(selectedSong,'english').historical}
+                            onClick={() => {
+                              if(notePrivateLyricVerified)startNoteLyricEdit('english');
+                              else if(notePublicLyricVerified){setIsEditing(true);setActiveEditSection('lyrics-en');}
+                            }}
                             onMouseEnter={() => onHover({ id: 'detail-lyrics-foreign-edit', label: '외국어 가사 수정', description: '외국어 가사를 수정합니다.' })}
                             onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                             onTouchStart={() => onLongPressStart({ id: 'detail-lyrics-foreign-edit', label: '외국어 가사 수정', description: '외국어 가사를 수정합니다.' })}

@@ -1,3 +1,11 @@
+## CURRENT — app400 Hosting-only 정식 배포 완료 (2026-12-09 KST)
+
+- 정식앱 **400**. #1722 가사 언어 선택 stale 보호: 선택 언어 비활성/삭제 시 다른 언어 자동 생성 방지. 기존 TSX/JSX 6/6 PASS 및 독립 소스 검토 #7537875722. main merge `c1243ff655bd3e239ff3ec6992a7294b01185e7b`; 버전 #1735 `5a2039f0a1920473aaba0b3288a60c49efdea879`, Hosting-only #1736 `9d4544aa1b6917efc27ba13928f37b69f64957a9`.
+- [Actions #48211198257](https://github.com/andrawing1212/soridraw-music/actions/runs/48211198257) build/deploy SUCCESS: 전체 lint/build, Hosting 배포, 두 정식 도메인 파일 검증 PASS. 복구점 `sites/soridraw/versions/5a904994406fdaf6`. 로그인 실사용 PENDING.
+- #1732 RTDB source parity main 완료 유지; 운영 Rules 재배포 없음. #1592 디렉터 follow Functions GET 증거 #7537697935/#7537825261 재사용. 542 및 544 state 화면 미확인, source bytes/image digest/normal ACK 미확인. 448 source-only builder 후속 요청 #7537916002, 운영 생성/변경 미승인. #1681/431/416/448/Worker103 HOLD 유지. 이번 배포에서 운영 서버/Rules/IAM/사용자 데이터 변경 없음.
+
+---
+
 ## CURRENT — app399 Hosting-only 정식 배포 완료 (2026-12-09 KST)
 
 - 정식앱: **399**. Library #1719 헤더 첫 표시 개선과 Studio/Music Note #1726 모바일·태블릿 embedded 로딩 높이 개선. 각각 기존 CI 및 GPT LEAD 독립 검토 PASS 재사용. #1726 main merge `04f6353862e8bbb156311c8f1ce98fa139d2c072`, NOTE #1681의 다른 hunks/브랜치 소유권·Draft/HOLD 유지.

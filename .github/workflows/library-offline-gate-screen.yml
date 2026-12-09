@@ -1,0 +1,101 @@
+name: Library offline synthetic UI check
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/library-offline-gate-screen.yml']
+permissions:
+  contents: read
+jobs:
+  offline-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - run: git rev-parse HEAD && git hash-object src/App.tsx && git hash-object src/pages/SunoLibraryPage.tsx
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Install isolated browser
+        run: |
+          npm install --prefix /tmp/library-browser --no-audit --no-fund playwright@1.56.1
+          /tmp/library-browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Serve local static build only
+        run: |
+          ./node_modules/.bin/vite preview --host 127.0.0.1 --port 4173 --strictPort > /tmp/library-vite.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl --fail --silent http://127.0.0.1:4173/ > /dev/null && exit 0
+            sleep 1
+          done
+          cat /tmp/library-vite.log
+          exit 1
+      - name: Browser three responsive widths with external network denied
+        run: |
+          mkdir -p /tmp/library-offline
+          cat > /tmp/library-browser/check.cjs <<'JS'
+          const fs=require('node:fs');
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            const records=[];
+            try {
+              for(const width of [1440,820,390]){
+                const page=await browser.newPage({viewport:{width,height:width===390?844:900},deviceScaleFactor:1});
+                const blocked=[];
+                const errors=[];
+                await page.route('**/*',route=>{
+                  const u=new URL(route.request().url());
+                  if(u.hostname==='127.0.0.1' && u.port==='4173') return route.continue();
+                  blocked.push(u.hostname);return route.abort();
+                });
+                await page.addInitScript(()=>{
+                  const setting={
+                    menuVisibility:{home:true,explore:true,studio:true,musicNote:true,library:true,lab:true,myPage:true},
+                    menuAdminOnly:{home:false,explore:false,studio:false,musicNote:false,library:false,lab:false,myPage:false}
+                  };
+                  localStorage.setItem('soridraw_navigation_visibility_v3',JSON.stringify(setting));
+                  localStorage.setItem('soridraw_admin_navigation_visibility_persistent',JSON.stringify(setting));
+                });
+                page.on('pageerror',e=>errors.push(e.name));
+                let status=0;
+                try{
+                  const res=await page.goto('http://127.0.0.1:4173/suno-library',{waitUntil:'domcontentloaded',timeout:30000});
+                  status=res?.status()||0;await page.waitForTimeout(4000);
+                }catch(e){errors.push(e.name);}
+                const state=await page.evaluate(()=>({
+                  path:location.pathname,
+                  text:document.body?.innerText||'',
+                  rootChildren:document.querySelector('#root')?.children.length||0,
+                  h1:[...document.querySelectorAll('h1')].map(e=>e.textContent)
+                }));
+                await page.screenshot({path:'/tmp/library-offline/'+width+'.png',fullPage:true});
+                const rec={
+                  width,http:status,path:state.path,rootChildren:state.rootChildren,h1:state.h1,
+                  textLength:state.text.length,textExcerpt:state.text.slice(0,380),
+                  navigationGateNotice:state.text.includes('라이브러리 기능이 현재 꺼져 있습니다'),
+                  libraryMentioned:state.text.includes('라이브러리'),
+                  deniedHosts:[...new Set(blocked)].sort(),pageErrors:errors
+                };
+                rec.result=status===200 && rec.rootChildren>0 && !rec.navigationGateNotice && rec.libraryMentioned
+                  ?'OFFLINE_LIBRARY_ROUTE_PASS':'OFFLINE_LIBRARY_ROUTE_UNVERIFIED';
+                records.push(rec);console.log('OFFLINE_LIBRARY_UI',JSON.stringify(rec));
+                await page.close();
+              }
+            }finally{
+              fs.writeFileSync('/tmp/library-offline/manifest.json',JSON.stringify(records,null,2));
+              await browser.close();
+            }
+            if(records.some(r=>r.result!=='OFFLINE_LIBRARY_ROUTE_PASS')) process.exitCode=1;
+          })().catch(e=>{console.error('OFFLINE_BROWSER_FATAL',e.name);process.exitCode=1;});
+          JS
+          node /tmp/library-browser/check.cjs
+      - name: Upload isolated screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: library-offline-no-cloud-ui
+          path: /tmp/library-offline
+          retention-days: 3

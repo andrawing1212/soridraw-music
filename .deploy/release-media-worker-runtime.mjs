@@ -313,7 +313,11 @@ async function verifyLegacyMediaMutationAllowed518(operation) {
     }),
   );
   const verdict=assessLegacyMediaMutation518({
-    action:operation,sourceCanonicalFlag:SOURCE_ENV.vars?.SORIDRAW_CANONICAL_CATALOG_518 ?? null,
+    action:operation,
+    // The legacy path must reject *presence*, not merely a truthy value:
+    // even JSON null/empty string is a configured canonical flag.
+    sourceCanonicalFlag: Object.hasOwn(SOURCE_ENV.vars || {}, 'SORIDRAW_CANONICAL_CATALOG_518')
+      ? 'PRESENT' : null,
     liveCanonicalFlags:canonicalFlags,
   });
   if(!verdict.pass)throw Error(verdict.code);

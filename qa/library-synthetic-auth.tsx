@@ -24,9 +24,8 @@ const syntheticUser = {
   // Isolated browser context only: never authenticate to Firebase or obtain a real token.
   await auth.authStateReady();
   const fakeAuth = auth as any;
-  Object.defineProperty(fakeAuth, 'currentUser', {
-    configurable: true, writable: true, value: syntheticUser,
-  });
+  // Do not mutate Auth SDK currentUser: Firestore/Auth internals require a real UserImpl.
+  // Only the Library UI callback is synthetic; the SDK itself stays signed out.
   fakeAuth.onAuthStateChanged = (listener: (user: any) => void) => {
     queueMicrotask(() => listener(syntheticUser));
     return () => {};

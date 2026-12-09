@@ -18,12 +18,14 @@ type GuardedEnvelope = {
   draft: MusicNoteDetailPendingDraft;
   conflicts: MusicNoteDetailPendingDraft[];
 };
+export type MusicNoteFenceAttempt = { operationId: string; expectedEpoch: number };
 export type MusicNoteDraftSettlement = {
   key: [string,string,string];
   uid: null;
   ownerUid: string;
   sourceId: string;
   attemptId: string;
+  fenceAttempt?: MusicNoteFenceAttempt;
   state: 'sending' | 'settled' | 'rejected';
   publicationPending?: boolean;
   publicationStage?: 'started' | 'done';
@@ -323,13 +325,14 @@ export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteD
 // Move the exact admitted draft out of both replayable keys BEFORE the
 // canonical request. If this transaction aborts, no server write is allowed.
 // The durable sending state covers tab death, lost ACK and receipt-write failure.
-export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,expected:DraftSnapshot,sentUpdates:Record<string,any>):Promise<string>=>{
+export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,expected:DraftSnapshot,sentUpdates:Record<string,any>,expectedEpoch?:number):Promise<string>=>{
+  if(expectedEpoch!==undefined&&(!Number.isSafeInteger(expectedEpoch)||expectedEpoch<0||expected.lyricExpectedFingerprint===undefined))throw Error('music-note-fence-invalid-epoch');
   const attemptId=crypto.randomUUID();
   const result=await withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
     const pair=await loadPair(store,uid,sourceId);
     const current=pair.guarded?.draft||pair.legacy;
     if(pairHasConflict(pair)||!current||!sameMusicNoteDraft(current,expected))return 'conflict';
-    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,state:'sending',publicationPending:musicNoteDraftNeedsPublication({...current, updates: sentUpdates}),snapshot:current,sentUpdates:clean(sentUpdates)};
+    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,...(expectedEpoch===undefined?{}:{fenceAttempt:{operationId:attemptId,expectedEpoch}}),state:'sending',publicationPending:musicNoteDraftNeedsPublication({...current, updates: sentUpdates}),snapshot:current,sentUpdates:clean(sentUpdates)};
     store.put(settlement);
     store.delete(pair.guarded?.key||current.key);
     return 'stored';

@@ -2050,6 +2050,7 @@ export default function FavoritesPage({
       const pending = favoriteDetailPendingPatchRef.current.get(uid,id);
       if (!pending || auth.currentUser?.uid !== uid || !Object.keys(pending.updates || {}).length) return;
       let canonicalCommitted = false;
+      let canonicalWriteAttempted = false;
       let attemptId:string|undefined;
       try {
         if (detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, pending.songId))) return;
@@ -2060,16 +2061,20 @@ export default function FavoritesPage({
           requireDraftRefreshAfterMissing(uid,id);
           return;
         }
+        // Verify privacy before making a durable sending receipt. A public song,
+        // unavailable Worker or lost ownership must leave the original draft retryable.
+        if (pending.lyricExpectedFingerprint!==undefined) await requireCurrentPrivateLyric(uid,pending.songId);
         attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates);
         if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
         if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('saving');
         let committedUpdates=pending.updates;
         if(pending.lyricExpectedFingerprint!==undefined){
-          await requireCurrentPrivateLyric(uid,pending.songId);
+          canonicalWriteAttempted=true;
           const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint);
           if(!committed)throw new Error('music-note-lyric-save-failed');
           committedUpdates=committed;
         }else{
+          canonicalWriteAttempted=true;
           await updateFavorite(pending.songId, pending.updates);
         }
 
@@ -2111,7 +2116,10 @@ export default function FavoritesPage({
         // pending row. All ambiguous outcomes stay in the hidden sending journal.
         const message=String((error as any)?.message||'');
         const rejected=(error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message);
-        const restored=attemptId&&!canonicalCommitted&&rejected
+        // When no canonical write was even attempted, the local sending receipt
+        // is definitively unsent. Restore it instead of poisoning the song on
+        // auth/offline errors; after a write attempt, retain uncertain outcomes.
+        const restored=attemptId&&!canonicalCommitted&&(!canonicalWriteAttempted||rejected)
           ? await restoreDefinitelyRejectedDetailDraft(uid,id,attemptId) : false;
         if(attemptId&&!restored)favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
         if (canonicalCommitted || (attemptId&&!restored) || message.includes('draft-storage-conflict')) {
@@ -2338,23 +2346,28 @@ export default function FavoritesPage({
         const stored = await requireCurrentMusicNoteDraft(uid, draft.sourceId, draft);
         if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
         if(!stored)return; // Already absent: do not replay or permanently block.
+        if(draft.lyricExpectedFingerprint!==undefined)await requireCurrentPrivateLyric(uid,draft.sourceId);
         const attemptId=await beginMusicNoteDraftSettlement(uid,draft.sourceId,stored,draft.updates);
         let committedUpdates=draft.updates;
         let canonicalCommitted=false;
+        let canonicalWriteAttempted=false;
         try{
           if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
           if(draft.lyricExpectedFingerprint!==undefined){
-            await requireCurrentPrivateLyric(uid,draft.sourceId);
+            canonicalWriteAttempted=true;
             const committed=await updateFavorite(draft.sourceId,draft.updates,draft.lyricExpectedFingerprint);
             if(!committed)throw new Error('music-note-lyric-save-failed');
             committedUpdates=committed;
-          }else await updateFavorite(draft.sourceId, draft.updates);
+          }else{
+            canonicalWriteAttempted=true;
+            await updateFavorite(draft.sourceId, draft.updates);
+          }
           canonicalCommitted=true;
           const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,draft.sourceId,attemptId);
           await refreshExploreMusicNotePublicationContent428AfterSettlement(uid,draft.sourceId,attemptId,musicNoteDraftNeedsPublication(draft),ackResult);
         }catch(error){
           const message=String((error as any)?.message||'');
-          if(!canonicalCommitted&&((error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message))){
+          if(!canonicalCommitted&&(!canonicalWriteAttempted||(error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message))){
             await restoreDefinitelyRejectedDetailDraft(uid,draft.sourceId,attemptId);
           }
           throw error;
@@ -4936,6 +4949,9 @@ export default function FavoritesPage({
     noteLyricBusyRef.current=true;setNoteLyricPicker(null);
     setNoteLyricBusy({id,slot,first:!view.current.text.trim()});
     try{
+      // A previously verified UI state may have changed on another device.
+      // Do not pay for an AI request unless the current Worker still shows private.
+      await requireCurrentPrivateLyric(uid,id);
       const fallbackSource = other.entry.text.trim() ? other.entry : view.entry;
       const basis = target !== 'ko' && korean ? korean : fallbackSource;
       let text='',title=view.entry.title||view.current.title||source.title||'';

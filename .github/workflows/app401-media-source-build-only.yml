@@ -1,0 +1,58 @@
+name: APP401 focused APP518 canonical-empty fail-closed regression
+on:
+  push:
+    branches: [qa/app401-media-source-build-only]
+    paths: ['.github/workflows/app401-media-source-build-only.yml']
+permissions:
+  contents: read
+jobs:
+  pure-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '1e086da01f704a190c99e1b2596146b98a30de34'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Only changed source pinned and fail closed targeted tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '1e086da01f704a190c99e1b2596146b98a30de34'
+          test "$(git hash-object cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js)" = '37a1d26249586ad4c05b3cf2e8e5f75d0acbde12'
+          node --check cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {assessLegacyMediaMutation518,assertLegacyMediaBindingsComplete518} from './cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js';
+          const test=(action,sourceCanonicalFlag,liveCanonicalFlags)=>
+           assessLegacyMediaMutation518({action,sourceCanonicalFlag,liveCanonicalFlags});
+          for (const action of ['upload','activate','restore']) {
+            assert.equal(test(action,null,[null,null,null]).pass,true,'OFF_ABSENT_REMAINS_ALLOWED_'+action);
+            for(const canonical of ['', '0', 'OFF', '1']){
+              const failure=test(action,canonical,[null,null,null]);
+              assert.equal(failure.pass,false,'SOURCE_PRESENT_MUST_HOLD_'+action+'_'+JSON.stringify(canonical));
+              assert.equal(failure.code,'HOLD_CANONICAL_518_USE_FENCED_RELEASE_CONTROLLER');
+              const live=test(action,null,[null,canonical,null]);
+              assert.equal(live.pass,false,'LIVE_PRESENT_MUST_HOLD_'+action+'_'+JSON.stringify(canonical));
+            }
+            assert.equal(test(action,undefined,[undefined,undefined,undefined]).pass,true);
+          }
+          assert.equal(test('dry-run',null,[null,null,null]).pass,false);
+          assert.equal(test('activate',null,[null,null]).pass,false);
+          const liveBindings={
+            bindings:[
+              {name:'MEDIA',type:'r2_bucket',bucket_name:'soridraw-media'},
+              {name:'CATALOG',type:'r2_bucket',bucket_name:'soridraw-user-catalog'},
+              {name:'SORIDRAW_SHARED_CATALOG_V1',type:'plain_text',text:'1'},
+            ],
+          };
+          assert.equal(assertLegacyMediaBindingsComplete518(liveBindings,{media:'soridraw-media'}),null);
+          for(const v of ['', 'OFF', '0', '1']){
+            assert.throws(()=>assertLegacyMediaBindingsComplete518({
+              bindings:[...liveBindings.bindings,{name:'SORIDRAW_CANONICAL_CATALOG_518',type:'plain_text',text:v}],
+            },{media:'soridraw-media'}),/HOLD_518_CANONICAL_PRESENT/);
+          }
+          console.log('APP518_EMPTY_CANONICAL_FAIL_CLOSED_PASS');
+          NODE

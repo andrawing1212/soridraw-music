@@ -1,3 +1,5 @@
+import { readPrivateMusicNoteFenceEpoch, MUSIC_NOTE_FENCE_ENABLED } from '../services/musicNoteFenceCandidate';
+import type { MusicNoteFenceAttempt } from '../lib/musicNoteGuardedDraft';
 import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
@@ -1201,7 +1203,7 @@ export default function FavoritesPage({
 }: { 
   favorites: any[]; 
   toggleFavorite: (song: any) => void | Promise<void>; 
-  updateFavorite: (id: string, updates: Record<string, any>, lyricExpectedFingerprint?: string) => void | Record<string, any> | Promise<void | Record<string, any>>;
+  updateFavorite: (id: string, updates: Record<string, any>, lyricExpectedFingerprint?: string, sourceForTitleEdit?: Record<string,any>, fenceAttempt?: MusicNoteFenceAttempt) => void | Record<string, any> | Promise<void | Record<string, any>>;
   clearAllFavorites: () => void;
   unlockAllFavorites: () => void;
   lockAllFavorites: () => void;
@@ -2063,14 +2065,14 @@ export default function FavoritesPage({
         }
         // Verify privacy before making a durable sending receipt. A public song,
         // unavailable Worker or lost ownership must leave the original draft retryable.
-        if (pending.lyricExpectedFingerprint!==undefined) await requireCurrentPrivateLyric(uid,pending.songId);
-        attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates);
+        const expectedEpoch=pending.lyricExpectedFingerprint!==undefined?await requireCurrentPrivateLyric(uid,pending.songId):undefined;
+        attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates,expectedEpoch);
         if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
         if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('saving');
         let committedUpdates=pending.updates;
         if(pending.lyricExpectedFingerprint!==undefined){
           canonicalWriteAttempted=true;
-          const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint);
+          const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});
           if(!committed)throw new Error('music-note-lyric-save-failed');
           committedUpdates=committed;
         }else{
@@ -2346,8 +2348,8 @@ export default function FavoritesPage({
         const stored = await requireCurrentMusicNoteDraft(uid, draft.sourceId, draft);
         if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
         if(!stored)return; // Already absent: do not replay or permanently block.
-        if(draft.lyricExpectedFingerprint!==undefined)await requireCurrentPrivateLyric(uid,draft.sourceId);
-        const attemptId=await beginMusicNoteDraftSettlement(uid,draft.sourceId,stored,draft.updates);
+        const expectedEpoch=draft.lyricExpectedFingerprint!==undefined?await requireCurrentPrivateLyric(uid,draft.sourceId):undefined;
+        const attemptId=await beginMusicNoteDraftSettlement(uid,draft.sourceId,stored,draft.updates,expectedEpoch);
         let committedUpdates=draft.updates;
         let canonicalCommitted=false;
         let canonicalWriteAttempted=false;
@@ -2355,7 +2357,7 @@ export default function FavoritesPage({
           if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
           if(draft.lyricExpectedFingerprint!==undefined){
             canonicalWriteAttempted=true;
-            const committed=await updateFavorite(draft.sourceId,draft.updates,draft.lyricExpectedFingerprint);
+            const committed=await updateFavorite(draft.sourceId,draft.updates,draft.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});
             if(!committed)throw new Error('music-note-lyric-save-failed');
             committedUpdates=committed;
           }else{
@@ -4844,6 +4846,8 @@ export default function FavoritesPage({
     if(!user||auth.currentUser?.uid!==uid||user.uid!==uid||!id)throw Error('music-note-private-owner-unverified');
     const state=await getExploreMusicNotePublicationStateForSettlement(user,id);
     if(state.status!=='private'||state.registered!==false)throw Error('music-note-private-state-unverified');
+    if(MUSIC_NOTE_FENCE_ENABLED)return readPrivateMusicNoteFenceEpoch(user,id);
+    return undefined;
   };
   const noteLanguageLabels:Record<string,{ko:string;api:string}> = {
     ko:{ko:'한글',api:'Korean'},en:{ko:'영어',api:'English'},ja:{ko:'일본어',api:'Japanese'},

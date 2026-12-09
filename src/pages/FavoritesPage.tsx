@@ -5163,13 +5163,6 @@ export default function FavoritesPage({
     setIsEditing(false);
     setActiveEditSection(null);
     setIsSyncEnabled(false);
-      showFavoriteToast('공유 노트는 수정할 수 없습니다.');
-      return;
-    }
-    await commitFavoriteDraftIfNeeded();
-    setIsEditing(false);
-    setActiveEditSection(null);
-    setIsSyncEnabled(false);
   };
 
   const handleRestoreOriginal = () => {

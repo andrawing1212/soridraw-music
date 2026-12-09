@@ -462,7 +462,10 @@ test('private preflight occurs before AI spend and before durable sending receip
 
 test('linked manual lyric edit spends zero AI credits on public, offline, owner, source or request drift', async () => {
   const page = source('src/pages/FavoritesPage.tsx');
-  const fn = extractFunction(page, 'saveNoteLyricEdit');
+  const start = page.indexOf('  const saveNoteLyricEdit=async()=>{');
+  const end = page.indexOf('\n  };', start);
+  assert.ok(start >= 0 && end > start, 'exact linked edit function found');
+  const fn = page.slice(start, end + '\n  };'.length);
   const runScenario = async ({ status = 'private', authUid = 'owner', selectedId = 'song', request = 7, driftAfterRead = false, linked = true } = {}) => {
     const editor = { source: { id: 'song' }, slot: 'korean', visible: { lang: 'ko', title: 'Title' },
       initialText: 'old', key: 'korean:history', request: 7 };

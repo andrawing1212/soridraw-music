@@ -1,0 +1,124 @@
+name: Library local synthetic identity UI (fully offline)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'qa/library-synthetic-auth.html'
+      - 'qa/library-synthetic-auth.tsx'
+      - '.github/workflows/library-synthetic-auth-qa.yml'
+permissions:
+  contents: read
+jobs:
+  simulated-signed-in-view:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Confirm exact base source and install dependencies
+        run: |
+          git rev-parse HEAD
+          git hash-object src/pages/SunoLibraryPage.tsx
+          git hash-object src/firebase.js
+          npm ci --no-audit --no-fund
+      - name: Install disposable Chromium
+        run: |
+          npm install --prefix /tmp/library-auth-browser --no-audit --no-fund playwright@1.56.1
+          /tmp/library-auth-browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Start local-only Vite server, without cloud credentials
+        env:
+          DISABLE_HMR: 'true'
+        run: |
+          ./node_modules/.bin/vite --host 127.0.0.1 --port 4173 --strictPort > /tmp/library-auth-vite.log 2>&1 &
+          for i in $(seq 1 75); do
+            curl --fail --silent http://127.0.0.1:4173/qa/library-synthetic-auth.html > /dev/null && exit 0
+            sleep 1
+          done
+          tail -100 /tmp/library-auth-vite.log
+          exit 1
+      - name: Run isolated UI test without real authentication or network
+        run: |
+          mkdir -p /tmp/library-auth-artifacts
+          cat > /tmp/library-auth-browser/test.cjs <<'JS'
+          const fs=require('node:fs');
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            const results=[];
+            try {
+              for(const width of [1440,820,390]){
+                const context=await browser.newContext({
+                  viewport:{width,height:width===390?844:900},
+                  serviceWorkers:'block',deviceScaleFactor:1
+                });
+                const page=await context.newPage();
+                const denied=[];
+                const errors=[];
+                await page.route('**/*',async route=>{
+                  const req=route.request();
+                  const u=new URL(req.url());
+                  if(u.hostname==='127.0.0.1' && u.port==='4173' && req.method()==='GET') return route.continue();
+                  denied.push({host:u.hostname,method:req.method()});
+                  return route.abort();
+                });
+                await page.routeWebSocket('**/*',ws=>ws.close());
+                page.on('pageerror',e=>errors.push(String(e.name)));
+                let http=0;
+                try {
+                  const resp=await page.goto('http://127.0.0.1:4173/qa/library-synthetic-auth.html',{
+                    waitUntil:'domcontentloaded',timeout:60000
+                  });
+                  http=resp?.status()||0;
+                  await page.waitForFunction(()=>window.__librarySyntheticFixture!==undefined,null,{timeout:55000});
+                  await page.waitForTimeout(4500);
+                } catch(error) { errors.push(String(error.name)); }
+                const state=await page.evaluate(()=>({
+                  fixture:window.__librarySyntheticFixture||null,
+                  text:document.body?.innerText||'',
+                  h1:[...document.querySelectorAll('h1')].map(e=>e.textContent),
+                  rootChildren:document.querySelector('#root')?.children.length||0
+                }));
+                await page.screenshot({path:'/tmp/library-auth-artifacts/'+width+'.png',fullPage:true});
+                const result={
+                  width,http,fixture:state.fixture,
+                  rootChildren:state.rootChildren,h1:state.h1,
+                  loginRequired:state.text.includes('로그인이 필요합니다'),
+                  gateBlocked:state.text.includes('라이브러리 기능이 현재 꺼져 있습니다'),
+                  hasWorkspaceTab:state.text.includes('뮤직 스페이스'),
+                  hasMyListTab:state.text.includes('마이 리스트'),
+                  textExcerpt:state.text.slice(0,360),
+                  deniedExternalRequests:denied.length,
+                  deniedHosts:[...new Set(denied.map(x=>x.host))].sort(),
+                  deniedNonGetRequests:denied.filter(x=>x.method!=='GET').length,
+                  errors
+                };
+                result.status=http===200 && state.fixture?.initialized===true
+                  && state.fixture?.syntheticIdentity===true
+                  && state.rootChildren>0 && state.h1.includes('Suno Library')
+                  && !result.loginRequired && !result.gateBlocked
+                  && result.hasWorkspaceTab && result.hasMyListTab && errors.length===0
+                  ? 'SYNTHETIC_IDENTITY_LIBRARY_UI_PASS':'SYNTHETIC_IDENTITY_LIBRARY_UI_UNVERIFIED';
+                results.push(result);
+                console.log('SYNTHETIC_LIBRARY_UI',JSON.stringify(result));
+                await context.close();
+              }
+            } finally {
+              fs.writeFileSync('/tmp/library-auth-artifacts/manifest.json',JSON.stringify(results,null,2));
+              await browser.close();
+            }
+            if(results.length!==3 || results.some(r=>r.status!=='SYNTHETIC_IDENTITY_LIBRARY_UI_PASS')) process.exitCode=1;
+          })().catch(e=>{console.error('SYNTHETIC_LIBRARY_FATAL',String(e.name));process.exitCode=1;});
+          JS
+          node /tmp/library-auth-browser/test.cjs
+      - name: Upload local-only screenshots and manifest
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: library-local-synthetic-identity
+          path: /tmp/library-auth-artifacts
+          retention-days: 3

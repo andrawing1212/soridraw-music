@@ -51,7 +51,7 @@ jobs:
           async function get(p){
             if(!approved.includes(p))throw Error('HOLD_ENDPOINT_NOT_APPROVED');
             const x=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error'});
-            if(!x.ok)throw Error('HOLD_GET_HTTP_'+x.status);
+            if(!x.ok){const err=await x.json().catch(()=>null); const codes=(err?.errors||[]).map(e=>e.code).filter(x=>Number.isInteger(x)).slice(0,4);throw Error('HOLD_GET_HTTP_'+x.status+'_'+(p.includes('?include=modules')?'VERSION_MODULES':'ACTIVE_DEPLOYMENTS')+'_CODES_'+codes.join(','));}
             const y=await x.json();if(y.success===false)throw Error('HOLD_CF_API_REJECTED');return y.result;
           }
           const dep='/workers/scripts/soridraw-media/deployments';

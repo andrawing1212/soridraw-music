@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { assessLegacyMediaMutation518, assertLegacyMediaBindingsComplete518, MEDIA_TARGETS_518 } from '../cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js';
+import { attestMediaImmutableVersion518 } from './media-version-attestation518.mjs';
 
 const mode = String(process.argv[2] || '').trim();
 const action = String(process.argv[3] || 'dry-run').trim();
@@ -151,6 +152,27 @@ function hashBundleCode(directory) {
   return hash.digest('hex');
 }
 
+// A caller cannot choose an arbitrary UUID to activate or restore. The
+// independently reviewed immutable version ID and main-module SHA must BOTH be
+// pinned in the manual release environment. No approval is inferred from
+// Cloudflare GET responses or the current live canonical-OFF switch.
+async function verifyApprovedImmutableMediaVersion(versionId, purpose) {
+  const key = purpose === 'target'
+    ? 'RELEASE_MEDIA_WORKER_APPROVED_TARGET'
+    : 'RELEASE_MEDIA_WORKER_APPROVED_ROLLBACK';
+  const approvedVersionId = String(process.env[`${key}_VERSION`] || '').trim();
+  const approvedCodeSha256 = String(process.env[`${key}_CODE_SHA256`] || '').trim();
+  if (!approvedVersionId || !approvedCodeSha256) {
+    throw new Error('HOLD_518_APPROVED_IMMUTABLE_VERSION_AND_SHA_REQUIRED');
+  }
+  const metadata = await cfGet(`${apiBase}/workers/workers/${target.worker}/versions/${versionId}?include=modules`);
+  const approved = attestMediaImmutableVersion518({
+    purpose, versionId, approvedVersionId, approvedCodeSha256,
+    versionMetadata: metadata,
+  });
+  console.log(`${mode.toUpperCase()}_APP518_APPROVED_${purpose.toUpperCase()}_VERSION_CODE=PASS version=${approved.versionId}`);
+}
+
 async function activeVersion() {
   const deployments = await cfGet(`${apiBase}/workers/scripts/${target.worker}/deployments`);
   const deployment = (deployments?.deployments || deployments || [])[0];
@@ -253,6 +275,10 @@ async function smoke() {
 async function restore() {
   const version = String(process.env.RELEASE_MEDIA_WORKER_VERSION || '').trim();
   if (!/^[0-9a-f-]{36}$/i.test(version)) throw new Error('RELEASE_MEDIA_WORKER_VERSION is required for restore');
+  const beforeRestore = await activeVersion();
+  await verifyApprovedImmutableMediaVersion(version, 'rollback');
+  await verifyLegacyMediaMutationAllowed518('restore');
+  if (await activeVersion() !== beforeRestore) throw new Error('HOLD_518_ACTIVE_VERSION_MOVED_BEFORE_RESTORE');
   run(process.execPath, [WRANGLER, 'versions', 'deploy', `${version}@100%`, '--config', CONFIG_PATH, '--yes'], WORKER_DIR);
   const active = await waitForActiveVersion(version);
   console.log(`${mode.toUpperCase()}_MEDIA_WORKER_RESTORE=PASS version=${active}`);
@@ -324,6 +350,11 @@ let deployed = false;
 try {
   const version = String(process.env.RELEASE_MEDIA_WORKER_VERSION || '').trim();
   if (!/^[0-9a-f-]{36}$/i.test(version)) throw new Error('RELEASE_MEDIA_WORKER_VERSION is required for activate');
+  if (version === before) throw new Error('HOLD_518_TARGET_ALREADY_ACTIVE');
+  await verifyApprovedImmutableMediaVersion(version, 'target');
+  await verifyApprovedImmutableMediaVersion(before, 'rollback');
+  await verifyLegacyMediaMutationAllowed518('activate');
+  if (await activeVersion() !== before) throw new Error('HOLD_518_ACTIVE_VERSION_MOVED_BEFORE_ACTIVATE');
   run(process.execPath, [WRANGLER, 'versions', 'deploy', `${version}@100%`, '--config', CONFIG_PATH, '--yes'], WORKER_DIR);
   deployed = true;
   await waitForActiveVersion(version);
@@ -335,6 +366,7 @@ try {
 } catch (error) {
   if (deployed) {
     try {
+      await verifyApprovedImmutableMediaVersion(before, 'rollback');
       await verifyLegacyMediaMutationAllowed518('restore');
       run(process.execPath, [WRANGLER, 'rollback', before, '--name', target.worker, '--config', CONFIG_PATH, '--message', `automatic ${mode} media rollback after release smoke failure`], WORKER_DIR);
       console.error(`${mode.toUpperCase()}_MEDIA_WORKER_ROLLBACK=ATTEMPTED`);

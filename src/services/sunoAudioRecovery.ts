@@ -115,11 +115,12 @@ const chooseRecoveredUrl = (payload: any, track: any, failedUrl = '') => {
   // do not call any WAV conversion/recovery endpoint from this automatic path.
   if (validationStatus && validationStatus !== 'verified') return '';
 
-  let matchedItem: any = null;
-  if (subTrackId) {
-    matchedItem = sunoData.find((item: any) => firstText(item?.id, item?.audioId) === subTrackId) || null;
-  }
-  if (!matchedItem && sunoData[index]) matchedItem = sunoData[index];
+  // An explicit provider ID must never fall back to a different song by index.
+  const matchedIndex = subTrackId
+    ? sunoData.findIndex((item: any) => firstText(item?.id, item?.audioId) === subTrackId)
+    : index;
+  const matchedItem = sunoData[matchedIndex];
+  if (subTrackId && !matchedItem) return '';
 
   const ordered: string[] = [];
   const push = (value: unknown) => {
@@ -127,31 +128,31 @@ const chooseRecoveredUrl = (payload: any, track: any, failedUrl = '') => {
     if (text && !ordered.includes(text)) ordered.push(text);
   };
 
-  if (validationStatus === 'verified') {
-    if (verified.length > 0 && sunoData.length > 0 && verified.length === sunoData.length) {
-      push(verified[index]);
+  if (matchedItem) {
+    const candidates = getAudioCandidates(matchedItem);
+    if (validationStatus === 'verified') {
+      // The server emits a compact list; only URLs belonging to this item qualify.
+      // Its aligned entry is preferred only when it also belongs to this item.
+      if (verified.length === sunoData.length && candidates.includes(verified[matchedIndex])) {
+        push(verified[matchedIndex]);
+      }
+      candidates.filter((candidate) => verified.includes(candidate)).forEach(push);
+    } else {
+      // Legacy responses: accept only the selected item's own URLs.
+      candidates.forEach(push);
     }
-    getAudioCandidates(matchedItem).forEach((candidate) => {
-      if (verified.includes(candidate)) push(candidate);
-    });
-    if (index === 0) {
-      push(payload?.audioUrl);
-      push(payload?.streamAudioUrl);
+  } else if (sunoData.length === 0 && !subTrackId && index === 0) {
+    // Legacy single-track responses without item metadata: only an unambiguous
+    // single URL can be used. Never infer a second song from a flattened list.
+    const standalone = Array.from(new Set([
+      ...verified,
+      toText(payload?.audioUrl),
+      toText(payload?.streamAudioUrl),
+    ].filter(Boolean)));
+    if (standalone.length === 1 &&
+        (validationStatus !== 'verified' || verified.includes(standalone[0]))) {
+      push(standalone[0]);
     }
-    verified.forEach(push);
-  } else {
-    // Compatibility only for older Function responses that do not expose
-    // audioValidationStatus yet. No WAV endpoint is reachable from this service.
-    if (verified.length > 0 && sunoData.length > 0 && verified.length === sunoData.length) {
-      push(verified[index]);
-    }
-    getAudioCandidates(matchedItem).forEach(push);
-    if (index === 0) {
-      push(payload?.audioUrl);
-      push(payload?.streamAudioUrl);
-    }
-    verified.forEach(push);
-    sunoData.forEach((item: any) => getAudioCandidates(item).forEach(push));
   }
 
   const normalizedFailed = toText(failedUrl);

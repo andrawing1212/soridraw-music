@@ -1381,14 +1381,17 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 }
 
 class ErrorBoundary extends Component<any, any> {
-  state = { hasError: false, error: null };
+  state = { hasError: false, error: null, recoveryFailed: false };
 
   static getDerivedStateFromError(error: Error) {
-    return { hasError: true, error };
+    return { hasError: true, error, recoveryFailed: false };
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     if (recoverFromStaleChunkError(error)) return;
+    // A readable sessionStorage can still reject writes (quota or policy).
+    // Render the retry UI if guarded recovery could not start.
+    this.setState({ recoveryFailed: true });
     console.error("ErrorBoundary caught an error", error, errorInfo);
   }
 
@@ -1397,7 +1400,7 @@ class ErrorBoundary extends Component<any, any> {
     // A route-key on the boundary remounted the entire App tree on every normal
     // navigation, recreating Auth/Firestore listeners and resetting verified role state.
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, error: null });
+      this.setState({ hasError: false, error: null, recoveryFailed: false });
     }
   }
 
@@ -1407,7 +1410,7 @@ class ErrorBoundary extends Component<any, any> {
       // APP723: React renders this boundary before componentDidCatch can
       // reload a stale chunk. Do not flash a fatal error during recovery.
       // Repeated failures after the cooldown remain visible and actionable.
-      if (shouldShowStaleChunkRecovery(error)) {
+      if (!this.state.recoveryFailed && shouldShowStaleChunkRecovery(error)) {
         return (
           <main role="status" aria-live="polite" className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center p-6 text-center text-[var(--text-secondary)]">
             새 버전을 불러오고 있습니다.

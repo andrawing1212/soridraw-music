@@ -445,7 +445,7 @@ test('private preflight occurs before AI spend and before durable sending receip
   assert.match(flush, /!canonicalCommitted&&\(!canonicalWriteAttempted\|\|rejected\)/,
     'ambiguous canonical outcomes must retain their journal rather than auto-replay');
   const recoveryStart = page.indexOf('  const flushAllMusicNoteLocalChangesForPageExit = async');
-  const recoveryEnd = page.indexOf('  const queueFavoriteDetailPatch = async',recoveryStart);
+  const recoveryEnd = page.indexOf('  const musicNoteExitFlushInFlightRef',recoveryStart);
   assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart, 'page exit recovery exists');
   const recovery = page.slice(recoveryStart,recoveryEnd);
   assert.ok(recovery.indexOf('await requireCurrentPrivateLyric(uid,draft.sourceId);') <

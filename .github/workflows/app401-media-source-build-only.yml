@@ -1,0 +1,60 @@
+name: APP401 minimal media immutable version attestation checks
+on:
+  push:
+    branches: [qa/app401-media-source-build-only]
+    paths: ['.github/workflows/app401-media-source-build-only.yml']
+permissions:
+  contents: read
+jobs:
+  attestation-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '67f6ee6870ccba04553c15cd4b3a7566c1878648'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Exact controller/helper immutability and focused synthetic negative contract
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '67f6ee6870ccba04553c15cd4b3a7566c1878648'
+          test "$(git hash-object .deploy/release-media-worker-runtime.mjs)" = '800f8ae2fe6355dd350a39b84f79f7e9d9087bb3'
+          test "$(git hash-object .deploy/media-version-attestation518.mjs)" = 'ac11216ecc344da36952e9e8bfb34d0f405e68ab'
+          node --check .deploy/release-media-worker-runtime.mjs
+          node --check .deploy/media-version-attestation518.mjs
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
+          import {attestMediaImmutableVersion518 as verify} from './.deploy/media-version-attestation518.mjs';
+          const id='230aa3c1-d0c2-4b84-a8e8-f50f476098e2';
+          const data=Buffer.from('export default {fetch(){return new Response("ok")}}\n','utf8');
+          const digest=createHash('sha256').update(data).digest('hex');
+          const version={id,main_module:'index.js',modules:[{name:'index.js',content_base64:data.toString('base64')}]};
+          const valid={purpose:'target',versionId:id,approvedVersionId:id,approvedCodeSha256:digest,versionMetadata:version};
+          assert.equal(verify(valid).codeSha256,digest);
+          assert.equal(verify({...valid,purpose:'rollback'}).versionId,id);
+          for(const obj of [
+            {...valid,approvedVersionId:'00000000-0000-0000-0000-000000000000'},
+            {...valid,approvedVersionId:undefined},
+            {...valid,approvedCodeSha256:undefined},
+            {...valid,approvedCodeSha256:'0'.repeat(64)},
+            {...valid,versionMetadata:{...version,id:'00000000-0000-0000-0000-000000000000'}},
+            {...valid,versionMetadata:{...version,modules:[]}},
+            {...valid,versionMetadata:{...version,modules:[{},{}]}},
+            {...valid,versionMetadata:{...version,main_module:'other.js'}},
+            {...valid,purpose:'unknown'}
+          ])assert.throws(()=>verify(obj),/HOLD_518_/);
+          const s=readFileSync('.deploy/release-media-worker-runtime.mjs','utf8');
+          assert(s.includes("await verifyApprovedImmutableMediaVersion(version, 'target')"));
+          assert(s.includes("await verifyApprovedImmutableMediaVersion(before, 'rollback')"));
+          assert(s.includes("await verifyApprovedImmutableMediaVersion(version, 'rollback')"));
+          assert((s.match(/await verifyLegacyMediaMutationAllowed518\('restore'\)/g)||[]).length>=2);
+          const activation=s.indexOf("await verifyApprovedImmutableMediaVersion(version, 'target')");
+          const deploy=s.indexOf("run(process.execPath, [WRANGLER, 'versions', 'deploy'",activation);
+          assert(activation>0&&deploy>activation);
+          console.log('MEDIA_1742_IMMUTABLE_VERSION_ATTESTATION_NEGATIVE_PASS');
+          NODE

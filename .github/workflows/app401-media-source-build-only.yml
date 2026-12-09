@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '1e086da01f704a190c99e1b2596146b98a30de34'
+          ref: '60e703279251761dd20310818f010d4c8184b637'
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -20,9 +20,11 @@ jobs:
       - name: Only changed source pinned and fail closed targeted tests
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '1e086da01f704a190c99e1b2596146b98a30de34'
+          test "$(git rev-parse HEAD)" = '60e703279251761dd20310818f010d4c8184b637'
           test "$(git hash-object cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js)" = '37a1d26249586ad4c05b3cf2e8e5f75d0acbde12'
           node --check cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js
+          test "$(git hash-object .deploy/release-media-worker-runtime.mjs)" = '8341bf2b007af19fd7d9fbbf1b1cc0a8774b263e'
+          node --check .deploy/release-media-worker-runtime.mjs
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {assessLegacyMediaMutation518,assertLegacyMediaBindingsComplete518} from './cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js';
@@ -54,5 +56,15 @@ jobs:
               bindings:[...liveBindings.bindings,{name:'SORIDRAW_CANONICAL_CATALOG_518',type:'plain_text',text:v}],
             },{media:'soridraw-media'}),/HOLD_518_CANONICAL_PRESENT/);
           }
-          console.log('APP518_EMPTY_CANONICAL_FAIL_CLOSED_PASS');
+          import {readFileSync} from 'node:fs';
+          const controller=readFileSync('.deploy/release-media-worker-runtime.mjs','utf8');
+          assert(controller.includes("Object.hasOwn(SOURCE_ENV.vars || {}, 'SORIDRAW_CANONICAL_CATALOG_518')"));
+          assert(controller.includes("? 'PRESENT' : null"));
+          const sourceVars=[{}, {SORIDRAW_CANONICAL_CATALOG_518:null}, {SORIDRAW_CANONICAL_CATALOG_518:''},{SORIDRAW_CANONICAL_CATALOG_518:'OFF'}, {SORIDRAW_CANONICAL_CATALOG_518:'1'}];
+          for (const vars of sourceVars) {
+            const source=Object.hasOwn(vars,'SORIDRAW_CANONICAL_CATALOG_518') ? 'PRESENT' : null;
+            const result=test('activate',source,[null,null,null]);
+            assert.equal(result.pass,vars===sourceVars[0]);
+          }
+          console.log('APP518_EMPTY_AND_NULL_SOURCE_PRESENT_FAIL_CLOSED_PASS');
           NODE

@@ -10,19 +10,25 @@ export function createSongFence({transaction, fingerprint, prepareLyricPatch, di
        !Number.isSafeInteger(g.epoch) || g.epoch<0 || g.allWritersVerified!==true) fail("FENCE_UNAVAILABLE");
   };
   const nextEpoch = g => { if(g.epoch>=Number.MAX_SAFE_INTEGER) fail("FENCE_EPOCH_EXHAUSTED"); return g.epoch+1; };
-  const beginPublication = async ({uid,sourceId:id,operationId:op,target}) => {
+  const beginPublication = async ({uid,sourceId:id,operationId:op,target,expectedEpoch}) => {
     identity(uid,id,op); if(!["private","public"].includes(target)) fail("FENCE_BAD_TARGET");
+    if(!Number.isSafeInteger(expectedEpoch)||expectedEpoch<0)fail("FENCE_BAD_PRECONDITION");
     return transaction(uid,id,async tx=>{
       const g=await tx.getGate(); gateCheck(g,uid,id);
       // Never replay an external write after a lost response. A trusted reconciler is required.
       if(g.pending) fail("FENCE_PUBLICATION_PENDING");
+      if(g.lastPublication?.operationId===op){
+        if(g.lastPublication.target!==target||g.lastPublication.expectedEpoch!==expectedEpoch)fail("FENCE_REPLAY_MISMATCH");
+        return {replayed:true,ack:g.lastPublication.ack};
+      }
+      if(g.epoch!==expectedEpoch)fail("FENCE_PUBLICATION_STALE");
       const epoch=nextEpoch(g);
-      tx.setGate({...g,epoch,pending:{operationId:op,target,epoch}});
-      return {uid,sourceId:id,operationId:op,target,epoch};
+      tx.setGate({...g,epoch,pending:{operationId:op,target,epoch,expectedEpoch}});
+      return {uid,sourceId:id,operationId:op,target,epoch,expectedEpoch};
     });
   };
   const settlePublication = async (ticket, proof) => {
-    const {uid,sourceId:id,operationId:op,target,epoch}=ticket;
+    const {uid,sourceId:id,operationId:op,target,epoch,expectedEpoch}=ticket;
     identity(uid,id,op);
     // The adapter supplies authenticated, definitive exact D1/projection completion or
     // proof that no mutation was attempted. A generic exception/timeout is not proof.
@@ -31,10 +37,12 @@ export function createSongFence({transaction, fingerprint, prepareLyricPatch, di
        !["committed","definitively-unsent"].includes(proof.outcome)) fail("FENCE_ACK_UNKNOWN");
     return transaction(uid,id,async tx=>{
       const g=await tx.getGate(); gateCheck(g,uid,id);
+      if(g.lastPublication?.operationId===op && g.lastPublication.target===target && g.lastPublication.expectedEpoch===expectedEpoch && g.lastPublication.ack.epoch===epoch && g.lastPublication.ack.outcome===proof.outcome) return g.lastPublication.ack;
       if(!g.pending || g.epoch!==epoch || g.pending.epoch!==epoch ||
-         g.pending.operationId!==op || g.pending.target!==target) fail("FENCE_STALE_TICKET");
-      tx.setGate({...g,pending:null,visibility:proof.outcome==="committed"?target:g.visibility});
-      return {uid,sourceId:id,operationId:op,epoch,outcome:proof.outcome};
+         g.pending.operationId!==op || g.pending.target!==target || g.pending.expectedEpoch!==expectedEpoch) fail("FENCE_STALE_TICKET");
+      const ack={uid,sourceId:id,operationId:op,epoch,outcome:proof.outcome};
+      tx.setGate({...g,pending:null,visibility:proof.outcome==="committed"?target:g.visibility,lastPublication:{operationId:op,target,expectedEpoch,ack}});
+      return ack;
     });
   };
   const saveLyrics = async ({uid,sourceId:id,operationId:op,expectedEpoch,expectedFingerprint,patch}) => {
@@ -71,12 +79,17 @@ export function createSongFence({transaction, fingerprint, prepareLyricPatch, di
       return {uid,sourceId:id,epoch:g.epoch};
     });
   };
-  return {beginPublication,settlePublication,saveLyrics,readPrivateEligibility};
+  const readPublicationEpoch=async ({uid,sourceId:id})=>{
+    if(!validId(uid)||!validId(id))fail("FENCE_BAD_ID");
+    return transaction(uid,id,async tx=>{const g=await tx.getGate();gateCheck(g,uid,id);if(g.pending)fail("FENCE_PUBLICATION_PENDING");return {uid,sourceId:id,epoch:g.epoch};});
+  };
+  return {beginPublication,settlePublication,saveLyrics,readPrivateEligibility,readPublicationEpoch};
 }
 
 export function createWorkerPublicationAdapter({fence, performExistingPublication}) {
   return async function guardedPublication(request) {
     const ticket=await fence.beginPublication(request);
+    if(ticket.replayed===true)return ticket.ack;
     // performExistingPublication must start AFTER admission (including canonical source read).
     // No automatic unlock on failure; no automatic retries.
     const proof=await performExistingPublication(ticket);

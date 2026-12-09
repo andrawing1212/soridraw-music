@@ -121,3 +121,23 @@ f=fixture();await f.start();await f.step();await f.step();f.set({failSmoke:true}
 await f.step();assert.equal((await f.state()).status,'RECOVERY_SMOKE_HOLD');const n=f.writes.length;
 await assert.rejects(f.step,/TERMINAL_STATE/);assert.equal(f.writes.length,n);
 console.log('APP511_CONTROLLER_FAILED_RECOVERY_SMOKE_HOLD=PASS');
+
+
+ // Existing exact-upload API contract: an inactive version may omit migration_tag,
+ // but may not introduce/change a tag or any other runtime setting.
+ {
+  const version=uid(801),newVersion=uid(802);
+  const alias={name:A,type:'durable_object_namespace',namespace_id:'same'};
+  const modules=[{name:'entry.mjs',sha256:sha('candidate')}];
+  const target={worker:N[0],activeVersion:version,candidateModules:modules,schedules:[],proposedBindings:[alias]};
+  const runtime={compatibility_date:'2026-08-28',compatibility_flags:[],usage_model:'standard'};
+  const baseline={version,bindings:[],runtime:{...runtime,migration_tag:'v4'}};
+  const observed={version:newVersion,bindings:[alias],runtime,modules,schedules:[]};
+  assert.match(verifyVersion511(target,baseline,observed,'OFF'),/^[a-f0-9]{64}$/);
+  assert.match(verifyVersion511(target,baseline,{...observed,runtime:{...runtime,migration_tag:'v4'}},'OFF'),/^[a-f0-9]{64}$/);
+  assert.throws(()=>verifyVersion511(target,baseline,{...observed,runtime:{...runtime,migration_tag:'v5'}},'OFF'),/STAGED_RUNTIME/);
+  assert.throws(()=>verifyVersion511(target,baseline,{...observed,runtime:{...runtime,usage_model:'other'}},'OFF'),/STAGED_RUNTIME/);
+  assert.throws(()=>verifyVersion511(target,{...baseline,runtime},{...observed,runtime:{...runtime,migration_tag:'v4'}},'OFF'),/STAGED_RUNTIME/);
+  assert.throws(()=>verifyVersion511(target,baseline,{...observed,runtime:{...runtime,compatibility_flags:['nodejs_compat']}},'OFF'),/STAGED_RUNTIME/);
+  console.log('APP511_CONTROLLER_INACTIVE_MIGRATION_TAG_COMPATIBILITY=PASS');
+ }

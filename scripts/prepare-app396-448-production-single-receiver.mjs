@@ -17,20 +17,21 @@ const SOURCES={
  'exploreLikeEnvironment416':'cf304e076836d7b377ffcbe52c574a5408d6885e',
 };
 const LOCK='c6e9e9089483ccfde31d33739c9228b50d3f8cce';
-const gitBlob=data=>createHash('sha1').update('blob '+data.length+'\\0').update(data).digest('hex');
+const gitBlob=data=>createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex');
 const sha256=data=>createHash('sha256').update(data).digest('hex');
 
 assert.equal(process.argv.length,4,'USAGE: node scripts/prepare-app396-448-production-single-receiver.mjs --out <new-temp-directory>');
 assert.equal(process.argv[2],'--out','OUTPUT_FLAG');
 const output=resolve(process.argv[3]);
-assert(output!==ROOT&&!output.startsWith(ROOT),'OUTSIDE_REPO_ONLY');
+const projectRoot=resolve(ROOT);
+assert(output!==projectRoot&&!output.startsWith(projectRoot+'/'),'OUTSIDE_REPO_ONLY');
 assert(!existsSync(output),'OUTPUT_MUST_NOT_EXIST');
 const lockBytes=readFileSync(join(FUNCTIONS,'package-lock.json'));
 assert.equal(gitBlob(lockBytes),LOCK,'FUNCTIONS_LOCK_DRIFT');
 const lock=JSON.parse(lockBytes.toString('utf8'));
 const version=p=>{
  const v=lock.packages?.['node_modules/'+p]?.version;
- assert.match(String(v||''),/^\\d+\\.\\d+\\.\\d+$/,'DEPENDENCY_'+p);
+ assert.match(String(v||''),/^\d+\.\d+\.\d+$/,'DEPENDENCY_'+p);
  return v;
 };
 assert.equal(version('typescript'),'5.9.3','TYPESCRIPT_PIN');
@@ -52,9 +53,9 @@ for(const [name,expected] of Object.entries(SOURCES)){
  compiled[name+'.js']=output.outputText;
 }
 const configSrc=readFileSync(join(FUNCTIONS,'src','exploreLikePublicConfig448.ts'),'utf8');
-assert.match(configSrc,/publicLikeWindowConfig448Production\\s*=\\s*makeCommonPublicLikeConfig448\\(\\)/);
-assert.match(configSrc,/STAGE416_ENVIRONMENTS\\.preview\\.timingPath/);
-assert.match(configSrc,/readLikeBatchTimingAt416\\(/);
+assert.match(configSrc,/publicLikeWindowConfig448Production\s*=\s*makeCommonPublicLikeConfig448\(\)/);
+assert.match(configSrc,/STAGE416_ENVIRONMENTS\.preview\.timingPath/);
+assert.match(configSrc,/readLikeBatchTimingAt416\(/);
 const entry=[
  "'use strict';",
  "const admin=require('firebase-admin');",
@@ -62,7 +63,7 @@ const entry=[
  "exports.publicLikeWindowConfig448Production=require('./exploreLikePublicConfig448').publicLikeWindowConfig448Production;",
  "if(typeof exports.publicLikeWindowConfig448Production!=='function'||Object.keys(exports).join(',')!=='publicLikeWindowConfig448Production')throw Error('APP448_EXACT_ONE_EXPORT_REQUIRED');",
  '',
-].join('\\n');
+].join('\n');
 const pkg={name:'soridraw-448-production-single-receiver',private:true,
  main:'lib/index.js',engines:{node:'22'},
  dependencies:{'firebase-admin':version('firebase-admin'),'firebase-functions':version('firebase-functions')}};
@@ -74,8 +75,8 @@ const manifest={schema:448,mode:'PREPARATION_ONLY',releaseAllowed:false,approval
 mkdirSync(join(output,'lib'),{recursive:true});
 for(const [n,s] of Object.entries(compiled))writeFileSync(join(output,'lib',n),s);
 writeFileSync(join(output,'lib','index.js'),entry);
-writeFileSync(join(output,'package.json'),JSON.stringify(pkg,null,2)+'\\n');
-writeFileSync(join(output,'app448-preparation-manifest.json'),JSON.stringify(manifest,null,2)+'\\n');
+writeFileSync(join(output,'package.json'),JSON.stringify(pkg,null,2)+'\n');
+writeFileSync(join(output,'app448-preparation-manifest.json'),JSON.stringify(manifest,null,2)+'\n');
 assert.deepEqual(Object.keys(pkg.dependencies).sort(),['firebase-admin','firebase-functions']);
 console.log('APP396_448_PRODUCTION_SINGLE_RECEIVER_SOURCE_ONLY=PASS');
 console.log('TARGET='+TARGET+'; PREPARATION_ONLY; RELEASE=HOLD; CLOUD_WRITES=0');

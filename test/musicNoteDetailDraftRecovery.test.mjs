@@ -458,3 +458,84 @@ test('private preflight occurs before AI spend and before durable sending receip
     aiPreflight < generation.indexOf('regenerateLyricsOnly('),
     'do not request paid AI work with stale private state');
 });
+
+
+test('linked manual lyric edit spends zero AI credits on public, offline, owner, source or request drift', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const fn = extractFunction(page, 'saveNoteLyricEdit');
+  const runScenario = async ({ status = 'private', authUid = 'owner', selectedId = 'song', request = 7, driftAfterRead = false, linked = true } = {}) => {
+    const editor = { source: { id: 'song' }, slot: 'korean', visible: { lang: 'ko', title: 'Title' },
+      initialText: 'old', key: 'korean:history', request: 7 };
+    const editRef = { current: editor };
+    const auth = { currentUser: { uid: authUid } };
+    const expenses = [];
+    const committed = [];
+    const statuses = [];
+    const exports = {};
+    let privateReads = 0;
+    const context = {
+      exports,
+      user: { uid: 'owner' },
+      auth,
+      noteLyricEditorRef: editRef,
+      noteLyricSelectedRef: { current: { id: selectedId } },
+      favoriteDetailOpenRequestRef: { current: request },
+      noteLyricBusyRef: { current: false },
+      isSelectedSongReadOnly: false,
+      isSyncEnabled: linked,
+      editedKoreanLyrics: 'new Korean text',
+      editedEnglishLyrics: '',
+      foreignTargetLanguage: 'English',
+      noteLanguageLabels: { en: { api: 'English' } },
+      getFavoriteDocumentId: song => song?.id || '',
+      buildMusicNoteLyricVersionPatch: (_source, slot, entry) => ({ [slot]: entry.text }),
+      noteLyricEntry: (lang, text, title) => ({ lang, text, title }),
+      readNoteLyricView: () => ({ entry: { lang: 'en', title: 'English title' } }),
+      buildLyricContentOnlyTranslationTarget: lang => lang,
+      translateLyrics: async (_text, lang) => { expenses.push(lang); return 'Translated text'; },
+      noteLyricRequest: promise => promise,
+      requireCurrentPrivateLyric: async (uid, sourceId) => {
+        privateReads++;
+        assert.equal(uid, 'owner');
+        assert.equal(sourceId, 'song');
+        if (status === 'offline') throw Error('offline');
+        if (status !== 'private') throw Error('music-note-private-state-unverified');
+        if (driftAfterRead) auth.currentUser.uid = 'other';
+      },
+      mergeMusicNoteDetailDraft: (a, b) => ({ ...a, ...b }),
+      commitNoteLyricPatch: async (...args) => committed.push(args),
+      setNoteLyricCursor: () => {},
+      setIsEditing: () => {},
+      setActiveEditSection: () => {},
+      setIsSyncEnabled: () => {},
+      setIsTranslating: () => {},
+      showFavoriteToast: message => statuses.push(message),
+      cancelModalEditing: () => {},
+      console: { error: () => {} },
+      Error, String, Object,
+    };
+    runInNewContext(transpile(fn + '\nexports.save = saveNoteLyricEdit;'), context);
+    await exports.save();
+    return { expenses, committed, statuses, privateReads };
+  };
+  const success = await runScenario();
+  assert.equal(success.privateReads, 1);
+  assert.equal(success.expenses.length, 1, 'verified private edit may request linked translation');
+  assert.equal(success.committed.length, 1, 'verified private edit still saves');
+
+  for (const [name, options] of [
+    ['public transition', {status:'public'}],
+    ['network offline', {status:'offline'}],
+    ['auth drift', {authUid:'other'}],
+    ['source switch', {selectedId:'another-song'}],
+    ['request switch', {request:8}],
+    ['auth changed while reading', {driftAfterRead:true}],
+  ]) {
+    const attempt = await runScenario(options);
+    assert.equal(attempt.expenses.length, 0, name + ': AI must not start');
+    assert.equal(attempt.committed.length, 0, name + ': draft must not be committed');
+  }
+  const unlinked = await runScenario({linked:false});
+  assert.equal(unlinked.expenses.length, 0, 'manual unlinked edit must stay free');
+  assert.equal(unlinked.committed.length, 1, 'manual unlinked edit must keep existing save path');
+});

@@ -1,3 +1,5 @@
+import { MUSIC_NOTE_FENCE_ENABLED, savePrivateMusicNoteFence } from './services/musicNoteFenceCandidate';
+import type { MusicNoteFenceAttempt } from './lib/musicNoteGuardedDraft';
 import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
@@ -12872,7 +12874,7 @@ const toggleCycleVariantSelection = (
     };
   }, [user?.uid]);
 
-  const updateFavorite = async (id: string, updates: Partial<any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>) => {
+  const updateFavorite = async (id: string, updates: Partial<any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>, fenceAttempt?:MusicNoteFenceAttempt) => {
     const safeFavoriteDocumentId = String(id || '').trim();
     const source = sourceForTitleEdit && user?.uid && auth.currentUser?.uid===user.uid
       && String(sourceForTitleEdit.firestoreId || sourceForTitleEdit.id || '').trim()===safeFavoriteDocumentId
@@ -13021,7 +13023,15 @@ const toggleCycleVariantSelection = (
       const favoriteRef = doc(db,'favorites',id);
       // A new lyric version must not overwrite a version saved by another device.
       // Only this explicit lyric action uses an exact-document transaction.
-      const writeFavorite = lyricExpectedFingerprint !== undefined
+      const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED
+        ? async () => {
+          if(!user?.uid||auth.currentUser?.uid!==user.uid||!fenceAttempt)throw Error('music-note-fence-unavailable');
+          const committed=await savePrivateMusicNoteFence(user,id,lyricExpectedFingerprint,updates,fenceAttempt);
+          sanitizedUpdates=sanitizeForFirestore(committed);
+          favoriteUpdatedAtMs=committed.updatedAtMs;
+          Object.assign(syncItem,sanitizedUpdates);
+        }
+        : lyricExpectedFingerprint !== undefined
         ? () => runTransaction(db,async transaction=>{
           const snapshot=await transaction.get(favoriteRef);
           if(!snapshot.exists()) throw new Error('music-note-lyric-target-missing');

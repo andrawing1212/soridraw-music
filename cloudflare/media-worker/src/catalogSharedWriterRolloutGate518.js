@@ -122,8 +122,10 @@ export const assessLegacyMediaMutation518=({
   return deny('HOLD_NOT_A_MEDIA_MUTATION');
  if(!Array.isArray(liveCanonicalFlags)||liveCanonicalFlags.length!==3)
   return deny('HOLD_ALL_THREE_LIVE_FLAGS_REQUIRED');
+ // A present canonical flag must block legacy releases even if its value
+ // is the empty string. Only actual absence (null/undefined) is safe.
  const flags=[sourceCanonicalFlag,...liveCanonicalFlags];
- if(flags.some(f=>f!==null&&f!==undefined&&f!==''))
+ if(flags.some(f=>f!==null&&f!==undefined))
   return deny('HOLD_CANONICAL_518_USE_FENCED_RELEASE_CONTROLLER');
  return {code:'LEGACY_MEDIA_MUTATION_BEFORE_CANONICAL_ONLY',pass:true,
   canEnableCanonical:false};

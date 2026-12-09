@@ -20,11 +20,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "fdb0c255e916fa1160c2b557a293ce0a1aea4936"
-          test "$(git rev-parse HEAD^{tree})" != ""
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/note1681-fdb0c255-build.yml"
-          test "$(git rev-parse HEAD^1^1)" = "88cd332acb2535fbe52c057352d4ce916c5b7f80"
-          test "$(git rev-parse HEAD^1^2)" = "ab4fdc07e706720432a88a065368d68d41a0ffae"
+          CANDIDATE=fdb0c255e916fa1160c2b557a293ce0a1aea4936
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          test "$(git diff --name-only "$CANDIDATE" HEAD)" = ".github/workflows/note1681-fdb0c255-build.yml"
+          test "$(git rev-parse "$CANDIDATE^1")" = "88cd332acb2535fbe52c057352d4ce916c5b7f80"
+          test "$(git rev-parse "$CANDIDATE^2")" = "ab4fdc07e706720432a88a065368d68d41a0ffae"
           grep -F "const isMusicNoteEmbedded = window.location.pathname === '/studio' || Boolean(studioWorkspaceHeroHost);" src/pages/FavoritesPage.tsx
           echo NOTE1681_EXACT_CANDIDATE_AND_MAIN_LOADING_PRESERVED_PASS
       - name: Setup Node

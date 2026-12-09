@@ -76,10 +76,10 @@ jobs:
                   width,http:status,path:state.path,rootChildren:state.rootChildren,h1:state.h1,
                   textLength:state.text.length,textExcerpt:state.text.slice(0,380),
                   navigationGateNotice:state.text.includes('라이브러리 기능이 현재 꺼져 있습니다'),
-                  libraryMentioned:state.text.includes('라이브러리'),
+                  libraryMentioned:state.text.includes('Suno Library'),
                   deniedHosts:[...new Set(blocked)].sort(),pageErrors:errors
                 };
-                rec.result=status===200 && rec.rootChildren>0 && !rec.navigationGateNotice && rec.libraryMentioned
+                rec.result=status===200 && rec.rootChildren>0 && !rec.navigationGateNotice && rec.libraryMentioned && rec.h1.includes('Suno Library') && rec.pageErrors.length===0
                   ?'OFFLINE_LIBRARY_ROUTE_PASS':'OFFLINE_LIBRARY_ROUTE_UNVERIFIED';
                 records.push(rec);console.log('OFFLINE_LIBRARY_UI',JSON.stringify(rec));
                 await page.close();

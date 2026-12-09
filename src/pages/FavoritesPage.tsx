@@ -4660,7 +4660,8 @@ updates: draft.updates,
   const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
     const total = view.entries.length;
-    const canAddForeignLanguage = !isSelectedSongReadOnly && slot === 'english' && view.current.lang !== 'ko' && Boolean(view.current.text.trim());
+    const currentLyric = musicNoteLyricSlots(selectedSong)[slot];
+    const canAddForeignLanguage = !isSelectedSongReadOnly && slot === 'english' && currentLyric.lang !== 'ko' && Boolean(currentLyric.text.trim());
     if (total < 2 && !canAddForeignLanguage) return null;
     return (
       <div className="soridraw-lyric-history-controls mb-3 flex flex-wrap items-center gap-2">

@@ -7,7 +7,9 @@ import { realtimeDb } from '../firebase';
 // mutation. It never carries a whole profile/list and never triggers D1 itself.
 export const EXPLORE_FOLLOW_SYNC_EVENT_377 = 'soridraw:explore-follow-sync-377';
 const EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377 = 10 * 60_000;
-const EXPLORE_FOLLOW_DEVICE_KEY_377 = 'soridraw_explore_follow_device_377';
+// Each live page instance needs its own signal origin. Both localStorage
+// and sessionStorage can be shared or cloned by a duplicated browser tab;
+// never restore an origin ID from either. The RTDB wire field stays unchanged.
 
 export type ExploreFollowSyncSignal377 = {
   version: number;
@@ -19,18 +21,17 @@ export type ExploreFollowSyncSignal377 = {
   targetFollowerCount: number;
 };
 
-const getFollowDeviceId377 = (): string => {
+const followPageOriginId377 = (() => {
   if (typeof window === 'undefined') return 'server';
   try {
-    const existing = String(window.localStorage.getItem(EXPLORE_FOLLOW_DEVICE_KEY_377) || '').trim();
-    if (existing) return existing;
-    const next = `follow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-    window.localStorage.setItem(EXPLORE_FOLLOW_DEVICE_KEY_377, next);
-    return next;
+    if (typeof window.crypto?.randomUUID === 'function')
+      return `follow_${window.crypto.randomUUID()}`;
   } catch {
-    return `follow_mem_${Math.random().toString(36).slice(2, 10)}`;
+    // WebView crypto restrictions still need a stable origin per page.
   }
-};
+  return `follow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+})();
+const getFollowDeviceId377 = (): string => followPageOriginId377;
 
 const normalizeCount377 = (value: unknown) => {
   const parsed = Number(value ?? 0);

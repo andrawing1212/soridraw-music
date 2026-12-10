@@ -148,7 +148,7 @@ test('issuer adapter sends exact existing Worker HMAC and accepts only durable r
  const verifier=createFenceHmac({subtle:webcrypto.subtle,secret:options.SORIDRAW_NOTE_FENCE_ISSUER_P0_HMAC_SECRET,
   audience:options.SORIDRAW_NOTE_FENCE_ISSUER_P0_AUDIENCE,now});
  let sent=0;
- const makePort=fetchImpl=>createPublicationFenceIssuerTransport103(options,{fetchImpl,subtle:webcrypto.subtle,now});
+ const makePort=(fetchImpl,extra={})=>createPublicationFenceIssuerTransport103(options,{fetchImpl,subtle:webcrypto.subtle,now,...extra});
  const signedTicket={...ticket,expectedEpoch:1};
  const client=makePort(async(url,request)=>{
   sent++;
@@ -159,18 +159,50 @@ test('issuer adapter sends exact existing Worker HMAC and accepts only durable r
   assert.equal(request.headers['content-type'],'application/json');
   assert.deepEqual(await verifier.verify(request.headers.authorization,request.body,'soridraw-note-song-fence-v1'),{role:'publication-writer'});
   assert.deepEqual(JSON.parse(request.body),{action:'settle',ticket:signedTicket,proof});
-  return {ok:true,headers:{get:()=>null},text:async()=>JSON.stringify(proof)};
+  return new Response(JSON.stringify(proof),{status:200,headers:{'content-type':'application/json'}});
  });
  assert.deepEqual(await client.settlePublication(signedTicket,proof),proof);
  assert.equal(sent,1);
  for(const returned of [{...proof,epoch:3},{...proof,outcome:'pending'}]){
-  const invalid=makePort(async()=>({ok:true,headers:{get:()=>null},text:async()=>JSON.stringify(returned)}));
+  const invalid=makePort(async()=>new Response(JSON.stringify(returned),{status:200}));
   await assert.rejects(invalid.settlePublication(signedTicket,proof),/FENCE_ACK_UNKNOWN/);
  }
- const unavailable=makePort(async()=>({ok:false}));
+ const unavailable=makePort(async()=>new Response('{}',{status:503}));
  await assert.rejects(unavailable.settlePublication(signedTicket,proof),/FENCE_ACK_UNKNOWN/);
- const oversized=makePort(async()=>({ok:true,headers:{get:()=>String(65536)},text:async()=>JSON.stringify(proof)}));
+ const oversized=makePort(async()=>new Response(JSON.stringify(proof),{status:200,headers:{'content-length':'65536'}}));
  await assert.rejects(oversized.settlePublication(signedTicket,proof),/FENCE_ACK_UNKNOWN/);
+});
+test('chunked oversized issuer reply is cancelled without buffering the full response',async()=>{
+ const opts=issuerEnv();
+ const t={...ticket,expectedEpoch:1};
+ let pulls=0,cancelled=false;
+ const stream=new ReadableStream({
+  pull(controller){pulls++;controller.enqueue(new Uint8Array(3072));},
+  cancel(){cancelled=true;},
+ });
+ const port=createPublicationFenceIssuerTransport103(opts,{
+  fetchImpl:async()=>new Response(stream,{status:200}),
+  subtle:webcrypto.subtle,now:()=>1800000000000});
+ await assert.rejects(port.settlePublication(t,proof),/FENCE_ACK_UNKNOWN/);
+ assert.equal(cancelled,true,'remote body stream must be cancelled on byte limit');
+ assert.ok(pulls<8,'remote producer should not be fully drained');
+});
+test('malformed reply length or 5 second max timeout cannot be treated as ACK',async()=>{
+ const opts=issuerEnv();
+ const t={...ticket,expectedEpoch:1};
+ const malformed=createPublicationFenceIssuerTransport103(opts,{
+  fetchImpl:async()=>new Response(JSON.stringify(proof),{headers:{'content-length':'not-a-number'}}),
+  subtle:webcrypto.subtle,now:()=>1800000000000});
+ await assert.rejects(malformed.settlePublication(t,proof),/FENCE_ACK_UNKNOWN/);
+ let aborted=false;
+ const stalled=createPublicationFenceIssuerTransport103(opts,{
+  fetchImpl:async(_url,req)=>new Promise((_resolve,reject)=>{
+   req.signal.addEventListener('abort',()=>{aborted=true;reject(Error('TEST_ABORT'))},{once:true});
+  }),
+  subtle:webcrypto.subtle,now:()=>1800000000000,timeoutMs:20,
+ });
+ await assert.rejects(stalled.settlePublication(t,proof));
+ assert.equal(aborted,true,'the issuer request must be aborted on timeout');
 });
 test('patch exactly existing archived route and preserve original source in memory',()=>{
  const original=readFileSync(RECOVERY_ARCHIVE_103,'utf8');

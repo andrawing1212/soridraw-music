@@ -4,8 +4,14 @@
  * NOT installed in a live Worker or Functions export. An authorized server-side
  * caller must supply a trusted canonical receipt reader; raw browser writes,
  * optimistic hearts, and unverified producer ACKs must never reach the sinks.
- * The sinks are existing idempotent delivery paths (like changed-track signal,
- * follow 667 profile-pair signal), NOT additional canonical/D1 writers.
+ * Delivery ports are only contracts for future trusted adapters, NOT wired
+ * existing sinks or additional canonical/D1 writers. Existing 416 publication
+ * returns a window-level {status,windowId,count,signalChanged}, NOT a
+ * per-operation actor/track/commitId receipt. Existing 669/667 returns a
+ * signed follow-pair {commitId,actor,target,...}, NOT this exact durable ACK.
+ * NEVER convert either response by simply echoing input fields or setting
+ * durable:true; a trusted adapter must prove the full persistent identity
+ * from its own canonical authority and sink before this can be enabled.
  */
 
 const UID = /^[A-Za-z0-9_-]{1,128}$/;

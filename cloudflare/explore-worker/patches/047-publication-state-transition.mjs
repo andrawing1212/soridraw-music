@@ -251,6 +251,12 @@ async function handleVisibility047(request, env, cors, trackId) {
   if (String(row.source_type || '') !== 'music_note') {
     return await handleVisibilityR2CoreLegacy017(request, env, cors, trackId);
   }
+  // The 047 replacement must retain the 016/021 candidate guard when present.
+  if (typeof runMusicNotePublicationFenceP0 === 'function') {
+    return await runMusicNotePublicationFenceP0(env, authContext.uid, row.source_id,
+      body.isPublic === true ? 'public' : 'private',
+      () => handleMusicNoteVisibility047(request, env, cors, authContext, body, row));
+  }
   return await handleMusicNoteVisibility047(request, env, cors, authContext, body, row);
 }
 

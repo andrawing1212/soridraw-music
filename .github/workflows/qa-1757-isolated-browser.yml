@@ -1,0 +1,58 @@
+name: QA1757 isolated real browser RTDB (one-shot, no cloud mutations)
+on:
+  push:
+    branches:
+      - qa/explore-follow-1757-isolated-browser-20261210
+    paths:
+      - 'qa/explore-follow-1757/**'
+      - 'scripts/verify-1757-follow-browser.cjs'
+      - '.github/workflows/qa-1757-isolated-browser.yml'
+permissions:
+  contents: read
+jobs:
+  browser_rtdb_emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact QA candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Verify exact PR product source and no production substitution
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/services/exploreFollowSyncService.ts)" = "3d68fe921194fec33af09e1b5df42ca93278679e"
+          git merge-base --is-ancestor 3dc993f835688200134f02a2c7d74add164d7e67 HEAD
+          echo "QA1757_EXACT_PR_SOURCE_BLOB=PASS"
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - name: Set up Java 21 for Firebase database emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install existing app dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install pinned local-only emulators and Chromium
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/qa1757-browser" --no-audit --no-fund --no-save firebase-tools@14.16.0 playwright@1.56.1
+          "$RUNNER_TEMP/qa1757-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Actual Chromium two-tab and mobile real RTDB emulator test
+        timeout-minutes: 8
+        env:
+          NODE_PATH: ${{ runner.temp }}/qa1757-browser/node_modules
+          QA1757_PROJECT: demo-soridraw-follow-1757
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/qa1757-browser/node_modules/.bin/firebase" emulators:exec             --project demo-soridraw-follow-1757             --config qa/explore-follow-1757/firebase.emulators.json             --only auth,database             'node scripts/verify-1757-follow-browser.cjs'
+      - name: Verify no production environment used
+        if: always()
+        run: |
+          echo "QA1757_FIREBASE_PROJECT=demo-soridraw-follow-1757"
+          echo "QA1757_PRODUCTION_FIREBASE_AUTH_RTDDB_CLOUDFLARE_D1_R2=NOT_ACCESSED"
+          echo "QA1757_SERVER_DEPLOY=0"

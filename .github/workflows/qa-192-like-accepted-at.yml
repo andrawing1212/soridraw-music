@@ -1,0 +1,40 @@
+name: QA192 isolated public-like monotonic accepted-at (one-shot)
+on:
+  push:
+    branches: [qa/explore-public-like-monotonic-192-20261210]
+    paths: ['.github/workflows/qa-192-like-accepted-at.yml']
+permissions:
+  contents: read
+jobs:
+  source_test_build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - name: Exact PR product+regression source; no server deploy
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = f93bb7fedae577fda349109fa59e3dc0694d681b
+          test "$(git hash-object scripts/verify-192-public-like-monotonic-accepted-at.mjs)" = ddb4dc02328a38ae39c33583fe7629f573527a75
+          git merge-base --is-ancestor 861e925e6e4ec802258a2a6c101ab2c1d93e1562 HEAD
+          echo QA192_EXACT_PRODUCT_AND_TEST_SOURCE=PASS
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Exact TypeScript service behavior with mocked RTDB
+        run: node scripts/verify-192-public-like-monotonic-accepted-at.mjs
+      - name: Full TypeScript
+        run: npx tsc --noEmit
+      - name: Full Vite build
+        run: npm run build
+      - name: Explicit offline production protection
+        if: always()
+        run: |
+          echo QA192_ONLY_GITHUB_RUNNER=TRUE
+          echo QA192_NO_LIVE_FIREBASE_CLOUDFLARE_D1_R2_OR_HOSTING_MUTATIONS=TRUE

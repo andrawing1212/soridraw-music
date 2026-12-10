@@ -15,5 +15,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: |
+          git fetch --no-tags origin 878e6091348a8916a7fdcad077dabb09413f2a79
+          git checkout --detach 878e6091348a8916a7fdcad077dabb09413f2a79
+          test "$(git rev-parse HEAD)" = "878e6091348a8916a7fdcad077dabb09413f2a79"
       - run: node --check cloudflare/explore-worker/runtime/publication-projection-recovery-103.mjs
-      - run: node --test scripts/verify-note-recovery-receipt-p0.mjs
+      - run: node --check cloudflare/explore-worker/runtime/publication-recovery-client-103.mjs
+      - run: node --test scripts/verify-note-terminal-receipt-p0.mjs

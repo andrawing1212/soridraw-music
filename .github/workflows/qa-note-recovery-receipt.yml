@@ -35,6 +35,14 @@ jobs:
           node scripts/build-note-103-do-candidate.mjs --emit
           node --check cloudflare/explore-worker/canonical/preview-entry.103-candidate.js
 
+      - name: Exact Cloudflare 1764 and Firebase 1763 full signed proof chain
+        run: |
+          git fetch --no-tags --depth=1 origin 8e22d59cd983ab9d5c6fe2850f8e8390624ca8d8
+          test "$(git rev-parse FETCH_HEAD)" = "8e22d59cd983ab9d5c6fe2850f8e8390624ca8d8"
+          for file in functions/src/musicNoteCanonicalEvidenceReadClientP0.ts functions/src/musicNoteCanonicalEvidenceVerifierP0.ts functions/src/musicNotePublicationIssuerP0.ts; do
+            git show "8e22d59cd983ab9d5c6fe2850f8e8390624ca8d8:$file" > "$file"
+          done
+          node --experimental-strip-types scripts/qa-note-103-cloudflare-firebase-full-chain.mjs
       - name: Cross-candidate HMAC transport to Firebase durable issuer (QA only)
         run: |
           git fetch --no-tags --depth=1 origin d64f4665ca2242f6cf156e2dbb63912a3940b036

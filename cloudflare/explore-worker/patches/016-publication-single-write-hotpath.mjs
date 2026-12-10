@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createFenceHmac, createWorkerFenceRpcPort, createMusicNotePublicationFencePortP0 } from '../runtime/music-note-publication-fence-p0.mjs';
+import { verifyMusicNoteProjectionProofP0, createMusicNoteProjectionReceiptReaderP0 } from '../runtime/music-note-projection-proof-p0.mjs';
 
 const remoteDir = process.env.SORIDRAW_REMOTE_WORKER_DIR;
 if (!remoteDir) throw new Error('SORIDRAW_REMOTE_WORKER_DIR is required.');
@@ -558,7 +559,7 @@ async function runMusicNotePublicationFenceP0(env, uid, sourceId, target, perfor
     audience: env.MUSIC_NOTE_FENCE_AUDIENCE, endpoint: env.MUSIC_NOTE_FENCE_ENDPOINT,
     fetchImpl: fetch,
     // This provider must be a trusted server-side reader, not a response-derived proof.
-    readVerifiedProjectionReceipt: env.MUSIC_NOTE_PUBLICATION_FENCE_P0?.readVerifiedProjectionReceipt?.bind(env.MUSIC_NOTE_PUBLICATION_FENCE_P0)
+    readVerifiedProjectionReceipt: env.MUSIC_NOTE_PUBLICATION_FENCE_P0?.readTrustedEvidence?.bind(env.MUSIC_NOTE_PUBLICATION_FENCE_P0)
   });
   if (!port || typeof port.beginPublication !== 'function' ||
       typeof port.settlePublication !== 'function' ||
@@ -609,6 +610,8 @@ function handlePublicationR2Core016(request, env, cors) {
 }
 
 const helperSource = [
+  verifyMusicNoteProjectionProofP0,
+  createMusicNoteProjectionReceiptReaderP0,
   createFenceHmac,
   createWorkerFenceRpcPort,
   createMusicNotePublicationFencePortP0,

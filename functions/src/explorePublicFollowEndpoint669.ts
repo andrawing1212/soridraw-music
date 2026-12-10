@@ -12,6 +12,7 @@ import type {Auth} from 'firebase-admin/auth';
 import type {Firestore} from 'firebase-admin/firestore';
 import type {Database} from 'firebase-admin/database';
 import {publishPublicFollowPair667} from './explorePublicFollowSignal667';
+import {assertExistingFollowPair667P0} from './exploreSocialReceiverContractP0';
 const UNVERIFIED_GENERATION='0'.repeat(32);
 const UID=/^[A-Za-z0-9_-]{1,128}$/;
 type MinimalAuth669=Pick<Auth,'getUser'>;
@@ -92,8 +93,11 @@ export const createPublicFollowHttp669=({
    target:{...parsed.target,generation:target},
   });
   const verifiedSignature=createHmac('sha256',key).update(verifiedRaw).digest('hex');
+  // Existing authenticated publisher runs exactly ONCE. Validate the
+  // original 667 pair receipt; never manufacture a per-operation durable ACK.
   const result=await publishPublicFollowPair667(
    database,verifiedRaw,verifiedSignature,key,clock);
+  assertExistingFollowPair667P0(parsed,result);
   res.status(200).json({ok:true,...result});
  }catch{
   // Never ACK a partial RTDB pair write. Durable owner replay must retry.

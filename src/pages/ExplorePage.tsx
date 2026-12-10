@@ -61,6 +61,7 @@ import {
 import { getExplorePublicProfileFirstView, revalidateExplorePublicProfileFirstView335, patchExplorePublicProfileFirstViewProfile, patchExplorePublicProfileFirstViewTrack, upsertExplorePublicProfileFirstViewTrack, removeExplorePublicProfileFirstViewTrack, rememberExplorePublicProfileFirstViewProfile } from '../services/exploreProfileFirstViewService';
 import {
   fetchExplorePublicLikeCards192,
+  fetchExplorePublicLikeManifestMatches416,
   subscribeExplorePublicLikeInvalidation192,
   type ExplorePublicLikeSignalRow192,
 } from '../services/explorePublicLikeSyncService';
@@ -2319,7 +2320,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       publicLikeRefreshTimerRef192.current = window.setTimeout(async () => {
         publicLikeRefreshTimerRef192.current = null;
         if (cancelled) return;
-        const pending = [...publicLikePendingRowsRef192.current.values()];
+        const pending = [...publicLikePendingRowsRef192.current.values()].slice(0, 50);
         if (!pending.length) return;
 
         const ids = pending.map((row) => row.trackId);
@@ -2333,7 +2334,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             const card = cardById.get(row.trackId);
             // The invalidation is sent when W1 is accepted. Only an R2 card
             // written at/after that signal can be trusted as the new public count.
-            if (!card || card.updatedAt < row.at) continue;
+            if (!card || (row.settledAfterProjection416 !== true && card.updatedAt < row.at)) continue;
             if (publicLikePendingRowsRef192.current.get(row.trackId) !== row) continue;
             settled.set(row.trackId, card.likeCount);
             patchSoridrawCuratedPublishedLikeCount523(row.trackId, card.likeCount, card.updatedAt);
@@ -2364,7 +2365,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
         // Bounded retry only while an actual changed-track signal is unresolved.
         // No idle timer and no D1 read are introduced.
-        for (const [trackId] of publicLikePendingRowsRef192.current) {
+        for (const row of pending) {
+          const { trackId } = row;
+          if (publicLikePendingRowsRef192.current.get(trackId) !== row) continue;
           const attempts = (publicLikeRefreshAttemptsRef192.current.get(trackId) || 0) + 1;
           if (attempts >= 4) {
             publicLikePendingRowsRef192.current.delete(trackId);
@@ -2374,16 +2377,18 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           }
         }
         if (!cancelled && publicLikePendingRowsRef192.current.size) {
-          scheduleRefresh192(5_000);
+          const unresolvedThisBatch = pending.some(row =>
+            publicLikePendingRowsRef192.current.get(row.trackId) === row);
+          scheduleRefresh192(unresolvedThisBatch ? 5_000 : 0);
         }
       }, Math.max(0, delayMs));
     };
 
-    const unsubscribe = subscribeExplorePublicLikeInvalidation192((signal) => {
-      if (cancelled) return;
+    const queueRelevantRows192 = (rows: ExplorePublicLikeSignalRow192[]): boolean => {
+      if (cancelled) return false;
       const visible = publicLikeVisibleTracksRef192.current;
       let relevant = false;
-      for (const row of signal.rows) {
+      for (const row of rows) {
         if (!visible.has(row.trackId)) continue;
         relevant = true;
         const previous = publicLikePendingRowsRef192.current.get(row.trackId);
@@ -2392,11 +2397,51 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           publicLikeRefreshAttemptsRef192.current.set(row.trackId, 0);
         }
       }
-      if (!relevant) return;
+      return relevant;
+    };
 
-      // Worker192 settles the already 30-second-batched W1 queue five seconds
-      // after acceptance. Wait slightly longer, then read only the changed R2 cards.
-      const firstDelay = Math.max(0, signal.at + 7_000 - Date.now());
+    const unsubscribe = subscribeExplorePublicLikeInvalidation192((signal) => {
+      if (cancelled) return;
+
+      // Stage416 large windows keep only 256 compatibility rows in RTDB.
+      // Resolve the exact overflow against this screen's already-visible IDs
+      // through one edge-cached manifest intersection. No Feed/D1/account scan.
+      if (signal.manifest416) {
+        const visibleIds = [...publicLikeVisibleTracksRef192.current.keys()];
+        const resolveManifest416 = (attempt: number) => {
+          void fetchExplorePublicLikeManifestMatches416(signal.manifest416!, visibleIds)
+            .then((manifestRows) => {
+              if (cancelled) return;
+              const merged = new Map<string, ExplorePublicLikeSignalRow192>();
+              for (const row of [...signal.rows, ...manifestRows]) {
+                const prior = merged.get(row.trackId);
+                if (!prior || row.at >= prior.at) merged.set(row.trackId, row);
+              }
+              if (queueRelevantRows192([...merged.values()])) scheduleRefresh192(0);
+            })
+            .catch((reason) => {
+              console.warn('[416] Public like overflow manifest deferred:', reason);
+              if (cancelled) return;
+              if (queueRelevantRows192(signal.rows)) scheduleRefresh192(0);
+              // Signal-driven only: no idle polling. A transient edge/R2 miss
+              // gets the same bounded four-attempt recovery as changed cards.
+              if (attempt < 3) {
+                window.setTimeout(() => {
+                  if (!cancelled) resolveManifest416(attempt + 1);
+                }, 5_000);
+              }
+            });
+        };
+        resolveManifest416(0);
+        return;
+      }
+
+      if (!queueRelevantRows192(signal.rows)) return;
+      // Legacy 192 invalidation is emitted before the changed R2 card settles,
+      // so retain its existing small delay. Stage416 server release is emitted
+      // only AFTER R2 projection, therefore it can read the changed card now.
+      const firstDelay = signal.settledAfterProjection416 === true
+        ? 0 : Math.max(0, signal.at + 7_000 - Date.now());
       scheduleRefresh192(firstDelay);
     });
 

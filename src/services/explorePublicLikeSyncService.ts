@@ -95,7 +95,12 @@ export const mergeExplorePublicLikeSignal192 = (
   for (const row of previous?.rows || []) {
     if (row.at >= cutoff) byTrack.set(row.trackId, row);
   }
-  for (const row of incoming) byTrack.set(row.trackId, row);
+  // Late W1/RTDB retries must not replace a newer accepted-at boundary for
+  // the same track. Keep the existing count invalidation token monotonic.
+  for (const row of incoming) {
+    const retained = byTrack.get(row.trackId);
+    if (!retained || row.at >= retained.at) byTrack.set(row.trackId, row);
+  }
 
   const rows = [...byTrack.values()]
     .sort((a, b) => b.at - a.at || a.trackId.localeCompare(b.trackId))

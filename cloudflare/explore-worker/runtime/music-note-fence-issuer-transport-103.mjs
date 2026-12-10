@@ -41,7 +41,7 @@ export function createPublicationFenceIssuerTransport103(env,{
         });
         if(!response?.ok) throw Error('FENCE_ACK_UNKNOWN');
         const header=response.headers?.get?.('content-length');
-        if(header!=null && (!/^\\d+$/.test(header)||Number(header)>MAX_REPLY))
+        if(header!=null && (!/^\d+$/.test(header)||Number(header)>MAX_REPLY))
           throw Error('FENCE_ACK_UNKNOWN');
         // Do not call response.text(): chunked/length-less bodies must be
         // bounded BEFORE allocation, not only checked after materialization.

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createFenceHmac, createWorkerFenceRpcPort, createMusicNotePublicationFencePortP0 } from '../runtime/music-note-publication-fence-p0.mjs';
 
 const remoteDir = process.env.SORIDRAW_REMOTE_WORKER_DIR;
 if (!remoteDir) throw new Error('SORIDRAW_REMOTE_WORKER_DIR is required.');
@@ -552,7 +553,13 @@ async function runMusicNotePublicationFenceP0(env, uid, sourceId, target, perfor
   // Hard OFF until every writer and the signed receipt provider are verified.
   const enabled = false;
   if (!enabled) return await perform();
-  const port = env.MUSIC_NOTE_PUBLICATION_FENCE_P0;
+  const port = createMusicNotePublicationFencePortP0({
+    subtle: crypto.subtle, secret: env.MUSIC_NOTE_FENCE_SECRET,
+    audience: env.MUSIC_NOTE_FENCE_AUDIENCE, endpoint: env.MUSIC_NOTE_FENCE_ENDPOINT,
+    fetchImpl: fetch,
+    // This provider must be a trusted server-side reader, not a response-derived proof.
+    readVerifiedProjectionReceipt: env.MUSIC_NOTE_PUBLICATION_FENCE_P0?.readVerifiedProjectionReceipt?.bind(env.MUSIC_NOTE_PUBLICATION_FENCE_P0)
+  });
   if (!port || typeof port.beginPublication !== 'function' ||
       typeof port.settlePublication !== 'function' ||
       typeof port.readVerifiedProjectionReceipt !== 'function' ||
@@ -602,6 +609,9 @@ function handlePublicationR2Core016(request, env, cors) {
 }
 
 const helperSource = [
+  createFenceHmac,
+  createWorkerFenceRpcPort,
+  createMusicNotePublicationFencePortP0,
   runMusicNotePublicationFenceP0,
   publicationBool016,
   publicationText016,
@@ -615,7 +625,7 @@ const helperSource = [
   shareBundleTags016,
 ].map((fn) => fn.toString()).join('\n\n');
 const wrapperSource = handlePublicationR2Core016.toString().replace('handlePublicationR2Core016', 'handlePublicationR2Core');
-const replacementPublication = `// ${marker}\n${helperSource}\n\n${wrapperSource}\n\n${legacyPublication}`;
+const replacementPublication = `// ${marker}\nconst DOMAIN='soridraw-note-song-fence-v1';\nconst MAX_BODY=256000;\nconst encoder=new TextEncoder();\nconst hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');\nconst validAudience=a=>typeof a==='string'&&/^[a-zA-Z0-9._-]{1,100}$/.test(a);\n${helperSource}\n\n${wrapperSource}\n\n${legacyPublication}`;
 replaceFunction('handlePublicationR2Core', replacementPublication);
 
 replaceFunction('syncExploreFeedR2Publication012', syncExploreFeedR2Publication016.toString().replace('syncExploreFeedR2Publication016', 'syncExploreFeedR2Publication012'));

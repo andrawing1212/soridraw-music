@@ -42,6 +42,9 @@ jobs:
           for file in functions/src/musicNoteCanonicalEvidenceReadClientP0.ts functions/src/musicNoteCanonicalEvidenceVerifierP0.ts functions/src/musicNotePublicationIssuerP0.ts; do
             git show "8e22d59cd983ab9d5c6fe2850f8e8390624ca8d8:$file" > "$file"
           done
+          git fetch --no-tags --depth=1 origin 6358c4dcd3687a88e9cb4cbd8aaab228dd11e8d1
+          test "$(git rev-parse FETCH_HEAD)" = "6358c4dcd3687a88e9cb4cbd8aaab228dd11e8d1"
+          git show 6358c4dcd3687a88e9cb4cbd8aaab228dd11e8d1:scripts/qa-note-103-cloudflare-firebase-full-chain.mjs > scripts/qa-note-103-cloudflare-firebase-full-chain.mjs
           node --experimental-strip-types scripts/qa-note-103-cloudflare-firebase-full-chain.mjs
       - name: Cross-candidate HMAC transport to Firebase durable issuer (QA only)
         run: |

@@ -13,6 +13,6 @@
     }
   },
   "database": {
-    "rules": "qa/explore-follow-1757/database.rules.json"
+    "rules": "database.rules.json"
   }
 }

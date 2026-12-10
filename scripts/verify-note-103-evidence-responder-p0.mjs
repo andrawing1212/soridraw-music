@@ -146,7 +146,7 @@ test('internal DO journal fetch auth rejects before any storage read',async()=>{
  const f=fixture();const signed=await signedRequest(ticket,{badSignature:true});
  const result=await readMusicNoteEvidenceJournalInsideDoP0(f.env,{
    id:{equals:x=>x==='DO:music-note-publication-103:shared:track-1'},
-   storage:{get:async()=>{f.trace.storageReads++;throw Error('STORAGE_READ_BEFORE_AUTH')}}},
+   storage:{get:async()=>{f.trace.storageReads++;throw Error('STORAGE_READ_BEFORE_AUTH')}},
  },new Request('https://soridraw.internal/internal/note-103/journal',{
    method:'POST',headers:{authorization:signed.authorization,
      'x-soridraw-note-track-id':'track-1'},body:signed.raw}),

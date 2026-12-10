@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
   isPublicationRecoveryDoTarget103,
+  assertPublicationFenceIssuerReady103,
   readPublicationFenceBundles103,
   deliverPublicationFenceReceipt103,
 } from '../cloudflare/explore-worker/runtime/publication-recovery-do-connection-103.mjs';
@@ -29,6 +30,20 @@ test('shared and local namespaces are not interchangeable',()=>{
  assert.equal(isPublicationRecoveryDoTarget103(env(),id('L:music-note-publication-103:shared:track'),'shared','track'),false);
  assert.equal(isPublicationRecoveryDoTarget103(env(),id('S:music-note-publication-103:local:track'),'local','track'),false);
  assert.equal(isPublicationRecoveryDoTarget103(env(),id('S:music-note-publication-103:shared:other'),'shared','track'),false);
+});
+test('shared fenced drain rejects unavailable issuer before any D1/R2 read',()=>{
+ const active={scope:'shared',claim:{noteFenceTicketP0:ticket}};
+ assert.throws(()=>assertPublicationFenceIssuerReady103(active,undefined),
+  /FENCE_ACK_PROVIDER_UNAVAILABLE/);
+ assert.throws(()=>assertPublicationFenceIssuerReady103(active,null),
+  /FENCE_ACK_PROVIDER_UNAVAILABLE/);
+ assert.doesNotThrow(()=>assertPublicationFenceIssuerReady103(active,()=>{}));
+ assert.doesNotThrow(()=>assertPublicationFenceIssuerReady103({scope:'local',claim:active.claim},null));
+ assert.doesNotThrow(()=>assertPublicationFenceIssuerReady103({scope:'shared',claim:{}},null));
+ const source=buildNote103DoCandidate(readFileSync(RECOVERY_ARCHIVE_103,'utf8'));
+ const guardAt=source.indexOf('assertPublicationFenceIssuerReady103(activeFence,baseWorker.deliverMusicNoteFenceReceiptP0)');
+ const proofAt=source.indexOf('return drainPublicationRecovery103(this.ctx.storage,this.env.DB,');
+ assert.ok(guardAt>=0 && proofAt>guardAt,'trusted issuer check must precede D1/R2 proof');
 });
 test('reads exact existing owner and shared profile R2 objects; no DB access',async()=>{
  const keys=[];

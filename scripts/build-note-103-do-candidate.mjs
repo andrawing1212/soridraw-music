@@ -34,6 +34,17 @@ export function buildNote103DoCandidate(archived) {
     'trusted-issuer-before-proof',
   );
   patch(
+    "        if (action === 'reserve') return Response.json(await reservePublicationRecovery103(this.ctx.storage,claim,scope));",
+    "        if (action === 'reserve') {\n"+
+    "          // An unavailable trusted issuer must reject BEFORE the shared\n"+
+    "          // fenced reservation is stored or a primary commit is admitted.\n"+
+    "          if (scope === 'shared' && claim?.noteFenceTicketP0)\n"+
+    "            assertPublicationFenceIssuerReady103({scope,claim},baseWorker.deliverMusicNoteFenceReceiptP0);\n"+
+    "          return Response.json(await reservePublicationRecovery103(this.ctx.storage,claim,scope));\n"+
+    "        }",
+    'trusted-issuer-before-reserve',
+  );
+  patch(
     "      notify:state => baseWorker.publishPublicationInvalidation431(this.env,state,state.updatedAt),\n    },catalogWriterEnabled103",
     "      notify:state => baseWorker.publishPublicationInvalidation431(this.env,state,state.updatedAt),\n"+
     "      readFenceProjectionBundlesP0:claim=>readPublicationFenceBundles103(this.env,claim),\n"+

@@ -25,3 +25,50 @@ jobs:
       - run: |
           node scripts/build-note-103-do-candidate.mjs --emit
           node --check cloudflare/explore-worker/canonical/preview-entry.103-candidate.js
+
+      - name: Cross-candidate HMAC transport to Firebase durable issuer (QA only)
+        run: |
+          git fetch --no-tags --depth=1 origin d64f4665ca2242f6cf156e2dbb63912a3940b036
+          test "$(git rev-parse FETCH_HEAD)" = "d64f4665ca2242f6cf156e2dbb63912a3940b036"
+          git show d64f4665ca2242f6cf156e2dbb63912a3940b036:functions/src/musicNotePublicationIssuerP0.ts > functions/src/musicNotePublicationIssuerP0.ts
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {webcrypto} from 'node:crypto';
+          import {createPublicationFenceIssuerTransport103} from './cloudflare/explore-worker/runtime/music-note-fence-issuer-transport-103.mjs';
+          import {createMusicNotePublicationIssuerP0} from './functions/src/musicNotePublicationIssuerP0.ts';
+          let gate={uid:'owner',sourceId:'song',epoch:4,visibility:'private',allWritersVerified:true},writes=0;
+          const db={collection:()=>({doc:id=>id}),runTransaction:async work=>{
+            let staged;const result=await work({get:async()=>({data:()=>structuredClone(gate)}),
+              set:(ref,value)=>{staged=structuredClone(value)}});
+            if(staged){gate=staged;writes++}return result;
+          }};
+          const now=()=>1800000000000,secret='qa-cross-issuer-only-secret-0123456789abcdef',audience='qa-cross-issuer';
+          let admitProof=true;
+          const issuer=createMusicNotePublicationIssuerP0({db,secret,audience,enabled:true,
+            admission:async()=>true,now,
+            verifySettlementProof:async(t,p)=>admitProof?{...p}:{...p,epoch:p.epoch+1}});
+          const port=createPublicationFenceIssuerTransport103({
+              SORIDRAW_CATALOG_ALL_WRITERS_READY_103:'1',
+              SORIDRAW_NOTE_FENCE_ISSUER_P0_CONNECTED_103:'1',
+              SORIDRAW_NOTE_FENCE_ISSUER_P0_ENDPOINT:'https://qa-note.asia-northeast3.run.app/',
+              SORIDRAW_NOTE_FENCE_ISSUER_P0_HMAC_SECRET:secret,
+              SORIDRAW_NOTE_FENCE_ISSUER_P0_AUDIENCE:audience,
+            },{subtle:webcrypto.subtle,now,fetchImpl:async(url,opts)=>{
+              assert.equal(opts.redirect,'error');
+              try{return new Response(JSON.stringify(await issuer(opts.headers.authorization,opts.body)),{status:200});}
+              catch(e){return new Response(JSON.stringify({code:e.message}),{status:503});}
+            }});
+          assert.equal((await port.readPublicationEpoch({uid:'owner',sourceId:'song'})).epoch,4);
+          const t=await port.beginPublication({uid:'owner',sourceId:'song',operationId:'op1',target:'public',expectedEpoch:4});
+          assert.equal(t.epoch,5);
+          const proof={uid:t.uid,sourceId:t.sourceId,operationId:t.operationId,epoch:t.epoch,target:t.target,outcome:'committed'};
+          admitProof=false;
+          await assert.rejects(port.settlePublication(t,proof),/FENCE_ACK_UNKNOWN/);
+          assert.equal(gate.pending.operationId,'op1');
+          admitProof=true;
+          const ack=await port.settlePublication(t,proof);
+          assert.deepEqual(ack,{uid:'owner',sourceId:'song',operationId:'op1',epoch:5,outcome:'committed'});
+          assert.deepEqual(await port.settlePublication(t,proof),ack);
+          assert.equal(gate.visibility,'public');assert.equal(writes,2);
+          console.log('NOTE_103_CROSS_CANDIDATE_HMAC_TRANSPORT_AND_ISSUER=PASS; SOURCE_ONLY; TRUSTED_VERIFIER_MOCK; LIVE_NOT_PROVEN');
+          NODE

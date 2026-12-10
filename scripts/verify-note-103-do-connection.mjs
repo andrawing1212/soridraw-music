@@ -45,6 +45,18 @@ test('shared fenced drain rejects unavailable issuer before any D1/R2 read',()=>
  const proofAt=source.indexOf('return drainPublicationRecovery103(this.ctx.storage,this.env.DB,');
  assert.ok(guardAt>=0 && proofAt>guardAt,'trusted issuer check must precede D1/R2 proof');
 });
+test('new fenced shared reserve fails before persistent journal or D1 commit admission',()=>{
+ const source=buildNote103DoCandidate(readFileSync(RECOVERY_ARCHIVE_103,'utf8'));
+ const route=source.slice(source.indexOf("async fetch(request) {",source.indexOf('export class ExploreLikeBatchScheduler103')));
+ const at=route.indexOf('assertPublicationFenceIssuerReady103({scope,claim},baseWorker.deliverMusicNoteFenceReceiptP0)');
+ const reserve=route.indexOf("return Response.json(await reservePublicationRecovery103(this.ctx.storage,claim,scope));");
+ assert.ok(at>=0 && reserve>at,'issuer must be checked before reservePublicationRecovery103 writes journal');
+ assert.match(route.slice(Math.max(0,at-340),at),/scope === 'shared' && claim\?\.noteFenceTicketP0/);
+ assert.throws(()=>assertPublicationFenceIssuerReady103({scope:'shared',claim:{noteFenceTicketP0:ticket}},null),
+  /FENCE_ACK_PROVIDER_UNAVAILABLE/);
+ assert.doesNotThrow(()=>assertPublicationFenceIssuerReady103({scope:'local',claim:{noteFenceTicketP0:ticket}},null));
+ assert.doesNotThrow(()=>assertPublicationFenceIssuerReady103({scope:'shared',claim:{}},null));
+});
 test('reads exact existing owner and shared profile R2 objects; no DB access',async()=>{
  const keys=[];
  const bucket={get:async key=>{keys.push(key);return {etag:'immutable-etag',

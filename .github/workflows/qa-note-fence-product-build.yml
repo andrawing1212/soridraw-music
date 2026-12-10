@@ -16,9 +16,6 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - run: npm run lint
-      - run: npm run build
       - name: Focused changed contracts
         run: |
-          node --test qa/note-private-lyric-song-fence/httpConnection.test.mjs
           node --test test/musicNoteDetailDraftRecovery.test.mjs

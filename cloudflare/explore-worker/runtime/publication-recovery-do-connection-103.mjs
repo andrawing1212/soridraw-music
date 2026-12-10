@@ -1,3 +1,5 @@
+import {matchesPublicationTerminalReceipt103} from './publication-projection-recovery-103.mjs';
+
 // APP103 NOTE fenced-recovery DO connection. OFF unless the existing 103
 // writer authority is ready. Only server-side DO callers can reach this code.
 // No D1 mutation, new binding, endpoint or fabricated terminal ACK.
@@ -19,9 +21,13 @@ export function isPublicationRecoveryDoTarget103(env,id,scope,trackId) {
 // when the real receiver is absent. Repeated alarms/retries must not amplify
 // database reads for a permanently unavailable ACK issuer.
 export function assertPublicationFenceIssuerReady103(journal, trustedIssuer) {
-  if(journal?.scope==='shared'&&journal?.claim?.noteFenceTicketP0&&
-      typeof trustedIssuer!=='function') {
-    throw Error('FENCE_ACK_PROVIDER_UNAVAILABLE');
+  if(journal?.scope==='shared'&&journal?.claim?.noteFenceTicketP0) {
+    // Once the original external issuer ACK was durably saved in this DO,
+    // notification/replay must not fail only because that issuer went away.
+    // Do NOT trust a receipt from a different attempt, version, or epoch.
+    if(matchesPublicationTerminalReceipt103(journal.terminalReceiptP0,journal.claim)) return;
+    if(typeof trustedIssuer!=='function')
+      throw Error('FENCE_ACK_PROVIDER_UNAVAILABLE');
   }
 }
 

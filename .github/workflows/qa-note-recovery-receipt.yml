@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '6bc50b899019584ab1eeca9658203a805017a933'
+          ref: '3213377f03440fd8fcc6b1b74125fc459596c403'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
-          test "$(git rev-parse HEAD)" = "6bc50b899019584ab1eeca9658203a805017a933"
+          test "$(git rev-parse HEAD)" = "3213377f03440fd8fcc6b1b74125fc459596c403"
       - run: node --check cloudflare/explore-worker/runtime/publication-recovery-do-connection-103.mjs
       - run: node --check scripts/build-note-103-do-candidate.mjs
       - run: node --test scripts/verify-note-103-do-connection.mjs

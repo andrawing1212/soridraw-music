@@ -1,3 +1,11 @@
+## CURRENT — app403 Hosting-only 정식 배포 완료 (2026-12-10 KST)
+
+- 정식앱 **403**. P0 Explore PR #1757 동일 브라우저 여러 탭·복제 탭의 팔로우 확정 알림 `originDeviceId` 충돌 방지. `src/services/exploreFollowSyncService.ts` 정확 1개 파일 변경, Firebase RTDB `userSync/{uid}/exploreFollow` 기존 계약·쓰기를 유지.
+- 제품 PR #1757 main merge `a6568ebc3fa8c049508148479799056934745c87`, 버전-only PR #1759 merge `83aa436795ee926ca40300760812a4132530f6c0` (402→403), Hosting trigger-only PR #1760 merge `c9f001ae5c64dd9aaa31664deb5b3318980d5be2` / exact source `83aa436795ee926ca40300760812a4132530f6c0`.
+- 정확 제품 SHA 독립 SOURCE PASS PR #1757 댓글 #7571778439, 기존 Actions #48448367151의 TypeScript/Vite 단계 성공(구형 076 검증 전체 workflow FAIL; 반복 금지). 별도 실제 Chromium + Firebase Auth·RTDB Emulator QA [#48467997732](https://github.com/andrawing1212/soridraw-music/actions/runs/48467997732) SUCCESS: byte-exact 제품 소스, 탭 복제, 동일 UID 데스크톱/모바일 뷰포트 양방향 SDK RTDB 수신·중복·다른 UID 격리·새로고침 확인. 에뮬레이터 QA는 PRODUCTION 실제 계정 E2E가 아니다.
+- [Hosting Actions #48468496339](https://github.com/andrawing1212/soridraw-music/actions/runs/48468496339) **COMPLETED/SUCCESS**: exact 요청·전체 TypeScript/Vite 빌드, WIF, Hosting 배포, 정식 두 호스트 `soridraw.com` / `soridraw.web.app` index·버전·배포된 모든 정적 파일 byte 비교 PASS. 배포 직전 실제 복구점 `sites/soridraw/versions/07a41a1d0f5f0e4f`.
+- **실사용 별도 PENDING:** 정식 로그인 실계정 PC↔모바일·다사용자 팔로우/취소, 모든 Explore 리스트/프로필 숫자 일치·비용 측정. 서버 #1592/103/431/416/448/713 writer authority·fence/drain 및 normal ACK 운영 전환 HOLD, 서버·Rules·IAM·RTDB/D1/R2/사용자 데이터 변경·배포 0. QA-only workflow/fixture는 독립 QA 브랜치에만 있으며 main 릴리스 미포함.
+
 ## CURRENT — app402 Hosting-only 정식 배포 완료 (2026-12-10 KST)
 
 - 정식앱 **402**. P0 Explore #1750: 지연된 공개곡 publication 캐시 갱신으로 확정 좋아요 수가 과거 값으로 덮이지 않도록 보호. P0 Music Note #1751: PREVIEW의 한글/외국어 `가사 다시 생성` 아이콘·빈 외국어 카드 언어 선택/추가 UI 복원, 외국어 전용 곡의 원문 라벨 및 중복 언어 표시 보정, 최초 Studio 결과 pane masthead 연결을 pre-paint로 조정. 가사 생성 버튼은 103/431 정상 ACK와 저장 보호 검증 전까지 **비활성 유지**.

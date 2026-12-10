@@ -42,9 +42,11 @@ export function buildNote103EvidenceRouteCandidate(archive) {
     "      // Existing shared catalog DO only. Do NOT read storage when OFF.\n"+
     "      if (!APP103_NOTE_EVIDENCE_ROUTING_COMPILED_OPEN || request.method !== 'POST' || url.search)\n"+
     "        return new Response(null,{status:503});\n"+
-    "      const journal=await readPublicationRecovery103(this.ctx.storage);\n"+
+    "      // The Worker supplies a bounded R2 locator; DO validates its exact ID.\n"+
+    "      // Never read DO storage before the HMAC and DO-ID checks.\n"+
+    "      const trackId=request.headers.get('x-soridraw-note-track-id');\n"+
     "      return readMusicNoteEvidenceJournalInsideDoP0(\n"+
-    "        this.env,this.ctx,request,journal?.claim?.trackId,{enabled:true});\n"+
+    "        this.env,this.ctx,request,trackId,{enabled:true});\n"+
     "    }\n"+
     "    if (request.method === 'POST' && url.pathname.startsWith('/music-note-publication-103/')) {",
     'shared-do-fetch',

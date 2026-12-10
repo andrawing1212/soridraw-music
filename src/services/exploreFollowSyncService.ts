@@ -7,7 +7,11 @@ import { realtimeDb } from '../firebase';
 // mutation. It never carries a whole profile/list and never triggers D1 itself.
 export const EXPLORE_FOLLOW_SYNC_EVENT_377 = 'soridraw:explore-follow-sync-377';
 const EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377 = 10 * 60_000;
-const EXPLORE_FOLLOW_DEVICE_KEY_377 = 'soridraw_explore_follow_device_377';
+// A device-wide localStorage ID makes two tabs mistake each other's settled
+// RTDB signal for their own. Keep the existing wire field, but scope its ID
+// to this tab; an unavailable storage falls back to one stable page ID.
+const EXPLORE_FOLLOW_TAB_KEY_377 = 'soridraw_explore_follow_tab_377';
+let fallbackFollowTabId377: string | null = null;
 
 export type ExploreFollowSyncSignal377 = {
   version: number;
@@ -22,13 +26,15 @@ export type ExploreFollowSyncSignal377 = {
 const getFollowDeviceId377 = (): string => {
   if (typeof window === 'undefined') return 'server';
   try {
-    const existing = String(window.localStorage.getItem(EXPLORE_FOLLOW_DEVICE_KEY_377) || '').trim();
+    const existing = String(window.sessionStorage.getItem(EXPLORE_FOLLOW_TAB_KEY_377) || '').trim();
     if (existing) return existing;
     const next = `follow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-    window.localStorage.setItem(EXPLORE_FOLLOW_DEVICE_KEY_377, next);
+    window.sessionStorage.setItem(EXPLORE_FOLLOW_TAB_KEY_377, next);
     return next;
   } catch {
-    return `follow_mem_${Math.random().toString(36).slice(2, 10)}`;
+    if (!fallbackFollowTabId377)
+      fallbackFollowTabId377 = `follow_mem_${Math.random().toString(36).slice(2, 10)}`;
+    return fallbackFollowTabId377;
   }
 };
 

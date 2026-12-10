@@ -28,6 +28,8 @@ test('both evidence routes use one immutable OFF compile gate',()=>{
   assert.equal(count(candidate,"if (url.pathname === '/internal/note-103/journal')"),1);
   assert.match(candidate,/enabled:APP103_NOTE_EVIDENCE_ROUTING_COMPILED_OPEN/);
   assert.match(candidate,/if \(!APP103_NOTE_EVIDENCE_ROUTING_COMPILED_OPEN \|\| request.method !== 'POST' \|\| url.search\)/);
+  assert.match(candidate,/const trackId=request\.headers\.get\('x-soridraw-note-track-id'\);/);
+  assert.doesNotMatch(candidate,/const journal=await readPublicationRecovery103\(this\.ctx\.storage\);/);
 });
 test('DO route is before legacy DO mutation, Worker route is before old Worker paths',()=>{
  const newDo=candidate.indexOf("if (url.pathname === '/internal/note-103/journal')");

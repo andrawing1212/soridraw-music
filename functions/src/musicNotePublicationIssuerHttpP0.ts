@@ -2,7 +2,7 @@
 import { onRequest } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { createMusicNotePublicationIssuerP0 } from './musicNotePublicationIssuerP0';
-type Options={enabled:boolean;secret:string;audience:string;admission:(uid:string,sourceId:string)=>Promise<boolean>};
+type Options={enabled:boolean;secret:string;audience:string;admission:(uid:string,sourceId:string)=>Promise<boolean>;verifySettlementProof:(ticket:Record<string,any>,proof:Record<string,any>)=>Promise<Record<string,any>>};
 export function createMusicNotePublicationIssuerHttpP0(options:Options){
   return onRequest({region:'asia-northeast3',cors:false},async(req,res)=>{
     res.set('Cache-Control','no-store');

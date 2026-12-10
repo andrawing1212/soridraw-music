@@ -49,28 +49,31 @@ export function createExploreSocialSettledBridgeP0({
   }
   return async function relay(request) {
     if (!enabled) throw new SocialBridgeHoldP0('SOCIAL_P0_ADMISSION_OFF');
-    if (!ownKeys(request, ['kind', 'operationId', 'actorUid', 'subjectId']) ||
-        !Object.hasOwn(WRITERS, request.kind) ||
-        typeof request.operationId !== 'string' ||
-        !OPERATION.test(request.operationId) ||
-        typeof request.actorUid !== 'string' ||
-        !UID.test(request.actorUid) ||
-        typeof request.subjectId !== 'string' ||
-        !(request.kind === 'like' ? TRACK : UID).test(request.subjectId) ||
-        (request.kind === 'follow' && request.actorUid === request.subjectId)) {
+    // Copy once before validation; never read a mutable caller object after await.
+    const snapshot = request && typeof request === 'object' && !Array.isArray(request)
+      ? Object.freeze({ ...request }) : null;
+    if (!ownKeys(snapshot, ['kind', 'operationId', 'actorUid', 'subjectId']) ||
+        !Object.hasOwn(WRITERS, snapshot.kind) ||
+        typeof snapshot.operationId !== 'string' ||
+        !OPERATION.test(snapshot.operationId) ||
+        typeof snapshot.actorUid !== 'string' ||
+        !UID.test(snapshot.actorUid) ||
+        typeof snapshot.subjectId !== 'string' ||
+        !(snapshot.kind === 'like' ? TRACK : UID).test(snapshot.subjectId) ||
+        (snapshot.kind === 'follow' && snapshot.actorUid === snapshot.subjectId)) {
       throw new SocialBridgeHoldP0('SOCIAL_P0_INVALID_REQUEST');
     }
 
     // No side effects until an external trusted canonical read proves the ACK.
-    const receipt = await readCanonicalReceipt(Object.freeze({ ...request }));
+    const receipt = await readCanonicalReceipt(snapshot);
     if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
         receipt.state !== 'SETTLED_VERIFIED' ||
         receipt.authority !== 'canonical' ||
-        receipt.writer !== WRITERS[request.kind] ||
-        receipt.kind !== request.kind ||
-        receipt.operationId !== request.operationId ||
-        receipt.actorUid !== request.actorUid ||
-        receipt.subjectId !== request.subjectId ||
+        receipt.writer !== WRITERS[snapshot.kind] ||
+        receipt.kind !== snapshot.kind ||
+        receipt.operationId !== snapshot.operationId ||
+        receipt.actorUid !== snapshot.actorUid ||
+        receipt.subjectId !== snapshot.subjectId ||
         typeof receipt.commitId !== 'string' || !SHA256.test(receipt.commitId) ||
         !Number.isSafeInteger(receipt.revision) || receipt.revision < 1 ||
         !Number.isSafeInteger(receipt.settledAtMs) || receipt.settledAtMs < 1) {
@@ -78,19 +81,25 @@ export function createExploreSocialSettledBridgeP0({
     }
 
     const verified = Object.freeze({
-      kind: request.kind,
-      operationId: request.operationId,
-      actorUid: request.actorUid,
-      subjectId: request.subjectId,
+      kind: snapshot.kind,
+      operationId: snapshot.operationId,
+      actorUid: snapshot.actorUid,
+      subjectId: snapshot.subjectId,
       commitId: receipt.commitId,
       revision: receipt.revision,
       settledAtMs: receipt.settledAtMs,
     });
-    const deliver = request.kind === 'like' ? publishLikeSignal : publishFollowSignal;
+    const deliver = snapshot.kind === 'like' ? publishLikeSignal : publishFollowSignal;
     // Durable sink handles retries/partial publication; no ephemeral dedupe.
     // A missing or ambiguous sink response is a retryable HOLD, never an ACK.
     const ack = await deliver(verified);
-    if (!ack || ack.commitId !== verified.commitId ||
+    if (!ack || ack.durable !== true ||
+        ack.kind !== verified.kind ||
+        ack.operationId !== verified.operationId ||
+        ack.actorUid !== verified.actorUid ||
+        ack.subjectId !== verified.subjectId ||
+        ack.revision !== verified.revision ||
+        ack.commitId !== verified.commitId ||
         !['applied', 'duplicate', 'stale'].includes(ack.status)) {
       throw new SocialBridgeHoldP0('SOCIAL_P0_UNCONFIRMED_DELIVERY');
     }

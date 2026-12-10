@@ -47,7 +47,16 @@ export function createMusicNotePublicationIssuerP0(o:Options) {
       const last=g.lastPublication;
       const exactLast=last?.operationId===operationId&&last.target===t.target&&last.expectedEpoch===expectedEpoch&&last.ack?.uid===uid&&last.ack.sourceId===sourceId&&last.ack.operationId===operationId&&last.ack.epoch===expectedEpoch+1&&['committed','definitively-unsent'].includes(last.ack.outcome);
       if(b.action==='begin'){
-        if(g.pending)return fail('FENCE_PUBLICATION_PENDING');
+        if(g.pending){
+          // A committed reservation may lose its HTTP response. Replay only the
+          // identical durable ticket without changing its epoch or writing again.
+          const pending=g.pending;
+          if(pending.operationId===operationId&&pending.target===t.target&&
+             pending.expectedEpoch===expectedEpoch&&
+             pending.epoch===expectedEpoch+1&&g.epoch===pending.epoch)
+            return {uid,sourceId,operationId,target:t.target,epoch:pending.epoch,expectedEpoch};
+          return fail('FENCE_PUBLICATION_PENDING');
+        }
         if(last?.operationId===operationId){if(!exactLast)return fail('FENCE_REPLAY_MISMATCH');return {replayed:true,ack:last.ack};}
         if(g.epoch!==expectedEpoch)return fail('FENCE_PUBLICATION_STALE');
         const next=expectedEpoch+1;

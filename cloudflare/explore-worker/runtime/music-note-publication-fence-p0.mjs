@@ -1,3 +1,4 @@
+import {createMusicNoteProjectionReceiptReaderP0} from './music-note-projection-proof-p0.mjs';
 // Exact existing HMAC and RPC contracts; no live invocation or deployment.
 const DOMAIN='soridraw-note-song-fence-v1';
 const MAX_BODY=256000;
@@ -66,5 +67,5 @@ export function createMusicNotePublicationFencePortP0({subtle,secret,audience,en
     if(!res.ok)throw Error('FENCE_ACK_UNKNOWN');
     return res.json();
   }});
-  return {...fence,readVerifiedProjectionReceipt};
+  return {...fence,readVerifiedProjectionReceipt:createMusicNoteProjectionReceiptReaderP0(readVerifiedProjectionReceipt)};
 }

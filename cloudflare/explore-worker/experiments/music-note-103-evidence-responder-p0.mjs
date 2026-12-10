@@ -119,7 +119,9 @@ export function createMusicNoteEvidenceHttpResponderP0(env,{enabled=false,now,su
       const stub=namespace.get(namespace.idFromName('music-note-publication-103:shared:'+trackId));
       if(!stub?.fetch)return deny();
       const journalResponse=await stub.fetch('https://soridraw.internal'+DO_PATH,{
-        method:'POST',headers:{authorization:request.headers.get('authorization'),'content-type':'application/json'},body:raw});
+        method:'POST',headers:{authorization:request.headers.get('authorization'),'content-type':'application/json',
+          // Internal lookup hint; DO ID, ticket and canonical claim validate it.
+          'x-soridraw-note-track-id':trackId},body:raw});
       if(journalResponse?.status!==200)return deny();
       const journal=trimJournal(await journalResponse.json(),t,trackId);
       // Exact D1 PK, not owner/source partial index or any catalog scan.

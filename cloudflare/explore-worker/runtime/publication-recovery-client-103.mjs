@@ -1,4 +1,5 @@
 import {executePublicationBatch103} from './publication-commit-fence-103.mjs';
+import {matchesPublicationTerminalReceipt103} from './publication-projection-recovery-103.mjs';
 
 const enabled = env => env?.SORIDRAW_CATALOG_ALL_WRITERS_READY_103 === '1';
 export const publicationRecoveryName103 = (scope,trackId) =>
@@ -55,18 +56,25 @@ export function publicationRecoveryEnv103(env) {
     },
     execute:executePublicationBatch103,
     async settle(claims) {
-      await forPublicationClaims103(claims,async claim => {
-        await sendPublicationRecovery103(env,'settle','shared',claim);
+      const results = await forPublicationClaims103(claims,async claim => {
+        const shared = await sendPublicationRecovery103(env,'settle','shared',claim);
+        const fenced = !!claim.noteFenceTicketP0;
+        const exact = result => result?.status === 'settled' &&
+          matchesPublicationTerminalReceipt103(result.terminalReceipt,claim);
+        // Retry after response loss: a durable exact receipt avoids another local call.
+        if (fenced && exact(shared)) return shared.terminalReceipt;
         const local = await sendPublicationRecovery103(env,'settle','local',claim);
-        if (local.status !== 'settled' && local.status !== 'not-committed') {
+        if (local.status !== 'settled' && (fenced || local.status !== 'not-committed')) {
           throw Error('PUBLICATION_LOCAL_PROJECTION_PENDING');
         }
-        // A local projection acknowledgement only schedules shared finalization.
-        // The current recovery transport exposes no replayable terminal fence receipt.
-        // Keep fenced claims unknown until that receipt is available; do not
-        // advertise success or start another writer based on local completion.
-        if (claim.noteFenceTicketP0) throw Error('PUBLICATION_FENCE_TERMINAL_ACK_PENDING');
+        if (fenced) {
+          // One bounded recheck of the same shared DO, never a second mutation.
+          const terminal = await sendPublicationRecovery103(env,'settle','shared',claim);
+          if (!exact(terminal)) throw Error('PUBLICATION_FENCE_TERMINAL_ACK_PENDING');
+          return terminal.terminalReceipt;
+        }
       });
+      if (claims.some(claim => claim.noteFenceTicketP0)) return results;
     },
   };
   return new Proxy(env,{

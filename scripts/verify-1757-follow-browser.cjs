@@ -41,7 +41,7 @@ const waitFor = async (action,label,ms=18000) => {
 };
 const browserCode = fn => fn;
 async function main() {
-  assert.equal(process.env.GCLOUD_PROJECT||'', 'demo-soridraw-follow-1757', 'QA_ONLY_PROJECT');
+  assert.equal(process.env.QA1757_PROJECT||'', 'demo-soridraw-follow-1757', 'QA_ONLY_PROJECT');
   const bundleJs = await bundle();
   const html = '<!doctype html><html><head><meta charset="utf-8"></head><body><a id="duplicate" href="/" target="_blank" rel="opener">Duplicate tab</a><script src="/fixture.js" defer></script></body></html>';
   const server = http.createServer((req,res)=>{

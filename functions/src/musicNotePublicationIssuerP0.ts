@@ -2,7 +2,7 @@
 import type { firestore } from 'firebase-admin';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 type Row = Record<string, any>;
-type Options = { db: firestore.Firestore; secret: string; audience: string; enabled: boolean; admission: (uid:string,sourceId:string)=>Promise<boolean>; now?:()=>number };
+type Options = { db: firestore.Firestore; secret: string; audience: string; enabled: boolean; admission: (uid:string,sourceId:string)=>Promise<boolean>; verifySettlementProof: (ticket:Row,proof:Row)=>Promise<Row>; now?:()=>number };
 const fail=(code:string):never=>{throw Error(code)};
 const id=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=180&&!v.includes('/')&&v!=='.'&&v!=='..';
 const row=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -27,6 +27,18 @@ export function createMusicNotePublicationIssuerP0(o:Options) {
     const p=b.proof;
     if(b.action==='settle'&&(!row(p)||t.epoch!==expectedEpoch+1||p.uid!==uid||p.sourceId!==sourceId||p.operationId!==operationId||p.epoch!==t.epoch||p.target!==t.target||!['committed','definitively-unsent'].includes(p.outcome)))return fail('FENCE_ACK_UNKNOWN');
     if(!await o.admission(uid,sourceId))return fail('FENCE_UNAVAILABLE');
+    // The signed Worker request is not itself a durable D1/R2 completion proof.
+    // A separate trusted server-side verifier must certify exact primary+projection state.
+    // Never accept client/Worker supplied JSON as its own evidence.
+    if(b.action==='settle'){
+      if(typeof o.verifySettlementProof!=='function')return fail('FENCE_UNAVAILABLE');
+      const verified=await o.verifySettlementProof(t,p);
+      if(!row(verified)||verified.uid!==uid||verified.sourceId!==sourceId||
+         verified.operationId!==operationId||verified.epoch!==t.epoch||
+         verified.target!==t.target||verified.outcome!==p.outcome||
+         (p.outcome==='definitively-unsent'&&verified.authoritativeNonMutation!==true))
+        return fail('FENCE_ACK_UNKNOWN');
+    }
     const ref=o.db.collection('_musicNoteSongFences').doc(sourceId);
     return o.db.runTransaction(async tx=>{
       const g=(await tx.get(ref)).data();

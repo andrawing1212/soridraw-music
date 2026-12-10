@@ -1,3 +1,11 @@
+## CURRENT — app404 Hosting-only 정식 배포 완료 (2026-12-10 KST)
+
+- 정식앱 **404**. P0 Explore #1765: `publicSync/exploreLike` 공용 변경곡 버스에서 같은 곡의 더 오래된 W1 accepted-at 알림이 최신 accepted-at token을 역행시키지 않도록 보호. `src/services/explorePublicLikeSyncService.ts` 1파일 수정(+6/-1), 직접 회귀 검사 파일 1개 추가. 3분 retention/50곡 제한, RTDB 구독·transaction, 개인 하트·R2 settled count 권위와 비용 경로 유지.
+- 제품 PR #1765 HEAD `861e925e6e4ec802258a2a6c101ab2c1d93e1562`, 독립 GPT REVIEW SOURCE DELTA PASS 댓글 #7577935617 / 신규 소스 결함 0. [QA Actions #48487482160](https://github.com/andrawing1212/soridraw-music/actions/runs/48487482160) exact product+test blob pin, Node regression, 전체 TypeScript 및 Vite build PASS. QA용 검사 워크플로는 별도 QA 브랜치에만 유지하고 main에 넣지 않음.
+- PR #1765 main merge `67cd32ebf494bfb2ab47c92f27bc286f50c054df`; app404 version-only PR #1767 merge `68d96b72a00de68382bb0c67b5176f25d0340d2c`; 기존 Hosting trigger-only PR #1768 merge `2dfd1cbd7ca535f284d5fecdf8514a85c91ca629` (exact source `68d96b72a00de68382bb0c67b5176f25d0340d2c`, mode `hosting-only`).
+- [Hosting Actions #48491327470](https://github.com/andrawing1212/soridraw-music/actions/runs/48491327470) **COMPLETED/SUCCESS** (2026-12-10 15:58 KST). exact pin, 전체 TypeScript/Vite, keyless WIF writer auth, Firebase Hosting deploy, `soridraw.com` / `soridraw.web.app`의 app-version/index/전체 정적 파일 byte compare PASS. 배포 직전 live 복구점 `sites/soridraw/versions/29e5188d5220fde4`; 실제 롤백 0.
+- **남은 별도 PENDING:** 실제 로그인 PC↔모바일/타계정 좋아요 숫자·하트·팔로우/취소 실수신 및 D1 R/W 실비용 측정. app404 public-like accepted-at 수정·app403 follow origin client 수정의 정상 Hosting 배포는 전체 103/431/416/448/713 전역 authority/fence/drain/normal ACK 실증이 아니다. 서버/Functions/Worker/Rules/IAM/사용자 RTDB·Firestore·D1/R2 데이터 변경·기능 ON 0, TEST의 운영 공유 자원 쓰기 금지.
+
 ## CURRENT — app403 Hosting-only 정식 배포 완료 (2026-12-10 KST)
 
 - 정식앱 **403**. P0 Explore PR #1757 동일 브라우저 여러 탭·복제 탭의 팔로우 확정 알림 `originDeviceId` 충돌 방지. `src/services/exploreFollowSyncService.ts` 정확 1개 파일 변경, Firebase RTDB `userSync/{uid}/exploreFollow` 기존 계약·쓰기를 유지.

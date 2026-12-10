@@ -1,0 +1,19 @@
+name: Note recovery receipt focused QA
+on:
+  push:
+    branches: [qa/note-recovery-receipt-20261210]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check cloudflare/explore-worker/runtime/publication-projection-recovery-103.mjs
+      - run: node --test scripts/verify-note-recovery-receipt-p0.mjs

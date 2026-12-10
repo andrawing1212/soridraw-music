@@ -3,6 +3,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
 import { Compass, FlaskConical, Heart, Home, Library, Loader2, ShieldAlert, SlidersHorizontal, User as UserIcon, Zap } from 'lucide-react';
 import AdminPageLayout from '../components/AdminPageLayout';
 import NotificationAdminSchedule from '../components/NotificationAdminSchedule';
+import Stage416LikeBatchMasterPanel from '../components/Stage416LikeBatchMasterPanel';
 import MasterSplitFramePanel from '../components/MasterSplitFramePanel';
 import { auth, db, functions, httpsCallable } from '../firebase';
 import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
@@ -399,10 +400,9 @@ export default function AdminAppSettingsPage() {
           </div>
         </div>
 
-        {/* PREVIEW parity (2026-12-06): Stage416 like-batch and Stage420 like-abuse
-            master panels are not ported. They depend on PREVIEW-only like
-            transport/proof services, and the feature is OFF on TEST/PRODUCTION. */}
         <NotificationAdminSchedule />
+        {/* Existing shared public cadence only; dormant private/abuse proof remains excluded. */}
+        <Stage416LikeBatchMasterPanel />
 
         <div className="flex items-center justify-between gap-4 rounded-3xl bg-[var(--bg-secondary)] px-5 py-4 shadow-sm md:px-6">
           <div className="min-w-0">

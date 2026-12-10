@@ -11,13 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '878e6091348a8916a7fdcad077dabb09413f2a79'
+          ref: '41df7b2efd8b111e0c4b64543cb1ee8b8c281915'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
-          test "$(git rev-parse HEAD)" = "878e6091348a8916a7fdcad077dabb09413f2a79"
-      - run: node --check cloudflare/explore-worker/runtime/publication-projection-recovery-103.mjs
-      - run: node --check cloudflare/explore-worker/runtime/publication-recovery-client-103.mjs
-      - run: node --test scripts/verify-note-terminal-receipt-p0.mjs
+          test "$(git rev-parse HEAD)" = "41df7b2efd8b111e0c4b64543cb1ee8b8c281915"
+      - run: node --check cloudflare/explore-worker/runtime/publication-recovery-do-connection-103.mjs
+      - run: node --check scripts/build-note-103-do-candidate.mjs
+      - run: node --test scripts/verify-note-103-do-connection.mjs
+      - run: |
+          node scripts/build-note-103-do-candidate.mjs --emit
+          node --check cloudflare/explore-worker/canonical/preview-entry.103-candidate.js

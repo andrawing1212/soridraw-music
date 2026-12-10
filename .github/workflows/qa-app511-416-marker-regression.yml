@@ -1,43 +1,123 @@
-name: APP511 Firebase 416 SDK cold marker regression
+name: APP511 416 Production receiver preparation (offline only)
 on:
   push:
-    branches: [qa/app511-active-worker-bridge-1539]
+    branches: [qa/app511-416-448-integration]
     paths: [.github/workflows/qa-app511-416-marker-regression.yml]
 permissions:
   contents: read
-concurrency:
-  group: qa-app511-active-worker-bridge-1539
-  cancel-in-progress: false
 jobs:
-  regression:
-    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-active-worker-bridge-1539' && github.run_attempt == 1
+  prepare:
+    if: github.repository == 'andrawing1212/soridraw-music' && github.ref == 'refs/heads/qa/app511-416-448-integration'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: '70134ae92ce1d027a810c212e47a6070334bacbd'
           persist-credentials: false
-          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Exact source and lockfile install
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 18942ba48b8dd3d09b70750300aebf6623255f8c
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-app511-416-marker-regression.yml
-          test "$(git hash-object functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
-          npm ci --prefix functions --ignore-scripts --no-audit --no-fund
-          node -p "require('./functions/node_modules/firebase-admin/package.json').version"
-      - name: Local-only actual Admin SDK regression
-        env:
-          CI: 'true'
+      - name: Exact sources and two standalone OFF packages (no cloud credentials)
+        shell: bash
         run: |
           set -euo pipefail
           unset GOOGLE_APPLICATION_CREDENTIALS FIREBASE_TOKEN GCLOUD_PROJECT GOOGLE_CLOUD_PROJECT
-          printf '%s\n' '{"emulators":{"database":{"host":"127.0.0.1","port":9000},"ui":{"enabled":false},"singleProjectMode":true}}' > "$RUNNER_TEMP/app511-emulator.json"
-          npx --yes firebase-tools@14.0.0 emulators:exec --config "$RUNNER_TEMP/app511-emulator.json" --only database --project demo-app511-marker "node --experimental-strip-types functions/scripts/test-app511-marker-cold-cache.mjs"
+          test "$(git rev-parse HEAD)" = '70134ae92ce1d027a810c212e47a6070334bacbd'
+          test "$(git hash-object functions/package-lock.json)" = 'c6e9e9089483ccfde31d33739c9228b50d3f8cce'
+          npm ci --prefix functions --ignore-scripts --no-audit --no-fund
+          test "$(node -p "require('./functions/node_modules/typescript').version")" = '5.9.3'
+          git fetch --no-tags --depth=1 origin 971b666f078a310b79971da518b18a4fde4d26af
+          test "$(git rev-parse FETCH_HEAD)" = '971b666f078a310b79971da518b18a4fde4d26af'
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          import {createRequire} from 'node:module';
+          import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+          import {join} from 'node:path';
+          const require=createRequire(process.cwd()+'/functions/package.json');
+          const ts=require('typescript'),sha256=x=>createHash('sha256').update(x).digest('hex');
+          const preview='971b666f078a310b79971da518b18a4fde4d26af';
+          const publicRef='70134ae92ce1d027a810c212e47a6070334bacbd';
+          const pub={
+           exploreLikePublicReleaseEndpoint416:'e635bd9b8d56fc23222cc5a27935a6c8b8b94ed1',
+           exploreLikePublicRelease416:'d2db99b58b10cbf6ae30a4ea57a224961286b1fe',
+           exploreSocialReceiverContractP0:'28596144595d3ad9d42e0ea7648b3fa27d32d96a',
+           exploreLikeEnvironment416:'cf304e076836d7b377ffcbe52c574a5408d6885e'};
+          const priv={
+           exploreLikePrivateFinalEndpoint416:'8a3bf9955be6898381b625be0fae9313c09865e2',
+           exploreLikePrivateFinal416:'26c17cc431138dd4e75bcaddfdaabcda15589c4c',
+           exploreLikePublicWindowRegister416:'00cfa9987958eae88e27613a27e515fd70071f0e',
+           exploreLikePublicTask416:'586472705fca11f417e41bd2015175b416322792',
+           exploreLikeBatchSettings416:'10da9366e5874b104e188595027382643282cbc6',
+           exploreLikeEnvironment416:'cf304e076836d7b377ffcbe52c574a5408d6885e'};
+          const lock=JSON.parse(readFileSync('functions/package-lock.json','utf8'));
+          assert.equal(lock.lockfileVersion,3);
+          assert.equal(lock.packages['node_modules/firebase-admin'].version,'12.7.0');
+          assert.equal(lock.packages['node_modules/firebase-functions'].version,'4.9.0');
+          const output=join(process.env.RUNNER_TEMP,'416-preparation-only');
+          for(const [target,ref,sources,entry,guard] of [
+           ['publicLikeRelease416Production',publicRef,pub,'exploreLikePublicReleaseEndpoint416',false],
+           ['privateLikeFinalReceipt416Production',preview,priv,'exploreLikePrivateFinalEndpoint416',true]]){
+            const dir=join(output,target); mkdirSync(join(dir,'lib'),{recursive:true});mkdirSync(join(dir,'source'));
+            const hashes={};const typeFiles=[];
+            for(const [name,blob] of Object.entries(sources)){
+              const file='functions/src/'+name+'.ts';
+              const bytes=execFileSync('git',['show',ref+':'+file]);
+              assert.equal(createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),blob);
+              let source=bytes.toString('utf8');
+              if(name===entry&&guard){
+                const anchor=" if(req.method!=='POST'){res.status(405).json({ok:false});return;}";
+                assert.equal(source.split(anchor).length,2);
+                source=source.replace(anchor," if(config.environment==='production'){res.status(503).json({ok:false,error:{code:'416_FINAL_DISABLED'}});return;}\n"+anchor);
+                assert(source.indexOf('416_FINAL_DISABLED')<source.indexOf('const database=getDatabase()'));
+              }
+              if(name===entry&&!guard){
+                assert(source.includes("config.environment==='preview'&&STAGE416_PREVIEW_PUBLIC_RELEASE_ENDPOINT_ACTIVE"));
+                assert(source.includes('416_PUBLIC_RELEASE_DISABLED'));
+              }
+              writeFileSync(join(dir,'source',name+'.ts'),source);
+              writeFileSync(file,source);
+              typeFiles.push(file);
+              const result=ts.transpileModule(source,{fileName:name+'.ts',compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2017},reportDiagnostics:true});
+              assert.equal(result.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
+              const lib=result.outputText;
+              writeFileSync(join(dir,'lib',name+'.js'),lib); hashes[name]={source:sha256(source),compiled:sha256(lib)};
+            }
+            execFileSync('functions/node_modules/.bin/tsc',['--noEmit','--strict','--noUnusedLocals','--noImplicitReturns','--module','commonjs','--target','es2017',...typeFiles],{stdio:'inherit'});
+            const index="'use strict';\nconst admin=require('firebase-admin');\nadmin.initializeApp({databaseURL:'https://soridraw-app-866a5-default-rtdb.firebaseio.com'});\nexports."+target+"=require('./"+entry+"')."+target+";\n";
+            writeFileSync(join(dir,'lib/index.js'),index);
+            const pkg={name:'soridraw-416-'+(guard?'private':'public')+'-preparation',private:true,main:'lib/index.js',engines:{node:'22'},dependencies:{'firebase-admin':'^12.0.0','firebase-functions':'^4.5.0'}};
+            const locked=structuredClone(lock); locked.name=pkg.name; locked.packages['']={name:pkg.name,engines:pkg.engines,dependencies:pkg.dependencies};
+            assert.equal(Object.keys(locked.packages).length,Object.keys(lock.packages).length);
+            const lockText=JSON.stringify(locked,null,2)+'\n';
+            writeFileSync(join(dir,'package.json'),JSON.stringify(pkg,null,2)+'\n');
+            writeFileSync(join(dir,'package-lock.json'),lockText);
+            writeFileSync(join(dir,'preparation-manifest.json'),JSON.stringify({mode:'PREPARATION_ONLY',releaseAllowed:false,approval:null,target,sourceRef:ref,sourceBlobs:sources,privateNewProductionOffGuard:guard,independentNewGuardReview:guard?'PENDING':'NOT_NEEDED_EXISTING_SOURCE',sourceAndCompiledHashes:hashes,entrySha256:sha256(index),lockSha256:sha256(lockText),project:'soridraw-app-866a5',region:'asia-northeast3',runtime:'nodejs22',secretName:'SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET',deploymentConfigIncluded:false},null,2)+'\n');
+            console.log('416_SOURCE_TYPECHECK_PACKAGE_PASS '+target+' '+sha256(lockText));
+          }
+          NODE
+          for target in publicLikeRelease416Production privateLikeFinalReceipt416Production; do
+            d="$RUNNER_TEMP/416-preparation-only/$target"
+            npm ci --prefix "$d" --omit=dev --ignore-scripts --no-audit --no-fund
+            node - "$d" "$target" <<'NODE'
+          const assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs');
+          const [dir,target]=process.argv.slice(2);
+          const manifest=JSON.parse(fs.readFileSync(path.join(dir,'preparation-manifest.json')));
+          assert.equal(manifest.releaseAllowed,false);assert.equal(manifest.target,target);
+          const mod=require(path.join(dir,'lib/index.js'));assert.deepEqual(Object.keys(mod),[target]);assert.equal(typeof mod[target],'function');
+          // The production OFF response must return before any signed processing or database access.
+          const req={method:'POST',headers:{},rawBody:Buffer.from('{}')};
+          let code=0,body,ended=false;
+          const res={status(n){code=n;return this},json(v){body=v;ended=true;return this},setHeader(){},getHeader(){},on(){return this},once(){return this},end(){ended=true;return this}};
+          Promise.resolve(mod[target](req,res)).then(()=>{assert.equal(code,503);assert.equal(body.ok,false);assert(ended);console.log('416_EXACT_SINGLE_EXPORT_AND_PRODUCTION_OFF_PASS '+target)}).catch(e=>{console.error(e);process.exitCode=1});
+          NODE
+            rm -rf "$d/node_modules"
+          done
+      - name: Preserve preparation-only packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage416-production-receivers-PREPARATION-ONLY
+          path: ${{ runner.temp }}/416-preparation-only
+          retention-days: 7

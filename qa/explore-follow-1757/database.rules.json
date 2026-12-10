@@ -1,0 +1,13 @@
+{
+  "rules": {
+    "userSync": {
+      "$uid": {
+        "exploreFollow": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['version','at','originDeviceId','targetUid','following','actorFollowingCount','targetFollowerCount']) && newData.child('version').isNumber() && newData.child('at').isNumber() && newData.child('originDeviceId').isString() && newData.child('targetUid').isString() && newData.child('following').isBoolean() && newData.child('actorFollowingCount').isNumber() && newData.child('targetFollowerCount').isNumber()"
+        }
+      }
+    }
+  }
+}

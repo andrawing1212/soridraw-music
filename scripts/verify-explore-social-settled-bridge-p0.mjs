@@ -92,6 +92,20 @@ await check('request snapshot survives caller mutation during a deferred canonic
   assert.equal(calls.follows.length, 0);
   assert.equal(calls.likes[0].actorUid, actorUid);
 });
+await check('actual 416 window-level ACK cannot be mistaken for per-like canonical receipt', async () => {
+  const { relay, calls } = fake({
+    read: async () => ({ status: 'PUBLISHED', windowId: 'f9d0076b-e3b6-4743-b06f-a6ac4aa4f473', count: 1, signalChanged: true }),
+  });
+  await hold(relay, req, 'SOCIAL_P0_UNSETTLED_OR_MISMATCHED_RECEIPT');
+  assert.equal(calls.likes.length, 0);
+});
+await check('actual 669/667 pair-level ACK cannot be mistaken for durable per-operation ACK', async () => {
+  const { relay, calls } = fake({
+    sink: () => ({ commitId, actor: 'applied', target: 'applied', d1Reads: 0, rtdbTransactions: 2 }),
+  });
+  await hold(relay, { ...req, kind: 'follow', subjectId: 'targetUserB' }, 'SOCIAL_P0_UNCONFIRMED_DELIVERY');
+  assert.equal(calls.follows.length, 1);
+});
 await check('rejects optimistic/unsettled like', async () => {
   const { relay, calls } = fake({ read: async request => ({ ...canonical(request), state: 'OPTIMISTIC' }) });
   await hold(relay, req, 'SOCIAL_P0_UNSETTLED_OR_MISMATCHED_RECEIPT');

@@ -32,7 +32,7 @@ function fixture(mutator=()=>{}){
  const data={journal:structuredClone(proofJournal),row:structuredClone(row),owner:owner(),profile:profile(),
     failId:false,bodySize:0,denyDo:false,throwDb:false};
  mutator(data);
- const trace={r2:[],d1:[],do:[],writes:0};
+ const trace={r2:[],d1:[],do:[],storageReads:0,writes:0};
  const env={SORIDRAW_CATALOG_ALL_WRITERS_READY_103:'1',
    SORIDRAW_NOTE_EVIDENCE_READ_P0_CONNECTED:'1',
    SORIDRAW_NOTE_EVIDENCE_READ_P0_HMAC_SECRET:secret,
@@ -56,7 +56,7 @@ function fixture(mutator=()=>{}){
  env.EXPLORE_CATALOG_WRITER_103={idFromName:n=>'DO:'+n,get:ident=>({
    fetch:async (url,init)=>{trace.do.push({ident,url,init});if(data.denyDo)return new Response('{}',{status:503});
       return readMusicNoteEvidenceJournalInsideDoP0(env,{id:{equals:x=>!data.failId&&x===ident},
-        storage:{get:async k=>(assert.equal(k,'music-note-publication-recovery-103'),data.journal)}},
+        storage:{get:async k=>(trace.storageReads++,assert.equal(k,'music-note-publication-recovery-103'),data.journal)}},
         new Request(url,init),data.journal?.claim?.trackId||'track-1',{enabled:true,now:clock,subtle});}})};
  return {env,data,trace,invoke:(request,extra={})=>createMusicNoteEvidenceHttpResponderP0(env,
    {enabled:true,now:clock,subtle,...extra})(request)};
@@ -73,6 +73,7 @@ test('authenticated exact DO journal + primary D1 PK + owner/profile R2 two GET 
   assert.equal(p.owner.etag,'etag-owner');assert.equal(p.profile.etag,'etag-profile');
   assert.ok(!payload.includes('private lyrics'));assert.ok(!payload.includes('privateNotes'));
   assert.equal(f.trace.r2.length,2);assert.equal(f.trace.d1.length,1);assert.equal(f.trace.do.length,1);
+  assert.equal(f.trace.storageReads,1,'shared DO journal read is bounded to one after auth');
   assert.deepEqual(f.trace.d1[0].params,['track-1','owner','song','music_note']);assert.equal(f.trace.writes,0);
 });
 test('default OFF rejects before cost',async()=>{
@@ -139,4 +140,24 @@ test('DO journal direct request with wrong identity cannot reveal anything',asyn
  const result=await readMusicNoteEvidenceJournalInsideDoP0(f.env,{id:{equals:()=>false},storage:{get:async()=>{throw Error('SHOULD_NOT_READ')}}},
   new Request('https://soridraw.internal/internal/note-103/journal',{method:'POST',headers:{authorization},body:raw}),
  'track-1',{enabled:true,now:clock,subtle});await denied(result);
+});
+
+test('internal DO journal fetch auth rejects before any storage read',async()=>{
+ const f=fixture();const signed=await signedRequest(ticket,{badSignature:true});
+ const result=await readMusicNoteEvidenceJournalInsideDoP0(f.env,{
+   id:{equals:x=>x==='DO:music-note-publication-103:shared:track-1'},
+   storage:{get:async()=>{f.trace.storageReads++;throw Error('STORAGE_READ_BEFORE_AUTH')}}},
+ },new Request('https://soridraw.internal/internal/note-103/journal',{
+   method:'POST',headers:{authorization:signed.authorization,
+     'x-soridraw-note-track-id':'track-1'},body:signed.raw}),
+ 'track-1',{enabled:true,now:clock,subtle});
+ await denied(result);assert.equal(f.trace.storageReads,0);
+});
+test('exact Worker-to-DO internal track hint differs from client-supplied ticket',async()=>{
+ const f=fixture();
+ const {request}=await signedRequest();
+ const result=await f.invoke(request);assert.equal(result.status,200);
+ const h=f.trace.do[0].init.headers;
+ assert.equal(h['x-soridraw-note-track-id'],'track-1');
+ assert.equal(f.trace.storageReads,1);
 });

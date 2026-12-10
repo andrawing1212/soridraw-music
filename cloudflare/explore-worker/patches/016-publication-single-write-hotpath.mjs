@@ -548,6 +548,17 @@ const legacyPublication = originalPublication.replace(
 );
 if (legacyPublication === originalPublication) throw new Error('[016] failed to rename legacy publication handler');
 
+async function runMusicNotePublicationFenceP0(env, uid, sourceId, target, perform) {
+  // Hard OFF: preserves current publication behavior. No credential or caller flag can activate this candidate.
+  const enabled = false;
+  if (!enabled) return await perform();
+  // Trusted server-only port. No fallback and no HTTP-success-as-proof.
+  const port = env.MUSIC_NOTE_PUBLICATION_FENCE_P0;
+  if (!port || typeof port.run !== 'function' || typeof sourceId !== 'string' || !sourceId)
+    throw Error('FENCE_UNAVAILABLE');
+  return await port.run({uid,sourceId,target},perform);
+}
+
 function handlePublicationR2Core016(request, env, cors) {
   return (async () => {
     const probe = request.clone();
@@ -557,13 +568,18 @@ function handlePublicationR2Core016(request, env, cors) {
     if (sourceType !== 'music_note') {
       return await handlePublicationR2CoreLegacy016(request, env, cors);
     }
-    const source = await resolvePublicationSource(body, authContext);
-    const publicationOptions = normalizePublicationOptions(body);
-    return await handleMusicNotePublicationSingleWrite016(request, env, cors, authContext, source, publicationOptions);
+    const perform = async () => {
+      const source = await resolvePublicationSource(body, authContext);
+      const publicationOptions = normalizePublicationOptions(body);
+      return await handleMusicNotePublicationSingleWrite016(request, env, cors, authContext, source, publicationOptions);
+    };
+    // Candidate-only boundary: never enable until all later writers and proof ports participate.
+    return await runMusicNotePublicationFenceP0(env, authContext.uid, body.sourceId, 'public', perform);
   })();
 }
 
 const helperSource = [
+  runMusicNotePublicationFenceP0,
   publicationBool016,
   publicationText016,
   publicationNullableNumberEqual016,

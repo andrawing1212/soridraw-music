@@ -2,14 +2,16 @@
 // No automatic admission, bootstrap, or production initialization.
 import type { firestore, auth } from 'firebase-admin';
 import { createHash } from 'node:crypto';
+import { createFavoriteSearchTokenBuilder } from './musicNoteCanonicalSearchP0';
+import { musicNoteLyricFingerprint, mergeRecentLyricHistory, assertRecentLyricHistoryBudget } from './musicNoteCanonicalHistoryP0';
 
 type Row = Record<string, any>;
-type CanonicalPatch = (song: Row, patch: Row) => Row;
 type Dependencies = {
   db: firestore.Firestore;
   auth: auth.Auth;
-  fingerprint: (song: Row) => string;
-  prepareCanonicalPatch: CanonicalPatch;
+  // Exact existing getResolvedGenre implementation must be supplied by the server bundle.
+  getResolvedGenre: (song: Row) => string;
+  now?: () => number;
   // Must be a trusted server-side authority check, never a client flag.
   admission: (uid: string, sourceId: string) => Promise<boolean>;
 };
@@ -19,6 +21,22 @@ const row = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isA
 const fail = (code: string): never => { throw new Error(code); };
 const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8');
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+
+export function prepareMusicNoteCanonicalPatchP0(song: Row, patch: Row, resolveGenre: (song: Row) => string, now = Date.now): Row {
+  if (!row(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !allowed.has(k) || k === 'updatedAtMs' || k === 'searchTokens')) return fail('FENCE_PATCH_INVALID');
+  for (const k of ['lyrics','appliedKeywords']) if (k in patch && !row(patch[k])) return fail('FENCE_PATCH_INVALID');
+  for (const k of ['koreanTitle','englishTitle']) if (k in patch && typeof patch[k] !== 'string') return fail('FENCE_PATCH_INVALID');
+  const updatedAtMs = Math.max(now(), Number(song.updatedAtMs || 0)+1);
+  const updates: Row = {...patch,updatedAtMs,
+    lyrics:{...(song.lyrics||{}),...(patch.lyrics||{})},
+    appliedKeywords:{...(song.appliedKeywords||{}),...(patch.appliedKeywords||{})}};
+  if ('lyricGenerationHistoryV1' in patch) {
+    updates.lyricGenerationHistoryV1 = mergeRecentLyricHistory(song.lyricGenerationHistoryV1,patch.lyricGenerationHistoryV1);
+    assertRecentLyricHistoryBudget(updates.lyricGenerationHistoryV1,{...song,...updates});
+  }
+  updates.searchTokens = createFavoriteSearchTokenBuilder(resolveGenre)({...song,...updates});
+  return updates;
+}
 
 export function createMusicNotePrivateLyricSaveP0(deps: Dependencies) {
   return async (authorization: string | undefined, body: unknown): Promise<Row> => {
@@ -50,9 +68,9 @@ export function createMusicNotePrivateLyricSaveP0(deps: Dependencies) {
       const song = (await tx.get(songRef)).data();
       if (!song || song.uid !== uid || song.hidden === true || song.favoriteHidden === true || song.sharedReadOnly === true || song.deletedAt || song.trashedAt || song.favoriteRemoved === true || song.saved === false) return fail('FENCE_SONG_UNAVAILABLE');
       if (action === 'eligibility') return {uid,sourceId,epoch:gate.epoch};
-      if (gate.epoch !== expectedEpoch || gate.epoch >= Number.MAX_SAFE_INTEGER || deps.fingerprint(song) !== expectedFingerprint) return fail('FENCE_LYRIC_CONFLICT');
+      if (gate.epoch !== expectedEpoch || gate.epoch >= Number.MAX_SAFE_INTEGER || musicNoteLyricFingerprint(song) !== expectedFingerprint) return fail('FENCE_LYRIC_CONFLICT');
       // The canonical builder must reuse the existing history, keyword merge and search index rules.
-      const updates = deps.prepareCanonicalPatch(song, immutablePatch);
+      const updates = prepareMusicNoteCanonicalPatchP0(song, immutablePatch, deps.getResolvedGenre, deps.now);
       if (!row(updates) || Object.keys(updates).some(k => !allowed.has(k)) || !Number.isSafeInteger(updates.updatedAtMs) || updates.updatedAtMs <= Number(song.updatedAtMs || 0)) return fail('FENCE_PATCH_INVALID');
       const committedUpdates = JSON.parse(JSON.stringify(updates));
       if (bytes(committedUpdates) > 120000) return fail('FENCE_ACK_CAPACITY');

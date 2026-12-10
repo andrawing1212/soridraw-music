@@ -1,0 +1,20 @@
+name: Note projection proof focused QA
+on:
+  push:
+    branches: [qa/note-projection-proof-20261210]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check cloudflare/explore-worker/patches/016-publication-single-write-hotpath.mjs
+      - run: node --check cloudflare/explore-worker/runtime/music-note-publication-fence-p0.mjs
+      - run: node --test scripts/verify-note-projection-proof-p0.mjs

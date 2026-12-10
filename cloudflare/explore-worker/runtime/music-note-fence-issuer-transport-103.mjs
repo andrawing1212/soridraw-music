@@ -10,6 +10,7 @@ const hostedIssuer = url =>
 
 export function createPublicationFenceIssuerTransport103(env,{
   fetchImpl=globalThis.fetch,subtle=globalThis.crypto?.subtle,now=Date.now,
+  timeoutMs=5000,
 }={}) {
   if(env?.SORIDRAW_CATALOG_ALL_WRITERS_READY_103!=='1' ||
      env?.SORIDRAW_NOTE_FENCE_ISSUER_P0_CONNECTED_103!=='1') return null;
@@ -28,23 +29,48 @@ export function createPublicationFenceIssuerTransport103(env,{
   const port=createWorkerFenceRpcPort({
     sign:hmac.sign,
     send:async({authorization,rawBody})=>{
-      // Never follow a redirect with a private Worker HMAC header.
-      const response=await fetchImpl(url.href,{
-        method:'POST',headers:{authorization,'content-type':'application/json'},
-        body:rawBody,redirect:'error',cache:'no-store',
-      });
-      if(!response?.ok) throw Error('FENCE_ACK_UNKNOWN');
-      const length=Number(response.headers?.get?.('content-length'));
-      if(Number.isFinite(length) && length>MAX_REPLY)
-        throw Error('FENCE_ACK_UNKNOWN');
-      const payload=await response.text();
-      if(typeof payload!=='string'||payload.length>MAX_REPLY)
-        throw Error('FENCE_ACK_UNKNOWN');
-      let result;
-      try{result=JSON.parse(payload);}catch{throw Error('FENCE_ACK_UNKNOWN')}
-      if(!result||typeof result!=='object'||Array.isArray(result))
-        throw Error('FENCE_ACK_UNKNOWN');
-      return result;
+      const controller=new AbortController();
+      const timeout=Number.isFinite(timeoutMs)&&timeoutMs>=1
+        ? Math.min(timeoutMs,5000) : 5000;
+      const timer=setTimeout(()=>controller.abort(),timeout);
+      try {
+        // A Worker HMAC header must never be forwarded to a redirect target.
+        const response=await fetchImpl(url.href,{
+          method:'POST',headers:{authorization,'content-type':'application/json'},
+          body:rawBody,redirect:'error',cache:'no-store',signal:controller.signal,
+        });
+        if(!response?.ok) throw Error('FENCE_ACK_UNKNOWN');
+        const header=response.headers?.get?.('content-length');
+        if(header!=null && (!/^\\d+$/.test(header)||Number(header)>MAX_REPLY))
+          throw Error('FENCE_ACK_UNKNOWN');
+        // Do not call response.text(): chunked/length-less bodies must be
+        // bounded BEFORE allocation, not only checked after materialization.
+        const reader=response.body?.getReader?.();
+        if(!reader) throw Error('FENCE_ACK_UNKNOWN');
+        const decoder=new TextDecoder('utf-8',{fatal:true});
+        let count=0,payload='';
+        try {
+          for(;;) {
+            const {done,value}=await reader.read();
+            if(done)break;
+            if(!(value instanceof Uint8Array)) throw Error('FENCE_ACK_UNKNOWN');
+            count+=value.byteLength;
+            if(count>MAX_REPLY) throw Error('FENCE_ACK_UNKNOWN');
+            payload+=decoder.decode(value,{stream:true});
+          }
+          payload+=decoder.decode();
+        } catch {
+          await reader.cancel().catch(()=>{});
+          throw Error('FENCE_ACK_UNKNOWN');
+        } finally {
+          reader.releaseLock();
+        }
+        let result;
+        try{result=JSON.parse(payload);}catch{throw Error('FENCE_ACK_UNKNOWN')}
+        if(!result||typeof result!=='object'||Array.isArray(result))
+          throw Error('FENCE_ACK_UNKNOWN');
+        return result;
+      } finally {clearTimeout(timer)}
     },
   });
   // All actions are authenticated and validated by the *existing* Worker RPC.

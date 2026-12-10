@@ -21,9 +21,17 @@ export function buildNote103DoCandidate(archived) {
   patch(
     "  acknowledgePublicationLocal103,\n} from '../runtime/publication-projection-recovery-103.mjs';",
     "  acknowledgePublicationLocal103,settlePublicationRecoveryClaim103,\n} from '../runtime/publication-projection-recovery-103.mjs';\n"+
-    "import {isPublicationRecoveryDoTarget103,readPublicationFenceBundles103,deliverPublicationFenceReceipt103}\n"+
+    "import {isPublicationRecoveryDoTarget103,assertPublicationFenceIssuerReady103,readPublicationFenceBundles103,deliverPublicationFenceReceipt103}\n"+
     " from '../runtime/publication-recovery-do-connection-103.mjs';",
     'imports',
+  );
+  patch(
+    "  drainPublicationRecovery103(recheck = false) {\n    return drainPublicationRecovery103(",
+    "  async drainPublicationRecovery103(recheck = false) {\n"+
+    "    const activeFence = await readPublicationRecovery103(this.ctx.storage);\n"+
+    "    assertPublicationFenceIssuerReady103(activeFence,baseWorker.deliverMusicNoteFenceReceiptP0);\n"+
+    "    return drainPublicationRecovery103(",
+    'trusted-issuer-before-proof',
   );
   patch(
     "      notify:state => baseWorker.publishPublicationInvalidation431(this.env,state,state.updatedAt),\n    },catalogWriterEnabled103",

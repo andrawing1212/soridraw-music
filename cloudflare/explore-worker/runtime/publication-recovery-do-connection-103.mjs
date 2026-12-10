@@ -15,6 +15,16 @@ export function isPublicationRecoveryDoTarget103(env,id,scope,trackId) {
   return id.equals(namespace.idFromName('music-note-publication-103:'+scope+':'+trackId));
 }
 
+// Reject a fenced shared drain before *any* D1 proof or secondary R2 GET
+// when the real receiver is absent. Repeated alarms/retries must not amplify
+// database reads for a permanently unavailable ACK issuer.
+export function assertPublicationFenceIssuerReady103(journal, trustedIssuer) {
+  if(journal?.scope==='shared'&&journal?.claim?.noteFenceTicketP0&&
+      typeof trustedIssuer!=='function') {
+    throw Error('FENCE_ACK_PROVIDER_UNAVAILABLE');
+  }
+}
+
 const ownerKey103 = uid =>
   'derived/music-note-publications/v1/'+encodeURIComponent(uid)+'.json';
 const sharedProfileKey103 = uid =>

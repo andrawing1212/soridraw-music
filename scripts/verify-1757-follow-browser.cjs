@@ -20,7 +20,7 @@ async function bundle() {
     entryPoints:[FIXTURE],bundle:true,write:false,format:'iife',platform:'browser',
     target:'es2022',logLevel:'error',
     plugins:[{name:'qa1757-only-firebase-injection',setup(build) {
-      build.onResolve({filter:/^\\.\\.\\/firebase$/}, args => {
+      build.onResolve({filter:/firebase$/}, args => {
         assert.equal(path.resolve(args.importer), PRODUCT, 'UNEXPECTED_FIREBASE_IMPORTER');
         return {path: ALIAS};
       });

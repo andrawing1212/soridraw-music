@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '7028e381fd177a584d16051472b8abb4bed72de4'
+          ref: 'd64f4665ca2242f6cf156e2dbb63912a3940b036'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: test "$(git rev-parse HEAD)" = "7028e381fd177a584d16051472b8abb4bed72de4"
+      - run: test "$(git rev-parse HEAD)" = "d64f4665ca2242f6cf156e2dbb63912a3940b036"
       - run: node --experimental-strip-types --test scripts/verify-note-publication-issuer-lead-p0.mjs
       - run: npm ci --prefix functions --no-audit --no-fund
       - run: npm --prefix functions run build

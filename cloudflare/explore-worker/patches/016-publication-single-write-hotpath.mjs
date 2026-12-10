@@ -549,14 +549,37 @@ const legacyPublication = originalPublication.replace(
 if (legacyPublication === originalPublication) throw new Error('[016] failed to rename legacy publication handler');
 
 async function runMusicNotePublicationFenceP0(env, uid, sourceId, target, perform) {
-  // Hard OFF: preserves current publication behavior. No credential or caller flag can activate this candidate.
+  // Hard OFF until every writer and the signed receipt provider are verified.
   const enabled = false;
   if (!enabled) return await perform();
-  // Trusted server-only port. No fallback and no HTTP-success-as-proof.
   const port = env.MUSIC_NOTE_PUBLICATION_FENCE_P0;
-  if (!port || typeof port.run !== 'function' || typeof sourceId !== 'string' || !sourceId)
+  if (!port || typeof port.beginPublication !== 'function' ||
+      typeof port.settlePublication !== 'function' ||
+      typeof port.readVerifiedProjectionReceipt !== 'function' ||
+      typeof port.readPublicationEpoch !== 'function' ||
+      typeof sourceId !== 'string' || !sourceId || sourceId.includes('/'))
     throw Error('FENCE_UNAVAILABLE');
-  return await port.run({uid,sourceId,target},perform);
+  const identity = {uid,sourceId};
+  const current = await port.readPublicationEpoch(identity);
+  if (current?.uid !== uid || current.sourceId !== sourceId ||
+      !Number.isSafeInteger(current.epoch) || current.epoch < 0 ||
+      current.epoch >= Number.MAX_SAFE_INTEGER) throw Error('FENCE_ACK_UNKNOWN');
+  const operationId = crypto.randomUUID();
+  const request = {...identity,operationId,target,expectedEpoch:current.epoch};
+  const ticket = await port.beginPublication(request);
+  const exact = x => x?.uid === uid && x.sourceId === sourceId &&
+    x.operationId === operationId && x.epoch === current.epoch+1;
+  if (!exact(ticket) || ticket.target !== target ||
+      ticket.expectedEpoch !== current.epoch || ticket.replayed === true)
+    throw Error('FENCE_ACK_UNKNOWN');
+  // Existing writer invoked once. Exceptions and ambiguous outcomes leave pending intact.
+  const response = await perform();
+  const proof = await port.readVerifiedProjectionReceipt(ticket);
+  if (!exact(proof) || proof.target !== target || proof.outcome !== 'committed')
+    throw Error('FENCE_ACK_UNKNOWN');
+  const ack = await port.settlePublication(ticket,proof);
+  if (!exact(ack) || ack.outcome !== 'committed') throw Error('FENCE_ACK_UNKNOWN');
+  return response;
 }
 
 function handlePublicationR2Core016(request, env, cors) {

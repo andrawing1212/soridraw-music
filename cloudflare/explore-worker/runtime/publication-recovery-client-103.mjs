@@ -61,6 +61,11 @@ export function publicationRecoveryEnv103(env) {
         if (local.status !== 'settled' && local.status !== 'not-committed') {
           throw Error('PUBLICATION_LOCAL_PROJECTION_PENDING');
         }
+        // A local projection acknowledgement only schedules shared finalization.
+        // The current recovery transport exposes no replayable terminal fence receipt.
+        // Keep fenced claims unknown until that receipt is available; do not
+        // advertise success or start another writer based on local completion.
+        if (claim.noteFenceTicketP0) throw Error('PUBLICATION_FENCE_TERMINAL_ACK_PENDING');
       });
     },
   };

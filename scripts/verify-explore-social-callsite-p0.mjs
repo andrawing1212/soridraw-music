@@ -82,6 +82,10 @@ await check('667 rejects partial RTDB pair status',()=>{
  rejects(()=>assertExistingFollowPair667P0(followClaim,{...receipt667,target:'failed'}),
  'P0_667_PAIR_RESULT_MISMATCH');
 });
+await check('667 rejects widened native actor string outside settled state allowlist',()=>{
+ rejects(()=>assertExistingFollowPair667P0(followClaim,{...receipt667,actor:'invalid'}),
+ 'P0_667_PAIR_RESULT_MISMATCH');
+});
 await check('667 rejects incorrect RTDB transaction count',()=>{
  rejects(()=>assertExistingFollowPair667P0(followClaim,{...receipt667,rtdbTransactions:3}),
  'P0_667_PAIR_RESULT_MISMATCH');

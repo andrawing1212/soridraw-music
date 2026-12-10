@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {webcrypto} from 'node:crypto';
+import {webcrypto,createHmac} from 'node:crypto';
 import {registerHooks} from 'node:module';
 // Node 22 strip-types preserves TS extensionless ESM imports; resolve only
 // this local verified source module for focused no-build QA.
@@ -9,6 +9,7 @@ registerHooks({resolve(specifier,ctx,next){
  return next(specifier,ctx);
 }});
 const {createMusicNoteCanonicalEvidenceReadClientP0}=await import('../functions/src/musicNoteCanonicalEvidenceReadClientP0.ts');
+const {createMusicNotePublicationIssuerP0}=await import('../functions/src/musicNotePublicationIssuerP0.ts');
 const subt=webcrypto.subtle, enc=new TextEncoder();
 const url='https://proof.soridraw.com/internal/note-103/evidence';
 const origin='https://proof.soridraw.com';
@@ -62,3 +63,22 @@ test('superseded primary D1 commit is rejected',async()=>await fail(setup({modif
 test('different R2 revision/generation rejected',async()=>await fail(setup({modify:x=>{x.profile.value.publicationProjection103.generation='another'}}).run(ticket,proof)));
 test('sender cannot request definitively unsent without durable nonmutation',async()=>{const f=setup();await fail(f.run(ticket,{...proof,outcome:'definitively-unsent'}));assert.equal(f.calls.length,0)});
 test('different client proof operation blocked before network access',async()=>{const f=setup();await fail(f.run({...ticket,epoch:9},proof));assert.equal(f.calls.length,0)});
+
+function issuerFixture(readClient){
+ let gate={uid:'owner',sourceId:'song',epoch:4,visibility:'private',allWritersVerified:true},writes=0;
+ const db={collection:()=>({doc:()=> 'song'}),runTransaction:async task=>{let staged;const result=await task({get:async()=>({data:()=>structuredClone(gate)}),set:(_r,value)=>{staged=structuredClone(value)}});if(staged){gate=staged;writes++}return result}};
+ const issuerSecret='issuer-auth-secret-isolated-not-live-0123456789abcdef';
+ const audience='note-issuer-test';
+ const send=async body=>{const raw=JSON.stringify(body);const stamp=String(now());const mac=createHmac('sha256',issuerSecret).update(JSON.stringify(['soridraw-note-song-fence-v1',audience,stamp,raw])).digest('hex');return createMusicNotePublicationIssuerP0({db,secret:issuerSecret,audience,enabled:true,admission:async()=>true,verifySettlementProof:readClient,now})('FenceV1 '+stamp+'.'+mac,raw)};
+ return {send,state:()=>({gate,writes})};
+}
+test('OFF-source integration: signed Worker begin then authenticated D1/R2 read then Firebase settle',async()=>{
+ const f=setup();const issuer=issuerFixture(f.run);
+ const begin=await issuer.send({action:'begin',...ticket});assert.equal(issuer.state().writes,1);
+ const ack=await issuer.send({action:'settle',ticket:begin,proof});assert.equal(ack.operationId,ticket.operationId);assert.equal(ack.outcome,'committed');assert.equal(issuer.state().gate.visibility,'public');assert.equal(issuer.state().writes,2);assert.equal(f.calls.length,1);
+});
+test('OFF-source integration: remote response forgery never settles Firestore pending',async()=>{
+ const f=setup({tamper:true});const issuer=issuerFixture(f.run);const begin=await issuer.send({action:'begin',...ticket});
+ await assert.rejects(issuer.send({action:'settle',ticket:begin,proof}),/FENCE_ACK_UNKNOWN/);
+ assert.equal(issuer.state().writes,1);assert.equal(issuer.state().gate.pending.operationId,ticket.operationId);
+});

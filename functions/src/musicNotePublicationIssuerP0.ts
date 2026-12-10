@@ -32,12 +32,34 @@ export function createMusicNotePublicationIssuerP0(o:Options) {
     // Never accept client/Worker supplied JSON as its own evidence.
     if(b.action==='settle'){
       if(typeof o.verifySettlementProof!=='function')return fail('FENCE_UNAVAILABLE');
-      const verified=await o.verifySettlementProof(t,p);
-      if(!row(verified)||verified.uid!==uid||verified.sourceId!==sourceId||
-         verified.operationId!==operationId||verified.epoch!==t.epoch||
-         verified.target!==t.target||verified.outcome!==p.outcome||
-         (p.outcome==='definitively-unsent'&&verified.authoritativeNonMutation!==true))
-        return fail('FENCE_ACK_UNKNOWN');
+      try {
+        const verified=await o.verifySettlementProof(t,p);
+        if(!row(verified)||verified.uid!==uid||verified.sourceId!==sourceId||
+           verified.operationId!==operationId||verified.epoch!==t.epoch||
+           verified.target!==t.target||verified.outcome!==p.outcome||
+           (p.outcome==='definitively-unsent'&&verified.authoritativeNonMutation!==true))
+          return fail('FENCE_ACK_UNKNOWN');
+      } catch (verificationError) {
+        // A committed ACK may outlive its 103 DO recovery journal. If only the
+        // HTTP settle reply was lost, replay the exact durable Firestore ACK.
+        // This read-only fallback occurs ONLY when proof verification fails;
+        // the normal new-settle path retains a single Firestore transaction.
+        const receipt=await o.db.runTransaction(async tx=>{
+          const g=(await tx.get(o.db.collection('_musicNoteSongFences').doc(sourceId))).data();
+          if(!g||g.uid!==uid||g.sourceId!==sourceId||g.allWritersVerified!==true||
+             !epoch(g.epoch)||!target(g.visibility))return null;
+          const last=g.lastPublication,ack=last?.ack;
+          if(last?.operationId===operationId&&last.target===t.target&&
+             last.expectedEpoch===expectedEpoch&&row(ack)&&
+             ack.uid===uid&&ack.sourceId===sourceId&&ack.operationId===operationId&&
+             ack.epoch===t.epoch&&ack.outcome===p.outcome&&
+             ['committed','definitively-unsent'].includes(ack.outcome))
+            return ack;
+          return null;
+        });
+        if(receipt)return receipt;
+        throw verificationError;
+      }
     }
     const ref=o.db.collection('_musicNoteSongFences').doc(sourceId);
     return o.db.runTransaction(async tx=>{

@@ -1,4 +1,4 @@
-name: QA192 existing isolated build - PR1770
+name: QA192 existing isolated build - PR1771
 on:
   push:
     branches: [qa/explore-public-like-monotonic-192-20261210]
@@ -12,26 +12,22 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ccb7f5ea8f407ef8121cc80bc40817697f283931
+          ref: b8ef0416f4646a814021f95e94bdbdfc41f86075
           persist-credentials: false
           fetch-depth: 10
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
-      - name: Exact PR product+regression source; no server deploy
+      - name: Exact PR product source; no server deploy
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = ccb7f5ea8f407ef8121cc80bc40817697f283931
-          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = d57b1b3dd2b79814784bc1349bd6a020f64c4e68
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = e5ff35dbf58f03ef7e5ce727b11d6975fbce9e75
-          test "$(git hash-object scripts/verify-192-public-like-monotonic-accepted-at.mjs)" = ddb4dc02328a38ae39c33583fe7629f573527a75
-          test "$(git rev-parse HEAD^)" = 98e72a41d30cf68fe9cf9cdf4a96176806dcd671
-          echo QA192_EXACT_PRODUCT_AND_TEST_SOURCE=PASS
+          test "$(git rev-parse HEAD)" = b8ef0416f4646a814021f95e94bdbdfc41f86075
+          test "$(git hash-object src/components/Stage416LikeBatchMasterPanel.tsx)" = 25c4efd66b92605f2ef43c756405ac10575a3c03
+          test "$(git hash-object src/pages/AdminAppSettingsPage.tsx)" = c078b9945ace04b12d3aadcdfcde5b56a83f2801
+          echo QA192_EXACT_PRODUCT_SOURCE=PASS
       - name: Install
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Exact TypeScript service behavior with mocked RTDB
-        run: node scripts/verify-192-public-like-monotonic-accepted-at.mjs
       - name: Full TypeScript
         run: npx tsc --noEmit
       - name: Full Vite build

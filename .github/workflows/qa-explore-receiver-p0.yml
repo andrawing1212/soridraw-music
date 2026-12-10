@@ -1,0 +1,20 @@
+name: Explore receiver focused QA
+on:
+  push:
+    branches: [qa/explore-receiver-p0-20261210]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix functions --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix functions run build
+      - run: node scripts/verify-explore-social-callsite-p0.mjs

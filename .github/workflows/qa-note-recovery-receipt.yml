@@ -11,15 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '739211909297072ea6bb741f6cbae8e0484bbf32'
+          ref: 'bf0e3f342ee7c56fb6f16a1af653ba8f8f9f13f3'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
-          test "$(git rev-parse HEAD)" = "739211909297072ea6bb741f6cbae8e0484bbf32"
+          test "$(git rev-parse HEAD)" = "bf0e3f342ee7c56fb6f16a1af653ba8f8f9f13f3"
       - run: node --check cloudflare/explore-worker/runtime/publication-recovery-do-connection-103.mjs
       - run: node --check scripts/build-note-103-do-candidate.mjs
+      - run: node --check cloudflare/explore-worker/runtime/music-note-fence-issuer-transport-103.mjs
       - run: node --test scripts/verify-note-103-do-connection.mjs
       - run: |
           node scripts/build-note-103-do-candidate.mjs --emit

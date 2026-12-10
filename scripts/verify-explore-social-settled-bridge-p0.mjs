@@ -18,13 +18,14 @@ const check = async (name, fn) => {
   await fn();
   console.log(`PASS ${++pass}: ${name}`);
 };
+const durableAck = (receipt, status = 'applied') => ({ ...receipt, durable: true, status });
 const fake = (extra = {}) => {
   const calls = { reads: 0, likes: [], follows: [] };
   let read = extra.read || (async request => canonical(request));
   const makeSink = kind => async receipt => {
     calls[kind].push(receipt);
     if (extra.sink) return extra.sink(kind, receipt);
-    return { commitId: receipt.commitId, status: 'applied' };
+    return durableAck(receipt);
   };
   const relay = createExploreSocialSettledBridgeP0({
     enabled: extra.enabled ?? true,
@@ -67,6 +68,30 @@ await check('routes verified follow to separate 667-compatible sink port', async
   assert.equal(calls.likes.length, 0);
   assert.equal(calls.follows.length, 1);
 });
+await check('request snapshot survives caller mutation during a deferred canonical read', async () => {
+  let resume;
+  let captured;
+  const gate = new Promise(resolve => { resume = resolve; });
+  const { relay, calls } = fake({
+    read: async snapshot => {
+      captured = snapshot;
+      await gate;
+      return canonical(snapshot);
+    },
+  });
+  const mutable = { ...req };
+  const pending = relay(mutable);
+  assert.equal(Object.isFrozen(captured), true);
+  mutable.kind = 'follow';
+  mutable.actorUid = 'otherActor';
+  mutable.subjectId = 'otherUser';
+  mutable.operationId = 'someOtherOperation_12345';
+  resume();
+  assert.deepEqual(await pending, {ok:true,kind:'like',operationId,commitId,status:'applied'});
+  assert.equal(calls.likes.length, 1);
+  assert.equal(calls.follows.length, 0);
+  assert.equal(calls.likes[0].actorUid, actorUid);
+});
 await check('rejects optimistic/unsettled like', async () => {
   const { relay, calls } = fake({ read: async request => ({ ...canonical(request), state: 'OPTIMISTIC' }) });
   await hold(relay, req, 'SOCIAL_P0_UNSETTLED_OR_MISMATCHED_RECEIPT');
@@ -95,16 +120,32 @@ await check('rejects invalid revision or hash', async () => {
   }
 });
 await check('a duplicate durable sink returns stable operation ACK', async () => {
-  const { relay } = fake({ sink: (_, receipt) => ({commitId:receipt.commitId,status:'duplicate'}) });
+  const { relay } = fake({ sink: (_, receipt) => durableAck(receipt, 'duplicate') });
   assert.equal((await relay(req)).status, 'duplicate');
 });
 await check('a stale durable sink never publishes a stale count', async () => {
-  const { relay } = fake({ sink: (_, receipt) => ({commitId:receipt.commitId,status:'stale'}) });
+  const { relay } = fake({ sink: (_, receipt) => durableAck(receipt, 'stale') });
   assert.equal((await relay(req)).status, 'stale');
 });
 await check('rejects wrong sink commit identity without ACK', async () => {
-  const { relay } = fake({ sink: () => ({commitId:'b'.repeat(64),status:'applied'}) });
+  const { relay } = fake({ sink: (_, receipt) => durableAck({ ...receipt, commitId:'b'.repeat(64) }) });
   await hold(relay, req, 'SOCIAL_P0_UNCONFIRMED_DELIVERY');
+});
+await check('rejects any mismatched durable sink identity even with the same commitId', async () => {
+  const driftCases = [
+    {kind:'follow'},
+    {operationId:'differentOperation_12345'},
+    {actorUid:'anotherAccount'},
+    {subjectId:'other-track'},
+    {revision:8},
+    {commitId:'b'.repeat(64)},
+    {durable:false},
+    {durable:undefined},
+  ];
+  for (const drift of driftCases) {
+    const { relay } = fake({ sink: (_, receipt) => ({ ...durableAck(receipt), ...drift }) });
+    await hold(relay, req, 'SOCIAL_P0_UNCONFIRMED_DELIVERY');
+  }
 });
 await check('rejects missing sink response without ACK', async () => {
   const { relay } = fake({ sink: () => undefined });

@@ -8,8 +8,10 @@ type LikeResult416P0 = {
  windowId:string;count:number;signalChanged:boolean;
 };
 type FollowResult667P0 = {
- commitId:string;actor:'applied'|'duplicate'|'stale'|'skipped-private';
- target:'applied'|'duplicate'|'stale';
+ // APP667 original publisher infers string for both statuses. Accept that
+ // native TS shape at the boundary; keep strict runtime allowlist validation.
+ commitId:string;actor:string;
+ target:string;
  d1Reads:number;rtdbTransactions:number;
 };
 type FollowClaimP0 = {

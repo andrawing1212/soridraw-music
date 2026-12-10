@@ -1,6 +1,8 @@
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
+import { createMusicNotePrivateLyricHttpP0 } from "./musicNotePrivateLyricHttpP0";
+import { getResolvedGenre } from "./musicNoteResolvedGenreP0";
 import { consumeGeminiInteractionSse } from "./geminiInteractionSse";
 import {
   buildLibraryOversizeFallbackMarker,
@@ -22,6 +24,13 @@ import { hasMusicNoteStructureRelevantChange, getMusicNoteStructureSignalVersion
 
 admin.initializeApp({
   databaseURL: "https://soridraw-app-866a5-default-rtdb.firebaseio.com",
+});
+
+// P0: source registration only. No admission until all publication writers are integrated.
+export const saveMusicNotePrivateLyricP0 = createMusicNotePrivateLyricHttpP0({
+  enabled: false,
+  admission: async () => false,
+  getResolvedGenre,
 });
 
 // SORIDRAW_MUSIC_NOTE_STRUCTURE_SIGNAL_1056

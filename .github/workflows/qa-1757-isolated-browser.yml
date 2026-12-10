@@ -37,6 +37,13 @@ jobs:
           java-version: '21'
       - name: Install existing app dependencies
         run: npm ci --no-audit --no-fund
+      - name: QA source bundle preflight without emulator or browser install
+        env:
+          QA1757_PROJECT: demo-soridraw-follow-1757
+        run: |
+          set -euo pipefail
+          node --check scripts/verify-1757-follow-browser.cjs
+          node scripts/verify-1757-follow-browser.cjs --check-bundle
       - name: Install pinned local-only emulators and Chromium
         run: |
           set -euo pipefail

@@ -5,7 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const {build} = require('esbuild');
-const {chromium} = require('playwright');
+
 
 const ROOT = path.resolve(__dirname, '..');
 const FIXTURE = path.join(ROOT, 'qa/explore-follow-1757/browser-fixture.ts');
@@ -21,6 +21,7 @@ async function bundle() {
     target:'es2022',logLevel:'error',
     plugins:[{name:'qa1757-only-firebase-injection',setup(build) {
       build.onResolve({filter:/firebase$/}, args => {
+        if (args.path !== '../firebase') return null;
         assert.equal(path.resolve(args.importer), PRODUCT, 'UNEXPECTED_FIREBASE_IMPORTER');
         return {path: ALIAS};
       });
@@ -43,6 +44,11 @@ const browserCode = fn => fn;
 async function main() {
   assert.equal(process.env.QA1757_PROJECT||'', 'demo-soridraw-follow-1757', 'QA_ONLY_PROJECT');
   const bundleJs = await bundle();
+  if (process.argv.includes('--check-bundle')) {
+    console.log('QA1757_EXACT_PRODUCT_FIREBASE_ALIAS_BUNDLE=PASS');
+    return;
+  }
+  const {chromium} = require('playwright');
   const html = '<!doctype html><html><head><meta charset="utf-8"></head><body><a id="duplicate" href="/" target="_blank" rel="opener">Duplicate tab</a><script src="/fixture.js" defer></script></body></html>';
   const server = http.createServer((req,res)=>{
     if(req.url==='/' || req.url.startsWith('/?')) {res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});res.end(html);}

@@ -29,7 +29,7 @@ export function assertExistingLikeWindow416P0(
  if(typeof claim?.windowId!=='string'||!UUID.test(claim.windowId)||
     !result||result.windowId!==claim.windowId||
     !['PUBLISHED','DUPLICATE','STALE'].includes(result.status)||
-    !Number.isSafeInteger(expected)||expected<1||
+    typeof expected!=='number'||!Number.isSafeInteger(expected)||expected<1||
     result.count!==expected||typeof result.signalChanged!=='boolean'||
     (result.status!=='PUBLISHED'&&result.signalChanged))
    throw Error('P0_416_WINDOW_RESULT_MISMATCH');

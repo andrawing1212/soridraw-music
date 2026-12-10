@@ -45,6 +45,32 @@ test('shared fenced drain rejects unavailable issuer before any D1/R2 read',()=>
  const proofAt=source.indexOf('return drainPublicationRecovery103(this.ctx.storage,this.env.DB,');
  assert.ok(guardAt>=0 && proofAt>guardAt,'trusted issuer check must precede D1/R2 proof');
 });
+test('exact already-durable external terminal receipt survives issuer outage for notify replay',()=>{
+ const claim={attemptId:ticket.operationId,ownerUid:ticket.uid,sourceId:ticket.sourceId,
+   trackId:'track',version:12,noteFenceTicketP0:ticket};
+ const receipt={trackId:'track',version:12,target:ticket.target,
+   ack:{uid:ticket.uid,sourceId:ticket.sourceId,operationId:ticket.operationId,
+     epoch:ticket.epoch,outcome:'committed'}};
+ const journal={scope:'shared',claim,complete:true,localAcknowledged:true,
+   terminalReceiptP0:receipt};
+ assert.doesNotThrow(()=>assertPublicationFenceIssuerReady103(journal,null));
+ for(const invalid of [
+   {...receipt,version:13},
+   {...receipt,ack:{...receipt.ack,epoch:3}},
+   {...receipt,ack:{...receipt.ack,operationId:'different'}},
+   {...receipt,ack:{...receipt.ack,outcome:'pending'}},
+ ]){
+   assert.throws(()=>assertPublicationFenceIssuerReady103({...journal,terminalReceiptP0:invalid},null),
+     /FENCE_ACK_PROVIDER_UNAVAILABLE/);
+ }
+ assert.throws(()=>assertPublicationFenceIssuerReady103({...journal,terminalReceiptP0:null},null),
+   /FENCE_ACK_PROVIDER_UNAVAILABLE/);
+ // An exact unrelated track receipt must not be used for a new reservation.
+ const otherClaim={...claim,attemptId:'new-op',noteFenceTicketP0:{...ticket,operationId:'new-op'}};
+ assert.throws(()=>assertPublicationFenceIssuerReady103(
+   {scope:'shared',claim:otherClaim,terminalReceiptP0:receipt},null),
+   /FENCE_ACK_PROVIDER_UNAVAILABLE/);
+});
 test('new fenced shared reserve fails before persistent journal or D1 commit admission',()=>{
  const source=buildNote103DoCandidate(readFileSync(RECOVERY_ARCHIVE_103,'utf8'));
  const route=source.slice(source.indexOf("async fetch(request) {",source.indexOf('export class ExploreLikeBatchScheduler103')));

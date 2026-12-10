@@ -410,6 +410,8 @@ test('private live Worker guard rejects public state and ownership drift', async
       user: { uid: 'owner' },
       auth: { currentUser: { uid: 'owner' } },
       getExploreMusicNotePublicationStateForSettlement: async () => state,
+      MUSIC_NOTE_FENCE_ENABLED: false,
+      readPrivateMusicNoteFenceEpoch: async () => { throw Error('disabled fence must not be called'); },
       Error,
       ...overrides,
     };
@@ -423,9 +425,15 @@ test('private live Worker guard rejects public state and ownership drift', async
   await assert.rejects(makeGuard({status:'private',registered:false},{auth:{currentUser:{uid:'someone-else'}}})('owner','song'), /music-note-private-owner-unverified/);
   await assert.rejects(makeGuard({status:'private',registered:false})('owner',''), /music-note-private-owner-unverified/);
   await assert.rejects(makeGuard(null,{getExploreMusicNotePublicationStateForSettlement:async()=>{throw Error('offline')}})('owner','song'), /offline/);
-  assert.match(page, /await requireCurrentPrivateLyric\(uid,pending\.songId\);[\s\S]*?await updateFavorite\(pending\.songId/);
-  assert.match(page, /await requireCurrentPrivateLyric\(uid,draft\.sourceId\);[\s\S]*?await updateFavorite\(draft\.sourceId/);
+  assert.match(page, /await requireCurrentPrivateLyric\(uid,pending\.songId\):undefined;[\s\S]*?await updateFavorite\(pending\.songId/);
+  assert.match(page, /await requireCurrentPrivateLyric\(uid,draft\.sourceId\):undefined;[\s\S]*?await updateFavorite\(draft\.sourceId/);
   assert.match(page, /notePublicLyricVerified[\s\S]*?setActiveEditSection\('lyrics-ko'\)/);
+  let reads=0;
+  const enabled={MUSIC_NOTE_FENCE_ENABLED:true,readPrivateMusicNoteFenceEpoch:async (user,id)=>{reads++;assert.equal(user.uid,'owner');assert.equal(id,'song');return 42;}};
+  assert.equal(await makeGuard({status:'private',registered:false},enabled)('owner','song'),42);
+  await assert.rejects(makeGuard({status:'public',registered:true},enabled)('owner','song'),/music-note-private-state-unverified/);
+  assert.equal(reads,1,'public state must not invoke fence');
+  await assert.rejects(makeGuard({status:'private',registered:false},{...enabled,readPrivateMusicNoteFenceEpoch:async()=>{throw Error('fence offline')}})('owner','song'),/fence offline/);
 });
 
 
@@ -435,9 +443,9 @@ test('private preflight occurs before AI spend and before durable sending receip
   const flushEnd = page.indexOf('  const queueFavoriteDetailPatch = async',flushStart);
   assert.ok(flushStart >= 0 && flushEnd > flushStart, 'flush contract exists');
   const flush = page.slice(flushStart, flushEnd);
-  const primaryPrivate = flush.indexOf('await requireCurrentPrivateLyric(uid,pending.songId);');
-  const primaryReceipt = flush.indexOf('attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates);');
-  const primaryWrite = flush.indexOf('const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint);');
+  const primaryPrivate = flush.indexOf('await requireCurrentPrivateLyric(uid,pending.songId):undefined;');
+  const primaryReceipt = flush.indexOf('attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates,expectedEpoch);');
+  const primaryWrite = flush.indexOf('const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});');
   assert.ok(primaryPrivate >= 0 && primaryPrivate < primaryReceipt && primaryReceipt < primaryWrite,
     'no local sending receipt or canonical write before live privacy preflight');
   assert.match(flush, /canonicalWriteAttempted=true;\s*const committed=await updateFavorite\(pending\.songId/);
@@ -448,8 +456,10 @@ test('private preflight occurs before AI spend and before durable sending receip
   const recoveryEnd = page.indexOf('  const musicNoteExitFlushInFlightRef',recoveryStart);
   assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart, 'page exit recovery exists');
   const recovery = page.slice(recoveryStart,recoveryEnd);
-  assert.ok(recovery.indexOf('await requireCurrentPrivateLyric(uid,draft.sourceId);') <
-    recovery.indexOf('const attemptId=await beginMusicNoteDraftSettlement(uid,draft.sourceId,stored,draft.updates);'),
+  const recoveryPrivate=recovery.indexOf('await requireCurrentPrivateLyric(uid,draft.sourceId):undefined;');
+  const recoveryReceipt=recovery.indexOf('const attemptId=await beginMusicNoteDraftSettlement(uid,draft.sourceId,stored,draft.updates,expectedEpoch);');
+  const recoveryWrite=recovery.indexOf('const committed=await updateFavorite(draft.sourceId,draft.updates,draft.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});');
+  assert.ok(recoveryPrivate>=0 && recoveryPrivate<recoveryReceipt && recoveryReceipt<recoveryWrite,
     'page exit recovery must read current privacy before sending receipt');
   assert.match(recovery, /!canonicalCommitted&&\(!canonicalWriteAttempted\|\|/);
   const generation = page.slice(page.indexOf('  const generateNoteLyric=async'),page.indexOf('  const startNoteLyricEdit=',page.indexOf('  const generateNoteLyric=async')));

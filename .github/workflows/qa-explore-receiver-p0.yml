@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: 70134ae92ce1d027a810c212e47a6070334bacbd
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

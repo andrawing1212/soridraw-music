@@ -2,6 +2,9 @@
 // Run: node --test scripts/verify-note-103-do-connection.mjs
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {createFenceHmac} from '../cloudflare/explore-worker/runtime/music-note-publication-fence-p0.mjs';
+import {createPublicationFenceIssuerTransport103} from '../cloudflare/explore-worker/runtime/music-note-fence-issuer-transport-103.mjs';
 import {readFileSync} from 'node:fs';
 import {
   isPublicationRecoveryDoTarget103,
@@ -41,7 +44,7 @@ test('shared fenced drain rejects unavailable issuer before any D1/R2 read',()=>
  assert.doesNotThrow(()=>assertPublicationFenceIssuerReady103({scope:'local',claim:active.claim},null));
  assert.doesNotThrow(()=>assertPublicationFenceIssuerReady103({scope:'shared',claim:{}},null));
  const source=buildNote103DoCandidate(readFileSync(RECOVERY_ARCHIVE_103,'utf8'));
- const guardAt=source.indexOf('assertPublicationFenceIssuerReady103(activeFence,baseWorker.deliverMusicNoteFenceReceiptP0)');
+ const guardAt=source.indexOf('assertPublicationFenceIssuerReady103(activeFence,this.getPublicationIssuerPort103()?.settlePublication)');
  const proofAt=source.indexOf('return drainPublicationRecovery103(this.ctx.storage,this.env.DB,');
  assert.ok(guardAt>=0 && proofAt>guardAt,'trusted issuer check must precede D1/R2 proof');
 });
@@ -74,7 +77,7 @@ test('exact already-durable external terminal receipt survives issuer outage for
 test('new fenced shared reserve fails before persistent journal or D1 commit admission',()=>{
  const source=buildNote103DoCandidate(readFileSync(RECOVERY_ARCHIVE_103,'utf8'));
  const route=source.slice(source.indexOf("async fetch(request) {",source.indexOf('export class ExploreLikeBatchScheduler103')));
- const at=route.indexOf('assertPublicationFenceIssuerReady103({scope,claim},baseWorker.deliverMusicNoteFenceReceiptP0)');
+ const at=route.indexOf('assertPublicationFenceIssuerReady103({scope,claim},this.getPublicationIssuerPort103()?.settlePublication)');
  const reserve=route.indexOf("return Response.json(await reservePublicationRecovery103(this.ctx.storage,claim,scope));");
  assert.ok(at>=0 && reserve>at,'issuer must be checked before reservePublicationRecovery103 writes journal');
  assert.match(route.slice(Math.max(0,at-340),at),/scope === 'shared' && claim\?\.noteFenceTicketP0/);
@@ -117,6 +120,58 @@ test('only exact independently provided terminal receipt is returned',async()=>{
   await assert.rejects(deliverPublicationFenceReceipt103(ticket,proof,async()=>changed),/FENCE_ACK_UNKNOWN/);
  }
 });
+
+const issuerEnv=(overrides={})=>({...env(),
+ SORIDRAW_NOTE_FENCE_ISSUER_P0_CONNECTED_103:'1',
+ SORIDRAW_NOTE_FENCE_ISSUER_P0_ENDPOINT:'https://qa-issuer.asia-northeast3.run.app/',
+ SORIDRAW_NOTE_FENCE_ISSUER_P0_HMAC_SECRET:'server-issuer-focus-only-secret-0123456789',
+ SORIDRAW_NOTE_FENCE_ISSUER_P0_AUDIENCE:'note-issuer-qa',
+ ...overrides,
+});
+test('issuer adapter remains OFF without all explicit configuration gates',()=>{
+ assert.equal(createPublicationFenceIssuerTransport103(issuerEnv({SORIDRAW_CATALOG_ALL_WRITERS_READY_103:'0'})),null);
+ assert.equal(createPublicationFenceIssuerTransport103(issuerEnv({SORIDRAW_NOTE_FENCE_ISSUER_P0_CONNECTED_103:'0'})),null);
+ assert.equal(createPublicationFenceIssuerTransport103(issuerEnv({SORIDRAW_NOTE_FENCE_ISSUER_P0_HMAC_SECRET:''})),null);
+ assert.equal(createPublicationFenceIssuerTransport103(issuerEnv({SORIDRAW_NOTE_FENCE_ISSUER_P0_AUDIENCE:'invalid audience'})),null);
+});
+test('issuer HMAC cannot be sent to localhost, arbitrary host, redirect or URL credentials',()=>{
+ for(const bad of ['http://qa-issuer.asia-northeast3.run.app/',
+   'https://localhost/', 'https://example.com/',
+   'https://evil.example.com/?token=1',
+   'https://user:pass@qa-issuer.asia-northeast3.run.app/',
+   'https://qa-issuer.asia-northeast3.run.app/#fragment']){
+   assert.equal(createPublicationFenceIssuerTransport103(issuerEnv({SORIDRAW_NOTE_FENCE_ISSUER_P0_ENDPOINT:bad})),null,bad);
+ }
+});
+test('issuer adapter sends exact existing Worker HMAC and accepts only durable receiver ACK',async()=>{
+ const now=()=>1800000000000,options=issuerEnv();
+ const verifier=createFenceHmac({subtle:webcrypto.subtle,secret:options.SORIDRAW_NOTE_FENCE_ISSUER_P0_HMAC_SECRET,
+  audience:options.SORIDRAW_NOTE_FENCE_ISSUER_P0_AUDIENCE,now});
+ let sent=0;
+ const makePort=fetchImpl=>createPublicationFenceIssuerTransport103(options,{fetchImpl,subtle:webcrypto.subtle,now});
+ const signedTicket={...ticket,expectedEpoch:1};
+ const client=makePort(async(url,request)=>{
+  sent++;
+  assert.equal(url,options.SORIDRAW_NOTE_FENCE_ISSUER_P0_ENDPOINT);
+  assert.equal(request.method,'POST');
+  assert.equal(request.redirect,'error');
+  assert.equal(request.cache,'no-store');
+  assert.equal(request.headers['content-type'],'application/json');
+  assert.deepEqual(await verifier.verify(request.headers.authorization,request.body,'soridraw-note-song-fence-v1'),{role:'publication-writer'});
+  assert.deepEqual(JSON.parse(request.body),{action:'settle',ticket:signedTicket,proof});
+  return {ok:true,headers:{get:()=>null},text:async()=>JSON.stringify(proof)};
+ });
+ assert.deepEqual(await client.settlePublication(signedTicket,proof),proof);
+ assert.equal(sent,1);
+ for(const returned of [{...proof,epoch:3},{...proof,outcome:'pending'}]){
+  const invalid=makePort(async()=>({ok:true,headers:{get:()=>null},text:async()=>JSON.stringify(returned)}));
+  await assert.rejects(invalid.settlePublication(signedTicket,proof),/FENCE_ACK_UNKNOWN/);
+ }
+ const unavailable=makePort(async()=>({ok:false}));
+ await assert.rejects(unavailable.settlePublication(signedTicket,proof),/FENCE_ACK_UNKNOWN/);
+ const oversized=makePort(async()=>({ok:true,headers:{get:()=>String(65536)},text:async()=>JSON.stringify(proof)}));
+ await assert.rejects(oversized.settlePublication(signedTicket,proof),/FENCE_ACK_UNKNOWN/);
+});
 test('patch exactly existing archived route and preserve original source in memory',()=>{
  const original=readFileSync(RECOVERY_ARCHIVE_103,'utf8');
  const generated=buildNote103DoCandidate(original);
@@ -127,6 +182,9 @@ test('patch exactly existing archived route and preserve original source in memo
  assert.match(generated,/isPublicationRecoveryDoTarget103\(this.env,this.ctx.id,scope,trackId\)/);
  assert.doesNotMatch(generated,/if \(!active \|\| active.claim.attemptId !== claim.attemptId\) return Response.json\(\{status:'settled'\}\)/);
  assert.match(generated,/SORIDRAW_CATALOG_ALL_WRITERS_READY_103 === '1'/);
+ assert.match(generated,/APP103_NOTE_ISSUER_TRANSPORT_COMPILED_OPEN=false/);
+ assert.match(generated,/createPublicationFenceIssuerTransport103/);
+ assert.doesNotMatch(generated,/baseWorker\\.deliverMusicNoteFenceReceiptP0/);
  assert.equal(readFileSync(RECOVERY_ARCHIVE_103,'utf8'),original);
  assert.throws(()=>buildNote103DoCandidate(generated),/103_CANDIDATE_ANCHOR_DRIFT/);
 });

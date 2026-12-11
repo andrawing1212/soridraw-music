@@ -1,4 +1,4 @@
-name: P0 exact active shared cadence overflow contract
+name: P0 guarded shared cadence overflow candidate
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -6,20 +6,31 @@ on:
 permissions:
   contents: read
 jobs:
-  exact-private:
+  focused:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          path: qa-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 971b666f078a310b79971da518b18a4fde4d26af
+          path: pinned-preview
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check new overflow compatibility condition only
+      - name: Guarded delta against actual historical planner and manifest
+        run: |
+          test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C pinned-preview rev-parse HEAD)" = "971b666f078a310b79971da518b18a4fde4d26af"
+          test "$(git -C pinned-preview rev-parse HEAD:cloudflare/explore-worker/runtime/public-like-manifest-416.mjs)" = ca8fde2483ccd3c573342fb92466a9aed586f923
+          node qa-source/qa/server-public-like-first-window-credit.mjs pinned-preview
+          node qa-source/qa/verify-server-guarded-cadence-overflow.mjs pinned-preview
+      - name: Materialize new guarded candidate against immutable active core
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node qa/server-check-active-cadence-overflow.mjs
+        run: node qa-source/qa/server-materialize-guarded-cadence.mjs

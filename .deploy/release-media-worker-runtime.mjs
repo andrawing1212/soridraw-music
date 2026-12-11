@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { assessLegacyMediaMutation518, assertLegacyMediaBindingsComplete518, MEDIA_TARGETS_518 } from '../cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js';
+import { attestMediaImmutableVersion518 } from './media-version-attestation518.mjs';
 
 const mode = String(process.argv[2] || '').trim();
 const action = String(process.argv[3] || 'dry-run').trim();
@@ -89,6 +91,7 @@ function makeConfig() {
     main: '../../src/index.js',
     compatibility_date: String(SOURCE_CONFIG.compatibility_date || '2026-09-01').slice(0, 10),
     keep_vars: true,
+    ...(process.env.RELEASE_MEDIA_DISABLE_VERSION_URLS === '1' ? { preview_urls: false } : {}),
     vars: { ...(SOURCE_ENV.vars || {}) },
     r2_buckets: sourceR2.map((item) => ({
       binding: String(item.binding),
@@ -147,6 +150,44 @@ function hashBundleCode(directory) {
     hash.update('\0', 'utf8');
   }
   return hash.digest('hex');
+}
+
+// A caller cannot choose an arbitrary UUID to activate or restore. The
+// independently reviewed immutable version ID and main-module SHA must BOTH be
+// pinned in the manual release environment. No approval is inferred from
+// Cloudflare GET responses or the current live canonical-OFF switch.
+async function verifyApprovedImmutableMediaVersion(versionId, purpose) {
+  const key = purpose === 'target'
+    ? 'RELEASE_MEDIA_WORKER_APPROVED_TARGET'
+    : 'RELEASE_MEDIA_WORKER_APPROVED_ROLLBACK';
+  const approvedVersionId = String(process.env[`${key}_VERSION`] || '').trim();
+  const approvedCodeSha256 = String(process.env[`${key}_CODE_SHA256`] || '').trim();
+  if (!approvedVersionId || !approvedCodeSha256) {
+    throw new Error('HOLD_518_APPROVED_IMMUTABLE_VERSION_AND_SHA_REQUIRED');
+  }
+  const [metadata, bundle] = await Promise.all([
+    cfGet(`${apiBase}/workers/scripts/${target.worker}/versions/${versionId}`),
+    cfGet(`${apiBase}/workers/workers/${target.worker}/versions/${versionId}?include=modules`),
+  ]);
+  const expectedBindings = [
+    ...Object.entries(SOURCE_ENV.vars || {}).map(([name, value]) => ({
+      name, type: 'plain_text', value: String(value),
+    })),
+    ...sourceR2.map(({binding, bucket_name}) => ({
+      name: binding, type: 'r2_bucket', bucket_name,
+    })),
+    { name: 'MEDIA_SIGNING_SECRET', type: 'secret_text' },
+  ];
+  const expectedRuntime = {
+    compatibility_date: String(SOURCE_CONFIG.compatibility_date || '').slice(0, 10),
+    compatibility_flags: Array.isArray(SOURCE_CONFIG.compatibility_flags)
+      ? SOURCE_CONFIG.compatibility_flags : [],
+  };
+  const approved = attestMediaImmutableVersion518({
+    purpose, versionId, approvedVersionId, approvedCodeSha256,
+    versionMetadata: metadata, versionBundle: bundle, expectedBindings, expectedRuntime,
+  });
+  console.log(`${mode.toUpperCase()}_APP518_APPROVED_${purpose.toUpperCase()}_VERSION_CODE=PASS version=${approved.versionId}`);
 }
 
 async function activeVersion() {
@@ -251,6 +292,10 @@ async function smoke() {
 async function restore() {
   const version = String(process.env.RELEASE_MEDIA_WORKER_VERSION || '').trim();
   if (!/^[0-9a-f-]{36}$/i.test(version)) throw new Error('RELEASE_MEDIA_WORKER_VERSION is required for restore');
+  const beforeRestore = await activeVersion();
+  await verifyApprovedImmutableMediaVersion(version, 'rollback');
+  await verifyLegacyMediaMutationAllowed518('restore');
+  if (await activeVersion() !== beforeRestore) throw new Error('HOLD_518_ACTIVE_VERSION_MOVED_BEFORE_RESTORE');
   run(process.execPath, [WRANGLER, 'versions', 'deploy', `${version}@100%`, '--config', CONFIG_PATH, '--yes'], WORKER_DIR);
   const active = await waitForActiveVersion(version);
   console.log(`${mode.toUpperCase()}_MEDIA_WORKER_RESTORE=PASS version=${active}`);
@@ -275,6 +320,29 @@ console.log(`${mode.toUpperCase()}_MEDIA_WORKER_CODE_SHA256=${bundleCodeSha256}`
 console.log(`${mode.toUpperCase()}_MEDIA_WORKER_DRY_RUN=PASS`);
 
 if (action === 'dry-run') process.exit(0);
+// Each mutation rechecks all three live bindings; an old Worker may never
+// be uploaded, activated or restored after canonical writes begin.
+async function verifyLegacyMediaMutationAllowed518(operation) {
+  const canonicalFlags = await Promise.all(
+    MEDIA_TARGETS_518.map(async ({script,media}) => {
+      const settings=await cfGet(`${apiBase}/workers/scripts/${script}/settings`);
+      return assertLegacyMediaBindingsComplete518(settings,{media});
+    }),
+  );
+  const verdict=assessLegacyMediaMutation518({
+    action:operation,
+    // The legacy path must reject *presence*, not merely a truthy value:
+    // even JSON null/empty string is a configured canonical flag.
+    sourceCanonicalFlag: Object.hasOwn(SOURCE_ENV.vars || {}, 'SORIDRAW_CANONICAL_CATALOG_518')
+      ? 'PRESENT' : null,
+    liveCanonicalFlags:canonicalFlags,
+  });
+  if(!verdict.pass)throw Error(verdict.code);
+  console.log(`${mode.toUpperCase()}_APP518_LEGACY_RELEASE_BOUNDARY=PASS_CANONICAL_OFF_ALL_THREE`);
+}
+if (['upload','activate','restore'].includes(action)) {
+  await verifyLegacyMediaMutationAllowed518(action);
+}
 if (action === 'restore') {
   await restore();
   process.exit(0);
@@ -299,10 +367,16 @@ if (action === 'upload') {
 }
 
 const before = await activeVersion();
+// The catch rollback branch must retain the exact attempted target version.
+const version = String(process.env.RELEASE_MEDIA_WORKER_VERSION || '').trim();
 let deployed = false;
 try {
-  const version = String(process.env.RELEASE_MEDIA_WORKER_VERSION || '').trim();
   if (!/^[0-9a-f-]{36}$/i.test(version)) throw new Error('RELEASE_MEDIA_WORKER_VERSION is required for activate');
+  if (version === before) throw new Error('HOLD_518_TARGET_ALREADY_ACTIVE');
+  await verifyApprovedImmutableMediaVersion(version, 'target');
+  await verifyApprovedImmutableMediaVersion(before, 'rollback');
+  await verifyLegacyMediaMutationAllowed518('activate');
+  if (await activeVersion() !== before) throw new Error('HOLD_518_ACTIVE_VERSION_MOVED_BEFORE_ACTIVATE');
   run(process.execPath, [WRANGLER, 'versions', 'deploy', `${version}@100%`, '--config', CONFIG_PATH, '--yes'], WORKER_DIR);
   deployed = true;
   await waitForActiveVersion(version);
@@ -314,6 +388,15 @@ try {
 } catch (error) {
   if (deployed) {
     try {
+      // Do not roll back over a concurrent operator's newly active version.
+      if (await activeVersion() !== version) {
+        throw new Error('HOLD_518_AUTOROLLBACK_TARGET_NOT_ACTIVE');
+      }
+      await verifyApprovedImmutableMediaVersion(before, 'rollback');
+      await verifyLegacyMediaMutationAllowed518('restore');
+      if (await activeVersion() !== version) {
+        throw new Error('HOLD_518_AUTOROLLBACK_ACTIVE_DRIFT');
+      }
       run(process.execPath, [WRANGLER, 'rollback', before, '--name', target.worker, '--config', CONFIG_PATH, '--message', `automatic ${mode} media rollback after release smoke failure`], WORKER_DIR);
       console.error(`${mode.toUpperCase()}_MEDIA_WORKER_ROLLBACK=ATTEMPTED`);
     } catch (rollbackError) {

@@ -7,7 +7,7 @@
     "deploy": "node -e \"throw new Error('MEDIA_DIRECT_DEPLOY_BLOCKED_USE_APPROVED_SHARED_RELEASE_CONTROLLER')\""
   },
   "dependencies": {
-    "jose": "^6.0.0"
+    "jose": "6.2.18"
   },
   "devDependencies": {
     "wrangler": "4.147.0"

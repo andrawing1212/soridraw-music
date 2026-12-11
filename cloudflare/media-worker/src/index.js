@@ -13,6 +13,8 @@ import {
   materializeCatalogJournal,
   shouldCompactCatalogJournal,
 } from './catalogJournal.js';
+import {decideCatalogWriterAuthority518,classifyCatalogAuthority518} from './catalogAuthorityPolicy518.js';
+import { FENCE_CONTRACT_518 } from './catalogSharedWriterRolloutGate518.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AUTH_CERT_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
@@ -470,6 +472,9 @@ const CATALOG_JOURNAL_ENGINE_1053 = true;
 // SORIDRAW_SHARED_PRIVATE_CATALOG_AUTHORITY_356
 // Dormant until every release environment is wired to the same private CATALOG
 // bucket. MEDIA remains environment-local for media/archive objects.
+// Fence-only release: canonical writes remain disabled on all environments.
+const isCanonicalCatalogAuthority518 = (env) =>
+  text(env?.SORIDRAW_CANONICAL_CATALOG_518) === 'ENABLED_AFTER_SHARED_ROLLOUT';
 const isSharedCatalogEnabled = (env) => text(env?.SORIDRAW_SHARED_CATALOG_V1) === '1';
 const catalogBucket = (env) => (
   isSharedCatalogEnabled(env) && env?.CATALOG ? env.CATALOG : env.MEDIA
@@ -485,7 +490,7 @@ const MUSIC_NOTE_CATALOG_FIELDS = [
   'isLocked', 'liked', 'isLiked', 'personalLiked', 'favoriteLiked', 'isFavorite',
   'isPublic', 'exploreTrackId', 'explorePublicationId',
   'hidden', 'favoriteHidden', 'favoriteRemoved', 'favoriteRemovedAt', 'saved', 'deletedAt', 'trashedAt',
-  'color', 'favoriteColor', 'noteColor', 'folderId', 'folderIds', 'musicNoteFolderIds', 'noteFolderIds',
+  'color', 'favoriteColor', 'noteColor', 'favoriteColorTag', 'colorTag', 'folderId', 'folderIds', 'musicNoteFolderIds', 'noteFolderIds',
   'noteFolderId', 'noteFolderUpdatedAt', 'myNoteFolderId', 'favoriteFolderId', 'sharedNoteFolderId', 'sharedNoteFolderUpdatedAt', 'sharedNoteFolder', 'noteSharedFolderId',
   'sharedNoteShareId', 'isSharedMusicNote', 'sharedReadOnly', 'sourceType', 'originalFavoriteId',
   'createdAtMs', 'createdAt', 'updatedAtMs', 'updatedAt',
@@ -505,6 +510,8 @@ const LIBRARY_CATALOG_FIELDS = [
   'audioUrl', 'audio_url', 'streamAudioUrl', 'stream_audio_url', 'sourceAudioUrl', 'sourceStreamAudioUrl',
   'imageUrl', 'image_url', 'coverUrl', 'thumbnailUrl', 'audioUrls', 'duration', 'durationSeconds',
   'sunoData', 'isPublic', 'hidden', 'deletedAt', 'trashedAt', 'favoriteColor', 'color',
+  // Keep track-level per-generation swatches in bounded private Catalog summaries.
+  'colorTags', 'favoriteColorTags',
 ];
 
 const MUSIC_NOTE_MEDIA_FIELDS = [
@@ -517,7 +524,7 @@ const MUSIC_NOTE_MEDIA_FIELDS = [
 ];
 
 const catalogRouteFromPath = (pathname) => {
-  const match = String(pathname || '').match(/^\/v1\/catalog\/(musicNote|library)(?:\/(delta|bootstrap))?$/);
+  const match = String(pathname || '').match(/^\/v1\/catalog\/(musicNote|library)(?:\/(delta|bootstrap|inspect-exact))?$/);
   return match ? { kind: match[1], action: match[2] || 'base' } : null;
 };
 
@@ -794,6 +801,51 @@ const putCatalogJournalHead = async (env, uid, kind, head, currentObject = null)
   return catalogBucket(env).put(catalogJournalKey(uid, kind), encoded, options);
 };
 
+// app517: inspection alone must distinguish a truly absent R2 object from
+// a network failure, malformed body, invalid journal, missing referenced base,
+// or a corrupt catalog. Do NOT weaken the ordinary Catalog read behavior.
+const readStrictCatalogObjectForInspection = async (bucket, key, kind, journal = false) => {
+  const object = await bucket.get(key); // GET errors propagate; no fallback.
+  if (!object) return null;
+  let payload;
+  try { payload = JSON.parse(await object.text()); }
+  catch { throw new Error('CATALOG_INSPECT_READ_INVALID'); }
+  if (journal ? !isValidCatalogJournal(payload, kind) : !validateCatalogPayload(payload, kind)) {
+    throw new Error('CATALOG_INSPECT_READ_INVALID');
+  }
+  return { object, payload };
+};
+
+const readStrictCatalogStateForInspection = async (bucket, uid, kind) => {
+  // Never issue an R2 LIST, legacy-media read, Firestore scan, seed or write.
+  const journal = await readStrictCatalogObjectForInspection(
+    bucket, catalogJournalKey(uid, kind), kind, true,
+  );
+  if (journal) {
+    const base = await readStrictCatalogObjectForInspection(
+      bucket, journal.payload.baseKey, kind,
+    );
+    if (!base || base.payload.revision !== journal.payload.baseRevision
+      || base.payload.itemCount !== journal.payload.baseItemCount) {
+      throw new Error('CATALOG_INSPECT_READ_INVALID');
+    }
+    return { base: base.payload, head: journal.payload, journalObject: journal.object };
+  }
+  const legacyBase = await readStrictCatalogObjectForInspection(
+    bucket, catalogObjectKey(uid, kind), kind,
+  );
+  if (!legacyBase) return null; // Both keys genuinely absent.
+  return {
+    base: legacyBase.payload,
+    head: createEmptyCatalogJournal({
+      kind, baseKey: catalogObjectKey(uid, kind),
+      baseRevision: legacyBase.payload.revision,
+      itemCount: legacyBase.payload.itemCount,
+    }),
+    journalObject: null,
+  };
+};
+
 const readCatalogStateFromBucket = async (bucket, uid, kind) => {
   const journalRecord = await readCatalogJournalObjectFromBucket(bucket, uid, kind);
   if (journalRecord) {
@@ -821,6 +873,9 @@ const readCatalogStateFromBucket = async (bucket, uid, kind) => {
 
 const seedSharedCatalogFromCurrentLegacy = async (identity, kind, requiredRevision, env) => {
   if (!isSharedCatalogEnabled(env) || !env?.CATALOG || !env?.MEDIA) return null;
+  if (kind === 'musicNote' && isCanonicalCatalogAuthority518(env)) {
+    throw new Error('CATALOG_518_LEGACY_SEED_DISABLED');
+  }
   const existingShared = await readCatalogStateFromBucket(env.CATALOG, identity.uid, kind);
   if (existingShared) return existingShared;
 
@@ -892,6 +947,11 @@ const bootstrapSharedCatalogFromCanonical = async (identity, kind, requiredRevis
   }
   const required = Math.max(0, Math.floor(Number(requiredRevision || 0)));
   const current = await readCatalogStateFromBucket(env.CATALOG, identity.uid, kind);
+  if (kind === 'musicNote' && isCanonicalCatalogAuthority518(env))
+    throw new Error('CATALOG_518_BOOTSTRAP_MUST_RECONCILE_EXACT');
+  if (kind === 'musicNote' && current &&
+      classifyCatalogAuthority518(current.head, kind).code !== 'LEGACY_UNFENCED')
+    throw new Error('CATALOG_518_FENCED_REBUILD_DENIED');
   if (current && (required <= 0 || Number(current.head?.headRevision || 0) >= required)) {
     return materializeCatalogState(current, kind);
   }
@@ -962,18 +1022,95 @@ const compactCatalogJournal = async (env, uid, kind) => {
   return Boolean(stored);
 };
 
+// Old browser clients may omit swatch fields. Their full-row
+// Music Note/Library upserts must not erase a newer R2 swatch. This inspects only the R2
+// base/journal already loaded by getCatalogState: no additional R2/Firestore IO.
+// Recompute it for each CAS retry so a concurrent newer color is not lost.
+const catalogColorFields = (kind) => kind === 'musicNote'
+  ? ['favoriteColorTag', 'colorTag'] : ['colorTags', 'favoriteColorTags'];
+
+const existingCatalogColorRowsForDelta = (state, incomingUpserts, kind) => {
+  const fields = catalogColorFields(kind);
+  const ids = new Set();
+  for (const item of incomingUpserts) {
+    const id = text(item?.id);
+    // Music Note aliases represent one choice. A supplied alias is already
+    // authoritative; only old clients missing BOTH need history inheritance.
+    // Library swatch maps are independent (normal/favorite filter).
+    const needsHistory = kind === 'musicNote'
+      ? fields.every((key) => !Object.prototype.hasOwnProperty.call(item, key))
+      : fields.some((key) => !Object.prototype.hasOwnProperty.call(item, key));
+    if (id && needsHistory) ids.add(id);
+  }
+  const rows = new Map();
+  if (!ids.size) return rows;
+  for (const item of state.base.items) {
+    const id = text(item?.id);
+    if (ids.has(id)) rows.set(id, item);
+  }
+  // A historical Worker may have omitted swatches for BOTH an unchanged row
+  // and an explicit gray reset. The two cases are indistinguishable after
+  // projection: never inherit across such an ambiguous journal upsert.
+  // Treat the latest row as authoritative (including missing fields).
+  // A tombstone still cuts off older color history entirely.
+  // This only scans the already loaded base+journal; no extra server reads.
+  for (const entry of state.head.deltas) {
+    for (const idValue of entry.deletedIds) {
+      const id = text(idValue);
+      if (ids.has(id)) rows.delete(id);
+    }
+    for (const item of entry.upserts) {
+      const id = text(item?.id);
+      if (ids.has(id)) rows.set(id, item);
+    }
+  }
+  return rows;
+};
+
+const preserveExistingCatalogColors = (kind, incoming, projected, previous) => {
+  if (!previous || !projected) return projected;
+  const fields = catalogColorFields(kind);
+  // Music Note's modern/legacy fields are alternative representations of one
+  // choice. Any explicit representation (including null) wins over old aliases.
+  if (kind === 'musicNote' && fields.some((key) => Object.prototype.hasOwnProperty.call(incoming, key))) {
+    return projected;
+  }
+  for (const key of fields) {
+    // Only the INCOMING old-client omission may inherit from the latest
+    // materialized row. A historical missing field is not proof of a color.
+    // Explicit null, empty maps and per-index clears always win.
+    if (!Object.prototype.hasOwnProperty.call(incoming, key)
+      && Object.prototype.hasOwnProperty.call(previous, key)) {
+      projected[key] = previous[key];
+    }
+  }
+  return projected;
+};
+
 const applyCatalogDelta = async (identity, kind, delta, env, executionCtx = null) => {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const state = await getCatalogState(identity, kind, delta.baseRevision, env);
     const head = state.head;
+    if (kind === 'musicNote' && decideCatalogWriterAuthority518({
+      kind,head,operation:'legacy-delta',
+    }).code !== 'LEGACY_ALLOWED_WHILE_NOT_MIGRATED')
+      throw new Error('CATALOG_518_LEGACY_WRITER_DENIED');
+    // This executes again after each failed conditional HEAD put.
     const sanitizedDeletedIds = new Set(delta.deletedIds.map((id) => text(id)).filter(Boolean));
+    // The existing base+journal are already in memory. Do not add per-item
+    // canonical reads or rebuild the shared Catalog on old-client traffic.
+    const existingColorRows = existingCatalogColorRowsForDelta(state, delta.upserts, kind);
     const sanitizedUpserts = [];
     for (const rawItem of delta.upserts) {
       const id = text(rawItem?.id);
       if (!id) continue;
       const projected = projectCatalogFields(kind, rawItem, id);
       if (!projected) sanitizedDeletedIds.add(id);
-      else sanitizedUpserts.push(projected);
+      else sanitizedUpserts.push(
+        !sanitizedDeletedIds.has(id)
+          ? preserveExistingCatalogColors(kind, rawItem, projected, existingColorRows.get(id))
+          : projected,
+      );
     }
     const normalizedDelta = { ...delta, upserts: sanitizedUpserts, deletedIds: Array.from(sanitizedDeletedIds) };
     const serverRevision = Math.max(Date.now(), Number(delta.revision || 0), Number(head.headRevision || 0) + 1);
@@ -1011,6 +1148,8 @@ const handleCatalog = async (request, env, origin, url, executionCtx = null) => 
   if (!route || !CATALOG_KINDS.has(route.kind)) return jsonResponse({ ok: false, code: 'INVALID_CATALOG_KIND' }, 404, origin);
   let identity;
   try {
+    // Existing normal GET requires owner auth. Manual exact inspection also
+    // requires App Check and never falls through to the shared seed routine.
     const isCatalogRead = request.method === 'GET' && route.action === 'base';
     identity = isCatalogRead
       ? await requireCatalogReadIdentity(request, env)
@@ -1020,7 +1159,36 @@ const handleCatalog = async (request, env, origin, url, executionCtx = null) => 
   }
 
   try {
+    if (request.method === 'GET' && route.action === 'inspect-exact') {
+      // app517: read-only owner-authenticated diagnostic of one R2 catalog ID.
+      // NEVER call getCatalogState/getOrBuildCatalog here: those may seed
+      // shared R2 from legacy. No writes, canonical Firestore queries or repair.
+      // Keep this manual endpoint out of ordinary page entry and RTDB handlers.
+      if (route.kind !== 'musicNote') {
+        return jsonResponse({ ok: false, code: 'INSPECT_KIND_UNSUPPORTED' }, 404, origin);
+      }
+      if (!isSharedCatalogEnabled(env) || !env?.CATALOG) {
+        return jsonResponse({ ok: false, code: 'SHARED_CATALOG_UNAVAILABLE' }, 503, origin);
+      }
+      const exactId = text(url.searchParams.get('documentId'));
+      if (!exactId || exactId.length > 240 || exactId === '.' || exactId === '..'
+        || /[\\/]/.test(exactId)) {
+        return jsonResponse({ ok: false, code: 'INVALID_EXACT_ID' }, 400, origin);
+      }
+      const current = await readStrictCatalogStateForInspection(env.CATALOG, identity.uid, 'musicNote');
+      if (!current) {
+        return jsonResponse({ ok: true, materialized: false, membership: null,
+          revision: 0, itemCount: null }, 200, origin);
+      }
+      const catalog = materializeCatalogState(current, 'musicNote');
+      // Catalog canonical row identity is item.id; aliases are not authority.
+      const membership = catalog.items.some((item) => text(item?.id) === exactId);
+      return jsonResponse({ ok: true, materialized: true, membership,
+        revision: catalog.revision, itemCount: catalog.itemCount }, 200, origin);
+    }
+
     if (request.method === 'GET' && route.action === 'base') {
+      // Shared-Catalog color compatibility: unchanged normal read path.
       const state = await getCatalogState(identity, route.kind, catalogRequiredRevision(request), env);
       const knownRevision = catalogKnownRevision(request);
       const syncPayload = knownRevision > 0 ? buildCatalogJournalSyncResponse({ head: state.head, knownRevision }) : null;
@@ -1052,6 +1220,8 @@ const handleCatalog = async (request, env, origin, url, executionCtx = null) => 
     }
 
     if (request.method === 'POST' && route.action === 'delta') {
+      if (route.kind === 'musicNote' && isCanonicalCatalogAuthority518(env))
+        return jsonResponse({ok:false,code:'CATALOG_518_CANONICAL_WRITER_REQUIRED'},409,origin);
       const declaredLength = Number(request.headers.get('content-length') || 0);
       if (declaredLength > 2 * 1024 * 1024) return jsonResponse({ ok: false, code: 'CATALOG_DELTA_TOO_LARGE' }, 413, origin);
       const delta = await request.json();
@@ -1072,6 +1242,10 @@ const handleCatalog = async (request, env, origin, url, executionCtx = null) => 
   } catch (error) {
     const code = text(error?.message) || 'CATALOG_FAILED';
     console.error('catalog request failed', { kind: route.kind, action: route.action, error: code });
+    if (route.action === 'inspect-exact') {
+      // Never report "not materialized" on malformed or unreadable R2.
+      return jsonResponse({ ok: false, code: 'CATALOG_INSPECT_UNDETERMINED' }, 503, origin);
+    }
     if (isSharedCatalogEnabled(env) && code === 'CATALOG_REPAIR_REQUIRED') {
       return jsonResponse({
         ok: false,
@@ -1158,6 +1332,11 @@ export default {
         catalogCompactionAfter: 200,
         catalogBinding: Boolean(env.CATALOG),
         catalogAuthorityMode: catalogAuthorityMode(env),
+        catalogWriterFence518: {
+          fenceContract:FENCE_CONTRACT_518,
+          sourceInstalled: true,
+          canonicalEnabled: isCanonicalCatalogAuthority518(env),
+        },
       }, 200, origin);
     }
 

@@ -1,0 +1,76 @@
+name: Exact owner note diagnostic isolated regression and build
+on:
+  push:
+    branches: [qa/lead3-exact-note-diagnostic-20261212]
+    paths: ['.github/workflows/temp-lead3-exact-note-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9a77ccdf3d49b03b0eb3874acfce8b213fbc3099
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact candidate pins
+        run: |
+          test "$(git rev-parse HEAD)" = 9a77ccdf3d49b03b0eb3874acfce8b213fbc3099
+          test "$(git hash-object src/lib/studioHeartSingleDocDiagnostic.ts)" = 1251d37baa4a7a71927132ab48172504de3e4fb3
+          test "$(git hash-object src/components/StudioHeartSingleDocDiagnostic.tsx)" = 6a4b7063f5b039b3ba2542a08bcc06271ab22152
+          test "$(git hash-object src/components/CacheDiagnosticsOverlayImpl.tsx)" = e0ecc7b25c042be9362cf342b59496c0122ea792
+          test "$(git hash-object src/components/CacheDiagnosticsOverlay.tsx)" = 52bbdd4e6a6f75375fca87dbc185318f5694fdb1
+      - run: npm ci --no-audit --no-fund
+      - name: Actual helper with synthetic local and server boundaries
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import vm from 'node:vm';
+          import ts from 'typescript';
+          const src=fs.readFileSync('src/lib/studioHeartSingleDocDiagnostic.ts','utf8');
+          const ui=fs.readFileSync('src/components/StudioHeartSingleDocDiagnostic.tsx','utf8');
+          const overlay=fs.readFileSync('src/components/CacheDiagnosticsOverlayImpl.tsx','utf8');
+          assert.equal(overlay.split('<StudioHeartSingleDocDiagnostic />').length,2);
+          assert.ok(overlay.indexOf('<StudioHeartSingleDocDiagnostic />')>overlay.indexOf('{manualOriginalToolsOpen ? ('));
+          assert.ok(!ui.includes('inspectExactSharedMusicNoteCatalog517'));
+          assert.ok(ui.includes("titleRef.current = '';")&&ui.includes("documentIdRef.current = '';"));
+          const auth={currentUser:{uid:'A'}},rows=[],store=new Map();
+          let reads=0,measured=0,localReads=0,respond=async()=>({size:0,docs:[]}),local=async()=>({items:[{id:'x'}]});
+          const exports={};
+          const mocks={
+            '../firebase':{auth,db:{}},
+            './firestoreMeasured':{collection:(_,name)=>name,documentId:()=>'$id',limit:n=>['limit',n],where:(...a)=>a,query:(...a)=>a},
+            'firebase/firestore':{getDocsFromServer:async q=>{reads++;assert.equal(JSON.stringify(q),JSON.stringify(['favorites',['$id','==','x'],['uid','==','A'],['limit',1]]));return respond()}},
+            './cacheDiagnostics':{markFirestoreActualRead:(n,label)=>{assert.equal(label,'favorites:manual-single-id-owner-diagnostic');measured+=n}},
+            '../hooks/useFavoritesStore':{favoritesStore:{getFavorites:()=>rows}},
+            './studioHeartBatch':{readStudioHeartPendingIntent:()=>null},
+            './userDataEngine':{readCatalogSnapshotFromLocalCache:async(kind,uid)=>{assert.equal(kind,'musicNote');assert.equal(uid,'A');localReads++;return local()}},
+            './musicNoteSavedState':{isMusicNoteItemRemoved:x=>x?.removed===true}
+          };
+          const js=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
+          vm.runInNewContext(js,{exports,require:n=>{assert.ok(Object.hasOwn(mocks,n),'unexpected import '+n);return mocks[n]},localStorage:{getItem:k=>store.get(k)??null}});
+          const {findSingleLocalFavoriteDocumentId:find,inspectExactStudioHeartDocument:inspect,catalogContainsExactFavoriteDocument516:contains}=exports;
+          assert.equal(reads,0);assert.equal(localReads,0);
+          rows.push({id:'foreign',uid:'B',title:'song'},{id:'unknown',title:'song'},{id:'deleted',uid:'A',title:'song',removed:true},{id:'x',uid:'A',title:'song'});
+          assert.equal(find('A','song'),'x');assert.equal(find('B','song'),null);assert.equal(reads,0);
+          rows.push({id:'y',uid:'A',title:'song'});assert.equal(find('A','song'),null);rows.pop();
+          await assert.rejects(inspect('B','x'),/AUTH_CHANGED/);await assert.rejects(inspect('A','a/b'),/INVALID_EXACT_DOCUMENT_ID/);assert.equal(reads,0);
+          store.set('soridraw.favoriteColorTags',JSON.stringify({x:'red'}));
+          let result=await inspect('A','x');assert.equal(result.documentPresent,false);assert.equal(result.ownerMatchesSignedInUser,null);assert.equal(result.deviceColorMap,'absent');assert.equal(result.deviceCatalogContainsDocument,true);assert.equal(reads,1);assert.equal(measured,1);
+          store.set('soridraw.favoriteColorTags.A',JSON.stringify({x:'blue'}));
+          respond=async()=>({size:1,docs:[{data:()=>({uid:'A',favoriteColorTag:null,noteColor:'red'})}]});
+          result=await inspect('A','x');assert.equal(result.serverFavoriteColorTag,'gray');assert.equal(result.serverColorTag,'absent');assert.equal(result.serverLegacyNoteColor,'red');assert.equal(result.deviceColorMap,'blue');assert.equal(reads,2);assert.equal(measured,2);
+          respond=async()=>({size:1,docs:[{data:()=>({uid:'B'})}]});await assert.rejects(inspect('A','x'),/OWNER_MISMATCH/);
+          respond=async()=>{throw Error('permission-denied')};await assert.rejects(inspect('A','x'),/permission-denied/);
+          local=async()=>{auth.currentUser={uid:'B'};return null};const before=reads;await assert.rejects(inspect('A','x'),/AUTH_CHANGED/);assert.equal(reads,before);
+          auth.currentUser={uid:'A'};local=async()=>null;respond=async()=>{auth.currentUser={uid:'B'};return {size:0,docs:[]}};await assert.rejects(inspect('A','x'),/AUTH_CHANGED/);
+          assert.equal(contains([{id:'x',firestoreId:'wrong'}],'x'),true);assert.equal(contains([{id:'y',firestoreId:'x'}],'x'),false);assert.equal(contains([{id:'x',removed:true}],'x'),false);
+          console.log('EXACT_NOTE_DIAGNOSTIC_PASS: explicit bounded query, owner/duplicate/invalid ID, no-match/error, auth drift, scoped color, canonical catalog ID; synthetic only');
+          NODE
+      - run: npm run lint
+      - run: npm run build

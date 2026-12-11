@@ -12,15 +12,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: d948081818e27ef8c8c28272d00e7553d3d5ae42
+          ref: 1414e4d76a6c542ed35ec008e6372464664ba1f1
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Pin exact product source
         run: |
-          test "$(git rev-parse HEAD)" = d948081818e27ef8c8c28272d00e7553d3d5ae42
-          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = a051eebc8388fcbba9de191448206595518b68b5
+          test "$(git rev-parse HEAD)" = 1414e4d76a6c542ed35ec008e6372464664ba1f1
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = ceab5e5a4649def313d7a3a79020a30cbdbb474d
       - run: npm ci --no-audit --no-fund
       - name: TypeScript
         run: npm run lint
@@ -54,7 +54,7 @@ jobs:
             refs.replace('useState<PlaylistConfirmAction | null>(null)',"useState<PlaylistConfirmAction | null>(()=>location.search.includes('initial=1')?action('initial'):null)"),
             "useEffect(()=>{const f=()=>{"+guard+" background.current++;};window.addEventListener('popstate',f,true);return()=>window.removeEventListener('popstate',f,true);},[]);",
             hooks,
-            "useLayoutEffect(()=>{window.qa={open:(name)=>flushSync(()=>{if(!playlistConfirmBusyRef.current)setPlaylistConfirmAction(action(name));}),close:()=>flushSync(()=>dismissPlaylistConfirmAction()),busy:(v)=>{playlistConfirmBusyRef.current=v;},generic:(v)=>flushSync(()=>setModalOpen(v)),go:(url)=>flushSync(()=>navigate(url)),state:()=>({dialog:playlistConfirmAction?.title??null,owner:playlistConfirmHistoryRef.current?.token??null,ret:playlistConfirmHistoryRef.current?.returnToken??null,retired:playlistConfirmRetiredRef.current?.token??null,busy:playlistConfirmBusyRef.current,background:background.current,route:loc.pathname,routerKey:loc.key,history:history.state,length:history.length,overflow:document.body.style.overflow})};});",
+            "useLayoutEffect(()=>{window.qa={open:(name)=>flushSync(()=>{if(!playlistConfirmBusyRef.current&&!playlistConfirmClosingRef.current)setPlaylistConfirmAction(action(name));}),close:()=>flushSync(()=>dismissPlaylistConfirmAction()),busy:(v)=>{playlistConfirmBusyRef.current=v;},generic:(v)=>flushSync(()=>setModalOpen(v)),go:(url)=>flushSync(()=>navigate(url)),state:()=>({dialog:playlistConfirmAction?.title??null,owner:playlistConfirmHistoryRef.current?.token??null,ret:playlistConfirmHistoryRef.current?.returnToken??null,retired:playlistConfirmRetiredRef.current?.token??null,busy:playlistConfirmBusyRef.current,closing:!!playlistConfirmClosingRef.current,background:background.current,route:loc.pathname,routerKey:loc.key,history:history.state,length:history.length,overflow:document.body.style.overflow})};});",
             "return <div id='dialog'>{playlistConfirmAction?.title??''}</div>;}",
             "createRoot(document.getElementById('root')).render(<StrictMode><BrowserRouter><Harness/></BrowserRouter></StrictMode>);"
           ].join('\n');
@@ -69,11 +69,11 @@ jobs:
               const page=await browser.newPage();
               await page.route('**/*',async route=>{
                 const u=new URL(route.request().url());
-                if(u.origin==='http://fixture.invalid'&&route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:'<!doctype html><html><body><div id="root"></div><script src="/fixture.js"></script></body></html>'});
-                if(u.origin==='http://fixture.invalid'&&u.pathname==='/fixture.js')return route.fulfill({contentType:'application/javascript',body:js});
+                if(u.origin==='https://fixture.invalid'&&route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:'<!doctype html><html><body><div id="root"></div><script src="/fixture.js"></script></body></html>'});
+                if(u.origin==='https://fixture.invalid'&&u.pathname==='/fixture.js')return route.fulfill({contentType:'application/javascript',body:js});
                 return route.abort();
               });
-              await page.goto('http://fixture.invalid'+path);
+              await page.goto('https://fixture.invalid'+path);
               await page.waitForFunction(()=>!!window.qa);
               return page;
             }
@@ -94,23 +94,32 @@ jobs:
               pass('normal native Back closes only confirmation; Router base retained');
               await open(p,'old');
               const before=await state(p);
-              await p.evaluate(()=>{history.back();window.qa.close();window.qa.open('new');});
-              await wait(p,()=>{const s=window.qa.state();return s.dialog==='new'&&s.owner&&s.owner===s.ret;});
-              s=await state(p);assert.notEqual(s.owner,before.owner);assert.equal(s.length,before.length);assert.equal(s.route,'/library');assert.equal(s.background,base.background);
+              await p.evaluate(()=>{history.back();window.qa.close();window.qa.open('must not open yet');});
+              await wait(p,()=>{const s=window.qa.state();return !s.dialog&&!s.closing;});
+              await open(p,'new');
+              await p.waitForTimeout(300);
+              s=await state(p);assert.equal(s.dialog,'new');assert.notEqual(s.owner,before.owner);assert.equal(s.owner,s.ret);assert.equal(s.length,before.length);assert.equal(s.route,'/library');assert.equal(s.background,base.background);
               await back(p);await wait(p,()=>!window.qa.state().dialog);
-              pass('queued old native Back cannot close reopened action; subsequent Back closes');
+              pass('queued old Back plus keyed close settles before new action; Back once closes');
               await open(p,'cycle0');const bound=(await state(p)).length;
-              for(let i=1;i<=10;i++){await p.evaluate(n=>{window.qa.close();window.qa.open(n);},'cycle'+i);await wait(p,()=>!!window.qa.state().owner);assert.equal((await state(p)).length,bound);}
-              await back(p);await wait(p,()=>{const s=window.qa.state();return s.dialog==='cycle10'&&s.owner===s.ret;});
-              assert.equal((await state(p)).length,bound);
+              for(let i=1;i<=10;i++){await p.evaluate(()=>window.qa.close());await wait(p,()=>!window.qa.state().dialog&&!window.qa.state().closing);await open(p,'cycle'+i);assert.equal((await state(p)).length,bound);}
               await back(p);await wait(p,()=>!window.qa.state().dialog);
-              pass('10 cancel/reopen cycles bounded; ambiguous normal reopen intentionally needs two Backs');
-              await p.evaluate(()=>window.qa.generic(true));await open(p,'nested');await p.evaluate(()=>window.qa.close());
+              pass('10 keyed cancel/reopen cycles bounded; reopened Back once');
+              await p.evaluate(()=>window.qa.generic(true));await open(p,'nested');await p.evaluate(()=>window.qa.close());await wait(p,()=>!window.qa.state().dialog&&!window.qa.state().closing);
               assert.equal((await state(p)).overflow,'hidden');
               await p.evaluate(()=>window.qa.generic(false));assert.equal((await state(p)).overflow,'');
-              await back(p);await wait(p,()=>!window.qa.state().retired);
               assert.equal((await state(p)).route,'/library');assert.equal((await state(p)).background,base.background);
-              pass('nested scroll lock + dormant return does not affect background listener');
+              pass('nested scroll lock and keyed return preserve background');
+              await open(p,'missing pop');
+              await p.evaluate(()=>{window.savedTraverse=navigation.traverseTo;navigation.traverseTo=()=>({committed:Promise.resolve(),finished:Promise.resolve()});window.qa.close();});
+              await wait(p,()=>window.qa.state().closing);
+              await p.evaluate(()=>window.qa.open('blocked'));assert.equal((await state(p)).dialog,'missing pop');
+              await p.evaluate(()=>{window.qa.close();navigation.traverseTo=window.savedTraverse;});
+              await wait(p,()=>!window.qa.state().dialog&&!window.qa.state().closing);
+              await open(p,'fallback');await back(p);
+              await wait(p,()=>{const s=window.qa.state();return s.dialog==='fallback'&&s.owner===s.ret;});
+              await back(p);await wait(p,()=>!window.qa.state().dialog);
+              pass('no-pop explicit cancel falls back conservatively without retry or stuck guard');
               await open(p,'busy');
               await p.evaluate(()=>{window.qa.busy(true);const push=history.pushState.bind(history);history.pushState=(...args)=>{history.pushState=push;throw new DOMException('fixture','SecurityError');};history.back();});
               await wait(p,()=>!window.qa.state().owner);
@@ -128,7 +137,7 @@ jobs:
               assert.equal((await state(q)).route,'/library');
               pass('React StrictMode initial action effect replay preserves lifecycle');
               await q.close();
-              console.log('LIBRARY1793_EXACT_REACT_HARNESS_PASS '+passed+'/6 (not full authenticated app)');
+              console.log('LIBRARY1793_EXACT_REACT_HARNESS_PASS '+passed+'/7 (not full authenticated app)');
             }finally{await browser.close();}
           })().catch(e=>{console.error(e);process.exitCode=1});
           NODE

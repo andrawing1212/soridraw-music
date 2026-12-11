@@ -47,3 +47,60 @@ jobs:
             console.log('QA_D1_SQL_QUERIES=0 USER_MUTATIONS=0 AUTH_CONFIG_CHANGES=0');
           })().catch(e=>{console.error(String(e.message||e));process.exitCode=1;});
           NODE
+      - name: Read sampled statement-level D1 write cost by category, never log SQL text
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const required=(x,msg)=>{if(!x)throw Error(msg);};
+          const token=process.env.CLOUDFLARE_API_TOKEN||'';
+          required(token.length>0&&!/\s/.test(token),'QA_D1_AUTH_UNAVAILABLE');
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const db='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
+          const url=new URL('https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/insights/queries');
+          url.searchParams.set('database_id',db);
+          url.searchParams.set('limit','200');
+          url.searchParams.set('order_by','executions');
+          (async()=>{
+            const response=await fetch(url,{method:'GET',redirect:'error',
+              headers:{Authorization:'Bearer '+token,Accept:'application/json'},
+              signal:AbortSignal.timeout(15000)});
+            required(response.ok,'QA_D1_QUERIES_HTTP_'+response.status);
+            const body=await response.json();
+            required(body?.success===true&&Array.isArray(body.result),'QA_D1_QUERIES_ENVELOPE_HOLD');
+            const rows=body.result;
+            required(rows.every(x=>x.database_id===db),'QA_D1_WRONG_DATABASE_HOLD');
+            const writeBuckets=new Map();
+            let estimatedWriteExecs=0,estimatedRowsWritten=0,likeQueueExecs=0,likeQueueRowsWritten=0;
+            for(const row of rows){
+              // Never print or preserve original SQL text or parameters.
+              const query=String(row.query||'').toLowerCase();
+              const executions=Number(row.executions),w=Number(row.rows_written);
+              required([executions,w].every(v=>Number.isSafeInteger(v)&&v>=0),'QA_D1_QUERY_METRICS_INVALID');
+              const category=/explore_like_batches_(035|066|069)/.test(query)?'like_batch_queue':
+                /\blikes\b|\btrack_stats\b/.test(query)?'like_membership_or_counts':
+                /\bfollows\b/.test(query)?'follow_edges':'other';
+              if(w===0)continue;
+              const old=writeBuckets.get(category)||{execs:0,written:0,statements:0};
+              old.execs+=executions;old.written+=w;old.statements++;
+              writeBuckets.set(category,old);
+              estimatedWriteExecs+=executions;estimatedRowsWritten+=w;
+              if(category==='like_batch_queue'){likeQueueExecs+=executions;likeQueueRowsWritten+=w;}
+            }
+            const win=body.result_info?.query_window||{};
+            console.log('QA_D1_SAMPLED_READONLY_GET=PASS');
+            console.log('QA_D1_SAMPLED_QUERY_WINDOW_FROM='+String(win.from||'unknown'));
+            console.log('QA_D1_SAMPLED_QUERY_WINDOW_TO='+String(win.to||'unknown'));
+            console.log('QA_D1_SAMPLED_STATEMENT_GROUPS='+rows.length);
+            for(const [key,value] of [...writeBuckets].sort((a,b)=>a[0].localeCompare(b[0]))){
+              console.log('QA_D1_WRITE_CATEGORY_'+key.toUpperCase()+'='+JSON.stringify(value));
+            }
+            console.log('QA_D1_SAMPLED_WRITTEN_TOTAL='+estimatedRowsWritten);
+            console.log('QA_D1_SAMPLED_WRITE_EXECS_TOTAL='+estimatedWriteExecs);
+            if(likeQueueExecs)console.log('QA_D1_LIKE_QUEUE_EST_ROWS_PER_EXEC='+(likeQueueRowsWritten/likeQueueExecs).toFixed(3));
+            else console.log('QA_D1_LIKE_QUEUE_NOT_IN_SAMPLE');
+            console.log('QA_D1_SQL_TEXT_NOT_LOGGED=PASS READONLY_NO_SQL_OR_MUTATIONS=PASS');
+            console.log('QA_D1_SINGLE_ACCEPTED_MUTATION_W1_W2_NOT_PROVEN');
+          })().catch(e=>{console.error(String(e.message||e));process.exitCode=1;});
+          NODE

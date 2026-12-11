@@ -2346,7 +2346,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
 
   const handleDeletePlaylist = async (playlist: Playlist, fromEditor = false) => {
-    if (!user || !playlist.id || (playlist as any).isFallback || folderEditorBusyRef.current) return;
+    if (!user || !playlist.id || (playlist as any).isFallback || folderEditorBusyRef.current || playlistConfirmBusyRef.current) return;
 
     const isNormal = playlist.type === 'normal';
     const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
@@ -2591,7 +2591,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [libraryViewMode, user?.uid]);
 
   const handleRemoveFromPlaylist = async (item: PlaylistItem) => {
-    if (!user || !activePlaylistId) return;
+    if (!user || !activePlaylistId || playlistConfirmBusyRef.current) return;
     
     const isShared = item.sourceType === 'shared_track';
     const msg = isShared 
@@ -6250,7 +6250,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
 
   const handleBulkDeleteSelected = () => {
-    if (!user || selectedTrackCount === 0) return;
+    if (!user || selectedTrackCount === 0 || playlistConfirmBusyRef.current) return;
 
     const hasWorkspace = selectedTrackList.some((selection) => selection.context === 'workspace');
     const title = hasWorkspace ? '선택한 곡을 휴지통으로 이동' : '선택한 곡을 리스트에서 삭제';
@@ -6483,14 +6483,31 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       dismissPlaylistConfirmAction();
     };
     const onBack = (event: PopStateEvent) => {
-      if (!armed || playlistConfirmHistoryRef.current?.token !== token) return;
+      if (!armed) {
+        // No owned entry remains. Let actual navigation proceed; the pending
+        // deletion still owns its busy guard until the original callback settles.
+        if (!playlistConfirmHistoryRef.current) setPlaylistConfirmAction(null);
+        return;
+      }
+      if (playlistConfirmHistoryRef.current?.token !== token) return;
       const state = window.history.state;
       if (window.location.href === url
           && state?.soridrawPlaylistConfirmReturnToken === token
           && state?.soridrawPlaylistConfirmToken !== token) {
         event.stopImmediatePropagation();
         if (playlistConfirmBusyRef.current) {
-          try { window.history.pushState({ ...state, soridrawPlaylistConfirmToken: token }, '', url); } catch {}
+          const { soridrawPlaylistConfirmReturnToken: _return, ...rest } = state;
+          try {
+            window.history.pushState({ ...rest, soridrawPlaylistConfirmToken: token }, '', url);
+          } catch {
+            // The Back has already reached the return entry. Do not pretend
+            // restoration succeeded, or retry a traversal that may now be stale.
+            armed = false;
+            playlistConfirmHistoryRef.current = null;
+            try { window.history.replaceState(rest, '', url); } catch {
+              playlistConfirmRetiredTokensRef.current.add(token);
+            }
+          }
           return;
         }
         const { soridrawPlaylistConfirmReturnToken: _return, ...rest } = state;
@@ -6500,8 +6517,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         }
         playlistConfirmHistoryRef.current = null;
         setPlaylistConfirmAction(null);
-      } else if (!playlistConfirmBusyRef.current) {
-        // An unrelated navigation remains the Router's responsibility.
+      } else {
+        // An unrelated navigation remains the Router's responsibility, even
+        // during a pending deletion. Never retain an owner for a departed entry.
+        armed = false;
         playlistConfirmHistoryRef.current = null;
         setPlaylistConfirmAction(null);
       }

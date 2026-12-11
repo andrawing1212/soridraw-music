@@ -1,3 +1,11 @@
+## CURRENT — APP419 Hosting-only 정식 배포 완료 / P0 부분 수정 (2026-12-12 KST)
+
+- 정식앱 **419**. #1850 exact `901ce908c06d4be4e1252fa59857f3df36cd173a`, 독립 REVIEW #7631002672, [QA #48849484211](https://github.com/andrawing1212/soridraw-music/actions/runs/48849484211) PASS, owner #7631025134, merge `610690f7171914374583fe77cab44714cf6db8e1`. 최신/인기곡 equal-revision 응답의 과거 local snapshot 재적용 방지, 최신 로컬 rows 재조회. 추가 원격 요청/타이머/ACK/expiry/저장 경로 변경 없음. 실제 디렉터 증상 전체 원인 및 동일/타계정 지연 후 수렴 미검증; P0 유지.
+- #1852 version-only `772c9e88674ff6529a33456a35b693f2d74c45b7`, #1853 trigger `d93f771fb5a2e57b4ca5849d7d2b44e471c82107`. [실제 배포 #48850972044](https://github.com/andrawing1212/soridraw-music/actions/runs/48850972044) jobs150215968134/150216717958 SUCCESS, release 03:48:08 KST, 양 정식 호스트 68파일 전체 byte cmp PASS, artifact16558591226 SHA256 `efc1ee61def49285231aca863a799a9a42b26d4c2adb3c6af70fd16a7954d771` 업로드/다운로드 일치, rollback `sites/soridraw/versions/4edceabe60d7c3b5`. 재배포/rollback 불필요.
+- APP418 실사용 회귀 #7630670143/#7630670896에 따라 기존 APP417 전체 동기화 PASS는 현재 판정 아님. #1845 exact active scheduler archive-only 병합 `6ba459386d3a6c4e28fd057667671a23e2941cb4`. SERVER #7631169981 전달 경로 격리 PASS, 실제 문제 곡 식별자 부재로 canonical membership/stats/derived 비교 차단. 정확한 기존 공개곡 공유 링크(또는 제목+제작자 단서) 확보 후 기존 단건 read-only 경로를 단일 담당이 사용; 반복 클릭 테스트/전체 스캔/무단 데이터 수정 금지. 466/CAS/448 부분 PASS, 서버 전환/종료 저장/#1828/NOTE103 HOLD. 서버/Rules/IAM/TEST/사용자 데이터 변경 0. Node 관련 deprecation 경고 비차단, 업그레이드 보류.
+
+---
+
 ## CURRENT — APP418 Hosting-only 정식 배포 완료 (2026-12-12 KST)
 
 - 정식앱 **418**. #1841 exact `5922e026912b013ed9462a66e3967ba40d21da76`, 독립 REVIEW #7630220502/#7630242933, [QA #48844587151](https://github.com/andrawing1212/soridraw-music/actions/runs/48844587151) PASS, owner #7630268308, merge `fb8c996b183959875d318037ac6a55183ed1188b`. 관리자 CACHE LIVE 수동 특정곡 원본 확인, exact ID+UID limit1, 계정/지연 응답 보호. 실제 로그인/Firestore 인덱스·Rules·과금 미검증, 공유 Catalog 원격 inspect-exact 및 자동 복구 제외.

@@ -50,7 +50,7 @@ jobs:
             const spec=name+'@'+version;
             const packed=JSON.parse(execFileSync('cmd.exe',['/d','/s','/c','npm pack --json --pack-destination .qa-native-pack '+spec],{encoding:'utf8'}))[0];
             fs.mkdirSync(dest,{recursive:true});
-            execFileSync('tar',['-xzf',path.join('.qa-native-pack',packed.filename),'-C',dest,'--strip-components=1']);
+            execFileSync('C:/Windows/System32/tar.exe',['-xzf',path.resolve('.qa-native-pack',packed.filename).split(path.sep).join('/'),'-C',path.resolve(dest).split(path.sep).join('/'),'--strip-components=1']);
             const installed=JSON.parse(fs.readFileSync(path.join(dest,'package.json'),'utf8'));
             if(installed.name!==name||installed.version!==version)throw new Error('Native version mismatch');
             console.log('QA-only native pin',spec);

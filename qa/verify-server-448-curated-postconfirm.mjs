@@ -29,6 +29,34 @@ try{
 }finally{rmSync(dir,{recursive:true,force:true})}
 console.log('COMBINED_CURATED_RETRY_COMPOSITION',JSON.stringify({hash:candidate.hash,callsites:candidate.callsites}));
 const original=bytes.toString('utf8');
+const readCheckpointSrc=extractCuratedFunction466(original,'readPublicLikeCheckpoint416');
+assert(readCheckpointSrc.includes('rowChunks')&&readCheckpointSrc.includes('claim')&&readCheckpointSrc.includes('rows'),'CHECKPOINT_CHUNK_READER_HOLD');
+const cpKeyActual='stage416/public/release';
+const readActual=new Function('PUBLIC_LIKE_RELEASE_KEY_416',readCheckpointSrc+'\nreturn readPublicLikeCheckpoint416;')(cpKeyActual);
+const chunksOf=(checkpoint)=>{
+ const rows=checkpoint.claim.rows,rowChunks=Math.ceil(rows.length/100);
+ const {rows:omitted,...claim}=checkpoint.claim;
+ return new Map([[cpKeyActual,{...checkpoint,rowChunks,claim}],...Array.from({length:rowChunks},(_,i)=>[cpKeyActual+'/'+i,rows.slice(i*100,i*100+100)])]);
+};
+const cpLarge={windowId:'11111111-1111-4111-8111-111111111111',retryFenceVersion448:1,published:false,claim:{rows:Array.from({length:101},(_,i)=>({trackId:'synthetic-'+i,targetLikeCount:i}))}};
+const large=chunksOf(cpLarge);let metaWrites=0;
+const chunkStorage={get:async k=>structuredClone(large.get(k)),put:async(k,v)=>{assert.equal(k,cpKeyActual);assert(!('rows' in v.claim));large.set(k,structuredClone(v));metaWrites++}};
+chunkStorage.transaction=async fn=>fn(chunkStorage);
+const priorFailure=async()=>{const meta=await chunkStorage.get(cpKeyActual);if(JSON.stringify(meta?.claim?.rows)!==JSON.stringify(cpLarge.claim.rows))throw Error('448_APPLIED_CHECKPOINT_HOLD')};
+await assert.rejects(priorFailure(),/448_APPLIED_CHECKPOINT_HOLD/);
+console.log('CHUNKED_PREVIOUS_METADATA_COMPARISON_REPRODUCED');
+const persisted=await rememberCanonicalApplied448(chunkStorage,cpKeyActual,cpLarge,cpLarge.windowId,readActual);
+assert.equal(persisted.claim.rows.length,101);assert.equal(metaWrites,1);
+assert.deepEqual(large.get(cpKeyActual+'/0'),cpLarge.claim.rows.slice(0,100));
+assert.deepEqual(large.get(cpKeyActual+'/1'),cpLarge.claim.rows.slice(100));
+assert(await hasCanonicalApplied448(await readActual(chunkStorage),cpLarge.windowId));
+await rememberCanonicalApplied448(chunkStorage,cpKeyActual,cpLarge,cpLarge.windowId,readActual);assert.equal(metaWrites,1);
+console.log('CHUNKED_101_RECEIPT_METADATA_ONLY_RETRY_PASS');
+large.get(cpKeyActual+'/1')[0].targetLikeCount=999;
+await assert.rejects(rememberCanonicalApplied448(chunkStorage,cpKeyActual,cpLarge,cpLarge.windowId,readActual),/448_APPLIED_CHECKPOINT_HOLD/);assert.equal(metaWrites,1);
+large.delete(cpKeyActual+'/1');
+await assert.rejects(rememberCanonicalApplied448(chunkStorage,cpKeyActual,cpLarge,cpLarge.windowId,readActual),/416_PUBLIC_CHECKPOINT_INCOMPLETE/);assert.equal(metaWrites,1);
+console.log('CHUNKED_DRIFT_MISSING_CHUNK_HOLD_PASS');
 const refresh=extractCuratedFunction466(original,'refreshCuratedShared466');
 const publication=extractCuratedFunction466(original,'syncCuratedPublicationResults307');
 const coldRead=extractCuratedFunction466(original,'readCuratedShared466');
@@ -36,7 +64,7 @@ const authority={directRefreshUsesReconcile:refresh.includes('reconcileCuratedSh
 console.log('CURATED_EXTERNAL_WRITER_BOUNDARY',JSON.stringify(authority));
 assert(authority.directRefreshUsesReconcile&&authority.publicationCallsRefresh&&authority.coldReadCallsRefresh&&!authority.refreshUses448Lock,'CURATED_EXTERNAL_WRITER_SHAPE_HOLD');
 const makeProjection=new Function('ports','const {confirmChangedCurated466,serverCuratedLike466,readCanonicalPublicLikeStates416,patchExactPublicCards416,patchExactPublicProfiles416,patchLatestPublicFeed416,rebuildPopularPublicFeed416}=ports;return ('+candidate.projection+');');
-const make=new Function('ports', 'const {hasCanonicalApplied448,rememberCanonicalApplied448,reserveCallbackIdentity448,readPublicLikeReleaseState416,clearPublicLikeReleaseStorage416,savePublicLikeCheckpoint416,markPublicLikePublished416,PUBLIC_LIKE_RELEASE_KEY_416,preparePublicLikeManifest416,sendPublicLikeRelease416,planPublicLikeCountsFromMembership448,applyPublicLikeCountPlan448,materializePublicLikeProjection416,readCheckpointRows448,CHECKPOINT_KIND_448}=ports; '+fn+'\nreturn releaseDueCommonPublicLikeWindow448;');
+const make=new Function('ports', 'const {hasCanonicalApplied448,rememberCanonicalApplied448,reserveCallbackIdentity448,readPublicLikeReleaseState416,readPublicLikeCheckpoint416,clearPublicLikeReleaseStorage416,savePublicLikeCheckpoint416,markPublicLikePublished416,PUBLIC_LIKE_RELEASE_KEY_416,preparePublicLikeManifest416,sendPublicLikeRelease416,planPublicLikeCountsFromMembership448,applyPublicLikeCountPlan448,materializePublicLikeProjection416,readCheckpointRows448,CHECKPOINT_KIND_448}=ports; '+fn+'\nreturn releaseDueCommonPublicLikeWindow448;');
 const {publishPublicLikeRelease416}=await import(pathToFileURL(resolve(process.argv[2],'server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts')));
 const T=1800000000000,secret='synthetic-test-secret-not-a-live-credential-416';
 const a={trackId:'synthetic-a',ownerUid:'synthetic-owner'},b={trackId:'synthetic-b',ownerUid:'synthetic-owner'};
@@ -74,6 +102,7 @@ function scenario(){
  const release=make({hasCanonicalApplied448,rememberCanonicalApplied448,reserveCallbackIdentity448,
   CHECKPOINT_KIND_448:'common-public-like-plan-448',PUBLIC_LIKE_RELEASE_KEY_416:cpKey,
   readPublicLikeReleaseState416:async()=>state(),
+  readPublicLikeCheckpoint416:async()=>structuredClone(checkpoint),
   clearPublicLikeReleaseStorage416:async()=>{cleared++;checkpoint=null;return {cleared:true}},
   savePublicLikeCheckpoint416:async(s,c)=>{checkpoint=structuredClone(c)},
   markPublicLikePublished416:async()=>{checkpoint.published=true},

@@ -16,16 +16,21 @@ export async function hasCanonicalApplied448(checkpoint,windowId){
    throw Error('448_APPLIED_RECEIPT_HOLD');
  return true;
 }
-export async function rememberCanonicalApplied448(storage,key,checkpoint,windowId){
+export async function rememberCanonicalApplied448(storage,key,checkpoint,windowId,readCheckpoint){
  const digest=await appliedPlanDigest448(checkpoint);
  return storage.transaction(async tx=>{
-   const stored=await tx.get(key);
-   if(stored?.windowId!==windowId||stored.retryFenceVersion448!==1||stored.published===true||
-      JSON.stringify(stored?.claim?.rows)!==JSON.stringify(checkpoint?.claim?.rows))
+   const meta=await tx.get(key);
+   const stored=await readCheckpoint(tx);
+   if(meta?.windowId!==windowId||stored?.windowId!==windowId||
+      meta.retryFenceVersion448!==1||meta.published===true||
+      !Array.isArray(stored?.claim?.rows)||!stored.claim.rows.length||
+      JSON.stringify(stored.claim.rows)!==JSON.stringify(checkpoint?.claim?.rows))
      throw Error('448_APPLIED_CHECKPOINT_HOLD');
    if(await hasCanonicalApplied448(stored,windowId))return stored;
-   const next={...stored,canonicalApplied448:{schemaVersion:1,windowId,digest}};
-   await tx.put(key,next);return next;
+   const canonicalApplied448={schemaVersion:1,windowId,digest};
+   // Persist receipt on raw metadata only: preserve existing chunk layout.
+   await tx.put(key,{...meta,canonicalApplied448});
+   return {...stored,canonicalApplied448};
  });
 }
 export async function confirmChangedCurated466(db,prepared,canonical,readCanonical){
@@ -52,9 +57,10 @@ export function patchCuratedPostconfirm448(bytes){
  projection=once(projection,/d1ReadQueries:\s*canonical\.readQueries\s*\+\s*popular\.rankReadQueries/,
   '$& + curatedConfirmReads466','POSTCONFIRM_ACCOUNT_HOLD');
  let inner=once(prior.inner,/const applied\s*=\s*checkpoint\.callbackIdentity448===undefined\?\((await applyPublicLikeCountPlan448\([^;]*?\))\):\{d1Writes:0\};/,
-  "const priorApplied448=await hasCanonicalApplied448(checkpoint,windowId);\n  const mustApply448=!priorApplied448&&checkpoint.callbackIdentity448===undefined;\n  const applied=mustApply448?($1):{d1Writes:0};\n  if(mustApply448)checkpoint=await rememberCanonicalApplied448(storage,PUBLIC_LIKE_RELEASE_KEY_416,checkpoint,windowId);",'POSTCONFIRM_APPLY_HOLD');
+  "const priorApplied448=await hasCanonicalApplied448(checkpoint,windowId);\n  const mustApply448=!priorApplied448&&checkpoint.callbackIdentity448===undefined;\n  const applied=mustApply448?($1):{d1Writes:0};\n  if(mustApply448)checkpoint=await rememberCanonicalApplied448(storage,PUBLIC_LIKE_RELEASE_KEY_416,checkpoint,windowId,readPublicLikeCheckpoint416);",'POSTCONFIRM_APPLY_HOLD');
  const helpers=[appliedPlanDigest448,hasCanonicalApplied448,rememberCanonicalApplied448,confirmChangedCurated466].map(f=>f.toString()).join('\n');
  let src=prior.bytes.toString('utf8');
+ need(src.split('async function readPublicLikeCheckpoint416(').length===2,'POSTCONFIRM_CHECKPOINT_READER_HOLD');
  need(src.split(prior.projection).length===2&&src.split(prior.inner).length===2,'POSTCONFIRM_REPLACE_HOLD');
  src=src.replace(prior.projection,helpers+'\n'+projection).replace(prior.inner,inner);
  return {...prior,bytes:Buffer.from(src),hash:sha(src),inner,projection};

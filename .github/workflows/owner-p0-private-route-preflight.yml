@@ -1,4 +1,4 @@
-name: P0 existing private binding reachability preflight
+name: P0 local Worker remote service alternative
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -17,7 +17,7 @@ jobs:
           cd "$RUNNER_TEMP/p0-private-route"
           npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
           node -e "console.log('WRANGLER_PIN',require('wrangler/package.json').version)"
-      - name: Existing named replay service GET only, no deployment or application credentials
+      - name: Local Worker runtime remote binding only, classify transport failure
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
@@ -31,28 +31,28 @@ jobs:
           {"name":"p0-local-binding-preflight","main":"local.mjs","compatibility_date":"2026-09-01","services":[{"binding":"REPLAY","service":"soridraw-explore-preview","entrypoint":"OwnerFollowReplayEntrypoint607","remote":true}]}
           JSON
           cat > local.mjs <<'JS'
-          export default {fetch(){return new Response('local only')}}
+          const classify=(s)=>({remoteBinding:/remote.?binding|remote proxy|preview session/i.test(s),noEntrypoint:/entrypoint.*(missing|not found|does not exist|not export|no such)|no.*entrypoint/i.test(s),providerAuth:/unauthoriz|authentication|forbidden|permission|10000|10001/i.test(s),serviceMissing:/service.*(not found|not registered|unavailable)|could not find worker/i.test(s),runtimeException:/exception|internal error|1101|1102/i.test(s)});
+          export default {async fetch(request,env){
+            if(new URL(request.url).pathname==='/ready')return new Response('ready');
+            if(request.method!=='GET'||new URL(request.url).pathname!=='/p0-preflight')return new Response('',{status:404});
+            try{
+              const r=await env.REPLAY.fetch(new Request('https://internal.invalid/owner-follow/replay557-internal',{method:'GET'}));
+              const t=await r.text();let j;try{j=JSON.parse(t)}catch{}
+              return Response.json({http:r.status,result:r.status===405&&j?.ok===false?'NAMED_REPLAY_ROUTE_REACHABLE':r.status===503&&j?.status==='disabled'?'ENTRYPOINT_REACHED_DISABLED':'UNCLASSIFIED_RESPONSE',reasonFlags:classify(t.slice(0,8192))});
+            }catch(e){return Response.json({result:'TRANSPORT_EXCEPTION',reasonFlags:classify(String(e?.message||''))})}
+          }};
           JS
-          cat > run.mjs <<'JS'
-          import {getPlatformProxy} from 'wrangler';
-          import {writeFileSync} from 'node:fs';
-          let p;
-          const save=(x)=>writeFileSync('result.json',JSON.stringify(x));
-          try {
-            p=await getPlatformProxy({configPath:'wrangler.json',persist:false,remoteBindings:true});
-            if(typeof p.env.REPLAY?.fetch!=='function')save({result:'BINDING_UNAVAILABLE'});
-            else {
-              // Active 607/601 checks method before capability, ticket, storage or receiver.
-              // Do not supply any credentials, body, or user-specific target.
-              const r=await p.env.REPLAY.fetch(new Request('https://internal.invalid/owner-follow/replay557-internal',{method:'GET',signal:AbortSignal.timeout(15000)}));
-              let j;try{j=await r.json()}catch{}
-              save({result:r.status===405&&j?.ok===false?'NAMED_REPLAY_ROUTE_REACHABLE':r.status===503&&j?.status==='disabled'?'ENTRYPOINT_REACHED_DISABLED':'UNCLASSIFIED_RESPONSE',http:r.status});
-            }
-          }catch(e){
-            const m=String(e?.message||'');
-            save({result:/unauthoriz|authentication|forbidden|permission|10000|10001/i.test(m)?'PROVIDER_AUTH_HOLD':/entrypoint|service binding|remote binding/i.test(m)?'REMOTE_BINDING_HOLD':'PROXY_OTHER_HOLD'});
-          }finally{if(p)await p.dispose().catch(()=>{});}
-          JS
-          timeout 100 node run.mjs >proxy.log 2>&1 || true
-          if [ -f result.json ]; then cat result.json; echo; else echo 'PROXY_NO_RESULT'; fi
-          rm -rf "$RUNNER_TEMP/p0-private-route"
+          ./node_modules/.bin/wrangler dev --ip 127.0.0.1 --port 8877 >proxy.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$RUNNER_TEMP/p0-private-route"' EXIT
+          ready=0
+          for i in $(seq 1 25); do
+            if curl -fsS --max-time 1 http://127.0.0.1:8877/ready 2>/dev/null | grep -qx ready; then ready=1; break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [ "$ready" = 1 ]; then
+            curl -fsS --max-time 25 http://127.0.0.1:8877/p0-preflight >result.json || true
+            if [ -s result.json ]; then node -e "try{const j=JSON.parse(require('fs').readFileSync('result.json','utf8'));const allowed=['NAMED_REPLAY_ROUTE_REACHABLE','ENTRYPOINT_REACHED_DISABLED','UNCLASSIFIED_RESPONSE','TRANSPORT_EXCEPTION'];if(allowed.includes(j.result)) console.log('LOCAL_WORKER_RESULT',JSON.stringify({result:j.result,http:Number.isInteger(j.http)?j.http:null,reasonFlags:Object.fromEntries(Object.entries(j.reasonFlags||{}).filter(([k,v])=>['remoteBinding','noEntrypoint','providerAuth','serviceMissing','runtimeException'].includes(k)&&typeof v==='boolean'))}));else console.log('LOCAL_WORKER_UNKNOWN')}catch{console.log('LOCAL_WORKER_PARSE_HOLD')}"; else echo 'LOCAL_WORKER_NO_RESULT'; fi
+          else echo 'LOCAL_WORKER_START_HOLD'; fi
+          node -e "const s=require('fs').readFileSync('proxy.log','utf8'); console.log('PROXY_REASON_FLAGS',JSON.stringify({remoteBinding:/remote.?binding|remote proxy|preview session/i.test(s),providerAuth:/unauthoriz|authentication|forbidden|permission|10000|10001/i.test(s),noEntrypoint:/entrypoint.*(missing|not found|does not exist|not export|no such)|no.*entrypoint/i.test(s),runtimeException:/exception|internal error|1101|1102/i.test(s)}))"

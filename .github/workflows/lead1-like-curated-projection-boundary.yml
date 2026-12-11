@@ -1,0 +1,41 @@
+name: Exact active public like curated projection boundary (read-only)
+on:
+  push:
+    branches: [qa/lead1-like-curated-projection-boundary-20261212]
+    paths: ['.github/workflows/lead1-like-curated-projection-boundary.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Inspect exact active projection and curated response authority
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;assert(token,'TOKEN_HOLD');
+          async function get(path){const r=await fetch(root+path,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
+          const names=['soridraw-explore-preview','soridraw-explore-api'],ids=['8e3295fe-a71d-4896-b1ae-d19d329da232','aa4468a9-c7e2-42bd-b557-c7864f71ad62'],cores=['preview-entry.mjs','production-main.mjs'],hashes=['0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f','1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'];
+          function fn(s,name){const a=s.indexOf('async function '+name+'(');if(a<0)return '';const b=s.indexOf('\n}',a);if(b<0||b-a>50000)return '';return s.slice(a,b+2);}
+          for(let i=0;i<2;i++){
+            const n=names[i],id=ids[i];const active=async()=>{const d=(await get('scripts/'+n+'/deployments?per_page=1')).deployments[0];assert(d.versions.length===1&&d.versions[0].version_id===id&&d.versions[0].percentage===100,'ACTIVE_DRIFT_HOLD')};
+            await active();
+            const v=await get('workers/'+n+'/versions/'+id+'?include=modules');
+            const s=Buffer.from(v.modules.find(x=>x.name===cores[i])?.content_base64||'','base64').toString('utf8');
+            assert(createHash('sha256').update(s).digest('hex')===hashes[i],'CORE_DRIFT_HOLD');
+            const projection=fn(s,'materializePublicLikeProjection416'),release=fn(s,'releaseDueCommonPublicLikeWindow448');
+            assert(projection&&release,'FUNCTION_BOUNDARY_HOLD');
+            const metadata=await get('scripts/'+n+'/versions/'+id);
+            const bindings=metadata.resources?.bindings||[];
+            const flag=k=>{const x=bindings.find(x=>x.name===k);return (x?.text??x?.value)==='1'};
+            const result={environment:i?'production':'shared',projectionHash:createHash('sha256').update(projection).digest('hex'),projectionCard:projection.includes('patchExactPublicCards416'),projectionProfile:projection.includes('patchExactPublicProfiles416'),projectionLatest:projection.includes('patchLatestPublicFeed416'),projectionPopular:projection.includes('rebuildPopularPublicFeed416'),projectionCurated:/curat/i.test(projection),releaseCurated:/curat/i.test(release),releaseUsesProjection:release.includes('materializePublicLikeProjection416'),sharedCuratedFlag:flag('SORIDRAW_CURATED_SHARED_V466'),allCuratedWritersReady:flag('SORIDRAW_CURATED_ALL_WRITERS_READY466'),catalogWritersReady:flag('SORIDRAW_CATALOG_ALL_WRITERS_READY_103'),curatedRevisionUsesEtag:/function curatedSnapshotRevision466[\s\S]{0,300}(?:httpEtag|etag)/.test(s),sharedCuratedKey:s.includes('internal/explore/shared-curated-v466/soridraw-40.json')};
+            await active();console.log('CURATED_LIKE_ACTIVE_BOUNDARY',JSON.stringify(result));
+          }
+          console.log('CURATED_BOUNDARY_READ_ONLY_COMPLETE');
+          JS

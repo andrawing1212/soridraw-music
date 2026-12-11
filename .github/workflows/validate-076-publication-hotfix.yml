@@ -1,75 +1,55 @@
-name: Validate 076 publication hotfix
-
+name: APP423 retained artifact public Hosting readback
 on:
   push:
-    branches:
-      - work/publication-state-cost-fix-076
-    paths:
-      - 'src/services/explorePublicationService.ts'
-      - 'cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs'
-      - 'cloudflare/explore-worker/release-patches.json'
-      - '.github/workflows/validate-076-publication-hotfix.yml'
-  workflow_dispatch:
-
+    branches: [qa/lead1-app423-hosting-readback]
+    paths: ['.github/workflows/validate-076-publication-hotfix.yml']
 permissions:
   contents: read
-
+  actions: read
 jobs:
-  validate:
+  verify:
+    if: github.repository_id == '1188157610' && github.run_attempt == 1
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          node-version: '20'
-          cache: npm
-      - name: Install
-        run: npm ci --no-audit --no-fund
-      - name: TypeScript
-        run: npx tsc --noEmit
-      - name: Build
-        run: npm run build
-      - name: Apply 043 to current deployed canonical Worker source
-        shell: bash
+          name: production-hosting-d6662a1f36f13b05a0547135c39df65db740cd2b
+          run-id: 48898037369
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/bundle
+      - name: Verify retained artifact and both public domains without mutation
         run: |
           set -euo pipefail
-          rm -rf .tmp-worker
-          mkdir -p .tmp-worker
-          cp cloudflare/explore-worker/canonical/preview-worker.js .tmp-worker/worker.js
-          SORIDRAW_REMOTE_WORKER_DIR="$PWD/.tmp-worker" node cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs
-          node --check .tmp-worker/worker.js
-      - name: Verify publication hotpath contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const fs = require('fs');
-          const client = fs.readFileSync('src/services/explorePublicationService.ts', 'utf8');
-          const worker = fs.readFileSync('.tmp-worker/worker.js', 'utf8');
-          const release = JSON.parse(fs.readFileSync('cloudflare/explore-worker/release-patches.json', 'utf8'));
-          const mustClient = [
-            'SORIDRAW_PUBLICATION_STATE_SESSION_VALIDATION_076_20260913',
-            'const PUBLICATION_CACHE_SCHEMA_VERSION = 2',
-            'publicationServerValidatedUids',
-            "requestExplore(user, '/v1/me/music-note-publications-bundle')",
-          ];
-          for (const token of mustClient) if (!client.includes(token)) throw new Error(`client contract missing: ${token}`);
-          const mustWorker = [
-            'SORIDRAW_PUBLICATION_TARGETED_R2_HOTPATH_043_20260913',
-            'syncExploreFeedR2Publication043(env, feedItem)',
-            'syncExploreFeedR2Private043(env, row.id)',
-            'syncExploreFeedR2OptionPatch043(env, row.id',
-            'patchExploreProfileR2Publication043(env, authContext.uid',
-          ];
-          for (const token of mustWorker) if (!worker.includes(token)) throw new Error(`worker contract missing: ${token}`);
-          for (const token of [
-            'await syncExploreFeedR2Publication012(env, feedItem);',
-            'syncExploreFeedR2Private017(env, row.id),',
-            'syncExploreFeedR2OptionPatch017(env, row.id, {',
-          ]) {
-            const start = worker.indexOf('async function handleMusicNote');
-            if (start >= 0 && worker.slice(start).includes(token)) throw new Error(`legacy publication helper still active: ${token}`);
-          }
-          if (release.patches.at(-1) !== '043-publication-targeted-r2-hotpath.mjs') throw new Error('043 is not last release patch');
-          console.log('076 publication hotfix contracts PASS');
-          NODE
+          echo "0f106db4d977394e0b06fdeb3d07063df187271698a5846225da5b210b878228  $RUNNER_TEMP/bundle/hosting.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/dist"
+          tar -xzf "$RUNNER_TEMP/bundle/hosting.tgz" -C "$RUNNER_TEMP/dist"
+          test -z "$(find "$RUNNER_TEMP/dist" -type l -print)"
+          test "$(find "$RUNNER_TEMP/dist" -type f | wc -l)" -eq 68
+          test "$(jq -er .version "$RUNNER_TEMP/dist/app-version.json")" = 423
+          failed=0
+          for host in soridraw.com soridraw.web.app; do
+            count=0
+            mismatches=0
+            while IFS= read -r -d '' file; do
+              rel="${file#"$RUNNER_TEMP/dist/"}"
+              urlpath=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe="/"))' "$rel")
+              if curl --fail --silent --show-error --connect-timeout 8 --max-time 20 -H 'Cache-Control: no-cache' "https://$host/$urlpath?release=d6662a1f36f13b05a0547135c39df65db740cd2b&readback=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/live"; then
+                if [ "$rel" = app-version.json ]; then
+                  echo "OBSERVED_VERSION $host $(jq -c . "$RUNNER_TEMP/live" 2>/dev/null || echo invalid)"
+                fi
+                if cmp -s "$file" "$RUNNER_TEMP/live"; then
+                  count=$((count+1))
+                else
+                  echo "BYTE_MISMATCH $host $rel"
+                  mismatches=$((mismatches+1))
+                fi
+              else
+                echo "GET_FAILED $host $rel"
+                mismatches=$((mismatches+1))
+              fi
+            done < <(find "$RUNNER_TEMP/dist" -type f -print0)
+            echo "PUBLIC_READBACK $host matched=$count mismatches=$mismatches expected=68"
+            if [ "$count" -ne 68 ] || [ "$mismatches" -ne 0 ]; then failed=1; fi
+          done
+          exit "$failed"

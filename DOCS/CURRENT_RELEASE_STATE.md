@@ -1,3 +1,12 @@
+## CURRENT — APP410 Hosting-only 정식 배포 완료 / 원본 artifact 재검증 PASS (2026-12-11 KST)
+
+- 정식앱 **410**. #1790 검증된 PROD/PREVIEW endpoint에 한해 legacy 192 client public invalidation을 억제하고 기존 448/416 server publisher·개인 ACK·30초 묶음 경로 유지. 독립 REVIEW #7612737003, [QA #48730676394](https://github.com/andrawing1212/soridraw-music/actions/runs/48730676394) focused/TypeScript/build PASS. 제품 merge `4de5aae091435995100ba617d8401fd5445e1ff5`, #1794 version-only `af874405c09fefd63dcff9d297cae955cff6a879`, #1795 Hosting trigger `8e092789ad156b5d02f614ffd1a0a9f81d892447`.
+- [실제 배포 #48734599859](https://github.com/andrawing1212/soridraw-music/actions/runs/48734599859): build SUCCESS, WIF/deploy SUCCESS, release complete 16:15:26 KST. 직후 첫 public version cmp mismatch로 deploy job 전체 FAIL. 배포 직전 rollback `sites/soridraw/versions/75e723e6995fb755`.
+- 재배포/rollback 없이 [읽기 전용 #48735124438](https://github.com/andrawing1212/soridraw-music/actions/runs/48735124438) SUCCESS: 원본 artifact ID16495508278 SHA256 `c5026220880482f15b2e29ffd599f7c52ba461a9da523cf9202d4426899c8010` 일치, 양 정식 호스트 version410 및 68개 정적 파일 전체 byte match PASS 16:18:07 KST. 최초 일시적 불일치의 정확 원인은 미확정. [기록](https://github.com/andrawing1212/soridraw-music/pull/1795#issuecomment-7613156151).
+- 실제 로그인 PC↔모바일/타계정 하트·숫자·팔로우/취소 및 W1~W2/30초/2분 PENDING, #1792 377 follow receiver 독립 검토 대기, 3곡 직접 repair HOLD. #1756/#1762/#1763 103·431 실제 서버 연결/authority/ACK HOLD, #1742 media HOLD, 기존 Worker 활성 상태 유지. 이번 Hosting 배포 서버/Rules/IAM/사용자 원본/TEST 변경 0.
+
+---
+
 ## CURRENT — PREVIEW·PRODUCTION Explore Worker 355/091 overlap guard 적용 완료 (2026-12-11 16:04 KST)
 
 - 실제 활성 PREVIEW `soridraw-explore-preview` version `8e3295fe-a71d-4896-b1ae-d19d329da232`, deployment `29106e95-6c17-4cc7-829f-ef0d7667d3c2` 100%. PRODUCTION `soridraw-explore-api` version `aa4468a9-c7e2-42bd-b557-c7864f71ad62`, deployment `313dc6a1-a95f-4a52-9efc-e77335757f84` 100%.

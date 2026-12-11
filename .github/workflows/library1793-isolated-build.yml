@@ -1,0 +1,106 @@
+name: Library 1793 exact build and keyed return feasibility
+on:
+  push:
+    branches: [qa/library1793-keyed-return-20261211]
+    paths: ['.github/workflows/library1793-isolated-build.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d948081818e27ef8c8c28272d00e7553d3d5ae42
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Pin exact product source
+        run: |
+          test "$(git rev-parse HEAD)" = d948081818e27ef8c8c28272d00e7553d3d5ae42
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = a051eebc8388fcbba9de191448206595518b68b5
+      - run: npm ci --no-audit --no-fund
+      - name: TypeScript
+        run: npm run lint
+      - name: Vite
+        run: npm run build
+      - name: Install pinned Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Native keyed traversal feasibility (not product UI)
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            try {
+              const page=await browser.newPage();
+              await page.route('**/*',r=>r.request().url()==='https://fixture.invalid/library'
+                ?r.fulfill({contentType:'text/html',body:'<!doctype html><title>Isolated history fixture</title>'}):r.abort());
+              await page.goto('https://fixture.invalid/library');
+              await page.evaluate(()=>{
+                if(!window.navigation?.currentEntry?.key)throw Error('Navigation API unavailable');
+                history.replaceState({idx:1,key:'router',usr:{selected:true}},'');
+                let owner=null,closing=null,dialog=null,seq=0,background=0,pops=0;
+                const open=name=>{
+                  if(owner||closing)throw Error('open before previous close settled');
+                  const base=history.state,returnKey=navigation.currentEntry.key,token='t'+(++seq);
+                  history.replaceState({...base,returnToken:token},'');
+                  history.pushState({...base,ownedToken:token},'');
+                  owner={token,returnKey,slotKey:navigation.currentEntry.key};dialog=name;
+                };
+                window.addEventListener('popstate',e=>{
+                  pops++;
+                  if(owner&&history.state?.returnToken===owner.token&&navigation.currentEntry.key===owner.returnKey){
+                    e.stopImmediatePropagation();
+                    const {returnToken,...rest}=history.state;
+                    history.replaceState(rest,'');
+                    if(closing===owner)closing.seen=true;
+                    else{owner=null;dialog=null;}
+                  }else background++;
+                },true);
+                const close=async()=>{
+                  if(!owner||closing)throw Error('no close owner');
+                  const o=owner;closing=o;
+                  if(navigation.currentEntry.key!==o.slotKey)throw Error('wrong current slot');
+                  const r=navigation.traverseTo(o.returnKey);
+                  await Promise.all([r.committed,r.finished]);
+                  if(!o.seen||navigation.currentEntry.key!==o.returnKey)throw Error('no acknowledged exact pop');
+                  owner=null;closing=null;dialog=null;
+                };
+                window.qa={open,close,state:()=>({owner,closing,dialog,background,pops,length:history.length,history:history.state,entry:navigation.currentEntry.key})};
+              });
+              const state=()=>page.evaluate(()=>qa.state());
+              await page.evaluate(()=>qa.open('first'));
+              const first=await state();
+              await page.evaluate(()=>history.back());
+              await page.waitForFunction(()=>qa.state().dialog===null);
+              let s=await state();assert.equal(s.background,0);assert.equal(s.history.key,'router');
+              console.log('PASS fresh normal Back once');
+              for(let i=0;i<10;i++){
+                await page.evaluate(n=>qa.open(n),'cycle'+i);
+                await page.evaluate(()=>qa.close());
+                assert.equal((await state()).length,first.length);
+              }
+              await page.evaluate(()=>qa.open('normal reopen'));
+              await page.evaluate(()=>history.back());
+              await page.waitForFunction(()=>qa.state().dialog===null);
+              assert.equal((await state()).background,0);
+              console.log('PASS ten exact keyed closes, bounded history, subsequent Back once');
+              await page.evaluate(()=>qa.open('old'));
+              await page.evaluate(async()=>{history.back();await qa.close();qa.open('new');});
+              await page.waitForTimeout(300);
+              s=await state();assert.equal(s.dialog,'new');assert.equal(s.background,0);assert.equal(s.length,first.length);
+              await page.evaluate(()=>history.back());
+              await page.waitForFunction(()=>qa.state().dialog===null);
+              assert.equal((await state()).background,0);
+              console.log('PASS queued old Back + exact keyed close + reopen, subsequent Back once');
+              console.log('KEYED_RETURN_FEASIBILITY_PASS 3/3 native Chromium synthetic scenarios; NOT product code or all-browser proof');
+            } finally {await browser.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          NODE

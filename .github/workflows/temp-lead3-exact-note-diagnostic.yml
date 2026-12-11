@@ -12,65 +12,61 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 9a77ccdf3d49b03b0eb3874acfce8b213fbc3099
+          ref: 5922e026912b013ed9462a66e3967ba40d21da76
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Exact candidate pins
         run: |
-          test "$(git rev-parse HEAD)" = 9a77ccdf3d49b03b0eb3874acfce8b213fbc3099
+          test "$(git rev-parse HEAD)" = 5922e026912b013ed9462a66e3967ba40d21da76
           test "$(git hash-object src/lib/studioHeartSingleDocDiagnostic.ts)" = 1251d37baa4a7a71927132ab48172504de3e4fb3
-          test "$(git hash-object src/components/StudioHeartSingleDocDiagnostic.tsx)" = 6a4b7063f5b039b3ba2542a08bcc06271ab22152
+          test "$(git hash-object src/components/StudioHeartSingleDocDiagnostic.tsx)" = 6a9fb52fae37a046044b34c771466b7d282ea54d
           test "$(git hash-object src/components/CacheDiagnosticsOverlayImpl.tsx)" = e0ecc7b25c042be9362cf342b59496c0122ea792
           test "$(git hash-object src/components/CacheDiagnosticsOverlay.tsx)" = 52bbdd4e6a6f75375fca87dbc185318f5694fdb1
       - run: npm ci --no-audit --no-fund
-      - name: Actual helper with synthetic local and server boundaries
+      - name: Actual TSX deferred response regression (isolated hook runtime)
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import fs from 'node:fs';
           import vm from 'node:vm';
           import ts from 'typescript';
-          const src=fs.readFileSync('src/lib/studioHeartSingleDocDiagnostic.ts','utf8');
-          const ui=fs.readFileSync('src/components/StudioHeartSingleDocDiagnostic.tsx','utf8');
-          const overlay=fs.readFileSync('src/components/CacheDiagnosticsOverlayImpl.tsx','utf8');
-          assert.equal(overlay.split('<StudioHeartSingleDocDiagnostic />').length,2);
-          assert.ok(overlay.indexOf('<StudioHeartSingleDocDiagnostic />')>overlay.indexOf('{manualOriginalToolsOpen ? ('));
-          assert.ok(!ui.includes('inspectExactSharedMusicNoteCatalog517'));
-          assert.ok(ui.includes("titleRef.current = '';")&&ui.includes("documentIdRef.current = '';"));
-          const auth={currentUser:{uid:'A'}},rows=[],store=new Map();
-          let reads=0,measured=0,localReads=0,respond=async()=>({size:0,docs:[]}),local=async()=>({items:[{id:'x'}]});
-          const exports={};
-          const mocks={
-            '../firebase':{auth,db:{}},
-            './firestoreMeasured':{collection:(_,name)=>name,documentId:()=>'$id',limit:n=>['limit',n],where:(...a)=>a,query:(...a)=>a},
-            'firebase/firestore':{getDocsFromServer:async q=>{reads++;assert.equal(JSON.stringify(q),JSON.stringify(['favorites',['$id','==','x'],['uid','==','A'],['limit',1]]));return respond()}},
-            './cacheDiagnostics':{markFirestoreActualRead:(n,label)=>{assert.equal(label,'favorites:manual-single-id-owner-diagnostic');measured+=n}},
-            '../hooks/useFavoritesStore':{favoritesStore:{getFavorites:()=>rows}},
-            './studioHeartBatch':{readStudioHeartPendingIntent:()=>null},
-            './userDataEngine':{readCatalogSnapshotFromLocalCache:async(kind,uid)=>{assert.equal(kind,'musicNote');assert.equal(uid,'A');localReads++;return local()}},
-            './musicNoteSavedState':{isMusicNoteItemRemoved:x=>x?.removed===true}
+          const source=fs.readFileSync('src/components/StudioHeartSingleDocDiagnostic.tsx','utf8');
+          assert.ok(source.includes('실제 청구 읽기 수는 인덱스 등에 따라 달라질 수 있습니다.'));
+          assert.ok(!source.includes('(읽기 1회)'));
+          const auth={currentUser:{uid:'A'}},listeners=new Set(),slots=[],cleanups=[],reads=[];
+          let cursor=0;
+          const react={
+            useState(initial){const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v}]},
+            useRef(initial){const i=cursor++;if(!(i in slots))slots[i]={current:initial};return slots[i]},
+            useEffect(fn){const i=cursor++;if(i in slots)return;slots[i]=true;const cleanup=fn();if(cleanup)cleanups.push(cleanup)}
           };
-          const js=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
-          vm.runInNewContext(js,{exports,require:n=>{assert.ok(Object.hasOwn(mocks,n),'unexpected import '+n);return mocks[n]},localStorage:{getItem:k=>store.get(k)??null}});
-          const {findSingleLocalFavoriteDocumentId:find,inspectExactStudioHeartDocument:inspect,catalogContainsExactFavoriteDocument516:contains}=exports;
-          assert.equal(reads,0);assert.equal(localReads,0);
-          rows.push({id:'foreign',uid:'B',title:'song'},{id:'unknown',title:'song'},{id:'deleted',uid:'A',title:'song',removed:true},{id:'x',uid:'A',title:'song'});
-          assert.equal(find('A','song'),'x');assert.equal(find('B','song'),null);assert.equal(reads,0);
-          rows.push({id:'y',uid:'A',title:'song'});assert.equal(find('A','song'),null);rows.pop();
-          await assert.rejects(inspect('B','x'),/AUTH_CHANGED/);await assert.rejects(inspect('A','a/b'),/INVALID_EXACT_DOCUMENT_ID/);assert.equal(reads,0);
-          store.set('soridraw.favoriteColorTags',JSON.stringify({x:'red'}));
-          let result=await inspect('A','x');assert.equal(result.documentPresent,false);assert.equal(result.ownerMatchesSignedInUser,null);assert.equal(result.deviceColorMap,'absent');assert.equal(result.deviceCatalogContainsDocument,true);assert.equal(reads,1);assert.equal(measured,1);
-          store.set('soridraw.favoriteColorTags.A',JSON.stringify({x:'blue'}));
-          respond=async()=>({size:1,docs:[{data:()=>({uid:'A',favoriteColorTag:null,noteColor:'red'})}]});
-          result=await inspect('A','x');assert.equal(result.serverFavoriteColorTag,'gray');assert.equal(result.serverColorTag,'absent');assert.equal(result.serverLegacyNoteColor,'red');assert.equal(result.deviceColorMap,'blue');assert.equal(reads,2);assert.equal(measured,2);
-          respond=async()=>({size:1,docs:[{data:()=>({uid:'B'})}]});await assert.rejects(inspect('A','x'),/OWNER_MISMATCH/);
-          respond=async()=>{throw Error('permission-denied')};await assert.rejects(inspect('A','x'),/permission-denied/);
-          local=async()=>{auth.currentUser={uid:'B'};return null};const before=reads;await assert.rejects(inspect('A','x'),/AUTH_CHANGED/);assert.equal(reads,before);
-          auth.currentUser={uid:'A'};local=async()=>null;respond=async()=>{auth.currentUser={uid:'B'};return {size:0,docs:[]}};await assert.rejects(inspect('A','x'),/AUTH_CHANGED/);
-          assert.equal(contains([{id:'x',firestoreId:'wrong'}],'x'),true);assert.equal(contains([{id:'y',firestoreId:'x'}],'x'),false);assert.equal(contains([{id:'x',removed:true}],'x'),false);
-          console.log('EXACT_NOTE_DIAGNOSTIC_PASS: explicit bounded query, owner/duplicate/invalid ID, no-match/error, auth drift, scoped color, canonical catalog ID; synthetic only');
+          const jsx=(type,props)=>({type,props});
+          const exports={};
+          const mocks={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'firebase/auth':{onAuthStateChanged:(_,fn)=>{listeners.add(fn);fn(auth.currentUser);return ()=>listeners.delete(fn)}},'../firebase':{auth},'../lib/studioHeartSingleDocDiagnostic':{findSingleLocalFavoriteDocumentId:()=>null,inspectExactStudioHeartDocument:(uid,id)=>new Promise((resolve,reject)=>reads.push({uid,id,resolve,reject}))}};
+          vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2020}}).outputText,{exports,require:n=>{assert.ok(Object.hasOwn(mocks,n),n);return mocks[n]}});
+          const render=()=>{cursor=0;return exports.default()};
+          const find=(n,p)=>Array.isArray(n)?n.map(v=>find(v,p)).find(Boolean):n&&typeof n==='object'?(p(n)?n:find(n.props?.children,p)):undefined;
+          const input=t=>find(t,n=>n.type==='input'&&n.props.id==='studio-heart-exact-doc-id');
+          const title=t=>find(t,n=>n.type==='input'&&n.props['aria-label']==='현재 기기에 있는 곡의 정확한 제목');
+          const check=t=>find(t,n=>n.type==='button'&&/서버 저장문서 단건 확인|확인 중/.test(JSON.stringify(n.props.children)));
+          const report=t=>JSON.stringify(t).includes('이 계정의 서버 저장문서 존재');
+          const flush=()=>new Promise(r=>setImmediate(r));
+          const setId=id=>input(render()).props.onChange({target:{value:id}});
+          const switchUser=uid=>{auth.currentUser={uid};for(const fn of listeners)fn(auth.currentUser)};
+          const value={documentPresent:true,ownerMatchesSignedInUser:true,serverActive:true};
+          render();assert.equal(reads.length,0);
+          setId('x');let t=render();check(t).props.onClick();check(t).props.onClick();assert.equal(reads.length,1);assert.equal(input(render()).props.disabled,true);
+          setId('y');check(render()).props.onClick();assert.equal(reads.length,2);
+          reads[0].resolve(value);await flush();assert.equal(report(render()),false);assert.equal(input(render()).props.disabled,true);
+          switchUser('B');assert.equal(input(render()).props.value,'');assert.equal(title(render()).props.value,'');assert.equal(report(render()),false);
+          setId('z');check(render()).props.onClick();assert.equal(reads.length,3);assert.equal(reads[2].uid,'B');
+          reads[1].reject(Error('old response'));await flush();assert.equal(input(render()).props.disabled,true);assert.equal(report(render()),false);
+          reads[2].resolve(value);await flush();assert.equal(report(render()),true);assert.equal(check(render()).props.disabled,true);
+          switchUser('A');assert.equal(report(render()),false);assert.equal(input(render()).props.value,'');
+          setId('w');check(render()).props.onClick();for(const fn of cleanups)fn();reads[3].resolve(value);await flush();assert.equal(report(render()),false);
+          console.log('EXACT_NOTE_UI_PASS: no auto request, double click, queued input, stale success/error/finally, account switch, unmount; isolated hooks, not real browser');
           NODE
       - run: npm run lint
       - run: npm run build

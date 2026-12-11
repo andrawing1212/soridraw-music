@@ -2338,18 +2338,28 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         map.delete(oldest);
       }
     };
+    const publicLikeRequestTimeoutMs192 = 10_000;
+    let refreshInFlight192: { controller: AbortController; deadline: number; timer: number } | null = null;
+    let refreshDueAt192 = 0;
     const scheduleRefresh192 = (delayMs: number) => {
-      if (publicLikeRefreshTimerRef192.current != null) return;
+      if (cancelled || refreshInFlight192 || publicLikeRefreshTimerRef192.current != null) return;
+      refreshDueAt192 = Date.now() + Math.max(0, delayMs);
       publicLikeRefreshTimerRef192.current = window.setTimeout(async () => {
         publicLikeRefreshTimerRef192.current = null;
+        refreshDueAt192 = 0;
         if (cancelled) return;
         const pending = [...publicLikePendingRowsRef192.current.values()].slice(0, 50);
         if (!pending.length) return;
 
         const ids = pending.map((row) => row.trackId);
+        const controller = new AbortController();
+        const deadline = Date.now() + publicLikeRequestTimeoutMs192;
+        const timer = window.setTimeout(() => controller.abort(), publicLikeRequestTimeoutMs192);
+        refreshInFlight192 = { controller, deadline, timer };
         try {
-          const cards = await fetchExplorePublicLikeCards192(ids);
+          const cards = await fetchExplorePublicLikeCards192(ids, controller.signal);
           if (cancelled) return;
+          if (controller.signal.aborted) throw new Error('Public like refresh aborted');
           const cardById = new Map(cards.map((card) => [card.trackId, card]));
           const settled = new Map<string, number>();
 
@@ -2396,7 +2406,11 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           }
         } catch (reason) {
           console.warn('[192] Changed-track public like refresh deferred:', reason);
+        } finally {
+          window.clearTimeout(timer);
+          refreshInFlight192 = null;
         }
+        if (cancelled) return;
 
         // Bounded retry only while an actual changed-track signal is unresolved.
         // No idle timer and no D1 read are introduced.
@@ -2462,6 +2476,23 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     };
     publicLikeReplayWhenVisibleRef192.current = replayWhenVisible;
 
+    // Mobile background timer throttling must not leave already-due changed
+    // tracks waiting after foreground return. Re-arm only an existing timer;
+    // do not re-read a settled card, restart retries, or bypass its deadline.
+    const resumeDueRefresh192 = () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      if (refreshInFlight192) {
+        if (Date.now() >= refreshInFlight192.deadline) refreshInFlight192.controller.abort();
+        return;
+      }
+      if (publicLikeRefreshTimerRef192.current == null || Date.now() < refreshDueAt192) return;
+      window.clearTimeout(publicLikeRefreshTimerRef192.current);
+      publicLikeRefreshTimerRef192.current = null;
+      scheduleRefresh192(0);
+    };
+    document.addEventListener('visibilitychange', resumeDueRefresh192);
+    window.addEventListener('pageshow', resumeDueRefresh192);
+
     const unsubscribe = subscribeExplorePublicLikeInvalidation192((signal) => {
       if (cancelled) return;
 
@@ -2511,7 +2542,13 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
     return () => {
       cancelled = true;
+      if (refreshInFlight192) {
+        window.clearTimeout(refreshInFlight192.timer);
+        refreshInFlight192.controller.abort();
+      }
       unsubscribe();
+      document.removeEventListener('visibilitychange', resumeDueRefresh192);
+      window.removeEventListener('pageshow', resumeDueRefresh192);
       if (publicLikeReplayWhenVisibleRef192.current === replayWhenVisible) publicLikeReplayWhenVisibleRef192.current = null;
       deferredRows.clear();
       deferredManifest = null;

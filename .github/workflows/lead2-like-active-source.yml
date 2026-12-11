@@ -1,4 +1,4 @@
-name: LEAD2 exact current like admission identity read only
+name: LEAD2 current admission route gates read only
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Exact immutable production intake and isolated retry identity
+      - name: Exact immutable Worker admission routes and gates
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -19,24 +19,25 @@ jobs:
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
           async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
-          const name='soridraw-explore-api',id='aa4468a9-c7e2-42bd-b557-c7864f71ad62';
-          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
-          await active();
-          const v=await get('workers/'+name+'/versions/'+id+'?include=modules'),mods=v?.modules||[];
-          const bytes=Buffer.from(mods.find(m=>m.name==='production-main.mjs')?.content_base64||'','base64');
-          if(mods.length!==15||createHash('sha256').update(bytes).digest('hex')!=='1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f')throw Error('CORE_HOLD');
-          const src=bytes.toString('utf8');
-          function exact(name){const anchor='async function '+name+'(';const a=src.indexOf(anchor),b=src.indexOf('\n}',a+anchor.length);if(a<0||b<a||b-a>30000||src.indexOf(anchor,a+anchor.length)>=0)throw Error('FUNCTION_BOUNDARY_HOLD_'+name);return src.slice(a,b+2)}
-          const key=exact('exploreLikeW1Batch040'),enqueue=exact('enqueueExploreLikeBatch035'),handle=exact('handleLikeBatch034');
-          const flags={receiveClock:/batchAt\s*=\s*fallbackAt/.test(key),keyUsesOperationId:key.includes('operationId'),keyUsesRevision:key.includes('expectedRevision'),enqueue069:enqueue.includes('INSERT OR IGNORE INTO explore_like_batches_069'),handlerOperationId:handle.includes('operationId'),handlerExpectedRevision:handle.includes('expectedRevision'),handlerQueued:/canonicalD1\s*:\s*["']queued["']/.test(handle),handlerEnqueues:handle.includes('enqueueExploreLikeBatch035(')};
-          console.log('INTAKE_SOURCE_PREDICATES',JSON.stringify(flags));
-          if(!flags.enqueue069||!flags.handlerQueued||!flags.handlerEnqueues)throw Error('INTAKE_CONTRACT_HOLD');
-          // Execute only the immutable pure batch identity helper, never a handler or provider request.
-          const fn=new Function('crypto','TextEncoder','__name','return ('+key+')')(crypto,TextEncoder,x=>x);
-          const at=1797000000000,rows=[{trackId:'synthetic-a',liked:true,mutationAt:at-100,operationId:'synthetic-op-a',expectedRevision:0}];
-          const first=await fn('synthetic-user',rows,at),same=await fn('synthetic-user',rows,at),later=await fn('synthetic-user',rows,at+1000),other=await fn('synthetic-user',rows.map(x=>({...x,operationId:'synthetic-op-b'})),at),revision=await fn('synthetic-user',rows.map(x=>({...x,expectedRevision:1})),at);
-          if(![first,same,later,other,revision].every(x=>typeof x?.batchId==='string'&&Array.isArray(x.payload)))throw Error('IDENTITY_RESULT_HOLD');
-          console.log('EXACT_RETRY_IDENTITY',JSON.stringify({sameReceiptSameKey:first.batchId===same.batchId,laterReceiptSameKey:first.batchId===later.batchId,sameDigestDifferentReceipt:first.batchId.split('_').at(-1)===later.batchId.split('_').at(-1),operationChangeSameKey:first.batchId===other.batchId,revisionChangeSameKey:first.batchId===revision.batchId,payloadHasOperationId:Object.hasOwn(first.payload[0],'operationId'),payloadHasRevision:Object.hasOwn(first.payload[0],'expectedRevision')}));
-          await active();
-          console.log('READ_ONLY_COMPLETE; immutable GET and synthetic pure function only, no runtime business call or D1/R2/RTDB access');
+          const targets=[
+           {name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',module:'production-main.mjs',count:15,hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},
+           {name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',module:'preview-entry.mjs',count:16,hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}
+          ];
+          const gateNames=['STAGE416_SHARED_D1_INTAKE_ACTIVE','STAGE416_SIGNED_PRIVATE_HANDOFF_ACTIVE','STAGE420_SIGNED_LEGACY_INTAKE_OPEN','STAGE426_COMPILED_OPEN'];
+          for(const t of targets){
+           async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD_'+t.name)}
+           await active();
+           const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];
+           const bytes=Buffer.from(mods.find(m=>m.name===t.module)?.content_base64||'','base64');
+           if(mods.length!==t.count||createHash('sha256').update(bytes).digest('hex')!==t.hash)throw Error('CORE_HOLD_'+t.name);
+           const src=bytes.toString('utf8'),gates={};
+           for(const n of gateNames){const m=[...src.matchAll(new RegExp('\\b'+n+'\\s*=\\s*(true|false)\\b','g'))];gates[n]=m.length===1?m[0][1]:'UNKNOWN';}
+           const has=s=>src.includes(s);
+           const predicates={directClickPath:has('/v1/me/likes/private-click-416'),signedHandoffPath:has('/v1/internal/private-like-handoff-416'),receipt390Table:has('explore_like_intake_receipts_390'),receipt390Function:has('acceptLikeReceipt390'),privateCursor416:has('explore_like_private_acceptance_416'),privateHandoffHmac:has('X-Soridraw-416-Signature'),privateFinalProof:has('atomic-drain-batch-418'),legacyBatch:has('handleLikeBatch034'),schedulerBinding:has('EXPLORE_LIKE_BATCH_SCHEDULER'),privateFirebaseClickName:has('recordPrivateLike416'),privateRouteGate:has('STAGE416_SHARED_D1_INTAKE_ACTIVE')&&has('handlePrivateLikeRoute416'),signedRouteGate:has('STAGE416_SIGNED_PRIVATE_HANDOFF_ACTIVE')&&has('handleSignedPrivateHandoff416')};
+           const joined=mods.filter(m=>typeof m.content_base64==='string').map(m=>Buffer.from(m.content_base64,'base64').toString('utf8')).join('\n');
+           const allModulePredicates={receipt390Table:joined.includes('explore_like_intake_receipts_390'),receipt390Function:joined.includes('acceptLikeReceipt390'),privateCursor416:joined.includes('explore_like_private_acceptance_416')};
+           await active();
+           console.log('ADMISSION_ROUTE_SOURCE',JSON.stringify({target:t.name,version:t.id,core:t.hash,modules:mods.length,gates,predicates,allModulePredicates}));
+          }
+          console.log('READ_ONLY_COMPLETE; source predicates only, no handler invocation or D1/R2/RTDB calls; UNKNOWN is not OFF');
           JS

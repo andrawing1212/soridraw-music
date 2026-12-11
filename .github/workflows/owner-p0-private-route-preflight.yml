@@ -1,64 +1,39 @@
-name: P0 registration exact release preparation and new import evaluation
+name: P0 remove only accidentally exposed diagnostic run logs
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
     paths: ['.github/workflows/owner-p0-private-route-preflight.yml']
 permissions:
-  contents: read
+  actions: write
 concurrency:
   group: soridraw-release-controller
   cancel-in-progress: false
 jobs:
-  prepare:
+  contain:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-      - name: Exact release preflight using existing credential (GET only)
+      - name: Delete only exact completed diagnostic run logs, preserve run and all other evidence
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          umask 077
-          export P0_MODULE_EVAL_INPUT="$RUNNER_TEMP/p0-registration-modules.json"
-          node qa/owner-follow-p0-registration-release.mjs --prepare-only
-      - name: Evaluate newly reachable imports with no provider credential or bindings
-        run: |
-          set -eu
-          export P0_MODULE_EVAL_INPUT="$RUNNER_TEMP/p0-registration-modules.json"
-          node --experimental-vm-modules --input-type=module <<'JS'
+          node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import vm from 'node:vm';
-          import path from 'node:path';
-          import {readFileSync} from 'node:fs';
-          assert(!process.env.CLOUDFLARE_API_TOKEN);
-          const input=JSON.parse(readFileSync(process.env.P0_MODULE_EVAL_INPUT,'utf8'));
-          let io=0;
-          const forbidden=()=>{io++;throw Error('TOP_LEVEL_IO_FORBIDDEN')};
-          const ctx=vm.createContext({URL,URLSearchParams,TextEncoder,TextDecoder,Headers,Request,Response,crypto:globalThis.crypto,atob,btoa,fetch:forbidden,setTimeout:forbidden,setInterval:forbidden,console:{log(){},warn(){},error(){}}},{codeGeneration:{strings:false,wasm:false}});
-          const nodes=new Map(input.modules.map(m=>[m.name,new vm.SourceTextModule(m.source,{context:ctx,identifier:m.name})]));
-          class WorkerEntrypoint{constructor(context,env){this.ctx=context;this.env=env}}
-          const platform=new vm.SyntheticModule(['WorkerEntrypoint','DurableObject','WorkflowEntrypoint','env','ctx','waitUntil'],function(){this.setExport('WorkerEntrypoint',WorkerEntrypoint);for(const k of ['DurableObject','WorkflowEntrypoint'])this.setExport(k,class{});for(const k of ['env','ctx','waitUntil'])this.setExport(k,undefined)},{context:ctx,identifier:'cloudflare:workers'});
-          const linker=async(spec,ref)=>{
-            if(spec==='cloudflare:workers')return platform;
-            if(!spec.startsWith('.'))throw Error('UNRECOGNIZED_EXTERNAL_IMPORT');
-            const target=nodes.get(path.posix.normalize(path.posix.join(path.posix.dirname(ref.identifier),spec)));
-            if(!target)throw Error('UNRESOLVED_MODULE');
-            return target;
-          };
-          const original=nodes.get('preview-entry.mjs');await original.link(linker);await original.evaluate({timeout:5000});
-          const old=original.namespace.default,scheduler=original.namespace.ExploreLikeBatchScheduler103,auth=original.namespace.validateExploreAuth307;
-          const entry=nodes.get(input.main);await entry.link(linker);await entry.evaluate({timeout:5000});
-          assert.equal(entry.namespace.default,old);assert.equal(entry.namespace.ExploreLikeBatchScheduler103,scheduler);assert.equal(entry.namespace.validateExploreAuth307,auth);
-          assert.equal(typeof entry.namespace.OwnerFollowReplayEntrypoint607,'function');
-          assert.equal(io,0);
-          console.log('NEW_IMPORT_EVALUATION_PASS original default/scheduler/auth identity preserved; new class evaluated; no top-level I/O; no handler invocation');
+          assert.equal(process.env.GITHUB_REPOSITORY,'andrawing1212/soridraw-music');
+          assert.equal(process.env.GITHUB_REF,'refs/heads/qa/owner-p0-private-route-preflight-20261211');
+          assert.equal(process.env.GITHUB_RUN_ATTEMPT,'1');
+          const id='48719877501';
+          const root='https://api.github.com/repos/andrawing1212/soridraw-music/actions/runs/'+id;
+          const headers={Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+          const r=await fetch(root,{headers,redirect:'error',signal:AbortSignal.timeout(20000)});
+          assert.equal(r.status,200,'TARGET_METADATA_HOLD');
+          const j=await r.json();
+          assert(j.id===Number(id)&&j.head_sha==='bc3a36823fc5444cc8f961d21a427c910bb16cda'&&j.status==='completed'&&j.conclusion==='failure'&&j.head_branch==='qa/owner-p0-private-route-preflight-20261211'&&j.path==='.github/workflows/owner-p0-private-route-preflight.yml','EXACT_TARGET_HOLD');
+          const d=await fetch(root+'/logs',{method:'DELETE',headers,redirect:'error',signal:AbortSignal.timeout(20000)});
+          console.log('EXACT_DIAGNOSTIC_LOG_DELETE_HTTP',d.status);
+          assert.equal(d.status,204,'LOG_DELETE_HOLD');
+          const after=await fetch(root,{headers,redirect:'error',signal:AbortSignal.timeout(20000)});
+          const a=await after.json();
+          assert(after.status===200&&a.id===Number(id)&&a.head_sha===j.head_sha&&a.status==='completed'&&a.conclusion==='failure','RUN_METADATA_READBACK_HOLD');
+          console.log('EXACT_LOG_DELETE_PASS; run metadata preserved; no Cloudflare token or settings access');
           JS
-      - name: Remove ephemeral source input
-        if: always()
-        run: rm -f "$RUNNER_TEMP/p0-registration-modules.json"

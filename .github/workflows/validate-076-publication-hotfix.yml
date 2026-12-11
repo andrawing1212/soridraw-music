@@ -16,7 +16,7 @@ jobs:
           cache: npm
       - name: Exact product blobs
         run: |
-          test "$(git hash-object src/services/exploreLikeIntent416.ts)" = 1cf18ce212082e34535a0de3a0a29532bd00012e
+          test "$(git hash-object src/services/exploreLikeIntent416.ts)" = fd133cf722f553902f4dc327e0c5a777835b8cc3
           test "$(git hash-object src/services/exploreLikeService.ts)" = dd203f5e0b577125a90d4eb89566cd86e5a90fa2
           test "$(git hash-object src/pages/ExplorePage.tsx)" = 29553883c0b7a41c2bfdb95fd3b9e7ff495c75b3
       - run: npm ci --no-audit --no-fund

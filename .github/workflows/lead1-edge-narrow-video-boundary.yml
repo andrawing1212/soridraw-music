@@ -1,0 +1,127 @@
+name: Edge narrow window video-derived boundary diagnostic
+on:
+  push:
+    branches: [qa/lead1-edge-narrow-video-boundary-20261211]
+    paths: ['.github/workflows/lead1-edge-narrow-video-boundary.yml']
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e51ac19d855799deedecaab348845834d517b35a
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact source and product-shaped content isolation
+        run: |
+          test "$(git rev-parse HEAD)" = e51ac19d855799deedecaab348845834d517b35a
+          test "$(git hash-object src/components/studio/LiteStudioSplitWorkspace.tsx)" = c2c4431f551f1bfca6a9b1d9bccd87518727b660
+          test "$(git hash-object src/components/studio/splitPerfDiagnostics.ts)" = 49282b29ba6b193fe0db9cc31f8518f56bc32ab1
+          test "$(git hash-object src/pages/FavoritesPage.tsx)" = aa1d90d0b9ac0c27192325e166c9b2fcd2e820a7
+          test "$(git hash-object src/components/studio/studioLayout.css)" = 2e09888a22597d9deb4b3f8f33ed0b708a82d9fc
+          test "$(git hash-object src/components/studio/liteSplitWorkspace.css)" = 124da173773da3685af0ce78781cc9c7293c6858
+          npm ci --no-audit --no-fund
+          # The Linux-generated lock lacks some Windows optional native packages.
+          # Fill only missing platform packages at the installed parent-declared version.
+          node --input-type=module <<'NATIVE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import {execFileSync} from 'node:child_process';
+          import {createRequire} from 'node:module';
+          const req=createRequire(import.meta.url);
+          const parents=['rollup','lightningcss','@tailwindcss/oxide'];
+          const wanted=['@rollup/rollup-win32-x64-msvc','lightningcss-win32-x64-msvc','@tailwindcss/oxide-win32-x64-msvc'];
+          fs.mkdirSync('.qa-native-pack',{recursive:true});
+          for(let i=0;i<parents.length;i++){
+            const parent=JSON.parse(fs.readFileSync(path.join('node_modules',parents[i],'package.json'),'utf8'));
+            const name=wanted[i],version=parent.optionalDependencies?.[name];
+            if(!version)throw new Error('Missing declared platform version: '+name);
+            const dest=path.join('node_modules',name);
+            if(fs.existsSync(path.join(dest,'package.json')))continue;
+            if(!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version))throw new Error('Non-exact platform pin: '+version);
+            const spec=name+'@'+version;
+            const packed=JSON.parse(execFileSync('cmd.exe',['/d','/s','/c','npm pack --json --pack-destination .qa-native-pack '+spec],{encoding:'utf8'}))[0];
+            fs.mkdirSync(dest,{recursive:true});
+            execFileSync('C:/Windows/System32/tar.exe',['-xzf',path.resolve('.qa-native-pack',packed.filename).split(path.sep).join('/'),'-C',path.resolve(dest).split(path.sep).join('/'),'--strip-components=1']);
+            const installed=JSON.parse(fs.readFileSync(path.join(dest,'package.json'),'utf8'));
+            if(installed.name!==name||installed.version!==version)throw new Error('Native version mismatch');
+            console.log('QA-only native pin',spec);
+          }
+          NATIVE
+          npm run build
+          npm install --prefix .studio-qa-tools --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import {build} from 'esbuild';
+          import {chromium} from './.studio-qa-tools/node_modules/playwright/index.mjs';
+          const note=fs.readFileSync('src/pages/FavoritesPage.tsx','utf8');
+          const inlineStart=note.indexOf('<style>{'+String.fromCharCode(96),note.indexOf('const musicNotePreparing ='));
+          const inlineEnd=note.indexOf(String.fromCharCode(96)+'}</style>',inlineStart);
+          assert.ok(inlineStart>=0&&inlineEnd>inlineStart);
+          const inlineCSS=note.slice(inlineStart+9,inlineEnd);
+          assert.ok(inlineCSS.includes('.soridraw-musicnote-song-card .soridraw-musicnote-song-row'));
+          fs.writeFileSync('.studio-split-qa.tsx',[
+            "import React from 'react';import {createRoot} from 'react-dom/client';",
+            "import {createPortal} from 'react-dom';",
+            "import LiteStudioSplitWorkspace from './src/components/studio/LiteStudioSplitWorkspace';",
+            "import {setSplitPerfDiagnosticsEnabled,SPLIT_PERF_MANUAL_DRAG_ARM_EVENT,getLastSplitPerfResult} from './src/components/studio/splitPerfDiagnostics';",
+            "document.documentElement.dataset.soridrawTheme='studio-black';",
+            "window.arm=()=>{setSplitPerfDiagnosticsEnabled(true);window.dispatchEvent(new CustomEvent(SPLIT_PERF_MANUAL_DRAG_ARM_EVENT,{detail:{armed:true,workspace:'music-note'}}));};window.result=getLastSplitPerfResult;",
+            "const opts=new URLSearchParams(location.search);const mode=opts.get('bar')==='freeze'?'freeze':'normal';",
+            "const chips=Array.from({length:12},(_,i)=><span key={i} className='shrink-0 rounded-md bg-white/10 px-2 py-1 text-xs'>indie keyword {i}</span>);",
+            "const noteCards=Array.from({length:160},(_,i)=><article key={i} className='soridraw-musicnote-song-card soridraw-list-perf-item soridraw-perf-layout-region-item group relative overflow-visible rounded-2xl border border-black/24 bg-[var(--bg-secondary)] z-0'><div className='soridraw-musicnote-song-row flex items-center gap-3 md:gap-4 px-4 md:px-6 py-5'><div className='soridraw-musicnote-song-media shrink-0 rounded-xl bg-gradient-to-br from-[#38314f] to-[#7f526b]'/><div className='soridraw-musicnote-song-copy flex min-w-0 flex-1 flex-col justify-center px-0.5 md:px-1'><div className='soridraw-musicnote-song-meta flex min-w-0 items-center gap-2 leading-none'><span className='soridraw-musicnote-song-genre min-w-0 flex-1 truncate text-[12px] font-extrabold text-white'>[Indie Folk]</span><span className='soridraw-musicnote-song-date shrink-0 whitespace-nowrap'>Today</span></div><div className='soridraw-musicnote-song-title favorite-title-strip mt-1 min-w-0 max-w-full overflow-x-auto overflow-y-hidden whitespace-nowrap'><span className='inline-block w-max max-w-none whitespace-nowrap'>Synthetic music note title {i} with long text</span></div><div className='mt-2 flex min-h-8 min-w-0 items-center gap-2'><span className='soridraw-musicnote-song-creator shrink-0'>Creator</span><div className='soridraw-musicnote-song-state-actions flex shrink-0 items-center gap-[5px]'>{['♡','◉','◎'].map((s,j)=><button key={j} className='relative flex h-[29px] w-[29px] shrink-0 items-center justify-center rounded-full transition-all'>{s}</button>)}</div><div className='soridraw-musicnote-keyword-scroll min-w-0 flex-1'><div className='soridraw-musicnote-song-keywords favorite-keyword-strip flex h-5 min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-md pr-2'>{chips}</div><button className='soridraw-musicnote-keyword-nav soridraw-musicnote-keyword-nav--left' hidden>‹</button><button className='soridraw-musicnote-keyword-nav soridraw-musicnote-keyword-nav--right' hidden>›</button></div></div></div><div className='soridraw-musicnote-song-actions'><div><button>⋯</button></div></div></div></article>);",
+            "const builderCards=Array.from({length:12},(_,i)=><section key={i} className='soridraw-studio-menu-card rounded-2xl p-4 bg-[var(--card-bg)]'><h3>Options {i}</h3><div className='grid grid-cols-5 gap-2'>{Array.from({length:30},(_,j)=><button key={j} className='rounded-lg bg-[var(--button-bg)] p-2 text-xs'>Option {j}</button>)}</div></section>);",
+            "function App(){return <div className='soridraw-app-root'><LiteStudioSplitWorkspace workspaceView='music-note' runtimeProfile='library-590' v2DragPerfMode='pure-pane-hybrid' generationBarPerfMode={mode}><div className='soridraw-studio-main space-y-4'>{builderCards}<div className='soridraw-studio-action-geometry-anchor'/></div><div className='soridraw-studio-result-content'><div className='soridraw-responsive-content-page soridraw-musicnote-theme soridraw-musicnote-page-shell mx-auto w-full max-w-[1548px] px-4 md:px-6 pt-24 pb-12 font-sans relative'><div className='soridraw-musicnote-region-top soridraw-musicnote-mode-tabs flex gap-2'><button>My Note</button><button>Shared Note</button></div><div className='soridraw-musicnote-region-top soridraw-responsive-top-controls flex gap-2'><input placeholder='Search'/><button>Filter</button></div><div className='soridraw-musicnote-list-start-divider soridraw-perf-layout-region-list mt-[13px] md:mt-[21px] space-y-5'>{noteCards}</div></div></div></LiteStudioSplitWorkspace>{createPortal(<div data-soridraw-placement='floating' className='soridraw-studio-action-bar soridraw-studio-action-bar--tracking z-[120] flex w-full justify-center pointer-events-none'><div className='soridraw-studio-action-panel relative w-full max-w-4xl pointer-events-auto rounded-2xl bg-[var(--card-bg)]'><div className='flex gap-2 p-3'>{Array.from({length:6},(_,i)=><button key={i} className='flex-1 rounded-lg bg-[var(--button-bg)] px-3 py-2'>Action {i}</button>)}<button className='rounded-xl bg-[#ffb400] px-6 py-2'>Generate</button></div></div></div>,document.body)}</div>}",
+            "createRoot(document.getElementById('root')).render(<App/>);"
+          ].join('\n'));
+          await build({entryPoints:['.studio-split-qa.tsx'],bundle:true,platform:'browser',jsx:'automatic',outfile:'.studio-split-qa.js'});
+          const cssFiles=fs.readdirSync('dist/assets').filter(n=>n.endsWith('.css'));
+          assert.ok(cssFiles.length>0);
+          const css=cssFiles.map(n=>fs.readFileSync('dist/assets/'+n,'utf8')).join('\n')+'\n'+inlineCSS;
+          const js=fs.readFileSync('.studio-split-qa.js','utf8');
+          const html='<html><head><meta charset="utf-8"><style>'+css+'</style><style>body{margin:0;color:white}#root{width:100%;height:100vh}</style></head><body><div id="root"></div></body></html>';
+          const results=[];
+          for(const channel of ['msedge','chrome']){
+            const browser=await chromium.launch({channel,headless:true});
+            try{
+              for(const width of [1101,1168,1296]){
+                for(const mode of ['normal']){
+                  const page=await browser.newPage({viewport:{width,height:1200},deviceScaleFactor:1});
+                  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+                  await page.route('**/*',route=>route.request().url().startsWith('https://studio-qa.invalid/')?route.fulfill({body:html,contentType:'text/html'}):route.abort());
+                  await page.goto('https://studio-qa.invalid/?bar='+mode);
+                  await page.addScriptTag({content:js});
+                  const splitter=page.locator('button.soridraw-lite-studio-splitter');
+                  await splitter.waitFor({state:'visible'});
+                  await page.waitForTimeout(600);
+                  const box=await splitter.boundingBox(),layout=await page.locator('.soridraw-lite-studio-split-workspace').boundingBox();
+                  assert.ok(box&&layout&&layout.width>1000);
+                  const x=box.x+box.width/2,y=Math.min(box.y+box.height/2,800),lo=layout.x+layout.width*.32,hi=layout.x+layout.width*.68;
+                  await page.evaluate(()=>window.arm());
+                  await page.mouse.move(x,y);await page.mouse.down();
+                  for(let k=0;k<3;k++){await page.mouse.move(lo,y,{steps:30});await page.mouse.move(hi,y,{steps:30})}
+                  await page.mouse.move(x,y,{steps:20});await page.mouse.up();
+                  await page.waitForTimeout(400);
+                  const result=await page.evaluate(()=>window.result());
+                  assert.ok(result&&result.pointerEventCount>0&&result.applyCount>0);
+                  assert.ok(result.regionNodes.musicNoteList>1000&&result.regionNodes.musicNoteControls>0&&result.regionNodes.externalStudioUi>0,'missing region coverage');
+                  assert.deepEqual(errors,[]);
+                  results.push({channel,version:browser.version(),width,mode,result});
+                  console.log(JSON.stringify(results.at(-1)));
+                  await page.close();
+                }
+              }
+            }finally{await browser.close()}
+          }
+          assert.equal(results.length,6);
+          console.log('Diagnostic only: exact current engine and compiled CSS plus prior product-shaped synthetic markup; 1101px threshold and 1168/1296px video-derived physical-width hypotheses, tall viewport, normal generation bar. No actual CSS viewport/DPR from video, no physical GPU acceptance or causal proof.');
+          NODE

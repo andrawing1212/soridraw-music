@@ -115,6 +115,7 @@ type ExploreLikePendingMutation = {
   privateIntentVersion416?: number; // exact UID-private operation order
   canonicalBeforeIntent416?: boolean; // never derive canonical state from a received hint
   privatePredecessorUncertain416?: true; // a visible remote hint is not a canonical no-op baseline
+  canonicalInFlight416?: true; // persisted before request, protects shared-origin ambiguous send
 };
 
 type ExploreLikeOutbox = Record<string, ExploreLikePendingMutation>;
@@ -813,7 +814,7 @@ const retireSupersededLikeIntent416 = (uid: string, trackId: string): boolean =>
   const remote = readExploreLikeIntentDetail416(uid, trackId);
   if (!local?.operationId || !remote || remote.status !== 'pending' || remote.operationId === local.operationId ||
       !local.privateIntentVersion416 || remote.version <= local.privateIntentVersion416 ||
-      local.retryCount > 0 || inflightByUid.has(uid)) return false;
+      local.retryCount > 0 || local.canonicalInFlight416 || inflightByUid.has(uid)) return false;
   // Only an ordered, unsubmitted local operation is replaceable. Never erase
   // an ambiguous/in-flight canonical write or treat a hint as its ACK.
   delete rows[trackId];
@@ -1401,6 +1402,7 @@ const normalizePendingMutation = (value: unknown): ExploreLikePendingMutation | 
       ? Number(row.privateIntentVersion416) : undefined,
     canonicalBeforeIntent416: typeof row.canonicalBeforeIntent416 === 'boolean' ? row.canonicalBeforeIntent416 : undefined,
     ...(row.privatePredecessorUncertain416 === true ? { privatePredecessorUncertain416: true as const } : {}),
+    ...(row.canonicalInFlight416 === true ? { canonicalInFlight416: true as const } : {}),
   };
 };
 
@@ -1691,7 +1693,7 @@ const schedulePendingFlush = (user: User) => {
   const uid = String(user?.uid || '').trim();
   if (!uid || typeof window === 'undefined') return;
   const outbox = readLikeOutbox(uid);
-  const eligible = Object.values(outbox).filter((pending) => (pending.retryCount || 0) === 0);
+  const eligible = Object.values(outbox).filter((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416);
   if (!eligible.length) {
     // A failed/ambiguous write must never become an idle or navigation retry
     // loop. Keep the durable intent locally, but wait for an explicit new click
@@ -1758,7 +1760,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   const ordered = Object.values(outbox)
     // retryCount>0 means the previous response was ambiguous/failed. Do not
     // replay writes automatically from idle timers, rerenders, or navigation.
-    .filter((pending) => (pending.retryCount || 0) === 0)
+    .filter((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416)
     .sort((a, b) => (a.queuedAt || a.updatedAt) - (b.queuedAt || b.updatedAt))
     .slice(0, EXPLORE_LIKE_BATCH_MAX);
 
@@ -1789,6 +1791,15 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     return;
   }
 
+  // Persist send ownership before the first HTTP await. Another tab receiving
+  // a newer tentative hint must not retire an already-sent/ambiguous row.
+  const sending416 = readLikeOutbox(uid);
+  for (const row of batchEntries) {
+    if (sending416[row.trackId]?.operationId === row.operationId) {
+      sending416[row.trackId] = { ...sending416[row.trackId], canonicalInFlight416: true };
+    }
+  }
+  persistLikeOutbox(uid, sending416);
   let succeeded = false;
   const task = (async () => {
     try {
@@ -2032,7 +2043,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
 flushPendingLikes = async (user: User): Promise<void> => {
   const run = async () => {
     if (auth.currentUser?.uid !== user.uid) return;
-    const eligible = Object.values(readLikeOutbox(user.uid)).filter(row => row.retryCount === 0);
+    const eligible = Object.values(readLikeOutbox(user.uid)).filter(row => row.retryCount === 0 && !row.canonicalInFlight416);
     if (eligible.some(row => row.updatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120 > Date.now())) {
       schedulePendingFlush(user);
       return;
@@ -2129,7 +2140,7 @@ export const getExploreLikedTrackIds = async (user: User, trackIds: string[]): P
 
   const outbox = readLikeOutbox(user.uid);
   const unresolved = readSnapshotPending127(user.uid);
-  if (Object.values(outbox).some((pending) => (pending.retryCount || 0) === 0)) {
+  if (Object.values(outbox).some((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416)) {
     schedulePendingFlush(user);
   }
 
@@ -2209,7 +2220,7 @@ export const setExploreTrackLike = async (
     ? existing.canonicalBeforeIntent416 ?? (existing.privatePredecessorUncertain416 ? undefined : existing.baseLiked)
     : readCanonicalLikeMembership416(uid, normalizedTrackId);
   const privatePredecessorUncertain416 = existing?.privatePredecessorUncertain416 === true ||
-    (existing?.retryCount ?? 0) > 0 || inflightByUid.has(uid) ||
+    (existing?.retryCount ?? 0) > 0 || existing?.canonicalInFlight416 === true || inflightByUid.has(uid) ||
     Boolean(remoteBefore416 && remoteBefore416.operationId !== existing?.operationId) ||
     typeof canonicalBeforeIntent416 !== 'boolean';
   const baseLikeCount = existing?.baseLikeCount ?? clampLikeCount(currentLikeCount);

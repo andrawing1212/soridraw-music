@@ -1,4 +1,4 @@
-name: P0 actual replay named export admission metadata
+name: P0 missing replay export minimal registration QA
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -6,31 +6,57 @@ on:
 permissions:
   contents: read
 jobs:
-  preflight:
+  registration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - name: Inspect actual version entry module and registered handlers, not merely module presence
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Link exact active module graph with added private export only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          node --input-type=module <<'JS'
+          node --experimental-vm-modules --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import vm from 'node:vm';
+          import path from 'node:path';
+          import {buildReplayRegistration,ORIGINAL_VERSION,ORIGINAL_MAIN,REPLAY_MODULE,REPLAY_EXPORT,sha} from './qa/owner-follow-p0-replay-registration.mjs';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_MISSING');
-          const n='soridraw-explore-preview',id='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',entry='OwnerFollowReplayEntrypoint607';
+          const n='soridraw-explore-preview';
           async function get(p){const r=await fetch(root+p,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
-          const active=async()=>{const a=(await get('scripts/'+n+'/deployments?per_page=1'))?.deployments?.[0]?.versions||[];if(a.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT')};
+          const active=async()=>{const a=(await get('scripts/'+n+'/deployments?per_page=1'))?.deployments?.[0]?.versions||[];assert.equal(a.length,1);assert.equal(a[0].version_id,ORIGINAL_VERSION);assert.equal(Number(a[0].percentage),100)};
           await active();
-          const v=await get('workers/'+n+'/versions/'+id+'?include=modules');
-          const m=await get('scripts/'+n+'/versions/'+id);
-          const main=v.main_module,raw=v.modules?.find(x=>x.name===main)?.content_base64;
-          if(!raw)throw Error('MAIN_MODULE_HOLD');
-          const code=Buffer.from(raw,'base64').toString('utf8');
-          const script=m.resources?.script||{};
-          const handlers=script.named_handlers;
-          const registered=Array.isArray(handlers)?handlers.some(x=>x===entry||x?.name===entry||x?.entrypoint===entry):handlers&&typeof handlers==='object'?Object.hasOwn(handlers,entry):null;
-          console.log('ACTIVE_REPLAY_ENTRY',JSON.stringify({main,hasNamedClass:code.includes('export class '+entry),hasNameInMain:code.includes(entry),registeredNamedHandler:registered,handlerShape:Array.isArray(handlers)?'array':typeof handlers,handlerKeys:handlers&&typeof handlers==='object'&&!Array.isArray(handlers)?Object.keys(handlers):[],declaredExportsPresent:!!v.exports,hasDefault:code.includes('export default')}));
-          const lines=code.split('\n');for(let i=0;i<lines.length;i++)if(/export .*OwnerFollowReplayEntrypoint607|export .*from ['"].*owner-follow-entry-607|class OwnerFollowReplayEntrypoint607/.test(lines[i]))console.log('ENTRY_EXPORT_LINE',i+1,lines[i].slice(0,300));
+          const v=await get('workers/'+n+'/versions/'+ORIGINAL_VERSION+'?include=modules');
+          const m=await get('scripts/'+n+'/versions/'+ORIGINAL_VERSION);
+          const raw=m.resources?.script?.named_handlers;
+          assert.ok(Array.isArray(raw));
+          const registeredHandlers=raw.map(x=>typeof x==='string'?x:x?.name||x?.entrypoint).filter(Boolean);
+          assert.equal(registeredHandlers.length,raw.length,'handler format unknown');
+          const modules=new Map(v.modules.map(x=>[x.name,Buffer.from(x.content_base64||'','base64').toString('utf8')]));
+          assert.equal(modules.size,v.modules.length);
+          const candidate=buildReplayRegistration({version:v.id,main:v.main_module,modules,registeredHandlers});
+          const context=vm.createContext({});
+          const nodes=new Map([...candidate.modules].map(([name,s])=>[name,new vm.SourceTextModule(s,{context,identifier:name})]));
+          // Link only; do not evaluate any deployed code or invoke business handlers.
+          // Known platform primitives are stubs, no runtime or user data calls.
+          const platform=new vm.SyntheticModule(['WorkerEntrypoint','DurableObject','WorkflowEntrypoint','env','ctx','waitUntil'],function(){for(const k of ['WorkerEntrypoint','DurableObject','WorkflowEntrypoint'])this.setExport(k,class{});for(const k of ['env','ctx','waitUntil'])this.setExport(k,undefined)},{context,identifier:'cloudflare:workers'});
+          const linker=async(spec,ref)=>{
+            if(spec==='cloudflare:workers')return platform;
+            if(!spec.startsWith('.'))throw Error('UNRECOGNIZED_EXTERNAL_IMPORT');
+            const p=path.posix.normalize(path.posix.join(path.posix.dirname(ref.identifier),spec));
+            const target=nodes.get(p);if(!target)throw Error('UNRESOLVED_MODULE');return target;
+          };
+          const entry=nodes.get(candidate.main);await entry.link(linker);
+          const original=nodes.get(ORIGINAL_MAIN);
+          const oldNames=Reflect.ownKeys(original.namespace).filter(x=>typeof x==='string').sort();
+          const newNames=Reflect.ownKeys(entry.namespace).filter(x=>typeof x==='string').sort();
+          assert.ok(oldNames.includes('default'));assert.ok(!oldNames.includes(REPLAY_EXPORT));
+          assert.deepEqual(newNames,[...oldNames,REPLAY_EXPORT].sort());
+          assert.ok(oldNames.includes('ExploreLikeBatchScheduler103'),'existing scheduler export');
+          assert.equal(sha(candidate.modules.get(REPLAY_MODULE)),sha(modules.get(REPLAY_MODULE)));
+          console.log('REPLAY_REGISTRATION_SOURCE_PASS',JSON.stringify({originalMain:v.main_module,candidateMain:candidate.main,originalExports:oldNames,addedExport:REPLAY_EXPORT,allOriginalModulesIdentical:true,originalModuleCount:modules.size,candidateModuleCount:candidate.modules.size,replayModuleSHA256:sha(modules.get(REPLAY_MODULE)),newMainSHA256:sha(candidate.entry),graphLinked:true,evaluated:false}));
           await active();
-          console.log('READ_ONLY_COMPLETE; no replay, runtime writes or user data access');
+          console.log('NO_RUNTIME_DEPLOY_OR_DATA_WRITES');
           JS

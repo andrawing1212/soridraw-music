@@ -46,6 +46,8 @@ import {
   ensureExplorePersonalLikeBaseline127,
   ensureExplorePersonalLikeCrossOriginParity357,
   readExploreTrackLikeMembership127,
+  readExplorePrivateLikeDisplayCount416,
+  hasExploreRemotePrivateHint416,
   normalizeExploreLikeDisplayPair129,
   overlayExploreLikeDisplayCounts,
   retireExploreLikeDisplayLockAfterPublicCount420,
@@ -2537,13 +2539,23 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     const onRemote = (detail: {
       uid?: string; trackId?: string; ownerUid?: string; liked?: boolean; likeCount?: number; source?: string;
       basePublicLikeCount420?: number; privateCountExact416?: boolean; acceptedAtPublicClock420?: number;
+      privateReset416?: true;
     }) => {
-      if (detail?.source !== 'remote' || detail.uid !== user.uid ||
+      if ((detail?.source !== 'remote' && detail?.source !== 'remote-intent') || detail.uid !== user.uid ||
           !detail.trackId || typeof detail.liked !== 'boolean') return;
       // React may commit this event after a newer local click. Read the
       // service's effective membership again instead of trusting the event
       // payload as the latest state.
       const effectiveLiked127 = readExploreTrackLikeMembership127(user.uid, detail.trackId);
+      if (detail.source === 'remote-intent' && detail.privateReset416 && effectiveLiked127 === undefined) {
+        // Unknown remains unknown. Remove only the tentative heart; the raw
+        // card/count was never mutated by this display-only notification.
+        likeInteractionVersionRef090.current += 1;
+        setLikedTrackIds(previous => {
+          const next = { ...previous }; delete next[detail.trackId!]; return next;
+        });
+        return;
+      }
       if (effectiveLiked127 !== detail.liked) return;
       const pair129 = normalizeExploreLikeDisplayPair129(
         effectiveLiked127,
@@ -2551,6 +2563,11 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       );
       likeInteractionVersionRef090.current += 1;
       setLikedTrackIds((previous) => ({ ...previous, [detail.trackId!]: pair129.liked }));
+
+      // Private hints repaint at final render only. Never patch persistent
+      // liked-card metadata or base track arrays, and never wake My Likes'
+      // canonical fetch/reconciliation merely because a hint arrived.
+      if (detail.source === 'remote-intent') return;
 
       // Heart + count are one accepted like atom. When a canonical remote count
       // accompanies the account state, patch every loaded surface together.
@@ -4223,14 +4240,14 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       // that paints Feed/Profile hearts, then uses the collection service only
       // to supply card bodies.
       const collectionCandidates = getExploreLikedTrackCollectionIds(user.uid) || [];
-      const heartCandidates = getExploreKnownLikeCandidateIds127(user.uid);
+      const heartCandidates = getExploreKnownLikeCandidateIds127(user.uid, false);
       const candidates = [...new Set([...collectionCandidates, ...heartCandidates])];
 
       for (let start = 0; start < candidates.length; start += 50) {
         await getExploreLikedTrackIds(user, candidates.slice(start, start + 50));
       }
 
-      const effectiveLikedTrackIds = reconcileExploreLikedTrackCollectionState(user.uid, candidates);
+      const effectiveLikedTrackIds = reconcileExploreLikedTrackCollectionState(user.uid, candidates, false);
       const rows = await getExploreLikedTracks(user, effectiveLikedTrackIds);
       return { rows, effectiveLikedTrackIds };
     })()
@@ -4247,7 +4264,11 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             ...(getExploreLikedTrackCollectionIds(user.uid) || []),
             ...getExploreKnownLikeCandidateIds127(user.uid),
           ]);
-          knownScope.forEach((trackId) => { next[trackId] = effectiveLikedSet.has(trackId); });
+          knownScope.forEach((trackId) => {
+            const effective = readExploreTrackLikeMembership127(user.uid, trackId);
+            if (typeof effective === 'boolean') next[trackId] = effective;
+            else delete next[trackId];
+          });
           return next;
         });
         setProfileLikedTracks(normalizedRows);
@@ -4264,6 +4285,18 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     return () => { cancelled = true; };
   }, [profileUid, profile, user, profileCollection, likeAccountSyncSignal]);
 
+  // Display-only union of already loaded cards. A tentative remote like is
+  // not inserted into the canonical liked-card index or fetched as a new
+  // server mutation. Unloaded cards use the normal confirmed My Likes path.
+  const displayProfileLikedTracks416 = useMemo(() => {
+    if (!user?.uid) return profileLikedTracks;
+    const candidates = new Set(getExploreKnownLikeCandidateIds127(user.uid));
+    const byId = new Map<string, ExploreTrack>();
+    for (const track of [...profileLikedTracks, ...profileTracks, ...tracks, ...popularTracks, ...curatedTracks307, ...managedCuratedTracks307]) {
+      if (candidates.has(track.id) && readExploreTrackLikeMembership127(user.uid, track.id) === true && !byId.has(track.id)) byId.set(track.id, track);
+    }
+    return [...byId.values()];
+  }, [user?.uid, profileLikedTracks, profileTracks, tracks, popularTracks, curatedTracks307, managedCuratedTracks307, likedTrackIds]);
   const visibleTracks = profileUid
     ? (profileIsOwn && profileCollection === 'liked' ? profileLikedTracks : profileTracks)
     : tracks;
@@ -4292,21 +4325,20 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     let cancelled = false;
     const interactionVersion = likeInteractionVersionRef090.current;
     getExploreLikedTrackIds(user, ids)
-      .then((likedIds) => {
+      .then(() => {
         if (cancelled) return;
         if (interactionVersion !== likeInteractionVersionRef090.current) {
           likeHydrationKeyRef.current = '';
           setLikeAccountSyncSignal((value) => value + 1);
           return;
         }
-        const likedSet = new Set(likedIds);
         const visibleById = new Map(visibleTracks.map((track) => [track.id, track]));
-        const verifiedMembership = new Map<string, boolean>();
+        const verifiedMembership = new Map<string, boolean | undefined>();
         ids.forEach((id) => {
-          const liked = readExploreTrackLikeMembership127(user.uid, id) ?? likedSet.has(id);
+          const liked = readExploreTrackLikeMembership127(user.uid, id);
           verifiedMembership.set(id, liked);
           const visibleTrack = visibleById.get(id);
-          if (visibleTrack) {
+          if (visibleTrack && typeof liked === 'boolean' && !hasExploreRemotePrivateHint416(user.uid, id)) {
             // Keep the My Likes card index aligned with the same verified
             // heart state. This is a cache projection, never a second source
             // of membership truth.
@@ -4321,7 +4353,10 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           const next = { ...prev };
           // This network response may have started before an optimistic
           // action. Never use its absence to clear a later local heart.
-          verifiedMembership.forEach((liked, id) => { next[id] = liked; });
+          verifiedMembership.forEach((liked, id) => {
+            if (typeof liked === 'boolean') next[id] = liked;
+            else delete next[id];
+          });
           return next;
         });
         // 089: heart membership is personal; numeric likeCount stays on the shared public feed/profile value.
@@ -4356,22 +4391,22 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     let cancelled = false;
     const interactionVersion = likeInteractionVersionRef090.current;
     getExploreLikedTrackIds(user, ids)
-      .then((likedIds) => {
+      .then(() => {
         if (cancelled) return;
         if (interactionVersion !== likeInteractionVersionRef090.current) {
           popularLikeHydrationKeyRef304.current = '';
           setLikeAccountSyncSignal((value) => value + 1);
           return;
         }
-        const likedSet = new Set(likedIds);
         const visibleById = new Map(visiblePopular304.map((track) => [track.id, track]));
         setLikedTrackIds((previous) => {
           const next = { ...previous };
           ids.forEach((id) => {
-            const liked = readExploreTrackLikeMembership127(user.uid, id) ?? likedSet.has(id);
-            next[id] = liked;
+            const liked = readExploreTrackLikeMembership127(user.uid, id);
+            if (typeof liked === 'boolean') next[id] = liked;
+            else delete next[id];
             const visibleTrack = visibleById.get(id);
-            if (visibleTrack) {
+            if (visibleTrack && typeof liked === 'boolean' && !hasExploreRemotePrivateHint416(user.uid, id)) {
               rememberExploreLikedTrack(
                 user.uid,
                 visibleTrack as unknown as Record<string, unknown>,
@@ -4405,12 +4440,15 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     }
     let cancelled = false;
     getExploreLikedTrackIds(user, ids)
-      .then((likedIds) => {
+      .then(() => {
         if (cancelled) return;
-        const likedSet = new Set(likedIds);
         setLikedTrackIds((previous) => {
           const next = { ...previous };
-          ids.forEach((id) => { next[id] = readExploreTrackLikeMembership127(user.uid, id) ?? likedSet.has(id); });
+          ids.forEach((id) => {
+            const liked = readExploreTrackLikeMembership127(user.uid, id);
+            if (typeof liked === 'boolean') next[id] = liked;
+            else delete next[id];
+          });
           return next;
         });
       })
@@ -6054,7 +6092,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       ownerProfileAuthority,
     );
     const liked129 = likedTrackIds[authorityTrack217.id] === true;
-    const pair129 = normalizeExploreLikeDisplayPair129(liked129, authorityTrack217.likeCount);
+    const privateCount416 = user?.uid ? readExplorePrivateLikeDisplayCount416(user.uid, authorityTrack217.id) : undefined;
+    const pair129 = normalizeExploreLikeDisplayPair129(liked129, privateCount416 ?? authorityTrack217.likeCount);
     const displayTrack129 = pair129.likeCount === authorityTrack217.likeCount
       ? authorityTrack217
       : { ...authorityTrack217, likeCount: pair129.likeCount };
@@ -6477,13 +6516,13 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                 <div className="soridraw-explore-state" role="status"><Loader2 className="soridraw-explore-spinner" aria-hidden="true" /> 좋아요 곡을 불러오는 중</div>
               ) : profileLikedError ? (
                 <div className="soridraw-explore-state">{profileLikedError}</div>
-              ) : profileLikedTracks.length === 0 ? (
+              ) : displayProfileLikedTracks416.length === 0 ? (
                 <div className="soridraw-explore-state soridraw-explore-state--empty">
                   <Heart aria-hidden="true" />
                   <strong>아직 좋아요한 곡이 없어요.</strong>
                 </div>
               ) : (
-                renderTrackGrid(profileLikedTracks, `${profile.nickname} 좋아요 곡`, profile)
+                renderTrackGrid(displayProfileLikedTracks416, `${profile.nickname} 좋아요 곡`, profile)
               )
             ) : profileTracks.length === 0 ? (
               <div className="soridraw-explore-state soridraw-explore-state--empty">

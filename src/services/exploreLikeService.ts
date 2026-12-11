@@ -9,7 +9,12 @@ import {
   seedExploreLikedTrackCandidates129,
 } from './exploreLikedTracksService';
 import { recordCloudflareResponse } from '../lib/cloudflareDiagnostics';
-import { publishExplorePublicLikeInvalidation192, hasSettledExplorePublicLikeSignal396 } from './explorePublicLikeSyncService';
+import {
+  readExploreLikeIntent416, readExploreLikeIntentDetail416, listExploreLikeIntents416,
+  discardExploreLikeIntentSession416, clearExploreLikeIntent416, subscribeExploreLikeIntent416,
+  publishExploreLikeIntent416, settleExploreLikeIntent416,
+} from './exploreLikeIntent416';
+import { publishExplorePublicLikeInvalidation192, hasSettledExplorePublicLikeSignal396, readSettledExplorePublicLikeCount396 } from './explorePublicLikeSyncService';
 import {
   canAdvancePersonalLikeOriginCertificate357,
   shouldAttemptPersonalLikeOriginRepair358,
@@ -107,6 +112,10 @@ type ExploreLikePendingMutation = {
   retryCount: number;
   operationId?: string; // stable across a retry, replaced on every new click
   expectedRevision?: number; // 172: canonical per-user/track mutation revision
+  privateIntentVersion416?: number; // exact UID-private operation order
+  canonicalBeforeIntent416?: boolean; // never derive canonical state from a received hint
+  privatePredecessorUncertain416?: true; // a visible remote hint is not a canonical no-op baseline
+  canonicalInFlight416?: true; // persisted before request, protects shared-origin ambiguous send
 };
 
 type ExploreLikeOutbox = Record<string, ExploreLikePendingMutation>;
@@ -146,10 +155,11 @@ type ExploreLikeSyncEventDetail = {
   ownerUid: string;
   liked: boolean;
   likeCount: number;
-  source?: 'local' | 'confirmed' | 'remote';
+  source?: 'local' | 'confirmed' | 'remote' | 'remote-intent';
   acceptedAtPublicClock420?: number;
   basePublicLikeCount420?: number;
   privateCountExact416?: boolean;
+  privateReset416?: true; // terminal hint removed, membership remains unknown
 };
 
 type ExploreLikeUiSyncListener139 = (detail: ExploreLikeSyncEventDetail) => void;
@@ -187,7 +197,10 @@ export const subscribeExploreLikeUiSync139 = (
 };
 
 const notifyExploreLikeUiSync139 = (detail: ExploreLikeSyncEventDetail) => {
-  if (detail.source !== 'remote') return;
+  if (detail.source !== 'remote' && detail.source !== 'remote-intent') return;
+  // An older accepted row remains durable, but cannot repaint or replace the
+  // replayable UI hint for a different still-pending private operation.
+  if (detail.source === 'remote' && typeof readExploreLikeIntent416(detail.uid, detail.trackId) === 'boolean') return;
   const normalizedUid = String(detail.uid || '').trim();
   const trackId = String(detail.trackId || '').trim();
   if (!normalizedUid || !trackId) return;
@@ -393,6 +406,12 @@ export const readExploreTrackLikeMembership127 = (uid: string, trackId: string):
   if (!uid || !id) return undefined;
   const pending = readLikeOutbox(uid)[id];
   if (pending) return pending.desiredLiked;
+  const tentative416 = readExploreLikeIntent416(uid, id);
+  if (typeof tentative416 === 'boolean') return tentative416;
+  return readCanonicalLikeMembership416(uid, id);
+};
+
+export const readCanonicalLikeMembership416 = (uid: string, id: string): boolean | undefined => {
   const acceptedButNotMaterialized = readSnapshotPending127(uid);
   if (Object.prototype.hasOwnProperty.call(acceptedButNotMaterialized, id)) return acceptedButNotMaterialized[id];
   // A complete account snapshot is globally authoritative. If the legacy R2
@@ -503,12 +522,19 @@ const writeSnapshotPending127 = (uid: string, values: Record<string, boolean>) =
   writeLikeLocal127(scopedLikeKey127(EXPLORE_LIKE_SNAPSHOT_PENDING_127, uid), JSON.stringify(values));
 };
 
-const readSeenLikeSignal127 = (uid: string) =>
-  Math.max(signalRevisionByUid127.get(uid) || 0, Number(readLikeLocal127(scopedLikeKey127(EXPLORE_LIKE_SIGNAL_SEEN_127, uid))) || 0);
+const readSeenLikeSignal127 = (uid: string) => {
+  // Seed once per page. Another tab's durable watermark is not proof that
+  // THIS page has applied its in-memory membership/count notification.
+  if (!signalRevisionByUid127.has(uid)) {
+    signalRevisionByUid127.set(uid, Number(readLikeLocal127(scopedLikeKey127(EXPLORE_LIKE_SIGNAL_SEEN_127, uid))) || 0);
+  }
+  return signalRevisionByUid127.get(uid) || 0;
+};
 const markSeenLikeSignal127 = (uid: string, version: number) => {
   const next = Math.max(readSeenLikeSignal127(uid), version);
   signalRevisionByUid127.set(uid, next);
-  writeLikeLocal127(scopedLikeKey127(EXPLORE_LIKE_SIGNAL_SEEN_127, uid), String(next));
+  const durable = Number(readLikeLocal127(scopedLikeKey127(EXPLORE_LIKE_SIGNAL_SEEN_127, uid))) || 0;
+  writeLikeLocal127(scopedLikeKey127(EXPLORE_LIKE_SIGNAL_SEEN_127, uid), String(Math.max(next, durable)));
 };
 const readRepairTarget127 = (uid: string) =>
   Math.max(0, Number(readLikeLocal127(scopedLikeKey127(EXPLORE_LIKE_REPAIR_TARGET_127, uid))) || 0);
@@ -653,6 +679,14 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127, ini
     // A delayed receipt cannot undo a newer accepted personal heart either.
     if (clock420 !== undefined && existingLock420?.acceptedAtPublicClock420 !== undefined &&
         existingLock420.acceptedAtPublicClock420 > clock420) continue;
+    // The 127 schema has no operation ID. Never let a same-boolean stale
+    // receipt alone retire a pending hint. Only an exact terminal 416 row
+    // can authorize cleanup; a later admitted 127 clock may finish it.
+    const terminal416 = readExploreLikeIntentDetail416(uid, item.trackId);
+    if (terminal416?.status === 'accepted' && terminal416.liked === item.liked &&
+        clock420 !== undefined && clock420 >= terminal416.at) {
+      clearExploreLikeIntent416(uid, item.trackId, item.liked, terminal416.operationId);
+    }
     if (cache.get(item.trackId) !== item.liked) {
       cache.set(item.trackId, item.liked);
       changed = true;
@@ -741,6 +775,7 @@ const startLikeSignal127 = (uid: string) => {
   unsubscribeLikeSignal127 = null;
   activeLikeSignalUid127 = uid;
   if (!uid) return;
+  readSeenLikeSignal127(uid);
   let initialRetained420 = true;
   unsubscribeLikeSignal127 = onValue(
     databaseRef(realtimeDb, `userSync/${uid}/exploreLike`),
@@ -769,7 +804,114 @@ const startLikeSignal127 = (uid: string) => {
 };
 // This listener does not read Firestore/D1 and subscribes once for the signed-in
 // account, not once per song/card/tab. No continuous timer or global Feed reload.
-onAuthStateChanged(auth, (user) => startLikeSignal127(user?.uid || ''));
+// Restore the active PREVIEW 416 private hint channel only. It is not a
+// canonical mutation transport, and never extends the existing 30s deadline.
+let activeLikeIntentUid416 = '';
+let unsubscribeLikeIntent416: Unsubscribe | null = null;
+const retireSupersededLikeIntent416 = (uid: string, trackId: string): boolean => {
+  const rows = readLikeOutbox(uid);
+  const local = rows[trackId];
+  const remote = readExploreLikeIntentDetail416(uid, trackId);
+  if (!local?.operationId || !remote || remote.status !== 'pending' || remote.operationId === local.operationId ||
+      !local.privateIntentVersion416 || remote.version <= local.privateIntentVersion416 ||
+      local.retryCount > 0 || local.canonicalInFlight416 || inflightByUid.has(uid)) return false;
+  // Only an ordered, unsubmitted local operation is replaceable. Never erase
+  // an ambiguous/in-flight canonical write or treat a hint as its ACK.
+  delete rows[trackId];
+  persistLikeOutbox(uid, rows);
+  const cache = getLikedStateCache(uid);
+  const accepted = readSnapshotPending127(uid);
+  const baseline = accepted[trackId] ?? local.canonicalBeforeIntent416;
+  if (typeof baseline === 'boolean') cache.set(trackId, baseline);
+  else cache.delete(trackId);
+  persistLikedStateCache(uid, cache);
+  return true;
+};
+
+const repaintPrivateLike416 = (uid: string, trackId: string, observed: {
+  liked: boolean; operationId: string; version: number; at: number;
+  status: 'pending' | 'accepted' | 'rejected' | 'expired'; optimisticLikeCount?: number;
+}) => {
+  if (auth.currentUser?.uid !== uid || activeLikeIntentUid416 !== uid) return;
+  let rows = readLikeOutbox(uid);
+  const local = rows[trackId];
+  if (observed.status === 'pending' && local?.operationId === observed.operationId &&
+      local.privateIntentVersion416 !== observed.version) {
+    rows[trackId] = { ...local, privateIntentVersion416: observed.version };
+    persistLikeOutbox(uid, rows);
+  } else if (observed.status === 'pending') {
+    retireSupersededLikeIntent416(uid, trackId);
+  }
+  const current = readLikeOutbox(uid)[trackId];
+  // An explicit newer local click keeps precedence. A shared-origin tab can
+  // still paint the exact same pending operation without scheduling a write.
+  if (current && current.operationId !== observed.operationId) return;
+  if (observed.status === 'accepted' &&
+      readCanonicalLikeMembership416(uid, trackId) === observed.liked) {
+    clearExploreLikeIntent416(uid, trackId, observed.liked, observed.operationId);
+  }
+  const effective = readExploreTrackLikeMembership127(uid, trackId);
+  if (typeof effective !== 'boolean') {
+    if (observed.status !== 'pending') notifyExploreLikeUiSync139({
+      uid, trackId, ownerUid: '', liked: observed.liked, likeCount: 0,
+      privateCountExact416: false, privateReset416: true, source: 'remote-intent',
+    });
+    return;
+  }
+  if (observed.status === 'pending' && effective !== observed.liked) return;
+  const hint = readExploreLikeIntentDetail416(uid, trackId);
+  if (observed.status !== 'pending' && hint && hint.operationId !== observed.operationId) return;
+  const settledCount = readSettledExplorePublicLikeCount396(uid, trackId, observed.at);
+  const lock = readLikeDisplayLocks(uid)[trackId];
+  const privateCount = settledCount ?? (
+    observed.status === 'pending' || hint
+      ? observed.optimisticLikeCount
+      : lock && lock.liked === effective && lock.protectUntil > Date.now()
+        ? lock.likeCount
+        : typeof observed.optimisticLikeCount === 'number'
+          ? computeExploreLikeAction127(observed.liked, effective, observed.optimisticLikeCount).likeCount
+          : undefined
+  );
+  if (observed.status === 'accepted' && !hint && typeof effective === 'boolean') {
+    // Exact terminal + already-admitted canonical membership: repaint only
+    // through the existing confirmed channel with its saved count authority.
+    notifyExploreLikeUiSync139({ uid, trackId, ownerUid: '', liked: effective,
+      likeCount: settledCount ?? lock?.likeCount ?? 0,
+      privateCountExact416: settledCount !== undefined || Boolean(lock && lock.liked === effective && lock.protectUntil > Date.now()),
+      ...(lock?.acceptedAtPublicClock420 !== undefined ? { acceptedAtPublicClock420: lock.acceptedAtPublicClock420 } : {}),
+      source: 'remote' });
+    return;
+  }
+  // Do not write the canonical liked-card index or cached count from a hint.
+  // My Likes derives its ephemeral candidates from the same effective overlay.
+  // Personal repaint only. Do not emit the historical accepted window event
+  // and do not mutate shared public caches or the canonical outbox here.
+  notifyExploreLikeUiSync139({
+    uid, trackId, ownerUid: '', liked: effective,
+    likeCount: privateCount ?? 0,
+    privateCountExact416: typeof privateCount === 'number',
+    source: 'remote-intent',
+  });
+};
+
+const startLikeIntent416 = (uid: string) => {
+  if (uid === activeLikeIntentUid416) return;
+  const previous = activeLikeIntentUid416;
+  unsubscribeLikeIntent416?.();
+  unsubscribeLikeIntent416 = null;
+  discardExploreLikeIntentSession416(previous);
+  // No unconfirmed replay survives a real auth switch.
+  if (previous) latestRemoteLikeUiRows139.delete(previous);
+  activeLikeIntentUid416 = uid;
+  if (!uid) return;
+  unsubscribeLikeIntent416 = subscribeExploreLikeIntent416(uid, (trackId, liked, observed) =>
+    repaintPrivateLike416(uid, trackId, { ...observed, liked }));
+};
+onAuthStateChanged(auth, (user) => {
+  const uid = user?.uid || '';
+  startLikeSignal127(uid);
+  startLikeIntent416(uid);
+});
 
 const requestPersonalLikeBaseline127 = async (
   user: User,
@@ -1256,6 +1398,11 @@ const normalizePendingMutation = (value: unknown): ExploreLikePendingMutation | 
       ? row.operationId : undefined,
     expectedRevision: Number.isSafeInteger(Number(row.expectedRevision)) && Number(row.expectedRevision) >= 0
       ? Number(row.expectedRevision) : undefined,
+    privateIntentVersion416: Number.isSafeInteger(row.privateIntentVersion416) && Number(row.privateIntentVersion416) > 0
+      ? Number(row.privateIntentVersion416) : undefined,
+    canonicalBeforeIntent416: typeof row.canonicalBeforeIntent416 === 'boolean' ? row.canonicalBeforeIntent416 : undefined,
+    ...(row.privatePredecessorUncertain416 === true ? { privatePredecessorUncertain416: true as const } : {}),
+    ...(row.canonicalInFlight416 === true ? { canonicalInFlight416: true as const } : {}),
   };
 };
 
@@ -1412,7 +1559,6 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
       return pair.likeCount === track.likeCount ? track : { ...track, likeCount: pair.likeCount };
     }
 
-    const effectiveLiked = readExploreTrackLikeMembership127(normalizedUid, trackId);
     const lock = locks[trackId];
     if (lock) {
       const sharedCount = clampLikeCount(track.likeCount);
@@ -1429,7 +1575,7 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
       }
     }
 
-    if (effectiveLiked === true) {
+    if (readCanonicalLikeMembership416(normalizedUid, trackId) === true) {
       const pair = normalizeExploreLikeDisplayPair129(true, track.likeCount);
       return pair.likeCount === track.likeCount ? track : { ...track, likeCount: pair.likeCount };
     }
@@ -1439,6 +1585,22 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
   if (locksChanged) persistLikeDisplayLocks(normalizedUid, locks);
   return overlaid;
 }
+
+// A receiver's display-only hint must also stay out of legacy hydration's
+// persisted liked-card projection, even when its boolean matches canonical.
+export const hasExploreRemotePrivateHint416 = (uid: string, trackId: string): boolean =>
+  !readLikeOutbox(uid)[trackId] && typeof readExploreLikeIntent416(uid, trackId) === 'boolean';
+
+// Final render only: never embed a received private count in cached/base arrays.
+export const readExplorePrivateLikeDisplayCount416 = (uid: string, trackId: string): number | undefined => {
+  const pending = readLikeOutbox(uid)[trackId];
+  if (pending) return pending.optimisticLikeCount;
+  const hint = readExploreLikeIntentDetail416(uid, trackId);
+  if (!hint || typeof hint.optimisticLikeCount !== 'number' ||
+      hint.liked !== readExploreTrackLikeMembership127(uid, trackId) ||
+      hasSettledExplorePublicLikeSignal396(uid, trackId, hint.at)) return undefined;
+  return normalizeExploreLikeDisplayPair129(hint.liked, hint.optimisticLikeCount).likeCount;
+};
 
 const dispatchLikeSync = (detail: ExploreLikeSyncEventDetail) => {
   // App139: deliver remote changed-track state through a replayable in-memory
@@ -1536,7 +1698,7 @@ const schedulePendingFlush = (user: User) => {
   const uid = String(user?.uid || '').trim();
   if (!uid || typeof window === 'undefined') return;
   const outbox = readLikeOutbox(uid);
-  const eligible = Object.values(outbox).filter((pending) => (pending.retryCount || 0) === 0);
+  const eligible = Object.values(outbox).filter((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416);
   if (!eligible.length) {
     // A failed/ambiguous write must never become an idle or navigation retry
     // loop. Keep the durable intent locally, but wait for an explicit new click
@@ -1576,10 +1738,13 @@ const rebaseExploreLikeAfterInFlight127 = (
   };
 };
 
-flushPendingLikes = async (user: User): Promise<void> => {
+const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   const uid = String(user?.uid || '').trim();
-  if (!uid || inflightByUid.has(uid)) return;
+  if (!uid || auth.currentUser?.uid !== uid || inflightByUid.has(uid)) return;
 
+  // Coalesced remote events may have arrived while a previous batch was in
+  // flight. Reconcile only provably superseded unsent operations before send.
+  for (const id of Object.keys(readLikeOutbox(uid))) retireSupersededLikeIntent416(uid, id);
   const outbox = readLikeOutbox(uid);
   // One-time recovery for pending entries written by older app versions.
   // Do not regenerate an ID after an ambiguous response: the persisted ID is
@@ -1600,13 +1765,18 @@ flushPendingLikes = async (user: User): Promise<void> => {
   const ordered = Object.values(outbox)
     // retryCount>0 means the previous response was ambiguous/failed. Do not
     // replay writes automatically from idle timers, rerenders, or navigation.
-    .filter((pending) => (pending.retryCount || 0) === 0)
+    .filter((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416)
     .sort((a, b) => (a.queuedAt || a.updatedAt) - (b.queuedAt || b.updatedAt))
     .slice(0, EXPLORE_LIKE_BATCH_MAX);
 
   if (!ordered.length) return;
 
-  const noOps = ordered.filter((pending) => pending.desiredLiked === pending.baseLiked);
+  // A remote tentative predecessor may have retired before send OR already
+  // been in flight. Never discard the final explicit click using its visible
+  // boolean as canonical evidence. Keep the existing fenced batch once.
+  const isProvenNoOp416 = (pending: ExploreLikePendingMutation) =>
+    pending.privatePredecessorUncertain416 !== true && pending.desiredLiked === pending.baseLiked;
+  const noOps = ordered.filter(isProvenNoOp416);
   if (noOps.length) {
     const latest = readLikeOutbox(uid);
     for (const pending of noOps) {
@@ -1614,14 +1784,27 @@ flushPendingLikes = async (user: User): Promise<void> => {
       if (current?.updatedAt === pending.updatedAt) delete latest[pending.trackId];
     }
     persistLikeOutbox(uid, latest);
+    for (const row of noOps) clearExploreLikeIntent416(uid, row.trackId, row.desiredLiked, row.operationId);
+    void settleExploreLikeIntent416(uid, noOps.filter(row => !!row.operationId).map(row => ({
+      trackId: row.trackId, operationId: row.operationId!, status: 'rejected' as const,
+    }))).catch(() => { /* existing confirmed path retained */ });
   }
 
-  const batchEntries = ordered.filter((pending) => pending.desiredLiked !== pending.baseLiked);
+  const batchEntries = ordered.filter(pending => !isProvenNoOp416(pending));
   if (!batchEntries.length) {
     if (getPendingExploreLikeMutationCount(uid) > 0) schedulePendingFlush(user);
     return;
   }
 
+  // Persist send ownership before the first HTTP await. Another tab receiving
+  // a newer tentative hint must not retire an already-sent/ambiguous row.
+  const sending416 = readLikeOutbox(uid);
+  for (const row of batchEntries) {
+    if (sending416[row.trackId]?.operationId === row.operationId) {
+      sending416[row.trackId] = { ...sending416[row.trackId], canonicalInFlight416: true };
+    }
+  }
+  persistLikeOutbox(uid, sending416);
   let succeeded = false;
   const task = (async () => {
     try {
@@ -1631,7 +1814,7 @@ flushPendingLikes = async (user: User): Promise<void> => {
           mutations: batchEntries.map((pending) => ({
             trackId: pending.trackId,
             liked: pending.desiredLiked,
-            baseLiked: pending.baseLiked,
+            baseLiked: pending.canonicalBeforeIntent416 ?? pending.baseLiked,
             mutationAt: pending.updatedAt,
             operationId: pending.operationId,
             expectedRevision: pending.expectedRevision ?? 0,
@@ -1698,6 +1881,9 @@ flushPendingLikes = async (user: User): Promise<void> => {
               ...current,
               baseLiked,
               baseLikeCount,
+              canonicalBeforeIntent416: baseLiked,
+              // A confirmed predecessor rebases this same-device row, but a
+              // separate remote predecessor may still be unresolved.
               expectedRevision: Number(result.revision),
               optimisticLikeCount: computeExploreLikeAction127(
                 baseLiked, current.desiredLiked, baseLikeCount,
@@ -1709,6 +1895,7 @@ flushPendingLikes = async (user: User): Promise<void> => {
           continue;
         }
         if (!hasNewerPending) {
+          clearExploreLikeIntent416(uid, pending.trackId, pending.desiredLiked, pending.operationId);
           // A stale PC/mobile request is not automatically replayed over a
           // newer canonical state. The returned server state becomes local
           // truth; the next explicit click creates a fresh operation.
@@ -1790,6 +1977,14 @@ flushPendingLikes = async (user: User): Promise<void> => {
         }
       }
 
+      // Settle the exact private operation, after publishing the confirmed
+      // channel. Both streams can arrive in either order at the receiver.
+      void settleExploreLikeIntent416(uid, batchEntries.filter(row => !!row.operationId).map(row => ({
+        trackId: row.trackId, operationId: row.operationId!,
+        status: resultByTrack.get(row.trackId)?.status === 'revision-conflict' ||
+          resultByTrack.get(row.trackId)?.status === 'ineligible' ? 'rejected' as const : 'accepted' as const,
+      }))).catch(error => console.warn('[416] Private hint cleanup deferred:', error));
+
       // 192: after the durable W1 batch is accepted, wake only active Explore
       // screens through one bounded global invalidation signal. It carries no
       // personal heart and no trusted count. Other accounts wait for the
@@ -1847,6 +2042,24 @@ flushPendingLikes = async (user: User): Promise<void> => {
   await task;
 };
 
+// The durable outbox is shared by same-origin tabs. Re-read it under the
+// browser's existing Web Locks API when available; never duplicate a batch
+// just because two mounted views observed the same private hint.
+flushPendingLikes = async (user: User): Promise<void> => {
+  const run = async () => {
+    if (auth.currentUser?.uid !== user.uid) return;
+    const eligible = Object.values(readLikeOutbox(user.uid)).filter(row => row.retryCount === 0 && !row.canonicalInFlight416);
+    if (eligible.some(row => row.updatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120 > Date.now())) {
+      schedulePendingFlush(user);
+      return;
+    }
+    await flushPendingLikesUnlocked416(user);
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    await navigator.locks.request('soridraw:explore-like-flush:' + user.uid, run);
+  } else await run(); // older browsers retain the existing operation-ID fence
+};
+
 // App 120 deliberately ignores historical RTDB Explore-like replay payloads.
 // Personal heart state is recovered from the 120 cache, pending outbox, or one
 // targeted canonical request for missing visible track IDs.
@@ -1889,7 +2102,7 @@ export const getExploreLikedTrackIds = async (user: User, trackIds: string[]): P
   if (baselineReady127) {
     let seeded = false;
     for (const trackId of normalized) {
-      if (cache.has(trackId) || beforeOutbox127[trackId] ||
+      if (cache.has(trackId) || beforeOutbox127[trackId] || typeof readExploreLikeIntent416(user.uid, trackId) === 'boolean' ||
           Object.prototype.hasOwnProperty.call(beforeUnresolved127, trackId)) continue;
       cache.set(trackId, false);
       seeded = true;
@@ -1900,7 +2113,7 @@ export const getExploreLikedTrackIds = async (user: User, trackIds: string[]): P
   // unknown visible IDs once via the existing bounded private endpoint,
   // even when this device already has a partial local catalog.
   const missing = baselineReady127 ? [] : normalized.filter((trackId) => {
-    if (beforeOutbox127[trackId] ||
+    if (beforeOutbox127[trackId] || typeof readExploreLikeIntent416(user.uid, trackId) === 'boolean' ||
         Object.prototype.hasOwnProperty.call(beforeUnresolved127, trackId)) return false;
     return !cache.has(trackId);
   });
@@ -1918,7 +2131,7 @@ export const getExploreLikedTrackIds = async (user: User, trackIds: string[]): P
     const currentOutbox127 = readLikeOutbox(user.uid);
     const currentUnresolved127 = readSnapshotPending127(user.uid);
     for (const trackId of missing) {
-      if (currentOutbox127[trackId] ||
+      if (currentOutbox127[trackId] || typeof readExploreLikeIntent416(user.uid, trackId) === 'boolean' ||
           Object.prototype.hasOwnProperty.call(currentUnresolved127, trackId)) continue;
       cache.set(trackId, likedIds.has(trackId));
       verified127.add(trackId);
@@ -1932,11 +2145,11 @@ export const getExploreLikedTrackIds = async (user: User, trackIds: string[]): P
 
   const outbox = readLikeOutbox(user.uid);
   const unresolved = readSnapshotPending127(user.uid);
-  if (Object.values(outbox).some((pending) => (pending.retryCount || 0) === 0)) {
+  if (Object.values(outbox).some((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416)) {
     schedulePendingFlush(user);
   }
 
-  return normalized.filter((trackId) => outbox[trackId]?.desiredLiked ?? unresolved[trackId] ?? cache.get(trackId) === true);
+  return normalized.filter((trackId) => readExploreTrackLikeMembership127(user.uid, trackId) === true);
 };
 
 // App129 single-authority rule:
@@ -1945,7 +2158,7 @@ export const getExploreLikedTrackIds = async (user: User, trackIds: string[]): P
 // - Effective membership always comes from the same personal-like state used by
 //   Feed/Profile hearts: pending click > accepted-unsettled intent > verified
 //   canonical membership cache.
-export const getExploreKnownLikeCandidateIds127 = (uid: string): string[] => {
+export const getExploreKnownLikeCandidateIds127 = (uid: string, includePrivate416 = true): string[] => {
   const normalizedUid = String(uid || '').trim();
   if (!normalizedUid) return [];
   const cache = getLikedStateCache(normalizedUid);
@@ -1954,6 +2167,10 @@ export const getExploreKnownLikeCandidateIds127 = (uid: string): string[] => {
   const candidates = new Set<string>();
   for (const [trackId, liked] of cache.entries()) if (liked) candidates.add(trackId);
   for (const [trackId, liked] of Object.entries(unresolved)) if (liked) candidates.add(trackId);
+  for (const [trackId, liked] of Object.entries(includePrivate416 ? listExploreLikeIntents416(normalizedUid) : {})) {
+    if (liked) candidates.add(trackId);
+    else candidates.delete(trackId);
+  }
   for (const [trackId, pending] of Object.entries(outbox)) {
     if (pending.desiredLiked) candidates.add(trackId);
     else candidates.delete(trackId);
@@ -1964,17 +2181,20 @@ export const getExploreKnownLikeCandidateIds127 = (uid: string): string[] => {
 export const reconcileExploreLikedTrackCollectionState = (
   uid: string,
   candidateLikedTrackIds: string[],
+  includePrivate416 = true,
 ): string[] => {
   const normalizedUid = String(uid || '').trim();
   if (!normalizedUid) return [];
 
   const scope = new Set<string>([
     ...candidateLikedTrackIds.map((trackId) => String(trackId || '').trim()).filter(Boolean),
-    ...getExploreKnownLikeCandidateIds127(normalizedUid),
+    ...getExploreKnownLikeCandidateIds127(normalizedUid, includePrivate416),
   ]);
   const effectiveLikedTrackIds: string[] = [];
   for (const trackId of scope) {
-    if (readExploreTrackLikeMembership127(normalizedUid, trackId) === true) {
+    const membership = includePrivate416 ? readExploreTrackLikeMembership127(normalizedUid, trackId)
+      : readLikeOutbox(normalizedUid)[trackId]?.desiredLiked ?? readCanonicalLikeMembership416(normalizedUid, trackId);
+    if (membership === true) {
       effectiveLikedTrackIds.push(trackId);
     }
   }
@@ -2000,6 +2220,14 @@ export const setExploreTrackLike = async (
   const previousVisibleLiked = existing?.desiredLiked ??
     readExploreTrackLikeMembership127(uid, normalizedTrackId) ?? !liked;
   const baseLiked = existing?.baseLiked ?? previousVisibleLiked;
+  const remoteBefore416 = readExploreLikeIntentDetail416(uid, normalizedTrackId);
+  const canonicalBeforeIntent416 = existing
+    ? existing.canonicalBeforeIntent416 ?? (existing.privatePredecessorUncertain416 ? undefined : existing.baseLiked)
+    : readCanonicalLikeMembership416(uid, normalizedTrackId);
+  const privatePredecessorUncertain416 = existing?.privatePredecessorUncertain416 === true ||
+    (existing?.retryCount ?? 0) > 0 || existing?.canonicalInFlight416 === true || inflightByUid.has(uid) ||
+    Boolean(remoteBefore416 && remoteBefore416.operationId !== existing?.operationId) ||
+    typeof canonicalBeforeIntent416 !== 'boolean';
   const baseLikeCount = existing?.baseLikeCount ?? clampLikeCount(currentLikeCount);
   const optimisticAction127 = computeExploreLikeAction127(baseLiked, liked, baseLikeCount);
   const optimisticLikeCount = optimisticAction127.likeCount;
@@ -2023,10 +2251,29 @@ export const setExploreTrackLike = async (
     updatedAt: now,
     retryCount: 0,
     operationId: createExploreLikeOperationId144(),
+    canonicalBeforeIntent416,
+    ...(privatePredecessorUncertain416 ? { privatePredecessorUncertain416: true as const } : {}),
     expectedRevision: existing?.expectedRevision ??
       readLikeCanonicalRevisions172(uid)[normalizedTrackId] ?? 0,
   };
   persistLikeOutbox(uid, outbox);
+
+  const operationId416 = outbox[normalizedTrackId].operationId!;
+  void publishExploreLikeIntent416(uid, {
+    trackId: normalizedTrackId, ownerUid: outbox[normalizedTrackId].ownerUid,
+    liked, optimisticLikeCount, operationId: operationId416,
+  }).then(published => {
+    if (!published || auth.currentUser?.uid !== uid) return;
+    const rows = readLikeOutbox(uid);
+    const exact = rows[normalizedTrackId];
+    if (!exact || exact.operationId !== operationId416 || exact.updatedAt !== now) return;
+    rows[normalizedTrackId] = { ...exact, privateIntentVersion416: published.version };
+    persistLikeOutbox(uid, rows);
+    if (retireSupersededLikeIntent416(uid, normalizedTrackId)) {
+      const remote = readExploreLikeIntentDetail416(uid, normalizedTrackId);
+      if (remote) repaintPrivateLike416(uid, normalizedTrackId, { ...remote, status: remote.status || 'pending' });
+    }
+  }).catch(error => console.warn('[416] Private hint unavailable; 30s confirmed path retained:', error));
 
   // Sliding idle window: every click restarts the same 30-second timer. One song
   // or many songs therefore leave as one final-state batch after the last click.

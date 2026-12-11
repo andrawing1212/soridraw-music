@@ -1,4 +1,4 @@
-name: P0 exact dead ticket eligibility dry proof
+name: P0 exact owner relay static cause isolation
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,106 +10,33 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect exact target pending queue using provider read-only export
+      - name: Inspect immutable replay route and configuration only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          set -eu
-          umask 077
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          export DIAG_TMP="$tmp"
-          python3 - <<'PY'
-          import io,os,urllib.request,urllib.error,zipfile,sqlite3,json
-          from pathlib import Path
-          base=Path(os.environ['DIAG_TMP'])
-          token=os.environ.get('CLOUDFLARE_API_TOKEN')
-          if not token: raise SystemExit('MISSING_EXISTING_CREDENTIAL')
-          url='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/durable_objects/namespaces/13569397e0c549529c0b7669b02017ba/export?durable_object_id=659e0555429ffc7657791670792095710100d7e22723633a5cde7ee5c41058f2'
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self,*args,**kwargs): return None
-          try:
-              req=urllib.request.Request(url,headers={'Authorization':'Bearer '+token,'Accept':'application/zip'})
-              with urllib.request.build_opener(NoRedirect()).open(req,timeout=45) as r:
-                  print('EXPORT_HTTP',r.status)
-                  data=r.read(16*1024*1024+1)
-          except urllib.error.HTTPError as e:
-              print('EXPORT_HTTP',e.code);raise SystemExit(0)
-          except Exception as e:
-              print('EXPORT_TRANSPORT_HOLD',type(e).__name__);raise SystemExit(0)
-          if len(data)>16*1024*1024: raise SystemExit('EXPORT_SIZE_HOLD')
-          try:
-              with zipfile.ZipFile(io.BytesIO(data)) as z:
-                  names=z.namelist()
-                  if any(n.endswith('INCOMPLETE.txt') for n in names):
-                      print('EXPORT_INCOMPLETE');raise SystemExit(0)
-                  for name in ('main.sqlite','main.sqlite-wal'):
-                      matches=[i for i in z.infolist() if i.filename.split('/')[-1]==name]
-                      if len(matches)>1: raise SystemExit('ZIP_AMBIGUOUS')
-                      if matches:
-                          if matches[0].file_size>16*1024*1024: raise SystemExit('ZIP_SIZE_HOLD')
-                          (base/name).write_bytes(z.read(matches[0]))
-              if not (base/'main.sqlite').exists(): raise SystemExit('DATABASE_MISSING')
-              db=sqlite3.connect((base/'main.sqlite').as_uri()+'?mode=ro',uri=True)
-              db.execute('PRAGMA query_only=ON')
-              tables=[r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('__cf_kv','_cf_KV')")]
-              print('KV_SCHEMA_CLASS', 'CF_KV_SINGLE_UNDERSCORE' if tables==['_cf_KV'] else 'CF_KV_DOUBLE_UNDERSCORE' if tables==['__cf_kv'] else 'ABSENT_OR_AMBIGUOUS')
-              if len(tables)==1:
-                  table=tables[0]
-                  cols=[r[1] for r in db.execute('PRAGMA table_info("'+table+'")')]
-                  if 'key' not in cols or 'value' not in cols: raise SystemExit('KV_SCHEMA_HOLD')
-                  row=db.execute('SELECT value FROM "'+table+'" WHERE key=? OR key=? LIMIT 2',('pending',b'pending')).fetchall()
-                  print('PENDING_RECORD_COUNT',len(row))
-                  if len(row)==1 and isinstance(row[0][0],(bytes,str)):
-                      blob=row[0][0]; blob=blob.encode() if isinstance(blob,str) else blob
-                      if len(blob)>1024*1024: raise SystemExit('PENDING_SIZE_HOLD')
-                      (base/'pending.bin').write_bytes(blob)
-                  elif len(row)>1: raise SystemExit('PENDING_AMBIGUOUS')
-              db.close()
-          except (sqlite3.Error,zipfile.BadZipFile,RuntimeError) as e:
-              print('SNAPSHOT_PARSE_HOLD',type(e).__name__)
-          PY
           node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          import v8 from 'node:v8';
-          const p=process.env.DIAG_TMP+'/pending.bin';
-          if(!fs.existsSync(p))throw Error('QUEUE_PAYLOAD_UNAVAILABLE');
-          const b=fs.readFileSync(p);let q=null;
-          try{q=JSON.parse(b.toString('utf8'))}catch{}
-          if(!q){for(const offset of [0,1,2,4,8]){try{if(b[offset]===255){q=v8.deserialize(b.subarray(offset));break;}}catch{}}}
-          const actor='rcZ2GZrBndOZzT8C635eiNBjYIJ2',target='99rbjBuypFUkWELPbZ9uUDoqEna2';
-          const entries=q?.entries?.filter(x=>x?.ownerUid===target&&x.actorUid===actor);
-          if(!entries?.length)throw Error('PAIR_QUEUE_HOLD');
-          const latest=[...entries].sort((a,b)=>b.generation-a.generation)[0];
-          if(latest.dead!==true||latest.desired!==true)throw Error('LATEST_TICKET_DRIFT');
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;
-          async function call(path,body){const r=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json();}
-          const name='soridraw-explore-preview',id='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
-          async function active(n,i){const a=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==i||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
-          await active(name,id);await active('soridraw-owner-follow-preview-candidate','c71d7c12-ace4-4405-ab1a-d8c651c90559');
-          const meta=(await call('workers/scripts/'+name+'/versions/'+id))?.result;
-          const bindings=meta?.resources?.bindings||[];
-          const bucket=bindings.find(x=>x.name==='PROFILE_MEDIA'&&x.type==='r2_bucket')?.bucket_name||bindings.find(x=>x.name==='PROFILE_MEDIA'&&x.type==='r2_bucket')?.bucket;
-          const db=bindings.find(x=>x.name==='DB'&&x.type==='d1')?.id||bindings.find(x=>x.name==='DB'&&x.type==='d1')?.database_id;
-          if(!/^[a-z0-9-]{3,63}$/.test(bucket||'')||!/^[a-f0-9-]{36}$/.test(db||''))throw Error('BINDINGS_HOLD');
-          const getObj=key=>call('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key));
-          const manifest=await getObj('internal/explore/follow-cutover-v348/active.json');
-          if(manifest?.cutoverToken!==latest.cutoverToken)throw Error('CUTOVER_TICKET_MISMATCH');
-          const intent=await getObj('internal/explore/follow-intents-v354/'+[latest.cutoverToken,actor,target].map(encodeURIComponent).join('/')+'.json');
-          const profile=await getObj('internal/explore/shared-profile-v113/'+encodeURIComponent(target)+'.json');
-          const x=(await call('d1/database/'+db+'/query',{sql:'SELECT owner_follow_auth_epoch_532 AS epoch FROM profile_stats WHERE uid=? LIMIT 1',params:[target]}))?.result?.[0];
-          const epoch=x?.results?.[0]?.epoch;
-          console.log('TICKET_GATES',JSON.stringify({exactOperationMatches:latest.operationId===intent?.id,expectedRevisionMatches:latest.expectedRevision===intent?.expectedRevision,desiredMatches:latest.desired===intent?.following,settled:intent?.settled===true,operationRevisionAdvanced:Number.isSafeInteger(intent?.revision)&&intent.revision>latest.expectedRevision,ownerProjectionAdvanced:Number.isSafeInteger(profile?.revision)&&profile.revision>latest.priorR2Revision,ownerProjectionExact:profile?.followSync354?.exact===true,ownerPendingEmpty:!!profile?.followSync354?.pending&&Object.keys(profile.followSync354.pending).length===0,ownerCountValid:Number.isSafeInteger(profile?.body?.data?.profile?.followerCount)&&profile.body.data.profile.followerCount>=0,epochMatches:epoch===latest.authEpoch,epochFormatValid:/^[0-9a-f]{32}$/.test(epoch||''),d1RowsWritten:x?.meta?.rows_written??'UNREPORTED',olderTicketsMatchCurrent:entries.filter(e=>e.generation!==latest.generation&&e.operationId===intent?.id).length}));
-          const owner=(await call('workers/soridraw-owner-follow-preview-candidate/versions/c71d7c12-ace4-4405-ab1a-d8c651c90559?include=modules'))?.result;
-          const prev=(await call('workers/'+name+'/versions/'+id+'?include=modules'))?.result;
-          const ownerCode=Buffer.from(owner?.modules?.find(x=>x.name==='worker.js')?.content_base64||'','base64').toString('utf8');
-          const replayCode=Buffer.from(prev?.modules?.find(x=>x.name==='app605/owner-follow-service-601.mjs')?.content_base64||'','base64').toString('utf8');
+          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
+          const ownerName='soridraw-owner-follow-preview-candidate',ownerId='c71d7c12-ace4-4405-ab1a-d8c651c90559',prevName='soridraw-explore-preview',prevId='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
+          async function active(n,id){const a=(await get('scripts/'+n+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
+          await active(ownerName,ownerId);await active(prevName,prevId);
+          const owner=await get('workers/'+ownerName+'/versions/'+ownerId+'?include=modules');
+          const prev=await get('workers/'+prevName+'/versions/'+prevId+'?include=modules');
+          const code=(x,n)=>Buffer.from(x?.modules?.find(m=>m.name===n)?.content_base64||'','base64').toString('utf8');
+          const ownerCode=code(owner,'worker.js'),replayCode=code(prev,'app605/owner-follow-service-601.mjs');
           const path1=ownerCode.match(/(?:var|const) INTERNAL_REPLAY\s*=\s*["']([^"']+)["']/)?.[1];
           const path2=replayCode.match(/const REPLAY_PATH\s*=\s*["']([^"']+)["']/)?.[1];
           let ownerPath=null;try{ownerPath=new URL(path1).pathname}catch{}
-          console.log('REPLAY_ROUTE_MATCH',!!ownerPath&&ownerPath===path2);
+          console.log('REPLAY_ROUTE_CLASS',JSON.stringify({ownerConstantPresent:!!path1,receiverConstantPresent:!!path2,routeMatches:!!ownerPath&&ownerPath===path2}));
+          const [om,pm]=await Promise.all([get('scripts/'+ownerName+'/versions/'+ownerId),get('scripts/'+prevName+'/versions/'+prevId)]);
+          const pb=pm?.resources?.bindings||[],ob=om?.resources?.bindings||[];
+          const getBind=(a,k)=>a.find(x=>x.name===k);
+          const pre=code(prev,'owner-follow-entry-607.mjs');
+          const endpoint=pre.match(/const PREVIEW_RECEIVER\s*=\s*['"]([^'"]+)['"]/)?.[1];
+          const pbEndpoint=getBind(pb,'SORIDRAW_OWNER_FOLLOW_ENDPOINT_539')?.text;
+          console.log('REPLAY_CONFIG_CLASS',JSON.stringify({endpointMatches:!!endpoint&&endpoint===pbEndpoint,qaOnlyDisabled:getBind(pb,'SORIDRAW_OWNER_FOLLOW_QA_ONLY_577')?.text!=='1',ownerBridgePresent:getBind(ob,'SORIDRAW_OWNER_DO_BRIDGE_SECRET_600')?.type==='secret_text',replayBridgePresent:getBind(pb,'SORIDRAW_OWNER_DO_BRIDGE_SECRET_600')?.type==='secret_text',replayHmacPresent:getBind(pb,'SORIDRAW_OWNER_FOLLOW_HMAC_539')?.type==='secret_text',canaryUidValid:/^[A-Za-z0-9_-]{1,128}$/.test(getBind(pb,'SORIDRAW_OWNER_FOLLOW_CANARY_UID_574')?.text||'')}));
           const lines=ownerCode.split('\n');for(let i=409;i<460&&i<lines.length;i++){let s=lines[i];if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['"][^'"]{12,}/i.test(s))s='[literal redacted]';s=s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]');console.log('OWNER_RELAY_SRC',i+1,s.slice(0,500));}
-          await active(name,id);await active('soridraw-owner-follow-preview-candidate','c71d7c12-ace4-4405-ab1a-d8c651c90559');
-          console.log('READ_ONLY_COMPLETE exact dead ticket vs live authority; no replay or receiver request, zero data writes');
+          await active(ownerName,ownerId);await active(prevName,prevId);
+          console.log('READ_ONLY_COMPLETE; no storage/replay requests or changes');
           JS

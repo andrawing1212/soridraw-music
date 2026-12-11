@@ -1,4 +1,4 @@
-name: P0 deployment ownership and restore (isolated)
+name: P0 actual deployment identity and exact readback (read only)
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -19,51 +19,23 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: New deployment ownership gates and affected restore paths
+      - name: Focused list-detail mismatch rejection
         run: |
-          set -eu
           node --check qa/owner-follow-p0-registration-release.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import {executeRegistrationTraffic,registrationTraffic,buildRegistrationProbeRequest,registrationDeploymentMarker,readRegistrationMarker} from './qa/owner-follow-p0-registration-release.mjs';
-          import {ORIGINAL_VERSION} from './qa/owner-follow-p0-replay-registration.mjs';
-          const candidate='12345678-1234-1234-1234-123456789012',trace='p0-registration-123-1-'+ 'a'.repeat(32);
-          const s=registrationTraffic(candidate),req=buildRegistrationProbeRequest(candidate,trace);
-          const good={httpStatus:405,rows:[{scriptName:'soridraw-explore-preview',scriptVersion:{id:candidate},outcome:'ok',exceptions:[],event:{request:{method:'GET',url:req.url,headers:{'X-Soridraw-P0-Trace':trace}},response:{status:405}}}]};
-          const mark=registrationDeploymentMarker(trace,'zero',candidate);
-          assert.equal(readRegistrationMarker({'workers/message':mark}),mark);
-          assert.equal(readRegistrationMarker({'workers/message':'arbitrary message'}),null);
-          assert.equal(readRegistrationMarker(undefined),null);
-          async function scenario(mode){
-            let live={id:'original',versions:s.base,marker:null},count=0,calls=0,reads=0;
-            const port={
-              async read(){if(mode==='read-error'&&count===1&&reads++===0)throw Error('temporary GET failure');return structuredClone(live)},
-              async deploy(versions,marker,previous){
-                assert.equal(previous,live.id);
-                count++;live={id:'d'+count,versions:structuredClone(versions),marker};
-                if(mode==='lost-ack'&&count===1)throw Error('lost ack');
-                if(mode==='lost-promotion-ack'&&count===2)throw Error('lost promotion ack');
-                if(mode==='foreign-same-target'&&count===1){live.marker=null;throw Error('unknown outcome')}
-                if(mode==='foreign-with-ack'&&count===1){live.marker=null}
-                if(mode==='unresolved'&&count===1){live={id:'original',versions:s.base,marker:null};throw Error('unknown outcome')}
-                return {id:live.id}
-              },
-              async verify(d,v){assert.deepEqual(d,live);if(mode==='post-promote-fail'&&v===candidate)throw Error('verify failed')}
-            };
-            const probe=async()=>{calls++;if(mode==='wrong-version')return {httpStatus:405,rows:[{...good.rows[0],scriptVersion:{id:ORIGINAL_VERSION}}]};if(mode==='throw-probe')throw Error('timeout');if(mode==='concurrent'){live={id:'foreign',versions:s.base,marker:null};throw Error('concurrent')}return good};
-            let result,error;try{result=await executeRegistrationTraffic(port,{candidate,initial:{id:'original',versions:s.base,marker:null},trace,probe,wait:async()=>{},attempts:3})}catch(e){error=e.message}
-            return {live,count,calls,result,error}
-          }
-          for(const mode of ['normal','lost-ack','lost-promotion-ack','read-error']){
-            const x=await scenario(mode);assert.equal(x.result?.version,candidate);assert.deepEqual(x.live.versions,s.full);assert.equal(x.live.marker,registrationDeploymentMarker(trace,'full',candidate));assert.equal(x.count,2);assert.equal(x.calls,1);
-          }
-          for(const mode of ['wrong-version','throw-probe']){
-            const x=await scenario(mode);assert.equal(x.error,'REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM');assert.deepEqual(x.live.versions,s.base);assert.equal(x.live.marker,registrationDeploymentMarker(trace,'restore',candidate));assert.equal(x.count,2);assert.equal(x.calls,1);
-          }
-          const p=await scenario('post-promote-fail');assert.equal(p.error,'REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM');assert.deepEqual(p.live.versions,s.base);assert.equal(p.count,3);
-          const c=await scenario('concurrent');assert.equal(c.error,'REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED');assert.equal(c.count,1);assert.equal(c.live.id,'foreign');
-          for(const mode of ['unresolved','foreign-same-target','foreign-with-ack']){
-            const x=await scenario(mode);assert.equal(x.error,'REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED');assert.equal(x.count,1);assert.equal(x.calls,0);
-          }
-          console.log('REGISTRATION_OWNED_DEPLOYMENT_11_OF_11_PASS; synthetic only');
+          import {verifyDeploymentReadback,registrationTraffic,registrationDeploymentMarker} from './qa/owner-follow-p0-registration-release.mjs';
+          const candidate='12345678-1234-1234-1234-123456789012',id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',trace='p0-registration-123-1-'+ 'a'.repeat(32);
+          const row={id,versions:registrationTraffic(candidate).zero,annotations:{'workers/message':registrationDeploymentMarker(trace,'zero',candidate)}};
+          assert.equal(verifyDeploymentReadback(row,{...row,versions:[...row.versions].reverse()}).id,id);
+          for(const detail of [{...row,id:candidate},{...row,annotations:{}},{...row,annotations:{...row.annotations,'workers/triggered_by':'foreign'}},{...row,versions:registrationTraffic(candidate).full},{...row,versions:[row.versions[0],{version_id:candidate,percentage:null}]}]) assert.throws(()=>verifyDeploymentReadback(row,detail));
+          console.log('REGISTRATION_LIST_DETAIL_5_REJECTIONS_PASS');
+          JS
+      - name: Actual existing PREVIEW deployment metadata, GET only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {verifyExistingRegistrationDeployment} from './qa/owner-follow-p0-registration-release.mjs';
+          await verifyExistingRegistrationDeployment();
           JS

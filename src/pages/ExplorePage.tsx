@@ -3039,7 +3039,10 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           if (!serverRevision || controller.signal.aborted) return;
           const cachedRevision = readExploreFeedSessionCacheRevision(requestUrl);
           if (cachedRevision === serverRevision) {
-            syncSharedPublicCountsToLocal110(cachedTracks);
+            // A changed-track publication can patch the cache while the revision request is in flight.
+            // Re-read the current local rows; never replay the pre-request snapshot over that patch.
+            const currentRows = readExploreFeedSessionCache(requestUrl);
+            if (currentRows) syncSharedPublicCountsToLocal110(currentRows.map(normalizeTrack).filter((track) => track.id));
             return;
           }
           const snapshot = await fetchFeedSnapshot108(serverRevision);
@@ -3188,7 +3191,10 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           if (!serverRevision || controller304.signal.aborted) return;
           const cachedRevision = readExploreFeedSessionCacheRevision(requestUrl304);
           if (cachedRevision === serverRevision) {
-            syncSharedPublicCountsToLocal110(cachedTracks304);
+            // A changed-track publication can patch the cache while the revision request is in flight.
+            // Re-read the current local rows; never replay the pre-request snapshot over that patch.
+            const currentRows = readExploreFeedSessionCache(requestUrl304);
+            if (currentRows) syncSharedPublicCountsToLocal110(currentRows.map(normalizeTrack).filter((track) => track.id));
             return;
           }
           const snapshot = await fetchPopularSnapshot304(serverRevision);

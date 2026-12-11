@@ -1,0 +1,55 @@
+name: P0 exact video track canonical and public R2 parity (read-only)
+on:
+  push:
+    branches: [qa/lead1-like-video-track-parity-20261212]
+    paths: ['.github/workflows/lead1-like-video-track-parity.yml']
+permissions:
+  contents: read
+jobs:
+  parity:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Resolve one existing public card from bounded stored curated snapshot
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const token=process.env.CLOUDFLARE_API_TOKEN;assert(token,'TOKEN_HOLD');
+          const headers={Authorization:'Bearer '+token};
+          async function getObject(key){
+            const r=await fetch(root+'/r2/buckets/soridraw-profile-media/objects/'+encodeURIComponent(key),{method:'GET',headers,redirect:'error',signal:AbortSignal.timeout(20000)});
+            if(r.status===404)return null;
+            if(!r.ok)throw Error('R2_HTTP_'+r.status);
+            const j=await r.json();return j;
+          }
+          const title='언덕 너머 너의 이름';
+          const matches=[];
+          const count=x=>{const n=x?.likeCount??x?.stats?.likeCount;return Number.isSafeInteger(n)&&n>=0?n:null};
+          for(const [kind,key] of [['legacy307','internal/explore/curated-v307/soridraw-40.json'],['shared466','internal/explore/shared-curated-v466/soridraw-40.json']]){
+            const j=await getObject(key);
+            if(!j){console.log('VIDEO_CURATED',JSON.stringify({kind,exists:false}));continue}
+            const items=j.payload?.data?.items;
+            assert(Array.isArray(items)&&items.length<=40,'CURATED_SHAPE_HOLD');
+            const a=items.map(x=>x.track??x).filter(x=>String(x?.title||'').trim()===title);
+            console.log('VIDEO_CURATED',JSON.stringify({kind,exists:true,matches:a.length,counts:a.map(count)}));
+            for(const x of a)matches.push({id:String(x.id??x.trackId??'').trim(),count:count(x)});
+          }
+          const ids=[...new Set(matches.map(x=>x.id).filter(Boolean))];
+          assert(ids.length===1&&ids[0].length<=512,'VIDEO_TRACK_ID_UNIQUE_HOLD');
+          const id=ids[0];
+          const card=await getObject('internal/explore/shared-track-card-v115/'+encodeURIComponent(id)+'.json');
+          assert(card&&Number(card.schemaVersion)===1&&String(card.card?.id??card.card?.trackId??'')===id,'SHARED_CARD_ID_HOLD');
+          const age=x=>Number.isSafeInteger(x)&&x>0?Math.round((Date.now()-x)/1000):null;
+          const sharedCount=count(card.card);
+          const db='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
+          const response=await fetch(root+'/d1/database/'+db+'/query',{method:'POST',headers:{...headers,'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(20000),body:JSON.stringify({sql:"SELECT (SELECT COUNT(*) FROM (SELECT user_uid FROM likes WHERE track_id=? LIMIT 1001)) AS relation_count,(SELECT like_count FROM track_stats WHERE track_id=?) AS stats_count,(SELECT updated_at FROM track_stats WHERE track_id=?) AS stats_at,(SELECT CASE WHEN title=? AND is_public=1 AND status='published' THEN 1 ELSE 0 END FROM tracks WHERE id=?) AS exact_public",params:[id,id,id,title,id]})});
+          const j=await response.json();assert(response.ok&&j.success===true&&j.result?.[0]?.success===true,'D1_READ_HOLD');
+          const q=j.result[0],x=q.results?.[0];assert(x?.exact_public===1,'VIDEO_EXACT_PUBLIC_HOLD');
+          assert(x.relation_count<1001,'BOUNDED_RELATION_TRUNCATED_HOLD');
+          console.log('VIDEO_EXACT_TRACK_PARITY',JSON.stringify({relationCount:x.relation_count,statsCount:x.stats_count,sharedCardCount:sharedCount,statsAgeSeconds:age(x.stats_at),cardAgeSeconds:age(card.updatedAt),relationStatsMatch:x.relation_count===x.stats_count,statsCardMatch:x.stats_count===sharedCount,curatedCounts:matches.map(x=>x.count),rowsRead:q.meta?.rows_read,rowsWritten:q.meta?.rows_written}));
+          console.log('VIDEO_READ_ONLY_COMPLETE; public title match only, no raw ID, user membership, writes or repair');
+          JS

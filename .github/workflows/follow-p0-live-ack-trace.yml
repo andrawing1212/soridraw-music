@@ -1,4 +1,4 @@
-name: P0 follow existing runtime trace read-only
+name: P0 exact active follow ingress branch inspection
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -8,64 +8,34 @@ permissions:
 jobs:
   trace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
-      - name: Existing Workers Logs temporary query (no saved query or mutation)
+      - name: Inspect immutable active APP797 ingress decisions
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          python3 - <<'PY'
-          import os,json,urllib.request,urllib.error,datetime,collections,re
-          token=os.environ.get('CLOUDFLARE_API_TOKEN','')
-          if len(token)<24: print('CF_EXISTING_TOKEN_UNAVAILABLE');raise SystemExit(1)
-          def ms(s):return int(datetime.datetime.fromisoformat(s.replace('Z','+00:00')).timestamp()*1000)
-          endpoint='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/observability/telemetry/query'
-          for label,service in [('production','soridraw-explore-api'),('owner','soridraw-owner-follow-preview-candidate'),('replay','soridraw-explore-preview')]:
-            begin='2026-12-11T03:32:00Z';finish=datetime.datetime.now(datetime.timezone.utc).isoformat()
-            filters=[{'key':'$metadata.service','operation':'eq','type':'string','value':service}]
-            body={'queryId':'follow-p0-'+label+'-20261211','timeframe':{'from':ms(begin),'to':ms(finish)},'view':'events','limit':100,'dry':False,'parameters':{'datasets':['cloudflare-workers'],'filters':filters,'filterCombination':'and'}}
-            req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
-            try:
-              with urllib.request.urlopen(req,timeout=45) as res:j=json.load(res)
-            except urllib.error.HTTPError as e:print('CF_QUERY_HOLD',service,e.code);continue
-            except Exception:print('CF_QUERY_HOLD',service,'transport');continue
-            result=j.get('result') or {}; events=result.get('events'); rows=events.get('events') if isinstance(events,dict) else events if isinstance(events,list) else None
-            print('CF_SHAPE',label,'resultKeys=',sorted(result.keys()),'eventKeys=',sorted(events.keys()) if isinstance(events,dict) else type(events).__name__)
-            if not isinstance(rows,list): print('CF_SCHEMA_UNVERIFIED',label);continue
-            if j.get('success') is not True or not isinstance(rows,list):print('CF_QUERY_HOLD',service,'schema');continue
-            statuses=collections.Counter();kinds=collections.Counter();codes=collections.Counter();knownLike=0;followMutations=0
-            allow=('ADMISSION_NOT_CONFIRMED','CANONICAL_RESPONSE','DURABLE_RECOVERY_PENDING','ALARM_READY','FOLLOW_RESERVATION_REQUIRED','FOLLOW_AUTH','FOLLOW_RELAY','OWNER_FOLLOW','NOOP_EXACT_COUNTS_UNAVAILABLE')
-            for row in rows:
-              meta=row.get('$metadata') or {};worker=row.get('$workers') or {};event=worker.get('event') or {}
-              status=meta.get('statusCode') or (event.get('response') or {}).get('status')
-              if type(status)==int and 100<=status<=599:statuses[status]+=1
-              trigger=str(meta.get('trigger') or '')+' '+str(meta.get('message') or '')+' '+str((event.get('request') or {}).get('url') or '')
-              if '/v1/me/likes/batch' in trigger and 'POST' in trigger:knownLike+=1
-              if re.search(r'(PUT|DELETE)',trigger) and re.search(r'/v1/profiles/[^/?]+/follow(?:[?\u0020]|$)',trigger):
-                followMutations+=1
-                print('FOLLOW_MUTATION',label,'status=',status,'timestamp=',row.get('timestamp') or meta.get('timestamp'),'method=','PUT' if 'PUT' in trigger else 'DELETE')
-              kind=worker.get('eventType','unknown');kinds[kind if kind in ('fetch','alarm','rpc','jsrpc','scheduled','unknown') else 'other']+=1
-              raw=json.dumps([row.get('source'),meta.get('message'),meta.get('error')])
-              for code in allow:
-                if code in raw:codes[code]+=1
-            print('CF_FOLLOW_TRACE',label,service,'knownLike=',knownLike,'followMutations=',followMutations,'total=',events.get('count') if isinstance(events,dict) else None,'returned=',len(rows),'statuses=',dict(statuses),'eventTypes=',dict(kinds),'allowlistedCodeCounts=',dict(codes))
-          print('READ_ONLY_COMPLETE; no raw request URL/body, UID, secrets, saved query or runtime changes')
-          PY
-      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - name: Correlate exact test window follow callback status
-        run: |
-          python3 - <<'PY'
-          import json,subprocess,collections
-          names=['publishexplorepublicfollow669','publishexploreownerfollower542','verifyexplorefollowactor713','verifyownerfollowepoch547candidate','enrollownerfollow544candidate']
-          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="2026-12-11T03:32:00Z" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
-          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=100','--format=json(resource.labels.service_name,httpRequest.status,timestamp)'],capture_output=True,text=True)
-          if p.returncode: print('GCP_LOG_HOLD');raise SystemExit(1)
-          rows=json.loads(p.stdout)
-          for n in names:
-            hits=[x for x in rows if x.get('resource',{}).get('labels',{}).get('service_name')==n]
-            print('FOLLOW_CALLBACK',n,'count=',len(hits),'status_times=',[(x.get('httpRequest',{}).get('status'),x.get('timestamp')) for x in hits])
-          print('GCP_READ_ONLY_COMPLETE',len(rows))
-          PY
+          node --input-type=module <<'JS'
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
+          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
+          const name='soridraw-explore-api',id='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
+          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
+          await active();const bundle=await get('workers/'+name+'/versions/'+id+'?include=modules');
+          if(!Array.isArray(bundle?.modules))throw Error('MODULES_HOLD');
+          const anchors=['function composeProductionFollow797','function createProductionFollow','function routeProductionFollow','SORIDRAW_OWNER_FOLLOW_PRODUCTION_797','canonicalCounts662','reserveOwnerFollowViaService601','FOLLOW_ORDER_REQUIRED'];
+          for(const m of bundle.modules){
+            const code=Buffer.from(m.content_base64||'','base64').toString('utf8'),lines=code.split('\n');
+            for(const needle of anchors){const matches=lines.map((line,i)=>line.includes(needle)?i:-1).filter(i=>i>=0);
+              if(!matches.length)continue;console.log('MODULE_ANCHOR',m.name,needle,'matches',matches.length);
+              for(const i of matches.slice(0,needle==='function composeProductionFollow797'?1:3)){
+                const from=Math.max(0,i-3),to=Math.min(lines.length,i+(needle==='function composeProductionFollow797'?140:10));
+                for(let n=from;n<to;n++){let line=lines[n];
+                  if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['\"][^'\"]{12,}/i.test(line))line='[literal redacted]';
+                  line=line.replace(/https?:\/\/[^\s'\"`]+/g,'[URL redacted]');
+                  if(line.length>600)line='[long line omitted]';console.log('SRC',n+1,line);
+                }
+              }
+            }
+          }
+          await active();console.log('IMMUTABLE_READ_ONLY_COMPLETE');
+          JS

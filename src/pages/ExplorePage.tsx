@@ -65,6 +65,7 @@ import {
   fetchExplorePublicLikeCards192,
   fetchExplorePublicLikeManifestMatches416,
   rememberSettledExplorePublicLikeSignal396,
+  readSettledExplorePublicLikeCount396,
   subscribeExplorePublicLikeInvalidation192,
   type ExplorePublicLikeSignalRow192,
 } from '../services/explorePublicLikeSyncService';
@@ -2362,7 +2363,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             // Only a real post-R2 release can retire an accepted private
             // count. Legacy W1 invalidations are not publication receipts.
             if (row.settledAfterProjection416 === true) {
-              rememberSettledExplorePublicLikeSignal396(user.uid, row.trackId, row.at);
+              rememberSettledExplorePublicLikeSignal396(user.uid, row.trackId, row.at, Date.now(), card.likeCount);
               retireExploreLikeDisplayLockAfterPublicCount420(user.uid, row.trackId, row.at);
             }
             const actorDisplay420 = overlayExploreLikeDisplayCounts(user.uid, [
@@ -2535,7 +2536,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     if (!user?.uid) return;
     const onRemote = (detail: {
       uid?: string; trackId?: string; ownerUid?: string; liked?: boolean; likeCount?: number; source?: string;
-      basePublicLikeCount420?: number; privateCountExact416?: boolean;
+      basePublicLikeCount420?: number; privateCountExact416?: boolean; acceptedAtPublicClock420?: number;
     }) => {
       if (detail?.source !== 'remote' || detail.uid !== user.uid ||
           !detail.trackId || typeof detail.liked !== 'boolean') return;
@@ -2553,13 +2554,21 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
       // Heart + count are one accepted like atom. When a canonical remote count
       // accompanies the account state, patch every loaded surface together.
-      if (Number.isSafeInteger(detail.likeCount) && detail.privateCountExact416 !== false) {
-        const patchRemotePair129 = (previous: ExploreTrack[]) => previous.map((track) => (
-          track.id === detail.trackId ? { ...track, likeCount: normalizeExploreLikeDisplayPair129(
-            pair129.liked, resolveExploreLikeRemoteDisplayCount420(
-              track.likeCount, pair129.likeCount, detail.basePublicLikeCount420),
-          ).likeCount } : track
-        ));
+      const settledCount420 = detail.privateCountExact416 === false &&
+          detail.acceptedAtPublicClock420 !== undefined
+        ? readSettledExplorePublicLikeCount396(user.uid, detail.trackId, detail.acceptedAtPublicClock420)
+        : undefined;
+      if (settledCount420 !== undefined ||
+          (Number.isSafeInteger(detail.likeCount) && detail.privateCountExact416 !== false)) {
+        const patchRemotePair129 = (previous: ExploreTrack[]) => previous.map((track) => {
+          if (track.id !== detail.trackId) return track;
+          // Late ACK: repaint the saved raw public count, not the covered
+          // optimistic count; any newer outbox/lock still wins.
+          const count = settledCount420 !== undefined
+            ? overlayExploreLikeDisplayCounts(user.uid, [{ id: track.id, likeCount: settledCount420 }])[0].likeCount
+            : resolveExploreLikeRemoteDisplayCount420(track.likeCount, pair129.likeCount, detail.basePublicLikeCount420);
+          return { ...track, likeCount: normalizeExploreLikeDisplayPair129(pair129.liked, count).likeCount };
+        });
         setTracks(patchRemotePair129);
         setPopularTracks(patchRemotePair129);
         setCuratedTracks307(patchRemotePair129);
@@ -2573,7 +2582,12 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         // Keep its count on the active UI and this account's liked-card cache only.
         // A deferred remote count may not match the receiver's public base.
         // Its display lock is applied by the existing liked-card overlay.
-        if (detail.basePublicLikeCount420 === undefined) {
+        if (settledCount420 !== undefined) {
+          const displayCount = overlayExploreLikeDisplayCounts(user.uid, [
+            { id: detail.trackId, likeCount: settledCount420 },
+          ])[0].likeCount;
+          patchExploreLikedTrackCachedCount091(user.uid, detail.trackId, displayCount);
+        } else if (detail.basePublicLikeCount420 === undefined) {
           patchExploreLikedTrackCachedCount091(user.uid, detail.trackId, pair129.likeCount);
         }
       } else if (!pair129.liked) {

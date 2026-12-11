@@ -1,0 +1,49 @@
+name: Explore D1 usage totals readonly one-shot 20261211
+on:
+  push:
+    branches: [qa/explore-d1-insights-readonly-20261211]
+    paths: ['.github/workflows/qa-explore-d1-insights-readonly-20261211.yml']
+permissions:
+  contents: read
+jobs:
+  readonly_insights:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read existing Cloudflare D1 insights aggregated metadata via GET only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const required=(x,msg)=>{if(!x)throw Error(msg);};
+          const token=process.env.CLOUDFLARE_API_TOKEN||'';
+          required(token.length>0&&!/\s/.test(token),'QA_D1_AUTH_UNAVAILABLE');
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const db='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
+          const url='https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/insights/databases';
+          (async()=>{
+            const response=await fetch(url,{method:'GET',redirect:'error',
+              headers:{Authorization:'Bearer '+token,Accept:'application/json'},
+              signal:AbortSignal.timeout(15000)});
+            required(response.ok,'QA_D1_INSIGHTS_HTTP_'+response.status);
+            const payload=await response.json();
+            required(payload?.success===true&&Array.isArray(payload.result),'QA_D1_INSIGHTS_ENVELOPE_HOLD');
+            const rows=payload.result.filter(x=>String(x?.database_id||'')===db);
+            required(rows.length===1,'QA_D1_EXACT_SHARED_DATABASE_NOT_IN_INSIGHTS');
+            const row=rows[0];
+            const rowsRead=Number(row.rows_read),rowsWritten=Number(row.rows_written),queries=Number(row.queries);
+            required([rowsRead,rowsWritten,queries].every(x=>Number.isSafeInteger(x)&&x>=0),'QA_D1_INVALID_AGGREGATE');
+            const win=payload.result_info?.query_window||{};
+            required(typeof win.from==='string'&&typeof win.to==='string','QA_D1_MISSING_QUERY_WINDOW');
+            console.log('QA_D1_INSIGHTS_READONLY_GET=PASS');
+            console.log('QA_D1_SHARED_DB_MATCH=PASS');
+            console.log('QA_D1_QUERY_WINDOW_FROM='+win.from);
+            console.log('QA_D1_QUERY_WINDOW_TO='+win.to);
+            console.log('QA_D1_QUERIES_TOTAL='+queries);
+            console.log('QA_D1_ROWS_READ_TOTAL='+rowsRead);
+            console.log('QA_D1_ROWS_WRITTEN_TOTAL='+rowsWritten);
+            console.log('QA_D1_SINGLE_LIKE_W1_W2_NOT_MEASURED');
+            console.log('QA_D1_SQL_QUERIES=0 USER_MUTATIONS=0 AUTH_CONFIG_CHANGES=0');
+          })().catch(e=>{console.error(String(e.message||e));process.exitCode=1;});
+          NODE

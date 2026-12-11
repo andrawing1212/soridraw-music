@@ -814,7 +814,7 @@ let activeLikeIntentUid416 = '';
 let unsubscribeLikeIntent416: Unsubscribe | null = null;
 const retireSupersededLikeIntent416 = (uid: string, trackId: string): boolean => {
   const rows = readDurableLikeOutbox416(uid);
-  if (!rows) return false;
+  if (!rows) { blockUnconfirmedLikeRead416(uid, trackId); return false; }
   const local = rows[trackId];
   const remote = readExploreLikeIntentDetail416(uid, trackId);
   if (!local?.operationId || !remote || remote.status !== 'pending' || remote.operationId === local.operationId ||
@@ -850,6 +850,10 @@ const repaintPrivateLike416 = (uid: string, trackId: string, observed: {
       local.privateIntentVersion416 !== observed.version) {
     rows[trackId] = { ...local, privateIntentVersion416: observed.version };
     persistLikeOutbox(uid, rows);
+    if (!matchesLikeStorage416(readDurableLikeOutbox416(uid)?.[trackId], rows[trackId])) {
+      blockUnconfirmedLikeStorage416(uid, rows[trackId]);
+      return;
+    }
   } else if (observed.status === 'pending') {
     retireSupersededLikeIntent416(uid, trackId);
   }
@@ -2351,7 +2355,7 @@ export const setExploreTrackLike = async (
   const outbox = readDurableLikeOutbox416(uid);
   if (!outbox) {
     blockUnconfirmedLikeRead416(uid, normalizedTrackId);
-    clearFlushTimer(uid);
+    schedulePendingFlush(user); // only other durably readable eligible rows
     throw new Error(likeStorageFailureMessage416);
   }
   const existing = outbox[normalizedTrackId];
@@ -2413,11 +2417,16 @@ export const setExploreTrackLike = async (
   }).then(published => {
     if (!published || auth.currentUser?.uid !== uid) return;
     const rows = readDurableLikeOutbox416(uid);
-    if (!rows) return;
+    if (!rows) { blockUnconfirmedLikeRead416(uid, normalizedTrackId); return; }
     const exact = rows[normalizedTrackId];
     if (!exact || exact.operationId !== operationId416 || exact.updatedAt !== now) return;
     rows[normalizedTrackId] = { ...exact, privateIntentVersion416: published.version };
     persistLikeOutbox(uid, rows);
+    if (!matchesLikeStorage416(readDurableLikeOutbox416(uid)?.[normalizedTrackId], rows[normalizedTrackId])) {
+      blockUnconfirmedLikeStorage416(uid, rows[normalizedTrackId]);
+      schedulePendingFlush(user);
+      return;
+    }
     if (retireSupersededLikeIntent416(uid, normalizedTrackId)) {
       const remote = readExploreLikeIntentDetail416(uid, normalizedTrackId);
       if (remote) repaintPrivateLike416(uid, normalizedTrackId, { ...remote, status: remote.status || 'pending' });

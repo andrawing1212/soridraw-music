@@ -1,4 +1,4 @@
-name: P0 exact opened public profile enrollment read-only
+name: P0 exact follow pair authority read-only
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,24 +10,27 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Classify one opened target using existing indexed SELECT
+      - name: Read exact pair intent and target profile authority only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
-          async function call(path,body){const r=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
+          async function get(path,missing=false){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});if(r.status===404&&missing)return null;if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json();}
           const name='soridraw-explore-api',id='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
-          async function active(){const a=(await call('workers/scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
+          async function active(){const a=(await get('workers/scripts/'+name+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
           await active();
-          const meta=await call('workers/scripts/'+name+'/versions/'+id);const b=meta?.resources?.bindings?.find(x=>x.name==='DB'&&x.type==='d1');const db=b?.id||b?.database_id;
-          if(!/^[a-f0-9-]{36}$/.test(db||''))throw Error('DB_BINDING_HOLD');
-          const uid='99rbjBuypFUkWELPbZ9uUDoqEna2';
-          const sql="SELECT CASE WHEN p.uid IS NULL THEN 'MISSING' WHEN p.is_public=1 THEN 'PUBLIC' ELSE 'PRIVATE' END AS profile_class, CASE WHEN s.uid IS NULL THEN 'MISSING_ROW' WHEN s.owner_follow_auth_epoch_532='' THEN 'EMPTY' WHEN s.owner_follow_auth_epoch_532 IS NULL THEN 'NULL_EPOCH' WHEN length(s.owner_follow_auth_epoch_532)=32 THEN 'PRESENT_32' ELSE 'OTHER' END AS epoch_class FROM (SELECT ? AS uid) a LEFT JOIN public_profiles p ON p.uid=a.uid LEFT JOIN profile_stats s ON s.uid=a.uid LIMIT 1";
-          const q=await call('d1/database/'+db+'/query',{sql,params:[uid]});const x=q?.[0]?.results?.[0];
-          if(!x||!['MISSING','PUBLIC','PRIVATE'].includes(x.profile_class)||!['MISSING_ROW','EMPTY','NULL_EPOCH','PRESENT_32','OTHER'].includes(x.epoch_class))throw Error('CLASSIFICATION_HOLD');
-          console.log('OPENED_TARGET_CLASS',x.profile_class,x.epoch_class);
-          console.log('D1_ROWS_READ',Number.isFinite(q[0].meta?.rows_read)?q[0].meta.rows_read:'UNREPORTED','D1_ROWS_WRITTEN',Number.isFinite(q[0].meta?.rows_written)?q[0].meta.rows_written:'UNREPORTED');
-          await active();console.log('READ_ONLY_COMPLETE; one indexed SELECT; no raw epoch, record, credential or historical event attribution');
+          const meta=(await get('workers/scripts/'+name+'/versions/'+id))?.result;const b=meta?.resources?.bindings?.find(x=>x.name==='PROFILE_MEDIA'&&x.type==='r2_bucket');const bucket=b?.bucket_name||b?.bucket;
+          if(!/^[a-z0-9-]{3,63}$/.test(bucket||''))throw Error('PROFILE_MEDIA_BINDING_HOLD');
+          const object=(key,missing=false)=>get('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key),missing);
+          const m=await object('internal/explore/follow-cutover-v348/active.json');const ct=m?.cutoverToken;
+          if(m?.relationMode!=='overlay348'||m?.writeMode!=='active'||typeof ct!=='string'||!ct||ct.length>128)throw Error('CUTOVER_DRIFT');
+          const actor='rcZ2GZrBndOZzT8C635eiNBjYIJ2',target='99rbjBuypFUkWELPbZ9uUDoqEna2';
+          const i=await object('internal/explore/follow-intents-v354/'+[ct,actor,target].map(encodeURIComponent).join('/')+'.json',true);
+          const p=await object('internal/explore/shared-profile-v113/'+encodeURIComponent(target)+'.json',true);
+          const v=p?.followSync354;
+          console.log('PAIR_INTENT_CLASS',JSON.stringify({present:!!i,identityMatches:!!i&&i.token===ct&&i.actor===actor&&i.target===target,settled:i?.settled===true,revisionValid:Number.isSafeInteger(i?.revision)&&i.revision>=0,expectedRevisionValid:Number.isSafeInteger(i?.expectedRevision)&&i.expectedRevision>=0,operationIdPresent:typeof i?.id==='string'&&i.id.length>0,following:i?.following===true?'FOLLOWING':i?.following===false?'NOT_FOLLOWING':'UNKNOWN'}));
+          console.log('TARGET_PROJECTION_CLASS',JSON.stringify({present:!!p,uidMatches:p?.body?.data?.profile?.uid===target,revisionValid:Number.isSafeInteger(p?.revision)&&p.revision>0,tokenMatches:v?.token===ct,exact:v?.exact===true,pendingMapValid:!!v?.pending&&typeof v.pending==='object'&&!Array.isArray(v.pending),pendingEmpty:!!v?.pending&&Object.keys(v.pending).length===0}));
+          await active();console.log('READ_ONLY_COMPLETE; 3 exact R2 GET including manifest key lookup; no D1, raw record, secret, historical event attribution or mutation');
           JS

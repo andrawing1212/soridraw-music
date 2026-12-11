@@ -9,7 +9,7 @@ permissions:
 jobs:
   trace:
     runs-on: windows-2025
-    timeout-minutes: 9
+    timeout-minutes: 12
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -41,6 +41,9 @@ jobs:
           if ($exeSig.Status -ne 'Valid' -or $exeSig.SignerCertificate.Subject -notmatch 'NAVER') { throw 'Installed Whale signature not verified' }
           "WHALE_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Whale actual executable version $((Get-Item $exe).VersionInfo.ProductVersion)"
+          # Fresh ephemeral runner only: installer may start Whale before the test.
+          Get-Process -Name whale -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
@@ -56,14 +59,46 @@ jobs:
           import assert from 'node:assert/strict';
           import fs from 'node:fs';
           import path from 'node:path';
+          import os from 'node:os';
+          import {spawn,execFileSync} from 'node:child_process';
           import {chromium} from './.studio-qa-tools/node_modules/playwright/index.mjs';
           const version=JSON.parse(fs.readFileSync('release-dist/app-version.json','utf8'));
           assert.ok(JSON.stringify(version).includes('414'),'APP414 version marker missing');
           const root=path.resolve('release-dist');
           const contentTypes={'.js':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.ico':'image/x-icon','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.mp3':'audio/mpeg'};
           const result=[];
+          const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+          const edge=[path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe'),path.join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')].find(p=>fs.existsSync(p));
+          assert.ok(edge,'actual Edge executable missing');
+          async function connectNative(channel){
+            const exe=channel==='whale'?process.env.WHALE_EXE:edge;
+            const profile=fs.mkdtempSync(path.join(os.tmpdir(),'studio-'+channel+'-'));
+            const file=path.join(profile,'DevToolsActivePort');
+            const args=['--user-data-dir='+profile,'--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--no-first-run','--no-default-browser-check','--disable-background-networking','--proxy-server=http://127.0.0.1:9','--window-size=1296,1200','about:blank'];
+            const child=spawn(exe,args,{stdio:'ignore',windowsHide:false});
+            let spawnError=null;child.on('error',e=>spawnError=e.message);
+            const deadline=Date.now()+45000;
+            let endpoint=null;
+            while(Date.now()<deadline){
+              if(spawnError)throw Error(spawnError);
+              if(fs.existsSync(file)){
+                const port=Number(fs.readFileSync(file,'utf8').split(/\r?\n/)[0]);
+                if(Number.isInteger(port)&&port>0&&port<65536){
+                  try{
+                    const url='http://127.0.0.1:'+port;
+                    const response=await fetch(url+'/json/version',{signal:AbortSignal.timeout(1500)});
+                    if(response.ok){const v=await response.json();assert.ok(v.Browser&&v.webSocketDebuggerUrl);endpoint=url;console.log('Native CDP ready',channel,v.Browser);break}
+                  }catch{}
+                }
+              }
+              await pause(500);
+            }
+            if(!endpoint)throw Error(channel+' headed loopback CDP not ready; launcher exit='+child.exitCode);
+            const browser=await chromium.connectOverCDP(endpoint,{timeout:10000});
+            return {browser,child};
+          }
           for(const channel of ['whale','msedge']){
-            const browser=await chromium.launch({...(channel==='whale'?{executablePath:process.env.WHALE_EXE}:{channel:'msedge'}),headless:true,args:['--disable-background-networking','--no-first-run','--no-default-browser-check']});
+            const {browser,child}=await connectNative(channel);
             try {
               const context=await browser.newContext({viewport:{width:1296,height:1200},deviceScaleFactor:1,serviceWorkers:'block'});
               await context.routeWebSocket('**/*',ws=>ws.close());
@@ -81,7 +116,7 @@ jobs:
               const errors=[];page.on('pageerror',e=>errors.push(e.message));
               const cdp=await context.newCDPSession(page);
               await page.goto('https://soridraw.com/studio?auth=login',{waitUntil:'domcontentloaded',timeout:30000});
-              const overlay=page.locator('div.fixed.inset-0').filter({has:page.locator(':scope > div[aria-hidden="true"].backdrop-blur-md')});
+              const overlay=page.locator('div.fixed.inset-0:has(> div[aria-hidden="true"].backdrop-blur-md)');
               const close=overlay.getByRole('button',{name:'닫기',exact:true});
               await close.waitFor({state:'visible',timeout:30000});
               assert.equal(await overlay.getByPlaceholder('name@example.com').count(),1);
@@ -122,8 +157,8 @@ jobs:
               const row={channel,version:browser.version(),viewport:'1296x1200',served,blocked,frames,traceWindows:windows,pageErrorCount:errors.length};
               result.push(row);console.log(JSON.stringify(row));
               await context.close();
-            }finally{await browser.close()}
+            }finally{await browser.close();if(child.exitCode===null)try{execFileSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{stdio:'ignore'})}catch{}}
           }
           assert.equal(result.length,2);
-          console.log('Actual APP414 anonymous product artifact and real browser binaries, all external app requests blocked. Headless virtual renderer only; warm opening trace, not physical Whale/GPU/authenticated split acceptance.');
+          console.log('Actual APP414 anonymous product artifact and real browser binaries, all external app requests blocked. Headed virtual runner renderer only; warm opening trace, not physical Whale/GPU/authenticated split acceptance.');
           NODE

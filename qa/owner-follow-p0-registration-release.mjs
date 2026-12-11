@@ -32,7 +32,7 @@ async function snapshot(id){
  assert(new Set(bindings.map(x=>x.name)).size===bindings.length&&new Set(modules.map(x=>x.name)).size===modules.length);
  return {bindings,rt,modules,main:b.main_module,handlers:named(m.resources.script.named_handlers),defaultHandlers:m.resources.script.handlers,betaBindings:[b.bindings,b.resources?.bindings,b.metadata?.bindings,b.settings?.bindings].find(Array.isArray)};
 }
-async function prepare(){
+export async function prepare(){
  assert.equal(plan.activeVersion,ORIGINAL_VERSION);assert.equal(plan.worker,name);
  const before=await active();
  assert.deepEqual(before.versions,[{version_id:ORIGINAL_VERSION,percentage:100}],'ACTIVE_VERSION_DRIFT');
@@ -80,6 +80,39 @@ export async function stageRegistration(p){
  assert.deepEqual(staged.handlers,[...p.original.handlers,REPLAY_EXPORT].sort(),'PROVIDER_NAMED_REGISTRATION_HOLD');
  assert.deepEqual(await active(),p.before);assert.deepEqual(await cf(script+'/schedules'),p.schedules);
  return uploaded.id;
+}
+// Private named binding request and exact version evidence; no provider calls here.
+// A version override can silently fall back; HTTP 405 alone is not sufficient.
+const versionId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const probePath='/owner-follow/replay557-internal';
+function assertProbeIdentity(candidate,trace){
+ assert(versionId.test(candidate||'')&&candidate!==ORIGINAL_VERSION,'PROBE_VERSION_HOLD');
+ assert(/^p0-registration-[0-9]+-[0-9]+-[a-f0-9]{32}$/.test(trace||''),'PROBE_TRACE_HOLD');
+}
+export function buildRegistrationProbeRequest(candidate,trace){
+ assertProbeIdentity(candidate,trace);
+ return new Request('https://internal.invalid'+probePath,{method:'GET',headers:{
+  'Cloudflare-Workers-Version-Overrides':name+'="'+candidate+'"',
+  'X-Soridraw-P0-Trace':trace
+ }});
+}
+export function verifyRegistrationProbe(candidate,trace,httpStatus,rows){
+ assertProbeIdentity(candidate,trace);
+ assert(Array.isArray(rows),'PROBE_TAIL_MISSING');
+ const matches=rows.filter(row=>{
+  const req=row?.event?.request;
+  if(req?.method!=='GET'||typeof req.url!=='string'||!req.headers)return false;
+  let url;try{url=new URL(req.url)}catch{return false}
+  const headers=Object.entries(req.headers).filter(([k])=>k.toLowerCase()==='x-soridraw-p0-trace');
+  return url.pathname===probePath&&headers.length===1&&headers[0][1]===trace;
+ });
+ assert(matches.length===1,'PROBE_EXACTLY_ONE_TRACE_HOLD');
+ const event=matches[0];
+ assert(event.scriptName===name,'PROBE_WRONG_WORKER_HOLD');
+ assert(event.scriptVersion?.id===candidate,'PROBE_VERSION_NOT_PROVEN');
+ assert(event.outcome==='ok'&&Array.isArray(event.exceptions)&&event.exceptions.length===0,'PROBE_RUNTIME_HOLD');
+ assert(httpStatus===405&&event.event?.response?.status===405,'PROBE_METHOD_GATE_HOLD');
+ return {status:'NAMED_REPLAY_VERSION_AND_METHOD_GATE_PASS',version:candidate};
 }
 // The separate reviewed activation executor must perform 0% version-specific
 // guarded GET, verify actual candidate identity and restore on any failure.

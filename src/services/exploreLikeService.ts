@@ -649,13 +649,21 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127) => 
     }
     // Persist the accepted count as well as the heart: an RTDB event can arrive
     // before Explore mounts, and a cached Feed may still carry an older count.
-    displayLocks[item.trackId] = {
-      liked: item.liked,
-      likeCount: clampLikeCount(item.likeCount),
-      updatedAt: acceptedAt,
-      protectUntil: acceptedAt + EXPLORE_LIKE_SHARED_PUBLISH_LOCK_MS_120,
-    };
-    locksChanged = true;
+    const existingLock420 = displayLocks[item.trackId];
+    // The sender can receive its own RTDB set() echo before markSeen.
+    // Do not shorten its exact accepted 448 lock to the legacy 90 seconds.
+    if (!(existingLock420?.deferredPublic420 &&
+          existingLock420.protectUntil > acceptedAt &&
+          existingLock420.liked === item.liked &&
+          existingLock420.likeCount === clampLikeCount(item.likeCount))) {
+      displayLocks[item.trackId] = {
+        liked: item.liked,
+        likeCount: clampLikeCount(item.likeCount),
+        updatedAt: acceptedAt,
+        protectUntil: acceptedAt + EXPLORE_LIKE_SHARED_PUBLISH_LOCK_MS_120,
+      };
+      locksChanged = true;
+    }
     // Collect notifications until both the membership and pending snapshot
     // are durable. Explore rereads effective membership in its UI subscriber;
     // dispatching here would expose an OLD snapshotPending value and drop this

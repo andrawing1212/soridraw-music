@@ -1,4 +1,4 @@
-// Standalone 466 connection to the existing dual release path. Inert pending new exact approval; no workflow or traffic entrypoint.
+// Standalone 466 reuse of the two already-staged immutable candidates. Inert until separate activation approval and reviewed trigger.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
@@ -8,11 +8,11 @@ import {verifyDeploymentReadback,trafficEqual,executePinnedTraffic,verifyRegistr
 import {invokeRegistrationProbe} from './owner-follow-p0-registration-runner.mjs';
 const plan=JSON.parse(readFileSync('scripts/app511-pinned-release-plan.json','utf8')).plan;
 const pins=Object.freeze({
- preview:{version:'8e3295fe-a71d-4896-b1ae-d19d329da232',deployment:'29106e95-6c17-4cc7-829f-ef0d7667d3c2',main:'owner-follow-replay-registration-p0.mjs',core:'preview-entry.mjs',base:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f',hash:'d6f0a4e66979db77cb17c344a375bd5af8dfd1787c1235b23de7500d0454f708'},
- production:{version:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',deployment:'313dc6a1-a95f-4a52-9efc-e77335757f84',main:'entry.mjs',core:'production-main.mjs',base:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f',hash:'5381398c2155ae9c4b160a6fbfbe31234ff9a7174d4b3af1064cc1e85fefc6c3'}
+ preview:{candidate:'ee109820-06bd-4555-a0ac-e5ff73cdb83c',version:'8e3295fe-a71d-4896-b1ae-d19d329da232',deployment:'29106e95-6c17-4cc7-829f-ef0d7667d3c2',main:'owner-follow-replay-registration-p0.mjs',core:'preview-entry.mjs',base:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f',hash:'d6f0a4e66979db77cb17c344a375bd5af8dfd1787c1235b23de7500d0454f708'},
+ production:{candidate:'533084d3-3e9b-43ad-a448-95946bf3e984',version:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',deployment:'313dc6a1-a95f-4a52-9efc-e77335757f84',main:'entry.mjs',core:'production-main.mjs',base:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f',hash:'5381398c2155ae9c4b160a6fbfbe31234ff9a7174d4b3af1064cc1e85fefc6c3'}
 });
-// Director approval #7636342309: inactive stage only; exact one-shot trigger required.
-const STAGE_APPROVAL='director-7636342309-stage-only';
+// Stage approval #7636342309 is consumed. No activation or restore approval exists here.
+const ACTIVATION_APPROVAL=null;
 const PREVIEW_ROOT_HASH='6cc65b643c58cfc6b94f9dd0ad5bacbec269ee3ff7197b51af535f1dda901824';
 const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -24,9 +24,9 @@ const normalize=bs=>bs.map(b=>{const c={...b};if(c.type==='d1'){const ids=[c.id,
 const safeRuntime=(original,candidate)=>{const {migration_tag:a,...x}=original;const {migration_tag:b,...y}=candidate;return same(x,y)&&(!Object.hasOwn(candidate,'migration_tag')||a===b)};
 const token=process.env.CLOUDFLARE_API_TOKEN;
 async function cf(path,body){
- assert(STAGE_APPROVAL!==null,'NEW_466_APPROVAL_HOLD');
- // This preparation exposes no traffic POST, even if a later stage-only approval is filled.
- assert(!body||['/workers/soridraw-explore-preview/versions?deploy=false','/workers/soridraw-explore-api/versions?deploy=false'].includes(path),'466_STAGE_ONLY_WRITE_SCOPE_HOLD');
+ assert(ACTIVATION_APPROVAL!==null&&process.env.SORIDRAW_466_ACTIVATION_APPROVED===ACTIVATION_APPROVAL,'NEW_466_ACTIVATION_APPROVAL_HOLD');
+ // No version uploads in this separately authorized future activation path.
+ assert(!body||['/scripts/soridraw-explore-preview/deployments','/scripts/soridraw-explore-api/deployments'].includes(path),'466_ACTIVATION_ONLY_WRITE_SCOPE_HOLD');
  assert(token,'EXISTING_AUTH_MISSING');
  const response=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(45000),...(body?{body:JSON.stringify(body)}:{})});
  const j=await response.json().catch(()=>null);
@@ -110,19 +110,6 @@ async function verifySnapshot(t,id,deployed){
  assert(deployed?same(c.rt,t.original.rt):id===t.pin.candidate&&safeRuntime(t.original.rt,c.rt),'RUNTIME_OR_MIGRATION_DRIFT');
  assert(same(c.handlers,t.original.handlers)&&same(c.defaultHandlers,t.original.defaultHandlers),'HANDLER_DRIFT');
 }
-async function stage(t){
- await verifyOriginal(t);
- console.log('466_INACTIVE_UPLOAD_INTENT',JSON.stringify({worker:t.p.worker,original:t.pin.version,deployment:t.before.id,core:t.composed.changedHash}));
- const u=await cf(t.versions+'?deploy=false',{main_module:t.original.main,compatibility_date:t.original.rt.compatibility_date,compatibility_flags:t.original.rt.compatibility_flags??[],bindings:t.original.bindings.map(b=>({name:b.name,type:'inherit',version_id:t.pin.version})),modules:t.composed.modules,annotations:{'workers/message':'Standalone 466 preventive correction; inactive stage only'}});
- assert(uuid.test(u?.id||'')&&u.id!==t.pin.version,'STAGED_ID_HOLD');
- // Pin the returned ID within this execution; no operator-supplied arbitrary version.
- const staged={...t,pin:Object.freeze({...t.pin,candidate:u.id})};
- console.log('466_INACTIVE_CANDIDATE_ID',JSON.stringify({version:u.id,original:t.pin.version,deployment:t.before.id}));
- await verifySnapshot(staged,u.id,false);
- await verifyOriginal(staged);
- console.log('466_INACTIVE_STAGE_PASS',u.id);
- return staged;
-}
 async function reuse(t){
  await verifyOriginal(t);
  await verifySnapshot(t,t.pin.candidate,false);
@@ -134,6 +121,8 @@ async function verifyLive(t,deployment,id){
  assert(same(live,deployment),'DEPLOYMENT_DRIFT');
  assert(same(await cf(t.script+'/schedules'),t.schedules),'SCHEDULE_DRIFT');
  await verifySnapshot(t,id,true);
+ await verifyRetention(t);
+ assert(same(normalize((await cf(t.script+'/settings')).bindings),normalize(t.original.bindings)),'LIVE_SETTINGS_BINDING_DRIFT');
  assert(same(await t.active(),live),'DEPLOYMENT_DRIFT_AFTER_VERIFY');
 }
 async function activate(t){
@@ -169,19 +158,20 @@ async function activate(t){
  console.log('466_ACTUAL_RELEASE_PASS',JSON.stringify({environment:t.environment,version:candidate,deployment:live.id}));
  return live;
 }
-// Activation/restore requires its own reviewed allowlist and approval; no invocation here.
-// On partial stage failure report only confirmed candidate IDs; never retry unknown POST.
-// Existing per-target activation helper is retained uncalled for later separately approved reuse.
-async function stageOnly(){
- assert(STAGE_APPROVAL!==null&&process.env.SORIDRAW_466_STAGE_APPROVED===STAGE_APPROVAL,'NEW_466_APPROVAL_HOLD');
- assert(process.argv[2]==='--stage-only'&&process.env.GITHUB_REPOSITORY==='andrawing1212/soridraw-music'&&
-   process.env.GITHUB_REF==='refs/heads/qa/server-p0-callback-log-20261211'&&process.env.GITHUB_RUN_ATTEMPT==='1','EXACT_STAGE_CONTEXT_HOLD');
+// Existing per-target owned restore only; a completed PREVIEW is not blindly restored
+// if PROD or final readback fails. Stop, preserve actual evidence, and request scoped disposition.
+async function activateStaged(){
+ assert(ACTIVATION_APPROVAL!==null&&process.env.SORIDRAW_466_ACTIVATION_APPROVED===ACTIVATION_APPROVAL,'NEW_466_ACTIVATION_APPROVAL_HOLD');
+ assert(process.argv[2]==='--activate-staged'&&process.env.GITHUB_REPOSITORY==='andrawing1212/soridraw-music'&&
+   process.env.GITHUB_REF==='refs/heads/qa/server-p0-callback-log-20261211'&&process.env.GITHUB_RUN_ATTEMPT==='1','EXACT_ACTIVATION_CONTEXT_HOLD');
  const a=await prepare(target('preview')),b=await prepare(target('production'));
- const stagedA=await stage(a);
- const stagedB=await stage(b);
- await reuse(stagedA);await reuse(stagedB);
- console.log('466_BOTH_INACTIVE_STAGE_READBACK_PASS');
+ await reuse(a);await reuse(b);
+ const liveA=await activate(a);
+ await verifyLive(a,liveA,a.pin.candidate);
+ const liveB=await activate(b);
+ await verifyLive(a,liveA,a.pin.candidate);await verifyLive(b,liveB,b.pin.candidate);
+ console.log('466_BOTH_ACTUAL_RELEASE_PASS');
 }
 if(process.argv[1]?.endsWith('lead1-liked-guard-stage.mjs')){
- await stageOnly();
+ await activateStaged();
 }

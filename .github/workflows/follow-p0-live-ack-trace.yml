@@ -1,4 +1,4 @@
-name: P0 Owner DO invocation evidence only
+name: P0 Owner DO exact invocation status and outbound evidence
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,17 +10,32 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Query exact existing namespace invocation types during test
+      - name: Read exact DO dataset field names and invocation outcome
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
-          const query='query { viewer { accounts(filter:{accountTag:"e1a30fc9ef497fda1d34f4ab3dc1da45"}) { durableObjectsInvocationsAdaptiveGroups(filter:{namespaceId:"13569397e0c549529c0b7669b02017ba",datetime_geq:"2026-12-11T03:32:00Z",datetime_leq:"2026-12-11T04:19:00Z"},limit:20) { dimensions { type } sum { requests } } } } }';
-          const r=await fetch('https://api.cloudflare.com/client/v4/graphql',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query}),redirect:'error',signal:AbortSignal.timeout(30000)});
-          const j=await r.json().catch(()=>null);
-          console.log('METRICS_HTTP',r.status,'ERRORS',JSON.stringify(j?.errors?.map(e=>String(e.message||'').slice(0,240))||[]));
-          const rows=j?.data?.viewer?.accounts?.[0]?.durableObjectsInvocationsAdaptiveGroups;
-          if(Array.isArray(rows)&&!j?.errors?.length){console.log('NAMESPACE_INVOCATION_TYPES',JSON.stringify(rows));console.log('QUERY_COMPLETE namespace aggregate only; no per-object proof');}
-          else console.log('QUERY_HOLD');
+          const gql=async(query)=>{const r=await fetch('https://api.cloudflare.com/client/v4/graphql',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query}),redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);return [r.status,j];};
+          const types=['AccountDurableObjectsInvocationsAdaptiveGroupsDimensions','AccountDurableObjectsInvocationsAdaptiveGroupsFilter_InputObject','AccountDurableObjectsSubrequestsAdaptiveGroupsDimensions','AccountDurableObjectsSubrequestsAdaptiveGroupsFilter_InputObject','AccountDurableObjectsSubrequestsAdaptiveGroupsSum'];
+          const [s,g]=await gql('{'+types.map((x,i)=>'t'+i+':__type(name:'+JSON.stringify(x)+'){name fields{name} inputFields{name}}').join(' ')+'}');
+          console.log('TYPE_HTTP',s,JSON.stringify(g?.errors||[]));
+          const names=i=>[...(g?.data?.['t'+i]?.fields||[]),...(g?.data?.['t'+i]?.inputFields||[])].map(x=>x.name);
+          for(let i=0;i<types.length;i++)console.log('TYPE_FIELDS',types[i],JSON.stringify(names(i)));
+          const dim=names(0);const dimensions=['type',...['objectId','durableObjectId','status','outcome','invocationStatus'].filter(x=>dim.includes(x))];
+          const filter='namespaceId:"13569397e0c549529c0b7669b02017ba",datetime_geq:"2026-12-11T03:32:00Z",datetime_leq:"2026-12-11T04:19:00Z"';
+          if(dim.length>0){
+            const q='query {viewer{accounts(filter:{accountTag:"e1a30fc9ef497fda1d34f4ab3dc1da45"}){durableObjectsInvocationsAdaptiveGroups(filter:{'+filter+'},limit:50){dimensions{'+dimensions.join(' ')+'}sum{requests}}}}}';
+            const [st,j]=await gql(q);console.log('OUTCOMES_HTTP',st,JSON.stringify(j?.errors||[]));
+            console.log('OUTCOMES',JSON.stringify(j?.data?.viewer?.accounts?.[0]?.durableObjectsInvocationsAdaptiveGroups||[]));
+          }
+          const sub=names(2),sf=names(3),ss=names(4);
+          const selected=['type','status','outcome','destinationType','objectId','durableObjectId'].filter(x=>sub.includes(x));
+          const sums=['requests','subrequests'].filter(x=>ss.includes(x));
+          if(sf.includes('namespaceId')&&sf.includes('datetime_geq')&&sf.includes('datetime_leq')&&selected.length&&sums.length){
+            const q='query {viewer{accounts(filter:{accountTag:"e1a30fc9ef497fda1d34f4ab3dc1da45"}){durableObjectsSubrequestsAdaptiveGroups(filter:{'+filter+'},limit:50){dimensions{'+selected.join(' ')+'}sum{'+sums.join(' ')+'}}}}}';
+            const [st,j]=await gql(q);console.log('OUTBOUND_HTTP',st,JSON.stringify(j?.errors||[]));
+            console.log('OUTBOUND',JSON.stringify(j?.data?.viewer?.accounts?.[0]?.durableObjectsSubrequestsAdaptiveGroups||[]));
+          }
+          console.log('READ_ONLY_COMPLETE');
           JS

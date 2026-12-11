@@ -8,8 +8,8 @@ import {
   type ExactFavoriteColorField,
 } from '../lib/studioHeartSingleDocDiagnostic';
 
-// Admin-only existing CACHE LIVE panel: no action on render, and exactly one
-// Firestore document read only on explicit "서버 1건 확인" button click.
+// Admin-only existing CACHE LIVE panel: one bounded server query per explicit
+// check, never a guarantee of total Firestore billed read units.
 export default function StudioHeartSingleDocDiagnostic() {
   const [title, setTitle] = useState('');
   const [documentId, setDocumentId] = useState('');
@@ -126,6 +126,7 @@ export default function StudioHeartSingleDocDiagnostic() {
       <div className="font-black text-white/90">뮤직노트 특정곡 원본 확인 · 읽기 전용</div>
       <div className="mt-1 text-[10px] leading-4 text-white/55">
         원본 PC에서 먼저 곡을 찾으세요. 본인으로 확인된 로컬 곡만 검색합니다. 하트·저장곡을 변경하지 않습니다.
+        서버 확인은 버튼을 누를 때만 단건 조회하며, 실제 청구 읽기 수는 인덱스 등에 따라 달라질 수 있습니다.
       </div>
       <input
         aria-label="현재 기기에 있는 곡의 정확한 제목"
@@ -163,7 +164,7 @@ export default function StudioHeartSingleDocDiagnostic() {
         <button type="button" disabled={!uid || !documentId.trim() || busy || alreadyRead}
           onClick={() => void inspect()}
           className="rounded border border-white/25 bg-white/10 px-2 py-1 font-bold disabled:opacity-40">
-          {busy ? '확인 중…' : '서버 저장문서 1건 확인 (읽기 1회)'}
+          {busy ? '확인 중…' : '서버 저장문서 단건 확인'}
         </button>
       </div>
       {message ? <div role="status" className="mt-2 break-words text-[10px]">{message}</div> : null}

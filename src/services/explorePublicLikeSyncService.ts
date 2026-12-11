@@ -383,11 +383,20 @@ export const fetchExplorePublicLikeCards192 = async (
   }
   return payload.data.items
     .map((item): ExplorePublicLikeCard192 | null => {
-      const trackId = normalizeId192(item.trackId ?? item.id);
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      const rawId = item.trackId ?? item.id;
+      if (typeof rawId !== 'string') return null;
+      const trackId = rawId.trim();
+      if (!ids.includes(trackId)) return null;
       const ownerUid = normalizeId192(item.ownerUid, 128);
-      const likeCount = Math.max(0, Math.floor(Number(item.likeCount || 0)));
-      const updatedAt = Math.max(0, Math.floor(Number(item.updatedAt || 0)));
-      if (!trackId || !Number.isFinite(likeCount)) return null;
+      const likeCount = item.likeCount;
+      if (typeof likeCount !== 'number' || !Number.isSafeInteger(likeCount) || likeCount < 0) return null;
+      // Keep the legacy absent timestamp fallback, but do not turn malformed
+      // supplied fields into a settled zero or a usable publication clock.
+      const rawUpdatedAt = item.updatedAt;
+      if (rawUpdatedAt !== undefined &&
+          (typeof rawUpdatedAt !== 'number' || !Number.isFinite(rawUpdatedAt) || rawUpdatedAt < 0)) return null;
+      const updatedAt = rawUpdatedAt === undefined ? 0 : Math.floor(rawUpdatedAt);
       return { trackId, ownerUid, likeCount, updatedAt };
     })
     .filter((item): item is ExplorePublicLikeCard192 => Boolean(item));

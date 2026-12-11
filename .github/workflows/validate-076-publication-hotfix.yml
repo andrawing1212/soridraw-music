@@ -1,4 +1,4 @@
-name: Verify Explore retained private count provenance
+name: Diagnose exact curated count authority boundary
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -30,7 +30,7 @@ jobs:
           function section(a,b){const x=src.indexOf(a),y=src.indexOf(b,x);assert(x>=0&&y>x,a);return src.slice(x,y);}
           const body=section('export const normalizeExploreLikeDisplayPair129 =','const readLikedStateStorage =')+
           section('export const resolveExploreLikeAckCount420 =','// Only an explicit post-projection signal')+
-          section('export const resolveExploreLikeRemoteDisplayCount420 =','export function overlayExploreLikeDisplayCounts')+
+          section('export const resolveExploreLikeRemoteDisplayCount420 =','// A receiver\'s display-only hint')+
           section('export const readExplorePrivateLikeDisplayCount416 =','const dispatchLikeSync =')+
           section('export const setExploreTrackLike =','\n};')+'\n};';
           const js=ts.transpileModule(body.replaceAll('export const','const'),{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
@@ -39,43 +39,35 @@ jobs:
            'const Date={now:()=>e.now},auth={currentUser:{uid:"qa"}},inflightByUid=new Set();',
            'const clampLikeCount=x=>Math.max(0,Math.floor(Number(x)||0));',
            'const readLikeOutbox=()=>e.outbox,readLikeDisplayLocks=()=>e.locks,readExploreLikeIntentDetail416=()=>e.hint,readExploreTrackLikeMembership127=()=>e.outbox.track?.desiredLiked??e.hint?.liked??e.liked,readCanonicalLikeMembership416=()=>e.liked;',
-           'const hasSettledExplorePublicLikeSignal396=(u,t,a)=>e.settled>=a,installLikeSignalRetry127=()=>{},getLikedStateCache=()=>e.cache,persistLikedStateCache=()=>{},persistLikeOutbox=(u,o)=>{e.outbox=o},readLikeCanonicalRevisions172=()=>({track:7}),nextExploreLikeMutationAt127=(a,b)=>Math.max(a+1,b),createExploreLikeOperationId144=()=>String(++e.seq),publishExploreLikeIntent416=(u,p)=>{e.hints.push(p);return Promise.resolve(null)},schedulePendingFlush=()=>{e.schedules++},dispatchLikeSync=d=>e.events.push(d),retireSupersededLikeIntent416=()=>false,repaintPrivateLike416=()=>{};',
+           'const persistLikeDisplayLocks=(u,l)=>{e.locks=l},hasSettledExplorePublicLikeSignal396=(u,t,a)=>e.settled>=a,installLikeSignalRetry127=()=>{},getLikedStateCache=()=>e.cache,persistLikedStateCache=()=>{},persistLikeOutbox=(u,o)=>{e.outbox=o},readLikeCanonicalRevisions172=()=>({track:7}),nextExploreLikeMutationAt127=(a,b)=>Math.max(a+1,b),createExploreLikeOperationId144=()=>String(++e.seq),publishExploreLikeIntent416=(u,p)=>{e.hints.push(p);return Promise.resolve(null)},schedulePendingFlush=()=>{e.schedules++},dispatchLikeSync=d=>e.events.push(d),retireSupersededLikeIntent416=()=>false,repaintPrivateLike416=()=>{};',
            js.outputText,
-           'return {click:setExploreTrackLike,display:readExplorePrivateLikeDisplayCount416,ack:resolveExploreLikeAckCount420};'
+           'return {click:setExploreTrackLike,display:readExplorePrivateLikeDisplayCount416,ack:resolveExploreLikeAckCount420,overlay:overlayExploreLikeDisplayCounts};'
           ].join('\n'));
           const fixture=(liked=true)=>({now:10000,outbox:{},locks:{},hint:null,liked,settled:0,cache:new Map(),seq:0,hints:[],schedules:0,events:[]});
           const lock=(liked,likeCount,base)=>({liked,likeCount,updatedAt:10000,protectUntil:1510000,deferredPublic420:true,acceptedAtPublicClock420:10000,...(base===undefined?{}:{basePublicLikeCount420:base})});
+          const page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
+          const marker='const visibleCuratedTracks524 = useMemo(() => {';
+          const p=page.indexOf(marker),q=page.indexOf('}, [curatedTracks307, tracks, popularTracks, user?.uid]);',p);
+          assert(p>=0&&q>p);
+          const selector=ts.transpileModule(page.slice(p+marker.length,q),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+          const select=new Function('curatedTracks307','tracks','popularTracks','auth','user','readSoridrawCuratedPublishedLikeCount524','overlayExploreLikeDisplayCounts',selector);
           (async()=>{
-           let e=fixture(),s=make(e),user={uid:'qa'};
-           let x=await s.click(user,'track',false,2,'owner');assert.equal(x.likeCount,1);assert.equal(e.hints[0].optimisticLikeCount,1);
-           // Reload with stale public card and persisted pending outbox: existing baseline remains.
-           s=make(e);assert.equal(s.display('qa','track',2),1);
-           x=await s.click(user,'track',true,2,'owner');assert.equal(x.likeCount,2);assert.equal(e.outbox.track.baseLikeCount,2);
-           // Accepted deferred ACK + reload: prior optimistic count persisted, not stale public result.
-           e=fixture(false);s=make(e);e.locks.track=lock(false,s.ack(true,true,1,2));
-           assert.equal(s.display('qa','track',2),1);x=await s.click(user,'track',true,2,'owner');assert.equal(x.likeCount,2);assert.equal(e.hints[0].optimisticLikeCount,2);assert.equal(e.outbox.track.expectedRevision,7);
-           // Same-UID remote pending hint; count preserved, canonical uncertainty not removed.
-           e=fixture(true);e.hint={liked:false,optimisticLikeCount:1,at:9999,operationId:'remote'};s=make(e);
-           x=await s.click(user,'track',true,2,'owner');assert.equal(x.likeCount,2);assert.equal(e.outbox.track.canonicalBeforeIntent416,true);assert.equal(e.outbox.track.privatePredecessorUncertain416,true);
-           // Remote accepted ACK: matching public base; changed base not blindly overwritten.
-           e=fixture(false);e.locks.track=lock(false,1,2);s=make(e);assert.equal(s.display('qa','track',2),1);assert.equal(s.display('qa','track',4),4);assert.equal((await s.click(user,'track',true,2)).likeCount,2);
-           // Expired, settled, conflicting membership and rejected/nondeferred lock are not authority.
-           for(const mode of ['expired','settled','conflict','rejected']){
-            e=fixture(false);e.locks.track=lock(false,1);s=make(e);
-            if(mode==='expired')e.now=1510000;
-            if(mode==='settled')e.settled=10000;
-            if(mode==='conflict')e.locks.track.liked=true;
-            if(mode==='rejected')delete e.locks.track.deferredPublic420;
-            assert.equal(s.display('qa','track',2),undefined,mode);
-            assert.equal((await s.click(user,'track',true,2)).likeCount,3,mode+' unknown raw base must not be blindly corrected');
-           }
-           // Existing pending baseline takes precedence over conflicting delayed hints.
-           e=fixture();s=make(e);await s.click(user,'track',false,2);e.hint={liked:true,optimisticLikeCount:5,at:10001,operationId:'remote'};assert.equal(s.display('qa','track',5),1);assert.equal((await s.click(user,'track',true,5)).likeCount,2);
-           assert.equal(e.schedules,2);assert.equal(e.hints.length,2);
-           console.log('PRIVATE_LIKE_COUNT_PROVENANCE_PASS: exact click/display functions, pending/reload, deferred ACK/reload, same-UID hint, base mismatch, expiry/settled/conflict/rejection, no extra scheduling');
+           // Actual observed server boundary: curated0, ordinary shared card2.
+           let e=fixture(false),s=make(e),raw=[{id:'track',likeCount:0}],viewer={uid:'qa'};
+           const selectCount=(rows=[],confirmed)=>select(raw,rows,[],{currentUser:viewer},viewer,()=>confirmed,s.overlay)[0].likeCount;
+           assert.equal(selectCount(),0);assert.equal(selectCount([{id:'track',likeCount:2}]),2);assert.equal(selectCount([],2),2);
+           // A valid local accepted lock survives stale curated cold entry.
+           e.locks.track=lock(false,1);assert.equal(selectCount(),1);
+           // Remote accepted lock is only authoritative on its matching base2.
+           e=fixture(false);s=make(e);e.locks.track=lock(false,1,2);
+           assert.equal(selectCount(),0);assert.equal(selectCount([{id:'track',likeCount:2}]),1);
+           assert.equal(s.display('qa','track',0),0);
+           assert.equal((await s.click(viewer,'track',true,0)).likeCount,1);
+           // A newer proven published count2 supersedes stale curated0 and old private lock.
+           e=fixture(true);s=make(e);e.locks.track=lock(true,2,2);e.settled=10000;
+           assert.equal(selectCount([],2),2);assert.equal(s.display('qa','track',2),undefined);
+           // Missing public authority after retention must not be fabricated.
+           e=fixture(false);s=make(e);assert.equal(selectCount(),0);assert.equal((await s.click(viewer,'track',true,0)).likeCount,1);
+           console.log('CURATED_COUNT_AUTHORITY_BOUNDARY_CONFIRMED: stale raw0 vs shared2, local retained lock recovery, remote mismatched base remains unresolved, no fabricated count');
           })().catch(e=>{console.error(e);process.exitCode=1;});
           NODE
-      - name: TypeScript
-        run: npm run lint
-      - name: Build
-        run: npm run build

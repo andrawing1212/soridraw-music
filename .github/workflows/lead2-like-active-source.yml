@@ -1,12 +1,13 @@
-name: LEAD2 exact incident song bounded parity
+name: SERVER2 single post-466 incident observation
 on:
   push:
-    branches: [qa/lead2-like-active-source-20261211]
+    branches: [qa/server2-466-postrelease-20261212]
     paths: ['.github/workflows/lead2-like-active-source.yml']
 permissions:
   contents: read
 jobs:
   trace:
+    if: github.run_attempt == 1 && github.event.created == false && github.event.forced == false && github.event.head_commit.message == 'qa: single post-466 incident observation'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -21,8 +22,8 @@ jobs:
               const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/',token=process.env.CLOUDFLARE_API_TOKEN;
               if(!token)throw Error('AUTH_HOLD');
               async function call(p,body,missing=false){const r=await fetch(root+p,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(r.status===404&&missing)return null;if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json()}
-              const prod='soridraw-explore-api',pid='aa4468a9-c7e2-42bd-b557-c7864f71ad62',shared='soridraw-explore-preview',sid='8e3295fe-a71d-4896-b1ae-d19d329da232';
-              async function active(n,id){const a=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
+              const prod='soridraw-explore-api',pid='533084d3-3e9b-43ad-a448-95946bf3e984',shared='soridraw-explore-preview',sid='ee109820-06bd-4555-a0ac-e5ff73cdb83c';
+              async function active(n,id){const d=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0],a=d?.versions,expected=n===prod?'1024d81f-275e-4b96-923b-289e095981e3':'cdbce989-7f0d-43c8-99a3-c0c892867d16';if(d?.id!==expected||a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
               await active(prod,pid);await active(shared,sid);
               const pm=(await call('workers/scripts/'+prod+'/versions/'+pid))?.result?.resources?.bindings||[];
               const sm=(await call('workers/scripts/'+shared+'/versions/'+sid))?.result?.resources?.bindings||[];

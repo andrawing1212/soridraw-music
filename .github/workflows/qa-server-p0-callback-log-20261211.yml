@@ -1,4 +1,4 @@
-name: P0 APP418 public projection stale CAS protection
+name: P0 isolated 466 exact incident count shape
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -27,16 +27,16 @@ jobs:
         run: |
           set -eu
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C qa-source rev-parse HEAD:qa/server-app418-projection-cas-freshness.mjs)" = 5d587af8f3b6930edb44957c30f5f5ba05e72fa7
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-app418-projection-cas-freshness.mjs)" = 59a475183d11a11c06ce1387e153ffed1ac837d9
+          test "$(git -C qa-source rev-parse HEAD:qa/server-466-canonical-writer-count-authority.mjs)" = ec951d11ef51404b3011836b14443638be8d18c0
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-466-incident-isolated.mjs)" = 63b702d9839b0b1d627bf3879713e0f04a0532eb
           umask 077
           set +e
-          node qa-source/qa/verify-server-app418-projection-cas-freshness.mjs >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
+          node qa-source/qa/verify-server-466-incident-isolated.mjs >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
           result=$?
           set -e
-          grep -E '^(APP418_CAS_SHAPE|APP418_CAS_COMPOSITION|APP418_STALE_MAP_OVERWRITE_REPRODUCED|APP418_COLLISION_HOLD_FRESH_MAP_NOOP_PASS|APP418_NORMAL_CAS_COST_UNCHANGED_PASS|APP418_NOOP_CAS_COST_UNCHANGED_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
+          grep -E '^(CURATED_AUTHORITY_COMPOSITION|CURATED_AUTHORITY_METRICS|INCIDENT_MISSING_TOP_NESTED_ZERO_REPAIRED_PASS|INCIDENT_SECOND_RECONCILE_NO_EXTRA_WRITE_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
           if [ "$result" -ne 0 ]; then
-            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-app418-projection-cas-freshness|server-app418-projection-cas-freshness)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
+            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-466-incident-isolated|server-app418-projection-cas-freshness)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
           fi
           rm -f "$RUNNER_TEMP/fence.log" "$RUNNER_TEMP/fence.err"
           exit "$result"

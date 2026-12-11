@@ -17,11 +17,11 @@ const once=(s,re,replacement,code)=>{
  need([...s.matchAll(new RegExp(re.source,'g'))].length===1,code);
  return s.replace(re,replacement);
 };
-export function patchCuratedWriterAuthority466(bytes,{environment='preview'}={}){
+export function patchCuratedWriterAuthority466(bytes,{environment='preview',combinePreview=true}={}){
  const base=hash(bytes),original=Buffer.from(bytes).toString('utf8');
  need((environment==='preview'&&base==='0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f')||
       (environment==='production'&&base==='1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'),'466_AUTH_CORE_HOLD');
- const combined=environment==='preview'?patchCombinedPublicLike448(bytes):null;
+ const combined=environment==='preview'&&combinePreview?patchCombinedPublicLike448(bytes):null;
  if(combined)need(combined.hash==='8888035f64f00cf9e2f27d8732c4a179c08fd6b1752a153f12610ab3bc686ce3','466_AUTH_COMBINED_HOLD');
  let s=combined?combined.bytes.toString('utf8'):original;
  const read=extract(s,'readCanonicalCurated466'),matches=extract(s,'matchesCanonicalCurated466'),build=extract(s,'buildSnapshot466'),reconcile=extract(s,'reconcileCuratedShared466');

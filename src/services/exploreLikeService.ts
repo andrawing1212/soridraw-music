@@ -1,5 +1,5 @@
 import { rememberExploreViewerGenres } from './exploreCreatorProfileCache';
-import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
+import { EXPLORE_API_BASE, COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448 } from '../config/exploreEnvironment';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { onValue, ref as databaseRef, set as setRealtimeValue, type Unsubscribe } from 'firebase/database';
 import { auth, getFirebaseAppCheckToken, realtimeDb } from '../firebase';
@@ -1794,7 +1794,9 @@ flushPendingLikes = async (user: User): Promise<void> => {
       // screens through one bounded global invalidation signal. It carries no
       // personal heart and no trusted count. Other accounts wait for the
       // changed-track shared R2 card and then paint its settled public count.
-      if (acceptedForSignal127.length) {
+      // 448: the existing server publishes only after shared projection.
+      // Do not let a client W1 invalidation overwrite its settled signal.
+      if (acceptedForSignal127.length && !COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448) {
         try {
           await publishExplorePublicLikeInvalidation192(
             uid,

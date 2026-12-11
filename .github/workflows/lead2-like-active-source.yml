@@ -1,4 +1,4 @@
-name: LEAD2 P0 public like current window source read-only
+name: LEAD2 P0 current like intake and publication evidence
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,33 +10,62 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Exact shared immutable cadence and public config only
+      - name: Bounded existing Worker observability read only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          node --input-type=module <<'JS'
-          import {createHash} from 'node:crypto';
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
-          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('EXISTING_CREDENTIAL_UNAVAILABLE');
-          async function get(path){const r=await fetch(root+path,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
-          const name='soridraw-explore-preview',id='8e3295fe-a71d-4896-b1ae-d19d329da232';
-          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD');}
-          await active();
-          const v=await get('workers/'+name+'/versions/'+id+'?include=modules');
-          const mods=v?.modules||[];const bytes=Buffer.from(mods.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64');
-          const hash=createHash('sha256').update(bytes).digest('hex');
-          if(mods.length!==16||hash!=='0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f')throw Error('EXACT_CORE_HOLD');
-          const core=bytes.toString('utf8');
-          const start=core.indexOf('async function joinPublicLikeChangedTracks416Inner('),end=core.indexOf('\nasync function ',start+1);
-          if(start<0||end<=start||end-start>12000)throw Error('JOIN_BOUNDARY_HOLD');
-          const body=core.slice(start,end);
-          const checks={compiled448:/\bCOMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448\s*=\s*true\b/.test(core),freshFullInterval:/deadlineAtMs\s*:\s*eventAtMs\s*\+\s*Number\(fallbackMinutes\)\s*\*\s*(?:60_?000|6e4|6E4)\b/.test(body),realServerEvent:/openedAtMs\s*:\s*eventAtMs/.test(body),lateGuard:/eventAtMs\s*>=\s*window\.deadlineAtMs/.test(body),configSource:core.includes('https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Candidate')};
-          console.log('EXACT_ACTIVE_CADENCE',JSON.stringify({hash,moduleCount:mods.length,...checks}));
-          const c=await fetch('https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Candidate',{method:'GET',headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(30000)});
-          const j=await c.json().catch(()=>null),minutes=j?.data?.publicMinutes,version=j?.data?.version;
-          if(!c.ok||j?.ok!==true||![1,3,5,10,20].includes(minutes)||!Number.isSafeInteger(version)||version<0)throw Error('CONFIG_RESULT_HOLD');
-          await active();
-          console.log('PUBLIC_CONFIG_READ',JSON.stringify({minutes,version,observedAt:new Date().toISOString()}));
-          if(!Object.values(checks).every(Boolean))throw Error('CADENCE_SOURCE_HOLD');
-          console.log('READ_ONLY_COMPLETE; immutable source predicates and one public config GET; no D1/R2/RTDB mutations or app actions');
-          JS
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,datetime,re,collections
+          token=os.environ.get('CLOUDFLARE_API_TOKEN','')
+          if len(token)<24: raise SystemExit('CF_AUTH_HOLD')
+          begin=int(datetime.datetime.fromisoformat('2026-12-11T16:10:00+00:00').timestamp()*1000)
+          finish=int(datetime.datetime.fromisoformat('2026-12-11T16:25:00+00:00').timestamp()*1000)
+          endpoint='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/observability/telemetry/query'
+          hold=0
+          for service in ['soridraw-explore-api','soridraw-explore-preview']:
+              for lo in range(begin,finish,300000):
+                  hi=min(lo+300000,finish)
+                  filters=[{'key':'$metadata.service','operation':'eq','type':'string','value':service}]
+                  body={'queryId':'lead2-like-publication-20261212','timeframe':{'from':lo,'to':hi},'view':'events','limit':100,'dry':False,'parameters':{'datasets':['cloudflare-workers'],'filters':filters,'filterCombination':'and'}}
+                  try:
+                      req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
+                      with urllib.request.urlopen(req,timeout=30) as resp:j=json.load(resp)
+                      ev=(j.get('result') or {}).get('events') or {}
+                      rows=ev.get('events')
+                      if j.get('success') is not True or not isinstance(rows,list):raise ValueError()
+                      counts=collections.Counter()
+                      for row in rows:
+                          meta=row.get('$metadata') or {}; workers=row.get('$workers') or {};event=workers.get('event') or {}
+                          request=event.get('request') or {}
+                          trigger=' '.join(str(x or '') for x in [meta.get('trigger'),meta.get('message'),request.get('url'),request.get('method'),workers.get('eventType')])
+                          status=meta.get('statusCode') or (event.get('response') or {}).get('status')
+                          status=str(status) if type(status) is int and 100<=status<=599 else 'unknown'
+                          for label,pattern in [('batch',r'/v1/me/likes/batch(?:[? /]|$)'),('schedule',r'/schedule(?:[? /]|$)'),('public_release',r'/public-release(?:[? /]|$)'),('alarm',r'\balarm\b'),('exception',r'\b(exception|error|exceeded)\b')]:
+                              if re.search(pattern,trigger,re.I):counts[label+':'+status]+=1
+                      print('CF_WINDOW',service,lo,hi,'returned=',len(rows),'capped=',len(rows)>=100,'classified=',dict(counts))
+                  except Exception as e:
+                      hold+=1;print('CF_QUERY_HOLD',service,lo,e.code if isinstance(e,urllib.error.HTTPError) else 'schema_or_transport')
+          print('CF_READ_ONLY_COMPLETE heldWindows=',hold,'event evidence only; no storage or runtime mutation')
+          if hold:raise SystemExit(1)
+          PY
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        if: always()
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+        if: always()
+      - name: Read bounded publisher request status since last known publication
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,collections
+          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="2026-12-11T10:08:00Z" AND timestamp<="2026-12-11T16:25:00Z" AND (resource.labels.service_name="publiclikerelease416candidate" OR resource.labels.service_name="publiclikewindowconfig448candidate")'
+          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=500','--format=json(resource.labels.service_name,httpRequest.status,httpRequest.requestMethod,timestamp)'],capture_output=True,text=True)
+          if p.returncode:raise SystemExit('LOG_READ_HOLD')
+          rows=json.loads(p.stdout)
+          for n in ['publiclikerelease416candidate','publiclikewindowconfig448candidate']:
+              hits=[x for x in rows if x.get('resource',{}).get('labels',{}).get('service_name')==n]
+              counts=collections.Counter((str(x.get('httpRequest',{}).get('requestMethod','unknown')),str(x.get('httpRequest',{}).get('status','unknown'))) for x in hits)
+              print('CALLBACK_STATUS',n,'counts=',[(m,s,c) for (m,s),c in sorted(counts.items())],'first=',min((x.get('timestamp','') for x in hits),default='none'),'last=',max((x.get('timestamp','') for x in hits),default='none'))
+          print('LOG_READ_COMPLETE returned=',len(rows),'capped=',len(rows)>=500,'no raw payloads')
+          PY

@@ -1,4 +1,4 @@
-name: P0 exact candidate trace verification (isolated)
+name: P0 registration release and rollback orchestration (isolated)
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -19,35 +19,46 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Verify exact request and candidate trace rejection gates without provider credentials
+      - name: New release orchestration only; no provider credentials or cloud calls
         run: |
           set -eu
           node --check qa/owner-follow-p0-registration-release.mjs
+          node --check qa/owner-follow-p0-registration-runner.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import {buildRegistrationProbeRequest,verifyRegistrationProbe,prepare,stageRegistration} from './qa/owner-follow-p0-registration-release.mjs';
+          import {executeRegistrationTraffic,registrationTraffic,buildRegistrationProbeRequest} from './qa/owner-follow-p0-registration-release.mjs';
+          import {invokeRegistrationProbe} from './qa/owner-follow-p0-registration-runner.mjs';
           import {ORIGINAL_VERSION} from './qa/owner-follow-p0-replay-registration.mjs';
-          assert.equal(typeof prepare,'function');
-          assert.equal(typeof stageRegistration,'function');
-          const v='12345678-1234-1234-1234-123456789012',trace='p0-registration-123-1-'+ 'a'.repeat(32);
-          const req=buildRegistrationProbeRequest(v,trace);
-          assert.equal(req.method,'GET');assert.equal(req.body,null);
-          assert.equal(req.url,'https://internal.invalid/owner-follow/replay557-internal');
-          assert.equal(req.headers.get('Cloudflare-Workers-Version-Overrides'),'soridraw-explore-preview="'+v+'"');
-          assert.equal(req.headers.get('X-Soridraw-P0-Trace'),trace);
-          assert.equal([...req.headers].length,2);
-          const row={scriptName:'soridraw-explore-preview',scriptVersion:{id:v},outcome:'ok',exceptions:[],event:{request:{method:'GET',url:req.url,headers:{'X-Soridraw-P0-Trace':trace}},response:{status:405}}};
-          assert.equal(verifyRegistrationProbe(v,trace,405,[row]).version,v);
-          const reject=(rows,status=405)=>assert.throws(()=>verifyRegistrationProbe(v,trace,status,rows));
-          reject([{...row,scriptVersion:{id:ORIGINAL_VERSION}}]);
-          reject([{...row,scriptVersion:undefined}]);
-          reject([{...row,scriptName:'wrong'}]);
-          reject([{...row,outcome:'exception'}]);
-          reject([{...row,exceptions:[{name:'Error'}]}]);
-          reject([row,row]);reject([]);reject([row],500);
-          reject([{...row,event:{...row.event,response:{status:503}}}]);
-          reject([{...row,event:{...row.event,request:{...row.event.request,headers:{'X-Soridraw-P0-Trace':'different'}}}}]);
-          assert.throws(()=>buildRegistrationProbeRequest(ORIGINAL_VERSION,trace));
-          assert.throws(()=>buildRegistrationProbeRequest(v,'bad-trace'));
-          console.log('REGISTRATION_REQUEST_AND_TRACE_GATES_PASS; synthetic only; no cloud calls');
+          assert.equal(typeof invokeRegistrationProbe,'function');
+          assert(!process.env.CLOUDFLARE_API_TOKEN);
+          const candidate='12345678-1234-1234-1234-123456789012',trace='p0-registration-123-1-'+ 'a'.repeat(32);
+          const s=registrationTraffic(candidate),req=buildRegistrationProbeRequest(candidate,trace);
+          const good={httpStatus:405,rows:[{scriptName:'soridraw-explore-preview',scriptVersion:{id:candidate},outcome:'ok',exceptions:[],event:{request:{method:'GET',url:req.url,headers:{'X-Soridraw-P0-Trace':trace}},response:{status:405}}}]};
+          async function scenario(mode){
+            let live={id:'original',versions:s.base},count=0,calls=0,reads=0,verified=[];
+            const port={
+              async read(){if(mode==='read-error'&&count===1&&reads++===0)throw Error('temporary GET failure');return structuredClone(live)},
+              async deploy(versions){
+                count++;live={id:'d'+count,versions:structuredClone(versions)};
+                if(mode==='lost-ack'&&count===1)throw Error('lost ack');
+                if(mode==='lost-promotion-ack'&&count===2)throw Error('lost promotion ack');
+                if(mode==='unresolved'&&count===1){live={id:'original',versions:s.base};throw Error('unknown outcome')}
+                return {id:live.id}
+              },
+              async verify(d,v){verified.push(v);assert.deepEqual(d,live);if(mode==='post-promote-fail'&&v===candidate)throw Error('verify failed')}
+            };
+            const probe=async()=>{calls++;if(mode==='wrong-version')return {httpStatus:405,rows:[{...good.rows[0],scriptVersion:{id:ORIGINAL_VERSION}}]};if(mode==='throw-probe')throw Error('timeout');if(mode==='concurrent'){live={id:'foreign',versions:s.base};throw Error('concurrent')}return good};
+            let result,error;try{result=await executeRegistrationTraffic(port,{candidate,initial:{id:'original',versions:s.base},trace,probe,wait:async()=>{},attempts:3})}catch(e){error=e.message}
+            return {live,count,calls,verified,result,error}
+          }
+          for(const mode of ['normal','lost-ack','lost-promotion-ack','read-error']){
+            const x=await scenario(mode);assert.equal(x.result?.version,candidate);assert.deepEqual(x.live.versions,s.full);assert.equal(x.count,2);assert.equal(x.calls,1);
+          }
+          for(const mode of ['wrong-version','throw-probe']){
+            const x=await scenario(mode);assert.equal(x.error,'REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM');assert.deepEqual(x.live.versions,s.base);assert.equal(x.count,2);assert.equal(x.calls,1);
+          }
+          const p=await scenario('post-promote-fail');assert.equal(p.error,'REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM');assert.deepEqual(p.live.versions,s.base);assert.equal(p.count,3);
+          const c=await scenario('concurrent');assert.equal(c.error,'REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED');assert.equal(c.count,1);assert.equal(c.live.id,'foreign');
+          const u=await scenario('unresolved');assert.equal(u.error,'REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED');assert.equal(u.count,1);assert.equal(u.calls,0);
+          console.log('REGISTRATION_RELEASE_RESTORE_9_OF_9_PASS; synthetic only');
           JS

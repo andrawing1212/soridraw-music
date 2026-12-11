@@ -1,4 +1,4 @@
-name: P0 native remote development private service comparison
+name: P0 existing Owner default ingress exposure boundary
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -8,57 +8,29 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - name: One bounded native remote dev session; no deployed Worker or route
+      - name: Read exact existing Owner Worker exposure metadata only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
-          WRANGLER_SEND_METRICS: 'false'
-          CI: 'true'
         run: |
-          set -eu
-          umask 077
-          dir=$(mktemp -d)
-          cd "$dir"
-          pid=""
-          cleanup() { if [ -n "$pid" ]; then kill -INT "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; cd /; rm -rf "$dir"; }
-          trap cleanup EXIT
-          npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
-          cat >wrangler.json <<'JSON'
-          {"name":"p0-private-route-preflight-dev-only","main":"probe.mjs","compatibility_date":"2026-09-01","workers_dev":false,"preview_urls":false,"services":[{"binding":"REPLAY","service":"soridraw-explore-preview","entrypoint":"OwnerFollowReplayEntrypoint607"},{"binding":"OWNER","service":"soridraw-owner-follow-preview-candidate"}]}
-          JSON
-          cat >probe.mjs <<'JS'
-          const classify=async(binding,kind)=>{
-            try{
-              const path=kind==='owner'?'/internal/p0-readonly-nonexistent':'/owner-follow/replay557-internal';
-              const r=await binding.fetch(new Request('https://internal.invalid'+path,{method:'GET'}));
-              let j;try{j=await r.json()}catch{}
-              return {http:r.status,result:kind==='owner'&&r.status===404?'DEFAULT_OWNER_REJECTED_AS_EXPECTED':kind==='replay'&&r.status===405&&j?.ok===false?'NAMED_REPLAY_ROUTE_REACHABLE':r.status===503?'ENTRYPOINT_DISABLED_OR_UNAVAILABLE':'UNCLASSIFIED'};
-            }catch(e){return {result:'TRANSPORT_EXCEPTION',internal:/internal error/i.test(String(e?.message||''))}}
-          };
-          export default {async fetch(req,env){
-            const path=new URL(req.url).pathname;
-            if(req.method!=='GET')return new Response('',{status:405});
-            if(path==='/ready')return new Response('ready');
-            if(path!=='/preflight')return new Response('',{status:404});
-            // No application auth, ticket, UID, body or valid mutation.
-            return Response.json({owner:await classify(env.OWNER,'owner'),replay:await classify(env.REPLAY,'replay')});
-          }};
+          node --input-type=module <<'JS'
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45',name='soridraw-owner-follow-preview-candidate',base='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token)throw Error('AUTH_MISSING');
+          async function get(path){const r=await fetch(base+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json().catch(()=>null);return {http:r.status,ok:j?.success===true,result:j?.result,pages:j?.result_info};}
+          const sub=await get('scripts/'+name+'/subdomain');
+          console.log('OWNER_SUBDOMAIN',JSON.stringify({http:sub.http,enabled:sub.result?.enabled??null,previewsEnabled:sub.result?.previews_enabled??null}));
+          const direct=await get('workers/'+encodeURIComponent(name));
+          let w=direct.ok?direct.result:null;
+          if(!w){const all=await get('workers?name='+encodeURIComponent(name)+'&per_page=100');const rows=Array.isArray(all.result)?all.result:[];w=rows.find(x=>x?.name===name)||null;console.log('OWNER_METADATA_LOOKUP',JSON.stringify({http:all.http,match:!!w}));}
+          else console.log('OWNER_METADATA_LOOKUP',JSON.stringify({http:direct.http,match:w?.name===name}));
+          if(w?.name!==name){console.log('PRIVATE_EXPOSURE_UNPROVEN');process.exit(0);}
+          const keys=Object.keys(w);
+          const references=w.references||{};
+          const domains=Array.isArray(w.domains)?w.domains:Array.isArray(w.custom_domains)?w.custom_domains:null;
+          const routes=Array.isArray(w.routes)?w.routes:null;
+          const previews=Array.isArray(w.previews)?w.previews:null;
+          console.log('OWNER_EXPOSURE_FIELDS',JSON.stringify({keys,referenceKeys:Object.keys(references),domains:domains?.length??null,routes:routes?.length??null,previews:previews?.length??null,subEnabled:w.subdomain?.enabled??null,subPreviews:w.subdomain?.previews_enabled??null,referenceRoutes:Array.isArray(references.routes)?references.routes.length:null,referenceDomains:Array.isArray(references.custom_domains)?references.custom_domains.length:null}));
+          console.log('READ_ONLY_COMPLETE; no route, DNS, Worker or data changes');
           JS
-          # Official ephemeral remote development, not deploy/upload/version/route commands.
-          ./node_modules/.bin/wrangler dev --remote --ip 127.0.0.1 --port 8877 >dev.log 2>&1 &
-          pid=$!
-          ready=0
-          for i in $(seq 1 35); do
-            if curl -fsS --max-time 1 http://127.0.0.1:8877/ready 2>/dev/null | grep -qx ready; then ready=1; break; fi
-            if ! kill -0 "$pid" 2>/dev/null; then break; fi
-            sleep 1
-          done
-          if [ "$ready" = 1 ]; then
-            curl -fsS --max-time 25 http://127.0.0.1:8877/preflight >result.json || true
-            node -e 'try{const j=JSON.parse(require("fs").readFileSync("result.json"));const allowed=["DEFAULT_OWNER_REJECTED_AS_EXPECTED","NAMED_REPLAY_ROUTE_REACHABLE","ENTRYPOINT_DISABLED_OR_UNAVAILABLE","UNCLASSIFIED","TRANSPORT_EXCEPTION"]; const f=x=>({result:allowed.includes(x?.result)?x.result:"OTHER",http:Number.isInteger(x?.http)?x.http:null,internal:x?.internal===true});console.log("NATIVE_REMOTE_RESULT",JSON.stringify({owner:f(j.owner),replay:f(j.replay)}))}catch{console.log("NATIVE_REMOTE_RESULT_HOLD")}'
-          else
-            echo 'NATIVE_REMOTE_START_HOLD'
-          fi
-          node -e 'const s=require("fs").readFileSync("dev.log","utf8");console.log("NATIVE_REMOTE_FLAGS",JSON.stringify({auth:/unauthoriz|authentication|forbidden|permission|10000|10001/i.test(s),preview:/preview.*(error|fail|unavailable)|remote.*not supported/i.test(s),entrypoint:/entrypoint.*(missing|not found|does not exist|not export)|no such entrypoint/i.test(s),internal:/internal error|1101|1102/i.test(s),subdomain:/subdomain.*(required|register|not found)/i.test(s)}))'

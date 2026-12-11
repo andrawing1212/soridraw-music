@@ -1,62 +1,64 @@
-name: P0 missing replay export minimal registration QA
+name: P0 registration exact release preparation and new import evaluation
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
     paths: ['.github/workflows/owner-p0-private-route-preflight.yml']
 permissions:
   contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
 jobs:
-  registration:
+  prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Link exact active module graph with added private export only
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Exact release preflight using existing credential (GET only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
+          set -eu
+          umask 077
+          export P0_MODULE_EVAL_INPUT="$RUNNER_TEMP/p0-registration-modules.json"
+          node qa/owner-follow-p0-registration-release.mjs --prepare-only
+      - name: Evaluate newly reachable imports with no provider credential or bindings
+        run: |
+          set -eu
+          export P0_MODULE_EVAL_INPUT="$RUNNER_TEMP/p0-registration-modules.json"
           node --experimental-vm-modules --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import vm from 'node:vm';
           import path from 'node:path';
-          import {buildReplayRegistration,ORIGINAL_VERSION,ORIGINAL_MAIN,REPLAY_MODULE,REPLAY_EXPORT,sha} from './qa/owner-follow-p0-replay-registration.mjs';
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
-          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_MISSING');
-          const n='soridraw-explore-preview';
-          async function get(p){const r=await fetch(root+p,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
-          const active=async()=>{const a=(await get('scripts/'+n+'/deployments?per_page=1'))?.deployments?.[0]?.versions||[];assert.equal(a.length,1);assert.equal(a[0].version_id,ORIGINAL_VERSION);assert.equal(Number(a[0].percentage),100)};
-          await active();
-          const v=await get('workers/'+n+'/versions/'+ORIGINAL_VERSION+'?include=modules');
-          const m=await get('scripts/'+n+'/versions/'+ORIGINAL_VERSION);
-          const raw=m.resources?.script?.named_handlers;
-          assert.ok(Array.isArray(raw));
-          const registeredHandlers=raw.map(x=>typeof x==='string'?x:x?.name||x?.entrypoint).filter(Boolean);
-          assert.equal(registeredHandlers.length,raw.length,'handler format unknown');
-          const modules=new Map(v.modules.map(x=>[x.name,Buffer.from(x.content_base64||'','base64').toString('utf8')]));
-          assert.equal(modules.size,v.modules.length);
-          const candidate=buildReplayRegistration({version:v.id,main:v.main_module,modules,registeredHandlers});
-          const context=vm.createContext({});
-          const nodes=new Map([...candidate.modules].map(([name,s])=>[name,new vm.SourceTextModule(s,{context,identifier:name})]));
-          // Link only; do not evaluate any deployed code or invoke business handlers.
-          // Known platform primitives are stubs, no runtime or user data calls.
-          const platform=new vm.SyntheticModule(['WorkerEntrypoint','DurableObject','WorkflowEntrypoint','env','ctx','waitUntil'],function(){for(const k of ['WorkerEntrypoint','DurableObject','WorkflowEntrypoint'])this.setExport(k,class{});for(const k of ['env','ctx','waitUntil'])this.setExport(k,undefined)},{context,identifier:'cloudflare:workers'});
+          import {readFileSync} from 'node:fs';
+          assert(!process.env.CLOUDFLARE_API_TOKEN);
+          const input=JSON.parse(readFileSync(process.env.P0_MODULE_EVAL_INPUT,'utf8'));
+          let io=0;
+          const forbidden=()=>{io++;throw Error('TOP_LEVEL_IO_FORBIDDEN')};
+          const ctx=vm.createContext({URL,URLSearchParams,TextEncoder,TextDecoder,Headers,Request,Response,crypto:globalThis.crypto,atob,btoa,fetch:forbidden,setTimeout:forbidden,setInterval:forbidden,console:{log(){},warn(){},error(){}}},{codeGeneration:{strings:false,wasm:false}});
+          const nodes=new Map(input.modules.map(m=>[m.name,new vm.SourceTextModule(m.source,{context:ctx,identifier:m.name})]));
+          class WorkerEntrypoint{constructor(context,env){this.ctx=context;this.env=env}}
+          const platform=new vm.SyntheticModule(['WorkerEntrypoint','DurableObject','WorkflowEntrypoint','env','ctx','waitUntil'],function(){this.setExport('WorkerEntrypoint',WorkerEntrypoint);for(const k of ['DurableObject','WorkflowEntrypoint'])this.setExport(k,class{});for(const k of ['env','ctx','waitUntil'])this.setExport(k,undefined)},{context:ctx,identifier:'cloudflare:workers'});
           const linker=async(spec,ref)=>{
             if(spec==='cloudflare:workers')return platform;
             if(!spec.startsWith('.'))throw Error('UNRECOGNIZED_EXTERNAL_IMPORT');
-            const p=path.posix.normalize(path.posix.join(path.posix.dirname(ref.identifier),spec));
-            const target=nodes.get(p);if(!target)throw Error('UNRESOLVED_MODULE');return target;
+            const target=nodes.get(path.posix.normalize(path.posix.join(path.posix.dirname(ref.identifier),spec)));
+            if(!target)throw Error('UNRESOLVED_MODULE');
+            return target;
           };
-          const entry=nodes.get(candidate.main);await entry.link(linker);
-          const original=nodes.get(ORIGINAL_MAIN);
-          const oldNames=Reflect.ownKeys(original.namespace).filter(x=>typeof x==='string').sort();
-          const newNames=Reflect.ownKeys(entry.namespace).filter(x=>typeof x==='string').sort();
-          assert.ok(oldNames.includes('default'));assert.ok(!oldNames.includes(REPLAY_EXPORT));
-          assert.deepEqual(newNames,[...oldNames,REPLAY_EXPORT].sort());
-          assert.ok(oldNames.includes('ExploreLikeBatchScheduler103'),'existing scheduler export');
-          assert.equal(sha(candidate.modules.get(REPLAY_MODULE)),sha(modules.get(REPLAY_MODULE)));
-          console.log('REPLAY_REGISTRATION_SOURCE_PASS',JSON.stringify({originalMain:v.main_module,candidateMain:candidate.main,originalExports:oldNames,addedExport:REPLAY_EXPORT,allOriginalModulesIdentical:true,originalModuleCount:modules.size,candidateModuleCount:candidate.modules.size,replayModuleSHA256:sha(modules.get(REPLAY_MODULE)),newMainSHA256:sha(candidate.entry),graphLinked:true,evaluated:false}));
-          await active();
-          console.log('NO_RUNTIME_DEPLOY_OR_DATA_WRITES');
+          const original=nodes.get('preview-entry.mjs');await original.link(linker);await original.evaluate({timeout:5000});
+          const old=original.namespace.default,scheduler=original.namespace.ExploreLikeBatchScheduler103,auth=original.namespace.validateExploreAuth307;
+          const entry=nodes.get(input.main);await entry.link(linker);await entry.evaluate({timeout:5000});
+          assert.equal(entry.namespace.default,old);assert.equal(entry.namespace.ExploreLikeBatchScheduler103,scheduler);assert.equal(entry.namespace.validateExploreAuth307,auth);
+          assert.equal(typeof entry.namespace.OwnerFollowReplayEntrypoint607,'function');
+          assert.equal(io,0);
+          console.log('NEW_IMPORT_EVALUATION_PASS original default/scheduler/auth identity preserved; new class evaluated; no top-level I/O; no handler invocation');
           JS
+      - name: Remove ephemeral source input
+        if: always()
+        run: rm -f "$RUNNER_TEMP/p0-registration-modules.json"

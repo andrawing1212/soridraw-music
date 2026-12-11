@@ -1,4 +1,4 @@
-name: P0 isolated 466 exact incident count shape
+name: P0 changed-ID curated post-confirm and apply checkpoint
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -27,16 +27,16 @@ jobs:
         run: |
           set -eu
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C qa-source rev-parse HEAD:qa/server-466-canonical-writer-count-authority.mjs)" = ec951d11ef51404b3011836b14443638be8d18c0
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-466-incident-isolated.mjs)" = 63b702d9839b0b1d627bf3879713e0f04a0532eb
+          test "$(git -C qa-source rev-parse HEAD:qa/server-448-curated-postconfirm-composition.mjs)" = d1f66d321843634eefef504d0b6a5fa701dd066c
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-curated-postconfirm.mjs)" = 1013af7ddc0669736ef1b07e64b3f35486487b1a
           umask 077
           set +e
-          node qa-source/qa/verify-server-466-incident-isolated.mjs >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
+          node --experimental-strip-types qa-source/qa/verify-server-448-curated-postconfirm.mjs qa-source >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
           result=$?
           set -e
-          grep -E '^(CURATED_AUTHORITY_COMPOSITION|CURATED_AUTHORITY_METRICS|INCIDENT_MISSING_TOP_NESTED_ZERO_REPAIRED_PASS|INCIDENT_SECOND_RECONCILE_NO_EXTRA_WRITE_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
+          grep -E '^(COMBINED_CURATED_RETRY_COMPOSITION|POSTCONFIRM_DRIFT_BLOCKS_CALLBACK_FRESH_RETRY_PASS|APPLIED_RECEIPT_PRE_CALLBACK_RETRY_PRESERVES_NEWER_COUNT_PASS|POSTCONFIRM_OFF_UNMATCHED_ZERO_READ_PASS|APPLIED_RECEIPT_PLAN_DRIFT_HOLD_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
           if [ "$result" -ne 0 ]; then
-            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-466-incident-isolated|server-app418-projection-cas-freshness)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
+            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-448-curated-postconfirm|server-app418-projection-cas-freshness)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
           fi
           rm -f "$RUNNER_TEMP/fence.log" "$RUNNER_TEMP/fence.err"
           exit "$result"

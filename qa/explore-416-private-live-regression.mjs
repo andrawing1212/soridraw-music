@@ -122,6 +122,9 @@ B.logout();await click(A,'z',false,1);same(B.helper.readExploreLikeIntent416('u'
 same(membership(C,'z'),false);same(publicWrites.length,0);
 assert.ok(privateWrites.every(r=>r.path==='userSync/u/exploreLikeIntent416'));
 assert.ok(post.every(r=>r.mutations.length===1));
+// Finish the previous logout test's explicitly queued z unlike before
+// counting the independent delta account's canonical requests.
+await advance(30000);
 // Independent REVIEW: A like -> B unlike -> B like, while A retires unsent.
 const D=device('D','delta'),E=device('E','delta');
 let n=post.length;

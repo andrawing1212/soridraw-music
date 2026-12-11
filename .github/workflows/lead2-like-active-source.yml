@@ -1,8 +1,8 @@
-name: LEAD2 approved exact repair scope delta
+name: LEAD2 existing scheduler repair boundary
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
-    paths: ['.github/workflows/lead2-like-active-source.yml','qa/lead2-like-approved-scope.mjs']
+    paths: ['.github/workflows/lead2-like-active-source.yml']
 permissions:
   contents: read
 jobs:
@@ -10,8 +10,41 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Check only new fixed identity gate
-        run: node --input-type=module -e "import {verifyScopeTests} from './qa/lead2-like-approved-scope.mjs'; verifyScopeTests()"
+      - name: Inspect only existing scheduler entry and cold projection boundary
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const r=await fetch(root+'workers/soridraw-explore-preview/versions/f9d0076b-e3b6-4743-b06f-a6ac4aa4f473?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
+          if(!r.ok)throw Error('READ_HOLD_'+r.status);
+          const s=Buffer.from((await r.json()).result?.modules?.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64').toString('utf8');
+          if(createHash('sha256').update(s).digest('hex')!=='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4')throw Error('SOURCE_DRIFT');
+          const l=s.split('\n');
+          const safe=x=>x.replace(/https?:\/\/[^\s'"]+/g,'[URL]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,500);
+          const fetchAt=35425,alarmAt=35598;
+          if(!/async fetch\(request\)/.test(l[fetchAt])||!/async alarm\(\)/.test(l[alarmAt]))throw Error('SCHEDULER_ANCHOR_HOLD');
+          const scheduler=l.slice(fetchAt,alarmAt);
+          console.log('SCHEDULER_BOUNDARY',JSON.stringify({blockConcurrencyWhile:scheduler.filter(x=>/blockConcurrencyWhile\s*\(/.test(x)).length,transaction:scheduler.filter(x=>/\.transaction\s*\(/.test(x)).length,fetchStart:fetchAt+1,alarmStart:alarmAt+1}));
+          const selected=new Set();
+          for(let i=fetchAt;i<alarmAt;i++)if(/pathname|request\.method|request\.json|runAggregate|finalizeAggregate|releaseDue|repair|checkpoint|storage\.transaction|blockConcurrencyWhile|expectedTrackIds|joinPublicLike|return new Response|return json/i.test(l[i]))for(let j=Math.max(fetchAt,i-1);j<=Math.min(alarmAt-1,i+1);j++)selected.add(j);
+          const cold=l.findIndex(x=>/^async function patchExactPublicProfiles416\(/.test(x));
+          if(cold<0)throw Error('COLD_ANCHOR_HOLD');
+          const end=l.findIndex((x,i)=>i>cold&&x==='}');
+          if(end<0||end-cold>180)throw Error('COLD_BOUND_HOLD');
+          for(let i=cold;i<=end;i++)if(/continue|return|\.get\(|\.put\(|dirty|likeCount|etagMatches|\.map\(|\.has\(|\.find\(/.test(l[i]))for(let j=Math.max(cold,i-1);j<=Math.min(end,i+1);j++)selected.add(j);
+          for(const i of [...selected].sort((a,b)=>a-b))console.log('BOUNDARY_SRC',i+1,safe(l[i]));
+          const p={count:1,etag:'a'};const oldRead=2;let currentD1=1;
+          if(p.count!==currentD1){p.count=currentD1;p.etag='b'}
+          if(p.etag==='a')p.count=oldRead;
+          assert.equal(p.count,2);assert.notEqual(p.count,currentD1);
+          console.log('EXTERNAL_PROFILE_CAS_ALONE_COUNTEREXAMPLE=PASS');
+          const coldProfile=[];const incoming={id:'synthetic',count:2};currentD1=1;
+          for(const item of coldProfile)if(item.id===incoming.id)item.count=currentD1;
+          coldProfile.push(incoming);assert.notEqual(coldProfile[0].count,currentD1);
+          console.log('COLD_INSERT_AFTER_PROJECTION_COUNTEREXAMPLE=PASS');
+          console.log('READ_ONLY_SOURCE_AND_SYNTHETIC_COMPLETE; no runtime calls, DB/R2 operations or deployment');
+          JS

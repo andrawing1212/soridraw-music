@@ -871,6 +871,16 @@ const repaintPrivateLike416 = (uid: string, trackId: string, observed: {
           ? computeExploreLikeAction127(observed.liked, effective, observed.optimisticLikeCount).likeCount
           : undefined
   );
+  if (observed.status === 'accepted' && !hint && typeof effective === 'boolean') {
+    // Exact terminal + already-admitted canonical membership: repaint only
+    // through the existing confirmed channel with its saved count authority.
+    notifyExploreLikeUiSync139({ uid, trackId, ownerUid: '', liked: effective,
+      likeCount: settledCount ?? lock?.likeCount ?? 0,
+      privateCountExact416: settledCount !== undefined || Boolean(lock && lock.liked === effective && lock.protectUntil > Date.now()),
+      ...(lock?.acceptedAtPublicClock420 !== undefined ? { acceptedAtPublicClock420: lock.acceptedAtPublicClock420 } : {}),
+      source: 'remote' });
+    return;
+  }
   // Do not write the canonical liked-card index or cached count from a hint.
   // My Likes derives its ephemeral candidates from the same effective overlay.
   // Personal repaint only. Do not emit the historical accepted window event
@@ -1547,13 +1557,6 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
       return pair.likeCount === track.likeCount ? track : { ...track, likeCount: pair.likeCount };
     }
 
-    const effectiveLiked = readExploreTrackLikeMembership127(normalizedUid, trackId);
-    const hint416 = readExploreLikeIntentDetail416(normalizedUid, trackId);
-    if (hint416 && hint416.liked === effectiveLiked && typeof hint416.optimisticLikeCount === 'number' &&
-        !hasSettledExplorePublicLikeSignal396(normalizedUid, trackId, hint416.at)) {
-      const pair = normalizeExploreLikeDisplayPair129(hint416.liked, hint416.optimisticLikeCount);
-      return pair.likeCount === track.likeCount ? track : { ...track, likeCount: pair.likeCount };
-    }
     const lock = locks[trackId];
     if (lock) {
       const sharedCount = clampLikeCount(track.likeCount);
@@ -1570,7 +1573,7 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
       }
     }
 
-    if (effectiveLiked === true) {
+    if (readCanonicalLikeMembership416(normalizedUid, trackId) === true) {
       const pair = normalizeExploreLikeDisplayPair129(true, track.likeCount);
       return pair.likeCount === track.likeCount ? track : { ...track, likeCount: pair.likeCount };
     }
@@ -1580,6 +1583,16 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
   if (locksChanged) persistLikeDisplayLocks(normalizedUid, locks);
   return overlaid;
 }
+
+// Final render only: never embed a received private count in cached/base arrays.
+export const readExplorePrivateLikeDisplayCount416 = (uid: string, trackId: string): number | undefined => {
+  if (readLikeOutbox(uid)[trackId]) return undefined;
+  const hint = readExploreLikeIntentDetail416(uid, trackId);
+  if (!hint || typeof hint.optimisticLikeCount !== 'number' ||
+      hint.liked !== readExploreTrackLikeMembership127(uid, trackId) ||
+      hasSettledExplorePublicLikeSignal396(uid, trackId, hint.at)) return undefined;
+  return normalizeExploreLikeDisplayPair129(hint.liked, hint.optimisticLikeCount).likeCount;
+};
 
 const dispatchLikeSync = (detail: ExploreLikeSyncEventDetail) => {
   // App139: deliver remote changed-track state through a replayable in-memory
@@ -2128,7 +2141,7 @@ export const getExploreLikedTrackIds = async (user: User, trackIds: string[]): P
 // - Effective membership always comes from the same personal-like state used by
 //   Feed/Profile hearts: pending click > accepted-unsettled intent > verified
 //   canonical membership cache.
-export const getExploreKnownLikeCandidateIds127 = (uid: string): string[] => {
+export const getExploreKnownLikeCandidateIds127 = (uid: string, includePrivate416 = true): string[] => {
   const normalizedUid = String(uid || '').trim();
   if (!normalizedUid) return [];
   const cache = getLikedStateCache(normalizedUid);
@@ -2137,7 +2150,7 @@ export const getExploreKnownLikeCandidateIds127 = (uid: string): string[] => {
   const candidates = new Set<string>();
   for (const [trackId, liked] of cache.entries()) if (liked) candidates.add(trackId);
   for (const [trackId, liked] of Object.entries(unresolved)) if (liked) candidates.add(trackId);
-  for (const [trackId, liked] of Object.entries(listExploreLikeIntents416(normalizedUid))) {
+  for (const [trackId, liked] of Object.entries(includePrivate416 ? listExploreLikeIntents416(normalizedUid) : {})) {
     if (liked) candidates.add(trackId);
     else candidates.delete(trackId);
   }
@@ -2151,17 +2164,20 @@ export const getExploreKnownLikeCandidateIds127 = (uid: string): string[] => {
 export const reconcileExploreLikedTrackCollectionState = (
   uid: string,
   candidateLikedTrackIds: string[],
+  includePrivate416 = true,
 ): string[] => {
   const normalizedUid = String(uid || '').trim();
   if (!normalizedUid) return [];
 
   const scope = new Set<string>([
     ...candidateLikedTrackIds.map((trackId) => String(trackId || '').trim()).filter(Boolean),
-    ...getExploreKnownLikeCandidateIds127(normalizedUid),
+    ...getExploreKnownLikeCandidateIds127(normalizedUid, includePrivate416),
   ]);
   const effectiveLikedTrackIds: string[] = [];
   for (const trackId of scope) {
-    if (readExploreTrackLikeMembership127(normalizedUid, trackId) === true) {
+    const membership = includePrivate416 ? readExploreTrackLikeMembership127(normalizedUid, trackId)
+      : readLikeOutbox(normalizedUid)[trackId]?.desiredLiked ?? readCanonicalLikeMembership416(normalizedUid, trackId);
+    if (membership === true) {
       effectiveLikedTrackIds.push(trackId);
     }
   }

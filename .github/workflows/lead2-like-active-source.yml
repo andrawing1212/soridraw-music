@@ -1,8 +1,8 @@
-name: LEAD2 exact publication overlap guard and legacy gate
+name: LEAD2 bounded repair plan and residual legacy source
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
-    paths: ['.github/workflows/lead2-like-active-source.yml','qa/lead2-profile-like-publication-guard.mjs']
+    paths: ['.github/workflows/lead2-like-active-source.yml','qa/lead2-like-exact-three-repair.mjs']
 permissions:
   contents: read
 jobs:
@@ -13,29 +13,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test only new 091 delta and read legacy gate callsites
+      - name: Verify only new bounded repair transform
+        run: node --input-type=module -e "import {verifyRepairPlan} from './qa/lead2-like-exact-three-repair.mjs'; verifyRepairPlan()"
+      - name: Read exact residual 191 guard on immutable shared source
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import {verifyPublication091} from './qa/lead2-profile-like-publication-guard.mjs';
+          import {createHash} from 'node:crypto';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
-          const targets=[['soridraw-explore-preview','f9d0076b-e3b6-4743-b06f-a6ac4aa4f473','preview-entry.mjs'],['soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32','production-main.mjs']];
-          const results=[];
-          const safe=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,550);
-          for(const [name,id,module] of targets){
-            const r=await fetch(root+'workers/'+name+'/versions/'+id+'?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);
-            const s=Buffer.from((await r.json()).result?.modules?.find(m=>m.name===module)?.content_base64||'','base64').toString('utf8');
-            console.log('TEST_TARGET',name);results.push(await verifyPublication091(s));
-            if(name==='soridraw-explore-preview'){
-              const l=s.split('\n'),selected=new Set();
-              for(let i=0;i<l.length;i++)if(/\b(?:reconcileExplorePublicLikes056|processExploreLikeBatches035Core056|processExploreLikeBatches035)\(/.test(l[i])&&!/function |__name\(/.test(l[i]))for(let k=Math.max(0,i-10);k<=Math.min(l.length-1,i+10);k++)selected.add(k);
-              for(let i=35285;i<35385;i++)selected.add(i);
-              for(const i of [...selected].sort((a,b)=>a-b))console.log('LEGACY_GATE',i+1,safe(l[i]));
-            }
-          }
-          assert.equal(results[0].old,results[1].old);assert.equal(results[0].next,results[1].next);
-          console.log('SAME_091_DELTA_BOTH=PASS; unchanged 355 tests reused; no deploy or data access');
+          const r=await fetch(root+'workers/soridraw-explore-preview/versions/f9d0076b-e3b6-4743-b06f-a6ac4aa4f473?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
+          if(!r.ok)throw Error('READ_HOLD_'+r.status);
+          const s=Buffer.from((await r.json()).result?.modules?.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64').toString('utf8');
+          if(createHash('sha256').update(s).digest('hex')!=='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4')throw Error('SOURCE_DRIFT');
+          const l=s.split('\n'),i=l.findIndex(x=>x.startsWith('async function repairSharedPublicLikeCounts191('));
+          if(i<0)throw Error('191_SOURCE_HOLD');
+          for(let k=i;k<i+24;k++)console.log('RESIDUAL_191',k+1,l[k].slice(0,500));
+          const flags=l.filter(x=>/\b(?:var|const|let) STAGE426_COMPILED_OPEN\s*=/.test(x));console.log('426_COMPILE',flags.map(x=>x.trim().slice(0,120)));
+          console.log('READ_ONLY_COMPLETE; immutable source only; no storage or deployment');
           JS

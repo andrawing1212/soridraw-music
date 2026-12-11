@@ -26,8 +26,13 @@ export function patchCuratedWriterAuthority466(bytes,{environment='preview'}={})
  let s=combined?combined.bytes.toString('utf8'):original;
  const read=extract(s,'readCanonicalCurated466'),matches=extract(s,'matchesCanonicalCurated466'),build=extract(s,'buildSnapshot466'),reconcile=extract(s,'reconcileCuratedShared466');
  need(reconcile.includes('matchesCanonicalCurated466(confirmedRows, after.snapshot)')&&reconcile.includes('readRows()'),'466_AUTH_EXISTING_CONFIRM_HOLD');
- let nextRead=once(read,/cp\.updated_at,t\.is_public,t\.status FROM curated_picks cp LEFT JOIN tracks t ON t\.id=cp\.track_id\s*/,
-   'cp.updated_at,t.is_public,t.status,COALESCE(s.like_count,0) AS canonical_like_count_466 FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id LEFT JOIN track_stats s ON s.track_id=t.id ','466_AUTH_SELECT_HOLD');
+ const statusAnchor=/\bt\.status(?=\s+(?:FROM\b|['"`]))/g,joinAnchor=/\bLEFT\s+JOIN\s+tracks\s+(?:AS\s+)?t\s+ON\s+t\.id\s*=\s*cp\.track_id\b/gi;
+ const selectShape={statusCount:[...read.matchAll(statusAnchor)].length,joinCount:[...read.matchAll(joinAnchor)].length,curatedTable:/\bFROM\s+curated_picks\s+(?:AS\s+)?cp\b/i.test(read),existingStats:/\btrack_stats\b/i.test(read),bounded:/\bLIMIT\s+40\b/i.test(read)};
+ console.log('CURATED_AUTHORITY_SELECT_SHAPE',JSON.stringify({environment,...selectShape}));
+ need(selectShape.statusCount===1&&selectShape.joinCount===1&&selectShape.curatedTable&&!selectShape.existingStats&&selectShape.bounded,'466_AUTH_SELECT_HOLD');
+ let nextRead=read.replace(statusAnchor,'let nextRead=once(read,/cp\.updated_at,t\.is_public,t\.status FROM curated_picks cp LEFT JOIN tracks t ON t\.id=cp\.track_id\s*/,
+   'cp.updated_at,t.is_public,t.status,COALESCE(s.like_count,0) AS canonical_like_count_466 FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id LEFT JOIN track_stats s ON s.track_id=t.id ','466_AUTH_SELECT_HOLD');,COALESCE(s.like_count,0) AS canonical_like_count_466').replace(joinAnchor,'let nextRead=once(read,/cp\.updated_at,t\.is_public,t\.status FROM curated_picks cp LEFT JOIN tracks t ON t\.id=cp\.track_id\s*/,
+   'cp.updated_at,t.is_public,t.status,COALESCE(s.like_count,0) AS canonical_like_count_466 FROM curated_picks cp LEFT JOIN tracks t ON t.id=cp.track_id LEFT JOIN track_stats s ON s.track_id=t.id ','466_AUTH_SELECT_HOLD'); LEFT JOIN track_stats s ON s.track_id=t.id');
  const countHelper=`function canonicalLikeCount466(row){
  const n=row?.canonical_like_count_466;
  if(!Number.isSafeInteger(n)||n<0)throw Error('466_AUTH_COUNT_HOLD');

@@ -1,4 +1,4 @@
-name: P0 isolated follow notice W2 receipt and ordering regression
+name: P0 isolated follow notice W2 bounded inbox merge regression
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -20,5 +20,5 @@ jobs:
       - name: Check exact source and run isolated SQLite regression
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node --check qa/server-follow-notice-w2-candidate.mjs
-          node --experimental-sqlite qa/verify-server-follow-notice-w2.mjs
+          node --check qa/server-follow-notice-w2-merge.mjs
+          node --experimental-sqlite qa/verify-server-follow-notice-w2-merge.mjs

@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readMergedFollowNoticeW2,LEGACY_NOTICE_READ_SQL,FOLLOW_NOTICE_MERGE_COMPILED_OPEN} from './server-follow-notice-w2-merge.mjs';
+const db=new DatabaseSync(':memory:');
+db.exec("CREATE TABLE soridraw_notification_inbox_001(receiver_uid TEXT NOT NULL,bucket_ms INTEGER NOT NULL,category TEXT NOT NULL,actor_uid TEXT NOT NULL,subject_id TEXT NOT NULL,actor_name TEXT NOT NULL,subject_title TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(receiver_uid,bucket_ms,category,actor_uid,subject_id)) WITHOUT ROWID");
+const W=7200000,cutoverAt=1800000000000,now=cutoverAt+2*W+1000;
+assert.equal(cutoverAt%W,0);
+const owner='owner',epoch='a'.repeat(32);
+const insert=(receiver,b,c,a,s,t)=>db.prepare('INSERT INTO soridraw_notification_inbox_001 VALUES(?,?,?,?,?,?,?,?)').run(receiver,b,c,a,s,a,'',t);
+insert(owner,cutoverAt-W,'follow','old-actor',owner,cutoverAt-100);
+insert(owner,cutoverAt+W,'like','like-actor','song',cutoverAt+W+5);
+insert(owner,cutoverAt-31*86400000,'like','expired','song',cutoverAt-31*86400000);
+insert('other',cutoverAt+2*W,'like','private-other','song',cutoverAt+2*W);
+const item=(actorUid,createdAt,extra={})=>({category:'follow',actorUid,subjectId:owner,actorName:actorUid,subjectTitle:'',createdAt,...extra});
+let fresh=[item('newest',cutoverAt+2*W+2),item('second',cutoverAt+W+1)],reads=0,doReads=0,authOK=true,proofOK=true,drift=false,failDO=false,calls=0;
+const opts={now,db:{prepare(q){assert.equal(q,LEGACY_NOTICE_READ_SQL);return {bind(...a){assert.equal(a[0],owner);reads++;return {all:async()=>({results:db.prepare(q).all(...a)})}}}}},authenticate:async()=>({uid:owner,epoch}),
+ assertOwnerGeneration:async()=>authOK,verifyCutover:async()=>({verified:proofOK,ownerUid:owner,ownerEpoch:epoch,allWritersFenced:true,legacyFollowPartitionVerified:true,cutoverAt,cutoverToken:drift&&++calls>1?'different':'token'}),
+ readOwnerDO:async q=>{doReads++;assert.equal(q.verifiedUid,owner);assert.equal(q.verifiedEpoch,epoch);return failDO?{status:'HOLD'}:{status:'OK',items:fresh.slice(0,q.limit)}}};
+assert.equal(FOLLOW_NOTICE_MERGE_COMPILED_OPEN,false);
+assert.equal((await readMergedFollowNoticeW2(opts)).status,'HOLD_NOT_ACTIVE');assert.equal(reads,0);assert.equal(doReads,0);
+const read=extra=>readMergedFollowNoticeW2({...opts,enabled:true,...extra});
+let r=await read({limit:3});assert.equal(r.status,'ok');assert.deepEqual(r.items.map(x=>x.actorUid),['newest','like-actor','second']);assert.equal(reads,1);assert.equal(doReads,1);
+r=await read();assert.deepEqual(r.items.map(x=>x.actorUid),['newest','like-actor','second','old-actor']);
+assert.ok(r.items.every(x=>!('b' in x)&&!('bucketMs' in x)));
+authOK=false;assert.equal((await read()).status,'HOLD_AUTH');authOK=true;
+proofOK=false;assert.equal((await read()).status,'HOLD_CUTOVER');proofOK=true;
+failDO=true;assert.equal((await read()).status,'HOLD_DO_READ');failDO=false;
+drift=true;calls=0;assert.equal((await read()).status,'HOLD_AUTHORITY_DRIFT');drift=false;
+fresh=[item('early',cutoverAt-1)];assert.equal((await read()).status,'HOLD_WRITER_OVERLAP');
+fresh=[item('wrong-owner',cutoverAt+W,{subjectId:'other'})];assert.equal((await read()).status,'HOLD_FOLLOW_IDENTITY');
+fresh=[item('dupe',cutoverAt+W),item('dupe',cutoverAt+W+1)];assert.equal((await read()).status,'HOLD_DUPLICATE_SOURCE');
+fresh=[];insert(owner,cutoverAt+W,'follow','overlap',owner,cutoverAt+W+10);
+assert.equal((await read()).status,'HOLD_WRITER_OVERLAP');
+const plan=db.prepare('EXPLAIN QUERY PLAN '+LEGACY_NOTICE_READ_SQL).all(owner,now-31*86400000,now-30*86400000,30);
+assert.ok(plan.some(x=>x.detail.includes('SEARCH')&&x.detail.includes('PRIMARY KEY')));
+assert.ok(!plan.some(x=>x.detail.includes('TEMP B-TREE')));
+console.log('PASS bounded existing D1 PK read + owner DO merge: old follow/like retention, recipient scope, limit, disabled/auth/proof/partial/drift/overlap/duplicate HOLD, indexed query');
+console.log('SOURCE_ONLY: synthetic cutover proof; no live integration, global same-bucket timestamp order or physical billing claim');

@@ -27,7 +27,7 @@ jobs:
           set -eu
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD:qa/server-curated-like-count-466.mjs)" = a6398a24b857f1bf1b891d00578ec9e8627250d7
-          test "$(git rev-parse HEAD:qa/server-active-curated-count-composition.mjs)" = e37857ae34989170a234f8fa3dac4d07b66a7d2b
+          test "$(git rev-parse HEAD:qa/server-active-curated-count-composition.mjs)" = 5bb31f85021f1ad815bbfd4445b1cae749c0cb48
           test "$(git rev-parse HEAD:qa/verify-server-active-curated-count-composition.mjs)" = 4c43afe41ce4a260fcfbaab633a83ac90ef9684a
           node --check qa/server-active-curated-count-composition.mjs
           umask 077

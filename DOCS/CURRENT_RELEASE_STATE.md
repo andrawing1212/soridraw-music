@@ -1,3 +1,11 @@
+## CURRENT — APP421 Hosting-only 정식 배포 완료 / 좋아요 부분 방어 (2026-12-12 KST)
+
+- 정식앱 **421**. #1861 exact `4455f5ba91ed322073425dfaeaa86c3cf1fb105d`, 독립 REVIEW-2 #7632793252, [QA #48862899687](https://github.com/andrawing1212/soridraw-music/actions/runs/48862899687) job150258327231 비정상21/정상6/혼합1 및 TS/Vite PASS, owner #7632808822, merge `03e52524264e55285b392acd5d315582cb55a548`, decoder blob `4df084cb3a64159e41756646b4c7f23642f0a42b`. 요청 곡 identity 및 명시적 비음수 정수 count, 유효 timestamp 검증; 정상0 및 legacy timestamp 누락 fallback 유지. 잘못된 응답은 기존 확정 상태/캐시 변경에서 제외. 신규 요청·폴링·쓰기 없음. 이전 APP420/419 보호 유지.
+- #1862 version-only `ed3f307dd99f16c3699e4fcce708def406f4180a`, #1863 trigger `7805e0e8cc1666ab1e8a4960a08404e3da2eb8d0`. [실제 배포 #48863974115](https://github.com/andrawing1212/soridraw-music/actions/runs/48863974115) jobs150262167639/150262903884, completed SUCCESS, release 05:01:06 KST, `soridraw.com` 및 `soridraw.web.app` 68개 정적 파일 전체 byte cmp PASS. artifact16562882967 ZIP SHA256 `1b72a034103ff79f275099d54f2b222b6d542a93ba2e11937576368f27ed853e` 업로드/다운로드 일치. APP420 rollback `sites/soridraw/versions/2617c88d5bf738c7` 확보, rollback 미실행.
+- P0 전체 해결 아님: 서버가 생성한 정상 형태의 잘못된 숫자0, 유효하나 과거인 count, curated projection 및 실제 로그인 PC/mobile 수렴·실측 비용 미검증. #1592 기존 서버 writer/reader 후보 운영 HOLD, private backup 실행 제한 유지. APP421 Hosting 외 Worker/Functions/Rules/IAM/schema/TEST/사용자 데이터 변경 없음.
+
+---
+
 ## CURRENT — APP420 Hosting-only 정식 배포 완료 (2026-12-12 KST)
 
 - 정식앱 **420**. #1854 exact `13b499c292d709d582e716de511468feb36aab46`, 독립 REVIEW #7631295024, [QA #48851866138](https://github.com/andrawing1212/soridraw-music/actions/runs/48851866138) 20/20 및 TS/Vite PASS, owner #7631345158, merge `3bbb71a89ebe6da8167df5514771d31b932d97ba`. 관리자 수동 지정색 복원 계정 경계 보호, 소유권 불명 legacy 보류, 명시색/gray 보호. 추가 원격 요청 없음, 실제 로그인/기기 저장소 미검증. 추가 좋아요 수정 없음, APP419 부분 수정 유지.

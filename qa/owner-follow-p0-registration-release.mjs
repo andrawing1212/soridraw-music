@@ -23,7 +23,7 @@ async function cf(p,body){
  const j=await response.json().catch(()=>null);
  assert(response.ok&&j?.success===true,'CF_HTTP_'+response.status+'_'+JSON.stringify(j?.errors?.map(e=>e.code)||[]));return j.result;
 }
-async function active(){const x=(await cf(script+'/deployments?per_page=1')).deployments[0];assert(x?.id&&Array.isArray(x.versions));return {id:x.id,versions:x.versions.map(v=>({version_id:v.version_id,percentage:Number(v.percentage)}))}}
+async function active(){const x=(await cf(script+'/deployments?per_page=1')).deployments[0];assert(typeof x?.id==='string'&&x.id&&validRegistrationTraffic(x.versions),'MALFORMED_PROVIDER_TRAFFIC_HOLD');return {id:x.id,versions:x.versions.map(v=>({version_id:v.version_id,percentage:v.percentage}))}}
 async function snapshot(id){
  const [m,b]=await Promise.all([cf(script+'/versions/'+id),cf(version+'/'+id+'?include=modules')]);
  assert(m.id===id&&b.id===id);
@@ -116,7 +116,17 @@ export function verifyRegistrationProbe(candidate,trace,httpStatus,rows){
 }
 // Existing deployment REST mechanism (#1627); no force, new resource or route.
 const baseTraffic=[{version_id:ORIGINAL_VERSION,percentage:100}];
-const trafficEqual=(a,b)=>Array.isArray(a)&&a.length===b.length&&b.every(v=>a.some(x=>x.version_id===v.version_id&&Number(x.percentage)===v.percentage));
+export function validRegistrationTraffic(rows){
+ if(!Array.isArray(rows)||rows.length<1||rows.length>2)return false;
+ const ids=new Set();let sum=0;
+ for(const v of rows){
+   if(!v||typeof v.version_id!=='string'||!versionId.test(v.version_id)||ids.has(v.version_id)||
+      typeof v.percentage!=='number'||!Number.isFinite(v.percentage)||v.percentage<0||v.percentage>100)return false;
+   ids.add(v.version_id);sum+=v.percentage;
+ }
+ return sum===100;
+}
+export const trafficEqual=(a,b)=>validRegistrationTraffic(a)&&validRegistrationTraffic(b)&&a.length===b.length&&b.every(v=>a.some(x=>x.version_id===v.version_id&&x.percentage===v.percentage));
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export function registrationTraffic(candidate){
  assert(versionId.test(candidate||'')&&candidate!==ORIGINAL_VERSION,'CANDIDATE_ID_HOLD');

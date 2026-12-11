@@ -2329,12 +2329,16 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     let deferredManifest: (() => void) | null = null;
     let newestManifestVersion = 0;
     const manifestTimers = new Set<number>();
+    // Preserve a conservative timestamp floor when bounded track history is lost.
+    // Older obsolete responses cannot prove that an evicted row is still unseen.
+    let evictedTrackAtFloor192 = 0;
     const rememberAt = (map: Map<string, number>, id: string, at: number) => {
       map.delete(id);
       map.set(id, at);
       while (map.size > 1024) {
         const oldest = map.keys().next().value;
         if (oldest === undefined) break;
+        evictedTrackAtFloor192 = Math.max(evictedTrackAtFloor192, map.get(oldest) || 0);
         map.delete(oldest);
       }
     };
@@ -2507,8 +2511,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       deferredManifest = null;
       for (const timer of manifestTimers) window.clearTimeout(timer);
       manifestTimers.clear();
-      const stillCurrent = () => !cancelled && newestManifestVersion === signal.version &&
-        Date.now() - signal.at <= 180_000;
+      const withinSessionRetention = () => !cancelled && Date.now() - signal.at <= 180_000;
+      const stillCurrent = () => withinSessionRetention() && newestManifestVersion === signal.version;
       const startManifest = () => {
         if (!stillCurrent()) return;
         const visibleIds = [...publicLikeVisibleTracksRef192.current.keys()];
@@ -2520,8 +2524,13 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           if (!stillCurrent()) return;
           void fetchExplorePublicLikeManifestMatches416(manifest, visibleIds)
             .then((manifestRows) => {
-              if (!stillCurrent()) return;
-              if (queueRelevantRows192(manifestRows)) scheduleRefresh192(0);
+              if (!withinSessionRetention()) return;
+              // A newer manifest cancels old starts/retries, not a successful
+              // exact response already in flight. Recover only unseen rows;
+              // do not restart exhausted retries, even after watermark eviction.
+              const rows = stillCurrent() ? manifestRows : manifestRows.filter(row =>
+                row.at > Math.max(evictedTrackAtFloor192, latestTrackAt.get(row.trackId) || 0));
+              if (queueRelevantRows192(rows)) scheduleRefresh192(0);
             })
             .catch((reason) => {
               if (!stillCurrent()) return;

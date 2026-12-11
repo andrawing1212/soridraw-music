@@ -1,3 +1,12 @@
+## CURRENT — APP423 Hosting-only 정식 배포 및 별도 원본 readback 완료 (2026-12-12 KST)
+
+- 정식앱 **423**. #1875 exact `f13d034f440d16e2abc61095f0e4a84d173af407`, blob `467d725f7d55b011807d1ce9c5dcee5a62fc14c5`, 독립 REVIEW-2 #7638464600, [QA #48896350656](https://github.com/andrawing1212/soridraw-music/actions/runs/48896350656) 7 storage modes 및 TS/Vite PASS. Merge `8092f94be887d0633c1ffe721a6bcdfc925b3516`. 라이브러리 호환 revision 저장소 접근 getter 예외 처리 보완, 기존 정상 60초/UID/RTDB floor/Firestore transaction/원본 저장 유지.
+- #1876 version merge `90dcb29cb216b36165970f707fd75cd68e283da1`, #1877 trigger `d6662a1f36f13b05a0547135c39df65db740cd2b`. [최초 배포 #48898037369](https://github.com/andrawing1212/soridraw-music/actions/runs/48898037369) build150381583206 SUCCESS, deploy150382248341 Firebase 68 files release complete 08:29:56.598 KST, 그러나 즉시 soridraw.com app-version byte18 mismatch로 원 run FAILURE (다른 host 및 파일 검사 미실행). APP422 rollback `sites/soridraw/versions/148c3d0cc260f717`.
+- [별도 GET-only 검증 #48898548900](https://github.com/andrawing1212/soridraw-music/actions/runs/48898548900) job150383324356 SUCCESS, 기존 artifact16581803157 ZIP SHA256 `5c509b09fe16cd43677a22a6009d7d7d2bd26cb0940ceebf699a21d381f4482b`, tar SHA256 `0f106db4d977394e0b06fdeb3d07063df187271698a5846225da5b210b878228` 일치. 08:31:45/56 KST `soridraw.com` 및 `soridraw.web.app` version423, 각각 68/68 byte cmp, mismatch0. 실제 배포/양 도메인 사후 검증 PASS; 최초 run FAILURE 기록 보존, 원인 전파/캐시 지연으로 확정하지 않음. 재빌드/재배포/롤백 없음.
+- 466 Worker 이전 활성화 유지. #1592 추천곡 숫자 불일치 및 실제 로그인 PC/mobile, 물리 W1~W2/30초/2분 PENDING/HOLD; 라이브러리 실제 기기/종료/교차탭 내구성 미검증. Hosting 외 Worker/Functions/Rules/IAM/schema/TEST/공유 사용자 데이터 변경 없음. #1873/#1874 archive-only 보존 완료, 독립 전체 백업 아님. #1742 active candidate 및 NOTE #1756/103 HOLD 유지.
+
+---
+
 ## CURRENT — 466 Explore Worker PREVIEW→PRODUCTION 순차 활성화 완료 / APP422 유지 (2026-12-12 KST)
 
 - 디렉터 승인 [#1592 #7637121449](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7637121449), 독립 REVIEW-1 exact 실행 delta PASS #7637315311. 승인 source `e4e36b812ad94ee9a5c0cc760b33b5727f76a69b`, one-shot trigger `d71d61f4c1534508b6fe6cedf7b0712dc8939e6b`.

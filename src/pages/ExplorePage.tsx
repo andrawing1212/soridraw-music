@@ -2538,7 +2538,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       uid?: string; trackId?: string; ownerUid?: string; liked?: boolean; likeCount?: number; source?: string;
       basePublicLikeCount420?: number; privateCountExact416?: boolean; acceptedAtPublicClock420?: number;
     }) => {
-      if (detail?.source !== 'remote' || detail.uid !== user.uid ||
+      if ((detail?.source !== 'remote' && detail?.source !== 'remote-intent') || detail.uid !== user.uid ||
           !detail.trackId || typeof detail.liked !== 'boolean') return;
       // React may commit this event after a newer local click. Read the
       // service's effective membership again instead of trusting the event
@@ -2551,6 +2551,30 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       );
       likeInteractionVersionRef090.current += 1;
       setLikedTrackIds((previous) => ({ ...previous, [detail.trackId!]: pair129.liked }));
+
+      // PREVIEW 416: a UID-private hint is display-only, never a public
+      // publication or a canonical liked-state update.
+      if (detail.source === 'remote-intent') {
+        if (detail.privateCountExact416 === true && Number.isSafeInteger(detail.likeCount)) {
+          const patchPrivatePair416 = (previous: ExploreTrack[]) => previous.map(track =>
+            track.id === detail.trackId && track.likeCount !== pair129.likeCount
+              ? { ...track, likeCount: pair129.likeCount } : track);
+          setTracks(patchPrivatePair416);
+          setPopularTracks(patchPrivatePair416);
+          setCuratedTracks307(patchPrivatePair416);
+          setManagedCuratedTracks307(patchPrivatePair416);
+          setProfileTracks(patchPrivatePair416);
+          setProfileLikedTracks(previous => {
+            const patched = patchPrivatePair416(previous);
+            return pair129.liked ? patched : patched.filter(track => track.id !== detail.trackId);
+          });
+          patchExploreLikedTrackCachedCount091(user.uid, detail.trackId, pair129.likeCount);
+        } else if (!pair129.liked) {
+          setProfileLikedTracks(previous => previous.filter(track => track.id !== detail.trackId));
+        }
+        setLikeAccountSyncSignal(value => value + 1);
+        return;
+      }
 
       // Heart + count are one accepted like atom. When a canonical remote count
       // accompanies the account state, patch every loaded surface together.

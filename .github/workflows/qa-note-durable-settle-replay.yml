@@ -1,0 +1,30 @@
+name: NOTE durable settlement replay focused QA (OFF)
+on:
+  push:
+    branches: [qa/note-durable-settle-ack-lead1-20261211]
+    paths: ['.github/workflows/qa-note-durable-settle-replay.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3de9948e11b47405750997c47b6e633e875e8848
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pin exact source and run focused source tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 3de9948e11b47405750997c47b6e633e875e8848
+          test "$(git rev-parse HEAD:functions/src/musicNotePublicationIssuerP0.ts)" = 6eced9f58f4e72f8ec52ca6cf5078b0d75748ffa
+          test "$(git rev-parse HEAD:scripts/verify-note-publication-issuer-lead-p0.mjs)" = e7ace98db308fac95c85f32c1a6ea4265893be60
+          node --experimental-strip-types --test scripts/verify-note-publication-issuer-lead-p0.mjs scripts/verify-note-canonical-evidence-p0.mjs scripts/verify-note-canonical-evidence-read-client-p0.mjs
+      - name: Functions TypeScript build
+        run: |
+          npm ci --prefix functions --no-audit --no-fund
+          npm run build --prefix functions

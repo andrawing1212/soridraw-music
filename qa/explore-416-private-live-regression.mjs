@@ -6,7 +6,7 @@ import ts from 'typescript';
 const compiled = Object.fromEntries(['exploreLikeIntent416','exploreLikeService'].map(n=>[n,ts.transpileModule(fs.readFileSync('src/services/'+n+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText]));
 let now=1000000, seq=0;
 const timers=new Map(), db=new Map(), listeners=new Map(), post=[], privateWrites=[], publicWrites=[];
-const held=[], pauses=new Set(), canonical=new Map();
+const held=[], pauses=new Set(), canonical=new Map(), canonicalPatches=[], pendingFetches=[], blockFetch=new Set(), failFetch=new Set();
 const copy=v=>v==null?v:JSON.parse(JSON.stringify(v));
 const tick=()=>new Promise(r=>setImmediate(r));
 const drain=async()=>{for(let i=0;i<8;i++)await tick()};
@@ -21,12 +21,12 @@ function origin(){
   const text=new Map(), cache=new Map(), locks=new Map();
   return {text,cache,locks,localStorage:{getItem:k=>text.get(k)??null,setItem:(k,v)=>text.set(k,String(v)),removeItem:k=>text.delete(k)}};
 }
-function device(name,uid,store=origin()){
+function device(name,uid,store=origin(),known=true){
   const user={uid,getIdToken:async()=> 'mock'}, auth={currentUser:user}, authCallbacks=[], modules={}, ui=[], events=[];
   const key=x=>x.uid+':'+x.cacheKey;
-  store.text.set('soridraw:explore:like-baseline:127:'+uid,'1');
+  if(known)store.text.set('soridraw:explore:like-baseline:127:'+uid,'1');
   store.text.set('soridraw:explore:like-settlement-attempted:189:'+uid,'1');
-  if(!store.cache.has(uid+':explore-liked-state-120')) store.cache.set(uid+':explore-liked-state-120',{data:{x:false,y:false,z:false}});
+  if(known&&!store.cache.has(uid+':explore-liked-state-120')) store.cache.set(uid+':explore-liked-state-120',{data:{x:false,y:false,z:false}});
   const firebase={auth,realtimeDb:{},getFirebaseAppCheckToken:async()=> 'mock'};
   const database={
     ref:(_,path)=>path,
@@ -43,7 +43,7 @@ function device(name,uid,store=origin()){
     '../firebase':firebase,'firebase/database':database,'firebase/auth':{onAuthStateChanged:(_,cb)=>authCallbacks.push(cb)},
     '../config/exploreEnvironment':{EXPLORE_API_BASE:'mock:',COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448:true},
     './exploreCreatorProfileCache':{rememberExploreViewerGenres:()=>{}},
-    './exploreLikedTracksService':{patchExploreLikedTrackMembership:()=>{},reconcileExploreLikedTrackCollectionSnapshot127:()=>{},seedExploreLikedTrackCandidates129:()=>{}},
+    './exploreLikedTracksService':{patchExploreLikedTrackMembership:(uid,id,liked)=>canonicalPatches.push({name,uid,id,liked}),reconcileExploreLikedTrackCollectionSnapshot127:()=>{},seedExploreLikedTrackCandidates129:()=>{}},
     '../lib/cloudflareDiagnostics':{recordCloudflareResponse:()=>{}},
     './explorePublicLikeSyncService':{publishExplorePublicLikeInvalidation192:async(...args)=>publicWrites.push(args),hasSettledExplorePublicLikeSignal396:()=>false,readSettledExplorePublicLikeCount396:()=>undefined},
     './exploreEnvironmentParityPolicy':{canAdvancePersonalLikeOriginCertificate357:()=>true,shouldAttemptPersonalLikeOriginRepair358:()=>false,shouldAttemptPersonalLikeOriginSettlement359:()=>false,shouldRepairPersonalLikeOrigin357:()=>false},
@@ -55,6 +55,8 @@ function device(name,uid,store=origin()){
   const context=vm.createContext({console,Date:Clock,window,navigator,crypto:{randomUUID},CustomEvent:class {constructor(type,init){this.type=type;this.detail=init?.detail}},URLSearchParams,fetch:async(url,init)=>{
     assert.equal(url,'mock:/v1/me/likes/batch','unexpected server read/write');
     assert.equal(init.method,'POST');const mutations=JSON.parse(init.body).mutations;post.push({name,at:now,mutations});
+    if(blockFetch.has(name))await new Promise(resolve=>pendingFetches.push(resolve));
+    if(failFetch.has(name))throw Error('simulated ambiguous response');
     const results=mutations.map(m=>{const k=uid+':'+m.trackId,old=canonical.get(k)||false;canonical.set(k,m.liked);return {trackId:m.trackId,liked:m.liked,likeCount:Number(old),status:old===m.liked?'already-desired':'applied',revision:post.length,operationId:m.operationId}});
     return {ok:true,json:async()=>({data:{results,publicSignalAcceptedAt:now}})};
   }});
@@ -78,13 +80,16 @@ async function advance(ms){
 }
 const shared=origin(),A=device('A','u',shared),A2=device('A2','u',shared),B=device('B','u'),C=device('C','other');
 const membership=(d,id='x')=>d.api.readExploreTrackLikeMembership127(d.uid,id);
-const count=(d,id='x',base=0)=>d.api.overlayExploreLikeDisplayCounts(d.uid,[{id,likeCount:base}])[0].likeCount;
+const count=(d,id='x',base=0)=>d.api.readExplorePrivateLikeDisplayCount416(d.uid,id)??d.api.overlayExploreLikeDisplayCounts(d.uid,[{id,likeCount:base}])[0].likeCount;
 const click=async(d,id,liked,c)=>{await d.api.setExploreTrackLike(d.user,id,liked,c,'owner');await drain()};
 const same=(value,expected,msg)=>assert.equal(value,expected,msg);
 same(membership(A),false);
 await click(A,'x',true,0);
 same(membership(A2),true);same(membership(B),true);same(count(B),1);same(membership(C),false);
 same(B.api.getPendingExploreLikeMutationCount('u'),0);same(post.length,0);
+same(canonicalPatches.length,0,'passive tentative hint cannot patch canonical liked index');
+assert.ok(!B.api.getExploreKnownLikeCandidateIds127('u',false).includes('x'));
+same(B.api.overlayExploreLikeDisplayCounts('u',[{id:'x',likeCount:0}])[0].likeCount,0,'base card must remain neutral');
 assert.ok(B.api.getExploreKnownLikeCandidateIds127('u').includes('x'));
 assert.ok(A2.ui.some(e=>e.source==='remote-intent'&&e.liked&&e.likeCount===1));
 assert.ok(B.ui.some(e=>e.source==='remote-intent'&&e.liked&&e.likeCount===1));
@@ -117,9 +122,64 @@ B.logout();await click(A,'z',false,1);same(B.helper.readExploreLikeIntent416('u'
 same(membership(C,'z'),false);same(publicWrites.length,0);
 assert.ok(privateWrites.every(r=>r.path==='userSync/u/exploreLikeIntent416'));
 assert.ok(post.every(r=>r.mutations.length===1));
+// Independent REVIEW: A like -> B unlike -> B like, while A retires unsent.
+const D=device('D','delta'),E=device('E','delta');
+let n=post.length;
+await click(D,'x',true,0);await click(E,'x',false,1);await click(E,'x',true,0);
+same(D.api.getPendingExploreLikeMutationCount('delta'),0);
+same(count(E),1);same(membership(D),true);
+await advance(30001);
+same(post.length,n+1,'latest explicit click survives tentative baseline equality');
+same(canonical.get('delta:x'),true);
+same(post.at(-1).mutations[0].baseLiked,false);
+// Mirror starting true -> unlike / like / unlike.
+n=post.length;await click(D,'x',false,1);await click(E,'x',true,0);await click(E,'x',false,1);
+await advance(30001);same(post.length,n+1);same(canonical.get('delta:x'),false);same(count(E),0);
+// Partial/unverified receiver: pending does not mutate canonical metadata;
+// exact rejected terminal leaves membership unknown and emits reset.
+const U=device('U','unknown',origin(),false),K=device('K','unknown');
+n=post.length;const patches=canonicalPatches.length;
+await click(K,'y',true,0);
+same(membership(U,'y'),true);same(count(U,'y'),1);
+same(U.api.readCanonicalLikeMembership416('unknown','y'),undefined);
+same(canonicalPatches.length,patches);
+assert.ok(U.api.getExploreKnownLikeCandidateIds127('unknown').includes('y'));
+assert.ok(!U.api.getExploreKnownLikeCandidateIds127('unknown',false).includes('y'));
+await click(K,'y',false,1);await advance(30001);
+same(post.length,n);same(membership(U,'y'),undefined);
+assert.ok(U.ui.some(e=>e.trackId==='y'&&e.privateReset416===true));
+same(U.api.readExplorePrivateLikeDisplayCount416('unknown','y'),undefined);
+assert.ok(!U.api.getExploreKnownLikeCandidateIds127('unknown').includes('y'));
+same(canonicalPatches.length,patches);
+// An in-flight predecessor in another same-origin tab must not be retired.
+const sh=origin(),F=device('F','flight',sh),F2=device('F2','flight',sh),G=device('G','flight');
+await click(F,'x',true,0);blockFetch.add('F');
+await advance(30000);same(F.api.getPendingExploreLikeMutationCount('flight'),1);
+await click(G,'x',false,1);
+same(F2.api.getPendingExploreLikeMutationCount('flight'),1,'in-flight shared row protected');
+const beforeFlight=post.length;
+blockFetch.delete('F');pendingFetches.splice(0).forEach(fn=>fn());await drain();
+await advance(30000);same(post.length,beforeFlight+1);same(canonical.get('flight:x'),false);
+// Ambiguous failed predecessor is retained without automatic replay.
+const M=device('M','ambiguous'),N=device('N','ambiguous');
+await click(M,'x',true,0);failFetch.add('M');await advance(30000);
+same(M.api.getPendingExploreLikeMutationCount('ambiguous'),1);
+await click(N,'x',false,1);same(M.api.getPendingExploreLikeMutationCount('ambiguous'),1);
+n=post.length;await advance(30000);same(post.length,n+1);
+failFetch.delete('M');n=post.length;await advance(60000);same(post.length,n,'no ambiguous automatic replay');
+// Local-only expiration of unconfirmed overlay (no canonical write).
+const P=device('P','expiry'),Q=device('Q','expiry',origin(),false);
+await P.helper.publishExploreLikeIntent416('expiry',{trackId:'z',ownerUid:'owner',liked:true,optimisticLikeCount:1,operationId:randomUUID()});
+await drain();same(membership(Q,'z'),true);
+n=post.length;await advance(3600001);same(post.length,n);same(membership(Q,'z'),undefined);
+assert.ok(Q.ui.some(e=>e.trackId==='z'&&e.privateReset416===true));
 const service=fs.readFileSync('src/services/exploreLikeService.ts','utf8'),page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
 assert.ok(service.includes('EXPLORE_LIKE_IDLE_FLUSH_MS_120 = 30_000'));
 assert.ok(service.includes('acceptedForSignal127.length && !COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448'));
 assert.ok(page.includes("if (detail.source === 'remote-intent')"));
-assert.ok(page.includes('setProfileTracks(patchPrivatePair416)'));
+assert.ok(page.includes('displayProfileLikedTracks416'));
+assert.ok(page.includes('reconcileExploreLikedTrackCollectionState(user.uid, candidates, false)'));
+assert.ok(page.includes('readExplorePrivateLikeDisplayCount416(user.uid, authorityTrack217.id)'));
+assert.ok(page.includes('delete next[detail.trackId!]'));
+console.log('416_REVIEW_DELTA_PASS canonical no-op separation / partial reset / in-flight and ambiguous ownership / expiry');
 console.log('416_PRIVATE_LIVE_PASS two independent device contexts, two same-origin tabs, 30s/no-op/opposite/settlement order/account isolation, one mocked canonical POST per batch, no receiver-created outbox or client public write');

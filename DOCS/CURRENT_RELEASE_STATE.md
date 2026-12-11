@@ -1,3 +1,11 @@
+## CURRENT — APP420 Hosting-only 정식 배포 완료 (2026-12-12 KST)
+
+- 정식앱 **420**. #1854 exact `13b499c292d709d582e716de511468feb36aab46`, 독립 REVIEW #7631295024, [QA #48851866138](https://github.com/andrawing1212/soridraw-music/actions/runs/48851866138) 20/20 및 TS/Vite PASS, owner #7631345158, merge `3bbb71a89ebe6da8167df5514771d31b932d97ba`. 관리자 수동 지정색 복원 계정 경계 보호, 소유권 불명 legacy 보류, 명시색/gray 보호. 추가 원격 요청 없음, 실제 로그인/기기 저장소 미검증. 추가 좋아요 수정 없음, APP419 부분 수정 유지.
+- #1857 version-only `dde67d961cfd2fcd7f9c3081edf7203ceec09ad4`, #1858 trigger `53729efc9fe3f2a1845c5f58e6e342b7644474c8`. [실제 배포 #48853296609](https://github.com/andrawing1212/soridraw-music/actions/runs/48853296609) jobs150224272598/150225140238 SUCCESS, release 04:01:20 KST, 양 정식 호스트 68파일 전체 byte cmp PASS, artifact16559063089 SHA256 `518cd11d956d07158bd422eeaa9150f2e93da435ec1b31dd833e98a285a8de69` 업로드/다운로드 일치, rollback `sites/soridraw/versions/caff7b5ddca1e69f`. 재배포/rollback 불필요.
+- P0 실제 문제곡 언덕 너머 너의 이름 / SORIDRAW: [#48853755723](https://github.com/andrawing1212/soridraw-music/actions/runs/48853755723) job150225851675 raw 04:02:02 KST unique1, membership3/track_stats3/card3/profile3/curated0(top null/nested0), D1 R6 W0 R2 GET3(+이전 실패 lookup GET1). 비원자적 관측, 당시 PC3→2 원인 전체 및 계정별 membership 미확정. SERVER 기존 466/448/CAS 안전 경계 내 수정, 강제 stale overwrite/무조건 NO_CHANGE projection 금지. #1851/#1847/#1849/#1856 archive-only, main PROD12/15 PREVIEW14/16; 나머지 core/service4 retained-version reproducibility PASS, 독립 private backup HOLD. 서버/Rules/IAM/TEST/사용자 데이터 변경 0.
+
+---
+
 ## CURRENT — APP419 Hosting-only 정식 배포 완료 / P0 부분 수정 (2026-12-12 KST)
 
 - 정식앱 **419**. #1850 exact `901ce908c06d4be4e1252fa59857f3df36cd173a`, 독립 REVIEW #7631002672, [QA #48849484211](https://github.com/andrawing1212/soridraw-music/actions/runs/48849484211) PASS, owner #7631025134, merge `610690f7171914374583fe77cab44714cf6db8e1`. 최신/인기곡 equal-revision 응답의 과거 local snapshot 재적용 방지, 최신 로컬 rows 재조회. 추가 원격 요청/타이머/ACK/expiry/저장 경로 변경 없음. 실제 디렉터 증상 전체 원인 및 동일/타계정 지연 후 수렴 미검증; P0 유지.

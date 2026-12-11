@@ -1,4 +1,4 @@
-name: P0 isolated follow notice W2 candidate regression
+name: P0 isolated follow notice W2 receipt and ordering regression
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -12,13 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2f0287ac1b2e92fef3e2df286c90f56ce32d0777
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Check exact source and run isolated SQLite regression
         run: |
-          test "$(git rev-parse HEAD)" = "2f0287ac1b2e92fef3e2df286c90f56ce32d0777"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node --check qa/server-follow-notice-w2-candidate.mjs
           node --experimental-sqlite qa/verify-server-follow-notice-w2.mjs

@@ -11,7 +11,9 @@ const status=(s,extra={})=>({status:s,...extra});
 const schema=[
  'CREATE TABLE IF NOT EXISTS notice_w2_pending (actor TEXT PRIMARY KEY, ticket TEXT NOT NULL) WITHOUT ROWID',
  'CREATE TABLE IF NOT EXISTS notice_w2_inbox (owner_epoch TEXT NOT NULL, bucket INTEGER NOT NULL, actor TEXT NOT NULL, actor_epoch TEXT NOT NULL, created_at INTEGER NOT NULL, actor_name TEXT NOT NULL, PRIMARY KEY(owner_epoch,bucket,actor)) WITHOUT ROWID',
- 'CREATE INDEX IF NOT EXISTS notice_w2_expiry ON notice_w2_inbox(created_at)'
+ 'CREATE INDEX IF NOT EXISTS notice_w2_expiry ON notice_w2_inbox(created_at)',
+ 'CREATE INDEX IF NOT EXISTS notice_w2_read_order ON notice_w2_inbox(owner_epoch,bucket DESC,created_at DESC,actor DESC)',
+ 'CREATE TABLE IF NOT EXISTS notice_w2_last_seal (actor TEXT PRIMARY KEY, ticket TEXT NOT NULL, operation_revision INTEGER NOT NULL, notice TEXT NOT NULL) WITHOUT ROWID'
 ];
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function normalize(t,owner,ownerEpoch){
@@ -38,6 +40,11 @@ export function createFollowNoticeW2({storage,ownerUid,ownerEpoch,inspectCommit,
  const tx=f=>storage.transactionSync(f);
  const pending=a=>sql('SELECT ticket FROM notice_w2_pending WHERE actor=?',a)[0];
  const parse=row=>row?JSON.parse(row.ticket):null;
+ // One latest exact receipt per actor; no per-operation history. Do not
+ // TTL-delete a receipt that might still gate recovery. Actor cardinality,
+ // deletion and upstream acknowledged retirement remain integration gates.
+ const lastSeal=a=>sql('SELECT ticket,operation_revision,notice FROM notice_w2_last_seal WHERE actor=?',a)[0];
+ const replay=(r,t)=>r&&same(parse(r),t)?status('SEALED_REPLAY',{notice:r.notice,operationRevision:r.operation_revision,additionalD1Writes:0}):null;
  const clock=()=>{const n=now();if(!integer(n)||n<cutoverAt)throw Error('CLOCK_OR_CUTOVER_HOLD');return n};
  const ownerOK=async()=>await assertOwnerGeneration(ownerUid,ownerEpoch)===true;
  // No storage writes from construction; initialize ONLY in approved activation.
@@ -55,6 +62,10 @@ export function createFollowNoticeW2({storage,ownerUid,ownerEpoch,inspectCommit,
   if(!t||!await ownerOK()||await assertActorGeneration(t.actorUid,t.actorEpoch)!==true)return status('HOLD_IDENTITY');
   clock();
   return tx(()=>{
+   const r=lastSeal(t.actorUid), done=replay(r,t);
+   if(done)return done;
+   if(r&&(parse(r).authEpoch!==t.authEpoch||parse(r).actorEpoch!==t.actorEpoch))return status('HOLD_RECEIPT_GENERATION');
+   if(r&&(parse(r).operationId===t.operationId||t.expectedRevision<r.operation_revision))return status('HOLD_STALE_TICKET');
    const old=parse(pending(t.actorUid));
    if(old)return same(old,t)?status('RESERVED_RETRY'):status('HOLD_PREDECESSOR');
    sql('INSERT INTO notice_w2_pending(actor,ticket) VALUES(?,?)',t.actorUid,JSON.stringify(t));
@@ -68,6 +79,8 @@ export function createFollowNoticeW2({storage,ownerUid,ownerEpoch,inspectCommit,
   if(!active)return hold();
   const t=normalize(ticket,ownerUid,ownerEpoch);
   if(!t||!await ownerOK()||await assertActorGeneration(t.actorUid,t.actorEpoch)!==true)return status('HOLD_IDENTITY');
+  const done=replay(lastSeal(t.actorUid),t);
+  if(done)return done;
   if(!same(parse(pending(t.actorUid)),t))return status('HOLD_NO_EXACT_RESERVATION');
   const p=await inspectCommit(t);
   const n=clock();
@@ -82,6 +95,8 @@ export function createFollowNoticeW2({storage,ownerUid,ownerEpoch,inspectCommit,
   // serialize owner deletion/recreation and storage lifecycle with this tx.
   if(!await ownerOK()||await assertActorGeneration(t.actorUid,t.actorEpoch)!==true)return status('HOLD_IDENTITY');
   return tx(()=>{
+   const done=replay(lastSeal(t.actorUid),t);
+   if(done)return done;
    if(!same(parse(pending(t.actorUid)),t))return status('HOLD_RESERVATION_CHANGED');
    let notice='none';
    if(t.desired&&p.publicAtCommit&&p.notificationEnabledAtCommit&&p.occurredAt>=n-RETENTION){
@@ -94,8 +109,9 @@ export function createFollowNoticeW2({storage,ownerUid,ownerEpoch,inspectCommit,
      notice='recorded';
     }else notice='duplicate';
    }
+   sql('INSERT INTO notice_w2_last_seal(actor,ticket,operation_revision,notice) VALUES(?,?,?,?) ON CONFLICT(actor) DO UPDATE SET ticket=excluded.ticket,operation_revision=excluded.operation_revision,notice=excluded.notice',t.actorUid,JSON.stringify(t),p.operationRevision,notice);
    sql('DELETE FROM notice_w2_pending WHERE actor=?',t.actorUid);
-   return status('SEALED',{notice,additionalD1Writes:0});
+   return status('SEALED',{notice,operationRevision:p.operationRevision,additionalD1Writes:0});
   });
  };
  // No user-selected recipient; caller must authenticate exact UID and epoch
@@ -106,7 +122,7 @@ export function createFollowNoticeW2({storage,ownerUid,ownerEpoch,inspectCommit,
   if(!active||verifiedUid!==ownerUid||verifiedEpoch!==ownerEpoch||!await ownerOK()||
      !integer(limit)||limit<1||limit>30)return status('HOLD_AUTH');
   const n=clock(),cut=n-RETENTION;
-  const rows=sql('SELECT bucket,actor,actor_epoch,created_at,actor_name FROM notice_w2_inbox WHERE owner_epoch=? AND bucket>=? AND created_at>=? AND created_at<=? ORDER BY bucket DESC,actor DESC LIMIT ?',ownerEpoch,cut-WINDOW,cut,n+300000,limit);
+  const rows=sql('SELECT bucket,actor,actor_epoch,created_at,actor_name FROM notice_w2_inbox WHERE owner_epoch=? AND bucket>=? AND created_at>=? AND created_at<=? ORDER BY bucket DESC,created_at DESC,actor DESC LIMIT ?',ownerEpoch,cut-WINDOW,cut,n+300000,limit);
   const items=[];
   for(const row of rows){
    if(await assertActorGeneration(row.actor,row.actor_epoch)!==true)return status('HOLD_ACTOR_GENERATION');

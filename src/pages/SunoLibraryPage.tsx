@@ -6551,6 +6551,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
 
     const handleEsc = (e: KeyboardEvent) => {
+      if (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         closeModal();

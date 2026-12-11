@@ -1,0 +1,52 @@
+name: Guarded shared scheduler exact read-only preflight
+on:
+  push:
+    branches: [qa/lead1-guarded-shared-preflight-20261211]
+    paths: ['.github/workflows/lead1-guarded-shared-preflight.yml']
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Exact source pins and GET-only check
+        run: |
+          set -eu
+          test "$(git hash-object qa/owner-follow-p0-registration-release.mjs)" = 9df4f27659a3025db7b06c88e85755c3c5b5ffbb
+          test "$(git hash-object qa/server-guarded-shared-cadence-composition.mjs)" = 56a4c2cf40cbeec41051e05dd652b6fd21930517
+          test "$(git hash-object qa/server-active-public-like-cadence-guarded.mjs)" = 46309bbac62cd32adac177308ebd4d5f0e08d05e
+          test "$(git hash-object qa/server-active-public-like-cadence-patch.mjs)" = d392f509ce02243d158d3d234c0e74e1ea9b2d1e
+          test "$(git hash-object scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
+          node --check qa/lead1-guarded-shared-preflight.mjs
+          ! grep -Eq "POST|PUT|PATCH|DELETE|deploy=false|body:JSON.stringify" qa/lead1-guarded-shared-preflight.mjs
+      - name: Read-only active graph binding runtime and rollback parity
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -eu
+          umask 077
+          set +e
+          node qa/lead1-guarded-shared-preflight.mjs 2>"$RUNNER_TEMP/guarded-preflight-error.log" | grep --line-buffered -E '^GUARDED_(EXACT_ACTIVE_COMPOSITION_PASS|SHARED_READ_ONLY_PREFLIGHT_PASS)( |$)'
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then
+            node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          const s=readFileSync(process.env.RUNNER_TEMP+'/guarded-preflight-error.log','utf8');
+          const tags=[...new Set(s.match(/\b[A-Z][A-Z0-9_]+_(?:HOLD|DRIFT|MISSING)\b/g)||[])].filter(x=>x.length<80);
+          console.log('GUARDED_PREFLIGHT_HOLD',JSON.stringify({tags,http:s.match(/CF_HTTP_[0-9]{3}_\[[0-9,]*\]/)?.[0]??null}));
+          JS
+          fi
+          rm -f "$RUNNER_TEMP/guarded-preflight-error.log"
+          exit "$code"

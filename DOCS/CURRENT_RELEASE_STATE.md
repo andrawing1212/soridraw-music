@@ -1,3 +1,11 @@
+## CURRENT — APP418 Hosting-only 정식 배포 완료 (2026-12-12 KST)
+
+- 정식앱 **418**. #1841 exact `5922e026912b013ed9462a66e3967ba40d21da76`, 독립 REVIEW #7630220502/#7630242933, [QA #48844587151](https://github.com/andrawing1212/soridraw-music/actions/runs/48844587151) PASS, owner #7630268308, merge `fb8c996b183959875d318037ac6a55183ed1188b`. 관리자 CACHE LIVE 수동 특정곡 원본 확인, exact ID+UID limit1, 계정/지연 응답 보호. 실제 로그인/Firestore 인덱스·Rules·과금 미검증, 공유 Catalog 원격 inspect-exact 및 자동 복구 제외.
+- #1843 version-only `e1c8a05c9dace7b1c0da2b204de29e506d4dddeb`, #1844 trigger `f499493652c9dbf48c0fbd91dc50b93f6e72ff4d`. [실제 배포 #48845386872](https://github.com/andrawing1212/soridraw-music/actions/runs/48845386872) jobs150196232060/150196999546 SUCCESS, release 03:17:53 KST, 양 정식 호스트 68파일 전체 byte cmp PASS, artifact16555666517 SHA256 `31bfe1d7e18e8e104d7dfe1a2471aed0d98626f75154c12c4e48177000cab265` 업로드/다운로드 일치, rollback `sites/soridraw/versions/a6c3b5a838559604`. 재배포/rollback 불필요.
+- APP417 이후 #1832/#1836/#1837/#1838/#1839/#1840 역사 서버 원본 33파일 추가(archive-local 의존성 2개 포함), #1842 공통 보고 지침만 변경. P0 종료 저장, curated 외부 writer race/409 및 #1828, NOTE 103 권위 HOLD 유지. 서버/Rules/IAM/TEST/사용자 데이터 변경 0. Node20 Actions deprecation/punycode 경고는 성공을 막지 않았으며 신규 업그레이드 보류.
+
+---
+
 ## CURRENT — APP417 Hosting-only 정식 배포 완료 (2026-12-12 KST)
 
 - 정식앱 **417**. #1829 exact `cec51fe1819ece31c0d715725ea7a949cc1b509c`, 독립 REVIEW #7627396979 / [QA #48826304577](https://github.com/andrawing1212/soridraw-music/actions/runs/48826304577) PASS, merge `3bf444f2e95c7a547586e60e1fbb749e577ef2f1`. 유효한 private hint/deferred ACK count를 표시 및 다음 클릭에 공통 사용. 부재/만료 authority 및 fresh curated stale 한계 유지.

@@ -1,4 +1,4 @@
-name: P0 actual deployment identity and exact readback (read only)
+name: P0 approved PREVIEW registration controlled release (one shot)
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -9,33 +9,74 @@ concurrency:
   group: soridraw-release-controller
   cancel-in-progress: false
 jobs:
-  verify:
+  release:
+    if: github.event.before == 'cc3473401704ab2727876618cce898cf08d18021' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: cc3473401704ab2727876618cce898cf08d18021
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Focused list-detail mismatch rejection
+      - name: Pin exact independently accepted sources and existing runner version
         run: |
-          node --check qa/owner-follow-p0-registration-release.mjs
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import {verifyDeploymentReadback,registrationTraffic,registrationDeploymentMarker} from './qa/owner-follow-p0-registration-release.mjs';
-          const candidate='12345678-1234-1234-1234-123456789012',id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',trace='p0-registration-123-1-'+ 'a'.repeat(32);
-          const row={id,versions:registrationTraffic(candidate).zero,annotations:{'workers/message':registrationDeploymentMarker(trace,'zero',candidate)}};
-          assert.equal(verifyDeploymentReadback(row,{...row,versions:[...row.versions].reverse()}).id,id);
-          for(const detail of [{...row,id:candidate},{...row,annotations:{}},{...row,annotations:{...row.annotations,'workers/triggered_by':'foreign'}},{...row,versions:registrationTraffic(candidate).full},{...row,versions:[row.versions[0],{version_id:candidate,percentage:null}]}]) assert.throws(()=>verifyDeploymentReadback(row,detail));
-          console.log('REGISTRATION_LIST_DETAIL_5_REJECTIONS_PASS');
+          set -eu
+          test "$(git rev-parse HEAD)" = cc3473401704ab2727876618cce898cf08d18021
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-release.mjs)" = eb5a131d6971ad25036aaef7d353c96101f7499e
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-runner.mjs)" = 9833f4f9241975fd45ee14002aa8677157096852
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-replay-registration.mjs)" = 83b6f40926a486d915df7216522662b970eb7bc6
+          umask 077
+          mkdir -p "$RUNNER_TEMP/p0-approved-wrangler"
+          cd "$RUNNER_TEMP/p0-approved-wrangler"
+          npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
+          node -e "if(require('wrangler/package.json').version!=='4.147.0')process.exit(1)"
+          echo "P0_WRANGLER_PATH=$RUNNER_TEMP/p0-approved-wrangler/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
+          echo EXACT_INDEPENDENT_SOURCE_PIN_PASS
+      - name: Approved existing PREVIEW registration only; zero then verified private GET then promote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
+          P0_REGISTRATION_EXECUTION_APPROVED: 'true'
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -eu
+          umask 077
+          # Only fixed reviewed stdout markers are emitted. Suppress arbitrary error text.
+          set +e
+          node qa/owner-follow-p0-registration-runner.mjs 2>"$RUNNER_TEMP/p0-release-error.log" | grep --line-buffered -E '^(EXACT_APP511_RESTORED_BINDINGS_PASS|BOOTSTRAP_REFERENCE_CLASS|REGISTRATION_PINNED_PREPARE_PASS|INACTIVE_CANDIDATE_ID|REGISTRATION_DEPLOY_INTENT|REGISTRATION_DEPLOY_ACK|REGISTRATION_RESTORE_CONFIRMED|REGISTRATION_RELEASE_READBACK_PASS)( |;|$)'
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then
+            node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          const s=readFileSync(process.env.RUNNER_TEMP+'/p0-release-error.log','utf8');
+          const allowed=['REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED','REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM','ORIGINAL_RESTORE_RETENTION_HOLD','ACTIVE_VERSION_DRIFT','ACTIVE_DRIFT_BEFORE_UPLOAD','BINDING_PARITY_HOLD','RUNTIME_OR_MIGRATION_DRIFT','PROVIDER_NAMED_REGISTRATION_HOLD','DEPLOYMENT_DETAIL_MISMATCH_HOLD','DEPLOYMENT_ANNOTATION_DRIFT_HOLD','MALFORMED_PROVIDER_TRAFFIC_HOLD','SCHEDULE_DRIFT','EXISTING_AUTH_MISSING'];
+          const tags=allowed.filter(x=>s.includes(x));
+          const http=s.match(/CF_HTTP_[0-9]{3}_\[[0-9,]*\]/)?.[0];
+          console.log('CONTROLLED_RELEASE_FAILED',JSON.stringify({tags,http:http??null}));
           JS
-      - name: Actual existing PREVIEW deployment metadata, GET only
+          fi
+          rm -f "$RUNNER_TEMP/p0-release-error.log"
+          exit "$code"
+      - name: Read actual deployment after attempt (no mutation)
+        if: always()
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import {verifyExistingRegistrationDeployment} from './qa/owner-follow-p0-registration-release.mjs';
-          await verifyExistingRegistrationDeployment();
+          import {verifyDeploymentReadback} from './qa/owner-follow-p0-registration-release.mjs';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/scripts/soridraw-explore-preview/deployments';
+          async function get(path){
+            const r=await fetch(root+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});
+            const j=await r.json();if(!r.ok||!j.success)throw Error('READBACK_HOLD');return j.result;
+          }
+          try{
+            const latest=(await get('?per_page=1')).deployments[0];
+            if(!/^[0-9a-f-]{36}$/.test(latest?.id||''))throw Error('ID_HOLD');
+            const summary=verifyDeploymentReadback(latest,await get('/'+latest.id));
+            console.log('FINAL_ACTUAL_DEPLOYMENT',JSON.stringify(summary));
+          }catch{console.log('FINAL_ACTUAL_DEPLOYMENT_UNCONFIRMED');process.exitCode=1}
           JS

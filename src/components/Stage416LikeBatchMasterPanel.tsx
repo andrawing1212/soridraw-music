@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
 import { auth, functions, httpsCallable } from '../firebase';
 import { normalizeStaffRole } from '../constants/adminPermissions';
@@ -26,69 +27,85 @@ const normalizeTiming416 = (answer: ({ ok: boolean } & Timing416)): Timing416 =>
     updatedAtMs: answer.updatedAtMs,
   };
 };
-const isMaster = () => {
+const masterUid = () => {
   const uid = auth.currentUser?.uid || '';
-  return !!uid && normalizeStaffRole(readUserProfileCache(uid)) === 'master';
+  return uid && normalizeStaffRole(readUserProfileCache(uid)) === 'master' ? uid : '';
 };
 export default function Stage416LikeBatchMasterPanel() {
-  const [allowed, setAllowed] = useState(isMaster);
-  const [loaded, setLoaded] = useState<Timing416 | null>(null);
-  const [draft, setDraft] = useState<Timing416>(DEFAULT);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [session, setSession] = useState(() => ({ uid: masterUid(), generation: 0 }));
+  const current = useRef(session);
   useEffect(() => {
-    const uid = auth.currentUser?.uid || '';
-    const refreshRole = () => setAllowed(isMaster());
+    const refresh = () => {
+      const uid = masterUid();
+      if (uid === current.current.uid) return;
+      current.current = { uid, generation: current.current.generation + 1 };
+      setSession(current.current);
+    };
     const onCache = (event: Event) => {
-      if ((event as CustomEvent<{ uid?: string }>).detail?.uid === uid) refreshRole();
+      if ((event as CustomEvent<{ uid?: string }>).detail?.uid === auth.currentUser?.uid) refresh();
     };
     const onStorage = (event: StorageEvent) => {
-      if (isUserProfileCacheStorageKey(event.key, uid)) refreshRole();
+      if (isUserProfileCacheStorageKey(event.key, auth.currentUser?.uid || '')) refresh();
     };
+    const unsubscribe = onAuthStateChanged(auth, refresh);
     window.addEventListener(USER_PROFILE_CACHE_EVENT, onCache as EventListener);
     window.addEventListener('storage', onStorage);
+    refresh();
     return () => {
+      unsubscribe();
+      current.current = { uid: '', generation: current.current.generation + 1 };
       window.removeEventListener(USER_PROFILE_CACHE_EVENT, onCache as EventListener);
       window.removeEventListener('storage', onStorage);
     };
   }, []);
+  if (!session.uid || session.uid !== masterUid()) return null;
+  return <MasterTimingSession key={session.generation} isCurrent={() =>
+    current.current === session && masterUid() === session.uid
+  } />;
+}
 
+function MasterTimingSession({ isCurrent }: { isCurrent: () => boolean }) {
+  const [loaded, setLoaded] = useState<Timing416 | null>(null);
+  const [draft, setDraft] = useState<Timing416>(DEFAULT);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const alive = useRef(false);
+  const valid = () => alive.current && isCurrent();
   useEffect(() => {
-    if (!allowed) return;
-    let live = true;
+    alive.current = true;
     const load = async () => {
       try {
         const call = httpsCallable<{}, { ok: boolean } & Timing416>(
           functions, 'masterGetLikeBatchTiming416',
         );
         const answer = (await call({})).data;
-        if (!live) return;
+        if (!valid()) return;
         const next = normalizeTiming416(answer);
         setLoaded(next);
         setDraft(next);
       } catch {
-        if (live) setNotice('저장 주기 설정을 불러오지 못했습니다. 저장을 잠시 사용할 수 없습니다.');
+        if (valid()) setNotice('저장 주기 설정을 불러오지 못했습니다. 저장을 잠시 사용할 수 없습니다.');
       }
     };
     void load();
-    return () => { live = false; };
-  }, [allowed]);
-
-  if (!allowed) return null;
+    return () => { alive.current = false; };
+  }, []);
   const changed = !!loaded && loaded.publicMinutes !== draft.publicMinutes;
   const save = async () => {
-    if (busy || !changed || !loaded) return;
+    if (!valid() || busy || !changed || !loaded) return;
     const desiredPublicMinutes = draft.publicMinutes;
     setBusy(true);
     setNotice('');
     try {
       const getLatest = async () => {
+        if (!valid()) throw new Error('STALE_MASTER_SESSION');
         const call = httpsCallable<{}, { ok: boolean } & Timing416>(
           functions, 'masterGetLikeBatchTiming416',
         );
         return normalizeTiming416((await call({})).data);
       };
       const setPublicMinutes = async (base: Timing416) => {
+        if (!valid()) throw new Error('STALE_MASTER_SESSION');
         const call = httpsCallable<
           { privateMinutes: number; publicMinutes: number; expectedVersion: number },
           { ok: boolean } & Timing416
@@ -110,17 +127,20 @@ export default function Stage416LikeBatchMasterPanel() {
         // A stale Master revision should not force a page reload. Refresh once,
         // preserve the latest hidden private value, then retry only the public
         // cadence the Master actually selected.
+        if (!valid()) return;
         const latest = await getLatest();
+        if (!valid()) return;
         next = latest.publicMinutes === desiredPublicMinutes
           ? latest
           : await setPublicMinutes(latest);
       }
+      if (!valid()) return;
       setLoaded(next);
       setDraft(next);
       setNotice('공개 집계 주기를 저장했습니다. 이미 열린 공동 집계 창은 기존 주기를 유지합니다.');
     } catch {
-      setNotice('공개 집계 주기를 저장하지 못했습니다. 잠시 후 다시 시도해주세요.');
-    } finally { setBusy(false); }
+      if (valid()) setNotice('공개 집계 주기를 저장하지 못했습니다. 잠시 후 다시 시도해주세요.');
+    } finally { if (valid()) setBusy(false); }
   };
   const css = 'rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm font-bold text-[var(--text-primary)] disabled:opacity-50';
   return (

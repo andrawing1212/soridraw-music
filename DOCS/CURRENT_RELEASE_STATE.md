@@ -1,3 +1,12 @@
+## CURRENT — PREVIEW Explore Worker registration-only 서버 적용 완료 (2026-12-11 15:38 KST)
+
+- 대상: `soridraw-explore-preview` 기존 shared PREVIEW Worker만. 실제 활성 version `5391ba11-ce71-41e3-a28c-08e092f4812a` 100%, deployment `4a2575bd-7c0d-48aa-aceb-fda4233b8de9`. 이전 immutable version `f9d0076b-e3b6-4743-b06f-a6ac4aa4f473` 및 deployment `0b1d8242-3466-4dad-b4e7-ceefbf700194` 복구 참조. 후속 배포 개입 시 stale rollback 금지.
+- 실제 [Actions #48729828096](https://github.com/andrawing1212/soridraw-music/actions/runs/48729828096) SUCCESS / job149796165435. 기존 업로드 후보 재사용, original100/candidate0 deployment `566a2ffd-9d5f-47f8-b973-6074355865d4`, exact candidate private named GET 405/version/trace PASS, candidate100 및 최종 list+ID readback PASS. 원본 15 modules + 등록 root, 45 bindings, default/named handlers, runtime/migration tag, 기존 cron 보호. 실제 재업로드·마이그레이션 요청·신규 자원·공개 route·real ticket replay·직접 사용자 데이터 변경 0. 실제 rollback은 실행하지 않음.
+- 정확 실행 source `4d206d8fd65743c628de2dbe26faf8b8021a5829`, release adapter blob `db5498368d70396e3c7193211e9a42e45372b803`, one-shot workflow commit `0104a7ebedc853dc0ec76dff4be8de42fc156700`. 독립 REVIEW [#7612255197](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7612255197), 실제 배포 [#7612382336](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7612382336). 운영 원본 복구/통합 시 실제 root와 모든 immutable module bytes 유지.
+- 정식 Hosting·PRODUCTION Worker 미변경. APP409 기존 운영 기록 유지(이번 실행 Hosting 재조회 없음). 팔로우/취소 실사용 PC·모바일, RTDB 자동 수신 및 전체 정상화 PENDING. 355/091 좋아요 overlap guard 별도 독립 SOURCE PASS, 실제 PREVIEW active root 보존 통합 필요. 3곡 직접 repair는 안전한 settlement fence 없으므로 HOLD. TEST 공유 자원 쓰기 및 승인 범위 밖 PRODUCTION 전환 금지.
+
+---
+
 ## CURRENT — app404 Hosting-only 정식 배포 완료 (2026-12-10 KST)
 
 - 정식앱 **404**. P0 Explore #1765: `publicSync/exploreLike` 공용 변경곡 버스에서 같은 곡의 더 오래된 W1 accepted-at 알림이 최신 accepted-at token을 역행시키지 않도록 보호. `src/services/explorePublicLikeSyncService.ts` 1파일 수정(+6/-1), 직접 회귀 검사 파일 1개 추가. 3분 retention/50곡 제한, RTDB 구독·transaction, 개인 하트·R2 settled count 권위와 비용 경로 유지.

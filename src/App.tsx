@@ -20058,21 +20058,19 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       <AnimatePresence>
         {isAuthModalOpen && !user && (
           <Portal>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-[120] flex items-center justify-center bg-black/68 px-4 py-6 backdrop-blur-md"
+            <div
+              className="fixed inset-0 z-[120] flex items-center justify-center px-4 py-6"
               onMouseDown={(event) => {
                 if (event.target === event.currentTarget) closeAuthModal();
               }}
             >
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/68 backdrop-blur-md" />
               <motion.div
                 initial={{ opacity: 0, y: 18, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 18, scale: 0.96 }}
                 transition={{ duration: 0.18, ease: "easeOut" }}
-                className="w-full max-w-[420px] overflow-hidden rounded-2xl border border-white/10 bg-[#151313] shadow-[0_24px_90px_rgba(0,0,0,0.52)]"
+                className="relative w-full max-w-[420px] overflow-hidden rounded-2xl border border-white/10 bg-[#151313] shadow-[0_24px_90px_rgba(0,0,0,0.52)]"
               >
                 <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
                   <div>
@@ -20236,7 +20234,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   </div>
                 </div>
               </motion.div>
-            </motion.div>
+            </div>
           </Portal>
         )}
       </AnimatePresence>

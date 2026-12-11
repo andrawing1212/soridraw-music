@@ -34,7 +34,7 @@ jobs:
           test "$(git -C qa-source rev-parse HEAD:qa/server-curated-like-count-466.mjs)" = a6398a24b857f1bf1b891d00578ec9e8627250d7
           test "$(git -C qa-source rev-parse HEAD:qa/server-active-curated-count-composition.mjs)" = 5bb31f85021f1ad815bbfd4445b1cae749c0cb48
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-combined-curated-retry-composition.mjs)" = e4f001d7305e66c232b74f42ff95ca69de696b88
-          test "$(git -C qa-source rev-parse HEAD:qa/server-466-canonical-writer-count-authority.mjs)" = 484cbf057dd093f680ad6387a9da52f89e8d8f97
+          test "$(git -C qa-source rev-parse HEAD:qa/server-466-canonical-writer-count-authority.mjs)" = baa6cdf176af0766aa614eed20cef69da552b8ec
           test "$(git -C qa-source rev-parse HEAD:qa/verify-server-466-canonical-writer-count-authority.mjs)" = 70baad990fecfa0df249e22cabb2a5b840fb521c
           umask 077
           set +e

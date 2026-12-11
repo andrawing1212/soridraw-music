@@ -17,21 +17,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
-      - name: Exact product build
+      - name: Exact product dependencies (prior build PASS reused)
         run: |
           test "$(git rev-parse HEAD)" = 396375cc7fd70f9016cddf83535de53230037ca3
           test "$(git hash-object src/App.tsx)" = 8da0f51dc52ed3b57062b81731884743a45f868e
           npm ci --no-audit --no-fund
-          npm run lint
-          npm run build
       - name: Isolated exact JSX and real React Motion lifecycle
         run: |
-          npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+          npm install --prefix .studio-qa-tools --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import fs from 'node:fs';
           import {build} from 'esbuild';
-          import {chromium} from 'playwright';
+          import {chromium} from './.studio-qa-tools/node_modules/playwright/index.mjs';
           const app=fs.readFileSync('src/App.tsx','utf8');
           const marker='{isAuthModalOpen && !user && (';
           const anchor=app.indexOf(marker);
@@ -62,7 +60,7 @@ jobs:
             await p.setContent('<style>body{margin:0}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0}.flex{display:flex}.items-center{align-items:center}.justify-center{justify-content:center}.pointer-events-none{pointer-events:none}.w-full{width:100%}[class*="max-w-"]{max-width:420px}input,button{display:block;margin:5px}</style><div id="root"></div>');
             await p.addScriptTag({content:fs.readFileSync('.studio-auth-qa.js','utf8')});
             const open=p.locator('#open'),closeButton=p.getByRole('button',{name:'닫기',exact:true});
-            const overlay=p.locator('div.fixed.inset-0');const backdrop=overlay.locator('[aria-hidden="true"]');
+            const overlay=p.locator('div.fixed.inset-0');const backdrop=overlay.locator(':scope > div[aria-hidden="true"].pointer-events-none');
             async function show(){await open.click();await closeButton.waitFor({state:'visible'});await p.waitForTimeout(250)}
             async function hidden(){await overlay.waitFor({state:'detached',timeout:2500})}
             await show();

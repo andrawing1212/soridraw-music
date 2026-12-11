@@ -40,6 +40,8 @@ jobs:
           }
           console.log('MATCHED_EVENTS',hits,'of',stamps.size,'uniqueTargets',targets.size);
           for(const [uid,slot] of targets){
+            console.log('TARGET_IDENTIFIER_SHAPE',slot,'length',uid.length,'redactionPlaceholder',/^(redacted|masked|unknown|anonymous|placeholder|hidden|uid|target|private|test[-_]?uid)(?:[-_]\d+)?$/i.test(uid));
+            continue;
             const sql="SELECT CASE WHEN p.uid IS NULL THEN 'MISSING' WHEN p.is_public=1 THEN 'PUBLIC' ELSE 'PRIVATE' END AS profile_class, CASE WHEN s.uid IS NULL THEN 'MISSING_ROW' WHEN s.owner_follow_auth_epoch_532='' THEN 'EMPTY' WHEN s.owner_follow_auth_epoch_532 IS NULL THEN 'NULL_EPOCH' WHEN length(s.owner_follow_auth_epoch_532)=32 THEN 'PRESENT_32' ELSE 'OTHER' END AS epoch_class FROM (SELECT ? AS uid) a LEFT JOIN public_profiles p ON p.uid=a.uid LEFT JOIN profile_stats s ON s.uid=a.uid LIMIT 1";
             try{const q=await call('d1/database/'+db+'/query',{sql,params:[uid]});const x=q?.[0]?.results?.[0];console.log('TARGET_CLASS',slot,x?.profile_class||'UNKNOWN',x?.epoch_class||'UNKNOWN');}catch(e){console.log('TARGET_READ_HOLD',slot,String(e.message).match(/^READ_HOLD_\d+$/)?.[0]||'UNKNOWN');}
           }

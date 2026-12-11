@@ -16,7 +16,7 @@ jobs:
           cache: npm
       - name: Pin exact product source
         run: |
-          test "$(git hash-object src/services/exploreFollowChoice685.ts)" = d101fc865ce2aed10a952c537f280ca1a66553df
+          test "$(git hash-object src/services/exploreFollowChoice685.ts)" = 4c65270a6b10caa92743a46cf89986447d1f0fd9
           test "$(git hash-object src/pages/ExplorePage.tsx)" = ee2281ee60d6f35fe4349a1e2fbb57af3daf4e07
       - name: Install
         run: npm ci --no-audit --no-fund
@@ -45,7 +45,8 @@ jobs:
           remember(A,event,at+5);
           assert.equal(ignore(B,event),false);
           remember(B,event,at+10);
-          assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+100).at,at);
+          assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+100).at,at+5);
+          assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+100).remoteSignalAt377,at);
           assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+100).targetFollowerCount,1);
           assert.equal(ignore(A,{...event,version:version-1}),true);
           assert.equal(ignore(A,{...event,following:true}),true);
@@ -70,6 +71,36 @@ jobs:
           remember(A,{...event,at:at+70000});
           assert.equal(storage.get('soridraw_follow_choice_685:'+uid),before);
           assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+700000),null);
+          // Independent REVIEW counterexample: event is 40s old on receipt,
+          // but a stale GET started 10s earlier must not repaint membership/count.
+          storage.clear();
+          const delayed={at:100000,version:100010,following:true};
+          const started=130000, received=140000, resolved=141000;
+          remember(A,delayed,received,7);
+          const row=A.readExploreFollowLocalChoice685(uid,target,resolved);
+          assert.equal(row.at,received);
+          assert.equal(row.remoteSignalAt377,delayed.at);
+          assert.equal(row.targetFollowerCount,7);
+          assert.equal(A.shouldKeepExploreFollowChoice685(uid,target,false,started,resolved),true);
+          assert.equal(resolved-row.at<=30000,true);
+          assert.equal(ignore(B,delayed,received+100),false);
+          const firstReceipt=storage.get('soridraw_follow_choice_685:'+uid);
+          remember(B,delayed,received+200,7);
+          assert.equal(storage.get('soridraw_follow_choice_685:'+uid),firstReceipt);
+          remember(B,{...delayed,version:delayed.version-1},received+300,0);
+          assert.equal(storage.get('soridraw_follow_choice_685:'+uid),firstReceipt);
+          assert.equal(A.shouldKeepExploreFollowChoice685(uid,target,false,received+1,received+30001),false);
+          assert.equal(A.readExploreFollowLocalChoice685(uid,target,received+600001),null);
+          // Legacy explicit choice without remote identity keeps original fence.
+          storage.set('soridraw_follow_choice_685:'+uid,JSON.stringify({[target]:{targetUid:target,following:false,settled:true,at:received}}));
+          assert.equal(ignore(B,delayed,received+1),true);
+          assert.equal(ignore(B,{at:received+2,version:received+2,following:true},received+3),false);
+          // Subscriber already enforces its 10m bound; crossing the limit
+          // between callback and write must not lose the received display fence.
+          storage.clear();
+          remember(A,delayed,delayed.at+600001,7);
+          assert.equal(A.readExploreFollowLocalChoice685(uid,target,delayed.at+600002).at,delayed.at+600001);
+          console.log('377_DISPLAY_CLOCK_DELTA_PASS delayed receipt / stale GET / same-event no renewal / old schema / expiry / callback boundary');
           const page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
           assert.ok(page.includes('viewerUid377,signal377.targetUid,signal377.at,Date.now(),signal377))return;'));
           assert.ok(page.includes('signal377.targetFollowerCount,{at:signal377.at,version:signal377.version});'));

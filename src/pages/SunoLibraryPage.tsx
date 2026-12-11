@@ -6405,7 +6405,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       const state = window.history.state;
       if (window.location.href === owner.url && state?.soridrawPlaylistConfirmToken === owner.token) {
         const { soridrawPlaylistConfirmToken: _owned, ...rest } = state;
-        try { window.history.replaceState(rest, '', owner.url); } catch {}
+        try { window.history.replaceState({ ...rest, soridrawPlaylistConfirmDormantToken: owner.token }, '', owner.url); } catch {}
       }
       playlistConfirmHistoryRef.current = null;
     }
@@ -6430,7 +6430,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   useEffect(() => {
     if (!playlistConfirmAction) return;
     const url = window.location.href;
-    const token = `library-confirm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const existingDormant = window.history.state?.soridrawPlaylistConfirmDormantToken;
+    const reusedToken = typeof existingDormant === 'string'
+      && playlistConfirmRetiredTokensRef.current.has(existingDormant) ? existingDormant : '';
+    const token = reusedToken || `library-confirm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const previousOverflow = document.body.style.overflow;
     const previousOverscroll = document.body.style.overscrollBehavior;
     document.body.style.overflow = 'hidden';
@@ -6439,9 +6442,19 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     try {
       const state = window.history.state && typeof window.history.state === 'object'
         ? window.history.state : {};
-      const { soridrawPlaylistConfirmToken: _stale, ...base } = state;
-      window.history.replaceState({ ...base, soridrawPlaylistConfirmReturnToken: token }, '', url);
-      window.history.pushState({ ...base, soridrawPlaylistConfirmToken: token }, '', url);
+      const {
+        soridrawPlaylistConfirmToken: _stale,
+        soridrawPlaylistConfirmDormantToken: _dormant,
+        ...base
+      } = state;
+      if (reusedToken) {
+        // StrictMode effect replay and reopen reuse the original owned entry.
+        window.history.replaceState({ ...base, soridrawPlaylistConfirmToken: token }, '', url);
+        playlistConfirmRetiredTokensRef.current.delete(token);
+      } else {
+        window.history.replaceState({ ...base, soridrawPlaylistConfirmReturnToken: token }, '', url);
+        window.history.pushState({ ...base, soridrawPlaylistConfirmToken: token }, '', url);
+      }
       playlistConfirmHistoryRef.current = { token, url };
       armed = true;
     } catch {
@@ -6487,7 +6500,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         const state = window.history.state;
         if (window.location.href === url && state?.soridrawPlaylistConfirmToken === token) {
           const { soridrawPlaylistConfirmToken: _owned, ...rest } = state;
-          try { window.history.replaceState(rest, '', url); } catch {}
+          try { window.history.replaceState({ ...rest, soridrawPlaylistConfirmDormantToken: token }, '', url); } catch {}
         }
         playlistConfirmRetiredTokensRef.current.add(token);
         playlistConfirmHistoryRef.current = null;

@@ -27,16 +27,15 @@ const normalizeTiming416 = (answer: ({ ok: boolean } & Timing416)): Timing416 =>
     updatedAtMs: answer.updatedAtMs,
   };
 };
-const masterUid = () => {
-  const uid = auth.currentUser?.uid || '';
+const masterUid = (uid = auth.currentUser?.uid || '') => {
   return uid && normalizeStaffRole(readUserProfileCache(uid)) === 'master' ? uid : '';
 };
 export default function Stage416LikeBatchMasterPanel() {
   const [session, setSession] = useState(() => ({ uid: masterUid(), generation: 0 }));
   const current = useRef(session);
   useEffect(() => {
-    const refresh = () => {
-      const uid = masterUid();
+    const refresh = (observedUid = auth.currentUser?.uid || '') => {
+      const uid = masterUid(observedUid);
       if (uid === current.current.uid) return;
       current.current = { uid, generation: current.current.generation + 1 };
       setSession(current.current);
@@ -47,7 +46,7 @@ export default function Stage416LikeBatchMasterPanel() {
     const onStorage = (event: StorageEvent) => {
       if (isUserProfileCacheStorageKey(event.key, auth.currentUser?.uid || '')) refresh();
     };
-    const unsubscribe = onAuthStateChanged(auth, refresh);
+    const unsubscribe = onAuthStateChanged(auth, (user) => refresh(user?.uid || ''));
     window.addEventListener(USER_PROFILE_CACHE_EVENT, onCache as EventListener);
     window.addEventListener('storage', onStorage);
     refresh();
@@ -74,6 +73,7 @@ function MasterTimingSession({ isCurrent }: { isCurrent: () => boolean }) {
   useEffect(() => {
     alive.current = true;
     const load = async () => {
+      if (!valid()) return;
       try {
         const call = httpsCallable<{}, { ok: boolean } & Timing416>(
           functions, 'masterGetLikeBatchTiming416',

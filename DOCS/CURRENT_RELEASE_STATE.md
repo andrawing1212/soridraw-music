@@ -1,3 +1,12 @@
+## CURRENT — 466 Explore Worker PREVIEW→PRODUCTION 순차 활성화 완료 / APP422 유지 (2026-12-12 KST)
+
+- 디렉터 승인 [#1592 #7637121449](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7637121449), 독립 REVIEW-1 exact 실행 delta PASS #7637315311. 승인 source `e4e36b812ad94ee9a5c0cc760b33b5727f76a69b`, one-shot trigger `d71d61f4c1534508b6fe6cedf7b0712dc8939e6b`.
+- [실제 Actions #48891729501](https://github.com/andrawing1212/soridraw-music/actions/runs/48891729501) job150359732203 전체 SUCCESS. PREVIEW `soridraw-explore-preview` candidate `ee109820-06bd-4555-a0ac-e5ff73cdb83c` deployment `cdbce989-7f0d-43c8-99a3-c0c892867d16` 07:45:23 KST release PASS; 이후 PRODUCTION `soridraw-explore-api` candidate `533084d3-3e9b-43ad-a448-95946bf3e984` deployment `1024d81f-275e-4b96-923b-289e095981e3` 07:45:41 KST release PASS. 07:45:48/49 최종 별도 GET readback 양쪽 정확 후보 100%. PREVIEW registration preservation 및 PROD zero metadata PASS. 재업로드/재실행/rollback 없음.
+- 기존 복구 버전 PREVIEW `8e3295fe-a71d-4896-b1ae-d19d329da232`, PROD `aa4468a9-c7e2-42bd-b557-c7864f71ad62` 유지. 실제 결과 [#1592 #7637530013](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7637530013).
+- 466 예방적 반영만 완료; 실제 추천곡 숫자/동일계정·타계정 기기 수렴/물리 D1 W1~W2 및 30초/2분 실측 PENDING. 강제 데이터 복구/448 운영 전환 아님. LEAD-2 기존 허용 관측 근거 재사용, REVIEW-1 실제 결과 검토만; 중복 배포/신규 구조 금지. APP422 Hosting 그대로, Rules/IAM/schema/TEST 및 강제 사용자 데이터 변경 없음.
+
+---
+
 ## CURRENT — APP422 Hosting-only 정식 배포 완료 / 좋아요 대기 저장소 읽기 오류 방어 (2026-12-12 KST)
 
 - 정식앱 **422**. #1868 exact `700fdd30a6650a6a95b1196288bb853c8d1aa6b0`, blob `c9c939b4594aab760271aa497520b316c1eb42fc`, 독립 REVIEW-2 #7635406205, [QA #48877724853](https://github.com/andrawing1212/soridraw-music/actions/runs/48877724853) job150310761543 집중 5/5 및 TS/Vite PASS, owner #7635496266, merge `eb04607c89ab0c297a4217a8e65e9e21f121c88d`. 비파괴 outbox 읽기, 읽기 불명 상태에서 삭제/덮어쓰기/전송 방어, 해당 UID/track 읽기 실패 후 정확한 새 클릭 확인. 기존 marker writer/정상 30초/route no-op 유지, 신규 원격 요청·폴링·쓰기 없음. #1865 전체 수정 및 #1866 종료 저장 HOLD.

@@ -1449,6 +1449,41 @@ const persistLikeOutbox = (uid: string, outbox: ExploreLikeOutbox) => {
   });
 };
 
+// The existing cache writer catches setItem failures and returns void.
+// For the pre-HTTP marker only, obtain the synchronous storage outcome
+// using the exact same envelope/key. No new storage or schema is introduced.
+const likeOutboxStorageKey416 = (environment: string, owner: string) =>
+  ['soridraw_cache_envelope_v1', environment, owner, EXPLORE_LIKE_OUTBOX_CACHE_KEY]
+    .map(encodeURIComponent).join(':');
+
+const persistLikeSendMarker416 = (uid: string, outbox: ExploreLikeOutbox): boolean => {
+  if (typeof window === 'undefined' || !Object.keys(outbox).length) return false;
+  try {
+    const environment = getSoridrawCacheEnvironment();
+    const owner = String(uid || '').trim();
+    if (!owner) return false;
+    const now = Date.now();
+    window.localStorage.setItem(likeOutboxStorageKey416(environment, owner), JSON.stringify({
+      schemaVersion: EXPLORE_LIKE_OUTBOX_SCHEMA_VERSION,
+      dataVersion: 120,
+      uid: owner,
+      environment,
+      cacheKey: EXPLORE_LIKE_OUTBOX_CACHE_KEY,
+      sourceType: EXPLORE_LIKE_OUTBOX_SOURCE_TYPE,
+      updatedAt: now,
+      syncedAt: now,
+      syncCursor: null,
+      serverRevision: null,
+      deletedIds: [],
+      expiresAt: null,
+      dirty: true,
+      pendingMutationId: 'explore-like-idle-batch-120',
+      data: outbox,
+    }));
+    return true;
+  } catch { return false; }
+};
+
 // Verify without the generic cache reader's null-on-error/removal behavior.
 // An unreadable envelope is not proof that a deletion succeeded. The key
 // and identity match the existing persistent cache exactly; no new store.
@@ -1458,8 +1493,7 @@ const readDurableLikeOutbox416 = (uid: string): ExploreLikeOutbox | undefined =>
     const environment = getSoridrawCacheEnvironment();
     const owner = String(uid || '').trim();
     if (!owner) return undefined;
-    const key = ['soridraw_cache_envelope_v1', environment, owner, EXPLORE_LIKE_OUTBOX_CACHE_KEY]
-      .map(encodeURIComponent).join(':');
+    const key = likeOutboxStorageKey416(environment, owner);
     const raw = window.localStorage.getItem(key);
     if (raw === null) return {};
     const envelope = JSON.parse(raw);
@@ -1918,23 +1952,29 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   for (const row of batchEntries) {
     sending416[row.trackId] = { ...sending416[row.trackId], canonicalInFlight416: true };
   }
-  persistLikeOutbox(uid, sending416);
+  if (!persistLikeSendMarker416(uid, sending416)) {
+    // Storage.setItem failed synchronously: no marker commit or HTTP attempt.
+    // Keep the previous durable rows; do not automatically retry this batch.
+    for (const row of batchEntries) blockUnconfirmedLikeStorage416(uid, row);
+    schedulePendingFlush(user);
+    return;
+  }
   const durableSending416 = readDurableLikeOutbox416(uid);
-  if (batchEntries.some(row => !matchesLikeStorage416(durableSending416?.[row.trackId], { ...row, canonicalInFlight416: true }))) {
-    // No HTTP was attempted. A successful marker write followed by a failed
-    // read is nevertheless uncertain locally; do not clear/replay its durable
-    // marker or overwrite a newer operation. Hold only the selected identity
-    // if it still exists, or if storage is unreadable. Restart recovery of an
-    // uncertain persisted marker is outside this candidate's guarantees.
+  if (durableSending416 && batchEntries.some(row => !matchesLikeStorage416(durableSending416[row.trackId], { ...row, canonicalInFlight416: true }))) {
+    // A readable contradictory snapshot is a real fence. Preserve any newer
+    // rows; do not clear a marker or replay an operation on assumption alone.
     for (const row of batchEntries) {
-      const current = durableSending416?.[row.trackId];
-      if (!durableSending416 || (current?.operationId === row.operationId && current?.updatedAt === row.updatedAt)) {
+      const current = durableSending416[row.trackId];
+      if (current?.operationId === row.operationId && current?.updatedAt === row.updatedAt) {
         blockUnconfirmedLikeStorage416(uid, row);
       }
     }
     schedulePendingFlush(user);
     return;
   }
+  // A separate getItem failure is NOT a failed synchronous setItem. With
+  // full preflight and a confirmed marker write, retain the original normal
+  // send path (one attempt). This is not a cross-tab CAS or receipt proof.
   let succeeded = false;
   const task = (async () => {
     try {

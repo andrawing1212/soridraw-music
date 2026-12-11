@@ -1,4 +1,4 @@
-name: Verify Explore committed marker versus independent read fault
+name: Verify isolated Explore non-destructive outbox reads
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - ref: dcc842334eb4154e9431e4a38ee36963b540a2fd
-            blob: 1fe07817bbab8d9f3d18d857f540548633ff2953
+          - ref: 700fdd30a6650a6a95b1196288bb853c8d1aa6b0
+            blob: c9c939b4594aab760271aa497520b316c1eb42fc
             scope: storage
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
           const compile=(source)=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
           const source=extract(storage,['CACHE_STORAGE_PREFIX','getSoridrawCacheEnvironment','normalizeUid','buildStorageKey','isEnvelopeCompatible','readSoridrawPersistentCache','writeSoridrawPersistentCache','removeSoridrawPersistentCache'])+'\n'+extract(svc,[
             'EXPLORE_LIKE_OUTBOX_SCHEMA_VERSION','EXPLORE_LIKE_OUTBOX_CACHE_KEY','EXPLORE_LIKE_OUTBOX_SOURCE_TYPE','EXPLORE_LIKE_BATCH_MAX','EXPLORE_LIKE_IDLE_FLUSH_MS_120',
-            'normalizePendingMutation','readLikeOutbox','persistLikeOutbox','likeOutboxStorageKey416','persistLikeSendMarker416','readDurableLikeOutbox416','unconfirmedLikeStorage416','likeStorageFailureMessage416','blockUnconfirmedLikeStorage416','blockUnconfirmedLikeRead416','clearUnconfirmedLikeStorage416','isLikeSendEligible416','matchesLikeStorage416','getPendingExploreLikeMutationCount',
+            'normalizePendingMutation','likeOutboxStorageKey416','readDurableLikeOutbox416','readLikeOutbox','likeOutboxReadFailure416','failedClickRead416','blockFailedClickRead416','isLikeSendEligible416','persistLikeOutbox','getPendingExploreLikeMutationCount',
             'clearFlushTimer','schedulePendingFlush','flushPendingLikesUnlocked416','retireSupersededLikeIntent416','setExploreTrackLike'
           ]);
           const runStorage=new Function('window','auth','assert','console',compile(source)+'\n'+
@@ -65,8 +65,8 @@ jobs:
             const dispatchLikeSync=()=>{ui++},dispatchLikeSyncError=d=>{errors++;notices.push(d.message)};
             const clearExploreLikeIntent416=()=>{settles++},settleExploreLikeIntent416=async(uid,rows)=>{settles+=rows.length};
             const requestExploreLike=async(u,p,opts)=>{requests++;sent.push(JSON.parse(opts.body));throw Error('mock response unavailable')};
-            return {notices,sent,readLikeOutbox,persistLikeOutbox,persistLikeSendMarker416,readDurableLikeOutbox416,isLikeSendEligible416,setExploreTrackLike,flushPendingLikesUnlocked416,clearUnconfirmedLikeStorage416,matchesLikeStorage416,
-              counters:()=>({hints,ui,errors,requests,settles}),held:unconfirmedLikeStorage416,timers:flushTimerByUid};`);
+            return {notices,sent,readLikeOutbox,persistLikeOutbox,readDurableLikeOutbox416,isLikeSendEligible416,setExploreTrackLike,flushPendingLikesUnlocked416,retireSupersededLikeIntent416,
+              counters:()=>({hints,ui,errors,requests,settles}),held:failedClickRead416,timers:flushTimerByUid};`);
           function setup(){
             const mem=new Map();const mode={write:false,read:false,remove:false,readOnce:false,onRead:null,onWrite:null};let timer=0;
             const localStorage={getItem:k=>{if(mode.onRead)mode.onRead(k);if(mode.readOnce){mode.readOnce=false;throw Error('read once')}if(mode.read)throw Error('read');return mem.get(k)??null},setItem:(k,v)=>{if(mode.write)throw Error('quota');mem.set(k,v);if(mode.onWrite)mode.onWrite(k,v)},removeItem:k=>{if(mode.remove)throw Error('remove');mem.delete(k)}};
@@ -78,82 +78,59 @@ jobs:
           (async()=>{
             let fixture=setup(),{h,mode,user}=fixture;
             await h.setExploreTrackLike(user,'a',true,0);
-            const old=h.readLikeOutbox(user.uid).a;
+            await h.setExploreTrackLike(user,'b',true,0);
             const before=[...fixture.mem.entries()];
-            mode.write=true;
-            await h.flushPendingLikesUnlocked416(user);
-            assert.equal(h.counters().requests,0);
+            mode.readOnce=true;
+            assert.deepEqual(h.readLikeOutbox(user.uid),{});
             assert.deepEqual([...fixture.mem.entries()],before);
-            assert.equal(h.readLikeOutbox(user.uid).a.canonicalInFlight416,undefined);
-            assert.equal(h.isLikeSendEligible416(user.uid,old),false);
-            assert.equal(h.notices.length,1);assert.match(h.notices[0],/저장하지 못했어요/);
-            assert.equal(h.timers.has(user.uid),false);
-            console.log('MARKER_SETITEM_THROW_NO_COMMIT_NO_HTTP_TRUTHFUL_NOTICE_PASS');
-            fixture=setup();({h,mode,user}=fixture);
-            await h.setExploreTrackLike(user,'a',true,0);
-            const [key,raw]=[...fixture.mem.entries()][0];
-            const original=JSON.parse(raw);
-            const exact=h.readLikeOutbox(user.uid).a;
-            mode.onWrite=(k,v)=>{
-              const e=JSON.parse(v);
-              if(e.data.a?.canonicalInFlight416&&e.data.a.retryCount===0){
-                assert.equal(k,key);
-                const fields=o=>Object.fromEntries(Object.entries(o).filter(([k])=>!['updatedAt','syncedAt','data'].includes(k)));
-                assert.deepEqual(fields(e),fields(original));
-                mode.readOnce=true;
-              }
-            };
-            await h.flushPendingLikesUnlocked416(user);mode.onWrite=null;
+            mode.readOnce=true;
+            await assert.rejects(()=>h.setExploreTrackLike(user,'a',false,1),/대기 데이터를 읽지 못했어요/);
+            assert.deepEqual([...fixture.mem.entries()],before);
+            assert.equal(h.counters().hints,2);assert.equal(h.counters().ui,2);
             let durable=h.readLikeOutbox(user.uid);
-            assert.equal(h.counters().requests,1);
-            assert.equal(h.sent[0].mutations[0].operationId,exact.operationId);
-            assert.equal(h.sent[0].mutations[0].liked,true);
-            assert.equal(durable.a.canonicalInFlight416,true);
-            assert.equal(durable.a.retryCount,1);
             assert.equal(h.isLikeSendEligible416(user.uid,durable.a),false);
-            assert.deepEqual(h.notices,['mock response unavailable']);
-            assert.equal(h.held.size,0);
-            console.log('COMMITTED_MARKER_READ_FAULT_ONE_HTTP_EXACT_INTENT_NO_FALSE_STORAGE_NOTICE_PASS');
-            // Existing whole-batch preflight still blocks a known newer row.
-            fixture=setup();({h,mode,user}=fixture);
-            await h.setExploreTrackLike(user,'a',true,0);await h.setExploreTrackLike(user,'b',true,0);
-            let reads=0;const newer='00000000-0000-4000-8000-000000009999';
-            mode.onRead=k=>{
-              if(++reads!==5)return;
-              const e=JSON.parse(fixture.mem.get(k));
-              e.data.a={...e.data.a,operationId:newer,updatedAt:e.data.a.updatedAt+1};
-              fixture.mem.set(k,JSON.stringify(e));
-            };
-            await h.flushPendingLikesUnlocked416(user);mode.onRead=null;
-            durable=h.readLikeOutbox(user.uid);
-            assert.equal(durable.a.operationId,newer);
-            assert.equal(durable.a.canonicalInFlight416,undefined);assert.equal(durable.b.canonicalInFlight416,undefined);
-            assert.equal(h.counters().requests,0);assert.equal(h.held.size,0);
             assert.equal(h.isLikeSendEligible416(user.uid,durable.b),true);
-            console.log('KNOWN_PREMARKER_DRIFT_NO_PARTIAL_MARKER_PASS');
-            // Successful marker write, readable newer row before verification.
+            assert.equal(h.isLikeSendEligible416('other',durable.a),true);
+            console.log('NONDESTRUCTIVE_TRANSIENT_READ_REJECTS_CLICK_PRESERVES_BOTH_ROWS_PASS');
+            mode.write=true;
+            await assert.rejects(()=>h.setExploreTrackLike(user,'a',false,1),/대기 데이터를 읽지 못했어요/);
+            assert.deepEqual([...fixture.mem.entries()],before);
+            assert.equal(h.counters().hints,2);assert.equal(h.counters().ui,2);
+            assert.equal(h.held.get(user.uid).has('a'),true);
+            mode.write=false;
+            await h.setExploreTrackLike(user,'a',false,1);
+            durable=h.readLikeOutbox(user.uid);
+            assert.equal(durable.a.desiredLiked,false);
+            assert.equal(h.isLikeSendEligible416(user.uid,durable.a),true);
+            assert.equal(h.isLikeSendEligible416(user.uid,durable.b),true);
+            assert.equal(h.held.size,0);
+            console.log('READ_FAULT_HOLD_EXACT_NEW_CLICK_RECOVERY_UNRELATED_UID_PASS');
             fixture=setup();({h,mode,user}=fixture);
             await h.setExploreTrackLike(user,'a',true,0);
-            mode.onWrite=(k,v)=>{
-              const e=JSON.parse(v);
-              if(e.data.a?.canonicalInFlight416){
-                e.data.a={...e.data.a,operationId:newer,updatedAt:e.data.a.updatedAt+1,canonicalInFlight416:undefined};
-                fixture.mem.set(k,JSON.stringify(e));
-              }
-            };
-            await h.flushPendingLikesUnlocked416(user);mode.onWrite=null;
-            durable=h.readLikeOutbox(user.uid);
-            assert.equal(durable.a.operationId,newer);assert.equal(durable.a.canonicalInFlight416,undefined);
-            assert.equal(h.counters().requests,0);assert.equal(h.isLikeSendEligible416(user.uid,durable.a),true);
-            assert.equal(h.held.size,0);assert.equal(h.notices.length,0);
-            console.log('KNOWN_POSTMARKER_DRIFT_NO_STALE_HTTP_NEWER_INTENT_PRESERVED_PASS');
-            // Control: no fault, one HTTP, unchanged normal marker semantics.
+            await h.setExploreTrackLike(user,'b',true,0);
+            const stable=[...fixture.mem.entries()];
+            mode.read=true;
+            assert.equal(h.retireSupersededLikeIntent416(user.uid,'a'),false);
+            await h.flushPendingLikesUnlocked416(user);
+            mode.read=false;
+            assert.deepEqual([...fixture.mem.entries()],stable);assert.equal(h.counters().requests,0);
+            assert.equal(h.timers.has(user.uid),false);
+            console.log('UNREADABLE_RETIRE_AND_FLUSH_NO_DELETE_NO_HTTP_PASS');
+            const [key,raw]=stable[0];const bad=JSON.parse(raw);bad.data.b={trackId:'b'};
+            fixture.mem.set(key,JSON.stringify(bad));
+            const malformed=[...fixture.mem.entries()];
+            assert.equal(h.readDurableLikeOutbox416(user.uid),undefined);
+            await assert.rejects(()=>h.setExploreTrackLike(user,'a',false,1),/대기 데이터를 읽지 못했어요/);
+            await h.flushPendingLikesUnlocked416(user);
+            assert.deepEqual([...fixture.mem.entries()],malformed);
+            assert.equal(h.counters().hints,2);assert.equal(h.counters().requests,0);
+            console.log('MALFORMED_ENVELOPE_NOT_EMPTY_NO_PARTIAL_OVERWRITE_PASS');
             fixture=setup();({h,mode,user}=fixture);
             await h.setExploreTrackLike(user,'a',true,0);
             await h.flushPendingLikesUnlocked416(user);
             assert.equal(h.counters().requests,1);
             assert.equal(h.readLikeOutbox(user.uid).a.canonicalInFlight416,true);
-            console.log('NORMAL_COMMITTED_MARKER_ONE_HTTP_CONTROL_PASS');
+            console.log('EXISTING_NORMAL_MARKER_AND_ONE_HTTP_CONTROL_PASS');
           })().catch(e=>{console.error(e);process.exitCode=1});
           NODE
       - run: npm run lint

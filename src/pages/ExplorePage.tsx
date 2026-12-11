@@ -6138,7 +6138,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       ownerProfileAuthority,
     );
     const liked129 = likedTrackIds[authorityTrack217.id] === true;
-    const privateCount416 = user?.uid ? readExplorePrivateLikeDisplayCount416(user.uid, authorityTrack217.id) : undefined;
+    const privateCount416 = user?.uid ? readExplorePrivateLikeDisplayCount416(user.uid, authorityTrack217.id, authorityTrack217.likeCount) : undefined;
     const pair129 = normalizeExploreLikeDisplayPair129(liked129, privateCount416 ?? authorityTrack217.likeCount);
     const displayTrack129 = pair129.likeCount === authorityTrack217.likeCount
       ? authorityTrack217

@@ -1,4 +1,4 @@
-name: P0 fresh follow trial and cost after APP410 read-only
+name: P0 video follow write path and callback evidence read-only
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -6,110 +6,73 @@ on:
 permissions:
   contents: read
 jobs:
-  publication:
+  attribution:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - name: New post-deployment publication window and exact target timestamp
-        run: |
-          python3 - <<'PY'
-          import json,subprocess,urllib.request,urllib.error,datetime,collections
-          start='2026-12-11T07:09:06.538Z'
-          end=datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z')
-          names=['publishexploreownerfollower542','publishexplorepublicfollow669']
-          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="'+start+'" AND timestamp<="'+end+'" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
-          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=100','--format=json(timestamp,resource.labels.service_name,httpRequest.status)'],capture_output=True,text=True)
-          if p.returncode: print('LOG_READ_HOLD');raise SystemExit(1)
-          rows=json.loads(p.stdout)
-          print('OBSERVATION_WINDOW',start,end)
-          for n in names:
-              hits=[x for x in rows if x.get('resource',{}).get('labels',{}).get('service_name')==n]
-              print('CALLBACK',n,'count=',len(hits),'status=',dict(collections.Counter(str(x.get('httpRequest',{}).get('status','unknown')) for x in hits)))
-          t=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
-          if t.returncode: raise SystemExit('AUTH_HOLD')
-          # Same already observed public pair. No count/identity/receipt payload.
-          own='rcZ2GZrBndOZzT8C635eiNBjYIJ2'
-          other='99rbjBuypFUkWELPbZ9uUDoqEna2'
-          paths={'actor377':'userSync/'+own+'/exploreFollow/at','target542':'ownerFollowerSync532/'+other+'/at','target667':'publicSync/exploreFollowProfiles667/'+other+'/at'}
-          cutoff=datetime.datetime.fromisoformat(start.replace('Z','+00:00')).timestamp()*1000
-          failed=0
-          for name,path in paths.items():
-              try:
-                  req=urllib.request.Request('https://soridraw-app-866a5-default-rtdb.firebaseio.com/'+path+'.json',headers={'Authorization':'Bearer '+t.stdout.strip()})
-                  with urllib.request.urlopen(req,timeout=15) as resp: v=json.load(resp)
-                  valid=type(v) is int and 0<v<253402300799000
-                  print('SIGNAL',name,datetime.datetime.fromtimestamp(v/1000,datetime.timezone.utc).isoformat() if valid else 'ABSENT_OR_INVALID','newWindow=',valid and v>=cutoff)
-              except Exception as e:
-                  failed+=1; print('SIGNAL_HOLD',name,e.code if isinstance(e,urllib.error.HTTPError) else 'transport')
-          print('READ_ONLY_COMPLETE returned=',len(rows),'limit=100','failed=',failed,'no writes')
-          if failed: raise SystemExit(1)
-          PY
-      - name: Correlate new production follow HTTP events without raw payload
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          python3 - <<'PY'
-          import os,json,urllib.request,urllib.error,datetime,re
-          token=os.environ.get('CLOUDFLARE_API_TOKEN','')
-          if len(token)<24: raise SystemExit('CF_EXISTING_TOKEN_UNAVAILABLE')
-          begin=int(datetime.datetime.fromisoformat('2026-12-11T07:09:06.538+00:00').timestamp()*1000)
-          finish=int(datetime.datetime.now(datetime.timezone.utc).timestamp()*1000)
-          endpoint='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/observability/telemetry/query'
-          hold=0;total=0;seen=set()
-          for lo in range(begin,finish,300000):
-              hi=min(lo+300000,finish)
-              filters=[{'key':'$metadata.service','operation':'eq','type':'string','value':'soridraw-explore-api'}]
-              body={'queryId':'follow-app410-20261211','timeframe':{'from':lo,'to':hi},'view':'events','limit':100,'dry':False,'parameters':{'datasets':['cloudflare-workers'],'filters':filters,'filterCombination':'and'}}
-              try:
-                  req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
-                  with urllib.request.urlopen(req,timeout=30) as resp:j=json.load(resp)
-                  ev=(j.get('result') or {}).get('events') or {}
-                  rows=ev.get('events')
-                  if j.get('success') is not True or not isinstance(rows,list):raise ValueError()
-                  total+=len(rows)
-                  print('CF_WINDOW',lo,hi,'returned=',len(rows),'count=',ev.get('count'),'capped=',len(rows)>=100)
-                  for row in rows:
-                      meta=row.get('$metadata') or {};event=(row.get('$workers') or {}).get('event') or {}
-                      trigger=str(meta.get('trigger') or '')+' '+str(meta.get('message') or '')+' '+str((event.get('request') or {}).get('url') or '')
-                      if re.search(r'(PUT|DELETE)',trigger) and re.search(r'/v1/profiles/[^/?]+/follow(?:[? ]|$)',trigger):
-                          status=meta.get('statusCode') or (event.get('response') or {}).get('status')
-                          ts=row.get('timestamp') or meta.get('timestamp')
-                          method='PUT' if 'PUT' in trigger else 'DELETE'
-                          if type(ts) is not int or type(status) is not int:continue
-                          key=(ts,method,status)
-                          if key not in seen: print('FOLLOW_MUTATION',ts,method,status);seen.add(key)
-              except Exception as e:
-                  hold+=1;print('CF_QUERY_HOLD',e.code if isinstance(e,urllib.error.HTTPError) else 'schema_or_transport')
-          print('CF_READ_ONLY_COMPLETE',total,'followEvents=',len(seen),'heldWindows=',hold)
-          with open('/tmp/p0-follow-minutes.json','w') as f:json.dump(sorted({ts//60000*60000 for ts,method,status in seen if method=='PUT' and status==200}),f)
-          if hold:raise SystemExit(1)
-          PY
-      - name: Measure shared D1 only for observed new successful follow minutes
+      - name: Exact deployed follow SQL and schema metadata only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const minutes=JSON.parse(fs.readFileSync('/tmp/p0-follow-minutes.json','utf8'));
-          if(!minutes.length){console.log('NO_NEW_PUT_COST_NOT_RUN');process.exit(0)}
-          if(minutes.length>5)throw Error('BOUNDED_TRIAL_HOLD');
+          import crypto from 'node:crypto';
+          const base='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
           const token=process.env.CLOUDFLARE_API_TOKEN;
           if(!token)throw Error('AUTH_HOLD');
-          for(const minute of minutes){
-            const from=new Date(minute).toISOString(),to=new Date(minute+60000).toISOString();
-            const query=`query { viewer { accounts(filter:{accountTag:"e1a30fc9ef497fda1d34f4ab3dc1da45"}) { d1AnalyticsAdaptiveGroups(limit:10,filter:{databaseId:"217ef5b1-5d80-4f7c-afc7-9e07eb05c06b",datetime_geq:"${from}",datetime_lt:"${to}"}) { sum { readQueries writeQueries rowsRead rowsWritten } } } } }`;
-            const r=await fetch('https://api.cloudflare.com/client/v4/graphql',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query}),signal:AbortSignal.timeout(30000)});
+          async function request(path,sql){
+            const r=await fetch(base+path,{method:sql?'POST':'GET',headers:{Authorization:'Bearer '+token,...(sql?{'Content-Type':'application/json'}:{})},...(sql?{body:JSON.stringify({sql})}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
             const j=await r.json().catch(()=>null);
-            if(!r.ok||j?.errors?.length)throw Error('METRIC_HOLD_'+r.status);
-            const groups=j?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups;
-            if(!Array.isArray(groups))throw Error('SCHEMA_HOLD');
-            const fields=['readQueries','writeQueries','rowsRead','rowsWritten'];
-            const totals=Object.fromEntries(fields.map(k=>[k,0]));
-            for(const g of groups)for(const k of fields){if(!Number.isFinite(g.sum?.[k])||g.sum[k]<0)throw Error('METRIC_INVALID');totals[k]+=g.sum[k]}
-            console.log('D1_FOLLOW_MINUTE',JSON.stringify({from,to,groups:groups.length,totals,scope:'shared_database_not_single_operation'}));
+            if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);
+            return j.result;
           }
+          const version='aa4468a9-c7e2-42bd-b557-c7864f71ad62';
+          const bundle=await request('workers/workers/soridraw-explore-api/versions/'+version+'?include=modules');
+          const m=bundle.modules?.find(x=>x.name==='production-main.mjs');
+          if(!m?.content_base64)throw Error('MODULE_HOLD');
+          const raw=Buffer.from(m.content_base64,'base64');
+          if(crypto.createHash('sha256').update(raw).digest('hex')!=='1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f')throw Error('HASH_HOLD');
+          const lines=raw.toString('utf8').split('\n');
+          const ranges=[];
+          for(let i=0;i<lines.length;i++){
+            if(/INSERT INTO explore_follow_overrides_348|UPDATE explore_follow_overrides_348|DELETE FROM explore_follow_overrides_348/i.test(lines[i]))ranges.push([Math.max(0,i-9),Math.min(lines.length,i+24)]);
+          }
+          for(const [s,e] of ranges)for(let i=s;i<e;i++){
+            const line=lines[i].replace(/https?:\/\/[^\s"'\x60]+/g,'[URL]').replace(/(['"])[A-Za-z0-9_-]{32,}\1/g,'[LITERAL]');
+            console.log('FOLLOW_SQL_SOURCE',i+1,line);
+          }
+          console.log('PINNED_FOLLOW_SQL_MATCHES',ranges.length);
+          const sql="SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE tbl_name='explore_follow_overrides_348' AND type IN ('table','index','trigger') ORDER BY type,name";
+          const res=await request('d1/database/217ef5b1-5d80-4f7c-afc7-9e07eb05c06b/query',sql);
+          const row=res?.[0];
+          if(!row?.success||!Array.isArray(row.results)||row.meta?.rows_written!==0)throw Error('SCHEMA_HOLD');
+          for(const x of row.results)console.log('FOLLOW_SCHEMA',x.type,x.name,String(x.sql||'').replace(/\s+/g,' ').slice(0,1000));
+          console.log('SCHEMA_READ_ONLY',row.meta.rows_read,row.meta.rows_written);
           JS
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Latest video interval callback status and known pair signal stamps only
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,urllib.request,datetime
+          start='2026-12-11T08:04:30Z'
+          end='2026-12-11T08:05:30Z'
+          names=['publishexploreownerfollower542','publishexplorepublicfollow669']
+          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="'+start+'" AND timestamp<="'+end+'" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
+          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=30','--format=json(timestamp,resource.labels.service_name,httpRequest.status)'],capture_output=True,text=True)
+          if p.returncode: raise SystemExit('LOG_READ_HOLD')
+          rows=json.loads(p.stdout)
+          for x in rows:print('VIDEO_CALLBACK',x.get('timestamp'),x.get('resource',{}).get('labels',{}).get('service_name'),x.get('httpRequest',{}).get('status'))
+          print('VIDEO_CALLBACK_COUNT',len(rows))
+          t=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
+          if t.returncode:raise SystemExit('AUTH_HOLD')
+          own='rcZ2GZrBndOZzT8C635eiNBjYIJ2'
+          other='99rbjBuypFUkWELPbZ9uUDoqEna2'
+          paths={'actor377':'userSync/'+own+'/exploreFollow/at','target542':'ownerFollowerSync532/'+other+'/at','target667':'publicSync/exploreFollowProfiles667/'+other+'/at'}
+          for name,path in paths.items():
+              req=urllib.request.Request('https://soridraw-app-866a5-default-rtdb.firebaseio.com/'+path+'.json',headers={'Authorization':'Bearer '+t.stdout.strip()})
+              with urllib.request.urlopen(req,timeout=15) as resp:v=json.load(resp)
+              valid=type(v) is int and 0<v<253402300799000
+              print('VIDEO_SIGNAL',name,datetime.datetime.fromtimestamp(v/1000,datetime.timezone.utc).isoformat() if valid else 'ABSENT_OR_INVALID')
+          PY

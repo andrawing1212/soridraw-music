@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f9f48c7425f26a98b4a16ff6a464f93c0bf93092
+          ref: 4455f5ba91ed322073425dfaeaa86c3cf1fb105d
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -20,8 +20,8 @@ jobs:
           cache: npm
       - name: Exact candidate and unchanged consumer
         run: |
-          test "$(git rev-parse HEAD)" = f9f48c7425f26a98b4a16ff6a464f93c0bf93092
-          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 2a0da89593136e28fcb044d360f3385ed554a430
+          test "$(git rev-parse HEAD)" = 4455f5ba91ed322073425dfaeaa86c3cf1fb105d
+          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 4df084cb3a64159e41756646b4c7f23642f0a42b
           test "$(git hash-object src/pages/ExplorePage.tsx)" = 5d23a10fd548351170fc828caf988cf63debbbf9
       - run: npm ci --no-audit --no-fund
       - name: Exact decoder and downstream settlement guard

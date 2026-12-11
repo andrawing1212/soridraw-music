@@ -1,0 +1,66 @@
+name: Library share toast isolated check
+on:
+  push:
+    branches: [qa/library-share-toast-app407]
+    paths: ['.github/workflows/library-share-toast-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Pin exact product blob and source
+        run: |
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = 2bc30bd78a8f55b198c957ba7ffc4ee285813e21
+          test "$(git diff --name-only e6307351a5d3d1d951394b7918be9609fda7825a HEAD)" = .github/workflows/library-share-toast-qa.yml
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+      - name: Install pinned browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify PREVIEW toast classes with built CSS at three viewports
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'), path=require('node:path'), assert=require('node:assert/strict');
+          const {chromium}=require('playwright');
+          const src=fs.readFileSync('src/pages/SunoLibraryPage.tsx','utf8');
+          const start=src.indexOf('{shareToastInfo && (');
+          const block=src.slice(start,src.indexOf('</motion.div>',start));
+          const outer=block.match(/className=\{`([^$]+)\$\{/)[1].trim();
+          const positions=block.match(/selectedTrackCount > 0 \? '([^']+)' : '([^']+)'/);
+          const inner=block.match(/<span className="([^"]+)">\{shareToastInfo\}/)[1];
+          const css=fs.readdirSync('dist/assets').filter(f=>f.endsWith('.css')).map(f=>path.resolve('dist/assets',f));
+          assert(css.length);
+          (async()=>{const browser=await chromium.launch({headless:true});try{
+            for(const width of [390,820,1440]) for(const selected of [false,true]){
+              const page=await browser.newPage({viewport:{width,height:900}});
+              await page.route('**/*',r=>r.abort());
+              await page.setContent('<div id="toast"><svg width="16" height="16" class="shrink-0"></svg><span id="message"></span></div>');
+              for(const file of css)await page.addStyleTag({path:file});
+              const result=await page.evaluate(({outer,inner,position})=>{
+                const toast=document.getElementById('toast'),msg=document.getElementById('message');
+                toast.className=outer+' '+position;msg.className=inner;
+                msg.textContent='선택한 곡의 공유 링크가 복사되었습니다.\n공유할 링크를 확인해주세요.';
+                const rect=toast.getBoundingClientRect(),m=msg.getBoundingClientRect(),style=getComputedStyle(msg);
+                return {left:rect.left,right:rect.right,width:rect.width,bottom:rect.bottom,msgWidth:m.width,scrollWidth:msg.scrollWidth,whiteSpace:style.whiteSpace};
+              },{outer,inner,position:positions[selected?1:2]});
+              assert(result.left>=15 && result.right<=width-15,JSON.stringify(result));
+              assert(result.width<=Math.min(width-32,width>=768?680:Infinity)+1,JSON.stringify(result));
+              assert.equal(result.whiteSpace,'pre-line');
+              assert(result.scrollWidth<=result.msgWidth+1,JSON.stringify(result));
+              console.log('TOAST_'+width+'_'+(selected?'SELECTED':'NORMAL')+'_PASS',JSON.stringify(result));
+              await page.close();
+            }
+          }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+          NODE

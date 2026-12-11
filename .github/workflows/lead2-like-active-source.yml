@@ -1,4 +1,4 @@
-name: LEAD2 exact three natural settlement observation
+name: LEAD2 P0 public like current window source read-only
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,40 +10,33 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Observe exact approved three only without mutation
+      - name: Exact shared immutable cadence and public config only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           import {createHash} from 'node:crypto';
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
-          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
-          async function call(p,body){const r=await fetch(root+p,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json()}
-          const prod='soridraw-explore-api',pid='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32',shared='soridraw-explore-preview',sid='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
-          async function active(n,id){const a=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
-          await active(prod,pid);await active(shared,sid);
-          const pm=(await call('workers/scripts/'+prod+'/versions/'+pid))?.result?.resources?.bindings||[];
-          const sm=(await call('workers/scripts/'+shared+'/versions/'+sid))?.result?.resources?.bindings||[];
-          const resource=(a,n)=>a.find(x=>x.name===n);
-          const dbid=b=>b?.id||b?.database_id, bucketid=b=>b?.bucket_name||b?.bucket;
-          const db=dbid(resource(pm,'DB')),bucket=bucketid(resource(pm,'PROFILE_MEDIA'));
-          const sameDb=!!db&&db===dbid(resource(sm,'DB')),sameBucket=!!bucket&&bucket===bucketid(resource(sm,'PROFILE_MEDIA'));
-          console.log('SHARED_AUTHORITY',JSON.stringify({sameDb,sameBucket}));
-          if(!sameDb||!sameBucket||!/^[a-f0-9-]{36}$/.test(db)||!/^[a-z0-9-]{3,63}$/.test(bucket))throw Error('AUTHORITY_HOLD');
-          const owner='rcZ2GZrBndOZzT8C635eiNBjYIJ2',titles=['지금 너로, 충분해','저 하늘 닿을때까지','창문을 조금 열고(테스트)'];
-          const p=await call('r2/buckets/'+bucket+'/objects/'+encodeURIComponent('internal/explore/shared-profile-v113/'+encodeURIComponent(owner)+'.json'));
-          const items=p?.body?.data?.items;
-          if(p?.body?.data?.profile?.uid!==owner||!Array.isArray(items)||items.length>100)throw Error('PROFILE_SCHEMA_HOLD');
-          const norm=s=>String(s??'').normalize('NFC').replace(/\s+/g,'').trim(),ident=x=>String(x?.id||x?.trackId||'').trim();
-          const tracks=titles.map(t=>items.filter(x=>norm(x?.title??x?.name)===norm(t)));
-          if(tracks.some(x=>x.length!==1)||new Set(tracks.map(x=>ident(x[0]))).size!==3)throw Error('IDENTITY_HOLD');
-          const ids=tracks.map(x=>ident(x[0]));if(ids.some(x=>!x||x.length>512))throw Error('TRACK_HOLD');
-          if(createHash('sha256').update(JSON.stringify([owner,...ids])).digest('hex')!=='d803ec8749e5d1a4dd764d4831c79ff9b9c860f4b75f4ff8680e99c13e9a9f1d')throw Error('APPROVED_IDENTITY_HOLD');
-          const sql="SELECT t.id,t.owner_uid,t.is_public,t.status,COALESCE(s.like_count,0) AS published_count,s.updated_at AS stats_at FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id IN (?,?,?)";
-          const q=(await call('d1/database/'+db+'/query',{sql,params:ids}))?.result?.[0];
-          if(!q?.success||q?.results?.length!==3||q?.meta?.rows_written!==0||!Number.isFinite(q?.meta?.rows_read)||q.meta.rows_read>9)throw Error('D1_RESULT_HOLD');
-          const counts=ids.map((id,i)=>{const x=q.results.find(y=>y.id===id),c=tracks[i][0];if(x?.owner_uid!==owner||x?.is_public!==1||x?.status!=='published')throw Error('PUBLIC_IDENTITY_HOLD');const published=x.published_count,profile=c.likeCount??c.stats?.likeCount;if(![published,profile].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error('COUNT_HOLD');return {slot:i+1,published,profile,matches:published===profile};});
-          await active(prod,pid);await active(shared,sid);
-          console.log('NATURAL_SETTLEMENT_OBSERVATION',JSON.stringify({counts,reads:q.meta.rows_read,writes:q.meta.rows_written,profileRevision:p.revision,profileRevisionChanged:p.revision!==1414,allMatch:counts.every(x=>x.matches),snapshotOnly:true}));
-          console.log('OBSERVATION_COMPLETE; one exact R2 GET, one indexed SELECT, no repair, runtime or deploy');
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('EXISTING_CREDENTIAL_UNAVAILABLE');
+          async function get(path){const r=await fetch(root+path,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
+          const name='soridraw-explore-preview',id='8e3295fe-a71d-4896-b1ae-d19d329da232';
+          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD');}
+          await active();
+          const v=await get('workers/'+name+'/versions/'+id+'?include=modules');
+          const mods=v?.modules||[];const bytes=Buffer.from(mods.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64');
+          const hash=createHash('sha256').update(bytes).digest('hex');
+          if(mods.length!==16||hash!=='0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f')throw Error('EXACT_CORE_HOLD');
+          const core=bytes.toString('utf8');
+          const start=core.indexOf('async function joinPublicLikeChangedTracks416Inner('),end=core.indexOf('\nasync function ',start+1);
+          if(start<0||end<=start||end-start>12000)throw Error('JOIN_BOUNDARY_HOLD');
+          const body=core.slice(start,end);
+          const checks={compiled448:/\bCOMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448\s*=\s*true\b/.test(core),freshFullInterval:/deadlineAtMs\s*:\s*eventAtMs\s*\+\s*Number\(fallbackMinutes\)\s*\*\s*60_?000/.test(body),realServerEvent:/openedAtMs\s*:\s*eventAtMs/.test(body),lateGuard:/eventAtMs\s*>=\s*window\.deadlineAtMs/.test(body),configSource:core.includes('https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Candidate')};
+          console.log('EXACT_ACTIVE_CADENCE',JSON.stringify({hash,moduleCount:mods.length,...checks}));
+          if(!Object.values(checks).every(Boolean))throw Error('CADENCE_SOURCE_HOLD');
+          const c=await fetch('https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Candidate',{method:'GET',headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(30000)});
+          const j=await c.json().catch(()=>null),minutes=j?.data?.publicMinutes,version=j?.data?.version;
+          if(!c.ok||j?.ok!==true||![1,3,5,10,20].includes(minutes)||!Number.isSafeInteger(version)||version<0)throw Error('CONFIG_RESULT_HOLD');
+          await active();
+          console.log('PUBLIC_CONFIG_READ',JSON.stringify({minutes,version,observedAt:new Date().toISOString()}));
+          console.log('READ_ONLY_COMPLETE; immutable source predicates and one public config GET; no D1/R2/RTDB mutations or app actions');
           JS

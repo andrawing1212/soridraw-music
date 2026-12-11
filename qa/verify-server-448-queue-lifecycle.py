@@ -11,8 +11,9 @@ def guarded_cte(kind):
  cte=cte.replace('eligible AS (','candidate_eligible AS (',1)
  tid="json_extract(j.value,'$.trackId')" if kind==35 else 'j.key'
  valid="json_type(j.value,'$.trackId')='text' AND json_type(j.value,'$.liked') IN ('true','false')" if kind==35 else "json_type(j.value,'$.liked') IN ('true','false')"
+ duplicate_keys=" OR (SELECT count(*) FROM json_each(e.mutations_json))<>(SELECT count(DISTINCT key) FROM json_each(e.mutations_json))" if kind==75 else ''
  gate=f'''invalid_entries AS (SELECT 1 FROM candidate_eligible e,json_each(e.mutations_json) j LEFT JOIN track_stats s ON s.track_id={tid} WHERE NOT COALESCE(({valid}) AND typeof({tid})='text' AND length({tid})>0 AND trim({tid})={tid} AND typeof(json_extract(j.value,'$.incarnation'))='text' AND length(json_extract(j.value,'$.incarnation'))=64 AND json_extract(j.value,'$.incarnation') NOT GLOB '*[^0-9a-f]*' AND s.like_incarnation=json_extract(j.value,'$.incarnation'),0)),
- invalid_envelopes AS (SELECT 1 FROM candidate_eligible e WHERE json_type(e.mutations_json)<> {'\'array\'' if kind==35 else '\'object\''} OR (SELECT count(*) FROM json_each(e.mutations_json))<> {'e.mutation_count' if kind==35 else 'e.pending_count'} OR (SELECT count(*) FROM json_each(e.mutations_json))=0),
+ invalid_envelopes AS (SELECT 1 FROM candidate_eligible e WHERE json_type(e.mutations_json)<> {'\'array\'' if kind==35 else '\'object\''} OR (SELECT count(*) FROM json_each(e.mutations_json))<> {'e.mutation_count' if kind==35 else 'e.pending_count'} OR (SELECT count(*) FROM json_each(e.mutations_json))=0{duplicate_keys}),
  eligible AS (SELECT * FROM candidate_eligible WHERE NOT EXISTS(SELECT 1 FROM invalid_entries) AND NOT EXISTS(SELECT 1 FROM invalid_envelopes)),
  expanded AS ('''
  return cte.replace('expanded AS (',gate,1)
@@ -41,6 +42,22 @@ def guarded_wave(d,kind,tag):
   if kind==35:d.execute(cte+' DELETE FROM explore_like_batches_035 WHERE batch_id IN(SELECT batch_id FROM eligible)',args)
   else:d.execute(cte+''' UPDATE explore_like_user_queue_state_075 SET processed_at=(SELECT updated_at FROM eligible ORDER BY updated_at DESC,user_uid DESC LIMIT 1),processed_uid=(SELECT user_uid FROM eligible ORDER BY updated_at DESC,user_uid DESC LIMIT 1) WHERE id=1 AND EXISTS(SELECT 1 FROM eligible)''',args)
  return ('EMPTY' if not status[0] else 'APPLIED' if status[0]==status[1] else 'HOLD',d.total_changes-before)
+def verify_duplicate_075():
+ d=fixture(75);d.execute('DELETE FROM explore_like_user_queue_075')
+ entry=json.dumps({'liked':True,'mutationAt':200,'incarnation':H('inc:pos')})
+ duplicate='{"pos":'+entry+',"pos":'+entry+'}'
+ d.execute('INSERT INTO explore_like_user_queue_075 VALUES(?,200,2,?)',('fresh',duplicate));d.commit()
+ before=state(d,'pos'); cursor=d.execute('SELECT * FROM explore_like_user_queue_state_075').fetchall(); pending=d.execute('SELECT * FROM explore_like_user_queue_075').fetchall()
+ assert guarded_wave(d,75,'duplicate')==('HOLD',0)
+ assert state(d,'pos')==before and d.execute("SELECT count(*) FROM likes WHERE track_id='pos' AND user_uid='fresh'").fetchone()==(0,)
+ assert d.execute('SELECT * FROM explore_like_user_queue_state_075').fetchall()==cursor and d.execute('SELECT * FROM explore_like_user_queue_075').fetchall()==pending
+ print('DUPLICATE_075_RAW_JSON_KEY_HOLD_W0_PASS')
+ d.execute('UPDATE explore_like_user_queue_075 SET pending_count=1,mutations_json=?',(json.dumps({'pos':json.loads(entry)}),));d.commit()
+ assert guarded_wave(d,75,'unique')==('APPLIED',3)
+ assert state(d,'pos')[0]==before[0]+1 and d.execute("SELECT count(*) FROM likes WHERE track_id='pos' AND user_uid='fresh'").fetchone()==(1,)
+ print('UNIQUE_075_KEY_VALID_WAVE_PASS')
+
+verify_duplicate_075()
 for kind in [35,75]:
  d=fixture(kind); assert guarded_wave(d,kind,'legacy')==('HOLD',0)
  print(kind,'LEGACY_ID_ONLY_WAVE_RETAINED_W0_PASS')

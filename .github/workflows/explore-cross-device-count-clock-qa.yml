@@ -1,0 +1,61 @@
+name: P0 Explore cross-device count clock
+on:
+  push:
+    branches: [qa/explore-cross-device-count-clock-app409]
+    paths: ['.github/workflows/explore-cross-device-count-clock-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Pin exact product source
+        run: |
+          test "$(git hash-object src/services/exploreLikeService.ts)" = d3c40af892ebe7d1582feb711a4e4d019c9ce730
+          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 515929ec70cd0cdbe4e72970d3aa02b40633a4e0
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = 69973d0e3ae432b7cfb529f1e8fa3a827c537914
+          test "$(git diff --name-only d53dbbc7a6393325ef5d464b9e82d369416c3c76 HEAD)" = .github/workflows/explore-cross-device-count-clock-qa.yml
+      - run: npm ci --no-audit --no-fund
+      - name: Exact receipt, remote lock and publication watermark regression
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'), assert=require('node:assert/strict'), ts=require('typescript'), vm=require('node:vm');
+          const s=fs.readFileSync('src/services/exploreLikeService.ts','utf8'), p=fs.readFileSync('src/services/explorePublicLikeSyncService.ts','utf8'), page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
+          const cut=(src,a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+1);assert(i>=0&&j>i,a);return src.slice(i,j)};
+          const code=`let clock=10000,locks={},mem=new Map(); const Date={now:()=>clock},window={localStorage:{getItem:k=>mem.get(k)||null,setItem:(k,v)=>mem.set(k,v)}}; const PUBLIC_LIKE_SIGNAL_MAX_192=50;
+          ${cut(p,'const normalizeId192 =','const normalizeSignal192 =')}
+          ${cut(p,'const PUBLIC_LIKE_SETTLED_ACK_KEY_396 =','export type ExplorePublicLikeSignalRow192 =')}
+          ${cut(s,'const clampLikeCount =','// Local mutation order')}
+          ${cut(s,'export const readDeferredLikeClock420 =','const normalizeLikeSignal127 =')}
+          ${cut(s,'export const resolveExploreLikeRemoteDisplayCount420 =','export function overlayExploreLikeDisplayCounts')}
+          const EXPLORE_LIKE_DEFERRED_PUBLIC_LOCK_MS_420=1500000, EXPLORE_LIKE_SHARED_PUBLISH_LOCK_MS_120=90000;
+          export function receive(uid,item){const displayLocks=locks,acceptedAt=clock;let locksChanged=false;${cut(s,'    const existingLock420 =','    // Collect notifications')}return {suppressPrivateCount420,locksChanged,lock:locks[item.trackId]}}
+          export function reset(at=10000,l={}){clock=at;locks=l;mem=new Map()}`;
+          const module={exports:{}};vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports}); const f=module.exports;
+          const item={trackId:'t',liked:true,likeCount:2,acceptedAtPublicClock420:9000,basePublicLikeCount420:1};
+          assert.equal(f.readDeferredLikeClock420(item).acceptedAtPublicClock420,9000);
+          for(const x of [{...item,acceptedAtPublicClock420:'9000'},{...item,basePublicLikeCount420:-1},{...item,basePublicLikeCount420:1.1},{likeCount:2}])assert.equal(f.readDeferredLikeClock420(x).acceptedAtPublicClock420,undefined);
+          assert.equal(f.resolveExploreLikeRemoteDisplayCount420(1,2,1),2);assert.equal(f.resolveExploreLikeRemoteDisplayCount420(3,2,1),3);
+          f.reset();let r=f.receive('a',item);assert.equal(r.lock.deferredPublic420,true);assert.equal(r.lock.protectUntil,1510000);assert.equal(r.lock.basePublicLikeCount420,1);
+          assert.equal(f.receive('a',item).locksChanged,false);
+          f.rememberSettledExplorePublicLikeSignal396('a','t',9500);assert.equal(f.hasSettledExplorePublicLikeSignal396('a','t',9000),true);assert.equal(f.hasSettledExplorePublicLikeSignal396('b','t',9000),false);assert.equal(f.hasSettledExplorePublicLikeSignal396('a','t',9501),false);
+          r=f.receive('a',item);assert.equal(r.suppressPrivateCount420,true);assert.equal(r.lock,undefined);
+          f.reset(20000,{t:{liked:true,likeCount:3,updatedAt:20000,protectUntil:1500000,deferredPublic420:true,acceptedAtPublicClock420:19000}});r=f.receive('a',item);assert.equal(r.suppressPrivateCount420,true);assert.equal(r.lock.likeCount,3);
+          f.reset(1600000);r=f.receive('a',item);assert.equal(r.suppressPrivateCount420,true);assert.equal(r.lock,undefined);
+          f.reset();r=f.receive('a',{trackId:'t',liked:true,likeCount:2});assert.equal(r.lock.protectUntil,100000);assert.equal(r.lock.deferredPublic420,undefined);
+          assert(page.includes('rememberSettledExplorePublicLikeSignal396(user.uid, row.trackId, row.at);'));
+          assert(page.includes('detail.privateCountExact416 !== false'));assert(page.includes('detail.basePublicLikeCount420 === undefined'));
+          assert(s.includes('...readDeferredLikeClock420(row),'));
+          const rule=JSON.parse(fs.readFileSync('database.rules.json')).rules.userSync.$uid.exploreLike.results.$index;assert(rule.acceptedAtPublicClock420 && rule.basePublicLikeCount420);
+          console.log('P0_CROSS_DEVICE_CLOCK_REGRESSION_PASS');
+          NODE
+      - run: npm run lint
+      - run: npm run build

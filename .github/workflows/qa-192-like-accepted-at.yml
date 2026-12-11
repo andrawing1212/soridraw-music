@@ -1,4 +1,4 @@
-name: QA192 reused isolated Functions build - PR1774
+name: QA192 reused isolated build - PR1777
 on:
   push:
     branches: [qa/explore-public-like-monotonic-192-20261210]
@@ -6,32 +6,59 @@ on:
 permissions:
   contents: read
 jobs:
-  functions_build:
+  source_test_build:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f5d39d4b02480f313d2da947863b4533e9e729ec
+          ref: 99b632a44fa32c02eca22d8991cb0a964f03ac6d
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: functions/package-lock.json
-      - name: Exact restored source and existing helper
+      - name: Exact product source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f5d39d4b02480f313d2da947863b4533e9e729ec
-          test "$(git hash-object functions/src/index.ts)" = 400ae7f5ed1d72d2a1f0755e2c419fb8269a69ad
-          test "$(git hash-object functions/src/exploreLikeBatchSettings416.ts)" = 10da9366e5874b104e188595027382643282cbc6
-      - name: Existing Functions build
-        working-directory: functions
+          test "$(git rev-parse HEAD)" = 99b632a44fa32c02eca22d8991cb0a964f03ac6d
+          test "$(git hash-object src/services/exploreLikeService.ts)" = 89c8eb649a2c3536d9162d9b5aa4f4a334a4fc2e
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Focused existing ACK regression (mocked I/O)
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build
-          grep -F 'export const masterGetLikeBatchTiming416' src/securedIndex.ts
-          grep -F 'export const masterSetLikeBatchTiming416' src/securedIndex.ts
+          node <<'NODE'
+          const assert=require('node:assert/strict'),ts=require('typescript'),fs=require('fs'),vm=require('vm');
+          const src=fs.readFileSync('src/services/exploreLikeService.ts','utf8');
+          const start=src.indexOf('      const personalSnapshotSettled127 ='),end=src.indexOf('      // Cross-device notification is now tied to the accepted account state.',start);
+          assert(start>=0&&end>start);
+          const js=ts.transpileModule(src.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+          function run({status='accepted',settled=false,newer=false}={}){
+           const pending={trackId:'T',ownerUid:'O',desiredLiked:true,updatedAt:100,optimisticLikeCount:2};
+           const current=newer?{...pending,updatedAt:101,desiredLiked:false}:pending;
+           const events=[],cache=new Map(),state={outbox:{T:current},snapshot:{T:false},cache:false,locks:false,revisions:false};
+           const clone=x=>JSON.parse(JSON.stringify(x));
+           const ctx={uid:'A',payload:{data:{canonicalD1:'settled',personalLikeSnapshot:settled?'settled':'pending'}},results:[{trackId:'T',liked:status==='revision-conflict'?false:true,status,revision:2,likeCount:status==='revision-conflict'?1:2}],batchEntries:[pending],succeeded:false,Date,Number,Math,Boolean,Map,
+           canBroadcastExploreLikeSnapshot127:s=>s==='settled',
+           readLikeOutbox:()=>clone(state.outbox),getLikedStateCache:()=>cache,readLikeCanonicalRevisions172:()=>({}),readSnapshotPending127:()=>clone(state.snapshot),readLikeDisplayLocks:()=>({}),EXPLORE_LIKE_SHARED_PUBLISH_LOCK_MS_120:90000,
+           computeExploreLikeAction127:(base,desired,count)=>({likeCount:count+Number(desired)-Number(base)}),
+           persistLikedStateCache:()=>{state.cache=true},persistLikeCanonicalRevisions172:()=>{state.revisions=true},persistLikeDisplayLocks:()=>{state.locks=true},writeSnapshotPending127:(_,s)=>{state.snapshot=clone(s)},persistLikeOutbox:(_,s)=>{state.outbox=clone(s)},
+           dispatchLikeSync:event=>{assert(state.cache&&state.revisions&&state.locks);assert.equal(state.outbox.T,undefined);assert.equal(event.source,'remote');assert.equal(cache.get('T'),event.liked);events.push(event);}
+           };
+           vm.runInNewContext(js,ctx);
+           assert.equal(ctx.succeeded,true);
+           return {state,events};
+          }
+          let r=run();assert.equal(r.events.length,1);assert.equal(r.state.snapshot.T,true);
+          r=run({settled:true});assert.equal(r.events.length,1);assert.equal(r.state.snapshot.T,undefined);
+          r=run({status:'revision-conflict'});assert.equal(r.events.length,1);assert.equal(r.events[0].liked,false);assert.equal(r.state.snapshot.T,undefined);
+          r=run({newer:true});assert.equal(r.events.length,0);assert.equal(r.state.outbox.T.expectedRevision,2);assert.equal(r.state.outbox.T.desiredLiked,false);
+          console.log('PR1777 personal ACK order / derived snapshot / conflict / newer intent PASS');
+          NODE
+      - name: Full TypeScript
+        run: npx tsc --noEmit
+      - name: Full Vite build
+        run: npm run build
       - name: No live mutation
         if: always()
         run: echo 'No credentials, no deployment, no live data calls'

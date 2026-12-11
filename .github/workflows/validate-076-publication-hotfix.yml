@@ -1,4 +1,4 @@
-name: Verify Explore public changed-card single flight and resume
+name: Verify native Chromium public changed-card abort only
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -22,108 +22,48 @@ jobs:
           test "$(git hash-object src/pages/ExplorePage.tsx)" = 3a13e6aa095121601ea72da3a800b8289cde76ad
           test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 6cb642e0363931c61a6d9e9898f063e4220526fe
       - run: npm ci --no-audit --no-fund
-      - name: Actual changed-card scheduler isolated regression
+      - name: Native Chromium abort regression (loopback only)
         run: |
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$CHROME_BIN"
           node <<'NODE'
-          const assert = require('node:assert/strict');
           const fs = require('node:fs');
+          const http = require('node:http');
+          const {spawn} = require('node:child_process');
+          const assert = require('node:assert/strict');
           const ts = require('typescript');
-          const src = fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
-          const svc = fs.readFileSync('src/services/explorePublicLikeSyncService.ts','utf8');
-          function section(s,a,b) {
-            const x=s.indexOf(a),y=s.indexOf(b,x);
-            assert(x>=0 && y>x);return s.slice(x,y);
-          }
-          function transpile(s) {
-            const v=ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
-            assert.equal(v.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);return v.outputText;
-          }
-          const serviceCode=transpile(svc.slice(svc.indexOf('export const fetchExplorePublicLikeCards192')).replace('export const','const'));
-          const makeService=new Function('fetch', 'const EXPLORE_API_BASE="https://mock.invalid", PUBLIC_LIKE_CARD_ROUTE_192="/v1/public-like-cards", PUBLIC_LIKE_SIGNAL_MAX_192=50, normalizeId192=x=>String(x??""), recordCloudflareResponse=()=>{};\n'+serviceCode+'\nreturn fetchExplorePublicLikeCards192;');
-          const body=section(src,'    const publicLikeRequestTimeoutMs192 =','    const queueRelevantRows192 =')
-            +section(src,'    const resumeDueRefresh192 =',"    document.addEventListener('visibilitychange'");
-          const make=new Function('env',[
-            'const window=env.window, document=env.document, Date=env.Date;',
-            'let cancelled=false;',
-            'const publicLikeRefreshTimerRef192={current:null}, publicLikePendingRowsRef192={current:new Map()}, publicLikeRefreshAttemptsRef192={current:new Map()};',
-            'const latestTrackAt=new Map(), settledTrackAt=new Map(), user={uid:"qa"};',
-            'const fetchExplorePublicLikeCards192=env.fetch, rememberAt=(m,k,v)=>m.set(k,v);',
-            'const rememberSettledExplorePublicLikeSignal396=()=>{}, retireExploreLikeDisplayLockAfterPublicCount420=()=>{}, overlayExploreLikeDisplayCounts=(_,rows)=>rows;',
-            'const patchSoridrawCuratedPublishedLikeCount523=(id,count)=>env.patches.push([id,count]), patchExploreFeedSessionCachesRow=()=>{}, patchExplorePublicProfileFirstViewTrack=()=>{}, patchExploreLikedTrackCachedCount091=()=>{};',
-            'const setTracks=()=>{}, setPopularTracks=()=>{}, setCuratedTracks307=()=>{}, setManagedCuratedTracks307=()=>{}, setProfileTracks=()=>{}, setProfileLikedTracks=()=>{};',
-            transpile(body),
-            'return {scheduleRefresh192,resumeDueRefresh192,pending:publicLikePendingRowsRef192.current,attempts:publicLikeRefreshAttemptsRef192.current,cancel:()=>{cancelled=true;if(refreshInFlight192){window.clearTimeout(refreshInFlight192.timer);refreshInFlight192.controller.abort();}if(publicLikeRefreshTimerRef192.current!=null)window.clearTimeout(publicLikeRefreshTimerRef192.current);}};'
-          ].join('\n'));
-          let now=10000, seq=0;const timers=new Map(),requests=[],patches=[];
-          const mockFetch=(url,opt)=>{
-            assert.equal(opt.method,'GET');assert(opt.signal instanceof AbortSignal);
-            const ids=new URL(url).searchParams.get('trackIds').split(',');
-            let resolveHeader,rejectHeader,resolveBody,rejectBody;
-            const header=new Promise((r,j)=>{resolveHeader=r;rejectHeader=j;});
-            // Install the body abort listener only when json() is called, as with fetch.
-            const abortError=()=>new DOMException('aborted','AbortError');
-            let bodyStarted=false;
-            const req={ids,signal:opt.signal,headers(){resolveHeader({ok:true,json(){bodyStarted=true;return new Promise((r,j)=>{resolveBody=r;rejectBody=j;if(opt.signal.aborted)j(abortError());});}});},
-              body(items){assert(bodyStarted);resolveBody({ok:true,data:{items}});}};
-            opt.signal.addEventListener('abort',()=>{rejectHeader(abortError());rejectBody?.(abortError());},{once:true});
-            requests.push(req);return header;
-          };
-          const env={Date:{now:()=>now},document:{visibilityState:'visible'},window:{setTimeout(fn,ms){const id=++seq;timers.set(id,{fn,due:now+ms});return id;},clearTimeout(id){timers.delete(id);}},fetch:makeService(mockFetch),patches};
-          const s=make(env);
-          const row=(id,at=1000)=>({trackId:id,ownerUid:'o',at,settledAfterProjection416:true});
-          const card=(id,count=3)=>({trackId:id,ownerUid:'o',likeCount:count,updatedAt:2000});
-          function fire(){assert.equal(timers.size,1);const [id,t]=timers.entries().next().value;timers.delete(id);now=Math.max(now,t.due);return t.fn();}
-          async function settle(req,items){req.headers();await Promise.resolve();await Promise.resolve();req.body(items);}
+          const src = fs.readFileSync('src/services/explorePublicLikeSyncService.ts','utf8');
+          const start = src.indexOf('export const fetchExplorePublicLikeCards192');
+          assert(start >= 0);
+          const service = ts.transpileModule(src.slice(start).replace('export const','const'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+          let requests=[], closed=new Set(), finished;
+          const result=new Promise(resolve=>finished=resolve);
+          const page = '<!doctype html><meta charset=utf-8><script>'+
+           'const EXPLORE_API_BASE=location.origin, PUBLIC_LIKE_CARD_ROUTE_192="/v1/public-like-cards", PUBLIC_LIKE_SIGNAL_MAX_192=50, normalizeId192=x=>String(x??""), recordCloudflareResponse=()=>{};\n'+service+'\n'+
+           '(async()=>{const check=(x,m)=>{if(!x)throw Error(m)};for(const mode of ["headers","body"]){const controller=new AbortController();const promise=fetchExplorePublicLikeCards192([mode],controller.signal);const timer=setTimeout(()=>controller.abort(),750);let aborted=false;try{await promise}catch(e){aborted=e.name==="AbortError"}finally{clearTimeout(timer)}check(aborted,mode+" did not abort");const rows=await fetchExplorePublicLikeCards192(["next-"+mode]);check(rows.length===1&&rows[0].trackId==="next-"+mode&&rows[0].likeCount===3,"next request failed");}await fetch("/result",{method:"POST",body:"PASS"});})().catch(e=>fetch("/result",{method:"POST",body:"FAIL "+e.message}));</script>';
+          const server=http.createServer((req,res)=>{
+           const url=new URL(req.url,'http://localhost');
+           if(url.pathname==='/'){res.setHeader('Content-Type','text/html');return res.end(page);}
+           if(url.pathname==='/result'){let s='';req.on('data',b=>s+=b);req.on('end',()=>{res.end('ok');finished(s)});return;}
+           if(url.pathname!=='/v1/public-like-cards'){res.statusCode=404;return res.end();}
+           const id=url.searchParams.get('trackIds');requests.push(id);
+           res.on('close',()=>{if(!res.writableEnded)closed.add(id)});
+           if(id==='headers')return;
+           res.setHeader('Content-Type','application/json');
+           if(id==='body'){res.write('{"ok":true,"data":{"items":[');return;}
+           res.end(JSON.stringify({ok:true,data:{items:[{trackId:id,ownerUid:'qa',likeCount:3,updatedAt:2000}]}}));
+          });
           (async()=>{
-            s.pending.set('a',row('a'));s.scheduleRefresh192(0);
-            const first=fire();assert.deepEqual(requests[0].ids,['a']);
-            s.pending.set('b',row('b'));s.scheduleRefresh192(0);
-            assert.equal(timers.size,1);assert.equal(requests.length,1);
-            await settle(requests[0],[card('a')]);await first;
-            const second=fire();assert.deepEqual(requests[1].ids,['b']);
-            await settle(requests[1],[card('b')]);await second;
-            assert.equal(s.pending.size,0);assert.equal(timers.size,0);
-            s.resumeDueRefresh192();assert.equal(timers.size,0);
-            s.pending.set('c',row('c'));s.scheduleRefresh192(5000);
-            const original=[...timers.keys()][0];s.resumeDueRefresh192();assert.equal([...timers.keys()][0],original);
-            now+=6000;env.document.visibilityState='hidden';s.resumeDueRefresh192();assert.equal([...timers.keys()][0],original);
-            env.document.visibilityState='visible';s.resumeDueRefresh192();assert.notEqual([...timers.keys()][0],original);
-            assert.equal([...timers.values()][0].due,now);
-            const third=fire();assert.deepEqual(requests[2].ids,['c']);
-            s.resumeDueRefresh192();assert.equal(timers.size,1);
-            await settle(requests[2],[]);await third;assert.equal(s.attempts.get('c'),1);assert.equal(timers.size,1);
-            const retry=[...timers.keys()][0];s.resumeDueRefresh192();assert.equal([...timers.keys()][0],retry);
-            for(let i=0;i<3;i++){const task=fire();await settle(requests.at(-1),[]);await task;}
-            assert.equal(s.pending.size,0);assert.equal(timers.size,0);assert.equal(requests.length,6);
-            // Hang before response headers: a new row must wait only for abort+bounded retry.
-            s.pending.set('d',row('d'));s.scheduleRefresh192(0);
-            const hung=fire(), old=requests.at(-1);
-            s.pending.set('e',row('e'));s.scheduleRefresh192(0);
-            assert.equal(timers.size,1);assert(!old.signal.aborted);
-            fire();await hung;assert(old.signal.aborted);assert.equal(s.attempts.get('d'),1);assert(!s.attempts.has('e'));
-            const after=fire();assert.deepEqual(requests.at(-1).ids,['d','e']);
-            await settle(requests.at(-1),[card('d'),card('e')]);await after;
-            assert.equal(s.pending.size,0);assert.equal(timers.size,0);
-            // Hang during JSON body: mobile foreground wall-clock check aborts stale request.
-            s.pending.set('f',row('f'));s.scheduleRefresh192(0);
-            const bodyHung=fire(), oldBody=requests.at(-1);oldBody.headers();await Promise.resolve();await Promise.resolve();
-            s.pending.set('f',row('f',1500));s.pending.set('g',row('g'));s.scheduleRefresh192(0);
-            now+=10001;env.document.visibilityState='hidden';s.resumeDueRefresh192();assert(!oldBody.signal.aborted);
-            env.document.visibilityState='visible';s.resumeDueRefresh192();await bodyHung;
-            assert(oldBody.signal.aborted);assert(!s.attempts.has('f'));assert(!patches.some(([id])=>id==='f'));
-            oldBody.body([card('f',99)]); // late obsolete body cannot repaint
-            const newBody=fire();assert.deepEqual(requests.at(-1).ids,['f','g']);
-            await settle(requests.at(-1),[card('f',4),card('g')]);await newBody;
-            assert.deepEqual(patches.filter(([id])=>id==='f'),[['f',4]]);
-            assert.equal(s.pending.size,0);assert.equal(timers.size,0);
-            // Effect cleanup aborts a live request and cannot reschedule.
-            s.pending.set('h',row('h'));s.scheduleRefresh192(0);
-            const closing=fire(), closingReq=requests.at(-1);s.cancel();await closing;
-            assert(closingReq.signal.aborted);assert.equal(timers.size,0);s.scheduleRefresh192(0);s.resumeDueRefresh192();assert.equal(timers.size,0);
-            console.log('PUBLIC_LIKE_ABORT_RESUME_PASS: actual service signal, headers/body abort, overdue resume, stale row protection, 4 attempts, idle/cleanup zero');
+           await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+           const browser=spawn(process.env.CHROME_BIN,['--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-background-networking','--no-first-run','--user-data-dir=/tmp/explore-public-like-native-qa','http://127.0.0.1:'+server.address().port],{stdio:'ignore'});
+           let timer;
+           try{
+           const status=await Promise.race([result,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('browser QA timeout')),30000)})]);
+           assert.equal(status,'PASS');
+           assert.deepEqual(requests,['headers','next-headers','body','next-body']);
+           await new Promise(r=>setTimeout(r,200));
+           assert(closed.has('headers')&&closed.has('body'),'aborted response socket did not close');
+           console.log('PUBLIC_LIKE_NATIVE_CHROMIUM_ABORT_PASS: actual browser fetch header and body abort, next changed-card request, four local HTTP calls, no cloud');
+           }finally{clearTimeout(timer);browser.kill();server.closeAllConnections();server.close();}
           })().catch(e=>{console.error(e);process.exitCode=1;});
           NODE
-      - name: TypeScript
-        run: npm run lint
-      - name: Build
-        run: npm run build

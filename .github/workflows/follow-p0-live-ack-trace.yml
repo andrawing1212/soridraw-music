@@ -1,0 +1,64 @@
+name: P0 follow existing runtime trace read-only
+on:
+  push:
+    branches: [qa/follow-p0-live-ack-trace-20261211]
+    paths: ['.github/workflows/follow-p0-live-ack-trace.yml']
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Follow callback status only, one day
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,collections
+          names=['publishexplorepublicfollow669','publishexploreownerfollower542','verifyexplorefollowactor713','verifyownerfollowepoch547candidate','enrollownerfollow544candidate']
+          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="2026-12-10T03:27:00Z" AND timestamp<="2026-12-11T03:27:00Z" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
+          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=500','--format=json(resource.labels.service_name,httpRequest.status,timestamp)'],capture_output=True,text=True)
+          if p.returncode: print('GCP_LOG_HOLD');raise SystemExit(1)
+          rows=json.loads(p.stdout)
+          for n in names:
+            hits=[x for x in rows if x.get('resource',{}).get('labels',{}).get('service_name')==n]
+            print('FOLLOW_CALLBACK',n,'count=',len(hits),'HTTP=',dict(collections.Counter(str(x.get('httpRequest',{}).get('status','unknown')) for x in hits)),'last=',max((x.get('timestamp','') for x in hits),default='none'))
+          print('GCP_READ_ONLY_COMPLETE',len(rows),'limit=500')
+          PY
+      - name: Existing Workers Logs temporary query (no saved query or mutation)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,datetime,collections,re
+          token=os.environ.get('CLOUDFLARE_API_TOKEN','')
+          if len(token)<24: print('CF_EXISTING_TOKEN_UNAVAILABLE');raise SystemExit(1)
+          def ms(s):return int(datetime.datetime.fromisoformat(s.replace('Z','+00:00')).timestamp()*1000)
+          endpoint='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/observability/telemetry/query'
+          for service in ['soridraw-explore-api','soridraw-owner-follow-preview-candidate']:
+            filters=[{'key':'$metadata.service','operation':'eq','type':'string','value':service}]
+            if service=='soridraw-explore-api':filters.append({'key':'$metadata.trigger','operation':'regex','type':'string','value':'^(PUT|DELETE|POST) .*follow'})
+            body={'queryId':'follow-p0-existing-runtime-20261211','timeframe':{'from':ms('2026-12-10T03:27:00Z'),'to':ms('2026-12-11T03:27:00Z')},'view':'events','dry':True,'parameters':{'filters':filters,'filterCombination':'and','limit':100}}
+            req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
+            try:
+              with urllib.request.urlopen(req,timeout=45) as res:j=json.load(res)
+            except urllib.error.HTTPError as e:print('CF_QUERY_HOLD',service,e.code);continue
+            except Exception:print('CF_QUERY_HOLD',service,'transport');continue
+            result=j.get('result') or {}; events=result.get('events') or {}; rows=events.get('events') or []
+            if j.get('success') is not True or not isinstance(rows,list):print('CF_QUERY_HOLD',service,'schema');continue
+            statuses=collections.Counter();kinds=collections.Counter();codes=collections.Counter()
+            allow=('ADMISSION_NOT_CONFIRMED','CANONICAL_RESPONSE','DURABLE_RECOVERY_PENDING','ALARM_READY','FOLLOW_RESERVATION_REQUIRED','FOLLOW_AUTH','FOLLOW_RELAY','OWNER_FOLLOW','NOOP_EXACT_COUNTS_UNAVAILABLE')
+            for row in rows:
+              meta=row.get('$metadata') or {};worker=row.get('$workers') or {};event=worker.get('event') or {}
+              status=meta.get('statusCode') or (event.get('response') or {}).get('status')
+              if type(status)==int and 100<=status<=599:statuses[status]+=1
+              kind=worker.get('eventType','unknown');kinds[kind if kind in ('fetch','alarm','rpc','jsrpc','scheduled','unknown') else 'other']+=1
+              raw=json.dumps([row.get('source'),meta.get('message'),meta.get('error')])
+              for code in allow:
+                if code in raw:codes[code]+=1
+            print('CF_FOLLOW_TRACE',service,'total=',events.get('count'),'returned=',len(rows),'statuses=',dict(statuses),'eventTypes=',dict(kinds),'allowlistedCodeCounts=',dict(codes))
+          print('READ_ONLY_COMPLETE; no raw request URL/body, UID, secrets, saved query or runtime changes')
+          PY

@@ -1,0 +1,52 @@
+// Exact immutable core composition. All DB/R2/detail ports are synthetic.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {patchCuratedWriterAuthority466} from './server-466-canonical-writer-count-authority.mjs';
+const token=process.env.CLOUDFLARE_API_TOKEN;
+assert(token,'AUTH_HOLD');
+const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/workers/';
+const targets=[['preview','soridraw-explore-preview','8e3295fe-a71d-4896-b1ae-d19d329da232','preview-entry.mjs'],['production','soridraw-explore','aa4468a9-c7e2-42bd-b557-c7864f71ad62','production-main.mjs']];
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const COLLECTION='soridraw',CURATED_SHARED_KEY_466='internal/explore/shared-curated-v466/soridraw-40.json',CURATED_SHARED_MAX_466=40;
+const ids=rows=>rows.map(r=>String(r.track_id||'').trim()).filter(Boolean);
+const versions=rows=>rows.map(r=>[String(r.track_id||'').trim(),Number(r.updated_at||0),String(r.curator_role||''),Number(r.sort_order||0),r.starts_at??null,r.ends_at??null]);
+const visible=rows=>ids(rows.filter(r=>Number(r.is_public)===1&&String(r.status||'').toLowerCase()==='published'));
+const row=(count)=>({track_id:'synthetic-a',curator_uid:'curator',curator_role:'admin',sort_order:1,starts_at:null,ends_at:null,updated_at:5,is_public:1,status:'published',canonical_like_count_466:count});
+const track=count=>({id:'synthetic-a',ownerUid:'owner',title:'retain title',likeCount:count,stats:{likeCount:count,playCount:11}});
+const snapshot=count=>({schemaVersion:466,collection:COLLECTION,memberIds:['synthetic-a'],rowVersions:versions([row(count)]),payload:{ok:true,data:{collection:COLLECTION,items:[{track:track(count),curation:{curatorUid:'curator',curatorRole:'admin',sortOrder:1,startsAt:null,endsAt:null}}]}},updatedAt:1});
+for(const [environment,worker,version,moduleName] of targets){
+ const response=await fetch(root+worker+'/versions/'+version+'?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
+ const result=await response.json();assert(response.ok&&result.success===true,'IMMUTABLE_READ_HOLD');
+ const module=result.result.modules.find(x=>x.name===moduleName);assert(module?.content_base64,'MODULE_HOLD');
+ const bytes=Buffer.from(module.content_base64,'base64'),candidate=patchCuratedWriterAuthority466(bytes,{environment});
+ const dir=mkdtempSync(join(tmpdir(),'curated-authority-'));
+ try{const p=join(dir,'candidate.mjs');writeFileSync(p,candidate.bytes,{mode:0o600});execFileSync(process.execPath,['--check',p],{stdio:'pipe'})}
+ finally{rmSync(dir,{recursive:true,force:true})}
+ console.log('CURATED_AUTHORITY_COMPOSITION',JSON.stringify({environment,base:sha(bytes),candidate:candidate.hash}));
+ const make=new Function('ports','const {COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466,canonicalCuratedRowVersions466,visibleCuratedIds466,getCuratedShared466}=ports;'+[candidate.helper,candidate.read,candidate.matches,candidate.build,candidate.reconcile].join('\n')+'\nreturn {readCanonicalCurated466,matchesCanonicalCurated466,reconcileCuratedShared466};');
+ function scenario({count=7,prior=0,race=false}={}){
+  let canonical=count,stored=snapshot(prior),etag=1,reads=0,writes=0,detailReads=0,r2Reads=0,late=race;
+  const env={DB:{prepare(sql){assert(sql.includes('LEFT JOIN track_stats s ON s.track_id=t.id'));assert(sql.includes('LIMIT 40'));return {bind(...args){assert.equal(args[0],COLLECTION);return {all:async()=>{reads++;return {results:[row(canonical)]}}}}}}},PROFILE_MEDIA:{async put(key,body,opts){assert.equal(key,CURATED_SHARED_KEY_466);assert.equal(opts.onlyIf.etagMatches,'e'+etag);stored=JSON.parse(body);etag++;writes++;if(late){late=false;canonical=9}return {etag:'e'+etag}}}};
+  const f=make({COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466:ids,canonicalCuratedRowVersions466:versions,visibleCuratedIds466:visible,getCuratedShared466:async()=>{r2Reads++;return {object:{etag:'e'+etag},snapshot:structuredClone(stored)}}});
+  return {run:opts=>f.reconcileCuratedShared466(env,async()=>{detailReads++;return track(0)},opts),state:()=>({canonical,stored,reads,writes,detailReads,r2Reads})};
+ }
+ const stale=scenario();assert((await stale.run()).ok);let v=stale.state();
+ assert.equal(v.stored.payload.data.items[0].track.likeCount,7);assert.equal(v.stored.payload.data.items[0].track.stats.likeCount,7);
+ assert.equal(v.stored.payload.data.items[0].track.stats.playCount,11);assert.equal(v.detailReads,0);assert.equal(v.writes,1);assert.equal(v.reads,2);
+ console.log('CURATED_AUTHORITY_STALE_REUSED_COUNT_REPAIRED_PASS',environment);
+ const forced=scenario();assert((await forced.run({forceTrackIds:['synthetic-a']})).ok);v=forced.state();
+ assert.equal(v.detailReads,1);assert.equal(v.stored.payload.data.items[0].track.likeCount,7);assert.equal(v.stored.payload.data.items[0].track.title,'retain title');assert.equal(v.reads,2);
+ console.log('CURATED_AUTHORITY_STALE_DETAIL_OVERRIDDEN_PASS',environment);
+ const noop=scenario({count:7,prior:7});const same=await noop.run();assert(same.ok&&same.unchanged);v=noop.state();assert.equal(v.reads,1);assert.equal(v.writes,0);assert.equal(v.detailReads,0);
+ console.log('CURATED_AUTHORITY_UNCHANGED_NO_EXTRA_CALL_PASS',environment);
+ const concurrent=scenario({race:true});assert((await concurrent.run()).ok);v=concurrent.state();
+ assert.equal(v.canonical,9);assert.equal(v.stored.payload.data.items[0].track.likeCount,9);assert.equal(v.writes,2);assert.equal(v.reads,4);assert.equal(v.detailReads,0);
+ console.log('CURATED_AUTHORITY_EXISTING_POST_CONFIRM_RETRY_PASS',environment);
+ const invalid=scenario({count:-1});await assert.rejects(invalid.run(),/466_AUTH_COUNT_HOLD/);assert.equal(invalid.state().writes,0);
+ console.log('CURATED_AUTHORITY_INVALID_COUNT_HOLD_PASS',environment);
+}
+console.log('SCOPE: exact immutable cores with synthetic DB/R2; existing 466 queries only, no global atomicity or live cost proof');

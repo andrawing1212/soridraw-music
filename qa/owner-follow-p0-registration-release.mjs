@@ -92,20 +92,29 @@ export async function prepare(){
  console.log('REGISTRATION_PINNED_PREPARE_PASS',JSON.stringify({original:ORIGINAL_VERSION,modules:original.modules.length,bindings:original.bindings.length,main:NEW_MAIN,oldHandlers:original.handlers,schedules:actualCrons.length}));
  return {before,original,schedules,modules,candidate};
 }
-// Exposed for reviewed executor only. No traffic change here, even on failure.
-export async function stageRegistration(p){
- assert.deepEqual(await active(),p.before,'ACTIVE_DRIFT_BEFORE_UPLOAD');
- const uploaded=await cf(version+'?deploy=false',{main_module:NEW_MAIN,compatibility_date:p.original.rt.compatibility_date,compatibility_flags:p.original.rt.compatibility_flags??[],bindings:p.original.bindings.map(b=>({name:b.name,type:'inherit',version_id:ORIGINAL_VERSION})),modules:p.modules,annotations:{'workers/message':'P0 private replay entry registration only'}});
- assert(uploaded.id&&uploaded.id!==ORIGINAL_VERSION);
- console.log('INACTIVE_CANDIDATE_ID',uploaded.id);
- const staged=await snapshot(uploaded.id);
+// Exact candidate already uploaded and independently accepted in #7612255197.
+// No additional upload or migration request is permitted in this resume path.
+const ACCEPTED_STAGED_ID='5391ba11-ce71-41e3-a28c-08e092f4812a';
+const ACCEPTED_ORIGINAL_DEPLOYMENT='0b1d8242-3466-4dad-b4e7-ceefbf700194';
+export function acceptedInactiveRuntime(original,staged,id){
+ if(id!==ACCEPTED_STAGED_ID||typeof original?.migration_tag!=='string'||!staged)return false;
+ const {migration_tag:originalTag,...originalRest}=original;
+ const {migration_tag:stagedTag,...stagedRest}=staged;
+ return sameOpaque(originalRest,stagedRest)&&(!Object.hasOwn(staged,'migration_tag')||stagedTag===originalTag);
+}
+async function reuseStagedRegistration(p){
+ assert.equal(p.before.id,ACCEPTED_ORIGINAL_DEPLOYMENT,'ORIGINAL_DEPLOYMENT_DRIFT_HOLD');
+ assert.deepEqual(await active(),p.before,'ACTIVE_DRIFT_BEFORE_REUSE');
+ const staged=await snapshot(ACCEPTED_STAGED_ID);
  assert.equal(staged.main,NEW_MAIN);assert.deepEqual(inventory(staged.modules),inventory(p.modules));
  assert.ok(sameOpaque(normalize(staged.bindings),normalize(p.original.bindings)),'BINDING_PARITY_HOLD');
- assert.ok(sameOpaque(staged.rt,p.original.rt),'RUNTIME_OR_MIGRATION_DRIFT');
+ assert.ok(acceptedInactiveRuntime(p.original.rt,staged.rt,ACCEPTED_STAGED_ID),'RUNTIME_OR_MIGRATION_DRIFT');
  assert.deepEqual(canonical(staged.defaultHandlers),canonical(p.original.defaultHandlers));
  assert.deepEqual(staged.handlers,[...p.original.handlers,REPLAY_EXPORT].sort(),'PROVIDER_NAMED_REGISTRATION_HOLD');
- assert.deepEqual(await active(),p.before);assert.deepEqual(await cf(script+'/schedules'),p.schedules);
- return uploaded.id;
+ assert.deepEqual(await cf(script+'/schedules'),p.schedules,'SCHEDULE_DRIFT');
+ assert.deepEqual(await active(),p.before,'ACTIVE_DRIFT_BEFORE_REUSE');
+ console.log('EXACT_STAGED_CANDIDATE_REUSED',ACCEPTED_STAGED_ID);
+ return ACCEPTED_STAGED_ID;
 }
 // Private named binding request and exact version evidence; no provider calls here.
 // A version override can silently fall back; HTTP 405 alone is not sufficient.
@@ -228,8 +237,10 @@ export async function executeRegistrationTraffic(port,{candidate,initial,trace,p
  try{
    await move(states.zero,'zero');
    await port.verify(current,ORIGINAL_VERSION);
+   await port.verify(current,candidate);
    const evidence=await probe(candidate,trace);
    verifyRegistrationProbe(candidate,trace,evidence.httpStatus,evidence.rows);
+   console.log('NAMED_REPLAY_VERSION_AND_METHOD_GATE_PASS',candidate);
    await move(states.full,'full');
    await port.verify(current,candidate);
    completed=true;
@@ -252,7 +263,7 @@ export async function runReviewedRegistration({probe,trace}){
  const versions=Array.isArray(listed)?listed:listed?.items??listed?.versions;
  assert(Array.isArray(versions)&&versions.findIndex(x=>x.id===ORIGINAL_VERSION)>=0&&
    versions.findIndex(x=>x.id===ORIGINAL_VERSION)<99,'ORIGINAL_RESTORE_RETENTION_HOLD');
- const candidate=await stageRegistration(p);
+ const candidate=await reuseStagedRegistration(p);
  assertProbeIdentity(candidate,trace);
  const port={
    read:active,
@@ -274,6 +285,7 @@ export async function runReviewedRegistration({probe,trace}){
      const expected=id===ORIGINAL_VERSION?p.original.modules:p.modules;
      assert.deepEqual(inventory(snap.modules),inventory(expected));
      assert.ok(sameOpaque(normalize(snap.bindings),normalize(p.original.bindings)),'BINDING_PARITY_HOLD');
+     // Once deployed (including 0%), require the original migration tag and full runtime parity.
      assert.ok(sameOpaque(snap.rt,p.original.rt),'RUNTIME_DRIFT');
      assert.equal(snap.main,id===ORIGINAL_VERSION?p.original.main:NEW_MAIN);
      assert.deepEqual(snap.handlers,id===ORIGINAL_VERSION?p.original.handlers:[...p.original.handlers,REPLAY_EXPORT].sort());

@@ -1,4 +1,4 @@
-name: P0 guarded shared cadence overflow candidate
+name: P0 guarded first-window alarm boundary delta only
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -23,14 +23,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Guarded delta against actual historical planner and manifest
+      - name: Execute guarded alarm boundary delta only
         run: |
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C pinned-preview rev-parse HEAD)" = "971b666f078a310b79971da518b18a4fde4d26af"
-          test "$(git -C pinned-preview rev-parse HEAD:cloudflare/explore-worker/runtime/public-like-manifest-416.mjs)" = ca8fde2483ccd3c573342fb92466a9aed586f923
+          test "$(git -C pinned-preview rev-parse HEAD)" = 971b666f078a310b79971da518b18a4fde4d26af
           node qa-source/qa/server-public-like-first-window-credit.mjs pinned-preview
-          node qa-source/qa/verify-server-guarded-cadence-overflow.mjs pinned-preview
-      - name: Materialize new guarded candidate against immutable active core
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node qa-source/qa/server-materialize-guarded-cadence.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import {guardedDeadlineExpression448} from './qa-source/qa/server-active-public-like-cadence-guarded.mjs';
+          const path='pinned-preview/cloudflare/explore-worker/runtime/public-like-window-416.mjs';
+          const s=readFileSync(path,'utf8');
+          const re=/deadlineAtMs:eventAtMs\+Number\(fallbackMinutes\)\*60_000-\s*\(canonicalIdleCredit448===true&&Number\(fallbackMinutes\)===1\?30_000:0\)/g;
+          assert.equal([...s.matchAll(re)].length,1);
+          writeFileSync(path,s.replace(re,'deadlineAtMs:'+guardedDeadlineExpression448));
+          JS
+          node qa-source/qa/verify-server-guarded-cadence-alarm.mjs pinned-preview

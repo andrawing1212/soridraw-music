@@ -1553,17 +1553,9 @@ flushPendingLikes = async (user: User): Promise<void> => {
       )) {
         throw new Error('좋아요 서버 응답이 전송한 변경과 일치하지 않습니다. 최신 상태를 보관했습니다.');
       }
-      // The account-private heart state is committed at batch ACK/R2 intake.
-      // Public aggregate publication may still be delayed, but another device
-      // must receive the accepted account state now instead of waiting for a
-      // "settled" flag that the current Worker never emits.
-      // App136: canonical D1 settlement is the durable user truth. R2 is a derived
-      // catalog/cache publication and may be repaired later; a post-write R2 delay
-      // must not keep an already committed click in snapshotPending or suppress the
-      // exact changed-track RTDB notification to the user's other devices.
-      const canonicalLikeSettled127 =
-        payload?.data?.canonicalD1 === 'settled' ||
-        canBroadcastExploreLikeSnapshot127(payload?.data?.personalLikeSnapshot);
+      // Keep accepted membership until the derived personal R2 snapshot is explicitly settled.
+      // Canonical D1 settlement alone does not prove R2 publication (existing PREVIEW contract).
+      const personalSnapshotSettled127 = canBroadcastExploreLikeSnapshot127(payload?.data?.personalLikeSnapshot);
       const resultByTrack = new Map(results.map((result) => [result.trackId, result]));
       const latest = readLikeOutbox(uid);
       const cache = getLikedStateCache(uid);
@@ -1577,6 +1569,7 @@ flushPendingLikes = async (user: User): Promise<void> => {
           ? Math.floor(serverAcceptedAt192)
           : acknowledgedAt;
       const acceptedForSignal127: ExploreLikeAcceptedRow127[] = [];
+      const canonicalUiAfterPersist127: ExploreLikeSyncEventDetail[] = [];
 
       for (const pending of batchEntries) {
         const result = resultByTrack.get(pending.trackId);
@@ -1622,7 +1615,7 @@ flushPendingLikes = async (user: User): Promise<void> => {
           delete latest[pending.trackId];
           if (result.status === 'revision-conflict' || result.status === 'ineligible') {
             delete snapshotPending127[pending.trackId];
-            dispatchLikeSync({
+            canonicalUiAfterPersist127.push({
               uid,
               trackId: pending.trackId,
               ownerUid: pending.ownerUid,
@@ -1645,12 +1638,12 @@ flushPendingLikes = async (user: User): Promise<void> => {
           // until canonical settlement, but still publish this accepted 0/1 heart
           // to the same account's other devices immediately after the 30s batch.
           acceptedForSignal127.push(accepted);
-          if (canonicalLikeSettled127) {
+          if (personalSnapshotSettled127) {
             delete snapshotPending127[pending.trackId];
           } else {
             snapshotPending127[pending.trackId] = result.liked;
           }
-          dispatchLikeSync({ ...accepted, source: canonicalLikeSettled127 ? 'confirmed' : 'local' });
+          canonicalUiAfterPersist127.push({ ...accepted, source: 'remote' });
         }
       }
 
@@ -1659,6 +1652,8 @@ flushPendingLikes = async (user: User): Promise<void> => {
       persistLikeDisplayLocks(uid, displayLocks);
       writeSnapshotPending127(uid, snapshotPending127);
       persistLikeOutbox(uid, latest);
+      // The existing Explore UI reads effective membership synchronously and accepts remote canonical events only.
+      canonicalUiAfterPersist127.forEach(dispatchLikeSync);
       succeeded = true;
       // Cross-device notification is now tied to the accepted account state.
       // Notification failure must NEVER replay a successful D1 queue intake.

@@ -1,0 +1,39 @@
+name: Guarded shared release source checks only
+on:
+  push:
+    branches: [qa/lead1-guarded-shared-release-20261212]
+    paths: ['.github/workflows/lead1-guarded-shared-release-source.yml']
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Exact reviewed dependencies and inert import
+        run: |
+          set -eu
+          test "$(git hash-object qa/owner-follow-p0-registration-release.mjs)" = 9df4f27659a3025db7b06c88e85755c3c5b5ffbb
+          test "$(git hash-object qa/owner-follow-p0-registration-runner.mjs)" = 9833f4f9241975fd45ee14002aa8677157096852
+          test "$(git hash-object qa/server-guarded-shared-cadence-composition.mjs)" = 56a4c2cf40cbeec41051e05dd652b6fd21930517
+          test "$(git hash-object qa/server-active-public-like-cadence-guarded.mjs)" = 46309bbac62cd32adac177308ebd4d5f0e08d05e
+          test "$(git hash-object qa/server-active-public-like-cadence-patch.mjs)" = d392f509ce02243d158d3d234c0e74e1ea9b2d1e
+          test "$(git hash-object qa/owner-follow-p0-replay-registration.mjs)" = 83b6f40926a486d915df7216522662b970eb7bc6
+          test "$(git hash-object scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
+          test "$(git hash-object scripts/app728-direct-preflight.mjs)" = 616668dfd30092a935bc3906078f88d1d6a2a372
+          node --check qa/lead1-guarded-shared-release.mjs
+          node --input-type=module <<'JS'
+          globalThis.fetch=async()=>{throw Error('NETWORK_FORBIDDEN')};
+          await import('./qa/lead1-guarded-shared-release.mjs');
+          console.log('GUARDED_RELEASE_INERT_IMPORT_PASS');
+          JS
+          if node qa/lead1-guarded-shared-release.mjs --stage-and-activate > /tmp/guarded-gate.log 2>&1; then exit 1; fi
+          grep -q EXACT_RUN_CONTEXT_HOLD /tmp/guarded-gate.log
+          rm -f /tmp/guarded-gate.log
+          echo GUARDED_RELEASE_CONTEXT_GATE_PASS

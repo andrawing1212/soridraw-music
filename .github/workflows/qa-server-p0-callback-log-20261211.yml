@@ -1,4 +1,4 @@
-name: P0 exact active shared cadence candidate private materialization
+name: P0 exact active shared cadence overflow contract
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -17,9 +17,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Generate in memory from exact immutable active version only
+      - name: Check new overflow compatibility condition only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node qa/server-materialize-active-public-like-cadence.mjs
+          node qa/server-check-active-cadence-overflow.mjs

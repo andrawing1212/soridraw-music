@@ -360,6 +360,7 @@ export const fetchExplorePublicLikeManifestMatches416 = async (
 
 export const fetchExplorePublicLikeCards192 = async (
   trackIds: string[],
+  signal?: AbortSignal,
 ): Promise<ExplorePublicLikeCard192[]> => {
   const ids = [...new Set(trackIds.map((id) => normalizeId192(id)).filter(Boolean))]
     .slice(0, PUBLIC_LIKE_SIGNAL_MAX_192);
@@ -369,6 +370,7 @@ export const fetchExplorePublicLikeCards192 = async (
   const response = await fetch(`${EXPLORE_API_BASE}${PUBLIC_LIKE_CARD_ROUTE_192}?${query.toString()}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
+    signal,
   });
   recordCloudflareResponse(response, PUBLIC_LIKE_CARD_ROUTE_192);
   if (!response.ok) throw new Error('Public like cards unavailable: HTTP ' + response.status);

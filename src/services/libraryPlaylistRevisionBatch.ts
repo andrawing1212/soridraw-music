@@ -37,8 +37,8 @@ const readPending = (uid: string): PendingPlaylistRevision | null => {
   if (!safeUid) return null;
   const memory = pendingMemory.get(safeUid);
   if (memory) return memory;
-  if (typeof localStorage === 'undefined') return null;
   try {
+    if (typeof localStorage === 'undefined') return null;
     const parsed = JSON.parse(localStorage.getItem(storageKey(safeUid)) || 'null');
     const latestVersion = safeVersion(parsed?.latestVersion);
     const updatedAt = safeVersion(parsed?.updatedAt);
@@ -55,14 +55,14 @@ const writePending = (uid: string, value: PendingPlaylistRevision): boolean => {
   if (!safeUid) return false;
   pendingMemory.set(safeUid, value);
   let durable = false;
-  if (typeof localStorage !== 'undefined') {
-    try {
+  try {
+    if (typeof localStorage !== 'undefined') {
       const serialized = JSON.stringify(value);
       localStorage.setItem(storageKey(safeUid), serialized);
       durable = localStorage.getItem(storageKey(safeUid)) === serialized;
-    } catch {
-      // A silently rejected write or QuotaExceededError is not durable.
     }
+  } catch {
+    // Storage access denied, silently rejected write or quota error: not durable.
   }
   if (durable) {
     memoryOnlyPendingUids.delete(safeUid);
@@ -83,9 +83,9 @@ const clearPending = (uid: string): void => {
   pendingMemory.delete(safeUid);
   memoryOnlyPendingUids.delete(safeUid);
   storageFailureRetryBudget.delete(safeUid);
-  if (typeof localStorage !== 'undefined') {
-    try { localStorage.removeItem(storageKey(safeUid)); } catch {}
-  }
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(storageKey(safeUid));
+  } catch {}
 };
 
 const readCachedRemoteVersion = (uid: string): number => safeVersion(

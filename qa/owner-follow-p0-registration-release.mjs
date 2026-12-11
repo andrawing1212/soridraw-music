@@ -114,9 +114,117 @@ export function verifyRegistrationProbe(candidate,trace,httpStatus,rows){
  assert(httpStatus===405&&event.event?.response?.status===405,'PROBE_METHOD_GATE_HOLD');
  return {status:'NAMED_REPLAY_VERSION_AND_METHOD_GATE_PASS',version:candidate};
 }
-// The separate reviewed activation executor must perform 0% version-specific
-// guarded GET, verify actual candidate identity and restore on any failure.
-// No deploy endpoint calls are present in this adapter.
+// Existing deployment REST mechanism (#1627); no force, new resource or route.
+const baseTraffic=[{version_id:ORIGINAL_VERSION,percentage:100}];
+const trafficEqual=(a,b)=>Array.isArray(a)&&a.length===b.length&&b.every(v=>a.some(x=>x.version_id===v.version_id&&Number(x.percentage)===v.percentage));
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+export function registrationTraffic(candidate){
+ assert(versionId.test(candidate||'')&&candidate!==ORIGINAL_VERSION,'CANDIDATE_ID_HOLD');
+ return {base:baseTraffic.map(v=>({...v})),zero:[...baseTraffic.map(v=>({...v})),{version_id:candidate,percentage:0}],full:[{version_id:candidate,percentage:100}]};
+}
+// No silent success after an ambiguous write. Observe known state, reject unknown
+// concurrent deployment, and never blindly retry a POST. The recovery operation
+// itself uses the original immutable version, not latest settings.
+export async function executeRegistrationTraffic(port,{candidate,initial,trace,probe,wait=pause,attempts=8}){
+ const states=registrationTraffic(candidate);
+ assert(Number.isInteger(attempts)&&attempts>=2&&attempts<=12,'READBACK_BOUND_HOLD');
+ assert(initial?.id&&trafficEqual(initial.versions,states.base),'BASE_TRAFFIC_HOLD');
+ assert(typeof probe==='function','PROBE_PORT_HOLD');
+ const known=x=>Object.values(states).some(s=>trafficEqual(x?.versions,s));
+ async function readBounded(target,previousId,ackId){
+   let last;
+   for(let i=0;i<attempts;i++){
+     try{last=await port.read()}catch{if(i+1<attempts)await wait(1500);continue}
+     assert(known(last),'CONCURRENT_TRAFFIC_HOLD');
+     if(trafficEqual(last.versions,target)&&last.id!==previousId&&(!ackId||last.id===ackId))return last;
+     if(i+1<attempts)await wait(1500);
+   }
+   throw Error('DEPLOYMENT_READBACK_HOLD');
+ }
+ let current=await port.read();
+ assert(current.id===initial.id&&trafficEqual(current.versions,states.base),'BASE_DEPLOYMENT_DRIFT');
+ let attempted=false,completed=false;
+ const owned=new Set([initial.id]);
+ let pending=null;
+ async function move(target){
+   const seen=await port.read();
+   assert(seen.id===current.id&&trafficEqual(seen.versions,current.versions),'DEPLOYMENT_LEASE_DRIFT');
+   attempted=true;
+   pending={target,previous:seen.id,ack:null};
+   try{
+     const ack=await port.deploy(target);
+     assert(typeof ack?.id==='string'&&ack.id,'DEPLOYMENT_ACK_HOLD');
+     pending.ack=ack.id;
+   }catch{/* request outcome may be unknown; resolve by readback only */}
+   current=await readBounded(target,seen.id,pending.ack);
+   owned.add(current.id);
+   pending=null;
+ }
+ async function restore(){
+   // Resolve a possibly accepted POST before rollback, including a lost ACK.
+   if(pending){
+     current=await readBounded(pending.target,pending.previous,pending.ack);
+     owned.add(current.id);pending=null;
+   }
+   const live=await port.read();
+   assert(known(live)&&owned.has(live.id)&&live.id===current.id,'RESTORE_CONCURRENT_DRIFT_HOLD');
+   if(!trafficEqual(live.versions,states.base))await move(states.base);
+   const final=await port.read();
+   assert(final.id===current.id&&trafficEqual(final.versions,states.base),'RESTORE_READBACK_HOLD');
+   await port.verify(final,ORIGINAL_VERSION);
+   return final;
+ }
+ try{
+   await move(states.zero);
+   await port.verify(current,ORIGINAL_VERSION);
+   const evidence=await probe(candidate,trace);
+   verifyRegistrationProbe(candidate,trace,evidence.httpStatus,evidence.rows);
+   await move(states.full);
+   await port.verify(current,candidate);
+   completed=true;
+   return {version:candidate,deployment:current.id,status:'REGISTRATION_RELEASE_READBACK_PASS'};
+ }catch{
+   if(attempted&&!completed){
+     try{const restored=await restore();console.log('REGISTRATION_RESTORE_CONFIRMED',restored.id)}
+     catch{throw Error('REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED')}
+   }
+   throw Error('REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM');
+ }
+}
+// Called only by an explicitly authorized, independently reviewed execution step.
+export async function runReviewedRegistration({probe,trace}){
+ assert(process.env.GITHUB_REPOSITORY==='andrawing1212/soridraw-music'&&
+   process.env.GITHUB_REF==='refs/heads/qa/owner-p0-private-route-preflight-20261211','EXACT_RUN_CONTEXT_HOLD');
+ assert(process.env.P0_REGISTRATION_EXECUTION_APPROVED==='true','REVIEWED_EXECUTION_HOLD');
+ const p=await prepare();
+ const listed=await cf(script+'/versions?per_page=100');
+ const versions=Array.isArray(listed)?listed:listed?.items??listed?.versions;
+ assert(Array.isArray(versions)&&versions.findIndex(x=>x.id===ORIGINAL_VERSION)>=0&&
+   versions.findIndex(x=>x.id===ORIGINAL_VERSION)<99,'ORIGINAL_RESTORE_RETENTION_HOLD');
+ const candidate=await stageRegistration(p);
+ assertProbeIdentity(candidate,trace);
+ const port={
+   read:active,
+   deploy:versions=>cf(script+'/deployments?force=false',{strategy:'percentage',versions}),
+   async verify(deployment,id){
+     const live=await active();
+     assert.deepEqual(live,deployment,'DEPLOYMENT_DRIFT');
+     assert.ok(sameOpaque(await cf(script+'/schedules'),p.schedules),'SCHEDULE_DRIFT');
+     const snap=await snapshot(id);
+     const expected=id===ORIGINAL_VERSION?p.original.modules:p.modules;
+     assert.deepEqual(inventory(snap.modules),inventory(expected));
+     assert.ok(sameOpaque(normalize(snap.bindings),normalize(p.original.bindings)),'BINDING_PARITY_HOLD');
+     assert.ok(sameOpaque(snap.rt,p.original.rt),'RUNTIME_DRIFT');
+     assert.equal(snap.main,id===ORIGINAL_VERSION?p.original.main:NEW_MAIN);
+     assert.deepEqual(snap.handlers,id===ORIGINAL_VERSION?p.original.handlers:[...p.original.handlers,REPLAY_EXPORT].sort());
+     assert.ok(sameOpaque(snap.defaultHandlers,p.original.defaultHandlers),'DEFAULT_HANDLER_DRIFT');
+     assert.deepEqual(await active(),live,'DEPLOYMENT_DRIFT_AFTER_VERIFY');
+   }
+ };
+ return executeRegistrationTraffic(port,{candidate,initial:p.before,trace,probe});
+}
+// Default CLI remains prepare-only. The actual reviewed workflow must explicitly
+// call runReviewedRegistration; no automatic deployment is enabled here.
 if(process.argv[1]?.endsWith('owner-follow-p0-registration-release.mjs')){
  assert.equal(process.argv[2],'--prepare-only','NO_ACTIVATION_OR_UPLOAD_ALLOWED');
  const p=await prepare();

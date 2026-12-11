@@ -1361,6 +1361,7 @@ let likeSignalRetryListenerInstalled127 = false;
 const installLikeSignalRetry127 = () => {
   if (typeof window === 'undefined' || likeSignalRetryListenerInstalled127) return;
   likeSignalRetryListenerInstalled127 = true;
+  installDocumentExitLikeFlush416();
   const retry = () => {
     const current = auth.currentUser;
     if (!current?.uid) return;
@@ -1712,6 +1713,7 @@ const buildAuthHeaders = async (user: User) => {
 
 const requestExploreLike = async (user: User, path: string, init: RequestInit = {}) => {
   const authHeaders = await buildAuthHeaders(user);
+  if (init.keepalive && auth.currentUser?.uid !== user.uid) throw new Error('로그인 계정이 변경되어 좋아요 전송을 중단했어요.');
   const response = await fetch(`${EXPLORE_API_BASE}${path}`, {
     ...init,
     headers: {
@@ -1771,7 +1773,7 @@ const clearFlushTimer = (uid: string) => {
 const latestOutboxUpdatedAt = (outbox: ExploreLikeOutbox) => Object.values(outbox)
   .reduce((latest, pending) => Math.max(latest, pending.updatedAt || 0), 0);
 
-let flushPendingLikes: (user: User) => Promise<void>;
+let flushPendingLikes: (user: User, documentExit416?: boolean) => Promise<void>;
 
 const schedulePendingFlush = (user: User) => {
   const uid = String(user?.uid || '').trim();
@@ -1817,7 +1819,7 @@ const rebaseExploreLikeAfterInFlight127 = (
   };
 };
 
-const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
+const flushPendingLikesUnlocked416 = async (user: User, documentExit416 = false): Promise<void> => {
   const uid = String(user?.uid || '').trim();
   if (!uid || auth.currentUser?.uid !== uid || inflightByUid.has(uid)) return;
 
@@ -1907,6 +1909,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     try {
       const payload = await requestExploreLike(user, '/v1/me/likes/batch', {
         method: 'POST',
+        ...(documentExit416 ? { keepalive: true } : {}),
         body: JSON.stringify({
           mutations: batchEntries.map((pending) => ({
             trackId: pending.trackId,
@@ -2142,15 +2145,16 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
 // The durable outbox is shared by same-origin tabs. Re-read it under the
 // browser's existing Web Locks API when available; never duplicate a batch
 // just because two mounted views observed the same private hint.
-flushPendingLikes = async (user: User): Promise<void> => {
+flushPendingLikes = async (user: User, documentExit416 = false): Promise<void> => {
   const run = async () => {
     if (auth.currentUser?.uid !== user.uid) return;
     const eligible = Object.values(readLikeOutbox(user.uid)).filter(row => isLikeSendEligible416(user.uid, row));
-    if (eligible.some(row => row.updatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120 > Date.now())) {
+    if (!eligible.length) return;
+    if (!documentExit416 && eligible.some(row => row.updatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120 > Date.now())) {
       schedulePendingFlush(user);
       return;
     }
-    await flushPendingLikesUnlocked416(user);
+    await flushPendingLikesUnlocked416(user, documentExit416);
   };
   if (typeof navigator !== 'undefined' && navigator.locks?.request) {
     await navigator.locks.request('soridraw:explore-like-flush:' + user.uid, run);
@@ -2161,6 +2165,30 @@ flushPendingLikes = async (user: User): Promise<void> => {
 // Personal heart state is recovered from the 120 cache, pending outbox, or one
 // targeted canonical request for missing visible track IDs.
 export const observeExploreLikeAccountSyncSignal = (_user: User, _value: unknown) => {};
+
+// PREVIEW's best-effort document lifecycle flush. Hidden also includes a
+// browser-tab switch or minimize; internal Explore/SPA navigation does not
+// call this. Never assume the browser or server completed the request.
+let documentExitListenerInstalled416 = false;
+const installDocumentExitLikeFlush416 = () => {
+  if (typeof window === 'undefined' || documentExitListenerInstalled416) return;
+  documentExitListenerInstalled416 = true;
+  let attempted = false;
+  const flush = () => {
+    const user = auth.currentUser;
+    if (attempted || !user?.uid || inflightByUid.has(user.uid)) return;
+    if (!Object.values(readLikeOutbox(user.uid)).some(row => isLikeSendEligible416(user.uid, row))) return;
+    attempted = true;
+    void flushPendingLikes(user, true).catch(error =>
+      console.warn('[416] Document-exit like attempt interrupted; retaining pending:', error));
+  };
+  window.addEventListener('pagehide', flush);
+  window.addEventListener('pageshow', () => { attempted = false; });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush();
+    else if (document.visibilityState === 'visible') attempted = false;
+  });
+};
 
 export const flushPendingExploreLikesForPageExit = async (_user: User): Promise<void> => {
   // Page/profile navigation itself must never create a server read/write.

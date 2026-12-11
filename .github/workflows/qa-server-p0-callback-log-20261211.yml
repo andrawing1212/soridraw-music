@@ -1,4 +1,4 @@
-name: P0 follow notification write amplification attribution read-only
+name: P0 notification cost safe existing-path inventory
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -6,41 +6,50 @@ on:
 permissions:
   contents: read
 jobs:
-  notification:
+  inventory:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - name: Exact notification trigger flag and indexed video-event receipt
+      - name: Pin active graphs and locate notification SQL consumers
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          const base='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/d1/database/217ef5b1-5d80-4f7c-afc7-9e07eb05c06b/query';
+          import crypto from 'node:crypto';
+          const base='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
           const token=process.env.CLOUDFLARE_API_TOKEN;
           if(!token)throw Error('AUTH_HOLD');
-          async function select(sql,params=[]){
-            if(!/^(SELECT|EXPLAIN QUERY PLAN SELECT)\b/i.test(sql)||sql.includes(';'))throw Error('READ_ONLY_GUARD');
-            const r=await fetch(base,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql,params}),redirect:'error',signal:AbortSignal.timeout(30000)});
+          async function get(path){
+            const r=await fetch(base+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
             const j=await r.json().catch(()=>null);
-            const row=j?.result?.[0];
-            if(!r.ok||!j?.success||!row?.success||!Array.isArray(row.results)||row.meta?.rows_written!==0)throw Error('QUERY_HOLD_'+r.status);
-            return row;
+            if(!r.ok||!j?.success)throw Error('GET_HOLD_'+r.status);
+            return j.result;
           }
-          const schema=await select("SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='soridraw_notification_inbox_001' OR (tbl_name='explore_follow_overrides_348' AND type='trigger' AND name LIKE 'soridraw_notification_follow_overlay_%') ORDER BY type,name");
-          for(const x of schema.results)console.log('NOTIFICATION_SCHEMA',x.type,x.name,String(x.sql||'').replace(/\s+/g,' ').slice(0,3000));
-          const flag=await select('SELECT enabled FROM soridraw_notification_activation_002 WHERE id=1');
-          console.log('NOTIFICATION_FLAG',flag.results.length===1&&[0,1].includes(flag.results[0].enabled)?flag.results[0].enabled:'UNKNOWN');
-          const when=Date.parse('2026-12-11T08:04:46.592Z');
-          const bucket=Math.floor(when/7200000)*7200000;
-          const params=['99rbjBuypFUkWELPbZ9uUDoqEna2',bucket,'follow','rcZ2GZrBndOZzT8C635eiNBjYIJ2','99rbjBuypFUkWELPbZ9uUDoqEna2'];
-          const sql='SELECT created_at FROM soridraw_notification_inbox_001 WHERE receiver_uid=? AND bucket_ms=? AND category=? AND actor_uid=? AND subject_id=? LIMIT 2';
-          const plan=await select('EXPLAIN QUERY PLAN '+sql,params);
-          const details=plan.results.map(x=>String(x.detail||''));
-          const indexed=details.length>0&&details.every(x=>/SEARCH .*USING (?:COVERING )?(?:INDEX|PRIMARY KEY)/i.test(x)&&!/SCAN/i.test(x));
-          console.log('EXACT_NOTIFICATION_LOOKUP_INDEXED',indexed);
-          if(!indexed){console.log('RECEIPT_LOOKUP_HOLD');process.exit(0)}
-          const result=await select(sql,params);
-          const times=result.results.map(x=>Number(x.created_at));
-          if(times.some(x=>!Number.isSafeInteger(x)||x<=0||x>253402300799000))throw Error('TIME_HOLD');
-          console.log('EXACT_NOTIFICATION_RECEIPT',JSON.stringify({count:times.length,createdAt:times.map(x=>new Date(x).toISOString()),withinTrial:times.filter(x=>x>=Date.parse('2026-12-11T08:04:44Z')&&x<=Date.parse('2026-12-11T08:04:49Z')).length,read:result.meta.rows_read,write:0}));
+          const targets=[
+            ['soridraw-explore-api','aa4468a9-c7e2-42bd-b557-c7864f71ad62','production-main.mjs','1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'],
+            ['soridraw-explore-preview','8e3295fe-a71d-4896-b1ae-d19d329da232','preview-entry.mjs','0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f']
+          ];
+          for(const [worker,id,main,hash] of targets){
+            const bundle=await get('workers/workers/'+worker+'/versions/'+id+'?include=modules');
+            if(!Array.isArray(bundle.modules))throw Error('MODULE_HOLD');
+            for(const m of bundle.modules){
+              if(!m.content_base64)continue;
+              const raw=Buffer.from(m.content_base64,'base64');
+              if(m.name===main&&crypto.createHash('sha256').update(raw).digest('hex')!==hash)throw Error('HASH_HOLD');
+              const ls=raw.toString('utf8').split('\n');
+              const found=[];
+              for(let i=0;i<ls.length;i++){
+                if(/soridraw_notification_inbox_001|idx_soridraw_notification_expiry_002|\/v1\/me\/notifications\/inbox|notification_activation_002|notification.*(?:cleanup|expiry|retention)|(?:cleanup|expiry|retention).*notification/i.test(ls[i]))found.push(i);
+              }
+              if(!found.length)continue;
+              console.log('NOTICE_MODULE',worker,m.name,'matches',found.length);
+              const selected=new Set();
+              for(const i of found)for(let j=Math.max(0,i-8);j<Math.min(ls.length,i+15);j++)selected.add(j);
+              for(const i of [...selected].sort((a,b)=>a-b)){
+                const line=ls[i].replace(/https?:\/\/[^\s"'\x60]+/g,'[URL]').replace(/(['"])[A-Za-z0-9_-]{32,}\1/g,'[LITERAL]');
+                console.log('NOTICE_SOURCE',worker,m.name,i+1,line.slice(0,900));
+              }
+            }
+          }
+          console.log('READ_ONLY_COMPLETE');
           JS

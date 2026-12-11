@@ -6395,7 +6395,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       setIsDeleting(false);
     }
   };
-  const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen;
+  const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen || !!bulkMoveModalOpen;
 
   // Confirmation-only history ownership. Never programmatically call Back
   // on cancel: delayed traversal could consume a newer modal or Router entry.

@@ -2115,6 +2115,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   // 192: a single Explore-level public-count listener. It never changes
   // another account's personal filled-heart state.
   const publicLikeVisibleTracksRef192 = useRef<Map<string, string>>(new Map());
+  const publicLikeReplayWhenVisibleRef192 = useRef<(() => void) | null>(null);
   const publicLikePendingRowsRef192 = useRef<Map<string, ExplorePublicLikeSignalRow192>>(new Map());
   const publicLikeRefreshAttemptsRef192 = useRef<Map<string, number>>(new Map());
   const publicLikeRefreshTimerRef192 = useRef<number | null>(null);
@@ -2315,6 +2316,22 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     if (!user?.uid) return;
 
     let cancelled = false;
+    // Session-local bounded PREVIEW app423 replay; no extra listener or poll.
+    const deferredRows = new Map<string, ExplorePublicLikeSignalRow192>();
+    const latestTrackAt = new Map<string, number>();
+    const settledTrackAt = new Map<string, number>();
+    let deferredManifest: (() => void) | null = null;
+    let newestManifestVersion = 0;
+    const manifestTimers = new Set<number>();
+    const rememberAt = (map: Map<string, number>, id: string, at: number) => {
+      map.delete(id);
+      map.set(id, at);
+      while (map.size > 1024) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        map.delete(oldest);
+      }
+    };
     const scheduleRefresh192 = (delayMs: number) => {
       if (publicLikeRefreshTimerRef192.current != null) return;
       publicLikeRefreshTimerRef192.current = window.setTimeout(async () => {
@@ -2335,7 +2352,10 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             // The invalidation is sent when W1 is accepted. Only an R2 card
             // written at/after that signal can be trusted as the new public count.
             if (!card || (row.settledAfterProjection416 !== true && card.updatedAt < row.at)) continue;
-            if (publicLikePendingRowsRef192.current.get(row.trackId) !== row) continue;
+            if (publicLikePendingRowsRef192.current.get(row.trackId) !== row ||
+                row.at < (latestTrackAt.get(row.trackId) || 0) ||
+                row.at <= (settledTrackAt.get(row.trackId) || 0)) continue;
+            rememberAt(settledTrackAt, row.trackId, row.at);
             settled.set(row.trackId, card.likeCount);
             patchSoridrawCuratedPublishedLikeCount523(row.trackId, card.likeCount, card.updatedAt);
             publicLikePendingRowsRef192.current.delete(row.trackId);
@@ -2389,65 +2409,99 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       const visible = publicLikeVisibleTracksRef192.current;
       let relevant = false;
       for (const row of rows) {
-        if (!visible.has(row.trackId)) continue;
-        relevant = true;
+        if (Date.now() - row.at > 180_000 ||
+            row.at < (latestTrackAt.get(row.trackId) || 0) ||
+            row.at <= (settledTrackAt.get(row.trackId) || 0)) continue;
+        rememberAt(latestTrackAt, row.trackId, row.at);
+        if (!visible.has(row.trackId)) {
+          const previous = deferredRows.get(row.trackId);
+          if (!previous || row.at > previous.at) deferredRows.set(row.trackId, row);
+          while (deferredRows.size > 256) {
+            const oldest = deferredRows.keys().next().value;
+            if (oldest === undefined) break;
+            deferredRows.delete(oldest);
+          }
+          continue;
+        }
+        deferredRows.delete(row.trackId);
         const previous = publicLikePendingRowsRef192.current.get(row.trackId);
-        if (!previous || row.at >= previous.at) {
+        if (!previous || row.at > previous.at) {
           publicLikePendingRowsRef192.current.set(row.trackId, row);
           publicLikeRefreshAttemptsRef192.current.set(row.trackId, 0);
+          relevant = true;
         }
       }
       return relevant;
     };
+    const replayWhenVisible = () => {
+      if (cancelled || !publicLikeVisibleTracksRef192.current.size) return;
+      const rows: ExplorePublicLikeSignalRow192[] = [];
+      for (const [id, row] of deferredRows) {
+        if (Date.now() - row.at > 180_000) deferredRows.delete(id);
+        else if (publicLikeVisibleTracksRef192.current.has(id)) rows.push(row);
+      }
+      if (queueRelevantRows192(rows)) scheduleRefresh192(0);
+      const replay = deferredManifest;
+      deferredManifest = null;
+      replay?.();
+    };
+    publicLikeReplayWhenVisibleRef192.current = replayWhenVisible;
 
     const unsubscribe = subscribeExplorePublicLikeInvalidation192((signal) => {
       if (cancelled) return;
 
-      // Stage416 large windows keep only 256 compatibility rows in RTDB.
-      // Resolve the exact overflow against this screen's already-visible IDs
-      // through one edge-cached manifest intersection. No Feed/D1/account scan.
-      if (signal.manifest416) {
+      // Queue compatibility rows immediately, independently of the manifest.
+      // Record their accepted-at floor before older HTTP responses can return.
+      const firstDelay = signal.settledAfterProjection416 === true
+        ? 0 : Math.max(0, signal.at + 7_000 - Date.now());
+      if (queueRelevantRows192(signal.rows)) scheduleRefresh192(firstDelay);
+      const manifest = signal.manifest416;
+      if (!manifest) return;
+      newestManifestVersion = signal.version;
+      deferredManifest = null;
+      for (const timer of manifestTimers) window.clearTimeout(timer);
+      manifestTimers.clear();
+      const stillCurrent = () => !cancelled && newestManifestVersion === signal.version &&
+        Date.now() - signal.at <= 180_000;
+      const startManifest = () => {
+        if (!stillCurrent()) return;
         const visibleIds = [...publicLikeVisibleTracksRef192.current.keys()];
+        if (!visibleIds.length) {
+          deferredManifest = startManifest;
+          return;
+        }
         const resolveManifest416 = (attempt: number) => {
-          void fetchExplorePublicLikeManifestMatches416(signal.manifest416!, visibleIds)
+          if (!stillCurrent()) return;
+          void fetchExplorePublicLikeManifestMatches416(manifest, visibleIds)
             .then((manifestRows) => {
-              if (cancelled) return;
-              const merged = new Map<string, ExplorePublicLikeSignalRow192>();
-              for (const row of [...signal.rows, ...manifestRows]) {
-                const prior = merged.get(row.trackId);
-                if (!prior || row.at >= prior.at) merged.set(row.trackId, row);
-              }
-              if (queueRelevantRows192([...merged.values()])) scheduleRefresh192(0);
+              if (!stillCurrent()) return;
+              if (queueRelevantRows192(manifestRows)) scheduleRefresh192(0);
             })
             .catch((reason) => {
+              if (!stillCurrent()) return;
               console.warn('[416] Public like overflow manifest deferred:', reason);
-              if (cancelled) return;
-              if (queueRelevantRows192(signal.rows)) scheduleRefresh192(0);
-              // Signal-driven only: no idle polling. A transient edge/R2 miss
-              // gets the same bounded four-attempt recovery as changed cards.
               if (attempt < 3) {
-                window.setTimeout(() => {
-                  if (!cancelled) resolveManifest416(attempt + 1);
+                const timer = window.setTimeout(() => {
+                  manifestTimers.delete(timer);
+                  resolveManifest416(attempt + 1);
                 }, 5_000);
+                manifestTimers.add(timer);
               }
             });
         };
         resolveManifest416(0);
-        return;
-      }
-
-      if (!queueRelevantRows192(signal.rows)) return;
-      // Legacy 192 invalidation is emitted before the changed R2 card settles,
-      // so retain its existing small delay. Stage416 server release is emitted
-      // only AFTER R2 projection, therefore it can read the changed card now.
-      const firstDelay = signal.settledAfterProjection416 === true
-        ? 0 : Math.max(0, signal.at + 7_000 - Date.now());
-      scheduleRefresh192(firstDelay);
+      };
+      startManifest();
     });
 
     return () => {
       cancelled = true;
       unsubscribe();
+      if (publicLikeReplayWhenVisibleRef192.current === replayWhenVisible) publicLikeReplayWhenVisibleRef192.current = null;
+      deferredRows.clear();
+      deferredManifest = null;
+      for (const timer of manifestTimers) window.clearTimeout(timer);
+      manifestTimers.clear();
       publicLikePendingRowsRef192.current.clear();
       publicLikeRefreshAttemptsRef192.current.clear();
       if (publicLikeRefreshTimerRef192.current != null) {
@@ -2456,6 +2510,10 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
     };
   }, [user?.uid]);
+
+  useEffect(() => {
+    publicLikeReplayWhenVisibleRef192.current?.();
+  }, [tracks, popularTracks, curatedTracks307, managedCuratedTracks307, profileTracks, profileLikedTracks, user?.uid]);
 
   // SORIDRAW_EXPLORE_ATOMIC_PERSONAL_LIKE_127_20260920
   // The same account-owned boolean drives every Heart in Feed/Profile/Liked.

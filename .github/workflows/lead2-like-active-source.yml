@@ -1,4 +1,4 @@
-name: LEAD2 exact production precommit recovery and retirement callsite predicates
+name: LEAD2 exact dual ACK archive parity
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify recovered precommit and classify dependency references in pinned active modules
+      - name: Verify recovered dual ACK archive against both pinned active versions
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -20,18 +20,16 @@ jobs:
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
           async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
           const targets=[{name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',count:15,core:'production-main.mjs',hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},{name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',count:16,core:'preview-entry.mjs',hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}];
-          const names=['EXPLORE_MIRROR_PREVIEW','EXPLORE_MIRROR_TEST','SORIDRAW_PRIVATE_FINAL416_ENDPOINT','SORIDRAW_PUBLIC_RELEASE416_ENDPOINT','SORIDRAW_PUBLICATION_RELEASE431_ENDPOINT'];
           const sha=b=>createHash('sha256').update(b).digest('hex');
           for(const t of targets){
            async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
            await active();
            const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];if(mods.length!==t.count)throw Error('MODULE_COUNT_HOLD');
            const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');if(sha(core)!==t.hash)throw Error('CORE_HOLD');
-           if(t.count===15){const m=mods.filter(x=>x.name==='app607/owner-follow-precommit-557.mjs');if(m.length!==1||sha(Buffer.from(m[0].content_base64||'','base64'))!=='d20cd68063167a55e48bd55fd6564532376083d78fd9f948a8d627610f673095')throw Error('PRECOMMIT_HOLD');console.log('EXACT_PRECOMMIT_RECOVERY_PASS',JSON.stringify({version:t.id,module:m[0].name,sha256:'d20cd68063167a55e48bd55fd6564532376083d78fd9f948a8d627610f673095'}))}
-           const refs=[];
-           for(const m of mods){const s=Buffer.from(m.content_base64||'','base64').toString('utf8');for(const n of names){const matches=[...s.matchAll(new RegExp('\\b'+n+'\\b','g'))];if(!matches.length)continue;const directFetch=matches.filter(x=>/^\s*(?:\?\.)?\.?(?:fetch)\s*\(/.test(s.slice(x.index+n.length,x.index+n.length+40))).length;
-           const nearby=matches.map(x=>s.slice(Math.max(0,x.index-600),x.index+600));refs.push({module:m.name,binding:n,mentions:matches.length,directFetch,nearMirror:nearby.some(y=>/mirror/i.test(y)),nearSchedule:nearby.some(y=>/schedule|alarm/i.test(y)),nearPublicRelease:nearby.some(y=>/publicRelease|releaseEndpoint/i.test(y)),nearPrivateFinal:nearby.some(y=>/finalEndpoint|privateFinal/i.test(y)),nearPublication:nearby.some(y=>/publication/i.test(y))});}}
-           await active();console.log('DEPENDENCY_SOURCE_PREDICATES',JSON.stringify({worker:t.name,version:t.id,refs}));
+           const name='app605/public-follow-dual-ack-671.mjs',expected='60a5599cf4d3d3f294a47d41fc74d9325ae92c28911c867af7f313c9d131969b';
+           const m=mods.filter(x=>x.name===name);
+           if(m.length!==1||sha(Buffer.from(m[0].content_base64||'','base64'))!==expected)throw Error('DUAL_ACK_DIGEST_HOLD');
+           await active();console.log('EXACT_DUAL_ACK_RECOVERY_PASS',JSON.stringify({worker:t.name,version:t.id,module:name,sha256:expected}));
           }
-          console.log('READ_ONLY_COMPLETE; reference and proximity predicates only, not runtime invocation or complete call graph; no raw live source export');
+          console.log('READ_ONLY_COMPLETE; exact module digest only, not runtime invocation; no raw live source export');
           JS

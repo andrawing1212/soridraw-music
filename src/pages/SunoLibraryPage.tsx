@@ -6397,6 +6397,20 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
   const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen || !!bulkMoveModalOpen;
 
+  // Share one body scroll lock across ordinary and confirmation modals.
+  // Reacquire it whenever either layer opens/closes, including nested modals.
+  useEffect(() => {
+    if (!isModalOpen && !playlistConfirmAction) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'contain';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.overscrollBehavior = previousOverscroll;
+    };
+  }, [isModalOpen, !!playlistConfirmAction]);
+
   // Confirmation-only history ownership. Never programmatically call Back
   // on cancel: delayed traversal could consume a newer modal or Router entry.
   const dismissPlaylistConfirmAction = (force = false) => {
@@ -6436,10 +6450,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const reusedToken = typeof existingDormant === 'string'
       && playlistConfirmRetiredTokensRef.current.has(existingDormant) ? existingDormant : '';
     const token = reusedToken || `library-confirm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const previousOverflow = document.body.style.overflow;
-    const previousOverscroll = document.body.style.overscrollBehavior;
-    document.body.style.overflow = 'hidden';
-    document.body.style.overscrollBehavior = 'contain';
     let armed = false;
     try {
       const state = window.history.state && typeof window.history.state === 'object'
@@ -6507,8 +6517,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         playlistConfirmRetiredTokensRef.current.add(token);
         playlistConfirmHistoryRef.current = null;
       }
-      document.body.style.overflow = previousOverflow;
-      document.body.style.overscrollBehavior = previousOverscroll;
     };
   }, [playlistConfirmAction]);
 
@@ -6551,9 +6559,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   useEffect(() => {
     if (!isModalOpen) return;
 
-    document.body.style.overflow = 'hidden';
-    document.body.style.overscrollBehavior = 'contain';
-
     if (!modalHistoryPushedRef.current) {
       window.history.pushState({ soridrawModal: true }, '', window.location.href);
       modalHistoryPushedRef.current = true;
@@ -6578,8 +6583,6 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     window.addEventListener('keydown', handleEsc);
 
     return () => {
-      document.body.style.overflow = '';
-      document.body.style.overscrollBehavior = '';
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('keydown', handleEsc);
     };

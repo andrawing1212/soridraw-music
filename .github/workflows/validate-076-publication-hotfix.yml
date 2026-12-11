@@ -2,7 +2,7 @@ name: Verify restored Explore 416 private live path
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
-    paths: ['.github/workflows/validate-076-publication-hotfix.yml']
+    paths: ['.github/workflows/validate-076-publication-hotfix.yml', 'qa/explore-416-private-live-regression.mjs']
 permissions:
   contents: read
 jobs:

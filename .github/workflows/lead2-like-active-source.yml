@@ -1,0 +1,45 @@
+name: LEAD2 exact active like server route read-only
+on:
+  push:
+    branches: [qa/lead2-like-active-source-20261211]
+    paths: ['.github/workflows/lead2-like-active-source.yml']
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify immutable active like dispatch and count read source
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {createHash} from 'node:crypto';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token)throw Error('EXISTING_CREDENTIAL_UNAVAILABLE');
+          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
+          const name='soridraw-explore-api',id='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
+          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
+          await active();
+          const [v,meta]=await Promise.all([get('workers/'+name+'/versions/'+id+'?include=modules'),get('scripts/'+name+'/versions/'+id)]);
+          const mods=v?.modules||[]; const code=n=>Buffer.from(mods.find(m=>m.name===n)?.content_base64||'','base64').toString('utf8');
+          const core=code('production-main.mjs'),entry=code('entry.mjs');
+          if(!core||!entry)throw Error('PINNED_MODULE_MISSING');
+          const bindings=meta?.resources?.bindings||[],b=n=>bindings.find(x=>x.name===n);
+          console.log('ACTIVE_SOURCE_CLASS',JSON.stringify({coreSha256:createHash('sha256').update(core).digest('hex'),compiled448:/\bCOMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448\s*=\s*true\b/.test(core),batchRoute:core.includes('/v1/me/likes/batch'),cardRoute:core.includes('/v1/public-like-cards'),releaseCall:/await\s+releaseDueCommonPublicLikeWindow448\s*\(/.test(core),sharedScheduler:entry.includes('composeSharedScheduler'),endpointPresent:!!b('SORIDRAW_PUBLIC_RELEASE416_ENDPOINT'),hmacBindingPresent:b('SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET')?.type==='secret_text',schedulerBindingPresent:!!b('EXPLORE_LIKE_BATCH_SCHEDULER')}));
+          const endpoint=b('SORIDRAW_PUBLIC_RELEASE416_ENDPOINT')?.text||'';
+          let candidate=false;try{const u=new URL(endpoint);candidate=u.protocol==='https:'&&/publiclikerelease416candidate/i.test(u.hostname+u.pathname)}catch{}
+          console.log('CALLBACK_TARGET_CLASS',JSON.stringify({candidate416:candidate}));
+          const clean=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,400);
+          const pick=(label,src,re,pre,post,max)=>{const l=src.split('\n');let hits=0;for(let i=0;i<l.length&&hits<max;i++){if(!re.test(l[i]))continue;hits++;for(let j=Math.max(0,i-pre);j<=Math.min(l.length-1,i+post);j++)console.log(label,j+1,clean(l[j]));}console.log(label+'_HITS',hits)};
+          pick('BATCH_ROUTE',core,/EXPLORE_LIKE_BATCH_ROUTE_103|\/v1\/me\/likes\/batch/,2,6,8);
+          pick('WINDOW_SCHEDULE',core,/COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448===true|COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448 === true|releaseDueCommonPublicLikeWindow448\s*\(/,2,9,10);
+          pick('PUBLIC_CARD',core,/PUBLIC_LIKE_CARD_ROUTE_192|\/v1\/public-like-cards/,2,6,6);
+          pick('COUNT_READ',core,/shared-profile-v113|public-like-v|readShared.*Like|read.*PublicLike.*Card|read.*Profile.*Bundle/,1,4,14);
+          pick('SHARED_SCHEDULER',entry,/composeSharedScheduler|legacySchedulerClass/,1,4,4);
+          for(const m of mods){if(!/scheduler|public-like|like-window|like-release/i.test(m.name))continue;const s=code(m.name);if(!s)continue;console.log('RELEVANT_MODULE',m.name,createHash('sha256').update(s).digest('hex'));pick('MODULE_ROUTE',s,/releaseDueCommonPublicLikeWindow448|sendPublicLikeRelease416|legacySchedulerClass|composeSharedScheduler|settledAfterProjection416/,1,5,6);}
+          await active();
+          console.log('READ_ONLY_COMPLETE; exact immutable source and binding metadata; no runtime requests or storage reads/writes');
+          JS

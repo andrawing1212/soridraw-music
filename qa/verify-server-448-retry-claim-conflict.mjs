@@ -15,7 +15,7 @@ assert.equal(createHash('sha256').update(bytes).digest('hex'),'0aa1931f59e7a7182
 const src=bytes.toString('utf8');
 const anchor='async function releaseDueCommonPublicLikeWindow448(';
 assert.equal(src.split(anchor).length,2,'EXACT_FUNCTION_HOLD');
-const start=src.indexOf(anchor),end=src.indexOf('\n}',start)+2;
+const start=src.indexOf(anchor),end=src.indexOf('\n}\n',start)+2;
 assert(end>start&&end-start<25000,'FUNCTION_BOUNDARY_HOLD');
 const fn=src.slice(start,end);
 assert.match(fn,/await savePublicLikeCheckpoint416/);

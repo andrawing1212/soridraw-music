@@ -11,8 +11,8 @@ const pins=Object.freeze({
  preview:{version:'8e3295fe-a71d-4896-b1ae-d19d329da232',deployment:'29106e95-6c17-4cc7-829f-ef0d7667d3c2',main:'owner-follow-replay-registration-p0.mjs',core:'preview-entry.mjs',base:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f',hash:'d6f0a4e66979db77cb17c344a375bd5af8dfd1787c1235b23de7500d0454f708'},
  production:{version:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',deployment:'313dc6a1-a95f-4a52-9efc-e77335757f84',main:'entry.mjs',core:'production-main.mjs',base:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f',hash:'5381398c2155ae9c4b160a6fbfbe31234ff9a7174d4b3af1064cc1e85fefc6c3'}
 });
-// Deliberately unfilled. A separately approved, reviewed exact source/one-shot trigger is required.
-const STAGE_APPROVAL=null;
+// Director approval #7636342309: inactive stage only; exact one-shot trigger required.
+const STAGE_APPROVAL='director-7636342309-stage-only';
 const PREVIEW_ROOT_HASH='6cc65b643c58cfc6b94f9dd0ad5bacbec269ee3ff7197b51af535f1dda901824';
 const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;

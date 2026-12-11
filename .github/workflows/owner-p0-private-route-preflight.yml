@@ -1,4 +1,4 @@
-name: P0 private default wrapper delta QA
+name: P0 complete Owner public exposure boundary
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -10,38 +10,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify only new default-wrapper behavior with synthetic fixtures
+      - name: Account custom domains and zone route exact Owner references only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import {createHash} from 'node:crypto';
-          import {wrapOwnerDefaultProbe,buildOwnerDefaultProbeEntry} from './qa/owner-follow-p0-default-probe.mjs';
-          import {PROBE_PATH} from './qa/owner-follow-p0-readonly-probe.mjs';
-          import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
-          import {tmpdir} from 'node:os';
-          import {join} from 'node:path';
-          import {spawnSync} from 'node:child_process';
-          const nonce='a'.repeat(64), hash=createHash('sha256').update(nonce).digest('hex');
-          let time=1800000000000, expiry=time+60000, originalCalls=0, replayCalls=0;
-          const secret='synthetic_bridge_fixture_1234567890';
-          const original={async fetch(request,env,ctx){assert.equal(this,original);assert.equal(ctx,marker);originalCalls++;return new Response('original',{status:202});}};
-          const marker={};
-          const env={SORIDRAW_ENVIRONMENT:'preview',SORIDRAW_OWNER_FOLLOW_SOURCE_BOUNDARY_653:'preview-only',SORIDRAW_OWNER_DO_BRIDGE_SECRET_600:secret,OWNER_FOLLOW_CANONICAL_REPLAY_600:{async fetch(req){replayCalls++;assert.deepEqual(await req.json(),{diagnosticOnly:true});assert.equal(req.headers.get('X-Soridraw-Owner-Bridge-600'),secret);return Response.json({status:'invalid-reservation'},{status:400});}}};
-          const w=wrapOwnerDefaultProbe(original,{nonceHash:hash,expiresAt:expiry,now:()=>time});
-          const req=(path,method,header)=>new Request('https://internal.invalid'+path,{method,headers:header===undefined?{}:{'X-Soridraw-P0-Probe':header}});
-          for(const x of [req('/internal/owner-follow/reserve600','POST',nonce),req(PROBE_PATH,'GET',nonce),req(PROBE_PATH,'POST'),req('/other','POST',nonce)]){
-            const r=await w.fetch(x,env,marker);assert.equal(r.status,202);assert.equal(await r.text(),'original');
-          }
-          assert.equal(originalCalls,4);assert.equal(replayCalls,0);
-          assert.equal((await w.fetch(req(PROBE_PATH,'POST','b'.repeat(64)),env,marker)).status,403);assert.equal(replayCalls,0);
-          assert.equal((await w.fetch(req(PROBE_PATH,'POST',nonce),{...env,SORIDRAW_ENVIRONMENT:'production'},marker)).status,404);assert.equal(replayCalls,0);
-          const r=await w.fetch(req(PROBE_PATH,'POST',nonce),env,marker);assert.equal((await r.json()).code,'BRIDGE_AUTH_AND_TICKET_GATE_PASS');assert.equal(replayCalls,1);assert.equal(originalCalls,4);
-          time=expiry+1;assert.equal((await w.fetch(req(PROBE_PATH,'POST',nonce),env,marker)).status,202);assert.equal(originalCalls,5);assert.equal(replayCalls,1);
-          assert.throws(()=>wrapOwnerDefaultProbe(original,{nonceHash:hash,expiresAt:expiry,now:()=>time}));
-          const dir=mkdtempSync(join(tmpdir(),'default-probe-'));
-          try{const entry=buildOwnerDefaultProbeEntry({nonceHash:hash,expiresAt:expiry,now:expiry-1});assert(entry.includes('export * from "./worker.js"'));assert(!entry.includes(nonce));const file=join(dir,'entry.mjs');writeFileSync(file,entry);assert.equal(spawnSync(process.execPath,['--check',file]).status,0)}finally{rmSync(dir,{recursive:true,force:true})}
-          console.log('DEFAULT_WRAPPER_DELTA_PASS; 5 original delegations, 2 denied cases, 1 synthetic invalid-ticket probe, expiry+entry syntax; NO_CLOUD_CALLS');
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45',name='soridraw-owner-follow-preview-candidate',root='https://api.cloudflare.com/client/v4/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_MISSING');
+          async function get(p){const r=await fetch(root+p,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json().catch(()=>null);return {http:r.status,ok:r.ok&&j?.success===true,rows:j?.result,info:j?.result_info};}
+          const base='accounts/'+account+'/workers/';
+          const w=await get(base+'workers/'+name);
+          const ref=w.rows?.references?.domains;
+          console.log('OWNER_DOMAIN_REFERENCE_CLASS',JSON.stringify({http:w.http,exactWorker:w.rows?.name===name,shape:Array.isArray(ref)?'array':ref&&typeof ref==='object'?'object':'missing',count:Array.isArray(ref)?ref.length:null,objectKeys:ref&&!Array.isArray(ref)&&typeof ref==='object'?Object.keys(ref):[]}));
+          const d=await get(base+'domains?service='+encodeURIComponent(name));
+          const domainOK=d.ok&&Array.isArray(d.rows)&&(!d.info?.total_pages||d.info.total_pages===1);
+          const domains=domainOK?d.rows.filter(x=>x?.service===name||x?.script===name):[];
+          console.log('OWNER_CUSTOM_DOMAIN',JSON.stringify({http:d.http,complete:domainOK,matching:domainOK?domains.length:null,unclassifiable:domainOK?d.rows.filter(x=>typeof x.service!=='string'&&typeof x.script!=='string').length:null}));
+          const z=await get('zones?account.id='+account+'&per_page=50&page=1');
+          const zoneOK=z.ok&&Array.isArray(z.rows)&&z.info?.total_pages===1&&z.rows.every(x=>x.account?.id===account&&/^[a-f0-9]{32}$/.test(x.id));
+          let checked=0,matches=0,failures=0;
+          if(zoneOK){for(const zone of z.rows){const r=await get('zones/'+zone.id+'/workers/routes');if(!r.ok||!Array.isArray(r.rows)||r.info?.total_pages>1){failures++;console.log('ZONE_ROUTE_READ_HOLD',r.http);continue;}checked++;matches+=r.rows.filter(x=>x.script===name).length;}}
+          console.log('OWNER_ZONE_ROUTES',JSON.stringify({http:z.http,visibleZoneListComplete:zoneOK,visibleZones:zoneOK?z.rows.length:null,checked,matches,failures}));
+          // A scoped API token may see only some zones; account-level absence
+          // must not be asserted solely from the visible zone list.
+          console.log('READ_ONLY_COMPLETE; no route changes, no public activation');
           JS

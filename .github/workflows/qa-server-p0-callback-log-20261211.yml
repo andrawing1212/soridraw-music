@@ -35,7 +35,7 @@ jobs:
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-fence.mjs)" = 4901ad52e6c87ead3557cec1d45953c22ed51fc2
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-composition.mjs)" = c380cb0a1ef2a7fba3529ea34bb3f2dee53c1ddc
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-serialized-retry-composition.mjs)" = 0b9b63264573b4bd2f7de427f06f36b60436612d
-          test "$(git -C qa-source rev-parse HEAD:qa/server-416-overflow-retry-composition.mjs)" = 4662f2913a39c9a160203761b5b0fac1d60f3cdd
+          test "$(git -C qa-source rev-parse HEAD:qa/server-416-overflow-retry-composition.mjs)" = 42c3a73a9b7113c2342b758cf9816ab47817b777
           test "$(git -C qa-source rev-parse HEAD:qa/verify-server-416-overflow-retry.mjs)" = d5622330f7cd619ad1df707a067c9bd07341492d
           test "$(git -C archived rev-parse HEAD)" = 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
           test "$(git -C archived rev-parse HEAD:server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
@@ -44,7 +44,7 @@ jobs:
           node --experimental-strip-types qa-source/qa/verify-server-416-overflow-retry.mjs archived >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
           result=$?
           set -e
-          grep -E '^(OVERFLOW_RETRY_COMPOSITION|OVERFLOW_300_EXACT_RECEIVER_DUPLICATE_PASS|OVERFLOW_CHANGED_SUFFIX_HOLD_EXACT_RECOVERY_PASS|INLINE_256_ZERO_R2_PASS|ACTIVE_STALE_SLOT_OVERWRITE_REPRODUCED|STALE_SLOT_OVERWRITE_BLOCKED_PASS|SAME_MINUTE_DRIFT_AND_NORMAL_ROTATION_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
+          grep -E '^(MANIFEST_PORT_MISSING_IDENTIFIER|OVERFLOW_RETRY_COMPOSITION|OVERFLOW_300_EXACT_RECEIVER_DUPLICATE_PASS|OVERFLOW_CHANGED_SUFFIX_HOLD_EXACT_RECOVERY_PASS|INLINE_256_ZERO_R2_PASS|ACTIVE_STALE_SLOT_OVERWRITE_REPRODUCED|STALE_SLOT_OVERWRITE_BLOCKED_PASS|SAME_MINUTE_DRIFT_AND_NORMAL_ROTATION_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
           if [ "$result" -ne 0 ]; then
             node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-416-overflow-retry|server-416-overflow-retry-composition|server-448-serialized-retry-composition|server-448-callback-identity-composition|server-448-callback-identity-fence)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
           fi

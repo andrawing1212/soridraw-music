@@ -1,4 +1,4 @@
-name: P0 exact APP511 restoration compatibility and import evaluation
+name: P0 corrected bootstrap identifier classification (read only)
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -19,46 +19,23 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Exact release preflight using existing credential (GET only)
+      - name: Corrected identifier classifier on pinned active source (GET only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -eu
           umask 077
-          export P0_MODULE_EVAL_INPUT="$RUNNER_TEMP/p0-registration-modules.json"
-          node qa/owner-follow-p0-registration-release.mjs --prepare-only
-      - name: Evaluate newly reachable imports with no provider credential or bindings
-        run: |
-          set -eu
-          export P0_MODULE_EVAL_INPUT="$RUNNER_TEMP/p0-registration-modules.json"
-          node --experimental-vm-modules --input-type=module <<'JS'
+          node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import vm from 'node:vm';
-          import path from 'node:path';
           import {readFileSync} from 'node:fs';
-          assert(!process.env.CLOUDFLARE_API_TOKEN);
-          const input=JSON.parse(readFileSync(process.env.P0_MODULE_EVAL_INPUT,'utf8'));
-          let io=0;
-          const forbidden=()=>{io++;throw Error('TOP_LEVEL_IO_FORBIDDEN')};
-          const ctx=vm.createContext({URL,URLSearchParams,TextEncoder,TextDecoder,Headers,Request,Response,crypto:globalThis.crypto,atob,btoa,fetch:forbidden,setTimeout:forbidden,setInterval:forbidden,console:{log(){},warn(){},error(){}}},{codeGeneration:{strings:false,wasm:false}});
-          const nodes=new Map(input.modules.map(m=>[m.name,new vm.SourceTextModule(m.source,{context:ctx,identifier:m.name})]));
-          class WorkerEntrypoint{constructor(context,env){this.ctx=context;this.env=env}}
-          const platform=new vm.SyntheticModule(['WorkerEntrypoint','DurableObject','WorkflowEntrypoint','env','ctx','waitUntil'],function(){this.setExport('WorkerEntrypoint',WorkerEntrypoint);for(const k of ['DurableObject','WorkflowEntrypoint'])this.setExport(k,class{});for(const k of ['env','ctx','waitUntil'])this.setExport(k,undefined)},{context:ctx,identifier:'cloudflare:workers'});
-          const linker=async(spec,ref)=>{
-            if(spec==='cloudflare:workers')return platform;
-            if(!spec.startsWith('.'))throw Error('UNRECOGNIZED_EXTERNAL_IMPORT');
-            const target=nodes.get(path.posix.normalize(path.posix.join(path.posix.dirname(ref.identifier),spec)));
-            if(!target)throw Error('UNRESOLVED_MODULE');
-            return target;
-          };
-          const original=nodes.get('preview-entry.mjs');await original.link(linker);await original.evaluate({timeout:5000});
-          const old=original.namespace.default,scheduler=original.namespace.ExploreLikeBatchScheduler103,auth=original.namespace.validateExploreAuth307;
-          const entry=nodes.get(input.main);await entry.link(linker);await entry.evaluate({timeout:5000});
-          assert.equal(entry.namespace.default,old);assert.equal(entry.namespace.ExploreLikeBatchScheduler103,scheduler);assert.equal(entry.namespace.validateExploreAuth307,auth);
-          assert.equal(typeof entry.namespace.OwnerFollowReplayEntrypoint607,'function');
-          assert.equal(io,0);
-          console.log('NEW_IMPORT_EVALUATION_PASS original default/scheduler/auth identity preserved; new class evaluated; no top-level I/O; no handler invocation');
+          const source=readFileSync('qa/owner-follow-p0-registration-release.mjs','utf8');
+          const line=source.split('\n').find(s=>s.includes("console.log('BOOTSTRAP_REFERENCE_CLASS'"));
+          const match=line.match(/bindingSymbolInActiveModules:sources\.some\(s=>\/(.*?)\/\.test\(s\)\)/);
+          assert(match,'CLASSIFIER_SOURCE_MISSING');
+          const re=new RegExp(match[1]);
+          assert(re.test('env.BOOTSTRAP_TOKEN'));
+          assert(!re.test('env.NOT_BOOTSTRAP_TOKEN'));
+          assert(!re.test('BOOTSTRAP_TOKEN_SUFFIX'));
+          console.log('BOOTSTRAP_CLASSIFIER_SYNTHETIC_PASS');
           JS
-      - name: Remove ephemeral source input
-        if: always()
-        run: rm -f "$RUNNER_TEMP/p0-registration-modules.json"
+          node qa/owner-follow-p0-registration-release.mjs --prepare-only

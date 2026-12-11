@@ -1810,6 +1810,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [playlistConfirmAction, setPlaylistConfirmAction] = useState<PlaylistConfirmAction | null>(null);
   const [isPlaylistConfirming, setIsPlaylistConfirming] = useState(false);
   const playlistConfirmBusyRef = useRef(false);
+  const playlistConfirmHistoryRef = useRef<{ token: string; url: string } | null>(null);
+  const playlistConfirmRetiredTokensRef = useRef<Set<string>>(new Set());
   const [bulkShareModalOpen, setBulkShareModalOpen] = useState(false);
   const [libraryShareBusy, setLibraryShareBusy] = useState(false);
   const libraryShareBusyRef = useRef(false);
@@ -6382,23 +6384,103 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
   const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen;
 
-  // Confirmation-only keyboard/scroll protection. History is deliberately untouched:
-  // the existing proposed Back handler still requires independent Router review.
+  // Confirmation-only history ownership. Never programmatically call Back
+  // on cancel: delayed traversal could consume a newer modal or Router entry.
+  const dismissPlaylistConfirmAction = (force = false) => {
+    if (!force && playlistConfirmBusyRef.current) return;
+    const owner = playlistConfirmHistoryRef.current;
+    if (owner) {
+      playlistConfirmRetiredTokensRef.current.add(owner.token);
+      const state = window.history.state;
+      if (window.location.href === owner.url && state?.soridrawPlaylistConfirmToken === owner.token) {
+        const { soridrawPlaylistConfirmToken: _owned, ...rest } = state;
+        try { window.history.replaceState(rest, '', owner.url); } catch {}
+      }
+      playlistConfirmHistoryRef.current = null;
+    }
+    setPlaylistConfirmAction(null);
+  };
+
+  useEffect(() => {
+    const onReturn = () => {
+      const state = window.history.state;
+      const token = state?.soridrawPlaylistConfirmReturnToken;
+      if (!token || !playlistConfirmRetiredTokensRef.current.has(token)) return;
+      const { soridrawPlaylistConfirmReturnToken: _retired, ...rest } = state;
+      try {
+        window.history.replaceState(rest, '', window.location.href);
+        playlistConfirmRetiredTokensRef.current.delete(token);
+      } catch {}
+    };
+    window.addEventListener('popstate', onReturn, true);
+    return () => window.removeEventListener('popstate', onReturn, true);
+  }, []);
+
   useEffect(() => {
     if (!playlistConfirmAction) return;
+    const url = window.location.href;
+    const token = `library-confirm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const previousOverflow = document.body.style.overflow;
     const previousOverscroll = document.body.style.overscrollBehavior;
     document.body.style.overflow = 'hidden';
     document.body.style.overscrollBehavior = 'contain';
-    const handleConfirmEscape = (event: KeyboardEvent) => {
+    let armed = false;
+    try {
+      const state = window.history.state && typeof window.history.state === 'object'
+        ? window.history.state : {};
+      const { soridrawPlaylistConfirmToken: _stale, ...base } = state;
+      window.history.replaceState({ ...base, soridrawPlaylistConfirmReturnToken: token }, '', url);
+      window.history.pushState({ ...base, soridrawPlaylistConfirmToken: token }, '', url);
+      playlistConfirmHistoryRef.current = { token, url };
+      armed = true;
+    } catch {
+      const state = window.history.state;
+      if (state?.soridrawPlaylistConfirmReturnToken === token) {
+        const { soridrawPlaylistConfirmReturnToken: _failed, ...rest } = state;
+        try { window.history.replaceState(rest, '', url); } catch {}
+      }
+    }
+    const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      event.stopImmediatePropagation(); // Keep global multi-select and nested modal state intact.
-      if (!playlistConfirmBusyRef.current) setPlaylistConfirmAction(null);
+      event.stopImmediatePropagation();
+      dismissPlaylistConfirmAction();
     };
-    window.addEventListener('keydown', handleConfirmEscape, true);
+    const onBack = (event: PopStateEvent) => {
+      if (!armed || playlistConfirmHistoryRef.current?.token !== token) return;
+      const state = window.history.state;
+      if (window.location.href === url
+          && state?.soridrawPlaylistConfirmReturnToken === token
+          && state?.soridrawPlaylistConfirmToken !== token) {
+        event.stopImmediatePropagation();
+        if (playlistConfirmBusyRef.current) {
+          try { window.history.pushState({ ...state, soridrawPlaylistConfirmToken: token }, '', url); } catch {}
+          return;
+        }
+        const { soridrawPlaylistConfirmReturnToken: _return, ...rest } = state;
+        try { window.history.replaceState(rest, '', url); } catch {}
+        playlistConfirmHistoryRef.current = null;
+        setPlaylistConfirmAction(null);
+      } else if (!playlistConfirmBusyRef.current) {
+        // An unrelated navigation remains the Router's responsibility.
+        playlistConfirmHistoryRef.current = null;
+        setPlaylistConfirmAction(null);
+      }
+    };
+    window.addEventListener('keydown', onEscape, true);
+    window.addEventListener('popstate', onBack, true);
     return () => {
-      window.removeEventListener('keydown', handleConfirmEscape, true);
+      window.removeEventListener('keydown', onEscape, true);
+      window.removeEventListener('popstate', onBack, true);
+      if (playlistConfirmHistoryRef.current?.token === token) {
+        const state = window.history.state;
+        if (window.location.href === url && state?.soridrawPlaylistConfirmToken === token) {
+          const { soridrawPlaylistConfirmToken: _owned, ...rest } = state;
+          try { window.history.replaceState(rest, '', url); } catch {}
+        }
+        playlistConfirmRetiredTokensRef.current.add(token);
+        playlistConfirmHistoryRef.current = null;
+      }
       document.body.style.overflow = previousOverflow;
       document.body.style.overscrollBehavior = previousOverscroll;
     };
@@ -9407,7 +9489,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
-              if (event.target === event.currentTarget && !isPlaylistConfirming) setPlaylistConfirmAction(null);
+              if (event.target === event.currentTarget && !isPlaylistConfirming) dismissPlaylistConfirmAction();
             }}
           >
             <motion.div
@@ -9424,7 +9506,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 type="button"
                 aria-label="삭제 확인창 닫기"
                 disabled={isPlaylistConfirming}
-                onClick={() => setPlaylistConfirmAction(null)}
+                onClick={() => dismissPlaylistConfirmAction()}
                 className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 hover:text-white disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
@@ -9448,7 +9530,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                     setIsPlaylistConfirming(true);
                     try {
                       await playlistConfirmAction.onConfirm();
-                      setPlaylistConfirmAction(null);
+                      dismissPlaylistConfirmAction(true);
                     } finally {
                       playlistConfirmBusyRef.current = false;
                       setIsPlaylistConfirming(false);
@@ -9462,7 +9544,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 <button
                   type="button"
                   disabled={isPlaylistConfirming}
-                  onClick={() => setPlaylistConfirmAction(null)}
+                  onClick={() => dismissPlaylistConfirmAction()}
                   className="w-full rounded-xl bg-[#444447] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:opacity-50"
                 >
                   취소

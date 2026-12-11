@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: fcc163dffc160904a7f8ce29f2dbe5a09b6d55c7
+          ref: 0ab1b1dbca60a01d62ff8a929e05c8d745cf8869
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - name: Exact product blobs
         run: |
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = 59b3b16a42edc8bff16765ba9281749debbcb716
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = d3fd0355ac87974bd8d1ce5c5e1f4ba19d4b98c4
           test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 6cb642e0363931c61a6d9e9898f063e4220526fe
       - run: npm ci --no-audit --no-fund
       - name: Actual manifest receiver regression
@@ -28,7 +28,8 @@ jobs:
           const fs=require('node:fs'), assert=require('node:assert/strict'), ts=require('typescript');
           const src=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
           function section(a,b){const x=src.indexOf(a),y=src.indexOf(b,x);assert(x>=0&&y>x);return src.slice(x,y);}
-          const body=section('    const rememberAt =','    const publicLikeRequestTimeoutMs192 =')+
+          const body=section('    let evictedTrackAtFloor192 =','    const publicLikeRequestTimeoutMs192 =')+
+          'const failBatch=(pending)=>{'+section('        // Bounded retry only while an actual changed-track signal is unresolved.','      }, Math.max(0, delayMs));')+'};'+
           section('    const queueRelevantRows192 =','    const replayWhenVisible =')+
           section('    const unsubscribe = subscribeExplorePublicLikeInvalidation192','\n    return () => {');
           const js=ts.transpileModule(body,{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
@@ -40,7 +41,7 @@ jobs:
            'const publicLikeVisibleTracksRef192={current:env.visible},publicLikePendingRowsRef192={current:new Map()},publicLikeRefreshAttemptsRef192={current:new Map()};',
            'const scheduleRefresh192=env.refresh,fetchExplorePublicLikeManifestMatches416=env.fetch,subscribeExplorePublicLikeInvalidation192=fn=>{env.receive=fn;return ()=>{}};',
            js.outputText,
-           'return {pending:publicLikePendingRowsRef192.current,attempts:publicLikeRefreshAttemptsRef192.current,latestTrackAt,settledTrackAt,deferredRows,cancel:()=>{cancelled=true;for(const timer of manifestTimers)window.clearTimeout(timer);}};'
+           'return {failBatch,evictedFloor:()=>evictedTrackAtFloor192,pending:publicLikePendingRowsRef192.current,attempts:publicLikeRefreshAttemptsRef192.current,latestTrackAt,settledTrackAt,deferredRows,cancel:()=>{cancelled=true;for(const timer of manifestTimers)window.clearTimeout(timer);}};'
           ].join('\n'));
           const flush=async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve();};
           const row=(trackId,at)=>({trackId,ownerUid:'qa',at,settledAfterProjection416:true});
@@ -66,6 +67,25 @@ jobs:
            f=fixture();f.signal(1,59000,[row('known',59000)]);f.s.attempts.set('known',3);
            f.signal(2,89001);f.requests[0].resolve([row('known',59000)]);await flush();
            assert.equal(f.s.attempts.get('known'),3);assert.equal(f.refreshes.length,1);
+           // Actual retry bookkeeping exhausts the inline row; bounded history evicts its floor.
+           f=fixture();f.signal(1,59000,[row('known',59000)]);
+           for(let i=0;i<4;i++)f.s.failBatch([...f.s.pending.values()]);
+           assert(!f.s.pending.has('known'));assert(!f.s.attempts.has('known'));
+           f.clock(89001);f.signal(2,89001,Array.from({length:1024},(_,i)=>row('bulk'+i,89001)));
+           assert.equal(f.s.latestTrackAt.size,1024);assert(!f.s.latestTrackAt.has('known'));assert.equal(f.s.evictedFloor(),59000);
+           const before=f.refreshes.length;f.clock(104000);
+           f.requests[0].resolve([row('known',59000),row('old',59000)]);await flush();
+           assert(!f.s.pending.has('known'));assert(!f.s.attempts.has('known'));assert(!f.s.pending.has('old'));
+           assert.equal(f.refreshes.length,before);assert.equal(f.requests.length,2);
+           // Eviction before request start must also fence a lost row; older eviction need not block newer safe disjoint rows.
+           f=fixture();f.signal(1,58000,[row('known',58000)],false);
+           for(let i=0;i<4;i++)f.s.failBatch([...f.s.pending.values()]);
+           f.signal(2,58000,Array.from({length:1024},(_,i)=>row('prior'+i,58000)),false);
+           assert.equal(f.s.evictedFloor(),58000);assert(!f.s.latestTrackAt.has('known'));
+           f.signal(3,59000);f.signal(4,89001);f.requests[0].resolve([row('known',58000),row('old',59000)]);await flush();
+           assert(!f.s.pending.has('known'));assert(f.s.pending.has('old'));assert.equal(f.requests.length,2);
+           // Newest manifest behavior remains unchanged even with conservative historical floor.
+           f.requests[1].resolve([row('new',89001)]);await flush();assert(f.s.pending.has('new'));
            // Obsolete failure cannot retry; newest failure still has existing timer.
            f=fixture();f.signal(1,59000);f.signal(2,89001);f.requests[0].reject(Error('old'));await flush();
            assert.equal(f.timers.size,0);f.requests[1].reject(Error('new'));await flush();assert.equal(f.timers.size,1);
@@ -77,7 +97,7 @@ jobs:
            f=fixture();f.signal(1,59000);f.s.cancel();const fresh=fixture();fresh.signal(1,59000);f.requests[0].resolve([row('old',59000)]);await flush();assert.equal(f.s.pending.size,0);assert.equal(fresh.s.pending.size,0);
            // No visible IDs: obsolete deferred start cannot resume.
            f=fixture();f.env.visible.clear();f.signal(1,59000);f.signal(2,89001);assert.equal(f.requests.length,0);
-           console.log('RETAINED_MANIFEST_SUCCESS_PASS: disjoint late success, stale/equal/settled guards, no obsolete retry, expiry and session cleanup, existing card scheduling only');
+           console.log('RETAINED_MANIFEST_EVICTION_PASS: disjoint late success, real retry bookkeeping exhaustion, bounded eviction before/after request, stale/equal/settled guards, obsolete retry zero, expiry and cleanup');
           })().catch(e=>{console.error(e);process.exitCode=1;});
           NODE
       - name: TypeScript

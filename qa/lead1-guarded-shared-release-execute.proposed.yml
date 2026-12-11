@@ -1,0 +1,89 @@
+name: Approved guarded shared cadence release (one shot)
+on:
+  push:
+    branches: [qa/lead1-guarded-shared-release-20261212]
+    paths: ['.github/workflows/lead1-guarded-shared-release-execute.yml']
+permissions:
+  contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.event.before == 'ca2d11063a1786338ab1091f5e264616385faf5b' && github.run_attempt == 1 && github.event.head_commit.message == 'release: execute reviewed guarded shared cadence 7626574351'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ca2d11063a1786338ab1091f5e264616385faf5b
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Pin reviewed exact source and existing private probe runner
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = ca2d11063a1786338ab1091f5e264616385faf5b
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-release.mjs)" = 9df4f27659a3025db7b06c88e85755c3c5b5ffbb
+          test "$(git rev-parse HEAD:qa/lead1-guarded-shared-release.mjs)" = d1718b87ec45ad435fe9735172d916830527f0a1
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-runner.mjs)" = 9833f4f9241975fd45ee14002aa8677157096852
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-replay-registration.mjs)" = 83b6f40926a486d915df7216522662b970eb7bc6
+          test "$(git rev-parse HEAD:scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
+          test "$(git rev-parse HEAD:qa/server-guarded-shared-cadence-composition.mjs)" = 56a4c2cf40cbeec41051e05dd652b6fd21930517
+          test "$(git rev-parse HEAD:qa/server-active-public-like-cadence-guarded.mjs)" = 46309bbac62cd32adac177308ebd4d5f0e08d05e
+          test "$(git rev-parse HEAD:qa/server-active-public-like-cadence-patch.mjs)" = d392f509ce02243d158d3d234c0e74e1ea9b2d1e
+          test "$(git rev-parse HEAD:scripts/app728-direct-preflight.mjs)" = 616668dfd30092a935bc3906078f88d1d6a2a372
+          umask 077
+          mkdir -p "$RUNNER_TEMP/p0-approved-wrangler"
+          cd "$RUNNER_TEMP/p0-approved-wrangler"
+          npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
+          node -e "if(require('wrangler/package.json').version!=='4.147.0')process.exit(1)"
+          echo "P0_WRANGLER_PATH=$RUNNER_TEMP/p0-approved-wrangler/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
+          echo EXACT_GUARDED_RELEASE_SOURCE_PIN_PASS
+      - name: Stage exact guarded single shared Worker and conditionally activate
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
+          GUARDED_SHARED_RELEASE_APPROVED: '7626574351'
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -eu
+          umask 077
+          set +e
+          node qa/lead1-guarded-shared-release.mjs --stage-and-activate 2>"$RUNNER_TEMP/p0-likes-release-error.log" | grep --line-buffered -E '^(GUARDED_EXACT_ACTIVE_COMPOSITION_PASS|GUARDED_INACTIVE_UPLOAD_INTENT|GUARDED_INACTIVE_CANDIDATE_ID|GUARDED_INACTIVE_STAGE_PASS|GUARDED_DEPLOY_INTENT|GUARDED_DEPLOY_ACK|GUARDED_NAMED_METHOD_GATE_PASS|GUARDED_ACTUAL_RELEASE_PASS|REGISTRATION_RESTORE_CONFIRMED)( |;|$)'
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then
+            node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          const s=readFileSync(process.env.RUNNER_TEMP+'/p0-likes-release-error.log','utf8');
+          const allowed=['REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED','REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM','ORIGINAL_RESTORE_RETENTION_HOLD','ACTIVE_VERSION_DRIFT','ACTIVE_DEPLOYMENT_DRIFT','ACTIVE_DRIFT','MAIN_SELECTION_HOLD','ORIGINAL_GRAPH_DRIFT_HOLD','BINDING_PARITY_HOLD','LIVE_SETTINGS_BINDING_DRIFT','RUNTIME_OR_MIGRATION_DRIFT','HANDLER_DRIFT','MODULE_OR_MAIN_DRIFT','DEPLOYMENT_DRIFT','DEPLOYMENT_DETAIL_MISMATCH_HOLD','DEPLOYMENT_ANNOTATION_DRIFT_HOLD','MALFORMED_PROVIDER_TRAFFIC_HOLD','SCHEDULE_DRIFT','FINAL_TRAFFIC_HOLD','EXISTING_AUTH_MISSING'];
+          const tags=allowed.filter(x=>s.includes(x));
+          const http=s.match(/CF_HTTP_[0-9]{3}_\[[0-9,]*\]/)?.[0];
+          console.log('GUARDED_CONTROLLED_RELEASE_FAILED',JSON.stringify({tags,http:http??null}));
+          JS
+          fi
+          rm -f "$RUNNER_TEMP/p0-likes-release-error.log"
+          exit "$code"
+      - name: Final actual traffic readback only
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {verifyDeploymentReadback} from './qa/owner-follow-p0-registration-release.mjs';
+          for(const worker of ['soridraw-explore-preview']){
+            const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/scripts/'+worker+'/deployments';
+            async function get(path){
+              const r=await fetch(root+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});
+              const j=await r.json();if(!r.ok||!j.success)throw Error('READBACK_HOLD');return j.result;
+            }
+            try{
+              const latest=(await get('?per_page=1')).deployments[0];
+              if(!/^[0-9a-f-]{36}$/.test(latest?.id||''))throw Error('ID_HOLD');
+              const summary=verifyDeploymentReadback(latest,await get('/'+latest.id));
+              console.log('GUARDED_FINAL_ACTUAL_DEPLOYMENT',JSON.stringify({worker,...summary}));
+            }catch{console.log('GUARDED_FINAL_ACTUAL_DEPLOYMENT_UNCONFIRMED',worker);process.exitCode=1}
+          }
+          JS

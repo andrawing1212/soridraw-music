@@ -1,3 +1,11 @@
+## CURRENT — APP417 Hosting-only 정식 배포 완료 (2026-12-12 KST)
+
+- 정식앱 **417**. #1829 exact `cec51fe1819ece31c0d715725ea7a949cc1b509c`, 독립 REVIEW #7627396979 / [QA #48826304577](https://github.com/andrawing1212/soridraw-music/actions/runs/48826304577) PASS, merge `3bf444f2e95c7a547586e60e1fbb749e577ef2f1`. 유효한 private hint/deferred ACK count를 표시 및 다음 클릭에 공통 사용. 부재/만료 authority 및 fresh curated stale 한계 유지.
+- #1830/#1831 역사 원본 9파일 보존, #1833 version-only `a038c0a7cc9b29e14d3c6c62f132d3fb5f2c151e`, #1834 trigger `ced5b18b0ae3869d84d5449233396eca53f7c10c`. [실제 배포 #48828572992](https://github.com/andrawing1212/soridraw-music/actions/runs/48828572992) jobs150136433567/150137230208 SUCCESS, release01:47:20 KST, 양 정식 호스트 68파일 전체 byte cmp PASS, artifact16545268100 SHA256 `8e52090fc13af19e02f2c3b84fdc0d756dadda4afc720b3d3fa49263d7738917` 다운로드 일치, rollback `sites/soridraw/versions/505a4bc356b92f10`.
+- 디렉터 02:02 KST 양방향 타계정 좋아요/해제·동일계정 PC/모바일 실사용 PASS. 최종 진단 양측 batch R0/W1 (행 W1 각1), client 응답 기반 비용만 PASS. 즉시 앱 종료 후 저장 실패 1회 보고: 30초 trailing timer/route no-op/로컬 outbox, 별도 종료 신뢰성 P0. #1604/#1592 기록 참조. 서버 curated 실제 불일치·409 retry·#1828 cadence HOLD 유지, 물리 전체 비용 미검증. 서버/Rules/IAM/TEST/사용자 데이터 변경 0.
+
+---
+
 ## CURRENT — APP416 Hosting-only 정식 배포 완료 (2026-12-11 KST)
 
 - 정식앱 **416**. #1822 exact `0ab1b1dbca60a01d62ff8a929e05c8d745cf8869`, 독립 REVIEW #7620216997 / [QA #48780852181](https://github.com/andrawing1212/soridraw-music/actions/runs/48780852181) PASS, merge `c45b3e071ba71d6173c5838e39c178c933781177`. 이전 manifest의 성공 응답을 기존 retention/track watermark 및 보수적 eviction floor 내에서 수용. 추가 manifest 요청·재시도 부활·폴링·개인 쓰기 없음. 고용량 보수적 누락, 실패/deferred 및 구버전 탭 한계 유지.

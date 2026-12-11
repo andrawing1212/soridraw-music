@@ -1809,6 +1809,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }
   const [playlistConfirmAction, setPlaylistConfirmAction] = useState<PlaylistConfirmAction | null>(null);
   const [isPlaylistConfirming, setIsPlaylistConfirming] = useState(false);
+  const playlistConfirmBusyRef = useRef(false);
   const [bulkShareModalOpen, setBulkShareModalOpen] = useState(false);
   const [libraryShareBusy, setLibraryShareBusy] = useState(false);
   const libraryShareBusyRef = useRef(false);
@@ -6379,7 +6380,29 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       setIsDeleting(false);
     }
   };
-  const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen || !!bulkMoveModalOpen;
+  const isModalOpen = !!sharePopupInfo || !!showDetails || !!deleteTarget || !!renameModalArgs || !!moveModalArgs || !!playlistSavePicker || !!bulkShareModalOpen;
+
+  // Confirmation-only keyboard/scroll protection. History is deliberately untouched:
+  // the existing proposed Back handler still requires independent Router review.
+  useEffect(() => {
+    if (!playlistConfirmAction) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'contain';
+    const handleConfirmEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation(); // Keep global multi-select and nested modal state intact.
+      if (!playlistConfirmBusyRef.current) setPlaylistConfirmAction(null);
+    };
+    window.addEventListener('keydown', handleConfirmEscape, true);
+    return () => {
+      window.removeEventListener('keydown', handleConfirmEscape, true);
+      document.body.style.overflow = previousOverflow;
+      document.body.style.overscrollBehavior = previousOverscroll;
+    };
+  }, [playlistConfirmAction]);
 
   useEffect(() => {
     if (!multiSelectMode || isModalOpen || playlistConfirmAction) return;
@@ -9420,12 +9443,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                   type="button"
                   disabled={isPlaylistConfirming}
                   onClick={async () => {
-                    if (!playlistConfirmAction) return;
+                    if (!playlistConfirmAction || playlistConfirmBusyRef.current) return;
+                    playlistConfirmBusyRef.current = true;
                     setIsPlaylistConfirming(true);
                     try {
                       await playlistConfirmAction.onConfirm();
                       setPlaylistConfirmAction(null);
                     } finally {
+                      playlistConfirmBusyRef.current = false;
                       setIsPlaylistConfirming(false);
                     }
                   }}

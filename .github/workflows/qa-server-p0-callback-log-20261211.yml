@@ -1,4 +1,4 @@
-name: P0 exact both-core curated writer count authority isolated
+name: P0 APP418 exact queued ACK and zero-change boundary
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -27,23 +27,15 @@ jobs:
         run: |
           set -eu
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-fence.mjs)" = 4901ad52e6c87ead3557cec1d45953c22ed51fc2
-          test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-composition.mjs)" = c380cb0a1ef2a7fba3529ea34bb3f2dee53c1ddc
-          test "$(git -C qa-source rev-parse HEAD:qa/server-448-serialized-retry-composition.mjs)" = 0b9b63264573b4bd2f7de427f06f36b60436612d
-          test "$(git -C qa-source rev-parse HEAD:qa/server-416-overflow-retry-composition.mjs)" = 42c3a73a9b7113c2342b758cf9816ab47817b777
-          test "$(git -C qa-source rev-parse HEAD:qa/server-curated-like-count-466.mjs)" = a6398a24b857f1bf1b891d00578ec9e8627250d7
-          test "$(git -C qa-source rev-parse HEAD:qa/server-active-curated-count-composition.mjs)" = 5bb31f85021f1ad815bbfd4445b1cae749c0cb48
-          test "$(git -C qa-source rev-parse HEAD:qa/server-448-combined-curated-retry-composition.mjs)" = e4f001d7305e66c232b74f42ff95ca69de696b88
-          test "$(git -C qa-source rev-parse HEAD:qa/server-466-canonical-writer-count-authority.mjs)" = 265f99252a41e7acca3ecb697ee3bd03016182c9
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-466-canonical-writer-count-authority.mjs)" = 61fd780fc555a563869480421890e02cfded3250
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-app418-ack-nochange-boundary.mjs)" = 980852444f840cafb615576147afb7ea96d5ce48
           umask 077
           set +e
-          node qa-source/qa/verify-server-466-canonical-writer-count-authority.mjs >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
+          node qa-source/qa/verify-server-app418-ack-nochange-boundary.mjs >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
           result=$?
           set -e
-          grep -E '^(CURATED_AUTHORITY_SELECT_SHAPE|CURATED_AUTHORITY_BUILD_SHAPE|CURATED_AUTHORITY_METRICS|CURATED_AUTHORITY_FIXTURE_SHAPE|CURATED_AUTHORITY_FIXTURE_ERROR|CURATED_AUTHORITY_TITLE_SHAPE|CURATED_AUTHORITY_VISIBILITY_PORT|CURATED_AUTHORITY_PORT_SHAPE|CURATED_AUTHORITY_MISSING_PORT|CURATED_AUTHORITY_COMPOSITION|CURATED_AUTHORITY_STALE_REUSED_COUNT_REPAIRED_PASS|CURATED_AUTHORITY_STALE_DETAIL_OVERRIDDEN_PASS|CURATED_AUTHORITY_UNCHANGED_NO_EXTRA_CALL_PASS|CURATED_AUTHORITY_EXISTING_POST_CONFIRM_RETRY_PASS|CURATED_AUTHORITY_INVALID_COUNT_HOLD_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
+          grep -E '^(APP418_ACK_SOURCE|APP418_QUEUED_CLOCK_IS_NOT_SETTLEMENT_PASS|APP418_RELEASE_NOT_LOCAL|APP418_NO_CHANGE_BOUNDARY|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
           if [ "$result" -ne 0 ]; then
-            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-466-canonical-writer-count-authority|server-466-canonical-writer-count-authority|server-448-combined-curated-retry-composition)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
+            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-app418-ack-nochange-boundary)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
           fi
           rm -f "$RUNNER_TEMP/fence.log" "$RUNNER_TEMP/fence.err"
           exit "$result"

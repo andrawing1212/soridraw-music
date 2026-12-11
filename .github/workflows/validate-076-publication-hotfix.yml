@@ -1,4 +1,4 @@
-name: Diagnose APP418 delayed remote count provenance
+name: Verify APP418 feed revision cache race fix
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -8,63 +8,48 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4264d2e9ba23e8d8ec9660ad74d6b77c1764954c
+          ref: 901ce908c06d4be4e1252fa59857f3df36cd173a
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Exact product blobs
+      - name: Exact candidate and unchanged service
         run: |
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = d5bef19b1c678e86e12d1b294e5e9f8a3a63b902
+          test "$(git rev-parse HEAD)" = 901ce908c06d4be4e1252fa59857f3df36cd173a
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = 5d23a10fd548351170fc828caf988cf63debbbf9
           test "$(git hash-object src/services/exploreLikeService.ts)" = 1be6e1e14ff0811555d654ac773a2513fe68c6bf
+          test "$(git hash-object src/services/exploreSessionCache.ts)" = d48cd1242c225d6060c0923e8d9784ee36fe1c9c
       - run: npm ci --no-audit --no-fund
-      - name: Actual private count provenance regression
+      - name: Exact matching-revision branch regression
         run: |
           node <<'NODE'
-          const fs=require('node:fs'),assert=require('node:assert/strict'),ts=require('typescript');
-          const src=fs.readFileSync('src/services/exploreLikeService.ts','utf8');
-          function section(a,b){const x=src.indexOf(a),y=src.indexOf(b,x);assert(x>=0&&y>x,a);return src.slice(x,y);}
-          const body=section('export const normalizeExploreLikeDisplayPair129 =','const readLikedStateStorage =')+
-          section('export const readDeferredLikeClock420 =','const normalizeLikeSignal127 =')+
-          section('const applyRemoteLikeSignal127 =','const startLikeSignal127 =')+
-          section('export const resolveExploreLikeAckCount420 =','// Only an explicit post-projection signal')+
-          section('export const resolveExploreLikeRemoteDisplayCount420 =','// A receiver\'s display-only hint')+
-          section('export const readExplorePrivateLikeDisplayCount416 =','const dispatchLikeSync =')+
-          section('export const setExploreTrackLike =','\n};')+'\n};';
-          const js=ts.transpileModule(body.replaceAll('export const','const').replaceAll('export function','function'),{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
-          assert.equal(js.diagnostics.filter(x=>x.category===ts.DiagnosticCategory.Error).length,0);
-          const make=new Function('e',[
-           'const Date={now:()=>e.now},auth={currentUser:{uid:"qa"}},inflightByUid=new Set(),EXPLORE_LIKE_DEFERRED_PUBLIC_LOCK_MS_420=1500000,EXPLORE_LIKE_SHARED_PUBLISH_LOCK_MS_120=90000;',
-           'const clampLikeCount=x=>Math.max(0,Math.floor(Number(x)||0));',
-           'const readLikeOutbox=()=>e.outbox,readLikeDisplayLocks=()=>e.locks,readExploreLikeIntentDetail416=()=>e.hint,readExploreTrackLikeMembership127=()=>e.outbox.track?.desiredLiked??e.hint?.liked??e.unresolved.track??e.liked,readCanonicalLikeMembership416=()=>e.unresolved.track??e.liked;',
-           'const readSeenLikeSignal127=()=>e.seen,markSeenLikeSignal127=(u,v)=>{e.seen=v},readRepairTarget127=()=>0,requestRepair127=()=>{throw Error("unexpected gap")},readSnapshotPending127=()=>e.unresolved,writeSnapshotPending127=(u,v)=>{e.unresolved=v},clearExploreLikeIntent416=()=>{e.hint=null},patchExploreLikedTrackMembership=()=>{},markLocalLikeCatalogReady135=()=>{},persistLikeDisplayLocks=(u,l)=>{e.locks=l},hasSettledExplorePublicLikeSignal396=(u,t,a)=>e.settled>=a,installLikeSignalRetry127=()=>{},getLikedStateCache=()=>e.cache,persistLikedStateCache=()=>{},persistLikeOutbox=(u,o)=>{e.outbox=o},readLikeCanonicalRevisions172=()=>({track:7}),nextExploreLikeMutationAt127=(a,b)=>Math.max(a+1,b),createExploreLikeOperationId144=()=>String(++e.seq),publishExploreLikeIntent416=(u,p)=>{e.hints.push(p);return Promise.resolve(null)},schedulePendingFlush=()=>{e.schedules++},dispatchLikeSync=d=>e.events.push(d),retireSupersededLikeIntent416=()=>false,repaintPrivateLike416=()=>{};',
-           js.outputText,
-           'return {click:setExploreTrackLike,display:readExplorePrivateLikeDisplayCount416,ack:resolveExploreLikeAckCount420,overlay:overlayExploreLikeDisplayCounts,receive:applyRemoteLikeSignal127};'
-          ].join('\n'));
-          const fixture=(liked=true)=>({now:10000,outbox:{},locks:{},hint:null,liked,settled:0,seen:0,unresolved:{},cache:new Map(),seq:0,hints:[],schedules:0,events:[]});
-          const lock=(liked,likeCount,base)=>({liked,likeCount,updatedAt:10000,protectUntil:1510000,deferredPublic420:true,acceptedAtPublicClock420:10000,...(base===undefined?{}:{basePublicLikeCount420:base})});
-          (async()=>{
-           const ack=(base,clock)=>({version:1,previousVersion:0,results:[{trackId:'track',liked:true,likeCount:3,...(base===undefined?{}:{basePublicLikeCount420:base}),...(clock===undefined?{}:{acceptedAtPublicClock420:clock})}]});
-           const display=(s,n)=>s.display('qa','track',n)??s.overlay('qa',[{id:'track',likeCount:n}])[0].likeCount;
-           // Same account: actual remote receipt/overlay code, not a fabricated lock.
-           let e=fixture(true),s=make(e);e.now=11000;e.hint={liked:true,optimisticLikeCount:3,at:10000,status:'accepted',operationId:'qa'};
-           assert.equal(display(s,2),3);s.receive('qa',ack(2,11000));
-           assert.equal(e.hint,null);assert.equal(e.locks.track.likeCount,3);assert.equal(display(s,2),3);
-           assert.equal(display(s,3),3);assert.equal(display(s,2),3); // matching base does NOT regress while deferred lock valid
-           // A public receipt covering the ACK intentionally releases the guard.
-           e.settled=11000;assert.equal(display(s,2),2);assert.equal(e.unresolved.track,true);
-           // With no covering publication, different ACK base also suppresses the provisional count.
-           e=fixture(true);s=make(e);e.now=11000;e.hint={liked:true,optimisticLikeCount:3,at:10000,status:'accepted',operationId:'qa'};
-           assert.equal(display(s,2),3);s.receive('qa',ack(3,11000));assert.equal(display(s,2),2);assert.equal(e.unresolved.track,true);
-           // Missing base/clock yields a legacy lock; after matching already-painted count3 it is removed.
-           e=fixture(true);s=make(e);e.now=11000;s.receive('qa',ack(undefined,11000));
-           assert.equal(e.locks.track.deferredPublic420,undefined);assert.equal(display(s,3),3);assert.equal(e.locks.track,undefined);assert.equal(display(s,2),2);
-           // Ordinary expiry without public authority also releases the count guard.
-           e=fixture(true);s=make(e);e.now=11000;s.receive('qa',ack(2,11000));assert.equal(display(s,2),3);e.now=1511000;assert.equal(display(s,2),2);
-           console.log('APP418_COUNT_BOUNDARIES_REPRODUCED: matching deferred base stable; covered publication, differing ACK base, incomplete ACK legacy lock, expiry can show raw2 while membership remains true. Synthetic receipt/card inputs only; no incident timing or root proof.');
-          })().catch(e=>{console.error(e);process.exitCode=1;});
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const src=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
+          const blocks=[...src.matchAll(/if \(cachedRevision === serverRevision\) \{\n[^]*?\n          \}/g)].map(m=>m[0]).filter(x=>x.includes('syncSharedPublicCountsToLocal110'));
+          assert.equal(blocks.length,2);
+          for(const [index,url,oldName] of [[0,'requestUrl','cachedTracks'],[1,'requestUrl304','cachedTracks304']]){
+            const block=blocks[index];
+            assert.ok(block.includes('readExploreFeedSessionCache('+url+')'));
+            const old=block.replace(/const currentRows = [^\n]+\n\s*if \(currentRows\) [^\n]+/, 'syncSharedPublicCountsToLocal110('+oldName+');');
+            function run(code,fresh,server='rev'){
+              let out=[],reads=0;
+              const fn=new Function('cachedRevision','serverRevision','cachedTracks','cachedTracks304','requestUrl','requestUrl304','readExploreFeedSessionCache','normalizeTrack','syncSharedPublicCountsToLocal110',code);
+              const captured=[{id:'track',likeCount:2}];
+              fn('rev',server,captured,captured,'latest','popular',key=>{reads++;assert.equal(key,index?'popular':'latest');return fresh},x=>x,rows=>out.push(...rows));
+              return [out.map(x=>x.likeCount),reads];
+            }
+            assert.deepEqual(run(old,[{id:'track',likeCount:3}]),[[2],0]);
+            assert.deepEqual(run(block,[{id:'track',likeCount:3}]),[[3],1]);
+            assert.deepEqual(run(block,[{id:'track',likeCount:2}]),[[2],1]);
+            assert.deepEqual(run(block,null),[[],1]);
+            assert.deepEqual(run(block,[{id:'track',likeCount:3}],'new'),[[],0]);
+          }
+          console.log('APP418_FEED_REVISION_CACHE_RACE_PASS: latest and popular; old2 corrected3, unchanged/missing/mismatch protected; isolated local fixture, not live incident proof');
           NODE
+      - run: npm run lint
+      - run: npm run build

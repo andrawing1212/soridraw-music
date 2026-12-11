@@ -1,4 +1,4 @@
-name: P0 exact Owner DO KV schema correction read-only
+name: P0 exact dead ticket eligibility dry proof
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -73,13 +73,43 @@ jobs:
           import fs from 'node:fs';
           import v8 from 'node:v8';
           const p=process.env.DIAG_TMP+'/pending.bin';
-          if(!fs.existsSync(p)){console.log('QUEUE_PAYLOAD_UNAVAILABLE');process.exit(0)}
+          if(!fs.existsSync(p))throw Error('QUEUE_PAYLOAD_UNAVAILABLE');
           const b=fs.readFileSync(p);let q=null;
           try{q=JSON.parse(b.toString('utf8'))}catch{}
           if(!q){for(const offset of [0,1,2,4,8]){try{if(b[offset]===255){q=v8.deserialize(b.subarray(offset));break;}}catch{}}}
-          if(!q||!Array.isArray(q.entries)){console.log('QUEUE_ENCODING_UNSUPPORTED');process.exit(0)}
-          const target='99rbjBuypFUkWELPbZ9uUDoqEna2',actor='rcZ2GZrBndOZzT8C635eiNBjYIJ2';
-          const entries=q.entries.filter(x=>x&&x.ownerUid===target&&x.actorUid===actor);
-          console.log('QUEUE_CLASS',JSON.stringify({targetMatches:q.ownerUid===target,entriesTotal:q.entries.length,exactPairEntries:entries.length,exactPairDead:entries.filter(x=>x.dead===true).length,exactPairLive:entries.filter(x=>x.dead!==true).length,exactPairAttempts:entries.map(x=>Number.isSafeInteger(x.attempts)?x.attempts:null),exactPairDesired:entries.map(x=>x.desired===true?'FOLLOW':x.desired===false?'UNFOLLOW':'UNKNOWN'),nextAttemptDue:entries.filter(x=>Number.isSafeInteger(x.nextAttemptAt)&&x.nextAttemptAt>0&&x.nextAttemptAt<=Date.now()).length,latestGenerationIsDead:[...entries].sort((a,b)=>Number(b.generation)-Number(a.generation))[0]?.dead===true}));
-          console.log('READ_ONLY_COMPLETE; exact object export; no raw queue output or retained artifact');
+          const actor='rcZ2GZrBndOZzT8C635eiNBjYIJ2',target='99rbjBuypFUkWELPbZ9uUDoqEna2';
+          const entries=q?.entries?.filter(x=>x?.ownerUid===target&&x.actorUid===actor);
+          if(!entries?.length)throw Error('PAIR_QUEUE_HOLD');
+          const latest=[...entries].sort((a,b)=>b.generation-a.generation)[0];
+          if(latest.dead!==true||latest.desired!==true)throw Error('LATEST_TICKET_DRIFT');
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          async function call(path,body){const r=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json();}
+          const name='soridraw-explore-preview',id='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
+          async function active(n,i){const a=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==i||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
+          await active(name,id);await active('soridraw-owner-follow-preview-candidate','c71d7c12-ace4-4405-ab1a-d8c651c90559');
+          const meta=(await call('workers/scripts/'+name+'/versions/'+id))?.result;
+          const bindings=meta?.resources?.bindings||[];
+          const bucket=bindings.find(x=>x.name==='PROFILE_MEDIA'&&x.type==='r2_bucket')?.bucket_name||bindings.find(x=>x.name==='PROFILE_MEDIA'&&x.type==='r2_bucket')?.bucket;
+          const db=bindings.find(x=>x.name==='DB'&&x.type==='d1')?.id||bindings.find(x=>x.name==='DB'&&x.type==='d1')?.database_id;
+          if(!/^[a-z0-9-]{3,63}$/.test(bucket||'')||!/^[a-f0-9-]{36}$/.test(db||''))throw Error('BINDINGS_HOLD');
+          const getObj=key=>call('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key));
+          const manifest=await getObj('internal/explore/follow-cutover-v348/active.json');
+          if(manifest?.cutoverToken!==latest.cutoverToken)throw Error('CUTOVER_TICKET_MISMATCH');
+          const intent=await getObj('internal/explore/follow-intents-v354/'+[latest.cutoverToken,actor,target].map(encodeURIComponent).join('/')+'.json');
+          const profile=await getObj('internal/explore/shared-profile-v113/'+encodeURIComponent(target)+'.json');
+          const x=(await call('d1/database/'+db+'/query',{sql:'SELECT owner_follow_auth_epoch_532 AS epoch FROM profile_stats WHERE uid=? LIMIT 1',params:[target]}))?.result?.[0];
+          const epoch=x?.results?.[0]?.epoch;
+          console.log('TICKET_GATES',JSON.stringify({exactOperationMatches:latest.operationId===intent?.id,expectedRevisionMatches:latest.expectedRevision===intent?.expectedRevision,desiredMatches:latest.desired===intent?.following,settled:intent?.settled===true,operationRevisionAdvanced:Number.isSafeInteger(intent?.revision)&&intent.revision>latest.expectedRevision,ownerProjectionAdvanced:Number.isSafeInteger(profile?.revision)&&profile.revision>latest.priorR2Revision,ownerProjectionExact:profile?.followSync354?.exact===true,ownerPendingEmpty:!!profile?.followSync354?.pending&&Object.keys(profile.followSync354.pending).length===0,ownerCountValid:Number.isSafeInteger(profile?.body?.data?.profile?.followerCount)&&profile.body.data.profile.followerCount>=0,epochMatches:epoch===latest.authEpoch,epochFormatValid:/^[0-9a-f]{32}$/.test(epoch||''),d1RowsWritten:x?.meta?.rows_written??'UNREPORTED',olderTicketsMatchCurrent:entries.filter(e=>e.generation!==latest.generation&&e.operationId===intent?.id).length}));
+          const owner=(await call('workers/soridraw-owner-follow-preview-candidate/versions/c71d7c12-ace4-4405-ab1a-d8c651c90559?include=modules'))?.result;
+          const prev=(await call('workers/'+name+'/versions/'+id+'?include=modules'))?.result;
+          const ownerCode=Buffer.from(owner?.modules?.find(x=>x.name==='worker.js')?.content_base64||'','base64').toString('utf8');
+          const replayCode=Buffer.from(prev?.modules?.find(x=>x.name==='app605/owner-follow-service-601.mjs')?.content_base64||'','base64').toString('utf8');
+          const path1=ownerCode.match(/(?:var|const) INTERNAL_REPLAY\s*=\s*["']([^"']+)["']/)?.[1];
+          const path2=replayCode.match(/const REPLAY_PATH\s*=\s*["']([^"']+)["']/)?.[1];
+          let ownerPath=null;try{ownerPath=new URL(path1).pathname}catch{}
+          console.log('REPLAY_ROUTE_MATCH',!!ownerPath&&ownerPath===path2);
+          const lines=ownerCode.split('\n');for(let i=409;i<460&&i<lines.length;i++){let s=lines[i];if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['"][^'"]{12,}/i.test(s))s='[literal redacted]';s=s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]');console.log('OWNER_RELAY_SRC',i+1,s.slice(0,500));}
+          await active(name,id);await active('soridraw-owner-follow-preview-candidate','c71d7c12-ace4-4405-ab1a-d8c651c90559');
+          console.log('READ_ONLY_COMPLETE exact dead ticket vs live authority; no replay or receiver request, zero data writes');
           JS

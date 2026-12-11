@@ -23,7 +23,7 @@ const PUBLIC_LIKE_SETTLED_ACK_KEY_396 = 'soridraw_public_like_settled_ack_396';
 // arrive later than the 3-minute PUBLIC bus retention after a mobile resume.
 // This is device-local metadata, not a new R2/D1 read or a Feed cache reset.
 const PUBLIC_LIKE_SETTLED_ACK_TTL_MS_396 = 25 * 60_000;
-type SettledPublicLikeAck396 = { at: number; checkedAt: number };
+type SettledPublicLikeAck396 = { at: number; checkedAt: number; likeCount?: number };
 type SettledPublicLikeLedger396 = {
   viewerUid: string;
   rows: Record<string, SettledPublicLikeAck396>;
@@ -46,7 +46,10 @@ const readSettledPublicLikeLedger396 = (
       if (!Number.isSafeInteger(checkedAt) || checkedAt > now + 60_000 ||
           now - checkedAt > PUBLIC_LIKE_SETTLED_ACK_TTL_MS_396 ||
           !Number.isSafeInteger(at) || at <= 0) continue;
-      empty.rows[trackId] = { at, checkedAt };
+      const likeCount = row.likeCount;
+      empty.rows[trackId] = { at, checkedAt,
+        ...(typeof likeCount === 'number' && Number.isSafeInteger(likeCount) && likeCount >= 0 ? { likeCount } : {}),
+      };
     }
   } catch { /* browser storage can be disabled */ }
   return empty;
@@ -64,20 +67,37 @@ export const hasSettledExplorePublicLikeSignal396 = (
   return (readSettledPublicLikeLedger396(uid, now).rows[id]?.at || 0) >= acceptedAt;
 };
 
+// Repaint an ACK that arrives after the public release while an outbox
+// temporarily covered the raw R2 count. Never use a private provisional count.
+export const readSettledExplorePublicLikeCount396 = (
+  viewerUid: string, trackId: string, acceptedAt: number, now = Date.now(),
+): number | undefined => {
+  const uid = normalizeId192(viewerUid, 128), id = normalizeId192(trackId);
+  if (!uid || !id || !Number.isSafeInteger(acceptedAt) || acceptedAt <= 0) return undefined;
+  const row = readSettledPublicLikeLedger396(uid, now).rows[id];
+  return row && row.at >= acceptedAt ? row.likeCount : undefined;
+};
+
 export const rememberSettledExplorePublicLikeSignal396 = (
   viewerUid: string,
   trackId: string,
   acceptedAt: number,
   now = Date.now(),
+  likeCount?: number,
 ): void => {
   const uid = normalizeId192(viewerUid, 128);
   const id = normalizeId192(trackId);
   if (!uid || !id || !Number.isSafeInteger(acceptedAt) || acceptedAt <= 0 ||
       typeof window === 'undefined') return;
   const ledger = readSettledPublicLikeLedger396(uid, now);
+  const previous = ledger.rows[id];
+  if (previous && previous.at > acceptedAt) return;
   ledger.rows[id] = {
-    at: Math.max(acceptedAt, ledger.rows[id]?.at || 0),
+    at: acceptedAt,
     checkedAt: now,
+    ...(typeof likeCount === 'number' && Number.isSafeInteger(likeCount) && likeCount >= 0
+      ? { likeCount } : previous?.at === acceptedAt && previous.likeCount !== undefined
+        ? { likeCount: previous.likeCount } : {}),
   };
   const entries = Object.entries(ledger.rows)
     .sort((a, b) => b[1].checkedAt - a[1].checkedAt)

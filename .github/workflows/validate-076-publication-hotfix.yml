@@ -1,4 +1,4 @@
-name: Diagnose exact curated count authority boundary
+name: Reproduce Explore close before trailing flush in Chromium
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -8,66 +8,56 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cec51fe1819ece31c0d715725ea7a949cc1b509c
+          ref: 389f5c9f129fdaec64545b2813490026014203f8
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Exact product blobs
+      - name: Exact product blob
         run: |
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = d5bef19b1c678e86e12d1b294e5e9f8a3a63b902
           test "$(git hash-object src/services/exploreLikeService.ts)" = 1be6e1e14ff0811555d654ac773a2513fe68c6bf
       - run: npm ci --no-audit --no-fund
-      - name: Actual private count provenance regression
+      - name: Native close/reopen lifecycle (loopback only)
         run: |
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$CHROME_BIN"
           node <<'NODE'
-          const fs=require('node:fs'),assert=require('node:assert/strict'),ts=require('typescript');
+          const fs=require('node:fs'),http=require('node:http'),assert=require('node:assert/strict'),ts=require('typescript'),{spawn}=require('node:child_process'),os=require('node:os'),path=require('node:path');
           const src=fs.readFileSync('src/services/exploreLikeService.ts','utf8');
           function section(a,b){const x=src.indexOf(a),y=src.indexOf(b,x);assert(x>=0&&y>x,a);return src.slice(x,y);}
-          const body=section('export const normalizeExploreLikeDisplayPair129 =','const readLikedStateStorage =')+
-          section('export const resolveExploreLikeAckCount420 =','// Only an explicit post-projection signal')+
-          section('export const resolveExploreLikeRemoteDisplayCount420 =','// A receiver\'s display-only hint')+
-          section('export const readExplorePrivateLikeDisplayCount416 =','const dispatchLikeSync =')+
-          section('export const setExploreTrackLike =','\n};')+'\n};';
-          const js=ts.transpileModule(body.replaceAll('export const','const').replaceAll('export function','function'),{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
-          assert.equal(js.diagnostics.filter(x=>x.category===ts.DiagnosticCategory.Error).length,0);
-          const make=new Function('e',[
-           'const Date={now:()=>e.now},auth={currentUser:{uid:"qa"}},inflightByUid=new Set();',
-           'const clampLikeCount=x=>Math.max(0,Math.floor(Number(x)||0));',
-           'const readLikeOutbox=()=>e.outbox,readLikeDisplayLocks=()=>e.locks,readExploreLikeIntentDetail416=()=>e.hint,readExploreTrackLikeMembership127=()=>e.outbox.track?.desiredLiked??e.hint?.liked??e.liked,readCanonicalLikeMembership416=()=>e.liked;',
-           'const persistLikeDisplayLocks=(u,l)=>{e.locks=l},hasSettledExplorePublicLikeSignal396=(u,t,a)=>e.settled>=a,installLikeSignalRetry127=()=>{},getLikedStateCache=()=>e.cache,persistLikedStateCache=()=>{},persistLikeOutbox=(u,o)=>{e.outbox=o},readLikeCanonicalRevisions172=()=>({track:7}),nextExploreLikeMutationAt127=(a,b)=>Math.max(a+1,b),createExploreLikeOperationId144=()=>String(++e.seq),publishExploreLikeIntent416=(u,p)=>{e.hints.push(p);return Promise.resolve(null)},schedulePendingFlush=()=>{e.schedules++},dispatchLikeSync=d=>e.events.push(d),retireSupersededLikeIntent416=()=>false,repaintPrivateLike416=()=>{};',
-           js.outputText,
-           'return {click:setExploreTrackLike,display:readExplorePrivateLikeDisplayCount416,ack:resolveExploreLikeAckCount420,overlay:overlayExploreLikeDisplayCounts};'
-          ].join('\n'));
-          const fixture=(liked=true)=>({now:10000,outbox:{},locks:{},hint:null,liked,settled:0,cache:new Map(),seq:0,hints:[],schedules:0,events:[]});
-          const lock=(liked,likeCount,base)=>({liked,likeCount,updatedAt:10000,protectUntil:1510000,deferredPublic420:true,acceptedAtPublicClock420:10000,...(base===undefined?{}:{basePublicLikeCount420:base})});
-          const page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
-          const marker='const visibleCuratedTracks524 = useMemo(() => {';
-          const p=page.indexOf(marker),q=page.indexOf('}, [curatedTracks307, tracks, popularTracks, user?.uid]);',p);
-          assert(p>=0&&q>p);
-          const selector=ts.transpileModule(page.slice(p+marker.length,q),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-          const select=new Function('curatedTracks307','tracks','popularTracks','auth','user','readSoridrawCuratedPublishedLikeCount524','overlayExploreLikeDisplayCounts',selector);
-          (async()=>{
-           // Actual observed server boundary: curated0, ordinary shared card2.
-           let e=fixture(false),s=make(e),raw=[{id:'track',likeCount:0}],viewer={uid:'qa'};
-           const selectCount=(rows=[],confirmed)=>select(raw,rows,[],{currentUser:viewer},viewer,()=>confirmed,s.overlay)[0].likeCount;
-           assert.equal(selectCount(),0);assert.equal(selectCount([{id:'track',likeCount:2}]),2);assert.equal(selectCount([],2),2);
-           // A valid local accepted lock survives stale curated cold entry.
-           e.locks.track=lock(false,1);assert.equal(selectCount(),1);
-           // Remote accepted lock is only authoritative on its matching base2.
-           e=fixture(false);s=make(e);e.locks.track=lock(false,1,2);
-           assert.equal(selectCount(),0);assert.equal(selectCount([{id:'track',likeCount:2}]),1);
-           assert.equal(s.display('qa','track',0),0);
-           assert.equal((await s.click(viewer,'track',true,0)).likeCount,1);
-           // A newer proven published count2 supersedes stale curated0 and old private lock.
-           e=fixture(true);s=make(e);e.locks.track=lock(true,2,2);e.settled=10000;
-           assert.equal(selectCount([],2),2);assert.equal(s.display('qa','track',2),undefined);
-           // Missing public authority after retention must not be fabricated.
-           e=fixture(false);s=make(e);assert.equal(selectCount(),0);assert.equal((await s.click(viewer,'track',true,0)).likeCount,1);
-           console.log('CURATED_COUNT_AUTHORITY_BOUNDARY_CONFIRMED: stale raw0 vs shared2, local retained lock recovery, remote mismatched base remains unresolved, no fabricated count');
-          })().catch(e=>{console.error(e);process.exitCode=1;});
+          const schedule=section('const clearFlushTimer =','// An earlier batch may be in flight');
+          const wrapper=section('flushPendingLikes = async (user: User)','// App 120 deliberately ignores');
+          const route=section('export const flushPendingExploreLikesForPageExit =','export const getExploreLikedTrackIds =').replace('export const','const');
+          const code=ts.transpileModule(schedule+wrapper+route,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+          const received=[],reports=[];let port;
+          const html=(mode)=>'<!doctype html><meta charset=utf-8><script>'+[
+           'const user={uid:"qa"},auth={currentUser:user},EXPLORE_LIKE_IDLE_FLUSH_MS_120=30000,flushTimerByUid=new Map();',
+           'const key="qa-outbox";const readLikeOutbox=()=>JSON.parse(localStorage.getItem(key)||"{}");',
+           'const flushPendingLikesUnlocked416=async()=>{const eligible=Object.values(readLikeOutbox()).filter(x=>x.retryCount===0&&!x.canonicalInFlight416);if(!eligible.length)return;await fetch("/batch",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(eligible)});localStorage.removeItem(key);};',
+           code,
+           'const report=(tag)=>fetch("/report",{method:"POST",body:JSON.stringify({tag,rows:Object.values(readLikeOutbox())})});',
+           'const mode='+JSON.stringify(mode)+';',
+           'async function run(){if(mode==="reopen"){await report("reopen");schedulePendingFlush(user);return;}if(mode==="peer"){await report("peer");schedulePendingFlush(user);return;}if(mode==="inflight"){const o=readLikeOutbox();o.track.canonicalInFlight416=true;localStorage.setItem(key,JSON.stringify(o));schedulePendingFlush(user);await report("inflight");return;}localStorage.setItem(key,JSON.stringify({track:{trackId:"track",operationId:mode,desiredLiked:mode!=="unlike",updatedAt:Date.now(),retryCount:0}}));schedulePendingFlush(user);await flushPendingExploreLikesForPageExit(user);await report(mode);}',
+           'run().catch(e=>report("ERROR:"+e.message));'
+          ].join('\n')+'</script>';
+          const server=http.createServer((req,res)=>{if(req.method==='POST'){let s='';req.on('data',c=>s+=c);req.on('end',()=>{const d=JSON.parse(s);(req.url==='/batch'?received:reports).push(d);res.end('ok');});return;}res.setHeader('content-type','text/html');res.end(html(req.url.slice(1)));});
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          async function wait(pred,ms=10000){const end=Date.now()+ms;while(Date.now()<end){if(pred())return;await sleep(100);}throw Error('timeout');}
+          const profile=fs.mkdtempSync(path.join(os.tmpdir(),'like-exit-'));
+          let browser;
+          async function open(mode){browser=spawn(process.env.CHROME_BIN,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--user-data-dir='+profile,'http://127.0.0.1:'+port+'/'+mode],{stdio:'ignore'});await wait(()=>reports.some(x=>x.tag===mode));}
+          async function close(){if(!browser)return;const b=browser;browser=null;const exited=new Promise(r=>b.once('exit',r));b.kill('SIGTERM');await Promise.race([exited,sleep(3000)]);}
+          (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));port=server.address().port;
+           await open('like');await close();assert.equal(received.length,0);
+           await sleep(31000);assert.equal(received.length,0,'closed browser cannot run trailing timer');
+           await open('reopen');assert.equal(reports.find(x=>x.tag==='reopen').rows[0].operationId,'like');await wait(()=>received.length===1);assert.equal(received[0][0].desiredLiked,true);await close();
+           await open('unlike');await close();assert.equal(received.length,1);await open('peer');assert.equal(reports.find(x=>x.tag==='peer').rows[0].desiredLiked,false);await close();
+           await open('inflight');await sleep(1000);assert.equal(received.length,1);await close();
+           console.log('NATIVE_CLOSE_BEFORE_FLUSH_REPRODUCED: actual Chromium process exit, actual trailing scheduler/WebLocks wrapper and route no-op, zero server receipts after 31s closed, durable outbox recovered on reopen, unlike preserved, in-flight row not resent. Local HTTP sink only, synthetic outbox/ACK; no real cloud or universal close guarantee.');
+          })().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{await close();server.close();fs.rmSync(profile,{recursive:true,force:true});});
           NODE

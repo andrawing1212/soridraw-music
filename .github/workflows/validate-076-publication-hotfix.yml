@@ -1,4 +1,4 @@
-name: Verify restored Explore 416 private live path
+name: Verify restored Explore 416 private live path and review delta
 on:
   push:
     branches: [qa/explore-416-private-live-restore]

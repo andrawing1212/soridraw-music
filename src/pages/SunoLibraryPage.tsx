@@ -1651,6 +1651,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
 
     const handlePopState = () => {
+      if (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmReturnToken === playlistConfirmHistoryRef.current.token) return;
       setActiveMenuState(null);
       setActivePlaylistItemMenu(null);
       setBulkMenuState(null);

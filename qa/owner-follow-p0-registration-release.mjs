@@ -23,7 +23,7 @@ async function cf(p,body){
  const j=await response.json().catch(()=>null);
  assert(response.ok&&j?.success===true,'CF_HTTP_'+response.status+'_'+JSON.stringify(j?.errors?.map(e=>e.code)||[]));return j.result;
 }
-async function active(){const x=(await cf(script+'/deployments?per_page=1')).deployments[0];assert(typeof x?.id==='string'&&x.id&&validRegistrationTraffic(x.versions),'MALFORMED_PROVIDER_TRAFFIC_HOLD');return {id:x.id,versions:x.versions.map(v=>({version_id:v.version_id,percentage:v.percentage}))}}
+async function active(){const x=(await cf(script+'/deployments?per_page=1')).deployments[0];assert(typeof x?.id==='string'&&x.id&&validRegistrationTraffic(x.versions),'MALFORMED_PROVIDER_TRAFFIC_HOLD');return {id:x.id,versions:x.versions.map(v=>({version_id:v.version_id,percentage:v.percentage})),marker:readRegistrationMarker(x.annotations)}}
 async function snapshot(id){
  const [m,b]=await Promise.all([cf(script+'/versions/'+id),cf(version+'/'+id+'?include=modules')]);
  assert(m.id===id&&b.id===id);
@@ -127,6 +127,16 @@ export function validRegistrationTraffic(rows){
  return sum===100;
 }
 export const trafficEqual=(a,b)=>validRegistrationTraffic(a)&&validRegistrationTraffic(b)&&a.length===b.length&&b.every(v=>a.some(x=>x.version_id===v.version_id&&x.percentage===v.percentage));
+const markerPattern=/^p0-registration-[0-9]+-[0-9]+-[a-f0-9]{32}:(?:zero|full|restore):[0-9a-f-]{36}$/;
+export function readRegistrationMarker(annotations){
+ const m=annotations?.['workers/message'];
+ return typeof m==='string'&&markerPattern.test(m)?m:null;
+}
+export function registrationDeploymentMarker(trace,phase,candidate){
+ assertProbeIdentity(candidate,trace);
+ assert(['zero','full','restore'].includes(phase),'DEPLOYMENT_PHASE_HOLD');
+ return trace+':'+phase+':'+candidate;
+}
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export function registrationTraffic(candidate){
  assert(versionId.test(candidate||'')&&candidate!==ORIGINAL_VERSION,'CANDIDATE_ID_HOLD');
@@ -137,16 +147,20 @@ export function registrationTraffic(candidate){
 // itself uses the original immutable version, not latest settings.
 export async function executeRegistrationTraffic(port,{candidate,initial,trace,probe,wait=pause,attempts=8}){
  const states=registrationTraffic(candidate);
+ assertProbeIdentity(candidate,trace);
  assert(Number.isInteger(attempts)&&attempts>=2&&attempts<=12,'READBACK_BOUND_HOLD');
  assert(initial?.id&&trafficEqual(initial.versions,states.base),'BASE_TRAFFIC_HOLD');
  assert(typeof probe==='function','PROBE_PORT_HOLD');
  const known=x=>Object.values(states).some(s=>trafficEqual(x?.versions,s));
- async function readBounded(target,previousId,ackId){
+ async function readBounded(target,previousId,ackId,marker){
    let last;
    for(let i=0;i<attempts;i++){
      try{last=await port.read()}catch{if(i+1<attempts)await wait(1500);continue}
      assert(known(last),'CONCURRENT_TRAFFIC_HOLD');
-     if(trafficEqual(last.versions,target)&&last.id!==previousId&&(!ackId||last.id===ackId))return last;
+     if(last.id!==previousId){
+       assert(trafficEqual(last.versions,target)&&last.marker===marker&&(!ackId||last.id===ackId),'DEPLOYMENT_OWNERSHIP_HOLD');
+       return last;
+     }
      if(i+1<attempts)await wait(1500);
    }
    throw Error('DEPLOYMENT_READBACK_HOLD');
@@ -156,40 +170,41 @@ export async function executeRegistrationTraffic(port,{candidate,initial,trace,p
  let attempted=false,completed=false;
  const owned=new Set([initial.id]);
  let pending=null;
- async function move(target){
+ async function move(target,phase){
    const seen=await port.read();
    assert(seen.id===current.id&&trafficEqual(seen.versions,current.versions),'DEPLOYMENT_LEASE_DRIFT');
    attempted=true;
-   pending={target,previous:seen.id,ack:null};
+   const marker=registrationDeploymentMarker(trace,phase,candidate);
+   pending={target,previous:seen.id,ack:null,marker};
    try{
-     const ack=await port.deploy(target);
+     const ack=await port.deploy(target,marker,seen.id);
      assert(typeof ack?.id==='string'&&ack.id,'DEPLOYMENT_ACK_HOLD');
      pending.ack=ack.id;
    }catch{/* request outcome may be unknown; resolve by readback only */}
-   current=await readBounded(target,seen.id,pending.ack);
+   current=await readBounded(target,seen.id,pending.ack,marker);
    owned.add(current.id);
    pending=null;
  }
  async function restore(){
    // Resolve a possibly accepted POST before rollback, including a lost ACK.
    if(pending){
-     current=await readBounded(pending.target,pending.previous,pending.ack);
+     current=await readBounded(pending.target,pending.previous,pending.ack,pending.marker);
      owned.add(current.id);pending=null;
    }
    const live=await port.read();
    assert(known(live)&&owned.has(live.id)&&live.id===current.id,'RESTORE_CONCURRENT_DRIFT_HOLD');
-   if(!trafficEqual(live.versions,states.base))await move(states.base);
+   if(!trafficEqual(live.versions,states.base))await move(states.base,'restore');
    const final=await port.read();
    assert(final.id===current.id&&trafficEqual(final.versions,states.base),'RESTORE_READBACK_HOLD');
    await port.verify(final,ORIGINAL_VERSION);
    return final;
  }
  try{
-   await move(states.zero);
+   await move(states.zero,'zero');
    await port.verify(current,ORIGINAL_VERSION);
    const evidence=await probe(candidate,trace);
    verifyRegistrationProbe(candidate,trace,evidence.httpStatus,evidence.rows);
-   await move(states.full);
+   await move(states.full,'full');
    await port.verify(current,candidate);
    completed=true;
    return {version:candidate,deployment:current.id,status:'REGISTRATION_RELEASE_READBACK_PASS'};
@@ -215,7 +230,16 @@ export async function runReviewedRegistration({probe,trace}){
  assertProbeIdentity(candidate,trace);
  const port={
    read:active,
-   deploy:versions=>cf(script+'/deployments?force=false',{strategy:'percentage',versions}),
+   async deploy(versions,marker,previousId){
+     // Existing Actions log is a durable recovery reference; fixed public IDs only.
+     // Never emit arbitrary provider annotations or credentials.
+     assert(markerPattern.test(marker)&&versionId.test(previousId),'DEPLOYMENT_INTENT_HOLD');
+     console.log('REGISTRATION_DEPLOY_INTENT',JSON.stringify({original:ORIGINAL_VERSION,candidate,previousId,marker,versions}));
+     const result=await cf(script+'/deployments?force=false',{strategy:'percentage',versions,annotations:{'workers/message':marker}});
+     assert(versionId.test(result?.id||''),'DEPLOYMENT_ACK_ID_HOLD');
+     console.log('REGISTRATION_DEPLOY_ACK',JSON.stringify({id:result.id,marker}));
+     return result;
+   },
    async verify(deployment,id){
      const live=await active();
      assert.deepEqual(live,deployment,'DEPLOYMENT_DRIFT');

@@ -1326,8 +1326,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       if (librarySearchReleaseAfterFilterRef.current) releaseLibrarySearchBack();
     };
     const onFilterEscape = (event: KeyboardEvent) => {
-      if (playlistConfirmHistoryRef.current?.token
-        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token) return;
+      if (playlistConfirmClosingRef.current || (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token)) return;
       if (event.key !== 'Escape' || !libraryFilterBackArmedRef.current) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1640,8 +1640,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (playlistConfirmHistoryRef.current?.token
-        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token) return;
+      if (playlistConfirmClosingRef.current || (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token)) return;
       if (event.key !== 'Escape') return;
       event.preventDefault();
       closeFloatingMenus();
@@ -1827,14 +1827,32 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const [playlistConfirmAction, setPlaylistConfirmAction] = useState<PlaylistConfirmAction | null>(null);
   const [isPlaylistConfirming, setIsPlaylistConfirming] = useState(false);
   const playlistConfirmBusyRef = useRef(false);
+  const [isPlaylistConfirmClosing, setIsPlaylistConfirmClosing] = useState(false);
+  type PlaylistConfirmNavigationEntry = { key: string; index: number; url?: string | null; sameDocument: boolean };
+  type PlaylistConfirmNavigation = {
+    currentEntry: PlaylistConfirmNavigationEntry | null;
+    entries: () => PlaylistConfirmNavigationEntry[];
+    traverseTo: (key: string) => { committed: Promise<unknown>; finished: Promise<unknown> };
+  };
+  const getPlaylistConfirmNavigation = () =>
+    (window as unknown as { navigation?: PlaylistConfirmNavigation }).navigation;
   type PlaylistConfirmHistoryOwner = {
     token: string;
     returnToken: string;
     url: string;
     action: PlaylistConfirmAction;
+    returnEntryKey?: string;
+    slotEntryKey?: string;
+  };
+  type PlaylistConfirmPendingClose = {
+    owner: PlaylistConfirmHistoryOwner;
+    acknowledged: boolean;
+    settled: boolean;
+    finish: (confirmed: boolean) => void;
   };
   const playlistConfirmHistoryRef = useRef<PlaylistConfirmHistoryOwner | null>(null);
   const playlistConfirmRetiredRef = useRef<PlaylistConfirmHistoryOwner | null>(null);
+  const playlistConfirmClosingRef = useRef<PlaylistConfirmPendingClose | null>(null);
   const [bulkShareModalOpen, setBulkShareModalOpen] = useState(false);
   const [libraryShareBusy, setLibraryShareBusy] = useState(false);
   const libraryShareBusyRef = useRef(false);
@@ -2358,7 +2376,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
 
   const handleDeletePlaylist = async (playlist: Playlist, fromEditor = false) => {
-    if (!user || !playlist.id || (playlist as any).isFallback || folderEditorBusyRef.current || playlistConfirmBusyRef.current) return;
+    if (!user || !playlist.id || (playlist as any).isFallback || folderEditorBusyRef.current || playlistConfirmBusyRef.current || playlistConfirmClosingRef.current) return;
 
     const isNormal = playlist.type === 'normal';
     const currentList = isNormal ? actualNormalPlaylists : actualSharedPlaylists;
@@ -2603,7 +2621,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [libraryViewMode, user?.uid]);
 
   const handleRemoveFromPlaylist = async (item: PlaylistItem) => {
-    if (!user || !activePlaylistId || playlistConfirmBusyRef.current) return;
+    if (!user || !activePlaylistId || playlistConfirmBusyRef.current || playlistConfirmClosingRef.current) return;
     
     const isShared = item.sourceType === 'shared_track';
     const msg = isShared 
@@ -6264,7 +6282,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
 
   const handleBulkDeleteSelected = () => {
-    if (!user || selectedTrackCount === 0 || playlistConfirmBusyRef.current) return;
+    if (!user || selectedTrackCount === 0 || playlistConfirmBusyRef.current || playlistConfirmClosingRef.current) return;
 
     const hasWorkspace = selectedTrackList.some((selection) => selection.context === 'workspace');
     const title = hasWorkspace ? '선택한 곡을 휴지통으로 이동' : '선택한 곡을 리스트에서 삭제';
@@ -6439,7 +6457,64 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
   const dismissPlaylistConfirmAction = (force = false) => {
     if (!force && playlistConfirmBusyRef.current) return;
+    const pending = playlistConfirmClosingRef.current;
+    if (pending) {
+      // Explicit Cancel/X/Escape can abandon a missing acknowledgement.
+      // Do not issue another traversal; preserve the conservative fallback.
+      if (!force) pending.finish(false);
+      return;
+    }
     const owner = playlistConfirmHistoryRef.current;
+    const navigation = getPlaylistConfirmNavigation();
+    const entry = navigation?.currentEntry;
+    let canReturn = false;
+    try {
+      canReturn = !!(owner?.returnEntryKey && owner.slotEntryKey && entry
+        && entry.key === owner.slotEntryKey && window.location.href === owner.url
+        && window.history.state?.soridrawPlaylistConfirmToken === owner.token
+        && typeof navigation?.traverseTo === 'function'
+        && navigation.entries().some(item => item.key === owner.returnEntryKey
+          && item.sameDocument && item.index === entry.index - 1 && item.url === owner.url));
+    } catch {}
+    if (owner && navigation && canReturn && owner.returnEntryKey) {
+      // Only traverse to the exact adjacent same-document entry we created.
+      // A Promise alone is not proof that popstate has been delivered.
+      const close: PlaylistConfirmPendingClose = {
+        owner, acknowledged: false, settled: false,
+        finish: (confirmed) => {
+          if (playlistConfirmClosingRef.current !== close) return;
+          playlistConfirmClosingRef.current = null;
+          setIsPlaylistConfirmClosing(false);
+          if (!confirmed && window.location.href === owner.url) {
+            // A late pop may still arrive. Retain only this lifecycle, and
+            // keep a reused/returned slot ambiguous until its actual pop.
+            if (playlistConfirmHistoryRef.current?.token === owner.token) retirePlaylistConfirmOwner(owner);
+            else if (!playlistConfirmHistoryRef.current) playlistConfirmRetiredRef.current = owner;
+          } else if (playlistConfirmHistoryRef.current?.token === owner.token) {
+            playlistConfirmHistoryRef.current = null;
+          }
+          setPlaylistConfirmAction(current => current === owner.action ? null : current);
+        }
+      };
+      playlistConfirmClosingRef.current = close;
+      setIsPlaylistConfirmClosing(true);
+      try {
+        const traversal = navigation.traverseTo(owner.returnEntryKey);
+        void Promise.allSettled([traversal.committed, traversal.finished]).then(results => {
+          if (playlistConfirmClosingRef.current !== close) return;
+          close.settled = true;
+          if (close.acknowledged) {
+            close.finish(navigation.currentEntry?.key === owner.returnEntryKey);
+          } else if (results.some(result => result.status === 'rejected')) {
+            close.finish(false);
+          }
+          // On success, wait for the exact pop; on missing pop, the user
+          // retains explicit Cancel/X/Escape. Never release on a timer.
+        });
+      } catch { close.finish(false); }
+      return;
+    }
+    // Older browsers or non-owned entries retain the safe classic fallback.
     if (owner) retirePlaylistConfirmOwner(owner);
     setPlaylistConfirmAction(null);
   };
@@ -6474,7 +6549,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     // gets a fresh token even when it occupies the same physical slot.
     const token = reusable?.action === action ? reusable.token
       : `library-confirm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    let returnToken = reusable?.returnToken ?? token;
+    const navigation = getPlaylistConfirmNavigation();
+    const currentEntryKey = navigation?.currentEntry?.key;
+    const retiredReturn = !reusable && retired?.url === url
+      && (state.soridrawPlaylistConfirmReturnToken === retired.returnToken
+        || (!!retired.returnEntryKey && currentEntryKey === retired.returnEntryKey)) ? retired : null;
+    let returnToken = reusable?.returnToken ?? retiredReturn?.returnToken ?? token;
+    let returnEntryKey = reusable?.returnEntryKey ?? currentEntryKey;
     let armed = false;
 
     const withoutConfirmMarkers = (value: any) => {
@@ -6493,7 +6574,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       try { window.history.replaceState(rest, '', url); } catch {}
     };
     const installOwner = () => {
-      playlistConfirmHistoryRef.current = { token, returnToken, url, action };
+      playlistConfirmHistoryRef.current = { token, returnToken, url, action, returnEntryKey,
+        slotEntryKey: navigation?.currentEntry?.key };
       playlistConfirmRetiredRef.current = null;
       armed = true;
     };
@@ -6527,6 +6609,17 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           && current?.soridrawPlaylistConfirmReturnToken === returnToken
           && current?.soridrawPlaylistConfirmToken !== token) {
         event.stopImmediatePropagation();
+        const pending = playlistConfirmClosingRef.current;
+        if (pending?.owner.token === token
+            && navigation?.currentEntry?.key === pending.owner.returnEntryKey) {
+          removeReturnMarker(returnToken);
+          playlistConfirmHistoryRef.current = null;
+          playlistConfirmRetiredRef.current = null;
+          armed = false;
+          pending.acknowledged = true;
+          if (pending.settled) pending.finish(true);
+          return;
+        }
         if (returnToken !== token || playlistConfirmBusyRef.current) {
           // A reused physical slot can receive an old traversal. Classic
           // History exposes no request identity: conservatively consume this
@@ -6535,6 +6628,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           const previousReturn = returnToken;
           const base = withoutConfirmMarkers(current);
           try {
+            returnEntryKey = navigation?.currentEntry?.key;
             window.history.replaceState({ ...base, soridrawPlaylistConfirmReturnToken: token }, '', url);
             window.history.pushState({ ...base, soridrawPlaylistConfirmToken: token }, '', url);
             returnToken = token;
@@ -6624,8 +6718,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
 
     const handleEsc = (e: KeyboardEvent) => {
-      if (playlistConfirmHistoryRef.current?.token
-        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token) return;
+      if (playlistConfirmClosingRef.current || (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         closeModal();
@@ -9609,9 +9703,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               <div className="space-y-3">
                 <button
                   type="button"
-                  disabled={isPlaylistConfirming}
+                  disabled={isPlaylistConfirming || isPlaylistConfirmClosing}
                   onClick={async () => {
-                    if (!playlistConfirmAction || playlistConfirmBusyRef.current) return;
+                    if (!playlistConfirmAction || playlistConfirmBusyRef.current || playlistConfirmClosingRef.current) return;
                     playlistConfirmBusyRef.current = true;
                     setIsPlaylistConfirming(true);
                     try {

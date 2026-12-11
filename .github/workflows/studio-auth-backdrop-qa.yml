@@ -1,4 +1,4 @@
-name: APP414 actual guest login Whale Edge compositor diagnostic
+name: APP414 real browser login raster isolation A/B
 on:
   push:
     branches: [qa/studio-auth-backdrop-20261211]
@@ -124,41 +124,71 @@ jobs:
               await close.click();await overlay.waitFor({state:'detached',timeout:3000});
               const login=page.locator('button[aria-label="로그인"]:visible').or(page.getByRole('button',{name:'Login',exact:true})).first();
               await login.waitFor({state:'visible',timeout:10000});
+              // CSS intervention only in the disposable page. No artifact mutation.
+              const variants={
+                base:'',
+                panel:'div.fixed.inset-0:has(> div[aria-hidden="true"].backdrop-blur-md) > div.relative {will-change:transform,opacity}',
+                backdrop:'div.fixed.inset-0 > div[aria-hidden="true"].backdrop-blur-md {will-change:backdrop-filter}',
+                noBlur:'div.fixed.inset-0 > div[aria-hidden="true"].backdrop-blur-md {backdrop-filter:none!important}'
+              };
+              const order=['base','panel','backdrop','noBlur','panel','noBlur','base','backdrop','backdrop','base','noBlur','panel','noBlur','backdrop','panel','base'];
               await page.evaluate(()=>{
-                window.qaFrames=[];window.qaLoaf=[];
-                if(PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')){
-                  new PerformanceObserver(list=>window.qaLoaf.push(...list.getEntries().map(e=>({start:e.startTime,duration:e.duration,blocking:e.blockingDuration})))).observe({type:'long-animation-frame',buffered:false});
-                }
-                window.qaArm=()=>{
-                  const times=[];const begin=performance.now();
-                  const loop=t=>{times.push(t);if(t-begin<400)requestAnimationFrame(loop);else window.qaFrames.push(times)};
-                  requestAnimationFrame(loop);
+                window.qaFrames={};
+                const style=document.createElement('style');style.id='studio-qa-intervention';document.head.append(style);
+                window.qaArm=id=>{
+                  const capture=e=>{
+                    performance.mark('qa-open-'+id);
+                    const begin=performance.now(),times=[];
+                    const loop=t=>{times.push(t);if(t-begin<320)requestAnimationFrame(loop);else window.qaFrames[id]=times};
+                    requestAnimationFrame(loop);
+                  };
+                  document.addEventListener('pointerdown',capture,{once:true,capture:true});
                 };
               });
               const endTrace=new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve));
               await cdp.send('Tracing.start',{categories:'devtools.timeline,blink.user_timing,cc,disabled-by-default-devtools.timeline.frame',transferMode:'ReturnAsStream'});
-              for(let i=0;i<3;i++){
-                await page.evaluate(i=>{performance.mark('qa-open-'+i);window.qaArm()},i);
-                await login.click();await close.waitFor({state:'visible'});
-                await page.waitForTimeout(450);
+              const styles=[];
+              for(let i=0;i<order.length;i++){
+                const variant=order[i];
+                await page.evaluate(css=>document.getElementById('studio-qa-intervention').textContent=css,variants[variant]);
+                const box=await login.boundingBox();assert.ok(box);
+                await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+                await page.waitForTimeout(150);
+                await page.evaluate(i=>window.qaArm(i),i);
+                await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+                await close.waitFor({state:'visible'});
+                await page.waitForTimeout(370);
                 await page.evaluate(i=>performance.mark('qa-open-end-'+i),i);
+                const style=await overlay.evaluate(el=>{const b=el.querySelector(':scope > div[aria-hidden="true"]'),p=el.querySelector(':scope > div.relative');const bs=getComputedStyle(b),ps=getComputedStyle(p);return {filter:bs.backdropFilter,backdropWillChange:bs.willChange,panelWillChange:ps.willChange,opacity:ps.opacity,transform:ps.transform}});
+                assert.equal(style.opacity,'1');
+                assert.equal(style.filter==='none',variant==='noBlur');
+                if(variant==='panel')assert.ok(style.panelWillChange.includes('transform'));
+                if(variant==='backdrop')assert.ok(style.backdropWillChange.includes('backdrop-filter'));
+                styles.push(style);
                 await close.click();await overlay.waitFor({state:'detached',timeout:3000});
-                await page.waitForTimeout(200);
+                await page.waitForTimeout(150);
               }
               await cdp.send('Tracing.end');
               const traceDone=await endTrace;
               let trace='';for(;;){const p=await cdp.send('IO.read',{handle:traceDone.stream});trace+=p.base64Encoded?Buffer.from(p.data,'base64').toString('utf8'):p.data;if(p.eof)break}await cdp.send('IO.close',{handle:traceDone.stream});
               const events=JSON.parse(trace).traceEvents;
-              const marks=events.filter(e=>/^qa-open-(?:end-)?[0-2]$/.test(e.name));
-              const kinds=['Layout','UpdateLayoutTree','Paint','RasterTask','CompositeLayers','Commit','DrawFrame','ActivateLayerTree'];
-              const summarize=(begin,end)=>Object.fromEntries(kinds.map(name=>{const a=events.filter(e=>e.name===name&&e.ts>=begin&&e.ts<=end);return [name,{count:a.length,totalMs:Math.round(a.reduce((s,e)=>s+(e.ph==='X'?(e.dur||0):0),0)/10)/100}]}));
-              const windows=Array.from({length:3},(_,i)=>{const a=marks.find(e=>e.name==='qa-open-'+i),b=marks.find(e=>e.name==='qa-open-end-'+i);return a&&b?summarize(a.ts,b.ts):null});
-              const frames=await page.evaluate(()=>({frames:window.qaFrames.map(a=>{const gaps=a.slice(1).map((t,i)=>t-a[i]);return {count:gaps.length,maxMs:Math.max(...gaps),over34:gaps.filter(v=>v>34).length}}),loaf:window.qaLoaf}));
-              const row={channel,version:browser.version(),viewport:'1296x1200',served,blocked,frames,traceWindows:windows,pageErrorCount:errors.length};
+              const marks=events.filter(e=>/^qa-open-(?:end-)?\d+$/.test(e.name));
+              const kinds=['Layout','UpdateLayoutTree','Paint','RasterTask','Commit','DrawFrame'];
+              const frameTimes=await page.evaluate(()=>window.qaFrames);
+              const rows=order.map((variant,i)=>{
+                const a=marks.find(e=>e.name==='qa-open-'+i),b=marks.find(e=>e.name==='qa-open-end-'+i);
+                assert.ok(a&&b&&frameTimes[i]?.length>2,'missing trace or pointer-aligned frame sample');
+                const gaps=frameTimes[i].slice(1).map((t,j)=>t-frameTimes[i][j]);
+                const first180=gaps.filter((_,j)=>frameTimes[i][j]-frameTimes[i][0]<180);
+                const first=Object.fromEntries(kinds.map(name=>{const list=events.filter(e=>e.name===name&&e.ts>=a.ts&&e.ts<=a.ts+220000);return [name,{count:list.length,totalMs:Math.round(list.reduce((s,e)=>s+(e.ph==='X'?(e.dur||0):0),0)/10)/100}]}));
+                return {variant,sample:i,first180Count:first180.length,first180MaxMs:Math.max(...first180),over34:gaps.filter(v=>v>34).length,maxMs:Math.max(...gaps),first220:first,style:styles[i]};
+              });
+              const row={channel,version:browser.version(),viewport:'1296x1200',served,blocked,rows,pageErrorCount:errors.length};
+              assert.deepEqual(errors,[]);
               result.push(row);console.log(JSON.stringify(row));
               await context.close();
             }finally{await browser.close();if(child.exitCode===null)try{execFileSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{stdio:'ignore'})}catch{}}
           }
           assert.equal(result.length,2);
-          console.log('Actual APP414 anonymous product artifact and real browser binaries, all external app requests blocked. Headed virtual runner renderer only; warm opening trace, not physical Whale/GPU/authenticated split acceptance.');
+          console.log('Actual APP414 artifact, same visual panel/backdrop promotion hints and diagnostic noBlur control. No product changes, no live network. Headed virtual renderer; no physical acceptance.');
           NODE

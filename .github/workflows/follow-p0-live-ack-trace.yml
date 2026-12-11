@@ -1,4 +1,4 @@
-name: P0 exact follow pair authority read-only
+name: P0 active follow relay source branch inspection
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,27 +10,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read exact pair intent and target profile authority only
+      - name: Inspect active owner relay and production wrapper conditions
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
-          async function get(path,missing=false){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});if(r.status===404&&missing)return null;if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json();}
-          const name='soridraw-explore-api',id='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
-          async function active(){const a=(await get('workers/scripts/'+name+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
-          await active();
-          const meta=(await get('workers/scripts/'+name+'/versions/'+id))?.result;const b=meta?.resources?.bindings?.find(x=>x.name==='PROFILE_MEDIA'&&x.type==='r2_bucket');const bucket=b?.bucket_name||b?.bucket;
-          if(!/^[a-z0-9-]{3,63}$/.test(bucket||''))throw Error('PROFILE_MEDIA_BINDING_HOLD');
-          const object=(key,missing=false)=>get('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key),missing);
-          const m=await object('internal/explore/follow-cutover-v348/active.json');const ct=m?.cutoverToken;
-          if(m?.relationMode!=='overlay348'||m?.writeMode!=='active'||typeof ct!=='string'||!ct||ct.length>128)throw Error('CUTOVER_DRIFT');
-          const actor='rcZ2GZrBndOZzT8C635eiNBjYIJ2',target='99rbjBuypFUkWELPbZ9uUDoqEna2';
-          const i=await object('internal/explore/follow-intents-v354/'+[ct,actor,target].map(encodeURIComponent).join('/')+'.json',true);
-          const p=await object('internal/explore/shared-profile-v113/'+encodeURIComponent(target)+'.json',true);
-          const v=p?.followSync354;
-          console.log('PAIR_INTENT_CLASS',JSON.stringify({present:!!i,identityMatches:!!i&&i.token===ct&&i.actor===actor&&i.target===target,settled:i?.settled===true,revisionValid:Number.isSafeInteger(i?.revision)&&i.revision>=0,expectedRevisionValid:Number.isSafeInteger(i?.expectedRevision)&&i.expectedRevision>=0,operationIdPresent:typeof i?.id==='string'&&i.id.length>0,following:i?.following===true?'FOLLOWING':i?.following===false?'NOT_FOLLOWING':'UNKNOWN'}));
-          console.log('TARGET_PROJECTION_CLASS',JSON.stringify({present:!!p,uidMatches:p?.body?.data?.profile?.uid===target,revisionValid:Number.isSafeInteger(p?.revision)&&p.revision>0,tokenMatches:v?.token===ct,exact:v?.exact===true,pendingMapValid:!!v?.pending&&typeof v.pending==='object'&&!Array.isArray(v.pending),pendingEmpty:!!v?.pending&&Object.keys(v.pending).length===0}));
-          await active();console.log('READ_ONLY_COMPLETE; 3 exact R2 GET including manifest key lookup; no D1, raw record, secret, historical event attribution or mutation');
+          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
+          for(const [name,id] of [['soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32'],['soridraw-owner-follow-preview-candidate','c71d7c12-ace4-4405-ab1a-d8c651c90559']]){
+            async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
+            await active();const b=await get('workers/'+name+'/versions/'+id+'?include=modules');if(!Array.isArray(b?.modules))throw Error('MODULES_HOLD');
+            for(const m of b.modules){
+              const code=Buffer.from(m.content_base64||'','base64').toString('utf8'),lines=code.split('\n');
+              let ranges=[];
+              if(name==='soridraw-explore-api'&&m.name==='production-follow-797.mjs')ranges=[[0,Math.min(lines.length,120)]];
+              if(name.includes('owner-follow')&&/\.(m?js|ts)$/.test(m.name)){
+                for(let i=0;i<lines.length;i++)if(/SORIDRAW_PUBLIC_FOLLOW_SCOPE_669|SORIDRAW_OWNER_FOLLOW_SOURCE_BOUNDARY_653|publishPublicFollow|deliverOwnerFollow|handleOwnerFollowReplay|sourceEnvironment|sourceOrigin|publicFollow.*669|OWNER_FOLLOW_CANONICAL_REPLAY_600/.test(lines[i]))ranges.push([Math.max(0,i-5),Math.min(lines.length,i+9)]);
+              }
+              const indices=new Set();for(const [a,z] of ranges)for(let i=a;i<z;i++)indices.add(i);
+              if(indices.size>0){console.log('MODULE',m.name,'LINES',lines.length);for(const i of [...indices].sort((a,b)=>a-b).slice(0,220)){
+                let s=lines[i];if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['"][^'"]{12,}/i.test(s))s='[literal redacted]';s=s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]');if(s.length>500)s='[long line omitted]';console.log('RELAY_SRC',m.name,i+1,s);
+              }}
+            }await active();
+          }console.log('READ_ONLY_COMPLETE; active source slices only; no operational changes');
           JS

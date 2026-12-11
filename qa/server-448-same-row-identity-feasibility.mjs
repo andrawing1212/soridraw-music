@@ -32,10 +32,26 @@ async function applyChunk448(plan,rows,now,port){
  const outcome=await port.updateBatch(rows.map(row=>binds448(plan,row,now)));
  if(!Array.isArray(outcome)||outcome.length!==rows.length)fail('BATCH_RESULT_UNKNOWN_HOLD');
  const applied=[],replayed=[],held=[];
+ const missing=[];
+ for(let i=0;i<rows.length;i++){
+  if(outcome[i]===null||outcome[i]===undefined)missing.push(rows[i].trackId);
+  else if(!exactReceipt448(plan,rows[i],outcome[i]))fail('RETURNING_DRIFT_HOLD');
+ }
+ let receipts=null;
+ if(missing.length&&typeof port.readMany==='function'){
+  const requested=new Set(missing);
+  const found=await port.readMany(Object.freeze([...missing]));
+  if(!Array.isArray(found)||found.length>missing.length)fail('RECEIPT_BATCH_SHAPE_HOLD');
+  receipts=new Map();
+  for(const value of found){
+   if(!requested.has(value?.track_id)||receipts.has(value.track_id))fail('RECEIPT_BATCH_IDENTITY_HOLD');
+   receipts.set(value.track_id,value);
+  }
+ }
  for(let i=0;i<rows.length;i++){
   const row=rows[i],result=outcome[i];
-  if(result){if(!exactReceipt448(plan,row,result))fail('RETURNING_DRIFT_HOLD');applied.push(row.trackId);continue;}
-  const current=await port.read(row.trackId);
+  if(result!==null&&result!==undefined){applied.push(row.trackId);continue;}
+  const current=receipts?receipts.get(row.trackId):await port.read(row.trackId);
   if(exactReceipt448(plan,row,current))replayed.push(row.trackId);else held.push(row.trackId);
  }
  return {applied,replayed,held};

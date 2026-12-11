@@ -1,0 +1,86 @@
+name: Studio split exact engine Edge Chrome diagnostic
+on:
+  push:
+    branches: [qa/studio-split-browser-trace-20261211]
+    paths: ['.github/workflows/studio-split-browser-trace.yml']
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1afb435aefc5af90d4bd343736089675ead698f6
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact split engine and isolated browser diagnostic
+        run: |
+          test "$(git rev-parse HEAD)" = 1afb435aefc5af90d4bd343736089675ead698f6
+          test "$(git hash-object src/components/studio/LiteStudioSplitWorkspace.tsx)" = c2c4431f551f1bfca6a9b1d9bccd87518727b660
+          test "$(git hash-object src/components/studio/splitPerfDiagnostics.ts)" = 49282b29ba6b193fe0db9cc31f8518f56bc32ab1
+          npm ci --no-audit --no-fund
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import {build} from 'esbuild';
+          import {chromium} from 'playwright';
+          fs.writeFileSync('.studio-split-qa.tsx', [
+            "import React from 'react';import {createRoot} from 'react-dom/client';",
+            "import './src/components/studio/studioLayout.css';",
+            "import LiteStudioSplitWorkspace from './src/components/studio/LiteStudioSplitWorkspace';",
+            "import {setSplitPerfDiagnosticsEnabled,SPLIT_PERF_MANUAL_DRAG_ARM_EVENT,getLastSplitPerfResult} from './src/components/studio/splitPerfDiagnostics';",
+            "document.documentElement.dataset.soridrawTheme='studio-black';",
+            "window.arm=()=>{setSplitPerfDiagnosticsEnabled(true);window.dispatchEvent(new CustomEvent(SPLIT_PERF_MANUAL_DRAG_ARM_EVENT,{detail:{armed:true,workspace:'music-note'}}));};window.result=getLastSplitPerfResult;",
+            "const cards=(count)=>Array.from({length:count},(_,i)=><article key={i} className='qa-card'><h3>Music Note {i}</h3><p>Song title and lyrics</p><button>Play</button><button>Save</button></article>);",
+            "createRoot(document.getElementById('root')).render(<LiteStudioSplitWorkspace workspaceView='music-note' runtimeProfile='library-590' v2DragPerfMode='pure-pane-hybrid'><section className='qa-grid'>{cards(24)}</section><section className='qa-grid'>{cards(120)}</section></LiteStudioSplitWorkspace>);"
+          ].join('\n'));
+          await build({entryPoints:['.studio-split-qa.tsx'],bundle:true,platform:'browser',jsx:'automatic',outfile:'.studio-split-qa.js'});
+          const css=fs.readFileSync('.studio-split-qa.css','utf8');
+          const js=fs.readFileSync('.studio-split-qa.js','utf8');
+          const html='<html><head><meta charset="utf-8"><style>'+css+'</style><style>body{margin:0;color:white;font:14px Arial}*{box-sizing:border-box}.qa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;padding:8px}.qa-card{min-width:0;height:112px;overflow:hidden;background:#29292a;border-radius:12px;padding:8px;box-shadow:0 1px 8px #0005}.qa-card h3,.qa-card p{margin:0 0 8px}.qa-card button{margin-right:5px}</style></head><body><div id="root"></div></body></html>';
+          const results=[];
+          for(const channel of ['msedge','chrome']){
+            const browser=await chromium.launch({channel,headless:true});
+            try{
+              for(let i=0;i<3;i++){
+                const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});
+                const errors=[];page.on('pageerror',e=>errors.push(e.message));
+                await page.route('**/*',route=>route.request().url()==='https://studio-qa.invalid/'?route.fulfill({body:html,contentType:'text/html'}):route.abort());
+                await page.goto('https://studio-qa.invalid/');
+                await page.addScriptTag({content:js});
+                const splitter=page.locator('button.soridraw-lite-studio-splitter');
+                await splitter.waitFor({state:'visible'});
+                await page.waitForTimeout(500);
+                const box=await splitter.boundingBox();
+                const layout=await page.locator('.soridraw-lite-studio-split-workspace').boundingBox();
+                assert.ok(box&&layout&&layout.width>1000);
+                const x=box.x+box.width/2,y=Math.min(box.y+box.height/2,850);
+                const lo=layout.x+layout.width*.32,hi=layout.x+layout.width*.68;
+                await page.evaluate(()=>window.arm());
+                await page.mouse.move(x,y);await page.mouse.down();
+                for(let k=0;k<3;k++){
+                  await page.mouse.move(lo,y,{steps:30});
+                  await page.mouse.move(hi,y,{steps:30});
+                }
+                await page.mouse.move(x,y,{steps:20});await page.mouse.up();
+                await page.waitForTimeout(400);
+                const result=await page.evaluate(()=>window.result());
+                assert.ok(result&&result.pointerEventCount>0&&result.applyCount>0,'actual split diagnostic missing');
+                assert.deepEqual(errors,[]);
+                results.push({channel,version:browser.version(),sample:i+1,result});
+                console.log(JSON.stringify(results.at(-1)));
+                await page.close();
+              }
+            }finally{await browser.close()}
+          }
+          assert.equal(results.length,6);
+          console.log('Diagnostic only: actual Edge/Chrome headless with exact Lite engine and CSS, synthetic cards; no real account content, GPU or physical FPS acceptance claim.');
+          NODE

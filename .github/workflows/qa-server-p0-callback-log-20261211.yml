@@ -1,4 +1,4 @@
-name: P0 exact 448 callback identity fence isolated
+name: P0 exact 448 singleflight and lost ACK recovery isolated
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -34,17 +34,18 @@ jobs:
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-fence.mjs)" = 4901ad52e6c87ead3557cec1d45953c22ed51fc2
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-composition.mjs)" = c380cb0a1ef2a7fba3529ea34bb3f2dee53c1ddc
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-callback-identity-fence.mjs)" = d99cdfa7cc5942d9a4779e6bdac8a8c307fb1dfc
+          test "$(git -C qa-source rev-parse HEAD:qa/server-448-serialized-retry-composition.mjs)" = 64f870366c83cf0a63b37488952be16eddf28f82
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-serialized-retry.mjs)" = 0095e2cf426e55b1802679f524b7a78b6074e4bc
           test "$(git -C archived rev-parse HEAD)" = 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
           test "$(git -C archived rev-parse HEAD:server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
           umask 077
           set +e
-          node --experimental-strip-types qa-source/qa/verify-server-448-callback-identity-fence.mjs archived >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
+          node --experimental-strip-types qa-source/qa/verify-server-448-serialized-retry.mjs archived >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
           result=$?
           set -e
-          grep -E '^(RETRY_FENCE_COMPOSITION|EXACT_RETRY_FENCE_PASS|CHANGED_ROWS_HOLD_AND_EXACT_RECOVERY_PASS|EMPTY_RETRY_CHECKPOINT_PRESERVED_PASS|LEGACY_AMBIGUOUS_CHECKPOINT_HOLD_PASS|FIRST_EMPTY_NO_CALLBACK_PASS|OWNER_CHANGE_HOLD_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
+          grep -E '^(SERIALIZED_RETRY_COMPOSITION|SINGLEFLIGHT_AND_NEWER_CANONICAL_PRESERVED_PASS|EMPTY_DRIFT_NO_STALE_APPLY_PASS|PRE_IDENTITY_FAILURE_RETRY_PASS|LOST_ACK_DUPLICATE_RECOVERY_PASS|DISTINCT_STORAGE_NOT_GLOBAL_LOCK_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
           if [ "$result" -ne 0 ]; then
-            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-448-callback-identity-fence|server-448-callback-identity-composition|server-448-callback-identity-fence)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
+            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-448-serialized-retry|server-448-serialized-retry-composition|server-448-callback-identity-composition|server-448-callback-identity-fence)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
           fi
           rm -f "$RUNNER_TEMP/fence.log" "$RUNNER_TEMP/fence.err"
           exit "$result"

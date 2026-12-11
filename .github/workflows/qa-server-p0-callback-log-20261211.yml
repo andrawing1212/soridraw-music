@@ -1,4 +1,4 @@
-name: P0 exact active track stats literal writer boundary
+name: P0 exact active writer gate and clock boundary
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Exact active version source-only writer inventory
+      - name: Exact active version source-only gate classification
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -29,22 +29,26 @@ jobs:
            await active();
            const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];if(mods.length!==t.count)throw Error('MODULE_COUNT_HOLD');
            const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');if(sha(core)!==t.hash)throw Error('CORE_HOLD');
-           let modulesScanned=0;const sites=[];
-           for(const m of mods){
-            if(!/\.m?js$/.test(m.name))continue;
-            if(!m.content_base64)throw Error('MODULE_BODY_HOLD');
-            const s=Buffer.from(m.content_base64,'base64').toString('utf8');modulesScanned++;
-            const decl=[...s.matchAll(/(?:^|\n)[ \t]*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)];
-            const matches=[...s.matchAll(/\b(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+["'\x60]?(?:main\.)?track_stats\b/gi)];
-            if(matches.length>100)throw Error('WRITER_SCOPE_HOLD');
-            for(const hit of matches){
-              const offset=hit.index,fn=decl.filter(x=>x.index<offset).at(-1);
-              const segment=s.slice(offset,offset+900);
-              sites.push({module:m.name,nearestFunction:fn?.[1]??null,line:s.slice(0,offset).split('\n').length,operation:hit[1].toUpperCase(),likeCountMention:/\blike_count\b/i.test(segment),clockMention:/\bupdated_at\b/i.test(segment),expectedVersionPredicate:/\bWHERE\b[\s\S]{0,350}\bupdated_at\s*=\s*\?/i.test(segment)});
-            }
+           const src=core.toString('utf8');
+           const names=['adjustExploreLikeCounterDeltaCore174','adjustExploreLikeCounterDelta','handlePublicationR2CoreLegacy016','refreshLikeCount','processExploreLikeAggregateWave035','processExploreLikeUserQueueWave075','refreshCommentCount','applyPublicLikeCountPlan448','handleLikeD1Core','processExploreLikeBatches035Core056','assertLegacyLikeWriterOpen163','handlePublicationR2Core','releaseDueCommonPublicLikeWindow448','releaseDuePublicLikeWindow416','savePublicLikeCheckpoint416'];
+           const decl=[...src.matchAll(/(?:^|\n)[ \t]*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)];
+           const line=i=>src.slice(0,i).split('\n').length;
+           function summarize(name){
+             const defs=decl.filter(d=>d[1]===name);
+             if(defs.length!==1)return {name,definitions:defs.length};
+             const d=defs[0],start=d.index+(d[0].startsWith('\n')?1:0),end=src.indexOf('\n}',start);
+             if(end<start||end-start>65000)return {name,definitions:1,boundary:'HOLD'};
+             const fn=src.slice(start,end+2);
+             const calls=[...src.matchAll(new RegExp('\\b'+name+'\\s*\\(','g'))].filter(m=>m.index<start||m.index>=start+d[0].length+1);
+             const refs=calls.slice(0,24).map(m=>({line:line(m.index),nearestFunction:decl.filter(a=>a.index<m.index).at(-1)?.[1]??null}));
+             const mutations=[...fn.matchAll(/\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+track_stats\b/gi)].length;
+             return {name,definitions:1,lines:[line(start),line(end)],mutations,refs,refCount:calls.length,
+               guards:{legacy163:/\bassertLegacyLikeWriterOpen163\s*\(/.test(fn),cutover174:/explore_like_cutover_control_174/.test(fn),phaseOpen:/phase\s*=\s*['"]open['"]/.test(fn),phaseFrozen:/phase\s*=\s*['"]frozen['"]/.test(fn),missingTableFallback:/isMissingLikeCutoverControl174/.test(fn),usesChanges:/changes\(\)\s*=\s*1/.test(fn),private416:/STAGE416_SHARED_D1_INTAKE_ACTIVE/.test(fn),usesBatch:/\.batch\s*\(/.test(fn),usesSharedAlarm:/runAggregate194|finalizeAggregate195/.test(fn),checkpointSaveCalls:(fn.match(/\bsavePublicLikeCheckpoint416\s*\(/g)||[]).length},
+               sql:{likeAssignment:/\blike_count\s*=/i.test(fn),commentAssignment:/\bcomment_count\s*=/i.test(fn),clockAssignment:/\bupdated_at\s*=/i.test(fn),clockExcluded:/\bupdated_at\s*=\s*excluded\.updated_at/i.test(fn),clockMonotonic:/\bupdated_at\s*=\s*MAX\s*\(\s*COALESCE\s*\(\s*track_stats\.updated_at/i.test(fn),clockBoundParameter:/\bupdated_at\s*=\s*\?/i.test(fn),whereClockEquality:/\bWHERE\b[\s\S]{0,350}\bupdated_at\s*=\s*\?/i.test(fn)}};
            }
+           const summary=names.map(summarize);
            await active();
-           console.log('ACTIVE_TRACK_STATS_LITERAL_WRITER_INVENTORY',JSON.stringify({worker:t.name,version:t.id,modulesScanned,siteCount:sites.length,sites}));
+           console.log('ACTIVE_WRITER_GATE_SOURCE_BOUNDARY',JSON.stringify({worker:t.name,version:t.id,summary}));
           }
-          console.log('SOURCE_ONLY_SCOPE: literal SQL lexical inventory and nearest function labels, not exhaustive dynamic SQL or runtime reachability; no D1 query, business request, raw source export or mutation');
+          console.log('SOURCE_ONLY_SCOPE: pinned active function boundaries and lexical predicates/call references; not executed routes, D1 control phase, exhaustive call graph, billing or runtime writer exclusion; no business query, raw source export or mutation');
           JS

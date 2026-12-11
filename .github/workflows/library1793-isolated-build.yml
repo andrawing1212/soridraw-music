@@ -12,15 +12,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 1414e4d76a6c542ed35ec008e6372464664ba1f1
+          ref: 4cc627b9b010c9d47468c93e2996ecb217657377
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Pin exact product source
         run: |
-          test "$(git rev-parse HEAD)" = 1414e4d76a6c542ed35ec008e6372464664ba1f1
-          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = ceab5e5a4649def313d7a3a79020a30cbdbb474d
+          test "$(git rev-parse HEAD)" = 4cc627b9b010c9d47468c93e2996ecb217657377
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = 7ffaee4aedd7ac9596992675aee517f6c474dd43
       - run: npm ci --no-audit --no-fund
       - name: TypeScript
         run: npm run lint
@@ -41,7 +41,7 @@ jobs:
           function between(a,b){const i=source.indexOf(a),j=source.indexOf(b,i);assert(i>=0&&j>i);return source.slice(i,j);}
           const refs=between('  interface PlaylistConfirmAction {','  const [bulkShareModalOpen');
           const hooks=between('  // Share one body scroll lock','\n  useEffect(() => {\n    if (!multiSelectMode || isModalOpen || playlistConfirmAction) return;');
-          const guardStart=source.indexOf('if (window.history.state?.soridrawPlaylistConfirmReturnToken');
+          const guardStart=source.indexOf('if (getClosedPlaylistConfirmTraversal() || (window.history.state?.soridrawPlaylistConfirmReturnToken');
           const guardEnd=source.indexOf(' return;',guardStart)+8;
           assert(guardStart>=0&&guardEnd>guardStart);
           const guard=source.slice(guardStart,guardEnd);
@@ -54,7 +54,7 @@ jobs:
             refs.replace('useState<PlaylistConfirmAction | null>(null)',"useState<PlaylistConfirmAction | null>(()=>location.search.includes('initial=1')?action('initial'):null)"),
             "useEffect(()=>{const f=()=>{"+guard+" background.current++;};window.addEventListener('popstate',f,true);return()=>window.removeEventListener('popstate',f,true);},[]);",
             hooks,
-            "useLayoutEffect(()=>{window.qa={open:(name)=>flushSync(()=>{if(!playlistConfirmBusyRef.current&&!playlistConfirmClosingRef.current)setPlaylistConfirmAction(action(name));}),close:()=>flushSync(()=>dismissPlaylistConfirmAction()),busy:(v)=>{playlistConfirmBusyRef.current=v;},generic:(v)=>flushSync(()=>setModalOpen(v)),go:(url)=>flushSync(()=>navigate(url)),state:()=>({dialog:playlistConfirmAction?.title??null,owner:playlistConfirmHistoryRef.current?.token??null,ret:playlistConfirmHistoryRef.current?.returnToken??null,retired:playlistConfirmRetiredRef.current?.token??null,busy:playlistConfirmBusyRef.current,closing:!!playlistConfirmClosingRef.current,background:background.current,route:loc.pathname,routerKey:loc.key,history:history.state,length:history.length,overflow:document.body.style.overflow})};});",
+            "useLayoutEffect(()=>{window.qa={open:(name)=>flushSync(()=>{if(!playlistConfirmBusyRef.current&&!playlistConfirmClosingRef.current)setPlaylistConfirmAction(action(name));}),close:()=>flushSync(()=>dismissPlaylistConfirmAction()),busy:(v)=>{playlistConfirmBusyRef.current=v;},generic:(v)=>flushSync(()=>setModalOpen(v)),go:(url)=>flushSync(()=>navigate(url)),state:()=>({dialog:playlistConfirmAction?.title??null,owner:playlistConfirmHistoryRef.current?.token??null,ret:playlistConfirmHistoryRef.current?.returnToken??null,retired:playlistConfirmRetiredRef.current?.token??null,busy:playlistConfirmBusyRef.current,closing:!!playlistConfirmClosingRef.current,closedAt:playlistConfirmClosedPairRef.current?.at??null,background:background.current,route:loc.pathname,routerKey:loc.key,history:history.state,length:history.length,overflow:document.body.style.overflow})};});",
             "return <div id='dialog'>{playlistConfirmAction?.title??''}</div>;}",
             "createRoot(document.getElementById('root')).render(<StrictMode><BrowserRouter><Harness/></BrowserRouter></StrictMode>);"
           ].join('\n');
@@ -137,7 +137,25 @@ jobs:
               assert.equal((await state(q)).route,'/library');
               pass('React StrictMode initial action effect replay preserves lifecycle');
               await q.close();
-              console.log('LIBRARY1793_EXACT_REACT_HARNESS_PASS '+passed+'/7 (not full authenticated app)');
+              for (const classic of [false,true]) {
+                const t=await fresh();
+                if(classic) await t.evaluate(()=>Object.defineProperty(window,'navigation',{value:undefined,configurable:true}));
+                await t.evaluate(()=>window.qa.go('/library'));await wait(t,()=>window.qa.state().route==='/library');
+                const original=await state(t);
+                await open(t,'forward pair');
+                await back(t);await wait(t,()=>!window.qa.state().dialog&&window.qa.state().closedAt==='return');
+                await t.evaluate(()=>history.forward());await wait(t,()=>window.qa.state().closedAt==='slot');
+                let s=await state(t);assert.equal(s.dialog,null);assert.equal(s.route,'/library');assert.equal(s.routerKey,original.routerKey);assert.equal(s.background,original.background);
+                await back(t);await wait(t,()=>window.qa.state().closedAt==='return');
+                s=await state(t);assert.equal(s.background,original.background);assert.equal(s.routerKey,original.routerKey);
+                await back(t);await wait(t,()=>window.qa.state().route==='/prior');
+                s=await state(t);assert.equal(s.closedAt,null);assert.equal(s.background,original.background+1);
+                await t.evaluate(()=>history.forward());await wait(t,()=>window.qa.state().route==='/library');
+                assert.equal((await state(t)).background,original.background+2);
+                pass((classic?'classic API fallback':'keyed navigation')+' closed pair Forward/Back preserves background; actual route Back/Forward allowed');
+                await t.close();
+              }
+              console.log('LIBRARY1793_EXACT_REACT_HARNESS_PASS '+passed+'/9 (not full authenticated app)');
             }finally{await browser.close();}
           })().catch(e=>{console.error(e);process.exitCode=1});
           NODE

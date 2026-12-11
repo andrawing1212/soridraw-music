@@ -33,7 +33,7 @@ jobs:
           section('export const resolveExploreLikeRemoteDisplayCount420 =','// A receiver\'s display-only hint')+
           section('export const readExplorePrivateLikeDisplayCount416 =','const dispatchLikeSync =')+
           section('export const setExploreTrackLike =','\n};')+'\n};';
-          const js=ts.transpileModule(body.replaceAll('export const','const'),{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
+          const js=ts.transpileModule(body.replaceAll('export const','const').replaceAll('export function','function'),{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
           assert.equal(js.diagnostics.filter(x=>x.category===ts.DiagnosticCategory.Error).length,0);
           const make=new Function('e',[
            'const Date={now:()=>e.now},auth={currentUser:{uid:"qa"}},inflightByUid=new Set();',

@@ -28,7 +28,7 @@ const a={trackId:'synthetic-a',ownerUid:'synthetic-owner'},b={trackId:'synthetic
 const windowId='11111111-1111-4111-8111-111111111111',nextId='22222222-2222-4222-8222-222222222222';
 function scenario(){
  let now=T,deadline=T,id=windowId,rows=[a,b],checkpoint=null,marker=null,signal=null,failSignal=true,cleared=0,lastCode='',callbacks=0;
- const cpKey='checkpoint';
+ const cpKey='stage416/public/release';
  const db={ref(path){return {async transaction(update){
   const isMarker=path==='publicLikeRelease416';
   if(!isMarker&&failSignal){failSignal=false;throw Error('INJECTED_SIGNAL_FAILURE')}

@@ -1,0 +1,28 @@
+name: Library 1793 exact candidate isolated build
+on:
+  push:
+    branches: [qa/library1793-busy-restore-build]
+    paths: ['.github/workflows/library1793-isolated-build.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d837b04108d78fa3ab39bfeba9219b84ca0a54bb
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Pin exact product source
+        run: |
+          test "$(git rev-parse HEAD)" = d837b04108d78fa3ab39bfeba9219b84ca0a54bb
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = ce7e161ad9f180abcc86e13c6642550f1f7da37d
+      - run: npm ci --no-audit --no-fund
+      - name: TypeScript
+        run: npm run lint
+      - name: Vite
+        run: npm run build

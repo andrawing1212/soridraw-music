@@ -1,4 +1,4 @@
-name: P0 correlated exception safe diagnostic vocabulary
+name: P0 native remote development private service comparison
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -8,16 +8,9 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
-      - name: Install previously used Wrangler version in isolated runner directory
-        run: |
-          set -eu
-          mkdir -m 700 "$RUNNER_TEMP/p0-private-route"
-          cd "$RUNNER_TEMP/p0-private-route"
-          npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
-          node -e "console.log('WRANGLER_PIN',require('wrangler/package.json').version)"
-      - name: One exact GET correlated to temporary filtered Worker log session
+      - name: One bounded native remote dev session; no deployed Worker or route
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
@@ -25,100 +18,47 @@ jobs:
           CI: 'true'
         run: |
           set -eu
-          cd "$RUNNER_TEMP/p0-private-route"
           umask 077
-          cat > wrangler.json <<'JSON'
-          {"name":"p0-local-binding-preflight","main":"local.mjs","compatibility_date":"2026-09-01","services":[{"binding":"REPLAY","service":"soridraw-explore-preview","entrypoint":"OwnerFollowReplayEntrypoint607","remote":true}]}
+          dir=$(mktemp -d)
+          cd "$dir"
+          pid=""
+          cleanup() { if [ -n "$pid" ]; then kill -INT "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; cd /; rm -rf "$dir"; }
+          trap cleanup EXIT
+          npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
+          cat >wrangler.json <<'JSON'
+          {"name":"p0-private-route-preflight-dev-only","main":"probe.mjs","compatibility_date":"2026-09-01","workers_dev":false,"preview_urls":false,"services":[{"binding":"REPLAY","service":"soridraw-explore-preview","entrypoint":"OwnerFollowReplayEntrypoint607"},{"binding":"OWNER","service":"soridraw-owner-follow-preview-candidate"}]}
           JSON
-          cat > local.mjs <<'JS'
-          const classify=(s)=>({remoteBinding:/remote.?binding|remote proxy|preview session/i.test(s),noEntrypoint:/entrypoint.*(missing|not found|does not exist|not export|no such)|no.*entrypoint/i.test(s),providerAuth:/unauthoriz|authentication|forbidden|permission|10000|10001/i.test(s),serviceMissing:/service.*(not found|not registered|unavailable)|could not find worker/i.test(s),runtimeException:/exception|internal error|1101|1102/i.test(s)});
-          export default {async fetch(request,env){
-            if(new URL(request.url).pathname==='/ready')return new Response('ready');
-            if(request.method!=='GET'||new URL(request.url).pathname!=='/p0-preflight')return new Response('',{status:404});
+          cat >probe.mjs <<'JS'
+          const classify=async(binding,kind)=>{
             try{
-              const r=await env.REPLAY.fetch(new Request('https://internal.invalid/owner-follow/replay557-internal',{method:'GET',headers:{'X-Soridraw-P0-Trace':request.headers.get('X-Soridraw-P0-Trace')||''}}));
-              const t=await r.text();let j;try{j=JSON.parse(t)}catch{}
-              return Response.json({http:r.status,result:r.status===405&&j?.ok===false?'NAMED_REPLAY_ROUTE_REACHABLE':r.status===503&&j?.status==='disabled'?'ENTRYPOINT_REACHED_DISABLED':'UNCLASSIFIED_RESPONSE',reasonFlags:classify(t.slice(0,8192))});
-            }catch(e){return Response.json({result:'TRANSPORT_EXCEPTION',reasonFlags:classify(String(e?.message||''))})}
+              const path=kind==='owner'?'/internal/p0-readonly-nonexistent':'/owner-follow/replay557-internal';
+              const r=await binding.fetch(new Request('https://internal.invalid'+path,{method:'GET'}));
+              let j;try{j=await r.json()}catch{}
+              return {http:r.status,result:kind==='owner'&&r.status===404?'DEFAULT_OWNER_REJECTED_AS_EXPECTED':kind==='replay'&&r.status===405&&j?.ok===false?'NAMED_REPLAY_ROUTE_REACHABLE':r.status===503?'ENTRYPOINT_DISABLED_OR_UNAVAILABLE':'UNCLASSIFIED'};
+            }catch(e){return {result:'TRANSPORT_EXCEPTION',internal:/internal error/i.test(String(e?.message||''))}}
+          };
+          export default {async fetch(req,env){
+            const path=new URL(req.url).pathname;
+            if(req.method!=='GET')return new Response('',{status:405});
+            if(path==='/ready')return new Response('ready');
+            if(path!=='/preflight')return new Response('',{status:404});
+            // No application auth, ticket, UID, body or valid mutation.
+            return Response.json({owner:await classify(env.OWNER,'owner'),replay:await classify(env.REPLAY,'replay')});
           }};
           JS
-          ./node_modules/.bin/wrangler dev --ip 127.0.0.1 --port 8877 >proxy.log 2>&1 &
+          # Official ephemeral remote development, not deploy/upload/version/route commands.
+          ./node_modules/.bin/wrangler dev --remote --ip 127.0.0.1 --port 8877 >dev.log 2>&1 &
           pid=$!
-          trace="p0-readonly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          export P0_TRACE="$trace"
-          tailpid=""
-          cleanup() {
-            if [ -n "$tailpid" ]; then kill -INT "$tailpid" 2>/dev/null || true; wait "$tailpid" 2>/dev/null || true; fi
-            kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
-            rm -rf "$RUNNER_TEMP/p0-private-route"
-          }
-          trap cleanup EXIT
           ready=0
-          for i in $(seq 1 25); do
+          for i in $(seq 1 35); do
             if curl -fsS --max-time 1 http://127.0.0.1:8877/ready 2>/dev/null | grep -qx ready; then ready=1; break; fi
             if ! kill -0 "$pid" 2>/dev/null; then break; fi
             sleep 1
           done
           if [ "$ready" = 1 ]; then
-            ./node_modules/.bin/wrangler tail soridraw-explore-preview --format json --method GET --header "X-Soridraw-P0-Trace: $trace" >tail.log 2>tail.err &
-            tailpid=$!
-            sleep 4
-            if ! kill -0 "$tailpid" 2>/dev/null; then echo 'TAIL_SESSION_START_HOLD'; else
-              curl -fsS --max-time 25 -H "X-Soridraw-P0-Trace: $trace" http://127.0.0.1:8877/p0-preflight >result.json || true
-              sleep 2
-            fi
-            if [ -s result.json ]; then node -e "try{const j=JSON.parse(require('fs').readFileSync('result.json','utf8'));const allowed=['NAMED_REPLAY_ROUTE_REACHABLE','ENTRYPOINT_REACHED_DISABLED','UNCLASSIFIED_RESPONSE','TRANSPORT_EXCEPTION'];if(allowed.includes(j.result)) console.log('LOCAL_WORKER_RESULT',JSON.stringify({result:j.result,http:Number.isInteger(j.http)?j.http:null,reasonFlags:Object.fromEntries(Object.entries(j.reasonFlags||{}).filter(([k,v])=>['remoteBinding','noEntrypoint','providerAuth','serviceMissing','runtimeException'].includes(k)&&typeof v==='boolean'))}));else console.log('LOCAL_WORKER_UNKNOWN')}catch{console.log('LOCAL_WORKER_PARSE_HOLD')}"; else echo 'LOCAL_WORKER_NO_RESULT'; fi
-          else echo 'LOCAL_WORKER_START_HOLD'; fi
-          node -e "const s=require('fs').readFileSync('proxy.log','utf8'); console.log('PROXY_REASON_FLAGS',JSON.stringify({remoteBinding:/remote.?binding|remote proxy|preview session/i.test(s),providerAuth:/unauthoriz|authentication|forbidden|permission|10000|10001/i.test(s),noEntrypoint:/entrypoint.*(missing|not found|does not exist|not export|no such)|no.*entrypoint/i.test(s),runtimeException:/exception|internal error|1101|1102/i.test(s)}))"
-          python3 - <<'PY'
-          import json, os, re
-          from pathlib import Path
-          raw=Path('tail.log').read_text(errors='replace') if Path('tail.log').exists() else ''
-          err=Path('tail.err').read_text(errors='replace') if Path('tail.err').exists() else ''
-          dec=json.JSONDecoder()
-          at=0
-          matched=[]
-          while at<len(raw):
-              i=raw.find('{',at)
-              if i<0: break
-              try: row,n=dec.raw_decode(raw[i:]); at=i+n
-              except ValueError: at=i+1;continue
-              if not isinstance(row,dict):continue
-              req=row.get('event',{}).get('request',{}) if isinstance(row.get('event'),dict) else {}
-              if not isinstance(req,dict):continue
-              headers=req.get('headers',{})
-              if not isinstance(headers,dict):continue
-              h={str(k).lower():v for k,v in headers.items()}
-              if req.get('method')!='GET' or '/owner-follow/replay557-internal' not in str(req.get('url','')) or h.get('x-soridraw-p0-trace')!=os.environ['P0_TRACE']:continue
-              exc=row.get('exceptions',[])
-              if not isinstance(exc,list):exc=[]
-              types=[]
-              classes=[]
-              safe_shapes=[]
-              stack_symbols=[]
-              for e in exc:
-                  if not isinstance(e,dict):continue
-                  name=e.get('name','')
-                  types.append(name if name in ['Error','TypeError','ReferenceError','RangeError','SyntaxError','DOMException'] else 'OTHER')
-                  msg=str(e.get('message',''))
-                  # Only fixed diagnostic vocabulary, not arbitrary exception text.
-                  allowed=set('error internal server worker workers runtime exception unexpected failed failure request response received returned invalid missing unavailable unknown not found no such method property object undefined null function class constructor entrypoint export exported named default service binding remote preview session proxy fetch network connection timeout canceled cancelled hung never generate generated module script code cannot could unable to the a an this that is was has have been must may of for from in on at by or and with without because detected during while call calling invoked invocation access denied permission authentication authorization forbidden exceeded limit cpu memory time due type reference syntax configuration environment compatibility date flag version deployment execution unsupported handler rpc isolated isolate promise resolved rejected event incorrect required expected actual argument arguments header headers secret credential token signature validation path url origin match mismatch capability authority unavailable disabled bad blocked disconnected closed upstream downstream could not get read parse json text body string number value values binding bindings does exist exists possible uncaught thrown throw read only session terminated abort aborted error'.split())
-                  symbols=['OwnerFollowReplayEntrypoint607','activeFor607','handleOwnerFollowReplayService601','handleOwnerFollowReplayService601Base','handleOwnerAndPublicFollowReplay671','generalOwner660','approvedCanary607','replayThroughService600','verifyOwnerFollowCommitProof557','replayOwnerFollowReservation556','deliverSettledOwner555','WorkerEntrypoint']
-                  # Strip quoted strings, URLs and long unbroken data before tokenization.
-                  s=re.sub(r'(?:"[^"]*"|\x27[^\x27]*\x27|https?://\S+|[A-Za-z0-9_-]{20,})',' [redacted] ',msg[:1500])
-                  words=re.findall(r'[A-Za-z][A-Za-z0-9_-]*',s)
-                  shape=[]
-                  for w in words[:45]:
-                      t=w.lower() if w.lower() in allowed else '[redacted]'
-                      if not(shape and t=='[redacted]' and shape[-1]==t):shape.append(t)
-                  safe_shapes.append(' '.join(shape))
-                  st=str(e.get('stack',''))
-                  stack_symbols.extend([x for x in symbols if re.search(r'\b'+re.escape(x)+r'\b',st+' '+msg)])
-                  if re.search(r'entrypoint|does not export|no such method',msg,re.I): classes.append('ENTRYPOINT')
-                  elif re.search(r'undefined|null|not a function|not an object',msg,re.I):classes.append('MISSING_RUNTIME_VALUE')
-                  elif re.search(r'permission|authentication|unauthorized|forbidden',msg,re.I):classes.append('AUTH')
-                  elif re.search(r'network|fetch|connection|timeout',msg,re.I):classes.append('TRANSPORT')
-                  else:classes.append('OTHER')
-              matched.append({'outcome':row.get('outcome') if row.get('outcome') in ['ok','exception','exceededCpu','exceededMemory','canceled','unknown','internalError'] else 'OTHER','exceptionTypes':types[:5],'exceptionClasses':classes[:5],'safeMessageShapes':safe_shapes[:5],'knownStackSymbols':sorted(set(stack_symbols))})
-          print('CORRELATED_TAIL',json.dumps({'matched':len(matched),'events':matched[:3],'tailAuthHold':bool(re.search(r'authentication|unauthoriz|forbidden|permission|10000|10001',err,re.I)),'tailFilterHold':bool(re.search(r'invalid.*(header|filter)|unknown argument',err,re.I))}))
-          PY
+            curl -fsS --max-time 25 http://127.0.0.1:8877/preflight >result.json || true
+            node -e 'try{const j=JSON.parse(require("fs").readFileSync("result.json"));const allowed=["DEFAULT_OWNER_REJECTED_AS_EXPECTED","NAMED_REPLAY_ROUTE_REACHABLE","ENTRYPOINT_DISABLED_OR_UNAVAILABLE","UNCLASSIFIED","TRANSPORT_EXCEPTION"]; const f=x=>({result:allowed.includes(x?.result)?x.result:"OTHER",http:Number.isInteger(x?.http)?x.http:null,internal:x?.internal===true});console.log("NATIVE_REMOTE_RESULT",JSON.stringify({owner:f(j.owner),replay:f(j.replay)}))}catch{console.log("NATIVE_REMOTE_RESULT_HOLD")}'
+          else
+            echo 'NATIVE_REMOTE_START_HOLD'
+          fi
+          node -e 'const s=require("fs").readFileSync("dev.log","utf8");console.log("NATIVE_REMOTE_FLAGS",JSON.stringify({auth:/unauthoriz|authentication|forbidden|permission|10000|10001/i.test(s),preview:/preview.*(error|fail|unavailable)|remote.*not supported/i.test(s),entrypoint:/entrypoint.*(missing|not found|does not exist|not export)|no such entrypoint/i.test(s),internal:/internal error|1101|1102/i.test(s),subdomain:/subdomain.*(required|register|not found)/i.test(s)}))'

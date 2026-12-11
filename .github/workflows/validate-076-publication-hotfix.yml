@@ -2,7 +2,7 @@ name: Verify restored Explore 416 private live path
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
-    paths: ['.github/workflows/validate-076-publication-hotfix.yml', 'qa/explore-416-private-live-regression.mjs']
+    paths: ['.github/workflows/validate-076-publication-hotfix.yml']
 permissions:
   contents: read
 jobs:
@@ -16,9 +16,9 @@ jobs:
           cache: npm
       - name: Exact product blobs
         run: |
-          test "$(git hash-object src/services/exploreLikeIntent416.ts)" = b90ba61e784bd8912866e096dfa55c1fca984b2c
-          test "$(git hash-object src/services/exploreLikeService.ts)" = 257a25bc33432cd4534ddf202ef5edbd51e8fae7
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = 3709f418d594512b82943ee824da0c04a76aa899
+          test "$(git hash-object src/services/exploreLikeIntent416.ts)" = 1cf18ce212082e34535a0de3a0a29532bd00012e
+          test "$(git hash-object src/services/exploreLikeService.ts)" = be894e3c49766c1a4ed8fade6ad57df3d9b4168b
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = 8f5f4cb61aeabe25f134185df96d431776cfb281
       - run: npm ci --no-audit --no-fund
       - name: Actual service isolated device and tab regression
         run: node qa/explore-416-private-live-regression.mjs

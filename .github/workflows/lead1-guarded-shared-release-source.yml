@@ -33,7 +33,9 @@ jobs:
           await import('./qa/lead1-guarded-shared-release.mjs');
           console.log('GUARDED_RELEASE_INERT_IMPORT_PASS');
           JS
-          if node qa/lead1-guarded-shared-release.mjs --stage-and-activate > /tmp/guarded-gate.log 2>&1; then exit 1; fi
+          if GITHUB_REF=refs/heads/wrong node qa/lead1-guarded-shared-release.mjs --stage-and-activate > /tmp/guarded-gate.log 2>&1; then exit 1; fi
           grep -q EXACT_RUN_CONTEXT_HOLD /tmp/guarded-gate.log
+          if GITHUB_RUN_ATTEMPT=1 GUARDED_SHARED_RELEASE_APPROVED=absent node qa/lead1-guarded-shared-release.mjs --stage-and-activate > /tmp/guarded-gate.log 2>&1; then exit 1; fi
+          grep -q SCOPED_APPROVAL_HOLD /tmp/guarded-gate.log
           rm -f /tmp/guarded-gate.log
-          echo GUARDED_RELEASE_CONTEXT_GATE_PASS
+          echo GUARDED_RELEASE_CONTEXT_AND_APPROVAL_GATE_PASS

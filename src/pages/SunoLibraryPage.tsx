@@ -1307,6 +1307,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   }, [showLibraryFilterPopup]);
   useEffect(() => {
     const onFilterBack = (event: PopStateEvent) => {
+      // A confirmation owns its exact return entry ahead of filter Back.
+      if (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmReturnToken === playlistConfirmHistoryRef.current.token) return;
       if (libraryFilterBackReleaseRef.current) {
         libraryFilterBackReleaseRef.current = false;
         event.stopImmediatePropagation();
@@ -1321,6 +1324,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       if (librarySearchReleaseAfterFilterRef.current) releaseLibrarySearchBack();
     };
     const onFilterEscape = (event: KeyboardEvent) => {
+      if (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token) return;
       if (event.key !== 'Escape' || !libraryFilterBackArmedRef.current) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1533,6 +1538,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
   useEffect(() => {
     const onSearchBack = (event: PopStateEvent) => {
+      if (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmReturnToken === playlistConfirmHistoryRef.current.token) return;
       if (librarySearchBackReleaseRef.current) {
         librarySearchBackReleaseRef.current = false;
         event.stopImmediatePropagation();

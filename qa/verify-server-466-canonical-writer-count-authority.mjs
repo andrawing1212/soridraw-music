@@ -27,12 +27,15 @@ for(const [environment,worker,version,moduleName] of targets){
  try{const p=join(dir,'candidate.mjs');writeFileSync(p,candidate.bytes,{mode:0o600});execFileSync(process.execPath,['--check',p],{stdio:'pipe'})}
  finally{rmSync(dir,{recursive:true,force:true})}
  console.log('CURATED_AUTHORITY_COMPOSITION',JSON.stringify({environment,base:sha(bytes),candidate:candidate.hash}));
- const make=new Function('ports','const {COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466,canonicalCuratedRowVersions466,visibleCuratedIds466,getCuratedShared466}=ports;'+[candidate.helper,candidate.read,candidate.matches,candidate.build,candidate.reconcile].join('\n')+'\nreturn {readCanonicalCurated466,matchesCanonicalCurated466,reconcileCuratedShared466};');
+ const source=[candidate.helper,candidate.read,candidate.matches,candidate.build,candidate.reconcile].join('\n');
+ const aliases=[...new Set(source.match(/\bCOLLECTION\d+\b/g)||[])];
+ console.log('CURATED_AUTHORITY_PORT_SHAPE',JSON.stringify({environment,collectionAliases:aliases,usesNameHelper:source.includes('__name(')}));
+ const make=new Function('ports','const {__name,COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466,canonicalCuratedRowVersions466,visibleCuratedIds466,getCuratedShared466}=ports;'+aliases.map(n=>'const '+n+'=COLLECTION;').join('\n')+source+'\nreturn {readCanonicalCurated466,matchesCanonicalCurated466,reconcileCuratedShared466};');
  function scenario({count=7,prior=0,race=false}={}){
   let canonical=count,stored=snapshot(prior),etag=1,reads=0,writes=0,detailReads=0,r2Reads=0,late=race;
   const env={DB:{prepare(sql){assert(sql.includes('LEFT JOIN track_stats s ON s.track_id=t.id'));assert(sql.includes('LIMIT 40'));return {bind(...args){assert.equal(args[0],COLLECTION);return {all:async()=>{reads++;return {results:[row(canonical)]}}}}}}},PROFILE_MEDIA:{async put(key,body,opts){assert.equal(key,CURATED_SHARED_KEY_466);assert.equal(opts.onlyIf.etagMatches,'e'+etag);stored=JSON.parse(body);etag++;writes++;if(late){late=false;canonical=9}return {etag:'e'+etag}}}};
-  const f=make({COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466:ids,canonicalCuratedRowVersions466:versions,visibleCuratedIds466:visible,getCuratedShared466:async()=>{r2Reads++;return {object:{etag:'e'+etag},snapshot:structuredClone(stored)}}});
-  return {run:opts=>f.reconcileCuratedShared466(env,async()=>{detailReads++;return track(0)},opts),state:()=>({canonical,stored,reads,writes,detailReads,r2Reads})};
+  const f=make({__name:fn=>fn,COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466:ids,canonicalCuratedRowVersions466:versions,visibleCuratedIds466:visible,getCuratedShared466:async()=>{r2Reads++;return {object:{etag:'e'+etag},snapshot:structuredClone(stored)}}});
+  return {run:async opts=>{try{return await f.reconcileCuratedShared466(env,async()=>{detailReads++;return track(0)},opts)}catch(e){const n=String(e?.message||'').match(/^([A-Za-z_$][\w$]*) is not defined$/)?.[1];if(n)console.log('CURATED_AUTHORITY_MISSING_PORT',n);throw e}},state:()=>({canonical,stored,reads,writes,detailReads,r2Reads})};
  }
  const stale=scenario();assert((await stale.run()).ok);let v=stale.state();
  assert.equal(v.stored.payload.data.items[0].track.likeCount,7);assert.equal(v.stored.payload.data.items[0].track.stats.likeCount,7);

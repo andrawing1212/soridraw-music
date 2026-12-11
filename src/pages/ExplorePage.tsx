@@ -48,6 +48,7 @@ import {
   readExploreTrackLikeMembership127,
   normalizeExploreLikeDisplayPair129,
   overlayExploreLikeDisplayCounts,
+  retireExploreLikeDisplayLockAfterPublicCount420,
   reconcileExploreLikedTrackCollectionState,
   setExploreTrackLike,
   subscribeExploreLikeUiSync139,
@@ -2356,7 +2357,15 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                 row.at < (latestTrackAt.get(row.trackId) || 0) ||
                 row.at <= (settledTrackAt.get(row.trackId) || 0)) continue;
             rememberAt(settledTrackAt, row.trackId, row.at);
-            settled.set(row.trackId, card.likeCount);
+            // Only a real post-R2 release can retire an accepted private
+            // count. Legacy W1 invalidations are not publication receipts.
+            if (row.settledAfterProjection416 === true) {
+              retireExploreLikeDisplayLockAfterPublicCount420(user.uid, row.trackId, row.at);
+            }
+            const actorDisplay420 = overlayExploreLikeDisplayCounts(user.uid, [
+              { id: row.trackId, likeCount: card.likeCount },
+            ])[0].likeCount;
+            settled.set(row.trackId, actorDisplay420);
             patchSoridrawCuratedPublishedLikeCount523(row.trackId, card.likeCount, card.updatedAt);
             publicLikePendingRowsRef192.current.delete(row.trackId);
             publicLikeRefreshAttemptsRef192.current.delete(row.trackId);
@@ -2365,7 +2374,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             if (ownerUid) {
               patchExplorePublicProfileFirstViewTrack(ownerUid, row.trackId, { likeCount: card.likeCount });
             }
-            patchExploreLikedTrackCachedCount091(user.uid, row.trackId, card.likeCount);
+            patchExploreLikedTrackCachedCount091(user.uid, row.trackId, actorDisplay420);
           }
 
           if (settled.size) {

@@ -34,12 +34,15 @@ jobs:
               const items=snapshot?.payload?.data?.items,ids=snapshot?.memberIds;
               if(snapshot?.schemaVersion!==466||snapshot?.collection!=='soridraw'||!Array.isArray(items)||items.length>40||!Array.isArray(ids)||ids.length>40||new Set(ids).size!==ids.length||!items.every(x=>typeof x?.track?.id==='string'&&ids.includes(x.track.id))||new Set(items.map(x=>x.track.id)).size!==items.length)throw Error('CURATED_SCHEMA_HOLD');
               const norm=x=>typeof x==='string'?x.normalize('NFC').trim():'';
-              const titleMatches=items.filter(x=>norm(x.track.title)==='언덕 너머 너의 이름');
-              const matchesTitle=titleMatches.filter(x=>norm(x.track.displayName)==='SORIDRAW');
+              // Mirror the displayed title and creator precedence, not raw title bytes.
+              const stripQuotes=value=>{let n=String(value||'').trim();while(n.length>=2){const pair=n[0]+n[n.length-1];if(!["''",'""','‘’','“”'].includes(pair))break;n=n.slice(1,-1).trim()}return n};
+              const displayTitle=raw=>{const v=String(raw||'').trim(),m=v.match(/^\s*(\[[^\]\r\n]{1,80}\])\s*(.*)$/);const body=(m?.[2]??v).trim(),parts=body.split(/[|│]/).map(stripQuotes).filter(Boolean);return norm(parts.length>1?parts.join(' | '):stripQuotes(body))};
+              const titleMatches=items.filter(x=>displayTitle(x.track.title)==='언덕 너머 너의 이름');
+              const matchesTitle=titleMatches.filter(x=>norm(x.track.ownerNickname??x.track.displayName??x.track.ownerDisplayName??'SORiDRAW').toUpperCase()==='SORIDRAW');
               if(matchesTitle.length!==1){console.log('INCIDENT_IDENTITY_HOLD',JSON.stringify({titleMatches:titleMatches.length,displayMatches:matchesTitle.length,r2Gets:1,d1Queries:0}));throw Error('INCIDENT_IDENTITY_HOLD')}
               const target=matchesTitle[0].track;
-              if(typeof target.id!=='string'||!target.id.length||target.id.length>512||typeof target.ownerUid!=='string'||!target.ownerUid.length||target.ownerUid.length>128)throw Error('INCIDENT_ID_HOLD');
-              const rows=[{id:target.id,owner:target.ownerUid}];
+              if(typeof target.id!=='string'||!target.id.length||target.id.length>512||typeof (target.ownerUid??target.owner_uid)!=='string'||!(target.ownerUid??target.owner_uid).length||(target.ownerUid??target.owner_uid).length>128)throw Error('INCIDENT_ID_HOLD');
+              const rows=[{id:target.id,owner:target.ownerUid??target.owner_uid}];
               console.log('INCIDENT_IDENTITY_UNIQUE',JSON.stringify({title:'언덕 너머 너의 이름',creator:'SORIDRAW',visibleMatches:1,observedAt:new Date().toISOString()}));
               const marks=rows.map(()=>'?').join(',');
               const sql="SELECT t.id,t.owner_uid,t.is_public,t.status,COALESCE(s.like_count,0) AS published_count,(SELECT COUNT(*) FROM (SELECT 1 FROM likes WHERE track_id=t.id LIMIT 101)) AS membership_bounded FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id IN ("+marks+")";

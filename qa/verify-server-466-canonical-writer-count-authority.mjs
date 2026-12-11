@@ -35,23 +35,28 @@ for(const [environment,worker,version,moduleName] of targets){
    const functions=[...original.matchAll(new RegExp('(?:^|\\n)function '+name+'\\(','g'))];
    assert.equal(assignments.length+functions.length,1,'CURATED_AUTHORITY_PREDICATE_ANCHOR_HOLD');
    const start=(assignments[0]||functions[0]).index;
-   const end=assignments.length?original.indexOf(';\n',start)+1:original.indexOf('\n}\n',start)+2;
+   const stop=assignments.length?original.slice(start).search(/;\n(?=(?:var|const|let|(?:async )?function|\/\/|\n))/):original.slice(start).indexOf('\n}\n')+1;
+   const end=start+stop+1;
    assert(end>start&&end-start<1500,'CURATED_AUTHORITY_PREDICATE_BOUNDARY_HOLD');
    const src=original.slice(start,end);
    assert(!/\b(?:fetch|await|import|export|eval|Function|storage)\b/.test(src),'CURATED_AUTHORITY_PREDICATE_SCOPE_HOLD');
    return src;
  }
  const predicate=purePredicate('isVisibleCuratedRow466');
- const source=[predicate,candidate.helper,candidate.read,candidate.matches,candidate.build,candidate.reconcile].join('\n');
+ const pure=['canonicalCuratedIds466','canonicalCuratedRowVersions466','visibleCuratedIds466'].map(purePredicate);
+ const source=[predicate,...pure,candidate.helper,candidate.read,candidate.matches,candidate.build,candidate.reconcile].join('\n');
  console.log('CURATED_AUTHORITY_VISIBILITY_PORT',JSON.stringify({environment,hash:sha(predicate)}));
  const aliases=[...new Set(source.match(/\bCOLLECTION\d+\b/g)||[])];
  console.log('CURATED_AUTHORITY_PORT_SHAPE',JSON.stringify({environment,collectionAliases:aliases,usesNameHelper:source.includes('__name(')}));
- const make=new Function('ports','const {__name,COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466,canonicalCuratedRowVersions466,visibleCuratedIds466,getCuratedShared466}=ports;'+aliases.map(n=>'const '+n+'=COLLECTION;').join('\n')+source+'\nreturn {readCanonicalCurated466,matchesCanonicalCurated466,reconcileCuratedShared466};');
+ const make=new Function('ports','const {__name,COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,getCuratedShared466}=ports;'+aliases.map(n=>'const '+n+'=COLLECTION;').join('\n')+source+'\nreturn {readCanonicalCurated466,matchesCanonicalCurated466,reconcileCuratedShared466,isVisibleCuratedRow466,canonicalCuratedIds466,canonicalCuratedRowVersions466,visibleCuratedIds466};');
  function scenario({count=7,prior=0,race=false}={}){
-  let canonical=count,stored=snapshot(prior),etag=1,reads=0,writes=0,detailReads=0,r2Reads=0,late=race;
+  let canonical=count,stored,etag=1,reads=0,writes=0,detailReads=0,r2Reads=0,late=race;
   const env={DB:{prepare(sql){assert(sql.includes('LEFT JOIN track_stats s ON s.track_id=t.id'));assert(sql.includes('LIMIT 40'));return {bind(...args){assert.equal(args[0],COLLECTION);return {all:async()=>{reads++;return {results:[row(canonical)]}}}}}}},PROFILE_MEDIA:{async put(key,body,opts){assert.equal(key,CURATED_SHARED_KEY_466);assert.equal(opts.onlyIf.etagMatches,'e'+etag);stored=JSON.parse(body);etag++;writes++;if(late){late=false;canonical=9}return {etag:'e'+etag}}}};
   const f=make({__name:fn=>fn,COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466:ids,canonicalCuratedRowVersions466:versions,visibleCuratedIds466:visible,getCuratedShared466:async()=>{r2Reads++;return {object:{etag:'e'+etag},snapshot:structuredClone(stored)}}});
-  return {run:async opts=>{try{return await f.reconcileCuratedShared466(env,async()=>{detailReads++;return track(0)},opts)}catch(e){const n=String(e?.message||'').match(/^([A-Za-z_$][\w$]*) is not defined$/)?.[1];if(n)console.log('CURATED_AUTHORITY_MISSING_PORT',n);throw e}},state:()=>({canonical,stored,reads,writes,detailReads,r2Reads})};
+  const fixtureRow=row(prior);
+  stored={...snapshot(prior),memberIds:f.canonicalCuratedIds466([fixtureRow]),rowVersions:f.canonicalCuratedRowVersions466([fixtureRow])};
+  console.log('CURATED_AUTHORITY_FIXTURE_SHAPE',JSON.stringify({environment,visible:f.isVisibleCuratedRow466(fixtureRow),predicateFields:[...new Set([...predicate.matchAll(/(?:\?\.|\.)([A-Za-z_][A-Za-z0-9_]*)/g)].map(m=>m[1]))].slice(0,25),versionFields:stored.rowVersions[0]?.length??null}));
+  return {run:async opts=>{try{return await f.reconcileCuratedShared466(env,async()=>{detailReads++;return track(0)},opts)}catch(e){const n=String(e?.message||'').match(/^([A-Za-z_$][\w$]*) is not defined$/)?.[1];if(n)console.log('CURATED_AUTHORITY_MISSING_PORT',n);const code=String(e?.message||'').match(/^[A-Z][A-Z0-9_]{3,100}$/)?.[0];console.log('CURATED_AUTHORITY_FIXTURE_ERROR',JSON.stringify({environment,name:e?.name,code:code??null,missing:n??null,type:typeof e}));throw e}},state:()=>({canonical,stored,reads,writes,detailReads,r2Reads})};
  }
  const stale=scenario();assert((await stale.run()).ok);let v=stale.state();
  assert.equal(v.stored.payload.data.items[0].track.likeCount,7);assert.equal(v.stored.payload.data.items[0].track.stats.likeCount,7);

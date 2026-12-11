@@ -1,4 +1,4 @@
-name: P0 pinned version inheritance and rollback availability
+name: P0 zero traffic restoration contract delta QA
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -10,32 +10,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
-      - name: Check retained original version and exact metadata without secret values
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Synthetic orchestration checks only
         run: |
           node --input-type=module <<'JS'
-          import {createHash} from 'node:crypto';
-          const account='e1a30fc9ef497fda1d34f4ab3dc1da45',name='soridraw-owner-follow-preview-candidate',id='c71d7c12-ace4-4405-ab1a-d8c651c90559',root='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/';
-          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_MISSING');
-          async function get(p){const r=await fetch(root+p,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json().catch(()=>null);return {http:r.status,ok:r.ok&&j?.success===true,value:j?.result,info:j?.result_info};}
-          const active=await get('scripts/'+name+'/deployments?per_page=1');
-          const versions=active.value?.deployments?.[0]?.versions||[];
-          if(versions.length!==1||versions[0].version_id!==id||Number(versions[0].percentage)!==100)throw Error('ACTIVE_DRIFT');
-          const list=await get('scripts/'+name+'/versions?per_page=100&page=1');
-          const items=Array.isArray(list.value?.items)?list.value.items:Array.isArray(list.value)?list.value:[];
-          const index=items.findIndex(x=>x.id===id);
-          console.log('RESTORE_VERSION',JSON.stringify({http:list.http,listed:index>=0,rank:index>=0?index+1:null,eligibleAfterOneUpload:index>=0&&index<99}));
-          const v=await get('workers/'+name+'/versions/'+id+'?include=modules');
-          const b=v.value;
-          if(!v.ok||!Array.isArray(b?.modules))throw Error('VERSION_METADATA_HOLD');
-          const m=await get('scripts/'+name+'/versions/'+id);
-          const bindings=m.value?.resources?.bindings;
-          const valid=Array.isArray(bindings)&&bindings.every(x=>typeof x.name==='string'&&typeof x.type==='string')&&new Set(bindings.map(x=>x.name)).size===bindings.length;
-          console.log('EXACT_VERSION_SHAPE',JSON.stringify({http:v.http,fields:Object.keys(b),resourceKeys:Object.keys(m.value?.resources||{}),scriptKeys:Object.keys(m.value?.resources?.script||{}),modules:b.modules.map(x=>({name:x.name,type:x.content_type||x.type||null,sha256:createHash('sha256').update(Buffer.from(x.content_base64||'','base64')).digest('hex')})),bindingNamesValid:valid,bindingTypes:valid?Object.fromEntries([...new Set(bindings.map(x=>x.type))].map(t=>[t,bindings.filter(x=>x.type===t).length])):{},explicitExportKeys:Object.keys(b.exports||{}),mainModule:b.main_module||m.value?.resources?.script?.main_module||null}));
-          if(valid){
-            const inherit=bindings.map(x=>({name:x.name,type:'inherit',version_id:id}));
-            console.log('PINNED_INHERIT_PLAN',JSON.stringify({count:inherit.length,allPinned:inherit.every(x=>x.version_id===id),noSecretValues:inherit.every(x=>Object.keys(x).length===3)}));
-          }
-          console.log('READ_ONLY_COMPLETE; no upload, deployment, credentials output or mutation');
+          import assert from 'node:assert/strict';
+          import {runZeroTrafficDiagnostic,makeZeroTrafficPlan} from './qa/owner-follow-p0-zero-traffic-contract.mjs';
+          const base='c71d7c12-ace4-4405-ab1a-d8c651c90559',candidate='a1111111-1111-1111-1111-111111111111';
+          const original=[{version_id:base,percentage:100}],target=makeZeroTrafficPlan(candidate);
+          const opts={reviewPassed:true,privateIngressVerified:true,bindingParityVerified:true,restoreAvailable:true,exclusiveLock:true};
+          const fixture=mode=>{
+            let live=structuredClone(original),calls=0,deploys=[];
+            return {port:{readDeployment:async()=>structuredClone(live),deploy:async(v,o)=>{assert.equal(o.force,false);deploys.push(structuredClone(v));live=structuredClone(v);if(mode==='lost'&&deploys.length===1)throw Error('activation ack lost')},callOnce:async()=>{calls++;if(mode==='timeout')throw Error('timeout');if(mode==='drift'){live=[{version_id:'b1111111-1111-1111-1111-111111111111',percentage:100}];throw Error('drift')}return 'REPLAY_TRANSPORT_FAILED'}},calls:()=>calls,deploys:()=>deploys,live:()=>live};
+          };
+          const good=fixture('ok');assert.deepEqual(await runZeroTrafficDiagnostic(good.port,candidate,opts),{result:'REPLAY_TRANSPORT_FAILED',restored:true});assert.equal(good.calls(),1);assert.deepEqual(good.deploys(),[target,original]);
+          for(const mode of ['lost','timeout']){const x=fixture(mode);await assert.rejects(runZeroTrafficDiagnostic(x.port,candidate,opts));assert.deepEqual(x.live(),original);assert.equal(x.calls(),mode==='lost'?0:1);assert.deepEqual(x.deploys(),[target,original]);}
+          const bad=fixture('drift');await assert.rejects(runZeroTrafficDiagnostic(bad.port,candidate,opts),/RESTORE_CONCURRENT_DRIFT_HOLD/);assert.equal(bad.deploys().length,1);
+          const no=fixture('ok');await assert.rejects(runZeroTrafficDiagnostic(no.port,candidate,{...opts,reviewPassed:false}),/PREREQUISITES_HOLD/);assert.equal(no.deploys().length,0);
+          console.log('ZERO_TRAFFIC_CONTRACT_DELTA_PASS 5 cases: one call, lost activation ACK, timeout restore, concurrent drift hold, missing review hold; no cloud requests');
           JS

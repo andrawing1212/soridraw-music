@@ -1,4 +1,4 @@
-name: P0 active follow relay source branch inspection
+name: P0 existing downstream replay publication code
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect active owner relay and production wrapper conditions
+      - name: Inspect exact active downstream replay entry and relay gates
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -18,20 +18,20 @@ jobs:
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
           async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
-          for(const [name,id] of [['soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32'],['soridraw-owner-follow-preview-candidate','c71d7c12-ace4-4405-ab1a-d8c651c90559']]){
-            async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
-            await active();const b=await get('workers/'+name+'/versions/'+id+'?include=modules');if(!Array.isArray(b?.modules))throw Error('MODULES_HOLD');
-            for(const m of b.modules){
-              const code=Buffer.from(m.content_base64||'','base64').toString('utf8'),lines=code.split('\n');
-              let ranges=[];
-              if(name==='soridraw-explore-api'&&m.name==='production-follow-797.mjs')ranges=[[0,Math.min(lines.length,120)]];
-              if(name.includes('owner-follow')&&/\.(m?js|ts)$/.test(m.name)){
-                for(let i=0;i<lines.length;i++)if(/SORIDRAW_PUBLIC_FOLLOW_SCOPE_669|SORIDRAW_OWNER_FOLLOW_SOURCE_BOUNDARY_653|publishPublicFollow|deliverOwnerFollow|handleOwnerFollowReplay|sourceEnvironment|sourceOrigin|publicFollow.*669|OWNER_FOLLOW_CANONICAL_REPLAY_600/.test(lines[i]))ranges.push([Math.max(0,i-5),Math.min(lines.length,i+9)]);
-              }
-              const indices=new Set();for(const [a,z] of ranges)for(let i=a;i<z;i++)indices.add(i);
-              if(indices.size>0){console.log('MODULE',m.name,'LINES',lines.length);for(const i of [...indices].sort((a,b)=>a-b).slice(0,220)){
-                let s=lines[i];if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['"][^'"]{12,}/i.test(s))s='[literal redacted]';s=s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]');if(s.length>500)s='[long line omitted]';console.log('RELAY_SRC',m.name,i+1,s);
-              }}
-            }await active();
-          }console.log('READ_ONLY_COMPLETE; active source slices only; no operational changes');
+          const name='soridraw-explore-preview';
+          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||Number(a[0].percentage)!==100)throw Error('ACTIVE_HOLD');return a[0].version_id;}
+          const id=await active();console.log('ACTIVE_REPLAY',id);
+          const b=await get('workers/'+name+'/versions/'+id+'?include=modules');if(!Array.isArray(b?.modules))throw Error('MODULES_HOLD');
+          for(const m of b.modules){
+            const code=Buffer.from(m.content_base64||'','base64').toString('utf8'),lines=code.split('\n');
+            let ranges=[];
+            if(/(?:public-follow-(?:dual-ack-671|http-669)|owner-follow-(?:replay|bridge|commit-proof|postcommit|recovery|target-scope))/.test(m.name)&&lines.length<260)ranges=[[0,lines.length]];
+            else for(let i=0;i<lines.length;i++)if(/class OwnerFollowReplayEntrypoint607|function handleOwnerFollowReplayService601|function routeTrustedFollowCanon|sendPublicFollowHttp669\(|deliverPublicFollow|publicFollowDualAck|SORIDRAW_PUBLIC_FOLLOW_SCOPE_669|handleOwnerFollowReplayService601\(/.test(lines[i]))ranges.push([Math.max(0,i-8),Math.min(lines.length,i+28)]);
+            const ix=new Set();for(const [a,z] of ranges)for(let i=a;i<z;i++)ix.add(i);
+            if(ix.size){console.log('MODULE',m.name,'LINES',lines.length);for(const i of [...ix].sort((a,b)=>a-b).slice(0,260)){
+              let s=lines[i];if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['"][^'"]{12,}/i.test(s))s='[literal redacted]';s=s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]');if(s.length>500)s='[long line omitted]';console.log('REPLAY_SRC',m.name,i+1,s);
+            }}
+          }
+          if(await active()!==id)throw Error('ACTIVE_DRIFT');
+          console.log('READ_ONLY_COMPLETE');
           JS

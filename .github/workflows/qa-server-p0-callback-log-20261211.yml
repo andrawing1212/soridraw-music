@@ -1,4 +1,4 @@
-name: P0 existing callback conflict evidence read-only
+name: P0 existing follow relay target read-only
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -6,54 +6,56 @@ on:
 permissions:
   contents: read
 jobs:
-  callback-conflict:
+  follow-relay:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        id: auth
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - name: Read exact conflict code and scalar state only
-        shell: bash
+      - name: Inspect exact active relay targets and compiled anchors
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          python3 - <<'PY'
-          import json, subprocess, collections, re, urllib.request, urllib.error, datetime
-          q='resource.type="cloud_run_revision" AND resource.labels.service_name="publiclikerelease416candidate" AND timestamp>="2026-12-11T02:50:00Z" AND timestamp<="2026-12-11T02:53:00Z"'
-          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=100','--format=json(timestamp,httpRequest.status,textPayload,jsonPayload,trace)'],capture_output=True,text=True)
-          if p.returncode:
-              print('LOG_READ_HOLD')
-          else:
-              rows=json.loads(p.stdout)
-              codes=('416_PUBLIC_RELEASE_MARKER_CORRUPT','416_PUBLIC_RELEASE_IDENTITY_CONFLICT','416_PUBLIC_PRIOR_RELEASE_PENDING','416_PUBLIC_RELEASE_RESERVATION_CONFLICT','416_PUBLIC_RELEASE_MARKER_READ_TIMEOUT','416_PUBLIC_RELEASE_MARKER_LOST','416_PUBLIC_RELEASE_CHECKPOINT_FAILED','416_PUBLIC_SIGNAL_CORRUPT')
-              traces={x.get('trace') for x in rows if x.get('httpRequest',{}).get('status')==409 and x.get('trace')}
-              for x in sorted(rows,key=lambda x:x.get('timestamp','')):
-                  status=x.get('httpRequest',{}).get('status')
-                  if status in (200,409): print('REQUEST',x.get('timestamp'),status)
-                  payload=json.dumps([x.get('textPayload'),x.get('jsonPayload')])
-                  for code in codes:
-                      if code in payload: print('KNOWN_CODE',x.get('timestamp'),code,'same409Trace=',bool(x.get('trace') and x.get('trace') in traces))
-              print('LOG_READ_COMPLETE count=',len(rows),'knownCodeMatches=',sum(any(c in json.dumps([x.get('textPayload'),x.get('jsonPayload')]) for c in codes) for x in rows),'limit=100')
-          t=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
-          if t.returncode: print('RTDB_AUTH_HOLD'); raise SystemExit(1)
-          token=t.stdout.strip()
-          base='https://soridraw-app-866a5-default-rtdb.firebaseio.com/'
-          fields={'publicLikeRelease416/status':'status','publicLikeRelease416/deadlineAtMs':'time','publicLikeRelease416/updatedAtMs':'time','publicLikeRelease416/publishedAtMs':'time','publicSync/exploreLike/actorUid':'actor','publicSync/exploreLike/at':'time','publicSync/exploreLike/settledAfterProjection416':'bool'}
-          failed=0
-          for path,kind in fields.items():
-              try:
-                  req=urllib.request.Request(base+path+'.json',headers={'Authorization':'Bearer '+token})
-                  with urllib.request.urlopen(req,timeout=15) as resp: val=json.load(resp)
-                  if kind=='actor': val='SERVER_416' if val=='stage416-public' else 'OTHER_OR_LEGACY' if isinstance(val,str) and val else 'ABSENT'
-                  elif kind=='status': val=val if val in ('PENDING','PUBLISHED',None) else 'UNEXPECTED'
-                  elif kind=='time': val=datetime.datetime.fromtimestamp(val/1000,datetime.timezone.utc).isoformat() if type(val) in (int,float) and 0<val<253402300799000 else 'ABSENT_OR_INVALID'
-                  elif kind=='bool': val=val if type(val) is bool else 'ABSENT_OR_INVALID'
-                  print('SCALAR',path,val)
-              except urllib.error.HTTPError as e:
-                  failed+=1; print('SCALAR_READ_HOLD',path,e.code)
-              except Exception:
-                  failed+=1; print('SCALAR_READ_HOLD',path,'transport')
-          print('SCALAR_READ_COMPLETE failed=',failed,'total=',len(fields),'no writes')
-          if failed or p.returncode: raise SystemExit(1)
-          PY
+          node --input-type=module <<'JS'
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
+          async function get(path){
+            const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
+            const j=await r.json().catch(()=>null);
+            if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);
+            return j.result;
+          }
+          const endpointClass=x=>{
+            try{const u=new URL(x);if(u.protocol!=='https:'||u.search||u.hash||u.username||u.password)return 'OTHER';
+              const names=['publishExploreOwnerFollower542','publishExplorePublicFollow669','verifyOwnerFollowEpoch547Candidate','enrollOwnerFollow544Candidate'];
+              if(u.hostname==='asia-northeast3-soridraw-app-866a5.cloudfunctions.net'&&names.includes(u.pathname.slice(1)))return u.pathname.slice(1);
+              if(u.hostname.endsWith('.run.app'))return 'RUN_APP_OTHER';
+              if(u.hostname.endsWith('.cloudfunctions.net'))return 'FUNCTION_OTHER';
+              return 'OTHER';
+            }catch{return 'ABSENT_OR_INVALID'}
+          };
+          const bindNames=['OWNER_FOLLOW_RESERVATION_SERVICE_600','OWNER_FOLLOW_CANONICAL_REPLAY_600','OWNER_FOLLOW_DO_600','SORIDRAW_OWNER_FOLLOW_ENDPOINT_539','SORIDRAW_PUBLIC_FOLLOW_ENDPOINT_669','SORIDRAW_OWNER_FOLLOW_HMAC_539','SORIDRAW_OWNER_DO_BRIDGE_SECRET_600','SORIDRAW_OWNER_FOLLOW_RECEIVER_VERIFIED_607','SORIDRAW_OWNER_FOLLOW_GENERAL_PREVIEW_653','SORIDRAW_OWNER_FOLLOW_SOURCE_BOUNDARY_653','SORIDRAW_OWNER_FOLLOW_W2_PUSH_555','SORIDRAW_PUBLIC_FOLLOW_READY_669','SORIDRAW_PUBLIC_FOLLOW_SCOPE_669','SORIDRAW_PUBLIC_FOLLOW_UNENROLLED_680','SORIDRAW_ENVIRONMENT'];
+          const anchors=['publishExploreOwnerFollower542','publishExplorePublicFollow669','SORIDRAW_OWNER_FOLLOW_ENDPOINT_539','SORIDRAW_PUBLIC_FOLLOW_ENDPOINT_669','OWNER_FOLLOW_RESERVATION_SERVICE_600','OWNER_FOLLOW_CANONICAL_REPLAY_600','SORIDRAW_OWNER_FOLLOW_RECEIVER_VERIFIED_607','SORIDRAW_PUBLIC_FOLLOW_READY_669','canonicalCounts662','followProtocol','OWNER_FOLLOW_RESERVATION_REQUIRED_557','OwnerFollowReplayEntrypoint607'];
+          for(const name of ['soridraw-explore-api','soridraw-owner-follow-preview-candidate']){
+            const v=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);
+            if(v?.length!==1||Number(v[0].percentage)!==100)throw Error('TRAFFIC_HOLD');
+            const id=v[0].version_id;
+            const [meta,bundle]=await Promise.all([get('scripts/'+name+'/versions/'+id),get('workers/'+name+'/versions/'+id+'?include=modules')]);
+            if(meta?.id!==id||!Array.isArray(meta.resources?.bindings)||!Array.isArray(bundle?.modules))throw Error('METADATA_HOLD');
+            console.log('ACTIVE',name,id);
+            for(const n of bindNames){
+              const b=meta.resources.bindings.find(x=>x.name===n);
+              let value=b?.type||'ABSENT';
+              if(b?.type==='plain_text'){
+                if(n.includes('ENDPOINT'))value=endpointClass(b.text);
+                else value=['0','1','preview','production','test','all','preview-only','all-users'].includes(b.text)?b.text:'OTHER';
+              }
+              if(b?.type==='service')value=['soridraw-owner-follow-preview-candidate','soridraw-explore-api','soridraw-explore-preview'].includes(b.service)?b.service+':'+(['OwnerFollowReplayEntrypoint607','OwnerFollowerStandalone600'].includes(b.entrypoint)?b.entrypoint:'default_or_other'):'OTHER_SERVICE';
+              console.log('BIND',n,value);
+            }
+            const code=bundle.modules.map(m=>Buffer.from(m.content_base64||'','base64').toString('utf8')).join('\n');
+            console.log('ANCHORS',JSON.stringify(Object.fromEntries(anchors.map(n=>[n,code.split(n).length-1]))));
+            const after=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);
+            if(after?.length!==1||after[0].version_id!==id||Number(after[0].percentage)!==100)throw Error('ACTIVE_DRIFT');
+          }
+          console.log('READ_ONLY_COMPLETE no raw source, endpoint URL, secret or data output');
+          JS

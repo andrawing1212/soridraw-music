@@ -1,4 +1,4 @@
-name: LEAD2 exact new public signal canonical and projection read only
+name: LEAD2 exact current like admission identity read only
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,88 +10,33 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - name: Pin exact observed publication and bounded public rows
-        run: |
-          python3 - <<'PY'
-          import json,subprocess,urllib.request,urllib.error
-          t=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
-          if t.returncode:raise SystemExit('AUTH_HOLD')
-          root='https://soridraw-app-866a5-default-rtdb.firebaseio.com/'
-          def get(path):
-              with urllib.request.urlopen(urllib.request.Request(root+path+'.json',headers={'Authorization':'Bearer '+t.stdout.strip()},method='GET'),timeout=15) as r:return json.load(r)
-          try:
-              b=get('publicSync/exploreLike')
-              if not isinstance(b,dict) or b.get('actorUid')!='stage416-public' or b.get('settledAfterProjection416') is not True:raise ValueError()
-              if b.get('at')!=1797006187679:
-                  print('PUBLIC_SIGNAL_ADVANCED_OR_CHANGED; no incident substitution')
-                  data=[]
-              else:
-                  def vals(x):return list(x.values()) if isinstance(x,dict) else x if isinstance(x,list) else []
-                  rows=vals(b.get('rows'))+vals(b.get('overflow416'))
-                  latest=[x for x in rows if isinstance(x,dict) and x.get('at')==1797006186384]
-                  if len(latest)>3 or b.get('manifest416'):raise ValueError()
-                  data=[]
-                  for x in latest:
-                      i,o=x.get('trackId'),x.get('ownerUid')
-                      if not isinstance(i,str) or not 0<len(i)<=512 or not isinstance(o,str) or not 0<len(o)<=128:raise ValueError()
-                      data.append({'id':i,'owner':o})
-                  if len({x['id'] for x in data})!=len(data):raise ValueError()
-                  print('EXACT_INCIDENT_SIGNAL_ROWS',len(data))
-              import os
-              fd=os.open('/tmp/lead2-incident-public-rows.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-              with os.fdopen(fd,'w') as f:json.dump(data,f)
-          except Exception as e:raise SystemExit('SIGNAL_READ_HOLD_'+str(e.code if isinstance(e,urllib.error.HTTPError) else 'schema_or_scope'))
-          PY
-      - name: Compare indexed canonical count and exact public R2 objects
+      - name: Exact immutable production intake and isolated retry identity
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const file='/tmp/lead2-incident-public-rows.json';
-          try {
-            const rows=JSON.parse(fs.readFileSync(file,'utf8'));
-            if(!Array.isArray(rows)||rows.length>3)throw Error('SCOPE_HOLD');
-            if(!rows.length){console.log('NO_EXACT_INCIDENT_ROWS; no D1 or R2 calls');process.exitCode=0}
-            else {
-              const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/',token=process.env.CLOUDFLARE_API_TOKEN;
-              if(!token)throw Error('AUTH_HOLD');
-              async function call(p,body,missing=false){const r=await fetch(root+p,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(r.status===404&&missing)return null;if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json()}
-              const prod='soridraw-explore-api',pid='aa4468a9-c7e2-42bd-b557-c7864f71ad62',shared='soridraw-explore-preview',sid='8e3295fe-a71d-4896-b1ae-d19d329da232';
-              async function active(n,id){const a=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
-              await active(prod,pid);await active(shared,sid);
-              const pm=(await call('workers/scripts/'+prod+'/versions/'+pid))?.result?.resources?.bindings||[];
-              const sm=(await call('workers/scripts/'+shared+'/versions/'+sid))?.result?.resources?.bindings||[];
-              const binding=(a,n)=>a.find(x=>x.name===n),dbid=b=>b?.id||b?.database_id,bucketid=b=>b?.bucket_name||b?.bucket;
-              const db=dbid(binding(pm,'DB')),bucket=bucketid(binding(pm,'PROFILE_MEDIA'));
-              if(!/^[a-f0-9-]{36}$/.test(db||'')||!/^[a-z0-9-]{3,63}$/.test(bucket||'')||db!==dbid(binding(sm,'DB'))||bucket!==bucketid(binding(sm,'PROFILE_MEDIA')))throw Error('AUTHORITY_HOLD');
-              const marks=rows.map(()=>'?').join(',');
-              const sql="SELECT t.id,t.owner_uid,t.is_public,t.status,COALESCE(s.like_count,0) AS published_count,(SELECT COUNT(*) FROM (SELECT 1 FROM likes WHERE track_id=t.id LIMIT 101)) AS membership_bounded FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id IN ("+marks+")";
-              const q=(await call('d1/database/'+db+'/query',{sql,params:rows.map(x=>x.id)}))?.result?.[0];
-              if(!q?.success||q.results?.length!==rows.length||q.meta?.rows_written!==0||!Number.isFinite(q.meta?.rows_read)||q.meta.rows_read>330)throw Error('D1_SCOPE_HOLD');
-              const object=key=>call('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key),undefined,true);
-              const ident=x=>String(x?.id||x?.trackId||'').trim(),count=x=>{const n=x?.likeCount??x?.stats?.likeCount;return Number.isSafeInteger(n)&&n>=0?n:null};
-              const results=[];
-              for(let i=0;i<rows.length;i++){
-                const row=rows[i],x=q.results.find(y=>y.id===row.id);
-                if(x?.owner_uid!==row.owner||x?.is_public!==1||x?.status!=='published'||!Number.isSafeInteger(x.published_count)||!Number.isSafeInteger(x.membership_bounded))throw Error('PUBLIC_SCOPE_HOLD');
-                const c=await object('internal/explore/shared-track-card-v115/'+encodeURIComponent(row.id)+'.json');
-                const p=await object('internal/explore/shared-profile-v113/'+encodeURIComponent(row.owner)+'.json');
-                if(c?.card&&ident(c.card)!==row.id)throw Error('CARD_ID_HOLD');
-                if(p&&p?.body?.data?.profile?.uid!==row.owner)throw Error('PROFILE_ID_HOLD');
-                const items=p?.body?.data?.items;
-                if(p&&(!Array.isArray(items)||items.length>100))throw Error('PROFILE_SCHEMA_HOLD');
-                const matches=(items||[]).filter(y=>ident(y)===row.id);
-                if(matches.length>1)throw Error('DUPLICATE_PROFILE_TRACK');
-                results.push({slot:i+1,published:x.published_count,membership:x.membership_bounded===101?'AT_LEAST_101':x.membership_bounded,card:count(c?.card),profile:count(matches[0])});
-              }
-              await active(prod,pid);await active(shared,sid);
-              console.log('EXACT_PUBLIC_COUNT_OBSERVATION',JSON.stringify({results,reads:q.meta.rows_read,writes:q.meta.rows_written,r2Gets:rows.length*2,nonAtomic:true}));
-            }
-          } catch(e){console.log('OBSERVATION_HOLD',/^[A-Z_0-9]+$/.test(e.message)?e.message:'schema_or_transport');process.exitCode=1}
-          finally {fs.rmSync(file,{force:true})}
+          import {createHash} from 'node:crypto';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
+          async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
+          const name='soridraw-explore-api',id='aa4468a9-c7e2-42bd-b557-c7864f71ad62';
+          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
+          await active();
+          const v=await get('workers/'+name+'/versions/'+id+'?include=modules'),mods=v?.modules||[];
+          const bytes=Buffer.from(mods.find(m=>m.name==='production-main.mjs')?.content_base64||'','base64');
+          if(mods.length!==15||createHash('sha256').update(bytes).digest('hex')!=='1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f')throw Error('CORE_HOLD');
+          const src=bytes.toString('utf8');
+          function exact(name){const anchor='async function '+name+'(';const a=src.indexOf(anchor),b=src.indexOf('\n}',a+anchor.length);if(a<0||b<a||b-a>30000||src.indexOf(anchor,a+anchor.length)>=0)throw Error('FUNCTION_BOUNDARY_HOLD_'+name);return src.slice(a,b+2)}
+          const key=exact('exploreLikeW1Batch040'),enqueue=exact('enqueueExploreLikeBatch035'),handle=exact('handleLikeBatch034');
+          const flags={receiveClock:/batchAt\s*=\s*fallbackAt/.test(key),keyUsesOperationId:key.includes('operationId'),keyUsesRevision:key.includes('expectedRevision'),enqueue069:enqueue.includes('INSERT OR IGNORE INTO explore_like_batches_069'),handlerOperationId:handle.includes('operationId'),handlerExpectedRevision:handle.includes('expectedRevision'),handlerQueued:/canonicalD1\s*:\s*["']queued["']/.test(handle),handlerEnqueues:handle.includes('enqueueExploreLikeBatch035(')};
+          console.log('INTAKE_SOURCE_PREDICATES',JSON.stringify(flags));
+          if(!flags.enqueue069||!flags.handlerQueued||!flags.handlerEnqueues)throw Error('INTAKE_CONTRACT_HOLD');
+          // Execute only the immutable pure batch identity helper, never a handler or provider request.
+          const fn=new Function('crypto','TextEncoder','__name','return ('+key+')')(crypto,TextEncoder,x=>x);
+          const at=1797000000000,rows=[{trackId:'synthetic-a',liked:true,mutationAt:at-100,operationId:'synthetic-op-a',expectedRevision:0}];
+          const first=await fn('synthetic-user',rows,at),same=await fn('synthetic-user',rows,at),later=await fn('synthetic-user',rows,at+1000),other=await fn('synthetic-user',rows.map(x=>({...x,operationId:'synthetic-op-b'})),at),revision=await fn('synthetic-user',rows.map(x=>({...x,expectedRevision:1})),at);
+          if(![first,same,later,other,revision].every(x=>typeof x?.batchId==='string'&&Array.isArray(x.payload)))throw Error('IDENTITY_RESULT_HOLD');
+          console.log('EXACT_RETRY_IDENTITY',JSON.stringify({sameReceiptSameKey:first.batchId===same.batchId,laterReceiptSameKey:first.batchId===later.batchId,sameDigestDifferentReceipt:first.batchId.split('_').at(-1)===later.batchId.split('_').at(-1),operationChangeSameKey:first.batchId===other.batchId,revisionChangeSameKey:first.batchId===revision.batchId,payloadHasOperationId:Object.hasOwn(first.payload[0],'operationId'),payloadHasRevision:Object.hasOwn(first.payload[0],'expectedRevision')}));
+          await active();
+          console.log('READ_ONLY_COMPLETE; immutable GET and synthetic pure function only, no runtime business call or D1/R2/RTDB access');
           JS

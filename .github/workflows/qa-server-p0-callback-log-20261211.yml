@@ -1,4 +1,4 @@
-name: P0 isolated public like 448 first-window timing candidate
+name: P0 exact active shared cadence candidate private materialization
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -6,29 +6,20 @@ on:
 permissions:
   contents: read
 jobs:
-  isolated:
+  exact-private:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          path: qa-source
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 971b666f078a310b79971da518b18a4fde4d26af
-          path: pinned-preview
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check pinned historical source and timing delta
+      - name: Generate in memory from exact immutable active version only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C pinned-preview rev-parse HEAD)" = "971b666f078a310b79971da518b18a4fde4d26af"
-          node qa-source/qa/server-public-like-first-window-credit.mjs pinned-preview
-          node --check pinned-preview/cloudflare/explore-worker/runtime/public-like-window-416.mjs
-          node --check pinned-preview/cloudflare/explore-worker/canonical/preview-entry.js
-          node qa-source/qa/verify-server-public-like-alarm-integration.mjs pinned-preview
-          git -C pinned-preview diff --stat
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node qa/server-materialize-active-public-like-cadence.mjs

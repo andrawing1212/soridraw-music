@@ -1,0 +1,66 @@
+name: P0 Explore deferred count regression
+on:
+  push:
+    branches: [qa/explore-deferred-like-count-app408]
+    paths: ['.github/workflows/explore-deferred-count-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Pin product source
+        run: |
+          test "$(git hash-object src/services/exploreLikeService.ts)" = 57fbd0a108480ac7cdda3a3227b438560b652aea
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = cb73632e30d24d6b11b5432b55c808caa65cdda1
+          test "$(git diff --name-only bd5dd3c771df9ee198b1440bf3cfd779fa7121ed HEAD)" = .github/workflows/explore-deferred-count-qa.yml
+      - run: npm ci --no-audit --no-fund
+      - name: Execute exact source ACK, lock and overlay regression
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'), assert=require('node:assert/strict'),ts=require('typescript'),vm=require('node:vm');
+          const s=fs.readFileSync('src/services/exploreLikeService.ts','utf8'), page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
+          const extract=(a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i+1);assert(i>=0&&j>i,a);return s.slice(i,j)};
+          const start=s.indexOf('export const normalizeExploreLikeDisplayPair129 ='), end=s.indexOf('\n});',start);assert(start>=0&&end>start);const normalizer=s.slice(start,end+4);
+          const helpers=extract('export const resolveExploreLikeAckCount420 =','const dispatchLikeSync =');
+          const ack=extract('        const holdDeferredActorCount420 =','        if (Number.isSafeInteger(result.revision)');
+          const echo=extract('    const existingLock420 =','    // Collect notifications');
+          const lockNormalizer=extract('const normalizeDisplayLock =','const readLikeDisplayLocks =');
+          const wrapper=`let locks={},outbox={},clock=1000,effective=true; const Date={now:()=>clock}; const readLikeOutbox=()=>outbox,readLikeDisplayLocks=()=>locks,persistLikeDisplayLocks=(_,v)=>{locks=v},readExploreTrackLikeMembership127=()=>effective;
+          ${extract('const clampLikeCount =','// Local mutation order')}
+          ${normalizer}
+          ${lockNormalizer}
+          ${helpers}
+          export function ackTest(result,pending){${ack} return {holdDeferredActorCount420,canonicalLikeCount}}
+          export function echoTest(item){const displayLocks=locks,acceptedAt=clock;let locksChanged=false;${echo}return locksChanged}
+          export function reset(l,p={},at=1000,liked=true){locks=l;outbox=p;clock=at;effective=liked} export function getLocks(){return locks} export {normalizeDisplayLock}; const EXPLORE_LIKE_SHARED_PUBLISH_LOCK_MS_120=90000;`;
+          const module={exports:{}};vm.runInNewContext(ts.transpileModule(wrapper,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:module.exports,module});
+          const f=module.exports, pending={optimisticLikeCount:2};
+          for(const status of ['applied','legacy-queued','duplicate',undefined])assert.equal(f.ackTest({status,likeCount:1},pending).canonicalLikeCount,2);
+          for(const status of ['already-desired','revision-conflict','ineligible'])assert.equal(f.ackTest({status,likeCount:1},pending).canonicalLikeCount,1);
+          assert.equal(f.ackTest({status:'applied',likeCount:2},{optimisticLikeCount:1}).canonicalLikeCount,1);
+          const lock={liked:true,likeCount:2,updatedAt:1000,protectUntil:1501000,deferredPublic420:true,acceptedAtPublicClock420:900};
+          const display=n=>f.overlayExploreLikeDisplayCounts('u',[{id:'t',likeCount:n}])[0].likeCount;
+          f.reset({t:lock});assert.equal(display(1),2);assert.equal(display(2),2);assert.equal(display(1),2);
+          assert.equal(f.echoTest({trackId:'t',liked:true,likeCount:2}),false);assert.equal(f.getLocks().t.protectUntil,1501000);
+          assert.equal(f.retireExploreLikeDisplayLockAfterPublicCount420('u','t',899),false);assert.equal(display(1),2);
+          assert.equal(f.retireExploreLikeDisplayLockAfterPublicCount420('u','t',900),true);assert.equal(display(1),1);
+          f.reset({t:lock},{t:{desiredLiked:false,optimisticLikeCount:0}},1100,false);assert.equal(f.retireExploreLikeDisplayLockAfterPublicCount420('u','t',1200),false);assert.equal(display(2),0);
+          f.reset({t:lock},{},1501001);assert.equal(display(1),1);
+          assert.equal(f.normalizeDisplayLock(lock).acceptedAtPublicClock420,900);assert.equal(f.normalizeDisplayLock(lock).deferredPublic420,true);
+          assert(page.includes('if (row.settledAfterProjection416 === true) {\n              retireExploreLikeDisplayLockAfterPublicCount420(user.uid, row.trackId, row.at);'));
+          assert(page.includes('settled.set(row.trackId, actorDisplay420);'));
+          assert(page.includes('patchExploreFeedSessionCachesRow(row.trackId, { likeCount: card.likeCount });'));
+          assert(page.includes('patchExploreLikedTrackCachedCount091(user.uid, row.trackId, actorDisplay420);'));
+          console.log('P0_ACK_LOCK_OVERLAY_REGRESSION_PASS');
+          NODE
+      - run: npm run lint
+      - run: npm run build

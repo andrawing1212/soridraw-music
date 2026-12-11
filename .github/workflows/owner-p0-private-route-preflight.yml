@@ -1,4 +1,4 @@
-name: P0 existing Owner default ingress exposure boundary
+name: P0 private default wrapper delta QA
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -10,27 +10,38 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
-      - name: Read exact existing Owner Worker exposure metadata only
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify only new default-wrapper behavior with synthetic fixtures
         run: |
           node --input-type=module <<'JS'
-          const account='e1a30fc9ef497fda1d34f4ab3dc1da45',name='soridraw-owner-follow-preview-candidate',base='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/';
-          const token=process.env.CLOUDFLARE_API_TOKEN;
-          if(!token)throw Error('AUTH_MISSING');
-          async function get(path){const r=await fetch(base+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json().catch(()=>null);return {http:r.status,ok:j?.success===true,result:j?.result,pages:j?.result_info};}
-          const sub=await get('scripts/'+name+'/subdomain');
-          console.log('OWNER_SUBDOMAIN',JSON.stringify({http:sub.http,enabled:sub.result?.enabled??null,previewsEnabled:sub.result?.previews_enabled??null}));
-          const direct=await get('workers/'+encodeURIComponent(name));
-          let w=direct.ok?direct.result:null;
-          if(!w){const all=await get('workers?name='+encodeURIComponent(name)+'&per_page=100');const rows=Array.isArray(all.result)?all.result:[];w=rows.find(x=>x?.name===name)||null;console.log('OWNER_METADATA_LOOKUP',JSON.stringify({http:all.http,match:!!w}));}
-          else console.log('OWNER_METADATA_LOOKUP',JSON.stringify({http:direct.http,match:w?.name===name}));
-          if(w?.name!==name){console.log('PRIVATE_EXPOSURE_UNPROVEN');process.exit(0);}
-          const keys=Object.keys(w);
-          const references=w.references||{};
-          const domains=Array.isArray(w.domains)?w.domains:Array.isArray(w.custom_domains)?w.custom_domains:null;
-          const routes=Array.isArray(w.routes)?w.routes:null;
-          const previews=Array.isArray(w.previews)?w.previews:null;
-          console.log('OWNER_EXPOSURE_FIELDS',JSON.stringify({keys,referenceKeys:Object.keys(references),domains:domains?.length??null,routes:routes?.length??null,previews:previews?.length??null,subEnabled:w.subdomain?.enabled??null,subPreviews:w.subdomain?.previews_enabled??null,referenceRoutes:Array.isArray(references.routes)?references.routes.length:null,referenceDomains:Array.isArray(references.custom_domains)?references.custom_domains.length:null}));
-          console.log('READ_ONLY_COMPLETE; no route, DNS, Worker or data changes');
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {wrapOwnerDefaultProbe,buildOwnerDefaultProbeEntry} from './qa/owner-follow-p0-default-probe.mjs';
+          import {PROBE_PATH} from './qa/owner-follow-p0-readonly-probe.mjs';
+          import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+          import {tmpdir} from 'node:os';
+          import {join} from 'node:path';
+          import {spawnSync} from 'node:child_process';
+          const nonce='a'.repeat(64), hash=createHash('sha256').update(nonce).digest('hex');
+          let time=1800000000000, expiry=time+60000, originalCalls=0, replayCalls=0;
+          const secret='synthetic_bridge_fixture_1234567890';
+          const original={async fetch(request,env,ctx){assert.equal(this,original);assert.equal(ctx,marker);originalCalls++;return new Response('original',{status:202});}};
+          const marker={};
+          const env={SORIDRAW_ENVIRONMENT:'preview',SORIDRAW_OWNER_FOLLOW_SOURCE_BOUNDARY_653:'preview-only',SORIDRAW_OWNER_DO_BRIDGE_SECRET_600:secret,OWNER_FOLLOW_CANONICAL_REPLAY_600:{async fetch(req){replayCalls++;assert.deepEqual(await req.json(),{diagnosticOnly:true});assert.equal(req.headers.get('X-Soridraw-Owner-Bridge-600'),secret);return Response.json({status:'invalid-reservation'},{status:400});}}};
+          const w=wrapOwnerDefaultProbe(original,{nonceHash:hash,expiresAt:expiry,now:()=>time});
+          const req=(path,method,header)=>new Request('https://internal.invalid'+path,{method,headers:header===undefined?{}:{'X-Soridraw-P0-Probe':header}});
+          for(const x of [req('/internal/owner-follow/reserve600','POST',nonce),req(PROBE_PATH,'GET',nonce),req(PROBE_PATH,'POST'),req('/other','POST',nonce)]){
+            const r=await w.fetch(x,env,marker);assert.equal(r.status,202);assert.equal(await r.text(),'original');
+          }
+          assert.equal(originalCalls,4);assert.equal(replayCalls,0);
+          assert.equal((await w.fetch(req(PROBE_PATH,'POST','b'.repeat(64)),env,marker)).status,403);assert.equal(replayCalls,0);
+          assert.equal((await w.fetch(req(PROBE_PATH,'POST',nonce),{...env,SORIDRAW_ENVIRONMENT:'production'},marker)).status,404);assert.equal(replayCalls,0);
+          const r=await w.fetch(req(PROBE_PATH,'POST',nonce),env,marker);assert.equal((await r.json()).code,'BRIDGE_AUTH_AND_TICKET_GATE_PASS');assert.equal(replayCalls,1);assert.equal(originalCalls,4);
+          time=expiry+1;assert.equal((await w.fetch(req(PROBE_PATH,'POST',nonce),env,marker)).status,202);assert.equal(originalCalls,5);assert.equal(replayCalls,1);
+          assert.throws(()=>wrapOwnerDefaultProbe(original,{nonceHash:hash,expiresAt:expiry,now:()=>time}));
+          const dir=mkdtempSync(join(tmpdir(),'default-probe-'));
+          try{const entry=buildOwnerDefaultProbeEntry({nonceHash:hash,expiresAt:expiry,now:expiry-1});assert(entry.includes('export * from "./worker.js"'));assert(!entry.includes(nonce));const file=join(dir,'entry.mjs');writeFileSync(file,entry);assert.equal(spawnSync(process.execPath,['--check',file]).status,0)}finally{rmSync(dir,{recursive:true,force:true})}
+          console.log('DEFAULT_WRAPPER_DELTA_PASS; 5 original delegations, 2 denied cases, 1 synthetic invalid-ticket probe, expiry+entry syntax; NO_CLOUD_CALLS');
           JS

@@ -1,4 +1,4 @@
-name: P0 existing callback request evidence read-only
+name: P0 existing callback conflict evidence read-only
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -6,28 +6,54 @@ on:
 permissions:
   contents: read
 jobs:
-  callback-log:
+  callback-conflict:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        id: auth
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
       - uses: google-github-actions/setup-gcloud@v2
-      - name: Aggregate request status only after observed mutation
+      - name: Read exact conflict code and scalar state only
         shell: bash
         run: |
           python3 - <<'PY'
-          import json, subprocess, collections
-          names=['publiclikerelease416candidate','publiclikewindowconfig448candidate','publishexplorepublicfollow669','publishexploreownerfollower542']
-          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="2026-12-11T02:49:00Z" AND timestamp<="2026-12-11T03:15:00Z" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
-          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=500','--format=json(resource.labels.service_name,httpRequest.status,timestamp)'],capture_output=True,text=True)
+          import json, subprocess, collections, re, urllib.request, urllib.error, datetime
+          q='resource.type="cloud_run_revision" AND resource.labels.service_name="publiclikerelease416candidate" AND timestamp>="2026-12-11T02:50:00Z" AND timestamp<="2026-12-11T02:53:00Z"'
+          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=100','--format=json(timestamp,httpRequest.status,textPayload,jsonPayload,trace)'],capture_output=True,text=True)
           if p.returncode:
-              print('HOLD: existing credential logging read failed; no privilege escalation')
-              raise SystemExit(1)
-          rows=json.loads(p.stdout)
-          for n in names:
-              hits=[x for x in rows if x.get('resource',{}).get('labels',{}).get('service_name')==n]
-              print(n,'requests=',len(hits),'HTTP=',dict(collections.Counter(str(x.get('httpRequest',{}).get('status','unknown')) for x in hits)),'first=',min((x.get('timestamp','') for x in hits),default='none'),'last=',max((x.get('timestamp','') for x in hits),default='none'))
-          print('READ_ONLY_COMPLETE returned=',len(rows),'limit=500')
+              print('LOG_READ_HOLD')
+          else:
+              rows=json.loads(p.stdout)
+              codes=('416_PUBLIC_RELEASE_MARKER_CORRUPT','416_PUBLIC_RELEASE_IDENTITY_CONFLICT','416_PUBLIC_PRIOR_RELEASE_PENDING','416_PUBLIC_RELEASE_RESERVATION_CONFLICT','416_PUBLIC_RELEASE_MARKER_READ_TIMEOUT','416_PUBLIC_RELEASE_MARKER_LOST','416_PUBLIC_RELEASE_CHECKPOINT_FAILED','416_PUBLIC_SIGNAL_CORRUPT')
+              traces={x.get('trace') for x in rows if x.get('httpRequest',{}).get('status')==409 and x.get('trace')}
+              for x in sorted(rows,key=lambda x:x.get('timestamp','')):
+                  status=x.get('httpRequest',{}).get('status')
+                  if status in (200,409): print('REQUEST',x.get('timestamp'),status)
+                  payload=json.dumps([x.get('textPayload'),x.get('jsonPayload')])
+                  for code in codes:
+                      if code in payload: print('KNOWN_CODE',x.get('timestamp'),code,'same409Trace=',bool(x.get('trace') and x.get('trace') in traces))
+              print('LOG_READ_COMPLETE count=',len(rows),'knownCodeMatches=',sum(any(c in json.dumps([x.get('textPayload'),x.get('jsonPayload')]) for c in codes) for x in rows),'limit=100')
+          t=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
+          if t.returncode: print('RTDB_AUTH_HOLD'); raise SystemExit(1)
+          token=t.stdout.strip()
+          base='https://soridraw-app-866a5-default-rtdb.firebaseio.com/'
+          fields={'publicLikeRelease416/status':'status','publicLikeRelease416/deadlineAtMs':'time','publicLikeRelease416/updatedAtMs':'time','publicLikeRelease416/publishedAtMs':'time','publicSync/exploreLike/actorUid':'actor','publicSync/exploreLike/at':'time','publicSync/exploreLike/settledAfterProjection416':'bool'}
+          failed=0
+          for path,kind in fields.items():
+              try:
+                  req=urllib.request.Request(base+path+'.json',headers={'Authorization':'Bearer '+token})
+                  with urllib.request.urlopen(req,timeout=15) as resp: val=json.load(resp)
+                  if kind=='actor': val='SERVER_416' if val=='stage416-public' else 'OTHER_OR_LEGACY' if isinstance(val,str) and val else 'ABSENT'
+                  elif kind=='status': val=val if val in ('PENDING','PUBLISHED',None) else 'UNEXPECTED'
+                  elif kind=='time': val=datetime.datetime.fromtimestamp(val/1000,datetime.timezone.utc).isoformat() if type(val) in (int,float) and 0<val<253402300799000 else 'ABSENT_OR_INVALID'
+                  elif kind=='bool': val=val if type(val) is bool else 'ABSENT_OR_INVALID'
+                  print('SCALAR',path,val)
+              except urllib.error.HTTPError as e:
+                  failed+=1; print('SCALAR_READ_HOLD',path,e.code)
+              except Exception:
+                  failed+=1; print('SCALAR_READ_HOLD',path,'transport')
+          print('SCALAR_READ_COMPLETE failed=',failed,'total=',len(fields),'no writes')
+          if failed or p.returncode: raise SystemExit(1)
           PY

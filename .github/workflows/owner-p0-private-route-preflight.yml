@@ -1,4 +1,4 @@
-name: P0 one correlated private binding exception trace
+name: P0 correlated exception safe diagnostic vocabulary
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -94,16 +94,31 @@ jobs:
               if not isinstance(exc,list):exc=[]
               types=[]
               classes=[]
+              safe_shapes=[]
+              stack_symbols=[]
               for e in exc:
                   if not isinstance(e,dict):continue
                   name=e.get('name','')
                   types.append(name if name in ['Error','TypeError','ReferenceError','RangeError','SyntaxError','DOMException'] else 'OTHER')
                   msg=str(e.get('message',''))
+                  # Only fixed diagnostic vocabulary, not arbitrary exception text.
+                  allowed=set('error internal server worker workers runtime exception unexpected failed failure request response received returned invalid missing unavailable unknown not found no such method property object undefined null function class constructor entrypoint export exported named default service binding remote preview session proxy fetch network connection timeout canceled cancelled hung never generate generated module script code cannot could unable to the a an this that is was has have been must may of for from in on at by or and with without because detected during while call calling invoked invocation access denied permission authentication authorization forbidden exceeded limit cpu memory time due type reference syntax configuration environment compatibility date flag version deployment execution unsupported handler rpc isolated isolate promise resolved rejected event incorrect required expected actual argument arguments header headers secret credential token signature validation path url origin match mismatch capability authority unavailable disabled bad blocked disconnected closed upstream downstream could not get read parse json text body string number value values binding bindings does exist exists possible uncaught thrown throw read only session terminated abort aborted error'.split())
+                  symbols=['OwnerFollowReplayEntrypoint607','activeFor607','handleOwnerFollowReplayService601','handleOwnerFollowReplayService601Base','handleOwnerAndPublicFollowReplay671','generalOwner660','approvedCanary607','replayThroughService600','verifyOwnerFollowCommitProof557','replayOwnerFollowReservation556','deliverSettledOwner555','WorkerEntrypoint']
+                  # Strip quoted strings, URLs and long unbroken data before tokenization.
+                  s=re.sub(r'(?:"[^"]*"|\x27[^\x27]*\x27|https?://\S+|[A-Za-z0-9_-]{20,})',' [redacted] ',msg[:1500])
+                  words=re.findall(r'[A-Za-z][A-Za-z0-9_-]*',s)
+                  shape=[]
+                  for w in words[:45]:
+                      t=w.lower() if w.lower() in allowed else '[redacted]'
+                      if not(shape and t=='[redacted]' and shape[-1]==t):shape.append(t)
+                  safe_shapes.append(' '.join(shape))
+                  st=str(e.get('stack',''))
+                  stack_symbols.extend([x for x in symbols if re.search(r'\b'+re.escape(x)+r'\b',st+' '+msg)])
                   if re.search(r'entrypoint|does not export|no such method',msg,re.I): classes.append('ENTRYPOINT')
                   elif re.search(r'undefined|null|not a function|not an object',msg,re.I):classes.append('MISSING_RUNTIME_VALUE')
                   elif re.search(r'permission|authentication|unauthorized|forbidden',msg,re.I):classes.append('AUTH')
                   elif re.search(r'network|fetch|connection|timeout',msg,re.I):classes.append('TRANSPORT')
                   else:classes.append('OTHER')
-              matched.append({'outcome':row.get('outcome') if row.get('outcome') in ['ok','exception','exceededCpu','exceededMemory','canceled','unknown','internalError'] else 'OTHER','exceptionTypes':types[:5],'exceptionClasses':classes[:5]})
+              matched.append({'outcome':row.get('outcome') if row.get('outcome') in ['ok','exception','exceededCpu','exceededMemory','canceled','unknown','internalError'] else 'OTHER','exceptionTypes':types[:5],'exceptionClasses':classes[:5],'safeMessageShapes':safe_shapes[:5],'knownStackSymbols':sorted(set(stack_symbols))})
           print('CORRELATED_TAIL',json.dumps({'matched':len(matched),'events':matched[:3],'tailAuthHold':bool(re.search(r'authentication|unauthoriz|forbidden|permission|10000|10001',err,re.I)),'tailFilterHold':bool(re.search(r'invalid.*(header|filter)|unknown argument',err,re.I))}))
           PY

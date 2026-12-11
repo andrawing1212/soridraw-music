@@ -1,21 +1,12 @@
-name: Validate 076 publication hotfix
-
+name: Verify Explore 448 public writer parity
 on:
   push:
-    branches:
-      - work/publication-state-cost-fix-076
-    paths:
-      - 'src/services/explorePublicationService.ts'
-      - 'cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs'
-      - 'cloudflare/explore-worker/release-patches.json'
-      - '.github/workflows/validate-076-publication-hotfix.yml'
-  workflow_dispatch:
-
+    branches: [qa/explore-448-public-writer-parity]
+    paths: ['.github/workflows/validate-076-publication-hotfix.yml']
 permissions:
   contents: read
-
 jobs:
-  validate:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,53 +14,51 @@ jobs:
         with:
           node-version: '20'
           cache: npm
+      - name: Pin exact product source
+        run: |
+          test "$(git hash-object src/config/exploreEnvironment.ts)" = 4de4da73a1153630b50fae2e5f9016630db9c95c
+          test "$(git hash-object src/services/exploreLikeService.ts)" = b5a510918680e98dc9fedd12cf68a98f03b72b01
       - name: Install
         run: npm ci --no-audit --no-fund
+      - name: Focused writer authority regression (no cloud calls)
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import vm from 'node:vm';
+          import ts from 'typescript';
+          const env=fs.readFileSync('src/config/exploreEnvironment.ts','utf8');
+          const service=fs.readFileSync('src/services/exploreLikeService.ts','utf8');
+          const js=ts.transpileModule(env.replaceAll('import.meta.env.VITE_EXPLORE_API_BASE','override'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+          const start=service.indexOf('      if (acceptedForSignal127.length && !COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448) {');
+          const end=service.indexOf('\n    } catch (reason) {',start);
+          assert.ok(start>=0 && end>start);
+          assert.equal(service.indexOf('await publishExplorePublicLikeInvalidation192('),service.lastIndexOf('await publishExplorePublicLikeInvalidation192('));
+          assert.ok(service.indexOf('await publishConfirmedLikeSignal127(uid, acceptedForSignal127);')<start);
+          assert.ok(service.indexOf('await publishConfirmedLikeSignal127(uid, acceptedForSignal127);')>=0);
+          const block=service.slice(start,end);
+          const cases=[
+            ['soridraw.com','',true],['soridraw.web.app','',true],
+            ['preview.soridraw.com','',true],['localhost','',true],
+            ['test.soridraw.com','',false],
+            ['soridraw.com','https://custom.invalid',false],
+            ['soridraw.com','https://soridraw-explore-test.andrawing1212.workers.dev',false],
+            ['soridraw.com','https://soridraw-explore-api.andrawing1212.workers.dev/',true],
+          ];
+          for(const [host,override,expected] of cases){
+            const exports={};
+            vm.runInNewContext(js,{exports,override,window:{location:{hostname:host}}});
+            assert.equal(exports.COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448,expected,host);
+            for(const rows of [[],[{trackId:'fixture',liked:true}]]){
+              let calls=0;
+              const run=new Function('COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448','acceptedForSignal127','publishExplorePublicLikeInvalidation192','uid','publicSignalAcceptedAt192','console','return (async()=>{'+block+'})()');
+              await run(expected,rows,async(uid,payload)=>{calls++;assert.equal(uid,'fixture');assert.equal(payload[0].at,123);},'fixture',123,{warn(){throw Error('unexpected warning');}});
+              assert.equal(calls,!expected&&rows.length?1:0);
+            }
+          }
+          console.log('448_PUBLIC_WRITER_PARITY_PASS 8 environment cases / 16 branch cases; private ACK retained; no cloud calls');
+          NODE
       - name: TypeScript
-        run: npx tsc --noEmit
+        run: npm run lint
       - name: Build
         run: npm run build
-      - name: Apply 043 to current deployed canonical Worker source
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf .tmp-worker
-          mkdir -p .tmp-worker
-          cp cloudflare/explore-worker/canonical/preview-worker.js .tmp-worker/worker.js
-          SORIDRAW_REMOTE_WORKER_DIR="$PWD/.tmp-worker" node cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs
-          node --check .tmp-worker/worker.js
-      - name: Verify publication hotpath contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const fs = require('fs');
-          const client = fs.readFileSync('src/services/explorePublicationService.ts', 'utf8');
-          const worker = fs.readFileSync('.tmp-worker/worker.js', 'utf8');
-          const release = JSON.parse(fs.readFileSync('cloudflare/explore-worker/release-patches.json', 'utf8'));
-          const mustClient = [
-            'SORIDRAW_PUBLICATION_STATE_SESSION_VALIDATION_076_20260913',
-            'const PUBLICATION_CACHE_SCHEMA_VERSION = 2',
-            'publicationServerValidatedUids',
-            "requestExplore(user, '/v1/me/music-note-publications-bundle')",
-          ];
-          for (const token of mustClient) if (!client.includes(token)) throw new Error(`client contract missing: ${token}`);
-          const mustWorker = [
-            'SORIDRAW_PUBLICATION_TARGETED_R2_HOTPATH_043_20260913',
-            'syncExploreFeedR2Publication043(env, feedItem)',
-            'syncExploreFeedR2Private043(env, row.id)',
-            'syncExploreFeedR2OptionPatch043(env, row.id',
-            'patchExploreProfileR2Publication043(env, authContext.uid',
-          ];
-          for (const token of mustWorker) if (!worker.includes(token)) throw new Error(`worker contract missing: ${token}`);
-          for (const token of [
-            'await syncExploreFeedR2Publication012(env, feedItem);',
-            'syncExploreFeedR2Private017(env, row.id),',
-            'syncExploreFeedR2OptionPatch017(env, row.id, {',
-          ]) {
-            const start = worker.indexOf('async function handleMusicNote');
-            if (start >= 0 && worker.slice(start).includes(token)) throw new Error(`legacy publication helper still active: ${token}`);
-          }
-          if (release.patches.at(-1) !== '043-publication-targeted-r2-hotpath.mjs') throw new Error('043 is not last release patch');
-          console.log('076 publication hotfix contracts PASS');
-          NODE

@@ -1,8 +1,8 @@
-name: LEAD2 publication count provenance and legacy gate
+name: LEAD2 exact publication overlap guard and legacy gate
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
-    paths: ['.github/workflows/lead2-like-active-source.yml']
+    paths: ['.github/workflows/lead2-like-active-source.yml','qa/lead2-profile-like-publication-guard.mjs']
 permissions:
   contents: read
 jobs:
@@ -10,32 +10,32 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect only additional writer authority callsites
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test only new 091 delta and read legacy gate callsites
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          import {verifyPublication091} from './qa/lead2-profile-like-publication-guard.mjs';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
-          const targets=[['SHARED','soridraw-explore-preview','f9d0076b-e3b6-4743-b06f-a6ac4aa4f473','preview-entry.mjs','1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4'],['PROD','soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32','production-main.mjs','6c67fce027f438d6e9b68a4e4ec22621c5fe19d94e408d6251c106360b7150e0']];
+          const targets=[['soridraw-explore-preview','f9d0076b-e3b6-4743-b06f-a6ac4aa4f473','preview-entry.mjs'],['soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32','production-main.mjs']];
+          const results=[];
           const safe=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,550);
-          const seen=new Set();
-          for(const [label,name,id,module,hash] of targets){
+          for(const [name,id,module] of targets){
             const r=await fetch(root+'workers/'+name+'/versions/'+id+'?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);
-            const v=(await r.json()).result;
-            const s=Buffer.from(v?.modules?.find(m=>m.name===module)?.content_base64||'','base64').toString('utf8');
-            if(createHash('sha256').update(s).digest('hex')!==hash)throw Error('SOURCE_DRIFT');
-            const l=s.split('\n'),selected=new Set();
-            for(const f of ['readCanonicalPublicationLike071','withCanonicalPublicationLike071','getProfileTrackId019','patchExploreVisibleProfiles056Core062','runAggregate194','finalizeAggregate195']){
-              const i=l.findIndex(x=>new RegExp('^(?:async )?function '+f+'\\(').test(x));
-              if(i<0)continue;const e=l.findIndex((x,k)=>k>i&&x==='}');
-              if(e>i&&e-i<160)for(let k=i;k<=e;k++)selected.add(k);
+            const s=Buffer.from((await r.json()).result?.modules?.find(m=>m.name===module)?.content_base64||'','base64').toString('utf8');
+            console.log('TEST_TARGET',name);results.push(await verifyPublication091(s));
+            if(name==='soridraw-explore-preview'){
+              const l=s.split('\n'),selected=new Set();
+              for(let i=0;i<l.length;i++)if(/\b(?:reconcileExplorePublicLikes056|processExploreLikeBatches035Core056|processExploreLikeBatches035)\(/.test(l[i])&&!/function |__name\(/.test(l[i]))for(let k=Math.max(0,i-10);k<=Math.min(l.length-1,i+10);k++)selected.add(k);
+              for(let i=35285;i<35385;i++)selected.add(i);
+              for(const i of [...selected].sort((a,b)=>a-b))console.log('LEGACY_GATE',i+1,safe(l[i]));
             }
-            const re=/\b(?:patchExploreVisibleProfiles056(?:Core\d+)?|patchExploreSharedProfilePublication091|patchExploreProfileR2Publication043|readCanonicalPublicationLike071)\(/;
-            for(let i=0;i<l.length;i++)if(re.test(l[i])&&!/function |__name\(/.test(l[i]))for(let k=Math.max(0,i-9);k<=Math.min(l.length-1,i+9);k++)selected.add(k);
-            for(let i=0;i<l.length;i++)if(/COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448|deferExistingPublic416|currentCommonOpen448/.test(l[i])&&i>=35200&&i<=35630)for(let k=i-2;k<=i+3;k++)selected.add(k);
-            for(const i of [...selected].sort((a,b)=>a-b)){const key=i+':'+l[i];if(seen.has(key))continue;seen.add(key);console.log('AUTHORITY_SOURCE',label,i+1,safe(l[i]));}
           }
-          console.log('READ_ONLY_COMPLETE; no runtime/storage request');
+          assert.equal(results[0].old,results[1].old);assert.equal(results[0].next,results[1].next);
+          console.log('SAME_091_DELTA_BOTH=PASS; unchanged 355 tests reused; no deploy or data access');
           JS

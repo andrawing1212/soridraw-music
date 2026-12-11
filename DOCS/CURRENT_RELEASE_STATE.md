@@ -1,3 +1,11 @@
+## CURRENT — APP412 Hosting-only 정식 배포 완료 (2026-12-11 KST)
+
+- 정식앱 **412**. #1801 동일 계정 private 416 좋아요 intent 전달 복원, canonical ACK 분리·임시 UI overlay·expiry/cap reset 및 기존 30초/448 공개 경로 유지. 정확 제품 `76eb7950d027ab7c2cfb641bbf9c467db9885487`, 독립 REVIEW #7615950746, [QA #48753124414](https://github.com/andrawing1212/soridraw-music/actions/runs/48753124414) 집중 격리 검사·TypeScript/Vite PASS.
+- 제품 merge `04197d7c1e0ea5288857552ae81eae510544f54c`, #1802 version-only `a81b09c80a6523349316df02357e697e7f955e2f`, #1803 Hosting trigger `4f16a969462a1d0aa94d97c902d4bd6911d20ff1`. [실제 배포 #48754034252](https://github.com/andrawing1212/soridraw-music/actions/runs/48754034252) build/deploy jobs149876733596/149877334007 SUCCESS. Artifact16504943079 ZIP SHA256 `a310fd382ba27f7c9b19ec4f1a1120d3f8ada67031d2682fde279fd034f94cf5` 업로드/다운로드 일치, WIF, Firebase release complete 18:27:44 KST, 양 정식 호스트 version/index/68개 정적 파일 전체 byte compare PASS. 실제 직전 rollback `sites/soridraw/versions/f2bb9189ae512590`; rollback/redeploy 없음. [실행 기록](https://github.com/andrawing1212/soridraw-music/pull/1803#issuecomment-7616189329).
+- 실제 로그인 PC/mobile/late-tab 좋아요·팔로우 및 W1~W2/30초/2분 PENDING, cross-origin in-flight ordering 한계 및 실제 비용 미확인. #1793 Forward 선택 상태 회귀 HOLD, NOTE103 및 SERVER 실제 writer authority/lifecycle HOLD. #1774 416 source-only main 복구는 별도 기록 유지. 서버/Rules/IAM/사용자 데이터/TEST 변경 0. Node20 action deprecation warning 비차단, 업그레이드 보류.
+
+---
+
 ## CURRENT — APP411 Hosting-only 정식 배포 완료 (2026-12-11 KST)
 
 - 정식앱 **411**. #1792 팔로우 377 동일 확정 이벤트의 탭별 수신을 허용하며 기존 display/GET receipt clock과 remote event identity를 분리. 정확 제품 `a66f4be1047bd53fe2559431d4e7784a34dede85`, 독립 REVIEW #7613597524, [QA #48737801754](https://github.com/andrawing1212/soridraw-music/actions/runs/48737801754) focused/TypeScript/Vite PASS.

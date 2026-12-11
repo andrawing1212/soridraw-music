@@ -1,4 +1,4 @@
-name: LEAD2 existing settlement exclusion boundary
+name: LEAD2 exact three natural settlement observation
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,35 +10,40 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Resolve existing aggregate and release exclusion only
+      - name: Observe exact approved three only without mutation
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           import {createHash} from 'node:crypto';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
-          const url='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/workers/soridraw-explore-preview/versions/f9d0076b-e3b6-4743-b06f-a6ac4aa4f473?include=modules';
-          const r=await fetch(url,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
-          if(!r.ok)throw Error('IMMUTABLE_GET_HOLD_'+r.status);
-          const b=(await r.json()).result;
-          if(b?.id!=='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473')throw Error('VERSION_HOLD');
-          const s=Buffer.from(b.modules.find(m=>m.name==='preview-entry.mjs').content_base64,'base64').toString('utf8');
-          if(createHash('sha256').update(s).digest('hex')!=='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4')throw Error('SOURCE_DRIFT');
-          const l=s.split('\n'), selected=new Set();
-          function bounded(start,end,pattern,label){
-            if(start<0||end<=start||end-start>700)throw Error(label+'_BOUND_HOLD');
-            console.log('BOUNDARY',label,start+1,end+1);
-            for(let i=start;i<end;i++)if(pattern.test(l[i]))for(let k=Math.max(start,i-1);k<=Math.min(end-1,i+1);k++)selected.add(k);
-          }
-          const agg=l.findIndex(x=>/^\s+async runAggregate194\(/.test(x));
-          const next=l.findIndex((x,i)=>i>agg&&/^\s{2}async \w+\(/.test(x));
-          bounded(agg,next,/running|inFlight|lock|claim|mutex|serial|transaction|blockConcurrencyWhile|await|finally|return/i,'AGGREGATE');
-          const rel=l.findIndex(x=>/^async function releaseDueCommonPublicLikeWindow448\(/.test(x));
-          const end=l.findIndex((x,i)=>i>rel&&x==='}');
-          bounded(rel,end,/claim|lock|mutex|serial|transaction|checkpoint|finally|NO_CHANGE|applyPublicLikeCountPlan448|materializePublicLikeProjection416|return/i,'RELEASE448');
-          for(let i=0;i<l.length;i++)if(/releaseDueCommonPublicLikeWindow448\(|\.fetch\([^;]{0,100}\/public-release|blockConcurrencyWhile\(/.test(l[i])&&!/^async function /.test(l[i]))selected.add(i);
-          const safe=x=>x.replace(/https?:\/\/[^\s'"]+/g,'[URL]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,420);
-          if(selected.size>260)throw Error('OUTPUT_BOUND_HOLD');
-          for(const i of [...selected].sort((a,b)=>a-b))console.log('EXCLUSION_SRC',i+1,safe(l[i]));
-          console.log('EXCLUSION_SOURCE_ONLY_COMPLETE; no runtime, storage, DB or deployment calls');
+          async function call(p,body){const r=await fetch(root+p,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json()}
+          const prod='soridraw-explore-api',pid='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32',shared='soridraw-explore-preview',sid='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
+          async function active(n,id){const a=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
+          await active(prod,pid);await active(shared,sid);
+          const pm=(await call('workers/scripts/'+prod+'/versions/'+pid))?.result?.resources?.bindings||[];
+          const sm=(await call('workers/scripts/'+shared+'/versions/'+sid))?.result?.resources?.bindings||[];
+          const resource=(a,n)=>a.find(x=>x.name===n);
+          const dbid=b=>b?.id||b?.database_id, bucketid=b=>b?.bucket_name||b?.bucket;
+          const db=dbid(resource(pm,'DB')),bucket=bucketid(resource(pm,'PROFILE_MEDIA'));
+          const sameDb=!!db&&db===dbid(resource(sm,'DB')),sameBucket=!!bucket&&bucket===bucketid(resource(sm,'PROFILE_MEDIA'));
+          console.log('SHARED_AUTHORITY',JSON.stringify({sameDb,sameBucket}));
+          if(!sameDb||!sameBucket||!/^[a-f0-9-]{36}$/.test(db)||!/^[a-z0-9-]{3,63}$/.test(bucket))throw Error('AUTHORITY_HOLD');
+          const owner='rcZ2GZrBndOZzT8C635eiNBjYIJ2',titles=['지금 너로, 충분해','저 하늘 닿을때까지','창문을 조금 열고(테스트)'];
+          const p=await call('r2/buckets/'+bucket+'/objects/'+encodeURIComponent('internal/explore/shared-profile-v113/'+encodeURIComponent(owner)+'.json'));
+          const items=p?.body?.data?.items;
+          if(p?.body?.data?.profile?.uid!==owner||!Array.isArray(items)||items.length>100)throw Error('PROFILE_SCHEMA_HOLD');
+          const norm=s=>String(s??'').normalize('NFC').replace(/\s+/g,'').trim(),ident=x=>String(x?.id||x?.trackId||'').trim();
+          const tracks=titles.map(t=>items.filter(x=>norm(x?.title??x?.name)===norm(t)));
+          if(tracks.some(x=>x.length!==1)||new Set(tracks.map(x=>ident(x[0]))).size!==3)throw Error('IDENTITY_HOLD');
+          const ids=tracks.map(x=>ident(x[0]));if(ids.some(x=>!x||x.length>512))throw Error('TRACK_HOLD');
+          if(createHash('sha256').update(JSON.stringify([owner,...ids])).digest('hex')!=='d803ec8749e5d1a4dd764d4831c79ff9b9c860f4b75f4ff8680e99c13e9a9f1d')throw Error('APPROVED_IDENTITY_HOLD');
+          const sql="SELECT t.id,t.owner_uid,t.is_public,t.status,COALESCE(s.like_count,0) AS published_count,s.updated_at AS stats_at FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id IN (?,?,?)";
+          const q=(await call('d1/database/'+db+'/query',{sql,params:ids}))?.result?.[0];
+          if(!q?.success||q?.results?.length!==3||q?.meta?.rows_written!==0||!Number.isFinite(q?.meta?.rows_read)||q.meta.rows_read>9)throw Error('D1_RESULT_HOLD');
+          const counts=ids.map((id,i)=>{const x=q.results.find(y=>y.id===id),c=tracks[i][0];if(x?.owner_uid!==owner||x?.is_public!==1||x?.status!=='published')throw Error('PUBLIC_IDENTITY_HOLD');const published=x.published_count,profile=c.likeCount??c.stats?.likeCount;if(![published,profile].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error('COUNT_HOLD');return {slot:i+1,published,profile,matches:published===profile};});
+          await active(prod,pid);await active(shared,sid);
+          console.log('NATURAL_SETTLEMENT_OBSERVATION',JSON.stringify({counts,reads:q.meta.rows_read,writes:q.meta.rows_written,profileRevision:p.revision,profileRevisionChanged:p.revision!==1414,allMatch:counts.every(x=>x.matches),snapshotOnly:true}));
+          console.log('OBSERVATION_COMPLETE; one exact R2 GET, one indexed SELECT, no repair, runtime or deploy');
           JS

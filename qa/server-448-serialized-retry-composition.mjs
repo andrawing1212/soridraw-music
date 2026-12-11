@@ -12,7 +12,7 @@ export function patchSerializedRetry448(bytes){
  const callsites=[...original.matchAll(/\breleaseDueCommonPublicLikeWindow448\s*\(/g)].length-1;
  if(callsites!==1||!/await releaseDueCommonPublicLikeWindow448\(\{\s*db:\s*this\.env\.DB,/.test(original))
    throw Error('448_SERIAL_CALLSITE_HOLD');
- const apply=/const applied\s*=\s*await applyPublicLikeCountPlan448\(db,planRows,nowMs\);/g;
+ const apply=/const applied\s*=\s*(await applyPublicLikeCountPlan448\([^;]*?\))\s*;/g;
  if([...previous.fn.matchAll(apply)].length!==1)
    throw Error('448_SERIAL_APPLY_HOLD');
  // Identity is reserved only AFTER canonical apply and projection succeeded.
@@ -20,7 +20,7 @@ export function patchSerializedRetry448(bytes){
  // the historical plan. Still reproject current public rows, verify identity,
  // prepare the exact manifest and await normal PUBLISHED/DUPLICATE.
  const inner=previous.fn.replace(apply,
-   "const applied=checkpoint.callbackIdentity448===undefined?await applyPublicLikeCountPlan448(db,planRows,nowMs):{d1Writes:0};"
+   "const applied=checkpoint.callbackIdentity448===undefined?($1):{d1Writes:0};"
  ).replace('async function releaseDueCommonPublicLikeWindow448(','async function releaseDueCommonPublicLikeWindowInner448(');
  if(inner===previous.fn||src.includes('releaseDueCommonPublicLikeWindowInner448')||src.includes('inflightPublicRelease448'))
    throw Error('448_SERIAL_NAME_HOLD');

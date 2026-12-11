@@ -6648,11 +6648,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         armed = false;
         setPlaylistConfirmAction(null);
       } else {
-        // Unrelated navigation is the Router's responsibility.
+        // Unrelated navigation is the Router's responsibility. Do not leave
+        // a cancelled action's closing guard stuck after another route wins.
         armed = false;
         playlistConfirmHistoryRef.current = null;
         playlistConfirmRetiredRef.current = null;
-        setPlaylistConfirmAction(null);
+        const pending = playlistConfirmClosingRef.current;
+        if (pending?.owner.token === token) pending.finish(false);
+        else setPlaylistConfirmAction(null);
       }
     };
     window.addEventListener('keydown', onEscape, true);

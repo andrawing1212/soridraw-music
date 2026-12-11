@@ -27,7 +27,7 @@ export function patchCuratedActiveCore466(bytes){
  need(s.includes('SORIDRAW_CURATED_SHARED_V466')&&s.includes('SORIDRAW_CURATED_ALL_WRITERS_READY466'),'FLAGS_HOLD');
  need(projection.includes('patchExactPublicCards416')&&projection.includes('patchExactPublicProfiles416')&&projection.includes('patchLatestPublicFeed416')&&projection.includes('rebuildPopularPublicFeed416'),'PROJECTION_GRAPH_HOLD');
  const helper=readFileSync(new URL('./server-curated-like-count-466.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
- need(!/\bimport\s|\bexport\s/.test(helper),'HELPER_SCOPE_HOLD');
+ need(!/^\s*(?:import|export)\s/m.test(helper),'HELPER_SCOPE_HOLD');
  let p=once(projection,/async function materializePublicLikeProjection416\(\{/, 'async function materializePublicLikeProjection416({curatedEnv466,','PROJECTION_SIGNATURE_HOLD');
  p=once(p,/const canonical = await readCanonicalPublicLikeStates416\(/,'const curatedPrepared466 = await serverCuratedLike466.prepareCuratedLikeCount466({env:curatedEnv466,trackIds});\n  const canonical = await readCanonicalPublicLikeStates416(','CANONICAL_READ_HOLD');
  p=once(p,/const releaseRows = /,'const curatedResult466 = await serverCuratedLike466.applyCuratedLikeCount466(curatedPrepared466,canonical.states);\n  const releaseRows = ','RELEASE_ORDER_HOLD');

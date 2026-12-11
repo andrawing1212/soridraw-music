@@ -829,7 +829,7 @@ const retireSupersededLikeIntent416 = (uid: string, trackId: string): boolean =>
 
 const repaintPrivateLike416 = (uid: string, trackId: string, observed: {
   liked: boolean; operationId: string; version: number; at: number;
-  status: 'pending' | 'accepted' | 'rejected'; optimisticLikeCount?: number;
+  status: 'pending' | 'accepted' | 'rejected' | 'expired'; optimisticLikeCount?: number;
 }) => {
   if (auth.currentUser?.uid !== uid || activeLikeIntentUid416 !== uid) return;
   let rows = readLikeOutbox(uid);
@@ -1586,7 +1586,8 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
 
 // Final render only: never embed a received private count in cached/base arrays.
 export const readExplorePrivateLikeDisplayCount416 = (uid: string, trackId: string): number | undefined => {
-  if (readLikeOutbox(uid)[trackId]) return undefined;
+  const pending = readLikeOutbox(uid)[trackId];
+  if (pending) return pending.optimisticLikeCount;
   const hint = readExploreLikeIntentDetail416(uid, trackId);
   if (!hint || typeof hint.optimisticLikeCount !== 'number' ||
       hint.liked !== readExploreTrackLikeMembership127(uid, trackId) ||

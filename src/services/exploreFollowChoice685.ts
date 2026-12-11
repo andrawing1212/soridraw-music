@@ -4,7 +4,8 @@
 // snapshot after navigation or reload. No network I/O or background polling.
 const PREFIX685='soridraw_follow_choice_685:';
 const RETAIN_MS685=10*60_000;
-type LocalChoice685={targetUid:string;following:boolean;at:number;settled:boolean;targetFollowerCount?:number};
+type LocalChoice685={targetUid:string;following:boolean;at:number;settled:boolean;targetFollowerCount?:number;remoteSignalVersion377?:number};
+type RemoteFollowReceipt377={at:number;version:number};
 const safeUid685=(value:string)=>String(value||'').trim();
 const storage685=(viewerUid:string)=>PREFIX685+viewerUid;
 
@@ -27,6 +28,7 @@ export const readExploreFollowLocalChoice685=(
 export const rememberExploreFollowLocalChoice685=(
   viewerUid:string,targetUid:string,following:boolean,settled=false,
   now=Date.now(),targetFollowerCount?:number|null,
+  remoteReceipt377?:RemoteFollowReceipt377,
 ):void=>{
   const viewer=safeUid685(viewerUid),target=safeUid685(targetUid);
   if(!viewer||!target||viewer===target||typeof localStorage==='undefined')return;
@@ -41,6 +43,12 @@ export const rememberExploreFollowLocalChoice685=(
           rows[uid]=row;
       }
     }
+    // A received RTDB receipt is shared by same-origin tabs, but its
+    // ordering is the original event clock/version, not this tab's receive time.
+    if(remoteReceipt377&&(!settled||!Number.isSafeInteger(remoteReceipt377.version)||
+      remoteReceipt377.version<=0||!Number.isSafeInteger(remoteReceipt377.at)||
+      remoteReceipt377.at<=0||remoteReceipt377.at>now+60_000||
+      now-remoteReceipt377.at>RETAIN_MS685))return;
     // A short-lived VERIFIED target count accompanies a settled membership.
     // Unconfirmed clicks never gain a public count receipt. Later same-value
     // announcement helpers may retain the earlier exact count locally.
@@ -52,7 +60,9 @@ export const rememberExploreFollowLocalChoice685=(
       now-stored[target].at<=30_000&&
       Number.isSafeInteger(stored[target].targetFollowerCount)
         ?stored[target].targetFollowerCount:undefined;
-    rows[target]={targetUid:target,following:following===true,at:now,settled,
+    rows[target]={targetUid:target,following:following===true,
+      at:remoteReceipt377?.at??now,settled,
+      ...(remoteReceipt377?{remoteSignalVersion377:remoteReceipt377.version}:{}),
       ...(settled&&count!==undefined?{targetFollowerCount:count}:{})};
     // Bounded local-only retention; never touch the user’s other caches.
     const recent=Object.entries(rows).sort((a,b)=>b[1].at-a[1].at).slice(0,48);
@@ -78,8 +88,19 @@ export const shouldKeepExploreFollowChoice685=(
 };
 export const shouldIgnoreExploreFollowSignal685=(
  viewerUid:string,targetUid:string,signalAt:number,now=Date.now(),
+ signal377?:{version:number;following:boolean},
 ):boolean=>{
  const choice=readExploreFollowLocalChoice685(viewerUid,targetUid,now);
+ // Another tab applying this exact receipt must not consume it for this tab.
+ // Only confirmed remote receipts use the ordered RTDB version. A real local
+ // click/ACK (including older cache schema) keeps the original clock fence.
+ if(choice?.settled===true&&Number.isSafeInteger(choice.remoteSignalVersion377)&&
+    choice.remoteSignalVersion377!>0&&signal377&&
+    Number.isSafeInteger(signal377.version)&&signal377.version>0){
+  if(signal377.version===choice.remoteSignalVersion377)
+   return signalAt!==choice.at||signal377.following!==choice.following;
+  return signal377.version<choice.remoteSignalVersion377!;
+ }
  return Boolean(choice&&signalAt<=choice.at);
 };
 // APP695: dedicated single-target invalid-choice cleanup, preserved when the

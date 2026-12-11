@@ -1,4 +1,4 @@
-name: Verify APP418 feed revision cache race fix
+name: Verify malformed public like card response rejection
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -12,44 +12,62 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 901ce908c06d4be4e1252fa59857f3df36cd173a
+          ref: f9f48c7425f26a98b4a16ff6a464f93c0bf93092
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Exact candidate and unchanged service
+      - name: Exact candidate and unchanged consumer
         run: |
-          test "$(git rev-parse HEAD)" = 901ce908c06d4be4e1252fa59857f3df36cd173a
+          test "$(git rev-parse HEAD)" = f9f48c7425f26a98b4a16ff6a464f93c0bf93092
+          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 2a0da89593136e28fcb044d360f3385ed554a430
           test "$(git hash-object src/pages/ExplorePage.tsx)" = 5d23a10fd548351170fc828caf988cf63debbbf9
-          test "$(git hash-object src/services/exploreLikeService.ts)" = 1be6e1e14ff0811555d654ac773a2513fe68c6bf
-          test "$(git hash-object src/services/exploreSessionCache.ts)" = d48cd1242c225d6060c0923e8d9784ee36fe1c9c
       - run: npm ci --no-audit --no-fund
-      - name: Exact matching-revision branch regression
+      - name: Exact decoder and downstream settlement guard
         run: |
           node <<'NODE'
-          const fs=require('node:fs'),assert=require('node:assert/strict');
-          const src=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
-          const blocks=[...src.matchAll(/if \(cachedRevision === serverRevision\) \{\n[^]*?\n          \}/g)].map(m=>m[0]).filter(x=>x.includes('syncSharedPublicCountsToLocal110'));
-          assert.equal(blocks.length,2);
-          for(const [index,url,oldName] of [[0,'requestUrl','cachedTracks'],[1,'requestUrl304','cachedTracks304']]){
-            const block=blocks[index];
-            assert.ok(block.includes('readExploreFeedSessionCache('+url+')'));
-            const old=block.replace(/const currentRows = [^\n]+\n\s*if \(currentRows\) [^\n]+/, 'syncSharedPublicCountsToLocal110('+oldName+');');
-            function run(code,fresh,server='rev'){
-              let out=[],reads=0;
-              const fn=new Function('cachedRevision','serverRevision','cachedTracks','cachedTracks304','requestUrl','requestUrl304','readExploreFeedSessionCache','normalizeTrack','syncSharedPublicCountsToLocal110',code);
-              const captured=[{id:'track',likeCount:2}];
-              fn('rev',server,captured,captured,'latest','popular',key=>{reads++;assert.equal(key,index?'popular':'latest');return fresh},x=>x,rows=>out.push(...rows));
-              return [out.map(x=>x.likeCount),reads];
-            }
-            assert.deepEqual(run(old,[{id:'track',likeCount:3}]),[[2],0]);
-            assert.deepEqual(run(block,[{id:'track',likeCount:3}]),[[3],1]);
-            assert.deepEqual(run(block,[{id:'track',likeCount:2}]),[[2],1]);
-            assert.deepEqual(run(block,null),[[],1]);
-            assert.deepEqual(run(block,[{id:'track',likeCount:3}],'new'),[[],0]);
+          const fs=require('node:fs'),assert=require('node:assert/strict'),ts=require('typescript');
+          const src=fs.readFileSync('src/services/explorePublicLikeSyncService.ts','utf8');
+          const page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
+          const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+          const normalize=src.slice(src.indexOf('const normalizeId192 ='),src.indexOf('const normalizeSignal192 ='));
+          const decoder=src.slice(src.indexOf('export const fetchExplorePublicLikeCards192 =')).replace('export const','const');
+          assert.ok(decoder.includes('ids.includes(trackId)'));
+          let requests=0;
+          const makeDecoder=items=>new Function('fetch','EXPLORE_API_BASE','PUBLIC_LIKE_CARD_ROUTE_192','PUBLIC_LIKE_SIGNAL_MAX_192','recordCloudflareResponse',compile(normalize+decoder)+';return fetchExplorePublicLikeCards192;')(
+            async(url,init)=>{requests++;assert.equal(init.method,'GET');assert.ok(url.includes('trackIds=t'));return {ok:true,json:async()=>({ok:true,data:{items}})}},'https://example.invalid','/cards',50,()=>{});
+          const valid={trackId:'t',ownerUid:'owner',likeCount:3,updatedAt:20};
+          const malformed=[null,[],{}, {...valid,likeCount:undefined},{...valid,likeCount:null},{...valid,likeCount:-1},{...valid,likeCount:2.9},{...valid,likeCount:true},{...valid,likeCount:''},{...valid,likeCount:'3'},{...valid,likeCount:Infinity},{...valid,likeCount:NaN},{...valid,likeCount:Number.MAX_SAFE_INTEGER+1},{...valid,trackId:'other'},{...valid,trackId:42},{...valid,trackId:'t'+ 'x'.repeat(512)},{...valid,updatedAt:null},{...valid,updatedAt:-1},{...valid,updatedAt:NaN},{...valid,updatedAt:Infinity},{...valid,updatedAt:'20'}];
+          const start=page.indexOf('          const cardById = new Map(cards.map');
+          const end=page.indexOf('          if (settled.size)',start);
+          assert.ok(start>=0&&end>start);
+          const loop=page.slice(start,end);
+          function downstream(cards){
+            const row={trackId:'t',ownerUid:'owner',at:10,settledAfterProjection416:true};
+            const pending=[row],calls=[],pendingMap=new Map([['t',row]]),attempts=new Map();
+            const names=['cards','pending','publicLikePendingRowsRef192','latestTrackAt','settledTrackAt','rememberAt','user','rememberSettledExplorePublicLikeSignal396','retireExploreLikeDisplayLockAfterPublicCount420','overlayExploreLikeDisplayCounts','patchSoridrawCuratedPublishedLikeCount523','publicLikeRefreshAttemptsRef192','patchExploreFeedSessionCachesRow','patchExplorePublicProfileFirstViewTrack','patchExploreLikedTrackCachedCount091'];
+            const spy=label=>(...args)=>calls.push([label,...args]);
+            const args=[cards,pending,{current:pendingMap},new Map([['t',10]]),new Map(),(m,id,at)=>{m.set(id,at);calls.push(['settled'])},{uid:'u'},spy('ledger'),spy('retire'),(u,rows)=>rows,spy('curated'),{current:attempts},spy('feed'),spy('profile'),spy('liked')];
+            const settled=new Function(...names,compile(loop)+';return settled;')(...args);
+            return {calls,pending:pendingMap.has('t'),settled:[...settled]};
           }
-          console.log('APP418_FEED_REVISION_CACHE_RACE_PASS: latest and popular; old2 corrected3, unchanged/missing/mismatch protected; isolated local fixture, not live incident proof');
+          (async()=>{
+            for(const item of malformed){
+              const cards=await makeDecoder([item])(['t']);
+              assert.deepEqual(cards,[]);
+              assert.deepEqual(downstream(cards),{calls:[],pending:true,settled:[]});
+            }
+            for(const [item,count,clock] of [[valid,3,20],[{...valid,likeCount:0},0,20],[{...valid,updatedAt:undefined},3,0],[{...valid,updatedAt:0},3,0],[{...valid,updatedAt:20.9},3,20],[{...valid,trackId:undefined,id:'t'},3,20]]){
+              const cards=await makeDecoder([item])(['t']);assert.equal(cards.length,1);assert.equal(cards[0].likeCount,count);assert.equal(cards[0].updatedAt,clock);
+              const result=downstream(cards);assert.equal(result.pending,false);assert.deepEqual(result.settled,[['t',count]]);assert.ok(result.calls.some(x=>x[0]==='retire'));
+            }
+            const mixed=await makeDecoder([null,{...valid,likeCount:false},{...valid,likeCount:0}])(['t']);
+            assert.equal(mixed.length,1);assert.equal(mixed[0].likeCount,0);
+            assert.equal(requests,malformed.length+7);
+            assert.ok(page.includes('if (attempts >= 4)'));
+            console.log('MALFORMED_PUBLIC_LIKE_DECODER_DOWNSTREAM_PASS',JSON.stringify({invalid:malformed.length,valid:6,mixed:1,requests,scope:'exact extracted decoder/consumer loop, synthetic ports; no live producer or incident proof'}));
+          })().catch(e=>{console.error(e);process.exitCode=1});
           NODE
       - run: npm run lint
       - run: npm run build

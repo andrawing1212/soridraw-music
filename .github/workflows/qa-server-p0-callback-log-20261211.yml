@@ -1,4 +1,4 @@
-name: P0 video follow write path and callback evidence read-only
+name: P0 follow notification write amplification attribution read-only
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -6,73 +6,41 @@ on:
 permissions:
   contents: read
 jobs:
-  attribution:
+  notification:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - name: Exact deployed follow SQL and schema metadata only
+      - name: Exact notification trigger flag and indexed video-event receipt
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import crypto from 'node:crypto';
-          const base='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          const base='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/d1/database/217ef5b1-5d80-4f7c-afc7-9e07eb05c06b/query';
           const token=process.env.CLOUDFLARE_API_TOKEN;
           if(!token)throw Error('AUTH_HOLD');
-          async function request(path,sql){
-            const r=await fetch(base+path,{method:sql?'POST':'GET',headers:{Authorization:'Bearer '+token,...(sql?{'Content-Type':'application/json'}:{})},...(sql?{body:JSON.stringify({sql})}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
+          async function select(sql,params=[]){
+            if(!/^(SELECT|EXPLAIN QUERY PLAN SELECT)\b/i.test(sql)||sql.includes(';'))throw Error('READ_ONLY_GUARD');
+            const r=await fetch(base,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql,params}),redirect:'error',signal:AbortSignal.timeout(30000)});
             const j=await r.json().catch(()=>null);
-            if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);
-            return j.result;
+            const row=j?.result?.[0];
+            if(!r.ok||!j?.success||!row?.success||!Array.isArray(row.results)||row.meta?.rows_written!==0)throw Error('QUERY_HOLD_'+r.status);
+            return row;
           }
-          const version='aa4468a9-c7e2-42bd-b557-c7864f71ad62';
-          const bundle=await request('workers/workers/soridraw-explore-api/versions/'+version+'?include=modules');
-          const m=bundle.modules?.find(x=>x.name==='production-main.mjs');
-          if(!m?.content_base64)throw Error('MODULE_HOLD');
-          const raw=Buffer.from(m.content_base64,'base64');
-          if(crypto.createHash('sha256').update(raw).digest('hex')!=='1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f')throw Error('HASH_HOLD');
-          const lines=raw.toString('utf8').split('\n');
-          const ranges=[];
-          for(let i=0;i<lines.length;i++){
-            if(/INSERT INTO explore_follow_overrides_348|UPDATE explore_follow_overrides_348|DELETE FROM explore_follow_overrides_348/i.test(lines[i]))ranges.push([Math.max(0,i-9),Math.min(lines.length,i+24)]);
-          }
-          for(const [s,e] of ranges)for(let i=s;i<e;i++){
-            const line=lines[i].replace(/https?:\/\/[^\s"'\x60]+/g,'[URL]').replace(/(['"])[A-Za-z0-9_-]{32,}\1/g,'[LITERAL]');
-            console.log('FOLLOW_SQL_SOURCE',i+1,line);
-          }
-          console.log('PINNED_FOLLOW_SQL_MATCHES',ranges.length);
-          const sql="SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE tbl_name='explore_follow_overrides_348' AND type IN ('table','index','trigger') ORDER BY type,name";
-          const res=await request('d1/database/217ef5b1-5d80-4f7c-afc7-9e07eb05c06b/query',sql);
-          const row=res?.[0];
-          if(!row?.success||!Array.isArray(row.results)||row.meta?.rows_written!==0)throw Error('SCHEMA_HOLD');
-          for(const x of row.results)console.log('FOLLOW_SCHEMA',x.type,x.name,String(x.sql||'').replace(/\s+/g,' ').slice(0,1000));
-          console.log('SCHEMA_READ_ONLY',row.meta.rows_read,row.meta.rows_written);
+          const schema=await select("SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='soridraw_notification_inbox_001' OR (tbl_name='explore_follow_overrides_348' AND type='trigger' AND name LIKE 'soridraw_notification_follow_overlay_%') ORDER BY type,name");
+          for(const x of schema.results)console.log('NOTIFICATION_SCHEMA',x.type,x.name,String(x.sql||'').replace(/\s+/g,' ').slice(0,3000));
+          const flag=await select('SELECT enabled FROM soridraw_notification_activation_002 WHERE id=1');
+          console.log('NOTIFICATION_FLAG',flag.results.length===1&&[0,1].includes(flag.results[0].enabled)?flag.results[0].enabled:'UNKNOWN');
+          const when=Date.parse('2026-12-11T08:04:46.592Z');
+          const bucket=Math.floor(when/7200000)*7200000;
+          const params=['99rbjBuypFUkWELPbZ9uUDoqEna2',bucket,'follow','rcZ2GZrBndOZzT8C635eiNBjYIJ2','99rbjBuypFUkWELPbZ9uUDoqEna2'];
+          const sql='SELECT created_at FROM soridraw_notification_inbox_001 WHERE receiver_uid=? AND bucket_ms=? AND category=? AND actor_uid=? AND subject_id=? LIMIT 2';
+          const plan=await select('EXPLAIN QUERY PLAN '+sql,params);
+          const details=plan.results.map(x=>String(x.detail||''));
+          const indexed=details.length>0&&details.every(x=>/SEARCH .*USING (?:COVERING )?(?:INDEX|PRIMARY KEY)/i.test(x)&&!/SCAN/i.test(x));
+          console.log('EXACT_NOTIFICATION_LOOKUP_INDEXED',indexed);
+          if(!indexed){console.log('RECEIPT_LOOKUP_HOLD');process.exit(0)}
+          const result=await select(sql,params);
+          const times=result.results.map(x=>Number(x.created_at));
+          if(times.some(x=>!Number.isSafeInteger(x)||x<=0||x>253402300799000))throw Error('TIME_HOLD');
+          console.log('EXACT_NOTIFICATION_RECEIPT',JSON.stringify({count:times.length,createdAt:times.map(x=>new Date(x).toISOString()),withinTrial:times.filter(x=>x>=Date.parse('2026-12-11T08:04:44Z')&&x<=Date.parse('2026-12-11T08:04:49Z')).length,read:result.meta.rows_read,write:0}));
           JS
-      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - name: Latest video interval callback status and known pair signal stamps only
-        run: |
-          python3 - <<'PY'
-          import json,subprocess,urllib.request,datetime
-          start='2026-12-11T08:04:30Z'
-          end='2026-12-11T08:05:30Z'
-          names=['publishexploreownerfollower542','publishexplorepublicfollow669']
-          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="'+start+'" AND timestamp<="'+end+'" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
-          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=30','--format=json(timestamp,resource.labels.service_name,httpRequest.status)'],capture_output=True,text=True)
-          if p.returncode: raise SystemExit('LOG_READ_HOLD')
-          rows=json.loads(p.stdout)
-          for x in rows:print('VIDEO_CALLBACK',x.get('timestamp'),x.get('resource',{}).get('labels',{}).get('service_name'),x.get('httpRequest',{}).get('status'))
-          print('VIDEO_CALLBACK_COUNT',len(rows))
-          t=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
-          if t.returncode:raise SystemExit('AUTH_HOLD')
-          own='rcZ2GZrBndOZzT8C635eiNBjYIJ2'
-          other='99rbjBuypFUkWELPbZ9uUDoqEna2'
-          paths={'actor377':'userSync/'+own+'/exploreFollow/at','target542':'ownerFollowerSync532/'+other+'/at','target667':'publicSync/exploreFollowProfiles667/'+other+'/at'}
-          for name,path in paths.items():
-              req=urllib.request.Request('https://soridraw-app-866a5-default-rtdb.firebaseio.com/'+path+'.json',headers={'Authorization':'Bearer '+t.stdout.strip()})
-              with urllib.request.urlopen(req,timeout=15) as resp:v=json.load(resp)
-              valid=type(v) is int and 0<v<253402300799000
-              print('VIDEO_SIGNAL',name,datetime.datetime.fromtimestamp(v/1000,datetime.timezone.utc).isoformat() if valid else 'ABSENT_OR_INVALID')
-          PY

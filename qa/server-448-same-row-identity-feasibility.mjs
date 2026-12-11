@@ -28,7 +28,7 @@ export function exactReceipt448(plan,row,actual){
 // The port must perform a guarded SQL update and report its actual RETURNING row.
 // Missing return is not success; read exact row to disambiguate, otherwise HOLD.
 // No projection/callback on a partial or uncertain plan. Never auto-rebase.
-export async function applyChunk448(plan,rows,now,port){
+async function applyChunk448(plan,rows,now,port){
  const outcome=await port.updateBatch(rows.map(row=>binds448(plan,row,now)));
  if(!Array.isArray(outcome)||outcome.length!==rows.length)fail('BATCH_RESULT_UNKNOWN_HOLD');
  const applied=[],replayed=[],held=[];
@@ -43,11 +43,13 @@ export async function applyChunk448(plan,rows,now,port){
 export async function applyPlan448(plan,now,port,chunkSize=80){
  const rebuilt=makePlan448(plan.windowId,plan.rows);
  if(rebuilt.id!==plan.id||JSON.stringify(rebuilt.rows)!==JSON.stringify(plan.rows)||!Number.isSafeInteger(chunkSize)||chunkSize<1||chunkSize>80)fail('PLAN_DIGEST_HOLD');
+ // The validated canonical snapshot is private across all async port calls.
+ const snapshot=Object.freeze({...rebuilt,rows:Object.freeze(rebuilt.rows.map(row=>Object.freeze(row)))});
  const applied=[],replayed=[];
- for(let i=0;i<plan.rows.length;i+=chunkSize){
-  const result=await applyChunk448(plan,plan.rows.slice(i,i+chunkSize),now,port);
+ for(let i=0;i<snapshot.rows.length;i+=chunkSize){
+  const result=await applyChunk448(snapshot,snapshot.rows.slice(i,i+chunkSize),now,port);
   applied.push(...result.applied);replayed.push(...result.replayed);
   if(result.held.length)return {status:'HOLD',applied,replayed,held:result.held};
  }
- return {status:plan.rows.length?'EXACT_PLAN_COMPLETE':'NO_CHANGE',applied,replayed,held:[]};
+ return {status:snapshot.rows.length?'EXACT_PLAN_COMPLETE':'NO_CHANGE',applied,replayed,held:[]};
 }

@@ -1,8 +1,8 @@
-name: LEAD2 bounded repair plan and residual legacy source
+name: LEAD2 exact residual writer and settlement fence source
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
-    paths: ['.github/workflows/lead2-like-active-source.yml','qa/lead2-like-exact-three-repair.mjs']
+    paths: ['.github/workflows/lead2-like-active-source.yml']
 permissions:
   contents: read
 jobs:
@@ -10,12 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify only new bounded repair transform
-        run: node --input-type=module -e "import {verifyRepairPlan} from './qa/lead2-like-exact-three-repair.mjs'; verifyRepairPlan()"
-      - name: Read exact residual 191 guard on immutable shared source
+      - name: Inspect unexamined 191 count writer and existing scheduler repair entry
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -27,9 +22,17 @@ jobs:
           if(!r.ok)throw Error('READ_HOLD_'+r.status);
           const s=Buffer.from((await r.json()).result?.modules?.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64').toString('utf8');
           if(createHash('sha256').update(s).digest('hex')!=='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4')throw Error('SOURCE_DRIFT');
-          const l=s.split('\n'),i=l.findIndex(x=>x.startsWith('async function repairSharedPublicLikeCounts191('));
-          if(i<0)throw Error('191_SOURCE_HOLD');
-          for(let k=i;k<i+24;k++)console.log('RESIDUAL_191',k+1,l[k].slice(0,500));
-          const flags=l.filter(x=>/\b(?:var|const|let) STAGE426_COMPILED_OPEN\s*=/.test(x));console.log('426_COMPILE',flags.map(x=>x.trim().slice(0,120)));
-          console.log('READ_ONLY_COMPLETE; immutable source only; no storage or deployment');
+          const l=s.split('\n');
+          const safe=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,700);
+          const selected=new Set();
+          for(const name of ['repairSharedPublicLikeCounts191','patchSharedPublicLikeProfile191','patchSharedProfileLikeCounts191','readPublicLikeReleaseState416','releaseDueCommonPublicLikeWindow448']){
+            const i=l.findIndex(x=>x.startsWith('async function '+name+'('));
+            if(i<0){console.log('FUNC_MISSING',name);continue}
+            const e=l.findIndex((x,k)=>k>i&&x==='}');if(e<0||e-i>300)throw Error('SOURCE_BOUND_HOLD');
+            if(name==='releaseDueCommonPublicLikeWindow448') {for(let k=i;k<=e;k++)if(/applyPublicLikeCountPlan448|materializePublicLikeProjection416|NO_CHANGE|savePublicLikeCheckpoint416/.test(l[k]))for(let j=k-2;j<=k+4;j++)selected.add(j)}
+            else for(let k=i+(name==='repairSharedPublicLikeCounts191'?24:0);k<=e;k++)selected.add(k);
+          }
+          for(let i=0;i<l.length;i++)if(/(?:repairSharedPublicLikeCounts191\(|PUBLIC_LIKE_PROFILE_KEY_191|blockConcurrencyWhile\(|(?:repair|profile)[^"']{0,40}191["'])/.test(l[i])&&!/function repairSharedPublicLikeCounts191|__name\(/.test(l[i]))for(let k=Math.max(0,i-3);k<=Math.min(l.length-1,i+4);k++)selected.add(k);
+          for(const i of [...selected].sort((a,b)=>a-b))console.log('FENCE_SRC',i+1,safe(l[i]));
+          console.log('READ_ONLY_COMPLETE; no runtime or storage operations');
           JS

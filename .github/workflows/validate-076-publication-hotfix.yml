@@ -1,4 +1,4 @@
-name: Reproduce Explore close before trailing flush in Chromium
+name: Diagnose APP418 delayed remote count provenance
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -8,57 +8,63 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 389f5c9f129fdaec64545b2813490026014203f8
+          ref: 4264d2e9ba23e8d8ec9660ad74d6b77c1764954c
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Exact product blob
+      - name: Exact product blobs
         run: |
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = d5bef19b1c678e86e12d1b294e5e9f8a3a63b902
           test "$(git hash-object src/services/exploreLikeService.ts)" = 1be6e1e14ff0811555d654ac773a2513fe68c6bf
       - run: npm ci --no-audit --no-fund
-      - name: Native close/reopen lifecycle (loopback only)
+      - name: Actual private count provenance regression
         run: |
-          export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
-          test -n "$CHROME_BIN"
           node <<'NODE'
-          const fs=require('node:fs'),http=require('node:http'),assert=require('node:assert/strict'),ts=require('typescript'),{spawn}=require('node:child_process'),os=require('node:os'),path=require('node:path');
+          const fs=require('node:fs'),assert=require('node:assert/strict'),ts=require('typescript');
           const src=fs.readFileSync('src/services/exploreLikeService.ts','utf8');
           function section(a,b){const x=src.indexOf(a),y=src.indexOf(b,x);assert(x>=0&&y>x,a);return src.slice(x,y);}
-          const schedule=section('const clearFlushTimer =','// An earlier batch may be in flight');
-          const wrapper=section('flushPendingLikes = async (user: User)','// App 120 deliberately ignores');
-          const route=section('export const flushPendingExploreLikesForPageExit =','export const getExploreLikedTrackIds =').replace('export const','const');
-          const code=ts.transpileModule(schedule+wrapper+route,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-          const received=[],reports=[],visits=[];let port;
-          new (require('node:vm').Script)(code);
-          const html=(mode)=>'<!doctype html><meta charset=utf-8><script>window.addEventListener("error",e=>fetch("/report",{method:"POST",body:JSON.stringify({tag:"ERROR:"+e.message})}));window.addEventListener("unhandledrejection",e=>fetch("/report",{method:"POST",body:JSON.stringify({tag:"ERROR:"+String(e.reason)})}));</script><script>'+[
-           'const user={uid:"qa"},auth={currentUser:user},EXPLORE_LIKE_IDLE_FLUSH_MS_120=30000,flushTimerByUid=new Map();',
-           'const key="qa-outbox";const readLikeOutbox=()=>JSON.parse(localStorage.getItem(key)||"{}");',
-           'const flushPendingLikesUnlocked416=async()=>{const eligible=Object.values(readLikeOutbox()).filter(x=>x.retryCount===0&&!x.canonicalInFlight416);if(!eligible.length)return;await fetch("/batch",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(eligible)});localStorage.removeItem(key);};',
-           code,
-           'const report=(tag)=>fetch("/report",{method:"POST",body:JSON.stringify({tag,rows:Object.values(readLikeOutbox())})});',
-           'const mode='+JSON.stringify(mode)+';',
-           'async function run(){if(mode==="reopen"){await report("reopen");schedulePendingFlush(user);return;}if(mode==="peer"){await report("peer");schedulePendingFlush(user);return;}if(mode==="inflight"){const o=readLikeOutbox();o.track.canonicalInFlight416=true;localStorage.setItem(key,JSON.stringify(o));schedulePendingFlush(user);await report("inflight");return;}localStorage.setItem(key,JSON.stringify({track:{trackId:"track",operationId:mode,desiredLiked:mode!=="unlike",updatedAt:Date.now(),retryCount:0}}));schedulePendingFlush(user);await flushPendingExploreLikesForPageExit(user);await report(mode);}',
-           'run().catch(e=>report("ERROR:"+e.message));'
-          ].join('\n')+'</script>';
-          const server=http.createServer((req,res)=>{if(req.method==='POST'){let s='';req.on('data',c=>s+=c);req.on('end',()=>{const d=JSON.parse(s);(req.url==='/batch'?received:reports).push(d);res.end('ok');});return;}if(req.url==='/favicon.ico'){res.statusCode=404;return res.end();}visits.push(req.url);res.setHeader('content-type','text/html');res.end(html(req.url.slice(1)));});
-          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-          async function wait(pred,ms=10000){const end=Date.now()+ms;while(Date.now()<end){if(pred())return;await sleep(100);}throw Error('timeout');}
-          const profile=fs.mkdtempSync(path.join(os.tmpdir(),'like-exit-'));
-          let browser;
-          async function open(mode){let err='',exited=null;const offset=reports.length;browser=spawn(process.env.CHROME_BIN,['--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-background-networking','--no-first-run','--no-default-browser-check','--no-proxy-server','--user-data-dir='+profile,'http://127.0.0.1:'+port+'/'+mode],{stdio:['ignore','ignore','pipe']});browser.stderr.on('data',x=>{err=(err+x).slice(-2000)});browser.once('exit',(code,signal)=>{exited={code,signal}});try{await wait(()=>{const failure=reports.slice(offset).find(x=>x.tag.startsWith('ERROR:'));if(failure)throw Error(failure.tag);if(exited)throw Error('browser exited '+JSON.stringify(exited));return reports.slice(offset).some(x=>x.tag===mode);},30000);console.log('LIFECYCLE_OPEN',mode,'receiptCount',received.length);}catch(e){console.error('LIFECYCLE_DIAG',JSON.stringify({mode,visits:visits.slice(-8),tags:reports.slice(offset).map(x=>x.tag),exited,stderr:err}));throw e;}}
-          async function close(){if(!browser)return;const b=browser;browser=null;const exited=new Promise(r=>b.once('exit',r));b.kill('SIGTERM');await Promise.race([exited,sleep(5000)]);if(b.exitCode===null&&b.signalCode===null){b.kill('SIGKILL');await exited;}}
-          (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));port=server.address().port;
-           await open('like');await close();assert.equal(received.length,0);
-           await sleep(31000);assert.equal(received.length,0,'closed browser cannot run trailing timer');console.log('CLOSED_31S_RECEIPTS_ZERO');
-           await open('reopen');assert.equal(reports.find(x=>x.tag==='reopen').rows[0].operationId,'like');await wait(()=>received.length===1,30000);assert.equal(received[0][0].desiredLiked,true);await close();
-           await open('unlike');await close();assert.equal(received.length,1);await open('peer');assert.equal(reports.find(x=>x.tag==='peer').rows[0].desiredLiked,false);await close();
-           await open('inflight');await sleep(1000);assert.equal(received.length,1);await close();
-           console.log('NATIVE_CLOSE_BEFORE_FLUSH_REPRODUCED: actual Chromium process exit, actual trailing scheduler/WebLocks wrapper and route no-op, zero server receipts after 31s closed, durable outbox recovered on reopen, unlike preserved, in-flight row not resent. Local HTTP sink only, synthetic outbox/ACK; no real cloud or universal close guarantee.');
-          })().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{await close();server.closeAllConnections();server.close();fs.rmSync(profile,{recursive:true,force:true});});
+          const body=section('export const normalizeExploreLikeDisplayPair129 =','const readLikedStateStorage =')+
+          section('export const readDeferredLikeClock420 =','const normalizeLikeSignal127 =')+
+          section('const applyRemoteLikeSignal127 =','const startLikeSignal127 =')+
+          section('export const resolveExploreLikeAckCount420 =','// Only an explicit post-projection signal')+
+          section('export const resolveExploreLikeRemoteDisplayCount420 =','// A receiver\'s display-only hint')+
+          section('export const readExplorePrivateLikeDisplayCount416 =','const dispatchLikeSync =')+
+          section('export const setExploreTrackLike =','\n};')+'\n};';
+          const js=ts.transpileModule(body.replaceAll('export const','const').replaceAll('export function','function'),{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
+          assert.equal(js.diagnostics.filter(x=>x.category===ts.DiagnosticCategory.Error).length,0);
+          const make=new Function('e',[
+           'const Date={now:()=>e.now},auth={currentUser:{uid:"qa"}},inflightByUid=new Set(),EXPLORE_LIKE_DEFERRED_PUBLIC_LOCK_MS_420=1500000,EXPLORE_LIKE_SHARED_PUBLISH_LOCK_MS_120=90000;',
+           'const clampLikeCount=x=>Math.max(0,Math.floor(Number(x)||0));',
+           'const readLikeOutbox=()=>e.outbox,readLikeDisplayLocks=()=>e.locks,readExploreLikeIntentDetail416=()=>e.hint,readExploreTrackLikeMembership127=()=>e.outbox.track?.desiredLiked??e.hint?.liked??e.unresolved.track??e.liked,readCanonicalLikeMembership416=()=>e.unresolved.track??e.liked;',
+           'const readSeenLikeSignal127=()=>e.seen,markSeenLikeSignal127=(u,v)=>{e.seen=v},readRepairTarget127=()=>0,requestRepair127=()=>{throw Error("unexpected gap")},readSnapshotPending127=()=>e.unresolved,writeSnapshotPending127=(u,v)=>{e.unresolved=v},clearExploreLikeIntent416=()=>{e.hint=null},patchExploreLikedTrackMembership=()=>{},markLocalLikeCatalogReady135=()=>{},persistLikeDisplayLocks=(u,l)=>{e.locks=l},hasSettledExplorePublicLikeSignal396=(u,t,a)=>e.settled>=a,installLikeSignalRetry127=()=>{},getLikedStateCache=()=>e.cache,persistLikedStateCache=()=>{},persistLikeOutbox=(u,o)=>{e.outbox=o},readLikeCanonicalRevisions172=()=>({track:7}),nextExploreLikeMutationAt127=(a,b)=>Math.max(a+1,b),createExploreLikeOperationId144=()=>String(++e.seq),publishExploreLikeIntent416=(u,p)=>{e.hints.push(p);return Promise.resolve(null)},schedulePendingFlush=()=>{e.schedules++},dispatchLikeSync=d=>e.events.push(d),retireSupersededLikeIntent416=()=>false,repaintPrivateLike416=()=>{};',
+           js.outputText,
+           'return {click:setExploreTrackLike,display:readExplorePrivateLikeDisplayCount416,ack:resolveExploreLikeAckCount420,overlay:overlayExploreLikeDisplayCounts,receive:applyRemoteLikeSignal127};'
+          ].join('\n'));
+          const fixture=(liked=true)=>({now:10000,outbox:{},locks:{},hint:null,liked,settled:0,seen:0,unresolved:{},cache:new Map(),seq:0,hints:[],schedules:0,events:[]});
+          const lock=(liked,likeCount,base)=>({liked,likeCount,updatedAt:10000,protectUntil:1510000,deferredPublic420:true,acceptedAtPublicClock420:10000,...(base===undefined?{}:{basePublicLikeCount420:base})});
+          (async()=>{
+           const ack=(base,clock)=>({version:1,previousVersion:0,results:[{trackId:'track',liked:true,likeCount:3,...(base===undefined?{}:{basePublicLikeCount420:base}),...(clock===undefined?{}:{acceptedAtPublicClock420:clock})}]});
+           const display=(s,n)=>s.display('qa','track',n)??s.overlay('qa',[{id:'track',likeCount:n}])[0].likeCount;
+           // Same account: actual remote receipt/overlay code, not a fabricated lock.
+           let e=fixture(true),s=make(e);e.now=11000;e.hint={liked:true,optimisticLikeCount:3,at:10000,status:'accepted',operationId:'qa'};
+           assert.equal(display(s,2),3);s.receive('qa',ack(2,11000));
+           assert.equal(e.hint,null);assert.equal(e.locks.track.likeCount,3);assert.equal(display(s,2),3);
+           assert.equal(display(s,3),3);assert.equal(display(s,2),3); // matching base does NOT regress while deferred lock valid
+           // A public receipt covering the ACK intentionally releases the guard.
+           e.settled=11000;assert.equal(display(s,2),2);assert.equal(e.unresolved.track,true);
+           // With no covering publication, different ACK base also suppresses the provisional count.
+           e=fixture(true);s=make(e);e.now=11000;e.hint={liked:true,optimisticLikeCount:3,at:10000,status:'accepted',operationId:'qa'};
+           assert.equal(display(s,2),3);s.receive('qa',ack(3,11000));assert.equal(display(s,2),2);assert.equal(e.unresolved.track,true);
+           // Missing base/clock yields a legacy lock; after matching already-painted count3 it is removed.
+           e=fixture(true);s=make(e);e.now=11000;s.receive('qa',ack(undefined,11000));
+           assert.equal(e.locks.track.deferredPublic420,undefined);assert.equal(display(s,3),3);assert.equal(e.locks.track,undefined);assert.equal(display(s,2),2);
+           // Ordinary expiry without public authority also releases the count guard.
+           e=fixture(true);s=make(e);e.now=11000;s.receive('qa',ack(2,11000));assert.equal(display(s,2),3);e.now=1511000;assert.equal(display(s,2),2);
+           console.log('APP418_COUNT_BOUNDARIES_REPRODUCED: matching deferred base stable; covered publication, differing ACK base, incomplete ACK legacy lock, expiry can show raw2 while membership remains true. Synthetic receipt/card inputs only; no incident timing or root proof.');
+          })().catch(e=>{console.error(e);process.exitCode=1;});
           NODE

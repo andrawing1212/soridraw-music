@@ -11,14 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1c238d465bbd669578dd99160effbbacc25b0e82
+          ref: c9aeb5e4b9e846879f7a0fbf4a438834f20a3091
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
       - name: Exact product blob
-        run: test "$(git hash-object src/pages/ExplorePage.tsx)" = 1e27118c5efe6f02560199699cc043fe02e02c2f
+        run: |
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = 3a13e6aa095121601ea72da3a800b8289cde76ad
+          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 6cb642e0363931c61a6d9e9898f063e4220526fe
       - run: npm ci --no-audit --no-fund
       - name: Actual changed-card scheduler isolated regression
         run: |
@@ -27,57 +29,98 @@ jobs:
           const fs = require('node:fs');
           const ts = require('typescript');
           const src = fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
-          function section(a,b) {
-            const x=src.indexOf(a), y=src.indexOf(b,x);
-            assert(x>=0 && y>x);
-            return src.slice(x,y);
+          const svc = fs.readFileSync('src/services/explorePublicLikeSyncService.ts','utf8');
+          function section(s,a,b) {
+            const x=s.indexOf(a),y=s.indexOf(b,x);
+            assert(x>=0 && y>x);return s.slice(x,y);
           }
-          const body=section('    let refreshInFlight192 = false;', '    const queueRelevantRows192 =')
-            + section('    const resumeDueRefresh192 =', "    document.addEventListener('visibilitychange'");
-          const js=ts.transpileModule(body,{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
-          assert.equal(js.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
-          const make=new Function('env', [
+          function transpile(s) {
+            const v=ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
+            assert.equal(v.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);return v.outputText;
+          }
+          const serviceCode=transpile(svc.slice(svc.indexOf('export const fetchExplorePublicLikeCards192')).replace('export const','const'));
+          const makeService=new Function('fetch', 'const EXPLORE_API_BASE="https://mock.invalid", PUBLIC_LIKE_CARD_ROUTE_192="/v1/public-like-cards", PUBLIC_LIKE_SIGNAL_MAX_192=50, normalizeId192=x=>String(x??""), recordCloudflareResponse=()=>{};\n'+serviceCode+'\nreturn fetchExplorePublicLikeCards192;');
+          const body=section(src,'    const publicLikeRequestTimeoutMs192 =','    const queueRelevantRows192 =')
+            +section(src,'    const resumeDueRefresh192 =',"    document.addEventListener('visibilitychange'");
+          const make=new Function('env',[
             'const window=env.window, document=env.document, Date=env.Date;',
             'let cancelled=false;',
             'const publicLikeRefreshTimerRef192={current:null}, publicLikePendingRowsRef192={current:new Map()}, publicLikeRefreshAttemptsRef192={current:new Map()};',
             'const latestTrackAt=new Map(), settledTrackAt=new Map(), user={uid:"qa"};',
             'const fetchExplorePublicLikeCards192=env.fetch, rememberAt=(m,k,v)=>m.set(k,v);',
             'const rememberSettledExplorePublicLikeSignal396=()=>{}, retireExploreLikeDisplayLockAfterPublicCount420=()=>{}, overlayExploreLikeDisplayCounts=(_,rows)=>rows;',
-            'const patchSoridrawCuratedPublishedLikeCount523=()=>{}, patchExploreFeedSessionCachesRow=()=>{}, patchExplorePublicProfileFirstViewTrack=()=>{}, patchExploreLikedTrackCachedCount091=()=>{};',
+            'const patchSoridrawCuratedPublishedLikeCount523=(id,count)=>env.patches.push([id,count]), patchExploreFeedSessionCachesRow=()=>{}, patchExplorePublicProfileFirstViewTrack=()=>{}, patchExploreLikedTrackCachedCount091=()=>{};',
             'const setTracks=()=>{}, setPopularTracks=()=>{}, setCuratedTracks307=()=>{}, setManagedCuratedTracks307=()=>{}, setProfileTracks=()=>{}, setProfileLikedTracks=()=>{};',
-            js.outputText,
-            'return {scheduleRefresh192,resumeDueRefresh192,pending:publicLikePendingRowsRef192.current,attempts:publicLikeRefreshAttemptsRef192.current,cancel:()=>{cancelled=true;}};'
+            transpile(body),
+            'return {scheduleRefresh192,resumeDueRefresh192,pending:publicLikePendingRowsRef192.current,attempts:publicLikeRefreshAttemptsRef192.current,cancel:()=>{cancelled=true;if(refreshInFlight192){window.clearTimeout(refreshInFlight192.timer);refreshInFlight192.controller.abort();}if(publicLikeRefreshTimerRef192.current!=null)window.clearTimeout(publicLikeRefreshTimerRef192.current);}};'
           ].join('\n'));
-          let now=10000, seq=0; const timers=new Map(), requests=[];
-          const env={Date:{now:()=>now},document:{visibilityState:'visible'},window:{setTimeout(fn,ms){const id=++seq;timers.set(id,{fn,due:now+ms});return id;},clearTimeout(id){timers.delete(id);}},fetch(ids){return new Promise(resolve=>requests.push({ids,resolve}));}};
+          let now=10000, seq=0;const timers=new Map(),requests=[],patches=[];
+          const mockFetch=(url,opt)=>{
+            assert.equal(opt.method,'GET');assert(opt.signal instanceof AbortSignal);
+            const ids=new URL(url).searchParams.get('trackIds').split(',');
+            let resolveHeader,rejectHeader,resolveBody,rejectBody;
+            const header=new Promise((r,j)=>{resolveHeader=r;rejectHeader=j;});
+            // Install the body abort listener only when json() is called, as with fetch.
+            const abortError=()=>new DOMException('aborted','AbortError');
+            let bodyStarted=false;
+            const req={ids,signal:opt.signal,headers(){resolveHeader({ok:true,json(){bodyStarted=true;return new Promise((r,j)=>{resolveBody=r;rejectBody=j;if(opt.signal.aborted)j(abortError());});}});},
+              body(items){assert(bodyStarted);resolveBody({ok:true,data:{items}});}};
+            opt.signal.addEventListener('abort',()=>{rejectHeader(abortError());rejectBody?.(abortError());},{once:true});
+            requests.push(req);return header;
+          };
+          const env={Date:{now:()=>now},document:{visibilityState:'visible'},window:{setTimeout(fn,ms){const id=++seq;timers.set(id,{fn,due:now+ms});return id;},clearTimeout(id){timers.delete(id);}},fetch:makeService(mockFetch),patches};
           const s=make(env);
           const row=(id,at=1000)=>({trackId:id,ownerUid:'o',at,settledAfterProjection416:true});
-          const card=id=>({trackId:id,ownerUid:'o',likeCount:3,updatedAt:2000});
+          const card=(id,count=3)=>({trackId:id,ownerUid:'o',likeCount:count,updatedAt:2000});
           function fire(){assert.equal(timers.size,1);const [id,t]=timers.entries().next().value;timers.delete(id);now=Math.max(now,t.due);return t.fn();}
+          async function settle(req,items){req.headers();await Promise.resolve();await Promise.resolve();req.body(items);}
           (async()=>{
             s.pending.set('a',row('a'));s.scheduleRefresh192(0);
             const first=fire();assert.deepEqual(requests[0].ids,['a']);
             s.pending.set('b',row('b'));s.scheduleRefresh192(0);
-            assert.equal(timers.size,0);assert.equal(requests.length,1);
-            requests[0].resolve([card('a')]);await first;
+            assert.equal(timers.size,1);assert.equal(requests.length,1);
+            await settle(requests[0],[card('a')]);await first;
             const second=fire();assert.deepEqual(requests[1].ids,['b']);
-            requests[1].resolve([card('b')]);await second;
+            await settle(requests[1],[card('b')]);await second;
             assert.equal(s.pending.size,0);assert.equal(timers.size,0);
             s.resumeDueRefresh192();assert.equal(timers.size,0);
             s.pending.set('c',row('c'));s.scheduleRefresh192(5000);
             const original=[...timers.keys()][0];s.resumeDueRefresh192();assert.equal([...timers.keys()][0],original);
             now+=6000;env.document.visibilityState='hidden';s.resumeDueRefresh192();assert.equal([...timers.keys()][0],original);
-            env.document.visibilityState='visible';s.resumeDueRefresh192();assert.equal(timers.size,1);assert.notEqual([...timers.keys()][0],original);
-            const resumed=[...timers.keys()][0];assert.equal(timers.get(resumed).due,now);
+            env.document.visibilityState='visible';s.resumeDueRefresh192();assert.notEqual([...timers.keys()][0],original);
+            assert.equal([...timers.values()][0].due,now);
             const third=fire();assert.deepEqual(requests[2].ids,['c']);
-            s.resumeDueRefresh192();assert.equal(timers.size,0);
-            requests[2].resolve([]);await third;assert.equal(s.attempts.get('c'),1);assert.equal(timers.size,1);
+            s.resumeDueRefresh192();assert.equal(timers.size,1);
+            await settle(requests[2],[]);await third;assert.equal(s.attempts.get('c'),1);assert.equal(timers.size,1);
             const retry=[...timers.keys()][0];s.resumeDueRefresh192();assert.equal([...timers.keys()][0],retry);
-            for(let i=0;i<3;i++){const task=fire();requests.at(-1).resolve([]);await task;}
+            for(let i=0;i<3;i++){const task=fire();await settle(requests.at(-1),[]);await task;}
             assert.equal(s.pending.size,0);assert.equal(timers.size,0);assert.equal(requests.length,6);
-            s.resumeDueRefresh192();assert.equal(timers.size,0);
-            s.cancel();s.scheduleRefresh192(0);assert.equal(timers.size,0);
-            console.log('PUBLIC_LIKE_SERIAL_AND_RESUME_PASS: no overlap, existing deadline only, four retry attempts, idle/cancel zero');
+            // Hang before response headers: a new row must wait only for abort+bounded retry.
+            s.pending.set('d',row('d'));s.scheduleRefresh192(0);
+            const hung=fire(), old=requests.at(-1);
+            s.pending.set('e',row('e'));s.scheduleRefresh192(0);
+            assert.equal(timers.size,1);assert(!old.signal.aborted);
+            fire();await hung;assert(old.signal.aborted);assert.equal(s.attempts.get('d'),1);assert(!s.attempts.has('e'));
+            const after=fire();assert.deepEqual(requests.at(-1).ids,['d','e']);
+            await settle(requests.at(-1),[card('d'),card('e')]);await after;
+            assert.equal(s.pending.size,0);assert.equal(timers.size,0);
+            // Hang during JSON body: mobile foreground wall-clock check aborts stale request.
+            s.pending.set('f',row('f'));s.scheduleRefresh192(0);
+            const bodyHung=fire(), oldBody=requests.at(-1);oldBody.headers();await Promise.resolve();await Promise.resolve();
+            s.pending.set('f',row('f',1500));s.pending.set('g',row('g'));s.scheduleRefresh192(0);
+            now+=10001;env.document.visibilityState='hidden';s.resumeDueRefresh192();assert(!oldBody.signal.aborted);
+            env.document.visibilityState='visible';s.resumeDueRefresh192();await bodyHung;
+            assert(oldBody.signal.aborted);assert(!s.attempts.has('f'));assert(!patches.some(([id])=>id==='f'));
+            oldBody.body([card('f',99)]); // late obsolete body cannot repaint
+            const newBody=fire();assert.deepEqual(requests.at(-1).ids,['f','g']);
+            await settle(requests.at(-1),[card('f',4),card('g')]);await newBody;
+            assert.deepEqual(patches.filter(([id])=>id==='f'),[['f',4]]);
+            assert.equal(s.pending.size,0);assert.equal(timers.size,0);
+            // Effect cleanup aborts a live request and cannot reschedule.
+            s.pending.set('h',row('h'));s.scheduleRefresh192(0);
+            const closing=fire(), closingReq=requests.at(-1);s.cancel();await closing;
+            assert(closingReq.signal.aborted);assert.equal(timers.size,0);s.scheduleRefresh192(0);s.resumeDueRefresh192();assert.equal(timers.size,0);
+            console.log('PUBLIC_LIKE_ABORT_RESUME_PASS: actual service signal, headers/body abort, overdue resume, stale row protection, 4 attempts, idle/cleanup zero');
           })().catch(e=>{console.error(e);process.exitCode=1;});
           NODE
       - name: TypeScript

@@ -25,6 +25,10 @@
 - 기존 보고 양식과 개발팀 상태표·체크리스트·단계별 종료 버튼은 그대로 유지한다. 활성 LEAD ID와 담당 업무만 기존 표에 추가하며 LEAD-1 또는 명시 인계받은 통합 담당이 전체 결과를 취합한다. 배정과 실제 실행·검사·배포는 구분한다.
 - 운영 환경·승인·비용·데이터 보호 경계는 기존 정책 그대로다. 별도 관리 시스템·자동화·신규 관리 Issue는 만들지 않는다. [추가 디렉터 확정](https://github.com/andrawing1212/soridraw-music/issues/1575#issuecomment-7609613596).
 
+### REVIEW·SERVER 병렬 실행방 증원 — 2026-12-12 디렉터 확정
+
+REVIEW-1/2, SERVER-1/2는 각각 동등한 동료 팀이다. 기존 REVIEW/SERVER방은 -1로 이어가고 -2는 미배정 독립 범위 또는 명시 인계 범위를 맡는다. 업무량·긴급도·난이도에 따라 서로 돕고 별도 과제는 병렬 해결한다. 구체 배정과 실행 증거는 기존 PR/Issue에서 확인한다. 기존 소유권·독립 검토·운영 승인·LEAD-1 단일 통합·LEAD-2 서버 조율 유지. 상세 분업/인계 기준은 AGENTS.md의 최신 증원 항목과 [디렉터 확정 #1575](https://github.com/andrawing1212/soridraw-music/issues/1575#issuecomment-7631520689)를 따른다. 아래 역사적 번호 없는 배정은 기존 -1 역할로 이어진다. 새 실행방의 실제 실행은 별도 증거로 확인한다.
+
 ## 1. 역할과 담당 범위
 
 GPT LEAD와 Claude LEAD는 동등한 공동 총괄이며 GPT팀(GPT/Codex)과 Claude팀(Claude/Claude Code)은 모든 개발 역할을 맡을 수 있다. 기존 배정은 인계 전 유지한다. 상세 공동 운영 규칙은 AGENTS.md의 2026-12-09 디렉터 확정 항목을 따른다. PREVIEW 종료 후에도 두 팀 체계를 유지한다. 공통 질의·답변은 #1575, 서버는 #1592의 기존 댓글을 사용하며 원 질문 ID를 참조한다. 상대 팀 실행은 별도 증거로 확인한다.
@@ -37,14 +41,16 @@ GPT LEAD와 Claude LEAD는 동등한 공동 총괄이며 GPT팀(GPT/Codex)과 Cl
 | NOTE | 뮤직노트·상세·가사 이력·저장 | Codex NOTE · [#1681](https://github.com/andrawing1212/soridraw-music/pull/1681), [#1601](https://github.com/andrawing1212/soridraw-music/issues/1601) |
 | STUDIO | Studio·생성·저장하트·관련 동기화 | GPT STUDIO · [#1603](https://github.com/andrawing1212/soridraw-music/issues/1603) |
 | EXPLORE | 커뮤니티·공개곡·관련 서버 연결 준비 | GPT EXPLORE · [#1592](https://github.com/andrawing1212/soridraw-music/issues/1592), 후속 [#1604](https://github.com/andrawing1212/soridraw-music/issues/1604) |
-| REVIEW | 구현자와 분리된 독립 리뷰·검증 | LEAD가 후보별 지정; 기존 리뷰 활용 |
-| SERVER | 공통 백엔드·보안·비용·서버 연결 | 필요시 LEAD가 배정; 기존 승인 범위 준수 |
+| REVIEW-1 (기존 REVIEW방) | 기존 독립 리뷰·검증 및 현재 소유권 유지 | 기존 후보 PR·정확 SHA; 최신 댓글 기준 |
+| REVIEW-2 | 미배정 독립 리뷰·검증, 필요 시 REVIEW-1 지원·인수 | 후보 PR별 중복 없는 배정; 기존 PASS 활용 |
+| SERVER-1 (기존 SERVER방) | 기존 서버·동기화·비용 과제 및 현재 소유권 유지 | #1592 / #1604 및 기존 후보 PR |
+| SERVER-2 | 미배정 독립 서버 복구·원본 보전·연결 과제, 필요 시 SERVER-1 지원·인수 | #1592 / #1604 및 독립 후보 PR; 기존 승인 범위 준수 |
 
 역할은 고정 직책이 아니라 작업 책임을 구분하는 ID다. GPT·Claude Code·Codex 등 어떤 적합한 에이전트도 맡거나 교대할 수 있다. 하나의 에이전트가 여러 역할을 맡을 수 있으나 자기 구현을 독립 리뷰했다고 보고하지 않는다. 현재 app396은 GPT LEAD 총괄, GPT LIBRARY/STUDIO/EXPLORE 및 Codex NOTE 담당으로 확정. Claude 팀은 #1709 댓글 7523749227, #1592 댓글 7523808523, #1575 댓글 7523832373으로 검토·조사·체크리스트를 완료했다. 디렉터가 확인한 사용량 소진으로 GPT LEAD가 미완료 작업을 인수한다. 현재 main 병합·배포 조율의 단일 실행 담당은 GPT LEAD다. 디렉터는 제품 방향과 승인 정책에 따른 최종 결정만 담당한다.
 
 ## 2. 채팅방 시작·재개
 
-- 최초 또는 역할 교체 시: `SORIDRAW LEAD-1 역할 이어가기.` / `SORIDRAW LEAD-2 역할 이어가기.` / `SORIDRAW LEAD-3 역할 이어가기.` / `SORIDRAW NOTE 역할 이어가기.` 등 역할 ID를 명시한다. 오타 "역활"도 같은 뜻으로 취급한다.
+- 최초 또는 역할 교체 시: `SORIDRAW LEAD-1 역할 이어가기.` / `SORIDRAW LEAD-2 역할 이어가기.` / `SORIDRAW LEAD-3 역할 이어가기.` / `SORIDRAW REVIEW-1 역할 이어가기.` / `SORIDRAW REVIEW-2 역할 이어가기.` / `SORIDRAW SERVER-1 역할 이어가기.` / `SORIDRAW SERVER-2 역할 이어가기.` / `SORIDRAW NOTE 역할 이어가기.` 등 역할 ID를 명시한다. 오타 "역활"도 같은 뜻으로 취급한다.
 - 이후 같은 채팅방에서는 `진행해`, `작업 진행해`, `계속 진행해`만으로 해당 역할의 최신 업무를 실행한다. 디렉터에게 지시문·지난 대화를 복사하도록 요구하지 않는다.
 - 매 실행 시작 시 최신 main의 AGENTS.md, 이 보드, 해당 PR/Issue 최신 지시·댓글·HEAD·검사 결과를 확인한다. 이미 완료된 작업은 반복하지 않는다.
 - 역할이 명시되지 않은 새 채팅방에서는 이전 문맥으로 확실히 식별 가능한 경우만 복원하고, 불명확하면 역할 ID를 한 번만 확인한다. 다른 역할을 추측하여 파일을 수정하지 않는다.
@@ -69,7 +75,7 @@ GPT LEAD와 Claude LEAD는 동등한 공동 총괄이며 GPT팀(GPT/Codex)과 Cl
 
 ## 5. 현재 단기 목표 및 작업 경계
 
-**활성 PREVIEW 기능 이전과 실제 운영 서버 원본·복구 근거의 main 일원화를 병렬 추진하고, 검증 후 PREVIEW를 폐지한다.** 현재 기존 PR을 재사용하는 이식 팀으로 운영한다. LEAD가 통합을 담당하고 LIBRARY/NOTE/STUDIO/EXPLORE가 각각 작업한다. REVIEW/SERVER는 필요시 투입한다. 완료 기준은 필수 기능·의존성 이전, 안전한 배포, 필요한 실사용 검증 완료다. PREVIEW 자원 삭제는 별도 승인 범위다.
+**활성 PREVIEW 기능 이전과 실제 운영 서버 원본·복구 근거의 main 일원화를 병렬 추진하고, 검증 후 PREVIEW를 폐지한다.** 현재 기존 PR을 재사용하는 이식 팀으로 운영한다. LEAD가 통합을 담당하고 LIBRARY/NOTE/STUDIO/EXPLORE가 각각 작업한다. REVIEW-1/2와 SERVER-1/2는 최신 과제에 따라 분업·상호 지원한다. 완료 기준은 필수 기능·의존성 이전, 안전한 배포, 필요한 실사용 검증 완료다. PREVIEW 자원 삭제는 별도 승인 범위다.
 
 | 역할 | 우선 작업 및 파일 경계 | 상태 확인 위치 |
 |---|---|---|

@@ -1,4 +1,4 @@
-name: P0 exact follow operation origin evidence
+name: P0 Owner DO exact namespace diagnostics access
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,31 +10,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Classify existing pair operation identity and time only
+      - name: Discover exact existing namespace and analytics read access
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          const account='e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const root='https://api.cloudflare.com/client/v4/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
-          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json();}
-          const name='soridraw-explore-api',id='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
-          async function active(){const a=(await get('workers/scripts/'+name+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
-          await active();const meta=(await get('workers/scripts/'+name+'/versions/'+id))?.result;
-          const b=meta?.resources?.bindings?.find(x=>x.name==='PROFILE_MEDIA'&&x.type==='r2_bucket');
-          const bucket=b?.bucket_name||b?.bucket;if(!/^[a-z0-9-]{3,63}$/.test(bucket||''))throw Error('PROFILE_MEDIA_BINDING_HOLD');
-          const obj=key=>get('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key));
-          const m=await obj('internal/explore/follow-cutover-v348/active.json');
-          const ct=m?.cutoverToken; if(typeof ct!=='string'||!ct||ct.length>128)throw Error('CUTOVER_HOLD');
-          const actor='rcZ2GZrBndOZzT8C635eiNBjYIJ2',target='99rbjBuypFUkWELPbZ9uUDoqEna2';
-          const i=await obj('internal/explore/follow-intents-v354/'+[ct,actor,target].map(encodeURIComponent).join('/')+'.json');
-          if(i?.actor!==actor||i?.target!==target||i?.token!==ct||i?.settled!==true||!Number.isSafeInteger(i.expectedRevision)||typeof i.following!=='boolean')throw Error('PAIR_DRIFT');
-          const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([ct,actor,target,i.expectedRevision,i.following])));
-          const expected='owner_follow_579_'+Array.from(new Uint8Array(d),x=>x.toString(16).padStart(2,'0')).join('');
-          const cls=i.id===expected?'EXACT_PRECOMMIT579':/^owner_follow_579_/.test(i.id||'')?'OTHER_579':/^[a-f0-9]{8}(?:_[a-f0-9]{4}){3}_[a-f0-9]{12}$/i.test(i.id||'')?'CLIENT_UUID_SHAPE':'OTHER';
-          const window=(n)=>Number.isSafeInteger(n)&&n>=1796960256000&&n<=1796960400000;
-          const fields=['revision','at','createdAt','updatedAt','settledAt','committedAt','createdAtMs','updatedAtMs','settledAtMs','committedAtMs'];
-          console.log('PAIR_ORIGIN',cls,'following',i.following,'revisionAdvanced',Number.isSafeInteger(i.revision)&&i.revision>i.expectedRevision);
-          console.log('PAIR_TIME_CLASSES',JSON.stringify(Object.fromEntries(fields.filter(k=>Object.hasOwn(i,k)).map(k=>[k,window(i[k])?'IN_TRIAL_WINDOW':Number.isSafeInteger(i[k])?'OUTSIDE_OR_SEQUENCE':'OTHER']))));
-          await active();console.log('READ_ONLY_COMPLETE; two exact R2 GET, no raw operation ID, token, record or user mutation');
+          const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+          const request=async(path,body)=>{const r=await fetch(root+path,{method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});return [r.status,await r.json().catch(()=>null)];};
+          const [s,j]=await request('accounts/'+account+'/workers/durable_objects/namespaces');
+          const exact=(Array.isArray(j?.result)?j.result:[]).filter(x=>x.script==='soridraw-owner-follow-preview-candidate'&&x.class==='OwnerFollowerStandalone600'||x.script_name==='soridraw-owner-follow-preview-candidate'&&x.class_name==='OwnerFollowerStandalone600');
+          console.log('NAMESPACE_HTTP',s,'matches',exact.length);
+          for(const n of exact)console.log('EXACT_NAMESPACE',JSON.stringify({id:n.id,name:n.name,script:n.script||n.script_name,class:n.class||n.class_name,storage:n.storage??n.storage_backend??null,sqlite:n.use_sqlite??n.sqlite??null,fields:Object.keys(n)}));
+          const query='{__type(name:"Account"){fields{name type{kind name ofType{kind name ofType{kind name}}} args{name type{kind name ofType{kind name}}}}}}';
+          const [gs,g]=await request('graphql',{query});
+          const fields=g?.data?.__type?.fields?.filter(x=>x.name==='durableObjectsInvocationsAdaptiveGroups'||x.name==='durableObjectsSubrequestsAdaptiveGroups')||[];
+          console.log('ANALYTICS_SCHEMA_HTTP',gs,'errors',g?.errors?.map(e=>String(e.message||'').slice(0,180))||[],'datasets',JSON.stringify(fields));
+          if(fields.length){
+            const types=new Set();for(const f of fields){const names=[f.type,f.type?.ofType,f.type?.ofType?.ofType,...f.args.flatMap(x=>[x.type,x.type?.ofType])];for(const n of names)if(n?.name&&/DurableObject/i.test(n.name))types.add(n.name);}
+            const names=[...types].slice(0,8);
+            if(names.length){const query='{'+names.map((n,i)=>'t'+i+':__type(name:'+JSON.stringify(n)+'){name fields{name type{kind name ofType{kind name}}} inputFields{name type{kind name ofType{kind name}}}}').join(' ')+'}';
+              const [ts,t]=await request('graphql',{query});
+              console.log('DATASET_TYPES',ts,JSON.stringify(t?.data||{}).slice(0,16000));}
+          }
+          console.log('READ_ONLY_COMPLETE; no object storage, secret values, writes or deployment');
           JS

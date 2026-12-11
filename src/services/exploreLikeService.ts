@@ -1507,6 +1507,11 @@ const matchesLikeStorage416 = (actual: ExploreLikePendingMutation | undefined, e
   actual.operationId === expected.operationId && actual.updatedAt === expected.updatedAt &&
   actual.desiredLiked === expected.desiredLiked && actual.retryCount === expected.retryCount &&
   actual.expectedRevision === expected.expectedRevision &&
+  actual.baseLiked === expected.baseLiked && actual.baseLikeCount === expected.baseLikeCount &&
+  actual.optimisticLikeCount === expected.optimisticLikeCount &&
+  actual.canonicalBeforeIntent416 === expected.canonicalBeforeIntent416 &&
+  actual.privatePredecessorUncertain416 === expected.privatePredecessorUncertain416 &&
+  actual.privateIntentVersion416 === expected.privateIntentVersion416 &&
   actual.canonicalInFlight416 === expected.canonicalInFlight416;
 
 export const getPendingExploreLikeMutationCount = (uid: string): number => Object.keys(readLikeOutbox(uid)).length;
@@ -1900,15 +1905,29 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   // a newer tentative hint must not retire an already-sent/ambiguous row.
   const sending416 = readDurableLikeOutbox416(uid);
   if (!sending416) { for (const row of batchEntries) blockUnconfirmedLikeStorage416(uid, row); clearFlushTimer(uid); return; }
+  // Preflight the WHOLE batch before marking any row. A newer click on one
+  // track must not leave an unrelated, never-sent operation in flight.
+  if (batchEntries.some(row => !matchesLikeStorage416(sending416[row.trackId], row) || !isLikeSendEligible416(uid, row))) {
+    schedulePendingFlush(user); // reselect only the existing eligible, unsent rows
+    return;
+  }
   for (const row of batchEntries) {
-    if (matchesLikeStorage416(sending416[row.trackId], row) && isLikeSendEligible416(uid, row)) {
-      sending416[row.trackId] = { ...sending416[row.trackId], canonicalInFlight416: true };
-    }
+    sending416[row.trackId] = { ...sending416[row.trackId], canonicalInFlight416: true };
   }
   persistLikeOutbox(uid, sending416);
   const durableSending416 = readDurableLikeOutbox416(uid);
   if (batchEntries.some(row => !matchesLikeStorage416(durableSending416?.[row.trackId], { ...row, canonicalInFlight416: true }))) {
-    for (const row of batchEntries) blockUnconfirmedLikeStorage416(uid, row);
+    // No HTTP was attempted. A successful marker write followed by a failed
+    // read is nevertheless uncertain locally; do not clear/replay its durable
+    // marker or overwrite a newer operation. Hold only the selected identity
+    // if it still exists, or if storage is unreadable. Restart recovery of an
+    // uncertain persisted marker is outside this candidate's guarantees.
+    for (const row of batchEntries) {
+      const current = durableSending416?.[row.trackId];
+      if (!durableSending416 || (current?.operationId === row.operationId && current?.updatedAt === row.updatedAt)) {
+        blockUnconfirmedLikeStorage416(uid, row);
+      }
+    }
     schedulePendingFlush(user);
     return;
   }

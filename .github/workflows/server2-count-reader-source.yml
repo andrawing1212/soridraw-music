@@ -1,4 +1,4 @@
-name: SERVER2 exact active changed-card count reader inspection
+name: SERVER2 pinned active count validation candidate QA
 on:
   push:
     branches: [qa/server2-192-count-validation-20261212]
@@ -10,34 +10,68 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify pinned active count reader against historical candidate; source only
+      - name: Generate exact pinned active reader candidate and exercise synthetic ports
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           import {createHash} from 'node:crypto';
+          import vm from 'node:vm';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
           async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
           const targets=[{name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',count:15,core:'production-main.mjs',hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},{name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',count:16,core:'preview-entry.mjs',hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}];
           const sha=b=>createHash('sha256').update(b).digest('hex');
-          const historical="async function handlePublicLikeCards192(request, env) {\n  const url = new URL(request.url);\n  const raw = String(url.searchParams.get('trackIds') || '');\n  const rawIds = raw.split(',').map((value) => value.trim()).filter(Boolean);\n  const ids = [...new Set(rawIds)];\n  if (!ids.length || ids.length > PUBLIC_LIKE_CARD_MAX_192 ||\n      ids.some((id) => id.length > 512)) {\n    return new Response(JSON.stringify({ ok: false, error: 'Invalid changed-track request' }), {\n      status: 400,\n      headers: publicLikeCardHeaders192(request, 0),\n    });\n  }\n  const bucket = env?.PROFILE_MEDIA || null;\n  if (!bucket) {\n    return new Response(JSON.stringify({ ok: false, error: 'Shared public cache unavailable' }), {\n      status: 503,\n      headers: publicLikeCardHeaders192(request, 0),\n    });\n  }\n\n  const items = [];\n  await Promise.all(ids.map(async (trackId) => {\n    let object = null;\n    try { object = await bucket.get(publicLikeCardKey192(trackId)); } catch {}\n    if (!object) return;\n    let bundle = null;\n    try { bundle = JSON.parse(await object.text()); } catch {}\n    const card = bundle?.card;\n    const id = String(card?.id || card?.trackId || '').trim();\n    if (Number(bundle?.schemaVersion || 0) !== 1 || id !== trackId) return;\n    const count = Number(card?.likeCount ?? card?.stats?.likeCount ?? 0);\n    if (!Number.isFinite(count) || count < 0) return;\n    items.push({\n      trackId: id,\n      ownerUid: String(card?.ownerUid || card?.owner_uid || '').trim(),\n      likeCount: Math.floor(count),\n      updatedAt: Math.max(0, Math.floor(Number(bundle?.updatedAt || object?.customMetadata?.updatedAt || 0))),\n    });\n  }));\n\n  return new Response(JSON.stringify({ ok: true, data: { items } }), {\n    status: 200,\n    headers: publicLikeCardHeaders192(request, ids.length),\n  });\n}";
+          const readerPin='dd5dcf0a49e9845b73891a08a50a831845ad64d3f4a7845619a849a214a3f1e6';
           const oldCount='const count = Number(card?.likeCount ?? card?.stats?.likeCount ?? 0);';
           const oldGuard='if (!Number.isFinite(count) || count < 0) return;';
+          const oldFloor='likeCount: Math.floor(count),';
+          const replacement='const top = card?.likeCount;\n    const nested = card?.stats?.likeCount;\n    const validCount = value => Number.isSafeInteger(value) && value >= 0;\n    const hasTop = top !== undefined && top !== null;\n    const hasNested = nested !== undefined && nested !== null;\n    if ((!hasTop && !hasNested) || (hasTop && !validCount(top)) || (hasNested && !validCount(nested)) || (hasTop && hasNested && top !== nested)) return;\n    const count = hasTop ? top : nested;';
+          const unique=(s,x)=>s.split(x).length===2;
+          function check(ok,label){if(!ok)throw Error(label)}
+          const fixture = `
+          (async()=>{
+            const cards={top0:{likeCount:0},nested0:{stats:{likeCount:0}},equal:{likeCount:3,stats:{likeCount:3}},nested3:{stats:{likeCount:3}},nullTop:{likeCount:null,stats:{likeCount:3}},nullNested:{likeCount:3,stats:{likeCount:null}},max:{likeCount:Number.MAX_SAFE_INTEGER},missing:{},nullBoth:{likeCount:null,stats:{likeCount:null}},fraction:{likeCount:2.9},boolean:{likeCount:true},empty:{likeCount:''},string:{likeCount:'3'},negative:{likeCount:-1},unsafe:{likeCount:Number.MAX_SAFE_INTEGER+1},conflict:{likeCount:2,stats:{likeCount:3}},badTop:{likeCount:false,stats:{likeCount:3}},badNested:{likeCount:3,stats:{likeCount:-1}},wrongId:{id:'other',likeCount:3}};
+            let gets=0,texts=0;
+            const env={PROFILE_MEDIA:{async get(key){gets++;const id=String(key);if(!cards[id])return null;return {async text(){texts++;return JSON.stringify({schemaVersion:1,updatedAt:123,card:{id,ownerUid:'owner',...cards[id]}})}}}}};
+            const request={url:'https://fixture.invalid/?trackIds='+Object.keys(cards).join(',')+',cold,top0'};
+            const result=await handlePublicLikeCards192(request,env);
+            const items=JSON.parse(result.body).data.items;
+            const map=Object.fromEntries(items.map(row=>[row.trackId,row.likeCount]));
+            const getCount=gets, textCount=texts;
+            gets=0;
+            const invalid=await handlePublicLikeCards192({url:'https://fixture.invalid/'},env);
+            const missing=await handlePublicLikeCards192(request,{});
+            return {status:result.status,map,gets:getCount,texts:textCount,validMeta:items.every(r=>r.ownerUid==='owner'&&r.updatedAt===123),invalidStatus:invalid.status,missingStatus:missing.status,invalidGets:gets};
+          })()
+          `;
+          async function run(reader,label){
+           const context=vm.createContext({URL},{codeGeneration:{strings:false,wasm:false}});
+           const stubs='const PUBLIC_LIKE_CARD_MAX_192=50; const publicLikeCardHeaders192=(_r,n)=>({n}); const publicLikeCardKey192=id=>id; class Response {constructor(body,opts){this.body=body;this.status=opts.status;this.headers=opts.headers;}};';
+           try{return await new vm.Script(stubs+'\n'+reader+'\n'+fixture,{filename:'isolated-reader.js'}).runInContext(context,{timeout:2000})}
+           catch(e){throw Error('SYNTHETIC_HANDLER_HOLD_'+label+'_'+String(e?.name||'Error').replace(/[^A-Za-z]/g,''))}
+          }
           for(const t of targets){
            async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
            await active();
-           const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];if(mods.length!==t.count)throw Error('MODULE_COUNT_HOLD');
-           const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');if(sha(core)!==t.hash)throw Error('CORE_HOLD');
-           const source=core.toString('utf8');
-           const anchor='async function handlePublicLikeCards192(request, env) {';
-           if(source.split(anchor).length!==2)throw Error('READER_ANCHOR_HOLD');
-           const i=source.indexOf(anchor),e=source.indexOf('\n}\n',i);
-           if(e<i||e-i>10000)throw Error('READER_BOUNDARY_HOLD');
-           const read=source.slice(i,e+2);
-           const flags={exactHistoricalBody:read===historical,oldCountAnchor:read.split(oldCount).length===2,oldGuardAnchor:read.split(oldGuard).length===2,floorAnchor:read.split('likeCount: Math.floor(count),').length===2,existingR2Get:read.includes('bucket.get(publicLikeCardKey192(trackId))'),identityGuard:read.includes('id !== trackId'),metadataFallback:read.includes('object?.customMetadata?.updatedAt')};
+           const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];check(mods.length===t.count,'MODULE_COUNT_HOLD');
+           const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');check(sha(core)===t.hash,'CORE_HOLD');
+           const source=core.toString('utf8'), anchor='async function handlePublicLikeCards192(request, env) {';
+           check(unique(source,anchor),'READER_ANCHOR_HOLD');
+           const i=source.indexOf(anchor),e=source.indexOf('\n}\n',i);check(e>=i&&e-i<=10000,'READER_BOUNDARY_HOLD');
+           const read=source.slice(i,e+2);check(sha(read)===readerPin,'READER_HASH_HOLD');
+           check([oldCount,oldGuard,oldFloor].every(x=>unique(read,x)),'COUNT_ANCHOR_HOLD');
+           const patched=read.replace(oldCount,replacement).replace(oldGuard,'').replace(oldFloor,'likeCount: count,');
+           const candidate=source.slice(0,i)+patched+source.slice(e+2);
+           check(candidate.slice(0,i)===source.slice(0,i)&&candidate.slice(i+patched.length)===source.slice(e+2),'OUTSIDE_READER_DRIFT_HOLD');
+           const old=await run(read,'old'), result=await run(patched,'new');
+           const expected={top0:0,nested0:0,equal:3,nested3:3,nullTop:3,nullNested:3,max:Number.MAX_SAFE_INTEGER};
+           check(Object.keys(result.map).length===Object.keys(expected).length&&Object.entries(expected).every(([k,v])=>result.map[k]===v),'COUNT_MATRIX_HOLD');
+           check(old.map.missing===0&&old.map.conflict===2&&old.map.fraction===2&&old.map.boolean===1,'OLD_COERCION_REPRODUCTION_HOLD');
+           check(result.gets===old.gets&&result.texts===old.texts&&result.gets===20&&result.texts===19,'IO_SHAPE_HOLD');
+           check(result.status===200&&result.validMeta&&result.invalidStatus===400&&result.missingStatus===503&&result.invalidGets===0,'RESPONSE_SHAPE_HOLD');
            await active();
-           console.log('SERVER2_ACTIVE_READER_EXACT_BOUNDARY',JSON.stringify({worker:t.name,version:t.id,coreHash:t.hash,readerHash:sha(read),historicalReaderHash:sha(historical),flags}));
+           console.log('SERVER2_ACTIVE_CANDIDATE_SYNTHETIC_PASS',JSON.stringify({worker:t.name,version:t.id,coreHash:t.hash,readerHash:readerPin,candidateReaderHash:sha(patched),candidateCoreHash:sha(candidate),valid:Object.keys(result.map).length,gets:result.gets,texts:result.texts,oldCoercionReproduced:true,outsideReaderUnchanged:true}));
           }
-          console.log('SOURCE_ONLY_COMPLETE; no raw active source export, no business requests or writes');
+          console.log('SOURCE_ONLY_COMPLETE; hashes and synthetic outcomes only, no source artifact or operational change');
           JS

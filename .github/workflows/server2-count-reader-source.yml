@@ -1,0 +1,43 @@
+name: SERVER2 exact active changed-card count reader inspection
+on:
+  push:
+    branches: [qa/server2-192-count-validation-20261212]
+    paths: ['.github/workflows/server2-count-reader-source.yml']
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify pinned active count reader against historical candidate; source only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {createHash} from 'node:crypto';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
+          async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
+          const targets=[{name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',count:15,core:'production-main.mjs',hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},{name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',count:16,core:'preview-entry.mjs',hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}];
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          const historical="async function handlePublicLikeCards192(request, env) {\n  const url = new URL(request.url);\n  const raw = String(url.searchParams.get('trackIds') || '');\n  const rawIds = raw.split(',').map((value) => value.trim()).filter(Boolean);\n  const ids = [...new Set(rawIds)];\n  if (!ids.length || ids.length > PUBLIC_LIKE_CARD_MAX_192 ||\n      ids.some((id) => id.length > 512)) {\n    return new Response(JSON.stringify({ ok: false, error: 'Invalid changed-track request' }), {\n      status: 400,\n      headers: publicLikeCardHeaders192(request, 0),\n    });\n  }\n  const bucket = env?.PROFILE_MEDIA || null;\n  if (!bucket) {\n    return new Response(JSON.stringify({ ok: false, error: 'Shared public cache unavailable' }), {\n      status: 503,\n      headers: publicLikeCardHeaders192(request, 0),\n    });\n  }\n\n  const items = [];\n  await Promise.all(ids.map(async (trackId) => {\n    let object = null;\n    try { object = await bucket.get(publicLikeCardKey192(trackId)); } catch {}\n    if (!object) return;\n    let bundle = null;\n    try { bundle = JSON.parse(await object.text()); } catch {}\n    const card = bundle?.card;\n    const id = String(card?.id || card?.trackId || '').trim();\n    if (Number(bundle?.schemaVersion || 0) !== 1 || id !== trackId) return;\n    const count = Number(card?.likeCount ?? card?.stats?.likeCount ?? 0);\n    if (!Number.isFinite(count) || count < 0) return;\n    items.push({\n      trackId: id,\n      ownerUid: String(card?.ownerUid || card?.owner_uid || '').trim(),\n      likeCount: Math.floor(count),\n      updatedAt: Math.max(0, Math.floor(Number(bundle?.updatedAt || object?.customMetadata?.updatedAt || 0))),\n    });\n  }));\n\n  return new Response(JSON.stringify({ ok: true, data: { items } }), {\n    status: 200,\n    headers: publicLikeCardHeaders192(request, ids.length),\n  });\n}";
+          const oldCount='const count = Number(card?.likeCount ?? card?.stats?.likeCount ?? 0);';
+          const oldGuard='if (!Number.isFinite(count) || count < 0) return;';
+          for(const t of targets){
+           async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
+           await active();
+           const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];if(mods.length!==t.count)throw Error('MODULE_COUNT_HOLD');
+           const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');if(sha(core)!==t.hash)throw Error('CORE_HOLD');
+           const source=core.toString('utf8');
+           const anchor='async function handlePublicLikeCards192(request, env) {';
+           if(source.split(anchor).length!==2)throw Error('READER_ANCHOR_HOLD');
+           const i=source.indexOf(anchor),e=source.indexOf('\n}\n',i);
+           if(e<i||e-i>10000)throw Error('READER_BOUNDARY_HOLD');
+           const read=source.slice(i,e+2);
+           const flags={exactHistoricalBody:read===historical,oldCountAnchor:read.split(oldCount).length===2,oldGuardAnchor:read.split(oldGuard).length===2,floorAnchor:read.split('likeCount: Math.floor(count),').length===2,existingR2Get:read.includes('bucket.get(publicLikeCardKey192(trackId))'),identityGuard:read.includes('id !== trackId'),metadataFallback:read.includes('object?.customMetadata?.updatedAt')};
+           await active();
+           console.log('SERVER2_ACTIVE_READER_EXACT_BOUNDARY',JSON.stringify({worker:t.name,version:t.id,coreHash:t.hash,readerHash:sha(read),historicalReaderHash:sha(historical),flags}));
+          }
+          console.log('SOURCE_ONLY_COMPLETE; no raw active source export, no business requests or writes');
+          JS

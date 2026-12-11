@@ -42,5 +42,10 @@ export function extractManifestPort416(src,fn){
  need(at>=0&&anchors.length===1,'416_MANIFEST_PORT_START_HOLD');
  const start=anchors[0].index,span=src.slice(start,at+fn.length);
  need(span.length<20000&&!/\b(?:import|export)\s/.test(span),'416_MANIFEST_PORT_SCOPE_HOLD');
- return new Function(span+'\nreturn preparePublicLikeManifest416;')();
+ try{return new Function(span+'\nreturn preparePublicLikeManifest416;')();}
+ catch(error){
+   const name=String(error?.message||'').match(/^([A-Za-z_$][\w$]*) is not defined$/)?.[1];
+   if(name)console.log('MANIFEST_PORT_MISSING_IDENTIFIER',name);
+   throw error;
+ }
 }

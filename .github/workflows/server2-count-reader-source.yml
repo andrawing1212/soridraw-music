@@ -30,7 +30,8 @@ jobs:
           if(ms.length!==1)throw Error('CORE_ID_HOLD');
           const core=Buffer.from(ms[0].content_base64||'','base64');if(sha(core)!==hash)throw Error('CORE_HOLD');
           const source=core.toString('utf8');
-          const bindings=v?.resources?.bindings;
+          const metadata=await get('scripts/'+name+'/versions/'+id);
+          const bindings=metadata?.resources?.bindings;
           if(!Array.isArray(bindings))throw Error('BINDING_METADATA_HOLD');
           const flags=['SORIDRAW_CURATED_SHARED_V466','SORIDRAW_CURATED_ALL_WRITERS_READY466','SORIDRAW_CURATED_WRITER_SHADOW471','SORIDRAW_CURATED_SIGNAL_1526'];
           const state=n=>{const m=bindings.filter(b=>b.name===n);if(m.length===0)return 'ABSENT';if(m.length!==1)return 'AMBIGUOUS';const b=m[0];return b.type==='plain_text'?(b.text==='1'?'ON':b.text==='0'?'OFF':'OTHER'): 'NON_PLAIN_TEXT'};

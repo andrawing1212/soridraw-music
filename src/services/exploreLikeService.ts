@@ -1592,14 +1592,28 @@ export const hasExploreRemotePrivateHint416 = (uid: string, trackId: string): bo
   !readLikeOutbox(uid)[trackId] && typeof readExploreLikeIntent416(uid, trackId) === 'boolean';
 
 // Final render only: never embed a received private count in cached/base arrays.
-export const readExplorePrivateLikeDisplayCount416 = (uid: string, trackId: string): number | undefined => {
+export const readExplorePrivateLikeDisplayCount416 = (
+  uid: string, trackId: string, currentLikeCount?: number,
+): number | undefined => {
   const pending = readLikeOutbox(uid)[trackId];
   if (pending) return pending.optimisticLikeCount;
+  const effective = readExploreTrackLikeMembership127(uid, trackId);
   const hint = readExploreLikeIntentDetail416(uid, trackId);
-  if (!hint || typeof hint.optimisticLikeCount !== 'number' ||
-      hint.liked !== readExploreTrackLikeMembership127(uid, trackId) ||
-      hasSettledExplorePublicLikeSignal396(uid, trackId, hint.at)) return undefined;
-  return normalizeExploreLikeDisplayPair129(hint.liked, hint.optimisticLikeCount).likeCount;
+  if (hint && typeof hint.optimisticLikeCount === 'number' && hint.liked === effective &&
+      !hasSettledExplorePublicLikeSignal396(uid, trackId, hint.at)) {
+    return normalizeExploreLikeDisplayPair129(hint.liked, hint.optimisticLikeCount).likeCount;
+  }
+  // The same accepted private count must survive reload and stale card/modal
+  // props until the existing publication/expiry boundary. Do not use a
+  // conflicting membership, expired lock, or an unproven non-deferred ACK.
+  const lock = readLikeDisplayLocks(uid)[trackId];
+  if (!lock?.deferredPublic420 || lock.liked !== effective || lock.protectUntil <= Date.now() ||
+      hasSettledExplorePublicLikeSignal396(uid, trackId, lock.acceptedAtPublicClock420 ?? lock.updatedAt) ||
+      currentLikeCount === undefined) return undefined;
+  const count = resolveExploreLikeRemoteDisplayCount420(
+    currentLikeCount, lock.likeCount, lock.basePublicLikeCount420,
+  );
+  return normalizeExploreLikeDisplayPair129(lock.liked, count).likeCount;
 };
 
 const dispatchLikeSync = (detail: ExploreLikeSyncEventDetail) => {
@@ -2228,7 +2242,9 @@ export const setExploreTrackLike = async (
     (existing?.retryCount ?? 0) > 0 || existing?.canonicalInFlight416 === true || inflightByUid.has(uid) ||
     Boolean(remoteBefore416 && remoteBefore416.operationId !== existing?.operationId) ||
     typeof canonicalBeforeIntent416 !== 'boolean';
-  const baseLikeCount = existing?.baseLikeCount ?? clampLikeCount(currentLikeCount);
+  const baseLikeCount = existing?.baseLikeCount ??
+    readExplorePrivateLikeDisplayCount416(uid, normalizedTrackId, currentLikeCount) ??
+    clampLikeCount(currentLikeCount);
   const optimisticAction127 = computeExploreLikeAction127(baseLiked, liked, baseLikeCount);
   const optimisticLikeCount = optimisticAction127.likeCount;
   // A millisecond timestamp is not a unique mutation version: two clicks in

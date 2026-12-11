@@ -1,4 +1,4 @@
-name: LEAD2 exact PREVIEW entry 607 archive parity
+name: LEAD2 retained rollback source recovery reproducibility
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,26 +10,41 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify recovered 607 archive against pinned active PREVIEW
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c68f30f921404b53a4c615243fe274255a43719d
+          persist-credentials: false
+      - name: Reconstruct exact current cores from retained immutable bases; verify service companions
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           import {createHash} from 'node:crypto';
+          import {patchPinnedPublication091} from './qa/lead2-profile-like-publication-guard.mjs';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
           async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
           const targets=[{name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',count:15,core:'production-main.mjs',hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},{name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',count:16,core:'preview-entry.mjs',hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}];
           const sha=b=>createHash('sha256').update(b).digest('hex');
-          for(const t of targets.filter(x=>x.count===16)){
+          for(const t of targets){
            async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
            await active();
            const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];if(mods.length!==t.count)throw Error('MODULE_COUNT_HOLD');
            const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');if(sha(core)!==t.hash)throw Error('CORE_HOLD');
-           const name='owner-follow-entry-607.mjs',expected='94d96147c57d741362935b3742e5d582174c387d671a0eaa3e9c9cdf6a8f7b91';
-           const m=mods.filter(x=>x.name===name);
-           if(m.length!==1||sha(Buffer.from(m[0].content_base64||'','base64'))!==expected)throw Error('ENTRY607_DIGEST_HOLD');
-           await active();console.log('EXACT_ENTRY607_RECOVERY_PASS',JSON.stringify({worker:t.name,version:t.id,module:name,sha256:expected}));
+           const prod=t.count===15,oldId=prod?'b19828b2-e6d4-4b70-8b5b-2afe2bccfc32':'5391ba11-ce71-41e3-a28c-08e092f4812a';
+           const baseHash=prod?'6c67fce027f438d6e9b68a4e4ec22621c5fe19d94e408d6251c106360b7150e0':'1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4';
+           const serviceHash=prod?'11eba83263755bd819778ce9085ce66681b9414915155209aad010c2c0eb02b7':'ab7b7e0a741bb4a4dce4e34b644f8d56a9130e9726b9807f206897631a8db2c5';
+           const old=await get('workers/'+t.name+'/versions/'+oldId+'?include=modules');
+           const oldMods=old?.modules||[];if(oldMods.length!==t.count)throw Error('RETAINED_GRAPH_HOLD');
+           function bytes(ms,n){const m=ms.filter(x=>x.name===n);if(m.length!==1)throw Error('MODULE_IDENTITY_HOLD');return Buffer.from(m[0].content_base64||'','base64')}
+           const base=bytes(oldMods,t.core);if(sha(base)!==baseHash)throw Error('RETAINED_CORE_HOLD');
+           let candidate;try{candidate=Buffer.from(patchPinnedPublication091(base.toString('utf8')).patched,'utf8')}catch{throw Error('RECONSTRUCTION_HOLD')}
+           if(!candidate.equals(core)||sha(candidate)!==t.hash)throw Error('CORE_RECONSTRUCTION_HOLD');
+           const service='app605/owner-follow-service-601.mjs',oldService=bytes(oldMods,service),liveService=bytes(mods,service);
+           if(sha(oldService)!==serviceHash||!oldService.equals(liveService))throw Error('SERVICE_RECOVERY_HOLD');
+           await active();
+           console.log('RETAINED_CORE_RECONSTRUCTION_PASS',JSON.stringify({worker:t.name,oldId,current:t.id,baseHash,reconstructed:t.hash}));
+           console.log('RETAINED_SERVICE_RECOVERY_PASS',JSON.stringify({worker:t.name,oldId,current:t.id,serviceHash}));
           }
-          console.log('READ_ONLY_COMPLETE; exact module digest only, not runtime invocation; no raw live source export');
+          console.log('READ_ONLY_COMPLETE; retained source reproducibility only, not runtime invocation or independent private backup; no raw live source export');
           JS

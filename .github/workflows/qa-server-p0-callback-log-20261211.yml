@@ -1,4 +1,4 @@
-name: P0 isolated follow notice W2 durable scope and revision regression
+name: P0 existing APP534 lifecycle source-only restoration build
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -8,17 +8,31 @@ permissions:
 jobs:
   isolated:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          path: qa-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4f16a969462a1d0aa94d97c902d4bd6911d20ff1
+          path: pinned-main
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check exact source and run isolated SQLite regression
+      - name: Apply exact existing source-only hook
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node --check qa/server-follow-notice-w2-candidate.mjs
-          node --experimental-sqlite qa/verify-server-follow-notice-w2.mjs
+          test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C pinned-main rev-parse HEAD)" = "4f16a969462a1d0aa94d97c902d4bd6911d20ff1"
+          node --check qa-source/qa/server-restore-existing-lifecycle534.mjs
+          node qa-source/qa/server-restore-existing-lifecycle534.mjs pinned-main
+          test "$(git -C pinned-main diff --name-only)" = "functions/src/index.ts"
+          git -C pinned-main diff --stat
+      - name: TypeScript compile only (no deployment)
+        working-directory: pinned-main/functions
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/tsc --noEmit

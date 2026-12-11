@@ -48,3 +48,33 @@ test('pending fence rejects different operation, target and epoch with no extra 
   assert.deepEqual(f.stats().gate.pending,{operationId:'op1',target:'public',epoch:5,expectedEpoch:4});
   assert.equal(ticket.epoch,5);
 });
+
+test('lost settle response after journal retirement replays durable exact ACK with zero extra writes',async()=>{
+  let calls=0,retired=false;
+  const f=fixture({verifySettlementProof:async(t,p)=>{calls++;if(retired)throw Error('FENCE_ACK_UNKNOWN');return p;}});
+  const ticket=await f.rpc.beginPublication(request);
+  const ack=await f.rpc.settlePublication(ticket,proof(ticket));
+  retired=true;
+  assert.deepEqual(await f.rpc.settlePublication(ticket,proof(ticket)),ack);
+  assert.equal(calls,1);
+  assert.equal(f.stats().writes,2);
+  for(const altered of [{...ticket,target:'private'},{...ticket,operationId:'op2'},{...ticket,expectedEpoch:5,epoch:6}]){
+    await assert.rejects(f.rpc.settlePublication(altered,proof(altered)),/FENCE_STALE_TICKET/);
+  }
+  await assert.rejects(f.rpc.settlePublication(ticket,{...proof(ticket),outcome:'definitively-unsent'}),/FENCE_STALE_TICKET/);
+  assert.equal(calls,1);assert.equal(f.stats().writes,2);
+});
+test('pending ticket with retired or unavailable evidence cannot create ACK',async()=>{
+  let calls=0;
+  const f=fixture({verifySettlementProof:async()=>{calls++;throw Error('FENCE_ACK_UNKNOWN')}});
+  const ticket=await f.rpc.beginPublication(request);
+  await assert.rejects(f.rpc.settlePublication(ticket,proof(ticket)),/FENCE_ACK_UNKNOWN/);
+  assert.equal(calls,1);assert.equal(f.stats().writes,1);assert.equal(f.stats().gate.pending.operationId,'op1');assert.equal(f.stats().gate.lastPublication,undefined);
+});
+test('durable ACK replay still requires current admission and writer authority',async()=>{
+  let allowed=true;
+  const f=fixture({admission:async()=>allowed});const t=await f.rpc.beginPublication(request);await f.rpc.settlePublication(t,proof(t));
+  allowed=false;await assert.rejects(f.rpc.settlePublication(t,proof(t)),/FENCE_UNAVAILABLE/);
+  allowed=true;f.stats().gate.allWritersVerified=false;await assert.rejects(f.rpc.settlePublication(t,proof(t)),/FENCE_UNAVAILABLE/);
+  assert.equal(f.stats().writes,2);
+});

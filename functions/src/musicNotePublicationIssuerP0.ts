@@ -27,11 +27,29 @@ export function createMusicNotePublicationIssuerP0(o:Options) {
     const p=b.proof;
     if(b.action==='settle'&&(!row(p)||t.epoch!==expectedEpoch+1||p.uid!==uid||p.sourceId!==sourceId||p.operationId!==operationId||p.epoch!==t.epoch||p.target!==t.target||!['committed','definitively-unsent'].includes(p.outcome)))return fail('FENCE_ACK_UNKNOWN');
     if(!await o.admission(uid,sourceId))return fail('FENCE_UNAVAILABLE');
+    const ref=o.db.collection('_musicNoteSongFences').doc(sourceId);
+    const validGate=(g:Row|undefined):g is Row=>!!g&&g.uid===uid&&g.sourceId===sourceId&&g.allWritersVerified===true&&epoch(g.epoch)&&target(g.visibility);
+    const exactReceipt=(g:Row)=>{
+      const last=g.lastPublication;
+      return last?.operationId===operationId&&last.target===t.target&&last.expectedEpoch===expectedEpoch&&last.ack?.uid===uid&&last.ack.sourceId===sourceId&&last.ack.operationId===operationId&&last.ack.epoch===expectedEpoch+1&&['committed','definitively-unsent'].includes(last.ack.outcome);
+    };
+    const pendingMatches=(g:Row)=>!!g.pending&&g.epoch===t.epoch&&g.pending.epoch===t.epoch&&g.pending.operationId===operationId&&g.pending.target===t.target&&g.pending.expectedEpoch===expectedEpoch;
     // The signed Worker request is not itself a durable D1/R2 completion proof.
     // A separate trusted server-side verifier must certify exact primary+projection state.
     // Never accept client/Worker supplied JSON as its own evidence.
     if(b.action==='settle'){
       if(typeof o.verifySettlementProof!=='function')return fail('FENCE_UNAVAILABLE');
+      // A lost HTTP response can outlive the remote journal. Replay only an
+      // already committed, exact, authenticated receipt from the authority.
+      // Never synthesize an ACK or bypass the verifier for a pending ticket.
+      const replay=await o.db.runTransaction(async tx=>{
+        const g=(await tx.get(ref)).data();
+        if(!validGate(g))return fail('FENCE_UNAVAILABLE');
+        if(exactReceipt(g)&&g.epoch>=t.epoch&&g.lastPublication.ack.outcome===p.outcome)return g.lastPublication.ack;
+        if(!pendingMatches(g))return fail('FENCE_STALE_TICKET');
+        return null;
+      });
+      if(replay)return replay;
       const verified=await o.verifySettlementProof(t,p);
       if(!row(verified)||verified.uid!==uid||verified.sourceId!==sourceId||
          verified.operationId!==operationId||verified.epoch!==t.epoch||
@@ -39,13 +57,12 @@ export function createMusicNotePublicationIssuerP0(o:Options) {
          (p.outcome==='definitively-unsent'&&verified.authoritativeNonMutation!==true))
         return fail('FENCE_ACK_UNKNOWN');
     }
-    const ref=o.db.collection('_musicNoteSongFences').doc(sourceId);
     return o.db.runTransaction(async tx=>{
       const g=(await tx.get(ref)).data();
-      if(!g||g.uid!==uid||g.sourceId!==sourceId||g.allWritersVerified!==true||!epoch(g.epoch)||!target(g.visibility))return fail('FENCE_UNAVAILABLE');
+      if(!validGate(g))return fail('FENCE_UNAVAILABLE');
       if(b.action==='epoch'){if(g.pending)return fail('FENCE_PUBLICATION_PENDING');return {uid,sourceId,epoch:g.epoch};}
       const last=g.lastPublication;
-      const exactLast=last?.operationId===operationId&&last.target===t.target&&last.expectedEpoch===expectedEpoch&&last.ack?.uid===uid&&last.ack.sourceId===sourceId&&last.ack.operationId===operationId&&last.ack.epoch===expectedEpoch+1&&['committed','definitively-unsent'].includes(last.ack.outcome);
+      const exactLast=exactReceipt(g);
       if(b.action==='begin'){
         if(g.pending){
           // A committed reservation may lose its HTTP response. Replay only the
@@ -63,8 +80,8 @@ export function createMusicNotePublicationIssuerP0(o:Options) {
         tx.set(ref,{...g,epoch:next,pending:{operationId,target:t.target,epoch:next,expectedEpoch}});
         return {uid,sourceId,operationId,target:t.target,epoch:next,expectedEpoch};
       }
-      if(exactLast&&last.ack.outcome===p.outcome)return last.ack;
-      if(!g.pending||g.epoch!==t.epoch||g.pending.epoch!==t.epoch||g.pending.operationId!==operationId||g.pending.target!==t.target||g.pending.expectedEpoch!==expectedEpoch)return fail('FENCE_STALE_TICKET');
+      if(exactLast&&g.epoch>=t.epoch&&last.ack.outcome===p.outcome)return last.ack;
+      if(!pendingMatches(g))return fail('FENCE_STALE_TICKET');
       const ack={uid,sourceId,operationId,epoch:t.epoch,outcome:p.outcome};
       tx.set(ref,{...g,pending:null,visibility:p.outcome==='committed'?t.target:g.visibility,lastPublication:{operationId,target:t.target,expectedEpoch,ack}});
       return ack;

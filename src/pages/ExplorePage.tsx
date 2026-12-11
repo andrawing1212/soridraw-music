@@ -4000,7 +4000,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       if(readPendingExploreFollowIntents380(viewerUid377)
           .some(row=>row.targetUid===signal377.targetUid)||
          shouldIgnoreExploreFollowSignal685(
-           viewerUid377,signal377.targetUid,signal377.at))return;
+           viewerUid377,signal377.targetUid,signal377.at,Date.now(),signal377))return;
       // Retained actor RTDB snapshots must never replace a newer self
       // authenticated count after page navigation, reload or modal reopen.
       const ownRequest662=ownCountRequest662Ref.current;
@@ -4028,7 +4028,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       // A newer signed/validated RTDB relation beats this device's earlier
       // local receipt and must also survive its next profile revisit.
       rememberExploreFollowLocalChoice685(viewerUid377,
-        signal377.targetUid,signal377.following,true);
+        signal377.targetUid,signal377.following,true,Date.now(),
+        signal377.targetFollowerCount,{at:signal377.at,version:signal377.version});
       // A post-commit signal is newer than an unchanged local list. In 1:N
       // cases the old membership/target ±1 calculation is not canonical.
       const resolvedSignalActorFollowing379 = signal377.actorFollowingCount;

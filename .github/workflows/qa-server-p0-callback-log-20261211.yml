@@ -1,13 +1,10 @@
-name: P0 exact immutable 448 retry claim regression
+name: P0 isolated curated count projection candidate
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
     paths: ['.github/workflows/qa-server-p0-callback-log-20261211.yml']
 permissions:
   contents: read
-concurrency:
-  group: soridraw-release-controller
-  cancel-in-progress: false
 jobs:
   focused:
     runs-on: ubuntu-24.04
@@ -16,34 +13,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
-          path: qa-source
-          persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
-          path: archived
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Exact immutable coordinator and archived receiver regression with mocked I/O
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Exact source pins and no-cloud count projection fixture
         run: |
           set -eu
-          test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-retry-claim-conflict.mjs)" = "25239bbe905bd06452aa31b6d3753cd91d25875d"
-          test "$(git -C archived rev-parse HEAD)" = 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
-          test "$(git -C archived rev-parse HEAD:server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
-          node --check qa-source/qa/verify-server-448-retry-claim-conflict.mjs
-          umask 077
-          set +e
-          node --experimental-strip-types qa-source/qa/verify-server-448-retry-claim-conflict.mjs archived >"$RUNNER_TEMP/retry-qa.log" 2>"$RUNNER_TEMP/retry-qa.err"
-          result=$?
-          set -e
-          grep -E '^(SAME_CLAIM_RETRY_RECOVERS_PASS|CHANGED_PROJECTION_RETRY_IDENTITY_CONFLICT_REPRODUCED|EMPTY_PROJECTION_RETRY_ORPHAN_PENDING_REPRODUCED|SCOPE:)' "$RUNNER_TEMP/retry-qa.log" || true
-          if [ "$result" -ne 0 ]; then
-            node --input-type=module -e 'import fs from "node:fs"; const s=fs.readFileSync(process.env.RUNNER_TEMP+"/retry-qa.err","utf8"); console.log("REGRESSION_HOLD",JSON.stringify({assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),injected:s.includes("INJECTED_SIGNAL_FAILURE"),identity:s.includes("416_PUBLIC_RELEASE_IDENTITY_CONFLICT"),prior:s.includes("416_PUBLIC_PRIOR_RELEASE_PENDING"),missingModule:s.includes("ERR_MODULE_NOT_FOUND"),stage:["AUTH_HOLD","IMMUTABLE_READ_HOLD","EXACT_FUNCTION_HOLD","FUNCTION_BOUNDARY_HOLD"].filter(x=>s.includes(x)),sourceLines:[...s.matchAll(/verify-server-448-retry-claim-conflict\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,6),status:s.match(/\b(401|403|404)\b/)?.[0]??null}))'
-          fi
-          rm -f "$RUNNER_TEMP/retry-qa.log" "$RUNNER_TEMP/retry-qa.err"
-          exit "$result"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:qa/server-curated-like-count-466.mjs)" = a6398a24b857f1bf1b891d00578ec9e8627250d7
+          test "$(git rev-parse HEAD:qa/verify-server-curated-like-count-466.mjs)" = aefa7eba5c5a1f4315a55953e0744f8b6b3f0d72
+          node --check qa/server-curated-like-count-466.mjs
+          node qa/verify-server-curated-like-count-466.mjs

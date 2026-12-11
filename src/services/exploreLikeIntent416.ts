@@ -44,6 +44,9 @@ const localIntentByUid416 = new Map<string, Record<string, LocalIntent416>>();
 // outrank canonical personal membership or block app410 retained repair.
 const reloadRestoredTrackIdsByUid416 = new Map<string, Set<string>>();
 const seenByUid416 = new Map<string, number>();
+// One active subscription per UID in the service. Capacity/retention pruning
+// can occur outside the RTDB callback too (exact clear or local expiry).
+const evictionByUid416 = new Map<string, (trackId: string, row: LocalIntent416) => void>();
 const storeKey416 = (prefix: string, uid: string) => `${prefix}:${uid}`;
 const readText416 = (key: string): string => {
   try { return typeof window === 'undefined' ? '' : window.localStorage.getItem(key) || ''; }
@@ -123,9 +126,18 @@ const saveLocal416 = (uid: string, entries: Record<string, LocalIntent416>): voi
     .sort((a, b) => a[1].version - b[1].version)
     .slice(-INTENT_MAX_416);
   const bounded = Object.fromEntries(fresh) as Record<string, LocalIntent416>;
+  // Explicit terminal deletions are not in entries; only the actual rows
+  // pruned here need an eviction notification. Reload-quarantined rows never
+  // had live UI authority. Install the bounded map before any repaint.
+  const evicted = Object.entries(entries).filter(([id]) =>
+    !Object.prototype.hasOwnProperty.call(bounded, id) && !isReloadRestoredIntent416(uid, id));
   localIntentByUid416.set(uid, bounded);
   // The receiver writes only its own small LOCAL overlay, never shared RTDB.
   writeText416(storeKey416(INTENT_RELOAD_416, uid), JSON.stringify(bounded));
+  for (const [id] of Object.entries(entries)) {
+    if (!Object.prototype.hasOwnProperty.call(bounded, id)) markLiveIntent416(uid, id);
+  }
+  for (const [id, row] of evicted) evictionByUid416.get(uid)?.(id, row);
 };
 const seenVersion416 = (uid: string) => {
   const memory = seenByUid416.get(uid);
@@ -220,6 +232,12 @@ export const subscribeExploreLikeIntent416 = (
   readLocal416(uid);
   let active416 = true;
   let expiryTimer416: number | undefined;
+  const notifyEvicted416 = (id: string, row: LocalIntent416) => {
+    if (!active416 || readLocal416(uid)[id]) return;
+    onChanged(id, row.liked, { operationId: row.operationId, version: row.version,
+      at: row.at, optimisticLikeCount: row.optimisticLikeCount, status: 'expired' });
+  };
+  evictionByUid416.set(uid, notifyEvicted416);
   // One local deadline for the bounded live overlay; no network poll or
   // server retry. Expiry revokes tentative authority even on a mounted page.
   const armExpiry416 = () => {
@@ -234,11 +252,12 @@ export const subscribeExploreLikeIntent416 = (
     for (const [id, row] of expired) {
       delete entries[id];
       markLiveIntent416(uid, id);
-      onChanged(id, row.liked, { operationId: row.operationId, version: row.version,
-        at: row.at, optimisticLikeCount: row.optimisticLikeCount, status: 'expired' });
     }
-    if (expired.length) saveLocal416(uid, entries);
-    const remaining = live.filter(([id]) => !!entries[id]);
+    if (expired.length) {
+      saveLocal416(uid, entries);
+      for (const [id, row] of expired) notifyEvicted416(id, row);
+    }
+    const remaining = Object.entries(readLocal416(uid)).filter(([id]) => !isReloadRestoredIntent416(uid, id));
     if (remaining.length) expiryTimer416 = window.setTimeout(armExpiry416,
       Math.max(1, Math.min(...remaining.map(([, row]) => row.at + INTENT_TTL_MS_416 + 1)) - now));
   };
@@ -320,16 +339,21 @@ export const subscribeExploreLikeIntent416 = (
     // Durable overlay FIRST, watermark SECOND, UI notification LAST.
     lastSeen416 = version;
     setSeenVersion416(uid, version);
-    changed.forEach(({ trackId, liked, optimisticLikeCount, operationId, version, at, status }) =>
-      onChanged(trackId, liked, {
-        operationId, optimisticLikeCount, version, at, status,
-      }));
+    changed.forEach(({ trackId, liked, optimisticLikeCount, operationId, version, at, status }) => {
+      // A row can be admitted and then pruned in the same bounded save.
+      // Its eviction already reset the display; do not repaint that hint.
+      const retained = readLocal416(uid)[trackId];
+      if (status !== 'rejected' && (!retained || retained.operationId !== operationId)) return;
+      if (status === 'rejected' && retained && retained.operationId !== operationId) return;
+      onChanged(trackId, liked, { operationId, optimisticLikeCount, version, at, status });
+    });
     armExpiry416();
   },
   (error) => console.warn('[416] Private intent signal unavailable; accepted like path retained:', error),
   );
   return () => {
     active416 = false;
+    if (evictionByUid416.get(uid) === notifyEvicted416) evictionByUid416.delete(uid);
     if (expiryTimer416 !== undefined && typeof window !== 'undefined') window.clearTimeout(expiryTimer416);
     unsubscribe416();
   };

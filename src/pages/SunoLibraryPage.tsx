@@ -1308,10 +1308,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   useEffect(() => {
     const onFilterBack = (event: PopStateEvent) => {
       // A confirmation owns its exact return entry ahead of filter Back.
-      if (window.history.state?.soridrawPlaylistConfirmReturnToken
+      if (getClosedPlaylistConfirmTraversal() || (window.history.state?.soridrawPlaylistConfirmReturnToken
         && [playlistConfirmHistoryRef.current, playlistConfirmRetiredRef.current].some(owner =>
           owner?.url === window.location.href
-          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken)) return;
+          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken))) return;
       if (libraryFilterBackReleaseRef.current) {
         libraryFilterBackReleaseRef.current = false;
         event.stopImmediatePropagation();
@@ -1540,10 +1540,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
   useEffect(() => {
     const onSearchBack = (event: PopStateEvent) => {
-      if (window.history.state?.soridrawPlaylistConfirmReturnToken
+      if (getClosedPlaylistConfirmTraversal() || (window.history.state?.soridrawPlaylistConfirmReturnToken
         && [playlistConfirmHistoryRef.current, playlistConfirmRetiredRef.current].some(owner =>
           owner?.url === window.location.href
-          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken)) return;
+          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken))) return;
       if (librarySearchBackReleaseRef.current) {
         librarySearchBackReleaseRef.current = false;
         event.stopImmediatePropagation();
@@ -1655,10 +1655,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
 
     const handlePopState = () => {
-      if (window.history.state?.soridrawPlaylistConfirmReturnToken
+      if (getClosedPlaylistConfirmTraversal() || (window.history.state?.soridrawPlaylistConfirmReturnToken
         && [playlistConfirmHistoryRef.current, playlistConfirmRetiredRef.current].some(owner =>
           owner?.url === window.location.href
-          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken)) return;
+          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken))) return;
       setActiveMenuState(null);
       setActivePlaylistItemMenu(null);
       setBulkMenuState(null);
@@ -1853,6 +1853,25 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const playlistConfirmHistoryRef = useRef<PlaylistConfirmHistoryOwner | null>(null);
   const playlistConfirmRetiredRef = useRef<PlaylistConfirmHistoryOwner | null>(null);
   const playlistConfirmClosingRef = useRef<PlaylistConfirmPendingClose | null>(null);
+  // Keep at most the last closed physical pair, separate from a pending
+  // cancellation. Its Forward/Back must not reach background UI handlers.
+  const playlistConfirmClosedPairRef = useRef<{
+    owner: PlaylistConfirmHistoryOwner;
+    at: 'return' | 'slot';
+  } | null>(null);
+  const getClosedPlaylistConfirmTraversal = () => {
+    const pair = playlistConfirmClosedPairRef.current;
+    if (!pair || playlistConfirmHistoryRef.current || window.location.href !== pair.owner.url) return null;
+    const state = window.history.state;
+    const key = getPlaylistConfirmNavigation()?.currentEntry?.key;
+    const matchesKey = (expected?: string) => !expected || !key || expected === key;
+    if (pair.at === 'return' && matchesKey(pair.owner.slotEntryKey)
+        && (state?.soridrawPlaylistConfirmToken === pair.owner.token
+          || state?.soridrawPlaylistConfirmDormantToken === pair.owner.token)) return 'slot' as const;
+    if (pair.at === 'slot' && matchesKey(pair.owner.returnEntryKey)
+        && state?.soridrawPlaylistConfirmReturnToken === pair.owner.returnToken) return 'return' as const;
+    return null;
+  };
   const [bulkShareModalOpen, setBulkShareModalOpen] = useState(false);
   const [libraryShareBusy, setLibraryShareBusy] = useState(false);
   const libraryShareBusyRef = useRef(false);
@@ -5051,10 +5070,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
 
     const handlePopState = () => {
-      if (window.history.state?.soridrawPlaylistConfirmReturnToken
+      if (getClosedPlaylistConfirmTraversal() || (window.history.state?.soridrawPlaylistConfirmReturnToken
         && [playlistConfirmHistoryRef.current, playlistConfirmRetiredRef.current].some(owner =>
           owner?.url === window.location.href
-          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken)) return;
+          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken))) return;
       if (modalHistoryPushedRef.current) return; // Back dismisses the top popup, not selection.
       clearMultiSelect();
       multiSelectHistoryPushedRef.current = false;
@@ -6522,13 +6541,20 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   useEffect(() => {
     const onReturn = (event: PopStateEvent) => {
       if (playlistConfirmHistoryRef.current) return;
+      const closedDestination = getClosedPlaylistConfirmTraversal();
+      if (closedDestination && playlistConfirmClosedPairRef.current) {
+        event.stopImmediatePropagation();
+        playlistConfirmClosedPairRef.current.at = closedDestination;
+        return;
+      }
+      // Do not consume a real route or a later unrelated return to this URL.
+      playlistConfirmClosedPairRef.current = null;
       const retired = playlistConfirmRetiredRef.current;
       const state = window.history.state;
       if (!retired || retired.url !== window.location.href
           || state?.soridrawPlaylistConfirmReturnToken !== retired.returnToken) return;
       event.stopImmediatePropagation();
-      const { soridrawPlaylistConfirmReturnToken: _retired, ...rest } = state;
-      try { window.history.replaceState(rest, '', window.location.href); } catch {}
+      playlistConfirmClosedPairRef.current = { owner: retired, at: 'return' };
       playlistConfirmRetiredRef.current = null;
     };
     window.addEventListener('popstate', onReturn, true);
@@ -6542,9 +6568,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     const state = window.history.state && typeof window.history.state === 'object'
       ? window.history.state : {};
     const retired = playlistConfirmRetiredRef.current;
-    const reusable = retired && retired.url === url
-      && (state.soridrawPlaylistConfirmDormantToken === retired.token
-        || state.soridrawPlaylistConfirmToken === retired.token) ? retired : null;
+    const closed = playlistConfirmClosedPairRef.current;
+    const closedSlot = closed?.at === 'slot' ? closed.owner : null;
+    const reusable = [retired, closedSlot].find(owner => owner?.url === url
+      && (state.soridrawPlaylistConfirmDormantToken === owner.token
+        || state.soridrawPlaylistConfirmToken === owner.token)
+      && (!owner.slotEntryKey || !getPlaylistConfirmNavigation()?.currentEntry?.key
+        || owner.slotEntryKey === getPlaylistConfirmNavigation()?.currentEntry?.key)) ?? null;
     // Effect replay of the SAME action keeps its identity. A different action
     // gets a fresh token even when it occupies the same physical slot.
     const token = reusable?.action === action ? reusable.token
@@ -6577,6 +6607,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       playlistConfirmHistoryRef.current = { token, returnToken, url, action, returnEntryKey,
         slotEntryKey: navigation?.currentEntry?.key };
       playlistConfirmRetiredRef.current = null;
+      playlistConfirmClosedPairRef.current = null;
       armed = true;
     };
     try {
@@ -6612,7 +6643,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         const pending = playlistConfirmClosingRef.current;
         if (pending?.owner.token === token
             && navigation?.currentEntry?.key === pending.owner.returnEntryKey) {
-          removeReturnMarker(returnToken);
+          // Preserve both markers for a subsequent Forward to this closed
+          // slot. The pair is not a live confirmation and cannot delete.
+          playlistConfirmClosedPairRef.current = { owner: pending.owner, at: 'return' };
           playlistConfirmHistoryRef.current = null;
           playlistConfirmRetiredRef.current = null;
           armed = false;
@@ -6642,7 +6675,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           }
           return;
         }
-        removeReturnMarker(returnToken);
+        const owner = playlistConfirmHistoryRef.current;
+        if (owner) playlistConfirmClosedPairRef.current = { owner, at: 'return' };
         playlistConfirmHistoryRef.current = null;
         playlistConfirmRetiredRef.current = null;
         armed = false;
@@ -6713,10 +6747,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
 
     const handlePopState = () => {
-      if (window.history.state?.soridrawPlaylistConfirmReturnToken
+      if (getClosedPlaylistConfirmTraversal() || (window.history.state?.soridrawPlaylistConfirmReturnToken
         && [playlistConfirmHistoryRef.current, playlistConfirmRetiredRef.current].some(owner =>
           owner?.url === window.location.href
-          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken)) return;
+          && owner.returnToken === window.history.state?.soridrawPlaylistConfirmReturnToken))) return;
       closeModal();
     };
 

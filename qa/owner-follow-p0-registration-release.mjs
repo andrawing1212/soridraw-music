@@ -52,7 +52,7 @@ async function prepare(){
    console.log('EXACT_APP511_RESTORED_BINDINGS_PASS; existing verifier reused; inactive ON flags not inherited');
  }
  const sources=original.modules.map(m=>Buffer.from(m.content_base64,'base64').toString('utf8'));
- console.log('BOOTSTRAP_REFERENCE_CLASS',JSON.stringify({bindingSymbolInActiveModules:sources.some(s=>/\\bBOOTSTRAP_TOKEN\\b/.test(s)),bootstrapRouteLiteralInActiveModules:sources.some(s=>s.includes('__soridraw_env_bootstrap'))}));
+ console.log('BOOTSTRAP_REFERENCE_CLASS',JSON.stringify({bindingSymbolInActiveModules:sources.some(s=>/\bBOOTSTRAP_TOKEN\b/.test(s)),bootstrapRouteLiteralInActiveModules:sources.some(s=>s.includes('__soridraw_env_bootstrap'))}));
  assert.equal(original.rt.compatibility_date,plan.compatibilityDate);
  assert.deepEqual(original.rt.compatibility_flags??[],plan.compatibilityFlags);
  const schedules=await cf(script+'/schedules');

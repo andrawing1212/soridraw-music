@@ -1,4 +1,4 @@
-name: LEAD2 exact residual writer and settlement fence source
+name: LEAD2 existing scheduler trigger and repair execution boundary
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect unexamined 191 count writer and existing scheduler repair entry
+      - name: Read actual cron metadata and existing alarm serialization
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -18,21 +18,20 @@ jobs:
           import {createHash} from 'node:crypto';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
-          const r=await fetch(root+'workers/soridraw-explore-preview/versions/f9d0076b-e3b6-4743-b06f-a6ac4aa4f473?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
-          if(!r.ok)throw Error('READ_HOLD_'+r.status);
-          const s=Buffer.from((await r.json()).result?.modules?.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64').toString('utf8');
+          async function get(p){const r=await fetch(root+p,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
+          for(const [n,id] of [['soridraw-explore-preview','f9d0076b-e3b6-4743-b06f-a6ac4aa4f473'],['soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32']]){
+            const a=(await get('scripts/'+n+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);
+            if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');
+            const q=await get('scripts/'+n+'/schedules');const schedules=Array.isArray(q)?q:q?.schedules;
+            if(!Array.isArray(schedules))throw Error('CRON_SCHEMA_HOLD');
+            console.log('CRON_CLASS',n,JSON.stringify({count:schedules.length,everyMinute:schedules.some(x=>x.cron==='* * * * *'),expressions:schedules.map(x=>typeof x.cron==='string'&&/^[0-9* ,/\-]+$/.test(x.cron)?x.cron:'OTHER')}));
+          }
+          const v=await get('workers/soridraw-explore-preview/versions/f9d0076b-e3b6-4743-b06f-a6ac4aa4f473?include=modules');
+          const s=Buffer.from(v?.modules?.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64').toString('utf8');
           if(createHash('sha256').update(s).digest('hex')!=='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4')throw Error('SOURCE_DRIFT');
           const l=s.split('\n');
-          const safe=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,700);
-          const selected=new Set();
-          for(const name of ['repairSharedPublicLikeCounts191','patchSharedPublicLikeProfile191','patchSharedProfileLikeCounts191','readPublicLikeReleaseState416','releaseDueCommonPublicLikeWindow448']){
-            const i=l.findIndex(x=>x.startsWith('async function '+name+'('));
-            if(i<0){console.log('FUNC_MISSING',name);continue}
-            const e=l.findIndex((x,k)=>k>i&&x==='}');if(e<0||e-i>300)throw Error('SOURCE_BOUND_HOLD');
-            if(name==='releaseDueCommonPublicLikeWindow448') {for(let k=i;k<=e;k++)if(/applyPublicLikeCountPlan448|materializePublicLikeProjection416|NO_CHANGE|savePublicLikeCheckpoint416/.test(l[k]))for(let j=k-2;j<=k+4;j++)selected.add(j)}
-            else for(let k=i+(name==='repairSharedPublicLikeCounts191'?24:0);k<=e;k++)selected.add(k);
-          }
-          for(let i=0;i<l.length;i++)if(/(?:repairSharedPublicLikeCounts191\(|PUBLIC_LIKE_PROFILE_KEY_191|blockConcurrencyWhile\(|(?:repair|profile)[^"']{0,40}191["'])/.test(l[i])&&!/function repairSharedPublicLikeCounts191|__name\(/.test(l[i]))for(let k=Math.max(0,i-3);k<=Math.min(l.length-1,i+4);k++)selected.add(k);
-          for(const i of [...selected].sort((a,b)=>a-b))console.log('FENCE_SRC',i+1,safe(l[i]));
-          console.log('READ_ONLY_COMPLETE; no runtime or storage operations');
+          const safe=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,500);
+          for(const [a,b] of [[35597,35649],[36820,36860]])for(let i=a-1;i<b;i++)console.log('EXEC_BOUNDARY',i+1,safe(l[i]));
+          for(let i=0;i<l.length;i++)if(/class ExploreLikeBatchScheduler103|async fetch\(request\)|async alarm\(\)|COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448\s*=/.test(l[i])&&i>34000&&i<35700)console.log('SCHEDULER_ANCHOR',i+1,safe(l[i]));
+          console.log('READ_ONLY_COMPLETE; no queue export, runtime or data operation');
           JS

@@ -1,4 +1,4 @@
-name: LEAD2 preview retirement dependency inventory read only
+name: LEAD2 exact production entry and follow wrapper recovery
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Classify active production and preview binding dependencies without exporting values
+      - name: Check two reconstructed existing Git sources against active module digests
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -19,21 +19,10 @@ jobs:
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
           async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
-          const targets=[{name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',count:32},{name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',count:45}];
-          const classify=s=>typeof s!=='string'||!s?'UNSPECIFIED':/soridraw-explore-preview|preview\.soridraw\.com/i.test(s)?'PREVIEW':/soridraw-explore-api|(^|\.)soridraw\.com/i.test(s)?'PRODUCTION':/soridraw-explore-test|test\.soridraw\.com/i.test(s)?'TEST':/cloudfunctions\.net|run\.app/i.test(s)?'FIREBASE_OR_RUN':'OTHER';
-          const rows=[];
-          for(const t of targets){
-           async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(v=>Number(v.percentage)>0);if(a?.length!==1||a[0].version_id!==t.id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT_HOLD')}
-           await active();
-           const v=await get('scripts/'+t.name+'/versions/'+t.id),bs=v?.resources?.bindings||[];
-           if(bs.length!==t.count)throw Error('BINDING_COUNT_HOLD');
-           const pick=(b)=>{const name=b.name,type=b.type;if(type==='durable_object_namespace')return {name,type,target:classify(b.script_name),localOrUnspecified:!b.script_name,schedulerClass:b.class_name==='ExploreLikeBatchScheduler103',classPresent:!!b.class_name};if(type==='service')return {name,type,target:classify(b.service||b.service_name),namedEntrypoint:!!b.entrypoint};if(type==='plain_text'&&/ENDPOINT|BASE|HOST|URL|ORIGIN/.test(name)){let value=String(b.text??b.value??'');let host='';try{host=new URL(value).hostname}catch{};return {name,type,target:classify(host),candidateFunction:/416Candidate|431Candidate/i.test(value),previewFunctionName:/Candidate/i.test(value),urlPresent:!!host};}return {name,type,target:type==='secret_text'?'OPAQUE':undefined}};
-           const selected=bs.filter(b=>['service','durable_object_namespace'].includes(b.type)||/ENDPOINT|BASE|HOST|URL|ORIGIN/.test(b.name||'')).map(pick);
-           rows.push({t,bs,selected});await active();
-           console.log('DEPENDENCY_METADATA',JSON.stringify({worker:t.name,version:t.id,bindingCount:bs.length,selected}));
-          }
-          const p=rows[0].bs,h=rows[1].bs;
-          const shared=['DB','PROFILE_MEDIA','RATE_DB'].map(name=>{const a=p.find(x=>x.name===name),b=h.find(x=>x.name===name);const id=x=>x?.id||x?.database_id||x?.bucket_name||x?.bucket||null;return {name,typeMatch:!!a&&!!b&&a.type===b.type,identityComparable:!!id(a)&&!!id(b),sameIdentity:!!id(a)&&id(a)===id(b)}});
-          console.log('SHARED_RESOURCE_IDENTITY',JSON.stringify(shared));
-          console.log('READ_ONLY_COMPLETE; metadata and classified targets only; no raw endpoints, namespace IDs, secret values, user records or writes');
+          const name='soridraw-explore-api',id='aa4468a9-c7e2-42bd-b557-c7864f71ad62';
+          const expected={'entry.mjs':'77a115467f34a80dfbe8b11aa9f186d561dddc7796035d4add96b9293f2749b1','production-follow-797.mjs':'8c30881bad3f7cab96eca95a5d907041b5e33df3a3b30e025a762b8a63f9c160'};
+          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
+          await active();const v=await get('workers/'+name+'/versions/'+id+'?include=modules'),mods=v?.modules||[];if(mods.length!==15)throw Error('MODULE_COUNT_HOLD');
+          for(const [n,h] of Object.entries(expected)){const m=mods.filter(x=>x.name===n);if(m.length!==1||typeof m[0].content_base64!=='string')throw Error('MODULE_IDENTITY_HOLD');const sha=createHash('sha256').update(Buffer.from(m[0].content_base64,'base64')).digest('hex');if(sha!==h)throw Error('MODULE_DIGEST_HOLD_'+n);console.log('EXACT_PRODUCTION_MODULE_RECOVERY_PASS',JSON.stringify({module:n,sha256:sha,version:id}));}
+          await active();console.log('READ_ONLY_COMPLETE; 2 exact module digests, active before/after 100%; no raw live source export, business requests or writes');
           JS

@@ -1,4 +1,4 @@
-name: LEAD2 canonical like authority and profile writer trace
+name: LEAD2 profile competing writer source isolation
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,57 +10,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check exact three public tracks and immutable active scheduler writers
+      - name: Inspect only prior unexamined profile writer functions
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           import {createHash} from 'node:crypto';
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
-          async function call(p,body){const r=await fetch(root+p,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json()}
-          const prod='soridraw-explore-api',pid='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32',shared='soridraw-explore-preview',sid='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
-          async function active(n,id){const a=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT')}
-          await active(prod,pid);await active(shared,sid);
-          const pm=(await call('workers/scripts/'+prod+'/versions/'+pid))?.result?.resources?.bindings||[];
-          const sm=(await call('workers/scripts/'+shared+'/versions/'+sid))?.result?.resources?.bindings||[];
-          const resource=(a,n)=>a.find(x=>x.name===n);
-          const dbid=b=>b?.id||b?.database_id, bucketid=b=>b?.bucket_name||b?.bucket;
-          const db=dbid(resource(pm,'DB')),bucket=bucketid(resource(pm,'PROFILE_MEDIA'));
-          const sameDb=!!db&&db===dbid(resource(sm,'DB')),sameBucket=!!bucket&&bucket===bucketid(resource(sm,'PROFILE_MEDIA'));
-          console.log('SHARED_AUTHORITY',JSON.stringify({sameDb,sameBucket}));
-          if(!sameDb||!sameBucket||!/^[a-f0-9-]{36}$/.test(db)||!/^[a-z0-9-]{3,63}$/.test(bucket))throw Error('AUTHORITY_HOLD');
-          const owner='rcZ2GZrBndOZzT8C635eiNBjYIJ2',titles=['지금 너로, 충분해','저 하늘 닿을때까지','창문을 조금 열고(테스트)'];
-          const p=await call('r2/buckets/'+bucket+'/objects/'+encodeURIComponent('internal/explore/shared-profile-v113/'+encodeURIComponent(owner)+'.json'));
-          const items=p?.body?.data?.items;
-          if(p?.body?.data?.profile?.uid!==owner||!Array.isArray(items)||items.length>100)throw Error('PROFILE_SCHEMA_HOLD');
-          const norm=s=>String(s??'').normalize('NFC').replace(/\s+/g,'').trim(),ident=x=>String(x?.id||x?.trackId||'').trim();
-          const tracks=titles.map(t=>items.filter(x=>norm(x?.title??x?.name)===norm(t)));
-          if(tracks.some(x=>x.length!==1)||new Set(tracks.map(x=>ident(x[0]))).size!==3)throw Error('IDENTITY_HOLD');
-          const ids=tracks.map(x=>ident(x[0]));if(ids.some(x=>!x||x.length>512))throw Error('TRACK_HOLD');
-          const sql="SELECT t.id,t.owner_uid,t.is_public,t.status,COALESCE(s.like_count,0) AS published_count,s.updated_at AS stats_at FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id IN (?,?,?)";
-          const q=(await call('d1/database/'+db+'/query',{sql,params:ids}))?.result?.[0];
-          if(!q?.success||q?.results?.length!==3||Number(q?.meta?.rows_written)!==0)throw Error('D1_RESULT_HOLD');
-          const prior=[2,2,1];const out=ids.map((id,i)=>{const x=q.results.find(y=>y.id===id);const c=tracks[i][0];const count=x?.published_count;return {slot:[1,3,6][i],ownerMatches:x?.owner_uid===owner,public:x?.is_public===1&&x?.status==='published',published:count,profile:c.likeCount??c.stats?.likeCount??null,priorCard:prior[i],priorCardMatches:count===prior[i],profileMatches:count===(c.likeCount??c.stats?.likeCount),statsAt:Number(x?.stats_at||0)}});
-          console.log('CANONICAL_COUNT_CLASS',JSON.stringify({rows:out,reads:q.meta.rows_read,writes:q.meta.rows_written,profileUpdatedAt:Number(p.updatedAt||0),profileRevision:Number(p.revision||0)}));
-          const [sv,pv]=await Promise.all([call('workers/workers/'+shared+'/versions/'+sid+'?include=modules'),call('workers/workers/'+prod+'/versions/'+pid+'?include=modules')]);
-          const safe=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,420);
-          for(const [label,ver] of [['SHARED',sv],['PROD',pv]]){
-            const modules=ver?.result?.modules;if(!Array.isArray(modules))throw Error('MODULES_HOLD');
-            for(const m of modules){
-              const s=Buffer.from(m.content_base64||'','base64').toString('utf8');if(!s||!(/patchExactPublicProfiles416|shared-profile-v113|materializePublicLikeProjection416/.test(s)))continue;
-              if(!/\.m?js$/.test(m.name))continue;
-              const lines=s.split('\n');
-              console.log('WRITER_MODULE',label,m.name,createHash('sha256').update(s).digest('hex'));
-              const indexes=new Set();
-              const re=/function (?:patchExactPublicProfiles416|materializePublicLikeProjection416|releaseDueCommonPublicLikeWindow448|(?:write|sync|patch|update|rebuild|refresh|merge|materialize|read)[\w]*(?:Profile|profile)[\w]*(?:113|358|416|354|020|191|112|115))\s*\(|shared-profile-v113|await patchExactPublicProfiles416|await materializePublicLikeProjection416|status:\s*["']NO_CHANGE["']/;
-              for(let i=0;i<lines.length;i++)if(re.test(lines[i]))indexes.add(i);
-              let n=0;for(const i of indexes){if(n++>=70)break;console.log('WRITER_ANCHOR',label,m.name,i+1,safe(lines[i]));}
-              for(const fname of ['patchExactPublicProfiles416','materializePublicLikeProjection416']){
-                const i=lines.findIndex(l=>new RegExp('function '+fname+'\\s*\\(').test(l));if(i>=0)for(let k=i;k<Math.min(i+48,lines.length);k++)console.log('WRITER_BODY',label,m.name,k+1,safe(lines[k]));
-              }
-            }
+          async function get(p){const r=await fetch(root+p,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
+          const n='soridraw-explore-preview',id='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
+          const a=(await get('scripts/'+n+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);
+          if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');
+          const v=await get('workers/'+n+'/versions/'+id+'?include=modules');
+          const s=Buffer.from(v?.modules?.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64').toString('utf8');
+          if(createHash('sha256').update(s).digest('hex')!=='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4')throw Error('SOURCE_DRIFT');
+          const l=s.split('\n');
+          const names=['writeExploreSharedProfile060','mirrorExploreLocalProfile060','primeExploreLocalProfile060','seedSharedProfileFromPreviewLocal060','readMaterializedSharedProfile060','patchExploreVisibleProfiles056','patchExploreProfileR2Counters020','patchExploreProfileR2Like020','patchExploreProfileR2Mutation019','refreshPublicProfileFirstViewProfile','rebuildExploreProfileR2Bounded020','patchExploreSharedProfilePublication091','patchExploreProfileR2Publication043'];
+          const safe=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,700);
+          for(const name of names){
+            const i=l.findIndex(x=>x.startsWith('async function '+name+'(')||x.startsWith('function '+name+'('));
+            if(i<0){console.log('FUNC_MISSING',name);continue}
+            let end=l.findIndex((x,k)=>k>i&&x==='}');if(end<0||end-i>170){console.log('FUNC_BOUND_HOLD',name);continue}
+            for(let k=i;k<=end;k++)console.log('PROFILE_WRITER',name,k+1,safe(l[k]));
           }
-          await active(prod,pid);await active(shared,sid);
-          console.log('READ_ONLY_COMPLETE; exact 3 IDs via one profile GET and one indexed SELECT, immutable sources only; no writes or raw records');
+          for(let i=0;i<l.length;i++)if(/\b(?:writeExploreSharedProfile060|mirrorExploreLocalProfile060|patchExploreSharedProfilePublication091)\(/.test(l[i])&&!/function |__name\(/.test(l[i]))console.log('WRITER_CALLSITE',i+1,safe(l[i]));
+          console.log('READ_ONLY_COMPLETE; pinned shared module source, no runtime or data request');
           JS

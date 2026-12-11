@@ -101,7 +101,7 @@ same(post.length,1);
 await advance(30000);same(post.length,2);same(membership(A),false);same(A.helper.readExploreLikeIntent416('u','x'),undefined);
 assert.ok(!A.api.getExploreKnownLikeCandidateIds127('u').includes('x'));
 await click(A,'y',true,0);await click(A,'y',false,1);
-same(membership(B,'y'),false);await advance(30000);same(post.length,2,'net zero makes no canonical post');same(B.helper.readExploreLikeIntent416('u','y'),undefined);
+same(membership(B,'y'),false);await advance(30001);same(post.length,2,'net zero makes no canonical post');same(B.helper.readExploreLikeIntent416('u','y'),undefined);
 await click(A,'y',true,0);await click(B,'y',false,1);
 same(A.api.getPendingExploreLikeMutationCount('u'),0,'ordered older unsent local op retired');
 same(membership(A,'y'),false);

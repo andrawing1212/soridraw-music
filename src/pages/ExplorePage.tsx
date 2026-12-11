@@ -2329,12 +2329,16 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     let deferredManifest: (() => void) | null = null;
     let newestManifestVersion = 0;
     const manifestTimers = new Set<number>();
+    // Preserve a conservative timestamp floor when bounded track history is lost.
+    // Older obsolete responses cannot prove that an evicted row is still unseen.
+    let evictedTrackAtFloor192 = 0;
     const rememberAt = (map: Map<string, number>, id: string, at: number) => {
       map.delete(id);
       map.set(id, at);
       while (map.size > 1024) {
         const oldest = map.keys().next().value;
         if (oldest === undefined) break;
+        evictedTrackAtFloor192 = Math.max(evictedTrackAtFloor192, map.get(oldest) || 0);
         map.delete(oldest);
       }
     };
@@ -2523,9 +2527,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
               if (!withinSessionRetention()) return;
               // A newer manifest cancels old starts/retries, not a successful
               // exact response already in flight. Recover only unseen rows;
-              // do not restart a known track's exhausted retry budget.
+              // do not restart exhausted retries, even after watermark eviction.
               const rows = stillCurrent() ? manifestRows : manifestRows.filter(row =>
-                row.at > (latestTrackAt.get(row.trackId) || 0));
+                row.at > Math.max(evictedTrackAtFloor192, latestTrackAt.get(row.trackId) || 0));
               if (queueRelevantRows192(rows)) scheduleRefresh192(0);
             })
             .catch((reason) => {

@@ -1,21 +1,12 @@
-name: Validate 076 publication hotfix
-
+name: Verify Explore 377 shared receipt convergence
 on:
   push:
-    branches:
-      - work/publication-state-cost-fix-076
-    paths:
-      - 'src/services/explorePublicationService.ts'
-      - 'cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs'
-      - 'cloudflare/explore-worker/release-patches.json'
-      - '.github/workflows/validate-076-publication-hotfix.yml'
-  workflow_dispatch:
-
+    branches: [qa/explore-377-shared-receipt]
+    paths: ['.github/workflows/validate-076-publication-hotfix.yml']
 permissions:
   contents: read
-
 jobs:
-  validate:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,53 +14,71 @@ jobs:
         with:
           node-version: '20'
           cache: npm
+      - name: Pin exact product source
+        run: |
+          test "$(git hash-object src/services/exploreFollowChoice685.ts)" = d101fc865ce2aed10a952c537f280ca1a66553df
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = ee2281ee60d6f35fe4349a1e2fbb57af3daf4e07
       - name: Install
         run: npm ci --no-audit --no-fund
+      - name: Shared-storage multi-tab regression (no cloud calls)
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import vm from 'node:vm';
+          import ts from 'typescript';
+          const src=fs.readFileSync('src/services/exploreFollowChoice685.ts','utf8');
+          const js=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+          const storage=new Map();
+          const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+          function tab(){
+            const exports={};
+            vm.runInNewContext(js,{exports,localStorage});
+            return exports;
+          }
+          const A=tab(), B=tab();
+          const at=1000000, version=1000010, uid='actor', target='target';
+          const event={at,version,following:false};
+          const ignore=(tab,e,now=at+100)=>tab.shouldIgnoreExploreFollowSignal685(uid,target,e.at,now,e);
+          const remember=(tab,e,now=at+100,count=1)=>tab.rememberExploreFollowLocalChoice685(uid,target,e.following,true,now,count,{at:e.at,version:e.version});
+          assert.equal(ignore(A,event),false);
+          remember(A,event,at+5);
+          assert.equal(ignore(B,event),false);
+          remember(B,event,at+10);
+          assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+100).at,at);
+          assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+100).targetFollowerCount,1);
+          assert.equal(ignore(A,{...event,version:version-1}),true);
+          assert.equal(ignore(A,{...event,following:true}),true);
+          assert.equal(ignore(A,{...event,at:at+1}),true);
+          const next={at,version:version+1,following:true};
+          assert.equal(ignore(B,next),false);
+          remember(B,next,at+20,2);
+          assert.equal(ignore(A,event),true);
+          assert.equal(ignore(A,next),false);
+          assert.equal(ignore(A,{...next,version:version+2,at:at-20}),false);
+          A.rememberExploreFollowLocalChoice685(uid,target,false,false,at+30);
+          assert.equal(ignore(B,next),true);
+          assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+100).remoteSignalVersion377,undefined);
+          A.rememberExploreFollowLocalChoice685(uid,target,false,true,at+40,1);
+          assert.equal(ignore(B,next),true);
+          assert.equal(ignore(B,{at:at+41,version:version+41,following:true}),false);
+          assert.equal(A.shouldIgnoreExploreFollowSignal685(uid,target,at+40,at+100),true);
+          assert.equal(A.shouldIgnoreExploreFollowSignal685('other',target,at,at+100,event),false);
+          const before=storage.get('soridraw_follow_choice_685:'+uid);
+          remember(A,{...event,version:0});
+          assert.equal(storage.get('soridraw_follow_choice_685:'+uid),before);
+          remember(A,{...event,at:at+70000});
+          assert.equal(storage.get('soridraw_follow_choice_685:'+uid),before);
+          assert.equal(A.readExploreFollowLocalChoice685(uid,target,at+700000),null);
+          const page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
+          assert.ok(page.includes('viewerUid377,signal377.targetUid,signal377.at,Date.now(),signal377))return;'));
+          assert.ok(page.includes('signal377.targetFollowerCount,{at:signal377.at,version:signal377.version});'));
+          assert.ok(page.includes('if(!acceptActorFollowRevision727(viewerUid377,signal377.version))return;'));
+          assert.ok(page.includes('if(readPendingExploreFollowIntents380(viewerUid377)'));
+          assert.ok(page.includes('!shouldApplyActorFollowSignal662(signal377.at,ownRequest662.at))return;'));
+          console.log('377_SHARED_RECEIPT_PASS two isolated tabs, exact receipt/order, pending/newer local choice, account/expiry/malformed and integration guards');
+          NODE
       - name: TypeScript
-        run: npx tsc --noEmit
+        run: npm run lint
       - name: Build
         run: npm run build
-      - name: Apply 043 to current deployed canonical Worker source
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf .tmp-worker
-          mkdir -p .tmp-worker
-          cp cloudflare/explore-worker/canonical/preview-worker.js .tmp-worker/worker.js
-          SORIDRAW_REMOTE_WORKER_DIR="$PWD/.tmp-worker" node cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs
-          node --check .tmp-worker/worker.js
-      - name: Verify publication hotpath contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const fs = require('fs');
-          const client = fs.readFileSync('src/services/explorePublicationService.ts', 'utf8');
-          const worker = fs.readFileSync('.tmp-worker/worker.js', 'utf8');
-          const release = JSON.parse(fs.readFileSync('cloudflare/explore-worker/release-patches.json', 'utf8'));
-          const mustClient = [
-            'SORIDRAW_PUBLICATION_STATE_SESSION_VALIDATION_076_20260913',
-            'const PUBLICATION_CACHE_SCHEMA_VERSION = 2',
-            'publicationServerValidatedUids',
-            "requestExplore(user, '/v1/me/music-note-publications-bundle')",
-          ];
-          for (const token of mustClient) if (!client.includes(token)) throw new Error(`client contract missing: ${token}`);
-          const mustWorker = [
-            'SORIDRAW_PUBLICATION_TARGETED_R2_HOTPATH_043_20260913',
-            'syncExploreFeedR2Publication043(env, feedItem)',
-            'syncExploreFeedR2Private043(env, row.id)',
-            'syncExploreFeedR2OptionPatch043(env, row.id',
-            'patchExploreProfileR2Publication043(env, authContext.uid',
-          ];
-          for (const token of mustWorker) if (!worker.includes(token)) throw new Error(`worker contract missing: ${token}`);
-          for (const token of [
-            'await syncExploreFeedR2Publication012(env, feedItem);',
-            'syncExploreFeedR2Private017(env, row.id),',
-            'syncExploreFeedR2OptionPatch017(env, row.id, {',
-          ]) {
-            const start = worker.indexOf('async function handleMusicNote');
-            if (start >= 0 && worker.slice(start).includes(token)) throw new Error(`legacy publication helper still active: ${token}`);
-          }
-          if (release.patches.at(-1) !== '043-publication-targeted-r2-hotpath.mjs') throw new Error('043 is not last release patch');
-          console.log('076 publication hotfix contracts PASS');
-          NODE

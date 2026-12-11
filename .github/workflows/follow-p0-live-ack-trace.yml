@@ -1,4 +1,4 @@
-name: P0 exact Owner DO name and retained alarm evidence
+name: P0 exact Owner DO durable queue read-only snapshot
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,25 +10,75 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Match exact opened target and classify retained DO invocation logs
+      - name: Inspect exact target pending queue using provider read-only export
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
+          set -eu
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          export DIAG_TMP="$tmp"
+          python3 - <<'PY'
+          import io,os,urllib.request,urllib.error,zipfile,sqlite3,json
+          from pathlib import Path
+          base=Path(os.environ['DIAG_TMP'])
+          token=os.environ.get('CLOUDFLARE_API_TOKEN')
+          if not token: raise SystemExit('MISSING_EXISTING_CREDENTIAL')
+          url='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/durable_objects/namespaces/13569397e0c549529c0b7669b02017ba/export?durable_object_id=659e0555429ffc7657791670792095710100d7e22723633a5cde7ee5c41058f2'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          try:
+              req=urllib.request.Request(url,headers={'Authorization':'Bearer '+token,'Accept':'application/zip'})
+              with urllib.request.build_opener(NoRedirect()).open(req,timeout=45) as r:
+                  print('EXPORT_HTTP',r.status)
+                  data=r.read(16*1024*1024+1)
+          except urllib.error.HTTPError as e:
+              print('EXPORT_HTTP',e.code);raise SystemExit(0)
+          except Exception as e:
+              print('EXPORT_TRANSPORT_HOLD',type(e).__name__);raise SystemExit(0)
+          if len(data)>16*1024*1024: raise SystemExit('EXPORT_SIZE_HOLD')
+          try:
+              with zipfile.ZipFile(io.BytesIO(data)) as z:
+                  names=z.namelist()
+                  if any(n.endswith('INCOMPLETE.txt') for n in names):
+                      print('EXPORT_INCOMPLETE');raise SystemExit(0)
+                  for name in ('main.sqlite','main.sqlite-wal'):
+                      matches=[i for i in z.infolist() if i.filename.split('/')[-1]==name]
+                      if len(matches)>1: raise SystemExit('ZIP_AMBIGUOUS')
+                      if matches:
+                          if matches[0].file_size>16*1024*1024: raise SystemExit('ZIP_SIZE_HOLD')
+                          (base/name).write_bytes(z.read(matches[0]))
+              if not (base/'main.sqlite').exists(): raise SystemExit('DATABASE_MISSING')
+              db=sqlite3.connect((base/'main.sqlite').as_uri()+'?mode=ro',uri=True)
+              db.execute('PRAGMA query_only=ON')
+              found=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='__cf_kv'").fetchone()
+              print('KV_TABLE_PRESENT',bool(found))
+              if found:
+                  cols=[r[1] for r in db.execute("PRAGMA table_info('__cf_kv')")]
+                  if 'key' not in cols or 'value' not in cols: raise SystemExit('KV_SCHEMA_HOLD')
+                  row=db.execute('SELECT value FROM "__cf_kv" WHERE key=? OR key=? LIMIT 2',('pending',b'pending')).fetchall()
+                  print('PENDING_RECORD_COUNT',len(row))
+                  if len(row)==1 and isinstance(row[0][0],(bytes,str)):
+                      blob=row[0][0]; blob=blob.encode() if isinstance(blob,str) else blob
+                      if len(blob)>1024*1024: raise SystemExit('PENDING_SIZE_HOLD')
+                      (base/'pending.bin').write_bytes(blob)
+                  elif len(row)>1: raise SystemExit('PENDING_AMBIGUOUS')
+              db.close()
+          except (sqlite3.Error,zipfile.BadZipFile,RuntimeError) as e:
+              print('SNAPSHOT_PARSE_HOLD',type(e).__name__)
+          PY
           node --input-type=module <<'JS'
-          const account='e1a30fc9ef497fda1d34f4ab3dc1da45',root='https://api.cloudflare.com/client/v4/';
-          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
-          const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
-          const post=async(path,body)=>{const r=await fetch(root+path,{method:'POST',headers,body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(30000)});return [r.status,await r.json().catch(()=>null)];};
-          const objectId='659e0555429ffc7657791670792095710100d7e22723633a5cde7ee5c41058f2',target='99rbjBuypFUkWELPbZ9uUDoqEna2';
-          const q='query {viewer{accounts(filter:{accountTag:'+JSON.stringify(account)+'}){durableObjectsInvocationsAdaptiveGroups(filter:{namespaceId:"13569397e0c549529c0b7669b02017ba",objectId:'+JSON.stringify(objectId)+',datetime_geq:"2026-12-11T03:32:00Z",datetime_leq:"2026-12-11T04:19:00Z"},limit:30){dimensions{name type status}sum{requests}}}}}';
-          const [s,g]=await post('graphql',{query:q});
-          const rows=g?.data?.viewer?.accounts?.[0]?.durableObjectsInvocationsAdaptiveGroups;
-          console.log('EXACT_NAME_HTTP',s,'ERRORS',JSON.stringify(g?.errors?.map(e=>String(e.message||'').slice(0,200))||[]));
-          console.log('EXACT_NAME_CLASSES',JSON.stringify((rows||[]).map(r=>({nameClass:r.dimensions.name===target?'TARGET':r.dimensions.name===target+':public-follow-680'?'TARGET_PUBLIC_ONLY':r.dimensions.name?'OTHER':'UNRECORDED',type:r.dimensions.type,status:r.dimensions.status,requests:r.sum.requests}))));
-          const [ls,l]=await post('accounts/'+account+'/workers/observability/telemetry/query',{queryId:'p0-exact-owner-do-object-20261211',timeframe:{from:1796960160000,to:1796962740000},view:'events',limit:100,dry:false,parameters:{datasets:['cloudflare-workers'],filters:[{key:'$workers.durableObjectId',operation:'eq',type:'string',value:objectId}],filterCombination:'and'}});
-          const events=l?.result?.events?.events||[];
-          const known=['intent-not-matching','intent-not-settled','r2-not-advanced','rejected-generation','relay-failed','retry-required','manual-hold','retry-scheduled','disabled','public-retry-required','wrong-owner','endpoint-hold','generation-held','owner-not-enrolled','cutover-mismatch','unverified-reservation-ack'];
-          const summary={};for(const row of events){const x=JSON.stringify(row);for(const reason of known)if(x.includes(reason))summary[reason]=(summary[reason]||0)+1;}
-          console.log('EXACT_DO_LOG_HTTP',ls,'success',l?.success===true,'events',events.length,'allowlistedReasonCounts',JSON.stringify(summary));
-          console.log('READ_ONLY_COMPLETE no queue storage writes, raw event or user data output');
+          import fs from 'node:fs';
+          import v8 from 'node:v8';
+          const p=process.env.DIAG_TMP+'/pending.bin';
+          if(!fs.existsSync(p)){console.log('QUEUE_PAYLOAD_UNAVAILABLE');process.exit(0)}
+          const b=fs.readFileSync(p);let q=null;
+          try{q=JSON.parse(b.toString('utf8'))}catch{}
+          if(!q){for(const offset of [0,1,2,4,8]){try{if(b[offset]===255){q=v8.deserialize(b.subarray(offset));break;}}catch{}}}
+          if(!q||!Array.isArray(q.entries)){console.log('QUEUE_ENCODING_UNSUPPORTED');process.exit(0)}
+          const target='99rbjBuypFUkWELPbZ9uUDoqEna2',actor='rcZ2GZrBndOZzT8C635eiNBjYIJ2';
+          const entries=q.entries.filter(x=>x&&x.ownerUid===target&&x.actorUid===actor);
+          console.log('QUEUE_CLASS',JSON.stringify({targetMatches:q.ownerUid===target,entriesTotal:q.entries.length,exactPairEntries:entries.length,exactPairDead:entries.filter(x=>x.dead===true).length,exactPairLive:entries.filter(x=>x.dead!==true).length,exactPairAttempts:entries.map(x=>Number.isSafeInteger(x.attempts)?x.attempts:null),exactPairDesired:entries.map(x=>x.desired===true?'FOLLOW':x.desired===false?'UNFOLLOW':'UNKNOWN'),nextAttemptDue:entries.filter(x=>Number.isSafeInteger(x.nextAttemptAt)&&x.nextAttemptAt>0&&x.nextAttemptAt<=Date.now()).length,latestGenerationIsDead:[...entries].sort((a,b)=>Number(b.generation)-Number(a.generation))[0]?.dead===true}));
+          console.log('READ_ONLY_COMPLETE; exact object export; no raw queue output or retained artifact');
           JS

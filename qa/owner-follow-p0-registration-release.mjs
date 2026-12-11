@@ -173,19 +173,21 @@ export function registrationDeploymentMarker(trace,phase,candidate){
  return trace+':'+phase+':'+candidate;
 }
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-export function registrationTraffic(candidate){
- assert(versionId.test(candidate||'')&&candidate!==ORIGINAL_VERSION,'CANDIDATE_ID_HOLD');
- return {base:baseTraffic.map(v=>({...v})),zero:[...baseTraffic.map(v=>({...v})),{version_id:candidate,percentage:0}],full:[{version_id:candidate,percentage:100}]};
+function pinnedTraffic(original,candidate){
+ assert(versionId.test(original||'')&&versionId.test(candidate||'')&&candidate!==original,'CANDIDATE_ID_HOLD');
+ const base=[{version_id:original,percentage:100}];
+ return {base,zero:[...base.map(v=>({...v})),{version_id:candidate,percentage:0}],full:[{version_id:candidate,percentage:100}]};
 }
+export function registrationTraffic(candidate){return pinnedTraffic(ORIGINAL_VERSION,candidate)}
 // No silent success after an ambiguous write. Observe known state, reject unknown
 // concurrent deployment, and never blindly retry a POST. The recovery operation
 // itself uses the original immutable version, not latest settings.
-export async function executeRegistrationTraffic(port,{candidate,initial,trace,probe,wait=pause,attempts=8}){
- const states=registrationTraffic(candidate);
+export async function executePinnedTraffic(port,{original,candidate,initial,trace,beforePromote,wait=pause,attempts=8}){
+ const states=pinnedTraffic(original,candidate);
  assertProbeIdentity(candidate,trace);
  assert(Number.isInteger(attempts)&&attempts>=2&&attempts<=12,'READBACK_BOUND_HOLD');
  assert(initial?.id&&trafficEqual(initial.versions,states.base),'BASE_TRAFFIC_HOLD');
- assert(typeof probe==='function','PROBE_PORT_HOLD');
+ assert(typeof beforePromote==='function','PROMOTE_GATE_HOLD');
  const known=x=>Object.values(states).some(s=>trafficEqual(x?.versions,s));
  async function readBounded(target,previousId,ackId,marker){
    let last;
@@ -231,16 +233,14 @@ export async function executeRegistrationTraffic(port,{candidate,initial,trace,p
    if(!trafficEqual(live.versions,states.base))await move(states.base,'restore');
    const final=await port.read();
    assert(final.id===current.id&&trafficEqual(final.versions,states.base),'RESTORE_READBACK_HOLD');
-   await port.verify(final,ORIGINAL_VERSION);
+   await port.verify(final,original);
    return final;
  }
  try{
    await move(states.zero,'zero');
-   await port.verify(current,ORIGINAL_VERSION);
+   await port.verify(current,original);
    await port.verify(current,candidate);
-   const evidence=await probe(candidate,trace);
-   verifyRegistrationProbe(candidate,trace,evidence.httpStatus,evidence.rows);
-   console.log('NAMED_REPLAY_VERSION_AND_METHOD_GATE_PASS',candidate);
+   await beforePromote(candidate,trace);
    await move(states.full,'full');
    await port.verify(current,candidate);
    completed=true;
@@ -252,6 +252,17 @@ export async function executeRegistrationTraffic(port,{candidate,initial,trace,p
    }
    throw Error('REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM');
  }
+}
+// Preserve the previously reviewed registration contract, including mandatory exact private GET.
+export async function executeRegistrationTraffic(port,{candidate,initial,trace,probe,wait=pause,attempts=8}){
+ assert(typeof probe==='function','PROBE_PORT_HOLD');
+ return executePinnedTraffic(port,{original:ORIGINAL_VERSION,candidate,initial,trace,wait,attempts,
+   beforePromote:async(v,t)=>{
+     const evidence=await probe(v,t);
+     verifyRegistrationProbe(v,t,evidence.httpStatus,evidence.rows);
+     console.log('NAMED_REPLAY_VERSION_AND_METHOD_GATE_PASS',v);
+   }
+ });
 }
 // Called only by an explicitly authorized, independently reviewed execution step.
 export async function runReviewedRegistration({probe,trace}){

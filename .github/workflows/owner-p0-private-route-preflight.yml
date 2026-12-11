@@ -1,4 +1,4 @@
-name: P0 reviewed likes overlap guard exact inactive stage (one shot)
+name: P0 likes exact staged promotion and rollback pins (isolated)
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -9,71 +9,59 @@ concurrency:
   group: soridraw-release-controller
   cancel-in-progress: false
 jobs:
-  stage:
-    if: github.event.before == 'd4c86166f89d05914f3f15cb65f0d5bfa493e9a9' && github.run_attempt == 1
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: d4c86166f89d05914f3f15cb65f0d5bfa493e9a9
+          ref: 0e4ce5c6a35c470ccff349131ed082240568308b
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Exact independently accepted graph and existing readback gates
+      - name: Exact original and candidate pins, affected generic release paths only
         run: |
           set -eu
-          test "$(git rev-parse HEAD)" = d4c86166f89d05914f3f15cb65f0d5bfa493e9a9
-          test "$(git rev-parse HEAD:qa/lead2-profile-like-merge-guard.mjs)" = bee043935ca2bb68b71fc3704cc043af1e17703b
-          test "$(git rev-parse HEAD:qa/lead2-profile-like-publication-guard.mjs)" = f5b16929b0602c937ffe5a68ec23016f354baf95
-          test "$(git rev-parse HEAD:qa/lead2-like-pinned-composition.mjs)" = 561779896c29da17528b3de8f0ded6b7ac49688c
-          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-release.mjs)" = db5498368d70396e3c7193211e9a42e45372b803
-          test "$(git rev-parse HEAD:scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
-          test "$(git rev-parse HEAD:qa/lead1-liked-guard-stage.mjs)" = ddf3bce721dac6660cfc803a3951cb4a25cf4f81
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-release.mjs)" = 9df4f27659a3025db7b06c88e85755c3c5b5ffbb
+          test "$(git rev-parse HEAD:qa/lead1-liked-guard-stage.mjs)" = 74eb624e559a1068a16590d0fd64ab5cac6ba02a
           node --check qa/lead1-liked-guard-stage.mjs
-          echo EXACT_LIKES_APPROVED_SOURCE_PIN_PASS
-      - name: Existing inactive upload API only, no deployment POST
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          P0_LIKES_STAGE_APPROVED: 'true'
-        run: |
-          set -eu
-          umask 077
-          set +e
-          node qa/lead1-liked-guard-stage.mjs 2>"$RUNNER_TEMP/p0-likes-stage-error.log" | grep --line-buffered -E '^(LIKES_EXACT_ACTIVE_COMPOSITION_PASS|LIKES_INACTIVE_CANDIDATE_ID|LIKES_INACTIVE_STAGE_PASS|LIKES_BOTH_INACTIVE_STAGE_PASS)( |;|$)'
-          code=${PIPESTATUS[0]}
-          set -e
-          if [ "$code" -ne 0 ]; then
-            node --input-type=module <<'JS'
-          import {readFileSync} from 'node:fs';
-          const s=readFileSync(process.env.RUNNER_TEMP+'/p0-likes-stage-error.log','utf8');
-          const allowed=['ACTIVE_VERSION_DRIFT','ACTIVE_DEPLOYMENT_DRIFT','MAIN_SELECTION_HOLD','ORIGINAL_GRAPH_DRIFT_HOLD','PATCHED_CORE_HASH_HOLD','BINDING_COUNT_HOLD','BINDING_NAME_HOLD','LIVE_SETTINGS_BINDING_DRIFT','COMPATIBILITY_DRIFT','SCHEDULE_DRIFT','ORIGINAL_RESTORE_RETENTION_HOLD','ACTIVE_DRIFT','MODULE_OR_MAIN_DRIFT','BINDING_PARITY_HOLD','RUNTIME_OR_MIGRATION_DRIFT','HANDLER_DRIFT','DEPLOYMENT_DETAIL_MISMATCH_HOLD','DEPLOYMENT_ANNOTATION_DRIFT_HOLD','EXISTING_AUTH_MISSING'];
-          const tags=allowed.filter(x=>s.includes(x));
-          const http=s.match(/CF_HTTP_[0-9]{3}_\[[0-9,]*\]/)?.[0];
-          console.log('LIKES_INACTIVE_STAGE_HOLD',JSON.stringify({tags,http:http??null}));
-          JS
-          fi
-          rm -f "$RUNNER_TEMP/p0-likes-stage-error.log"
-          exit "$code"
-      - name: Final actual traffic readback only
-        if: always()
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
           node --input-type=module <<'JS'
-          import {verifyDeploymentReadback} from './qa/owner-follow-p0-registration-release.mjs';
-          for(const worker of ['soridraw-explore-preview','soridraw-explore-api']){
-            const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/scripts/'+worker+'/deployments';
-            async function get(path){
-              const r=await fetch(root+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});
-              const j=await r.json();if(!r.ok||!j.success)throw Error('READBACK_HOLD');return j.result;
-            }
-            try{
-              const latest=(await get('?per_page=1')).deployments[0];
-              if(!/^[0-9a-f-]{36}$/.test(latest?.id||''))throw Error('ID_HOLD');
-              const summary=verifyDeploymentReadback(latest,await get('/'+latest.id));
-              console.log('LIKES_FINAL_ACTUAL_DEPLOYMENT',JSON.stringify({worker,...summary}));
-            }catch{console.log('LIKES_FINAL_ACTUAL_DEPLOYMENT_UNCONFIRMED',worker);process.exitCode=1}
+          import assert from 'node:assert/strict';
+          import {executePinnedTraffic,executeRegistrationTraffic,registrationDeploymentMarker,buildRegistrationProbeRequest} from './qa/owner-follow-p0-registration-release.mjs';
+          const stale='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
+          const pairs=[['5391ba11-ce71-41e3-a28c-08e092f4812a','8e3295fe-a71d-4896-b1ae-d19d329da232'],['b19828b2-e6d4-4b70-8b5b-2afe2bccfc32','aa4468a9-c7e2-42bd-b557-c7864f71ad62']];
+          const trace='p0-registration-123-1-'+'a'.repeat(32);
+          async function scenario(original,candidate,mode){
+            const base=[{version_id:original,percentage:100}],zero=[...base,{version_id:candidate,percentage:0}],full=[{version_id:candidate,percentage:100}];
+            let live={id:'original',versions:base,marker:null},writes=[],verified=[],gates=0;
+            const initial=structuredClone(live);
+            if(mode==='stale')live={id:'original',versions:[{version_id:stale,percentage:100}],marker:null};
+            const port={
+              async read(){return structuredClone(live)},
+              async deploy(versions,marker,previous){
+                assert.equal(previous,live.id);writes.push(structuredClone(versions));
+                live={id:'d'+writes.length,versions:structuredClone(versions),marker};
+                if(mode==='foreign'&&writes.length===1){live.marker=null;throw Error('unknown ack')}
+                if(mode==='lost'&&writes.length===1)throw Error('lost ack');
+                return {id:live.id};
+              },
+              async verify(deployment,id){assert.deepEqual(deployment,live);verified.push(id);assert([original,candidate].includes(id));}
+            };
+            let result,error;
+            try{result=await executePinnedTraffic(port,{original,candidate,initial,trace,wait:async()=>{},attempts:3,beforePromote:async(v,t)=>{gates++;assert.equal(v,candidate);assert.equal(t,trace);assert.deepEqual(verified,[original,candidate]);if(mode==='fail-gate')throw Error('gate failed')}})}catch(e){error=e.message}
+            return {base,zero,full,live,writes,verified,gates,result,error};
           }
+          for(const [o,c] of pairs){
+            for(const mode of ['normal','lost']){
+              const x=await scenario(o,c,mode);assert.equal(x.result?.version,c);assert.deepEqual(x.writes,[x.zero,x.full]);assert.equal(x.gates,1);assert.deepEqual(x.verified,[o,c,c]);
+            }
+            const f=await scenario(o,c,'fail-gate');assert.deepEqual(f.writes,[f.zero,f.base]);assert.deepEqual(f.live.versions,f.base);assert.equal(f.verified.at(-1),o);
+            const q=await scenario(o,c,'foreign');assert.equal(q.error,'REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED');assert.equal(q.writes.length,1);assert.equal(q.gates,0);
+            const s=await scenario(o,c,'stale');assert.equal(s.writes.length,0);assert.equal(s.gates,0);assert.equal(s.error,'BASE_DEPLOYMENT_DRIFT');
+          }
+          // Original registration wrapper still requires its own private probe.
+          const c=pairs[0][1],initial={id:'original',versions:[{version_id:stale,percentage:100}],marker:null};
+          await assert.rejects(()=>executeRegistrationTraffic({}, {candidate:c,initial,trace}),/PROBE_PORT_HOLD/);
+          console.log('LIKES_EXACT_PINNED_RELEASE_11_OF_11_PASS; synthetic only, no cloud calls');
           JS

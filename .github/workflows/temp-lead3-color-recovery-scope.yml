@@ -1,0 +1,29 @@
+name: LEAD3 exact manual color recovery scope and build
+on:
+  push:
+    branches: [qa/lead3-color-recovery-scope-20261212]
+    paths: ['.github/workflows/temp-lead3-color-recovery-scope.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 13b499c292d709d582e716de511468feb36aab46
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact candidate pins
+        run: |
+          test "$(git rev-parse HEAD)" = 13b499c292d709d582e716de511468feb36aab46
+          test "$(git hash-object src/lib/colorLocalRecovery.ts)" = ff1e17f2bec77630d48fe7f2afd8ad1a0a9a2000
+          test "$(git hash-object src/components/ColorHistoryReadOnlyDiagnostic.tsx)" = 0241ec8d547f935f36788a27f7a9c76ba38bd20a
+          test "$(git hash-object test/colorLocalRecoveryScope.test.mjs)" = 290bfceebd9c8c5362a94347a631f67c8b1a8727
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/colorLocalRecoveryScope.test.mjs
+      - run: npm run lint
+      - run: npm run build

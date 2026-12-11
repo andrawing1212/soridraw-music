@@ -1,0 +1,58 @@
+name: P0 existing private binding reachability preflight
+on:
+  push:
+    branches: [qa/owner-p0-private-route-preflight-20261211]
+    paths: ['.github/workflows/owner-p0-private-route-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Install previously used Wrangler version in isolated runner directory
+        run: |
+          set -eu
+          mkdir -m 700 "$RUNNER_TEMP/p0-private-route"
+          cd "$RUNNER_TEMP/p0-private-route"
+          npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
+          node -e "console.log('WRANGLER_PIN',require('wrangler/package.json').version)"
+      - name: Existing named replay service GET only, no deployment or application credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
+          WRANGLER_SEND_METRICS: 'false'
+          CI: 'true'
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/p0-private-route"
+          umask 077
+          cat > wrangler.json <<'JSON'
+          {"name":"p0-local-binding-preflight","main":"local.mjs","compatibility_date":"2026-09-01","services":[{"binding":"REPLAY","service":"soridraw-explore-preview","entrypoint":"OwnerFollowReplayEntrypoint607","remote":true}]}
+          JSON
+          cat > local.mjs <<'JS'
+          export default {fetch(){return new Response('local only')}}
+          JS
+          cat > run.mjs <<'JS'
+          import {getPlatformProxy} from 'wrangler';
+          import {writeFileSync} from 'node:fs';
+          let p;
+          const save=(x)=>writeFileSync('result.json',JSON.stringify(x));
+          try {
+            p=await getPlatformProxy({configPath:'wrangler.json',persist:false,remoteBindings:true});
+            if(typeof p.env.REPLAY?.fetch!=='function')save({result:'BINDING_UNAVAILABLE'});
+            else {
+              // Active 607/601 checks method before capability, ticket, storage or receiver.
+              // Do not supply any credentials, body, or user-specific target.
+              const r=await p.env.REPLAY.fetch(new Request('https://internal.invalid/owner-follow/replay557-internal',{method:'GET',signal:AbortSignal.timeout(15000)}));
+              let j;try{j=await r.json()}catch{}
+              save({result:r.status===405&&j?.ok===false?'NAMED_REPLAY_ROUTE_REACHABLE':r.status===503&&j?.status==='disabled'?'ENTRYPOINT_REACHED_DISABLED':'UNCLASSIFIED_RESPONSE',http:r.status});
+            }
+          }catch(e){
+            const m=String(e?.message||'');
+            save({result:/unauthoriz|authentication|forbidden|permission|10000|10001/i.test(m)?'PROVIDER_AUTH_HOLD':/entrypoint|service binding|remote binding/i.test(m)?'REMOTE_BINDING_HOLD':'PROXY_OTHER_HOLD'});
+          }finally{if(p)await p.dispose().catch(()=>{});}
+          JS
+          timeout 100 node run.mjs >proxy.log 2>&1 || true
+          if [ -f result.json ]; then cat result.json; echo; else echo 'PROXY_NO_RESULT'; fi
+          rm -rf "$RUNNER_TEMP/p0-private-route"

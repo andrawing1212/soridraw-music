@@ -1,94 +1,129 @@
-name: Studio login exact isolated browser QA
+name: APP414 actual guest login Whale Edge compositor diagnostic
 on:
   push:
     branches: [qa/studio-auth-backdrop-20261211]
     paths: ['.github/workflows/studio-auth-backdrop-qa.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
-  verify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
+  trace:
+    runs-on: windows-2025
+    timeout-minutes: 9
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          ref: 396375cc7fd70f9016cddf83535de53230037ca3
-          persist-credentials: false
+          name: production-hosting-4687eaffc8948a42904370a6f320cbbef0da178e
+          run-id: 48766187572
+          github-token: ${{ github.token }}
+          path: release-bundle
+      - name: Install signed vendor Whale on ephemeral runner only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'WhaleSetupX64.exe'
+          Invoke-WebRequest -Uri 'https://installer-whale.pstatic.net/downloads/sa_installers/WhaleSetupX64.exe' -OutFile $installer -TimeoutSec 90
+          $sig = Get-AuthenticodeSignature $installer
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'NAVER') { throw 'Vendor installer signature not verified' }
+          Write-Host "Verified Whale vendor signer: $($sig.SignerCertificate.Subject)"
+          Write-Host "Whale installer SHA256: $((Get-FileHash $installer -Algorithm SHA256).Hash)"
+          $p = Start-Process -FilePath $installer -ArgumentList '/silent' -PassThru
+          if (-not $p.WaitForExit(90000)) { throw 'Silent Whale installation exceeded bounded time' }
+          if ($p.ExitCode -ne 0) { throw "Whale setup exit $($p.ExitCode)" }
+          $candidates = @(
+            "$env:ProgramFiles\Naver\Naver Whale\Application\whale.exe",
+            "C:\Program Files (x86)\Naver\Naver Whale\Application\whale.exe",
+            "$env:LOCALAPPDATA\Naver\Naver Whale\Application\whale.exe"
+          )
+          $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { throw 'Installed Whale executable unavailable' }
+          $exeSig = Get-AuthenticodeSignature $exe
+          if ($exeSig.Status -ne 'Valid' -or $exeSig.SignerCertificate.Subject -notmatch 'NAVER') { throw 'Installed Whale signature not verified' }
+          "WHALE_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Whale actual executable version $((Get-Item $exe).VersionInfo.ProductVersion)"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
-      - name: Exact product dependencies (prior build PASS reused)
+      - name: Exact deployed static artifact, all external app traffic blocked
+        shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 396375cc7fd70f9016cddf83535de53230037ca3
-          test "$(git hash-object src/App.tsx)" = 8da0f51dc52ed3b57062b81731884743a45f868e
-          npm ci --no-audit --no-fund
-      - name: Isolated exact JSX and real React Motion lifecycle
-        run: |
+          mkdir -p release-dist
+          tar -xzf release-bundle/hosting.tgz -C release-dist
+          test -s release-dist/index.html
+          test "$(find release-dist -type f | wc -l | tr -d ' ')" = 68
           npm install --prefix .studio-qa-tools --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import fs from 'node:fs';
-          import {build} from 'esbuild';
+          import path from 'node:path';
           import {chromium} from './.studio-qa-tools/node_modules/playwright/index.mjs';
-          const app=fs.readFileSync('src/App.tsx','utf8');
-          const marker='{isAuthModalOpen && !user && (';
-          const anchor=app.indexOf(marker);
-          const start=app.lastIndexOf('<AnimatePresence>',anchor);
-          const end=app.indexOf('</AnimatePresence>',anchor)+'</AnimatePresence>'.length;
-          assert.ok(start>=0 && end>anchor);
-          const jsx=app.slice(start,end);
-          const portal=app.slice(app.indexOf('function Portal('),app.indexOf('// SORIDRAW_TOOLTIP_ISOLATED_HOST_984'));
-          const close=app.slice(app.indexOf('const closeAuthModal = () => {'),app.indexOf('  useEffect(() => {',app.indexOf('const closeAuthModal = () => {')));
-          assert.ok(jsx.includes('pointer-events-none absolute inset-0 bg-black/68 backdrop-blur-md'));
-          assert.ok(!jsx.includes('className="fixed inset-0 z-[120] flex items-center justify-center bg-black/68'));
-          fs.writeFileSync('.studio-auth-qa.tsx',[
-            "import React,{useState} from 'react'; import {createRoot} from 'react-dom/client'; import {createPortal} from 'react-dom'; import {AnimatePresence,motion} from 'motion/react'; import {X,Loader2,Sparkles} from 'lucide-react';",
-            portal,
-            "const cn=(...x)=>x.filter(Boolean).join(' '); function Harness(){",
-            "const [isAuthModalOpen,setIsAuthModalOpen]=useState(false), [isLoggingIn,setBusy]=useState(false), [authMode,setAuthMode]=useState('login'), [authMessage,setAuthMessage]=useState(null), [rememberLogin,setRememberLogin]=useState(true), [authEmail,setAuthEmail]=useState(''), [authPassword,setAuthPassword]=useState(''), [authPasswordConfirm,setAuthPasswordConfirm]=useState(''); const user=null;",
-            "window.setBusy=setBusy; const handleGoogleLogin=()=>{window.googleCalls=(window.googleCalls||0)+1}; const handleEmailAuth=e=>{e.preventDefault();window.emailCalls=(window.emailCalls||0)+1};",
-            close,
-            "return <><button id='open' onClick={()=>{setAuthMode('login');setIsAuthModalOpen(true)}}>Open</button>",
-            jsx,"</>;} createRoot(document.getElementById('root')).render(<Harness/>);"
-          ].join('\n'));
-          await build({entryPoints:['.studio-auth-qa.tsx'],bundle:true,platform:'browser',jsx:'automatic',outfile:'.studio-auth-qa.js'});
-          const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
-          try {
-            const p=await browser.newPage({viewport:{width:1440,height:900}});
-            const errors=[];p.on('pageerror',e=>errors.push(e.message));
-            await p.route('**/*',route=>route.abort());
-            await p.setContent('<style>body{margin:0}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0}.flex{display:flex}.items-center{align-items:center}.justify-center{justify-content:center}.pointer-events-none{pointer-events:none}.w-full{width:100%}[class*="max-w-"]{max-width:420px}input,button{display:block;margin:5px}</style><div id="root"></div>');
-            await p.addScriptTag({content:fs.readFileSync('.studio-auth-qa.js','utf8')});
-            const open=p.locator('#open'),closeButton=p.getByRole('button',{name:'닫기',exact:true});
-            const overlay=p.locator('div.fixed.inset-0');const backdrop=overlay.locator(':scope > div[aria-hidden="true"].pointer-events-none');
-            async function show(){await open.click();await closeButton.waitFor({state:'visible'});await p.waitForTimeout(250)}
-            async function hidden(){await overlay.waitFor({state:'detached',timeout:2500})}
-            await show();
-            assert.equal(await backdrop.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
-            assert.equal(await overlay.evaluate(el=>getComputedStyle(el).opacity),'1');
-            await p.getByPlaceholder('name@example.com').fill('qa@example.invalid');
-            assert.equal(await p.getByPlaceholder('name@example.com').evaluate(el=>document.activeElement===el),true);
-            await p.getByRole('button',{name:'회원가입',exact:true}).click();
-            await p.getByPlaceholder('비밀번호 다시 입력').waitFor();
-            await p.getByRole('button',{name:'비밀번호를 잊으셨나요?'}).click();
-            assert.equal(await p.locator('input[type=password]').count(),0);
-            await p.getByRole('button',{name:'로그인으로 돌아가기'}).click();
-            await p.getByPlaceholder('6자 이상').fill('not-a-real-password');
-            await p.getByRole('button',{name:'이메일로 로그인'}).click();
-            assert.equal(await p.evaluate(()=>window.emailCalls),1);
-            await p.getByRole('button',{name:'Google로 계속하기'}).click();
-            assert.equal(await p.evaluate(()=>window.googleCalls),1);
-            await p.evaluate(()=>window.setBusy(true));
-            await p.waitForFunction(()=>document.querySelector('[aria-label="닫기"]').disabled);
-            await p.mouse.click(10,850);
-            assert.equal(await overlay.count(),1);
-            await p.evaluate(()=>window.setBusy(false));
-            await p.waitForFunction(()=>!document.querySelector('[aria-label="닫기"]').disabled);
-            await p.mouse.click(10,850);await hidden();
-            await show();await closeButton.click();await hidden();
-            await show();await p.getByPlaceholder('name@example.com').click();assert.equal(await overlay.count(),1);
-            await closeButton.click();await hidden();
-            assert.deepEqual(errors,[]);
-            console.log('PASS exact JSX + real Motion portal mount/exit, panel focus, login/signup/reset, mock submission, busy guard, outside click, close/reopen. CSS harness layout; no live auth/Whale FPS claim.');
-          } finally {await browser.close()}
+          const version=JSON.parse(fs.readFileSync('release-dist/app-version.json','utf8'));
+          assert.ok(JSON.stringify(version).includes('414'),'APP414 version marker missing');
+          const root=path.resolve('release-dist');
+          const contentTypes={'.js':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.ico':'image/x-icon','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.mp3':'audio/mpeg'};
+          const result=[];
+          for(const channel of ['whale','msedge']){
+            const browser=await chromium.launch({...(channel==='whale'?{executablePath:process.env.WHALE_EXE}:{channel:'msedge'}),headless:true,args:['--disable-background-networking','--no-first-run','--no-default-browser-check']});
+            try {
+              const context=await browser.newContext({viewport:{width:1296,height:1200},deviceScaleFactor:1,serviceWorkers:'block'});
+              await context.routeWebSocket('**/*',ws=>ws.close());
+              let blocked=0,served=0;
+              await context.route('**/*',async route=>{
+                const req=route.request(),url=new URL(req.url());
+                if(url.origin!=='https://soridraw.com'||req.method()!=='GET'){blocked++;return route.abort()}
+                const f=path.resolve(root,'.'+decodeURIComponent(url.pathname));
+                if(!f.startsWith(root+path.sep)&&f!==root){blocked++;return route.abort()}
+                const real=fs.existsSync(f)&&fs.statSync(f).isFile()?f:req.isNavigationRequest()?path.join(root,'index.html'):null;
+                if(!real){blocked++;return route.abort()}
+                served++;return route.fulfill({path:real,contentType:contentTypes[path.extname(real)]||'application/octet-stream'});
+              });
+              const page=await context.newPage();
+              const errors=[];page.on('pageerror',e=>errors.push(e.message));
+              const cdp=await context.newCDPSession(page);
+              await page.goto('https://soridraw.com/studio?auth=login',{waitUntil:'domcontentloaded',timeout:30000});
+              const overlay=page.locator('div.fixed.inset-0').filter({has:page.locator(':scope > div[aria-hidden="true"].backdrop-blur-md')});
+              const close=overlay.getByRole('button',{name:'닫기',exact:true});
+              await close.waitFor({state:'visible',timeout:30000});
+              assert.equal(await overlay.getByPlaceholder('name@example.com').count(),1);
+              await page.waitForTimeout(400);
+              await close.click();await overlay.waitFor({state:'detached',timeout:3000});
+              const login=page.locator('button[aria-label="로그인"]:visible').or(page.getByRole('button',{name:'Login',exact:true})).first();
+              await login.waitFor({state:'visible',timeout:10000});
+              await page.evaluate(()=>{
+                window.qaFrames=[];window.qaLoaf=[];
+                if(PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')){
+                  new PerformanceObserver(list=>window.qaLoaf.push(...list.getEntries().map(e=>({start:e.startTime,duration:e.duration,blocking:e.blockingDuration})))).observe({type:'long-animation-frame',buffered:false});
+                }
+                window.qaArm=()=>{
+                  const times=[];const begin=performance.now();
+                  const loop=t=>{times.push(t);if(t-begin<400)requestAnimationFrame(loop);else window.qaFrames.push(times)};
+                  requestAnimationFrame(loop);
+                };
+              });
+              const endTrace=new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve));
+              await cdp.send('Tracing.start',{categories:'devtools.timeline,blink.user_timing,cc,disabled-by-default-devtools.timeline.frame',transferMode:'ReturnAsStream'});
+              for(let i=0;i<3;i++){
+                await page.evaluate(i=>{performance.mark('qa-open-'+i);window.qaArm()},i);
+                await login.click();await close.waitFor({state:'visible'});
+                await page.waitForTimeout(450);
+                await page.evaluate(i=>performance.mark('qa-open-end-'+i),i);
+                await close.click();await overlay.waitFor({state:'detached',timeout:3000});
+                await page.waitForTimeout(200);
+              }
+              await cdp.send('Tracing.end');
+              const traceDone=await endTrace;
+              let trace='';for(;;){const p=await cdp.send('IO.read',{handle:traceDone.stream});trace+=p.base64Encoded?Buffer.from(p.data,'base64').toString('utf8'):p.data;if(p.eof)break}await cdp.send('IO.close',{handle:traceDone.stream});
+              const events=JSON.parse(trace).traceEvents;
+              const marks=events.filter(e=>/^qa-open-(?:end-)?[0-2]$/.test(e.name));
+              const kinds=['Layout','UpdateLayoutTree','Paint','RasterTask','CompositeLayers','Commit','DrawFrame','ActivateLayerTree'];
+              const summarize=(begin,end)=>Object.fromEntries(kinds.map(name=>{const a=events.filter(e=>e.name===name&&e.ts>=begin&&e.ts<=end);return [name,{count:a.length,totalMs:Math.round(a.reduce((s,e)=>s+(e.ph==='X'?(e.dur||0):0),0)/10)/100}]}));
+              const windows=Array.from({length:3},(_,i)=>{const a=marks.find(e=>e.name==='qa-open-'+i),b=marks.find(e=>e.name==='qa-open-end-'+i);return a&&b?summarize(a.ts,b.ts):null});
+              const frames=await page.evaluate(()=>({frames:window.qaFrames.map(a=>{const gaps=a.slice(1).map((t,i)=>t-a[i]);return {count:gaps.length,maxMs:Math.max(...gaps),over34:gaps.filter(v=>v>34).length}}),loaf:window.qaLoaf}));
+              const row={channel,version:browser.version(),viewport:'1296x1200',served,blocked,frames,traceWindows:windows,pageErrorCount:errors.length};
+              result.push(row);console.log(JSON.stringify(row));
+              await context.close();
+            }finally{await browser.close()}
+          }
+          assert.equal(result.length,2);
+          console.log('Actual APP414 anonymous product artifact and real browser binaries, all external app requests blocked. Headless virtual renderer only; warm opening trace, not physical Whale/GPU/authenticated split acceptance.');
           NODE

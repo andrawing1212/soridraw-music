@@ -28,7 +28,9 @@ type IntentRow416 = {
   status: IntentStatus416;
 };
 type IntentEnvelope416 = { version: number; results: IntentRow416[] };
-type IntentObservation416 = Pick<IntentRow416, 'operationId' | 'optimisticLikeCount' | 'version' | 'at' | 'status'>;
+type IntentObservation416 = Pick<IntentRow416, 'operationId' | 'optimisticLikeCount' | 'version' | 'at'> & {
+  status: IntentStatus416 | 'expired'; // local-only expiry notification, never an RTDB status
+};
 type LocalIntent416 = Pick<IntentRow416, 'liked' | 'optimisticLikeCount' | 'operationId' | 'version' | 'at'> & {
   status?: 'pending' | 'accepted'; // optional for previous persisted hints
 };
@@ -217,6 +219,29 @@ export const subscribeExploreLikeIntent416 = (
   // live tab's just-written receipt is not a reload of this page's own hint.
   readLocal416(uid);
   let active416 = true;
+  let expiryTimer416: number | undefined;
+  // One local deadline for the bounded live overlay; no network poll or
+  // server retry. Expiry revokes tentative authority even on a mounted page.
+  const armExpiry416 = () => {
+    if (typeof window === 'undefined' || !active416) return;
+    if (expiryTimer416 !== undefined) window.clearTimeout(expiryTimer416);
+    expiryTimer416 = undefined;
+    const entries = readLocal416(uid);
+    const live = Object.entries(entries).filter(([id]) => !isReloadRestoredIntent416(uid, id));
+    if (!live.length) return;
+    const now = Date.now();
+    const expired = live.filter(([, row]) => now - row.at > INTENT_TTL_MS_416);
+    for (const [id, row] of expired) {
+      delete entries[id];
+      markLiveIntent416(uid, id);
+      onChanged(id, row.liked, { operationId: row.operationId, version: row.version,
+        at: row.at, optimisticLikeCount: row.optimisticLikeCount, status: 'expired' });
+    }
+    if (expired.length) saveLocal416(uid, entries);
+    const remaining = live.filter(([id]) => !!entries[id]);
+    if (remaining.length) expiryTimer416 = window.setTimeout(armExpiry416,
+      Math.max(1, Math.min(...remaining.map(([, row]) => row.at + INTENT_TTL_MS_416 + 1)) - now));
+  };
   const unsubscribe416 = onValue(
   databaseRef(realtimeDb, `userSync/${uid}/exploreLikeIntent416`),
   (snapshot) => {
@@ -299,10 +324,15 @@ export const subscribeExploreLikeIntent416 = (
       onChanged(trackId, liked, {
         operationId, optimisticLikeCount, version, at, status,
       }));
+    armExpiry416();
   },
   (error) => console.warn('[416] Private intent signal unavailable; accepted like path retained:', error),
   );
-  return () => { active416 = false; unsubscribe416(); };
+  return () => {
+    active416 = false;
+    if (expiryTimer416 !== undefined && typeof window !== 'undefined') window.clearTimeout(expiryTimer416);
+    unsubscribe416();
+  };
 };
 
 export const publishExploreLikeIntent416 = async (

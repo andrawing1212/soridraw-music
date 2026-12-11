@@ -1,4 +1,4 @@
-name: LEAD2 exact dual ACK archive parity
+name: LEAD2 exact PREVIEW entry 607 archive parity
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify recovered dual ACK archive against both pinned active versions
+      - name: Verify recovered 607 archive against pinned active PREVIEW
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -21,15 +21,15 @@ jobs:
           async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
           const targets=[{name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',count:15,core:'production-main.mjs',hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},{name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',count:16,core:'preview-entry.mjs',hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}];
           const sha=b=>createHash('sha256').update(b).digest('hex');
-          for(const t of targets){
+          for(const t of targets.filter(x=>x.count===16)){
            async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
            await active();
            const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];if(mods.length!==t.count)throw Error('MODULE_COUNT_HOLD');
            const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');if(sha(core)!==t.hash)throw Error('CORE_HOLD');
-           const name='app605/public-follow-dual-ack-671.mjs',expected='60a5599cf4d3d3f294a47d41fc74d9325ae92c28911c867af7f313c9d131969b';
+           const name='owner-follow-entry-607.mjs',expected='94d96147c57d741362935b3742e5d582174c387d671a0eaa3e9c9cdf6a8f7b91';
            const m=mods.filter(x=>x.name===name);
-           if(m.length!==1||sha(Buffer.from(m[0].content_base64||'','base64'))!==expected)throw Error('DUAL_ACK_DIGEST_HOLD');
-           await active();console.log('EXACT_DUAL_ACK_RECOVERY_PASS',JSON.stringify({worker:t.name,version:t.id,module:name,sha256:expected}));
+           if(m.length!==1||sha(Buffer.from(m[0].content_base64||'','base64'))!==expected)throw Error('ENTRY607_DIGEST_HOLD');
+           await active();console.log('EXACT_ENTRY607_RECOVERY_PASS',JSON.stringify({worker:t.name,version:t.id,module:name,sha256:expected}));
           }
           console.log('READ_ONLY_COMPLETE; exact module digest only, not runtime invocation; no raw live source export');
           JS

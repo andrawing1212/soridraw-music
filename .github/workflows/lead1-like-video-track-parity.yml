@@ -26,7 +26,7 @@ jobs:
             if(!r.ok)throw Error('R2_HTTP_'+r.status);
             const j=await r.json();return j;
           }
-          const title='언덕 너머 너의 이름';
+          const title="'언덕 너머 너의 이름'";
           const norm=x=>String(x??'').normalize('NFKC').replace(/[\s\p{Cf}]+/gu,'');
           const matches=[];
           const count=x=>{const n=x?.likeCount??x?.stats?.likeCount;return Number.isSafeInteger(n)&&n>=0?n:null};
@@ -49,7 +49,7 @@ jobs:
           const age=x=>Number.isSafeInteger(x)&&x>0?Math.round((Date.now()-x)/1000):null;
           const sharedCount=count(card.card);
           const db='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
-          const response=await fetch(root+'/d1/database/'+db+'/query',{method:'POST',headers:{...headers,'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(20000),body:JSON.stringify({sql:"SELECT (SELECT COUNT(*) FROM (SELECT user_uid FROM likes WHERE track_id=? LIMIT 1001)) AS relation_count,(SELECT like_count FROM track_stats WHERE track_id=?) AS stats_count,(SELECT updated_at FROM track_stats WHERE track_id=?) AS stats_at,(SELECT CASE WHEN is_public=1 AND status='published' THEN 1 ELSE 0 END FROM tracks WHERE id=?) AS exact_public",params:[id,id,id,id]})});
+          const response=await fetch(root+'/d1/database/'+db+'/query',{method:'POST',headers:{...headers,'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(20000),body:JSON.stringify({sql:"SELECT (SELECT COUNT(*) FROM (SELECT user_uid FROM likes WHERE track_id=? LIMIT 1001)) AS relation_count,(SELECT like_count FROM track_stats WHERE track_id=?) AS stats_count,(SELECT updated_at FROM track_stats WHERE track_id=?) AS stats_at,(SELECT CASE WHEN title=? AND is_public=1 AND status='published' THEN 1 ELSE 0 END FROM tracks WHERE id=?) AS exact_public",params:[id,id,id,title,id]})});
           const j=await response.json();assert(response.ok&&j.success===true&&j.result?.[0]?.success===true,'D1_READ_HOLD');
           const q=j.result[0],x=q.results?.[0];assert(x?.exact_public===1,'VIDEO_EXACT_PUBLIC_HOLD');
           assert(x.relation_count<1001,'BOUNDED_RELATION_TRUNCATED_HOLD');

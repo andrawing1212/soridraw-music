@@ -1,4 +1,4 @@
-name: P0 existing APP534 lifecycle source-only restoration build
+name: P0 isolated public like 448 first-window timing candidate
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   isolated:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,22 +17,18 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 4f16a969462a1d0aa94d97c902d4bd6911d20ff1
-          path: pinned-main
+          ref: 971b666f078a310b79971da518b18a4fde4d26af
+          path: pinned-preview
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Apply exact existing source-only hook
+      - name: Check pinned historical source and timing delta
         run: |
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C pinned-main rev-parse HEAD)" = "4f16a969462a1d0aa94d97c902d4bd6911d20ff1"
-          node --check qa-source/qa/server-restore-existing-lifecycle534.mjs
-          node qa-source/qa/server-restore-existing-lifecycle534.mjs pinned-main
-          test "$(git -C pinned-main diff --name-only)" = "functions/src/index.ts"
-          git -C pinned-main diff --stat
-      - name: TypeScript compile only (no deployment)
-        working-directory: pinned-main/functions
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          ./node_modules/.bin/tsc --noEmit
+          test "$(git -C pinned-preview rev-parse HEAD)" = "971b666f078a310b79971da518b18a4fde4d26af"
+          node qa-source/qa/server-public-like-first-window-credit.mjs pinned-preview
+          node --check pinned-preview/cloudflare/explore-worker/runtime/public-like-window-416.mjs
+          node --check pinned-preview/cloudflare/explore-worker/canonical/preview-entry.js
+          node qa-source/qa/verify-server-public-like-first-window-credit.mjs pinned-preview
+          git -C pinned-preview diff --stat

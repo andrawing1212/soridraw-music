@@ -1,10 +1,13 @@
-name: P0 isolated curated count projection candidate
+name: P0 exact active curated count composition isolated
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
     paths: ['.github/workflows/qa-server-p0-callback-log-20261211.yml']
 permissions:
   contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
 jobs:
   focused:
     runs-on: ubuntu-24.04
@@ -17,11 +20,24 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Exact source pins and no-cloud count projection fixture
+      - name: Exact active shared immutable source read, composition and injected fixture
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD:qa/server-curated-like-count-466.mjs)" = a6398a24b857f1bf1b891d00578ec9e8627250d7
-          test "$(git rev-parse HEAD:qa/verify-server-curated-like-count-466.mjs)" = aefa7eba5c5a1f4315a55953e0744f8b6b3f0d72
-          node --check qa/server-curated-like-count-466.mjs
-          node qa/verify-server-curated-like-count-466.mjs
+          test "$(git rev-parse HEAD:qa/server-active-curated-count-composition.mjs)" = e37857ae34989170a234f8fa3dac4d07b66a7d2b
+          test "$(git rev-parse HEAD:qa/verify-server-active-curated-count-composition.mjs)" = 4c43afe41ce4a260fcfbaab633a83ac90ef9684a
+          node --check qa/server-active-curated-count-composition.mjs
+          umask 077
+          set +e
+          node qa/verify-server-active-curated-count-composition.mjs >"$RUNNER_TEMP/curated-qa.log" 2>"$RUNNER_TEMP/curated-qa.err"
+          result=$?
+          set -e
+          grep -E '^(EXACT_CURATED_BOUNDARY|EXACT_CURATED_COMPOSITION|EXACT_CURATED_PROJECTION_FIXTURE_PASS)' "$RUNNER_TEMP/curated-qa.log" || true
+          if [ "$result" -ne 0 ]; then
+            node --input-type=module -e 'import fs from "node:fs"; const s=fs.readFileSync(process.env.RUNNER_TEMP+"/curated-qa.err","utf8");console.log("COMPOSITION_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z][A-Z0-9_]{4,}_HOLD\b/g)||[])].slice(0,8),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:server-active-curated-count-composition|verify-server-active-curated-count-composition)\.mjs:(\d+):(\d+)/g)].map(x=>x[1]+":"+x[2]).slice(0,8)}))'
+          fi
+          rm -f "$RUNNER_TEMP/curated-qa.log" "$RUNNER_TEMP/curated-qa.err"
+          exit "$result"

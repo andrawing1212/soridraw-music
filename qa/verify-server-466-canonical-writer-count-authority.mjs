@@ -15,7 +15,7 @@ const COLLECTION='soridraw',CURATED_SHARED_KEY_466='internal/explore/shared-cura
 const ids=rows=>rows.map(r=>String(r.track_id||'').trim()).filter(Boolean);
 const versions=rows=>rows.map(r=>[String(r.track_id||'').trim(),Number(r.updated_at||0),String(r.curator_role||''),Number(r.sort_order||0),r.starts_at??null,r.ends_at??null]);
 const visible=rows=>ids(rows.filter(r=>Number(r.is_public)===1&&String(r.status||'').toLowerCase()==='published'));
-const row=(count)=>({track_id:'synthetic-a',curator_uid:'curator',curator_role:'admin',sort_order:1,starts_at:null,ends_at:null,updated_at:5,is_public:1,status:'published',canonical_like_count_466:count});
+const row=(count)=>({title:'retain title',track_title:'retain title',canonical_title:'retain title',track_id:'synthetic-a',curator_uid:'curator',curator_role:'admin',sort_order:1,starts_at:null,ends_at:null,updated_at:5,is_public:1,status:'published',canonical_like_count_466:count});
 const track=count=>({id:'synthetic-a',ownerUid:'owner',title:'retain title',likeCount:count,stats:{likeCount:count,playCount:11}});
 const snapshot=count=>({schemaVersion:466,collection:COLLECTION,memberIds:['synthetic-a'],rowVersions:versions([row(count)]),payload:{ok:true,data:{collection:COLLECTION,items:[{track:track(count),curation:{curatorUid:'curator',curatorRole:'admin',sortOrder:1,startsAt:null,endsAt:null}}]}},updatedAt:1});
 for(const [environment,worker,version,moduleName] of targets){
@@ -43,6 +43,9 @@ for(const [environment,worker,version,moduleName] of targets){
    return src;
  }
  const predicate=purePredicate('isVisibleCuratedRow466');
+ const titleFields=[...new Set([...candidate.build.matchAll(/(?:\?\.|\.)([A-Za-z_][A-Za-z0-9_]*title[A-Za-z0-9_]*|title)/gi)].map(m=>m[1]))];
+ console.log('CURATED_AUTHORITY_TITLE_SHAPE',JSON.stringify({environment,fields:titleFields,sqlTitle:/\bt\.title\b/i.test(candidate.read)}));
+ assert(/\bt\.title\b/i.test(candidate.read),'CURATED_AUTHORITY_SQL_TITLE_HOLD');
  const pure=['canonicalCuratedIds466','canonicalCuratedRowVersions466','visibleCuratedIds466'].map(purePredicate);
  const source=[predicate,...pure,candidate.helper,candidate.read,candidate.matches,candidate.build,candidate.reconcile].join('\n');
  console.log('CURATED_AUTHORITY_VISIBILITY_PORT',JSON.stringify({environment,hash:sha(predicate)}));

@@ -1,0 +1,102 @@
+name: P0 live like queue and shared scheduler boundary read-only
+on:
+  push:
+    branches: [qa/lead1-like-queue-boundary-20261212]
+    paths: ['.github/workflows/lead1-like-queue-boundary.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact active routing and bounded indexed D1 samples
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          assert(token,'TOKEN_HOLD');
+          async function req(path,sql,params=[]){
+            const r=await fetch(root+path,{method:sql?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(20000),...(sql?{body:JSON.stringify({sql,params})}:{})});
+            const j=await r.json().catch(()=>null);
+            if(!r.ok||j?.success!==true)throw Error('HTTP_'+r.status);
+            return j.result;
+          }
+          const names=['soridraw-explore-preview','soridraw-explore-api'];
+          const pins=['8e3295fe-a71d-4896-b1ae-d19d329da232','aa4468a9-c7e2-42bd-b557-c7864f71ad62'];
+          const cores=['preview-entry.mjs','production-main.mjs'];
+          const hashes=['0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f','1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'];
+          const targets=[];
+          for(let i=0;i<2;i++){
+            const n=names[i],path='/workers/scripts/'+n;
+            const a=(await req(path+'/deployments?per_page=1')).deployments[0];
+            assert(a.versions.length===1&&a.versions[0].version_id===pins[i]&&a.versions[0].percentage===100,'ACTIVE_DRIFT_HOLD');
+            const [v,mods]=await Promise.all([req(path+'/versions/'+pins[i]),req('/workers/workers/'+n+'/versions/'+pins[i]+'?include=modules')]);
+            const bindings=v.resources.bindings;
+            const db=bindings.find(x=>x.name==='DB'),r2=bindings.find(x=>x.name==='PROFILE_MEDIA'),local=bindings.find(x=>x.name==='EXPLORE_LIKE_BATCH_SCHEDULER'),shared=bindings.find(x=>x.name==='RELEASE_SHARED_LIKE_SCHEDULER'),endpoint=bindings.find(x=>x.name==='SORIDRAW_PUBLIC_RELEASE416_ENDPOINT'),secret=bindings.find(x=>x.name==='SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET');
+            const readModule=name=>Buffer.from(mods.modules.find(x=>x.name===name)?.content_base64||'','base64').toString('utf8');
+            const core=readModule(cores[i]);
+            assert(createHash('sha256').update(core).digest('hex')===hashes[i],'CORE_DRIFT_HOLD');
+            const wrapper=readModule('release-shared-like-scheduler.mjs');
+            const entry=readModule('entry.mjs');
+            const endpointValue=endpoint?.text??endpoint?.value??'';
+            console.log('LIKE_ROUTE',JSON.stringify({environment:i?'production':'shared',active:pins[i],compiled448:/COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448\s*=\s*true\b/.test(core),scheduleHelper:core.includes('scheduleExploreLikeAggregate103'),preregister:core.includes('448_PUBLIC_PREREGISTER_FAILED'),releaseHelper:core.includes('releaseDueCommonPublicLikeWindow448'),releaseEndpointPresent:!!endpoint,releaseEndpointCandidate:endpointValue==='https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeRelease416Candidate',releaseSecretBinding:!!secret,localScheduler:!!local,sharedScheduler:!!shared,wrapperUsesShared:wrapper.includes('RELEASE_SHARED_LIKE_SCHEDULER'),entryImportsShared:entry.includes('release-shared-like-scheduler.mjs'),sharedTargetsPreview:shared?.script_name===names[0]||shared?.scriptName===names[0],sharedClassMatches:!!shared?.class_name&&!!local?.class_name&&shared.class_name===local.class_name}));
+            targets.push({db:db?.id??db?.database_id??db?.uuid,r2:r2?.bucket_name??r2?.bucketName,local,shared});
+          }
+          const dbid='217ef5b1-5d80-4f7c-afc7-9e07eb05c06b';
+          assert(targets.every(x=>x.db===dbid),'DB_IDENTITY_HOLD');
+          console.log('LIKE_SHARED_BINDINGS',JSON.stringify({dbSame:true,r2Same:!!targets[0].r2&&targets[0].r2===targets[1].r2,productionSharedClassMatchesPreview:!!targets[1].shared?.class_name&&targets[1].shared.class_name===targets[0].local?.class_name}));
+          const dbpath='/d1/database/'+dbid;
+          const info=await req(dbpath);assert(info.uuid===dbid&&info.name==='soridraw-explore-db','D1_IDENTITY_HOLD');
+          async function select(sql,params=[]){
+            assert(/^SELECT\b/i.test(sql)&&!sql.includes(';'),'READ_ONLY_SQL_HOLD');
+            const out=await req(dbpath+'/query',sql,params);
+            assert(out.length===1&&out[0].success===true&&Array.isArray(out[0].results),'SELECT_HOLD');
+            return {rows:out[0].results,reads:out[0].meta?.rows_read,writes:out[0].meta?.rows_written};
+          }
+          const schema=await select("SELECT name,sql FROM sqlite_schema WHERE name IN ('likes','track_stats','explore_like_user_queue_075','idx_explore_like_user_queue_075_updated','explore_like_batches_069','explore_like_processor_035')");
+          const schemas=new Map(schema.rows.map(x=>[x.name,x.sql||'']));
+          console.log('LIKE_SCHEMA',JSON.stringify({pairUnique:/PRIMARY\s+KEY\s*\(\s*track_id\s*,\s*user_uid\s*\)|UNIQUE\s*\(\s*track_id\s*,\s*user_uid\s*\)/i.test(schemas.get('likes')||''),queue075:schemas.has('explore_like_user_queue_075'),index075:schemas.has('idx_explore_like_user_queue_075_updated'),queue069:schemas.has('explore_like_batches_069'),stats:schemas.has('track_stats')}));
+          const age=t=>Number.isFinite(Number(t))&&Number(t)>0?Math.round((Date.now()-Number(t))/1000):null;
+          const samples=[];
+          if(schemas.has('explore_like_user_queue_075')&&schemas.has('idx_explore_like_user_queue_075_updated')){
+            const q=await select("SELECT user_uid,updated_at AS t,pending_count AS n,mutations_json FROM explore_like_user_queue_075 INDEXED BY idx_explore_like_user_queue_075_updated ORDER BY updated_at ASC,user_uid ASC LIMIT 8");
+            const newest=await select("SELECT updated_at AS t FROM explore_like_user_queue_075 INDEXED BY idx_explore_like_user_queue_075_updated ORDER BY updated_at DESC,user_uid DESC LIMIT 1");
+            console.log('LIKE_QUEUE075',JSON.stringify({sample:q.rows.length,oldestAge:age(q.rows[0]?.t),newestAge:age(newest.rows[0]?.t),samplePending:q.rows.reduce((s,x)=>s+Number(x.n||0),0),reads:q.reads,writes:q.writes}));
+            samples.push(...q.rows);
+          }
+          if(schemas.has('explore_like_batches_069')){
+            const q=await select("SELECT user_uid,created_at AS t,mutation_count AS n,mutations_json FROM explore_like_batches_069 ORDER BY batch_id ASC LIMIT 8");
+            const newest=await select("SELECT created_at AS t FROM explore_like_batches_069 ORDER BY batch_id DESC LIMIT 1");
+            console.log('LIKE_QUEUE069',JSON.stringify({sample:q.rows.length,firstKeyAge:age(q.rows[0]?.t),lastKeyAge:age(newest.rows[0]?.t),samplePending:q.rows.reduce((s,x)=>s+Number(x.n||0),0),reads:q.reads,writes:q.writes}));
+            samples.push(...q.rows);
+          }
+          if(schemas.has('explore_like_processor_035')){
+            const p=await select("SELECT lease_until,CASE WHEN COALESCE(owner,'')='' THEN 0 ELSE 1 END AS owner_set FROM explore_like_processor_035 WHERE id=1");
+            console.log('LIKE_PROCESSOR',JSON.stringify({leaseRemainingSeconds:p.rows.length?Math.max(0,-age(p.rows[0].lease_until)):null,ownerSet:p.rows[0]?.owner_set===1}));
+          }
+          const pairs=new Map();
+          for(const b of samples){
+            let parsed;try{parsed=JSON.parse(b.mutations_json)}catch{continue}
+            const rows=Array.isArray(parsed)?parsed:Object.values(parsed||{});
+            for(const x of rows){
+              const id=x?.trackId;
+              if(typeof id==='string'&&id.length<=512&&typeof b.user_uid==='string'&&typeof x.liked==='boolean'&&pairs.size<4)pairs.set(JSON.stringify([id,b.user_uid]),{id,uid:b.user_uid,desired:x.liked});
+            }
+          }
+          // Only exact sampled pending track/account pairs, indexed by existing keys.
+          // Count at most 1001 membership rows; never scan all tracks/accounts.
+          if(/PRIMARY\s+KEY\s*\(\s*track_id\s*,\s*user_uid\s*\)|UNIQUE\s*\(\s*track_id\s*,\s*user_uid\s*\)/i.test(schemas.get('likes')||'')&&schemas.has('track_stats')){
+            let i=0;
+            for(const p of pairs.values()){
+              const q=await select("SELECT (SELECT COUNT(*) FROM (SELECT user_uid FROM likes WHERE track_id=? LIMIT 1001)) AS relation_count,(SELECT COUNT(*) FROM likes WHERE track_id=? AND user_uid=?) AS membership_count,(SELECT like_count FROM track_stats WHERE track_id=?) AS public_count",[p.id,p.id,p.uid,p.id]);
+              const x=q.rows[0];console.log('LIKE_PAIR_SAMPLE',JSON.stringify({sample:++i,desired:p.desired,member:x?.membership_count===1,duplicate:x?.membership_count>1,relationTruncated:x?.relation_count>=1001,countMatches:x?.relation_count<1001&&x?.public_count===x?.relation_count,publicCountPresent:Number.isSafeInteger(x?.public_count),reads:q.reads,writes:q.writes}));
+            }
+          }
+          console.log('LIKE_READ_ONLY_COMPLETE; no identifiers, raw rows, mutations, deploy or repair emitted');
+          JS

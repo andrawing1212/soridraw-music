@@ -1,4 +1,4 @@
-name: P0 exact active writer gate and clock boundary
+name: P0 director approved inactive 466 stage only (one shot)
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -9,46 +9,56 @@ concurrency:
   group: soridraw-release-controller
   cancel-in-progress: false
 jobs:
-  focused:
+  stage:
+    if: github.event.before == '66c7a5dbe885cb6cbf4fbe5f1f074b415aecdc31' && github.event.forced == false && github.event.created == false && github.run_attempt == 1 && github.event.head_commit.message == 'Execute director 7636342309 inactive 466 stage once'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 35
     steps:
-      - name: Exact active version source-only gate classification
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 66c7a5dbe885cb6cbf4fbe5f1f074b415aecdc31
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Exact reviewed source and dependency pins
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 66c7a5dbe885cb6cbf4fbe5f1f074b415aecdc31
+          test "$(git rev-parse HEAD:qa/lead1-liked-guard-stage.mjs)" = edd77e0b7af13310ebb56eae7c517c403cfc8da2
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-release.mjs)" = 9df4f27659a3025db7b06c88e85755c3c5b5ffbb
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-runner.mjs)" = 9833f4f9241975fd45ee14002aa8677157096852
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-replay-registration.mjs)" = 83b6f40926a486d915df7216522662b970eb7bc6
+          test "$(git rev-parse HEAD:qa/server-466-canonical-writer-count-authority.mjs)" = ec951d11ef51404b3011836b14443638be8d18c0
+          test "$(git rev-parse HEAD:qa/server-448-combined-curated-retry-composition.mjs)" = e4f001d7305e66c232b74f42ff95ca69de696b88
+          test "$(git rev-parse HEAD:scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
+          test "$(git rev-parse HEAD:scripts/app728-direct-preflight.mjs)" = 616668dfd30092a935bc3906078f88d1d6a2a372
+          node --check qa/lead1-liked-guard-stage.mjs
+          echo EXACT_466_STAGE_SOURCE_PIN_PASS
+      - name: Register two inactive immutable candidates, never change traffic
+        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SORIDRAW_466_STAGE_APPROVED: 'director-7636342309-stage-only'
         run: |
-          node --input-type=module <<'JS'
-          import {createHash} from 'node:crypto';
-          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
-          async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
-          const targets=[{name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',count:15,core:'production-main.mjs',hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},{name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',count:16,core:'preview-entry.mjs',hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}];
-          const sha=b=>createHash('sha256').update(b).digest('hex');
-          for(const t of targets){
-           async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
-           await active();
-           const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];if(mods.length!==t.count)throw Error('MODULE_COUNT_HOLD');
-           const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');if(sha(core)!==t.hash)throw Error('CORE_HOLD');
-           const src=core.toString('utf8');
-           const names=['adjustExploreLikeCounterDeltaCore174','adjustExploreLikeCounterDelta','handlePublicationR2CoreLegacy016','refreshLikeCount','processExploreLikeAggregateWave035','processExploreLikeUserQueueWave075','refreshCommentCount','applyPublicLikeCountPlan448','handleLikeD1Core','processExploreLikeBatches035Core056','assertLegacyLikeWriterOpen163','handlePublicationR2Core','releaseDueCommonPublicLikeWindow448','releaseDuePublicLikeWindow416','savePublicLikeCheckpoint416'];
-           const decl=[...src.matchAll(/(?:^|\n)[ \t]*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)];
-           const line=i=>src.slice(0,i).split('\n').length;
-           function summarize(name){
-             const defs=decl.filter(d=>d[1]===name);
-             if(defs.length!==1)return {name,definitions:defs.length};
-             const d=defs[0],start=d.index+(d[0].startsWith('\n')?1:0),end=src.indexOf('\n}',start);
-             if(end<start||end-start>65000)return {name,definitions:1,boundary:'HOLD'};
-             const fn=src.slice(start,end+2);
-             const calls=[...src.matchAll(new RegExp('\\b'+name+'\\s*\\(','g'))].filter(m=>m.index<start||m.index>=start+d[0].length+1);
-             const refs=calls.slice(0,24).map(m=>({line:line(m.index),nearestFunction:decl.filter(a=>a.index<m.index).at(-1)?.[1]??null}));
-             const mutations=[...fn.matchAll(/\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+track_stats\b/gi)].length;
-             return {name,definitions:1,lines:[line(start),line(end)],mutations,refs,refCount:calls.length,
-               guards:{legacy163:/\bassertLegacyLikeWriterOpen163\s*\(/.test(fn),cutover174:/explore_like_cutover_control_174/.test(fn),phaseOpen:/phase\s*=\s*['"]open['"]/.test(fn),phaseFrozen:/phase\s*=\s*['"]frozen['"]/.test(fn),missingTableFallback:/isMissingLikeCutoverControl174/.test(fn),usesChanges:/changes\(\)\s*=\s*1/.test(fn),private416:/STAGE416_SHARED_D1_INTAKE_ACTIVE/.test(fn),usesBatch:/\.batch\s*\(/.test(fn),usesSharedAlarm:/runAggregate194|finalizeAggregate195/.test(fn),checkpointSaveCalls:(fn.match(/\bsavePublicLikeCheckpoint416\s*\(/g)||[]).length},
-               sql:{likeAssignment:/\blike_count\s*=/i.test(fn),commentAssignment:/\bcomment_count\s*=/i.test(fn),clockAssignment:/\bupdated_at\s*=/i.test(fn),clockExcluded:/\bupdated_at\s*=\s*excluded\.updated_at/i.test(fn),clockMonotonic:/\bupdated_at\s*=\s*MAX\s*\(\s*COALESCE\s*\(\s*track_stats\.updated_at/i.test(fn),clockBoundParameter:/\bupdated_at\s*=\s*\?/i.test(fn),whereClockEquality:/\bWHERE\b[\s\S]{0,350}\bupdated_at\s*=\s*\?/i.test(fn)}};
-           }
-           const summary=names.map(summarize);
-           await active();
-           console.log('ACTIVE_WRITER_GATE_SOURCE_BOUNDARY',JSON.stringify({worker:t.name,version:t.id,summary}));
-          }
-          console.log('SOURCE_ONLY_SCOPE: pinned active function boundaries and lexical predicates/call references; not executed routes, D1 control phase, exhaustive call graph, billing or runtime writer exclusion; no business query, raw source export or mutation');
+          set -eu
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/466-stage-error.log"' EXIT
+          set +e
+          node qa/lead1-liked-guard-stage.mjs --stage-only 2>"$RUNNER_TEMP/466-stage-error.log" | grep --line-buffered -E '^(466_EXACT_ACTIVE_COMPOSITION_PASS|466_INACTIVE_UPLOAD_INTENT|466_INACTIVE_CANDIDATE_ID|466_INACTIVE_STAGE_PASS|466_EXACT_STAGED_REUSE_PASS|466_BOTH_INACTIVE_STAGE_READBACK_PASS)( |$)'
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          code=${codes[0]}
+          if [ "$code" -eq 0 ] && [ "${codes[1]}" -ne 0 ]; then code=1; fi
+          if [ "$code" -ne 0 ]; then
+            node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          const s=readFileSync(process.env.RUNNER_TEMP+'/466-stage-error.log','utf8');
+          const allowed=['NEW_466_APPROVAL_HOLD','EXACT_STAGE_CONTEXT_HOLD','466_STAGE_ONLY_WRITE_SCOPE_HOLD','EXISTING_AUTH_MISSING','ACTIVE_VERSION_DRIFT','ACTIVE_DEPLOYMENT_DRIFT','ACTIVE_DRIFT','ORIGINAL_RESTORE_RETENTION_HOLD','ORIGINAL_GRAPH_DRIFT_HOLD','MAIN_SELECTION_HOLD','CORE_ID_HOLD','MODULE_ENCODING_HOLD','466_EXACT_CORE_HOLD','466_CORE_SYNTAX_HOLD','COMPANION_DRIFT_HOLD','NAMED_HANDLER_HOLD','BINDING_COUNT_HOLD','BINDING_NAME_HOLD','BINDING_PARITY_HOLD','LIVE_SETTINGS_BINDING_DRIFT','COMPATIBILITY_DRIFT','SCHEDULE_DRIFT','STAGED_ID_HOLD','SNAPSHOT_SCOPE_HOLD','SNAPSHOT_ID_HOLD','SNAPSHOT_SHAPE_HOLD','SNAPSHOT_DUPLICATE_HOLD','MODULE_OR_MAIN_DRIFT','RUNTIME_OR_MIGRATION_DRIFT','HANDLER_DRIFT','DEPLOYMENT_ID_HOLD','DEPLOYMENT_DETAIL_MISMATCH_HOLD','MALFORMED_PROVIDER_TRAFFIC_HOLD'];
+          const tags=allowed.filter(x=>s.includes(x));
+          const http=s.match(/CF_HTTP_[0-9]{3}_\[[0-9,]*\]/)?.[0];
+          console.log('466_CONTROLLED_STAGE_FAILED',JSON.stringify({tags,http:http??null}));
           JS
+          fi
+          exit "$code"

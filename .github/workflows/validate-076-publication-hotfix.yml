@@ -1,75 +1,56 @@
-name: Validate 076 publication hotfix
-
+name: Verify isolated Library storage access fallback
 on:
   push:
-    branches:
-      - work/publication-state-cost-fix-076
-    paths:
-      - 'src/services/explorePublicationService.ts'
-      - 'cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs'
-      - 'cloudflare/explore-worker/release-patches.json'
-      - '.github/workflows/validate-076-publication-hotfix.yml'
-  workflow_dispatch:
-
+    branches: [qa/library-revision-storage-access-20261212]
+    paths: ['.github/workflows/validate-076-publication-hotfix.yml']
 permissions:
   contents: read
-
 jobs:
-  validate:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: f13d034f440d16e2abc61095f0e4a84d173af407
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Install
-        run: npm ci --no-audit --no-fund
-      - name: TypeScript
-        run: npx tsc --noEmit
-      - name: Build
-        run: npm run build
-      - name: Apply 043 to current deployed canonical Worker source
-        shell: bash
+      - run: |
+          test "$(git rev-parse HEAD)" = f13d034f440d16e2abc61095f0e4a84d173af407
+          test "$(git hash-object src/services/libraryPlaylistRevisionBatch.ts)" = 467d725f7d55b011807d1ce9c5dcee5a62fc14c5
+      - run: npm ci --no-audit --no-fund
+      - name: Actual extracted source with isolated storage ports
         run: |
-          set -euo pipefail
-          rm -rf .tmp-worker
-          mkdir -p .tmp-worker
-          cp cloudflare/explore-worker/canonical/preview-worker.js .tmp-worker/worker.js
-          SORIDRAW_REMOTE_WORKER_DIR="$PWD/.tmp-worker" node cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs
-          node --check .tmp-worker/worker.js
-      - name: Verify publication hotpath contracts
-        shell: bash
-        run: |
-          set -euo pipefail
           node <<'NODE'
-          const fs = require('fs');
-          const client = fs.readFileSync('src/services/explorePublicationService.ts', 'utf8');
-          const worker = fs.readFileSync('.tmp-worker/worker.js', 'utf8');
-          const release = JSON.parse(fs.readFileSync('cloudflare/explore-worker/release-patches.json', 'utf8'));
-          const mustClient = [
-            'SORIDRAW_PUBLICATION_STATE_SESSION_VALIDATION_076_20260913',
-            'const PUBLICATION_CACHE_SCHEMA_VERSION = 2',
-            'publicationServerValidatedUids',
-            "requestExplore(user, '/v1/me/music-note-publications-bundle')",
-          ];
-          for (const token of mustClient) if (!client.includes(token)) throw new Error(`client contract missing: ${token}`);
-          const mustWorker = [
-            'SORIDRAW_PUBLICATION_TARGETED_R2_HOTPATH_043_20260913',
-            'syncExploreFeedR2Publication043(env, feedItem)',
-            'syncExploreFeedR2Private043(env, row.id)',
-            'syncExploreFeedR2OptionPatch043(env, row.id',
-            'patchExploreProfileR2Publication043(env, authContext.uid',
-          ];
-          for (const token of mustWorker) if (!worker.includes(token)) throw new Error(`worker contract missing: ${token}`);
-          for (const token of [
-            'await syncExploreFeedR2Publication012(env, feedItem);',
-            'syncExploreFeedR2Private017(env, row.id),',
-            'syncExploreFeedR2OptionPatch017(env, row.id, {',
-          ]) {
-            const start = worker.indexOf('async function handleMusicNote');
-            if (start >= 0 && worker.slice(start).includes(token)) throw new Error(`legacy publication helper still active: ${token}`);
+          const fs=require('node:fs'),assert=require('node:assert/strict'),ts=require('typescript');
+          const sf=ts.createSourceFile('batch.ts',fs.readFileSync('src/services/libraryPlaylistRevisionBatch.ts','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+          const names=['STORAGE_PREFIX','timers','pendingMemory','memoryOnlyPendingUids','storageFailureRetryBudget','normalizeUid','storageKey','safeVersion','readPending','writePending','clearPending'];
+          const code=names.map(name=>{
+            const node=sf.statements.find(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(sf)===name));
+            assert.ok(node,name);return node.getText(sf);
+          }).join('\n');
+          const js=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+          const run=new Function('scope','with(scope){'+js+';return {readPending,writePending,clearPending,pendingMemory,memoryOnlyPendingUids,storageFailureRetryBudget,storageKey};}');
+          for(const mode of ['denied','absent','quota','silent','readFail','healthy','removeFail']){
+            const mem=new Map([['unrelated','preserve']]);
+            const storage={getItem:k=>{if(mode==='readFail')throw Error('read');return mem.get(k)??null},setItem:(k,v)=>{if(mode==='quota')throw Error('quota');if(mode!=='silent')mem.set(k,v)},removeItem:k=>{if(mode==='removeFail')throw Error('remove');mem.delete(k)}};
+            const scope={window:{clearTimeout(){}}};Object.defineProperty(scope,'localStorage',{get(){if(mode==='denied')throw Error('SecurityError');return mode==='absent'?undefined:storage}});
+            const f=run(scope),v={latestVersion:2,updatedAt:3},durable=mode==='healthy'||mode==='removeFail';
+            assert.equal(f.readPending('u'),null);
+            assert.equal(f.writePending('u',v),durable);
+            assert.equal(f.readPending('u'),v);
+            assert.equal(f.memoryOnlyPendingUids.has('u'),!durable);
+            assert.equal(f.storageFailureRetryBudget.has('u'),!durable);
+            f.clearPending('u');
+            assert.equal(f.pendingMemory.has('u'),false);
+            assert.equal(f.memoryOnlyPendingUids.has('u'),false);
+            assert.equal(f.storageFailureRetryBudget.has('u'),false);
+            assert.equal(mem.get('unrelated'),'preserve');
+            console.log('LIBRARY_STORAGE_'+mode+'_PASS');
           }
-          if (release.patches.at(-1) !== '043-publication-targeted-r2-hotpath.mjs') throw new Error('043 is not last release patch');
-          console.log('076 publication hotfix contracts PASS');
           NODE
+      - run: npm run lint
+      - run: npm run build

@@ -1,0 +1,28 @@
+name: NOTE103 exact reviewed durable ACK combined chain
+on:
+  push:
+    branches: [qa/lead1-note103-durable-ack-full-chain-20261211]
+    paths: ['.github/workflows/qa-note103-durable-ack-chain.yml']
+permissions:
+  contents: read
+jobs:
+  chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 41ed3a0be7e06e8af836877e71f4436134167cc1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify exact integrated blobs and reproduce retired-journal replay
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 41ed3a0be7e06e8af836877e71f4436134167cc1
+          test "$(git rev-parse HEAD:functions/src/musicNotePublicationIssuerP0.ts)" = 6eced9f58f4e72f8ec52ca6cf5078b0d75748ffa
+          test "$(git rev-parse HEAD:functions/src/musicNoteCanonicalEvidenceReadClientP0.ts)" = b46ab44e4bd042f7875ecf6e2ccb4db1c3b270ea
+          test "$(git rev-parse HEAD:functions/src/musicNoteCanonicalEvidenceVerifierP0.ts)" = efd64bbbdd96f4b7be261c923b91cd947bb8ea82
+          test "$(git rev-parse HEAD:scripts/qa-note-103-cloudflare-firebase-full-chain.mjs)" = 77043acc2f3e81af9fd30f990f6938468b7b7c61
+          node --experimental-strip-types scripts/qa-note-103-cloudflare-firebase-full-chain.mjs

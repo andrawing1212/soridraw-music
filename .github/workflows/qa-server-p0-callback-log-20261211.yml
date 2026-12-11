@@ -32,7 +32,7 @@ jobs:
         run: |
           set -eu
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-retry-claim-conflict.mjs)" = "20ce98622ab0151afaeb7bdccc40d2185afafdee"
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-retry-claim-conflict.mjs)" = "5fac0415bfb3b3284bc5e0fff21d40925727905e"
           test "$(git -C archived rev-parse HEAD)" = 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
           test "$(git -C archived rev-parse HEAD:server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
           node --check qa-source/qa/verify-server-448-retry-claim-conflict.mjs

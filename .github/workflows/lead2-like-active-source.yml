@@ -1,4 +1,4 @@
-name: LEAD2 APP418 fresh public publication bounded parity
+name: LEAD2 exact production precommit recovery and retirement callsite predicates
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,90 +10,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - name: Pin exact observed publication and bounded public rows
-        run: |
-          python3 - <<'PY'
-          import json,subprocess,urllib.request,urllib.error,datetime
-          t=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
-          if t.returncode:raise SystemExit('AUTH_HOLD')
-          root='https://soridraw-app-866a5-default-rtdb.firebaseio.com/'
-          def get(path):
-              with urllib.request.urlopen(urllib.request.Request(root+path+'.json',headers={'Authorization':'Bearer '+t.stdout.strip()},method='GET'),timeout=15) as r:return json.load(r)
-          try:
-              b=get('publicSync/exploreLike')
-              if not isinstance(b,dict) or b.get('actorUid')!='stage416-public' or b.get('settledAfterProjection416') is not True:raise ValueError()
-              if type(b.get('at')) is not int or b['at'] < int(datetime.datetime(2026,12,11,18,15,tzinfo=datetime.timezone.utc).timestamp()*1000):
-                  print('NO_RECENT_PUBLIC_SIGNAL; no incident substitution')
-                  data=[]
-              else:
-                  def vals(x):return list(x.values()) if isinstance(x,dict) else x if isinstance(x,list) else []
-                  rows=vals(b.get('rows'))+vals(b.get('overflow416'))
-                  times=[x['at'] for x in rows if isinstance(x,dict) and type(x.get('at')) is int]
-                  latest=[x for x in rows if isinstance(x,dict) and x.get('at')==max(times,default=-1)]
-                  print('RECENT_PUBLIC_SIGNAL_TIME',datetime.datetime.fromtimestamp(b['at']/1000,datetime.timezone.utc).isoformat())
-                  if len(latest)>3 or b.get('manifest416'):raise ValueError()
-                  data=[]
-                  for x in latest:
-                      i,o=x.get('trackId'),x.get('ownerUid')
-                      if not isinstance(i,str) or not 0<len(i)<=512 or not isinstance(o,str) or not 0<len(o)<=128:raise ValueError()
-                      data.append({'id':i,'owner':o})
-                  if len({x['id'] for x in data})!=len(data):raise ValueError()
-                  print('RECENT_SIGNAL_ROWS_NOT_DIRECTOR_IDENTITY',len(data))
-              import os
-              fd=os.open('/tmp/lead2-incident-public-rows.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-              with os.fdopen(fd,'w') as f:json.dump(data,f)
-          except Exception as e:raise SystemExit('SIGNAL_READ_HOLD_'+str(e.code if isinstance(e,urllib.error.HTTPError) else 'schema_or_scope'))
-          PY
-      - name: Compare indexed canonical count and exact public R2 objects
+      - name: Verify recovered precommit and classify dependency references in pinned active modules
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const file='/tmp/lead2-incident-public-rows.json';
-          try {
-            const rows=JSON.parse(fs.readFileSync(file,'utf8'));
-            if(!Array.isArray(rows)||rows.length>3)throw Error('SCOPE_HOLD');
-            if(!rows.length){console.log('NO_RECENT_ROWS; no D1 or R2 calls');process.exitCode=0}
-            else {
-              const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/',token=process.env.CLOUDFLARE_API_TOKEN;
-              if(!token)throw Error('AUTH_HOLD');
-              async function call(p,body,missing=false){const r=await fetch(root+p,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(r.status===404&&missing)return null;if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json()}
-              const prod='soridraw-explore-api',pid='aa4468a9-c7e2-42bd-b557-c7864f71ad62',shared='soridraw-explore-preview',sid='8e3295fe-a71d-4896-b1ae-d19d329da232';
-              async function active(n,id){const a=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
-              await active(prod,pid);await active(shared,sid);
-              const pm=(await call('workers/scripts/'+prod+'/versions/'+pid))?.result?.resources?.bindings||[];
-              const sm=(await call('workers/scripts/'+shared+'/versions/'+sid))?.result?.resources?.bindings||[];
-              const binding=(a,n)=>a.find(x=>x.name===n),dbid=b=>b?.id||b?.database_id,bucketid=b=>b?.bucket_name||b?.bucket;
-              const db=dbid(binding(pm,'DB')),bucket=bucketid(binding(pm,'PROFILE_MEDIA'));
-              if(!/^[a-f0-9-]{36}$/.test(db||'')||!/^[a-z0-9-]{3,63}$/.test(bucket||'')||db!==dbid(binding(sm,'DB'))||bucket!==bucketid(binding(sm,'PROFILE_MEDIA')))throw Error('AUTHORITY_HOLD');
-              const marks=rows.map(()=>'?').join(',');
-              const sql="SELECT t.id,t.owner_uid,t.is_public,t.status,COALESCE(s.like_count,0) AS published_count,(SELECT COUNT(*) FROM (SELECT 1 FROM likes WHERE track_id=t.id LIMIT 101)) AS membership_bounded FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id IN ("+marks+")";
-              const q=(await call('d1/database/'+db+'/query',{sql,params:rows.map(x=>x.id)}))?.result?.[0];
-              if(!q?.success||q.results?.length!==rows.length||q.meta?.rows_written!==0||!Number.isFinite(q.meta?.rows_read)||q.meta.rows_read>330)throw Error('D1_SCOPE_HOLD');
-              const object=key=>call('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key),undefined,true);
-              const ident=x=>String(x?.id||x?.trackId||'').trim(),count=x=>{const n=x?.likeCount??x?.stats?.likeCount;return Number.isSafeInteger(n)&&n>=0?n:null};
-              const results=[];
-              for(let i=0;i<rows.length;i++){
-                const row=rows[i],x=q.results.find(y=>y.id===row.id);
-                if(x?.owner_uid!==row.owner||x?.is_public!==1||x?.status!=='published'||!Number.isSafeInteger(x.published_count)||!Number.isSafeInteger(x.membership_bounded))throw Error('PUBLIC_SCOPE_HOLD');
-                const c=await object('internal/explore/shared-track-card-v115/'+encodeURIComponent(row.id)+'.json');
-                const p=await object('internal/explore/shared-profile-v113/'+encodeURIComponent(row.owner)+'.json');
-                if(c?.card&&ident(c.card)!==row.id)throw Error('CARD_ID_HOLD');
-                if(p&&p?.body?.data?.profile?.uid!==row.owner)throw Error('PROFILE_ID_HOLD');
-                const items=p?.body?.data?.items;
-                if(p&&(!Array.isArray(items)||items.length>100))throw Error('PROFILE_SCHEMA_HOLD');
-                const matches=(items||[]).filter(y=>ident(y)===row.id);
-                if(matches.length>1)throw Error('DUPLICATE_PROFILE_TRACK');
-                results.push({slot:i+1,published:x.published_count,membership:x.membership_bounded===101?'AT_LEAST_101':x.membership_bounded,card:count(c?.card),profile:count(matches[0])});
-              }
-              await active(prod,pid);await active(shared,sid);
-              console.log('RECENT_PUBLIC_COUNT_OBSERVATION_NOT_INCIDENT_IDENTITY',JSON.stringify({results,reads:q.meta.rows_read,writes:q.meta.rows_written,r2Gets:rows.length*2,nonAtomic:true}));
-            }
-          } catch(e){console.log('OBSERVATION_HOLD',/^[A-Z_0-9]+$/.test(e.message)?e.message:'schema_or_transport');process.exitCode=1}
-          finally {fs.rmSync(file,{force:true})}
+          import {createHash} from 'node:crypto';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
+          async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
+          const targets=[{name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',count:15,core:'production-main.mjs',hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},{name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',count:16,core:'preview-entry.mjs',hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}];
+          const names=['EXPLORE_MIRROR_PREVIEW','EXPLORE_MIRROR_TEST','SORIDRAW_PRIVATE_FINAL416_ENDPOINT','SORIDRAW_PUBLIC_RELEASE416_ENDPOINT','SORIDRAW_PUBLICATION_RELEASE431_ENDPOINT'];
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          for(const t of targets){
+           async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
+           await active();
+           const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];if(mods.length!==t.count)throw Error('MODULE_COUNT_HOLD');
+           const core=Buffer.from(mods.find(m=>m.name===t.core)?.content_base64||'','base64');if(sha(core)!==t.hash)throw Error('CORE_HOLD');
+           if(t.count===15){const m=mods.filter(x=>x.name==='app607/owner-follow-precommit-557.mjs');if(m.length!==1||sha(Buffer.from(m[0].content_base64||'','base64'))!=='d20cd68063167a55e48bd55fd6564532376083d78fd9f948a8d627610f673095')throw Error('PRECOMMIT_HOLD');console.log('EXACT_PRECOMMIT_RECOVERY_PASS',JSON.stringify({version:t.id,module:m[0].name,sha256:'d20cd68063167a55e48bd55fd6564532376083d78fd9f948a8d627610f673095'}))}
+           const refs=[];
+           for(const m of mods){const s=Buffer.from(m.content_base64||'','base64').toString('utf8');for(const n of names){const matches=[...s.matchAll(new RegExp('\\b'+n+'\\b','g'))];if(!matches.length)continue;const directFetch=matches.filter(x=>/^\s*(?:\?\.)?\.?(?:fetch)\s*\(/.test(s.slice(x.index+n.length,x.index+n.length+40))).length;
+           const nearby=matches.map(x=>s.slice(Math.max(0,x.index-600),x.index+600));refs.push({module:m.name,binding:n,mentions:matches.length,directFetch,nearMirror:nearby.some(y=>/mirror/i.test(y)),nearSchedule:nearby.some(y=>/schedule|alarm/i.test(y)),nearPublicRelease:nearby.some(y=>/publicRelease|releaseEndpoint/i.test(y)),nearPrivateFinal:nearby.some(y=>/finalEndpoint|privateFinal/i.test(y)),nearPublication:nearby.some(y=>/publication/i.test(y))});}}
+           await active();console.log('DEPENDENCY_SOURCE_PREDICATES',JSON.stringify({worker:t.name,version:t.id,refs}));
+          }
+          console.log('READ_ONLY_COMPLETE; reference and proximity predicates only, not runtime invocation or complete call graph; no raw live source export');
           JS

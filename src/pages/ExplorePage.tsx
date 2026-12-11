@@ -2507,8 +2507,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       deferredManifest = null;
       for (const timer of manifestTimers) window.clearTimeout(timer);
       manifestTimers.clear();
-      const stillCurrent = () => !cancelled && newestManifestVersion === signal.version &&
-        Date.now() - signal.at <= 180_000;
+      const withinSessionRetention = () => !cancelled && Date.now() - signal.at <= 180_000;
+      const stillCurrent = () => withinSessionRetention() && newestManifestVersion === signal.version;
       const startManifest = () => {
         if (!stillCurrent()) return;
         const visibleIds = [...publicLikeVisibleTracksRef192.current.keys()];
@@ -2520,8 +2520,13 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
           if (!stillCurrent()) return;
           void fetchExplorePublicLikeManifestMatches416(manifest, visibleIds)
             .then((manifestRows) => {
-              if (!stillCurrent()) return;
-              if (queueRelevantRows192(manifestRows)) scheduleRefresh192(0);
+              if (!withinSessionRetention()) return;
+              // A newer manifest cancels old starts/retries, not a successful
+              // exact response already in flight. Recover only unseen rows;
+              // do not restart a known track's exhausted retry budget.
+              const rows = stillCurrent() ? manifestRows : manifestRows.filter(row =>
+                row.at > (latestTrackAt.get(row.trackId) || 0));
+              if (queueRelevantRows192(rows)) scheduleRefresh192(0);
             })
             .catch((reason) => {
               if (!stillCurrent()) return;

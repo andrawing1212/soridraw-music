@@ -1586,6 +1586,11 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
   return overlaid;
 }
 
+// A receiver's display-only hint must also stay out of legacy hydration's
+// persisted liked-card projection, even when its boolean matches canonical.
+export const hasExploreRemotePrivateHint416 = (uid: string, trackId: string): boolean =>
+  !readLikeOutbox(uid)[trackId] && typeof readExploreLikeIntent416(uid, trackId) === 'boolean';
+
 // Final render only: never embed a received private count in cached/base arrays.
 export const readExplorePrivateLikeDisplayCount416 = (uid: string, trackId: string): number | undefined => {
   const pending = readLikeOutbox(uid)[trackId];

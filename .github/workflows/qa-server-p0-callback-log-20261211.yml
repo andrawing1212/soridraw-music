@@ -1,4 +1,4 @@
-name: P0 fresh follow trial after registration read-only
+name: P0 actual follow trial narrow D1 cost read-only
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -6,84 +6,25 @@ on:
 permissions:
   contents: read
 jobs:
-  publication:
+  cost:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - name: New post-deployment publication window and exact target timestamp
-        run: |
-          python3 - <<'PY'
-          import json,subprocess,urllib.request,urllib.error,datetime,collections
-          start='2026-12-11T06:43:48.935113Z'
-          end=datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z')
-          names=['publishexploreownerfollower542','publishexplorepublicfollow669']
-          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="'+start+'" AND timestamp<="'+end+'" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
-          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=100','--format=json(timestamp,resource.labels.service_name,httpRequest.status)'],capture_output=True,text=True)
-          if p.returncode: print('LOG_READ_HOLD');raise SystemExit(1)
-          rows=json.loads(p.stdout)
-          print('OBSERVATION_WINDOW',start,end)
-          for n in names:
-              hits=[x for x in rows if x.get('resource',{}).get('labels',{}).get('service_name')==n]
-              print('CALLBACK',n,'count=',len(hits),'status=',dict(collections.Counter(str(x.get('httpRequest',{}).get('status','unknown')) for x in hits)))
-          t=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
-          if t.returncode: raise SystemExit('AUTH_HOLD')
-          # Same already observed public pair. No count/identity/receipt payload.
-          own='rcZ2GZrBndOZzT8C635eiNBjYIJ2'
-          other='99rbjBuypFUkWELPbZ9uUDoqEna2'
-          paths={'actor377':'userSync/'+own+'/exploreFollow/at','target542':'ownerFollowerSync532/'+other+'/at','target667':'publicSync/exploreFollowProfiles667/'+other+'/at'}
-          cutoff=datetime.datetime.fromisoformat(start.replace('Z','+00:00')).timestamp()*1000
-          failed=0
-          for name,path in paths.items():
-              try:
-                  req=urllib.request.Request('https://soridraw-app-866a5-default-rtdb.firebaseio.com/'+path+'.json',headers={'Authorization':'Bearer '+t.stdout.strip()})
-                  with urllib.request.urlopen(req,timeout=15) as resp: v=json.load(resp)
-                  valid=type(v) is int and 0<v<253402300799000
-                  print('SIGNAL',name,datetime.datetime.fromtimestamp(v/1000,datetime.timezone.utc).isoformat() if valid else 'ABSENT_OR_INVALID','newWindow=',valid and v>=cutoff)
-              except Exception as e:
-                  failed+=1; print('SIGNAL_HOLD',name,e.code if isinstance(e,urllib.error.HTTPError) else 'transport')
-          print('READ_ONLY_COMPLETE returned=',len(rows),'limit=100','failed=',failed,'no writes')
-          if failed: raise SystemExit(1)
-          PY
-      - name: Correlate new production follow HTTP events without raw payload
+      - name: Read billing row metrics for the actual unfollow minute
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          python3 - <<'PY'
-          import os,json,urllib.request,urllib.error,datetime,re
-          token=os.environ.get('CLOUDFLARE_API_TOKEN','')
-          if len(token)<24: raise SystemExit('CF_EXISTING_TOKEN_UNAVAILABLE')
-          begin=int(datetime.datetime.fromisoformat('2026-12-11T06:43:48.935113+00:00').timestamp()*1000)
-          finish=int(datetime.datetime.now(datetime.timezone.utc).timestamp()*1000)
-          endpoint='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/observability/telemetry/query'
-          hold=0;total=0;seen=set()
-          for lo in range(begin,finish,300000):
-              hi=min(lo+300000,finish)
-              filters=[{'key':'$metadata.service','operation':'eq','type':'string','value':'soridraw-explore-api'}]
-              body={'queryId':'follow-postregistration-20261211','timeframe':{'from':lo,'to':hi},'view':'events','limit':100,'dry':False,'parameters':{'datasets':['cloudflare-workers'],'filters':filters,'filterCombination':'and'}}
-              try:
-                  req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
-                  with urllib.request.urlopen(req,timeout=30) as resp:j=json.load(resp)
-                  ev=(j.get('result') or {}).get('events') or {}
-                  rows=ev.get('events')
-                  if j.get('success') is not True or not isinstance(rows,list):raise ValueError()
-                  total+=len(rows)
-                  print('CF_WINDOW',lo,hi,'returned=',len(rows),'count=',ev.get('count'),'capped=',len(rows)>=100)
-                  for row in rows:
-                      meta=row.get('$metadata') or {};event=(row.get('$workers') or {}).get('event') or {}
-                      trigger=str(meta.get('trigger') or '')+' '+str(meta.get('message') or '')+' '+str((event.get('request') or {}).get('url') or '')
-                      if re.search(r'(PUT|DELETE)',trigger) and re.search(r'/v1/profiles/[^/?]+/follow(?:[? ]|$)',trigger):
-                          status=meta.get('statusCode') or (event.get('response') or {}).get('status')
-                          ts=row.get('timestamp') or meta.get('timestamp')
-                          method='PUT' if 'PUT' in trigger else 'DELETE'
-                          if type(ts) is not int or type(status) is not int:continue
-                          key=(ts,method,status)
-                          if key not in seen: print('FOLLOW_MUTATION',ts,method,status);seen.add(key)
-              except Exception as e:
-                  hold+=1;print('CF_QUERY_HOLD',e.code if isinstance(e,urllib.error.HTTPError) else 'schema_or_transport')
-          print('CF_READ_ONLY_COMPLETE',total,'followEvents=',len(seen),'heldWindows=',hold)
-          if hold:raise SystemExit(1)
-          PY
+          node --input-type=module <<'JS'
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token)throw Error('AUTH_HOLD');
+          const query=`query { viewer { accounts(filter:{accountTag:"e1a30fc9ef497fda1d34f4ab3dc1da45"}) { d1AnalyticsAdaptiveGroups(limit:10,filter:{databaseId:"217ef5b1-5d80-4f7c-afc7-9e07eb05c06b",datetime_geq:"2026-12-11T06:57:00Z",datetime_lt:"2026-12-11T06:58:00Z"}) { sum { readQueries writeQueries rowsRead rowsWritten } } } } }`;
+          const r=await fetch('https://api.cloudflare.com/client/v4/graphql',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query}),signal:AbortSignal.timeout(30000)});
+          const j=await r.json().catch(()=>null);
+          if(!r.ok||j?.errors?.length){console.log('METRIC_HOLD',r.status,JSON.stringify((j?.errors||[]).map(e=>{const s=String(e.message||'');return /permission|auth|access/i.test(s)?'AUTH':/unknown|field|argument|validation/i.test(s)?'SCHEMA':'OTHER'})));throw Error('METRIC_UNAVAILABLE')}
+          const groups=j?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups;
+          if(!Array.isArray(groups))throw Error('SCHEMA_HOLD');
+          const fields=['readQueries','writeQueries','rowsRead','rowsWritten'];
+          const totals=Object.fromEntries(fields.map(k=>[k,0]));
+          for(const g of groups)for(const k of fields){if(!Number.isFinite(g.sum?.[k])||g.sum[k]<0)throw Error('METRIC_INVALID');totals[k]+=g.sum[k]}
+          console.log('D1_TRIAL_MINUTE',JSON.stringify({from:'2026-12-11T06:57:00Z',to:'2026-12-11T06:58:00Z',groups:groups.length,totals,scope:'shared_database_not_single_operation',readOnly:true}));
+          JS

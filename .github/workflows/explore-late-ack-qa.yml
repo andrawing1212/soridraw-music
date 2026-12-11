@@ -1,0 +1,59 @@
+name: P0 Explore late ACK and retained signal delta
+on:
+  push:
+    branches: [qa/explore-late-ack-retained-20261211]
+    paths: ['.github/workflows/explore-late-ack-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Pin combined product
+        run: |
+          test "$(git hash-object src/services/exploreLikeService.ts)" = 7d450e45b304bec4d956d7b85fdec278f1cf9660
+          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 0d51a596d55ec858a0886f63add7117b066c220f
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = f3929c32e16b7003f72f5ec79bf327361f200903
+          test "$(git diff --name-only 6e8e206f15a37cf125a28c9b23786898032d8fcb HEAD)" = .github/workflows/explore-late-ack-qa.yml
+      - run: npm ci --no-audit --no-fund
+      - name: Execute actual late ACK and first retained receiver delta
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'),assert=require('node:assert/strict'),ts=require('typescript'),vm=require('node:vm');
+          const s=fs.readFileSync('src/services/exploreLikeService.ts','utf8'),p=fs.readFileSync('src/services/explorePublicLikeSyncService.ts','utf8'),page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
+          const cut=(src,a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+1);assert(i>=0&&j>i,a);return src.slice(i,j)};
+          const ack=cut(s,'      const acceptedForSignal127: ExploreLikeAcceptedRow127[] = [];','      persistLikedStateCache(uid, cache);');
+          const recv=cut(s,'const applyRemoteLikeSignal127 =','let activeLikeSignalUid127 =');
+          const code=`let clock=10000,locks={},outbox={},seen=0,cache=new Map(),unresolved={},events=[],mem=new Map(); const Date={now:()=>clock},window={localStorage:{getItem:k=>mem.get(k)||null,setItem:(k,v)=>mem.set(k,v)}};
+          const PUBLIC_LIKE_SIGNAL_MAX_192=50,EXPLORE_LIKE_DEFERRED_PUBLIC_LOCK_MS_420=1500000,EXPLORE_LIKE_SHARED_PUBLISH_LOCK_MS_120=90000;
+          const readSeenLikeSignal127=()=>seen,readRepairTarget127=()=>0,requestRepair127=()=>{},readLikeOutbox=()=>outbox,readSnapshotPending127=()=>unresolved,getLikedStateCache=()=>cache,readLikeDisplayLocks=()=>locks,patchExploreLikedTrackMembership=()=>{},persistLikedStateCache=()=>{},writeSnapshotPending127=()=>{},persistLikeDisplayLocks=()=>{},markLocalLikeCatalogReady135=()=>{},markSeenLikeSignal127=(_,v)=>{seen=v},dispatchLikeSync=x=>events.push(x),auth={currentUser:null};
+          ${cut(p,'const normalizeId192 =','const normalizeSignal192 =')}
+          ${cut(p,'const PUBLIC_LIKE_SETTLED_ACK_KEY_396 =','export type ExplorePublicLikeSignalRow192 =')}
+          ${cut(s,'const clampLikeCount =','// Local mutation order')}
+          ${cut(s,'export const readDeferredLikeClock420 =','const normalizeLikeSignal127 =')}
+          ${cut(s,'export const resolveExploreLikeAckCount420 =','// Only an explicit post-projection signal')}
+          ${recv}
+          export function receive(signal,initial){applyRemoteLikeSignal127('u',signal,initial);return {lock:locks.t,liked:cache.get('t'),events}}
+          export function ack(result,pending,serverAcceptedAt192){const uid='u',batchEntries=[pending],resultByTrack=new Map([['t',result]]),latest=outbox,canonicalRevisions172={},snapshotPending127=unresolved,displayLocks=locks,acknowledgedAt=clock,publicSignalAcceptedAt192=serverAcceptedAt192,personalSnapshotSettled127=false; ${ack} return {lock:locks.t,events:canonicalUiAfterPersist127,signal:acceptedForSignal127,liked:cache.get('t'),pending:outbox.t}}
+          export function reset(l={},o={}){clock=10000;locks=l;outbox=o;seen=0;cache=new Map();unresolved={};events=[];mem=new Map()}`;
+          const module={exports:{}};vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports});const f=module.exports;
+          const pending={trackId:'t',ownerUid:'owner',updatedAt:8000,optimisticLikeCount:2,desiredLiked:true};
+          for(const count of [0,1,3,5]){f.reset({}, {t:pending});f.rememberSettledExplorePublicLikeSignal396('u','t',9500,10000,count);let r=f.ack({status:'applied',liked:true,likeCount:1},pending,9000);assert.equal(r.lock,undefined);assert.equal(r.pending,undefined);assert.equal(r.liked,true);assert.equal(r.events[0].privateCountExact416,false);assert.equal(f.readSettledExplorePublicLikeCount396('u','t',r.events[0].acceptedAtPublicClock420),count);assert.equal(f.readSettledExplorePublicLikeCount396('v','t',9000),undefined);}
+          f.reset({}, {t:pending});f.rememberSettledExplorePublicLikeSignal396('u','t',8500,10000,1);let r=f.ack({status:'applied',liked:true,likeCount:1},pending,9000);assert.equal(r.lock.likeCount,2);assert.equal(r.events[0].privateCountExact416,undefined);
+          f.reset();f.rememberSettledExplorePublicLikeSignal396('u','t',9500,10000,3);f.rememberSettledExplorePublicLikeSignal396('u','t',9400,10000,1);assert.equal(f.readSettledExplorePublicLikeCount396('u','t',9000),3);
+          f.reset();const old={trackId:'t',ownerUid:'owner',liked:true,likeCount:2};r=f.receive({version:100,previousVersion:0,results:[old]},true);assert.equal(r.liked,true);assert.equal(r.lock,undefined);assert.equal(r.events[0].privateCountExact416,false);
+          r=f.receive({version:101,previousVersion:100,results:[{...old,liked:false,likeCount:1}]},false);assert.equal(r.liked,false);assert.equal(r.lock.likeCount,1);assert.equal(r.events[1].privateCountExact416,undefined);
+          f.reset({t:{liked:true,likeCount:3,updatedAt:10000,protectUntil:1500000,acceptedAtPublicClock420:9800,deferredPublic420:true}});r=f.receive({version:100,previousVersion:0,results:[{...old,liked:false,acceptedAtPublicClock420:9000,basePublicLikeCount420:2}]},true);assert.equal(r.events.length,0);assert.equal(r.lock.likeCount,3);
+          assert(page.includes('rememberSettledExplorePublicLikeSignal396(user.uid, row.trackId, row.at, Date.now(), card.likeCount)'));assert(page.includes('readSettledExplorePublicLikeCount396(user.uid, detail.trackId, detail.acceptedAtPublicClock420)'));assert(page.includes('likeCount: settledCount420 }])[0].likeCount'));assert(s.includes('applyRemoteLikeSignal127(uid, signal, initial420)'));
+          console.log('P0_LATE_ACK_AND_INITIAL_RETAINED_DELTA_PASS');
+          NODE
+      - run: npm run lint
+      - run: npm run build

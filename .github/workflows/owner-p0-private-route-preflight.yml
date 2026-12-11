@@ -1,4 +1,4 @@
-name: P0 corrected bootstrap identifier classification (read only)
+name: P0 exact candidate trace verification (isolated)
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -9,7 +9,7 @@ concurrency:
   group: soridraw-release-controller
   cancel-in-progress: false
 jobs:
-  prepare:
+  verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -19,23 +19,35 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Corrected identifier classifier on pinned active source (GET only)
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Verify exact request and candidate trace rejection gates without provider credentials
         run: |
           set -eu
-          umask 077
+          node --check qa/owner-follow-p0-registration-release.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import {readFileSync} from 'node:fs';
-          const source=readFileSync('qa/owner-follow-p0-registration-release.mjs','utf8');
-          const line=source.split('\n').find(s=>s.includes("console.log('BOOTSTRAP_REFERENCE_CLASS'"));
-          const match=line.match(/bindingSymbolInActiveModules:sources\.some\(s=>\/(.*?)\/\.test\(s\)\)/);
-          assert(match,'CLASSIFIER_SOURCE_MISSING');
-          const re=new RegExp(match[1]);
-          assert(re.test('env.BOOTSTRAP_TOKEN'));
-          assert(!re.test('env.NOT_BOOTSTRAP_TOKEN'));
-          assert(!re.test('BOOTSTRAP_TOKEN_SUFFIX'));
-          console.log('BOOTSTRAP_CLASSIFIER_SYNTHETIC_PASS');
+          import {buildRegistrationProbeRequest,verifyRegistrationProbe,prepare,stageRegistration} from './qa/owner-follow-p0-registration-release.mjs';
+          import {ORIGINAL_VERSION} from './qa/owner-follow-p0-replay-registration.mjs';
+          assert.equal(typeof prepare,'function');
+          assert.equal(typeof stageRegistration,'function');
+          const v='12345678-1234-1234-1234-123456789012',trace='p0-registration-123-1-'+ 'a'.repeat(32);
+          const req=buildRegistrationProbeRequest(v,trace);
+          assert.equal(req.method,'GET');assert.equal(req.body,null);
+          assert.equal(req.url,'https://internal.invalid/owner-follow/replay557-internal');
+          assert.equal(req.headers.get('Cloudflare-Workers-Version-Overrides'),'soridraw-explore-preview="'+v+'"');
+          assert.equal(req.headers.get('X-Soridraw-P0-Trace'),trace);
+          assert.equal([...req.headers].length,2);
+          const row={scriptName:'soridraw-explore-preview',scriptVersion:{id:v},outcome:'ok',exceptions:[],event:{request:{method:'GET',url:req.url,headers:{'X-Soridraw-P0-Trace':trace}},response:{status:405}}};
+          assert.equal(verifyRegistrationProbe(v,trace,405,[row]).version,v);
+          const reject=(rows,status=405)=>assert.throws(()=>verifyRegistrationProbe(v,trace,status,rows));
+          reject([{...row,scriptVersion:{id:ORIGINAL_VERSION}}]);
+          reject([{...row,scriptVersion:undefined}]);
+          reject([{...row,scriptName:'wrong'}]);
+          reject([{...row,outcome:'exception'}]);
+          reject([{...row,exceptions:[{name:'Error'}]}]);
+          reject([row,row]);reject([]);reject([row],500);
+          reject([{...row,event:{...row.event,response:{status:503}}}]);
+          reject([{...row,event:{...row.event,request:{...row.event.request,headers:{'X-Soridraw-P0-Trace':'different'}}}}]);
+          assert.throws(()=>buildRegistrationProbeRequest(ORIGINAL_VERSION,trace));
+          assert.throws(()=>buildRegistrationProbeRequest(v,'bad-trace'));
+          console.log('REGISTRATION_REQUEST_AND_TRACE_GATES_PASS; synthetic only; no cloud calls');
           JS
-          node qa/owner-follow-p0-registration-release.mjs --prepare-only

@@ -27,6 +27,11 @@ export const EXPLORE_API_BASE = explicitBase || (
       : EXPLORE_API_PRODUCTION
 );
 
+// Existing 448/416 shared scheduler owns public publication on these verified API bases.
+// Keep the legacy client path for isolated TEST or unverified custom endpoints.
+export const COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448 =
+  EXPLORE_API_BASE === EXPLORE_API_PRODUCTION || EXPLORE_API_BASE === EXPLORE_API_PREVIEW;
+
 export const EXPLORE_ENVIRONMENT = isPreviewHost
   ? 'preview'
   : isTestHost

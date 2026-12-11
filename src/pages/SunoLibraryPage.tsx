@@ -1636,6 +1636,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmToken === playlistConfirmHistoryRef.current.token) return;
       if (event.key !== 'Escape') return;
       event.preventDefault();
       closeFloatingMenus();
@@ -5017,6 +5019,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
 
     const handlePopState = () => {
+      if (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmReturnToken === playlistConfirmHistoryRef.current.token) return;
       if (modalHistoryPushedRef.current) return; // Back dismisses the top popup, not selection.
       clearMultiSelect();
       multiSelectHistoryPushedRef.current = false;
@@ -6541,6 +6545,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     }
 
     const handlePopState = () => {
+      if (playlistConfirmHistoryRef.current?.token
+        && window.history.state?.soridrawPlaylistConfirmReturnToken === playlistConfirmHistoryRef.current.token) return;
       closeModal();
     };
 

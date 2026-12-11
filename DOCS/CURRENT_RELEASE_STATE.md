@@ -1,3 +1,11 @@
+## CURRENT — APP422 Hosting-only 정식 배포 완료 / 좋아요 대기 저장소 읽기 오류 방어 (2026-12-12 KST)
+
+- 정식앱 **422**. #1868 exact `700fdd30a6650a6a95b1196288bb853c8d1aa6b0`, blob `c9c939b4594aab760271aa497520b316c1eb42fc`, 독립 REVIEW-2 #7635406205, [QA #48877724853](https://github.com/andrawing1212/soridraw-music/actions/runs/48877724853) job150310761543 집중 5/5 및 TS/Vite PASS, owner #7635496266, merge `eb04607c89ab0c297a4217a8e65e9e21f121c88d`. 비파괴 outbox 읽기, 읽기 불명 상태에서 삭제/덮어쓰기/전송 방어, 해당 UID/track 읽기 실패 후 정확한 새 클릭 확인. 기존 marker writer/정상 30초/route no-op 유지, 신규 원격 요청·폴링·쓰기 없음. #1865 전체 수정 및 #1866 종료 저장 HOLD.
+- #1869 version-only merge `4d03861666923de0552043d399c6fa5a536ea76a`, #1870 trigger `747332dd59a6dbbe5b2afb2c89f35d96c4c58193`. [실제 배포 #48879657673](https://github.com/andrawing1212/soridraw-music/actions/runs/48879657673) jobs150317567134/150318181971 completed SUCCESS, release 06:30:53 KST, `soridraw.com` 및 `soridraw.web.app` 양쪽 68개 정적 파일 전체 byte cmp PASS. artifact16570967370 ZIP SHA256 `92fa925edd4a684a67bf86d7673f6a925a14cc628feb553191974c91bb24e331` 업로드/다운로드 일치. APP421 rollback `sites/soridraw/versions/06402b4d8b5e29cb` 확보, rollback 미실행.
+- P0 전체 해결 아님. 기존 일반 click/marker/ACK 쓰기 실패, cross-tab/restart, 읽기 실패 뒤 signal/timer 복구, 실제 로그인 PC/mobile 수렴 및 실측 비용 미검증. #1592 466 독립 PLAN PASS #7635512792, inert adapter 준비 #7635537132; 실제 서버 배포/강제 복구/448 운영 HOLD. APP422 Hosting 외 Worker/Functions/Rules/IAM/schema/TEST/공유 사용자 데이터 변경 없음. Node20/punycode 경고 비차단.
+
+---
+
 ## CURRENT — APP421 Hosting-only 정식 배포 완료 / 좋아요 부분 방어 (2026-12-12 KST)
 
 - 정식앱 **421**. #1861 exact `4455f5ba91ed322073425dfaeaa86c3cf1fb105d`, 독립 REVIEW-2 #7632793252, [QA #48862899687](https://github.com/andrawing1212/soridraw-music/actions/runs/48862899687) job150258327231 비정상21/정상6/혼합1 및 TS/Vite PASS, owner #7632808822, merge `03e52524264e55285b392acd5d315582cb55a548`, decoder blob `4df084cb3a64159e41756646b4c7f23642f0a42b`. 요청 곡 identity 및 명시적 비음수 정수 count, 유효 timestamp 검증; 정상0 및 legacy timestamp 누락 fallback 유지. 잘못된 응답은 기존 확정 상태/캐시 변경에서 제외. 신규 요청·폴링·쓰기 없음. 이전 APP420/419 보호 유지.

@@ -35,13 +35,13 @@ jobs:
           test "$(git -C qa-source rev-parse HEAD:qa/server-active-curated-count-composition.mjs)" = 5bb31f85021f1ad815bbfd4445b1cae749c0cb48
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-combined-curated-retry-composition.mjs)" = e4f001d7305e66c232b74f42ff95ca69de696b88
           test "$(git -C qa-source rev-parse HEAD:qa/server-466-canonical-writer-count-authority.mjs)" = 265f99252a41e7acca3ecb697ee3bd03016182c9
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-466-canonical-writer-count-authority.mjs)" = cc5f586e0af9934adf1e7e472b789128f2d232a1
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-466-canonical-writer-count-authority.mjs)" = b533871d9d0f1b7defecae37df311179bf7b68ed
           umask 077
           set +e
           node qa-source/qa/verify-server-466-canonical-writer-count-authority.mjs >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
           result=$?
           set -e
-          grep -E '^(CURATED_AUTHORITY_SELECT_SHAPE|CURATED_AUTHORITY_BUILD_SHAPE|CURATED_AUTHORITY_VISIBILITY_PORT|CURATED_AUTHORITY_PORT_SHAPE|CURATED_AUTHORITY_MISSING_PORT|CURATED_AUTHORITY_COMPOSITION|CURATED_AUTHORITY_STALE_REUSED_COUNT_REPAIRED_PASS|CURATED_AUTHORITY_STALE_DETAIL_OVERRIDDEN_PASS|CURATED_AUTHORITY_UNCHANGED_NO_EXTRA_CALL_PASS|CURATED_AUTHORITY_EXISTING_POST_CONFIRM_RETRY_PASS|CURATED_AUTHORITY_INVALID_COUNT_HOLD_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
+          grep -E '^(CURATED_AUTHORITY_SELECT_SHAPE|CURATED_AUTHORITY_BUILD_SHAPE|CURATED_AUTHORITY_FIXTURE_SHAPE|CURATED_AUTHORITY_FIXTURE_ERROR|CURATED_AUTHORITY_VISIBILITY_PORT|CURATED_AUTHORITY_PORT_SHAPE|CURATED_AUTHORITY_MISSING_PORT|CURATED_AUTHORITY_COMPOSITION|CURATED_AUTHORITY_STALE_REUSED_COUNT_REPAIRED_PASS|CURATED_AUTHORITY_STALE_DETAIL_OVERRIDDEN_PASS|CURATED_AUTHORITY_UNCHANGED_NO_EXTRA_CALL_PASS|CURATED_AUTHORITY_EXISTING_POST_CONFIRM_RETRY_PASS|CURATED_AUTHORITY_INVALID_COUNT_HOLD_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
           if [ "$result" -ne 0 ]; then
             node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-466-canonical-writer-count-authority|server-466-canonical-writer-count-authority|server-448-combined-curated-retry-composition)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
           fi

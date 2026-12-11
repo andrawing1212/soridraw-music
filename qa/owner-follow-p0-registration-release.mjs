@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {verifyApp511RestoredWorker} from '../scripts/app728-direct-preflight.mjs';
 import {buildReplayRegistration,ORIGINAL_VERSION,NEW_MAIN,REPLAY_EXPORT} from './owner-follow-p0-replay-registration.mjs';
 const plan=JSON.parse(readFileSync('scripts/app511-pinned-release-plan.json','utf8')).plan.preview;
 const name='soridraw-explore-preview',root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers';
@@ -29,7 +30,7 @@ async function snapshot(id){
  const bindings=m.resources.bindings,rt=m.resources.script_runtime,modules=b.modules;
  assert(Array.isArray(bindings)&&Array.isArray(modules)&&rt);
  assert(new Set(bindings.map(x=>x.name)).size===bindings.length&&new Set(modules.map(x=>x.name)).size===modules.length);
- return {bindings,rt,modules,main:b.main_module,handlers:named(m.resources.script.named_handlers),defaultHandlers:m.resources.script.handlers};
+ return {bindings,rt,modules,main:b.main_module,handlers:named(m.resources.script.named_handlers),defaultHandlers:m.resources.script.handlers,betaBindings:[b.bindings,b.resources?.bindings,b.metadata?.bindings,b.settings?.bindings].find(Array.isArray)};
 }
 async function prepare(){
  assert.equal(plan.activeVersion,ORIGINAL_VERSION);assert.equal(plan.worker,name);
@@ -40,12 +41,18 @@ async function prepare(){
  assert.equal(original.bindings.length,plan.inheritedBindings);
  const pinnedNames=plan.proposedBindings.filter(b=>b.type==='inherit').map(b=>b.name).sort();
  assert.deepEqual(original.bindings.map(b=>b.name).sort(),pinnedNames);
- const currentSettings=normalize((await cf(script+'/settings')).bindings),activeBindings=normalize(original.bindings);
+ const settings=await cf(script+'/settings');
+ const currentSettings=normalize(settings.bindings),activeBindings=normalize(original.bindings);
  if(!sameOpaque(currentSettings,activeBindings)){
-   const activeNames=new Set(activeBindings.map(b=>b.name)),latestNames=new Set(currentSettings.map(b=>b.name));
-   console.log('SETTINGS_BINDING_DRIFT',JSON.stringify({latestOnly:currentSettings.filter(b=>!activeNames.has(b.name)).map(b=>b.name),activeOnly:activeBindings.filter(b=>!latestNames.has(b.name)).map(b=>b.name),commonChanged:currentSettings.filter(b=>activeNames.has(b.name)&&!sameOpaque(b,activeBindings.find(a=>a.name===b.name))).map(b=>b.name)}));
-   throw Error('LATEST_SETTINGS_ACTIVE_VERSION_DRIFT_HOLD');
+   // Reuse the audited exact APP511 ON->OFF restoration case. No generic exception.
+   const onId='b4ac6a14-fb99-487d-bd10-d141434d1070';
+   const on=await snapshot(onId);
+   const pack=(id,s)=>({id,core:inventory(s.modules).find(x=>x.name==='preview-entry.mjs')?.sha256,companions:inventory(s.modules).filter(x=>x.name!=='preview-entry.mjs').map(x=>[x.name,x.sha256]),bindings:s.bindings,runtime:s.rt});
+   verifyApp511RestoredWorker({name,settings,active:pack(ORIGINAL_VERSION,original),uploaded:pack(onId,on),betaBindings:original.betaBindings,before,after:await active()});
+   console.log('EXACT_APP511_RESTORED_BINDINGS_PASS; existing verifier reused; inactive ON flags not inherited');
  }
+ const sources=original.modules.map(m=>Buffer.from(m.content_base64,'base64').toString('utf8'));
+ console.log('BOOTSTRAP_REFERENCE_CLASS',JSON.stringify({bindingSymbolInActiveModules:sources.some(s=>/\\bBOOTSTRAP_TOKEN\\b/.test(s)),bootstrapRouteLiteralInActiveModules:sources.some(s=>s.includes('__soridraw_env_bootstrap'))}));
  assert.equal(original.rt.compatibility_date,plan.compatibilityDate);
  assert.deepEqual(original.rt.compatibility_flags??[],plan.compatibilityFlags);
  const schedules=await cf(script+'/schedules');

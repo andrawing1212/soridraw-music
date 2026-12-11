@@ -43,7 +43,7 @@ jobs:
           set -e
           grep -E '^(SAME_CLAIM_RETRY_RECOVERS_PASS|CHANGED_PROJECTION_RETRY_IDENTITY_CONFLICT_REPRODUCED|EMPTY_PROJECTION_RETRY_ORPHAN_PENDING_REPRODUCED|SCOPE:)' "$RUNNER_TEMP/retry-qa.log" || true
           if [ "$result" -ne 0 ]; then
-            node --input-type=module -e 'import fs from "node:fs"; const s=fs.readFileSync(process.env.RUNNER_TEMP+"/retry-qa.err","utf8"); console.log("REGRESSION_HOLD",JSON.stringify({assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),injected:s.includes("INJECTED_SIGNAL_FAILURE"),identity:s.includes("416_PUBLIC_RELEASE_IDENTITY_CONFLICT"),prior:s.includes("416_PUBLIC_PRIOR_RELEASE_PENDING"),missingModule:s.includes("ERR_MODULE_NOT_FOUND")}))'
+            node --input-type=module -e 'import fs from "node:fs"; const s=fs.readFileSync(process.env.RUNNER_TEMP+"/retry-qa.err","utf8"); console.log("REGRESSION_HOLD",JSON.stringify({assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),injected:s.includes("INJECTED_SIGNAL_FAILURE"),identity:s.includes("416_PUBLIC_RELEASE_IDENTITY_CONFLICT"),prior:s.includes("416_PUBLIC_PRIOR_RELEASE_PENDING"),missingModule:s.includes("ERR_MODULE_NOT_FOUND"),stage:["AUTH_HOLD","IMMUTABLE_READ_HOLD","EXACT_FUNCTION_HOLD","FUNCTION_BOUNDARY_HOLD"].filter(x=>s.includes(x)),sourceLines:[...s.matchAll(/verify-server-448-retry-claim-conflict\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,6),status:s.match(/\b(401|403|404)\b/)?.[0]??null}))'
           fi
           rm -f "$RUNNER_TEMP/retry-qa.log" "$RUNNER_TEMP/retry-qa.err"
           exit "$result"

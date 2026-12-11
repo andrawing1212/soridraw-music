@@ -20,9 +20,9 @@ jobs:
           if len(token)<24: print('CF_EXISTING_TOKEN_UNAVAILABLE');raise SystemExit(1)
           def ms(s):return int(datetime.datetime.fromisoformat(s.replace('Z','+00:00')).timestamp()*1000)
           endpoint='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/observability/telemetry/query'
-          for label,service,begin,finish in [('positive_control','soridraw-explore-api','2026-12-11T02:49:00Z','2026-12-11T02:51:00Z'),('follow','soridraw-explore-api','2026-12-10T03:27:00Z','2026-12-11T03:27:00Z'),('owner','soridraw-owner-follow-preview-candidate','2026-12-10T03:27:00Z','2026-12-11T03:27:00Z')]:
+          for label,service in [('production','soridraw-explore-api'),('owner','soridraw-owner-follow-preview-candidate'),('replay','soridraw-explore-preview')]:
+            begin='2026-12-11T03:32:00Z';finish=datetime.datetime.now(datetime.timezone.utc).isoformat()
             filters=[{'key':'$metadata.service','operation':'eq','type':'string','value':service}]
-            if label=='follow':filters.append({'key':'$metadata.trigger','operation':'regex','type':'string','value':'(PUT|DELETE).*follow'})
             body={'queryId':'follow-p0-'+label+'-20261211','timeframe':{'from':ms(begin),'to':ms(finish)},'view':'events','limit':100,'dry':False,'parameters':{'datasets':['cloudflare-workers'],'filters':filters,'filterCombination':'and'}}
             req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
             try:
@@ -41,11 +41,31 @@ jobs:
               if type(status)==int and 100<=status<=599:statuses[status]+=1
               trigger=str(meta.get('trigger') or '')+' '+str(meta.get('message') or '')+' '+str((event.get('request') or {}).get('url') or '')
               if '/v1/me/likes/batch' in trigger and 'POST' in trigger:knownLike+=1
-              if re.search(r'(PUT|DELETE)',trigger) and re.search(r'/v1/profiles/[^/?]+/follow(?:[?\u0020]|$)',trigger):followMutations+=1
+              if re.search(r'(PUT|DELETE)',trigger) and re.search(r'/v1/profiles/[^/?]+/follow(?:[?\u0020]|$)',trigger):
+                followMutations+=1
+                print('FOLLOW_MUTATION',label,'status=',status,'timestamp=',row.get('timestamp') or meta.get('timestamp'),'method=','PUT' if 'PUT' in trigger else 'DELETE')
               kind=worker.get('eventType','unknown');kinds[kind if kind in ('fetch','alarm','rpc','jsrpc','scheduled','unknown') else 'other']+=1
               raw=json.dumps([row.get('source'),meta.get('message'),meta.get('error')])
               for code in allow:
                 if code in raw:codes[code]+=1
             print('CF_FOLLOW_TRACE',label,service,'knownLike=',knownLike,'followMutations=',followMutations,'total=',events.get('count') if isinstance(events,dict) else None,'returned=',len(rows),'statuses=',dict(statuses),'eventTypes=',dict(kinds),'allowlistedCodeCounts=',dict(codes))
           print('READ_ONLY_COMPLETE; no raw request URL/body, UID, secrets, saved query or runtime changes')
+          PY
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Correlate exact test window follow callback status
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,collections
+          names=['publishexplorepublicfollow669','publishexploreownerfollower542','verifyexplorefollowactor713','verifyownerfollowepoch547candidate','enrollownerfollow544candidate']
+          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="2026-12-11T03:32:00Z" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
+          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=100','--format=json(resource.labels.service_name,httpRequest.status,timestamp)'],capture_output=True,text=True)
+          if p.returncode: print('GCP_LOG_HOLD');raise SystemExit(1)
+          rows=json.loads(p.stdout)
+          for n in names:
+            hits=[x for x in rows if x.get('resource',{}).get('labels',{}).get('service_name')==n]
+            print('FOLLOW_CALLBACK',n,'count=',len(hits),'status_times=',[(x.get('httpRequest',{}).get('status'),x.get('timestamp')) for x in hits])
+          print('GCP_READ_ONLY_COMPLETE',len(rows))
           PY

@@ -1,0 +1,33 @@
+name: P0 existing callback request evidence read-only
+on:
+  push:
+    branches: [qa/server-p0-callback-log-20261211]
+    paths: ['.github/workflows/qa-server-p0-callback-log-20261211.yml']
+permissions:
+  contents: read
+jobs:
+  callback-log:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Aggregate request status only after observed mutation
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, collections
+          names=['publiclikerelease416candidate','publiclikewindowconfig448candidate','publishexplorepublicfollow669','publishexploreownerfollower542']
+          q='resource.type="cloud_run_revision" AND log_id("run.googleapis.com/requests") AND timestamp>="2026-12-11T02:49:00Z" AND timestamp<="2026-12-11T03:15:00Z" AND ('+' OR '.join('resource.labels.service_name="'+n+'"' for n in names)+')'
+          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=500','--format=json(resource.labels.service_name,httpRequest.status,timestamp)'],capture_output=True,text=True)
+          if p.returncode:
+              print('HOLD: existing credential logging read failed; no privilege escalation')
+              raise SystemExit(1)
+          rows=json.loads(p.stdout)
+          for n in names:
+              hits=[x for x in rows if x.get('resource',{}).get('labels',{}).get('service_name')==n]
+              print(n,'requests=',len(hits),'HTTP=',dict(collections.Counter(str(x.get('httpRequest',{}).get('status','unknown')) for x in hits)),'first=',min((x.get('timestamp','') for x in hits),default='none'),'last=',max((x.get('timestamp','') for x in hits),default='none'))
+          print('READ_ONLY_COMPLETE returned=',len(rows),'limit=500')
+          PY

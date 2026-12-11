@@ -6494,7 +6494,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           return;
         }
         const { soridrawPlaylistConfirmReturnToken: _return, ...rest } = state;
-        try { window.history.replaceState(rest, '', url); } catch {}
+        try { window.history.replaceState(rest, '', url); } catch {
+          // Close safely even when History is unavailable; retire only our marker.
+          playlistConfirmRetiredTokensRef.current.add(token);
+        }
         playlistConfirmHistoryRef.current = null;
         setPlaylistConfirmAction(null);
       } else if (!playlistConfirmBusyRef.current) {

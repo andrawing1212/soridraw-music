@@ -12,17 +12,123 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: d837b04108d78fa3ab39bfeba9219b84ca0a54bb
+          ref: d948081818e27ef8c8c28272d00e7553d3d5ae42
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Pin exact product source
         run: |
-          test "$(git rev-parse HEAD)" = d837b04108d78fa3ab39bfeba9219b84ca0a54bb
-          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = ce7e161ad9f180abcc86e13c6642550f1f7da37d
+          test "$(git rev-parse HEAD)" = d948081818e27ef8c8c28272d00e7553d3d5ae42
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = a051eebc8388fcbba9de191448206595518b68b5
       - run: npm ci --no-audit --no-fund
       - name: TypeScript
         run: npm run lint
       - name: Vite
         run: npm run build
+      - name: Install pinned Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Exact source React Router history harness (offline synthetic data)
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          node <<'NODE'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const {build}=require('esbuild');
+          const {chromium}=require('playwright');
+          const source=fs.readFileSync('src/pages/SunoLibraryPage.tsx','utf8');
+          function between(a,b){const i=source.indexOf(a),j=source.indexOf(b,i);assert(i>=0&&j>i);return source.slice(i,j);}
+          const refs=between('  interface PlaylistConfirmAction {','  const [bulkShareModalOpen');
+          const hooks=between('  // Share one body scroll lock','\n  useEffect(() => {\n    if (!multiSelectMode || isModalOpen || playlistConfirmAction) return;');
+          const guardStart=source.indexOf('if (window.history.state?.soridrawPlaylistConfirmReturnToken');
+          const guardEnd=source.indexOf(' return;',guardStart)+8;
+          assert(guardStart>=0&&guardEnd>guardStart);
+          const guard=source.slice(guardStart,guardEnd);
+          const fixture=[
+            "import React,{useState,useEffect,useRef,useLayoutEffect,StrictMode} from 'react';",
+            "import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';",
+            "import {BrowserRouter,useLocation,useNavigate} from 'react-router-dom';",
+            "function action(title){return {title,message:'fixture',confirmLabel:'confirm',onConfirm:()=>{}};}",
+            "function Harness(){const loc=useLocation(),navigate=useNavigate(); const [isModalOpen,setModalOpen]=useState(false); const background=useRef(0);",
+            refs.replace('useState<PlaylistConfirmAction | null>(null)',"useState<PlaylistConfirmAction | null>(()=>location.search.includes('initial=1')?action('initial'):null)"),
+            "useEffect(()=>{const f=()=>{"+guard+" background.current++;};window.addEventListener('popstate',f,true);return()=>window.removeEventListener('popstate',f,true);},[]);",
+            hooks,
+            "useLayoutEffect(()=>{window.qa={open:(name)=>flushSync(()=>{if(!playlistConfirmBusyRef.current)setPlaylistConfirmAction(action(name));}),close:()=>flushSync(()=>dismissPlaylistConfirmAction()),busy:(v)=>{playlistConfirmBusyRef.current=v;},generic:(v)=>flushSync(()=>setModalOpen(v)),go:(url)=>flushSync(()=>navigate(url)),state:()=>({dialog:playlistConfirmAction?.title??null,owner:playlistConfirmHistoryRef.current?.token??null,ret:playlistConfirmHistoryRef.current?.returnToken??null,retired:playlistConfirmRetiredRef.current?.token??null,busy:playlistConfirmBusyRef.current,background:background.current,route:loc.pathname,routerKey:loc.key,history:history.state,length:history.length,overflow:document.body.style.overflow})};});",
+            "return <div id='dialog'>{playlistConfirmAction?.title??''}</div>;}",
+            "createRoot(document.getElementById('root')).render(<StrictMode><BrowserRouter><Harness/></BrowserRouter></StrictMode>);"
+          ].join('\n');
+          fs.mkdirSync('.qa-library1793',{recursive:true});
+          fs.writeFileSync('.qa-library1793/harness.tsx',fixture);
+          (async()=>{
+            await build({entryPoints:['.qa-library1793/harness.tsx'],bundle:true,platform:'browser',format:'iife',outfile:'.qa-library1793/harness.js',define:{'process.env.NODE_ENV':'"development"'}});
+            const js=fs.readFileSync('.qa-library1793/harness.js','utf8');
+            const browser=await chromium.launch({headless:true});
+            let passed=0;
+            async function fresh(path='/prior'){
+              const page=await browser.newPage();
+              await page.route('**/*',async route=>{
+                const u=new URL(route.request().url());
+                if(u.origin==='http://fixture.invalid'&&route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:'<!doctype html><html><body><div id="root"></div><script src="/fixture.js"></script></body></html>'});
+                if(u.origin==='http://fixture.invalid'&&u.pathname==='/fixture.js')return route.fulfill({contentType:'application/javascript',body:js});
+                return route.abort();
+              });
+              await page.goto('http://fixture.invalid'+path);
+              await page.waitForFunction(()=>!!window.qa);
+              return page;
+            }
+            const state=p=>p.evaluate(()=>window.qa.state());
+            const wait=(p,fn)=>p.waitForFunction(fn,undefined,{timeout:8000});
+            const open=async(p,name)=>{await p.evaluate(n=>window.qa.open(n),name);await wait(p,()=>!!window.qa.state().owner);};
+            const back=p=>p.evaluate(()=>history.back());
+            function pass(s){passed++;console.log('PASS '+s);}
+            try{
+              const p=await fresh();
+              await p.evaluate(()=>window.qa.go('/library'));
+              await wait(p,()=>window.qa.state().route==='/library');
+              const base=await state(p);
+              await open(p,'normal');
+              await back(p);await wait(p,()=>!window.qa.state().dialog);
+              let s=await state(p);
+              assert.equal(s.route,'/library');assert.equal(s.routerKey,base.routerKey);assert.equal(s.history.idx,base.history.idx);assert.equal(s.background,base.background);
+              pass('normal native Back closes only confirmation; Router base retained');
+              await open(p,'old');
+              const before=await state(p);
+              await p.evaluate(()=>{history.back();window.qa.close();window.qa.open('new');});
+              await wait(p,()=>{const s=window.qa.state();return s.dialog==='new'&&s.owner&&s.owner===s.ret;});
+              s=await state(p);assert.notEqual(s.owner,before.owner);assert.equal(s.length,before.length);assert.equal(s.route,'/library');assert.equal(s.background,base.background);
+              await back(p);await wait(p,()=>!window.qa.state().dialog);
+              pass('queued old native Back cannot close reopened action; subsequent Back closes');
+              await open(p,'cycle0');const bound=(await state(p)).length;
+              for(let i=1;i<=10;i++){await p.evaluate(n=>{window.qa.close();window.qa.open(n);},'cycle'+i);await wait(p,()=>!!window.qa.state().owner);assert.equal((await state(p)).length,bound);}
+              await back(p);await wait(p,()=>{const s=window.qa.state();return s.dialog==='cycle10'&&s.owner===s.ret;});
+              assert.equal((await state(p)).length,bound);
+              await back(p);await wait(p,()=>!window.qa.state().dialog);
+              pass('10 cancel/reopen cycles bounded; ambiguous normal reopen intentionally needs two Backs');
+              await p.evaluate(()=>window.qa.generic(true));await open(p,'nested');await p.evaluate(()=>window.qa.close());
+              assert.equal((await state(p)).overflow,'hidden');
+              await p.evaluate(()=>window.qa.generic(false));assert.equal((await state(p)).overflow,'');
+              await back(p);await wait(p,()=>!window.qa.state().retired);
+              assert.equal((await state(p)).route,'/library');assert.equal((await state(p)).background,base.background);
+              pass('nested scroll lock + dormant return does not affect background listener');
+              await open(p,'busy');
+              await p.evaluate(()=>{window.qa.busy(true);const push=history.pushState.bind(history);history.pushState=(...args)=>{history.pushState=push;throw new DOMException('fixture','SecurityError');};history.back();});
+              await wait(p,()=>!window.qa.state().owner);
+              assert.equal((await state(p)).busy,true);
+              await p.evaluate(()=>window.qa.open('blocked'));assert.equal((await state(p)).dialog,'busy');
+              await back(p);await wait(p,()=>window.qa.state().route==='/prior'&&!window.qa.state().dialog);
+              await p.evaluate(()=>window.qa.busy(false));await open(p,'after settlement');
+              assert.equal((await state(p)).dialog,'after settlement');
+              pass('busy push failure disarms owner; later navigation and guard settle');
+              await p.close();
+              const q=await fresh('/library?initial=1');
+              await wait(q,()=>!!window.qa.state().owner);
+              const initial=await state(q);assert.equal(initial.dialog,'initial');assert.equal(initial.owner,initial.ret);
+              await back(q);await wait(q,()=>!window.qa.state().dialog);
+              assert.equal((await state(q)).route,'/library');
+              pass('React StrictMode initial action effect replay preserves lifecycle');
+              await q.close();
+              console.log('LIBRARY1793_EXACT_REACT_HARNESS_PASS '+passed+'/6 (not full authenticated app)');
+            }finally{await browser.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          NODE

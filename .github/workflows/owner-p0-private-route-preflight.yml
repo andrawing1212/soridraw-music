@@ -1,4 +1,4 @@
-name: P0 staged candidate runtime difference (GET only)
+name: P0 approved exact staged PREVIEW activation (one shot, no upload)
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -9,48 +9,84 @@ concurrency:
   group: soridraw-release-controller
   cancel-in-progress: false
 jobs:
-  inspect:
+  release:
+    if: github.event.before == '4d206d8fd65743c628de2dbe26faf8b8021a5829' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: cc3473401704ab2727876618cce898cf08d18021
+          ref: 4d206d8fd65743c628de2dbe26faf8b8021a5829
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Exact existing candidate runtime metadata only, no upload
+      - name: Pin exact independently accepted sources and existing runner version
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 4d206d8fd65743c628de2dbe26faf8b8021a5829
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-release.mjs)" = db5498368d70396e3c7193211e9a42e45372b803
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-runner.mjs)" = 9833f4f9241975fd45ee14002aa8677157096852
+          test "$(git rev-parse HEAD:qa/owner-follow-p0-replay-registration.mjs)" = 83b6f40926a486d915df7216522662b970eb7bc6
+          umask 077
+          mkdir -p "$RUNNER_TEMP/p0-approved-wrangler"
+          cd "$RUNNER_TEMP/p0-approved-wrangler"
+          npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
+          node -e "if(require('wrangler/package.json').version!=='4.147.0')process.exit(1)"
+          echo "P0_WRANGLER_PATH=$RUNNER_TEMP/p0-approved-wrangler/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
+          cd "$GITHUB_WORKSPACE"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {acceptedInactiveRuntime} from './qa/owner-follow-p0-registration-release.mjs';
+          const id='5391ba11-ce71-41e3-a28c-08e092f4812a',orig={compatibility_date:'2026-09-01',migration_tag:'fixture'};
+          assert(acceptedInactiveRuntime(orig,{compatibility_date:'2026-09-01'},id));
+          assert(acceptedInactiveRuntime(orig,orig,id));
+          for(const [candidate,key] of [[{...orig,migration_tag:'different'},id],[{...orig,migration_tag:null},id],[{...orig,compatibility_date:'2026-09-02'},id],[{compatibility_date:'2026-09-01'},'other']])assert(!acceptedInactiveRuntime(orig,candidate,key));
+          console.log('EXACT_ACCEPTED_CANDIDATE_RUNTIME_CONTRACT_PASS');
+          JS
+          echo EXACT_INDEPENDENT_SOURCE_PIN_PASS
+      - name: Reuse independently accepted staged ID only; zero then verified private GET then promote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
+          P0_REGISTRATION_EXECUTION_APPROVED: 'true'
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -eu
+          umask 077
+          # Only fixed reviewed stdout markers are emitted. Suppress arbitrary error text.
+          set +e
+          node qa/owner-follow-p0-registration-runner.mjs 2>"$RUNNER_TEMP/p0-release-error.log" | grep --line-buffered -E '^(EXACT_APP511_RESTORED_BINDINGS_PASS|BOOTSTRAP_REFERENCE_CLASS|REGISTRATION_PINNED_PREPARE_PASS|EXACT_STAGED_CANDIDATE_REUSED|NAMED_REPLAY_VERSION_AND_METHOD_GATE_PASS|REGISTRATION_DEPLOY_INTENT|REGISTRATION_DEPLOY_ACK|REGISTRATION_RESTORE_CONFIRMED|REGISTRATION_RELEASE_READBACK_PASS)( |;|$)'
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then
+            node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          const s=readFileSync(process.env.RUNNER_TEMP+'/p0-release-error.log','utf8');
+          const allowed=['REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED','REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM','ORIGINAL_RESTORE_RETENTION_HOLD','ACTIVE_VERSION_DRIFT','ACTIVE_DRIFT_BEFORE_UPLOAD','BINDING_PARITY_HOLD','RUNTIME_OR_MIGRATION_DRIFT','RUNTIME_DRIFT','ORIGINAL_DEPLOYMENT_DRIFT_HOLD','ACTIVE_DRIFT_BEFORE_REUSE','PROVIDER_NAMED_REGISTRATION_HOLD','DEPLOYMENT_DETAIL_MISMATCH_HOLD','DEPLOYMENT_ANNOTATION_DRIFT_HOLD','MALFORMED_PROVIDER_TRAFFIC_HOLD','SCHEDULE_DRIFT','EXISTING_AUTH_MISSING'];
+          const tags=allowed.filter(x=>s.includes(x));
+          const http=s.match(/CF_HTTP_[0-9]{3}_\[[0-9,]*\]/)?.[0];
+          console.log('CONTROLLED_RELEASE_FAILED',JSON.stringify({tags,http:http??null}));
+          JS
+          fi
+          rm -f "$RUNNER_TEMP/p0-release-error.log"
+          exit "$code"
+      - name: Read actual deployment after attempt (no mutation)
+        if: always()
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import {verifyExistingRegistrationDeployment} from './qa/owner-follow-p0-registration-release.mjs';
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/scripts/soridraw-explore-preview';
-          const original='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473',candidate='5391ba11-ce71-41e3-a28c-08e092f4812a';
-          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json();assert(r.ok&&j.success===true,'METADATA_GET_HOLD');return j.result}
-          const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;
-          const same=(a,b)=>JSON.stringify(canon(a))===JSON.stringify(canon(b));
-          const before=await verifyExistingRegistrationDeployment();
-          const [o,c]=await Promise.all([get('/versions/'+original),get('/versions/'+candidate)]);
-          assert(o.id===original&&c.id===candidate);
-          const a=o.resources.script_runtime,b=c.resources.script_runtime;
-          assert(a&&b);
-          const safe=new Set(['compatibility_date','compatibility_flags','migration_tag','usage_model','limits','placement','logpush','observability','tail_consumers','streaming_tail_consumers','cpu_ms','memory_mb','module_format','main_module','api_version']);
-          const keys=[...new Set([...Object.keys(a),...Object.keys(b)])];
-          const diff=keys.filter(k=>!same(a[k],b[k])||Object.hasOwn(a,k)!==Object.hasOwn(b,k));
-          const doBindings=x=>x.resources.bindings.filter(v=>v.type==='durable_object_namespace').sort((x,y)=>x.name.localeCompare(y.name));
-          const names=x=>(x.resources.script.named_handlers??[]).map(y=>typeof y==='string'?y:y?.name||y?.entrypoint).sort();
-          console.log('EXACT_STAGED_RUNTIME_DIFFERENCE',JSON.stringify({
-            differences:diff.filter(k=>safe.has(k)).map(k=>({field:k,originalPresent:Object.hasOwn(a,k),candidatePresent:Object.hasOwn(b,k),originalType:typeof a[k],candidateType:typeof b[k]})),
-            unknownDifferenceCount:diff.filter(k=>!safe.has(k)).length,
-            migrationOriginalPresent:Object.hasOwn(a,'migration_tag'),migrationCandidatePresent:Object.hasOwn(b,'migration_tag'),
-            migrationEqual:same(a.migration_tag,b.migration_tag),
-            doBindingsEqual:same(doBindings(o),doBindings(c)),doBindingCount:doBindings(o).length,
-            defaultHandlersEqual:same(o.resources.script.handlers,c.resources.script.handlers),
-            namedHandlersExactlyAdded:same(names(c),[...names(o),'OwnerFollowReplayEntrypoint607'].sort())
-          }));
-          const after=await verifyExistingRegistrationDeployment();
-          assert(before.id===after.id,'ACTIVE_DRIFT');
+          import {verifyDeploymentReadback} from './qa/owner-follow-p0-registration-release.mjs';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/scripts/soridraw-explore-preview/deployments';
+          async function get(path){
+            const r=await fetch(root+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});
+            const j=await r.json();if(!r.ok||!j.success)throw Error('READBACK_HOLD');return j.result;
+          }
+          try{
+            const latest=(await get('?per_page=1')).deployments[0];
+            if(!/^[0-9a-f-]{36}$/.test(latest?.id||''))throw Error('ID_HOLD');
+            const summary=verifyDeploymentReadback(latest,await get('/'+latest.id));
+            console.log('FINAL_ACTUAL_DEPLOYMENT',JSON.stringify(summary));
+          }catch{console.log('FINAL_ACTUAL_DEPLOYMENT_UNCONFIRMED');process.exitCode=1}
           JS

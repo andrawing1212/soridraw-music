@@ -615,7 +615,7 @@ const normalizeLikeSignal127 = (raw: unknown): ExploreLikeSignal127 | null => {
   return { version, previousVersion, results };
 };
 
-const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127) => {
+const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127, initialRetained420 = false) => {
   const lastSeen = readSeenLikeSignal127(uid);
   if (signal.version <= lastSeen) return;
   // If an initial retained signal arrives after the R2 baseline, its rows
@@ -647,6 +647,12 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127) => 
     // A newer unsent local click must win. An older accepted-but-unsettled
     // intention must NOT permanently block a newer server-accepted device state.
     if (pending[item.trackId]) continue;
+    const existingLock420 = displayLocks[item.trackId];
+    const receipt420 = readDeferredLikeClock420(item);
+    const clock420 = receipt420.acceptedAtPublicClock420;
+    // A delayed receipt cannot undo a newer accepted personal heart either.
+    if (clock420 !== undefined && existingLock420?.acceptedAtPublicClock420 !== undefined &&
+        existingLock420.acceptedAtPublicClock420 > clock420) continue;
     if (cache.get(item.trackId) !== item.liked) {
       cache.set(item.trackId, item.liked);
       changed = true;
@@ -663,20 +669,18 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127) => 
     }
     // Persist the accepted count as well as the heart: an RTDB event can arrive
     // before Explore mounts, and a cached Feed may still carry an older count.
-    const existingLock420 = displayLocks[item.trackId];
-    const receipt420 = readDeferredLikeClock420(item);
-    const clock420 = receipt420.acceptedAtPublicClock420;
     const alreadyPublished420 = clock420 !== undefined &&
       hasSettledExplorePublicLikeSignal396(uid, item.trackId, clock420);
     const newerLock420 = clock420 !== undefined && existingLock420 !== undefined &&
       (existingLock420.acceptedAtPublicClock420 ?? existingLock420.updatedAt) > clock420;
     const expiredReceipt420 = clock420 !== undefined &&
       acceptedAt - clock420 > EXPLORE_LIKE_DEFERRED_PUBLIC_LOCK_MS_420;
-    const suppressPrivateCount420 = alreadyPublished420 || newerLock420 || expiredReceipt420;
+    const unprovenInitialRetained420 = initialRetained420 && lastSeen <= 0 && clock420 === undefined;
+    const suppressPrivateCount420 = alreadyPublished420 || newerLock420 || expiredReceipt420 || unprovenInitialRetained420;
     // Same-device echo must not replace its exact lock. On another device,
     // preserve the provisional count only against its original public base.
     if (suppressPrivateCount420) {
-      if (existingLock420 && !newerLock420) {
+      if (existingLock420 && !newerLock420 && !unprovenInitialRetained420) {
         delete displayLocks[item.trackId];
         locksChanged = true;
       }
@@ -737,16 +741,19 @@ const startLikeSignal127 = (uid: string) => {
   unsubscribeLikeSignal127 = null;
   activeLikeSignalUid127 = uid;
   if (!uid) return;
+  let initialRetained420 = true;
   unsubscribeLikeSignal127 = onValue(
     databaseRef(realtimeDb, `userSync/${uid}/exploreLike`),
     (snapshot) => {
       if (activeLikeSignalUid127 !== uid || auth.currentUser?.uid !== uid) return;
+      const initial420 = initialRetained420;
+      initialRetained420 = false;
       const signal = normalizeLikeSignal127(snapshot.val());
       if (signal) {
         rememberLastRetainedLikeSignal357(uid, signal.version);
         const seenBefore357 = readSeenLikeSignal127(uid);
         const certifiedBefore357 = readCrossOriginLikeCertified357(uid);
-        applyRemoteLikeSignal127(uid, signal);
+        applyRemoteLikeSignal127(uid, signal, initial420);
         if (canAdvancePersonalLikeOriginCertificate357({
           seenBefore: seenBefore357,
           signalPreviousVersion: signal.previousVersion,
@@ -1671,6 +1678,9 @@ flushPendingLikes = async (user: User): Promise<void> => {
         // for already-desired/conflict/ineligible responses.
         const holdDeferredActorCount420 = result.status !== 'already-desired' &&
           result.status !== 'revision-conflict' && result.status !== 'ineligible';
+        const alreadyReleasedForAck420 = holdDeferredActorCount420 &&
+          Number.isSafeInteger(serverAcceptedAt192) && serverAcceptedAt192 > 0 &&
+          hasSettledExplorePublicLikeSignal396(uid, pending.trackId, serverAcceptedAt192);
         const canonicalLikeCount = resolveExploreLikeAckCount420(
           true, holdDeferredActorCount420, pending.optimisticLikeCount,
           Number.isSafeInteger(result.likeCount) ? Number(result.likeCount) : pending.optimisticLikeCount,
@@ -1703,7 +1713,9 @@ flushPendingLikes = async (user: User): Promise<void> => {
           // newer canonical state. The returned server state becomes local
           // truth; the next explicit click creates a fresh operation.
           cache.set(pending.trackId, result.liked);
-          displayLocks[pending.trackId] = {
+          if (alreadyReleasedForAck420) {
+            delete displayLocks[pending.trackId];
+          } else displayLocks[pending.trackId] = {
             liked: result.liked,
             likeCount: canonicalLikeCount,
             updatedAt: acknowledgedAt,
@@ -1748,7 +1760,10 @@ flushPendingLikes = async (user: User): Promise<void> => {
           } else {
             snapshotPending127[pending.trackId] = result.liked;
           }
-          canonicalUiAfterPersist127.push({ ...accepted, source: 'remote' });
+          canonicalUiAfterPersist127.push({ ...accepted, source: 'remote',
+            ...(alreadyReleasedForAck420 ? { privateCountExact416: false,
+              acceptedAtPublicClock420: serverAcceptedAt192 } : {}),
+          });
         }
       }
 

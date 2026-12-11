@@ -1,4 +1,4 @@
-name: LEAD2 private 416 Firebase function inventory read only
+name: LEAD2 preview 416 scheduler queue and timing metadata read only
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -14,7 +14,7 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
       - uses: google-github-actions/setup-gcloud@v2
-      - name: Exact private 416 Firebase metadata inventory
+      - name: Exact PREVIEW trigger and queue metadata plus scalar private timing
         run: |
           python3 - <<'PY'
           import json,subprocess,urllib.request,urllib.error,urllib.parse
@@ -25,35 +25,41 @@ jobs:
           def get(url):
               try:
                   req=urllib.request.Request(url,headers={'Authorization':'Bearer '+token},method='GET')
-                  with urllib.request.urlopen(req,timeout=25) as res:return json.load(res)
-              except urllib.error.HTTPError as e:raise SystemExit('METADATA_HTTP_HOLD_'+str(e.code))
-          expected={}
-          for env,suffix in [('preview','Candidate'),('test','Test'),('production','Production')]:
-              expected['recordPrivateLike416'+('' if env=='preview' else suffix)]=(env,'callable')
-              expected['stage416SchedulePrivateWindow'+suffix]=(env,'scheduler')
-              expected['stage416SettlePrivateWindow'+suffix]=(env,'settle')
-              expected['privateLikeFinalReceipt416'+suffix]=(env,'final')
-          found={name:[] for name in expected}
-          for api in ('v1','v2'):
-              base='https://cloudfunctions.googleapis.com/'+api+'/projects/'+project+'/locations/-/functions'
-              page=''; seen=set(); total=0
-              for i in range(30):
-                  q={'pageSize':100}
-                  if page:q['pageToken']=page
-                  data=get(base+'?'+urllib.parse.urlencode(q))
-                  if data.get('unreachable') or data.get('unreachableLocations'):raise SystemExit('INVENTORY_UNREACHABLE_HOLD_'+api)
-                  for f in data.get('functions',[]):
-                      full=f.get('name',''); name=full.rsplit('/',1)[-1]; total+=1
-                      if full in seen:raise SystemExit('DUPLICATE_INVENTORY_HOLD')
-                      seen.add(full)
-                      if name not in expected:continue
-                      ev=f.get('eventTrigger') or {}; sc=f.get('serviceConfig') or {}
-                      found[name].append({'api':api,'location':full.split('/')[3] if len(full.split('/'))>3 else 'UNKNOWN','state':f.get('state',f.get('status','UNKNOWN')),'eventType':ev.get('eventType','NONE'),'hasEventTrigger':bool(ev),'hasHttpsOrService':bool(f.get('httpsTrigger') or sc.get('uri')),'timeoutSeconds':sc.get('timeoutSeconds',f.get('timeout','UNKNOWN'))})
-                  page=data.get('nextPageToken','')
-                  if not page:break
-              else:raise SystemExit('PAGINATION_HOLD_'+api)
-              print('INVENTORY_COMPLETE',api,total)
-          for name,(env,role) in expected.items():
-              print('PRIVATE416_INVENTORY',json.dumps({'environment':env,'role':role,'name':name,'matches':found[name]},sort_keys=True))
-          print('READ_ONLY_COMPLETE; metadata only, no function invocation, IAM, RTDB or task mutations')
+                  with urllib.request.urlopen(req,timeout=20) as res:return res.status,json.load(res)
+              except urllib.error.HTTPError as e:return e.code,None
+              except Exception:return 0,None
+          root='https://cloudfunctions.googleapis.com/v2/projects/'+project+'/locations/us-central1/functions/'
+          status,f=get(root+'stage416SchedulePrivateWindowCandidate')
+          if status==200 and isinstance(f,dict):
+              ev=f.get('eventTrigger') or {}
+              fs=ev.get('eventFilters') or []
+              if isinstance(fs,dict): fs=[{'attribute':k,'value':v} for k,v in fs.items()]
+              print('PREVIEW_TRIGGER',json.dumps({'state':f.get('state'),'typeMatches':ev.get('eventType')=='google.firebase.database.ref.v1.created','refMatches':any(x.get('value') in ('privateLikeBatch416/{uid}/window','/privateLikeBatch416/{uid}/window') for x in fs if isinstance(x,dict)),'retryPolicy':ev.get('retryPolicy','UNKNOWN'),'filterAttributes':[x.get('attribute') for x in fs if isinstance(x,dict)]}))
+          else:print('PREVIEW_TRIGGER_METADATA_HOLD',status)
+          status,f=get(root+'stage416SettlePrivateWindowCandidate')
+          if status==200 and isinstance(f,dict):
+              sc=f.get('serviceConfig') or {}
+              secrets=sc.get('secretEnvironmentVariables') or []
+              print('PREVIEW_TASK_FUNCTION',json.dumps({'state':f.get('state'),'expectedSecretBindingPresent':any(x.get('key')=='SORIDRAW_PRIVATE_BATCH416_HMAC_SECRET' for x in secrets),'timeoutSeconds':sc.get('timeoutSeconds'),'hasServiceUri':bool(sc.get('uri'))}))
+          else:print('PREVIEW_TASK_METADATA_HOLD',status)
+          base='https://cloudtasks.googleapis.com/v2/projects/'+project+'/locations/us-central1/queues'
+          page='';matches=[];complete=False
+          for i in range(20):
+              query={'pageSize':100}
+              if page:query['pageToken']=page
+              status,data=get(base+'?'+urllib.parse.urlencode(query))
+              if status!=200 or not isinstance(data,dict):
+                  print('QUEUE_METADATA_HOLD',status);break
+              for q in data.get('queues',[]):
+                  n=q.get('name','').rsplit('/',1)[-1]
+                  if n.lower()=='stage416settleprivatewindowcandidate':
+                      retry=q.get('retryConfig') or {};rate=q.get('rateLimits') or {}
+                      matches.append({'nameMatches':True,'state':q.get('state'),'maxAttempts':retry.get('maxAttempts'),'maxConcurrentDispatches':rate.get('maxConcurrentDispatches')})
+              page=data.get('nextPageToken','')
+              if not page:complete=True;break
+          print('PREVIEW_QUEUE',json.dumps({'inventoryComplete':complete,'matches':matches}))
+          url='https://soridraw-app-866a5-default-rtdb.firebaseio.com/likeBatchTiming416/current/privateMinutes.json'
+          status,minutes=get(url)
+          print('PRIVATE_TIMING',json.dumps({'http':status,'minutes':minutes if type(minutes) is int and minutes in (1,3,5,10,20) else 'UNKNOWN_OR_UNSUPPORTED'}))
+          print('READ_ONLY_COMPLETE; no task contents, user rows, function invocation, secret values or writes')
           PY

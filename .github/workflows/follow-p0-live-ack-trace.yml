@@ -1,4 +1,4 @@
-name: P0 exact Owner DO durable queue read-only snapshot
+name: P0 exact Owner DO KV schema correction read-only
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -52,12 +52,13 @@ jobs:
               if not (base/'main.sqlite').exists(): raise SystemExit('DATABASE_MISSING')
               db=sqlite3.connect((base/'main.sqlite').as_uri()+'?mode=ro',uri=True)
               db.execute('PRAGMA query_only=ON')
-              found=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='__cf_kv'").fetchone()
-              print('KV_TABLE_PRESENT',bool(found))
-              if found:
-                  cols=[r[1] for r in db.execute("PRAGMA table_info('__cf_kv')")]
+              tables=[r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('__cf_kv','_cf_KV')")]
+              print('KV_SCHEMA_CLASS', 'CF_KV_SINGLE_UNDERSCORE' if tables==['_cf_KV'] else 'CF_KV_DOUBLE_UNDERSCORE' if tables==['__cf_kv'] else 'ABSENT_OR_AMBIGUOUS')
+              if len(tables)==1:
+                  table=tables[0]
+                  cols=[r[1] for r in db.execute('PRAGMA table_info("'+table+'")')]
                   if 'key' not in cols or 'value' not in cols: raise SystemExit('KV_SCHEMA_HOLD')
-                  row=db.execute('SELECT value FROM "__cf_kv" WHERE key=? OR key=? LIMIT 2',('pending',b'pending')).fetchall()
+                  row=db.execute('SELECT value FROM "'+table+'" WHERE key=? OR key=? LIMIT 2',('pending',b'pending')).fetchall()
                   print('PENDING_RECORD_COUNT',len(row))
                   if len(row)==1 and isinstance(row[0][0],(bytes,str)):
                       blob=row[0][0]; blob=blob.encode() if isinstance(blob,str) else blob

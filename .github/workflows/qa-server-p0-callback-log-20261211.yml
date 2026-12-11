@@ -1,41 +1,74 @@
-name: P0 guarded first-window alarm boundary delta only
+name: P0 shared scheduler recent publication failure read-only
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
     paths: ['.github/workflows/qa-server-p0-callback-log-20261211.yml']
 permissions:
   contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
 jobs:
-  focused:
+  evidence:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: qa-source
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 971b666f078a310b79971da518b18a4fde4d26af
-          path: pinned-preview
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Execute guarded alarm boundary delta only
+      - name: Existing shared Worker telemetry, only recent alarm and schedule classifications
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C pinned-preview rev-parse HEAD)" = 971b666f078a310b79971da518b18a4fde4d26af
-          node qa-source/qa/server-public-like-first-window-credit.mjs pinned-preview
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import {readFileSync,writeFileSync} from 'node:fs';
-          import {guardedDeadlineExpression448} from './qa-source/qa/server-active-public-like-cadence-guarded.mjs';
-          const path='pinned-preview/cloudflare/explore-worker/runtime/public-like-window-416.mjs';
-          const s=readFileSync(path,'utf8');
-          const re=/deadlineAtMs:eventAtMs\+Number\(fallbackMinutes\)\*60_000-\s*\(canonicalIdleCredit448===true&&Number\(fallbackMinutes\)===1\?30_000:0\)/g;
-          assert.equal([...s.matchAll(re)].length,1);
-          writeFileSync(path,s.replace(re,'deadlineAtMs:'+guardedDeadlineExpression448));
-          JS
-          node qa-source/qa/verify-server-guarded-cadence-alarm.mjs pinned-preview
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,datetime,re,collections
+          token=os.environ.get('CLOUDFLARE_API_TOKEN','')
+          if not token:raise SystemExit('AUTH_HOLD')
+          endpoint='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/observability/telemetry/query'
+          start=int(datetime.datetime.fromisoformat('2026-12-11T16:09:00+00:00').timestamp()*1000)
+          codes=('448_PUBLIC_RELEASE_BLOCKED','448_PUBLIC_RELEASE_NO_TRACKS','448_CATALOG_RECOVERY_PAUSED','416_PUBLIC_CHECKPOINT_WINDOW_LOST','416_PUBLIC_CHECKPOINT_CONFLICT','416_PUBLIC_WINDOW_CORRUPT','416_PUBLIC_PRIOR_RELEASE_PENDING','416_PUBLIC_RELEASE_IDENTITY_CONFLICT','416_PUBLIC_RELEASE_RESERVATION_CONFLICT','416_PUBLIC_RELEASE_MARKER_CORRUPT','416_PUBLIC_RELEASE_CHECKPOINT_FAILED','416_PUBLIC_SIGNAL_CORRUPT')
+          for lo in range(start,start+15*60000,5*60000):
+              hi=lo+5*60000
+              filters=[{'key':'$metadata.service','operation':'eq','type':'string','value':'soridraw-explore-preview'}]
+              body={'queryId':'server-shared-p0-20261212','timeframe':{'from':lo,'to':hi},'view':'events','limit':100,'dry':False,'parameters':{'datasets':['cloudflare-workers'],'filters':filters,'filterCombination':'and'}}
+              try:
+                  req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
+                  with urllib.request.urlopen(req,timeout=30) as resp:j=json.load(resp)
+                  ev=(j.get('result') or {}).get('events') or {}
+                  rows=ev.get('events')
+                  if j.get('success') is not True or not isinstance(rows,list):raise ValueError()
+              except Exception as e:raise SystemExit('TELEMETRY_HOLD_'+str(e.code if isinstance(e,urllib.error.HTTPError) else 'schema_or_transport'))
+              counts=collections.Counter()
+              for row in rows:
+                  if not isinstance(row,dict):continue
+                  meta=row.get('$metadata') or {};workers=row.get('$workers') or {};event=workers.get('event') or {}
+                  body=json.dumps(row)
+                  trigger=str(meta.get('trigger') or '')+' '+str(workers.get('eventType') or '')+' '+str((event.get('request') or {}).get('url') or '')
+                  kind='alarm' if re.search(r'\balarm\b',trigger,re.I) else 'schedule' if re.search(r'/schedule(?:[? /]|$)',trigger) else 'other'
+                  status=meta.get('statusCode') or (event.get('response') or {}).get('status')
+                  status=status if type(status) is int and 100<=status<=599 else 'unknown'
+                  counts[(kind,str(status))]+=1
+                  for c in codes:
+                      if c in body:counts[('known_code',c)]+=1
+                  if 'like alarm retry failed' in body:counts[('alarm_warning','448')]+=1
+              print('SHARED_WINDOW',lo,hi,'returned=',len(rows),'capped=',len(rows)>=100,'classified=',json.dumps([[a,b,n] for (a,b),n in sorted(counts.items())]))
+          PY
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Existing 416 callback request and allowlisted error classification only
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,collections
+          q='resource.type="cloud_run_revision" AND resource.labels.service_name="publiclikerelease416candidate" AND timestamp>="2026-12-11T16:09:00Z" AND timestamp<="2026-12-11T16:24:00Z"'
+          p=subprocess.run(['gcloud','logging','read',q,'--project=soridraw-app-866a5','--limit=100','--format=json(timestamp,httpRequest.status,httpRequest.requestMethod,textPayload,jsonPayload)'],capture_output=True,text=True)
+          if p.returncode:raise SystemExit('CALLBACK_LOG_READ_HOLD')
+          rows=json.loads(p.stdout)
+          codes=('416_PUBLIC_RELEASE_MARKER_CORRUPT','416_PUBLIC_RELEASE_IDENTITY_CONFLICT','416_PUBLIC_PRIOR_RELEASE_PENDING','416_PUBLIC_RELEASE_RESERVATION_CONFLICT','416_PUBLIC_RELEASE_MARKER_READ_TIMEOUT','416_PUBLIC_RELEASE_MARKER_LOST','416_PUBLIC_RELEASE_CHECKPOINT_FAILED','416_PUBLIC_SIGNAL_CORRUPT')
+          count=collections.Counter()
+          for row in rows:
+              req=row.get('httpRequest') or {};method=req.get('requestMethod');status=req.get('status')
+              if method in ('GET','POST') and type(status) is int:count[(method,str(status))]+=1
+              payload=json.dumps([row.get('textPayload'),row.get('jsonPayload')])
+              for c in codes:
+                  if c in payload:count[('known_code',c)]+=1
+          print('CALLBACK_WINDOW','returned=',len(rows),'capped=',len(rows)>=100,'classified=',json.dumps([[a,b,n] for (a,b),n in sorted(count.items())]))
+          PY

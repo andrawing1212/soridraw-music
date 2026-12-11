@@ -819,6 +819,10 @@ const retireSupersededLikeIntent416 = (uid: string, trackId: string): boolean =>
   // an ambiguous/in-flight canonical write or treat a hint as its ACK.
   delete rows[trackId];
   persistLikeOutbox(uid, rows);
+  if (readLikeOutbox(uid)[trackId]) {
+    blockUnconfirmedLikeStorage416(uid, local);
+    return false;
+  }
   const cache = getLikedStateCache(uid);
   const accepted = readSnapshotPending127(uid);
   const baseline = accepted[trackId] ?? local.canonicalBeforeIntent416;
@@ -1442,6 +1446,32 @@ const persistLikeOutbox = (uid: string, outbox: ExploreLikeOutbox) => {
   });
 };
 
+// A failed local write must not leave an older persisted click eligible in
+// this document. Retain the exact failed intent in memory for diagnosis;
+// only a new explicit, durably confirmed click releases this track's hold.
+// This is not a cross-tab or cross-restart storage guarantee.
+const unconfirmedLikeStorage416 = new Map<string, Map<string, ExploreLikePendingMutation>>();
+const likeStorageFailureMessage416 = '좋아요 변경을 기기에 저장하지 못했어요. 저장공간을 확인한 후 다시 선택해주세요.';
+const blockUnconfirmedLikeStorage416 = (uid: string, row: ExploreLikePendingMutation) => {
+  let held = unconfirmedLikeStorage416.get(uid);
+  if (!held) { held = new Map(); unconfirmedLikeStorage416.set(uid, held); }
+  held.set(row.trackId, { ...row });
+};
+const clearUnconfirmedLikeStorage416 = (uid: string, trackId: string) => {
+  const held = unconfirmedLikeStorage416.get(uid);
+  held?.delete(trackId);
+  if (held?.size === 0) unconfirmedLikeStorage416.delete(uid);
+};
+const isLikeSendEligible416 = (uid: string, row: ExploreLikePendingMutation) =>
+  !unconfirmedLikeStorage416.get(uid)?.has(row.trackId) &&
+  (row.retryCount || 0) === 0 && !row.canonicalInFlight416;
+const matchesLikeStorage416 = (actual: ExploreLikePendingMutation | undefined, expected: ExploreLikePendingMutation) =>
+  !!actual && actual.trackId === expected.trackId &&
+  actual.operationId === expected.operationId && actual.updatedAt === expected.updatedAt &&
+  actual.desiredLiked === expected.desiredLiked && actual.retryCount === expected.retryCount &&
+  actual.expectedRevision === expected.expectedRevision &&
+  actual.canonicalInFlight416 === expected.canonicalInFlight416;
+
 export const getPendingExploreLikeMutationCount = (uid: string): number => Object.keys(readLikeOutbox(uid)).length;
 
 const normalizeDisplayLock = (value: unknown): ExploreLikeDisplayLock | null => {
@@ -1712,7 +1742,7 @@ const schedulePendingFlush = (user: User) => {
   const uid = String(user?.uid || '').trim();
   if (!uid || typeof window === 'undefined') return;
   const outbox = readLikeOutbox(uid);
-  const eligible = Object.values(outbox).filter((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416);
+  const eligible = Object.values(outbox).filter((pending) => isLikeSendEligible416(uid, pending));
   if (!eligible.length) {
     // A failed/ambiguous write must never become an idle or navigation retry
     // loop. Keep the durable intent locally, but wait for an explicit new click
@@ -1775,11 +1805,17 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
       upgradedLegacyOutbox144 = true;
     }
   }
-  if (upgradedLegacyOutbox144) persistLikeOutbox(uid, outbox);
+  if (upgradedLegacyOutbox144) {
+    persistLikeOutbox(uid, outbox);
+    const durable = readLikeOutbox(uid);
+    for (const row of Object.values(outbox)) {
+      if (!matchesLikeStorage416(durable[row.trackId], row)) blockUnconfirmedLikeStorage416(uid, row);
+    }
+  }
   const ordered = Object.values(outbox)
     // retryCount>0 means the previous response was ambiguous/failed. Do not
     // replay writes automatically from idle timers, rerenders, or navigation.
-    .filter((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416)
+    .filter((pending) => isLikeSendEligible416(uid, pending))
     .sort((a, b) => (a.queuedAt || a.updatedAt) - (b.queuedAt || b.updatedAt))
     .slice(0, EXPLORE_LIKE_BATCH_MAX);
 
@@ -1798,8 +1834,14 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
       if (current?.updatedAt === pending.updatedAt) delete latest[pending.trackId];
     }
     persistLikeOutbox(uid, latest);
-    for (const row of noOps) clearExploreLikeIntent416(uid, row.trackId, row.desiredLiked, row.operationId);
-    void settleExploreLikeIntent416(uid, noOps.filter(row => !!row.operationId).map(row => ({
+    const durable = readLikeOutbox(uid);
+    const removed = noOps.filter(row => {
+      if (!durable[row.trackId]) return true;
+      blockUnconfirmedLikeStorage416(uid, row);
+      return false;
+    });
+    for (const row of removed) clearExploreLikeIntent416(uid, row.trackId, row.desiredLiked, row.operationId);
+    void settleExploreLikeIntent416(uid, removed.filter(row => !!row.operationId).map(row => ({
       trackId: row.trackId, operationId: row.operationId!, status: 'rejected' as const,
     }))).catch(() => { /* existing confirmed path retained */ });
   }
@@ -1819,6 +1861,15 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     }
   }
   persistLikeOutbox(uid, sending416);
+  const durableSending416 = readLikeOutbox(uid);
+  if (batchEntries.some(row => !matchesLikeStorage416(durableSending416[row.trackId], { ...row, canonicalInFlight416: true }))) {
+    for (const row of batchEntries) blockUnconfirmedLikeStorage416(uid, row);
+    const first = batchEntries[0];
+    dispatchLikeSyncError({ uid, trackId: first.trackId, ownerUid: first.ownerUid,
+      liked: first.desiredLiked, likeCount: first.optimisticLikeCount, message: likeStorageFailureMessage416 });
+    schedulePendingFlush(user);
+    return;
+  }
   let succeeded = false;
   const task = (async () => {
     try {
@@ -2062,7 +2113,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
 flushPendingLikes = async (user: User): Promise<void> => {
   const run = async () => {
     if (auth.currentUser?.uid !== user.uid) return;
-    const eligible = Object.values(readLikeOutbox(user.uid)).filter(row => row.retryCount === 0 && !row.canonicalInFlight416);
+    const eligible = Object.values(readLikeOutbox(user.uid)).filter(row => isLikeSendEligible416(user.uid, row));
     if (eligible.some(row => row.updatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120 > Date.now())) {
       schedulePendingFlush(user);
       return;
@@ -2159,7 +2210,7 @@ export const getExploreLikedTrackIds = async (user: User, trackIds: string[]): P
 
   const outbox = readLikeOutbox(user.uid);
   const unresolved = readSnapshotPending127(user.uid);
-  if (Object.values(outbox).some((pending) => (pending.retryCount || 0) === 0 && !pending.canonicalInFlight416)) {
+  if (Object.values(outbox).some((pending) => isLikeSendEligible416(user.uid, pending))) {
     schedulePendingFlush(user);
   }
 
@@ -2253,9 +2304,6 @@ export const setExploreTrackLike = async (
   // existing persisted outbox format and the 30-second batching contract.
   const now = nextExploreLikeMutationAt127(existing?.updatedAt || 0, Date.now());
 
-  cache.set(normalizedTrackId, liked);
-  persistLikedStateCache(uid, cache);
-
   outbox[normalizedTrackId] = {
     trackId: normalizedTrackId,
     ownerUid: String(ownerUid || existing?.ownerUid || '').trim(),
@@ -2273,8 +2321,17 @@ export const setExploreTrackLike = async (
       readLikeCanonicalRevisions172(uid)[normalizedTrackId] ?? 0,
   };
   persistLikeOutbox(uid, outbox);
+  const exactPending416 = outbox[normalizedTrackId];
+  if (!matchesLikeStorage416(readLikeOutbox(uid)[normalizedTrackId], exactPending416)) {
+    blockUnconfirmedLikeStorage416(uid, exactPending416);
+    schedulePendingFlush(user);
+    throw new Error(likeStorageFailureMessage416);
+  }
+  clearUnconfirmedLikeStorage416(uid, normalizedTrackId);
+  cache.set(normalizedTrackId, liked);
+  persistLikedStateCache(uid, cache);
 
-  const operationId416 = outbox[normalizedTrackId].operationId!;
+  const operationId416 = exactPending416.operationId!;
   void publishExploreLikeIntent416(uid, {
     trackId: normalizedTrackId, ownerUid: outbox[normalizedTrackId].ownerUid,
     liked, optimisticLikeCount, operationId: operationId416,

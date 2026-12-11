@@ -13,6 +13,8 @@ const inventory=ms=>ms.map(m=>({name:m.name,sha256:sha(Buffer.from(m.content_bas
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const normalize=bs=>bs.map(b=>{const c={...b};if(c.type==='d1'){const ids=[c.id,c.database_id,c.uuid].filter(x=>x!==undefined);assert(ids.length&&ids.every(x=>x===ids[0]));delete c.database_id;delete c.uuid;c.id=ids[0];}if(c.type==='plain_text'&&c.value!==undefined){assert(c.text===undefined||c.text===c.value);c.text=c.value;delete c.value;}return canonical(c)}).sort((a,b)=>a.name.localeCompare(b.name));
 const named=x=>{assert(Array.isArray(x));const a=x.map(y=>typeof y==='string'?y:y?.name||y?.entrypoint);assert(a.every(y=>typeof y==='string'&&y));return a.sort()};
+// Never include a full binding object or a digest of a credential in assertion output.
+const sameOpaque=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const token=process.env.CLOUDFLARE_API_TOKEN;
 async function cf(p,body){
  assert(token,'EXISTING_AUTH_MISSING');
@@ -38,7 +40,12 @@ async function prepare(){
  assert.equal(original.bindings.length,plan.inheritedBindings);
  const pinnedNames=plan.proposedBindings.filter(b=>b.type==='inherit').map(b=>b.name).sort();
  assert.deepEqual(original.bindings.map(b=>b.name).sort(),pinnedNames);
- assert.deepEqual(normalize((await cf(script+'/settings')).bindings),normalize(original.bindings));
+ const currentSettings=normalize((await cf(script+'/settings')).bindings),activeBindings=normalize(original.bindings);
+ if(!sameOpaque(currentSettings,activeBindings)){
+   const activeNames=new Set(activeBindings.map(b=>b.name)),latestNames=new Set(currentSettings.map(b=>b.name));
+   console.log('SETTINGS_BINDING_DRIFT',JSON.stringify({latestOnly:currentSettings.filter(b=>!activeNames.has(b.name)).map(b=>b.name),activeOnly:activeBindings.filter(b=>!latestNames.has(b.name)).map(b=>b.name),commonChanged:currentSettings.filter(b=>activeNames.has(b.name)&&!sameOpaque(b,activeBindings.find(a=>a.name===b.name))).map(b=>b.name)}));
+   throw Error('LATEST_SETTINGS_ACTIVE_VERSION_DRIFT_HOLD');
+ }
  assert.equal(original.rt.compatibility_date,plan.compatibilityDate);
  assert.deepEqual(original.rt.compatibility_flags??[],plan.compatibilityFlags);
  const schedules=await cf(script+'/schedules');
@@ -60,8 +67,8 @@ export async function stageRegistration(p){
  console.log('INACTIVE_CANDIDATE_ID',uploaded.id);
  const staged=await snapshot(uploaded.id);
  assert.equal(staged.main,NEW_MAIN);assert.deepEqual(inventory(staged.modules),inventory(p.modules));
- assert.deepEqual(normalize(staged.bindings),normalize(p.original.bindings));
- assert.deepEqual(canonical(staged.rt),canonical(p.original.rt),'RUNTIME_OR_MIGRATION_DRIFT');
+ assert.ok(sameOpaque(normalize(staged.bindings),normalize(p.original.bindings)),'BINDING_PARITY_HOLD');
+ assert.ok(sameOpaque(staged.rt,p.original.rt),'RUNTIME_OR_MIGRATION_DRIFT');
  assert.deepEqual(canonical(staged.defaultHandlers),canonical(p.original.defaultHandlers));
  assert.deepEqual(staged.handlers,[...p.original.handlers,REPLAY_EXPORT].sort(),'PROVIDER_NAMED_REGISTRATION_HOLD');
  assert.deepEqual(await active(),p.before);assert.deepEqual(await cf(script+'/schedules'),p.schedules);

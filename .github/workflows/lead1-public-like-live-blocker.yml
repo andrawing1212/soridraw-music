@@ -1,0 +1,63 @@
+name: Public like live publication blocker read-only
+on:
+  push:
+    branches: [qa/lead1-public-like-live-blocker-20261212]
+    paths: ['.github/workflows/lead1-public-like-live-blocker.yml']
+permissions:
+  contents: read
+jobs:
+  trace:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Actual configuration and public publisher method gates
+        run: |
+          node --input-type=module <<'JS'
+          const root='https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/';
+          for(const name of ['publicLikeWindowConfig448Candidate','publicLikeWindowConfig448Production','publicLikeRelease416Candidate','publicLikeRelease416Production']){
+            try{
+              const r=await fetch(root+name,{method:'GET',redirect:'error',signal:AbortSignal.timeout(20000)});
+              const j=await r.json().catch(()=>null);
+              const config=name.includes('Config')&&j?.ok===true?{minutes:j.data?.publicMinutes,version:j.data?.version}:null;
+              console.log('PUBLIC_ENDPOINT',JSON.stringify({name,http:r.status,config,disabled:j?.error?.code==='416_PUBLIC_RELEASE_DISABLED'}));
+            }catch{console.log('PUBLIC_ENDPOINT_UNVERIFIED',name)}
+          }
+          JS
+      - name: Authenticate existing shared Firebase identity
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Install existing Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+      - name: Inspect only public bus age and release checkpoint metadata
+        run: |
+          python3 - <<'PY'
+          import json,time,urllib.request,urllib.error
+          import subprocess
+          token=subprocess.check_output(['gcloud','auth','print-access-token'],text=True,stderr=subprocess.DEVNULL,timeout=20).strip()
+          root='https://soridraw-app-866a5-default-rtdb.firebaseio.com/'
+          def get(path):
+            try:
+              req=urllib.request.Request(root+path+'.json',headers={'Authorization':'Bearer '+token})
+              with urllib.request.urlopen(req,timeout=20) as r:return r.status,json.load(r)
+            except urllib.error.HTTPError as e:return e.code,None
+            except Exception:return 0,None
+          def age(v):
+            return round((time.time()*1000-v)/1000) if type(v) in (float,int) and v>0 else None
+          for path in ['likeBatchTiming416/current','publicSync/exploreLike','publicLikeRelease416']:
+            code,x=get(path)
+            d={'path':path,'http':code,'exists':isinstance(x,dict)}
+            if isinstance(x,dict):
+              if path=='likeBatchTiming416/current':
+                d.update({k:x.get(k) for k in ['publicMinutes','version']})
+              elif path=='publicSync/exploreLike':
+                rows=x.get('rows');overflow=x.get('overflow416')
+                d.update(ageSeconds=age(x.get('at')),versionPresent=type(x.get('version')) is int,serverActor=x.get('actorUid')=='stage416-public',settled=x.get('settledAfterProjection416') is True,rows=len(rows) if isinstance(rows,(list,dict)) else 0,overflow=len(overflow) if isinstance(overflow,(list,dict)) else 0,manifest=isinstance(x.get('manifest416'),dict))
+              else:
+                d.update(status=x.get('status') if x.get('status') in ['PENDING','PUBLISHED'] else 'UNKNOWN',deadlineAgeSeconds=age(x.get('deadlineAtMs')),updatedAgeSeconds=age(x.get('updatedAtMs')),publishedAgeSeconds=age(x.get('publishedAtMs')))
+            print('PUBLIC_BUS_METADATA',json.dumps(d))
+          # No track IDs, UIDs, counts, raw signal, secrets, writes or user documents.
+          PY

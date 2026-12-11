@@ -27,7 +27,23 @@ for(const [environment,worker,version,moduleName] of targets){
  try{const p=join(dir,'candidate.mjs');writeFileSync(p,candidate.bytes,{mode:0o600});execFileSync(process.execPath,['--check',p],{stdio:'pipe'})}
  finally{rmSync(dir,{recursive:true,force:true})}
  console.log('CURATED_AUTHORITY_COMPOSITION',JSON.stringify({environment,base:sha(bytes),candidate:candidate.hash}));
- const source=[candidate.helper,candidate.read,candidate.matches,candidate.build,candidate.reconcile].join('\n');
+ const original=bytes.toString('utf8');
+ // Reuse exact bundled visibility predicate, not a guessed replacement.
+ function purePredicate(name){
+   const decl=new RegExp('(?:^|\\n)(?:var|const|let) '+name+'\\s*=','g');
+   const assignments=[...original.matchAll(decl)];
+   const functions=[...original.matchAll(new RegExp('(?:^|\\n)function '+name+'\\(','g'))];
+   assert.equal(assignments.length+functions.length,1,'CURATED_AUTHORITY_PREDICATE_ANCHOR_HOLD');
+   const start=(assignments[0]||functions[0]).index;
+   const end=assignments.length?original.indexOf(';\n',start)+1:original.indexOf('\n}\n',start)+2;
+   assert(end>start&&end-start<1500,'CURATED_AUTHORITY_PREDICATE_BOUNDARY_HOLD');
+   const src=original.slice(start,end);
+   assert(!/\b(?:fetch|await|import|export|eval|Function|storage)\b/.test(src),'CURATED_AUTHORITY_PREDICATE_SCOPE_HOLD');
+   return src;
+ }
+ const predicate=purePredicate('isVisibleCuratedRow466');
+ const source=[predicate,candidate.helper,candidate.read,candidate.matches,candidate.build,candidate.reconcile].join('\n');
+ console.log('CURATED_AUTHORITY_VISIBILITY_PORT',JSON.stringify({environment,hash:sha(predicate)}));
  const aliases=[...new Set(source.match(/\bCOLLECTION\d+\b/g)||[])];
  console.log('CURATED_AUTHORITY_PORT_SHAPE',JSON.stringify({environment,collectionAliases:aliases,usesNameHelper:source.includes('__name(')}));
  const make=new Function('ports','const {__name,COLLECTION,CURATED_SHARED_KEY_466,CURATED_SHARED_MAX_466,canonicalCuratedIds466,canonicalCuratedRowVersions466,visibleCuratedIds466,getCuratedShared466}=ports;'+aliases.map(n=>'const '+n+'=COLLECTION;').join('\n')+source+'\nreturn {readCanonicalCurated466,matchesCanonicalCurated466,reconcileCuratedShared466};');

@@ -54,7 +54,7 @@ function withCanonicalCuratedCount466(track,row){
 }`;
  let nextMatches=once(matches,/JSON\.stringify\(canonicalCuratedRowVersions466\(rows\)\)\s*===\s*JSON\.stringify\(snapshot\.rowVersions\)/,
    '$& && countMatchesCurated466(rows,payloadItems)','466_AUTH_MATCHES_HOLD');
- let nextBuild=once(build,/items\.push\(\{\s*track,\s*curation:/,
+ let nextBuild=once(build,/items\.push\(\{\s*track(?:\s*:\s*track)?\s*,\s*curation\s*:/,
    'items.push({track:withCanonicalCuratedCount466(track,row),curation:','466_AUTH_BUILD_HOLD');
  // Preserve all existing detail resolution, flags, CAS, bounded read and
  // post-commit reread. A matching membership with outdated counts no longer

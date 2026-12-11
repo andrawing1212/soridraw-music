@@ -30,13 +30,13 @@ jobs:
           const start=core.indexOf('async function joinPublicLikeChangedTracks416Inner('),end=core.indexOf('\nasync function ',start+1);
           if(start<0||end<=start||end-start>12000)throw Error('JOIN_BOUNDARY_HOLD');
           const body=core.slice(start,end);
-          const checks={compiled448:/\bCOMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448\s*=\s*true\b/.test(core),freshFullInterval:/deadlineAtMs\s*:\s*eventAtMs\s*\+\s*Number\(fallbackMinutes\)\s*\*\s*60_?000/.test(body),realServerEvent:/openedAtMs\s*:\s*eventAtMs/.test(body),lateGuard:/eventAtMs\s*>=\s*window\.deadlineAtMs/.test(body),configSource:core.includes('https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Candidate')};
+          const checks={compiled448:/\bCOMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448\s*=\s*true\b/.test(core),freshFullInterval:/deadlineAtMs\s*:\s*eventAtMs\s*\+\s*Number\(fallbackMinutes\)\s*\*\s*(?:60_?000|6e4|6E4)\b/.test(body),realServerEvent:/openedAtMs\s*:\s*eventAtMs/.test(body),lateGuard:/eventAtMs\s*>=\s*window\.deadlineAtMs/.test(body),configSource:core.includes('https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Candidate')};
           console.log('EXACT_ACTIVE_CADENCE',JSON.stringify({hash,moduleCount:mods.length,...checks}));
-          if(!Object.values(checks).every(Boolean))throw Error('CADENCE_SOURCE_HOLD');
           const c=await fetch('https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/publicLikeWindowConfig448Candidate',{method:'GET',headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(30000)});
           const j=await c.json().catch(()=>null),minutes=j?.data?.publicMinutes,version=j?.data?.version;
           if(!c.ok||j?.ok!==true||![1,3,5,10,20].includes(minutes)||!Number.isSafeInteger(version)||version<0)throw Error('CONFIG_RESULT_HOLD');
           await active();
           console.log('PUBLIC_CONFIG_READ',JSON.stringify({minutes,version,observedAt:new Date().toISOString()}));
+          if(!Object.values(checks).every(Boolean))throw Error('CADENCE_SOURCE_HOLD');
           console.log('READ_ONLY_COMPLETE; immutable source predicates and one public config GET; no D1/R2/RTDB mutations or app actions');
           JS

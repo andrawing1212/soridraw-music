@@ -1,0 +1,43 @@
+name: Master cadence exact isolated UI build
+on:
+  push:
+    branches: [qa/master-like-cadence-placement-20261211]
+    paths: ['.github/workflows/master-like-cadence-placement-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 54d9ea5b579e060109a020d15fd6628510ea2f0a
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact source and master-only placement
+        run: |
+          test "$(git rev-parse HEAD)" = 54d9ea5b579e060109a020d15fd6628510ea2f0a
+          test "$(git hash-object src/pages/MasterPermissionsPage.tsx)" = dfbecea739822a0d3e8754320d5bff5fb7f4ea78
+          test "$(git hash-object src/pages/AdminAppSettingsPage.tsx)" = e203e1f75d1da269ecd8c95250ea757e9f4a6567
+          test "$(git hash-object src/components/Stage416LikeBatchMasterPanel.tsx)" = 9cc963ff97826f6deff1c471729d4352b3038b23
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = 7ffaee4aedd7ac9596992675aee517f6c474dd43
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const master=fs.readFileSync('src/pages/MasterPermissionsPage.tsx','utf8');
+          const admin=fs.readFileSync('src/pages/AdminAppSettingsPage.tsx','utf8');
+          const app=fs.readFileSync('src/App.tsx','utf8');
+          const panel=fs.readFileSync('src/components/Stage416LikeBatchMasterPanel.tsx','utf8');
+          assert.equal(master.split('<Stage416LikeBatchMasterPanel />').length,2);
+          assert.equal(admin.includes('Stage416LikeBatchMasterPanel'),false);
+          assert.ok(master.indexOf('<Stage416LikeBatchMasterPanel />') < master.indexOf("{activeTab === 'app-test' ? ("));
+          assert.ok(app.includes('path="/admin/master" element={isMasterUser ?'));
+          assert.ok(panel.includes("normalizeStaffRole(readUserProfileCache(uid)) === 'master'"));
+          console.log('PASS exact relocation, unchanged authorization and library blob; source assertions only');
+          NODE
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build

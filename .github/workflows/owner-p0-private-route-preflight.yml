@@ -1,4 +1,4 @@
-name: P0 strict provider traffic readback (isolated)
+name: P0 deployment ownership and restore (isolated)
 on:
   push:
     branches: [qa/owner-p0-private-route-preflight-20261211]
@@ -19,28 +19,51 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Exact new malformed traffic regression only
+      - name: New deployment ownership gates and affected restore paths
         run: |
+          set -eu
           node --check qa/owner-follow-p0-registration-release.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import {validRegistrationTraffic,trafficEqual,registrationTraffic} from './qa/owner-follow-p0-registration-release.mjs';
-          const c='12345678-1234-1234-1234-123456789012';
-          const s=registrationTraffic(c);
-          for(const rows of [s.base,s.zero,s.full,[...s.zero].reverse()]) assert(validRegistrationTraffic(rows));
-          assert(trafficEqual([...s.zero].reverse(),s.zero));
-          const bad=[null,'',undefined,'0',false,NaN,Infinity,-1,101];
-          for(const percentage of bad){
-            const rows=[s.zero[0],{version_id:c,percentage}];
-            assert(!validRegistrationTraffic(rows));assert(!trafficEqual(rows,s.zero));
+          import {executeRegistrationTraffic,registrationTraffic,buildRegistrationProbeRequest,registrationDeploymentMarker,readRegistrationMarker} from './qa/owner-follow-p0-registration-release.mjs';
+          import {ORIGINAL_VERSION} from './qa/owner-follow-p0-replay-registration.mjs';
+          const candidate='12345678-1234-1234-1234-123456789012',trace='p0-registration-123-1-'+ 'a'.repeat(32);
+          const s=registrationTraffic(candidate),req=buildRegistrationProbeRequest(candidate,trace);
+          const good={httpStatus:405,rows:[{scriptName:'soridraw-explore-preview',scriptVersion:{id:candidate},outcome:'ok',exceptions:[],event:{request:{method:'GET',url:req.url,headers:{'X-Soridraw-P0-Trace':trace}},response:{status:405}}}]};
+          const mark=registrationDeploymentMarker(trace,'zero',candidate);
+          assert.equal(readRegistrationMarker({'workers/message':mark}),mark);
+          assert.equal(readRegistrationMarker({'workers/message':'arbitrary message'}),null);
+          assert.equal(readRegistrationMarker(undefined),null);
+          async function scenario(mode){
+            let live={id:'original',versions:s.base,marker:null},count=0,calls=0,reads=0;
+            const port={
+              async read(){if(mode==='read-error'&&count===1&&reads++===0)throw Error('temporary GET failure');return structuredClone(live)},
+              async deploy(versions,marker,previous){
+                assert.equal(previous,live.id);
+                count++;live={id:'d'+count,versions:structuredClone(versions),marker};
+                if(mode==='lost-ack'&&count===1)throw Error('lost ack');
+                if(mode==='lost-promotion-ack'&&count===2)throw Error('lost promotion ack');
+                if(mode==='foreign-same-target'&&count===1){live.marker=null;throw Error('unknown outcome')}
+                if(mode==='foreign-with-ack'&&count===1){live.marker=null}
+                if(mode==='unresolved'&&count===1){live={id:'original',versions:s.base,marker:null};throw Error('unknown outcome')}
+                return {id:live.id}
+              },
+              async verify(d,v){assert.deepEqual(d,live);if(mode==='post-promote-fail'&&v===candidate)throw Error('verify failed')}
+            };
+            const probe=async()=>{calls++;if(mode==='wrong-version')return {httpStatus:405,rows:[{...good.rows[0],scriptVersion:{id:ORIGINAL_VERSION}}]};if(mode==='throw-probe')throw Error('timeout');if(mode==='concurrent'){live={id:'foreign',versions:s.base,marker:null};throw Error('concurrent')}return good};
+            let result,error;try{result=await executeRegistrationTraffic(port,{candidate,initial:{id:'original',versions:s.base,marker:null},trace,probe,wait:async()=>{},attempts:3})}catch(e){error=e.message}
+            return {live,count,calls,result,error}
           }
-          for(const rows of [
-            [s.zero[0],{version_id:c}],
-            [s.zero[0],{version_id:s.zero[0].version_id,percentage:0}],
-            [s.zero[0],{version_id:'invalid',percentage:0}],
-            [{version_id:c,percentage:99}],
-            [...s.zero,{version_id:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',percentage:0}],
-            [],null
-          ]){assert(!validRegistrationTraffic(rows));assert(!trafficEqual(rows,s.zero))}
-          console.log('REGISTRATION_STRICT_TRAFFIC_16_MALFORMED_REJECTED; valid numeric states accepted; no cloud calls');
+          for(const mode of ['normal','lost-ack','lost-promotion-ack','read-error']){
+            const x=await scenario(mode);assert.equal(x.result?.version,candidate);assert.deepEqual(x.live.versions,s.full);assert.equal(x.live.marker,registrationDeploymentMarker(trace,'full',candidate));assert.equal(x.count,2);assert.equal(x.calls,1);
+          }
+          for(const mode of ['wrong-version','throw-probe']){
+            const x=await scenario(mode);assert.equal(x.error,'REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM');assert.deepEqual(x.live.versions,s.base);assert.equal(x.live.marker,registrationDeploymentMarker(trace,'restore',candidate));assert.equal(x.count,2);assert.equal(x.calls,1);
+          }
+          const p=await scenario('post-promote-fail');assert.equal(p.error,'REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM');assert.deepEqual(p.live.versions,s.base);assert.equal(p.count,3);
+          const c=await scenario('concurrent');assert.equal(c.error,'REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED');assert.equal(c.count,1);assert.equal(c.live.id,'foreign');
+          for(const mode of ['unresolved','foreign-same-target','foreign-with-ack']){
+            const x=await scenario(mode);assert.equal(x.error,'REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED');assert.equal(x.count,1);assert.equal(x.calls,0);
+          }
+          console.log('REGISTRATION_OWNED_DEPLOYMENT_11_OF_11_PASS; synthetic only');
           JS

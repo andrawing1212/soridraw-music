@@ -13,11 +13,13 @@ export const applyInspectedColorsToDevice = (
   const storageKey = baseKey + '.' + uid;
   let existing: Record<string, string> = {};
   try {
-    const raw = localStorage.getItem(storageKey) || localStorage.getItem(baseKey);
-    const parsed: unknown = raw ? JSON.parse(raw) : {};
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      existing = parsed as Record<string, string>;
-    }
+    const raw = localStorage.getItem(storageKey);
+    // An unscoped legacy map has no proven owner. Do not migrate it into
+    // this account, or hide its existing colors/resets by creating a new map.
+    if (raw === null && localStorage.getItem(baseKey) !== null) return 0;
+    const parsed: unknown = raw === null ? {} : JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 0;
+    existing = parsed as Record<string, string>;
   } catch {
     return 0;
   }

@@ -69,7 +69,7 @@ const classifyNote = (song: Record<string, unknown>) => {
 };
 const countColoredMap = (uid: string, base: string): number => {
   try {
-    const raw = localStorage.getItem(base + '.' + uid) || localStorage.getItem(base);
+    const raw = localStorage.getItem(base + '.' + uid);
     const parsed: unknown = raw ? JSON.parse(raw) : {};
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 0;
     return Object.values(parsed).filter(isColor).length;
@@ -149,7 +149,7 @@ export default function ColorHistoryReadOnlyDiagnostic() {
       result.local.workspaceMap = countColoredMap(uid, 'soridraw.library.workspaceColorTags');
       result.local.playlistMap = countColoredMap(uid, 'soridraw.library.playlistColorTags');
       result.local.visibleNote = favoritesStore.getFavorites()
-        .filter((song: any) => !song?.uid || String(song.uid) === uid)
+        .filter((song: any) => String(song?.uid || '') === uid)
         .filter((song: any) => Boolean(classifyNote(song).color)).length;
       const catalogRows = new Map<string, Record<string, unknown>>();
       const libraryCatalogRows = new Map<string, Record<string, unknown>>();
@@ -354,7 +354,7 @@ export default function ColorHistoryReadOnlyDiagnostic() {
       {progress && <div className="mt-1 text-[10px] text-[#d8ccff]">{progress}</div>}
       {report && (
         <div className="mt-2 space-y-1.5 rounded-lg bg-black/20 p-2" role="status">
-          <div className="font-black">현재 기기에 남은 색상 흔적 (서버 조회 0)</div>
+          <div className="font-black">현재 계정의 기기 색상 흔적 (서버 조회 0)</div>
           <div>뮤직노트 로컬 색상표 {report.local.musicNoteMap}건 · 현재 목록 {report.local.visibleNote}건 · Catalog 캐시 {report.local.catalogNote}건</div>
           <div>라이브러리 음악 로컬 {report.local.workspaceMap}건 · 폴더 로컬 {report.local.playlistMap}건</div>
           <div className="mt-2 font-black">내 서버 원본의 지정색 기록</div>
@@ -377,7 +377,7 @@ export default function ColorHistoryReadOnlyDiagnostic() {
           <div className="text-white/50">서버 조회 문서 약 {report.server.documentsRead}건 · 쓰기 0 · 캐시 변경 0</div>
           <div className="mt-2 rounded-md bg-white/[0.04] p-2">
             <div className="font-bold">서버에 남은 색상 → 이 기기 복원</div>
-            <div className="text-white/55">현재 Catalog에 같은 곡 ID가 있고 색상 필드만 누락된 활성곡을 대상으로 합니다. 기존 로컬 지정색·회색 해제는 덮어쓰지 않으며, Firestore·R2 서버 쓰기는 없습니다.</div>
+            <div className="text-white/55">현재 Catalog에 같은 곡 ID가 있고 색상 필드만 누락된 활성곡을 대상으로 합니다. 기존 로컬 지정색·회색 해제는 덮어쓰지 않으며, Firestore·R2 서버 쓰기는 없습니다. 계정별 색상표가 없고 소유자를 확인할 수 없는 과거 색상표만 있으면 해당 영역 복원은 보류됩니다.</div>
             <button type="button" disabled={busy || restored !== null ||
               !recoverableRef.current ||
               Object.keys(recoverableRef.current.note).length + Object.keys(recoverableRef.current.workspace).length === 0}
@@ -385,7 +385,7 @@ export default function ColorHistoryReadOnlyDiagnostic() {
               className="mt-2 rounded-lg bg-[#a98bff]/25 px-3 py-2 font-bold text-white disabled:opacity-45">
               {restored ? '이 기기 복원 완료' : `기존 색상 복원 (뮤직노트 ${Object.keys(recoverableRef.current?.note || {}).length} · 라이브러리 ${Object.keys(recoverableRef.current?.workspace || {}).length})`}
             </button>
-            {restored && <div className="mt-1 text-[#d8ccff]">이 기기에 보존: 뮤직노트 {restored.note}건 · 라이브러리 {restored.workspace}건. 현재 화면의 색상 재반영은 해당 페이지에서 확인하세요.</div>}
+            {restored && <div className="mt-1 text-[#d8ccff]">이 기기에 보존: 뮤직노트 {restored.note}건 · 라이브러리 {restored.workspace}건. 0건인 영역은 이미 색상이 있거나 계정별 저장 상태를 안전하게 확인하지 못한 경우입니다. 현재 화면의 색상 재반영은 해당 페이지에서 확인하세요.</div>}
           </div>
           {report.hits.length > 0 && (
             <div className="mt-1 border-t border-white/10 pt-1">

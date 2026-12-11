@@ -1,8 +1,8 @@
-name: LEAD2 existing scheduler repair boundary
+name: LEAD2 exact likes graph composition
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
-    paths: ['.github/workflows/lead2-like-active-source.yml']
+    paths: ['.github/workflows/lead2-like-active-source.yml','qa/lead2-like-pinned-composition.mjs']
 permissions:
   contents: read
 jobs:
@@ -10,41 +10,36 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect only existing scheduler entry and cold projection boundary
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compose already-tested source delta without touching other modules
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import {createHash} from 'node:crypto';
           import assert from 'node:assert/strict';
+          import {verifyComposition,composePinnedLikes} from './qa/lead2-like-pinned-composition.mjs';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
-          const r=await fetch(root+'workers/soridraw-explore-preview/versions/f9d0076b-e3b6-4743-b06f-a6ac4aa4f473?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
-          if(!r.ok)throw Error('READ_HOLD_'+r.status);
-          const s=Buffer.from((await r.json()).result?.modules?.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64').toString('utf8');
-          if(createHash('sha256').update(s).digest('hex')!=='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4')throw Error('SOURCE_DRIFT');
-          const l=s.split('\n');
-          const safe=x=>x.replace(/https?:\/\/[^\s'"]+/g,'[URL]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,500);
-          const fetchAt=35425,alarmAt=35598;
-          if(!/async fetch\(request\)/.test(l[fetchAt])||!/async alarm\(\)/.test(l[alarmAt]))throw Error('SCHEDULER_ANCHOR_HOLD');
-          const scheduler=l.slice(fetchAt,alarmAt);
-          console.log('SCHEDULER_BOUNDARY',JSON.stringify({blockConcurrencyWhile:scheduler.filter(x=>/blockConcurrencyWhile\s*\(/.test(x)).length,transaction:scheduler.filter(x=>/\.transaction\s*\(/.test(x)).length,fetchStart:fetchAt+1,alarmStart:alarmAt+1}));
-          const selected=new Set();
-          for(let i=fetchAt;i<alarmAt;i++)if(/pathname|request\.method|request\.json|runAggregate|finalizeAggregate|releaseDue|repair|checkpoint|storage\.transaction|blockConcurrencyWhile|expectedTrackIds|joinPublicLike|return new Response|return json/i.test(l[i]))for(let j=Math.max(fetchAt,i-1);j<=Math.min(alarmAt-1,i+1);j++)selected.add(j);
-          const cold=l.findIndex(x=>/^async function patchExactPublicProfiles416\(/.test(x));
-          if(cold<0)throw Error('COLD_ANCHOR_HOLD');
-          const end=l.findIndex((x,i)=>i>cold&&x==='}');
-          if(end<0||end-cold>180)throw Error('COLD_BOUND_HOLD');
-          for(let i=cold;i<=end;i++)if(/continue|return|\.get\(|\.put\(|dirty|likeCount|etagMatches|\.map\(|\.has\(|\.find\(/.test(l[i]))for(let j=Math.max(cold,i-1);j<=Math.min(end,i+1);j++)selected.add(j);
-          for(const i of [...selected].sort((a,b)=>a-b))console.log('BOUNDARY_SRC',i+1,safe(l[i]));
-          const p={count:1,etag:'a'};const oldRead=2;let currentD1=1;
-          if(p.count!==currentD1){p.count=currentD1;p.etag='b'}
-          if(p.etag==='a')p.count=oldRead;
-          assert.equal(p.count,2);assert.notEqual(p.count,currentD1);
-          console.log('EXTERNAL_PROFILE_CAS_ALONE_COUNTEREXAMPLE=PASS');
-          const coldProfile=[];const incoming={id:'synthetic',count:2};currentD1=1;
-          for(const item of coldProfile)if(item.id===incoming.id)item.count=currentD1;
-          coldProfile.push(incoming);assert.notEqual(coldProfile[0].count,currentD1);
-          console.log('COLD_INSERT_AFTER_PROJECTION_COUNTEREXAMPLE=PASS');
-          console.log('READ_ONLY_SOURCE_AND_SYNTHETIC_COMPLETE; no runtime calls, DB/R2 operations or deployment');
+          const base='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/workers/';
+          async function snapshot(name,id){
+           const r=await fetch(base+name+'/versions/'+id+'?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
+           if(!r.ok)throw Error('IMMUTABLE_GET_HOLD_'+r.status);
+           const b=(await r.json()).result;
+           if(b?.id!==id||!Array.isArray(b.modules))throw Error('IMMUTABLE_VERSION_HOLD');
+           return b;
+          }
+          const p=await snapshot('soridraw-explore-preview','f9d0076b-e3b6-4743-b06f-a6ac4aa4f473');
+          const q=await snapshot('soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32');
+          verifyComposition('preview',p.main_module,p.modules);
+          verifyComposition('production',q.main_module,q.modules);
+          // Exact root bytes from LEAD-1 source judgement #7610798143.
+          // Simulated composition order only; not evidence of live registration.
+          const root={name:'owner-follow-replay-registration-p0.mjs',content_type:'application/javascript+module',content_base64:Buffer.from('export { default } from "./preview-entry.mjs";\nexport * from "./preview-entry.mjs";\nexport { OwnerFollowReplayEntrypoint607 } from "./owner-follow-entry-607.mjs";\n').toString('base64')};
+          const combined=verifyComposition('preview',root.name,[...p.modules,root]);
+          assert.equal(combined.modules.at(-1),root);
+          assert.throws(()=>composePinnedLikes({environment:'preview',main:root.name,modules:[...p.modules,{...root,content_base64:Buffer.from('drift').toString('base64')}]}),/ORIGINAL_GRAPH_DRIFT_HOLD/);
+          assert.throws(()=>composePinnedLikes({environment:'preview',main:p.main_module,modules:[...p.modules,root]}),/ORIGINAL_GRAPH_DRIFT_HOLD/);
+          assert.throws(()=>composePinnedLikes({environment:'production',main:q.main_module,modules:q.modules.slice(1)}),/ORIGINAL_GRAPH_DRIFT_HOLD/);
+          console.log('COMPOSITION_ORDER_AND_DRIFT_TESTS=6/6; no uploads, data operations or deployment');
           JS

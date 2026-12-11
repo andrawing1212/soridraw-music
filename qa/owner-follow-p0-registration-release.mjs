@@ -23,7 +23,33 @@ async function cf(p,body){
  const j=await response.json().catch(()=>null);
  assert(response.ok&&j?.success===true,'CF_HTTP_'+response.status+'_'+JSON.stringify(j?.errors?.map(e=>e.code)||[]));return j.result;
 }
-async function active(){const x=(await cf(script+'/deployments?per_page=1')).deployments[0];assert(typeof x?.id==='string'&&x.id&&validRegistrationTraffic(x.versions),'MALFORMED_PROVIDER_TRAFFIC_HOLD');return {id:x.id,versions:x.versions.map(v=>({version_id:v.version_id,percentage:v.percentage})),marker:readRegistrationMarker(x.annotations)}}
+function deploymentSummary(x){
+ assert(typeof x?.id==='string'&&versionId.test(x.id)&&validRegistrationTraffic(x.versions),'MALFORMED_PROVIDER_TRAFFIC_HOLD');
+ return {id:x.id,versions:x.versions.map(v=>({version_id:v.version_id,percentage:v.percentage})),marker:readRegistrationMarker(x.annotations)};
+}
+async function latestDeployment(){return (await cf(script+'/deployments?per_page=1')).deployments[0]}
+export function verifyDeploymentReadback(listed,detail){
+ const a=deploymentSummary(listed),b=deploymentSummary(detail);
+ assert(a.id===b.id&&trafficEqual(a.versions,b.versions)&&a.marker===b.marker,'DEPLOYMENT_DETAIL_MISMATCH_HOLD');
+ // Compare opaque annotations without printing them, including prior non-P0 message.
+ assert(sameOpaque(listed.annotations??{},detail.annotations??{}),'DEPLOYMENT_ANNOTATION_DRIFT_HOLD');
+ return a;
+}
+async function active(){
+ const row=await latestDeployment();
+ const current=deploymentSummary(row);
+ const detail=await cf(script+'/deployments/'+current.id);
+ return verifyDeploymentReadback(row,detail);
+}
+// Read-only actual provider endpoint validation. No upload or traffic change.
+export async function verifyExistingRegistrationDeployment(){
+ const before=await active();
+ assert(trafficEqual(before.versions,baseTraffic),'ORIGINAL_TRAFFIC_DRIFT_HOLD');
+ const after=await active();
+ assert(before.id===after.id&&trafficEqual(before.versions,after.versions)&&before.marker===after.marker,'ORIGINAL_DEPLOYMENT_DRIFT_HOLD');
+ console.log('REGISTRATION_ACTUAL_LIST_DETAIL_PARITY_PASS',JSON.stringify({id:before.id,versions:before.versions}));
+ return before;
+}
 async function snapshot(id){
  const [m,b]=await Promise.all([cf(script+'/versions/'+id),cf(version+'/'+id+'?include=modules')]);
  assert(m.id===id&&b.id===id);
@@ -114,7 +140,7 @@ export function verifyRegistrationProbe(candidate,trace,httpStatus,rows){
  assert(httpStatus===405&&event.event?.response?.status===405,'PROBE_METHOD_GATE_HOLD');
  return {status:'NAMED_REPLAY_VERSION_AND_METHOD_GATE_PASS',version:candidate};
 }
-// Existing deployment REST mechanism (#1627); no force, new resource or route.
+// Existing deployment REST mechanism (#1627), same endpoint/body as pinned Wrangler 4.147.0 createDeployment (force omitted); no force, new resource or route.
 const baseTraffic=[{version_id:ORIGINAL_VERSION,percentage:100}];
 export function validRegistrationTraffic(rows){
  if(!Array.isArray(rows)||rows.length<1||rows.length>2)return false;
@@ -235,7 +261,7 @@ export async function runReviewedRegistration({probe,trace}){
      // Never emit arbitrary provider annotations or credentials.
      assert(markerPattern.test(marker)&&versionId.test(previousId),'DEPLOYMENT_INTENT_HOLD');
      console.log('REGISTRATION_DEPLOY_INTENT',JSON.stringify({original:ORIGINAL_VERSION,candidate,previousId,marker,versions}));
-     const result=await cf(script+'/deployments?force=false',{strategy:'percentage',versions,annotations:{'workers/message':marker}});
+     const result=await cf(script+'/deployments',{strategy:'percentage',versions,annotations:{'workers/message':marker}});
      assert(versionId.test(result?.id||''),'DEPLOYMENT_ACK_ID_HOLD');
      console.log('REGISTRATION_DEPLOY_ACK',JSON.stringify({id:result.id,marker}));
      return result;

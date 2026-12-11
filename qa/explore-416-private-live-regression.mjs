@@ -178,6 +178,40 @@ await P.helper.publishExploreLikeIntent416('expiry',{trackId:'z',ownerUid:'owner
 await drain();same(membership(Q,'z'),true);
 n=post.length;await advance(3600001);same(post.length,n);same(membership(Q,'z'),undefined);
 assert.ok(Q.ui.some(e=>e.trackId==='z'&&e.privateReset416===true));
+// Independent review #7615534199: every bounded save that removes a
+// live hint must repaint that track, not just the changed incoming track.
+const R=device('R','evict'),S=device('S','evict'),T=device('T','evict',origin(),false);
+const sendHint=async(d,id)=>{const op=randomUUID();await d.helper.publishExploreLikeIntent416(d.uid,{trackId:id,ownerUid:'owner',liked:true,optimisticLikeCount:1,operationId:op});await drain();return op};
+const assertReset=(d,id,known,start)=>{same(membership(d,id),known);same(d.api.readExplorePrivateLikeDisplayCount416(d.uid,id),undefined);const rows=d.ui.slice(start).filter(e=>e.trackId===id);same(rows.length,1,'exactly one eviction reset');if(known===undefined)same(rows[0].privateReset416,true);else same(rows[0].liked,known);};
+const startWrites=post.length,startPatches=canonicalPatches.length;
+await sendHint(R,'x');same(membership(S),true);same(membership(T),true);
+await advance(21*60000);same(membership(S),true);
+let si=S.ui.length,ti=T.ui.length;
+await sendHint(R,'y');assertReset(S,'x',false,si);assertReset(T,'x',undefined,ti);
+same(membership(S,'y'),true);same(membership(T,'y'),true);
+// Also prune during the public helper's exact clear, outside onValue.
+const zOp=await sendHint(R,'z');await advance(21*60000);
+si=S.ui.length;ti=T.ui.length;
+S.helper.clearExploreLikeIntent416('evict','z',true,zOp);
+T.helper.clearExploreLikeIntent416('evict','z',true,zOp);
+assertReset(S,'y',false,si);assertReset(T,'y',undefined,ti);
+// The exact clear itself is handled by its caller, never double-notified.
+same(S.ui.slice(si).filter(e=>e.trackId==='z').length,0);
+same(T.ui.slice(ti).filter(e=>e.trackId==='z').length,0);
+const H=device('H','capacity'),I=device('I','capacity'),J=device('J','capacity',origin(),false);
+await sendHint(H,'x');
+for(let k=0;k<49;k++)await sendHint(H,'card'+k);
+same(membership(I,'x'),true);same(membership(J,'x'),true);
+const ii=I.ui.length,ji=J.ui.length;
+await sendHint(H,'card49');
+assertReset(I,'x',false,ii);assertReset(J,'x',undefined,ji);
+same(Object.keys(I.helper.listExploreLikeIntents416('capacity')).length,50);
+same(Object.keys(J.helper.listExploreLikeIntents416('capacity')).length,50);
+same(post.length,startWrites);same(canonicalPatches.length,startPatches);
+same(I.api.getPendingExploreLikeMutationCount('capacity'),0);
+same(J.api.getPendingExploreLikeMutationCount('capacity'),0);
+same(publicWrites.length,0);
+console.log('416_EVICTION_DELTA_PASS age/capacity/exact-clear pruning, known/unknown receiver reset, no canonical writes');
 const service=fs.readFileSync('src/services/exploreLikeService.ts','utf8'),page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
 assert.ok(service.includes('EXPLORE_LIKE_IDLE_FLUSH_MS_120 = 30_000'));
 assert.ok(service.includes('acceptedForSignal127.length && !COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448'));

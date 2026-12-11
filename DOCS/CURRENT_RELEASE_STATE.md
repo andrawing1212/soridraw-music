@@ -1,3 +1,11 @@
+## CURRENT — APP416 Hosting-only 정식 배포 완료 (2026-12-11 KST)
+
+- 정식앱 **416**. #1822 exact `0ab1b1dbca60a01d62ff8a929e05c8d745cf8869`, 독립 REVIEW #7620216997 / [QA #48780852181](https://github.com/andrawing1212/soridraw-music/actions/runs/48780852181) PASS, merge `c45b3e071ba71d6173c5838e39c178c933781177`. 이전 manifest의 성공 응답을 기존 retention/track watermark 및 보수적 eviction floor 내에서 수용. 추가 manifest 요청·재시도 부활·폴링·개인 쓰기 없음. 고용량 보수적 누락, 실패/deferred 및 구버전 탭 한계 유지.
+- #1825 version-only `4d9435187e379d890e45471977d279d2657f2a0a`, #1826 trigger `57b31294d309b1a5ed064607898490ef806f8724`. [실제 배포 #48781625551](https://github.com/andrawing1212/soridraw-music/actions/runs/48781625551) jobs149971259059/149971922397 SUCCESS, release 21:23:33 KST, 양 정식 호스트 68개 전체 byte cmp PASS, artifact16520867402 SHA256 `738e08526e8a1b4214c60ae7d467d6483bb428aaa4d0b2defe81895d2f1baa1f` 다운로드 일치, rollback `sites/soridraw/versions/ce9fb85c8f154c67`. 재배포/rollback 없음.
+- #1818 guarded source `fdcb31f2a9f45f570c3387be3d126006921f99bc`, #1823 composition `4a72a34f015ab8ebf27c36277a6b860774275c27` main 보존, 운영 HOLD. 후보0e117b1b..., 첫 집계 명목60–90초, 실시간/실비용 W1~W2 미검증. 별도 서버 승인·정확 stage/rollback 필요. 디렉터 환경 Whale 로그인(가속 ON)/Edge 분할바(확장 삭제) 해결 #1603 #7619773247, 반복 성능 검사 종료. 서버/Rules/IAM/TEST/사용자 데이터 변경 0.
+
+---
+
 ## CURRENT — APP415 Hosting-only 정식 배포 완료 (2026-12-11 KST)
 
 - 정식앱 **415**. #1817 마스터 전용 분할바 프레임 설정 위치 이동 exact `be983b8d5533b132fab42b270d15218c4d2a62e5`, [QA #48769137535](https://github.com/andrawing1212/soridraw-music/actions/runs/48769137535) placement/role/TS/Vite PASS, merge `e06ef0522f76f40e037cb9f713e8eb5a8befff75`. 분할 엔진 및 권한/설정값 불변.

@@ -18,6 +18,11 @@ jobs:
           ref: ${{ github.sha }}
           path: qa-source
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
+          path: archived
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
@@ -29,14 +34,16 @@ jobs:
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-curated-postconfirm-composition.mjs)" = d1f66d321843634eefef504d0b6a5fa701dd066c
           test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-curated-postconfirm.mjs)" = 1013af7ddc0669736ef1b07e64b3f35486487b1a
+          test "$(git -C archived rev-parse HEAD)" = 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
+          test "$(git -C archived rev-parse HEAD:server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
           umask 077
           set +e
-          node --experimental-strip-types qa-source/qa/verify-server-448-curated-postconfirm.mjs qa-source >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
+          node --experimental-strip-types qa-source/qa/verify-server-448-curated-postconfirm.mjs archived >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
           result=$?
           set -e
           grep -E '^(COMBINED_CURATED_RETRY_COMPOSITION|POSTCONFIRM_DRIFT_BLOCKS_CALLBACK_FRESH_RETRY_PASS|APPLIED_RECEIPT_PRE_CALLBACK_RETRY_PRESERVES_NEWER_COUNT_PASS|POSTCONFIRM_OFF_UNMATCHED_ZERO_READ_PASS|APPLIED_RECEIPT_PLAN_DRIFT_HOLD_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
           if [ "$result" -ne 0 ]; then
-            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-448-curated-postconfirm|server-app418-projection-cas-freshness)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
+            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),type:s.includes("TypeError"),module:s.includes("ERR_MODULE_NOT_FOUND"),lines:[...s.matchAll(/(?:verify-server-448-curated-postconfirm|server-448-curated-postconfirm-composition)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
           fi
           rm -f "$RUNNER_TEMP/fence.log" "$RUNNER_TEMP/fence.err"
           exit "$result"

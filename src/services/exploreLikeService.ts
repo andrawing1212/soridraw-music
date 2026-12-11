@@ -22,6 +22,7 @@ import {
   shouldRepairPersonalLikeOrigin357,
 } from './exploreEnvironmentParityPolicy';
 import {
+  getSoridrawCacheEnvironment,
   readSoridrawPersistentCache,
   removeSoridrawPersistentCache,
   writeSoridrawPersistentCache,
@@ -819,7 +820,8 @@ const retireSupersededLikeIntent416 = (uid: string, trackId: string): boolean =>
   // an ambiguous/in-flight canonical write or treat a hint as its ACK.
   delete rows[trackId];
   persistLikeOutbox(uid, rows);
-  if (readLikeOutbox(uid)[trackId]) {
+  const durableAfterRetirement416 = readDurableLikeOutbox416(uid);
+  if (!durableAfterRetirement416 || durableAfterRetirement416[trackId]) {
     blockUnconfirmedLikeStorage416(uid, local);
     return false;
   }
@@ -1446,6 +1448,36 @@ const persistLikeOutbox = (uid: string, outbox: ExploreLikeOutbox) => {
   });
 };
 
+// Verify without the generic cache reader's null-on-error/removal behavior.
+// An unreadable envelope is not proof that a deletion succeeded. The key
+// and identity match the existing persistent cache exactly; no new store.
+const readDurableLikeOutbox416 = (uid: string): ExploreLikeOutbox | undefined => {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const environment = getSoridrawCacheEnvironment();
+    const owner = String(uid || '').trim();
+    if (!owner) return undefined;
+    const key = ['soridraw_cache_envelope_v1', environment, owner, EXPLORE_LIKE_OUTBOX_CACHE_KEY]
+      .map(encodeURIComponent).join(':');
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return {};
+    const envelope = JSON.parse(raw);
+    if (!envelope || envelope.uid !== owner || envelope.environment !== environment ||
+        envelope.cacheKey !== EXPLORE_LIKE_OUTBOX_CACHE_KEY ||
+        envelope.sourceType !== EXPLORE_LIKE_OUTBOX_SOURCE_TYPE ||
+        String(envelope.schemaVersion) !== String(EXPLORE_LIKE_OUTBOX_SCHEMA_VERSION) ||
+        (envelope.expiresAt && envelope.expiresAt <= Date.now()) ||
+        !envelope.data || typeof envelope.data !== 'object' || Array.isArray(envelope.data)) return undefined;
+    const rows: ExploreLikeOutbox = {};
+    for (const [id, value] of Object.entries(envelope.data)) {
+      const normalized = normalizePendingMutation(value);
+      if (!normalized || normalized.trackId !== id) return undefined;
+      rows[id] = normalized;
+    }
+    return rows;
+  } catch { return undefined; }
+};
+
 // A failed local write must not leave an older persisted click eligible in
 // this document. Retain the exact failed intent in memory for diagnosis;
 // only a new explicit, durably confirmed click releases this track's hold.
@@ -1455,7 +1487,10 @@ const likeStorageFailureMessage416 = '좋아요 변경을 기기에 저장하지
 const blockUnconfirmedLikeStorage416 = (uid: string, row: ExploreLikePendingMutation) => {
   let held = unconfirmedLikeStorage416.get(uid);
   if (!held) { held = new Map(); unconfirmedLikeStorage416.set(uid, held); }
+  const alreadyHeld = held.has(row.trackId);
   held.set(row.trackId, { ...row });
+  if (!alreadyHeld) dispatchLikeSyncError({ uid, trackId: row.trackId, ownerUid: row.ownerUid,
+    liked: row.desiredLiked, likeCount: row.optimisticLikeCount, message: likeStorageFailureMessage416 });
 };
 const clearUnconfirmedLikeStorage416 = (uid: string, trackId: string) => {
   const held = unconfirmedLikeStorage416.get(uid);
@@ -1807,9 +1842,9 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   }
   if (upgradedLegacyOutbox144) {
     persistLikeOutbox(uid, outbox);
-    const durable = readLikeOutbox(uid);
+    const durable = readDurableLikeOutbox416(uid);
     for (const row of Object.values(outbox)) {
-      if (!matchesLikeStorage416(durable[row.trackId], row)) blockUnconfirmedLikeStorage416(uid, row);
+      if (!matchesLikeStorage416(durable?.[row.trackId], row)) blockUnconfirmedLikeStorage416(uid, row);
     }
   }
   const ordered = Object.values(outbox)
@@ -1834,9 +1869,9 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
       if (current?.updatedAt === pending.updatedAt) delete latest[pending.trackId];
     }
     persistLikeOutbox(uid, latest);
-    const durable = readLikeOutbox(uid);
+    const durable = readDurableLikeOutbox416(uid);
     const removed = noOps.filter(row => {
-      if (!durable[row.trackId]) return true;
+      if (durable && !durable[row.trackId]) return true;
       blockUnconfirmedLikeStorage416(uid, row);
       return false;
     });
@@ -1856,17 +1891,14 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   // a newer tentative hint must not retire an already-sent/ambiguous row.
   const sending416 = readLikeOutbox(uid);
   for (const row of batchEntries) {
-    if (sending416[row.trackId]?.operationId === row.operationId) {
+    if (matchesLikeStorage416(sending416[row.trackId], row) && isLikeSendEligible416(uid, row)) {
       sending416[row.trackId] = { ...sending416[row.trackId], canonicalInFlight416: true };
     }
   }
   persistLikeOutbox(uid, sending416);
-  const durableSending416 = readLikeOutbox(uid);
-  if (batchEntries.some(row => !matchesLikeStorage416(durableSending416[row.trackId], { ...row, canonicalInFlight416: true }))) {
+  const durableSending416 = readDurableLikeOutbox416(uid);
+  if (batchEntries.some(row => !matchesLikeStorage416(durableSending416?.[row.trackId], { ...row, canonicalInFlight416: true }))) {
     for (const row of batchEntries) blockUnconfirmedLikeStorage416(uid, row);
-    const first = batchEntries[0];
-    dispatchLikeSyncError({ uid, trackId: first.trackId, ownerUid: first.ownerUid,
-      liked: first.desiredLiked, likeCount: first.optimisticLikeCount, message: likeStorageFailureMessage416 });
     schedulePendingFlush(user);
     return;
   }
@@ -2322,7 +2354,7 @@ export const setExploreTrackLike = async (
   };
   persistLikeOutbox(uid, outbox);
   const exactPending416 = outbox[normalizedTrackId];
-  if (!matchesLikeStorage416(readLikeOutbox(uid)[normalizedTrackId], exactPending416)) {
+  if (!matchesLikeStorage416(readDurableLikeOutbox416(uid)?.[normalizedTrackId], exactPending416)) {
     blockUnconfirmedLikeStorage416(uid, exactPending416);
     schedulePendingFlush(user);
     throw new Error(likeStorageFailureMessage416);

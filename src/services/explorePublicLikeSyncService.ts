@@ -396,7 +396,7 @@ export const fetchExplorePublicLikeCards192 = async (
       const rawUpdatedAt = item.updatedAt;
       if (rawUpdatedAt !== undefined &&
           (typeof rawUpdatedAt !== 'number' || !Number.isFinite(rawUpdatedAt) || rawUpdatedAt < 0)) return null;
-      const updatedAt = rawUpdatedAt === undefined ? 0 : Math.floor(rawUpdatedAt);
+      const updatedAt = typeof rawUpdatedAt === 'number' ? Math.floor(rawUpdatedAt) : 0;
       return { trackId, ownerUid, likeCount, updatedAt };
     })
     .filter((item): item is ExplorePublicLikeCard192 => Boolean(item));

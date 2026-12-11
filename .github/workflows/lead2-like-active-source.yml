@@ -1,4 +1,4 @@
-name: LEAD2 current admission route gates read only
+name: LEAD2 private 416 Firebase function inventory read only
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
@@ -10,34 +10,50 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Exact immutable Worker admission routes and gates
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Exact private 416 Firebase metadata inventory
         run: |
-          node --input-type=module <<'JS'
-          import {createHash} from 'node:crypto';
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
-          const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('AUTH_HOLD');
-          async function get(p){const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
-          const targets=[
-           {name:'soridraw-explore-api',id:'aa4468a9-c7e2-42bd-b557-c7864f71ad62',module:'production-main.mjs',count:15,hash:'1d2030c568778638f107098fb22091b6b8568707c93bce40e7c7b7f1f384b61f'},
-           {name:'soridraw-explore-preview',id:'8e3295fe-a71d-4896-b1ae-d19d329da232',module:'preview-entry.mjs',count:16,hash:'0aa1931f59e7a7182d2b3ed49f546e00172cdad2c0213361c32b013bd366331f'}
-          ];
-          const gateNames=['STAGE416_SHARED_D1_INTAKE_ACTIVE','STAGE416_SIGNED_PRIVATE_HANDOFF_ACTIVE','STAGE420_SIGNED_LEGACY_INTAKE_OPEN','STAGE426_COMPILED_OPEN'];
-          for(const t of targets){
-           async function active(){const a=(await get('scripts/'+t.name+'/deployments?per_page=1'))?.deployments?.[0]?.versions;if(a?.length!==1||a[0].version_id!==t.id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD_'+t.name)}
-           await active();
-           const v=await get('workers/'+t.name+'/versions/'+t.id+'?include=modules'),mods=v?.modules||[];
-           const bytes=Buffer.from(mods.find(m=>m.name===t.module)?.content_base64||'','base64');
-           if(mods.length!==t.count||createHash('sha256').update(bytes).digest('hex')!==t.hash)throw Error('CORE_HOLD_'+t.name);
-           const src=bytes.toString('utf8'),gates={};
-           for(const n of gateNames){const m=[...src.matchAll(new RegExp('\\b'+n+'\\s*=\\s*(true|false)\\b','g'))];gates[n]=m.length===1?m[0][1]:'UNKNOWN';}
-           const has=s=>src.includes(s);
-           const predicates={directClickPath:has('/v1/me/likes/private-click-416'),signedHandoffPath:has('/v1/internal/private-like-handoff-416'),receipt390Table:has('explore_like_intake_receipts_390'),receipt390Function:has('acceptLikeReceipt390'),privateCursor416:has('explore_like_private_acceptance_416'),privateHandoffHmac:has('X-Soridraw-416-Signature'),privateFinalProof:has('atomic-drain-batch-418'),legacyBatch:has('handleLikeBatch034'),schedulerBinding:has('EXPLORE_LIKE_BATCH_SCHEDULER'),privateFirebaseClickName:has('recordPrivateLike416'),privateRouteGate:has('STAGE416_SHARED_D1_INTAKE_ACTIVE')&&has('handlePrivateLikeRoute416'),signedRouteGate:has('STAGE416_SIGNED_PRIVATE_HANDOFF_ACTIVE')&&has('handleSignedPrivateHandoff416')};
-           const joined=mods.filter(m=>typeof m.content_base64==='string').map(m=>Buffer.from(m.content_base64,'base64').toString('utf8')).join('\n');
-           const allModulePredicates={receipt390Table:joined.includes('explore_like_intake_receipts_390'),receipt390Function:joined.includes('acceptLikeReceipt390'),privateCursor416:joined.includes('explore_like_private_acceptance_416')};
-           await active();
-           console.log('ADMISSION_ROUTE_SOURCE',JSON.stringify({target:t.name,version:t.id,core:t.hash,modules:mods.length,gates,predicates,allModulePredicates}));
-          }
-          console.log('READ_ONLY_COMPLETE; source predicates only, no handler invocation or D1/R2/RTDB calls; UNKNOWN is not OFF');
-          JS
+          python3 - <<'PY'
+          import json,subprocess,urllib.request,urllib.error,urllib.parse
+          project='soridraw-app-866a5'
+          p=subprocess.run(['gcloud','auth','print-access-token'],capture_output=True,text=True)
+          if p.returncode or not p.stdout.strip():raise SystemExit('AUTH_HOLD')
+          token=p.stdout.strip()
+          def get(url):
+              try:
+                  req=urllib.request.Request(url,headers={'Authorization':'Bearer '+token},method='GET')
+                  with urllib.request.urlopen(req,timeout=25) as res:return json.load(res)
+              except urllib.error.HTTPError as e:raise SystemExit('METADATA_HTTP_HOLD_'+str(e.code))
+          expected={}
+          for env,suffix in [('preview','Candidate'),('test','Test'),('production','Production')]:
+              expected['recordPrivateLike416'+('' if env=='preview' else suffix)]=(env,'callable')
+              expected['stage416SchedulePrivateWindow'+suffix]=(env,'scheduler')
+              expected['stage416SettlePrivateWindow'+suffix]=(env,'settle')
+              expected['privateLikeFinalReceipt416'+suffix]=(env,'final')
+          found={name:[] for name in expected}
+          for api in ('v1','v2'):
+              base='https://cloudfunctions.googleapis.com/'+api+'/projects/'+project+'/locations/-/functions'
+              page=''; seen=set(); total=0
+              for i in range(30):
+                  q={'pageSize':100}
+                  if page:q['pageToken']=page
+                  data=get(base+'?'+urllib.parse.urlencode(q))
+                  if data.get('unreachable') or data.get('unreachableLocations'):raise SystemExit('INVENTORY_UNREACHABLE_HOLD_'+api)
+                  for f in data.get('functions',[]):
+                      full=f.get('name',''); name=full.rsplit('/',1)[-1]; total+=1
+                      if full in seen:raise SystemExit('DUPLICATE_INVENTORY_HOLD')
+                      seen.add(full)
+                      if name not in expected:continue
+                      ev=f.get('eventTrigger') or {}; sc=f.get('serviceConfig') or {}
+                      found[name].append({'api':api,'location':full.split('/')[3] if len(full.split('/'))>3 else 'UNKNOWN','state':f.get('state',f.get('status','UNKNOWN')),'eventType':ev.get('eventType','NONE'),'hasEventTrigger':bool(ev),'hasHttpsOrService':bool(f.get('httpsTrigger') or sc.get('uri')),'timeoutSeconds':sc.get('timeoutSeconds',f.get('timeout','UNKNOWN'))})
+                  page=data.get('nextPageToken','')
+                  if not page:break
+              else:raise SystemExit('PAGINATION_HOLD_'+api)
+              print('INVENTORY_COMPLETE',api,total)
+          for name,(env,role) in expected.items():
+              print('PRIVATE416_INVENTORY',json.dumps({'environment':env,'role':role,'name':name,'matches':found[name]},sort_keys=True))
+          print('READ_ONLY_COMPLETE; metadata only, no function invocation, IAM, RTDB or task mutations')
+          PY

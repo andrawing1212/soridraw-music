@@ -1,3 +1,11 @@
+## CURRENT — APP413 Hosting-only 정식 배포 완료 / 원본 artifact 재검증 PASS (2026-12-11 KST)
+
+- 정식앱 **413**. #1793 Library 확인창 Back→Forward→Back 선택 상태 보존, exact `4cc627b9b010c9d47468c93e2996ecb217657377`, 독립 REVIEW #7616097555 및 [QA #48754167530](https://github.com/andrawing1212/soridraw-music/actions/runs/48754167530) React 9/9·TypeScript/Vite PASS, merge `38f3289525a58284f6ffb1afe1f2f1f755c4ce2c`. 구형 no-pop fallback 2회 Back 가능성 및 실제 로그인 기기 미검증. #1808 좋아요 공동 집계 설정을 앱 설정에서 마스터 권한 페이지로 이동(기존 master 권한·설정·callable 불변), exact `54d9ea5b579e060109a020d15fd6628510ea2f0a`, [QA #48763705002](https://github.com/andrawing1212/soridraw-music/actions/runs/48763705002) 위치 소스 검사·TypeScript/Vite PASS, 실제 merge `a5ccab5673867f4c1a289476da3922e54a5dd6f3`. 실제 로그인 UI 미검증.
+- #1810 version-only `1afb435aefc5af90d4bd343736089675ead698f6`, #1811 trigger `38dafe38e040a025a78e15a7a9e29b61c0d04671`. [실제 배포 #48764148394](https://github.com/andrawing1212/soridraw-music/actions/runs/48764148394) build SUCCESS, WIF 및 Firebase release complete 19:31:30 KST, 전체 run FAILURE(직후 soridraw.com app-version cmp만 실패). 원본 artifact16511743336 ZIP SHA256 `45820e18a2aeef4754c19769a6706327d0d1c76dd5ed75177612c5794d2b0f5d` 업로드/다운로드/재검증 일치. [GET-only 재검증 #48764575184](https://github.com/andrawing1212/soridraw-music/actions/runs/48764575184) job149912876101 SUCCESS 19:32:44 KST, 양 호스트 APP413/version/index/68개 전체 byte compare PASS. 직후 불일치 해소, 정확 캐시 원인 미확정. 직전 rollback `sites/soridraw/versions/b3494c1341e4c51b` 보존, 재배포/rollback 없음.
+- #1804 source archive 11개 PREVIEW exact, PROD 8/11 exact만 main 보존; #1805 APP534 삭제 lifecycle 복구 OFF 유지, 서버 배포 없음. P0 1분 공개 집계 지연/모바일 수신 및 P1 Whale 로그인/Edge 분할바 수정 미완료, #1592/#1604/#1603 담당 유지. 기존 동일계정·W1~W2/30초/설정 주기 및 실제 PC/mobile 확인 필요. 서버/Rules/IAM/사용자 데이터/TEST 변경 0.
+
+---
+
 ## CURRENT — APP412 Hosting-only 정식 배포 완료 (2026-12-11 KST)
 
 - 정식앱 **412**. #1801 동일 계정 private 416 좋아요 intent 전달 복원, canonical ACK 분리·임시 UI overlay·expiry/cap reset 및 기존 30초/448 공개 경로 유지. 정확 제품 `76eb7950d027ab7c2cfb641bbf9c467db9885487`, 독립 REVIEW #7615950746, [QA #48753124414](https://github.com/andrawing1212/soridraw-music/actions/runs/48753124414) 집중 격리 검사·TypeScript/Vite PASS.

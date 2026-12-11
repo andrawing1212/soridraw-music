@@ -34,8 +34,8 @@ jobs:
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-fence.mjs)" = 4901ad52e6c87ead3557cec1d45953c22ed51fc2
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-composition.mjs)" = c380cb0a1ef2a7fba3529ea34bb3f2dee53c1ddc
-          test "$(git -C qa-source rev-parse HEAD:qa/server-448-serialized-retry-composition.mjs)" = 64f870366c83cf0a63b37488952be16eddf28f82
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-serialized-retry.mjs)" = 0095e2cf426e55b1802679f524b7a78b6074e4bc
+          test "$(git -C qa-source rev-parse HEAD:qa/server-448-serialized-retry-composition.mjs)" = 0b9b63264573b4bd2f7de427f06f36b60436612d
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-serialized-retry.mjs)" = ea3f8f2ce768e31c661c5a1da0150789beade997
           test "$(git -C archived rev-parse HEAD)" = 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
           test "$(git -C archived rev-parse HEAD:server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
           umask 077

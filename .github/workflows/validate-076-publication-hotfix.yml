@@ -1,4 +1,4 @@
-name: Verify malformed public like card response rejection
+name: Verify Explore local durability and document exit candidates
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -8,65 +8,137 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ref: dfcf1ad734a632a2c655847e59d3c8c6f74898cb
+            blob: 026ba6dae6ce6a7969a484e3260c5dc3df0817f8
+            scope: storage
+          - ref: 9e4d651d988a48382008c4dff02001f5827bc47b
+            blob: 8eff1035f9030cd54bc6716cda49d3183d5018e3
+            scope: lifecycle
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4455f5ba91ed322073425dfaeaa86c3cf1fb105d
+          ref: ${{ matrix.ref }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Exact candidate and unchanged consumer
-        run: |
-          test "$(git rev-parse HEAD)" = 4455f5ba91ed322073425dfaeaa86c3cf1fb105d
-          test "$(git hash-object src/services/explorePublicLikeSyncService.ts)" = 4df084cb3a64159e41756646b4c7f23642f0a42b
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = 5d23a10fd548351170fc828caf988cf63debbbf9
+      - run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          test "$(git hash-object src/services/exploreLikeService.ts)" = "${{ matrix.blob }}"
+          test "$(git hash-object src/lib/soridrawPersistentCache.ts)" = ca8cc8605ecd199ba3dcdb408a82a8afd99ea4f5
       - run: npm ci --no-audit --no-fund
-      - name: Exact decoder and downstream settlement guard
+      - name: Actual extracted source with isolated ports
+        env:
+          SCOPE: ${{ matrix.scope }}
         run: |
           node <<'NODE'
           const fs=require('node:fs'),assert=require('node:assert/strict'),ts=require('typescript');
-          const src=fs.readFileSync('src/services/explorePublicLikeSyncService.ts','utf8');
-          const page=fs.readFileSync('src/pages/ExplorePage.tsx','utf8');
-          const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
-          const normalize=src.slice(src.indexOf('const normalizeId192 ='),src.indexOf('const normalizeSignal192 ='));
-          const decoder=src.slice(src.indexOf('export const fetchExplorePublicLikeCards192 =')).replace('export const','const');
-          assert.ok(decoder.includes('ids.includes(trackId)'));
-          let requests=0;
-          const makeDecoder=items=>new Function('fetch','EXPLORE_API_BASE','PUBLIC_LIKE_CARD_ROUTE_192','PUBLIC_LIKE_SIGNAL_MAX_192','recordCloudflareResponse',compile(normalize+decoder)+';return fetchExplorePublicLikeCards192;')(
-            async(url,init)=>{requests++;assert.equal(init.method,'GET');assert.ok(url.includes('trackIds=t'));return {ok:true,json:async()=>({ok:true,data:{items}})}},'https://example.invalid','/cards',50,()=>{});
-          const valid={trackId:'t',ownerUid:'owner',likeCount:3,updatedAt:20};
-          const malformed=[null,[],{}, {...valid,likeCount:undefined},{...valid,likeCount:null},{...valid,likeCount:-1},{...valid,likeCount:2.9},{...valid,likeCount:true},{...valid,likeCount:''},{...valid,likeCount:'3'},{...valid,likeCount:Infinity},{...valid,likeCount:NaN},{...valid,likeCount:Number.MAX_SAFE_INTEGER+1},{...valid,trackId:'other'},{...valid,trackId:42},{...valid,trackId:'t'+ 'x'.repeat(512)},{...valid,updatedAt:null},{...valid,updatedAt:-1},{...valid,updatedAt:NaN},{...valid,updatedAt:Infinity},{...valid,updatedAt:'20'}];
-          const start=page.indexOf('          const cardById = new Map(cards.map');
-          const end=page.indexOf('          if (settled.size)',start);
-          assert.ok(start>=0&&end>start);
-          const loop=page.slice(start,end);
-          function downstream(cards){
-            const row={trackId:'t',ownerUid:'owner',at:10,settledAfterProjection416:true};
-            const pending=[row],calls=[],pendingMap=new Map([['t',row]]),attempts=new Map();
-            const names=['cards','pending','publicLikePendingRowsRef192','latestTrackAt','settledTrackAt','rememberAt','user','rememberSettledExplorePublicLikeSignal396','retireExploreLikeDisplayLockAfterPublicCount420','overlayExploreLikeDisplayCounts','patchSoridrawCuratedPublishedLikeCount523','publicLikeRefreshAttemptsRef192','patchExploreFeedSessionCachesRow','patchExplorePublicProfileFirstViewTrack','patchExploreLikedTrackCachedCount091'];
-            const spy=label=>(...args)=>calls.push([label,...args]);
-            const args=[cards,pending,{current:pendingMap},new Map([['t',10]]),new Map(),(m,id,at)=>{m.set(id,at);calls.push(['settled'])},{uid:'u'},spy('ledger'),spy('retire'),(u,rows)=>rows,spy('curated'),{current:attempts},spy('feed'),spy('profile'),spy('liked')];
-            const settled=new Function(...names,compile(loop)+';return settled;')(...args);
-            return {calls,pending:pendingMap.has('t'),settled:[...settled]};
+          const read=p=>ts.createSourceFile(p,fs.readFileSync(p,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+          const svc=read('src/services/exploreLikeService.ts'),storage=read('src/lib/soridrawPersistentCache.ts');
+          function take(sf,name) {
+            const node=sf.statements.find(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(sf)===name));
+            assert.ok(node,'missing '+name);
+            return node.getText(sf).replace(/^export /,'');
+          }
+          const extract=(sf,names)=>names.map(n=>take(sf,n)).join('\n');
+          const compile=(source)=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+          const source=extract(storage,['CACHE_STORAGE_PREFIX','getSoridrawCacheEnvironment','normalizeUid','buildStorageKey','isEnvelopeCompatible','readSoridrawPersistentCache','writeSoridrawPersistentCache','removeSoridrawPersistentCache'])+'\n'+extract(svc,[
+            'EXPLORE_LIKE_OUTBOX_SCHEMA_VERSION','EXPLORE_LIKE_OUTBOX_CACHE_KEY','EXPLORE_LIKE_OUTBOX_SOURCE_TYPE','EXPLORE_LIKE_BATCH_MAX','EXPLORE_LIKE_IDLE_FLUSH_MS_120',
+            'normalizePendingMutation','readLikeOutbox','persistLikeOutbox','readDurableLikeOutbox416','unconfirmedLikeStorage416','likeStorageFailureMessage416','blockUnconfirmedLikeStorage416','clearUnconfirmedLikeStorage416','isLikeSendEligible416','matchesLikeStorage416','getPendingExploreLikeMutationCount',
+            'clearFlushTimer','schedulePendingFlush','flushPendingLikesUnlocked416','retireSupersededLikeIntent416','setExploreTrackLike'
+          ]);
+          const runStorage=new Function('window','auth','assert','console',compile(source)+'\n'+
+            `let seq=1, hints=0, ui=0, errors=0, requests=0, settles=0;
+            const clampLikeCount=v=>Math.max(0,Math.floor(Number(v)||0));
+            const inflightByUid=new Map(),flushTimerByUid=new Map();
+            const flushPendingLikes=async()=>{};
+            const installLikeSignalRetry127=()=>{};
+            const getLikedStateCache=()=>new Map(),persistLikedStateCache=()=>{};
+            const readExploreTrackLikeMembership127=()=>false,readCanonicalLikeMembership416=()=>false,readExploreLikeIntentDetail416=()=>undefined;
+            const readExplorePrivateLikeDisplayCount416=()=>undefined,computeExploreLikeAction127=(base,liked,count)=>({likeCount:count+Number(liked)-Number(base)});
+            const nextExploreLikeMutationAt127=(prev,now)=>Math.max(prev+1,now);
+            const createExploreLikeOperationId144=()=> '00000000-0000-4000-8000-'+String(seq++).padStart(12,'0');
+            const readLikeCanonicalRevisions172=()=>({}),publishExploreLikeIntent416=async()=>{hints++;return null};
+            const dispatchLikeSync=()=>{ui++},dispatchLikeSyncError=()=>{errors++};
+            const clearExploreLikeIntent416=()=>{settles++},settleExploreLikeIntent416=async(uid,rows)=>{settles+=rows.length};
+            const requestExploreLike=async()=>{requests++;throw Error('unexpected transport')};
+            return {readLikeOutbox,persistLikeOutbox,readDurableLikeOutbox416,isLikeSendEligible416,setExploreTrackLike,flushPendingLikesUnlocked416,clearUnconfirmedLikeStorage416,matchesLikeStorage416,
+              counters:()=>({hints,ui,errors,requests,settles}),held:unconfirmedLikeStorage416,timers:flushTimerByUid};`);
+          function setup(){
+            const mem=new Map();const mode={write:false,read:false,remove:false};let timer=0;
+            const localStorage={getItem:k=>{if(mode.read)throw Error('read');return mem.get(k)??null},setItem:(k,v)=>{if(mode.write)throw Error('quota');mem.set(k,v)},removeItem:k=>{if(mode.remove)throw Error('remove');mem.delete(k)}};
+            const user={uid:'user-A'},auth={currentUser:user};
+            const window={location:{hostname:'localhost'},localStorage,setTimeout:()=>++timer,clearTimeout:()=>{}};
+            const h=runStorage(window,auth,assert,{warn:()=>{}});
+            return {h,mode,mem,user,auth};
           }
           (async()=>{
-            for(const item of malformed){
-              const cards=await makeDecoder([item])(['t']);
-              assert.deepEqual(cards,[]);
-              assert.deepEqual(downstream(cards),{calls:[],pending:true,settled:[]});
+            let {h,mode,user}=setup();
+            await h.setExploreTrackLike(user,'a',true,0);
+            await h.setExploreTrackLike(user,'b',true,0);
+            const old=h.readLikeOutbox(user.uid).a;
+            mode.write=true;
+            await assert.rejects(()=>h.setExploreTrackLike(user,'a',false,1),/저장하지 못했어요/);
+            assert.equal(h.counters().hints,2);assert.equal(h.counters().ui,2);
+            assert.equal(h.readLikeOutbox(user.uid).a.operationId,old.operationId);
+            assert.equal(h.isLikeSendEligible416(user.uid,old),false);
+            assert.equal(h.isLikeSendEligible416(user.uid,h.readLikeOutbox(user.uid).b),true);
+            assert.equal(h.held.get(user.uid).get('a').desiredLiked,false);
+            assert.equal(h.isLikeSendEligible416('other',old),true);
+            mode.write=false;
+            await h.setExploreTrackLike(user,'a',false,1);
+            assert.equal(h.isLikeSendEligible416(user.uid,h.readLikeOutbox(user.uid).a),true);
+            assert.equal(h.readLikeOutbox(user.uid).a.desiredLiked,false);
+            console.log('LATEST_CLICK_DURABILITY_AND_TRACK_UID_FENCE_PASS');
+            ({h,mode,user}=setup());
+            await h.setExploreTrackLike(user,'a',true,0);
+            mode.write=true;
+            await h.flushPendingLikesUnlocked416(user);
+            assert.equal(h.counters().requests,0);assert.equal(h.readLikeOutbox(user.uid).a.canonicalInFlight416,undefined);
+            assert.equal(h.isLikeSendEligible416(user.uid,h.readLikeOutbox(user.uid).a),false);
+            assert.equal(h.timers.has(user.uid),false);
+            console.log('FAILED_SEND_MARKER_NO_HTTP_OR_RETRY_PASS');
+            ({h,mode,user}=setup());
+            await h.setExploreTrackLike(user,'a',true,0);await h.setExploreTrackLike(user,'a',false,1);
+            mode.remove=true;await h.flushPendingLikesUnlocked416(user);
+            assert.equal(h.counters().settles,0);assert.equal(h.counters().requests,0);
+            assert.equal(h.isLikeSendEligible416(user.uid,h.readLikeOutbox(user.uid).a),false);
+            mode.read=true;assert.equal(h.readDurableLikeOutbox416(user.uid),undefined);
+            console.log('FAILED_NOOP_REMOVAL_AND_UNREADABLE_NOT_ACK_PASS');
+            if(process.env.SCOPE==='lifecycle'){
+              const flushAssign=svc.statements.find(n=>ts.isExpressionStatement(n)&&n.expression.getText(svc).startsWith('flushPendingLikes = async'));
+              assert.ok(flushAssign);
+              const lc=extract(svc,['documentExitListenerInstalled416','installDocumentExitLikeFlush416','flushPendingExploreLikesForPageExit','requestExploreLike'])+'\n'+flushAssign.getText(svc);
+              const runLifecycle=new Function('window','document','navigator','auth','assert',compile('let flushPendingLikes;\n'+lc)+
+                `let rows={a:{trackId:'a',updatedAt:Date.now(),retryCount:0}},attempts=[],scheduled=0,fetches=0;
+                const inflightByUid=new Map(),EXPLORE_LIKE_IDLE_FLUSH_MS_120=30000,EXPLORE_API_BASE='https://invalid.test';
+                const readLikeOutbox=()=>rows,isLikeSendEligible416=(uid,r)=>!r.canonicalInFlight416&&!r.retryCount;
+                const schedulePendingFlush=()=>scheduled++;
+                const flushPendingLikesUnlocked416=async(u,early)=>{attempts.push(early);rows.a.canonicalInFlight416=true;};
+                const buildAuthHeaders=async()=>({Authorization:'synthetic'}),recordCloudflareResponse=()=>{};
+                const fetch=async(url,opts)=>{fetches++;return {ok:true,json:async()=>({opts})}};
+                return {installDocumentExitLikeFlush416,flushPendingExploreLikesForPageExit,flushPendingLikes,requestExploreLike,attempts,rows,scheduled:()=>scheduled,fetches:()=>fetches};`);
+              const winEvents={},docEvents={};
+              const window={addEventListener:(k,v)=>winEvents[k]=v},document={visibilityState:'visible',addEventListener:(k,v)=>docEvents[k]=v};
+              const auth={currentUser:{uid:'u'}},user=auth.currentUser;
+              const h=runLifecycle(window,document,{locks:{request:async(k,fn)=>fn()}},auth,assert);
+              await h.flushPendingLikes(user);assert.equal(h.scheduled(),1);assert.equal(h.attempts.length,0);
+              h.installDocumentExitLikeFlush416();await h.flushPendingExploreLikesForPageExit(user);assert.equal(h.attempts.length,0);
+              document.visibilityState='hidden';docEvents.visibilitychange();winEvents.pagehide();
+              await Promise.resolve();await h.flushPendingLikes(user);
+              assert.deepEqual(h.attempts,[true]);
+              document.visibilityState='visible';docEvents.visibilitychange();h.rows.a={trackId:'a',updatedAt:Date.now(),retryCount:0};
+              winEvents.pagehide();await Promise.resolve();assert.deepEqual(h.attempts,[true,true]);
+              const res=await h.requestExploreLike(user,'/batch',{keepalive:true,method:'POST',body:'{}'});assert.equal(res.opts.keepalive,true);
+              auth.currentUser={uid:'other'};await assert.rejects(()=>h.requestExploreLike(user,'/batch',{keepalive:true}),/계정이 변경/);assert.equal(h.fetches(),1);
+              console.log('DOCUMENT_EVENT_COALESCING_NORMAL_30S_ROUTE_NOOP_KEEPALIVE_UID_PASS (synthetic events, not real browser or server)');
             }
-            for(const [item,count,clock] of [[valid,3,20],[{...valid,likeCount:0},0,20],[{...valid,updatedAt:undefined},3,0],[{...valid,updatedAt:0},3,0],[{...valid,updatedAt:20.9},3,20],[{...valid,trackId:undefined,id:'t'},3,20]]){
-              const cards=await makeDecoder([item])(['t']);assert.equal(cards.length,1);assert.equal(cards[0].likeCount,count);assert.equal(cards[0].updatedAt,clock);
-              const result=downstream(cards);assert.equal(result.pending,false);assert.deepEqual(result.settled,[['t',count]]);assert.ok(result.calls.some(x=>x[0]==='retire'));
-            }
-            const mixed=await makeDecoder([null,{...valid,likeCount:false},{...valid,likeCount:0}])(['t']);
-            assert.equal(mixed.length,1);assert.equal(mixed[0].likeCount,0);
-            assert.equal(requests,malformed.length+7);
-            assert.ok(page.includes('if (attempts >= 4)'));
-            console.log('MALFORMED_PUBLIC_LIKE_DECODER_DOWNSTREAM_PASS',JSON.stringify({invalid:malformed.length,valid:6,mixed:1,requests,scope:'exact extracted decoder/consumer loop, synthetic ports; no live producer or incident proof'}));
           })().catch(e=>{console.error(e);process.exitCode=1});
           NODE
       - run: npm run lint

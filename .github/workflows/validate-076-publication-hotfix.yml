@@ -34,8 +34,9 @@ jobs:
           const wrapper=section('flushPendingLikes = async (user: User)','// App 120 deliberately ignores');
           const route=section('export const flushPendingExploreLikesForPageExit =','export const getExploreLikedTrackIds =').replace('export const','const');
           const code=ts.transpileModule(schedule+wrapper+route,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-          const received=[],reports=[];let port;
-          const html=(mode)=>'<!doctype html><meta charset=utf-8><script>'+[
+          const received=[],reports=[],visits=[];let port;
+          new (require('node:vm').Script)(code);
+          const html=(mode)=>'<!doctype html><meta charset=utf-8><script>window.addEventListener("error",e=>fetch("/report",{method:"POST",body:JSON.stringify({tag:"ERROR:"+e.message})}));window.addEventListener("unhandledrejection",e=>fetch("/report",{method:"POST",body:JSON.stringify({tag:"ERROR:"+String(e.reason)})}));</script><script>'+[
            'const user={uid:"qa"},auth={currentUser:user},EXPLORE_LIKE_IDLE_FLUSH_MS_120=30000,flushTimerByUid=new Map();',
            'const key="qa-outbox";const readLikeOutbox=()=>JSON.parse(localStorage.getItem(key)||"{}");',
            'const flushPendingLikesUnlocked416=async()=>{const eligible=Object.values(readLikeOutbox()).filter(x=>x.retryCount===0&&!x.canonicalInFlight416);if(!eligible.length)return;await fetch("/batch",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(eligible)});localStorage.removeItem(key);};',
@@ -45,19 +46,19 @@ jobs:
            'async function run(){if(mode==="reopen"){await report("reopen");schedulePendingFlush(user);return;}if(mode==="peer"){await report("peer");schedulePendingFlush(user);return;}if(mode==="inflight"){const o=readLikeOutbox();o.track.canonicalInFlight416=true;localStorage.setItem(key,JSON.stringify(o));schedulePendingFlush(user);await report("inflight");return;}localStorage.setItem(key,JSON.stringify({track:{trackId:"track",operationId:mode,desiredLiked:mode!=="unlike",updatedAt:Date.now(),retryCount:0}}));schedulePendingFlush(user);await flushPendingExploreLikesForPageExit(user);await report(mode);}',
            'run().catch(e=>report("ERROR:"+e.message));'
           ].join('\n')+'</script>';
-          const server=http.createServer((req,res)=>{if(req.method==='POST'){let s='';req.on('data',c=>s+=c);req.on('end',()=>{const d=JSON.parse(s);(req.url==='/batch'?received:reports).push(d);res.end('ok');});return;}res.setHeader('content-type','text/html');res.end(html(req.url.slice(1)));});
+          const server=http.createServer((req,res)=>{if(req.method==='POST'){let s='';req.on('data',c=>s+=c);req.on('end',()=>{const d=JSON.parse(s);(req.url==='/batch'?received:reports).push(d);res.end('ok');});return;}if(req.url==='/favicon.ico'){res.statusCode=404;return res.end();}visits.push(req.url);res.setHeader('content-type','text/html');res.end(html(req.url.slice(1)));});
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           async function wait(pred,ms=10000){const end=Date.now()+ms;while(Date.now()<end){if(pred())return;await sleep(100);}throw Error('timeout');}
           const profile=fs.mkdtempSync(path.join(os.tmpdir(),'like-exit-'));
           let browser;
-          async function open(mode){browser=spawn(process.env.CHROME_BIN,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--user-data-dir='+profile,'http://127.0.0.1:'+port+'/'+mode],{stdio:'ignore'});await wait(()=>reports.some(x=>x.tag===mode));}
-          async function close(){if(!browser)return;const b=browser;browser=null;const exited=new Promise(r=>b.once('exit',r));b.kill('SIGTERM');await Promise.race([exited,sleep(3000)]);}
+          async function open(mode){let err='',exited=null;const offset=reports.length;browser=spawn(process.env.CHROME_BIN,['--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-background-networking','--no-first-run','--no-default-browser-check','--no-proxy-server','--user-data-dir='+profile,'http://127.0.0.1:'+port+'/'+mode],{stdio:['ignore','ignore','pipe']});browser.stderr.on('data',x=>{err=(err+x).slice(-2000)});browser.once('exit',(code,signal)=>{exited={code,signal}});try{await wait(()=>{const failure=reports.slice(offset).find(x=>x.tag.startsWith('ERROR:'));if(failure)throw Error(failure.tag);if(exited)throw Error('browser exited '+JSON.stringify(exited));return reports.slice(offset).some(x=>x.tag===mode);},30000);console.log('LIFECYCLE_OPEN',mode,'receiptCount',received.length);}catch(e){console.error('LIFECYCLE_DIAG',JSON.stringify({mode,visits:visits.slice(-8),tags:reports.slice(offset).map(x=>x.tag),exited,stderr:err}));throw e;}}
+          async function close(){if(!browser)return;const b=browser;browser=null;const exited=new Promise(r=>b.once('exit',r));b.kill('SIGTERM');await Promise.race([exited,sleep(5000)]);if(b.exitCode===null&&b.signalCode===null){b.kill('SIGKILL');await exited;}}
           (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));port=server.address().port;
            await open('like');await close();assert.equal(received.length,0);
-           await sleep(31000);assert.equal(received.length,0,'closed browser cannot run trailing timer');
-           await open('reopen');assert.equal(reports.find(x=>x.tag==='reopen').rows[0].operationId,'like');await wait(()=>received.length===1);assert.equal(received[0][0].desiredLiked,true);await close();
+           await sleep(31000);assert.equal(received.length,0,'closed browser cannot run trailing timer');console.log('CLOSED_31S_RECEIPTS_ZERO');
+           await open('reopen');assert.equal(reports.find(x=>x.tag==='reopen').rows[0].operationId,'like');await wait(()=>received.length===1,30000);assert.equal(received[0][0].desiredLiked,true);await close();
            await open('unlike');await close();assert.equal(received.length,1);await open('peer');assert.equal(reports.find(x=>x.tag==='peer').rows[0].desiredLiked,false);await close();
            await open('inflight');await sleep(1000);assert.equal(received.length,1);await close();
            console.log('NATIVE_CLOSE_BEFORE_FLUSH_REPRODUCED: actual Chromium process exit, actual trailing scheduler/WebLocks wrapper and route no-op, zero server receipts after 31s closed, durable outbox recovered on reopen, unlike preserved, in-flight row not resent. Local HTTP sink only, synthetic outbox/ACK; no real cloud or universal close guarantee.');
-          })().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{await close();server.close();fs.rmSync(profile,{recursive:true,force:true});});
+          })().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{await close();server.closeAllConnections();server.close();fs.rmSync(profile,{recursive:true,force:true});});
           NODE

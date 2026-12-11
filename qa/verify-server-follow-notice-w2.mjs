@@ -11,7 +11,7 @@ const ownerUid='owner',ownerEpoch='a'.repeat(32),actorEpoch='b'.repeat(32);
 const cutoverAt=1800000000000;
 assert.equal(cutoverAt%7200000,0);
 let time=cutoverAt+1000,ownerCurrent=true,actorCurrent=true,proof=null;
-const opts={storage,ownerUid,ownerEpoch,cutoverAt,now:()=>time,inspectCommit:async()=>proof,
+const opts={storage,ownerUid,ownerEpoch,cutoverAt,cutoverToken:'test-token',now:()=>time,inspectCommit:async()=>proof,
  assertOwnerGeneration:async(u,e)=>ownerCurrent&&u===ownerUid&&e===ownerEpoch,
  assertActorGeneration:async(u,e)=>actorCurrent&&e===actorEpoch};
 assert.equal(FOLLOW_NOTICE_W2_COMPILED_OPEN,false);
@@ -26,7 +26,7 @@ const committed=(t,at=time,more={})=>({committed:true,changed:true,...t,operatio
 const count=()=>db.prepare('SELECT count(*) n FROM notice_w2_inbox').get().n;
 const pend=()=>db.prepare('SELECT count(*) n FROM notice_w2_pending').get().n;
 const receipts=()=>db.prepare('SELECT count(*) n FROM notice_w2_last_seal').get().n;
-const read=()=>port.readOwn({verifiedUid:ownerUid,verifiedEpoch:ownerEpoch});
+const read=()=>port.readOwn({verifiedUid:ownerUid,verifiedEpoch:ownerEpoch,cutoverToken:'test-token'});
 const settle=async(t,p)=>{assert.equal((await port.reserve(t)).status,'RESERVED');proof=p;return port.seal(t)};
 let a=ticket(1,true),b=ticket(2,false,time);
 assert.equal((await port.reserve({...a,authEpoch:'0'.repeat(32)})).status,'HOLD_IDENTITY');
@@ -38,6 +38,8 @@ proof=committed(a,time,{operationId:b.operationId});
 assert.equal((await port.seal(a)).status,'HOLD_EXACT_COMMIT_PROOF');
 proof=committed(a);
 delete proof.publicAtCommit;
+assert.equal((await port.seal(a)).status,'HOLD_EXACT_COMMIT_PROOF');
+proof=committed(a,time,{priorR2Revision:a.priorR2Revision+1});
 assert.equal((await port.seal(a)).status,'HOLD_EXACT_COMMIT_PROOF');
 proof=committed(a);
 failDelete=true;
@@ -52,7 +54,7 @@ assert.equal(count(),1);assert.equal(pend(),0);
 port=createFollowNoticeW2({...opts,enabled:true});proof=null;
 assert.deepEqual(await port.seal(a),{status:'SEALED_REPLAY',notice:'recorded',operationRevision:time,additionalD1Writes:0});
 assert.equal((await port.reserve(a)).status,'SEALED_REPLAY');
-assert.equal((await port.reserve({...a,cutoverToken:'changed'})).status,'HOLD_STALE_TICKET');
+assert.equal((await port.reserve({...a,cutoverToken:'changed'})).status,'HOLD_IDENTITY');
 assert.equal(count(),1);assert.equal(pend(),0);assert.equal(receipts(),1);
 time+=100;
 assert.equal((await port.reserve(b)).status,'RESERVED');
@@ -73,7 +75,7 @@ assert.equal((await settle(f,committed(f,time,{publicAtCommit:false}))).notice,'
 let g=ticket(7,true,0,'disabled-case');
 assert.equal((await settle(g,committed(g,time,{notificationEnabledAtCommit:false}))).notice,'none');
 assert.equal(count(),2);
-assert.equal((await port.readOwn({verifiedUid:'wrong',verifiedEpoch:ownerEpoch})).status,'HOLD_AUTH');
+assert.equal((await port.readOwn({verifiedUid:'wrong',verifiedEpoch:ownerEpoch,cutoverToken:'test-token'})).status,'HOLD_AUTH');
 assert.equal((await port.readOwn({verifiedUid:ownerUid,verifiedEpoch:'c'.repeat(32)})).status,'HOLD_AUTH');
 assert.equal((await read()).items.length,2);
 actorCurrent=false;assert.equal((await read()).status,'HOLD_ACTOR_GENERATION');actorCurrent=true;
@@ -90,11 +92,33 @@ assert.ok(plans.some(x=>x.detail.includes('notice_w2_expiry')&&x.detail.includes
 // Same bucket: newest timestamp wins even when actor key sorts earlier.
 let z=ticket(8,true,0,'zzz');time+=100;assert.equal((await settle(z,committed(z))).notice,'recorded');
 let aa=ticket(9,true,0,'aaa');time+=100;assert.equal((await settle(aa,committed(aa))).notice,'recorded');
-const latest=await port.readOwn({verifiedUid:ownerUid,verifiedEpoch:ownerEpoch,limit:1});
+const latest=await port.readOwn({verifiedUid:ownerUid,verifiedEpoch:ownerEpoch,cutoverToken:'test-token',limit:1});
 assert.equal(latest.items[0].actorUid,'aaa');
 const readPlan=db.prepare('EXPLAIN QUERY PLAN SELECT bucket,actor,actor_epoch,created_at,actor_name FROM notice_w2_inbox WHERE owner_epoch=? AND bucket>=? AND created_at>=? AND created_at<=? ORDER BY bucket DESC,created_at DESC,actor DESC LIMIT ?').all(ownerEpoch,time-30*86400000-7200000,time-30*86400000,time+300000,1);
 assert.ok(readPlan.some(x=>x.detail.includes('notice_w2_read_order')&&x.detail.includes('SEARCH')));
 assert.ok(!readPlan.some(x=>x.detail.includes('TEMP B-TREE')));
+// Same storage reopened with wrong token, cutover boundary or account generation.
+const wrongToken=createFollowNoticeW2({...opts,enabled:true,cutoverToken:'other-token'});
+assert.equal((await wrongToken.initialize()).status,'HOLD_DURABLE_SCOPE');
+assert.equal((await wrongToken.readOwn({verifiedUid:ownerUid,verifiedEpoch:ownerEpoch,cutoverToken:'other-token'})).status,'HOLD_DURABLE_SCOPE');
+assert.equal((await wrongToken.reserve({...aa,cutoverToken:'other-token'})).status,'HOLD_DURABLE_SCOPE');
+assert.equal((await wrongToken.expire()).status,'HOLD_DURABLE_SCOPE');
+assert.equal((await port.readOwn({verifiedUid:ownerUid,verifiedEpoch:ownerEpoch,cutoverToken:'other-token'})).status,'HOLD_DURABLE_SCOPE');
+assert.equal((await port.readOwn({verifiedUid:ownerUid,verifiedEpoch:ownerEpoch})).status,'HOLD_DURABLE_SCOPE');
+const moved=createFollowNoticeW2({...opts,enabled:true,cutoverAt:cutoverAt+7200000});
+assert.equal((await moved.initialize()).status,'HOLD_DURABLE_SCOPE');
+const nextEpoch='d'.repeat(32);
+const recreated=createFollowNoticeW2({...opts,enabled:true,ownerEpoch:nextEpoch,assertOwnerGeneration:async(u,e)=>u===ownerUid&&e===nextEpoch});
+assert.equal((await recreated.initialize()).status,'HOLD_DURABLE_SCOPE');
+assert.equal((await recreated.readOwn({verifiedUid:ownerUid,verifiedEpoch:nextEpoch,cutoverToken:'test-token'})).status,'HOLD_DURABLE_SCOPE');
+assert.equal((await recreated.reserve({...aa,authEpoch:nextEpoch})).status,'HOLD_DURABLE_SCOPE');
+assert.equal((await recreated.expire()).status,'HOLD_DURABLE_SCOPE');
+assert.equal(count(),3);
+// Unscoped historical rows cannot be silently adopted (simulate old QA schema).
+db.exec('DELETE FROM notice_w2_scope');
+assert.equal((await port.initialize()).status,'HOLD_UNSCOPED_DATA');
+assert.equal((await read()).status,'HOLD_DURABLE_SCOPE');assert.equal(count(),3);
+console.log('PASS durable owner/epoch/token/cutover scope, priorR2Revision proof, recreated UID and unscoped data HOLD');
 console.log('PASS exact receipt restart/replay, no-notice replay, stale rejection, successor reservation preserved, indexed within-bucket latest limit');
 console.log('PASS source-only SQLite transaction: disabled/no writes, exact identity/proof, predecessor hold, rollback/restart, 2h dedup, no unfollow/private/disabled notice, recipient/epoch scope, expiry boundary/index');
 console.log('D1_COST_NOT_MEASURED: no D1 adapter; real writer fence, commit facts, account erase, old-D1 merge and alarm integration remain HOLD');

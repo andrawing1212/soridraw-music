@@ -1,4 +1,4 @@
-name: P0 exact active curated count composition isolated
+name: P0 exact 448 callback identity fence isolated
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -16,28 +16,35 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
+          path: qa-source
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
+          path: archived
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Exact active shared immutable source read, composition and injected fixture
+      - name: Pinned immutable sender composition and archived receiver fixture
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -eu
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD:qa/server-curated-like-count-466.mjs)" = a6398a24b857f1bf1b891d00578ec9e8627250d7
-          test "$(git rev-parse HEAD:qa/server-active-curated-count-composition.mjs)" = 5bb31f85021f1ad815bbfd4445b1cae749c0cb48
-          test "$(git rev-parse HEAD:qa/verify-server-active-curated-count-composition.mjs)" = 4c43afe41ce4a260fcfbaab633a83ac90ef9684a
-          node --check qa/server-active-curated-count-composition.mjs
+          test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-fence.mjs)" = 4901ad52e6c87ead3557cec1d45953c22ed51fc2
+          test "$(git -C qa-source rev-parse HEAD:qa/server-448-callback-identity-composition.mjs)" = c380cb0a1ef2a7fba3529ea34bb3f2dee53c1ddc
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-callback-identity-fence.mjs)" = d99cdfa7cc5942d9a4779e6bdac8a8c307fb1dfc
+          test "$(git -C archived rev-parse HEAD)" = 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
+          test "$(git -C archived rev-parse HEAD:server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
           umask 077
           set +e
-          node qa/verify-server-active-curated-count-composition.mjs >"$RUNNER_TEMP/curated-qa.log" 2>"$RUNNER_TEMP/curated-qa.err"
+          node --experimental-strip-types qa-source/qa/verify-server-448-callback-identity-fence.mjs archived >"$RUNNER_TEMP/fence.log" 2>"$RUNNER_TEMP/fence.err"
           result=$?
           set -e
-          grep -E '^(EXACT_CURATED_BOUNDARY|EXACT_CURATED_COMPOSITION|EXACT_CURATED_PROJECTION_FIXTURE_PASS)' "$RUNNER_TEMP/curated-qa.log" || true
+          grep -E '^(RETRY_FENCE_COMPOSITION|EXACT_RETRY_FENCE_PASS|CHANGED_ROWS_HOLD_AND_EXACT_RECOVERY_PASS|EMPTY_RETRY_CHECKPOINT_PRESERVED_PASS|LEGACY_AMBIGUOUS_CHECKPOINT_HOLD_PASS|FIRST_EMPTY_NO_CALLBACK_PASS|OWNER_CHANGE_HOLD_PASS|SCOPE:)' "$RUNNER_TEMP/fence.log" || true
           if [ "$result" -ne 0 ]; then
-            node --input-type=module -e 'import fs from "node:fs"; const s=fs.readFileSync(process.env.RUNNER_TEMP+"/curated-qa.err","utf8");console.log("COMPOSITION_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z][A-Z0-9_]{4,}_HOLD\b/g)||[])].slice(0,8),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:server-active-curated-count-composition|verify-server-active-curated-count-composition)\.mjs:(\d+):(\d+)/g)].map(x=>x[1]+":"+x[2]).slice(0,8)}))'
+            node --input-type=module -e 'import fs from "node:fs";const s=fs.readFileSync(process.env.RUNNER_TEMP+"/fence.err","utf8");console.log("FENCE_QA_HOLD",JSON.stringify({codes:[...new Set(s.match(/\b[A-Z0-9_]{5,}_HOLD\b/g)||[])].slice(0,10),assertion:s.includes("AssertionError"),reference:s.includes("ReferenceError"),syntax:s.includes("SyntaxError"),lines:[...s.matchAll(/(?:verify-server-448-callback-identity-fence|server-448-callback-identity-composition|server-448-callback-identity-fence)\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]).slice(0,8)}))'
           fi
-          rm -f "$RUNNER_TEMP/curated-qa.log" "$RUNNER_TEMP/curated-qa.err"
+          rm -f "$RUNNER_TEMP/fence.log" "$RUNNER_TEMP/fence.err"
           exit "$result"

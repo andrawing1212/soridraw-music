@@ -1,8 +1,8 @@
-name: LEAD2 overlay profile count merge exact source
+name: LEAD2 isolated published profile count guard
 on:
   push:
     branches: [qa/lead2-like-active-source-20261211]
-    paths: ['.github/workflows/lead2-like-active-source.yml']
+    paths: ['.github/workflows/lead2-like-active-source.yml','qa/lead2-profile-like-merge-guard.mjs']
 permissions:
   contents: read
 jobs:
@@ -10,26 +10,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect active overlay merge only
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reproduce and test only pinned actual profile merge
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          import {verifyPinnedProfileMerge355} from './qa/lead2-profile-like-merge-guard.mjs';
           const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('CREDENTIAL_MISSING');
-          const r=await fetch(root+'workers/soridraw-explore-preview/versions/f9d0076b-e3b6-4743-b06f-a6ac4aa4f473?include=modules',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});
-          if(!r.ok)throw Error('READ_HOLD_'+r.status);
-          const v=(await r.json()).result;
-          const s=Buffer.from(v?.modules?.find(m=>m.name==='preview-entry.mjs')?.content_base64||'','base64').toString('utf8');
-          if(createHash('sha256').update(s).digest('hex')!=='1a04794f666e524734f548ec153c062401bfbd4024ff9dbb45fab036b40c41f4')throw Error('SOURCE_DRIFT');
-          const l=s.split('\n');
-          const safe=s=>s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]').replace(/(?:authorization|secret|token|password|api[_-]?key)\s*[:=]\s*['"][^'"]+['"]/ig,'[literal redacted]').slice(0,700);
-          for(const name of ['mergeSharedProfile355','patchPublicProfileBundle245','patchExploreVisibleProfiles056Core060']){
-            const i=l.findIndex(x=>x.startsWith('async function '+name+'(')||x.startsWith('function '+name+'('));
-            if(i<0){console.log('FUNC_MISSING',name);continue}
-            const end=l.findIndex((x,k)=>k>i&&x==='}');if(end<0||end-i>220){console.log('FUNC_BOUND_HOLD',name);continue}
-            for(let k=i;k<=end;k++)console.log('OVERLAY_SOURCE',name,k+1,safe(l[k]));
+          async function get(p){const r=await fetch(root+p,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result}
+          const versions=[['soridraw-explore-preview','f9d0076b-e3b6-4743-b06f-a6ac4aa4f473','preview-entry.mjs'],['soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32','production-main.mjs']];
+          const results=[];
+          for(const [n,id,module] of versions){
+            const a=(await get('scripts/'+n+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);
+            if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');
+            const v=await get('workers/'+n+'/versions/'+id+'?include=modules');
+            const s=Buffer.from(v?.modules?.find(m=>m.name===module)?.content_base64||'','base64').toString('utf8');
+            console.log('TEST_TARGET',n);
+            results.push(await verifyPinnedProfileMerge355(s));
           }
-          console.log('READ_ONLY_COMPLETE; pinned source only, no data reads');
+          assert.equal(results[0].old,results[1].old,'same exact active merge before');
+          assert.equal(results[0].next,results[1].next,'same exact candidate merge');
+          console.log('SAME_EXACT_MERGE_BOTH=PASS; no production write or upload');
           JS

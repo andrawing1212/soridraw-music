@@ -213,6 +213,9 @@ export const subscribeExploreLikeIntent416 = (
   let initialSnapshot416 = true;
   // Capture this page's watermark BEFORE another tab can advance shared storage.
   let lastSeen416 = seenVersion416(uid);
+  // Snapshot the reload cache at subscription start as well. A different
+  // live tab's just-written receipt is not a reload of this page's own hint.
+  readLocal416(uid);
   let active416 = true;
   const unsubscribe416 = onValue(
   databaseRef(realtimeDb, `userSync/${uid}/exploreLikeIntent416`),
@@ -271,7 +274,8 @@ export const subscribeExploreLikeIntent416 = (
       // RTDB transaction version orders the active online private channel.
       if (Date.now() - row.at > INTENT_LIVE_DELIVERY_MAX_MS_416 ||
           row.at > Date.now() + INTENT_LIVE_DELIVERY_MAX_MS_416) continue;
-      if (existing?.operationId === row.operationId && existing.version === row.version) continue;
+      if (existing?.operationId === row.operationId && existing.version === row.version &&
+          !isReloadRestoredIntent416(uid, row.trackId)) continue;
       entries[row.trackId] = {
         liked: row.liked,
         ...(Number.isSafeInteger(Number(row.optimisticLikeCount))

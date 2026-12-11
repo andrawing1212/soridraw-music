@@ -9,7 +9,7 @@ import {patchCuratedWriterAuthority466} from './server-466-canonical-writer-coun
 const token=process.env.CLOUDFLARE_API_TOKEN;
 assert(token,'AUTH_HOLD');
 const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/workers/';
-const targets=[['preview','soridraw-explore-preview','8e3295fe-a71d-4896-b1ae-d19d329da232','preview-entry.mjs'],['production','soridraw-explore','aa4468a9-c7e2-42bd-b557-c7864f71ad62','production-main.mjs']];
+const targets=[['preview','soridraw-explore-preview','8e3295fe-a71d-4896-b1ae-d19d329da232','preview-entry.mjs'],['production','soridraw-explore-api','aa4468a9-c7e2-42bd-b557-c7864f71ad62','production-main.mjs']];
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const COLLECTION='soridraw',CURATED_SHARED_KEY_466='internal/explore/shared-curated-v466/soridraw-40.json',CURATED_SHARED_MAX_466=40;
 const ids=rows=>rows.map(r=>String(r.track_id||'').trim()).filter(Boolean);

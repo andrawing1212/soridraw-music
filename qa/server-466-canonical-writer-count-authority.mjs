@@ -54,8 +54,25 @@ function withCanonicalCuratedCount466(track,row){
 }`;
  let nextMatches=once(matches,/JSON\.stringify\(canonicalCuratedRowVersions466\(rows\)\)\s*===\s*JSON\.stringify\(snapshot\.rowVersions\)/,
    '$& && countMatchesCurated466(rows,payloadItems)','466_AUTH_MATCHES_HOLD');
- let nextBuild=once(build,/items\.push\(\{\s*track(?:\s*:\s*track)?\s*,\s*curation\s*:/,
-   'items.push({track:withCanonicalCuratedCount466(track,row),curation:','466_AUTH_BUILD_HOLD');
+ // Do not guess the bundled local item construction. Preserve the exact
+ // function, including metadata/reuse/visibility logic, then normalize only
+ // the count fields of its returned visible tracks.
+ const buildCalls=[...s.matchAll(/\bbuildSnapshot466\s*\(/g)].length-1;
+ const buildShape={environment,buildCalls,hasPayload:build.includes('payload:'),hasItems:build.includes('items'),async:build.startsWith('async function'),hasMatchItems:/\b(?:const|let|var)\s+payloadItems\s*=/.test(matches)};
+ console.log('CURATED_AUTHORITY_BUILD_SHAPE',JSON.stringify(buildShape));
+ need(buildCalls===1&&buildShape.hasPayload&&buildShape.hasItems&&buildShape.async&&buildShape.hasMatchItems&&!s.includes('buildSnapshotCountBase466'),'466_AUTH_BUILD_BOUNDARY_HOLD');
+ let nextBuild=build.replace('async function buildSnapshot466(','async function buildSnapshotCountBase466(')+`\nasync function buildSnapshot466(rows,...args){
+ const next=await buildSnapshotCountBase466(rows,...args);
+ const items=next?.payload?.data?.items;
+ if(!Array.isArray(items)||items.length>40)throw Error('466_AUTH_OUTPUT_HOLD');
+ const byId=new Map(rows.map(row=>[String(row.track_id||'').trim(),row]));
+ const visible=items.map(item=>{
+   const row=byId.get(String(item?.track?.id||'').trim());
+   if(!row||Number(row.is_public)!==1||String(row.status||'').toLowerCase()!=='published')throw Error('466_AUTH_OUTPUT_ID_HOLD');
+   return {...item,track:withCanonicalCuratedCount466(item.track,row)};
+ });
+ return {...next,payload:{...next.payload,data:{...next.payload.data,items:visible}}};
+}`;
  // Preserve all existing detail resolution, flags, CAS, bounded read and
  // post-commit reread. A matching membership with outdated counts no longer
  // exits the reconcile path as unchanged.

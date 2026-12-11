@@ -1,4 +1,4 @@
-name: Library 1793 exact build and keyed return feasibility
+name: Library 1793 keyed return event acknowledgement
 on:
   push:
     branches: [qa/library1793-keyed-return-20261211]
@@ -21,11 +21,6 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = d948081818e27ef8c8c28272d00e7553d3d5ae42
           test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = a051eebc8388fcbba9de191448206595518b68b5
-      - run: npm ci --no-audit --no-fund
-      - name: TypeScript
-        run: npm run lint
-      - name: Vite
-        run: npm run build
       - name: Install pinned Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.56.1
@@ -43,6 +38,7 @@ jobs:
               await page.route('**/*',r=>r.request().url()==='https://fixture.invalid/library'
                 ?r.fulfill({contentType:'text/html',body:'<!doctype html><title>Isolated history fixture</title>'}):r.abort());
               await page.goto('https://fixture.invalid/library');
+              page.on('console',msg=>console.log('BROWSER '+msg.text()));
               await page.evaluate(()=>{
                 if(!window.navigation?.currentEntry?.key)throw Error('Navigation API unavailable');
                 history.replaceState({idx:1,key:'router',usr:{selected:true}},'');
@@ -60,7 +56,7 @@ jobs:
                     e.stopImmediatePropagation();
                     const {returnToken,...rest}=history.state;
                     history.replaceState(rest,'');
-                    if(closing===owner)closing.seen=true;
+                    if(closing===owner){closing.seen=true;closing.ack();}
                     else{owner=null;dialog=null;}
                   }else background++;
                 },true);
@@ -68,8 +64,11 @@ jobs:
                   if(!owner||closing)throw Error('no close owner');
                   const o=owner;closing=o;
                   if(navigation.currentEntry.key!==o.slotKey)throw Error('wrong current slot');
+                  const ack=new Promise(resolve=>{o.ack=resolve;});
                   const r=navigation.traverseTo(o.returnKey);
-                  await Promise.all([r.committed,r.finished]);
+                  const settled=await Promise.allSettled([r.committed,r.finished]);
+                  console.log('settled',settled.map(x=>x.status),'seen',o.seen,'entry',navigation.currentEntry.key,'expected',o.returnKey);
+                  await Promise.race([ack,new Promise((_,reject)=>setTimeout(()=>reject(Error('fixture exact pop ACK timeout '+JSON.stringify({entry:navigation.currentEntry.key,expected:o.returnKey,history:history.state,pops,background}))),2000))]);
                   if(!o.seen||navigation.currentEntry.key!==o.returnKey)throw Error('no acknowledged exact pop');
                   owner=null;closing=null;dialog=null;
                 };

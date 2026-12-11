@@ -1,3 +1,11 @@
+## CURRENT — APP415 Hosting-only 정식 배포 완료 (2026-12-11 KST)
+
+- 정식앱 **415**. #1817 마스터 전용 분할바 프레임 설정 위치 이동 exact `be983b8d5533b132fab42b270d15218c4d2a62e5`, [QA #48769137535](https://github.com/andrawing1212/soridraw-music/actions/runs/48769137535) placement/role/TS/Vite PASS, merge `e06ef0522f76f40e037cb9f713e8eb5a8befff75`. 분할 엔진 및 권한/설정값 불변.
+- #1819 version-only `ce4dd34dc29b007f7c9510c28b073777ed7f333f`, #1820 trigger `ce25b1911fb875e17ffca6808fc2b58f698e8ff7`. [실제 배포 #48775173409](https://github.com/andrawing1212/soridraw-music/actions/runs/48775173409) build/deploy149949101256/149949741269 SUCCESS, Firebase release complete 20:41:46 KST, 양 정식 호스트 68개 전체 byte cmp PASS, rollback `sites/soridraw/versions/2887f8a5c5d2fe9a`, artifact16517933526 SHA256 `1e30c840cb4377f8dfa112da6bd1ca3a225bb2ed702e94a430b2eda03fa40541` 다운로드 일치. 재배포/rollback 없음.
+- 디렉터 20:48 KST 실사용 성능 미개선 보고; #1603 실제 Whale/Edge 진단 필요, 현재 앱 전역 모드 수신 및 실 GPU trace 미확인. #1818 좋아요 서버 보완 운영 HOLD. 서버/Rules/IAM/TEST/사용자 데이터 변경 0.
+
+---
+
 ## CURRENT — APP414 Hosting-only 정식 배포 완료 (2026-12-11 KST)
 
 - 정식앱 **414**. #1807 공개 좋아요 변경 카드 single-flight, abort 가능한 요청·10초 실패 한계 및 모바일 복귀 처리, 기존 30초 저장/448/4회 제한 유지. exact `c9aeb5e4b9e846879f7a0fbf4a438834f20a3091`, 독립 REVIEW #7617648012, [QA #48764064421](https://github.com/andrawing1212/soridraw-music/actions/runs/48764064421) 회귀·TS/Vite 및 [Chromium #48765363366](https://github.com/andrawing1212/soridraw-music/actions/runs/48765363366) PASS, merge `d3d30817a33f8993f89f428d6a2ed2e84727e736`. #1809 로그인 배경 정적 blur/패널 animation 분리 exact `396375cc7fd70f9016cddf83535de53230037ca3`, 독립 REVIEW #7617740573, [QA #48764309894](https://github.com/andrawing1212/soridraw-music/actions/runs/48764309894) 빌드 및 [#48764994378](https://github.com/andrawing1212/soridraw-music/actions/runs/48764994378) 격리 lifecycle PASS, merge `aadb62d4628f205acd16cec04e8b524395ceec95`.

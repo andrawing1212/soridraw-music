@@ -1,4 +1,4 @@
-name: P0 exact production entry and owner alarm path
+name: P0 exact follow operation origin evidence
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,31 +10,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Locate actual production composition and existing owner alarm delivery
+      - name: Classify existing pair operation identity and time only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
-          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
-          for(const [name,id] of [['soridraw-explore-api','b19828b2-e6d4-4b70-8b5b-2afe2bccfc32'],['soridraw-owner-follow-preview-candidate','c71d7c12-ace4-4405-ab1a-d8c651c90559']]){
-            async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
-            await active();const b=await get('workers/'+name+'/versions/'+id+'?include=modules');
-            const meta=await get('scripts/'+name+'/versions/'+id);
-            console.log('MODULE_ENTRY',name,JSON.stringify({main:meta?.resources?.script?.main_module||meta?.resources?.main_module||b?.main_module||null,moduleNames:(b.modules||[]).map(m=>m.name)}));
-            for(const m of b.modules||[]){
-              const code=Buffer.from(m.content_base64||'','base64').toString('utf8'),lines=code.split('\n');let ranges=[];
-              if(name==='soridraw-explore-api'){
-                if(m.name!=='production-follow-797.mjs')for(let i=0;i<lines.length;i++)if(/composeProductionFollow797|reserveOwnerFollowViaService601|productionReserve|runOwnerFollowPrecommit557\(/.test(lines[i]))ranges.push([Math.max(0,i-5),Math.min(lines.length,i+15)]);
-                if(/owner-follow-service-601\.mjs$/.test(m.name))ranges.push([0,Math.min(lines.length,100)]);
-              }else if(m.name==='worker.js'){
-                for(let i=0;i<lines.length;i++)if(/async alarm\(|setAlarm\(|async reserve\(|async function replayThroughService600|productionReserveCapability797|async function reserve|retry|reschedule|reservation.*settled|reservation.*committed/.test(lines[i]))ranges.push([Math.max(0,i-5),Math.min(lines.length,i+12)]);
-              }
-              const ix=new Set();for(const [a,z] of ranges)for(let i=a;i<z;i++)ix.add(i);
-              if(ix.size){console.log('MODULE',m.name,'LINES',lines.length);for(const i of [...ix].sort((a,b)=>a-b).slice(0,300)){
-                let s=lines[i];if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['"][^'"]{12,}/i.test(s))s='[literal redacted]';s=s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]');console.log('PATH_SRC',m.name,i+1,s.slice(0,500));
-              }}
-            }await active();
-          }console.log('READ_ONLY_COMPLETE');
+          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json();}
+          const name='soridraw-explore-api',id='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
+          async function active(){const a=(await get('workers/scripts/'+name+'/deployments?per_page=1'))?.result?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
+          await active();const meta=(await get('workers/scripts/'+name+'/versions/'+id))?.result;
+          const b=meta?.resources?.bindings?.find(x=>x.name==='PROFILE_MEDIA'&&x.type==='r2_bucket');
+          const bucket=b?.bucket_name||b?.bucket;if(!/^[a-z0-9-]{3,63}$/.test(bucket||''))throw Error('PROFILE_MEDIA_BINDING_HOLD');
+          const obj=key=>get('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key));
+          const m=await obj('internal/explore/follow-cutover-v348/active.json');
+          const ct=m?.cutoverToken; if(typeof ct!=='string'||!ct||ct.length>128)throw Error('CUTOVER_HOLD');
+          const actor='rcZ2GZrBndOZzT8C635eiNBjYIJ2',target='99rbjBuypFUkWELPbZ9uUDoqEna2';
+          const i=await obj('internal/explore/follow-intents-v354/'+[ct,actor,target].map(encodeURIComponent).join('/')+'.json');
+          if(i?.actor!==actor||i?.target!==target||i?.token!==ct||i?.settled!==true||!Number.isSafeInteger(i.expectedRevision)||typeof i.following!=='boolean')throw Error('PAIR_DRIFT');
+          const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([ct,actor,target,i.expectedRevision,i.following])));
+          const expected='owner_follow_579_'+Array.from(new Uint8Array(d),x=>x.toString(16).padStart(2,'0')).join('');
+          const cls=i.id===expected?'EXACT_PRECOMMIT579':/^owner_follow_579_/.test(i.id||'')?'OTHER_579':/^[a-f0-9]{8}(?:_[a-f0-9]{4}){3}_[a-f0-9]{12}$/i.test(i.id||'')?'CLIENT_UUID_SHAPE':'OTHER';
+          const window=(n)=>Number.isSafeInteger(n)&&n>=1796960256000&&n<=1796960400000;
+          const fields=['revision','at','createdAt','updatedAt','settledAt','committedAt','createdAtMs','updatedAtMs','settledAtMs','committedAtMs'];
+          console.log('PAIR_ORIGIN',cls,'following',i.following,'revisionAdvanced',Number.isSafeInteger(i.revision)&&i.revision>i.expectedRevision);
+          console.log('PAIR_TIME_CLASSES',JSON.stringify(Object.fromEntries(fields.filter(k=>Object.hasOwn(i,k)).map(k=>[k,window(i[k])?'IN_TRIAL_WINDOW':Number.isSafeInteger(i[k])?'OUTSIDE_OR_SEQUENCE':'OTHER']))));
+          await active();console.log('READ_ONLY_COMPLETE; two exact R2 GET, no raw operation ID, token, record or user mutation');
           JS

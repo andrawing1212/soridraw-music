@@ -802,7 +802,7 @@ const retireSupersededLikeIntent416 = (uid: string, trackId: string): boolean =>
   const rows = readLikeOutbox(uid);
   const local = rows[trackId];
   const remote = readExploreLikeIntentDetail416(uid, trackId);
-  if (!local?.operationId || !remote || remote.operationId === local.operationId ||
+  if (!local?.operationId || !remote || remote.status !== 'pending' || remote.operationId === local.operationId ||
       !local.privateIntentVersion416 || remote.version <= local.privateIntentVersion416 ||
       local.retryCount > 0 || inflightByUid.has(uid)) return false;
   // Only an ordered, unsubmitted local operation is replaceable. Never erase

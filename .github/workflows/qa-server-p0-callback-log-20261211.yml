@@ -1,4 +1,4 @@
-name: P0 director approved inactive 466 stage only (one shot)
+name: P0 director approved exact staged 466 activation (one shot)
 on:
   push:
     branches: [qa/server-p0-callback-log-20261211]
@@ -9,24 +9,24 @@ concurrency:
   group: soridraw-release-controller
   cancel-in-progress: false
 jobs:
-  stage:
-    if: github.event.before == '66c7a5dbe885cb6cbf4fbe5f1f074b415aecdc31' && github.event.forced == false && github.event.created == false && github.run_attempt == 1 && github.event.head_commit.message == 'Execute director 7636342309 inactive 466 stage once'
+  activate:
+    if: github.event.before == 'e4e36b812ad94ee9a5c0cc760b33b5727f76a69b' && github.event.forced == false && github.event.created == false && github.run_attempt == 1 && github.event.head_commit.message == 'Execute director 7637121449 exact staged 466 activation once'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 66c7a5dbe885cb6cbf4fbe5f1f074b415aecdc31
+          ref: e4e36b812ad94ee9a5c0cc760b33b5727f76a69b
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Exact reviewed source and dependency pins
+      - name: Exact reviewed source and existing pinned private probe runner
         shell: bash
         run: |
           set -eu
-          test "$(git rev-parse HEAD)" = 66c7a5dbe885cb6cbf4fbe5f1f074b415aecdc31
-          test "$(git rev-parse HEAD:qa/lead1-liked-guard-stage.mjs)" = edd77e0b7af13310ebb56eae7c517c403cfc8da2
+          test "$(git rev-parse HEAD)" = e4e36b812ad94ee9a5c0cc760b33b5727f76a69b
+          test "$(git rev-parse HEAD:qa/lead1-liked-guard-stage.mjs)" = fb7f6644df0920358995efca38c188e4bf1d70f2
           test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-release.mjs)" = 9df4f27659a3025db7b06c88e85755c3c5b5ffbb
           test "$(git rev-parse HEAD:qa/owner-follow-p0-registration-runner.mjs)" = 9833f4f9241975fd45ee14002aa8677157096852
           test "$(git rev-parse HEAD:qa/owner-follow-p0-replay-registration.mjs)" = 83b6f40926a486d915df7216522662b970eb7bc6
@@ -35,18 +35,27 @@ jobs:
           test "$(git rev-parse HEAD:scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
           test "$(git rev-parse HEAD:scripts/app728-direct-preflight.mjs)" = 616668dfd30092a935bc3906078f88d1d6a2a372
           node --check qa/lead1-liked-guard-stage.mjs
-          echo EXACT_466_STAGE_SOURCE_PIN_PASS
-      - name: Register two inactive immutable candidates, never change traffic
+          umask 077
+          mkdir -p "$RUNNER_TEMP/p0-approved-wrangler"
+          cd "$RUNNER_TEMP/p0-approved-wrangler"
+          npm install --no-audit --no-fund --no-save wrangler@4.147.0 >install.log 2>&1
+          node -e "if(require('wrangler/package.json').version!=='4.147.0')process.exit(1)"
+          echo "P0_WRANGLER_PATH=$RUNNER_TEMP/p0-approved-wrangler/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
+          echo EXACT_466_ACTIVATION_SOURCE_PIN_PASS
+      - name: Activate exact PREVIEW then PRODUCTION, owned restore only
+        id: activation
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          SORIDRAW_466_STAGE_APPROVED: 'director-7636342309-stage-only'
+          CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
+          SORIDRAW_466_ACTIVATION_APPROVED: 'director-7637121449-activation-only'
+          WRANGLER_SEND_METRICS: 'false'
         run: |
           set -eu
           umask 077
-          trap 'rm -f "$RUNNER_TEMP/466-stage-error.log"' EXIT
+          trap 'rm -f "$RUNNER_TEMP/466-activation-error.log"' EXIT
           set +e
-          node qa/lead1-liked-guard-stage.mjs --stage-only 2>"$RUNNER_TEMP/466-stage-error.log" | grep --line-buffered -E '^(466_EXACT_ACTIVE_COMPOSITION_PASS|466_INACTIVE_UPLOAD_INTENT|466_INACTIVE_CANDIDATE_ID|466_INACTIVE_STAGE_PASS|466_EXACT_STAGED_REUSE_PASS|466_BOTH_INACTIVE_STAGE_READBACK_PASS)( |$)'
+          node qa/lead1-liked-guard-stage.mjs --activate-staged 2>"$RUNNER_TEMP/466-activation-error.log" | grep --line-buffered -E '^(466_EXACT_ACTIVE_COMPOSITION_PASS|466_EXACT_STAGED_REUSE_PASS|466_DEPLOY_INTENT|466_DEPLOY_ACK|466_PREVIEW_REGISTRATION_PRESERVED_PASS|466_PRODUCTION_ZERO_METADATA_PASS|466_ACTUAL_RELEASE_PASS|466_BOTH_ACTUAL_RELEASE_PASS|REGISTRATION_RESTORE_CONFIRMED)( |;|$)'
           codes=("${PIPESTATUS[@]}")
           set -e
           code=${codes[0]}
@@ -54,11 +63,29 @@ jobs:
           if [ "$code" -ne 0 ]; then
             node --input-type=module <<'JS'
           import {readFileSync} from 'node:fs';
-          const s=readFileSync(process.env.RUNNER_TEMP+'/466-stage-error.log','utf8');
-          const allowed=['NEW_466_APPROVAL_HOLD','EXACT_STAGE_CONTEXT_HOLD','466_STAGE_ONLY_WRITE_SCOPE_HOLD','EXISTING_AUTH_MISSING','ACTIVE_VERSION_DRIFT','ACTIVE_DEPLOYMENT_DRIFT','ACTIVE_DRIFT','ORIGINAL_RESTORE_RETENTION_HOLD','ORIGINAL_GRAPH_DRIFT_HOLD','MAIN_SELECTION_HOLD','CORE_ID_HOLD','MODULE_ENCODING_HOLD','466_EXACT_CORE_HOLD','466_CORE_SYNTAX_HOLD','COMPANION_DRIFT_HOLD','NAMED_HANDLER_HOLD','BINDING_COUNT_HOLD','BINDING_NAME_HOLD','BINDING_PARITY_HOLD','LIVE_SETTINGS_BINDING_DRIFT','COMPATIBILITY_DRIFT','SCHEDULE_DRIFT','STAGED_ID_HOLD','SNAPSHOT_SCOPE_HOLD','SNAPSHOT_ID_HOLD','SNAPSHOT_SHAPE_HOLD','SNAPSHOT_DUPLICATE_HOLD','MODULE_OR_MAIN_DRIFT','RUNTIME_OR_MIGRATION_DRIFT','HANDLER_DRIFT','DEPLOYMENT_ID_HOLD','DEPLOYMENT_DETAIL_MISMATCH_HOLD','MALFORMED_PROVIDER_TRAFFIC_HOLD'];
+          const s=readFileSync(process.env.RUNNER_TEMP+'/466-activation-error.log','utf8');
+          const allowed=['NEW_466_ACTIVATION_APPROVAL_HOLD','EXACT_ACTIVATION_CONTEXT_HOLD','466_ACTIVATION_ONLY_WRITE_SCOPE_HOLD','EXISTING_AUTH_MISSING','REGISTRATION_RESTORE_UNCONFIRMED_OPERATOR_ACTION_REQUIRED','REGISTRATION_RELEASE_FAILED_NO_SUCCESS_CLAIM','ACTIVE_VERSION_DRIFT','ACTIVE_DEPLOYMENT_DRIFT','ACTIVE_DRIFT','ORIGINAL_RESTORE_RETENTION_HOLD','ORIGINAL_GRAPH_DRIFT_HOLD','MAIN_SELECTION_HOLD','CORE_ID_HOLD','MODULE_ENCODING_HOLD','466_EXACT_CORE_HOLD','466_CORE_SYNTAX_HOLD','COMPANION_DRIFT_HOLD','NAMED_HANDLER_HOLD','BINDING_COUNT_HOLD','BINDING_NAME_HOLD','BINDING_PARITY_HOLD','LIVE_SETTINGS_BINDING_DRIFT','COMPATIBILITY_DRIFT','SCHEDULE_DRIFT','SNAPSHOT_SCOPE_HOLD','SNAPSHOT_ID_HOLD','SNAPSHOT_SHAPE_HOLD','SNAPSHOT_DUPLICATE_HOLD','MODULE_OR_MAIN_DRIFT','RUNTIME_OR_MIGRATION_DRIFT','HANDLER_DRIFT','DEPLOYMENT_ID_HOLD','DEPLOYMENT_DETAIL_MISMATCH_HOLD','MALFORMED_PROVIDER_TRAFFIC_HOLD','DEPLOYMENT_DRIFT','FINAL_TRAFFIC_HOLD'];
           const tags=allowed.filter(x=>s.includes(x));
           const http=s.match(/CF_HTTP_[0-9]{3}_\[[0-9,]*\]/)?.[0];
-          console.log('466_CONTROLLED_STAGE_FAILED',JSON.stringify({tags,http:http??null}));
+          console.log('466_CONTROLLED_ACTIVATION_FAILED',JSON.stringify({tags,http:http??null}));
           JS
           fi
           exit "$code"
+      - name: Bounded final actual traffic readback, no writes
+        if: always() && (steps.activation.outcome == 'success' || steps.activation.outcome == 'failure')
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {verifyDeploymentReadback} from './qa/owner-follow-p0-registration-release.mjs';
+          const targets=[['soridraw-explore-preview','8e3295fe-a71d-4896-b1ae-d19d329da232','ee109820-06bd-4555-a0ac-e5ff73cdb83c'],['soridraw-explore-api','aa4468a9-c7e2-42bd-b557-c7864f71ad62','533084d3-3e9b-43ad-a448-95946bf3e984']];
+          for(const [worker,original,candidate] of targets){
+            const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/scripts/'+worker+'/deployments';
+            async function get(path){const r=await fetch(root+path,{method:'GET',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});const j=await r.json();if(!r.ok||!j.success)throw Error('READBACK_HOLD');return j.result;}
+            try{const latest=(await get('?per_page=1')).deployments[0];if(!/^[0-9a-f-]{36}$/.test(latest?.id||''))throw Error('ID_HOLD');const live=verifyDeploymentReadback(latest,await get('/'+latest.id));
+              console.log('466_FINAL_ACTUAL_DEPLOYMENT',JSON.stringify({worker,id:live.id,versions:live.versions,original,candidate}));
+              if(live.versions.length!==1||live.versions[0].version_id!==candidate||live.versions[0].percentage!==100)process.exitCode=1;
+            }catch{console.log('466_FINAL_ACTUAL_DEPLOYMENT_UNCONFIRMED',worker);process.exitCode=1;}
+          }
+          JS

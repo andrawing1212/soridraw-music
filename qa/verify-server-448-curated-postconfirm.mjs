@@ -36,7 +36,7 @@ const readActual=new Function('PUBLIC_LIKE_RELEASE_KEY_416',readCheckpointSrc+'\
 const chunksOf=(checkpoint)=>{
  const rows=checkpoint.claim.rows,rowChunks=Math.ceil(rows.length/100);
  const {rows:omitted,...claim}=checkpoint.claim;
- return new Map([[cpKeyActual,{...checkpoint,rowChunks,claim}],...Array.from({length:rowChunks},(_,i)=>[cpKeyActual+'/'+i,rows.slice(i*100,i*100+100)])]);
+ return new Map([[cpKeyActual,{...checkpoint,rowChunks,claim}],...Array.from({length:rowChunks},(_,i)=>[cpKeyActual+'/'+i,structuredClone(rows.slice(i*100,i*100+100))])]);
 };
 const cpLarge={windowId:'11111111-1111-4111-8111-111111111111',retryFenceVersion448:1,published:false,claim:{rows:Array.from({length:101},(_,i)=>({trackId:'synthetic-'+i,targetLikeCount:i}))}};
 const large=chunksOf(cpLarge);let metaWrites=0;

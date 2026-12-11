@@ -33,7 +33,7 @@ jobs:
           set -eu
           test "$(git -C qa-source rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C qa-source rev-parse HEAD:qa/server-448-curated-postconfirm-composition.mjs)" = 81e6c280388f354b7c6580090fb8f5d42208b196
-          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-curated-postconfirm.mjs)" = 1d2988e7cc65557fc4e93072ca8a127c9b25af09
+          test "$(git -C qa-source rev-parse HEAD:qa/verify-server-448-curated-postconfirm.mjs)" = ac59cec2d7ea3d7471605a9cd206647175042f26
           test "$(git -C archived rev-parse HEAD)" = 6763b0fb684b26286ce1c5785e3e8d75c02cdb67
           test "$(git -C archived rev-parse HEAD:server-source/recovery/preview-971b666f078a/functions/src/exploreLikePublicRelease416.ts)" = d2db99b58b10cbf6ae30a4ea57a224961286b1fe
           umask 077

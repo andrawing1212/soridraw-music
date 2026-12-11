@@ -1,4 +1,4 @@
-name: P0 exact active follow ingress branch inspection
+name: P0 follow exact observed request branch evidence
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,31 +10,38 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect immutable active APP797 ingress decisions
+      - name: Inspect only observed request origin and target enrollment classification
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
           const token=process.env.CLOUDFLARE_API_TOKEN;if(!token)throw Error('MISSING_EXISTING_CREDENTIAL');
-          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
-          const name='soridraw-explore-api',id='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32';
-          async function active(){const a=(await get('scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
-          await active();const bundle=await get('workers/'+name+'/versions/'+id+'?include=modules');
-          if(!Array.isArray(bundle?.modules))throw Error('MODULES_HOLD');
-          for(const m of bundle.modules){
-            const code=Buffer.from(m.content_base64||'','base64').toString('utf8'),lines=code.split('\n');
-            const ranges=[];
-            if(m.name==='app607/owner-follow-precommit-557.mjs')ranges.push([1,Math.min(lines.length,180)]);
-            if(m.name==='production-main.mjs'){
-              for(let i=0;i<lines.length;i++){if(/function (followOverlayEnabled|handleFollowOverlay354|followAuthority|handleFollowState)|await handleFollowOverlay354\(|FOLLOW_ORDER_REQUIRED/.test(lines[i]))ranges.push([Math.max(1,i-12),Math.min(lines.length,i+38)]);}
-            }
-            if(m.name==='production-follow-797.mjs')console.log('ORIGIN_CLASS',code.includes("request.headers.get('Origin')!=='https://soridraw.com'")?'SORIDRAW_COM':code.includes("request.headers.get('Origin')!=='https://www.soridraw.com'")?'WWW_ONLY':'OTHER');
-            for(const [start,end] of ranges)for(let n=start;n<=end;n++){let line=lines[n-1];
-              if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['\"][^'\"]{12,}/i.test(line))line='[literal redacted]';
-              line=line.replace(/https?:\/\/[^\s'\"`]+/g,'[URL redacted]');
-              if(line.length>600)line='[long line omitted]';console.log('BRANCH_SRC',m.name,n,line);
-            }
+          async function call(path,body){const r=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
+          const id='b19828b2-e6d4-4b70-8b5b-2afe2bccfc32',name='soridraw-explore-api';
+          const active=(await call('workers/scripts/'+name+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);
+          if(active?.length!==1||active[0].version_id!==id||Number(active[0].percentage)!==100)throw Error('ACTIVE_DRIFT');
+          const meta=await call('workers/scripts/'+name+'/versions/'+id);const bindings=meta?.resources?.bindings||[];
+          const flags=['SORIDRAW_ENVIRONMENT','SORIDRAW_OWNER_FOLLOW_PRODUCTION_797','SORIDRAW_OWNER_FOLLOW_W2_PUSH_555','SORIDRAW_OWNER_DO_STANDALONE_600','SORIDRAW_OWNER_FOLLOW_BRIDGE_READY_607','SORIDRAW_OWNER_FOLLOW_RECEIVER_VERIFIED_607','SORIDRAW_PUBLIC_FOLLOW_UNENROLLED_680'];
+          console.log('FLAG_CONTRACT',Object.fromEntries(flags.map(n=>[n,bindings.find(b=>b.name===n)?.text===(n==='SORIDRAW_ENVIRONMENT'?'production':'1')])));
+          const db=bindings.find(b=>b.name==='DB'&&b.type==='d1')?.id||bindings.find(b=>b.name==='DB'&&b.type==='d1')?.database_id;
+          if(!/^[a-f0-9-]{36}$/.test(db||''))throw Error('DB_BINDING_HOLD');
+          const stamps=new Set([1796960257148,1796960283834,1796960314983,1796960325711]);
+          const res=await call('workers/observability/telemetry/query',{queryId:'follow-exact-origin-target-20261211',timeframe:{from:1796960256000,to:1796960327000},view:'events',limit:100,dry:false,parameters:{datasets:['cloudflare-workers'],filters:[{key:'$metadata.service',operation:'eq',type:'string',value:name}],filterCombination:'and'}});
+          const targets=new Map();let hits=0;
+          for(const row of res?.events?.events||[]){const m=row.$metadata||{},e=row.$workers?.event||{},req=e.request||{},resp=e.response||{};
+            const stamp=Number(row.timestamp||m.timestamp);if(!stamps.has(stamp))continue;hits++;
+            const header=(h,k)=>Object.entries(h||{}).find(([n])=>n.toLowerCase()===k)?.[1];
+            const o=header(req.headers,'origin');const origin=o==='https://soridraw.com'?'EXACT':o==='https://www.soridraw.com'?'WWW':o===undefined?'UNRECORDED':'OTHER';
+            const proto=header(resp.headers,'x-soridraw-follow-protocol');
+            const path=(String(req.url||m.trigger||m.message||'')).match(/\/v1\/profiles\/([A-Za-z0-9_-]{1,128})\/follow(?:[?\s]|$)/);
+            if(path&&!targets.has(path[1]))targets.set(path[1],targets.size+1);
+            console.log('EXACT_EVENT',stamp,'origin',origin,'protocol',proto==='354'?'354':proto===undefined?'UNRECORDED':'OTHER','targetSlot',path?targets.get(path[1]):'UNRECORDED');
           }
-          await active();console.log('IMMUTABLE_READ_ONLY_COMPLETE');
+          console.log('MATCHED_EVENTS',hits,'of',stamps.size,'uniqueTargets',targets.size);
+          for(const [uid,slot] of targets){
+            const sql="SELECT CASE WHEN p.uid IS NULL THEN 'MISSING' WHEN p.is_public=1 THEN 'PUBLIC' ELSE 'PRIVATE' END AS profile_class, CASE WHEN s.uid IS NULL THEN 'MISSING_ROW' WHEN s.owner_follow_auth_epoch_532='' THEN 'EMPTY' WHEN s.owner_follow_auth_epoch_532 IS NULL THEN 'NULL_EPOCH' WHEN length(s.owner_follow_auth_epoch_532)=32 THEN 'PRESENT_32' ELSE 'OTHER' END AS epoch_class FROM (SELECT ? AS uid) a LEFT JOIN public_profiles p ON p.uid=a.uid LEFT JOIN profile_stats s ON s.uid=a.uid LIMIT 1";
+            try{const q=await call('d1/database/'+db+'/query',{sql,params:[uid]});const x=q?.[0]?.results?.[0];console.log('TARGET_CLASS',slot,x?.profile_class||'UNKNOWN',x?.epoch_class||'UNKNOWN');}catch(e){console.log('TARGET_READ_HOLD',slot,String(e.message).match(/^READ_HOLD_\d+$/)?.[0]||'UNKNOWN');}
+          }
+          console.log('READ_ONLY_COMPLETE; no raw UID/header/body/secret; indexed target classification only');
           JS

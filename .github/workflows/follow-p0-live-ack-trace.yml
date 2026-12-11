@@ -1,4 +1,4 @@
-name: P0 exact owner relay static cause isolation
+name: P0 private Owner relay probe source-only QA
 on:
   push:
     branches: [qa/follow-p0-live-ack-trace-20261211]
@@ -10,33 +10,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect immutable replay route and configuration only
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify only new read-only probe with synthetic transport
         run: |
           node --input-type=module <<'JS'
-          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
-          const token=process.env.CLOUDFLARE_API_TOKEN;
-          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>null);if(!r.ok||!j?.success)throw Error('READ_HOLD_'+r.status);return j.result;}
-          const ownerName='soridraw-owner-follow-preview-candidate',ownerId='c71d7c12-ace4-4405-ab1a-d8c651c90559',prevName='soridraw-explore-preview',prevId='f9d0076b-e3b6-4743-b06f-a6ac4aa4f473';
-          async function active(n,id){const a=(await get('scripts/'+n+'/deployments?per_page=1'))?.deployments?.[0]?.versions?.filter(x=>Number(x.percentage)>0);if(a?.length!==1||a[0].version_id!==id||Number(a[0].percentage)!==100)throw Error('ACTIVE_DRIFT');}
-          await active(ownerName,ownerId);await active(prevName,prevId);
-          const owner=await get('workers/'+ownerName+'/versions/'+ownerId+'?include=modules');
-          const prev=await get('workers/'+prevName+'/versions/'+prevId+'?include=modules');
-          const code=(x,n)=>Buffer.from(x?.modules?.find(m=>m.name===n)?.content_base64||'','base64').toString('utf8');
-          const ownerCode=code(owner,'worker.js'),replayCode=code(prev,'app605/owner-follow-service-601.mjs');
-          const path1=ownerCode.match(/(?:var|const) INTERNAL_REPLAY\s*=\s*["']([^"']+)["']/)?.[1];
-          const path2=replayCode.match(/const REPLAY_PATH\s*=\s*["']([^"']+)["']/)?.[1];
-          let ownerPath=null;try{ownerPath=new URL(path1).pathname}catch{}
-          console.log('REPLAY_ROUTE_CLASS',JSON.stringify({ownerConstantPresent:!!path1,receiverConstantPresent:!!path2,routeMatches:!!ownerPath&&ownerPath===path2}));
-          const [om,pm]=await Promise.all([get('scripts/'+ownerName+'/versions/'+ownerId),get('scripts/'+prevName+'/versions/'+prevId)]);
-          const pb=pm?.resources?.bindings||[],ob=om?.resources?.bindings||[];
-          const getBind=(a,k)=>a.find(x=>x.name===k);
-          const pre=code(prev,'owner-follow-entry-607.mjs');
-          const endpoint=pre.match(/const PREVIEW_RECEIVER\s*=\s*['"]([^'"]+)['"]/)?.[1];
-          const pbEndpoint=getBind(pb,'SORIDRAW_OWNER_FOLLOW_ENDPOINT_539')?.text;
-          console.log('REPLAY_CONFIG_CLASS',JSON.stringify({endpointMatches:!!endpoint&&endpoint===pbEndpoint,qaOnlyDisabled:getBind(pb,'SORIDRAW_OWNER_FOLLOW_QA_ONLY_577')?.text!=='1',ownerBridgePresent:getBind(ob,'SORIDRAW_OWNER_DO_BRIDGE_SECRET_600')?.type==='secret_text',replayBridgePresent:getBind(pb,'SORIDRAW_OWNER_DO_BRIDGE_SECRET_600')?.type==='secret_text',replayHmacPresent:getBind(pb,'SORIDRAW_OWNER_FOLLOW_HMAC_539')?.type==='secret_text',canaryUidValid:/^[A-Za-z0-9_-]{1,128}$/.test(getBind(pb,'SORIDRAW_OWNER_FOLLOW_CANARY_UID_574')?.text||'')}));
-          const lines=ownerCode.split('\n');for(let i=409;i<460&&i<lines.length;i++){let s=lines[i];if(/(?:authorization|secret|token|api[_-]?key|password)\s*[:=]\s*['"][^'"]{12,}/i.test(s))s='[literal redacted]';s=s.replace(/https?:\/\/[^\s'"\x60]+/g,'[URL redacted]');console.log('OWNER_RELAY_SRC',i+1,s.slice(0,500));}
-          await active(ownerName,ownerId);await active(prevName,prevId);
-          console.log('READ_ONLY_COMPLETE; no storage/replay requests or changes');
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+          import {tmpdir} from 'node:os';
+          import {join} from 'node:path';
+          import {spawnSync} from 'node:child_process';
+          import {probeOwnerBridgeReadOnly as probe,buildTemporaryOwnerProbeModule as build,PROBE_PATH,REPLAY_PATH} from './qa/owner-follow-p0-readonly-probe.mjs';
+          const nonce='a'.repeat(64),hash=createHash('sha256').update(nonce).digest('hex'),now=1800000000000,expiry=now+60000;
+          const request=(n=nonce,method='POST',path=PROBE_PATH)=>new Request('https://internal.invalid'+path,{method,headers:{'X-Soridraw-P0-Probe':n}});
+          const secret='fixture_only_bridge_secret_1234567890';
+          let calls=0,mode='ok';
+          const service={fetch:async req=>{
+            calls++;assert.equal(new URL(req.url).pathname,REPLAY_PATH);assert.equal(req.method,'POST');
+            assert.equal(req.headers.get('X-Soridraw-Owner-Bridge-600'),secret);
+            assert.deepEqual(await req.json(),{diagnosticOnly:true});
+            if(mode==='throw')throw Error('fixture');
+            return Response.json({status:mode==='ok'?'invalid-reservation':mode==='disabled'?'disabled':'other'},{status:mode==='ok'?400:mode==='denied'?403:mode==='notfound'?404:503});
+          }};
+          const env={SORIDRAW_ENVIRONMENT:'preview',SORIDRAW_OWNER_FOLLOW_SOURCE_BOUNDARY_653:'preview-only',SORIDRAW_OWNER_DO_BRIDGE_SECRET_600:secret,OWNER_FOLLOW_CANONICAL_REPLAY_600:service};
+          const code=async(r,e=env,t=now)=> (await (await probe(r,e,hash,expiry,()=>t)).json()).code;
+          assert.equal(await code(request('b'.repeat(64))),'DENIED');
+          assert.equal(await code(request(nonce,'GET')),'PROBE_OFF');
+          assert.equal(await code(request(nonce,'POST','/other')),'PROBE_OFF');
+          assert.equal(await code(request(),{...env,SORIDRAW_ENVIRONMENT:'production'}),'PROBE_OFF');
+          assert.equal(await code(request(),env,expiry+1),'PROBE_OFF');
+          assert.equal(await code(request(),{...env,SORIDRAW_OWNER_DO_BRIDGE_SECRET_600:''}),'OWNER_BRIDGE_FORMAT_INVALID');
+          assert.equal(await code(request(),{...env,OWNER_FOLLOW_CANONICAL_REPLAY_600:null}),'REPLAY_SERVICE_ABSENT');
+          assert.equal(calls,0);
+          for(const [m,want] of [['ok','BRIDGE_AUTH_AND_TICKET_GATE_PASS'],['denied','REPLAY_CAPABILITY_DENIED'],['notfound','REPLAY_ROUTE_NOT_FOUND'],['disabled','REPLAY_DISABLED'],['other','REPLAY_OTHER_503'],['throw','REPLAY_TRANSPORT_FAILED']]){
+            mode=m;const before=calls;assert.equal(await code(request()),want);assert.equal(calls,before+1);
+          }
+          assert.throws(()=>build({nonceHash:hash,expiresAt:now+600001,now}));
+          const dir=mkdtempSync(join(tmpdir(),'owner-probe-'));
+          try{const file=join(dir,'probe.mjs');const source=build({nonceHash:hash,expiresAt:expiry,now});assert(!source.includes(nonce));assert(!source.includes(secret));writeFileSync(file,source);assert.equal(spawnSync(process.execPath,['--check',file]).status,0);}
+          finally{rmSync(dir,{recursive:true,force:true})}
+          console.log('P0_PROBE_SOURCE_TEST_PASS 7 guard checks; 6 synthetic response branches; expiry and generated module syntax PASS; no cloud calls or data writes');
           JS

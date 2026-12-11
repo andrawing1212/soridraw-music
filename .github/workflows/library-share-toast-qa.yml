@@ -48,7 +48,7 @@ jobs:
               const page=await browser.newPage({viewport:{width,height:900}});
               await page.route('**/*',r=>r.abort());
               await page.setContent('<div id="toast"><svg width="16" height="16" class="shrink-0"></svg><span id="message"></span></div>');
-              for(const file of css)await page.addStyleTag({path:file});
+              for(const file of css)await page.evaluate(content=>{const style=document.createElement('style');style.textContent=content;document.head.appendChild(style)},fs.readFileSync(file,'utf8'));
               const result=await page.evaluate(({outer,inner,position})=>{
                 const toast=document.getElementById('toast'),msg=document.getElementById('message');
                 toast.className=outer+' '+position;msg.className=inner;

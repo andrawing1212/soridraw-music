@@ -44,7 +44,8 @@ export async function probeOwnerBridgeReadOnly(request,env,expectedHash,expiresA
   return reply(200,'UNEXPECTED_RESPONSE_NO_RETRY');
  }catch{return reply(200,'REPLAY_TRANSPORT_FAILED')}
 }
-// Append to exact owner module only after review, no new DO or default route.
+// Generate a separate module; re-export only its named entrypoint from the
+// exact owner main module after review. No new DO or default route.
 // Nonce is generated locally at invocation; only digest and short deadline
 // are compiled. Secret value is never read from provider management API,
 // returned, logged, sent to another origin or stored in GitHub.

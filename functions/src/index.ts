@@ -1,6 +1,7 @@
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
+import { LIKE_BATCH_TIMING_PATH_416, readLikeBatchTimingAt416, parseLikeBatchTiming416, changeLikeBatchTiming416 } from "./exploreLikeBatchSettings416";
 import { consumeGeminiInteractionSse } from "./geminiInteractionSse";
 import {
   buildLibraryOversizeFallbackMarker,
@@ -3936,3 +3937,41 @@ export const processMusicNoteBulkPage = onCall(
     };
   },
 );
+
+// Existing PREVIEW Master-only shared public timing callables; source recovery.
+// Deployment requires separate exact endpoint approval; no private/TEST exports.
+const makeMasterGetLikeBatchTiming416 = (timingPath: string) => onCall(
+  { region: "us-central1" },
+  async (request) => {
+    await requireMasterCaller(request);
+    const current = await readLikeBatchTimingAt416(admin.database(), timingPath);
+    return { ok: true, ...current };
+  },
+);
+const makeMasterSetLikeBatchTiming416 = (timingPath: string) => onCall(
+  { region: "us-central1" },
+  async (request) => {
+    const { requesterUid } = await requireMasterCaller(request);
+    try {
+      const input = parseLikeBatchTiming416(request.data);
+      const expectedVersion = Number(request.data?.expectedVersion);
+      const updated = await changeLikeBatchTiming416(
+        admin.database(), requesterUid, input, expectedVersion, Date.now(), timingPath,
+      );
+      return { ok: true, ...updated, effectiveForNewWindows: true };
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "unknown";
+      if (code === '416_INVALID_MASTER_TIMING' || code === '416_INVALID_MASTER_WRITE') {
+        throw new HttpsError("invalid-argument", "저장 주기는 1·3·5·10·20분 중 선택해주세요.");
+      }
+      if (code === '416_MASTER_VERSION_CONFLICT_OR_UNCHANGED') {
+        throw new HttpsError("aborted", "다른 관리자가 변경했습니다. 최신 설정을 다시 확인해주세요.");
+      }
+      throw new HttpsError("unavailable", "좋아요 저장 주기를 저장하지 못했습니다.");
+    }
+  },
+);
+export const masterGetLikeBatchTiming416 = makeMasterGetLikeBatchTiming416(
+  LIKE_BATCH_TIMING_PATH_416);
+export const masterSetLikeBatchTiming416 = makeMasterSetLikeBatchTiming416(
+  LIKE_BATCH_TIMING_PATH_416);

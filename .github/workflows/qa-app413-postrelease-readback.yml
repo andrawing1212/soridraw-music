@@ -1,0 +1,47 @@
+name: APP413 exact artifact public readback only
+on:
+  push:
+    branches: [qa/lead1-app413-postrelease-readback]
+    paths: ['.github/workflows/qa-app413-postrelease-readback.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Download original deployment artifact and verify its archive digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/andrawing1212/soridraw-music/actions/artifacts/16511743336/zip > "$RUNNER_TEMP/original.zip"
+          echo "45820e18a2aeef4754c19769a6706327d0d1c76dd5ed75177612c5794d2b0f5d  $RUNNER_TEMP/original.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/original.zip" -d "$RUNNER_TEMP/original"
+          mkdir "$RUNNER_TEMP/dist"
+          tar -xzf "$RUNNER_TEMP/original/hosting.tgz" -C "$RUNNER_TEMP/dist"
+          jq -e '.version == 413' "$RUNNER_TEMP/dist/app-version.json"
+      - name: Compare original bytes on both live hosts (GET only)
+        run: |
+          set -euo pipefail
+          failed=0
+          for host in soridraw.com soridraw.web.app; do
+            echo "HOST=$host"
+            count=0
+            for p in app-version.json index.html; do
+              curl --fail --silent --show-error --max-time 20 -H 'Cache-Control: no-cache' "https://$host/$p?release=38dafe38e040a025a78e15a7a9e29b61c0d04671&readback=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/live"
+              if [ "$p" = app-version.json ]; then jq -c '{version}' "$RUNNER_TEMP/live"; fi
+              if ! cmp "$RUNNER_TEMP/dist/$p" "$RUNNER_TEMP/live"; then echo "MISMATCH $host/$p"; failed=1; fi
+            done
+            while IFS= read -r -d '' file; do
+              rel="${file#"$RUNNER_TEMP/dist/"}"
+              path=$(node -p 'process.argv[1].split("/").map(encodeURIComponent).join("/")' "$rel")
+              curl --fail --silent --show-error --max-time 20 -H 'Cache-Control: no-cache' "https://$host/$path?release=38dafe38e040a025a78e15a7a9e29b61c0d04671&readback=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/live"
+              if ! cmp "$file" "$RUNNER_TEMP/live"; then echo "MISMATCH $host/$rel"; failed=1; fi
+              count=$((count+1))
+            done < <(find "$RUNNER_TEMP/dist" -type f -print0)
+            echo "HOST=$host FILES=$count"
+          done
+          test "$failed" = 0
+          echo "APP413_ORIGINAL_ARTIFACT_BOTH_HOSTS=PASS"

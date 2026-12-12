@@ -1,0 +1,37 @@
+{
+ "schema": 2,
+ "environment": null,
+ "activeVersionId": null,
+ "activeDeploymentId": null,
+ "coreModule": null,
+ "mainModule": null,
+ "coreInputSha256": null,
+ "inventory": null,
+ "expectedOutputCoreSha256": null,
+ "recoveryIdentity": [
+  {
+   "path": "server-source/recovery/explore-active-20261212/466-reconstruction/server-416-overflow-retry-composition.mjs",
+   "gitBlobSha1": "42c3a73a9b7113c2342b758cf9816ab47817b777"
+  },
+  {
+   "path": "server-source/recovery/explore-active-20261212/466-reconstruction/server-448-callback-identity-composition.mjs",
+   "gitBlobSha1": "c380cb0a1ef2a7fba3529ea34bb3f2dee53c1ddc"
+  },
+  {
+   "path": "server-source/recovery/explore-active-20261212/466-reconstruction/server-448-combined-curated-retry-composition.mjs",
+   "gitBlobSha1": "e4f001d7305e66c232b74f42ff95ca69de696b88"
+  },
+  {
+   "path": "server-source/recovery/explore-active-20261212/466-reconstruction/server-448-serialized-retry-composition.mjs",
+   "gitBlobSha1": "0b9b63264573b4bd2f7de427f06f36b60436612d"
+  },
+  {
+   "path": "server-source/recovery/explore-active-20261212/466-reconstruction/server-466-canonical-writer-count-authority.mjs",
+   "gitBlobSha1": "ec951d11ef51404b3011836b14443638be8d18c0"
+  },
+  {
+   "path": "server-source/recovery/explore-active-20261212/466-reconstruction/server-active-curated-count-composition.mjs",
+   "gitBlobSha1": "5bb31f85021f1ad815bbfd4445b1cae749c0cb48"
+  }
+ ]
+}

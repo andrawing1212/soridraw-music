@@ -1,5 +1,6 @@
 import { onValue, ref as databaseRef, runTransaction, type Unsubscribe } from 'firebase/database';
 import { realtimeDb } from '../firebase';
+import { resyncExploreFollowCachesAfterMissedSignal } from './exploreSocialService';
 
 // SORIDRAW_EXPLORE_FOLLOW_LIVE_SYNC_377_20261007
 // Same-account follow convergence uses one tiny UID-scoped RTDB invalidation.
@@ -32,6 +33,73 @@ const followPageOriginId377 = (() => {
   return `follow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
 })();
 const getFollowDeviceId377 = (): string => followPageOriginId377;
+
+// FOLLOW_MISSED_SIGNAL_RESYNC_20261212: the RTDB marker is only the LAST change
+// and is a live channel for 10 minutes. A device that was not listening (Explore
+// closed, app killed, phone asleep) and sees an older unseen marker must not keep
+// its never-expiring persisted follow caches. The highest marker version this
+// browser has observed or published is stored per account so a reload never
+// re-triggers the repair and the repair costs at most one cold reload per event.
+const EXPLORE_FOLLOW_SIGNAL_SEEN_KEY_377 = 'soridraw:explore:follow-signal-seen:377:';
+const seenKey377 = (uid: string) => `${EXPLORE_FOLLOW_SIGNAL_SEEN_KEY_377}${uid}`;
+
+const readSeenFollowSignalVersion377 = (uid: string): number => {
+  try {
+    const parsed = Number(window.localStorage.getItem(seenKey377(uid)) || 0);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+};
+
+// Returns false when storage is unusable. Without a persisted baseline the
+// repair could repeat on every page load, so the caller then performs nothing.
+const rememberSeenFollowSignalVersion377 = (uid: string, version: number): boolean => {
+  if (typeof window === 'undefined' || !Number.isSafeInteger(version) || version <= 0) return false;
+  try {
+    if (version > readSeenFollowSignalVersion377(uid)) {
+      window.localStorage.setItem(seenKey377(uid), String(version));
+    }
+    return readSeenFollowSignalVersion377(uid) >= version;
+  } catch {
+    return false;
+  }
+};
+
+const canPersistSeenFollowSignal377 = (uid: string): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const probe = `${seenKey377(uid)}:probe`;
+    window.localStorage.setItem(probe, '1');
+    window.localStorage.removeItem(probe);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export type ExploreFollowSignalHandling377 = 'NONE' | 'REMEMBER' | 'RESYNC';
+
+export const decideExploreFollowSignalHandling377 = (input: {
+  seenVersion: number;
+  version: number;
+  at: number;
+  now: number;
+  ownPageOrigin: boolean;
+  firstSnapshot: boolean;
+  canPersist: boolean;
+  retentionMs?: number;
+}): ExploreFollowSignalHandling377 => {
+  if (!input.canPersist || input.version <= input.seenVersion) return 'NONE';
+  // This page's own write, or a change delivered live in order: already handled.
+  if (input.ownPageOrigin || !input.firstSnapshot) return 'REMEMBER';
+  // Recent retained marker: the existing listener applies it exactly as before.
+  if (input.now - input.at <= (input.retentionMs ?? EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377)) {
+    return 'REMEMBER';
+  }
+  // Older than the live window and never seen by this browser: it was missed.
+  return 'RESYNC';
+};
 
 const normalizeCount377 = (value: unknown) => {
   const parsed = Number(value ?? 0);
@@ -82,7 +150,10 @@ export const publishExploreFollowSync377 = async (
       targetFollowerCount: normalizeCount377(change.targetFollowerCount),
     };
   }, { applyLocally: true });
-  return normalizeFollowSignal377(transaction.snapshot.val());
+  const published = normalizeFollowSignal377(transaction.snapshot.val());
+  // Our own write is not a missed change on a later reload of this browser.
+  if (published) rememberSeenFollowSignalVersion377(uid, published.version);
+  return published;
 };
 
 export const subscribeExploreFollowSync377 = (
@@ -95,15 +166,38 @@ export const subscribeExploreFollowSync377 = (
   if (!uid) return () => {};
   const ownDeviceId = getFollowDeviceId377();
   let lastVersion = 0;
+  let firstSnapshot = true;
   return onValue(
     databaseRef(realtimeDb, `userSync/${uid}/exploreFollow`),
     (snapshot) => {
       const signal = normalizeFollowSignal377(snapshot.val());
+      const isFirstSnapshot = firstSnapshot;
+      firstSnapshot = false;
       if (!signal || signal.version <= lastVersion) {
         onStream720?.(true);
         return;
       }
       lastVersion = signal.version;
+      const handling = decideExploreFollowSignalHandling377({
+        seenVersion: readSeenFollowSignalVersion377(uid),
+        version: signal.version,
+        at: signal.at,
+        now: Date.now(),
+        ownPageOrigin: signal.originDeviceId === ownDeviceId,
+        firstSnapshot: isFirstSnapshot,
+        canPersist: canPersistSeenFollowSignal377(uid),
+      });
+      if (handling === 'RESYNC') {
+        try {
+          if (resyncExploreFollowCachesAfterMissedSignal(uid, signal.targetUid)) {
+            rememberSeenFollowSignalVersion377(uid, signal.version);
+          }
+        } catch (error) {
+          console.warn('[377] missed follow signal resync deferred.', error);
+        }
+      } else if (handling === 'REMEMBER') {
+        rememberSeenFollowSignalVersion377(uid, signal.version);
+      }
       if (signal.originDeviceId === ownDeviceId) {
         onStream720?.(true);
         return;

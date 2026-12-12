@@ -18,6 +18,7 @@ import {
   classifyExploreLikeSend431,
   exploreLikeSendDueAt431,
   markExploreLikeSendStart431,
+  rearmExploreLikeAfterReconnect431,
 } from './exploreLikeReplayPolicy431';
 import { publishExplorePublicLikeInvalidation192,hasSettledExplorePublicLikeSignal396, readSettledExplorePublicLikeCount396 } from './explorePublicLikeSyncService';
 import {
@@ -123,6 +124,7 @@ type ExploreLikePendingMutation = {
   privatePredecessorUncertain416?: true; // a visible remote hint is not a canonical no-op baseline
   canonicalInFlight416?: true; // persisted before request, protects shared-origin ambiguous send
   attemptAt416?: number; // 431: last send start/failure time; bounds the single replay
+  rearmed431?: true; // 431: the one reconnect re-arm was already used
 };
 
 type ExploreLikeOutbox = Record<string, ExploreLikePendingMutation>;
@@ -921,10 +923,44 @@ const startLikeIntent416 = (uid: string) => {
   unsubscribeLikeIntent416 = subscribeExploreLikeIntent416(uid, (trackId, liked, observed) =>
     repaintPrivateLike416(uid, trackId, { ...observed, liked }));
 };
+// 431: local-only recovery of a durable outbox after offline / app close / write
+// failure. It adds no polling and no remote read: it only re-arms the existing
+// 30s timer (sign-in, reconnect) and, on a real 'online' transition, lets a row
+// whose single replay was consumed offline-ish try once more. The re-arm runs
+// under the same Web Lock as the sender so a tab never re-arms a row another tab
+// is sending.
+let likeOutboxRecoveryInstalled431 = false;
+const installLikeOutboxRecovery431 = () => {
+  if (typeof window === 'undefined' || likeOutboxRecoveryInstalled431) return;
+  likeOutboxRecoveryInstalled431 = true;
+  window.addEventListener('online', () => {
+    const user = auth.currentUser;
+    if (!user?.uid) return;
+    const rearm = () => {
+      const rows = readDurableLikeOutbox416(user.uid);
+      if (!rows) return;
+      let changed = false;
+      for (const [id, row] of Object.entries(rows)) {
+        const rearmed = rearmExploreLikeAfterReconnect431(row, Date.now());
+        if (rearmed) { rows[id] = rearmed; changed = true; }
+      }
+      if (changed) persistLikeOutbox(user.uid, rows);
+      schedulePendingFlush(user);
+    };
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      void navigator.locks.request('soridraw:explore-like-flush:' + user.uid, rearm)
+        .catch(error => console.warn('[431] Like outbox reconnect recovery deferred:', error));
+    } else rearm();
+  });
+};
 onAuthStateChanged(auth, (user) => {
   const uid = user?.uid || '';
   startLikeSignal127(uid);
   startLikeIntent416(uid);
+  if (user) {
+    installLikeOutboxRecovery431();
+    schedulePendingFlush(user);
+  }
 });
 
 const requestPersonalLikeBaseline127 = async (
@@ -1420,6 +1456,7 @@ const normalizePendingMutation = (value: unknown): ExploreLikePendingMutation | 
     ...(row.canonicalInFlight416 === true ? { canonicalInFlight416: true as const } : {}),
     ...(Number.isSafeInteger(row.attemptAt416) && Number(row.attemptAt416) > 0
       ? { attemptAt416: Number(row.attemptAt416) } : {}),
+    ...(row.rearmed431 === true ? { rearmed431: true as const } : {}),
   };
 };
 
@@ -1873,6 +1910,11 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     if (getPendingExploreLikeMutationCount(uid) > 0) schedulePendingFlush(user);
     return;
   }
+
+  // 431: offline is not a server failure. Do not spend the single replay (or
+  // write a send marker) while the browser reports no connection; the 'online'
+  // recovery below re-arms the existing timer without any polling.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
   // Persist send ownership before the first HTTP await. Another tab receiving
   // a newer tentative hint must not retire an already-sent/ambiguous row.

@@ -18,6 +18,7 @@ export type ExploreLikeReplayRow431 = {
   retryCount: number;
   canonicalInFlight416?: true;
   attemptAt416?: number;
+  rearmed431?: true;
 };
 
 export type ExploreLikeSendClass431 = 'fresh' | 'replay' | 'parked';
@@ -58,3 +59,17 @@ export const markExploreLikeSendStart431 = <T extends ExploreLikeReplayRow431>(
     ? { retryCount: Math.max(EXPLORE_LIKE_REPLAY_CONSUMED_RETRY_COUNT_431, row.retryCount || 0) }
     : {}),
 });
+
+// An 'online' transition after the single replay was consumed (e.g. the
+// connection was dead although navigator.onLine said otherwise) may re-arm the
+// SAME operation exactly once more. Bounded: at most original + replay + one
+// reconnect replay, all idempotent by operationId (duplicate is W0).
+export const rearmExploreLikeAfterReconnect431 = <T extends ExploreLikeReplayRow431>(
+  row: T,
+  now: number,
+): T | null => {
+  if (row.canonicalInFlight416 !== true || (row.retryCount || 0) < EXPLORE_LIKE_REPLAY_CONSUMED_RETRY_COUNT_431 ||
+      row.rearmed431 === true ||
+      now - attemptReferenceAt431(row) > EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431) return null;
+  return { ...row, retryCount: 1, rearmed431: true as const, attemptAt416: now - EXPLORE_LIKE_REPLAY_DELAY_MS_431 };
+};

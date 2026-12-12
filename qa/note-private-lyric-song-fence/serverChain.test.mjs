@@ -39,7 +39,7 @@ function createFirestoreDouble(){
   const s={data,songWrites:0,gateWrites:0,retries:0,reads:0,jitter:false};
   const ver=k=>version.get(k)||0;
   s.reset=()=>{
-    data.clear();version.clear();Object.assign(s,{songWrites:0,gateWrites:0,retries:0,reads:0});
+    data.clear();version.clear();Object.assign(s,{songWrites:0,gateWrites:0,retries:0,reads:0,barrier:null});
     data.set(GATE,{uid:'owner',sourceId:'song',visibility:'private',epoch:0,pending:null,allWritersVerified:true});
     data.set(SONG,{uid:'owner',saved:true,title:'Song',koreanTitle:'가나다',englishTitle:'Title',
       lyrics:{korean:'old',english:'old en'},appliedKeywords:{genre:'ballad'},updatedAtMs:T0});
@@ -54,7 +54,9 @@ function createFirestoreDouble(){
           async get(key){
             if(staged.size)throw Error('Firestore requires all reads before writes');
             if(s.jitter)await sleep(rnd()*3);
-            s.reads++;snap??={data:new Map(data),version:new Map(version)};
+            s.reads++;
+            if(!snap&&s.barrier){const b=s.barrier;if(++b.count>=b.n)b.release();await Promise.race([b.promise,sleep(2000).then(()=>{throw Error('barrier timeout');})]);}
+            snap??={data:new Map(data),version:new Map(version)};
             reads.set(key,snap.version.get(key)||0);
             const v=snap.data.get(key);return {exists:v!==undefined,data:()=>v===undefined?undefined:clone(v)};
           },
@@ -106,7 +108,7 @@ const http_=async(url,{method='POST',headers={'content-type':'application/json'}
   const res=await fetch(url,{method,headers,body});
   return {status:res.status,json:await res.json()};
 };
-const rawUser=(body,token='token-owner')=>http_(user.url,{headers:{'content-type':'application/json',authorization:'Bearer '+token},body:typeof body==='string'?body:JSON.stringify(body)});
+const rawUser=(body,token='token-owner')=>http_(user.url,{headers:{'content-type':'application/json',authorization:'Bearer '+token},body:typeof body==='string'||body instanceof Uint8Array?body:JSON.stringify(body)});
 const hmac=createFenceHmac({subtle:webcrypto.subtle,secret,audience});
 let lastWorkerReply=null;
 const workerPort=createWorkerFenceRpcPort({sign:hmac.sign,send:async({authorization,rawBody})=>{
@@ -289,11 +291,13 @@ test('race: lyric save vs publication begin - exactly one wins, loser never writ
 
 test('race: duplicate in-flight lyric requests with one operationId write once',async()=>{
   fresh();fs.jitter=true;
+  // Deterministic conflict: all four transactions snapshot the pre-commit state before any commit.
+  let release;fs.barrier={n:4,count:0,release:()=>release(),promise:new Promise(r=>{release=r;})};
   try{
     const req=wire(saveRequest());
     const replies=await Promise.all([rawUser(req),rawUser(req),rawUser(req),rawUser(req)]);
     assert.ok(replies.every(r=>r.status===200&&r.json.epoch===1),JSON.stringify(replies));
     assert.equal(replies.filter(r=>r.json.replayed!==true).length,1);
-    assert.equal(fs.songWrites,1);assert.equal(fs.gateWrites,1);assert.ok(fs.retries>=1,'optimistic conflict path must be exercised');
-  }finally{fs.jitter=false;}
+    assert.equal(fs.songWrites,1);assert.equal(fs.gateWrites,1);assert.ok(fs.retries>=3,'optimistic conflict path must be exercised: '+fs.retries);
+  }finally{fs.jitter=false;fs.barrier=null;}
 });

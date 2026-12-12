@@ -14,7 +14,13 @@ import {
   discardExploreLikeIntentSession416, clearExploreLikeIntent416, subscribeExploreLikeIntent416,
   publishExploreLikeIntent416, settleExploreLikeIntent416,
 } from './exploreLikeIntent416';
-import { publishExplorePublicLikeInvalidation192, hasSettledExplorePublicLikeSignal396, readSettledExplorePublicLikeCount396 } from './explorePublicLikeSyncService';
+import {
+  classifyExploreLikeSend431,
+  exploreLikeSendDueAt431,
+  markExploreLikeSendStart431,
+  rearmExploreLikeAfterReconnect431,
+} from './exploreLikeReplayPolicy431';
+import { publishExplorePublicLikeInvalidation192,hasSettledExplorePublicLikeSignal396, readSettledExplorePublicLikeCount396 } from './explorePublicLikeSyncService';
 import {
   canAdvancePersonalLikeOriginCertificate357,
   shouldAttemptPersonalLikeOriginRepair358,
@@ -117,6 +123,8 @@ type ExploreLikePendingMutation = {
   canonicalBeforeIntent416?: boolean; // never derive canonical state from a received hint
   privatePredecessorUncertain416?: true; // a visible remote hint is not a canonical no-op baseline
   canonicalInFlight416?: true; // persisted before request, protects shared-origin ambiguous send
+  attemptAt416?: number; // 431: last send start/failure time; bounds the single replay
+  rearmed431?: true; // 431: the one reconnect re-arm was already used
 };
 
 type ExploreLikeOutbox = Record<string, ExploreLikePendingMutation>;
@@ -915,10 +923,44 @@ const startLikeIntent416 = (uid: string) => {
   unsubscribeLikeIntent416 = subscribeExploreLikeIntent416(uid, (trackId, liked, observed) =>
     repaintPrivateLike416(uid, trackId, { ...observed, liked }));
 };
+// 431: local-only recovery of a durable outbox after offline / app close / write
+// failure. It adds no polling and no remote read: it only re-arms the existing
+// 30s timer (sign-in, reconnect) and, on a real 'online' transition, lets a row
+// whose single replay was consumed offline-ish try once more. The re-arm runs
+// under the same Web Lock as the sender so a tab never re-arms a row another tab
+// is sending.
+let likeOutboxRecoveryInstalled431 = false;
+const installLikeOutboxRecovery431 = () => {
+  if (typeof window === 'undefined' || likeOutboxRecoveryInstalled431) return;
+  likeOutboxRecoveryInstalled431 = true;
+  window.addEventListener('online', () => {
+    const user = auth.currentUser;
+    if (!user?.uid) return;
+    const rearm = () => {
+      const rows = readDurableLikeOutbox416(user.uid);
+      if (!rows) return;
+      let changed = false;
+      for (const [id, row] of Object.entries(rows)) {
+        const rearmed = rearmExploreLikeAfterReconnect431(row, Date.now());
+        if (rearmed) { rows[id] = rearmed; changed = true; }
+      }
+      if (changed) persistLikeOutbox(user.uid, rows);
+      schedulePendingFlush(user);
+    };
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      void navigator.locks.request('soridraw:explore-like-flush:' + user.uid, rearm)
+        .catch(error => console.warn('[431] Like outbox reconnect recovery deferred:', error));
+    } else rearm();
+  });
+};
 onAuthStateChanged(auth, (user) => {
   const uid = user?.uid || '';
   startLikeSignal127(uid);
   startLikeIntent416(uid);
+  if (user) {
+    installLikeOutboxRecovery431();
+    schedulePendingFlush(user);
+  }
 });
 
 const requestPersonalLikeBaseline127 = async (
@@ -1412,6 +1454,9 @@ const normalizePendingMutation = (value: unknown): ExploreLikePendingMutation | 
     canonicalBeforeIntent416: typeof row.canonicalBeforeIntent416 === 'boolean' ? row.canonicalBeforeIntent416 : undefined,
     ...(row.privatePredecessorUncertain416 === true ? { privatePredecessorUncertain416: true as const } : {}),
     ...(row.canonicalInFlight416 === true ? { canonicalInFlight416: true as const } : {}),
+    ...(Number.isSafeInteger(row.attemptAt416) && Number(row.attemptAt416) > 0
+      ? { attemptAt416: Number(row.attemptAt416) } : {}),
+    ...(row.rearmed431 === true ? { rearmed431: true as const } : {}),
   };
 };
 
@@ -1458,9 +1503,13 @@ const blockFailedClickRead416 = (uid: string, trackId: string) => {
   if (!tracks) { tracks = new Set(); failedClickRead416.set(uid, tracks); }
   tracks.add(trackId);
 };
-const isLikeSendEligible416 = (uid: string, row: ExploreLikePendingMutation) =>
-  !failedClickRead416.get(uid)?.has(row.trackId) &&
-  (row.retryCount || 0) === 0 && !row.canonicalInFlight416;
+const isLikeSendEligible416 = (uid: string, row: ExploreLikePendingMutation) => {
+  if (failedClickRead416.get(uid)?.has(row.trackId)) return false;
+  // 431: a failed/orphaned send gets exactly ONE same-operationId replay. It
+  // is never replayed while this document still has a request in flight.
+  const sendClass = classifyExploreLikeSend431(row, Date.now());
+  return sendClass === 'fresh' || (sendClass === 'replay' && !inflightByUid.has(uid));
+};
 
 const persistLikeOutbox = (uid: string, outbox: ExploreLikeOutbox) => {
   if (!Object.keys(outbox).length) {
@@ -1769,7 +1818,11 @@ const schedulePendingFlush = (user: User) => {
     (latest, pending) => Math.max(latest, pending.updatedAt || 0), 0,
   );
   const deadline = latestEligibleUpdatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120;
-  const delay = Math.max(0, deadline - Date.now());
+  // 431: a single failed/orphaned replay is due 30s after its last attempt.
+  const replayDeadline431 = eligible.reduce(
+    (latest, pending) => Math.max(latest, exploreLikeSendDueAt431(pending)), 0,
+  );
+  const delay = Math.max(0, Math.max(deadline, replayDeadline431) - Date.now());
   const timer = window.setTimeout(() => {
     flushTimerByUid.delete(uid);
     void flushPendingLikes(user);
@@ -1858,13 +1911,18 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     return;
   }
 
+  // 431: offline is not a server failure. Do not spend the single replay (or
+  // write a send marker) while the browser reports no connection; the 'online'
+  // recovery below re-arms the existing timer without any polling.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
   // Persist send ownership before the first HTTP await. Another tab receiving
   // a newer tentative hint must not retire an already-sent/ambiguous row.
   const sending416 = readDurableLikeOutbox416(uid);
   if (!sending416) { clearFlushTimer(uid); return; }
   for (const row of batchEntries) {
     if (sending416[row.trackId]?.operationId === row.operationId) {
-      sending416[row.trackId] = { ...sending416[row.trackId], canonicalInFlight416: true };
+      sending416[row.trackId] = markExploreLikeSendStart431(sending416[row.trackId], Date.now());
     }
   }
   persistLikeOutbox(uid, sending416);
@@ -2080,6 +2138,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
         const current = latest[pending.trackId];
         if (current?.updatedAt === pending.updatedAt) {
           current.retryCount = Math.min(8, current.retryCount + 1);
+          current.attemptAt416 = Date.now();
           latest[pending.trackId] = current;
         } else if (current && current.updatedAt > pending.updatedAt) {
           // The first request MAY have reached the server before the network
@@ -2104,7 +2163,9 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     }
   })().finally(() => {
     inflightByUid.delete(uid);
-    if (succeeded && getPendingExploreLikeMutationCount(uid) > 0) schedulePendingFlush(user);
+    // 431: after a failure this arms at most one replay timer (only rows that
+    // still hold their single replay); consumed rows stay parked.
+    if (getPendingExploreLikeMutationCount(uid) > 0) schedulePendingFlush(user);
   });
 
   inflightByUid.set(uid, task);
@@ -2120,7 +2181,7 @@ flushPendingLikes = async (user: User): Promise<void> => {
     const rows = readDurableLikeOutbox416(user.uid);
     if (!rows) { clearFlushTimer(user.uid); return; }
     const eligible = Object.values(rows).filter(row => isLikeSendEligible416(user.uid, row));
-    if (eligible.some(row => row.updatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120 > Date.now())) {
+    if (eligible.some(row => exploreLikeSendDueAt431(row) > Date.now())) {
       schedulePendingFlush(user);
       return;
     }

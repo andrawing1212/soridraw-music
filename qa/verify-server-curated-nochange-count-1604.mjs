@@ -34,12 +34,15 @@ function makeStorage(){
 
 function makeR2(){
  const objects=new Map();let version=0;
- const stats={gets:0,puts:0,failNextCuratedPut:false,keys:[]};
+ const stats={gets:0,puts:0,failNextCuratedPut:false,keys:[],throwOnce:new Map()};
+ const maybeThrow=(op,key)=>{const k=op+' '+key;for(const [needle,err] of stats.throwOnce)
+  if(k.includes(needle)){stats.throwOnce.delete(needle);throw err}};
  const wrap=(key,o)=>({etag:o.etag,customMetadata:o.customMetadata,
   async text(){return o.body}});
  return {objects,stats,
-  async get(key){stats.gets++;stats.keys.push('GET '+key);const o=objects.get(key);return o?wrap(key,o):null},
+  async get(key){maybeThrow('GET',key);stats.gets++;stats.keys.push('GET '+key);const o=objects.get(key);return o?wrap(key,o):null},
   async put(key,body,opts={}){
+   maybeThrow('PUT',key);
    stats.puts++;stats.keys.push('PUT '+key);
    const cur=objects.get(key);
    if(opts.onlyIf?.etagMatches!==undefined&&(!cur||cur.etag!==opts.onlyIf.etagMatches))return null;
@@ -228,6 +231,32 @@ console.log('PASS S3 flags OFF/partial: zero R2 requests, behaviour unchanged');
  assert.equal(ctx.r2.stats.keys.filter(k=>k==='PUT '+CURATED_KEY).length,0);
  console.log('PASS S7 corrupt curated object is not overwritten and does not block the window');
 }
+// ---- S7b: transient R2 errors on the curated GET/PUT must retry, not be swallowed
+for(const [needle,label] of [['GET '+CURATED_KEY,'get'],['PUT '+CURATED_KEY,'put']]){
+ const tracks={A:{owner:'u1',pub:true,stats:2,likes:2}};
+ const ctx=await run({tracks,curatedCounts:{A:0},trackIds:['A'],
+  mutateR2:r=>r.stats.throwOnce.set(needle,Error('R2 transient '+label))});
+ await assert.rejects(ctx.call(),new RegExp('R2 transient '+label));
+ assert.ok(await ctx.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),'window kept for retry after transient R2 '+label);
+ assert.equal(curatedCount(ctx.r2,'A').likeCount,0);
+ const out=await ctx.call();
+ assert.equal(out.status,'NO_CHANGE');assert.equal(out.curatedCount466,'PATCHED');
+ assert.equal(curatedCount(ctx.r2,'A').likeCount,2);
+ assert.equal(await ctx.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),undefined);
+}
+console.log('PASS S7b transient R2 get/put errors keep the window and are repaired on retry');
+// ---- S7c: valid JSON but broken shape/identity (*_HOLD) is swallowed, never overwritten
+{
+ const tracks={A:{owner:'u1',pub:true,stats:2,likes:2}};
+ const ctx=await run({tracks,curatedCounts:{A:0},trackIds:['A']});
+ const bad=ctx.r2.json(CURATED_KEY);bad.payload.data.items[0].track.ownerUid='someone-else';
+ ctx.r2.seed(CURATED_KEY,bad);
+ const out=await ctx.call();
+ assert.equal(out.status,'NO_CHANGE');assert.equal(out.cleared,true);assert.equal(out.curatedCount466,'DEFERRED');
+ assert.match(out.curatedReason466,/_HOLD$/);
+ assert.equal(ctx.r2.stats.keys.filter(k=>k==='PUT '+CURATED_KEY).length,0);
+ console.log('PASS S7c identity/shape HOLD is swallowed without a write');
+}
 // ---- S8: cold curated object (never created) → no create, no write
 {
  const tracks={A:{owner:'u1',pub:true,stats:2,likes:2}};
@@ -248,5 +277,33 @@ console.log('PASS S3 flags OFF/partial: zero R2 requests, behaviour unchanged');
  assert.equal(curatedCount(ctx.r2,'A').likeCount,2);
  assert.equal(ctx.r2.json('internal/explore/shared-track-card-v115/A.json').card.likeCount,2);
  console.log('PASS S9 normal changed window unchanged: D1 plan1/apply1/canonical1, callback, curated patched');
+}
+// ---- S10: checkpoint retry still repairs the settled-but-stale track
+{
+ const tracks={A:{owner:'u1',pub:true,stats:1,likes:2},B:{owner:'u2',pub:true,stats:3,likes:3}};
+ const ctx=await run({tracks,curatedCounts:{A:1,B:0},trackIds:['A','B'],
+  // projection fails after track_stats was applied and the checkpoint saved
+  mutateR2:r=>r.stats.throwOnce.set('shared-track-card-v115/A.json',Error('R2 transient card'))});
+ await assert.rejects(ctx.call(),/R2 transient card/);
+ const cp=await ctx.storage.get('stage416/public/release');
+ assert.deepEqual(cp.curatedSettled466,[{trackId:'B',ownerUid:'u2',likeCount:3}],'compact settled states persisted with the checkpoint');
+ assert.equal(ctx.d1.tracks.A.stats,2);assert.equal(curatedCount(ctx.r2,'B').likeCount,0);
+ const out=await ctx.call();
+ assert.equal(out.status,'RELEASED');assert.equal(out.d1Writes,0,'retry re-applies nothing in D1');
+ assert.equal(curatedCount(ctx.r2,'A').likeCount,2);
+ assert.equal(curatedCount(ctx.r2,'B').likeCount,3,'settled stale track repaired on checkpoint retry');
+ assert.equal(ctx.d1.q.plan,1,'retry does not re-plan');
+ assert.equal(await ctx.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),undefined);
+ console.log('PASS S10 checkpoint retry repairs settled tracks too (no re-plan, no extra D1 read)');
+}
+// ---- S11: nothing curated-related persisted when flags are OFF (checkpoint shape unchanged)
+{
+ const tracks={A:{owner:'u1',pub:true,stats:1,likes:2},B:{owner:'u2',pub:true,stats:3,likes:3}};
+ const ctx=await run({tracks,curatedCounts:{A:1,B:0},trackIds:['A','B'],env:{},
+  mutateR2:r=>r.stats.throwOnce.set('shared-track-card-v115/A.json',Error('R2 transient card'))});
+ await assert.rejects(ctx.call(),/R2 transient card/);
+ const cp=await ctx.storage.get('stage416/public/release');
+ assert.equal('curatedSettled466' in cp,false);
+ console.log('PASS S11 flags OFF: checkpoint shape unchanged');
 }
 console.log('ALL PASS');

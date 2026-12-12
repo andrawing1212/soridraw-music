@@ -12,8 +12,29 @@ import {
  planPublicLikeCountsFromMembership448,applyPublicLikeCountPlan448,
 } from './public-like-canonical-settle-448.mjs';
 import {
- prepareCuratedLikeCount466,applyCuratedLikeCount466,CURATED_LIKE_CAS_RETRY466,
+ prepareCuratedLikeCount466,applyCuratedLikeCount466,isCuratedDerivedHold466,
 } from './curated-like-count-466.mjs';
+
+// Settled (no track_stats write) public tracks that are members of the curated
+// snapshot, persisted with the checkpoint so a retry after a post-apply failure
+// still corrects them. Bounded by the curated MAX 40 members.
+const CURATED_SETTLED_MAX_448=40;
+const readCheckpointCuratedSettled448=(checkpoint)=>{
+ const out=new Map(),rows=checkpoint?.curatedSettled466;
+ if(!Array.isArray(rows)||rows.length>CURATED_SETTLED_MAX_448)return out;
+ for(const row of rows){
+   const trackId=String(row?.trackId||'').trim(),ownerUid=String(row?.ownerUid||'').trim();
+   if(trackId&&ownerUid&&Number.isSafeInteger(row?.likeCount)&&row.likeCount>=0)
+     out.set(trackId,{trackId,ownerUid,likeCount:row.likeCount});
+ }
+ return out;
+};
+const compactCuratedSettled448=(prepared,settled)=>{
+ if(prepared?.status!=='READY'||!(settled instanceof Map))return [];
+ return [...settled.values()].filter(row=>prepared.matched.has(row.trackId))
+   .slice(0,CURATED_SETTLED_MAX_448)
+   .map(({trackId,ownerUid,likeCount})=>({trackId,ownerUid,likeCount}));
+};
 
 const CHECKPOINT_KIND_448='common-public-like-plan-448';
 
@@ -63,6 +84,7 @@ export async function releaseDueCommonPublicLikeWindow448({
    if(checkpoint.kind!==CHECKPOINT_KIND_448)
      throw Error('448_PUBLIC_CHECKPOINT_KIND_INVALID');
    planRows=readCheckpointRows448(checkpoint);
+   curatedSettled466=readCheckpointCuratedSettled448(checkpoint);
    planRequested=Number(checkpoint.requestedTrackCount||planRows.length);
    if(checkpoint.published===true){
      const cleared=await clearPublicLikeReleaseStorage416(
@@ -97,11 +119,12 @@ export async function releaseDueCommonPublicLikeWindow448({
        if(curatedPrepareError466)throw curatedPrepareError466;
        curatedCount466=await applyCuratedLikeCount466(curatedPrepared466,curatedSettled466,nowMs);
      }catch(error){
-       // A lost CAS means another writer changed the object after our read:
-       // retry the whole window (fresh read + fresh plan) like any projection
-       // failure. Derived-data defects (shape/binding) must not wedge the window
-       // release of tracks that otherwise need no work.
-       if(String(error?.message||'')===CURATED_LIKE_CAS_RETRY466)throw error;
+       // Retryable failures (lost CAS, transient R2 get/put error, unconfirmed
+       // PUT) keep the window so the whole plan+read is retried, exactly like a
+       // projection failure. Only deterministic derived-data defects (*_HOLD:
+       // shape/binding/identity) are swallowed so a corrupt derived object cannot
+       // wedge a window whose tracks otherwise need no work.
+       if(!isCuratedDerivedHold466(error))throw error;
        curatedCount466={status:'DEFERRED',reads:curatedPrepared466?Number(curatedPrepared466.reads||0):1,writes:0,
          reason:String(error?.message||error).slice(0,120)};
      }
@@ -127,6 +150,8 @@ export async function releaseDueCommonPublicLikeWindow448({
      receiptStatus:'PENDING',
      ...(syncCatalog?{catalogRequired103:true}:{}),
      claim:{rows:planRows},
+     ...(compactCuratedSettled448(curatedPrepared466,curatedSettled466).length
+       ?{curatedSettled466:compactCuratedSettled448(curatedPrepared466,curatedSettled466)}:{}),
    };
    // MUST precede the track_stats write. If DO storage fails here, the old
    // public count is untouched and the whole due window can retry safely.
@@ -154,8 +179,8 @@ export async function releaseDueCommonPublicLikeWindow448({
  const changedIds=planRows.map((row)=>row.trackId);
  const projection=await materializePublicLikeProjection416({
    db,r2,trackIds:changedIds,includeCatalogVersion:Boolean(syncCatalog),
-   curatedEnv466,
-   ...(curatedPrepared466?{curatedPrepared466,curatedSettledStates466:curatedSettled466}:{}),
+   curatedEnv466,curatedSettledStates466:curatedSettled466,
+   ...(curatedPrepared466?{curatedPrepared466}:{}),
  });
  if(syncCatalog){
    // Keep at most six outgoing DO requests in flight. Only checkpoint rows

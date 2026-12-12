@@ -5,12 +5,23 @@
 // Provenance: ported from qa/server-curated-like-count-466.mjs @7b610e933.
 // The deployed bytes are NOT re-verified here; this is source + isolated tests.
 //
+// Concurrency boundary (explicit limit): the only fence is the curated object's
+// own R2 ETag (read before the canonical SELECT, conditional PUT). It protects
+// against another writer that CHANGED that object. It does NOT fence a D1-only
+// track_stats change that leaves the object's ETag untouched (another environment
+// or legacy writer settling between our SELECT and PUT); that case is converged
+// only by the next 448 window of the track (its plan sees published!=membership)
+// and is not proven closed here. No extra D1 re-read is added (cost rule).
 // Rules kept from the original: OFF unless both 466 flags are "1"; the existing
 // shared curated object is read BEFORE the canonical public SELECT; the write is
 // a single conditional PUT on that object's ETag; no blind retry with a stale
 // canonical map; membership/order/visibility stay the curated writer's job.
 export const CURATED_LIKE_KEY466='internal/explore/shared-curated-v466/soridraw-40.json';
 export const CURATED_LIKE_CAS_RETRY466='466_LIKE_CAS_RETRY';
+// Deterministic derived-data defects (shape/binding/identity). Anything else
+// (transient R2 get/put errors, lost CAS, unconfirmed PUT) is retryable and must
+// NOT be swallowed by a caller that would otherwise clear its retry window.
+export const isCuratedDerivedHold466=error=>/^466_LIKE_[A-Z_]+_HOLD$/.test(String(error?.message||''));
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const id=x=>typeof x==='string'&&x.length>0&&x.length<=512;
 const count=x=>Number.isSafeInteger(x)&&x>=0;

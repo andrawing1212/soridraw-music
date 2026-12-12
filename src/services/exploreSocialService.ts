@@ -7,6 +7,7 @@ import { primeExploreFollowRevision722, requestOrderedExploreFollow354 } from '.
 import { shouldHoldOwnFollowingPage682 } from './exploreFollowingPopupConsistency682';
 import { readPendingExploreFollowIntents380 } from './exploreFollowBatchService380';
 import {
+  clearExplorePersonalSocialSnapshot,
   getExplorePersonalSocialSnapshot,
   patchExplorePersonalSocialFollow,
 } from './exploreSocialSnapshotService';
@@ -467,6 +468,30 @@ export const patchExploreFollowLocalState377 = (
   if (options.deferTargetFollowers !== true) {
     invalidateExploreProfileConnections377(target, 'followers');
   }
+};
+
+// FOLLOW_MISSED_SIGNAL_RESYNC_20261212: this device never observed a newer
+// same-account follow change (Explore was closed / the RTDB marker is older than
+// its 10-minute live window). The persisted follow membership, personal social
+// snapshot and the two affected connection pages have no expiry, so they would
+// stay wrong forever. Drop ONLY those follow caches; the next real use reloads
+// them through the existing cold-miss path (no new request is made here, no
+// polling, no D1/R2 write). A local pending click always outranks this repair.
+export const resyncExploreFollowCachesAfterMissedSignal = (
+  viewerUid: string,
+  targetUid: string,
+): boolean => {
+  const viewer = String(viewerUid || '').trim();
+  const target = String(targetUid || '').trim();
+  if (!viewer || !target) return false;
+  if (readPendingExploreFollowIntents380(viewer).length > 0) return false;
+  // Fence any membership/GET load already in flight from re-writing old data.
+  followLocalGeneration681.set(viewer, followGeneration681(viewer) + 1);
+  clearExplorePersonalSocialSnapshot(viewer);
+  removeSoridrawPersistentCache(EXPLORE_FOLLOW_CACHE_KEY, viewer);
+  invalidateExploreProfileConnections377(viewer, 'following');
+  invalidateExploreProfileConnections377(target, 'followers');
+  return true;
 };
 
 type ExploreFollowCacheData = {

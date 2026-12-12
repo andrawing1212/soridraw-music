@@ -3,6 +3,10 @@
 // exploreFollowSyncService / exploreSocialService)를 그대로 transpile 해 하나의 가짜 브라우저
 // (공유 localStorage·가짜 시계/타이머·Web Lock·오프라인 토글)와 like-d1only-171 계약을 흉내 낸
 // 가짜 서버 위에서 실행한다. 공유 TEST/운영 데이터, 실제 Firebase/Worker 호출 없음.
+// 주의(정정): 가짜 서버는 like-d1only-171 "단건" 계약(duplicate=W0, revision-conflict)을 모델링한다.
+// 실제 클라이언트가 호출하는 /v1/me/likes/batch 는 069 큐 접수(legacy-queued)라 operationId 중복·순서 방어가
+// 없다(scripts/verify-like-queue-replay-semantics.mjs, PR #1891). 따라서 이 테스트의 서버 효과 단언
+// (duplicate W0 등)은 171 모델 기준이며, 검증 대상은 클라이언트 동작(타이머·오프라인·재무장·Web Lock·마지막 클릭)이다.
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';

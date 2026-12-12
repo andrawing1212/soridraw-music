@@ -129,10 +129,20 @@ export function patchCuratedLikeCount466(bytes,{environment='preview',allowUnpin
   'async function materializePublicLikeProjection416({ curatedEnv466, curatedPrepared466, curatedSettledStates466,','466_LIKE_PROJECTION_SIGNATURE_HOLD');
  j=once(j,/const\s+canonical\s*=\s*await\s+readCanonicalPublicLikeStates416\s*\(/,
   `const curatedSettledP466 = curatedSettledStates466 instanceof Map ? curatedSettledStates466 : new Map();
-  const curatedPreparedP466 = curatedPrepared466 || await serverCuratedLike466.prepareCuratedLikeCount466({
-    env: curatedEnv466,
-    trackIds: [...new Set([...(Array.isArray(trackIds) ? trackIds : []), ...curatedSettledP466.keys()])],
-  });
+  // Checkpoint-resume enters here without a release-time prepare; a deterministic curated HOLD
+  // must downgrade to DEFERRED exactly like the first attempt. Retryable errors still propagate.
+  let curatedPreparedP466 = curatedPrepared466 || null;
+  if (!curatedPreparedP466) {
+    try {
+      curatedPreparedP466 = await serverCuratedLike466.prepareCuratedLikeCount466({
+        env: curatedEnv466,
+        trackIds: [...new Set([...(Array.isArray(trackIds) ? trackIds : []), ...curatedSettledP466.keys()])],
+      });
+    } catch (error) {
+      if (!serverCuratedLike466.isCuratedDerivedHold466(error)) throw error;
+      curatedPreparedP466 = { status: "DEFERRED", reads: 1, writes: 0, reason: String(error?.message || error).slice(0, 120) };
+    }
+  }
   const canonical = await readCanonicalPublicLikeStates416(`,'466_LIKE_PROJECTION_CANONICAL_HOLD');
  j=once(j,/const\s+releaseRows\s*=\s*/,
   `let curatedResult466;

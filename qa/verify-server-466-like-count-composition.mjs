@@ -360,6 +360,24 @@ for(const needle of ['GET '+CURATED_KEY,'PUT '+CURATED_KEY]){
  assert.equal(await ctx.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),undefined);
 }
 console.log(label+' PASS S12b transient curated GET/PUT errors on a changed window still retry and finish');
+// ---- S12c: checkpoint RESUME with a deterministic curated HOLD must still release (projection prepares itself)
+for(const [name,raw] of [['corrupt JSON','{not json'],['bad shape',JSON.stringify({schemaVersion:1})]]){
+ const ctx=await run({tracks:{A:{owner:'u1',pub:true,stats:1,likes:2}},curatedCounts:{A:1},trackIds:['A'],rawCurated:raw,
+  mutateR2:r=>r.stats.throwOnce.set('shared-track-card-v115/A.json',Error('R2 transient card'))});
+ await assert.rejects(ctx.call(),/R2 transient card/);
+ assert.ok(await ctx.storage.get('stage416/public/release'),'checkpoint saved before the transient failure');
+ assert.equal(ctx.d1.tracks.A.stats,2,'track_stats applied on the first attempt');
+ const out=await ctx.call();
+ assert.equal(out.status,'RELEASED',name+' '+JSON.stringify(out));
+ assert.equal(out.d1Writes,0,'resume re-applies nothing in D1');
+ assert.equal(ctx.d1.q.plan,1,'resume does not re-plan');
+ assert.equal(ctx.sent.length,1,'release callback sent on resume');
+ assert.equal(ctx.r2.json('internal/explore/shared-track-card-v115/A.json').card.likeCount,2);
+ assert.equal(ctx.r2.stats.keys.filter(k=>k==='PUT '+CURATED_KEY).length,0,'curated never overwritten');
+ assert.equal(await ctx.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),undefined);
+ assert.equal(await ctx.storage.get('stage416/public/release'),undefined,'checkpoint cleared');
+}
+console.log(label+' PASS S12c checkpoint resume + corrupt/bad-shape curated: retry RELEASED (HOLD downgraded in projection prepare)');
 // ---- S8: cold curated object (never created) → no create, no write
 {
  const tracks={A:{owner:'u1',pub:true,stats:2,likes:2}};

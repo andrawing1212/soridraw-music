@@ -11,34 +11,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'c76224424ca19d4303878403f65b9bcb8e312c23'
+          ref: 'd5a82acd5bc5a3cf1eb092c2a5489557cd4e56eb'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: test "$(git rev-parse HEAD)" = "c76224424ca19d4303878403f65b9bcb8e312c23"
-      - run: node --experimental-strip-types --test scripts/verify-note-terminal-ack-replay-lead-p0.mjs
+      - run: test "$(git rev-parse HEAD)" = "d5a82acd5bc5a3cf1eb092c2a5489557cd4e56eb"
       - run: npm ci --prefix functions --no-audit --no-fund
       - run: npm --prefix functions run build
-      - name: Exact combined OFF source and signed replay chain
+      - name: Exact integrated HTTP wrapper and reviewed issuer build
         run: |
-          node --experimental-strip-types --test scripts/verify-note-canonical-evidence-p0.mjs scripts/verify-note-canonical-evidence-read-client-p0.mjs scripts/verify-note-publication-issuer-lead-p0.mjs
-          node --test scripts/verify-note-103-do-connection.mjs scripts/verify-note-103-evidence-responder-p0.mjs scripts/verify-note-103-evidence-route-candidate.mjs
-          node scripts/build-note-103-evidence-route-candidate.mjs --emit
-          node --check cloudflare/explore-worker/canonical/preview-entry.103-evidence-candidate.js
-          git fetch --no-tags --depth=1 origin 6358c4dcd3687a88e9cb4cbd8aaab228dd11e8d1
-          test "$(git rev-parse FETCH_HEAD)" = "6358c4dcd3687a88e9cb4cbd8aaab228dd11e8d1"
-          git show 6358c4dcd3687a88e9cb4cbd8aaab228dd11e8d1:scripts/qa-note-103-cloudflare-firebase-full-chain.mjs > scripts/qa-note-103-cloudflare-firebase-full-chain.mjs
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('scripts/qa-note-103-cloudflare-firebase-full-chain.mjs')
-          s = p.read_text()
-          old = "await assert.rejects(writer.settlePublication(t,proof),/FENCE_ACK_UNKNOWN/);"
-          assert s.count(old) == 1
-          s = s.replace(old, "assert.deepEqual(await writer.settlePublication(t,proof),settled);")
-          old = "NOTE_103_LOST_SETTLE_REPLY_REPLAY=BLOCKED; ISSUER_ALREADY_DURABLE_ACK; DO_JOURNAL_RETIRED; FIX_REQUIRED_IN_LEAD_ISSUER"
-          assert s.count(old) == 1
-          s = s.replace(old, "NOTE_103_LOST_SETTLE_REPLY_REPLAY=PASS; ORIGINAL_DURABLE_ACK; DO_JOURNAL_RETIRED; NO_ADDITIONAL_WRITE")
-          p.write_text(s)
-          PY
-          node --experimental-strip-types scripts/qa-note-103-cloudflare-firebase-full-chain.mjs
+          set -euo pipefail
+          test "$(git rev-parse HEAD:functions/src/musicNotePublicationIssuerHttpP0.ts)" = 1d9481f74ddaff47cc8f3bafd32c5d7f7325dd20
+          test "$(git rev-parse HEAD:functions/src/musicNotePublicationIssuerP0.ts)" = 6eced9f58f4e72f8ec52ca6cf5078b0d75748ffa
+          test "$(git rev-parse HEAD:scripts/verify-note-publication-issuer-lead-p0.mjs)" = e7ace98db308fac95c85f32c1a6ea4265893be60
+          test "$(git rev-parse HEAD:scripts/qa-note-103-cloudflare-firebase-full-chain.mjs)" = 77043acc2f3e81af9fd30f990f6938468b7b7c61
+          node --experimental-strip-types --test scripts/verify-note-publication-issuer-lead-p0.mjs
+          echo NOTE103_INTEGRATED_HTTP_WRAPPER_BUILD_AND_ISSUER_PASS

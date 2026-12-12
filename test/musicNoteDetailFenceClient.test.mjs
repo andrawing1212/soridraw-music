@@ -130,3 +130,12 @@ test('endpoint must be a plain https URL', () => {
   for (const endpoint of ['http://x.example.invalid/', 'https://u:p@x.example.invalid/', 'https://x.example.invalid/?a=1', 'https://x.example.invalid/#h', 'not a url'])
     assert.throws(() => transportFor(async () => response(200, {}), { endpoint }), /./, endpoint);
 });
+
+test('a response whose body stalls after the headers times out as an unknown outcome', async () => {
+  const stalled = transportFor(async () => ({ status: 200, ok: true, json: () => new Promise(() => {}) }), { timeoutMs: 1000 });
+  const started = Date.now();
+  const error = await fence.savePrivateMusicNoteFence(user, 'song', 'fp', { lyrics: {} }, attempt, stalled).catch((e) => e);
+  assert.match(error.message, /ack-unknown/);
+  assert.equal(fence.isMusicNoteFenceDefiniteRejection(error), false);
+  assert.ok(Date.now() - started < 5000);
+});

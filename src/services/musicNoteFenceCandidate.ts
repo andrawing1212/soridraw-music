@@ -57,13 +57,20 @@ export function createMusicNoteFenceHttpTransport(options:MusicNoteFenceHttpOpti
     if(!token||options.currentUid()!==user.uid)throw definiteRejection('music-note-fence-auth-required','FENCE_AUTH_REQUIRED');
     const controller=typeof AbortController==='undefined'?null:new AbortController();
     const timer=controller?setTimeout(()=>controller.abort(),timeoutMs):null;
-    let response;
+    // The timer covers headers AND the body read, so a stalled body cannot hold
+    // the UID/song lock forever. An abort here is an unknown outcome (never replayed).
+    let response:any,payload:any;
     try{
-      response=await options.fetchImpl(href,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',cache:'no-store',credentials:'omit',...(controller?{signal:controller.signal}:{})});
+      const stalled=new Promise<never>((_,reject)=>{controller?.signal.addEventListener('abort',()=>reject(Error('timeout')));});
+      stalled.catch(()=>{});
+      const read=(async()=>{
+        response=await options.fetchImpl(href,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',cache:'no-store',credentials:'omit',...(controller?{signal:controller.signal}:{})});
+        try{payload=await response.json();}catch{payload=undefined;}
+      })();
+      read.catch(()=>{});
+      await Promise.race([read,stalled]);
     }catch{throw ackUnknown();}
     finally{if(timer)clearTimeout(timer);}
-    let payload:any;
-    try{payload=await response.json();}catch{payload=undefined;}
     if(!response.ok){
       const code=payload&&typeof payload.code==='string'?payload.code:'';
       if((response.status===409||response.status===401)&&payload?.ok===false&&Object.prototype.hasOwnProperty.call(definiteRejectionMessages,code))

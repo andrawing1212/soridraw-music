@@ -11,6 +11,9 @@ import {sendPublicLikeRelease416}
 import {
  planPublicLikeCountsFromMembership448,applyPublicLikeCountPlan448,
 } from './public-like-canonical-settle-448.mjs';
+import {
+ prepareCuratedLikeCount466,applyCuratedLikeCount466,CURATED_LIKE_CAS_RETRY466,
+} from './curated-like-count-466.mjs';
 
 const CHECKPOINT_KIND_448='common-public-like-plan-448';
 
@@ -28,8 +31,19 @@ const readCheckpointRows448=(checkpoint)=>{
 // only tracks whose published count really changes are projected/notified.
 // A DO checkpoint is persisted before track_stats is changed so retries never
 // lose the exact release set after a D1 success + later R2/HTTP failure.
+//
+// curatedEnv466 (optional, OFF unless both 466 flags are "1"): the derived curated
+// snapshot carries a copy of each track's likeCount. It is corrected for EVERY
+// public requested track of the window, including tracks whose published count
+// already equals membership (net-zero / already settled). Previously those windows
+// returned NO_CHANGE without ever touching the derived curated count, so a stale
+// curated count (e.g. 0 while canonical is 2) was never repaired until the next
+// real count change. Cost: +1 R2 GET per fresh window when the flags are on, the
+// object is read BEFORE the plan SELECT; D1 reads/writes +0; one conditional PUT
+// only when a count actually differs.
 export async function releaseDueCommonPublicLikeWindow448({
  db,r2,storage,releaseEndpoint,releaseSecret,nowMs=Date.now(),http=fetch,syncCatalog,
+ curatedEnv466,
 }={}){
  if(!db||!r2||!storage||!Number.isSafeInteger(nowMs)||nowMs<=0)
    throw Error('448_PUBLIC_RELEASE_INPUT_INVALID');
@@ -43,6 +57,7 @@ export async function releaseDueCommonPublicLikeWindow448({
  const originalIds=Array.isArray(state.trackIds)?state.trackIds:[];
  let checkpoint=state.checkpoint||null;
  let planRows=[],planReads=0,planRequested=0;
+ let curatedPrepared466=null,curatedPrepareError466=null,curatedSettled466=new Map();
 
  if(checkpoint){
    if(checkpoint.kind!==CHECKPOINT_KIND_448)
@@ -62,20 +77,46 @@ export async function releaseDueCommonPublicLikeWindow448({
    }
  }else{
    if(!originalIds.length)throw Error('448_PUBLIC_RELEASE_NO_TRACKS');
+   // Read the shared curated object BEFORE the canonical plan SELECT so its ETag
+   // fences any writer that changed it in between (existing 466 ordering).
+   try{
+     curatedPrepared466=await prepareCuratedLikeCount466({env:curatedEnv466,trackIds:originalIds});
+   }catch(error){
+     // Keep the existing contract for windows that really change counts (the
+     // same defect used to throw from the projection and retry). A window that
+     // needs no work must not be wedged by a derived-data defect.
+     curatedPrepareError466=error;
+   }
    const planned=await planPublicLikeCountsFromMembership448(db,originalIds);
    planReads=Number(planned.d1ReadQueries||0);
    planRequested=Number(planned.requestedTracks||originalIds.length);
+   curatedSettled466=planned.settledPublicStates instanceof Map?planned.settledPublicStates:new Map();
    if(!planned.changedRows.length){
+     let curatedCount466={status:'OFF',reads:0,writes:0};
+     try{
+       if(curatedPrepareError466)throw curatedPrepareError466;
+       curatedCount466=await applyCuratedLikeCount466(curatedPrepared466,curatedSettled466,nowMs);
+     }catch(error){
+       // A lost CAS means another writer changed the object after our read:
+       // retry the whole window (fresh read + fresh plan) like any projection
+       // failure. Derived-data defects (shape/binding) must not wedge the window
+       // release of tracks that otherwise need no work.
+       if(String(error?.message||'')===CURATED_LIKE_CAS_RETRY466)throw error;
+       curatedCount466={status:'DEFERRED',reads:curatedPrepared466?Number(curatedPrepared466.reads||0):1,writes:0,
+         reason:String(error?.message||error).slice(0,120)};
+     }
      const cleared=await clearPublicLikeReleaseStorage416(
        storage,state,nowMs,{alignSuccessorToPriorDeadline:true});
      return {
        status:'NO_CHANGE',cleared:cleared.cleared===true,windowId,
        trackCount:planRequested,publicTrackCount:0,
        receiptStatus:'NO_PUBLIC_CHANGE',
-       canonicalChangedTracks448:0,
-       d1ReadQueries:planReads,d1Writes:0,r2Reads:0,r2Writes:0,
+       canonicalChangedTracks448:0,curatedCount466:curatedCount466.status,curatedReason466:curatedCount466.reason,
+       d1ReadQueries:planReads,d1Writes:0,
+       r2Reads:Number(curatedCount466.reads||0),r2Writes:Number(curatedCount466.writes||0),
      };
    }
+   if(curatedPrepareError466)throw curatedPrepareError466;
    planRows=planned.changedRows.map((row)=>({
      trackId:String(row.trackId),targetLikeCount:Number(row.targetLikeCount),
      ...(syncCatalog?{publishedLikeCount:row.publishedLikeCount}:{}),
@@ -113,6 +154,8 @@ export async function releaseDueCommonPublicLikeWindow448({
  const changedIds=planRows.map((row)=>row.trackId);
  const projection=await materializePublicLikeProjection416({
    db,r2,trackIds:changedIds,includeCatalogVersion:Boolean(syncCatalog),
+   curatedEnv466,
+   ...(curatedPrepared466?{curatedPrepared466,curatedSettledStates466:curatedSettled466}:{}),
  });
  if(syncCatalog){
    // Keep at most six outgoing DO requests in flight. Only checkpoint rows

@@ -1,6 +1,7 @@
 // Stage416 public projection materializer.
 // Source-only / HARD OFF until independent audit and coordinated PREVIEW release.
 // Reads only exact changed IDs plus one bounded popular top-41 rank. D1 writes 0.
+import {prepareCuratedLikeCount466,applyCuratedLikeCount466} from './curated-like-count-466.mjs';
 export const PUBLIC_PROJECTION_CHUNK_416=50;
 export const PUBLIC_FEED_LIMIT_416=40;
 
@@ -207,19 +208,31 @@ export async function rebuildPopularPublicFeed416(db,r2,states){
  return {changed:true,reads:extraReads,writes:1,rankReadQueries:1};
 }
 
-export async function materializePublicLikeProjection416({db,r2,trackIds,includeCatalogVersion=false}){
+// curatedEnv466: Worker env (flags/PROFILE_MEDIA); OFF unless both 466 flags are 1.
+// curatedPrepared466: curated object already read BEFORE the canonical plan SELECT
+//   (release path); otherwise it is read here, before the canonical SELECT.
+// curatedSettledStates466: canonical states of tracks that needed no track_stats
+//   write; used ONLY to correct stale curated counts, never to touch cards/feeds.
+export async function materializePublicLikeProjection416({db,r2,trackIds,includeCatalogVersion=false,
+ curatedEnv466,curatedPrepared466,curatedSettledStates466}){
  if(!r2?.get||!r2?.put)throw Error('416_PUBLIC_PROJECTION_R2_UNAVAILABLE');
+ const settled=curatedSettledStates466 instanceof Map?curatedSettledStates466:new Map();
+ const curatedPrepared=curatedPrepared466||await prepareCuratedLikeCount466(
+   {env:curatedEnv466,trackIds:[...new Set([...cleanIds(trackIds),...settled.keys()])]});
  const canonical=await readCanonicalPublicLikeStates416(db,trackIds,includeCatalogVersion);
  const cards=await patchExactPublicCards416(r2,canonical.states);
  const profiles=await patchExactPublicProfiles416(r2,canonical.states);
  const latest=await patchLatestPublicFeed416(r2,canonical.states);
  const popular=await rebuildPopularPublicFeed416(db,r2,canonical.states);
+ const curatedStates=new Map([...settled,...canonical.states]);
+ const curated=await applyCuratedLikeCount466(curatedPrepared,curatedStates);
  const releaseRows=[...canonical.states.values()]
    .map(({trackId,ownerUid})=>({trackId,ownerUid}))
    .sort((a,b)=>a.trackId.localeCompare(b.trackId));
  return {changedTracks:canonical.states.size,missingIds:canonical.missingIds,releaseRows,
    ...(includeCatalogVersion?{catalogStates:canonical.states}:{}),
    d1ReadQueries:canonical.readQueries+popular.rankReadQueries,d1Writes:0,
-   r2Reads:cards.reads+profiles.reads+latest.reads+popular.reads,
-   r2Writes:cards.writes+profiles.writes+latest.writes+popular.writes};
+   r2Reads:cards.reads+profiles.reads+latest.reads+popular.reads+curated.reads,
+   r2Writes:cards.writes+profiles.writes+latest.writes+popular.writes+curated.writes,
+   curatedCount466:curated.status};
 }

@@ -169,7 +169,7 @@ import {
 } from '../services/exploreCurationService';
 import { formatExploreDisplayTitle } from '../lib/exploreTitleDisplay';
 import {buildPublicationTitlePatch,isPublicationTitleSource,assertPublicationTitleNotSuperseded,type PublicationTitleDraft,type PublicationTitleUpdater} from '../lib/publicationTitleEdit';
-import {readMusicNoteDetailDraft} from '../lib/musicNoteDetailDraft';
+import {inspectMusicNoteDetailDraft} from '../lib/musicNoteGuardedDraft';
 import {patchMusicNoteDetailCache} from '../lib/musicNoteDetailCache';
 import {publishExploreMusicNoteTitleAndOptions428} from '../services/explorePublicationService';
 import '../components/explore/explore.css';
@@ -5532,7 +5532,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       setPublicationSettingsBusy(true);
       let sourceCommitted=false;
       try {
-        if (await readMusicNoteDetailDraft(user.uid,sourceId)) throw new Error('뮤직노트의 임시 수정사항을 먼저 저장해주세요.');
+        const localDraft = await inspectMusicNoteDetailDraft(user.uid, sourceId);
+        if (localDraft.status !== 'ready' || localDraft.draft) throw new Error('뮤직노트의 임시 수정사항을 먼저 저장해주세요.');
         // Only an actual title edit reads the exact source for owner and stale-title protection.
         const snapshot=await getDoc(doc(db,'favorites',sourceId));
         const latest: Record<string, any> | null = snapshot.exists() ? {...snapshot.data(), id:snapshot.id, firestoreId:snapshot.id} : null;

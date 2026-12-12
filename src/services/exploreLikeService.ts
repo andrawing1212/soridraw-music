@@ -16,6 +16,8 @@ import {
 } from './exploreLikeIntent416';
 import {
   classifyExploreLikeSend431,
+  decideExploreLikeReplayGuard431,
+  firstAttemptReferenceAt431,
   exploreLikeSendDueAt431,
   markExploreLikeSendStart431,
   rearmExploreLikeAfterReconnect431,
@@ -124,6 +126,7 @@ type ExploreLikePendingMutation = {
   privatePredecessorUncertain416?: true; // a visible remote hint is not a canonical no-op baseline
   canonicalInFlight416?: true; // persisted before request, protects shared-origin ambiguous send
   attemptAt416?: number; // 431: last send start/failure time; bounds the single replay
+  firstAttemptAt416?: number; // 431: first send start (it may have reached the server); bounds replay validity
   rearmed431?: true; // 431: the one reconnect re-arm was already used
 };
 
@@ -652,9 +655,57 @@ const normalizeLikeSignal127 = (raw: unknown): ExploreLikeSignal127 | null => {
   return { version, previousVersion, results };
 };
 
+// 431: what this device has already observed about OTHER devices' accepted
+// changes, per track (publisher clock = signal.version). It is the only input
+// the stale-replay guard uses besides the existing 416 hints: no new listener,
+// poll or remote request. Pending-row tracks used to be skipped without a trace.
+const EXPLORE_LIKE_REMOTE_EVIDENCE_431 = 'soridraw:explore:like-remote-evidence:431';
+const EXPLORE_LIKE_REMOTE_EVIDENCE_MAX_431 = 100;
+const EXPLORE_LIKE_REMOTE_EVIDENCE_TTL_MS_431 = 60 * 60_000;
+type ExploreLikeRemoteEvidence431 = Record<string, { at: number; liked: boolean; likeCount: number }>;
+const remoteEvidenceWriteFailed431 = new Set<string>();
+const ownPublishedSignalVersions431 = new Set<string>();
+const likeSignalState431 = new Map<string, 'ready' | 'failed'>();
+
+// undefined = unreadable (cannot judge); {} = nothing observed.
+const readRemoteEvidence431 = (uid: string): ExploreLikeRemoteEvidence431 | undefined => {
+  if (typeof window === 'undefined' || remoteEvidenceWriteFailed431.has(uid)) return undefined;
+  try {
+    const raw = window.localStorage.getItem(scopedLikeKey127(EXPLORE_LIKE_REMOTE_EVIDENCE_431, uid));
+    if (raw === null) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const rows: ExploreLikeRemoteEvidence431 = {};
+    for (const [trackId, value] of Object.entries(parsed as Record<string, any>)) {
+      if (!value || !Number.isSafeInteger(value.at) || value.at <= 0 || typeof value.liked !== 'boolean') return undefined;
+      rows[trackId] = { at: value.at, liked: value.liked, likeCount: clampLikeCount(value.likeCount) };
+    }
+    return rows;
+  } catch { return undefined; }
+};
+
+const recordRemoteEvidence431 = (uid: string, signal: ExploreLikeSignal127) => {
+  if (typeof window === 'undefined' || ownPublishedSignalVersions431.has(uid + ':' + signal.version)) return;
+  const current = readRemoteEvidence431(uid);
+  if (!current) return; // unreadable stays unreadable; the guard then parks (fail-safe)
+  const cutoff = Date.now() - EXPLORE_LIKE_REMOTE_EVIDENCE_TTL_MS_431;
+  for (const item of signal.results) {
+    if (!(current[item.trackId]?.at >= signal.version)) {
+      current[item.trackId] = { at: signal.version, liked: item.liked, likeCount: clampLikeCount(item.likeCount) };
+    }
+  }
+  const kept = Object.entries(current).filter(([, value]) => value.at >= cutoff)
+    .sort((a, b) => b[1].at - a[1].at).slice(0, EXPLORE_LIKE_REMOTE_EVIDENCE_MAX_431);
+  try {
+    window.localStorage.setItem(scopedLikeKey127(EXPLORE_LIKE_REMOTE_EVIDENCE_431, uid),
+      JSON.stringify(Object.fromEntries(kept)));
+  } catch { remoteEvidenceWriteFailed431.add(uid); }
+};
+
 const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127, initialRetained420 = false) => {
   const lastSeen = readSeenLikeSignal127(uid);
   if (signal.version <= lastSeen) return;
+  recordRemoteEvidence431(uid, signal);
   // If an initial retained signal arrives after the R2 baseline, its rows
   // could predate that snapshot. Reconcile once rather than accepting it as
   // a newer personal state solely because no local signal version was stored.
@@ -788,6 +839,7 @@ const startLikeSignal127 = (uid: string) => {
   activeLikeSignalUid127 = uid;
   if (!uid) return;
   readSeenLikeSignal127(uid);
+  likeSignalState431.delete(uid);
   let initialRetained420 = true;
   unsubscribeLikeSignal127 = onValue(
     databaseRef(realtimeDb, `userSync/${uid}/exploreLike`),
@@ -810,8 +862,21 @@ const startLikeSignal127 = (uid: string) => {
           markCrossOriginLikeCertified357(uid, signal.version);
         }
       }
+      // 431: the first snapshot (retained last change, or none) has now been
+      // observed. Wake the existing outbox timer once so a replay that had to
+      // wait for this evidence can decide. No listener/poll is added.
+      if (likeSignalState431.get(uid) !== 'ready') {
+        likeSignalState431.set(uid, 'ready');
+        const current431 = auth.currentUser;
+        if (current431?.uid === uid) schedulePendingFlush(current431);
+      }
     },
-    (error) => console.warn('[127] Personal like signal unavailable; local cache preserved:', error),
+    (error) => {
+      console.warn('[127] Personal like signal unavailable; local cache preserved:', error);
+      likeSignalState431.set(uid, 'failed');
+      const current431 = auth.currentUser;
+      if (current431?.uid === uid) schedulePendingFlush(current431);
+    },
   );
 };
 // This listener does not read Firestore/D1 and subscribes once for the signed-in
@@ -1380,6 +1445,9 @@ const publishConfirmedLikeSignal127 = async (uid: string, fresh: ExploreLikeAcce
   const publish = (async () => {
     const previousVersion = Math.max(0, readSeenLikeSignal127(uid));
     const version = Math.max(Date.now(), previousVersion + 1);
+    // 431: this device's own echo is never evidence of another device's change.
+    if (ownPublishedSignalVersions431.size > 200) ownPublishedSignalVersions431.clear();
+    ownPublishedSignalVersions431.add(uid + ':' + version);
     await setRealtimeValue(
       databaseRef(realtimeDb, `userSync/${uid}/exploreLike`),
       {
@@ -1456,6 +1524,8 @@ const normalizePendingMutation = (value: unknown): ExploreLikePendingMutation | 
     ...(row.canonicalInFlight416 === true ? { canonicalInFlight416: true as const } : {}),
     ...(Number.isSafeInteger(row.attemptAt416) && Number(row.attemptAt416) > 0
       ? { attemptAt416: Number(row.attemptAt416) } : {}),
+    ...(Number.isSafeInteger(row.firstAttemptAt416) && Number(row.firstAttemptAt416) > 0
+      ? { firstAttemptAt416: Number(row.firstAttemptAt416) } : {}),
     ...(row.rearmed431 === true ? { rearmed431: true as const } : {}),
   };
 };
@@ -1849,6 +1919,87 @@ const rebaseExploreLikeAfterInFlight127 = (
   };
 };
 
+// 431: stale-replay guard. The batch route has no server-side dedupe, so spending
+// a replay is a plain "latest intent wins" write. Only rows classified 'replay'
+// (a first attempt that failed or died before its ACK) are examined; fresh
+// clicks and the explicit last click are never touched. Evidence comes solely
+// from state this device already holds (observed account signals, 416 hints).
+//   discard: another device made the track newer after our first attempt ->
+//            drop the row and follow that confirmed state;
+//   defer:   the first account-signal snapshot has not arrived yet -> wait
+//            (the existing listener re-arms the timer once);
+//   park:    cannot judge (signal/evidence unreadable) or too old -> keep the
+//            row, never auto-send (existing fail-safe).
+const guardLikeReplayRows431 = (uid: string, rows: ExploreLikePendingMutation[]): ExploreLikePendingMutation[] => {
+  const now = Date.now();
+  if (!rows.some(row => classifyExploreLikeSend431(row, now) === 'replay')) return rows;
+  const evidence = readRemoteEvidence431(uid);
+  const signalState = likeSignalState431.get(uid) ?? 'pending';
+  const sendable: ExploreLikePendingMutation[] = [];
+  const parked: ExploreLikePendingMutation[] = [];
+  const discarded: Array<{ row: ExploreLikePendingMutation; remote: { at: number; liked: boolean; likeCount: number } | null }> = [];
+  for (const row of rows) {
+    if (classifyExploreLikeSend431(row, now) !== 'replay') { sendable.push(row); continue; }
+    const hint = readExploreLikeIntentDetail416(uid, row.trackId);
+    const remote = evidence?.[row.trackId] ?? null;
+    const decision = decideExploreLikeReplayGuard431({
+      now, row, signalState, evidenceReadable: evidence !== undefined, remote,
+      hint: hint ? { operationId: hint.operationId, at: hint.at, status: hint.status } : null,
+    });
+    if (decision === 'send') sendable.push(row);
+    else if (decision === 'park') parked.push(row);
+    else if (decision === 'discard') {
+      discarded.push({ row, remote: remote && remote.at > firstAttemptReferenceAt431(row) ? remote : null });
+    }
+    // 'defer': neither sent nor consumed
+  }
+  if (!parked.length && !discarded.length) return sendable;
+  const latest = readDurableLikeOutbox416(uid);
+  if (!latest) return sendable;
+  const cache = getLikedStateCache(uid);
+  const unresolved = readSnapshotPending127(uid);
+  const uiAfterPersist: ExploreLikeSyncEventDetail[] = [];
+  let cacheChanged = false;
+  let unresolvedChanged = false;
+  for (const row of parked) {
+    const current = latest[row.trackId];
+    if (current?.operationId === row.operationId && current.updatedAt === row.updatedAt) {
+      latest[row.trackId] = { ...current, retryCount: Math.max(current.retryCount, 2) };
+    }
+  }
+  for (const { row, remote } of discarded) {
+    const current = latest[row.trackId];
+    // A newer explicit click replaced this row: it is not a replay any more.
+    if (current?.operationId !== row.operationId || current.updatedAt !== row.updatedAt) continue;
+    delete latest[row.trackId];
+    clearExploreLikeIntent416(uid, row.trackId, row.desiredLiked, row.operationId);
+    void settleExploreLikeIntent416(uid, row.operationId ? [{
+      trackId: row.trackId, operationId: row.operationId, status: 'rejected' as const,
+    }] : []).catch(() => { /* existing confirmed path retained */ });
+    if (remote) {
+      // Follow the other device's confirmed state (what a pending-row track
+      // skipped when its signal arrived).
+      cache.set(row.trackId, remote.liked);
+      cacheChanged = true;
+      patchExploreLikedTrackMembership(uid, row.trackId, remote.liked);
+      if (unresolved[row.trackId] !== remote.liked) { unresolved[row.trackId] = remote.liked; unresolvedChanged = true; }
+      uiAfterPersist.push({ uid, trackId: row.trackId, ownerUid: row.ownerUid, liked: remote.liked,
+        likeCount: remote.likeCount, source: 'remote' });
+    } else {
+      // A newer remote intent hint (not yet canonical): restore the canonical
+      // baseline; the hint overlay/its own confirmed signal paints the result.
+      const baseline = unresolved[row.trackId] ?? row.canonicalBeforeIntent416;
+      if (typeof baseline === 'boolean') cache.set(row.trackId, baseline); else cache.delete(row.trackId);
+      cacheChanged = true;
+    }
+  }
+  persistLikeOutbox(uid, latest);
+  if (cacheChanged) persistLikedStateCache(uid, cache);
+  if (unresolvedChanged) writeSnapshotPending127(uid, unresolved);
+  uiAfterPersist.forEach(dispatchLikeSync);
+  return sendable;
+};
+
 const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   const uid = String(user?.uid || '').trim();
   if (!uid || auth.currentUser?.uid !== uid || inflightByUid.has(uid)) return;
@@ -1876,12 +2027,13 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     }
   }
   if (upgradedLegacyOutbox144) persistLikeOutbox(uid, outbox);
-  const ordered = Object.values(outbox)
+  const orderedCandidates431 = Object.values(outbox)
     // retryCount>0 means the previous response was ambiguous/failed. Do not
     // replay writes automatically from idle timers, rerenders, or navigation.
     .filter(pending => isLikeSendEligible416(uid, pending))
     .sort((a, b) => (a.queuedAt || a.updatedAt) - (b.queuedAt || b.updatedAt))
     .slice(0, EXPLORE_LIKE_BATCH_MAX);
+  const ordered = guardLikeReplayRows431(uid, orderedCandidates431);
 
   if (!ordered.length) return;
 

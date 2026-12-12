@@ -6,6 +6,8 @@ import {
   exploreLikeSendDueAt431,
   markExploreLikeSendStart431,
   rearmExploreLikeAfterReconnect431,
+  decideExploreLikeReplayGuard431,
+  firstAttemptReferenceAt431,
 } from '../src/services/exploreLikeReplayPolicy431';
 
 const T = 1_800_000_000_000;
@@ -62,9 +64,37 @@ assert.equal(rearmExploreLikeAfterReconnect431(rearmedStarted, T + 900_000), nul
 assert.equal(rearmExploreLikeAfterReconnect431(row(), T + 1), null);
 assert.equal(rearmExploreLikeAfterReconnect431(row({ retryCount: 1, canonicalInFlight416: true }), T + 1), null);
 assert.equal(rearmExploreLikeAfterReconnect431(
-  { ...consumed, attemptAt416: T }, T + EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431 + 1), null);
+  { ...consumed, attemptAt416: T, firstAttemptAt416: T }, T + EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431 + 1), null);
 
-// --- wiring: reverting the service integration must FAIL this test ---
+// --- replay validity window: measured from the FIRST attempt, 10 minutes ---
+assert.equal(EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431, 10 * 60_000);
+assert.equal(markExploreLikeSendStart431(row(), T + 30_000).firstAttemptAt416, T + 30_000);
+const firstMarked = markExploreLikeSendStart431(row(), T + 30_000);
+const failedAgain = { ...firstMarked, retryCount: 1, attemptAt416: T + 600_000 };
+assert.equal(markExploreLikeSendStart431(failedAgain, T + 700_000).firstAttemptAt416, T + 30_000, 'first attempt time is never overwritten');
+assert.equal(firstAttemptReferenceAt431(failedAgain), T + 30_000);
+assert.equal(classifyExploreLikeSend431(failedAgain, T + 30_000 + EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431 + 1), 'parked');
+
+// --- stale-replay guard decision table ---
+const gRow = { ...row({ retryCount: 1, canonicalInFlight416: true, attemptAt416: T + 60_000, firstAttemptAt416: T + 30_000 }), operationId: 'op-a' };
+const g = (over: Record<string, unknown> = {}) => decideExploreLikeReplayGuard431({
+  now: T + 100_000, row: gRow, signalState: 'ready', evidenceReadable: true, remote: null, hint: null, ...over,
+} as Parameters<typeof decideExploreLikeReplayGuard431>[0]);
+assert.equal(g(), 'send');
+assert.equal(g({ remote: { at: T + 40_000, liked: false } }), 'discard', 'other device newer than first attempt');
+assert.equal(g({ remote: { at: T + 29_000, liked: false } }), 'send', 'older than first attempt is not evidence');
+assert.equal(g({ remote: { at: T + 30_000, liked: false } }), 'send', 'same instant is not newer');
+assert.equal(g({ hint: { operationId: 'op-b', at: T + 50_000, status: 'pending' } }), 'discard', 'newer remote intent hint');
+assert.equal(g({ hint: { operationId: 'op-a', at: T + 50_000, status: 'pending' } }), 'send', 'own hint is not evidence');
+assert.equal(g({ hint: { operationId: 'op-b', at: T + 10_000, status: 'pending' } }), 'send');
+assert.equal(g({ hint: { operationId: 'op-b', at: T + 50_000, status: 'rejected' } }), 'send');
+assert.equal(g({ signalState: 'pending' }), 'defer', 'wait for the first account-signal snapshot');
+assert.equal(g({ signalState: 'failed' }), 'park');
+assert.equal(g({ evidenceReadable: false }), 'park', 'unreadable evidence is fail-safe');
+assert.equal(g({ now: T + 30_000 + EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431 + 1 }), 'park', 'too old');
+assert.equal(g({ signalState: 'pending', now: T + 30_000 + EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431 + 1 }), 'park', 'age beats defer');
+
+
 const svc = readFileSync('src/services/exploreLikeService.ts', 'utf8');
 assert.match(svc, /from '\.\/exploreLikeReplayPolicy431'/);
 assert.match(svc, /classifyExploreLikeSend431\(row, Date\.now\(\)\)/);
@@ -97,4 +127,18 @@ assert.match(svc, /rearmed431: true as const/);
 assert.match(svc, /navigator\.locks\.request\('soridraw:explore-like-flush:' \+ user\.uid, run\)/);
 const recoverySrc = svc.slice(svc.indexOf('const installLikeOutboxRecovery431'), svc.indexOf('onAuthStateChanged(auth, (user) => {'));
 assert.ok(recoverySrc.length > 200 && !/setInterval|setTimeout|fetch\(|requestExploreLike/.test(recoverySrc), 'recovery must stay local/no polling');
+// stale-replay guard wiring (service)
+assert.match(svc, /const guardLikeReplayRows431 = /);
+assert.match(svc, /const ordered = guardLikeReplayRows431\(uid, orderedCandidates431\);/);
+assert.match(svc, /decideExploreLikeReplayGuard431\(\{/);
+assert.match(svc, /recordRemoteEvidence431\(uid, signal\);/);
+assert.match(svc, /ownPublishedSignalVersions431\.add\(uid \+ ':' \+ version\)/);
+assert.match(svc, /likeSignalState431\.set\(uid, 'ready'\)/);
+assert.match(svc, /likeSignalState431\.set\(uid, 'failed'\)/);
+assert.match(svc, /firstAttemptAt416: Number\(row\.firstAttemptAt416\)/);
+// a discard may only delete the exact replayed operation (never a newer click)
+assert.match(svc, /current\?\.operationId !== row\.operationId \|\| current\.updatedAt !== row\.updatedAt\) continue;/);
+// the guard adds no listener / poll / remote request
+const guardSrc = svc.slice(svc.indexOf('const guardLikeReplayRows431'), svc.indexOf('const flushPendingLikesUnlocked416'));
+assert.ok(guardSrc.length > 500 && !/setInterval|setTimeout|fetch\(|requestExploreLike|onValue\(/.test(guardSrc), 'guard stays local');
 console.log('verify-431 like failed-send single replay: PASS');

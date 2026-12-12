@@ -112,7 +112,7 @@ const makeLoader = (stubs, globals, realAllow) => {
 };
 
 const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) => {
-  const tab = { timers: new Map(), listeners: new Map(), nextTimer: 1, follow: null, like: null };
+  const tab = { timers: new Map(), listeners: new Map(), nextTimer: 1, follow: null, like: null, setLog: [], failSet: false };
   let markDead; const deathPromise = new Promise((r) => { markDead = r; });
   tab.fire = (type, detail) => { for (const fn of tab.listeners.get(type) || []) fn({ type, detail }); };
   const FakeDate = class extends Date { static now() { return world.now; } };
@@ -153,15 +153,20 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) =
     throw new Error(`unexpected fetch in integration test: ${path}`);
   };
   const handlers = new Map();
+  tab.errorHandlers = new Map();
   const globals = { window, navigator, fetch, crypto: window.crypto, Date: FakeDate, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } } };
   const stubs = {
     './exploreCreatorProfileCache': { rememberExploreViewerGenres() {} },
     '../config/exploreEnvironment': { EXPLORE_API_BASE: 'https://api.test', COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448: true },
     'firebase/auth': { onAuthStateChanged: (_auth, cb) => { authState.cb = cb; return () => {}; } },
     'firebase/database': {
-      onValue: (path, ok) => { handlers.set(path, ok); return () => {}; },
+      onValue: (path, ok, err) => { handlers.set(path, ok); if (err) tab.errorHandlers.set(path, err); return () => {}; },
       ref: (_db, path) => path,
-      set: async () => {},
+      set: async (path, value) => {
+        if (tab.failSet) throw new Error('rtdb set failed');
+        tab.setLog.push({ path, value });
+        if (tab.echo !== false) handlers.get(path)?.({ val: () => value });
+      },
       runTransaction: async (_ref, update) => ({ snapshot: { val: () => update(null) } }),
     },
     '../firebase': { auth: authState, realtimeDb: {}, getFirebaseAppCheckToken: async () => 'app-check' },
@@ -200,7 +205,14 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) =
   tab.social = load('src/services/exploreSocialService.ts');
   tab.cache = persistentCache();
   tab.user = user; tab.auth = authState; tab.window = window; tab.rtdb = handlers;
-  tab.signIn = async () => { authState.currentUser = user; authState.cb(user); await settle(); };
+  tab.signalPath = `userSync/${uid}/exploreLike`;
+  // RTDB always delivers a first snapshot (retained last change or null).
+  tab.deliverSignal = async (raw) => { handlers.get(tab.signalPath)?.({ val: () => raw }); await settle(); };
+  tab.signalError = async () => { tab.errorHandlers.get(tab.signalPath)?.(new Error('permission_denied')); await settle(); };
+  tab.signIn = async ({ firstSnapshot = true } = {}) => {
+    authState.currentUser = user; authState.cb(user); await settle();
+    if (firstSnapshot) await tab.deliverSignal(null);
+  };
   tab.die = () => { tab.dead = true; markDead(); tab.timers.clear(); world.tabs = world.tabs.filter((t) => t !== tab); };
   world.tabs.push(tab);
   return tab;
@@ -252,7 +264,7 @@ test('실패 → 30초 뒤 1회 재전송 → 소진 후 보류 → online 재�
   assert.equal(readOutbox(world).trackA.retryCount, 1);
   await world.advance(31_000); // 단 1회 재전송(실패)
   assert.equal(readOutbox(world).trackA.retryCount, 3, '재전송 소진(>=2)');
-  await world.advance(30 * 60_000);
+  await world.advance(5 * 60_000); // 첫 시도 후 10분 상한 안
   assert.equal(world.server.calls.length, 0, '소진 후 폴링 없음');
   await world.setOnline(true); // 실제 online 전이
   await world.advance(1_000);
@@ -330,6 +342,151 @@ test('전송 중 탭이 종료된 고아 행은 새 탭이 로그인 시 1회 �
   assert.equal(world.server.state.get(`${UID}|trackA`).liked, true);
   assert.deepEqual(readOutbox(world), {});
   assert.equal(world.server.writes, 2);
+});
+
+// ===== 8. 재전송 직전 타기기 최신 상태 가드 (stale replay guard) =====
+// 활성 /v1/me/likes/batch 는 069 큐 접수(최신 수신 시각 우선)라 서버 dedupe 가 없다. 첫 시도가 서버에
+// 도달한 뒤 다른 기기가 반대로 바꾸면 늦은 재전송이 되돌릴 수 있으므로, 이미 가진 신호/힌트 근거로 폐기한다.
+const phoneSignal = (world, over = {}) => ({
+  version: world.now + 5_000, previousVersion: 0,
+  results: [{ trackId: 'trackA', ownerUid: 'owner', liked: false, likeCount: 4 }], ...over,
+});
+const firstAttemptThenLostAck = async (world, tab) => {
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  world.server.loseResponseNext = 1;
+  await world.advance(31_000); // 첫 시도: 서버에는 적용(like), 응답 유실 -> 재전송 대기
+  assert.equal(world.server.calls.length, 1);
+  assert.equal(readOutbox(world).trackA.retryCount, 1);
+};
+const phoneUnlikes = (world) => { // 다른 기기가 서버 최종 상태를 unlike 로 바꿈(수신 시각이 더 늦음)
+  const st = { ...world.server.get(UID, 'trackA') };
+  world.server.state.set(`${UID}|trackA`, { ...st, liked: false, revision: st.revision + 1, op: 'phone-op', count: st.count - 1 });
+};
+
+test('타기기 반대 변경 신호가 첫 시도 이후면 늦은 재전송을 폐기하고 서버 확정 상태를 따른다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await firstAttemptThenLostAck(world, tab);
+  phoneUnlikes(world);
+  await tab.deliverSignal(phoneSignal(world)); // 폰의 확정 변경 신호(첫 시도 이후)
+  await world.advance(31_000); // 재전송 타이머
+  assert.equal(world.server.calls.length, 1, '재전송은 서버로 나가지 않는다');
+  assert.equal(world.server.get(UID, 'trackA').liked, false, '폰의 취소가 최종 상태로 유지');
+  assert.deepEqual(readOutbox(world), {}, '재전송 행은 폐기');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false, '로컬 하트도 서버 확정 상태');
+  await world.advance(30 * 60_000);
+  assert.equal(world.server.calls.length, 1, '이후 추가 전송 없음');
+});
+
+test('대조: 타기기 변경 근거가 없으면 기존처럼 재전송한다(도달 못 한 첫 시도 복구 유지)', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  world.server.failNext = 1; // 서버에 도달하지 못한 첫 시도
+  await world.advance(31_000);
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 1);
+  assert.equal(world.server.get(UID, 'trackA').liked, true);
+  assert.deepEqual(readOutbox(world), {});
+});
+
+test('첫 시도보다 오래된 타기기 신호는 근거가 아니다(재전송 유지)', async () => {
+  const world = makeWorld(); const tab = makeTab(world);
+  await tab.signIn({ firstSnapshot: false });
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  await tab.deliverSignal(phoneSignal(world, { version: world.now - 1_000 })); // 클릭 직전의 폰 변경
+  world.server.failNext = 1;
+  await world.advance(31_000); await world.advance(31_000);
+  assert.equal(world.server.get(UID, 'trackA').liked, true, '내 의도가 더 늦으므로 재전송 반영');
+});
+
+test('다른 곡의 신호는 이 곡 재전송을 막지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await firstAttemptThenLostAck(world, tab);
+  await tab.deliverSignal(phoneSignal(world, { results: [{ trackId: 'trackB', ownerUid: 'o', liked: true, likeCount: 1 }] }));
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 2, 'trackA 재전송 진행(duplicate)');
+});
+
+test('첫 계정 신호 스냅샷 전에는 재전송을 보류하고(defer), 도착 후 한 번 판단한다', async () => {
+  const world = makeWorld(); const tab = makeTab(world);
+  await tab.signIn({ firstSnapshot: false });
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  world.server.loseResponseNext = 1;
+  await world.advance(31_000);
+  await world.advance(10 * 60_000 - 40_000); // 상한 안에서 오래 대기해도 스냅샷이 없으면 보내지 않는다
+  assert.equal(world.server.calls.length, 1);
+  assert.equal(readOutbox(world).trackA.retryCount, 1, '소진하지 않고 대기');
+  phoneUnlikes(world);
+  await tab.deliverSignal(phoneSignal(world, { version: world.now - 100_000 + 40_000 + 500 })); // 유지된 마지막 변경(첫 시도 이후)
+  await world.advance(1_000);
+  assert.equal(world.server.calls.length, 1, '스냅샷 도착 후 판단 → 폐기');
+  assert.deepEqual(readOutbox(world), {});
+});
+
+test('신호 구독 실패/증거 저장소 읽기 불가면 재전송하지 않고 행을 보류한다(fail-safe)', async () => {
+  const w1 = makeWorld(); const t1 = makeTab(w1); await t1.signIn({ firstSnapshot: false });
+  await t1.like.setExploreTrackLike(t1.user, 'trackA', true, 5);
+  w1.server.loseResponseNext = 1; await w1.advance(31_000);
+  await t1.signalError(); await w1.advance(31_000);
+  assert.equal(w1.server.calls.length, 1, '신호 오류: 재전송 없음');
+  assert.ok(readOutbox(w1).trackA.retryCount >= 2, '보류(소진)');
+  assert.ok(readOutbox(w1).trackA, '행은 보존');
+
+  const w2 = makeWorld(); const t2 = makeTab(w2); await t2.signIn();
+  await t2.like.setExploreTrackLike(t2.user, 'trackA', true, 5);
+  w2.server.loseResponseNext = 1; await w2.advance(31_000);
+  const evidenceKey = [...w2.storage.rows.keys()].find((k) => k.includes('like-remote-evidence'));
+  w2.storage.rows.set(evidenceKey || 'soridraw:explore:like-remote-evidence:431:' + UID, '{broken');
+  await w2.advance(31_000);
+  assert.equal(w2.server.calls.length, 1, '증거 읽기 불가: 재전송 없음');
+  assert.ok(readOutbox(w2).trackA.retryCount >= 2);
+});
+
+test('첫 시도 후 10분을 넘긴 재전송은 자동 전송하지 않고 보류한다(재연결 포함)', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  world.server.failNext = 2;
+  await world.advance(31_000); await world.advance(31_000); // 첫 시도·재전송 모두 실패(소진)
+  await world.advance(11 * 60_000);
+  await world.setOnline(true); await world.advance(5_000);
+  assert.equal(world.server.calls.length, 0);
+  assert.ok(readOutbox(world).trackA, '행은 보존(새 클릭으로 복구)');
+});
+
+test('자기 기기가 늦게 재발행한 신호(echo)는 타기기 근거가 아니다 → 재전송 유지', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  // 1) 좋아요 접수 + 신호 발행 실패(재시도 대기)
+  tab.failSet = true;
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  await world.advance(31_000);
+  assert.deepEqual(readOutbox(world), {});
+  // 2) 취소 클릭의 첫 시도가 응답 유실
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', false, 6);
+  world.server.loseResponseNext = 1;
+  await world.advance(31_000);
+  assert.equal(readOutbox(world).trackA.retryCount, 1);
+  // 3) 그 뒤 포커스로 1)의 신호가 자기 기기에서 재발행되어 echo 가 돌아온다
+  tab.failSet = false;
+  tab.fire('focus'); await settle();
+  assert.ok(tab.setLog.length >= 1, '자기 신호 재발행됨');
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 3, '자기 echo 는 근거가 아니므로 취소 재전송 진행');
+  assert.equal(world.server.get(UID, 'trackA').liked, false);
+});
+
+test('재전송 직전 폐기는 마지막 클릭을 지우지 않는다(새 클릭이 있으면 그 행이 우선)', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await firstAttemptThenLostAck(world, tab);
+  phoneUnlikes(world);
+  await tab.deliverSignal(phoneSignal(world));
+  // 폐기 판단 전에 사용자가 다시 누름 -> 새 operation(fresh) 행
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 4);
+  await world.advance(31_000);
+  // (가짜 서버는 171 단건 모델이라 revision-conflict 로 상태가 갈릴 수 있으므로 서버 최종 상태가 아니라
+  //  "새 클릭이 폐기되지 않고 새 operationId 로 전송되었는가"를 단언한다.)
+  assert.equal(world.server.calls.length, 2, '새 클릭은 폐기되지 않고 전송');
+  const [first, last] = world.server.calls.map((c) => c.mutations[0]);
+  assert.equal(last.liked, true);
+  assert.notEqual(last.operationId, first.operationId, '재전송 행이 아니라 새 클릭의 operation');
 });
 
 // ===== 7. 팔로우 지연 신호 overlay(#1887)와의 상호작용 =====

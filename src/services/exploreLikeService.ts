@@ -14,7 +14,12 @@ import {
   discardExploreLikeIntentSession416, clearExploreLikeIntent416, subscribeExploreLikeIntent416,
   publishExploreLikeIntent416, settleExploreLikeIntent416,
 } from './exploreLikeIntent416';
-import { publishExplorePublicLikeInvalidation192, hasSettledExplorePublicLikeSignal396, readSettledExplorePublicLikeCount396 } from './explorePublicLikeSyncService';
+import {
+  classifyExploreLikeSend431,
+  exploreLikeSendDueAt431,
+  markExploreLikeSendStart431,
+} from './exploreLikeReplayPolicy431';
+import { publishExplorePublicLikeInvalidation192,hasSettledExplorePublicLikeSignal396, readSettledExplorePublicLikeCount396 } from './explorePublicLikeSyncService';
 import {
   canAdvancePersonalLikeOriginCertificate357,
   shouldAttemptPersonalLikeOriginRepair358,
@@ -117,6 +122,7 @@ type ExploreLikePendingMutation = {
   canonicalBeforeIntent416?: boolean; // never derive canonical state from a received hint
   privatePredecessorUncertain416?: true; // a visible remote hint is not a canonical no-op baseline
   canonicalInFlight416?: true; // persisted before request, protects shared-origin ambiguous send
+  attemptAt416?: number; // 431: last send start/failure time; bounds the single replay
 };
 
 type ExploreLikeOutbox = Record<string, ExploreLikePendingMutation>;
@@ -1412,6 +1418,8 @@ const normalizePendingMutation = (value: unknown): ExploreLikePendingMutation | 
     canonicalBeforeIntent416: typeof row.canonicalBeforeIntent416 === 'boolean' ? row.canonicalBeforeIntent416 : undefined,
     ...(row.privatePredecessorUncertain416 === true ? { privatePredecessorUncertain416: true as const } : {}),
     ...(row.canonicalInFlight416 === true ? { canonicalInFlight416: true as const } : {}),
+    ...(Number.isSafeInteger(row.attemptAt416) && Number(row.attemptAt416) > 0
+      ? { attemptAt416: Number(row.attemptAt416) } : {}),
   };
 };
 
@@ -1458,9 +1466,13 @@ const blockFailedClickRead416 = (uid: string, trackId: string) => {
   if (!tracks) { tracks = new Set(); failedClickRead416.set(uid, tracks); }
   tracks.add(trackId);
 };
-const isLikeSendEligible416 = (uid: string, row: ExploreLikePendingMutation) =>
-  !failedClickRead416.get(uid)?.has(row.trackId) &&
-  (row.retryCount || 0) === 0 && !row.canonicalInFlight416;
+const isLikeSendEligible416 = (uid: string, row: ExploreLikePendingMutation) => {
+  if (failedClickRead416.get(uid)?.has(row.trackId)) return false;
+  // 431: a failed/orphaned send gets exactly ONE same-operationId replay. It
+  // is never replayed while this document still has a request in flight.
+  const sendClass = classifyExploreLikeSend431(row, Date.now());
+  return sendClass === 'fresh' || (sendClass === 'replay' && !inflightByUid.has(uid));
+};
 
 const persistLikeOutbox = (uid: string, outbox: ExploreLikeOutbox) => {
   if (!Object.keys(outbox).length) {
@@ -1769,7 +1781,11 @@ const schedulePendingFlush = (user: User) => {
     (latest, pending) => Math.max(latest, pending.updatedAt || 0), 0,
   );
   const deadline = latestEligibleUpdatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120;
-  const delay = Math.max(0, deadline - Date.now());
+  // 431: a single failed/orphaned replay is due 30s after its last attempt.
+  const replayDeadline431 = eligible.reduce(
+    (latest, pending) => Math.max(latest, exploreLikeSendDueAt431(pending)), 0,
+  );
+  const delay = Math.max(0, Math.max(deadline, replayDeadline431) - Date.now());
   const timer = window.setTimeout(() => {
     flushTimerByUid.delete(uid);
     void flushPendingLikes(user);
@@ -1864,7 +1880,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   if (!sending416) { clearFlushTimer(uid); return; }
   for (const row of batchEntries) {
     if (sending416[row.trackId]?.operationId === row.operationId) {
-      sending416[row.trackId] = { ...sending416[row.trackId], canonicalInFlight416: true };
+      sending416[row.trackId] = markExploreLikeSendStart431(sending416[row.trackId], Date.now());
     }
   }
   persistLikeOutbox(uid, sending416);
@@ -2080,6 +2096,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
         const current = latest[pending.trackId];
         if (current?.updatedAt === pending.updatedAt) {
           current.retryCount = Math.min(8, current.retryCount + 1);
+          current.attemptAt416 = Date.now();
           latest[pending.trackId] = current;
         } else if (current && current.updatedAt > pending.updatedAt) {
           // The first request MAY have reached the server before the network
@@ -2104,7 +2121,9 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     }
   })().finally(() => {
     inflightByUid.delete(uid);
-    if (succeeded && getPendingExploreLikeMutationCount(uid) > 0) schedulePendingFlush(user);
+    // 431: after a failure this arms at most one replay timer (only rows that
+    // still hold their single replay); consumed rows stay parked.
+    if (getPendingExploreLikeMutationCount(uid) > 0) schedulePendingFlush(user);
   });
 
   inflightByUid.set(uid, task);
@@ -2120,7 +2139,7 @@ flushPendingLikes = async (user: User): Promise<void> => {
     const rows = readDurableLikeOutbox416(user.uid);
     if (!rows) { clearFlushTimer(user.uid); return; }
     const eligible = Object.values(rows).filter(row => isLikeSendEligible416(user.uid, row));
-    if (eligible.some(row => row.updatedAt + EXPLORE_LIKE_IDLE_FLUSH_MS_120 > Date.now())) {
+    if (eligible.some(row => exploreLikeSendDueAt431(row) > Date.now())) {
       schedulePendingFlush(user);
       return;
     }

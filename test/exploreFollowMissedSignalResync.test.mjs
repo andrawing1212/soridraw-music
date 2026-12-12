@@ -78,7 +78,7 @@ test('놓친 신호(10분 초과, 처음 보는 버전)는 팔로우 캐시 재�
   const h = makeSync();
   h.subscribe();
   h.deliver(signal());
-  assert.deepEqual(h.calls.resync, [[uid, 'artist']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.resync)), [[uid, 'artist', null]]);
   assert.equal(h.storage.getItem(seenKey), String(signal().version));
   assert.equal(h.calls.listener.length, 0, '오래된 신호를 현재 권위로 재적용하지 않는다(기존 동작 유지)');
 });
@@ -104,12 +104,33 @@ test('10분 이내 최근 신호는 재동기화 없이 기존 리스너가 그�
   assert.equal(h.storage.getItem(seenKey), String(NOW - 30_000));
 });
 
-test('실시간으로 이어서 도착한 신호(첫 스냅샷 이후)는 재동기화 대상이 아니다', () => {
+test('실시간으로 즉시 도착한 신호(첫/이후 스냅샷 무관)는 재동기화 대상이 아니다', () => {
   const h = makeSync();
   h.subscribe();
-  h.deliver(null); // 첫 스냅샷: 아직 변경 없음
-  h.deliver(signal({ version: NOW - TEN_MIN - 1, at: NOW - TEN_MIN - 1 }));
+  h.deliver(null);
+  h.deliver(signal({ version: NOW - 5_000, at: NOW - 5_000 }));
   assert.equal(h.calls.resync.length, 0);
+  assert.equal(h.calls.listener.length, 1);
+});
+
+test('절전/오프라인 뒤 늦게 도착한 10분 이내 신호(중간 변경 누락 가능)는 overlay와 함께 재동기화하고 리스너도 적용한다', () => {
+  const h = makeSync();
+  h.subscribe();
+  h.deliver(null); // 이미 구독 중이던 페이지: 첫 스냅샷이 아님
+  const late = signal({ version: NOW - 5 * 60_000, at: NOW - 5 * 60_000, following: true });
+  h.deliver(late);
+  assert.equal(h.calls.resync.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.resync[0])),
+    [uid, 'artist', { following: true, at: late.at, version: late.version }]);
+  assert.equal(h.calls.listener.length, 1, '기존 리스너 적용 경로는 그대로');
+  assert.equal(h.storage.getItem(seenKey), String(late.version));
+});
+
+test('10분 초과 오래된 신호는 overlay 없이 재동기화만 요청한다', () => {
+  const h = makeSync();
+  h.subscribe();
+  h.deliver(signal());
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.resync[0])), [uid, 'artist', null]);
 });
 
 test('이 브라우저가 이미 본/발행한 버전은 오래돼도 재동기화하지 않는다', async () => {
@@ -141,23 +162,29 @@ test('로컬 대기 클릭 등으로 재동기화가 보류되면 버전을 기�
 });
 
 // ---- exploreSocialService.resync: 실제 함수가 정확히 팔로우 캐시만 비우는지 ----
-const makeSocial = ({ pending = [] } = {}) => {
+const makeSocial = ({ pending = [], snapshotUids = [], ignoreSignal = false } = {}) => {
   const removed = [];
+  const store = new Map();
+  const keyOf = (input, owner) => `${input.cacheKey}|${owner ?? input.uid ?? ''}`;
   const stubs = {
     '../config/exploreEnvironment': { EXPLORE_API_BASE: '' },
     '../firebase': { getFirebaseAppCheckToken: async () => '' },
     '../lib/cloudflareDiagnostics': { recordCloudflareLocalCacheHit() {}, recordCloudflareResponse() {} },
     '../lib/soridrawPersistentCache': {
-      readSoridrawPersistentCache: () => null,
-      writeSoridrawPersistentCache() {},
-      removeSoridrawPersistentCache: (key, owner) => removed.push(['cache', key, owner ?? null]),
+      readSoridrawPersistentCache: (input) => store.get(keyOf(input)) ?? null,
+      writeSoridrawPersistentCache: (input) => { store.set(keyOf(input), { data: input.data }); },
+      removeSoridrawPersistentCache: (key, owner) => {
+        removed.push(['cache', key, owner ?? null]);
+        store.delete(`${key}|${owner ?? ''}`);
+      },
     },
     './exploreFollowOrdering354': {},
     './exploreFollowingPopupConsistency682': {},
     './exploreFollowBatchService380': { readPendingExploreFollowIntents380: () => pending },
+    './exploreFollowChoice685': { shouldIgnoreExploreFollowSignal685: () => ignoreSignal },
     './exploreSocialSnapshotService': {
       clearExplorePersonalSocialSnapshot: (owner) => removed.push(['snapshot', owner]),
-      getExplorePersonalSocialSnapshot: async () => ({}),
+      getExplorePersonalSocialSnapshot: async () => ({ followingUids: snapshotUids, followingComplete: true }),
       patchExplorePersonalSocialFollow() {},
     },
   };
@@ -166,6 +193,8 @@ const makeSocial = ({ pending = [] } = {}) => {
   });
   return { service, removed };
 };
+const user = { uid };
+const followed = async (service) => [...await service.getExploreFollowingUids312(user)].sort();
 
 test('resync는 본인 팔로우 묶음·소셜 스냅샷·내 팔로잉 목록·상대 팔로워 목록만 비운다', () => {
   const { service, removed } = makeSocial();
@@ -184,4 +213,40 @@ test('resync는 같은 계정의 로컬 대기 팔로우 클릭이 있으면 아
   const { service, removed } = makeSocial({ pending: [{ targetUid: 'artist' }] });
   assert.equal(service.resyncExploreFollowCachesAfterMissedSignal(uid, 'artist'), false);
   assert.equal(removed.length, 0);
+});
+
+test('overlay: 늦게 온 최근 신호의 대상은 R2 스냅샷이 아직 옛값이어도 재로드 목록에 유지된다', async () => {
+  const { service } = makeSocial({ snapshotUids: ['old'] }); // 서버 스냅샷은 새 팔로우(artist)를 아직 모름
+  assert.equal(service.resyncExploreFollowCachesAfterMissedSignal(uid, 'artist',
+    { following: true, at: Date.now() - 60_000, version: Date.now() }), true);
+  assert.deepEqual(await followed(service), ['artist', 'old']);
+});
+
+test('overlay: 늦게 온 최근 언팔로우 신호도 옛 스냅샷이 되살리지 못한다', async () => {
+  const { service } = makeSocial({ snapshotUids: ['old', 'artist'] });
+  service.resyncExploreFollowCachesAfterMissedSignal(uid, 'artist',
+    { following: false, at: Date.now() - 60_000, version: Date.now() });
+  assert.deepEqual(await followed(service), ['old']);
+});
+
+test('overlay 없는 재동기화(10분 초과)는 서버 스냅샷을 그대로 따른다', async () => {
+  const { service } = makeSocial({ snapshotUids: ['old'] });
+  service.resyncExploreFollowCachesAfterMissedSignal(uid, 'artist', null);
+  assert.deepEqual(await followed(service), ['old']);
+});
+
+test('overlay: 이후 반대 방향의 실제 로컬 팔로우 변경은 overlay를 폐기한다', async () => {
+  const { service } = makeSocial({ snapshotUids: ['old'] });
+  service.resyncExploreFollowCachesAfterMissedSignal(uid, 'artist',
+    { following: true, at: Date.now() - 60_000, version: Date.now() });
+  service.patchExploreFollowLocalState377(uid, 'artist', false);
+  service.resyncExploreFollowCachesAfterMissedSignal(uid, 'other', null); // 목록만 다시 로드되게 비움
+  assert.deepEqual(await followed(service), ['old']);
+});
+
+test('overlay: 더 새로운 로컬 선택이 막은 신호(리스너가 무시할 신호)는 overlay로 되살리지 않는다', async () => {
+  const { service } = makeSocial({ snapshotUids: ['old'], ignoreSignal: true });
+  service.resyncExploreFollowCachesAfterMissedSignal(uid, 'artist',
+    { following: true, at: Date.now() - 60_000, version: Date.now() });
+  assert.deepEqual(await followed(service), ['old']);
 });

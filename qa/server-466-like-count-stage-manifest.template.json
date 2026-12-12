@@ -1,7 +1,8 @@
 {
- "schema": 1,
+ "schema": 2,
  "environment": null,
  "activeVersionId": null,
+ "activeDeploymentId": null,
  "coreModule": null,
  "mainModule": null,
  "coreInputSha256": null,

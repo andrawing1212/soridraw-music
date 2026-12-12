@@ -225,3 +225,11 @@
 
 ## 작업 종료 시 반드시 갱신
 코드/백엔드/배포 상태가 달라지면 같은 작업 안에서 `DOCS/CURRENT_RELEASE_STATE.md`를 갱신한다. 새 채팅은 이 문서를 기준으로 이어간다.
+
+
+## ECC 제한적 활용 규칙
+- 기존 SORIDRAW 오케스트레이터(GPT·Claude Code 공동 총괄)가 유일한 지휘 체계다. ECC는 지휘·작업 배분·우선순위·파일 소유권·승인·병합·배포 권한이 없는 전문 도구 상자다.
+- ECC는 Code Explorer, TypeScript Reviewer, React Reviewer, Performance Optimizer, Security Reviewer, Build Error Resolver의 전문 분석 기능만 필요할 때 사용한다.
+- Planner/Architect 총괄 기능, Agent Orchestration, 자동 에이전트 호출·병렬 실행, Loop Operator, 자동 리뷰·수정은 사용하지 않는다.
+- ECC 전체 플러그인, Hook, MCP를 설치·활성화하지 않는다. 설치·권한·설정 변경은 별도 검토와 디렉터 승인 전까지 금지한다.
+- 상세 범위와 우선순위는 `DOCS/ECC_SELECTIVE_ADOPTION.md`를 따른다. GPT는 ECC 플러그인을 직접 설치했다고 주장하지 않는다.

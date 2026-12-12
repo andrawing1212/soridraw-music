@@ -70,6 +70,14 @@ const PREPARE_BEFORE_PLAN=`
       curatedPrepareError466 = error;
     }
 `;
+// Changed window: only RETRYABLE prepare errors (transient R2, ...) abort before the D1 apply.
+// A deterministic curated *_HOLD (malformed snapshot, binding/shape) must never block the
+// public like-count release: it downgrades to a DEFERRED curated result (0 writes).
+const CHANGED_CURATED_PREPARE=`if (curatedPrepareError466) {
+      if (!serverCuratedLike466.isCuratedDerivedHold466(curatedPrepareError466)) throw curatedPrepareError466;
+      curatedPrepared466 = { status: "DEFERRED", reads: 1, writes: 0, reason: String(curatedPrepareError466?.message || curatedPrepareError466).slice(0, 120) };
+    }
+`;
 const NO_CHANGE_CURATED=`
     let curatedCount466 = { status: "OFF", reads: 0, writes: 0 };
     try {
@@ -127,7 +135,15 @@ export function patchCuratedLikeCount466(bytes,{environment='preview',allowUnpin
   });
   const canonical = await readCanonicalPublicLikeStates416(`,'466_LIKE_PROJECTION_CANONICAL_HOLD');
  j=once(j,/const\s+releaseRows\s*=\s*/,
-  `const curatedResult466 = await serverCuratedLike466.applyCuratedLikeCount466(curatedPreparedP466, new Map([...curatedSettledP466, ...canonical.states]));
+  `let curatedResult466;
+  try {
+    curatedResult466 = await serverCuratedLike466.applyCuratedLikeCount466(curatedPreparedP466, new Map([...curatedSettledP466, ...canonical.states]));
+  } catch (error) {
+    // Deterministic curated HOLD (identity/stats mismatch) is thrown before any R2 put and must
+    // not block the public release; lost CAS / transient R2 / unconfirmed PUT still propagate.
+    if (!serverCuratedLike466.isCuratedDerivedHold466(error)) throw error;
+    curatedResult466 = { status: "DEFERRED", reads: Number(curatedPreparedP466?.reads || 0), writes: 0, reason: String(error?.message || error).slice(0, 120) };
+  }
   const releaseRows = `,'466_LIKE_PROJECTION_RELEASE_ROWS_HOLD');
  j=once(j,/r2Reads\s*:\s*cards\.reads\s*\+\s*profiles\.reads\s*\+\s*latest\.reads\s*\+\s*popular\.reads/,
   m=>m+' + curatedResult466.reads','466_LIKE_PROJECTION_READS_HOLD');
@@ -157,7 +173,7 @@ export function patchCuratedLikeCount466(bytes,{environment='preview',allowUnpin
       r2Reads: Number(curatedCount466.reads || 0),
       r2Writes: Number(curatedCount466.writes || 0)`,'466_LIKE_RELEASE_NOCHANGE_RETURN_HOLD');
  r=once(r,/planRows\s*=\s*planned\.changedRows\.map\s*\(/,
-  m=>'if (curatedPrepareError466) throw curatedPrepareError466;\n    '+m,'466_LIKE_RELEASE_CHANGED_HOLD');
+  m=>CHANGED_CURATED_PREPARE+'    '+m,'466_LIKE_RELEASE_CHANGED_HOLD');
  r=once(r,/claim\s*:\s*\{\s*rows\s*:\s*planRows\s*\}/,
   m=>m+`,
       ...compactCuratedSettled448(curatedPrepared466, curatedSettled466).length

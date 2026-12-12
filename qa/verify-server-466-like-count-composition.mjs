@@ -325,6 +325,41 @@ console.log(label+' PASS S7b transient R2 get/put errors keep the window and are
  assert.equal(ctx.r2.stats.keys.filter(k=>k==='PUT '+CURATED_KEY).length,0);
  console.log(label+' PASS S7c identity/shape HOLD is swallowed without a write');
 }
+// ---- S12: deterministic curated HOLD on a CHANGED window must not block the public release
+{
+ const mk=()=>({A:{owner:'u1',pub:true,stats:1,likes:2}});
+ // (a) malformed snapshot → prepare HOLD before the D1 apply
+ const a=await run({tracks:mk(),curatedCounts:{A:1},trackIds:['A'],rawCurated:'{not json'});
+ const outA=await a.call();
+ assert.equal(outA.status,'RELEASED',JSON.stringify(outA));
+ assert.equal(outA.receiptStatus,'PUBLISHED');assert.equal(a.d1.tracks.A.stats,2,'track_stats applied');
+ assert.equal(a.sent.length,1,'public release callback sent');
+ assert.equal(a.r2.json('internal/explore/shared-track-card-v115/A.json').card.likeCount,2,'public card released');
+ assert.equal(a.r2.stats.keys.filter(k=>k==='PUT '+CURATED_KEY).length,0,'corrupt curated never overwritten');
+ assert.equal(await a.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),undefined,'window cleared');
+ // (b) identity mismatch → apply HOLD after track_stats applied, before the release callback
+ const b=await run({tracks:mk(),curatedCounts:{A:1},trackIds:['A']});
+ const bad=b.r2.json(CURATED_KEY);bad.payload.data.items[0].track.ownerUid='someone-else';b.r2.seed(CURATED_KEY,bad);
+ const outB=await b.call();
+ assert.equal(outB.status,'RELEASED',JSON.stringify(outB));
+ assert.equal(b.d1.tracks.A.stats,2);assert.equal(b.sent.length,1);
+ assert.equal(b.r2.json('internal/explore/shared-track-card-v115/A.json').card.likeCount,2);
+ assert.equal(b.r2.stats.keys.filter(k=>k==='PUT '+CURATED_KEY).length,0);
+ assert.equal(curatedCount(b.r2,'A').likeCount,1,'mismatched curated item is not touched');
+ assert.equal(await b.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),undefined);
+ console.log(label+' PASS S12 changed window + corrupt/mismatched curated: RELEASED, callback sent, curated untouched');
+}
+// ---- S12b: retryable (non-HOLD) curated errors on a CHANGED window still propagate and keep the window
+for(const needle of ['GET '+CURATED_KEY,'PUT '+CURATED_KEY]){
+ const ctx=await run({tracks:{A:{owner:'u1',pub:true,stats:1,likes:2}},curatedCounts:{A:1},trackIds:['A'],
+  mutateR2:r=>r.stats.throwOnce.set(needle,Error('R2 transient '+needle))});
+ await assert.rejects(ctx.call(),/R2 transient/);
+ assert.ok(await ctx.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416)||await ctx.storage.get('stage416/public/release'),'retry state kept');
+ const out=await ctx.call();
+ assert.equal(out.status,'RELEASED');assert.equal(curatedCount(ctx.r2,'A').likeCount,2);
+ assert.equal(await ctx.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),undefined);
+}
+console.log(label+' PASS S12b transient curated GET/PUT errors on a changed window still retry and finish');
 // ---- S8: cold curated object (never created) → no create, no write
 {
  const tracks={A:{owner:'u1',pub:true,stats:2,likes:2}};

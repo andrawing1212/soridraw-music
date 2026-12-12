@@ -8,6 +8,10 @@ import { resyncExploreFollowCachesAfterMissedSignal } from './exploreSocialServi
 // mutation. It never carries a whole profile/list and never triggers D1 itself.
 export const EXPLORE_FOLLOW_SYNC_EVENT_377 = 'soridraw:explore-follow-sync-377';
 const EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377 = 10 * 60_000;
+// A change delivered while this page is connected arrives within seconds of its
+// own `at`. Much later delivery means the connection was down/asleep, so other
+// changes (the marker keeps only the last one) may have been missed in between.
+const EXPLORE_FOLLOW_SIGNAL_LIVE_GRACE_MS_377 = 2 * 60_000;
 // Each live page instance needs its own signal origin. Both localStorage
 // and sessionStorage can be shared or cloned by a duplicated browser tab;
 // never restore an origin ID from either. The RTDB wire field stays unchanged.
@@ -78,7 +82,7 @@ const canPersistSeenFollowSignal377 = (uid: string): boolean => {
   }
 };
 
-export type ExploreFollowSignalHandling377 = 'NONE' | 'REMEMBER' | 'RESYNC';
+export type ExploreFollowSignalHandling377 = 'NONE' | 'REMEMBER' | 'RESYNC' | 'RESYNC_RECENT';
 
 export const decideExploreFollowSignalHandling377 = (input: {
   seenVersion: number;
@@ -86,19 +90,21 @@ export const decideExploreFollowSignalHandling377 = (input: {
   at: number;
   now: number;
   ownPageOrigin: boolean;
-  firstSnapshot: boolean;
   canPersist: boolean;
   retentionMs?: number;
+  liveGraceMs?: number;
 }): ExploreFollowSignalHandling377 => {
   if (!input.canPersist || input.version <= input.seenVersion) return 'NONE';
-  // This page's own write, or a change delivered live in order: already handled.
-  if (input.ownPageOrigin || !input.firstSnapshot) return 'REMEMBER';
-  // Recent retained marker: the existing listener applies it exactly as before.
-  if (input.now - input.at <= (input.retentionMs ?? EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377)) {
-    return 'REMEMBER';
-  }
-  // Older than the live window and never seen by this browser: it was missed.
-  return 'RESYNC';
+  // This page's own write is never a missed change.
+  if (input.ownPageOrigin) return 'REMEMBER';
+  const age = input.now - input.at;
+  // Delivered promptly (or a clock-skewed future stamp): in order, already handled.
+  if (age <= (input.liveGraceMs ?? EXPLORE_FOLLOW_SIGNAL_LIVE_GRACE_MS_377)) return 'REMEMBER';
+  // Late delivery after a dormant/offline period: earlier changes may be missing.
+  // A recent marker is still applied by the existing listener AND must not be
+  // rolled back by the reload; an older one is only a reason to reload.
+  return age <= (input.retentionMs ?? EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377)
+    ? 'RESYNC_RECENT' : 'RESYNC';
 };
 
 const normalizeCount377 = (value: unknown) => {
@@ -166,13 +172,10 @@ export const subscribeExploreFollowSync377 = (
   if (!uid) return () => {};
   const ownDeviceId = getFollowDeviceId377();
   let lastVersion = 0;
-  let firstSnapshot = true;
   return onValue(
     databaseRef(realtimeDb, `userSync/${uid}/exploreFollow`),
     (snapshot) => {
       const signal = normalizeFollowSignal377(snapshot.val());
-      const isFirstSnapshot = firstSnapshot;
-      firstSnapshot = false;
       if (!signal || signal.version <= lastVersion) {
         onStream720?.(true);
         return;
@@ -184,12 +187,16 @@ export const subscribeExploreFollowSync377 = (
         at: signal.at,
         now: Date.now(),
         ownPageOrigin: signal.originDeviceId === ownDeviceId,
-        firstSnapshot: isFirstSnapshot,
         canPersist: canPersistSeenFollowSignal377(uid),
       });
-      if (handling === 'RESYNC') {
+      if (handling === 'RESYNC' || handling === 'RESYNC_RECENT') {
         try {
-          if (resyncExploreFollowCachesAfterMissedSignal(uid, signal.targetUid)) {
+          if (resyncExploreFollowCachesAfterMissedSignal(
+            uid, signal.targetUid,
+            handling === 'RESYNC_RECENT'
+              ? { following: signal.following, at: signal.at, version: signal.version }
+              : null,
+          )) {
             rememberSeenFollowSignalVersion377(uid, signal.version);
           }
         } catch (error) {

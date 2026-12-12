@@ -753,7 +753,7 @@ test('fence ON: a pending lyric draft refuses non-lyric keys at admission so it 
   const tab = createFenceTab({ drafts, server, song: { id: 'song', updatedAtMs: 100 } });
   await tab.exports.queueFavoriteDetailPatch('song', lyricPatch, 'fp-1');
   await assert.rejects(tab.exports.queueFavoriteDetailPatch('song', { noteMemo: 'memo' }), /fence-mixed-patch/);
-  assert.ok(tab.toasts.some((message) => message.includes('가사 저장이 끝난 뒤에')));
+  assert.ok(tab.toasts.some((message) => message.includes('먼저 대기 중인 저장이 끝난 뒤')));
   const kept = await drafts.readMusicNoteDetailDraft('owner', 'song');
   assert.equal(Object.hasOwn(kept.updates, 'noteMemo'), false);
   assert.equal(kept.updates.lyrics.korean, 'new lyric', 'existing draft is untouched');

@@ -2313,7 +2313,7 @@ export default function FavoritesPage({
     }).catch(error => {
       if (auth.currentUser?.uid === uid) {
         if (String((error as any)?.message||'').includes('draft-storage-conflict')) markDetailDraftStorageConflict(uid, safeSongId);
-        else if(String((error as any)?.message||'').includes('fence-mixed-patch'))showFavoriteToast('가사 저장이 끝난 뒤에 다른 항목을 수정해주세요. 기존 임시 저장본은 그대로 보존됩니다.');
+        else if(String((error as any)?.message||'').includes('fence-mixed-patch'))showFavoriteToast('가사와 다른 항목(메모 등)은 함께 저장할 수 없습니다. 먼저 대기 중인 저장이 끝난 뒤 나머지를 수정해주세요. 기존 임시 저장본은 그대로 보존됩니다.');
         else if(!String((error as any)?.message||'').includes('draft-refresh-required'))showFavoriteToast('기기에 수정 내용을 저장하지 못했습니다. 저장되지 않았으니 입력 내용을 확인하고 다시 시도해주세요.');
       }
       throw error;

@@ -16,6 +16,14 @@ export const isMusicNoteFencePatchSupported=(patch:Record<string,any>):boolean=>
   return keys.length>0&&keys.every(key=>MUSIC_NOTE_FENCE_PATCH_KEYS.includes(key));
 };
 
+// Split a mixed draft: lyric keys go through the fence, everything else keeps
+// the ordinary save path with its own ACK/recovery.
+export const splitMusicNoteFencePatch=(updates:Record<string,any>):{lyric:Record<string,any>;rest:Record<string,any>}=>{
+  const lyric:Record<string,any>={},rest:Record<string,any>={};
+  Object.entries(updates||{}).forEach(([key,value])=>{(MUSIC_NOTE_FENCE_PATCH_KEYS.includes(key)?lyric:rest)[key]=value;});
+  return {lyric,rest};
+};
+
 // Server rejections raised before any write (HTTP 401/409 with a FENCE_* code).
 // Anything else (5xx, network, timeout, malformed body, account drift after send)
 // is an UNKNOWN outcome and must keep the sending receipt; it is never replayed.

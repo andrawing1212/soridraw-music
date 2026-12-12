@@ -180,7 +180,7 @@ function seedWorld(r2,tracks,{curatedCounts}){
 }
 const curatedCount=(r2,id)=>r2.json(CURATED_KEY).payload.data.items.find(x=>x.track.id===id).track;
 
-async function run({tracks,curatedCounts,trackIds,env=FLAGS_ON,mutateR2,rawCurated}){
+async function run({tracks,curatedCounts,trackIds,env=FLAGS_ON,mutateR2,rawCurated,badBucket}){
  const r2=makeR2(),storage=makeStorage(),d1=makeD1(tracks);
  seedWorld(r2,tracks,{curatedCounts});
  if(rawCurated!==undefined)r2.objects.set(CURATED_KEY,{body:rawCurated,etag:'bad',customMetadata:{}});
@@ -192,7 +192,7 @@ async function run({tracks,curatedCounts,trackIds,env=FLAGS_ON,mutateR2,rawCurat
   return {ok:true,async json(){return {ok:true,data:{status:'PUBLISHED'}}}}};
  const call=()=>releaseDueCommonPublicLikeWindow448({db:d1,r2,storage,
   releaseEndpoint:'https://x.cloudfunctions.net/r',releaseSecret:'s'.repeat(40),
-  nowMs:w.deadlineAtMs+1,http,curatedEnv466:env?{...env,PROFILE_MEDIA:r2}:undefined});
+  nowMs:w.deadlineAtMs+1,http,curatedEnv466:env?{...env,PROFILE_MEDIA:badBucket?{}:r2}:undefined});
  return {r2,storage,d1,sent,call,w};
 }
 const noDirectCuratedWrites=r2=>assert.equal(r2.stats.keys.filter(k=>k==='PUT '+CURATED_KEY).length,0);
@@ -378,6 +378,48 @@ for(const [name,raw] of [['corrupt JSON','{not json'],['bad shape',JSON.stringif
  assert.equal(await ctx.storage.get('stage416/public/release'),undefined,'checkpoint cleared');
 }
 console.log(label+' PASS S12c checkpoint resume + corrupt/bad-shape curated: retry RELEASED (HOLD downgraded in projection prepare)');
+// ---- S12d: HOLD-kind x entry-path matrix. A deterministic curated HOLD must NEVER block the public release,
+// whichever composed call site meets it: release prepare (changed/no-change), projection prepare (resume),
+// projection apply.
+{
+ const edit=fn=>r=>{const o=r.json(CURATED_KEY);fn(o);r.seed(CURATED_KEY,o)};
+ const KINDS=[
+  ['snapshot HOLD (corrupt JSON)',{rawCurated:'{not json'}],
+  ['shape HOLD',{rawCurated:JSON.stringify({schemaVersion:1})}],
+  ['membership HOLD',{edit:edit(o=>{o.payload.data.items[0].track.id='Z'})}],
+  ['identity HOLD (ownerUid)',{edit:edit(o=>{o.payload.data.items[0].track.ownerUid='someone-else'})}],
+  ['stats HOLD',{edit:edit(o=>{o.payload.data.items[0].track.stats=5})}],
+  ['etag HOLD',{edit:()=>{},etagless:true}],
+  ['binding HOLD',{badBucket:true}],
+ ];
+ const PATHS=[
+  ['first attempt, changed window',{changed:true,resume:false}],
+  ['resume after transient card failure',{changed:true,resume:true}],
+  ['no-change window',{changed:false,resume:false}],
+ ];
+ let n=0;
+ for(const [kind,k] of KINDS)for(const [pname,pa] of PATHS){
+  const tracks={A:{owner:'u1',pub:true,stats:pa.changed?1:2,likes:2}};
+  const ctx=await run({tracks,curatedCounts:{A:pa.changed?1:0},trackIds:['A'],rawCurated:k.rawCurated,badBucket:k.badBucket,
+   mutateR2:r=>{
+    if(k.etagless)r.objects.get(CURATED_KEY).etag='';
+    k.edit?.(r);
+    if(pa.resume)r.stats.throwOnce.set('shared-track-card-v115/A.json',Error('R2 transient card'));
+   }});
+  const where=kind+' / '+pname;
+  if(pa.resume){await assert.rejects(ctx.call(),/R2 transient card/,where);
+   assert.ok(await ctx.storage.get('stage416/public/release'),where+' checkpoint saved');}
+  const out=await ctx.call();
+  assert.equal(out.status,pa.changed?'RELEASED':'NO_CHANGE',where+' '+JSON.stringify(out));
+  if(pa.changed){assert.equal(ctx.d1.tracks.A.stats,2,where);assert.equal(ctx.sent.length,1,where+' callback');
+   assert.equal(ctx.r2.json('internal/explore/shared-track-card-v115/A.json').card.likeCount,2,where);}
+  assert.equal(ctx.r2.stats.keys.filter(k2=>k2==='PUT '+CURATED_KEY).length,0,where+' curated untouched');
+  assert.equal(await ctx.storage.get(win.PUBLIC_LIKE_WINDOW_KEY_416),undefined,where+' window cleared');
+  assert.equal(await ctx.storage.get('stage416/public/release'),undefined,where+' checkpoint cleared');
+  n++;
+ }
+ console.log(label+' PASS S12d HOLD-kind x entry-path matrix ('+n+' cases): public release never blocked, curated never written');
+}
 // ---- S8: cold curated object (never created) → no create, no write
 {
  const tracks={A:{owner:'u1',pub:true,stats:2,likes:2}};
@@ -442,6 +484,12 @@ for(const [name,src] of Object.entries(variants)){
  assert.throws(()=>patchCuratedLikeCount466(bytes,{environment:'production'}),/466_LIKE_ACTIVE_CORE_HOLD/);
  assert.throws(()=>patchCuratedLikeCount466(bytes,{environment:'x',allowUnpinned:true}),/466_LIKE_ENV_HOLD/);
  const out=patchCuratedLikeCount466(bytes,OPT);
+ { // every composed curated call site is known and guarded (S12d exercises each); a new/unguarded site changes this count
+  const text=out.bytes.toString('utf8');
+  assert.equal((text.match(/serverCuratedLike466\.prepareCuratedLikeCount466\(/g)||[]).length,2,'prepare call sites');
+  assert.equal((text.match(/serverCuratedLike466\.applyCuratedLikeCount466\(/g)||[]).length,2,'apply call sites');
+  assert.equal((text.match(/serverCuratedLike466\.isCuratedDerivedHold466\(/g)||[]).length,4,'HOLD guards: release no-change + release changed + projection prepare + projection apply');
+ }
  const text=out.bytes.toString('utf8');
  assert.equal((text.match(/curatedEnv466\s*:\s*this\.env/g)||[]).length,1,'single alarm injection');
  // idempotence: a second application must HOLD, not stack

@@ -1,4 +1,5 @@
-// 좋아요 재전송 정책(#1884)과 팔로우 지연 신호 overlay(#1887)의 통합 시나리오 회귀 테스트.
+// 좋아요 '축소 안전 재전송'(APP424 후보, #1884 후속)과 팔로우 지연 신호 overlay(#1887)의 통합 시나리오 회귀 테스트.
+// 자동 재시도는 fetch 호출 전 실패(POST 0 확정)만, fetch 이후의 모든 실패는 모호(ambiguous)로 보류한다.
 // 실제 소스(exploreLikeService / exploreLikeReplayPolicy431 / soridrawPersistentCache /
 // exploreFollowSyncService / exploreSocialService)를 그대로 transpile 해 하나의 가짜 브라우저
 // (공유 localStorage·가짜 시계/타이머·Web Lock·오프라인 토글)와 like-d1only-171 계약을 흉내 낸
@@ -30,7 +31,7 @@ const makeMemoryStorage = () => {
 const makeServer = (world) => {
   const state = new Map();
   const server = {
-    state, calls: [], writes: 0, failNext: 0, loseResponseNext: 0, hold: null,
+    state, calls: [], writes: 0, failNext: 0, loseResponseNext: 0, hold: null, httpErrorNext: 0, badJsonNext: 0,
     get(uid, trackId) { return state.get(`${uid}|${trackId}`) || { liked: false, revision: 0, op: '', count: 5 }; },
     async handle(body) {
       if (server.failNext > 0) { server.failNext -= 1; throw new TypeError('network error'); }
@@ -58,7 +59,7 @@ const makeServer = (world) => {
 };
 
 const makeWorld = () => {
-  const world = { now: T0, tabs: [], online: true, storage: makeMemoryStorage(), locks: new Map() };
+  const world = { now: T0, tabs: [], online: true, storage: makeMemoryStorage(), locks: new Map(), posts: [] };
   world.server = makeServer(world);
   const rtdbHandlers = [];
   world.rtdb = rtdbHandlers;
@@ -112,12 +113,20 @@ const makeLoader = (stubs, globals, realAllow) => {
 };
 
 const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) => {
-  const tab = { timers: new Map(), listeners: new Map(), nextTimer: 1, follow: null, like: null };
+  const tab = { timers: new Map(), listeners: new Map(), nextTimer: 1, follow: null, like: null, authFail: 0, hangAuth: null };
   let markDead; const deathPromise = new Promise((r) => { markDead = r; });
   tab.fire = (type, detail) => { for (const fn of tab.listeners.get(type) || []) fn({ type, detail }); };
   const FakeDate = class extends Date { static now() { return world.now; } };
   const authState = { currentUser: null, cb: null };
-  const user = { uid, getIdToken: async () => 'id-token' };
+  const user = {
+    uid,
+    getIdToken: async () => {
+      if (tab.hangAuth) await tab.hangAuth; // 인증 preflight 중 문서 종료 등
+      if (tab.dead) return new Promise(() => {});
+      if (tab.authFail > 0) { tab.authFail -= 1; throw new Error('auth/network-request-failed'); }
+      return 'id-token';
+    },
+  };
   const window = {
     location: { hostname: 'soridraw.com' },
     localStorage: world.storage,
@@ -146,9 +155,26 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) =
     if (!world.online) throw new TypeError('offline');
     const path = String(url).replace('https://api.test', '');
     if (path === '/v1/me/likes/batch') {
+      // fetch 호출 = 요청이 클라이언트를 떠났을 수 있음. 서버 도착 여부와 무관하게 기록한다.
+      world.posts.push({ at: world.now, uid, mutations: JSON.parse(init.body).mutations.map((m) => ({ ...m })) });
       if (world.server.hold) { await world.server.hold; if (tab.dead) return new Promise(() => {}); }
+      if (world.server.httpErrorNext > 0) {
+        world.server.httpErrorNext -= 1;
+        return { ok: false, status: 503, json: async () => ({ message: 'service unavailable' }) };
+      }
       const payload = await world.server.handle({ uid, ...JSON.parse(init.body) });
+      if (world.server.badJsonNext > 0) {
+        world.server.badJsonNext -= 1;
+        return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token < in JSON'); } };
+      }
       return { ok: true, status: 200, json: async () => payload };
+    }
+    if (path.startsWith('/v1/me/social-snapshot')) { // 기존 canonical 읽기(app189 정산 증명) 응답
+      world.snapshotReads = (world.snapshotReads || 0) + 1;
+      const liked = world.snapshot?.liked || [];
+      return { ok: true, status: 200, json: async () => ({ ok: true, data: {
+        viewerProfile: {}, likedTrackIds: liked, likesComplete: true, exactLikeCount: liked.length,
+        likesSnapshotSource: 'd1', freshCanonicalSettlement: world.snapshot?.fresh === true } }) };
     }
     throw new Error(`unexpected fetch in integration test: ${path}`);
   };
@@ -200,7 +226,13 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) =
   tab.social = load('src/services/exploreSocialService.ts');
   tab.cache = persistentCache();
   tab.user = user; tab.auth = authState; tab.window = window; tab.rtdb = handlers;
-  tab.signIn = async () => { authState.currentUser = user; authState.cb(user); await settle(); };
+  tab.signalPath = `userSync/${uid}/exploreLike`;
+  // RTDB 는 항상 첫 스냅샷(유지된 마지막 변경 또는 null)을 준다.
+  tab.deliverSignal = async (raw) => { handlers.get(tab.signalPath)?.({ val: () => raw }); await settle(); };
+  tab.signIn = async ({ firstSnapshot = true } = {}) => {
+    authState.currentUser = user; authState.cb(user); await settle();
+    if (firstSnapshot) await tab.deliverSignal(null);
+  };
   tab.die = () => { tab.dead = true; markDead(); tab.timers.clear(); world.tabs = world.tabs.filter((t) => t !== tab); };
   world.tabs.push(tab);
   return tab;
@@ -242,40 +274,95 @@ test('오프라인 중에는 전송·소진 없이 건너뛰고, 재연결(onlin
   assert.deepEqual(readOutbox(world), {});
 });
 
-// ===== 3. 연결이 죽어 있는데 onLine=true: 재전송 1회 소진 후 online 재무장 1회 =====
-test('실패 → 30초 뒤 1회 재전송 → 소진 후 보류 → online 재무장 1회로 저장, 이후 추가 전송 없음', async () => {
+// ===== 3. 인증 preflight 실패(fetch 호출 전 = POST 0 확정): 기존 30초·1회 재전송, 소진 후 online 재무장 1회 =====
+test('인증 preflight 실패(POST 0)는 30초 뒤 1회 재전송 → 소진 후 보류 → online 재무장 1회로 저장', async () => {
   const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
   await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
-  world.server.failNext = 2;
+  tab.authFail = 2;
   await world.advance(31_000);
-  assert.equal(world.server.calls.length, 0);
-  assert.equal(readOutbox(world).trackA.retryCount, 1);
-  await world.advance(31_000); // 단 1회 재전송(실패)
-  assert.equal(readOutbox(world).trackA.retryCount, 3, '재전송 소진(>=2)');
+  assert.equal(world.posts.length, 0, 'fetch 호출 전 실패: POST 0');
+  let row = readOutbox(world).trackA;
+  assert.equal(row.retryCount, 1);
+  assert.equal(row.sendPhase431, 'prefetch', 'POST 0 이 확정된 상태로 남는다');
+  await world.advance(31_000); // 단 1회 재전송(다시 preflight 실패)
+  assert.equal(world.posts.length, 0);
+  row = readOutbox(world).trackA;
+  assert.equal(row.retryCount, 3, '재전송 소진(>=2)');
   await world.advance(30 * 60_000);
-  assert.equal(world.server.calls.length, 0, '소진 후 폴링 없음');
+  assert.equal(world.posts.length, 0, '소진 후 폴링 없음');
   await world.setOnline(true); // 실제 online 전이
   await world.advance(1_000);
-  assert.equal(world.server.calls.length, 1);
+  assert.equal(world.posts.length, 1);
   assert.equal(world.server.state.get(`${UID}|trackA`).liked, true);
   assert.deepEqual(readOutbox(world), {});
   await world.setOnline(true);
   await world.advance(60_000);
-  assert.equal(world.server.calls.length, 1, '두 번째 online 은 아무것도 보내지 않는다');
+  assert.equal(world.posts.length, 1, '두 번째 online 은 아무것도 보내지 않는다');
 });
 
-// ===== 4. 응답 유실(서버는 적용): 재전송은 duplicate W0 =====
-test('응답 유실 후 재전송은 duplicate(W0)로 끝나고 서버 쓰기는 1회(2행)뿐', async () => {
+test('인증 preflight 실패 1회 뒤 30초 재전송이 같은 operationId 로 성공한다(첫 POST 는 0회)', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  const operationId = readOutbox(world).trackA.operationId;
+  tab.authFail = 1;
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 0);
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 1);
+  assert.equal(world.posts[0].mutations[0].operationId, operationId, '같은 operationId');
+  assert.equal(world.server.writes, 2);
+  assert.deepEqual(readOutbox(world), {});
+});
+
+// ===== 4. fetch 호출 이후의 모든 실패는 모호 → 보류(자동 재전송·재무장·ACK·삭제 없음) =====
+const assertParkedAmbiguous = async (world, tab, label, { posts = 1 } = {}) => {
+  const before = JSON.stringify(readOutbox(world).trackA);
+  await world.advance(31_000);
+  assert.equal(world.posts.length, posts, label + ': 첫 시도 1회만(재전송 없음)');
+  const row = readOutbox(world).trackA;
+  assert.ok(row, label + ': 행 보존(삭제·ACK 없음)');
+  assert.equal(row.sendPhase431, 'ambiguous', label + ': 모호 상태');
+  const operationId = row.operationId;
+  await world.advance(2 * 60 * 60_000);
+  await world.setOnline(true); await world.advance(5_000); // 재연결도 재무장하지 않는다
+  const reborn = makeTab(world); await reborn.signIn(); // 앱 재시작도 마찬가지
+  await world.advance(60 * 60_000);
+  assert.equal(world.posts.length, posts, label + ': 시간·online·재시작 후에도 추가 POST 없음');
+  assert.equal(readOutbox(world).trackA.operationId, operationId, label + ': 같은 operation 으로 보존');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, label + ': 미확정 상태에서도 사용자의 하트 유지');
+  return before;
+};
+
+test('transport 오류(요청이 나갔을 수 있음)는 모호로 보류하고 자동 재전송하지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  world.server.failNext = 1;
+  await assertParkedAmbiguous(world, tab, 'transport');
+  assert.equal(world.server.calls.length, 0);
+});
+
+test('응답 유실(서버는 적용)은 모호로 보류하고 재전송하지 않는다 → 서버 쓰기는 1회(2행)뿐', async () => {
   const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
   await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
   world.server.loseResponseNext = 1;
-  await world.advance(31_000);
+  await assertParkedAmbiguous(world, tab, '응답 유실');
   assert.equal(world.server.writes, 2);
-  await world.advance(31_000);
-  assert.equal(world.server.calls.length, 2);
-  assert.equal(world.server.calls[1].results[0].status, 'duplicate');
-  assert.equal(world.server.writes, 2, '재전송은 추가 쓰기 없음');
-  assert.deepEqual(readOutbox(world), {});
+  assert.equal(world.server.calls.length, 1);
+});
+
+test('HTTP 오류 응답은 모호로 보류하고 재전송하지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  world.server.httpErrorNext = 1;
+  await assertParkedAmbiguous(world, tab, 'HTTP 503');
+});
+
+test('잘못된 JSON 응답(서버는 접수)도 모호로 보류하고 재전송하지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  world.server.badJsonNext = 1;
+  await assertParkedAmbiguous(world, tab, '잘못된 JSON');
+  assert.equal(world.server.writes, 2);
 });
 
 // ===== 5. 마지막 클릭 보호 =====
@@ -318,15 +405,35 @@ test('두 탭이 같은 outbox 를 동시에 보아도 한 번만 전송된다 (
   assert.deepEqual(readOutbox(world), {});
 });
 
-test('전송 중 탭이 종료된 고아 행은 새 탭이 로그인 시 1회 복구한다', async () => {
+test('fetch 직후 탭이 종료된 고아 행은 모호로 보류되어 새 탭/재연결/시간이 지나도 재전송하지 않는다', async () => {
   const world = makeWorld(); const a = makeTab(world); await a.signIn();
   await a.like.setExploreTrackLike(a.user, 'trackA', true, 5);
   let never; world.server.hold = new Promise((r) => { never = r; });
-  await world.advance(31_000); // a 가 마커를 쓰고 응답을 못 받은 채 종료
+  await world.advance(31_000); // a 는 fetch 를 호출해 모호 마커를 쓰고 응답을 못 받은 채 종료
+  assert.equal(world.posts.length, 1);
   assert.equal(readOutbox(world).trackA.canonicalInFlight416, true);
+  assert.equal(readOutbox(world).trackA.sendPhase431, 'ambiguous');
   a.die(); world.server.hold = null; never();
   const b = makeTab(world); await b.signIn(); // 앱 재시작: 로그인 시 기존 타이머만 재무장
   await world.advance(31_000);
+  await world.setOnline(true); await world.advance(2 * 60 * 60_000);
+  assert.equal(world.posts.length, 1, '자동 재전송 없음');
+  assert.equal(world.server.calls.length, 0);
+  assert.ok(readOutbox(world).trackA, '행 보존');
+  assert.equal(b.like.readExploreTrackLikeMembership127(UID, 'trackA'), true);
+});
+
+test('인증 preflight 중 탭이 종료된 고아 행(fetch 호출 전 = POST 0)은 새 탭이 로그인 시 1회 복구한다', async () => {
+  const world = makeWorld(); const a = makeTab(world); await a.signIn();
+  await a.like.setExploreTrackLike(a.user, 'trackA', true, 5);
+  let release; a.hangAuth = new Promise((r) => { release = r; });
+  await world.advance(31_000); // 마커만 쓰고 preflight 중 종료 — fetch 는 호출되지 않음
+  assert.equal(readOutbox(world).trackA.sendPhase431, 'prefetch');
+  a.die(); release();
+  assert.equal(world.posts.length, 0);
+  const b = makeTab(world); await b.signIn();
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 1);
   assert.equal(world.server.state.get(`${UID}|trackA`).liked, true);
   assert.deepEqual(readOutbox(world), {});
   assert.equal(world.server.writes, 2);
@@ -365,7 +472,7 @@ test('좋아요 재전송·online 재무장은 팔로우 캐시/overlay 를 건�
   const followBefore = Object.fromEntries([...world.storage.rows].filter(([k]) => /follow|social/.test(decodeURIComponent(k))));
   assert.equal(Object.keys(followBefore).length, 2);
   await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
-  world.server.failNext = 2;
+  tab.authFail = 2; // fetch 전 실패(POST 0)만 재전송·재무장 대상
   await world.advance(100_000);
   await world.setOnline(true);
   await world.advance(5_000);
@@ -381,4 +488,204 @@ test('대기 중인 로컬 팔로우 클릭이 있으면 resync 는 아무것도
   const before = new Map(world.storage.rows);
   assert.equal(tab.social.resyncExploreFollowCachesAfterMissedSignal(UID, 'artist', { following: true, at: T0, version: T0 }), false);
   assert.deepEqual(new Map(world.storage.rows), before);
+});
+
+// ===== 8. 보류(모호) 항목이 확정 관측을 가리지 않는다 (APP424 필수 추가 계약) =====
+// 활성 batch 경로는 operationId dedupe 가 없고 마지막 수신 의도가 이긴다. 모호 행을 자동 재전송하지 않는 대신,
+// 보류된 미확정 행이 같은 곡의 이후 '확정' 관측(계정 신호)을 영구히 가리지 않아야 한다. 행은 삭제·ACK 하지 않고 유지한다.
+let signalChain = new WeakMap();
+const confirmedSignal = (world, tab, results, over = {}) => {
+  const previous = signalChain.get(tab) || 0;
+  const version = over.version ?? Math.max(world.now + 5_000, previous + 1);
+  signalChain.set(tab, version);
+  return { version, previousVersion: previous, results: results.map((r) => ({ ownerUid: 'owner', ...r })), ...over, ...(over.version ? {} : {}) };
+};
+const parkAmbiguousLike = async (world, tab, { reachedServer = true } = {}) => {
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  if (reachedServer) world.server.loseResponseNext = 1; else world.server.failNext = 1;
+  await world.advance(31_000);
+  const row = readOutbox(world).trackA;
+  assert.equal(row.sendPhase431, 'ambiguous');
+  return row;
+};
+const phoneUnlikesTrackA = (world) => {
+  const st = { ...world.server.get(UID, 'trackA') };
+  world.server.state.set(`${UID}|trackA`, { ...st, liked: false, revision: st.revision + 1, op: 'phone-op', count: Math.max(0, st.count - 1) });
+};
+const displayCount = (tab, likeCount) => tab.like.overlayExploreLikeDisplayCounts(UID, [{ id: 'trackA', likeCount }])[0].likeCount;
+
+test('보류된 A like 뒤 허용된 canonical unlike 신호: 하트·숫자·내 좋아요가 확정 상태를 따르고 행/전송은 그대로', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab); // 서버에는 like 적용, 응답 유실 → 모호 보류
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, '미확정 동안은 사용자의 하트');
+  assert.equal(displayCount(tab, 5), 6, '미확정 동안은 낙관 숫자');
+  assert.deepEqual(Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID)), ['trackA']);
+  phoneUnlikesTrackA(world); // 다른 기기가 서버에서 취소(수신 시각이 더 늦음)
+  await tab.deliverSignal(confirmedSignal(world, tab, [{ trackId: 'trackA', liked: false, likeCount: 4 }]));
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false, '하트: 확정 상태');
+  assert.equal(displayCount(tab, 6), 4, '숫자: 확정 신호의 count (발명 count 아님)');
+  assert.deepEqual(Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID)), [], '내 좋아요 목록에서 빠짐');
+  assert.deepEqual(Array.from(tab.like.reconcileExploreLikedTrackCollectionState(UID, ['trackA'])), []);
+  const row = readOutbox(world).trackA;
+  assert.equal(row.operationId, parked.operationId, '행은 같은 operation 으로 유지(삭제·ACK 아님)');
+  assert.equal(row.confirmedObservation431.liked, false);
+  assert.equal(row.sendPhase431, 'ambiguous');
+  await world.advance(2 * 60 * 60_000);
+  assert.equal(world.posts.length, 1, '관측이 있어도 자동 재전송 없음');
+  assert.equal(world.server.get(UID, 'trackA').liked, false, '서버 최종 상태는 다른 기기의 취소');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false);
+  assert.equal(displayCount(tab, 4), 4, '잠금 만료 뒤에도 공유 count 그대로(비워 둔 값 없음)');
+});
+
+test('새로고침(새 탭) 후에도 확정 관측이 유지되고 보류 행은 그대로 남는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab);
+  phoneUnlikesTrackA(world);
+  const signal = confirmedSignal(world, tab, [{ trackId: 'trackA', liked: false, likeCount: 4 }]);
+  await tab.deliverSignal(signal);
+  tab.die();
+  const reloaded = makeTab(world); await reloaded.signIn({ firstSnapshot: false });
+  await reloaded.deliverSignal(signal); // 유지된 마지막 변경이 다시 전달되어도 이미 본 버전이므로 무시
+  assert.equal(reloaded.like.readExploreTrackLikeMembership127(UID, 'trackA'), false);
+  assert.equal(displayCount(reloaded, 6), 4);
+  assert.deepEqual(Array.from(reloaded.like.getExploreKnownLikeCandidateIds127(UID)), []);
+  assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
+  await world.advance(60 * 60_000);
+  assert.equal(world.posts.length, 1);
+});
+
+test('canonical 근거 없음: 무관한 곡·오래된 신호·같은 곡의 이전 상태 신호는 보류 행을 가리지도 지우지도 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab);
+  await tab.deliverSignal(confirmedSignal(world, tab, [{ trackId: 'trackA', liked: false, likeCount: 4 }],
+    { version: parked.ambiguousAt431 - 1_000 })); // 첫 fetch 보다 이전에 발행된 신호 = 근거 아님
+  await tab.deliverSignal(confirmedSignal(world, tab, [{ trackId: 'trackB', liked: true, likeCount: 3 }])); // 무관한 곡
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackB'), true, '무관한 곡은 정상 반영');
+  const row = readOutbox(world).trackA;
+  assert.equal(row.confirmedObservation431, undefined, '근거 없으면 관측을 기록하지 않는다');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, '기존 pending/unknown UX 유지');
+  assert.equal(displayCount(tab, 5), 6);
+  assert.equal(row.operationId, parked.operationId);
+  await world.advance(2 * 60 * 60_000);
+  assert.equal(world.posts.length, 1);
+  assert.ok(readOutbox(world).trackA, '신호 부재만으로 삭제·ACK 하지 않는다');
+});
+
+test('같은 상태의 확정 신호도 행을 삭제·ACK 하지 않는다(부울 동등만으로 정리하지 않음), 숫자는 확정 값', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab);
+  await tab.deliverSignal(confirmedSignal(world, tab, [{ trackId: 'trackA', liked: true, likeCount: 9 }]));
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true);
+  assert.equal(displayCount(tab, 5), 9, '확정 count');
+  assert.equal(readOutbox(world).trackA.operationId, parked.operationId, '행 유지');
+  assert.equal(world.posts.length, 1);
+});
+
+test('보류 + 독립 신규 클릭 혼합: 새 곡 B 만 보내고 보류된 A 는 그대로, A 를 다시 누르면 새 operation 만 전송', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab);
+  const parkedJson = JSON.stringify(readOutbox(world).trackA);
+  await tab.like.setExploreTrackLike(tab.user, 'trackB', true, 1); // 독립 신규 클릭
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 2);
+  assert.deepEqual(world.posts[1].mutations.map((m) => m.trackId), ['trackB'], 'B 만 전송, 보류된 A 는 포함하지 않는다');
+  assert.equal(world.server.state.get(`${UID}|trackB`).liked, true);
+  assert.equal(JSON.stringify(readOutbox(world).trackA), parkedJson, 'A 보류 행은 바이트 단위로 불변');
+  assert.equal(readOutbox(world).trackB, undefined, 'B 는 정상 ACK 로 정리');
+  // 사용자가 A 를 다시 누르면 새 operation 이 전송되고, 옛 operation 은 다시 보내지지 않는다
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', false, 6);
+  await world.advance(31_000);
+  const sentA = world.posts.flatMap((p) => p.mutations).filter((m) => m.trackId === 'trackA');
+  assert.equal(sentA.length, 2);
+  assert.notEqual(sentA[1].operationId, parked.operationId);
+  assert.equal(sentA[1].liked, false);
+  assert.equal(sentA.filter((m) => m.operationId === parked.operationId).length, 1, '옛 operationId 는 1회만');
+});
+
+test('관측 후 새 클릭 B: 확정 관측을 기준으로 새 operation 을 보내고 마지막 클릭이 최종', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab, { reachedServer: false }); // 요청은 서버에 도달하지 못했지만 클라이언트는 모름
+  await tab.deliverSignal(confirmedSignal(world, tab, [{ trackId: 'trackA', liked: false, likeCount: 4 }]));
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false);
+  const click = await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 4);
+  assert.equal(click.likeCount, 5, '확정 숫자 4 에서 +1');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true);
+  await world.advance(31_000);
+  const sent = world.posts[world.posts.length - 1].mutations[0];
+  assert.notEqual(sent.operationId, parked.operationId);
+  assert.equal(sent.baseLiked, false, '기준은 확정 관측(unlike)');
+  assert.equal(sent.liked, true);
+  assert.equal(world.server.get(UID, 'trackA').liked, true);
+  assert.deepEqual(readOutbox(world), {});
+});
+
+test('이 문서가 전송 중인 행에는 신호가 관측을 기록하지 않는다(기존 ACK 경로가 정리)', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  let release; world.server.hold = new Promise((r) => { release = r; });
+  await world.advance(31_000);
+  await tab.deliverSignal(confirmedSignal(world, tab, [{ trackId: 'trackA', liked: false, likeCount: 4 }]));
+  assert.equal(readOutbox(world).trackA.confirmedObservation431, undefined);
+  world.server.hold = null; release(); await world.advance(1_000);
+  assert.deepEqual(readOutbox(world), {}, '정상 ACK 는 그대로 행을 정리');
+});
+
+test('이전 버전이 남긴 전송 마커 행(phase 없음)은 모호로 간주해 재전송하지 않고 데이터는 보존', async () => {
+  const world = makeWorld(); const a = makeTab(world); await a.signIn();
+  await a.like.setExploreTrackLike(a.user, 'trackA', true, 5);
+  const key = outboxKey(world); const env = JSON.parse(world.storage.rows.get(key));
+  env.data.trackA = { ...env.data.trackA, canonicalInFlight416: true, retryCount: 0, attemptAt416: world.now };
+  world.storage.rows.set(key, JSON.stringify(env)); // 구버전이 쓴 전송 마커(phase 없음)
+  a.die();
+  const b = makeTab(world); await b.signIn();
+  await world.advance(2 * 60 * 60_000);
+  await world.setOnline(true); await world.advance(5_000);
+  assert.equal(world.posts.length, 0, '구버전 마커는 POST 0 을 증명하지 못하므로 자동 전송 없음');
+  const row = readOutbox(world).trackA;
+  assert.equal(row.desiredLiked, true);
+  assert.equal(row.operationId, env.data.trackA.operationId, '데이터 보존');
+});
+
+// ----- canonical 읽기(app189 정산 증명, 기존 경로) 관측 -----
+// A 를 한 번 확정 ACK(미정산 guard 생성) → 이어서 unlike 를 눌렀으나 응답 유실로 모호 보류 →
+// 이후 큐가 빈 canonical 정산 증명(기존 읽기)이 A 가 아직 liked 라고 확정 → 보류된 unlike 가 확정 상태를 가리면 안 됨.
+const likeAckedThenParkedUnlike = async (world, tab) => {
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  await world.advance(31_000); // 정상 ACK (guard: snapshotPending[trackA]=true)
+  assert.deepEqual(readOutbox(world), {});
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', false, 6);
+  world.server.failNext = 1; // unlike 요청은 응답을 받지 못함 → 모호 보류(실제 도달 여부는 클라이언트가 모름)
+  await world.advance(31_000);
+  const row = readOutbox(world).trackA;
+  assert.equal(row.sendPhase431, 'ambiguous');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false, '미확정 동안은 사용자의 unlike');
+  return row;
+};
+
+test('보류된 A unlike 뒤 queue-empty canonical 정산 증명이 A=liked 를 확정하면 하트가 확정 상태를 따르고 행은 유지', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await likeAckedThenParkedUnlike(world, tab);
+  const postsBefore = world.posts.length;
+  await world.advance(5_000);
+  world.snapshot = { liked: ['trackA'], fresh: true };
+  await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-1');
+  assert.equal(world.snapshotReads, 1, '기존 canonical 읽기 1회(추가 읽기 없음)');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, '확정 canonical 상태');
+  assert.deepEqual(Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID)), ['trackA']);
+  const row = readOutbox(world).trackA;
+  assert.equal(row.operationId, parked.operationId, '행 유지(삭제·ACK 아님)');
+  assert.equal(row.confirmedObservation431.source, 'canonical');
+  await world.advance(2 * 60 * 60_000);
+  assert.equal(world.posts.length, postsBefore, '자동 재전송 없음');
+});
+
+test('canonical 정산 증명이 아닌 일반 R2 스냅샷(지연 가능)은 보류 행을 가리는 기존 UX 를 바꾸지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await likeAckedThenParkedUnlike(world, tab);
+  await world.advance(5_000);
+  world.snapshot = { liked: ['trackA'], fresh: false };
+  await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-1');
+  assert.equal(readOutbox(world).trackA.confirmedObservation431, undefined, '신선한 정산 증명이 아니면 관측 아님');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false, '미확정 UX 유지');
+  assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
 });

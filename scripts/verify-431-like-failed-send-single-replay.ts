@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431,
+  canRecordExploreLikeObservation431,
   classifyExploreLikeSend431,
   exploreLikeSendDueAt431,
+  markExploreLikeFetchStart431,
   markExploreLikeSendStart431,
+  readExploreLikeConfirmedObservation431,
   rearmExploreLikeAfterReconnect431,
 } from '../src/services/exploreLikeReplayPolicy431';
 
@@ -15,60 +18,100 @@ const row = (over: Record<string, unknown> = {}) => ({ updatedAt: T, retryCount:
 assert.equal(classifyExploreLikeSend431(row(), T + 1), 'fresh');
 assert.equal(exploreLikeSendDueAt431(row()), T + 30_000);
 
-// --- failed send (retryCount 1) gets one replay 30s after the failure ---
-const failed = row({ retryCount: 1, canonicalInFlight416: true, attemptAt416: T + 31_000 });
-assert.equal(classifyExploreLikeSend431(failed, T + 32_000), 'replay');
-assert.equal(exploreLikeSendDueAt431(failed), T + 61_000);
+// --- APP424: only a failure BEFORE fetch (phase 'prefetch', POST 0) is replayable ---
+const prefetchFailed = row({ retryCount: 1, canonicalInFlight416: true, attemptAt416: T + 31_000, sendPhase431: 'prefetch' });
+assert.equal(classifyExploreLikeSend431(prefetchFailed, T + 32_000), 'replay');
+assert.equal(exploreLikeSendDueAt431(prefetchFailed), T + 61_000);
+const prefetchOrphan = row({ canonicalInFlight416: true, attemptAt416: T + 30_000, sendPhase431: 'prefetch' });
+assert.equal(classifyExploreLikeSend431(prefetchOrphan, T + 120_000), 'replay', 'died during auth preflight = POST 0');
 
-// --- document died before ACK (marker, retryCount 0) is recoverable once ---
-const orphan = row({ canonicalInFlight416: true, attemptAt416: T + 30_000 });
-assert.equal(classifyExploreLikeSend431(orphan, T + 120_000), 'replay');
-// legacy orphan without attemptAt still recovers from updatedAt
-assert.equal(classifyExploreLikeSend431(row({ canonicalInFlight416: true }), T + 120_000), 'replay');
+// --- after fetch the request may have reached the server: NEVER replayed ---
+const ambiguousFailed = row({ retryCount: 1, canonicalInFlight416: true, attemptAt416: T + 31_000, sendPhase431: 'ambiguous' });
+assert.equal(classifyExploreLikeSend431(ambiguousFailed, T + 32_000), 'parked');
+const ambiguousOrphan = row({ canonicalInFlight416: true, attemptAt416: T + 30_000, sendPhase431: 'ambiguous' });
+assert.equal(classifyExploreLikeSend431(ambiguousOrphan, T + 120_000), 'parked');
+// legacy marker rows (previous app version, no phase) cannot prove POST 0
+assert.equal(classifyExploreLikeSend431(row({ canonicalInFlight416: true }), T + 120_000), 'parked');
+assert.equal(classifyExploreLikeSend431(row({ retryCount: 1, canonicalInFlight416: true, attemptAt416: T + 31_000 }), T + 40_000), 'parked');
 
-// --- the replay is consumed up front: crash/failure afterwards stays parked ---
-const started = markExploreLikeSendStart431(failed, T + 62_000);
-assert.equal(started.retryCount, 2);
-assert.equal(started.canonicalInFlight416, true);
-assert.equal(started.attemptAt416, T + 62_000);
+// --- send start keeps the phase 'prefetch'; fetch start flips it to 'ambiguous' ---
+const started = markExploreLikeSendStart431(prefetchFailed, T + 62_000);
+assert.equal(started.retryCount, 2, 'the single replay is consumed up front');
+assert.equal(started.sendPhase431, 'prefetch');
 assert.equal(classifyExploreLikeSend431(started, T + 500_000), 'parked');
-const orphanStarted = markExploreLikeSendStart431(orphan, T + 121_000);
-assert.equal(orphanStarted.retryCount, 2);
-assert.equal(classifyExploreLikeSend431(orphanStarted, T + 500_000), 'parked');
-assert.equal(classifyExploreLikeSend431({ ...started, retryCount: 3 }, T + 500_000), 'parked');
-// a fresh send is not marked consumed
-assert.equal(markExploreLikeSendStart431(row(), T + 30_000).retryCount, 0);
+const sendingFresh = markExploreLikeSendStart431(row(), T + 30_000);
+assert.equal(sendingFresh.retryCount, 0, 'a fresh send is not marked consumed');
+assert.equal(sendingFresh.sendPhase431, 'prefetch');
+const fetched = markExploreLikeFetchStart431(sendingFresh, T + 30_100);
+assert.equal(fetched.sendPhase431, 'ambiguous');
+assert.equal(fetched.ambiguousAt431, T + 30_100);
+assert.equal(markExploreLikeFetchStart431(fetched, T + 99_999).ambiguousAt431, T + 30_100, 'first fetch time is never overwritten');
+assert.equal(classifyExploreLikeSend431({ ...fetched, retryCount: 1, attemptAt416: T + 40_000 }, T + 41_000), 'parked');
 
-// --- very old rows are never auto-replayed ---
+// --- very old prefetch rows are never auto-replayed ---
 assert.equal(classifyExploreLikeSend431(
-  row({ retryCount: 1, canonicalInFlight416: true, attemptAt416: T }),
+  row({ retryCount: 1, canonicalInFlight416: true, attemptAt416: T, sendPhase431: 'prefetch' }),
   T + EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431 + 1,
 ), 'parked');
 
-// --- reconnect re-arm: a consumed replay may be re-armed ONCE by a real 'online' ---
+// --- reconnect re-arm: only a PREFETCH-consumed replay may be re-armed ONCE ---
 const consumed = { ...started, attemptAt416: T + 62_000 };
 const rearmed = rearmExploreLikeAfterReconnect431(consumed, T + 200_000);
-assert.ok(rearmed, 'consumed row must be re-armable after reconnect');
+assert.ok(rearmed, 'consumed pre-fetch row must be re-armable after reconnect');
 assert.equal(rearmed!.retryCount, 1);
 assert.equal(rearmed!.rearmed431, true);
+assert.equal(rearmed!.sendPhase431, 'prefetch');
 assert.equal(classifyExploreLikeSend431(rearmed!, T + 200_000), 'replay');
 assert.ok(exploreLikeSendDueAt431(rearmed!) <= T + 200_000, 'reconnect replay is due immediately');
-// ...and the re-armed replay is consumed again and cannot be re-armed twice
 const rearmedStarted = markExploreLikeSendStart431(rearmed!, T + 200_001);
 assert.equal(rearmedStarted.retryCount, 2);
 assert.equal(classifyExploreLikeSend431(rearmedStarted, T + 900_000), 'parked');
 assert.equal(rearmExploreLikeAfterReconnect431(rearmedStarted, T + 900_000), null);
-// fresh / unsent rows and very old rows are not re-armed
+// ambiguous / legacy / fresh / very old rows are never re-armed by a reconnect
+assert.equal(rearmExploreLikeAfterReconnect431({ ...consumed, sendPhase431: 'ambiguous' }, T + 200_000), null);
+assert.equal(rearmExploreLikeAfterReconnect431({ ...consumed, sendPhase431: undefined }, T + 200_000), null);
 assert.equal(rearmExploreLikeAfterReconnect431(row(), T + 1), null);
-assert.equal(rearmExploreLikeAfterReconnect431(row({ retryCount: 1, canonicalInFlight416: true }), T + 1), null);
+assert.equal(rearmExploreLikeAfterReconnect431(row({ retryCount: 1, canonicalInFlight416: true, sendPhase431: 'prefetch' }), T + 1), null);
 assert.equal(rearmExploreLikeAfterReconnect431(
   { ...consumed, attemptAt416: T }, T + EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431 + 1), null);
+
+// --- unresolved vs confirmed: an observation attaches only to an ambiguous row, strictly after its first fetch ---
+const amb = { ...fetched, retryCount: 1, attemptAt416: T + 60_000 };
+assert.equal(canRecordExploreLikeObservation431(amb, T + 30_100), false, 'not later than the first fetch');
+assert.equal(canRecordExploreLikeObservation431(amb, T + 30_101), true);
+assert.equal(canRecordExploreLikeObservation431(prefetchFailed, T + 900_000), false, 'POST-0 rows keep the unsent-click rule');
+assert.equal(canRecordExploreLikeObservation431(row(), T + 900_000), false, 'fresh rows keep the unsent-click rule');
+assert.equal(canRecordExploreLikeObservation431(undefined, T + 900_000), false);
+assert.equal(canRecordExploreLikeObservation431({ ...amb, ambiguousAt431: undefined, attemptAt416: T + 60_000 }, T + 59_000), false, 'legacy: after last attempt');
+const observed = { ...amb, confirmedObservation431: { liked: false, likeCount: 4, source: 'signal' as const, observedAt: T + 90_000 } };
+assert.deepEqual(readExploreLikeConfirmedObservation431(observed), observed.confirmedObservation431);
+assert.equal(readExploreLikeConfirmedObservation431(amb), undefined, 'no observation = unresolved');
+assert.equal(readExploreLikeConfirmedObservation431({ ...observed, sendPhase431: 'prefetch' }), undefined);
+assert.equal(classifyExploreLikeSend431(observed, T + 900_000), 'parked', 'an observation never makes the row replayable');
 
 // --- wiring: reverting the service integration must FAIL this test ---
 const svc = readFileSync('src/services/exploreLikeService.ts', 'utf8');
 assert.match(svc, /from '\.\/exploreLikeReplayPolicy431'/);
 assert.match(svc, /classifyExploreLikeSend431\(row, Date\.now\(\)\)/);
 assert.match(svc, /sendClass === 'fresh' \|\| \(sendClass === 'replay' && !inflightByUid\.has\(uid\)\)/);
+// APP424: pre-fetch vs post-fetch boundary
+assert.match(svc, /const markPreFetchFailure431 = /);
+assert.match(svc, /authHeaders = await buildAuthHeaders\(user\);\n\s+\/\/ Runs synchronously right before fetch\(\); a throw here means fetch was NOT called\.\n\s+beforeFetch\?\.\(\);\n\s+\} catch \(error\) \{ throw markPreFetchFailure431\(error\); \}/);
+assert.match(svc, /markExploreLikeFetchStart431\(current, startedAt\)/);
+assert.match(svc, /const preFetch431 = isPreFetchFailure431\(reason\);/);
+assert.match(svc, /preFetch431 \? current : markExploreLikeFetchStart431\(current, Date\.now\(\)\)/);
+assert.match(svc, /current\.sendPhase431 !== 'ambiguous'\n?/);
+// the ambiguous marker must be persisted BEFORE the fetch call, i.e. inside beforeFetch (after auth, before fetch)
+const reqSrc424 = svc.slice(svc.indexOf('const requestExploreLike = async'), svc.indexOf('const normalizeBatchResults'));
+assert.ok(reqSrc424.indexOf('beforeFetch?.()') > 0 && reqSrc424.indexOf('beforeFetch?.()') < reqSrc424.indexOf('await fetch('), 'marker hook precedes fetch');
+// unresolved must not mask confirmed observations (display readers + signal + settlement)
+assert.match(svc, /const visiblePendingRow431 = /);
+assert.match(svc, /const pending = visiblePendingRow431\(rows\[id\]\);/);
+assert.match(svc, /canRecordExploreLikeObservation431\(pendingRow431, signal\.version\)/);
+assert.match(svc, /const pending = visiblePendingRow431\(outbox\[trackId\]\);/);
+assert.match(svc, /const pending = visiblePendingRow431\(readLikeOutbox\(uid\)\[trackId\]\);/);
+assert.match(svc, /visiblePendingRow431\(outbox\[id\]\)\?\.desiredLiked \?\? unresolved\[id\] \?\? confirmed\.has\(id\)/);
+assert.match(svc, /if \(inflightByUid\.has\(uid\) \|\| !canRecordExploreLikeObservation431/);
 assert.match(svc, /markExploreLikeSendStart431\(sending416\[row\.trackId\], Date\.now\(\)\)/);
 assert.match(svc, /current\.attemptAt416 = Date\.now\(\)/);
 assert.match(svc, /exploreLikeSendDueAt431\(row\) > Date\.now\(\)/);

@@ -15,10 +15,15 @@ import {
   publishExploreLikeIntent416, settleExploreLikeIntent416,
 } from './exploreLikeIntent416';
 import {
+  canRecordExploreLikeObservation431,
   classifyExploreLikeSend431,
   exploreLikeSendDueAt431,
+  markExploreLikeFetchStart431,
   markExploreLikeSendStart431,
+  readExploreLikeConfirmedObservation431,
   rearmExploreLikeAfterReconnect431,
+  type ExploreLikeConfirmedObservation431,
+  type ExploreLikeSendPhase431,
 } from './exploreLikeReplayPolicy431';
 import { publishExplorePublicLikeInvalidation192,hasSettledExplorePublicLikeSignal396, readSettledExplorePublicLikeCount396 } from './explorePublicLikeSyncService';
 import {
@@ -125,6 +130,9 @@ type ExploreLikePendingMutation = {
   canonicalInFlight416?: true; // persisted before request, protects shared-origin ambiguous send
   attemptAt416?: number; // 431: last send start/failure time; bounds the single replay
   rearmed431?: true; // 431: the one reconnect re-arm was already used
+  sendPhase431?: ExploreLikeSendPhase431; // 424: 'prefetch' = POST never issued; 'ambiguous' = fetch may have reached the server
+  ambiguousAt431?: number; // 424: first time the row became ambiguous (evidence must be later)
+  confirmedObservation431?: ExploreLikeConfirmedObservation431; // 424: confirmed state seen AFTER the row became ambiguous
 };
 
 type ExploreLikeOutbox = Record<string, ExploreLikePendingMutation>;
@@ -415,7 +423,7 @@ export const readExploreTrackLikeMembership127 = (uid: string, trackId: string):
   if (!uid || !id) return undefined;
   const rows = readDurableLikeOutbox416(uid);
   if (!rows) return undefined;
-  const pending = rows[id];
+  const pending = visiblePendingRow431(rows[id]);
   if (pending) return pending.desiredLiked;
   const tentative416 = readExploreLikeIntent416(uid, id);
   if (typeof tentative416 === 'boolean') return tentative416;
@@ -681,10 +689,26 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127, ini
   let unresolvedChanged = false;
   let locksChanged = false;
   const acceptedForUi141: ExploreLikeSyncEventDetail[] = [];
+  let observationChanged431 = false;
   for (const item of signal.results) {
     // A newer unsent local click must win. An older accepted-but-unsettled
     // intention must NOT permanently block a newer server-accepted device state.
-    if (pending[item.trackId]) continue;
+    const pendingRow431 = pending[item.trackId];
+    if (pendingRow431) {
+      // 424: a row whose POST may have reached the server (ambiguous, parked and
+      // not being sent by this document) must not mask a later CONFIRMED account
+      // state for the same track. The signal's own publish clock must be later
+      // than the first fetch; the row is kept (never deleted or ACKed here).
+      if (inflightByUid.has(uid) || !canRecordExploreLikeObservation431(pendingRow431, signal.version)) continue;
+      pending[item.trackId] = {
+        ...pendingRow431,
+        confirmedObservation431: {
+          liked: item.liked, source: 'signal', observedAt: acceptedAt,
+          ...(Number.isSafeInteger(item.likeCount) && item.likeCount >= 0 ? { likeCount: item.likeCount } : {}),
+        },
+      };
+      observationChanged431 = true;
+    }
     const existingLock420 = displayLocks[item.trackId];
     const receipt420 = readDeferredLikeClock420(item);
     const clock420 = receipt420.acceptedAtPublicClock420;
@@ -753,6 +777,7 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127, ini
       ...(suppressPrivateCount420 ? { privateCountExact416: false } : {}),
     });
   }
+  if (observationChanged431) persistLikeOutbox(uid, pending);
   if (changed) persistLikedStateCache(uid, cache);
   if (unresolvedChanged) writeSnapshotPending127(uid, unresolved);
   if (locksChanged) persistLikeDisplayLocks(uid, displayLocks);
@@ -1072,6 +1097,7 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const versionAtStart = readSeenLikeSignal127(uid);
       const repairAtStart = readRepairTarget127(uid);
+      const requestedAt424 = Date.now();
       const repairPartial182 = !verifySettlement189 &&
         readLikeLocal127(scopedLikeKey127(EXPLORE_LIKE_REPAIR_ATTEMPTED_182, uid)) !== '1';
       if (verifySettlement189) {
@@ -1141,6 +1167,21 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
       // override that proof forever (for example, PC 5 while R2/mobile are 10).
       // Preserve every current outbox intention; ordinary exact R2 snapshots do
       // not have this authority and keep the existing guard behavior.
+      // 424: only a queue-empty canonical settlement proof (not a possibly lagging
+      // R2 snapshot) is a confirmed observation for an ambiguous row, and only if
+      // its request began after the row's first fetch. The row is kept.
+      if (snapshot161.freshCanonicalSettlement) {
+        let observed424 = false;
+        for (const id of Object.keys(outbox)) {
+          if (settlementTrackIds190.length && !settlementTrackIds190.includes(id)) continue; // targeted proof: only its own IDs
+          if (!canRecordExploreLikeObservation431(outbox[id], requestedAt424)) continue;
+          outbox[id] = { ...outbox[id], confirmedObservation431: {
+            liked: confirmed.has(id), source: 'canonical', observedAt: Date.now(),
+          } };
+          observed424 = true;
+        }
+        if (observed424) persistLikeOutbox(uid, outbox);
+      }
       if (snapshot161.freshCanonicalSettlement) {
         const releaseIds190 = settlementTrackIds190.length
           ? settlementTrackIds190
@@ -1149,7 +1190,7 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
         // in that proof. A new guard created while the request was in flight
         // must stay protected until its own revision is verified.
         for (const id of releaseIds190) {
-          if (!outbox[id]) delete unresolved[id];
+          if (!visiblePendingRow431(outbox[id])) delete unresolved[id];
         }
         writeSnapshotPending127(uid, unresolved);
       }
@@ -1157,7 +1198,7 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
       const scope = new Set([...cache.keys(), ...confirmed, ...Object.keys(unresolved), ...Object.keys(outbox)]);
       let changed = false;
       for (const id of scope) {
-        const nextLiked = outbox[id]?.desiredLiked ?? unresolved[id] ?? confirmed.has(id);
+        const nextLiked = visiblePendingRow431(outbox[id])?.desiredLiked ?? unresolved[id] ?? confirmed.has(id);
         if (cache.get(id) === nextLiked) continue;
         cache.set(id, nextLiked);
         changed = true;
@@ -1166,7 +1207,9 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
       reconcileExploreLikedTrackCollectionSnapshot127(
         uid, likedIds, {
           ...unresolved,
-          ...Object.fromEntries(Object.entries(outbox).map(([id, row]) => [id, row.desiredLiked])),
+          ...Object.fromEntries(Object.entries(outbox)
+            .filter(([, row]) => visiblePendingRow431(row))
+            .map(([id, row]) => [id, row.desiredLiked])),
         },
       );
       markLocalLikeCatalogReady135(uid);
@@ -1457,8 +1500,32 @@ const normalizePendingMutation = (value: unknown): ExploreLikePendingMutation | 
     ...(Number.isSafeInteger(row.attemptAt416) && Number(row.attemptAt416) > 0
       ? { attemptAt416: Number(row.attemptAt416) } : {}),
     ...(row.rearmed431 === true ? { rearmed431: true as const } : {}),
+    ...(row.sendPhase431 === 'prefetch' || row.sendPhase431 === 'ambiguous' ? { sendPhase431: row.sendPhase431 } : {}),
+    ...(Number.isSafeInteger(row.ambiguousAt431) && Number(row.ambiguousAt431) > 0
+      ? { ambiguousAt431: Number(row.ambiguousAt431) } : {}),
+    ...(normalizeConfirmedObservation431(row.confirmedObservation431)
+      ? { confirmedObservation431: normalizeConfirmedObservation431(row.confirmedObservation431)! } : {}),
   };
 };
+
+const normalizeConfirmedObservation431 = (value: unknown): ExploreLikeConfirmedObservation431 | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const row = value as Partial<ExploreLikeConfirmedObservation431>;
+  const observedAt = Number(row.observedAt);
+  if (typeof row.liked !== 'boolean' || (row.source !== 'signal' && row.source !== 'canonical') ||
+      !Number.isSafeInteger(observedAt) || observedAt <= 0) return undefined;
+  const likeCount = Number(row.likeCount);
+  return {
+    liked: row.liked, source: row.source, observedAt,
+    ...(Number.isSafeInteger(likeCount) && likeCount >= 0 ? { likeCount } : {}),
+  };
+};
+
+// 424: an ambiguous row that has since seen a CONFIRMED observation of the same
+// track is "unresolved but not masking": display/membership/count follow the
+// observation. The row itself is kept (never deleted or ACKed by observation).
+const visiblePendingRow431 = (row: ExploreLikePendingMutation | undefined): ExploreLikePendingMutation | undefined =>
+  row && readExploreLikeConfirmedObservation431(row) ? undefined : row;
 
 const likeOutboxStorageKey416 = (environment: string, owner: string) =>
   ['soridraw_cache_envelope_v1', environment, owner, EXPLORE_LIKE_OUTBOX_CACHE_KEY]
@@ -1642,7 +1709,7 @@ export function overlayExploreLikeDisplayCounts<T extends { id: string; likeCoun
     const trackId = String(track.id || '').trim();
     if (!trackId) return track;
 
-    const pending = outbox[trackId];
+    const pending = visiblePendingRow431(outbox[trackId]);
     if (pending) {
       const pair = normalizeExploreLikeDisplayPair129(
         pending.desiredLiked,
@@ -1687,7 +1754,7 @@ export const hasExploreRemotePrivateHint416 = (uid: string, trackId: string): bo
 export const readExplorePrivateLikeDisplayCount416 = (
   uid: string, trackId: string, currentLikeCount?: number,
 ): number | undefined => {
-  const pending = readLikeOutbox(uid)[trackId];
+  const pending = visiblePendingRow431(readLikeOutbox(uid)[trackId]);
   if (pending) return pending.optimisticLikeCount;
   const effective = readExploreTrackLikeMembership127(uid, trackId);
   const hint = readExploreLikeIntentDetail416(uid, trackId);
@@ -1737,8 +1804,25 @@ const buildAuthHeaders = async (user: User) => {
   };
 };
 
-const requestExploreLike = async (user: User, path: string, init: RequestInit = {}) => {
-  const authHeaders = await buildAuthHeaders(user);
+// 424: only a failure BEFORE fetch() is called proves that no POST left the
+// client. Everything after that (transport error, HTTP error, bad JSON, lost
+// response) is ambiguous and must never trigger an automatic replay.
+const markPreFetchFailure431 = (error: unknown): Error => {
+  const base = error instanceof Error ? error : new Error(String(error || '좋아요 요청을 준비하지 못했습니다.'));
+  return Object.assign(base, { preFetch431: true as const });
+};
+const isPreFetchFailure431 = (error: unknown): boolean =>
+  Boolean(error && typeof error === 'object' && (error as { preFetch431?: unknown }).preFetch431 === true);
+
+const requestExploreLike = async (
+  user: User, path: string, init: RequestInit = {}, beforeFetch?: () => void,
+) => {
+  let authHeaders: Awaited<ReturnType<typeof buildAuthHeaders>>;
+  try {
+    authHeaders = await buildAuthHeaders(user);
+    // Runs synchronously right before fetch(); a throw here means fetch was NOT called.
+    beforeFetch?.();
+  } catch (error) { throw markPreFetchFailure431(error); }
   const response = await fetch(`${EXPLORE_API_BASE}${path}`, {
     ...init,
     headers: {
@@ -1941,6 +2025,25 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
             expectedRevision: pending.expectedRevision ?? 0,
           })),
         }),
+      }, () => {
+        // 424: persist 'ambiguous' for the EXACT sent operations immediately
+        // before fetch(). If it cannot be verified, do not send (still POST 0).
+        const rows = readDurableLikeOutbox416(uid);
+        if (!rows) throw new Error(likeOutboxReadFailure416);
+        const startedAt = Date.now();
+        for (const sent of batchEntries) {
+          const current = rows[sent.trackId];
+          if (current?.operationId === sent.operationId && current.updatedAt === sent.updatedAt) {
+            rows[sent.trackId] = markExploreLikeFetchStart431(current, startedAt);
+          }
+        }
+        persistLikeOutbox(uid, rows);
+        const verified = readDurableLikeOutbox416(uid);
+        if (!verified || batchEntries.some((sent) => {
+          const current = verified[sent.trackId];
+          return current?.operationId === sent.operationId && current.updatedAt === sent.updatedAt &&
+            current.sendPhase431 !== 'ambiguous';
+        })) throw new Error(likeOutboxReadFailure416);
       });
       const results = normalizeBatchResults(payload, batchEntries.map((pending) => pending.trackId));
       // An accepted response must match the specific mutation sent in THIS
@@ -2134,12 +2237,15 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
           liked: first.desiredLiked, likeCount: first.optimisticLikeCount, message: likeOutboxReadFailure416 });
         return;
       }
+      const preFetch431 = isPreFetchFailure431(reason);
       for (const pending of batchEntries) {
         const current = latest[pending.trackId];
         if (current?.updatedAt === pending.updatedAt) {
           current.retryCount = Math.min(8, current.retryCount + 1);
           current.attemptAt416 = Date.now();
-          latest[pending.trackId] = current;
+          // 424: after fetch() the server may already hold this operation; keep
+          // it ambiguous (parked). Only a pre-fetch failure keeps it replayable.
+          latest[pending.trackId] = preFetch431 ? current : markExploreLikeFetchStart431(current, Date.now());
         } else if (current && current.updatedAt > pending.updatedAt) {
           // The first request MAY have reached the server before the network
           // error. Explicitly retain the last click instead of deleting it as
@@ -2306,6 +2412,7 @@ export const getExploreKnownLikeCandidateIds127 = (uid: string, includePrivate41
     else candidates.delete(trackId);
   }
   for (const [trackId, pending] of Object.entries(outbox)) {
+    if (!visiblePendingRow431(pending)) continue;
     if (pending.desiredLiked) candidates.add(trackId);
     else candidates.delete(trackId);
   }
@@ -2327,7 +2434,7 @@ export const reconcileExploreLikedTrackCollectionState = (
   const effectiveLikedTrackIds: string[] = [];
   for (const trackId of scope) {
     const membership = includePrivate416 ? readExploreTrackLikeMembership127(normalizedUid, trackId)
-      : readLikeOutbox(normalizedUid)[trackId]?.desiredLiked ?? readCanonicalLikeMembership416(normalizedUid, trackId);
+      : visiblePendingRow431(readLikeOutbox(normalizedUid)[trackId])?.desiredLiked ?? readCanonicalLikeMembership416(normalizedUid, trackId);
     if (membership === true) {
       effectiveLikedTrackIds.push(trackId);
     }
@@ -2353,7 +2460,10 @@ export const setExploreTrackLike = async (
     schedulePendingFlush(user);
     throw new Error(likeOutboxReadFailure416);
   }
-  const existing = outbox[normalizedTrackId];
+  const existingRaw431 = outbox[normalizedTrackId];
+  // 424: an unresolved row that already saw a confirmed observation no longer
+  // defines the visible heart/count: the new click rebases on that observation.
+  const existing = visiblePendingRow431(existingRaw431);
   const cache = getLikedStateCache(uid);
   // Pending accepted-but-unsettled intent outranks a legacy cached heart.
   const previousVisibleLiked = existing?.desiredLiked ??
@@ -2363,8 +2473,8 @@ export const setExploreTrackLike = async (
   const canonicalBeforeIntent416 = existing
     ? existing.canonicalBeforeIntent416 ?? (existing.privatePredecessorUncertain416 ? undefined : existing.baseLiked)
     : readCanonicalLikeMembership416(uid, normalizedTrackId);
-  const privatePredecessorUncertain416 = existing?.privatePredecessorUncertain416 === true ||
-    (existing?.retryCount ?? 0) > 0 || existing?.canonicalInFlight416 === true || inflightByUid.has(uid) ||
+  const privatePredecessorUncertain416 = existingRaw431?.privatePredecessorUncertain416 === true ||
+    (existingRaw431?.retryCount ?? 0) > 0 || existingRaw431?.canonicalInFlight416 === true || inflightByUid.has(uid) ||
     Boolean(remoteBefore416 && remoteBefore416.operationId !== existing?.operationId) ||
     typeof canonicalBeforeIntent416 !== 'boolean';
   const baseLikeCount = existing?.baseLikeCount ??

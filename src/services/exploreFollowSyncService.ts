@@ -91,7 +91,12 @@ const addDeferred377 = (uid: string, signal: ExploreFollowSyncSignal377): void =
 };
 const rememberLiveFollowVersion377 = (uid: string, version: number): boolean => {
   // Unknown debt storage is not evidence that no repair is due.
-  if (readDeferred377(uid) !== null) return false;
+  const debt = readDeferred377(uid);
+  if (debt === undefined) return false;
+  if (debt) {
+    if (version > debt.version) persistDeferred377(uid, { ...debt, version });
+    return false;
+  }
   return rememberSeenFollowSignalVersion377(uid, version);
 };
 const readSeenFollowSignalVersion377 = (uid: string): number => {
@@ -294,8 +299,8 @@ export const subscribeExploreFollowSync377 = (
       } else if (handling === 'REMEMBER') {
         rememberLiveFollowVersion377(uid, signal.version);
       }
-      tryDeferred();
       if (signal.originDeviceId === ownDeviceId) {
+        tryDeferred();
         onStream720?.(true);
         return;
       }
@@ -303,10 +308,12 @@ export const subscribeExploreFollowSync377 = (
       // shared follow data without this signal. Never replay an old marker as
       // perpetual authority; it is only a short live convergence channel.
       if (Date.now() - signal.at > EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377) {
+        tryDeferred();
         onStream720?.(true);
         return;
       }
       listener(signal);
+      tryDeferred();
       onStream720?.(true);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(EXPLORE_FOLLOW_SYNC_EVENT_377, {

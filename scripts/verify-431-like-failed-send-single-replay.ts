@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   EXPLORE_LIKE_REPLAY_MAX_AGE_MS_431,
+  admitExploreLikeSignalObservation431,
   canRecordExploreLikeObservation431,
+  canReplaceExploreLikeObservation431,
   classifyExploreLikeSend431,
   exploreLikeSendDueAt431,
   markExploreLikeFetchStart431,
@@ -89,6 +91,27 @@ assert.equal(readExploreLikeConfirmedObservation431(amb), undefined, 'no observa
 assert.equal(readExploreLikeConfirmedObservation431({ ...observed, sendPhase431: 'prefetch' }), undefined);
 assert.equal(classifyExploreLikeSend431(observed, T + 900_000), 'parked', 'an observation never makes the row replayable');
 
+// --- admission: a REJECTED receipt never mutates an existing observation (LEAD-2 counterexample) ---
+const base = { row: observed, liked: false, likeCount: 0, staleByLock: false, newerLock: false, expiredReceipt: false, countProvable: true, now: T + 100_000 };
+// prior observation (observedAt T+90_000, no clock) vs older receipt clock 1500-style => rejected
+assert.equal(admitExploreLikeSignalObservation431({ ...base, receiptClock: T + 50_000 }), null, 'older than prior observation');
+assert.equal(admitExploreLikeSignalObservation431({ ...base, receiptClock: T + 95_000 })!.liked, false, 'newer receipt admitted');
+assert.equal(admitExploreLikeSignalObservation431({ ...base, receiptClock: T + 95_000, staleByLock: true }), null);
+assert.equal(admitExploreLikeSignalObservation431({ ...base, receiptClock: T + 95_000, newerLock: true }), null);
+assert.equal(admitExploreLikeSignalObservation431({ ...base, receiptClock: T + 95_000, expiredReceipt: true }), null);
+const withClock = { ...observed, confirmedObservation431: { ...observed.confirmedObservation431, acceptedAtPublicClock420: T + 120_000 } };
+assert.equal(admitExploreLikeSignalObservation431({ ...base, row: withClock, receiptClock: T + 119_000 }), null, 'older clock than prior receipt clock');
+assert.ok(admitExploreLikeSignalObservation431({ ...base, row: withClock, receiptClock: T + 121_000 }));
+// provisional / settled count is never copied as exact; boolean still admitted
+const noCount = admitExploreLikeSignalObservation431({ ...base, likeCount: 7, countProvable: false, receiptClock: T + 95_000 })!;
+assert.equal(noCount.likeCount, undefined);
+assert.equal(admitExploreLikeSignalObservation431({ ...base, likeCount: 7, receiptClock: T + 95_000 })!.likeCount, 7);
+assert.equal(admitExploreLikeSignalObservation431({ ...base, row: amb, likeCount: 7 })!.acceptedAtPublicClock420, undefined);
+// a canonical proof that started before the prior observation cannot replace it
+assert.equal(canReplaceExploreLikeObservation431(observed, T + 90_000), false);
+assert.equal(canReplaceExploreLikeObservation431(observed, T + 90_001), true);
+assert.equal(canReplaceExploreLikeObservation431(amb, T), true);
+
 // --- wiring: reverting the service integration must FAIL this test ---
 const svc = readFileSync('src/services/exploreLikeService.ts', 'utf8');
 assert.match(svc, /from '\.\/exploreLikeReplayPolicy431'/);
@@ -112,6 +135,20 @@ assert.match(svc, /const pending = visiblePendingRow431\(outbox\[trackId\]\);/);
 assert.match(svc, /const pending = visiblePendingRow431\(readLikeOutbox\(uid\)\[trackId\]\);/);
 assert.match(svc, /visiblePendingRow431\(outbox\[id\]\)\?\.desiredLiked \?\? unresolved\[id\] \?\? confirmed\.has\(id\)/);
 assert.match(svc, /if \(inflightByUid\.has\(uid\) \|\| !canRecordExploreLikeObservation431/);
+// admission happens BEFORE the observation is written, and a rejection leaves the row untouched
+const sigSrc = svc.slice(svc.indexOf('const applyRemoteLikeSignal127'), svc.indexOf('let activeLikeSignalUid127'));
+assert.ok(sigSrc.indexOf('admitExploreLikeSignalObservation431({') > 0 &&
+  sigSrc.indexOf('admitExploreLikeSignalObservation431({') < sigSrc.indexOf('confirmedObservation431: admitted431'), 'admit before record');
+assert.match(sigSrc, /if \(!admitted431\) continue;/);
+assert.ok(!/confirmedObservation431: \{\s*liked: item\.liked/.test(sigSrc), 'no raw observation write');
+assert.match(svc, /if \(!canReplaceExploreLikeObservation431\(outbox\[id\], requestedAt424\)\) continue;/);
+assert.match(svc, /const observed431 = readExploreLikeConfirmedObservation431\(rows\[id\]\);\n\s+if \(observed431\) return observed431\.liked;/);
+assert.match(svc, /const readEffectiveIntentDetail431 = /);
+assert.match(svc, /readEffectiveIntentDetail431\(detail\.uid, detail\.trackId\) !== null\) return;/);
+assert.match(svc, /observed431\?\.liked \?\? readCanonicalLikeMembership416\(uid, normalizedTrackId\)/);
+assert.match(svc, /existing\?\.baseLikeCount \?\? observed431\?\.likeCount \?\?/);
+assert.match(svc, /const nextLiked = readExploreLikeConfirmedObservation431\(outbox\[id\]\)\?\.liked \?\?/);
+assert.match(svc, /readExploreLikeConfirmedObservation431\(parkedRows424\[id\]\)\?\.liked === false\) continue;/);
 assert.match(svc, /markExploreLikeSendStart431\(sending416\[row\.trackId\], Date\.now\(\)\)/);
 assert.match(svc, /current\.attemptAt416 = Date\.now\(\)/);
 assert.match(svc, /exploreLikeSendDueAt431\(row\) > Date\.now\(\)/);

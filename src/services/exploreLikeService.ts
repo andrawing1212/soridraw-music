@@ -15,7 +15,9 @@ import {
   publishExploreLikeIntent416, settleExploreLikeIntent416,
 } from './exploreLikeIntent416';
 import {
+  admitExploreLikeSignalObservation431,
   canRecordExploreLikeObservation431,
+  canReplaceExploreLikeObservation431,
   classifyExploreLikeSend431,
   exploreLikeSendDueAt431,
   markExploreLikeFetchStart431,
@@ -217,7 +219,7 @@ const notifyExploreLikeUiSync139 = (detail: ExploreLikeSyncEventDetail) => {
   if (detail.source !== 'remote' && detail.source !== 'remote-intent') return;
   // An older accepted row remains durable, but cannot repaint or replace the
   // replayable UI hint for a different still-pending private operation.
-  if (detail.source === 'remote' && typeof readExploreLikeIntent416(detail.uid, detail.trackId) === 'boolean') return;
+  if (detail.source === 'remote' && readEffectiveIntentDetail431(detail.uid, detail.trackId) !== null) return;
   const normalizedUid = String(detail.uid || '').trim();
   const trackId = String(detail.trackId || '').trim();
   if (!normalizedUid || !trackId) return;
@@ -423,6 +425,10 @@ export const readExploreTrackLikeMembership127 = (uid: string, trackId: string):
   if (!uid || !id) return undefined;
   const rows = readDurableLikeOutbox416(uid);
   if (!rows) return undefined;
+  // 424: the latest admitted confirmed observation of a parked row is authoritative
+  // over its own stale pending hint and over older cached/R2 membership.
+  const observed431 = readExploreLikeConfirmedObservation431(rows[id]);
+  if (observed431) return observed431.liked;
   const pending = visiblePendingRow431(rows[id]);
   if (pending) return pending.desiredLiked;
   const tentative416 = readExploreLikeIntent416(uid, id);
@@ -693,6 +699,20 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127, ini
   for (const item of signal.results) {
     // A newer unsent local click must win. An older accepted-but-unsettled
     // intention must NOT permanently block a newer server-accepted device state.
+    const existingLock420 = displayLocks[item.trackId];
+    const receipt420 = readDeferredLikeClock420(item);
+    const clock420 = receipt420.acceptedAtPublicClock420;
+    // Existing personal receipt admission facts (pure reads, computed BEFORE any
+    // state - including a parked row's observation - is touched).
+    const alreadyPublished420 = clock420 !== undefined &&
+      hasSettledExplorePublicLikeSignal396(uid, item.trackId, clock420);
+    const newerLock420 = clock420 !== undefined && existingLock420 !== undefined &&
+      (existingLock420.acceptedAtPublicClock420 ?? existingLock420.updatedAt) > clock420;
+    const expiredReceipt420 = clock420 !== undefined &&
+      acceptedAt - clock420 > EXPLORE_LIKE_DEFERRED_PUBLIC_LOCK_MS_420;
+    const unprovenInitialRetained420 = initialRetained420 && lastSeen <= 0 && clock420 === undefined;
+    const staleByLock420 = clock420 !== undefined && existingLock420?.acceptedAtPublicClock420 !== undefined &&
+      existingLock420.acceptedAtPublicClock420 > clock420;
     const pendingRow431 = pending[item.trackId];
     if (pendingRow431) {
       // 424: a row whose POST may have reached the server (ambiguous, parked and
@@ -700,21 +720,19 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127, ini
       // state for the same track. The signal's own publish clock must be later
       // than the first fetch; the row is kept (never deleted or ACKed here).
       if (inflightByUid.has(uid) || !canRecordExploreLikeObservation431(pendingRow431, signal.version)) continue;
-      pending[item.trackId] = {
-        ...pendingRow431,
-        confirmedObservation431: {
-          liked: item.liked, source: 'signal', observedAt: acceptedAt,
-          ...(Number.isSafeInteger(item.likeCount) && item.likeCount >= 0 ? { likeCount: item.likeCount } : {}),
-        },
-      };
+      // Record ONLY after every existing receipt guard (and the prior observation)
+      // admits it; a rejected receipt leaves the prior observation byte-identical.
+      const admitted431 = admitExploreLikeSignalObservation431({
+        row: pendingRow431, liked: item.liked, likeCount: item.likeCount, receiptClock: clock420,
+        staleByLock: staleByLock420, newerLock: newerLock420, expiredReceipt: expiredReceipt420,
+        countProvable: !alreadyPublished420 && !unprovenInitialRetained420, now: acceptedAt,
+      });
+      if (!admitted431) continue;
+      pending[item.trackId] = { ...pendingRow431, confirmedObservation431: admitted431 };
       observationChanged431 = true;
     }
-    const existingLock420 = displayLocks[item.trackId];
-    const receipt420 = readDeferredLikeClock420(item);
-    const clock420 = receipt420.acceptedAtPublicClock420;
     // A delayed receipt cannot undo a newer accepted personal heart either.
-    if (clock420 !== undefined && existingLock420?.acceptedAtPublicClock420 !== undefined &&
-        existingLock420.acceptedAtPublicClock420 > clock420) continue;
+    if (staleByLock420) continue;
     // The 127 schema has no operation ID. Never let a same-boolean stale
     // receipt alone retire a pending hint. Only an exact terminal 416 row
     // can authorize cleanup; a later admitted 127 clock may finish it.
@@ -739,13 +757,6 @@ const applyRemoteLikeSignal127 = (uid: string, signal: ExploreLikeSignal127, ini
     }
     // Persist the accepted count as well as the heart: an RTDB event can arrive
     // before Explore mounts, and a cached Feed may still carry an older count.
-    const alreadyPublished420 = clock420 !== undefined &&
-      hasSettledExplorePublicLikeSignal396(uid, item.trackId, clock420);
-    const newerLock420 = clock420 !== undefined && existingLock420 !== undefined &&
-      (existingLock420.acceptedAtPublicClock420 ?? existingLock420.updatedAt) > clock420;
-    const expiredReceipt420 = clock420 !== undefined &&
-      acceptedAt - clock420 > EXPLORE_LIKE_DEFERRED_PUBLIC_LOCK_MS_420;
-    const unprovenInitialRetained420 = initialRetained420 && lastSeen <= 0 && clock420 === undefined;
     const suppressPrivateCount420 = alreadyPublished420 || newerLock420 || expiredReceipt420 || unprovenInitialRetained420;
     // Same-device echo must not replace its exact lock. On another device,
     // preserve the provisional count only against its original public base.
@@ -1143,8 +1154,10 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
         seedExploreLikedTrackCandidates129(uid, likedIds);
         const cache = getLikedStateCache(uid);
         let changed = false;
+        const parkedRows424 = readDurableLikeOutbox416(uid) ?? {};
         for (const id of likedIds) {
           if (cache.get(id) === true) continue;
+          if (readExploreLikeConfirmedObservation431(parkedRows424[id])?.liked === false) continue; // admitted newer state
           cache.set(id, true);
           changed = true;
         }
@@ -1175,6 +1188,8 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
         for (const id of Object.keys(outbox)) {
           if (settlementTrackIds190.length && !settlementTrackIds190.includes(id)) continue; // targeted proof: only its own IDs
           if (!canRecordExploreLikeObservation431(outbox[id], requestedAt424)) continue;
+          // A proof that started before the prior observation was recorded may be older.
+          if (!canReplaceExploreLikeObservation431(outbox[id], requestedAt424)) continue;
           outbox[id] = { ...outbox[id], confirmedObservation431: {
             liked: confirmed.has(id), source: 'canonical', observedAt: Date.now(),
           } };
@@ -1198,7 +1213,10 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
       const scope = new Set([...cache.keys(), ...confirmed, ...Object.keys(unresolved), ...Object.keys(outbox)]);
       let changed = false;
       for (const id of scope) {
-        const nextLiked = visiblePendingRow431(outbox[id])?.desiredLiked ?? unresolved[id] ?? confirmed.has(id);
+        // 424: an admitted observation on a parked row is the latest confirmed state;
+        // an ordinary (possibly lagging) snapshot must not overwrite it.
+        const nextLiked = readExploreLikeConfirmedObservation431(outbox[id])?.liked ??
+          visiblePendingRow431(outbox[id])?.desiredLiked ?? unresolved[id] ?? confirmed.has(id);
         if (cache.get(id) === nextLiked) continue;
         cache.set(id, nextLiked);
         changed = true;
@@ -1207,9 +1225,10 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
       reconcileExploreLikedTrackCollectionSnapshot127(
         uid, likedIds, {
           ...unresolved,
-          ...Object.fromEntries(Object.entries(outbox)
-            .filter(([, row]) => visiblePendingRow431(row))
-            .map(([id, row]) => [id, row.desiredLiked])),
+          ...Object.fromEntries(Object.entries(outbox).flatMap(([id, row]) => {
+            const observed = readExploreLikeConfirmedObservation431(row);
+            return observed ? [[id, observed.liked]] : [[id, row.desiredLiked]];
+          })),
         },
       );
       markLocalLikeCatalogReady135(uid);
@@ -1515,9 +1534,11 @@ const normalizeConfirmedObservation431 = (value: unknown): ExploreLikeConfirmedO
   if (typeof row.liked !== 'boolean' || (row.source !== 'signal' && row.source !== 'canonical') ||
       !Number.isSafeInteger(observedAt) || observedAt <= 0) return undefined;
   const likeCount = Number(row.likeCount);
+  const clock = Number(row.acceptedAtPublicClock420);
   return {
     liked: row.liked, source: row.source, observedAt,
     ...(Number.isSafeInteger(likeCount) && likeCount >= 0 ? { likeCount } : {}),
+    ...(Number.isSafeInteger(clock) && clock > 0 ? { acceptedAtPublicClock420: clock } : {}),
   };
 };
 
@@ -1526,6 +1547,17 @@ const normalizeConfirmedObservation431 = (value: unknown): ExploreLikeConfirmedO
 // observation. The row itself is kept (never deleted or ACKed by observation).
 const visiblePendingRow431 = (row: ExploreLikePendingMutation | undefined): ExploreLikePendingMutation | undefined =>
   row && readExploreLikeConfirmedObservation431(row) ? undefined : row;
+
+// 424: a private 416 hint for a track whose parked row already holds an admitted
+// confirmed observation must not mask it: the row's own (never ACKed) operation
+// hint, and any hint older than the observation, are superseded by it.
+const readEffectiveIntentDetail431 = (uid: string, trackId: string) => {
+  const hint = readExploreLikeIntentDetail416(uid, trackId);
+  if (!hint) return null;
+  const row = readDurableLikeOutbox416(uid)?.[trackId];
+  const observation = readExploreLikeConfirmedObservation431(row);
+  return observation && (hint.operationId === row?.operationId || hint.at <= observation.observedAt) ? null : hint;
+};
 
 const likeOutboxStorageKey416 = (environment: string, owner: string) =>
   ['soridraw_cache_envelope_v1', environment, owner, EXPLORE_LIKE_OUTBOX_CACHE_KEY]
@@ -1757,7 +1789,7 @@ export const readExplorePrivateLikeDisplayCount416 = (
   const pending = visiblePendingRow431(readLikeOutbox(uid)[trackId]);
   if (pending) return pending.optimisticLikeCount;
   const effective = readExploreTrackLikeMembership127(uid, trackId);
-  const hint = readExploreLikeIntentDetail416(uid, trackId);
+  const hint = readEffectiveIntentDetail431(uid, trackId);
   if (hint && typeof hint.optimisticLikeCount === 'number' && hint.liked === effective &&
       !hasSettledExplorePublicLikeSignal396(uid, trackId, hint.at)) {
     return normalizeExploreLikeDisplayPair129(hint.liked, hint.optimisticLikeCount).likeCount;
@@ -2412,7 +2444,11 @@ export const getExploreKnownLikeCandidateIds127 = (uid: string, includePrivate41
     else candidates.delete(trackId);
   }
   for (const [trackId, pending] of Object.entries(outbox)) {
-    if (!visiblePendingRow431(pending)) continue;
+    const observed431 = readExploreLikeConfirmedObservation431(pending);
+    if (observed431) {
+      if (observed431.liked) candidates.add(trackId); else candidates.delete(trackId);
+      continue;
+    }
     if (pending.desiredLiked) candidates.add(trackId);
     else candidates.delete(trackId);
   }
@@ -2464,6 +2500,7 @@ export const setExploreTrackLike = async (
   // 424: an unresolved row that already saw a confirmed observation no longer
   // defines the visible heart/count: the new click rebases on that observation.
   const existing = visiblePendingRow431(existingRaw431);
+  const observed431 = readExploreLikeConfirmedObservation431(existingRaw431);
   const cache = getLikedStateCache(uid);
   // Pending accepted-but-unsettled intent outranks a legacy cached heart.
   const previousVisibleLiked = existing?.desiredLiked ??
@@ -2472,12 +2509,12 @@ export const setExploreTrackLike = async (
   const remoteBefore416 = readExploreLikeIntentDetail416(uid, normalizedTrackId);
   const canonicalBeforeIntent416 = existing
     ? existing.canonicalBeforeIntent416 ?? (existing.privatePredecessorUncertain416 ? undefined : existing.baseLiked)
-    : readCanonicalLikeMembership416(uid, normalizedTrackId);
+    : observed431?.liked ?? readCanonicalLikeMembership416(uid, normalizedTrackId);
   const privatePredecessorUncertain416 = existingRaw431?.privatePredecessorUncertain416 === true ||
     (existingRaw431?.retryCount ?? 0) > 0 || existingRaw431?.canonicalInFlight416 === true || inflightByUid.has(uid) ||
     Boolean(remoteBefore416 && remoteBefore416.operationId !== existing?.operationId) ||
     typeof canonicalBeforeIntent416 !== 'boolean';
-  const baseLikeCount = existing?.baseLikeCount ??
+  const baseLikeCount = existing?.baseLikeCount ?? observed431?.likeCount ??
     readExplorePrivateLikeDisplayCount416(uid, normalizedTrackId, currentLikeCount) ??
     clampLikeCount(currentLikeCount);
   const optimisticAction127 = computeExploreLikeAction127(baseLiked, liked, baseLikeCount);

@@ -38,6 +38,7 @@ export type ExploreLikeConfirmedObservation431 = {
   likeCount?: number;
   source: 'signal' | 'canonical';
   observedAt: number;
+  acceptedAtPublicClock420?: number; // receipt clock of the admitted signal, to reject older receipts
 };
 
 export type ExploreLikeReplayRow431 = {
@@ -141,3 +142,43 @@ export const readExploreLikeConfirmedObservation431 = (
   row: ExploreLikeReplayRow431 | undefined,
 ): ExploreLikeConfirmedObservation431 | undefined =>
   row && isExploreLikeAmbiguous431(row) ? row.confirmedObservation431 : undefined;
+
+// Admission of a SIGNAL as a confirmed observation. It mirrors the existing
+// personal-receipt guards of the signal loop (stale / newer-lock / expired /
+// provisional count) and ADDS the prior observation of the same row, so a
+// rejected receipt can never mutate an already admitted observation. The
+// caller records the result only when it is non-null; null = keep the prior
+// observation untouched (and apply nothing for this parked track).
+export const admitExploreLikeSignalObservation431 = (input: {
+  row: ExploreLikeReplayRow431 | undefined;
+  liked: boolean;
+  likeCount?: number;
+  receiptClock?: number;
+  staleByLock: boolean;
+  newerLock: boolean;
+  expiredReceipt: boolean;
+  countProvable: boolean;
+  now: number;
+}): ExploreLikeConfirmedObservation431 | null => {
+  if (input.staleByLock || input.newerLock || input.expiredReceipt) return null;
+  const prior = readExploreLikeConfirmedObservation431(input.row);
+  const priorClock = prior ? (prior.acceptedAtPublicClock420 ?? prior.observedAt) : undefined;
+  if (input.receiptClock !== undefined && priorClock !== undefined && priorClock > input.receiptClock) return null;
+  const count = input.likeCount;
+  return {
+    liked: input.liked, source: 'signal', observedAt: input.now,
+    ...(input.receiptClock !== undefined ? { acceptedAtPublicClock420: input.receiptClock } : {}),
+    // An unproven provisional / already-settled count is never copied as exact.
+    ...(input.countProvable && Number.isSafeInteger(count) && Number(count) >= 0 ? { likeCount: Number(count) } : {}),
+  };
+};
+
+// A canonical settlement proof may replace an observation only if its request
+// started AFTER the observation was recorded (otherwise it can be older).
+export const canReplaceExploreLikeObservation431 = (
+  row: ExploreLikeReplayRow431 | undefined,
+  requestStartedAt: number,
+): boolean => {
+  const prior = readExploreLikeConfirmedObservation431(row);
+  return !prior || requestStartedAt > prior.observedAt;
+};

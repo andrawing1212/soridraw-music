@@ -112,8 +112,8 @@ const makeLoader = (stubs, globals, realAllow) => {
   return load;
 };
 
-const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) => {
-  const tab = { timers: new Map(), listeners: new Map(), nextTimer: 1, follow: null, like: null, authFail: 0, hangAuth: null };
+const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [], settledPublic = false } = {}) => {
+  const tab = { timers: new Map(), listeners: new Map(), nextTimer: 1, follow: null, like: null, authFail: 0, hangAuth: null, hints: {} };
   let markDead; const deathPromise = new Promise((r) => { markDead = r; });
   tab.fire = (type, detail) => { for (const fn of tab.listeners.get(type) || []) fn({ type, detail }); };
   const FakeDate = class extends Date { static now() { return world.now; } };
@@ -171,6 +171,7 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) =
     }
     if (path.startsWith('/v1/me/social-snapshot')) { // 기존 canonical 읽기(app189 정산 증명) 응답
       world.snapshotReads = (world.snapshotReads || 0) + 1;
+      if (world.snapshotHold) await world.snapshotHold;
       const liked = world.snapshot?.liked || [];
       return { ok: true, status: 200, json: async () => ({ ok: true, data: {
         viewerProfile: {}, likedTrackIds: liked, likesComplete: true, exactLikeCount: liked.length,
@@ -194,13 +195,16 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [] } = {}) =
     './exploreLikedTracksService': { patchExploreLikedTrackMembership() {}, reconcileExploreLikedTrackCollectionSnapshot127() {}, seedExploreLikedTrackCandidates129() {} },
     '../lib/cloudflareDiagnostics': { recordCloudflareResponse() {}, recordCloudflareLocalCacheHit() {} },
     './exploreLikeIntent416': {
-      readExploreLikeIntent416: () => undefined, readExploreLikeIntentDetail416: () => undefined,
-      listExploreLikeIntents416: () => ({}), discardExploreLikeIntentSession416() {}, clearExploreLikeIntent416() {},
+      // tab.hints[trackId] = { liked, operationId, at, version, status, optimisticLikeCount }: 이 기기가 받은 비공개 416 힌트
+      readExploreLikeIntent416: (_uid, id) => tab.hints[id]?.liked,
+      readExploreLikeIntentDetail416: (_uid, id) => (tab.hints[id] ? { trackId: id, ...tab.hints[id] } : null),
+      listExploreLikeIntents416: () => Object.fromEntries(Object.entries(tab.hints).map(([id, h]) => [id, h.liked])),
+      discardExploreLikeIntentSession416() {}, clearExploreLikeIntent416() {},
       subscribeExploreLikeIntent416: () => () => {}, publishExploreLikeIntent416: async () => null,
       settleExploreLikeIntent416: async () => {},
     },
     './explorePublicLikeSyncService': {
-      publishExplorePublicLikeInvalidation192: async () => {}, hasSettledExplorePublicLikeSignal396: () => false,
+      publishExplorePublicLikeInvalidation192: async () => {}, hasSettledExplorePublicLikeSignal396: () => settledPublic,
       readSettledExplorePublicLikeCount396: () => undefined,
     },
     // follow 쪽 외부 의존: 네트워크 계층만 스텁, 캐시는 실제 모듈(공유 localStorage)
@@ -687,5 +691,140 @@ test('canonical 정산 증명이 아닌 일반 R2 스냅샷(지연 가능)은 �
   await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-1');
   assert.equal(readOutbox(world).trackA.confirmedObservation431, undefined, '신선한 정산 증명이 아니면 관측 아님');
   assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false, '미확정 UX 유지');
+  assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
+});
+
+// ===== 9. 거부된 receipt 가 보류 행의 기존 관측을 바꾸지 않는다 (PR #1894 LEAD-2 반례) =====
+const receiptSignal = (world, tab, result, version) => {
+  const previous = signalChain.get(tab) || 0;
+  const v = Math.max(version ?? world.now + 5_000, previous + 1);
+  signalChain.set(tab, v);
+  return { version: v, previousVersion: previous, results: [{ ownerUid: 'owner', ...result }] };
+};
+const dropDisplayLocks = (world) => {
+  for (const k of [...world.storage.rows.keys()]) if (decodeURIComponent(k).includes('explore-like-display-lock-120')) world.storage.rows.delete(k);
+};
+
+test('이전 관측(liked=true,count 8)이 있을 때 더 새로운 publish version 이라도 stale receipt 는 관측·행·표시를 바꾸지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab);
+  const clock1 = world.now + 1_000;
+  await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: true, likeCount: 8,
+    acceptedAtPublicClock420: clock1, basePublicLikeCount420: 5 }));
+  const before = readOutbox(world).trackA;
+  assert.equal(before.confirmedObservation431.liked, true);
+  assert.equal(before.confirmedObservation431.likeCount, 8);
+  dropDisplayLocks(world); // 표시 잠금이 정리된 뒤에도 보류 행의 관측이 receipt 순서를 지켜야 한다
+  await world.advance(2_000);
+  // 더 새로운 publish version, 그러나 receipt clock 은 이전 관측보다 오래됨(지연 도착한 stale receipt)
+  await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: false, likeCount: 0,
+    acceptedAtPublicClock420: clock1 - 500, basePublicLikeCount420: 5 }, world.now + 10_000));
+  const after = readOutbox(world).trackA;
+  assert.equal(JSON.stringify(after), JSON.stringify(before), '거부된 receipt 는 행을 한 바이트도 바꾸지 않는다');
+  assert.equal(after.operationId, parked.operationId);
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, '하트 불변');
+  assert.deepEqual(Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID)), ['trackA'], '내 좋아요 불변');
+  assert.equal(world.posts.length, 1, '전송 없음');
+  await world.advance(2 * 60 * 60_000);
+  assert.equal(world.posts.length, 1);
+  // 새 클릭의 baseline 은 보존된 관측(liked=true, count 8)을 사용한다
+  const click = await tab.like.setExploreTrackLike(tab.user, 'trackA', false, 3);
+  assert.equal(click.likeCount, 7, '보존된 관측 count 8 에서 -1');
+  await world.advance(31_000);
+  const sent = world.posts[world.posts.length - 1].mutations[0];
+  assert.equal(sent.baseLiked, true, 'baseline = 보존된 관측');
+  assert.equal(sent.liked, false);
+  assert.notEqual(sent.operationId, parked.operationId);
+});
+
+test('만료된 receipt·미증명 provisional count 는 관측으로 쓰지 않거나(거부) count 를 exact 로 복사하지 않는다', async () => {
+  // 만료된 receipt(25분 초과) = 거부
+  const w1 = makeWorld(); const t1 = makeTab(w1); await t1.signIn();
+  const p1 = await parkAmbiguousLike(w1, t1);
+  await t1.deliverSignal(receiptSignal(w1, t1, { trackId: 'trackA', liked: false, likeCount: 4,
+    acceptedAtPublicClock420: w1.now - 26 * 60_000, basePublicLikeCount420: 5 }));
+  assert.equal(readOutbox(w1).trackA.confirmedObservation431, undefined, '만료 receipt 는 관측 아님');
+  assert.equal(t1.like.readExploreTrackLikeMembership127(UID, 'trackA'), true);
+  assert.equal(readOutbox(w1).trackA.operationId, p1.operationId);
+  // 이미 공개 정산된 count(alreadyPublished) = 하트는 인정하되 count 는 복사하지 않음
+  const w2 = makeWorld(); const t2 = makeTab(w2, { settledPublic: true }); await t2.signIn();
+  await parkAmbiguousLike(w2, t2);
+  await t2.deliverSignal(receiptSignal(w2, t2, { trackId: 'trackA', liked: false, likeCount: 4,
+    acceptedAtPublicClock420: w2.now + 1_000, basePublicLikeCount420: 5 }));
+  const obs = readOutbox(w2).trackA.confirmedObservation431;
+  assert.equal(obs.liked, false);
+  assert.equal(obs.likeCount, undefined, '정산된 공개 count 를 비공개 exact count 로 복사하지 않는다');
+});
+
+test('같은 operation 의 416 pending hint 와 오래된 R2 캐시가 admitted 관측을 다시 가리지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab);
+  tab.hints.trackA = { liked: true, operationId: parked.operationId, at: world.now, version: 1, status: 'pending', optimisticLikeCount: 6 };
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, '관측 전: 보류 행의 하트');
+  await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: false, likeCount: 4,
+    acceptedAtPublicClock420: world.now + 1_000, basePublicLikeCount420: 5 }));
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false, '같은 operation 힌트가 관측을 가리지 않음');
+  assert.deepEqual(Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID)), [], '내 좋아요에서도 제외');
+  assert.equal(displayCount(tab, 5), 4, '힌트의 낙관 count(6)가 아니라 확정 count');
+  // 일반(지연 가능) R2 스냅샷이 더 새로운 admitted 상태를 덮어쓰지 않는다
+  world.snapshot = { liked: ['trackA'], fresh: false };
+  await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-9');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false, '일반 스냅샷이 admitted unlike 를 덮지 않음');
+  assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
+});
+
+test('이미 기록된 신호 관측보다 먼저 시작된 canonical 정산 증명은 관측을 바꾸지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  await world.advance(31_000); // 정상 ACK(미정산 guard)
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', false, 6);
+  world.server.failNext = 1; await world.advance(31_000); // 모호 보류
+  await world.advance(5_000);
+  const startedBefore = world.now;
+  // 증명 요청이 시작된 뒤(응답 전) 더 새로운 신호가 관측으로 기록된다 → 증명 결과는 그보다 오래된 상태
+  let release; world.snapshotHold = new Promise((r) => { release = r; });
+  world.snapshot = { liked: ['trackA'], fresh: true };
+  const proof = tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-2');
+  await settle();
+  await world.advance(1_000);
+  await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: false, likeCount: 2,
+    acceptedAtPublicClock420: world.now + 500, basePublicLikeCount420: 3 }));
+  const observed = readOutbox(world).trackA.confirmedObservation431;
+  assert.equal(observed.source, 'signal');
+  world.snapshotHold = null; release(); await proof.catch(() => {}); await settle();
+  void startedBefore;
+  const after = readOutbox(world).trackA.confirmedObservation431;
+  assert.equal(after.source, 'signal', '더 일찍 시작된 증명은 더 새로운 신호 관측을 대체하지 않는다');
+  assert.equal(after.liked, false);
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false);
+});
+
+test('같은 boolean 의 확정 관측이어도 같은 operation 416 hint 의 낙관 count 가 확정 count 를 가리지 않고, 원격 repaint 도 hint 에 막히지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await parkAmbiguousLike(world, tab);
+  tab.hints.trackA = { liked: true, operationId: parked.operationId, at: world.now, version: 1, status: 'pending', optimisticLikeCount: 6 };
+  const repaints = [];
+  tab.like.subscribeExploreLikeUiSync139(UID, (detail) => repaints.push(detail));
+  await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: true, likeCount: 9,
+    acceptedAtPublicClock420: world.now + 1_000, basePublicLikeCount420: 5 }));
+  assert.equal(displayCount(tab, 5), 9, '확정 count 9 (hint 낙관 6 아님)');
+  assert.ok(repaints.some((d) => d.trackId === 'trackA' && d.liked === true && d.likeCount === 9), '확정 관측이 UI 로 전달됨');
+  assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
+});
+
+test('canonical 정산 증명으로 얻은 관측을 이후의 일반(지연 가능) R2 스냅샷이 덮어쓰지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await likeAckedThenParkedUnlike(world, tab);
+  await world.advance(5_000);
+  world.snapshot = { liked: ['trackA'], fresh: true };
+  await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-1');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true);
+  // 이후 일반 스냅샷이 (지연되어) A 를 liked 가 아니라고 말해도 admitted 관측이 우선
+  tab.like.invalidateExplorePersonalLikeBaseline127(UID);
+  world.snapshot = { liked: [], fresh: false };
+  await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-2');
+  assert.equal(world.snapshotReads >= 2, true, '일반 스냅샷 경로가 실제로 실행됨');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, 'admitted 관측 유지');
+  assert.deepEqual(Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID)), ['trackA']);
   assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
 });

@@ -4219,14 +4219,51 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         const direction = profileConnectionsOpen376Ref.current;
         const affected = (direction === 'following' && activeTarget === viewerUid377) ||
           (direction === 'followers' && debt.targets.includes(activeTarget));
-        if (affected) {
-          // Do not invent missing profile cards or spend a second recovery GET.
-          // Fence a stale in-flight modal and use the existing explicit open
-          // path for a complete card list.
-          profileConnectionsRequest376Ref.current += 1;
-          setProfileConnectionsOpen376(null);
-          setProfileConnectionsLoading376(false);
-          setSocialNotice('팔로우 상태가 갱신됐습니다. 상세 목록을 다시 열면 최신 내용을 확인할 수 있어요.');
+        if (affected && direction) {
+          // Only an already-open affected modal needs card data. Reuse the
+          // existing live-follow bounded list path; never close the modal,
+          // manufacture cards/counts, or add a background refresh.
+          const request = ++profileConnectionsRequest376Ref.current;
+          const stillCurrent = () => active377 &&
+            auth.currentUser?.uid === viewerUid377 &&
+            activeProfileUidRef.current === activeTarget &&
+            profileConnectionsOpen376Ref.current === direction &&
+            profileConnectionsRequest376Ref.current === request &&
+            isDeferredExploreFollowingCurrent377(viewerUid377, result.generation);
+          setProfileConnectionsLoading376(true);
+          try {
+            const page = await getExploreProfileConnections(activeTarget, direction);
+            if (!stillCurrent()) return false;
+            const visibleIds = new Set(page.items.map(item => item.uid));
+            // A stale connection page must not undo a recovered exact
+            // membership. Absence is evidence only on a complete page.
+            const complete = page.countComplete === true && !page.nextCursor &&
+              !page.hasUnresolvedProfiles;
+            const contradicts = direction === 'following'
+              ? page.items.some(item => !following.has(item.uid)) ||
+                (complete && result.uids.some(uid => !visibleIds.has(uid)))
+              : (visibleIds.has(viewerUid377) && !following.has(activeTarget)) ||
+                (complete && following.has(activeTarget) && !visibleIds.has(viewerUid377));
+            if (contradicts) {
+              invalidateExploreProfileConnections377(activeTarget, direction);
+              setProfileConnectionsIncomplete661(true);
+              return false; // retain debt; do not certify a stale modal
+            }
+            profileConnectionsCache376Ref.current.set(activeTarget + ':' + direction, page);
+            setProfileConnectionsItems376(page.items);
+            setProfileConnectionsNextCursor376(page.nextCursor);
+            setProfileConnectionsIncomplete661(page.hasUnresolvedProfiles === true);
+          } catch (error) {
+            if (stillCurrent()) {
+              console.warn('[377] deferred follow list refresh unavailable', error);
+              setProfileConnectionsIncomplete661(true);
+            }
+            return false;
+          } finally {
+            if (active377 && auth.currentUser?.uid === viewerUid377 &&
+                profileConnectionsRequest376Ref.current === request)
+              setProfileConnectionsLoading376(false);
+          }
         }
         return true;
       },

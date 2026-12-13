@@ -1187,6 +1187,9 @@ const ensurePersonalLikeBaseline127 = async (user: User, observedR2Revision189 =
         let observed424 = false;
         for (const id of Object.keys(outbox)) {
           if (settlementTrackIds190.length && !settlementTrackIds190.includes(id)) continue; // targeted proof: only its own IDs
+          // A document that is sending (any batch) cannot tell which side of its own
+          // request a canonical proof falls on: no observation while in flight.
+          if (inflightByUid.has(uid)) continue;
           if (!canRecordExploreLikeObservation431(outbox[id], requestedAt424)) continue;
           // A proof that started before the prior observation was recorded may be older.
           if (!canReplaceExploreLikeObservation431(outbox[id], requestedAt424)) continue;

@@ -107,6 +107,12 @@ const noCount = admitExploreLikeSignalObservation431({ ...base, likeCount: 7, co
 assert.equal(noCount.likeCount, undefined);
 assert.equal(admitExploreLikeSignalObservation431({ ...base, likeCount: 7, receiptClock: T + 95_000 })!.likeCount, 7);
 assert.equal(admitExploreLikeSignalObservation431({ ...base, row: amb, likeCount: 7 })!.acceptedAtPublicClock420, undefined);
+// a prior observation is never replaced by a receipt whose order is unproven (no / malformed clock)
+assert.equal(admitExploreLikeSignalObservation431({ ...base }), null, 'prior + clockless => preserved');
+assert.equal(admitExploreLikeSignalObservation431({ ...base, row: withClock }), null, 'prior clocked + clockless => preserved');
+assert.ok(admitExploreLikeSignalObservation431({ ...base, row: amb, likeCount: 3 }), 'first observation may be clockless');
+assert.equal(canReplaceExploreLikeObservation431(withClock, T + 120_000), false, 'proof must start after the prior receipt clock too');
+assert.equal(canReplaceExploreLikeObservation431(withClock, T + 120_001), true);
 // a canonical proof that started before the prior observation cannot replace it
 assert.equal(canReplaceExploreLikeObservation431(observed, T + 90_000), false);
 assert.equal(canReplaceExploreLikeObservation431(observed, T + 90_001), true);
@@ -141,6 +147,7 @@ assert.ok(sigSrc.indexOf('admitExploreLikeSignalObservation431({') > 0 &&
   sigSrc.indexOf('admitExploreLikeSignalObservation431({') < sigSrc.indexOf('confirmedObservation431: admitted431'), 'admit before record');
 assert.match(sigSrc, /if \(!admitted431\) continue;/);
 assert.ok(!/confirmedObservation431: \{\s*liked: item\.liked/.test(sigSrc), 'no raw observation write');
+assert.match(svc, /if \(inflightByUid\.has\(uid\)\) continue;\n\s+if \(!canRecordExploreLikeObservation431\(outbox\[id\], requestedAt424\)\) continue;/);
 assert.match(svc, /if \(!canReplaceExploreLikeObservation431\(outbox\[id\], requestedAt424\)\) continue;/);
 assert.match(svc, /const observed431 = readExploreLikeConfirmedObservation431\(rows\[id\]\);\n\s+if \(observed431\) return observed431\.liked;/);
 assert.match(svc, /const readEffectiveIntentDetail431 = /);

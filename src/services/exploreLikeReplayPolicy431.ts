@@ -162,8 +162,15 @@ export const admitExploreLikeSignalObservation431 = (input: {
 }): ExploreLikeConfirmedObservation431 | null => {
   if (input.staleByLock || input.newerLock || input.expiredReceipt) return null;
   const prior = readExploreLikeConfirmedObservation431(input.row);
-  const priorClock = prior ? (prior.acceptedAtPublicClock420 ?? prior.observedAt) : undefined;
-  if (input.receiptClock !== undefined && priorClock !== undefined && priorClock > input.receiptClock) return null;
+  if (prior) {
+    // An existing observation (canonical proof or clocked receipt) is only
+    // replaced by a receipt whose ORDER is proven: a missing / malformed /
+    // incomparable receipt clock proves nothing, however new its publish
+    // version looks. The first observation stays admissible without a clock.
+    if (input.receiptClock === undefined) return null;
+    const priorClock = prior.acceptedAtPublicClock420 ?? prior.observedAt;
+    if (priorClock > input.receiptClock) return null;
+  }
   const count = input.likeCount;
   return {
     liked: input.liked, source: 'signal', observedAt: input.now,
@@ -180,5 +187,5 @@ export const canReplaceExploreLikeObservation431 = (
   requestStartedAt: number,
 ): boolean => {
   const prior = readExploreLikeConfirmedObservation431(row);
-  return !prior || requestStartedAt > prior.observedAt;
+  return !prior || requestStartedAt > Math.max(prior.observedAt, prior.acceptedAtPublicClock420 ?? 0);
 };

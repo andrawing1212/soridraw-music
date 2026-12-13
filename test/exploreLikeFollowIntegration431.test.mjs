@@ -828,3 +828,94 @@ test('canonical 정산 증명으로 얻은 관측을 이후의 일반(지연 가
   assert.deepEqual(Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID)), ['trackA']);
   assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
 });
+
+// ===== 10. 시계 없는/잘못된 늦은 신호가 더 강한 기존 관측을 교체하지 못한다 (PR #1894 CLOCKLESS 반례) =====
+// 활성 069 가 시계 없는 행을 내보내는지는 증거가 없으므로 도달 가능성을 단정하지 않고 방어로 처리한다.
+const unchangedAfter = async (world, tab, result, label, { ignoreObservedAt = false } = {}) => {
+  const before = readOutbox(world).trackA;
+  const membership = tab.like.readExploreTrackLikeMembership127(UID, 'trackA');
+  const candidates = Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID));
+  await world.advance(2_000);
+  await tab.deliverSignal(receiptSignal(world, tab, result, world.now + 10_000)); // 더 새로운 publish version
+  const strip = (row) => (ignoreObservedAt ? { ...row, confirmedObservation431: { ...row.confirmedObservation431, observedAt: 0 } } : row);
+  assert.equal(JSON.stringify(strip(readOutbox(world).trackA)), JSON.stringify(strip(before)), label + ': 행 불변');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), membership, label + ': 하트 불변');
+  assert.deepEqual(Array.from(tab.like.getExploreKnownLikeCandidateIds127(UID)), candidates, label + ': 내 좋아요 불변');
+  return before;
+};
+
+test('prior clocked 관측(true/8) + 더 새로운 version 의 시계 누락/malformed false/0 → 행·하트·count·baseline 불변, 전송 없음', async () => {
+  for (const [label, clockFields] of [
+    ['시계 필드 없음', {}],
+    ['clock 문자열(malformed)', { acceptedAtPublicClock420: 'x', basePublicLikeCount420: 5 }],
+    ['base 누락(malformed)', { acceptedAtPublicClock420: 12345 }],
+    ['clock 음수', { acceptedAtPublicClock420: -5, basePublicLikeCount420: 5 }],
+  ]) {
+    const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+    const parked = await parkAmbiguousLike(world, tab);
+    await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: true, likeCount: 8,
+      acceptedAtPublicClock420: world.now + 1_000, basePublicLikeCount420: 5 }));
+    assert.equal(readOutbox(world).trackA.confirmedObservation431.likeCount, 8);
+    dropDisplayLocks(world);
+    const before = await unchangedAfter(world, tab, { trackId: 'trackA', liked: false, likeCount: 0, ...clockFields }, label);
+    assert.equal(before.confirmedObservation431.liked, true, label);
+    assert.equal(world.posts.length, 1, label + ': 전송 없음');
+    const click = await tab.like.setExploreTrackLike(tab.user, 'trackA', false, 3);
+    assert.equal(click.likeCount, 7, label + ': baseline = 보존된 관측 count 8');
+    await world.advance(31_000);
+    const sent = world.posts[world.posts.length - 1].mutations[0];
+    assert.equal(sent.baseLiked, true, label);
+    assert.notEqual(sent.operationId, parked.operationId);
+  }
+});
+
+test('prior canonical 증명 관측(liked=true) + 더 새로운 version 의 시계 없는 false → 행·하트·내 좋아요 불변', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await likeAckedThenParkedUnlike(world, tab);
+  await world.advance(5_000);
+  world.snapshot = { liked: ['trackA'], fresh: true };
+  await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-1');
+  const before = readOutbox(world).trackA;
+  assert.equal(before.confirmedObservation431.source, 'canonical');
+  // 서명 신호의 gap 으로 기존 canonical 정산 증명이 한 번 더 같은 확정 상태를 재확인할 수 있다(observedAt 만 갱신)
+  await unchangedAfter(world, tab, { trackId: 'trackA', liked: false, likeCount: 0 }, 'canonical prior', { ignoreObservedAt: true });
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true);
+  assert.equal(world.posts.length, 2, '추가 전송 없음(ACK 1회 + unlike 시도 1회)');
+});
+
+test('첫 관측은 시계가 없어도 허용되고, 순서가 증명된 더 새로운 관측은 기존 관측을 교체한다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await parkAmbiguousLike(world, tab);
+  await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: false, likeCount: 4 })); // 첫 관측, 시계 없음
+  assert.equal(readOutbox(world).trackA.confirmedObservation431.liked, false);
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false);
+  // 시계가 증명하는 더 새로운 관측은 (시계 없던) 기존 관측을 교체한다
+  await world.advance(2_000);
+  await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: true, likeCount: 9,
+    acceptedAtPublicClock420: world.now + 1_000, basePublicLikeCount420: 5 }, world.now + 10_000));
+  assert.equal(readOutbox(world).trackA.confirmedObservation431.liked, true);
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true);
+  // 그 위에 더 새로운 시계의 관측이 또 교체 가능
+  await world.advance(2_000);
+  await tab.deliverSignal(receiptSignal(world, tab, { trackId: 'trackA', liked: false, likeCount: 3,
+    acceptedAtPublicClock420: world.now + 2_000, basePublicLikeCount420: 5 }, world.now + 20_000));
+  assert.equal(readOutbox(world).trackA.confirmedObservation431.liked, false);
+  assert.equal(readOutbox(world).trackA.confirmedObservation431.likeCount, 3);
+});
+
+test('전송 중(in-flight)인 문서에서는 canonical 정산 증명이 보류 행의 관측을 기록하지 않는다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const parked = await likeAckedThenParkedUnlike(world, tab);
+  await tab.like.setExploreTrackLike(tab.user, 'trackB', true, 1);
+  let release; world.server.hold = new Promise((r) => { release = r; });
+  await world.advance(31_000); // B 전송 중(보류 A 는 포함되지 않음)
+  world.snapshot = { liked: ['trackA'], fresh: true };
+  await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-1');
+  assert.equal(readOutbox(world).trackA.confirmedObservation431, undefined, '전송 중 증명은 관측이 아님');
+  assert.equal(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), false, '미확정 UX 유지');
+  world.server.hold = null; release(); await world.advance(2_000);
+  await world.advance(5_000);
+  await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-2'); // 전송 종료 후 새 증명은 관측 가능
+  assert.equal(readOutbox(world).trackA.confirmedObservation431?.source, 'canonical');
+  assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
+});

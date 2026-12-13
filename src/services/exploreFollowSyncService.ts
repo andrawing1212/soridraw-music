@@ -47,6 +47,53 @@ const getFollowDeviceId377 = (): string => followPageOriginId377;
 const EXPLORE_FOLLOW_SIGNAL_SEEN_KEY_377 = 'soridraw:explore:follow-signal-seen:377:';
 const seenKey377 = (uid: string) => `${EXPLORE_FOLLOW_SIGNAL_SEEN_KEY_377}${uid}`;
 
+// Durable local debt is separate from the last-seen live marker. An own or
+// newer marker must not erase an earlier deferred missed interval.
+export type ExploreDeferredFollowRepair377 = {
+  version: number;
+  detectedAt: number;
+  targets: string[];
+};
+const deferredKey377 = (uid: string) => seenKey377(uid) + ':deferred';
+const deferredMemory377 = new Map<string, ExploreDeferredFollowRepair377>();
+const readDeferred377 = (uid: string): ExploreDeferredFollowRepair377 | null | undefined => {
+  try {
+    const raw = window.localStorage.getItem(deferredKey377(uid));
+    const memory = deferredMemory377.get(uid);
+    if (raw === null) return memory ?? null;
+    const value = JSON.parse(raw);
+    if (!Number.isSafeInteger(value?.version) || value.version <= 0 ||
+        !Number.isSafeInteger(value.detectedAt) || value.detectedAt <= 0 ||
+        !Array.isArray(value.targets) || !value.targets.length ||
+        value.targets.some((target: unknown) => typeof target !== 'string' || !target)) return undefined;
+    if (!memory) return value;
+    return { version: Math.max(memory.version, value.version),
+      detectedAt: Math.min(memory.detectedAt, value.detectedAt),
+      targets: [...new Set<string>([...memory.targets, ...value.targets])] };
+  } catch { return undefined; }
+};
+const persistDeferred377 = (uid: string, debt: ExploreDeferredFollowRepair377): boolean => {
+  deferredMemory377.set(uid, debt);
+  try {
+    const raw = JSON.stringify(debt);
+    window.localStorage.setItem(deferredKey377(uid), raw);
+    return window.localStorage.getItem(deferredKey377(uid)) === raw;
+  } catch { return false; }
+};
+const addDeferred377 = (uid: string, signal: ExploreFollowSyncSignal377): void => {
+  const previous = readDeferred377(uid);
+  if (previous === undefined) return;
+  persistDeferred377(uid, {
+    version: Math.max(previous?.version ?? 0, signal.version),
+    detectedAt: previous?.detectedAt ?? Date.now(),
+    targets: [...new Set([...(previous?.targets ?? []), signal.targetUid])],
+  });
+};
+const rememberLiveFollowVersion377 = (uid: string, version: number): boolean => {
+  // Unknown debt storage is not evidence that no repair is due.
+  if (readDeferred377(uid) !== null) return false;
+  return rememberSeenFollowSignalVersion377(uid, version);
+};
 const readSeenFollowSignalVersion377 = (uid: string): number => {
   try {
     const parsed = Number(window.localStorage.getItem(seenKey377(uid)) || 0);
@@ -158,7 +205,7 @@ export const publishExploreFollowSync377 = async (
   }, { applyLocally: true });
   const published = normalizeFollowSignal377(transaction.snapshot.val());
   // Our own write is not a missed change on a later reload of this browser.
-  if (published) rememberSeenFollowSignalVersion377(uid, published.version);
+  if (published) rememberLiveFollowVersion377(uid, published.version);
   return published;
 };
 
@@ -167,16 +214,53 @@ export const subscribeExploreFollowSync377 = (
   listener: (signal: ExploreFollowSyncSignal377) => void,
   // APP720: observe the existing RTDB subscription; never open another stream.
   onStream720?: (available: boolean) => void,
+  deferred?: {
+    registerDrain: (callback: () => void) => () => void;
+    isDrained: () => boolean;
+    repair: (debt: ExploreDeferredFollowRepair377) => Promise<boolean>;
+  },
 ): Unsubscribe => {
   const uid = String(viewerUid || '').trim();
   if (!uid) return () => {};
   const ownDeviceId = getFollowDeviceId377();
   let lastVersion = 0;
-  return onValue(
+  let active = true;
+  let repairing = false;
+  let attempted = false;
+  const tryDeferred = () => {
+    if (!active || !deferred || attempted || repairing || !deferred.isDrained()) return;
+    const debt = readDeferred377(uid);
+    if (!debt || !persistDeferred377(uid, debt)) return;
+    attempted = true;
+    repairing = true;
+    void deferred.repair(debt).then(ok => {
+      if (!ok || !active) return;
+      // Do not acknowledge a new missed interval that arrived during the read.
+      const current = readDeferred377(uid);
+      if (!current || current.version !== debt.version ||
+          current.targets.some(target => !debt.targets.includes(target))) return;
+      // Persist the covered version BEFORE removing the debt. If removal fails,
+      // keep the durable debt (and do not issue another read in this mount).
+      if (!rememberSeenFollowSignalVersion377(uid, debt.version)) return;
+      try {
+        window.localStorage.removeItem(deferredKey377(uid));
+        if (window.localStorage.getItem(deferredKey377(uid)) === null)
+          deferredMemory377.delete(uid);
+      } catch { /* preserve debt */ }
+    }).catch(error => console.warn('[377] deferred follow repair held', error))
+      .finally(() => { repairing = false; });
+  };
+  const unregisterDrain = deferred?.registerDrain(() => {
+    if (repairing) return;
+    attempted = false; // a genuine new queue-drain boundary, not an idle loop
+    tryDeferred();
+  });
+  const unsubscribe = onValue(
     databaseRef(realtimeDb, `userSync/${uid}/exploreFollow`),
     (snapshot) => {
       const signal = normalizeFollowSignal377(snapshot.val());
       if (!signal || signal.version <= lastVersion) {
+        tryDeferred(); // retained marker or first null snapshot after remount
         onStream720?.(true);
         return;
       }
@@ -191,20 +275,26 @@ export const subscribeExploreFollowSync377 = (
       });
       if (handling === 'RESYNC' || handling === 'RESYNC_RECENT') {
         try {
-          if (resyncExploreFollowCachesAfterMissedSignal(
+          const existingDebt = readDeferred377(uid);
+          if (deferred && existingDebt !== null) {
+            if (existingDebt !== undefined) addDeferred377(uid, signal);
+          } else if (resyncExploreFollowCachesAfterMissedSignal(
             uid, signal.targetUid,
             handling === 'RESYNC_RECENT'
               ? { following: signal.following, at: signal.at, version: signal.version }
               : null,
           )) {
-            rememberSeenFollowSignalVersion377(uid, signal.version);
+            rememberLiveFollowVersion377(uid, signal.version);
+          } else {
+            addDeferred377(uid, signal);
           }
         } catch (error) {
           console.warn('[377] missed follow signal resync deferred.', error);
         }
       } else if (handling === 'REMEMBER') {
-        rememberSeenFollowSignalVersion377(uid, signal.version);
+        rememberLiveFollowVersion377(uid, signal.version);
       }
+      tryDeferred();
       if (signal.originDeviceId === ownDeviceId) {
         onStream720?.(true);
         return;
@@ -229,4 +319,5 @@ export const subscribeExploreFollowSync377 = (
       console.warn('[377] Explore follow RTDB sync unavailable; local state remains usable.', error);
     },
   );
+  return () => { active = false; unregisterDrain?.(); unsubscribe(); };
 };

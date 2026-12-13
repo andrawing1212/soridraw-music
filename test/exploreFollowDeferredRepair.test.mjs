@@ -163,3 +163,111 @@ test('unreadable durable queue is not a genuine drain',()=>{
   const h=setup();assert.equal(h.batch.isExploreFollowQueueDrained380(uid),true);
   h.storage.failRead=true;assert.equal(h.batch.isExploreFollowQueueDrained380(uid),false);
 });
+
+test('recent ACK B BEFORE delayed A detection survives net-zero C and lagging bundle', async()=>{
+  const h=setup();h.mount();
+  h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW-1_000);
+  h.social.patchExploreFollowLocalState377(uid,'B',true);
+  h.queue('C',false,false);h.deliver(rowA);
+  assert.equal(JSON.parse(h.storage.getItem(debtKey)).detectedAt,NOW);
+  await h.flush('C');await tick();
+  assert.deepEqual(h.results(),[['A','B']]);
+  assert.deepEqual(h.counts(),{reads:1,commits:0,sharedClears:0});
+  assert.equal(h.storage.getItem(debtKey),null);
+});
+
+test('expired settled receipt does not replace recovered membership',async()=>{
+  const h=setup();h.mount();
+  h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW-31_000);
+  h.social.patchExploreFollowLocalState377(uid,'B',true);
+  h.queue('C',false,false);h.deliver(rowA);await h.flush('C');await tick();
+  assert.deepEqual(h.results(),[['A']]);
+});
+
+// Execute the actual mounted recovery callback, extracted from the TSX AST.
+// React ports are isolated; these are callback/UI-state tests, not real DOM.
+function mountedRepair({direction='following', target=uid, items=[{uid:'A'},{uid:'B'}],
+  complete=true, fail=false, drift=false}={}) {
+  const path='src/pages/ExplorePage.tsx';
+  const source=ts.createSourceFile(path,readFileSync(path,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  let initializer;
+  function visit(node){
+    if(ts.isPropertyAssignment(node)&&node.name.getText(source)==='repair'&&
+      node.initializer.getText(source).includes('repairDeferredExploreFollowing377')){
+      if(initializer)throw Error('multiple mounted recovery callbacks');initializer=node.initializer;
+    }
+    ts.forEachChild(node,visit);
+  }
+  visit(source);assert.ok(initializer);
+  const code=ts.transpileModule('module.exports = '+initializer.getText(source),{
+    compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}
+  }).outputText;
+  const module={exports:{}}, auth={currentUser:{uid}}, request={current:0},
+    opened={current:direction}, activeTarget={current:target};
+  const state={following:[], membership:{isFollowing:false,followerCount:17,actorFollowingCount:9},
+    cards:[{uid:'previous'}],loading:false,incomplete:false,reads:0,invalidations:0};
+  const cache=new Map();
+  runInNewContext(code,{module,console,Set,Map,auth,active377:true,viewerUid377:uid,
+    repairDeferredExploreFollowing377:async()=>({uids:['A','B'],generation:4}),
+    isDeferredExploreFollowingCurrent377:()=>auth.currentUser?.uid===uid,
+    followVisitCache715Ref:{current:{invalidate(){}}},
+    setFollowingUids312:rows=>{state.following=[...rows];},
+    setFollowingLoadedUid312(){},setFollowingError312(){},setFollowingLoading312(){},
+    activeProfileUidRef:activeTarget,
+    setFollowState:fn=>{state.membership=fn(state.membership);},
+    profileConnectionsCache376Ref:{current:cache},profileConnectionsOpen376Ref:opened,
+    profileConnectionsRequest376Ref:request,
+    setProfileConnectionsOpen376(){throw Error('modal must not be closed');},
+    setSocialNotice(){throw Error('must not request reopen');},
+    setProfileConnectionsLoading376:v=>{state.loading=v;},
+    setProfileConnectionsIncomplete661:v=>{state.incomplete=v;},
+    setProfileConnectionsItems376:rows=>{state.cards=plain(rows);},
+    setProfileConnectionsNextCursor376(){},
+    invalidateExploreProfileConnections377(){state.invalidations++;},
+    getExploreProfileConnections:async(owner,dir)=>{
+      state.reads++;assert.equal(owner,target);assert.equal(dir,direction);
+      if(fail)throw Error('mock list unavailable');
+      if(drift)auth.currentUser={uid:'other'};
+      return {items,countComplete:complete,nextCursor:complete?null:'next',hasUnresolvedProfiles:false};
+    }
+  });
+  return {run:()=>module.exports({targets:['A'],detectedAt:NOW}),state,opened};
+}
+
+test('affected open Following modal refreshes once in place; counts preserved',async()=>{
+  const h=mountedRepair();assert.equal(await h.run(),true);
+  assert.deepEqual(h.state.following,['A','B']);
+  assert.deepEqual(h.state.cards,[{uid:'A'},{uid:'B'}]);
+  assert.equal(h.state.reads,1);assert.equal(h.opened.current,'following');
+  assert.equal(h.state.membership.followerCount,17);
+  assert.equal(h.state.membership.actorFollowingCount,9);
+  assert.equal(h.state.loading,false);
+});
+
+test('closed modal uses only membership recovery, no card GET',async()=>{
+  const h=mountedRepair({direction:null,target:'A'});
+  assert.equal(await h.run(),true);assert.equal(h.state.reads,0);
+  assert.equal(h.state.membership.isFollowing,true);
+  assert.equal(h.state.membership.followerCount,17);
+});
+
+test('affected modal contradictory complete page or failed GET keeps existing cards open and debt',async()=>{
+  for(const options of [{items:[{uid:'A'}]},{fail:true}]){
+    const h=mountedRepair(options);assert.equal(await h.run(),false);
+    assert.deepEqual(h.state.cards,[{uid:'previous'}]);
+    assert.equal(h.opened.current,'following');assert.equal(h.state.reads,1);
+    assert.equal(h.state.incomplete,true);assert.equal(h.state.loading,false);
+  }
+});
+
+test('affected Followers modal preserves existing verified counters and applies actual cards',async()=>{
+  const h=mountedRepair({direction:'followers',target:'A',items:[{uid}]});
+  assert.equal(await h.run(),true);assert.equal(h.state.reads,1);
+  assert.deepEqual(h.state.cards,[{uid}]);assert.equal(h.opened.current,'followers');
+  assert.equal(h.state.membership.isFollowing,true);assert.equal(h.state.membership.followerCount,17);
+});
+
+test('account change during card read rejects callback result without replacing visible cards',async()=>{
+  const h=mountedRepair({drift:true});
+  assert.equal(await h.run(),false);assert.deepEqual(h.state.cards,[{uid:'previous'}]);
+});

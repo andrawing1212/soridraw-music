@@ -1,4 +1,4 @@
-import { MUSIC_NOTE_FENCE_ENABLED, savePrivateMusicNoteFence } from './services/musicNoteFenceCandidate';
+import { MUSIC_NOTE_FENCE_ENABLED, savePrivateMusicNoteFence, isMusicNoteFenceDefiniteRejection, musicNoteFenceUnavailableError } from './services/musicNoteFenceCandidate';
 import type { MusicNoteFenceAttempt } from './lib/musicNoteGuardedDraft';
 import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
@@ -13025,7 +13025,7 @@ const toggleCycleVariantSelection = (
       // Only this explicit lyric action uses an exact-document transaction.
       const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED
         ? async () => {
-          if(!user?.uid||auth.currentUser?.uid!==user.uid||!fenceAttempt)throw Error('music-note-fence-unavailable');
+          if(!user?.uid||auth.currentUser?.uid!==user.uid||!fenceAttempt)throw musicNoteFenceUnavailableError();
           const committed=await savePrivateMusicNoteFence(user,id,lyricExpectedFingerprint,updates,fenceAttempt);
           sanitizedUpdates=sanitizeForFirestore(committed);
           favoriteUpdatedAtMs=committed.updatedAtMs;
@@ -13070,7 +13070,7 @@ const toggleCycleVariantSelection = (
         // not an error in later cache/publication handling. Unknown transport
         // outcomes must remain fenced against replay.
         const code=String(error?.code||'').replace(/^firestore\//,'');
-        canonicalWriteDefinitelyRejected=['permission-denied','unauthenticated','not-found','invalid-argument','failed-precondition','already-exists','aborted'].includes(code);
+        canonicalWriteDefinitelyRejected=isMusicNoteFenceDefiniteRejection(error)||['permission-denied','unauthenticated','not-found','invalid-argument','failed-precondition','already-exists','aborted'].includes(code);
         throw error;
       }
       const updatedFavoriteSnapshot = sanitizeForFirestore({

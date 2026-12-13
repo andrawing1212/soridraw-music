@@ -32,6 +32,10 @@ export type MusicNoteDraftSettlement = {
   proof?: 'ack' | 'observed';
   snapshot: MusicNoteDetailPendingDraft;
   sentUpdates: Record<string,any>;
+  // Lyric-only remainder of a split draft. Restored into the active guarded
+  // slot in the SAME transaction that records the non-lyric ACK, so a crash or
+  // lost ACK can never drop it. Absent for ordinary settlements.
+  residual?: MusicNoteDetailPendingDraft;
 };
 type DraftPair = { legacy?: MusicNoteDetailPendingDraft; guarded?: GuardedEnvelope; settlement?: MusicNoteDraftSettlement; migrationFailed?: true };
 export type MusicNoteDraftWriteResult = 'stored' | 'conflict' | 'unavailable';
@@ -325,14 +329,15 @@ export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteD
 // Move the exact admitted draft out of both replayable keys BEFORE the
 // canonical request. If this transaction aborts, no server write is allowed.
 // The durable sending state covers tab death, lost ACK and receipt-write failure.
-export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,expected:DraftSnapshot,sentUpdates:Record<string,any>,expectedEpoch?:number):Promise<string>=>{
+export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,expected:DraftSnapshot,sentUpdates:Record<string,any>,expectedEpoch?:number,residual?:MusicNoteDetailPendingDraft):Promise<string>=>{
+  if(residual&&(expectedEpoch!==undefined||residual.uid!==uid||residual.sourceId!==sourceId||!isGuarded(residual)||!Object.keys(clean(residual.updates)||{}).length))throw Error('music-note-split-invalid-residual');
   if(expectedEpoch!==undefined&&(!Number.isSafeInteger(expectedEpoch)||expectedEpoch<0||expected.lyricExpectedFingerprint===undefined))throw Error('music-note-fence-invalid-epoch');
   const attemptId=crypto.randomUUID();
   const result=await withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
     const pair=await loadPair(store,uid,sourceId);
     const current=pair.guarded?.draft||pair.legacy;
     if(pairHasConflict(pair)||!current||!sameMusicNoteDraft(current,expected))return 'conflict';
-    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,...(expectedEpoch===undefined?{}:{fenceAttempt:{operationId:attemptId,expectedEpoch}}),state:'sending',publicationPending:musicNoteDraftNeedsPublication({...current, updates: sentUpdates}),snapshot:current,sentUpdates:clean(sentUpdates)};
+    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,...(expectedEpoch===undefined?{}:{fenceAttempt:{operationId:attemptId,expectedEpoch}}),...(residual?{residual:clean(residual)}:{}),state:'sending',publicationPending:musicNoteDraftNeedsPublication({...current, updates: sentUpdates}),snapshot:current,sentUpdates:clean(sentUpdates)};
     store.put(settlement);
     store.delete(pair.guarded?.key||current.key);
     return 'stored';
@@ -351,7 +356,16 @@ export const acknowledgeMusicNoteDraftSettlement=async(uid:string,sourceId:strin
     if(receipt.state==='rejected'&&proof!=='observed')return 'conflict';
     if(publicationDone&&receipt.publicationPending&&withRejectionProof(receipt)?.publicationStage!=='done')return 'conflict';
     if(receipt.state==='settled'&&(!publicationDone||!receipt.publicationPending))return 'stored';
-    store.put({...receipt,state:'settled',proof:receipt.proof||proof,...(publicationDone?{publicationPending:false,publicationStage:'done' as const}:{})});
+    if(receipt.residual){
+      // Never replace an independent active row: retain both as a conflict.
+      const pair=await loadPair(store,uid,sourceId);
+      const residual=receipt.residual;
+      if(pair.guarded)store.put(retainConflict(pair.guarded,residual));
+      else if(pair.legacy&&!sameMusicNoteDraft(pair.legacy,residual))store.put(retainConflict(makeEnvelope(pair.legacy),residual));
+      else store.put(makeEnvelope(residual));
+    }
+    const {residual:_restored,...settledReceipt}=receipt;
+    store.put({...settledReceipt,state:'settled',proof:receipt.proof||proof,...(publicationDone?{publicationPending:false,publicationStage:'done' as const}:{})});
     return 'stored';
   });
 };

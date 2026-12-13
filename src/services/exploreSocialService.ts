@@ -1,12 +1,12 @@
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
 import type { User } from 'firebase/auth';
-import { getFirebaseAppCheckToken } from '../firebase';
+import { auth, getFirebaseAppCheckToken } from '../firebase';
 import { recordCloudflareLocalCacheHit, recordCloudflareResponse } from '../lib/cloudflareDiagnostics';
 import { readSoridrawPersistentCache, removeSoridrawPersistentCache, writeSoridrawPersistentCache } from '../lib/soridrawPersistentCache';
 import { primeExploreFollowRevision722, requestOrderedExploreFollow354 } from './exploreFollowOrdering354';
 import { shouldHoldOwnFollowingPage682 } from './exploreFollowingPopupConsistency682';
-import { readPendingExploreFollowIntents380 } from './exploreFollowBatchService380';
-import { shouldIgnoreExploreFollowSignal685 } from './exploreFollowChoice685';
+import { isExploreFollowQueueDrained380, readPendingExploreFollowIntents380 } from './exploreFollowBatchService380';
+import { readExploreFollowLocalChoice685, shouldIgnoreExploreFollowSignal685 } from './exploreFollowChoice685';
 import {
   clearExplorePersonalSocialSnapshot,
   getExplorePersonalSocialSnapshot,
@@ -664,6 +664,59 @@ export const getExploreFollowingUids312 = async (user: User): Promise<string[]> 
     .map(([uid]) => uid)
     .filter(Boolean);
 };
+
+// Deferred recovery uses the EXISTING bounded following-bundle recovery GET
+// directly: do not evict the shared like/social snapshot or clear good data
+// before the read succeeds. No synthetic count or canonical mutation.
+export const repairDeferredExploreFollowing377 = async (
+  user: User, debt: { detectedAt: number; targets: string[] },
+): Promise<{ uids: string[]; generation: number } | null> => {
+  const uid = user.uid;
+  if (auth.currentUser?.uid !== uid || !isExploreFollowQueueDrained380(uid)) return null;
+  // Do not overlap a normal already-running follow bundle load.
+  if (exploreFollowBundleInflight.has(uid)) return null;
+  const generation = followGeneration681(uid);
+  const startedAt = Date.now();
+  const before = readExploreFollowCache(uid);
+  const payload = await requestAuthed(user, EXPLORE_FOLLOW_BUNDLE_DIAGNOSTIC_PATH);
+  if (auth.currentUser?.uid !== uid || !isExploreFollowQueueDrained380(uid) ||
+      followGeneration681(uid) !== generation || exploreFollowBundleInflight.has(uid)) return null;
+  const rows = payload?.data?.followingUids;
+  // A malformed or capped list cannot prove absent membership.
+  if (!Array.isArray(rows) || rows.length >= 5000 || payload?.data?.followingComplete === false ||
+      rows.some((target: unknown) => typeof target !== 'string' || !target.trim())) return null;
+  const states: Record<string, boolean> = {};
+  for (const target of rows) states[target.trim()] = true;
+  applyRecentFollowSignalOverlay(uid, states);
+  // Reuse the existing local-choice receipt window. An ACK after the missed
+  // interval was detected may not yet be in R2. Only an exact recent settled
+  // choice for a known pair is protected; no old cached membership invented.
+  for (const target of new Set([...Object.keys(before.states), ...Object.keys(states), ...debt.targets])) {
+    if (Boolean(before.states[target]) === Boolean(states[target])) continue;
+    const choice = readExploreFollowLocalChoice685(uid, target);
+    if (choice?.settled && choice.at >= debt.detectedAt &&
+        startedAt - choice.at <= 30_000 &&
+        before.states[target] === choice.following) {
+      states[target] = choice.following;
+    }
+  }
+  // No await between final fence, write and readback. The shared cache helper
+  // can swallow a failed write, so a completed repair requires exact readback.
+  writeExploreFollowCache(uid, { complete: true, states });
+  const actual = readExploreFollowCache(uid);
+  const keys = Object.keys(states);
+  if (!actual.complete || Object.keys(actual.states).length !== keys.length ||
+      keys.some(target => actual.states[target] !== states[target])) return null;
+  const nextGeneration = generation + 1;
+  followLocalGeneration681.set(uid, nextGeneration);
+  invalidateExploreProfileConnections377(uid, 'following');
+  for (const target of debt.targets) invalidateExploreProfileConnections377(target, 'followers');
+  return { uids: keys.filter(target => states[target]), generation: nextGeneration };
+};
+
+export const isDeferredExploreFollowingCurrent377 = (uid: string, generation: number): boolean =>
+  auth.currentUser?.uid === uid && isExploreFollowQueueDrained380(uid) &&
+  followGeneration681(uid) === generation;
 
 const toCount = (value: unknown) => {
   const parsed = Number(value ?? 0);

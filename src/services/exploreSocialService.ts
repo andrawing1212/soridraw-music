@@ -682,8 +682,13 @@ export const repairDeferredExploreFollowing377 = async (
   if (auth.currentUser?.uid !== uid || !isExploreFollowQueueDrained380(uid) ||
       followGeneration681(uid) !== generation || exploreFollowBundleInflight.has(uid)) return null;
   const rows = payload?.data?.followingUids;
-  // A malformed or capped list cannot prove absent membership.
-  if (!Array.isArray(rows) || rows.length >= 5000 || payload?.data?.followingComplete === false ||
+  // The legacy capped R2 list may shrink below 5000 while still missing
+  // relations. A length heuristic cannot certify absence or retire debt.
+  // Require explicit completeness and reject truncation/cursor; this is a
+  // necessary response guard, not proof of live server revision authority.
+  if (payload?.ok !== true || !Array.isArray(rows) || rows.length >= 5000 ||
+      payload.data.followingComplete !== true || payload.data.truncated === true ||
+      payload.data.nextCursor ||
       rows.some((target: unknown) => typeof target !== 'string' || !target.trim())) return null;
   const states: Record<string, boolean> = {};
   for (const target of rows) states[target.trim()] = true;

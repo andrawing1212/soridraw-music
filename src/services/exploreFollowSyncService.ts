@@ -51,6 +51,7 @@ const seenKey377 = (uid: string) => `${EXPLORE_FOLLOW_SIGNAL_SEEN_KEY_377}${uid}
 // newer marker must not erase an earlier deferred missed interval.
 export type ExploreDeferredFollowRepair377 = {
   version: number;
+  observedVersion: number;
   detectedAt: number;
   targets: string[];
 };
@@ -63,11 +64,13 @@ const readDeferred377 = (uid: string): ExploreDeferredFollowRepair377 | null | u
     if (raw === null) return memory ?? null;
     const value = JSON.parse(raw);
     if (!Number.isSafeInteger(value?.version) || value.version <= 0 ||
+        !Number.isSafeInteger(value.observedVersion) || value.observedVersion < value.version ||
         !Number.isSafeInteger(value.detectedAt) || value.detectedAt <= 0 ||
         !Array.isArray(value.targets) || !value.targets.length ||
         value.targets.some((target: unknown) => typeof target !== 'string' || !target)) return undefined;
     if (!memory) return value;
     return { version: Math.max(memory.version, value.version),
+      observedVersion: Math.max(memory.observedVersion, value.observedVersion),
       detectedAt: Math.min(memory.detectedAt, value.detectedAt),
       targets: [...new Set<string>([...memory.targets, ...value.targets])] };
   } catch { return undefined; }
@@ -85,6 +88,7 @@ const addDeferred377 = (uid: string, signal: ExploreFollowSyncSignal377): void =
   if (previous === undefined) return;
   persistDeferred377(uid, {
     version: Math.max(previous?.version ?? 0, signal.version),
+    observedVersion: Math.max(previous?.observedVersion ?? 0, signal.version),
     detectedAt: previous?.detectedAt ?? Date.now(),
     targets: [...new Set([...(previous?.targets ?? []), signal.targetUid])],
   });
@@ -94,7 +98,7 @@ const rememberLiveFollowVersion377 = (uid: string, version: number): boolean => 
   const debt = readDeferred377(uid);
   if (debt === undefined) return false;
   if (debt) {
-    if (version > debt.version) persistDeferred377(uid, { ...debt, version });
+    if (version > debt.observedVersion) persistDeferred377(uid, { ...debt, observedVersion: version });
     return false;
   }
   return rememberSeenFollowSignalVersion377(uid, version);
@@ -246,7 +250,7 @@ export const subscribeExploreFollowSync377 = (
           current.targets.some(target => !debt.targets.includes(target))) return;
       // Persist the covered version BEFORE removing the debt. If removal fails,
       // keep the durable debt (and do not issue another read in this mount).
-      if (!rememberSeenFollowSignalVersion377(uid, debt.version)) return;
+      if (!rememberSeenFollowSignalVersion377(uid, current.observedVersion)) return;
       try {
         window.localStorage.removeItem(deferredKey377(uid));
         if (window.localStorage.getItem(deferredKey377(uid)) === null)
@@ -281,7 +285,7 @@ export const subscribeExploreFollowSync377 = (
       if (handling === 'RESYNC' || handling === 'RESYNC_RECENT') {
         try {
           const existingDebt = readDeferred377(uid);
-          if (deferred && existingDebt !== null) {
+          if (deferred && (!deferred.isDrained() || existingDebt !== null)) {
             if (existingDebt !== undefined) addDeferred377(uid, signal);
           } else if (resyncExploreFollowCachesAfterMissedSignal(
             uid, signal.targetUid,

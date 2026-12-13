@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 17b5f94acd12f14032983cb6d34ecc096cc33e24
+          ref: 5a6a3d3797333fed6dbb6523fc55a1d22ea8a77d
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -20,11 +20,12 @@ jobs:
           cache: npm
       - name: Exact follow candidate pins
         run: |
-          test "$(git rev-parse HEAD)" = "17b5f94acd12f14032983cb6d34ecc096cc33e24"
+          test "$(git rev-parse HEAD)" = "5a6a3d3797333fed6dbb6523fc55a1d22ea8a77d"
           test "$(git hash-object src/services/exploreFollowBatchService380.ts)" = 6c49e2909edd2ae04efd20992600af696b97646f
           test "$(git hash-object src/services/exploreFollowSyncService.ts)" = 99c4818dea3b4f875679b350acab7b8c535b1a26
-          test "$(git hash-object src/services/exploreSocialService.ts)" = ec7f3e0eecbb6fb4804d9fca00f730cc34ce92dd
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = 1cb5ede151d1131a3c14f660e8d27a905cf74de4
+          test "$(git hash-object src/services/exploreSocialService.ts)" = da3c4491d34cc78c53d7bb160994fde330f584a6
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = 237032b288b30e6cec85da379a54ccfedf9bc1a6
+          test "$(git hash-object test/exploreFollowDeferredRepair.test.mjs)" = 866be52c1d422237db3e9805d5421ddc2780be09
       - run: npm ci --no-audit --no-fund
       - name: Deferred follow exact source regressions and existing baseline
         run: node --test test/exploreFollowDeferredRepair.test.mjs test/exploreFollowMissedSignalResync.test.mjs

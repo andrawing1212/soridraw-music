@@ -1,4 +1,4 @@
-name: Verify isolated Explore non-destructive outbox reads
+name: Verify deferred Explore follow repair
 on:
   push:
     branches: [qa/explore-416-private-live-restore]
@@ -9,129 +9,24 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - ref: 700fdd30a6650a6a95b1196288bb853c8d1aa6b0
-            blob: c9c939b4594aab760271aa497520b316c1eb42fc
-            scope: storage
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.ref }}
+          ref: 17b5f94acd12f14032983cb6d34ecc096cc33e24
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - run: |
-          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
-          test "$(git hash-object src/services/exploreLikeService.ts)" = "${{ matrix.blob }}"
-          test "$(git hash-object src/lib/soridrawPersistentCache.ts)" = ca8cc8605ecd199ba3dcdb408a82a8afd99ea4f5
-      - run: npm ci --no-audit --no-fund
-      - name: Actual extracted source with isolated ports
-        env:
-          SCOPE: ${{ matrix.scope }}
+      - name: Exact follow candidate pins
         run: |
-          node <<'NODE'
-          const fs=require('node:fs'),assert=require('node:assert/strict'),ts=require('typescript');
-          const read=p=>ts.createSourceFile(p,fs.readFileSync(p,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
-          const svc=read('src/services/exploreLikeService.ts'),storage=read('src/lib/soridrawPersistentCache.ts');
-          function take(sf,name) {
-            const node=sf.statements.find(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(sf)===name));
-            assert.ok(node,'missing '+name);
-            return node.getText(sf).replace(/^export /,'');
-          }
-          const extract=(sf,names)=>names.map(n=>take(sf,n)).join('\n');
-          const compile=(source)=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
-          const source=extract(storage,['CACHE_STORAGE_PREFIX','getSoridrawCacheEnvironment','normalizeUid','buildStorageKey','isEnvelopeCompatible','readSoridrawPersistentCache','writeSoridrawPersistentCache','removeSoridrawPersistentCache'])+'\n'+extract(svc,[
-            'EXPLORE_LIKE_OUTBOX_SCHEMA_VERSION','EXPLORE_LIKE_OUTBOX_CACHE_KEY','EXPLORE_LIKE_OUTBOX_SOURCE_TYPE','EXPLORE_LIKE_BATCH_MAX','EXPLORE_LIKE_IDLE_FLUSH_MS_120',
-            'normalizePendingMutation','likeOutboxStorageKey416','readDurableLikeOutbox416','readLikeOutbox','likeOutboxReadFailure416','failedClickRead416','blockFailedClickRead416','isLikeSendEligible416','persistLikeOutbox','getPendingExploreLikeMutationCount',
-            'clearFlushTimer','schedulePendingFlush','flushPendingLikesUnlocked416','retireSupersededLikeIntent416','setExploreTrackLike'
-          ]);
-          const runStorage=new Function('window','auth','assert','console',compile(source)+'\n'+
-            `let seq=1, hints=0, ui=0, errors=0, requests=0, settles=0;const notices=[],sent=[];
-            const clampLikeCount=v=>Math.max(0,Math.floor(Number(v)||0));
-            const inflightByUid=new Map(),flushTimerByUid=new Map();
-            const flushPendingLikes=async()=>{};
-            const installLikeSignalRetry127=()=>{};
-            const getLikedStateCache=()=>new Map(),persistLikedStateCache=()=>{};
-            const readExploreTrackLikeMembership127=()=>false,readCanonicalLikeMembership416=()=>false,readExploreLikeIntentDetail416=()=>undefined;
-            const readExplorePrivateLikeDisplayCount416=()=>undefined,computeExploreLikeAction127=(base,liked,count)=>({likeCount:count+Number(liked)-Number(base)});
-            const nextExploreLikeMutationAt127=(prev,now)=>Math.max(prev+1,now);
-            const createExploreLikeOperationId144=()=> '00000000-0000-4000-8000-'+String(seq++).padStart(12,'0');
-            const readLikeCanonicalRevisions172=()=>({}),publishExploreLikeIntent416=async()=>{hints++;return null};
-            const dispatchLikeSync=()=>{ui++},dispatchLikeSyncError=d=>{errors++;notices.push(d.message)};
-            const clearExploreLikeIntent416=()=>{settles++},settleExploreLikeIntent416=async(uid,rows)=>{settles+=rows.length};
-            const requestExploreLike=async(u,p,opts)=>{requests++;sent.push(JSON.parse(opts.body));throw Error('mock response unavailable')};
-            return {notices,sent,readLikeOutbox,persistLikeOutbox,readDurableLikeOutbox416,isLikeSendEligible416,setExploreTrackLike,flushPendingLikesUnlocked416,retireSupersededLikeIntent416,
-              counters:()=>({hints,ui,errors,requests,settles}),held:failedClickRead416,timers:flushTimerByUid};`);
-          function setup(){
-            const mem=new Map();const mode={write:false,read:false,remove:false,readOnce:false,onRead:null,onWrite:null};let timer=0;
-            const localStorage={getItem:k=>{if(mode.onRead)mode.onRead(k);if(mode.readOnce){mode.readOnce=false;throw Error('read once')}if(mode.read)throw Error('read');return mem.get(k)??null},setItem:(k,v)=>{if(mode.write)throw Error('quota');mem.set(k,v);if(mode.onWrite)mode.onWrite(k,v)},removeItem:k=>{if(mode.remove)throw Error('remove');mem.delete(k)}};
-            const user={uid:'user-A'},auth={currentUser:user};
-            const window={location:{hostname:'localhost'},localStorage,setTimeout:()=>++timer,clearTimeout:()=>{}};
-            const h=runStorage(window,auth,assert,{warn:()=>{}});
-            return {h,mode,mem,user,auth};
-          }
-          (async()=>{
-            let fixture=setup(),{h,mode,user}=fixture;
-            await h.setExploreTrackLike(user,'a',true,0);
-            await h.setExploreTrackLike(user,'b',true,0);
-            const before=[...fixture.mem.entries()];
-            mode.readOnce=true;
-            assert.deepEqual(h.readLikeOutbox(user.uid),{});
-            assert.deepEqual([...fixture.mem.entries()],before);
-            mode.readOnce=true;
-            await assert.rejects(()=>h.setExploreTrackLike(user,'a',false,1),/대기 데이터를 읽지 못했어요/);
-            assert.deepEqual([...fixture.mem.entries()],before);
-            assert.equal(h.counters().hints,2);assert.equal(h.counters().ui,2);
-            let durable=h.readLikeOutbox(user.uid);
-            assert.equal(h.isLikeSendEligible416(user.uid,durable.a),false);
-            assert.equal(h.isLikeSendEligible416(user.uid,durable.b),true);
-            assert.equal(h.isLikeSendEligible416('other',durable.a),true);
-            console.log('NONDESTRUCTIVE_TRANSIENT_READ_REJECTS_CLICK_PRESERVES_BOTH_ROWS_PASS');
-            mode.write=true;
-            await assert.rejects(()=>h.setExploreTrackLike(user,'a',false,1),/대기 데이터를 읽지 못했어요/);
-            assert.deepEqual([...fixture.mem.entries()],before);
-            assert.equal(h.counters().hints,2);assert.equal(h.counters().ui,2);
-            assert.equal(h.held.get(user.uid).has('a'),true);
-            mode.write=false;
-            await h.setExploreTrackLike(user,'a',false,1);
-            durable=h.readLikeOutbox(user.uid);
-            assert.equal(durable.a.desiredLiked,false);
-            assert.equal(h.isLikeSendEligible416(user.uid,durable.a),true);
-            assert.equal(h.isLikeSendEligible416(user.uid,durable.b),true);
-            assert.equal(h.held.size,0);
-            console.log('READ_FAULT_HOLD_EXACT_NEW_CLICK_RECOVERY_UNRELATED_UID_PASS');
-            fixture=setup();({h,mode,user}=fixture);
-            await h.setExploreTrackLike(user,'a',true,0);
-            await h.setExploreTrackLike(user,'b',true,0);
-            const stable=[...fixture.mem.entries()];
-            mode.read=true;
-            assert.equal(h.retireSupersededLikeIntent416(user.uid,'a'),false);
-            await h.flushPendingLikesUnlocked416(user);
-            mode.read=false;
-            assert.deepEqual([...fixture.mem.entries()],stable);assert.equal(h.counters().requests,0);
-            assert.equal(h.timers.has(user.uid),false);
-            console.log('UNREADABLE_RETIRE_AND_FLUSH_NO_DELETE_NO_HTTP_PASS');
-            const [key,raw]=stable[0];const bad=JSON.parse(raw);bad.data.b={trackId:'b'};
-            fixture.mem.set(key,JSON.stringify(bad));
-            const malformed=[...fixture.mem.entries()];
-            assert.equal(h.readDurableLikeOutbox416(user.uid),undefined);
-            await assert.rejects(()=>h.setExploreTrackLike(user,'a',false,1),/대기 데이터를 읽지 못했어요/);
-            await h.flushPendingLikesUnlocked416(user);
-            assert.deepEqual([...fixture.mem.entries()],malformed);
-            assert.equal(h.counters().hints,2);assert.equal(h.counters().requests,0);
-            console.log('MALFORMED_ENVELOPE_NOT_EMPTY_NO_PARTIAL_OVERWRITE_PASS');
-            fixture=setup();({h,mode,user}=fixture);
-            await h.setExploreTrackLike(user,'a',true,0);
-            await h.flushPendingLikesUnlocked416(user);
-            assert.equal(h.counters().requests,1);
-            assert.equal(h.readLikeOutbox(user.uid).a.canonicalInFlight416,true);
-            console.log('EXISTING_NORMAL_MARKER_AND_ONE_HTTP_CONTROL_PASS');
-          })().catch(e=>{console.error(e);process.exitCode=1});
-          NODE
+          test "$(git rev-parse HEAD)" = "17b5f94acd12f14032983cb6d34ecc096cc33e24"
+          test "$(git hash-object src/services/exploreFollowBatchService380.ts)" = 6c49e2909edd2ae04efd20992600af696b97646f
+          test "$(git hash-object src/services/exploreFollowSyncService.ts)" = 99c4818dea3b4f875679b350acab7b8c535b1a26
+          test "$(git hash-object src/services/exploreSocialService.ts)" = ec7f3e0eecbb6fb4804d9fca00f730cc34ce92dd
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = 1cb5ede151d1131a3c14f660e8d27a905cf74de4
+      - run: npm ci --no-audit --no-fund
+      - name: Deferred follow exact source regressions and existing baseline
+        run: node --test test/exploreFollowDeferredRepair.test.mjs test/exploreFollowMissedSignalResync.test.mjs
       - run: npm run lint
       - run: npm run build

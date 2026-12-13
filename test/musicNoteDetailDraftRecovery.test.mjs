@@ -896,3 +896,64 @@ test('wiring: App uses the fence only behind the OFF flag, never falls back to F
   assert.doesNotMatch(branch, /updateDoc|runTransaction|setDoc/, 'no direct Firestore fallback inside the fence branch');
   assert.match(app, /isMusicNoteFenceDefiniteRejection\(error\)\|\|\['permission-denied'/);
 });
+
+test('reopen after a lost ordinary ACK of a split draft applies the observed effect and restores the lyric draft without an error', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const ordinary = { writes: [], fail: Object.assign(Error('network'), {}) };
+  const song = { id: 'song', uid: 'owner', updatedAtMs: 100, lyrics: { korean: 'old lyric' }, noteMemo: '' };
+  const tab = createFenceTab({ drafts, server, ordinary, song });
+  await tab.exports.queueFavoriteDetailPatch('song', mixedPatch, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  assert.equal((await drafts.inspectMusicNoteDetailDraft('owner', 'song')).settlement.state, 'sending');
+
+  // The memo write actually reached the server; the response was lost. Reopen the song.
+  const canonical = { ...song, noteMemo: '메모 수정', prompt: '프롬프트 수정', updatedAtMs: 200 };
+  const user = { uid: 'owner' };
+  const noop = () => {};
+  const emptyRef = () => ({ current: null });
+  const toasts = [];
+  const selected = [];
+  const pending = new drafts.MusicNoteSongWorkIndex();
+  const exports = {};
+  const page = source('src/pages/FavoritesPage.tsx');
+  const names = ['draftConflictKey', 'markDetailDraftStorageConflict', 'requireDraftRefreshAfterMissing', 'openFavoriteDetail'];
+  const functions = names.map((name) => extractFunction(page, name)).join('\n');
+  runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
+    ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, warn: noop, error: noop },
+    db: {}, doc: (_db, _collection, id) => ({ id }),
+    getDocFromServer: async () => ({ metadata: { fromCache: false, hasPendingWrites: false }, exists: () => true, data: () => structuredClone(canonical) }),
+    musicNoteLyricFingerprint: () => 'fp-1',
+    favoriteDetailOpenRequestRef: { current: 0 }, favoriteDetailServerBaselineRef: emptyRef(),
+    favoriteDetailPendingPatchRef: { current: pending },
+    favoriteDetailDraftPersistInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailFlushInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    detailDraftStorageConflictsRef: { current: new Set() }, detailDraftRefreshNeededRef: { current: new Set() },
+    detailDraftVerifiedSettlementRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    noteLyricEditorRef: emptyRef(), noteLyricRemotePendingRef: emptyRef(), noteLyricConflictRef: emptyRef(),
+    showFavoriteToast: (message) => toasts.push(message), setNoteLyricPicker: noop,
+    refreshExploreMusicNotePublicationContent428AfterSettlement: async (_u, _i, _a, needed) => assert.equal(needed, false),
+    popupOpenedSongIdRef: emptyRef(), activeFavoriteEditorSongIdRef: emptyRef(), favoriteEditorReadySongIdRef: emptyRef(),
+    isMusicNoteSharedView: false, isSharedMusicNoteItem: () => false, isMusicNoteCardStateDirty: () => false,
+    hydrateCatalogFavorite: async (value) => value,
+    getFavoriteDocumentId: (value) => value?.id ?? '', getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs,
+    mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
+    normalizeFavoritePromptForDisplay: String, normalizeFavoriteLyricsForDisplay: String,
+    setSelectedSong: (value) => selected.push(value), setIsFavoriteDetailOpening: noop, setFavoriteDetailSaveStatus: noop,
+    rememberMusicNoteMediaPreview: noop, syncFavoriteSunoCardMedia: noop, patchMusicNoteDetailCache: noop, closeSelectedSong: noop,
+    favoritesStore: { getFavorites: () => [song] },
+  });
+  await exports.openFavoriteDetail(song);
+  assert.deepEqual(toasts.filter((message) => message.includes('저장 결과를 확인하지 못했습니다')), [], toasts.join('|'));
+  const restored = pending.get('owner', 'song');
+  assert.ok(restored, 'lyric remainder becomes the active pending patch');
+  assert.equal(restored.updates.lyrics.korean, 'new lyric');
+  assert.equal(Object.hasOwn(restored.updates, 'noteMemo'), false, 'ACKed memo is not carried again');
+  assert.equal(restored.lyricExpectedFingerprint, 'fp-1');
+  const stored = await drafts.inspectMusicNoteDetailDraft('owner', 'song');
+  assert.equal(stored.settlement, undefined, 'receipt cleaned up');
+  assert.equal(stored.draft.updates.lyrics.korean, 'new lyric');
+  assert.equal(stored.draft.storageConflict, undefined);
+  assert.equal(selected.at(-1).noteMemo, '메모 수정', 'screen shows the fresh canonical memo plus the pending lyric');
+  assert.equal(selected.at(-1).lyrics.korean, 'new lyric');
+});

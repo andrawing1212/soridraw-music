@@ -138,6 +138,7 @@ import {
   mergeMusicNoteDetailDraft,
   musicNoteDraftNeedsPublication,
   musicNoteSettlementEffectPresent,
+  sameMusicNoteDraft,
   MusicNoteSongWorkIndex,
   readMusicNoteDetailDraft,
   recordRejectedMusicNoteDraftSettlement,
@@ -7911,6 +7912,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               const verified=await inspectMusicNoteDetailDraft(uid,sourceId);
               if(verified.status!=='ready'||verified.hasActiveDraft||verified.settlement?.attemptId!==state.settlement?.attemptId||(!verified.settlement&&verified.draft))throw new Error('music-note-draft-state-changed');
               const receipt=verified.settlement;
+              // A split draft's lyric remainder is restored by the ACK itself; it is the only
+              // active row allowed to appear after recovery.
+              const expectedResidual=receipt?.state!=='settled'?receipt?.residual:undefined;
               if(receipt){
                 const effectPresent=receipt.state!=='settled'&&musicNoteSettlementEffectPresent(receipt,data);
                 if(receipt.state==='rejected'&&!effectPresent){
@@ -7936,6 +7940,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 detailDraftVerifiedSettlementRef.current.set(uid,sourceId,receipt.attemptId);
               }else detailDraftVerifiedSettlementRef.current.delete(uid,sourceId);
               const finalState=await inspectMusicNoteDetailDraft(uid,sourceId);
+              if(expectedResidual){
+                if(finalState.status!=='ready'||!finalState.draft||finalState.draft.storageConflict||(finalState.settlement&&(finalState.settlement.attemptId!==receipt?.attemptId||finalState.settlement.state!=='settled'))||!sameMusicNoteDraft(finalState.draft,expectedResidual))throw new Error('music-note-draft-state-changed');
+                return {data,restored:finalState.draft};
+              }
               if(finalState.status!=='ready'||finalState.draft||finalState.hasActiveDraft||(finalState.settlement&&finalState.settlement.attemptId!==receipt?.attemptId))throw new Error('music-note-draft-state-changed');
               return {data,restored:null};
             });

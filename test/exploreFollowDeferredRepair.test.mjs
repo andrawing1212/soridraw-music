@@ -66,7 +66,7 @@ function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['
     assert.equal(path,'/v1/me/following-bundle');
     assert.equal(init.method??'GET','GET');reads++;
     const value=typeof nextResponse==='function'?await nextResponse():nextResponse;
-    return {ok:true,json:async()=>({ok:true,data:{followingUids:value,followingComplete:true}})};
+    return {ok:true,json:async()=>({ok:true,data:Array.isArray(value)||value===null?{followingUids:value,followingComplete:true}:value})};
   }});
   const sync=load('src/services/exploreFollowSyncService.ts',{
     'firebase/database':{
@@ -270,4 +270,22 @@ test('affected Followers modal preserves existing verified counters and applies 
 test('account change during card read rejects callback result without replacing visible cards',async()=>{
   const h=mountedRepair({drift:true});
   assert.equal(await h.run(),false);assert.deepEqual(h.state.cards,[{uid:'previous'}]);
+});
+
+test('unproven legacy shrunk bundle, explicit truncation or cursor cannot retire debt or delete B',async()=>{
+  for(const response of [
+    {followingUids:['A'],source:'r2'},
+    {followingUids:['A'],followingComplete:false},
+    {followingUids:['A'],followingComplete:true,truncated:true},
+    {followingUids:['A'],followingComplete:true,nextCursor:'next'},
+  ]){
+    const h=setup({response});h.mount();
+    h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW-31_000);
+    h.social.patchExploreFollowLocalState377(uid,'B',true);
+    h.queue('C',false,false);h.deliver(rowA);await h.flush('C');await tick();
+    assert.equal(h.social.readExploreFollowMembership379(uid,'B'),true);
+    assert.deepEqual(h.results(),[]);assert.ok(h.storage.getItem(debtKey));
+    assert.equal(h.storage.getItem(seen),null);
+    assert.equal(h.counts().reads,1);
+  }
 });

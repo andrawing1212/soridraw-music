@@ -687,17 +687,26 @@ export const repairDeferredExploreFollowing377 = async (
       rows.some((target: unknown) => typeof target !== 'string' || !target.trim())) return null;
   const states: Record<string, boolean> = {};
   for (const target of rows) states[target.trim()] = true;
-  applyRecentFollowSignalOverlay(uid, states);
-  // Reuse the existing local-choice receipt window. An ACK after the missed
-  // interval was detected may not yet be in R2. Only an exact recent settled
-  // choice for a known pair is protected; no old cached membership invented.
+  // Detection time is not the missed mutation time. Reuse the existing
+  // 30-second settled-choice protection even for an ACK immediately BEFORE
+  // detection. A known cached pair and exact receipt must agree.
   for (const target of new Set([...Object.keys(before.states), ...Object.keys(states), ...debt.targets])) {
     if (Boolean(before.states[target]) === Boolean(states[target])) continue;
     const choice = readExploreFollowLocalChoice685(uid, target);
-    if (choice?.settled && choice.at >= debt.detectedAt &&
+    if (choice?.settled && choice.at <= startedAt &&
         startedAt - choice.at <= 30_000 &&
         before.states[target] === choice.following) {
       states[target] = choice.following;
+    }
+  }
+  // Only a still-admissible newer remote receipt can supersede the above
+  // protection. The generic overlay may have been seeded before a local ACK.
+  const overlays = recentFollowSignalOverlay.get(uid);
+  if (overlays) {
+    for (const [target, row] of overlays) {
+      if (Date.now() - row.at > RECENT_SIGNAL_OVERLAY_MS_20261212 ||
+          shouldIgnoreExploreFollowSignal685(uid, target, row.at, Date.now(), row)) continue;
+      states[target] = row.following;
     }
   }
   // No await between final fence, write and readback. The shared cache helper

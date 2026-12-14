@@ -1,3 +1,11 @@
+## CURRENT — APP424 좋아요 안전성 부분 Hosting 정식 배포 완료 (2026-12-15 KST)
+
+- 정식앱 **424**. #1894 좋아요 모호 재전송 차단·확정 관측 보호, #1896으로 APP423 팔로우 원본 복원 및 좋아요만 분리. #1896 exact `cee6e3a650df0f6c84e0c88e0ec01f5b96182d2f` 독립 REVIEW-1 #7704187982, Claude 직접 결합 검사 34/34·TS/Vite·verify431/712/720 PASS #6333703925. 실제 merge `66b72ab290946545f01dc1dff8d5d1b6ce4780fd`, #1890 version merge `58a166b7d3995733b34fa112df488f6b291bc860`, #1897 trigger `3bd22c1312a3251b547688b6e0c6b7ae1d9a4181`.
+- [실제 Actions #49322791030](https://github.com/andrawing1212/soridraw-music/actions/runs/49322791030) completed SUCCESS, build151770385864/deploy151771300625 모두 SUCCESS. 00:33:29.360 KST Firebase Hosting 68 files release complete. 기존 artifact16773547333 ZIP SHA256 `88aba8ffc08502155b6a2837eb29486d933dd08b4a7936c9e19dc4c52f90c120` 업로드/다운로드 일치, tar SHA256 `3f2c2a0105fff10ad0ee5e80d8139cf5f662acd69315ec1d18d68a8ea4d3280c`. 동일 실행의 `set -euo pipefail` 두 도메인 app-version/index 및 전체 dist 파일 GET/cmp 단계 SUCCESS (각 68개, 불일치 없음). APP423 rollback `sites/soridraw/versions/99244e78473024a8`.
+- APP423 대비 앱 코드 2파일만 변경. #1885/#1887/#1895 팔로우 개선은 다음 통합까지 보존, 미반영. 466 Worker 유지, 실제 로그인 PC/mobile 수렴·추천곡 count·물리 W1~W2/30초/2분·서버 dedupe/authority 미검증. NOTE #1756/103 OFF/HOLD. Worker/Functions/Rules/IAM/TEST/공유 사용자 데이터 변경 없음. 실제 배포 확인으로 main 고정 해제; 반복 배포/검사 금지.
+
+---
+
 ## CURRENT — APP423 Hosting-only 정식 배포 및 별도 원본 readback 완료 (2026-12-12 KST)
 
 - 정식앱 **423**. #1875 exact `f13d034f440d16e2abc61095f0e4a84d173af407`, blob `467d725f7d55b011807d1ce9c5dcee5a62fc14c5`, 독립 REVIEW-2 #7638464600, [QA #48896350656](https://github.com/andrawing1212/soridraw-music/actions/runs/48896350656) 7 storage modes 및 TS/Vite PASS. Merge `8092f94be887d0633c1ffe721a6bcdfc925b3516`. 라이브러리 호환 revision 저장소 접근 getter 예외 처리 보완, 기존 정상 60초/UID/RTDB floor/Firestore transaction/원본 저장 유지.

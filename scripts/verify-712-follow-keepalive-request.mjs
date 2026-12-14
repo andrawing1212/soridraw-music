@@ -32,7 +32,6 @@ const modules={
  },
  './exploreFollowingPopupConsistency682':{shouldHoldOwnFollowingPage682:()=>false},
  './exploreFollowBatchService380':{readPendingExploreFollowIntents380:()=>[]},
- './exploreFollowChoice685':{shouldIgnoreExploreFollowSignal685:()=>false},
  './exploreSocialSnapshotService':{
   getExplorePersonalSocialSnapshot:()=>null,
   patchExplorePersonalSocialFollow:()=>{},

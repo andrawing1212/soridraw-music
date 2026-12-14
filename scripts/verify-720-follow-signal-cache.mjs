@@ -249,13 +249,14 @@ assert.equal(saveExplain727(exact726,base+280_000,
 assert.equal(saveExplain727({...exact726,followerCount:20},base+280_000,
  {...pub726,observedAt:base+279_000},true),'SAVE_COUNTS_CHANGED');
 const page727=readFileSync('src/pages/ExplorePage.tsx','utf8');
-const actorSignalStart727=page727.indexOf('return subscribeExploreFollowSync377(viewerUid377');
+const actorSignalStart727=page727.indexOf('const unsubscribe377 = subscribeExploreFollowSync377(viewerUid377');
 const actorSignalEnd727=page727.indexOf('followVisitCache715Ref.current?.invalidate();',actorSignalStart727);
 assert.ok(actorSignalStart727>=0&&actorSignalEnd727>actorSignalStart727);
 const actorGuard727=page727.indexOf('if(!acceptActorFollowRevision727(viewerUid377,signal377.version))return;',actorSignalStart727);
 const pendingGuard727=page727.indexOf('if(readPendingExploreFollowIntents380(viewerUid377)',actorSignalStart727);
 const ownGuard727=page727.indexOf('if(ownRequest662?.uid===viewerUid377',actorSignalStart727);
-assert.ok(pendingGuard727<actorGuard727 && ownGuard727<actorGuard727 &&
+assert.ok(pendingGuard727>=actorSignalStart727 && ownGuard727>=actorSignalStart727 &&
+  pendingGuard727<actorGuard727 && ownGuard727<actorGuard727 &&
   actorGuard727<actorSignalEnd727,
   'APP727 must dedupe only after pending/old-GET guards, before invalidation');
 assert.match(page727,/recordCloudflareFollowReason727\(missReason727\)/,
@@ -335,7 +336,7 @@ assert.match(page,/window\.addEventListener\('offline',onBoundary720\)/);
 assert.match(page,/window\.addEventListener\('online',onBoundary720\)/);
 assert.match(page,/followVisitCache715Ref\.current\?\.invalidate\(\)/);
 assert.match(page,/getExploreFollowState\(user, nextProfile\.uid, true\)/);
-const subscriptionStart721=page.indexOf('return subscribeExploreFollowSync377(viewerUid377');
+const subscriptionStart721=page.indexOf('const unsubscribe377 = subscribeExploreFollowSync377(viewerUid377');
 const subscriptionEnd721=page.indexOf('// app335: warm public-profile entry',subscriptionStart721);
 assert.ok(subscriptionStart721>=0&&subscriptionEnd721>subscriptionStart721,
  'follow RTDB subscription must remain in its established hook');

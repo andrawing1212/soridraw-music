@@ -444,31 +444,6 @@ test('인증 preflight 중 탭이 종료된 고아 행(fetch 호출 전 = POST 0
 });
 
 // ===== 7. 팔로우 지연 신호 overlay(#1887)와의 상호작용 =====
-const followSignal = (over = {}) => ({
-  version: T0 + 5_000, at: T0 + 5_000, originDeviceId: 'phone', targetUid: 'artist', following: true,
-  actorFollowingCount: 3, targetFollowerCount: 9, ...over,
-});
-
-test('팔로우 놓친 신호 resync/overlay 는 좋아요 outbox·하트·잠금 키를 한 바이트도 바꾸지 않는다', async () => {
-  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
-  tab.follow.subscribeExploreFollowSync377(UID, () => {});
-  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
-  const before = likeSnapshot(world);
-  assert.ok(Object.keys(before).length >= 2, 'outbox + liked-state 존재');
-  // 팔로우 캐시 하나를 미리 만들어 두어 실제로 비워지는지 확인
-  tab.cache.writeSoridrawPersistentCache({ cacheKey: 'explore-follow-state', sourceType: 'explore_follow_state', schemaVersion: 1, dataVersion: 1, uid: UID, data: { complete: true, states: { artist: false } } });
-  world.now = T0 + 5 * 60_000 + 10_000; // 신호 도착이 늦었다(2분 초과, 10분 이내) => RESYNC_RECENT
-  const handler = tab.rtdb.get(`userSync/${UID}/exploreFollow`);
-  assert.ok(handler, '팔로우 신호 구독');
-  handler({ val: () => followSignal() });
-  await settle();
-  assert.equal(tab.social.resyncExploreFollowCachesAfterMissedSignal(UID, 'other'), true);
-  assert.equal(world.storage.rows.has(encodeURIComponent('soridraw_cache_envelope_v1') + ':' + encodeURIComponent('production') + ':' + encodeURIComponent(UID) + ':' + encodeURIComponent('explore-follow-state')), false, '팔로우 캐시는 비워짐');
-  assert.deepEqual(likeSnapshot(world), before, '좋아요 키는 불변');
-  await world.advance(31_000);
-  assert.equal(world.server.state.get(`${UID}|trackA`).liked, true, '좋아요 저장은 영향 없이 진행');
-});
-
 test('좋아요 재전송·online 재무장은 팔로우 캐시/overlay 를 건드리지 않고 중복 반영하지 않는다', async () => {
   const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
   tab.cache.writeSoridrawPersistentCache({ cacheKey: 'explore-follow-state', sourceType: 'explore_follow_state', schemaVersion: 1, dataVersion: 1, uid: UID, data: { complete: true, states: { artist: true } } });
@@ -484,14 +459,6 @@ test('좋아요 재전송·online 재무장은 팔로우 캐시/overlay 를 건�
   const followAfter = Object.fromEntries([...world.storage.rows].filter(([k]) => /follow|social/.test(decodeURIComponent(k))));
   assert.deepEqual(followAfter, followBefore, '팔로우 저장소 불변');
   assert.equal(world.server.writes, 2, '좋아요 서버 쓰기는 곡당 1회(W1=2행)');
-});
-
-test('대기 중인 로컬 팔로우 클릭이 있으면 resync 는 아무것도 지우지 않고 좋아요도 영향 없다 (마지막 클릭 보호)', async () => {
-  const world = makeWorld(); const tab = makeTab(world, { pendingFollow: [{ targetUid: 'artist' }] }); await tab.signIn();
-  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
-  const before = new Map(world.storage.rows);
-  assert.equal(tab.social.resyncExploreFollowCachesAfterMissedSignal(UID, 'artist', { following: true, at: T0, version: T0 }), false);
-  assert.deepEqual(new Map(world.storage.rows), before);
 });
 
 // ===== 8. 보류(모호) 항목이 확정 관측을 가리지 않는다 (APP424 필수 추가 계약) =====

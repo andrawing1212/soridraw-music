@@ -284,6 +284,8 @@ vm.runInNewContext(transpile('src/services/exploreFollowSyncService.ts'),{
  exports:syncModule.exports,require:name=>{
   if(name==='firebase/database')return fakeDatabase;
   if(name==='../firebase')return {realtimeDb:{}};
+  // Missed-signal resync is exercised by test/exploreFollowMissedSignalResync.test.mjs.
+  if(name==='./exploreSocialService')return {resyncExploreFollowCachesAfterMissedSignal:()=>false};
   throw Error('unexpected follow signal dependency '+name);
  },
  Date,Math,Number,String,Boolean,Promise,Set,Map,

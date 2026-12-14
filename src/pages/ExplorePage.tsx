@@ -75,6 +75,8 @@ import {
   getExploreFollowState,
   getExploreOwnProfileFollowCounts,
   getExploreFollowingUids312,
+  repairDeferredExploreFollowing377,
+  isDeferredExploreFollowingCurrent377,
   getExploreProfileConnections,
   invalidateExploreProfileConnections377,
   patchExploreFollowLocalState377,
@@ -125,6 +127,8 @@ import {
 import {
   queueExploreFollowFinalState380,
   readPendingExploreFollowIntents380,
+  isExploreFollowQueueDrained380,
+  registerExploreFollowQueueDrain380,
 } from '../services/exploreFollowBatchService380';
 import { syncSoridrawProfileAvatarAuthority } from '../services/profileAvatarAuthority';
 import ExploreProfileEditModal from '../components/explore/ExploreProfileEditModal';
@@ -4062,7 +4066,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       ownCountRequest662Ref.current=null;
     }
     followStreamReady720Ref.current='';
-    return subscribeExploreFollowSync377(viewerUid377, (signal377) => {
+    let active377 = true;
+    const unsubscribe377 = subscribeExploreFollowSync377(viewerUid377, (signal377) => {
       if (signal377.version <= followSignalVersion377Ref.current) return;
       followSignalVersion377Ref.current = signal377.version;
       // Older retained remote events cannot undo an explicit local click/ACK.
@@ -4183,7 +4188,87 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       if(document.visibilityState==='visible'&&
          (typeof navigator==='undefined'||navigator.onLine!==false))
         followStreamReady720Ref.current=viewerUid377;
+    }, {
+      registerDrain: callback => registerExploreFollowQueueDrain380(viewerUid377, callback),
+      isDrained: () => active377 && auth.currentUser?.uid === viewerUid377 &&
+        isExploreFollowQueueDrained380(viewerUid377),
+      repair: async debt => {
+        const currentUser = auth.currentUser;
+        if (!active377 || currentUser?.uid !== viewerUid377) return false;
+        const result = await repairDeferredExploreFollowing377(currentUser, debt);
+        if (!active377 || !result ||
+            !isDeferredExploreFollowingCurrent377(viewerUid377, result.generation)) return false;
+        const following = new Set(result.uids);
+        followVisitCache715Ref.current?.invalidate();
+        setFollowingUids312(following);
+        setFollowingLoadedUid312(viewerUid377);
+        setFollowingError312('');
+        setFollowingLoading312(false);
+        const activeTarget = activeProfileUidRef.current;
+        if (activeTarget && activeTarget !== viewerUid377) {
+          // Restore membership only. The bounded list read is not an exact
+          // follower/actor count receipt.
+          setFollowState(previous => previous && activeProfileUidRef.current === activeTarget &&
+            auth.currentUser?.uid === viewerUid377 &&
+            isDeferredExploreFollowingCurrent377(viewerUid377, result.generation)
+              ? { ...previous, isFollowing: following.has(activeTarget) } : previous);
+        }
+        profileConnectionsCache376Ref.current.delete(viewerUid377 + ':following');
+        for (const target of debt.targets)
+          profileConnectionsCache376Ref.current.delete(target + ':followers');
+        const direction = profileConnectionsOpen376Ref.current;
+        const affected = (direction === 'following' && activeTarget === viewerUid377) ||
+          (direction === 'followers' && debt.targets.includes(activeTarget));
+        if (affected && direction) {
+          // Only an already-open affected modal needs card data. Reuse the
+          // existing live-follow bounded list path; never close the modal,
+          // manufacture cards/counts, or add a background refresh.
+          const request = ++profileConnectionsRequest376Ref.current;
+          const stillCurrent = () => active377 &&
+            auth.currentUser?.uid === viewerUid377 &&
+            activeProfileUidRef.current === activeTarget &&
+            profileConnectionsOpen376Ref.current === direction &&
+            profileConnectionsRequest376Ref.current === request &&
+            isDeferredExploreFollowingCurrent377(viewerUid377, result.generation);
+          setProfileConnectionsLoading376(true);
+          try {
+            const page = await getExploreProfileConnections(activeTarget, direction);
+            if (!stillCurrent()) return false;
+            const visibleIds = new Set(page.items.map(item => item.uid));
+            // A stale connection page must not undo a recovered exact
+            // membership. Absence is evidence only on a complete page.
+            const complete = page.countComplete === true && !page.nextCursor &&
+              !page.hasUnresolvedProfiles;
+            const contradicts = direction === 'following'
+              ? page.items.some(item => !following.has(item.uid)) ||
+                (complete && result.uids.some(uid => !visibleIds.has(uid)))
+              : (visibleIds.has(viewerUid377) && !following.has(activeTarget)) ||
+                (complete && following.has(activeTarget) && !visibleIds.has(viewerUid377));
+            if (contradicts) {
+              invalidateExploreProfileConnections377(activeTarget, direction);
+              setProfileConnectionsIncomplete661(true);
+              return false; // retain debt; do not certify a stale modal
+            }
+            profileConnectionsCache376Ref.current.set(activeTarget + ':' + direction, page);
+            setProfileConnectionsItems376(page.items);
+            setProfileConnectionsNextCursor376(page.nextCursor);
+            setProfileConnectionsIncomplete661(page.hasUnresolvedProfiles === true);
+          } catch (error) {
+            if (stillCurrent()) {
+              console.warn('[377] deferred follow list refresh unavailable', error);
+              setProfileConnectionsIncomplete661(true);
+            }
+            return false;
+          } finally {
+            if (active377 && auth.currentUser?.uid === viewerUid377 &&
+                profileConnectionsRequest376Ref.current === request)
+              setProfileConnectionsLoading376(false);
+          }
+        }
+        return true;
+      },
     });
+    return () => { active377 = false; unsubscribe377(); };
   }, [user?.uid]);
 
   // app335: warm public-profile entry/reload is Worker 0. Preserve eventual

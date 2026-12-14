@@ -1,6 +1,5 @@
 import { onValue, ref as databaseRef, runTransaction, type Unsubscribe } from 'firebase/database';
 import { realtimeDb } from '../firebase';
-import { resyncExploreFollowCachesAfterMissedSignal } from './exploreSocialService';
 
 // SORIDRAW_EXPLORE_FOLLOW_LIVE_SYNC_377_20261007
 // Same-account follow convergence uses one tiny UID-scoped RTDB invalidation.
@@ -8,10 +7,6 @@ import { resyncExploreFollowCachesAfterMissedSignal } from './exploreSocialServi
 // mutation. It never carries a whole profile/list and never triggers D1 itself.
 export const EXPLORE_FOLLOW_SYNC_EVENT_377 = 'soridraw:explore-follow-sync-377';
 const EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377 = 10 * 60_000;
-// A change delivered while this page is connected arrives within seconds of its
-// own `at`. Much later delivery means the connection was down/asleep, so other
-// changes (the marker keeps only the last one) may have been missed in between.
-const EXPLORE_FOLLOW_SIGNAL_LIVE_GRACE_MS_377 = 2 * 60_000;
 // Each live page instance needs its own signal origin. Both localStorage
 // and sessionStorage can be shared or cloned by a duplicated browser tab;
 // never restore an origin ID from either. The RTDB wire field stays unchanged.
@@ -37,75 +32,6 @@ const followPageOriginId377 = (() => {
   return `follow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
 })();
 const getFollowDeviceId377 = (): string => followPageOriginId377;
-
-// FOLLOW_MISSED_SIGNAL_RESYNC_20261212: the RTDB marker is only the LAST change
-// and is a live channel for 10 minutes. A device that was not listening (Explore
-// closed, app killed, phone asleep) and sees an older unseen marker must not keep
-// its never-expiring persisted follow caches. The highest marker version this
-// browser has observed or published is stored per account so a reload never
-// re-triggers the repair and the repair costs at most one cold reload per event.
-const EXPLORE_FOLLOW_SIGNAL_SEEN_KEY_377 = 'soridraw:explore:follow-signal-seen:377:';
-const seenKey377 = (uid: string) => `${EXPLORE_FOLLOW_SIGNAL_SEEN_KEY_377}${uid}`;
-
-const readSeenFollowSignalVersion377 = (uid: string): number => {
-  try {
-    const parsed = Number(window.localStorage.getItem(seenKey377(uid)) || 0);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
-  } catch {
-    return 0;
-  }
-};
-
-// Returns false when storage is unusable. Without a persisted baseline the
-// repair could repeat on every page load, so the caller then performs nothing.
-const rememberSeenFollowSignalVersion377 = (uid: string, version: number): boolean => {
-  if (typeof window === 'undefined' || !Number.isSafeInteger(version) || version <= 0) return false;
-  try {
-    if (version > readSeenFollowSignalVersion377(uid)) {
-      window.localStorage.setItem(seenKey377(uid), String(version));
-    }
-    return readSeenFollowSignalVersion377(uid) >= version;
-  } catch {
-    return false;
-  }
-};
-
-const canPersistSeenFollowSignal377 = (uid: string): boolean => {
-  if (typeof window === 'undefined') return false;
-  try {
-    const probe = `${seenKey377(uid)}:probe`;
-    window.localStorage.setItem(probe, '1');
-    window.localStorage.removeItem(probe);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-export type ExploreFollowSignalHandling377 = 'NONE' | 'REMEMBER' | 'RESYNC' | 'RESYNC_RECENT';
-
-export const decideExploreFollowSignalHandling377 = (input: {
-  seenVersion: number;
-  version: number;
-  at: number;
-  now: number;
-  ownPageOrigin: boolean;
-  canPersist: boolean;
-  retentionMs?: number;
-  liveGraceMs?: number;
-}): ExploreFollowSignalHandling377 => {
-  if (!input.canPersist || input.version <= input.seenVersion) return 'NONE';
-  // This page's own write is never a missed change.
-  if (input.ownPageOrigin) return 'REMEMBER';
-  const age = input.now - input.at;
-  // Delivered promptly (or a clock-skewed future stamp): in order, already handled.
-  if (age <= (input.liveGraceMs ?? EXPLORE_FOLLOW_SIGNAL_LIVE_GRACE_MS_377)) return 'REMEMBER';
-  // Late delivery after a dormant/offline period: earlier changes may be missing.
-  // A recent marker is still applied by the existing listener AND must not be
-  // rolled back by the reload; an older one is only a reason to reload.
-  return age <= (input.retentionMs ?? EXPLORE_FOLLOW_SIGNAL_RETENTION_MS_377)
-    ? 'RESYNC_RECENT' : 'RESYNC';
-};
 
 const normalizeCount377 = (value: unknown) => {
   const parsed = Number(value ?? 0);
@@ -156,10 +82,7 @@ export const publishExploreFollowSync377 = async (
       targetFollowerCount: normalizeCount377(change.targetFollowerCount),
     };
   }, { applyLocally: true });
-  const published = normalizeFollowSignal377(transaction.snapshot.val());
-  // Our own write is not a missed change on a later reload of this browser.
-  if (published) rememberSeenFollowSignalVersion377(uid, published.version);
-  return published;
+  return normalizeFollowSignal377(transaction.snapshot.val());
 };
 
 export const subscribeExploreFollowSync377 = (
@@ -181,30 +104,6 @@ export const subscribeExploreFollowSync377 = (
         return;
       }
       lastVersion = signal.version;
-      const handling = decideExploreFollowSignalHandling377({
-        seenVersion: readSeenFollowSignalVersion377(uid),
-        version: signal.version,
-        at: signal.at,
-        now: Date.now(),
-        ownPageOrigin: signal.originDeviceId === ownDeviceId,
-        canPersist: canPersistSeenFollowSignal377(uid),
-      });
-      if (handling === 'RESYNC' || handling === 'RESYNC_RECENT') {
-        try {
-          if (resyncExploreFollowCachesAfterMissedSignal(
-            uid, signal.targetUid,
-            handling === 'RESYNC_RECENT'
-              ? { following: signal.following, at: signal.at, version: signal.version }
-              : null,
-          )) {
-            rememberSeenFollowSignalVersion377(uid, signal.version);
-          }
-        } catch (error) {
-          console.warn('[377] missed follow signal resync deferred.', error);
-        }
-      } else if (handling === 'REMEMBER') {
-        rememberSeenFollowSignalVersion377(uid, signal.version);
-      }
       if (signal.originDeviceId === ownDeviceId) {
         onStream720?.(true);
         return;

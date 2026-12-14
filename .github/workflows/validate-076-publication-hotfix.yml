@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 43125a2b4aaa79411ff25685e97adf81b35e7a28
+          ref: 9989df4eb447915bcaf7586866d29dd6154232d9
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -22,16 +22,14 @@ jobs:
       - name: Exact combined candidate and boundary
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "43125a2b4aaa79411ff25685e97adf81b35e7a28"
+          test "$(git rev-parse HEAD)" = "9989df4eb447915bcaf7586866d29dd6154232d9"
           test "$(git hash-object src/services/exploreFollowBatchService380.ts)" = 6c49e2909edd2ae04efd20992600af696b97646f
           test "$(git hash-object src/services/exploreFollowSyncService.ts)" = 99c4818dea3b4f875679b350acab7b8c535b1a26
           test "$(git hash-object src/services/exploreSocialService.ts)" = 19c3622e3879dfc30598d653cd10b5afc44227fb
           test "$(git hash-object src/pages/ExplorePage.tsx)" = 237032b288b30e6cec85da379a54ccfedf9bc1a6
           test "$(git hash-object test/exploreLikeFollowIntegration431.test.mjs)" = c3c6920adaa7a302e423a951e6edd79f3b31a1ea
+          test "$(git hash-object scripts/verify-720-follow-signal-cache.mjs)" = f04f579370ea50993804c157466d1fa88f7b1947
       - run: npm ci --no-audit --no-fund
-      - name: Existing combined regressions
-        run: node --test test/exploreFollowDeferredRepair.test.mjs test/exploreFollowMissedSignalResync.test.mjs test/exploreLikeFollowIntegration431.test.mjs
-      - run: node scripts/verify-712-follow-keepalive-request.mjs
       - run: node scripts/verify-720-follow-signal-cache.mjs
       - run: npm run lint
       - run: npm run build

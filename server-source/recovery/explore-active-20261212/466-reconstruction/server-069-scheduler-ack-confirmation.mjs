@@ -20,7 +20,7 @@ const gitBlobSha1_069 = (s) => {
 export function confirmedSchedulerAck069(payload) {
   return payload !== null && typeof payload === 'object' && !Array.isArray(payload) &&
     payload.ok === true && Number.isSafeInteger(payload.scheduledAt) && payload.scheduledAt > 0 &&
-    typeof payload.newlyScheduled === 'boolean';
+    typeof payload.newlyScheduled === 'boolean' && payload.activeRecovery194 === true;
 }
 
 // This intentionally does not report canonical settlement, even if the DO
@@ -39,7 +39,7 @@ export function patchSchedulerAckFunction069(source) {
     'const ack069 = await response.json().catch(() => null);',
     '  if (!ack069 || ack069.ok !== true ||',
     '      !Number.isSafeInteger(ack069.scheduledAt) || ack069.scheduledAt <= 0 ||',
-    "      typeof ack069.newlyScheduled !== 'boolean') {",
+    "      typeof ack069.newlyScheduled !== 'boolean' || ack069.activeRecovery194 !== true) {",
     "    throw new Error('LIKE_BATCH_SCHEDULER_ACK_UNCONFIRMED_069');",
     '  }',
     '  return ack069;',

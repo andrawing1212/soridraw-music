@@ -35,6 +35,8 @@ function load(path, stubs, globals) {
     },...globals});
   return module.exports;
 }
+const overlay466 = followingUids => ({followingUids, source:'overlay348-d1-recovery',
+  followProtocol:354, followRevision:7, followingComplete:true, truncated:false, nextCursor:null});
 function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['A'] }={}) {
   const user={uid,getIdToken:async()=> 'mock-token'};
   const auth={currentUser:user};
@@ -66,7 +68,7 @@ function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['
     assert.equal(path,'/v1/me/following-bundle');
     assert.equal(init.method??'GET','GET');reads++;
     const value=typeof nextResponse==='function'?await nextResponse():nextResponse;
-    return {ok:true,json:async()=>({ok:true,data:Array.isArray(value)||value===null?{followingUids:value,followingComplete:true}:value})};
+    return {ok:true,json:async()=>({ok:true,data:Array.isArray(value)||value===null?overlay466(value):value})};
   }});
   const sync=load('src/services/exploreFollowSyncService.ts',{
     'firebase/database':{
@@ -104,8 +106,8 @@ function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['
     setResponse:value=>{nextResponse=value;}};
 }
 
-test('pending late A + own B marker: debt survives, one post-ACK read protects new B', async()=>{
-  const h=setup(); h.mount(); h.queue('B',true);
+test('pending late A + own B marker: matching overlay clears debt once', async()=>{
+  const h=setup({response:['A','B']}); h.mount(); h.queue('B',true);
   h.deliver(rowA); h.deliver(rowB);
   assert.equal(h.counts().reads,0);
   assert.equal(h.storage.getItem(seen),null);
@@ -133,7 +135,7 @@ test('durable deferred interval survives unmount and own latest marker; after su
   h.deliver(rowA);h.deliver(rowB);stop();await h.flush('B');await tick();
   assert.equal(h.counts().reads,0);
   assert.ok(h.storage.getItem(debtKey));
-  const next=setup({storage:h.storage,cache:h.cache,origin:'page-b'});next.mount();
+  const next=setup({storage:h.storage,cache:h.cache,origin:'page-b',response:['A','B']});next.mount();
   next.deliver(rowB);await tick();
   assert.deepEqual(next.results(),[['A','B']]);
   assert.equal(next.counts().reads,1);
@@ -171,17 +173,20 @@ test('recent ACK B BEFORE delayed A detection survives net-zero C and lagging bu
   h.queue('C',false,false);h.deliver(rowA);
   assert.equal(JSON.parse(h.storage.getItem(debtKey)).detectedAt,NOW);
   await h.flush('C');await tick();
-  assert.deepEqual(h.results(),[['A','B']]);
+  assert.deepEqual(h.results(),[]);
+  assert.equal(h.social.readExploreFollowMembership379(uid,'B'),true);
   assert.deepEqual(h.counts(),{reads:1,commits:0,sharedClears:0});
-  assert.equal(h.storage.getItem(debtKey),null);
+  assert.ok(h.storage.getItem(debtKey));
 });
 
-test('expired settled receipt does not replace recovered membership',async()=>{
+test('settled receipt older than 30 seconds cannot be ordered by actor bundle revision',async()=>{
   const h=setup();h.mount();
   h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW-31_000);
   h.social.patchExploreFollowLocalState377(uid,'B',true);
   h.queue('C',false,false);h.deliver(rowA);await h.flush('C');await tick();
-  assert.deepEqual(h.results(),[['A']]);
+  assert.deepEqual(h.results(),[]);
+  assert.equal(h.social.readExploreFollowMembership379(uid,'B'),true);
+  assert.ok(h.storage.getItem(debtKey));
 });
 
 // Execute the actual mounted recovery callback, extracted from the TSX AST.
@@ -278,6 +283,14 @@ test('unproven legacy shrunk bundle, explicit truncation or cursor cannot retire
     {followingUids:['A'],followingComplete:false},
     {followingUids:['A'],followingComplete:true,truncated:true},
     {followingUids:['A'],followingComplete:true,nextCursor:'next'},
+    {...overlay466(['A']), source:'r2'},
+    {...overlay466(['A']), followProtocol:'354'},
+    {...overlay466(['A']), followRevision:'7'},
+    {...overlay466(['A']), followRevision:undefined},
+    {...overlay466(['A']), truncated:true},
+    {...overlay466(['A']), nextCursor:'next'},
+    {...overlay466(['A']), followingUids:['A','A']},
+    {...overlay466([]), source:'d1-recovery'},
   ]){
     const h=setup({response});h.mount();
     h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW-31_000);

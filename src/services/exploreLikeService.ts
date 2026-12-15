@@ -2545,6 +2545,22 @@ export const setExploreTrackLike = async (
       readLikeCanonicalRevisions172(uid)[normalizedTrackId] ?? 0,
   };
   persistLikeOutbox(uid, outbox);
+  // The generic cache writer swallows storage failures (quota) and localStorage has
+  // no cross-tab compare-and-set: a stale read-modify-write from another tab can
+  // replace this envelope. A click that is not durably stored must not be reported
+  // as accepted. A strictly newer row for the same track is a legitimate successor.
+  {
+    const stored = readDurableLikeOutbox416(uid)?.[normalizedTrackId];
+    const expectedRow = outbox[normalizedTrackId];
+    const durable = stored
+      ? stored.operationId === expectedRow.operationId || stored.updatedAt > expectedRow.updatedAt
+      : false;
+    if (!durable) {
+      blockFailedClickRead416(uid, normalizedTrackId);
+      schedulePendingFlush(user);
+      throw new Error(likeOutboxReadFailure416);
+    }
+  }
   // Only the exceptional read-fault hold requires an exact new durable click
   // before release. The ordinary existing write/send path is not changed.
   const held = failedClickRead416.get(uid);

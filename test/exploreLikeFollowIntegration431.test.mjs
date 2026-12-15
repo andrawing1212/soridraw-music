@@ -886,3 +886,44 @@ test('전송 중(in-flight)인 문서에서는 canonical 정산 증명이 보류
   assert.equal(readOutbox(world).trackA.confirmedObservation431?.source, 'canonical');
   assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
 });
+
+// ===== 다중 탭/저장 실패: 클릭이 durable 하지 않은데 성공으로 반환되면 안 된다 =====
+const isOutboxKey = (k) => decodeURIComponent(k).includes('explore-like-outbox-120');
+
+test('outbox 쓰기가 조용히 실패(용량 초과 등)하면 클릭은 성공 반환·하트 반영 없이 거절된다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const realSet = world.storage.setItem;
+  world.storage.setItem = (k, v) => { if (isOutboxKey(k)) throw new Error('QuotaExceededError'); realSet(k, v); };
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5), /좋아요 대기 데이터/);
+  assert.notEqual(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, '저장 안 된 클릭을 하트로 확정 표시하지 않는다');
+  assert.deepEqual(readOutbox(world), {});
+  world.storage.setItem = realSet;
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 0, '저장 안 된 클릭은 전송하지 않는다');
+});
+
+test('다른 탭의 오래된 읽기 기반 쓰기가 내 클릭 행을 덮어쓰면 클릭은 성공 반환되지 않는다(다른 탭 행은 보존)', async () => {
+  const world = makeWorld(); const tabA = makeTab(world); const tabB = makeTab(world);
+  await tabA.signIn(); await tabB.signIn();
+  await tabB.like.setExploreTrackLike(tabB.user, 'trackY', true, 5);
+  const staleRaw = world.storage.rows.get(outboxKey(world)); // B 가 읽고 쓴 시점의 봉투
+  const realSet = world.storage.setItem;
+  let clobbered = 0;
+  world.storage.setItem = (k, v) => {
+    realSet(k, v);
+    if (isOutboxKey(k) && !clobbered) { clobbered += 1; realSet(k, staleRaw); } // A 쓰기 직후 B 의 stale 쓰기가 도착
+  };
+  await assert.rejects(() => tabA.like.setExploreTrackLike(tabA.user, 'trackX', true, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  assert.deepEqual(Object.keys(readOutbox(world)), ['trackY'], '다른 탭의 행은 그대로');
+  assert.notEqual(tabA.like.readExploreTrackLikeMembership127(UID, 'trackX'), true);
+});
+
+test('정상 쓰기·더 새로운 클릭이 같은 곡을 이미 대체한 경우에는 클릭이 거절되지 않는다', async () => {
+  const world = makeWorld(); const tabA = makeTab(world); const tabB = makeTab(world);
+  await tabA.signIn(); await tabB.signIn();
+  await tabA.like.setExploreTrackLike(tabA.user, 'trackA', true, 5);
+  await world.advance(1);
+  await tabB.like.setExploreTrackLike(tabB.user, 'trackA', false, 6);
+  assert.equal(readOutbox(world).trackA.desiredLiked, false);
+});

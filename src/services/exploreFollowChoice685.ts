@@ -39,6 +39,34 @@ export const readExploreFollowLocalChoices685=(viewerUid:string):LocalChoice685[
   }catch{return [];}
 };
 
+// Only unresolved missed-interval debt keeps these bounded membership proofs.
+export type FollowRepairProof466 = Pick<LocalChoice685,'targetUid'|'following'|'at'>;
+export const mergeFollowRepairProofs466 = (left: unknown, right: unknown): FollowRepairProof466[] | null => {
+  if (!Array.isArray(left) || !Array.isArray(right)) return null;
+  const rows = new Map<string, FollowRepairProof466>();
+  for (const row of [...left, ...right]) {
+    if (!row || typeof row.targetUid !== 'string' || !row.targetUid.trim() ||
+        typeof row.following !== 'boolean' || !Number.isSafeInteger(row.at) || row.at <= 0) return null;
+    const previous = rows.get(row.targetUid);
+    if (previous && previous.at === row.at && previous.following !== row.following) return null;
+    if (!previous || row.at > previous.at) rows.set(row.targetUid, {
+      targetUid: row.targetUid, following: row.following, at: row.at,
+    });
+    if (rows.size > 96) return null; // fail closed; never evict unresolved proof
+  }
+  return [...rows.values()];
+};
+// null = no debt; undefined = unreadable, malformed or overflowed debt.
+export const readFollowRepairProofs466 = (viewerUid: string): FollowRepairProof466[] | null | undefined => {
+  try {
+    const raw = window.localStorage.getItem('soridraw:explore:follow-signal-seen:377:' + viewerUid + ':deferred');
+    if (raw === null) return null;
+    const debt = JSON.parse(raw);
+    if (!Number.isSafeInteger(debt?.version) || debt.version <= 0 || debt.proofOverflow === true) return undefined;
+    return mergeFollowRepairProofs466(debt.proofs ?? [], []) ?? undefined;
+  } catch { return undefined; }
+};
+
 export const rememberExploreFollowLocalChoice685=(
   viewerUid:string,targetUid:string,following:boolean,settled=false,
   now=Date.now(),targetFollowerCount?:number|null,

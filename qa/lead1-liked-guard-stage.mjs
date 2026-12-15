@@ -1,15 +1,17 @@
-// SERVER-1: current main #1892 stage-only adapter. Inert, no activation entrypoint.
-// Based on b7cab08ed stage-only adapter; no workflow changes. Existing originals are the active 466 versions, not the pre-466 versions.
+// SERVER-1: current #1892 exact staged activation preparation. INERT pending new distinct approval.
+// No upload, stage replay or workflow change. Current 466 originals are the only restore targets.
+// Prior executePinnedTraffic owns bounded lost-ACK observation and same-target restore; no automatic cross-target restore.
+// Remaining risk: R2 ETag does not fence a D1-only competing writer. Activation is not physical-cost or P0 convergence proof.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
-import {stageOffline} from './server-466-like-count-stage-offline.mjs';
+import {createHash,randomBytes} from 'node:crypto';
 import {ACTIVE_466_PROFILES} from './server-466-like-count-stage-pins.mjs';
-import {verifyDeploymentReadback,trafficEqual} from './owner-follow-p0-registration-release.mjs';
+import {verifyDeploymentReadback,trafficEqual,executePinnedTraffic,verifyRegistrationProbe,registrationDeploymentMarker} from './owner-follow-p0-registration-release.mjs';
+import {invokeRegistrationProbe} from './owner-follow-p0-registration-runner.mjs';
 const plan=JSON.parse(readFileSync('scripts/app511-pinned-release-plan.json','utf8')).plan;
 const pins=Object.freeze({
- preview:Object.freeze({output:'73b4aaab2ee73c026739edd970508cdffca610ae6c115050574d99293439773e',inputInventory:'cddac65b9e6c185b8ea0611c1ae3ab7267628dd827222d83fefc0003f3269fb0',outputInventory:'628300eb0f24c6cf090d3daa5c1f8d0def94dc0bbb6c359a9e55a68cebd86a1d'}),
- production:Object.freeze({output:'4155a8afc7dba4293faa3c40f9e35aba382add0f391374214a8288c09e62e4ed',inputInventory:'758b898f48f6c9ec7c9aa5fc15a69d872adfaa941b7894c96468c3e1d0a0320c',outputInventory:'0634f388aea960f2a992f84ab2fbdd8cd005e1127e1471c4251e7892345663fd'})
+ preview:Object.freeze({candidate:'6a7966eb-e289-431d-b77b-9f4bbe716021',output:'73b4aaab2ee73c026739edd970508cdffca610ae6c115050574d99293439773e',inputInventory:'cddac65b9e6c185b8ea0611c1ae3ab7267628dd827222d83fefc0003f3269fb0',outputInventory:'628300eb0f24c6cf090d3daa5c1f8d0def94dc0bbb6c359a9e55a68cebd86a1d'}),
+ production:Object.freeze({candidate:'227e329c-a1e2-40fb-b7c9-116a490ab3c2',output:'4155a8afc7dba4293faa3c40f9e35aba382add0f391374214a8288c09e62e4ed',inputInventory:'758b898f48f6c9ec7c9aa5fc15a69d872adfaa941b7894c96468c3e1d0a0320c',outputInventory:'0634f388aea960f2a992f84ab2fbdd8cd005e1127e1471c4251e7892345663fd'})
 });
 const sourcePins=Object.freeze({
  "qa/server-466-like-count-composition.mjs": "7fdd381a6d623b85aceb061ab548fb4973cb1068",
@@ -18,7 +20,12 @@ const sourcePins=Object.freeze({
  "qa/server-466-like-count-stage-pins.mjs": "f8956cec91263e8bb4ce1060decff0cf4a5aea77",
  "qa/server-466-like-count-stage-offline.mjs": "778db32a5ee97603ed2b349db4b72a152caaaedd",
  "qa/server-466-like-count-stage-manifest.template.json": "26c2114304cd0ddf33c1b30d06ebccc41b6ead98",
- "scripts/app511-pinned-release-plan.json": "a13c9ee66154c75f7997958964841d942eb25f8d"
+ "scripts/app511-pinned-release-plan.json": "a13c9ee66154c75f7997958964841d942eb25f8d",
+ "qa/owner-follow-p0-registration-release.mjs": "9df4f27659a3025db7b06c88e85755c3c5b5ffbb",
+ "qa/owner-follow-p0-registration-runner.mjs": "9833f4f9241975fd45ee14002aa8677157096852",
+ "qa/owner-follow-p0-replay-registration.mjs": "83b6f40926a486d915df7216522662b970eb7bc6",
+ "scripts/app728-direct-preflight.mjs": "616668dfd30092a935bc3906078f88d1d6a2a372",
+ "scripts/app728-release-plan.mjs": "cffbf2daaa767b67c905ac7c8a7cd6c43a0ed0d8"
 });
 const recoveryPins=Object.freeze([
  {
@@ -46,8 +53,14 @@ const recoveryPins=Object.freeze([
   "gitBlobSha1": "5bb31f85021f1ad815bbfd4445b1cae749c0cb48"
  }
 ]);
-// Deliberately unfilled. A separately approved, reviewed exact source/one-shot trigger is required.
-const STAGE_APPROVAL=null;
+// Deliberately unfilled. The prior inactive stage approval is exhausted.
+// A distinct exact activation approval must include the bodyless PREVIEW private GET and same-target owned restore.
+const ACTIVATION_APPROVAL=null;
+const PROBE_APPROVAL=null;
+function assertApproval(){
+ assert(ACTIVATION_APPROVAL!==null&&process.env.SORIDRAW_466_ACTIVATION_APPROVED===ACTIVATION_APPROVAL,'NEW_466_ACTIVATION_APPROVAL_HOLD');
+ assert(PROBE_APPROVAL!==null&&process.env.SORIDRAW_466_PREVIEW_PROBE_APPROVED===PROBE_APPROVAL,'NEW_466_PREVIEW_PROBE_APPROVAL_HOLD');
+}
 const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;
@@ -57,10 +70,10 @@ const sortName=(a,b)=>a.name<b.name?-1:a.name>b.name?1:0;
 const inventory=ms=>ms.map(m=>({name:m.name,sha256:hash(Buffer.from(m.content_base64,'base64')),type:m.content_type??null})).sort(sortName);
 const inventoryHash=ms=>hash(JSON.stringify(inventory(ms).map(({name,sha256})=>({name,sha256}))));
 function checkSourcePins(){
- for(const [path,pin] of Object.entries(sourcePins)){
+ for(const [path,pin] of [...Object.entries(sourcePins),...recoveryPins.map(r=>[r.path,r.gitBlobSha1])]){
    const b=readFileSync(path);
    const actual=createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
-   assert(actual===pin,'STAGE_SOURCE_PIN_HOLD');
+   assert(actual===pin,'ACTIVATION_SOURCE_PIN_HOLD');
  }
 }
 function validModules(ms){
@@ -76,9 +89,9 @@ const normalize=bs=>bs.map(b=>{const c={...b};if(c.type==='d1'){const ids=[c.id,
 const safeRuntime=(original,candidate)=>{const {migration_tag:a,...x}=original;const {migration_tag:b,...y}=candidate;return same(x,y)&&(Object.hasOwn(candidate,'migration_tag')?a===b:!Object.hasOwn(original,'migration_tag')||typeof a==='string'&&a.length>0)};
 const token=process.env.CLOUDFLARE_API_TOKEN;
 async function cf(path,body){
- assert(STAGE_APPROVAL!==null&&process.env.SORIDRAW_466_STAGE_APPROVED===STAGE_APPROVAL,'NEW_466_APPROVAL_HOLD');
- // This preparation exposes no traffic POST, even if a later stage-only approval is filled.
- assert(body===undefined||['/workers/soridraw-explore-preview/versions?deploy=false','/workers/soridraw-explore-api/versions?deploy=false'].includes(path),'466_STAGE_ONLY_WRITE_SCOPE_HOLD');
+ assertApproval();
+ // No version registration, settings, schedule, binding, user data or other POST.
+ assert(body===undefined||['/scripts/soridraw-explore-preview/deployments','/scripts/soridraw-explore-api/deployments'].includes(path),'466_ACTIVATION_ONLY_WRITE_SCOPE_HOLD');
  assert(token,'EXISTING_AUTH_MISSING');
  const response=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(45000),...(body?{body:JSON.stringify(body)}:{})});
  const j=await response.json().catch(()=>null);
@@ -90,6 +103,7 @@ function target(environment){
  const p=plan[environment],profile=ACTIVE_466_PROFILES[environment],outputPin=pins[environment];
  assert(p&&profile&&outputPin&&p.worker===(environment==='preview'?'soridraw-explore-preview':'soridraw-explore-api'),'ENVIRONMENT_HOLD');
  const pin=Object.freeze({...outputPin,version:profile.versionId,deployment:profile.deploymentId,main:profile.mainModule,core:profile.coreModule,base:profile.coreSha256});
+ assert(uuid.test(pin.candidate)&&pin.candidate!==pin.version,'STAGED_CANDIDATE_PIN_HOLD');
  const script='/scripts/'+p.worker,versions='/workers/'+p.worker+'/versions';
  async function active(){
    const row=(await cf(script+'/deployments?per_page=1')).deployments[0];
@@ -107,32 +121,22 @@ function target(environment){
  }
  return {environment,p,pin,script,versions,active,snapshot};
 }
-function compose466(environment,original,pin){
- const profile=ACTIVE_466_PROFILES[environment];
- validModules(original.modules);
- assert(original.main===profile.mainModule&&pin.version===profile.versionId&&pin.deployment===profile.deploymentId&&pin.core===profile.coreModule&&pin.base===profile.coreSha256,'ACTIVE_PROFILE_HOLD');
- const before=inventory(original.modules);
- assert(before.length===profile.totalModules&&inventoryHash(original.modules)===pin.inputInventory,'ORIGINAL_GRAPH_DRIFT_HOLD');
- const manifest={schema:2,environment,activeVersionId:pin.version,activeDeploymentId:pin.deployment,
-   mainModule:original.main,coreModule:pin.core,coreInputSha256:pin.base,
-   inventory:before.map(({name,sha256})=>({name,sha256})),expectedOutputCoreSha256:pin.output,recoveryIdentity:recoveryPins};
- const done=stageOffline(manifest,original.modules.map(m=>({name:m.name,bytes:Buffer.from(m.content_base64,'base64')})));
- assert(done.result.liveEligible===true&&done.result.fixtureMode===false&&done.result.input.inventorySha256===pin.inputInventory&&
-   done.result.output.coreOutputSha256===pin.output&&done.result.output.expectedOutputCoreSha256===pin.output&&done.result.output.syntax==='PASS'&&
-   same(done.result.recoveryIdentity,recoveryPins)&&done.result.companions.unchangedCount===profile.totalModules-1,'466_EXACT_STAGE_RESULT_HOLD');
- const byName=new Map(done.outModules.map(m=>[m.name,m.bytes]));
- assert(done.outModules.length===before.length&&byName.size===before.length&&original.modules.every(m=>byName.has(m.name)),'COMPANION_SCOPE_HOLD');
- const modules=original.modules.map(m=>({...m,content_base64:byName.get(m.name).toString('base64')}));
- const after=inventory(modules);
- assert(after.length===before.length&&after.every((m,i)=>m.name===before[i].name&&m.type===before[i].type&&
-   m.sha256===(m.name===pin.core?pin.output:before[i].sha256))&&inventoryHash(modules)===pin.outputInventory,'COMPANION_OR_OUTPUT_DRIFT_HOLD');
- assert(modules.every((m,i)=>m.name===pin.core||m.content_base64===original.modules[i].content_base64),'COMPANION_BYTES_HOLD');
- return {main:original.main,modules,changedModule:pin.core,changedHash:pin.output};
+// No recomposition or stage: verify the registered immutable candidate against the exact original graph.
+function checkGraph(t,snapshot,id){
+ const {pin,environment}=t,profile=ACTIVE_466_PROFILES[environment];
+ assert(id===pin.version||id===pin.candidate,'SNAPSHOT_SCOPE_HOLD');
+ validModules(snapshot.modules);
+ const expected=profile.inventory.map(r=>({name:r.name,sha256:r.name===pin.core&&id===pin.candidate?pin.output:r.sha256})).sort(sortName);
+ const actual=inventory(snapshot.modules);
+ assert(snapshot.main===pin.main&&actual.length===profile.totalModules&&
+   same(actual.map(({name,sha256})=>({name,sha256})),expected)&&
+   inventoryHash(snapshot.modules)===(id===pin.version?pin.inputInventory:pin.outputInventory),'MODULE_OR_MAIN_DRIFT');
 }
 async function verifyRetention(t){
  const listed=await cf(t.script+'/versions?per_page=100');
  const rows=Array.isArray(listed)?listed:listed?.items??listed?.versions;
  assert(Array.isArray(rows)&&rows.findIndex(x=>x.id===t.pin.version)>=0&&rows.findIndex(x=>x.id===t.pin.version)<99,'ORIGINAL_RESTORE_RETENTION_HOLD');
+ assert(rows.some(x=>x.id===t.pin.candidate),'STAGED_RETENTION_HOLD');
 }
 async function prepare(t){
  const {environment,p,pin,script,active,snapshot}=t;
@@ -141,7 +145,7 @@ async function prepare(t){
  assert(before.id===pin.deployment,'ACTIVE_DEPLOYMENT_DRIFT');
  const original=await snapshot(pin.version);
  assert(original.main===pin.main,'MAIN_SELECTION_HOLD');
- const composed=compose466(environment,original,pin);
+ checkGraph(t,original,pin.version);
  assert(environment!=='preview'||(Array.isArray(original.handlers)&&original.handlers.some(x=>(typeof x==='string'?x:x?.name||x?.entrypoint)==='OwnerFollowReplayEntrypoint607')),'NAMED_HANDLER_HOLD');
  assert(original.bindings.length===p.inheritedBindings,'BINDING_COUNT_HOLD');
  checkFlags(original.bindings);
@@ -153,8 +157,11 @@ async function prepare(t){
  assert(same(crons,[...p.schedules].sort()),'SCHEDULE_DRIFT');
  await verifyRetention(t);
  assert(same(await active(),before),'ACTIVE_DRIFT');
- console.log('466_EXACT_ACTIVE_COMPOSITION_PASS',JSON.stringify({environment,original:pin.version,deployment:before.id,main:original.main,modules:original.modules.length,bindings:original.bindings.length,changedModule:composed.changedModule,changedHash:composed.changedHash,cronCount:crons.length}));
- return {...t,before,original,composed,schedules};
+ const prepared={...t,before,original,schedules};
+ await verifySnapshot(prepared,pin.candidate,false);
+ await verifyOriginal(prepared);
+ console.log('466_EXACT_STAGED_REUSE_PASS',JSON.stringify({environment,original:pin.version,candidate:pin.candidate,deployment:before.id,main:original.main,modules:original.modules.length,bindings:original.bindings.length,core:pin.output,cronCount:crons.length}));
+ return prepared;
 }
 async function verifyOriginal(t){
  assert(same(await t.active(),t.before),'ACTIVE_DRIFT');
@@ -167,47 +174,97 @@ async function verifyOriginal(t){
 async function verifySnapshot(t,id,deployed){
  assert(id===t.pin.version||id===t.pin.candidate,'SNAPSHOT_SCOPE_HOLD');
  const c=await t.snapshot(id);
- const expected=id===t.pin.version?t.original.modules:t.composed.modules;
- assert(c.main===t.original.main&&same(inventory(c.modules),inventory(expected))&&inventoryHash(c.modules)===(id===t.pin.version?t.pin.inputInventory:t.pin.outputInventory),'MODULE_OR_MAIN_DRIFT');
+ checkGraph(t,c,id);
+ const orig=new Map(t.original.modules.map(m=>[m.name,m]));
+ assert(c.modules.every(m=>orig.has(m.name)&&m.content_type===orig.get(m.name).content_type&&
+   (m.name===t.pin.core&&id===t.pin.candidate||m.content_base64===orig.get(m.name).content_base64)),'COMPANION_BYTES_OR_TYPE_DRIFT');
  assert(same(normalize(c.bindings),normalize(t.original.bindings)),'BINDING_PARITY_HOLD');
  // Omission is permitted only for these exact inactive candidates; deployed metadata must be exact.
  assert(deployed?same(c.rt,t.original.rt):id===t.pin.candidate&&safeRuntime(t.original.rt,c.rt),'RUNTIME_OR_MIGRATION_DRIFT');
  assert(same(c.handlers,t.original.handlers)&&same(c.defaultHandlers,t.original.defaultHandlers),'HANDLER_DRIFT');
 }
-async function stage(t,peers){
- for(const peer of peers)await verifyOriginal(peer);
- console.log('466_INACTIVE_UPLOAD_INTENT',JSON.stringify({worker:t.p.worker,original:t.pin.version,deployment:t.before.id,core:t.composed.changedHash}));
- const u=await cf(t.versions+'?deploy=false',{main_module:t.original.main,compatibility_date:t.original.rt.compatibility_date,compatibility_flags:t.original.rt.compatibility_flags??[],bindings:t.original.bindings.map(b=>({name:b.name,type:'inherit',version_id:t.pin.version})),modules:t.composed.modules,annotations:{'workers/message':'Current main #1892 curated count correction; inactive stage only'}});
- assert(uuid.test(u?.id||'')&&u.id!==t.pin.version,'STAGED_ID_HOLD');
- // Pin the returned ID within this execution; no operator-supplied arbitrary version.
- const staged={...t,pin:Object.freeze({...t.pin,candidate:u.id})};
- console.log('466_INACTIVE_CANDIDATE_ID',JSON.stringify({version:u.id,original:t.pin.version,deployment:t.before.id}));
- await verifySnapshot(staged,u.id,false);
- for(const peer of peers)await verifyOriginal(peer);
- console.log('466_INACTIVE_STAGE_PASS',u.id);
- return staged;
+async function verifyLive(t,deployment,id){
+ const current=await t.active();
+ assert(same(current,deployment),'DEPLOYMENT_DRIFT');
+ assert(same(await cf(t.script+'/schedules'),t.schedules),'SCHEDULE_DRIFT');
+ assert(same(normalize((await cf(t.script+'/settings')).bindings),normalize(t.original.bindings)),'LIVE_SETTINGS_BINDING_DRIFT');
+ await verifyRetention(t);
+ await verifySnapshot(t,id,true);
+ assert(same(await t.active(),current),'DEPLOYMENT_DRIFT_AFTER_VERIFY');
 }
-async function reuse(t){
+function allowedTraffic(t,versions,marker,trace){
+ const {version,candidate}=t.pin;
+ const base=[{version_id:version,percentage:100}];
+ const zero=[...base,{version_id:candidate,percentage:0}];
+ const full=[{version_id:candidate,percentage:100}];
+ const phases=[['zero',zero],['full',full],['restore',base]];
+ return phases.some(([phase,expected])=>marker===registrationDeploymentMarker(trace,phase,candidate)&&trafficEqual(versions,expected));
+}
+async function activate(t){
  await verifyOriginal(t);
  await verifySnapshot(t,t.pin.candidate,false);
- await verifyOriginal(t);
- console.log('466_EXACT_STAGED_REUSE_PASS',JSON.stringify({environment:t.environment,version:t.pin.candidate,original:t.pin.version,deployment:t.before.id}));
+ const trace='p0-registration-'+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT+'-'+randomBytes(16).toString('hex');
+ const {version:original,candidate}=t.pin;
+ const port={
+  read:t.active,
+  async deploy(versions,marker,previousId){
+   assertApproval();
+   assert(uuid.test(previousId)&&allowedTraffic(t,versions,marker,trace),'DEPLOYMENT_INTENT_HOLD');
+   console.log('466_DEPLOY_INTENT',JSON.stringify({environment:t.environment,original,candidate,previousId,marker,versions}));
+   const ack=await cf(t.script+'/deployments',{strategy:'percentage',versions,annotations:{'workers/message':marker}});
+   assert(uuid.test(ack?.id||''),'DEPLOYMENT_ACK_ID_HOLD');
+   console.log('466_DEPLOY_ACK',JSON.stringify({environment:t.environment,id:ack.id,marker}));
+   return ack;
+  },
+  verify:(deployment,id)=>verifyLive(t,deployment,id)
+ };
+ const result=await executePinnedTraffic(port,{original,candidate,initial:t.before,trace,
+  beforePromote:async(v,tr)=>{
+   assert(v===candidate&&tr===trace,'PROBE_SCOPE_HOLD');
+   assertApproval();
+   if(t.environment==='preview'){
+    // Exact preserved named handler graph: activeFor607 is env/hash-only;
+    // 671 wrapper's bodyless GET cannot contain public-only ticket, and
+    // 601 method gate returns 405 before replay/capability/body operations.
+    // No arbitrary business GET/POST, no fallback or retry. This one probe
+    // needs explicit new scope even though the prior version probe passed.
+    const evidence=await invokeRegistrationProbe(v,tr,{wrangler:process.env.P0_WRANGLER_PATH});
+    verifyRegistrationProbe(v,tr,evidence.httpStatus,evidence.rows);
+    console.log('466_PREVIEW_REGISTRATION_PRESERVED_PASS',v);
+   }else{
+    assert(t.environment==='production','ENVIRONMENT_HOLD');
+    console.log('466_PRODUCTION_ZERO_METADATA_PASS; no live business request');
+   }
+  }
+ });
+ const live=await t.active();
+ assert(live.id===result.deployment&&trafficEqual(live.versions,[{version_id:candidate,percentage:100}]),'FINAL_TRAFFIC_HOLD');
+ await verifyLive(t,live,candidate);
+ console.log('466_ACTUAL_RELEASE_PASS',JSON.stringify({environment:t.environment,version:candidate,deployment:live.id}));
+ return live;
 }
-// No traffic/activation/restore entrypoint in this adapter. A separate reviewed approval is required.
-// Unknown POST outcome stops the run; never retry or infer candidate ID.
-async function stageOnly(){
- assert(STAGE_APPROVAL!==null&&process.env.SORIDRAW_466_STAGE_APPROVED===STAGE_APPROVAL,'NEW_466_APPROVAL_HOLD');
- assert(process.argv[2]==='--stage-only'&&process.env.GITHUB_REPOSITORY==='andrawing1212/soridraw-music'&&
-   process.env.GITHUB_REF==='refs/heads/qa/server1-466-inert-stage-20261215'&&process.env.GITHUB_RUN_ATTEMPT==='1','EXACT_STAGE_CONTEXT_HOLD');
+async function activateStaged(){
+ assertApproval();
+ assert(process.argv[2]==='--activate-staged'&&process.env.GITHUB_REPOSITORY==='andrawing1212/soridraw-music'&&
+   process.env.GITHUB_REF==='refs/heads/qa/server1-466-inert-activation-20261215'&&process.env.GITHUB_RUN_ATTEMPT==='1'&&
+   /^[0-9]+$/.test(process.env.GITHUB_RUN_ID||''),'EXACT_ACTIVATION_CONTEXT_HOLD');
+ // The later separately reviewed one-shot must pin the exact existing Wrangler
+ // runner/version before any traffic change. Missing probe setup fails early.
+ assert(typeof process.env.P0_WRANGLER_PATH==='string'&&process.env.P0_WRANGLER_PATH.startsWith('/'),'PINNED_WRANGLER_REQUIRED');
  checkSourcePins();
  const a=await prepare(target('preview')),b=await prepare(target('production'));
- const peers=[a,b];
- const stagedA=await stage(a,peers);
- const stagedB=await stage(b,peers);
- await reuse(stagedA);await reuse(stagedB);
- for(const peer of peers)await verifyOriginal(peer);
- console.log('466_BOTH_INACTIVE_STAGE_READBACK_PASS');
+ await verifyOriginal(a);await verifyOriginal(b);
+ const liveA=await activate(a);
+ // Do not enter PROD after a foreign PREVIEW drift or any PREVIEW failure.
+ await verifyLive(a,liveA,a.pin.candidate);
+ await verifyOriginal(b);
+ const liveB=await activate(b);
+ // Final metadata checks; if unknown/drift, fail, never blindly restore a
+ // previously completed target. Separate final GET-only workflow step required.
+ await verifyLive(a,liveA,a.pin.candidate);
+ await verifyLive(b,liveB,b.pin.candidate);
+ console.log('466_BOTH_ACTUAL_RELEASE_PASS');
 }
 if(process.argv[1]?.endsWith('lead1-liked-guard-stage.mjs')){
- await stageOnly();
+ await activateStaged();
 }

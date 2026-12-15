@@ -1,40 +1,75 @@
-name: Verify APP424 follow composition
+name: Validate 076 publication hotfix
+
 on:
   push:
-    branches: [qa/app424-follow-combined]
-    paths: ['.github/workflows/validate-076-publication-hotfix.yml']
+    branches:
+      - work/publication-state-cost-fix-076
+    paths:
+      - 'src/services/explorePublicationService.ts'
+      - 'cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs'
+      - 'cloudflare/explore-worker/release-patches.json'
+      - '.github/workflows/validate-076-publication-hotfix.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
-  verify:
-    if: github.ref == 'refs/heads/qa/app424-follow-combined' && github.event_name == 'push' && github.run_attempt == 1
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 94f9c5a93c082e6793f7b180d2fa3e4b3d81e531
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Exact combined candidate and boundary
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: TypeScript
+        run: npx tsc --noEmit
+      - name: Build
+        run: npm run build
+      - name: Apply 043 to current deployed canonical Worker source
+        shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "94f9c5a93c082e6793f7b180d2fa3e4b3d81e531"
-          test "$(git hash-object src/services/exploreFollowBatchService380.ts)" = 6c49e2909edd2ae04efd20992600af696b97646f
-          test "$(git hash-object src/services/exploreFollowSyncService.ts)" = 99c4818dea3b4f875679b350acab7b8c535b1a26
-          test "$(git hash-object src/services/exploreSocialService.ts)" = 4180adc861e99359d037e9bf34b2a97646aaae2b
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = 237032b288b30e6cec85da379a54ccfedf9bc1a6
-          test "$(git hash-object test/exploreLikeFollowIntegration431.test.mjs)" = 4ffcd621fec959024ed88b83fba524301e2d0511
-          test "$(git hash-object src/services/exploreSocialSnapshotService.ts)" = fef1efbdeb99c584bc1b03ffa14151fbcfe1eb8d
-          test "$(git hash-object src/services/exploreFollowChoice685.ts)" = f110ea43485357b52f061bd6fcae7d8b9b439b90
-          test "$(git hash-object test/exploreFollowDeferredRepair.test.mjs)" = e242d14604645fc9c29ed4795b2ada639dd3f359
-      - run: npm ci --no-audit --no-fund
-      - name: Existing combined regressions
-        run: node --test test/exploreFollowDeferredRepair.test.mjs test/exploreFollowMissedSignalResync.test.mjs test/exploreLikeFollowIntegration431.test.mjs
-      - run: node scripts/verify-712-follow-keepalive-request.mjs
-      - run: node scripts/verify-720-follow-signal-cache.mjs
-      - run: npm run lint
-      - run: npm run build
+          rm -rf .tmp-worker
+          mkdir -p .tmp-worker
+          cp cloudflare/explore-worker/canonical/preview-worker.js .tmp-worker/worker.js
+          SORIDRAW_REMOTE_WORKER_DIR="$PWD/.tmp-worker" node cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs
+          node --check .tmp-worker/worker.js
+      - name: Verify publication hotpath contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('fs');
+          const client = fs.readFileSync('src/services/explorePublicationService.ts', 'utf8');
+          const worker = fs.readFileSync('.tmp-worker/worker.js', 'utf8');
+          const release = JSON.parse(fs.readFileSync('cloudflare/explore-worker/release-patches.json', 'utf8'));
+          const mustClient = [
+            'SORIDRAW_PUBLICATION_STATE_SESSION_VALIDATION_076_20260913',
+            'const PUBLICATION_CACHE_SCHEMA_VERSION = 2',
+            'publicationServerValidatedUids',
+            "requestExplore(user, '/v1/me/music-note-publications-bundle')",
+          ];
+          for (const token of mustClient) if (!client.includes(token)) throw new Error(`client contract missing: ${token}`);
+          const mustWorker = [
+            'SORIDRAW_PUBLICATION_TARGETED_R2_HOTPATH_043_20260913',
+            'syncExploreFeedR2Publication043(env, feedItem)',
+            'syncExploreFeedR2Private043(env, row.id)',
+            'syncExploreFeedR2OptionPatch043(env, row.id',
+            'patchExploreProfileR2Publication043(env, authContext.uid',
+          ];
+          for (const token of mustWorker) if (!worker.includes(token)) throw new Error(`worker contract missing: ${token}`);
+          for (const token of [
+            'await syncExploreFeedR2Publication012(env, feedItem);',
+            'syncExploreFeedR2Private017(env, row.id),',
+            'syncExploreFeedR2OptionPatch017(env, row.id, {',
+          ]) {
+            const start = worker.indexOf('async function handleMusicNote');
+            if (start >= 0 && worker.slice(start).includes(token)) throw new Error(`legacy publication helper still active: ${token}`);
+          }
+          if (release.patches.at(-1) !== '043-publication-targeted-r2-hotpath.mjs') throw new Error('043 is not last release patch');
+          console.log('076 publication hotfix contracts PASS');
+          NODE

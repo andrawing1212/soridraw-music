@@ -927,3 +927,19 @@ test('정상 쓰기·더 새로운 클릭이 같은 곡을 이미 대체한 경�
   await tabB.like.setExploreTrackLike(tabB.user, 'trackA', false, 6);
   assert.equal(readOutbox(world).trackA.desiredLiked, false);
 });
+
+test('같은 곡 두 번째 클릭의 쓰기가 실패해도 이미 저장된 첫 클릭 행은 보류되지 않고 30초 뒤 전송된다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  const r1 = readOutbox(world).trackA;
+  await world.advance(1);
+  const realSet = world.storage.setItem;
+  world.storage.setItem = (k, v) => { if (isOutboxKey(k)) throw new Error('QuotaExceededError'); realSet(k, v); };
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', false, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  assert.equal(readOutbox(world).trackA.operationId, r1.operationId, '첫 클릭 행 유지');
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 1, '첫 클릭 행은 이 문서에서 계속 전송 대상');
+  assert.equal(world.server.state.get(`${UID}|trackA`).liked, true);
+  assert.deepEqual(readOutbox(world), {});
+});

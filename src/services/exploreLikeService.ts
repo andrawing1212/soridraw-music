@@ -2556,7 +2556,9 @@ export const setExploreTrackLike = async (
       ? stored.operationId === expectedRow.operationId || stored.updatedAt > expectedRow.updatedAt
       : false;
     if (!durable) {
-      blockFailedClickRead416(uid, normalizedTrackId);
+      // Hold the track only when its row is missing/unreadable. A readable older row
+      // is exactly what the UI still shows and must keep its normal 30s send.
+      if (!stored) blockFailedClickRead416(uid, normalizedTrackId);
       schedulePendingFlush(user);
       throw new Error(likeOutboxReadFailure416);
     }

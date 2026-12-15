@@ -25,6 +25,20 @@ export const readExploreFollowLocalChoice685=(
   }catch{return null;}
 };
 
+// Reuse the existing bounded, UID-scoped receipt storage; never refresh its age.
+export const readExploreFollowLocalChoices685=(viewerUid:string):LocalChoice685[]=>{
+  const viewer=safeUid685(viewerUid);
+  if(!viewer||typeof localStorage==='undefined')return [];
+  try{
+    const rows=JSON.parse(localStorage.getItem(storage685(viewer))||'{}');
+    if(!rows||typeof rows!=='object'||Array.isArray(rows))return [];
+    return Object.keys(rows).flatMap(target=>{
+      const row=readExploreFollowLocalChoice685(viewer,target);
+      return row?.settled===true?[row]:[];
+    });
+  }catch{return [];}
+};
+
 export const rememberExploreFollowLocalChoice685=(
   viewerUid:string,targetUid:string,following:boolean,settled=false,
   now=Date.now(),targetFollowerCount?:number|null,

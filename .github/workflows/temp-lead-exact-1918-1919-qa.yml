@@ -1,0 +1,50 @@
+name: Exact SORIDRAW 1918 1919 focused QA
+on:
+  push:
+    branches: [qa/lead-exact-1918-1919-20261215]
+    paths: ['.github/workflows/temp-lead-exact-1918-1919-qa.yml']
+permissions:
+  contents: read
+jobs:
+  bridge-1918:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: fc878afecfb68aea4cd3986b824d95818fceef56
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact bridge source/test pin
+        run: |
+          test "$(git rev-parse HEAD)" = fc878afecfb68aea4cd3986b824d95818fceef56
+          test "$(git hash-object src/lib/nextSongPendingBridge.ts)" = ba93e4588a8159aa07c022f503feae36cdb2ca5a
+          test "$(git hash-object test/nextSongPendingBridgeClear.test.mjs)" = d6700276d6b8918c216bdd43bf61fa8614ed0930
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/nextSongPendingBridgeClear.test.mjs
+      - run: npm run lint
+      - run: npm run build
+  exit-1919:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c8bd36f16ee80529679295d3e1e82430180df93d
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact exit service/test pin
+        run: |
+          test "$(git rev-parse HEAD)" = c8bd36f16ee80529679295d3e1e82430180df93d
+          test "$(git hash-object src/services/exploreLikeService.ts)" = f52eae49ea45ed163da194bd2dba1d6bc4c19d94
+          test "$(git hash-object test/exploreLikeFollowIntegration431.test.mjs)" = 3b8740f0df43771f912b7009f037c6347263fe3d
+          test "$(git hash-object src/services/exploreLikeExitFirstSend413.ts)" = fbd22782dea5aa5bbafba55a6e08a5f85fd5747c
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/exploreLikeFollowIntegration431.test.mjs test/exploreLikeExitFirstSend413.test.mjs
+      - run: npx --no-install tsx scripts/verify-431-like-failed-send-single-replay.ts
+      - run: npm run lint
+      - run: npm run build

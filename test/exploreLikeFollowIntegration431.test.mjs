@@ -200,7 +200,7 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [], settledP
       readExploreLikeIntentDetail416: (_uid, id) => (tab.hints[id] ? { trackId: id, ...tab.hints[id] } : null),
       listExploreLikeIntents416: () => Object.fromEntries(Object.entries(tab.hints).map(([id, h]) => [id, h.liked])),
       discardExploreLikeIntentSession416() {}, clearExploreLikeIntent416() {},
-      subscribeExploreLikeIntent416: () => () => {}, publishExploreLikeIntent416: async () => null,
+      subscribeExploreLikeIntent416: () => () => {}, publishExploreLikeIntent416: async (_uid, intent) => { (tab.publishedLikeIntents ??= []).push({ ...intent }); return null; },
       settleExploreLikeIntent416: async () => {},
     },
     './explorePublicLikeSyncService': {
@@ -885,4 +885,124 @@ test('전송 중(in-flight)인 문서에서는 canonical 정산 증명이 보류
   await tab.like.ensureExplorePersonalLikeBaseline127(tab.user, 'rev-2'); // 전송 종료 후 새 증명은 관측 가능
   assert.equal(readOutbox(world).trackA.confirmedObservation431?.source, 'canonical');
   assert.equal(readOutbox(world).trackA.operationId, parked.operationId);
+});
+
+// ===== 다중 탭/저장 실패: 클릭이 durable 하지 않은데 성공으로 반환되면 안 된다 =====
+const isOutboxKey = (k) => decodeURIComponent(k).includes('explore-like-outbox-120');
+
+test('outbox 쓰기가 조용히 실패(용량 초과 등)하면 클릭은 성공 반환·하트 반영 없이 거절된다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const realSet = world.storage.setItem;
+  world.storage.setItem = (k, v) => { if (isOutboxKey(k)) throw new Error('QuotaExceededError'); realSet(k, v); };
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5), /좋아요 대기 데이터/);
+  assert.notEqual(tab.like.readExploreTrackLikeMembership127(UID, 'trackA'), true, '저장 안 된 클릭을 하트로 확정 표시하지 않는다');
+  assert.deepEqual(readOutbox(world), {});
+  world.storage.setItem = realSet;
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 0, '저장 안 된 클릭은 전송하지 않는다');
+});
+
+test('다른 탭의 오래된 읽기 기반 쓰기가 내 클릭 행을 덮어쓰면 클릭은 성공 반환되지 않는다(다른 탭 행은 보존)', async () => {
+  const world = makeWorld(); const tabA = makeTab(world); const tabB = makeTab(world);
+  await tabA.signIn(); await tabB.signIn();
+  await tabB.like.setExploreTrackLike(tabB.user, 'trackY', true, 5);
+  const staleRaw = world.storage.rows.get(outboxKey(world)); // B 가 읽고 쓴 시점의 봉투
+  const realSet = world.storage.setItem;
+  let clobbered = 0;
+  world.storage.setItem = (k, v) => {
+    realSet(k, v);
+    if (isOutboxKey(k) && !clobbered) { clobbered += 1; realSet(k, staleRaw); } // A 쓰기 직후 B 의 stale 쓰기가 도착
+  };
+  await assert.rejects(() => tabA.like.setExploreTrackLike(tabA.user, 'trackX', true, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  assert.deepEqual(Object.keys(readOutbox(world)), ['trackY'], '다른 탭의 행은 그대로');
+  assert.notEqual(tabA.like.readExploreTrackLikeMembership127(UID, 'trackX'), true);
+});
+
+test('정상 쓰기·더 새로운 클릭이 같은 곡을 이미 대체한 경우에는 클릭이 거절되지 않는다', async () => {
+  const world = makeWorld(); const tabA = makeTab(world); const tabB = makeTab(world);
+  await tabA.signIn(); await tabB.signIn();
+  await tabA.like.setExploreTrackLike(tabA.user, 'trackA', true, 5);
+  await world.advance(1);
+  await tabB.like.setExploreTrackLike(tabB.user, 'trackA', false, 6);
+  assert.equal(readOutbox(world).trackA.desiredLiked, false);
+});
+
+test('같은 곡 두 번째 클릭의 쓰기가 실패해도 이미 저장된 첫 클릭 행은 보류되지 않고 30초 뒤 전송된다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  const r1 = readOutbox(world).trackA;
+  await world.advance(1);
+  const realSet = world.storage.setItem;
+  world.storage.setItem = (k, v) => { if (isOutboxKey(k)) throw new Error('QuotaExceededError'); realSet(k, v); };
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', false, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  assert.equal(readOutbox(world).trackA.operationId, r1.operationId, '첫 클릭 행 유지');
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 1, '첫 클릭 행은 이 문서에서 계속 전송 대상');
+  assert.equal(world.server.state.get(`${UID}|trackA`).liked, true);
+  assert.deepEqual(readOutbox(world), {});
+});
+
+test('이전 행이 없는 곡의 쓰기 실패 뒤 저장소가 복구되면 다음 클릭은 거절되지 않고 30초 뒤 전송된다(보류 해제)', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const realSet = world.storage.setItem;
+  world.storage.setItem = (k, v) => { if (isOutboxKey(k)) throw new Error('QuotaExceededError'); realSet(k, v); };
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  await world.advance(1);
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 1);
+  assert.equal(world.server.state.get(`${UID}|trackA`).liked, true);
+});
+
+test('다른 탭 stale 쓰기가 같은 곡의 이전 행(R1)으로 되돌려도 R1 은 보류되지 않고 전송된다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  const staleRaw = world.storage.rows.get(outboxKey(world)); // R1 만 있는 봉투
+  await world.advance(1);
+  const realSet = world.storage.setItem; let once = 0;
+  world.storage.setItem = (k, v) => { realSet(k, v); if (isOutboxKey(k) && !once) { once += 1; realSet(k, staleRaw); } };
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', false, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 1);
+  assert.equal(world.server.state.get(`${UID}|trackA`).liked, true, '첫 클릭(좋아요)이 전송된다');
+});
+
+test('교차 탭의 더 새로운 반대 클릭이 저장 직후 나타나면 이전 클릭은 RTDB/UI에 발행되지 않고 새 행은 전송 가능', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackY', true, 5);
+  const other = readOutbox(world).trackY;
+  const realSet = world.storage.setItem;
+  let successor;
+  const events = [];
+  tab.like.subscribeExploreLikeUiSync139(UID, (detail) => events.push(detail));
+  world.storage.setItem = (k, v) => {
+    realSet(k, v);
+    if (isOutboxKey(k) && !successor) {
+      const envelope = JSON.parse(v);
+      const old = envelope.data.trackA;
+      if (!old) return;
+      successor = { ...old, operationId: globalThis.crypto.randomUUID(),
+        updatedAt: old.updatedAt + 1, desiredLiked: false, baseLiked: true,
+        baseLikeCount: 6, optimisticLikeCount: 5, canonicalBeforeIntent416: true };
+      envelope.data.trackA = successor;
+      realSet(k, JSON.stringify(envelope));
+    }
+  };
+  world.server.state.set(`${UID}|trackA`, { liked: true, count: 6, revision: 0, op: '' });
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  assert.ok(successor);
+  assert.equal(readOutbox(world).trackA.operationId, successor.operationId);
+  assert.equal(readOutbox(world).trackY.operationId, other.operationId);
+  assert.ok(!(tab.publishedLikeIntents || []).some(x => x.trackId === 'trackA' && x.liked === true), 'superseded intent must not publish');
+  assert.ok(!events.some(x => x.trackId === 'trackA' && x.liked === true), 'superseded UI event must not publish');
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 1);
+  assert.equal(world.posts[0].mutations.find(x => x.trackId === 'trackA')?.operationId, successor.operationId);
+  assert.equal(world.server.state.get(`${UID}|trackA`).liked, false);
+  assert.equal(world.server.state.get(`${UID}|trackY`).liked, true);
 });

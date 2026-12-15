@@ -26,17 +26,23 @@ export const readExploreFollowLocalChoice685=(
 };
 
 // Reuse the existing bounded, UID-scoped receipt storage; never refresh its age.
-export const readExploreFollowLocalChoices685=(viewerUid:string):LocalChoice685[]=>{
+export const readExploreFollowLocalChoices685=(viewerUid:string):LocalChoice685[]|null=>{
   const viewer=safeUid685(viewerUid);
-  if(!viewer||typeof localStorage==='undefined')return [];
+  if(!viewer||typeof localStorage==='undefined')return null;
   try{
     const rows=JSON.parse(localStorage.getItem(storage685(viewer))||'{}');
-    if(!rows||typeof rows!=='object'||Array.isArray(rows))return [];
-    return Object.keys(rows).flatMap(target=>{
-      const row=readExploreFollowLocalChoice685(viewer,target);
-      return row?.settled===true?[row]:[];
-    });
-  }catch{return [];}
+    if(!rows||typeof rows!=='object'||Array.isArray(rows))return null;
+    const now=Date.now();
+    const result:LocalChoice685[]=[];
+    for(const [target,value] of Object.entries(rows)){
+      const row=value as LocalChoice685;
+      if(!row||row.targetUid!==target||typeof row.following!=='boolean'||
+        !Number.isSafeInteger(row.at)||row.at<=0||row.at>now+60_000||
+        typeof row.settled!=='boolean')return null;
+      if(row.settled&&now-row.at<=RETAIN_MS685)result.push(row);
+    }
+    return result;
+  }catch{return null;}
 };
 
 // Only unresolved missed-interval debt keeps these bounded membership proofs.

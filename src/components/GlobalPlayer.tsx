@@ -214,6 +214,8 @@ export default function GlobalPlayer() {
   const isCompactPlayer = useMediaQuery(`(max-width: ${COMPACT_MINI_PLAYER_BREAKPOINT - 1}px)`);
   const playerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const nextSongClickRef = useRef(0);
+  useEffect(() => () => { nextSongClickRef.current += 1; }, []);
   const lyricScrollRef = useRef<HTMLDivElement>(null);
   const lyricLineRefs = useRef<Array<HTMLParagraphElement | null>>([]);
   const lyricAutoScrollFrameRef = useRef<number | null>(null);
@@ -703,6 +705,8 @@ export default function GlobalPlayer() {
   };
 
   const handleApplyNext = async () => {
+    // A later click (including a delegated Library action) supersedes this lookup.
+    const clickSequence = ++nextSongClickRef.current;
     if (dispatchLibraryAction('applyNext')) return;
     if (!currentTrack) return;
     const group = currentTrack.parent || {};
@@ -715,6 +719,7 @@ export default function GlobalPlayer() {
     };
     let appliedKeywords: Record<string, any> | null = resolveMusicNoteNextSongRecipe(clickedSource);
     const clickUser = auth.currentUser;
+    const isCurrentClick = () => nextSongClickRef.current === clickSequence && auth.currentUser === clickUser;
     const clickTrackId = String(
       isPlaylistTrack
         ? (group?.sourceId || group?.trackId || (currentTrack as any)?.sourceId || (currentTrack as any)?.trackId || '')
@@ -727,6 +732,7 @@ export default function GlobalPlayer() {
       // generated prompt or output lyrics.
       try {
         const snapshot = await getDocFromServer(doc(db, 'suno_tracks', clickUser.uid, 'tracks', clickTrackId));
+        if (!isCurrentClick()) return;
         if (snapshot.exists()) {
           const original: any = snapshot.data() || {};
           const ownerUid = String(original.ownerUid || original.uid || '').trim();
@@ -739,17 +745,12 @@ export default function GlobalPlayer() {
       }
     }
 
+    if (!isCurrentClick()) return;
     if (!appliedKeywords || Object.keys(appliedKeywords).length === 0) {
-      const currentUser = auth.currentUser;
-      const sourceTrackId = String(
-        isPlaylistTrack
-          ? (group?.sourceId || group?.trackId || (currentTrack as any)?.sourceId || (currentTrack as any)?.trackId || '')
-          : (group?.id || group?.trackId || group?.taskId || '')
-      ).trim();
-
-      if (currentUser && sourceTrackId && !isSharedPlaylistTrack) {
+      if (clickUser && clickTrackId && !isSharedPlaylistTrack) {
         try {
-          const sourceSnapshot = await getDoc(doc(db, 'suno_tracks', currentUser.uid, 'tracks', sourceTrackId));
+          const sourceSnapshot = await getDoc(doc(db, 'suno_tracks', clickUser.uid, 'tracks', clickTrackId));
+          if (!isCurrentClick()) return;
           if (sourceSnapshot.exists()) {
             const sourceData: any = sourceSnapshot.data() || {};
             appliedKeywords = resolveMusicNoteNextSongRecipe(sourceData);
@@ -763,6 +764,8 @@ export default function GlobalPlayer() {
       }
     }
     
+    // Do not stage an old recipe, probe or route change after auth/click drift.
+    if (!isCurrentClick()) return;
     if (!appliedKeywords || Object.keys(appliedKeywords).length === 0) {
       alert('이 곡은 키워드 정보가 없어 적용할 수 없습니다.');
       return;

@@ -71,8 +71,8 @@
       "functionsReceiverParity": false,
       "firebaseRulesAndAuthAppCheck": false,
       "allPreviewUserFeaturesInventoryComplete": false,
-      "previewPcRealUsePass": false,
-      "previewMobileRealUsePass": false,
+      "previewPcRealUsePass": true,
+      "previewMobileRealUsePass": true,
       "productionExistingUserUpgradeCompatible": false,
       "productionEnvironmentAndLegacyBindingsCompatible": false,
       "rollbackSnapshotAndRehearsalPass": true,
@@ -497,7 +497,7 @@
         "id": "music-note",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "11/28 PC/mobile loading confirmed; APP031/281/371/504 save/cache/draft checks PASS.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.",
+        "observed": "11/28 PC/mobile loading confirmed; APP031/281/371/504 save/cache/draft checks PASS.; #46550654838 exact active Media module/runtime parity, normalized binding equality, shared catalog mode, matching health and relevant CORS preflights PASS. Not authenticated playback, archive or user catalog operation proof.; 2026-12-03 05:34 KST APP511 director confirmed requested same-account PC/mobile linked title/heart and navigation checks normal (#1537 comment 7358000823). This receipt is scoped and not blanket feature/production parity.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
@@ -511,7 +511,7 @@
         "id": "recent-songs",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "APP281 existing media and list behavior checks; current exact full user receipt not found.; APP508 exact linked-title and heart user receipt retained; no full device-wide parity claim.",
+        "observed": "APP281 existing media and list behavior checks; current exact full user receipt not found.; APP508 exact linked-title and heart user receipt retained; no full device-wide parity claim.; 2026-12-03 05:34 KST APP511 director confirmed requested same-account PC/mobile linked title/heart and navigation checks normal (#1537 comment 7358000823). This receipt is scoped and not blanket feature/production parity.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
@@ -574,7 +574,7 @@
         "id": "pc-mobile-sync",
         "previewPass": false,
         "productionEquivalentVerified": false,
-        "observed": "11/28 Note loading, likes, notifications scoped receipts; 12/01 latest PREVIEW follow PC/mobile user-confirmed, final file inventory identical. Not all sync workflows or production APP507 upgrade independently verified.",
+        "observed": "11/28 Note loading, likes, notifications scoped receipts; 12/01 latest PREVIEW follow PC/mobile user-confirmed, final file inventory identical. Not all sync workflows or production APP507 upgrade independently verified.; 2026-12-03 05:34 KST APP511 director confirmed requested same-account PC/mobile linked title/heart and navigation checks normal (#1537 comment 7358000823). This receipt is scoped and not blanket feature/production parity.",
         "evidenceStatus": "SCOPED_EXISTING_EVIDENCE_REVIEW_REQUIRED"
       },
       {
@@ -1196,9 +1196,94 @@
         "dataAndCostSafetyVerified": false,
         "observed": "Actual canonical DB fallback; separate LIKE_RATE_LIMITER not storage fallback. Director-approved scoped legacy counter exception only."
       }
+    },
+    "app511PhasedPreparation": {
+      "status": "HOLD_NOT_DEPLOYABLE",
+      "recordedAtKst": "2026-12-03 05:34",
+      "previewSource": "7be07013f9dfa34762e9a74da0e70668f39e364f",
+      "mainAtReview": "0b5990eabea6678306eb6fc3c035075f3427f4bc",
+      "productionSource": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
+      "controller": {
+        "sha": "e5a90bf8ffa37c723120d0af40ad1cc84e36ef6f",
+        "workflowSha": "a51a9c76f4a99c04d24b225cd74b893815d54607",
+        "mergedPr": 1537,
+        "reviewedCandidate": "0ae7589bf41c23e3ce0da4ed43c94ad91ba11b81",
+        "offlinePassRuns": [
+          46959214906,
+          46959215244,
+          46959214847
+        ],
+        "independentControllerPassDirectorRelayed": true,
+        "providerPinReplacementDirectorReportedSaved": true,
+        "actualTokenExchangeVerified": false
+      },
+      "directorPcMobileReceipt": {
+        "status": "PASS_USER_REPORTED_SCOPED",
+        "commentId": 7358000823,
+        "pr": 1537,
+        "scope": "APP511 same-account PC/mobile, different existing linked Recent/Music Note song title and saved heart, ordinary navigation no reported error. Director reports all requested checks normal. No repeated device checks requested.",
+        "priorReceipts": [
+          7291961083,
+          7296218316,
+          7349101999,
+          7312324852
+        ],
+        "independentAllFeatureExecutionVerified": false
+      },
+      "reusedEvidence": {
+        "exactBuildAndScopedRegression": 46870294963,
+        "workerMetadataAndPublicBytes": 46881369650,
+        "isolatedSyntheticDraftCacheUpgrade": 46928097911,
+        "sharedReaderSignalOff": 46869970051,
+        "productQualityAndLiveAdditiveRules": 46802362843,
+        "priorSharedBackendRuns": [
+          46434052672,
+          46434408693
+        ],
+        "priorRuntimeRouteSelection": 46786392092
+      },
+      "hardGaps": [
+        "Independent review of complete feature inventory and scoped PREVIEW evidence sufficiency; do not repeat user-confirmed checks.",
+        "Current compiled source/runtime routes and environment compatibility, including exact active Explore binding dispositions and actual Firebase Auth/App Check and Functions receiver compatibility. Prior administrative App Check GET returned 403 (unknown, not confirmed failure); no privilege expansion or repeated identical GET.",
+        "Incremental cost and no new passive writes: reuse existing scoped source and QA; approved existing auth-counter exception does not attest full parity.",
+        "Source/storage/pending-work compatibility including safe rollback to prior client with data created by APP511; review existing exact isolated upgrade and unchanged storage code, do not claim real session migration.",
+        "Exact prior Hosting recovery target and authorized operator readiness for delayed post-activation failure; external-writer coordination and independent release evidence acceptance."
+      ],
+      "postActivationOnly": [
+        "existing-session",
+        "existing-user-data",
+        "authenticated-active-media",
+        "pc-mobile-changed-paths",
+        "live-cost-no-passive-writes"
+      ],
+      "note": "Proposed post-activation observations are not an approved phasedRelease contract. No recovery authorization or compatibility digest manufactured. No production activation approved in this task. Existing approved-evidence file must remain absent until required evidence and final authorization.",
+      "independentReleaseReview": {
+        "reviewedCandidate": "e601f1c4ee39bbe1dfeb53b373d69303ec28baca",
+        "status": "HOLD",
+        "reportedByDirector": true,
+        "scope": "Pre-activation server/auth/routes, data/cost, feature matrix, production change preservation, recovery operator and writer coordination. No new app defect identified by independent review; production-only five observations excluded from HOLD."
+      },
+      "rollbackSourceReview": {
+        "status": "FAIL_SOURCE_CONTRACT",
+        "scope": "APP511 guarded lyric draft -> exact existing APP377 Hosting rollback; no actual user-data access or mutation, no live reproduction",
+        "production": "fa81b02b695a8e935cdbbf8cab1efe1b2c9387f4",
+        "preview": "7be07013f9dfa34762e9a74da0e70668f39e364f",
+        "observations": [
+          "Both clients use soridraw_music_note_detail_draft_v1 / drafts / version 1 and uid:sourceId key. APP511 adds optional lyricExpectedFingerprint to same stored record (src/lib/musicNoteDetailDraft.ts lines 4-15, 83-105). APP377 has no such field or conflict handling.",
+          "APP377 FavoritesPage.tsx lines 1987-2007 enumerates pending drafts at page exit, calls updateFavorite(draft.sourceId,draft.updates) without base-version or fingerprint validation in this loop, then clears the record after success. APP377 App.tsx lines 11609 and 11738-11746 uses updateDoc, not the APP511 guarded lyric transaction.",
+          "APP511 FavoritesPage.tsx lines 2233-2261 passes lyricExpectedFingerprint for recovered drafts and retains them on conflict. APP511 App.tsx lines 13024-13031 compares canonical fingerprint and throws music-note-lyric-concurrent-change. Rolling back to APP377 can bypass this protection when it reads a pending APP511 guarded draft; a stale lyric overwrite and loss of pending recovery evidence are possible if server accepts the legacy write. Actual production overwrite not observed."
+        ],
+        "supportingSourceComparison": [
+          "src/data/indexedDbMirrorOutbox.ts and src/lib/soridrawPersistentCache.ts exact blob equality across APP377/511; not sufficient for guarded lyrics.",
+          "Complete non-truncated Git trees for production fa81b02b and release commit stated tested-main b13360df1bab52e2d3b746ea47dc4e3718eef85c have identical blob inventories; no extra changes relative to that tested-main snapshot. This is not proof of complete historical feature preservation in APP511."
+        ],
+        "decision": "Keep upgrade and rollback data compatibility unapproved. Do not alter exact old Hosting bytes, rewrite pending drafts, bypass gate, or issue deployment. Need separately approved minimal rollback-compatible guarded-draft protection preserving old/new client data, or another independently proven safe rollback strategy. No new code or workflow changes in this review."
+      }
     }
   },
   "remainingReview": [
+    "New developer source review after independent HOLD: exact APP377 rollback can read APP511 lyricExpectedFingerprint drafts from same IndexedDB store and flush through unguarded legacy updateDoc. Concrete safety contract gap, no observed production data loss. Hold release pending scoped fix and independent proof; no device check repeated.",
+    "2026-12-03 05:34 KST director APP511 scoped PC/mobile acceptance PASS (PR #1537 comment 7358000823); device test fields reflect the requested user checks only, not independent all-feature acceptance. Do not repeat these checks; independent release review must assess their scope against remaining feature rows. New controller pin and prior PASS retained. Production-only observations separated under merged PR #1537 contract; hard safety gaps remain HOLD. No actual production approval or deployment in current task.",
     "APP511 exact PREVIEW artifact/live Hosting and rollback identities, active Worker fingerprints and existing source audit are retained. No broad deployment or independent release approval inferred.",
     "Recommendation issue: APP377 startup cache skips revision check, APP511 starts with a bounded revision read; prior common reader parity on PREVIEW and PROD plus director PC/mobile checks support expected compatibility. Actual production APP511 recommendation UI not tested. No further recommendation-specific development indicated.",
     "Actual Chromium same-origin APP377→APP511 synthetic draft/cache upgrade PASS #46928097911. Not proof of real session, PWA or all stored data. PC auth tool failed at Windows startup; no auth PASS and no new tool development requested.",

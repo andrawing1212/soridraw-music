@@ -2297,6 +2297,18 @@ updates: draft.updates,
   const [lastSelectionAction, setLastSelectionAction] = useState<'none' | 'lock' | 'unlock'>('none');
   const [pendingSelectionAction, setPendingSelectionAction] = useState<'delete' | 'lock' | 'unlock' | null>(null);
   const [favoriteSelectionMoreOpen, setFavoriteSelectionMoreOpen] = useState(false);
+  // Existing Lite V2 drag-start event is emitted once, outside the hot loop.
+  useEffect(() => {
+    const onSplitDragStart = () => {
+      setActiveFavoriteMenuId(null);
+      setFavoriteContextMenuPosition(null);
+      setActiveFavoriteColorMenuId(null);
+      setShowSortPopup(false);
+      setFavoriteSelectionMoreOpen(false);
+    };
+    window.addEventListener('soridraw-split-drag-start', onSplitDragStart);
+    return () => window.removeEventListener('soridraw-split-drag-start', onSplitDragStart);
+  }, []);
   const recentlyUnlockedFavoriteIdsRef = useRef<Set<string>>(new Set());
   const selectionLongPressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const selectionLongPressStartPointRef = useRef<{ x: number; y: number } | null>(null);

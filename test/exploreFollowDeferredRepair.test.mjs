@@ -37,11 +37,11 @@ function load(path, stubs, globals) {
 }
 const overlay466 = followingUids => ({followingUids, source:'overlay348-d1-recovery',
   followProtocol:354, followRevision:7, followingComplete:true, truncated:false, nextCursor:null});
-function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['A'], snapshotData }={}) {
+function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['A'], snapshotData, now=NOW }={}) {
   const user={uid,getIdToken:async()=> 'mock-token'};
   const auth={currentUser:user};
   let reads=0, commits=0, sharedClears=0, repairResults=[], handler, nextResponse=response;
-  const clock=class extends Date { static now(){return NOW;} };
+  const clock=class extends Date { static now(){return now;} };
   const globals={Date:clock,localStorage:storage,
     window:{localStorage:storage,crypto:{randomUUID:()=>origin},dispatchEvent(){}},
     setTimeout:()=>1,clearTimeout(){}};
@@ -91,7 +91,7 @@ function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['
       onValue:(_ref,ok)=>{handler=ok;return()=>{};},
       runTransaction:async(_ref,update)=>({snapshot:{val:()=>update(null)}}),
     },
-    '../firebase':{realtimeDb:{}},'./exploreSocialService':social,
+    '../firebase':{realtimeDb:{}},'./exploreSocialService':social,'./exploreFollowChoice685':choice,
   },globals);
   const mount=()=>sync.subscribeExploreFollowSync377(uid,()=>{},undefined,{
     registerDrain:cb=>batch.registerExploreFollowQueueDrain380(uid,cb),
@@ -351,4 +351,45 @@ test('dedicated fallback short list is partial; legacy complete cache cannot cer
   assert.deepEqual(plain(await h.social.getExploreFollowingUids312(h.user)),['B']);
   assert.equal(h.social.readExploreFollowingExactCount379(uid),null);
   assert.equal(h.counts().reads,1);
+});
+
+test('unresolved proof survives 10min retention and remount; matching complete list may clear debt',async()=>{
+  const h=setup();h.mount();
+  h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW-31_000);
+  h.social.patchExploreFollowLocalState377(uid,'B',true);
+  h.deliver(rowA);await tick();
+  assert.equal(h.counts().reads,1);assert.deepEqual(h.results(),[]);
+  assert.ok(JSON.parse(h.storage.getItem(debtKey)).proofs.some(row=>row.targetUid==='B'&&row.following));
+  const next=setup({storage:h.storage,cache:h.cache,origin:'page-b',now:NOW+700_000});
+  next.mount();next.deliver(rowA);await tick();
+  assert.deepEqual(next.results(),[]);assert.equal(next.social.readExploreFollowMembership379(uid,'B'),true);
+  assert.ok(next.storage.getItem(debtKey));assert.equal(next.counts().reads,1);
+  const matching=setup({storage:h.storage,cache:h.cache,origin:'page-c',now:NOW+710_000,response:['A','B']});
+  matching.mount();matching.deliver(rowA);await tick();
+  assert.deepEqual(matching.results(),[['A','B']]);assert.equal(matching.storage.getItem(debtKey),null);
+});
+
+test('49 newer receipts cannot evict unresolved false proof; fallback positive cannot reverse it',async()=>{
+  const h=setup({response:['A','B']});h.mount();
+  h.choice.rememberExploreFollowLocalChoice685(uid,'B',false,true,NOW-31_000);
+  h.social.patchExploreFollowLocalState377(uid,'B',false);h.deliver(rowA);await tick();
+  for(let i=0;i<49;i++)h.choice.rememberExploreFollowLocalChoice685(uid,'other'+i,false,true,NOW+i);
+  assert.equal(h.choice.readExploreFollowLocalChoice685(uid,'B'),null);
+  const next=setup({storage:h.storage,cache:h.cache,origin:'page-b',response:['A','B'],
+    snapshotData:{followingUids:['A','B'],followingComplete:true}});
+  next.mount();next.deliver(rowA);await tick();
+  assert.deepEqual(next.results(),[]);assert.ok(next.storage.getItem(debtKey));
+  assert.deepEqual(plain(await next.social.getExploreFollowingUids312(next.user)),['A']);
+  assert.equal(next.social.readExploreFollowMembership379(uid,'B'),false);
+  assert.equal(next.social.readExploreFollowingExactCount379(uid),null);
+});
+
+test('overflowed proof debt fails closed without a new GET',async()=>{
+  const h=setup();h.mount();h.queue('B',false);h.deliver(rowA);
+  const debt=JSON.parse(h.storage.getItem(debtKey));
+  debt.proofs=Array.from({length:97},(_,i)=>({targetUid:'p'+i,following:true,at:NOW}));
+  h.storage.setItem(debtKey,JSON.stringify(debt));
+  await h.flush('B');await tick();
+  assert.equal(h.counts().reads,0);assert.ok(h.storage.getItem(debtKey));
+  assert.equal(h.storage.getItem(seen),null);
 });

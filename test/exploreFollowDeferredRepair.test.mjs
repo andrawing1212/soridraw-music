@@ -37,7 +37,7 @@ function load(path, stubs, globals) {
 }
 const overlay466 = followingUids => ({followingUids, source:'overlay348-d1-recovery',
   followProtocol:354, followRevision:7, followingComplete:true, truncated:false, nextCursor:null});
-function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['A'] }={}) {
+function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['A'], snapshotData }={}) {
   const user={uid,getIdToken:async()=> 'mock-token'};
   const auth={currentUser:user};
   let reads=0, commits=0, sharedClears=0, repairResults=[], handler, nextResponse=response;
@@ -48,6 +48,25 @@ function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['
   const batch=load('src/services/exploreFollowBatchService380.ts',{},globals);
   const choice=load('src/services/exploreFollowChoice685.ts',{},globals);
   const key=(k,o)=>k+'|'+(o??'');
+  let snapshotReads=0;
+  const snapshot=snapshotData===undefined?{
+    clearExplorePersonalSocialSnapshot(){sharedClears++;},
+    getExplorePersonalSocialSnapshot:async()=>{throw Error('shared snapshot read not allowed');},
+    patchExplorePersonalSocialFollow(){},
+  }:load('src/services/exploreSocialSnapshotService.ts',{
+    './exploreCreatorProfileCache':{rememberExploreViewerGenres(){}},
+    '../config/exploreEnvironment':{EXPLORE_API_BASE:''},
+    '../firebase':{getFirebaseAppCheckToken:async()=> 'mock-app-check'},
+    '../lib/cloudflareDiagnostics':{recordCloudflareLocalCacheHit(){},recordCloudflareResponse(){}},
+    '../lib/soridrawPersistentCache':{
+      readSoridrawPersistentCache:x=>cache.get(key(x.cacheKey,x.uid))??null,
+      writeSoridrawPersistentCache:x=>cache.set(key(x.cacheKey,x.uid),{data:plain(x.data)}),
+      removeSoridrawPersistentCache:(k,o)=>cache.delete(key(k,o)),
+    },
+  },{...globals,fetch:async(path)=>{
+    assert.equal(path,'/v1/me/social-snapshot');snapshotReads++;
+    return {ok:true,json:async()=>({ok:true,data:snapshotData})};
+  }});
   const social=load('src/services/exploreSocialService.ts',{
     '../config/exploreEnvironment':{EXPLORE_API_BASE:''},
     '../firebase':{auth,getFirebaseAppCheckToken:async()=> 'mock-app-check'},
@@ -59,11 +78,7 @@ function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['
     },
     './exploreFollowOrdering354':{}, './exploreFollowingPopupConsistency682':{},
     './exploreFollowBatchService380':batch,'./exploreFollowChoice685':choice,
-    './exploreSocialSnapshotService':{
-      clearExplorePersonalSocialSnapshot(){sharedClears++;},
-      getExplorePersonalSocialSnapshot:async()=>{throw Error('shared snapshot read not allowed');},
-      patchExplorePersonalSocialFollow(){},
-    },
+    './exploreSocialSnapshotService':snapshot,
   },{...globals,fetch:async(path,init)=>{
     assert.equal(path,'/v1/me/following-bundle');
     assert.equal(init.method??'GET','GET');reads++;
@@ -103,7 +118,7 @@ function setup({ storage=memory(), cache=new Map(), origin='page-a', response=['
     deliver:row=>handler({val:()=>row}),
     flush:target=>batch.flushExploreFollowPair380(JSON.stringify([uid,target])),
     counts:()=>({reads,commits,sharedClears}),results:()=>repairResults,
-    setResponse:value=>{nextResponse=value;}};
+    setResponse:value=>{nextResponse=value;}, user,snapshot,snapshotReads:()=>snapshotReads};
 }
 
 test('pending late A + own B marker: matching overlay clears debt once', async()=>{
@@ -301,4 +316,39 @@ test('unproven legacy shrunk bundle, explicit truncation or cursor cannot retire
     assert.equal(h.storage.getItem(seen),null);
     assert.equal(h.counts().reads,1);
   }
+});
+
+test('combined snapshot legacy complete=true is unknown; keep confirmed pair and likes, one existing read',async()=>{
+  const h=setup({snapshotData:{followingUids:[],followingComplete:true,likedTrackIds:['song']}});
+  h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW-31_000);
+  h.social.patchExploreFollowLocalState377(uid,'B',true);
+  h.social.resyncExploreFollowCachesAfterMissedSignal(uid,'A');
+  assert.deepEqual(plain(await h.social.getExploreFollowingUids312(h.user)),['B']);
+  assert.equal(h.social.readExploreFollowMembership379(uid,'unknown'),null);
+  assert.equal(h.social.readExploreFollowingExactCount379(uid),null);
+  assert.deepEqual(plain((await h.snapshot.getExplorePersonalSocialSnapshot(h.user)).likedTrackIds),['song']);
+  assert.equal(h.snapshotReads(),1);assert.equal(h.counts().reads,0);
+});
+
+test('combined overlay has no source; exact valid complete is accepted, malformed metadata is not',async()=>{
+  const {source,...valid}=overlay466(['A']);
+  for(const [data,expected] of [
+    [valid,false], [{...valid,followProtocol:'354'},null],
+    [{...valid,followRevision:undefined},null], [{...valid,truncated:true},null],
+    [{...valid,nextCursor:'next'},null], [{...valid,followingUids:['A','A']},null],
+  ]){
+    const h=setup({snapshotData:data});
+    assert.deepEqual(plain(await h.social.getExploreFollowingUids312(h.user)),['A']);
+    assert.equal(h.social.readExploreFollowMembership379(uid,'unknown'),expected);
+    assert.equal(h.snapshotReads(),1);assert.equal(h.counts().reads,0);
+  }
+});
+
+test('dedicated fallback short list is partial; legacy complete cache cannot certify absence',async()=>{
+  const cache=new Map([['explore-follow-state|'+uid,{data:{complete:true,states:{B:true}}}]]);
+  const h=setup({cache,response:{followingUids:[],source:'r2'}});
+  assert.equal(h.social.readExploreFollowMembership379(uid,'unknown'),null);
+  assert.deepEqual(plain(await h.social.getExploreFollowingUids312(h.user)),['B']);
+  assert.equal(h.social.readExploreFollowingExactCount379(uid),null);
+  assert.equal(h.counts().reads,1);
 });

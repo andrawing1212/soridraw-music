@@ -1,3 +1,12 @@
+## CURRENT — APP425 팔로우 안정성 부분 Hosting 정식 배포 완료 (2026-12-15 KST)
+
+- 정식앱 **425**. #1899 exact `d166b125034af439e2e1625a4b2bf7f930e72c62`, 집중 QA [#49467394879](https://github.com/andrawing1212/soridraw-music/actions/runs/49467394879) 72/72·TS/Vite·712/720 PASS 및 독립 REVIEW-2 #7724130584 재사용, main merge `3f29dacdb5e19d8648b434c8470a6ab992596fd7`. 팔로우 누락 신호의 조건부 복구, 불완전/과거 정보 및 저장소 오류 방어; 주기적 폴링·신규 mutation protocol 없음. 기존 APP424 좋아요 유지.
+- #1901 version merge `4b65e73da7addece5454dbd078bcc3c4ffb92304`, #1902 trigger `f03d4ae68157e81a683b243bee154f1623eae824`. [실제 Actions #49484142988](https://github.com/andrawing1212/soridraw-music/actions/runs/49484142988) build152334639194/deploy152335197278 모두 SUCCESS, Firebase release complete 16:02:31.842 KST, 양 정식 도메인 app-version/index/전체 dist byte cmp 단계 SUCCESS. Artifact16852133229 SHA256 `e52a2065cede6b7a359e34e393eeff7bb76cf28ab1e8aa59ed1344bc541da141` 예상/다운로드 일치, APP424 rollback `sites/soridraw/versions/66c477a90613b39a`. [실제 결과 #7726758393](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7726758393). 재배포/롤백 없음.
+- 기존 466 운영 overlay gate [#49480004638](https://github.com/andrawing1212/soridraw-music/actions/runs/49480004638) PASS, D1/user/business GET 및 쓰기 0. 신규 Worker는 [#49480357694](https://github.com/andrawing1212/soridraw-music/actions/runs/49480357694) PREVIEW `6a7966eb-e289-431d-b77b-9f4bbe716021`, PROD `227e329c-a1e2-40fb-b7c9-116a490ab3c2` **비활성 등록만 PASS**; 양쪽 기존 traffic100% 유지, 기존 승인 소진. 신규 activation adapter `7986430d3299d2764ff7a89c13222414a7574d90` READY_REVIEW, 별도 검토/승인 전 활성화 HOLD. [#1592 인계](https://github.com/andrawing1212/soridraw-music/issues/1592#issuecomment-7727059530).
+- P0 전체 PASS 아님: 실제 로그인 PC/mobile 수렴, 물리 W1~W2/30초/2분, 다중 탭 저장소 비원자/완전 소실, D1-only 경쟁 writer와 R2 ETag 경합 미해결. NOTE103 OFF/HOLD, TEST 격리 미확인. APP425 Hosting 및 승인된 Worker 비활성 등록 외 traffic/Functions/Rules/IAM/TEST/사용자 데이터 변경 없음.
+
+---
+
 ## CURRENT — APP424 좋아요 안전성 부분 Hosting 정식 배포 완료 (2026-12-15 KST)
 
 - 정식앱 **424**. #1894 좋아요 모호 재전송 차단·확정 관측 보호, #1896으로 APP423 팔로우 원본 복원 및 좋아요만 분리. #1896 exact `cee6e3a650df0f6c84e0c88e0ec01f5b96182d2f` 독립 REVIEW-1 #7704187982, Claude 직접 결합 검사 34/34·TS/Vite·verify431/712/720 PASS #6333703925. 실제 merge `66b72ab290946545f01dc1dff8d5d1b6ce4780fd`, #1890 version merge `58a166b7d3995733b34fa112df488f6b291bc860`, #1897 trigger `3bd22c1312a3251b547688b6e0c6b7ae1d9a4181`.

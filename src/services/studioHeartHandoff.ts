@@ -2,6 +2,7 @@ import { get, onChildAdded, onChildChanged, onChildRemoved, ref, runTransaction,
 import { realtimeDb } from '../firebase';
 import { buildStudioHeartHandoffSongJson } from '../lib/studioHeartHandoffPayload';
 import { nextStudioHeartServerAcceptedSeq } from '../lib/studioHeartServerAcceptedOrder';
+import { STUDIO_HEART_HANDOFF_QUIET_MS } from '../lib/studioHeartBatch';
 
 export type StudioHeartHandoffReceipt = {
   documentId: string;
@@ -18,7 +19,7 @@ export type StudioHeartHandoffReceipt = {
 const MAX_SONG_JSON = 24000;
 const MAX_SLOTS = 20;
 const CLAIM_LEASE_MS = 30_000;
-const QUIET_MS = 5_000;
+const QUIET_MS = STUDIO_HEART_HANDOFF_QUIET_MS;
 const slotByDocument = new Map<string, string>();
 let fallbackDeviceId = '';
 const safeKey = (value: string): string => {

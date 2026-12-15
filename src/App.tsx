@@ -42,6 +42,7 @@ import {
   isStudioHeartOptimisticFavorite,
   type StudioHeartPendingIntent,
   computeStudioHeartSettleDelay,
+  STUDIO_HEART_HANDOFF_QUIET_MS,
   nextStudioHeartHandoffRecoveryAttempt,
   studioHeartHandoffRecoveryDelay,
   type StudioHeartHandoffRecoveryAttempt,
@@ -84,8 +85,8 @@ const ensureLiveSoridrawSongId = <T extends Record<string, any>>(song: T): T => 
 // trailing 30-second settlement (app349 baseline) stays unchanged.
 const STUDIO_HEART_HANDOFF_ENABLED = false;
 const STUDIO_HEART_BATCH_MS = 30_000;
-const STUDIO_HEART_SETTLE_MS = STUDIO_HEART_HANDOFF_ENABLED ? 5_000 : STUDIO_HEART_BATCH_MS;
-const STUDIO_HEART_MAX_WAIT_MS = STUDIO_HEART_HANDOFF_ENABLED ? 15_000 : Number.MAX_SAFE_INTEGER;
+const STUDIO_HEART_SETTLE_MS = STUDIO_HEART_HANDOFF_QUIET_MS;
+const STUDIO_HEART_MAX_WAIT_MS = Number.MAX_SAFE_INTEGER;
 const STUDIO_HEART_RETRY_MS = 60_000;
 const buildBatchedRecentFavoriteDocumentId = (uid: string, stableIdentity: string): string => {
   const raw = `${uid}|${stableIdentity}`;
@@ -12562,7 +12563,7 @@ const toggleCycleVariantSelection = (
     rememberRecentHeartAuthority(uid, intent.song, desiredSaved, safeDocumentId, now);
     setFavorites((previous) => previous);
     // Publish a durable, per-song receipt immediately. If this browser is
-    // closed before the 5s canonical flush, another signed-in device can claim it.
+    // closed before the 30s canonical flush, another signed-in device can claim it.
     if (STUDIO_HEART_HANDOFF_ENABLED) void publishStudioHeartHandoff(uid, safeDocumentId, desiredSaved, intent.song, now)
       .then((receipt) => {
         if (!receipt) {

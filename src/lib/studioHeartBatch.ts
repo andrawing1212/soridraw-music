@@ -207,11 +207,14 @@ export const studioHeartHandoffRecoveryDelay = (
   return Math.max(500, attempt.retryAfterMs - now);
 };
 
+// Local settlement and remote claim must share the protected trailing window.
+export const STUDIO_HEART_HANDOFF_QUIET_MS = 30_000;
+
 export const computeStudioHeartSettleDelay = (
   intent: Pick<StudioHeartPendingIntent, 'updatedAtMs' | 'firstQueuedAtMs'>,
   now: number,
-  quietMs = 5_000,
-  maxWaitMs = 15_000,
+  quietMs = STUDIO_HEART_HANDOFF_QUIET_MS,
+  maxWaitMs = Number.MAX_SAFE_INTEGER,
 ): number => {
   const last = Math.max(0, Number(intent.updatedAtMs || 0));
   const first = Math.max(0, Number(intent.firstQueuedAtMs || last));

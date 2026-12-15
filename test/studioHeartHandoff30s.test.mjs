@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import ts from 'typescript';
+const app = readFileSync('src/App.tsx','utf8');
+const service = readFileSync('src/services/studioHeartHandoff.ts','utf8');
+const batch = readFileSync('src/lib/studioHeartBatch.ts','utf8');
+const js = ts.transpileModule(batch,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {computeStudioHeartSettleDelay,STUDIO_HEART_HANDOFF_QUIET_MS}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+test('30 second trailing timer on first click',()=>assert.equal(computeStudioHeartSettleDelay({updatedAtMs:1000,firstQueuedAtMs:1000},1000),30000));
+test('new click restarts full quiet window without 15s cap',()=>assert.equal(computeStudioHeartSettleDelay({updatedAtMs:29000,firstQueuedAtMs:1000},29000),30000));
+test('reloaded pending respects remaining quiet window',()=>assert.equal(computeStudioHeartSettleDelay({updatedAtMs:1000,firstQueuedAtMs:1000},21000),10000));
+test('expired timer can resume immediately',()=>assert.equal(computeStudioHeartSettleDelay({updatedAtMs:1000,firstQueuedAtMs:1000},31000),1));
+test('local and remote eligibility share exact 30s window',()=>{
+ assert.equal(STUDIO_HEART_HANDOFF_QUIET_MS,30000);
+ assert.match(app,/const STUDIO_HEART_SETTLE_MS = STUDIO_HEART_HANDOFF_QUIET_MS;/);
+ assert.match(app,/const STUDIO_HEART_MAX_WAIT_MS = Number.MAX_SAFE_INTEGER;/);
+ assert.match(service,/const QUIET_MS = STUDIO_HEART_HANDOFF_QUIET_MS;/);
+ const condition=service.match(/if \((current\.updatedAtMs \+ QUIET_MS > now)\) return;/)?.[1];
+ assert.ok(condition);
+ const tooEarly=new Function('current','QUIET_MS','now','return '+condition);
+ assert.equal(tooEarly({updatedAtMs:1000},STUDIO_HEART_HANDOFF_QUIET_MS,30999),true);
+ assert.equal(tooEarly({updatedAtMs:1000},STUDIO_HEART_HANDOFF_QUIET_MS,31000),false);
+});
+test('live activation remains explicitly OFF pending mixed-client safety',()=>assert.match(app,/const STUDIO_HEART_HANDOFF_ENABLED = false;/));

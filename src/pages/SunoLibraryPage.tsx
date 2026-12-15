@@ -907,6 +907,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   const workspaceLocalColorHoldRef = React.useRef<Map<string,string>>(new Map());
   const playlistLocalColorHoldRef = React.useRef<Map<string,string>>(new Map());
   const libraryUserRef = React.useRef(user);
+  const libraryNextSongClickRef = useRef(0);
+  useLayoutEffect(() => () => { libraryNextSongClickRef.current += 1; }, []);
   
   const [likesCache, setLikesCache] = useState<Record<string, { likeCount: number, likedByMe: boolean }>>({});
   const [sharedStatusCache, setSharedStatusCache] = useState<Record<string, { isPublic: boolean, checkedAt: number }>>({});
@@ -5435,7 +5437,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
   };
 
   const handleApplyNext = async (group: any, item: any) => {
+    const clickSequence = ++libraryNextSongClickRef.current;
     if (!group && !item) return;
+    const clickUser = auth.currentUser;
+    const isCurrentClick = () => libraryNextSongClickRef.current === clickSequence && auth.currentUser === clickUser;
 
     const listApplied = resolveSunoAppliedKeywords(
       item, group, group?.item, group?.track, group?.shareData, group?.tracks?.[0]
@@ -5452,7 +5457,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
     };
     let appliedKeywords = resolveMusicNoteNextSongRecipe(clickedSource);
 
-    const activeUid = String(user?.uid || auth.currentUser?.uid || '').trim();
+    const activeUid = String(user?.uid || clickUser?.uid || '').trim();
+    if (activeUid && clickUser?.uid !== activeUid) return;
     const isPlaylistSource = Boolean(
       group?.isPlaylistItem || item?.isPlaylistItem ||
       group?.sourceType === 'suno_track' || item?.sourceType === 'suno_track'
@@ -5478,6 +5484,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         try {
           snapshot = await getDocFromServer(doc(db, 'suno_tracks', activeUid, 'tracks', sourceTrackId));
         } catch (firstError) {
+          if (!isCurrentClick()) return;
           const code = String((firstError as { code?: string } | null)?.code || '')
             .toLowerCase().replace(/^firestore\//, '');
           if (!['unavailable', 'deadline-exceeded', 'network-request-failed'].includes(code)) {
@@ -5487,6 +5494,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           // Never scan other songs or use a generated prompt as the user's input.
           snapshot = await getDocFromServer(doc(db, 'suno_tracks', activeUid, 'tracks', sourceTrackId));
         }
+        if (!isCurrentClick()) return;
         if (snapshot.exists()) {
           const fullTrack: any = { id: sourceTrackId, ...(snapshot.data() || {}) };
           const ownerUid = String(fullTrack.ownerUid || fullTrack.uid || '').trim();
@@ -5508,6 +5516,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       }
     }
 
+    if (!isCurrentClick()) return;
     if (!originalChecked && keywordCacheKey && Object.keys(appliedKeywords).length === 0) {
       const previouslyVerified = libraryAppliedKeywordsSessionCache.get(keywordCacheKey);
       if (previouslyVerified) appliedKeywords = previouslyVerified;
@@ -5522,17 +5531,20 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       showToast('다음 곡에 저장된 설정이 복원되었습니다.');
     }
     const serialized = JSON.stringify(appliedKeywords);
-    stageNextSongKeywords(serialized);
-    stageNextSongOriginalProbeSelection({
+    const probe = {
       uid: isSharedSource ? '' : activeUid,
-      origin: 'library',
+      origin: 'library' as const,
       trackId: sourceTrackId,
       playlistId: isPlaylistSource ? String(group?.playlistId || item?.playlistId || '') : '',
       playlistItemId: isPlaylistSource ? String(item?.id || group?.itemId || '') : '',
       stableSongId: String(item?.soridrawSongId || group?.soridrawSongId || item?.recentSongSyncKey || ''),
       taskId: String(item?.taskId || group?.taskId || ''),
-    });
+    };
     setTimeout(() => {
+      // The existing toast delay must not hand off a superseded or signed-out recipe.
+      if (!isCurrentClick()) return;
+      stageNextSongKeywords(serialized);
+      stageNextSongOriginalProbeSelection(probe);
       navigate(resolveNextSongApplyRoute(Date.now()));
     }, 700);
   };

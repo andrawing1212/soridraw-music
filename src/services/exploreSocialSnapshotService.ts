@@ -21,6 +21,8 @@ export type ExplorePersonalSocialSnapshot = {
   followingComplete?: boolean;
   followProtocol?: number;
   followRevision?: number;
+  truncated?: boolean;
+  nextCursor?: string | null;
   updatedAt: number;
 };
 
@@ -44,9 +46,18 @@ const normalizeSnapshot = (value: unknown): ExplorePersonalSocialSnapshot => {
   return {
     likedTrackIds: normalizeIds(row.likedTrackIds),
     followingUids: normalizeIds(row.followingUids),
-    followingComplete: typeof row.followingComplete === 'boolean' ? row.followingComplete : normalizeIds(row.followingUids).length < 5000,
-    followProtocol: Number(row.followProtocol || 0),
-    followRevision: Number(row.followRevision || 0),
+    // 466 combined snapshot omits source. Only overlay supplies all these
+    // fields; legacy fallback can advertise complete based on length.
+    followingComplete: row.followingComplete === true && row.followProtocol === 354 &&
+      typeof row.followRevision === 'number' && Number.isSafeInteger(row.followRevision) &&
+      row.followRevision >= 0 && row.truncated === false && row.nextCursor === null &&
+      Array.isArray(row.followingUids) && row.followingUids.length < 5000 &&
+      row.followingUids.every(uid => typeof uid === 'string' && uid.trim() === uid && uid.length > 0) &&
+      new Set(row.followingUids).size === row.followingUids.length,
+    followProtocol: typeof row.followProtocol === 'number' ? row.followProtocol : undefined,
+    followRevision: typeof row.followRevision === 'number' ? row.followRevision : undefined,
+    truncated: typeof row.truncated === 'boolean' ? row.truncated : undefined,
+    nextCursor: row.nextCursor === null ? null : typeof row.nextCursor === 'string' ? row.nextCursor : undefined,
     updatedAt: Math.max(0, Number(row.updatedAt || 0)),
   };
 };

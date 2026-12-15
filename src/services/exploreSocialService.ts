@@ -6,7 +6,7 @@ import { readSoridrawPersistentCache, removeSoridrawPersistentCache, writeSoridr
 import { primeExploreFollowRevision722, requestOrderedExploreFollow354 } from './exploreFollowOrdering354';
 import { shouldHoldOwnFollowingPage682 } from './exploreFollowingPopupConsistency682';
 import { isExploreFollowQueueDrained380, readPendingExploreFollowIntents380 } from './exploreFollowBatchService380';
-import { readExploreFollowLocalChoices685, shouldIgnoreExploreFollowSignal685 } from './exploreFollowChoice685';
+import { readExploreFollowLocalChoices685, readFollowRepairProofs466, mergeFollowRepairProofs466, shouldIgnoreExploreFollowSignal685, type FollowRepairProof466 } from './exploreFollowChoice685';
 import {
   clearExplorePersonalSocialSnapshot,
   getExplorePersonalSocialSnapshot,
@@ -660,9 +660,15 @@ const loadExploreFollowingBundle = async (user: User): Promise<ExploreFollowCach
     }, {} as Record<string, boolean>);
     // Unknown absence cannot delete a known positive. A retained confirmed
     // pair outranks a contradictory list (different revision domains).
+    const debtProofs = readFollowRepairProofs466(user.uid);
+    // An unresolved interval must be certified by its bounded recovery,
+    // not by a possibly cached combined snapshot.
+    if (debtProofs !== null) complete = false;
     if (!complete) for (const [target, following] of Object.entries(cached.states))
-      if (!Object.prototype.hasOwnProperty.call(states, target)) states[target] = following;
-    for (const choice of readExploreFollowLocalChoices685(user.uid)) {
+      states[target] = following;
+    const proofs = mergeFollowRepairProofs466(debtProofs ?? [], readExploreFollowLocalChoices685(user.uid));
+    if (!proofs) complete = false;
+    for (const choice of proofs ?? []) {
       if (Boolean(states[choice.targetUid]) !== choice.following) complete = false;
       states[choice.targetUid] = choice.following;
     }
@@ -697,13 +703,17 @@ export const getExploreFollowingUids312 = async (user: User): Promise<string[]> 
 // directly: do not evict the shared like/social snapshot or clear good data
 // before the read succeeds. No synthetic count or canonical mutation.
 export const repairDeferredExploreFollowing377 = async (
-  user: User, debt: { detectedAt: number; targets: string[] },
+  user: User, debt: { detectedAt: number; targets: string[]; proofs?: FollowRepairProof466[]; proofOverflow?: boolean },
 ): Promise<{ uids: string[]; generation: number } | null> => {
   const uid = user.uid;
   if (auth.currentUser?.uid !== uid || !isExploreFollowQueueDrained380(uid)) return null;
   // Do not overlap a normal already-running follow bundle load.
   if (exploreFollowBundleInflight.has(uid)) return null;
   const generation = followGeneration681(uid);
+  const storedProofs = readFollowRepairProofs466(uid);
+  if (debt.proofOverflow || storedProofs === undefined || storedProofs === null) return null;
+  const capturedProofs = mergeFollowRepairProofs466(debt.proofs ?? [], storedProofs);
+  if (!capturedProofs) return null;
   const payload = await requestAuthed(user, EXPLORE_FOLLOW_BUNDLE_DIAGNOSTIC_PATH);
   if (auth.currentUser?.uid !== uid || !isExploreFollowQueueDrained380(uid) ||
       followGeneration681(uid) !== generation || exploreFollowBundleInflight.has(uid)) return null;
@@ -721,7 +731,11 @@ export const repairDeferredExploreFollowing377 = async (
       if (Boolean(states[target]) !== row.following) return null;
     }
   }
-  for (const choice of readExploreFollowLocalChoices685(uid)) {
+  const latestProofs = readFollowRepairProofs466(uid);
+  if (!latestProofs || JSON.stringify(latestProofs) !== JSON.stringify(storedProofs)) return null;
+  const proofs = mergeFollowRepairProofs466(capturedProofs, readExploreFollowLocalChoices685(uid));
+  if (!proofs) return null;
+  for (const choice of proofs) {
     if (Boolean(states[choice.targetUid]) !== choice.following) return null;
   }
   // No await between final fence, write and readback. The shared cache helper

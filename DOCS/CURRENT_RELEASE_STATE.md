@@ -1,3 +1,11 @@
+## CURRENT — APP426 좋아요 클릭 저장 내구성 보호 Hosting 정식 배포 완료 (2026-12-15 KST)
+
+- 정식앱 **426**. #1905 Claude 원본 `a58c105ab45bf0a27a4de05dbf7771eb09e3be4f` 인계 후 GPT LEAD가 최신 main 기준 #1907 exact `2a200064c6410a88da1c2b05bb070d29d66febc7` 통합, merge `336edbdc7e7263d7b89f51e8dc2de87ecd979031`. outbox 쓰기 후 operationId/updatedAt/desiredLiked 3값 읽기 검증, 실패 클릭 성공 오인·교차탭 후속 행의 과거 클릭 재발행 방어. 기존 30초 묶음/추가 서버 요청 없음. 집중 QA [#49506092716](https://github.com/andrawing1212/soridraw-music/actions/runs/49506092716) exact 41/41 + TypeScript/Vite PASS, 비구현 GPT EXPLORE 독립 변경 검토 #1907 review6348010101 source PASS(`COMMENT`, GitHub 공식 APPROVED 아님).
+- #1910 APP426 version-only merge `ec9ff98c01b3224d0b43329303280f65963b206e`, #1911 hosting-only trigger merge `e7f179f1009dfcaad26a8c012347a227818529b6`. [실제 Actions #49510020410](https://github.com/andrawing1212/soridraw-music/actions/runs/49510020410) build152422052174/deploy152422737192 모두 SUCCESS, Firebase Hosting 68 files release complete **18:41:21.347 KST**, `soridraw.com`/`soridraw.web.app` app-version/index/전체 dist byte cmp 단계 SUCCESS. Artifact16862239557 ZIP SHA256 `e03338a85c87511124abb1b4feb34216ee2288fb74f0d1fb1fa852cdc322805d` upload/download 일치, tar SHA256 `0a74a8ff132f5b7d8a16277f1db82b2ab701d714fefc12657c597503c75628a2`; APP425 rollback `sites/soridraw/versions/b86c292c0d5e5d91` 캡처·보존, 재배포/rollback 없음. [실제 결과 PR #1911 댓글](https://github.com/andrawing1212/soridraw-music/pull/1911#issuecomment-7730428112).
+- **P0 미완료**: PREVIEW Stage413 종료 직후 명시적 pending first-send 이식, 활성 069 실제 서버 저장·DO/D1 정산·R2 projection 검증 및 동일·타계정 PC/mobile 실사용, 물리 D1 W1~W2/30초·2분 미검증. Web Lock 미지원/다중 탭 localStorage CAS 부재·완전 소실 잔여. 기존 APP425/Worker466 서버 활성 유지; Worker/Functions/Rules/IAM/TEST/공유 사용자 데이터 변경 없음. NOTE103 OFF/HOLD. 배포 후 실제 로그인 실기기 기능 검증은 별개 PENDING.
+
+---
+
 ## CURRENT — APP425 Hosting 및 466 좋아요 집계 개선 Worker 실제 활성화 완료 (2026-12-15 KST)
 
 - 정식앱 **425**. #1899 exact `d166b125034af439e2e1625a4b2bf7f930e72c62`, 집중 QA [#49467394879](https://github.com/andrawing1212/soridraw-music/actions/runs/49467394879) 72/72·TS/Vite·712/720 PASS 및 독립 REVIEW-2 #7724130584 재사용, main merge `3f29dacdb5e19d8648b434c8470a6ab992596fd7`. 팔로우 누락 신호의 조건부 복구, 불완전/과거 정보 및 저장소 오류 방어; 주기적 폴링·신규 mutation protocol 없음. 기존 APP424 좋아요 유지.

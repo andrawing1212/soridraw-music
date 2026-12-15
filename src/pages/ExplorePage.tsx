@@ -5161,6 +5161,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       if (auth.currentUser?.uid !== viewerUid) return;
       setFollowingUids312(new Set(uids));
       setFollowingLoadedUid312(viewerUid);
+      if (readExploreFollowingExactCount379(viewerUid) === null)
+        setFollowingError312('팔로잉 목록의 일부만 확인됐어요. 동기화가 완료되지 않았습니다.');
     } catch (reason) {
       if (auth.currentUser?.uid !== viewerUid) return;
       console.warn('[app312] Explore following latest filter unavailable:', reason);

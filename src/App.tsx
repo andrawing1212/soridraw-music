@@ -10809,6 +10809,24 @@ const toggleCycleVariantSelection = (
         const shouldVerifyMusicNoteBundle = true;
 
         if (shouldVerifyMusicNoteBundle) {
+          const bootstrapFavorites = favoritesStore.getFavorites();
+          const bootstrapGate = musicNoteFirstPaintGateRef.current;
+          let catalogFailureFallbackConsumed = false;
+          const handleMusicNoteCatalogFailure = () => {
+            if (!bootstrapGate || musicNoteFirstPaintGateRef.current !== bootstrapGate
+              || auth.currentUser?.uid !== currentUser.uid) return false;
+            bootstrapGate.catalogSourceVerified = false;
+            // The login snapshot is only a first-bootstrap fallback. A later
+            // save/unsave, RTDB patch or successful Catalog must never be undone
+            // by a failed Catalog read, even when the current list is empty.
+            if (!catalogFailureFallbackConsumed && preferVerifiedCatalog
+              && !bootstrapGate.catalogReceived && favoritesStore.getFavorites() === bootstrapFavorites) {
+              setFavorites(sortFavoriteList(filterDeletedFavoriteTombstones(currentUser.uid, cachedFavs)
+                .filter((favorite) => !isFavoriteSoftRemoved(favorite) || favorite?.__musicNoteTrashSync === true)));
+            }
+            catalogFailureFallbackConsumed = true;
+            return true;
+          };
           unsubMusicNoteBundle = subscribeListBundle('musicNote', currentUser.uid, {
             onData: (bundle, meta) => {
               const isFullMusicNoteCatalog = bundle.schemaVersion === 1001;
@@ -10918,10 +10936,7 @@ const toggleCycleVariantSelection = (
                 || isMusicNoteInitialLiveUnavailable(currentUser.uid)) setIsFavoritesLoading(false);
             },
             onMissing: (meta) => {
-              if (meta.fromCache) return;
-              if (musicNoteFirstPaintGateRef.current?.uid === currentUser.uid)
-                musicNoteFirstPaintGateRef.current.catalogSourceVerified = false;
-              if (preferVerifiedCatalog) setFavorites(sortFavoriteList(cachedFavs));
+              if (meta.fromCache || !handleMusicNoteCatalogFailure()) return;
               musicNoteBundleMissingHandled = true;
               musicNoteFullCatalogReadyUids.delete(currentUser.uid);
               setHasMoreFavorites(false);
@@ -10930,9 +10945,7 @@ const toggleCycleVariantSelection = (
               console.warn('Music Note catalog unavailable; refusing legacy 20-row server pagination.');
             },
             onError: (error) => {
-              if (musicNoteFirstPaintGateRef.current?.uid === currentUser.uid)
-                musicNoteFirstPaintGateRef.current.catalogSourceVerified = false;
-              if (preferVerifiedCatalog) setFavorites(sortFavoriteList(cachedFavs));
+              if (!handleMusicNoteCatalogFailure()) return;
               musicNoteFullCatalogReadyUids.delete(currentUser.uid);
               setHasMoreFavorites(false);
               setIsFavoritesLoading(false);

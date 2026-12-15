@@ -1,72 +1,69 @@
-name: SERVER2 single post-466 incident observation
+name: SERVER2 approved follow authority observation
 on:
   push:
-    branches: [qa/server2-466-postrelease-20261212]
+    branches: [qa/server2-follow-gate-20261215]
     paths: ['.github/workflows/lead2-like-active-source.yml']
 permissions:
   contents: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
 jobs:
   trace:
     if: >-
-      github.run_attempt == 1 && github.event.created == false && github.event.forced == false && github.event.head_commit.message == 'qa: single post-466 incident observation'
+      github.run_attempt == 1 && github.event.created == false && github.event.forced == false && github.event.head_commit.message == 'Execute director 7725743516 follow authority read once'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Compare indexed canonical count and exact public R2 objects
+      - name: Approved exact global authority read only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-
-          try {
-            {
-              const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/',token=process.env.CLOUDFLARE_API_TOKEN;
-              if(!token)throw Error('AUTH_HOLD');
-              async function call(p,body,missing=false){const r=await fetch(root+p,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});if(r.status===404&&missing)return null;if(!r.ok)throw Error('READ_HOLD_'+r.status);return r.json()}
-              const prod='soridraw-explore-api',pid='533084d3-3e9b-43ad-a448-95946bf3e984',shared='soridraw-explore-preview',sid='ee109820-06bd-4555-a0ac-e5ff73cdb83c';
-              async function active(n,id){const d=(await call('workers/scripts/'+n+'/deployments?per_page=1'))?.result?.deployments?.[0],a=d?.versions,expected=n===prod?'1024d81f-275e-4b96-923b-289e095981e3':'cdbce989-7f0d-43c8-99a3-c0c892867d16';if(d?.id!==expected||a?.length!==1||a[0].version_id!==id||a[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
-              await active(prod,pid);await active(shared,sid);
-              const pm=(await call('workers/scripts/'+prod+'/versions/'+pid))?.result?.resources?.bindings||[];
-              const sm=(await call('workers/scripts/'+shared+'/versions/'+sid))?.result?.resources?.bindings||[];
-              const binding=(a,n)=>a.find(x=>x.name===n),dbid=b=>b?.id||b?.database_id,bucketid=b=>b?.bucket_name||b?.bucket;
-              const db=dbid(binding(pm,'DB')),bucket=bucketid(binding(pm,'PROFILE_MEDIA'));
-              if(!/^[a-f0-9-]{36}$/.test(db||'')||!/^[a-z0-9-]{3,63}$/.test(bucket||'')||db!==dbid(binding(sm,'DB'))||bucket!==bucketid(binding(sm,'PROFILE_MEDIA')))throw Error('AUTHORITY_HOLD');
-              const object=key=>call('r2/buckets/'+bucket+'/objects/'+encodeURIComponent(key),undefined,true);
-              const snapshot=await object('internal/explore/shared-curated-v466/soridraw-40.json');
-              const items=snapshot?.payload?.data?.items,ids=snapshot?.memberIds;
-              if(snapshot?.schemaVersion!==466||snapshot?.collection!=='soridraw'||!Array.isArray(items)||items.length>40||!Array.isArray(ids)||ids.length>40||new Set(ids).size!==ids.length||!items.every(x=>typeof x?.track?.id==='string'&&ids.includes(x.track.id))||new Set(items.map(x=>x.track.id)).size!==items.length)throw Error('CURATED_SCHEMA_HOLD');
-              const norm=x=>typeof x==='string'?x.normalize('NFC').trim():'';
-              // Mirror the displayed title and creator precedence, not raw title bytes.
-              const stripQuotes=value=>{let n=String(value||'').trim();while(n.length>=2){const pair=n[0]+n[n.length-1];if(!["''",'""','‘’','“”'].includes(pair))break;n=n.slice(1,-1).trim()}return n};
-              const displayTitle=raw=>{const v=String(raw||'').trim(),m=v.match(/^\s*(\[[^\]\r\n]{1,80}\])\s*(.*)$/);const body=(m?.[2]??v).trim(),parts=body.split(/[|│]/).map(stripQuotes).filter(Boolean);return norm(parts.length>1?parts.join(' | '):stripQuotes(body))};
-              const titleMatches=items.filter(x=>displayTitle(x.track.title)==='언덕 너머 너의 이름');
-              const matchesTitle=titleMatches.filter(x=>norm(x.track.ownerNickname??x.track.displayName??x.track.ownerDisplayName??'SORiDRAW').toUpperCase()==='SORIDRAW');
-              if(matchesTitle.length!==1){console.log('INCIDENT_IDENTITY_HOLD',JSON.stringify({titleMatches:titleMatches.length,displayMatches:matchesTitle.length,r2Gets:1,d1Queries:0}));throw Error('INCIDENT_IDENTITY_HOLD')}
-              const target=matchesTitle[0].track;
-              if(typeof target.id!=='string'||!target.id.length||target.id.length>512||typeof (target.ownerUid??target.owner_uid)!=='string'||!(target.ownerUid??target.owner_uid).length||(target.ownerUid??target.owner_uid).length>128)throw Error('INCIDENT_ID_HOLD');
-              const rows=[{id:target.id,owner:target.ownerUid??target.owner_uid}];
-              console.log('INCIDENT_IDENTITY_UNIQUE',JSON.stringify({title:'언덕 너머 너의 이름',creator:'SORIDRAW',visibleMatches:1,observedAt:new Date().toISOString()}));
-              const marks=rows.map(()=>'?').join(',');
-              const sql="SELECT t.id,t.owner_uid,t.is_public,t.status,COALESCE(s.like_count,0) AS published_count,(SELECT COUNT(*) FROM (SELECT 1 FROM likes WHERE track_id=t.id LIMIT 101)) AS membership_bounded FROM tracks t LEFT JOIN track_stats s ON s.track_id=t.id WHERE t.id IN ("+marks+")";
-              const q=(await call('d1/database/'+db+'/query',{sql,params:rows.map(x=>x.id)}))?.result?.[0];
-              if(!q?.success||q.results?.length!==rows.length||q.meta?.rows_written!==0||!Number.isFinite(q.meta?.rows_read)||q.meta.rows_read>110)throw Error('D1_SCOPE_HOLD');
-              const ident=x=>String(x?.id||x?.trackId||'').trim(),count=x=>{const n=x?.likeCount??x?.stats?.likeCount;return Number.isSafeInteger(n)&&n>=0?n:null};
-              const results=[];
-              for(let i=0;i<rows.length;i++){
-                const row=rows[i],x=q.results.find(y=>y.id===row.id);
-                if(x?.owner_uid!==row.owner||x?.is_public!==1||x?.status!=='published'||!Number.isSafeInteger(x.published_count)||!Number.isSafeInteger(x.membership_bounded))throw Error('PUBLIC_SCOPE_HOLD');
-                const c=await object('internal/explore/shared-track-card-v115/'+encodeURIComponent(row.id)+'.json');
-                const p=await object('internal/explore/shared-profile-v113/'+encodeURIComponent(row.owner)+'.json');
-                if(c?.card&&ident(c.card)!==row.id)throw Error('CARD_ID_HOLD');
-                if(p&&p?.body?.data?.profile?.uid!==row.owner)throw Error('PROFILE_ID_HOLD');
-                const items=p?.body?.data?.items;
-                if(p&&(!Array.isArray(items)||items.length>100))throw Error('PROFILE_SCHEMA_HOLD');
-                const matches=(items||[]).filter(y=>ident(y)===row.id);
-                if(matches.length>1)throw Error('DUPLICATE_PROFILE_TRACK');
-                results.push({slot:i+1,published:x.published_count,membership:x.membership_bounded===101?'AT_LEAST_101':x.membership_bounded,card:count(c?.card),cardNested:c?.card?.stats?.likeCount??null,profile:count(matches[0]),profileNested:matches[0]?.stats?.likeCount??null,curated:count(target),curatedTop:target.likeCount??null,curatedNested:target.stats?.likeCount??null,curatedUpdatedAt:snapshot.updatedAt??null});
-              }
-              await active(prod,pid);await active(shared,sid);
-              console.log('EXACT_INCIDENT_COUNT_OBSERVATION',JSON.stringify({results,reads:q.meta.rows_read,writes:q.meta.rows_written,r2Gets:1+rows.length*2,nonAtomic:true,observedAt:new Date().toISOString()}));
+          const root='https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          let metadataGets=0, manifestGets=0;
+          const targets=[
+            {label:'PREVIEW',name:'soridraw-explore-preview',version:'ee109820-06bd-4555-a0ac-e5ff73cdb83c',deployment:'cdbce989-7f0d-43c8-99a3-c0c892867d16'},
+            {label:'PROD',name:'soridraw-explore-api',version:'533084d3-3e9b-43ad-a448-95946bf3e984',deployment:'1024d81f-275e-4b96-923b-289e095981e3'}
+          ];
+          const base=t=>'workers/scripts/'+t.name;
+          const paths=new Set(targets.flatMap(t=>[base(t)+'/deployments?per_page=1',base(t)+'/deployments/'+t.deployment,base(t)+'/versions/'+t.version]));
+          let manifestPath=null;
+          async function get(p,manifest=false){
+            if(manifest){if(!manifestPath||p!==manifestPath||manifestGets!==0)throw Error('SCOPE_HOLD');manifestGets++}
+            else{if(!paths.has(p)||metadataGets>=10)throw Error('SCOPE_HOLD');metadataGets++}
+            const r=await fetch(root+p,{method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});
+            if(!r.ok)throw Error('HTTP_'+r.status+'_HOLD');
+            const j=await r.json();
+            if(!manifest&&j?.success!==true)throw Error('API_HOLD');
+            return manifest?j:j.result;
+          }
+          function exact(t,d){if(d?.id!==t.deployment||!Array.isArray(d.versions)||d.versions.length!==1||d.versions[0].version_id!==t.version||d.versions[0].percentage!==100)throw Error('ACTIVE_DRIFT_HOLD')}
+          async function active(t){const d=await get(base(t)+'/deployments?per_page=1');exact(t,d?.deployments?.[0]);exact(t,await get(base(t)+'/deployments/'+t.deployment))}
+          try{
+            if(!token)throw Error('AUTH_HOLD');
+            const meta=[];
+            for(const t of targets){
+              await active(t);
+              const m=await get(base(t)+'/versions/'+t.version);
+              if(m?.id!==t.version||!Array.isArray(m?.resources?.bindings))throw Error('VERSION_METADATA_HOLD');
+              const bs=m.resources.bindings;
+              const lifecycle=bs.filter(b=>b.name==='SORIDRAW_FOLLOW_AUTHORITY_LIFECYCLE_378');
+              const profiles=bs.filter(b=>b.name==='PROFILE_MEDIA'&&b.type==='r2_bucket');
+              const bucket=profiles[0]?.bucket_name||profiles[0]?.bucket;
+              if(profiles.length!==1||!/^[a-z0-9-]{3,63}$/.test(bucket||''))throw Error('PROFILE_MEDIA_HOLD');
+              meta.push({label:t.label,bucket,lifecycle378:lifecycle.length===1&&lifecycle[0].type==='plain_text'&&lifecycle[0].text==='1'});
             }
-          } catch(e){console.log('OBSERVATION_HOLD',/^[A-Z_0-9]+$/.test(e.message)?e.message:'schema_or_transport');process.exitCode=1}
+            if(meta[0].bucket!==meta[1].bucket)throw Error('SHARED_PROFILE_MEDIA_HOLD');
+            console.log('CURRENT_FOLLOW_METADATA',JSON.stringify({bothExactActive:true,sharedProfileMedia:true,previewLifecycle378:meta[0].lifecycle378,productionLifecycle378:meta[1].lifecycle378}));
+            manifestPath='r2/buckets/'+meta[0].bucket+'/objects/'+encodeURIComponent('internal/explore/follow-cutover-v348/active.json');
+            const j=await get(manifestPath,true);
+            const names=['legacyRelationWritersFrozen','legacyCounterWritersFrozen','allEnvironmentReadersReady','allEnvironmentWritersReady','profileCountsR2Exact','crashConsistentWriter354','orderedClientRequests354','oneWayAuthority348'];
+            const checks={schema1:j?.schemaVersion===1,overlayActive:j?.relationMode==='overlay348'&&j?.writeMode==='active',overlayReadonly:j?.relationMode==='overlay348-readonly'&&j?.writeMode==='readonly',relationTable:j?.relationTable==='explore_follow_overrides_348',ownerProtocol:j?.ownerProtocol==='follow-overlay-348',tokenPresentAndBounded:typeof j?.cutoverToken==='string'&&j.cutoverToken.length>0&&j.cutoverToken.length<=128,...Object.fromEntries(names.map(k=>[k,j?.[k]===true]))};
+            await active(targets[0]);await active(targets[1]);
+            const manifestArmed=checks.schema1&&(checks.overlayActive||checks.overlayReadonly)&&checks.relationTable&&checks.ownerProtocol&&checks.tokenPresentAndBounded&&names.every(k=>checks[k]);
+            console.log('CURRENT_FOLLOW_GATE',JSON.stringify({checks,manifestArmed,previewArmed:manifestArmed&&meta[0].lifecycle378,productionArmed:manifestArmed&&meta[1].lifecycle378,bothActiveWriterMode:manifestArmed&&checks.overlayActive&&meta.every(m=>m.lifecycle378),activePinsRechecked:true,metadataGets,manifestGets,observedAt:new Date().toISOString()}));
+            if(!manifestArmed||!checks.overlayActive||!meta.every(m=>m.lifecycle378))throw Error('FOLLOW_AUTHORITY_HOLD');
+          }catch(e){console.log('READ_ONLY_HOLD',/^[A-Z0-9_]+$/.test(e.message)?e.message:'TRANSPORT_OR_SCHEMA_HOLD',JSON.stringify({metadataGets,manifestGets}));process.exitCode=1}
           JS

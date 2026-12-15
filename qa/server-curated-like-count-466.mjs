@@ -1,12 +1,32 @@
-// QA-only count projection candidate. Never import into live Worker until
-// exact active 466/448 writer and serialization boundary are independently verified.
-// Read the existing curated object BEFORE the existing canonical public SELECT;
-// a conditional write must use that same object's ETag. No retries here.
+// SORIDRAW_CURATED_LIKE_COUNT_466 — bounded curated count-only projection helper.
+// Spliced (export keywords stripped, no imports) into the ACTIVE 466 core by
+// qa/server-466-like-count-composition.mjs. Not an archive file.
+// Provenance: ported from qa/server-curated-like-count-466.mjs @7b610e933 plus
+// retryable-vs-HOLD error classification. Deployed bytes of the original helper
+// are NOT re-verified here; behaviour is covered by the isolated verifier.
+//
+// Concurrency boundary (explicit limit): the only fence is the curated object's
+// own R2 ETag (read before the canonical SELECT, conditional PUT). It protects
+// against another writer that CHANGED that object. It does NOT fence a D1-only
+// track_stats change that leaves the object's ETag untouched (another environment
+// or legacy writer settling between our SELECT and PUT); that case is converged
+// only by the next 448 window of the track (its plan sees published!=membership)
+// and is not proven closed here. No extra D1 re-read is added (cost rule).
+// Rules kept from the original: OFF unless both 466 flags are "1"; the existing
+// shared curated object is read BEFORE the canonical public SELECT; the write is
+// a single conditional PUT on that object's ETag; no blind retry with a stale
+// canonical map; membership/order/visibility stay the curated writer's job.
 export const CURATED_LIKE_KEY466='internal/explore/shared-curated-v466/soridraw-40.json';
+export const CURATED_LIKE_CAS_RETRY466='466_LIKE_CAS_RETRY';
+// Deterministic derived-data defects (shape/binding/identity). Anything else
+// (transient R2 get/put errors, lost CAS, unconfirmed PUT) is retryable and must
+// NOT be swallowed by a caller that would otherwise clear its retry window.
+export const isCuratedDerivedHold466=error=>/^466_LIKE_[A-Z_]+_HOLD$/.test(String(error?.message||''));
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const id=x=>typeof x==='string'&&x.length>0&&x.length<=512;
 const count=x=>Number.isSafeInteger(x)&&x>=0;
 const need=(ok,code)=>{if(!ok)throw Error(code)};
+
 export async function prepareCuratedLikeCount466({env,trackIds}){
  if(String(env?.SORIDRAW_CURATED_SHARED_V466||'')!=='1'||
     String(env?.SORIDRAW_CURATED_ALL_WRITERS_READY466||'')!=='1')return {status:'OFF',reads:0};
@@ -36,10 +56,10 @@ export async function prepareCuratedLikeCount466({env,trackIds}){
  }
  return {status:'READY',reads:1,bucket,object,snapshot,matched};
 }
-// states are only the existing exact changed-ID public/published canonical
-// SELECT results, never personal optimistic or cached public counts.
-// Missing canonical rows are not added or revived. Membership changes remain
-// the existing authoritative curated writer's responsibility.
+
+// states: Map(trackId -> {trackId,ownerUid,likeCount}) built ONLY from canonical
+// D1 public/published reads (track_stats). Never personal optimistic counts,
+// never cached public counts. Missing rows are not added or revived.
 export async function applyCuratedLikeCount466(prepared,states,now=Date.now()){
  const reads=prepared?.reads??0;
  if(prepared?.status!=='READY')return {status:prepared?.status??'HOLD',reads,writes:0};
@@ -64,8 +84,8 @@ export async function applyCuratedLikeCount466(prepared,states,now=Date.now()){
   customMetadata:{...(object.customMetadata||{}),updatedAt:String(now)}
  });
  // No blind re-read/retry using a stale canonical map. The existing 448
- // checkpoint must retry the whole projection with a fresh canonical read.
- need(saved!==null&&saved!==undefined,'466_LIKE_CAS_RETRY');
+ // window must retry the whole plan/projection with a fresh canonical read.
+ need(saved!==null&&saved!==undefined,CURATED_LIKE_CAS_RETRY466);
  need(Boolean(saved.etag||saved.httpEtag),'466_LIKE_PUT_UNCONFIRMED');
  return {status:'PATCHED',reads,writes:1,changed};
 }

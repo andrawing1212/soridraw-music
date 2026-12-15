@@ -1,0 +1,27 @@
+name: Exact Library next-song focused and build
+on:
+  push:
+    branches: [qa/app-library-next-song-20261215]
+    paths: ['.github/workflows/temp-app-library-next-song-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 47087c44ea8dbd0875905ba8d8027d5d54d628ee
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact product candidate pin
+        run: |
+          test "$(git rev-parse HEAD)" = 47087c44ea8dbd0875905ba8d8027d5d54d628ee
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = 4cf47ab697ffa48a5dd81118a5e4ae37eafa8e5d
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/libraryNextSongStaleClick.test.mjs
+      - run: npm run lint
+      - run: npm run build

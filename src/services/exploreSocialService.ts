@@ -6,7 +6,7 @@ import { readSoridrawPersistentCache, removeSoridrawPersistentCache, writeSoridr
 import { primeExploreFollowRevision722, requestOrderedExploreFollow354 } from './exploreFollowOrdering354';
 import { shouldHoldOwnFollowingPage682 } from './exploreFollowingPopupConsistency682';
 import { isExploreFollowQueueDrained380, readPendingExploreFollowIntents380 } from './exploreFollowBatchService380';
-import { readExploreFollowLocalChoice685, shouldIgnoreExploreFollowSignal685 } from './exploreFollowChoice685';
+import { readExploreFollowLocalChoices685, shouldIgnoreExploreFollowSignal685 } from './exploreFollowChoice685';
 import {
   clearExplorePersonalSocialSnapshot,
   getExplorePersonalSocialSnapshot,
@@ -527,7 +527,11 @@ export const resyncExploreFollowCachesAfterMissedSignal = (
   // Fence any membership/GET load already in flight from re-writing old data.
   followLocalGeneration681.set(viewer, followGeneration681(viewer) + 1);
   clearExplorePersonalSocialSnapshot(viewer);
+  const previous = readExploreFollowCache(viewer);
   removeSoridrawPersistentCache(EXPLORE_FOLLOW_CACHE_KEY, viewer);
+  // Retain known pairs without claiming the invalidated list is complete.
+  if (Object.keys(previous.states).length)
+    writeExploreFollowCache(viewer, { complete: false, states: previous.states });
   invalidateExploreProfileConnections377(viewer, 'following');
   invalidateExploreProfileConnections377(target, 'followers');
   return true;
@@ -535,8 +539,18 @@ export const resyncExploreFollowCachesAfterMissedSignal = (
 
 type ExploreFollowCacheData = {
   complete: boolean;
+  authority466?: true;
   states: Record<string, boolean>;
 };
+
+const isCompleteFollowOverlay466 = (row: any, dedicated: boolean): boolean =>
+  (!dedicated || row?.source === 'overlay348-d1-recovery') &&
+  row?.followProtocol === 354 && Number.isSafeInteger(row?.followRevision) &&
+  row.followRevision >= 0 && row.followingComplete === true &&
+  row.truncated === false && row.nextCursor === null &&
+  Array.isArray(row.followingUids) && row.followingUids.length < 5000 &&
+  row.followingUids.every((uid: unknown) => typeof uid === 'string' && uid.trim() === uid && uid.length > 0) &&
+  new Set(row.followingUids).size === row.followingUids.length;
 
 const exploreFollowBundleInflight = new Map<string, Promise<ExploreFollowCacheData>>();
 
@@ -552,7 +566,8 @@ const normalizeExploreFollowCache = (value: unknown): ExploreFollowCacheData => 
   // Legacy schema2 marked a capped 5,000-member list complete. Preserve its
   // known states, but absence cannot certify a negative membership.
   const capped = Object.values(states).filter((following) => following).length >= 5000;
-  return { complete: Boolean(row?.complete) && !capped, states };
+  const complete = row?.complete === true && row?.authority466 === true && !capped;
+  return { complete, ...(complete ? { authority466: true as const } : {}), states };
 };
 
 const readExploreFollowCache = (viewerUid: string): ExploreFollowCacheData => {
@@ -625,25 +640,32 @@ const loadExploreFollowingBundle = async (user: User): Promise<ExploreFollowCach
     try {
       const snapshot = await getExplorePersonalSocialSnapshot(user);
       rawUids = snapshot.followingUids;
-      complete = snapshot.followingComplete !== false && rawUids.length < 5000;
+      complete = isCompleteFollowOverlay466(snapshot, false);
     } catch (snapshotError) {
       console.warn('[Explore follow] Social Snapshot unavailable; using following bundle recovery.', snapshotError);
       const payload = await requestAuthed(user, EXPLORE_FOLLOW_BUNDLE_DIAGNOSTIC_PATH);
       rawUids = Array.isArray(payload?.data?.followingUids) ? payload.data.followingUids : [];
-      complete = typeof payload?.data?.followingComplete === 'boolean'
-        ? payload.data.followingComplete : rawUids.length < 5000;
+      complete = payload?.ok === true && isCompleteFollowOverlay466(payload.data, true);
     }
     const states: Record<string, boolean> = rawUids.reduce<Record<string, boolean>>((acc, value: unknown) => {
       const uid = String(value || '').trim();
       if (uid) acc[uid] = true;
       return acc;
     }, {} as Record<string, boolean>);
+    // Unknown absence cannot delete a known positive. A retained confirmed
+    // pair outranks a contradictory list (different revision domains).
+    if (!complete) for (const [target, following] of Object.entries(cached.states))
+      if (!Object.prototype.hasOwnProperty.call(states, target)) states[target] = following;
+    for (const choice of readExploreFollowLocalChoices685(user.uid)) {
+      if (Boolean(states[choice.targetUid]) !== choice.following) complete = false;
+      states[choice.targetUid] = choice.following;
+    }
     applyRecentFollowSignalOverlay(user.uid, states);
     // A real follow mutation may settle while this slower R2 snapshot loads.
     // Preserve the mutation's later local state instead of restoring old lists.
     if(followGeneration681(user.uid)!==startedGeneration681)
       return readExploreFollowCache(user.uid);
-    const next: ExploreFollowCacheData = { complete, states };
+    const next: ExploreFollowCacheData = { complete, ...(complete ? { authority466: true } : {}), states };
     writeExploreFollowCache(user.uid, next);
     return next;
   })().finally(() => {
@@ -676,47 +698,29 @@ export const repairDeferredExploreFollowing377 = async (
   // Do not overlap a normal already-running follow bundle load.
   if (exploreFollowBundleInflight.has(uid)) return null;
   const generation = followGeneration681(uid);
-  const startedAt = Date.now();
-  const before = readExploreFollowCache(uid);
   const payload = await requestAuthed(user, EXPLORE_FOLLOW_BUNDLE_DIAGNOSTIC_PATH);
   if (auth.currentUser?.uid !== uid || !isExploreFollowQueueDrained380(uid) ||
       followGeneration681(uid) !== generation || exploreFollowBundleInflight.has(uid)) return null;
   const rows = payload?.data?.followingUids;
-  // The legacy capped R2 list may shrink below 5000 while still missing
-  // relations. A length heuristic cannot certify absence or retire debt.
-  // Require explicit completeness and reject truncation/cursor; this is a
-  // necessary response guard, not proof of live server revision authority.
-  if (payload?.ok !== true || !Array.isArray(rows) || rows.length >= 5000 ||
-      payload.data.followingComplete !== true || payload.data.truncated === true ||
-      payload.data.nextCursor ||
-      rows.some((target: unknown) => typeof target !== 'string' || !target.trim())) return null;
+  // Only a complete initial overlay read has list authority. Pair ACK and
+  // actor list revisions are different domains, so age cannot order them.
+  if (payload?.ok !== true || !isCompleteFollowOverlay466(payload.data, true)) return null;
   const states: Record<string, boolean> = {};
   for (const target of rows) states[target.trim()] = true;
-  // Detection time is not the missed mutation time. Reuse the existing
-  // 30-second settled-choice protection even for an ACK immediately BEFORE
-  // detection. A known cached pair and exact receipt must agree.
-  for (const target of new Set([...Object.keys(before.states), ...Object.keys(states), ...debt.targets])) {
-    if (Boolean(before.states[target]) === Boolean(states[target])) continue;
-    const choice = readExploreFollowLocalChoice685(uid, target);
-    if (choice?.settled && choice.at <= startedAt &&
-        startedAt - choice.at <= 30_000 &&
-        before.states[target] === choice.following) {
-      states[target] = choice.following;
-    }
-  }
-  // Only a still-admissible newer remote receipt can supersede the above
-  // protection. The generic overlay may have been seeded before a local ACK.
   const overlays = recentFollowSignalOverlay.get(uid);
   if (overlays) {
     for (const [target, row] of overlays) {
       if (Date.now() - row.at > RECENT_SIGNAL_OVERLAY_MS_20261212 ||
           shouldIgnoreExploreFollowSignal685(uid, target, row.at, Date.now(), row)) continue;
-      states[target] = row.following;
+      if (Boolean(states[target]) !== row.following) return null;
     }
+  }
+  for (const choice of readExploreFollowLocalChoices685(uid)) {
+    if (Boolean(states[choice.targetUid]) !== choice.following) return null;
   }
   // No await between final fence, write and readback. The shared cache helper
   // can swallow a failed write, so a completed repair requires exact readback.
-  writeExploreFollowCache(uid, { complete: true, states });
+  writeExploreFollowCache(uid, { complete: true, authority466: true, states });
   const actual = readExploreFollowCache(uid);
   const keys = Object.keys(states);
   if (!actual.complete || Object.keys(actual.states).length !== keys.length ||

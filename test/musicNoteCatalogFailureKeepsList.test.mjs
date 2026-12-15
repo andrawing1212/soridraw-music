@@ -1,9 +1,5 @@
-// #1643 — V4 Music Note Catalog 시작 실패 시 listBundleCache가 onMissing/onError를
-// 부른다. 이때 App.tsx 처리기가 로그인 시점 스냅샷(cachedFavs)으로 현재 목록을 덮어쓰면
-// 그 사이 Studio 하트·RTDB 신호로 더해진 곡이 사라지고 휴지통 곡이 다시 섞인다.
-//
-// src/App.tsx의 실제 onMissing/onError 처리기를 잘라 vm에서 실행하고,
-// 보이는 목록이 그대로 유지되는지 확인한다.
+// #1643 — execute the actual App Catalog failure callbacks and their bootstrap
+// guard. A failed read is not authority to replace a newer local list.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -16,53 +12,90 @@ const toJs = (code) => ts.transpileModule(code, {
 }).outputText;
 
 const extractHandlers = () => {
-  const start = app.indexOf('            onMissing: (meta) => {');
-  assert.ok(start >= 0, 'Music Note onMissing handler missing');
+  const helperStart = app.indexOf('          const bootstrapFavorites = favoritesStore.getFavorites();');
+  const helperEnd = app.indexOf("          unsubMusicNoteBundle = subscribeListBundle('musicNote'", helperStart);
+  const start = app.indexOf('            onMissing: (meta) => {', helperEnd);
   const errorStart = app.indexOf('            onError: (error) => {', start);
-  assert.ok(errorStart > start, 'Music Note onError handler missing');
   const end = app.indexOf('\n            },\n', errorStart);
-  assert.ok(end > errorStart, 'Music Note onError handler end missing');
-  return app.slice(start, end + '\n            },\n'.length);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart && start > helperEnd && errorStart > start && end > errorStart);
+  return app.slice(helperStart, helperEnd) + '\n({\n' + app.slice(start, end + '\n            },\n'.length) + '})';
 };
 
-const runHandlers = (visibleList, cachedFavs) => {
-  let favorites = visibleList;
+const fixture = ({ initial = [], cachedFavs = [], preferVerifiedCatalog = true, deletedIds = [] } = {}) => {
+  let favorites = initial;
+  const currentUser = { uid: 'u1' };
+  const gate = { uid: 'u1', catalogReceived: false, catalogSourceVerified: true };
+  const writes = [], loading = [];
   const sandbox = {
-    favorites: () => favorites,
-    setFavorites: (next) => {
-      favorites = typeof next === 'function' ? next(favorites) : next;
-    },
-    cachedFavs,
-    currentUser: { uid: 'u1' },
+    favoritesStore: { getFavorites: () => favorites },
+    setFavorites: (next) => { favorites = next; writes.push(next); },
+    cachedFavs, currentUser, auth: { currentUser },
+    musicNoteFirstPaintGateRef: { current: gate },
     hasCachedMusicNote: true,
     musicNoteBundleMissingHandled: false,
     musicNoteFullCatalogReadyUids: new Set(['u1']),
-    preferVerifiedCatalog: true,
+    preferVerifiedCatalog,
+    filterDeletedFavoriteTombstones: (uid, list) => {
+      assert.equal(uid, 'u1');
+      return list.filter((favorite) => !deletedIds.includes(favorite.id));
+    },
     sortFavoriteList: (list) => [...list],
     isFavoriteSoftRemoved: (favorite) => favorite?.hidden === true,
     setHasMoreFavorites: () => {},
-    setIsFavoritesLoading: () => {},
+    setIsFavoritesLoading: (value) => loading.push(value),
     markCacheDiagnostic: () => {},
     console: { warn: () => {}, log: () => {} },
   };
   vm.createContext(sandbox);
-  const handlers = vm.runInContext(toJs(`({\n${extractHandlers()}})`), sandbox);
-  handlers.onMissing({ fromCache: false });
-  handlers.onError(new Error('catalog unavailable'));
-  return favorites;
+  const handlers = vm.runInContext(toJs(extractHandlers()), sandbox);
+  return { handlers, sandbox, gate, writes, loading, get: () => favorites,
+    replace: (next) => { favorites = next; },
+    fail: () => { handlers.onMissing({ fromCache: false }); handlers.onError(new Error('catalog unavailable')); } };
 };
 
-test('Music Note Catalog 시작 실패 시 보이는 목록 유지·휴지통 곡 미포함', () => {
-  const studioHeartSong = { id: 'heart-new', saved: true };
-  const keptSong = { id: 'kept', saved: true };
-  const trashedSong = { id: 'trashed', hidden: true };
-  const visible = [studioHeartSong, keptSong];
-  // 로그인 시점 스냅샷: 하트로 새로 더해진 곡이 없고 휴지통 곡이 섞여 있다.
-  const cachedFavs = [keptSong, trashedSong];
+const kept = { id: 'kept', saved: true };
+const newHeart = { id: 'heart-new', saved: true };
+const trashed = { id: 'trashed', hidden: true };
 
-  const after = runHandlers(visible, cachedFavs);
-  const ids = after.map((favorite) => favorite.id);
-  assert.ok(ids.includes('heart-new'), 'Catalog 실패가 Studio 하트로 더해진 곡을 지움');
-  assert.ok(!ids.includes('trashed'), 'Catalog 실패가 휴지통 곡을 목록에 다시 넣음');
-  assert.deepEqual(ids, ['heart-new', 'kept']);
+test('Catalog failure preserves newer Studio heart and does not reinsert trash', () => {
+  const f = fixture({ initial: [kept], cachedFavs: [kept, trashed] });
+  const visible = [newHeart, kept]; f.replace(visible); f.fail();
+  assert.equal(f.get(), visible); assert.equal(f.writes.length, 0);
+  assert.equal(f.gate.catalogSourceVerified, false); assert.deepEqual(f.loading, [false, false]);
+});
+test('last song removed after bootstrap cannot be restored from login snapshot', () => {
+  const f = fixture({ initial: [kept], cachedFavs: [kept] });
+  const empty = []; f.replace(empty); f.fail();
+  assert.equal(f.get(), empty); assert.equal(f.writes.length, 0);
+});
+test('untouched bootstrap uses existing local fallback only once, filtered', () => {
+  const markedTrash = { id: 'marked-trash', hidden: true, __musicNoteTrashSync: true };
+  const f = fixture({ cachedFavs: [kept, trashed, markedTrash, { id: 'deleted' }], deletedIds: ['deleted'] });
+  f.fail();
+  assert.deepEqual(f.get(), [kept, markedTrash]); assert.equal(f.writes.length, 1);
+  const newer = [newHeart]; f.replace(newer); f.fail();
+  assert.equal(f.get(), newer); assert.equal(f.writes.length, 1);
+});
+test('successful Catalog prevents any later login fallback even without list identity change', () => {
+  const f = fixture({ cachedFavs: [kept] });
+  f.gate.catalogReceived = true; f.fail();
+  assert.equal(f.writes.length, 0); assert.deepEqual(f.get(), []);
+});
+test('stale account or replaced same-UID bootstrap cannot affect current loading/list', () => {
+  for (const change of [
+    (f) => { f.sandbox.auth.currentUser = { uid: 'u2' }; },
+    (f) => { f.sandbox.musicNoteFirstPaintGateRef.current = { ...f.gate }; },
+  ]) {
+    const f = fixture({ cachedFavs: [kept] }); change(f); f.fail();
+    assert.equal(f.writes.length, 0); assert.deepEqual(f.loading, []);
+    assert.equal(f.gate.catalogSourceVerified, true);
+  }
+});
+test('cache-only missing signal does not consume fallback and ordinary cache mode stays unchanged', () => {
+  const f = fixture({ cachedFavs: [kept] });
+  f.handlers.onMissing({ fromCache: true });
+  assert.equal(f.writes.length, 0); assert.deepEqual(f.loading, []);
+  f.handlers.onError(new Error('remote failed')); assert.deepEqual(f.get(), [kept]);
+  const g = fixture({ initial: [newHeart], cachedFavs: [kept], preferVerifiedCatalog: false });
+  g.fail(); assert.equal(g.writes.length, 0); assert.deepEqual(g.get(), [newHeart]);
 });

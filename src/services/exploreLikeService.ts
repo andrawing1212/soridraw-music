@@ -27,6 +27,10 @@ import {
   type ExploreLikeConfirmedObservation431,
   type ExploreLikeSendPhase431,
 } from './exploreLikeReplayPolicy431';
+import {
+  ownsExploreLikeMarkedFetch413,
+  selectExploreLikeExitFirstSend413,
+} from './exploreLikeExitFirstSend413';
 import { publishExplorePublicLikeInvalidation192,hasSettledExplorePublicLikeSignal396, readSettledExplorePublicLikeCount396 } from './explorePublicLikeSyncService';
 import {
   canAdvancePersonalLikeOriginCertificate357,
@@ -995,6 +999,7 @@ onAuthStateChanged(auth, (user) => {
   startLikeIntent416(uid);
   if (user) {
     installLikeOutboxRecovery431();
+    installLikeExitFirstSend413();
     schedulePendingFlush(user);
   }
 });
@@ -1850,16 +1855,21 @@ const isPreFetchFailure431 = (error: unknown): boolean =>
   Boolean(error && typeof error === 'object' && (error as { preFetch431?: unknown }).preFetch431 === true);
 
 const requestExploreLike = async (
-  user: User, path: string, init: RequestInit = {}, beforeFetch?: () => void,
+  user: User, path: string, init: RequestInit = {}, beforeFetch?: () => string | void,
 ) => {
   let authHeaders: Awaited<ReturnType<typeof buildAuthHeaders>>;
+  let finalBody: string | undefined;
   try {
     authHeaders = await buildAuthHeaders(user);
     // Runs synchronously right before fetch(); a throw here means fetch was NOT called.
-    beforeFetch?.();
+    // 413: it may return the exact body to send, because the body captured
+    // before the auth await can be stale by now.
+    const rebuilt = beforeFetch?.();
+    if (typeof rebuilt === 'string') finalBody = rebuilt;
   } catch (error) { throw markPreFetchFailure431(error); }
   const response = await fetch(`${EXPLORE_API_BASE}${path}`, {
     ...init,
+    ...(finalBody !== undefined ? { body: finalBody } : {}),
     headers: {
       ...authHeaders,
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
@@ -1968,7 +1978,17 @@ const rebaseExploreLikeAfterInFlight127 = (
   };
 };
 
-const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
+// 413: operation IDs of explicit, durably read-back clicks made in THIS document
+// (uid -> trackId -> operationId). Only these rows may leave early when the page
+// is hidden/closing. Never rebuilt from the stored outbox after a reload.
+const explicitClickOps413 = new Map<string, Map<string, string>>();
+const recordExplicitClick413 = (uid: string, trackId: string, operationId: string) => {
+  let ops = explicitClickOps413.get(uid);
+  if (!ops) { ops = new Map(); explicitClickOps413.set(uid, ops); }
+  ops.set(trackId, operationId);
+};
+
+const flushPendingLikesUnlocked416 = async (user: User, exitFirstSend413 = false): Promise<void> => {
   const uid = String(user?.uid || '').trim();
   if (!uid || auth.currentUser?.uid !== uid || inflightByUid.has(uid)) return;
 
@@ -1995,12 +2015,21 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
     }
   }
   if (upgradedLegacyOutbox144) persistLikeOutbox(uid, outbox);
-  const ordered = Object.values(outbox)
-    // retryCount>0 means the previous response was ambiguous/failed. Do not
-    // replay writes automatically from idle timers, rerenders, or navigation.
-    .filter(pending => isLikeSendEligible416(uid, pending))
-    .sort((a, b) => (a.queuedAt || a.updatedAt) - (b.queuedAt || b.updatedAt))
-    .slice(0, EXPLORE_LIKE_BATCH_MAX);
+  const ordered = (exitFirstSend413
+    // 413: page hidden/closing. Only a new explicit click of this document that
+    // has never been attempted may leave early; never a replay or ambiguous row.
+    ? selectExploreLikeExitFirstSend413({
+      uid, activeUid: auth.currentUser?.uid || '', outbox,
+      explicitOperations: Object.fromEntries(explicitClickOps413.get(uid) ?? []),
+      limit: EXPLORE_LIKE_BATCH_MAX,
+    }) as ExploreLikePendingMutation[]
+    : Object.values(outbox)
+      // retryCount>0 means the previous response was ambiguous/failed. Do not
+      // replay writes automatically from idle timers, rerenders, or navigation.
+      .filter(pending => isLikeSendEligible416(uid, pending))
+      .sort((a, b) => (a.queuedAt || a.updatedAt) - (b.queuedAt || b.updatedAt))
+      .slice(0, EXPLORE_LIKE_BATCH_MAX))
+    .filter(pending => !exitFirstSend413 || isLikeSendEligible416(uid, pending));
 
   if (!ordered.length) return;
 
@@ -2042,49 +2071,96 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
   for (const row of batchEntries) {
     if (sending416[row.trackId]?.operationId === row.operationId) {
       sending416[row.trackId] = markExploreLikeSendStart431(sending416[row.trackId], Date.now());
+      // 413: the explicit click is consumed by its first attempt (exit or 30s).
+      if (explicitClickOps413.get(uid)?.get(row.trackId) === row.operationId) {
+        explicitClickOps413.get(uid)!.delete(row.trackId);
+      }
     }
   }
   persistLikeOutbox(uid, sending416);
   let succeeded = false;
+  // 413: the rows that were REALLY put in the POST body (decided right before
+  // fetch, after the auth await). Everything after the response/failure is
+  // scoped to these; a row that was removed/replaced meanwhile is not ours.
+  let sentEntries413: ExploreLikePendingMutation[] = [];
+  let staleAbort413 = false;
+  const buildBatchBody413 = (rows: ExploreLikePendingMutation[]) => JSON.stringify({
+    mutations: rows.map((pending) => ({
+      trackId: pending.trackId,
+      liked: pending.desiredLiked,
+      baseLiked: pending.canonicalBeforeIntent416 ?? pending.baseLiked,
+      mutationAt: pending.updatedAt,
+      operationId: pending.operationId,
+      expectedRevision: pending.expectedRevision ?? 0,
+    })),
+  });
   const task = (async () => {
     try {
       const payload = await requestExploreLike(user, '/v1/me/likes/batch', {
         method: 'POST',
-        body: JSON.stringify({
-          mutations: batchEntries.map((pending) => ({
-            trackId: pending.trackId,
-            liked: pending.desiredLiked,
-            baseLiked: pending.canonicalBeforeIntent416 ?? pending.baseLiked,
-            mutationAt: pending.updatedAt,
-            operationId: pending.operationId,
-            expectedRevision: pending.expectedRevision ?? 0,
-          })),
-        }),
+        body: buildBatchBody413(batchEntries),
+        // 413: a page-exit first-send must survive document teardown. Same
+        // route/body; the normal 30s batch is unchanged.
+        ...(exitFirstSend413 ? { keepalive: true } : {}),
       }, () => {
-        // 424: persist 'ambiguous' for the EXACT sent operations immediately
-        // before fetch(). If it cannot be verified, do not send (still POST 0).
+        // 413: the body above was captured BEFORE the auth await. Re-check the
+        // account and each song's EXACT current durable row now: a row that was
+        // removed, replaced by a newer operation, or replaced by a different
+        // operation with the same timestamp is not ours to send any more.
+        if (auth.currentUser?.uid !== uid) throw new Error(likeOutboxReadFailure416);
         const rows = readDurableLikeOutbox416(uid);
         if (!rows) throw new Error(likeOutboxReadFailure416);
-        const startedAt = Date.now();
-        for (const sent of batchEntries) {
+        const ownsPrefetch413 = (sent: ExploreLikePendingMutation) => {
           const current = rows[sent.trackId];
-          if (current?.operationId === sent.operationId && current.updatedAt === sent.updatedAt) {
-            rows[sent.trackId] = markExploreLikeFetchStart431(current, startedAt);
-          }
+          return Boolean(current && current.operationId === sent.operationId &&
+            current.updatedAt === sent.updatedAt && current.desiredLiked === sent.desiredLiked &&
+            current.canonicalInFlight416 === true && current.sendPhase431 === 'prefetch');
+        };
+        const owned = batchEntries.filter(ownsPrefetch413);
+        if (!owned.length) {
+          // Nothing of ours is current any more -> silent abort (the newer row
+          // keeps its own timer). If a row is still exactly ours but its marker
+          // is missing, fail normally (bounded) instead of spinning a retry loop.
+          staleAbort413 = !batchEntries.some((sent) => {
+            const current = rows[sent.trackId];
+            return Boolean(current && current.operationId === sent.operationId &&
+              current.updatedAt === sent.updatedAt);
+          });
+          throw new Error(likeOutboxReadFailure416);
         }
+        // 424: persist 'ambiguous' for the EXACT sent operations immediately
+        // before fetch(). If it cannot be verified, do not send (still POST 0).
+        const startedAt = Date.now();
+        for (const sent of owned) rows[sent.trackId] = markExploreLikeFetchStart431(rows[sent.trackId], startedAt);
         persistLikeOutbox(uid, rows);
         const verified = readDurableLikeOutbox416(uid);
-        if (!verified || batchEntries.some((sent) => {
-          const current = verified[sent.trackId];
-          return current?.operationId === sent.operationId && current.updatedAt === sent.updatedAt &&
-            current.sendPhase431 !== 'ambiguous';
-        })) throw new Error(likeOutboxReadFailure416);
+        if (!ownsExploreLikeMarkedFetch413(owned, verified)) {
+          // POST was not issued: put the exact rows we just marked back to
+          // their provable POST-0 phase instead of parking them forever.
+          const undo = readDurableLikeOutbox416(uid);
+          if (undo) {
+            let changed = false;
+            for (const sent of owned) {
+              const current = undo[sent.trackId];
+              if (current?.operationId === sent.operationId && current.updatedAt === sent.updatedAt &&
+                  current.sendPhase431 === 'ambiguous' && current.ambiguousAt431 === startedAt) {
+                const { ambiguousAt431: _drop, ...rest } = current;
+                undo[sent.trackId] = { ...rest, sendPhase431: 'prefetch' as const };
+                changed = true;
+              }
+            }
+            if (changed) persistLikeOutbox(uid, undo);
+          }
+          throw new Error(likeOutboxReadFailure416);
+        }
+        sentEntries413 = owned;
+        return buildBatchBody413(owned);
       });
-      const results = normalizeBatchResults(payload, batchEntries.map((pending) => pending.trackId));
+      const results = normalizeBatchResults(payload, sentEntries413.map((pending) => pending.trackId));
       // An accepted response must match the specific mutation sent in THIS
       // request. A stale/mixed response is not proof of that intent; retaining
       // the outbox is safer than clearing the user's last click.
-      const sentByTrack127 = new Map(batchEntries.map((pending) => [pending.trackId, pending.desiredLiked]));
+      const sentByTrack127 = new Map(sentEntries413.map((pending) => [pending.trackId, pending.desiredLiked]));
       if (results.some((row) =>
         row.status !== 'revision-conflict' &&
         row.status !== 'ineligible' &&
@@ -2111,7 +2187,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
       const acceptedForSignal127: ExploreLikeAcceptedRow127[] = [];
       const canonicalUiAfterPersist127: ExploreLikeSyncEventDetail[] = [];
 
-      for (const pending of batchEntries) {
+      for (const pending of sentEntries413) {
         const result = resultByTrack.get(pending.trackId);
         if (!result) continue;
         const current = latest[pending.trackId];
@@ -2239,7 +2315,7 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
 
       // Settle the exact private operation, after publishing the confirmed
       // channel. Both streams can arrive in either order at the receiver.
-      void settleExploreLikeIntent416(uid, batchEntries.filter(row => !!row.operationId).map(row => ({
+      void settleExploreLikeIntent416(uid, sentEntries413.filter(row => !!row.operationId).map(row => ({
         trackId: row.trackId, operationId: row.operationId!,
         status: resultByTrack.get(row.trackId)?.status === 'revision-conflict' ||
           resultByTrack.get(row.trackId)?.status === 'ineligible' ? 'rejected' as const : 'accepted' as const,
@@ -2266,22 +2342,29 @@ const flushPendingLikesUnlocked416 = async (user: User): Promise<void> => {
       }
     } catch (reason) {
       const latest = readDurableLikeOutbox416(uid);
-      const first = batchEntries[0];
+      const first = sentEntries413[0] ?? batchEntries[0];
       if (!latest) {
         if (first) dispatchLikeSyncError({ uid, trackId: first.trackId, ownerUid: first.ownerUid,
           liked: first.desiredLiked, likeCount: first.optimisticLikeCount, message: likeOutboxReadFailure416 });
         return;
       }
+      // 413: every captured row was removed/replaced before fetch. Nothing was
+      // sent and the CURRENT rows are not ours: do not spend their retry count,
+      // rebase them onto a POST that never happened, or show an error.
+      if (staleAbort413) return;
       const preFetch431 = isPreFetchFailure431(reason);
       for (const pending of batchEntries) {
         const current = latest[pending.trackId];
-        if (current?.updatedAt === pending.updatedAt) {
+        const sentInThisPost413 = sentEntries413.includes(pending);
+        const sameOperation413 = Boolean(current && current.operationId === pending.operationId &&
+          current.updatedAt === pending.updatedAt);
+        if (sameOperation413 && current && (preFetch431 || sentInThisPost413)) {
           current.retryCount = Math.min(8, current.retryCount + 1);
           current.attemptAt416 = Date.now();
           // 424: after fetch() the server may already hold this operation; keep
           // it ambiguous (parked). Only a pre-fetch failure keeps it replayable.
           latest[pending.trackId] = preFetch431 ? current : markExploreLikeFetchStart431(current, Date.now());
-        } else if (current && current.updatedAt > pending.updatedAt) {
+        } else if (sentInThisPost413 && current && current.updatedAt > pending.updatedAt) {
           // The first request MAY have reached the server before the network
           // error. Explicitly retain the last click instead of deleting it as
           // an apparent no-op against the old baseline.
@@ -2331,6 +2414,44 @@ flushPendingLikes = async (user: User): Promise<void> => {
   if (typeof navigator !== 'undefined' && navigator.locks?.request) {
     await navigator.locks.request('soridraw:explore-like-flush:' + user.uid, run);
   } else await run(); // older browsers retain the existing operation-ID fence
+};
+
+// 413: hidden/pagehide first-send of explicit, never-attempted clicks from this
+// document. It reuses the same Web Lock, the same 431 markers and the same
+// /v1/me/likes/batch POST (keepalive) as the normal 30s batch; the 30s timer,
+// the 431 due gate and the ambiguous/replay parking are untouched. Delivery
+// during real browser teardown is best-effort (auth preflight/keepalive limits).
+const exitRunByUid413 = new Set<string>();
+const flushPendingLikesForExit413 = async (user: User): Promise<void> => {
+  const uid = String(user?.uid || '').trim();
+  if (!uid || !explicitClickOps413.get(uid)?.size || exitRunByUid413.has(uid)) return;
+  exitRunByUid413.add(uid);
+  const run = async () => {
+    if (auth.currentUser?.uid !== uid) return;
+    await flushPendingLikesUnlocked416(user, true);
+  };
+  try {
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      await navigator.locks.request('soridraw:explore-like-flush:' + uid, run);
+    } else await run();
+  } finally { exitRunByUid413.delete(uid); }
+};
+let likeExitFirstSendInstalled413 = false;
+const installLikeExitFirstSend413 = () => {
+  if (typeof window === 'undefined' || likeExitFirstSendInstalled413) return;
+  likeExitFirstSendInstalled413 = true;
+  const onExit = () => {
+    const user = auth.currentUser;
+    if (!user?.uid) return;
+    void flushPendingLikesForExit413(user)
+      .catch(error => console.warn('[413] Like exit first-send deferred:', error));
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') onExit();
+    });
+  }
+  window.addEventListener('pagehide', onExit);
 };
 
 // App 120 deliberately ignores historical RTDB Explore-like replay payloads.
@@ -2580,6 +2701,9 @@ export const setExploreTrackLike = async (
     held.delete(normalizedTrackId);
     if (!held.size) failedClickRead416.delete(uid);
   }
+  // 413: this exact click is now durable and explicit in THIS document; only
+  // such a row (never a reloaded/replayed one) may use the hidden/pagehide path.
+  recordExplicitClick413(uid, normalizedTrackId, outbox[normalizedTrackId].operationId!);
   cache.set(normalizedTrackId, liked);
   persistLikedStateCache(uid, cache);
 

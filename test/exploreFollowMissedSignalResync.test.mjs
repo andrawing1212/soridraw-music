@@ -51,6 +51,7 @@ const makeSync = ({ storage = memoryStorage(), resync = () => true, now = NOW } 
       onValue: (_ref, ok) => { calls.handlers.push(ok); return () => {}; },
     },
     '../firebase': { realtimeDb: {} },
+    './exploreFollowChoice685': { mergeFollowRepairProofs466:(a,b)=>[...a,...b], readExploreFollowLocalChoices685:()=>[] },
     './exploreSocialService': {
       resyncExploreFollowCachesAfterMissedSignal: (...args) => {
         calls.resync.push(args);
@@ -181,7 +182,7 @@ const makeSocial = ({ pending = [], snapshotUids = [], ignoreSignal = false } = 
     './exploreFollowOrdering354': {},
     './exploreFollowingPopupConsistency682': {},
     './exploreFollowBatchService380': { readPendingExploreFollowIntents380: () => pending },
-    './exploreFollowChoice685': { shouldIgnoreExploreFollowSignal685: () => ignoreSignal, readExploreFollowLocalChoices685: () => [] },
+    './exploreFollowChoice685': { shouldIgnoreExploreFollowSignal685: () => ignoreSignal, readExploreFollowLocalChoices685: () => [], readFollowRepairProofs466:()=>null, mergeFollowRepairProofs466:(a,b)=>[...a,...b] },
     './exploreSocialSnapshotService': {
       clearExplorePersonalSocialSnapshot: (owner) => removed.push(['snapshot', owner]),
       getExplorePersonalSocialSnapshot: async () => ({ followingUids: snapshotUids, followingComplete: true }),

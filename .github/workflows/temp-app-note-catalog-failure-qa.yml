@@ -1,0 +1,28 @@
+name: Exact Music Note Catalog failure regression
+on:
+  push:
+    branches: [qa/app-note-catalog-failure-20261216]
+    paths: ['.github/workflows/temp-app-note-catalog-failure-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: cfda55f2db576e8a575812ccdb56244a8a31861c
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact product candidate pin
+        run: |
+          test "$(git rev-parse HEAD)" = cfda55f2db576e8a575812ccdb56244a8a31861c
+          test "$(git hash-object src/App.tsx)" = bf09ad20032fbd8cf87da2d04421f1c920590213
+          test "$(git hash-object test/musicNoteCatalogFailureKeepsList.test.mjs)" = eec7b80a6f0d2657b85be170bcc59b87f5f15536
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/musicNoteCatalogFailureKeepsList.test.mjs
+      - run: npm run lint
+      - run: npm run build

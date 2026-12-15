@@ -393,3 +393,30 @@ test('overflowed proof debt fails closed without a new GET',async()=>{
   assert.equal(h.counts().reads,0);assert.ok(h.storage.getItem(debtKey));
   assert.equal(h.storage.getItem(seen),null);
 });
+
+
+test('settled ACK after missed debt detection survives receipt eviction before drain',async()=>{
+  const h=setup();h.mount();h.queue('C',false,false);h.deliver(rowA);
+  h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW);
+  h.social.patchExploreFollowLocalState377(uid,'B',true);
+  for(let i=0;i<49;i++)h.choice.rememberExploreFollowLocalChoice685(uid,'late'+i,false,true,NOW+i+1);
+  assert.equal(h.choice.readExploreFollowLocalChoice685(uid,'B'),null);
+  assert.ok(JSON.parse(h.storage.getItem(debtKey)).proofs.some(row=>row.targetUid==='B'&&row.following));
+  await h.flush('C');await tick();
+  assert.deepEqual(h.results(),[]);assert.ok(h.storage.getItem(debtKey));
+  assert.equal(h.social.readExploreFollowMembership379(uid,'B'),true);
+  assert.equal(h.counts().reads,1);
+});
+
+test('cached complete partial filter prefers newer settled false over retained true',async()=>{
+  const {source,...valid}=overlay466(['A','B']);
+  const h=setup({snapshotData:valid,response:['A']});
+  await h.social.getExploreFollowingUids312(h.user);
+  h.choice.rememberExploreFollowLocalChoice685(uid,'B',true,true,NOW-31_000);
+  h.mount();h.deliver(rowA);await tick();
+  assert.ok(h.storage.getItem(debtKey));
+  h.choice.rememberExploreFollowLocalChoice685(uid,'B',false,true,NOW);
+  h.social.patchExploreFollowLocalState377(uid,'B',false);
+  assert.deepEqual(plain(await h.social.getExploreFollowingUids312(h.user)),['A']);
+  assert.equal(h.counts().reads,1);assert.equal(h.snapshotReads(),1);
+});

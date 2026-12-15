@@ -51,7 +51,7 @@ const makeSync = ({ storage = memoryStorage(), resync = () => true, now = NOW } 
       onValue: (_ref, ok) => { calls.handlers.push(ok); return () => {}; },
     },
     '../firebase': { realtimeDb: {} },
-    './exploreFollowChoice685': { mergeFollowRepairProofs466:(a,b)=>[...a,...b], readExploreFollowLocalChoices685:()=>[] },
+    './exploreFollowChoice685': { mergeFollowRepairProofs466:(a,b)=>[...a,...b], readExploreFollowLocalChoices685:()=>[], readFollowRepairProofs466:()=>null },
     './exploreSocialService': {
       resyncExploreFollowCachesAfterMissedSignal: (...args) => {
         calls.resync.push(args);

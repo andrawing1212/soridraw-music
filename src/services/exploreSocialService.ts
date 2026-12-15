@@ -640,7 +640,10 @@ const loadExploreFollowingBundle = async (user: User): Promise<ExploreFollowCach
     // Existing full cache becomes partial while recovery is unresolved.
     // Keep known pairs and avoid a redundant read just to show the filter.
     const states = { ...cached.states };
-    for (const proof of debtProofs ?? []) states[proof.targetUid] = proof.following;
+    const proofs = mergeFollowRepairProofs466(debtProofs ?? [], readExploreFollowLocalChoices685(user.uid));
+    // An older retained debt must not replace a newer accepted pair receipt.
+    // On unknown/conflicting proof keep the existing cache partial.
+    for (const proof of proofs ?? []) states[proof.targetUid] = proof.following;
     return { complete: false, states };
   }
 

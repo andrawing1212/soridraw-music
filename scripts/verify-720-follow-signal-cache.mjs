@@ -287,7 +287,7 @@ vm.runInNewContext(transpile('src/services/exploreFollowSyncService.ts'),{
   if(name==='../firebase')return {realtimeDb:{}};
   // Missed-signal resync is exercised by test/exploreFollowMissedSignalResync.test.mjs.
   if(name==='./exploreSocialService')return {resyncExploreFollowCachesAfterMissedSignal:()=>false};
-  if(name==='./exploreFollowChoice685')return {mergeFollowRepairProofs466:(a,b)=>[...a,...b],readExploreFollowLocalChoices685:()=>[]};
+  if(name==='./exploreFollowChoice685')return {mergeFollowRepairProofs466:(a,b)=>[...a,...b],readExploreFollowLocalChoices685:()=>[],readFollowRepairProofs466:()=>null};
   throw Error('unexpected follow signal dependency '+name);
  },
  Date,Math,Number,String,Boolean,Promise,Set,Map,

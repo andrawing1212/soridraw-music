@@ -1,7 +1,7 @@
 import { onValue, ref as databaseRef, runTransaction, type Unsubscribe } from 'firebase/database';
 import { realtimeDb } from '../firebase';
 import { resyncExploreFollowCachesAfterMissedSignal } from './exploreSocialService';
-import { mergeFollowRepairProofs466, readExploreFollowLocalChoices685, type FollowRepairProof466 } from './exploreFollowChoice685';
+import { mergeFollowRepairProofs466, readExploreFollowLocalChoices685, readFollowRepairProofs466, type FollowRepairProof466 } from './exploreFollowChoice685';
 
 // SORIDRAW_EXPLORE_FOLLOW_LIVE_SYNC_377_20261007
 // Same-account follow convergence uses one tiny UID-scoped RTDB invalidation.
@@ -62,6 +62,7 @@ const deferredKey377 = (uid: string) => seenKey377(uid) + ':deferred';
 const deferredMemory377 = new Map<string, ExploreDeferredFollowRepair377>();
 const readDeferred377 = (uid: string): ExploreDeferredFollowRepair377 | null | undefined => {
   try {
+    if (readFollowRepairProofs466(uid) === undefined) return undefined;
     const raw = window.localStorage.getItem(deferredKey377(uid));
     const memory = deferredMemory377.get(uid);
     if (raw === null) return memory ?? null;

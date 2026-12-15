@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import {
@@ -81,3 +82,27 @@ test('unknown source and already patched function fail closed', () => {
   assert.throws(() => patchArchivedSchedulerAck069(archivedFunction069), /SOURCE_BLOB_HOLD/);
   assert.throws(() => patchSchedulerAckFunction069(patched.source), /RETURN_SHAPE_HOLD/);
 });
+
+
+// If executed from a complete repository checkout, apply the *pinned source*
+// function to the actual two archived entries, not just to the fixture string.
+// This is deliberately offline and does not execute or deploy a Worker.
+for (const [label, relative, sha] of [
+  ['preserved971', '../../preview-971b666f078a/cloudflare/explore-worker/canonical/preview-entry.js', '23b38dc0222ba3d6433e40d64450e90576f98127'],
+  ['legacyCanonical', '../../../../cloudflare/explore-worker/canonical/preview-entry.js', 'ca1c975bd13aa22f245fc67009527e1c230873c1'],
+]) {
+  const url = new URL(relative, import.meta.url);
+  test('full archived source pin and single-function patch: ' + label,
+    { skip: !existsSync(url) && 'requires the complete GitHub repository checkout' }, () => {
+    const original = readFileSync(url, 'utf8');
+    const candidate = patchArchivedSchedulerAck069(original);
+    const patch = patchSchedulerAckFunction069(original);
+    assert.equal(candidate.sourceBlobSha, sha);
+    assert.equal(candidate.bytes.toString('utf8'), patch.source);
+    assert.equal(patch.source.replace(patch.after, patch.before), original);
+    assert.equal(candidate.active466Verified, false);
+    assert.equal(candidate.deployable, false);
+    assert.match(patch.after, /LIKE_BATCH_SCHEDULER_ACK_UNCONFIRMED_069/);
+    assert.throws(() => patchArchivedSchedulerAck069(candidate.bytes), /SOURCE_BLOB_HOLD/);
+  });
+}

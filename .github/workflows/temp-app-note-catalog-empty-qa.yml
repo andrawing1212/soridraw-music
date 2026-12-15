@@ -1,0 +1,28 @@
+name: Exact Music Note empty Catalog regression
+on:
+  push:
+    branches: [qa/app-note-catalog-empty-20261216]
+    paths: ['.github/workflows/temp-app-note-catalog-empty-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d53899f4287ecebd785710f93a4e8216c6e84cc1
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact product candidate pin
+        run: |
+          test "$(git rev-parse HEAD)" = d53899f4287ecebd785710f93a4e8216c6e84cc1
+          test "$(git hash-object src/App.tsx)" = c8dcdcef3af550f3d0d4a0e2c8a9c597a1c30535
+          test "$(git hash-object test/musicNoteCatalogFailureKeepsList.test.mjs)" = bb7660578f75736398c152207547a718aded21a2
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/musicNoteCatalogFailureKeepsList.test.mjs
+      - run: npm run lint
+      - run: npm run build

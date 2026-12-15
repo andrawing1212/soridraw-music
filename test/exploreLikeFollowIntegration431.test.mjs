@@ -943,3 +943,30 @@ test('같은 곡 두 번째 클릭의 쓰기가 실패해도 이미 저장된 �
   assert.equal(world.server.state.get(`${UID}|trackA`).liked, true);
   assert.deepEqual(readOutbox(world), {});
 });
+
+test('이전 행이 없는 곡의 쓰기 실패 뒤 저장소가 복구되면 다음 클릭은 거절되지 않고 30초 뒤 전송된다(보류 해제)', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  const realSet = world.storage.setItem;
+  world.storage.setItem = (k, v) => { if (isOutboxKey(k)) throw new Error('QuotaExceededError'); realSet(k, v); };
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  await world.advance(1);
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 1);
+  assert.equal(world.server.state.get(`${UID}|trackA`).liked, true);
+});
+
+test('다른 탭 stale 쓰기가 같은 곡의 이전 행(R1)으로 되돌려도 R1 은 보류되지 않고 전송된다', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await tab.like.setExploreTrackLike(tab.user, 'trackA', true, 5);
+  const staleRaw = world.storage.rows.get(outboxKey(world)); // R1 만 있는 봉투
+  await world.advance(1);
+  const realSet = world.storage.setItem; let once = 0;
+  world.storage.setItem = (k, v) => { realSet(k, v); if (isOutboxKey(k) && !once) { once += 1; realSet(k, staleRaw); } };
+  await assert.rejects(() => tab.like.setExploreTrackLike(tab.user, 'trackA', false, 5), /좋아요 대기 데이터/);
+  world.storage.setItem = realSet;
+  await world.advance(31_000);
+  assert.equal(world.server.calls.length, 1);
+  assert.equal(world.server.state.get(`${UID}|trackA`).liked, true, '첫 클릭(좋아요)이 전송된다');
+});

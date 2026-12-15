@@ -40,25 +40,30 @@ const invoke = async (payload, status = 200, invalidJson = false) => {
 };
 
 test('confirmed-shaped 200 accepts one scheduling call and preserves request payload', async () => {
-  const { result, calls } = await invoke({ ok: true, scheduledAt: 1200, newlyScheduled: true, settled: false });
+  const { result, calls } = await invoke({ ok: true, scheduledAt: 1200, newlyScheduled: true, activeRecovery194: true, settled: false });
   assert.equal(result.newlyScheduled, true);
   assert.equal(result.settled, false);
   assert.equal(calls.length, 1);
   assert.deepEqual(JSON.parse(calls[0].options.body), { expectedBatchId418:'l069_exact_fixture', expectedTrackIds448:['songA'] });
 });
 test('joined DO window is a schedule receipt, not a settlement claim', async () => {
-  const { result } = await invoke({ ok: true, scheduledAt: 1200, newlyScheduled: false });
+  const { result } = await invoke({ ok: true, scheduledAt: 1200, newlyScheduled: false, activeRecovery194: true });
   assert.equal(result.newlyScheduled, false);
   assert.equal(result.settled, undefined);
 });
 test('200 with ok:false is not evidence of a scheduled queue', async () => {
-  await assert.rejects(invoke({ ok: false, scheduledAt: 1200, newlyScheduled: true }), /ACK_UNCONFIRMED_069/);
+  await assert.rejects(invoke({ ok: false, scheduledAt: 1200, newlyScheduled: true, activeRecovery194: true }), /ACK_UNCONFIRMED_069/);
 });
 test('200 without scheduledAt is not evidence of a scheduled queue', async () => {
-  await assert.rejects(invoke({ ok: true, newlyScheduled: true }), /ACK_UNCONFIRMED_069/);
+  await assert.rejects(invoke({ ok: true, newlyScheduled: true, activeRecovery194: true }), /ACK_UNCONFIRMED_069/);
 });
 test('200 with malformed newlyScheduled is not evidence of schedule', async () => {
-  await assert.rejects(invoke({ ok: true, scheduledAt: 1200, newlyScheduled: 'true' }), /ACK_UNCONFIRMED_069/);
+  await assert.rejects(invoke({ ok: true, scheduledAt: 1200, newlyScheduled: 'true', activeRecovery194: true }), /ACK_UNCONFIRMED_069/);
+});
+test('200 missing or false activeRecovery194 is not a confirmed scheduled queue', async () => {
+  await assert.rejects(invoke({ ok: true, scheduledAt: 1200, newlyScheduled: true }), /ACK_UNCONFIRMED_069/);
+  await assert.rejects(invoke({ ok: true, scheduledAt: 1200, newlyScheduled: false, activeRecovery194: false }), /ACK_UNCONFIRMED_069/);
+  assert.equal(confirmedSchedulerAck069({ ok: true, scheduledAt: 1, newlyScheduled: true, activeRecovery194: false }), false);
 });
 test('malformed 200 JSON no longer silently becomes an accepted empty ACK', async () => {
   await assert.rejects(invoke(undefined, 200, true), /ACK_UNCONFIRMED_069/);
@@ -67,9 +72,9 @@ test('scheduler 503 remains an error and does not imply queue was never written'
   await assert.rejects(invoke({ queued: true }, 503), /rejected: 503/);
 });
 test('malformed and legacy ack object rejected by the pure predicate', () => {
-  assert.equal(confirmedSchedulerAck069({ok:true,scheduledAt:1,newlyScheduled:false}), true);
-  for (const bad of [null, [], {}, { ok:true, scheduledAt:1 }, { ok:true, scheduledAt:0, newlyScheduled:true },
-    {ok:true, scheduledAt:'1234', newlyScheduled:true}, {ok:true, scheduledAt:1, newlyScheduled:1}]) {
+  assert.equal(confirmedSchedulerAck069({ok:true,scheduledAt:1,newlyScheduled:false,activeRecovery194:true}), true);
+  for (const bad of [null, [], {}, { ok:true, scheduledAt:1, activeRecovery194:true }, { ok:true, scheduledAt:0, newlyScheduled:true, activeRecovery194:true },
+    {ok:true, scheduledAt:'1234', newlyScheduled:true, activeRecovery194:true}, {ok:true, scheduledAt:1, newlyScheduled:1, activeRecovery194:true}]) {
     assert.equal(confirmedSchedulerAck069(bad), false);
   }
 });

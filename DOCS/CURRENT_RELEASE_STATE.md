@@ -1,3 +1,11 @@
+## CURRENT — APP430 다음 곡 설정 다른 탭 백업 보호 Hosting 배포 완료 (2026-12-15 KST)
+
+- 정식앱 **430**: GPT LEAD #1918 exact `fc878afecfb68aea4cd3986b824d95818fceef56` → Claude 비구현 독립 COMMENT PASS [review6352896909](https://github.com/andrawing1212/soridraw-music/pull/1918#pullrequestreview-6352896909), 통합 트리 15/15 + TypeScript/Vite PASS, 기존 exact QA #49518509339 5/5 재사용. main merge `cc966da4cec849f8ea4059f158723cb639ef84fd`. 오래된 소비의 session/local backup 삭제는 적용값과 일치할 때만 허용, 최신 타 탭 설정 보존. localStorage getItem/removeItem 비원자 CAS의 극단 경합 한계 및 미소비 백업 fallback 유지.
+- APP430 version-only #1929 main `cef48e28ce84a9a28b7e3ac1bdef4718eac8867f`, Hosting-only trigger #1930 main `06984c94205f939196abd919942917fc70554154`. [실제 Actions #49562449964](https://github.com/andrawing1212/soridraw-music/actions/runs/49562449964) build152605586155/deploy152606479557 **SUCCESS**, Firebase Hosting 68 files release complete 2026-12-15 **23:26:28.779 KST**. 양 정식 호스트 app-version/index/전체 dist GET/cmp PASS, artifact16891791048 ZIP SHA256 `c9cb86c1e9f051329664c286ec7cfe93f7daa0f3b81534c76a49c104db508784` upload/download 일치, tar SHA256 `72ae2245ddbf70cd9c33694d9c2c5987e167cbbb255c2fe67f4a35531037616a`, APP429 rollback `sites/soridraw/versions/e1303de0c2f26880` 보존. 재배포/rollback 없음.
+- 실제 로그인 다중 탭/실기기 동작 별도 미검증. APP428 종료 first-send best-effort 및 활성 Worker466 069→DO→D1 canonical/DELETE RETURNING→R2, 물리 W1~W2·30초·2분 P0 미검증 유지. #1921 archive OFF, NOTE103 OFF/HOLD. 서버/Rules/IAM/TEST/공유 데이터 변경 0. Node20/punycode deprecation 경고 비차단. #1931 보고 지침 문서 변경은 별도이며 앱 재배포 대상 아님.
+
+---
+
 ## CURRENT — APP429 라이브러리 '다음 곡에 적용' 최신 클릭 우선 Hosting 배포 완료 (2026-12-15 KST)
 
 - 정식앱 **429**: GPT APP #1925 exact `47087c44ea8dbd0875905ba8d8027d5d54d628ee` 라이브러리 응답 역전·700ms 지연 이동 차단 → GPT LEAD 비구현 SOURCE review #6352249339 COMMENT PASS(공식 APPROVED 아님), exact [Actions #49553736454](https://github.com/andrawing1212/soridraw-music/actions/runs/49553736454) **10/10 + TypeScript/Vite PASS** → 제품 main `d3c53ad0ded247053476917c0c2895fa1c7c248d`. 동일 Library 인스턴스 내 명시적 클릭의 순서·로그인 계정·unmount 무효화; 원본 read/retry/공유 no-read/700ms UX 유지, 새 서버 읽기·쓰기 및 비용 변경 없음.

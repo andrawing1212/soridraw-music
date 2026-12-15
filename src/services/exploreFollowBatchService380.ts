@@ -178,6 +178,33 @@ export const readPendingExploreFollowIntents380 = (
     .sort((a, b) => Number(a.updatedAt || 0) - Number(b.updatedAt || 0));
 };
 
+// Existing batch completion boundary: only a genuinely empty in-memory AND
+// persisted queue can permit a missed-follow repair. A storage read failure is
+// not proof of emptiness. No timer, remote listener or mutation is added.
+export const isExploreFollowQueueDrained380 = (viewerUid: string): boolean => {
+  const uid = String(viewerUid || '').trim();
+  if (!uid || typeof localStorage === 'undefined') return false;
+  for (const entry of pending380.values()) if (entry.viewerUid === uid) return false;
+  try {
+    const raw = localStorage.getItem(storageKey380(uid));
+    if (raw === null) return true;
+    const rows = JSON.parse(raw);
+    return !!rows && typeof rows === 'object' && !Array.isArray(rows) &&
+      Object.keys(rows).length === 0;
+  } catch { return false; }
+};
+
+const queueDrainCallbacks380 = new Map<string, () => void>();
+export const registerExploreFollowQueueDrain380 = (uid: string, callback: () => void): (() => void) => {
+  queueDrainCallbacks380.set(uid, callback);
+  return () => { if (queueDrainCallbacks380.get(uid) === callback) queueDrainCallbacks380.delete(uid); };
+};
+const notifyExploreFollowQueueDrain380 = (uid: string) => {
+  if (!isExploreFollowQueueDrained380(uid)) return;
+  try { queueDrainCallbacks380.get(uid)?.(); }
+  catch (error) { console.warn('[380] deferred follow repair unavailable', error); }
+};
+
 const safeCount380 = (value: unknown) => {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
@@ -254,6 +281,7 @@ export const flushExploreFollowPair380 = async (
     pending380.delete(key);
     removeStored380(entry.viewerUid, entry.targetUid);
     entry.onBusy?.(false);
+    notifyExploreFollowQueueDrain380(entry.viewerUid);
     return;
   }
 
@@ -325,6 +353,7 @@ export const flushExploreFollowPair380 = async (
 
     pending380.delete(key);
     removeStored380(entry.viewerUid, entry.targetUid);
+    notifyExploreFollowQueueDrain380(entry.viewerUid);
   } catch (error) {
     // A browser exit cannot prove that the server did NOT commit. Do not
     // rollback or discard the saved intent on a missing/failed keepalive ACK.
@@ -342,6 +371,7 @@ export const flushExploreFollowPair380 = async (
         removeStored380(current.viewerUid, current.targetUid);
         current.inflight = false;
         current.onBusy?.(false);
+        notifyExploreFollowQueueDrain380(current.viewerUid);
         return;
       }
       // An immediately requested follow rejected by server cooldown must not

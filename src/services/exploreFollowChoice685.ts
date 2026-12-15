@@ -25,6 +25,85 @@ export const readExploreFollowLocalChoice685=(
   }catch{return null;}
 };
 
+// Reuse the existing bounded, UID-scoped receipt storage; never refresh its age.
+export const readExploreFollowLocalChoices685=(viewerUid:string):LocalChoice685[]|null=>{
+  const viewer=safeUid685(viewerUid);
+  if(!viewer||typeof localStorage==='undefined')return null;
+  try{
+    const rows=JSON.parse(localStorage.getItem(storage685(viewer))||'{}');
+    if(!rows||typeof rows!=='object'||Array.isArray(rows))return null;
+    const now=Date.now();
+    const result:LocalChoice685[]=[];
+    for(const [target,value] of Object.entries(rows)){
+      const row=value as LocalChoice685;
+      if(!row||row.targetUid!==target||typeof row.following!=='boolean'||
+        !Number.isSafeInteger(row.at)||row.at<=0||row.at>now+60_000||
+        typeof row.settled!=='boolean')return null;
+      if(row.settled&&now-row.at<=RETAIN_MS685)result.push(row);
+    }
+    return result;
+  }catch{return null;}
+};
+
+// Only unresolved missed-interval debt keeps these bounded membership proofs.
+export type FollowRepairProof466 = Pick<LocalChoice685,'targetUid'|'following'|'at'>;
+export const mergeFollowRepairProofs466 = (left: unknown, right: unknown): FollowRepairProof466[] | null => {
+  if (!Array.isArray(left) || !Array.isArray(right)) return null;
+  const rows = new Map<string, FollowRepairProof466>();
+  for (const row of [...left, ...right]) {
+    if (!row || typeof row.targetUid !== 'string' || !row.targetUid.trim() ||
+        typeof row.following !== 'boolean' || !Number.isSafeInteger(row.at) || row.at <= 0) return null;
+    const previous = rows.get(row.targetUid);
+    if (previous && previous.at === row.at && previous.following !== row.following) return null;
+    if (!previous || row.at > previous.at) rows.set(row.targetUid, {
+      targetUid: row.targetUid, following: row.following, at: row.at,
+    });
+    if (rows.size > 96) return null; // fail closed; never evict unresolved proof
+  }
+  return [...rows.values()];
+};
+// A failed local debt write must not certify recovery in this runtime.
+const failedRepairProofWrites466 = new Set<string>();
+const followRepairDebtKey466 = (viewerUid: string) => 'soridraw:explore:follow-signal-seen:377:' + viewerUid + ':deferred';
+const retainSettledRepairProof466 = (viewerUid: string, choice: LocalChoice685): void => {
+  let debt: any;
+  try {
+    const key = followRepairDebtKey466(viewerUid);
+    const raw = localStorage.getItem(key);
+    if (raw === null) return; // ordinary receipts do not create debt
+    debt = JSON.parse(raw);
+    if (!Number.isSafeInteger(debt?.version) || debt.version <= 0) throw Error('invalid repair debt');
+    if (debt.proofOverflow === true) return;
+    const proofs = mergeFollowRepairProofs466(debt.proofs ?? [], [choice]);
+    const next = JSON.stringify({ ...debt, ...(proofs ? { proofs } : { proofOverflow: true }) });
+    if (next !== raw) {
+      localStorage.setItem(key, next);
+      if (localStorage.getItem(key) !== next) throw Error('repair proof write not confirmed');
+    }
+  } catch {
+    failedRepairProofWrites466.add(viewerUid);
+    // Preserve the existing debt, marking it unsafe if storage still permits.
+    try {
+      if (Number.isSafeInteger(debt?.version) && debt.version > 0) {
+        const key = followRepairDebtKey466(viewerUid);
+        const latest = JSON.parse(localStorage.getItem(key) || 'null');
+        if (latest?.version === debt.version) localStorage.setItem(key, JSON.stringify({ ...latest, proofOverflow: true }));
+      }
+    } catch { /* storage unavailable; in-memory hold remains */ }
+  }
+};
+// null = no debt; undefined = unreadable, malformed or overflowed debt.
+export const readFollowRepairProofs466 = (viewerUid: string): FollowRepairProof466[] | null | undefined => {
+  if (failedRepairProofWrites466.has(viewerUid)) return undefined;
+  try {
+    const raw = window.localStorage.getItem(followRepairDebtKey466(viewerUid));
+    if (raw === null) return null;
+    const debt = JSON.parse(raw);
+    if (!Number.isSafeInteger(debt?.version) || debt.version <= 0 || debt.proofOverflow === true) return undefined;
+    return mergeFollowRepairProofs466(debt.proofs ?? [], []) ?? undefined;
+  } catch { return undefined; }
+};
+
 export const rememberExploreFollowLocalChoice685=(
   viewerUid:string,targetUid:string,following:boolean,settled=false,
   now=Date.now(),targetFollowerCount?:number|null,
@@ -74,6 +153,9 @@ export const rememberExploreFollowLocalChoice685=(
       ...(remoteReceipt377?{remoteSignalVersion377:remoteReceipt377.version,
         remoteSignalAt377:remoteReceipt377.at}:{}),
       ...(settled&&count!==undefined?{targetFollowerCount:count}:{})};
+    // Capture an accepted settlement before the display receipt can expire or be evicted.
+    // Pending choices, rejected remote signals and exact replays never enter this path.
+    if (settled) retainSettledRepairProof466(viewer, rows[target]);
     // Bounded local-only retention; never touch the user’s other caches.
     const recent=Object.entries(rows).sort((a,b)=>b[1].at-a[1].at).slice(0,48);
     localStorage.setItem(storage685(viewer),JSON.stringify(Object.fromEntries(recent)));

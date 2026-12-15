@@ -210,7 +210,7 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [], settledP
     // follow 쪽 외부 의존: 네트워크 계층만 스텁, 캐시는 실제 모듈(공유 localStorage)
     './exploreFollowOrdering354': {}, './exploreFollowingPopupConsistency682': {},
     './exploreFollowBatchService380': { readPendingExploreFollowIntents380: () => pendingFollow },
-    './exploreFollowChoice685': { shouldIgnoreExploreFollowSignal685: () => false },
+    './exploreFollowChoice685': { shouldIgnoreExploreFollowSignal685: () => false, readExploreFollowLocalChoices685: () => [], readFollowRepairProofs466:()=>null, mergeFollowRepairProofs466:(a,b)=>[...a,...b] },
   };
   const real = ['/src/lib/soridrawPersistentCache.ts', '/src/services/exploreEnvironmentParityPolicy.ts',
     '/src/services/exploreLikeReplayPolicy431.ts', '/src/services/exploreSocialService.ts',

@@ -1,75 +1,31 @@
-name: Validate 076 publication hotfix
-
+name: Verify durable like click integration
 on:
   push:
-    branches:
-      - work/publication-state-cost-fix-076
-    paths:
-      - 'src/services/explorePublicationService.ts'
-      - 'cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs'
-      - 'cloudflare/explore-worker/release-patches.json'
-      - '.github/workflows/validate-076-publication-hotfix.yml'
-  workflow_dispatch:
-
+    branches: [qa/like-durable-click-integration-20261215]
+    paths: ['.github/workflows/validate-076-publication-hotfix.yml']
 permissions:
   contents: read
-
 jobs:
-  validate:
+  verify:
+    if: github.ref == 'refs/heads/qa/like-durable-click-integration-20261215' && github.event_name == 'push' && github.run_attempt == 1
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2a200064c6410a88da1c2b05bb070d29d66febc7
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Install
-        run: npm ci --no-audit --no-fund
-      - name: TypeScript
-        run: npx tsc --noEmit
-      - name: Build
-        run: npm run build
-      - name: Apply 043 to current deployed canonical Worker source
-        shell: bash
+      - name: Exact candidate
         run: |
           set -euo pipefail
-          rm -rf .tmp-worker
-          mkdir -p .tmp-worker
-          cp cloudflare/explore-worker/canonical/preview-worker.js .tmp-worker/worker.js
-          SORIDRAW_REMOTE_WORKER_DIR="$PWD/.tmp-worker" node cloudflare/explore-worker/patches/043-publication-targeted-r2-hotpath.mjs
-          node --check .tmp-worker/worker.js
-      - name: Verify publication hotpath contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const fs = require('fs');
-          const client = fs.readFileSync('src/services/explorePublicationService.ts', 'utf8');
-          const worker = fs.readFileSync('.tmp-worker/worker.js', 'utf8');
-          const release = JSON.parse(fs.readFileSync('cloudflare/explore-worker/release-patches.json', 'utf8'));
-          const mustClient = [
-            'SORIDRAW_PUBLICATION_STATE_SESSION_VALIDATION_076_20260913',
-            'const PUBLICATION_CACHE_SCHEMA_VERSION = 2',
-            'publicationServerValidatedUids',
-            "requestExplore(user, '/v1/me/music-note-publications-bundle')",
-          ];
-          for (const token of mustClient) if (!client.includes(token)) throw new Error(`client contract missing: ${token}`);
-          const mustWorker = [
-            'SORIDRAW_PUBLICATION_TARGETED_R2_HOTPATH_043_20260913',
-            'syncExploreFeedR2Publication043(env, feedItem)',
-            'syncExploreFeedR2Private043(env, row.id)',
-            'syncExploreFeedR2OptionPatch043(env, row.id',
-            'patchExploreProfileR2Publication043(env, authContext.uid',
-          ];
-          for (const token of mustWorker) if (!worker.includes(token)) throw new Error(`worker contract missing: ${token}`);
-          for (const token of [
-            'await syncExploreFeedR2Publication012(env, feedItem);',
-            'syncExploreFeedR2Private017(env, row.id),',
-            'syncExploreFeedR2OptionPatch017(env, row.id, {',
-          ]) {
-            const start = worker.indexOf('async function handleMusicNote');
-            if (start >= 0 && worker.slice(start).includes(token)) throw new Error(`legacy publication helper still active: ${token}`);
-          }
-          if (release.patches.at(-1) !== '043-publication-targeted-r2-hotpath.mjs') throw new Error('043 is not last release patch');
-          console.log('076 publication hotfix contracts PASS');
-          NODE
+          test "$(git rev-parse HEAD)" = "2a200064c6410a88da1c2b05bb070d29d66febc7"
+          test "$(git hash-object src/services/exploreLikeService.ts)" = ae4792d99722b64ed3190a8e2895b935881eba82
+          test "$(git hash-object test/exploreLikeFollowIntegration431.test.mjs)" = 537155983160cb531701ca172774826ce1ba4d7c
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/exploreLikeFollowIntegration431.test.mjs
+      - run: npm run lint
+      - run: npm run build

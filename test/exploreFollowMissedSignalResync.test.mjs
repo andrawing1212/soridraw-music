@@ -181,7 +181,7 @@ const makeSocial = ({ pending = [], snapshotUids = [], ignoreSignal = false } = 
     './exploreFollowOrdering354': {},
     './exploreFollowingPopupConsistency682': {},
     './exploreFollowBatchService380': { readPendingExploreFollowIntents380: () => pending },
-    './exploreFollowChoice685': { shouldIgnoreExploreFollowSignal685: () => ignoreSignal },
+    './exploreFollowChoice685': { shouldIgnoreExploreFollowSignal685: () => ignoreSignal, readExploreFollowLocalChoices685: () => [] },
     './exploreSocialSnapshotService': {
       clearExplorePersonalSocialSnapshot: (owner) => removed.push(['snapshot', owner]),
       getExplorePersonalSocialSnapshot: async () => ({ followingUids: snapshotUids, followingComplete: true }),

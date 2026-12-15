@@ -33,9 +33,13 @@ const safeWrite = (target: StorageTarget, key: string, value: string): boolean =
   }
 };
 
-const safeRemove = (target: StorageTarget, key: string): void => {
+const safeRemoveIfMatching = (target: StorageTarget, key: string, applied: string): void => {
   try {
-    safeStorage(target)?.removeItem(key);
+    const storage = safeStorage(target);
+    // A different tab or a later click may replace the stored recipe before
+    // this older consumer finishes. Never remove a different pending recipe.
+    // Web Storage has no atomic compare-and-remove across tabs.
+    if (storage?.getItem(key) === applied) storage.removeItem(key);
   } catch {
     // Storage can be blocked or full. The SPA in-memory handoff is independent.
   }
@@ -62,8 +66,8 @@ export const clearNextSongKeywords = (applied: string): void => {
   if (inMemoryPendingKeywords !== null && inMemoryPendingKeywords !== applied) return;
   inMemoryPendingKeywords = null;
   // These are the two legacy handoff-only keys; never clear any other storage.
-  safeRemove('sessionStorage', 'pendingAppliedKeywords');
-  safeRemove('localStorage', 'pendingAppliedKeywordsBackup');
+  safeRemoveIfMatching('sessionStorage', 'pendingAppliedKeywords', applied);
+  safeRemoveIfMatching('localStorage', 'pendingAppliedKeywordsBackup', applied);
 };
 
 // Preserve the current Result when the existing Studio Builder is already

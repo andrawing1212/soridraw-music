@@ -1,0 +1,28 @@
+name: Exact legacy playlist recipe menu QA
+on:
+  push:
+    branches: [qa/app-library-legacy-playlist-20261215]
+    paths: ['.github/workflows/temp-app-library-legacy-playlist-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 04e83d15a22a4228a86a140659f30a51e36be381
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact product candidate pin
+        run: |
+          test "$(git rev-parse HEAD)" = 04e83d15a22a4228a86a140659f30a51e36be381
+          test "$(git hash-object src/pages/SunoLibraryPage.tsx)" = 35d807d2f3f8a51e1f47b7674241ab5c4312ffad
+          test "$(git hash-object test/libraryNextSongStaleClick.test.mjs)" = 7809f904d81a82ec91df8a83cd5bda4f9d2197af
+      - run: npm ci --no-audit --no-fund
+      - run: node --test --test-name-pattern='legacy own playlist|missing recipe keeps rejection|existing recipe and unavailable' test/libraryNextSongStaleClick.test.mjs
+      - run: npm run lint
+      - run: npm run build

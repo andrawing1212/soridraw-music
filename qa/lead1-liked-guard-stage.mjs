@@ -55,8 +55,8 @@ const recoveryPins=Object.freeze([
 ]);
 // Deliberately unfilled. The prior inactive stage approval is exhausted.
 // A distinct exact activation approval must include the bodyless PREVIEW private GET and same-target owned restore.
-const ACTIVATION_APPROVAL=null;
-const PROBE_APPROVAL=null;
+const ACTIVATION_APPROVAL='director-7727336982-activation-only';
+const PROBE_APPROVAL='director-7727336982-preview-private-get-only';
 function assertApproval(){
  assert(ACTIVATION_APPROVAL!==null&&process.env.SORIDRAW_466_ACTIVATION_APPROVED===ACTIVATION_APPROVAL,'NEW_466_ACTIVATION_APPROVAL_HOLD');
  assert(PROBE_APPROVAL!==null&&process.env.SORIDRAW_466_PREVIEW_PROBE_APPROVED===PROBE_APPROVAL,'NEW_466_PREVIEW_PROBE_APPROVAL_HOLD');

@@ -125,11 +125,12 @@ assert.match(svc, /classifyExploreLikeSend431\(row, Date\.now\(\)\)/);
 assert.match(svc, /sendClass === 'fresh' \|\| \(sendClass === 'replay' && !inflightByUid\.has\(uid\)\)/);
 // APP424: pre-fetch vs post-fetch boundary
 assert.match(svc, /const markPreFetchFailure431 = /);
-assert.match(svc, /authHeaders = await buildAuthHeaders\(user\);\n\s+\/\/ Runs synchronously right before fetch\(\); a throw here means fetch was NOT called\.\n\s+beforeFetch\?\.\(\);\n\s+\} catch \(error\) \{ throw markPreFetchFailure431\(error\); \}/);
-assert.match(svc, /markExploreLikeFetchStart431\(current, startedAt\)/);
+assert.match(svc, /authHeaders = await buildAuthHeaders\(user\);\n\s+\/\/ Runs synchronously right before fetch\(\); a throw here means fetch was NOT called\.\n(?:\s+\/\/[^\n]*\n)*\s+const rebuilt = beforeFetch\?\.\(\);\n\s+if \(typeof rebuilt === 'string'\) finalBody = rebuilt;\n\s+\} catch \(error\) \{ throw markPreFetchFailure431\(error\); \}/);
+assert.match(svc, /markExploreLikeFetchStart431\(rows\[sent\.trackId\], startedAt\)/);
 assert.match(svc, /const preFetch431 = isPreFetchFailure431\(reason\);/);
 assert.match(svc, /preFetch431 \? current : markExploreLikeFetchStart431\(current, Date\.now\(\)\)/);
-assert.match(svc, /current\.sendPhase431 !== 'ambiguous'\n?/);
+assert.match(svc, /current\.canonicalInFlight416 === true && current\.sendPhase431 === 'prefetch'/);
+assert.match(svc, /if \(!ownsExploreLikeMarkedFetch413\(owned, verified\)\)/);
 // the ambiguous marker must be persisted BEFORE the fetch call, i.e. inside beforeFetch (after auth, before fetch)
 const reqSrc424 = svc.slice(svc.indexOf('const requestExploreLike = async'), svc.indexOf('const normalizeBatchResults'));
 assert.ok(reqSrc424.indexOf('beforeFetch?.()') > 0 && reqSrc424.indexOf('beforeFetch?.()') < reqSrc424.indexOf('await fetch('), 'marker hook precedes fetch');
@@ -178,7 +179,7 @@ assert.match(svc, /window\.addEventListener\('online', \(\) => \{\n\s+const user
 assert.match(svc, /navigator\.locks\.request\('soridraw:explore-like-flush:' \+ user\.uid, rearm\)/);
 assert.match(svc, /rearmExploreLikeAfterReconnect431\(row, Date\.now\(\)\)/);
 // restart on any page: sign-in re-arms the existing local timer (no remote read)
-assert.match(svc, /if \(user\) \{\n\s+installLikeOutboxRecovery431\(\);\n\s+schedulePendingFlush\(user\);/);
+assert.match(svc, /if \(user\) \{\n\s+installLikeOutboxRecovery431\(\);\n\s+installLikeExitFirstSend413\(\);\n\s+schedulePendingFlush\(user\);/);
 assert.match(svc, /rearmed431: true as const/);
 // cross-tab: single sender still serialized by the existing Web Lock + durable re-read
 assert.match(svc, /navigator\.locks\.request\('soridraw:explore-like-flush:' \+ user\.uid, run\)/);

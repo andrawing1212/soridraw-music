@@ -156,7 +156,7 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [], settledP
     const path = String(url).replace('https://api.test', '');
     if (path === '/v1/me/likes/batch') {
       // fetch 호출 = 요청이 클라이언트를 떠났을 수 있음. 서버 도착 여부와 무관하게 기록한다.
-      world.posts.push({ at: world.now, uid, mutations: JSON.parse(init.body).mutations.map((m) => ({ ...m })) });
+      world.posts.push({ at: world.now, uid, keepalive: init.keepalive === true, mutations: JSON.parse(init.body).mutations.map((m) => ({ ...m })) });
       if (world.server.hold) { await world.server.hold; if (tab.dead) return new Promise(() => {}); }
       if (world.server.httpErrorNext > 0) {
         world.server.httpErrorNext -= 1;
@@ -180,7 +180,13 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [], settledP
     throw new Error(`unexpected fetch in integration test: ${path}`);
   };
   const handlers = new Map();
-  const globals = { window, navigator, fetch, crypto: window.crypto, Date: FakeDate, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } } };
+  const document = {
+    visibilityState: 'visible',
+    addEventListener: (type, fn) => { const l = tab.listeners.get(type) || []; l.push(fn); tab.listeners.set(type, l); },
+  };
+  tab.hide = async () => { document.visibilityState = 'hidden'; tab.fire('visibilitychange'); await settle(); };
+  tab.pagehide = async () => { tab.fire('pagehide'); await settle(); };
+  const globals = { window, document, navigator, fetch, crypto: window.crypto, Date: FakeDate, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } } };
   const stubs = {
     './exploreCreatorProfileCache': { rememberExploreViewerGenres() {} },
     '../config/exploreEnvironment': { EXPLORE_API_BASE: 'https://api.test', COMMON_PUBLIC_LIKE_WINDOW_ACTIVE_448: true },
@@ -213,7 +219,7 @@ const makeTab = (world, { uid = UID, signIn = true, pendingFollow = [], settledP
     './exploreFollowChoice685': { shouldIgnoreExploreFollowSignal685: () => false, readExploreFollowLocalChoices685: () => [], readFollowRepairProofs466:()=>null, mergeFollowRepairProofs466:(a,b)=>[...a,...b] },
   };
   const real = ['/src/lib/soridrawPersistentCache.ts', '/src/services/exploreEnvironmentParityPolicy.ts',
-    '/src/services/exploreLikeReplayPolicy431.ts', '/src/services/exploreSocialService.ts',
+    '/src/services/exploreLikeReplayPolicy431.ts', '/src/services/exploreLikeExitFirstSend413.ts', '/src/services/exploreSocialService.ts',
     '/src/services/exploreFollowSyncService.ts'];
   let load;
   const persistentCache = () => load('src/lib/soridrawPersistentCache.ts');
@@ -1005,4 +1011,158 @@ test('교차 탭의 더 새로운 반대 클릭이 저장 직후 나타나면 �
   assert.equal(world.posts[0].mutations.find(x => x.trackId === 'trackA')?.operationId, successor.operationId);
   assert.equal(world.server.state.get(`${UID}|trackA`).liked, false);
   assert.equal(world.server.state.get(`${UID}|trackY`).liked, true);
+});
+
+// ===== 8. Stage413: hidden/pagehide 종료 first-send + 낡은 captured POST 차단 =====
+const mutateOutbox = (world, fn) => {
+  const k = outboxKey(world); const env = JSON.parse(world.storage.rows.get(k));
+  fn(env.data); world.storage.rows.set(k, JSON.stringify(env));
+};
+const postedOps = (world) => world.posts.flatMap((p) => p.mutations.map((m) => m.operationId));
+const click2 = async (tab, ids = ['trackA', 'trackB']) => {
+  for (const id of ids) await tab.like.setExploreTrackLike(tab.user, id, true, 5);
+};
+
+test('413 hidden: 명시 클릭만 30초 전에 keepalive 로 1회 전송, pagehide 가 이어져도 중복 없음, 30초 타이머는 추가 POST 없음', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await click2(tab);
+  await world.advance(2_000);
+  await tab.hide(); await tab.pagehide(); await tab.hide();
+  assert.equal(world.posts.length, 1, '중복 없이 1회');
+  assert.equal(world.posts[0].keepalive, true);
+  assert.equal(world.posts[0].mutations.length, 2);
+  assert.deepEqual(readOutbox(world), {});
+  assert.equal(world.server.writes, 4);
+  await world.advance(2 * 60_000);
+  assert.equal(world.posts.length, 1);
+});
+
+test('413: visible 로 남아 있으면 30초 일반 경로 그대로(종료 전송 없음), hidden 이 없으면 keepalive 아님', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await click2(tab, ['trackA']);
+  await world.advance(29_000);
+  assert.equal(world.posts.length, 0);
+  await world.advance(2_000);
+  assert.equal(world.posts.length, 1);
+  assert.equal(world.posts[0].keepalive, false);
+  assert.equal(world.server.writes, 2);
+});
+
+test('413: 새로고침/새 문서에서 복원된 행(이 문서의 명시 클릭이 아님)은 hidden 에서 보내지 않고 30초 경로를 유지', async () => {
+  const world = makeWorld(); const a = makeTab(world); await a.signIn();
+  await click2(a, ['trackA']);
+  a.die();
+  const b = makeTab(world); await b.signIn();
+  await b.hide(); await b.pagehide();
+  assert.equal(world.posts.length, 0);
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 1);
+  assert.equal(world.posts[0].keepalive, false);
+});
+
+test('413: 이미 fetch 한 모호(ambiguous) 행은 종료 시 자동 재전송 0, 새 곡만 종료 first-send', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await click2(tab, ['trackA']);
+  world.server.failNext = 1; // POST 는 나갔고 응답/전송 오류 = 모호
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 1);
+  assert.equal(readOutbox(world).trackA.sendPhase431, 'ambiguous');
+  await tab.hide(); await tab.pagehide();
+  assert.equal(world.posts.length, 1, '모호 행 재전송 0');
+  await click2(tab, ['trackB']);
+  await tab.hide();
+  assert.equal(world.posts.length, 2);
+  assert.deepEqual(world.posts[1].mutations.map((m) => m.trackId), ['trackB']);
+  assert.ok(readOutbox(world).trackA, '모호 행 보존');
+});
+
+test('413: 인증 preflight 실패(POST 0) 뒤 prefetch 재전송 행은 종료 first-send 대상이 아니며 정상 1회 재전송 규칙 유지', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await click2(tab, ['trackA']);
+  tab.authFail = 1;
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 0);
+  assert.equal(readOutbox(world).trackA.sendPhase431, 'prefetch');
+  await tab.hide(); await tab.pagehide();
+  assert.equal(world.posts.length, 0, '종료 시 prefetch 재전송 안 함');
+  await world.advance(31_000);
+  assert.equal(world.posts.length, 1, '기존 431 30초 1회 재전송');
+});
+
+test('413 auth await 중 곡 A 행이 삭제되면 낡은 A POST 0, 다른 곡 B 정상 전송', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await click2(tab);
+  const a = readOutbox(world).trackA;
+  let release; tab.hangAuth = new Promise((r) => { release = r; });
+  await world.advance(31_000);
+  mutateOutbox(world, (rows) => { delete rows.trackA; });
+  release(); await settle(); await world.advance(1_000);
+  assert.ok(!postedOps(world).includes(a.operationId));
+  assert.deepEqual(world.posts[0].mutations.map((m) => m.trackId), ['trackB']);
+  assert.equal(world.server.state.get(`${UID}|trackA`), undefined);
+  assert.equal(world.server.state.get(`${UID}|trackB`).liked, true);
+});
+
+for (const [label, replace] of [
+  ['더 새로운 op 로 교체', (row) => ({ ...row, operationId: globalThis.crypto.randomUUID(), updatedAt: row.updatedAt + 5, desiredLiked: false, baseLiked: true })],
+  ['같은 시각의 다른 op 로 교체', (row) => ({ ...row, operationId: globalThis.crypto.randomUUID() })],
+]) {
+  test(`413 auth await 중 곡 A 가 ${label}되면 낡은 A POST 0, B 정상 전송, 새 A 의 retryCount 미소모(이후 정상 전송)`, async () => {
+    const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+    await click2(tab);
+    const oldA = readOutbox(world).trackA;
+    let release; tab.hangAuth = new Promise((r) => { release = r; });
+    await world.advance(31_000);
+    let newA;
+    mutateOutbox(world, (rows) => { newA = replace(oldA); rows.trackA = newA; });
+    release(); await settle();
+    assert.ok(!postedOps(world).includes(oldA.operationId), '낡은 A POST 0');
+    assert.deepEqual(world.posts[0].mutations.map((m) => m.trackId), ['trackB'], '다른 곡은 유지');
+    const rowA = readOutbox(world).trackA;
+    assert.equal(rowA.operationId, newA.operationId);
+    assert.equal(rowA.retryCount, 0, '새 행의 retryCount 미소모');
+    assert.equal(rowA.baseLiked, newA.baseLiked, 'stale 로 rebase 하지 않음');
+    await world.advance(31_000);
+    assert.ok(postedOps(world).includes(newA.operationId), '새 A 는 자기 순서로 정상 전송');
+    assert.equal(postedOps(world).filter((id) => id === oldA.operationId).length, 0);
+  });
+}
+
+test('413 모든 captured 행이 교체되면 POST 0, 오류 알림/retry 소모 없이 새 행이 자기 순서로 전송', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await click2(tab, ['trackA']);
+  const oldA = readOutbox(world).trackA;
+  let release; tab.hangAuth = new Promise((r) => { release = r; });
+  await world.advance(31_000);
+  const newA = { ...oldA, operationId: globalThis.crypto.randomUUID(), updatedAt: oldA.updatedAt + 3, desiredLiked: false, baseLiked: true };
+  mutateOutbox(world, (rows) => { rows.trackA = newA; });
+  release(); await settle(); await settle();
+  assert.ok(!postedOps(world).includes(oldA.operationId));
+  assert.ok(!tab.window.__events.some((e) => e.type && /error/i.test(String(e.type)) && e.detail?.trackId === 'trackA'), '오류 알림 없음');
+  await world.advance(31_000);
+  assert.deepEqual(postedOps(world), [newA.operationId]);
+});
+
+test('413 종료 first-send 도 auth await 중 교체된 낡은 행은 보내지 않는다(keepalive 로 B 만)', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await click2(tab);
+  const oldA = readOutbox(world).trackA;
+  let release; tab.hangAuth = new Promise((r) => { release = r; });
+  await tab.hide();
+  mutateOutbox(world, (rows) => { rows.trackA = { ...oldA, operationId: globalThis.crypto.randomUUID(), updatedAt: oldA.updatedAt + 2 }; });
+  release(); await settle();
+  assert.equal(world.posts.length, 1);
+  assert.equal(world.posts[0].keepalive, true);
+  assert.deepEqual(world.posts[0].mutations.map((m) => m.trackId), ['trackB']);
+  assert.ok(!postedOps(world).includes(oldA.operationId));
+});
+
+test('413 account 전환 중에는 종료 first-send POST 0', async () => {
+  const world = makeWorld(); const tab = makeTab(world); await tab.signIn();
+  await click2(tab, ['trackA']);
+  let release; tab.hangAuth = new Promise((r) => { release = r; });
+  await tab.hide();
+  tab.auth.currentUser = { uid: 'other' };
+  release(); await settle();
+  assert.equal(world.posts.length, 0);
 });

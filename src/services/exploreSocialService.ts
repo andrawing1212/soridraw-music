@@ -494,13 +494,19 @@ const recentFollowSignalOverlay = new Map<string, Map<string, RecentFollowSignal
 
 const applyRecentFollowSignalOverlay = (viewerUid: string, states: Record<string, boolean>) => {
   const rows = recentFollowSignalOverlay.get(viewerUid);
-  if (!rows) return;
+  if (!rows) return false;
   const now = Date.now();
+  let contradicts = false;
   for (const [target, row] of rows) {
-    if (now - row.at > RECENT_SIGNAL_OVERLAY_MS_20261212) rows.delete(target);
-    else states[target] = row.following;
+    if (now - row.at > RECENT_SIGNAL_OVERLAY_MS_20261212 ||
+        shouldIgnoreExploreFollowSignal685(viewerUid, target, row.at, now, row)) rows.delete(target);
+    else {
+      if (Boolean(states[target]) !== row.following) contradicts = true;
+      states[target] = row.following;
+    }
   }
   if (rows.size === 0) recentFollowSignalOverlay.delete(viewerUid);
+  return contradicts;
 };
 
 export const resyncExploreFollowCachesAfterMissedSignal = (
@@ -660,7 +666,7 @@ const loadExploreFollowingBundle = async (user: User): Promise<ExploreFollowCach
       if (Boolean(states[choice.targetUid]) !== choice.following) complete = false;
       states[choice.targetUid] = choice.following;
     }
-    applyRecentFollowSignalOverlay(user.uid, states);
+    if (applyRecentFollowSignalOverlay(user.uid, states)) complete = false;
     // A real follow mutation may settle while this slower R2 snapshot loads.
     // Preserve the mutation's later local state instead of restoring old lists.
     if(followGeneration681(user.uid)!==startedGeneration681)

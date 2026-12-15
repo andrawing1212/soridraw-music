@@ -588,7 +588,7 @@ const readExploreFollowCache = (viewerUid: string): ExploreFollowCacheData => {
 
 export const readExploreFollowingExactCount379 = (viewerUid: string): number | null => {
   const data = readExploreFollowCache(viewerUid);
-  if (!data.complete) return null;
+  if (!data.complete || readFollowRepairProofs466(viewerUid) !== null) return null;
   return Object.values(data.states).reduce(
     (count, following) => count + (following ? 1 : 0),
     0,
@@ -615,7 +615,7 @@ const writeExploreFollowCache = (viewerUid: string, data: ExploreFollowCacheData
 
 const readCachedExploreFollowState = (viewerUid: string, targetUid: string, data = readExploreFollowCache(viewerUid)): boolean | null => {
   if (Object.prototype.hasOwnProperty.call(data.states, targetUid)) return Boolean(data.states[targetUid]);
-  return data.complete ? false : null;
+  return data.complete && readFollowRepairProofs466(viewerUid) === null ? false : null;
 };
 
 export const readExploreFollowMembership379 = (
@@ -634,7 +634,15 @@ const rememberExploreFollowState = (viewerUid: string, targetUid: string, isFoll
 
 const loadExploreFollowingBundle = async (user: User): Promise<ExploreFollowCacheData> => {
   const cached = readExploreFollowCache(user.uid);
-  if (cached.complete) return cached;
+  if (cached.complete) {
+    const debtProofs = readFollowRepairProofs466(user.uid);
+    if (debtProofs === null) return cached;
+    // Existing full cache becomes partial while recovery is unresolved.
+    // Keep known pairs and avoid a redundant read just to show the filter.
+    const states = { ...cached.states };
+    for (const proof of debtProofs ?? []) states[proof.targetUid] = proof.following;
+    return { complete: false, states };
+  }
 
   const existing = exploreFollowBundleInflight.get(user.uid);
   if (existing) return existing;

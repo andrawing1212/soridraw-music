@@ -1,6 +1,7 @@
 import { onValue, ref as databaseRef, runTransaction, type Unsubscribe } from 'firebase/database';
 import { realtimeDb } from '../firebase';
 import { resyncExploreFollowCachesAfterMissedSignal } from './exploreSocialService';
+import { mergeFollowRepairProofs466, readExploreFollowLocalChoices685, type FollowRepairProof466 } from './exploreFollowChoice685';
 
 // SORIDRAW_EXPLORE_FOLLOW_LIVE_SYNC_377_20261007
 // Same-account follow convergence uses one tiny UID-scoped RTDB invalidation.
@@ -54,6 +55,8 @@ export type ExploreDeferredFollowRepair377 = {
   observedVersion: number;
   detectedAt: number;
   targets: string[];
+  proofs?: FollowRepairProof466[];
+  proofOverflow?: boolean;
 };
 const deferredKey377 = (uid: string) => seenKey377(uid) + ':deferred';
 const deferredMemory377 = new Map<string, ExploreDeferredFollowRepair377>();
@@ -68,8 +71,10 @@ const readDeferred377 = (uid: string): ExploreDeferredFollowRepair377 | null | u
         !Number.isSafeInteger(value.detectedAt) || value.detectedAt <= 0 ||
         !Array.isArray(value.targets) || !value.targets.length ||
         value.targets.some((target: unknown) => typeof target !== 'string' || !target)) return undefined;
-    if (!memory) return value;
-    return { version: Math.max(memory.version, value.version),
+    const proofs = mergeFollowRepairProofs466(memory?.proofs ?? [], value.proofs ?? []);
+    const proofOverflow = memory?.proofOverflow === true || value.proofOverflow === true || proofs === null;
+    if (!memory) return { ...value, proofs: proofs ?? [], proofOverflow };
+    return { proofs: proofs ?? [], proofOverflow, version: Math.max(memory.version, value.version),
       observedVersion: Math.max(memory.observedVersion, value.observedVersion),
       detectedAt: Math.min(memory.detectedAt, value.detectedAt),
       targets: [...new Set<string>([...memory.targets, ...value.targets])] };
@@ -83,15 +88,20 @@ const persistDeferred377 = (uid: string, debt: ExploreDeferredFollowRepair377): 
     return window.localStorage.getItem(deferredKey377(uid)) === raw;
   } catch { return false; }
 };
+const captureDeferredProofs466 = (uid: string, debt: ExploreDeferredFollowRepair377): ExploreDeferredFollowRepair377 => {
+  const proofs = mergeFollowRepairProofs466(debt.proofs ?? [], readExploreFollowLocalChoices685(uid));
+  return { ...debt, proofs: proofs ?? debt.proofs ?? [], proofOverflow: debt.proofOverflow === true || proofs === null };
+};
 const addDeferred377 = (uid: string, signal: ExploreFollowSyncSignal377): void => {
   const previous = readDeferred377(uid);
   if (previous === undefined) return;
-  persistDeferred377(uid, {
+  persistDeferred377(uid, captureDeferredProofs466(uid, {
+    ...previous,
     version: Math.max(previous?.version ?? 0, signal.version),
     observedVersion: Math.max(previous?.observedVersion ?? 0, signal.version),
     detectedAt: previous?.detectedAt ?? Date.now(),
     targets: [...new Set([...(previous?.targets ?? []), signal.targetUid])],
-  });
+  }));
 };
 const rememberLiveFollowVersion377 = (uid: string, version: number): boolean => {
   // Unknown debt storage is not evidence that no repair is due.
@@ -238,15 +248,18 @@ export const subscribeExploreFollowSync377 = (
   let attempted = false;
   const tryDeferred = () => {
     if (!active || !deferred || attempted || repairing || !deferred.isDrained()) return;
-    const debt = readDeferred377(uid);
-    if (!debt || !persistDeferred377(uid, debt)) return;
+    const pendingDebt = readDeferred377(uid);
+    if (!pendingDebt) return;
+    const debt = captureDeferredProofs466(uid, pendingDebt);
+    if (!persistDeferred377(uid, debt) || debt.proofOverflow) return;
     attempted = true;
     repairing = true;
     void deferred.repair(debt).then(ok => {
       if (!ok || !active) return;
       // Do not acknowledge a new missed interval that arrived during the read.
       const current = readDeferred377(uid);
-      if (!current || current.version !== debt.version ||
+      if (!current || current.version !== debt.version || current.proofOverflow ||
+          JSON.stringify(current.proofs ?? []) !== JSON.stringify(debt.proofs ?? []) ||
           current.targets.some(target => !debt.targets.includes(target))) return;
       // Persist the covered version BEFORE removing the debt. If removal fails,
       // keep the durable debt (and do not issue another read in this mount).
@@ -285,7 +298,9 @@ export const subscribeExploreFollowSync377 = (
       if (handling === 'RESYNC' || handling === 'RESYNC_RECENT') {
         try {
           const existingDebt = readDeferred377(uid);
-          if (deferred && (!deferred.isDrained() || existingDebt !== null)) {
+          // Mounted recovery uses durable debt even when already drained:
+          // never acknowledge a missed interval before a verified read.
+          if (deferred) {
             if (existingDebt !== undefined) addDeferred377(uid, signal);
           } else if (resyncExploreFollowCachesAfterMissedSignal(
             uid, signal.targetUid,

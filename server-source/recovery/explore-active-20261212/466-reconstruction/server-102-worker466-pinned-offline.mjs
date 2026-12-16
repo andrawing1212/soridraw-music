@@ -205,6 +205,68 @@ export function selectPinnedSharedFeedOptionsPair102(source, before, after) {
   return [sharedFeedMergeBefore102, sharedFeedMergeAfter102];
 }
 
+// Index 3: the historical core inserts a build name assignment between the
+// functions. Change only the exact declaration, after checking its direct
+// guard and feed targets against the pinned recipe's parsed prefix.
+const feedDeclarationBefore102 = 'async function syncExploreFeedR2OptionPatch043Core044(env, trackId, patch) {';
+const feedDeclarationAfter102 = 'async function syncExploreFeedR2OptionPatch043Core044(env, trackId, patch, contentOnly511 = false) {';
+export function selectPinnedFeedDeclarationPair102(source, before, after) {
+  requireCondition(occurrences(before, feedDeclarationBefore102) === 1 &&
+    before.replace(feedDeclarationBefore102, feedDeclarationAfter102) === after, 'INDEX3_RECIPE_DELTA');
+  requireCondition(occurrences(source, feedDeclarationBefore102) === 1 &&
+    occurrences(source, feedDeclarationAfter102) === 0, 'INDEX3_DECLARATION');
+  let ts;
+  try { ts = createRequire(import.meta.url)('typescript'); }
+  catch { requireCondition(false, 'INDEX3_PARSER_UNAVAILABLE'); }
+  const parse = text => {
+    const file = ts.createSourceFile('worker.js', text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    requireCondition(file.parseDiagnostics.length === 0, 'INDEX3_SOURCE_SYNTAX');
+    return file;
+  };
+  const file = parse(source);
+  const name = 'syncExploreFeedR2OptionPatch043Core044';
+  const declarations = [];
+  const visit = node => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name) declarations.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const target = declarations[0];
+  requireCondition(declarations.length === 1 && target.body &&
+    target.getStart(file) === source.indexOf(feedDeclarationBefore102) &&
+    target.body.getStart(file) === target.getStart(file) + feedDeclarationBefore102.length - 1 &&
+    target.parameters.length === 3 && target.parameters.every((p, i) =>
+      ts.isIdentifier(p.name) && p.name.text === ['env', 'trackId', 'patch'][i] && !p.initializer && !p.dotDotDotToken),
+    'INDEX3_FUNCTION_SCOPE');
+  // Complete only the public recipe's unfinished callback for syntax parsing.
+  // Compare tokens within the three direct statements up to its arrow; quote
+  // spelling and trivia are not semantic, no other source is rewritten.
+  const reference = parse(before.slice(before.indexOf(feedDeclarationBefore102)) + 'null)));\n}');
+  const expected = reference.statements[0];
+  const prefix = (fn, parsed) => {
+    const [guardInit, guard, results] = fn.body.statements;
+    requireCondition(guardInit && guard && results && ts.isVariableStatement(results) &&
+      results.declarationList.declarations.length === 1, 'INDEX3_DIRECT_PREFIX');
+    const awaitCall = results.declarationList.declarations[0].initializer;
+    const outer = awaitCall && ts.isAwaitExpression(awaitCall) ? awaitCall.expression : undefined;
+    const map = outer && ts.isCallExpression(outer) && outer.arguments.length === 1 ? outer.arguments[0] : undefined;
+    const arrow = map && ts.isCallExpression(map) && map.arguments.length === 1 ? map.arguments[0] : undefined;
+    requireCondition(arrow && ts.isArrowFunction(arrow), 'INDEX3_SORT_CALLBACK');
+    const tokens = [];
+    const collect = node => {
+      if (node.getStart(parsed) >= arrow.equalsGreaterThanToken.end) return;
+      const children = node.getChildren(parsed);
+      if (children.length) { children.forEach(collect); return; }
+      const raw = node.getText(parsed);
+      if (raw) tokens.push([node.kind, ts.isStringLiteral(node) ? node.text : raw]);
+    };
+    [guardInit, guard, results].forEach(collect);
+    return JSON.stringify(tokens);
+  };
+  requireCondition(prefix(target, file) === prefix(expected, reference), 'INDEX3_DIRECT_PREFIX');
+  return [feedDeclarationBefore102, feedDeclarationAfter102];
+}
+
 export function patchPinned466ContentOnly102(environment, bytes) {
   requireCondition(typeof environment === 'string' && Object.hasOwn(corePins, environment), 'ENV');
   requireCondition(Buffer.isBuffer(bytes), 'BYTES');
@@ -217,10 +279,11 @@ export function patchPinned466ContentOnly102(environment, bytes) {
   const pairs = readPinnedRecipe();
   const appliedPairs = [];
   for (const [offset, [before, after]] of pairs.entries()) {
-    const [selectedBefore, selectedAfter] = offset === 0 &&
-      occurrences(candidate, before) === 0
+    const [selectedBefore, selectedAfter] = occurrences(candidate, before) === 0 && offset === 0
       ? selectPinnedSharedFeedOptionsPair102(candidate, before, after)
-      : [before, after];
+      : occurrences(candidate, before) === 0 && offset === 1
+        ? selectPinnedFeedDeclarationPair102(candidate, before, after)
+        : [before, after];
     requireCondition(occurrences(candidate, selectedBefore) === 1, `ANCHOR_${offset + 2}`);
     candidate = candidate.replace(selectedBefore, selectedAfter);
     appliedPairs.push([selectedBefore, selectedAfter]);

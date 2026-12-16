@@ -8,6 +8,7 @@ import {
   inspectPinned466ContentAnchors102,
   patchPinned466ContentOnly102,
   selectPinnedSharedFeedOptionsPair102,
+  selectPinnedFeedDeclarationPair102,
 } from './server-102-worker466-pinned-offline.mjs';
 
 test('pinned PREVIEW patch102 is parsed without executing its filesystem writer', () => {
@@ -167,6 +168,42 @@ test('content102 index2 port limits source-drift to one guarded options expressi
   }
   assert.throws(() => selectPinnedSharedFeedOptionsPair102(synthetic, before.slice(1), after),
     /CONTENT102_INDEX2_RECIPE_DELTA_HOLD/);
+});
+
+test('content102 index3 changes only the exact guarded feed function declaration', () => {
+  const recipe = readFileSync(new URL('../../preview-971b666f078a/cloudflare/explore-worker/patches/102-music-note-content-only-511.mjs', import.meta.url), 'utf8');
+  const bytes = Buffer.from(recipe, 'utf8');
+  assert.equal(createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
+    '23f915030102d8377cbba4c6ad7d59aebec780ba');
+  const expression = recipe.slice(recipe.indexOf('const changes=['), recipe.indexOf('\nfor(const [a,b] of changes){'));
+  const pairs = runInNewContext(`${expression}\nchanges;`, Object.create(null), { timeout: 1500 });
+  const [before, after] = pairs[3];
+  const oldHeader = 'async function syncExploreFeedR2OptionPatch043Core044(env, trackId, patch) {';
+  const newHeader = 'async function syncExploreFeedR2OptionPatch043Core044(env, trackId, patch, contentOnly511 = false) {';
+  const historical = 'function prior() { return result; }\n__name(prior, "prior");\n' + oldHeader + `
+  const normalizedTrackId = String(trackId || "").trim();
+  if (!normalizedTrackId) return {ok:false, skipped:true};
+  const results = await Promise.all(["latest", "popular"].map(async (sort) => (null)));
+  return results;
+}`;
+  assert.equal(historical.includes(before), false);
+  const [a, b] = selectPinnedFeedDeclarationPair102(historical, before, after);
+  assert.equal(a, oldHeader);
+  assert.equal(b, newHeader);
+  assert.equal(historical.replace(a, b).replace(b, a), historical);
+  for (const [source, reason] of [
+    [historical.replace(oldHeader, 'async function other(env, trackId, patch) { /* ' + oldHeader + ' */'), 'FUNCTION_SCOPE'],
+    [historical.replace(oldHeader, oldHeader.replace('trackId, patch', 'patch, trackId')), 'DECLARATION'],
+    [historical.replace('if (!normalizedTrackId)', 'if (normalizedTrackId)'), 'DIRECT_PREFIX'],
+    [historical.replace('"popular"', '"recent"'), 'DIRECT_PREFIX'],
+    [historical.replace('if (!normalizedTrackId) return {ok:false, skipped:true};', 'if (false) { if (!normalizedTrackId) return {ok:false, skipped:true}; }'), 'DIRECT_PREFIX'],
+    [historical.replace(oldHeader, newHeader), 'DECLARATION'],
+    [historical + '\n' + historical, 'DECLARATION'],
+    [historical.replace('async (sort)', 'async (kind)'), 'DIRECT_PREFIX'],
+    [historical.replace('.map(async (sort) => (null))', '.map(handler)'), 'SORT_CALLBACK'],
+  ]) assert.throws(() => selectPinnedFeedDeclarationPair102(source, before, after),
+    new RegExp('CONTENT102_INDEX3_' + reason + '_HOLD'));
+  assert.throws(() => selectPinnedFeedDeclarationPair102(historical, before, after + ' '), /INDEX3_RECIPE_DELTA/);
 });
 
 // Contract tests use the exact SHA-pinned PREVIEW helper, but fake all D1/R2/auth.

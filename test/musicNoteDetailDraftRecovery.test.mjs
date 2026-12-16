@@ -1082,6 +1082,10 @@ test('foreign-only Music Note additions preserve original language, title and hi
       assert.equal(added.lang,target);assert.equal(added.text,'Translated text');assert.equal(added.title,'Translated title');
       assert.equal(saved.lyricGenerationHistoryV1.foreign.selectedId,'original');
       assert.equal(saved.lyricGenerationHistoryV1[target==='ko'?'ko':'secondForeign'].selectedId,'new');
+      const display=lyrics.musicNoteLyricDisplaySlots(saved);
+      assert.equal(slots[display[0]].lang,'en');
+      assert.equal(slots[display[1]].lang,target);
+      assert.deepEqual(Array.from(saved.appliedKeywords.lyricLanguages),['en',target]);
     }
   }
 });
@@ -1120,7 +1124,7 @@ test('Music Note foreign-only add: bundle success, empty bundle fallback, timeou
       detailDraftRefreshNeededRef:{current:new Set()},draftConflictKey:(u,id)=>u+':'+id,
       getFavoriteDocumentId:value=>value.id,noteLyricCursorsRef:{current:{}},
       readNoteLyricView:(value,slot)=>{const current=lyrics.musicNoteLyricSlots(value)[slot];return {key:current.lane,index:0,current,entry:current};},
-      noteKoreanSource:()=>null,noteLyricRequest:promise=>promise,
+      noteKoreanSource:()=>null,noteLyricRequest:promise=>promise,preserveTranslatedLyricCues:(_source,text)=>text,
       noteLanguageLabels:{ko:{api:'Korean'},ja:{api:'Japanese'}},
       translateTitleAndLyrics:async(title,text,lang)=>{calls.push(['bundle',title,text,lang]);if(scenario==='timeout')throw Error('music-note-lyric-timeout');if(upstreamErrors[scenario])normalized.normalize(upstreamErrors[scenario],'translateTitleAndLyrics');if(scenario==='unknown-rejection')throw Error('unknown service failure');return {title:'New title',lyrics:scenario==='fallback'?'':'New lyrics'};},
       translateLyrics:async(text,lang)=>{calls.push(['fallback',text,lang]);return text==='Original English lyric'?'New lyrics':'New title';},
@@ -1165,4 +1169,55 @@ test('Studio missing-language header uses the identical responsive action group 
   assert.match(card,/가사 언어 추가/);
   assert.match(card,/className="soridraw-lyric-card-actions flex items-center gap-2"/);
   assert.match(card,/disabled tabIndex=\{-1\} className="invisible pointer-events-none flex h-11 w-11/);
+});
+
+test('primary card order is stable across Korean and foreign language changes in legacy layouts',()=>{
+  const api={};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')),{exports:api,TextEncoder});
+  for(const initialSlot of ['korean','english']){
+    let song={lyrics:{korean:'',english:'',[initialSlot]:'Base lyric'},koreanTitle:initialSlot==='korean'?'Base title':'',englishTitle:initialSlot==='english'?'Base title':'',appliedKeywords:{lyricLanguages:['en'],secondaryLanguage:'en'}};
+    assert.equal(api.musicNoteLyricDisplaySlots(song)[0],initialSlot);
+    for(const [i,lang] of ['ja','ko','fr','ko'].entries()){
+      const slot=api.musicNoteLyricDisplaySlots(song)[1];
+      const patch=api.buildMusicNoteLyricVersionPatch(song,slot,{id:'new'+i,at:100+i,lang,text:'Translation '+i,title:'Title '+i});
+      song={...song,...patch};
+      const slots=api.musicNoteLyricSlots(song),display=api.musicNoteLyricDisplaySlots(song);
+      assert.equal(slots[display[0]].lang,'en');assert.equal(slots[display[0]].text,'Base lyric');
+      assert.equal(slots[display[1]].lang,lang);assert.equal(slots[display[1]].text,'Translation '+i);
+      assert.deepEqual(Array.from(song.appliedKeywords.lyricLanguages),['en',lang]);
+      const added=slots[display[1]];
+      const lane=api.lyricHistoryLaneForCurrent(song.lyricGenerationHistoryV1,added,added.lane);
+      assert.equal(song.lyricGenerationHistoryV1[lane].selectedId,'new'+i);
+      assert.equal(song.lyricGenerationHistoryV1[lane].entries.filter(x=>/^new/.test(x.id)&&!x.id.endsWith('-previous')).length,i+1);
+      if(lang==='ko')assert.equal(song.lyrics.korean,'Translation '+i);
+    }
+  }
+});
+test('translated vocal and instrument cues are preserved without new AI',()=>{
+  const api={};
+  runInNewContext(transpile(source('src/lib/lyricCueProjection.ts')),{exports:api,TextEncoder});
+  const src='[Verse 1: soft breath, Male A]\n[Guitar: clean arpeggio]\nOne line\nTwo lines\n\n[Chorus: full voice]\nThree lines';
+  const expected='[Verse 1: soft breath, Male A]\n[Guitar: clean arpeggio]\n한 줄\n두 줄\n\n[Chorus: full voice]\n세 줄';
+  assert.equal(api.preserveTranslatedLyricCues(src,'한 줄\n두 줄\n세 줄'),expected);
+  assert.equal(api.preserveTranslatedLyricCues(src,expected),expected);
+  // Identical cue names are insufficient: their sung-line boundaries must match.
+  const shifted='[Verse 1: soft breath, Male A]\n[Guitar: clean arpeggio]\n한 줄\n[Chorus: full voice]\n두 줄\n세 줄';
+  assert.equal(api.preserveTranslatedLyricCues(src,shifted),expected);
+  assert.throws(()=>api.preserveTranslatedLyricCues(src,'[Verse 1: soft breath, Male A]\n[Guitar: clean arpeggio]\n한 줄\n[Chorus: full voice]\n세 줄'),/lyric-translation-cue-structure/);
+  assert.throws(()=>api.preserveTranslatedLyricCues(src,expected+'\n네 줄'),/lyric-translation-cue-structure/);
+  assert.throws(()=>api.preserveTranslatedLyricCues(src,'한 줄\n두 줄'),/lyric-translation-cue-structure/);
+  assert.equal(api.preserveTranslatedLyricCues('No cues','가사'),'가사');
+});
+test('Studio and Music Note render primary then added card and include Korean in added-language picker',()=>{
+  const app=source('src/App.tsx'),page=source('src/pages/FavoritesPage.tsx'),loading=source('src/components/music/MusicNoteLoadingState.tsx');
+  const display=app.slice(app.indexOf('  const getDisplayLyricLanguages ='),app.indexOf('  const getSecondaryLyricLanguageLabel ='));
+  const exports={};
+  runInNewContext(transpile(display+'\nexports.display=getDisplayLyricLanguages;'),{exports,result:null,getGeneratedLyricLanguages:s=>s.appliedKeywords.lyricLanguages});
+  assert.deepEqual(Array.from(exports.display({appliedKeywords:{lyricLanguages:['en','ko']}})),['en','ko']);
+  assert.match(app,/displayLyricLanguages\[1\] === lang && <button/);
+  assert.match(app,/options=\{\(\['ko','en','ja','zh','es','fr','de','ru','th'\]/);
+  assert.match(page,/musicNoteLyricDisplaySlots\(selectedSong\)\[1\]===slot/);
+  assert.match(page,/options=\{Object\.keys\(noteLanguageLabels\)\.map/);
+  assert.match(page,/musicNoteLyricDisplaySlots\(selectedSong\)\[0\]==='english'\?'order-1':'order-2'/);
+  assert.match(loading,/animate-spin text-\[#FF7A72\]/);
 });

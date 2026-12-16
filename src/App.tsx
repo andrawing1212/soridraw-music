@@ -4,8 +4,8 @@ import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
 import { resolveStoredAuthoredLyricDraft } from './lib/musicNoteNextSongRecipe';
-import { projectLyricCues, lyricCueCustomSectionNames } from './lib/lyricCueProjection';
-import { isLyricLanguageChoiceBlocked } from './lib/recentUnconfirmedRecovery436';
+import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCues } from './lib/lyricCueProjection';
+import { isLyricLanguageChoiceBlocked, lyricHistoryLaneForCurrent } from './lib/recentUnconfirmedRecovery436';
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
 import {
   acknowledgeRecentSongsSignalVersion,
@@ -16400,10 +16400,10 @@ ${keywords}
 ${songTitleCopy}
 
 [Lyrics - English]
-${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.english),lyricCardCues.foreign,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String((result.appliedKeywords as any)?.secondaryLanguage || getDisplayLyricLanguages(result).find((lang) => lang !== 'ko') || 'en'))}
+${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.english),lyricCardCues[getDisplayLyricLanguages(result)[0]===String((result.appliedKeywords as any)?.secondaryLanguage || getDisplayLyricLanguages(result).find((lang) => lang !== 'ko') || 'en')?'ko':'foreign'],lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String((result.appliedKeywords as any)?.secondaryLanguage || getDisplayLyricLanguages(result).find((lang) => lang !== 'ko') || 'en'))}
 
 [Lyrics - Korean]
-${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.korean),lyricCardCues.ko,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),'ko')}
+${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.korean),lyricCardCues[getDisplayLyricLanguages(result)[0]=== (getLyricsLanguageMap(result).ko===result.lyrics.korean?'ko':getDisplayLyricLanguages(result)[0])?'ko':'foreign'],lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String(getLyricsLanguageMap(result).ko===result.lyrics.korean?'ko':getDisplayLyricLanguages(result)[0]||'ko'))}
 
 [Music Prompt]
 ${normalizePromptForDisplay(result.prompt)}
@@ -16541,12 +16541,8 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
   const getDisplayLyricLanguages = (song: SongResult | null = result): LanguageCode[] => {
-    const generated = getGeneratedLyricLanguages(song);
-    if (generated.includes('ko')) {
-      const foreign = generated.find((lang) => lang !== 'ko');
-      return foreign ? ['ko', foreign] : ['ko'];
-    }
-    return generated.slice(0, 2);
+    // Generation order, not Korean precedence, owns the visible cards.
+    return getGeneratedLyricLanguages(song).slice(0,2);
   };
 
   const getSecondaryLyricLanguageLabel = (song: SongResult | null = result) => {
@@ -16615,7 +16611,8 @@ ${normalizePromptForDisplay(result.prompt)}
 
   const lyricHistoryLane = (song: SongResult, lang: LanguageCode): LyricHistoryLane => {
     const active = getDisplayLyricLanguages(song);
-    return lang === 'ko' ? 'ko' : (!active.includes('ko') && active.length === 2 && active[1] === lang ? 'secondForeign' : 'foreign');
+    const fallback:LyricHistoryLane=lang === 'ko' ? 'ko' : (!active.includes('ko') && active.length === 2 && active[1] === lang ? 'secondForeign' : 'foreign');
+    return lyricHistoryLaneForCurrent(song.lyricGenerationHistoryV1,{lang,text:getLyricsByLanguage(song,lang),title:getTitleLanguageMap(song)[lang] || (lang==='ko'?song.koreanTitle:song.englishTitle)||''},fallback);
   };
   const lyricHistoryEntry = (song: SongResult, lang: LanguageCode, at: number): LyricHistoryEntry | null => {
     const text = getLyricsByLanguage(song, lang);
@@ -17474,7 +17471,7 @@ ${normalizePromptForDisplay(result.prompt)}
     const sourceUid = String(user?.uid || '');
     const sourceKey = buildRecentSongSyncKey(activeSong);
     const existingLanguages = getGeneratedLyricLanguages(activeSong);
-    if (replaceLanguage && (!existingLanguages.includes(replaceLanguage) || replaceLanguage === 'ko' || targetLanguage === 'ko')) return;
+    if (replaceLanguage && (existingLanguages.length!==2||existingLanguages[1]!==replaceLanguage)) return;
     if ((existingLanguages.includes(targetLanguage) && targetLanguage !== replaceLanguage) ||
         (replaceLanguage && studioLyricLanguageChoiceBlocked(activeSong,replaceLanguage,targetLanguage,fromPicker))) {
       showToast('이미 표시된 가사 언어입니다.');
@@ -17487,9 +17484,9 @@ ${normalizePromptForDisplay(result.prompt)}
 
     const existingLyricsMap = getLyricsLanguageMap(activeSong);
     const existingTitleMap = getTitleLanguageMap(activeSong);
-    const koreanSource = targetLanguage === 'ko' ? null : captureStudioKoreanSource(activeSong);
-    const sourceLanguage = koreanSource ? 'ko' : (existingLanguages.find(lang => lang !== replaceLanguage) || existingLanguages[0] || 'ko');
-    const sourceLyrics = koreanSource?.text || existingLyricsMap[sourceLanguage]?.trim() || activeSong.lyrics?.korean?.trim() || activeSong.lyrics?.english?.trim() || '';
+    const sourceLanguage = existingLanguages[0] || 'ko';
+    const primaryView=readLocalLyricView(activeSong,sourceLanguage).entry;
+    const sourceLyrics = primaryView.text.trim() || existingLyricsMap[sourceLanguage]?.trim() || activeSong.lyrics?.korean?.trim() || activeSong.lyrics?.english?.trim() || '';
     const replacingView = replaceLanguage ? readLocalLyricView(activeSong,replaceLanguage) : null;
     const startCursor = replacingView ? lyricReadingCursorsRef.current[replacingView.key] : undefined;
     if (!sourceLyrics) {
@@ -17518,7 +17515,7 @@ ${normalizePromptForDisplay(result.prompt)}
       }
 
       const currentHistoryIndex = historyIndexRef.current;
-      const sourceTitle = (koreanSource?.title || existingTitleMap[sourceLanguage] || activeSong.koreanTitle || activeSong.englishTitle || activeSong.title || '')
+      const sourceTitle = (primaryView.title || existingTitleMap[sourceLanguage] || activeSong.koreanTitle || activeSong.englishTitle || activeSong.title || '')
         .replace(/^\[[^\]]+\]\s*/, '')
         .replace(/^['"]|['"]$/g, '')
         .trim();
@@ -17526,20 +17523,17 @@ ${normalizePromptForDisplay(result.prompt)}
       let translatedTitle = sourceTitle;
       let translatedLyrics = '';
 
-      try {
-        const translatedBundle = await runWithTimeout(
-          translateTitleAndLyrics(sourceTitle, sourceLyrics, label.api, personalGeminiApiKey),
-          45000,
-          'lyrics-language-timeout',
-        );
-        translatedLyrics = (translatedBundle.lyrics || '').trim();
-        translatedTitle = (translatedBundle.title || sourceTitle)
-          .replace(/\n/g, ' ')
-          .replace(/^["']|["']$/g, '')
-          .trim() || sourceTitle;
-      } catch (bundleError) {
-        console.warn('Single-call lyric language generation failed. Retrying lyrics-only fallback:', bundleError);
-      }
+      // A rejected bundle must not automatically start another paid request.
+      const translatedBundle = await runWithTimeout(
+        translateTitleAndLyrics(sourceTitle, sourceLyrics, label.api, personalGeminiApiKey),
+        45000,
+        'lyrics-language-timeout',
+      );
+      translatedLyrics = (translatedBundle.lyrics || '').trim();
+      translatedTitle = (translatedBundle.title || sourceTitle)
+        .replace(/\n/g, ' ')
+        .replace(/^["']|["']$/g, '')
+        .trim() || sourceTitle;
 
       if (!translatedLyrics) {
         translatedLyrics = (await runWithTimeout(
@@ -17568,6 +17562,7 @@ ${normalizePromptForDisplay(result.prompt)}
       if (!translatedLyrics) {
         throw new Error('empty-translated-lyrics');
       }
+      translatedLyrics=preserveTranslatedLyricCues(sourceLyrics,translatedLyrics);
 
       // Translation may finish after navigation or a newer edit. Do not write
       // the old array position or replace a different song/account.
@@ -22933,7 +22928,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                           <div className="soridraw-lyric-card-header shrink-0 p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
                             <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm">
                               <Languages className="w-4 h-4 text-[#e3a13a]" />
-                              {displayLyricLanguages.includes('ko') ? '외국어 가사' : '가사 언어 추가'}
+                              가사 언어 추가
                             </h3>
                             <div aria-hidden="true" className="soridraw-lyric-card-actions flex items-center gap-2">
                               <button type="button" disabled tabIndex={-1} className="invisible pointer-events-none flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" />
@@ -22942,7 +22937,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                           {addingFirstLanguage && addingLyricsLanguageTarget ? renderLyricsGenerationProgress(addingLyricsLanguageTarget) : <LyricLanguageAddCard
                             key={buildRecentSongSyncKey(result)}
                             options={missingLyricLanguages.map(lang=>({value:lang,label:lyricLanguageLabels[lang]?.ko||lang}))}
-                            sourceLabel={captureStudioKoreanSource(result) ? `한글 ${readLocalLyricView(result,'ko').index+1}번 가사` : '현재 곡의 제목과 가사'}
+                            sourceLabel="왼쪽 기본 가사의 제목과 가사"
                             disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
                             onGenerate={lang=>void handleAddLyricsLanguage(lang)}
                           />}
@@ -22958,7 +22953,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         if (!lyricsText) return null;
                         const label = lyricLanguageLabels[visibleLang]?.ko || visibleLang;
                         const copyType = `lyrics-${lang}`;
-                        const cueSlot = lang === 'ko' ? 'ko' : 'foreign';
+                        const cueSlot = displayLyricLanguages[0] === lang ? 'ko' : 'foreign';
                         const showCardCues = lyricCardCues[cueSlot];
                         const cueCustomNames = lyricCueCustomSectionNames(result.appliedKeywords?.customStructure);
                         const visibleLyrics = projectLyricCues(normalizeLyricsForDisplay(lyricsText),showCardCues,cueCustomNames,visibleLang);
@@ -22968,13 +22963,13 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         if (pickerOpen) return (
                           <div key={lang} className="relative soridraw-result-lyrics-card soridraw-result-lyrics-content-card aspect-square bg-[var(--card-bg)] rounded-3xl overflow-hidden flex flex-col">
                             <div className="soridraw-lyric-card-header shrink-0 p-5 border-b border-[#e3a13a]/[0.22] flex items-center justify-between bg-[#e3a13a]/[0.07]">
-                              <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm"><Languages className="w-4 h-4 text-[#e3a13a]" />외국어 가사</h3>
+                              <h3 className="font-bold text-[var(--text-primary)] flex items-center gap-2 text-sm"><Languages className="w-4 h-4 text-[#e3a13a]" />가사 언어 변경</h3>
                               <button type="button" aria-label="가사로 돌아가기" title="가사로 돌아가기" className="soridraw-lyric-picker-back flex h-11 w-11 items-center justify-center rounded-xl" onClick={()=>setLyricsLanguageChange(null)}><ArrowLeft className="h-5 w-5" /></button>
                             </div>
                             <LyricLanguageAddCard replacing
                               key={buildRecentSongSyncKey(result)+':'+lang}
-                              options={(['en','ja','zh','es','fr','de','ru','th'] as LanguageCode[]).map(target=>({value:target,label:lyricLanguageLabels[target].ko+(target===visibleLang?' (현재)':''),disabled:studioLyricLanguageChoiceBlocked(result,lang,target)}))}
-                              sourceLabel={captureStudioKoreanSource(result) ? `한글 ${readLocalLyricView(result,'ko').index+1}번 가사` : '현재 곡의 제목과 가사'}
+                              options={(['ko','en','ja','zh','es','fr','de','ru','th'] as LanguageCode[]).map(target=>({value:target,label:lyricLanguageLabels[target].ko+(target===visibleLang?' (현재)':''),disabled:studioLyricLanguageChoiceBlocked(result,lang,target)}))}
+                              sourceLabel="왼쪽 기본 가사의 제목과 가사"
                               disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
                               onGenerate={target=>void handleAddLyricsLanguage(target,lang,true)}
                             />
@@ -23018,7 +23013,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                             </div>
                             <div className="soridraw-lyric-history-controls">
                               <div className="soridraw-lyric-history-nav">{(result as any).__recentSongHistoryIncomplete === true ? <span className="text-xs text-[var(--text-secondary)]">이력 동기화 중</span> : renderRecentSongLocalVersionButtons(`lyrics-${lang}` as RecentSongLocalVersionTarget,'section')}</div>
-                              {lang !== 'ko' && <button type="button" className="soridraw-lyric-language-change flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-[#e3a13a] disabled:opacity-40" disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)} onClick={() => setLyricsLanguageChange({lang,songKey:buildRecentSongSyncKey(result)})}><Languages className="h-4 w-4" />외국어추가</button>}
+                              {displayLyricLanguages[1] === lang && <button type="button" className="soridraw-lyric-language-change flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-[#e3a13a] disabled:opacity-40" disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)} onClick={() => setLyricsLanguageChange({lang,songKey:buildRecentSongSyncKey(result)})}><Languages className="h-4 w-4" />가사 언어 변경</button>}
                             </div>
                             <div data-soridraw-selectable-text="true" className="soridraw-result-lyrics-scroll flex-1 p-5 sm:p-8 overflow-y-scroll custom-scrollbar flex flex-col items-center h-full">
                               {editingThisLyric && recentSongEditDraft ? (

@@ -121,3 +121,27 @@ export function projectLyricCues(value: string, showCues: boolean, customNames: 
     return [];
   }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
+
+/** Protect arrangement tags on explicit language translation without extra AI.
+ * If tags or their sung-line boundaries differ, restore source layout only with equal sung-line counts;
+ * otherwise reject before writing rather than guessing cue positions. */
+export function preserveTranslatedLyricCues(source:string, translated:string):string {
+  const original=source.split(/\r?\n/), output=translated.split(/\r?\n/);
+  const isTag=(line:string)=>/^\s*\[[^\]\n]+\]\s*$/.test(line);
+  const cueLayout=(lines:string[])=>{
+    let sungCount=0;
+    const cues:Array<[string,number]>=[];
+    for(const line of lines){
+      if(isTag(line))cues.push([line.trim(),sungCount]);
+      else if(line.trim())sungCount++;
+    }
+    return {cues,sungCount};
+  };
+  const before=cueLayout(original),after=cueLayout(output);
+  if(!before.cues.length||JSON.stringify(before)===JSON.stringify(after))return translated;
+  const sung=(lines:string[])=>lines.filter(line=>line.trim()&&!isTag(line));
+  const sourceSung=sung(original), translatedSung=sung(output);
+  if(!sourceSung.length||sourceSung.length!==translatedSung.length)throw new Error('lyric-translation-cue-structure');
+  let index=0;
+  return original.map(line=>!line.trim()||isTag(line)?line:translatedSung[index++]).join('\n').trim();
+}

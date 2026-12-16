@@ -105,7 +105,7 @@ import {
   refreshExploreMusicNotePublicationSource,
   publishExploreMusicNoteTitleAndOptions428,
   getExploreMusicNotePublicationStateForSettlement,
-  refreshExploreMusicNotePublicationContent428,
+  hasPendingExplorePublicationMutation,
   setExploreTrackPublicationOptions,
   setExploreTrackVisibility,
   type ExploreMusicNotePublicationState,
@@ -113,6 +113,7 @@ import {
 } from '../services/explorePublicationService';
 import PublicationTitleEditor, {PublicationSingleCover} from '../components/explore/PublicationTitleEditor';
 import {buildPublicationTitlePatch,isPublicationTitleSource,assertPublicationTitleNotSuperseded,type PublicationTitleDraft} from '../lib/publicationTitleEdit';
+import {clearMusicNoteLyricPublicCopyPending,hasMusicNoteLyricPublicCopyPending,markMusicNoteLyricPublicCopyPending} from '../lib/musicNoteLyricPublicCopyPending';
 import {
   EXPLORE_PUBLICATION_SYNC_EVENT,
   readLatestExplorePublicationSyncSignal,
@@ -142,7 +143,6 @@ import {
   MusicNoteSongWorkIndex,
   readMusicNoteDetailDraft,
   recordRejectedMusicNoteDraftSettlement,
-  reopenRejectedMusicNoteDraftPublication,
   requireCurrentMusicNoteDraft,
   requireMusicNoteDraftStored,
   restoreRejectedMusicNoteDraftSettlement,
@@ -1991,8 +1991,36 @@ export default function FavoritesPage({
     }
   };
 
-  // Same existing app428 single-track refresh, shared by the normal and
-  // exceptional recovery paths. An unavailable local ACK must not suppress it.
+  // Public copy of a saved lyric (production Worker has no content-only route).
+  // Reuses the exact call and body of the existing public-settings title save
+  // (publishExploreMusicNoteTitleAndOptions428 -> POST /v1/publications with
+  // sourceType/sourceId + the three sharing options). The options sent are the
+  // ones just read from the live track, so no sharing setting or visibility
+  // changes. Any local transition in flight, an unsent outbox transition, a local
+  // unknown live state, a failed or ambiguous POST, or recovery of an interrupted
+  // send all defer: the canonical lyric save stays committed, no retry loop runs,
+  // and a local per-song marker makes the next open of that song try once more.
+  const musicNoteLyricPublicCopyBlockedLocally=(uid:string,sourceId:string)=>
+    explorePublicationMutationInFlightRef.current.has(sourceId)||
+    hasPendingExplorePublicationMutation(uid,sourceId)||
+    (explorePublicationStateBySongId[sourceId]!==undefined&&
+      (explorePublicationStateBySongId[sourceId].status!=='public'||explorePublicationStateBySongId[sourceId].registered!==true));
+  const publishMusicNoteLyricPublicCopyOnce=async(
+    uid:string,sourceId:string,beforeSend:()=>Promise<void>=async()=>{},
+  ):Promise<'published'|'not-public'|'deferred'>=>{
+    if(!user||user.uid!==uid||musicNoteLyricPublicCopyBlockedLocally(uid,sourceId))return 'deferred';
+    let live:ExploreMusicNotePublicationState|null=null;
+    try{live=await getExploreMusicNotePublicationStateForSettlement(user,sourceId);}catch{live=null;}
+    if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
+    if(live&&live.status!=='public')return 'not-public';
+    if(!live||live.registered!==true||musicNoteLyricPublicCopyBlockedLocally(uid,sourceId))return 'deferred';
+    await beforeSend();
+    try{
+      const nextState=await publishExploreMusicNoteTitleAndOptions428(user,sourceId,{...live,status:'public',registered:true});
+      setExplorePublicationStateBySongId(prev=>({...prev,[sourceId]:nextState}));
+      return 'published';
+    }catch(error){console.warn('Music Note lyric public copy deferred:',error);return 'deferred';}
+  };
   const refreshExploreMusicNotePublicationContent428AfterSettlement=async(
     uid:string,sourceId:string,attemptId:string,needsPublication:boolean,ackResult:Awaited<ReturnType<typeof acknowledgeMusicNoteDraftSettlement>>,proof:'ack'|'observed'='ack',
   )=>{
@@ -2006,29 +2034,33 @@ export default function FavoritesPage({
       requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
       return;
     }
-    // Only actual metadata edits or their explicit recovery spend this exact
-    // read; stale local private/public options can never certify completion.
-    // Recover only the exact existing content obligation. A missing public
-    // projection cannot prove that the canonical row has become private.
-    const recoveringProjection=local.settlement.publicationStage==='started';
-    const publicationState=recoveringProjection?null:await getExploreMusicNotePublicationStateForSettlement(user,sourceId);
-    if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
-    if(recoveringProjection||(publicationState?.status==='public'&&publicationState.registered)){
-      await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState,{
-        beforeSend:async()=>{
-          if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
-          requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId));
-        },
-        confirmed:async()=>requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId)),
-        rejected:async()=>requireMusicNoteDraftStored(await reopenRejectedMusicNoteDraftPublication(uid,sourceId,attemptId)),
-      });
-      // Content settlement never owns the publication visibility state.
-    }else{
-      // A current exact-track 404 confirms that no public projection is due.
-      requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId));
-    }
+    // An interrupted earlier send is never repeated within this settlement.
+    const outcome=local.settlement.publicationStage==='started'?'deferred'
+      :await publishMusicNoteLyricPublicCopyOnce(uid,sourceId,async()=>requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId)));
+    // Remember the stale public copy before the journal forgets the obligation.
+    if(outcome==='deferred')markMusicNoteLyricPublicCopyPending(uid,sourceId);
+    else if(outcome==='published')clearMusicNoteLyricPublicCopyPending(uid,sourceId);
+    requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId));
+    if(outcome==='deferred'&&auth.currentUser?.uid===uid)showFavoriteToast('가사는 저장됐습니다. 공개곡 반영은 대기 중이며 이 곡을 다시 열 때 다시 반영합니다.');
     requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
   };
+  // Follow-up for a deferred public copy: on the next open of that song (detail
+  // ready, owned, no draft settlement of its own in flight) try the same guarded
+  // publish once. Published -> marker cleared. Deferred -> marker kept for the next
+  // open. Not public -> marker kept (a later re-publication may need it) but no
+  // further read this session. Songs without the marker spend nothing.
+  const musicNoteLyricPublicCopyRetriedRef=useRef(new Set<string>());
+  const musicNoteLyricPublicCopyRetryId=selectedSong?getFavoriteDocumentId(selectedSong):'';
+  useEffect(()=>{
+    const uid=String(user?.uid||''),id=musicNoteLyricPublicCopyRetryId,key=uid+':'+id;
+    if(!uid||!id||isSelectedSongReadOnly||musicNoteLyricPublicCopyRetriedRef.current.has(key)||!hasMusicNoteLyricPublicCopyPending(uid,id))return;
+    if(favoriteDetailPendingPatchRef.current.get(uid,id)||favoriteDetailFlushInFlightRef.current.get(uid,id)||favoriteDetailDraftPersistInFlightRef.current.get(uid,id))return;
+    musicNoteLyricPublicCopyRetriedRef.current.add(key);
+    void publishMusicNoteLyricPublicCopyOnce(uid,id).then(outcome=>{
+      if(outcome==='published')clearMusicNoteLyricPublicCopyPending(uid,id);
+      if(outcome==='deferred')musicNoteLyricPublicCopyRetriedRef.current.delete(key);
+    }).catch(()=>{musicNoteLyricPublicCopyRetriedRef.current.delete(key);});
+  },[user?.uid,musicNoteLyricPublicCopyRetryId,isSelectedSongReadOnly]);
   const restoreDefinitelyRejectedDetailDraft=async(uid:string,sourceId:string,attemptId:string)=>{
     const recorded=await recordRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId);
     return recorded==='stored'&&await restoreRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId)==='stored';
@@ -4891,17 +4923,21 @@ export default function FavoritesPage({
     }
   };
 
-  // Private-only app402 candidate: the live Worker must verify current privacy.
-  // Any unknown/public status fails closed; no general publish fallback.
+  // Fence OFF (production): PREVIEW parity. Private and public owned songs share the
+  // canonical Music Note draft path; no Worker read on open or before AI work. The
+  // single publication-state read happens once at settlement. Fence ON keeps the
+  // private-only live Worker check (any unknown/public status fails closed).
   const [notePrivateLyricEligibility,setNotePrivateLyricEligibility]=useState<{uid:string;id:string;status:'private'|'public'}|null>(null);
   const notePrivateLyricSourceId=selectedSong?getFavoriteDocumentId(selectedSong):'';
-  const notePrivateLyricVerified=Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='private'&&!isSelectedSongReadOnly);
-  const notePublicLyricVerified=Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='public'&&!isSelectedSongReadOnly);
+  const notePrivateLyricVerified=MUSIC_NOTE_FENCE_ENABLED
+    ?Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='private'&&!isSelectedSongReadOnly)
+    :Boolean(user&&notePrivateLyricSourceId&&!isSelectedSongReadOnly);
+  const notePublicLyricVerified=MUSIC_NOTE_FENCE_ENABLED&&Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='public'&&!isSelectedSongReadOnly);
   useEffect(()=>{
     const uid=String(user?.uid||''),id=notePrivateLyricSourceId;
     let cancelled=false;
     setNotePrivateLyricEligibility(null);
-    if(!uid||!id||isSelectedSongReadOnly)return()=>{cancelled=true;};
+    if(!MUSIC_NOTE_FENCE_ENABLED||!uid||!id||isSelectedSongReadOnly)return()=>{cancelled=true;};
     void getExploreMusicNotePublicationStateForSettlement(user!,id).then(state=>{
       if(cancelled||auth.currentUser?.uid!==uid)return;
       if(state.status==='private'&&state.registered===false)setNotePrivateLyricEligibility({uid,id,status:'private'});
@@ -4911,10 +4947,11 @@ export default function FavoritesPage({
   },[user?.uid,notePrivateLyricSourceId,isSelectedSongReadOnly]);
   const requireCurrentPrivateLyric=async(uid:string,id:string)=>{
     if(!user||auth.currentUser?.uid!==uid||user.uid!==uid||!id)throw Error('music-note-private-owner-unverified');
+    // Fence OFF: owner check only, zero Worker reads (PREVIEW parity).
+    if(!MUSIC_NOTE_FENCE_ENABLED)return undefined;
     const state=await getExploreMusicNotePublicationStateForSettlement(user,id);
     if(state.status!=='private'||state.registered!==false)throw Error('music-note-private-state-unverified');
-    if(MUSIC_NOTE_FENCE_ENABLED)return readPrivateMusicNoteFenceEpoch(user,id,createMusicNoteFenceApplicationTransport({enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:()=>auth.currentUser?.uid,fetchImpl:(url,init)=>fetch(url,init)}));
-    return undefined;
+    return readPrivateMusicNoteFenceEpoch(user,id,createMusicNoteFenceApplicationTransport({enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:()=>auth.currentUser?.uid,fetchImpl:(url,init)=>fetch(url,init)}));
   };
   const noteLanguageLabels:Record<string,{ko:string;api:string}> = {
     ko:{ko:'한글',api:'Korean'},en:{ko:'영어',api:'English'},ja:{ko:'일본어',api:'Japanese'},

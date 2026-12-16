@@ -55,6 +55,29 @@ api.reload();
 assert.equal(api.read().items[0].likeCount,1,'POST_UNLIKE_RELOAD_STABLE');
 assert.equal(network,0,'NO_NEW_SERVER_GET_FOR_CURATED_PUBLIC_LIKE');
 
+// A newer settled snapshot with the same count still fences older counts.
+const beforeWatermark524=localWrites;
+assert.equal(api.patch('song-A',1,4000),true,'NEWER_SAME_COUNT_ADVANCES_WATERMARK');
+assert.equal(api.read().settledPublicLikes524['song-A'].updatedAt,4000);
+assert.equal(localWrites,beforeWatermark524+1,'NEWER_CONFIRMATION_PERSISTS_ONCE');
+const afterWatermark524=localWrites;
+assert.equal(api.patch('song-A',2,3500),false,'INTERMEDIATE_OLDER_COUNT_REJECTED');
+assert.equal(api.patch('song-A',3,4000),false,'EQUAL_TIME_CONFLICT_CANNOT_REPLACE');
+assert.equal(api.patch('song-A',1,4000),false,'EXACT_DUPLICATE_REMAINS_W0');
+assert.equal(api.patch('missing-song',9,5000),false,'NONMEMBER_REMAINS_W0');
+assert.equal(localWrites,afterWatermark524);
+api.reload();
+assert.equal(api.read().settledPublicLikes524['song-A'].updatedAt,4000,'RELOAD_RETAINS_WATERMARK');
+assert.equal(api.read().items[0].likeCount,1);
+assert.equal(api.patch('song-A',2,3500),false,'OLD_COUNT_REJECTED_AFTER_RELOAD');
+api.manage([{...snapshot[0],likeCount:8},snapshot[1]],'unchanged-curation-revision',4100);
+assert.equal(api.read().items[0].likeCount,1,'ADMIN_SNAPSHOT_CANNOT_REVERT_CONFIRMATION');
+assert.equal(api.patch('song-A',0,4500),true,'STRICTLY_NEWER_UNLIKE_TO_ZERO_ALLOWED');
+assert.equal(api.read().items[0].likeCount,0);
+assert.equal(api.read().items[1].likeCount,4,'OTHER_TRACK_UNCHANGED');
+assert.equal(network,0,'NO_SERVER_IO_FOR_WATERMARK');
+console.log('APP524_SAME_COUNT_WATERMARK_REORDER_AND_RELOAD=PASS');
+
 const vStart='  const visibleCuratedTracks524 = useMemo(() => {';
 const vEnd='  const recommendationModel221 =';
 const vSrc=part(page,vStart,vEnd);

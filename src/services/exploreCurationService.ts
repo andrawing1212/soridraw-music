@@ -250,9 +250,11 @@ export const patchSoridrawCuratedPublishedLikeCount523 = (
   const cached = readCuratedCache307();
   if (!cached || !cached.items.some((item) => String(item.id || '').trim() === id)) return false;
   const prior = cached.settledPublicLikes524?.[id];
-  if (prior && (prior.updatedAt > updatedAt || prior.likeCount === publishedCount)) return false;
-  // Even an unchanged number must be recorded once when genuinely settled
-  // so a stale admin R2 membership snapshot cannot later override it.
+  if (prior && prior.updatedAt >= updatedAt) return false;
+  // Advance the settled timestamp even when the count is unchanged. Otherwise
+  // a delayed different count between the two confirmations can overwrite it.
+  // Duplicate/older timestamps remain local W0; equal-time conflicts retain
+  // the already accepted count because their order cannot be established.
   writeCuratedCache307(cached.items, cached.revision, cached.checkedAt,
     { trackId: id, likeCount: publishedCount, updatedAt });
   return true;

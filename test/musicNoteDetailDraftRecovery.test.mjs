@@ -1086,6 +1086,53 @@ test('foreign-only Music Note additions preserve original language, title and hi
   }
 });
 
+
+test('Music Note foreign-only add: bundle success, empty bundle fallback, timeout and save failure',async()=>{
+  const page=source('src/pages/FavoritesPage.tsx');
+  const fn=page.slice(page.indexOf('  const generateNoteLyric=async'),page.indexOf('  const startNoteLyricEdit='));
+  const lyrics={};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')),{exports:lyrics,TextEncoder});
+  for(const scenario of ['ko','ja','fallback','timeout','save-failure']){
+    const song={id:'note',englishTitle:'Original title',lyrics:{korean:'',english:'Original English lyric'},appliedKeywords:{lyricLanguages:['en'],secondaryLanguage:'en'}};
+    const calls=[],saved=[],failures=[],busy=[];
+    const exports={},noop=()=>{};
+    const target=scenario==='ja'?'ja':'ko';
+    runInNewContext(transpile(fn+'\nexports.generate=generateNoteLyric;'),{
+      ...lyrics,exports,user:{uid:'owner'},auth:{currentUser:{uid:'owner'}},
+      noteLyricSelectedRef:{current:song},isSelectedSongReadOnly:false,isFavoriteDetailOpening:false,isEditing:false,
+      notePrivateLyricVerified:true,requireCurrentPrivateLyric:async()=>{},
+      noteLyricBusyRef:{current:false},favoriteDetailOpenRequestRef:{current:1},
+      noteLyricConflictRef:{current:null},detailDraftStorageConflictsRef:{current:new Set()},
+      detailDraftRefreshNeededRef:{current:new Set()},draftConflictKey:(u,id)=>u+':'+id,
+      getFavoriteDocumentId:value=>value.id,noteLyricCursorsRef:{current:{}},
+      readNoteLyricView:(value,slot)=>{const current=lyrics.musicNoteLyricSlots(value)[slot];return {key:current.lane,index:0,current,entry:current};},
+      noteKoreanSource:()=>null,noteLyricRequest:promise=>promise,
+      noteLanguageLabels:{ko:{api:'Korean'},ja:{api:'Japanese'}},
+      translateTitleAndLyrics:async(title,text,lang)=>{calls.push(['bundle',title,text,lang]);if(scenario==='timeout')throw Error('music-note-lyric-timeout');return {title:'New title',lyrics:scenario==='fallback'?'':'New lyrics'};},
+      translateLyrics:async(text,lang)=>{calls.push(['fallback',text,lang]);return text==='Original English lyric'?'New lyrics':'New title';},
+      noteLyricEntry:(lang,text,title)=>({id:'added',at:2,lang,text,title}),
+      commitNoteLyricPatch:async(_song,patch)=>{if(scenario==='save-failure')throw Error('storage');saved.push(patch);},
+      setNoteLyricPicker:noop,setNoteLyricBusy:v=>busy.push(v),setNoteLyricCursor:noop,setNoteLyricFailure:v=>{if(v)failures.push(v);},
+      noteLyricError:e=>e.message,showFavoriteToast:noop,console:{error:noop,warn:noop},
+    });
+    await exports.generate('korean',target);
+    assert.equal(calls[0][2],'Original English lyric');
+    assert.equal(busy.at(-1),null);
+    if(scenario==='timeout'||scenario==='save-failure'){
+      assert.equal(saved.length,0);assert.equal(calls.length,1);
+      assert.match(failures[0].message,scenario==='timeout'?/가사 생성 실패/:/가사 저장 실패/);
+    }else{
+      assert.equal(saved.length,1);assert.equal(failures.length,0);
+      const slots=lyrics.musicNoteLyricSlots({...song,...saved[0]});
+      const added=target==='ko'?slots.korean:slots.english;
+      const original=target==='ko'?slots.english:slots.korean;
+      assert.equal(added.lang,target);assert.equal(added.text,'New lyrics');
+      assert.equal(original.lang,'en');assert.equal(original.text,'Original English lyric');
+      assert.equal(calls.length,scenario==='fallback'?3:1);
+    }
+  }
+});
+
 test('Music Note addition exposes every missing language and both slots reuse guarded card',()=>{
   const page=source('src/pages/FavoritesPage.tsx');
   const body=page.slice(page.indexOf('  const renderNoteLyricBody='),page.indexOf('  // Existing UID-scoped signal'));

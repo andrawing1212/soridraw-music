@@ -16400,10 +16400,10 @@ ${keywords}
 ${songTitleCopy}
 
 [Lyrics - English]
-${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.english),lyricCardCues.foreign,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String((result.appliedKeywords as any)?.secondaryLanguage || getDisplayLyricLanguages(result).find((lang) => lang !== 'ko') || 'en'))}
+${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.english),lyricCardCues[getDisplayLyricLanguages(result)[0]===String((result.appliedKeywords as any)?.secondaryLanguage || getDisplayLyricLanguages(result).find((lang) => lang !== 'ko') || 'en')?'ko':'foreign'],lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String((result.appliedKeywords as any)?.secondaryLanguage || getDisplayLyricLanguages(result).find((lang) => lang !== 'ko') || 'en'))}
 
 [Lyrics - Korean]
-${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.korean),lyricCardCues.ko,lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),'ko')}
+${projectLyricCues(normalizeLyricsForDisplay(result.lyrics.korean),lyricCardCues[getDisplayLyricLanguages(result)[0]=== (getLyricsLanguageMap(result).ko===result.lyrics.korean?'ko':getDisplayLyricLanguages(result)[0])?'ko':'foreign'],lyricCueCustomSectionNames(result.appliedKeywords?.customStructure),String(getLyricsLanguageMap(result).ko===result.lyrics.korean?'ko':getDisplayLyricLanguages(result)[0]||'ko'))}
 
 [Music Prompt]
 ${normalizePromptForDisplay(result.prompt)}

@@ -22918,7 +22918,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                               <Languages className="w-4 h-4 text-[#e3a13a]" />
                               {displayLyricLanguages.includes('ko') ? '외국어 가사' : '가사 언어 추가'}
                             </h3>
-                            <span aria-hidden="true" className="h-11 w-0 shrink-0" />
+                            <div aria-hidden="true" className="soridraw-lyric-card-actions flex items-center gap-2">
+                              <button type="button" disabled tabIndex={-1} className="invisible pointer-events-none flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" />
+                            </div>
                           </div>
                           {addingFirstLanguage && addingLyricsLanguageTarget ? renderLyricsGenerationProgress(addingLyricsLanguageTarget) : <LyricLanguageAddCard
                             key={buildRecentSongSyncKey(result)}

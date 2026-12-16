@@ -9,6 +9,7 @@ import {
 } from "./ownerFollowLifecycle534";
 import { createMusicNotePrivateLyricHttpP0 } from "./musicNotePrivateLyricHttpP0";
 import { getResolvedGenre } from "./musicNoteResolvedGenreP0";
+import { createMusicNotePrivateLyricAdmissionP0 } from "./musicNotePrivateLyricAdmissionP0";
 import { consumeGeminiInteractionSse } from "./geminiInteractionSse";
 import {
   buildLibraryOversizeFallbackMarker,
@@ -32,10 +33,13 @@ admin.initializeApp({
   databaseURL: "https://soridraw-app-866a5-default-rtdb.firebaseio.com",
 });
 
-// P0: source registration only. No admission until all publication writers are integrated.
+// Private Music Note lyric save. Admission re-reads the authoritative production
+// Explore D1 state (GET /v1/tracks/{trackId}, 404 = not public) on every call and
+// fails closed; publication writers do not maintain the gate, so its visibility is
+// never trusted. `enabled` is the kill switch (false => 503 FENCE_UNAVAILABLE).
 export const saveMusicNotePrivateLyricP0 = createMusicNotePrivateLyricHttpP0({
   enabled: false,
-  admission: async () => false,
+  admission: createMusicNotePrivateLyricAdmissionP0({ fetchImpl: (url, init) => fetch(url, init) }),
   getResolvedGenre,
 });
 

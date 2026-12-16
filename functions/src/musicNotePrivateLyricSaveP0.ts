@@ -1,5 +1,6 @@
-// P0 candidate: actual Admin SDK transaction/ID-token handler, not exported by index.ts.
-// No automatic admission, bootstrap, or production initialization.
+// Admin SDK transaction/ID-token handler behind saveMusicNotePrivateLyricP0 (index.ts).
+// Admission is a server-side check supplied by index.ts; the gate is created lazily
+// by the first committed save. No bootstrap, scan, or migration.
 import type { firestore, auth } from 'firebase-admin';
 import { createHash } from 'node:crypto';
 import { createFavoriteSearchTokenBuilder } from './musicNoteCanonicalSearchP0';
@@ -15,6 +16,7 @@ type Dependencies = {
   // Must be a trusted server-side authority check, never a client flag.
   admission: (uid: string, sourceId: string) => Promise<boolean>;
 };
+export const LAZY_GATE_ADMISSION = 'explore-d1-read-v1';
 const allowed = new Set(['lyrics','koreanTitle','englishTitle','appliedKeywords','lyricGenerationHistoryV1','updatedAtMs','searchTokens']);
 const id = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 180 && !v.includes('/') && v !== '.' && v !== '..';
 const row = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
@@ -54,12 +56,20 @@ export function createMusicNotePrivateLyricSaveP0(deps: Dependencies) {
     if (action === 'save' && (!id(operationId) || !Number.isSafeInteger(expectedEpoch) || expectedEpoch < 0 || typeof expectedFingerprint !== 'string' || !expectedFingerprint || !row(patch) || Object.keys(patch).some(k => !allowed.has(k) || k === 'updatedAtMs' || k === 'searchTokens'))) return fail('FENCE_BAD_REQUEST');
     const immutablePatch = patch === null ? null : JSON.parse(JSON.stringify(patch));
     const requestDigest = action === 'save' ? hash({uid, id:sourceId, op:operationId, expectedEpoch, expectedFingerprint, patch:immutablePatch}) : '';
-    if (!await deps.admission(uid,sourceId)) return fail('FENCE_UNAVAILABLE');
+    // Admission happens before any read or write. A refusal (currently public, or the
+    // authoritative state is unverifiable) is a definite pre-write rejection.
+    if (!await deps.admission(uid,sourceId)) return fail('FENCE_NOT_PRIVATE');
     const gateRef = deps.db.collection('_musicNoteSongFences').doc(sourceId);
     const songRef = deps.db.collection('favorites').doc(sourceId);
     return deps.db.runTransaction(async tx => {
-      const gate = (await tx.get(gateRef)).data();
-      if (!gate || gate.uid !== uid || gate.sourceId !== sourceId || gate.allWritersVerified !== true || !Number.isSafeInteger(gate.epoch) || gate.epoch < 0 || !['private','public'].includes(gate.visibility)) return fail('FENCE_UNAVAILABLE');
+      const stored = (await tx.get(gateRef)).data();
+      // Lazy gate: created by the first committed save of this song, inside this
+      // transaction; eligibility never writes. No scan, no migration, and no field of
+      // the user's favorites document other than the requested lyric patch changes.
+      // A writer-maintained gate (allWritersVerified) and a lazy admission gate are
+      // both accepted; neither one's visibility replaces the admission check above.
+      const gate = stored ?? {uid,sourceId,visibility:'private',pending:null,epoch:0,allWritersVerified:false,admission:LAZY_GATE_ADMISSION};
+      if (gate.uid !== uid || gate.sourceId !== sourceId || (gate.allWritersVerified !== true && gate.admission !== LAZY_GATE_ADMISSION) || !Number.isSafeInteger(gate.epoch) || gate.epoch < 0 || !['private','public'].includes(gate.visibility)) return fail('FENCE_UNAVAILABLE');
       if (action === 'save' && gate.lastLyric?.operationId === operationId) {
         if (gate.lastLyric.requestDigest !== requestDigest) return fail('FENCE_REPLAY_MISMATCH');
         return {...gate.lastLyric.ack,replayed:true};
@@ -77,7 +87,7 @@ export function createMusicNotePrivateLyricSaveP0(deps: Dependencies) {
       const epoch = gate.epoch + 1;
       const ack = {ok:true,uid,sourceId,operationId,epoch,outcome:'committed',committedUpdates};
       tx.update(songRef, committedUpdates);
-      tx.set(gateRef,{...gate,epoch,lastLyric:{operationId,requestDigest,ack}});
+      tx.set(gateRef,{...gate,epoch,lastLyric:{operationId,requestDigest,ack},...(stored?{}:{createdAtMs:updates.updatedAtMs})});
       return ack;
     });
   };

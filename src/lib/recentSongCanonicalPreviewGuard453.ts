@@ -89,15 +89,17 @@ export const protectRecentCanonicalSnapshotFromPreview453 = <T extends Record<st
           (merged as Record<string, any>).lyrics = cached.lyrics;
         }
       }
-      const cachedLanguages = cached.appliedKeywords?.lyricsByLanguage;
-      if (cachedLanguages && typeof cachedLanguages === 'object' && !Array.isArray(cachedLanguages)) {
+      // A title-only edit-preview may have editedInStudioAt but no
+      // lyricsByLanguage payload. Carry its text revision even then.
+      const previewApplied = pickRecentSongLiveAppliedKeywords457(cached.appliedKeywords || null);
+      if (previewApplied && Object.keys(previewApplied).length > 0) {
+        const cachedLanguages = previewApplied.lyricsByLanguage;
         (merged as Record<string, any>).appliedKeywords = {
           ...(canonical.appliedKeywords || {}),
-          ...(pickRecentSongLiveAppliedKeywords457(cached.appliedKeywords || null) || {}),
-          lyricsByLanguage: {
-            ...(canonical.appliedKeywords?.lyricsByLanguage || {}),
-            ...cachedLanguages,
-          },
+          ...previewApplied,
+          ...(cachedLanguages && typeof cachedLanguages === 'object' && !Array.isArray(cachedLanguages)
+            ? { lyricsByLanguage: { ...(canonical.appliedKeywords?.lyricsByLanguage || {}), ...cachedLanguages } }
+            : {}),
         };
       }
       if (cached.lyricGenerationHistoryV1 && cached.__recentSongHistoryIncomplete !== true) {

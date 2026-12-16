@@ -1,11 +1,14 @@
-// Candidate integration only. Activation requires exact server contract and independent approval.
-// Deliberately hard-disabled; no environment toggle exists.
+// Private Music Note lyric fence client.
 // The only endpoint is the pinned literal inside createMusicNoteFenceApplicationTransport;
-// callers cannot supply a URL. While MUSIC_NOTE_FENCE_ENABLED is false that factory
-// returns the unavailable transport, so no request can leave the browser until a
-// later, separately approved change flips the flag (and the server admission gate).
+// callers cannot supply a URL. The fence is ON only on the exact production origins that
+// the server CORS allow-list accepts (functions/src/musicNotePrivateLyricHttpP0.ts) and
+// whose Explore D1 the server admission reads. Every other origin (preview, test,
+// localhost, other Hosting domains) keeps the existing OFF path, so no request can
+// leave the browser there. No environment variable or runtime toggle exists.
 import type { MusicNoteFenceAttempt } from '../lib/musicNoteGuardedDraft';
-export const MUSIC_NOTE_FENCE_ENABLED: boolean = false;
+export const MUSIC_NOTE_FENCE_ORIGINS: readonly string[] = ['https://soridraw.com','https://soridraw.web.app'];
+const musicNoteFenceCurrentOrigin = typeof location === 'undefined' ? '' : String(location.origin || '');
+export const MUSIC_NOTE_FENCE_ENABLED: boolean = MUSIC_NOTE_FENCE_ORIGINS.includes(musicNoteFenceCurrentOrigin);
 type UserToken = { uid: string; getIdToken: () => Promise<string> };
 export type MusicNoteFenceTransport = (user:UserToken, body:Record<string,unknown>) => Promise<any>;
 

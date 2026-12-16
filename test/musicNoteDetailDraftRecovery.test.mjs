@@ -896,9 +896,15 @@ const listSourceFiles = (dir) => readdirSync(new URL(`../${dir}`, import.meta.ur
 
 test('wiring: the only app endpoint is the pinned constant in createMusicNoteFenceApplicationTransport', () => {
   const candidate = source('src/services/musicNoteFenceCandidate.ts');
-  assert.match(candidate, /export const MUSIC_NOTE_FENCE_ENABLED: boolean = false;/);
-  // Exactly one URL literal in the candidate, and it lives inside the application factory.
-  assert.deepEqual(candidate.match(/https?:\/\/[^'"\s]+/g), [PINNED_FENCE_ENDPOINT], 'only the pinned endpoint is permitted');
+  // The flag is ON only on the exact server CORS origins; no env variable or runtime toggle.
+  const originsLine = `export const MUSIC_NOTE_FENCE_ORIGINS: readonly string[] = ['https://soridraw.com','https://soridraw.web.app'];`;
+  assert.ok(candidate.includes(originsLine));
+  assert.ok(candidate.includes(`const musicNoteFenceCurrentOrigin = typeof location === 'undefined' ? '' : String(location.origin || '');\nexport const MUSIC_NOTE_FENCE_ENABLED: boolean = MUSIC_NOTE_FENCE_ORIGINS.includes(musicNoteFenceCurrentOrigin);`));
+  assert.doesNotMatch(candidate, /import\.meta\.env|process\.env|localStorage|sessionStorage|MUSIC_NOTE_FENCE_ENABLED\s*=(?!\s*MUSIC_NOTE_FENCE_ORIGINS)/);
+  const serverCors = source('functions/src/musicNotePrivateLyricHttpP0.ts').match(/cors:\[([^\]]*)\]/)[1].match(/'[^']+'/g).map((x) => x.slice(1, -1));
+  assert.deepEqual(serverCors, ['https://soridraw.com', 'https://soridraw.web.app'], 'client ON origins === server CORS allow-list');
+  // Outside the origin allow-list, exactly one URL literal exists and it lives inside the application factory.
+  assert.deepEqual(candidate.replace(originsLine, '').match(/https?:\/\/[^'"\s]+/g), [PINNED_FENCE_ENDPOINT], 'only the pinned endpoint is permitted');
   const factoryStart = candidate.indexOf('export function createMusicNoteFenceApplicationTransport(');
   const factoryEnd = candidate.indexOf('\n}\n', factoryStart);
   assert.ok(factoryStart >= 0 && factoryEnd > factoryStart);
@@ -942,6 +948,21 @@ test('runtime: flag OFF sends 0 fetches; ON ignores any injected URL and uses on
   const on = fence.createMusicNoteFenceApplicationTransport({ enabled: true, currentUid: () => 'owner', fetchImpl, ...injected });
   assert.equal(await fence.readPrivateMusicNoteFenceEpoch(user, 'song', on), 3);
   assert.deepEqual(urls, [PINNED_FENCE_ENDPOINT], 'injected URLs are ignored');
+});
+
+test('runtime: the flag is ON only on the exact production origins', () => {
+  const candidate = transpile(source('src/services/musicNoteFenceCandidate.ts'));
+  const flagAt = (origin) => {
+    const exports = {};
+    runInNewContext(candidate, { exports, Error, URL, JSON, Object, Number, Math, Promise, String, setTimeout, clearTimeout, AbortController, ...(origin === undefined ? {} : { location: { origin } }) });
+    return exports.MUSIC_NOTE_FENCE_ENABLED;
+  };
+  assert.equal(flagAt('https://soridraw.com'), true);
+  assert.equal(flagAt('https://soridraw.web.app'), true);
+  for (const origin of [undefined, '', 'https://preview.soridraw.com', 'https://test.soridraw.com', 'https://www.soridraw.com', 'http://soridraw.com',
+    'https://soridraw-app-866a5.web.app', 'https://soridraw-preview.web.app', 'http://localhost:5173', 'http://127.0.0.1:4173', 'https://soridraw.com.evil.example']) {
+    assert.equal(flagAt(origin), false, String(origin));
+  }
 });
 
 test('wiring: App uses the fence only behind the OFF flag, binds the caller, never falls back to Firestore, and classifies definite rejections', () => {

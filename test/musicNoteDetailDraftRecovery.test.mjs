@@ -1092,7 +1092,21 @@ test('Music Note foreign-only add: bundle success, empty bundle fallback, timeou
   const fn=page.slice(page.indexOf('  const generateNoteLyric=async'),page.indexOf('  const startNoteLyricEdit='));
   const lyrics={};
   runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')),{exports:lyrics,TextEncoder});
-  for(const scenario of ['ko','ja','fallback','timeout','save-failure']){
+  // Exercise the real service error normalization before the UI handler.
+  const service=source('src/services/geminiService.ts');
+  const errorStart=service.indexOf('function handleGeminiError(');
+  const errorEnd=service.indexOf('\n}',errorStart)+2;
+  assert.ok(errorStart>=0&&errorEnd>errorStart);
+  const normalized={};
+  runInNewContext(transpile(service.slice(errorStart,errorEnd)+'\nexports.normalize=handleGeminiError;'),{exports:normalized,console:{error:()=>{}}});
+  const upstreamErrors={
+    'auth-401':{code:401,status:'UNAUTHENTICATED'},
+    'permission-403':{code:403,status:'PERMISSION_DENIED'},
+    'deadline-408':{code:408,status:'DEADLINE_EXCEEDED'},
+    'upstream-503':{code:503,status:'GEMINI_UPSTREAM_UNAVAILABLE'},
+    'quota-429':{code:429,status:'RESOURCE_EXHAUSTED'},
+  };
+  for(const scenario of ['ko','ja','fallback','timeout','save-failure',...Object.keys(upstreamErrors),'unknown-rejection']){
     const song={id:'note',englishTitle:'Original title',lyrics:{korean:'',english:'Original English lyric'},appliedKeywords:{lyricLanguages:['en'],secondaryLanguage:'en'}};
     const calls=[],saved=[],failures=[],busy=[];
     const exports={},noop=()=>{};
@@ -1108,7 +1122,7 @@ test('Music Note foreign-only add: bundle success, empty bundle fallback, timeou
       readNoteLyricView:(value,slot)=>{const current=lyrics.musicNoteLyricSlots(value)[slot];return {key:current.lane,index:0,current,entry:current};},
       noteKoreanSource:()=>null,noteLyricRequest:promise=>promise,
       noteLanguageLabels:{ko:{api:'Korean'},ja:{api:'Japanese'}},
-      translateTitleAndLyrics:async(title,text,lang)=>{calls.push(['bundle',title,text,lang]);if(scenario==='timeout')throw Error('music-note-lyric-timeout');return {title:'New title',lyrics:scenario==='fallback'?'':'New lyrics'};},
+      translateTitleAndLyrics:async(title,text,lang)=>{calls.push(['bundle',title,text,lang]);if(scenario==='timeout')throw Error('music-note-lyric-timeout');if(upstreamErrors[scenario])normalized.normalize(upstreamErrors[scenario],'translateTitleAndLyrics');if(scenario==='unknown-rejection')throw Error('unknown service failure');return {title:'New title',lyrics:scenario==='fallback'?'':'New lyrics'};},
       translateLyrics:async(text,lang)=>{calls.push(['fallback',text,lang]);return text==='Original English lyric'?'New lyrics':'New title';},
       noteLyricEntry:(lang,text,title)=>({id:'added',at:2,lang,text,title}),
       commitNoteLyricPatch:async(_song,patch)=>{if(scenario==='save-failure')throw Error('storage');saved.push(patch);},
@@ -1118,9 +1132,11 @@ test('Music Note foreign-only add: bundle success, empty bundle fallback, timeou
     await exports.generate('korean',target);
     assert.equal(calls[0][2],'Original English lyric');
     assert.equal(busy.at(-1),null);
-    if(scenario==='timeout'||scenario==='save-failure'){
+    if(scenario==='timeout'||scenario==='save-failure'||upstreamErrors[scenario]||scenario==='unknown-rejection'){
       assert.equal(saved.length,0);assert.equal(calls.length,1);
-      assert.match(failures[0].message,scenario==='timeout'?/가사 생성 실패/:/가사 저장 실패/);
+      assert.match(failures[0].message,scenario==='save-failure'?/가사 저장 실패/:/가사 생성 실패/);
+      assert.equal(song.lyrics.english,'Original English lyric');
+      assert.equal(song.lyrics.korean,'');
     }else{
       assert.equal(saved.length,1);assert.equal(failures.length,0);
       const slots=lyrics.musicNoteLyricSlots({...song,...saved[0]});

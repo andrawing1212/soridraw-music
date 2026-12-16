@@ -18,7 +18,16 @@ const extractHandlers = () => {
   const errorStart = app.indexOf('            onError: (error) => {', start);
   const end = app.indexOf('\n            },\n', errorStart);
   assert.ok(helperStart >= 0 && helperEnd > helperStart && start > helperEnd && errorStart > start && end > errorStart);
-  return app.slice(helperStart, helperEnd) + '\n({\n' + app.slice(start, end + '\n            },\n'.length) + '})';
+  // Exercise the real onData merge callback, not a copy of its source selection.
+  const dataStart = app.indexOf('            onData: (bundle, meta) => {', helperEnd);
+  const mergeStart = app.indexOf('              setFavorites((prev) => {', dataStart);
+  const mergeEnd = app.indexOf('\n              });', mergeStart);
+  assert.ok(dataStart > helperEnd && mergeStart > dataStart && mergeEnd > mergeStart && mergeEnd < start);
+  const merge = app.slice(mergeStart, mergeEnd + '\n              });'.length);
+  return app.slice(helperStart, helperEnd) + '\n({\n'
+    + app.slice(start, end + '\n            },\n'.length)
+    + '\nmergeCatalog: (bundle, catalogFavorites, localDeletedIds, confirmedSaveId, isFullMusicNoteCatalog) => {'
+    + merge + '}})';
 };
 
 const fixture = ({ initial = [], cachedFavs = [], preferVerifiedCatalog = true, deletedIds = [] } = {}) => {
@@ -28,7 +37,12 @@ const fixture = ({ initial = [], cachedFavs = [], preferVerifiedCatalog = true, 
   const writes = [], loading = [];
   const sandbox = {
     favoritesStore: { getFavorites: () => favorites },
-    setFavorites: (next) => { favorites = next; writes.push(next); },
+    setFavorites: (next) => { favorites = typeof next === 'function' ? next(favorites) : next; writes.push(favorites); },
+    isStudioHeartOptimisticFavorite: (favorite) => favorite?.__studioHeartPendingLocal === true,
+    getTimestampMs: (value) => Number(value || 0),
+    mergeFavoritePages: (remote, local) => [...remote, ...local.filter(row => !remote.some(r => r.id === row.id))],
+    mergeFavoriteFirstPageWithCache: (remote, local) => [...remote, ...local.filter(row => !remote.some(r => r.id === row.id))],
+    writeFavoritesCache: (_uid, _list, options) => assert.equal(options.publishDerived, false),
     cachedFavs, currentUser, auth: { currentUser },
     musicNoteFirstPaintGateRef: { current: gate },
     hasCachedMusicNote: true,
@@ -98,4 +112,28 @@ test('cache-only missing signal does not consume fallback and ordinary cache mod
   f.handlers.onError(new Error('remote failed')); assert.deepEqual(f.get(), [kept]);
   const g = fixture({ initial: [newHeart], cachedFavs: [kept], preferVerifiedCatalog: false });
   g.fail(); assert.equal(g.writes.length, 0); assert.deepEqual(g.get(), [newHeart]);
+});
+
+test('later successful Catalog cannot reinsert a newer-timestamp login row after the list became empty', () => {
+  const stale = { id: 'removed-since-login', updatedAtMs: 200 };
+  const f = fixture({ initial: [stale], cachedFavs: [stale] });
+  f.gate.catalogReceived = true;
+  f.replace([]);
+  f.handlers.mergeCatalog({ updatedAtMs: 100 }, [], new Set(), '', true);
+  assert.deepEqual(Array.from(f.get()), []);
+});
+test('first Catalog still uses the withheld login seed and its existing local-newer rule', () => {
+  const newer = { id: 'newer', updatedAtMs: 200 };
+  const older = { id: 'older', updatedAtMs: 50 };
+  const f = fixture({ cachedFavs: [newer, older] });
+  f.handlers.mergeCatalog({ updatedAtMs: 100 }, [], new Set(), '', true);
+  assert.deepEqual(Array.from(f.get()), [newer]);
+});
+test('later Catalog still accepts current newer rows and remote rows, but not old login rows', () => {
+  const current = { id: 'current', updatedAtMs: 200 };
+  const remote = { id: 'remote', updatedAtMs: 100 };
+  const f = fixture({ initial: [current], cachedFavs: [{ id: 'old-login', updatedAtMs: 300 }] });
+  f.gate.catalogReceived = true;
+  f.handlers.mergeCatalog({ updatedAtMs: 100 }, [remote], new Set(), '', true);
+  assert.deepEqual(Array.from(f.get()), [remote, current]);
 });

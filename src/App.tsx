@@ -10865,7 +10865,11 @@ const toggleCycleVariantSelection = (
               setHasMoreFavorites(false);
 
               setFavorites((prev) => {
-                const previous = Array.isArray(prev) && prev.length > 0 ? prev : cachedFavs;
+                // The login cache is a first-Catalog seed only. Once a Catalog
+                // has been received, an empty current list is a valid state.
+                // Do not reintroduce its old rows as local-newer candidates.
+                const previous = Array.isArray(prev) && (prev.length > 0 || bootstrapGate?.catalogReceived)
+                  ? prev : cachedFavs;
                 const bundleVersion = Number(bundle.updatedAtMs || 0);
                 const localNewer = previous.filter((favorite: any) => {
                   if (!favorite || (isFavoriteSoftRemoved(favorite) && favorite.__musicNoteTrashSync !== true)) return false;

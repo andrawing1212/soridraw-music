@@ -111,6 +111,7 @@ test('profile hydration and UI preserve a single checked model', () => {
   assert.ok(app.includes('writeGeminiFixedModel(data.generationPreferences?.fixedModel, currentUser.uid)'));
   assert.ok(app.includes('writeGeminiFixedModel(cachedUserProfileForRefresh.generationPreferences?.fixedModel, currentUser.uid)'));
   assert.ok(myPage.includes("if (value === fixedGeminiModel) return;"));
+  assert.ok(myPage.includes("isGeminiFixedModel(profileModel) ? profileModel : DEFAULT_GEMINI_FIXED_MODEL"));
   assert.ok(myPage.includes("'generationPreferences.fixedModel': value"));
   assert.ok(myPage.includes("{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen · 호환성 확인 후 제공', ready: false }"));
 });

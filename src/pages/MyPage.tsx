@@ -32,6 +32,7 @@ import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
 import SunoApiSettingsPanel from '../components/SunoApiSettingsPanel';
 import {
   type GeminiFixedModel,
+  DEFAULT_GEMINI_FIXED_MODEL,
   isGeminiFixedModel,
   readGeminiAutoModelFallback,
   readGeminiFixedModel,
@@ -318,7 +319,8 @@ export default function MyPage({ onLogout }: MyPageProps) {
  setAutoModelFallback(nextValue);
  writeGeminiAutoModelFallback(nextValue, user.uid);
  const profileModel = profile.generationPreferences?.fixedModel;
- const nextModel = isGeminiFixedModel(profileModel) ? profileModel : readGeminiFixedModel(user.uid);
+ // A missing server value means the approved default, not a stale local choice.
+ const nextModel = isGeminiFixedModel(profileModel) ? profileModel : DEFAULT_GEMINI_FIXED_MODEL;
  setFixedGeminiModel(nextModel);
  writeGeminiFixedModel(nextModel, user.uid);
  }, [profile, user?.uid]);

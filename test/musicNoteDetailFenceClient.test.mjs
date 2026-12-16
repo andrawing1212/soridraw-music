@@ -139,3 +139,19 @@ test('a response whose body stalls after the headers times out as an unknown out
   assert.equal(fence.isMusicNoteFenceDefiniteRejection(error), false);
   assert.ok(Date.now() - started < 5000);
 });
+
+
+test('application transport pins the Firebase function and sends nothing while disabled', async () => {
+  let calls = 0;
+  const options = { currentUid: () => 'owner', fetchImpl: async (url, init) => {
+    calls++;
+    assert.equal(url, 'https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/saveMusicNotePrivateLyricP0');
+    assert.equal(init.headers.authorization, 'Bearer id-token');
+    assert.equal(JSON.parse(init.body).action, 'eligibility');
+    return response(200, { uid: 'owner', sourceId: 'song', epoch: 7 });
+  }};
+  await assert.rejects(fence.readPrivateMusicNoteFenceEpoch(user, 'song', fence.createMusicNoteFenceApplicationTransport({...options, enabled:false})), /fence-unavailable/);
+  assert.equal(calls, 0);
+  assert.equal(await fence.readPrivateMusicNoteFenceEpoch(user, 'song', fence.createMusicNoteFenceApplicationTransport({...options, enabled:true})), 7);
+  assert.equal(calls, 1);
+});

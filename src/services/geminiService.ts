@@ -1,7 +1,7 @@
 import { englishLyricSectionLabels, lyricCueCustomSectionNames } from '../lib/lyricCueProjection';
 import { Type, type GoogleGenAI } from "@google/genai";
 import { auth } from "../firebase";
-import { createGeminiServerProxy } from "./geminiProxyClient";
+import { createGeminiServerProxy, INITIAL_SONG_MODEL_CHAIN } from "./geminiProxyClient";
 import {
   clearGeminiModelCooldown,
   getGeminiModelCooldown,
@@ -727,7 +727,12 @@ async function generateContentWithModelFallback(
   let firstFallbackReason: string | null = null;
 
   const autoFallbackEnabled = readGeminiAutoModelFallback();
-  const fixedModelChain = getFixedGeminiModelChain(modelChain);
+  const initialSong = context === "generateSong" || context.startsWith("generateSong v2");
+  const fixedModelChain = getFixedGeminiModelChain(
+    autoFallbackEnabled && initialSong && modelChain.length > 1
+      ? [...INITIAL_SONG_MODEL_CHAIN]
+      : modelChain,
+  );
   const limitedModelChain = autoFallbackEnabled ? fixedModelChain : fixedModelChain.slice(0, 1);
 
   const cooledModels = limitedModelChain

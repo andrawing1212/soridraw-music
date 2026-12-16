@@ -1,4 +1,4 @@
-import { MUSIC_NOTE_FENCE_ENABLED, savePrivateMusicNoteFence, isMusicNoteFenceDefiniteRejection, musicNoteFenceUnavailableError } from './services/musicNoteFenceCandidate';
+import { createMusicNoteFenceApplicationTransport, MUSIC_NOTE_FENCE_ENABLED, savePrivateMusicNoteFence, isMusicNoteFenceDefiniteRejection, musicNoteFenceUnavailableError } from './services/musicNoteFenceCandidate';
 import type { MusicNoteFenceAttempt } from './lib/musicNoteGuardedDraft';
 import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
@@ -13026,7 +13026,7 @@ const toggleCycleVariantSelection = (
       const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED
         ? async () => {
           if(!user?.uid||auth.currentUser?.uid!==user.uid||!fenceAttempt)throw musicNoteFenceUnavailableError();
-          const committed=await savePrivateMusicNoteFence(user,id,lyricExpectedFingerprint,updates,fenceAttempt);
+          const committed=await savePrivateMusicNoteFence(user,id,lyricExpectedFingerprint,updates,fenceAttempt,createMusicNoteFenceApplicationTransport({enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:()=>auth.currentUser?.uid,fetchImpl:(url,init)=>fetch(url,init)}));
           sanitizedUpdates=sanitizeForFirestore(committed);
           favoriteUpdatedAtMs=committed.updatedAtMs;
           Object.assign(syncItem,sanitizedUpdates);

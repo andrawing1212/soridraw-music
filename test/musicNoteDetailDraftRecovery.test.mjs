@@ -411,6 +411,7 @@ test('private live Worker guard rejects public state and ownership drift', async
       auth: { currentUser: { uid: 'owner' } },
       getExploreMusicNotePublicationStateForSettlement: async () => state,
       MUSIC_NOTE_FENCE_ENABLED: false,
+      createMusicNoteFenceApplicationTransport: () => { throw Error('disabled fence must not construct a transport'); },
       readPrivateMusicNoteFenceEpoch: async () => { throw Error('disabled fence must not be called'); },
       Error,
       ...overrides,
@@ -429,7 +430,7 @@ test('private live Worker guard rejects public state and ownership drift', async
   assert.match(page, /await requireCurrentPrivateLyric\(uid,current\.sourceId\):undefined;[\s\S]*?await updateFavorite\(current\.sourceId/);
   assert.match(page, /notePublicLyricVerified[\s\S]*?setActiveEditSection\('lyrics-ko'\)/);
   let reads=0;
-  const enabled={MUSIC_NOTE_FENCE_ENABLED:true,readPrivateMusicNoteFenceEpoch:async (user,id)=>{reads++;assert.equal(user.uid,'owner');assert.equal(id,'song');return 42;}};
+  const enabled={MUSIC_NOTE_FENCE_ENABLED:true,createMusicNoteFenceApplicationTransport:()=>({}),readPrivateMusicNoteFenceEpoch:async (user,id)=>{reads++;assert.equal(user.uid,'owner');assert.equal(id,'song');return 42;}};
   assert.equal(await makeGuard({status:'private',registered:false},enabled)('owner','song'),42);
   await assert.rejects(makeGuard({status:'public',registered:true},enabled)('owner','song'),/music-note-private-state-unverified/);
   assert.equal(reads,1,'public state must not invoke fence');
@@ -611,8 +612,9 @@ const createFenceTab = ({ ordinary = { writes: [], fail: null }, drafts, server,
     ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, error: noop, warn: noop }, Error, String, Object, JSON, Set,
     window: { addEventListener: noop, removeEventListener: noop },
     MUSIC_NOTE_FENCE_ENABLED: true,
+    createMusicNoteFenceApplicationTransport: () => server.transport,
     splitMusicNoteFencePatch: client.splitMusicNoteFencePatch,
-    readPrivateMusicNoteFenceEpoch: (u, id) => client.readPrivateMusicNoteFenceEpoch(u, id, server.transport),
+    readPrivateMusicNoteFenceEpoch: (u, id, transport) => client.readPrivateMusicNoteFenceEpoch(u, id, transport),
     getExploreMusicNotePublicationStateForSettlement: async () => status(),
     favoriteDetailOpenRequestRef: { current: 0 },
     favoriteDetailServerBaselineRef: emptyRef(),
@@ -888,11 +890,12 @@ test('wiring: App uses the fence only behind the OFF flag, never falls back to F
   const app = source('src/App.tsx');
   const candidate = source('src/services/musicNoteFenceCandidate.ts');
   assert.match(candidate, /export const MUSIC_NOTE_FENCE_ENABLED: boolean = false;/);
-  assert.doesNotMatch(candidate, /https?:\/\//, 'no live endpoint literal');
+  assert.deepEqual(candidate.match(/https?:\/\/[^'"]+/g), ['https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/saveMusicNotePrivateLyricP0'], 'only the pinned candidate endpoint is permitted');
+  assert.match(candidate, /if \(!options.enabled\) return unavailable;\s*return createMusicNoteFenceHttpTransport\(/, 'disabled transport must return before constructing HTTP transport');
   assert.doesNotMatch(app + source('src/pages/FavoritesPage.tsx'), /createMusicNoteFenceHttpTransport/, 'transport is not constructed by app code');
   const fenceBranch = app.slice(app.indexOf('const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED'));
   const branch = fenceBranch.slice(0, fenceBranch.indexOf(': lyricExpectedFingerprint !== undefined'));
-  assert.match(branch, /savePrivateMusicNoteFence\(user,id,lyricExpectedFingerprint,updates,fenceAttempt\)/);
+  assert.match(branch, /savePrivateMusicNoteFence\(user,id,lyricExpectedFingerprint,updates,fenceAttempt,createMusicNoteFenceApplicationTransport\(/);
   assert.doesNotMatch(branch, /updateDoc|runTransaction|setDoc/, 'no direct Firestore fallback inside the fence branch');
   assert.match(app, /isMusicNoteFenceDefiniteRejection\(error\)\|\|\['permission-denied'/);
 });

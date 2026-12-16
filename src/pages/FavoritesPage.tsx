@@ -5244,7 +5244,7 @@ export default function FavoritesPage({
     const view=readNoteLyricView(selectedSong,slot);
     if(noteLyricIsBusy(slot)&&noteLyricBusy?.first)return <div role="status" aria-live="polite" className="flex h-[380px] flex-col items-center justify-center gap-3 text-sm"><Music className="h-8 w-8 text-[#FFC1BC] motion-safe:animate-pulse"/>가사를 생성하고 있습니다.</div>;
     const other=readNoteLyricView(selectedSong,slot==='korean'?'english':'korean');
-    const failure=noteLyricFailure?.uid===user?.uid&&noteLyricFailure?.id===getFavoriteDocumentId(selectedSong)
+    const failure=noteLyricFailure&&noteLyricFailure.uid===user?.uid&&noteLyricFailure.id===getFavoriteDocumentId(selectedSong)
       &&noteLyricFailure.request===favoriteDetailOpenRequestRef.current&&noteLyricFailure.slot===slot?noteLyricFailure.message:null;
     if(!view.current.text.trim()&&!isSelectedSongReadOnly&&other.current.text.trim()){
       const korean=noteKoreanSource(selectedSong);
@@ -5310,25 +5310,6 @@ export default function FavoritesPage({
   // The PREVIEW card controls are restored without enabling the unverified
   // lyric-generation/publication write path (103/431 ACK HOLD).
   const noteLyricGenerationHoldMessage = '가사 생성은 서버 저장 검증 후 사용할 수 있습니다.';
-  const noteForeignLanguageOptions: Array<{ value: LanguageCode; label: string }> = [
-    { value: 'en', label: '영어' }, { value: 'ja', label: '일본어' },
-    { value: 'zh', label: '중국어' }, { value: 'es', label: '스페인어' },
-    { value: 'fr', label: '프랑스어' }, { value: 'de', label: '독일어' },
-    { value: 'ru', label: '러시아어' }, { value: 'th', label: '태국어' },
-  ];
-
-  const otherLyricViewForAddition = readNoteLyricView(selectedSong, 'korean');
-  const otherCurrentLyricForAddition = musicNoteLyricSlots(selectedSong).korean;
-  const noteAvailableForeignLanguageOptions = noteForeignLanguageOptions.filter(({ value }) =>
-    !(otherCurrentLyricForAddition.text.trim() && otherCurrentLyricForAddition.lang === value) &&
-    !(otherLyricViewForAddition.entry.text.trim() && otherLyricViewForAddition.entry.lang === value)
-  );
-  const noteForeignLyricSourceLabel = otherCurrentLyricForAddition.lang === 'ko' && otherCurrentLyricForAddition.text.trim()
-    && otherLyricViewForAddition.entry.lang === 'ko' && otherLyricViewForAddition.entry.text.trim()
-    ? `한글 ${otherLyricViewForAddition.index + 1}번 가사`
-    : '현재 곡의 제목과 가사';
-
-
   const noteLyricDisplay = (slot: MusicNoteLyricSlot, editedText?: string) => {
     const { entry } = readNoteLyricView(selectedSong, slot);
     return projectLyricCues(

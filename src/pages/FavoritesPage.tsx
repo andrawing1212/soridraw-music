@@ -2025,7 +2025,12 @@ export default function FavoritesPage({
     uid:string,sourceId:string,attemptId:string,needsPublication:boolean,ackResult:Awaited<ReturnType<typeof acknowledgeMusicNoteDraftSettlement>>,proof:'ack'|'observed'='ack',
   )=>{
     if(ackResult==='conflict')requireMusicNoteDraftStored(ackResult);
-    if(!needsPublication){requireMusicNoteDraftStored(ackResult);return;}
+    if(!needsPublication){
+      requireMusicNoteDraftStored(ackResult);
+      // A later ordinary detail save of a song with a deferred public copy retries it once.
+      if(hasMusicNoteLyricPublicCopyPending(uid,sourceId))await retryMusicNoteLyricPublicCopyOnce(uid,sourceId);
+      return;
+    }
     if(!user||auth.currentUser?.uid!==uid||user.uid!==uid)throw new Error('music-note-draft-owner-changed');
     const local=await inspectMusicNoteDetailDraft(uid,sourceId);
     if(local.status!=='ready'||local.settlement?.attemptId!==attemptId)throw new Error('music-note-draft-storage-conflict');
@@ -2039,16 +2044,21 @@ export default function FavoritesPage({
       :await publishMusicNoteLyricPublicCopyOnce(uid,sourceId,async()=>requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId)));
     // Remember the stale public copy before the journal forgets the obligation.
     if(outcome==='deferred')markMusicNoteLyricPublicCopyPending(uid,sourceId);
-    else if(outcome==='published')clearMusicNoteLyricPublicCopyPending(uid,sourceId);
+    else clearMusicNoteLyricPublicCopyPending(uid,sourceId);
     requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId));
     if(outcome==='deferred'&&auth.currentUser?.uid===uid)showFavoriteToast('가사는 저장됐습니다. 공개곡 반영은 대기 중이며 이 곡을 다시 열 때 다시 반영합니다.');
     requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
   };
-  // Follow-up for a deferred public copy: on the next open of that song (detail
-  // ready, owned, no draft settlement of its own in flight) try the same guarded
-  // publish once. Published -> marker cleared. Deferred -> marker kept for the next
-  // open. Not public -> marker kept (a later re-publication may need it) but no
-  // further read this session. Songs without the marker spend nothing.
+  // Follow-up for a deferred public copy, triggered only by the user's own next open
+  // of that song or next detail save (no timer, no polling): the same guarded publish
+  // runs once. Published or confirmed not public -> marker cleared. Deferred -> marker
+  // kept for the next trigger. Songs without the marker spend nothing.
+  const retryMusicNoteLyricPublicCopyOnce=async(uid:string,sourceId:string)=>{
+    let outcome:'published'|'not-public'|'deferred'='deferred';
+    try{outcome=await publishMusicNoteLyricPublicCopyOnce(uid,sourceId);}catch{outcome='deferred';}
+    if(outcome!=='deferred')clearMusicNoteLyricPublicCopyPending(uid,sourceId);
+    return outcome;
+  };
   const musicNoteLyricPublicCopyRetriedRef=useRef(new Set<string>());
   const musicNoteLyricPublicCopyRetryId=selectedSong?getFavoriteDocumentId(selectedSong):'';
   useEffect(()=>{
@@ -2056,10 +2066,10 @@ export default function FavoritesPage({
     if(!uid||!id||isSelectedSongReadOnly||musicNoteLyricPublicCopyRetriedRef.current.has(key)||!hasMusicNoteLyricPublicCopyPending(uid,id))return;
     if(favoriteDetailPendingPatchRef.current.get(uid,id)||favoriteDetailFlushInFlightRef.current.get(uid,id)||favoriteDetailDraftPersistInFlightRef.current.get(uid,id))return;
     musicNoteLyricPublicCopyRetriedRef.current.add(key);
-    void publishMusicNoteLyricPublicCopyOnce(uid,id).then(outcome=>{
-      if(outcome==='published')clearMusicNoteLyricPublicCopyPending(uid,id);
+    // One attempt per open; a still-deferred copy may try again on a later open.
+    void retryMusicNoteLyricPublicCopyOnce(uid,id).then(outcome=>{
       if(outcome==='deferred')musicNoteLyricPublicCopyRetriedRef.current.delete(key);
-    }).catch(()=>{musicNoteLyricPublicCopyRetriedRef.current.delete(key);});
+    });
   },[user?.uid,musicNoteLyricPublicCopyRetryId,isSelectedSongReadOnly]);
   const restoreDefinitelyRejectedDetailDraft=async(uid:string,sourceId:string,attemptId:string)=>{
     const recorded=await recordRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId);
@@ -7665,6 +7675,15 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       } else if (state.status === 'public') {
         const savedOptions = await setExploreTrackPublicationOptions(user, state.trackId, options);
         nextState = { ...state, ...savedOptions, status: 'public' };
+        // A deferred lyric public copy rides on this explicit public-settings save with the
+        // same call/state shape as the title-save branch ({...state,...options} from this
+        // dialog, inside the same in-flight guard). Failure keeps the marker silently.
+        if (nextState.registered && hasMusicNoteLyricPublicCopyPending(user.uid, sourceId)) {
+          try {
+            nextState = await publishExploreMusicNoteTitleAndOptions428(user, sourceId, { ...nextState, status: 'public', registered: true });
+            clearMusicNoteLyricPublicCopyPending(user.uid, sourceId);
+          } catch (error) { console.warn('Music Note lyric public copy still pending:', error); }
+        }
         showFavoriteToast('공개 설정을 저장했습니다.');
       } else if (state.registered) {
         nextState = await setExploreTrackVisibility(user, state.trackId, true, options);

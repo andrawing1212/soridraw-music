@@ -90,7 +90,22 @@ export function createMusicNoteFenceHttpTransport(options:MusicNoteFenceHttpOpti
   };
 }
 
-// Tests and the future wiring inject a transport; production default is unavailable.
+// Application wiring uses the exact Firebase HTTPS function, never an arbitrary URL.
+// Keep the compile-time gate and the server admission gate independent.
+export function createMusicNoteFenceApplicationTransport(options: {
+  enabled: boolean;
+  currentUid: () => string | null | undefined;
+  fetchImpl: MusicNoteFenceHttpOptions['fetchImpl'];
+}): MusicNoteFenceTransport {
+  if (!options.enabled) return unavailable;
+  return createMusicNoteFenceHttpTransport({
+    endpoint: 'https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/saveMusicNotePrivateLyricP0',
+    currentUid: options.currentUid,
+    fetchImpl: options.fetchImpl,
+  });
+}
+
+// Explicit transport injection remains available for isolated tests.
 export async function readPrivateMusicNoteFenceEpoch(user:UserToken,sourceId:string,transport:MusicNoteFenceTransport=unavailable):Promise<number>{
   const a=await transport(user,{action:'eligibility',sourceId});
   if(a?.uid!==user.uid||a.sourceId!==sourceId||!Number.isSafeInteger(a.epoch)||a.epoch<0)throw ackUnknown();

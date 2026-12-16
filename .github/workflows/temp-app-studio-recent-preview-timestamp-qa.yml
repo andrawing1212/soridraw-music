@@ -1,0 +1,28 @@
+name: Exact Studio Recent text-preview timestamp regression
+on:
+  push:
+    branches: [qa/app-studio-recent-preview-timestamp-20261216]
+    paths: ['.github/workflows/temp-app-studio-recent-preview-timestamp-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7850399ba9b6396b212fc940db3219c4d753885b
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact Studio candidate pin
+        run: |
+          test "$(git rev-parse HEAD)" = 7850399ba9b6396b212fc940db3219c4d753885b
+          test "$(git hash-object src/lib/recentSongCanonicalPreviewGuard453.ts)" = 52244b980d66e90522fc13ef61ebc44218152562
+          test "$(git hash-object test/studioRecentPreviewTextRevision.test.mjs)" = b228c770ef94e8a1fa611110068aaa37bd50e215
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/studioRecentPreviewTextRevision.test.mjs
+      - run: npm run lint
+      - run: npm run build

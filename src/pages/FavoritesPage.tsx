@@ -5202,6 +5202,22 @@ export default function FavoritesPage({
   const renderNoteLyricBody=(slot:MusicNoteLyricSlot)=>{
     const view=readNoteLyricView(selectedSong,slot);
     if(noteLyricIsBusy(slot)&&noteLyricBusy?.first)return <div role="status" aria-live="polite" className="flex h-[380px] flex-col items-center justify-center gap-3 text-sm"><Music className="h-8 w-8 text-[#FFC1BC] motion-safe:animate-pulse"/>가사를 생성하고 있습니다.</div>;
+    // A foreign-only Music Note song may have no Korean lyric. Reuse the same
+    // explicit language-add card and the existing private, guarded generation
+    // path used for Korean-first songs; never generate or write on open.
+    if(!view.entry.text.trim()&&!isSelectedSongReadOnly&&slot==='korean'&&musicNoteLyricSlots(selectedSong).english.text.trim()){
+      return <div className="space-y-1">
+        <LyricLanguageAddCard
+          key={getFavoriteDocumentId(selectedSong)+':add-ko'}
+          options={[{value:'ko' as LanguageCode,label:'한글'}]}
+          sourceLabel="현재 곡의 제목과 가사"
+          disabled={!notePrivateLyricVerified||isEditing||!!noteLyricBusy||isFavoriteDetailOpening}
+          onGenerate={lang=>void generateNoteLyric('korean',lang)}
+          accent="note"
+        />
+        {!notePrivateLyricVerified&&<p role="status" className="px-4 pb-2 text-center text-xs text-white/55">{noteLyricGenerationHoldMessage}</p>}
+      </div>;
+    }
     if(!view.entry.text.trim()&&!isSelectedSongReadOnly&&slot==='english'&&musicNoteLyricSlots(selectedSong).korean.text.trim()){
       const other=readNoteLyricView(selectedSong,'korean');
       const korean=noteKoreanSource(selectedSong);

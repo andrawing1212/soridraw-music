@@ -421,13 +421,17 @@ test('private live Worker guard rejects public state and ownership drift', async
     runInNewContext(transpile(guardSource + '\nexports.guard = requireCurrentPrivateLyric;'), context);
     return exports.guard;
   };
-  await assert.doesNotReject(makeGuard({status:'private',registered:false})('owner','song'));
-  await assert.rejects(makeGuard({status:'public',registered:true})('owner','song'), /music-note-private-state-unverified/);
-  await assert.rejects(makeGuard({status:'private',registered:true})('owner','song'), /music-note-private-state-unverified/);
+  // Fence OFF (production): PREVIEW parity — owner check only, zero Worker reads,
+  // private and public owned songs both proceed to the canonical draft path.
+  let offReads = 0;
+  const countingRead = { getExploreMusicNotePublicationStateForSettlement: async () => { offReads++; throw Error('fence OFF must not read'); } };
+  assert.equal(await makeGuard(null, countingRead)('owner','song'), undefined);
+  assert.equal(await makeGuard({status:'public',registered:true}, countingRead)('owner','song'), undefined);
+  assert.equal(offReads, 0, 'fence OFF spends no Worker read before AI work or receipts');
   await assert.rejects(makeGuard({status:'private',registered:false})('stranger','song'), /music-note-private-owner-unverified/);
   await assert.rejects(makeGuard({status:'private',registered:false},{auth:{currentUser:{uid:'someone-else'}}})('owner','song'), /music-note-private-owner-unverified/);
   await assert.rejects(makeGuard({status:'private',registered:false})('owner',''), /music-note-private-owner-unverified/);
-  await assert.rejects(makeGuard(null,{getExploreMusicNotePublicationStateForSettlement:async()=>{throw Error('offline')}})('owner','song'), /offline/);
+  assert.equal(offReads, 0);
   assert.match(page, /await requireCurrentPrivateLyric\(uid,pending\.songId\):undefined;[\s\S]*?await updateFavorite\(pending\.songId/);
   assert.match(page, /await requireCurrentPrivateLyric\(uid,current\.sourceId\):undefined;[\s\S]*?await updateFavorite\(current\.sourceId/);
   assert.match(page, /notePublicLyricVerified[\s\S]*?setActiveEditSection\('lyrics-ko'\)/);
@@ -435,6 +439,8 @@ test('private live Worker guard rejects public state and ownership drift', async
   const enabled={MUSIC_NOTE_FENCE_ENABLED:true,createMusicNoteFenceApplicationTransport:()=>({}),readPrivateMusicNoteFenceEpoch:async (user,id)=>{reads++;assert.equal(user.uid,'owner');assert.equal(id,'song');return 42;}};
   assert.equal(await makeGuard({status:'private',registered:false},enabled)('owner','song'),42);
   await assert.rejects(makeGuard({status:'public',registered:true},enabled)('owner','song'),/music-note-private-state-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:true},enabled)('owner','song'),/music-note-private-state-unverified/);
+  await assert.rejects(makeGuard(null,{...enabled,getExploreMusicNotePublicationStateForSettlement:async()=>{throw Error('offline')}})('owner','song'),/offline/);
   assert.equal(reads,1,'public state must not invoke fence');
   await assert.rejects(makeGuard({status:'private',registered:false},{...enabled,readPrivateMusicNoteFenceEpoch:async()=>{throw Error('fence offline')}})('owner','song'),/fence offline/);
 });

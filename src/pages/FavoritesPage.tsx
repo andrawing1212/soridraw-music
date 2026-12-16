@@ -4891,17 +4891,21 @@ export default function FavoritesPage({
     }
   };
 
-  // Private-only app402 candidate: the live Worker must verify current privacy.
-  // Any unknown/public status fails closed; no general publish fallback.
+  // Fence OFF (production): PREVIEW parity. Private and public owned songs share the
+  // canonical Music Note draft path; no Worker read on open or before AI work. The
+  // single publication-state read happens once at settlement. Fence ON keeps the
+  // private-only live Worker check (any unknown/public status fails closed).
   const [notePrivateLyricEligibility,setNotePrivateLyricEligibility]=useState<{uid:string;id:string;status:'private'|'public'}|null>(null);
   const notePrivateLyricSourceId=selectedSong?getFavoriteDocumentId(selectedSong):'';
-  const notePrivateLyricVerified=Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='private'&&!isSelectedSongReadOnly);
-  const notePublicLyricVerified=Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='public'&&!isSelectedSongReadOnly);
+  const notePrivateLyricVerified=MUSIC_NOTE_FENCE_ENABLED
+    ?Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='private'&&!isSelectedSongReadOnly)
+    :Boolean(user&&notePrivateLyricSourceId&&!isSelectedSongReadOnly);
+  const notePublicLyricVerified=MUSIC_NOTE_FENCE_ENABLED&&Boolean(user&&notePrivateLyricEligibility?.uid===user.uid&&notePrivateLyricEligibility?.id===notePrivateLyricSourceId&&notePrivateLyricEligibility.status==='public'&&!isSelectedSongReadOnly);
   useEffect(()=>{
     const uid=String(user?.uid||''),id=notePrivateLyricSourceId;
     let cancelled=false;
     setNotePrivateLyricEligibility(null);
-    if(!uid||!id||isSelectedSongReadOnly)return()=>{cancelled=true;};
+    if(!MUSIC_NOTE_FENCE_ENABLED||!uid||!id||isSelectedSongReadOnly)return()=>{cancelled=true;};
     void getExploreMusicNotePublicationStateForSettlement(user!,id).then(state=>{
       if(cancelled||auth.currentUser?.uid!==uid)return;
       if(state.status==='private'&&state.registered===false)setNotePrivateLyricEligibility({uid,id,status:'private'});
@@ -4911,10 +4915,11 @@ export default function FavoritesPage({
   },[user?.uid,notePrivateLyricSourceId,isSelectedSongReadOnly]);
   const requireCurrentPrivateLyric=async(uid:string,id:string)=>{
     if(!user||auth.currentUser?.uid!==uid||user.uid!==uid||!id)throw Error('music-note-private-owner-unverified');
+    // Fence OFF: owner check only, zero Worker reads (PREVIEW parity).
+    if(!MUSIC_NOTE_FENCE_ENABLED)return undefined;
     const state=await getExploreMusicNotePublicationStateForSettlement(user,id);
     if(state.status!=='private'||state.registered!==false)throw Error('music-note-private-state-unverified');
-    if(MUSIC_NOTE_FENCE_ENABLED)return readPrivateMusicNoteFenceEpoch(user,id,createMusicNoteFenceApplicationTransport({enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:()=>auth.currentUser?.uid,fetchImpl:(url,init)=>fetch(url,init)}));
-    return undefined;
+    return readPrivateMusicNoteFenceEpoch(user,id,createMusicNoteFenceApplicationTransport({enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:()=>auth.currentUser?.uid,fetchImpl:(url,init)=>fetch(url,init)}));
   };
   const noteLanguageLabels:Record<string,{ko:string;api:string}> = {
     ko:{ko:'한글',api:'Korean'},en:{ko:'영어',api:'English'},ja:{ko:'일본어',api:'Japanese'},

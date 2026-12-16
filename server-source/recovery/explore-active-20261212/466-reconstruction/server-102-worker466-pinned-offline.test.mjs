@@ -68,10 +68,10 @@ test('pinned 466 diagnostic refuses wrong input without reading or revealing pri
 test('content102 index2 port limits source-drift to one guarded options expression', () => {
   const recipe = readFileSync(new URL('../../preview-971b666f078a/cloudflare/explore-worker/patches/102-music-note-content-only-511.mjs', import.meta.url), 'utf8');
   const bytes = Buffer.from(recipe, 'utf8');
-  assert.equal(createHash('sha1').update(`blob ${bytes.length}\\0`).update(bytes).digest('hex'),
+  assert.equal(createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
     '23f915030102d8377cbba4c6ad7d59aebec780ba');
-  const expression = recipe.slice(recipe.indexOf('const changes=['), recipe.indexOf('\\nfor(const [a,b] of changes){'));
-  const pairs = runInNewContext(`${expression}\\nchanges;`, Object.create(null), { timeout: 1500 });
+  const expression = recipe.slice(recipe.indexOf('const changes=['), recipe.indexOf('\nfor(const [a,b] of changes){'));
+  const pairs = runInNewContext(`${expression}\nchanges;`, Object.create(null), { timeout: 1500 });
   const [before, after] = pairs[2];
   const oldMerge = 'sharedFeedId069(item) === trackId ? { ...item, ...patch } : item';
   const newMerge = 'sharedFeedId069(item) === trackId ? (operation.contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch }) : item';
@@ -96,7 +96,7 @@ test('content102 index2 port limits source-drift to one guarded options expressi
   for (const [source, code] of [
     [synthetic.replace('if (!existing) return null;', 'if (existing) return null;'), 'INDEX2_NO_UPSERT'],
     [synthetic.replace('operation.kind === "options"', 'operation.kind === "publish"'), 'INDEX2_OPTIONS_KIND'],
-    [synthetic + '\\n' + oldMerge, 'INDEX2_MERGE'],
+    [synthetic + '\n' + oldMerge, 'INDEX2_MERGE'],
     [synthetic.replace(oldMerge, newMerge), 'INDEX2_MERGE'],
     [synthetic.replace('function sharedFeedNext069(', 'function other('), 'INDEX2_FUNCTION'],
   ]) {

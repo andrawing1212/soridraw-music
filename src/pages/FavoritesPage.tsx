@@ -5081,16 +5081,10 @@ export default function FavoritesPage({
       if(requested!==undefined||!view.current.text.trim()||target!==view.current.lang){
         const adding=!view.current.text.trim();
         const sourceTitle=basis.title||title;
-        try{
-          const bundle=await noteLyricRequest(translateTitleAndLyrics(sourceTitle,basis.text,noteLanguageLabels[target].api,'server-managed'),45000);
-          text=String(bundle.lyrics||'').trim();title=String(bundle.title||title).trim();
-        }catch(error){
-          // Reuse Studio's lyrics-only fallback for explicit additions.
-          // Do not automatically repeat an ambiguous paid timeout or auth/quota error.
-          const message=String((error as any)?.message||error||'');
-          if(!adding||/timeout|unauthenticated|permission.denied|api.?key|quota|rate.limit/i.test(message))throw error;
-          console.warn('Music Note title/lyric bundle failed; trying lyrics-only fallback.');
-        }
+        // The service normalizes upstream errors. Any rejected bundle must
+        // stop here: only an explicit successful empty response may fall back.
+        const bundle=await noteLyricRequest(translateTitleAndLyrics(sourceTitle,basis.text,noteLanguageLabels[target].api,'server-managed'),45000);
+        text=String(bundle.lyrics||'').trim();title=String(bundle.title||title).trim();
         if(adding&&!text){
           if(!requestStillCurrent())throw new Error('music-note-lyric-concurrent-change');
           await requireCurrentPrivateLyric(uid,id);

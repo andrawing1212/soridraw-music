@@ -890,7 +890,8 @@ test('wiring: App uses the fence only behind the OFF flag, never falls back to F
   const app = source('src/App.tsx');
   const candidate = source('src/services/musicNoteFenceCandidate.ts');
   assert.match(candidate, /export const MUSIC_NOTE_FENCE_ENABLED: boolean = false;/);
-  assert.doesNotMatch(candidate, /https?:\/\//, 'no live endpoint literal');
+  assert.deepEqual(candidate.match(/https?:\/\/[^'"]+/g), ['https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/saveMusicNotePrivateLyricP0'], 'only the pinned candidate endpoint is permitted');
+  assert.match(candidate, /if \(!options.enabled\) return unavailable;\s*return createMusicNoteFenceHttpTransport\(/, 'disabled transport must return before constructing HTTP transport');
   assert.doesNotMatch(app + source('src/pages/FavoritesPage.tsx'), /createMusicNoteFenceHttpTransport/, 'transport is not constructed by app code');
   const fenceBranch = app.slice(app.indexOf('const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED'));
   const branch = fenceBranch.slice(0, fenceBranch.indexOf(': lyricExpectedFingerprint !== undefined'));

@@ -9107,7 +9107,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     </motion.div>
   );
 
-  const musicNotePreparing = (isFavoritesLoading && activeFavoriteSource.length === 0) || sharedMusicNoteLoading;
+  // The App startup gate is authoritative even when an older local list is
+  // nonempty. Do not flash old saved songs before the current Catalog arrives.
+  const musicNotePreparing = (!isMusicNoteSharedView && isFavoritesLoading) || sharedMusicNoteLoading;
   const isMusicNoteEmbedded = window.location.pathname === '/studio' || Boolean(studioWorkspaceHeroHost);
 
   return (

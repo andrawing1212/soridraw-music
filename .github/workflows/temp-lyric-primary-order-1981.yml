@@ -1,4 +1,4 @@
-name: Explore exact publication and curated convergence QA
+name: Studio exact terminal Gemini guard QA
 on:
   push:
     branches: [qa/lyric-primary-order-1981-20261216]
@@ -12,33 +12,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: b722fd5d8ca2cb76d4e3ebc8ea07bda3411dc016
-          persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 6238aacfca80fae1751d9cbea19192654aa86dbb
-          path: .qa-input
+          ref: ba22ce9829447014c2b626fbde28063ef5135024
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
-      - name: Exact disjoint candidate pins and overlay
+      - name: Verify exact candidate and blobs
         run: |
-          test "$(git rev-parse HEAD)" = b722fd5d8ca2cb76d4e3ebc8ea07bda3411dc016
-          test "$(git -C .qa-input rev-parse HEAD)" = 6238aacfca80fae1751d9cbea19192654aa86dbb
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = 21e1642f1e852e86741cf039998179b195935879
-          test ! -e test/explorePublicationSettingsStaleOpen.test.mjs
-          test "$(git hash-object src/services/exploreCurationService.ts)" = a60ab7669eb44baf21253a383f4a4c5863f07e0a
-          test "$(git hash-object scripts/verify-524-curated-public-count-fence.mjs)" = ed5504bef720cf018151d653f93be6e993fb0cd4
-          cp .qa-input/src/pages/ExplorePage.tsx src/pages/ExplorePage.tsx
-          cp .qa-input/test/explorePublicationSettingsStaleOpen.test.mjs test/explorePublicationSettingsStaleOpen.test.mjs
-          test "$(git hash-object src/pages/ExplorePage.tsx)" = 1c89d5a92b958f141447445d9e8db0ba9ade0f07
-          test "$(git hash-object test/explorePublicationSettingsStaleOpen.test.mjs)" = 99e8be72f60f4536f870c94cfc6f243a62cd20f2
-          rm -rf .qa-input
+          test "$(git rev-parse HEAD)" = ba22ce9829447014c2b626fbde28063ef5135024
+          test "$(git hash-object src/services/geminiService.ts)" = 41100ef931a8b63be862992fe5efe7a12a5b7e7c
+          test "$(git hash-object test/studioV1TerminalGeminiFallback.test.mjs)" = bddef136fec3e011abdb822d14e6b2ebd923e529
       - run: npm ci --no-audit --no-fund
-      - name: Publication settings stale lookup regression
-        run: node --test test/explorePublicationSettingsStaleOpen.test.mjs
-      - name: Curated public count fence verifier
-        run: node scripts/verify-524-curated-public-count-fence.mjs
+      - run: node --test test/studioV1TerminalGeminiFallback.test.mjs
       - run: npm run lint
       - run: npm run build

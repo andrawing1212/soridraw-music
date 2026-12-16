@@ -6,6 +6,7 @@ import {
   clearGeminiModelCooldown,
   getGeminiModelCooldown,
   readGeminiAutoModelFallback,
+  readGeminiFixedModel,
   setGeminiModelCooldown,
 } from "./geminiModelPreferences";
 import {
@@ -519,17 +520,16 @@ function getAuditedAI(
   }) as GoogleGenAI;
 }
 
-// Stable production model priority for song generation.
-// Default order is 3.7 Flash -> 3.6 Flash -> 3.5 Flash -> 3.5 Flash-Lite -> 3.1 Flash-Lite.
-// Automatic fallback is optional per user and keeps this fixed priority on every new song.
+// Approved initial production model order: 3.5 Lite -> 3.1 Lite -> 3.8 -> 3.6.
+// Hydrogen is not enabled until API, schema, Functions and cost compatibility are verified.
+// Automatic fallback is optional per user and keeps this order on every new song.
 // Only explicit upstream 429 / transient 5xx unavailable responses, plus a model-specific 404 rollout mismatch, may advance.
 // The absolute request budget and Functions session guard are both capped at five physical calls.
 const GEMINI_TEXT_MODEL_CHAIN = [
-  "gemini-3.7-flash",
-  "gemini-3.6-flash",
-  "gemini-3.5-flash",
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
 ];
 function getFixedGeminiModelChain(modelChain: string[]): string[] {
   return Array.from(new Set(modelChain.filter(Boolean))).slice(0, 5);
@@ -728,7 +728,9 @@ async function generateContentWithModelFallback(
 
   const autoFallbackEnabled = readGeminiAutoModelFallback();
   const fixedModelChain = getFixedGeminiModelChain(modelChain);
-  const limitedModelChain = autoFallbackEnabled ? fixedModelChain : fixedModelChain.slice(0, 1);
+  // Manual OFF is pinned globally; caller-specific repair/translation chains
+  // must not change the user's chosen single model.
+  const limitedModelChain = autoFallbackEnabled ? fixedModelChain : [readGeminiFixedModel()];
 
   const cooledModels = limitedModelChain
     .map((model) => ({ model, cooldown: getGeminiModelCooldown(model) }))

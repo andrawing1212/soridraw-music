@@ -1,6 +1,19 @@
 import { auth } from "../firebase";
 
 const GEMINI_AUTO_MODEL_FALLBACK_STORAGE_BASE = "soridraw.geminiAutoModelFallback.v1";
+const GEMINI_FIXED_MODEL_STORAGE_BASE = "soridraw.geminiFixedModel.v1";
+export const GEMINI_FIXED_MODEL_IDS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+] as const;
+export type GeminiFixedModel = typeof GEMINI_FIXED_MODEL_IDS[number];
+export const DEFAULT_GEMINI_FIXED_MODEL: GeminiFixedModel = GEMINI_FIXED_MODEL_IDS[0];
+export function isGeminiFixedModel(value: unknown): value is GeminiFixedModel {
+  return typeof value === 'string' && GEMINI_FIXED_MODEL_IDS.some((model) => model === value);
+}
+
 const GEMINI_MODEL_COOLDOWN_STORAGE_BASE = "soridraw.geminiModelCooldown.v1";
 const GEMINI_MODEL_COOLDOWN_GUEST_SCOPE = "guest";
 
@@ -152,6 +165,30 @@ export function writeGeminiAutoModelFallback(
     window.localStorage.setItem(getStorageKey(resolvedUid), enabled ? "true" : "false");
   } catch {
     // Browser storage may be unavailable. Firestore remains the account source of truth.
+  }
+}
+
+export function readGeminiFixedModel(uid?: string | null): GeminiFixedModel {
+  if (typeof window === 'undefined') return DEFAULT_GEMINI_FIXED_MODEL;
+  const resolvedUid = resolveGeminiPreferenceUid(uid);
+  if (!resolvedUid) return DEFAULT_GEMINI_FIXED_MODEL;
+  try {
+    const stored = window.localStorage.getItem(`${GEMINI_FIXED_MODEL_STORAGE_BASE}.${resolvedUid}`);
+    return isGeminiFixedModel(stored) ? stored : DEFAULT_GEMINI_FIXED_MODEL;
+  } catch {
+    return DEFAULT_GEMINI_FIXED_MODEL;
+  }
+}
+
+export function writeGeminiFixedModel(value: unknown, uid?: string | null): void {
+  if (typeof window === 'undefined') return;
+  const resolvedUid = resolveGeminiPreferenceUid(uid);
+  if (!resolvedUid) return;
+  const model = isGeminiFixedModel(value) ? value : DEFAULT_GEMINI_FIXED_MODEL;
+  try {
+    window.localStorage.setItem(`${GEMINI_FIXED_MODEL_STORAGE_BASE}.${resolvedUid}`, model);
+  } catch {
+    // Firestore profile is authoritative; never block the existing local generation path.
   }
 }
 

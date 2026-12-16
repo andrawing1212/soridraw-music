@@ -1,6 +1,6 @@
 import type { GoogleGenAI } from '@google/genai';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
-import { getGeminiModelCooldown } from './geminiModelPreferences';
+import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModel } from './geminiModelPreferences';
 import { recordGeminiAuditModelSkips } from './geminiAuditLog';
 
 const CLOUD_FUNCTIONS_BASE_URL = 'https://us-central1-soridraw-app-866a5.cloudfunctions.net';
@@ -435,7 +435,12 @@ async function generateContentViaFirebase(params: any): Promise<any> {
 
   const idToken = await user.getIdToken();
   const appCheckToken = await getFirebaseAppCheckToken();
-  const requestParams = normalizeModelRequest(params);
+  // A signed-in manual selection is an exact singleton for every outbound
+  // generation/repair/language-mix request. Never silently expand it at proxy time.
+  const manualFixedModel = readGeminiAutoModelFallback(user.uid) ? null : readGeminiFixedModel(user.uid);
+  const requestParams = normalizeModelRequest(
+    manualFixedModel ? { ...params, model: manualFixedModel } : params,
+  );
   const meta = requestParams?.__soridrawMeta || {};
   if (requestParams && typeof requestParams === 'object') {
     delete requestParams.__soridrawMeta;
@@ -444,10 +449,18 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   const sessionId = String(meta.sessionId || '').trim();
   const serverSessionId = String(meta.serverSessionId || sessionId).trim();
   const context = String(meta.context || 'Gemini 호출').trim();
-  const requestedModelChain = normalizeRequestedModelChain(meta, requestParams);
-  const preFilteredCooldownSkips = getPreFilteredCooldownSkips(context, requestedModelChain);
-  const adaptiveRepair = resolveAdaptiveSmallRepair(context, sessionId, requestedModelChain);
-  const resolvedModelChain = adaptiveRepair?.modelChain || resolveLatencyModelChain(meta, requestParams);
+  const requestedModelChain = manualFixedModel ? [manualFixedModel] : normalizeRequestedModelChain(meta, requestParams);
+  const preFilteredCooldownSkips = manualFixedModel ? [] : getPreFilteredCooldownSkips(context, requestedModelChain);
+  const adaptiveRepair = manualFixedModel ? null : resolveAdaptiveSmallRepair(context, sessionId, requestedModelChain);
+  const resolvedModelChain = manualFixedModel
+    ? [manualFixedModel]
+    : adaptiveRepair?.modelChain || resolveLatencyModelChain(meta, requestParams);
+  if (manualFixedModel && getGeminiModelCooldown(manualFixedModel)?.reason === 'daily_quota_exhausted') {
+    throw Object.assign(new Error('GEMINI_RATE_LIMITED: 고정한 Gemini 모델의 일일 사용량이 소진되었습니다.'), {
+      status: 429,
+      code: 429,
+    });
+  }
   const concurrentResult = avoidConcurrentModelProbe(resolvedModelChain, context);
   const modelChain = concurrentResult.modelChain;
   const localModelSkips = dedupeModelSkips([

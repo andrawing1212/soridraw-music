@@ -1,3 +1,11 @@
+## CURRENT — APP435 Studio Recent 제목·가사 미확정 미리보기 보호 Hosting 배포 완료 (2026-12-16 KST)
+
+- 정식앱 **435**: GPT APP Studio #1954 exact `7850399ba9b6396b212fc940db3219c4d753885b` → main `d7acaf05c79ac1ea1dc88ac8cd46419915481d07`. GPT LEAD 비구현 독립 SOURCE PASS [review #6369020507](https://github.com/andrawing1212/soridraw-music/pull/1954#pullrequestreview-6369020507); QA [#49772270732](https://github.com/andrawing1212/soridraw-music/actions/runs/49772270732) exact pin·집중 6/6·TypeScript/Vite PASS. 일반 하트/미디어 `updatedAtMs` 증가가 더 최신 Studio Recent 제목·가사 RTDB 미리보기를 역전시키지 않게 전용 `editedInStudioAt` 우선, title-only revision 전달 보강. canonical 저장하트·공개·미디어는 보존.
+- APP435 version-only [#1955](https://github.com/andrawing1212/soridraw-music/pull/1955) → main `563b1ae6e92a3c72d7ff66cbd1843cf0b0528e0f`; Hosting-only trigger [#1957](https://github.com/andrawing1212/soridraw-music/pull/1957) → `8be9ab2f4e54f4bdf12004e55c499b14b6b555dd`. [실제 Actions #49773440708](https://github.com/andrawing1212/soridraw-music/actions/runs/49773440708) build/deploy **SUCCESS**, fixed source/trigger 검사 PASS, Firebase Hosting release complete, 양 정식 호스트 `app-version.json`/index/전체 dist byte `cmp` PASS. Artifact16986807038 업로드 ZIP SHA256 `d84b3ed0ef3e468da5c5ee8283094367d8df1eebb8d56efac1386b0f9c4f8243`; 내부 `hosting.tgz` SHA256 `560c1018da59cdb75fac0d4d600a77eab48fb8183f8c3c7112633ff44d9aae64`. **Rollback APP434: `sites/soridraw/versions/82bb495b66f4c978`**, 기존 direct-hosting-rollback 경로 보존.
+- 변경 범위 Hosting만: Functions/Rules/Worker/D1/R2/Firestore/RTDB/IAM·사용자 데이터 변경 0. **미검증**: 로그인 PC·모바일 Studio 제목/가사 미리보기 및 실기기 동기화, 30초 저장하트 핸드오프(#541 OFF)/서버 정산·물리 비용. #1956 Explore patch102 OFF 후보는 이 배포에 미포함. 현재 APP435의 브라우저 실사용 증거 없이 Studio 전체 DONE 판정 금지.
+
+---
+
 ## CURRENT — APP434 Music Note 가사 기능 Hosting 배포 완료 (2026-12-16 KST)
 
 - 정식앱 **434**: 디렉터 승인 [#7763431932](https://github.com/andrawing1212/soridraw-music/issues/1575#issuecomment-7763431932). 병합: #1946 exact `275d5b5bf` → main `5913ddd03`, #1949 exact `43982cd95` → `d00796a5f`, #1950 exact `ca874360e`(공개본 대기 후속 반영 보강: 다음 저장 재시도·비공개 확인 시 표식 삭제·옵션만 저장 시 재반영) → `b1d07ca18`. 세 PR 모두 비구현 독립 리뷰 approved.

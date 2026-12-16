@@ -1,0 +1,32 @@
+name: Music Note exact language and stale list regression
+on:
+  push:
+    branches: [qa/note-1971-list-firstpaint-20261216]
+    paths: ['.github/workflows/temp-note-1971-list-firstpaint-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9c1eaefafda201675c472b04653b8e2745b5f686
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact source pin
+        run: |
+          test "$(git rev-parse HEAD)" = 9c1eaefafda201675c472b04653b8e2745b5f686
+          test "$(git hash-object src/App.tsx)" = 9863ca2f9eb508212637594d1bdd6d934112f0c8
+          test "$(git hash-object src/pages/FavoritesPage.tsx)" = 94e5bc02bc4a7725550f745a7498fb652450b0fc
+          test "$(git hash-object test/musicNoteCatalogFailureKeepsList.test.mjs)" = d8c68763078cbd703b78f2c1bb7763c371f6c50e
+      - run: npm ci --no-audit --no-fund
+      - name: First paint and manual Sync changed-path regression
+        run: node --test test/musicNoteCatalogFailureKeepsList.test.mjs
+      - name: Language add focused regression
+        run: node --test --test-name-pattern='foreign-only Music Note additions|Music Note foreign-only add|Music Note addition exposes|changing the only foreign lyric|adding a foreign language archives' test/musicNoteDetailDraftRecovery.test.mjs
+      - run: npm run lint
+      - run: npm run build

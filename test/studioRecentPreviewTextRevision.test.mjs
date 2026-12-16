@@ -127,7 +127,7 @@ test('oversized RTDB text-preview keeps its dedicated revision in the compact fa
   const syncSource = readFileSync('src/services/userDomainSyncService.ts', 'utf8');
   const begin = syncSource.indexOf('__recentSongPartial: true,');
   assert.ok(begin >= 0, 'compact RTDB preview branch must exist');
-  const compactBranch = syncSource.slice(begin, begin + 1100);
+  const compactBranch = syncSource.slice(begin, syncSource.indexOf('  const full: Record<string, unknown>', begin));
   assert.ok(compactBranch.includes('__recentSongEditPreview: true'));
   assert.match(compactBranch, /editedInStudioAt: applied[.]editedInStudioAt [?][?] null/);
 });

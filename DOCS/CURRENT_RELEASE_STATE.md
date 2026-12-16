@@ -1,3 +1,11 @@
+## CURRENT — APP437 Studio Recent 압축 미리보기 텍스트 최신성 보호 Hosting 배포 완료 (2026-12-16 KST)
+
+- 정식앱 **437**: GPT LEAD #1960 exact `ba3601a9298e07c9452ff511f4b9cf16bbe25d4b` → main `abdde6f0f002351cd19e0e213bdf1ec3f0b76435`. GPT APP **비구현 독립 SOURCE PASS** [review #6370269752](https://github.com/andrawing1212/soridraw-music/pull/1960#pullrequestreview-6370269752), exact [QA #49777184220](https://github.com/andrawing1212/soridraw-music/actions/runs/49777184220) **8/8 + TypeScript/Vite PASS**. 미버전 legacy/size-limited RTDB Recent 텍스트 preview가 확정 canonical `editedInStudioAt` 이후 generic `updatedAtMs`만으로 제목·가사를 역전하지 못하게 보호; compact 발행에도 전용 텍스트 revision 유지. 기존 하트/미디어·legacy 동작 보호.
+- APP437 version-only [#1964](https://github.com/andrawing1212/soridraw-music/pull/1964) → main `f010cd9187bc01a0ca5780c9db30491cd7b0bd0e`; Hosting-only trigger [#1965](https://github.com/andrawing1212/soridraw-music/pull/1965) → `b17ff4619dedc0860baf60f75f2f442fe0cfa7b3`. [실제 Actions #49787335822](https://github.com/andrawing1212/soridraw-music/actions/runs/49787335822) build job153385683363·deploy job153386263274 **completed/SUCCESS**, Firebase Hosting release complete, `soridraw.com`·`soridraw.web.app` app-version/index/전체 dist 원본 byte `cmp` PASS. Artifact16994685976 ZIP SHA256 `a1724ab4894c6959b5c103e497f529e1a448d638800bee7058a9f5d38b60b625`; 내부 hosting.tgz SHA256 `2b15c4bcf8706eeb0580c91fe641412ade63f189a9e960f1d68bfbdaa606e0c5`. **APP436 rollback: `sites/soridraw/versions/8af4732d5868cace`**, 롤백 미실행.
+- Hosting 수정만: Functions/Rules/Worker/D1/R2/Firestore/RTDB/IAM·공유 사용자 데이터 변경 0. 로그인 PC↔모바일 실제 RTDB 실수신·150초 Recent 정산·물리 비용 미검증; Studio save-heart #541 30초 handoff **OFF** 유지. #1956 Worker466 content-only patch102 Draft/OFF, 실제 private positive/운영 승인 전 미적용. APP436 기존 전각 섹션 표시 기능 유지.
+
+---
+
 ## CURRENT — APP436 Studio 사용자 정의 가사 섹션 전각 표기 보호 Hosting 배포 완료 (2026-12-16 KST)
 
 - 정식앱 **436**: GPT APP #1959 exact `c693bb2e4b13b0a613c0b689658b96c07fee0329` → main `5ed6303b6d08c4b93e9f7e9bdbc9206c3f95b8ad`. `projectLyricCues` 표시-only 사용자 정의 가사 섹션 비교를 기존 NFKC·공백·대시 정규화로 통일, 전각 이름·번호 접미사 보존. 비구현 GPT LEAD SOURCE COMMENT PASS [review #6369378714](https://github.com/andrawing1212/soridraw-music/pull/1959#pullrequestreview-6369378714); 실제 [QA #49776480437](https://github.com/andrawing1212/soridraw-music/actions/runs/49776480437) exact blobs·4/4·TypeScript/Vite PASS.

@@ -211,14 +211,36 @@ export const musicNoteLyricSlots = (song:any) => {
   const declared: string[] = Array.isArray(applied.lyricLanguages) ? [...new Set<string>(applied.lyricLanguages.filter((x:any)=>lyricLangs.has(x)))] : [];
   const leftText = String(song?.lyrics?.korean || '');
   const rightText = String(song?.lyrics?.english || song?.lyrics?.foreign || '');
-  const leftLang = leftText && declared.length && !declared.includes('ko') ? declared[0] : 'ko';
-  const rightLang = declared.find(x=>x!==leftLang && x!=='ko') || (lyricLangs.has(applied.secondaryLanguage) && applied.secondaryLanguage !== 'ko' && applied.secondaryLanguage !== leftLang ? applied.secondaryLanguage : 'en');
+  // Physical storage slots are not the user's display order. Prefer a
+  // unique exact language-map match when an older row used different slots.
+  const exactLanguage=(text:string)=>{const matches=declared.filter(lang=>text.trim()&&String(applied.lyricsByLanguage?.[lang]||'').trim()===text.trim());return matches.length===1?matches[0]:undefined;};
+  const leftLang = exactLanguage(leftText) || (leftText && declared.length && !declared.includes('ko') ? declared[0] : 'ko');
+  const rightLang = exactLanguage(rightText) || declared.find(x=>x!==leftLang && (x!=='ko'||leftLang!=='ko')) || (lyricLangs.has(applied.secondaryLanguage) && applied.secondaryLanguage !== leftLang ? applied.secondaryLanguage : 'en');
   const leftLane:LyricHistoryLane = leftLang === 'ko' ? 'ko' : 'foreign';
-  const rightLane:LyricHistoryLane = leftLang !== 'ko' && leftText ? 'secondForeign' : 'foreign';
+  const rightLane:LyricHistoryLane = rightLang==='ko'?'ko':leftLang !== 'ko' && leftText ? 'secondForeign' : 'foreign';
   return {
     korean:{lang:leftLang,text:leftText,title:String(song?.koreanTitle || ''),lane:leftLane},
     english:{lang:rightLang,text:rightText,title:String(song?.englishTitle || ''),lane:rightLane},
   };
+};
+// The first declared generated language is the primary card. A lone occupied
+// legacy storage slot always renders first, even if it is named "english".
+export const musicNoteLyricDisplaySlots = (song:any): [MusicNoteLyricSlot,MusicNoteLyricSlot] => {
+  const slots=musicNoteLyricSlots(song);
+  if(!slots.korean.text.trim()&&slots.english.text.trim())return ['english','korean'];
+  if(!slots.english.text.trim())return ['korean','english'];
+  const primary=Array.isArray(song?.appliedKeywords?.lyricLanguages)?song.appliedKeywords.lyricLanguages[0]:undefined;
+  return primary===slots.english.lang&&primary!==slots.korean.lang?['english','korean']:['korean','english'];
+};
+// Preserve the original card archive lane on cross-language replacement.
+// The exact selected current version identifies its lane, without migration.
+export const lyricHistoryLaneForCurrent = (history:unknown,current:Pick<LyricHistoryEntry,'lang'|'text'|'title'>,fallback:LyricHistoryLane):LyricHistoryLane => {
+  if(!current.text.trim())return fallback;
+  try{
+    const archive=readRecentLyricHistory(history);
+    const matches=lyricLanes.filter(lane=>archive[lane]?.entries.some(x=>x.id===archive[lane]?.selectedId&&sameLyricVersionContent(x,current)));
+    return matches.length===1?matches[0]:fallback;
+  }catch{return fallback;}
 };
 export const musicNoteLyricFingerprint = (song:any) => {
   const slots=musicNoteLyricSlots(song);
@@ -234,25 +256,28 @@ export const buildMusicNoteLyricVersionPatch = (song:any,slot:MusicNoteLyricSlot
   const current=slots[slot], other=slots[slot==='korean'?'english':'korean'];
   if (other.text.trim() && other.lang===entry.lang) throw new Error('lyric-version-language-conflict');
   const before:LyricHistoryEntry|null=current.text.trim()?{id:entry.id+'-previous',at:Math.max(0,entry.at-1),lang:current.lang,text:current.text,title:current.title}:null;
-  // For a newly added language, match Studio's existing two-card order and
-  // history lanes. Keep the original foreign text/history when adding Korean
-  // or a second foreign language, regardless of the legacy empty slot.
   const adding=!current.text.trim()&&Boolean(other.text.trim());
   const added={...current,lang:entry.lang,text:entry.text,title:entry.title};
-  const nextSlots=adding
-    ? (entry.lang==='ko'?{korean:added,english:other}:{korean:other,english:added})
+  const displayOrder=musicNoteLyricDisplaySlots(song);
+  const ordered=displayOrder.map(key=>key===slot?added:slots[key]).filter(x=>x.text.trim());
+  const languages=ordered.map(x=>x.lang);
+  // Preserve generation order in metadata, retain Korean-first physical
+  // storage when Korean is present, and never move a same-language edit.
+  const repack=adding||(current.lang!==entry.lang&&ordered.length===2);
+  const ko=ordered.find(x=>x.lang==='ko');
+  const nextSlots=repack
+    ? (ko?{korean:ko,english:ordered.find(x=>x!==ko)!}:{korean:ordered[0],english:ordered[1]})
     : {...slots,[slot]:added};
   const lane:LyricHistoryLane=adding
     ? (entry.lang==='ko'?'ko':other.lang==='ko'?'foreign':'secondForeign')
-    : current.lane;
+    : lyricHistoryLaneForCurrent(song?.lyricGenerationHistoryV1,current,current.lane);
   const archive=appendRecentLyricVersion(song?.lyricGenerationHistoryV1,lane,before,entry);
-  const languages=([nextSlots.korean,nextSlots.english]).filter(x=>x.text.trim()).map(x=>x.lang);
   const applied=song?.appliedKeywords || {};
   const lyricsByLanguage={...(applied.lyricsByLanguage||{})};
   const titlesByLanguage={...(applied.titlesByLanguage||{})};
   for(const x of [nextSlots.korean,nextSlots.english]) if(x.text.trim()){lyricsByLanguage[x.lang]=x.text;titlesByLanguage[x.lang]=x.title;}
   return {
-    lyrics:adding?{...(song?.lyrics||{}),korean:nextSlots.korean.text,english:nextSlots.english.text}:{...(song?.lyrics||{}),[slot]:entry.text},
+    lyrics:repack?{...(song?.lyrics||{}),korean:nextSlots.korean.text,english:nextSlots.english.text}:{...(song?.lyrics||{}),[slot]:entry.text},
     ...(nextSlots.korean.title !== String(song?.koreanTitle||'') ? {koreanTitle:nextSlots.korean.title} : {}),
     ...(nextSlots.english.title !== String(song?.englishTitle||'') ? {englishTitle:nextSlots.english.title} : {}),
     lyricGenerationHistoryV1:archive,

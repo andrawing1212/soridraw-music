@@ -7,7 +7,7 @@ import {
 
 test('pinned PREVIEW patch102 is parsed without executing its filesystem writer', () => {
   const receipt = inspectPinnedContentRecipe102();
-  assert.ok(receipt.contentPairs >= 10);
+  assert.equal(receipt.contentPairs, 15);
   assert.equal(receipt.excludedUnrelatedPairs, 2);
   assert.equal(receipt.route, true);
   assert.equal(receipt.readOnly, true);

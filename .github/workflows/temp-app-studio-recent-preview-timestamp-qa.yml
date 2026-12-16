@@ -12,16 +12,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: bd98b0cdc9c984621544ba9a83b750adff7f2e5a
+          ref: ba3601a9298e07c9452ff511f4b9cf16bbe25d4b
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Exact Studio candidate pin
         run: |
-          test "$(git rev-parse HEAD)" = bd98b0cdc9c984621544ba9a83b750adff7f2e5a
+          test "$(git rev-parse HEAD)" = ba3601a9298e07c9452ff511f4b9cf16bbe25d4b
           test "$(git hash-object src/lib/recentSongCanonicalPreviewGuard453.ts)" = 401243958bfdbc0b6ff71e76904ba60418e45cad
-          test "$(git hash-object test/studioRecentPreviewTextRevision.test.mjs)" = 656fc7e398d549baa86e97b48131c49a238947fe
+          test "$(git hash-object test/studioRecentPreviewTextRevision.test.mjs)" = d2f91cec2b265c4c67f3c7206e882128f599023a
           test "$(git hash-object src/services/userDomainSyncService.ts)" = ca1e230570c6a5af47f6f9ec251d8fa68be2aa5e
       - run: npm ci --no-audit --no-fund
       - run: node --test test/studioRecentPreviewTextRevision.test.mjs

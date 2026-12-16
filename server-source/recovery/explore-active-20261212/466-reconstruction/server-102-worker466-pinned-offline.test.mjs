@@ -95,10 +95,10 @@ test('content102 index2 port limits source-drift to one guarded options expressi
     .replace(selectedAfter, selectedBefore), synthetic);
   // Regression for independent review #6372300782: the sole merge can
   // occur after the options branch while every earlier marker stays nearby.
-  const insideLine = '    const items069 = data.items.map((item) => ' + oldMerge + ';\n';
+  const insideLine = '    const items069 = data.items.map((item) => ' + oldMerge + ');\n';
   const outsideOptions = synthetic.replace(insideLine, '').replace(
     '  return null;\n}',
-    '  const items069 = data.items.map((item) => ' + oldMerge + ';\n  return null;\n}',
+    '  const items069 = data.items.map((item) => ' + oldMerge + ');\n  return null;\n}',
   );
   assert.throws(
     () => selectPinnedSharedFeedOptionsPair102(outsideOptions, before, after),

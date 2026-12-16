@@ -12,7 +12,7 @@ const corePins = Object.freeze({
 const recipeBlobPin = '23f915030102d8377cbba4c6ad7d59aebec780ba';
 const recipeUrl = new URL('../../preview-971b666f078a/cloudflare/explore-worker/patches/102-music-note-content-only-511.mjs', import.meta.url);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const requireCondition = (ok, reason) => { if (!ok) throw Error(\`CONTENT102_\${reason}_HOLD\`); };
+const requireCondition = (ok, reason) => { if (!ok) throw Error(`CONTENT102_${reason}_HOLD`); };
 const occurrences = (source, value) => source.split(value).length - 1;
 
 // The archived patch is a pinned array of literal before/after pairs. Read only
@@ -20,14 +20,14 @@ const occurrences = (source, value) => source.split(value).length - 1;
 const readPinnedRecipe = () => {
   const recipe = readFileSync(recipeUrl, 'utf8');
   const content = Buffer.from(recipe, 'utf8');
-  const blob = createHash('sha1').update(\`blob \${content.length}\\0\`).update(content).digest('hex');
+  const blob = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
   requireCondition(blob === recipeBlobPin, 'RECIPE_PIN');
   const begin = 'const changes=[';
   const end = '\nfor(const [a,b] of changes){';
   requireCondition(occurrences(recipe, begin) === 1 && occurrences(recipe, end) === 1, 'RECIPE_BOUNDARY');
   const expression = recipe.slice(recipe.indexOf(begin), recipe.indexOf(end));
   requireCondition(expression.includes('changes.push(...['), 'RECIPE_SHAPE');
-  const pairs = runInNewContext(\`\${expression}\\nchanges;\`, Object.create(null), { timeout: 1500 });
+  const pairs = runInNewContext(`${expression}\nchanges;`, Object.create(null), { timeout: 1500 });
   requireCondition(Array.isArray(pairs) && pairs.length >= 12 &&
     pairs.every(pair => Array.isArray(pair) && pair.length === 2 &&
       pair.every(s => typeof s === 'string' && s.length > 0)), 'RECIPE_PAIRS');

@@ -85,6 +85,42 @@ export function inspectPinned466ContentAnchors102(environment, bytes) {
   };
 }
 
+// Index 2 on the historical 466 core has the same options-only merge but
+// different comments, quote style, and local-variable suffixes. Port ONLY
+// the pinned recipe's original merge expression when the surrounding
+// single-function / private-card / options contract is exact.
+const sharedFeedMergeBefore102 = 'sharedFeedId069(item) === trackId ? { ...item, ...patch } : item';
+const sharedFeedMergeAfter102 = 'sharedFeedId069(item) === trackId ? (operation.contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch }) : item';
+
+export function selectPinnedSharedFeedOptionsPair102(source, before, after) {
+  requireCondition(typeof source === 'string' && typeof before === 'string' &&
+    typeof after === 'string', 'INDEX2_TYPE');
+  requireCondition(occurrences(before, sharedFeedMergeBefore102) === 1 &&
+    before.replace(sharedFeedMergeBefore102, sharedFeedMergeAfter102) === after,
+  'INDEX2_RECIPE_DELTA');
+  requireCondition(occurrences(source, 'function sharedFeedNext069(') === 1,
+    'INDEX2_FUNCTION');
+  requireCondition(occurrences(source, sharedFeedMergeBefore102) === 1 &&
+    occurrences(source, sharedFeedMergeAfter102) === 0, 'INDEX2_MERGE');
+  const start = source.indexOf('function sharedFeedNext069(');
+  const position = source.indexOf(sharedFeedMergeBefore102);
+  requireCondition(position > start && position - start < 12000, 'INDEX2_SCOPE');
+  const preceding = source.slice(start, position);
+  const optionsAt = preceding.lastIndexOf('operation.kind');
+  requireCondition(optionsAt >= 0 && preceding.length - optionsAt < 1200,
+    'INDEX2_OPTIONS_SCOPE');
+  const options = preceding.slice(optionsAt);
+  requireCondition(/operation\.kind\s*===\s*(['"])options\1/.test(options),
+    'INDEX2_OPTIONS_KIND');
+  requireCondition(/if\s*\(\s*!existing\s*\)\s*return\s+null\s*;/.test(options),
+    'INDEX2_NO_UPSERT');
+  requireCondition(/operation\.patch\s*&&\s*typeof\s+operation\.patch\s*===\s*(['"])object\1/.test(options),
+    'INDEX2_PATCH_SCOPE');
+  // The returned exact old/new expression is a subset of the pinned recipe,
+  // not an inferred or generalized patch. Caller keeps full SHA and reversal.
+  return [sharedFeedMergeBefore102, sharedFeedMergeAfter102];
+}
+
 export function patchPinned466ContentOnly102(environment, bytes) {
   requireCondition(typeof environment === 'string' && Object.hasOwn(corePins, environment), 'ENV');
   requireCondition(Buffer.isBuffer(bytes), 'BYTES');
@@ -95,9 +131,15 @@ export function patchPinned466ContentOnly102(environment, bytes) {
   requireCondition(!original.includes('handleMusicNotePublicationContent511'), 'ALREADY_PRESENT');
   let candidate = original;
   const pairs = readPinnedRecipe();
+  const appliedPairs = [];
   for (const [offset, [before, after]] of pairs.entries()) {
-    requireCondition(occurrences(candidate, before) === 1, `ANCHOR_${offset + 2}`);
-    candidate = candidate.replace(before, after);
+    const [selectedBefore, selectedAfter] = offset === 0 &&
+      occurrences(candidate, before) === 0
+      ? selectPinnedSharedFeedOptionsPair102(candidate, before, after)
+      : [before, after];
+    requireCondition(occurrences(candidate, selectedBefore) === 1, `ANCHOR_${offset + 2}`);
+    candidate = candidate.replace(selectedBefore, selectedAfter);
+    appliedPairs.push([selectedBefore, selectedAfter]);
   }
   requireCondition(candidate !== original, 'EMPTY_DELTA');
   requireCondition(occurrences(candidate, 'async function handleMusicNotePublicationContent511(') === 1 &&
@@ -108,8 +150,8 @@ export function patchPinned466ContentOnly102(environment, bytes) {
   const output = Buffer.from(candidate, 'utf8');
   requireCondition(!output.equals(input), 'REVERSAL');
   let reversed = candidate;
-  for (let offset = pairs.length - 1; offset >= 0; offset--) {
-    const [before, after] = pairs[offset];
+  for (let offset = appliedPairs.length - 1; offset >= 0; offset--) {
+    const [before, after] = appliedPairs[offset];
     requireCondition(occurrences(reversed, after) === 1, `REVERSE_ANCHOR_${offset + 2}`);
     reversed = reversed.replace(after, before);
   }

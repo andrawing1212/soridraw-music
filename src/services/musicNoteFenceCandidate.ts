@@ -1,8 +1,9 @@
 // Candidate integration only. Activation requires exact server contract and independent approval.
-// Deliberately hard-disabled; no environment toggle or live endpoint is supplied.
-// The HTTPS transport below is a connectable factory: nothing here constructs it,
-// so no request can leave the browser until a later, separately approved change
-// injects an endpoint AND flips MUSIC_NOTE_FENCE_ENABLED.
+// Deliberately hard-disabled; no environment toggle exists.
+// The only endpoint is the pinned literal inside createMusicNoteFenceApplicationTransport;
+// callers cannot supply a URL. While MUSIC_NOTE_FENCE_ENABLED is false that factory
+// returns the unavailable transport, so no request can leave the browser until a
+// later, separately approved change flips the flag (and the server admission gate).
 import type { MusicNoteFenceAttempt } from '../lib/musicNoteGuardedDraft';
 export const MUSIC_NOTE_FENCE_ENABLED: boolean = false;
 type UserToken = { uid: string; getIdToken: () => Promise<string> };

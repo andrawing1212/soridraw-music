@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -886,18 +888,113 @@ test('split save: public transition after the ordinary ACK keeps only the lyric 
   assert.equal(Object.hasOwn(kept.updates, 'noteMemo'), false);
 });
 
-test('wiring: App uses the fence only behind the OFF flag, never falls back to Firestore, and classifies definite rejections', () => {
-  const app = source('src/App.tsx');
+const PINNED_FENCE_ENDPOINT = 'https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/saveMusicNotePrivateLyricP0';
+
+const listSourceFiles = (dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { withFileTypes: true, recursive: true })
+  .filter((entry) => entry.isFile() && /\.(ts|tsx|js|mjs)$/.test(entry.name))
+  .map((entry) => `${relative(fileURLToPath(new URL('../', import.meta.url)), join(entry.parentPath ?? entry.path, entry.name)).replace(/\\/g, '/')}`);
+
+test('wiring: the only app endpoint is the pinned constant in createMusicNoteFenceApplicationTransport', () => {
   const candidate = source('src/services/musicNoteFenceCandidate.ts');
   assert.match(candidate, /export const MUSIC_NOTE_FENCE_ENABLED: boolean = false;/);
-  assert.deepEqual(candidate.match(/https?:\/\/[^'"]+/g), ['https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/saveMusicNotePrivateLyricP0'], 'only the pinned candidate endpoint is permitted');
-  assert.match(candidate, /if \(!options.enabled\) return unavailable;\s*return createMusicNoteFenceHttpTransport\(/, 'disabled transport must return before constructing HTTP transport');
-  assert.doesNotMatch(app + source('src/pages/FavoritesPage.tsx'), /createMusicNoteFenceHttpTransport/, 'transport is not constructed by app code');
+  // Exactly one URL literal in the candidate, and it lives inside the application factory.
+  assert.deepEqual(candidate.match(/https?:\/\/[^'"\s]+/g), [PINNED_FENCE_ENDPOINT], 'only the pinned endpoint is permitted');
+  const factoryStart = candidate.indexOf('export function createMusicNoteFenceApplicationTransport(');
+  const factoryEnd = candidate.indexOf('\n}\n', factoryStart);
+  assert.ok(factoryStart >= 0 && factoryEnd > factoryStart);
+  const factory = candidate.slice(factoryStart, factoryEnd);
+  assert.ok(factory.includes(`endpoint: '${PINNED_FENCE_ENDPOINT}'`), 'pinned endpoint is a literal inside the factory');
+  assert.match(factory, /if \(!options.enabled\) return unavailable;\s*return createMusicNoteFenceHttpTransport\(/, 'disabled transport returns before constructing HTTP transport');
+  assert.doesNotMatch(factory.slice(0, factory.indexOf('{\n')), /endpoint/, 'factory options expose no endpoint parameter');
+  assert.doesNotMatch(factory, /options\.endpoint|\.\.\.options/, 'factory never forwards a caller-supplied endpoint');
+  // No other app source carries the function name or URL, and none constructs the raw HTTP transport.
+  for (const file of listSourceFiles('src')) {
+    if (file === 'src/services/musicNoteFenceCandidate.ts') continue;
+    const text = source(file);
+    // Other features legitimately call their own Firebase functions; only the fence function is pinned here.
+    assert.doesNotMatch(text, /saveMusicNotePrivateLyricP0/, `${file} must not carry a fence endpoint`);
+    assert.doesNotMatch(text, /createMusicNoteFenceHttpTransport/, `${file} must not construct the raw HTTP transport`);
+  }
+  // Every app construction is gated by the compile-time flag and passes no endpoint.
+  const callsites = ['src/App.tsx', 'src/pages/FavoritesPage.tsx']
+    .flatMap((file) => source(file).match(/createMusicNoteFenceApplicationTransport\(\{[^}]*\}\)/g) || []);
+  assert.equal(callsites.length, 2, 'exactly the save (App) and eligibility (FavoritesPage) callers');
+  for (const call of callsites) {
+    assert.match(call, /^createMusicNoteFenceApplicationTransport\(\{enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:\(\)=>auth\.currentUser\?\.uid,fetchImpl:\(url,init\)=>fetch\(url,init\)\}\)$/);
+  }
+});
+
+test('runtime: flag OFF sends 0 fetches; ON ignores any injected URL and uses only the pinned endpoint', async () => {
+  const candidate = source('src/services/musicNoteFenceCandidate.ts');
+  const fence = {};
+  runInNewContext(transpile(candidate), { exports: fence, Error, URL, JSON, Object, Number, Math, Promise, String, setTimeout, clearTimeout, AbortController });
+  assert.equal(fence.MUSIC_NOTE_FENCE_ENABLED, false);
+  const urls = [];
+  const fetchImpl = async (url) => { urls.push(url); return { status: 200, ok: true, json: async () => ({ uid: 'owner', sourceId: 'song', epoch: 3 }) }; };
+  const user = { uid: 'owner', getIdToken: async () => 'token' };
+  const injected = { endpoint: 'https://attacker.example/steal', url: 'https://attacker.example/x' };
+  const off = fence.createMusicNoteFenceApplicationTransport({ enabled: fence.MUSIC_NOTE_FENCE_ENABLED, currentUid: () => 'owner', fetchImpl, ...injected });
+  await assert.rejects(fence.readPrivateMusicNoteFenceEpoch(user, 'song', off), /music-note-fence-unavailable/);
+  const saveError = await fence.savePrivateMusicNoteFence(user, 'song', 'fp', { lyrics: {} }, { operationId: 'op', expectedEpoch: 3 }, off).catch((e) => e);
+  assert.equal(saveError.message, 'music-note-fence-unavailable');
+  assert.equal(fence.isMusicNoteFenceDefiniteRejection(saveError), true, 'OFF is provably unsent');
+  assert.equal(urls.length, 0, 'flag OFF performs zero fetches');
+  const on = fence.createMusicNoteFenceApplicationTransport({ enabled: true, currentUid: () => 'owner', fetchImpl, ...injected });
+  assert.equal(await fence.readPrivateMusicNoteFenceEpoch(user, 'song', on), 3);
+  assert.deepEqual(urls, [PINNED_FENCE_ENDPOINT], 'injected URLs are ignored');
+});
+
+test('wiring: App uses the fence only behind the OFF flag, binds the caller, never falls back to Firestore, and classifies definite rejections', () => {
+  const app = source('src/App.tsx');
   const fenceBranch = app.slice(app.indexOf('const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED'));
   const branch = fenceBranch.slice(0, fenceBranch.indexOf(': lyricExpectedFingerprint !== undefined'));
-  assert.match(branch, /savePrivateMusicNoteFence\(user,id,lyricExpectedFingerprint,updates,fenceAttempt,createMusicNoteFenceApplicationTransport\(/);
+  assert.match(branch, /if\(!user\?\.uid\|\|auth\.currentUser\?\.uid!==user\.uid\|\|!fenceAttempt\)throw musicNoteFenceUnavailableError\(\);[\s\S]*?knownOwner&&knownOwner!==user\.uid\)throw new Error\('music-note-lyric-target-unavailable'\);[\s\S]*?savePrivateMusicNoteFence\(user,id,lyricExpectedFingerprint,updates,fenceAttempt,createMusicNoteFenceApplicationTransport\(/,
+    'signed-in uid and known song owner are bound before the fence call');
   assert.doesNotMatch(branch, /updateDoc|runTransaction|setDoc/, 'no direct Firestore fallback inside the fence branch');
   assert.match(app, /isMusicNoteFenceDefiniteRejection\(error\)\|\|\['permission-denied'/);
+  // OFF keeps the pre-existing exact-document transaction, which re-checks the canonical owner.
+  const offBranch = fenceBranch.slice(fenceBranch.indexOf(': lyricExpectedFingerprint !== undefined'), fenceBranch.indexOf(': () => updateDoc(favoriteRef,sanitizedUpdates)'));
+  assert.match(offBranch, /canonical\.uid!==user\.uid/);
+  assert.match(offBranch, /musicNoteLyricFingerprint\(canonical\)!==lyricExpectedFingerprint/);
+});
+
+test('caller binding: App fence branch rejects a known foreign owner before any network call', async () => {
+  const app = source('src/App.tsx');
+  const start = app.indexOf('        ? async () => {\n          if(!user?.uid||auth.currentUser?.uid!==user.uid||!fenceAttempt)');
+  const end = app.indexOf('\n        }\n        : lyricExpectedFingerprint !== undefined', start);
+  assert.ok(start >= 0 && end > start, 'fence branch body exists');
+  const body = app.slice(start + '        ? '.length, end + '\n        }'.length);
+  const run = (currentFavorite, overrides = {}) => {
+    let sends = 0;
+    const exports = {};
+    runInNewContext(transpile(`exports.write = ${body};`), {
+      exports, Error, Object, String,
+      user: { uid: 'owner' }, auth: { currentUser: { uid: 'owner' } }, id: 'song', lyricExpectedFingerprint: 'fp',
+      updates: { lyrics: {} }, fenceAttempt: { operationId: 'op', expectedEpoch: 1 }, currentFavorite,
+      musicNoteFenceUnavailableError: () => Error('music-note-fence-unavailable'),
+      MUSIC_NOTE_FENCE_ENABLED: true, fetch: () => { throw Error('real fetch must not be reached'); },
+      createMusicNoteFenceApplicationTransport: () => 'transport',
+      savePrivateMusicNoteFence: async () => { sends++; return { updatedAtMs: 5 }; },
+      sanitizeForFirestore: (x) => x, syncItem: {}, sanitizedUpdates: {}, favoriteUpdatedAtMs: 0,
+      ...overrides,
+    });
+    return { promise: exports.write(), sends: () => sends };
+  };
+  const foreign = run({ uid: 'stranger' });
+  await assert.rejects(foreign.promise, /music-note-lyric-target-unavailable/);
+  assert.equal(foreign.sends(), 0);
+  const foreignLegacy = run({ ownerUid: 'stranger' });
+  await assert.rejects(foreignLegacy.promise, /music-note-lyric-target-unavailable/);
+  assert.equal(foreignLegacy.sends(), 0);
+  const switched = run({ uid: 'owner' }, { auth: { currentUser: { uid: 'other' } } });
+  await assert.rejects(switched.promise, /music-note-fence-unavailable/);
+  assert.equal(switched.sends(), 0);
+  const noAttempt = run({ uid: 'owner' }, { fenceAttempt: undefined });
+  await assert.rejects(noAttempt.promise, /music-note-fence-unavailable/);
+  assert.equal(noAttempt.sends(), 0);
+  const own = run({ uid: 'owner' });
+  await own.promise;
+  assert.equal(own.sends(), 1);
 });
 
 test('reopen after a lost ordinary ACK of a split draft applies the observed effect and restores the lyric draft without an error', async () => {

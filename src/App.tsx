@@ -13044,6 +13044,10 @@ const toggleCycleVariantSelection = (
       const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED
         ? async () => {
           if(!user?.uid||auth.currentUser?.uid!==user.uid||!fenceAttempt)throw musicNoteFenceUnavailableError();
+          // Caller binding: a locally known owner must be the signed-in account before
+          // any token leaves the browser (the server re-derives the owner from the token).
+          const knownOwner=String(currentFavorite?.uid||currentFavorite?.ownerUid||'').trim();
+          if(knownOwner&&knownOwner!==user.uid)throw new Error('music-note-lyric-target-unavailable');
           const committed=await savePrivateMusicNoteFence(user,id,lyricExpectedFingerprint,updates,fenceAttempt,createMusicNoteFenceApplicationTransport({enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:()=>auth.currentUser?.uid,fetchImpl:(url,init)=>fetch(url,init)}));
           sanitizedUpdates=sanitizeForFirestore(committed);
           favoriteUpdatedAtMs=committed.updatedAtMs;

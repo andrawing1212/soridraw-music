@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import {
   inspectPinnedContentRecipe102,
@@ -32,3 +35,120 @@ test('both exact 466 environments reject unpinned bytes before touching recipe',
 });
 // A positive test must run in the authorized private environment with the
 // exact 466 archived output and pinned PREVIEW 102 source; no public fixture.
+
+
+// Contract tests use the exact SHA-pinned PREVIEW helper, but fake all D1/R2/auth.
+// These never exercise the private Worker466 core or live backend.
+function preservedFunction511(name, isAsync = true) {
+  const filename = new URL('../../preview-971b666f078a/cloudflare/explore-worker/patches/102-music-note-content-only-511.mjs', import.meta.url);
+  const recipe = readFileSync(filename, 'utf8');
+  const bytes = Buffer.from(recipe, 'utf8');
+  const blob = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+  assert.equal(blob, '23f915030102d8377cbba4c6ad7d59aebec780ba');
+  const begin = 'const changes=[', end = '\nfor(const [a,b] of changes){';
+  assert.equal(recipe.split(begin).length - 1, 1);
+  assert.equal(recipe.split(end).length - 1, 1);
+  const expression = recipe.slice(recipe.indexOf(begin), recipe.indexOf(end));
+  const pairs = runInNewContext(expression + '\nchanges;', Object.create(null), { timeout: 1500 });
+  assert.equal(pairs.length, 17);
+  const full = pairs[7][1], header = (isAsync ? 'async ' : '') + 'function ' + name + '(';
+  const at = full.indexOf(header), until = full.indexOf('\n}\n', at);
+  assert.ok(at >= 0 && until > at, 'exact PREVIEW 102 function missing: ' + name);
+  return full.slice(at, until + 2);
+}
+
+test('original PREVIEW 102 R2 ETag CAS never resurrects deleted or unchanged public cards', async () => {
+  const source = preservedFunction511('patchExistingPublicObject511');
+  const patch = runInNewContext('(' + source + ')', Object.create(null), { timeout: 1500 });
+  const bucket = (initial, deletedDuringPut = false) => {
+    let current = initial, writes = 0, version = 1;
+    return {
+      get: async () => current === null ? null : {
+        etag: 'etag' + version, customMetadata: {},
+        text: async () => JSON.stringify(current),
+      },
+      put: async (_key, value, options) => {
+        writes++;
+        if (deletedDuringPut && writes === 1) { current = null; return null; }
+        if (current === null || options.onlyIf?.etagMatches !== 'etag' + version) return null;
+        current = JSON.parse(value);
+        version++;
+        return { etag: 'etag' + version };
+      },
+      stats: () => ({ current, writes }),
+    };
+  };
+  const update = card => ({ ...card, title: 'new' });
+  const missing = bucket(null);
+  assert.equal(await patch(missing, 'card', update), null);
+  assert.equal(missing.stats().writes, 0);
+  const updated = bucket({ title: 'old' });
+  assert.equal((await patch(updated, 'card', update)).changed, true);
+  assert.equal(updated.stats().writes, 1);
+  const unchanged = bucket({ title: 'new' });
+  assert.equal((await patch(unchanged, 'card', update)).changed, false);
+  assert.equal(unchanged.stats().writes, 0);
+  const deleted = bucket({ title: 'old' }, true);
+  assert.equal(await patch(deleted, 'card', update), null);
+  assert.equal(deleted.stats().current, null);
+});
+
+test('original PREVIEW 102 D1 content-only route cannot change privacy during source race', async () => {
+  const getHandler = (privateBefore, privateDuringSource) => {
+    let row = {
+      id: 'music_note_mock_user_song', owner_uid: 'mock_user',
+      source_type: 'music_note', source_id: 'song', is_public: privateBefore ? 0 : 1,
+      status: privateBefore ? 'private' : 'published', updated_at: 100,
+      title: 'old', lyrics: 'old', description: '', style: '', prompt: '',
+      search_text: '', share_schema_version: 0, share_payload_json: null, primary_genre: null,
+    };
+    const calls = { source: 0, sql: 0, projections: 0, sqlGuard: false };
+    const deps = Object.assign(Object.create(null), {
+      requireExploreAuth: async () => ({ uid: 'mock_user' }),
+      readJsonBody: async () => ({ sourceType: 'music_note', sourceId: 'song' }),
+      publicationReadState016: async () => ({ ...row }),
+      resolvePublicationSource: async () => {
+        calls.source++;
+        if (privateDuringSource) row = { ...row, is_public: 0, status: 'private', updated_at: 101 };
+        return { id: row.id, sourceId: 'song', sourceType: 'music_note',
+          title: 'new', lyrics: 'new', description: '', style: '', prompt: '',
+          searchText: '', shareSchemaVersion: 0, sharePayloadJson: null };
+      },
+      publicationPrimaryGenre016: () => null,
+      patchMusicNotePublicProjections511: async () => {
+        calls.projections++;
+        return { card: { id: row.id }, state: { changed: false } };
+      },
+      json: response => response.data,
+      throwApi: code => { throw Error(code); },
+      readPublicationState429: async () => null,
+      publishPublicationInvalidation431: async () => {},
+    });
+    const code = preservedFunction511('isPublicMusicNoteContentRow511', false) +
+      '\n(' + preservedFunction511('handleMusicNotePublicationContent511') + ')';
+    const handler = runInNewContext(code, deps, { timeout: 1500 });
+    const env = { DB: { prepare(sql) {
+      calls.sqlGuard = sql.includes("AND is_public=1 AND status='published' AND updated_at IS ? RETURNING *");
+      return { bind() { return { async first() {
+        calls.sql++;
+        if (row.is_public !== 1 || row.updated_at !== 100) return null;
+        row = { ...row, title: 'new', lyrics: 'new', updated_at: 101 };
+        return { ...row };
+      } }; } };
+    } } };
+    return { handler, env, calls };
+  };
+  const initiallyPrivate = getHandler(true, false);
+  assert.equal((await initiallyPrivate.handler({}, initiallyPrivate.env, {})).outcome, 'not-public');
+  assert.equal(initiallyPrivate.calls.source, 0);
+  assert.equal(initiallyPrivate.calls.sql, 0);
+  const privateRace = getHandler(false, true);
+  assert.equal((await privateRace.handler({}, privateRace.env, {})).outcome, 'not-public');
+  assert.equal(privateRace.calls.sql, 1);
+  assert.equal(privateRace.calls.projections, 0);
+  assert.equal(privateRace.calls.sqlGuard, true);
+  const publicUpdate = getHandler(false, false);
+  assert.equal((await publicUpdate.handler({}, publicUpdate.env, {})).outcome, 'updated');
+  assert.equal(publicUpdate.calls.projections, 1);
+  assert.equal(publicUpdate.calls.sqlGuard, true);
+});

@@ -1,3 +1,11 @@
+## CURRENT — APP440 Music Note 다국어 가사 추가 및 목록 새로고침 Hosting 배포 완료 (2026-12-16 KST)
+
+- 정식앱 **440**: [#1971](https://github.com/andrawing1212/soridraw-music/pull/1971) exact `cc589dc78ab48bc0b829d2a423a15587c8c593ac` → main `b081fbe3a4a5ea6ff333adca0efa0576750dea3c`. 외국어 원곡의 추가 언어 선택, 원곡/제목/이력 보호, AI 실패와 저장 실패 구분, 모든 rejected bundle 재호출 차단, 성공 빈 가사만 기존 guarded fallback. 마이노트 초기 표시 기존 Catalog 수신까지 대기, 수동 Sync의 최신 canonical SAVE 보호. APP439 헤더 UI 유지. 이전 [QA #49821087875](https://github.com/andrawing1212/soridraw-music/actions/runs/49821087875) Catalog/언어/TS/Vite SUCCESS, GPT APP 독립 FAIL #6373394364 수정 후 [SOURCE DELTA PASS #6373490843](https://github.com/andrawing1212/soridraw-music/pull/1971#pullrequestreview-6373490843), exact [#49823322684](https://github.com/andrawing1212/soridraw-music/actions/runs/49823322684) 신규 집중/TS SUCCESS.
+- Version [#1976](https://github.com/andrawing1212/soridraw-music/pull/1976) → `c2f6b4765fc30b2de4356b164f83440f99ea15b6`; Hosting-only [#1978](https://github.com/andrawing1212/soridraw-music/pull/1978) → `df788dc56e6e5bb324e9d71fe634bcfdd712ac81`. [실제 Actions #49823862482](https://github.com/andrawing1212/soridraw-music/actions/runs/49823862482) build job153513356659 / deploy job153514472751 completed/SUCCESS, Firebase Hosting release complete 2026-12-16 23:49:02 KST, 양 정식 호스트 public version/index 검증 SUCCESS. Artifact17011997810 ZIP SHA256 `7c04cd5a5e5682d667448f691502c3681323da27dde87aae7520a7f2194e73a0`, hosting.tgz SHA256 `1b8283f0e47abf715acaf86b01e9ea59ee74270e2a6c3e80ba83a871fc1a57bf`. **APP439 rollback `sites/soridraw/versions/7fe3644fa605e85f`**, 미실행.
+- 실제 로그인 다국어 선택/AI 생성/저장/재접속/PC-mobile 및 마이노트 refresh 실사용 미검증. 열린 정식 Music Note 탭은 read-only 확인만 가능, 새로고침/버튼 조작 불가. 전체 격리 QA 및 승인 synthetic 곡 확인 전 운영 사용자 원본 쓰기 금지. 서버/Functions/Rules/Worker/D1/R2/IAM·사용자 데이터 변경 0. #1956 서버 후보 별도 OFF 유지.
+
+---
+
 ## CURRENT — APP439 Studio 가사 언어 추가 카드 헤더 정렬 Hosting 배포 완료 (2026-12-16 KST)
 
 - 정식앱 **439**: [#1972](https://github.com/andrawing1212/soridraw-music/pull/1972) exact `ac7f3d4fa6811773c2fd566331e8fd3e5ecf6deb` → main `6e64cf4637f66c3ac1f56c13b73e6b47d908f001`, App.tsx UI-only 1파일 +3/-1. 기존 '가사 언어 추가' 제목 보존, 기존 가사 카드 responsive action group과 같은 높이 규칙. 동일 blob 집중 회귀/TypeScript/Vite [#49817247010](https://github.com/andrawing1212/soridraw-music/actions/runs/49817247010) PASS.

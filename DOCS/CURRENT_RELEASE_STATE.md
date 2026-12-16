@@ -1,3 +1,11 @@
+## CURRENT — APP443 Studio Gemini 종료 오류 중복 요청 차단 Hosting 배포 완료 (2026-12-17 KST)
+
+- 정식앱 **443**: [#1988](https://github.com/andrawing1212/soridraw-music/pull/1988) exact `ba22ce9829447014c2b626fbde28063ef5135024` → main `15ab3e37f0f40450a418cb6ce8aca9359ac8782a`. V1 초기 생성의 HTTP 401/402/403/408 및 app guard 429에서 불필요한 compact 요청 차단. 기존 upstream fallback/schema/content 경로와 비용 상한 유지. [독립 SOURCE DELTA PASS #6375396927](https://github.com/andrawing1212/soridraw-music/pull/1988#pullrequestreview-6375396927), [exact QA #49844436290](https://github.com/andrawing1212/soridraw-music/actions/runs/49844436290) native 9-case/TS/Vite SUCCESS.
+- Version [#1990](https://github.com/andrawing1212/soridraw-music/pull/1990) → `e2494f6d4fc2380195161ba71bf895363868d65e`; Hosting-only [#1991](https://github.com/andrawing1212/soridraw-music/pull/1991) → `263bce20b2c076d4429c701056ba7eef103d0e2d`. [실제 Actions #49846742436](https://github.com/andrawing1212/soridraw-music/actions/runs/49846742436) build job153594734566 / deploy job153595715226 completed/SUCCESS, Firebase release complete 2026-12-17 01:31:52 KST, 양 정식 호스트 public version/index 검증 SUCCESS. Artifact17023481307 ZIP SHA256 `c5bd6f3a9f18f52c7dc9b5117f4a1382175f039f57e962702eefe2d5a57f149d`, hosting.tgz SHA256 `6cc3539d9d746a07e3c8ab91051aa83280183323e602684f3250d835a345d71f`. **APP442 rollback `sites/soridraw/versions/eb30ede2f33f4afa`**, 미실행.
+- #1989 신규 자동/수동 모델 정책 부분 후보 미포함. Hydrogen/Rules 미변경. 실제 실패 모델별 audit·사용자 연속 생성·품질 및 저장/PC-mobile 미검증. #1980 보호 승인 대기, #1956 OFF/private core 검사 대기. 서버/Functions/Rules/Worker/D1/R2/IAM/키/결제/사용자 데이터 변경 0.
+
+---
+
 ## CURRENT — APP442 Explore 공개 설정 창 경합 방지 Hosting 배포 완료 (2026-12-17 KST)
 
 - 정식앱 **442**: [#1977](https://github.com/andrawing1212/soridraw-music/pull/1977) exact `6238aacfca80fae1751d9cbea19192654aa86dbb` → main `f9dcab5cac06c1f186b2360f1caff1921f13d4a8`. 이전 곡의 늦은 원본 조회가 현재 공개 설정 창을 덮어쓰지 않도록 요청 순번과 인증 UID를 확인하고 화면 종료 시 무효화. 기존 저장/공개 설정·권한 경로 및 네트워크 호출 수 유지. [독립 SOURCE PASS #6373620411](https://github.com/andrawing1212/soridraw-music/pull/1977#pullrequestreview-6373620411), [통합 QA #49832319115](https://github.com/andrawing1212/soridraw-music/actions/runs/49832319115) native 회귀/TS/Vite SUCCESS 재사용.

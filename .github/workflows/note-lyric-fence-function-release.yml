@@ -1,0 +1,189 @@
+name: Music Note lyric fence function release (exact, manual)
+
+# Manual only. Deploys or deletes exactly one Firebase Function:
+#   saveMusicNotePrivateLyricP0 (project soridraw-app-866a5, region asia-northeast3)
+# Requires a separate director approval for each run. No Hosting, Rules, Worker,
+# D1/R2, secret or other Function change. Credential: the existing repository
+# secret FIREBASE_SERVICE_ACCOUNT_SORIDRAW (same as the existing Functions workflows).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'deploy | delete (delete = rollback; roll Hosting back to the OFF client first)'
+        required: true
+        default: deploy
+        type: choice
+        options: [deploy, delete]
+      source_sha:
+        description: '40-char main commit to deploy (must contain the reviewed fence sources unchanged)'
+        required: true
+        type: string
+      confirm_function:
+        description: 'Type saveMusicNotePrivateLyricP0 to confirm'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: note-lyric-fence-function-release
+  cancel-in-progress: false
+
+env:
+  PROJECT: soridraw-app-866a5
+  REGION: asia-northeast3
+  FUNCTION_NAME: saveMusicNotePrivateLyricP0
+  # Reviewed activation head (#1947). The fence sources at source_sha must be byte-identical.
+  REVIEWED_SHA: a89acdb940da381953697438a5be9d3b986d3b8e
+  FIREBASE_TOOLS: firebase-tools@15.15.0
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate inputs
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CONFIRM: ${{ inputs.confirm_function }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRM" = "$FUNCTION_NAME" || { echo 'confirm_function mismatch'; exit 1; }
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'source_sha must be a 40-char lowercase sha'; exit 1; }
+          [[ "$MODE" == deploy || "$MODE" == delete ]]
+
+      - name: Checkout exact source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Verify source is on main and fence sources equal the reviewed head
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main "$REVIEWED_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main || { echo 'source_sha is not on main'; exit 1; }
+          # Content equality (not ancestry) so a squash merge of the reviewed PR still qualifies.
+          fence=(
+            functions/src/musicNotePrivateLyricAdmissionP0.ts
+            functions/src/musicNotePrivateLyricHttpP0.ts
+            functions/src/musicNotePrivateLyricSaveP0.ts
+            functions/src/musicNoteCanonicalHistoryP0.ts
+            functions/src/musicNoteCanonicalSearchP0.ts
+            functions/src/musicNoteResolvedGenreP0.ts
+            functions/src/musicNoteGenreMetadataP0.ts
+            functions/scripts/prepare-music-note-genre-p0.cjs
+          )
+          git diff --exit-code "$REVIEWED_SHA" "$SOURCE_SHA" -- "${fence[@]}"
+          # The export block must be the reviewed one (enabled flag + server admission).
+          python3 - <<'PY'
+          import re,subprocess,os
+          def block(ref):
+              src=subprocess.check_output(['git','show',f'{ref}:functions/src/index.ts'],text=True)
+              m=re.search(r'export const saveMusicNotePrivateLyricP0 = createMusicNotePrivateLyricHttpP0\(\{.*?\n\}\);',src,re.S)
+              if not m: raise SystemExit('export block missing at '+ref)
+              return m.group(0)
+          a,b=block(os.environ['REVIEWED_SHA']),block(os.environ['SOURCE_SHA'])
+          if a!=b: raise SystemExit('export block differs from the reviewed head')
+          print(b)
+          PY
+          echo '--- functions/ changes since the reviewed head (other functions are NOT deployed) ---'
+          git diff --stat "$REVIEWED_SHA" "$SOURCE_SHA" -- functions/ || true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Authenticate Google
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+
+      - name: Record all Functions before
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud functions list --project "$PROJECT" --format=json > "$RUNNER_TEMP/before-list.json"
+          python3 - "$RUNNER_TEMP/before-list.json" <<'PY'
+          import json,sys
+          rows=json.load(open(sys.argv[1]))
+          print('functions before:',len(rows))
+          print('target present before:',any(r.get('name','').endswith('/functions/saveMusicNotePrivateLyricP0') for r in rows))
+          PY
+
+      - name: Install and dry-run
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix functions ci --no-audit --no-fund
+          npx --yes "$FIREBASE_TOOLS" deploy --dry-run --only "functions:$FUNCTION_NAME" --project "$PROJECT" --non-interactive
+
+      - name: Deploy only saveMusicNotePrivateLyricP0
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes "$FIREBASE_TOOLS" deploy --only "functions:$FUNCTION_NAME" --project "$PROJECT" --non-interactive
+
+      - name: Delete only saveMusicNotePrivateLyricP0 (rollback)
+        if: inputs.mode == 'delete'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes "$FIREBASE_TOOLS" functions:delete "$FUNCTION_NAME" --region "$REGION" --project "$PROJECT" --force --non-interactive
+
+      - name: Prove no other Function changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud functions list --project "$PROJECT" --format=json > "$RUNNER_TEMP/after-list.json"
+          python3 - "$RUNNER_TEMP/before-list.json" "$RUNNER_TEMP/after-list.json" <<'PY'
+          import json,sys
+          key=lambda r:r.get('name','')
+          before={key(r):r for r in json.load(open(sys.argv[1]))}
+          after={key(r):r for r in json.load(open(sys.argv[2]))}
+          target=lambda n:n.endswith('/functions/saveMusicNotePrivateLyricP0')
+          changed=[n for n in set(before)|set(after) if not target(n) and (before.get(n,{}).get('updateTime')!=after.get(n,{}).get('updateTime') or (n in before)!=(n in after))]
+          if changed: raise SystemExit('Other Functions changed: '+', '.join(sorted(changed)))
+          print('NO_OTHER_FUNCTION_CHANGE=true')
+          PY
+
+      - name: Read-only endpoint verification
+        if: inputs.mode == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://$REGION-$PROJECT.cloudfunctions.net/$FUNCTION_NAME"
+          ok=''
+          for attempt in $(seq 1 15); do
+            code="$(curl -sS -o /tmp/get -w '%{http_code}' -X GET "$url" || true)"
+            if [ "$code" = 405 ] && grep -q FENCE_METHOD /tmp/get; then ok=yes; break; fi
+            sleep 10
+          done
+          test "$ok" = yes
+          code="$(curl -sS -o /tmp/post -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "$url")"
+          echo "unauthenticated POST => $code $(cat /tmp/post)"
+          test "$code" = 401 && grep -q FENCE_AUTH_REQUIRED /tmp/post
+          cors() {
+            curl -sS -o /dev/null -D /tmp/head -X OPTIONS -H "Origin: $1" -H 'Access-Control-Request-Method: POST' \
+              -H 'Access-Control-Request-Headers: authorization,content-type' "$url" || true
+            awk 'BEGIN{IGNORECASE=1} /^access-control-allow-origin:/ {gsub(/\r/,""); sub(/^[^:]*:[[:space:]]*/,""); print; exit}' /tmp/head
+          }
+          test "$(cors https://soridraw.com)" = https://soridraw.com
+          test "$(cors https://soridraw.web.app)" = https://soridraw.web.app
+          test -z "$(cors https://preview.soridraw.com)"
+          gcloud functions describe "$FUNCTION_NAME" --gen2 --region "$REGION" --project "$PROJECT" \
+            --format='value(state,serviceConfig.minInstanceCount,serviceConfig.maxInstanceCount,serviceConfig.secretEnvironmentVariables)'
+          echo 'NO_HOSTING_DEPLOY=true'
+          echo 'NO_RULES_DEPLOY=true'
+          echo 'NO_WORKER_CHANGE=true'
+          echo 'NO_FIRESTORE_WRITE=true'

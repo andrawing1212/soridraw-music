@@ -134,6 +134,7 @@ function requireSharedFeedOpenBlock102(code, open, end, reason) {
     else if (code[i] === '}') depth--;
     requireCondition(depth > 0, reason);
   }
+  return depth;
 }
 export function selectPinnedSharedFeedOptionsPair102(source, before, after) {
   requireCondition(typeof source === 'string' && typeof before === 'string' &&
@@ -164,9 +165,19 @@ export function selectPinnedSharedFeedOptionsPair102(source, before, after) {
   requireSharedFeedOpenBlock102(masked, open, relativePosition, 'INDEX2_OPTIONS_SCOPE');
   const code = masked.slice(open + 1, relativePosition);
   const original = prefix.slice(open + 1);
-  requireCondition(/if\s*\(\s*!existing\s*\)\s*return\s+null\s*;/.test(code), 'INDEX2_NO_UPSERT');
-  requireCondition(/operation\.patch\s*&&\s*typeof\s+operation\.patch\s*===/.test(code) &&
-    /operation\.patch\s*&&\s*typeof\s+operation\.patch\s*===\s*(['"])object\1/.test(original), 'INDEX2_PATCH_SCOPE');
+  const guard = /if\s*\(\s*!existing\s*\)\s*return\s+null\s*;/.exec(code);
+  requireCondition(!!guard, 'INDEX2_NO_UPSERT');
+  const patchGuard = /operation\.patch\s*&&\s*typeof\s+operation\.patch\s*===/.exec(code);
+  requireCondition(!!patchGuard &&
+    /operation\.patch\s*&&\s*typeof\s+operation\.patch\s*===\s*(['"])object\1/.test(original),
+    'INDEX2_PATCH_SCOPE');
+  // The source guard and patch declaration must belong directly to the same
+  // options block, not nested dead code or a sibling branch.
+  requireCondition(requireSharedFeedOpenBlock102(masked, open, open + 1 + guard.index,
+    'INDEX2_NO_UPSERT') === 1, 'INDEX2_NO_UPSERT');
+  requireCondition(patchGuard.index > guard.index &&
+    requireSharedFeedOpenBlock102(masked, open, open + 1 + patchGuard.index,
+      'INDEX2_PATCH_SCOPE') === 1, 'INDEX2_PATCH_SCOPE');
   // The returned exact old/new expression is a subset of the pinned recipe,
   // not an inferred or generalized patch. Caller keeps full SHA and reversal.
   return [sharedFeedMergeBefore102, sharedFeedMergeAfter102];

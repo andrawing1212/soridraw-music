@@ -10725,6 +10725,7 @@ const toggleCycleVariantSelection = (
         } catch {}
         const hasVerifiedWarmMusicNoteList =
           !musicNoteCacheNeedsFullBootstrap
+          && !preferVerifiedCatalog
           && hasAnyMusicNotePayload
           && cachedFavoriteCount > 0
           && canUseWarmCatalogWithoutRemote({
@@ -11583,7 +11584,10 @@ const toggleCycleVariantSelection = (
       const gate = musicNoteFirstPaintGateRef.current;
       if (!gate || gate.uid !== uid
         || (!isMusicNoteInitialLiveReady(uid) && !isMusicNoteInitialLiveUnavailable(uid))) return;
-      if (gate.warmVerified || gate.catalogReceived) {
+      // A nonempty legacy cache is not the verified Catalog result. Wait for
+      // the existing cache-first Catalog callback even on a warm restart.
+      // Healthy IndexedDB Catalogs still resolve locally with zero new I/O.
+      if (gate.catalogReceived) {
         setIsFavoritesLoading(false);
       }
     };
@@ -11667,10 +11671,23 @@ const toggleCycleVariantSelection = (
       const previous = stripStudioHeartPendingLayerFromFavorites(uid,
         stripStudioHeartRemotePreviewLayerFromFavorites(uid, favoritesStore.getFavorites()));
       const bundleVersion = Number(bundle.updatedAtMs || 0);
+      // Same exact confirmed-save protection as the initial Catalog merge.
+      // A newer SAVE receipt may precede its R2 delta, even when the snapshot
+      // generation time is newer than the favorite's own timestamp.
+      const latestCanonicalSignal = readPendingMusicNoteSyncSignal(uid);
+      const catalogRevision = Number(bundle.catalogRevision || 0);
+      const confirmedSaveId = catalogRevision > 0 && latestCanonicalSignal
+        && ['save', 'restore', 'shared-note-save'].includes(latestCanonicalSignal.operation)
+        && latestCanonicalSignal.removed !== true
+        && Number(latestCanonicalSignal.version || 0) > catalogRevision
+        ? String(latestCanonicalSignal.documentIds?.[0] || '').trim()
+        : '';
       const retainedLocal = (Array.isArray(previous) ? previous : []).filter((favorite: any) => {
         if (!favorite || isFavoriteSoftRemoved(favorite)) return false;
         const favoriteId = String(favorite?.id || favorite?.firestoreId || '').trim();
         if (favoriteId && localDeletedIds.has(favoriteId)) return false;
+        if (isStudioHeartOptimisticFavorite(favorite)) return false;
+        if (confirmedSaveId && favoriteId === confirmedSaveId) return true;
         // Keep only rows newer than the Catalog. Keeping every row that is absent
         // from it would revive songs removed on another device (Catalog bundles
         // carry no tombstones) and a later publish could re-add them for all devices.

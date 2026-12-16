@@ -49,6 +49,42 @@ export const inspectPinnedContentRecipe102 = () => {
   };
 };
 
+// Nonsecret diagnostic for the exact already-pinned 466 core. This never guesses
+// a replacement or relaxes patchPinned466ContentOnly102's one-anchor contract.
+// Counts allow the approved private runner to distinguish an absent/rewritten
+// source anchor from duplicates without logging any private Worker source.
+export function inspectPinned466ContentAnchors102(environment, bytes) {
+  requireCondition(typeof environment === 'string' && Object.hasOwn(corePins, environment), 'ENV');
+  requireCondition(Buffer.isBuffer(bytes), 'BYTES');
+  const input = Buffer.from(bytes);
+  requireCondition(sha256(input) === corePins[environment], 'CORE_PIN');
+  const original = input.toString('utf8');
+  requireCondition(Buffer.from(original).equals(input), 'UTF8');
+  const pairs = readPinnedRecipe();
+  const counts = pairs.map(([before, after], offset) => ({
+    index: offset + 2,
+    before: occurrences(original, before),
+    after: occurrences(original, after),
+  }));
+  const first = counts[0];
+  const firstFragments = {
+    sharedFeedNext069: occurrences(original, 'function sharedFeedNext069('),
+    optionsBranch: occurrences(original, "operation.kind === 'options'"),
+    patchObjectBranch: occurrences(original, "operation.patch && typeof operation.patch === 'object'"),
+    sharedFeedItemMerge: occurrences(original, 'sharedFeedId069(item) === trackId ? { ...item, ...patch } : item'),
+  };
+  return {
+    environment, inputSha256: corePins[environment],
+    firstAnchor: first, firstFragments,
+    firstAnchorStatus: first.before === 1 ? 'EXACT' :
+      first.before === 0 ? 'MISSING_OR_SOURCE_DRIFT' : 'DUPLICATE',
+    otherAnchorsObservedInOriginal: counts.slice(1),
+    // Later recipe pairs can depend on earlier replacements; zero on raw core
+    // is NOT proof that those later replacements are incompatible.
+    readOnly: true, privateSourceIncluded: false, deployable: false,
+  };
+}
+
 export function patchPinned466ContentOnly102(environment, bytes) {
   requireCondition(typeof environment === 'string' && Object.hasOwn(corePins, environment), 'ENV');
   requireCondition(Buffer.isBuffer(bytes), 'BYTES');

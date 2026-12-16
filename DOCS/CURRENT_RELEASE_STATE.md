@@ -1,3 +1,11 @@
+## CURRENT — APP434 Music Note 가사 기능 Hosting 배포 완료 (2026-12-16 KST)
+
+- 정식앱 **434**: 디렉터 승인 [#7763431932](https://github.com/andrawing1212/soridraw-music/issues/1575#issuecomment-7763431932). 병합: #1946 exact `275d5b5bf` → main `5913ddd03`, #1949 exact `43982cd95` → `d00796a5f`, #1950 exact `ca874360e`(공개본 대기 후속 반영 보강: 다음 저장 재시도·비공개 확인 시 표식 삭제·옵션만 저장 시 재반영) → `b1d07ca18`. 세 PR 모두 비구현 독립 리뷰 approved.
+- APP434 version-only #1951 → `e0e5460a0`, Hosting-only trigger #1952 → `07649e763`. [실제 Actions #49750924217](https://github.com/andrawing1212/soridraw-music/actions/runs/49750924217) build/deploy **SUCCESS**, artifact16975889974 SHA256 `7e71406a51c00144f1d447a9c12bcb282a6d7a1befd8a51fef138948318d85cd` upload/download 일치, Firebase Hosting release complete, 워크플로 내 live app-version/index/전체 파일 cmp 단계 PASS. 외부 확인: soridraw.com·soridraw.web.app `app-version.json` = 434. **Rollback version `sites/soridraw/versions/923ebd6b3ad108af`**(APP433), 복구는 기존 direct-hosting-rollback 경로.
+- 변경 범위 Hosting만: Functions/Rules/Worker/D1/R2/Firestore/RTDB·권한·사용자 데이터 변경 0. #1946의 펜스 서버 소스는 OFF·미배포. 미검증: 로그인 실사용(비공개·공개곡 가사 생성/저장, 공개곡 Explore 공개본 갱신), 실기기. 잔여 위험(공개곡 가사 저장 직후 타기기 비공개 전환 시 재공개 가능, 기존 제목 저장과 동급)은 디렉터 수용. #1947/#1948 미채택 보존. Hosting 동시 실행 잠금 해제.
+
+---
+
 ## CURRENT — APP430 다음 곡 설정 다른 탭 백업 보호 Hosting 배포 완료 (2026-12-15 KST)
 
 - 정식앱 **430**: GPT LEAD #1918 exact `fc878afecfb68aea4cd3986b824d95818fceef56` → Claude 비구현 독립 COMMENT PASS [review6352896909](https://github.com/andrawing1212/soridraw-music/pull/1918#pullrequestreview-6352896909), 통합 트리 15/15 + TypeScript/Vite PASS, 기존 exact QA #49518509339 5/5 재사용. main merge `cc966da4cec849f8ea4059f158723cb639ef84fd`. 오래된 소비의 session/local backup 삭제는 적용값과 일치할 때만 허용, 최신 타 탭 설정 보존. localStorage getItem/removeItem 비원자 CAS의 극단 경합 한계 및 미소비 백업 fallback 유지.

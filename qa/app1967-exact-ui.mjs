@@ -1,7 +1,7 @@
 // QA-only: actual PR #1967 React component rendered and clicked in Chromium.
 // No Firebase, real user account, AI provider, or network to production.
 import assert from 'node:assert/strict';
-import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {readFileSync,mkdirSync,writeFileSync,existsSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {resolve,join} from 'node:path';
 import {createRequire} from 'node:module';
@@ -63,7 +63,7 @@ await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
 const base='http://127.0.0.1:'+server.address().port;
 const require=createRequire(import.meta.url);
 const {chromium}=require(resolve(process.env.RUNNER_TEMP,'app1967-tools/node_modules/playwright-core'));
-const execPath=['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium'].find(p=>{try{return !!readFileSync(p)}catch{return false}});
+const execPath=['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium'].find(existsSync);
 assert(execPath,'APP1967_RUNNER_CHROMIUM_NOT_FOUND');
 const browser=await chromium.launch({executablePath:execPath,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
 let checks=0;

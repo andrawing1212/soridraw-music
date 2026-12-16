@@ -1,0 +1,49 @@
+name: APP1967 exact isolated React UI and minimal build
+on:
+  push:
+    branches:
+      - qa/app1967-exact-ui-20261216
+    paths:
+      - .github/workflows/app1967-exact-ui.yml
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: qa/app1967-exact-ui-20261216
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Pin exact unmodified PR product source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD~3)" = e610ef0439b7155095c14a83cc3ae22821bd8589
+          test "$(git rev-parse HEAD:src/pages/FavoritesPage.tsx)" = 8c3cadc0a86f59bc6c095edd58f1506e93f44939
+          unexpected="$(git diff --name-only HEAD~3 HEAD | grep -vE '^(qa/app1967-exact-ui.mjs|.github/workflows/app1967-exact-ui.yml)$' || true)"
+          test -z "$unexpected"
+          echo APP1967_EXACT_PR_SOURCE_UNCHANGED=PASS
+      - name: One required TypeScript and Vite check
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm run build
+      - name: Render exact page function and existing card in real Chromium (no cloud)
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/app1967-tools" --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          node qa/app1967-exact-ui.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app1967-isolated-react-ui
+          path: ${{ runner.temp }}/app1967-screens
+          retention-days: 3
+          if-no-files-found: ignore

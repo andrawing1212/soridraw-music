@@ -1,0 +1,27 @@
+name: APP lyric custom section NFKC focused QA
+on:
+  push:
+    branches:
+      - qa/app-lyric-custom-section-20261216
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact product and test blobs
+        run: |
+          test "$(git rev-parse HEAD:src/lib/lyricCueProjection.ts)" = "bb527b0a6dd1d8b7de0d6a6cb7deac7d113b1e8b"
+          test "$(git rev-parse HEAD:test/lyricCueCustomSectionNfkc.test.mjs)" = "5580e2b301252ce02d1812268dfcfe60bfc5f707"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - name: Custom lyric section regression
+        run: node --test test/lyricCueCustomSectionNfkc.test.mjs
+      - name: TypeScript check
+        run: npm run lint
+      - name: Vite build
+        run: npm run build

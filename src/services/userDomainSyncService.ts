@@ -461,6 +461,10 @@ const projectRecentSongForSync = (raw: unknown): Record<string, unknown> | null 
       appliedKeywords: {
         generationBatchId: applied.generationBatchId ?? null,
         generationIndex: applied.generationIndex ?? null,
+        // Preserve ordering even when an oversized edit-preview falls back
+        // to this compact payload. A missing revision must never override a
+        // newer canonical title or lyric on another device.
+        editedInStudioAt: applied.editedInStudioAt ?? null,
       },
       updatedAtMs: toSyncTimestamp(source.updatedAtMs || source.updatedAt) || Date.now(),
     };

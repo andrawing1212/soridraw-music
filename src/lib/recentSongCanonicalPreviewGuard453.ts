@@ -58,6 +58,10 @@ export const protectRecentCanonicalSnapshotFromPreview453 = <T extends Record<st
       // canonical writer does; otherwise a pending newer lyric can roll back.
       const canonicalTextAt = Number(canonical?.appliedKeywords?.editedInStudioAt || 0);
       const previewTextAt = Number(cached?.appliedKeywords?.editedInStudioAt || 0);
+      // Some older/size-limited RTDB text previews omit the dedicated text
+      // revision. They cannot supersede a canonical committed text revision:
+      // even their generic updatedAtMs may reflect an unrelated later event.
+      if (canonicalTextAt > 0 && previewTextAt <= 0) continue;
       const canonicalEditAt = canonicalTextAt > 0 ? canonicalTextAt
         : previewTextAt > 0 ? 0 : Number(canonical?.updatedAtMs || 0);
       const previewEditAt = previewTextAt > 0 ? previewTextAt

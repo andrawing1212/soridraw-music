@@ -104,3 +104,30 @@ test('identical canonical text retires the transient preview without changing me
   assert.equal(result.songs[0].favoriteFirestoreId, 'favorite-1');
   assert.equal(result.songs[0].__recentSongEditPreview, undefined);
 });
+
+test('unversioned compact preview cannot undo newer canonical text, even with a later generic timestamp', () => {
+  const live = original({
+    title: 'Committed newer lyric',
+    updatedAtMs: 300,
+    appliedKeywords: { editedInStudioAt: 300 },
+  });
+  const pending = draft({
+    title: 'Unversioned stale lyric',
+    updatedAtMs: 900,
+    appliedKeywords: {},
+  });
+  const result = protect([live], [pending], id);
+  assert.equal(result.hasUnsettledPreview, false);
+  assert.equal(result.songs[0].title, 'Committed newer lyric');
+  assert.equal(result.songs[0].lyrics.korean, '이전 가사');
+  assert.equal(result.songs[0].__recentSongEditPreview, undefined);
+});
+
+test('oversized RTDB text-preview keeps its dedicated revision in the compact fallback', () => {
+  const syncSource = readFileSync('src/services/userDomainSyncService.ts', 'utf8');
+  const begin = syncSource.indexOf('__recentSongPartial: true,');
+  assert.ok(begin >= 0, 'compact RTDB preview branch must exist');
+  const compactBranch = syncSource.slice(begin, syncSource.indexOf('  const full: Record<string, unknown>', begin));
+  assert.ok(compactBranch.includes('__recentSongEditPreview: true'));
+  assert.match(compactBranch, /editedInStudioAt: applied[.]editedInStudioAt [?][?] null/);
+});

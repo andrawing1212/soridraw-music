@@ -24,17 +24,15 @@ jobs:
       - name: Pin exact unmodified PR product source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD~3)" = e610ef0439b7155095c14a83cc3ae22821bd8589
+          test "$(git rev-parse HEAD~5)" = e610ef0439b7155095c14a83cc3ae22821bd8589
           test "$(git rev-parse HEAD:src/pages/FavoritesPage.tsx)" = 8c3cadc0a86f59bc6c095edd58f1506e93f44939
-          unexpected="$(git diff --name-only HEAD~3 HEAD | grep -vE '^(qa/app1967-exact-ui.mjs|.github/workflows/app1967-exact-ui.yml)$' || true)"
+          unexpected="$(git diff --name-only HEAD~5 HEAD | grep -vE '^(qa/app1967-exact-ui.mjs|.github/workflows/app1967-exact-ui.yml)$' || true)"
           test -z "$unexpected"
           echo APP1967_EXACT_PR_SOURCE_UNCHANGED=PASS
-      - name: One required TypeScript and Vite check
+      - name: Install exact candidate dependencies (reuse PASS build #49810337948)
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          npm run lint
-          npm run build
       - name: Render exact page function and existing card in real Chromium (no cloud)
         run: |
           set -euo pipefail

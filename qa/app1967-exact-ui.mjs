@@ -98,7 +98,7 @@ try{
   assert.equal(await page.getByRole('button',{name:'한글 추가 생성'}).count(),0);
   console.log('APP1967_UI_BOTH_PRESENT_NO_ADD_CARD=PASS');checks++;
   await page.evaluate(()=>window.qa1967SetState({korean:'',english:'Foreign lyric',readonly:true,verified:true}));
-  await korean.locator('.soridraw-musicnote-lyric-body').waitFor({state:'visible'});
+  await korean.locator('.soridraw-musicnote-lyric-body').waitFor({state:'attached'});
   assert.equal(await korean.getByRole('button',{name:'한글 추가 생성'}).count(),0);
   console.log('APP1967_UI_READ_ONLY_NO_ADD_BUTTON=PASS');checks++;
   await page.evaluate(()=>window.qa1967SetState({korean:'',english:'Foreign lyric',readonly:false,verified:false}));

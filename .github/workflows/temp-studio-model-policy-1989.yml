@@ -12,14 +12,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: cb9abaea55c604d9f681d0144014dad1f4ff670f
+          ref: 6ae8069c7971400ad7a7b865cc9f6d80d3ac19fc
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Verify exact candidate and blobs
         run: |
-          test "$(git rev-parse HEAD)" = cb9abaea55c604d9f681d0144014dad1f4ff670f
+          test "$(git rev-parse HEAD)" = 6ae8069c7971400ad7a7b865cc9f6d80d3ac19fc
+          test "$(git hash-object scripts/verify-208-gemini-adaptive-repair-routing.mjs)" = 7089b031485d7ba4652002d13d2c57af906afbbe
           test "$(git hash-object src/services/geminiService.ts)" = 359c299c37974afdfcff07e4f01931ad7c1192fb
           test "$(git hash-object src/services/geminiProxyClient.ts)" = 2bd3a894298deb7f462a3fdae1963983f7a41c3f
           test "$(git hash-object test/studioInitialGeminiModelOrder.test.mjs)" = d5cefcd58376444cf2e97ee474b92dda91b51014

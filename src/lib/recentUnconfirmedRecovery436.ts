@@ -213,7 +213,7 @@ export const musicNoteLyricSlots = (song:any) => {
   const rightText = String(song?.lyrics?.english || song?.lyrics?.foreign || '');
   // Physical storage slots are not the user's display order. Prefer a
   // unique exact language-map match when an older row used different slots.
-  const exactLanguage=(text:string)=>{const matches=declared.filter(lang=>text.trim()&&String(applied.lyricsByLanguage?.[lang]||'').trim()===text.trim());return matches.length===1?matches[0]:undefined;};
+  const exactLanguage=(text:string)=>{const matches=[...lyricLangs].filter(lang=>text.trim()&&String(applied.lyricsByLanguage?.[lang]||'').trim()===text.trim());return matches.length===1?matches[0]:undefined;};
   const leftLang = exactLanguage(leftText) || (leftText && declared.length && !declared.includes('ko') ? declared[0] : 'ko');
   const rightLang = exactLanguage(rightText) || declared.find(x=>x!==leftLang && (x!=='ko'||leftLang!=='ko')) || (lyricLangs.has(applied.secondaryLanguage) && applied.secondaryLanguage !== leftLang ? applied.secondaryLanguage : 'en');
   const leftLane:LyricHistoryLane = leftLang === 'ko' ? 'ko' : 'foreign';
@@ -239,7 +239,9 @@ export const lyricHistoryLaneForCurrent = (history:unknown,current:Pick<LyricHis
   try{
     const archive=readRecentLyricHistory(history);
     const matches=lyricLanes.filter(lane=>archive[lane]?.entries.some(x=>x.id===archive[lane]?.selectedId&&sameLyricVersionContent(x,current)));
-    return matches.length===1?matches[0]:fallback;
+    if(matches.length===1)return matches[0];
+    const textMatches=lyricLanes.filter(lane=>archive[lane]?.entries.some(x=>x.id===archive[lane]?.selectedId&&x.lang===current.lang&&x.text===current.text));
+    return textMatches.length===1?textMatches[0]:fallback;
   }catch{return fallback;}
 };
 export const musicNoteLyricFingerprint = (song:any) => {

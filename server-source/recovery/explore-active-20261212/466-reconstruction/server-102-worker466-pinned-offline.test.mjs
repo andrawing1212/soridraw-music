@@ -119,6 +119,24 @@ test('content102 index2 port limits source-drift to one guarded options expressi
     ),
     /CONTENT102_INDEX2_(MERGE_CODE|UNCLOSED_LITERAL)_HOLD/,
   );
+  // Guards hidden in nested blocks do not authorize a public content write.
+  assert.throws(
+    () => selectPinnedSharedFeedOptionsPair102(
+      synthetic.replace('if (!existing) return null;', 'if (false) { if (!existing) return null; }'),
+      before, after,
+    ),
+    /CONTENT102_INDEX2_NO_UPSERT_HOLD/,
+  );
+  assert.throws(
+    () => selectPinnedSharedFeedOptionsPair102(
+      synthetic.replace(
+        'const patch = operation.patch && typeof operation.patch === "object" ? operation.patch : {};',
+        'if (false) { const patch = operation.patch && typeof operation.patch === "object" ? operation.patch : {}; }',
+      ),
+      before, after,
+    ),
+    /CONTENT102_INDEX2_PATCH_SCOPE_HOLD/,
+  );
   for (const [source, code] of [
     [synthetic.replace('if (!existing) return null;', 'if (existing) return null;'), 'INDEX2_NO_UPSERT'],
     [synthetic.replace('operation.kind === "options"', 'operation.kind === "publish"'), 'INDEX2_OPTIONS_KIND'],

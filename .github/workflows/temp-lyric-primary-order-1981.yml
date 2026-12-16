@@ -1,0 +1,33 @@
+name: Studio and Music Note primary lyric order 1981
+on:
+  push:
+    branches: [qa/lyric-primary-order-1981-20261216]
+    paths: ['.github/workflows/temp-lyric-primary-order-1981.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 413f5a5282cbce8bef50cae3f8d5b832102fcc38
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact source pin
+        run: |
+          test "$(git rev-parse HEAD)" = 413f5a5282cbce8bef50cae3f8d5b832102fcc38
+          test "$(git hash-object src/App.tsx)" = 636ba3ca0eb07b80741c4c2b61c9cd1c6b553acb
+          test "$(git hash-object src/pages/FavoritesPage.tsx)" = 3e2e14cc0bd5810c9f1da6b799777f7461ee0f3b
+          test "$(git hash-object src/lib/recentUnconfirmedRecovery436.ts)" = b619b886fc4238a91e77a356ca51d00aefa5e6ec
+          test "$(git hash-object src/lib/lyricCueProjection.ts)" = ed8025aa8347fd6006cb333a8ed38876613d61c1
+          test "$(git hash-object src/components/music/MusicNoteLoadingState.tsx)" = f09199043ff67f55dcfed7bfd89edb7239ca898a
+          test "$(git hash-object test/musicNoteDetailDraftRecovery.test.mjs)" = 80c9b3979bcb1836bd23fd9e9a7b22353c89b3c0
+      - run: npm ci --no-audit --no-fund
+      - name: Primary order, archive, cue, language and spinner regression
+        run: node --test --test-name-pattern='adding a foreign language|foreign-only Music Note|Music Note foreign-only add|Music Note addition exposes|Studio missing-language|primary card order|translated vocal|Studio and Music Note render' test/musicNoteDetailDraftRecovery.test.mjs
+      - run: npm run lint
+      - run: npm run build

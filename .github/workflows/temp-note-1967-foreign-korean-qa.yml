@@ -1,0 +1,26 @@
+name: Music Note 1967 exact isolated build
+on:
+  push:
+    branches: [qa/note-1967-foreign-korean-build-20261216]
+    paths: ['.github/workflows/temp-note-1967-foreign-korean-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e610ef0439b7155095c14a83cc3ae22821bd8589
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact Note product candidate pin
+        run: |
+          test "$(git rev-parse HEAD)" = e610ef0439b7155095c14a83cc3ae22821bd8589
+          test "$(git hash-object src/pages/FavoritesPage.tsx)" = 8c3cadc0a86f59bc6c095edd58f1506e93f44939
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build

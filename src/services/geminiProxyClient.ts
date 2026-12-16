@@ -383,7 +383,15 @@ function resolveLatencyModelChain(meta: any, requestParams: any): string[] {
     const ranked = INITIAL_SONG_MODEL_CHAIN.map((model) => ({ model, cooldown: getGeminiModelCooldown(model) }));
     const initialFastChain = ranked.filter(({ cooldown }) => !cooldown).map(({ model }) => model);
     if (initialFastChain.length) return initialFastChain;
-    // Preserve the existing service's single earliest-expiry fallback when all cool.
+    // A full daily-quota wall cannot heal inside this session; do not waste one
+    // physical request simply because one expiry is earlier than the others.
+    if (ranked.every(({ cooldown }) => cooldown?.reason === 'daily_quota_exhausted')) {
+      throw Object.assign(new Error('GEMINI_RATE_LIMITED: 모든 자동 생성 모델의 일일 사용량이 소진되었습니다.'), {
+        status: 429,
+        code: 429,
+      });
+    }
+    // For transient rate limits, keep the existing single earliest-expiry probe.
     return ranked.sort((a, b) => (a.cooldown?.remainingMs || 0) - (b.cooldown?.remainingMs || 0)).slice(0, 1).map(({ model }) => model);
   }
 

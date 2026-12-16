@@ -153,3 +153,22 @@ for (const [name, cooldowns, requested, context, expected] of cases) {
     assert.deepEqual(route({ context, modelChain: requested }, { model: requested[0] }), expected);
   });
 }
+
+test('all four daily quota cooldowns fail closed before a proxy request', () => {
+  const route = build(() => ({ remainingMs: 10_000, reason: 'daily_quota_exhausted' }));
+  assert.throws(
+    () => route({ context: 'generateSong', modelChain: ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] }, { model: 'gemini-3.6-flash' }),
+    (error) => error?.status === 429 && /GEMINI_RATE_LIMITED/.test(error?.message || ''),
+  );
+});
+
+test('a transient cooldown still permits only the earliest-expiry probe', () => {
+  const route = build((model) => ({
+    remainingMs: model === 'gemini-3.8-flash' ? 1000 : 20_000,
+    reason: model === 'gemini-3.8-flash' ? 'quota_or_rate_limit' : 'daily_quota_exhausted',
+  }));
+  assert.deepEqual(
+    route({ context: 'generateSong v2', modelChain: ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] }, { model: 'gemini-3.6-flash' }),
+    ['gemini-3.8-flash'],
+  );
+});

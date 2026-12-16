@@ -2101,6 +2101,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const [sharedNoteSavedFolderId274, setSharedNoteSavedFolderId274] = useState<string | null>(null);
   const [publicationSettings, setPublicationSettings] = useState<ExplorePublicationSettingsState | null>(null);
   const [publicationSettingsBusy, setPublicationSettingsBusy] = useState(false);
+  const publicationSettingsOpenRef = useRef(0);
+  // A pending exact-source lookup belongs to the initiating profile/account visit.
+  useLayoutEffect(() => () => { publicationSettingsOpenRef.current += 1; }, [user?.uid, profileUid]);
   const [publicationPrivateConfirm, setPublicationPrivateConfirm] = useState(false);
   const [dislikedTrackIds, setDislikedTrackIds] = useState<Set<string>>(() => new Set());
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -5547,7 +5550,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   };
 
   const openExplorePublicationSettings = (track: ExploreTrack) => {
-    if (!user || user.uid !== track.ownerUid || publicationSettingsBusy) return;
+    if (!user || user.uid !== track.ownerUid || auth.currentUser?.uid !== user.uid || publicationSettingsBusy) return;
+    const request = ++publicationSettingsOpenRef.current;
     setPublicationPrivateConfirm(false);
     closeMoreSheet();
 
@@ -5557,6 +5561,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       : null;
 
     const showPublicationSettings = (sourceSong: Record<string, any> | null) => {
+      if (publicationSettingsOpenRef.current !== request || auth.currentUser?.uid !== user.uid) return;
       const sunoLinks = getExplorePublicationSunoLinks(sourceSong, track);
       const selectedSunoIndex = resolveExplorePublicationMainIndex(sourceSong, track, sunoLinks);
       setPublicationSettings({
@@ -6210,6 +6215,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       onPrivate={() => void makeExploreTrackPrivate()}
       onClose={() => {
         if (publicationSettingsBusy) return;
+        publicationSettingsOpenRef.current += 1;
         setPublicationSettings(null);
         setPublicationPrivateConfirm(false);
       }}

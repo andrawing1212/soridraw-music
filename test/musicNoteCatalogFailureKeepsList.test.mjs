@@ -137,3 +137,54 @@ test('later Catalog still accepts current newer rows and remote rows, but not ol
   f.handlers.mergeCatalog({ updatedAtMs: 100 }, [remote], new Set(), '', true);
   assert.deepEqual(Array.from(f.get()), [remote, current]);
 });
+
+
+test('Music Note first paint waits for Catalog even with nonempty warm legacy cache',()=>{
+  const start=app.indexOf('    const releaseFirstPaint = () => {');
+  const end=app.indexOf('    const onInitialLiveReady',start);
+  assert.ok(start>=0&&end>start);
+  const loading=[];
+  const gate={uid:'u1',warmVerified:true,catalogReceived:false};
+  const sandbox={uid:'u1',musicNoteFirstPaintGateRef:{current:gate},
+    isMusicNoteInitialLiveReady:()=>true,isMusicNoteInitialLiveUnavailable:()=>false,
+    setIsFavoritesLoading:v=>loading.push(v)};
+  const release=vm.runInNewContext(toJs(app.slice(start,end)+'\nreleaseFirstPaint;'),sandbox);
+  release();
+  assert.deepEqual(loading,[],'RTDB ready alone cannot reveal older list');
+  gate.catalogReceived=true;release();
+  assert.deepEqual(loading,[false]);
+  const page=readFileSync('src/pages/FavoritesPage.tsx','utf8');
+  const preparing=page.match(/const musicNotePreparing = ([^;]+);/);
+  assert.ok(preparing);
+  assert.equal(vm.runInNewContext(preparing[1],{isMusicNoteSharedView:false,isFavoritesLoading:true,sharedMusicNoteLoading:false,activeFavoriteSource:[{id:'old'}]}),true);
+  assert.equal(vm.runInNewContext(preparing[1],{isMusicNoteSharedView:true,isFavoritesLoading:true,sharedMusicNoteLoading:false,activeFavoriteSource:[{id:'shared'}]}),false);
+  assert.match(app,/const hasVerifiedWarmMusicNoteList =\s*!musicNoteCacheNeedsFullBootstrap\s*&& !preferVerifiedCatalog/);
+});
+
+test('manual Music Note Sync keeps only the newer exact confirmed save before its Catalog delta',async()=>{
+  const start=app.indexOf('  const refreshFavoritesFromServerFirstPage = useCallback');
+  const end=app.indexOf('\n  const showToast = useCallback',start);
+  assert.ok(start>=0&&end>start);
+  const fn=toJs(app.slice(start,end)+'\nrefreshFavoritesFromServerFirstPage;');
+  const newest={id:'new',updatedAtMs:90},old={id:'old',updatedAtMs:80},optimistic={id:'optimistic',updatedAtMs:200,__studioHeartPendingLocal:true},remote={id:'remote',updatedAtMs:100};
+  for(const scenario of ['newer','caught-up','removed','wrong-operation','tombstone']){
+    const user={uid:'u1'},writes=[];
+    const signal={version:110,operation:scenario==='wrong-operation'?'heart-preview-save':'save',removed:scenario==='removed',documentIds:['new']};
+    const bundle={items:[remote],deletedIds:scenario==='tombstone'?['new']:[],updatedAtMs:120,catalogRevision:scenario==='caught-up'?110:100,cursorCreatedAtMs:0,hasMore:false};
+    const noop=()=>{};
+    const sandbox={user,auth:{currentUser:user},useCallback:x=>x,
+      window:{setTimeout:()=>1,clearTimeout:noop},readListBundleFromServerOnce:async()=>bundle,
+      readMusicNoteSyncVersion:()=>0,MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE:'local',
+      getFavoriteDeletedTombstoneIds:()=>new Set(),rememberFavoriteDeletedTombstones:noop,
+      isFavoriteSoftRemoved:()=>false,isStudioHeartOptimisticFavorite:x=>x.__studioHeartPendingLocal===true,
+      stripStudioHeartPendingLayerFromFavorites:(_u,x)=>x,stripStudioHeartRemotePreviewLayerFromFavorites:(_u,x)=>x,
+      favoritesStore:{getFavorites:()=>[newest,old,optimistic]},readPendingMusicNoteSyncSignal:()=>signal,
+      getTimestampMs:()=>0,mergeFavoritePages:(a,b)=>[...a,...b],mergeFavoriteFirstPageWithCache:a=>a,
+      setFavorites:x=>writes.push(x),writeFavoritesCache:(_uid,_rows,options)=>assert.equal(options.publishDerived,false),
+      favoritePaginationCursorRef:{current:null},favoritePaginationExhaustedRef:{current:false},favoritePaginationFallbackModeRef:{current:false},
+      setHasMoreFavorites:noop,writeMusicNoteSyncVersion:noop,markCacheDiagnostic:noop,console};
+    const run=vm.runInNewContext(fn,sandbox);
+    assert.equal((await run()).ok,true);
+    assert.deepEqual(Array.from(writes[0],x=>x.id),scenario==='newer'?['remote','new']:['remote']);
+  }
+});

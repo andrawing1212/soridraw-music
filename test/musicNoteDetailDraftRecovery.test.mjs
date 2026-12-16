@@ -364,7 +364,8 @@ test('changing the only foreign lyric uses the visible lyric as the translation 
     },
     noteLyricEntry: (lang, text, title) => ({ id: 'fr', at: 3, lang, text, title }),
     commitNoteLyricPatch: async (_song, patch) => { saved.push(patch); },
-    setNoteLyricPicker: noop, setNoteLyricBusy: noop, setNoteLyricCursor: noop,
+    setNoteLyricPicker: noop, setNoteLyricBusy: noop, setNoteLyricCursor: noop, setNoteLyricFailure: noop,
+    auth: { currentUser: { uid: 'owner' } },
     console, showFavoriteToast: assert.fail,
   });
   await exports.generate('korean', 'fr');
@@ -1062,4 +1063,106 @@ test('reopen after a lost ordinary ACK of a split draft applies the observed eff
   assert.equal(stored.draft.storageConflict, undefined);
   assert.equal(selected.at(-1).noteMemo, '메모 수정', 'screen shows the fresh canonical memo plus the pending lyric');
   assert.equal(selected.at(-1).lyrics.korean, 'new lyric');
+});
+
+
+test('foreign-only Music Note additions preserve original language, title and history in both legacy slot layouts', () => {
+  const lyrics={};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')),{exports:lyrics,TextEncoder});
+  for(const originalSlot of ['korean','english']){
+    for(const target of ['ko','ja','zh','es','fr','de','ru','th']){
+      const original={lyrics:{korean:'',english:'',[originalSlot]:'English original'},koreanTitle:originalSlot==='korean'?'Original title':'',englishTitle:originalSlot==='english'?'Original title':'',appliedKeywords:{lyricLanguages:['en'],secondaryLanguage:'en'},lyricGenerationHistoryV1:{foreign:{selectedId:'original',entries:[{id:'original',at:1,lang:'en',text:'English original',title:'Original title'}]}}};
+      const empty=originalSlot==='korean'?'english':'korean';
+      const patch=lyrics.buildMusicNoteLyricVersionPatch(original,empty,{id:'new',at:2,lang:target,text:'Translated text',title:'Translated title'});
+      const saved={...original,...patch};
+      const slots=lyrics.musicNoteLyricSlots(saved);
+      const old=target==='ko'?slots.english:slots.korean;
+      const added=target==='ko'?slots.korean:slots.english;
+      assert.equal(old.lang,'en');assert.equal(old.text,'English original');assert.equal(old.title,'Original title');
+      assert.equal(added.lang,target);assert.equal(added.text,'Translated text');assert.equal(added.title,'Translated title');
+      assert.equal(saved.lyricGenerationHistoryV1.foreign.selectedId,'original');
+      assert.equal(saved.lyricGenerationHistoryV1[target==='ko'?'ko':'secondForeign'].selectedId,'new');
+    }
+  }
+});
+
+
+test('Music Note foreign-only add: bundle success, empty bundle fallback, timeout and save failure',async()=>{
+  const page=source('src/pages/FavoritesPage.tsx');
+  const fn=page.slice(page.indexOf('  const generateNoteLyric=async'),page.indexOf('  const startNoteLyricEdit='));
+  const lyrics={};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')),{exports:lyrics,TextEncoder});
+  // Exercise the real service error normalization before the UI handler.
+  const service=source('src/services/geminiService.ts');
+  const errorStart=service.indexOf('function handleGeminiError(');
+  const errorEnd=service.indexOf('\n}',errorStart)+2;
+  assert.ok(errorStart>=0&&errorEnd>errorStart);
+  const normalized={};
+  runInNewContext(transpile(service.slice(errorStart,errorEnd)+'\nexports.normalize=handleGeminiError;'),{exports:normalized,console:{error:()=>{}}});
+  const upstreamErrors={
+    'auth-401':{code:401,status:'UNAUTHENTICATED'},
+    'permission-403':{code:403,status:'PERMISSION_DENIED'},
+    'deadline-408':{code:408,status:'DEADLINE_EXCEEDED'},
+    'upstream-503':{code:503,status:'GEMINI_UPSTREAM_UNAVAILABLE'},
+    'quota-429':{code:429,status:'RESOURCE_EXHAUSTED'},
+  };
+  for(const scenario of ['ko','ja','fallback','timeout','save-failure',...Object.keys(upstreamErrors),'unknown-rejection']){
+    const song={id:'note',englishTitle:'Original title',lyrics:{korean:'',english:'Original English lyric'},appliedKeywords:{lyricLanguages:['en'],secondaryLanguage:'en'}};
+    const calls=[],saved=[],failures=[],busy=[];
+    const exports={},noop=()=>{};
+    const target=scenario==='ja'?'ja':'ko';
+    runInNewContext(transpile(fn+'\nexports.generate=generateNoteLyric;'),{
+      ...lyrics,exports,user:{uid:'owner'},auth:{currentUser:{uid:'owner'}},
+      noteLyricSelectedRef:{current:song},isSelectedSongReadOnly:false,isFavoriteDetailOpening:false,isEditing:false,
+      notePrivateLyricVerified:true,requireCurrentPrivateLyric:async()=>{},
+      noteLyricBusyRef:{current:false},favoriteDetailOpenRequestRef:{current:1},
+      noteLyricConflictRef:{current:null},detailDraftStorageConflictsRef:{current:new Set()},
+      detailDraftRefreshNeededRef:{current:new Set()},draftConflictKey:(u,id)=>u+':'+id,
+      getFavoriteDocumentId:value=>value.id,noteLyricCursorsRef:{current:{}},
+      readNoteLyricView:(value,slot)=>{const current=lyrics.musicNoteLyricSlots(value)[slot];return {key:current.lane,index:0,current,entry:current};},
+      noteKoreanSource:()=>null,noteLyricRequest:promise=>promise,
+      noteLanguageLabels:{ko:{api:'Korean'},ja:{api:'Japanese'}},
+      translateTitleAndLyrics:async(title,text,lang)=>{calls.push(['bundle',title,text,lang]);if(scenario==='timeout')throw Error('music-note-lyric-timeout');if(upstreamErrors[scenario])normalized.normalize(upstreamErrors[scenario],'translateTitleAndLyrics');if(scenario==='unknown-rejection')throw Error('unknown service failure');return {title:'New title',lyrics:scenario==='fallback'?'':'New lyrics'};},
+      translateLyrics:async(text,lang)=>{calls.push(['fallback',text,lang]);return text==='Original English lyric'?'New lyrics':'New title';},
+      noteLyricEntry:(lang,text,title)=>({id:'added',at:2,lang,text,title}),
+      commitNoteLyricPatch:async(_song,patch)=>{if(scenario==='save-failure')throw Error('storage');saved.push(patch);},
+      setNoteLyricPicker:noop,setNoteLyricBusy:v=>busy.push(v),setNoteLyricCursor:noop,setNoteLyricFailure:v=>{if(v)failures.push(v);},
+      noteLyricError:e=>e.message,showFavoriteToast:noop,console:{error:noop,warn:noop},
+    });
+    await exports.generate('korean',target);
+    assert.equal(calls[0][2],'Original English lyric');
+    assert.equal(busy.at(-1),null);
+    if(scenario==='timeout'||scenario==='save-failure'||upstreamErrors[scenario]||scenario==='unknown-rejection'){
+      assert.equal(saved.length,0);assert.equal(calls.length,1);
+      assert.match(failures[0].message,scenario==='save-failure'?/가사 저장 실패/:/가사 생성 실패/);
+      assert.equal(song.lyrics.english,'Original English lyric');
+      assert.equal(song.lyrics.korean,'');
+    }else{
+      assert.equal(saved.length,1);assert.equal(failures.length,0);
+      const slots=lyrics.musicNoteLyricSlots({...song,...saved[0]});
+      const added=target==='ko'?slots.korean:slots.english;
+      const original=target==='ko'?slots.english:slots.korean;
+      assert.equal(added.lang,target);assert.equal(added.text,'New lyrics');
+      assert.equal(original.lang,'en');assert.equal(original.text,'Original English lyric');
+      assert.equal(calls.length,scenario==='fallback'?3:1);
+    }
+  }
+});
+
+test('Music Note addition exposes every missing language and both slots reuse guarded card',()=>{
+  const page=source('src/pages/FavoritesPage.tsx');
+  const body=page.slice(page.indexOf('  const renderNoteLyricBody='),page.indexOf('  // Existing UID-scoped signal'));
+  assert.match(body,/Object\.keys\(noteLanguageLabels\)\.filter\(lang=>!otherLanguages\.includes\(lang\)\)/);
+  assert.match(body,/onGenerate=\{lang=>void generateNoteLyric\(slot,lang\)\}/);
+  assert.match(page,/renderNoteLyricBody\('english'\)/);
+  assert.match(page,/renderNoteLyricBody\('korean'\)/);
+  assert.match(body,/role="alert"/);
+});
+
+test('Studio missing-language header uses the identical responsive action group as a lyric card',()=>{
+  const app=source('src/App.tsx');
+  const card=app.slice(app.indexOf('const renderAddLyricsLanguageCard ='),app.indexOf('const renderLyricsCard =',app.indexOf('const renderAddLyricsLanguageCard =')));
+  assert.match(card,/가사 언어 추가/);
+  assert.match(card,/className="soridraw-lyric-card-actions flex items-center gap-2"/);
+  assert.match(card,/disabled tabIndex=\{-1\} className="invisible pointer-events-none flex h-11 w-11/);
 });

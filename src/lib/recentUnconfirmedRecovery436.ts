@@ -234,16 +234,27 @@ export const buildMusicNoteLyricVersionPatch = (song:any,slot:MusicNoteLyricSlot
   const current=slots[slot], other=slots[slot==='korean'?'english':'korean'];
   if (other.text.trim() && other.lang===entry.lang) throw new Error('lyric-version-language-conflict');
   const before:LyricHistoryEntry|null=current.text.trim()?{id:entry.id+'-previous',at:Math.max(0,entry.at-1),lang:current.lang,text:current.text,title:current.title}:null;
-  const archive=appendRecentLyricVersion(song?.lyricGenerationHistoryV1,current.lane,before,entry);
-  const nextSlots={...slots,[slot]:{...current,lang:entry.lang,text:entry.text,title:entry.title}};
+  // For a newly added language, match Studio's existing two-card order and
+  // history lanes. Keep the original foreign text/history when adding Korean
+  // or a second foreign language, regardless of the legacy empty slot.
+  const adding=!current.text.trim()&&Boolean(other.text.trim());
+  const added={...current,lang:entry.lang,text:entry.text,title:entry.title};
+  const nextSlots=adding
+    ? (entry.lang==='ko'?{korean:added,english:other}:{korean:other,english:added})
+    : {...slots,[slot]:added};
+  const lane:LyricHistoryLane=adding
+    ? (entry.lang==='ko'?'ko':other.lang==='ko'?'foreign':'secondForeign')
+    : current.lane;
+  const archive=appendRecentLyricVersion(song?.lyricGenerationHistoryV1,lane,before,entry);
   const languages=([nextSlots.korean,nextSlots.english]).filter(x=>x.text.trim()).map(x=>x.lang);
   const applied=song?.appliedKeywords || {};
   const lyricsByLanguage={...(applied.lyricsByLanguage||{})};
   const titlesByLanguage={...(applied.titlesByLanguage||{})};
   for(const x of [nextSlots.korean,nextSlots.english]) if(x.text.trim()){lyricsByLanguage[x.lang]=x.text;titlesByLanguage[x.lang]=x.title;}
   return {
-    lyrics:{...(song?.lyrics||{}),[slot]:entry.text},
-    ...(entry.title !== current.title ? {[slot==='korean'?'koreanTitle':'englishTitle']:entry.title} : {}),
+    lyrics:adding?{...(song?.lyrics||{}),korean:nextSlots.korean.text,english:nextSlots.english.text}:{...(song?.lyrics||{}),[slot]:entry.text},
+    ...(nextSlots.korean.title !== String(song?.koreanTitle||'') ? {koreanTitle:nextSlots.korean.title} : {}),
+    ...(nextSlots.english.title !== String(song?.englishTitle||'') ? {englishTitle:nextSlots.english.title} : {}),
     lyricGenerationHistoryV1:archive,
     appliedKeywords:{lyricLanguages:languages,titleLanguages:languages,secondaryLanguage:nextSlots.english.lang,lyricsByLanguage,titlesByLanguage},
   };

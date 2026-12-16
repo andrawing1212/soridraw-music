@@ -1,0 +1,32 @@
+name: Studio exact model policy QA
+on:
+  push:
+    branches: [qa/studio-gemini-policy-1989-20261217]
+    paths: ['.github/workflows/temp-studio-model-policy-1989.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: cb9abaea55c604d9f681d0144014dad1f4ff670f
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Verify exact candidate and blobs
+        run: |
+          test "$(git rev-parse HEAD)" = cb9abaea55c604d9f681d0144014dad1f4ff670f
+          test "$(git hash-object src/services/geminiService.ts)" = 359c299c37974afdfcff07e4f01931ad7c1192fb
+          test "$(git hash-object src/services/geminiProxyClient.ts)" = 2bd3a894298deb7f462a3fdae1963983f7a41c3f
+          test "$(git hash-object test/studioInitialGeminiModelOrder.test.mjs)" = d5cefcd58376444cf2e97ee474b92dda91b51014
+          test "$(git hash-object test/studioManualGeminiModelSingleton.test.mjs)" = 1d2c65234302d9cd828cdc654ff070c7acc7238b
+          test "$(git hash-object test/studioV1TerminalGeminiFallback.test.mjs)" = bddef136fec3e011abdb822d14e6b2ebd923e529
+      - run: npm ci --no-audit --no-fund
+      - run: node --test test/studioInitialGeminiModelOrder.test.mjs test/studioManualGeminiModelSingleton.test.mjs test/studioV1TerminalGeminiFallback.test.mjs
+      - run: node scripts/verify-208-gemini-adaptive-repair-routing.mjs
+      - run: npm run lint
+      - run: npm run build

@@ -1,0 +1,28 @@
+name: Music Note 1971 rejected bundle focused QA
+on:
+  push:
+    branches: [qa/note-1971-rejected-bundle-20261216]
+    paths: ['.github/workflows/temp-note-1971-rejected-bundle.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: cc589dc78ab48bc0b829d2a423a15587c8c593ac
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact candidate pin
+        run: |
+          test "$(git rev-parse HEAD)" = cc589dc78ab48bc0b829d2a423a15587c8c593ac
+          test "$(git hash-object src/pages/FavoritesPage.tsx)" = 065a6b7c1002605a1d9a5719fc84662e1fb14bae
+          test "$(git hash-object test/musicNoteDetailDraftRecovery.test.mjs)" = 9800c71127540abce537aa4ebeff5579f64af2bf
+      - run: npm ci --no-audit --no-fund
+      - name: Rejected bundle never triggers additional AI requests
+        run: node --test --test-name-pattern='Music Note foreign-only add' test/musicNoteDetailDraftRecovery.test.mjs
+      - run: npm run lint

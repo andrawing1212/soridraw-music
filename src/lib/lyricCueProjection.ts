@@ -97,14 +97,17 @@ export function englishLyricSectionLabels(value:string, customNames:readonly str
 export function projectLyricCues(value: string, showCues: boolean, customNames: readonly string[] = [], language = ''): string {
   value = normalizeLyricSectionTags(value,customNames,language);
   if (showCues) return value;
-  const names = new Set(customNames.map(name => name.trim().toLowerCase()).filter(Boolean));
+  // Match custom section names with the same NFKC/space/dash rules as the
+  // section tag normalizer. Full-width user labels must not disappear here.
+  const names = new Set(customNames.map(sectionKey).filter(Boolean));
   return value.split(/\r?\n/).flatMap(line => {
     // Inline brackets and parenthesized sung ad-libs are never stripped.
     const tag = line.trim().match(/^\[([^\]\n]+)\]$/);
     if (!tag) return [line];
     const [rawName, ...cueParts] = tag[1].split(/[:：]/);
     const name = rawName.trim();
-    if (canonicalSectionLabel(name,'',names) || section.test(name) || names.has(name.toLowerCase()) || names.has(name.toLowerCase().replace(/\s+\d+$/, ''))) {
+    const customKey = sectionKey(name);
+    if (canonicalSectionLabel(name,'',names) || section.test(name) || names.has(customKey) || names.has(customKey.replace(/\s+\d+$/, ''))) {
       const owners = cueParts.join(':').split(/[,;＋+&]/).map(part => part.trim()).filter(part => singer.test(part));
       return ['[' + name + (owners.length ? ': ' + owners.join(', ') : '') + ']'];
     }

@@ -364,7 +364,8 @@ test('changing the only foreign lyric uses the visible lyric as the translation 
     },
     noteLyricEntry: (lang, text, title) => ({ id: 'fr', at: 3, lang, text, title }),
     commitNoteLyricPatch: async (_song, patch) => { saved.push(patch); },
-    setNoteLyricPicker: noop, setNoteLyricBusy: noop, setNoteLyricCursor: noop,
+    setNoteLyricPicker: noop, setNoteLyricBusy: noop, setNoteLyricCursor: noop, setNoteLyricFailure: noop,
+    auth: { currentUser: { uid: 'owner' } },
     console, showFavoriteToast: assert.fail,
   });
   await exports.generate('korean', 'fr');
@@ -1062,4 +1063,43 @@ test('reopen after a lost ordinary ACK of a split draft applies the observed eff
   assert.equal(stored.draft.storageConflict, undefined);
   assert.equal(selected.at(-1).noteMemo, '메모 수정', 'screen shows the fresh canonical memo plus the pending lyric');
   assert.equal(selected.at(-1).lyrics.korean, 'new lyric');
+});
+
+
+test('foreign-only Music Note additions preserve original language, title and history in both legacy slot layouts', () => {
+  const lyrics={};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')),{exports:lyrics,TextEncoder});
+  for(const originalSlot of ['korean','english']){
+    for(const target of ['ko','ja','zh','es','fr','de','ru','th']){
+      const original={lyrics:{korean:'',english:'',[originalSlot]:'English original'},koreanTitle:originalSlot==='korean'?'Original title':'',englishTitle:originalSlot==='english'?'Original title':'',appliedKeywords:{lyricLanguages:['en'],secondaryLanguage:'en'},lyricGenerationHistoryV1:{foreign:{selectedId:'original',entries:[{id:'original',at:1,lang:'en',text:'English original',title:'Original title'}]}}};
+      const empty=originalSlot==='korean'?'english':'korean';
+      const patch=lyrics.buildMusicNoteLyricVersionPatch(original,empty,{id:'new',at:2,lang:target,text:'Translated text',title:'Translated title'});
+      const saved={...original,...patch};
+      const slots=lyrics.musicNoteLyricSlots(saved);
+      const old=target==='ko'?slots.english:slots.korean;
+      const added=target==='ko'?slots.korean:slots.english;
+      assert.equal(old.lang,'en');assert.equal(old.text,'English original');assert.equal(old.title,'Original title');
+      assert.equal(added.lang,target);assert.equal(added.text,'Translated text');assert.equal(added.title,'Translated title');
+      assert.equal(saved.lyricGenerationHistoryV1.foreign.selectedId,'original');
+      assert.equal(saved.lyricGenerationHistoryV1[target==='ko'?'ko':'secondForeign'].selectedId,'new');
+    }
+  }
+});
+
+test('Music Note addition exposes every missing language and both slots reuse guarded card',()=>{
+  const page=source('src/pages/FavoritesPage.tsx');
+  const body=page.slice(page.indexOf('  const renderNoteLyricBody='),page.indexOf('  // Existing UID-scoped signal'));
+  assert.match(body,/Object\.keys\(noteLanguageLabels\)\.filter\(lang=>!otherLanguages\.includes\(lang\)\)/);
+  assert.match(body,/onGenerate=\{lang=>void generateNoteLyric\(slot,lang\)\}/);
+  assert.match(page,/renderNoteLyricBody\('english'\)/);
+  assert.match(page,/renderNoteLyricBody\('korean'\)/);
+  assert.match(body,/role="alert"/);
+});
+
+test('Studio missing-language header uses the identical responsive action group as a lyric card',()=>{
+  const app=source('src/App.tsx');
+  const card=app.slice(app.indexOf('const renderAddLyricsLanguageCard ='),app.indexOf('const renderLyricsCard =',app.indexOf('const renderAddLyricsLanguageCard =')));
+  assert.match(card,/가사 언어 추가/);
+  assert.match(card,/className="soridraw-lyric-card-actions flex items-center gap-2"/);
+  assert.match(card,/disabled tabIndex=\{-1\} className="invisible pointer-events-none flex h-11 w-11/);
 });

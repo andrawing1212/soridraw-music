@@ -11,11 +11,10 @@ assert(initial, 'INITIAL_SONG_MODEL_CHAIN missing');
 const initialModels = [...initial[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 assert(
   JSON.stringify(initialModels) === JSON.stringify([
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
     'gemini-3.5-flash-lite',
-    'gemini-3.7-flash',
+    'gemini-3.1-flash-lite',
     'gemini-3.8-flash',
+    'gemini-3.6-flash',
   ]),
   'Initial song model order changed',
 );
@@ -63,7 +62,7 @@ assert(src.includes("const SLOW_SUCCESS_THRESHOLD_MS = 30_000;"), '30s slow-succ
 assert(src.includes("const SLOW_SUCCESS_SESSION_TTL_MS = 20 * 60_000;"), 'Session health TTL changed');
 assert(src.includes('return requested;'), 'Default non-repair model routing must remain unchanged');
 
-console.log('APP208_GEMINI_INITIAL_CHAIN_UNCHANGED=PASS');
+console.log('APP208_GEMINI_INITIAL_CHAIN_APPROVED_ORDER=PASS');
 console.log('APP208_GEMINI_SMALL_REPAIR_CHAIN=PASS');
 console.log('APP208_GEMINI_SESSION_FAILURE_SKIP=PASS');
 console.log('APP208_GEMINI_SLOW_SUCCESS_SKIP=PASS');

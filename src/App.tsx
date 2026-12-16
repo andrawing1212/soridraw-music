@@ -1,3 +1,5 @@
+import { createMusicNoteFenceApplicationTransport, MUSIC_NOTE_FENCE_ENABLED, savePrivateMusicNoteFence, isMusicNoteFenceDefiniteRejection, musicNoteFenceUnavailableError } from './services/musicNoteFenceCandidate';
+import type { MusicNoteFenceAttempt } from './lib/musicNoteGuardedDraft';
 import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
@@ -12890,7 +12892,7 @@ const toggleCycleVariantSelection = (
     };
   }, [user?.uid]);
 
-  const updateFavorite = async (id: string, updates: Partial<any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>) => {
+  const updateFavorite = async (id: string, updates: Partial<any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>, fenceAttempt?:MusicNoteFenceAttempt) => {
     const safeFavoriteDocumentId = String(id || '').trim();
     const source = sourceForTitleEdit && user?.uid && auth.currentUser?.uid===user.uid
       && String(sourceForTitleEdit.firestoreId || sourceForTitleEdit.id || '').trim()===safeFavoriteDocumentId
@@ -13039,7 +13041,19 @@ const toggleCycleVariantSelection = (
       const favoriteRef = doc(db,'favorites',id);
       // A new lyric version must not overwrite a version saved by another device.
       // Only this explicit lyric action uses an exact-document transaction.
-      const writeFavorite = lyricExpectedFingerprint !== undefined
+      const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED
+        ? async () => {
+          if(!user?.uid||auth.currentUser?.uid!==user.uid||!fenceAttempt)throw musicNoteFenceUnavailableError();
+          // Caller binding: a locally known owner must be the signed-in account before
+          // any token leaves the browser (the server re-derives the owner from the token).
+          const knownOwner=String(currentFavorite?.uid||currentFavorite?.ownerUid||'').trim();
+          if(knownOwner&&knownOwner!==user.uid)throw new Error('music-note-lyric-target-unavailable');
+          const committed=await savePrivateMusicNoteFence(user,id,lyricExpectedFingerprint,updates,fenceAttempt,createMusicNoteFenceApplicationTransport({enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:()=>auth.currentUser?.uid,fetchImpl:(url,init)=>fetch(url,init)}));
+          sanitizedUpdates=sanitizeForFirestore(committed);
+          favoriteUpdatedAtMs=committed.updatedAtMs;
+          Object.assign(syncItem,sanitizedUpdates);
+        }
+        : lyricExpectedFingerprint !== undefined
         ? () => runTransaction(db,async transaction=>{
           const snapshot=await transaction.get(favoriteRef);
           if(!snapshot.exists()) throw new Error('music-note-lyric-target-missing');
@@ -13078,7 +13092,7 @@ const toggleCycleVariantSelection = (
         // not an error in later cache/publication handling. Unknown transport
         // outcomes must remain fenced against replay.
         const code=String(error?.code||'').replace(/^firestore\//,'');
-        canonicalWriteDefinitelyRejected=['permission-denied','unauthenticated','not-found','invalid-argument','failed-precondition','already-exists','aborted'].includes(code);
+        canonicalWriteDefinitelyRejected=isMusicNoteFenceDefiniteRejection(error)||['permission-denied','unauthenticated','not-found','invalid-argument','failed-precondition','already-exists','aborted'].includes(code);
         throw error;
       }
       const updatedFavoriteSnapshot = sanitizeForFirestore({

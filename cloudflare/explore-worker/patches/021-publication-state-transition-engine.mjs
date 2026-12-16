@@ -130,6 +130,14 @@ replaceFunctionText('handleMusicNotePrivate017', (text) => {
 });
 
 const publish = functionRange('handleMusicNotePublicationSingleWrite016').text;
+// Preserve the original bounded D1 mutation and route the private operation through
+// the same disabled fence boundary introduced by 016. The fence identity is the
+// authenticated owner's original Music Note source ID, not the public track ID.
+replaceFunctionText('handleVisibilityR2Core', (text) => {
+  const anchor = '  return await handleMusicNotePrivate017(request, env, cors, authContext, row);';
+  if (!text.includes(anchor)) throw new Error('[021 P0] private visibility call anchor missing');
+  return text.replace(anchor, '  return await runMusicNotePublicationFenceP0(env, authContext.uid, row.source_id, "private", () => handleMusicNotePrivate017(request, env, cors, authContext, row));');
+});
 const privateHandler = functionRange('handleMusicNotePrivate017').text;
 const transition = functionRange('applyPublicationVisibilityTransition021').text;
 

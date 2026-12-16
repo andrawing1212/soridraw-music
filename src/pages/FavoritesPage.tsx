@@ -1232,6 +1232,7 @@ export default function FavoritesPage({
   const detailDraftStorageConflictsRef = useRef(new Set<string>());
   const [noteLyricBusy,setNoteLyricBusy]=useState<{id:string;slot:MusicNoteLyricSlot;first:boolean}|null>(null);
   const [noteLyricPicker,setNoteLyricPicker]=useState<{id:string;slot:MusicNoteLyricSlot}|null>(null);
+  const [noteLyricFailure,setNoteLyricFailure]=useState<{uid:string;id:string;request:number;slot:MusicNoteLyricSlot;message:string}|null>(null);
   const noteLyricEditorRef=useRef<{source:any;slot:MusicNoteLyricSlot;visible:ReturnType<typeof resolveRecentLyricLocalView>['entry'];initialText:string;key:string;request:number}|null>(null);
   const noteLyricRemotePendingRef=useRef<{uid:string;id:string;version:number}|null>(null);
   const noteLyricRemoteSeenRef=useRef<Record<string,number>>({});
@@ -1247,7 +1248,7 @@ export default function FavoritesPage({
     setIsFavoriteDetailOpening(false);
     setSelectedSong(null);
     noteLyricCursorsRef.current={};setNoteLyricCursors({});
-    noteLyricSelectedRef.current=null;noteLyricEditorRef.current=null;noteLyricRemotePendingRef.current=null;setNoteLyricPicker(null);
+    noteLyricSelectedRef.current=null;noteLyricEditorRef.current=null;noteLyricRemotePendingRef.current=null;setNoteLyricPicker(null);setNoteLyricFailure(null);
   }, [user?.uid]);
   const musicNotePageRootRef = useRef<HTMLDivElement | null>(null);
 
@@ -5064,8 +5065,12 @@ export default function FavoritesPage({
     if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages))return;
     if(!view.entry.text.trim()&&!other.entry.text.trim()){showFavoriteToast('기준이 될 가사가 없습니다.');return;}
     if(!notePrivateLyricVerified){showFavoriteToast('현재 비공개 상태를 확인하지 못했습니다. 다시 열어주세요.');return;}
-    noteLyricBusyRef.current=true;setNoteLyricPicker(null);
+    noteLyricBusyRef.current=true;setNoteLyricPicker(null);setNoteLyricFailure(null);
     setNoteLyricBusy({id,slot,first:!view.current.text.trim()});
+    let saving=false;
+    const requestStillCurrent=()=>auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===request
+      &&getFavoriteDocumentId(noteLyricSelectedRef.current)===id
+      &&musicNoteLyricFingerprint(noteLyricSelectedRef.current)===musicNoteLyricFingerprint(source);
     try{
       // A previously verified UI state may have changed on another device.
       // Do not pay for an AI request unless the current Worker still shows private.
@@ -5074,8 +5079,31 @@ export default function FavoritesPage({
       const basis = target !== 'ko' && korean ? korean : fallbackSource;
       let text='',title=view.entry.title||view.current.title||source.title||'';
       if(requested!==undefined||!view.current.text.trim()||target!==view.current.lang){
-        const bundle=await noteLyricRequest(translateTitleAndLyrics(basis.title||title,basis.text,noteLanguageLabels[target].api,'server-managed'),45000);
-        text=String(bundle.lyrics||'').trim();title=String(bundle.title||title).trim();
+        const adding=!view.current.text.trim();
+        const sourceTitle=basis.title||title;
+        try{
+          const bundle=await noteLyricRequest(translateTitleAndLyrics(sourceTitle,basis.text,noteLanguageLabels[target].api,'server-managed'),45000);
+          text=String(bundle.lyrics||'').trim();title=String(bundle.title||title).trim();
+        }catch(error){
+          // Reuse Studio's lyrics-only fallback for explicit additions.
+          // Do not automatically repeat an ambiguous paid timeout or auth/quota error.
+          const message=String((error as any)?.message||error||'');
+          if(!adding||/timeout|unauthenticated|permission.denied|api.?key|quota|rate.limit/i.test(message))throw error;
+          console.warn('Music Note title/lyric bundle failed; trying lyrics-only fallback.');
+        }
+        if(adding&&!text){
+          if(!requestStillCurrent())throw new Error('music-note-lyric-concurrent-change');
+          await requireCurrentPrivateLyric(uid,id);
+          if(!requestStillCurrent())throw new Error('music-note-lyric-concurrent-change');
+          text=String(await noteLyricRequest(translateLyrics(basis.text,noteLanguageLabels[target].api,'server-managed'),45000)).trim();
+          if(text&&sourceTitle&&requestStillCurrent()){
+            try{
+              await requireCurrentPrivateLyric(uid,id);
+              if(!requestStillCurrent())throw new Error('music-note-lyric-concurrent-change');
+              title=String(await noteLyricRequest(translateLyrics(sourceTitle,noteLanguageLabels[target].api,'server-managed'),15000)).replace(/\n/g,' ').trim()||sourceTitle;
+            }catch{title=sourceTitle;}
+          }
+        }
       }else if(target!=='ko'&&korean){
         text=String(await noteLyricRequest(translateLyrics(korean.text,noteLanguageLabels[target].api,'server-managed'),45000)).trim();
       }else{
@@ -5083,10 +5111,17 @@ export default function FavoritesPage({
         text=String(result.lyrics||'').trim();
       }
       if(!text)throw new Error('music-note-lyric-empty');
+      saving=true;
       const patch=buildMusicNoteLyricVersionPatch(source,slot,noteLyricEntry(target,text,title));
       await commitNoteLyricPatch(source,patch,request,uid);
       if(noteLyricCursorsRef.current[view.key]===startCursor)setNoteLyricCursor(view.key,null);
-    }catch(error){console.error('Music Note lyric generation failed:',error);showFavoriteToast(noteLyricError(error));}
+    }catch(error){
+      console.error('Music Note lyric generation failed:',error);
+      const message=(saving?'가사 저장 실패: ':'가사 생성 실패: ')+noteLyricError(error);
+      if(auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===request&&getFavoriteDocumentId(noteLyricSelectedRef.current)===id){
+        setNoteLyricFailure({uid,id,request,slot,message});showFavoriteToast(message,6000);
+      }
+    }
     finally{noteLyricBusyRef.current=false;setNoteLyricBusy(null);}
   };
   const startNoteLyricEdit=(slot:MusicNoteLyricSlot)=>{
@@ -5145,6 +5180,12 @@ export default function FavoritesPage({
     if (!entry.text.trim()) return slot === 'korean' ? '한글' : '외국어';
     return noteLanguageLabels[entry.lang]?.ko || '외국어';
   };
+  const noteLyricCardHeading = (slot: MusicNoteLyricSlot) => {
+    const slots=musicNoteLyricSlots(selectedSong);
+    const other=slots[slot==='korean'?'english':'korean'];
+    if(!slots[slot].text.trim()&&other.text.trim()&&other.lang!=='ko'&&!isSelectedSongReadOnly)return '가사 언어 추가';
+    return noteLyricHeading(slot)+' 가사';
+  };
   const noteLyricText = (slot: MusicNoteLyricSlot) => normalizeFavoriteLyricsForDisplay(readNoteLyricView(selectedSong, slot).entry.text);
   const noteLyricIsBusy = (slot: MusicNoteLyricSlot) => noteLyricBusy?.id === getFavoriteDocumentId(selectedSong) && noteLyricBusy.slot === slot;
   const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
@@ -5202,33 +5243,24 @@ export default function FavoritesPage({
   const renderNoteLyricBody=(slot:MusicNoteLyricSlot)=>{
     const view=readNoteLyricView(selectedSong,slot);
     if(noteLyricIsBusy(slot)&&noteLyricBusy?.first)return <div role="status" aria-live="polite" className="flex h-[380px] flex-col items-center justify-center gap-3 text-sm"><Music className="h-8 w-8 text-[#FFC1BC] motion-safe:animate-pulse"/>가사를 생성하고 있습니다.</div>;
-    // A foreign-only Music Note song may have no Korean lyric. Reuse the same
-    // explicit language-add card and the existing private, guarded generation
-    // path used for Korean-first songs; never generate or write on open.
-    if(!view.entry.text.trim()&&!isSelectedSongReadOnly&&slot==='korean'&&musicNoteLyricSlots(selectedSong).english.text.trim()){
+    const other=readNoteLyricView(selectedSong,slot==='korean'?'english':'korean');
+    const failure=noteLyricFailure?.uid===user?.uid&&noteLyricFailure?.id===getFavoriteDocumentId(selectedSong)
+      &&noteLyricFailure.request===favoriteDetailOpenRequestRef.current&&noteLyricFailure.slot===slot?noteLyricFailure.message:null;
+    if(!view.current.text.trim()&&!isSelectedSongReadOnly&&other.current.text.trim()){
+      const korean=noteKoreanSource(selectedSong);
+      const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
       return <div className="space-y-1">
         <LyricLanguageAddCard
-          key={getFavoriteDocumentId(selectedSong)+':add-ko'}
-          options={[{value:'ko' as LanguageCode,label:'한글'}]}
-          sourceLabel="현재 곡의 제목과 가사"
+          key={getFavoriteDocumentId(selectedSong)+':add-'+slot}
+          options={Object.keys(noteLanguageLabels).filter(lang=>!otherLanguages.includes(lang)).map(lang=>({value:lang as LanguageCode,label:noteLanguageLabels[lang].ko}))}
+          sourceLabel={korean ? `한글 ${other.index+1}번 가사` : '현재 곡의 제목과 가사'}
           disabled={!notePrivateLyricVerified||isEditing||!!noteLyricBusy||isFavoriteDetailOpening}
-          onGenerate={lang=>void generateNoteLyric('korean',lang)}
+          onGenerate={lang=>void generateNoteLyric(slot,lang)}
           accent="note"
         />
         {!notePrivateLyricVerified&&<p role="status" className="px-4 pb-2 text-center text-xs text-white/55">{noteLyricGenerationHoldMessage}</p>}
+        {failure&&<p role="alert" className="px-4 pb-2 text-center text-xs text-[#FFC1BC]">{failure}</p>}
       </div>;
-    }
-    if(!view.entry.text.trim()&&!isSelectedSongReadOnly&&slot==='english'&&musicNoteLyricSlots(selectedSong).korean.text.trim()){
-      const other=readNoteLyricView(selectedSong,'korean');
-      const korean=noteKoreanSource(selectedSong);
-      return <LyricLanguageAddCard
-        key={getFavoriteDocumentId(selectedSong)}
-        options={Object.keys(noteLanguageLabels).filter(lang=>lang!=='ko'&&lang!==other.current.lang&&lang!==other.entry.lang).map(lang=>({value:lang as LanguageCode,label:noteLanguageLabels[lang].ko}))}
-        sourceLabel={korean ? `한글 ${other.index+1}번 가사` : '현재 곡의 제목과 가사'}
-        disabled={isEditing||!!noteLyricBusy||isFavoriteDetailOpening}
-        onGenerate={lang=>void generateNoteLyric(slot,lang)}
-        accent="note"
-      />;
     }
     return <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-auto rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">{projectLyricCues(noteLyricText(slot),noteLyricCardCues[slot],noteCueCustomNames(),view.entry.lang)}</div>;
   };
@@ -11652,7 +11684,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics ko</div>
-                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricHeading('korean')} 가사</h4>
+                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricCardHeading('korean')}</h4>
                         {!isSelectedSongReadOnly && isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en') && (
                           <div className="mt-3 space-y-2">
                             <button
@@ -11761,7 +11793,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div>
-                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricHeading('english')} 가사</h4>
+                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricCardHeading('english')}</h4>
                         {!isSelectedSongReadOnly && isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en') && (
                           <div className="mt-3 space-y-2">
                             <button
@@ -11860,19 +11892,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         className="soridraw-musicnote-lyric-body custom-scrollbar h-[380px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 italic outline-none transition-all focus:border-[#FF7A72]/30"
                       />
                     ) : (
-                      !isSelectedSongReadOnly && !readNoteLyricView(selectedSong, 'english').entry.text.trim() && Boolean(musicNoteLyricSlots(selectedSong).korean.text.trim()) ? (
-                        <div className="space-y-1">
-                          <LyricLanguageAddCard
-                            key={getFavoriteDocumentId(selectedSong)}
-                            options={noteAvailableForeignLanguageOptions}
-                            sourceLabel={noteForeignLyricSourceLabel}
-                            disabled={!notePrivateLyricVerified || !!noteLyricBusy || isEditing || isFavoriteDetailOpening}
-                            onGenerate={(lang) => void generateNoteLyric('english', lang)}
-                            accent="note"
-                          />
-                          {!notePrivateLyricVerified&&<p role="status" className="px-4 pb-2 text-center text-xs text-white/55">{noteLyricGenerationHoldMessage}</p>}
-                        </div>
-                      ) : (
+                      !isSelectedSongReadOnly && (!readNoteLyricView(selectedSong,'english').current.text.trim()||noteLyricIsBusy('english')) ? renderNoteLyricBody('english') : (
                         <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
                           {noteLyricDisplay('english')}
                         </div>

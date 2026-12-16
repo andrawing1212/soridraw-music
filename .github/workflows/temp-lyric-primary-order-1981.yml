@@ -1,4 +1,4 @@
-name: Studio exact terminal Gemini guard QA
+name: Studio exact Gemini initial model order QA
 on:
   push:
     branches: [qa/lyric-primary-order-1981-20261216]
@@ -12,17 +12,18 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ba22ce9829447014c2b626fbde28063ef5135024
+          ref: 27c47510144af330524db912a05f5e4fd41ce2d9
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
-      - name: Verify exact candidate and blobs
+      - name: Verify exact partial candidate and blobs
         run: |
-          test "$(git rev-parse HEAD)" = ba22ce9829447014c2b626fbde28063ef5135024
-          test "$(git hash-object src/services/geminiService.ts)" = 41100ef931a8b63be862992fe5efe7a12a5b7e7c
-          test "$(git hash-object test/studioV1TerminalGeminiFallback.test.mjs)" = bddef136fec3e011abdb822d14e6b2ebd923e529
+          test "$(git rev-parse HEAD)" = 27c47510144af330524db912a05f5e4fd41ce2d9
+          test "$(git hash-object src/services/geminiProxyClient.ts)" = 3a71f69705fd80ee736f262debc1a86485c67713
+          test "$(git hash-object test/studioInitialGeminiModelOrder.test.mjs)" = e9df69cdea2d16b0070827d17b6125b43fba4ef8
       - run: npm ci --no-audit --no-fund
-      - run: node --test test/studioV1TerminalGeminiFallback.test.mjs
+      - run: node --test test/studioInitialGeminiModelOrder.test.mjs
+      - run: node scripts/verify-208-gemini-adaptive-repair-routing.mjs
       - run: npm run lint
       - run: npm run build

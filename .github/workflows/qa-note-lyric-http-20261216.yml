@@ -1,0 +1,27 @@
+name: Isolated Music Note lyric HTTP integration
+on:
+  push:
+    branches: [qa/note-lyric-http-20261216]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 69895fdfe9c4ced981018cb40b88233e7c839d79
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: |
+          test "$(git rev-parse HEAD)" = "69895fdfe9c4ced981018cb40b88233e7c839d79"
+          npm ci --no-audit --no-fund
+          node --test test/musicNoteDetailFenceClient.test.mjs test/musicNoteDetailDraftRecovery.test.mjs
+          npm run lint
+          npm run build
+      - run: |
+          npm ci --prefix functions --no-audit --no-fund
+          npm run build --prefix functions

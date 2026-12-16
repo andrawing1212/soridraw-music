@@ -1,0 +1,31 @@
+name: Music Note 1971 exact language addition QA
+on:
+  push:
+    branches: [qa/note-1971-language-add-20261216]
+    paths: ['.github/workflows/temp-note-1971-language-qa.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 326f95c152a026acb46cdecec64e4ca20fd37d92
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Exact Note and Studio source pin
+        run: |
+          test "$(git rev-parse HEAD)" = 326f95c152a026acb46cdecec64e4ca20fd37d92
+          test "$(git hash-object src/pages/FavoritesPage.tsx)" = fba585af95aec710d4e99bd9d704e1ebe7d209a6
+          test "$(git hash-object src/lib/recentUnconfirmedRecovery436.ts)" = c90479cfad23572e707a58a86b8c0c06a9beed6c
+          test "$(git hash-object src/App.tsx)" = c1c5b8d23a7f0ec022d4aff049a8e40dbe9fb76e
+          test "$(git hash-object test/musicNoteDetailDraftRecovery.test.mjs)" = a4e393ce06e06a19df56cb91ded5e8d8d1391021
+      - run: npm ci --no-audit --no-fund
+      - name: Focused addition, original preservation and header regression
+        run: node --test --test-name-pattern='foreign-only Music Note additions|Music Note foreign-only add|Music Note addition exposes|Studio missing-language header|changing the only foreign lyric|adding a foreign language archives' test/musicNoteDetailDraftRecovery.test.mjs
+      - run: npm run lint
+      - run: npm run build

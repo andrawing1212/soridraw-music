@@ -1,3 +1,11 @@
+## CURRENT — APP442 Explore 공개 설정 창 경합 방지 Hosting 배포 완료 (2026-12-17 KST)
+
+- 정식앱 **442**: [#1977](https://github.com/andrawing1212/soridraw-music/pull/1977) exact `6238aacfca80fae1751d9cbea19192654aa86dbb` → main `f9dcab5cac06c1f186b2360f1caff1921f13d4a8`. 이전 곡의 늦은 원본 조회가 현재 공개 설정 창을 덮어쓰지 않도록 요청 순번과 인증 UID를 확인하고 화면 종료 시 무효화. 기존 저장/공개 설정·권한 경로 및 네트워크 호출 수 유지. [독립 SOURCE PASS #6373620411](https://github.com/andrawing1212/soridraw-music/pull/1977#pullrequestreview-6373620411), [통합 QA #49832319115](https://github.com/andrawing1212/soridraw-music/actions/runs/49832319115) native 회귀/TS/Vite SUCCESS 재사용.
+- Version [#1985](https://github.com/andrawing1212/soridraw-music/pull/1985) → `59e4ca3ed8da8652d5e1213b07cbde08a2924a23`; Hosting-only [#1986](https://github.com/andrawing1212/soridraw-music/pull/1986) → `a773d60eec2cdf5a276c055f10f914d28333ab22`. [실제 Actions #49833803481](https://github.com/andrawing1212/soridraw-music/actions/runs/49833803481) build job153548637974 / deploy job153549615629 completed/SUCCESS, Firebase release complete 2026-12-17 00:33:38 KST, 양 정식 호스트 public version/index 검증 SUCCESS. Artifact17017087786 ZIP SHA256 `ba5354de68896a942969508f74bdd22ab2a71257cd532bf39afbb4db84474b80`, hosting.tgz SHA256 `590c5d20485d1a6da4f09266fad473072f8abdb2b20eef0bc84549bc2a459dd5`. **APP441 rollback `sites/soridraw/versions/6e1426e91eb0863c`**, 미실행.
+- 실제 로그인 공개 설정/저장·재접속·PC-mobile 및 APP441 AI 생성/저장 실사용 미검증. #1980은 보호 승인 전 Draft/HOLD, #1956 OFF/private runner 검증 대기. 서버/Functions/Rules/Worker/D1/R2/IAM·사용자 데이터 변경 0.
+
+---
+
 ## CURRENT — APP441 Studio·Music Note 가사 순서/구간 보호 Hosting 배포 완료 (2026-12-17 KST)
 
 - 정식앱 **441**: [#1981](https://github.com/andrawing1212/soridraw-music/pull/1981) exact `f019edf0c9027db4c09d7b03f6ea456e199053d0` → main `36b40afad5232302c73485e029764404c00cc84d`. 최초 언어 왼쪽·추가 언어 오른쪽, 원곡/이력·물리 저장 필드 보호, 번역 cue 위치 및 sung-line 개수 검증, 불확실 구조 저장 차단, 추가 AI 호출 없음, Note spinner 색 고정. 독립 [SOURCE DELTA PASS #6374310405](https://github.com/andrawing1212/soridraw-music/pull/1981#pullrequestreview-6374310405) 및 [exact QA #49831129018](https://github.com/andrawing1212/soridraw-music/actions/runs/49831129018) 집중/TS/Vite SUCCESS, 이전 #49829132508 PASS 재사용.

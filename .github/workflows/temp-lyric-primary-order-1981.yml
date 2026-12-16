@@ -1,4 +1,4 @@
-name: Studio and Music Note primary lyric order 1981
+name: Explore exact publication and curated convergence QA
 on:
   push:
     branches: [qa/lyric-primary-order-1981-20261216]
@@ -12,22 +12,33 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f019edf0c9027db4c09d7b03f6ea456e199053d0
+          ref: b722fd5d8ca2cb76d4e3ebc8ea07bda3411dc016
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6238aacfca80fae1751d9cbea19192654aa86dbb
+          path: .qa-input
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
-      - name: Exact source pin
+      - name: Exact disjoint candidate pins and overlay
         run: |
-          test "$(git rev-parse HEAD)" = f019edf0c9027db4c09d7b03f6ea456e199053d0
-          test "$(git hash-object src/App.tsx)" = 636ba3ca0eb07b80741c4c2b61c9cd1c6b553acb
-          test "$(git hash-object src/pages/FavoritesPage.tsx)" = 3e2e14cc0bd5810c9f1da6b799777f7461ee0f3b
-          test "$(git hash-object src/lib/recentUnconfirmedRecovery436.ts)" = b619b886fc4238a91e77a356ca51d00aefa5e6ec
-          test "$(git hash-object src/lib/lyricCueProjection.ts)" = 9b30654d3b37d3b5fe82e2d6debbe90b03584795
-          test "$(git hash-object src/components/music/MusicNoteLoadingState.tsx)" = f09199043ff67f55dcfed7bfd89edb7239ca898a
-          test "$(git hash-object test/musicNoteDetailDraftRecovery.test.mjs)" = 262a35e5c7722ee9d5ee08a1b243be8cbfde7039
+          test "$(git rev-parse HEAD)" = b722fd5d8ca2cb76d4e3ebc8ea07bda3411dc016
+          test "$(git -C .qa-input rev-parse HEAD)" = 6238aacfca80fae1751d9cbea19192654aa86dbb
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = 21e1642f1e852e86741cf039998179b195935879
+          test ! -e test/explorePublicationSettingsStaleOpen.test.mjs
+          test "$(git hash-object src/services/exploreCurationService.ts)" = a60ab7669eb44baf21253a383f4a4c5863f07e0a
+          test "$(git hash-object scripts/verify-524-curated-public-count-fence.mjs)" = ed5504bef720cf018151d653f93be6e993fb0cd4
+          cp .qa-input/src/pages/ExplorePage.tsx src/pages/ExplorePage.tsx
+          cp .qa-input/test/explorePublicationSettingsStaleOpen.test.mjs test/explorePublicationSettingsStaleOpen.test.mjs
+          test "$(git hash-object src/pages/ExplorePage.tsx)" = 1c89d5a92b958f141447445d9e8db0ba9ade0f07
+          test "$(git hash-object test/explorePublicationSettingsStaleOpen.test.mjs)" = 99e8be72f60f4536f870c94cfc6f243a62cd20f2
+          rm -rf .qa-input
       - run: npm ci --no-audit --no-fund
-      - name: Changed cue boundary regression only
-        run: node --test --test-name-pattern='translated vocal' test/musicNoteDetailDraftRecovery.test.mjs
+      - name: Publication settings stale lookup regression
+        run: node --test test/explorePublicationSettingsStaleOpen.test.mjs
+      - name: Curated public count fence verifier
+        run: node scripts/verify-524-curated-public-count-fence.mjs
       - run: npm run lint
       - run: npm run build

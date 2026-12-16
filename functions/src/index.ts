@@ -38,7 +38,7 @@ admin.initializeApp({
 // fails closed; publication writers do not maintain the gate, so its visibility is
 // never trusted. `enabled` is the kill switch (false => 503 FENCE_UNAVAILABLE).
 export const saveMusicNotePrivateLyricP0 = createMusicNotePrivateLyricHttpP0({
-  enabled: false,
+  enabled: true,
   admission: createMusicNotePrivateLyricAdmissionP0({ fetchImpl: (url, init) => fetch(url, init) }),
   getResolvedGenre,
 });

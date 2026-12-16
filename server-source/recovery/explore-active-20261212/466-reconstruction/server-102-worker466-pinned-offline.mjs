@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { createRequire } from 'node:module';
 
 const corePins = Object.freeze({
   preview: '73b4aaab2ee73c026739edd970508cdffca610ae6c115050574d99293439773e',
@@ -92,6 +93,26 @@ export function inspectPinned466ContentAnchors102(environment, bytes) {
 const sharedFeedMergeBefore102 = 'sharedFeedId069(item) === trackId ? { ...item, ...patch } : item';
 const sharedFeedMergeAfter102 = 'sharedFeedId069(item) === trackId ? (operation.contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch }) : item';
 
+// Resolve the existing repository TypeScript parser only on this offline path.
+// It must see the whole source, otherwise a marker inside an already-open
+// comment or string can masquerade as a function declaration.
+function requireActualSharedFeedFunction102(source, start, position) {
+  let ts;
+  try { ts = createRequire(import.meta.url)('typescript'); }
+  catch { requireCondition(false, 'INDEX2_PARSER_UNAVAILABLE'); }
+  const file = ts.createSourceFile('worker.js', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  requireCondition(file.parseDiagnostics.length === 0, 'INDEX2_SOURCE_SYNTAX');
+  const find = node => {
+    if (node.pos > start || node.end <= start) return undefined;
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'sharedFeedNext069' &&
+        node.getStart(file) === start && node.body) return node;
+    return ts.forEachChild(node, find);
+  };
+  const declaration = find(file);
+  requireCondition(!!declaration && declaration.body.getStart(file) < position &&
+    position < declaration.body.end, 'INDEX2_FUNCTION_SCOPE');
+}
+
 // Mask strings/comments so braces are only interpreted as actual source code.
 // Unsupported template syntax is refused rather than guessed.
 function maskSharedFeedGuardCode102(source, start, end) {
@@ -149,6 +170,7 @@ export function selectPinnedSharedFeedOptionsPair102(source, before, after) {
   const start = source.indexOf('function sharedFeedNext069(');
   const position = source.indexOf(sharedFeedMergeBefore102);
   requireCondition(position > start && position - start < 12000, 'INDEX2_SCOPE');
+  requireActualSharedFeedFunction102(source, start, position);
   const masked = maskSharedFeedGuardCode102(source, start, position + sharedFeedMergeBefore102.length);
   const relativePosition = position - start;
   requireCondition(masked.slice(relativePosition, relativePosition + sharedFeedMergeBefore102.length) === sharedFeedMergeBefore102, 'INDEX2_MERGE_CODE');

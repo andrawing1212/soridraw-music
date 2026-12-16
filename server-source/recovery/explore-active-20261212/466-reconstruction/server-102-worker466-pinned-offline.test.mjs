@@ -93,6 +93,24 @@ test('content102 index2 port limits source-drift to one guarded options expressi
   assert.equal(selectedAfter, newMerge);
   assert.equal(synthetic.replace(selectedBefore, selectedAfter)
     .replace(selectedAfter, selectedBefore), synthetic);
+  // Regression #6372685921: the raw declaration marker can occur only inside
+  // an already-open comment of an unrelated function. Whole-source parsing
+  // must reject it before the local options-block checks.
+  const declaration = 'function sharedFeedNext069(bundle, sort, operation) {';
+  const unrelated = 'function unrelated(bundle, sort, operation) {';
+  const commentOnly = synthetic.replace(declaration, unrelated + ' /* ' + declaration + ' */');
+  assert.throws(() => selectPinnedSharedFeedOptionsPair102(commentOnly, before, after),
+    /CONTENT102_INDEX2_FUNCTION_SCOPE_HOLD/);
+  const stringOnly = synthetic.replace(declaration, unrelated + ' const fake = "' + declaration + '";');
+  assert.throws(() => selectPinnedSharedFeedOptionsPair102(stringOnly, before, after),
+    /CONTENT102_INDEX2_FUNCTION_SCOPE_HOLD/);
+  const outsideFunction = 'function sharedFeedNext069() {}\n' + synthetic.replace(declaration, unrelated);
+  assert.throws(() => selectPinnedSharedFeedOptionsPair102(outsideFunction, before, after),
+    /CONTENT102_INDEX2_FUNCTION_SCOPE_HOLD/);
+  // Earlier valid regex/template syntax must not confuse the declaration check.
+  assert.deepEqual(selectPinnedSharedFeedOptionsPair102(
+    'const sample = `prefix ${1}`; const re = /[{}]/;\n' + synthetic, before, after,
+  ), [oldMerge, newMerge]);
   // Regression for independent review #6372300782: the sole merge can
   // occur after the options branch while every earlier marker stays nearby.
   const insideLine = '    const items069 = data.items.map((item) => ' + oldMerge + ');\n';

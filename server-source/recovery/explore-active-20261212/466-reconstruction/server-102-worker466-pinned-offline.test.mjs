@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import {
   inspectPinnedContentRecipe102,
+  inspectPinned466ContentAnchors102,
   patchPinned466ContentOnly102,
 } from './server-102-worker466-pinned-offline.mjs';
 
@@ -33,6 +34,28 @@ test('both exact 466 environments reject unpinned bytes before touching recipe',
     }
   }
 });
+test('pinned 466 diagnostic refuses wrong input without reading or revealing private code', () => {
+  for (const environment of ['test', 'constructor', '__proto__', null]) {
+    assert.throws(
+      () => inspectPinned466ContentAnchors102(environment, Buffer.alloc(0)),
+      /CONTENT102_ENV_HOLD/,
+    );
+  }
+  for (const environment of ['preview', 'production']) {
+    assert.throws(
+      () => inspectPinned466ContentAnchors102(environment, 'text'),
+      /CONTENT102_BYTES_HOLD/,
+    );
+    for (const bytes of [Buffer.alloc(0), Buffer.from('sharedFeedNext069'), Buffer.from([255])]) {
+      assert.throws(
+        () => inspectPinned466ContentAnchors102(environment, bytes),
+        /CONTENT102_CORE_PIN_HOLD/,
+      );
+    }
+  }
+});
+// Successful diagnostics are exercised only by the authorized private runner,
+// which owns the exact pinned bytes and must not include them in reports.
 // A positive test must run in the authorized private environment with the
 // exact 466 archived output and pinned PREVIEW 102 source; no public fixture.
 

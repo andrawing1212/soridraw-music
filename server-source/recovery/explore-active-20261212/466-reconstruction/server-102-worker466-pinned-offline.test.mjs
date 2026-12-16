@@ -93,6 +93,32 @@ test('content102 index2 port limits source-drift to one guarded options expressi
   assert.equal(selectedAfter, newMerge);
   assert.equal(synthetic.replace(selectedBefore, selectedAfter)
     .replace(selectedAfter, selectedBefore), synthetic);
+  // Regression for independent review #6372300782: the sole merge can
+  // occur after the options branch while every earlier marker stays nearby.
+  const insideLine = '    const items069 = data.items.map((item) => ' + oldMerge + ';\n';
+  const outsideOptions = synthetic.replace(insideLine, '').replace(
+    '  return null;\n}',
+    '  const items069 = data.items.map((item) => ' + oldMerge + ';\n  return null;\n}',
+  );
+  assert.throws(
+    () => selectPinnedSharedFeedOptionsPair102(outsideOptions, before, after),
+    /CONTENT102_INDEX2_OPTIONS_SCOPE_HOLD/,
+  );
+  // Comments and quoted text cannot replace a real no-upsert guard or merge.
+  assert.throws(
+    () => selectPinnedSharedFeedOptionsPair102(
+      synthetic.replace('if (!existing) return null;', '/* if (!existing) return null; */'),
+      before, after,
+    ),
+    /CONTENT102_INDEX2_NO_UPSERT_HOLD/,
+  );
+  assert.throws(
+    () => selectPinnedSharedFeedOptionsPair102(
+      synthetic.replace(oldMerge, '"' + oldMerge + '"'),
+      before, after,
+    ),
+    /CONTENT102_INDEX2_MERGE_CODE_HOLD/,
+  );
   for (const [source, code] of [
     [synthetic.replace('if (!existing) return null;', 'if (existing) return null;'), 'INDEX2_NO_UPSERT'],
     [synthetic.replace('operation.kind === "options"', 'operation.kind === "publish"'), 'INDEX2_OPTIONS_KIND'],

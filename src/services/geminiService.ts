@@ -735,6 +735,14 @@ async function generateContentWithModelFallback(
   const cooledModels = limitedModelChain
     .map((model) => ({ model, cooldown: getGeminiModelCooldown(model) }))
     .filter((item) => Boolean(item.cooldown));
+  // Never probe a model whose daily quota is already known to be exhausted.
+  if (cooledModels.length === limitedModelChain.length && limitedModelChain.length > 0
+      && cooledModels.every(({ cooldown }) => cooldown?.reason === 'daily_quota_exhausted')) {
+    throw Object.assign(new Error('GEMINI_RATE_LIMITED: 선택 가능한 Gemini 모델의 일일 사용량이 소진되었습니다.'), {
+      status: 429,
+      code: 429,
+    });
+  }
   const availableModelChain = limitedModelChain.filter((model) => !getGeminiModelCooldown(model));
   const runtimeModelChain = availableModelChain.length
     ? availableModelChain

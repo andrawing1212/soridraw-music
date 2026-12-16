@@ -29,12 +29,11 @@ const SMALL_REPAIR_CONTEXTS = new Set([
 const SORIDRAW_887_LATENCY_FASTPATH = true;
 const SORIDRAW_888_SPLIT_LANGUAGE_MIX_ROUTE = true;
 const INITIAL_SONG_MODEL_CHAIN = [
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
-  'gemini-3.7-flash',
+  'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
-] as const;
+  'gemini-3.6-flash',
+] as const; // Hydrogen stays excluded until the server/API compatibility gate passes.
 const LANGUAGE_MIX_MODEL_CHAIN = [
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -379,11 +378,13 @@ function resolveLatencyModelChain(meta: any, requestParams: any): string[] {
   }
 
   if (isInitialSongGenerationContext(context) && requested.length > 1) {
-    // App142: the proxy owns the verified five-model production chain.
-    // Older callers may not know newly released stable models yet, so build the
-    // chain here while still honoring the existing per-model cooldown cache.
-    const initialFastChain = INITIAL_SONG_MODEL_CHAIN.filter((model) => !getGeminiModelCooldown(model));
-    return initialFastChain.length ? initialFastChain : [...INITIAL_SONG_MODEL_CHAIN];
+    // The approved initial order is independent of older caller lists.
+    // Do not revive a cooling model while a configured alternative is available.
+    const ranked = INITIAL_SONG_MODEL_CHAIN.map((model) => ({ model, cooldown: getGeminiModelCooldown(model) }));
+    const initialFastChain = ranked.filter(({ cooldown }) => !cooldown).map(({ model }) => model);
+    if (initialFastChain.length) return initialFastChain;
+    // Preserve the existing service's single earliest-expiry fallback when all cool.
+    return ranked.sort((a, b) => (a.cooldown?.remainingMs || 0) - (b.cooldown?.remainingMs || 0)).slice(0, 1).map(({ model }) => model);
   }
 
   return requested;

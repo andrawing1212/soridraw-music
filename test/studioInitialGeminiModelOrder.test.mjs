@@ -1,0 +1,155 @@
+import fs from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const source = fs.readFileSync('src/services/geminiProxyClient.ts', 'utf8');
+const extract = s=> {
+const chain=s.match(/const INITIAL_SONG_MODEL_CHAIN = \[[\s\S]*?\] as const;/)[0].replace(" as const","");
+const language=s.match(/const LANGUAGE_MIX_MODEL_CHAIN = \[[\s\S]*?\] as const;/)[0].replace(" as const","");
+const fun=name=>{const i=s.indexOf("function "+name+"("),end=s.indexOf("\n}\n",i)+2;if(i<0||end<2)throw Error(name);return s.slice(i,end).replace(/: any(?=[,)])/g,"").replace(/: string\[\](?= \{)/g,"").replace(/: string(?=\))/g,"").replace(/: boolean(?= \{)/g,"").replace(/: unknown(?=\))/g,"")};
+return [chain,language, ...["normalizeRequestedModelChain","isLanguageMixWholeRewriteContext","isInitialSongGenerationContext","resolveLatencyModelChain"].map(fun)].join("\n");
+};
+const build = new Function('getGeminiModelCooldown', extract(source) + '\\nreturn resolveLatencyModelChain;'.replace('\\n','\n'));
+const cases = [
+  [
+    "initial",
+    {},
+    [
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ],
+    "generateSong",
+    [
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.6-flash"
+    ]
+  ],
+  [
+    "v2",
+    {},
+    [
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ],
+    "generateSong v2",
+    [
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.6-flash"
+    ]
+  ],
+  [
+    "both lite",
+    {
+      "gemini-3.8-flash": 20,
+      "gemini-3.6-flash": 10
+    },
+    [
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ],
+    "generateSong",
+    [
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ]
+  ],
+  [
+    "first cooldown",
+    {
+      "gemini-3.5-flash-lite": 10
+    },
+    [
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ],
+    "generateSong",
+    [
+      "gemini-3.1-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.6-flash"
+    ]
+  ],
+  [
+    "single",
+    {},
+    [
+      "gemini-3.8-flash"
+    ],
+    "generateSong",
+    [
+      "gemini-3.8-flash"
+    ]
+  ],
+  [
+    "compact single",
+    {},
+    [
+      "gemini-3.6-flash"
+    ],
+    "generateSongCompactFallback",
+    [
+      "gemini-3.6-flash"
+    ]
+  ],
+  [
+    "all cooling",
+    {
+      "gemini-3.5-flash-lite": 40,
+      "gemini-3.1-flash-lite": 30,
+      "gemini-3.8-flash": 20,
+      "gemini-3.6-flash": 10
+    },
+    [
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ],
+    "generateSong",
+    [
+      "gemini-3.6-flash"
+    ]
+  ],
+  [
+    "other",
+    {},
+    [
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ],
+    "translateLyrics",
+    [
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ]
+  ]
+];
+for (const [name, cooldowns, requested, context, expected] of cases) {
+  test(name, () => {
+    const route = build(model => cooldowns[model] ? { remainingMs: cooldowns[model] } : null);
+    assert.deepEqual(route({ context, modelChain: requested }, { model: requested[0] }), expected);
+  });
+}

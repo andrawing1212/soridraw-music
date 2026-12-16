@@ -125,8 +125,9 @@ test('unversioned compact preview cannot undo newer canonical text, even with a 
 
 test('oversized RTDB text-preview keeps its dedicated revision in the compact fallback', () => {
   const syncSource = readFileSync('src/services/userDomainSyncService.ts', 'utf8');
-  const begin = syncSource.indexOf('return {\\n      __recentSongSync: true,\\n      __recentSongPartial: true,\\n      __recentSongEditPreview: true'.replaceAll('\\n', '\n'));
-  const end = syncSource.indexOf('\\n  }\\n  const full:'.replaceAll('\\n', '\n'), begin);
-  assert.ok(begin >= 0 && end > begin, 'compact preview emitter must be present');
-  assert.match(syncSource.slice(begin, end), /editedInStudioAt:\\s*applied\\.editedInStudioAt\\s*\\?\\?\\s*null/);
+  const begin = syncSource.indexOf('__recentSongPartial: true,');
+  assert.ok(begin >= 0, 'compact RTDB preview branch must exist');
+  const compactBranch = syncSource.slice(begin, begin + 1100);
+  assert.ok(compactBranch.includes('__recentSongEditPreview: true'));
+  assert.match(compactBranch, /editedInStudioAt: applied[.]editedInStudioAt [?][?] null/);
 });

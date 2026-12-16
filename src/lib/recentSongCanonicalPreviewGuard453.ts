@@ -53,16 +53,15 @@ export const protectRecentCanonicalSnapshotFromPreview453 = <T extends Record<st
     }
     if (!previewEqual(songs[index], cached)) {
       const canonical = songs[index];
-      // Canonical writes accepted after this draft must win when both edit
-      // timestamps are available. Do not revive an older RTDB preview.
-      const canonicalEditAt = Math.max(
-        Number(canonical?.updatedAtMs || 0),
-        Number(canonical?.appliedKeywords?.editedInStudioAt || 0),
-      );
-      const previewEditAt = Math.max(
-        Number(cached?.updatedAtMs || 0),
-        Number(cached?.appliedKeywords?.editedInStudioAt || 0),
-      );
+      // A save-heart or media update may advance updatedAtMs without changing
+      // text. Compare dedicated text revisions first, as the exact Recent
+      // canonical writer does; otherwise a pending newer lyric can roll back.
+      const canonicalTextAt = Number(canonical?.appliedKeywords?.editedInStudioAt || 0);
+      const previewTextAt = Number(cached?.appliedKeywords?.editedInStudioAt || 0);
+      const canonicalEditAt = canonicalTextAt > 0 ? canonicalTextAt
+        : previewTextAt > 0 ? 0 : Number(canonical?.updatedAtMs || 0);
+      const previewEditAt = previewTextAt > 0 ? previewTextAt
+        : canonicalTextAt > 0 ? 0 : Number(cached?.updatedAtMs || 0);
       if (canonicalEditAt > 0 && previewEditAt > 0 && canonicalEditAt > previewEditAt) {
         continue;
       }
@@ -90,15 +89,17 @@ export const protectRecentCanonicalSnapshotFromPreview453 = <T extends Record<st
           (merged as Record<string, any>).lyrics = cached.lyrics;
         }
       }
-      const cachedLanguages = cached.appliedKeywords?.lyricsByLanguage;
-      if (cachedLanguages && typeof cachedLanguages === 'object' && !Array.isArray(cachedLanguages)) {
+      // A title-only edit-preview may have editedInStudioAt but no
+      // lyricsByLanguage payload. Carry its text revision even then.
+      const previewApplied = pickRecentSongLiveAppliedKeywords457(cached.appliedKeywords || null);
+      if (previewApplied && Object.keys(previewApplied).length > 0) {
+        const cachedLanguages = previewApplied.lyricsByLanguage;
         (merged as Record<string, any>).appliedKeywords = {
           ...(canonical.appliedKeywords || {}),
-          ...(pickRecentSongLiveAppliedKeywords457(cached.appliedKeywords || null) || {}),
-          lyricsByLanguage: {
-            ...(canonical.appliedKeywords?.lyricsByLanguage || {}),
-            ...cachedLanguages,
-          },
+          ...previewApplied,
+          ...(cachedLanguages && typeof cachedLanguages === 'object' && !Array.isArray(cachedLanguages)
+            ? { lyricsByLanguage: { ...(canonical.appliedKeywords?.lyricsByLanguage || {}), ...cachedLanguages } }
+            : {}),
         };
       }
       if (cached.lyricGenerationHistoryV1 && cached.__recentSongHistoryIncomplete !== true) {

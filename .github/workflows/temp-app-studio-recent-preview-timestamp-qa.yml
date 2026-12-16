@@ -1,7 +1,7 @@
-name: Exact Studio Recent text-preview timestamp regression
+name: Exact Studio compact RTDB text-revision guard
 on:
   push:
-    branches: [qa/app-studio-recent-preview-timestamp-20261216]
+    branches: [qa/lead-app435-compact-text-revision-20261216]
     paths: ['.github/workflows/temp-app-studio-recent-preview-timestamp-qa.yml']
 permissions:
   contents: read
@@ -12,16 +12,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 7850399ba9b6396b212fc940db3219c4d753885b
+          ref: bd98b0cdc9c984621544ba9a83b750adff7f2e5a
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Exact Studio candidate pin
         run: |
-          test "$(git rev-parse HEAD)" = 7850399ba9b6396b212fc940db3219c4d753885b
-          test "$(git hash-object src/lib/recentSongCanonicalPreviewGuard453.ts)" = 52244b980d66e90522fc13ef61ebc44218152562
-          test "$(git hash-object test/studioRecentPreviewTextRevision.test.mjs)" = b228c770ef94e8a1fa611110068aaa37bd50e215
+          test "$(git rev-parse HEAD)" = bd98b0cdc9c984621544ba9a83b750adff7f2e5a
+          test "$(git hash-object src/lib/recentSongCanonicalPreviewGuard453.ts)" = 401243958bfdbc0b6ff71e76904ba60418e45cad
+          test "$(git hash-object test/studioRecentPreviewTextRevision.test.mjs)" = 656fc7e398d549baa86e97b48131c49a238947fe
+          test "$(git hash-object src/services/userDomainSyncService.ts)" = ca1e230570c6a5af47f6f9ec251d8fa68be2aa5e
       - run: npm ci --no-audit --no-fund
       - run: node --test test/studioRecentPreviewTextRevision.test.mjs
       - run: npm run lint

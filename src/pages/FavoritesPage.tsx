@@ -105,7 +105,7 @@ import {
   refreshExploreMusicNotePublicationSource,
   publishExploreMusicNoteTitleAndOptions428,
   getExploreMusicNotePublicationStateForSettlement,
-  refreshExploreMusicNotePublicationContent428,
+  hasPendingExplorePublicationMutation,
   setExploreTrackPublicationOptions,
   setExploreTrackVisibility,
   type ExploreMusicNotePublicationState,
@@ -142,7 +142,6 @@ import {
   MusicNoteSongWorkIndex,
   readMusicNoteDetailDraft,
   recordRejectedMusicNoteDraftSettlement,
-  reopenRejectedMusicNoteDraftPublication,
   requireCurrentMusicNoteDraft,
   requireMusicNoteDraftStored,
   restoreRejectedMusicNoteDraftSettlement,
@@ -1991,8 +1990,20 @@ export default function FavoritesPage({
     }
   };
 
-  // Same existing app428 single-track refresh, shared by the normal and
-  // exceptional recovery paths. An unavailable local ACK must not suppress it.
+  // Public copy of a saved lyric (production Worker has no content-only route).
+  // Reuses the exact call and body of the existing public-settings title save
+  // (publishExploreMusicNoteTitleAndOptions428 -> POST /v1/publications with
+  // sourceType/sourceId + the three sharing options). The options sent are the
+  // ones just read from the live track, so no sharing setting or visibility
+  // changes. Any local transition in flight, an unsent outbox transition, a local
+  // non-public view, a non-public/unknown live state, a failed or ambiguous POST,
+  // or recovery of an interrupted send all defer: the canonical lyric save stays
+  // committed and the public copy follows the next public-settings save. No retry.
+  const musicNoteLyricPublicCopyBlockedLocally=(uid:string,sourceId:string)=>
+    explorePublicationMutationInFlightRef.current.has(sourceId)||
+    hasPendingExplorePublicationMutation(uid,sourceId)||
+    (explorePublicationStateBySongId[sourceId]!==undefined&&
+      (explorePublicationStateBySongId[sourceId].status!=='public'||explorePublicationStateBySongId[sourceId].registered!==true));
   const refreshExploreMusicNotePublicationContent428AfterSettlement=async(
     uid:string,sourceId:string,attemptId:string,needsPublication:boolean,ackResult:Awaited<ReturnType<typeof acknowledgeMusicNoteDraftSettlement>>,proof:'ack'|'observed'='ack',
   )=>{
@@ -2006,27 +2017,24 @@ export default function FavoritesPage({
       requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
       return;
     }
-    // Only actual metadata edits or their explicit recovery spend this exact
-    // read; stale local private/public options can never certify completion.
-    // Recover only the exact existing content obligation. A missing public
-    // projection cannot prove that the canonical row has become private.
-    const recoveringProjection=local.settlement.publicationStage==='started';
-    const publicationState=recoveringProjection?null:await getExploreMusicNotePublicationStateForSettlement(user,sourceId);
-    if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
-    if(recoveringProjection||(publicationState?.status==='public'&&publicationState.registered)){
-      await refreshExploreMusicNotePublicationContent428(user,sourceId,publicationState,{
-        beforeSend:async()=>{
-          if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
-          requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId));
-        },
-        confirmed:async()=>requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId)),
-        rejected:async()=>requireMusicNoteDraftStored(await reopenRejectedMusicNoteDraftPublication(uid,sourceId,attemptId)),
-      });
-      // Content settlement never owns the publication visibility state.
-    }else{
-      // A current exact-track 404 confirms that no public projection is due.
-      requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId));
+    let outcome:'published'|'not-public'|'deferred'='deferred';
+    // An interrupted earlier send is never repeated.
+    if(local.settlement.publicationStage!=='started'&&!musicNoteLyricPublicCopyBlockedLocally(uid,sourceId)){
+      let live:ExploreMusicNotePublicationState|null=null;
+      try{live=await getExploreMusicNotePublicationStateForSettlement(user,sourceId);}catch{live=null;}
+      if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
+      if(live&&live.status!=='public')outcome='not-public';
+      else if(live&&live.registered===true&&!musicNoteLyricPublicCopyBlockedLocally(uid,sourceId)){
+        requireMusicNoteDraftStored(await beginMusicNoteDraftPublication(uid,sourceId,attemptId));
+        try{
+          const nextState=await publishExploreMusicNoteTitleAndOptions428(user,sourceId,{...live,status:'public',registered:true});
+          setExplorePublicationStateBySongId(prev=>({...prev,[sourceId]:nextState}));
+          outcome='published';
+        }catch(error){console.warn('Music Note lyric public copy deferred:',error);}
+      }
     }
+    requireMusicNoteDraftStored(await confirmMusicNoteDraftPublication(uid,sourceId,attemptId));
+    if(outcome==='deferred'&&auth.currentUser?.uid===uid)showFavoriteToast('가사는 저장됐습니다. 공개곡 반영은 대기 중이며 다음 공개 설정 저장 때 반영됩니다.');
     requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid,sourceId,attemptId,proof,true));
   };
   const restoreDefinitelyRejectedDetailDraft=async(uid:string,sourceId:string,attemptId:string)=>{

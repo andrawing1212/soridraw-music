@@ -220,6 +220,9 @@ const persistPublicationOutbox = (uid: string, outbox: ExplorePublicationOutbox)
 };
 
 export const getPendingExplorePublicationMutationCount = (uid: string): number => Object.keys(readPublicationOutbox(uid)).length;
+// An unsent public/private transition for this exact song exists on this device.
+export const hasPendingExplorePublicationMutation = (uid: string, sourceId: string): boolean =>
+  Object.prototype.hasOwnProperty.call(readPublicationOutbox(uid), String(sourceId || '').trim());
 
 const overlayPendingPublicationStates = (
   uid: string,

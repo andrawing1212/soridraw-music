@@ -37124,6 +37124,11 @@ ${params.specialPrompt ? `- SPECIAL INSTRUCTION: ${params.specialPrompt}` : ""}
     if (isGeminiRetryableError(fallbackError)) {
       console.warn("[SORIDRAW Generation Guard] retryable model chain exhausted; no duplicate minimal chain:", fallbackError);
       response = null;
+    } else if ([401, 402, 403, 408, 429].includes(Number(fallbackError?.status) || getGeminiErrorCode(fallbackError))) {
+      // A terminal HTTP or app-level guard rejection is not a content failure.
+      // In particular, do not spend a second request on a rejected quota/auth/billing/timeout.
+      console.warn("[SORIDRAW Generation Guard] terminal request rejected; compact fallback blocked:", fallbackError);
+      throw fallbackError;
     } else {
       console.warn("[SORIDRAW Generation Guard] non-schema generation failure; trying one compact response:", fallbackError);
       try {

@@ -179,7 +179,7 @@ test('service rejects all-daily exhaustion before reducing the chain to a single
   const end = service.indexOf('  if (autoFallbackEnabled && cooledModels.length', start);
   assert.ok(start >= 0 && end > start);
   const route = new Function('limitedModelChain', 'getGeminiModelCooldown',
-    service.slice(start, end) + '\\nreturn runtimeModelChain;'.replace('\\\\n', '\\n'));
+    service.slice(start, end) + '\nreturn runtimeModelChain;');
   const daily = () => ({ reason: 'daily_quota_exhausted', remainingMs: 10000 });
   const models = ['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-3.8-flash','gemini-3.6-flash'];
   for (const chain of [models, [models[0]]]) {

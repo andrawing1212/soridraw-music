@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
-const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -12,21 +13,23 @@ const transpile = (code) => ts.transpileModule(code, {
 function extractFunction(page, name) {
   const start = page.indexOf(`  const ${name} =`);
   assert.notEqual(start, -1, name);
+  const lineEnd = page.indexOf('\n', start);
+  if (page.slice(start, lineEnd).endsWith(';')) return page.slice(start, lineEnd);
   const end = page.indexOf('\n  };', start);
   assert.notEqual(end, -1, name);
   return page.slice(start, end + '\n  };'.length);
 }
 
-function createDraftStorage() {
-  const records = new Map();
+function createDraftStorage({ locks = { request: async (_key, _options, work) => work() }, records = new Map() } = {}) {
+  const keyFor = (key) => JSON.stringify(key);
   const database = {
     transaction() {
       const transaction = {
         objectStore: () => ({
-          get: (key) => request(() => records.get(key)),
+          get: (key) => request(() => records.get(keyFor(key))),
           getAll: () => request(() => [...records.values()]),
-          put: (record) => request(() => records.set(record.key, record)),
-          delete: (key) => records.delete(key),
+          put: (record) => request(() => { records.set(keyFor(record.key), structuredClone(record)); }),
+          delete: (key) => request(() => records.delete(keyFor(key))),
         }),
       };
       function request(value) {
@@ -34,10 +37,11 @@ function createDraftStorage() {
         queueMicrotask(() => {
           result.result = structuredClone(value());
           result.onsuccess?.();
-          transaction.oncomplete?.();
         });
         return result;
       }
+      // IndexedDB completes after the request callbacks and their continuations.
+      setImmediate(() => transaction.oncomplete?.());
       return transaction;
     },
   };
@@ -49,7 +53,10 @@ function createDraftStorage() {
     },
   };
   const exports = {};
-  runInNewContext(transpile(source('src/lib/musicNoteDetailDraft.ts')), { exports, indexedDB });
+  runInNewContext(transpile(source('src/lib/musicNoteGuardedDraft.ts')), {
+    exports, indexedDB, crypto: { randomUUID },
+    navigator: { locks },
+  });
   return exports;
 }
 
@@ -60,7 +67,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   await drafts.writeMusicNoteDetailDraft(user.uid, song.id, 100, {
     prompt: 'already saved',
     lyrics: { korean: 'edited' },
-  }, 101);
+  });
 
   const writes = [];
   const exports = {};
@@ -69,6 +76,9 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   const page = source('src/pages/FavoritesPage.tsx');
   const names = [
     'pruneFavoriteDetailPatchAgainstBaseline',
+    'draftConflictKey',
+    'markDetailDraftStorageConflict',
+    'requireDraftRefreshAfterMissing',
     'openFavoriteDetail',
     'flushFavoriteDetailPendingPatch',
     'flushAllMusicNoteLocalChangesForPageExit',
@@ -76,15 +86,27 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   const functions = names.map((name) => extractFunction(page, name)).join('\n');
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
     ...drafts,
+    MUSIC_NOTE_FENCE_ENABLED: false,
     exports,
     user,
     auth: { currentUser: user },
     console,
     favoriteDetailOpenRequestRef: { current: 0 },
     favoriteDetailServerBaselineRef: emptyRef(),
-    favoriteDetailPendingPatchRef: emptyRef(),
-    favoriteDetailDraftPersistInFlightRef: emptyRef(),
-    favoriteDetailFlushInFlightRef: emptyRef(),
+    favoriteDetailPendingPatchRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailDraftPersistInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailFlushInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    detailDraftStorageConflictsRef: { current: new Set() },
+    detailDraftRefreshNeededRef: { current: new Set() },
+    noteLyricEditorRef: emptyRef(),
+    noteLyricRemotePendingRef: emptyRef(),
+    noteLyricConflictRef: emptyRef(),
+    showFavoriteToast: noop,
+    setNoteLyricPicker: noop,
+    refreshExploreMusicNotePublicationContent428AfterSettlement: (_uid, _id, _attempt, needed, ack) => {
+      assert.equal(needed, false, 'legacy draft should not create a publication obligation');
+      drafts.requireMusicNoteDraftStored(ack);
+    },
     popupOpenedSongIdRef: emptyRef(),
     activeFavoriteEditorSongIdRef: emptyRef(),
     favoriteEditorReadySongIdRef: emptyRef(),
@@ -92,7 +114,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     isSharedMusicNoteItem: () => false,
     isMusicNoteCardStateDirty: () => false,
     hydrateCatalogFavorite: async (value) => value,
-    getFavoriteDocumentId: (value) => value.id,
+    getFavoriteDocumentId: (value) => value?.id ?? '',
     getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs,
     mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
     normalizeFavoritePromptForDisplay: String,
@@ -100,8 +122,6 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     setSelectedSong: noop,
     setIsFavoriteDetailOpening: noop,
     setFavoriteDetailSaveStatus: noop,
-    clearFavoriteDetailFlushTimer: noop,
-    scheduleFavoriteDetailFlush: noop,
     rememberMusicNoteMediaPreview: noop,
     syncFavoriteSunoCardMedia: noop,
     patchMusicNoteDetailCache: noop,
@@ -111,7 +131,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   });
 
   await exports.openFavoriteDetail(song);
-  await exports.flushFavoriteDetailPendingPatch('manual');
+  await exports.flushFavoriteDetailPendingPatch('manual', song.id);
   assert.deepEqual(writes, [{ id: song.id, updates: { lyrics: { korean: 'edited' } } }]);
 
   song.prompt = 'changed on another device';
@@ -131,7 +151,9 @@ test('list refresh cannot turn hydrated detail back into a catalog summary', () 
     let result;
     runInNewContext(transpile(updater), {
       latestSong,
-      favoriteDetailPendingPatchRef: { current: null },
+      favoriteDetailPendingPatchRef: { current: { get: () => undefined } },
+      user: { uid: 'account' },
+      getFavoriteDocumentId: (song) => song.id,
       setSelectedSong: update => { result = update(prev); },
     });
     return result;
@@ -142,4 +164,799 @@ test('list refresh cannot turn hydrated detail back into a catalog summary', () 
   assert.equal(apply(hydrated, summary).prompt, 'original');
   assert.equal(apply(summary, summary).__catalogSummary, true);
   assert.equal(apply(summary, hydrated).__catalogSummary, false);
+});
+
+test('guarded lyrics never settle a different account or song and cannot replay after an uncertain save', async () => {
+  const drafts = createDraftStorage();
+  const lyric = { lyrics: { korean: 'draft' }, lyricGenerationHistoryV1: { ko: { entries: [] } } };
+  await drafts.writeMusicNoteDetailDraft('owner', 'song-a', 100, { noteMemo: 'legacy' });
+  const legacy = await drafts.readMusicNoteDetailDraft('owner', 'song-a');
+  const updates = { ...legacy.updates, ...lyric };
+  assert.equal(await drafts.writeMusicNoteDetailDraft('owner', 'song-a', 100, updates, 'server baseline', legacy), 'stored');
+  await drafts.writeMusicNoteDetailDraft('owner', 'song-b', 200, { lyrics: { english: 'another song' } }, 'other baseline');
+  assert.equal(await drafts.readMusicNoteDetailDraft('other-account', 'song-a'), null);
+  const stored = await drafts.readMusicNoteDetailDraft('owner', 'song-a');
+  assert.equal(stored.lyricExpectedFingerprint, 'server baseline');
+  assert.equal(stored.updates.noteMemo, 'legacy');
+
+  const attempt = await drafts.beginMusicNoteDraftSettlement('owner', 'song-a', stored, updates);
+  await assert.rejects(drafts.requireCurrentMusicNoteDraft('owner', 'song-a', stored), /draft-storage-conflict/);
+  assert.equal((await drafts.readMusicNoteDetailDraft('owner', 'song-b')).updates.lyrics.english, 'another song');
+  assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement('owner', 'song-a', attempt), 'stored');
+  assert.equal((await drafts.readMusicNoteDetailDraft('owner', 'song-a')).storageConflict, true, 'pending Explore receipt stays visible');
+  assert.equal(await drafts.cleanupMusicNoteDraftSettlement('owner', 'song-a', attempt), 'stale');
+  assert.equal(await drafts.beginMusicNoteDraftPublication('owner', 'song-a', attempt), 'stored');
+  assert.equal(await drafts.confirmMusicNoteDraftPublication('owner', 'song-a', attempt), 'stored');
+  assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement('owner', 'song-a', attempt, 'ack', true), 'stored');
+  assert.equal(await drafts.cleanupMusicNoteDraftSettlement('owner', 'song-a', attempt), 'cleared');
+  assert.equal(await drafts.readMusicNoteDetailDraft('owner', 'song-a'), null);
+});
+
+test('adding a foreign language archives the previous version and navigation stays local', () => {
+  const lyrics = {};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')), { exports: lyrics, TextEncoder });
+  const original = { lyrics: { korean: 'Korean baseline', english: 'English baseline' },
+    koreanTitle: 'Korean title', englishTitle: 'English title', appliedKeywords: { lyricLanguages: ['ko', 'en'] } };
+  const next = { id: 'foreign-ja', at: 101, lang: 'ja', text: 'Japanese version', title: 'Japanese title' };
+  const patch = lyrics.buildMusicNoteLyricVersionPatch(original, 'english', next);
+  const saved = { ...original, ...patch };
+  const lane = saved.lyricGenerationHistoryV1.foreign;
+  const current = lyrics.musicNoteLyricSlots(saved).english;
+  const view = lyrics.resolveRecentLyricLocalView(lane, current);
+  const previous = lyrics.resolveRecentLyricLocalView(lane, current, lyrics.stepRecentLyricLocalView(view, 'prev').cursor);
+  assert.equal(current.lang, 'ja');
+  assert.equal(previous.entry.lang, 'en');
+  assert.equal(previous.entry.text, 'English baseline');
+  assert.equal(lyrics.stepRecentLyricLocalView(previous, 'next').cursor, null);
+  assert.equal(lane.selectedId, next.id);
+  assert.equal(saved.lyrics.korean, original.lyrics.korean);
+  assert.equal(original.lyrics.english, 'English baseline');
+  assert.notEqual(lyrics.musicNoteLyricFingerprint(original), lyrics.musicNoteLyricFingerprint(saved));
+});
+
+test('publication media selection waits for durable draft admission before any preview or public mutation', async () => {
+  const fn = extractFunction(source('src/pages/FavoritesPage.tsx'), 'submitFavoriteExplorePublicationDialog');
+  for (const fail of [true, false]) {
+    const user = { uid: 'owner' };
+    const song = { id: 'note', mainSunoIndex: 0, sunoLinks: [{url:'a'}, {url:'b'}] };
+    const state = { status:'public', registered:true, trackId:'track', allowNextSongApply:false };
+    const options = { allowNextSongApply:true };
+    let visible = { note: state };
+    const calls = [];
+    let accept, reject;
+    const admission = new Promise((resolve, rejectPromise) => { accept=resolve; reject=rejectPromise; });
+    const exports = {};
+    const noop = () => {};
+    const inFlight = new Set();
+    runInNewContext(transpile(fn + '\nexports.submit = submitFavoriteExplorePublicationDialog;'), {
+      exports, user, auth:{currentUser:user}, selectedSong:song,
+      explorePublicationDialog:{song,sourceId:'note',state,options,initialSunoIndex:0,selectedSunoIndex:1,titleDraft:null},
+      explorePublicationBusyId:null, explorePublicationMutationInFlightRef:{current:inFlight},
+      buildPublicationTitlePatch:()=>null, getFavoriteDocumentId:s=>s?.id,
+      favoritesStore:{getFavorites:()=>[song]}, getFavoriteSunoLinks:s=>s.sunoLinks,
+      getFavoriteSunoMainIndex:s=>s.mainSunoIndex, isConnectedFavoriteSunoLink:()=>true,
+      buildFavoriteSunoMainSelectionUpdates:(_s,i)=>({mainSunoIndex:i}),
+      queueFavoriteDetailPatch:()=>{calls.push('admission');return admission;},
+      syncFavoriteSunoCardMedia:()=>calls.push('preview'),
+      publishFavoriteSunoMediaDraft:async()=>{calls.push('signal');},
+      setSelectedSong:()=>calls.push('detail'),
+      refreshExploreMusicNotePublicationSource:async()=>{calls.push('publication');return {...state,...options};},
+      setExplorePublicationStateBySongId:update=>{visible=update(visible);},
+      setExplorePublicationDialog:noop,setExplorePublicationPrivateConfirm:noop,
+      showFavoriteToast:noop,getExplorePublicationErrorMessage:String,console:{error:noop},
+    });
+    const work=exports.submit();
+    assert.deepEqual(calls,['admission'],'no downstream effect while admission is pending');
+    if(fail) reject(new Error('music-note-draft-storage-unavailable')); else accept();
+    await work;
+    if(fail){
+      assert.deepEqual(calls,['admission']);
+      assert.equal(visible.note,state,'restore exact previous public state');
+    }else{
+      assert.deepEqual(calls,['admission','preview','signal','detail','publication']);
+      assert.equal(visible.note.allowNextSongApply,true);
+    }
+    assert.equal(inFlight.size,0);
+  }
+});
+
+test('a remote lyric read that finishes during title editing waits for the editor to close', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('  useEffect(()=>{\n    const pending=noteLyricRemotePendingRef.current;');
+  const end = page.indexOf('  },[noteLyricRemoteTick', start);
+  assert.ok(start >= 0 && end > start, 'find the remote lyric effect');
+  const user = { uid: 'owner' };
+  const song = { uid: user.uid, id: 'song', koreanTitle: 'Saved title', lyrics: { korean: 'Remote lyrics' }, updatedAtMs: 101 };
+  const signal = { uid: user.uid, id: song.id, version: 101 };
+  const pending = { current: signal };
+  const isEditingRef = { current: false };
+  const requests = [];
+  const effects = [];
+  const applied = [];
+  const cached = [];
+  const context = {
+    user, auth: { currentUser: user }, selectedSong: song,
+    isSelectedSongReadOnly: false, isFavoriteDetailOpening: false, isEditing: false, isEditingRef,
+    noteLyricBusyRef: { current: false }, noteLyricEditorRef: { current: null },
+    noteLyricRemotePendingRef: pending, noteLyricSelectedRef: { current: song },
+    noteLyricRemoteSeenRef: { current: { 'owner:song': signal.version } },
+    favoriteDetailPendingPatchRef: { current: new Map() }, favoriteDetailOpenRequestRef: { current: 1 },
+    db: {}, doc: (_db, collection, id) => ({ collection, id }),
+    getFavoriteDocumentId: value => value?.id,
+    getDocFromServer: reference => new Promise(resolve => requests.push({ reference, resolve })),
+    getMusicNoteDetailSourceVersion: value => value.updatedAtMs,
+    applyCommittedNoteLyricFields: (id, patch) => applied.push({ id, patch }),
+    patchMusicNoteDetailCache: patch => cached.push(patch),
+    console, showFavoriteToast: assert.fail,
+    useEffect: fn => effects.push(fn),
+  };
+  // Run the exact effect with a controllable Firestore response and an editor
+  // that starts after the request, before the captured callback resumes.
+  runInNewContext(transpile(page.slice(start, end) + '  });'), context);
+  effects[0]();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].reference.id, song.id);
+  isEditingRef.current = true;
+  requests[0].resolve({ exists: () => true, data: () => song });
+  await new Promise(setImmediate);
+  assert.equal(applied.length, 0, 'remote title must not overwrite the active title editor');
+  assert.equal(cached.length, 0);
+  assert.equal(pending.current, signal);
+
+  context.isEditing = true;
+  effects[0]();
+  assert.equal(requests.length, 1, 'active editing must not trigger another read');
+  isEditingRef.current = false;
+  context.isEditing = false;
+  effects[0]();
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ exists: () => true, data: () => song });
+  await new Promise(setImmediate);
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].patch.koreanTitle, song.koreanTitle);
+  assert.equal(cached.length, 1);
+  assert.equal(pending.current, null);
+});
+
+test('changing the only foreign lyric uses the visible lyric as the translation source', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('  const generateNoteLyric=async');
+  const end = page.indexOf('  const startNoteLyricEdit=', start);
+  assert.ok(start >= 0 && end > start);
+  const fn = page.slice(start, end);
+  const lyrics = {};
+  runInNewContext(transpile(source('src/lib/recentUnconfirmedRecovery436.ts')), { exports: lyrics, TextEncoder });
+  const song = {
+    id: 'note', koreanTitle: 'Japanese title', lyrics: { korean: 'Canonical Japanese text' },
+    appliedKeywords: { lyricLanguages: ['ja'] },
+    lyricGenerationHistoryV1: {
+      foreign: { selectedId: 'current', entries: [
+        { id: 'prior', at: 1, lang: 'ja', text: 'Visible Japanese text', title: 'Visible title' },
+        { id: 'current', at: 2, lang: 'ja', text: 'Canonical Japanese text', title: 'Japanese title' },
+      ] },
+    },
+  };
+  const exports = {};
+  const requests = [];
+  const saved = [];
+  const noop = () => {};
+  runInNewContext(transpile(fn + '\nexports.generate = generateNoteLyric;'), {
+    ...lyrics, exports, user: { uid: 'owner' }, noteLyricSelectedRef: { current: song },
+    isSelectedSongReadOnly: false, isFavoriteDetailOpening: false, isEditing: false,
+    notePrivateLyricVerified: true, // Verified private state in this existing translation fixture.
+    requireCurrentPrivateLyric: async () => {},
+    noteLyricBusyRef: { current: false }, favoriteDetailOpenRequestRef: { current: 1 },
+    noteLyricConflictRef: { current: null }, detailDraftStorageConflictsRef: { current: new Set() },
+    detailDraftRefreshNeededRef: { current: new Set() }, draftConflictKey: (uid, id) => uid + ':' + id,
+    getFavoriteDocumentId: value => value.id, noteLyricCursorsRef: { current: { foreign: 'prior' } },
+    readNoteLyricView: (value, slot) => {
+      const current = lyrics.musicNoteLyricSlots(value)[slot];
+      const history = lyrics.readRecentLyricHistory(value.lyricGenerationHistoryV1)[current.lane];
+      return { key: current.lane, current, ...lyrics.resolveRecentLyricLocalView(history, current, slot === 'korean' ? 'prior' : undefined) };
+    },
+    noteKoreanSource: () => null, noteLyricRequest: promise => promise,
+    noteLanguageLabels: { ja: { api: 'Japanese' }, fr: { api: 'French' } },
+    translateTitleAndLyrics: async (title, text, language) => {
+      requests.push({ title, text, language });
+      return { title: 'French title', lyrics: 'French text' };
+    },
+    noteLyricEntry: (lang, text, title) => ({ id: 'fr', at: 3, lang, text, title }),
+    commitNoteLyricPatch: async (_song, patch) => { saved.push(patch); },
+    setNoteLyricPicker: noop, setNoteLyricBusy: noop, setNoteLyricCursor: noop,
+    console, showFavoriteToast: assert.fail,
+  });
+  await exports.generate('korean', 'fr');
+  assert.deepEqual(requests, [{ title: 'Visible title', text: 'Visible Japanese text', language: 'French' }]);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].lyrics.korean, 'French text');
+  assert.equal(saved[0].lyricGenerationHistoryV1.foreign.entries.length, 3);
+  assert.equal(song.lyrics.korean, 'Canonical Japanese text');
+});
+
+test('title editing waits for in-flight lyric generation before accepting input', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const titleHover = page.indexOf("onMouseEnter={() => onHover({ id: 'detail-title-edit'");
+  const titleButton = page.slice(page.lastIndexOf('<button', titleHover), titleHover);
+  const click = titleButton.match(/onClick=\{(\(\) => \{[\s\S]*?\})\}/);
+  assert.ok(click, 'find the title edit button handler');
+
+  const noteLyricBusyRef = { current: true };
+  const edits = [];
+  const startTitleEdit = runInNewContext(click[1], {
+    noteLyricBusyRef,
+    setIsEditing: editing => edits.push(editing),
+    setActiveEditSection: section => edits.push(section),
+  });
+  startTitleEdit();
+  assert.deepEqual(edits, [], 'pending lyric generation must not open a title editor');
+  assert.match(titleButton, /disabled=\{!!noteLyricBusy\}/);
+
+  noteLyricBusyRef.current = false;
+  startTitleEdit();
+  assert.deepEqual(edits, [true, 'title']);
+});
+
+
+test('private live Worker guard rejects public state and ownership drift', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('  const requireCurrentPrivateLyric=async');
+  const end = page.indexOf('\n  };', start);
+  assert.ok(start >= 0 && end > start, 'private guard source exists');
+  const guardSource = page.slice(start, end + '\n  };'.length);
+  const makeGuard = (state, overrides = {}) => {
+    const exports = {};
+    const context = {
+      exports,
+      user: { uid: 'owner' },
+      auth: { currentUser: { uid: 'owner' } },
+      getExploreMusicNotePublicationStateForSettlement: async () => state,
+      MUSIC_NOTE_FENCE_ENABLED: false,
+      createMusicNoteFenceApplicationTransport: () => { throw Error('disabled fence must not construct a transport'); },
+      readPrivateMusicNoteFenceEpoch: async () => { throw Error('disabled fence must not be called'); },
+      Error,
+      ...overrides,
+    };
+    runInNewContext(transpile(guardSource + '\nexports.guard = requireCurrentPrivateLyric;'), context);
+    return exports.guard;
+  };
+  await assert.doesNotReject(makeGuard({status:'private',registered:false})('owner','song'));
+  await assert.rejects(makeGuard({status:'public',registered:true})('owner','song'), /music-note-private-state-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:true})('owner','song'), /music-note-private-state-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:false})('stranger','song'), /music-note-private-owner-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:false},{auth:{currentUser:{uid:'someone-else'}}})('owner','song'), /music-note-private-owner-unverified/);
+  await assert.rejects(makeGuard({status:'private',registered:false})('owner',''), /music-note-private-owner-unverified/);
+  await assert.rejects(makeGuard(null,{getExploreMusicNotePublicationStateForSettlement:async()=>{throw Error('offline')}})('owner','song'), /offline/);
+  assert.match(page, /await requireCurrentPrivateLyric\(uid,pending\.songId\):undefined;[\s\S]*?await updateFavorite\(pending\.songId/);
+  assert.match(page, /await requireCurrentPrivateLyric\(uid,current\.sourceId\):undefined;[\s\S]*?await updateFavorite\(current\.sourceId/);
+  assert.match(page, /notePublicLyricVerified[\s\S]*?setActiveEditSection\('lyrics-ko'\)/);
+  let reads=0;
+  const enabled={MUSIC_NOTE_FENCE_ENABLED:true,createMusicNoteFenceApplicationTransport:()=>({}),readPrivateMusicNoteFenceEpoch:async (user,id)=>{reads++;assert.equal(user.uid,'owner');assert.equal(id,'song');return 42;}};
+  assert.equal(await makeGuard({status:'private',registered:false},enabled)('owner','song'),42);
+  await assert.rejects(makeGuard({status:'public',registered:true},enabled)('owner','song'),/music-note-private-state-unverified/);
+  assert.equal(reads,1,'public state must not invoke fence');
+  await assert.rejects(makeGuard({status:'private',registered:false},{...enabled,readPrivateMusicNoteFenceEpoch:async()=>{throw Error('fence offline')}})('owner','song'),/fence offline/);
+});
+
+
+test('private preflight occurs before AI spend and before durable sending receipts', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const flushStart = page.indexOf('  const flushFavoriteDetailPendingPatch = async');
+  const flushEnd = page.indexOf('  const queueFavoriteDetailPatch = async',flushStart);
+  assert.ok(flushStart >= 0 && flushEnd > flushStart, 'flush contract exists');
+  const flush = page.slice(flushStart, flushEnd);
+  const primaryPrivate = flush.indexOf('await requireCurrentPrivateLyric(uid,pending.songId):undefined;');
+  const primaryReceipt = flush.indexOf('attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates,expectedEpoch);');
+  const primaryWrite = flush.indexOf('const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});');
+  assert.ok(primaryPrivate >= 0 && primaryPrivate < primaryReceipt && primaryReceipt < primaryWrite,
+    'no local sending receipt or canonical write before live privacy preflight');
+  assert.match(flush, /canonicalWriteAttempted=true;\s*const committed=await updateFavorite\(pending\.songId/);
+  assert.match(flush, /\(!canonicalWriteAttempted\|\|rejected\)/, 'provably unsent attempts must restore their recovery draft');
+  assert.match(flush, /!canonicalCommitted&&\(!canonicalWriteAttempted\|\|rejected\)/,
+    'ambiguous canonical outcomes must retain their journal rather than auto-replay');
+  const recoveryStart = page.indexOf('  const flushAllMusicNoteLocalChangesForPageExit = async');
+  const recoveryEnd = page.indexOf('  const musicNoteExitFlushInFlightRef',recoveryStart);
+  assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart, 'page exit recovery exists');
+  const recovery = page.slice(recoveryStart,recoveryEnd);
+  const recoveryPrivate=recovery.indexOf('await requireCurrentPrivateLyric(uid,current.sourceId):undefined;');
+  const recoveryReceipt=recovery.indexOf('const attemptId=await beginMusicNoteDraftSettlement(uid,current.sourceId,stored,current.updates,expectedEpoch);');
+  const recoveryWrite=recovery.indexOf('const committed=await updateFavorite(current.sourceId,current.updates,current.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});');
+  assert.ok(recoveryPrivate>=0 && recoveryPrivate<recoveryReceipt && recoveryReceipt<recoveryWrite,
+    'page exit recovery must read current privacy before sending receipt');
+  assert.match(recovery, /!canonicalCommitted&&\(!canonicalWriteAttempted\|\|/);
+  const generation = page.slice(page.indexOf('  const generateNoteLyric=async'),page.indexOf('  const startNoteLyricEdit=',page.indexOf('  const generateNoteLyric=async')));
+  const aiPreflight = generation.indexOf('await requireCurrentPrivateLyric(uid,id);');
+  assert.ok(aiPreflight >= 0 && aiPreflight < generation.indexOf('translateTitleAndLyrics(') &&
+    aiPreflight < generation.indexOf('regenerateLyricsOnly('),
+    'do not request paid AI work with stale private state');
+});
+
+
+test('linked manual lyric edit spends zero AI credits on public, offline, owner, source or request drift', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const start = page.indexOf('  const saveNoteLyricEdit=async()=>{');
+  const end = page.indexOf('\n  };', start);
+  assert.ok(start >= 0 && end > start, 'exact linked edit function found');
+  const fn = page.slice(start, end + '\n  };'.length);
+  const runScenario = async ({ status = 'private', authUid = 'owner', selectedId = 'song', request = 7, driftAfterRead = false, linked = true } = {}) => {
+    const editor = { source: { id: 'song' }, slot: 'korean', visible: { lang: 'ko', title: 'Title' },
+      initialText: 'old', key: 'korean:history', request: 7 };
+    const editRef = { current: editor };
+    const auth = { currentUser: { uid: authUid } };
+    const expenses = [];
+    const committed = [];
+    const statuses = [];
+    const exports = {};
+    let privateReads = 0;
+    const context = {
+      exports,
+      user: { uid: 'owner' },
+      auth,
+      noteLyricEditorRef: editRef,
+      noteLyricSelectedRef: { current: { id: selectedId } },
+      favoriteDetailOpenRequestRef: { current: request },
+      noteLyricBusyRef: { current: false },
+      isSelectedSongReadOnly: false,
+      isSyncEnabled: linked,
+      editedKoreanLyrics: 'new Korean text',
+      editedEnglishLyrics: '',
+      foreignTargetLanguage: 'English',
+      noteLanguageLabels: { en: { api: 'English' } },
+      getFavoriteDocumentId: song => song?.id || '',
+      buildMusicNoteLyricVersionPatch: (_source, slot, entry) => ({ [slot]: entry.text }),
+      noteLyricEntry: (lang, text, title) => ({ lang, text, title }),
+      readNoteLyricView: () => ({ entry: { lang: 'en', title: 'English title' } }),
+      buildLyricContentOnlyTranslationTarget: lang => lang,
+      translateLyrics: async (_text, lang) => { expenses.push(lang); return 'Translated text'; },
+      noteLyricRequest: promise => promise,
+      requireCurrentPrivateLyric: async (uid, sourceId) => {
+        privateReads++;
+        assert.equal(uid, 'owner');
+        assert.equal(sourceId, 'song');
+        if (status === 'offline') throw Error('offline');
+        if (status !== 'private') throw Error('music-note-private-state-unverified');
+        if (driftAfterRead) auth.currentUser.uid = 'other';
+      },
+      mergeMusicNoteDetailDraft: (a, b) => ({ ...a, ...b }),
+      commitNoteLyricPatch: async (...args) => committed.push(args),
+      setNoteLyricCursor: () => {},
+      setIsEditing: () => {},
+      setActiveEditSection: () => {},
+      setIsSyncEnabled: () => {},
+      setIsTranslating: () => {},
+      showFavoriteToast: message => statuses.push(message),
+      noteLyricError: error => String(error?.message || error),
+      cancelModalEditing: () => {},
+      console: { error: () => {} },
+      Error, String, Object,
+    };
+    runInNewContext(transpile(fn + '\nexports.save = saveNoteLyricEdit;'), context);
+    await exports.save();
+    return { expenses, committed, statuses, privateReads };
+  };
+  const success = await runScenario();
+  assert.equal(success.privateReads, 1);
+  assert.equal(success.expenses.length, 1, 'verified private edit may request linked translation');
+  assert.equal(success.committed.length, 1, 'verified private edit still saves');
+
+  for (const [name, options] of [
+    ['public transition', {status:'public'}],
+    ['network offline', {status:'offline'}],
+    ['auth drift', {authUid:'other'}],
+    ['source switch', {selectedId:'another-song'}],
+    ['request switch', {request:8}],
+    ['auth changed while reading', {driftAfterRead:true}],
+  ]) {
+    const attempt = await runScenario(options);
+    assert.equal(attempt.expenses.length, 0, name + ': AI must not start');
+    assert.equal(attempt.committed.length, 0, name + ': draft must not be committed');
+  }
+  const unlinked = await runScenario({linked:false});
+  assert.equal(unlinked.expenses.length, 0, 'manual unlinked edit must stay free');
+  assert.equal(unlinked.committed.length, 1, 'manual unlinked edit must keep existing save path');
+});
+
+
+// ---- Fence ON path (flag injected by the test only; production flag stays false) ----
+const loadFenceClient = () => {
+  const exports = {};
+  runInNewContext(transpile(source('src/services/musicNoteFenceCandidate.ts')), {
+    exports, Error, URL, JSON, Object, Number, Math, Promise, String, setTimeout, clearTimeout, AbortController,
+  });
+  return exports;
+};
+
+// In-memory stand-in for the existing server contract: per-song epoch, private/public
+// visibility, and an operationId replay cache. It never talks to a real service.
+const createFenceServer = ({ epoch = 5, visibility = 'private', fingerprint = 'fp-1', loseAck = false } = {}) => {
+  const state = { epoch, visibility, fingerprint, commits: [], requests: [], lastLyric: null, loseAck };
+  const reject = (code) => Object.assign(Error('music-note-fence-ack-unknown'), { fenceCode: code });
+  state.transport = async (user, body) => {
+    state.requests.push(structuredClone(body));
+    assert.equal(Object.hasOwn(body, 'uid'), false, 'uid must come from the verified token only');
+    if (body.action === 'eligibility') return { uid: user.uid, sourceId: body.sourceId, epoch: state.epoch };
+    if (state.lastLyric?.operationId === body.operationId) return { ...state.lastLyric.ack, replayed: true };
+    if (state.visibility !== 'private') throw Object.assign(Error('music-note-private-state-unverified'), { fenceCode: 'FENCE_NOT_PRIVATE', musicNoteFenceDefiniteRejection: true, musicNoteCanonicalWriteRejected: true });
+    if (body.expectedEpoch !== state.epoch || body.expectedFingerprint !== state.fingerprint)
+      throw Object.assign(Error('music-note-lyric-concurrent-change'), { fenceCode: 'FENCE_LYRIC_CONFLICT', musicNoteFenceDefiniteRejection: true, musicNoteCanonicalWriteRejected: true });
+    state.epoch += 1;
+    const ack = { ok: true, uid: user.uid, sourceId: body.sourceId, operationId: body.operationId, epoch: state.epoch, outcome: 'committed',
+      committedUpdates: { ...structuredClone(body.patch), updatedAtMs: 1000 + state.commits.length, searchTokens: ['t'] } };
+    state.commits.push(structuredClone(body));
+    state.lastLyric = { operationId: body.operationId, ack };
+    if (state.loseAck) throw reject('FENCE_ACK_UNKNOWN');
+    return ack;
+  };
+  return state;
+};
+
+const createFenceTab = ({ ordinary = { writes: [], fail: null }, drafts, server, status = () => ({ status: 'private', registered: false }), song, tabLabel = 'tab' }) => {
+  const client = loadFenceClient();
+  const user = { uid: 'owner', getIdToken: async () => 'token' };
+  const exports = {};
+  const noop = () => {};
+  const emptyRef = () => ({ current: null });
+  const toasts = [];
+  const page = source('src/pages/FavoritesPage.tsx');
+  const names = ['pruneFavoriteDetailPatchAgainstBaseline', 'draftConflictKey', 'markDetailDraftStorageConflict', 'requireDraftRefreshAfterMissing',
+    'restoreDefinitelyRejectedDetailDraft', 'requireCurrentPrivateLyric', 'settleNonLyricPartFirst', 'queueFavoriteDetailPatch', 'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
+  const slice = (marker) => {
+    const start = page.indexOf(marker);
+    assert.notEqual(start, -1, marker);
+    const end = page.indexOf('\n  };', start) + '\n  };'.length;
+    return page.slice(start, end);
+  };
+  const functions = names.map((name) => ['requireCurrentPrivateLyric', 'restoreDefinitelyRejectedDetailDraft'].includes(name) ? slice('  const ' + name + '=async')
+    : name === 'queueFavoriteDetailPatch' ? slice('  const queueFavoriteDetailPatch = async') : extractFunction(page, name)).join('\n');
+  const calls = { updateFavorite: [], ackLost: 0 };
+  runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
+    ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, error: noop, warn: noop }, Error, String, Object, JSON, Set,
+    window: { addEventListener: noop, removeEventListener: noop },
+    MUSIC_NOTE_FENCE_ENABLED: true,
+    createMusicNoteFenceApplicationTransport: () => server.transport,
+    splitMusicNoteFencePatch: client.splitMusicNoteFencePatch,
+    readPrivateMusicNoteFenceEpoch: (u, id, transport) => client.readPrivateMusicNoteFenceEpoch(u, id, transport),
+    getExploreMusicNotePublicationStateForSettlement: async () => status(),
+    favoriteDetailOpenRequestRef: { current: 0 },
+    favoriteDetailServerBaselineRef: emptyRef(),
+    favoriteDetailPendingPatchRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailDraftPersistInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailFlushInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    detailDraftStorageConflictsRef: { current: new Set() },
+    detailDraftRefreshNeededRef: { current: new Set() },
+    detailDraftVerifiedSettlementRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    noteLyricEditorRef: emptyRef(), noteLyricRemotePendingRef: emptyRef(), noteLyricConflictRef: emptyRef(),
+    showFavoriteToast: (message) => toasts.push(message),
+    refreshExploreMusicNotePublicationContent428AfterSettlement: async (uid, id, attempt, needed, ack) => {
+      drafts.requireMusicNoteDraftStored(ack);
+      if (needed) {
+        assert.equal(await drafts.beginMusicNoteDraftPublication(uid, id, attempt), 'stored');
+        assert.equal(await drafts.confirmMusicNoteDraftPublication(uid, id, attempt), 'stored');
+        assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement(uid, id, attempt, 'ack', true), 'stored');
+      }
+    },
+    activeFavoriteEditorSongIdRef: { current: song.id }, favoriteEditorReadySongIdRef: emptyRef(), popupOpenedSongIdRef: emptyRef(),
+    selectedSong: song, setSelectedSong: noop, setFavoriteDetailSaveStatus: noop, setIsFavoriteDetailOpening: noop,
+    isMusicNoteCardStateDirty: () => false, patchMusicNoteDetailCache: noop, syncFavoriteSunoCardMedia: noop,
+    getFavoriteDocumentId: (value) => value?.id ?? '',
+    getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs,
+    mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
+    favoritesStore: { getFavorites: () => [song] },
+    // Same call App.updateFavorite makes on its fence ON branch; no Firestore fallback exists here.
+    updateFavorite: async (id, updates, fingerprint, _title, attempt) => {
+      if (fingerprint === undefined) {
+        assert.equal(Object.keys(updates).some((key) => ['lyrics', 'koreanTitle', 'englishTitle', 'appliedKeywords', 'lyricGenerationHistoryV1'].includes(key)), false, 'ordinary path never carries lyric keys');
+        if (ordinary.fail) throw ordinary.fail;
+        ordinary.writes.push({ id, updates: structuredClone(updates) });
+        return;
+      }
+      calls.updateFavorite.push({ id, updates: structuredClone(updates), fingerprint, attempt });
+      return client.savePrivateMusicNoteFence(user, id, fingerprint, updates, attempt, server.transport);
+    },
+  });
+  return { exports, toasts, calls, label: tabLabel };
+};
+
+const lyricPatch = { lyrics: { korean: 'new lyric' }, koreanTitle: '새 제목' };
+
+test('fence ON: private lyric save carries the persisted operation, epoch and fingerprint and settles once', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const song = { id: 'song', updatedAtMs: 100 };
+  const tab = createFenceTab({ drafts, server, song });
+  await tab.exports.queueFavoriteDetailPatch('song', lyricPatch, 'fp-1');
+  const stored = await drafts.readMusicNoteDetailDraft('owner', 'song');
+  assert.equal(stored.lyricExpectedFingerprint, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  const save = server.requests.filter((request) => request.action === 'save');
+  assert.equal(save.length, 1);
+  assert.deepEqual(Object.keys(save[0]).sort(), ['action', 'expectedEpoch', 'expectedFingerprint', 'operationId', 'patch', 'sourceId']);
+  assert.equal(save[0].expectedEpoch, 5);
+  assert.equal(save[0].expectedFingerprint, 'fp-1');
+  assert.equal(tab.calls.updateFavorite[0].attempt.operationId, save[0].operationId);
+  assert.equal(await drafts.readMusicNoteDetailDraft('owner', 'song'), null, 'exact ACK clears the local draft');
+  await tab.exports.flushAllMusicNoteLocalChangesForPageExit();
+  assert.equal(server.requests.filter((request) => request.action === 'save').length, 1, 'no second save after ACK');
+});
+
+test('fence ON: a song that turned public never reaches the server and keeps its local draft', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  let state = { status: 'private', registered: false };
+  const tab = createFenceTab({ drafts, server, song: { id: 'song', updatedAtMs: 100 }, status: () => state });
+  await tab.exports.queueFavoriteDetailPatch('song', lyricPatch, 'fp-1');
+  state = { status: 'public', registered: true };
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  await assert.rejects(tab.exports.flushAllMusicNoteLocalChangesForPageExit(), /still pending/, 'retained draft is reported, not sent');
+  assert.equal(server.requests.length, 0, 'public state stops before eligibility, receipt and save');
+  const kept = await drafts.readMusicNoteDetailDraft('owner', 'song');
+  assert.equal(kept.updates.lyrics.korean, 'new lyric');
+  assert.equal(kept.storageConflict, undefined, 'unsent draft stays a normal retryable draft');
+});
+
+test('fence ON: publication that wins the race is a definite rejection and is not repeated', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const tab = createFenceTab({ drafts, server, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', lyricPatch, 'fp-1');
+  server.visibility = 'public';
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  assert.equal(server.requests.filter((request) => request.action === 'save').length, 1);
+  assert.equal(server.commits.length, 0);
+  const restored = await drafts.readMusicNoteDetailDraft('owner', 'song');
+  assert.equal(restored.updates.lyrics.korean, 'new lyric', 'rejected attempt restores its exact draft');
+  assert.equal(restored.storageConflict, undefined);
+});
+
+test('fence ON: an epoch/fingerprint conflict restores the draft, shows the Korean conflict notice, and stops auto retry', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer({ fingerprint: 'changed-on-another-device' });
+  const tab = createFenceTab({ drafts, server, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', lyricPatch, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  await tab.exports.flushAllMusicNoteLocalChangesForPageExit().catch(() => {});
+  assert.equal(server.requests.filter((request) => request.action === 'save').length, 1, 'no automatic resend after a conflict');
+  assert.ok(tab.toasts.some((message) => message.includes('다른 기기의 가사와 임시 저장본이 겹칩니다')), tab.toasts.join('|'));
+  assert.equal((await drafts.readMusicNoteDetailDraft('owner', 'song')).updates.lyrics.korean, 'new lyric');
+});
+
+test('fence ON: a lost ACK keeps the sending receipt, is never resent, and creates no second commit', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer({ loseAck: true });
+  const tab = createFenceTab({ drafts, server, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', lyricPatch, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  await tab.exports.flushAllMusicNoteLocalChangesForPageExit().catch(() => {});
+  assert.equal(server.requests.filter((request) => request.action === 'save').length, 1, 'unknown outcome is not replayed');
+  assert.equal(server.commits.length, 1);
+  const inspected = await drafts.inspectMusicNoteDetailDraft('owner', 'song');
+  assert.equal(inspected.settlement.state, 'sending');
+  assert.equal(inspected.settlement.fenceAttempt.operationId, inspected.settlement.attemptId, 'persisted operationId is kept until exact ACK');
+  assert.equal(inspected.draft.storageConflict, true);
+});
+
+test('fence ON: two tabs on one song send one operation (exclusive UID/song lock + durable receipt)', async () => {
+  let tail = Promise.resolve();
+  const locks = { request: (_key, _options, work) => { const run = tail.then(work); tail = run.catch(() => {}); return run; } };
+  const records = new Map();
+  const drafts = createDraftStorage({ locks, records });
+  const server = createFenceServer();
+  const song = { id: 'song', updatedAtMs: 100 };
+  const tabA = createFenceTab({ drafts, server, song, tabLabel: 'A' });
+  await tabA.exports.queueFavoriteDetailPatch('song', lyricPatch, 'fp-1');
+  // Tab B loads the same stored draft into its own memory after a reload.
+  const tabB = createFenceTab({ drafts, server, song, tabLabel: 'B' });
+  await tabB.exports.queueFavoriteDetailPatch('song', lyricPatch, 'fp-1');
+  await Promise.all([
+    tabA.exports.flushFavoriteDetailPendingPatch('manual', 'song'),
+    tabB.exports.flushFavoriteDetailPendingPatch('manual', 'song'),
+  ]);
+  assert.equal(server.commits.length, 1, 'exactly one canonical commit');
+  assert.equal(server.requests.filter((request) => request.action === 'save').length, 1);
+  assert.equal(new Set(server.commits.map((commit) => commit.operationId)).size, 1);
+});
+
+const mixedPatch = { ...lyricPatch, noteMemo: '메모 수정', prompt: '프롬프트 수정' };
+const lyricKeys = ['lyrics', 'koreanTitle'];
+
+test('split save: lyric + memo/prompt edited together are saved by two independent paths and nothing is lost', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const ordinary = { writes: [], fail: null };
+  const tab = createFenceTab({ drafts, server, ordinary, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', mixedPatch, 'fp-1');
+  assert.equal((await drafts.readMusicNoteDetailDraft('owner', 'song')).updates.noteMemo, '메모 수정', 'mixed edits are admitted, not refused');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  assert.deepEqual(ordinary.writes, [{ id: 'song', updates: { noteMemo: '메모 수정', prompt: '프롬프트 수정' } }]);
+  assert.equal(server.commits.length, 1);
+  assert.deepEqual(Object.keys(server.commits[0].patch).sort(), lyricKeys.sort(), 'fence carries lyric keys only');
+  assert.equal(await drafts.readMusicNoteDetailDraft('owner', 'song'), null);
+  await tab.exports.flushAllMusicNoteLocalChangesForPageExit();
+  assert.equal(ordinary.writes.length, 1);
+  assert.equal(server.commits.length, 1, 'no duplicate after both ACKs');
+});
+
+test('split save: a rejected ordinary write restores the WHOLE draft (lyric included) and sends nothing to the fence', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const ordinary = { writes: [], fail: Object.assign(Error('permission-denied'), { musicNoteCanonicalWriteRejected: true }) };
+  const tab = createFenceTab({ drafts, server, ordinary, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', mixedPatch, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  assert.equal(server.requests.length, 0);
+  const kept = await drafts.readMusicNoteDetailDraft('owner', 'song');
+  assert.equal(kept.updates.lyrics.korean, 'new lyric');
+  assert.equal(kept.updates.noteMemo, '메모 수정');
+  // The user can still keep editing and a later flush succeeds for both parts.
+  ordinary.fail = null;
+  await tab.exports.queueFavoriteDetailPatch('song', { noteMemo: '메모 재수정' });
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  assert.equal(ordinary.writes.at(-1).updates.noteMemo, '메모 재수정');
+  assert.equal(server.commits.length, 1);
+});
+
+test('split save: a fence rejection after the ordinary ACK keeps the lyric draft and never repeats the memo write', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer({ fingerprint: 'changed-on-another-device' });
+  const ordinary = { writes: [], fail: null };
+  const tab = createFenceTab({ drafts, server, ordinary, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', mixedPatch, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  await tab.exports.flushAllMusicNoteLocalChangesForPageExit().catch(() => {});
+  assert.equal(ordinary.writes.length, 1, 'ordinary part ACKed once and not repeated');
+  const kept = await drafts.readMusicNoteDetailDraft('owner', 'song');
+  assert.equal(kept.updates.lyrics.korean, 'new lyric', 'lyric draft preserved');
+  assert.equal(Object.hasOwn(kept.updates, 'noteMemo'), false, 'ACKed memo is not carried again');
+});
+
+test('split save: a lost fence ACK after the ordinary ACK is not resent and the memo is not rewritten', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer({ loseAck: true });
+  const ordinary = { writes: [], fail: null };
+  const tab = createFenceTab({ drafts, server, ordinary, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', mixedPatch, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  await tab.exports.flushAllMusicNoteLocalChangesForPageExit().catch(() => {});
+  assert.equal(ordinary.writes.length, 1);
+  assert.equal(server.commits.length, 1);
+  assert.equal(server.requests.filter((request) => request.action === 'save').length, 1);
+});
+
+test('split save: a lost ordinary ACK keeps the whole draft in the receipt and restores the lyric part on observed effect', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const ordinary = { writes: [], fail: Object.assign(Error('network'), {}) };
+  const tab = createFenceTab({ drafts, server, ordinary, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', mixedPatch, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  await tab.exports.flushAllMusicNoteLocalChangesForPageExit().catch(() => {});
+  assert.equal(server.requests.length, 0, 'ambiguous ordinary outcome stops everything; no lyric send');
+  const inspected = await drafts.inspectMusicNoteDetailDraft('owner', 'song');
+  assert.equal(inspected.settlement.state, 'sending');
+  assert.equal(inspected.settlement.snapshot.updates.lyrics.korean, 'new lyric', 'whole draft retained');
+  assert.equal(inspected.settlement.residual.updates.lyrics.korean, 'new lyric');
+  // Recovery observed the memo on the canonical doc: ACK restores the lyric draft atomically.
+  assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement('owner', 'song', inspected.settlement.attemptId, 'observed'), 'stored');
+  assert.equal(await drafts.cleanupMusicNoteDraftSettlement('owner', 'song', inspected.settlement.attemptId), 'cleared');
+  const restored = await drafts.readMusicNoteDetailDraft('owner', 'song');
+  assert.deepEqual(Object.keys(restored.updates).sort(), lyricKeys.sort());
+  assert.equal(restored.lyricExpectedFingerprint, 'fp-1');
+  assert.equal(restored.storageConflict, undefined);
+});
+
+test('split save: a guarded draft whose lyric keys were pruned away is saved on the ordinary path only', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const ordinary = { writes: [], fail: null };
+  const tab = createFenceTab({ drafts, server, ordinary, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.queueFavoriteDetailPatch('song', { noteMemo: '메모만' }, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  assert.equal(server.requests.length, 0, 'no fence call, no epoch read');
+  assert.equal(ordinary.writes.length, 1);
+  assert.equal(await drafts.readMusicNoteDetailDraft('owner', 'song'), null);
+});
+
+test('split save: a pre-existing mixed draft written while the flag was OFF is split after activation', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const ordinary = { writes: [], fail: null };
+  assert.equal(await drafts.writeMusicNoteDetailDraft('owner', 'song', 100, mixedPatch, 'fp-1'), 'stored');
+  const tab = createFenceTab({ drafts, server, ordinary, song: { id: 'song', updatedAtMs: 100 } });
+  await tab.exports.flushAllMusicNoteLocalChangesForPageExit();
+  assert.equal(ordinary.writes.length, 1);
+  assert.equal(server.commits.length, 1);
+  assert.equal(await drafts.readMusicNoteDetailDraft('owner', 'song'), null);
+});
+
+test('split save: public transition after the ordinary ACK keeps only the lyric draft and sends nothing', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const ordinary = { writes: [], fail: null };
+  let state = { status: 'private', registered: false };
+  const tab = createFenceTab({ drafts, server, ordinary, song: { id: 'song', updatedAtMs: 100 }, status: () => state });
+  await tab.exports.queueFavoriteDetailPatch('song', mixedPatch, 'fp-1');
+  // First private read happens at the lyric phase, after the ordinary ACK.
+  const original = ordinary.writes.push.bind(ordinary.writes);
+  ordinary.writes.push = (...args) => { state = { status: 'public', registered: true }; return original(...args); };
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  assert.equal(ordinary.writes.length, 1);
+  assert.equal(server.requests.length, 0);
+  const kept = await drafts.readMusicNoteDetailDraft('owner', 'song');
+  assert.equal(kept.updates.lyrics.korean, 'new lyric');
+  assert.equal(Object.hasOwn(kept.updates, 'noteMemo'), false);
+});
+
+test('wiring: App uses the fence only behind the OFF flag, never falls back to Firestore, and classifies definite rejections', () => {
+  const app = source('src/App.tsx');
+  const candidate = source('src/services/musicNoteFenceCandidate.ts');
+  assert.match(candidate, /export const MUSIC_NOTE_FENCE_ENABLED: boolean = false;/);
+  assert.deepEqual(candidate.match(/https?:\/\/[^'"]+/g), ['https://asia-northeast3-soridraw-app-866a5.cloudfunctions.net/saveMusicNotePrivateLyricP0'], 'only the pinned candidate endpoint is permitted');
+  assert.match(candidate, /if \(!options.enabled\) return unavailable;\s*return createMusicNoteFenceHttpTransport\(/, 'disabled transport must return before constructing HTTP transport');
+  assert.doesNotMatch(app + source('src/pages/FavoritesPage.tsx'), /createMusicNoteFenceHttpTransport/, 'transport is not constructed by app code');
+  const fenceBranch = app.slice(app.indexOf('const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED'));
+  const branch = fenceBranch.slice(0, fenceBranch.indexOf(': lyricExpectedFingerprint !== undefined'));
+  assert.match(branch, /savePrivateMusicNoteFence\(user,id,lyricExpectedFingerprint,updates,fenceAttempt,createMusicNoteFenceApplicationTransport\(/);
+  assert.doesNotMatch(branch, /updateDoc|runTransaction|setDoc/, 'no direct Firestore fallback inside the fence branch');
+  assert.match(app, /isMusicNoteFenceDefiniteRejection\(error\)\|\|\['permission-denied'/);
+});
+
+test('reopen after a lost ordinary ACK of a split draft applies the observed effect and restores the lyric draft without an error', async () => {
+  const drafts = createDraftStorage();
+  const server = createFenceServer();
+  const ordinary = { writes: [], fail: Object.assign(Error('network'), {}) };
+  const song = { id: 'song', uid: 'owner', updatedAtMs: 100, lyrics: { korean: 'old lyric' }, noteMemo: '' };
+  const tab = createFenceTab({ drafts, server, ordinary, song });
+  await tab.exports.queueFavoriteDetailPatch('song', mixedPatch, 'fp-1');
+  await tab.exports.flushFavoriteDetailPendingPatch('manual', 'song');
+  assert.equal((await drafts.inspectMusicNoteDetailDraft('owner', 'song')).settlement.state, 'sending');
+
+  // The memo write actually reached the server; the response was lost. Reopen the song.
+  const canonical = { ...song, noteMemo: '메모 수정', prompt: '프롬프트 수정', updatedAtMs: 200 };
+  const user = { uid: 'owner' };
+  const noop = () => {};
+  const emptyRef = () => ({ current: null });
+  const toasts = [];
+  const selected = [];
+  const pending = new drafts.MusicNoteSongWorkIndex();
+  const exports = {};
+  const page = source('src/pages/FavoritesPage.tsx');
+  const names = ['draftConflictKey', 'markDetailDraftStorageConflict', 'requireDraftRefreshAfterMissing', 'openFavoriteDetail'];
+  const functions = names.map((name) => extractFunction(page, name)).join('\n');
+  runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
+    ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, warn: noop, error: noop },
+    db: {}, doc: (_db, _collection, id) => ({ id }),
+    getDocFromServer: async () => ({ metadata: { fromCache: false, hasPendingWrites: false }, exists: () => true, data: () => structuredClone(canonical) }),
+    musicNoteLyricFingerprint: () => 'fp-1',
+    favoriteDetailOpenRequestRef: { current: 0 }, favoriteDetailServerBaselineRef: emptyRef(),
+    favoriteDetailPendingPatchRef: { current: pending },
+    favoriteDetailDraftPersistInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    favoriteDetailFlushInFlightRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    detailDraftStorageConflictsRef: { current: new Set() }, detailDraftRefreshNeededRef: { current: new Set() },
+    detailDraftVerifiedSettlementRef: { current: new drafts.MusicNoteSongWorkIndex() },
+    noteLyricEditorRef: emptyRef(), noteLyricRemotePendingRef: emptyRef(), noteLyricConflictRef: emptyRef(),
+    showFavoriteToast: (message) => toasts.push(message), setNoteLyricPicker: noop,
+    refreshExploreMusicNotePublicationContent428AfterSettlement: async (_u, _i, _a, needed) => assert.equal(needed, false),
+    popupOpenedSongIdRef: emptyRef(), activeFavoriteEditorSongIdRef: emptyRef(), favoriteEditorReadySongIdRef: emptyRef(),
+    isMusicNoteSharedView: false, isSharedMusicNoteItem: () => false, isMusicNoteCardStateDirty: () => false,
+    hydrateCatalogFavorite: async (value) => value,
+    getFavoriteDocumentId: (value) => value?.id ?? '', getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs,
+    mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
+    normalizeFavoritePromptForDisplay: String, normalizeFavoriteLyricsForDisplay: String,
+    setSelectedSong: (value) => selected.push(value), setIsFavoriteDetailOpening: noop, setFavoriteDetailSaveStatus: noop,
+    rememberMusicNoteMediaPreview: noop, syncFavoriteSunoCardMedia: noop, patchMusicNoteDetailCache: noop, closeSelectedSong: noop,
+    favoritesStore: { getFavorites: () => [song] },
+  });
+  await exports.openFavoriteDetail(song);
+  assert.deepEqual(toasts.filter((message) => message.includes('저장 결과를 확인하지 못했습니다')), [], toasts.join('|'));
+  const restored = pending.get('owner', 'song');
+  assert.ok(restored, 'lyric remainder becomes the active pending patch');
+  assert.equal(restored.updates.lyrics.korean, 'new lyric');
+  assert.equal(Object.hasOwn(restored.updates, 'noteMemo'), false, 'ACKed memo is not carried again');
+  assert.equal(restored.lyricExpectedFingerprint, 'fp-1');
+  const stored = await drafts.inspectMusicNoteDetailDraft('owner', 'song');
+  assert.equal(stored.settlement, undefined, 'receipt cleaned up');
+  assert.equal(stored.draft.updates.lyrics.korean, 'new lyric');
+  assert.equal(stored.draft.storageConflict, undefined);
+  assert.equal(selected.at(-1).noteMemo, '메모 수정', 'screen shows the fresh canonical memo plus the pending lyric');
+  assert.equal(selected.at(-1).lyrics.korean, 'new lyric');
 });

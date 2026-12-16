@@ -1,5 +1,5 @@
 // Firebase HTTP boundary for the existing canonical lyric transaction.
-// No deployment export or runtime admission until writer authority is established.
+// `enabled` is the deploy-time kill switch; `admission` is the server-side privacy check.
 import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { createMusicNotePrivateLyricSaveP0 } from './musicNotePrivateLyricSaveP0';

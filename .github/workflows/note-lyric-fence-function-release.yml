@@ -1,0 +1,250 @@
+name: Music Note lyric fence function release (exact, manual)
+
+# Manual only. Deploys exactly one Firebase Function:
+#   saveMusicNotePrivateLyricP0 (project soridraw-app-866a5, region asia-northeast3)
+# Same pattern as firebase-functions-test-host-cors-rollout.yml / -canary-v2.yml:
+#   describe before -> firebase deploy --only functions:<fn> -> describe after.
+# Runs only from main, only after a separate director approval for that run.
+# No Hosting, Rules, Worker, D1/R2, secret or other Function change. No credential
+# value is printed. Credential: the existing repository secret
+# FIREBASE_SERVICE_ACCOUNT_SORIDRAW (same as the existing Functions workflows).
+#   mode=deploy            -> the reviewed source as-is (enabled: true)
+#   mode=rollback-disabled -> the same reviewed source with only `enabled: true` -> `enabled: false`
+#                             (every POST answers 503 FENCE_UNAVAILABLE before auth/Firestore).
+#                             Roll Hosting back to the OFF client first.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'deploy | rollback-disabled'
+        required: true
+        default: deploy
+        type: choice
+        options: [deploy, rollback-disabled]
+      source_sha:
+        description: 'Exact 40-char main commit to build from (fence sources must equal the reviewed head)'
+        required: true
+        type: string
+      confirm_function:
+        description: 'Type saveMusicNotePrivateLyricP0 to confirm'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: note-lyric-fence-function-release
+  cancel-in-progress: false
+
+env:
+  PROJECT: soridraw-app-866a5
+  REGION: asia-northeast3
+  FUNCTION_NAME: saveMusicNotePrivateLyricP0
+  # Reviewed server head (#1947). Fence sources at source_sha must be byte-identical to it.
+  REVIEWED_SHA: a89acdb940da381953697438a5be9d3b986d3b8e
+  FIREBASE_TOOLS: firebase-tools@15.15.0
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate inputs
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CONFIRM: ${{ inputs.confirm_function }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRM" = "$FUNCTION_NAME" || { echo 'confirm_function mismatch'; exit 1; }
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'source_sha must be a 40-char lowercase sha'; exit 1; }
+          [[ "$MODE" == deploy || "$MODE" == rollback-disabled ]] || { echo 'unknown mode'; exit 1; }
+
+      - name: Checkout exact source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify exact SHA, main ancestry, reviewed fence sources and mode patch
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA" || { echo 'checked-out HEAD differs from source_sha'; exit 1; }
+          test -z "$(git status --porcelain)" || { echo 'checkout is not clean'; exit 1; }
+          git fetch --no-tags origin main "$REVIEWED_SHA"
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main || { echo 'source_sha is not on main'; exit 1; }
+          # Content equality (not ancestry) so a squash merge of the reviewed PR still qualifies.
+          fence=(
+            functions/src/musicNotePrivateLyricAdmissionP0.ts
+            functions/src/musicNotePrivateLyricHttpP0.ts
+            functions/src/musicNotePrivateLyricSaveP0.ts
+            functions/src/musicNoteCanonicalHistoryP0.ts
+            functions/src/musicNoteCanonicalSearchP0.ts
+            functions/src/musicNoteResolvedGenreP0.ts
+            functions/src/musicNoteGenreMetadataP0.ts
+            functions/scripts/prepare-music-note-genre-p0.cjs
+          )
+          git diff --exit-code "$REVIEWED_SHA" "$SOURCE_SHA" -- "${fence[@]}"
+          # The export block must equal the reviewed one; rollback-disabled flips only the enabled line.
+          node - <<'JS'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const file = 'functions/src/index.ts';
+          const re = /export const saveMusicNotePrivateLyricP0 = createMusicNotePrivateLyricHttpP0\(\{[\s\S]*?\n\}\);/g;
+          const fail = (m) => { console.error(m); process.exit(1); };
+          const block = (src, where) => {
+            const all = src.match(re) || [];
+            if (all.length !== 1) fail(`expected exactly one export block at ${where}, found ${all.length}`);
+            return all[0];
+          };
+          const show = (ref) => execFileSync('git', ['show', `${ref}:${file}`], { encoding: 'utf8' });
+          const reviewed = block(show(process.env.REVIEWED_SHA), 'REVIEWED_SHA');
+          const source = block(show(process.env.SOURCE_SHA), 'source_sha');
+          if (reviewed !== source) fail('export block differs from the reviewed head');
+          const on = '\n  enabled: true,\n';
+          if (source.split(on).length !== 2) fail('reviewed export block must contain exactly one `enabled: true,` line');
+          let deployed = source;
+          if (process.env.MODE === 'rollback-disabled') {
+            deployed = source.replace(on, '\n  enabled: false,\n');
+            const work = fs.readFileSync(file, 'utf8');
+            if (work.split(source).length !== 2) fail('working tree export block not found exactly once');
+            fs.writeFileSync(file, work.replace(source, deployed));
+          }
+          console.log(`--- export block to deploy (${process.env.MODE}) ---\n${deployed}`);
+          JS
+          if [ "$MODE" = rollback-disabled ]; then
+            test "$(git status --porcelain)" = ' M functions/src/index.ts' || { git status --porcelain; echo 'unexpected working tree change'; exit 1; }
+            test "$(git diff --numstat)" = "$(printf '1\t1\tfunctions/src/index.ts')" || { echo 'patch must change exactly one line'; exit 1; }
+            changed="$(git diff -U0 -- functions/src/index.ts | grep -E '^[-+]' | grep -vE '^(---|\+\+\+) ')"
+            test "$changed" = "$(printf -- '-  enabled: true,\n+  enabled: false,')" || { echo "$changed"; echo 'unexpected patch'; exit 1; }
+            echo 'ROLLBACK_PATCH=enabled:true->enabled:false only'
+          else
+            test -z "$(git status --porcelain)" || { echo 'deploy mode must build the exact commit'; exit 1; }
+          fi
+          echo '--- functions/ changes since the reviewed head (other functions are NOT deployed) ---'
+          git diff --stat "$REVIEWED_SHA" "$SOURCE_SHA" -- functions/ || true
+
+      - name: Authenticate Google
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+
+      - name: Describe all Functions before
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          snap="$RUNNER_TEMP/fence-release"
+          mkdir -p "$snap"
+          gcloud functions list --project "$PROJECT" --format=json > "$snap/before-list.json"
+          if gcloud functions describe "$FUNCTION_NAME" --gen2 --region "$REGION" --project "$PROJECT" --format=json > "$snap/before-target.json" 2>/dev/null; then
+            target_before=yes
+          else
+            target_before=no
+            rm -f "$snap/before-target.json"
+          fi
+          node - "$snap/before-list.json" <<'JS'
+          const rows = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
+          console.log('functions before:', rows.length);
+          JS
+          echo "target present before: $target_before"
+          if [ "$MODE" = rollback-disabled ] && [ "$target_before" != yes ]; then
+            echo 'rollback-disabled requires the target Function to exist'; exit 1
+          fi
+
+      - name: Install, dry-run and deploy only saveMusicNotePrivateLyricP0
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix functions ci --no-audit --no-fund
+          npx --yes "$FIREBASE_TOOLS" deploy --dry-run --only "functions:$FUNCTION_NAME" --project "$PROJECT" --non-interactive
+          npx --yes "$FIREBASE_TOOLS" deploy --only "functions:$FUNCTION_NAME" --project "$PROJECT" --non-interactive
+
+      - name: Describe after and prove no other Function changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          snap="$RUNNER_TEMP/fence-release"
+          gcloud functions list --project "$PROJECT" --format=json > "$snap/after-list.json"
+          gcloud functions describe "$FUNCTION_NAME" --gen2 --region "$REGION" --project "$PROJECT" --format=json > "$snap/after-target.json"
+          node - "$snap" "$FUNCTION_NAME" <<'JS'
+          const fs = require('node:fs');
+          const [dir, fn] = process.argv.slice(2);
+          const read = (n) => JSON.parse(fs.readFileSync(`${dir}/${n}`, 'utf8'));
+          const fail = (m) => { console.error(m); process.exit(1); };
+          const isTarget = (name) => String(name || '').endsWith(`/functions/${fn}`);
+          const pick = (r) => JSON.stringify({
+            state: r.state, updateTime: r.updateTime, url: r.url,
+            revision: r.serviceConfig?.revision, source: r.buildConfig?.source,
+            runtime: r.buildConfig?.runtime, entryPoint: r.buildConfig?.entryPoint,
+          });
+          const index = (rows) => new Map(rows.map((r) => [r.name, r]));
+          const before = index(read('before-list.json'));
+          const after = index(read('after-list.json'));
+          const changed = [...new Set([...before.keys(), ...after.keys()])].filter((n) => !isTarget(n) &&
+            (!before.has(n) || !after.has(n) || pick(before.get(n)) !== pick(after.get(n))));
+          if (changed.length) fail('Other Functions changed: ' + changed.sort().join(', '));
+          console.log('NO_OTHER_FUNCTION_CHANGE=true (' + (after.size - 1) + ' other functions unchanged)');
+          const t = read('after-target.json');
+          if (t.state !== 'ACTIVE') fail('target state is ' + t.state);
+          if ((t.serviceConfig?.secretEnvironmentVariables || []).length) fail('target must not mount secrets');
+          if (fs.existsSync(`${dir}/before-target.json`)) {
+            const b = read('before-target.json');
+            if (b.serviceConfig?.revision === t.serviceConfig?.revision) fail('target revision did not change');
+          }
+          console.log('target:', JSON.stringify({
+            state: t.state, environment: t.environment, updateTime: t.updateTime,
+            revision: t.serviceConfig?.revision, runtime: t.buildConfig?.runtime,
+            minInstances: t.serviceConfig?.minInstanceCount, maxInstances: t.serviceConfig?.maxInstanceCount,
+            ingress: t.serviceConfig?.ingressSettings, secrets: 0,
+          }));
+          JS
+
+      - name: Read-only endpoint verification
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          url="https://$REGION-$PROJECT.cloudfunctions.net/$FUNCTION_NAME"
+          if [ "$MODE" = deploy ]; then want_post=401; want_code=FENCE_AUTH_REQUIRED; else want_post=503; want_code=FENCE_UNAVAILABLE; fi
+          ok=''
+          for attempt in $(seq 1 15); do
+            g="$(curl -sS -o /tmp/get -w '%{http_code}' -X GET "$url" || true)"
+            # Unauthenticated, empty JSON body: rejected before any Firestore read or admission call.
+            p="$(curl -sS -o /tmp/post -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "$url" || true)"
+            echo "attempt $attempt: GET=$g POST=$p"
+            if [ "$g" = 405 ] && grep -q FENCE_METHOD /tmp/get && [ "$p" = "$want_post" ] && grep -q "$want_code" /tmp/post; then ok=yes; break; fi
+            sleep 10
+          done
+          test "$ok" = yes || { echo "expected GET 405 FENCE_METHOD and POST $want_post $want_code"; exit 1; }
+          cors() {
+            curl -sS -o /dev/null -D /tmp/head -X OPTIONS -H "Origin: $1" -H 'Access-Control-Request-Method: POST' \
+              -H 'Access-Control-Request-Headers: authorization,content-type' "$url" || true
+            awk 'BEGIN{IGNORECASE=1} /^access-control-allow-origin:/ {gsub(/\r/,""); sub(/^[^:]*:[[:space:]]*/,""); print; exit}' /tmp/head
+          }
+          for origin in https://soridraw.com https://soridraw.web.app; do
+            test "$(cors "$origin")" = "$origin" || { echo "CORS must allow $origin"; exit 1; }
+          done
+          for origin in https://preview.soridraw.com https://soridraw-test.web.app https://soridraw-app-866a5.web.app \
+                        https://soridraw-app-866a5.firebaseapp.com http://localhost:5173 https://example.com; do
+            test -z "$(cors "$origin")" || { echo "CORS must not allow $origin"; exit 1; }
+          done
+          echo 'CORS_ALLOWED_ORIGINS=https://soridraw.com,https://soridraw.web.app only'
+          echo 'NO_HOSTING_DEPLOY=true'
+          echo 'NO_RULES_DEPLOY=true'
+          echo 'NO_WORKER_CHANGE=true'
+          echo 'NO_FIRESTORE_WRITE_BY_WORKFLOW=true'

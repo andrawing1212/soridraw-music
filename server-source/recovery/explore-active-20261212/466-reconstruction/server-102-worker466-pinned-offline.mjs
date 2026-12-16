@@ -28,14 +28,16 @@ const readPinnedRecipe = () => {
   const expression = recipe.slice(recipe.indexOf(begin), recipe.indexOf(end));
   requireCondition(expression.includes('changes.push(...['), 'RECIPE_SHAPE');
   const pairs = runInNewContext(`${expression}\nchanges;`, Object.create(null), { timeout: 1500 });
-  requireCondition(Array.isArray(pairs) && pairs.length >= 12 &&
+  requireCondition(Array.isArray(pairs) && pairs.length === 17 &&
     pairs.every(pair => Array.isArray(pair) && pair.length === 2 &&
       pair.every(s => typeof s === 'string' && s.length > 0)), 'RECIPE_PAIRS');
   // 102 also contained unrelated catalog genre/search fixes; those are not
   // authorized parts of the content-only 466 port and must not be imported.
   requireCondition(pairs[0][0].includes('catalogCursorPayload066') &&
     pairs[1][0].includes('artistTrackLists.flat()'), 'RECIPE_UNRELATED_FENCE');
-  return pairs.slice(2);
+  const contentPairs = pairs.slice(2);
+  requireCondition(contentPairs.length === 15, 'RECIPE_CONTENT_COUNT');
+  return contentPairs;
 };
 
 export const inspectPinnedContentRecipe102 = () => {
@@ -57,8 +59,8 @@ export function patchPinned466ContentOnly102(environment, bytes) {
   requireCondition(!original.includes('handleMusicNotePublicationContent511'), 'ALREADY_PRESENT');
   let candidate = original;
   const pairs = readPinnedRecipe();
-  for (const [before, after] of pairs) {
-    requireCondition(occurrences(candidate, before) === 1, 'ANCHOR');
+  for (const [offset, [before, after]] of pairs.entries()) {
+    requireCondition(occurrences(candidate, before) === 1, `ANCHOR_${offset + 2}`);
     candidate = candidate.replace(before, after);
   }
   requireCondition(candidate !== original, 'EMPTY_DELTA');
@@ -70,8 +72,9 @@ export function patchPinned466ContentOnly102(environment, bytes) {
   const output = Buffer.from(candidate, 'utf8');
   requireCondition(!output.equals(input), 'REVERSAL');
   let reversed = candidate;
-  for (const [before, after] of [...pairs].reverse()) {
-    requireCondition(occurrences(reversed, after) === 1, 'REVERSE_ANCHOR');
+  for (let offset = pairs.length - 1; offset >= 0; offset--) {
+    const [before, after] = pairs[offset];
+    requireCondition(occurrences(reversed, after) === 1, `REVERSE_ANCHOR_${offset + 2}`);
     reversed = reversed.replace(after, before);
   }
   requireCondition(reversed === original, 'REVERSAL');

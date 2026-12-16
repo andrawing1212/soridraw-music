@@ -28,12 +28,12 @@ const SMALL_REPAIR_CONTEXTS = new Set([
 ]);
 const SORIDRAW_887_LATENCY_FASTPATH = true;
 const SORIDRAW_888_SPLIT_LANGUAGE_MIX_ROUTE = true;
-const INITIAL_SONG_MODEL_CHAIN = [
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
+// Director-approved initial order; Hydrogen stays excluded until API/server compatibility is verified.
+export const INITIAL_SONG_MODEL_CHAIN = [
   'gemini-3.5-flash-lite',
-  'gemini-3.7-flash',
+  'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
 ] as const;
 const LANGUAGE_MIX_MODEL_CHAIN = [
   'gemini-3.7-flash',
@@ -379,11 +379,9 @@ function resolveLatencyModelChain(meta: any, requestParams: any): string[] {
   }
 
   if (isInitialSongGenerationContext(context) && requested.length > 1) {
-    // App142: the proxy owns the verified five-model production chain.
-    // Older callers may not know newly released stable models yet, so build the
-    // chain here while still honoring the existing per-model cooldown cache.
-    const initialFastChain = INITIAL_SONG_MODEL_CHAIN.filter((model) => !getGeminiModelCooldown(model));
-    return initialFastChain.length ? initialFastChain : [...INITIAL_SONG_MODEL_CHAIN];
+    // Never restore candidates already removed by the caller's cooldown or budget policy.
+    const approved = INITIAL_SONG_MODEL_CHAIN.filter((model) => requested.includes(model));
+    return approved.length ? approved : requested;
   }
 
   return requested;

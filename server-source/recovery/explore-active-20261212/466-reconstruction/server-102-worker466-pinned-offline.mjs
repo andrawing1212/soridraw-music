@@ -92,6 +92,49 @@ export function inspectPinned466ContentAnchors102(environment, bytes) {
 const sharedFeedMergeBefore102 = 'sharedFeedId069(item) === trackId ? { ...item, ...patch } : item';
 const sharedFeedMergeAfter102 = 'sharedFeedId069(item) === trackId ? (operation.contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch }) : item';
 
+// Mask strings/comments so braces are only interpreted as actual source code.
+// Unsupported template syntax is refused rather than guessed.
+function maskSharedFeedGuardCode102(source, start, end) {
+  const text = source.slice(start, end), masked = text.split('');
+  let mode = 'code', quote = '', escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], next = text[i + 1];
+    if (mode === 'line') {
+      if (ch === '\n') mode = 'code';
+      else masked[i] = ' ';
+      continue;
+    }
+    if (mode === 'block') {
+      if (ch === '*' && next === '/') {
+        masked[i] = masked[++i] = ' ';
+        mode = 'code';
+      } else if (ch !== '\n') masked[i] = ' ';
+      continue;
+    }
+    if (mode === 'quoted') {
+      if (ch !== '\n') masked[i] = ' ';
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) { mode = 'code'; quote = ''; }
+      continue;
+    }
+    if (ch === '/' && next === '/') { masked[i] = masked[++i] = ' '; mode = 'line'; continue; }
+    if (ch === '/' && next === '*') { masked[i] = masked[++i] = ' '; mode = 'block'; continue; }
+    if (ch === "'" || ch === '"') { masked[i] = ' '; quote = ch; mode = 'quoted'; continue; }
+    requireCondition(ch.charCodeAt(0) !== 96, 'INDEX2_COMPLEX_SYNTAX');
+  }
+  requireCondition(mode === 'code' || mode === 'line', 'INDEX2_UNCLOSED_LITERAL');
+  return masked.join('');
+}
+function requireSharedFeedOpenBlock102(code, open, end, reason) {
+  let depth = 0;
+  requireCondition(code[open] === '{' && open < end, reason);
+  for (let i = open; i < end; i++) {
+    if (code[i] === '{') depth++;
+    else if (code[i] === '}') depth--;
+    requireCondition(depth > 0, reason);
+  }
+}
 export function selectPinnedSharedFeedOptionsPair102(source, before, after) {
   requireCondition(typeof source === 'string' && typeof before === 'string' &&
     typeof after === 'string', 'INDEX2_TYPE');
@@ -105,17 +148,25 @@ export function selectPinnedSharedFeedOptionsPair102(source, before, after) {
   const start = source.indexOf('function sharedFeedNext069(');
   const position = source.indexOf(sharedFeedMergeBefore102);
   requireCondition(position > start && position - start < 12000, 'INDEX2_SCOPE');
-  const preceding = source.slice(start, position);
-  const optionsAt = preceding.lastIndexOf('operation.kind');
-  requireCondition(optionsAt >= 0 && preceding.length - optionsAt < 1200,
-    'INDEX2_OPTIONS_SCOPE');
-  const options = preceding.slice(optionsAt);
-  requireCondition(/operation\.kind\s*===\s*(['"])options\1/.test(options),
-    'INDEX2_OPTIONS_KIND');
-  requireCondition(/if\s*\(\s*!existing\s*\)\s*return\s+null\s*;/.test(options),
-    'INDEX2_NO_UPSERT');
-  requireCondition(/operation\.patch\s*&&\s*typeof\s+operation\.patch\s*===\s*(['"])object\1/.test(options),
-    'INDEX2_PATCH_SCOPE');
+  const masked = maskSharedFeedGuardCode102(source, start, position + sharedFeedMergeBefore102.length);
+  const relativePosition = position - start;
+  requireCondition(masked.slice(relativePosition, relativePosition + sharedFeedMergeBefore102.length) === sharedFeedMergeBefore102, 'INDEX2_MERGE_CODE');
+  const prefix = source.slice(start, position);
+  const functionHeader = /^function\s+sharedFeedNext069\s*\([^)]*\)\s*\{/.exec(masked);
+  requireCondition(!!functionHeader, 'INDEX2_FUNCTION_SCOPE');
+  const functionOpen = functionHeader[0].length - 1;
+  requireSharedFeedOpenBlock102(masked, functionOpen, relativePosition, 'INDEX2_FUNCTION_SCOPE');
+  const matches = [...prefix.matchAll(/if\s*\(\s*operation\.kind\s*===\s*(['"])options\1\s*\)\s*\{/g)]
+    .filter(match => masked.slice(match.index, match.index + 2) === 'if' && masked[match.index + match[0].length - 1] === '{');
+  requireCondition(matches.length === 1, 'INDEX2_OPTIONS_KIND');
+  const open = matches[0].index + matches[0][0].length - 1;
+  requireCondition(open > functionOpen && relativePosition - open < 1200, 'INDEX2_OPTIONS_SCOPE');
+  requireSharedFeedOpenBlock102(masked, open, relativePosition, 'INDEX2_OPTIONS_SCOPE');
+  const code = masked.slice(open + 1, relativePosition);
+  const original = prefix.slice(open + 1);
+  requireCondition(/if\s*\(\s*!existing\s*\)\s*return\s+null\s*;/.test(code), 'INDEX2_NO_UPSERT');
+  requireCondition(/operation\.patch\s*&&\s*typeof\s+operation\.patch\s*===/.test(code) &&
+    /operation\.patch\s*&&\s*typeof\s+operation\.patch\s*===\s*(['"])object\1/.test(original), 'INDEX2_PATCH_SCOPE');
   // The returned exact old/new expression is a subset of the pinned recipe,
   // not an inferred or generalized patch. Caller keeps full SHA and reversal.
   return [sharedFeedMergeBefore102, sharedFeedMergeAfter102];

@@ -53,9 +53,13 @@ test('service: the reused publish call sends exactly sourceType/sourceId + the t
 test('wiring: lyric public copy reuses the exact function of the existing public-settings title save', () => {
   assert.match(page, /publishExploreMusicNoteTitleAndOptions428\(user,sourceId,\{\.\.\.state,\.\.\.options,status:'public',registered:true\}\)/,
     'existing public-settings title save call is unchanged');
-  const fn = sliceBlock(page, '  const refreshExploreMusicNotePublicationContent428AfterSettlement=async(');
-  assert.match(fn, /publishExploreMusicNoteTitleAndOptions428\(user,sourceId,\{\.\.\.live,status:'public',registered:true\}\)/);
-  assert.equal((fn.match(/publishExploreMusicNoteTitleAndOptions428\(/g) || []).length, 1);
+  const once = sliceBlock(page, '  const publishMusicNoteLyricPublicCopyOnce=async(');
+  const settle = sliceBlock(page, '  const refreshExploreMusicNotePublicationContent428AfterSettlement=async(');
+  assert.match(once, /publishExploreMusicNoteTitleAndOptions428\(user,sourceId,\{\.\.\.live,status:'public',registered:true\}\)/);
+  assert.equal((once.match(/publishExploreMusicNoteTitleAndOptions428\(/g) || []).length, 1);
+  assert.equal((page.match(/publishExploreMusicNoteTitleAndOptions428\(/g) || []).length, 2, 'title save + lyric public copy only');
+  assert.doesNotMatch(settle, /publishExploreMusicNoteTitleAndOptions428\(/, 'settlement publishes only through the shared guarded helper');
+  const fn = once + settle;
   assert.doesNotMatch(fn, /setExploreTrackVisibility|setExploreTrackPublicationOptions|publishMusicNoteToExplore|refreshExploreMusicNotePublicationSource|music-note-publication-content/);
   assert.doesNotMatch(page, /refreshExploreMusicNotePublicationContent428\(/, 'the PREVIEW-only content route is not called in production code');
 });
@@ -63,7 +67,7 @@ test('wiring: lyric public copy reuses the exact function of the existing public
 const createHarness = ({
   live = { status: 'public', registered: true, trackId: 'music_note_owner_song', allowNextSongApply: false, allowFollowerSave: true, profilePinned: true },
   liveError = null, publishError = null, stage = undefined, inFlight = false, outbox = false, localState,
-  onRead = null, authUid = 'owner',
+  onRead = null, authUid = 'owner', pendingIds = [],
 } = {}) => {
   const log = [];
   const toasts = [];
@@ -72,10 +76,14 @@ const createHarness = ({
   const auth = { currentUser: { uid: authUid } };
   const stateBySong = localState === undefined ? {} : { song: localState };
   const blocked = sliceBlock(page, '  const musicNoteLyricPublicCopyBlockedLocally=', ';\n');
+  const once = sliceBlock(page, '  const publishMusicNoteLyricPublicCopyOnce=async(');
   const fn = sliceBlock(page, '  const refreshExploreMusicNotePublicationContent428AfterSettlement=async(');
   const exports = {};
-  runInNewContext(transpile(`${blocked}\n${fn}\nexports.run = refreshExploreMusicNotePublicationContent428AfterSettlement;`), {
+  const pending = new Set(pendingIds);
+  runInNewContext(transpile(`${blocked}\n${once}\n${fn}\nexports.run = refreshExploreMusicNotePublicationContent428AfterSettlement; exports.once = publishMusicNoteLyricPublicCopyOnce;`), {
     exports, Error, console: { warn: () => {} },
+    markMusicNoteLyricPublicCopyPending: (uid, id) => { log.push(['mark']); pending.add(uid + ':' + id); },
+    clearMusicNoteLyricPublicCopyPending: (uid, id) => { log.push(['clear']); pending.delete(uid + ':' + id); },
     user: { uid: 'owner' }, auth,
     explorePublicationMutationInFlightRef: { current: inFlightSet },
     explorePublicationStateBySongId: stateBySong,
@@ -100,7 +108,7 @@ const createHarness = ({
     setExplorePublicationStateBySongId: (update) => { Object.assign(stateBySong, update(stateBySong)); },
     showFavoriteToast: (message) => toasts.push(message),
   });
-  return { run: () => exports.run('owner', 'song', 'a1', true, 'stored'), log, toasts, published, stateBySong };
+  return { run: () => exports.run('owner', 'song', 'a1', true, 'stored'), once: () => exports.once('owner', 'song'), log, toasts, published, stateBySong, pending };
 };
 const kinds = (log) => log.map(([kind]) => kind);
 
@@ -110,7 +118,7 @@ test('public + published live track: one read, one publish with exactly the live
   assert.deepEqual(h.published, [{ uid: 'owner', id: 'song', state: {
     status: 'public', registered: true, trackId: 'music_note_owner_song', allowNextSongApply: false, allowFollowerSave: true, profilePinned: true,
   } }], 'sharing options are the ones just read; nothing else changes');
-  assert.deepEqual(kinds(h.log), ['outbox', 'read', 'outbox', 'begin', 'publish', 'confirm', 'ack']);
+  assert.deepEqual(kinds(h.log), ['outbox', 'read', 'outbox', 'begin', 'publish', 'clear', 'confirm', 'ack']);
   assert.deepEqual(h.toasts, []);
   assert.equal(h.stateBySong.song.status, 'public');
 });
@@ -136,7 +144,9 @@ for (const [name, options, expectRead] of [
     await h.run();
     assert.equal(h.published.length, 0, 'no POST');
     assert.equal(kinds(h.log).filter((kind) => kind === 'read').length, expectRead ? 1 : 0);
-    assert.ok(kinds(h.log).includes('confirm') && kinds(h.log).at(-1) === 'ack', 'lyric save settles; no retry obligation remains');
+    assert.ok(kinds(h.log).includes('confirm') && kinds(h.log).at(-1) === 'ack', 'lyric save settles; no retry loop in this settlement');
+    assert.ok(kinds(h.log).indexOf('mark') >= 0 && kinds(h.log).indexOf('mark') < kinds(h.log).indexOf('confirm'), 'stale public copy is remembered before the journal closes');
+    assert.ok(h.pending.has('owner:song'));
     assert.equal(h.toasts.length, 1);
     assert.match(h.toasts[0], /가사는 저장됐습니다\. 공개곡 반영은 대기 중/);
   });
@@ -147,7 +157,8 @@ test('publish failure or ambiguous outcome: no throw, no retry, lyric save stays
     const h = createHarness({ publishError: error });
     await assert.doesNotReject(h.run());
     assert.equal(h.published.length, 1, 'exactly one attempt');
-    assert.deepEqual(kinds(h.log).slice(-3), ['publish', 'confirm', 'ack']);
+    assert.deepEqual(kinds(h.log).slice(-4), ['publish', 'mark', 'confirm', 'ack']);
+    assert.ok(h.pending.has('owner:song'));
     assert.equal(h.toasts.length, 1);
   }
 });
@@ -166,4 +177,84 @@ test('owner change during the live read stops before any publish', async () => {
   const h = createHarness({ onRead: ({ auth }) => { auth.currentUser.uid = 'other'; } });
   await assert.rejects(h.run(), /music-note-draft-owner-changed/);
   assert.equal(h.published.length, 0);
+});
+
+test('a confirmed publish clears an earlier pending marker; a private track leaves it untouched', async () => {
+  const ok = createHarness({ pendingIds: ['owner:song'] });
+  await ok.run();
+  assert.equal(ok.pending.has('owner:song'), false);
+  const priv = createHarness({ pendingIds: ['owner:song'], live: { status: 'private', registered: false, trackId: 'music_note_owner_song', allowNextSongApply: true, allowFollowerSave: true, profilePinned: false } });
+  await priv.run();
+  assert.equal(priv.pending.has('owner:song'), true);
+  assert.equal(kinds(priv.log).includes('mark') || kinds(priv.log).includes('clear'), false);
+});
+
+// ---- follow-up path pinned: the next open of a marked song retries once ----
+const createRetry = ({ marked = true, readOnly = false, busy = false } = {}) => {
+  const effect = sliceBlock(page, '  const musicNoteLyricPublicCopyRetriedRef=', '},[user?.uid,musicNoteLyricPublicCopyRetryId,isSelectedSongReadOnly]);');
+  const retried = { current: new Set() };
+  const calls = [];
+  const cleared = [];
+  let outcomes = [];
+  const open = async () => {
+    runInNewContext(transpile(effect), {
+      useRef: () => retried, useEffect: (fn) => fn(), Set, String,
+      user: { uid: 'owner' }, selectedSong: { id: 'song' }, getFavoriteDocumentId: (song) => song?.id || '',
+      isSelectedSongReadOnly: readOnly,
+      hasMusicNoteLyricPublicCopyPending: () => marked,
+      favoriteDetailPendingPatchRef: { current: { get: () => busy ? {} : undefined } },
+      favoriteDetailFlushInFlightRef: { current: { get: () => undefined } },
+      favoriteDetailDraftPersistInFlightRef: { current: { get: () => undefined } },
+      publishMusicNoteLyricPublicCopyOnce: async (uid, id) => { calls.push([uid, id]); return outcomes.shift() ?? 'deferred'; },
+      clearMusicNoteLyricPublicCopyPending: (uid, id) => cleared.push([uid, id]),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  return { open, calls, cleared, setOutcomes: (list) => { outcomes = [...list]; } };
+};
+
+test('follow-up: a marked song retries the same guarded publish on its next open and clears on success', async () => {
+  const r = createRetry();
+  r.setOutcomes(['deferred', 'published']);
+  await r.open();
+  assert.deepEqual(r.calls, [['owner', 'song']]);
+  assert.deepEqual(r.cleared, [], 'still deferred: marker kept');
+  await r.open();
+  assert.equal(r.calls.length, 2, 'next open tries again (no loop inside one open)');
+  assert.deepEqual(r.cleared, [['owner', 'song']]);
+});
+
+test('follow-up: not-public spends one read per session; unmarked, read-only or settling songs spend nothing', async () => {
+  const notPublic = createRetry();
+  notPublic.setOutcomes(['not-public']);
+  await notPublic.open();
+  await notPublic.open();
+  assert.equal(notPublic.calls.length, 1);
+  for (const options of [{ marked: false }, { readOnly: true }, { busy: true }]) {
+    const r = createRetry(options);
+    await r.open();
+    assert.equal(r.calls.length, 0, JSON.stringify(options));
+  }
+});
+
+test('pending marker storage is per account and song, bounded, and tolerant of broken storage', () => {
+  const store = new Map();
+  const localStorage = { getItem: (k) => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const exports = {};
+  runInNewContext(transpile(source('src/lib/musicNoteLyricPublicCopyPending.ts')), { exports, localStorage, JSON, Array, Boolean });
+  exports.markMusicNoteLyricPublicCopyPending('owner', 'song');
+  assert.equal(exports.hasMusicNoteLyricPublicCopyPending('owner', 'song'), true);
+  assert.equal(exports.hasMusicNoteLyricPublicCopyPending('other', 'song'), false);
+  assert.equal(exports.hasMusicNoteLyricPublicCopyPending('owner', 'another'), false);
+  exports.clearMusicNoteLyricPublicCopyPending('owner', 'song');
+  assert.equal(exports.hasMusicNoteLyricPublicCopyPending('owner', 'song'), false);
+  assert.equal(store.size, 0);
+  for (let i = 0; i < 230; i++) exports.markMusicNoteLyricPublicCopyPending('owner', 's' + i);
+  assert.equal(JSON.parse([...store.values()][0]).length, 200);
+  assert.equal(exports.hasMusicNoteLyricPublicCopyPending('owner', 's229'), true);
+  const broken = {};
+  runInNewContext(transpile(source('src/lib/musicNoteLyricPublicCopyPending.ts')), { exports: broken, JSON, Array, Boolean,
+    localStorage: { getItem: () => { throw Error('denied'); }, setItem: () => { throw Error('denied'); }, removeItem: () => { throw Error('denied'); } } });
+  assert.doesNotThrow(() => broken.markMusicNoteLyricPublicCopyPending('owner', 'song'));
+  assert.equal(broken.hasMusicNoteLyricPublicCopyPending('owner', 'song'), false);
 });

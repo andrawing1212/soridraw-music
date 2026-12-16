@@ -54,7 +54,8 @@ for (const token of [
   assert(src.includes(token), `Adaptive repair routing token missing: ${token}`);
 }
 
-const adaptiveIndex = src.indexOf('const adaptiveRepair = resolveAdaptiveSmallRepair');
+assert(src.includes('const adaptiveRepair = manualFixedModel ? null : resolveAdaptiveSmallRepair('), 'Pinned manual model must bypass adaptive small repair');
+const adaptiveIndex = src.indexOf('const adaptiveRepair = manualFixedModel ? null : resolveAdaptiveSmallRepair(');
 const requestIndex = src.indexOf('const response = await fetch');
 assert(adaptiveIndex >= 0 && requestIndex > adaptiveIndex, 'Adaptive repair must resolve before Function request');
 

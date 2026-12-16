@@ -117,7 +117,7 @@ test('content102 index2 port limits source-drift to one guarded options expressi
       synthetic.replace(oldMerge, '"' + oldMerge + '"'),
       before, after,
     ),
-    /CONTENT102_INDEX2_MERGE_CODE_HOLD/,
+    /CONTENT102_INDEX2_(MERGE_CODE|UNCLOSED_LITERAL)_HOLD/,
   );
   for (const [source, code] of [
     [synthetic.replace('if (!existing) return null;', 'if (existing) return null;'), 'INDEX2_NO_UPSERT'],

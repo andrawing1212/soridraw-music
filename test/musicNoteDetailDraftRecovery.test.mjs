@@ -1200,6 +1200,11 @@ test('translated vocal and instrument cues are preserved without new AI',()=>{
   const expected='[Verse 1: soft breath, Male A]\n[Guitar: clean arpeggio]\n한 줄\n두 줄\n\n[Chorus: full voice]\n세 줄';
   assert.equal(api.preserveTranslatedLyricCues(src,'한 줄\n두 줄\n세 줄'),expected);
   assert.equal(api.preserveTranslatedLyricCues(src,expected),expected);
+  // Identical cue names are insufficient: their sung-line boundaries must match.
+  const shifted='[Verse 1: soft breath, Male A]\n[Guitar: clean arpeggio]\n한 줄\n[Chorus: full voice]\n두 줄\n세 줄';
+  assert.equal(api.preserveTranslatedLyricCues(src,shifted),expected);
+  assert.throws(()=>api.preserveTranslatedLyricCues(src,'[Verse 1: soft breath, Male A]\n[Guitar: clean arpeggio]\n한 줄\n[Chorus: full voice]\n세 줄'),/lyric-translation-cue-structure/);
+  assert.throws(()=>api.preserveTranslatedLyricCues(src,expected+'\n네 줄'),/lyric-translation-cue-structure/);
   assert.throws(()=>api.preserveTranslatedLyricCues(src,'한 줄\n두 줄'),/lyric-translation-cue-structure/);
   assert.equal(api.preserveTranslatedLyricCues('No cues','가사'),'가사');
 });

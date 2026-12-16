@@ -1,4 +1,4 @@
-import { readPrivateMusicNoteFenceEpoch, MUSIC_NOTE_FENCE_ENABLED, splitMusicNoteFencePatch } from '../services/musicNoteFenceCandidate';
+import { createMusicNoteFenceApplicationTransport, readPrivateMusicNoteFenceEpoch, MUSIC_NOTE_FENCE_ENABLED, splitMusicNoteFencePatch } from '../services/musicNoteFenceCandidate';
 import type { MusicNoteFenceAttempt } from '../lib/musicNoteGuardedDraft';
 import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
@@ -4901,7 +4901,7 @@ export default function FavoritesPage({
     if(!user||auth.currentUser?.uid!==uid||user.uid!==uid||!id)throw Error('music-note-private-owner-unverified');
     const state=await getExploreMusicNotePublicationStateForSettlement(user,id);
     if(state.status!=='private'||state.registered!==false)throw Error('music-note-private-state-unverified');
-    if(MUSIC_NOTE_FENCE_ENABLED)return readPrivateMusicNoteFenceEpoch(user,id);
+    if(MUSIC_NOTE_FENCE_ENABLED)return readPrivateMusicNoteFenceEpoch(user,id,createMusicNoteFenceApplicationTransport({enabled:MUSIC_NOTE_FENCE_ENABLED,currentUid:()=>auth.currentUser?.uid,fetchImpl:(url,init)=>fetch(url,init)}));
     return undefined;
   };
   const noteLanguageLabels:Record<string,{ko:string;api:string}> = {

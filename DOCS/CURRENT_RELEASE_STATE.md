@@ -1,3 +1,11 @@
+## CURRENT — APP439 Studio 가사 언어 추가 카드 헤더 정렬 Hosting 배포 완료 (2026-12-16 KST)
+
+- 정식앱 **439**: [#1972](https://github.com/andrawing1212/soridraw-music/pull/1972) exact `ac7f3d4fa6811773c2fd566331e8fd3e5ecf6deb` → main `6e64cf4637f66c3ac1f56c13b73e6b47d908f001`, App.tsx UI-only 1파일 +3/-1. 기존 '가사 언어 추가' 제목 보존, 기존 가사 카드 responsive action group과 같은 높이 규칙. 동일 blob 집중 회귀/TypeScript/Vite [#49817247010](https://github.com/andrawing1212/soridraw-music/actions/runs/49817247010) PASS.
+- Version [#1973](https://github.com/andrawing1212/soridraw-music/pull/1973) → `2588dbb8f1bf430b7d42620adb14aa11f26aec06`; Hosting-only [#1974](https://github.com/andrawing1212/soridraw-music/pull/1974) → `7981dae127acffe338ff3d5a3bad299d4d8347b8`. [Actions #49818591113](https://github.com/andrawing1212/soridraw-music/actions/runs/49818591113) build job153494488739 / deploy job153495371006 completed/SUCCESS, Firebase release complete 2026-12-16 23:23:49 KST, 양 정식 호스트 정적 파일 검증 SUCCESS. Artifact17008994116 ZIP SHA256 `6871f15c73d33967cc087ad680e12ba273e895384da51a3a76867592266480ce`, hosting.tgz SHA256 `289f0532888f4be079c3a13ca4fd24e35a5ad8316058e35f1b8469d2dd5c6a7e`. APP438 rollback `sites/soridraw/versions/3e1d67a22d2f58d9`, 미실행.
+- 디렉터 APP439 실제 확인: Music Note 여전히 한글만 선택, My Note 새로고침 이전 캐시 후 최신곡 표시 지연. #1971 다국어 선택/저장·초기 목록 보완 후보는 APP439에 미포함. [GPT APP 독립 HOLD #6373394364](https://github.com/andrawing1212/soridraw-music/pull/1971#pullrequestreview-6373394364) AI 오류 재호출 결함 수정 새 HEAD `cc589dc78ab48bc0b829d2a423a15587c8c593ac`, 집중 QA/독립 재검토 전 미병합·미배포. 실제 화면 헤더 높이, AI 생성·저장·재접속·PC/mobile 미확정. 서버/Functions/Rules/Worker/D1/R2/IAM·사용자 데이터 변경 0.
+
+---
+
 ## CURRENT — APP438 Music Note 외국어 단독곡 한글 추가 생성 카드 정식 Hosting 배포 완료 (2026-12-16 KST)
 
 - 정식앱 **438**: GPT LEAD [#1967](https://github.com/andrawing1212/soridraw-music/pull/1967) exact `e610ef0439b7155095c14a83cc3ae22821bd8589` → main `4e3d4baac52c5fc6db3fd936f2fb8e504b84d567`. Music Note 외국어 원곡의 빈 한국어 슬롯에서 기존 `LyricLanguageAddCard` 한글 추가 생성 UI 복원; 기존 guarded `generateNoteLyric('korean','ko')`만 호출하며 카드 렌더 자체에 AI/서버 쓰기 없음. 기존 한글→외국어 기능 및 비공개/읽기전용 보호 유지. GPT APP 비구현 [SOURCE COMMENT PASS #6372240536](https://github.com/andrawing1212/soridraw-music/pull/1967#pullrequestreview-6372240536); exact [QA #49810337948](https://github.com/andrawing1212/soridraw-music/actions/runs/49810337948) TypeScript lint·Vite build SUCCESS.

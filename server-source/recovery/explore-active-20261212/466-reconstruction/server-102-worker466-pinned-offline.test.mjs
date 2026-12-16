@@ -7,6 +7,7 @@ import {
   inspectPinnedContentRecipe102,
   inspectPinned466ContentAnchors102,
   patchPinned466ContentOnly102,
+  selectPinnedSharedFeedOptionsPair102,
 } from './server-102-worker466-pinned-offline.mjs';
 
 test('pinned PREVIEW patch102 is parsed without executing its filesystem writer', () => {
@@ -59,6 +60,52 @@ test('pinned 466 diagnostic refuses wrong input without reading or revealing pri
 // A positive test must run in the authorized private environment with the
 // exact 466 archived output and pinned PREVIEW 102 source; no public fixture.
 
+
+
+// The historical compiled core kept the options branch semantics but changed
+// quote style/comments/local identifier suffixes. Only the old merge expression
+// may be adapted. These are synthetic strings, never historical private bytes.
+test('content102 index2 port limits source-drift to one guarded options expression', () => {
+  const recipe = readFileSync(new URL('../../preview-971b666f078a/cloudflare/explore-worker/patches/102-music-note-content-only-511.mjs', import.meta.url), 'utf8');
+  const bytes = Buffer.from(recipe, 'utf8');
+  assert.equal(createHash('sha1').update(`blob ${bytes.length}\\0`).update(bytes).digest('hex'),
+    '23f915030102d8377cbba4c6ad7d59aebec780ba');
+  const expression = recipe.slice(recipe.indexOf('const changes=['), recipe.indexOf('\\nfor(const [a,b] of changes){'));
+  const pairs = runInNewContext(`${expression}\\nchanges;`, Object.create(null), { timeout: 1500 });
+  const [before, after] = pairs[2];
+  const oldMerge = 'sharedFeedId069(item) === trackId ? { ...item, ...patch } : item';
+  const newMerge = 'sharedFeedId069(item) === trackId ? (operation.contentOnly511 ? mergeMusicNotePublicContent511(item, patch) : { ...item, ...patch }) : item';
+  const synthetic = `function sharedFeedNext069(bundle, sort, operation) {
+  const data = bundle.payload.data;
+  const existing = data.items.find(item => sharedFeedId069(item) === trackId);
+  if (operation.kind === "options") {
+    if (!existing) return null;
+    const patch = operation.patch && typeof operation.patch === "object" ? operation.patch : {};
+    const items069 = data.items.map((item) => ${oldMerge});
+    if (JSON.stringify(items069) === JSON.stringify(data.items)) return null;
+    return { items069 };
+  }
+  return null;
+}`;
+  assert.equal(synthetic.includes(before), false);
+  const [selectedBefore, selectedAfter] = selectPinnedSharedFeedOptionsPair102(synthetic, before, after);
+  assert.equal(selectedBefore, oldMerge);
+  assert.equal(selectedAfter, newMerge);
+  assert.equal(synthetic.replace(selectedBefore, selectedAfter)
+    .replace(selectedAfter, selectedBefore), synthetic);
+  for (const [source, code] of [
+    [synthetic.replace('if (!existing) return null;', 'if (existing) return null;'), 'INDEX2_NO_UPSERT'],
+    [synthetic.replace('operation.kind === "options"', 'operation.kind === "publish"'), 'INDEX2_OPTIONS_KIND'],
+    [synthetic + '\\n' + oldMerge, 'INDEX2_MERGE'],
+    [synthetic.replace(oldMerge, newMerge), 'INDEX2_MERGE'],
+    [synthetic.replace('function sharedFeedNext069(', 'function other('), 'INDEX2_FUNCTION'],
+  ]) {
+    assert.throws(() => selectPinnedSharedFeedOptionsPair102(source, before, after),
+      new RegExp(`CONTENT102_${code}_HOLD`));
+  }
+  assert.throws(() => selectPinnedSharedFeedOptionsPair102(synthetic, before.slice(1), after),
+    /CONTENT102_INDEX2_RECIPE_DELTA_HOLD/);
+});
 
 // Contract tests use the exact SHA-pinned PREVIEW helper, but fake all D1/R2/auth.
 // These never exercise the private Worker466 core or live backend.

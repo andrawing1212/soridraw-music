@@ -1,0 +1,24 @@
+name: APP449 Gemini audit cross-tab safety isolated QA
+on:
+  push:
+    branches: [qa/app449-gemini-audit-cross-tab-offline-20261218]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/qa/app449-gemini-audit-cross-tab-offline-20261218'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - run: npm ci --no-audit --no-fund
+      - name: Gemini audit volatile and two-tab regression
+        run: node --test test/geminiAuditVolatileFallback.test.mjs
+      - run: npm run lint
+      - run: npm run build

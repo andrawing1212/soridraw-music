@@ -1136,7 +1136,7 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any): Promi
   const generationConfig: Record<string, any> = {
     // AI Studio currently emits Gemini 3.7 Flash with medium thinking by default.
     // Keep it explicit so the production proxy matches the model's current default profile.
-    thinking_level: "medium",
+    thinking_level: model === "gemini-4-hydrogen" ? "low" : "medium",
   };
   if (Number.isFinite(Number(config.maxOutputTokens)) && Number(config.maxOutputTokens) > 0) {
     generationConfig.max_output_tokens = Math.round(Number(config.maxOutputTokens));

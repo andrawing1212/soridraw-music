@@ -37909,6 +37909,7 @@ Translate the following Korean song title into English or generate a matching ca
 - Do not include any Korean characters.
 `.trim();
 
+  try {
     const response = await generateContentWithModelFallback(
       ai,
       {
@@ -37934,6 +37935,10 @@ Translate the following Korean song title into English or generate a matching ca
   }
 
   return "The Sound of Circling Back";
+  } catch (setupError) {
+    finishGeminiAuditSession(auditSessionId, 'failed', { error: setupError });
+    throw setupError;
+  }
 }
 
 

@@ -1,6 +1,6 @@
 import type { GeminiAuditSession } from './geminiAuditLog';
 
-export type GeminiAuditDisplayState = 'running' | 'success' | 'failed' | 'unconfirmed';
+export type GeminiAuditDisplayState = 'running' | 'success' | 'failed' | 'unconfirmed' | 'abandoned';
 
 // An audit session is local browser history, not server job authority. If it
 // has received no recorded activity for this long, do not show an endless
@@ -12,6 +12,7 @@ export function getGeminiAuditDisplayState(
   nowMs = Date.now(),
 ): GeminiAuditDisplayState {
   if (session.status === 'success' || session.status === 'failed') return session.status;
+  if (session.status === 'abandoned') return 'abandoned';
   if (session.endedAt) return 'unconfirmed';
 
   const started = Date.parse(session.startedAt);

@@ -1,4 +1,5 @@
-export type GeminiAuditSessionStatus = 'running' | 'success' | 'failed';
+export type GeminiAuditSessionStatus = 'running' | 'success' | 'failed' | 'abandoned';
+export type GeminiAuditEndReason = 'ui_timeout' | 'page_left';
 export type GeminiAuditCallStatus = 'success' | 'failed';
 export type GeminiAuditModelSkipReason = 'cooldown' | 'in_flight' | 'slow_success' | 'other';
 
@@ -40,6 +41,8 @@ export interface GeminiAuditSession {
   status: GeminiAuditSessionStatus;
   startedAt: string;
   endedAt?: string;
+  abandonedAt?: string;
+  endReason?: GeminiAuditEndReason;
   resultLabel?: string;
   errorMessage?: string;
   calls: GeminiAuditCall[];
@@ -231,6 +234,7 @@ export function getGeminiAuditSessions(): GeminiAuditSession[] {
 
 export function clearGeminiAuditSessions(): void {
   if (!isBrowser()) return;
+  ownedRunningSessions.clear();
   try {
     window.localStorage.removeItem(STORAGE_KEY);
     volatileSessions = null;
@@ -244,6 +248,31 @@ export function clearGeminiAuditSessions(): void {
   window.dispatchEvent(new CustomEvent(GEMINI_AUDIT_EVENT));
 }
 
+const ownedRunningSessions = new Set<string>();
+
+export function markGeminiAuditSessionAbandoned(sessionId: string | undefined, reason: GeminiAuditEndReason): void {
+  if (!sessionId || !ownedRunningSessions.has(sessionId)) return;
+  const sessions = readSessions();
+  const index = sessions.findIndex(session => session.id === sessionId);
+  if (index < 0 || sessions[index].status !== 'running') return;
+  sessions[index] = {...sessions[index], status: 'abandoned', endReason: reason, abandonedAt: new Date().toISOString()};
+  writeSessions(sessions);
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', () => {
+    const sessions = readSessions();
+    const abandonedAt = new Date().toISOString();
+    let changed = false;
+    const next = sessions.map(session => {
+      if (!ownedRunningSessions.has(session.id) || session.status !== 'running') return session;
+      changed = true;
+      return {...session, status: 'abandoned' as const, endReason: 'page_left' as const, abandonedAt};
+    });
+    if (changed) writeSessions(next);
+  });
+}
+
 export function startGeminiAuditSession(operation: string): string {
   const id = createId('gemini-session');
   const session: GeminiAuditSession = {
@@ -254,19 +283,21 @@ export function startGeminiAuditSession(operation: string): string {
     calls: [],
     modelSkips: [],
   };
+  ownedRunningSessions.add(id);
   writeSessions([session, ...readSessions()]);
   return id;
 }
 
 export function finishGeminiAuditSession(
   sessionId: string | undefined,
-  status: Exclude<GeminiAuditSessionStatus, 'running'>,
+  status: 'success' | 'failed',
   options?: { resultLabel?: string; error?: unknown },
 ): void {
   if (!sessionId) return;
+  ownedRunningSessions.delete(sessionId);
   const sessions = readSessions();
   const index = sessions.findIndex((session) => session.id === sessionId);
-  if (index < 0) return;
+  if (index < 0 || !['running', 'abandoned'].includes(sessions[index].status)) return;
   sessions[index] = {
     ...sessions[index],
     status,
@@ -367,6 +398,7 @@ export function mergeGeminiAuditSessionIntoParent(
   const childId = String(childSessionId || '').trim();
   const parentId = String(parentSessionId || '').trim();
   if (!childId || !parentId || childId === parentId) return;
+  ownedRunningSessions.delete(childId);
   const sessions = readSessions();
   const child = sessions.find((session) => session.id === childId);
   const parent = sessions.find((session) => session.id === parentId);
@@ -401,7 +433,7 @@ export function summarizeGeminiAuditSession(session: GeminiAuditSession): Gemini
     totalTokens: acc.totalTokens + call.usage.totalTokens,
   }), emptyUsage());
   const started = new Date(session.startedAt).getTime();
-  const ended = session.endedAt ? new Date(session.endedAt).getTime() : Date.now();
+  const ended = session.endedAt ? new Date(session.endedAt).getTime() : session.abandonedAt ? new Date(session.abandonedAt).getTime() : Date.now();
   return {
     ...totals,
     callCount: session.calls.length,

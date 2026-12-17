@@ -31,13 +31,15 @@ import { AppUserInfo, UserRole } from '../types';
 import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
 import SunoApiSettingsPanel from '../components/SunoApiSettingsPanel';
 import {
-  type GeminiFixedModel,
-  DEFAULT_GEMINI_FIXED_MODEL,
+  type GeminiSelection,
   isGeminiFixedModel,
-  readGeminiAutoModelFallback,
-  readGeminiFixedModel,
-  writeGeminiAutoModelFallback,
-  writeGeminiFixedModel,
+  readGeminiSelection,
+  readGeminiSelectionError,
+  stageGeminiSelection,
+  toggleGeminiSelectionModel,
+  flushGeminiSelection,
+  requestGeminiSelectionVerification,
+  GEMINI_SELECTION_EVENT,
 } from '../services/geminiModelPreferences';
 
 const GEMINI_MANUAL_MODEL_OPTIONS = [
@@ -251,10 +253,9 @@ export default function MyPage({ onLogout }: MyPageProps) {
  const [personalClicheDraft, setPersonalClicheDraft] = useState<PersonalClicheDraft>(EMPTY_PERSONAL_CLICHE_DRAFT);
  const [isSavingPersonalCliche, setIsSavingPersonalCliche] = useState(false);
  const [personalClicheMessage, setPersonalClicheMessage] = useState<string | null>(null);
- const [autoModelFallback, setAutoModelFallback] = useState(() => readGeminiAutoModelFallback(auth.currentUser?.uid));
- const [fixedGeminiModel, setFixedGeminiModel] = useState<GeminiFixedModel>(() => readGeminiFixedModel(auth.currentUser?.uid));
- const [isSavingAutoModelFallback, setIsSavingAutoModelFallback] = useState(false);
- const [autoModelFallbackMessage, setAutoModelFallbackMessage] = useState<string | null>(null);
+ const [geminiSelection, setGeminiSelection] = useState<GeminiSelection>(() => readGeminiSelection(auth.currentUser?.uid));
+ const [geminiSelectionError, setGeminiSelectionError] = useState<string | null>(null);
+ const {auto: autoModelFallback, models: fixedGeminiModels} = geminiSelection;
  const [menuHelpTipsEnabled, setMenuHelpTipsEnabled] = useState(() => readMenuHelpTipsEnabled());
  const [effectiveAvatarUrl, setEffectiveAvatarUrl] = useState(() => auth.currentUser?.photoURL || '');
 
@@ -314,16 +315,29 @@ export default function MyPage({ onLogout }: MyPageProps) {
  }, [user?.uid]);
 
  useEffect(() => {
- if (!user?.uid || !profile) return;
- const nextValue = profile.generationPreferences?.autoModelFallback !== false;
- setAutoModelFallback(nextValue);
- writeGeminiAutoModelFallback(nextValue, user.uid);
- const profileModel = profile.generationPreferences?.fixedModel;
- // A missing server value means the approved default, not a stale local choice.
- const nextModel = isGeminiFixedModel(profileModel) ? profileModel : DEFAULT_GEMINI_FIXED_MODEL;
- setFixedGeminiModel(nextModel);
- writeGeminiFixedModel(nextModel, user.uid);
- }, [profile, user?.uid]);
+ const uid = user?.uid;
+ if (!uid) { setGeminiSelection(readGeminiSelection(null)); setGeminiSelectionError(null); return; }
+ const sync = () => {
+   setGeminiSelection(readGeminiSelection(uid));
+   setGeminiSelectionError(readGeminiSelectionError(uid));
+ };
+ const onSelection = (event: Event) => {
+   if ((event as CustomEvent<{uid?: string}>).detail?.uid === uid) sync();
+ };
+ const flush = () => { void flushGeminiSelection(uid); };
+ const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+ sync();
+ window.addEventListener(GEMINI_SELECTION_EVENT, onSelection);
+ window.addEventListener('pagehide', flush);
+ document.addEventListener('visibilitychange', onVisibility);
+ requestGeminiSelectionVerification(uid);
+ return () => {
+   window.removeEventListener(GEMINI_SELECTION_EVENT, onSelection);
+   window.removeEventListener('pagehide', flush);
+   document.removeEventListener('visibilitychange', onVisibility);
+   flush();
+ };
+ }, [user?.uid]);
 
  useEffect(() => {
  const handleMenuHelpStorage = (event: StorageEvent) => {
@@ -459,55 +473,18 @@ export default function MyPage({ onLogout }: MyPageProps) {
  }
  }, [isSavingPersonalCliche, personalClicheDraft.hardBanText, personalClicheDraft.softBanText, user?.uid]);
 
- const handleToggleAutoModelFallback = useCallback(async () => {
- if (!user?.uid || isSavingAutoModelFallback) return;
- const previousValue = autoModelFallback;
- const nextValue = !previousValue;
- setAutoModelFallback(nextValue);
- setIsSavingAutoModelFallback(true);
- setAutoModelFallbackMessage(null);
- writeGeminiAutoModelFallback(nextValue, user.uid);
- try {
- await updateDoc(doc(db, 'users', user.uid), {
- 'generationPreferences.autoModelFallback': nextValue,
- updatedAt: Date.now(),
- });
- setAutoModelFallbackMessage(nextValue
- ? '한도 초과 시 대체 Gemini 모델로 자동 전환합니다.'
- : '기본 Gemini 모델만 사용합니다.');
- } catch (error) {
- console.error('Gemini auto model fallback preference update failed:', error);
- setAutoModelFallback(previousValue);
- writeGeminiAutoModelFallback(previousValue, user.uid);
- setAutoModelFallbackMessage('자동 전환 설정 저장에 실패했습니다.');
- } finally {
- setIsSavingAutoModelFallback(false);
- }
- }, [autoModelFallback, isSavingAutoModelFallback, user?.uid]);
+ const handleToggleAutoModelFallback = useCallback(() => {
+ if (!user?.uid) return;
+ const current = readGeminiSelection(user.uid);
+ stageGeminiSelection(user.uid, {...current, auto: !current.auto});
+ }, [user?.uid]);
 
- const handleSelectFixedGeminiModel = useCallback(async (value: string) => {
- if (!user?.uid || autoModelFallback || isSavingAutoModelFallback || !isGeminiFixedModel(value)) return;
- if (value === fixedGeminiModel) return; // Last selected model cannot be turned off.
- const previousModel = fixedGeminiModel;
- setFixedGeminiModel(value);
- setIsSavingAutoModelFallback(true);
- setAutoModelFallbackMessage(null);
- writeGeminiFixedModel(value, user.uid);
- try {
- await updateDoc(doc(db, 'users', user.uid), {
- 'generationPreferences.fixedModel': value,
- updatedAt: Date.now(),
- });
- setAutoModelFallbackMessage(`고정 모델이 ${value}로 저장되었습니다.`);
- } catch (error) {
- console.error('Gemini manual model preference update failed:', error);
- setFixedGeminiModel(previousModel);
- writeGeminiFixedModel(previousModel, user.uid);
- setAutoModelFallbackMessage('고정 모델 저장에 실패했습니다.');
- } finally {
- setIsSavingAutoModelFallback(false);
- }
- }, [user?.uid, autoModelFallback, isSavingAutoModelFallback, fixedGeminiModel]);
+ const handleSelectFixedGeminiModel = useCallback((value: string) => {
+ if (!user?.uid || !isGeminiFixedModel(value)) return;
+ const current = readGeminiSelection(user.uid);
+ if (current.auto) return;
+ stageGeminiSelection(user.uid, toggleGeminiSelectionModel(current, value));
+ }, [user?.uid]);
 
  const handleToggleMenuHelpTips = useCallback(() => {
  const nextValue = !menuHelpTipsEnabled;
@@ -516,8 +493,9 @@ export default function MyPage({ onLogout }: MyPageProps) {
  }, [menuHelpTipsEnabled]);
 
  const handleLogout = useCallback(async () => {
+ if (user?.uid) void flushGeminiSelection(user.uid);
  await onLogout();
- }, [onLogout]);
+ }, [onLogout, user?.uid]);
 
 
  if (!user) {
@@ -692,10 +670,9 @@ export default function MyPage({ onLogout }: MyPageProps) {
  <p className="mt-1 text-sm leading-relaxed text-white/56">
  곡 생성모델은 Gemini 모델을 기본으로하며 무료 API 한도에 따라 초과 또는 사용 불가 상태일 때만 대체 Gemini 모델로 전환됩니다. (모델을 고정해서 사용하셔도 되며, 모델별 한도는 개별 'Gemini API 비율 제한'을 확인하세요.)
  </p>
- <div className="mt-2 grid text-xs font-bold leading-4 text-zinc-400">
- <p aria-hidden="true" className="invisible col-start-1 row-start-1">고정 모델이 gemini-3.5-flash-lite로 저장되었습니다.</p>
- <p role="status" aria-live="polite" aria-atomic="true" className="col-start-1 row-start-1">{isSavingAutoModelFallback ? '설정 저장 중…' : autoModelFallbackMessage || ''}</p>
- </div>
+ {geminiSelectionError && (
+ <div role="alert" className="fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-xl bg-zinc-800 px-4 py-3 text-sm text-white shadow-xl">{geminiSelectionError}</div>
+ )}
  </div>
  <button
  type="button"
@@ -703,8 +680,7 @@ export default function MyPage({ onLogout }: MyPageProps) {
  aria-checked={autoModelFallback}
  aria-label="생성 모델 자동 전환"
  onClick={handleToggleAutoModelFallback}
- disabled={isSavingAutoModelFallback}
- className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors disabled:cursor-wait disabled:opacity-60 ${autoModelFallback ? 'bg-zinc-100' : 'bg-white/[0.10]'}`}
+ className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${autoModelFallback ? 'bg-zinc-100' : 'bg-white/[0.10]'}`}
  >
  <span
  className={`h-6 w-6 rounded-full shadow-sm transition-transform ${autoModelFallback ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
@@ -712,29 +688,33 @@ export default function MyPage({ onLogout }: MyPageProps) {
  </button>
  </div>
  {!autoModelFallback && (
- <div className="mt-5 border-t border-white/10 pt-5">
- <p className="mb-3 text-sm font-bold text-zinc-100">고정 Gemini 모델 선택 · 한 모델만 활성화</p>
+ <div className="mt-5">
+ <p className="mb-3 min-h-5 text-sm font-bold leading-5 text-zinc-100">Gemini 모델 선택{fixedGeminiModels.length > 0 && (
+ <span> : {fixedGeminiModels.map(model => GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model).join(' → ')}</span>
+ )}</p>
  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
- {GEMINI_MANUAL_MODEL_OPTIONS.map((option) => (
- <button
- key={option.id}
- type="button"
- role="switch"
- aria-checked={option.ready && fixedGeminiModel === option.id}
- aria-label={option.name}
- disabled={!option.ready || isSavingAutoModelFallback}
- onClick={() => { void handleSelectFixedGeminiModel(option.id); }}
- className={`flex items-center justify-between rounded-xl border px-3 py-3 text-left text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${option.ready && fixedGeminiModel === option.id ? 'border-amber-400 bg-amber-400/15 text-amber-300' : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'}`}
+ {GEMINI_MANUAL_MODEL_OPTIONS.map((option) => {
+ const selected = option.ready && isGeminiFixedModel(option.id) && fixedGeminiModels.includes(option.id);
+ return (
+ <button key={option.id} type="button" role="switch"
+ aria-checked={selected} aria-label={option.name}
+ aria-disabled={!option.ready || (selected && fixedGeminiModels.length === 1)}
+ disabled={!option.ready}
+ onClick={() => handleSelectFixedGeminiModel(option.id)}
+ className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed disabled:opacity-40"
  >
  <span>{option.name}</span>
- <span aria-hidden="true">{option.ready && fixedGeminiModel === option.id ? '●' : '○'}</span>
+ <span aria-hidden="true" className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${selected ? 'bg-zinc-100' : 'bg-white/[0.10]'}`}>
+ <span className={`h-6 w-6 rounded-full shadow-sm transition-transform ${selected ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`} />
+ </span>
  </button>
- ))}
+ );
+ })}
  </div>
  </div>
  )}
 
- <div className="mt-6 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+ <div className="mt-6 flex flex-col gap-5 border-t border-white/10 pt-5 sm:flex-row sm:items-center sm:justify-between">
  <div className="max-w-3xl">
  <h3 className="text-sm font-black text-zinc-100">메뉴 설명 팁</h3>
  <p className="mt-1 text-sm leading-relaxed text-white/56">

@@ -1226,7 +1226,7 @@ import {
 } from './lib/firestoreMeasured';
 import { auth, googleProvider, db, functions, httpsCallable, getFirebaseAppCheckToken, readRememberLoginPreference, writeRememberLoginPreference } from './firebase';
 import { startUserPresence } from './services/presenceService';
-import { writeGeminiAutoModelFallback, writeGeminiFixedModel } from './services/geminiModelPreferences';
+import { hydrateGeminiSelection, needsGeminiSelectionVerification, resetGeminiSelectionVerification, GEMINI_SELECTION_VERIFY_EVENT } from './services/geminiModelPreferences';
 import { buildEmailVerificationActionSettings } from './constants/emailVerification';
 import { sanitizeForFirestore } from './lib/utils';
 import { isMusicNoteItemRemoved } from './lib/musicNoteSavedState';
@@ -10269,6 +10269,8 @@ const toggleCycleVariantSelection = (
     let unsubMusicNoteBundle: (() => void) | null = null;
     let unsubUserDoc: (() => void) | null = null;
     let unsubUserControlRevision: (() => void) | null = null;
+    let detachGeminiProfileVerification: (() => void) | null = null;
+    let geminiProfileUid: string | null = null;
     let userProfileSafetyReverifyTimer: number | null = null;
     let favoritesRetryTimer: number | null = null;
     let favoritesRetryAttempt = 0;
@@ -10371,6 +10373,10 @@ const toggleCycleVariantSelection = (
         unsubUserControlRevision();
         unsubUserControlRevision = null;
       }
+      detachGeminiProfileVerification?.();
+      detachGeminiProfileVerification = null;
+      if (geminiProfileUid) resetGeminiSelectionVerification(geminiProfileUid);
+      geminiProfileUid = currentUser?.uid || null;
       if (userProfileSafetyReverifyTimer !== null) {
         window.clearTimeout(userProfileSafetyReverifyTimer);
         userProfileSafetyReverifyTimer = null;
@@ -10505,8 +10511,7 @@ const toggleCycleVariantSelection = (
               hardBanTerms: Array.isArray(data.lyricClicheGuard?.hardBanTerms) ? data.lyricClicheGuard.hardBanTerms : [],
               softBanTerms: Array.isArray(data.lyricClicheGuard?.softBanTerms) ? data.lyricClicheGuard.softBanTerms : [],
             });
-            writeGeminiAutoModelFallback(data.generationPreferences?.autoModelFallback !== false, currentUser.uid);
-            writeGeminiFixedModel(data.generationPreferences?.fixedModel, currentUser.uid);
+            hydrateGeminiSelection(currentUser.uid, data.generationPreferences, isServerSnapshot && !docSnap.metadata.hasPendingWrites);
             setIsUserLyricClicheGuardReady(true);
 
             if (data.accountStatus) {
@@ -10541,8 +10546,7 @@ const toggleCycleVariantSelection = (
             writeCachedUserRole(currentUser.uid, 'free');
             setUserStatus('active');
             setUserLyricClicheGuard(null);
-            writeGeminiAutoModelFallback(true, currentUser.uid);
-            writeGeminiFixedModel(null, currentUser.uid);
+            hydrateGeminiSelection(currentUser.uid, null, false);
             setIsUserLyricClicheGuardReady(true);
 
             if (isServerSnapshot) {
@@ -10617,8 +10621,7 @@ const toggleCycleVariantSelection = (
               ? cachedUserProfileForRefresh.lyricClicheGuard.softBanTerms
               : [],
           });
-          writeGeminiAutoModelFallback(cachedUserProfileForRefresh.generationPreferences?.autoModelFallback !== false, currentUser.uid);
-          writeGeminiFixedModel(cachedUserProfileForRefresh.generationPreferences?.fixedModel, currentUser.uid);
+          hydrateGeminiSelection(currentUser.uid, cachedUserProfileForRefresh.generationPreferences, false);
           setIsUserLyricClicheGuardReady(true);
           if (cachedUserProfileForRefresh.accountStatus) {
             const cachedStatus = cachedUserProfileForRefresh.accountStatus as AccountStatus;
@@ -10656,7 +10659,16 @@ const toggleCycleVariantSelection = (
           }, Math.max(1_000, PROFILE_SAFETY_REVERIFY_MS - age));
         };
 
-        if (!cachedUserProfileForRefresh) {
+        // Reuse the single root profile listener when settings need a baseline.
+        // Ordinary cached refresh and model clicks do not open a new listener.
+        const onGeminiProfileVerification = (event: Event) => {
+          if ((event as CustomEvent<{uid?: string}>).detail?.uid !== currentUser.uid
+              || auth.currentUser?.uid !== currentUser.uid || unsubUserDoc) return;
+          attachUserRoleListenerFromGate();
+        };
+        window.addEventListener(GEMINI_SELECTION_VERIFY_EVENT, onGeminiProfileVerification);
+        detachGeminiProfileVerification = () => window.removeEventListener(GEMINI_SELECTION_VERIFY_EVENT, onGeminiProfileVerification);
+        if (!cachedUserProfileForRefresh || needsGeminiSelectionVerification(currentUser.uid)) {
           attachUserRoleListenerFromGate();
         } else {
           scheduleProfileSafetyVerification();
@@ -10989,6 +11001,8 @@ const toggleCycleVariantSelection = (
       if (unsubMusicNoteBundle) unsubMusicNoteBundle();
       if (unsubUserDoc) unsubUserDoc();
       if (unsubUserControlRevision) unsubUserControlRevision();
+      detachGeminiProfileVerification?.();
+      if (geminiProfileUid) resetGeminiSelectionVerification(geminiProfileUid);
       if (userProfileSafetyReverifyTimer !== null) window.clearTimeout(userProfileSafetyReverifyTimer);
       if (favoritesRetryTimer !== null) window.clearTimeout(favoritesRetryTimer);
       if (userRoleRetryTimer !== null) window.clearTimeout(userRoleRetryTimer);

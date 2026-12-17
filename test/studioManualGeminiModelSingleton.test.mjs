@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 
 // Execute the exact outbound proxy function with synthetic Auth, AppCheck and
 // Fetch boundaries: never invoke a live endpoint or charge a model request.
@@ -14,7 +15,7 @@ const functionSource = source.slice(start, end)
 
 const dependencies = [
   'console', 'auth', 'getFirebaseAppCheckToken', 'normalizeModelRequest',
-  'readGeminiAutoModelFallback', 'readGeminiFixedModel',
+  'readGeminiAutoModelFallback', 'readGeminiFixedModels',
   'normalizeRequestedModelChain', 'getPreFilteredCooldownSkips',
   'resolveAdaptiveSmallRepair', 'resolveLatencyModelChain', 'getGeminiModelCooldown',
   'avoidConcurrentModelProbe', 'dedupeModelSkips', 'recordGeminiAuditModelSkips',
@@ -25,7 +26,7 @@ const dependencies = [
 ];
 const factory = new Function(...dependencies, functionSource + '\nreturn generateContentViaFirebase;');
 
-async function runCase({ auto, fixed = 'gemini-3.8-flash', context = 'generateSong', cooldown = null }) {
+async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null }) {
   const outbound = [];
   const boundary = {
     console: { info() {}, warn() {} },
@@ -33,12 +34,12 @@ async function runCase({ auto, fixed = 'gemini-3.8-flash', context = 'generateSo
     async getFirebaseAppCheckToken() { return null; },
     normalizeModelRequest: (params) => ({ ...params }),
     readGeminiAutoModelFallback: () => auto,
-    readGeminiFixedModel: () => fixed,
+    readGeminiFixedModels: () => fixed,
     normalizeRequestedModelChain: (meta, params) => [params.model, ...(meta.modelChain || [])],
     getPreFilteredCooldownSkips: () => [],
     resolveAdaptiveSmallRepair: () => null,
     resolveLatencyModelChain: (meta, params) => [params.model, ...(meta.modelChain || [])],
-    getGeminiModelCooldown: () => cooldown,
+    getGeminiModelCooldown: (model) => typeof cooldown === 'function' ? cooldown(model) : cooldown,
     avoidConcurrentModelProbe: (models) => ({ modelChain: models, skips: [] }),
     dedupeModelSkips: (skips) => skips,
     recordGeminiAuditModelSkips() {},
@@ -103,15 +104,202 @@ test('automatic mode does not inherit the remembered manual model', async () => 
   assert.ok(outbound[0].modelChain.length > 1);
 });
 
-test('profile hydration and UI preserve a single checked model', () => {
+test('ordered manual selection is authoritative across all paths', async () => {
+  const fixed = ['gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+  for (const context of ['generateSong', 'generateSong v2', 'generateSongCompactFallback', 'languageMixLockedWholeRewrite', 'smallRepair']) {
+    const { outbound, promise } = await runCase({ auto: false, fixed, context });
+    await promise;
+    assert.equal(outbound.length, 1);
+    assert.deepEqual(outbound[0].modelChain, fixed);
+    assert.equal(outbound[0].request.model, fixed[0]);
+  }
+});
+test('manual daily exhausted model skips to the next selected model only', async () => {
+  const fixed = ['gemini-3.1-flash-lite', 'gemini-3.6-flash'];
+  const { outbound, promise } = await runCase({ auto: false, fixed, cooldown: model => model === fixed[0] ? {reason:'daily_quota_exhausted'} : null });
+  await promise;
+  assert.deepEqual(outbound[0].modelChain, [fixed[1]]);
+  assert.equal(outbound[0].request.model, fixed[1]);
+});
+test('all ordered manual models exhausted makes zero outbound calls', async () => {
+  const { outbound, promise } = await runCase({ auto:false, fixed:['gemini-3.1-flash-lite','gemini-3.6-flash'], cooldown:{reason:'daily_quota_exhausted'} });
+  await assert.rejects(promise, error => error.status === 429);
+  assert.equal(outbound.length,0);
+});
+test('profile hydration and UI keep ordered local selection and disabled Hydrogen', () => {
   const prefs = fs.readFileSync('src/services/geminiModelPreferences.ts', 'utf8');
   const app = fs.readFileSync('src/App.tsx', 'utf8');
   const myPage = fs.readFileSync('src/pages/MyPage.tsx', 'utf8');
-  assert.ok(prefs.includes('isGeminiFixedModel(value) ? value : DEFAULT_GEMINI_FIXED_MODEL'));
-  assert.ok(app.includes('writeGeminiFixedModel(data.generationPreferences?.fixedModel, currentUser.uid)'));
-  assert.ok(app.includes('writeGeminiFixedModel(cachedUserProfileForRefresh.generationPreferences?.fixedModel, currentUser.uid)'));
-  assert.ok(myPage.includes("if (value === fixedGeminiModel) return;"));
-  assert.ok(myPage.includes("isGeminiFixedModel(profileModel) ? profileModel : DEFAULT_GEMINI_FIXED_MODEL"));
-  assert.ok(myPage.includes("'generationPreferences.fixedModel': value"));
-  assert.ok(myPage.includes("{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen · 호환성 확인 후 제공', ready: false }"));
+  assert.ok(prefs.includes("'generationPreferences.fixedModels': entry.target.models"));
+  assert.ok(app.includes('hydrateGeminiSelection(currentUser.uid, data.generationPreferences, isServerSnapshot && !docSnap.metadata.hasPendingWrites)'));
+  assert.ok(app.includes('hydrateGeminiSelection(currentUser.uid, cachedUserProfileForRefresh.generationPreferences, false)'));
+  assert.ok(myPage.includes('toggleGeminiSelectionModel(current, value)'));
+  assert.ok(myPage.includes("join(' → ')"));
+  assert.ok(myPage.includes("name: 'Gemini 4 Hydrogen · 호환성 확인 후 제공', ready: false"));
+  assert.ok(!myPage.includes('설정 저장 중…'));
+});
+
+
+// Execute the actual TypeScript preference authority with only local storage,
+// auth, event and Firestore write boundaries mocked. No network.
+const prefSource = fs.readFileSync('src/services/geminiModelPreferences.ts','utf8');
+const js = ts.transpileModule(prefSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const first='gemini-3.5-flash-lite', second='gemini-3.1-flash-lite', third='gemini-3.8-flash', fourth='gemini-3.6-flash';
+const uid='synthetic-user';
+const selection=(auto,...models)=>({auto,models});
+const profile=v=>({autoModelFallback:v.auto,fixedModel:v.models[0],fixedModels:v.models});
+function preferenceHarness(storage=new Map(), options={}) {
+  const writes=[], events=[], deferred=[];
+  const auth={currentUser:{uid}};
+  const localStorage={
+    getItem:k=>storage.get(k)??null,
+    setItem:(k,v)=>storage.set(k,v),
+    removeItem:k=>storage.delete(k),
+  };
+  const window={localStorage,dispatchEvent:e=>events.push(e.type)};
+  const module={exports:{}};
+  function require(name) {
+    if(name==='../firebase') return {auth,db:{}};
+    if(name==='../lib/firestoreMeasured') return {
+      doc:(_,collection,id)=>({collection,id}),
+      updateDoc:(ref,data)=>{
+        writes.push({ref,data});
+        if(options.defer) return new Promise((resolve,reject)=>deferred.push({resolve,reject}));
+        if(options.fail) return Promise.reject(new Error('mock denied'));
+        return Promise.resolve();
+      },
+    };
+    throw Error('unexpected dependency '+name);
+  }
+  new Function('require','module','exports','window','CustomEvent','console',js)(
+    require,module,module.exports,window,class {constructor(type,opts){this.type=type;this.detail=opts.detail;}},{error(){},warn(){}});
+  return {api:module.exports,auth,writes,events,deferred,storage};
+}
+test('ordered toggle appends, removes, reappends and keeps one; invalid Hydrogen ignored',()=>{
+  const {api}=preferenceHarness();
+  const toggle=api.toggleGeminiSelectionModel;
+  let v=selection(false,second);
+  v=toggle(v,fourth); v=toggle(v,third); v=toggle(v,fourth); v=toggle(v,fourth);
+  assert.deepEqual(v,selection(false,second,third,fourth));
+  assert.deepEqual(toggle(selection(false,second),second),selection(false,second));
+  assert.deepEqual(toggle(v,'gemini-4-hydrogen'),v);
+  assert.deepEqual(toggle(selection(true,second),third),selection(true,second));
+});
+test('legacy single value, malformed list, mirror mismatch and ordered list hydration',()=>{
+  const {api}=preferenceHarness();
+  assert.deepEqual(api.normalizeGeminiSelection({autoModelFallback:false,fixedModel:fourth}),selection(false,fourth));
+  assert.deepEqual(api.normalizeGeminiSelection({autoModelFallback:false,fixedModel:second,fixedModels:[second,third,second]}),selection(false,second));
+  assert.deepEqual(api.normalizeGeminiSelection({autoModelFallback:false,fixedModel:fourth,fixedModels:[second,third]}),selection(false,fourth));
+  assert.deepEqual(api.normalizeGeminiSelection(profile(selection(false,second,fourth,third))),selection(false,second,fourth,third));
+});
+test('ten clicks cost W0; one dirty lifecycle flush writes the complete final selection W1',async()=>{
+  const {api,writes}=preferenceHarness();
+  api.hydrateGeminiSelection(uid,profile(selection(true,first)),true);
+  api.stageGeminiSelection(uid,selection(false,first));
+  for(let i=0;i<10;i++) api.stageGeminiSelection(uid,selection(false,...(i%2?[second,fourth]:[third,first])));
+  assert.deepEqual(api.readGeminiFixedModels(uid),[second,fourth]);
+  assert.equal(writes.length,0);
+  await Promise.all([api.flushGeminiSelection(uid),api.flushGeminiSelection(uid)]);
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].data['generationPreferences.fixedModels'],[second,fourth]);
+  assert.equal(writes[0].data['generationPreferences.fixedModel'],second);
+  assert.equal(writes[0].data['generationPreferences.autoModelFallback'],false);
+  api.hydrateGeminiSelection(uid,profile(selection(false,second,fourth)),true);
+  await api.flushGeminiSelection(uid);
+  assert.equal(writes.length,1);
+});
+test('unchanged navigation and revert to confirmed selection cost W0',async()=>{
+  const {api,writes}=preferenceHarness();
+  const old=selection(false,second,fourth);
+  api.hydrateGeminiSelection(uid,profile(old),true);
+  await api.flushGeminiSelection(uid);
+  api.stageGeminiSelection(uid,selection(true,third));
+  api.stageGeminiSelection(uid,old);
+  await api.flushGeminiSelection(uid);
+  assert.equal(writes.length,0);
+});
+test('unverified exit requests existing authority; server confirmation flushes once',async()=>{
+  const {api,writes,events}=preferenceHarness();
+  api.stageGeminiSelection(uid,selection(false,second));
+  await api.flushGeminiSelection(uid);
+  assert.equal(writes.length,0);
+  assert.ok(events.includes(api.GEMINI_SELECTION_VERIFY_EVENT));
+  api.hydrateGeminiSelection(uid,profile(selection(true,first)),true);
+  await Promise.resolve();
+  assert.equal(writes.length,1);
+});
+test('reload recovers dirty intent only if server base unchanged; confirmed target costs W0',async()=>{
+  const storage=new Map();
+  const a=preferenceHarness(storage);
+  const base=selection(false,first), target=selection(false,second,fourth);
+  a.api.hydrateGeminiSelection(uid,profile(base),true);
+  a.api.stageGeminiSelection(uid,target);
+  const b=preferenceHarness(new Map(storage));
+  b.api.hydrateGeminiSelection(uid,profile(target),true);
+  await Promise.resolve();
+  assert.equal(b.writes.length,0);
+  const c=preferenceHarness(storage);
+  assert.deepEqual(c.api.readGeminiSelection(uid),target);
+  c.api.hydrateGeminiSelection(uid,profile(base),true);
+  await Promise.resolve();
+  assert.equal(c.writes.length,1);
+});
+test('stale offline draft cannot overwrite a changed verified server value',async()=>{
+  const a=preferenceHarness();
+  a.api.hydrateGeminiSelection(uid,profile(selection(false,first)),true);
+  a.api.stageGeminiSelection(uid,selection(false,second));
+  const b=preferenceHarness(a.storage);
+  b.api.hydrateGeminiSelection(uid,profile(selection(false,fourth)),true);
+  await b.api.flushGeminiSelection(uid);
+  assert.equal(b.writes.length,0);
+  assert.deepEqual(b.api.readGeminiSelection(uid),selection(false,fourth));
+  assert.ok(b.api.readGeminiSelectionError(uid));
+});
+test('cached and optimistic snapshots do not erase a newer dirty selection',()=>{
+  const {api,writes}=preferenceHarness();
+  api.hydrateGeminiSelection(uid,profile(selection(false,first)),true);
+  api.stageGeminiSelection(uid,selection(false,second,third));
+  api.hydrateGeminiSelection(uid,profile(selection(true,fourth)),false);
+  assert.deepEqual(api.readGeminiSelection(uid),selection(false,second,third));
+  assert.equal(writes.length,0);
+});
+test('older acknowledgement does not clear newer intent; duplicate boundary suppressed',async()=>{
+  const {api,writes,deferred}=preferenceHarness(new Map(),{defer:true});
+  api.hydrateGeminiSelection(uid,profile(selection(false,first)),true);
+  api.stageGeminiSelection(uid,selection(false,second));
+  const pending=api.flushGeminiSelection(uid);
+  api.stageGeminiSelection(uid,selection(false,third,fourth));
+  await api.flushGeminiSelection(uid);
+  assert.equal(writes.length,1);
+  api.hydrateGeminiSelection(uid,profile(selection(false,second)),true);
+  deferred[0].resolve(); await pending; await Promise.resolve();
+  assert.equal(writes.length,2);
+  assert.deepEqual(api.readGeminiSelection(uid),selection(false,third,fourth));
+  api.hydrateGeminiSelection(uid,profile(selection(false,third,fourth)),true);
+  deferred[1].resolve(); await Promise.resolve();
+  await api.flushGeminiSelection(uid);
+  assert.equal(writes.length,2);
+});
+test('failed write keeps intent; no automatic retry from ordinary snapshot',async()=>{
+  const {api,writes}=preferenceHarness(new Map(),{fail:true});
+  api.hydrateGeminiSelection(uid,profile(selection(false,first)),true);
+  api.stageGeminiSelection(uid,selection(false,second));
+  await api.flushGeminiSelection(uid);
+  api.hydrateGeminiSelection(uid,profile(selection(false,first)),true);
+  assert.equal(writes.length,1);
+  assert.deepEqual(api.readGeminiSelection(uid),selection(false,second));
+  assert.ok(api.readGeminiSelectionError(uid));
+});
+test('stale tab token cannot write or clear a newer tab draft; wrong UID is blocked',async()=>{
+  const a=preferenceHarness();
+  a.api.hydrateGeminiSelection(uid,profile(selection(false,first)),true);
+  a.api.stageGeminiSelection(uid,selection(false,second));
+  const b=preferenceHarness(a.storage);
+  b.api.stageGeminiSelection(uid,selection(false,third));
+  await a.api.flushGeminiSelection(uid);
+  assert.equal(a.writes.length,0);
+  b.auth.currentUser={uid:'another-user'};
+  await b.api.flushGeminiSelection(uid);
+  assert.equal(b.writes.length,0);
+  assert.deepEqual(b.api.readGeminiSelection(uid),selection(false,third));
 });

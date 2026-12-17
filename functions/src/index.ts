@@ -1433,9 +1433,12 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any): Promi
   const responseSchema = config.responseSchema;
 
   const requestedThinkingLevel = String(config?.thinkingConfig?.thinkingLevel || "").trim().toLowerCase();
-  const interactionThinkingLevel = ["low", "medium", "high"].includes(requestedThinkingLevel)
-    ? requestedThinkingLevel
-    : "medium";
+  // Hydrogen는 클라이언트 값과 관계없이 low 고정 (minimal/thinking_budget은 400 오류).
+  const interactionThinkingLevel = model === "gemini-4-hydrogen"
+    ? "low"
+    : ["low", "medium", "high"].includes(requestedThinkingLevel)
+      ? requestedThinkingLevel
+      : "medium";
   const generationConfig: Record<string, any> = {
     thinking_level: interactionThinkingLevel,
   };

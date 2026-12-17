@@ -78,7 +78,7 @@ service cloud.firestore {
       function hasValidGenerationPreferences() {
         return !('generationPreferences' in request.resource.data) ||
           (request.resource.data.generationPreferences is map &&
-            request.resource.data.generationPreferences.keys().hasOnly(['autoModelFallback', 'fixedModel']) &&
+            request.resource.data.generationPreferences.keys().hasOnly(['autoModelFallback', 'fixedModel', 'fixedModels']) &&
             (!('autoModelFallback' in request.resource.data.generationPreferences) ||
               request.resource.data.generationPreferences.autoModelFallback is bool) &&
             (!('fixedModel' in request.resource.data.generationPreferences) ||
@@ -86,7 +86,17 @@ service cloud.firestore {
                 request.resource.data.generationPreferences.fixedModel in [
                   'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
                   'gemini-3.8-flash', 'gemini-3.6-flash'
-                ])));
+                ])) &&
+            (!('fixedModels' in request.resource.data.generationPreferences) ||
+              (request.resource.data.generationPreferences.fixedModels is list &&
+                request.resource.data.generationPreferences.fixedModels.size() >= 1 &&
+                request.resource.data.generationPreferences.fixedModels.size() <= 4 &&
+                request.resource.data.generationPreferences.fixedModels.toSet().size() ==
+                  request.resource.data.generationPreferences.fixedModels.size() &&
+                request.resource.data.generationPreferences.fixedModels.hasOnly([
+                  'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
+                  'gemini-3.8-flash', 'gemini-3.6-flash'
+                ]))));
       }
 
       // Tiny per-feature cache invalidation tokens. These contain no user content

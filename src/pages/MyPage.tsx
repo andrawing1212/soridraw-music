@@ -47,7 +47,7 @@ const GEMINI_MANUAL_MODEL_OPTIONS = [
   { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', ready: true },
   { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', ready: true },
   { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash', ready: true },
-  { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen · 호환성 확인 후 제공', ready: false },
+  { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', ready: true },
 ] as const;
 import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfileCache } from '../lib/userProfileCache';
 import { MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled, writeMenuHelpTipsEnabled } from '../lib/menuHelpPreference';
@@ -692,14 +692,16 @@ export default function MyPage({ onLogout }: MyPageProps) {
  <p className="mb-3 min-h-5 text-sm font-bold leading-5 text-zinc-100">Gemini 모델 선택{fixedGeminiModels.length > 0 && (
  <span> : {fixedGeminiModels.map(model => GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model).join(' → ')}</span>
  )}</p>
+ <p className="mb-2 text-xs text-white/50">최대 4개까지 순서대로 선택할 수 있습니다.</p>
  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
  {GEMINI_MANUAL_MODEL_OPTIONS.map((option) => {
  const selected = option.ready && isGeminiFixedModel(option.id) && fixedGeminiModels.includes(option.id);
+ const selectionBlocked = !option.ready || (selected ? fixedGeminiModels.length === 1 : fixedGeminiModels.length >= 4);
  return (
  <button key={option.id} type="button" role="switch"
  aria-checked={selected} aria-label={option.name}
- aria-disabled={!option.ready || (selected && fixedGeminiModels.length === 1)}
- disabled={!option.ready}
+ aria-disabled={selectionBlocked}
+ disabled={selectionBlocked}
  onClick={() => handleSelectFixedGeminiModel(option.id)}
  className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed disabled:opacity-40"
  >

@@ -8,6 +8,7 @@ export const GEMINI_FIXED_MODEL_IDS = [
   'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
   'gemini-3.6-flash',
+  'gemini-4-hydrogen',
 ] as const;
 export type GeminiFixedModel = typeof GEMINI_FIXED_MODEL_IDS[number];
 export const DEFAULT_GEMINI_FIXED_MODEL: GeminiFixedModel = GEMINI_FIXED_MODEL_IDS[0];
@@ -249,7 +250,7 @@ export function readGeminiSelectionError(uid: string): string | null { return st
 export function toggleGeminiSelectionModel(value: GeminiSelection, model: unknown): GeminiSelection {
   if (value.auto || !isGeminiFixedModel(model)) return value;
   const selected = value.models.includes(model);
-  if (selected && value.models.length === 1) return value;
+  if ((selected && value.models.length === 1) || (!selected && value.models.length >= 4)) return value;
   return {auto: false, models: selected ? value.models.filter(m => m !== model) : [...value.models, model]};
 }
 export function stageGeminiSelection(uid: string, value: GeminiSelection): void {

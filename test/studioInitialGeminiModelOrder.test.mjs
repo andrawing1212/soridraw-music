@@ -197,6 +197,6 @@ test('all outgoing automatic models exclude the unavailable 3.8 ID', () => {
   }
   const service = fs.readFileSync('src/services/geminiService.ts', 'utf8');
   const prefs = fs.readFileSync('src/services/geminiModelPreferences.ts', 'utf8');
-  assert.ok(service.includes('].filter(isGeminiModelServerAvailable)'));
+  assert.ok(service.includes('isGeminiModelServerAvailable("gemini-3.8-flash")'));
   assert.ok(prefs.includes('export const GEMINI_38_SERVER_READY = false;'));
 });

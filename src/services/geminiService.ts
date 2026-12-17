@@ -530,9 +530,9 @@ function getAuditedAI(
 const GEMINI_TEXT_MODEL_CHAIN = [
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
-  "gemini-3.8-flash",
+  ...(isGeminiModelServerAvailable("gemini-3.8-flash") ? ["gemini-3.8-flash"] : []),
   "gemini-3.6-flash",
-].filter(isGeminiModelServerAvailable);
+];
 function getFixedGeminiModelChain(modelChain: string[]): string[] {
   const safe = Array.from(new Set(modelChain.filter((model) => Boolean(model) && isGeminiModelServerAvailable(model)))).slice(0, 5);
   return safe.length ? safe : [DEFAULT_GEMINI_FIXED_MODEL];

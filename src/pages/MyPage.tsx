@@ -37,6 +37,7 @@ import {
   readGeminiSelectionError,
   stageGeminiSelection,
   flushGeminiSelection,
+  requestGeminiSelectionVerification,
   GEMINI_SELECTION_EVENT,
 } from '../services/geminiModelPreferences';
 
@@ -328,6 +329,7 @@ export default function MyPage({ onLogout }: MyPageProps) {
  window.addEventListener(GEMINI_SELECTION_EVENT, onSelection);
  window.addEventListener('pagehide', flush);
  document.addEventListener('visibilitychange', onVisibility);
+ requestGeminiSelectionVerification(uid);
  return () => {
    window.removeEventListener(GEMINI_SELECTION_EVENT, onSelection);
    window.removeEventListener('pagehide', flush);

@@ -159,6 +159,19 @@ function mergeModelSkips(
 // rejects a write (quota, privacy mode or denied access). Without this fallback
 // a successful Gemini call can appear as a successful session with zero calls.
 let volatileSessions: GeminiAuditSession[] | null = null;
+// The last persistent value seen before a storage write failure. Once that value
+// changes, a different tab is authoritative: never replay this tab's stale audit.
+let volatileBaseRaw: string | null | undefined;
+
+function persistentRaw(): string | null | undefined {
+  try { return window.localStorage.getItem(STORAGE_KEY); } catch { return undefined; }
+}
+
+function otherTabChangedAudit(): boolean {
+  if (volatileSessions === null) return false;
+  const raw = persistentRaw();
+  return raw !== undefined && (volatileBaseRaw === undefined || raw !== volatileBaseRaw);
+}
 
 function isBrowser(): boolean {
   return typeof window !== 'undefined';
@@ -166,7 +179,13 @@ function isBrowser(): boolean {
 
 function readSessions(): GeminiAuditSession[] {
   if (!isBrowser()) return [];
-  if (volatileSessions !== null) return volatileSessions;
+  if (volatileSessions !== null) {
+    if (!otherTabChangedAudit()) return volatileSessions;
+    // Another tab changed or deleted history. Prefer its persistent authority;
+    // do not resurrect deleted sessions from an old in-memory snapshot.
+    volatileSessions = null;
+    volatileBaseRaw = undefined;
+  }
   try {
     const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '[]');
     return Array.isArray(parsed) ? parsed : [];
@@ -181,12 +200,25 @@ function writeSessions(sessions: GeminiAuditSession[]): void {
     .slice()
     .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
     .slice(0, MAX_SESSIONS);
+  if (volatileSessions !== null) {
+    // localStorage has no atomic compare-and-swap. After one failed write, keep
+    // this tab's updates volatile rather than overwrite another tab on recovery.
+    if (otherTabChangedAudit()) {
+      volatileSessions = null;
+      volatileBaseRaw = undefined;
+    } else {
+      volatileSessions = trimmed;
+    }
+    window.dispatchEvent(new CustomEvent(GEMINI_AUDIT_EVENT));
+    return;
+  }
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-    volatileSessions = null;
+    volatileBaseRaw = undefined;
   } catch (error) {
+    volatileBaseRaw = persistentRaw();
     volatileSessions = trimmed;
-    console.warn('[SORIDRAW Gemini Audit] local storage unavailable; keeping this tab\'s audit records in memory:', error);
+    console.warn('[SORIDRAW Gemini Audit] local storage unavailable; keeping this tab\'s audit records in memory (not persisted across refresh):', error);
   }
   window.dispatchEvent(new CustomEvent(GEMINI_AUDIT_EVENT));
 }
@@ -202,8 +234,10 @@ export function clearGeminiAuditSessions(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
     volatileSessions = null;
+    volatileBaseRaw = undefined;
   } catch (error) {
     // Clearing must still take effect in this tab when persistent storage is denied.
+    volatileBaseRaw = persistentRaw();
     volatileSessions = [];
     console.warn('[SORIDRAW Gemini Audit] failed to clear persistent audit history:', error);
   }

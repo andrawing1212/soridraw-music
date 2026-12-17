@@ -9,10 +9,15 @@ export const GEMINI_FIXED_MODEL_IDS = [
   'gemini-3.8-flash',
   'gemini-3.6-flash',
 ] as const;
+// Production Functions currently reject 3.8; only flip after verified server rollout.
+export const GEMINI_38_SERVER_READY = false;
+export function isGeminiModelServerAvailable(value: string): boolean {
+  return GEMINI_38_SERVER_READY || value !== 'gemini-3.8-flash';
+}
 export type GeminiFixedModel = typeof GEMINI_FIXED_MODEL_IDS[number];
 export const DEFAULT_GEMINI_FIXED_MODEL: GeminiFixedModel = GEMINI_FIXED_MODEL_IDS[0];
 export function isGeminiFixedModel(value: unknown): value is GeminiFixedModel {
-  return typeof value === 'string' && GEMINI_FIXED_MODEL_IDS.some((model) => model === value);
+  return typeof value === 'string' && GEMINI_FIXED_MODEL_IDS.some((model) => model === value) && isGeminiModelServerAvailable(value);
 }
 
 const GEMINI_MODEL_COOLDOWN_STORAGE_BASE = "soridraw.geminiModelCooldown.v1";
@@ -175,12 +180,17 @@ const valid = (v: any): v is GeminiSelection => !!v && typeof v.auto === 'boolea
   && Array.isArray(v.models) && v.models.length >= 1 && v.models.length <= 4
   && v.models.every(isGeminiFixedModel) && new Set(v.models).size === v.models.length;
 export function normalizeGeminiSelection(v: any): GeminiSelection {
-  const first = isGeminiFixedModel(v?.fixedModel) ? v.fixedModel : DEFAULT_GEMINI_FIXED_MODEL;
-  const models = v?.fixedModels;
-  // Older clients only change fixedModel; a mismatched mirror wins over stale list.
+  const models = Array.isArray(v?.fixedModels) ? v.fixedModels : v?.models;
+  const rawFirst = typeof v?.fixedModel === 'string' ? v.fixedModel : models?.[0];
+  const first = isGeminiFixedModel(rawFirst) ? rawFirst : DEFAULT_GEMINI_FIXED_MODEL;
+  // Keep other supported choices if a saved selection begins with blocked 3.8.
+  // A mismatched legacy fixedModel still takes priority over a stale mirror list.
   const ordered = Array.isArray(models) && models.length >= 1 && models.length <= 4
-    && models.every(isGeminiFixedModel) && new Set(models).size === models.length && models[0] === first;
-  return {auto: v?.autoModelFallback !== false, models: ordered ? [...models] : [first]};
+    && new Set(models).size === models.length
+    && (typeof v?.fixedModel !== 'string' || models[0] === v.fixedModel);
+  const safe = ordered ? models.filter(isGeminiFixedModel) : [];
+  const auto = typeof v?.auto === 'boolean' ? v.auto : v?.autoModelFallback !== false;
+  return {auto, models: safe.length ? safe : [first]};
 }
 function readPending(uid: string): Pending | null {
   try {
@@ -196,6 +206,8 @@ function stateFor(uid: string): SelectionState {
     try {
       const v = JSON.parse(window.localStorage.getItem(CONFIRMED_KEY + uid) || 'null');
       if (valid(v)) confirmed = v;
+      else if (v && typeof v.auto === 'boolean' && Array.isArray(v.models))
+        confirmed = normalizeGeminiSelection(v);
       else confirmed = normalizeGeminiSelection({
         autoModelFallback: window.localStorage.getItem(getStorageKey(uid)) !== 'false',
         fixedModel: window.localStorage.getItem(GEMINI_FIXED_MODEL_STORAGE_BASE + '.' + uid),

@@ -33,6 +33,7 @@ import SunoApiSettingsPanel from '../components/SunoApiSettingsPanel';
 import {
   type GeminiSelection,
   isGeminiFixedModel,
+  isGeminiModelServerAvailable,
   readGeminiSelection,
   readGeminiSelectionError,
   stageGeminiSelection,
@@ -45,7 +46,7 @@ import {
 const GEMINI_MANUAL_MODEL_OPTIONS = [
   { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', ready: true },
   { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', ready: true },
-  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', ready: true },
+  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash · 서버 준비 중', ready: isGeminiModelServerAvailable('gemini-3.8-flash') },
   { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash', ready: true },
   { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen · 호환성 확인 후 제공', ready: false },
 ] as const;

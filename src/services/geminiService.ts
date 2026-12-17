@@ -7,6 +7,8 @@ import {
   getGeminiModelCooldown,
   readGeminiAutoModelFallback,
   readGeminiFixedModels,
+  isGeminiModelServerAvailable,
+  DEFAULT_GEMINI_FIXED_MODEL,
   setGeminiModelCooldown,
 } from "./geminiModelPreferences";
 import {
@@ -530,9 +532,10 @@ const GEMINI_TEXT_MODEL_CHAIN = [
   "gemini-3.1-flash-lite",
   "gemini-3.8-flash",
   "gemini-3.6-flash",
-];
+].filter(isGeminiModelServerAvailable);
 function getFixedGeminiModelChain(modelChain: string[]): string[] {
-  return Array.from(new Set(modelChain.filter(Boolean))).slice(0, 5);
+  const safe = Array.from(new Set(modelChain.filter((model) => Boolean(model) && isGeminiModelServerAvailable(model)))).slice(0, 5);
+  return safe.length ? safe : [DEFAULT_GEMINI_FIXED_MODEL];
 }
 
 const GEMINI_FALLBACK_STABILITY_INSTRUCTION = `

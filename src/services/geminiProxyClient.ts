@@ -1,6 +1,6 @@
 import type { GoogleGenAI } from '@google/genai';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
-import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels } from './geminiModelPreferences';
+import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels, isGeminiModelServerAvailable, DEFAULT_GEMINI_FIXED_MODEL } from './geminiModelPreferences';
 import { recordGeminiAuditModelSkips } from './geminiAuditLog';
 
 const CLOUD_FUNCTIONS_BASE_URL = 'https://us-central1-soridraw-app-866a5.cloudfunctions.net';
@@ -34,6 +34,7 @@ const INITIAL_SONG_MODEL_CHAIN = [
   'gemini-3.8-flash',
   'gemini-3.6-flash',
 ] as const; // Hydrogen stays excluded until the server/API compatibility gate passes.
+const ACTIVE_INITIAL_SONG_MODEL_CHAIN = INITIAL_SONG_MODEL_CHAIN.filter(isGeminiModelServerAvailable);
 const LANGUAGE_MIX_MODEL_CHAIN = [
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -347,7 +348,7 @@ function getPreFilteredCooldownSkips(
   const canonical = isLanguageMixWholeRewriteContext(context)
     ? [...LANGUAGE_MIX_MODEL_CHAIN]
     : isInitialSongGenerationContext(context)
-      ? [...INITIAL_SONG_MODEL_CHAIN]
+      ? [...ACTIVE_INITIAL_SONG_MODEL_CHAIN]
       : isSmallRepairContext(context)
         ? [...FAST_REPAIR_MODEL_CHAIN]
         : [];
@@ -370,17 +371,18 @@ function getPreFilteredCooldownSkips(
 function resolveLatencyModelChain(meta: any, requestParams: any): string[] {
   const context = String(meta?.context || '').trim();
   const sessionId = String(meta?.sessionId || '').trim();
-  const requested = normalizeRequestedModelChain(meta, requestParams);
+  const original = normalizeRequestedModelChain(meta, requestParams);
+  const requested = original.filter(isGeminiModelServerAvailable);
 
   if (isLanguageMixWholeRewriteContext(context) && requested.length > 1) {
     const languageMixChain = LANGUAGE_MIX_MODEL_CHAIN.filter((model) => requested.includes(model));
     if (languageMixChain.length) return languageMixChain;
   }
 
-  if (isInitialSongGenerationContext(context) && requested.length > 1) {
+  if (isInitialSongGenerationContext(context) && original.length > 1) {
     // The approved initial order is independent of older caller lists.
     // Do not revive a cooling model while a configured alternative is available.
-    const ranked = INITIAL_SONG_MODEL_CHAIN.map((model) => ({ model, cooldown: getGeminiModelCooldown(model) }));
+    const ranked = ACTIVE_INITIAL_SONG_MODEL_CHAIN.map((model) => ({ model, cooldown: getGeminiModelCooldown(model) }));
     const initialFastChain = ranked.filter(({ cooldown }) => !cooldown).map(({ model }) => model);
     if (initialFastChain.length) return initialFastChain;
     // A full daily-quota wall cannot heal inside this session; do not waste one
@@ -395,7 +397,7 @@ function resolveLatencyModelChain(meta: any, requestParams: any): string[] {
     return ranked.sort((a, b) => (a.cooldown?.remainingMs || 0) - (b.cooldown?.remainingMs || 0)).slice(0, 1).map(({ model }) => model);
   }
 
-  return requested;
+  return requested.length ? requested : [DEFAULT_GEMINI_FIXED_MODEL];
 }
 
 function getServerCooldownSkips(
@@ -448,7 +450,7 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   const sessionId = String(meta.sessionId || '').trim();
   const serverSessionId = String(meta.serverSessionId || sessionId).trim();
   const context = String(meta.context || 'Gemini 호출').trim();
-  const requestedModelChain = manualModels || normalizeRequestedModelChain(meta, requestParams);
+  const requestedModelChain = manualModels || normalizeRequestedModelChain(meta, requestParams).filter(isGeminiModelServerAvailable);
   const preFilteredCooldownSkips = manualModels ? [] : getPreFilteredCooldownSkips(context, requestedModelChain);
   const adaptiveRepair = manualModels ? null : resolveAdaptiveSmallRepair(context, sessionId, requestedModelChain);
   const resolvedModelChain = manualModels

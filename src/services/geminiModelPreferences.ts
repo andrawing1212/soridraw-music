@@ -149,7 +149,7 @@ function readGeminiModelCooldownMap(uid?: string | null): GeminiModelCooldownMap
 export type GeminiSelection = {auto: boolean; models: GeminiFixedModel[]};
 type Pending = {token: string; base: GeminiSelection; target: GeminiSelection; prior?: GeminiSelection};
 type SelectionState = {confirmed: GeminiSelection; verified: boolean; pending: Pending | null;
-  flight: Pending | null; acknowledged: boolean; flushRequested: boolean; error: string | null};
+  flight: Pending | null; acknowledged: boolean; flushRequested: boolean; durable: boolean; error: string | null};
 const CONFIRMED_KEY = 'soridraw.geminiSelection.v2.';
 const PENDING_KEY = 'soridraw.geminiSelectionPending.v2.';
 export const GEMINI_SELECTION_EVENT = 'soridraw:gemini-selection';
@@ -203,7 +203,7 @@ function stateFor(uid: string): SelectionState {
     } catch {}
     const pending = readPending(uid);
     state = {confirmed, verified: false, pending, flight: null, acknowledged: false,
-      flushRequested: Boolean(pending), error: null};
+      flushRequested: Boolean(pending), durable: Boolean(pending), error: null};
     states.set(uid, state);
   }
   return state;
@@ -246,6 +246,12 @@ export function readGeminiFixedModel(uid?: string | null): GeminiFixedModel {
   return readGeminiFixedModels(uid)[0];
 }
 export function readGeminiSelectionError(uid: string): string | null { return stateFor(uid).error; }
+export function toggleGeminiSelectionModel(value: GeminiSelection, model: unknown): GeminiSelection {
+  if (value.auto || !isGeminiFixedModel(model)) return value;
+  const selected = value.models.includes(model);
+  if (selected && value.models.length === 1) return value;
+  return {auto: false, models: selected ? value.models.filter(m => m !== model) : [...value.models, model]};
+}
 export function stageGeminiSelection(uid: string, value: GeminiSelection): void {
   if (auth.currentUser?.uid !== uid || !valid(value)) return;
   const s = stateFor(uid);
@@ -261,7 +267,8 @@ export function stageGeminiSelection(uid: string, value: GeminiSelection): void 
       ...(s.flight ? {prior:s.flight.target} : {}),
     };
     s.pending = entry;
-    if (!persist(uid,entry)) s.error = '이 기기에 미저장 설정을 보존할 수 없습니다. 페이지 이동 전에 연결 상태를 확인해 주세요.';
+    s.durable = persist(uid,entry);
+    if (!s.durable) s.error = '이 기기에 미저장 설정을 보존할 수 없습니다. 페이지 이동 전에 연결 상태를 확인해 주세요.';
   }
   emit(uid);
 }
@@ -287,7 +294,7 @@ export function hydrateGeminiSelection(uid: string, value: unknown, authoritativ
     } else if (pending.prior && same(incoming,pending.prior)) {
       const next = {...pending, base:incoming, prior:undefined};
       s.pending = next;
-      persist(uid,next);
+      s.durable = persist(uid,next);
     } else if (!same(incoming,pending.base)) {
       // Do not replay an old offline intent over another device's changed state.
       clear(uid,s,pending.token);
@@ -312,7 +319,7 @@ export async function flushGeminiSelection(uid: string): Promise<void> {
   if (s.flight) return;
   const entry = s.pending;
   const durable = readPending(uid);
-  if (durable && durable.token !== entry.token) {
+  if ((s.durable && durable?.token !== entry.token) || (durable && durable.token !== entry.token)) {
     clear(uid,s,entry.token);
     s.error = '다른 탭에서 Gemini 설정이 변경되었습니다.';
     s.flushRequested = false; emit(uid); return;

@@ -33575,6 +33575,7 @@ async function callV1LockedLanguageMixRewrite(args: {
     };
   }
   const auditSessionId = startGeminiAuditSession('언어 혼합 필수 재작성');
+  try {
   beginGeminiGenerationRequestBudget(auditSessionId);
   const ai = getAuditedAI(args.params.geminiApiKey, auditSessionId);
   const targetNames = args.targetLanguages.map((language) => V1_LANGUAGE_NAME_MAP[language] || language).join(' + ');
@@ -33903,6 +33904,10 @@ ${compactJsonGuard
     if (error && typeof error === 'object') {
       (error as any).v1LanguageMixDiagnostic = diagnostic;
     }
+    finishGeminiAuditSession(auditSessionId, 'failed', { error });
+    throw error;
+  }
+  } catch (error) {
     finishGeminiAuditSession(auditSessionId, 'failed', { error });
     throw error;
   } finally {
@@ -35904,6 +35909,7 @@ export async function generateSong(
   ...args: GenerateSongInput
 ): Promise<SongResult> {
   const auditSessionId = startGeminiAuditSession('곡 생성');
+  try {
   beginGeminiGenerationRequestBudget(auditSessionId);
   const first = args[0];
   const auditedArgs = (typeof first === 'object' && first !== null && !Array.isArray(first)
@@ -35912,7 +35918,6 @@ export async function generateSong(
   const params = normalizeArgs(auditedArgs);
   const route = resolveGenerationEngineRoute(params.generationEngineVersion);
 
-  try {
     const generated = route === "v2"
       ? await runV2Engine(() => generateSongLegacy(...auditedArgs))
       : await runV1Engine(() => generateSongLegacy(...auditedArgs));
@@ -37893,6 +37898,7 @@ export async function translateKoreanTitleToEnglish(
   }
 
   const auditSessionId = startGeminiAuditSession('한국어 제목 영어 변환');
+  try {
   const model: string = GEMINI_TEXT_MODEL_CHAIN[0];
   const ai = getAuditedAI(geminiApiKey, auditSessionId);
   const systemInstruction = `
@@ -37903,7 +37909,6 @@ Translate the following Korean song title into English or generate a matching ca
 - Do not include any Korean characters.
 `.trim();
 
-  try {
     const response = await generateContentWithModelFallback(
       ai,
       {
@@ -37946,9 +37951,11 @@ export interface RegenerateLyricsOnlyParams {
 
 export async function regenerateLyricsOnly(
   params: RegenerateLyricsOnlyParams,
+  onAuditSession?: (id: string) => void,
 ): Promise<{ lyrics: string; geminiModelInfo?: GeminiModelUsageInfo }> {
   const auditSessionId = startGeminiAuditSession('가사 새로고침');
   try {
+    onAuditSession?.(auditSessionId);
   const targetLanguageNameMap: Record<LanguageCode, string> = {
     ko: "Korean",
     en: "English",
@@ -38190,9 +38197,11 @@ export async function translateTitleAndLyrics(
   lyrics: string,
   targetLanguage: "korean" | "english" | string,
   geminiApiKey?: string,
+  onAuditSession?: (id: string) => void,
 ): Promise<{ title: string; lyrics: string }> {
   const auditSessionId = startGeminiAuditSession('제목·가사 번역');
   try {
+    onAuditSession?.(auditSessionId);
     const model: string = GEMINI_TEXT_MODEL_CHAIN[0];
     const cleanTitle = String(title || "").trim();
     const cleanLyrics = String(lyrics || "").trim();
@@ -38264,9 +38273,11 @@ export async function translateLyrics(
   lyrics: string,
   targetLanguage: "korean" | "english" | string,
   geminiApiKey?: string,
+  onAuditSession?: (id: string) => void,
 ): Promise<string> {
   const auditSessionId = startGeminiAuditSession('가사 번역');
   try {
+    onAuditSession?.(auditSessionId);
     const model: string = GEMINI_TEXT_MODEL_CHAIN[0];
 
     const systemInstruction = `

@@ -12,20 +12,20 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 1e7a930fcaa963b1f25bb7acbf7a7f39b4c7b244
+          ref: 28886a7503ca762adabb6981c14782c8db58966b
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Verify exact candidate and blobs
         run: |
-          test "$(git rev-parse HEAD)" = 1e7a930fcaa963b1f25bb7acbf7a7f39b4c7b244
+          test "$(git rev-parse HEAD)" = 28886a7503ca762adabb6981c14782c8db58966b
           test "$(git hash-object src/services/geminiModelPreferences.ts)" = 1c5f22721259c462b0230b7f60f02b4d78b82dba
           test "$(git hash-object src/services/geminiService.ts)" = f8c97f06345365782960048c75edd66288acf1c5
           test "$(git hash-object src/services/geminiProxyClient.ts)" = 2a92a2af1978fa0e5d9c95ed71ffe46e5ec4f26d
           test "$(git hash-object src/pages/MyPage.tsx)" = edf34af92b490066c1566ec031a7fde806d1f4cd
           test "$(git hash-object scripts/verify-208-gemini-adaptive-repair-routing.mjs)" = a18e8be2cfda9d24799686383bd4fde6067eb253
-          test "$(git hash-object test/studioInitialGeminiModelOrder.test.mjs)" = 70be2bf8c125b58344b021600df3e2e7cf5de11d
+          test "$(git hash-object test/studioInitialGeminiModelOrder.test.mjs)" = 7e0b311a48da6938a83db0752307528e82f6260e
           test "$(git hash-object test/studioManualGeminiModelSingleton.test.mjs)" = bb1571a800e6dc6176af883dcde061b65d23fbf9
           test "$(git hash-object test/studioV1TerminalGeminiFallback.test.mjs)" = bddef136fec3e011abdb822d14e6b2ebd923e529
       - run: npm ci --no-audit --no-fund

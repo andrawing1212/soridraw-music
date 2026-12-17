@@ -85,7 +85,7 @@ service cloud.firestore {
               (request.resource.data.generationPreferences.fixedModel is string &&
                 request.resource.data.generationPreferences.fixedModel in [
                   'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
-                  'gemini-3.8-flash', 'gemini-3.6-flash'
+                  'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen'
                 ])) &&
             (!('fixedModels' in request.resource.data.generationPreferences) ||
               (request.resource.data.generationPreferences.fixedModels is list &&
@@ -95,7 +95,7 @@ service cloud.firestore {
                   request.resource.data.generationPreferences.fixedModels.size() &&
                 request.resource.data.generationPreferences.fixedModels.hasOnly([
                   'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
-                  'gemini-3.8-flash', 'gemini-3.6-flash'
+                  'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen'
                 ]))));
       }
 

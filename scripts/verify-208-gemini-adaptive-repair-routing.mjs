@@ -63,7 +63,7 @@ assert(adaptiveIndex >= 0 && requestIndex > adaptiveIndex, 'Adaptive repair must
 
 assert(src.includes("const SLOW_SUCCESS_THRESHOLD_MS = 30_000;"), '30s slow-success threshold changed');
 assert(src.includes("const SLOW_SUCCESS_SESSION_TTL_MS = 20 * 60_000;"), 'Session health TTL changed');
-assert(src.includes('return requested;'), 'Default non-repair model routing must remain unchanged');
+assert(src.includes('return requested.length ? requested : [DEFAULT_GEMINI_FIXED_MODEL];'), 'Supported non-repair routing must retain models and default if only 3.8 remains');
 
 console.log('APP208_GEMINI_APPROVED_INITIAL_CHAIN=PASS');
 console.log('APP208_GEMINI_SMALL_REPAIR_CHAIN=PASS');

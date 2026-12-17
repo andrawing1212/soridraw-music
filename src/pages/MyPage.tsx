@@ -36,6 +36,7 @@ import {
   readGeminiSelection,
   readGeminiSelectionError,
   stageGeminiSelection,
+  toggleGeminiSelectionModel,
   flushGeminiSelection,
   requestGeminiSelectionVerification,
   GEMINI_SELECTION_EVENT,
@@ -482,10 +483,7 @@ export default function MyPage({ onLogout }: MyPageProps) {
  if (!user?.uid || !isGeminiFixedModel(value)) return;
  const current = readGeminiSelection(user.uid);
  if (current.auto) return;
- const selected = current.models.includes(value);
- if (selected && current.models.length === 1) return;
- const models = selected ? current.models.filter(model => model !== value) : [...current.models, value];
- stageGeminiSelection(user.uid, {...current, models});
+ stageGeminiSelection(user.uid, toggleGeminiSelectionModel(current, value));
  }, [user?.uid]);
 
  const handleToggleMenuHelpTips = useCallback(() => {

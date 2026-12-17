@@ -1,4 +1,5 @@
-import { auth } from "../firebase";
+import { auth, db } from "../firebase";
+import { doc, updateDoc } from "../lib/firestoreMeasured";
 
 const GEMINI_AUTO_MODEL_FALLBACK_STORAGE_BASE = "soridraw.geminiAutoModelFallback.v1";
 const GEMINI_FIXED_MODEL_STORAGE_BASE = "soridraw.geminiFixedModel.v1";
@@ -143,53 +144,184 @@ function readGeminiModelCooldownMap(uid?: string | null): GeminiModelCooldownMap
   return merged;
 }
 
+// Ordered preference authority. Clicks stay local; only lifecycle boundaries
+// flush one final dirty snapshot. The existing profile listener is the readback.
+export type GeminiSelection = {auto: boolean; models: GeminiFixedModel[]};
+type Pending = {token: string; base: GeminiSelection; target: GeminiSelection; prior?: GeminiSelection};
+type SelectionState = {confirmed: GeminiSelection; verified: boolean; pending: Pending | null;
+  flight: Pending | null; acknowledged: boolean; flushRequested: boolean; error: string | null};
+const CONFIRMED_KEY = 'soridraw.geminiSelection.v2.';
+const PENDING_KEY = 'soridraw.geminiSelectionPending.v2.';
+export const GEMINI_SELECTION_EVENT = 'soridraw:gemini-selection';
+const states = new Map<string, SelectionState>();
+const defaults = (): GeminiSelection => ({auto: true, models: [DEFAULT_GEMINI_FIXED_MODEL]});
+const same = (a: GeminiSelection, b: GeminiSelection) =>
+  a.auto === b.auto && a.models.length === b.models.length && a.models.every((m,i) => m === b.models[i]);
+const valid = (v: any): v is GeminiSelection => !!v && typeof v.auto === 'boolean'
+  && Array.isArray(v.models) && v.models.length >= 1 && v.models.length <= 4
+  && v.models.every(isGeminiFixedModel) && new Set(v.models).size === v.models.length;
+export function normalizeGeminiSelection(v: any): GeminiSelection {
+  const first = isGeminiFixedModel(v?.fixedModel) ? v.fixedModel : DEFAULT_GEMINI_FIXED_MODEL;
+  const models = v?.fixedModels;
+  // Older clients only change fixedModel; a mismatched mirror wins over stale list.
+  const ordered = Array.isArray(models) && models.length >= 1 && models.length <= 4
+    && models.every(isGeminiFixedModel) && new Set(models).size === models.length && models[0] === first;
+  return {auto: v?.autoModelFallback !== false, models: ordered ? [...models] : [first]};
+}
+function readPending(uid: string): Pending | null {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(PENDING_KEY + uid) || 'null');
+    return v && typeof v.token === 'string' && v.token.length > 0 && valid(v.base)
+      && valid(v.target) && (!v.prior || valid(v.prior)) ? v : null;
+  } catch { return null; }
+}
+function stateFor(uid: string): SelectionState {
+  let state = states.get(uid);
+  if (!state) {
+    let confirmed = defaults();
+    try {
+      const v = JSON.parse(window.localStorage.getItem(CONFIRMED_KEY + uid) || 'null');
+      if (valid(v)) confirmed = v;
+      else confirmed = normalizeGeminiSelection({
+        autoModelFallback: window.localStorage.getItem(getStorageKey(uid)) !== 'false',
+        fixedModel: window.localStorage.getItem(GEMINI_FIXED_MODEL_STORAGE_BASE + '.' + uid),
+      });
+    } catch {}
+    const pending = readPending(uid);
+    state = {confirmed, verified: false, pending, flight: null, acknowledged: false,
+      flushRequested: Boolean(pending), error: null};
+    states.set(uid, state);
+  }
+  return state;
+}
+function cacheConfirmed(uid: string, value: GeminiSelection): void {
+  try {
+    window.localStorage.setItem(CONFIRMED_KEY + uid, JSON.stringify(value));
+    window.localStorage.setItem(getStorageKey(uid), value.auto ? 'true' : 'false');
+    window.localStorage.setItem(GEMINI_FIXED_MODEL_STORAGE_BASE + '.' + uid, value.models[0]);
+  } catch {}
+}
+function persist(uid: string, pending: Pending): boolean {
+  try {
+    window.localStorage.setItem(PENDING_KEY + uid, JSON.stringify(pending));
+    return true;
+  } catch { return false; }
+}
+function clear(uid: string, state: SelectionState, token: string): void {
+  if (state.pending?.token !== token) return;
+  try { if (readPending(uid)?.token === token) window.localStorage.removeItem(PENDING_KEY + uid); } catch {}
+  state.pending = null;
+}
+function emit(uid: string): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(GEMINI_SELECTION_EVENT, {detail:{uid}}));
+}
+export function readGeminiSelection(uid?: string | null): GeminiSelection {
+  const key = resolveGeminiPreferenceUid(uid);
+  if (!key || typeof window === 'undefined') return defaults();
+  const state = stateFor(key);
+  const value = state.pending?.target || state.confirmed;
+  return {auto: value.auto, models: [...value.models]};
+}
 export function readGeminiAutoModelFallback(uid?: string | null): boolean {
-  if (typeof window === "undefined") return DEFAULT_GEMINI_AUTO_MODEL_FALLBACK;
-  const resolvedUid = resolveGeminiPreferenceUid(uid);
-  if (!resolvedUid) return DEFAULT_GEMINI_AUTO_MODEL_FALLBACK;
-  try {
-    return window.localStorage.getItem(getStorageKey(resolvedUid)) !== "false";
-  } catch {
-    return DEFAULT_GEMINI_AUTO_MODEL_FALLBACK;
-  }
+  return readGeminiSelection(uid).auto;
 }
-
-export function writeGeminiAutoModelFallback(
-  enabled: boolean,
-  uid?: string | null,
-): void {
-  if (typeof window === "undefined") return;
-  const resolvedUid = resolveGeminiPreferenceUid(uid);
-  if (!resolvedUid) return;
-  try {
-    window.localStorage.setItem(getStorageKey(resolvedUid), enabled ? "true" : "false");
-  } catch {
-    // Browser storage may be unavailable. Firestore remains the account source of truth.
-  }
+export function readGeminiFixedModels(uid?: string | null): GeminiFixedModel[] {
+  return readGeminiSelection(uid).models;
 }
-
 export function readGeminiFixedModel(uid?: string | null): GeminiFixedModel {
-  if (typeof window === 'undefined') return DEFAULT_GEMINI_FIXED_MODEL;
-  const resolvedUid = resolveGeminiPreferenceUid(uid);
-  if (!resolvedUid) return DEFAULT_GEMINI_FIXED_MODEL;
-  try {
-    const stored = window.localStorage.getItem(`${GEMINI_FIXED_MODEL_STORAGE_BASE}.${resolvedUid}`);
-    return isGeminiFixedModel(stored) ? stored : DEFAULT_GEMINI_FIXED_MODEL;
-  } catch {
-    return DEFAULT_GEMINI_FIXED_MODEL;
-  }
+  return readGeminiFixedModels(uid)[0];
 }
-
-export function writeGeminiFixedModel(value: unknown, uid?: string | null): void {
-  if (typeof window === 'undefined') return;
-  const resolvedUid = resolveGeminiPreferenceUid(uid);
-  if (!resolvedUid) return;
-  const model = isGeminiFixedModel(value) ? value : DEFAULT_GEMINI_FIXED_MODEL;
-  try {
-    window.localStorage.setItem(`${GEMINI_FIXED_MODEL_STORAGE_BASE}.${resolvedUid}`, model);
-  } catch {
-    // Firestore profile is authoritative; never block the existing local generation path.
+export function readGeminiSelectionError(uid: string): string | null { return stateFor(uid).error; }
+export function stageGeminiSelection(uid: string, value: GeminiSelection): void {
+  if (auth.currentUser?.uid !== uid || !valid(value)) return;
+  const s = stateFor(uid);
+  if (same(s.pending?.target || s.confirmed, value)) return;
+  s.error = null;
+  s.flushRequested = false;
+  if (!s.flight && same(s.confirmed,value)) {
+    if (s.pending) clear(uid,s,s.pending.token);
+  } else {
+    const entry: Pending = {
+      token: globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+      base: s.confirmed, target: {auto:value.auto, models:[...value.models]},
+      ...(s.flight ? {prior:s.flight.target} : {}),
+    };
+    s.pending = entry;
+    if (!persist(uid,entry)) s.error = '이 기기에 미저장 설정을 보존할 수 없습니다. 페이지 이동 전에 연결 상태를 확인해 주세요.';
   }
+  emit(uid);
+}
+export function hydrateGeminiSelection(uid: string, value: unknown, authoritative: boolean): void {
+  if (auth.currentUser?.uid !== uid) return;
+  const s = stateFor(uid);
+  const incoming = normalizeGeminiSelection(value);
+  if (!authoritative) {
+    if (!s.verified && !s.pending) {
+      s.confirmed = incoming;
+      cacheConfirmed(uid,incoming);
+      emit(uid);
+    }
+    return;
+  }
+  s.verified = true;
+  const pending = s.pending;
+  if (pending) {
+    if (same(incoming,pending.target)) {
+      clear(uid,s,pending.token);
+      s.error = null;
+    } else if (pending.prior && same(incoming,pending.prior)) {
+      const next = {...pending, base:incoming, prior:undefined};
+      s.pending = next;
+      persist(uid,next);
+    } else if (!same(incoming,pending.base)) {
+      // Do not replay an old offline intent over another device's changed state.
+      clear(uid,s,pending.token);
+      s.error = '다른 기기에서 Gemini 설정이 변경되었습니다. 다시 선택해 주세요.';
+      s.flushRequested = false;
+    }
+  }
+  s.confirmed = incoming;
+  cacheConfirmed(uid,incoming);
+  if (s.flight && s.acknowledged && (same(incoming,s.flight.target) || !same(incoming,s.flight.base))) {
+    s.flight = null; s.acknowledged = false;
+  }
+  emit(uid);
+  if (s.flushRequested && s.pending && !s.flight) void flushGeminiSelection(uid);
+}
+export async function flushGeminiSelection(uid: string): Promise<void> {
+  if (auth.currentUser?.uid !== uid) return;
+  const s = stateFor(uid);
+  s.flushRequested = true;
+  if (!s.verified || !s.pending || s.flight) return;
+  const entry = s.pending;
+  const durable = readPending(uid);
+  if (durable && durable.token !== entry.token) {
+    clear(uid,s,entry.token);
+    s.error = '다른 탭에서 Gemini 설정이 변경되었습니다.';
+    s.flushRequested = false; emit(uid); return;
+  }
+  if (same(entry.target,s.confirmed)) {
+    clear(uid,s,entry.token); s.flushRequested = false; emit(uid); return;
+  }
+  s.flight = entry; s.acknowledged = false; s.flushRequested = false;
+  try {
+    await updateDoc(doc(db,'users',uid), {
+      'generationPreferences.autoModelFallback': entry.target.auto,
+      'generationPreferences.fixedModel': entry.target.models[0],
+      'generationPreferences.fixedModels': entry.target.models,
+      updatedAt: Date.now(),
+    });
+    s.acknowledged = true;
+    if (same(s.confirmed,entry.target) || !same(s.confirmed,entry.base)) {
+      s.flight = null; s.acknowledged = false;
+    }
+  } catch (error) {
+    s.flight = null; s.acknowledged = false; s.flushRequested = false;
+    s.error = 'Gemini 설정을 저장하지 못했습니다. 다시 시도해 주세요.';
+    console.error('Gemini preference save failed:',error);
+  }
+  emit(uid);
+  if (s.flushRequested && s.pending && !s.flight && !s.error) void flushGeminiSelection(uid);
 }
 
 export function getGeminiModelCooldown(

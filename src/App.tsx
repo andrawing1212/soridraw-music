@@ -1226,7 +1226,7 @@ import {
 } from './lib/firestoreMeasured';
 import { auth, googleProvider, db, functions, httpsCallable, getFirebaseAppCheckToken, readRememberLoginPreference, writeRememberLoginPreference } from './firebase';
 import { startUserPresence } from './services/presenceService';
-import { writeGeminiAutoModelFallback, writeGeminiFixedModel } from './services/geminiModelPreferences';
+import { hydrateGeminiSelection } from './services/geminiModelPreferences';
 import { buildEmailVerificationActionSettings } from './constants/emailVerification';
 import { sanitizeForFirestore } from './lib/utils';
 import { isMusicNoteItemRemoved } from './lib/musicNoteSavedState';
@@ -10505,8 +10505,7 @@ const toggleCycleVariantSelection = (
               hardBanTerms: Array.isArray(data.lyricClicheGuard?.hardBanTerms) ? data.lyricClicheGuard.hardBanTerms : [],
               softBanTerms: Array.isArray(data.lyricClicheGuard?.softBanTerms) ? data.lyricClicheGuard.softBanTerms : [],
             });
-            writeGeminiAutoModelFallback(data.generationPreferences?.autoModelFallback !== false, currentUser.uid);
-            writeGeminiFixedModel(data.generationPreferences?.fixedModel, currentUser.uid);
+            hydrateGeminiSelection(currentUser.uid, data.generationPreferences, isServerSnapshot && !docSnap.metadata.hasPendingWrites);
             setIsUserLyricClicheGuardReady(true);
 
             if (data.accountStatus) {
@@ -10541,8 +10540,7 @@ const toggleCycleVariantSelection = (
             writeCachedUserRole(currentUser.uid, 'free');
             setUserStatus('active');
             setUserLyricClicheGuard(null);
-            writeGeminiAutoModelFallback(true, currentUser.uid);
-            writeGeminiFixedModel(null, currentUser.uid);
+            hydrateGeminiSelection(currentUser.uid, null, false);
             setIsUserLyricClicheGuardReady(true);
 
             if (isServerSnapshot) {
@@ -10617,8 +10615,7 @@ const toggleCycleVariantSelection = (
               ? cachedUserProfileForRefresh.lyricClicheGuard.softBanTerms
               : [],
           });
-          writeGeminiAutoModelFallback(cachedUserProfileForRefresh.generationPreferences?.autoModelFallback !== false, currentUser.uid);
-          writeGeminiFixedModel(cachedUserProfileForRefresh.generationPreferences?.fixedModel, currentUser.uid);
+          hydrateGeminiSelection(currentUser.uid, cachedUserProfileForRefresh.generationPreferences, false);
           setIsUserLyricClicheGuardReady(true);
           if (cachedUserProfileForRefresh.accountStatus) {
             const cachedStatus = cachedUserProfileForRefresh.accountStatus as AccountStatus;

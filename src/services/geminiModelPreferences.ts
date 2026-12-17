@@ -153,6 +153,20 @@ type SelectionState = {confirmed: GeminiSelection; verified: boolean; pending: P
 const CONFIRMED_KEY = 'soridraw.geminiSelection.v2.';
 const PENDING_KEY = 'soridraw.geminiSelectionPending.v2.';
 export const GEMINI_SELECTION_EVENT = 'soridraw:gemini-selection';
+export const GEMINI_SELECTION_VERIFY_EVENT = 'soridraw:gemini-selection-verify';
+const verificationRequests = new Set<string>();
+export function requestGeminiSelectionVerification(uid: string): void {
+  if (!uid || auth.currentUser?.uid !== uid || typeof window === 'undefined') return;
+  verificationRequests.add(uid);
+  window.dispatchEvent(new CustomEvent(GEMINI_SELECTION_VERIFY_EVENT, {detail:{uid}}));
+}
+export function needsGeminiSelectionVerification(uid: string): boolean {
+  return verificationRequests.has(uid) || Boolean(stateFor(uid).pending);
+}
+export function resetGeminiSelectionVerification(uid: string): void {
+  const state = states.get(uid);
+  if (state) state.verified = false;
+}
 const states = new Map<string, SelectionState>();
 const defaults = (): GeminiSelection => ({auto: true, models: [DEFAULT_GEMINI_FIXED_MODEL]});
 const same = (a: GeminiSelection, b: GeminiSelection) =>
@@ -264,6 +278,7 @@ export function hydrateGeminiSelection(uid: string, value: unknown, authoritativ
     return;
   }
   s.verified = true;
+  verificationRequests.delete(uid);
   const pending = s.pending;
   if (pending) {
     if (same(incoming,pending.target)) {
@@ -291,8 +306,10 @@ export function hydrateGeminiSelection(uid: string, value: unknown, authoritativ
 export async function flushGeminiSelection(uid: string): Promise<void> {
   if (auth.currentUser?.uid !== uid) return;
   const s = stateFor(uid);
+  if (!s.pending) return;
   s.flushRequested = true;
-  if (!s.verified || !s.pending || s.flight) return;
+  if (!s.verified) { requestGeminiSelectionVerification(uid); return; }
+  if (s.flight) return;
   const entry = s.pending;
   const durable = readPending(uid);
   if (durable && durable.token !== entry.token) {

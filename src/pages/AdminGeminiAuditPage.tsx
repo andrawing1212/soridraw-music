@@ -21,6 +21,7 @@ import {
 } from '../services/geminiAuditLog';
 import { readPreviewGeminiModelAvailability, type GeminiModelAvailabilityResult } from '../services/geminiProxyClient';
 import { geminiUserErrorText } from '../services/geminiUserErrorText';
+import { getGeminiAuditDisplayState, type GeminiAuditDisplayState } from '../services/geminiAuditSessionDisplayState';
 
 const CONTEXT_LABELS: Record<string, string> = {
   generateSong: '최초 곡 생성',
@@ -168,18 +169,25 @@ function modelSkipReasonText(skip: GeminiAuditModelSkip): string {
   return geminiErrorText(skip.detail) || '모델 상태 정책으로 제외';
 }
 
-function statusBadge(session: GeminiAuditSession) {
-  if (session.status === 'success') {
+function statusBadge(session: GeminiAuditSession, displayState: GeminiAuditDisplayState) {
+  if (displayState === 'success') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-1 text-[11px] font-black text-emerald-400">
         <CheckCircle2 className="h-3 w-3" /> 완료
       </span>
     );
   }
-  if (session.status === 'failed') {
+  if (displayState === 'failed') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-red-500/12 px-2 py-1 text-[11px] font-black text-red-400">
         <AlertTriangle className="h-3 w-3" /> 실패
+      </span>
+    );
+  }
+  if (displayState === 'unconfirmed') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-1 text-[11px] font-black text-amber-300">
+        <AlertTriangle className="h-3 w-3" /> 종료 상태 미확인
       </span>
     );
   }
@@ -217,7 +225,9 @@ export default function AdminGeminiAuditPage() {
     const handleUpdate = () => refresh();
     window.addEventListener(GEMINI_AUDIT_EVENT, handleUpdate);
     window.addEventListener('storage', handleUpdate);
+    const ticker = window.setInterval(handleUpdate, 60_000);
     return () => {
+      window.clearInterval(ticker);
       window.removeEventListener(GEMINI_AUDIT_EVENT, handleUpdate);
       window.removeEventListener('storage', handleUpdate);
     };
@@ -335,6 +345,7 @@ export default function AdminGeminiAuditPage() {
         <div className="space-y-3">
           {sessions.map((session) => {
             const summary = summarizeGeminiAuditSession(session);
+            const displayState = getGeminiAuditDisplayState(session);
             const expanded = expandedId === session.id;
             const unreportedSuccess = session.status === 'success' && summary.callCount === 0;
             return (
@@ -346,7 +357,7 @@ export default function AdminGeminiAuditPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-black text-[var(--text-primary)]">{session.operation}</span>
-                      {statusBadge(session)}
+                      {statusBadge(session, displayState)}
                       {summary.callCount > 1 && (
                         <span className="rounded-full bg-brand-orange/12 px-2 py-1 text-[11px] font-black text-brand-orange">
                           추가 호출 {summary.callCount - 1}회
@@ -357,7 +368,7 @@ export default function AdminGeminiAuditPage() {
                       <span>{dateText(session.startedAt)}</span>
                       <span>{unreportedSuccess ? '호출 기록 없음' : `호출 ${summary.callCount}회`}</span>
                       <span>{unreportedSuccess ? '사용량 기록 없음' : `전체 ${numberText(summary.totalTokens)}토큰`}</span>
-                      <span>{durationText(summary.durationMs)}</span>
+                      <span>{displayState === 'unconfirmed' ? `경과 ${durationText(summary.durationMs)} · 종료 시간 미기록` : durationText(summary.durationMs)}</span>
                     </div>
                     {session.resultLabel && (
                       <p className="mt-1 truncate text-xs font-semibold text-[var(--text-secondary)]">{session.resultLabel}</p>
@@ -384,6 +395,12 @@ export default function AdminGeminiAuditPage() {
                         </div>
                       ))}
                     </div>
+
+                    {displayState === 'unconfirmed' && (
+                      <div className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs leading-5 text-amber-200">
+                        마지막 호출 기록 이후 오랫동안 상태 갱신이 없어 종료 여부를 확인할 수 없습니다. 앱 종료나 기록 누락일 수 있습니다. 성공·실패는 스튜디오 결과 및 최근 생성곡에서 확인해 주세요. 이 기록만으로 과금 여부도 판단할 수 없습니다.
+                      </div>
+                    )}
 
                     {unreportedSuccess && (
                       <div className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs leading-5 text-amber-200">

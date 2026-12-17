@@ -690,12 +690,12 @@ export default function MyPage({ onLogout }: MyPageProps) {
  </div>
  <h3 className="mt-4 text-sm font-black text-zinc-100">생성 모델 자동 전환</h3>
  <p className="mt-1 text-sm leading-relaxed text-white/56">
- 기본 Gemini 모델은 무료 API 한도가 많은 순서에 따라 한도 초과 또는 사용 불가 상태일 때만 대체 Gemini 모델로 전환합니다. (Google API 유료 이용자로 원하는 모델을 고정하고 싶다면 해제해 주세요.)
- 정상 생성, 느린 응답, 가사 품질이나 형식 문제로는 전환하지 않습니다.
+ 곡 생성모델은 Gemini 모델을 기본으로하며 무료 API 한도에 따라 초과 또는 사용 불가 상태일 때만 대체 Gemini 모델로 전환됩니다. (모델을 고정해서 사용하셔도 되며, 모델별 한도는 개별 'Gemini API 비율 제한'을 확인하세요.)
  </p>
- {autoModelFallbackMessage && (
- <p className="mt-2 text-xs font-bold text-zinc-400">{autoModelFallbackMessage}</p>
- )}
+ <div className="mt-2 grid text-xs font-bold leading-4 text-zinc-400">
+ <p aria-hidden="true" className="invisible col-start-1 row-start-1">고정 모델이 gemini-3.5-flash-lite로 저장되었습니다.</p>
+ <p role="status" aria-live="polite" aria-atomic="true" className="col-start-1 row-start-1">{isSavingAutoModelFallback ? '설정 저장 중…' : autoModelFallbackMessage || ''}</p>
+ </div>
  </div>
  <button
  type="button"

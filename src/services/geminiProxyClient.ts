@@ -1,6 +1,6 @@
 import type { GoogleGenAI } from '@google/genai';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
-import { getGeminiModelCooldown } from './geminiModelPreferences';
+import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModel } from './geminiModelPreferences';
 import { recordGeminiAuditModelSkips } from './geminiAuditLog';
 
 const CLOUD_FUNCTIONS_BASE_URL = 'https://us-central1-soridraw-app-866a5.cloudfunctions.net';
@@ -29,12 +29,11 @@ const SMALL_REPAIR_CONTEXTS = new Set([
 const SORIDRAW_887_LATENCY_FASTPATH = true;
 const SORIDRAW_888_SPLIT_LANGUAGE_MIX_ROUTE = true;
 const INITIAL_SONG_MODEL_CHAIN = [
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
-  'gemini-3.7-flash',
+  'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
-] as const;
+  'gemini-3.6-flash',
+] as const; // Hydrogen stays excluded until the server/API compatibility gate passes.
 const LANGUAGE_MIX_MODEL_CHAIN = [
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -379,11 +378,21 @@ function resolveLatencyModelChain(meta: any, requestParams: any): string[] {
   }
 
   if (isInitialSongGenerationContext(context) && requested.length > 1) {
-    // App142: the proxy owns the verified five-model production chain.
-    // Older callers may not know newly released stable models yet, so build the
-    // chain here while still honoring the existing per-model cooldown cache.
-    const initialFastChain = INITIAL_SONG_MODEL_CHAIN.filter((model) => !getGeminiModelCooldown(model));
-    return initialFastChain.length ? initialFastChain : [...INITIAL_SONG_MODEL_CHAIN];
+    // The approved initial order is independent of older caller lists.
+    // Do not revive a cooling model while a configured alternative is available.
+    const ranked = INITIAL_SONG_MODEL_CHAIN.map((model) => ({ model, cooldown: getGeminiModelCooldown(model) }));
+    const initialFastChain = ranked.filter(({ cooldown }) => !cooldown).map(({ model }) => model);
+    if (initialFastChain.length) return initialFastChain;
+    // A full daily-quota wall cannot heal inside this session; do not waste one
+    // physical request simply because one expiry is earlier than the others.
+    if (ranked.every(({ cooldown }) => cooldown?.reason === 'daily_quota_exhausted')) {
+      throw Object.assign(new Error('GEMINI_RATE_LIMITED: 모든 자동 생성 모델의 일일 사용량이 소진되었습니다.'), {
+        status: 429,
+        code: 429,
+      });
+    }
+    // For transient rate limits, keep the existing single earliest-expiry probe.
+    return ranked.sort((a, b) => (a.cooldown?.remainingMs || 0) - (b.cooldown?.remainingMs || 0)).slice(0, 1).map(({ model }) => model);
   }
 
   return requested;
@@ -426,7 +435,12 @@ async function generateContentViaFirebase(params: any): Promise<any> {
 
   const idToken = await user.getIdToken();
   const appCheckToken = await getFirebaseAppCheckToken();
-  const requestParams = normalizeModelRequest(params);
+  // A signed-in manual selection is an exact singleton for every outbound
+  // generation/repair/language-mix request. Never silently expand it at proxy time.
+  const manualFixedModel = readGeminiAutoModelFallback(user.uid) ? null : readGeminiFixedModel(user.uid);
+  const requestParams = normalizeModelRequest(
+    manualFixedModel ? { ...params, model: manualFixedModel } : params,
+  );
   const meta = requestParams?.__soridrawMeta || {};
   if (requestParams && typeof requestParams === 'object') {
     delete requestParams.__soridrawMeta;
@@ -435,10 +449,18 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   const sessionId = String(meta.sessionId || '').trim();
   const serverSessionId = String(meta.serverSessionId || sessionId).trim();
   const context = String(meta.context || 'Gemini 호출').trim();
-  const requestedModelChain = normalizeRequestedModelChain(meta, requestParams);
-  const preFilteredCooldownSkips = getPreFilteredCooldownSkips(context, requestedModelChain);
-  const adaptiveRepair = resolveAdaptiveSmallRepair(context, sessionId, requestedModelChain);
-  const resolvedModelChain = adaptiveRepair?.modelChain || resolveLatencyModelChain(meta, requestParams);
+  const requestedModelChain = manualFixedModel ? [manualFixedModel] : normalizeRequestedModelChain(meta, requestParams);
+  const preFilteredCooldownSkips = manualFixedModel ? [] : getPreFilteredCooldownSkips(context, requestedModelChain);
+  const adaptiveRepair = manualFixedModel ? null : resolveAdaptiveSmallRepair(context, sessionId, requestedModelChain);
+  const resolvedModelChain = manualFixedModel
+    ? [manualFixedModel]
+    : adaptiveRepair?.modelChain || resolveLatencyModelChain(meta, requestParams);
+  if (manualFixedModel && getGeminiModelCooldown(manualFixedModel)?.reason === 'daily_quota_exhausted') {
+    throw Object.assign(new Error('GEMINI_RATE_LIMITED: 고정한 Gemini 모델의 일일 사용량이 소진되었습니다.'), {
+      status: 429,
+      code: 429,
+    });
+  }
   const concurrentResult = avoidConcurrentModelProbe(resolvedModelChain, context);
   const modelChain = concurrentResult.modelChain;
   const localModelSkips = dedupeModelSkips([

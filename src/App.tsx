@@ -1226,7 +1226,7 @@ import {
 } from './lib/firestoreMeasured';
 import { auth, googleProvider, db, functions, httpsCallable, getFirebaseAppCheckToken, readRememberLoginPreference, writeRememberLoginPreference } from './firebase';
 import { startUserPresence } from './services/presenceService';
-import { writeGeminiAutoModelFallback } from './services/geminiModelPreferences';
+import { writeGeminiAutoModelFallback, writeGeminiFixedModel } from './services/geminiModelPreferences';
 import { buildEmailVerificationActionSettings } from './constants/emailVerification';
 import { sanitizeForFirestore } from './lib/utils';
 import { isMusicNoteItemRemoved } from './lib/musicNoteSavedState';
@@ -10506,6 +10506,7 @@ const toggleCycleVariantSelection = (
               softBanTerms: Array.isArray(data.lyricClicheGuard?.softBanTerms) ? data.lyricClicheGuard.softBanTerms : [],
             });
             writeGeminiAutoModelFallback(data.generationPreferences?.autoModelFallback !== false, currentUser.uid);
+            writeGeminiFixedModel(data.generationPreferences?.fixedModel, currentUser.uid);
             setIsUserLyricClicheGuardReady(true);
 
             if (data.accountStatus) {
@@ -10541,6 +10542,7 @@ const toggleCycleVariantSelection = (
             setUserStatus('active');
             setUserLyricClicheGuard(null);
             writeGeminiAutoModelFallback(true, currentUser.uid);
+            writeGeminiFixedModel(null, currentUser.uid);
             setIsUserLyricClicheGuardReady(true);
 
             if (isServerSnapshot) {
@@ -10616,6 +10618,7 @@ const toggleCycleVariantSelection = (
               : [],
           });
           writeGeminiAutoModelFallback(cachedUserProfileForRefresh.generationPreferences?.autoModelFallback !== false, currentUser.uid);
+          writeGeminiFixedModel(cachedUserProfileForRefresh.generationPreferences?.fixedModel, currentUser.uid);
           setIsUserLyricClicheGuardReady(true);
           if (cachedUserProfileForRefresh.accountStatus) {
             const cachedStatus = cachedUserProfileForRefresh.accountStatus as AccountStatus;

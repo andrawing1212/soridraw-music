@@ -276,9 +276,9 @@ function normalizeRequestedModelChain(meta: any, requestParams: any): string[] {
     : [];
   const primaryModel = String(requestParams?.model || '').trim();
   const normalized = [primaryModel, ...requested]
-    .filter((model, index, all) => Boolean(model) && all.indexOf(model) === index)
+    .filter((model, index, all) => Boolean(model) && model !== 'gemini-4-hydrogen' && all.indexOf(model) === index)
     .slice(0, 5);
-  return normalized.length ? normalized : requested;
+  return normalized;
 }
 
 function isLanguageMixWholeRewriteContext(context: string): boolean {
@@ -451,6 +451,11 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   const appCheckToken = await getFirebaseAppCheckToken();
   // Use only the ordered selection in manual mode across every outbound path.
   const manualModels = readGeminiAutoModelFallback(user.uid) ? null : readGeminiFixedModels(user.uid);
+  // A stale caller can retain a manual selection while auto mode changes.
+  // Never let that stale primary spend a Hydrogen request in automatic mode.
+  if (!manualModels && String(params?.model || '').trim() === 'gemini-4-hydrogen') {
+    throw new Error('Gemini 4 Hydrogen은 수동 선택에서만 사용할 수 있습니다.');
+  }
   const requestParams = normalizeModelRequest(
     manualModels ? { ...params, model: manualModels[0] } : params,
   );

@@ -126,7 +126,7 @@ test('all ordered manual models exhausted makes zero outbound calls', async () =
   await assert.rejects(promise, error => error.status === 429);
   assert.equal(outbound.length,0);
 });
-test('profile hydration and UI keep ordered local selection and disabled Hydrogen', () => {
+test('profile hydration and UI keep ordered local selection and manual Hydrogen', () => {
   const prefs = fs.readFileSync('src/services/geminiModelPreferences.ts', 'utf8');
   const app = fs.readFileSync('src/App.tsx', 'utf8');
   const myPage = fs.readFileSync('src/pages/MyPage.tsx', 'utf8');
@@ -135,7 +135,7 @@ test('profile hydration and UI keep ordered local selection and disabled Hydroge
   assert.ok(app.includes('hydrateGeminiSelection(currentUser.uid, cachedUserProfileForRefresh.generationPreferences, false)'));
   assert.ok(myPage.includes('toggleGeminiSelectionModel(current, value)'));
   assert.ok(myPage.includes("join(' → ')"));
-  assert.ok(myPage.includes("name: 'Gemini 4 Hydrogen · 호환성 확인 후 제공', ready: false"));
+  assert.ok(myPage.includes("name: 'Gemini 4 Hydrogen', ready: true"));
   assert.ok(!myPage.includes('설정 저장 중…'));
 });
 
@@ -175,14 +175,17 @@ function preferenceHarness(storage=new Map(), options={}) {
     require,module,module.exports,window,class {constructor(type,opts){this.type=type;this.detail=opts.detail;}},{error(){},warn(){}});
   return {api:module.exports,auth,writes,events,deferred,storage};
 }
-test('ordered toggle appends, removes, reappends and keeps one; invalid Hydrogen ignored',()=>{
+test('ordered toggle appends, removes, reappends, keeps one and caps four',()=>{
   const {api}=preferenceHarness();
   const toggle=api.toggleGeminiSelectionModel;
   let v=selection(false,second);
   v=toggle(v,fourth); v=toggle(v,third); v=toggle(v,fourth); v=toggle(v,fourth);
   assert.deepEqual(v,selection(false,second,third,fourth));
   assert.deepEqual(toggle(selection(false,second),second),selection(false,second));
-  assert.deepEqual(toggle(v,'gemini-4-hydrogen'),v);
+  v = toggle(v,'gemini-4-hydrogen');
+  assert.deepEqual(v,selection(false,second,third,fourth,'gemini-4-hydrogen'));
+  assert.deepEqual(toggle(v,first),v);
+  assert.deepEqual(toggle(v,'gemini-unknown'),v);
   assert.deepEqual(toggle(selection(true,second),third),selection(true,second));
 });
 test('legacy single value, malformed list, mirror mismatch and ordered list hydration',()=>{
@@ -302,4 +305,53 @@ test('stale tab token cannot write or clear a newer tab draft; wrong UID is bloc
   await b.api.flushGeminiSelection(uid);
   assert.equal(b.writes.length,0);
   assert.deepEqual(b.api.readGeminiSelection(uid),selection(false,third));
+});
+
+const hydrogen='gemini-4-hydrogen';
+test('Hydrogen manual singleton and ordered chain are authoritative; auto never inherits it',async()=>{
+  for(const context of ['generateSong','languageMixLockedWholeRewrite','smallRepair']){
+    const one=await runCase({auto:false,fixed:[hydrogen],context});
+    await one.promise;
+    assert.deepEqual(one.outbound[0].modelChain,[hydrogen]);
+    assert.equal(one.outbound[0].request.model,hydrogen);
+    const ordered=await runCase({auto:false,fixed:[second,hydrogen],context});
+    await ordered.promise;
+    assert.deepEqual(ordered.outbound[0].modelChain,[second,hydrogen]);
+    const auto=await runCase({auto:true,fixed:[hydrogen],context});
+    await auto.promise;
+    assert.ok(!auto.outbound[0].modelChain.includes(hydrogen));
+  }
+  const exhausted=await runCase({auto:false,fixed:[hydrogen],cooldown:{reason:'daily_quota_exhausted'}});
+  await assert.rejects(exhausted.promise,e=>e.status===429);
+  assert.equal(exhausted.outbound.length,0);
+});
+test('Hydrogen preference clicks W0, flush W1, reload and revert W0',async()=>{
+  const {api,writes,storage}=preferenceHarness();
+  const base=selection(false,first), target=selection(false,hydrogen,second);
+  api.hydrateGeminiSelection(uid,profile(base),true);
+  api.stageGeminiSelection(uid,target);
+  api.stageGeminiSelection(uid,base);
+  await api.flushGeminiSelection(uid);
+  assert.equal(writes.length,0);
+  api.stageGeminiSelection(uid,target);
+  assert.equal(writes.length,0);
+  await api.flushGeminiSelection(uid);
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].data['generationPreferences.fixedModels'],target.models);
+  api.hydrateGeminiSelection(uid,profile(target),true);
+  const reload=preferenceHarness(storage);
+  assert.deepEqual(reload.api.readGeminiSelection(uid),target);
+  reload.api.hydrateGeminiSelection(uid,profile(target),true);
+  await reload.api.flushGeminiSelection(uid);
+  assert.equal(reload.writes.length,0);
+});
+test('Hydrogen request config removes unsupported sampling and thinking budget without losing schema',()=>{
+  const i=source.indexOf('function normalizeModelRequest('), j=source.indexOf('\n}\n',i)+2;
+  const compiled=ts.transpileModule(source.slice(i,j),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const normalize=new Function(compiled+'\nreturn normalizeModelRequest;')();
+  const config={temperature:0.7,topP:0.9,topK:20,thinkingConfig:{thinkingLevel:'MINIMAL',thinkingBudget:100},responseSchema:{type:'OBJECT'}};
+  const result=normalize({model:hydrogen,config});
+  assert.deepEqual(result.config,{thinkingConfig:{thinkingLevel:'MEDIUM'},responseSchema:{type:'OBJECT'}});
+  assert.equal(config.thinkingConfig.thinkingBudget,100);
+  assert.equal(normalize({model:hydrogen,config:{thinkingConfig:{thinkingLevel:'LOW'}}}).config.thinkingConfig.thinkingLevel,'LOW');
 });

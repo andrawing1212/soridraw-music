@@ -164,12 +164,12 @@ test('all four daily quota cooldowns fail closed before a proxy request', () => 
 
 test('a transient cooldown still permits only the earliest-expiry probe', () => {
   const route = build((model) => ({
-    remainingMs: model === 'gemini-3.8-flash' ? 1000 : 20_000,
-    reason: model === 'gemini-3.8-flash' ? 'quota_or_rate_limit' : 'daily_quota_exhausted',
+    remainingMs: model === 'gemini-3.6-flash' ? 1000 : 20_000,
+    reason: model === 'gemini-3.6-flash' ? 'quota_or_rate_limit' : 'daily_quota_exhausted',
   }), ready, 'gemini-3.5-flash-lite');
   assert.deepEqual(
     route({ context: 'generateSong v2', modelChain: ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] }, { model: 'gemini-3.6-flash' }),
-    ['gemini-3.5-flash-lite'],
+    ['gemini-3.6-flash'],
   );
 });
 

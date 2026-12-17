@@ -1,0 +1,31 @@
+name: GPT APP Hydrogen manual isolated QA
+on:
+  push:
+    branches: [qa/app-hydrogen-manual-20261218]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/qa/app-hydrogen-manual-20261218'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - run: npm ci --no-audit --no-fund
+      - name: Manual preferences and routing regressions
+        run: node --test test/studioManualGeminiModelSingleton.test.mjs test/studioInitialGeminiModelOrder.test.mjs test/studioV1TerminalGeminiFallback.test.mjs
+      - name: TypeScript
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Vite
+        if: ${{ !cancelled() }}
+        run: npm run build
+      - name: Activation gate (must fail closed until main Functions source ready)
+        if: ${{ !cancelled() }}
+        run: node --test test/gemini4HydrogenActivationGate.test.mjs

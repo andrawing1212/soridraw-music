@@ -15,7 +15,7 @@ const functionSource = source.slice(start, end)
 
 const dependencies = [
   'console', 'auth', 'getFirebaseAppCheckToken', 'normalizeModelRequest',
-  'readGeminiAutoModelFallback', 'readGeminiFixedModels',
+  'readGeminiAutoModelFallback', 'readGeminiFixedModels', 'isGeminiModelServerAvailable', 'DEFAULT_GEMINI_FIXED_MODEL',
   'normalizeRequestedModelChain', 'getPreFilteredCooldownSkips',
   'resolveAdaptiveSmallRepair', 'resolveLatencyModelChain', 'getGeminiModelCooldown',
   'avoidConcurrentModelProbe', 'dedupeModelSkips', 'recordGeminiAuditModelSkips',
@@ -26,7 +26,7 @@ const dependencies = [
 ];
 const factory = new Function(...dependencies, functionSource + '\nreturn generateContentViaFirebase;');
 
-async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null }) {
+async function runCase({ auto, fixed = ['gemini-3.6-flash'], context = 'generateSong', cooldown = null }) {
   const outbound = [];
   const boundary = {
     console: { info() {}, warn() {} },
@@ -34,7 +34,9 @@ async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generate
     async getFirebaseAppCheckToken() { return null; },
     normalizeModelRequest: (params) => ({ ...params }),
     readGeminiAutoModelFallback: () => auto,
-    readGeminiFixedModels: () => fixed,
+    readGeminiFixedModels: () => fixed.filter(m => m !== 'gemini-3.8-flash').length ? fixed.filter(m => m !== 'gemini-3.8-flash') : ['gemini-3.5-flash-lite'],
+    isGeminiModelServerAvailable: model => model !== 'gemini-3.8-flash',
+    DEFAULT_GEMINI_FIXED_MODEL: 'gemini-3.5-flash-lite',
     normalizeRequestedModelChain: (meta, params) => [params.model, ...(meta.modelChain || [])],
     getPreFilteredCooldownSkips: () => [],
     resolveAdaptiveSmallRepair: () => null,
@@ -82,8 +84,8 @@ for (const context of [
     const { outbound, promise } = await runCase({ auto: false, context });
     await promise;
     assert.equal(outbound.length, 1);
-    assert.deepEqual(outbound[0].modelChain, ['gemini-3.8-flash']);
-    assert.equal(outbound[0].request.model, 'gemini-3.8-flash');
+    assert.deepEqual(outbound[0].modelChain, ['gemini-3.6-flash']);
+    assert.equal(outbound[0].request.model, 'gemini-3.6-flash');
   });
 }
 
@@ -110,7 +112,7 @@ test('ordered manual selection is authoritative across all paths', async () => {
     const { outbound, promise } = await runCase({ auto: false, fixed, context });
     await promise;
     assert.equal(outbound.length, 1);
-    assert.deepEqual(outbound[0].modelChain, fixed);
+    assert.deepEqual(outbound[0].modelChain, fixed.filter(m => m !== 'gemini-3.8-flash'));
     assert.equal(outbound[0].request.model, fixed[0]);
   }
 });
@@ -143,12 +145,14 @@ test('profile hydration and UI keep ordered local selection and disabled Hydroge
 // Execute the actual TypeScript preference authority with only local storage,
 // auth, event and Firestore write boundaries mocked. No network.
 const prefSource = fs.readFileSync('src/services/geminiModelPreferences.ts','utf8');
-const js = ts.transpileModule(prefSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+// Existing 4-model regression cases run with the reversible readiness gate ON.
+const js = ts.transpileModule(prefSource.replace('export const GEMINI_38_SERVER_READY = false;', 'export const GEMINI_38_SERVER_READY = true;'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const runtimeJs = ts.transpileModule(prefSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const first='gemini-3.5-flash-lite', second='gemini-3.1-flash-lite', third='gemini-3.8-flash', fourth='gemini-3.6-flash';
 const uid='synthetic-user';
 const selection=(auto,...models)=>({auto,models});
 const profile=v=>({autoModelFallback:v.auto,fixedModel:v.models[0],fixedModels:v.models});
-function preferenceHarness(storage=new Map(), options={}) {
+function preferenceHarness(storage=new Map(), options={}, compiled=js) {
   const writes=[], events=[], deferred=[];
   const auth={currentUser:{uid}};
   const localStorage={
@@ -171,7 +175,7 @@ function preferenceHarness(storage=new Map(), options={}) {
     };
     throw Error('unexpected dependency '+name);
   }
-  new Function('require','module','exports','window','CustomEvent','console',js)(
+  new Function('require','module','exports','window','CustomEvent','console',compiled)(
     require,module,module.exports,window,class {constructor(type,opts){this.type=type;this.detail=opts.detail;}},{error(){},warn(){}});
   return {api:module.exports,auth,writes,events,deferred,storage};
 }
@@ -302,4 +306,17 @@ test('stale tab token cannot write or clear a newer tab draft; wrong UID is bloc
   await b.api.flushGeminiSelection(uid);
   assert.equal(b.writes.length,0);
   assert.deepEqual(b.api.readGeminiSelection(uid),selection(false,third));
+});
+
+test('production gate removes only 3.8 from legacy profile and local storage with Firestore W0', () => {
+  const storage = new Map();
+  storage.set('soridraw.geminiSelection.v2.' + uid, JSON.stringify(selection(false, third, fourth, second)));
+  const {api,writes} = preferenceHarness(storage, {}, runtimeJs);
+  assert.equal(api.GEMINI_38_SERVER_READY, false);
+  assert.equal(api.isGeminiFixedModel(third), false);
+  assert.deepEqual(api.readGeminiSelection(uid), selection(false,fourth,second));
+  assert.deepEqual(api.normalizeGeminiSelection(profile(selection(false,third,fourth,second))),selection(false,fourth,second));
+  assert.deepEqual(api.normalizeGeminiSelection(profile(selection(false,third))),selection(false,first));
+  assert.deepEqual(api.toggleGeminiSelectionModel(selection(false,fourth),third),selection(false,fourth));
+  assert.equal(writes.length,0);
 });

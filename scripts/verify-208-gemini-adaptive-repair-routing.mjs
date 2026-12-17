@@ -19,6 +19,8 @@ assert(
   'Initial song model order changed',
 );
 
+assert(src.includes('INITIAL_SONG_MODEL_CHAIN.filter(isGeminiModelServerAvailable)'), '3.8 must be filtered from the active initial chain');
+assert(src.includes('normalizeRequestedModelChain(meta, requestParams).filter(isGeminiModelServerAvailable)'), '3.8 must not leak to outbound model chains');
 const repair = src.match(/const FAST_REPAIR_MODEL_CHAIN = \[([\s\S]*?)\] as const;/);
 assert(repair, 'FAST_REPAIR_MODEL_CHAIN missing');
 const repairModels = [...repair[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);

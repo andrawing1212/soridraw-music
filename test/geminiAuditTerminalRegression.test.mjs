@@ -146,7 +146,7 @@ test('title setup exception closes audit', async () => {
   };
   const names = Object.keys(deps);
   const run = new Function(...names, `${js(fn)}; return translateKoreanTitleToEnglish;`)(...names.map((k) => deps[k]));
-  assert.equal(await run('제목', '설명'), 'The Sound of Circling Back');
+  await assert.rejects(run('제목', '설명'), /로그인/);
   assert.equal(only(api)[0].status, 'failed');
 });
 

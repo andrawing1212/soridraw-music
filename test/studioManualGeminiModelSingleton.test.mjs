@@ -14,7 +14,7 @@ const functionSource = source.slice(start, end)
 
 const dependencies = [
   'console', 'auth', 'getFirebaseAppCheckToken', 'normalizeModelRequest',
-  'readGeminiAutoModelFallback', 'readGeminiFixedModel',
+  'readGeminiAutoModelFallback', 'readGeminiFixedModels',
   'normalizeRequestedModelChain', 'getPreFilteredCooldownSkips',
   'resolveAdaptiveSmallRepair', 'resolveLatencyModelChain', 'getGeminiModelCooldown',
   'avoidConcurrentModelProbe', 'dedupeModelSkips', 'recordGeminiAuditModelSkips',
@@ -25,7 +25,7 @@ const dependencies = [
 ];
 const factory = new Function(...dependencies, functionSource + '\nreturn generateContentViaFirebase;');
 
-async function runCase({ auto, fixed = 'gemini-3.8-flash', context = 'generateSong', cooldown = null }) {
+async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null }) {
   const outbound = [];
   const boundary = {
     console: { info() {}, warn() {} },
@@ -33,12 +33,12 @@ async function runCase({ auto, fixed = 'gemini-3.8-flash', context = 'generateSo
     async getFirebaseAppCheckToken() { return null; },
     normalizeModelRequest: (params) => ({ ...params }),
     readGeminiAutoModelFallback: () => auto,
-    readGeminiFixedModel: () => fixed,
+    readGeminiFixedModels: () => fixed,
     normalizeRequestedModelChain: (meta, params) => [params.model, ...(meta.modelChain || [])],
     getPreFilteredCooldownSkips: () => [],
     resolveAdaptiveSmallRepair: () => null,
     resolveLatencyModelChain: (meta, params) => [params.model, ...(meta.modelChain || [])],
-    getGeminiModelCooldown: () => cooldown,
+    getGeminiModelCooldown: (model) => typeof cooldown === 'function' ? cooldown(model) : cooldown,
     avoidConcurrentModelProbe: (models) => ({ modelChain: models, skips: [] }),
     dedupeModelSkips: (skips) => skips,
     recordGeminiAuditModelSkips() {},
@@ -103,15 +103,37 @@ test('automatic mode does not inherit the remembered manual model', async () => 
   assert.ok(outbound[0].modelChain.length > 1);
 });
 
-test('profile hydration and UI preserve a single checked model', () => {
+test('ordered manual selection is authoritative across all paths', async () => {
+  const fixed = ['gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+  for (const context of ['generateSong', 'generateSong v2', 'generateSongCompactFallback', 'languageMixLockedWholeRewrite', 'smallRepair']) {
+    const { outbound, promise } = await runCase({ auto: false, fixed, context });
+    await promise;
+    assert.equal(outbound.length, 1);
+    assert.deepEqual(outbound[0].modelChain, fixed);
+    assert.equal(outbound[0].request.model, fixed[0]);
+  }
+});
+test('manual daily exhausted model skips to the next selected model only', async () => {
+  const fixed = ['gemini-3.1-flash-lite', 'gemini-3.6-flash'];
+  const { outbound, promise } = await runCase({ auto: false, fixed, cooldown: model => model === fixed[0] ? {reason:'daily_quota_exhausted'} : null });
+  await promise;
+  assert.deepEqual(outbound[0].modelChain, [fixed[1]]);
+  assert.equal(outbound[0].request.model, fixed[1]);
+});
+test('all ordered manual models exhausted makes zero outbound calls', async () => {
+  const { outbound, promise } = await runCase({ auto:false, fixed:['gemini-3.1-flash-lite','gemini-3.6-flash'], cooldown:{reason:'daily_quota_exhausted'} });
+  await assert.rejects(promise, error => error.status === 429);
+  assert.equal(outbound.length,0);
+});
+test('profile hydration and UI keep ordered local selection and disabled Hydrogen', () => {
   const prefs = fs.readFileSync('src/services/geminiModelPreferences.ts', 'utf8');
   const app = fs.readFileSync('src/App.tsx', 'utf8');
   const myPage = fs.readFileSync('src/pages/MyPage.tsx', 'utf8');
-  assert.ok(prefs.includes('isGeminiFixedModel(value) ? value : DEFAULT_GEMINI_FIXED_MODEL'));
-  assert.ok(app.includes('writeGeminiFixedModel(data.generationPreferences?.fixedModel, currentUser.uid)'));
-  assert.ok(app.includes('writeGeminiFixedModel(cachedUserProfileForRefresh.generationPreferences?.fixedModel, currentUser.uid)'));
-  assert.ok(myPage.includes("if (value === fixedGeminiModel) return;"));
-  assert.ok(myPage.includes("isGeminiFixedModel(profileModel) ? profileModel : DEFAULT_GEMINI_FIXED_MODEL"));
-  assert.ok(myPage.includes("'generationPreferences.fixedModel': value"));
-  assert.ok(myPage.includes("{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen · 호환성 확인 후 제공', ready: false }"));
+  assert.ok(prefs.includes("'generationPreferences.fixedModels': entry.target.models"));
+  assert.ok(app.includes('hydrateGeminiSelection(currentUser.uid, data.generationPreferences, isServerSnapshot && !docSnap.metadata.hasPendingWrites)'));
+  assert.ok(app.includes('hydrateGeminiSelection(currentUser.uid, cachedUserProfileForRefresh.generationPreferences, false)'));
+  assert.ok(myPage.includes('selected && current.models.length === 1'));
+  assert.ok(myPage.includes("join(' → ')"));
+  assert.ok(myPage.includes("name: 'Gemini 4 Hydrogen · 호환성 확인 후 제공', ready: false"));
+  assert.ok(!myPage.includes('설정 저장 중…'));
 });

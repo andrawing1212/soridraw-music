@@ -1,225 +1,10 @@
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
-import { LIKE_BATCH_TIMING_PATH_416, readLikeBatchTimingAt416, parseLikeBatchTiming416, changeLikeBatchTiming416 } from "./exploreLikeBatchSettings416";
-import {
-  APP534_LIFECYCLE_DELETE_HOOK_COMPILED_OPEN,
-  prepareOwnerFollowDeletion534,
-  finishOwnerFollowDeletion534,
-} from "./ownerFollowLifecycle534";
-import { createMusicNotePrivateLyricHttpP0 } from "./musicNotePrivateLyricHttpP0";
-import { getResolvedGenre } from "./musicNoteResolvedGenreP0";
-import { consumeGeminiInteractionSse } from "./geminiInteractionSse";
-import {
-  buildLibraryOversizeFallbackMarker,
-  buildRebuiltLibraryBundle,
-  getDeletedIdsForRebuild,
-  getLibraryBundlePayloadByteSize,
-  getLibraryBundleSourceFingerprint,
-  getLibraryMutationFingerprint,
-  getNextLibraryBundleVersion,
-  hasLibraryBundleRelevantChange,
-  isLibraryBundleCoreCurrent,
-  isMatchingLibraryOversizeFallbackMarker,
-  LIBRARY_LIST_BUNDLE_MAX_BYTES,
-  planLibraryBundleMutation,
-  type LibraryListBundleCore,
-  type LibraryTrackMutation,
-} from "./libraryBundleFreshness";
-import { hasMusicNoteStructureRelevantChange, getMusicNoteStructureSignalVersion } from "./musicNoteStructureSync";
 
 admin.initializeApp({
   databaseURL: "https://soridraw-app-866a5-default-rtdb.firebaseio.com",
 });
-
-// P0: source registration only. No admission until all publication writers are integrated.
-export const saveMusicNotePrivateLyricP0 = createMusicNotePrivateLyricHttpP0({
-  enabled: false,
-  admission: async () => false,
-  getResolvedGenre,
-});
-
-// SORIDRAW_MUSIC_NOTE_STRUCTURE_SIGNAL_1056
-// user_structures remains the canonical small private structure document. Only an
-// actual folder or Like/Lock mutation publishes a tiny version signal into users/{uid}.
-// Warm page entry/reload performs no Function work and no user_structures read.
-export const syncMusicNoteStructureVersion = functions
-  .region("asia-northeast3")
-  .firestore.document("user_structures/{uid}")
-  .onWrite(async (change, context) => {
-    const before = change.before.exists ? (change.before.data() || {}) : null;
-    const after = change.after.exists ? (change.after.data() || {}) : null;
-    if (!hasMusicNoteStructureRelevantChange(before, after)) return;
-
-    const uid = String(context.params.uid || "").trim();
-    if (!uid) return;
-    const eventTimeMs = Date.parse(String(context.timestamp || "")) || Date.now();
-    const firestore = admin.firestore();
-    const userRef = firestore.collection("users").doc(uid);
-
-    await firestore.runTransaction(async (transaction) => {
-      const userSnapshot = await transaction.get(userRef);
-      if (!userSnapshot.exists) return;
-      const currentVersion = Number(userSnapshot.data()?.syncVersions?.musicNoteStructure || 0);
-      const nextVersion = getMusicNoteStructureSignalVersion(after, eventTimeMs, currentVersion);
-      if (nextVersion <= currentVersion) return;
-      transaction.set(userRef, { syncVersions: { musicNoteStructure: nextVersion } }, { merge: true });
-    });
-  });
-
-// SORIDRAW_SECTION_TAGS_SHARED_BUNDLE_20260904
-// Public Studio configuration is shared by every user. Rebuild the single aggregate
-// only when an admin actually mutates the canonical section_tags collection.
-const SORIDRAW_SECTION_TAGS_BUNDLE_SCHEMA_VERSION = 1;
-const SORIDRAW_SECTION_TAGS_BUNDLE_MAX_BYTES = 800_000;
-
-const buildSectionTagsBundlePayload = async (sourceEventTimeMs: number, sourceEventId: string) => {
-  const snapshot = await admin.firestore().collection("section_tags").orderBy("label", "asc").get();
-  const items = snapshot.docs.map((snapshotDoc) => snapshotDoc.data());
-  if (!items.every((item) => Boolean(item && typeof item === "object" && !Array.isArray(item)))) {
-    throw new Error("Section tags bundle contains an invalid item.");
-  }
-
-  const updatedAtMs = Date.now();
-  const stablePayload = {
-    schemaVersion: SORIDRAW_SECTION_TAGS_BUNDLE_SCHEMA_VERSION,
-    items,
-    itemCount: items.length,
-    updatedAtMs,
-    sourceEventTimeMs,
-    sourceEventId,
-  };
-  const byteSize = Buffer.byteLength(JSON.stringify(stablePayload), "utf8");
-  if (byteSize > SORIDRAW_SECTION_TAGS_BUNDLE_MAX_BYTES) {
-    throw new Error(`Section tags bundle too large: ${byteSize} bytes.`);
-  }
-  return {
-    ...stablePayload,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  };
-};
-
-export const syncSectionTagsBundle = functions
-  .region("asia-northeast3")
-  .firestore.document("section_tags/{tagId}")
-  .onWrite(async (_change, context) => {
-    const sourceEventTimeMs = Date.parse(String(context.timestamp || "")) || Date.now();
-    const sourceEventId = String(context.eventId || "");
-    const payload = await buildSectionTagsBundlePayload(sourceEventTimeMs, sourceEventId);
-    const bundleRef = admin.firestore().doc("app_settings/section_tags_bundle");
-
-    // Multiple admin edits can trigger concurrently. Older events may finish later,
-    // so only the newest event is allowed to replace the aggregate document.
-    await admin.firestore().runTransaction(async (transaction) => {
-      const currentSnapshot = await transaction.get(bundleRef);
-      if (currentSnapshot.exists) {
-        const current = currentSnapshot.data() || {};
-        const currentTime = Number(current.sourceEventTimeMs || 0);
-        const currentId = String(current.sourceEventId || "");
-        if (currentTime > sourceEventTimeMs || (currentTime === sourceEventTimeMs && currentId > sourceEventId)) {
-          return;
-        }
-      }
-      transaction.set(bundleRef, payload, { merge: false });
-    });
-  });
-
-export const syncSunoLibraryLatest10Bundle = functions
-  .region("asia-northeast3")
-  .firestore.document("suno_tracks/{uid}/tracks/{trackId}")
-  .onWrite(async (change, context) => {
-    const mutation: LibraryTrackMutation = {
-      trackId: String(context.params.trackId || "").trim(),
-      before: change.before.exists ? (change.before.data() || {}) : null,
-      after: change.after.exists ? (change.after.data() || {}) : null,
-    };
-
-    // This guard intentionally runs before any Firestore operation. Provider raw
-    // responses, debug data, credit bookkeeping, and updatedAt-only writes never
-    // read or rewrite the Library bundle.
-    if (!mutation.trackId || !hasLibraryBundleRelevantChange(mutation)) return;
-
-    const uid = String(context.params.uid || "").trim();
-    if (!uid) return;
-    const mutationFingerprint = getLibraryMutationFingerprint(mutation);
-
-    const firestore = admin.firestore();
-    const bundleRef = firestore
-      .collection("user_list_caches")
-      .doc(uid)
-      .collection("bundles")
-      .doc("library_latest_10_sets");
-    const userRef = firestore.collection("users").doc(uid);
-    const latestTracksQuery = firestore
-      .collection("suno_tracks")
-      .doc(uid)
-      .collection("tracks")
-      .orderBy("createdAt", "desc")
-      .limit(10);
-
-    await firestore.runTransaction(async (transaction) => {
-      // A transaction retry always re-reads the latest bundle and recalculates
-      // the incremental result, so concurrent track events cannot overwrite one
-      // another with a stale bundle snapshot.
-      const bundleSnapshot = await transaction.get(bundleRef);
-      const currentBundle = bundleSnapshot.exists ? bundleSnapshot.data() : null;
-      if (isMatchingLibraryOversizeFallbackMarker(currentBundle, { mutation: mutationFingerprint })) return;
-      const plan = planLibraryBundleMutation(currentBundle, mutation);
-      let nextBundle: LibraryListBundleCore | null = null;
-
-      if (plan.action === "noop") return;
-      if (plan.action === "incremental") {
-        nextBundle = plan.bundle;
-      } else {
-        // Rebuilds are reserved for a missing/incompatible bundle, a latest-ten
-        // deletion, or ranking uncertainty. The query is always bounded to ten.
-        const latestTracksSnapshot = await transaction.get(latestTracksQuery);
-        nextBundle = buildRebuiltLibraryBundle(
-          latestTracksSnapshot.docs.map((trackSnapshot) => ({
-            id: trackSnapshot.id,
-            data: trackSnapshot.data(),
-          })),
-          getDeletedIdsForRebuild(currentBundle, mutation),
-        );
-        if (isLibraryBundleCoreCurrent(currentBundle, nextBundle)) return;
-      }
-
-      if (!nextBundle) return;
-      if (bundleSnapshot.exists && isLibraryBundleCoreCurrent(currentBundle, nextBundle)) return;
-
-      const version = getNextLibraryBundleVersion(currentBundle?.updatedAtMs);
-      const measuredBundlePayload = {
-        ...nextBundle,
-        updatedAtMs: version,
-        // A numeric timestamp placeholder slightly overestimates the serialized
-        // size needed by the final server timestamp field.
-        updatedAt: version,
-      };
-      if (getLibraryBundlePayloadByteSize(measuredBundlePayload) > LIBRARY_LIST_BUNDLE_MAX_BYTES) {
-        const sourceFingerprint = getLibraryBundleSourceFingerprint(nextBundle);
-        if (isMatchingLibraryOversizeFallbackMarker(currentBundle, { source: sourceFingerprint })) return;
-        const fallbackPayload = {
-          ...buildLibraryOversizeFallbackMarker(sourceFingerprint, mutationFingerprint, version),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        };
-        // The derived cache is replaced by a small, intentionally incompatible
-        // marker. Clients then use the existing bounded latest-ten source query;
-        // canonical suno_tracks documents are never truncated or modified.
-        transaction.set(bundleRef, fallbackPayload, { merge: false });
-        transaction.set(userRef, { syncVersions: { library: version } }, { merge: true });
-        return;
-      }
-
-      const bundlePayload = {
-        ...nextBundle,
-        updatedAtMs: version,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      };
-
-      transaction.set(bundleRef, bundlePayload, { merge: false });
-      transaction.set(userRef, { syncVersions: { library: version } }, { merge: true });
-    });
-  });
 
 const getAuthProviderIds = (user: admin.auth.UserRecord): string[] =>
   (user.providerData || [])
@@ -261,19 +46,6 @@ const getAdminPermissions = (data: Record<string, any> | undefined | null) => {
   if (data?.role === "admin" && !data?.staffRole) return { ...FULL_ADMIN_PERMISSIONS };
   const raw = data?.adminPermissions || {};
   return Object.fromEntries(Object.keys(FULL_ADMIN_PERMISSIONS).map((key) => [key, raw[key] === true])) as Record<AdminPermissionKey, boolean>;
-};
-
-// SORIDRAW_USER_CONTROL_REVISION_STAGE1_20260905
-// Admin/security changes are rare. Publish only a tiny invalidation marker to RTDB.
-// No profile payload and no song/list data is copied into this channel.
-const writeUserControlRevision = async (targetUid: string, rawReason: string) => {
-  const safeUid = String(targetUid || "").trim();
-  if (!safeUid) throw new HttpsError("invalid-argument", "대상 회원 UID가 필요합니다.");
-  const now = Date.now();
-  const reason = String(rawReason || "control-change").slice(0, 64);
-  const revision = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  await admin.database().ref(`userControls/${safeUid}`).set({ revision, updatedAt: now, reason });
-  return { revision, updatedAt: now };
 };
 
 const requireAdminCaller = async (request: CallableRequestLike, requiredPermission?: AdminPermissionKey) => {
@@ -720,73 +492,6 @@ export const getAdminPresence = onCall(
   }
 );
 
-// SORIDRAW_NAVIGATION_VISIBILITY_SYNC_214_20260927
-const NAVIGATION_VISIBILITY_KEYS_214 = [
-  "home",
-  "explore",
-  "studio",
-  "musicNote",
-  "library",
-  "lab",
-  "myPage",
-] as const;
-
-const parseNavigationVisibilityMap214 = (raw: unknown, label: string) => {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new HttpsError("invalid-argument", label + " 설정이 올바르지 않습니다.");
-  }
-  const source = raw as Record<string, unknown>;
-  const parsed: Record<string, boolean> = {};
-  NAVIGATION_VISIBILITY_KEYS_214.forEach((key) => {
-    if (typeof source[key] !== "boolean") {
-      throw new HttpsError("invalid-argument", label + "." + key + " 값이 필요합니다.");
-    }
-    parsed[key] = source[key] === true;
-  });
-  return parsed;
-};
-
-export const adminSetNavigationVisibility = onCall(
-  { region: "us-central1" },
-  async (request) => {
-    const { db } = await requireAdminCaller(request, "appSettings");
-    const rawSettings = request.data?.settings;
-    const menuVisibility = parseNavigationVisibilityMap214(rawSettings?.menuVisibility, "menuVisibility");
-    const menuAdminOnly = parseNavigationVisibilityMap214(rawSettings?.menuAdminOnly, "menuAdminOnly");
-    const now = Date.now();
-    const revision = now.toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-
-    await db.collection("app_settings").doc("navigation_visibility").set({
-      menuVisibility,
-      menuAdminOnly,
-      showSunoLibraryMenu: menuVisibility.library,
-      sunoLibraryMenuAdminOnly: menuAdminOnly.library,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-
-    await admin.database().ref("publicSync/navigationVisibility").set({
-      revision,
-      updatedAt: now,
-      menuVisibility,
-      menuAdminOnly,
-    });
-
-    return { ok: true, revision, updatedAt: now };
-  }
-);
-
-export const adminSignalUserControlRevision = onCall(
-  { region: "us-central1" },
-  async (request) => {
-    const { db, requesterUid } = await requireAdminCaller(request, "userManagement");
-    const targetUid = String(request.data?.targetUid || "").trim();
-    await assertManageableTarget(db, requesterUid, targetUid);
-    const reason = String(request.data?.reason || "admin-user-settings").slice(0, 64);
-    const signal = await writeUserControlRevision(targetUid, reason);
-    return { ok: true, targetUid, ...signal };
-  }
-);
-
 export const adminForceLogoutUser = onCall(
   { region: "us-central1" },
   async (request) => {
@@ -892,14 +597,6 @@ export const adminDeleteUserAccount = onCall(
       authDeletionPendingBy: requesterUid,
     }, { merge: true });
 
-    // APP534: SOURCE-ONLY lifecycle hook; compile-time OFF.
-    // Never enable before an approved Auth/RTDB/Firestore cross-service rollout.
-    // Preserve this callable's existing "retain-user-content" contract.
-    const ownerFollowDeletion534 = APP534_LIFECYCLE_DELETE_HOOK_COMPILED_OPEN
-      ? await prepareOwnerFollowDeletion534({
-          firestore: db, auth: admin.auth(), uid: targetUid,
-        })
-      : null;
     if (authUser) {
       await admin.auth().revokeRefreshTokens(targetUid);
       await admin.auth().deleteUser(targetUid);
@@ -930,13 +627,6 @@ export const adminDeleteUserAccount = onCall(
     }, { merge: true });
     await cleanupBatch.commit();
 
-    if (ownerFollowDeletion534 && !ownerFollowDeletion534.skipped) {
-      await finishOwnerFollowDeletion534({
-        firestore: db, auth: admin.auth(), database: admin.database(),
-        uid: targetUid, epoch: ownerFollowDeletion534.epoch,
-      });
-    }
-
     return {
       ok: true,
       targetUid,
@@ -951,13 +641,6 @@ export const adminDeleteUserAccount = onCall(
 const APP_CHECK_STATUS_HEADER = "X-SORIDRAW-App-Check-Status";
 
 const ALLOWED_ORIGINS = [
-  "https://preview.soridraw.com",
-  "https://soridraw-preview.web.app",
-  "https://soridraw-preview.firebaseapp.com",
-  "https://test.soridraw.com",
-  "https://soridraw-test.web.app",
-  "https://soridraw-test.firebaseapp.com",
-  "https://soridraw.com",
   "https://soridraw-music-git-preview-andrawing1212.vercel.app",
   "https://soridraw-music.vercel.app",
   "https://soridraw.web.app",
@@ -967,6 +650,13 @@ const ALLOWED_ORIGINS = [
   "http://localhost:3000",
   "http://localhost:4173",
   "http://localhost:5173",
+  "https://soridraw-test.web.app",
+  "https://soridraw-test.firebaseapp.com",
+  "https://soridraw-preview.web.app",
+  "https://soridraw-preview.firebaseapp.com",
+  "https://preview.soridraw.com",
+  "https://test.soridraw.com",
+  "https://soridraw.com",
 ];
 
 const handleCors = (req: any, res: any) => {
@@ -1347,6 +1037,17 @@ const geminiSystemInstructionToText = (value: any): string => {
   return "";
 };
 
+const extractGeminiInteractionText = (payload: any): string => {
+  if (typeof payload?.output_text === "string") return payload.output_text;
+  if (!Array.isArray(payload?.steps)) return "";
+  return payload.steps
+    .filter((step: any) => step?.type === "model_output")
+    .flatMap((step: any) => Array.isArray(step?.content) ? step.content : [])
+    .filter((item: any) => item?.type === "text")
+    .map((item: any) => String(item?.text || ""))
+    .join("");
+};
+
 const parseGeminiRetryAfterMs = (headerValue: string | null, message: unknown): number => {
   const header = String(headerValue || "").trim();
   if (header) {
@@ -1431,12 +1132,10 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any): Promi
   const responseMimeType = String(config.responseMimeType || "").trim();
   const responseSchema = config.responseSchema;
 
-  const requestedThinkingLevel = String(config?.thinkingConfig?.thinkingLevel || "").trim().toLowerCase();
-  const interactionThinkingLevel = ["low", "medium", "high"].includes(requestedThinkingLevel)
-    ? requestedThinkingLevel
-    : "medium";
   const generationConfig: Record<string, any> = {
-    thinking_level: interactionThinkingLevel,
+    // AI Studio currently emits Gemini 3.7 Flash with medium thinking by default.
+    // Keep it explicit so the production proxy matches the model's current default profile.
+    thinking_level: "medium",
   };
   if (Number.isFinite(Number(config.maxOutputTokens)) && Number(config.maxOutputTokens) > 0) {
     generationConfig.max_output_tokens = Math.round(Number(config.maxOutputTokens));
@@ -1451,7 +1150,6 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any): Promi
     input: geminiTextContentToInteractionInput(requestPayload?.contents),
     generation_config: generationConfig,
     store: false,
-    stream: true,
   };
   if (systemInstruction) body.system_instruction = systemInstruction;
   if (responseMimeType || responseSchema) {
@@ -1468,14 +1166,13 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any): Promi
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Accept": "text/event-stream",
         "x-goog-api-key": apiKey,
       },
       body: JSON.stringify(body),
     },
   );
+  const payload = await upstream.json().catch(() => null);
   if (!upstream.ok) {
-    const payload = await upstream.json().catch(() => null);
     const error = new Error(String(payload?.error?.message || `Gemini interaction failed (${upstream.status})`));
     const upstreamReason = Array.isArray(payload?.error?.details)
       ? String(payload.error.details.find((detail: any) => typeof detail?.reason === "string")?.reason || "")
@@ -1487,9 +1184,8 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any): Promi
     throw error;
   }
 
-  const completed = await consumeGeminiInteractionSse(upstream, model);
-  const text = completed.text;
-  const usage = completed.usage;
+  const text = extractGeminiInteractionText(payload);
+  const usage = payload?.usage || {};
   return {
     candidates: [{ content: { role: "model", parts: [{ text }] } }],
     usageMetadata: {
@@ -1501,14 +1197,14 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any): Promi
       cachedContentTokenCount: Number(usage.total_cached_tokens || 0) || undefined,
       totalTokenCount: Number(usage.total_tokens || 0) || undefined,
     },
-    modelVersion: completed.model,
-    responseId: completed.responseId,
+    modelVersion: String(payload?.model || model),
+    responseId: String(payload?.id || "") || undefined,
   };
 };
 
 const callGeminiGenerateContent = async (apiKey: string, requestPayload: any): Promise<any> => {
   const model = String(requestPayload?.model || "").trim();
-  if (["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"].includes(model)) {
+  if (model === "gemini-3.7-flash" || model === "gemini-3.8-flash") {
     return callGeminiInteraction(apiKey, requestPayload);
   }
   const config = requestPayload?.config && typeof requestPayload.config === "object"
@@ -2385,15 +2081,15 @@ export const getGoogleGeminiApiKey = onRequest(
   }
 );
 
-const GEMINI_CONTENT_FUNCTION_OPTIONS = {
-  region: "us-central1",
-  timeoutSeconds: 330,
-  memory: "512MiB",
-  concurrency: 20,
-  maxInstances: 30,
-} as const;
-
-const generateGeminiContentHandler = async (req: any, res: any) => {
+export const generateGeminiContent = onRequest(
+  {
+    region: "us-central1",
+    timeoutSeconds: 180,
+    memory: "512MiB",
+    concurrency: 20,
+    maxInstances: 30,
+  },
+  async (req, res) => {
     if (handleCors(req, res)) return;
     if (req.method !== "POST") {
       res.status(405).json({ error: "Method Not Allowed", ok: false });
@@ -2407,62 +2103,6 @@ const generateGeminiContentHandler = async (req: any, res: any) => {
     const serializedLength = Buffer.byteLength(JSON.stringify(req.body || {}), "utf8");
     if (serializedLength > GEMINI_MAX_REQUEST_BYTES) {
       res.status(413).json({ error: "Gemini request is too large", code: "REQUEST_TOO_LARGE", ok: false });
-      return;
-    }
-
-    // SORIDRAW_GEMINI_READONLY_MODEL_AVAILABILITY_162
-    // Explicit, authenticated admin action only. No generation or guard write.
-    // Return fixed booleans, never user API keys, raw model listings, or prompts.
-    if (req.body?.diagnostic === "model-availability") {
-      try {
-        const db = admin.firestore();
-        const account = await db.collection("users").doc(uid).get();
-        const role = String(account.data()?.role || "").toLowerCase();
-        if (role !== "admin" && role !== "master") {
-          res.status(403).json({ ok: false, code: "GEMINI_MODEL_DIAG_ADMIN_ONLY" });
-          return;
-        }
-        const keySnap = await db.collection("user_api_keys").doc(uid).get();
-        const userApiKey = String(keySnap.data()?.googleGeminiApiKey || "").trim();
-        if (!userApiKey) {
-          res.status(404).json({ ok: false, code: "GEMINI_KEY_NOT_FOUND" });
-          return;
-        }
-        const upstream = await fetch(
-          "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
-          { headers: { "x-goog-api-key": userApiKey }, signal: AbortSignal.timeout(12_000) },
-        );
-        if (!upstream.ok) {
-          res.status(502).json({ ok: false, code: "GEMINI_MODEL_DIAG_UPSTREAM", providerStatus: upstream.status });
-          return;
-        }
-        const payload = await upstream.json().catch(() => null);
-        if (!payload || !Array.isArray(payload.models)) {
-          res.status(502).json({ ok: false, code: "GEMINI_MODEL_DIAG_INVALID" });
-          return;
-        }
-        const complete = !payload.nextPageToken;
-        const available = new Set(payload.models
-          .map((item: any) => String(item?.name || "").replace("models/", ""))
-          .filter(Boolean));
-        res.status(200).json({
-          ok: true,
-          complete,
-          models: [
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.7-flash",
-            "gemini-3.8-flash",
-          ].map((model) => ({
-            model,
-            listed: available.has(model) ? true : (complete ? false : null),
-          })),
-        });
-      } catch (error) {
-        const isTimeout = (error as any)?.name === "TimeoutError" || (error as any)?.name === "AbortError";
-        res.status(502).json({ ok: false, code: isTimeout ? "GEMINI_MODEL_DIAG_TIMEOUT" : "GEMINI_MODEL_DIAG_NETWORK" });
-      }
       return;
     }
 
@@ -2628,18 +2268,7 @@ const generateGeminiContentHandler = async (req: any, res: any) => {
     } finally {
       if (guardAcquired) await releaseGeminiRequestGuard(uid);
     }
-};
-
-export const generateGeminiContent = onRequest(
-  GEMINI_CONTENT_FUNCTION_OPTIONS,
-  generateGeminiContentHandler,
-);
-
-// PREVIEW-only endpoint. Deploying this export does not mutate the shared
-// TEST/PRODUCTION generateGeminiContent runtime.
-export const generateGeminiContentPreview = onRequest(
-  GEMINI_CONTENT_FUNCTION_OPTIONS,
-  generateGeminiContentHandler,
+  }
 );
 
 export const saveSunoApiKey = onRequest(
@@ -3222,402 +2851,6 @@ export const createSunoTrack = onRequest(
   }
 );
 
-const getSunoAudioCandidateUrls = (item: any): string[] => Array.from(new Set(
-  [
-    item?.audioUrl,
-    item?.streamAudioUrl,
-    item?.audio_url,
-    item?.stream_audio_url,
-    item?.sourceAudioUrl,
-    item?.source_audio_url,
-    item?.sourceStreamAudioUrl,
-    item?.source_stream_audio_url,
-  ]
-    .map((value) => pickFirstString(value))
-    .filter(Boolean)
-));
-
-const probeSunoAudioUrlHasBytes = async (url: string): Promise<boolean> => {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== "https:") return false;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
-  try {
-    const response = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: { Range: "bytes=0-0" },
-    });
-    if (!response.ok) return false;
-
-    const contentType = String(response.headers.get("content-type") || "").trim().toLowerCase();
-    if (!contentType.startsWith("audio/")) {
-      console.warn("[Music API] audio validation rejected non-audio response", {
-        host: parsed.hostname,
-        contentType: contentType || "missing",
-      });
-      try { await response.body?.cancel(); } catch {}
-      return false;
-    }
-
-    const reader = response.body?.getReader();
-    if (!reader) {
-      const buffer = await response.arrayBuffer();
-      return buffer.byteLength > 0;
-    }
-
-    const first = await reader.read();
-    try { await reader.cancel(); } catch {}
-    return Boolean(first.value && first.value.byteLength > 0);
-  } catch (error: any) {
-    console.warn("[Music API] audio validation probe failed", {
-      host: parsed.hostname,
-      message: error?.message || String(error),
-    });
-    return false;
-  } finally {
-    clearTimeout(timeout);
-  }
-};
-
-const findFirstUsableSunoAudioUrl = async (item: any): Promise<string> => {
-  const candidates = getSunoAudioCandidateUrls(item);
-  for (const candidate of candidates) {
-    if (await probeSunoAudioUrlHasBytes(candidate)) return candidate;
-  }
-  return "";
-};
-
-
-// SORIDRAW_SUNO_WAV_RESCUE_994
-const SUNO_WAV_RESCUE_CALLBACK_URL = "https://us-central1-soridraw-app-866a5.cloudfunctions.net/sunoWavRescueCallback";
-const SUNO_WAV_RESCUE_BUCKET = "soridraw-app-866a5.firebasestorage.app";
-const SUNO_WAV_RESCUE_MAX_POLLS = 12;
-const SUNO_WAV_RESCUE_POLL_MS = 5000;
-
-const sleepSunoWavRescue = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const getSunoWavRescueUrl = (payload: any): string => pickFirstString(
-  payload?.data?.response?.audioWavUrl,
-  payload?.data?.response?.audio_wav_url,
-  payload?.data?.audioWavUrl,
-  payload?.data?.audio_wav_url,
-  payload?.response?.audioWavUrl,
-  payload?.response?.audio_wav_url,
-  payload?.audioWavUrl,
-  payload?.audio_wav_url,
-);
-
-const getSunoWavRescueTaskId = (payload: any): string => pickFirstString(
-  payload?.data?.taskId,
-  payload?.data?.task_id,
-  payload?.taskId,
-  payload?.task_id,
-);
-
-const pollSunoWavRescue = async (apiKey: string, wavTaskId: string): Promise<{ audioUrl: string; payload: any } | null> => {
-  for (let attempt = 0; attempt < SUNO_WAV_RESCUE_MAX_POLLS; attempt += 1) {
-    if (attempt > 0) await sleepSunoWavRescue(SUNO_WAV_RESCUE_POLL_MS);
-
-    const response = await fetch(
-      "https://api.sunoapi.org/api/v1/wav/record-info?taskId=" + encodeURIComponent(wavTaskId),
-      { headers: { Authorization: "Bearer " + apiKey } },
-    );
-    const payload = await response.json().catch(() => null);
-    if (!response.ok) {
-      console.warn('[Suno WAV Rescue] record-info HTTP', { status: response.status, attempt });
-      continue;
-    }
-
-    const providerCode = Number(payload?.code || 200);
-    const status = String(payload?.data?.successFlag || payload?.data?.status || payload?.status || '').toUpperCase();
-    if (providerCode >= 400 || status.includes('FAILED') || status.includes('ERROR')) return null;
-
-    const audioUrl = getSunoWavRescueUrl(payload);
-    if (audioUrl && await probeSunoAudioUrlHasBytes(audioUrl)) {
-      return { audioUrl, payload };
-    }
-  }
-  return null;
-};
-
-const persistSunoWavRescueToStorage = async (
-  uid: string,
-  trackId: string,
-  index: number,
-  sourceUrl: string,
-): Promise<string> => {
-  const sourceResponse = await fetch(sourceUrl, { method: 'GET', redirect: 'follow' });
-  if (!sourceResponse.ok) throw new Error('WAV rescue source download failed (' + sourceResponse.status + ')');
-  const bytes = Buffer.from(await sourceResponse.arrayBuffer());
-  if (bytes.byteLength <= 0) throw new Error('WAV rescue source returned zero bytes');
-
-  const bucket = admin.storage().bucket(SUNO_WAV_RESCUE_BUCKET);
-  const objectPath = 'suno-rescue/' + uid + '/' + trackId + '/' + index + '.wav';
-  const token = admin.firestore().collection('_download_tokens').doc().id;
-  const file = bucket.file(objectPath);
-  await file.save(bytes, {
-    resumable: false,
-    contentType: String(sourceResponse.headers.get('content-type') || 'audio/wav'),
-    metadata: {
-      cacheControl: 'public,max-age=31536000,immutable',
-      metadata: { firebaseStorageDownloadTokens: token },
-    },
-  });
-
-  return 'https://firebasestorage.googleapis.com/v0/b/'
-    + encodeURIComponent(bucket.name)
-    + '/o/'
-    + encodeURIComponent(objectPath)
-    + '?alt=media&token='
-    + encodeURIComponent(token);
-};
-
-export const sunoWavRescueCallback = onRequest(
-  { region: "us-central1", invoker: "public" },
-  async (req, res) => {
-    if (req.method !== 'POST') {
-      res.status(405).json({ ok: false, error: 'Method Not Allowed' });
-      return;
-    }
-    res.status(200).json({ ok: true });
-  },
-);
-
-export const rescueSunoTrackAudio = onRequest(
-  {
-    region: "us-central1",
-    invoker: "public",
-    timeoutSeconds: 120,
-    memory: "512MiB",
-    concurrency: 10,
-    maxInstances: 10,
-  },
-  async (req, res) => {
-    if (handleCors(req, res)) return;
-    if (req.method !== 'POST') {
-      res.status(405).json({ ok: false, error: 'Method Not Allowed' });
-      return;
-    }
-
-    const uid = await verifyAuth(req, res);
-    if (!uid) return;
-    if (!(await verifyAppCheckForRequest(req, res, 'rescueSunoTrackAudio'))) return;
-
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const reuseOnly = body.reuseOnly === true || body.data?.reuseOnly === true;
-    const explicitPaidWav = body.explicitPaidWav === true || body.data?.explicitPaidWav === true;
-    // SORIDRAW_SUNO_WAV_RESCUE_REUSE_ONLY_995
-    const trackId = pickFirstString(body.trackId, body.data?.trackId);
-    const taskId = pickFirstString(body.taskId, body.data?.taskId);
-    const requestedAudioId = pickFirstString(body.audioId, body.data?.audioId);
-    const rawIndex = Number(body.index ?? body.data?.index ?? 0);
-    const index = Number.isFinite(rawIndex) && rawIndex >= 0 && rawIndex <= 10 ? Math.floor(rawIndex) : 0;
-    const indexKey = String(index);
-
-    if (!trackId || !taskId) {
-      res.status(400).json({ ok: false, error: 'trackId and taskId are required', code: 'SUNO_RESCUE_INVALID_INPUT' });
-      return;
-    }
-
-    const db = admin.firestore();
-    const trackRef = db.collection('suno_tracks').doc(uid).collection('tracks').doc(trackId);
-    const trackSnap = await trackRef.get();
-    if (!trackSnap.exists) {
-      res.status(404).json({ ok: false, error: 'Track not found', code: 'SUNO_RESCUE_TRACK_NOT_FOUND' });
-      return;
-    }
-
-    const trackData = trackSnap.data() || {};
-    if (pickFirstString(trackData.taskId) !== taskId) {
-      res.status(400).json({ ok: false, error: 'Task ID mismatch', code: 'SUNO_RESCUE_TASK_MISMATCH' });
-      return;
-    }
-
-    const item = Array.isArray(trackData.sunoData) ? (trackData.sunoData[index] || {}) : {};
-    const audioId = pickFirstString(requestedAudioId, item?.id, item?.audioId, item?.audio_id);
-    if (!audioId) {
-      res.status(409).json({ ok: false, error: 'Audio ID is unavailable for this track', code: 'SUNO_RESCUE_AUDIO_ID_MISSING' });
-      return;
-    }
-
-    const apiKeySnap = await db.collection('user_api_keys').doc(uid).get();
-    const apiKey = getStoredSunoApiKeyFromDoc(apiKeySnap.data() || {});
-    if (!apiKey) {
-      res.status(400).json({ ok: false, error: 'Music API Key is unavailable', code: 'SUNO_RESCUE_API_KEY_MISSING' });
-      return;
-    }
-
-    const existing = trackData?.audioRescue?.[indexKey] || {};
-    const existingStoredUrl = pickFirstString(existing?.audioUrl);
-    if (existingStoredUrl && await probeSunoAudioUrlHasBytes(existingStoredUrl)) {
-      res.json({ ok: true, audioUrl: existingStoredUrl, index, audioId, source: 'stored-rescue', reused: true });
-      return;
-    }
-
-    let wavTaskId = pickFirstString(existing?.wavTaskId);
-    let providerResult: { audioUrl: string; payload: any } | null = null;
-
-    if (wavTaskId) {
-      providerResult = await pollSunoWavRescue(apiKey, wavTaskId);
-    }
-
-    if (!providerResult && wavTaskId) {
-      res.status(202).json({
-        ok: false,
-        pending: true,
-        code: 'SUNO_RESCUE_EXISTING_TASK_PENDING',
-        error: 'An existing WAV rescue task is still unavailable; a second paid rescue will not be started.',
-        index,
-        audioId,
-        reuseOnly,
-      });
-      return;
-    }
-
-    if (!providerResult && reuseOnly) {
-      res.status(404).json({
-        ok: false,
-        code: 'SUNO_RESCUE_NOT_PREVIOUSLY_RECOVERED',
-        error: 'No existing recovered audio is available for this track.',
-        index,
-        audioId,
-        reuseOnly: true,
-      });
-      return;
-    }
-
-    if (!providerResult && !explicitPaidWav) {
-      res.status(409).json({
-        ok: false,
-        code: 'SUNO_RESCUE_EXPLICIT_CHOICE_REQUIRED',
-        error: 'Starting a paid WAV rescue requires an explicit user choice.',
-        index,
-        audioId,
-      });
-      return;
-    }
-
-    if (!providerResult) {
-      const createResponse = await fetch('https://api.sunoapi.org/api/v1/wav/generate', {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + apiKey,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          taskId,
-          audioId,
-          callBackUrl: SUNO_WAV_RESCUE_CALLBACK_URL,
-        }),
-      });
-      const createPayload = await createResponse.json().catch(() => null);
-      const providerCode = Number(createPayload?.code || createResponse.status || 500);
-
-      if (providerCode === 429 || providerCode === 402 || createResponse.status === 429 || createResponse.status === 402) {
-        res.status(402).json({ ok: false, code: 'SUNO_RESCUE_INSUFFICIENT_CREDITS', error: 'Music API credits are insufficient for WAV rescue.' });
-        return;
-      }
-      if (providerCode === 451) {
-        res.status(410).json({ ok: false, code: 'SUNO_RESCUE_SOURCE_UNAVAILABLE', error: 'Music API source audio is no longer available.' });
-        return;
-      }
-      if (!createResponse.ok || providerCode >= 400) {
-        res.status(502).json({
-          ok: false,
-          code: 'SUNO_RESCUE_CREATE_FAILED',
-          error: String(createPayload?.msg || ('Music API WAV rescue failed (' + createResponse.status + ')')),
-        });
-        return;
-      }
-
-      wavTaskId = getSunoWavRescueTaskId(createPayload);
-      if (!wavTaskId) {
-        res.status(502).json({ ok: false, code: 'SUNO_RESCUE_TASK_ID_MISSING', error: 'Music API did not return a WAV rescue task ID.' });
-        return;
-      }
-
-      await trackRef.update({
-        ['audioRescue.' + indexKey]: {
-          audioId,
-          wavTaskId,
-          status: 'processing',
-          requestedAt: admin.firestore.FieldValue.serverTimestamp(),
-        },
-        lastAudioRescueAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      providerResult = await pollSunoWavRescue(apiKey, wavTaskId);
-    }
-
-    if (!providerResult?.audioUrl) {
-      await trackRef.update({
-        ['audioRescue.' + indexKey + '.status']: 'pending',
-        lastAudioRescueAt: admin.firestore.FieldValue.serverTimestamp(),
-      }).catch(() => undefined);
-      res.status(202).json({ ok: false, pending: true, code: 'SUNO_RESCUE_PENDING', wavTaskId, index, audioId });
-      return;
-    }
-
-    let durableUrl = '';
-    try {
-      durableUrl = await persistSunoWavRescueToStorage(uid, trackId, index, providerResult.audioUrl);
-    } catch (storageError: any) {
-      console.error('[Suno WAV Rescue] durable storage copy failed', {
-        uid,
-        trackId,
-        index,
-        message: storageError?.message || String(storageError),
-      });
-    }
-
-    const finalUrl = durableUrl || providerResult.audioUrl;
-    if (!(await probeSunoAudioUrlHasBytes(finalUrl))) {
-      res.status(502).json({ ok: false, code: 'SUNO_RESCUE_ZERO_BYTES', error: 'Recovered audio URL did not return playable bytes.' });
-      return;
-    }
-
-    await trackRef.update({
-      ['audioRescue.' + indexKey]: {
-        audioId,
-        wavTaskId,
-        audioUrl: finalUrl,
-        providerAudioUrl: providerResult.audioUrl,
-        durable: Boolean(durableUrl),
-        status: 'completed',
-        recoveredAt: admin.firestore.FieldValue.serverTimestamp(),
-      },
-      lastAudioRescueAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    console.log('[Suno WAV Rescue] success', {
-      uid,
-      trackId,
-      index,
-      durable: Boolean(durableUrl),
-      host: (() => { try { return new URL(finalUrl).hostname; } catch { return 'invalid'; } })(),
-    });
-
-    res.json({
-      ok: true,
-      audioUrl: finalUrl,
-      index,
-      audioId,
-      wavTaskId,
-      source: durableUrl ? 'firebase-storage-wav-rescue' : 'provider-wav-rescue',
-      durable: Boolean(durableUrl),
-      reused: false,
-    });
-  },
-);
-
 export const getSunoTrackStatus = onRequest(
   { region: "us-central1" },
   async (req, res) => {
@@ -3775,20 +3008,16 @@ export const getSunoTrackStatus = onRequest(
       const rawSunoData = Array.isArray(sunoDataRaw) ? sunoDataRaw : [sunoDataRaw];
       const sunoData = rawSunoData.filter(Boolean).map(normalizeSunoDataItem);
 
-      const reportedAudioUrls = Array.from(new Set(sunoData.flatMap((item: any) => getSunoAudioCandidateUrls(item))));
-      const verifiedAudioUrls: string[] = [];
-      for (const item of sunoData) {
-        const verified = await findFirstUsableSunoAudioUrl(item);
-        if (verified) verifiedAudioUrls.push(verified);
-      }
-      const allReportedAudioVerified = sunoData.length > 0 && verifiedAudioUrls.length === sunoData.length;
+      const audioUrls: string[] = sunoData
+        .map((item: any) => pickFirstString(item?.audioUrl, item?.streamAudioUrl, item?.audio_url, item?.stream_audio_url))
+        .filter(Boolean);
 
       // If it's just a missing taskId error from API, do not mark as failed.
       if (!isMissingTaskIdError) {
-        const hasAnyAudio = verifiedAudioUrls.length > 0;
-        const hasAllAudio = allReportedAudioVerified;
+        const hasAnyAudio = audioUrls.length > 0;
+        const hasAllAudio = sunoData.length > 0 && sunoData.every((item: any) => !!pickFirstString(item?.audioUrl, item?.streamAudioUrl, item?.audio_url, item?.stream_audio_url));
         const anyItemFailed = sunoData.some((item: any) => isFailedStatus(item?.status));
-        const allItemsCompleted = sunoData.length > 0 && sunoData.every((item: any) => isCompleteStatus(item?.status));
+        const allItemsCompleted = sunoData.length > 0 && sunoData.every((item: any) => isCompleteStatus(item?.status) || !!pickFirstString(item?.audioUrl, item?.streamAudioUrl, item?.audio_url, item?.stream_audio_url));
         const apiReportedComplete = isCompleteStatus(data?.status) || isCompleteStatus(responseData?.status) || isCompleteStatus(responseObj?.status);
 
         for (const item of sunoData) {
@@ -3800,11 +3029,11 @@ export const getSunoTrackStatus = onRequest(
           status = hasAnyAudio ? "processing" : "failed";
         } else if (hasAllAudio && (apiReportedComplete || allItemsCompleted || hasAnyAudio)) {
           status = "completed";
-        } else if (reportedAudioUrls.length > 0 || hasAnyAudio) {
-          // A URL string alone is not completion. Empty/temporarily unavailable media keeps polling.
+        } else if (hasAnyAudio) {
+          // One result may be ready before the second one. Keep polling instead of freezing as completed.
           status = "processing";
         } else if (apiReportedComplete) {
-          // API can report SUCCESS before usable audio bytes become available. Keep polling.
+          // API can report SUCCESS before audio URLs become available. Keep polling.
           status = "processing";
         } else {
           status = String(data?.status || responseData?.status || status || "processing").toLowerCase();
@@ -3813,16 +3042,10 @@ export const getSunoTrackStatus = onRequest(
          console.warn("External API reported missing taskId. Not changing track status to failed.", data);
       }
 
-      const audioValidationStatus = allReportedAudioVerified
-        ? "verified"
-        : (reportedAudioUrls.length > 0 ? "pending_or_empty" : "missing");
-
       const updates: any = {
         apiStatusResponse: data,
         sunoData: sunoData,
-        audioUrls: verifiedAudioUrls,
-        reportedAudioUrls: reportedAudioUrls,
-        audioValidationStatus,
+        audioUrls: audioUrls,
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       };
       
@@ -3835,7 +3058,17 @@ export const getSunoTrackStatus = onRequest(
 
       const first = Array.isArray(sunoData) ? sunoData.find((item: any) => pickFirstString(item?.audioUrl, item?.streamAudioUrl, item?.audio_url, item?.stream_audio_url)) || sunoData[0] : null;
 
-      finalAudioUrl = verifiedAudioUrls[0] || "";
+      finalAudioUrl =
+        pickFirstString(
+          first?.audioUrl,
+          first?.streamAudioUrl,
+          first?.audio_url,
+          first?.stream_audio_url,
+          first?.sourceAudioUrl,
+          first?.sourceStreamAudioUrl,
+          responseObj?.audioUrl,
+          responseObj?.audio_url
+        );
 
       finalImageUrl =
         pickFirstString(
@@ -3880,9 +3113,7 @@ export const getSunoTrackStatus = onRequest(
         audioUrl: finalAudioUrl,
         streamAudioUrl: finalAudioUrl,
         imageUrl: finalImageUrl,
-        audioUrls: verifiedAudioUrls,
-        reportedAudioUrls: reportedAudioUrls,
-        audioValidationStatus,
+        audioUrls: audioUrls,
         sunoData: sunoData,
         apiStatusResponse: data
       });
@@ -3893,114 +3124,3 @@ export const getSunoTrackStatus = onRequest(
     }
   }
 );
-
-
-// SORIDRAW_MUSIC_NOTE_BOUNDED_BULK_20260905
-type MusicNoteBulkOperation = 'clear-unlocked' | 'lock-all' | 'unlock-all';
-const MUSIC_NOTE_BULK_PAGE_LIMIT = 120;
-
-export const processMusicNoteBulkPage = onCall(
-  { region: "us-central1" },
-  async (request) => {
-    const uid = String(request.auth?.uid || '').trim();
-    if (!uid) throw new HttpsError('unauthenticated', 'Authentication is required.');
-
-    const operation = String(request.data?.operation || '').trim() as MusicNoteBulkOperation;
-    if (!['clear-unlocked', 'lock-all', 'unlock-all'].includes(operation)) {
-      throw new HttpsError('invalid-argument', 'Unsupported Music Note bulk operation.');
-    }
-
-    const requestedLimit = Math.floor(Number(request.data?.limit || MUSIC_NOTE_BULK_PAGE_LIMIT));
-    const pageSize = Math.max(1, Math.min(MUSIC_NOTE_BULK_PAGE_LIMIT, Number.isFinite(requestedLimit) ? requestedLimit : MUSIC_NOTE_BULK_PAGE_LIMIT));
-    const cursor = String(request.data?.cursor || '').trim();
-
-    const firestore = admin.firestore();
-    let pageQuery = firestore.collection('favorites').where('uid', '==', uid).orderBy(admin.firestore.FieldPath.documentId()).limit(pageSize);
-    if (cursor) pageQuery = pageQuery.startAfter(cursor);
-
-    const snapshot = await pageQuery.get();
-    const changedIds: string[] = [];
-    const batch = firestore.batch();
-
-    for (const snapshotDoc of snapshot.docs) {
-      const data = snapshotDoc.data() || {};
-      const isLocked = data.isLocked === true;
-      if (operation === 'clear-unlocked') {
-        if (isLocked) continue;
-        batch.delete(snapshotDoc.ref);
-        changedIds.push(snapshotDoc.id);
-      } else if (operation === 'lock-all') {
-        if (isLocked) continue;
-        batch.update(snapshotDoc.ref, { isLocked: true, updatedAtMs: Date.now() });
-        changedIds.push(snapshotDoc.id);
-      } else {
-        if (!isLocked) continue;
-        batch.update(snapshotDoc.ref, { isLocked: false, updatedAtMs: Date.now() });
-        changedIds.push(snapshotDoc.id);
-      }
-    }
-
-    let version = 0;
-    if (changedIds.length > 0) {
-      version = Date.now();
-      const userRef = firestore.collection('users').doc(uid);
-      const userPatch: Record<string, any> = { syncVersions: { musicNote: version }, favoriteSyncSignalUpdatedAt: version };
-      if (operation === 'clear-unlocked') {
-        userPatch.favoriteCount = admin.firestore.FieldValue.increment(-changedIds.length);
-      }
-      batch.set(userRef, userPatch, { merge: true });
-      await batch.commit();
-    }
-
-    const lastDoc = snapshot.docs[snapshot.docs.length - 1];
-    const hasAnotherPage = snapshot.size === pageSize;
-    return {
-      ok: true,
-      operation,
-      processedCount: snapshot.size,
-      changedCount: changedIds.length,
-      changedIds,
-      version,
-      nextCursor: hasAnotherPage && lastDoc ? lastDoc.id : null,
-      done: !hasAnotherPage,
-    };
-  },
-);
-
-// Existing PREVIEW Master-only shared public timing callables; source recovery.
-// Deployment requires separate exact endpoint approval; no private/TEST exports.
-const makeMasterGetLikeBatchTiming416 = (timingPath: string) => onCall(
-  { region: "us-central1" },
-  async (request) => {
-    await requireMasterCaller(request);
-    const current = await readLikeBatchTimingAt416(admin.database(), timingPath);
-    return { ok: true, ...current };
-  },
-);
-const makeMasterSetLikeBatchTiming416 = (timingPath: string) => onCall(
-  { region: "us-central1" },
-  async (request) => {
-    const { requesterUid } = await requireMasterCaller(request);
-    try {
-      const input = parseLikeBatchTiming416(request.data);
-      const expectedVersion = Number(request.data?.expectedVersion);
-      const updated = await changeLikeBatchTiming416(
-        admin.database(), requesterUid, input, expectedVersion, Date.now(), timingPath,
-      );
-      return { ok: true, ...updated, effectiveForNewWindows: true };
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "unknown";
-      if (code === '416_INVALID_MASTER_TIMING' || code === '416_INVALID_MASTER_WRITE') {
-        throw new HttpsError("invalid-argument", "저장 주기는 1·3·5·10·20분 중 선택해주세요.");
-      }
-      if (code === '416_MASTER_VERSION_CONFLICT_OR_UNCHANGED') {
-        throw new HttpsError("aborted", "다른 관리자가 변경했습니다. 최신 설정을 다시 확인해주세요.");
-      }
-      throw new HttpsError("unavailable", "좋아요 저장 주기를 저장하지 못했습니다.");
-    }
-  },
-);
-export const masterGetLikeBatchTiming416 = makeMasterGetLikeBatchTiming416(
-  LIKE_BATCH_TIMING_PATH_416);
-export const masterSetLikeBatchTiming416 = makeMasterSetLikeBatchTiming416(
-  LIKE_BATCH_TIMING_PATH_416);

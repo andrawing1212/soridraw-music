@@ -26,7 +26,7 @@ const dependencies = [
 ];
 const factory = new Function(...dependencies, functionSource + '\nreturn generateContentViaFirebase;');
 
-async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null }) {
+async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null, primary = 'gemini-3.7-flash' }) {
   const outbound = [];
   const boundary = {
     console: { info() {}, warn() {} },
@@ -65,7 +65,7 @@ async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generate
   };
   const generate = factory(...dependencies.map((key) => boundary[key]));
   const params = {
-    model: 'gemini-3.7-flash',
+    model: primary,
     __soridrawMeta: {
       context,
       modelChain: ['gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
@@ -354,4 +354,16 @@ test('Hydrogen request config removes unsupported sampling and thinking budget w
   assert.deepEqual(result.config,{thinkingConfig:{thinkingLevel:'MEDIUM'},responseSchema:{type:'OBJECT'}});
   assert.equal(config.thinkingConfig.thinkingBudget,100);
   assert.equal(normalize({model:hydrogen,config:{thinkingConfig:{thinkingLevel:'LOW'}}}).config.thinkingConfig.thinkingLevel,'LOW');
+});
+
+test('automatic mode rejects a stale Hydrogen primary without a request',async()=>{
+  const c=await runCase({auto:true,primary:hydrogen});
+  await assert.rejects(c.promise,/수동 선택/);
+  assert.equal(c.outbound.length,0);
+});
+test('automatic requested chain excludes stale Hydrogen entries',()=>{
+  const i=source.indexOf('function normalizeRequestedModelChain('), j=source.indexOf('\n}\n',i)+2;
+  const compiled=ts.transpileModule(source.slice(i,j),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const normalize=new Function(compiled+'\nreturn normalizeRequestedModelChain;')();
+  assert.deepEqual(normalize({modelChain:[hydrogen,second]},{model:first}),[first,second]);
 });

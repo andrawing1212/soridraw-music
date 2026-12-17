@@ -1,0 +1,76 @@
+name: SORIDRAW Gemini #1993 exact Firestore Rules once
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gemini-1993-firestore-once.yml'
+      - 'scripts/gemini-1993-firestore-once.py'
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  offline-guards:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact pinned source and mock guard tests (no authentication)
+        run: python3 -I -B scripts/gemini-1993-firestore-once.py --self-test
+  apply-exact-rules:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.repository_id == '1188157610' &&
+      github.actor_id == '268937716' &&
+      github.event.comment.user.id == 268937716 &&
+      github.event.comment.author_association == 'OWNER' &&
+      github.event.issue.number == 1993 &&
+      github.event.comment.body == '/gemini-1993-apply-once-b006b9b2' &&
+      github.run_attempt == '1' &&
+      github.ref == 'refs/heads/main'
+    concurrency:
+      group: soridraw-shared-default-firestore-rules
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Trusted main, exact approval and one-attempt history fence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1188157610
+          test "$GITHUB_REPOSITORY_OWNER_ID" = 268937716
+          test "$GITHUB_ACTOR_ID" = 268937716
+          test "$GITHUB_EVENT_NAME" = issue_comment
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(gh api repos/andrawing1212/soridraw-music/git/ref/heads/main --jq .object.sha)" = "$GITHUB_WORKFLOW_SHA"
+          python3 -I -B scripts/gemini-1993-firestore-once.py --self-test
+          # Prior non-skipped issue_comment execution consumes this one-shot route,
+          # including failures/cancellations. No blind second write after ambiguity.
+          prior="$(gh api --paginate 'repos/andrawing1212/soridraw-music/actions/workflows/gemini-1993-firestore-once.yml/runs?event=issue_comment&per_page=100' --jq ".workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER and .conclusion != \"skipped\") | .id")"
+          test -z "$prior" || { echo 'PRIOR_ATTEMPT_OR_PENDING_HOLD'; exit 2; }
+      - name: Authenticate existing Firebase identity (no key or IAM changes)
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+      - name: Set up existing Cloud SDK path
+        uses: google-github-actions/setup-gcloud@v2
+      - name: Apply only exact #1993 default Firestore Rules and read back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOOGLE_CLOUD_PROJECT: soridraw-app-866a5
+          GCLOUD_PROJECT: soridraw-app-866a5
+        run: python3 -I -B scripts/gemini-1993-firestore-once.py --apply

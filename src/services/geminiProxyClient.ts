@@ -33,7 +33,7 @@ const INITIAL_SONG_MODEL_CHAIN = [
   'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
   'gemini-3.6-flash',
-] as const; // Hydrogen stays excluded until the server/API compatibility gate passes.
+] as const; // Hydrogen is manual-only; never add it to the automatic chain.
 const LANGUAGE_MIX_MODEL_CHAIN = [
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -246,6 +246,20 @@ function normalizeModelRequest(params: any): any {
   if (!params || typeof params !== 'object') return params;
   const next = { ...params };
   const model = String(next.model || '').trim();
+  if (model === 'gemini-4-hydrogen' && next.config) {
+    const config = { ...next.config };
+    delete config.temperature;
+    delete config.topP;
+    delete config.topK;
+    if (config.thinkingConfig && typeof config.thinkingConfig === 'object') {
+      const thinking = { ...config.thinkingConfig };
+      delete thinking.thinkingBudget;
+      const level = String(thinking.thinkingLevel || '').toUpperCase();
+      thinking.thinkingLevel = ['LOW', 'MEDIUM', 'HIGH'].includes(level) ? level : 'MEDIUM';
+      config.thinkingConfig = thinking;
+    }
+    next.config = config;
+  }
   if ((model === 'gemini-3.8-flash' || model === 'gemini-3.7-flash' || model === 'gemini-3.6-flash' || model === 'gemini-3.5-flash-lite') && next.config) {
     const config = { ...next.config };
     delete config.temperature;
@@ -475,6 +489,7 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   }
   if (modelChain.length && String(requestParams?.model || '').trim() !== modelChain[0]) {
     requestParams.model = modelChain[0];
+    if (modelChain[0] === 'gemini-4-hydrogen') Object.assign(requestParams, normalizeModelRequest(requestParams));
   }
   const releaseClientInFlight = acquireClientModelInFlight(modelChain[0] || '');
 

@@ -1,0 +1,28 @@
+name: GPT APP Hydrogen integrated activation gate
+on:
+  push:
+    branches: [qa/app-hydrogen-integrated-20261218]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_id == '1188157610' && github.repository_owner_id == '268937716' && github.ref == 'refs/heads/qa/app-hydrogen-integrated-20261218'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - run: npm ci --no-audit --no-fund
+      - name: Integrated activation gate and cross-PR boundary
+        run: node --test test/gemini4HydrogenActivationGate.test.mjs test/studioManualGeminiModelSingleton.test.mjs test/geminiAuditTerminalRegression.test.mjs
+      - name: Adaptive repair route
+        run: node scripts/verify-208-gemini-adaptive-repair-routing.mjs
+      - name: TypeScript
+        run: npm run lint
+      - name: Vite
+        run: npm run build

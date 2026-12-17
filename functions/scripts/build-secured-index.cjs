@@ -89,7 +89,7 @@ function patchGeminiBoundedLatencyPolicy() {
   const helperBlock = `type GeminiLatencyPolicy = "bounded-v1" | null;
 
 const GEMINI_BOUNDED_ATTEMPT_TIMEOUT_MS: Record<string, number> = {
-  "gemini-4-hydrogen": 35_000,
+  "gemini-4-hydrogen": 120_000,
   "gemini-3.8-flash": 55_000,
   "gemini-3.7-flash": 55_000,
   "gemini-3.6-flash": 45_000,

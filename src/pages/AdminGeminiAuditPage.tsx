@@ -20,6 +20,7 @@ import {
   type GeminiAuditSession,
 } from '../services/geminiAuditLog';
 import { readPreviewGeminiModelAvailability, type GeminiModelAvailabilityResult } from '../services/geminiProxyClient';
+import { geminiUserErrorText } from '../services/geminiUserErrorText';
 
 const CONTEXT_LABELS: Record<string, string> = {
   generateSong: '최초 곡 생성',
@@ -80,6 +81,8 @@ function dateText(value?: string): string {
 function geminiErrorText(value?: string): string {
   const clean = String(value || '').trim();
   if (!clean) return '';
+  const readableProxyError = geminiUserErrorText(clean);
+  if (readableProxyError) return readableProxyError;
 
   const exactReasons: Record<string, string> = {
     model_unavailable_or_overloaded: '모델을 일시적으로 사용할 수 없거나 요청이 몰린 상태',
@@ -295,8 +298,8 @@ export default function AdminGeminiAuditPage() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {[
           { label: '작업 수', value: numberText(totals.sessions), icon: Activity },
-          { label: '총 호출', value: numberText(totals.calls), icon: Cpu },
-          { label: '총 토큰', value: numberText(totals.total), icon: Activity },
+          { label: '기록된 호출', value: numberText(totals.calls), icon: Cpu },
+          { label: '기록된 토큰', value: numberText(totals.total), icon: Activity },
           { label: '실패 호출', value: numberText(totals.failed), icon: AlertTriangle },
         ].map(({ label, value, icon: Icon }) => (
           <div key={label} className="rounded-2xl border border-btn-border bg-[var(--bg-secondary)] p-4 shadow-sm">
@@ -333,6 +336,7 @@ export default function AdminGeminiAuditPage() {
           {sessions.map((session) => {
             const summary = summarizeGeminiAuditSession(session);
             const expanded = expandedId === session.id;
+            const unreportedSuccess = session.status === 'success' && summary.callCount === 0;
             return (
               <div key={session.id} className="overflow-hidden rounded-2xl border border-btn-border bg-[var(--bg-secondary)]">
                 <button
@@ -351,8 +355,8 @@ export default function AdminGeminiAuditPage() {
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
                       <span>{dateText(session.startedAt)}</span>
-                      <span>호출 {summary.callCount}회</span>
-                      <span>전체 {numberText(summary.totalTokens)}토큰</span>
+                      <span>{unreportedSuccess ? '호출 기록 없음' : `호출 ${summary.callCount}회`}</span>
+                      <span>{unreportedSuccess ? '사용량 기록 없음' : `전체 ${numberText(summary.totalTokens)}토큰`}</span>
                       <span>{durationText(summary.durationMs)}</span>
                     </div>
                     {session.resultLabel && (
@@ -375,11 +379,17 @@ export default function AdminGeminiAuditPage() {
                         <div key={String(label)} className="rounded-xl bg-btn-bg px-3 py-2.5">
                           <div className="text-[10px] font-bold text-[var(--text-secondary)]">{label}</div>
                           <div className="mt-1 text-xs font-black text-[var(--text-primary)]">
-                            {typeof value === 'number' ? numberText(value) : value}
+                            {typeof value === 'number' ? (unreportedSuccess ? '확인 불가' : numberText(value)) : value}
                           </div>
                         </div>
                       ))}
                     </div>
+
+                    {unreportedSuccess && (
+                      <div className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs leading-5 text-amber-200">
+                        곡 생성은 완료됐지만 Gemini 호출 및 토큰 사용량 기록이 없습니다. 실제 호출 횟수나 비용이 0이라는 의미는 아닙니다.
+                      </div>
+                    )}
 
                     {session.errorMessage && (
                       <div className="mt-3 rounded-xl border border-red-500/15 bg-red-500/[0.07] px-3 py-2 text-xs leading-5 text-red-300">

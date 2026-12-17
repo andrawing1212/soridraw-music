@@ -1,4 +1,5 @@
 import { createMusicNoteFenceApplicationTransport, MUSIC_NOTE_FENCE_ENABLED, savePrivateMusicNoteFence, isMusicNoteFenceDefiniteRejection, musicNoteFenceUnavailableError } from './services/musicNoteFenceCandidate';
+import { geminiUserErrorText } from './services/geminiUserErrorText';
 import type { MusicNoteFenceAttempt } from './lib/musicNoteGuardedDraft';
 import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
@@ -16141,6 +16142,7 @@ const saveRecentSong = async (newSong: any) => saveRecentSongsBatch([newSong]);
     } catch (error: any) {
       const rawErrorMessage = String(error?.message || '곡 생성 중 오류가 발생했습니다.').trim();
       let errorMessage = rawErrorMessage || '곡 생성 중 오류가 발생했습니다.';
+      const readableGeminiError = geminiUserErrorText(error);
       if (error?.name === 'AbortError') {
         errorMessage = '생성 요청이 중단되었습니다.';
         console.log('Generation cancelled');
@@ -16150,6 +16152,8 @@ const saveRecentSong = async (newSong: any) => saveRecentSongsBatch([newSong]);
           errorMessage = '마이페이지에서 개인 Gemini API 키를 등록해주세요.';
           // Redirect only after an authoritative error from the real generation endpoint.
           navigate('/my-page');
+        } else if (readableGeminiError) {
+          errorMessage = readableGeminiError;
         } else if (/quota|rate.?limit|resource_exhausted|429/i.test(rawErrorMessage)) {
           errorMessage = 'Gemini 사용 한도 또는 요청 제한에 도달했습니다. 잠시 후 다시 시도해주세요.';
         } else if (/network|fetch|unavailable|overloaded|503|504/i.test(rawErrorMessage)) {
@@ -16193,7 +16197,7 @@ const saveRecentSong = async (newSong: any) => saveRecentSongsBatch([newSong]);
           outcome = {
             success: false,
             generatedCount: 0,
-            errorMessage: String(error?.message || '동시 생성 작업에서 오류가 발생했습니다.').slice(0, 320),
+            errorMessage: (geminiUserErrorText(error) || String(error?.message || '동시 생성 작업에서 오류가 발생했습니다.')).slice(0, 320),
           };
         } finally {
           generationRunningTasksRef.current.delete(nextTask.id);

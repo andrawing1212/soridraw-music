@@ -1,4 +1,5 @@
 import { createMusicNoteFenceApplicationTransport, MUSIC_NOTE_FENCE_ENABLED, savePrivateMusicNoteFence, isMusicNoteFenceDefiniteRejection, musicNoteFenceUnavailableError } from './services/musicNoteFenceCandidate';
+import { markGeminiAuditSessionAbandoned } from './services/geminiAuditLog';
 import { geminiUserErrorText } from './services/geminiUserErrorText';
 import type { MusicNoteFenceAttempt } from './lib/musicNoteGuardedDraft';
 import LyricCueSwitch from './components/music/LyricCueSwitch';
@@ -15986,7 +15987,7 @@ const saveRecentSong = async (newSong: any) => saveRecentSongsBatch([newSong]);
 
           try {
             const fallbackBundle = await runWithTimeout(
-              translateTitleAndLyrics(sourceTitle, song.lyrics.korean, fallbackLabel.api, personalGeminiApiKey),
+              onAuditSession => translateTitleAndLyrics(sourceTitle, song.lyrics.korean, fallbackLabel.api, personalGeminiApiKey, onAuditSession),
               45000,
               'lyrics-secondary-language-timeout',
             );
@@ -16581,13 +16582,18 @@ ${normalizePromptForDisplay(result.prompt)}
   };
 
 
-  const runWithTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> => {
+  const runWithTimeout = async <T,>(start: (onAuditSession: (id: string) => void) => Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> => {
+    let auditSessionId: string | undefined;
+    const promise = start(id => { auditSessionId = id; });
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     try {
       return await Promise.race([
         promise,
         new Promise<T>((_, reject) => {
-          timeoutId = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+          timeoutId = setTimeout(() => {
+            markGeminiAuditSessionAbandoned(auditSessionId, 'ui_timeout');
+            reject(new Error(timeoutMessage));
+          }, timeoutMs);
         }),
       ]);
     } finally {
@@ -17401,9 +17407,9 @@ ${normalizePromptForDisplay(result.prompt)}
       const siblingLyrics = siblingLang ? (existingLyricsMap[siblingLang] || '').trim() : '';
 
       const regenerated = targetLang !== 'ko' && koreanSource
-        ? {lyrics:await runWithTimeout(translateLyrics(koreanSource.text,lyricLanguageLabels[targetLang].api,personalGeminiApiKey),45000,'recent-song-lyrics-regenerate-timeout'),geminiModelInfo:undefined}
+        ? {lyrics:await runWithTimeout(onAuditSession => translateLyrics(koreanSource.text,lyricLanguageLabels[targetLang].api,personalGeminiApiKey, onAuditSession),45000,'recent-song-lyrics-regenerate-timeout'),geminiModelInfo:undefined}
         : await runWithTimeout(
-        regenerateLyricsOnly({
+        onAuditSession => regenerateLyricsOnly({
           title: formatTitleWithoutGenre(activeSong),
           prompt: activeSong.prompt || '',
           targetLanguage: targetLang,
@@ -17416,7 +17422,7 @@ ${normalizePromptForDisplay(result.prompt)}
             user: userLyricClicheGuard,
           },
           geminiApiKey: personalGeminiApiKey,
-        }),
+        }, onAuditSession),
         55000,
         'recent-song-lyrics-regenerate-timeout',
       );
@@ -17546,7 +17552,7 @@ ${normalizePromptForDisplay(result.prompt)}
 
       // A rejected bundle must not automatically start another paid request.
       const translatedBundle = await runWithTimeout(
-        translateTitleAndLyrics(sourceTitle, sourceLyrics, label.api, personalGeminiApiKey),
+        onAuditSession => translateTitleAndLyrics(sourceTitle, sourceLyrics, label.api, personalGeminiApiKey, onAuditSession),
         45000,
         'lyrics-language-timeout',
       );
@@ -17558,7 +17564,7 @@ ${normalizePromptForDisplay(result.prompt)}
 
       if (!translatedLyrics) {
         translatedLyrics = (await runWithTimeout(
-          translateLyrics(sourceLyrics, label.api, personalGeminiApiKey),
+          onAuditSession => translateLyrics(sourceLyrics, label.api, personalGeminiApiKey, onAuditSession),
           45000,
           'lyrics-language-timeout',
         )).trim();
@@ -17566,7 +17572,7 @@ ${normalizePromptForDisplay(result.prompt)}
         if (translatedLyrics) {
           try {
             translatedTitle = (await runWithTimeout(
-              translateLyrics(sourceTitle, label.api, personalGeminiApiKey),
+              onAuditSession => translateLyrics(sourceTitle, label.api, personalGeminiApiKey, onAuditSession),
               15000,
               'lyrics-title-timeout',
             ))

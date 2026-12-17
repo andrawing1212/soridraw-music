@@ -184,6 +184,9 @@ function statusBadge(session: GeminiAuditSession, displayState: GeminiAuditDispl
       </span>
     );
   }
+  if (displayState === 'abandoned') {
+    return <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-1 text-[11px] font-black text-amber-300"><AlertTriangle className="h-3 w-3" /> {session.endReason === 'ui_timeout' ? 'UI 시간 초과 · 결과 미확인' : '페이지 이탈 · 결과 미확인'}</span>;
+  }
   if (displayState === 'unconfirmed') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-1 text-[11px] font-black text-amber-300">
@@ -396,9 +399,9 @@ export default function AdminGeminiAuditPage() {
                       ))}
                     </div>
 
-                    {displayState === 'unconfirmed' && (
+                    {(displayState === 'unconfirmed' || displayState === 'abandoned') && (
                       <div className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs leading-5 text-amber-200">
-                        마지막 호출 기록 이후 오랫동안 상태 갱신이 없어 종료 여부를 확인할 수 없습니다. 앱 종료나 기록 누락일 수 있습니다. 성공·실패는 스튜디오 결과 및 최근 생성곡에서 확인해 주세요. 이 기록만으로 과금 여부도 판단할 수 없습니다.
+                        {displayState === 'abandoned' ? 'UI 시간 초과 또는 페이지 이탈로 결과를 확인하지 못했습니다. 서버 요청은 계속 진행될 수 있습니다.' : '마지막 호출 기록 이후 오랫동안 상태 갱신이 없어 종료 여부를 확인할 수 없습니다. 앱 종료나 기록 누락일 수 있습니다.'} 성공·실패는 스튜디오 결과 및 최근 생성곡에서 확인해 주세요. 이 기록만으로 과금 여부도 판단할 수 없습니다.
                       </div>
                     )}
 

@@ -6,7 +6,7 @@ import {
   clearGeminiModelCooldown,
   getGeminiModelCooldown,
   readGeminiAutoModelFallback,
-  readGeminiFixedModel,
+  readGeminiFixedModels,
   setGeminiModelCooldown,
 } from "./geminiModelPreferences";
 import {
@@ -728,9 +728,8 @@ async function generateContentWithModelFallback(
 
   const autoFallbackEnabled = readGeminiAutoModelFallback();
   const fixedModelChain = getFixedGeminiModelChain(modelChain);
-  // Manual OFF is pinned globally; caller-specific repair/translation chains
-  // must not change the user's chosen single model.
-  const limitedModelChain = autoFallbackEnabled ? fixedModelChain : [readGeminiFixedModel()];
+  // Manual OFF uses only the account's ordered selection, not caller repair chains.
+  const limitedModelChain = autoFallbackEnabled ? fixedModelChain : readGeminiFixedModels();
 
   const cooledModels = limitedModelChain
     .map((model) => ({ model, cooldown: getGeminiModelCooldown(model) }))

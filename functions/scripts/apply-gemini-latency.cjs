@@ -95,7 +95,8 @@ const getGeminiDailyQuotaCooldownMs = (): number => {
   );
 };
 
-const GEMINI_SERVER_INFLIGHT_LEASE_MS = 70_000;
+// 가장 긴 시도 제한(120초)보다 길어야 진행 중 시도가 끝나기 전에 같은 모델이 다시 호출되지 않는다.
+const GEMINI_SERVER_INFLIGHT_LEASE_MS = 130_000;
 const GEMINI_SERVER_INFLIGHT_COORDINATED_MODELS = new Set([
   "gemini-3.8-flash",
   "gemini-3.7-flash",
@@ -327,7 +328,7 @@ replaceOnce(
 replaceOnce(
   'server in-flight acquire and release',
   `        const attemptStartedAt = Date.now();
-        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel);
+        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel, index === runtimeServerModelChain.length - 1);
         try {
           const response = await callGeminiGenerateContent(apiKey, attemptPayload, attemptTimeoutMs);`,
   `        const inFlightOwner = acquireGeminiServerModelInFlight(uid, attemptModel, sessionId, coordinateInFlight);
@@ -340,7 +341,7 @@ replaceOnce(
           continue;
         }
         const attemptStartedAt = Date.now();
-        const policyTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel);
+        const policyTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel, index === runtimeServerModelChain.length - 1);
         const remainingBudgetMs = latencyPolicy === "bounded-v1"
           ? geminiTotalDeadlineMs - Date.now() - 10_000
           : policyTimeoutMs;

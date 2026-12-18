@@ -98,6 +98,20 @@ const GEMINI_BOUNDED_ATTEMPT_TIMEOUT_MS: Record<string, number> = {
   "gemini-3.1-flash-lite": 15_000,
 };
 
+// 체인의 마지막 시도(더 넘어갈 모델 없음)인 곡 생성 본 요청에만 적용한다.
+// 3.8의 35초는 자동 순서에서 3.6으로 빨리 넘기기 위한 값이라, 수동 단독 선택에서는 정상 응답까지 끊는다.
+const GEMINI_BOUNDED_LAST_INITIAL_ATTEMPT_TIMEOUT_MS: Record<string, number> = {
+  "gemini-3.8-flash": 120_000,
+};
+
+const isGeminiInitialSongContext = (context: string): boolean => {
+  const clean = String(context || "").trim();
+  return clean === "generateSong"
+    || clean === "generateSongCompactFallback"
+    || clean.startsWith("languageMixLockedWholeRewrite")
+    || clean.startsWith("generateSong v2");
+};
+
 const GEMINI_BOUNDED_REPAIR_TIMEOUT_MS: Record<string, number> = {
   "gemini-3.5-flash": 15_000,
   "gemini-3.5-flash-lite": 12_000,
@@ -108,9 +122,14 @@ const getGeminiAttemptTimeoutMs = (
   latencyPolicy: GeminiLatencyPolicy,
   context: string,
   model: string,
+  isLastAttempt = false,
 ): number => {
   if (latencyPolicy !== "bounded-v1") return 0;
   const isFastRepair = String(context || "").trim() === "repairV1FinalProductionCues";
+  if (!isFastRepair && isLastAttempt && isGeminiInitialSongContext(context)) {
+    const lastAttemptMs = Math.round(Number(GEMINI_BOUNDED_LAST_INITIAL_ATTEMPT_TIMEOUT_MS[model] || 0));
+    if (lastAttemptMs > 0) return lastAttemptMs;
+  }
   const sourceMap = isFastRepair ? GEMINI_BOUNDED_REPAIR_TIMEOUT_MS : GEMINI_BOUNDED_ATTEMPT_TIMEOUT_MS;
   return Math.max(0, Math.round(Number(sourceMap[model] || 0)));
 };
@@ -157,7 +176,7 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any, attemp
   replaceOnce(
     'Gemini bounded attempt call',
     '        const attemptStartedAt = Date.now();\n        try {\n          const response = await callGeminiGenerateContent(apiKey, attemptPayload);',
-    '        const attemptStartedAt = Date.now();\n        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel);\n        try {\n          const response = await callGeminiGenerateContent(apiKey, attemptPayload, attemptTimeoutMs);',
+    '        const attemptStartedAt = Date.now();\n        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel, index === runtimeServerModelChain.length - 1);\n        try {\n          const response = await callGeminiGenerateContent(apiKey, attemptPayload, attemptTimeoutMs);',
   );
 
   replaceOnce(

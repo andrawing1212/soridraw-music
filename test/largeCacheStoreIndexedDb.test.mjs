@@ -171,3 +171,27 @@ test('notification helpers that read the large caches get the routed storage, no
   const { api } = load({ ls: fakeLocalStorage({ other: 'ls' }) });
   assert.equal(typeof api.largeCacheAwareStorage.getItem, 'function');
 });
+
+test('migration preserves a newer fallback write during IndexedDB commit', async () => {
+  const ls = fakeLocalStorage({ [FAV]: 'old', [RECENT]: 'stable' });
+  const idb = fakeIndexedDb();
+  const put = idb.data.set.bind(idb.data);
+  idb.data.set = (key, value) => {
+    if (key === FAV) ls.setItem(key, 'newer');
+    return put(key, value);
+  };
+  await load({ ls, idb }).api.hydrateLargeCacheStore();
+  assert.equal(ls.getItem(RECENT), null);
+  assert.equal(ls.getItem(FAV), 'newer');
+  const next = load({ ls, idb }).api;
+  await next.hydrateLargeCacheStore();
+  assert.equal(next.largeCacheGetItem(FAV), 'newer');
+  assert.equal(ls.getItem(FAV), null);
+});
+
+test('an unreadable legacy entry is never removed as if migrated', async () => {
+  const ls = fakeLocalStorage({ [FAV]: 'keep' });
+  ls.getItem = () => { throw new Error('blocked'); };
+  await load({ ls }).api.hydrateLargeCacheStore();
+  assert.equal(ls.map.get(FAV), 'keep');
+});

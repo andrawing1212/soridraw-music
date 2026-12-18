@@ -190,11 +190,16 @@ const runHydrate = async () => {
   const storage = getLocalStorage();
   const legacyKeys = storage ? listLocalStorageLargeKeys(storage) : [];
   const toPersist: Array<[string, string | null]> = [];
+  const snapshots = new Map<string, string>();
   legacyKeys.forEach((key) => {
-    if (earlyTouched.has(key)) return;
     try {
       const value = storage!.getItem(key);
-      if (value !== null) { memory.set(key, value); toPersist.push([key, value]); }
+      if (value === null) return;
+      snapshots.set(key, value);
+      if (!earlyTouched.has(key)) {
+        memory.set(key, value);
+        toPersist.push([key, value]);
+      }
     } catch { /* ignore */ }
   });
   earlyTouched.forEach((key) => toPersist.push([key, memory.get(key) ?? null]));
@@ -205,7 +210,12 @@ const runHydrate = async () => {
   const persisted = toPersist.length === 0 ? true : await writeMany(db, toPersist);
   // Remove localStorage copies only after IndexedDB has committed them.
   if (persisted && storage) {
-    legacyKeys.forEach((key) => { try { storage.removeItem(key); } catch { /* ignore */ } });
+    // A fallback tab may have written a newer copy while the transaction was pending.
+    snapshots.forEach((snapshot, key) => {
+      try {
+        if (storage.getItem(key) === snapshot) storage.removeItem(key);
+      } catch { /* keep unreadable entries for a later migration */ }
+    });
   }
 
   try {

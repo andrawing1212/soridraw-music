@@ -216,11 +216,41 @@ function cacheConfirmed(uid: string, value: GeminiSelection): void {
     window.localStorage.setItem(GEMINI_FIXED_MODEL_STORAGE_BASE + '.' + uid, value.models[0]);
   } catch {}
 }
-function persist(uid: string, pending: Pending): boolean {
+// Full storage must not silently drop the user's model choice. Free only clean
+// Explore feed/search snapshots (server-rebuildable on next view). Outboxes,
+// display locks, like/follow/publication intents and Music Note data are never
+// touched. Kept local to avoid a new module dependency.
+const RECLAIMABLE_CACHE_PREFIX = 'soridraw_cache_envelope_v1:';
+const RECLAIMABLE_SOURCE_TYPES = new Set(['explore_feed', 'explore_search']);
+function reclaimDisposableCacheSpace(): number {
+  let removed = 0;
   try {
-    window.localStorage.setItem(PENDING_KEY + uid, JSON.stringify(pending));
+    const storage = window.localStorage;
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key?.startsWith(RECLAIMABLE_CACHE_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) {
+      try {
+        const v = JSON.parse(storage.getItem(key) || 'null');
+        if (!v || !RECLAIMABLE_SOURCE_TYPES.has(v.sourceType) || v.dirty || v.pendingMutationId) continue;
+        storage.removeItem(key);
+        removed += 1;
+      } catch {}
+    }
+  } catch {}
+  return removed;
+}
+function persist(uid: string, pending: Pending): boolean {
+  const write = () => window.localStorage.setItem(PENDING_KEY + uid, JSON.stringify(pending));
+  try {
+    write();
     return true;
-  } catch { return false; }
+  } catch {
+    if (reclaimDisposableCacheSpace() === 0) return false;
+    try { write(); return true; } catch { return false; }
+  }
 }
 function clear(uid: string, state: SelectionState, token: string): void {
   if (state.pending?.token !== token) return;

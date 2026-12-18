@@ -1,3 +1,15 @@
+## CURRENT — APP451 뮤직노트·최근곡 사본 IndexedDB 이전과 API 키 저장 표시 오류 수정 정식 Hosting 배포 확인 (2026-12-18 KST)
+
+- **정식앱 451**: [PR #2039](https://github.com/andrawing1212/soridraw-music/pull/2039) `8b2e199a2e1ef487e2df51f8ac992de4e55ba28a`(브라우저 저장소 포화 시 API 키 저장 성공을 실패로 표시하던 문제 수정, Claude APP PASS #7834843172) + [PR #2040](https://github.com/andrawing1212/soridraw-music/pull/2040) `c9ef448534047095f76834f33ac690f602100e77`(뮤직노트 목록·최근곡 사본 localStorage → IndexedDB 이전, 세션 70 독립 검토 승인 권고·차단 0).
+- Version [PR #2042](https://github.com/andrawing1212/soridraw-music/pull/2042) → 정확 소스 `198acc12eaf801a888176883348dd5ced4c190c7`; Hosting-only [PR #2044](https://github.com/andrawing1212/soridraw-music/pull/2044) → main `b6f53dd5a8de98c3865dc0ffd6265f160bea8ae0`. [Actions #50317064145](https://github.com/andrawing1212/soridraw-music/actions/runs/50317064145) build job `155209791751` / deploy job `155210509559` success.
+- **Hosting release**: 2026-12-18 23:37:59 KST, 버전 `sites/soridraw/versions/032a6e0475261027`. Artifact `17236301232` ZIP SHA256 `3615be68f051888d30592cf00fec2da0134aa379b82ac10b1a2841f62d497006`.
+- **롤백 대상**: APP450 `sites/soridraw/versions/86cacf14e2d285c0` (미실행).
+- **배포 후 확인**: 양 정식 호스트 모두 버전 451, index 동일, 번들에 `soridraw_large_cache_v1` 포함 확인.
+- **변경 범위**: Hosting-only. 서버·Functions·Rules·IAM·Worker·D1·R2·Firestore·사용자 데이터 변경 0.
+- **미검증(NOT_RUN)**: 디렉터 PC 실사용 — localStorage 사용량 감소, 뮤직노트·최근곡 즉시 표시, 저사양 모바일 첫 화면, API 키 저장 표시. 정적 배포 확인을 실사용 PASS로 바꾸지 않음.
+
+---
+
 ## CURRENT — APP449 Gemini 감사 진행 상태 미확인 구분·브라우저 호출 기록 보존 정식 Hosting PASS (2026-12-18 KST)
 
 - **정식앱 449**: [PR #2013](https://github.com/andrawing1212/soridraw-music/pull/2013) 감사 로그 저장소 quota/security 실패 시 현재 탭 임시 기록 보호·타 탭 동기화/삭제 우선, 정확 HEAD `a8e33776179ffe3cd4ba36dac639e3cc84bdd068` → main `0770d0f80e6372f85dc7c03a7cf064c0735ddcab`. [PR #2018](https://github.com/andrawing1212/soridraw-music/pull/2018) 진행 중 audit가 마지막 기록 활동 이후 5분 이상 갱신되지 않으면 영구 스피너 대신 **종료 상태 미확인**(중단·실패·성공을 추측하지 않음) 표시, 60초 뷰 갱신, HEAD `be8b534234311d273d1dcaad2c8e1db953472ae1` → main `32e43a95c47df5bbe36046e85c793fd7cb6a126d`. 신규 서버/API/Rules/사용자 데이터 변경 0.

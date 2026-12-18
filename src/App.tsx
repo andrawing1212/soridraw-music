@@ -245,6 +245,7 @@ import StudioSplitWorkspace, { StudioBuilderPane, StudioResultPane } from './com
 import SplitPerformanceDiagnostics from './components/studio/SplitPerformanceDiagnostics';
 import { readSplitPerfToolVisibility, SPLIT_PERF_TOOL_VISIBILITY_EVENT } from './components/studio/splitPerfDiagnostics';
 import StudioSplitEngineWorkspace, { type StudioGenerationBarPerfMode, type StudioLiteRuntimeProfile, type StudioSplitEngine, type StudioV2DragPerfMode } from './components/studio/StudioSplitEngineWorkspace';
+import { largeCacheGetItem, largeCacheSetItem } from './lib/largeCacheStore';
 
 // Portal component for top-level rendering. Action controls keep one DOM owner
 // so switching between fixed and anchored coordinates never remounts them.
@@ -645,7 +646,7 @@ const hasMusicNotePayloadCache = (uid: string): boolean => {
   if (favoritesInMemoryCache.has(uid)) return true;
   if (typeof localStorage === 'undefined') return false;
   try {
-    return localStorage.getItem(getMusicNotePayloadCacheKey(uid)) !== null;
+    return largeCacheGetItem(getMusicNotePayloadCacheKey(uid)) !== null;
   } catch {
     return false;
   }
@@ -816,14 +817,14 @@ const getFavoritesCacheInMemoryOrLocalStorage = (uid: string): any[] => {
   }
   try {
     const cacheKey = `soridraw_favorites_cache_${uid}`;
-    const cachedRaw = localStorage.getItem(cacheKey);
+    const cachedRaw = largeCacheGetItem(cacheKey);
     if (cachedRaw) {
       const parsed = JSON.parse(cachedRaw);
       if (Array.isArray(parsed)) {
         const filtered = filterDeletedFavoriteTombstones(uid, parsed);
         favoritesInMemoryCache.set(uid, filtered);
         if (filtered.length !== parsed.length) {
-          localStorage.setItem(cacheKey, JSON.stringify(filtered));
+          largeCacheSetItem(cacheKey, JSON.stringify(filtered));
         }
         return filtered;
       }
@@ -6913,10 +6914,10 @@ function App() {
       favoritesCacheWriteTimers.delete(uid);
       try {
         const serialized = JSON.stringify(safeList);
-        if (localStorage.getItem(`soridraw_favorites_cache_${uid}`) !== serialized) {
+        if (largeCacheGetItem(`soridraw_favorites_cache_${uid}`) !== serialized) {
           // Only a changed local list invalidates the previous Catalog first-paint receipt.
           if (!options.catalogRevision) localStorage.removeItem(`soridraw_favorites_cache_rev_${uid}`);
-          localStorage.setItem(`soridraw_favorites_cache_${uid}`, serialized);
+          largeCacheSetItem(`soridraw_favorites_cache_${uid}`, serialized);
         }
         if (options.catalogRevision) localStorage.setItem(`soridraw_favorites_cache_rev_${uid}`, String(options.catalogRevision));
         const maxCountKey = `soridraw_favorites_cache_max_count_${uid}`;
@@ -6944,7 +6945,7 @@ function App() {
     if (!uid) return;
     try {
       const cacheKey = `soridraw_favorites_cache_${uid}`;
-      const cachedRaw = localStorage.getItem(cacheKey);
+      const cachedRaw = largeCacheGetItem(cacheKey);
       let list: any[] = [];
       if (cachedRaw) {
         const parsed = JSON.parse(cachedRaw);
@@ -6980,7 +6981,7 @@ function App() {
 
       if (updated) {
         favoritesInMemoryCache.set(uid, newList);
-        localStorage.setItem(cacheKey, JSON.stringify(newList));
+        largeCacheSetItem(cacheKey, JSON.stringify(newList));
       }
     } catch (e) {
       console.error('Failed to patch favorite cache immediately:', e);
@@ -7698,7 +7699,7 @@ function App() {
 
   const loadRecentSongsCache = (uid: string) => {
     try {
-      const raw = localStorage.getItem(getRecentSongsCacheKey(uid));
+      const raw = largeCacheGetItem(getRecentSongsCacheKey(uid));
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.history)) return null;
@@ -7715,7 +7716,7 @@ function App() {
 
   const loadRecentSongsBackup = (uid: string): SongResult[] => {
     try {
-      const raw = localStorage.getItem(getRecentSongsBackupKey(uid));
+      const raw = largeCacheGetItem(getRecentSongsBackupKey(uid));
       if (!raw) return [];
       return normalizeRecentSongList(JSON.parse(raw));
     } catch {
@@ -7751,10 +7752,10 @@ function App() {
 
       // If a bug or temporary empty state tries to shrink the cache, keep the larger list as backup first.
       if (existingHistory.length > nextHistory.length) {
-        localStorage.setItem(getRecentSongsBackupKey(uid), JSON.stringify({ songs: existingHistory, backedUpAt: Date.now() }));
+        largeCacheSetItem(getRecentSongsBackupKey(uid), JSON.stringify({ songs: existingHistory, backedUpAt: Date.now() }));
       }
 
-      localStorage.setItem(
+      largeCacheSetItem(
         getRecentSongsCacheKey(uid),
         JSON.stringify({
           ...payload,

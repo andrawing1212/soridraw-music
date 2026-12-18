@@ -177,6 +177,7 @@ import {inspectMusicNoteDetailDraft} from '../lib/musicNoteGuardedDraft';
 import {patchMusicNoteDetailCache} from '../lib/musicNoteDetailCache';
 import {publishExploreMusicNoteTitleAndOptions428} from '../services/explorePublicationService';
 import '../components/explore/explore.css';
+import { largeCacheGetItem, largeCacheSetItem } from '../lib/largeCacheStore';
 
 type ExploreSort = 'recommended' | 'latest' | 'popular';
 
@@ -298,7 +299,7 @@ const readExplorePublicationSourceFromLocal = (uid: string, sourceId: string): R
   ));
   if (live) return live as Record<string, any>;
   try {
-    const raw = window.localStorage.getItem(`soridraw_favorites_cache_${uid}`);
+    const raw = largeCacheGetItem(`soridraw_favorites_cache_${uid}`);
     const parsed = raw ? JSON.parse(raw) : null;
     if (!Array.isArray(parsed)) return null;
     return parsed.find((item: any) => String(item?.id || item?.firestoreId || '').trim() === safeSourceId) || null;
@@ -357,7 +358,7 @@ const patchExplorePublicationSourceLocalCache = (uid: string, sourceId: string, 
 
   try {
     const key = `soridraw_favorites_cache_${uid}`;
-    const raw = window.localStorage.getItem(key);
+    const raw = largeCacheGetItem(key);
     const parsed = raw ? JSON.parse(raw) : null;
     if (!Array.isArray(parsed)) return;
     let changed = false;
@@ -366,7 +367,7 @@ const patchExplorePublicationSourceLocalCache = (uid: string, sourceId: string, 
       changed = true;
       return { ...item, ...patch };
     });
-    if (changed) window.localStorage.setItem(key, JSON.stringify(cached));
+    if (changed) largeCacheSetItem(key, JSON.stringify(cached));
   } catch {}
 };
 

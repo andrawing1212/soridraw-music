@@ -8,6 +8,7 @@ import {
   type RecentLocalSummary,
   type RecentServerSummary,
 } from '../lib/recentSongsExactCountDiagnostic';
+import { largeCacheGetItem } from '../lib/largeCacheStore';
 
 type Report = { local: RecentLocalSummary; server: RecentServerSummary };
 type Status = 'idle' | 'reading' | 'done' | 'failed';
@@ -48,7 +49,7 @@ export default function RecentSongsExactCountDiagnostic() {
     setReport(null);
     // Do not clear, restore, or rewrite any user data. Count only two exact
     // UID-scoped keys; if local storage is blocked, report that distinctly.
-    const local = summarizeExactRecentLocal(uid, (key) => window.localStorage.getItem(key));
+    const local = summarizeExactRecentLocal(uid, (key) => largeCacheGetItem(key));
     try {
       const snap = await getDocFromServer(doc(db, 'user_recent_songs', uid));
       if (!isCurrent()) return;

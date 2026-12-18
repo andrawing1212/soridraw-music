@@ -8,6 +8,7 @@ import {
 } from '../lib/userDataEngine';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import { favoritesStore } from '../hooks/useFavoritesStore';
+import { largeCacheGetItem, largeCacheSetItem } from '../lib/largeCacheStore';
 
 export type ExploreSharedNoteFolder = {
   id: string;
@@ -189,7 +190,7 @@ export const getExploreSharedNoteSavedFolderLocal274 = (
   let saved = findSaved(favoritesStore.getFavorites());
   if (!saved && typeof window !== 'undefined') {
     try {
-      const raw = window.localStorage.getItem(`soridraw_favorites_cache_${safeUid}`);
+      const raw = largeCacheGetItem(`soridraw_favorites_cache_${safeUid}`);
       const parsed = raw ? JSON.parse(raw) : [];
       if (Array.isArray(parsed)) saved = findSaved(parsed);
     } catch {}
@@ -371,7 +372,7 @@ export const saveExploreTrackToSharedNote = async (
   favoritesStore.setFavorites(nextFavorites);
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(`soridraw_favorites_cache_${uid}`, JSON.stringify(nextFavorites));
+      largeCacheSetItem(`soridraw_favorites_cache_${uid}`, JSON.stringify(nextFavorites));
     } catch {}
   }
 

@@ -35,6 +35,7 @@ import { EXPLORE_API_BASE } from '../../config/exploreEnvironment';
 import { favoritesStore } from '../../hooks/useFavoritesStore';
 import { isMusicNoteItemRemoved } from '../../lib/musicNoteSavedState';
 import { readCatalogSnapshotFromLocalCache } from '../../lib/userDataEngine';
+import { largeCacheAwareStorage } from '../../lib/largeCacheStore';
 import { notificationOwnPublishedNote, notificationMedia, notificationHttps, notificationRecentSnapshot, notificationCachedNotes } from '../../services/notifications/notificationLocalLinks.mjs';
 import './notificationPanel.css';
 
@@ -335,7 +336,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   },[open,uid]);
   const recentHistory=useMemo(()=>{
     if(!open||!uid||auth.currentUser?.uid!==uid)return [];
-    try{return notificationRecentSnapshot(uid,suppliedRecentHistory,window.localStorage,location.pathname!=='/studio');}
+    try{return notificationRecentSnapshot(uid,suppliedRecentHistory,largeCacheAwareStorage,location.pathname!=='/studio');}
     catch{return location.pathname==='/studio'?suppliedRecentHistory:[];}
   },[open,uid,suppliedRecentHistory,location.pathname,localLogVersion]);
   const localCompletions = useMemo(() => (
@@ -398,7 +399,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     if(activeSection==='activity')restoreNotificationFeedMetadata(EXPLORE_API_BASE);
     const liveNotes=activeSection==='activity'?favoritesStore.getFavorites():[];
     const scopedNotes=activeSection==='activity'?
-      notificationCachedNotes(uid,liveNotes,localNoteCatalog.uid===uid?localNoteCatalog.items:null,window.localStorage):
+      notificationCachedNotes(uid,liveNotes,localNoteCatalog.uid===uid?localNoteCatalog.items:null,largeCacheAwareStorage):
       [];
     const ownNotes=scopedNotes.filter(note=>note?.uid===uid&&!isMusicNoteItemRemoved(note));
     const own = auth.currentUser?.photoURL || '';

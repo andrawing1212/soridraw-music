@@ -184,12 +184,14 @@ const runHydrate = async () => {
     if (!earlyTouched.has(key) && isLargeCacheKey(key)) memory.set(key, value);
   });
 
-  // One-time move of existing localStorage copies. IndexedDB wins when both exist.
+  // Move localStorage copies into IndexedDB. A successful move deletes the localStorage copy,
+  // so a copy still present there was written later (an earlier session fell back to
+  // localStorage after a slow/failed hydrate) and is newer than IndexedDB: it wins.
   const storage = getLocalStorage();
   const legacyKeys = storage ? listLocalStorageLargeKeys(storage) : [];
   const toPersist: Array<[string, string | null]> = [];
   legacyKeys.forEach((key) => {
-    if (earlyTouched.has(key) || stored.has(key)) return;
+    if (earlyTouched.has(key)) return;
     try {
       const value = storage!.getItem(key);
       if (value !== null) { memory.set(key, value); toPersist.push([key, value]); }
@@ -261,3 +263,12 @@ export const largeCacheRemoveItem = (key: string): void => {
 };
 
 export const getLargeCacheStoreMode = (): Mode => mode;
+
+/** Read-only Storage-like view for helpers that take a storage argument: large cache keys come from this store. */
+export const largeCacheAwareStorage = {
+  getItem: (key: string): string | null => {
+    if (isLargeCacheKey(key)) return largeCacheGetItem(key);
+    const storage = getLocalStorage();
+    return storage ? storage.getItem(key) : null;
+  },
+};

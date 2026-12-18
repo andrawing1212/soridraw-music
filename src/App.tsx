@@ -245,7 +245,7 @@ import StudioSplitWorkspace, { StudioBuilderPane, StudioResultPane } from './com
 import SplitPerformanceDiagnostics from './components/studio/SplitPerformanceDiagnostics';
 import { readSplitPerfToolVisibility, SPLIT_PERF_TOOL_VISIBILITY_EVENT } from './components/studio/splitPerfDiagnostics';
 import StudioSplitEngineWorkspace, { type StudioGenerationBarPerfMode, type StudioLiteRuntimeProfile, type StudioSplitEngine, type StudioV2DragPerfMode } from './components/studio/StudioSplitEngineWorkspace';
-import { largeCacheGetItem, largeCacheSetItem } from './lib/largeCacheStore';
+import { largeCacheAwareStorage, largeCacheGetItem, largeCacheSetItem } from './lib/largeCacheStore';
 
 // Portal component for top-level rendering. Action controls keep one DOM owner
 // so switching between fixed and anchored coordinates never remounts them.
@@ -19833,7 +19833,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
   const openNotificationRecentSong = (noticeId: string): boolean => {
     if (!user?.uid || auth.currentUser?.uid !== user.uid || !canAccessNavigationMenu('studio')) return false;
     const outsideStudio = location.pathname !== '/studio';
-    const current = notificationRecentSnapshot(user.uid, historyRef.current, window.localStorage, outsideStudio) as SongResult[];
+    const current = notificationRecentSnapshot(user.uid, historyRef.current, largeCacheAwareStorage, outsideStudio) as SongResult[];
     const index = findNotificationRecentIndex(current, noticeId);
     if (index < 0 || !current[index]) return false;
     if (outsideStudio) {

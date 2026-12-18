@@ -51,7 +51,7 @@ function fakeIndexedDb(initial = {}, { failOpen = false, failWrites = false } = 
 }
 
 function load({ ls = fakeLocalStorage(), idb = fakeIndexedDb() } = {}) {
-  const api = runInNewContext(`${compiled}\n({isLargeCacheKey, hydrateLargeCacheStore, largeCacheGetItem, largeCacheSetItem, largeCacheRemoveItem, getLargeCacheStoreMode});`, {
+  const api = runInNewContext(`${compiled}\n({isLargeCacheKey, hydrateLargeCacheStore, largeCacheGetItem, largeCacheSetItem, largeCacheRemoveItem, getLargeCacheStoreMode, largeCacheAwareStorage});`, {
     localStorage: ls, indexedDB: idb, setTimeout, Promise, Map, Set, Array, String, console: { warn() {} },
   });
   return { api, ls, idb };
@@ -100,17 +100,30 @@ test('writes are visible synchronously and persisted to IndexedDB even when loca
   assert.equal(idb.data.has(FAV), false);
 });
 
-test('IndexedDB wins over a stale localStorage copy; writes before hydration win over both', async () => {
-  const ls = fakeLocalStorage({ [FAV]: 'old-ls', [RECENT]: 'old-ls' });
-  const idb = fakeIndexedDb({ [FAV]: 'idb', [RECENT]: 'idb' });
+test('a localStorage copy left by a fallback session is newer than IndexedDB; writes before hydration win over both', async () => {
+  const ls = fakeLocalStorage({ [FAV]: 'newer-ls', [RECENT]: 'ls' });
+  const idb = fakeIndexedDb({ [FAV]: 'stale-idb', [RECENT]: 'idb', [BACKUP]: 'idb-only' });
   const { api } = load({ ls, idb });
   api.largeCacheSetItem(RECENT, 'early');
   await api.hydrateLargeCacheStore();
-  assert.equal(api.largeCacheGetItem(FAV), 'idb');
+  assert.equal(api.largeCacheGetItem(FAV), 'newer-ls');
   assert.equal(api.largeCacheGetItem(RECENT), 'early');
+  assert.equal(api.largeCacheGetItem(BACKUP), 'idb-only');
   await settle();
+  assert.equal(idb.data.get(FAV), 'newer-ls');
   assert.equal(idb.data.get(RECENT), 'early');
   assert.equal(ls.map.has(FAV), false);
+});
+
+test('hydrate timeout leaves localStorage intact and the session keeps working on localStorage', async () => {
+  const ls = fakeLocalStorage({ [FAV]: 'ls' });
+  const never = { open() { return {}; } };
+  const { api } = load({ ls, idb: never });
+  await api.hydrateLargeCacheStore();
+  assert.equal(api.getLargeCacheStoreMode(), 'localstorage');
+  assert.equal(api.largeCacheGetItem(FAV), 'ls');
+  api.largeCacheSetItem(FAV, 'written-in-fallback');
+  assert.equal(ls.map.get(FAV), 'written-in-fallback');
 });
 
 test('without IndexedDB the store behaves exactly like localStorage and keeps early writes', async () => {
@@ -138,7 +151,7 @@ test('no source file reads or writes the large caches through raw localStorage',
   const walk = (dir) => readdirSync(dir).forEach((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) walk(path);
-    else if (/\.(ts|tsx)$/.test(name) && !path.endsWith('largeCacheStore.ts')) files.push(path);
+    else if (/\.(ts|tsx|js|jsx|mjs)$/.test(name) && !path.endsWith('largeCacheStore.ts')) files.push(path);
   });
   walk('src');
   const offenders = [];
@@ -147,4 +160,14 @@ test('no source file reads or writes the large caches through raw localStorage',
     readFileSync(path, 'utf8').split('\n').forEach((line, index) => { if (raw.test(line)) offenders.push(`${path}:${index + 1}`); });
   }
   assert.deepEqual(offenders, []);
+});
+
+test('notification helpers that read the large caches get the routed storage, not window.localStorage', () => {
+  const sites = [
+    ['src/App.tsx', /notificationRecentSnapshot\([^)]*window\.localStorage/],
+    ['src/components/studio/NotificationPanel.tsx', /notification(RecentSnapshot|CachedNotes)\([^;]*window\.localStorage/],
+  ];
+  for (const [path, bad] of sites) assert.equal(bad.test(readFileSync(path, 'utf8')), false, path);
+  const { api } = load({ ls: fakeLocalStorage({ other: 'ls' }) });
+  assert.equal(typeof api.largeCacheAwareStorage.getItem, 'function');
 });

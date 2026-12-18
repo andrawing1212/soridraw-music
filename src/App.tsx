@@ -3850,6 +3850,7 @@ const formatGeneratedDateTimeLabel = (value: any): string => {
 import { GlobalPlayerProvider } from './contexts/GlobalPlayerContext';
 import GlobalPlayer from './components/GlobalPlayer';
 import { pickOwnedSunoOriginalLinkForFavorite } from './lib/musicNoteFavoriteSourceLink';
+import { compactMusicNoteListForLocalCache } from './lib/musicNoteListCacheCompact';
 
 const CACHED_USER_ROLE_STORAGE_KEY = 'soridraw_cached_user_role_v1';
 
@@ -6912,7 +6913,8 @@ function App() {
     const doDeferredWrite = () => {
       favoritesCacheWriteTimers.delete(uid);
       try {
-        const serialized = JSON.stringify(safeList);
+        // OFF candidate: compacts only the local first-paint copy (see musicNoteListCacheCompact).
+        const serialized = JSON.stringify(compactMusicNoteListForLocalCache(safeList));
         if (localStorage.getItem(`soridraw_favorites_cache_${uid}`) !== serialized) {
           // Only a changed local list invalidates the previous Catalog first-paint receipt.
           if (!options.catalogRevision) localStorage.removeItem(`soridraw_favorites_cache_rev_${uid}`);

@@ -36825,6 +36825,17 @@ ${exactStructureText}
   const systemInstruction = `
 You are a professional music composer and lyricist.
 
+${TECHNICAL_DIRECTION_LYRICS_GUARD}
+
+TITLE RULES (CRITICAL):
+- Generate title(s) only in the selected lyric language(s). With two title languages, create independent natural titles that share the same song identity; do not translate one title literally into the other.
+- Return only the title body. Genre/style/production/era/nationality labels are attached elsewhere and must not appear in the title.
+- Ground the title in the current Story Context, direct input, Situation, Theme, or a memorable lyric phrase. A concrete user-described scene must not be replaced by an unrelated generic emotion.
+- Never turn technical direction words such as tempo, offbeat, hook, vocal tone, instrument names, or production terms into the title unless the user explicitly made them the story topic.
+- Prefer a short, memorable, spoken-feeling phrase over abstract noun stacking or AI-poetic wording. Avoid generic formulas such as Echo/Warmth/Shadow/Memory combinations.
+- English titles should usually be compact and easy to say. Korean titles should sound like natural everyday Korean and may be slightly open-ended rather than over-explained.
+- If a title reads like an instruction, keyword list, complete explanation, or decorative abstract poem, rewrite it into a believable song title.
+
 ${sectionPerformancePlanOutputInstruction}
 
 ${v1SectionSlotContractInstruction}
@@ -36890,7 +36901,7 @@ ${buildV1LyricWritingStyleInstruction(params)}
 
 ${buildUserPrimaryStoryLockInstruction(params)}
 
-${TECHNICAL_DIRECTION_LYRICS_GUARD}${selectedKeywordLiteralLyricGuard ? `
+${selectedKeywordLiteralLyricGuard ? `
 
 ${selectedKeywordLiteralLyricGuard}` : ''}
 
@@ -37019,15 +37030,6 @@ ${isGenerationEngineV2(params) ? '' : '  "storyAtmosphere": "Concise natural-Eng
   ${lyricsJsonShapeExample}`
   }
 }
-
-TITLE RULES (CRITICAL):
-- Generate title(s) only in the selected lyric language(s). With two title languages, create independent natural titles that share the same song identity; do not translate one title literally into the other.
-- Return only the title body. Genre/style/production/era/nationality labels are attached elsewhere and must not appear in the title.
-- Ground the title in the current Story Context, direct input, Situation, Theme, or a memorable lyric phrase. A concrete user-described scene must not be replaced by an unrelated generic emotion.
-- Never turn technical direction words such as tempo, offbeat, hook, vocal tone, instrument names, or production terms into the title unless the user explicitly made them the story topic.
-- Prefer a short, memorable, spoken-feeling phrase over abstract noun stacking or AI-poetic wording. Avoid generic formulas such as Echo/Warmth/Shadow/Memory combinations.
-- English titles should usually be compact and easy to say. Korean titles should sound like natural everyday Korean and may be slightly open-ended rather than over-explained.
-- If a title reads like an instruction, keyword list, complete explanation, or decorative abstract poem, rewrite it into a believable song title.
 
 ${
   params.isNoLyrics

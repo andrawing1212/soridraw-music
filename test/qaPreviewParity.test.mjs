@@ -251,6 +251,7 @@ test('one notification panel owns generation notices and opens the exact account
     auth,
     user: { uid: 'account' },
     window: { localStorage: storage },
+    largeCacheAwareStorage: storage,
     historyRef: { current: [] },
     notificationRecentSelectionRef: { current: null },
     notificationRecentSnapshot,

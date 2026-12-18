@@ -15,6 +15,7 @@ import { installChunkLoadRecovery } from './services/chunkLoadRecovery';
 import { installExploreRevisionRequestCache } from './services/exploreRevisionRequestCache';
 import { startExploreFollowPendingResume681 } from './services/exploreFollowPendingResume681';
 import { installExploreDormantResumeClock424 } from './services/exploreDormantResume424';
+import { hydrateLargeCacheStore } from './lib/largeCacheStore';
 
 installChunkLoadRecovery();
 installExploreRevisionRequestCache();
@@ -24,10 +25,15 @@ startExploreFollowPendingResume681();
 void startPreviewVersionSignal();
 startAppUpdateNotice();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Router>
-      <App />
-    </Router>
-  </StrictMode>,
-);
+// Large display caches (Music Note list, recent songs) live in IndexedDB, not localStorage.
+// Load them into memory before the first render so synchronous readers see them. Bounded wait;
+// on failure or timeout the app keeps using localStorage exactly as before.
+void hydrateLargeCacheStore().finally(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Router>
+        <App />
+      </Router>
+    </StrictMode>,
+  );
+});

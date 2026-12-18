@@ -151,6 +151,7 @@ import {
   type MusicNoteDetailPendingDraft,
 } from '../lib/musicNoteGuardedDraft';
 import { flushSoridrawPageSync, registerPageSyncHandler } from '../lib/pageSyncCoordinator';
+import { largeCacheGetItem, largeCacheSetItem } from '../lib/largeCacheStore';
 
 
 const PROJECT_ID = 'soridraw-app-866a5';
@@ -2268,7 +2269,7 @@ export default function FavoritesPage({
     favoritesStore.setFavorites(next);
     if (user?.uid && typeof localStorage !== 'undefined') {
       try {
-        localStorage.setItem(`soridraw_favorites_cache_${user.uid}`, JSON.stringify(next));
+        largeCacheSetItem(`soridraw_favorites_cache_${user.uid}`, JSON.stringify(next));
       } catch {}
     }
   }
@@ -3319,13 +3320,13 @@ export default function FavoritesPage({
     if (!user?.uid) return;
     try {
       const cacheKey = `soridraw_favorites_cache_${user.uid}`;
-      const cachedRaw = localStorage.getItem(cacheKey);
+      const cachedRaw = largeCacheGetItem(cacheKey);
       if (!cachedRaw) return;
 
       const cachedList = JSON.parse(cachedRaw);
       if (!Array.isArray(cachedList)) return;
 
-      localStorage.setItem(cacheKey, JSON.stringify(patchList(cachedList)));
+      largeCacheSetItem(cacheKey, JSON.stringify(patchList(cachedList)));
     } catch (error) {
       console.warn('music note folder local cache patch failed:', error);
     }
@@ -3405,10 +3406,10 @@ export default function FavoritesPage({
     if (!user?.uid) return;
     try {
       const key = `soridraw_favorites_cache_${user.uid}`;
-      const raw = localStorage.getItem(key);
+      const raw = largeCacheGetItem(key);
       if (raw) {
         const cached = JSON.parse(raw);
-        if (Array.isArray(cached)) localStorage.setItem(key, JSON.stringify(patchList(cached)));
+        if (Array.isArray(cached)) largeCacheSetItem(key, JSON.stringify(patchList(cached)));
       }
     } catch (error) {
       console.warn('music note multi-folder local cache patch failed:', error);

@@ -780,6 +780,9 @@ const GEMINI_ALLOWED_MODELS = new Set([
   "gemini-3.1-flash-lite",
   "gemini-2.5-flash-lite",
 ]);
+// gemini-3.7-flash: 실제 텍스트 출력 모델로 제공되지 않아 호출 시 실패만 반복됨(디렉터 지시: 3.7 제외, main #2036과 동일).
+// 구버전 클라이언트가 보내도 400이 되지 않도록 허용 목록에는 남기고, 서버 폴백 체인 구성에서만 조용히 건너뛴다.
+const GEMINI_EXCLUDED_CHAIN_MODELS = new Set(["gemini-3.7-flash"]);
 const GEMINI_MAX_REQUEST_BYTES = 900_000;
 const GEMINI_MAX_REQUESTS_PER_MINUTE = 12;
 const GEMINI_MAX_ACTIVE_REQUESTS = 2;
@@ -1330,9 +1333,9 @@ const normalizeGeminiServerModelChain = (primaryModel: string, rawChain: any): s
     : [];
   const chain = [primaryModel, ...requested.filter((model: string) => model !== primaryModel)]
     .filter((model, index, all) => Boolean(model) && all.indexOf(model) === index)
-    .filter((model) => GEMINI_ALLOWED_MODELS.has(model))
+    .filter((model) => GEMINI_ALLOWED_MODELS.has(model) && !GEMINI_EXCLUDED_CHAIN_MODELS.has(model))
     .slice(0, GEMINI_MAX_REQUESTS_PER_SESSION);
-  return chain.length ? chain : [primaryModel];
+  return chain.length ? chain : (GEMINI_EXCLUDED_CHAIN_MODELS.has(primaryModel) ? [] : [primaryModel]);
 };
 
 const isGeminiServerFallbackStatus = (status: number): boolean =>
@@ -2120,6 +2123,10 @@ export const generateGeminiContent = onRequest(
     const modelChain = normalizeGeminiServerModelChain(model, req.body?.modelChain);
     const fallbackInstruction = String(req.body?.fallbackInstruction || "").trim().slice(0, 5000);
 
+    if (modelChain.length === 0 && GEMINI_EXCLUDED_CHAIN_MODELS.has(model)) {
+      res.status(400).json({ error: "Gemini model is excluded", code: "GEMINI_MODEL_EXCLUDED", ok: false });
+      return;
+    }
     if (!requestPayload || typeof requestPayload !== "object" || !model || !GEMINI_ALLOWED_MODELS.has(model)) {
       res.status(400).json({ error: "Unsupported Gemini request", code: "INVALID_GEMINI_REQUEST", ok: false });
       return;

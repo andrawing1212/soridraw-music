@@ -39,6 +39,16 @@ type ApiModalType = 'google' | 'music' | null;
 
 type GoogleKeyMeta = { registered: boolean; last6: string; updatedAt: string | null; version: number };
 
+// Key/credit status here is a display cache; the server is the source of truth.
+// A full browser storage (QuotaExceededError) must not turn a successful server
+// save/delete into a reported failure.
+function safeStorageSet(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* storage full or unavailable */ }
+}
+function safeStorageRemove(key: string) {
+  try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+}
+
 function scopedStorageKey(base: string, uid?: string | null) {
  return `${base}_${uid || 'guest'}`;
 }
@@ -291,8 +301,8 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  try {
  if (credits === null) {
  if (user?.uid) {
- localStorage.removeItem(scopedStorageKey(SUNO_REMAINING_CREDITS_STORAGE_BASE, user.uid));
- localStorage.removeItem(scopedStorageKey(SUNO_REMAINING_CREDITS_UPDATED_AT_STORAGE_BASE, user.uid));
+ safeStorageRemove(scopedStorageKey(SUNO_REMAINING_CREDITS_STORAGE_BASE, user.uid));
+ safeStorageRemove(scopedStorageKey(SUNO_REMAINING_CREDITS_UPDATED_AT_STORAGE_BASE, user.uid));
  }
  window.dispatchEvent(new CustomEvent('soridraw:suno-credits-updated', {
  detail: { remainingCredits: null, updatedAt: null }
@@ -301,8 +311,8 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  const ms = resolvedUpdatedAt ? Date.parse(resolvedUpdatedAt) : Date.now();
  const resolvedMs = Number.isFinite(ms) ? ms : Date.now();
  if (user?.uid) {
- localStorage.setItem(scopedStorageKey(SUNO_REMAINING_CREDITS_STORAGE_BASE, user.uid), String(credits));
- localStorage.setItem(scopedStorageKey(SUNO_REMAINING_CREDITS_UPDATED_AT_STORAGE_BASE, user.uid), String(resolvedMs));
+ safeStorageSet(scopedStorageKey(SUNO_REMAINING_CREDITS_STORAGE_BASE, user.uid), String(credits));
+ safeStorageSet(scopedStorageKey(SUNO_REMAINING_CREDITS_UPDATED_AT_STORAGE_BASE, user.uid), String(resolvedMs));
  }
  window.dispatchEvent(new CustomEvent('soridraw:suno-credits-updated', {
  detail: { remainingCredits: credits, updatedAt: resolvedMs }
@@ -358,13 +368,13 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
 
  if (res.ok && result && (result.hasSunoApiKey || result.hasMusicApiKey || result.registered || result.hasApiKey || result.exists)) {
  setStatusText('등록됨');
- localStorage.setItem(scopedStorageKey(SUNO_API_KEY_REGISTERED_STORAGE_BASE, user.uid), 'true');
+ safeStorageSet(scopedStorageKey(SUNO_API_KEY_REGISTERED_STORAGE_BASE, user.uid), 'true');
  if (typeof result.sunoRemainingCredits === 'number') {
  cacheRemainingCredits(result.sunoRemainingCredits, result.sunoRemainingCreditsUpdatedAt || null);
  }
  } else if (res.ok) {
  setStatusText('미등록');
- localStorage.removeItem(scopedStorageKey(SUNO_API_KEY_REGISTERED_STORAGE_BASE, user.uid));
+ safeStorageRemove(scopedStorageKey(SUNO_API_KEY_REGISTERED_STORAGE_BASE, user.uid));
  cacheRemainingCredits(null);
  } else if (isRetry) {
  console.warn('Failed to load API key status after save/delete (server error)');
@@ -432,18 +442,18 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  : storedGoogleKeyMeta;
  setGoogleKeyMeta(nextGoogleKeyMeta);
  if (nextGoogleKeyMeta?.last6) {
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_META_STORAGE_BASE, user.uid), JSON.stringify(nextGoogleKeyMeta));
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_LAST6_STORAGE_BASE, user.uid), nextGoogleKeyMeta.last6);
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_META_STORAGE_BASE, user.uid), JSON.stringify(nextGoogleKeyMeta));
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_LAST6_STORAGE_BASE, user.uid), nextGoogleKeyMeta.last6);
  }
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid), nextGoogleKeyMeta?.last6 ? `true|${nextGoogleKeyMeta.last6}` : 'true');
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid), nextGoogleKeyMeta?.last6 ? `true|${nextGoogleKeyMeta.last6}` : 'true');
  } else if (res.ok) {
  setGoogleRegistered(false);
  const emptyGoogleKeyMeta: GoogleKeyMeta = { registered: false, last6: '', updatedAt: result?.updatedAt || null, version: Number(result?.syncVersion || googleGeminiApiKeyVersion || 0) };
  setGoogleKeyMeta(emptyGoogleKeyMeta);
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_META_STORAGE_BASE, user.uid), JSON.stringify(emptyGoogleKeyMeta));
- localStorage.removeItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_LAST6_STORAGE_BASE, user.uid));
- localStorage.removeItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_STORAGE_BASE, user.uid));
- localStorage.removeItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid));
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_META_STORAGE_BASE, user.uid), JSON.stringify(emptyGoogleKeyMeta));
+ safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_LAST6_STORAGE_BASE, user.uid));
+ safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_STORAGE_BASE, user.uid));
+ safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid));
  } else if (!isRetry) {
  setGoogleRegistered(getStoredGoogleApiKeyStatus(user.uid));
  }
@@ -471,13 +481,13 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  const result = await res.json();
 
  if (res.ok && result?.ok) {
- localStorage.removeItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_STORAGE_BASE, user.uid));
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid), 'true');
+ safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_STORAGE_BASE, user.uid));
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid), 'true');
  setGoogleRegistered(true);
  const nextGoogleKeyMeta: GoogleKeyMeta = { registered: true, last6: String(result?.keyLast6 || googleApiKey.trim()).slice(-6), updatedAt: new Date().toISOString(), version: Number(result?.syncVersion || googleGeminiApiKeyVersion || Date.now()) };
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_META_STORAGE_BASE, user.uid), JSON.stringify(nextGoogleKeyMeta));
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_LAST6_STORAGE_BASE, user.uid), nextGoogleKeyMeta.last6);
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid), `true|${nextGoogleKeyMeta.last6}`);
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_META_STORAGE_BASE, user.uid), JSON.stringify(nextGoogleKeyMeta));
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_LAST6_STORAGE_BASE, user.uid), nextGoogleKeyMeta.last6);
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid), `true|${nextGoogleKeyMeta.last6}`);
  setGoogleKeyMeta(nextGoogleKeyMeta);
  setGoogleApiKey('');
  setActiveModal(null);
@@ -511,14 +521,14 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  const result = await res.json();
 
  if (res.ok && result?.ok) {
- localStorage.removeItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_STORAGE_BASE, user.uid));
- localStorage.removeItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid));
+ safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_STORAGE_BASE, user.uid));
+ safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_REGISTERED_STORAGE_BASE, user.uid));
  setGoogleRegistered(false);
  setGoogleApiKey('');
  const deletedGoogleKeyMeta: GoogleKeyMeta = { registered: false, last6: '', updatedAt: new Date().toISOString(), version: Number(result?.syncVersion || googleGeminiApiKeyVersion || Date.now()) };
  setGoogleKeyMeta(deletedGoogleKeyMeta);
- localStorage.setItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_META_STORAGE_BASE, user.uid), JSON.stringify(deletedGoogleKeyMeta));
- localStorage.removeItem(scopedStorageKey(GOOGLE_GEMINI_API_KEY_LAST6_STORAGE_BASE, user.uid));
+ safeStorageSet(scopedStorageKey(GOOGLE_GEMINI_API_KEY_META_STORAGE_BASE, user.uid), JSON.stringify(deletedGoogleKeyMeta));
+ safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_LAST6_STORAGE_BASE, user.uid));
  setActiveModal(null);
  setMessage('Google Gemini API Key가 삭제되었습니다.');
  } else {
@@ -550,7 +560,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
 
  if (res.ok && result.ok) {
  setStatusText('등록됨');
- localStorage.setItem(scopedStorageKey(SUNO_API_KEY_REGISTERED_STORAGE_BASE, user.uid), 'true');
+ safeStorageSet(scopedStorageKey(SUNO_API_KEY_REGISTERED_STORAGE_BASE, user.uid), 'true');
  cacheRemainingCredits(null);
  setMusicApiKey('');
  setActiveModal(null);
@@ -585,7 +595,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
 
  if (res.ok && result.ok) {
  setStatusText('미등록');
- localStorage.removeItem(scopedStorageKey(SUNO_API_KEY_REGISTERED_STORAGE_BASE, user.uid));
+ safeStorageRemove(scopedStorageKey(SUNO_API_KEY_REGISTERED_STORAGE_BASE, user.uid));
  cacheRemainingCredits(null);
  setMusicApiKey('');
  setActiveModal(null);

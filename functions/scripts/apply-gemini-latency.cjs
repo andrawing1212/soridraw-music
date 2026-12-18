@@ -169,7 +169,7 @@ replaceOnce(
           || context.startsWith("languageMixLockedWholeRewrite")
           || context.startsWith("generateSong v2");
         const useInitial36LowThinking = (thinkingPolicy === "initial-36-low-v1" || thinkingPolicy === "initial-36-low-small-35-low-v2")
-          && attemptModel === "gemini-3.6-flash"
+          && (attemptModel === "gemini-3.6-flash" || attemptModel === "gemini-3.8-flash")
           && isInitialSongContext;
         const isSmall35LowThinkingContext = context === "repairV1FinalProductionCues"
           || context === "rewriteLyricHardBanCards"
@@ -263,7 +263,7 @@ replaceOnce(
 replaceOnce(
   'server in-flight acquire and release',
   `        const attemptStartedAt = Date.now();
-        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel);
+        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel, runtimeServerModelChain.length === 1);
         try {
           const response = await callGeminiGenerateContent(apiKey, attemptPayload, attemptTimeoutMs);`,
   `        const inFlightOwner = acquireGeminiServerModelInFlight(uid, attemptModel, sessionId, coordinateInFlight);
@@ -276,7 +276,7 @@ replaceOnce(
           continue;
         }
         const attemptStartedAt = Date.now();
-        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel);
+        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel, runtimeServerModelChain.length === 1);
         try {
           let response;
           try {

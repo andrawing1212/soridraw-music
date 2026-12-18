@@ -8,9 +8,9 @@ const start = source.indexOf('const callGeminiInteraction = async');
 const end = source.indexOf('\n};\n', start);
 const body = source.slice(start, end);
 
-test('Hydrogen만 thinking_level low, 그 외 모델은 medium', () => {
+test('Hydrogen은 low, 3.8은 서버 정책 low일 때만 low, 그 외 모델은 medium', () => {
   assert.ok(start >= 0 && end > start, 'callGeminiInteraction must be located');
-  assert.match(body, /thinking_level: model === "gemini-4-hydrogen" \? "low" : "medium",/);
+  assert.match(body, /thinking_level: model === "gemini-4-hydrogen"\s*\? "low"\s*: model === "gemini-3\.8-flash" && String\(config\?\.thinkingConfig\?\.thinkingLevel \|\| ""\)\.trim\(\)\.toLowerCase\(\) === "low"\s*\? "low"\s*: "medium",/);
   assert.equal((body.match(/thinking_level/g) || []).length, 1);
 });
 

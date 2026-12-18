@@ -195,3 +195,27 @@ test('an unreadable legacy entry is never removed as if migrated', async () => {
   await load({ ls }).api.hydrateLargeCacheStore();
   assert.equal(ls.map.get(FAV), 'keep');
 });
+
+test('after failed migration a committed update or removal survives reload', async () => {
+  const ls = fakeLocalStorage({ [FAV]: 'old', [RECENT]: 'old', [BACKUP]: 'old' });
+  const idb = fakeIndexedDb({ [FAV]: 'old' });
+  const put = idb.data.set.bind(idb.data);
+  let aborted = false;
+  idb.data.set = (key, value) => {
+    if (!aborted) { aborted = true; throw new Error('migration failed'); }
+    return put(key, value);
+  };
+  const { api } = load({ ls, idb });
+  await api.hydrateLargeCacheStore();
+  assert.equal(ls.getItem(FAV), 'old');
+  ls.setItem(BACKUP, 'other tab');
+  api.largeCacheSetItem(FAV, 'latest');
+  api.largeCacheRemoveItem(RECENT);
+  api.largeCacheSetItem(BACKUP, 'local');
+  await settle();
+  assert.equal(ls.getItem(BACKUP), 'other tab');
+  const next = load({ ls, idb }).api;
+  await next.hydrateLargeCacheStore();
+  assert.equal(next.largeCacheGetItem(FAV), 'latest');
+  assert.equal(next.largeCacheGetItem(RECENT), null);
+});

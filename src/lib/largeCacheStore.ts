@@ -129,13 +129,32 @@ const notifyOtherTabs = (keys: string[]) => {
   try { channel?.postMessage({ keys }); } catch { /* ignore */ }
 };
 
+// Keep only failed migration snapshots. A later successful write supersedes
+// the legacy copy, unless another tab has changed it in the meantime.
+const failedMigration = new Map<string, string>();
+const clearSupersededCopy = (storage: Storage, key: string, snapshot: string) => {
+  try {
+    if (storage.getItem(key) === snapshot) storage.removeItem(key);
+    failedMigration.delete(key);
+  } catch { failedMigration.set(key, snapshot); }
+};
+
 const flushQueuedWrites = async () => {
   flushScheduled = false;
   if (mode !== 'indexeddb' || !database || queuedWrites.size === 0) return;
   const entries = Array.from(queuedWrites.entries());
   queuedWrites.clear();
   const ok = await writeMany(database, entries);
-  if (ok) notifyOtherTabs(entries.map(([key]) => key));
+  if (ok) {
+    if (failedMigration.size) {
+      const storage = getLocalStorage();
+      if (storage) entries.forEach(([key]) => {
+        const old = failedMigration.get(key);
+        if (old !== undefined) clearSupersededCopy(storage, key, old);
+      });
+    }
+    notifyOtherTabs(entries.map(([key]) => key));
+  }
   else console.warn('[SORIDRAW large cache] IndexedDB write skipped; in-memory copy kept for this session');
 };
 
@@ -211,11 +230,9 @@ const runHydrate = async () => {
   // Remove localStorage copies only after IndexedDB has committed them.
   if (persisted && storage) {
     // A fallback tab may have written a newer copy while the transaction was pending.
-    snapshots.forEach((snapshot, key) => {
-      try {
-        if (storage.getItem(key) === snapshot) storage.removeItem(key);
-      } catch { /* keep unreadable entries for a later migration */ }
-    });
+    snapshots.forEach((snapshot, key) => clearSupersededCopy(storage, key, snapshot));
+  } else if (!persisted) {
+    snapshots.forEach((snapshot, key) => failedMigration.set(key, snapshot));
   }
 
   try {

@@ -1,3 +1,15 @@
+## CURRENT — APP457 Gemini V2 응답 관용 파싱·3.5 Flash Lite 추론 LOW 정식 Hosting 배포 확인 (2026-12-19 KST)
+
+- **정식앱 457**: [PR #2070](https://github.com/andrawing1212/soridraw-music/pull/2070) → main `5ba8857b8`(Gemini V2 응답 관용 파싱), [PR #2071](https://github.com/andrawing1212/soridraw-music/pull/2071) → main `d22c38c75`(3.5 Flash Lite 단일 모델 추론 `thinkingLevel` LOW). Version [PR #2072](https://github.com/andrawing1212/soridraw-music/pull/2072) → main `682048a2d`; Hosting-only 배포 [PR #2073](https://github.com/andrawing1212/soridraw-music/pull/2073) → main `2b473a5fd`. [직접 배포 Actions #50492062640](https://github.com/andrawing1212/soridraw-music/actions/runs/50492062640) 성공.
+- **배포 후 확인**: `soridraw.com` · `soridraw.web.app` 공개 버전 457 확인, 번들에서 3.5 Lite `thinkingLevel` LOW 지정 확인.
+- **미검증(NOT_RUN)**: 3.1 Lite LOW 폴백 시 400 응답 처리, 실제 가사 품질. 정적 번들 확인을 실사용 PASS로 바꾸지 않음.
+- **Functions**: 변경 없음. `generategeminicontent-00033-huf` 유지, main에서의 Functions 배포 금지 유지.
+- **롤백 대상**: Hosting APP456 (미실행), Functions 해당 없음.
+- **인계**: Claude 개발 종료, 파일 소유권은 GPT LEAD/Codex로 인계.
+- **기록 위치**: [Issue #1603](https://github.com/andrawing1212/soridraw-music/issues/1603) 최신 댓글.
+
+---
+
 ## CURRENT — APP456 Hydrogen·3.8 일반 선택 비활성화·저장공간 가득 참 모델 선택 보호·가사 언어/번호 표시 정식 Hosting 배포 확인 (2026-12-19 KST)
 
 - **정식앱 456**: [PR #2035](https://github.com/andrawing1212/soridraw-music/pull/2035) → main `371ea893f`(저장공간 가득 참 시 모델 선택 유실 방지), [PR #2043](https://github.com/andrawing1212/soridraw-music/pull/2043) → main `115ceab7d`(가사 언어/번호 표시), [PR #2066](https://github.com/andrawing1212/soridraw-music/pull/2066) → main `08568d7f9`(Hydrogen·3.8 일반 선택/자동 전환 비활성화, '적용 불가' 표시와 'API 생성 적용 순서' 카드, 관리자 진단 보존). Version [PR #2067](https://github.com/andrawing1212/soridraw-music/pull/2067) → main `f96a27021`; Hosting-only 배포 [PR #2068](https://github.com/andrawing1212/soridraw-music/pull/2068) → main `aa458ead5`. 직접 배포 Actions 성공.

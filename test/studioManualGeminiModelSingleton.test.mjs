@@ -13,6 +13,7 @@ const functionSource = source.slice(start, end)
   .replace('async function generateContentViaFirebase(params: any): Promise<any>', 'async function generateContentViaFirebase(params)')
   .replace(/\(error as any\)/g, 'error');
 
+const SUSPENDED = ['gemini-4-hydrogen', 'gemini-3.8-flash'];
 const dependencies = [
   'console', 'auth', 'getFirebaseAppCheckToken', 'normalizeModelRequest',
   'readGeminiAutoModelFallback', 'readGeminiFixedModels',
@@ -23,10 +24,13 @@ const dependencies = [
   'resolveGeminiFunctionName', 'GEMINI_LATENCY_POLICY', 'GEMINI_THINKING_POLICY',
   'getServerCooldownSkips', 'recordSessionModelOutcomes',
   'recordSlowSuccessModels', 'normalizeProxyError',
+  'filterGeminiGeneralModels', 'INITIAL_SONG_MODEL_CHAIN', 'takeGeminiTrial', 'captureGeminiDiagBody',
 ];
 const factory = new Function(...dependencies, functionSource + '\nreturn generateContentViaFirebase;');
 
-async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null, primary = 'gemini-3.7-flash' }) {
+// 기존 순서 보존 검증은 정책과 무관한 메커니즘이므로 항등 필터를 쓰고, 정지 정책은 아래 전용 테스트가 실제 정책으로 검증한다.
+const identityFilter = (models) => [...models];
+async function runCase({ suspend = false, auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null, primary = 'gemini-3.7-flash' }) {
   const outbound = [];
   const boundary = {
     console: { info() {}, warn() {} },
@@ -62,6 +66,10 @@ async function runCase({ auto, fixed = ['gemini-3.8-flash'], context = 'generate
     recordSessionModelOutcomes() {},
     recordSlowSuccessModels() {},
     normalizeProxyError: () => new Error('unexpected proxy failure'),
+    filterGeminiGeneralModels: suspend ? (models) => models.filter((m) => !SUSPENDED.includes(m)) : identityFilter,
+    INITIAL_SONG_MODEL_CHAIN: ['gemini-3.5-flash-lite'],
+    takeGeminiTrial: () => false,
+    captureGeminiDiagBody() {},
   };
   const generate = factory(...dependencies.map((key) => boundary[key]));
   const params = {
@@ -134,8 +142,9 @@ test('profile hydration and UI keep ordered local selection and manual Hydrogen'
   assert.ok(app.includes('hydrateGeminiSelection(currentUser.uid, data.generationPreferences, isServerSnapshot && !docSnap.metadata.hasPendingWrites)'));
   assert.ok(app.includes('hydrateGeminiSelection(currentUser.uid, cachedUserProfileForRefresh.generationPreferences, false)'));
   assert.ok(myPage.includes('toggleGeminiSelectionModel(current, value)'));
-  assert.ok(myPage.includes("join(' → ')"));
-  assert.ok(myPage.includes("name: 'Gemini 4 Hydrogen', ready: true"));
+  assert.ok(myPage.includes('API 생성 적용 순서'));
+  assert.ok(myPage.includes('적용 불가'));
+  assert.ok(myPage.includes('isGeminiGeneralModelAvailable(option.id)'));
   assert.ok(!myPage.includes('설정 저장 중…'));
 });
 
@@ -148,6 +157,7 @@ const first='gemini-3.5-flash-lite', second='gemini-3.1-flash-lite', third='gemi
 const uid='synthetic-user';
 const selection=(auto,...models)=>({auto,models});
 const profile=v=>({autoModelFallback:v.auto,fixedModel:v.models[0],fixedModels:v.models});
+const availability = (()=>{const m={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync('src/services/geminiModelAvailability.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(m,m.exports);return m.exports;})();
 function preferenceHarness(storage=new Map(), options={}) {
   const writes=[], events=[], deferred=[];
   const auth={currentUser:{uid}};
@@ -160,6 +170,7 @@ function preferenceHarness(storage=new Map(), options={}) {
   const module={exports:{}};
   function require(name) {
     if(name==='../firebase') return {auth,db:{}};
+    if(name==='./geminiModelAvailability') return options.realPolicy ? availability : {filterGeminiGeneralModels:m=>[...m],isGeminiGeneralModelAvailable:()=>true,GEMINI_MANUAL_MODEL_MAX:4};
     if(name==='../lib/firestoreMeasured') return {
       doc:(_,collection,id)=>({collection,id}),
       updateDoc:(ref,data)=>{
@@ -356,14 +367,36 @@ test('Hydrogen request config removes unsupported sampling and thinking budget w
   assert.equal(normalize({model:hydrogen,config:{thinkingConfig:{thinkingLevel:'LOW'}}}).config.thinkingConfig.thinkingLevel,'LOW');
 });
 
-test('automatic mode rejects a stale Hydrogen primary without a request',async()=>{
-  const c=await runCase({auto:true,primary:hydrogen});
-  await assert.rejects(c.promise,/수동 선택/);
-  assert.equal(c.outbound.length,0);
+test('automatic mode replaces a stale Hydrogen/3.8 primary with the default model at the send boundary',async()=>{
+  for (const stale of [hydrogen,'gemini-3.8-flash']) {
+    const c=await runCase({auto:true,primary:stale,suspend:true});
+    await c.promise;
+    assert.equal(c.outbound[0].request.model,'gemini-3.5-flash-lite');
+  }
 });
 test('automatic requested chain excludes stale Hydrogen entries',()=>{
   const i=source.indexOf('function normalizeRequestedModelChain('), j=source.indexOf('\n}\n',i)+2;
   const compiled=ts.transpileModule(source.slice(i,j),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-  const normalize=new Function(compiled+'\nreturn normalizeRequestedModelChain;')();
-  assert.deepEqual(normalize({modelChain:[hydrogen,second]},{model:first}),[first,second]);
+  const normalize=new Function('filterGeminiGeneralModels',compiled+'\nreturn normalizeRequestedModelChain;')(availability.filterGeminiGeneralModels);
+  assert.deepEqual(normalize({modelChain:[hydrogen,'gemini-3.8-flash',second]},{model:first}),[first,second]);
+});
+
+test('suspended models: stale order keeps the rest, all-suspended falls back to default, no Firestore write on read',()=>{
+  const storage=new Map();
+  storage.set('soridraw.geminiSelection.v2.'+uid,JSON.stringify(selection(false,'gemini-4-hydrogen',second,'gemini-3.8-flash',fourth)));
+  const {api,writes}=preferenceHarness(storage,{realPolicy:true});
+  assert.deepEqual(api.readGeminiSelection(uid),selection(false,second,fourth));
+  assert.deepEqual(api.readGeminiFixedModels(uid),[second,fourth]);
+  storage.set('soridraw.geminiSelection.v2.'+uid,JSON.stringify(selection(false,'gemini-4-hydrogen','gemini-3.8-flash')));
+  const h2=preferenceHarness(storage,{realPolicy:true});
+  assert.deepEqual(h2.api.readGeminiSelection(uid),selection(false,first));
+  assert.equal(writes.length+h2.writes.length,0);
+});
+test('suspended models cannot be toggled on and manual cap is three',()=>{
+  const {api}=preferenceHarness(new Map(),{realPolicy:true});
+  const toggle=api.toggleGeminiSelectionModel;
+  const v=selection(false,first);
+  assert.deepEqual(toggle(v,'gemini-4-hydrogen'),v);
+  assert.deepEqual(toggle(v,'gemini-3.8-flash'),v);
+  assert.deepEqual(toggle(toggle(v,second),fourth),selection(false,first,second,fourth));
 });

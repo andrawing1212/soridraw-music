@@ -9,6 +9,7 @@ import {
   readGeminiFixedModels,
   setGeminiModelCooldown,
 } from "./geminiModelPreferences";
+import { filterGeminiGeneralModels } from "./geminiModelAvailability";
 import {
   BASE_PROMPTS,
   GENRE_GROUPS,
@@ -528,11 +529,11 @@ function getAuditedAI(
 const GEMINI_TEXT_MODEL_CHAIN = [
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
-  "gemini-3.8-flash",
   "gemini-3.6-flash",
-];
+]; // 3.8·Hydrogen은 일반 생성에서 정지(geminiModelAvailability.ts)
 function getFixedGeminiModelChain(modelChain: string[]): string[] {
-  return Array.from(new Set(modelChain.filter(Boolean))).slice(0, 5);
+  const chain = filterGeminiGeneralModels(Array.from(new Set(modelChain.filter(Boolean)))).slice(0, 5);
+  return chain.length ? chain : [GEMINI_TEXT_MODEL_CHAIN[0]];
 }
 
 const GEMINI_FALLBACK_STABILITY_INSTRUCTION = `

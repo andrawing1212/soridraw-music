@@ -9,7 +9,8 @@ const language=s.match(/const LANGUAGE_MIX_MODEL_CHAIN = \[[\s\S]*?\] as const;/
 const fun=name=>{const i=s.indexOf("function "+name+"("),end=s.indexOf("\n}\n",i)+2;if(i<0||end<2)throw Error(name);return s.slice(i,end).replace(/: any(?=[,)])/g,"").replace(/: string\[\](?= \{)/g,"").replace(/: string(?=\))/g,"").replace(/: boolean(?= \{)/g,"").replace(/: unknown(?=\))/g,"")};
 return [chain,language, ...["normalizeRequestedModelChain","isLanguageMixWholeRewriteContext","isInitialSongGenerationContext","resolveLatencyModelChain"].map(fun)].join("\n");
 };
-const build = new Function('getGeminiModelCooldown', extract(source) + '\\nreturn resolveLatencyModelChain;'.replace('\\n','\n'));
+const buildRaw = new Function('getGeminiModelCooldown', 'filterGeminiGeneralModels', extract(source) + '\\nreturn resolveLatencyModelChain;'.replace('\\n','\n'));
+const build = (cooldown) => buildRaw(cooldown, (models) => models.filter((model) => !['gemini-4-hydrogen', 'gemini-3.8-flash'].includes(model)));
 const cases = [
   [
     "initial",
@@ -25,7 +26,6 @@ const cases = [
     [
       "gemini-3.5-flash-lite",
       "gemini-3.1-flash-lite",
-      "gemini-3.8-flash",
       "gemini-3.6-flash"
     ]
   ],
@@ -43,7 +43,6 @@ const cases = [
     [
       "gemini-3.5-flash-lite",
       "gemini-3.1-flash-lite",
-      "gemini-3.8-flash",
       "gemini-3.6-flash"
     ]
   ],
@@ -81,20 +80,17 @@ const cases = [
     "generateSong",
     [
       "gemini-3.1-flash-lite",
-      "gemini-3.8-flash",
       "gemini-3.6-flash"
     ]
   ],
   [
-    "single",
+    "suspended single is dropped",
     {},
     [
       "gemini-3.8-flash"
     ],
     "generateSong",
-    [
-      "gemini-3.8-flash"
-    ]
+    []
   ],
   [
     "compact single",
@@ -164,12 +160,12 @@ test('all four daily quota cooldowns fail closed before a proxy request', () => 
 
 test('a transient cooldown still permits only the earliest-expiry probe', () => {
   const route = build((model) => ({
-    remainingMs: model === 'gemini-3.8-flash' ? 1000 : 20_000,
-    reason: model === 'gemini-3.8-flash' ? 'quota_or_rate_limit' : 'daily_quota_exhausted',
+    remainingMs: model === 'gemini-3.6-flash' ? 1000 : 20_000,
+    reason: model === 'gemini-3.6-flash' ? 'quota_or_rate_limit' : 'daily_quota_exhausted',
   }));
   assert.deepEqual(
     route({ context: 'generateSong v2', modelChain: ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] }, { model: 'gemini-3.6-flash' }),
-    ['gemini-3.8-flash'],
+    ['gemini-3.6-flash'],
   );
 });
 
@@ -181,7 +177,7 @@ test('service rejects all-daily exhaustion before reducing the chain to a single
   const route = new Function('limitedModelChain', 'getGeminiModelCooldown',
     service.slice(start, end) + '\nreturn runtimeModelChain;');
   const daily = () => ({ reason: 'daily_quota_exhausted', remainingMs: 10000 });
-  const models = ['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-3.8-flash','gemini-3.6-flash'];
+  const models = ['gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-3.6-flash'];
   for (const chain of [models, [models[0]]]) {
     assert.throws(() => route(chain, daily), error => error.status === 429);
   }

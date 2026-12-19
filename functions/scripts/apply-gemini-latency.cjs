@@ -294,7 +294,10 @@ replaceOnce(
   'hydrogen admin SSE diagnostic dispatch',
   `            response = await callGeminiGenerateContent(apiKey, attemptPayload, attemptTimeoutMs);
           } finally {`,
-  `            if (shouldUseHydrogenAdminStream({
+  `            if (adminDiag) {
+              beginAdminDiagAttempt(adminDiag, attemptPayload, attemptModel, adminDiagThinking, geminiSystemInstructionToText);
+            }
+            if (shouldUseHydrogenAdminStream({
               adminSongTrial,
               attemptModel,
               context,
@@ -304,7 +307,7 @@ replaceOnce(
               res.on("close", () => {
                 if (!res.writableEnded) clientAbort.abort();
               });
-              response = await callGeminiHydrogenAdminStream(apiKey, attemptPayload, attemptTimeoutMs, clientAbort.signal);
+              response = await callGeminiHydrogenAdminStream(apiKey, attemptPayload, attemptTimeoutMs, clientAbort.signal, adminDiag);
             } else {
               response = await callGeminiGenerateContent(apiKey, attemptPayload, attemptTimeoutMs);
             }

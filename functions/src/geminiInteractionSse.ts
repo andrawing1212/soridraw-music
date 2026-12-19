@@ -8,6 +8,15 @@ export type GeminiInteractionStreamResult = {
   model: string;
 };
 
+// 단계 계측용(관리자 진단). 본문 텍스트는 절대 포함하지 않고 종류·길이·usage만 전달한다.
+export type GeminiSseEventInfo = {
+  kind: string;
+  textDelta: boolean;
+  textChars: number;
+  terminal: boolean;
+  usage: Record<string, any> | null;
+};
+
 const MAX_STREAM_BUFFER = 2 * 1024 * 1024;
 const MAX_STREAM_TOTAL = 5 * 1024 * 1024;
 const MAX_OUTPUT_TEXT = 2 * 1024 * 1024;
@@ -23,6 +32,7 @@ export async function consumeGeminiInteractionSse(
   response: Response,
   expectedModel: string,
   onFirstByte?: () => void,
+  onEvent?: (info: GeminiSseEventInfo) => void,
 ): Promise<GeminiInteractionStreamResult> {
   const contentType = String(response.headers.get("content-type") || "").toLowerCase();
   if (!contentType.includes("text/event-stream") || !response.body) {
@@ -55,7 +65,16 @@ export async function consumeGeminiInteractionSse(
       throw streamError("Malformed Gemini stream event", "GEMINI_STREAM_INVALID", 502);
     }
     const kind = String(payload?.event_type || namedEvent || "").trim();
+    const notify = (extra: Partial<GeminiSseEventInfo> = {}): void => {
+      if (!onEvent) return;
+      try {
+        onEvent({ kind, textDelta: false, textChars: 0, terminal: false, usage: null, ...extra });
+      } catch {
+        // 계측 콜백 오류가 스트림 처리에 영향을 주지 않는다.
+      }
+    };
     if (kind === "error") {
+      notify();
       const reason = String(payload?.error?.code || payload?.error?.status || "");
       // Never include raw provider messages or prompt fragments in error logs.
       const status = Number(payload?.error?.statusCode || payload?.error?.status_code || payload?.error?.code);
@@ -65,22 +84,28 @@ export async function consumeGeminiInteractionSse(
     if (kind === "step.start") {
       const index = Number(payload?.index);
       if (Number.isInteger(index) && payload?.step?.type === "model_output") outputSteps.add(index);
+      notify();
       return;
     }
     if (kind === "step.delta") {
       if (completed) throw streamError("Gemini sent output after completion", "GEMINI_STREAM_INVALID", 502);
       const index = Number(payload?.index);
       if (outputSteps.has(index) && payload?.delta?.type === "text") {
-        text += String(payload?.delta?.text || "");
+        const piece = String(payload?.delta?.text || "");
+        text += piece;
+        notify({ textDelta: true, textChars: piece.length });
         if (text.length > MAX_OUTPUT_TEXT) {
           throw streamError("Gemini output exceeds safety limit", "GEMINI_STREAM_TOO_LARGE", 502);
         }
+      } else {
+        notify();
       }
       return;
     }
     if (kind === "step.stop") {
       const index = Number(payload?.index);
       outputSteps.delete(index);
+      notify();
       return;
     }
     if (kind === "interaction.completed") {
@@ -90,7 +115,13 @@ export async function consumeGeminiInteractionSse(
         throw streamError("Gemini interaction did not complete", "GEMINI_STREAM_INCOMPLETE", 502);
       }
       completed = interaction;
+      notify({
+        terminal: true,
+        usage: (interaction.usage && typeof interaction.usage === "object") ? interaction.usage : null,
+      });
+      return;
     }
+    notify();
   }
 
   function feed(piece: string): void {

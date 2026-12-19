@@ -1,7 +1,14 @@
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
-import { runHydrogenAdminStream, shouldUseHydrogenAdminStream } from "./geminiHydrogenAdminStream";
+import {
+  beginAdminDiagAttempt,
+  createAdminDiag,
+  finalizeAdminDiag,
+  runHydrogenAdminStream,
+  shouldUseHydrogenAdminStream,
+} from "./geminiHydrogenAdminStream";
+import type { AdminDiag } from "./geminiHydrogenAdminStream";
 
 admin.initializeApp({
   databaseURL: "https://soridraw-app-866a5-default-rtdb.firebaseio.com",
@@ -1230,6 +1237,7 @@ const callGeminiHydrogenAdminStream = async (
   requestPayload: any,
   attemptTimeoutMs: number,
   clientSignal?: AbortSignal,
+  adminDiag?: AdminDiag | null,
 ): Promise<any> => {
   const model = String(requestPayload?.model || "").trim();
   const config = requestPayload?.config && typeof requestPayload.config === "object"
@@ -1266,11 +1274,13 @@ const callGeminiHydrogenAdminStream = async (
     timeoutMs: attemptTimeoutMs,
     clientSignal,
     parseRetryAfterMs: parseGeminiRetryAfterMs,
+    diag: adminDiag,
   });
 };
 
 // 호출부는 prebuild(apply-gemini-latency.cjs)가 securedIndex.ts에만 삽입한다. index.ts 단독 tsc의 noUnusedLocals 회피용 참조.
 void callGeminiHydrogenAdminStream;
+void beginAdminDiagAttempt;
 void shouldUseHydrogenAdminStream;
 
 const callGeminiGenerateContent = async (apiKey: string, requestPayload: any): Promise<any> => {
@@ -2224,6 +2234,10 @@ export const generateGeminiContent = onRequest(
       // 관리자 확인까지 쓴 앞단 시간을 반영한 시점 기준 시도 대기 상한(최대 150초)을 진단용으로 남긴다.
       res.setHeader("X-Soridraw-Trial-Ms", String(getGeminiAdminTrialAttemptTimeoutMs(requestStartedAt)));
     }
+    // 관리자 진단(adminDiag): adminSongTrial 및 관리자 확인을 통과한 요청에서만 만든다. 그 외에는 null이라 응답이 00032와 동일하다.
+    const adminDiag: AdminDiag | null = adminSongTrial ? createAdminDiag(model) : null;
+    const adminDiagThinking: string | null = adminSongTrial && req.body?.adminDiagThinking === "lowest" ? "lowest" : null;
+    void adminDiagThinking;
 
     let guardAcquired = false;
     let apiKey = "";
@@ -2290,6 +2304,7 @@ export const generateGeminiContent = onRequest(
             cooldowns: responseCooldownHints,
             context,
             fallbackAttempt: Math.min(5, fallbackAttempt + index),
+            ...(adminDiag ? { adminDiag: finalizeAdminDiag(adminDiag, { response }) } : {}),
           });
           return;
         } catch (upstreamError) {
@@ -2336,7 +2351,14 @@ export const generateGeminiContent = onRequest(
       const requestError = error as any;
       if (requestError instanceof HttpsError) {
         const status = requestError.code === "permission-denied" ? 403 : requestError.code === "resource-exhausted" ? 429 : 400;
-        res.status(status).json({ error: requestError.message, code: requestError.code, attempts, cooldowns: responseCooldownHints, ok: false });
+        res.status(status).json({
+          error: requestError.message,
+          code: requestError.code,
+          attempts,
+          cooldowns: responseCooldownHints,
+          ok: false,
+          ...(adminDiag ? { adminDiag: finalizeAdminDiag(adminDiag, { error: requestError, status }) } : {}),
+        });
         return;
       }
       const status = extractGeminiErrorStatus(error);
@@ -2359,6 +2381,7 @@ export const generateGeminiContent = onRequest(
         attempts,
         cooldowns: mergeGeminiServerCooldownHints(responseCooldownHints, activeGeminiServerCooldownHints(uid, modelChain)),
         ok: false,
+        ...(adminDiag ? { adminDiag: finalizeAdminDiag(adminDiag, { error, status }) } : {}),
       });
     } finally {
       if (guardAcquired) await releaseGeminiRequestGuard(uid);

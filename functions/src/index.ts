@@ -1,6 +1,7 @@
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
+import { runHydrogenAdminStream, shouldUseHydrogenAdminStream } from "./geminiHydrogenAdminStream";
 
 admin.initializeApp({
   databaseURL: "https://soridraw-app-866a5-default-rtdb.firebaseio.com",
@@ -1221,6 +1222,56 @@ const callGeminiInteraction = async (apiKey: string, requestPayload: any): Promi
     responseId: String(payload?.id || "") || undefined,
   };
 };
+
+// 진단 후보: Hydrogen 관리자 곡 시험 단일 체인에서만 호출된다(호출부 가드는 apply-gemini-latency.cjs).
+// 요청 본문 구성은 callGeminiInteraction의 Hydrogen 경로와 동일하고 stream:true만 다르다.
+const callGeminiHydrogenAdminStream = async (
+  apiKey: string,
+  requestPayload: any,
+  attemptTimeoutMs: number,
+  clientSignal?: AbortSignal,
+): Promise<any> => {
+  const model = String(requestPayload?.model || "").trim();
+  const config = requestPayload?.config && typeof requestPayload.config === "object"
+    ? { ...requestPayload.config }
+    : {};
+  const systemInstruction = geminiSystemInstructionToText(config.systemInstruction);
+  const responseMimeType = String(config.responseMimeType || "").trim();
+  const responseSchema = config.responseSchema;
+  const generationConfig: Record<string, any> = { thinking_level: "low" };
+  if (Number.isFinite(Number(config.maxOutputTokens)) && Number(config.maxOutputTokens) > 0) {
+    generationConfig.max_output_tokens = Math.round(Number(config.maxOutputTokens));
+  }
+  if (Number.isFinite(Number(config.seed))) generationConfig.seed = Math.round(Number(config.seed));
+  if (Array.isArray(config.stopSequences) && config.stopSequences.length) {
+    generationConfig.stop_sequences = config.stopSequences.map((item: any) => String(item));
+  }
+  const body: Record<string, any> = {
+    model,
+    input: geminiTextContentToInteractionInput(requestPayload?.contents),
+    generation_config: generationConfig,
+    store: false,
+  };
+  if (systemInstruction) body.system_instruction = systemInstruction;
+  if (responseMimeType || responseSchema) {
+    body.response_format = {
+      type: "text",
+      mime_type: responseMimeType || "application/json",
+      ...(responseSchema ? { schema: normalizeInteractionJsonSchema(responseSchema) } : {}),
+    };
+  }
+  return runHydrogenAdminStream({
+    apiKey,
+    body,
+    timeoutMs: attemptTimeoutMs,
+    clientSignal,
+    parseRetryAfterMs: parseGeminiRetryAfterMs,
+  });
+};
+
+// 호출부는 prebuild(apply-gemini-latency.cjs)가 securedIndex.ts에만 삽입한다. index.ts 단독 tsc의 noUnusedLocals 회피용 참조.
+void callGeminiHydrogenAdminStream;
+void shouldUseHydrogenAdminStream;
 
 const callGeminiGenerateContent = async (apiKey: string, requestPayload: any): Promise<any> => {
   const model = String(requestPayload?.model || "").trim();

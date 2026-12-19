@@ -288,5 +288,28 @@ replaceOnce(
           }`,
 );
 
+// 진단 후보: Hydrogen + 관리자 곡 시험(adminSongTrial) + 단일 체인 + 곡 생성 context에서만 스트리밍(SSE).
+// 그 외 모든 요청은 기존 callGeminiGenerateContent 호출을 그대로 쓴다(삼항의 false 가지).
+replaceOnce(
+  'hydrogen admin SSE diagnostic dispatch',
+  `            response = await callGeminiGenerateContent(apiKey, attemptPayload, attemptTimeoutMs);
+          } finally {`,
+  `            if (shouldUseHydrogenAdminStream({
+              adminSongTrial,
+              attemptModel,
+              context,
+              chainLength: runtimeServerModelChain.length,
+            })) {
+              const clientAbort = new AbortController();
+              res.on("close", () => {
+                if (!res.writableEnded) clientAbort.abort();
+              });
+              response = await callGeminiHydrogenAdminStream(apiKey, attemptPayload, attemptTimeoutMs, clientAbort.signal);
+            } else {
+              response = await callGeminiGenerateContent(apiKey, attemptPayload, attemptTimeoutMs);
+            }
+          } finally {`,
+);
+
 fs.writeFileSync(securedPath, source, 'utf8');
 console.log('Applied SORIDRAW 861 Gemini policy: 854 small-correction low-thinking + selected-language recovery + 853 Retry-After cooldown + 849 in-flight.');

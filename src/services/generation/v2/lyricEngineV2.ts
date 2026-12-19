@@ -85,7 +85,8 @@ export function buildV2LyricQualityInstruction(): string {
 - Do not expose production terms, prompt labels, or internal analysis in lyrics.
 - Use English section tags only. Keep section tags on standalone lines, then put lyric lines below.
 - Use mandatory chronological numbers for standard repeated families in every structure mode: [Verse 1: conversational], [Pre-Chorus 1: rising], [Chorus 1: simple hook], then Verse 2/Pre-Chorus 2/Chorus 2 as they return. Hook, Refrain, and Rap Section follow the same 1-based rule. Unique sections such as Intro, Bridge, Final Chorus, and Outro stay unnumbered.
-- Keep Chorus/Hook short, repeatable, and memorable. Let Verse/Rap carry detail when needed.
+- Show the selected theme through a specific action in Verse; change its consequence in the next Verse. Keep one short, repeatable Chorus/Hook phrase.
+- Before returning each lyric card, rewrite any hard-ban phrase in place, even in a draft. Keep the line's meaning and rhythm; never drop the line or leave a sung section empty.
 - If rap is not explicitly active, do not force a Rap Section.`;
 }
 

@@ -44,6 +44,7 @@ import { buildPromptEngineV1OutputInstruction } from "./promptEngineV1";
 import { buildPromptEngineV2OutputInstruction, isPromptEngineV2 } from "./generation/v2/promptEngineV2";
 import { sanitizeV2GeneratedLyrics } from "./generation/v2/lyricEngineV2";
 import { generateSongV2 } from "./generation/v2/songEngineV2";
+import { recoverV2HardBanCard } from "./generation/v2/lyricHardBanV2";
 import { resolveGenerationEngineRoute, runV1Engine, runV2Engine } from "./generation";
 import {
   buildLyricClicheGuardInstruction,
@@ -33182,6 +33183,7 @@ function applyLocalHardBanFailOpen(
   const cleanCard = (value: unknown): string => {
     const source = String(value || '').trim();
     if (!source) return '';
+    if (isGenerationEngineV2(params)) return recoverV2HardBanCard(source, params);
     const violatingIndexes = new Set(
       findLyricHardBanViolations(source, params).map((item) => item.lineIndex),
     );
@@ -33192,9 +33194,7 @@ function applyLocalHardBanFailOpen(
       .join('\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
-    return isGenerationEngineV2(params)
-      ? locallyCleaned
-      : completeV1MissingRequiredBodiesLocally(locallyCleaned, params);
+    return completeV1MissingRequiredBodiesLocally(locallyCleaned, params);
   };
 
   return {
@@ -35953,8 +35953,7 @@ export async function generateSong(
       guarded = await applySharedLyricHardBanGuard(structurallyFinal, params);
     } catch (error) {
       // A temporary Gemini 5xx/429 or correction-budget failure must not discard
-      // an otherwise usable song. Remove only the violating lyric lines locally,
-      // restore any required empty slot, and keep the original section/story body.
+      // an otherwise usable song. V2 replaces unsafe lines within each card.
       console.warn('[SORIDRAW HardBan] Gemini cleanup unavailable; using local fail-open cleanup:', error);
       guarded = applyLocalHardBanFailOpen(structurallyFinal, params);
     }

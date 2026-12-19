@@ -4,6 +4,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import StudioPageFrame from '../components/studio/StudioPageFrame';
+import StudioLeftRail, { type StudioWorkspaceView } from '../components/studio/StudioLeftRail';
+import './MyPage.css';
 import { onAuthStateChanged, updateProfile, User } from 'firebase/auth';
 import { doc, updateDoc } from '../lib/firestoreMeasured';
 import {
@@ -73,7 +76,6 @@ type PlanConfig = {
  badge: string;
  description: string;
  dailyGenerateLimit: number | null;
- accentClass: string;
  features: Record<FeatureKey, FeatureState>;
 };
 
@@ -83,7 +85,6 @@ const PLAN_CONFIG: Record<Exclude<UserRole, 'admin'> | 'admin', PlanConfig> = {
  badge: '기본 플랜',
  description: '개인 API 키 등록 후 기본 생성만 사용할 수 있습니다.',
  dailyGenerateLimit: 10,
- accentClass: 'from-[#ffb400]/22 via-[#ff5f9f]/12 to-[#15151c]/70 ',
  features: {
  libraryDetail: false,
  applyToNextSong: false,
@@ -102,7 +103,6 @@ const PLAN_CONFIG: Record<Exclude<UserRole, 'admin'> | 'admin', PlanConfig> = {
  badge: '편의 기능 플랜',
  description: '보관함, 라이브러리, 언어 생성 편의 기능을 사용할 수 있습니다.',
  dailyGenerateLimit: null,
- accentClass: 'from-[#ff5f9f]/24 via-[#ffb400]/12 to-[#15151c]/70 ',
  features: {
  libraryDetail: true,
  applyToNextSong: true,
@@ -121,7 +121,6 @@ const PLAN_CONFIG: Record<Exclude<UserRole, 'admin'> | 'admin', PlanConfig> = {
  badge: '전체 기능 플랜',
  description: 'SORIDRAW의 고급 커스텀과 프로 작업 기능을 모두 사용할 수 있습니다.',
  dailyGenerateLimit: null,
- accentClass: 'from-[#b990ff]/24 via-[#ff5f9f]/12 to-[#15151c]/70 ',
  features: {
  libraryDetail: true,
  applyToNextSong: true,
@@ -140,7 +139,6 @@ const PLAN_CONFIG: Record<Exclude<UserRole, 'admin'> | 'admin', PlanConfig> = {
  badge: '관리자',
  description: '관리자 계정으로 모든 기능을 사용할 수 있습니다.',
  dailyGenerateLimit: null,
- accentClass: 'from-[#ffb400]/24 via-[#b990ff]/14 to-[#15151c]/70 ',
  features: {
  libraryDetail: true,
  applyToNextSong: true,
@@ -229,21 +227,36 @@ function StatusPill({ active, label }: { active: boolean; label: string }) {
 
 function FeatureBadge({ state }: { state: FeatureState }) {
  if (state === true) {
- return <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-black text-emerald-300">사용 가능</span>;
+ return <span className="shrink-0 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-black text-emerald-300">사용 가능</span>;
  }
  if (state === 'partial') {
- return <span className="rounded-full bg-[#ff5f9f]/12 px-2.5 py-1 text-[11px] font-black text-[#ff8fb4]">일부 가능</span>;
+ return <span className="shrink-0 rounded-full bg-[#FFD36A]/12 px-2.5 py-1 text-[11px] font-black text-[#FFD36A]">일부 가능</span>;
  }
- return <span className="rounded-full bg-white/[0.04] px-2.5 py-1 text-[11px] font-black text-white/56">잠김</span>;
+ return <span className="shrink-0 rounded-full bg-[#242426] px-2.5 py-1 text-[11px] font-black text-white/56">잠김</span>;
 }
 
 type MyPageProps = {
+ isAdminUser?: boolean;
+ recentHistory?: readonly unknown[];
+ onOpenRecentSong?: (noticeId: string) => boolean;
+ onSearch?: () => void;
+ showExplore?: boolean;
  onLogout: () => Promise<void> | void;
 };
 
-export default function MyPage({ onLogout }: MyPageProps) {
+export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRecentSong, onSearch, showExplore }: MyPageProps) {
  const navigate = useNavigate();
  const location = useLocation();
+ const params = new URLSearchParams(location.search);
+ const settings = params.get('tab') === 'settings' || params.get('section') === 'music-api';
+ const selectTab = (nextSettings: boolean) => {
+   if (settings === nextSettings) return;
+   const next = new URLSearchParams(location.search);
+   if (next.get('section') === 'music-api') next.delete('section');
+   if (nextSettings) next.set('tab', 'settings');
+   else next.delete('tab');
+   navigate({ search: next.toString(), hash: location.hash }, { state: location.state, preventScrollReset: true });
+ };
  const [user, setUser] = useState<User | null>(auth.currentUser);
  const [profile, setProfile] = useState<AppUserInfo | null>(() => readUserProfileCache(auth.currentUser?.uid));
  const [isApiRegistered, setIsApiRegistered] = useState(() => getLocalApiStatus(auth.currentUser?.uid));
@@ -367,19 +380,22 @@ export default function MyPage({ onLogout }: MyPageProps) {
 
  useEffect(() => {
  if (!user) return;
- const params = new URLSearchParams(location.search);
- if (params.get('section') !== 'music-api') return;
+ if (new URLSearchParams(location.search).get('section') !== 'music-api') return;
 
+ let timer: number | undefined;
  const scrollToMusicApiSection = () => {
  const target = document.getElementById('music-api-credit-section');
  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
  };
 
  const frameId = window.requestAnimationFrame(() => {
- window.setTimeout(scrollToMusicApiSection, 80);
+ timer = window.setTimeout(scrollToMusicApiSection, 80);
  });
 
- return () => window.cancelAnimationFrame(frameId);
+ return () => {
+   window.cancelAnimationFrame(frameId);
+   window.clearTimeout(timer);
+ };
  }, [location.search, user]);
 
  const planKey = useMemo(() => normalizePlan(profile?.role, profile?.planName), [profile?.role, profile?.planName]);
@@ -502,12 +518,12 @@ export default function MyPage({ onLogout }: MyPageProps) {
 
  if (!user) {
  return (
- <div className="min-h-screen bg-[#09090d] px-4 pt-20 pb-16 text-[var(--text-primary)]">
+ <div className="min-h-screen bg-[#161617] px-4 pt-20 pb-16 text-[var(--text-primary)]">
  <div className="mx-auto max-w-xl rounded-3xl bg-[var(--bg-secondary)] p-8 text-center shadow-2xl">
- <UserCircle2 className="mx-auto mb-4 h-10 w-10 text-[#ff8fb4]" />
+ <UserCircle2 className="mx-auto mb-4 h-10 w-10 text-[#FFD36A]" />
  <h1 className="text-2xl font-black">로그인이 필요합니다</h1>
  <p className="mt-2 text-sm text-white/56">마이페이지는 로그인 후 사용할 수 있습니다.</p>
- <button onClick={() => navigate('/')} className="mt-6 rounded-2xl bg-[#ff5f9f]/12 px-5 py-3 text-sm font-black text-[#ff8fb4] hover:bg-[#ff5f9f]/20 transition-all">
+ <button onClick={() => navigate('/')} className="mt-6 rounded-2xl bg-[#FFD36A]/12 px-5 py-3 text-sm font-black text-[#FFD36A] hover:bg-[#FFD36A]/20 transition-all">
  홈으로 돌아가기
  </button>
  </div>
@@ -516,38 +532,56 @@ export default function MyPage({ onLogout }: MyPageProps) {
  }
 
  return (
- <div className="min-h-screen bg-[#09090d] px-4 md:px-6 pt-20 pb-16 text-[var(--text-primary)]">
- <div className="mx-auto w-full max-w-[1500px] space-y-7">
- <motion.div initial={false} animate={{ opacity: 1, y: 0 }} className="flex flex-col gap-5">
- <div className="flex flex-wrap items-center justify-between gap-3">
+ <StudioPageFrame workspaceView="my-page" lockViewport={false} rightRail={null} leftRail={
+   <StudioLeftRail
+     activeWorkspace={'my-page' as StudioWorkspaceView}
+     recentHistory={recentHistory}
+     onOpenRecentSong={onOpenRecentSong}
+     onCreate={() => navigate('/studio')}
+     onRecentSongs={() => navigate('/studio?view=recent')}
+     onMusicNote={() => navigate('/history')}
+     onLibrary={() => navigate('/suno-library')}
+     onExplore={() => navigate('/explore')}
+     showExplore={showExplore}
+     onSearch={onSearch ?? (() => navigate('/'))}
+     onApiSettings={() => navigate('/suno-api-settings')}
+     onLab={() => navigate('/lab')}
+     onProfile={() => selectTab(false)}
+     onPublicProfile={() => navigate(`/explore?profile=${encodeURIComponent(user.uid)}`)}
+     onSettings={() => selectTab(true)}
+     onAdmin={() => navigate('/admin/users')}
+     showAdmin={isAdminUser}
+     onLogout={handleLogout}
+     profileName={displayNickname}
+     profileEmail={user.email || profile?.email || ''}
+     profilePhotoURL={effectiveAvatarUrl}
+   />
+ }>
+ <div className="min-h-screen bg-[#161617] px-3 pt-20 pb-16 text-white sm:px-6">
+ <div className="@container mx-auto max-w-6xl space-y-5">
+ <nav aria-label="내 계정" className="flex items-center justify-between gap-2">
+ <div className="flex rounded-2xl bg-[#29292a] p-1">
+ {[{ label: '마이페이지', value: false }, { label: '설정', value: true }].map(({ label, value }) => (
+   <button key={label} type="button" aria-pressed={settings === value}
+     onClick={() => selectTab(value)}
+     className="rounded-xl px-4 py-2.5 text-sm font-black text-white/70 hover:text-white aria-pressed:bg-[#FFD36A] aria-pressed:text-black sm:px-7">
+     {label}
+   </button>
+ ))}
+ </div>
  <button
  onClick={() => navigate('/')}
- className="inline-flex items-center gap-2 rounded-2xl bg-[#15151c]/88 px-4 py-2.5 text-sm font-black text-white/56 hover:bg-[var(--hover-bg)] transition-all"
+ className="inline-flex items-center gap-2 rounded-2xl bg-[#29292a] px-4 py-2.5 text-sm font-black text-white/56 hover:bg-[var(--hover-bg)] transition-all"
  >
  <ArrowLeft className="w-4 h-4" /> 홈
  </button>
- <div className="flex flex-wrap gap-2">
- <button
- type="button"
- className="inline-flex items-center gap-2 rounded-2xl bg-[#b990ff]/12 px-4 py-2.5 text-sm font-black text-[#c9a6ff] opacity-80 cursor-not-allowed"
- title="플랜/구독 페이지는 다음 단계에서 연결합니다."
- >
- <Crown className="w-4 h-4" /> 플랜 업그레이드 준비중
- </button>
- </div>
- </div>
-
- <div>
- <p className="text-xs font-black uppercase tracking-[0.28em] text-[#ff5f9f]/80">MY STUDIO</p>
- <h1 className="mt-2 text-3xl md:text-4xl font-black tracking-tight">마이페이지</h1>
- <p className="mt-2 text-sm text-white/56 leading-relaxed">
- 개인 API 연결 관리, 현재 플랜, 사용량과 잠긴 기능을 한눈에 확인합니다.
- </p>
- </div>
- </motion.div>
-
- <div className="grid gap-5 lg:grid-cols-[1.05fr_0.95fr]">
- <motion.section initial={false} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }} className="rounded-3xl bg-[#15151c]/88 p-5 md:p-6 shadow-2xl backdrop-blur-xl">
+ </nav>
+ <h1 className="sr-only">{settings ? '설정' : '마이페이지'}</h1>
+ {!settings ? (
+ <>
+ <div className="grid gap-5 @4xl:grid-cols-2">
+ <motion.section initial={false} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }} className="rounded-3xl bg-[#29292a] p-5">
+ <h2 className="mb-5 text-lg font-black">프로필 편집</h2>
  <div className="flex items-start justify-between gap-4">
  <div className="flex items-center gap-4 min-w-0">
  <img src={effectiveAvatarUrl || 'https://picsum.photos/seed/soridraw-user/160/160'} alt="profile" referrerPolicy="no-referrer" className="h-16 w-16 rounded-3xl object-cover shadow-xl" />
@@ -559,17 +593,17 @@ export default function MyPage({ onLogout }: MyPageProps) {
  value={nicknameDraft}
  onChange={(event) => setNicknameDraft(event.target.value)}
  maxLength={20}
- className="h-9 min-w-[180px] rounded-xl bg-black/20 px-3 text-sm font-black text-white outline-none transition-all placeholder:text-white/25 "
+ className="h-9 min-w-0 w-full rounded-xl bg-[#242426] px-3 text-sm font-black text-white outline-none transition-all placeholder:text-white/25 "
  placeholder="닉네임 입력"
  />
  <div className="flex flex-col items-start gap-1">
- <p className="text-[10px] font-bold leading-none text-[#ff8fb4]/80">14일 동안 변경을 할 수 없습니다.</p>
+ <p className="text-[10px] font-bold leading-none text-[#FFD36A]/80">14일 동안 변경을 할 수 없습니다.</p>
  <div className="flex items-center gap-2">
  <button
  type="button"
  onClick={handleSaveNickname}
  disabled={isSavingNickname}
- className="rounded-xl bg-[#ff8fb4] px-3 py-2 text-xs font-black text-[#211615] transition-all hover:brightness-110 disabled:opacity-60"
+ className="rounded-xl bg-[#FFD36A] px-3 py-2 text-xs font-black text-[#211615] transition-all hover:brightness-110 disabled:opacity-60"
  >
  저장
  </button>
@@ -581,7 +615,7 @@ export default function MyPage({ onLogout }: MyPageProps) {
  setNicknameMessage(null);
  }}
  disabled={isSavingNickname}
- className="rounded-xl bg-white/[0.04] px-3 py-2 text-xs font-black text-white/70 transition-all hover:bg-white/[0.08] hover:text-white disabled:opacity-60"
+ className="rounded-xl bg-[#242426] px-3 py-2 text-xs font-black text-white/70 transition-all hover:bg-white/[0.08] hover:text-white disabled:opacity-60"
  >
  취소
  </button>
@@ -598,7 +632,7 @@ export default function MyPage({ onLogout }: MyPageProps) {
  setIsEditingNickname(true);
  setNicknameMessage(null);
  }}
- className="rounded-full bg-white/[0.04] px-2.5 py-1 text-[11px] font-black text-[#ff8fb4] transition-all hover:bg-[#ff5f9f]/12"
+ className="shrink-0 rounded-full bg-[#242426] px-2.5 py-1 text-[11px] font-black text-[#FFD36A] transition-all hover:bg-[#FFD36A]/12"
  >
  닉네임 변경
  </button>
@@ -607,34 +641,31 @@ export default function MyPage({ onLogout }: MyPageProps) {
  </div>
  <p className="truncate text-sm text-white/56">{user.email || profile?.email || '-'}</p>
  <p className="mt-1 text-xs text-white/56">가입일 {formatDate(profile?.createdAt)}</p>
- {nicknameMessage && <p className="mt-1 text-xs font-bold text-[#ff8fb4]">{nicknameMessage}</p>}
+ {nicknameMessage && <p className="mt-1 text-xs font-bold text-[#FFD36A]">{nicknameMessage}</p>}
  </div>
  </div>
- <button onClick={handleLogout} className="shrink-0 rounded-2xl bg-white/[0.04] p-3 text-white/56 hover:bg-rose-500/10 hover:text-rose-300 transition-all" title="로그아웃">
- <LogOut className="w-5 h-5" />
- </button>
  </div>
-
- <div className="mt-6 grid gap-3 sm:grid-cols-3">
- <div className="rounded-2xl bg-white/[0.03] p-4">
+ <h2 className="mt-6 text-lg font-black">활동 통계</h2>
+ <div className="mt-3 grid grid-cols-3 gap-2">
+ <div className="rounded-2xl bg-[#242426] p-2 text-center @lg:p-3">
  <p className="text-xs font-bold text-white/56">전체 생성</p>
- <p className="mt-2 text-2xl font-black">{generatedCount.toLocaleString()}</p>
+ <p className="mt-2 break-all text-lg font-black @lg:text-2xl">{generatedCount.toLocaleString()}</p>
  </div>
- <div className="rounded-2xl bg-white/[0.03] p-4">
+ <div className="rounded-2xl bg-[#242426] p-2 text-center @lg:p-3">
  <p className="text-xs font-bold text-white/56">보관함</p>
- <p className="mt-2 text-2xl font-black">{favoriteCount.toLocaleString()}</p>
+ <p className="mt-2 break-all text-lg font-black @lg:text-2xl">{favoriteCount.toLocaleString()}</p>
  </div>
- <div className="rounded-2xl bg-white/[0.03] p-4">
+ <div className="rounded-2xl bg-[#242426] p-2 text-center @lg:p-3">
  <p className="text-xs font-bold text-white/56">생성 제한</p>
- <p className="mt-2 text-lg font-black text-[#ff8fb4]">{dailyLimitText}</p>
+ <p className="mt-2 text-sm font-black text-[#FFD36A]">{dailyLimitText}</p>
  </div>
  </div>
  </motion.section>
-
- <motion.section initial={false} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className={`rounded-3xl bg-gradient-to-br ${plan.accentClass} p-5 md:p-6 shadow-2xl`}>
+ <section className="rounded-3xl bg-[#29292a] p-5">
+ <h2 className="mb-5 text-lg font-black">요금제 · 구독 및 결제 정보</h2>
  <div className="flex items-start justify-between gap-4">
  <div>
- <div className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-3 py-1.5 text-xs font-black">
+ <div className="inline-flex items-center gap-2 shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-xs font-black">
  <ShieldCheck className="w-3.5 h-3.5" /> {plan.badge}
  </div>
  <h2 className="mt-4 text-3xl font-black">{plan.label}</h2>
@@ -643,189 +674,18 @@ export default function MyPage({ onLogout }: MyPageProps) {
  <Crown className="h-10 w-10 opacity-80" />
  </div>
  <div className="mt-6 grid gap-3">
- <div className="flex items-center justify-between rounded-2xl bg-black/10 p-4">
+ <div className="flex items-center justify-between rounded-2xl bg-[#242426] p-4">
  <span className="text-sm font-bold text-white/56">구독 상태</span>
  <span className="text-sm font-black">{profile?.paymentStatus === 'active' ? '활성' : '미연결'}</span>
  </div>
- <div className="flex items-center justify-between rounded-2xl bg-black/10 p-4">
+ <div className="flex items-center justify-between rounded-2xl bg-[#242426] p-4">
  <span className="text-sm font-bold text-white/56">만료/갱신일</span>
  <span className="text-sm font-black">{formatDate(profile?.planExpireAt || profile?.nextBillingAt)}</span>
  </div>
  </div>
- </motion.section>
+ </section>
  </div>
-
-
- <motion.section
- initial={false}
- animate={{ opacity: 1, y: 0 }}
- transition={{ delay: 0.14 }}
- className="rounded-3xl bg-[#15151c]/88 p-5 md:p-6 shadow-2xl backdrop-blur-xl"
- >
- <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
- <div className="max-w-3xl">
- <div className="flex items-center gap-2">
- <WandSparkles className="h-5 w-5 text-zinc-300" />
- <h2 className="text-lg font-black text-white">개인 설정</h2>
- </div>
- <h3 className="mt-4 text-sm font-black text-zinc-100">생성 모델 자동 전환</h3>
- <p className="mt-1 text-sm leading-relaxed text-white/56">
- 곡 생성모델은 Gemini 모델을 기본으로하며 무료 API 한도에 따라 초과 또는 사용 불가 상태일 때만 대체 Gemini 모델로 전환됩니다. (모델을 고정해서 사용하셔도 되며, 모델별 한도는 개별 'Gemini API 비율 제한'을 확인하세요.)
- </p>
- {geminiSelectionError && (
- <div role="alert" className="fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-xl bg-zinc-800 px-4 py-3 text-sm text-white shadow-xl">{geminiSelectionError}</div>
- )}
- </div>
- <button
- type="button"
- role="switch"
- aria-checked={autoModelFallback}
- aria-label="생성 모델 자동 전환"
- onClick={handleToggleAutoModelFallback}
- className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${autoModelFallback ? 'bg-zinc-100' : 'bg-white/[0.10]'}`}
- >
- <span
- className={`h-6 w-6 rounded-full shadow-sm transition-transform ${autoModelFallback ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
- />
- </button>
- </div>
- {!autoModelFallback && (
- <div className="mt-5">
- <p className="mb-1 min-h-5 text-sm font-bold leading-5 text-zinc-100">Gemini 모델 선택</p>
- <p className="mb-2 text-xs text-white/50">최대 {GEMINI_MANUAL_MODEL_MAX}개까지 순서대로 선택할 수 있습니다.</p>
- <div className="mb-3 rounded-xl border border-white/10 bg-white/[0.04] p-3" aria-label="API 생성 적용 순서">
- <p className="text-sm font-black text-zinc-100">API 생성 적용 순서</p>
- <ol className="mt-2 space-y-1.5">
- {fixedGeminiModels.map((model, index) => (
- <li key={model} className="flex items-start gap-2 text-sm font-bold leading-5 text-zinc-200">
- <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-black text-zinc-950">{index + 1}</span>
- <span className="min-w-0 break-words">{GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model}</span>
- </li>
- ))}
- </ol>
- <p className="mt-2 text-xs leading-relaxed text-white/50">1번 모델을 먼저 사용하고, 한도 초과 또는 사용 불가로 실패하면 다음 번호 모델로 전환됩니다.</p>
- </div>
- <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
- {GEMINI_MANUAL_MODEL_OPTIONS.map((option) => {
- const selected = option.ready && isGeminiFixedModel(option.id) && fixedGeminiModels.includes(option.id);
- const unavailable = !option.ready || !isGeminiGeneralModelAvailable(option.id);
- const selectionBlocked = unavailable || (selected ? fixedGeminiModels.length === 1 : fixedGeminiModels.length >= GEMINI_MANUAL_MODEL_MAX);
- return (
- <button key={option.id} type="button" role="switch"
- aria-checked={selected} aria-label={unavailable ? `${option.name} 적용 불가` : option.name}
- aria-disabled={selectionBlocked}
- disabled={selectionBlocked}
- onClick={() => handleSelectFixedGeminiModel(option.id)}
- className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed disabled:opacity-40"
- >
- <span className="min-w-0 flex-1">{option.name}</span>
- {unavailable && <span className="shrink-0 text-xs font-bold text-white/60">적용 불가</span>}
- <span aria-hidden="true" className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${selected ? 'bg-zinc-100' : 'bg-white/[0.10]'}`}>
- <span className={`h-6 w-6 rounded-full shadow-sm transition-transform ${selected ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`} />
- </span>
- </button>
- );
- })}
- </div>
- </div>
- )}
-
- <div className="mt-6 flex flex-col gap-5 border-t border-white/10 pt-5 sm:flex-row sm:items-center sm:justify-between">
- <div className="max-w-3xl">
- <h3 className="text-sm font-black text-zinc-100">메뉴 설명 팁</h3>
- <p className="mt-1 text-sm leading-relaxed text-white/56">
- Studio의 메뉴 제목과 버튼 설명 팁을 표시합니다. 필요하지 않으면 꺼서 마우스 이동 시 도움말 팝업을 만들지 않습니다.
- </p>
- </div>
- <button
- type="button"
- role="switch"
- aria-checked={menuHelpTipsEnabled}
- aria-label="메뉴 설명 팁"
- onClick={handleToggleMenuHelpTips}
- className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${menuHelpTipsEnabled ? 'bg-zinc-100' : 'bg-white/[0.10]'}`}
- >
- <span
- className={`h-6 w-6 rounded-full shadow-sm transition-transform ${menuHelpTipsEnabled ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
- />
- </button>
- </div>
- </motion.section>
-
- <div className="grid gap-5 lg:grid-cols-2 items-start">
- <div id="music-api-credit-section" className="scroll-mt-24">
- <SunoApiSettingsPanel
- className="h-full bg-gradient-to-br from-[#24191f]/95 via-[#191824]/95 to-[#161922]/95"
- googleGeminiApiKeyVersion={profile?.syncVersions?.googleGeminiApiKey ?? null}
- />
- </div>
-
- <motion.section
- initial={false}
- animate={{ opacity: 1, y: 0 }}
- transition={{ delay: 0.2 }}
- className="h-full rounded-[28px] bg-gradient-to-br from-[#25151f]/95 via-[#181622]/95 to-[#1f1a10]/95 p-5 md:p-6 shadow-2xl backdrop-blur-xl"
- >
- <div className="flex items-start gap-3">
- <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#ff4f8b]/28 to-[#ffb400]/22 text-[#ffd166] shadow-lg shadow-[#ff4f8b]/10">
- <ShieldAlert className="h-5 w-5" />
- </div>
- <div>
- <h2 className="text-lg font-black text-white">개인 클리셰 관리</h2>
- <p className="mt-1 text-sm leading-relaxed text-white/58">
- 나만 피하고 싶은 단어를 한 줄에 하나씩 입력합니다. 관리자 전체 설정 위에 추가 적용됩니다.
- </p>
- </div>
- </div>
-
- <div className="mt-5 grid gap-4 md:grid-cols-2">
- <label className="block">
- <span className="text-xs font-black text-[#ff8fb4]">HardBan · 나만 강하게 피하기</span>
- <textarea
- value={personalClicheDraft.hardBanText}
- onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, hardBanText: event.target.value }))}
- disabled={isSavingPersonalCliche}
- placeholder={"너라는 우주\n심장이 기억해"}
- className="mt-2 h-64 w-full resize-y rounded-[22px] bg-black/24 px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-[#ff4f8b]/35 disabled:opacity-60"
- />
- </label>
- <label className="block">
- <span className="text-xs font-black text-[#c9a6ff]">SoftBan · 나만 조건부 회피</span>
- <textarea
- value={personalClicheDraft.softBanText}
- onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, softBanText: event.target.value }))}
- disabled={isSavingPersonalCliche}
- placeholder={"비\n창문\n거리"}
- className="mt-2 h-64 w-full resize-y rounded-[22px] bg-black/24 px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-[#b990ff]/35 disabled:opacity-60"
- />
- </label>
- </div>
-
- <div className="mt-5 rounded-[22px] bg-white/[0.045] p-4">
- <p className="text-xs leading-relaxed text-white/55">
- HardBan은 거의 금지, SoftBan은 내가 직접 주제로 고르면 허용됩니다.
- </p>
- </div>
-
- <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
- {personalClicheMessage ? (
- <p className="text-xs font-bold text-[#ffd166]">{personalClicheMessage}</p>
- ) : (
- <p className="text-xs text-white/40">저장 후 다음 생성부터 적용됩니다.</p>
- )}
- <button
- type="button"
- onClick={handleSavePersonalCliche}
- disabled={isSavingPersonalCliche}
- className="inline-flex items-center justify-center rounded-2xl bg-gradient-to-r from-[#ffb400] to-[#ff5f9f] px-5 py-3 text-sm font-black text-[#1d1216] shadow-lg shadow-[#ff5f9f]/20 transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
- >
- {isSavingPersonalCliche ? '저장중...' : '개인 클리셰 저장'}
- </button>
- </div>
- </motion.section>
- </div>
-
- <motion.section initial={false} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }} className="rounded-3xl bg-[#15151c]/88 p-5 md:p-6 shadow-2xl backdrop-blur-xl">
+ <motion.section initial={false} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }} className="rounded-3xl bg-[#29292a] p-5">
  <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
  <div>
  <h2 className="text-lg font-black">플랜별 기능 상태</h2>
@@ -833,15 +693,15 @@ export default function MyPage({ onLogout }: MyPageProps) {
  </div>
  <span className="text-xs font-bold text-white/56">Free는 API 등록 후에도 일부 편의 기능이 잠깁니다.</span>
  </div>
- <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+ <div className="mt-5 grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
  {FEATURE_LABELS.map((feature) => {
  const Icon = feature.icon;
  const state = plan.features[feature.key];
  return (
- <div key={feature.key} className={`rounded-2xl p-4 transition-all ${state ? ' bg-[#ff5f9f]/[0.055]' : ' bg-white/[0.025]'}`}>
+ <div key={feature.key} className={`rounded-2xl p-4 transition-all ${state ? ' bg-[#FFD36A]/[0.055]' : ' bg-[#242426]'}`}>
  <div className="flex items-start justify-between gap-3">
  <div className="flex items-start gap-3">
- <div className={`rounded-2xl p-2 ${state ? ' bg-[#ff5f9f]/12 text-[#ff8fb4]' : ' bg-white/[0.04] text-white/56'}`}>
+ <div className={`rounded-2xl p-2 ${state ? ' bg-[#FFD36A]/12 text-[#FFD36A]' : ' bg-[#242426] text-white/56'}`}>
  <Icon className="w-4 h-4" />
  </div>
  <div>
@@ -856,7 +716,183 @@ export default function MyPage({ onLogout }: MyPageProps) {
  })}
  </div>
  </motion.section>
+ <section className="flex items-center justify-between rounded-3xl bg-[#29292a] p-5">
+ <h2 className="text-lg font-black">계정 관리</h2>
+ <button type="button" onClick={handleLogout} className="flex items-center gap-2 rounded-xl bg-[#242426] px-4 py-3 text-sm font-bold hover:text-rose-300">
+ <LogOut className="h-4 w-4" /> 로그아웃
+ </button>
+ </section>
+ </>
+ ) : (
+ <>
+ <div className="grid items-start gap-5 @4xl:grid-cols-2">
+ <div id="music-api-credit-section" className="scroll-mt-24">
+ <SunoApiSettingsPanel
+ className="my-page-api"
+ googleGeminiApiKeyVersion={profile?.syncVersions?.googleGeminiApiKey ?? null}
+ />
+ </div>
+ <motion.section
+ initial={false}
+ animate={{ opacity: 1, y: 0 }}
+ transition={{ delay: 0.14 }}
+ className="rounded-3xl bg-[#29292a] p-5"
+ >
+ <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
+ <div className="max-w-3xl">
+ <div className="flex items-center gap-2">
+ <WandSparkles className="h-5 w-5 text-zinc-300" />
+ <h2 className="text-lg font-black text-white">AI 생성 설정</h2>
+ </div>
+ <h3 className="mt-4 text-sm font-black text-zinc-100">생성 모델 자동 전환</h3>
+ <p className="mt-1 text-sm leading-relaxed text-white/56">
+ 한도를 초과하거나 모델을 사용할 수 없을 때 다른 Gemini 모델로 전환합니다. 끄면 사용할 모델과 순서를 직접 정할 수 있습니다.
+ </p>
+ {geminiSelectionError && (
+ <div role="alert" className="fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-xl bg-zinc-800 px-4 py-3 text-sm text-white shadow-xl">{geminiSelectionError}</div>
+ )}
+ </div>
+ <button
+ type="button"
+ role="switch"
+ aria-checked={autoModelFallback}
+ aria-label="생성 모델 자동 전환"
+ onClick={handleToggleAutoModelFallback}
+ className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${autoModelFallback ? 'bg-[#FFD36A]' : 'bg-white/[0.10]'}`}
+ >
+ <span
+ className={`h-6 w-6 rounded-full shadow-sm transition-transform ${autoModelFallback ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
+ />
+ </button>
+ </div>
+ {!autoModelFallback && (
+ <div className="mt-5">
+ <p className="mb-1 min-h-5 text-sm font-bold leading-5 text-zinc-100">Gemini 모델 선택</p>
+ <p className="mb-2 text-xs text-white/50">최대 {GEMINI_MANUAL_MODEL_MAX}개까지 순서대로 선택할 수 있습니다.</p>
+ <div className="grid gap-2">
+ {GEMINI_MANUAL_MODEL_OPTIONS.map((option) => {
+ const selected = option.ready && isGeminiFixedModel(option.id) && fixedGeminiModels.includes(option.id);
+ const unavailable = !option.ready || !isGeminiGeneralModelAvailable(option.id);
+ const selectionBlocked = unavailable || (selected ? fixedGeminiModels.length === 1 : fixedGeminiModels.length >= GEMINI_MANUAL_MODEL_MAX);
+ return (
+ <button key={option.id} type="button" role="switch"
+ aria-checked={selected} aria-label={unavailable ? `${option.name} 적용 불가` : option.name}
+ aria-disabled={selectionBlocked}
+ disabled={selectionBlocked}
+ onClick={() => handleSelectFixedGeminiModel(option.id)}
+ className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#242426] px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed disabled:opacity-40"
+ >
+ <span className="min-w-0 flex-1">{option.name}</span>
+ {unavailable && <span className="shrink-0 text-xs font-bold text-white/60">적용 불가</span>}
+ <span aria-hidden="true" className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${selected ? 'bg-[#FFD36A]' : 'bg-white/[0.10]'}`}>
+ <span className={`h-6 w-6 rounded-full shadow-sm transition-transform ${selected ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`} />
+ </span>
+ </button>
+ );
+ })}
+ </div>
+ <div className="mt-4 rounded-xl border border-white/10 bg-[#242426] p-3" aria-label="API 생성 적용 순서">
+ <p className="text-sm font-black text-zinc-100">API 생성 적용 순서</p>
+ <ol className="mt-2 space-y-1.5">
+ {fixedGeminiModels.map((model, index) => (
+ <li key={model} className="flex items-start gap-2 text-sm font-bold leading-5 text-zinc-200">
+ <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center shrink-0 rounded-full bg-[#FFD36A] text-xs font-black text-zinc-950">{index + 1}</span>
+ <span className="min-w-0 break-words">{GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model}</span>
+ </li>
+ ))}
+ </ol>
+ <p className="mt-2 text-xs leading-relaxed text-white/50">1번 모델을 먼저 사용하고, 한도 초과 또는 사용 불가로 실패하면 다음 번호 모델로 전환됩니다.</p>
  </div>
  </div>
+ )}
+ </motion.section>
+ </div>
+ <section className="rounded-3xl bg-[#29292a] p-5">
+ <h2 className="mb-4 text-lg font-black">음악 제작 설정</h2>
+ <div className="flex items-start gap-3">
+ <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#242426] text-[#FFD36A]">
+ <ShieldAlert className="h-5 w-5" />
+ </div>
+ <div>
+ <h2 className="text-lg font-black text-white">개인 클리셰 관리</h2>
+ <p className="mt-1 text-sm leading-relaxed text-white/58">
+ 나만 피하고 싶은 단어를 한 줄에 하나씩 입력합니다. 관리자 전체 설정 위에 추가 적용됩니다.
+ </p>
+ </div>
+ </div>
+
+ <div className="mt-5 grid gap-4 @2xl:grid-cols-2">
+ <label className="block">
+ <span className="text-xs font-black text-[#FFD36A]">HardBan · 나만 강하게 피하기</span>
+ <textarea
+ value={personalClicheDraft.hardBanText}
+ onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, hardBanText: event.target.value }))}
+ disabled={isSavingPersonalCliche}
+ placeholder={"너라는 우주\n심장이 기억해"}
+ className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#242426] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-[#FFD36A]/35 disabled:opacity-60"
+ />
+ </label>
+ <label className="block">
+ <span className="text-xs font-black text-[#FFD36A]">SoftBan · 나만 조건부 회피</span>
+ <textarea
+ value={personalClicheDraft.softBanText}
+ onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, softBanText: event.target.value }))}
+ disabled={isSavingPersonalCliche}
+ placeholder={"비\n창문\n거리"}
+ className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#242426] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-[#FFD36A]/35 disabled:opacity-60"
+ />
+ </label>
+ </div>
+
+ <div className="mt-5 rounded-[22px] bg-[#242426] p-4">
+ <p className="text-xs leading-relaxed text-white/55">
+ HardBan은 거의 금지, SoftBan은 내가 직접 주제로 고르면 허용됩니다.
+ </p>
+ </div>
+
+ <div className="mt-5 flex flex-col gap-3 @lg:flex-row @lg:items-center @lg:justify-between">
+ {personalClicheMessage ? (
+ <p className="text-xs font-bold text-[#FFD36A]">{personalClicheMessage}</p>
+ ) : (
+ <p className="text-xs text-white/40">저장 후 다음 생성부터 적용됩니다.</p>
+ )}
+ <button
+ type="button"
+ onClick={handleSavePersonalCliche}
+ disabled={isSavingPersonalCliche}
+ className="rounded-xl bg-[#FFD36A] px-5 py-3 text-sm font-black text-black hover:brightness-110 disabled:opacity-60"
+ >
+ {isSavingPersonalCliche ? '저장중...' : '개인 클리셰 저장'}
+ </button>
+ </div>
+ </section>
+ <section className="rounded-3xl bg-[#29292a] p-5">
+ <h2 className="mb-4 text-lg font-black">앱 사용 환경</h2>
+ <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
+ <div className="max-w-3xl">
+ <h3 className="text-sm font-black text-zinc-100">메뉴 설명 팁</h3>
+ <p className="mt-1 text-sm leading-relaxed text-white/56">
+ Studio 메뉴와 버튼에 마우스를 올리면 도움말을 표시합니다.
+ </p>
+ </div>
+ <button
+ type="button"
+ role="switch"
+ aria-checked={menuHelpTipsEnabled}
+ aria-label="메뉴 설명 팁"
+ onClick={handleToggleMenuHelpTips}
+ className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${menuHelpTipsEnabled ? 'bg-[#FFD36A]' : 'bg-white/[0.10]'}`}
+ >
+ <span
+ className={`h-6 w-6 rounded-full shadow-sm transition-transform ${menuHelpTipsEnabled ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
+ />
+ </button>
+ </div>
+ </section>
+ </>
+ )}
+ </div>
+ </div>
+ </StudioPageFrame>
  );
 }

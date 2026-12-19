@@ -19,12 +19,18 @@ const withBudget = { model: 'gemini-3.5-flash-lite', config: { thinkingConfig: {
 const r2 = applyLite35ThinkingLow(withBudget, 'gemini-3.5-flash-lite', true);
 assert(r2.config.thinkingConfig.includeThoughts === false && r2.config.thinkingConfig.thinkingLevel === 'LOW', 'thinkingConfig 병합 실패');
 // 다른 모델·비대상 context → 동일 객체(바이트 불변)
-for (const model of ['gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-4-hydrogen']) {
+for (const model of ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-4-hydrogen']) {
   const p = mk(model);
   const before = JSON.stringify(p);
   const o = applyLite35ThinkingLow(p, model, true);
   assert(o === p && JSON.stringify(o) === before, `${model} config 변경됨`);
 }
+// 3.6 Flash(Interactions 경로) + 대상 context → LOW, 비대상 context → 불변
+const f36 = mk('gemini-3.6-flash');
+const r36 = applyLite35ThinkingLow(f36, 'gemini-3.6-flash', true);
+assert(r36.config.thinkingConfig.thinkingLevel === 'LOW' && r36.config.temperature === 1, '3.6 LOW 미지정');
+assert(!('thinkingConfig' in f36.config), '3.6 입력 객체가 변경됨');
+assert(applyLite35ThinkingLow(f36, 'gemini-3.6-flash', false) === f36, '3.6 비대상 context에서 변경됨');
 const p3 = mk('gemini-3.5-flash-lite');
 assert(applyLite35ThinkingLow(p3, 'gemini-3.5-flash-lite', false) === p3, '비대상 context에서 변경됨');
 assert(applyLite35ThinkingLow(p3, 'gemini-3.1-flash-lite', true) === p3, '첫 모델이 3.1 Lite일 때 변경됨');

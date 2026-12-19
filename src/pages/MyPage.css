@@ -156,3 +156,18 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
   @keyframes my-page-api-focus-a { 0%, 100% { box-shadow: 0 0 0 0 rgba(247, 247, 248, 0); } 30% { box-shadow: 0 0 0 1px rgba(247, 247, 248, 0.2); } }
   @keyframes my-page-api-focus-b { 0%, 100% { box-shadow: 0 0 0 0 rgba(247, 247, 248, 0); } 30% { box-shadow: 0 0 0 1px rgba(247, 247, 248, 0.2); } }
 }
+
+/* 개인 클리셰 chip 입력 — 공개 프로필 편집 '대표 장르' 입력(soridraw-explore-profile-genre-*)과 동일 스타일 */
+.my-page-chip-field{display:block;min-width:0}
+.my-page-chip-add{display:flex;gap:8px;padding:5px;margin-top:8px;border-radius:14px;background:rgba(255,255,255,.055)}
+.my-page-chip-add input{flex:1;min-width:0;height:38px;padding:0 9px;border:0;outline:0;background:transparent;color:#fff;font-size:14px;font-weight:700}
+.my-page-chip-add input::placeholder{color:rgba(255,255,255,.28)}
+.my-page-chip-add button,.my-page-chip-list button{border:0;outline:0;background:rgba(255,255,255,.07);color:rgba(255,255,255,.72);cursor:pointer}
+.my-page-chip-add button{display:grid;place-items:center;width:38px;min-width:38px;height:38px;padding:0;border-radius:10px}
+.my-page-chip-add button svg{width:18px;height:18px}
+.my-page-chip-add button:disabled,.my-page-chip-list button:disabled{opacity:.45;cursor:default}
+.my-page-chip-notice{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.045);color:rgba(235,235,240,.6);font-size:11px;line-height:1.45}
+.my-page-chip-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+.my-page-chip-list button{display:inline-flex;align-items:center;gap:5px;max-width:100%;min-height:30px;padding:4px 9px;border-radius:10px;font-size:13px;font-weight:700;text-align:left}
+.my-page-chip-list button span{min-width:0;overflow-wrap:anywhere}
+.my-page-chip-list button svg{width:12px;height:12px;flex:none}

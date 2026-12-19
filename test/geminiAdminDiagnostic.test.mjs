@@ -138,3 +138,63 @@ test('소스 점검: 저장 경로·로그 없음, 기존 요청은 동일 객�
   assert.ok(px.includes('captureGeminiDiagBody(user.uid, context, manualModels, requestBody);'));
   assert.ok(px.includes('body: JSON.stringify(requestBody),'));
 });
+
+// ---- 완전 최소 요청 ----
+const fullSystem = (over = {}) => ['You are a composer.', 'ROOT GENRE:\n' + (over.genre ?? 'Hydrogen synth-pop, 120 BPM'), 'MOOD LAYER (INDIRECT EXPRESSION COLOR, NOT LYRIC TOPIC):\n' + (over.mood ?? 'dreamy, warm') + '\n- Use these mood choices ...',
+  ...(over.noTheme ? [] : ['THEME / STORY CONCEPT (FALLBACK WHEN NO SITUATION):\n' + (over.theme ?? 'a late night drive home') + '\nExpanded story direction: x']), rules, 'x'.repeat(5000)].join('\n\n');
+const fullBody = (over) => { const b = realBody(true); b.request.config.systemInstruction = fullSystem(over); return b; };
+
+test('완전 최소 OFF면 기존 옵션·기준선 바이트 동일, 새 옵션이 다른 옵션에 영향 없음', () => {
+  const real = JSON.stringify(fullBody());
+  assert.equal(D.buildDiagnosticBody(real, M, off).json, real);
+  assert.equal(off.fullMinimal, false);
+  assert.deepEqual(D.buildDiagnosticBody(real, M, off).changes, []);
+  const l = JSON.parse(D.buildDiagnosticBody(real, M, { ...off, lyricRulesMinimal: true }).json);
+  assert.ok(l.request.config.systemInstruction.includes('ROOT GENRE'));
+});
+
+test('완전 최소 ON: systemInstruction·contents·schema·thinking 변형과 보존 필드, 변경 목록', () => {
+  const real = JSON.stringify(fullBody());
+  const b = D.buildDiagnosticBody(real, M, { ...off, fullMinimal: true });
+  const j = JSON.parse(b.json);
+  assert.equal(j.request.config.systemInstruction, D.DIAG_FULL_MINIMAL_SYSTEM);
+  assert.equal(j.request.config.responseSchema, undefined);
+  assert.equal(j.request.config.responseMimeType, 'application/json');
+  assert.equal(j.request.config.thinkingConfig.thinkingLevel, 'LOW'); assert.equal(j.adminDiagThinking, 'lowest');
+  for (const v of ['Hydrogen synth-pop, 120 BPM', 'dreamy, warm', 'a late night drive home']) assert.ok(j.request.contents.includes(v));
+  assert.ok(!j.request.contents.includes('uuuu') && !JSON.stringify(j).includes('LYRIC SOURCE'));
+  assert.equal(j.adminSongTrial, true); assert.equal(j.sessionId, 's1');
+  assert.equal(b.sizes.systemInstructionChars, D.DIAG_FULL_MINIMAL_SYSTEM.length);
+  assert.equal(b.originalSizes.systemInstructionChars, fullSystem().length);
+  assert.ok(b.sizes.requestBytes < b.originalSizes.requestBytes / 4);
+  assert.equal(b.sizes.requestBytes, new TextEncoder().encode(JSON.stringify(j.request)).length);
+  assert.ok(b.changes.length >= 4 && b.changes.some(c => c.includes('systemInstruction')));
+  assert.ok(!JSON.stringify(b.changes).includes('late night'));      // 변경 목록에 프롬프트 내용 없음
+});
+
+test('완전 최소: 보존 필드가 캡처에 없으면 실행 거부(호출·토큰 소비 없음)', async () => {
+  for (const [over, why] of [[{ noTheme: true }, 'theme'], [{ mood: 'No explicit mood layer selected.' }, 'mood'], [{ genre: 'Choose an appropriate mainstream-friendly root genre if none is given.' }, 'genre']]) {
+    T.armGeminiDiagCapture('u', true); T.captureGeminiDiagBody('u', 'generateSong', [M], fullBody(over));
+    T.setGeminiTrial('u', false);
+    let calls = 0;
+    const r = await D.runGeminiDiagnostic({ uid: 'u', options: { ...off, fullMinimal: true } }, async () => { calls++; });
+    assert.equal(r.state, 'blocked'); assert.equal(r.reason, 'full-minimal-missing-' + why); assert.equal(calls, 0);
+    assert.equal(T.hasGeminiTrial('u'), false);
+  }
+});
+
+test('완전 최소 실행: 단일 호출, 크기·변경 목록 반환, 응답 본문 미반환', async () => {
+  T.armGeminiDiagCapture('u', true); T.captureGeminiDiagBody('u', 'generateSong', [M], fullBody());
+  let calls = 0, sent;
+  const r = await D.runGeminiDiagnostic({ uid: 'u', options: { ...off, fullMinimal: true } }, async body => { calls++; sent = body; return { httpStatus: 200, ok: true, code: null, adminDiag: { requestBytes: 1 }, text: 'SECRET' }; });
+  assert.equal(calls, 1); assert.equal(sent.request.config.systemInstruction, D.DIAG_FULL_MINIMAL_SYSTEM);
+  assert.ok(r.changes.length && r.sizes.requestBytes > 0 && r.originalSizes.requestBytes > r.sizes.requestBytes);
+  assert.ok(!JSON.stringify(r).includes('SECRET'));
+});
+
+test('소스 점검: 경과시간 카운터 존재, 150초 제한 값 미변경', () => {
+  const ui = readFileSync('src/pages/AdminAppSettingsPage.tsx', 'utf8');
+  assert.ok(ui.includes('경과 시간: {Math.floor((Date.now() - startedAt) / 1000)}초'));
+  const diff = readFileSync('src/services/geminiAdminDiagnostic.ts', 'utf8') + readFileSync('src/services/geminiAdminTrial.ts', 'utf8');
+  assert.ok(!/150_?000|setTimeout|AbortController|AbortSignal/.test(diff));
+});

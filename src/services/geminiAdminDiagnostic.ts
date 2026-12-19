@@ -11,11 +11,39 @@ export type DiagOptions = {
   promptMinimal: boolean; // ② 사용자 지시(contents) 축약
   lyricRulesMinimal: boolean; // ③ systemInstruction의 가사 규칙 구간 제거
   schemaMinimal: boolean; // ④ responseSchema를 필수 구조만 남긴 최소 schema로 축소
+  fullMinimal: boolean; // ⑤ 완전 최소 요청: systemInstruction 전체·schema를 대체/제거(장르/분위기/주제만 보존)
 };
 export const DIAG_DEFAULT_OPTIONS: Readonly<DiagOptions> = Object.freeze({
-  thinkingLowest: false, promptMinimal: false, lyricRulesMinimal: false, schemaMinimal: false,
+  thinkingLowest: false, promptMinimal: false, lyricRulesMinimal: false, schemaMinimal: false, fullMinimal: false,
 });
 export const DIAG_CONTENTS_LIMIT = 400;
+export const DIAG_FULL_MINIMAL_SYSTEM = 'You are a songwriter. Reply with JSON only.';
+const FULL_MINIMAL_FIELD_LIMIT = 300;
+
+/** 완전 최소 모드에 필요한 보존 필드가 캡처에 없을 때 실행을 거부하기 위한 오류. */
+export class DiagRefusal extends Error {
+  reason: string;
+  constructor(reason: string) { super(reason); this.reason = reason; }
+}
+
+function firstBlock(text: string, header: RegExp): string {
+  const m = header.exec(text);
+  if (!m) return '';
+  const rest = text.slice(m.index + m[0].length).replace(/^[ \t]*\r?\n/, '');
+  return rest.split(/\n{2,}/)[0].split('\n')[0].replace(/^[-\s]+/, '').trim().slice(0, FULL_MINIMAL_FIELD_LIMIT);
+}
+
+/** 캡처된 systemInstruction에서 장르/분위기/주제 값만 뽑는다. 선택값이 없는 기본 문구는 없는 것으로 본다. */
+export function extractEssentialFields(system: string): { genre: string; mood: string; theme: string } {
+  const genre = firstBlock(system, /^ROOT GENRE:[ \t]*$/m);
+  const mood = firstBlock(system, /^MOOD LAYER[^\n]*:[ \t]*$/m);
+  const theme = firstBlock(system, /^THEME \/ STORY CONCEPT[^\n]*:[ \t]*$/m);
+  return {
+    genre: /^(Infer the root genre|Choose an appropriate)/.test(genre) ? '' : genre,
+    mood: /^No explicit mood layer/.test(mood) ? '' : mood,
+    theme,
+  };
+}
 
 function utf8Bytes(text: string): number { return new TextEncoder().encode(text).length; }
 
@@ -48,6 +76,8 @@ export type DiagBuild = {
   json: string;
   model: string;
   sizes: { bodyBytes: number; requestBytes: number; systemInstructionChars: number; contentsChars: number; schemaChars: number; removedRuleChars: number };
+  originalSizes: { requestBytes: number; systemInstructionChars: number };
+  changes: string[]; // 실제 적용된 변경 목록(무엇을 대체·제거했는지)
 };
 
 function measure(body: Record<string, any>, removedRuleChars: number): DiagBuild['sizes'] {
@@ -69,20 +99,44 @@ export function buildDiagnosticBody(capturedJson: string, model: string, o: Diag
   const request = parsed.request || {};
   const cfg = request.config && typeof request.config === 'object' ? request.config : null;
   let removedRuleChars = 0;
+  const changes: string[] = [];
+  const originalSizes = {
+    requestBytes: utf8Bytes(JSON.stringify(request)),
+    systemInstructionChars: typeof cfg?.systemInstruction === 'string' ? cfg.systemInstruction.length : 0,
+  };
   if (o.promptMinimal && typeof request.contents === 'string' && request.contents.length > DIAG_CONTENTS_LIMIT) {
     request.contents = request.contents.slice(0, DIAG_CONTENTS_LIMIT);
+    changes.push(`contents 앞 ${DIAG_CONTENTS_LIMIT}자로 축약`);
   }
+  if (!cfg && o.fullMinimal) throw new DiagRefusal('full-minimal-no-config');
   if (cfg) {
     if (o.lyricRulesMinimal && typeof cfg.systemInstruction === 'string') {
       const r = stripLyricRuleBlocks(cfg.systemInstruction);
       cfg.systemInstruction = r.text; removedRuleChars = r.removedChars;
+      changes.push(`가사 규칙 블록 제거(${r.removedChars}자)`);
     }
-    if (o.schemaMinimal && cfg.responseSchema) cfg.responseSchema = minimizeSchema(cfg.responseSchema);
-    if (o.thinkingLowest) {
+    if (o.schemaMinimal && cfg.responseSchema) { cfg.responseSchema = minimizeSchema(cfg.responseSchema); changes.push('responseSchema를 required 구조만 남김'); }
+    if (o.fullMinimal) {
+      const f = extractEssentialFields(typeof cfg.systemInstruction === 'string' ? cfg.systemInstruction : '');
+      const missing = (['genre', 'mood', 'theme'] as const).filter(k => !f[k]);
+      if (missing.length) throw new DiagRefusal(`full-minimal-missing-${missing.join('-')}`);
+      cfg.systemInstruction = DIAG_FULL_MINIMAL_SYSTEM;
+      request.contents = `Genre: ${f.genre}
+Mood: ${f.mood}
+Topic: ${f.theme}
+Write a song title and short lyrics (one verse, one chorus). Return JSON: {"title": string, "lyrics": string}.`;
+      delete cfg.responseSchema; // JSON 모드(responseMimeType)는 유지하고 schema만 제거, 형식은 프롬프트로 지정
+      changes.push(`systemInstruction 전체(${originalSizes.systemInstructionChars}자)를 ${DIAG_FULL_MINIMAL_SYSTEM.length}자 대체문으로 교체`);
+      changes.push('contents를 장르/분위기/주제 + 짧은 가사 요청으로 교체(보존 필드: 장르·분위기·주제)');
+      changes.push('responseSchema 제거(JSON 모드 유지)');
+    }
+    if (o.thinkingLowest || o.fullMinimal) {
       if (model === 'gemini-4-hydrogen') cfg.thinkingConfig = { thinkingLevel: 'LOW' };
       else delete cfg.thinkingConfig;
+      changes.push(model === 'gemini-4-hydrogen' ? 'thinkingConfig를 LOW로 설정' : 'thinkingConfig 제거');
     }
   }
+  const lowest = o.thinkingLowest || o.fullMinimal;
   // 키 순서 보존: 실제 시험 요청과 같이 request 바로 뒤에 adminSongTrial을 둔다.
   const body: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(parsed)) {
@@ -90,10 +144,10 @@ export function buildDiagnosticBody(capturedJson: string, model: string, o: Diag
     body[k] = v;
     if (k === 'request') {
       body.adminSongTrial = true;
-      if (o.thinkingLowest) body.adminDiagThinking = 'lowest';
+      if (lowest) body.adminDiagThinking = 'lowest';
     }
   }
-  return { body, json: JSON.stringify(body), model, sizes: measure(body, removedRuleChars) };
+  return { body, json: JSON.stringify(body), model, sizes: measure(body, removedRuleChars), originalSizes, changes };
 }
 
 export type ServerDiag = {
@@ -153,6 +207,8 @@ export type DiagRunResult = {
   ok: boolean;
   code: string | null;
   sizes: DiagBuild['sizes'] | null;
+  originalSizes: DiagBuild['originalSizes'] | null;
+  changes: string[];
   serverDiag: ServerDiag | null; // null이면 서버가 아직 adminDiag를 주지 않음
 };
 
@@ -167,7 +223,7 @@ export async function runGeminiDiagnostic(
   transport?: DiagTransport,
 ): Promise<DiagRunResult> {
   const blocked = (reason: string, model = ''): DiagRunResult => ({
-    state: 'blocked', reason, model, clientTotalMs: 0, httpStatus: null, ok: false, code: null, sizes: null, serverDiag: null,
+    state: 'blocked', reason, model, clientTotalMs: 0, httpStatus: null, ok: false, code: null, sizes: null, originalSizes: null, changes: [], serverDiag: null,
   });
   if (running) return blocked('already-running');
   if (!input.uid) return blocked('no-user');
@@ -177,7 +233,9 @@ export async function runGeminiDiagnostic(
   running = true;
   const snapshot = snapshotGeminiTrial();
   try {
-    const build = buildDiagnosticBody(cap.json, cap.model, input.options);
+    let build: DiagBuild;
+    try { build = buildDiagnosticBody(cap.json, cap.model, input.options); }
+    catch (e) { if (e instanceof DiagRefusal) return blocked(e.reason, cap.model); throw e; }
     setGeminiTrial(input.uid, true);
     // 모델 호출 직전 기존 관리자 시험 토큰을 1회 소비한다(같은 규칙: 곡 생성 컨텍스트·단일 모델).
     if (!takeGeminiTrial(input.uid, 'generateSong', [cap.model])) return blocked('trial-unavailable', cap.model);
@@ -189,12 +247,12 @@ export async function runGeminiDiagnostic(
     } catch (e: any) {
       return {
         state: 'done', model: cap.model, clientTotalMs: Date.now() - started, httpStatus: null, ok: false,
-        code: str(e?.code) || 'NETWORK_ERROR', sizes: build.sizes, serverDiag: null,
+        code: str(e?.code) || 'NETWORK_ERROR', sizes: build.sizes, originalSizes: build.originalSizes, changes: build.changes, serverDiag: null,
       };
     }
     return {
       state: 'done', model: cap.model, clientTotalMs: Date.now() - started, httpStatus: res.httpStatus, ok: res.ok,
-      code: str(res.code), sizes: build.sizes, serverDiag: parseServerDiag(res.adminDiag),
+      code: str(res.code), sizes: build.sizes, originalSizes: build.originalSizes, changes: build.changes, serverDiag: parseServerDiag(res.adminDiag),
     };
   } finally {
     restoreGeminiTrial(snapshot);

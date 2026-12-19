@@ -255,9 +255,10 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
    if (next.get('section') === 'music-api') next.delete('section');
    if (nextSettings) next.set('tab', 'settings');
    else next.delete('tab');
-   navigate({ search: next.toString(), hash: location.hash }, { state: location.state, preventScrollReset: true });
+   navigate({ search: next.toString(), hash: location.hash }, { preventScrollReset: true });
  };
  const [apiFocus, setApiFocus] = useState(0);
+ const handledApiFocusRef = React.useRef(0);
  const [user, setUser] = useState<User | null>(auth.currentUser);
  const [profile, setProfile] = useState<AppUserInfo | null>(() => readUserProfileCache(auth.currentUser?.uid));
  const [isApiRegistered, setIsApiRegistered] = useState(() => getLocalApiStatus(auth.currentUser?.uid));
@@ -400,20 +401,29 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  }, [location.search, user]);
 
  useEffect(() => {
+ if (!settings) setApiFocus(0);
+ }, [settings]);
+
+ useEffect(() => {
  const stamp = (location.state as { apiSettingsFocus?: number } | null)?.apiSettingsFocus;
- if (!stamp || !user) return;
- setApiFocus((n) => n + 1);
+ if (!stamp || !user || !settings || handledApiFocusRef.current === stamp) return;
  let timer: number | undefined;
  const frameId = window.requestAnimationFrame(() => {
  timer = window.setTimeout(() => {
+ if (handledApiFocusRef.current === stamp) return;
+ handledApiFocusRef.current = stamp;
+ setApiFocus((n) => n + 1);
  document.getElementById('music-api-credit-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+ // 새로고침·뒤로가기에서 재생되지 않도록 현재 history 항목의 스탬프를 제거
+ const { apiSettingsFocus: _consumed, ...restState } = (location.state ?? {}) as Record<string, unknown>;
+ navigate({ search: location.search, hash: location.hash }, { replace: true, state: restState, preventScrollReset: true });
  }, 80);
  });
  return () => {
  window.cancelAnimationFrame(frameId);
  window.clearTimeout(timer);
  };
- }, [location.key, location.state, user]);
+ }, [location.key, location.state, user, settings]);
 
  const planKey = useMemo(() => normalizePlan(profile?.role, profile?.planName), [profile?.role, profile?.planName]);
  const plan = PLAN_CONFIG[planKey];

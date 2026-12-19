@@ -23324,7 +23324,14 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             </div>
           ) : user ? (
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-sky-300 animate-spin" /></div>}>
-              <MyPageLazy onLogout={handleLogout} />
+              <MyPageLazy
+                onLogout={handleLogout}
+                isAdminUser={isAdminUser}
+                recentHistory={history}
+                onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined}
+                onSearch={openGlobalSearchModal}
+                showExplore={menuVisibilityForCurrentUser.explore}
+              />
             </Suspense>
           ) : (
             <Navigate to="/" replace />

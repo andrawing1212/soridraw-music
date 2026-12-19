@@ -1,3 +1,13 @@
+## CURRENT — APP453 관리자 Gemini 진단 옵션 정식 Hosting 배포 확인 (2026-12-19 KST)
+
+- **정식앱 453**: [PR #2052](https://github.com/andrawing1212/soridraw-music/pull/2052) → main `4cee276b43384436604aac8d9134fbd9348c6b9e`(Studio 관리자 Gemini 진단 옵션: 독립 ON/OFF, 1회, 저장 안 함). Version [PR #2054](https://github.com/andrawing1212/soridraw-music/pull/2054) → main `40f1432b7d1a1bf31f812681ea009e4c32a38aa5`; Hosting-only 배포 [PR #2055](https://github.com/andrawing1212/soridraw-music/pull/2055) → main `0f1bddf74`. 직접 배포 Actions 성공.
+- **배포 후 확인**: `soridraw.com` · `soridraw.web.app` 공개 버전 453 확인, 관리자 화면 청크에 진단 옵션 포함 확인.
+- **Functions**: `generateGeminiContent` 리비전 `generategeminicontent-00033-huf` ([#2053](https://github.com/andrawing1212/soridraw-music/pull/2053) `b76b22798`, 운영 기준 배포 전용·main 미병합). main에서의 Functions 배포 금지 유지.
+- **롤백 대상**: Hosting APP452 `sites/soridraw/versions/df5bcaf5da496bc4`, Functions `generategeminicontent-00032-val` (모두 미실행).
+- **기록 위치**: [Issue #1603 댓글 7861177971](https://github.com/andrawing1212/soridraw-music/issues/1603#issuecomment-7861177971) · [7861500417](https://github.com/andrawing1212/soridraw-music/issues/1603#issuecomment-7861500417).
+
+---
+
 ## CURRENT — APP451 뮤직노트·최근곡 사본 IndexedDB 이전과 API 키 저장 표시 오류 수정 정식 Hosting 배포 확인 (2026-12-18 KST)
 
 - **정식앱 451**: [PR #2039](https://github.com/andrawing1212/soridraw-music/pull/2039) `8b2e199a2e1ef487e2df51f8ac992de4e55ba28a`(브라우저 저장소 포화 시 API 키 저장 성공을 실패로 표시하던 문제 수정, Claude APP PASS #7834843172) + [PR #2040](https://github.com/andrawing1212/soridraw-music/pull/2040) `c9ef448534047095f76834f33ac690f602100e77`(뮤직노트 목록·최근곡 사본 localStorage → IndexedDB 이전, 세션 70 독립 검토 승인 권고·차단 0).

@@ -33,7 +33,15 @@ import {
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { AppUserInfo, UserRole } from '../types';
-import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
+import {
+  EMPTY_PERSONAL_CLICHE_DRAFT,
+  addClicheTermsFromText,
+  describeClicheAddResult,
+  parsePersonalClicheTerms,
+  reconcileClicheSnapshot,
+  samePersonalCliche,
+  type PersonalClicheDraft,
+} from '../lib/personalClicheEdit';
 import SunoApiSettingsPanel from '../components/SunoApiSettingsPanel';
 import {
   type GeminiSelection,
@@ -210,58 +218,43 @@ const getRemainingCredits = (uid?: string | null) => {
  }
 };
 
-type PersonalClicheDraft = {
- hardBanTerms: string[];
- softBanTerms: string[];
-};
-
-const EMPTY_PERSONAL_CLICHE_DRAFT: PersonalClicheDraft = {
- hardBanTerms: [],
- softBanTerms: [],
-};
-
-// 기존 저장/생성 경로(normalizeClicheTermList)의 한계: 목록당 80개, 항목당 32자.
-const PERSONAL_CLICHE_TERM_LIMIT = 80;
-const PERSONAL_CLICHE_TERM_MAX_LENGTH = 32;
-const parsePersonalClicheTerms = (value: unknown) => normalizeClicheTermList(value, PERSONAL_CLICHE_TERM_LIMIT);
-const samePersonalClicheTerms = (a: string[], b: string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
-
-function PersonalClicheChipInput({ label, placeholder, terms, disabled, onChange }: {
+function PersonalClicheChipInput({ label, placeholder, terms, input, resetKey, disabled, onInputChange, onChange }: {
  label: string;
  placeholder: string;
  terms: string[];
+ input: string;
+ resetKey: number;
  disabled?: boolean;
+ onInputChange: (next: string) => void;
  onChange: (next: string[]) => void;
 }) {
- const [input, setInput] = useState('');
  const [notice, setNotice] = useState('');
- const addTerm = () => {
- const [value] = normalizeClicheTermList(input, 1);
- if (!value) { setInput(''); return; }
- if (terms.some((item) => item.toLowerCase() === value.toLowerCase())) {
- setInput('');
- setNotice('이미 추가된 단어입니다.');
- return;
- }
- if (terms.length >= PERSONAL_CLICHE_TERM_LIMIT) {
- setNotice(`저장 규격상 목록당 최대 ${PERSONAL_CLICHE_TERM_LIMIT}개까지 적용됩니다.`);
- return;
- }
- onChange([...terms, value]);
- setInput('');
- setNotice('');
+ useEffect(() => { setNotice(''); }, [resetKey]);
+ // 쉼표·줄바꿈 다중 입력 지원. 저장 전에는 화면 상태만 바꾸고 서버/저장소에는 쓰지 않는다.
+ const addFromText = (text: string) => {
+ const result = addClicheTermsFromText(text, terms);
+ if (result.added.length) onChange(result.next);
+ onInputChange('');
+ const rejected = describeClicheAddResult(result);
+ setNotice(rejected ? `${result.added.length ? `${result.added.length}개 추가됨. ` : ''}${rejected}` : '');
  };
+ const addTerm = () => { if (input.trim()) addFromText(input); else onInputChange(''); };
  return (
  <div className="my-page-chip-field">
  <span className="text-xs font-black text-zinc-200">{label}</span>
  <div className="my-page-chip-add">
  <input
  value={input}
- maxLength={PERSONAL_CLICHE_TERM_MAX_LENGTH}
  placeholder={placeholder}
  disabled={disabled}
  aria-label={`${label} 단어 입력`}
- onChange={(event) => { setInput(event.target.value); if (notice) setNotice(''); }}
+ onChange={(event) => { onInputChange(event.target.value); if (notice) setNotice(''); }}
+ onPaste={(event) => {
+ const text = event.clipboardData?.getData('text') || '';
+ if (!/[,\r\n]/.test(text)) return;
+ event.preventDefault();
+ addFromText(`${input},${text}`);
+ }}
  onKeyDown={(event) => {
  if (event.key !== 'Enter') return;
  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -343,6 +336,14 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  const [isSavingPersonalCliche, setIsSavingPersonalCliche] = useState(false);
  const [savedPersonalCliche, setSavedPersonalCliche] = useState<PersonalClicheDraft>(EMPTY_PERSONAL_CLICHE_DRAFT);
  const [personalClicheMessage, setPersonalClicheMessage] = useState<string | null>(null);
+ const [personalClicheInputs, setPersonalClicheInputs] = useState({ hard: '', soft: '' });
+ const [personalClicheResetKey, setPersonalClicheResetKey] = useState(0);
+ const [personalClicheRemoteConflict, setPersonalClicheRemoteConflict] = useState(false);
+ const personalClicheLastUidRef = React.useRef<string | null>(null);
+ const personalClicheSyncRef = React.useRef<{ saved: PersonalClicheDraft; draft: PersonalClicheDraft; hasPendingInput: boolean; remoteConflict: boolean }>({
+ saved: EMPTY_PERSONAL_CLICHE_DRAFT, draft: EMPTY_PERSONAL_CLICHE_DRAFT, hasPendingInput: false, remoteConflict: false,
+ });
+ const personalClicheConfirmOverwriteRef = React.useRef(false);
  const [geminiSelection, setGeminiSelection] = useState<GeminiSelection>(() => readGeminiSelection(auth.currentUser?.uid));
  const [geminiSelectionError, setGeminiSelectionError] = useState<string | null>(null);
  const {auto: autoModelFallback, models: fixedGeminiModels} = geminiSelection;
@@ -525,20 +526,36 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  }, [user?.uid, displayNickname]);
 
  useEffect(() => {
- if (!user) {
- setPersonalClicheDraft(EMPTY_PERSONAL_CLICHE_DRAFT);
- setSavedPersonalCliche(EMPTY_PERSONAL_CLICHE_DRAFT);
- setPersonalClicheMessage(null);
- return;
- }
+ personalClicheSyncRef.current = {
+ saved: savedPersonalCliche,
+ draft: personalClicheDraft,
+ hasPendingInput: Boolean(personalClicheInputs.hard.trim() || personalClicheInputs.soft.trim()),
+ remoteConflict: personalClicheRemoteConflict,
+ };
+ });
+
+ useEffect(() => {
  const guard = (profile as any)?.lyricClicheGuard || {};
- const loaded = {
+ const remote: PersonalClicheDraft = {
  hardBanTerms: parsePersonalClicheTerms(guard.hardBanTerms),
  softBanTerms: parsePersonalClicheTerms(guard.softBanTerms),
  };
- setSavedPersonalCliche(loaded);
- setPersonalClicheDraft(loaded);
+ const outcome = reconcileClicheSnapshot({ ...personalClicheSyncRef.current, uid: personalClicheLastUidRef.current }, user?.uid || null, remote);
+ personalClicheLastUidRef.current = outcome.uid;
+ setSavedPersonalCliche(outcome.saved);
+ if (outcome.draftReplaced) setPersonalClicheDraft(outcome.draft);
+ setPersonalClicheRemoteConflict(outcome.remoteConflict);
+ personalClicheConfirmOverwriteRef.current = false;
+ if (outcome.reset) {
+ // 계정이 바뀌면 이전 계정의 draft·입력창·메시지가 섞이지 않게 모두 초기화한다.
+ setPersonalClicheInputs({ hard: '', soft: '' });
+ setPersonalClicheResetKey((key) => key + 1);
+ setPersonalClicheMessage(null);
+ } else if (outcome.remoteConflict) {
+ setPersonalClicheMessage('다른 곳에서 개인 클리셰가 변경되었습니다. 지금 저장하면 그 변경을 덮어쓰며, 취소하면 최신 저장값으로 돌아갑니다.');
+ }
  }, [user?.uid, profile?.lyricClicheGuard]);
+
 
  const handleSaveNickname = useCallback(async () => {
  if (!user?.uid || isSavingNickname) return;
@@ -573,13 +590,20 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  const handleSavePersonalCliche = useCallback(async () => {
  if (!user?.uid || isSavingPersonalCliche) return;
+ const uid = user.uid;
+ // 다른 곳에서 먼저 바뀐 값이 있으면 한 번 더 확인(무단 덮어쓰기 방지). 추가 서버 조회는 하지 않는다.
+ if (personalClicheRemoteConflict && !personalClicheConfirmOverwriteRef.current) {
+ personalClicheConfirmOverwriteRef.current = true;
+ setPersonalClicheMessage('다른 곳에서 변경된 값이 있습니다. 저장하면 그 변경을 덮어씁니다. 계속하려면 저장을 한 번 더 누르세요.');
+ return;
+ }
  const hardBanTerms = parsePersonalClicheTerms(personalClicheDraft.hardBanTerms);
  const softBanTerms = parsePersonalClicheTerms(personalClicheDraft.softBanTerms);
 
  setIsSavingPersonalCliche(true);
  setPersonalClicheMessage(null);
  try {
- await updateDoc(doc(db, 'users', user.uid), {
+ await updateDoc(doc(db, 'users', uid), {
  lyricClicheGuard: {
  hardBanTerms,
  softBanTerms,
@@ -587,24 +611,37 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  },
  updatedAt: Date.now(),
  });
+ // 저장 중 계정이 바뀌었다면 새 계정 화면을 건드리지 않는다.
+ if (personalClicheLastUidRef.current === uid) {
  const saved = { hardBanTerms, softBanTerms };
  setSavedPersonalCliche(saved);
  setPersonalClicheDraft(saved);
+ setPersonalClicheRemoteConflict(false);
+ personalClicheConfirmOverwriteRef.current = false;
  setPersonalClicheMessage('개인 클리셰 설정이 저장되었습니다.');
+ }
  } catch (error) {
  console.error('personal cliche guard update failed:', error);
- setPersonalClicheMessage('개인 클리셰 설정 저장에 실패했습니다.');
+ // 실패 시 기존 저장값과 편집 중인 draft를 그대로 보존한다.
+ if (personalClicheLastUidRef.current === uid) {
+ setPersonalClicheMessage('개인 클리셰 설정 저장에 실패했습니다. 기존 저장값은 그대로이며 편집 내용은 유지됩니다. 잠시 후 다시 저장해 주세요.');
+ }
  } finally {
  setIsSavingPersonalCliche(false);
  }
- }, [isSavingPersonalCliche, personalClicheDraft.hardBanTerms, personalClicheDraft.softBanTerms, user?.uid]);
+ }, [isSavingPersonalCliche, personalClicheDraft.hardBanTerms, personalClicheDraft.softBanTerms, personalClicheRemoteConflict, user?.uid]);
 
- const personalClicheDirty = !samePersonalClicheTerms(personalClicheDraft.hardBanTerms, savedPersonalCliche.hardBanTerms)
- || !samePersonalClicheTerms(personalClicheDraft.softBanTerms, savedPersonalCliche.softBanTerms);
+ const personalClicheHasPendingInput = Boolean(personalClicheInputs.hard.trim() || personalClicheInputs.soft.trim());
+ const personalClicheDirty = !samePersonalCliche(personalClicheDraft, savedPersonalCliche);
 
  const handleCancelPersonalCliche = useCallback(() => {
  if (isSavingPersonalCliche) return;
+ // 마지막 저장 상태로 draft와 양쪽 미추가 입력창 텍스트를 모두 되돌린다.
  setPersonalClicheDraft(savedPersonalCliche);
+ setPersonalClicheInputs({ hard: '', soft: '' });
+ setPersonalClicheResetKey((key) => key + 1);
+ setPersonalClicheRemoteConflict(false);
+ personalClicheConfirmOverwriteRef.current = false;
  setPersonalClicheMessage(null);
  }, [isSavingPersonalCliche, savedPersonalCliche]);
 
@@ -1004,7 +1041,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <div>
  <h2 className="text-lg font-black text-white">개인 클리셰 관리</h2>
  <p className="mt-1 text-sm leading-relaxed text-white/58">
- 나만 피하고 싶은 단어를 입력하고 Enter 또는 + 버튼으로 추가합니다. 관리자 전체 설정 위에 추가 적용됩니다.
+ 나만 피하고 싶은 단어를 입력하고 Enter 또는 + 버튼으로 추가하며, 쉼표(,)나 줄바꿈으로 여러 개를 한 번에 붙여넣을 수 있습니다. 관리자 전체 설정 위에 추가 적용됩니다.
  </p>
  </div>
  </div>
@@ -1014,6 +1051,9 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  label="HardBan · 나만 강하게 피하기"
  placeholder="단어 입력 (예: 너라는 우주)"
  terms={personalClicheDraft.hardBanTerms}
+ input={personalClicheInputs.hard}
+ resetKey={personalClicheResetKey}
+ onInputChange={(next) => setPersonalClicheInputs((prev) => ({ ...prev, hard: next }))}
  disabled={isSavingPersonalCliche}
  onChange={(next) => setPersonalClicheDraft((prev) => ({ ...prev, hardBanTerms: next }))}
  />
@@ -1021,6 +1061,9 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  label="SoftBan · 나만 조건부 회피"
  placeholder="단어 입력 (예: 비)"
  terms={personalClicheDraft.softBanTerms}
+ input={personalClicheInputs.soft}
+ resetKey={personalClicheResetKey}
+ onInputChange={(next) => setPersonalClicheInputs((prev) => ({ ...prev, soft: next }))}
  disabled={isSavingPersonalCliche}
  onChange={(next) => setPersonalClicheDraft((prev) => ({ ...prev, softBanTerms: next }))}
  />
@@ -1042,7 +1085,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <button
  type="button"
  onClick={handleCancelPersonalCliche}
- disabled={isSavingPersonalCliche || !personalClicheDirty}
+ disabled={isSavingPersonalCliche || !(personalClicheDirty || personalClicheHasPendingInput)}
  className="rounded-xl bg-[#424245] px-5 py-3 text-sm font-black text-[#f7f7f8] hover:brightness-110 disabled:opacity-50"
  >
  취소

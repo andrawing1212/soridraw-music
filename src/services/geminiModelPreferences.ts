@@ -1,5 +1,6 @@
 import { auth, db } from "../firebase";
 import { doc, updateDoc } from "../lib/firestoreMeasured";
+import { filterGeminiGeneralModels, GEMINI_MANUAL_MODEL_MAX, isGeminiGeneralModelAvailable } from "./geminiModelAvailability";
 
 const GEMINI_AUTO_MODEL_FALLBACK_STORAGE_BASE = "soridraw.geminiAutoModelFallback.v1";
 const GEMINI_FIXED_MODEL_STORAGE_BASE = "soridraw.geminiFixedModel.v1";
@@ -265,7 +266,17 @@ export function readGeminiSelection(uid?: string | null): GeminiSelection {
   if (!key || typeof window === 'undefined') return defaults();
   const state = stateFor(key);
   const value = state.pending?.target || state.confirmed;
-  return {auto: value.auto, models: [...value.models]};
+  // 정지된 모델은 표시·전송 모두에서 제외한다(저장값은 읽기만으로 바꾸지 않는다). 모두 제외되면 기본 모델.
+  const models = filterGeminiGeneralModels(value.models);
+  return {auto: value.auto, models: models.length ? models : [DEFAULT_GEMINI_FIXED_MODEL]};
+}
+// 관리자 시험·진단 전용: 정지 모델 필터를 거치지 않은 저장 선택. 일반 경로에서 호출 금지
+// (geminiProxyClient가 geminiAdminTrial.resolveAdminTrialModels 조건을 통과한 경우에만 사용).
+export function readGeminiRawFixedModels(uid?: string | null): GeminiFixedModel[] {
+  const key = resolveGeminiPreferenceUid(uid);
+  if (!key || typeof window === 'undefined') return [DEFAULT_GEMINI_FIXED_MODEL];
+  const state = stateFor(key);
+  return [...(state.pending?.target || state.confirmed).models];
 }
 export function readGeminiAutoModelFallback(uid?: string | null): boolean {
   return readGeminiSelection(uid).auto;
@@ -278,9 +289,9 @@ export function readGeminiFixedModel(uid?: string | null): GeminiFixedModel {
 }
 export function readGeminiSelectionError(uid: string): string | null { return stateFor(uid).error; }
 export function toggleGeminiSelectionModel(value: GeminiSelection, model: unknown): GeminiSelection {
-  if (value.auto || !isGeminiFixedModel(model)) return value;
+  if (value.auto || !isGeminiFixedModel(model) || !isGeminiGeneralModelAvailable(model)) return value;
   const selected = value.models.includes(model);
-  if ((selected && value.models.length === 1) || (!selected && value.models.length >= 4)) return value;
+  if ((selected && value.models.length === 1) || (!selected && value.models.length >= GEMINI_MANUAL_MODEL_MAX)) return value;
   return {auto: false, models: selected ? value.models.filter(m => m !== model) : [...value.models, model]};
 }
 export function stageGeminiSelection(uid: string, value: GeminiSelection): void {

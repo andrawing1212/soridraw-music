@@ -1,7 +1,8 @@
-import { captureGeminiDiagBody, takeGeminiTrial } from './geminiAdminTrial';
+import { captureGeminiDiagBody, resolveAdminTrialModels, takeGeminiTrial } from './geminiAdminTrial';
 import type { GoogleGenAI } from '@google/genai';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
-import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels } from './geminiModelPreferences';
+import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels, readGeminiRawFixedModels } from './geminiModelPreferences';
+import { filterGeminiGeneralModels } from './geminiModelAvailability';
 import { recordGeminiAuditModelSkips } from './geminiAuditLog';
 
 const CLOUD_FUNCTIONS_BASE_URL = 'https://us-central1-soridraw-app-866a5.cloudfunctions.net';
@@ -32,9 +33,8 @@ const SORIDRAW_888_SPLIT_LANGUAGE_MIX_ROUTE = true;
 const INITIAL_SONG_MODEL_CHAIN = [
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-  'gemini-3.8-flash',
   'gemini-3.6-flash',
-] as const; // Hydrogen is manual-only; never add it to the automatic chain.
+] as const; // 3.8·Hydrogen은 일반 생성에서 정지(geminiModelAvailability.ts). 재활성화 시 정책 상수와 함께 복원.
 const LANGUAGE_MIX_MODEL_CHAIN = [
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -271,13 +271,15 @@ function normalizeModelRequest(params: any): any {
   return next;
 }
 
+
+
 function normalizeRequestedModelChain(meta: any, requestParams: any): string[] {
   const requested = Array.isArray(meta?.modelChain)
     ? meta.modelChain.map((item: unknown) => String(item || '').trim()).filter(Boolean).slice(0, 5)
     : [];
   const primaryModel = String(requestParams?.model || '').trim();
   const normalized = [primaryModel, ...requested]
-    .filter((model, index, all) => Boolean(model) && model !== 'gemini-4-hydrogen' && all.indexOf(model) === index)
+    .filter((model, index, all) => Boolean(model) && filterGeminiGeneralModels([model]).length > 0 && all.indexOf(model) === index)
     .slice(0, 5);
   return normalized;
 }
@@ -451,11 +453,16 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   const idToken = await user.getIdToken();
   const appCheckToken = await getFirebaseAppCheckToken();
   // Use only the ordered selection in manual mode across every outbound path.
-  const manualModels = readGeminiAutoModelFallback(user.uid) ? null : readGeminiFixedModels(user.uid);
+  const autoMode = readGeminiAutoModelFallback(user.uid);
+  // 관리자 시험 토큰/진단 캡처가 유효한 단일 시험 요청만 정지 모델 선택을 그대로 유지한다. 그 외는 항상 필터된 목록.
+  const adminTrialModels = autoMode ? null : resolveAdminTrialModels(
+    user.uid, String(params?.__soridrawMeta?.context || 'Gemini 호출').trim(), readGeminiRawFixedModels(user.uid));
+  const manualModels = autoMode ? null : ((adminTrialModels ? [...adminTrialModels] : null) || readGeminiFixedModels(user.uid));
   // A stale caller can retain a manual selection while auto mode changes.
   // Never let that stale primary spend a Hydrogen request in automatic mode.
-  if (!manualModels && String(params?.model || '').trim() === 'gemini-4-hydrogen') {
-    throw new Error('Gemini 4 Hydrogen은 수동 선택에서만 사용할 수 있습니다.');
+  // 정지 모델(4 Hydrogen·3.8)을 요청한 오래된 호출자는 기본 모델로 대체한다(전송 경계 최종 가드).
+  if (!manualModels && params && typeof params === 'object' && filterGeminiGeneralModels([String(params.model || "").trim() || "gemini-3.5-flash-lite"]).length === 0) {
+    params = { ...params, model: INITIAL_SONG_MODEL_CHAIN[0] };
   }
   const requestParams = normalizeModelRequest(
     manualModels ? { ...params, model: manualModels[0] } : params,

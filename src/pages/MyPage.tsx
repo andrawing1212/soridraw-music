@@ -42,6 +42,8 @@ import {
   GEMINI_SELECTION_EVENT,
 } from '../services/geminiModelPreferences';
 
+import { GEMINI_MANUAL_MODEL_MAX, isGeminiGeneralModelAvailable } from '../services/geminiModelAvailability';
+
 const GEMINI_MANUAL_MODEL_OPTIONS = [
   { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', ready: true },
   { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', ready: true },
@@ -689,23 +691,35 @@ export default function MyPage({ onLogout }: MyPageProps) {
  </div>
  {!autoModelFallback && (
  <div className="mt-5">
- <p className="mb-3 min-h-5 text-sm font-bold leading-5 text-zinc-100">Gemini 모델 선택{fixedGeminiModels.length > 0 && (
- <span> : {fixedGeminiModels.map(model => GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model).join(' → ')}</span>
- )}</p>
- <p className="mb-2 text-xs text-white/50">최대 4개까지 순서대로 선택할 수 있습니다.</p>
+ <p className="mb-1 min-h-5 text-sm font-bold leading-5 text-zinc-100">Gemini 모델 선택</p>
+ <p className="mb-2 text-xs text-white/50">최대 {GEMINI_MANUAL_MODEL_MAX}개까지 순서대로 선택할 수 있습니다.</p>
+ <div className="mb-3 rounded-xl border border-white/10 bg-white/[0.04] p-3" aria-label="API 생성 적용 순서">
+ <p className="text-sm font-black text-zinc-100">API 생성 적용 순서</p>
+ <ol className="mt-2 space-y-1.5">
+ {fixedGeminiModels.map((model, index) => (
+ <li key={model} className="flex items-start gap-2 text-sm font-bold leading-5 text-zinc-200">
+ <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-black text-zinc-950">{index + 1}</span>
+ <span className="min-w-0 break-words">{GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model}</span>
+ </li>
+ ))}
+ </ol>
+ <p className="mt-2 text-xs leading-relaxed text-white/50">1번 모델을 먼저 사용하고, 한도 초과 또는 사용 불가로 실패하면 다음 번호 모델로 전환됩니다.</p>
+ </div>
  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
  {GEMINI_MANUAL_MODEL_OPTIONS.map((option) => {
  const selected = option.ready && isGeminiFixedModel(option.id) && fixedGeminiModels.includes(option.id);
- const selectionBlocked = !option.ready || (selected ? fixedGeminiModels.length === 1 : fixedGeminiModels.length >= 4);
+ const unavailable = !option.ready || !isGeminiGeneralModelAvailable(option.id);
+ const selectionBlocked = unavailable || (selected ? fixedGeminiModels.length === 1 : fixedGeminiModels.length >= GEMINI_MANUAL_MODEL_MAX);
  return (
  <button key={option.id} type="button" role="switch"
- aria-checked={selected} aria-label={option.name}
+ aria-checked={selected} aria-label={unavailable ? `${option.name} 적용 불가` : option.name}
  aria-disabled={selectionBlocked}
  disabled={selectionBlocked}
  onClick={() => handleSelectFixedGeminiModel(option.id)}
  className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed disabled:opacity-40"
  >
- <span>{option.name}</span>
+ <span className="min-w-0 flex-1">{option.name}</span>
+ {unavailable && <span className="shrink-0 text-xs font-bold text-white/60">적용 불가</span>}
  <span aria-hidden="true" className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${selected ? 'bg-zinc-100' : 'bg-white/[0.10]'}`}>
  <span className={`h-6 w-6 rounded-full shadow-sm transition-transform ${selected ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`} />
  </span>

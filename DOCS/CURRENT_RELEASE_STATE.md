@@ -1,3 +1,15 @@
+## CURRENT — APP456 Hydrogen·3.8 일반 선택 비활성화·저장공간 가득 참 모델 선택 보호·가사 언어/번호 표시 정식 Hosting 배포 확인 (2026-12-19 KST)
+
+- **정식앱 456**: [PR #2035](https://github.com/andrawing1212/soridraw-music/pull/2035) → main `371ea893f`(저장공간 가득 참 시 모델 선택 유실 방지), [PR #2043](https://github.com/andrawing1212/soridraw-music/pull/2043) → main `115ceab7d`(가사 언어/번호 표시), [PR #2066](https://github.com/andrawing1212/soridraw-music/pull/2066) → main `08568d7f9`(Hydrogen·3.8 일반 선택/자동 전환 비활성화, '적용 불가' 표시와 'API 생성 적용 순서' 카드, 관리자 진단 보존). Version [PR #2067](https://github.com/andrawing1212/soridraw-music/pull/2067) → main `f96a27021`; Hosting-only 배포 [PR #2068](https://github.com/andrawing1212/soridraw-music/pull/2068) → main `aa458ead5`. 직접 배포 Actions 성공.
+- **배포 후 확인**: `soridraw.com` · `soridraw.web.app` 공개 버전 456 확인, MyPage 청크에서 '적용 불가'·'API 생성 적용 순서' 문자열 확인.
+- **보호 범위 한계**: Hydrogen·3.8 차단은 클라이언트 전송 경계에서만 적용. 서버는 여전히 허용하므로 구버전 앱/직접 호출은 막지 못함. 서버 강제 차단은 별도 승인 후보.
+- **미검증(NOT_RUN)**: 실제 화면 렌더링(PC·모바일). 정적 번들 확인을 실사용 PASS로 바꾸지 않음.
+- **Functions**: 변경 없음. `generategeminicontent-00033-huf` 유지, main에서의 Functions 배포 금지 유지.
+- **롤백 대상**: Hosting APP455 (미실행), Functions 해당 없음.
+- **기록 위치**: [Issue #1603](https://github.com/andrawing1212/soridraw-music/issues/1603) 최신 댓글.
+
+---
+
 ## CURRENT — APP455 관리자 Gemini 진단 fullMinimal V2 추출·확인 미리보기 정식 Hosting 배포 확인 (2026-12-19 KST)
 
 - **정식앱 455**: [PR #2061](https://github.com/andrawing1212/soridraw-music/pull/2061) → main `ed1c0cada`(관리자 진단 `fullMinimal` 미적용 원인 수정: V2 형식 미지원 → V2 추출·확인 미리보기·적용 여부 행 추가, 독립 검토 세션 89 승인 권고). Version [PR #2062](https://github.com/andrawing1212/soridraw-music/pull/2062) → main `142f855e3`; Hosting-only 배포 [PR #2063](https://github.com/andrawing1212/soridraw-music/pull/2063) → main `fd3ecec88`. 직접 배포 Actions 성공.

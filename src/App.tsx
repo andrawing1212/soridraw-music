@@ -22939,6 +22939,16 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                     {(() => {
                       const displayLyricLanguages = getDisplayLyricLanguages(result);
                       const missingLyricLanguages = getMissingLyricLanguages(result);
+                      const lyricSourceLabel = () => {
+                        const primary = displayLyricLanguages[0];
+                        if (primary) {
+                          const { entry, index } = readLocalLyricView(result, primary);
+                          if (index >= 0 && entry.text.trim()) {
+                            return `${lyricLanguageLabels[entry.lang]?.ko || entry.lang} ${index + 1}번 가사`;
+                          }
+                        }
+                        return '왼쪽 기본 가사의 제목과 가사';
+                      };
 
                       const generationIsForCurrentSong = lyricGenerationSongKey !== null && lyricGenerationSongKey === buildRecentSongSyncKey(result);
                       const addingFirstLanguage = generationIsForCurrentSong && isAddingLyricsLanguage && !replacingLyricsLanguage;
@@ -22965,7 +22975,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                           {addingFirstLanguage && addingLyricsLanguageTarget ? renderLyricsGenerationProgress(addingLyricsLanguageTarget) : <LyricLanguageAddCard
                             key={buildRecentSongSyncKey(result)}
                             options={missingLyricLanguages.map(lang=>({value:lang,label:lyricLanguageLabels[lang]?.ko||lang}))}
-                            sourceLabel="왼쪽 기본 가사의 제목과 가사"
+                            sourceLabel={lyricSourceLabel()}
                             disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
                             onGenerate={lang=>void handleAddLyricsLanguage(lang)}
                           />}
@@ -22997,7 +23007,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                             <LyricLanguageAddCard replacing
                               key={buildRecentSongSyncKey(result)+':'+lang}
                               options={(['ko','en','ja','zh','es','fr','de','ru','th'] as LanguageCode[]).map(target=>({value:target,label:lyricLanguageLabels[target].ko+(target===visibleLang?' (현재)':''),disabled:studioLyricLanguageChoiceBlocked(result,lang,target)}))}
-                              sourceLabel="왼쪽 기본 가사의 제목과 가사"
+                              sourceLabel={lyricSourceLabel()}
                               disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)}
                               onGenerate={target=>void handleAddLyricsLanguage(target,lang,true)}
                             />

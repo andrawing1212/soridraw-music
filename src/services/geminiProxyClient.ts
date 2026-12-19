@@ -505,7 +505,7 @@ async function generateContentViaFirebase(params: any): Promise<any> {
     requestParams.model = modelChain[0];
     if (modelChain[0] === 'gemini-4-hydrogen') Object.assign(requestParams, normalizeModelRequest(requestParams));
   }
-  // 3.5 Lite가 최종 첫 모델일 때만 초기 생성·소형 보정 요청에 thinkingLevel LOW 지정(관리자 시험 경로 제외).
+  // 3.5 Lite·3.6이 최종 첫 모델일 때만 초기 생성·소형 보정 요청에 thinkingLevel LOW 지정(관리자 시험 경로 제외).
   const lowThinkingRequest = applyLite35ThinkingLow(
     requestParams,
     modelChain[0] || String(requestParams?.model || ''),

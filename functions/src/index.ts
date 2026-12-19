@@ -2500,6 +2500,24 @@ const generateGeminiContentHandler = async (req: any, res: any) => {
       return;
     }
 
+    const adminSongTrial = req.body?.adminSongTrial === true;
+    if (adminSongTrial) {
+      if (req.body?.latencyPolicy !== "bounded-v1" ||
+          !(context === "generateSong" || context.startsWith("generateSong v2")) ||
+          !["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"].includes(model) ||
+          modelChain.length !== 1 || modelChain[0] !== model) {
+        res.status(400).json({ ok: false, code: "INVALID_GEMINI_TRIAL" });
+        return;
+      }
+      try {
+        await requireAdminCaller({ auth: { uid }, data: {} }, "appSettings");
+      } catch {
+        res.status(403).json({ ok: false, code: "GEMINI_TRIAL_ADMIN_ONLY" });
+        return;
+      }
+      res.setHeader("X-Soridraw-Trial-Ms", "150000");
+    }
+
     let guardAcquired = false;
     let apiKey = "";
     const attempts: GeminiServerAttemptRecord[] = [];

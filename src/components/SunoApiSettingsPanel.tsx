@@ -33,6 +33,8 @@ type SunoApiSettingsPanelProps = {
  className?: string;
  showHeader?: boolean;
  googleGeminiApiKeyVersion?: number | null;
+ // 라이브러리(menuVisibility.library) 비활성 시 false: Music API 카드·크레딧 조회를 숨긴다(저장된 키는 보존).
+ showMusicApi?: boolean;
 };
 
 type ApiModalType = 'google' | 'music' | null;
@@ -276,7 +278,7 @@ function ApiKeyModal({
  );
 }
 
-export default function SunoApiSettingsPanel({ className = '', showHeader = true, googleGeminiApiKeyVersion = null }: SunoApiSettingsPanelProps) {
+export default function SunoApiSettingsPanel({ className = '', showHeader = true, googleGeminiApiKeyVersion = null, showMusicApi = true }: SunoApiSettingsPanelProps) {
  const [user, setUser] = useState<User | null>(auth.currentUser);
  const [musicApiKey, setMusicApiKey] = useState('');
  const [googleApiKey, setGoogleApiKey] = useState('');
@@ -612,7 +614,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  };
 
  const refreshSunoRemainingCredits = async () => {
- if (!user || !isMusicRegistered) return;
+ if (!showMusicApi || !user || !isMusicRegistered) return;
  setIsCreditRefreshing(true);
  setMessage('');
 
@@ -698,7 +700,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  <CacheDiagnosticBadge domain="googleGeminiApiKey" readLabel="조회" className="mb-3 ml-1" />
 
  <div className="rounded-[22px] bg-gradient-to-r from-[#ff5f9f]/12 to-[#ffb400]/8 p-4 text-sm leading-relaxed text-white/64">
- <b className="text-[#ff8fb4]">Google Gemini API</b>는 가사/프롬프트 생성에 사용되고, <b className="text-[#c9a6ff]">Music API</b>는 음원 생성 및 크레딧 확인에 사용됩니다. SORIDRAW 플랜은 API 비용이 아니라 편의 기능과 고급 기능을 여는 구조입니다.
+ <b className="text-[#ff8fb4]">Google Gemini API</b>는 가사/프롬프트 생성에 사용{showMusicApi ? <>되고, <b className="text-[#c9a6ff]">Music API</b>는 음원 생성 및 크레딧 확인에 사용됩니다.</> : '됩니다.'} SORIDRAW 플랜은 API 비용이 아니라 편의 기능과 고급 기능을 여는 구조입니다.
  </div>
 
  <div className="mt-4 grid gap-4">
@@ -723,6 +725,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  </div>
  </div>
 
+ {showMusicApi && (
  <div className="rounded-[24px] bg-gradient-to-br from-[#b990ff]/15 to-[#4fc3ff]/7 p-4 shadow-lg shadow-[#b990ff]/8">
  <div className="flex items-start justify-between gap-3">
  <div className="min-w-0 flex-1">
@@ -761,6 +764,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  </button>
  </div>
  </div>
+ )}
  </div>
 
  <div className="mt-4 rounded-[22px] bg-white/[0.045] p-4 text-sm text-white/58">
@@ -768,9 +772,10 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  <AlertTriangle className="w-4 h-4" /> 사용 안내
  </div>
  <ul className="list-disc list-inside space-y-1">
- <li>Google Gemini API 비용은 사용자의 Google 계정 기준으로 처리됩니다.</li>
- <li>Music API 생성 비용은 입력한 개인 Music API Key의 크레딧에서 차감됩니다.</li>
- <li>음원 파일은 앱 서버에 저장되지 않습니다.</li>
+ <li>Gemini API 비용은 사용자의 Google 계정 기준으로 처리됩니다.</li>
+ <li>개별 API 사용량은 AI 스튜디오에서 확인하세요.</li>
+ {showMusicApi && <li>Music API 생성 비용은 입력한 개인 Music API Key의 크레딧에서 차감됩니다.</li>}
+ {showMusicApi && <li>음원 파일은 앱 서버에 저장되지 않습니다.</li>}
  </ul>
  </div>
 
@@ -798,7 +803,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  />
  )}
 
- {activeModal === 'music' && (
+ {showMusicApi && activeModal === 'music' && (
  <ApiKeyModal
  type="music"
  title="Music API Key"

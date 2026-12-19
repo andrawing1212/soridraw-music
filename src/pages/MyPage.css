@@ -10,10 +10,12 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
   display: none !important;
 }
 
-/* Shared API panel keeps its own colors outside MyPage. */
+/* Shared API panel keeps its own colors outside MyPage; inside MyPage it follows the Studio black/gray surface tokens. */
 #music-api-credit-section .my-page-api {
   background: #29292a;
   box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .my-page-api [class*="bg-gradient-"] {
@@ -21,37 +23,86 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
   box-shadow: none;
 }
 
+.my-page-api [class*="shadow-lg"],
+.my-page-api [class*="shadow-2xl"] {
+  box-shadow: none;
+}
+
+.my-page-api .backdrop-blur-sm,
+.my-page-api .backdrop-blur-xl {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .my-page-api [class*="text-[#ff8fb4]"],
 .my-page-api [class*="text-[#c9a6ff]"] {
-  color: #ffd36a;
+  color: #f7f7f8;
 }
 
 .my-page-api [class*="bg-[#ff5f9f]"],
 .my-page-api [class*="bg-[#b990ff]"] {
-  background-color: #ffd36a12;
+  background-color: #323235;
+}
+
+.my-page-api [class*="hover:bg-[#ff5f9f]"]:hover,
+.my-page-api [class*="hover:bg-[#b990ff]"]:hover {
+  background-color: #424245;
+}
+
+.my-page-api [class*="focus:ring-[#ff5f9f]"]:focus,
+.my-page-api [class*="focus:ring-[#b990ff]"]:focus {
+  --tw-ring-color: rgba(255, 255, 255, 0.2);
+}
+
+.my-page-api [class*="text-[#F2D1CF]"],
+.my-page-api [class*="text-[#E6DDF0]"] {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.my-page-api [class*="bg-white/[0.045]"] {
+  background-color: #242426;
+}
+
+.my-page-api [class*="bg-black/20"] {
+  background-color: #1a1a1c;
+}
+
+.my-page-api [class*="bg-emerald-500/10"] {
+  background-color: #323235;
+  color: #f7f7f8;
+}
+
+.my-page-api [class*="bg-rose-500/10"] {
+  background-color: #242426;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.my-page-api [class*="text-rose-300"],
+.my-page-api [class*="text-emerald-300"] {
+  color: inherit;
 }
 
 /* 왼쪽 메뉴 'API 설정' 진입 시에만 1회 위치 안내 (a/b 클래스 교대로 반복 클릭에도 재생) */
 @keyframes my-page-api-focus-a {
-  0% { box-shadow: 0 0 0 0 rgba(255, 211, 106, 0); transform: translateX(0); }
-  20% { box-shadow: 0 0 0 2px rgba(255, 211, 106, 0.28), 0 0 22px rgba(255, 211, 106, 0.16); transform: translateX(-3px); }
+  0% { box-shadow: 0 0 0 0 rgba(247, 247, 248, 0); transform: translateX(0); }
+  20% { box-shadow: 0 0 0 2px rgba(247, 247, 248, 0.28); transform: translateX(-3px); }
   40% { transform: translateX(3px); }
   60% { transform: translateX(-2px); }
   80% { transform: translateX(1px); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 211, 106, 0); transform: translateX(0); }
+  100% { box-shadow: 0 0 0 0 rgba(247, 247, 248, 0); transform: translateX(0); }
 }
 @keyframes my-page-api-focus-b {
-  0% { box-shadow: 0 0 0 0 rgba(255, 211, 106, 0); transform: translateX(0); }
-  20% { box-shadow: 0 0 0 2px rgba(255, 211, 106, 0.28), 0 0 22px rgba(255, 211, 106, 0.16); transform: translateX(-3px); }
+  0% { box-shadow: 0 0 0 0 rgba(247, 247, 248, 0); transform: translateX(0); }
+  20% { box-shadow: 0 0 0 2px rgba(247, 247, 248, 0.28); transform: translateX(-3px); }
   40% { transform: translateX(3px); }
   60% { transform: translateX(-2px); }
   80% { transform: translateX(1px); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 211, 106, 0); transform: translateX(0); }
+  100% { box-shadow: 0 0 0 0 rgba(247, 247, 248, 0); transform: translateX(0); }
 }
 .my-page-api-focus-a { animation: my-page-api-focus-a 0.9s ease-out 1; border-radius: 1.5rem; }
 .my-page-api-focus-b { animation: my-page-api-focus-b 0.9s ease-out 1; border-radius: 1.5rem; }
 
 @media (prefers-reduced-motion: reduce) {
-  @keyframes my-page-api-focus-a { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 211, 106, 0); } 30% { box-shadow: 0 0 0 1px rgba(255, 211, 106, 0.2); } }
-  @keyframes my-page-api-focus-b { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 211, 106, 0); } 30% { box-shadow: 0 0 0 1px rgba(255, 211, 106, 0.2); } }
+  @keyframes my-page-api-focus-a { 0%, 100% { box-shadow: 0 0 0 0 rgba(247, 247, 248, 0); } 30% { box-shadow: 0 0 0 1px rgba(247, 247, 248, 0.2); } }
+  @keyframes my-page-api-focus-b { 0%, 100% { box-shadow: 0 0 0 0 rgba(247, 247, 248, 0); } 30% { box-shadow: 0 0 0 1px rgba(247, 247, 248, 0.2); } }
 }

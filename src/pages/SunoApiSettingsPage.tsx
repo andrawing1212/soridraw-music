@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Home, Key } from 'lucide-react';
 import SunoApiSettingsPanel from '../components/SunoApiSettingsPanel';
 
-export default function SunoApiSettingsPage() {
+export default function SunoApiSettingsPage({ showMusicApi = true }: { showMusicApi?: boolean }) {
   const navigate = useNavigate();
 
   return (
@@ -40,7 +40,7 @@ export default function SunoApiSettingsPage() {
           </div>
         </motion.div>
 
-        <SunoApiSettingsPanel showHeader={false} />
+        <SunoApiSettingsPanel showHeader={false} showMusicApi={showMusicApi} />
       </div>
     </div>
   );

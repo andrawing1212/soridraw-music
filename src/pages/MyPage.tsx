@@ -551,7 +551,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <UserCircle2 className="mx-auto mb-4 h-10 w-10 text-zinc-200" />
  <h1 className="text-2xl font-black">로그인이 필요합니다</h1>
  <p className="mt-2 text-sm text-white/56">마이페이지는 로그인 후 사용할 수 있습니다.</p>
- <button onClick={() => navigate('/')} className="mt-6 rounded-2xl bg-[#323235] px-5 py-3 text-sm font-black text-zinc-200 hover:bg-[#323235] transition-all">
+ <button onClick={() => navigate('/')} className="mt-6 rounded-2xl bg-[#323235] px-5 py-3 text-sm font-black text-zinc-200 hover:bg-[#424245] transition-all">
  홈으로 돌아가기
  </button>
  </div>

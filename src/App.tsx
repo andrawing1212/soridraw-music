@@ -23306,7 +23306,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         <Route path="/suno-api-settings" element={
           canAccessNavigationMenu('myPage') ? (
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}>
-              <SunoApiSettingsPageLazy />
+              <SunoApiSettingsPageLazy showMusicApi={menuVisibility.library} />
             </Suspense>
           ) : (
             <FeatureUnavailablePage label="마이페이지" fallbackPath={navigationFallbackPath} />

@@ -276,7 +276,9 @@ replaceOnce(
           continue;
         }
         const attemptStartedAt = Date.now();
-        const attemptTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel, runtimeServerModelChain.length === 1);
+        const attemptTimeoutMs = adminSongTrial
+          ? getGeminiAdminTrialAttemptTimeoutMs(requestStartedAt)
+          : getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel, runtimeServerModelChain.length === 1);
         try {
           let response;
           try {

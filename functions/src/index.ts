@@ -788,6 +788,17 @@ const GEMINI_MAX_REQUESTS_PER_MINUTE = 12;
 const GEMINI_MAX_ACTIVE_REQUESTS = 2;
 const GEMINI_MAX_REQUESTS_PER_SESSION = 5;
 const GEMINI_GUARD_STALE_MS = 3 * 60 * 1000;
+// 관리자 1회 시도(운영 00030 기준선 이식): 함수 timeoutSeconds(180)는 바꾸지 않는다.
+// 시도 대기는 최대 150초이며, 앞단(인증·App Check·관리자 확인·가드/키 트랜잭션)에 쓴 시간을 뺀 뒤
+// 응답 전송·가드 해제용 여유 20초를 남기도록 줄인다.
+const GEMINI_FUNCTION_TIMEOUT_MS = 180_000;
+const GEMINI_ADMIN_TRIAL_ATTEMPT_MS = 150_000;
+const GEMINI_ADMIN_TRIAL_RESERVE_MS = 20_000;
+const getGeminiAdminTrialAttemptTimeoutMs = (requestStartedAt: number): number => {
+  const elapsedMs = Math.max(0, Date.now() - requestStartedAt);
+  const remainingMs = GEMINI_FUNCTION_TIMEOUT_MS - GEMINI_ADMIN_TRIAL_RESERVE_MS - elapsedMs;
+  return Math.max(1_000, Math.min(GEMINI_ADMIN_TRIAL_ATTEMPT_MS, remainingMs));
+};
 const GEMINI_SESSION_WINDOW_MS = 10 * 60 * 1000;
 
 const acquireGeminiRequestGuard = async (uid: string, sessionId: string): Promise<string> => {
@@ -2099,6 +2110,7 @@ export const generateGeminiContent = onRequest(
     maxInstances: 30,
   },
   async (req, res) => {
+    const requestStartedAt = Date.now();
     if (handleCors(req, res)) return;
     if (req.method !== "POST") {
       res.status(405).json({ error: "Method Not Allowed", ok: false });
@@ -2141,6 +2153,25 @@ export const generateGeminiContent = onRequest(
     if (!sessionId || sessionId.length > 160 || !/^[A-Za-z0-9._:-]+$/.test(sessionId)) {
       res.status(400).json({ error: "Invalid Gemini session ID", code: "INVALID_SESSION_ID", ok: false });
       return;
+    }
+
+    const adminSongTrial = req.body?.adminSongTrial === true;
+    if (adminSongTrial) {
+      if (req.body?.latencyPolicy !== "bounded-v1" ||
+          !(context === "generateSong" || context.startsWith("generateSong v2")) ||
+          !["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"].includes(model) ||
+          modelChain.length !== 1 || modelChain[0] !== model) {
+        res.status(400).json({ ok: false, code: "INVALID_GEMINI_TRIAL" });
+        return;
+      }
+      try {
+        await requireAdminCaller({ auth: { uid }, data: {} }, "appSettings");
+      } catch {
+        res.status(403).json({ ok: false, code: "GEMINI_TRIAL_ADMIN_ONLY" });
+        return;
+      }
+      // 관리자 확인까지 쓴 앞단 시간을 반영한 시점 기준 시도 대기 상한(최대 150초)을 진단용으로 남긴다.
+      res.setHeader("X-Soridraw-Trial-Ms", String(getGeminiAdminTrialAttemptTimeoutMs(requestStartedAt)));
     }
 
     let guardAcquired = false;

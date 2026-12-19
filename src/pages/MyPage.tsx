@@ -257,6 +257,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
    else next.delete('tab');
    navigate({ search: next.toString(), hash: location.hash }, { state: location.state, preventScrollReset: true });
  };
+ const [apiFocus, setApiFocus] = useState(0);
  const [user, setUser] = useState<User | null>(auth.currentUser);
  const [profile, setProfile] = useState<AppUserInfo | null>(() => readUserProfileCache(auth.currentUser?.uid));
  const [isApiRegistered, setIsApiRegistered] = useState(() => getLocalApiStatus(auth.currentUser?.uid));
@@ -397,6 +398,22 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
    window.clearTimeout(timer);
  };
  }, [location.search, user]);
+
+ useEffect(() => {
+ const stamp = (location.state as { apiSettingsFocus?: number } | null)?.apiSettingsFocus;
+ if (!stamp || !user) return;
+ setApiFocus((n) => n + 1);
+ let timer: number | undefined;
+ const frameId = window.requestAnimationFrame(() => {
+ timer = window.setTimeout(() => {
+ document.getElementById('music-api-credit-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+ }, 80);
+ });
+ return () => {
+ window.cancelAnimationFrame(frameId);
+ window.clearTimeout(timer);
+ };
+ }, [location.key, location.state, user]);
 
  const planKey = useMemo(() => normalizePlan(profile?.role, profile?.planName), [profile?.role, profile?.planName]);
  const plan = PLAN_CONFIG[planKey];
@@ -544,7 +561,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
      onExplore={() => navigate('/explore')}
      showExplore={showExplore}
      onSearch={onSearch ?? (() => navigate('/'))}
-     onApiSettings={() => navigate('/suno-api-settings')}
+     onApiSettings={() => navigate('/my-page?section=music-api', { state: { apiSettingsFocus: Date.now() } })}
      onLab={() => navigate('/lab')}
      onProfile={() => selectTab(false)}
      onPublicProfile={() => navigate(`/explore?profile=${encodeURIComponent(user.uid)}`)}
@@ -725,8 +742,31 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  </>
  ) : (
  <>
+ <section className="rounded-3xl bg-[#29292a] p-5">
+ <h2 className="mb-4 text-lg font-black">앱 사용 환경</h2>
+ <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
+ <div className="max-w-3xl">
+ <h3 className="text-sm font-black text-zinc-100">메뉴 설명 팁</h3>
+ <p className="mt-1 text-sm leading-relaxed text-white/56">
+ Studio 메뉴와 버튼에 마우스를 올리면 도움말을 표시합니다.
+ </p>
+ </div>
+ <button
+ type="button"
+ role="switch"
+ aria-checked={menuHelpTipsEnabled}
+ aria-label="메뉴 설명 팁"
+ onClick={handleToggleMenuHelpTips}
+ className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${menuHelpTipsEnabled ? 'bg-[#FFD36A]' : 'bg-white/[0.10]'}`}
+ >
+ <span
+ className={`h-6 w-6 rounded-full shadow-sm transition-transform ${menuHelpTipsEnabled ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
+ />
+ </button>
+ </div>
+ </section>
  <div className="grid items-start gap-5 @4xl:grid-cols-2">
- <div id="music-api-credit-section" className="scroll-mt-24">
+ <div id="music-api-credit-section" className={`scroll-mt-24 ${apiFocus ? (apiFocus % 2 ? "my-page-api-focus-a" : "my-page-api-focus-b") : ""}`} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setApiFocus(0); }}>
  <SunoApiSettingsPanel
  className="my-page-api"
  googleGeminiApiKeyVersion={profile?.syncVersions?.googleGeminiApiKey ?? null}
@@ -863,29 +903,6 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  className="rounded-xl bg-[#FFD36A] px-5 py-3 text-sm font-black text-black hover:brightness-110 disabled:opacity-60"
  >
  {isSavingPersonalCliche ? '저장중...' : '개인 클리셰 저장'}
- </button>
- </div>
- </section>
- <section className="rounded-3xl bg-[#29292a] p-5">
- <h2 className="mb-4 text-lg font-black">앱 사용 환경</h2>
- <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
- <div className="max-w-3xl">
- <h3 className="text-sm font-black text-zinc-100">메뉴 설명 팁</h3>
- <p className="mt-1 text-sm leading-relaxed text-white/56">
- Studio 메뉴와 버튼에 마우스를 올리면 도움말을 표시합니다.
- </p>
- </div>
- <button
- type="button"
- role="switch"
- aria-checked={menuHelpTipsEnabled}
- aria-label="메뉴 설명 팁"
- onClick={handleToggleMenuHelpTips}
- className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${menuHelpTipsEnabled ? 'bg-[#FFD36A]' : 'bg-white/[0.10]'}`}
- >
- <span
- className={`h-6 w-6 rounded-full shadow-sm transition-transform ${menuHelpTipsEnabled ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
- />
  </button>
  </div>
  </section>

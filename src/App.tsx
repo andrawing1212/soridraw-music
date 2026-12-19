@@ -20372,7 +20372,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 showExplore={menuVisibilityForCurrentUser.explore}
                 isExploreActive={false}
                 onSearch={openGlobalSearchModal}
-                onApiSettings={() => navigate('/suno-api-settings')}
+                onApiSettings={() => navigate('/my-page?section=music-api', { state: { apiSettingsFocus: Date.now() } })}
                 onLab={() => navigate('/lab')}
                 onProfile={() => navigate('/my-page')}
                 onPublicProfile={() => {
@@ -23196,7 +23196,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       showExplore={menuVisibilityForCurrentUser.explore}
                       isExploreActive={false}
                       onSearch={openGlobalSearchModal}
-                      onApiSettings={() => navigate('/suno-api-settings')}
+                      onApiSettings={() => navigate('/my-page?section=music-api', { state: { apiSettingsFocus: Date.now() } })}
                       onLab={() => navigate('/lab')}
                       onProfile={() => navigate('/my-page')}
                 onPublicProfile={() => {

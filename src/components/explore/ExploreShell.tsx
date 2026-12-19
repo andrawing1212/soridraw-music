@@ -38,8 +38,8 @@ export default function ExploreShell({ isAdminUser = false, recentHistory, onOpe
     };
   }, [user?.uid]);
 
-  const go = async (path: string) => {
-    if (`${location.pathname}${location.search}` === path) {
+  const go = async (path: string, state?: unknown) => {
+    if (!state && `${location.pathname}${location.search}` === path) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -47,7 +47,7 @@ export default function ExploreShell({ isAdminUser = false, recentHistory, onOpe
       await flushSoridrawPageSync(user, 'route-change')
         .catch((error) => console.warn('[094] Explore route sync retained locally:', error));
     }
-    navigate(path);
+    navigate(path, state ? { state } : undefined);
   };
 
   const leftRail = (
@@ -63,7 +63,7 @@ export default function ExploreShell({ isAdminUser = false, recentHistory, onOpe
       showExplore
       isExploreActive
       onSearch={() => go('/')}
-      onApiSettings={() => go('/suno-api-settings')}
+      onApiSettings={() => { void go('/my-page?section=music-api', { apiSettingsFocus: Date.now() }); }}
       onLab={() => go('/lab')}
       onProfile={() => go('/my-page')}
       onPublicProfile={() => {

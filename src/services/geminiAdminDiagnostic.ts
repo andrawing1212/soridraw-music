@@ -33,16 +33,49 @@ function firstBlock(text: string, header: RegExp): string {
   return rest.split(/\n{2,}/)[0].split('\n')[0].replace(/^[-\s]+/, '').trim().slice(0, FULL_MINIMAL_FIELD_LIMIT);
 }
 
-/** 캡처된 systemInstruction에서 장르/분위기/주제 값만 뽑는다. 선택값이 없는 기본 문구는 없는 것으로 본다. */
+/** V2 SELECTED INPUTS 형식("GENRE: x" 한 줄)에서 값을 읽는다. 선택값이 없다는 기본 문구는 없는 것으로 본다. */
+function v2Line(text: string, key: string, noneText: RegExp): string {
+  const m = new RegExp(`^${key}:[ \\t]*(.+)$`, 'm').exec(text);
+  const v = m ? m[1].trim().slice(0, FULL_MINIMAL_FIELD_LIMIT) : '';
+  return noneText.test(v) ? '' : v;
+}
+
+/**
+ * 캡처된 systemInstruction에서 장르/분위기/주제 값만 뽑는다. 선택값이 없는 기본 문구는 없는 것으로 본다.
+ * Classic(ROOT GENRE: 등 머리말 블록)을 먼저 시도하고, 비어 있는 항목은 V2(SELECTED INPUTS의 GENRE:/MOOD:/THEME: 한 줄)에서 보충한다.
+ */
 export function extractEssentialFields(system: string): { genre: string; mood: string; theme: string } {
   const genre = firstBlock(system, /^ROOT GENRE:[ \t]*$/m);
   const mood = firstBlock(system, /^MOOD LAYER[^\n]*:[ \t]*$/m);
   const theme = firstBlock(system, /^THEME \/ STORY CONCEPT[^\n]*:[ \t]*$/m);
   return {
-    genre: /^(Infer the root genre|Choose an appropriate)/.test(genre) ? '' : genre,
-    mood: /^No explicit mood layer/.test(mood) ? '' : mood,
-    theme,
+    genre: (/^(Infer the root genre|Choose an appropriate)/.test(genre) ? '' : genre) || v2Line(system, 'GENRE', /^No explicit genre selected/),
+    mood: (/^No explicit mood layer/.test(mood) ? '' : mood) || v2Line(system, 'MOOD', /^No mood selected/),
+    theme: theme || v2Line(system, 'THEME', /^No theme selected/),
   };
+}
+
+/** 실행 전 미리보기: 실제 전송될 변경 목록·크기를 계산한다. 네트워크·토큰 소비 없음. */
+export type DiagPreview =
+  | { ok: true; changes: string[]; requestBytes: number; originalRequestBytes: number; systemInstructionChars: number; originalSystemInstructionChars: number }
+  | { ok: false; reason: string };
+export function previewDiagnostic(capturedJson: string, model: string, o: DiagOptions): DiagPreview {
+  try {
+    const b = buildDiagnosticBody(capturedJson, model, o);
+    return { ok: true, changes: b.changes, requestBytes: b.sizes.requestBytes, originalRequestBytes: b.originalSizes.requestBytes, systemInstructionChars: b.sizes.systemInstructionChars, originalSystemInstructionChars: b.originalSizes.systemInstructionChars };
+  } catch (e) {
+    if (e instanceof DiagRefusal) return { ok: false, reason: e.reason };
+    throw e;
+  }
+}
+
+const REFUSAL_LABELS: Record<string, string> = { genre: '장르', mood: '분위기', theme: '주제' };
+/** 거부 사유 코드를 한국어 설명으로 바꾼다. */
+export function describeDiagReason(reason: string): string {
+  if (reason === 'full-minimal-no-config') return '완전 최소 요청 거부: 캡처에 config가 없어 적용할 수 없습니다.';
+  const m = /^full-minimal-missing-(.+)$/.exec(reason);
+  if (m) return `완전 최소 요청 거부: 캡처에서 ${m[1].split('-').map(k => REFUSAL_LABELS[k] || k).join('·')} 값을 찾지 못했습니다(선택값 없음 또는 지원하지 않는 형식). 요청은 전송되지 않았고 한도도 소비되지 않았습니다.`;
+  return reason;
 }
 
 function utf8Bytes(text: string): number { return new TextEncoder().encode(text).length; }
@@ -209,6 +242,7 @@ export type DiagRunResult = {
   sizes: DiagBuild['sizes'] | null;
   originalSizes: DiagBuild['originalSizes'] | null;
   changes: string[];
+  requestedOptions: number; // 체크된 옵션 수(0이면 실제 요청과 동일 전송)
   serverDiag: ServerDiag | null; // null이면 서버가 아직 adminDiag를 주지 않음
 };
 
@@ -223,13 +257,14 @@ export async function runGeminiDiagnostic(
   transport?: DiagTransport,
 ): Promise<DiagRunResult> {
   const blocked = (reason: string, model = ''): DiagRunResult => ({
-    state: 'blocked', reason, model, clientTotalMs: 0, httpStatus: null, ok: false, code: null, sizes: null, originalSizes: null, changes: [], serverDiag: null,
+    state: 'blocked', reason, model, clientTotalMs: 0, httpStatus: null, ok: false, code: null, sizes: null, originalSizes: null, changes: [], requestedOptions: 0, serverDiag: null,
   });
   if (running) return blocked('already-running');
   if (!input.uid) return blocked('no-user');
   const cap = readGeminiDiagCapture(input.uid);
   if (!cap) return blocked('no-captured-request');
   if (!(DIAG_MODELS as readonly string[]).includes(cap.model)) return blocked('invalid-model', cap.model);
+  const requested = Object.values(input.options).filter(Boolean).length;
   running = true;
   const snapshot = snapshotGeminiTrial();
   try {
@@ -247,12 +282,12 @@ export async function runGeminiDiagnostic(
     } catch (e: any) {
       return {
         state: 'done', model: cap.model, clientTotalMs: Date.now() - started, httpStatus: null, ok: false,
-        code: str(e?.code) || 'NETWORK_ERROR', sizes: build.sizes, originalSizes: build.originalSizes, changes: build.changes, serverDiag: null,
+        code: str(e?.code) || 'NETWORK_ERROR', sizes: build.sizes, originalSizes: build.originalSizes, changes: build.changes, requestedOptions: requested, serverDiag: null,
       };
     }
     return {
       state: 'done', model: cap.model, clientTotalMs: Date.now() - started, httpStatus: res.httpStatus, ok: res.ok,
-      code: str(res.code), sizes: build.sizes, originalSizes: build.originalSizes, changes: build.changes, serverDiag: parseServerDiag(res.adminDiag),
+      code: str(res.code), sizes: build.sizes, originalSizes: build.originalSizes, changes: build.changes, requestedOptions: requested, serverDiag: parseServerDiag(res.adminDiag),
     };
   } finally {
     restoreGeminiTrial(snapshot);

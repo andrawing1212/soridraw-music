@@ -1,5 +1,5 @@
 import { hasGeminiTrial, setGeminiTrial } from '../services/geminiAdminTrial';
-import { DIAG_DEFAULT_OPTIONS, runGeminiDiagnostic, type DiagOptions, type DiagRunResult } from '../services/geminiAdminDiagnostic';
+import { DIAG_DEFAULT_OPTIONS, describeDiagReason, previewDiagnostic, runGeminiDiagnostic, type DiagOptions, type DiagRunResult } from '../services/geminiAdminDiagnostic';
 import { armGeminiDiagCapture, isGeminiDiagCaptureArmed, readGeminiDiagCapture } from '../services/geminiAdminTrial';
 import React, { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
@@ -474,6 +474,10 @@ const DIAG_TOGGLES: Array<{ key: keyof DiagOptions; label: string; hint: string 
   { key: 'fullMinimal', label: '⑤ 완전 최소 요청', hint: 'ON: systemInstruction 전체를 짧은 대체문으로 교체하고 캡처의 장르·분위기·주제 값만 보존한 짧은 가사 요청으로 구성, responseSchema 제거(JSON 모드 유지), 추론 LOW. 보존 필드가 캡처에 없으면 실행 거부. 위 ①~④와 독립이며 기본 OFF.' },
 ];
 
+function blockedResult(model: string, reason: string): DiagRunResult {
+  return { state: 'blocked', reason, model, clientTotalMs: 0, httpStatus: null, ok: false, code: null, sizes: null, originalSizes: null, changes: [], requestedOptions: 0, serverDiag: null };
+}
+
 function GeminiDiagnosticPanel() {
   const uid = auth.currentUser?.uid || '';
   const [open, setOpen] = useState(false);
@@ -492,12 +496,19 @@ function GeminiDiagnosticPanel() {
 
   const run = async () => {
     if (running || !uid || !captured) return;
-    if (!window.confirm('무료 한도(모델별 하루 20회) 1회를 소비합니다. 캡처한 실제 요청의 복제본을 단일 호출로 보내며 자동 재시도·후속 호출·곡 저장은 없습니다. 실행할까요?')) return;
+    // 실행 시점의 옵션을 한 번 고정(스냅샷)해 미리보기·전송에 같은 값을 쓴다.
+    const chosen: DiagOptions = { ...options };
+    const preview = previewDiagnostic(captured.json, captured.model, chosen);
+    if (preview.ok === false) { setResult(blockedResult(captured.model, preview.reason)); return; }
+    const summary = preview.changes.length
+      ? `적용될 변경:\n- ${preview.changes.join('\n- ')}`
+      : '적용될 변경: 없음 — 체크된 옵션이 없어 실제 요청과 동일하게 전송됩니다(완전 최소 요청 등을 쓰려면 취소 후 체크하세요).';
+    if (!window.confirm(`무료 한도(모델별 하루 20회) 1회를 소비합니다.\n\n${summary}\n\n예상 전송 크기: ${preview.requestBytes}바이트 (원본 ${preview.originalRequestBytes}바이트), 지시문 ${preview.systemInstructionChars}자 (원본 ${preview.originalSystemInstructionChars}자)\n단일 호출이며 자동 재시도·후속 호출·곡 저장은 없습니다. 실행할까요?`)) return;
     setStartedAt(Date.now());
     setRunning(true);
     setResult(null);
     try {
-      setResult(await runGeminiDiagnostic({ uid, options }));
+      setResult(await runGeminiDiagnostic({ uid, options: chosen }));
     } finally {
       // 자동 복원: 실행 후 모든 옵션을 기본값으로 되돌린다.
       setOptions({ ...DIAG_DEFAULT_OPTIONS });
@@ -510,7 +521,7 @@ function GeminiDiagnosticPanel() {
   const rows: Array<[string, string]> = result?.state === 'done' ? [
     ['요청 크기', `실제 전송 요청 ${result.sizes?.requestBytes ?? '-'} bytes (원본 캡처 ${result.originalSizes?.requestBytes ?? '-'}) / 서버 adminDiag.requestBytes ${d?.requestBytes ?? '-'} bytes`],
     ['지시문 글자 수', `${result.sizes?.systemInstructionChars ?? '-'}자 (원본 ${result.originalSizes?.systemInstructionChars ?? '-'}자 / 서버 보고 ${d?.systemInstructionChars ?? '-'}자, 가사 규칙 제거 ${result.sizes?.removedRuleChars ?? 0}자)`],
-    ['적용된 변경', result.changes.length ? result.changes.join(' · ') : '없음(실제 요청과 동일)'],
+    ['적용 여부', result.changes.length ? `적용됨(${result.requestedOptions}개 옵션 체크) — ${result.changes.join(' · ')}` : `미적용 — 체크된 옵션 ${result.requestedOptions}개, 변경 없음(실제 요청과 동일 전송). 옵션은 실행 후 기본값으로 복원되므로 재실행 시 다시 체크해야 합니다.`],
     ['추론 수준', d?.thinkingLevelSent ?? '-'],
     ['첫 바이트', ms(d?.firstByteMs)],
     ['첫 텍스트 delta', ms(d?.firstTextDeltaMs)],
@@ -560,7 +571,7 @@ function GeminiDiagnosticPanel() {
             {running ? '진단 실행 중…' : '진단 1회 실행'}
           </button>
           {running && startedAt !== null && <p aria-live="off">경과 시간: {Math.floor((Date.now() - startedAt) / 1000)}초 (제한 시간은 변경되지 않음)</p>}
-          {result?.state === 'blocked' && <p>실행되지 않음: {result.reason}</p>}
+          {result?.state === 'blocked' && <p className="font-bold text-[#ffbb22]">실행되지 않음: {describeDiagReason(result.reason || "")}</p>}
           {result?.state === 'done' && (
             <div>
               <table className="w-full text-left"><tbody>

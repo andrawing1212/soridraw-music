@@ -471,6 +471,7 @@ const DIAG_TOGGLES: Array<{ key: keyof DiagOptions; label: string; hint: string 
   { key: 'promptMinimal', label: '② 사용자 지시(contents) 축약', hint: 'ON: 사용자 지시를 앞 400자로 축약' },
   { key: 'lyricRulesMinimal', label: '③ 가사 규칙 구간 제거', hint: 'ON: systemInstruction의 LYRIC 머리말 규칙 블록 제거(제거 글자 수 표시)' },
   { key: 'schemaMinimal', label: '④ JSON schema 최소', hint: 'ON: 필수(required) 구조만 남긴 최소 schema / OFF: 실제 schema 그대로' },
+  { key: 'fullMinimal', label: '⑤ 완전 최소 요청', hint: 'ON: systemInstruction 전체를 짧은 대체문으로 교체하고 캡처의 장르·분위기·주제 값만 보존한 짧은 가사 요청으로 구성, responseSchema 제거(JSON 모드 유지), 추론 LOW. 보존 필드가 캡처에 없으면 실행 거부. 위 ①~④와 독립이며 기본 OFF.' },
 ];
 
 function GeminiDiagnosticPanel() {
@@ -480,17 +481,19 @@ function GeminiDiagnosticPanel() {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DiagRunResult | null>(null);
   const [, setTick] = useState(0);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open && !running) return;
     const timer = window.setInterval(() => setTick(v => v + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [open]);
+  }, [open, running]);
   const armed = isGeminiDiagCaptureArmed(uid);
   const captured = readGeminiDiagCapture(uid);
 
   const run = async () => {
     if (running || !uid || !captured) return;
     if (!window.confirm('무료 한도(모델별 하루 20회) 1회를 소비합니다. 캡처한 실제 요청의 복제본을 단일 호출로 보내며 자동 재시도·후속 호출·곡 저장은 없습니다. 실행할까요?')) return;
+    setStartedAt(Date.now());
     setRunning(true);
     setResult(null);
     try {
@@ -505,13 +508,15 @@ function GeminiDiagnosticPanel() {
   const d = result?.serverDiag || null;
   const ms = (v: number | null | undefined) => (v === null || v === undefined ? '-' : `${v}ms`);
   const rows: Array<[string, string]> = result?.state === 'done' ? [
-    ['요청 크기', `요청 ${result.sizes?.requestBytes ?? '-'} bytes / 서버 보고 ${d?.requestBytes ?? '-'} bytes`],
-    ['지시문 글자 수', `${result.sizes?.systemInstructionChars ?? '-'}자 (서버 보고 ${d?.systemInstructionChars ?? '-'}자, 가사 규칙 제거 ${result.sizes?.removedRuleChars ?? 0}자)`],
+    ['요청 크기', `실제 전송 요청 ${result.sizes?.requestBytes ?? '-'} bytes (원본 캡처 ${result.originalSizes?.requestBytes ?? '-'}) / 서버 adminDiag.requestBytes ${d?.requestBytes ?? '-'} bytes`],
+    ['지시문 글자 수', `${result.sizes?.systemInstructionChars ?? '-'}자 (원본 ${result.originalSizes?.systemInstructionChars ?? '-'}자 / 서버 보고 ${d?.systemInstructionChars ?? '-'}자, 가사 규칙 제거 ${result.sizes?.removedRuleChars ?? 0}자)`],
+    ['적용된 변경', result.changes.length ? result.changes.join(' · ') : '없음(실제 요청과 동일)'],
     ['추론 수준', d?.thinkingLevelSent ?? '-'],
     ['첫 바이트', ms(d?.firstByteMs)],
     ['첫 텍스트 delta', ms(d?.firstTextDeltaMs)],
     ['마지막 delta', ms(d?.lastTextDeltaMs)],
     ['terminal', ms(d?.terminalMs)],
+    ['경과 시간(최종)', `클라이언트 ${(result.clientTotalMs / 1000).toFixed(1)}초`],
     ['총 시간', d?.totalMs != null ? `서버 ${d.totalMs}ms / 클라이언트 ${result.clientTotalMs}ms` : `클라이언트 ${result.clientTotalMs}ms`],
     ['이벤트 수', d?.events?.total != null ? `${d.events.total} (delta ${d.textDeltaCount ?? '-'}, 텍스트 ${d.textChars ?? '-'}자)` : '-'],
     ['토큰', d?.usage && Object.keys(d.usage).length ? Object.entries(d.usage).map(([k, v]) => `${k}=${v}`).join(', ') : '-'],
@@ -547,13 +552,14 @@ function GeminiDiagnosticPanel() {
             ))}
             <label className="flex items-start gap-2">
               <input type="checkbox" checked disabled />
-              <span><b>⑤ 후속 보정·번역 호출 없음</b> — 항상 단일 호출이며 후속 호출은 이 도구에서 실행하지 않습니다.</span>
+              <span><b>⑥ 후속 보정·번역 호출 없음</b> — 항상 단일 호출이며 후속 호출은 이 도구에서 실행하지 않습니다.</span>
             </label>
           </div>
           <button type="button" disabled={running || !captured} onClick={run}
             className="rounded-xl bg-[#ffbb22] px-4 py-2 text-sm font-bold text-black disabled:opacity-50">
             {running ? '진단 실행 중…' : '진단 1회 실행'}
           </button>
+          {running && startedAt !== null && <p aria-live="off">경과 시간: {Math.floor((Date.now() - startedAt) / 1000)}초 (제한 시간은 변경되지 않음)</p>}
           {result?.state === 'blocked' && <p>실행되지 않음: {result.reason}</p>}
           {result?.state === 'done' && (
             <div>

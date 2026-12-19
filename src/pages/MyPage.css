@@ -19,7 +19,7 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
 }
 
 .my-page-api [class*="bg-gradient-"] {
-  background: #242426;
+  background: #1a1a1c;
   box-shadow: none;
 }
 
@@ -60,11 +60,11 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
 }
 
 .my-page-api [class*="bg-white/[0.045]"] {
-  background-color: #242426;
+  background-color: #1a1a1c;
 }
 
 .my-page-api [class*="bg-black/20"] {
-  background-color: #1a1a1c;
+  background-color: #111112;
 }
 
 .my-page-api [class*="bg-emerald-500/10"] {
@@ -73,7 +73,7 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
 }
 
 .my-page-api [class*="bg-rose-500/10"] {
-  background-color: #242426;
+  background-color: #1a1a1c;
   color: rgba(255, 255, 255, 0.56);
 }
 
@@ -81,6 +81,56 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
 .my-page-api [class*="text-emerald-300"] {
   color: inherit;
 }
+
+/* 등록 상태: 등록됨=녹색, 미등록=검정 배경 + 읽기 가능한 글자 */
+.my-page-api .sd-api-status-on {
+  background-color: #1f7a3d;
+  color: #ffffff;
+}
+.my-page-api .sd-api-status-off {
+  background-color: #000000;
+  color: #e4e4e7;
+}
+
+/* Studio 노란 강조(#ffbb22) + 검정 글자. disabled 상태는 유지(반투명·클릭 불가). */
+.my-page-api .sd-api-cta,
+.my-page-api .sd-api-cta:hover {
+  background-color: #ffbb22 !important;
+  color: #000000 !important;
+}
+.my-page-api .sd-api-cta:hover { filter: brightness(1.08); }
+.my-page-api .sd-api-cta:disabled,
+.my-page-api .sd-api-cta:disabled:hover { filter: none; opacity: 0.45; cursor: not-allowed; }
+
+/* 섹션 제목: 크게/굵게 + Studio식 둥근 세로막대(흰색) */
+.my-page-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: clamp(1.25rem, 1rem + 1vw, 1.5rem) !important;
+  line-height: 1.25 !important;
+  font-weight: 900 !important;
+}
+.my-page-section-title::before {
+  content: "";
+  flex: none;
+  width: 4px;
+  height: 1.15em;
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+/* 내부 하위 제목의 장식 아이콘 → 작은 점 */
+.my-page-dot,
+.my-page-api .sd-dot {
+  display: inline-block !important;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+}
+.my-page-api .sd-title-icon { display: none !important; }
 
 /* 왼쪽 메뉴 'API 설정' 진입 시에만 1회 위치 안내 (a/b 클래스 교대로 반복 클릭에도 재생) */
 @keyframes my-page-api-focus-a {

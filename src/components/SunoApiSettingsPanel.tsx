@@ -6,7 +6,7 @@
 // SORIDRAW_889_GEMINI_KEY_IDENTITY
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertTriangle, CheckCircle2, ExternalLink, Key, Music2, RefreshCw, Sparkles, Trash2, X, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ExternalLink, Music2, RefreshCw, Sparkles, Trash2, X, XCircle } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
 import CacheDiagnosticBadge from './CacheDiagnosticBadge';
@@ -229,7 +229,7 @@ function ApiKeyModal({
  href={createUrl}
  target="_blank"
  rel="noopener noreferrer"
- className={`inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-black transition ${type === 'google' ? ' bg-[#ff5f9f]/12 text-[#ff8fb4] hover:bg-[#ff5f9f]/20' : ' bg-[#b990ff]/12 text-[#c9a6ff] hover:bg-[#b990ff]/20'}`}
+ className={`inline-flex w-full items-center justify-center gap-2 sd-api-cta rounded-2xl px-4 py-3 text-sm font-black transition ${type === 'google' ? ' bg-[#ff5f9f]/12 text-[#ff8fb4] hover:bg-[#ff5f9f]/20' : ' bg-[#b990ff]/12 text-[#c9a6ff] hover:bg-[#b990ff]/20'}`}
  >
  API Key 생성 페이지 열기 <ExternalLink className="h-4 w-4" />
  </a>
@@ -256,7 +256,7 @@ function ApiKeyModal({
  type="button"
  onClick={onSave}
  disabled={isLoading || !inputValue.trim()}
- className={`flex-1 rounded-2xl py-3 font-black transition disabled:cursor-not-allowed disabled:opacity-45 ${type === 'google' ? ' bg-[#ff5f9f]/15 text-[#ff8fb4] hover:bg-[#ff5f9f]/25' : ' bg-[#b990ff]/15 text-[#c9a6ff] hover:bg-[#b990ff]/25'}`}
+ className={`sd-api-cta flex-1 rounded-2xl py-3 font-black transition disabled:cursor-not-allowed disabled:opacity-45 ${type === 'google' ? ' bg-[#ff5f9f]/15 text-[#ff8fb4] hover:bg-[#ff5f9f]/25' : ' bg-[#b990ff]/15 text-[#c9a6ff] hover:bg-[#b990ff]/25'}`}
  >
  {isLoading ? '처리 중...' : '저장하기'}
  </button>
@@ -678,7 +678,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
 
  const StatusBadge = ({ registered, pending = false }: { registered: boolean; pending?: boolean }) => (
  <div className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-black ${
- registered ? 'bg-emerald-500/10 text-emerald-300' : pending ? 'bg-white/10 text-white/50' : 'bg-rose-500/10 text-rose-300'
+ registered ? 'sd-api-status-on bg-emerald-500/10 text-emerald-300' : pending ? 'bg-white/10 text-white/50' : 'sd-api-status-off bg-rose-500/10 text-rose-300'
  }`}>
  {registered ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : pending ? <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 shrink-0" />}
  {registered ? '등록됨' : pending ? '확인 중' : '미등록'}
@@ -693,8 +693,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  >
  {showHeader && (
  <div className="mb-5">
- <h2 className="flex items-center gap-2 text-lg font-black"><Key className="w-5 h-5 text-[#ff8fb4]" /> API 연결</h2>
- <p className="mt-1 text-sm text-white/56">Google API와 Music API를 구분해서 관리합니다.</p>
+ <h2 className="my-page-section-title text-lg font-black">API 연결</h2>
  </div>
  )}
  <CacheDiagnosticBadge domain="googleGeminiApiKey" readLabel="조회" className="mb-3 ml-1" />
@@ -708,7 +707,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  <div className="flex items-start justify-between gap-3">
  <div className="min-w-0 flex-1">
  <div className="flex items-center gap-2">
- <Sparkles className="h-5 w-5 text-[#ff8fb4]" />
+ <Sparkles className="sd-title-icon h-5 w-5 text-[#ff8fb4]" /><span className="sd-dot hidden" aria-hidden="true" />
  <h3 className="text-base font-black text-white">Google Gemini API</h3>
  </div>
  <p className="mt-2 text-xs leading-relaxed text-white/45">가사, 프롬프트, 번역, 보정 같은 텍스트 생성에 사용됩니다.</p>
@@ -716,10 +715,10 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  <StatusBadge registered={googleRegistered} />
  </div>
  <div className="mt-4 flex flex-col gap-2 sm:flex-row">
- <a href={GOOGLE_API_CREATE_URL} target="_blank" rel="noopener noreferrer" className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#ff5f9f]/12 px-3 py-2.5 text-xs font-black text-[#ff8fb4] transition hover:bg-[#ff5f9f]/20">
+ <a href={GOOGLE_API_CREATE_URL} target="_blank" rel="noopener noreferrer" className="sd-api-cta inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#ff5f9f]/12 px-3 py-2.5 text-xs font-black text-[#ff8fb4] transition hover:bg-[#ff5f9f]/20">
  API Key 생성 <ExternalLink className="h-3.5 w-3.5" />
  </a>
- <button type="button" onClick={openGoogleApiModal} className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.04] px-3 py-2.5 text-xs font-black text-white/70 transition hover:bg-white/[0.07] hover:text-white">
+ <button type="button" onClick={openGoogleApiModal} className="sd-api-cta inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.04] px-3 py-2.5 text-xs font-black text-white/70 transition hover:bg-white/[0.07] hover:text-white">
  API Key 입력/변경
  </button>
  </div>
@@ -730,7 +729,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  <div className="flex items-start justify-between gap-3">
  <div className="min-w-0 flex-1">
  <div className="flex items-center gap-2">
- <Music2 className="h-5 w-5 text-[#c9a6ff]" />
+ <Music2 className="sd-title-icon h-5 w-5 text-[#c9a6ff]" /><span className="sd-dot hidden" aria-hidden="true" />
  <h3 className="text-base font-black text-white">Music API</h3>
  </div>
  <p className="mt-2 text-xs leading-relaxed text-white/45">Suno 기반 음원 생성, 생성 완료 후 남은 크레딧 확인에 사용됩니다.</p>
@@ -756,10 +755,10 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  {remainingCreditsUpdatedAt && <div className="mt-2 text-[11px] text-white/35">{formatCreditCheckedAt(remainingCreditsUpdatedAt)} 확인</div>}
  </div>
  <div className="mt-4 flex flex-col gap-2 sm:flex-row">
- <a href={MUSIC_API_CREATE_URL} target="_blank" rel="noopener noreferrer" className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#b990ff]/12 px-3 py-2.5 text-xs font-black text-[#c9a6ff] transition hover:bg-[#b990ff]/20">
+ <a href={MUSIC_API_CREATE_URL} target="_blank" rel="noopener noreferrer" className="sd-api-cta inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#b990ff]/12 px-3 py-2.5 text-xs font-black text-[#c9a6ff] transition hover:bg-[#b990ff]/20">
  API Key 생성 <ExternalLink className="h-3.5 w-3.5" />
  </a>
- <button type="button" onClick={() => setActiveModal('music')} className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.04] px-3 py-2.5 text-xs font-black text-white/70 transition hover:bg-white/[0.07] hover:text-white">
+ <button type="button" onClick={() => setActiveModal('music')} className="sd-api-cta inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.04] px-3 py-2.5 text-xs font-black text-white/70 transition hover:bg-white/[0.07] hover:text-white">
  API Key 입력/변경
  </button>
  </div>
@@ -769,7 +768,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
 
  <div className="mt-4 rounded-[22px] bg-white/[0.045] p-4 text-sm text-white/58">
  <div className="mb-2 flex items-center gap-2 font-black text-[#ff8fb4]">
- <AlertTriangle className="w-4 h-4" /> 사용 안내
+ <AlertTriangle className="sd-title-icon w-4 h-4" /><span className="sd-dot hidden" aria-hidden="true" /> 사용 안내
  </div>
  <ul className="list-disc list-inside space-y-1">
  <li>Gemini API 비용은 사용자의 Google 계정 기준으로 처리됩니다.</li>

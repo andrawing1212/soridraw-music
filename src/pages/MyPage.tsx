@@ -22,11 +22,11 @@ import {
  Lock,
  LogOut,
  Music,
- ShieldAlert,
  ShieldCheck,
  Sparkles,
  UserCircle2,
  WandSparkles,
+ ArrowDown,
  XCircle,
 } from 'lucide-react';
 import { auth, db } from '../firebase';
@@ -625,11 +625,11 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <div className="min-h-screen bg-[var(--sb-page,#0f0f10)] px-3 pt-20 pb-16 text-white sm:px-6">
  <div className="@container mx-auto max-w-6xl space-y-5">
  <nav aria-label="내 계정" className="flex items-center justify-between gap-2">
- <div className="flex rounded-2xl bg-[#29292a] p-1">
+ <div className="flex rounded-2xl bg-[#1a1a1c] p-1">
  {[{ label: '마이페이지', value: false }, { label: '설정', value: true }].map(({ label, value }) => (
    <button key={label} type="button" aria-pressed={settings === value}
      onClick={() => selectTab(value)}
-     className="rounded-xl px-4 py-2.5 text-sm font-black text-white/70 hover:text-white aria-pressed:bg-[#424245] aria-pressed:text-[#f7f7f8] sm:px-7">
+     className="rounded-xl px-4 py-2.5 text-sm font-black text-[#9a9aa0] hover:text-white aria-pressed:bg-[#6b6b70] aria-pressed:text-white sm:px-7">
      {label}
    </button>
  ))}
@@ -791,7 +791,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  ) : (
  <>
  <section className="rounded-3xl bg-[#29292a] p-5">
- <h2 className="mb-4 text-lg font-black">앱 사용 환경</h2>
+ <h2 className="my-page-section-title mb-4 text-lg font-black">앱 사용 환경</h2>
  <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
  <div className="max-w-3xl">
  <h3 className="text-sm font-black text-zinc-100">메뉴 설명 팁</h3>
@@ -830,8 +830,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
  <div className="max-w-3xl">
  <div className="flex items-center gap-2">
- <WandSparkles className="h-5 w-5 text-zinc-300" />
- <h2 className="text-lg font-black text-white">AI 생성 설정</h2>
+ <h2 className="my-page-section-title text-lg font-black text-white">AI 생성 설정</h2>
  </div>
  <h3 className="mt-4 text-sm font-black text-zinc-100">생성 모델 자동 전환</h3>
  <p className="mt-1 text-sm leading-relaxed text-white/56">
@@ -873,7 +872,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  return (
  <div key={option.id} {...itemProps}
  data-gemini-model={option.id}
- className={`select-none rounded-xl border bg-[#242426] ${isDragging ? 'border-white/40 opacity-80 shadow-lg' : 'border-white/10'} ${autoModelFallback ? 'opacity-50' : ''}`}
+ className={`select-none rounded-xl border bg-[#1a1a1c] ${isDragging ? 'border-white/40 opacity-80 shadow-lg' : 'border-white/10'} ${autoModelFallback ? 'opacity-50' : ''}`}
  style={isDragging ? { touchAction: 'none' } : undefined}
  >
  <button type="button" role="switch"
@@ -898,17 +897,20 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  );
  })}
  </div>
- <div className="mt-4 rounded-xl border border-white/10 bg-[#242426] p-3" aria-label="API 생성 적용 순서">
+ <div className="mt-4 rounded-xl border border-white/10 bg-[#1a1a1c] p-3" aria-label="API 생성 적용 순서">
  <p className="text-sm font-black text-zinc-100">API 생성 적용 순서</p>
  {autoModelFallback ? (
  <p className="mt-2 text-xs leading-relaxed text-white/50">자동 전환이 켜져 있습니다. 모델은 자동 정책에 따라 선택됩니다.</p>
  ) : (
- <ol className="mt-2 space-y-1.5">
+ <ol className="mt-2 flex flex-col">
  {fixedGeminiModels.length === 0 ? null : geminiModelOrder.filter((model) => fixedGeminiModels.includes(model)).map((model, index) => (
- <li key={model} className="flex items-start gap-2 text-sm font-bold leading-5 text-zinc-200">
- <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#f7f7f8] text-xs font-black text-zinc-950">{index + 1}</span>
+ <React.Fragment key={model}>
+ {index > 0 && <li aria-hidden="true" className="flex h-6 w-5 items-center justify-center text-zinc-500"><ArrowDown className="h-4 w-4" /></li>}
+ <li className={`flex items-start gap-2 text-sm font-bold leading-5 ${index === 0 ? 'text-[#ffbb22]' : 'text-zinc-200'}`}>
+ <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-black ${index === 0 ? 'bg-[#ffbb22] text-black' : 'bg-[#f7f7f8] text-zinc-950'}`}>{index + 1}</span>
  <span className="min-w-0 break-words">{GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model}</span>
  </li>
+ </React.Fragment>
  ))}
  </ol>
  )}
@@ -918,11 +920,9 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  </motion.section>
  </div>
  <section className="rounded-3xl bg-[#29292a] p-5">
- <h2 className="mb-4 text-lg font-black">음악 제작 설정</h2>
- <div className="flex items-start gap-3">
- <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#242426] text-zinc-200">
- <ShieldAlert className="h-5 w-5" />
- </div>
+ <h2 className="my-page-section-title mb-4 text-lg font-black">음악 제작 설정</h2>
+ <div className="flex items-start gap-2">
+ <span className="my-page-dot mt-2.5" aria-hidden="true" />
  <div>
  <h2 className="text-lg font-black text-white">개인 클리셰 관리</h2>
  <p className="mt-1 text-sm leading-relaxed text-white/58">
@@ -939,7 +939,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, hardBanText: event.target.value }))}
  disabled={isSavingPersonalCliche}
  placeholder={"너라는 우주\n심장이 기억해"}
- className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#242426] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-white/20 disabled:opacity-60"
+ className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#1a1a1c] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-white/20 disabled:opacity-60"
  />
  </label>
  <label className="block">
@@ -949,12 +949,12 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, softBanText: event.target.value }))}
  disabled={isSavingPersonalCliche}
  placeholder={"비\n창문\n거리"}
- className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#242426] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-white/20 disabled:opacity-60"
+ className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#1a1a1c] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-white/20 disabled:opacity-60"
  />
  </label>
  </div>
 
- <div className="mt-5 rounded-[22px] bg-[#242426] p-4">
+ <div className="mt-5 rounded-[22px] bg-[#1a1a1c] p-4">
  <p className="text-xs leading-relaxed text-white/55">
  HardBan은 거의 금지, SoftBan은 내가 직접 주제로 고르면 허용됩니다.
  </p>

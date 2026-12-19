@@ -27,6 +27,8 @@ import {
  UserCircle2,
  WandSparkles,
  ArrowDown,
+ Plus,
+ X,
  XCircle,
 } from 'lucide-react';
 import { auth, db } from '../firebase';
@@ -209,17 +211,81 @@ const getRemainingCredits = (uid?: string | null) => {
 };
 
 type PersonalClicheDraft = {
- hardBanText: string;
- softBanText: string;
+ hardBanTerms: string[];
+ softBanTerms: string[];
 };
 
 const EMPTY_PERSONAL_CLICHE_DRAFT: PersonalClicheDraft = {
- hardBanText: '',
- softBanText: '',
+ hardBanTerms: [],
+ softBanTerms: [],
 };
 
-const parsePersonalClicheTerms = (value: string) => normalizeClicheTermList(value, 80);
-const formatPersonalClicheTerms = (value: unknown) => normalizeClicheTermList(value, 80).join('\n');
+// 기존 저장/생성 경로(normalizeClicheTermList)의 한계: 목록당 80개, 항목당 32자.
+const PERSONAL_CLICHE_TERM_LIMIT = 80;
+const PERSONAL_CLICHE_TERM_MAX_LENGTH = 32;
+const parsePersonalClicheTerms = (value: unknown) => normalizeClicheTermList(value, PERSONAL_CLICHE_TERM_LIMIT);
+const samePersonalClicheTerms = (a: string[], b: string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
+
+function PersonalClicheChipInput({ label, placeholder, terms, disabled, onChange }: {
+ label: string;
+ placeholder: string;
+ terms: string[];
+ disabled?: boolean;
+ onChange: (next: string[]) => void;
+}) {
+ const [input, setInput] = useState('');
+ const [notice, setNotice] = useState('');
+ const addTerm = () => {
+ const [value] = normalizeClicheTermList(input, 1);
+ if (!value) { setInput(''); return; }
+ if (terms.some((item) => item.toLowerCase() === value.toLowerCase())) {
+ setInput('');
+ setNotice('이미 추가된 단어입니다.');
+ return;
+ }
+ if (terms.length >= PERSONAL_CLICHE_TERM_LIMIT) {
+ setNotice(`저장 규격상 목록당 최대 ${PERSONAL_CLICHE_TERM_LIMIT}개까지 적용됩니다.`);
+ return;
+ }
+ onChange([...terms, value]);
+ setInput('');
+ setNotice('');
+ };
+ return (
+ <div className="my-page-chip-field">
+ <span className="text-xs font-black text-zinc-200">{label}</span>
+ <div className="my-page-chip-add">
+ <input
+ value={input}
+ maxLength={PERSONAL_CLICHE_TERM_MAX_LENGTH}
+ placeholder={placeholder}
+ disabled={disabled}
+ aria-label={`${label} 단어 입력`}
+ onChange={(event) => { setInput(event.target.value); if (notice) setNotice(''); }}
+ onKeyDown={(event) => {
+ if (event.key !== 'Enter') return;
+ if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+ event.preventDefault();
+ addTerm();
+ }}
+ />
+ <button type="button" onClick={addTerm} disabled={disabled || !input.trim()} aria-label={`${label} 단어 추가`} title="추가">
+ <Plus aria-hidden="true" />
+ </button>
+ </div>
+ {notice && <p className="my-page-chip-notice" role="status">{notice}</p>}
+ {terms.length > 0 && (
+ <div className="my-page-chip-list">
+ {terms.map((term) => (
+ <button key={term} type="button" disabled={disabled} aria-label={`${term} 삭제`} onClick={() => onChange(terms.filter((item) => item !== term))}>
+ <span>{term}</span><X aria-hidden="true" />
+ </button>
+ ))}
+ </div>
+ )}
+ </div>
+ );
+}
 
 function StatusPill({ active, label }: { active: boolean; label: string }) {
  return (
@@ -275,6 +341,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  const [nicknameMessage, setNicknameMessage] = useState<string | null>(null);
  const [personalClicheDraft, setPersonalClicheDraft] = useState<PersonalClicheDraft>(EMPTY_PERSONAL_CLICHE_DRAFT);
  const [isSavingPersonalCliche, setIsSavingPersonalCliche] = useState(false);
+ const [savedPersonalCliche, setSavedPersonalCliche] = useState<PersonalClicheDraft>(EMPTY_PERSONAL_CLICHE_DRAFT);
  const [personalClicheMessage, setPersonalClicheMessage] = useState<string | null>(null);
  const [geminiSelection, setGeminiSelection] = useState<GeminiSelection>(() => readGeminiSelection(auth.currentUser?.uid));
  const [geminiSelectionError, setGeminiSelectionError] = useState<string | null>(null);
@@ -460,14 +527,17 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  useEffect(() => {
  if (!user) {
  setPersonalClicheDraft(EMPTY_PERSONAL_CLICHE_DRAFT);
+ setSavedPersonalCliche(EMPTY_PERSONAL_CLICHE_DRAFT);
  setPersonalClicheMessage(null);
  return;
  }
  const guard = (profile as any)?.lyricClicheGuard || {};
- setPersonalClicheDraft({
- hardBanText: formatPersonalClicheTerms(guard.hardBanTerms),
- softBanText: formatPersonalClicheTerms(guard.softBanTerms),
- });
+ const loaded = {
+ hardBanTerms: parsePersonalClicheTerms(guard.hardBanTerms),
+ softBanTerms: parsePersonalClicheTerms(guard.softBanTerms),
+ };
+ setSavedPersonalCliche(loaded);
+ setPersonalClicheDraft(loaded);
  }, [user?.uid, profile?.lyricClicheGuard]);
 
  const handleSaveNickname = useCallback(async () => {
@@ -503,8 +573,8 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  const handleSavePersonalCliche = useCallback(async () => {
  if (!user?.uid || isSavingPersonalCliche) return;
- const hardBanTerms = parsePersonalClicheTerms(personalClicheDraft.hardBanText);
- const softBanTerms = parsePersonalClicheTerms(personalClicheDraft.softBanText);
+ const hardBanTerms = parsePersonalClicheTerms(personalClicheDraft.hardBanTerms);
+ const softBanTerms = parsePersonalClicheTerms(personalClicheDraft.softBanTerms);
 
  setIsSavingPersonalCliche(true);
  setPersonalClicheMessage(null);
@@ -517,10 +587,9 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  },
  updatedAt: Date.now(),
  });
- setPersonalClicheDraft({
- hardBanText: hardBanTerms.join('\n'),
- softBanText: softBanTerms.join('\n'),
- });
+ const saved = { hardBanTerms, softBanTerms };
+ setSavedPersonalCliche(saved);
+ setPersonalClicheDraft(saved);
  setPersonalClicheMessage('개인 클리셰 설정이 저장되었습니다.');
  } catch (error) {
  console.error('personal cliche guard update failed:', error);
@@ -528,7 +597,16 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  } finally {
  setIsSavingPersonalCliche(false);
  }
- }, [isSavingPersonalCliche, personalClicheDraft.hardBanText, personalClicheDraft.softBanText, user?.uid]);
+ }, [isSavingPersonalCliche, personalClicheDraft.hardBanTerms, personalClicheDraft.softBanTerms, user?.uid]);
+
+ const personalClicheDirty = !samePersonalClicheTerms(personalClicheDraft.hardBanTerms, savedPersonalCliche.hardBanTerms)
+ || !samePersonalClicheTerms(personalClicheDraft.softBanTerms, savedPersonalCliche.softBanTerms);
+
+ const handleCancelPersonalCliche = useCallback(() => {
+ if (isSavingPersonalCliche) return;
+ setPersonalClicheDraft(savedPersonalCliche);
+ setPersonalClicheMessage(null);
+ }, [isSavingPersonalCliche, savedPersonalCliche]);
 
  const handleToggleAutoModelFallback = useCallback(() => {
  if (!user?.uid) return;
@@ -872,7 +950,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  return (
  <div key={option.id} {...itemProps}
  data-gemini-model={option.id}
- className={`select-none rounded-xl border bg-[#1a1a1c] ${isDragging ? 'border-white/40 opacity-80 shadow-lg' : 'border-white/10'} ${autoModelFallback ? 'opacity-50' : ''}`}
+ className={`select-none rounded-xl border bg-[#1a1a1c] ${isDragging ? 'border-white/40 opacity-80 shadow-lg' : 'border-white/10'}`}
  style={isDragging ? { touchAction: 'none' } : undefined}
  >
  <button type="button" role="switch"
@@ -885,7 +963,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  if (event.key === 'ArrowUp') { event.preventDefault(); moveGeminiModelByKey(option.id, -1); }
  if (event.key === 'ArrowDown') { event.preventDefault(); moveGeminiModelByKey(option.id, 1); }
  }}
- className={`flex w-full items-center justify-between gap-3 px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed ${!autoModelFallback && selectionBlocked && !selected ? 'opacity-40' : ''}`}
+ className={`flex w-full items-center justify-between gap-3 px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed ${selectionBlocked && !selected ? 'opacity-40' : ''}`}
  >
  <span className="min-w-0 flex-1">{position + 1}. {option.name}</span>
  {unavailable && <span className="shrink-0 text-xs font-bold text-white/60">적용 불가</span>}
@@ -926,32 +1004,26 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <div>
  <h2 className="text-lg font-black text-white">개인 클리셰 관리</h2>
  <p className="mt-1 text-sm leading-relaxed text-white/58">
- 나만 피하고 싶은 단어를 한 줄에 하나씩 입력합니다. 관리자 전체 설정 위에 추가 적용됩니다.
+ 나만 피하고 싶은 단어를 입력하고 Enter 또는 + 버튼으로 추가합니다. 관리자 전체 설정 위에 추가 적용됩니다.
  </p>
  </div>
  </div>
 
  <div className="mt-5 grid gap-4 @2xl:grid-cols-2">
- <label className="block">
- <span className="text-xs font-black text-zinc-200">HardBan · 나만 강하게 피하기</span>
- <textarea
- value={personalClicheDraft.hardBanText}
- onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, hardBanText: event.target.value }))}
+ <PersonalClicheChipInput
+ label="HardBan · 나만 강하게 피하기"
+ placeholder="단어 입력 (예: 너라는 우주)"
+ terms={personalClicheDraft.hardBanTerms}
  disabled={isSavingPersonalCliche}
- placeholder={"너라는 우주\n심장이 기억해"}
- className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#1a1a1c] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-white/20 disabled:opacity-60"
+ onChange={(next) => setPersonalClicheDraft((prev) => ({ ...prev, hardBanTerms: next }))}
  />
- </label>
- <label className="block">
- <span className="text-xs font-black text-zinc-200">SoftBan · 나만 조건부 회피</span>
- <textarea
- value={personalClicheDraft.softBanText}
- onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, softBanText: event.target.value }))}
+ <PersonalClicheChipInput
+ label="SoftBan · 나만 조건부 회피"
+ placeholder="단어 입력 (예: 비)"
+ terms={personalClicheDraft.softBanTerms}
  disabled={isSavingPersonalCliche}
- placeholder={"비\n창문\n거리"}
- className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#1a1a1c] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-white/20 disabled:opacity-60"
+ onChange={(next) => setPersonalClicheDraft((prev) => ({ ...prev, softBanTerms: next }))}
  />
- </label>
  </div>
 
  <div className="mt-5 rounded-[22px] bg-[#1a1a1c] p-4">
@@ -966,14 +1038,24 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  ) : (
  <p className="text-xs text-white/40">저장 후 다음 생성부터 적용됩니다.</p>
  )}
+ <div className="flex shrink-0 items-center gap-2">
+ <button
+ type="button"
+ onClick={handleCancelPersonalCliche}
+ disabled={isSavingPersonalCliche || !personalClicheDirty}
+ className="rounded-xl bg-[#424245] px-5 py-3 text-sm font-black text-[#f7f7f8] hover:brightness-110 disabled:opacity-50"
+ >
+ 취소
+ </button>
  <button
  type="button"
  onClick={handleSavePersonalCliche}
- disabled={isSavingPersonalCliche}
- className="rounded-xl bg-[#424245] px-5 py-3 text-sm font-black text-[#f7f7f8] hover:brightness-110 disabled:opacity-60"
+ disabled={isSavingPersonalCliche || !personalClicheDirty}
+ className="rounded-xl bg-[#ffbb22] px-5 py-3 text-sm font-black text-black hover:brightness-110 disabled:opacity-50"
  >
- {isSavingPersonalCliche ? '저장중...' : '개인 클리셰 저장'}
+ {isSavingPersonalCliche ? '저장중...' : '저장'}
  </button>
+ </div>
  </div>
  </section>
  </>

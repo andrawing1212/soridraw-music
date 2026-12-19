@@ -700,7 +700,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  <CacheDiagnosticBadge domain="googleGeminiApiKey" readLabel="조회" className="mb-3 ml-1" />
 
  <div className="rounded-[22px] bg-gradient-to-r from-[#ff5f9f]/12 to-[#ffb400]/8 p-4 text-sm leading-relaxed text-white/64">
- <b className="text-[#ff8fb4]">Google Gemini API</b>는 가사/프롬프트 생성에 사용{showMusicApi ? <>되고, <b className="text-[#c9a6ff]">Music API</b>는 음원 생성 및 크레딧 확인에 사용됩니다.</> : '됩니다.'} SORIDRAW 플랜은 API 비용이 아니라 편의 기능과 고급 기능을 여는 구조입니다.
+ Gemini API 키는 서버에서 관리됩니다. 무료 API 키를 발급받아 사용하세요.
  </div>
 
  <div className="mt-4 grid gap-4">

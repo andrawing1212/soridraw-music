@@ -583,7 +583,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  if (!user) {
  return (
- <div className="min-h-screen bg-[#161617] px-4 pt-20 pb-16 text-[var(--text-primary)]">
+ <div className="min-h-screen bg-[var(--sb-page,#0f0f10)] px-4 pt-20 pb-16 text-[var(--text-primary)]">
  <div className="mx-auto max-w-xl rounded-3xl bg-[var(--bg-secondary)] p-8 text-center shadow-2xl">
  <UserCircle2 className="mx-auto mb-4 h-10 w-10 text-zinc-200" />
  <h1 className="text-2xl font-black">로그인이 필요합니다</h1>
@@ -622,7 +622,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
      profilePhotoURL={effectiveAvatarUrl}
    />
  }>
- <div className="min-h-screen bg-[#161617] px-3 pt-20 pb-16 text-white sm:px-6">
+ <div className="min-h-screen bg-[var(--sb-page,#0f0f10)] px-3 pt-20 pb-16 text-white sm:px-6">
  <div className="@container mx-auto max-w-6xl space-y-5">
  <nav aria-label="내 계정" className="flex items-center justify-between gap-2">
  <div className="flex rounded-2xl bg-[#29292a] p-1">

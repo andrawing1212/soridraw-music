@@ -14,6 +14,60 @@ import { buildRecentLyricAntiRepeatInstruction, buildRecentTitleAntiRepeatInstru
 import { buildLyricStoryBriefInstruction } from "../../lyricStoryBrief";
 import { buildGlobalMoodDistributionInstruction, buildSongCreativeBriefInstruction, applyGlobalMoodDirectiveToProductionPrompt } from "../../songCreativeBrief";
 
+/** 첫 번째 균형 잡힌 JSON 객체 문자열을 추출한다(문자열 리터럴·이스케이프 인식). 없으면 null. */
+function extractFirstJsonObject(text: string): string | null {
+  for (let start = text.indexOf("{"); start !== -1; start = text.indexOf("{", start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) {
+        const candidate = text.slice(start, i + 1);
+        try {
+          JSON.parse(candidate);
+          return candidate;
+        } catch {
+          break; // 이 시작점은 유효하지 않음 → 다음 '{' 시도
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * V2 응답 JSON 관용 파싱. 정상 JSON은 기존과 동일하게 JSON.parse 결과를 그대로 반환한다.
+ * 실패 시에만 코드펜스·앞뒤 잡문을 제거하고 첫 JSON 객체를 추출한다. 복구 불가면 기존과 같은 오류를 던진다.
+ */
+export function parseV2SongResponseText(rawText: unknown): any {
+  const text = typeof rawText === "string" ? rawText : "";
+  let parsed: any;
+  try {
+    parsed = JSON.parse(text || "{}");
+  } catch (error: any) {
+    const stripped = text.replace(/^﻿/, "").replace(/```[a-zA-Z0-9_-]*/g, "");
+    const extracted = extractFirstJsonObject(stripped);
+    if (extracted === null) {
+      throw new Error(`Gemini v2 응답 형식 분석에 실패했습니다. (JSON parse 오류: ${error?.message || error})`);
+    }
+    parsed = JSON.parse(extracted);
+  }
+  // lyrics가 문자열로 온 경우 한국어 가사로 간주(객체가 아닌 값은 이후 단계에서 빈 값 처리)
+  if (parsed && typeof parsed === "object" && typeof parsed.lyrics === "string") {
+    parsed.lyrics = { korean: parsed.lyrics, english: "" };
+  }
+  return parsed;
+}
+
 export interface GenerateSongV2Deps {
   getAI: (apiKeyOverride?: string | null) => any;
   generateContentWithModelFallback: (
@@ -524,12 +578,7 @@ V2 CLEAN-ROOM RULES:
     deps.modelChain,
   );
 
-  let parsed: any;
-  try {
-    parsed = JSON.parse(response.text || "{}");
-  } catch (error: any) {
-    throw new Error(`Gemini v2 응답 형식 분석에 실패했습니다. (JSON parse 오류: ${error?.message || error})`);
-  }
+  const parsed: any = parseV2SongResponseText(response.text);
 
   if (!parsed || typeof parsed !== "object") {
     throw new Error("Gemini v2 생성 응답 데이터가 이상 상태입니다. 다시 시도해 주세요.");

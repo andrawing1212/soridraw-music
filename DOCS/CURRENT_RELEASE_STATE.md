@@ -1,3 +1,13 @@
+## CURRENT — APP455 관리자 Gemini 진단 fullMinimal V2 추출·확인 미리보기 정식 Hosting 배포 확인 (2026-12-19 KST)
+
+- **정식앱 455**: [PR #2061](https://github.com/andrawing1212/soridraw-music/pull/2061) → main `ed1c0cada`(관리자 진단 `fullMinimal` 미적용 원인 수정: V2 형식 미지원 → V2 추출·확인 미리보기·적용 여부 행 추가, 독립 검토 세션 89 승인 권고). Version [PR #2062](https://github.com/andrawing1212/soridraw-music/pull/2062) → main `142f855e3`; Hosting-only 배포 [PR #2063](https://github.com/andrawing1212/soridraw-music/pull/2063) → main `fd3ecec88`. 직접 배포 Actions 성공.
+- **배포 후 확인**: `soridraw.com` · `soridraw.web.app` 공개 버전 455 확인, 번들에서 `fullMinimal` V2 추출·확인 미리보기·적용 여부 행 확인.
+- **Functions**: 변경 없음. `generategeminicontent-00033-huf` 유지, main에서의 Functions 배포 금지 유지.
+- **롤백 대상**: Hosting APP454 (미실행), Functions 해당 없음.
+- **기록 위치**: [Issue #1603](https://github.com/andrawing1212/soridraw-music/issues/1603) 최신 댓글.
+
+---
+
 ## CURRENT — APP454 관리자 Gemini 진단 완전 최소 요청·경과시간 표시 정식 Hosting 배포 확인 (2026-12-19 KST)
 
 - **정식앱 454**: [PR #2057](https://github.com/andrawing1212/soridraw-music/pull/2057) → main `a9786fa6b`(관리자 진단 완전 최소 요청 `fullMinimal`·경과시간 표시, 독립 검토 세션 87 승인 권고). Version [PR #2058](https://github.com/andrawing1212/soridraw-music/pull/2058) → main `4d3f523c3`; Hosting-only 배포 [PR #2059](https://github.com/andrawing1212/soridraw-music/pull/2059) → main `958b191cb`. 직접 배포 Actions 성공.

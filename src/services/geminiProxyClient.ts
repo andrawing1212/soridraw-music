@@ -1,3 +1,4 @@
+import { takeGeminiTrial } from './geminiAdminTrial';
 import type { GoogleGenAI } from '@google/genai';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
 import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels } from './geminiModelPreferences';
@@ -507,6 +508,7 @@ async function generateContentViaFirebase(params: any): Promise<any> {
     },
     body: JSON.stringify({
       request: requestParams,
+      ...(takeGeminiTrial(user.uid, context, manualModels) ? { adminSongTrial: true } : {}),
       sessionId: serverSessionId,
       context,
       fallbackAttempt: Math.max(1, Math.round(Number(meta.fallbackAttempt) || 1)),

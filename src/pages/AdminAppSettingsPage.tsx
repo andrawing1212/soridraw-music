@@ -1,3 +1,4 @@
+import { hasGeminiTrial, setGeminiTrial } from '../services/geminiAdminTrial';
 import React, { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
 import { Compass, FlaskConical, Heart, Home, Library, Loader2, ShieldAlert, SlidersHorizontal, User as UserIcon, Zap } from 'lucide-react';
@@ -93,6 +94,14 @@ export default function AdminAppSettingsPage() {
   const [clicheLoadFailed, setClicheLoadFailed] = useState(false);
   const [isSavingCliche, setIsSavingCliche] = useState(false);
   const [clicheMessage, setClicheMessage] = useState('');
+  const [trial, setTrial] = useState(() => hasGeminiTrial(auth.currentUser?.uid || ''));
+  useEffect(() => {
+    if (!trial) return;
+    const timer = window.setInterval(() => {
+      if (!hasGeminiTrial(auth.currentUser?.uid || '')) setTrial(false);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [trial]);
   const [cacheDiagnosticsEnabled, setCacheDiagnosticsEnabledState] = useState(() => readCacheDiagnosticsEnabled(auth.currentUser?.uid || null));
 
   useEffect(() => {
@@ -398,6 +407,23 @@ export default function AdminAppSettingsPage() {
         </div>
 
         <NotificationAdminSchedule />
+
+        <section className="rounded-3xl bg-[var(--bg-secondary)] px-5 py-4 md:px-6">
+          <h3 className="text-sm font-black">Gemini 곡 생성 진단</h3>
+          <p className="my-2 text-xs text-[var(--text-secondary)]">
+            이 탭에서 10분 안에 Hydrogen, 3.8 또는 3.6 하나만 수동 선택해 생성하세요.
+            다음 첫 요청의 서버 응답을 최대 150초 기다립니다. 새로고침하거나 한 번 사용하면 기본값으로 돌아갑니다.
+            생성 시 API 할당량이 사용됩니다.
+          </p>
+          <button type="button" aria-pressed={trial} className="rounded-xl bg-[var(--button-bg,#333)] px-4 py-2 text-sm aria-pressed:bg-[#ffbb22] aria-pressed:text-black"
+            onClick={() => {
+              const uid = auth.currentUser?.uid || '';
+              setGeminiTrial(uid, !hasGeminiTrial(uid));
+              setTrial(hasGeminiTrial(uid));
+            }}>
+            {trial ? '진단 대기 중 · 기본값으로 복원' : '기본 대기시간 · 1회 연장하기'}
+          </button>
+        </section>
 
         <div className="flex items-center justify-between gap-4 rounded-3xl bg-[var(--bg-secondary)] px-5 py-4 shadow-sm md:px-6">
           <div className="min-w-0">

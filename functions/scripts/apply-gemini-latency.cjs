@@ -340,7 +340,7 @@ replaceOnce(
           continue;
         }
         const attemptStartedAt = Date.now();
-        const policyTimeoutMs = getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel);
+        const policyTimeoutMs = adminSongTrial ? 150_000 : getGeminiAttemptTimeoutMs(latencyPolicy, context, attemptModel);
         const remainingBudgetMs = latencyPolicy === "bounded-v1"
           ? geminiTotalDeadlineMs - Date.now() - 10_000
           : policyTimeoutMs;

@@ -1,5 +1,6 @@
 import { captureGeminiDiagBody, resolveAdminTrialModels, takeGeminiTrial } from './geminiAdminTrial';
 import type { GoogleGenAI } from '@google/genai';
+import { applyLite35ThinkingLow } from './gemini35LiteThinking';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
 import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels, readGeminiRawFixedModels } from './geminiModelPreferences';
 import { filterGeminiGeneralModels } from './geminiModelAvailability';
@@ -504,6 +505,13 @@ async function generateContentViaFirebase(params: any): Promise<any> {
     requestParams.model = modelChain[0];
     if (modelChain[0] === 'gemini-4-hydrogen') Object.assign(requestParams, normalizeModelRequest(requestParams));
   }
+  // 3.5 Lite가 최종 첫 모델일 때만 초기 생성·소형 보정 요청에 thinkingLevel LOW 지정(관리자 시험 경로 제외).
+  const lowThinkingRequest = applyLite35ThinkingLow(
+    requestParams,
+    modelChain[0] || String(requestParams?.model || ''),
+    !adminTrialModels && (isInitialSongGenerationContext(context) || isSmallRepairContext(context)),
+  );
+  if (lowThinkingRequest !== requestParams) requestParams.config = lowThinkingRequest.config;
   const releaseClientInFlight = acquireClientModelInFlight(modelChain[0] || '');
 
   const requestBody = {

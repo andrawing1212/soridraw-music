@@ -30,6 +30,7 @@ export function buildPromptEngineV2OutputInstruction(options: PromptEngineV2Inst
 - [Production] owns tempo when selected, groove, section movement, hook/release, dialogue ownership, and arrangement flow. Do not return [Arrangement].
 - Keep [Genre] short and music-first. Keep [Vocals] as a natural singer-directing sentence.
 - User free-text and Situation must shape [Sound], [Mood], [Production], and lyrics together; do not leave the story only inside [Vocals].
+- Tie the selected genre to a playing technique in [Sound] and place any selected point sound. Express mood and theme through a concrete change in dynamics or groove in [Production].
 - Avoid abstract AI phrases, mood-word repetition, and generic phone/room/coffee scenes unless the user actually gave that scene.
 - If the genre is fused, allow dense wording in Verse/Rap but keep Chorus/Hook breathable, short, and memorable.
 ${lyricRule}`;

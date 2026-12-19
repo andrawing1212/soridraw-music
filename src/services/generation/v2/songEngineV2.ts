@@ -14,9 +14,12 @@ import { buildRecentLyricAntiRepeatInstruction, buildRecentTitleAntiRepeatInstru
 import { buildLyricStoryBriefInstruction } from "../../lyricStoryBrief";
 import { buildGlobalMoodDistributionInstruction, buildSongCreativeBriefInstruction, applyGlobalMoodDirectiveToProductionPrompt } from "../../songCreativeBrief";
 
-/** 첫 번째 균형 잡힌 JSON 객체 문자열을 추출한다(문자열 리터럴·이스케이프 인식). 없으면 null. */
-function extractFirstJsonObject(text: string): string | null {
-  for (let start = text.indexOf("{"); start !== -1; start = text.indexOf("{", start + 1)) {
+/** 바깥쪽 곡 객체만 복구한다. 손상된 곡의 내부 lyrics나 앞쪽 메모는 건너뛴다. */
+function extractSongObject(text: string) {
+  const starts = /\{\s*(?="|\})/g;
+  let match: RegExpExecArray | null;
+  while ((match = starts.exec(text))) {
+    const start = match.index;
     let depth = 0;
     let inString = false;
     let escaped = false;
@@ -33,20 +36,23 @@ function extractFirstJsonObject(text: string): string | null {
       else if (ch === "}" && --depth === 0) {
         const candidate = text.slice(start, i + 1);
         try {
-          JSON.parse(candidate);
-          return candidate;
+          const song = JSON.parse(candidate);
+          if (song.title || song.koreanTitle || song.englishTitle) return song;
         } catch {
-          break; // 이 시작점은 유효하지 않음 → 다음 '{' 시도
+          // 파싱 불가능한 외부 객체 안으로 다시 들어가지 않는다.
         }
+        starts.lastIndex = i + 1;
+        break;
       }
     }
+    if (depth !== 0) break;
   }
   return null;
 }
 
 /**
  * V2 응답 JSON 관용 파싱. 정상 JSON은 기존과 동일하게 JSON.parse 결과를 그대로 반환한다.
- * 실패 시에만 코드펜스·앞뒤 잡문을 제거하고 첫 JSON 객체를 추출한다. 복구 불가면 기존과 같은 오류를 던진다.
+ * 실패 시에만 원문에서 곡 객체를 추출한다. 가사 내부의 코드펜스는 보존한다.
  */
 export function parseV2SongResponseText(rawText: unknown): any {
   const text = typeof rawText === "string" ? rawText : "";
@@ -54,12 +60,10 @@ export function parseV2SongResponseText(rawText: unknown): any {
   try {
     parsed = JSON.parse(text || "{}");
   } catch (error: any) {
-    const stripped = text.replace(/^﻿/, "").replace(/```[a-zA-Z0-9_-]*/g, "");
-    const extracted = extractFirstJsonObject(stripped);
-    if (extracted === null) {
+    parsed = extractSongObject(text);
+    if (parsed === null) {
       throw new Error(`Gemini v2 응답 형식 분석에 실패했습니다. (JSON parse 오류: ${error?.message || error})`);
     }
-    parsed = JSON.parse(extracted);
   }
   // lyrics가 문자열로 온 경우 한국어 가사로 간주(객체가 아닌 값은 이후 단계에서 빈 값 처리)
   if (parsed && typeof parsed === "object" && typeof parsed.lyrics === "string") {
@@ -399,9 +403,9 @@ function getRapMode(params: any): string {
 
 function defaultPromptLine(label: typeof V2_PRODUCTION_LABELS[number], params: any): string {
   const genre = unique([labelForId(params?.genre), ...labelsForIds(params?.subGenre), cleanText(params?.customGenreInput)]).join(" with ") || "genre-led pop fusion";
-  const sound = unique([...labelsForIds(params?.instrumentSounds), ...labelsForIds(params?.styles), cleanText(params?.customSoundInput)]).slice(0, 6).join(", ") || "balanced core instruments, clean texture";
-  const mood = unique([...labelsForIds(params?.moods), ...labelsForIds(params?.themes), cleanText(params?.customThemeInput), cleanText(params?.userInput)]).slice(0, 4).join(", ") || "clear emotional scene";
-  const vocals = params?.isNoLyrics ? "Instrumental only, no vocals, no humming" : "natural vocal with emotional delivery";
+  const sound = unique([cleanText(params?.customSoundInput), ...labelsForIds(params?.pointSounds), ...labelsForIds(params?.instrumentSounds), ...labelsForIds(params?.styles)]).slice(0, 6).join(", ") || "balanced core instruments, clean texture";
+  const mood = unique([cleanText(params?.customMoodInput), cleanText(params?.customThemeInput), ...labelsForIds(params?.moods), ...labelsForIds(params?.themes), cleanText(params?.userInput)]).slice(0, 4).join(", ") || "clear emotional scene";
+  const vocals = params?.isNoLyrics || params?.includeLyrics === false ? "Instrumental only, no vocals, no humming" : "natural vocal with emotional delivery";
   const production = unique([cleanText(params?.tempo), summarizeStructure(params), params?.vocal?.rap ? "rap-aware section flow" : "focused hook flow"]).join(", ") || "clear sectional contrast";
   if (label === "Genre") return genre;
   if (label === "Sound") return sound;
@@ -539,7 +543,7 @@ V2 CLEAN-ROOM RULES:
 - Do not write internal analysis, score tables, explanations, or implementation notes.
 - Do not repair bad output by adding generic sections. Start with clean intent.
 - Lyrics must use English section tags only and should sound natural for the selected language.
-- If lyricDraft exists, preserve its core words, emotion, and line breath before expanding.
+- If lyricDraft exists, preserve its allowed core words, emotion, and line breath before expanding. Hard bans take priority.
 - If no-lyrics mode is active, keep lyrics.korean and lyrics.english empty.
 - If only Korean lyrics are requested, keep lyrics.english empty.
 - If a secondary lyric language is requested, write lyrics.english in that selected secondary language's normal script when it is not English.

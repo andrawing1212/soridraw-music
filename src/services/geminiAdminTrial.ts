@@ -11,6 +11,12 @@ export function setGeminiTrial(uid: string, enabled: boolean) {
 export function hasGeminiTrial(uid: string) {
   return !!pending && pending.uid === uid && Date.now() < pending.expires;
 }
+// 관리자 시험 토큰 또는 진단 캡처가 유효하고 컨텍스트·단일 모델 조건이 맞을 때만 정지 모델 필터를 우회한 선택을 돌려준다.
+// 그 외(일반 사용자·자동·보정·번역·폴백)는 null. 서버는 별도로 requireAdminCaller로 adminSongTrial을 검증한다.
+export function resolveAdminTrialModels(uid: string, context: string, rawModels: readonly string[] | null): readonly string[] | null {
+  if (!uid || !(hasGeminiTrial(uid) || isGeminiDiagCaptureArmed(uid))) return null;
+  return eligible(context, rawModels) ? rawModels : null;
+}
 export function takeGeminiTrial(uid: string, context: string, models: readonly string[] | null) {
   if (!hasGeminiTrial(uid) || !eligible(context, models)) return false;
   pending = undefined;

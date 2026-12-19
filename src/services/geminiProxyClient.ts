@@ -1,7 +1,7 @@
-import { captureGeminiDiagBody, takeGeminiTrial } from './geminiAdminTrial';
+import { captureGeminiDiagBody, resolveAdminTrialModels, takeGeminiTrial } from './geminiAdminTrial';
 import type { GoogleGenAI } from '@google/genai';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
-import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels } from './geminiModelPreferences';
+import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels, readGeminiRawFixedModels } from './geminiModelPreferences';
 import { filterGeminiGeneralModels } from './geminiModelAvailability';
 import { recordGeminiAuditModelSkips } from './geminiAuditLog';
 
@@ -453,7 +453,11 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   const idToken = await user.getIdToken();
   const appCheckToken = await getFirebaseAppCheckToken();
   // Use only the ordered selection in manual mode across every outbound path.
-  const manualModels = readGeminiAutoModelFallback(user.uid) ? null : readGeminiFixedModels(user.uid);
+  const autoMode = readGeminiAutoModelFallback(user.uid);
+  // 관리자 시험 토큰/진단 캡처가 유효한 단일 시험 요청만 정지 모델 선택을 그대로 유지한다. 그 외는 항상 필터된 목록.
+  const adminTrialModels = autoMode ? null : resolveAdminTrialModels(
+    user.uid, String(params?.__soridrawMeta?.context || 'Gemini 호출').trim(), readGeminiRawFixedModels(user.uid));
+  const manualModels = autoMode ? null : ((adminTrialModels ? [...adminTrialModels] : null) || readGeminiFixedModels(user.uid));
   // A stale caller can retain a manual selection while auto mode changes.
   // Never let that stale primary spend a Hydrogen request in automatic mode.
   // 정지 모델(4 Hydrogen·3.8)을 요청한 오래된 호출자는 기본 모델로 대체한다(전송 경계 최종 가드).

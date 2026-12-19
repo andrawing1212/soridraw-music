@@ -13,6 +13,8 @@ const functionSource = source.slice(start, end)
   .replace('async function generateContentViaFirebase(params: any): Promise<any>', 'async function generateContentViaFirebase(params)')
   .replace(/\(error as any\)/g, 'error');
 
+// 실제 관리자 시험 모듈(의존성 없음)을 그대로 실행한다.
+const adminTrial = (() => { const m = { exports: {} }; new Function('module', 'exports', ts.transpileModule(fs.readFileSync('src/services/geminiAdminTrial.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(m, m.exports); return m.exports; })();
 const SUSPENDED = ['gemini-4-hydrogen', 'gemini-3.8-flash'];
 const dependencies = [
   'console', 'auth', 'getFirebaseAppCheckToken', 'normalizeModelRequest',
@@ -24,13 +26,13 @@ const dependencies = [
   'resolveGeminiFunctionName', 'GEMINI_LATENCY_POLICY', 'GEMINI_THINKING_POLICY',
   'getServerCooldownSkips', 'recordSessionModelOutcomes',
   'recordSlowSuccessModels', 'normalizeProxyError',
-  'filterGeminiGeneralModels', 'INITIAL_SONG_MODEL_CHAIN', 'takeGeminiTrial', 'captureGeminiDiagBody',
+  'filterGeminiGeneralModels', 'INITIAL_SONG_MODEL_CHAIN', 'takeGeminiTrial', 'captureGeminiDiagBody', 'resolveAdminTrialModels', 'readGeminiRawFixedModels',
 ];
 const factory = new Function(...dependencies, functionSource + '\nreturn generateContentViaFirebase;');
 
 // 기존 순서 보존 검증은 정책과 무관한 메커니즘이므로 항등 필터를 쓰고, 정지 정책은 아래 전용 테스트가 실제 정책으로 검증한다.
 const identityFilter = (models) => [...models];
-async function runCase({ suspend = false, auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null, primary = 'gemini-3.7-flash' }) {
+async function runCase({ suspend = false, filteredFixed = null, auto, fixed = ['gemini-3.8-flash'], context = 'generateSong', cooldown = null, primary = 'gemini-3.7-flash' }) {
   const outbound = [];
   const boundary = {
     console: { info() {}, warn() {} },
@@ -38,7 +40,7 @@ async function runCase({ suspend = false, auto, fixed = ['gemini-3.8-flash'], co
     async getFirebaseAppCheckToken() { return null; },
     normalizeModelRequest: (params) => ({ ...params }),
     readGeminiAutoModelFallback: () => auto,
-    readGeminiFixedModels: () => fixed,
+    readGeminiFixedModels: () => filteredFixed || (suspend ? fixed.filter((m) => !SUSPENDED.includes(m)) : fixed),
     normalizeRequestedModelChain: (meta, params) => [params.model, ...(meta.modelChain || [])],
     getPreFilteredCooldownSkips: () => [],
     resolveAdaptiveSmallRepair: () => null,
@@ -68,8 +70,10 @@ async function runCase({ suspend = false, auto, fixed = ['gemini-3.8-flash'], co
     normalizeProxyError: () => new Error('unexpected proxy failure'),
     filterGeminiGeneralModels: suspend ? (models) => models.filter((m) => !SUSPENDED.includes(m)) : identityFilter,
     INITIAL_SONG_MODEL_CHAIN: ['gemini-3.5-flash-lite'],
-    takeGeminiTrial: () => false,
-    captureGeminiDiagBody() {},
+    takeGeminiTrial: adminTrial.takeGeminiTrial,
+    captureGeminiDiagBody: adminTrial.captureGeminiDiagBody,
+    resolveAdminTrialModels: adminTrial.resolveAdminTrialModels,
+    readGeminiRawFixedModels: () => fixed,
   };
   const generate = factory(...dependencies.map((key) => boundary[key]));
   const params = {
@@ -399,4 +403,54 @@ test('suspended models cannot be toggled on and manual cap is three',()=>{
   assert.deepEqual(toggle(v,'gemini-4-hydrogen'),v);
   assert.deepEqual(toggle(v,'gemini-3.8-flash'),v);
   assert.deepEqual(toggle(toggle(v,second),fourth),selection(false,first,second,fourth));
+});
+
+test('admin trial token keeps a suspended manual single; ordinary requests still filter it', async () => {
+  for (const model of ['gemini-4-hydrogen', 'gemini-3.8-flash']) {
+    adminTrial.setGeminiTrial('synthetic-user', true);
+    const trial = await runCase({ auto: false, fixed: [model], suspend: true });
+    await trial.promise;
+    assert.deepEqual(trial.outbound[0].modelChain, [model]);
+    assert.equal(trial.outbound[0].request.model, model);
+    assert.equal(trial.outbound[0].adminSongTrial, true);
+    adminTrial.setGeminiTrial('synthetic-user', false);
+    // 토큰 없는 일반 요청: 필터 목록(boundary가 정책 필터를 적용)만 사용되며 정지 모델은 전송되지 않는다.
+    const ordinary = await runCase({ auto: false, fixed: [model], suspend: true, filteredFixed: ['gemini-3.5-flash-lite'] });
+    await ordinary.promise;
+    assert.deepEqual(ordinary.outbound[0].modelChain, ['gemini-3.5-flash-lite']);
+    assert.equal(ordinary.outbound[0].adminSongTrial, undefined);
+  }
+});
+test('admin trial bypass is limited to song contexts, single model and valid token; auto mode never bypasses', async () => {
+  adminTrial.setGeminiTrial('synthetic-user', true);
+  const repair = await runCase({ auto: false, fixed: ['gemini-4-hydrogen'], suspend: true, context: 'smallRepair', filteredFixed: ['gemini-3.5-flash-lite'] });
+  await repair.promise;
+  assert.deepEqual(repair.outbound[0].modelChain, ['gemini-3.5-flash-lite']);
+  const multi = await runCase({ auto: false, fixed: ['gemini-4-hydrogen', 'gemini-3.6-flash'], suspend: true, filteredFixed: ['gemini-3.6-flash'] });
+  await multi.promise;
+  assert.deepEqual(multi.outbound[0].modelChain, ['gemini-3.6-flash']);
+  adminTrial.setGeminiTrial('synthetic-user', false);
+  const expired = await runCase({ auto: false, fixed: ['gemini-4-hydrogen'], suspend: true, filteredFixed: ['gemini-3.5-flash-lite'] });
+  await expired.promise;
+  assert.deepEqual(expired.outbound[0].modelChain, ['gemini-3.5-flash-lite']);
+  adminTrial.setGeminiTrial('synthetic-user', true);
+  const auto = await runCase({ auto: true, fixed: ['gemini-4-hydrogen'], primary: 'gemini-4-hydrogen', suspend: true });
+  await auto.promise;
+  assert.equal(auto.outbound[0].request.model, 'gemini-3.5-flash-lite');
+  adminTrial.setGeminiTrial('synthetic-user', false);
+});
+test('diagnostic capture arming also keeps the suspended manual single for the captured request', async () => {
+  adminTrial.armGeminiDiagCapture('synthetic-user', true);
+  const c = await runCase({ auto: false, fixed: ['gemini-3.8-flash'], suspend: true });
+  await c.promise;
+  assert.equal(c.outbound[0].request.model, 'gemini-3.8-flash');
+  assert.equal(adminTrial.readGeminiDiagCapture('synthetic-user')?.model, 'gemini-3.8-flash');
+  adminTrial.armGeminiDiagCapture('synthetic-user', false);
+});
+test('only the proxy admin gate calls the raw selection reader', () => {
+  for (const f of fs.readdirSync('src', { recursive: true }).filter((x) => /.(ts|tsx)$/.test(x) && fs.statSync('src/' + x).isFile())) {
+    const text = fs.readFileSync('src/' + f, 'utf8');
+    if (!text.includes('readGeminiRawFixedModels')) continue;
+    assert.ok(/geminiModelPreferences.ts$|geminiProxyClient.ts$/.test(f), f);
+  }
 });

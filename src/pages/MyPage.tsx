@@ -42,6 +42,8 @@ import {
   GEMINI_SELECTION_EVENT,
 } from '../services/geminiModelPreferences';
 
+import { GEMINI_MANUAL_MODEL_MAX, isGeminiGeneralModelAvailable } from '../services/geminiModelAvailability';
+
 const GEMINI_MANUAL_MODEL_OPTIONS = [
   { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', ready: true },
   { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', ready: true },
@@ -49,7 +51,6 @@ const GEMINI_MANUAL_MODEL_OPTIONS = [
   { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash', ready: true },
   { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', ready: true },
 ] as const;
-import { GEMINI_MANUAL_MODEL_MAX, isGeminiGeneralModelAvailable } from '../services/geminiModelAvailability';
 import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfileCache } from '../lib/userProfileCache';
 import { MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled, writeMenuHelpTipsEnabled } from '../lib/menuHelpPreference';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../services/profileAvatarAuthority';

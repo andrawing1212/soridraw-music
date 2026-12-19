@@ -240,6 +240,14 @@ export function readGeminiSelection(uid?: string | null): GeminiSelection {
   const models = filterGeminiGeneralModels(value.models);
   return {auto: value.auto, models: models.length ? models : [DEFAULT_GEMINI_FIXED_MODEL]};
 }
+// 관리자 시험·진단 전용: 정지 모델 필터를 거치지 않은 저장 선택. 일반 경로에서 호출 금지
+// (geminiProxyClient가 geminiAdminTrial.resolveAdminTrialModels 조건을 통과한 경우에만 사용).
+export function readGeminiRawFixedModels(uid?: string | null): GeminiFixedModel[] {
+  const key = resolveGeminiPreferenceUid(uid);
+  if (!key || typeof window === 'undefined') return [DEFAULT_GEMINI_FIXED_MODEL];
+  const state = stateFor(key);
+  return [...(state.pending?.target || state.confirmed).models];
+}
 export function readGeminiAutoModelFallback(uid?: string | null): boolean {
   return readGeminiSelection(uid).auto;
 }

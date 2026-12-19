@@ -68,4 +68,65 @@ assert.equal(recoverV2HardBanCard('[Verse 1]\nUnder neon signs', {}), '[Verse 1]
 const pair = recoverV2HardBanCard('[Verse 1]\n내가 웃은 건\n미로\n비가 와서\n둘이 걸어', {});
 assert.deepEqual(findLyricHardBanViolations(pair, {}), []);
 assert.throws(() => recoverV2HardBanCard('[Verse 1]\n미로', {}), /보존할 수 있는/);
+// 실제 공개 진입점을 번들한다. 마지막 검사만 복구 함수에 결함을 주입한다.
+const { build } = await import('esbuild');
+const bundle = await build({
+  entryPoints: ['src/services/geminiService.ts'],
+  bundle: true, write: false, platform: 'browser', format: 'cjs',
+  plugins: [{
+    name: 'offline-generation',
+    setup(builder) {
+      builder.onResolve({ filter: /^(\.\.\/firebase|\.\/geminiProxyClient|\.\/generation\/v2\/lyricHardBanV2)$/ }, ({ path }) => ({ path, namespace: 'mock' }));
+      builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
+        contents: `export const db = null;
+          export const recoverV2HardBanCard = recoverCard;
+          export const auth = { currentUser: { uid: "offline" } };
+          export const createGeminiServerProxy = () => ({ models: { generateContent: offlineRequest } });`,
+      }));
+    },
+  }],
+});
+const calls: string[] = [];
+let input = song;
+let correction = '{}';
+let bypassRecovery = false;
+const recoverCard = (source: string, params: unknown) =>
+  bypassRecovery ? source : recoverV2HardBanCard(source, params);
+const service = { exports: {} as typeof import('../src/services/geminiService') };
+new Function('module', 'recoverCard', 'offlineRequest', bundle.outputFiles[0].text)(service, recoverCard, async (request: any) => {
+  const context = request.__soridrawMeta.context;
+  calls.push(context);
+  if (context === 'generateSong v2 clean-room') return { text: JSON.stringify(input) };
+  assert.equal(context, 'rewriteLyricHardBanCards');
+  return { text: correction };
+});
+const generate = () => {
+  calls.length = 0;
+  return service.exports.generateSong({ generationEngineVersion: 'v2', lyricLanguages: ['ko', 'en'] } as any);
+};
+const normal = await generate();
+assert.deepEqual(normal.lyrics, song.lyrics);
+assert.deepEqual(calls, ['generateSong v2 clean-room']);
+input = { ...song, lyrics: {
+  korean: '[Verse 1]\n둘 다 우산을 접었어\n미로 속에 미로\n[Chorus 1]\n미로',
+  english: '[Verse 1]\nWe both closed our umbrellas\n[Chorus 1]\nUnder neon signs',
+} };
+const failed = await generate();
+assert.deepEqual(calls, ['generateSong v2 clean-room', 'rewriteLyricHardBanCards']);
+assert.equal(failed.lyrics.korean, '[Verse 1]\n둘 다 우산을 접었어\n둘 다 우산을 접었어\n[Chorus 1]\n둘 다 우산을 접었어');
+assert.equal(failed.lyrics.english, '[Verse 1]\nWe both closed our umbrellas\n[Chorus 1]\nUnder shop lights');
+assert.ok('lyricsByLanguage' in failed.appliedKeywords);
+assert.deepEqual(failed.appliedKeywords.lyricsByLanguage, { ko: failed.lyrics.korean, en: failed.lyrics.english });
+correction = JSON.stringify({ cards: [
+  { key: 'korean', replacements: [{ lineNumber: 3, text: '비를 맞고 걸어' }, { lineNumber: 5, text: '이대로 걷자' }] },
+  { key: 'secondary', replacements: [{ lineNumber: 4, text: 'Walk with me' }] },
+] });
+const fixed = await generate();
+assert.match(fixed.lyrics.korean, /비를 맞고 걸어\n\[Chorus 1\]\n이대로 걷자/);
+assert.match(fixed.lyrics.english, /Walk with me$/);
+assert.deepEqual(calls, ['generateSong v2 clean-room', 'rewriteLyricHardBanCards']);
+correction = '{}';
+bypassRecovery = true;
+await assert.rejects(generate(), /금지어가 최종 결과에 남아/);
+assert.deepEqual(calls, ['generateSong v2 clean-room', 'rewriteLyricHardBanCards']);
 console.log('verify-v2-lite-quality: PASS');

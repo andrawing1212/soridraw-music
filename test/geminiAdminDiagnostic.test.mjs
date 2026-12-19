@@ -198,3 +198,40 @@ test('소스 점검: 경과시간 카운터 존재, 150초 제한 값 미변경'
   const diff = readFileSync('src/services/geminiAdminDiagnostic.ts', 'utf8') + readFileSync('src/services/geminiAdminTrial.ts', 'utf8');
   assert.ok(!/150_?000|setTimeout|AbortController|AbortSignal/.test(diff));
 });
+
+// V2 캡처 형식(songEngineV2의 SELECTED INPUTS 한 줄 형식, Classic 머리말 없음)
+const v2System = (over = {}) => ['SORIDRAW GENERATION ENGINE v2 — CLEAN-ROOM ROUTE', 'SELECTED INPUTS:',
+  `GENRE: ${over.genre ?? 'Acoustic Pop / Alternative Pop'}`, 'STYLE: No style selected', 'SOUND: No extra sound selected',
+  `MOOD: ${over.mood ?? 'warm, nostalgic, calm, hopeful'}`, `THEME: ${over.theme ?? 'rainy day, farewell'}`, 'TEMPO: not selected',
+  'V2 CLEAN-ROOM RULES:\n- ' + 'rule. '.repeat(3000)].join('\n');
+const v2Body = (over) => { const b = realBody(true); b.request.config.systemInstruction = v2System(over); return b; };
+
+test('V2 캡처 형식에서 장르·분위기·주제를 추출해 완전 최소가 적용된다', () => {
+  assert.deepEqual(D.extractEssentialFields(v2System()), { genre: 'Acoustic Pop / Alternative Pop', mood: 'warm, nostalgic, calm, hopeful', theme: 'rainy day, farewell' });
+  const real = JSON.stringify(v2Body());
+  const b = D.buildDiagnosticBody(real, M, { ...off, fullMinimal: true });
+  assert.ok(b.changes.length >= 4);
+  const j = JSON.parse(b.json);
+  for (const v of ['Acoustic Pop / Alternative Pop', 'warm, nostalgic', 'rainy day, farewell']) assert.ok(j.request.contents.includes(v));
+  assert.ok(b.sizes.requestBytes < b.originalSizes.requestBytes / 4);
+  const p = D.previewDiagnostic(real, M, { ...off, fullMinimal: true });
+  assert.ok(p.ok && p.requestBytes === b.sizes.requestBytes && p.changes.length === b.changes.length);
+  assert.deepEqual(D.previewDiagnostic(real, M, off), { ok: true, changes: [], requestBytes: p.originalRequestBytes, originalRequestBytes: p.originalRequestBytes, systemInstructionChars: p.originalSystemInstructionChars, originalSystemInstructionChars: p.originalSystemInstructionChars });
+});
+
+test('V2 필수값 없음은 조용한 무적용이 아니라 명확한 거부와 한국어 설명', () => {
+  const p = D.previewDiagnostic(JSON.stringify(v2Body({ theme: 'No theme selected' })), M, { ...off, fullMinimal: true });
+  assert.deepEqual(p, { ok: false, reason: 'full-minimal-missing-theme' });
+  assert.ok(D.describeDiagReason(p.reason).includes('주제'));
+});
+
+test('실행 결과에 체크된 옵션 수가 담기고 UI는 미리보기·적용 여부를 표시', async () => {
+  T.armGeminiDiagCapture('u', true); T.captureGeminiDiagBody('u', 'generateSong', [M], v2Body()); T.setGeminiTrial('u', false);
+  const r0 = await D.runGeminiDiagnostic({ uid: 'u', options: off }, async () => ({ httpStatus: 200, ok: true, code: null, adminDiag: null }));
+  assert.equal(r0.requestedOptions, 0); assert.deepEqual(r0.changes, []);
+  T.armGeminiDiagCapture('u', true); T.captureGeminiDiagBody('u', 'generateSong', [M], v2Body()); T.setGeminiTrial('u', false);
+  const r1 = await D.runGeminiDiagnostic({ uid: 'u', options: { ...off, fullMinimal: true } }, async () => ({ httpStatus: 200, ok: true, code: null, adminDiag: null }));
+  assert.equal(r1.requestedOptions, 1); assert.ok(r1.changes.length);
+  const ui = readFileSync('src/pages/AdminAppSettingsPage.tsx', 'utf8');
+  assert.ok(ui.includes('previewDiagnostic(') && ui.includes('적용될 변경') && ui.includes('예상 전송 크기') && ui.includes("'적용 여부'") && ui.includes('options: chosen'));
+});

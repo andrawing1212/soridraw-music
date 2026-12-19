@@ -1,5 +1,6 @@
 import { hasGeminiTrial, setGeminiTrial } from '../services/geminiAdminTrial';
-import { DIAG_DEFAULT_GENRE, DIAG_DEFAULT_OPTIONS, DIAG_DEFAULT_TOPIC, DIAG_MODELS, runGeminiDiagnostic, type DiagOptions, type DiagRunResult } from '../services/geminiAdminDiagnostic';
+import { DIAG_DEFAULT_OPTIONS, runGeminiDiagnostic, type DiagOptions, type DiagRunResult } from '../services/geminiAdminDiagnostic';
+import { armGeminiDiagCapture, isGeminiDiagCaptureArmed, readGeminiDiagCapture } from '../services/geminiAdminTrial';
 import React, { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
 import { Compass, FlaskConical, Heart, Home, Library, Loader2, ShieldAlert, SlidersHorizontal, User as UserIcon, Zap } from 'lucide-react';
@@ -466,29 +467,34 @@ export default function AdminAppSettingsPage() {
 }
 
 const DIAG_TOGGLES: Array<{ key: keyof DiagOptions; label: string; hint: string }> = [
-  { key: 'thinkingLowest', label: '① 추론 최저 지원 수준', hint: 'ON: adminDiagThinking="lowest" / OFF: 기존' },
-  { key: 'promptMinimal', label: '② 프롬프트 조립 최소', hint: 'ON: 장르·주제·언어·구조 한 줄 지시만' },
-  { key: 'lyricRulesMinimal', label: '③ 가사 규칙 최소', hint: 'ON: 가사 생성에 필요한 최소 요청만' },
-  { key: 'schemaMinimal', label: '④ JSON schema 최소', hint: 'ON: title/lyrics만 / OFF: 표준 schema' },
+  { key: 'thinkingLowest', label: '① 추론 최저 지원 수준', hint: 'ON: 요청 복제본의 thinkingConfig 최저/제거 + adminDiagThinking="lowest". 서버 적용 여부는 결과의 추론 수준(thinkingLevelSent)으로 확인하며, 서버가 적용하기 전에는 서버 쪽 효과가 없습니다.' },
+  { key: 'promptMinimal', label: '② 사용자 지시(contents) 축약', hint: 'ON: 사용자 지시를 앞 400자로 축약' },
+  { key: 'lyricRulesMinimal', label: '③ 가사 규칙 구간 제거', hint: 'ON: systemInstruction의 LYRIC 머리말 규칙 블록 제거(제거 글자 수 표시)' },
+  { key: 'schemaMinimal', label: '④ JSON schema 최소', hint: 'ON: 필수(required) 구조만 남긴 최소 schema / OFF: 실제 schema 그대로' },
 ];
 
 function GeminiDiagnosticPanel() {
+  const uid = auth.currentUser?.uid || '';
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<DiagOptions>({ ...DIAG_DEFAULT_OPTIONS });
-  const [model, setModel] = useState<string>(DIAG_MODELS[0]);
-  const [genre, setGenre] = useState(DIAG_DEFAULT_GENRE);
-  const [topic, setTopic] = useState(DIAG_DEFAULT_TOPIC);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DiagRunResult | null>(null);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setInterval(() => setTick(v => v + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+  const armed = isGeminiDiagCaptureArmed(uid);
+  const captured = readGeminiDiagCapture(uid);
 
   const run = async () => {
-    const uid = auth.currentUser?.uid || '';
-    if (running || !uid) return;
-    if (!window.confirm('무료 한도(모델별 하루 20회) 1회를 소비합니다. 단일 호출이며 자동 재시도·후속 호출·곡 저장은 없습니다. 실행할까요?')) return;
+    if (running || !uid || !captured) return;
+    if (!window.confirm('무료 한도(모델별 하루 20회) 1회를 소비합니다. 캡처한 실제 요청의 복제본을 단일 호출로 보내며 자동 재시도·후속 호출·곡 저장은 없습니다. 실행할까요?')) return;
     setRunning(true);
     setResult(null);
     try {
-      setResult(await runGeminiDiagnostic({ uid, model, genre, topic, options }));
+      setResult(await runGeminiDiagnostic({ uid, options }));
     } finally {
       // 자동 복원: 실행 후 모든 옵션을 기본값으로 되돌린다.
       setOptions({ ...DIAG_DEFAULT_OPTIONS });
@@ -498,8 +504,9 @@ function GeminiDiagnosticPanel() {
 
   const d = result?.serverDiag || null;
   const ms = (v: number | null | undefined) => (v === null || v === undefined ? '-' : `${v}ms`);
-  const rows: Array<[string, string]> = result ? [
-    ['요청 크기', `${d?.requestBytes ?? result.sizes?.requestBytes ?? '-'} bytes (시스템 지시 ${d?.systemInstructionChars ?? result.sizes?.systemInstructionChars ?? '-'}자)`],
+  const rows: Array<[string, string]> = result?.state === 'done' ? [
+    ['요청 크기', `요청 ${result.sizes?.requestBytes ?? '-'} bytes / 서버 보고 ${d?.requestBytes ?? '-'} bytes`],
+    ['지시문 글자 수', `${result.sizes?.systemInstructionChars ?? '-'}자 (서버 보고 ${d?.systemInstructionChars ?? '-'}자, 가사 규칙 제거 ${result.sizes?.removedRuleChars ?? 0}자)`],
     ['추론 수준', d?.thinkingLevelSent ?? '-'],
     ['첫 바이트', ms(d?.firstByteMs)],
     ['첫 텍스트 delta', ms(d?.firstTextDeltaMs)],
@@ -519,9 +526,17 @@ function GeminiDiagnosticPanel() {
       {open && (
         <div className="mt-3 space-y-3 text-xs text-[var(--text-secondary)]">
           <p>
-            단일 모델·1회 호출입니다. 실행 후 옵션은 기본값으로 복원되고 10분 안에 사용해야 합니다.
-            실패해도 자동 재시도하지 않으며, 진단 응답은 곡으로 저장되지 않습니다.
+            실제 곡 생성이 만든 요청 1건을 이 탭 메모리에 캡처(10분, 저장·로그 없음)한 뒤, 그 복제본에만 아래 변형을 적용해 단일 호출합니다.
+            토글이 모두 OFF면 실제 요청과 동일합니다. 실행은 즉시 1회 소비되고 옵션은 기본값으로 복원되며, 실패해도 자동 재시도하지 않고 진단 응답은 곡으로 저장되지 않습니다.
           </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={running}
+              onClick={() => { armGeminiDiagCapture(uid, !armed); setResult(null); setTick(v => v + 1); }}
+              className="rounded-xl bg-[var(--button-bg,#333)] px-3 py-1.5 aria-pressed:bg-[#ffbb22] aria-pressed:text-black" aria-pressed={armed}>
+              {armed ? '캡처 대기 중 — 모델 1개를 수동 선택해 곡 생성 1회 (해제)' : '다음 실제 곡 생성 요청 캡처'}
+            </button>
+            <span>{captured ? `캡처됨: ${captured.model} / ${captured.json.length}자 (이 곡 생성 자체는 평소처럼 1회 호출됩니다)` : '캡처 없음'}</span>
+          </div>
           <div className="space-y-2">
             {DIAG_TOGGLES.map(t => (
               <label key={t.key} className="flex items-start gap-2">
@@ -535,14 +550,7 @@ function GeminiDiagnosticPanel() {
               <span><b>⑤ 후속 보정·번역 호출 없음</b> — 항상 단일 호출이며 후속 호출은 이 도구에서 실행하지 않습니다.</span>
             </label>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select value={model} disabled={running} onChange={e => setModel(e.target.value)} className="rounded-lg bg-[var(--button-bg,#333)] px-2 py-1">
-              {DIAG_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
-            </select>
-            <input value={genre} disabled={running} maxLength={80} onChange={e => setGenre(e.target.value)} placeholder="장르" className="rounded-lg bg-[var(--button-bg,#333)] px-2 py-1" />
-            <input value={topic} disabled={running} maxLength={200} onChange={e => setTopic(e.target.value)} placeholder="주제" className="min-w-[12rem] flex-1 rounded-lg bg-[var(--button-bg,#333)] px-2 py-1" />
-          </div>
-          <button type="button" disabled={running} onClick={run}
+          <button type="button" disabled={running || !captured} onClick={run}
             className="rounded-xl bg-[#ffbb22] px-4 py-2 text-sm font-bold text-black disabled:opacity-50">
             {running ? '진단 실행 중…' : '진단 1회 실행'}
           </button>

@@ -1,4 +1,4 @@
-import { takeGeminiTrial } from './geminiAdminTrial';
+import { captureGeminiDiagBody, takeGeminiTrial } from './geminiAdminTrial';
 import type { GoogleGenAI } from '@google/genai';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
 import { getGeminiModelCooldown, readGeminiAutoModelFallback, readGeminiFixedModels } from './geminiModelPreferences';
@@ -499,6 +499,18 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   }
   const releaseClientInFlight = acquireClientModelInFlight(modelChain[0] || '');
 
+  const requestBody = {
+    request: requestParams,
+    ...(takeGeminiTrial(user.uid, context, manualModels) ? { adminSongTrial: true } : {}),
+    sessionId: serverSessionId,
+    context,
+    fallbackAttempt: Math.max(1, Math.round(Number(meta.fallbackAttempt) || 1)),
+    modelChain: modelChain.length ? modelChain : undefined,
+    fallbackInstruction: String(meta.fallbackInstruction || '').trim().slice(0, 5000) || undefined,
+    latencyPolicy: GEMINI_LATENCY_POLICY,
+    thinkingPolicy: GEMINI_THINKING_POLICY,
+  };
+  captureGeminiDiagBody(user.uid, context, manualModels, requestBody);
   const response = await fetch(`${CLOUD_FUNCTIONS_BASE_URL}/${resolveGeminiFunctionName()}`, {
     method: 'POST',
     headers: {
@@ -506,17 +518,7 @@ async function generateContentViaFirebase(params: any): Promise<any> {
       Authorization: `Bearer ${idToken}`,
       ...(appCheckToken ? { 'X-Firebase-AppCheck': appCheckToken } : {}),
     },
-    body: JSON.stringify({
-      request: requestParams,
-      ...(takeGeminiTrial(user.uid, context, manualModels) ? { adminSongTrial: true } : {}),
-      sessionId: serverSessionId,
-      context,
-      fallbackAttempt: Math.max(1, Math.round(Number(meta.fallbackAttempt) || 1)),
-      modelChain: modelChain.length ? modelChain : undefined,
-      fallbackInstruction: String(meta.fallbackInstruction || '').trim().slice(0, 5000) || undefined,
-      latencyPolicy: GEMINI_LATENCY_POLICY,
-      thinkingPolicy: GEMINI_THINKING_POLICY,
-    }),
+    body: JSON.stringify(requestBody),
   }).finally(releaseClientInFlight);
 
   const appCheckStatus = response.headers.get('X-SORIDRAW-App-Check-Status') || 'not-reported';
@@ -554,13 +556,9 @@ async function generateContentViaFirebase(params: any): Promise<any> {
   };
 }
 
-// 관리자 진단 전용 단일 전송. 시험 토큰 소비는 호출 측(geminiAdminDiagnostic)이 이미 수행했다.
+// 관리자 진단 전용 단일 전송. 호출 측(geminiAdminDiagnostic)이 시험 토큰을 이미 소비했고 body를 완성했다.
 // 재시도·쿨다운 기록·감사 로그·응답 본문 반환을 하지 않는다(상태와 adminDiag만 반환).
-export async function postGeminiAdminDiagnostic(args: {
-  request: Record<string, unknown>;
-  body: { adminDiagThinking?: 'lowest' };
-  model: string;
-}): Promise<{ httpStatus: number; ok: boolean; code: string | null; adminDiag: unknown }> {
+export async function postGeminiAdminDiagnostic(body: Record<string, unknown>): Promise<{ httpStatus: number; ok: boolean; code: string | null; adminDiag: unknown }> {
   const user = auth.currentUser;
   if (!user?.uid) throw new Error('로그인이 필요합니다.');
   const idToken = await user.getIdToken();
@@ -572,17 +570,7 @@ export async function postGeminiAdminDiagnostic(args: {
       Authorization: `Bearer ${idToken}`,
       ...(appCheckToken ? { 'X-Firebase-AppCheck': appCheckToken } : {}),
     },
-    body: JSON.stringify({
-      request: normalizeModelRequest(args.request),
-      adminSongTrial: true,
-      ...args.body,
-      sessionId: `diag-${Date.now().toString(36)}`,
-      context: 'generateSong',
-      fallbackAttempt: 1,
-      modelChain: [args.model],
-      latencyPolicy: GEMINI_LATENCY_POLICY,
-      thinkingPolicy: GEMINI_THINKING_POLICY,
-    }),
+    body: JSON.stringify(body),
   });
   const payload = await response.json().catch(() => null);
   return {

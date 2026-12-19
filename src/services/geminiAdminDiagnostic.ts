@@ -1,121 +1,99 @@
-import { setGeminiTrial, takeGeminiTrial } from './geminiAdminTrial';
+import { readGeminiDiagCapture, restoreGeminiTrial, setGeminiTrial, snapshotGeminiTrial, takeGeminiTrial } from './geminiAdminTrial';
 
-// 관리자 전용 Gemini 진단(1회). 일반 곡 생성 흐름(geminiService)과 코드 경로가 완전히 분리되어 있고
-// 응답을 어디에도 저장하지 않는다. 진단용 요청은 이 모듈에서 별도로 조립한다.
-// 주의: 실제 곡 생성 본문 조립은 geminiService 내부에 있어 재사용할 수 없으므로,
-// OFF(표준) 조립은 "진단용 표준 조립"이며 실제 곡 생성 요청과 바이트가 동일하지 않다.
+// 관리자 전용 Gemini 진단(1회). 실제 곡 생성 흐름이 만든 요청 본문(프록시 클라이언트의 요청 직전 지점에서 메모리에만 캡처)을
+// 그대로 복제해, 진단 1회에 한해 복제본에만 변형을 적용한다. 토글이 모두 OFF면 실제 요청과 바이트 동일하다.
+// 후속 보정·번역은 이 도구가 실행하지 않는다(단일 fetch). 응답 본문은 받아도 폐기하며 어디에도 저장하지 않는다.
 
 export const DIAG_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash'] as const;
-export type DiagModel = typeof DIAG_MODELS[number];
 
 export type DiagOptions = {
-  thinkingLowest: boolean; // ① 추론 최저 지원 수준 (adminDiagThinking:"lowest")
-  promptMinimal: boolean; // ② 프롬프트 조립 최소
-  lyricRulesMinimal: boolean; // ③ 가사 규칙 최소
-  schemaMinimal: boolean; // ④ JSON schema 최소
-  // ⑤ 후속 보정·번역 호출 없음: 이 도구는 항상 단일 호출이며 토글과 무관하게 후속 호출을 실행하지 않는다.
+  thinkingLowest: boolean; // ① thinkingConfig 최저/제거 + adminDiagThinking:"lowest"
+  promptMinimal: boolean; // ② 사용자 지시(contents) 축약
+  lyricRulesMinimal: boolean; // ③ systemInstruction의 가사 규칙 구간 제거
+  schemaMinimal: boolean; // ④ responseSchema를 필수 구조만 남긴 최소 schema로 축소
 };
 export const DIAG_DEFAULT_OPTIONS: Readonly<DiagOptions> = Object.freeze({
   thinkingLowest: false, promptMinimal: false, lyricRulesMinimal: false, schemaMinimal: false,
 });
-export const DIAG_DEFAULT_GENRE = 'neoclassical';
-export const DIAG_DEFAULT_TOPIC = 'a quiet morning by the window';
-export const DIAG_CONTEXT = 'generateSong';
+export const DIAG_CONTENTS_LIMIT = 400;
 
-const PERSONA = 'You are a professional music composer and lyricist.';
+function utf8Bytes(text: string): number { return new TextEncoder().encode(text).length; }
 
-function promptPart(o: DiagOptions, genre: string, topic: string): string {
-  if (o.promptMinimal) return `Genre: ${genre}. Theme: ${topic}. Language: English. Structure: Verse, Chorus.`;
-  return [
-    'MUSIC CONDITIONS:',
-    `- Genre: ${genre}`,
-    `- Theme/story: ${topic}`,
-    '- Language: English',
-    '- Required structure, in this exact order: [Intro], [Verse 1], [Pre-Chorus 1], [Chorus 1], [Verse 2], [Pre-Chorus 2], [Chorus 2], [Bridge], [Final Chorus], [Outro].',
-    '- Resolve one story context first, then derive the atmosphere from the theme with mood as added color only.',
-    '- Write a concise production prompt describing instrumentation, tempo feel and vocal character for the genre.',
-    '- Keep every section consistent with the same story context and the same whole-song arc: opening, development, rise, payoff, turn, final payoff, ending.',
-    '- Repeated sections preserve identity while changing local execution or payoff.',
-  ].join('\n');
+/** 빈 줄로 구분된 블록 중 첫 줄이 대문자 머리말이며 LYRIC을 포함하는 블록(가사 규칙 구간)을 제거한다. */
+export function stripLyricRuleBlocks(text: string): { text: string; removedChars: number } {
+  const blocks = text.split(/\n{2,}/);
+  const kept = blocks.filter(b => !/^[A-Z0-9 \/&()'-]*LYRIC[A-Z0-9 \/&()'-]*[:(]/.test(b.trimStart().split('\n')[0]));
+  const out = kept.join('\n\n');
+  return { text: out, removedChars: text.length - out.length };
 }
 
-function lyricRulesPart(o: DiagOptions): string {
-  if (o.lyricRulesMinimal) return 'Write the lyrics for the song.';
-  return [
-    'LYRIC RULES:',
-    '- Every sung section must start with its exact section tag on its own line.',
-    '- Keep line lengths natural and singable; avoid repeating the same line more than twice in a section.',
-    '- Do not use cliche stock phrases; prefer concrete images drawn from the theme.',
-    '- Chorus lines must be memorable and shorter than verse lines; the Final Chorus must differ from earlier choruses.',
-    '- Pre-Chorus must build toward the Chorus; Bridge must turn the emotional direction.',
-    '- Intro and Outro may be a single short line or a production cue only.',
-    '- Do not mention being an AI, do not add commentary outside the requested fields, and keep the output valid JSON.',
-    '- Every sung section tag carries a short current-song performance cue after a colon, for example [Verse 1 : hushed, close-mic delivery].',
-  ].join('\n');
-}
-
-function responseSchema(o: DiagOptions): Record<string, unknown> {
-  if (o.schemaMinimal) {
-    return {
-      type: 'OBJECT',
-      properties: { title: { type: 'STRING' }, lyrics: { type: 'STRING' } },
-      required: ['title', 'lyrics'],
-    };
+/** 필수 구조는 유지하고 required에 없는 속성·설명을 재귀적으로 제거한다. */
+export function minimizeSchema(schema: any): any {
+  if (!schema || typeof schema !== 'object') return schema;
+  if (Array.isArray(schema)) return schema.map(minimizeSchema);
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(schema)) {
+    if (k === 'description' || k === 'propertyOrdering') continue;
+    if (k === 'properties' && v && typeof v === 'object') {
+      const req = Array.isArray((schema as any).required) ? (schema as any).required as string[] : null;
+      out.properties = Object.fromEntries(Object.entries(v as object)
+        .filter(([name]) => !req || req.includes(name)).map(([name, sub]) => [name, minimizeSchema(sub)]));
+    } else out[k] = minimizeSchema(v);
   }
-  return {
-    type: 'OBJECT',
-    properties: {
-      storyContext: { type: 'STRING' },
-      title: { type: 'STRING' },
-      productionPrompt: { type: 'STRING' },
-      lyrics: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: {
-            sectionName: { type: 'STRING' },
-            performanceCue: { type: 'STRING' },
-            lines: { type: 'ARRAY', items: { type: 'STRING' } },
-          },
-          required: ['sectionName', 'performanceCue', 'lines'],
-        },
-      },
-    },
-    required: ['storyContext', 'title', 'productionPrompt', 'lyrics'],
-  };
+  return out;
 }
 
 export type DiagBuild = {
-  request: Record<string, unknown>;
-  body: { adminDiagThinking?: 'lowest' };
-  sizes: { requestBytes: number; systemInstructionChars: number; contentsChars: number; schemaChars: number };
+  body: Record<string, unknown>;
+  json: string;
+  model: string;
+  sizes: { bodyBytes: number; requestBytes: number; systemInstructionChars: number; contentsChars: number; schemaChars: number; removedRuleChars: number };
 };
 
-function utf8Bytes(text: string): number {
-  return new TextEncoder().encode(text).length;
+function measure(body: Record<string, any>, removedRuleChars: number): DiagBuild['sizes'] {
+  const cfg = body.request?.config || {};
+  const contents = body.request?.contents;
+  return {
+    bodyBytes: utf8Bytes(JSON.stringify(body)),
+    requestBytes: utf8Bytes(JSON.stringify(body.request)),
+    systemInstructionChars: typeof cfg.systemInstruction === 'string' ? cfg.systemInstruction.length : 0,
+    contentsChars: typeof contents === 'string' ? contents.length : JSON.stringify(contents ?? '').length,
+    schemaChars: cfg.responseSchema ? JSON.stringify(cfg.responseSchema).length : 0,
+    removedRuleChars,
+  };
 }
 
-export function buildDiagnosticRequest(model: string, genre: string, topic: string, options: DiagOptions): DiagBuild {
-  const g = String(genre || '').trim().slice(0, 80) || DIAG_DEFAULT_GENRE;
-  const t = String(topic || '').trim().slice(0, 200) || DIAG_DEFAULT_TOPIC;
-  const systemInstruction = [PERSONA, promptPart(options, g, t), lyricRulesPart(options)].join('\n\n');
-  const contents = options.promptMinimal ? 'Write the song.' : 'Generate the song title, production prompt, and lyrics from the story context.';
-  const schema = responseSchema(options);
-  const request = {
-    model,
-    contents,
-    config: { systemInstruction, responseMimeType: 'application/json', responseSchema: schema },
-  };
-  return {
-    request,
-    body: options.thinkingLowest ? { adminDiagThinking: 'lowest' } : {},
-    sizes: {
-      requestBytes: utf8Bytes(JSON.stringify(request)),
-      systemInstructionChars: systemInstruction.length,
-      contentsChars: contents.length,
-      schemaChars: JSON.stringify(schema).length,
-    },
-  };
+/** 캡처한 실제 요청 JSON에서 진단 body를 만든다. 모두 OFF면 실제 요청과 바이트 동일(adminSongTrial 위치까지 동일). */
+export function buildDiagnosticBody(capturedJson: string, model: string, o: DiagOptions): DiagBuild {
+  const parsed = JSON.parse(capturedJson) as Record<string, any>;
+  const request = parsed.request || {};
+  const cfg = request.config && typeof request.config === 'object' ? request.config : null;
+  let removedRuleChars = 0;
+  if (o.promptMinimal && typeof request.contents === 'string' && request.contents.length > DIAG_CONTENTS_LIMIT) {
+    request.contents = request.contents.slice(0, DIAG_CONTENTS_LIMIT);
+  }
+  if (cfg) {
+    if (o.lyricRulesMinimal && typeof cfg.systemInstruction === 'string') {
+      const r = stripLyricRuleBlocks(cfg.systemInstruction);
+      cfg.systemInstruction = r.text; removedRuleChars = r.removedChars;
+    }
+    if (o.schemaMinimal && cfg.responseSchema) cfg.responseSchema = minimizeSchema(cfg.responseSchema);
+    if (o.thinkingLowest) {
+      if (model === 'gemini-4-hydrogen') cfg.thinkingConfig = { thinkingLevel: 'LOW' };
+      else delete cfg.thinkingConfig;
+    }
+  }
+  // 키 순서 보존: 실제 시험 요청과 같이 request 바로 뒤에 adminSongTrial을 둔다.
+  const body: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (k === 'adminSongTrial' || k === 'adminDiagThinking') continue;
+    body[k] = v;
+    if (k === 'request') {
+      body.adminSongTrial = true;
+      if (o.thinkingLowest) body.adminDiagThinking = 'lowest';
+    }
+  }
+  return { body, json: JSON.stringify(body), model, sizes: measure(body, removedRuleChars) };
 }
 
 export type ServerDiag = {
@@ -164,7 +142,7 @@ export function parseServerDiag(raw: unknown): ServerDiag | null {
 }
 
 export type DiagTransportResult = { httpStatus: number; ok: boolean; code: string | null; adminDiag: unknown };
-export type DiagTransport = (args: { request: Record<string, unknown>; body: DiagBuild['body']; model: string }) => Promise<DiagTransportResult>;
+export type DiagTransport = (body: Record<string, unknown>) => Promise<DiagTransportResult>;
 
 export type DiagRunResult = {
   state: 'done' | 'blocked';
@@ -181,42 +159,45 @@ export type DiagRunResult = {
 let running = false;
 
 /**
- * 진단 1회 실행. 단일 호출·자동 재시도 없음·후속 호출 없음. 응답 본문은 받지도, 저장하지도 않는다.
- * 실행 후에는 성공/실패와 관계없이 시험 토큰을 반드시 해제(자동 복원)한다.
+ * 진단 1회 실행. 단일 fetch·자동 재시도 없음·후속 호출 없음. 응답 본문은 반환·저장하지 않는다.
+ * 기존 150초 시험 토큰이 켜져 있었다면 만료시각까지 그대로 복원하고, 없었다면 해제한다.
  */
 export async function runGeminiDiagnostic(
-  input: { uid: string; model: string; genre: string; topic: string; options: DiagOptions },
+  input: { uid: string; options: DiagOptions },
   transport?: DiagTransport,
 ): Promise<DiagRunResult> {
-  const blocked = (reason: string): DiagRunResult => ({
-    state: 'blocked', reason, model: input.model, clientTotalMs: 0, httpStatus: null, ok: false, code: null, sizes: null, serverDiag: null,
+  const blocked = (reason: string, model = ''): DiagRunResult => ({
+    state: 'blocked', reason, model, clientTotalMs: 0, httpStatus: null, ok: false, code: null, sizes: null, serverDiag: null,
   });
   if (running) return blocked('already-running');
   if (!input.uid) return blocked('no-user');
-  if (!(DIAG_MODELS as readonly string[]).includes(input.model)) return blocked('invalid-model');
+  const cap = readGeminiDiagCapture(input.uid);
+  if (!cap) return blocked('no-captured-request');
+  if (!(DIAG_MODELS as readonly string[]).includes(cap.model)) return blocked('invalid-model', cap.model);
   running = true;
+  const snapshot = snapshotGeminiTrial();
   try {
-    const build = buildDiagnosticRequest(input.model, input.genre, input.topic, input.options);
+    const build = buildDiagnosticBody(cap.json, cap.model, input.options);
     setGeminiTrial(input.uid, true);
-    // 모델 호출 직전 기존 관리자 시험 토큰을 1회 소비한다.
-    if (!takeGeminiTrial(input.uid, DIAG_CONTEXT, [input.model])) return blocked('trial-unavailable');
+    // 모델 호출 직전 기존 관리자 시험 토큰을 1회 소비한다(같은 규칙: 곡 생성 컨텍스트·단일 모델).
+    if (!takeGeminiTrial(input.uid, 'generateSong', [cap.model])) return blocked('trial-unavailable', cap.model);
     const send = transport || (await import('./geminiProxyClient')).postGeminiAdminDiagnostic;
     const started = Date.now();
     let res: DiagTransportResult;
     try {
-      res = await send({ request: build.request, body: build.body, model: input.model });
+      res = await send(build.body);
     } catch (e: any) {
       return {
-        state: 'done', model: input.model, clientTotalMs: Date.now() - started, httpStatus: null, ok: false,
+        state: 'done', model: cap.model, clientTotalMs: Date.now() - started, httpStatus: null, ok: false,
         code: str(e?.code) || 'NETWORK_ERROR', sizes: build.sizes, serverDiag: null,
       };
     }
     return {
-      state: 'done', model: input.model, clientTotalMs: Date.now() - started, httpStatus: res.httpStatus, ok: res.ok,
+      state: 'done', model: cap.model, clientTotalMs: Date.now() - started, httpStatus: res.httpStatus, ok: res.ok,
       code: str(res.code), sizes: build.sizes, serverDiag: parseServerDiag(res.adminDiag),
     };
   } finally {
-    setGeminiTrial(input.uid, false);
+    restoreGeminiTrial(snapshot);
     running = false;
   }
 }

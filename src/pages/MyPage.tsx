@@ -218,7 +218,7 @@ const formatPersonalClicheTerms = (value: unknown) => normalizeClicheTermList(va
 
 function StatusPill({ active, label }: { active: boolean; label: string }) {
  return (
- <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-black ${active ? 'bg-emerald-500/10 text-emerald-300 ' : 'bg-rose-500/10 text-rose-300 '}`}>
+ <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-black ${active ? 'bg-[#323235] text-zinc-100 ' : 'bg-[#242426] text-white/56 '}`}>
  {active ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
  {label}
  </span>
@@ -227,10 +227,10 @@ function StatusPill({ active, label }: { active: boolean; label: string }) {
 
 function FeatureBadge({ state }: { state: FeatureState }) {
  if (state === true) {
- return <span className="shrink-0 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-black text-emerald-300">사용 가능</span>;
+ return <span className="shrink-0 rounded-full bg-[#323235] px-2.5 py-1 text-[11px] font-black text-zinc-100">사용 가능</span>;
  }
  if (state === 'partial') {
- return <span className="shrink-0 rounded-full bg-[#FFD36A]/12 px-2.5 py-1 text-[11px] font-black text-[#FFD36A]">일부 가능</span>;
+ return <span className="shrink-0 rounded-full bg-[#323235] px-2.5 py-1 text-[11px] font-black text-zinc-200">일부 가능</span>;
  }
  return <span className="shrink-0 rounded-full bg-[#242426] px-2.5 py-1 text-[11px] font-black text-white/56">잠김</span>;
 }
@@ -241,10 +241,11 @@ type MyPageProps = {
  onOpenRecentSong?: (noticeId: string) => boolean;
  onSearch?: () => void;
  showExplore?: boolean;
+ showMusicApi?: boolean;
  onLogout: () => Promise<void> | void;
 };
 
-export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRecentSong, onSearch, showExplore }: MyPageProps) {
+export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRecentSong, onSearch, showExplore, showMusicApi = true }: MyPageProps) {
  const navigate = useNavigate();
  const location = useLocation();
  const params = new URLSearchParams(location.search);
@@ -547,10 +548,10 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  return (
  <div className="min-h-screen bg-[#161617] px-4 pt-20 pb-16 text-[var(--text-primary)]">
  <div className="mx-auto max-w-xl rounded-3xl bg-[var(--bg-secondary)] p-8 text-center shadow-2xl">
- <UserCircle2 className="mx-auto mb-4 h-10 w-10 text-[#FFD36A]" />
+ <UserCircle2 className="mx-auto mb-4 h-10 w-10 text-zinc-200" />
  <h1 className="text-2xl font-black">로그인이 필요합니다</h1>
  <p className="mt-2 text-sm text-white/56">마이페이지는 로그인 후 사용할 수 있습니다.</p>
- <button onClick={() => navigate('/')} className="mt-6 rounded-2xl bg-[#FFD36A]/12 px-5 py-3 text-sm font-black text-[#FFD36A] hover:bg-[#FFD36A]/20 transition-all">
+ <button onClick={() => navigate('/')} className="mt-6 rounded-2xl bg-[#323235] px-5 py-3 text-sm font-black text-zinc-200 hover:bg-[#323235] transition-all">
  홈으로 돌아가기
  </button>
  </div>
@@ -591,7 +592,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  {[{ label: '마이페이지', value: false }, { label: '설정', value: true }].map(({ label, value }) => (
    <button key={label} type="button" aria-pressed={settings === value}
      onClick={() => selectTab(value)}
-     className="rounded-xl px-4 py-2.5 text-sm font-black text-white/70 hover:text-white aria-pressed:bg-[#FFD36A] aria-pressed:text-black sm:px-7">
+     className="rounded-xl px-4 py-2.5 text-sm font-black text-white/70 hover:text-white aria-pressed:bg-[#424245] aria-pressed:text-[#f7f7f8] sm:px-7">
      {label}
    </button>
  ))}
@@ -624,13 +625,13 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  placeholder="닉네임 입력"
  />
  <div className="flex flex-col items-start gap-1">
- <p className="text-[10px] font-bold leading-none text-[#FFD36A]/80">14일 동안 변경을 할 수 없습니다.</p>
+ <p className="text-[10px] font-bold leading-none text-white/60">14일 동안 변경을 할 수 없습니다.</p>
  <div className="flex items-center gap-2">
  <button
  type="button"
  onClick={handleSaveNickname}
  disabled={isSavingNickname}
- className="rounded-xl bg-[#FFD36A] px-3 py-2 text-xs font-black text-[#211615] transition-all hover:brightness-110 disabled:opacity-60"
+ className="rounded-xl bg-[#424245] px-3 py-2 text-xs font-black text-[#f7f7f8] transition-all hover:brightness-110 disabled:opacity-60"
  >
  저장
  </button>
@@ -659,7 +660,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  setIsEditingNickname(true);
  setNicknameMessage(null);
  }}
- className="shrink-0 rounded-full bg-[#242426] px-2.5 py-1 text-[11px] font-black text-[#FFD36A] transition-all hover:bg-[#FFD36A]/12"
+ className="shrink-0 rounded-full bg-[#242426] px-2.5 py-1 text-[11px] font-black text-zinc-200 transition-all hover:bg-[#323235]"
  >
  닉네임 변경
  </button>
@@ -668,7 +669,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  </div>
  <p className="truncate text-sm text-white/56">{user.email || profile?.email || '-'}</p>
  <p className="mt-1 text-xs text-white/56">가입일 {formatDate(profile?.createdAt)}</p>
- {nicknameMessage && <p className="mt-1 text-xs font-bold text-[#FFD36A]">{nicknameMessage}</p>}
+ {nicknameMessage && <p className="mt-1 text-xs font-bold text-zinc-200">{nicknameMessage}</p>}
  </div>
  </div>
  </div>
@@ -684,7 +685,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  </div>
  <div className="rounded-2xl bg-[#242426] p-2 text-center @lg:p-3">
  <p className="text-xs font-bold text-white/56">생성 제한</p>
- <p className="mt-2 text-sm font-black text-[#FFD36A]">{dailyLimitText}</p>
+ <p className="mt-2 text-sm font-black text-zinc-200">{dailyLimitText}</p>
  </div>
  </div>
  </motion.section>
@@ -725,10 +726,10 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  const Icon = feature.icon;
  const state = plan.features[feature.key];
  return (
- <div key={feature.key} className={`rounded-2xl p-4 transition-all ${state ? ' bg-[#FFD36A]/[0.055]' : ' bg-[#242426]'}`}>
+ <div key={feature.key} className={`rounded-2xl p-4 transition-all ${state ? ' bg-[#2e2e30]' : ' bg-[#242426]'}`}>
  <div className="flex items-start justify-between gap-3">
  <div className="flex items-start gap-3">
- <div className={`rounded-2xl p-2 ${state ? ' bg-[#FFD36A]/12 text-[#FFD36A]' : ' bg-[#242426] text-white/56'}`}>
+ <div className={`rounded-2xl p-2 ${state ? ' bg-[#323235] text-zinc-100' : ' bg-[#242426] text-white/56'}`}>
  <Icon className="w-4 h-4" />
  </div>
  <div>
@@ -745,7 +746,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  </motion.section>
  <section className="flex items-center justify-between rounded-3xl bg-[#29292a] p-5">
  <h2 className="text-lg font-black">계정 관리</h2>
- <button type="button" onClick={handleLogout} className="flex items-center gap-2 rounded-xl bg-[#242426] px-4 py-3 text-sm font-bold hover:text-rose-300">
+ <button type="button" onClick={handleLogout} className="flex items-center gap-2 rounded-xl bg-[#242426] px-4 py-3 text-sm font-bold hover:text-white">
  <LogOut className="h-4 w-4" /> 로그아웃
  </button>
  </section>
@@ -767,7 +768,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  aria-checked={menuHelpTipsEnabled}
  aria-label="메뉴 설명 팁"
  onClick={handleToggleMenuHelpTips}
- className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${menuHelpTipsEnabled ? 'bg-[#FFD36A]' : 'bg-white/[0.10]'}`}
+ className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${menuHelpTipsEnabled ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}
  >
  <span
  className={`h-6 w-6 rounded-full shadow-sm transition-transform ${menuHelpTipsEnabled ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
@@ -779,6 +780,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <div id="music-api-credit-section" className={`scroll-mt-24 ${apiFocus ? (apiFocus % 2 ? "my-page-api-focus-a" : "my-page-api-focus-b") : ""}`} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setApiFocus(0); }}>
  <SunoApiSettingsPanel
  className="my-page-api"
+ showMusicApi={showMusicApi}
  googleGeminiApiKeyVersion={profile?.syncVersions?.googleGeminiApiKey ?? null}
  />
  </div>
@@ -808,7 +810,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  aria-checked={autoModelFallback}
  aria-label="생성 모델 자동 전환"
  onClick={handleToggleAutoModelFallback}
- className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${autoModelFallback ? 'bg-[#FFD36A]' : 'bg-white/[0.10]'}`}
+ className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${autoModelFallback ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}
  >
  <span
  className={`h-6 w-6 rounded-full shadow-sm transition-transform ${autoModelFallback ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
@@ -834,7 +836,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  >
  <span className="min-w-0 flex-1">{option.name}</span>
  {unavailable && <span className="shrink-0 text-xs font-bold text-white/60">적용 불가</span>}
- <span aria-hidden="true" className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${selected ? 'bg-[#FFD36A]' : 'bg-white/[0.10]'}`}>
+ <span aria-hidden="true" className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${selected ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}>
  <span className={`h-6 w-6 rounded-full shadow-sm transition-transform ${selected ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`} />
  </span>
  </button>
@@ -846,7 +848,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <ol className="mt-2 space-y-1.5">
  {fixedGeminiModels.map((model, index) => (
  <li key={model} className="flex items-start gap-2 text-sm font-bold leading-5 text-zinc-200">
- <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center shrink-0 rounded-full bg-[#FFD36A] text-xs font-black text-zinc-950">{index + 1}</span>
+ <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center shrink-0 rounded-full bg-[#f7f7f8] text-xs font-black text-zinc-950">{index + 1}</span>
  <span className="min-w-0 break-words">{GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model}</span>
  </li>
  ))}
@@ -860,7 +862,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <section className="rounded-3xl bg-[#29292a] p-5">
  <h2 className="mb-4 text-lg font-black">음악 제작 설정</h2>
  <div className="flex items-start gap-3">
- <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#242426] text-[#FFD36A]">
+ <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#242426] text-zinc-200">
  <ShieldAlert className="h-5 w-5" />
  </div>
  <div>
@@ -873,23 +875,23 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  <div className="mt-5 grid gap-4 @2xl:grid-cols-2">
  <label className="block">
- <span className="text-xs font-black text-[#FFD36A]">HardBan · 나만 강하게 피하기</span>
+ <span className="text-xs font-black text-zinc-200">HardBan · 나만 강하게 피하기</span>
  <textarea
  value={personalClicheDraft.hardBanText}
  onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, hardBanText: event.target.value }))}
  disabled={isSavingPersonalCliche}
  placeholder={"너라는 우주\n심장이 기억해"}
- className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#242426] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-[#FFD36A]/35 disabled:opacity-60"
+ className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#242426] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-white/20 disabled:opacity-60"
  />
  </label>
  <label className="block">
- <span className="text-xs font-black text-[#FFD36A]">SoftBan · 나만 조건부 회피</span>
+ <span className="text-xs font-black text-zinc-200">SoftBan · 나만 조건부 회피</span>
  <textarea
  value={personalClicheDraft.softBanText}
  onChange={(event) => setPersonalClicheDraft((prev) => ({ ...prev, softBanText: event.target.value }))}
  disabled={isSavingPersonalCliche}
  placeholder={"비\n창문\n거리"}
- className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#242426] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-[#FFD36A]/35 disabled:opacity-60"
+ className="mt-2 h-64 w-full resize-y rounded-[22px] bg-[#242426] px-4 py-3 text-sm font-bold text-white outline-none transition-all placeholder:text-white/22 focus:ring-2 focus:ring-white/20 disabled:opacity-60"
  />
  </label>
  </div>
@@ -902,7 +904,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  <div className="mt-5 flex flex-col gap-3 @lg:flex-row @lg:items-center @lg:justify-between">
  {personalClicheMessage ? (
- <p className="text-xs font-bold text-[#FFD36A]">{personalClicheMessage}</p>
+ <p className="text-xs font-bold text-zinc-200">{personalClicheMessage}</p>
  ) : (
  <p className="text-xs text-white/40">저장 후 다음 생성부터 적용됩니다.</p>
  )}
@@ -910,7 +912,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  type="button"
  onClick={handleSavePersonalCliche}
  disabled={isSavingPersonalCliche}
- className="rounded-xl bg-[#FFD36A] px-5 py-3 text-sm font-black text-black hover:brightness-110 disabled:opacity-60"
+ className="rounded-xl bg-[#424245] px-5 py-3 text-sm font-black text-[#f7f7f8] hover:brightness-110 disabled:opacity-60"
  >
  {isSavingPersonalCliche ? '저장중...' : '개인 클리셰 저장'}
  </button>

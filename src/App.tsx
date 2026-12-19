@@ -23331,6 +23331,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined}
                 onSearch={openGlobalSearchModal}
                 showExplore={menuVisibilityForCurrentUser.explore}
+                showMusicApi={menuVisibility.library}
               />
             </Suspense>
           ) : (

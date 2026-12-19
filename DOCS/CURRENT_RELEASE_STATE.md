@@ -1,3 +1,13 @@
+## CURRENT — APP454 관리자 Gemini 진단 완전 최소 요청·경과시간 표시 정식 Hosting 배포 확인 (2026-12-19 KST)
+
+- **정식앱 454**: [PR #2057](https://github.com/andrawing1212/soridraw-music/pull/2057) → main `a9786fa6b`(관리자 진단 완전 최소 요청 `fullMinimal`·경과시간 표시, 독립 검토 세션 87 승인 권고). Version [PR #2058](https://github.com/andrawing1212/soridraw-music/pull/2058) → main `4d3f523c3`; Hosting-only 배포 [PR #2059](https://github.com/andrawing1212/soridraw-music/pull/2059) → main `958b191cb`. 직접 배포 Actions 성공.
+- **배포 후 확인**: `soridraw.com` · `soridraw.web.app` 공개 버전 454 확인, 관리자 화면 청크에 `fullMinimal` 포함 확인.
+- **Functions**: 변경 없음. `generategeminicontent-00033-huf` 유지, main에서의 Functions 배포 금지 유지.
+- **롤백 대상**: Hosting APP453(Firebase Hosting 직전 버전 기록으로 확인), Functions 해당 없음 (미실행).
+- **기록 위치**: [Issue #1603](https://github.com/andrawing1212/soridraw-music/issues/1603) 최신 댓글.
+
+---
+
 ## CURRENT — APP453 관리자 Gemini 진단 옵션 정식 Hosting 배포 확인 (2026-12-19 KST)
 
 - **정식앱 453**: [PR #2052](https://github.com/andrawing1212/soridraw-music/pull/2052) → main `4cee276b43384436604aac8d9134fbd9348c6b9e`(Studio 관리자 Gemini 진단 옵션: 독립 ON/OFF, 1회, 저장 안 함). Version [PR #2054](https://github.com/andrawing1212/soridraw-music/pull/2054) → main `40f1432b7d1a1bf31f812681ea009e4c32a38aa5`; Hosting-only 배포 [PR #2055](https://github.com/andrawing1212/soridraw-music/pull/2055) → main `0f1bddf74`. 직접 배포 Actions 성공.

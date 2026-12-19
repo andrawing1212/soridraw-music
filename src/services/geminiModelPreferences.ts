@@ -1,6 +1,7 @@
 import { auth, db } from "../firebase";
 import { doc, updateDoc } from "../lib/firestoreMeasured";
-import { filterGeminiGeneralModels, GEMINI_MANUAL_MODEL_MAX, isGeminiGeneralModelAvailable } from "./geminiModelAvailability";
+import { filterGeminiGeneralModels } from "./geminiModelAvailability";
+import { resolveGeminiModelOrder, toggleGeminiModelActive } from "./geminiModelOrder";
 
 const GEMINI_AUTO_MODEL_FALLBACK_STORAGE_BASE = "soridraw.geminiAutoModelFallback.v1";
 const GEMINI_FIXED_MODEL_STORAGE_BASE = "soridraw.geminiFixedModel.v1";
@@ -288,11 +289,22 @@ export function readGeminiFixedModel(uid?: string | null): GeminiFixedModel {
   return readGeminiFixedModels(uid)[0];
 }
 export function readGeminiSelectionError(uid: string): string | null { return stateFor(uid).error; }
-export function toggleGeminiSelectionModel(value: GeminiSelection, model: unknown): GeminiSelection {
-  if (value.auto || !isGeminiFixedModel(model) || !isGeminiGeneralModelAvailable(model)) return value;
-  const selected = value.models.includes(model);
-  if ((selected && value.models.length === 1) || (!selected && value.models.length >= GEMINI_MANUAL_MODEL_MAX)) return value;
-  return {auto: false, models: selected ? value.models.filter(m => m !== model) : [...value.models, model]};
+export function toggleGeminiSelectionModel(value: GeminiSelection, model: unknown, order?: readonly GeminiFixedModel[]): GeminiSelection {
+  if (!isGeminiFixedModel(model)) return value;
+  return toggleGeminiModelActive(value, order || resolveGeminiModelOrder(value), model, DEFAULT_GEMINI_FIXED_MODEL);
+}
+// 비활성 모델 배치는 기기 로컬 힌트로만 보관한다(서버 스키마 불변). 활성 우선순위는 GeminiSelection.models가 권위.
+const MODEL_LAYOUT_KEY = 'soridraw.geminiModelLayout.v1.';
+export function readGeminiModelLayout(uid?: string | null): string[] | null {
+  const key = resolveGeminiPreferenceUid(uid);
+  if (!key || typeof window === 'undefined') return null;
+  try {
+    const v = JSON.parse(window.localStorage.getItem(MODEL_LAYOUT_KEY + key) || 'null');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null;
+  } catch { return null; }
+}
+export function writeGeminiModelLayout(uid: string, order: readonly string[]): void {
+  try { window.localStorage.setItem(MODEL_LAYOUT_KEY + uid, JSON.stringify(order)); } catch {}
 }
 export function stageGeminiSelection(uid: string, value: GeminiSelection): void {
   if (auth.currentUser?.uid !== uid || !valid(value)) return;

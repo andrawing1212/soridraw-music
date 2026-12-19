@@ -35,23 +35,28 @@ import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
 import SunoApiSettingsPanel from '../components/SunoApiSettingsPanel';
 import {
   type GeminiSelection,
+  type GeminiFixedModel,
   isGeminiFixedModel,
   readGeminiSelection,
   readGeminiSelectionError,
   stageGeminiSelection,
   toggleGeminiSelectionModel,
+  readGeminiModelLayout,
+  writeGeminiModelLayout,
   flushGeminiSelection,
   requestGeminiSelectionVerification,
   GEMINI_SELECTION_EVENT,
 } from '../services/geminiModelPreferences';
 
 import { GEMINI_MANUAL_MODEL_MAX, isGeminiGeneralModelAvailable } from '../services/geminiModelAvailability';
+import { geminiSelectionForOrder, moveGeminiModelInOrder, resolveGeminiModelOrder } from '../services/geminiModelOrder';
+import { useLongPressReorder } from '../lib/useLongPressReorder';
 
 const GEMINI_MANUAL_MODEL_OPTIONS = [
-  { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', ready: true },
   { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', ready: true },
-  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', ready: true },
+  { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', ready: true },
   { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash', ready: true },
+  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', ready: true },
   { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', ready: true },
 ] as const;
 import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfileCache } from '../lib/userProfileCache';
@@ -274,6 +279,12 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  const [geminiSelection, setGeminiSelection] = useState<GeminiSelection>(() => readGeminiSelection(auth.currentUser?.uid));
  const [geminiSelectionError, setGeminiSelectionError] = useState<string | null>(null);
  const {auto: autoModelFallback, models: fixedGeminiModels} = geminiSelection;
+ const [geminiModelLayout, setGeminiModelLayout] = useState<string[] | null>(() => readGeminiModelLayout(auth.currentUser?.uid));
+ const [dragPreviewOrder, setDragPreviewOrder] = useState<GeminiFixedModel[] | null>(null);
+ const geminiModelOrder = useMemo(
+  () => dragPreviewOrder || resolveGeminiModelOrder(geminiSelection, geminiModelLayout),
+  [dragPreviewOrder, geminiSelection, geminiModelLayout],
+ );
  const [menuHelpTipsEnabled, setMenuHelpTipsEnabled] = useState(() => readMenuHelpTipsEnabled());
  const [effectiveAvatarUrl, setEffectiveAvatarUrl] = useState(() => auth.currentUser?.photoURL || '');
 
@@ -529,8 +540,34 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  if (!user?.uid || !isGeminiFixedModel(value)) return;
  const current = readGeminiSelection(user.uid);
  if (current.auto) return;
- stageGeminiSelection(user.uid, toggleGeminiSelectionModel(current, value));
+ const order = resolveGeminiModelOrder(current, readGeminiModelLayout(user.uid));
+ // 활성 우선순위는 클릭 순서가 아니라 배치 순서. 마지막 활성 모델 해제 시 전체 해제 + 자동 ON을 한 번에 저장한다.
+ stageGeminiSelection(user.uid, toggleGeminiSelectionModel(current, value, order));
  }, [user?.uid]);
+
+ const commitGeminiModelOrder = useCallback((next: GeminiFixedModel[]) => {
+ setDragPreviewOrder(null);
+ if (!user?.uid) return;
+ const current = readGeminiSelection(user.uid);
+ if (current.auto) return;
+ writeGeminiModelLayout(user.uid, next);
+ setGeminiModelLayout(next);
+ stageGeminiSelection(user.uid, geminiSelectionForOrder(current, next));
+ }, [user?.uid]);
+
+ const moveGeminiModelByKey = useCallback((model: GeminiFixedModel, delta: number) => {
+ const from = geminiModelOrder.indexOf(model);
+ const to = from + delta;
+ if (autoModelFallback || from < 0 || to < 0 || to >= geminiModelOrder.length) return;
+ commitGeminiModelOrder(moveGeminiModelInOrder(geminiModelOrder, from, to));
+ }, [autoModelFallback, commitGeminiModelOrder, geminiModelOrder]);
+
+ const geminiReorder = useLongPressReorder<GeminiFixedModel>({
+ order: geminiModelOrder,
+ enabled: !autoModelFallback,
+ onPreview: setDragPreviewOrder,
+ onCommit: commitGeminiModelOrder,
+ });
 
  const handleToggleMenuHelpTips = useCallback(() => {
  const nextValue = !menuHelpTipsEnabled;
@@ -817,46 +854,67 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  />
  </button>
  </div>
- {!autoModelFallback && (
  <div className="mt-5">
  <p className="mb-1 min-h-5 text-sm font-bold leading-5 text-zinc-100">Gemini 모델 선택</p>
- <p className="mb-2 text-xs text-white/50">최대 {GEMINI_MANUAL_MODEL_MAX}개까지 순서대로 선택할 수 있습니다.</p>
- <div className="grid gap-2">
- {GEMINI_MANUAL_MODEL_OPTIONS.map((option) => {
- const selected = option.ready && isGeminiFixedModel(option.id) && fixedGeminiModels.includes(option.id);
+ <p className="mb-2 text-xs text-white/50">
+ {autoModelFallback
+ ? '자동 전환이 켜져 있어 모델은 자동으로 선택됩니다. 자동 전환을 끄면 모델을 선택하고 순서를 바꿀 수 있습니다.'
+ : `최대 ${GEMINI_MANUAL_MODEL_MAX}개까지 선택할 수 있고, 항목을 길게 눌러 끌면 순서를 바꿀 수 있습니다. 활성 모델은 위에서부터 순서대로 사용됩니다.`}
+ </p>
+ <div className="grid gap-2" aria-label="Gemini 모델 배치 순서">
+ {geminiModelOrder.map((id, position) => {
+ const option = GEMINI_MANUAL_MODEL_OPTIONS.find((item) => item.id === id);
+ if (!option) return null;
+ const selected = !autoModelFallback && fixedGeminiModels.includes(option.id);
  const unavailable = !option.ready || !isGeminiGeneralModelAvailable(option.id);
- const selectionBlocked = unavailable || (selected ? fixedGeminiModels.length === 1 : fixedGeminiModels.length >= GEMINI_MANUAL_MODEL_MAX);
+ const selectionBlocked = autoModelFallback || unavailable || (!selected && fixedGeminiModels.length >= GEMINI_MANUAL_MODEL_MAX);
+ const isDragging = geminiReorder.draggingId === option.id;
+ const itemProps = geminiReorder.getItemProps(option.id);
  return (
- <button key={option.id} type="button" role="switch"
+ <div key={option.id} {...itemProps}
+ data-gemini-model={option.id}
+ className={`select-none rounded-xl border bg-[#242426] ${isDragging ? 'border-white/40 opacity-80 shadow-lg' : 'border-white/10'} ${autoModelFallback ? 'opacity-50' : ''}`}
+ style={isDragging ? { touchAction: 'none' } : undefined}
+ >
+ <button type="button" role="switch"
  aria-checked={selected} aria-label={unavailable ? `${option.name} 적용 불가` : option.name}
  aria-disabled={selectionBlocked}
- disabled={selectionBlocked}
- onClick={() => handleSelectFixedGeminiModel(option.id)}
- className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#242426] px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed disabled:opacity-40"
+ disabled={autoModelFallback}
+ onClick={() => { if (!geminiReorder.shouldSuppressClick(option.id)) handleSelectFixedGeminiModel(option.id); }}
+ onKeyDown={(event) => {
+ if (!event.altKey || autoModelFallback) return;
+ if (event.key === 'ArrowUp') { event.preventDefault(); moveGeminiModelByKey(option.id, -1); }
+ if (event.key === 'ArrowDown') { event.preventDefault(); moveGeminiModelByKey(option.id, 1); }
+ }}
+ className={`flex w-full items-center justify-between gap-3 px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed ${!autoModelFallback && selectionBlocked && !selected ? 'opacity-40' : ''}`}
  >
- <span className="min-w-0 flex-1">{option.name}</span>
+ <span className="min-w-0 flex-1">{position + 1}. {option.name}</span>
  {unavailable && <span className="shrink-0 text-xs font-bold text-white/60">적용 불가</span>}
  <span aria-hidden="true" className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${selected ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}>
  <span className={`h-6 w-6 rounded-full shadow-sm transition-transform ${selected ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`} />
  </span>
  </button>
+ </div>
  );
  })}
  </div>
  <div className="mt-4 rounded-xl border border-white/10 bg-[#242426] p-3" aria-label="API 생성 적용 순서">
  <p className="text-sm font-black text-zinc-100">API 생성 적용 순서</p>
+ {autoModelFallback ? (
+ <p className="mt-2 text-xs leading-relaxed text-white/50">자동 전환이 켜져 있습니다. 모델은 자동 정책에 따라 선택됩니다.</p>
+ ) : (
  <ol className="mt-2 space-y-1.5">
- {fixedGeminiModels.map((model, index) => (
+ {fixedGeminiModels.length === 0 ? null : geminiModelOrder.filter((model) => fixedGeminiModels.includes(model)).map((model, index) => (
  <li key={model} className="flex items-start gap-2 text-sm font-bold leading-5 text-zinc-200">
- <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center shrink-0 rounded-full bg-[#f7f7f8] text-xs font-black text-zinc-950">{index + 1}</span>
+ <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#f7f7f8] text-xs font-black text-zinc-950">{index + 1}</span>
  <span className="min-w-0 break-words">{GEMINI_MANUAL_MODEL_OPTIONS.find(option => option.id === model)?.name || model}</span>
  </li>
  ))}
  </ol>
- <p className="mt-2 text-xs leading-relaxed text-white/50">1번 모델을 먼저 사용하고, 한도 초과 또는 사용 불가로 실패하면 다음 번호 모델로 전환됩니다.</p>
- </div>
- </div>
  )}
+ <p className="mt-2 text-xs leading-relaxed text-white/50">1번이 실패시 다음 모델이 이어받아 생성을 진행합니다.</p>
+ </div>
+ </div>
  </motion.section>
  </div>
  <section className="rounded-3xl bg-[#29292a] p-5">

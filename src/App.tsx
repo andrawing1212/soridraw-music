@@ -4403,7 +4403,7 @@ function Navigation({
                     )}
                     {[
                       { label: 'MY 페이지', path: '/my-page', icon: UserIcon },
-                      { label: 'MY 프로필', path: `/explore?profile=${encodeURIComponent(user.uid)}`, icon: Compass },
+                      { label: '마이뮤즈', path: `/explore?profile=${encodeURIComponent(user.uid)}`, icon: Compass },
                       { label: '설정', path: '/my-page?tab=settings', icon: Settings },
                     ].map((item) => {
                       const Icon = item.icon;
@@ -4635,7 +4635,7 @@ function Navigation({
                           className="soridraw-account-menu-row"
                         >
                           <Compass aria-hidden="true" />
-                          <span>MY 프로필</span>
+                          <span>마이뮤즈</span>
                         </button>
                         <button
                           type="button"

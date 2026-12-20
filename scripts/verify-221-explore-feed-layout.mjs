@@ -121,7 +121,7 @@ assert.doesNotMatch(
 assert.match(page, /title="최신 공개곡"[\s\S]*?latestPublicTracks312[\s\S]*?\.slice\(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304\)/);
 assert.match(page, /title="인기"[\s\S]*?popularTracks\.slice\(0, EXPLORE_HOME_SECTION_VISIBLE_LIMIT_304\)/);
 assert.match(page, /title="SORIDRAW 추천"[\s\S]*?title="최신 공개곡"[\s\S]*?title="인기"[\s\S]*?title="좋아할 만한 크리에이터"[\s\S]*?title="장르별 추천"/);
-assert.match(page, /className="soridraw-explore-tabs" aria-label="내 프로필"[\s\S]*?MY 프로필/);
+assert.match(page, /className="soridraw-explore-tabs" aria-label="마이뮤즈"[\s\S]*?마이뮤즈/);
 assert.doesNotMatch(page, /\['recommended', '추천'\][\s\S]*?\['latest', '최신'\][\s\S]*?\['popular', '인기'\]/);
 assert.match(page, /ExploreRecommendationRail/);
 assert.match(page, /ChevronLeft/);

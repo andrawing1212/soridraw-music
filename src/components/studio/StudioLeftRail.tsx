@@ -232,7 +232,7 @@ export default function StudioLeftRail({
             </button>
             <button type="button" role="menuitem" data-soridraw-menu-access="explore" className="soridraw-account-menu-row" onClick={() => runMenuAction(onPublicProfile)}>
               <Compass aria-hidden="true" />
-              <span>MY 프로필</span>
+              <span>마이뮤즈</span>
             </button>
             <button type="button" role="menuitem" data-soridraw-menu-access="my-page" className="soridraw-account-menu-row" onClick={() => runMenuAction(onSettings)}>
               <Settings aria-hidden="true" />

@@ -3204,6 +3204,63 @@ function HistoryRouteWrapper({
 const AdminUserManagementPageLazy = lazy(() => import('./pages/AdminUserManagementPage'));
 const SunoLibraryPageLazy = lazy(() => import('./pages/SunoLibraryPage'));
 const SunoApiSettingsPageLazy = lazy(() => import('./pages/SunoApiSettingsPage'));
+type AdminSplitRailFrameProps = {
+  children: React.ReactNode;
+  user: User | null;
+  recentHistory: any;
+  onOpenRecentSong?: (noticeId: string) => boolean;
+  onSearch: () => void;
+  showExplore: boolean;
+  isAdminUser: boolean;
+  onLogout: () => void | Promise<void>;
+  cachedHeaderIdentity: CachedHeaderIdentity | null;
+};
+
+// APP466: 분할모드(studio-black)에서만 관리자 페이지를 마이페이지와 같은 기존 왼쪽 레일 프레임으로 감싼다.
+function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, onSearch, showExplore, isAdminUser, onLogout, cachedHeaderIdentity }: AdminSplitRailFrameProps) {
+  const navigate = useNavigate();
+  const [displayMode, setDisplayMode] = useState<SoridrawDisplayMode>(() => readSoridrawDisplayMode());
+  useEffect(() => {
+    const refresh = () => setDisplayMode(readSoridrawDisplayMode());
+    window.addEventListener('soridraw-theme-change', refresh as EventListener);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('soridraw-theme-change', refresh as EventListener);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+  if (displayMode !== 'studio-black') return <>{children}</>;
+  return (
+    <StudioPageFrame workspaceView="my-page" lockViewport={false} rightRail={null} leftRail={
+      <StudioLeftRail
+        activeWorkspace={'my-page' as StudioWorkspaceView}
+        recentHistory={recentHistory}
+        onOpenRecentSong={onOpenRecentSong}
+        onCreate={() => navigate('/studio')}
+        onRecentSongs={() => navigate('/studio?view=recent')}
+        onMusicNote={() => navigate('/history')}
+        onLibrary={() => navigate('/suno-library')}
+        onExplore={() => navigate('/explore')}
+        showExplore={showExplore}
+        onSearch={onSearch}
+        onApiSettings={() => navigate('/my-page?section=music-api', { state: { apiSettingsFocus: Date.now() } })}
+        onLab={() => navigate('/lab')}
+        onProfile={() => navigate('/my-page')}
+        onPublicProfile={() => { if (user?.uid) navigate(`/explore?profile=${encodeURIComponent(user.uid)}`); }}
+        onSettings={() => navigate('/my-page?tab=settings')}
+        onAdmin={() => navigate('/admin/users')}
+        showAdmin={isAdminUser}
+        onLogout={onLogout}
+        profileName={user?.displayName || cachedHeaderIdentity?.displayName || 'SORiDRAW'}
+        profileEmail={user?.email || ''}
+        profilePhotoURL={user?.photoURL || cachedHeaderIdentity?.photoURL || ''}
+      />
+    }>
+      {children}
+    </StudioPageFrame>
+  );
+}
+
 const MyPageLazy = lazy(() => import('./pages/MyPage'));
 const LabPageLazy = lazy(() => import('./pages/LabPage'));
 const HomePageLazy = lazy(() => import('./pages/HomePage'));
@@ -19847,6 +19904,17 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
     return true;
   };
 
+  const adminRailProps = {
+    user,
+    recentHistory: history,
+    onOpenRecentSong: canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined,
+    onSearch: openGlobalSearchModal,
+    showExplore: menuVisibilityForCurrentUser.explore,
+    isAdminUser,
+    onLogout: handleLogout,
+    cachedHeaderIdentity,
+  };
+
   return (
     <div className="soridraw-app-root min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] font-sans selection:bg-brand-orange/30">
       {user && emailVerificationGate !== 'idle' && (
@@ -23363,13 +23431,13 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         {isAdminUser ? (
           <>
             <Route path="/admin" element={<Navigate to={firstAccessibleAdminPath} replace />} />
-            <Route path="/admin/master" element={isMasterUser ? <Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-amber-300 animate-spin" /></div>}><MasterPermissionsPageLazy /></Suspense> : <Navigate to={firstAccessibleAdminPath} replace />} />
-            <Route path="/admin/users" element={canAccessAdminPage('userManagement') ? <Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}><AdminUserManagementPageLazy isAdmin /></Suspense> : <Navigate to={firstAccessibleAdminPath} replace />} />
+            <Route path="/admin/master" element={isMasterUser ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-amber-300 animate-spin" /></div>}><MasterPermissionsPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
+            <Route path="/admin/users" element={canAccessAdminPage('userManagement') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}><AdminUserManagementPageLazy isAdmin /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/vocals" element={<Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/tags" element={<Navigate to={firstAccessibleAdminPath} replace />} />
-            <Route path="/admin/suno-api" element={canAccessAdminPage('sunoApiManagement') ? <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminSunoApiPageLazy /></Suspense> : <Navigate to={firstAccessibleAdminPath} replace />} />
-            <Route path="/admin/app-settings" element={canAccessAdminPage('appSettings') ? <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminAppSettingsPageLazy /></Suspense> : <Navigate to={firstAccessibleAdminPath} replace />} />
-            <Route path="/admin/gemini-audit" element={canAccessAdminPage('geminiAudit') ? <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminGeminiAuditPageLazy /></Suspense> : <Navigate to={firstAccessibleAdminPath} replace />} />
+            <Route path="/admin/suno-api" element={canAccessAdminPage('sunoApiManagement') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminSunoApiPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
+            <Route path="/admin/app-settings" element={canAccessAdminPage('appSettings') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminAppSettingsPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
+            <Route path="/admin/gemini-audit" element={canAccessAdminPage('geminiAudit') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminGeminiAuditPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
           </>
         ) : (
           <>

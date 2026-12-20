@@ -1,4 +1,4 @@
-import React, { type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
+import React, { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMediaQuery } from '../../lib/mediaQueryStore';
 import { runStudioFoldTransition } from './studioFoldTransition';
 
@@ -106,6 +106,30 @@ export default function StudioPageFrame({ workspaceView = 'create', leftRail, ri
     }
   }, [isLeftRailCollapsed, isRightRailCollapsed, railViewport]);
 
+  // APP468 (#1603): 문서 스크롤 분할 페이지의 footer는 프레임 바깥 형제라 레일 폭 변수를 상속받지 못한다.
+  // 실제 표시 중인 양쪽 레일 폭(접힘/숨김/오른쪽 레일 없음 반영)을 documentElement 변수로 발행해
+  // footer가 왼쪽 레일 오른쪽~오른쪽 레일 왼쪽의 중앙 폭에만 존재하게 한다. 상태 변경 시에만 1회 읽는다.
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const clear = () => {
+      root.style.removeProperty('--soridraw-footer-left-inset');
+      root.style.removeProperty('--soridraw-footer-right-inset');
+    };
+    const frame = frameRef.current;
+    if (lockViewport || isMobileViewport || isCompactWorkspace || !frame) {
+      clear();
+      return clear;
+    }
+    const left = frame.querySelector<HTMLElement>(':scope > .soridraw-studio-left-panel');
+    const right = frame.querySelector<HTMLElement>(':scope > .soridraw-studio-dashboard-panel');
+    const leftWidth = left && left.offsetWidth > 0 ? left.offsetWidth : 0;
+    const rightWidth = right && right.offsetWidth > 0 ? right.offsetWidth : 0;
+    root.style.setProperty('--soridraw-footer-left-inset', `${leftWidth}px`);
+    root.style.setProperty('--soridraw-footer-right-inset', `${rightWidth}px`);
+    return clear;
+  }, [lockViewport, isMobileViewport, isCompactWorkspace, isLeftRailCollapsed, isRightRailCollapsed, railViewport, workspaceView]);
+
   useLayoutEffect(() => {
     // The grid columns have already changed in this commit. Notify the split
     // geometry owner synchronously, before paint, so its pixel builder width,
@@ -117,6 +141,7 @@ export default function StudioPageFrame({ workspaceView = 'create', leftRail, ri
 
   return (
     <div
+      ref={frameRef}
       className={`soridraw-studio-page-frame${isLeftRailCollapsed ? ' is-left-rail-collapsed' : ''}${isRightRailCollapsed ? ' is-right-rail-collapsed' : ''}${lockViewport ? '' : ' is-document-scroll'}`}
       data-rail-viewport={railViewport}
       data-workspace-view={workspaceView}

@@ -909,9 +909,12 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <h2 className="my-page-section-title mb-4 text-lg font-black">앱 사용 환경</h2>
  <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
  <div className="max-w-3xl">
+ <div className="flex items-start gap-2">
+ <span className="my-page-dot mt-[7px]" aria-hidden="true" />
  <h3 className="text-sm font-black text-zinc-100">메뉴 설명 팁</h3>
+ </div>
  <p className="mt-1 text-sm leading-relaxed text-white/56">
- Studio 메뉴와 버튼에 마우스를 올리면 도움말을 표시합니다.
+ Studio 페이지 안에서 메뉴와 버튼에 마우스를 올리면 도움말을 표시합니다. 다른 페이지에는 적용이 되지 않습니다.
  </p>
  </div>
  <button
@@ -947,7 +950,10 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <div className="flex items-center gap-2">
  <h2 className="my-page-section-title text-lg font-black text-white">AI 생성 설정</h2>
  </div>
- <h3 className="mt-4 text-sm font-black text-zinc-100">생성 모델 자동 전환</h3>
+ <div className="mt-4 flex items-start gap-2">
+ <span className="my-page-dot mt-[7px]" aria-hidden="true" />
+ <h3 className="text-sm font-black text-zinc-100">생성 모델 자동 전환</h3>
+ </div>
  <p className="mt-1 text-sm leading-relaxed text-white/56">
  한도를 초과하거나 모델을 사용할 수 없을 때 다른 Gemini 모델로 전환합니다. 끄면 사용할 모델과 순서를 직접 정할 수 있습니다.
  </p>

@@ -38,6 +38,7 @@ type StudioLeftRailProps = {
   isExploreActive?: boolean;
   onSearch: () => void;
   onApiSettings: () => void;
+  onClicheSettings?: () => void;
   onLab: () => void;
   onProfile: () => void;
   onPublicProfile: () => void;
@@ -78,6 +79,7 @@ export default function StudioLeftRail({
   isExploreActive = false,
   onSearch,
   onApiSettings,
+  onClicheSettings,
   onLab,
   onProfile,
   onPublicProfile,
@@ -397,6 +399,18 @@ export default function StudioLeftRail({
               <Settings className="h-5 w-5" />
               <span>API 설정</span>
             </button>
+            {onClicheSettings && (
+              <button
+                type="button"
+                className="soridraw-studio-rail-item"
+                onClick={onClicheSettings}
+                onMouseEnter={(event) => showRailTooltip(event.currentTarget, '클리셰 설정')}
+                onMouseLeave={hideRailTooltip}
+              >
+                <Settings className="h-5 w-5" />
+                <span>클리셰 설정</span>
+              </button>
+            )}
             {showAdmin && onAdmin && (
               <button
                 type="button"

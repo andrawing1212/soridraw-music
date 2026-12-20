@@ -64,6 +64,7 @@ export default function ExploreShell({ isAdminUser = false, recentHistory, onOpe
       isExploreActive
       onSearch={() => go('/')}
       onApiSettings={() => { void go('/my-page?section=music-api', { apiSettingsFocus: Date.now() }); }}
+      onClicheSettings={() => { void go('/my-page?section=music-cliche', { clicheSettingsFocus: Date.now() }); }}
       onLab={() => go('/lab')}
       onProfile={() => go('/my-page')}
       onPublicProfile={() => {

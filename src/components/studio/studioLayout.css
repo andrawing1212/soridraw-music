@@ -18285,3 +18285,25 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
   .soridraw-lyric-cue-switch[aria-checked="true"] > span {transform:translateX(16px);}
 }
 @media (prefers-reduced-motion:reduce) {.soridraw-lyric-cue-switch > span {transition:none;}}
+
+/* APP467 (#1603): 문서 스크롤을 쓰는 분할모드 레일 페이지(Explore/뮤직노트/마이페이지/설정/관리자 등,
+ * lockViewport=false)의 왼쪽 레일은 콘텐츠·footer 스크롤과 무관하게 viewport 기준(헤더 아래~화면 하단)에 고정한다.
+ * 레일 자체가 화면 높이를 넘칠 때만 내부 독립 스크롤. /studio(lockViewport) 및 1100px 미만(drawer)은 변경 없음. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-document-scroll > .soridraw-studio-left-panel {
+    position: fixed !important;
+    top: 58px !important;
+    left: 0 !important;
+    width: var(--soridraw-studio-left-rail-width, 232px) !important;
+    height: calc(100dvh - 58px) !important;
+    margin-top: 0 !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-document-scroll > .soridraw-studio-left-panel .soridraw-studio-left-panel-inner {
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+  }
+}

@@ -117,7 +117,7 @@ export default function StudioPageFrame({ workspaceView = 'create', leftRail, ri
 
   return (
     <div
-      className={`soridraw-studio-page-frame${isLeftRailCollapsed ? ' is-left-rail-collapsed' : ''}${isRightRailCollapsed ? ' is-right-rail-collapsed' : ''}`}
+      className={`soridraw-studio-page-frame${isLeftRailCollapsed ? ' is-left-rail-collapsed' : ''}${isRightRailCollapsed ? ' is-right-rail-collapsed' : ''}${lockViewport ? '' : ' is-document-scroll'}`}
       data-rail-viewport={railViewport}
       data-workspace-view={workspaceView}
       data-compact-workspace={isCompactWorkspace ? 'true' : 'false'}

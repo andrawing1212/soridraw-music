@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import StudioPaneCopyrightFooter from './StudioPaneCopyrightFooter';
 import { createPortal } from 'react-dom';
 import { runStudioFoldTransition } from './studioFoldTransition';
 import { getStudioActionFloatingGutter, resolveStudioActionFloatingGeometry } from '../../lib/studioActionBarGeometry';
@@ -2472,6 +2473,7 @@ export default function LiteStudioSplitWorkspace({
         >
           <div id="soridraw-studio-result-pane-masthead-host" className="soridraw-studio-pane-masthead-host soridraw-studio-result-pane-masthead-host" />
           {panes[1] ?? null}
+          <StudioPaneCopyrightFooter />
         </div>
       </div>
       {typeof document !== 'undefined' ? createPortal(centerModalHost, document.body) : centerModalHost}

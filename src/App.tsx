@@ -23611,7 +23611,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         )}
       </AnimatePresence>
 
-      {location.pathname !== '/studio' && (
+      {/* APP469 (#1603): PC 분할 /studio는 viewport 잠금이라 StudioSplitWorkspace 스크롤 끝 footer가 대신한다(중복 방지). 그 외는 공통 footer. */}
+      {!(location.pathname === '/studio' && (isStudioBlackActionMode || readSoridrawDisplayMode() === 'studio-black') && isStudioWideSelectionLayout) && (
         <footer className="soridraw-app-footer py-12 px-6 text-center border-t border-[var(--border-color)] text-[var(--text-secondary)]/50 text-sm">
           <p>© 2026 SORIDRAW's Studio. All rights reserved.</p>
         </footer>

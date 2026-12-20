@@ -1041,14 +1041,14 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <div>
  <h2 className="text-lg font-black text-white">개인 클리셰 관리</h2>
  <p className="mt-1 text-sm leading-relaxed text-white/58">
- 나만 피하고 싶은 단어를 입력하고 Enter 또는 + 버튼으로 추가하며, 쉼표(,)나 줄바꿈으로 여러 개를 한 번에 붙여넣을 수 있습니다. 관리자 전체 설정 위에 추가 적용됩니다.
+ 생성된 가사에 자주 나오는 단어가 있다면 제외해 보세요. 쉼표(,)나 줄바꿈으로 여러 단어를 한 번에 붙여넣을 수도 있어요.
  </p>
  </div>
  </div>
 
  <div className="mt-5 grid gap-4 @2xl:grid-cols-2">
  <PersonalClicheChipInput
- label="HardBan · 나만 강하게 피하기"
+ label="Hard Ban - 강하게"
  placeholder="단어 입력 (예: 너라는 우주)"
  terms={personalClicheDraft.hardBanTerms}
  input={personalClicheInputs.hard}
@@ -1058,7 +1058,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  onChange={(next) => setPersonalClicheDraft((prev) => ({ ...prev, hardBanTerms: next }))}
  />
  <PersonalClicheChipInput
- label="SoftBan · 나만 조건부 회피"
+ label="Soft Ban - 약하게"
  placeholder="단어 입력 (예: 비)"
  terms={personalClicheDraft.softBanTerms}
  input={personalClicheInputs.soft}
@@ -1071,7 +1071,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  <div className="mt-5 rounded-[22px] bg-[#1a1a1c] p-4">
  <p className="text-xs leading-relaxed text-white/55">
- HardBan은 거의 금지, SoftBan은 내가 직접 주제로 고르면 허용됩니다.
+ Hard Ban은 가사에서 거의 금지됩니다. Soft Ban은 직접 선택한 주제에 따라 허용될 수 있습니다. (예: ‘사랑’을 저장했더라도 사랑을 주제로 선택하면 가사에 일부 반영될 수 있어요.)
  </p>
  </div>
 
@@ -1086,7 +1086,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  type="button"
  onClick={handleCancelPersonalCliche}
  disabled={isSavingPersonalCliche || !(personalClicheDirty || personalClicheHasPendingInput)}
- className="rounded-xl bg-[#424245] px-5 py-3 text-sm font-black text-[#f7f7f8] hover:brightness-110 disabled:opacity-50"
+ className="min-w-[104px] rounded-xl bg-[#424245] px-5 py-3 text-sm font-black text-[#f7f7f8] hover:brightness-110 disabled:opacity-50"
  >
  취소
  </button>
@@ -1094,7 +1094,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  type="button"
  onClick={handleSavePersonalCliche}
  disabled={isSavingPersonalCliche || !personalClicheDirty}
- className="rounded-xl bg-[#ffbb22] px-5 py-3 text-sm font-black text-black hover:brightness-110 disabled:opacity-50"
+ className="min-w-[104px] rounded-xl bg-[#ffbb22] px-5 py-3 text-sm font-black text-black hover:brightness-110 disabled:opacity-50"
  >
  {isSavingPersonalCliche ? '저장중...' : '저장'}
  </button>

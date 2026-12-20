@@ -4,8 +4,9 @@
 // SORIDRAW_891_GOOGLE_KEY_CACHE_FIRST
 // SORIDRAW_890_GEMINI_KEY_SIMPLE_UI
 // SORIDRAW_889_GEMINI_KEY_IDENTITY
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
+import { applyTrashClick, canSubmitApiKey, isSameAccount, resolveSaveAction, shouldShowTrash } from '../lib/apiKeyDeletionDraft';
 import { AlertTriangle, CheckCircle2, ExternalLink, Music2, RefreshCw, Sparkles, Trash2, X, XCircle } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
@@ -182,10 +183,26 @@ function ApiKeyModal({
  onSave: () => void;
  onDelete: () => void;
 }) {
- const inputPlaceholder = isRegistered ? '새 API Key를 입력하면 기존 키를 변경합니다.' : 'API Key를 입력하세요.';
+ const [pendingDelete, setPendingDelete] = useState(false);
+ const inputPlaceholder = pendingDelete ? '저장하기를 누르면 기존 키가 삭제됩니다.' : isRegistered ? '새 API Key를 입력하면 기존 키를 변경합니다.' : 'API Key를 입력하세요.';
  const hasCachedGoogleKeyIdentity = type === 'google' && Boolean(googleKeyMeta?.last6);
- const maskedGoogleKey = hasCachedGoogleKeyIdentity ? `••••••••••••••••••••••${googleKeyMeta?.last6}` : '';
+ const maskedGoogleKey = hasCachedGoogleKeyIdentity && !pendingDelete ? `••••••••••••••••••••••${googleKeyMeta?.last6}` : '';
  const displayedPlaceholder = maskedGoogleKey || inputPlaceholder;
+ const submitState = { inputValue, registered: isRegistered, pendingDelete, isLoading };
+ const canSubmit = canSubmitApiKey(submitState);
+ const showTrash = shouldShowTrash(submitState);
+ const handleTrash = () => {
+ if (isLoading) return;
+ const next = applyTrashClick({ registered: isRegistered });
+ if (next.clearDraft) setInputValue('');
+ setPendingDelete(next.pendingDelete);
+ };
+ const handleSubmit = () => {
+ if (isLoading) return;
+ const action = resolveSaveAction(submitState);
+ if (action === 'save') onSave();
+ else if (action === 'delete') onDelete();
+ };
  const googleInputLabel = type === 'google' && (isRegistered || hasCachedGoogleKeyIdentity) ? 'API 저장완료' : 'API Key 입력';
 
  return (
@@ -236,10 +253,12 @@ function ApiKeyModal({
 
  <div className="space-y-2">
  <label className="ml-1 block text-sm font-black text-white/60">{type === 'google' ? googleInputLabel : 'API Key 입력'}</label>
+ <div className="relative">
  <input
  type={type === 'google' ? 'text' : 'password'}
  value={inputValue}
  onChange={(event) => setInputValue(event.target.value)}
+ disabled={isLoading}
  placeholder={displayedPlaceholder}
  name={type === 'google' ? 'soridraw-gemini-api-token' : 'soridraw-music-api-token'}
  autoComplete={type === 'google' ? 'off' : 'new-password'}
@@ -247,30 +266,40 @@ function ApiKeyModal({
  spellCheck={false}
  style={type === 'google' && inputValue ? ({ WebkitTextSecurity: 'disc' } as React.CSSProperties & { WebkitTextSecurity?: string }) : undefined}
  autoFocus
- className={`w-full rounded-2xl bg-white/[0.045] px-4 py-3 font-mono text-white transition-all outline-none placeholder:text-white/30 ${type === 'google' ? ' focus:ring-1 focus:ring-[#ff5f9f]/25' : ' focus:ring-1 focus:ring-[#b990ff]/25'}`}
+ className={`w-full rounded-2xl bg-white/[0.045] py-3 pl-4 ${showTrash ? 'pr-12' : 'pr-4'} font-mono text-white transition-all outline-none placeholder:text-white/30 ${type === 'google' ? ' focus:ring-1 focus:ring-[#ff5f9f]/25' : ' focus:ring-1 focus:ring-[#b990ff]/25'}`}
  />
+ {showTrash && (
+ <button
+ type="button"
+ onClick={handleTrash}
+ disabled={isLoading}
+ className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-xl text-rose-300 transition hover:bg-rose-500/15 disabled:opacity-50"
+ title="API Key 삭제 예정"
+ aria-label="API Key 삭제 예정"
+ >
+ <Trash2 className="h-5 w-5" />
+ </button>
+ )}
+ </div>
  </div>
 
  <div className="flex items-center gap-3 pt-1">
  <button
  type="button"
- onClick={onSave}
- disabled={isLoading || !inputValue.trim()}
+ onClick={handleSubmit}
+ disabled={!canSubmit}
  className={`sd-api-cta flex-1 rounded-2xl py-3 font-black transition disabled:cursor-not-allowed disabled:opacity-45 ${type === 'google' ? ' bg-[#ff5f9f]/15 text-[#ff8fb4] hover:bg-[#ff5f9f]/25' : ' bg-[#b990ff]/15 text-[#c9a6ff] hover:bg-[#b990ff]/25'}`}
  >
  {isLoading ? '처리 중...' : '저장하기'}
  </button>
- {isRegistered && (
  <button
  type="button"
- onClick={onDelete}
+ onClick={onClose}
  disabled={isLoading}
- className="flex items-center justify-center rounded-2xl bg-rose-500/10 px-4 py-3 font-bold text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
- title="API Key 삭제"
+ className="flex-1 rounded-2xl bg-white/[0.06] py-3 font-black text-white/70 transition hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
  >
- <Trash2 className="h-5 w-5" />
+ 취소
  </button>
- )}
  </div>
  </div>
  </motion.div>
@@ -287,6 +316,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  const [googleRegistered, setGoogleRegistered] = useState(() => getStoredGoogleApiKeyStatus(auth.currentUser?.uid));
  const [statusText, setStatusText] = useState<'확인 중...' | '등록됨' | '미등록' | '확인 실패'>('확인 중...');
  const [isLoading, setIsLoading] = useState(false);
+ const isLoadingRef = useRef(false);
  const [isCreditRefreshing, setIsCreditRefreshing] = useState(false);
  const [message, setMessage] = useState('');
  const [activeModal, setActiveModal] = useState<ApiModalType>(null);
@@ -332,9 +362,23 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  return date.toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
  };
 
+ const closeApiModal = () => {
+ if (isLoadingRef.current) return;
+ setGoogleApiKey('');
+ setMusicApiKey('');
+ setActiveModal(null);
+ };
+
  useEffect(() => {
  const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
- setUser(currentUser);
+ setUser((prev) => {
+ if (prev?.uid !== currentUser?.uid) {
+ setGoogleApiKey('');
+ setMusicApiKey('');
+ setActiveModal(null);
+ }
+ return currentUser;
+ });
  const storedGoogleKeyMeta = getStoredGoogleKeyMeta(currentUser?.uid);
  setGoogleRegistered(getStoredGoogleApiKeyStatus(currentUser?.uid) || Boolean(storedGoogleKeyMeta?.registered && storedGoogleKeyMeta.last6));
  setGoogleKeyMeta(storedGoogleKeyMeta);
@@ -465,7 +509,8 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  }, [user, googleGeminiApiKeyVersion]);
 
  const saveGoogleApiKey = async () => {
- if (!googleApiKey.trim() || !user) return;
+ if (!googleApiKey.trim() || !user || isLoadingRef.current) return;
+ isLoadingRef.current = true;
  setIsLoading(true);
  setMessage('');
  try {
@@ -481,6 +526,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  body: JSON.stringify({ apiKey: googleApiKey.trim() })
  });
  const result = await res.json();
+ if (!isSameAccount(user.uid, auth.currentUser?.uid)) return;
 
  if (res.ok && result?.ok) {
  safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_STORAGE_BASE, user.uid));
@@ -500,12 +546,14 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  } catch {
  setMessage('Google API Key 저장에 실패했습니다.');
  } finally {
+ isLoadingRef.current = false;
  setIsLoading(false);
  }
  };
 
  const deleteGoogleApiKey = async () => {
- if (!user) return;
+ if (!user || isLoadingRef.current) return;
+ isLoadingRef.current = true;
  setIsLoading(true);
  setMessage('');
  try {
@@ -521,6 +569,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  body: JSON.stringify({})
  });
  const result = await res.json();
+ if (!isSameAccount(user.uid, auth.currentUser?.uid)) return;
 
  if (res.ok && result?.ok) {
  safeStorageRemove(scopedStorageKey(GOOGLE_GEMINI_API_KEY_STORAGE_BASE, user.uid));
@@ -539,12 +588,14 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  } catch {
  setMessage('Google API Key 삭제에 실패했습니다.');
  } finally {
+ isLoadingRef.current = false;
  setIsLoading(false);
  }
  };
 
  const saveSunoApiKey = async () => {
- if (!musicApiKey.trim() || !user) return;
+ if (!musicApiKey.trim() || !user || isLoadingRef.current) return;
+ isLoadingRef.current = true;
  setIsLoading(true);
  setMessage('');
 
@@ -559,6 +610,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  body: JSON.stringify({ apiKey: musicApiKey.trim() })
  });
  const result = await res.json();
+ if (!isSameAccount(user.uid, auth.currentUser?.uid)) return;
 
  if (res.ok && result.ok) {
  setStatusText('등록됨');
@@ -574,12 +626,14 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  console.error('Failed to save API key:', e);
  setMessage('Music API Key 저장에 실패했습니다.');
  } finally {
+ isLoadingRef.current = false;
  setIsLoading(false);
  }
  };
 
  const deleteSunoApiKey = async () => {
- if (!user) return;
+ if (!user || isLoadingRef.current) return;
+ isLoadingRef.current = true;
  setIsLoading(true);
  setMessage('');
 
@@ -594,6 +648,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  body: JSON.stringify({})
  });
  const result = await res.json();
+ if (!isSameAccount(user.uid, auth.currentUser?.uid)) return;
 
  if (res.ok && result.ok) {
  setStatusText('미등록');
@@ -609,6 +664,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  console.error('Failed to delete API key:', e);
  setMessage('Music API Key 삭제에 실패했습니다.');
  } finally {
+ isLoadingRef.current = false;
  setIsLoading(false);
  }
  };
@@ -796,7 +852,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  isRegistered={googleRegistered}
  isLoading={isLoading}
  googleKeyMeta={googleKeyMeta}
- onClose={() => setActiveModal(null)}
+ onClose={closeApiModal}
  onSave={saveGoogleApiKey}
  onDelete={deleteGoogleApiKey}
  />
@@ -813,7 +869,7 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  setInputValue={setMusicApiKey}
  isRegistered={isMusicRegistered}
  isLoading={isLoading}
- onClose={() => setActiveModal(null)}
+ onClose={closeApiModal}
  onSave={saveSunoApiKey}
  onDelete={deleteSunoApiKey}
  />

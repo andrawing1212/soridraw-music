@@ -4639,7 +4639,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
   const openMyProfile304 = async () => {
     if (!user?.uid) {
-      setSocialNotice('MY 프로필은 로그인 후 사용할 수 있어요.');
+      setSocialNotice('마이뮤즈는 로그인 후 사용할 수 있어요.');
       return;
     }
     await flushExploreLikeBoundary094();
@@ -6787,13 +6787,13 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         </div>
       </section>
 
-      <nav className="soridraw-explore-tabs" aria-label="내 프로필">
+      <nav className="soridraw-explore-tabs" aria-label="마이뮤즈">
         <button
           type="button"
           className="is-active"
           onClick={() => void openMyProfile304()}
         >
-          MY 프로필
+          마이뮤즈
         </button>
       </nav>
 

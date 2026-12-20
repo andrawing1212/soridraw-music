@@ -229,7 +229,7 @@ function ApiKeyModal({
  href={createUrl}
  target="_blank"
  rel="noopener noreferrer"
- className={`inline-flex w-full items-center justify-center gap-2 sd-api-cta rounded-2xl px-4 py-3 text-sm font-black transition ${type === 'google' ? ' bg-[#ff5f9f]/12 text-[#ff8fb4] hover:bg-[#ff5f9f]/20' : ' bg-[#b990ff]/12 text-[#c9a6ff] hover:bg-[#b990ff]/20'}`}
+ className={`inline-flex w-full items-center justify-center gap-2 sd-api-cta sd-api-muse rounded-2xl px-4 py-3 text-sm font-black transition ${type === 'google' ? ' bg-[#ff5f9f]/12 text-[#ff8fb4] hover:bg-[#ff5f9f]/20' : ' bg-[#b990ff]/12 text-[#c9a6ff] hover:bg-[#b990ff]/20'}`}
  >
  API Key 생성 페이지 열기 <ExternalLink className="h-4 w-4" />
  </a>
@@ -715,10 +715,10 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  <StatusBadge registered={googleRegistered} />
  </div>
  <div className="mt-4 flex flex-col gap-2 sm:flex-row">
- <a href={GOOGLE_API_CREATE_URL} target="_blank" rel="noopener noreferrer" className="sd-api-cta inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#ff5f9f]/12 px-3 py-2.5 text-xs font-black text-[#ff8fb4] transition hover:bg-[#ff5f9f]/20">
+ <a href={GOOGLE_API_CREATE_URL} target="_blank" rel="noopener noreferrer" className="sd-api-cta sd-api-create inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#ff5f9f]/12 px-3 py-2.5 text-xs font-black text-[#ff8fb4] transition hover:bg-[#ff5f9f]/20">
  API Key 생성 <ExternalLink className="h-3.5 w-3.5" />
  </a>
- <button type="button" onClick={openGoogleApiModal} className="sd-api-cta inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.04] px-3 py-2.5 text-xs font-black text-white/70 transition hover:bg-white/[0.07] hover:text-white">
+ <button type="button" onClick={openGoogleApiModal} className="sd-api-cta sd-api-muse inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.04] px-3 py-2.5 text-xs font-black text-white/70 transition hover:bg-white/[0.07] hover:text-white">
  API Key 입력/변경
  </button>
  </div>
@@ -755,10 +755,10 @@ export default function SunoApiSettingsPanel({ className = '', showHeader = true
  {remainingCreditsUpdatedAt && <div className="mt-2 text-[11px] text-white/35">{formatCreditCheckedAt(remainingCreditsUpdatedAt)} 확인</div>}
  </div>
  <div className="mt-4 flex flex-col gap-2 sm:flex-row">
- <a href={MUSIC_API_CREATE_URL} target="_blank" rel="noopener noreferrer" className="sd-api-cta inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#b990ff]/12 px-3 py-2.5 text-xs font-black text-[#c9a6ff] transition hover:bg-[#b990ff]/20">
+ <a href={MUSIC_API_CREATE_URL} target="_blank" rel="noopener noreferrer" className="sd-api-cta sd-api-create inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#b990ff]/12 px-3 py-2.5 text-xs font-black text-[#c9a6ff] transition hover:bg-[#b990ff]/20">
  API Key 생성 <ExternalLink className="h-3.5 w-3.5" />
  </a>
- <button type="button" onClick={() => setActiveModal('music')} className="sd-api-cta inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.04] px-3 py-2.5 text-xs font-black text-white/70 transition hover:bg-white/[0.07] hover:text-white">
+ <button type="button" onClick={() => setActiveModal('music')} className="sd-api-cta sd-api-muse inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.04] px-3 py-2.5 text-xs font-black text-white/70 transition hover:bg-white/[0.07] hover:text-white">
  API Key 입력/변경
  </button>
  </div>

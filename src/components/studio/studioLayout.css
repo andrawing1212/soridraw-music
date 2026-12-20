@@ -18307,3 +18307,25 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
     overscroll-behavior: contain;
   }
 }
+
+/* APP468 (#1603): 문서 스크롤 분할 레일 페이지의 footer 레이아웃 범위를 중앙 콘텐츠 폭으로 제한한다.
+ * 쌓임 순서 조정으로 가리지 않고 footer 박스(배경·가로 구분선·내용) 자체를 레일 사이에만 둔다.
+ * 인셋은 StudioPageFrame가 실제 레일 폭(접힘/숨김/오른쪽 레일 없음 반영)으로 발행하며,
+ * 값이 없으면 0px이라 레일 없는 화면·비분할·1100px 미만(drawer/모바일)은 기존 그대로다.
+ * 오른쪽 레일도 왼쪽처럼 viewport 고정(헤더 아래~화면 하단)하여 문서 끝에서도 독립적으로 전부 표시한다. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-app-footer {
+    margin-left: var(--soridraw-footer-left-inset, 0px) !important;
+    margin-right: var(--soridraw-footer-right-inset, 0px) !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-document-scroll > .soridraw-studio-dashboard-panel {
+    position: fixed !important;
+    top: 58px !important;
+    right: 0 !important;
+    left: auto !important;
+    height: calc(100dvh - 58px) !important;
+    margin-top: 0 !important;
+  }
+}

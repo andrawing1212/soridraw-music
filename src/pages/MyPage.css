@@ -159,7 +159,7 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
 
 /* 개인 클리셰 chip 입력 — 공개 프로필 편집 '대표 장르' 입력(soridraw-explore-profile-genre-*)과 동일 스타일 */
 .my-page-chip-field{display:block;min-width:0}
-.my-page-chip-add{display:flex;gap:8px;padding:5px;margin-top:8px;border-radius:14px;background:rgba(255,255,255,.055)}
+.my-page-chip-add{display:flex;gap:8px;padding:5px;margin-top:8px;border-radius:14px;background:#1a1a1c}
 .my-page-chip-add input{flex:1;min-width:0;height:38px;padding:0 9px;border:0;outline:0;background:transparent;color:#fff;font-size:14px;font-weight:700}
 .my-page-chip-add input::placeholder{color:rgba(255,255,255,.28)}
 .my-page-chip-add button,.my-page-chip-list button{border:0;outline:0;background:rgba(255,255,255,.07);color:rgba(255,255,255,.72);cursor:pointer}

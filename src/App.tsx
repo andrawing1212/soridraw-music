@@ -4116,6 +4116,8 @@ function Navigation({
   const isSplitRailNavigation = displayMode === 'studio-black'
     && !isRailLessNavigationViewport
     && (location.pathname === '/studio' || location.pathname === '/explore' || location.pathname === '/history');
+  // APP466: 분할모드 상단 중앙은 향후 공지/광고/전광판용 빈 공간. 메뉴는 DOM에서 제외해 키보드 포커스도 제외한다.
+  const isSplitDisplayMode = displayMode === 'studio-black';
   const isCompactStudioMobileNavigation = isRailLessNavigationViewport;
   const shouldUseStudioWorkspaceMobileNavigation = displayMode === 'studio-black'
     && studioCompactMobileLayout
@@ -4262,7 +4264,7 @@ function Navigation({
         </button>
 
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 overflow-visible">
-          {!isSplitRailNavigation && topNavItems.map((item) => {
+          {!isSplitDisplayMode && topNavItems.map((item) => {
             const Icon = item.icon;
             const active = isActivePath(item.path);
             const signalActive = item.path === '/suno-library' && sunoLibrarySignal;
@@ -4291,7 +4293,7 @@ function Navigation({
               </button>
             );
           })}
-          {isAdminUser && !isSplitRailNavigation && (
+          {isAdminUser && !isSplitDisplayMode && (
             <button
               type="button"
               onClick={() => goToTopNav('/admin/users')}
@@ -4402,7 +4404,7 @@ function Navigation({
                       </button>
                     )}
                     {[
-                      { label: 'MY 페이지', path: '/my-page', icon: UserIcon },
+                      { label: '마이페이지', path: '/my-page', icon: UserIcon },
                       { label: '마이뮤즈', path: `/explore?profile=${encodeURIComponent(user.uid)}`, icon: Compass },
                       { label: '설정', path: '/my-page?tab=settings', icon: Settings },
                     ].map((item) => {
@@ -4623,7 +4625,7 @@ function Navigation({
                           className="soridraw-account-menu-row"
                         >
                           <UserIcon aria-hidden="true" />
-                          <span>MY 페이지</span>
+                          <span>마이페이지</span>
                         </button>
                         <button
                           type="button"

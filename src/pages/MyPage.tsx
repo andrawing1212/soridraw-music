@@ -750,10 +750,10 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  ))}
  </div>
  <button
- onClick={() => navigate('/')}
+ onClick={() => navigate('/studio')}
  className="inline-flex items-center gap-2 rounded-2xl bg-[#29292a] px-4 py-2.5 text-sm font-black text-white/56 hover:bg-[var(--hover-bg)] transition-all"
  >
- <ArrowLeft className="w-4 h-4" /> 홈
+ <ArrowLeft className="w-4 h-4" /> Studio
  </button>
  </nav>
  <h1 className="sr-only">{settings ? '설정' : '마이페이지'}</h1>

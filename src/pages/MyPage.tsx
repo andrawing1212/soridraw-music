@@ -907,8 +907,8 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <>
  <section className="rounded-3xl bg-[#29292a] p-5">
  <h2 className="my-page-section-title mb-4 text-lg font-black">앱 사용 환경</h2>
- <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
- <div className="max-w-3xl">
+ <div className="flex flex-row items-center justify-between gap-4">
+ <div className="min-w-0 max-w-3xl flex-1">
  <div className="flex items-start gap-2">
  <span className="my-page-dot mt-[7px]" aria-hidden="true" />
  <h3 className="text-sm font-black text-zinc-100">메뉴 설명 팁</h3>
@@ -945,8 +945,8 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  transition={{ delay: 0.14 }}
  className="rounded-3xl bg-[#29292a] p-5"
  >
- <div className="flex flex-col gap-5 @lg:flex-row @lg:items-center @lg:justify-between">
- <div className="max-w-3xl">
+ <div className="flex flex-row items-center justify-between gap-4">
+ <div className="min-w-0 max-w-3xl flex-1">
  <div className="flex items-center gap-2">
  <h2 className="my-page-section-title text-lg font-black text-white">AI 생성 설정</h2>
  </div>

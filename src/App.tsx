@@ -3244,6 +3244,7 @@ function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, 
         showExplore={showExplore}
         onSearch={onSearch}
         onApiSettings={() => navigate('/my-page?section=music-api', { state: { apiSettingsFocus: Date.now() } })}
+        onClicheSettings={() => navigate('/my-page?section=music-cliche', { state: { clicheSettingsFocus: Date.now() } })}
         onLab={() => navigate('/lab')}
         onProfile={() => navigate('/my-page')}
         onPublicProfile={() => { if (user?.uid) navigate(`/explore?profile=${encodeURIComponent(user.uid)}`); }}
@@ -20443,6 +20444,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 isExploreActive={false}
                 onSearch={openGlobalSearchModal}
                 onApiSettings={() => navigate('/my-page?section=music-api', { state: { apiSettingsFocus: Date.now() } })}
+                onClicheSettings={() => navigate('/my-page?section=music-cliche', { state: { clicheSettingsFocus: Date.now() } })}
                 onLab={() => navigate('/lab')}
                 onProfile={() => navigate('/my-page')}
                 onPublicProfile={() => {
@@ -23267,6 +23269,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       isExploreActive={false}
                       onSearch={openGlobalSearchModal}
                       onApiSettings={() => navigate('/my-page?section=music-api', { state: { apiSettingsFocus: Date.now() } })}
+                      onClicheSettings={() => navigate('/my-page?section=music-cliche', { state: { clicheSettingsFocus: Date.now() } })}
                       onLab={() => navigate('/lab')}
                       onProfile={() => navigate('/my-page')}
                 onPublicProfile={() => {

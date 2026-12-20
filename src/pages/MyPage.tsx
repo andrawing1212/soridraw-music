@@ -313,17 +313,19 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  const navigate = useNavigate();
  const location = useLocation();
  const params = new URLSearchParams(location.search);
- const settings = params.get('tab') === 'settings' || params.get('section') === 'music-api';
+ const settings = params.get('tab') === 'settings' || params.get('section') === 'music-api' || params.get('section') === 'music-cliche';
  const selectTab = (nextSettings: boolean) => {
    if (settings === nextSettings) return;
    const next = new URLSearchParams(location.search);
-   if (next.get('section') === 'music-api') next.delete('section');
+   if (next.get('section') === 'music-api' || next.get('section') === 'music-cliche') next.delete('section');
    if (nextSettings) next.set('tab', 'settings');
    else next.delete('tab');
    navigate({ search: next.toString(), hash: location.hash }, { preventScrollReset: true });
  };
  const [apiFocus, setApiFocus] = useState(0);
  const handledApiFocusRef = React.useRef(0);
+ const [clicheFocus, setClicheFocus] = useState(0);
+ const handledClicheFocusRef = React.useRef(0);
  const [user, setUser] = useState<User | null>(auth.currentUser);
  const [profile, setProfile] = useState<AppUserInfo | null>(() => readUserProfileCache(auth.currentUser?.uid));
  const [isApiRegistered, setIsApiRegistered] = useState(() => getLocalApiStatus(auth.currentUser?.uid));
@@ -462,11 +464,12 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  useEffect(() => {
  if (!user) return;
- if (new URLSearchParams(location.search).get('section') !== 'music-api') return;
+ const sectionParam = new URLSearchParams(location.search).get('section');
+ if (sectionParam !== 'music-api' && sectionParam !== 'music-cliche') return;
 
  let timer: number | undefined;
  const scrollToMusicApiSection = () => {
- const target = document.getElementById('music-api-credit-section');
+ const target = document.getElementById(sectionParam === 'music-cliche' ? 'music-cliche-section' : 'music-api-credit-section');
  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
  };
 
@@ -481,7 +484,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  }, [location.search, user]);
 
  useEffect(() => {
- if (!settings) setApiFocus(0);
+ if (!settings) { setApiFocus(0); setClicheFocus(0); }
  }, [settings]);
 
  useEffect(() => {
@@ -496,6 +499,27 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  document.getElementById('music-api-credit-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
  // 새로고침·뒤로가기에서 재생되지 않도록 현재 history 항목의 스탬프를 제거
  const { apiSettingsFocus: _consumed, ...restState } = (location.state ?? {}) as Record<string, unknown>;
+ navigate({ search: location.search, hash: location.hash }, { replace: true, state: restState, preventScrollReset: true });
+ }, 80);
+ });
+ return () => {
+ window.cancelAnimationFrame(frameId);
+ window.clearTimeout(timer);
+ };
+ }, [location.key, location.state, user, settings]);
+
+ useEffect(() => {
+ const stamp = (location.state as { clicheSettingsFocus?: number } | null)?.clicheSettingsFocus;
+ if (!stamp || !user || !settings || handledClicheFocusRef.current === stamp) return;
+ let timer: number | undefined;
+ const frameId = window.requestAnimationFrame(() => {
+ timer = window.setTimeout(() => {
+ if (handledClicheFocusRef.current === stamp) return;
+ handledClicheFocusRef.current = stamp;
+ setClicheFocus((n) => n + 1);
+ document.getElementById('music-cliche-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+ // 새로고침·뒤로가기에서 재생되지 않도록 현재 history 항목의 스탬프를 제거
+ const { clicheSettingsFocus: _consumed, ...restState } = (location.state ?? {}) as Record<string, unknown>;
  navigate({ search: location.search, hash: location.hash }, { replace: true, state: restState, preventScrollReset: true });
  }, 80);
  });
@@ -725,6 +749,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
      showExplore={showExplore}
      onSearch={onSearch ?? (() => navigate('/'))}
      onApiSettings={() => navigate('/my-page?section=music-api', { state: { apiSettingsFocus: Date.now() } })}
+     onClicheSettings={() => navigate('/my-page?section=music-cliche', { state: { clicheSettingsFocus: Date.now() } })}
      onLab={() => navigate('/lab')}
      onProfile={() => selectTab(false)}
      onPublicProfile={() => navigate(`/explore?profile=${encodeURIComponent(user.uid)}`)}
@@ -1040,7 +1065,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  </div>
  </motion.section>
  </div>
- <section className="rounded-3xl bg-[#29292a] p-5">
+ <section id="music-cliche-section" className={`scroll-mt-24 rounded-3xl bg-[#29292a] p-5 ${clicheFocus ? (clicheFocus % 2 ? "my-page-api-focus-a" : "my-page-api-focus-b") : ""}`} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setClicheFocus(0); }}>
  <h2 className="my-page-section-title mb-4 text-lg font-black">음악 제작 설정</h2>
  <div className="flex items-start gap-2">
  <span className="my-page-dot mt-2.5" aria-hidden="true" />

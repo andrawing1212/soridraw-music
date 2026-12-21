@@ -1034,6 +1034,17 @@ export const updateExplorePublicProfile = async (
   };
 };
 
+// 서버 부분수정 계약: { mode: 'nickname_only', nickname }. 다른 필드는 요청에 포함하지 않는다(서버가 기존 값 보존).
+export const updateExplorePublicNickname = async (user: User, nickname: string): Promise<string> => {
+  const requested = nickname.trim().replace(/\s+/g, ' ');
+  const payload = await requestAuthed(user, '/v1/me/profile', {
+    method: 'PATCH',
+    body: JSON.stringify({ mode: 'nickname_only', nickname: requested }),
+  });
+  const saved = payload?.data?.profile?.nickname ?? payload?.data?.nickname;
+  return String(saved || requested).trim();
+};
+
 export type ExploreProfileMediaKind = 'avatar' | 'background';
 
 export type ExploreProfileMediaCrop = {

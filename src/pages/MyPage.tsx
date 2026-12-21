@@ -72,6 +72,7 @@ const GEMINI_MANUAL_MODEL_OPTIONS = [
 import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfileCache } from '../lib/userProfileCache';
 import { MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled, writeMenuHelpTipsEnabled } from '../lib/menuHelpPreference';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../services/profileAvatarAuthority';
+type ProfileEditTarget = { profile: ExplorePublicProfile; hasPublicProfile: boolean; publicNickname: string };
 import ExploreProfileEditModal from '../components/explore/ExploreProfileEditModal';
 import { getExplorePublicProfile, type ExplorePublicProfile } from '../services/exploreSocialService';
 
@@ -333,7 +334,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  const [isApiRegistered, setIsApiRegistered] = useState(() => getLocalApiStatus(auth.currentUser?.uid));
  const [remainingCredits, setRemainingCredits] = useState<number | null>(() => getRemainingCredits(auth.currentUser?.uid));
  // 프로필 카드: 마이뮤즈 프로필 편집 UI 재사용(사진+닉네임). draft는 모달 안에만 존재한다.
- const [profileEditTarget, setProfileEditTarget] = useState<ExplorePublicProfile | null>(null);
+ const [profileEditTarget, setProfileEditTarget] = useState<ProfileEditTarget | null>(null);
  const [isOpeningProfileEdit, setIsOpeningProfileEdit] = useState(false);
  const [nicknameMessage, setNicknameMessage] = useState<string | null>(null);
  const [personalClicheDraft, setPersonalClicheDraft] = useState<PersonalClicheDraft>(EMPTY_PERSONAL_CLICHE_DRAFT);
@@ -587,28 +588,26 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  setIsOpeningProfileEdit(true);
  setNicknameMessage(null);
  try {
- let publicProfile: ExplorePublicProfile;
+ const accountNickname = displayNickname === 'SORIDRAW User' ? '' : displayNickname;
+ let target: ProfileEditTarget;
  try {
- publicProfile = await getExplorePublicProfile(uid);
+ const publicProfile = await getExplorePublicProfile(uid);
+ // 팝업 초기값은 마이페이지에 보이는 계정 닉네임. 공개 닉네임이 다르면 팝업이 안내한다.
+ target = { profile: { ...publicProfile, nickname: accountNickname || publicProfile.nickname }, hasPublicProfile: true, publicNickname: publicProfile.nickname };
  } catch (error) {
- // 공개 프로필이 아직 없는 계정(404)은 users 정보로 빈 프로필을 만들어 연다. 저장 시 기존 서버 경로가 공개 프로필을 생성한다.
+ // 공개 프로필이 없는(또는 비공개) 계정(404)은 공개 쪽 쓰기를 하지 않는다. 닉네임은 계정(users)에만 저장.
  if ((error as { status?: number })?.status !== 404) throw error;
- publicProfile = {
- uid,
- nickname: displayNickname === 'SORIDRAW User' ? '' : displayNickname,
- avatarUrl: effectiveAvatarUrl,
- backgroundUrl: '',
- bio: '',
- handle: '',
- genres: [],
- socialLinks: { spotify: '', instagram: '', tiktok: '', youtube: '' },
- followerCount: 0,
- followingCount: 0,
- trackCount: 0,
+ target = {
+ profile: {
+ uid, nickname: accountNickname, avatarUrl: effectiveAvatarUrl, backgroundUrl: '', bio: '', handle: '', genres: [],
+ socialLinks: { spotify: '', instagram: '', tiktok: '', youtube: '' }, followerCount: 0, followingCount: 0, trackCount: 0,
+ },
+ hasPublicProfile: false,
+ publicNickname: '',
  };
  }
  if (auth.currentUser?.uid !== uid) return;
- setProfileEditTarget(publicProfile);
+ setProfileEditTarget(target);
  } catch (error) {
  console.error('profile edit open failed:', error);
  setNicknameMessage('프로필 정보를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
@@ -617,30 +616,27 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  }
  }, [displayNickname, effectiveAvatarUrl, isOpeningProfileEdit, user]);
 
- // 팝업 저장 성공 후: 사진은 모달이 기존 경로로 동기화하고, 닉네임은 기존 users 문서(마이페이지·헤더 원본)에 반영한다.
+ // 팝업 저장 후(실제로 바뀐 것이 있을 때만 호출됨): saved.nickname이 비어 있으면 닉네임 변경 없음(사진만).
+ // 닉네임이 바뀐 경우에만 기존 users 문서(마이페이지·헤더 원본)와 Auth displayName을 갱신한다. 실패 시 throw → 팝업이 열린 채 재시도.
  const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile) => {
- if (!user?.uid) return;
+ const uid = user?.uid;
+ if (!user || !uid || auth.currentUser?.uid !== uid) throw new Error('계정이 바뀌어 저장을 중단했습니다.');
  const nextNickname = String(saved.nickname || '').trim();
- // 팝업에서 닉네임을 실제로 바꾼 경우에만 users 문서를 갱신한다(사진만 바꿔 옛 공개 닉네임이 덮어쓰는 것을 방지).
- const openedNickname = String(profileEditTarget?.nickname || '').trim().replace(/\s+/g, ' ');
- if (!nextNickname || nextNickname === openedNickname) {
- setNicknameMessage('프로필이 저장되었습니다.');
- return;
- }
+ if (nextNickname && nextNickname !== displayNickname) {
  try {
- await updateDoc(doc(db, 'users', user.uid), {
+ await updateDoc(doc(db, 'users', uid), {
  nickname: nextNickname,
  displayName: nextNickname,
  updatedAt: Date.now(),
  });
- await updateProfile(user, { displayName: nextNickname }).catch(() => {});
- setNicknameMessage('프로필이 저장되었습니다.');
  } catch (error) {
- // 공개 프로필 저장은 이미 성공했으므로 되돌리지 않고, 계정 닉네임만 미반영임을 알린다.
  console.error('account nickname sync failed:', error);
- setNicknameMessage('공개 프로필은 저장되었지만 계정 닉네임 반영에 실패했습니다. 다시 저장해주세요.');
+ throw new Error('계정 닉네임 반영에 실패했습니다');
  }
- }, [profileEditTarget, user]);
+ await updateProfile(user, { displayName: nextNickname }).catch(() => {});
+ }
+ setNicknameMessage('프로필이 저장되었습니다.');
+ }, [displayNickname, user]);
 
  const handleSavePersonalCliche = useCallback(async () => {
  if (!user?.uid || isSavingPersonalCliche) return;
@@ -1124,12 +1120,14 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  )}
  </div>
  </div>
- {profileEditTarget && user && profileEditTarget.uid === user.uid && (
+ {profileEditTarget && user && profileEditTarget.profile.uid === user.uid && (
  <ExploreProfileEditModal
  key={user.uid}
  variant="basic"
  user={user}
- profile={profileEditTarget}
+ profile={profileEditTarget.profile}
+ hasPublicProfile={profileEditTarget.hasPublicProfile}
+ publicNickname={profileEditTarget.publicNickname}
  onClose={() => setProfileEditTarget(null)}
  onSaved={handleProfileEditSaved}
  />

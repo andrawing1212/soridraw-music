@@ -1,6 +1,6 @@
-name: Explore 운영 Worker previews_enabled 끄기 1회 실행
+name: Explore 운영 Worker previews_enabled 끄기 1회 실행 (r2)
 # #1603 디렉터 승인(제안 A, 2026-12-22): soridraw-explore-api의 previews_enabled만 false로 바꾼다. enabled는 true 유지.
-# 독립 검토·병합 후 최초 수동 실행만 허용. 결과와 무관하게 종료 즉시 담당자가 비활성화한다. 실패해도 재실행하지 않는다.
+# r2: 이전 파일(blob 핀 불일치로 가드 소진)을 교체한 새 파일. 독립 검토·병합 후 최초 수동 실행만 허용. 결과와 무관하게 종료 즉시 담당자가 비활성화한다. 실패해도 재실행하지 않는다.
 # 쓰기는 Worker 설정 POST 정확히 1회. 자동 롤백·재시도 없음. 복구 절차는 PR 본문 참고.
 on:
   workflow_dispatch:
@@ -61,7 +61,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = 1:1
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 748527522bdb81f0f9036587a5f6334fe0c5e975
+          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 8493d97958a36e38c945ebc5781524d0dd9bce1f
           test "$(node --version)" = v24.15.0
           cat > "$RUNNER_TEMP/previews-off.cjs" <<'JS'
           const {readFileSync} = require('node:fs');
@@ -172,6 +172,13 @@ jobs:
           async function selfCheck() {
             const assert = require('node:assert/strict');
             const p = paths();
+            // 핀·형식 불일치 조기 탐지: 현재 stage 파일에서 account root를 정규식으로 실제 읽었는지 확인한다(값은 출력하지 않는다).
+            const prefix = 'https://api.cloudflare.com/client/v4/accounts/';
+            const [acct, rest] = p.settings.slice(prefix.length).split('/workers/workers/');
+            assert.ok(p.settings.startsWith(prefix) && rest === worker && /^[0-9a-f]{32}$/.test(acct));
+            const root = prefix + acct + '/workers';
+            assert.equal(p.deployments, root + '/scripts/' + worker + '/deployments');
+            assert.equal(p.subdomain, root + '/scripts/' + worker + '/subdomain');
             const dep = {deployments: [{id: deployment, versions: [{version_id: version, percentage: 100}]}]};
             function mock(opts = {}) {
               const clock = {t: opts.clockStart ?? 0};

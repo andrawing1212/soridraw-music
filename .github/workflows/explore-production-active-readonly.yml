@@ -1,7 +1,9 @@
 name: SORIDRAW Explore production active Worker readonly (Manual Only)
 
 # Manual-only, GET-only. No checkout, no deployment, no D1/R2/Firestore access, no secrets or module content printed.
-# Reads only the active soridraw-explore-api deployment metadata and boolean marker presence of the active module.
+# Reads only the active soridraw-explore-api deployment metadata and boolean marker presence of the active modules.
+# One-shot by design: after the single approved run, disable this workflow (Actions > Disable workflow) or remove the file in a follow-up PR.
+# Error output is limited to fixed codes; API response bodies/headers are never logged. IDs are regex-validated before use or output.
 on:
   workflow_dispatch:
     inputs:
@@ -37,13 +39,21 @@ jobs:
           node <<'NODE'
           const {createHash}=require('node:crypto');
           const token=process.env.CF_TOKEN||'', account=process.env.CF_ACCOUNT, worker=process.env.WORKER;
-          if(!token){console.error('EXPLORE_READONLY_AUTH=UNAVAILABLE');process.exit(2);}
+          const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const ISO=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+          const NAME=/^[A-Za-z0-9._\/-]{1,120}$/;
+          class Fixed extends Error{}
+          const fail=(code)=>{throw new Fixed(code);};
+          if(!token){console.error('EXPLORE_READONLY_FAILED AUTH_UNAVAILABLE');process.exit(2);}
           const base='https://api.cloudflare.com/client/v4/accounts/'+account;
           const get=async(path)=>{
-            const r=await fetch(base+path,{method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(30000)});
-            if(!r.ok)throw Error('HTTP_'+r.status);
-            const j=await r.json();
-            if(j?.success===false)throw Error('API_REJECTED');
+            let r;
+            try{r=await fetch(base+path,{method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(30000)});}
+            catch{fail('REQUEST_FAILED');}
+            if(!r.ok)fail('HTTP_'+r.status);
+            let j;
+            try{j=await r.json();}catch{fail('BAD_JSON');}
+            if(j?.success===false)fail('API_REJECTED');
             return j.result??j;
           };
           const markers=[
@@ -54,29 +64,40 @@ jobs:
           (async()=>{
             const dep=await get('/workers/scripts/'+worker+'/deployments');
             const d=(Array.isArray(dep?.deployments)?dep.deployments:Array.isArray(dep)?dep:[])[0];
-            const versions=(d?.versions||[]).map(v=>({version_id:v.version_id,percentage:v.percentage}));
-            console.log('EXPLORE_ACTIVE_DEPLOYMENT',JSON.stringify({id:d?.id||null,created_on:d?.created_on||null,source:d?.source||null,versions}));
-            const active=versions.filter(v=>Number(v.percentage)>0);
-            if(active.length!==1||Number(active[0].percentage)<99.99){console.log('EXPLORE_ACTIVE_VERSION=MIXED_OR_MISSING');process.exitCode=1;return;}
+            if(!d||!UUID.test(String(d.id||''))||!ISO.test(String(d.created_on||'')))fail('DEPLOYMENT_INVALID');
+            const versions=(Array.isArray(d.versions)?d.versions:[]).map(v=>{
+              if(!UUID.test(String(v?.version_id||''))||typeof v.percentage!=='number')fail('VERSION_INVALID');
+              return {version_id:v.version_id,percentage:v.percentage};
+            });
+            console.log('EXPLORE_ACTIVE_DEPLOYMENT',JSON.stringify({id:d.id,created_on:d.created_on,versions}));
+            const active=versions.filter(v=>v.percentage>0);
+            if(active.length!==1||active[0].percentage<99.99)fail('ACTIVE_VERSION_MIXED_OR_MISSING');
             const id=active[0].version_id;
             console.log('EXPLORE_ACTIVE_VERSION='+id);
             const v=await get('/workers/workers/'+worker+'/versions/'+id+'?include=modules');
-            if(String(v?.id||'')!==id)throw Error('VERSION_MISMATCH');
+            if(String(v?.id||'').toLowerCase()!==id.toLowerCase())fail('VERSION_MISMATCH');
+            const created=String(v.metadata?.created_on||v.created_on||'');
+            if(!ISO.test(created))fail('VERSION_TIME_INVALID');
             const mods=Array.isArray(v.modules)?v.modules:[];
-            const out=[];
-            let main=null;
+            if(!mods.length)fail('MODULES_MISSING');
+            const mainName=String(v.main_module||'');
+            if(!NAME.test(mainName))fail('MAIN_MODULE_INVALID');
+            const out=[];let mainSeen=false;const hits=Object.fromEntries(markers.map(k=>[k,false]));
             for(const m of mods){
-              if(!m.content_base64)continue;
+              if(!NAME.test(String(m?.name||'')))fail('MODULE_NAME_INVALID');
+              if(typeof m.content_base64!=='string'||!m.content_base64)fail('MODULE_CONTENT_MISSING');
               const bytes=Buffer.from(m.content_base64,'base64');
+              if(!bytes.length||bytes.length>20*1024*1024)fail('MODULE_SIZE_INVALID');
+              if(m.name===mainName)mainSeen=true;
+              const text=bytes.toString('utf8');
+              for(const k of markers)if(text.includes(k))hits[k]=true;
               out.push({name:m.name,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
-              if(m.name===v.main_module)main=bytes.toString('utf8');
             }
-            console.log('EXPLORE_VERSION_CREATED_ON='+(v.metadata?.created_on||v.created_on||'UNAVAILABLE'));
-            console.log('EXPLORE_MAIN_MODULE='+String(v.main_module||'UNAVAILABLE'));
+            if(!mainSeen)fail('MAIN_MODULE_NOT_FOUND');
+            console.log('EXPLORE_VERSION_CREATED_ON='+created);
+            console.log('EXPLORE_MAIN_MODULE='+mainName);
             console.log('EXPLORE_MODULES',JSON.stringify(out));
-            const hits={};
-            for(const k of markers)hits[k]=main?main.includes(k):'UNAVAILABLE';
-            console.log('EXPLORE_MARKERS',JSON.stringify(hits));
+            console.log('EXPLORE_MARKERS_ANY_MODULE',JSON.stringify(hits));
             console.log('EXPLORE_READONLY=PASS');
-          })().catch(e=>{console.error('EXPLORE_READONLY_FAILED',String(e?.message||e));process.exit(1);});
+          })().catch(e=>{console.error('EXPLORE_READONLY_FAILED',e instanceof Fixed?e.message:'UNEXPECTED');process.exit(1);});
           NODE

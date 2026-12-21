@@ -26,7 +26,7 @@ type Props = {
   user: User;
   profile: ExplorePublicProfile;
   onClose: () => void;
-  onSaved: (profile: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null }) => void | Promise<void>;
+  onSaved: (profile: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null; avatarSaved?: boolean }) => void | Promise<void>;
   /** basic: 마이페이지 프로필 카드용(사진+닉네임만). 숨긴 필드는 기존 값을 그대로 보낸다. */
   variant?: 'full' | 'basic';
   /** basic 전용: 공개 프로필이 아직 없으면 false(사진·공개 닉네임 쓰기 없음). */
@@ -233,7 +233,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           }
           step = '계정 닉네임';
           await onSaved({ ...profile, nickname: nicknameChanged ? nickname : '', // 빈 값 = 닉네임 변경 없음(호스트가 계정 닉네임을 건드리지 않음)
-           avatarUrl: done.avatarUrl || profile.avatarUrl }, { avatarIsPublic: done.avatarIsPublic });
+           avatarUrl: done.avatarUrl || profile.avatarUrl }, { avatarIsPublic: done.avatarIsPublic, avatarSaved: Boolean(done.avatarBlob) });
         } catch (reason) {
           const completed = [
             done.publicNickname ? '마이뮤즈 닉네임' : '',

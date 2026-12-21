@@ -73,6 +73,7 @@ import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfile
 import { MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled, writeMenuHelpTipsEnabled } from '../lib/menuHelpPreference';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../services/profileAvatarAuthority';
 type ProfileEditTarget = { profile: ExplorePublicProfile; hasPublicProfile: boolean; publicNickname: string };
+import { patchExplorePublicProfileFirstViewOwnerAvatar } from '../services/exploreProfileFirstViewService';
 import ExploreProfileEditModal from '../components/explore/ExploreProfileEditModal';
 import { getExplorePublicProfile, type ExplorePublicProfile } from '../services/exploreSocialService';
 
@@ -593,7 +594,8 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  try {
  const publicProfile = await getExplorePublicProfile(uid);
  // 팝업 초기값은 마이페이지에 보이는 계정 닉네임. 공개 닉네임이 다르면 팝업이 안내한다.
- target = { profile: { ...publicProfile, nickname: accountNickname || publicProfile.nickname }, hasPublicProfile: true, publicNickname: publicProfile.nickname };
+ // 사진 미리보기는 마이페이지가 실제로 보여 주는 아바타 우선(HTTP 캐시된 옛 공개 프로필 응답이 편집창에 옛 사진을 보이던 문제 방지).
+ target = { profile: { ...publicProfile, avatarUrl: effectiveAvatarUrl || publicProfile.avatarUrl, nickname: accountNickname || publicProfile.nickname }, hasPublicProfile: true, publicNickname: publicProfile.nickname };
  } catch (error) {
  // 공개 프로필이 없는(또는 비공개) 계정(404)은 공개 쪽 쓰기를 하지 않는다. 닉네임은 계정(users)에만 저장.
  if ((error as { status?: number })?.status !== 404) throw error;
@@ -618,7 +620,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  // 팝업 저장 후(실제로 바뀐 것이 있을 때만 호출됨): saved.nickname이 비어 있으면 닉네임 변경 없음(사진만).
  // 닉네임이 바뀐 경우에만 기존 users 문서(마이페이지·헤더 원본)와 Auth displayName을 갱신한다. 실패 시 throw → 팝업이 열린 채 재시도.
- const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null }) => {
+ const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null; avatarSaved?: boolean }) => {
  const uid = user?.uid;
  if (!user || !uid || auth.currentUser?.uid !== uid) throw new Error('계정이 바뀌어 저장을 중단했습니다.');
  const nextNickname = String(saved.nickname || '').trim();
@@ -634,6 +636,10 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  throw new Error('계정 닉네임 반영에 실패했습니다');
  }
  await updateProfile(user, { displayName: nextNickname }).catch(() => {});
+ }
+ // 사진이 저장됐으면 마이뮤즈 first-view 캐시도 새 아바타로 맞춘다(옛 캐시가 Auth photoURL을 되돌리던 문제). 비공개 저장은 제외.
+ if (meta?.avatarSaved && meta.avatarIsPublic !== false && saved.avatarUrl) {
+ patchExplorePublicProfileFirstViewOwnerAvatar(uid, saved.handle || '', saved.avatarUrl);
  }
  // 사진이 비공개 프로필에 저장된 경우(신서버 isPublic=false) 공개로 표시하지 않고 안내한다.
  setNicknameMessage(meta?.avatarIsPublic === false ? '프로필이 저장되었습니다. 마이뮤즈 프로필은 아직 비공개라 사진은 공개 후 표시됩니다.' : '프로필이 저장되었습니다.');

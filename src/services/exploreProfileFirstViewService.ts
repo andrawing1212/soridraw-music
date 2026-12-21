@@ -1,4 +1,5 @@
 import { mergeExplorePublicationCardPreservingLikeCount435 } from './explorePublicationCardMerge435';
+import { applyOwnerAvatarToFirstView } from './exploreProfileAvatarPatch';
 import { readSoridrawCuratedPublishedLikeCount524 } from './exploreCurationService';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
 import {
@@ -410,6 +411,14 @@ export const patchExplorePublicProfileFirstViewProfile = (
     ...cached,
     profile: { ...cached.profile, ...patch },
   });
+};
+
+// #1603: 마이페이지에서 사진만 저장했을 때 마이뮤즈 first-view 캐시(uid·handle 별칭)를 새 아바타로 맞춘다.
+export const patchExplorePublicProfileFirstViewOwnerAvatar = (uid: string, handle: string, avatarUrl: string) => {
+  const cached = readCache(uid) || (handle ? readCache(handle) : null);
+  if (!cached || cached.profile.uid !== uid) return;
+  const next = applyOwnerAvatarToFirstView(cached, uid, avatarUrl);
+  if (next !== cached) writeCache(uid, next);
 };
 
 export const patchExplorePublicProfileFirstViewTrack = (

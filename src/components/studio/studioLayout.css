@@ -18329,19 +18329,3 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
     margin-top: 0 !important;
   }
 }
-
-/* APP469 (#1603): PC 분할 /studio(viewport 잠금)는 문서 스크롤이 없으므로 공통 카피라이트 footer를
- * 결과 pane 스크롤 끝에 1회만 둔다(App 공통 footer와 동일 문구·가로선, 중복 렌더 없음).
- * pane은 레일 사이 중앙 영역 안에 있어 양쪽 메뉴를 침범하지 않고, 상시 하단 공간·문서 스크롤을 추가하지 않는다.
- * 잠금이 아닌 화면(모바일/문서 스크롤)에서는 숨기고 App 공통 footer를 쓴다. */
-.soridraw-studio-pane-footer { display: none; }
-
-@media (min-width: 1100px) {
-  html.soridraw-studio-route-active[data-soridraw-theme="studio-black"] .soridraw-studio-pane-footer {
-    display: block;
-    flex: none;
-    margin-top: 24px;
-    border-top: 1px solid var(--sb-divider) !important;
-    background: var(--sb-page) !important;
-  }
-}

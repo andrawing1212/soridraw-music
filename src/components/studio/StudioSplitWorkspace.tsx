@@ -7,7 +7,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import StudioPaneCopyrightFooter from './StudioPaneCopyrightFooter';
 import { createPortal } from 'react-dom';
 import { getStudioActionFloatingGutter, resolveStudioActionFloatingGeometry } from '../../lib/studioActionBarGeometry';
 
@@ -1755,7 +1754,6 @@ export default function StudioSplitWorkspace({
         <div id="soridraw-studio-result-pane" ref={resultRef} data-soridraw-studio-pane="result" className="soridraw-studio-result-pane" aria-hidden={isResultCollapsed}>
           <div id="soridraw-studio-result-pane-masthead-host" className="soridraw-studio-pane-masthead-host soridraw-studio-result-pane-masthead-host" />
           {panes[1] ?? null}
-          <StudioPaneCopyrightFooter />
         </div>
       </div>
       {viewMode !== 'hidden' && (typeof document !== 'undefined' ? createPortal(centerModalHost, document.body) : centerModalHost)}

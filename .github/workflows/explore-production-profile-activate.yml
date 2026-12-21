@@ -342,12 +342,15 @@ jobs:
             assert.equal(r.error?.message, 'ACTIVATION_NOT_APPLIED');
             assert.equal(r.model.posts.length, 1);
             all(r);
-            r = await attempt({previewsOnAfter: true});
-            assert.equal(r.error?.message, 'PREVIEWS_ENABLED');
-            all(r);
-            r = await attempt({devOffAfter: true});
-            assert.equal(r.error?.message, 'WORKERS_DEV_DISABLED');
-            all(r);
+            // 대상 버전 100%·health 200이어도 settings 불일치면 정상 종료(ACTIVATE_PASS)가 되지 않는다.
+            for (const [opts, code] of [[{previewsOnAfter: true}, 'PREVIEWS_ENABLED'], [{devOffAfter: true}, 'WORKERS_DEV_DISABLED']]) {
+              r = await attempt(opts);
+              assert.equal(r.error?.message, code);
+              assert.deepEqual(r.state.failures, [code]);
+              assert.ok(!r.lines.includes('ACTIVATE_PASS'));
+              assert.equal(r.model.posts.length, 1);
+              all(r);
+            }
             r = await attempt({settingsReadFail: true});
             assert.deepEqual(r.state.failures, ['SETTINGS_UNVERIFIABLE']);
             all(r);
@@ -394,7 +397,7 @@ jobs:
               if (error.writeAttempted === true) {
                 console.error('FAILURE_CODES ' + (error.failures ?? []).join(','));
                 console.error('MANUAL_RECOVERY_REQUIRED: 복구 대상 deployment=' + deployment + ' version=' + version +
-                  ' (100%). PR 본문의 복구 절차대로 설정·배포·health를 읽어 판별하고 이 workflow를 다시 실행하지 않는다.');
+                  ' (100%). 정상 조건은 enabled=true, previews_enabled=false, 활성 버전 기대값 100%, health 200 모두 충족이다. 하나라도 어긋나면 PR 본문의 복구 절차로 별도 승인 복구하며(설정 자동 변경 금지) 이 workflow를 다시 실행하지 않는다.');
               }
               process.exitCode = 1;
             });

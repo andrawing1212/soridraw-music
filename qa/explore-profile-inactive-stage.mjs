@@ -200,7 +200,17 @@ export async function stage({ get, register, checkMain, runId }, transform) {
   await verifyUrlsDisabled(get);
   await checkMain();
   await active(get);
-  let id, failed = false;
+  let id, failed = false, mainChecked = false;
+  async function checkMainAfterPost() {
+    mainChecked = true;
+    try {
+      await checkMain();
+    } catch {
+      console.error('PROFILE_POST_MAIN_CHANGED_OR_UNKNOWN', runId,
+        id ? 'CANDIDATE_UNVERIFIED' : 'REGISTRATION_UNCONFIRMED', id ?? 'UNKNOWN');
+      throw new Hold('POST_MAIN_CHANGED_OR_UNKNOWN');
+    }
+  }
   try {
     console.log('PROFILE_REGISTER_RUN', runId);
     const result = await register({
@@ -216,6 +226,7 @@ export async function stage({ get, register, checkMain, runId }, transform) {
     }
     check(Array.isArray(result?.urls) && result.urls.length === 0, 'VERSION_URL_EXPOSED_OR_UNKNOWN');
     check(id, 'CANDIDATE_ID');
+    await checkMainAfterPost();
     await active(get);
     await verifyUrlsDisabled(get);
     const candidate = await snapshot(get, id);
@@ -232,7 +243,10 @@ export async function stage({ get, register, checkMain, runId }, transform) {
     if (!id) console.error('PROFILE_REGISTRATION_UNCONFIRMED_RUN', runId);
     throw error;
   } finally {
-    // Also read immediately after a lost response. Preserve the original failure.
+    // A lost/invalid response still requires both checks. Keep the first failure.
+    if (!mainChecked) {
+      try { await checkMainAfterPost(); } catch { /* Already reported, registration failed first. */ }
+    }
     try {
       await active(get);
       console.log('PROFILE_ACTIVE_UNCHANGED', deployment, version, '100%');
@@ -280,7 +294,7 @@ if (import.meta.main) {
     delete env.GH_TOKEN;
     check(githubToken, 'GITHUB_AUTH_UNAVAILABLE');
     const candidate = await stage({
-      ...api, runId: env.GITHUB_RUN_ID, checkMain: () => verifyMain(githubToken, env.GITHUB_SHA),
+      ...api, runId: env.GITHUB_RUN_ID, checkMain: () => verifyMain(githubToken, env.REVIEWED_MAIN_SHA),
     }, compose);
     console.log('PROFILE_INACTIVE_READBACK_PASS', candidate);
   } catch (error) {

@@ -104,9 +104,9 @@ test('single inactive registration, inherit only, original and candidate readbac
   assert.equal(posts, 1);
   assert.ok(finalRead);
   const pos = api.calls.events.indexOf('POST');
-  assert.deepEqual(api.calls.events.slice(pos - 4, pos + 3), [
+  assert.deepEqual(api.calls.events.slice(pos - 4, pos + 4), [
     '/workers/soridraw-explore-api', 'main', script + '/deployments?per_page=1',
-    script + '/deployments/' + deployment, 'POST', script + '/deployments?per_page=1',
+    script + '/deployments/' + deployment, 'POST', 'main', script + '/deployments?per_page=1',
     script + '/deployments/' + deployment,
   ]);
   assert.equal(body.main_module, 'entry.mjs');
@@ -132,5 +132,27 @@ for (const [fault, reason, posts] of [
       assert.match(api.calls.body.annotations['workers/message'], /run=123456789$/);
     }
     if (['urls', 'absent', 'after', 'version', 'traffic'].includes(fault)) assert.equal(api.calls.candidateReads, 0);
+  });
+}
+for (const fault of ['main-after', 'main-unavailable', 'lost', 'double']) {
+  test('post-registration main check and safe reporting: ' + fault, async t => {
+    const api = fixture(fault);
+    const lost = fault === 'lost' || fault === 'double';
+    const logs = t.mock.method(console, 'error', () => {});
+    let checks = 0;
+    api.checkMain = async () => {
+      checks++;
+      if (api.calls.posts) throw Error(fault === 'main-after' ? 'drift' : 'private provider detail');
+    };
+    await assert.rejects(stage(api, fakePatch), lost ? /lost response/ : /POST_MAIN_CHANGED_OR_UNKNOWN/);
+    assert.equal(checks, 2);
+    assert.equal(api.calls.posts, 1);
+    assert.equal(api.calls.candidateReads, 0);
+    assert.equal(api.calls.reads, 4);
+    assert.ok(logs.mock.calls.some(({ arguments: args }) =>
+      args[0] === 'PROFILE_POST_MAIN_CHANGED_OR_UNKNOWN' && args[1] === api.runId &&
+      args[2] === (lost ? 'REGISTRATION_UNCONFIRMED' : 'CANDIDATE_UNVERIFIED') &&
+      args[3] === (lost ? 'UNKNOWN' : candidate)));
+    assert.ok(!JSON.stringify(logs.mock.calls).includes('private provider detail'));
   });
 }

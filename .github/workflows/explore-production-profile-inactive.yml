@@ -61,8 +61,8 @@ jobs:
             test "$actual" = "$blob"
           done
           test "$(git hash-object cloudflare/explore-worker/canonical/preview-worker.js)" = 95f2d4d774fce2a7ea349fdbda52302e7e673881
-          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 815b10b94c39307852f80a4d4d3eb2fbcb6d2786
-          test "$(git hash-object qa/verify-explore-profile-inactive-stage.mjs)" = 1848c89b4acdf7e906fb9c2539be061c269086fc
+          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 40ea95b7521358a133eb12527870266786b754c8
+          test "$(git hash-object qa/verify-explore-profile-inactive-stage.mjs)" = ba0e8fe6be649fce2e861b68e23d993d57522dee
           test "$(git hash-object qa/server-466-like-count-stage-pins.mjs)" = f8956cec91263e8bb4ce1060decff0cf4a5aea77
           test "$(git hash-object scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
           test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"

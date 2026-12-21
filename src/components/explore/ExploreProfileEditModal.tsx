@@ -14,12 +14,17 @@ import {
 import { suggestExploreProfileGenres } from '../../services/exploreProfileGenreSuggestionService';
 import { syncSoridrawProfileAvatarAuthority } from '../../services/profileAvatarAuthority';
 import ExploreImageCropModal from './ExploreImageCropModal';
+// 마이페이지에서도 단독 사용되므로 모달/크롭 스타일을 직접 불러온다(ExplorePage 번들과는 같은 파일이라 중복되지 않음).
+import './exploreSocial.css';
+import './exploreProfileEdit.css';
 
 type Props = {
   user: User;
   profile: ExplorePublicProfile;
   onClose: () => void;
-  onSaved: (profile: ExplorePublicProfile) => void;
+  onSaved: (profile: ExplorePublicProfile) => void | Promise<void>;
+  /** basic: 마이페이지 프로필 카드용(사진+닉네임만). 숨긴 필드는 기존 값을 그대로 보낸다. */
+  variant?: 'full' | 'basic';
 };
 
 type CropEditorState = {
@@ -52,7 +57,8 @@ const suggestedHandle = (user: User, profile: ExplorePublicProfile) => {
   return source.length >= 3 ? source : `user${user.uid.slice(0, 8).toLowerCase()}`;
 };
 
-export default function ExploreProfileEditModal({ user, profile, onClose, onSaved }: Props) {
+export default function ExploreProfileEditModal({ user, profile, onClose, onSaved, variant = 'full' }: Props) {
+  const basic = variant === 'basic';
   const [draft, setDraft] = useState<ExploreProfileDraft>(() => ({
     nickname: suggestedNickname(user, profile),
     bio: normalizeProfileBio317(profile.bio || ''),
@@ -158,6 +164,10 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       return;
     }
     if (!handleValid) {
+      if (basic) {
+        setError('공개 프로필 핸들을 확인하지 못했습니다. 마이뮤즈에서 프로필을 먼저 확인해주세요.');
+        return;
+      }
       setHandleValidationVisible(true);
       setError('');
       return;
@@ -228,7 +238,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       } catch (avatarSyncError) {
         console.warn('SORIDRAW profile avatar authority sync failed; public profile save remains valid.', avatarSyncError);
       }
-      onSaved(refreshed);
+      await onSaved(refreshed);
       onClose();
     } catch (reason) {
       console.error('Explore profile save failed:', reason);
@@ -242,13 +252,14 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
     <div className="soridraw-explore-profile-edit-overlay" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !saving && !cropEditor) onClose();
     }}>
-      <section className="soridraw-explore-profile-edit-modal" role="dialog" aria-modal="true" aria-labelledby="soridraw-profile-edit-title">
+      <section className={`soridraw-explore-profile-edit-modal${basic ? ' is-basic' : ''}`} role="dialog" aria-modal="true" aria-labelledby="soridraw-profile-edit-title">
         <header className="soridraw-explore-profile-edit-header">
           <h2 id="soridraw-profile-edit-title">프로필 편집</h2>
           <button type="button" onClick={onClose} disabled={saving} aria-label="닫기"><X aria-hidden="true" /></button>
         </header>
 
         <div className="soridraw-explore-profile-edit-scroll">
+          {!basic && <>
           <label className="soridraw-explore-profile-edit-label">배경 이미지</label>
           <button type="button" className="soridraw-explore-profile-background-picker" onClick={() => backgroundInputRef.current?.click()} disabled={saving}>
             {backgroundPreview ? <img src={resolveExploreProfileMediaUrl(backgroundPreview)} alt="" /> : <span><ImagePlus aria-hidden="true" /> 배경 이미지 선택</span>}
@@ -259,6 +270,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
             event.currentTarget.value = '';
           }} />
           <p className="soridraw-explore-profile-edit-help">선택 후 위치 이동과 확대/축소를 조정하고 1600×600 WEBP로 저장합니다.</p>
+          </>}
 
           <label className="soridraw-explore-profile-edit-label">프로필 사진</label>
           <button type="button" className="soridraw-explore-profile-avatar-picker" onClick={() => avatarInputRef.current?.click()} disabled={saving}>
@@ -274,6 +286,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           <label className="soridraw-explore-profile-edit-label" htmlFor="soridraw-profile-nickname">닉네임</label>
           <input id="soridraw-profile-nickname" className="soridraw-explore-profile-edit-input" value={draft.nickname} maxLength={40} onChange={(event) => setDraft((prev) => ({ ...prev, nickname: event.target.value }))} />
 
+          {!basic && <>
           <label className="soridraw-explore-profile-edit-label" htmlFor="soridraw-profile-bio">소개</label>
           <div className="soridraw-explore-profile-edit-textarea-wrap">
             <textarea
@@ -361,6 +374,8 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
               <input value={draft[key]} placeholder={placeholder} inputMode="url" onChange={(event) => setDraft((prev) => ({ ...prev, [key]: event.target.value }))} />
             </div>
           ))}
+
+          </>}
 
           {error && <div className="soridraw-explore-profile-edit-error" role="alert">{error}</div>}
         </div>

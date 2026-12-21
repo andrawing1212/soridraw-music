@@ -1,0 +1,86 @@
+name: Explore 운영 프로필 097·098 비활성 후보 등록
+# #1603. 독립 검토·통합 후에만 수동 1회. 결과와 무관하게 종료 후 비활성화.
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: STAGE_EXPLORE_PROFILE_097_098_INACTIVE_ONLY
+        required: true
+        type: string
+      reviewed_main_sha:
+        description: 독립 검토한 변경을 통합한 main의 정확한 40자리 SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
+      github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha &&
+      inputs.approval == 'STAGE_EXPLORE_PROFILE_097_098_INACTIVE_ONLY'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      APPROVAL: ${{ inputs.approval }}
+      REVIEWED_MAIN_SHA: ${{ inputs.reviewed_main_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.15.0'
+          token: ''
+          package-manager-cache: false
+      - name: 실행 이력과 고정된 Git 원본 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$APPROVAL" = STAGE_EXPLORE_PROFILE_097_098_INACTIVE_ONLY
+          test "$REVIEWED_MAIN_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(node --version)" = v24.15.0
+          repo="repos/$GITHUB_REPOSITORY"
+          runs="$repo/actions/workflows/explore-production-profile-inactive.yml/runs"
+          test "$(gh api "$runs?event=workflow_dispatch&per_page=1" --jq 'if .total_count == 1 then .workflow_runs[0].id else 0 end')" = "$GITHUB_RUN_ID"
+          # 097 이전과 097 적용 후의 저장소 공개 기준 코드만 Git 객체로 준비한다.
+          for blob in 8f800e685b30a035dfc50dabe11db131bf638a22 e0503a4ec5ee28602e0a1b2b030e2b166f454562; do
+            actual=$(gh api "$repo/git/blobs/$blob" -H 'Accept: application/vnd.github.raw+json' | git hash-object -w --stdin)
+            test "$actual" = "$blob"
+          done
+          test "$(git hash-object cloudflare/explore-worker/canonical/preview-worker.js)" = 95f2d4d774fce2a7ea349fdbda52302e7e673881
+          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 40ea95b7521358a133eb12527870266786b754c8
+          test "$(git hash-object qa/verify-explore-profile-inactive-stage.mjs)" = ba0e8fe6be649fce2e861b68e23d993d57522dee
+          test "$(git hash-object qa/server-466-like-count-stage-pins.mjs)" = f8956cec91263e8bb4ce1060decff0cf4a5aea77
+          test "$(git hash-object scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Cloudflare 인증 없는 오프라인 검사
+        id: offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${CLOUDFLARE_API_TOKEN+x}"
+          node --check qa/explore-profile-inactive-stage.mjs
+          node --test --test-reporter=dot qa/verify-explore-profile-inactive-stage.mjs
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: 운영 비활성 버전 단건 등록과 원본·후보 대조
+        if: success() && steps.offline.outputs.verified == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node qa/explore-profile-inactive-stage.mjs --stage-only

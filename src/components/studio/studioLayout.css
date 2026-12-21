@@ -11961,6 +11961,15 @@ html[data-soridraw-theme="studio-black"] {
 }
 
 @media (min-width: 1100px) {
+  /* APP472 (#1603): raise the actual fixed Generate bar by 30px on the
+   * desktop/tablet workspace. Expanded and collapsed controls share this
+   * visible-bottom baseline; APP470 scroll clearance already derives from
+   * expanded-bottom, so the last card moves by the same amount at scroll end
+   * instead of adding a second input-to-bar gap. Compact viewports stay at 30px. */
+  html[data-soridraw-theme="studio-black"] {
+    --soridraw-action-visual-bottom-gap: 60px;
+  }
+
   html[data-soridraw-theme="studio-black"]
   .soridraw-studio-split-workspace[data-scroll-isolated="true"]
   > .soridraw-studio-builder-pane[data-pane-mode="mobile"] {

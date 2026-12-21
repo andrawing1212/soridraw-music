@@ -47,9 +47,11 @@ function fixture(fault) {
   async function get(path) {
     calls.events.push(path);
     if (path === '/workers/soridraw-explore-api') {
-      const subdomain = { enabled: fault === 'subdomain', previews_enabled: fault === 'preview' };
+      const subdomain = { enabled: fault !== 'subdomain', previews_enabled: fault === 'preview' };
       if (fault === 'unknown') delete subdomain.previews_enabled;
-      if (fault === 'malformed') subdomain.enabled = 'false';
+      if (fault === 'malformed') subdomain.enabled = 'true';
+      if (fault === 'enabledmissing') delete subdomain.enabled;
+      if (fault === 'name') return { name: 'other-worker', subdomain };
       return { name: plan.worker, subdomain };
     }
     if (path === script + '/deployments?per_page=1') {
@@ -115,7 +117,9 @@ test('single inactive registration, inherit only, original and candidate readbac
   for (const b of body.bindings) assert.deepEqual(b, { name: b.name, type: 'inherit', version_id: original });
 });
 for (const [fault, reason, posts] of [
-  ...['subdomain', 'preview', 'unknown', 'malformed'].map(f => [f, /WORKER_URLS_ENABLED_OR_UNKNOWN/, 0]),
+  ['preview', /PREVIEWS_ENABLED_OR_UNKNOWN/, 0], ['unknown', /PREVIEWS_ENABLED_OR_UNKNOWN/, 0],
+  ['subdomain', /SUBDOMAIN_STATE_UNKNOWN/, 0], ['malformed', /SUBDOMAIN_STATE_UNKNOWN/, 0],
+  ['enabledmissing', /SUBDOMAIN_STATE_UNKNOWN/, 0], ['name', /WORKER_NAME/, 0],
   ['urls', /VERSION_URL_EXPOSED_OR_UNKNOWN/, 1], ['absent', /VERSION_URL_EXPOSED_OR_UNKNOWN/, 1],
   ['main', /main drift/, 0], ['before', /ACTIVE_DRIFT/, 0], ['after', /ACTIVE_DRIFT/, 1],
   ['version', /ACTIVE_DRIFT/, 1], ['double', /lost response/, 1],

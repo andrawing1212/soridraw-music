@@ -190,10 +190,12 @@ async function verifySettings(get, original) {
 
 async function verifyUrlsDisabled(get) {
   // https://developers.cloudflare.com/api/workers/methods/get/
-  // A suffix may be returned even when disabled. Require both explicit booleans.
+  // Version URL(previews)은 명시적 false여야 한다. workers.dev 서브도메인(enabled)은 명시적 true만 허용한다.
+  // 이름 불일치, previews_enabled !== false, enabled !== true(false·누락·타입 오류)는 모두 HOLD.
   const info = await get('/workers/' + worker);
-  check(info?.name === worker && info.subdomain?.enabled === false &&
-    info.subdomain.previews_enabled === false, 'WORKER_URLS_ENABLED_OR_UNKNOWN');
+  check(info?.name === worker, 'WORKER_NAME');
+  check(info.subdomain?.previews_enabled === false, 'PREVIEWS_ENABLED_OR_UNKNOWN');
+  check(info.subdomain.enabled === true, 'SUBDOMAIN_STATE_UNKNOWN');
 }
 
 async function verifyMain(token, sha) {

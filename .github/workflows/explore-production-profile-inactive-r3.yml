@@ -1,6 +1,7 @@
-name: Explore 운영 프로필 097·098 비활성 후보 등록 (2차 승인 단건)
+name: Explore 운영 프로필 097·098 비활성 후보 등록 (3차 승인 단건)
 # #1603. 독립 검토·통합 후에만 수동 1회. 결과와 무관하게 종료 후 비활성화.
-# 기존 50876421842는 POST 이전 중단 이력으로 보존한다. 이 파일의 최초 실행만 허용한다.
+# 기존 50876421842(r1)·50886290016(r2)는 POST 이전 중단 이력으로 보존한다. 이 파일의 최초 실행만 허용한다.
+# 실행 순서: ① previews off 설정 변경 ② readback 확인 ③ 이 workflow 1회 실행.
 on:
   workflow_dispatch:
     inputs:
@@ -54,7 +55,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(node --version)" = v24.15.0
           repo="repos/$GITHUB_REPOSITORY"
-          workflow=explore-production-profile-inactive-r2.yml
+          workflow=explore-production-profile-inactive-r3.yml
           test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/$workflow@refs/heads/main"
           test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = 1:1
           runs="$repo/actions/workflows/$workflow/runs"
@@ -65,10 +66,10 @@ jobs:
             test "$actual" = "$blob"
           done
           test "$(git hash-object cloudflare/explore-worker/canonical/preview-worker.js)" = 95f2d4d774fce2a7ea349fdbda52302e7e673881
-          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 748527522bdb81f0f9036587a5f6334fe0c5e975
+          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 8493d97958a36e38c945ebc5781524d0dd9bce1f
           test "$(git hash-object qa/explore-profile-active-anchors.mjs)" = c026adebb5a979fa07230549eb89f974a991894a
           test "$(git hash-object qa/verify-explore-profile-active-anchors.mjs)" = 7cc85a444c7d080e4756157fc342633c652fbb19
-          test "$(git hash-object qa/verify-explore-profile-inactive-stage.mjs)" = ba0e8fe6be649fce2e861b68e23d993d57522dee
+          test "$(git hash-object qa/verify-explore-profile-inactive-stage.mjs)" = 249197e1764da9700131ccc6925910eeb8059c97
           test "$(git hash-object qa/server-466-like-count-stage-pins.mjs)" = f8956cec91263e8bb4ce1060decff0cf4a5aea77
           test "$(git hash-object scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
           test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"

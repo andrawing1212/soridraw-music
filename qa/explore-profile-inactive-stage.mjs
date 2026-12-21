@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { ACTIVE_466_PROFILES } from './server-466-like-count-stage-pins.mjs';
+import { rewriteActive } from './explore-profile-active-anchors.mjs';
 
 const profile = ACTIVE_466_PROFILES.production;
 const plan = JSON.parse(readFileSync('scripts/app511-pinned-release-plan.json', 'utf8')).plan.production;
@@ -55,7 +56,7 @@ function replaceOnce(text, before, after) {
   return text.replace(before, () => after);
 }
 
-export function patchCore(source) {
+function reviewedDeltas() {
   const base = reference('8f800e685b30a035dfc50dabe11db131bf638a22');
   const v97 = reference('e0503a4ec5ee28602e0a1b2b030e2b166f454562');
   const v98 = reference('95f2d4d774fce2a7ea349fdbda52302e7e673881');
@@ -68,16 +69,38 @@ export function patchCore(source) {
     return replaceOnce(text, span(v97, batch, get), span(v98, batch, get));
   }
   check(step97(base) === v97 && step98(v97) === v98, 'REFERENCE_DELTA');
+  return { step97, step98, v98 };
+}
+
+function checkUnpatched(source) {
   for (const marker of [nickname.slice(3), media.slice(3), 'handleMyProfileNicknameOnly097', 'ensureOwnProfileRowForMedia098']) {
     check(!source.includes(marker), 'ALREADY_PATCHED');
   }
   for (const anchor of [update, endUpdate, upload, endUpload, batch, get]) unique(source, anchor);
-  const patched = step98(step97(source));
+}
+
+function checkedModule(patched) {
   const syntax = spawnSync(process.execPath, ['--input-type=module', '--check'], {
     input: patched, env: {}, stdio: ['pipe', 'ignore', 'ignore'], timeout: 15000,
   });
   check(syntax.status === 0, 'CORE_SYNTAX');
   return patched;
+}
+
+export function patchCore(source) {
+  const { step97, step98 } = reviewedDeltas();
+  checkUnpatched(source);
+  return checkedModule(step98(step97(source)));
+}
+
+export function patchActiveCore(source) {
+  checkUnpatched(source);
+  const curated = 'const serverCuratedLike466 = (() => {';
+  unique(source, curated);
+  const { v98 } = reviewedDeltas();
+  const patched = rewriteActive(source, v98, check);
+  unique(patched, curated);
+  return checkedModule(patched);
 }
 
 export function compose(modules) {
@@ -88,8 +111,8 @@ export function compose(modules) {
     if (m.name !== profile.coreModule) return m;
     const bytes = Buffer.from(m.content_base64, 'base64');
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    check(bytes.equals(Buffer.from(source)) && source.includes('const serverCuratedLike466 = (() => {'), 'CORE_466');
-    const output = Buffer.from(patchCore(source));
+    check(bytes.length === 2472603 && bytes.equals(Buffer.from(source)), 'CORE_466');
+    const output = Buffer.from(patchActiveCore(source));
     console.log('PROFILE_CORE_SHA256', coreHash, sha(output));
     return { ...m, content_base64: output.toString('base64') };
   });

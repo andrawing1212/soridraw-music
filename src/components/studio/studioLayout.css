@@ -2137,6 +2137,7 @@ html[data-soridraw-theme="studio-black"] {
   --soridraw-action-collapsed-bottom: calc(
     var(--soridraw-studio-action-footer-offset, 0px)
     + var(--soridraw-action-visual-bottom-gap)
+    + var(--soridraw-action-end-lift, 0px)
   );
   --soridraw-action-row-height: calc(
     var(--soridraw-action-control-height)
@@ -2180,10 +2181,10 @@ html[data-soridraw-theme="studio-black"] body > .soridraw-studio-action-bar--tra
 
 html[data-soridraw-theme="studio-black"] body > .soridraw-studio-action-bar--tracking[data-soridraw-placement="floating"] {
   position: fixed !important;
-  inset: auto auto var(--soridraw-action-expanded-bottom) var(--soridraw-action-fixed-left, 0px) !important;
+  inset: auto auto calc(var(--soridraw-action-expanded-bottom) + var(--soridraw-action-end-lift, 0px)) var(--soridraw-action-fixed-left, 0px) !important;
   top: auto !important;
   right: auto !important;
-  bottom: var(--soridraw-action-expanded-bottom) !important;
+  bottom: calc(var(--soridraw-action-expanded-bottom) + var(--soridraw-action-end-lift, 0px)) !important;
   left: var(--soridraw-action-fixed-left, 0px) !important;
   width: var(--soridraw-action-fixed-width, 100vw) !important;
   padding: 0 !important;
@@ -11958,18 +11959,14 @@ html:not([data-soridraw-theme="studio-black"]) body > .soridraw-studio-action-co
  * No page-end spacer, pseudo-element, or secondary Y correction is used. */
 html[data-soridraw-theme="studio-black"] {
   --soridraw-action-visual-bottom-gap: 30px;
+  /* APP473 (#1603): 평상시 생성바는 이 30px 기준 위치(전 구간 일괄 상승 없음).
+   * 스크롤 종단(마지막 입력창 도달)에서만 App.tsx가 --soridraw-action-end-lift(0~max)를 갱신해
+   * 바를 입력창 바로 밑으로 끌어올린다. 종단 여백(padding)은 건드리지 않아 lift가 scrollHeight에
+   * 영향을 주지 않는다(피드백 루프 없음). */
+  --soridraw-action-end-lift-max: 60px;
 }
 
 @media (min-width: 1100px) {
-  /* APP472 (#1603): raise the actual fixed Generate bar by 30px on the
-   * desktop/tablet workspace. Expanded and collapsed controls share this
-   * visible-bottom baseline; APP470 scroll clearance already derives from
-   * expanded-bottom, so the last card moves by the same amount at scroll end
-   * instead of adding a second input-to-bar gap. Compact viewports stay at 30px. */
-  html[data-soridraw-theme="studio-black"] {
-    --soridraw-action-visual-bottom-gap: 60px;
-  }
-
   html[data-soridraw-theme="studio-black"]
   .soridraw-studio-split-workspace[data-scroll-isolated="true"]
   > .soridraw-studio-builder-pane[data-pane-mode="mobile"] {

@@ -85,28 +85,10 @@ export function findNotificationRecentIndex(history:readonly unknown[],id:string
   return matches.length===1?matches[0]:-1;
 }
 
-/** One authenticated GET on explicit inbox open; no polling/tab-reads. */
-export async function loadOwnNotifications004(user:User,signal?:AbortSignal):
-  Promise<{items:InboxNotification[];preferences:NotificationAccountSettings003}>{
-  if(!NOTIFICATION_INBOX_ENABLED_004)
-    throw Error('NOTIFICATION_INBOX_NOT_ACTIVATED');
-  const [jwt,appCheck]=await Promise.all([
-    user.getIdToken(),getFirebaseAppCheckToken()
-  ]);
-  if(!jwt||!appCheck||auth.currentUser!==user)throw Error('NOTIFICATION_INBOX_AUTH_UNAVAILABLE');
-  const response=await fetch(EXPLORE_API_BASE+'/v1/me/notifications/inbox',{
-    method:'GET',cache:'no-store',signal,
-    headers:{Authorization:'Bearer '+jwt,'X-Firebase-AppCheck':appCheck,
-      'Accept':'application/json'}
-  });
-  if(!response.ok)throw Error('NOTIFICATION_INBOX_HTTP_'+response.status);
-  const value=await response.json().catch(()=>null);
-  const items=value?.data?.items;
-  if(value?.ok!==true||!Array.isArray(items)||items.length>LIMIT_004)
-    throw Error('NOTIFICATION_INBOX_INVALID_DATA');
+/** Validate server rows. Shared by the live GET and the account-local cache. */
+function parseInboxItems004(items:unknown[]):InboxNotification[]{
   const allow=new Set(['like','follow','message','announcement']);
-  const preferences=parseNotificationAccountSettings003(value.data.preferences);
-  const parsed=items.map((item:unknown)=>{
+  return items.map((item:unknown)=>{
     if(!item||typeof item!=='object')throw Error('NOTIFICATION_INBOX_INVALID_ROW');
     const x=item as Record<string,unknown>;
     const id=limitText(x.id,512),actorName=limitText(x.actorName,80);
@@ -123,6 +105,80 @@ export async function loadOwnNotifications004(user:User,signal?:AbortSignal):
         ? {song:{id:subject.id.slice(0,512),title:subject.title.slice(0,150)}}:{})
     } as InboxNotification;
   });
+}
+
+// Account-scoped last-good inbox: a reopen/refresh paints rows at once while the
+// existing single GET revalidates. Written only from that GET's result (no extra
+// read, subscription, polling or server write). Keyed per uid and size-bounded.
+const CACHE_MAX_AGE_MS_004=7*86_400_000;
+const CACHE_MAX_CHARS_004=150_000;
+export const notificationInboxCacheKey004=(uid:string)=>
+  'soridraw:notification-inbox-cache:v1:'+encodeURIComponent(uid);
+const cacheStorage004=():Storage|null=>{
+  try{return typeof window!=='undefined'?window.localStorage??null:null;}
+  catch{return null;}
+};
+type CachedInbox004={savedAt:number;items:InboxNotification[];preferences:NotificationAccountSettings003};
+const readCacheRaw004=(uid:string):CachedInbox004|null=>{
+  const store=cacheStorage004();
+  if(!uid||!store)return null;
+  try{
+    const text=store.getItem(notificationInboxCacheKey004(uid));
+    if(!text||text.length>CACHE_MAX_CHARS_004)return null;
+    const value=JSON.parse(text);
+    if(!value||value.uid!==uid||!timestamp(value.savedAt)||!Array.isArray(value.items)||
+       value.items.length>LIMIT_004)return null;
+    return {savedAt:value.savedAt,items:parseInboxItems004(value.items),
+      preferences:parseNotificationAccountSettings003(value.preferences)};
+  }catch{return null;}
+};
+/** Latest cached inbox for exactly this account, or null (never another uid's). */
+export function readCachedNotificationInbox004(uid:string,now=Date.now()):
+  {items:InboxNotification[];preferences:NotificationAccountSettings003}|null{
+  const hit=readCacheRaw004(uid);
+  if(!hit||hit.savedAt>now+300000||now-hit.savedAt>CACHE_MAX_AGE_MS_004)return null;
+  return {items:hit.items,preferences:hit.preferences};
+}
+function writeCachedNotificationInbox004(uid:string,requestedAt:number,
+  result:{items:InboxNotification[];preferences:NotificationAccountSettings003}){
+  const store=cacheStorage004();
+  if(!uid||!store)return;
+  try{
+    // An older response never replaces a cache written by a newer request.
+    const previous=readCacheRaw004(uid);
+    if(previous&&previous.savedAt>requestedAt)return;
+    const text=JSON.stringify({uid,savedAt:requestedAt,...result});
+    if(text.length>CACHE_MAX_CHARS_004){store.removeItem(notificationInboxCacheKey004(uid));return;}
+    store.setItem(notificationInboxCacheKey004(uid),text);
+  }catch{
+    // Quota/private mode: the cache is optional; drop it rather than keep a stale copy.
+    try{store.removeItem(notificationInboxCacheKey004(uid));}catch{/* ignore */}
+  }
+}
+
+/** One authenticated GET on explicit inbox open; no polling/tab-reads. */
+export async function loadOwnNotifications004(user:User,signal?:AbortSignal):
+  Promise<{items:InboxNotification[];preferences:NotificationAccountSettings003}>{
+  if(!NOTIFICATION_INBOX_ENABLED_004)
+    throw Error('NOTIFICATION_INBOX_NOT_ACTIVATED');
+  const startedAt=Date.now();
+  const [jwt,appCheck]=await Promise.all([
+    user.getIdToken(),getFirebaseAppCheckToken()
+  ]);
+  if(!jwt||!appCheck||auth.currentUser!==user)throw Error('NOTIFICATION_INBOX_AUTH_UNAVAILABLE');
+  const response=await fetch(EXPLORE_API_BASE+'/v1/me/notifications/inbox',{
+    method:'GET',cache:'no-store',signal,
+    headers:{Authorization:'Bearer '+jwt,'X-Firebase-AppCheck':appCheck,
+      'Accept':'application/json'}
+  });
+  if(!response.ok)throw Error('NOTIFICATION_INBOX_HTTP_'+response.status);
+  const value=await response.json().catch(()=>null);
+  const items=value?.data?.items;
+  if(value?.ok!==true||!Array.isArray(items)||items.length>LIMIT_004)
+    throw Error('NOTIFICATION_INBOX_INVALID_DATA');
+  const preferences=parseNotificationAccountSettings003(value.data.preferences);
+  const parsed=parseInboxItems004(items);
+  writeCachedNotificationInbox004(user.uid,startedAt,{items:parsed,preferences});
   return {items:parsed,preferences};
 }
 
@@ -135,6 +191,8 @@ let inboxRequest: {
 
 export function invalidateOwnNotificationInbox004(user: User) {
   if (inboxRequest?.user === user) inboxRequest = undefined;
+  // Settings changed: the cached copy carries the old preferences.
+  try { cacheStorage004()?.removeItem(notificationInboxCacheKey004(user.uid)); } catch { /* ignore */ }
 }
 
 // Keep one memory-only result per active Firebase session, including an in-flight reopen.

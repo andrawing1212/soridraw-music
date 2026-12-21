@@ -22,6 +22,7 @@ import {
   type NotificationAccountSettings003,
 } from '../../services/notifications/notificationAccountSync003';
 import {NOTIFICATION_INBOX_ENABLED_004,readOwnNotificationInbox004,invalidateOwnNotificationInbox004,
+  readCachedNotificationInbox004,
   projectCompletedExistingGenerations004,findNotificationRecentIndex}
   from '../../services/notifications/notificationInbox004';
 import {readCompletedGenerationLog016,mergeCompletedGenerationNotices016,
@@ -160,6 +161,15 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   const [notice, setNotice] = useState('');
   const [selectedMessage, setSelectedMessage] = useState<InboxNotification | null>(null);
   const uid = auth.currentUser?.uid || '';
+  // Last good inbox of this exact account: painted at once on open/refresh while
+  // the single existing GET revalidates. Loading text only when nothing is cached.
+  const cachedInbox = useMemo(() => (
+    open && NOTIFICATION_INBOX_ENABLED_004 && uid && auth.currentUser?.uid === uid
+      ? readCachedNotificationInbox004(uid) : null
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [open, uid, remoteRefreshKey]);
+  const inbox = remoteInbox.uid === uid ? remoteInbox
+    : cachedInbox ? { uid, ...cachedInbox } : remoteInbox;
   useLayoutEffect(() => {
     if (!uid || typeof document === 'undefined') return;
     return notificationImageCache.attach(uid, document, () => auth.currentUser?.uid === uid);
@@ -349,7 +359,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   // The already-authenticated inbox read includes canonical account preferences
   // at no additional D1 query. Never hide its valid rows behind a stale local
   // setting from a different device. Confirmed changes win by revision.
-  const serverPreferences = remoteInbox.uid === uid ? remoteInbox.preferences : null;
+  const serverPreferences = inbox.uid === uid ? inbox.preferences : null;
   // Account settings sync is still OFF: server defaults must not overwrite
   // previously saved device-local pink-dot preferences.
   const effectivePreferences = NOTIFICATION_INBOX_ENABLED_004 && NOTIFICATION_ACCOUNT_SYNC_ENABLED_003
@@ -362,11 +372,11 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   // Never reuse remote rows belonging to a different account.
   const allRows=useMemo(()=>{
     const genuineRows=NOTIFICATION_INBOX_ENABLED_004
-      ? (remoteInbox.uid===uid ? [...remoteInbox.items,...localCompletions] : [...localCompletions])
+      ? (inbox.uid===uid ? [...inbox.items,...localCompletions] : [...localCompletions])
       : [...localCompletions];
     // Real inbox only, including during initial loading, empty tabs and errors.
     return collapseRepeatedFollowNoticesByActor554(genuineRows).filter(row=>!isPreviewSample(row));
-  },[visualExample,localCompletions,remoteInbox,uid]);
+  },[visualExample,localCompletions,inbox,uid]);
   const rows=useMemo(()=>allRows.filter(row=>
     notificationSectionFor(row.category)===activeSection),[allRows,activeSection]);
   const [noteMediaVersion,setNoteMediaVersion]=useState(0);
@@ -436,7 +446,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   }, [open, uid, rows, settingsOpen, recentHistory, noteMediaVersion, localNoteCatalog, activeSection]);
 
   const {dots,acknowledge,unseenCreationIds}=useNotificationDots017(
-    uid,recentHistory,remoteInbox.uid===uid?remoteInbox.items:[],effectivePreferences);
+    uid,recentHistory,inbox.uid===uid?inbox.items:[],effectivePreferences);
   // Keep creation indicators visible for the entire viewing session. Mark
   // only creation rows actually shown in this panel, once it closes/unmounts.
   const viewedCreations=useRef(new Map<string,InboxNotification>());
@@ -645,7 +655,10 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
   return createPortal(
     <>
     <div ref={panelRef} className="soridraw-notification-panel" style={position}
-      role="dialog" aria-modal="false" aria-label={settingsOpen ? '알림 설정' : '알림'}>
+      role="dialog" aria-modal="false" aria-label={settingsOpen ? '알림 설정' : '알림'}
+      data-inbox-auth={remoteAuthProof027.uid === uid ? remoteAuthProof027.state : 'idle'}
+      data-inbox-count={remoteAuthProof027.uid === uid ? remoteAuthProof027.count : 0}
+      data-inbox-http={remoteAuthProof027.uid === uid && remoteAuthProof027.httpCode || undefined}>
       <div className="soridraw-notification-header">
         <div className="soridraw-notification-heading">
           <Bell size={20} aria-hidden="true" />
@@ -671,17 +684,6 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
         </div>
       </div>
 
-      {!settingsOpen && NOTIFICATION_INBOX_ENABLED_004 &&
-        remoteAuthProof027.uid === uid && remoteAuthProof027.state !== 'idle' && (
-        <div className="soridraw-notification-server-status"
-          data-state={remoteAuthProof027.state} role="status" aria-live="polite">
-          {remoteAuthProof027.state === 'checking' ? 'PREVIEW 서버 인증 연결 확인 중' :
-            remoteAuthProof027.state === 'verified'
-              ? `PREVIEW 서버 인증 연결 정상 · 본인 수신함 ${remoteAuthProof027.count}건 조회`
-              : `PREVIEW 서버 조회 확인 필요${remoteAuthProof027.httpCode?
-                ` (HTTP ${remoteAuthProof027.httpCode})`:''}`}
-        </div>
-      )}
       {settingsOpen ? (
         <div className="soridraw-notification-settings">
           <label className="soridraw-notification-setting-master">
@@ -806,7 +808,7 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
             </div>
           )) : (
             <p className="soridraw-notification-empty">
-              {remoteLoading ? '알림을 불러오는 중입니다.' :
+              {remoteLoading && !cachedInbox ? '알림을 불러오는 중입니다.' :
                 activeSection === 'creation' ? '아직 표시할 생성 알림이 없습니다.' : '아직 표시할 알림이 없습니다.'}
             </p>
           )}

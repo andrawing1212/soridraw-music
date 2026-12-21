@@ -35,6 +35,8 @@ if (JSDOM) {
     loader: { '.css': 'empty' },
     plugins: [
       stub('exploreSocialService$', `export const uploadExploreProfileMedia=async()=>{globalThis.__calls1603.upload++;return 'https://m/avatar.webp'};
+        export const uploadExploreProfileMediaDetailed=async()=>{globalThis.__calls1603.upload++;return {url:'https://m/avatar.webp',privateSafe:!!globalThis.__contract1603,isPublic:globalThis.__contract1603?globalThis.__isPublic1603:null}};
+        export const isProfileMediaPrivateSafeContractSeen=()=>!!globalThis.__contractSeen1603;
         export const updateExplorePublicNickname=async(u,n)=>{globalThis.__calls1603.nickname++;return n};
         export const saveExplorePublicProfileUnified=async()=>{throw new Error('full')};export const updateExplorePublicProfile=async()=>{throw new Error('full')};export const uploadExploreProfileMediaBatch=async()=>{throw new Error('full')};`),
       stub('exploreProfileGenreSuggestionService$', 'export const suggestExploreProfileGenres=async()=>({})'),
@@ -53,15 +55,16 @@ const React = (await import('react')).default;
 const { createRoot } = await import('react-dom/client');
 const { act } = await import('react');
 
-async function run({ hasPublicProfile, nicknameEdit }) {
+async function run({ hasPublicProfile, nicknameEdit, contractSeen = false, serverContract = false, isPublic = null }) {
   Object.assign(calls, { upload: 0, nickname: 0, authority: 0 });
-  const events = { saved: 0, closed: 0, savedNickname: null };
+  globalThis.__contractSeen1603 = contractSeen; globalThis.__contract1603 = serverContract; globalThis.__isPublic1603 = isPublic;
+  const events = { saved: 0, closed: 0, savedNickname: null, meta: null };
   const host = document.getElementById('root');
   const root = createRoot(host);
   const user = { uid: 'u1', displayName: '기존', email: 'a@b.c' };
   const profile = { uid: 'u1', nickname: '기존', avatarUrl: '', backgroundUrl: '', bio: '', handle: '', genres: [], socialLinks: { spotify: '', instagram: '', tiktok: '', youtube: '' }, followerCount: 0, followingCount: 0, trackCount: 0 };
   await act(async () => {
-    root.render(React.createElement(Modal, { user, profile, variant: 'basic', hasPublicProfile, publicNickname: hasPublicProfile ? '기존' : '', onClose: () => { events.closed++; }, onSaved: (p) => { events.saved++; events.savedNickname = p.nickname; } }));
+    root.render(React.createElement(Modal, { user, profile, variant: 'basic', hasPublicProfile, publicNickname: hasPublicProfile ? '기존' : '', onClose: () => { events.closed++; }, onSaved: (p, meta) => { events.saved++; events.savedNickname = p.nickname; events.meta = meta; } }));
   });
   const picker = host.querySelector('.soridraw-explore-profile-avatar-picker');
   const fileInput = host.querySelector('input[type=file]');
@@ -104,6 +107,35 @@ test('양성 대조: 공개 프로필 있는 계정은 같은 조작으로 아�
   assert.equal(r.upload, 1);
   assert.equal(r.pickerDisabled, false);
   assert.equal(r.saved, 1);
+});
+
+test('신서버 계약 감지 후 미생성/비공개 계정: 사진 선택·저장 허용, isPublic=false 반영·헤더 아바타 동기화 안 함', { skip }, async () => {
+  const r = await run({ hasPublicProfile: false, nicknameEdit: false, contractSeen: true, serverContract: true, isPublic: false });
+  assert.equal(r.pickerDisabled, false);
+  assert.equal(r.upload, 1);
+  assert.equal(r.authority, 0);
+  assert.equal(r.saved, 1);
+  assert.equal(r.meta.avatarIsPublic, false);
+});
+
+test('신서버 응답 isPublic=true면 헤더 아바타 동기화, 구서버(isPublic 없음) 공개 계정은 기존대로 동기화', { skip }, async () => {
+  const a = await run({ hasPublicProfile: true, contractSeen: true, serverContract: true, isPublic: true });
+  assert.equal(a.authority, 1);
+  const b = await run({ hasPublicProfile: true });
+  assert.equal(b.authority, 1);
+  assert.equal(b.meta.avatarIsPublic, null);
+});
+
+test('계약 미감지(구서버 호환): 미생성/비공개 계정 제한 유지', { skip }, async () => {
+  const r = await run({ hasPublicProfile: false, contractSeen: false });
+  assert.equal(r.pickerDisabled, true);
+  assert.equal(r.upload, 0);
+});
+
+test('서비스: 응답 data.profileMediaContract==="private-safe-098"일 때만 계약 감지, isPublic은 boolean만 채택', () => {
+  const svc = readFileSync('src/services/exploreSocialService.ts', 'utf8');
+  assert.match(svc, /PROFILE_MEDIA_PRIVATE_SAFE_CONTRACT = 'private-safe-098'/);
+  assert.ok(svc.includes("privateSafe && typeof data?.isPublic === 'boolean'"));
 });
 
 test('서버 특성 기록: 아바타 PUT 복구 경로는 is_public=1로 전환(서버 변경은 별도 PR)', () => {

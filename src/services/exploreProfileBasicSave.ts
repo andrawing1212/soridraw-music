@@ -10,10 +10,12 @@ export type BasicProfileSavePlan = {
 
 export const planBasicProfileSave = (input: {
   hasPublicProfile: boolean;
+  /** 신서버 계약(private-safe-098)이 이미 확인됐으면 미생성/비공개 계정도 사진 저장이 공개 전환하지 않는다. */
+  privateSafeContract?: boolean;
   nicknameChanged: boolean;
   hasAvatarBlob: boolean;
 }): BasicProfileSavePlan => {
-  const avatarChanged = input.hasAvatarBlob && input.hasPublicProfile;
+  const avatarChanged = input.hasAvatarBlob && (input.hasPublicProfile || input.privateSafeContract === true);
   return {
     nicknameChanged: input.nicknameChanged,
     avatarChanged,

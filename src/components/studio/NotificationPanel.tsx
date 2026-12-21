@@ -87,6 +87,8 @@ function CachedNotificationImage({ uid, urls, fallback }: {
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
+  // Re-draw only when the actual image sources change, not on array identity.
+  const urlKey = urls.join('\n');
   useLayoutEffect(() => {
     let active=true;
     const canvas=canvasRef.current;
@@ -102,7 +104,8 @@ function CachedNotificationImage({ uid, urls, fallback }: {
       }).then(found=>{if(isActive())setReady(found)}).catch(()=>{});
     }
     return ()=>{active=false};
-  }, [uid, urls]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid, urlKey]);
   return <>
     {!ready && fallback}
     <canvas ref={canvasRef} width={64} height={64} aria-hidden="true"
@@ -168,8 +171,14 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
       ? readCachedNotificationInbox004(uid) : null
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [open, uid, remoteRefreshKey]);
-  const inbox = remoteInbox.uid === uid ? remoteInbox
-    : cachedInbox ? { uid, ...cachedInbox } : remoteInbox;
+  // Stable identity: a fresh object per render would recompute rows/artwork and
+  // re-run every avatar canvas effect (visible flicker on first open).
+  const inbox = useMemo(() => (
+    remoteInbox.uid === uid ? remoteInbox
+      : cachedInbox ? { uid, ...cachedInbox } : remoteInbox
+  ), [remoteInbox, uid, cachedInbox]);
+  const inboxRef = useRef(inbox);
+  inboxRef.current = inbox;
   useLayoutEffect(() => {
     if (!uid || typeof document === 'undefined') return;
     return notificationImageCache.attach(uid, document, () => auth.currentUser?.uid === uid);
@@ -234,13 +243,21 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     const current = auth.currentUser;
     if (!current || current.uid !== uid) return;
     let live = true;
-    // Clear the rendered result before loading the active session's inbox.
-    setRemoteInbox({uid:'',items:[],preferences:null});
+    // Drop only a stale result; keep the painted cache rows.
+    setRemoteInbox(prev => prev.uid === '' && !prev.items.length ? prev : {uid:'',items:[],preferences:null});
     setRemoteLoading(true);
     setRemoteAuthProof027({uid:current.uid,state:'checking',count:0,httpCode:''});
     void readOwnNotificationInbox004(current).then(({items,preferences}) => {
       if (!live || auth.currentUser !== current) return;
-      setRemoteInbox({uid:current.uid,items,preferences});
+      // Identical to what is already painted (cache hit): keep the same
+      // references so nothing re-renders or re-draws; otherwise swap atomically.
+      const shown = inboxRef.current;
+      const same = shown.uid === current.uid &&
+        JSON.stringify(shown.items) === JSON.stringify(items) &&
+        JSON.stringify(shown.preferences) === JSON.stringify(preferences);
+      setRemoteInbox(same
+        ? {uid:current.uid,items:shown.items,preferences:shown.preferences}
+        : {uid:current.uid,items,preferences});
       // Reached only after Firebase ID token + AppCheck GET 200 and JSON
       // owner-scoped payload validation. Sample rows are NOT included here.
       setRemoteAuthProof027({uid:current.uid,state:'verified',count:items.length,httpCode:''});

@@ -188,3 +188,13 @@ test('플래그 기본 OFF: 서비스는 VITE_PROFILE_MEDIA_PRIVATE_SAFE_098==="
   const svc = readFileSync('src/services/exploreSocialService.ts', 'utf8');
   assert.ok(svc.includes("String(import.meta.env.VITE_PROFILE_MEDIA_PRIVATE_SAFE_098 || '') === '1'"));
 });
+
+// 서버 #2146(098) 병합 후 계약: 아바타 PUT은 is_public을 SET하지 않고 RETURNING으로 확인한다(클라이언트 제한 해제의 전제).
+test('서버 계약(098): 아바타 PUT은 공개 전환(is_public = 1)을 하지 않고 비공개 보존', () => {
+  const worker = readFileSync('cloudflare/explore-worker/canonical/preview-worker.js', 'utf8');
+  const start = worker.indexOf('async function handleProfileMediaUpload(');
+  const body = worker.slice(start, worker.indexOf('\nasync function', start + 10));
+  assert.ok(!body.includes('is_public = 1'));
+  assert.ok(body.includes('ensureOwnProfileRowForMedia098'));
+  assert.ok(body.includes('RETURNING is_public'));
+});

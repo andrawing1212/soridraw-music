@@ -1,5 +1,5 @@
 import { mergeExplorePublicationCardPreservingLikeCount435 } from './explorePublicationCardMerge435';
-import { applyOwnerAvatarToFirstView } from './exploreProfileAvatarPatch';
+import { applyOwnerAvatarToFirstView, preserveOwnerAvatarAfterPatch, registerOwnerAvatarPatch } from './exploreProfileAvatarPatch';
 import { readSoridrawCuratedPublishedLikeCount524 } from './exploreCurationService';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
 import {
@@ -287,17 +287,20 @@ const revalidateCachedProfile113 = (
     try {
       const materialized = await requestMaterializedFirstView(normalizedRef, cached.revision, true);
       if (materialized.kind === 'updated') {
-        writeCache(normalizedRef, materialized.data);
-        options.onRevalidated?.(materialized.data);
+        const guarded = preserveOwnerAvatarAfterPatch(materialized.data);
+        writeCache(normalizedRef, guarded);
+        options.onRevalidated?.(guarded);
         return;
       }
       if (materialized.kind === 'not-modified') {
-        writeCache(normalizedRef, {
-          ...cached,
-          revision: materialized.revision || cached.revision,
-          etag: materialized.etag || cached.etag,
+        // await 전에 잡은 cached 대신 현재 캐시(저장 패치 반영본)를 기준으로 갱신한다.
+        const base = readCache(normalizedRef) || cached;
+        writeCache(normalizedRef, preserveOwnerAvatarAfterPatch({
+          ...base,
+          revision: materialized.revision || base.revision,
+          etag: materialized.etag || base.etag,
           validatedAt: Date.now(),
-        });
+        }));
         return;
       }
       if (materialized.kind === 'not-found') {
@@ -415,6 +418,8 @@ export const patchExplorePublicProfileFirstViewProfile = (
 
 // #1603: 마이페이지에서 사진만 저장했을 때 마이뮤즈 first-view 캐시(uid·handle 별칭)를 새 아바타로 맞춘다.
 export const patchExplorePublicProfileFirstViewOwnerAvatar = (uid: string, handle: string, avatarUrl: string) => {
+  // 캐시가 아직 없거나(최초 조회 진행 중) 저장 전에 시작된 재검증이 나중에 끝나도 새 사진이 되돌려지지 않게 먼저 등록한다.
+  registerOwnerAvatarPatch(uid, avatarUrl);
   const cached = readCache(uid) || (handle ? readCache(handle) : null);
   if (!cached || cached.profile.uid !== uid) return;
   const next = applyOwnerAvatarToFirstView(cached, uid, avatarUrl);
@@ -472,21 +477,22 @@ export const getExplorePublicProfileFirstView = async (
     if (shouldReconcilePublicProfileOriginCache357(appliedPublicationSignalVersion, expectedPublicationSignalVersion)) {
       const materialized = await requestMaterializedFirstView(normalizedRef, cached.revision);
       if (materialized.kind === 'updated') {
-        const next = normalizeCachedData({
+        const next = preserveOwnerAvatarAfterPatch(normalizeCachedData({
           ...materialized.data,
           publicationSignalVersion: expectedPublicationSignalVersion,
-        });
+        }));
         writeCache(normalizedRef, next);
         return next;
       }
       if (materialized.kind === 'not-modified') {
-        const next = normalizeCachedData({
-          ...cached,
-          revision: materialized.revision || cached.revision,
-          etag: materialized.etag || cached.etag,
+        const base = readCache(normalizedRef) || cached;
+        const next = preserveOwnerAvatarAfterPatch(normalizeCachedData({
+          ...base,
+          revision: materialized.revision || base.revision,
+          etag: materialized.etag || base.etag,
           validatedAt: Date.now(),
           publicationSignalVersion: expectedPublicationSignalVersion,
-        });
+        }));
         writeCache(normalizedRef, next);
         return next;
       }
@@ -522,10 +528,10 @@ export const getExplorePublicProfileFirstView = async (
         expectedPublicationSignalVersion > 0,
       );
       if (materialized.kind === 'updated') {
-        const next = normalizeCachedData({
+        const next = preserveOwnerAvatarAfterPatch(normalizeCachedData({
           ...materialized.data,
           publicationSignalVersion: expectedPublicationSignalVersion,
-        });
+        }));
         writeCache(normalizedRef, next);
         return next;
       }
@@ -544,7 +550,7 @@ export const getExplorePublicProfileFirstView = async (
       getExplorePublicProfile(normalizedRef),
       getExplorePublicProfileTracks(normalizedRef),
     ]);
-    const fallback: ExploreProfileFirstViewData = {
+    const fallback: ExploreProfileFirstViewData = preserveOwnerAvatarAfterPatch({
       profile,
       tracks: tracks.slice(0, PROFILE_FIRST_VIEW_LIMIT),
       nextCursor: null,
@@ -552,7 +558,7 @@ export const getExplorePublicProfileFirstView = async (
       etag: null,
       validatedAt: Date.now(),
       publicationSignalVersion: expectedPublicationSignalVersion,
-    };
+    });
     writeCache(normalizedRef, fallback);
     return fallback;
   })().finally(() => {
@@ -562,3 +568,5 @@ export const getExplorePublicProfileFirstView = async (
   coldLoadInflight.set(inflightKey, task);
   return task;
 };
+
+export { resetOwnerAvatarPatchesForTest } from './exploreProfileAvatarPatch';

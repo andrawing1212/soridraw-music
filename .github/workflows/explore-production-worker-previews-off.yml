@@ -95,6 +95,8 @@ jobs:
           }
 
           // io: {health(label), get(path), post(path, body)}. 쓰기는 이 함수에서 정확히 한 번만 시도한다.
+          // 쓰기 시도 이후에는 POST 결과와 무관하게 설정·배포·health 확인 3종을 각각 독립 실행한다.
+          // 최초 실패는 그대로 실패로 유지하고, 쓰기 재시도·자동 복구는 하지 않는다.
           async function run(io, p, state, out) {
             await io.health('BEFORE');
             const before = parseSettings(await io.get(p.settings));
@@ -102,13 +104,29 @@ jobs:
             checkDeployment(await io.get(p.deployments));
             out('BEFORE enabled=true previews_enabled=true deployment_and_version_pinned=true');
             state.written = true;
-            const written = await io.post(p.subdomain, {enabled: true, previews_enabled: false});
-            check(written?.enabled === true && written.previews_enabled === false, 'WRITE_RESPONSE_MISMATCH');
-            const after = parseSettings(await io.get(p.settings));
-            check(after.enabled === true && after.previews === false, 'READBACK_SETTINGS_MISMATCH');
-            checkDeployment(await io.get(p.deployments));
-            out('AFTER enabled=true previews_enabled=false deployment_and_version_unchanged=true');
-            await io.health('AFTER');
+            state.failures = [];
+            const fail = error => state.failures.push(error instanceof Hold ? error.message : 'UNEXPECTED');
+            try {
+              const written = await io.post(p.subdomain, {enabled: true, previews_enabled: false});
+              check(written?.enabled === true && written.previews_enabled === false, 'WRITE_RESPONSE_MISMATCH');
+            } catch (error) { fail(error); }
+            try {
+              let after;
+              try { after = parseSettings(await io.get(p.settings)); }
+              catch { throw new Hold('SETTINGS_UNVERIFIABLE'); }
+              check(after.enabled === true, 'WORKERS_DEV_DISABLED');
+              check(after.previews === false, 'PREVIEWS_STILL_ENABLED');
+              out('AFTER settings enabled=true previews_enabled=false');
+            } catch (error) { fail(error); }
+            try {
+              let latest;
+              try { latest = await io.get(p.deployments); }
+              catch { throw new Hold('DEPLOYMENT_UNVERIFIABLE'); }
+              checkDeployment(latest);
+              out('AFTER deployment_and_version_unchanged=true');
+            } catch (error) { fail(error); }
+            try { await io.health('AFTER'); } catch (error) { fail(error); }
+            if (state.failures.length) throw new Hold(state.failures[0]);
             out('PREVIEWS_OFF_PASS');
           }
 
@@ -147,18 +165,33 @@ jobs:
             const p = paths();
             const dep = {deployments: [{id: deployment, versions: [{version_id: version, percentage: 100}]}]};
             function mock(opts = {}) {
-              const model = {enabled: true, previews: true, posts: [], ...opts.start};
+              const model = {enabled: true, previews: true, posts: [], reads: {settings: 0, deployments: 0, health: 0}, ...opts.start};
               const io = {
-                async health(label) { if (opts.healthFail === label) throw new Hold('HEALTH_' + label + '_FAILED'); },
+                async health(label) {
+                  if (label === 'AFTER') model.reads.health++;
+                  if (opts.healthFail === label) throw new Hold('HEALTH_' + label + '_FAILED');
+                },
                 async get(path) {
-                  if (path === p.settings) return {name: worker, subdomain: {enabled: model.enabled, previews_enabled: model.previews}};
-                  if (path === p.deployments) return opts.deployment ?? dep;
+                  const written = model.posts.length > 0;
+                  if (path === p.settings) {
+                    if (written) model.reads.settings++;
+                    if (written && opts.settingsReadFail) throw new Hold('HTTP_500');
+                    return {name: worker, subdomain: {enabled: model.enabled, previews_enabled: model.previews}};
+                  }
+                  if (path === p.deployments) {
+                    if (written) model.reads.deployments++;
+                    if (written && opts.deploymentReadFail) throw new Hold('REQUEST_FAILED');
+                    return written && opts.deploymentAfter ? opts.deploymentAfter : opts.deployment ?? dep;
+                  }
                   throw new Error('unexpected');
                 },
                 async post(path, body) {
                   model.posts.push([path, body]);
                   if (opts.postFail) throw new Hold('HTTP_500');
-                  if (!opts.noApply) { model.enabled = body.enabled; model.previews = body.previews_enabled; }
+                  if (opts.postBadJson) throw new Hold('BAD_JSON');
+                  if (opts.postMismatch) return {enabled: true, previews_enabled: true};
+                  if (opts.disableDev) { model.enabled = false; model.previews = false; }
+                  else if (!opts.noApply) { model.enabled = body.enabled; model.previews = body.previews_enabled; }
                   return {enabled: body.enabled, previews_enabled: body.previews_enabled};
                 },
               };
@@ -191,16 +224,45 @@ jobs:
             r = await attempt({healthFail: 'BEFORE'});
             assert.equal(r.error?.message, 'HEALTH_BEFORE_FAILED');
             assert.equal(r.model.posts.length, 0);
-            r = await attempt({postFail: true});
-            assert.equal(r.error?.message, 'HTTP_500');
-            assert.equal(r.model.posts.length, 1);
-            assert.equal(r.state.written, true);
+            const all = x => assert.deepEqual(x.model.reads, {settings: 1, deployments: 1, health: 1});
+            for (const [opts, first] of [
+              [{postFail: true}, 'HTTP_500'], [{postBadJson: true}, 'BAD_JSON'],
+              [{postMismatch: true}, 'WRITE_RESPONSE_MISMATCH'],
+            ]) {
+              r = await attempt(opts);
+              assert.equal(r.error?.message, first);
+              assert.equal(r.model.posts.length, 1);
+              assert.equal(r.state.written, true);
+              all(r);
+            }
+            r = await attempt({postFail: true, start: {}});
+            assert.deepEqual(r.state.failures, ['HTTP_500', 'PREVIEWS_STILL_ENABLED']);
             r = await attempt({noApply: true});
-            assert.equal(r.error?.message, 'READBACK_SETTINGS_MISMATCH');
+            assert.equal(r.error?.message, 'PREVIEWS_STILL_ENABLED');
             assert.equal(r.model.posts.length, 1);
+            all(r);
+            r = await attempt({disableDev: true});
+            assert.equal(r.error?.message, 'WORKERS_DEV_DISABLED');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
+            r = await attempt({settingsReadFail: true});
+            assert.deepEqual(r.state.failures, ['SETTINGS_UNVERIFIABLE']);
+            all(r);
+            r = await attempt({deploymentReadFail: true});
+            assert.deepEqual(r.state.failures, ['DEPLOYMENT_UNVERIFIABLE']);
+            all(r);
+            r = await attempt({deploymentAfter: {deployments: [{id: version, versions: []}]}});
+            assert.deepEqual(r.state.failures, ['ACTIVE_DEPLOYMENT_CHANGED']);
+            all(r);
             r = await attempt({healthFail: 'AFTER'});
             assert.equal(r.error?.message, 'HEALTH_AFTER_FAILED');
             assert.equal(r.model.posts.length, 1);
+            all(r);
+            r = await attempt({postFail: true, settingsReadFail: true, deploymentReadFail: true, healthFail: 'AFTER'});
+            assert.deepEqual(r.state.failures, ['HTTP_500', 'SETTINGS_UNVERIFIABLE', 'DEPLOYMENT_UNVERIFIABLE', 'HEALTH_AFTER_FAILED']);
+            assert.equal(r.error?.message, 'HTTP_500');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
           }
 
           async function apply() {
@@ -216,6 +278,7 @@ jobs:
               await run(realIo(token), paths(), state, line => console.log(line));
             } catch (error) {
               error.writeAttempted = state.written;
+              error.failures = state.failures ?? [];
               throw error;
             }
           }
@@ -226,7 +289,10 @@ jobs:
             apply().catch(error => {
               const code = error instanceof Hold ? error.message : 'UNEXPECTED';
               console.error('PREVIEWS_OFF_FAILED reason=' + code + ' write_attempted=' + (error.writeAttempted === true));
-              if (error.writeAttempted === true) console.error('MANUAL_RECOVERY_REQUIRED: PR 본문의 복구 절차를 따르고 이 workflow를 다시 실행하지 않는다.');
+              if (error.writeAttempted === true) {
+                console.error('FAILURE_CODES ' + (error.failures ?? []).join(','));
+                console.error('MANUAL_RECOVERY_REQUIRED: PR 본문의 복구 절차대로 설정·배포·health를 읽어 판별하고 이 workflow를 다시 실행하지 않는다.');
+              }
               process.exitCode = 1;
             });
           } else process.exit(1);

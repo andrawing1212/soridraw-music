@@ -186,7 +186,9 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       // basic: 전체 저장(PATCH 전체/통합 저장)을 쓰지 않는다 — 소개·배경·장르·SNS·핸들 덮어쓰기 방지.
       // 공개 닉네임 = 서버 부분수정 { mode:'nickname_only' }, 사진 = 아바타 전용 업로드, 계정 닉네임 = 호스트(onSaved).
       // 공개 프로필이 없는 계정(hasPublicProfile=false)은 공개 쪽 쓰기를 하지 않는다(비공개/미생성 프로필을 공개로 만들지 않기 위함).
-      const nicknameChanged = nickname !== openedNickname || (nicknameTouched && publicNicknameMismatch);
+      // 재동기화(이름은 그대로, 공개 닉네임만 맞추기)는 20자 이내일 때만 호출한다. 기존 긴 닉네임은 서버 20자 규칙(400)에 걸리므로 건너뛴다.
+      const nicknameChanged = nickname !== openedNickname
+        || (nicknameTouched && publicNicknameMismatch && nickname.length <= PROFILE_NICKNAME_MAX_LENGTH);
       const avatarChanged = Boolean(avatarBlob) && hasPublicProfile;
       if (!nicknameChanged && !avatarChanged) {
         onClose(); // 변경 없음: 요청·성공 문구 없이 닫는다.
@@ -353,7 +355,9 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           <label className="soridraw-explore-profile-edit-label" htmlFor="soridraw-profile-nickname">닉네임</label>
           <input id="soridraw-profile-nickname" className="soridraw-explore-profile-edit-input" value={draft.nickname} maxLength={PROFILE_NICKNAME_MAX_LENGTH} disabled={saving} onChange={(event) => { setNicknameTouched(true); setDraft((prev) => ({ ...prev, nickname: event.target.value })); }} />
           {basic && !hasPublicProfile && <p className="soridraw-explore-profile-edit-help" data-testid="no-public-profile-note">마이뮤즈 공개 프로필이 아직 없어 사진은 마이뮤즈에서 프로필을 만든 뒤 바꿀 수 있습니다. 닉네임은 계정에만 저장됩니다.</p>}
-          {publicNicknameMismatch && <p className="soridraw-explore-profile-edit-help" data-testid="nickname-mismatch-note">마이뮤즈에는 &quot;{publicNickname}&quot;(으)로 표시되고 있습니다. 닉네임을 직접 수정해 저장하면 마이뮤즈에도 같은 이름으로 반영됩니다.</p>}
+          {publicNicknameMismatch && <p className="soridraw-explore-profile-edit-help" data-testid="nickname-mismatch-note">마이뮤즈에는 &quot;{publicNickname}&quot;(으)로 표시되고 있습니다. {initialNicknameRef.current.length > PROFILE_NICKNAME_MAX_LENGTH
+            ? `현재 닉네임이 ${PROFILE_NICKNAME_MAX_LENGTH}자를 넘어 그대로는 마이뮤즈에 맞출 수 없습니다. ${PROFILE_NICKNAME_MAX_LENGTH}자 이내의 새 닉네임으로 바꾸면 마이뮤즈에도 반영됩니다.`
+            : '닉네임을 직접 수정해 저장하면 마이뮤즈에도 같은 이름으로 반영됩니다.'}</p>}
 
           {!basic && <>
           <label className="soridraw-explore-profile-edit-label" htmlFor="soridraw-profile-bio">소개</label>

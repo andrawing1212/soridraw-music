@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node <<'NODE'
+          node --expose-internals <<'NODE'
           const {createHash}=require('node:crypto');
           const token=process.env.CF_TOKEN||'', account=process.env.CF_ACCOUNT, worker=process.env.WORKER;
           const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -69,7 +69,27 @@ jobs:
             '098':'SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222',
           };
           const identity=['MyProfileUpdate','ProfileMediaUpload'].map(name=>'handle'+name);
+          // Node 내장 Acorn으로 메인 모듈만 분석한다. 원격 코드는 실행하지 않는다.
+          const verifyMainIdentity=(bytes,parse,simple)=>{
+            const missing=new Set(identity);
+            try{
+              const source=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+              const ast=parse(source,{sourceType:'module',ecmaVersion:'latest'});
+              simple(ast,{
+                FunctionDeclaration(node){missing.delete(node.id?.name);},
+                VariableDeclarator(node){if(node.id.type==='Identifier')missing.delete(node.id.name);},
+                Identifier(node){missing.delete(node.name);},
+              });
+            }catch{fail('MAIN_MODULE_PARSE_FAILED');}
+            if(missing.size)fail('IDENTITY_SYMBOLS_MISSING');
+          };
           (async()=>{
+            let parse,simple;
+            try{
+              ({parse}=require('internal/deps/acorn/acorn/dist/acorn'));
+              ({simple}=require('internal/deps/acorn/acorn-walk/dist/walk'));
+            }catch{fail('JS_PARSER_UNAVAILABLE');}
+            if(typeof parse!=='function'||typeof simple!=='function')fail('JS_PARSER_UNAVAILABLE');
             const dep=await get('/workers/scripts/'+worker+'/deployments');
             if(!Array.isArray(dep.deployments))fail('API_RESULT_INVALID');
             const d=dep.deployments[0];
@@ -86,9 +106,8 @@ jobs:
             const mods=Array.isArray(v.modules)?v.modules:[];
             if(!mods.length)fail('MODULES_MISSING');
             if(typeof v.main_module!=='string'||!NAME.test(v.main_module))fail('MAIN_MODULE_INVALID');
-            const hashes=[];let mainSeen=false;
+            const hashes=[];let mainBytes;
             const hits=Object.fromEntries(Object.keys(markers).map(k=>[k,false]));
-            const ident=Object.fromEntries(identity.map(k=>[k,false]));
             for(const m of mods){
               if(typeof m?.name!=='string'||!NAME.test(m.name))fail('MODULE_NAME_INVALID');
               if(typeof m.content_base64!=='string'||!m.content_base64)fail('MODULE_CONTENT_MISSING');
@@ -97,19 +116,17 @@ jobs:
               if(bytes.toString('base64')!==m.content_base64)fail('MODULE_BASE64_INVALID');
               if(!bytes.length||bytes.length>20*1024*1024)fail('MODULE_SIZE_INVALID');
               if(m.name===v.main_module){
-                if(mainSeen)fail('MAIN_MODULE_DUPLICATE');
-                mainSeen=true;
+                if(mainBytes)fail('MAIN_MODULE_DUPLICATE');
+                mainBytes=bytes;
               }
-              const text=bytes.toString('utf8');
-              for(const [key,marker] of Object.entries(markers))if(text.includes(marker))hits[key]=true;
-              for(const k of identity)if(text.includes(k))ident[k]=true;
+              for(const [key,marker] of Object.entries(markers))if(bytes.includes(marker))hits[key]=true;
               hashes.push(createHash('sha256').update(bytes).digest('hex'));
             }
-            if(!mainSeen)fail('MAIN_MODULE_NOT_FOUND');
+            if(!mainBytes)fail('MAIN_MODULE_NOT_FOUND');
+            verifyMainIdentity(mainBytes,parse,simple);
             console.log('EXPLORE_VERSION_CREATED_ON='+created);
             console.log('EXPLORE_MODULE_SHA256',JSON.stringify(hashes));
             console.log('EXPLORE_MARKERS_ANY_MODULE',JSON.stringify(hits));
-            if(!identity.every(k=>ident[k]))fail('IDENTITY_SYMBOLS_MISSING');
             console.log('EXPLORE_READONLY=PASS');
           })().catch(e=>{console.error('EXPLORE_READONLY_FAILED',e instanceof Fixed?e.message:'UNEXPECTED');process.exit(1);});
           NODE

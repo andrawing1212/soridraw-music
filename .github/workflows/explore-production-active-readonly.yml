@@ -28,16 +28,82 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ACCOUNT: e1a30fc9ef497fda1d34f4ab3dc1da45
       WORKER: soridraw-explore-api
       APPROVAL: ${{ inputs.approval }}
     steps:
-      - name: GET active deployment, version metadata and marker presence
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15.0'
+          token: ''
+          package-manager-cache: false
+      - name: 공개 파서 설치 및 자격증명 없는 오프라인 자체 점검
+        id: preflight
         shell: bash
         run: |
           set -euo pipefail
-          node --expose-internals <<'NODE'
+          test -z "${CF_TOKEN+x}"
+          test "$APPROVAL" = 'READ_EXPLORE_PRODUCTION_ACTIVE_ONLY'
+          test "$(node --version)" = 'v24.15.0'
+          mkdir "$RUNNER_TEMP/readonly-parser"
+          cd "$RUNNER_TEMP/readonly-parser"
+          cat > package.json <<'JSON'
+          {"private":true,"dependencies":{"acorn":"8.16.0","acorn-walk":"8.3.5"}}
+          JSON
+          cat > package-lock.json <<'JSON'
+          {"lockfileVersion":3,"packages":{
+            "":{"dependencies":{"acorn":"8.16.0","acorn-walk":"8.3.5"}},
+            "node_modules/acorn":{
+              "version":"8.16.0","resolved":"https://registry.npmjs.org/acorn/-/acorn-8.16.0.tgz",
+              "integrity":"sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw=="
+            },
+            "node_modules/acorn-walk":{
+              "version":"8.3.5","resolved":"https://registry.npmjs.org/acorn-walk/-/acorn-walk-8.3.5.tgz",
+              "integrity":"sha512-HEHNfbars9v4pgpW6SO1KSPkfoS0xVOM/9UzkJltjlsHZmJasxg8aXkuZa7SMf8vKGIBhpUsPluQSqhJFCqebw==",
+              "dependencies":{"acorn":"^8.11.0"}
+            }
+          }}
+          JSON
+          npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=silent
+          cat > identity.cjs <<'JS'
+          const {parse}=require('acorn');
+          const {simple}=require('acorn-walk');
+          const identity=['MyProfileUpdate','ProfileMediaUpload'].map(name=>'handle'+name);
+          function matches(source){
+            const missing=new Set(identity);
+            const collect=node=>missing.delete(node.name);
+            const ast=parse(source,{sourceType:'module',ecmaVersion:'latest'});
+            // acorn-walk는 객체 값·배열 요소·rest 인자·기본값 좌변을 재귀 순회해
+            // 바인딩과 대입 대상은 VariablePattern, 일반 참조는 Identifier로 전달한다.
+            simple(ast,{
+              VariablePattern:collect,
+              Identifier:collect,
+              ImportDeclaration(node){for(const spec of node.specifiers)collect(spec.local);},
+            });
+            return missing.size===0;
+          }
+          module.exports=matches;
+          if(require.main===module){
+            const [a,b]=identity;
+            try{
+              if(!matches(`const {${a}}=obj; const [${b}]=items;`) ||
+                 !matches(`function f({key:[${a}=0]}, ...${b}){}`) ||
+                 matches(`const {${a}:x,${b}:y}=obj;`) ||
+                 matches(`/* ${a} */ "${b}";`))process.exit(1);
+            }catch{process.exit(1);}
+          }
+          JS
+          node identity.cjs || { echo 'EXPLORE_READONLY_FAILED PARSER_SELF_CHECK' >&2; exit 1; }
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: GET active deployment, version metadata and marker presence
+        if: success() && steps.preflight.outputs.verified == 'true'
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/readonly-parser"
+          node <<'NODE'
           const {createHash}=require('node:crypto');
           const token=process.env.CF_TOKEN||'', account=process.env.CF_ACCOUNT, worker=process.env.WORKER;
           const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -68,28 +134,10 @@ jobs:
             '097':'SORIDRAW_PROFILE_NICKNAME_ONLY_097_20261222',
             '098':'SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222',
           };
-          const identity=['MyProfileUpdate','ProfileMediaUpload'].map(name=>'handle'+name);
-          // Node 내장 Acorn으로 메인 모듈만 분석한다. 원격 코드는 실행하지 않는다.
-          const verifyMainIdentity=(bytes,parse,simple)=>{
-            const missing=new Set(identity);
-            try{
-              const source=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-              const ast=parse(source,{sourceType:'module',ecmaVersion:'latest'});
-              simple(ast,{
-                FunctionDeclaration(node){missing.delete(node.id?.name);},
-                VariableDeclarator(node){if(node.id.type==='Identifier')missing.delete(node.id.name);},
-                Identifier(node){missing.delete(node.name);},
-              });
-            }catch{fail('MAIN_MODULE_PARSE_FAILED');}
-            if(missing.size)fail('IDENTITY_SYMBOLS_MISSING');
-          };
           (async()=>{
-            let parse,simple;
-            try{
-              ({parse}=require('internal/deps/acorn/acorn/dist/acorn'));
-              ({simple}=require('internal/deps/acorn/acorn-walk/dist/walk'));
-            }catch{fail('JS_PARSER_UNAVAILABLE');}
-            if(typeof parse!=='function'||typeof simple!=='function')fail('JS_PARSER_UNAVAILABLE');
+            let matches;
+            try{matches=require('./identity.cjs');}catch{fail('JS_PARSER_UNAVAILABLE');}
+            if(typeof matches!=='function')fail('JS_PARSER_UNAVAILABLE');
             const dep=await get('/workers/scripts/'+worker+'/deployments');
             if(!Array.isArray(dep.deployments))fail('API_RESULT_INVALID');
             const d=dep.deployments[0];
@@ -123,7 +171,10 @@ jobs:
               hashes.push(createHash('sha256').update(bytes).digest('hex'));
             }
             if(!mainBytes)fail('MAIN_MODULE_NOT_FOUND');
-            verifyMainIdentity(mainBytes,parse,simple);
+            let identified;
+            try{identified=matches(new TextDecoder('utf-8',{fatal:true}).decode(mainBytes));}
+            catch{fail('MAIN_MODULE_PARSE_FAILED');}
+            if(!identified)fail('IDENTITY_SYMBOLS_MISSING');
             console.log('EXPLORE_VERSION_CREATED_ON='+created);
             console.log('EXPLORE_MODULE_SHA256',JSON.stringify(hashes));
             console.log('EXPLORE_MARKERS_ANY_MODULE',JSON.stringify(hits));

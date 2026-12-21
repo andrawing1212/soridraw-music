@@ -15294,7 +15294,7 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root 
   .soridraw-studio-split-workspace.is-create-vertical[data-scroll-isolated="true"]
   > .soridraw-studio-result-pane {
     padding-top: 0 !important;
-    padding-bottom: 96px !important;
+    padding-bottom: 126px !important;
   }
 
   /* 1022 — Split Create reuses the real Result pane, but its empty split

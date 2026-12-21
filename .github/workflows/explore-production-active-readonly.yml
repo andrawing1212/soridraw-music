@@ -1,0 +1,82 @@
+name: SORIDRAW Explore production active Worker readonly (Manual Only)
+
+# Manual-only, GET-only. No checkout, no deployment, no D1/R2/Firestore access, no secrets or module content printed.
+# Reads only the active soridraw-explore-api deployment metadata and boolean marker presence of the active module.
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'READ_EXPLORE_PRODUCTION_ACTIVE_ONLY'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soridraw-explore-production-active-readonly
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
+      github.run_attempt == 1 && inputs.approval == 'READ_EXPLORE_PRODUCTION_ACTIVE_ONLY'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: e1a30fc9ef497fda1d34f4ab3dc1da45
+      WORKER: soridraw-explore-api
+    steps:
+      - name: GET active deployment, version metadata and marker presence
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {createHash}=require('node:crypto');
+          const token=process.env.CF_TOKEN||'', account=process.env.CF_ACCOUNT, worker=process.env.WORKER;
+          if(!token){console.error('EXPLORE_READONLY_AUTH=UNAVAILABLE');process.exit(2);}
+          const base='https://api.cloudflare.com/client/v4/accounts/'+account;
+          const get=async(path)=>{
+            const r=await fetch(base+path,{method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(30000)});
+            if(!r.ok)throw Error('HTTP_'+r.status);
+            const j=await r.json();
+            if(j?.success===false)throw Error('API_REJECTED');
+            return j.result??j;
+          };
+          const markers=[
+            'SORIDRAW_FOLLOW_ACTOR_COUNT_RESPONSE_096_20261007',
+            'SORIDRAW_PROFILE_NICKNAME_ONLY_097_20261222',
+            'SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222',
+          ];
+          (async()=>{
+            const dep=await get('/workers/scripts/'+worker+'/deployments');
+            const d=(Array.isArray(dep?.deployments)?dep.deployments:Array.isArray(dep)?dep:[])[0];
+            const versions=(d?.versions||[]).map(v=>({version_id:v.version_id,percentage:v.percentage}));
+            console.log('EXPLORE_ACTIVE_DEPLOYMENT',JSON.stringify({id:d?.id||null,created_on:d?.created_on||null,source:d?.source||null,versions}));
+            const active=versions.filter(v=>Number(v.percentage)>0);
+            if(active.length!==1||Number(active[0].percentage)<99.99){console.log('EXPLORE_ACTIVE_VERSION=MIXED_OR_MISSING');process.exitCode=1;return;}
+            const id=active[0].version_id;
+            console.log('EXPLORE_ACTIVE_VERSION='+id);
+            const v=await get('/workers/workers/'+worker+'/versions/'+id+'?include=modules');
+            if(String(v?.id||'')!==id)throw Error('VERSION_MISMATCH');
+            const mods=Array.isArray(v.modules)?v.modules:[];
+            const out=[];
+            let main=null;
+            for(const m of mods){
+              if(!m.content_base64)continue;
+              const bytes=Buffer.from(m.content_base64,'base64');
+              out.push({name:m.name,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
+              if(m.name===v.main_module)main=bytes.toString('utf8');
+            }
+            console.log('EXPLORE_VERSION_CREATED_ON='+(v.metadata?.created_on||v.created_on||'UNAVAILABLE'));
+            console.log('EXPLORE_MAIN_MODULE='+String(v.main_module||'UNAVAILABLE'));
+            console.log('EXPLORE_MODULES',JSON.stringify(out));
+            const hits={};
+            for(const k of markers)hits[k]=main?main.includes(k):'UNAVAILABLE';
+            console.log('EXPLORE_MARKERS',JSON.stringify(hits));
+            console.log('EXPLORE_READONLY=PASS');
+          })().catch(e=>{console.error('EXPLORE_READONLY_FAILED',String(e?.message||e));process.exit(1);});
+          NODE

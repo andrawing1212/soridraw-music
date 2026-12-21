@@ -378,3 +378,11 @@
   .soridraw-explore-connections-backdrop-376{place-items:end center;padding:0}
   .soridraw-explore-connections-modal-376{width:100%;max-height:76vh;border-width:1px 0 0;border-radius:22px 22px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}
 }
+
+/* #1603 마이뮤즈 기본 활성화: 기본 실루엣 아바타 + 본인 빈 상태 CTA */
+.soridraw-explore-profile-avatar-silhouette-1603{width:56%;height:56%}
+.soridraw-explore-own-empty-1603{gap:10px}
+.soridraw-explore-own-empty-1603 span{color:rgba(235,235,240,.55);font-size:13px;font-weight:600}
+.soridraw-explore-own-empty-cta-1603{margin-top:6px;padding:11px 22px;border:0;border-radius:999px;background:#ffb400;color:#1a1200;font-size:14px;font-weight:850;cursor:pointer}
+.soridraw-explore-own-empty-cta-1603:focus-visible{outline:2px solid #ffb400;outline-offset:3px}
+:root[data-soridraw-theme="light"] .soridraw-explore-own-empty-1603 span{color:rgba(25,25,28,.55)}

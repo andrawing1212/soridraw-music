@@ -61,7 +61,9 @@ jobs:
             test "$actual" = "$blob"
           done
           test "$(git hash-object cloudflare/explore-worker/canonical/preview-worker.js)" = 95f2d4d774fce2a7ea349fdbda52302e7e673881
-          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 40ea95b7521358a133eb12527870266786b754c8
+          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 748527522bdb81f0f9036587a5f6334fe0c5e975
+          test "$(git hash-object qa/explore-profile-active-anchors.mjs)" = 99c16f693be5ff50ccf64d73348c7fb07a81b91f
+          test "$(git hash-object qa/verify-explore-profile-active-anchors.mjs)" = 6b4867f2ff20e9e8d06992e1e48411cd177eefcb
           test "$(git hash-object qa/verify-explore-profile-inactive-stage.mjs)" = ba0e8fe6be649fce2e861b68e23d993d57522dee
           test "$(git hash-object qa/server-466-like-count-stage-pins.mjs)" = f8956cec91263e8bb4ce1060decff0cf4a5aea77
           test "$(git hash-object scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d
@@ -72,8 +74,32 @@ jobs:
         run: |
           set -euo pipefail
           test -z "${CLOUDFLARE_API_TOKEN+x}"
+          # #2150과 같은 파서. esbuild는 공개 기준 Git 원본 합성 검사에만 사용한다.
+          mkdir "$RUNNER_TEMP/profile-tools"
+          (
+            cd "$RUNNER_TEMP/profile-tools"
+            cat > package.json <<'JSON'
+          {"private":true,"dependencies":{"acorn":"8.16.0","@esbuild/linux-x64":"0.28.2"}}
+          JSON
+            cat > package-lock.json <<'JSON'
+          {"lockfileVersion":3,"packages":{
+            "":{"dependencies":{"acorn":"8.16.0","@esbuild/linux-x64":"0.28.2"}},
+            "node_modules/acorn":{
+              "version":"8.16.0","resolved":"https://registry.npmjs.org/acorn/-/acorn-8.16.0.tgz",
+              "integrity":"sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw=="
+            },
+            "node_modules/@esbuild/linux-x64":{
+              "version":"0.28.2","resolved":"https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz",
+              "integrity":"sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ=="
+            }
+          }}
+          JSON
+            npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=silent
+          )
+          export NODE_PATH="$RUNNER_TEMP/profile-tools/node_modules"
           node --check qa/explore-profile-inactive-stage.mjs
-          node --test --test-reporter=dot qa/verify-explore-profile-inactive-stage.mjs
+          node --check qa/explore-profile-active-anchors.mjs
+          node --test --test-reporter=dot qa/verify-explore-profile-inactive-stage.mjs qa/verify-explore-profile-active-anchors.mjs
           echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: 운영 비활성 버전 단건 등록과 원본·후보 대조
         if: success() && steps.offline.outputs.verified == 'true'
@@ -83,4 +109,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node qa/explore-profile-inactive-stage.mjs --stage-only
+          NODE_PATH="$RUNNER_TEMP/profile-tools/node_modules" node qa/explore-profile-inactive-stage.mjs --stage-only

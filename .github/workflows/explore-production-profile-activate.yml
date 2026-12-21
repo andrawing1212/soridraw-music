@@ -1,0 +1,416 @@
+name: Explore 운영 프로필 097·098 후보 버전 100% 활성화 1회 실행
+# #1603 디렉터 승인: soridraw-explore-api 후보 버전 86735da9-3f83-41d4-8d79-92940c366119 를 100% 활성화(deployment 생성)한다.
+# 독립 검토·병합 후 최초 수동 실행만 허용. 결과와 무관하게 종료 즉시 담당자가 비활성화한다. 실패해도 재실행하지 않는다.
+# 쓰기는 Worker deployments POST 정확히 1회. 자동 롤백·재시도 없음. 복구 절차는 PR 본문 참고.
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: ACTIVATE_EXPLORE_PROFILE_097_098_100
+        required: true
+        type: string
+      reviewed_main_sha:
+        description: 독립 검토한 변경을 통합한 main의 정확한 40자리 SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+
+jobs:
+  activate:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
+      github.run_number == 1 && github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha &&
+      inputs.approval == 'ACTIVATE_EXPLORE_PROFILE_097_098_100'
+    runs-on: ubuntu-24.04
+    # 준비 단계 상한(checkout 1 + node 1 + preflight 1 = 3분) + activate 단계 상한 3분(스크립트 예산 170초, 최악 140초) = 6분. 여유 1분.
+    timeout-minutes: 7
+    env:
+      REVIEWED_MAIN_SHA: ${{ inputs.reviewed_main_sha }}
+      APPROVAL: ${{ inputs.approval }}
+    steps:
+      # 계정 ID를 실행 로그에 넣지 않는다. 고정한 stage 파일을 텍스트로만 읽는다.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        timeout-minutes: 1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: /qa/explore-profile-inactive-stage.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 1
+        with:
+          node-version: '24.15.0'
+          token: ''
+          package-manager-cache: false
+      - name: 승인·실행 이력·원본 고정 및 자격증명 없는 오프라인 자체 점검
+        id: preflight
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${CF_TOKEN+x}"
+          test "$APPROVAL" = ACTIVATE_EXPLORE_PROFILE_097_098_100
+          test "$REVIEWED_MAIN_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = 1:1
+          test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/explore-production-profile-activate.yml@refs/heads/main"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # 이 workflow의 총 dispatch 실행이 정확히 1건(이번 실행)인지 확인한다.
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/explore-production-profile-activate.yml/runs"
+          test "$(gh api "$runs?event=workflow_dispatch&per_page=1" --jq 'if .total_count == 1 then .workflow_runs[0].id else 0 end')" = "$GITHUB_RUN_ID"
+          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 8493d97958a36e38c945ebc5781524d0dd9bce1f
+          test "$(node --version)" = v24.15.0
+          cat > "$RUNNER_TEMP/activate.cjs" <<'JS'
+          const {readFileSync} = require('node:fs');
+          const worker = 'soridraw-explore-api';
+          const deployment = '0490582f-b454-4133-ab39-4b3644ff3925';
+          const version = '227e329c-a1e2-40fb-b7c9-116a490ab3c2';
+          const target = '86735da9-3f83-41d4-8d79-92940c366119';
+          const publicBase = 'https://soridraw-explore-api.andrawing1212.workers.dev';
+          // 시간 예산(ms): 쓰기 전 4종(health 10+GET 20×3=70초) → POST 20초 → 쓰기 후 3종(GET 20+GET 20+health 10=50초).
+          // 최악 합계 140초 < 스크립트 예산 170초. 쓰기 시점에 남은 시간이 POST + 사후 3종 + 여유보다 적으면 쓰기 0회로 중단한다.
+          const GET_MS = 20000, POST_MS = 20000, HEALTH_MS = 10000, TOTAL_MS = 170000;
+          const PRE_MS = HEALTH_MS + 3 * GET_MS, POST_CHECKS_MS = 2 * GET_MS + HEALTH_MS, MARGIN_MS = 10000;
+          class Hold extends Error {}
+          function check(ok, code) { if (!ok) throw new Hold(code); }
+
+          // 승인·SHA·ref·실행 번호 중 하나라도 어긋나면 쓰기 이전에 중단한다.
+          function checkContext(env) {
+            check(env.APPROVAL === 'ACTIVATE_EXPLORE_PROFILE_097_098_100' &&
+              /^[0-9a-f]{40}$/.test(env.REVIEWED_MAIN_SHA ?? '') && env.REVIEWED_MAIN_SHA === env.GITHUB_SHA &&
+              env.GITHUB_REF === 'refs/heads/main' &&
+              env.GITHUB_RUN_NUMBER === '1' && env.GITHUB_RUN_ATTEMPT === '1', 'CONTEXT');
+          }
+
+          // 계정 ID는 고정한 stage 파일에서만 읽고 출력하지 않는다.
+          function paths() {
+            const source = readFileSync('qa/explore-profile-inactive-stage.mjs', 'utf8');
+            const root = source.match(/const root = '(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers)';/);
+            check(root, 'ENDPOINT_UNAVAILABLE');
+            return {
+              settings: root[1] + '/workers/' + worker,
+              deployments: root[1] + '/scripts/' + worker + '/deployments?per_page=1',
+              deploy: root[1] + '/scripts/' + worker + '/deployments',
+              target: root[1] + '/scripts/' + worker + '/versions/' + target,
+            };
+          }
+
+          function parseSettings(result) {
+            check(result && typeof result === 'object' && !Array.isArray(result) && result.name === worker, 'SETTINGS_INVALID');
+            const s = result.subdomain;
+            check(typeof s?.enabled === 'boolean' && typeof s.previews_enabled === 'boolean', 'SETTINGS_INVALID');
+            return {enabled: s.enabled, previews: s.previews_enabled};
+          }
+
+          function single(item, id) {
+            return Array.isArray(item?.versions) && item.versions.length === 1 &&
+              item.versions[0]?.version_id === id && item.versions[0].percentage === 100;
+          }
+          // 쓰기 전: 활성 deployment가 이전 deployment·버전 100%로 그대로여야 한다.
+          function checkBefore(result) {
+            const d = Array.isArray(result?.deployments) ? result.deployments[0] : null;
+            check(d && d.id === deployment, 'ACTIVE_DEPLOYMENT_CHANGED');
+            check(single(d, version), 'ACTIVE_VERSION_CHANGED');
+          }
+          // 쓰기 후: 새 deployment가 대상 버전 100% 단일 배포여야 한다.
+          function checkAfter(result) {
+            const d = Array.isArray(result?.deployments) ? result.deployments[0] : null;
+            check(d && typeof d.id === 'string' && d.id !== deployment, 'ACTIVATION_NOT_APPLIED');
+            check(single(d, target), 'ACTIVE_VERSION_NOT_TARGET');
+            return d.id;
+          }
+
+          // io: {health(label), get(path), post(path, body)}. 쓰기는 이 함수에서 정확히 한 번만 시도한다.
+          // 쓰기 시도 이후에는 POST 결과와 무관하게 설정·배포·health 확인 3종을 각각 독립 실행한다.
+          // 최초 실패는 그대로 실패로 유지하고, 쓰기 재시도·자동 복구는 하지 않는다.
+          async function run(io, p, state, out, budget, runId) {
+            await io.health('BEFORE');
+            const before = parseSettings(await io.get(p.settings));
+            check(before.enabled === true && before.previews === false, 'STATE_UNEXPECTED_NO_WRITE');
+            checkBefore(await io.get(p.deployments));
+            const meta = await io.get(p.target);
+            check(meta && meta.id === target, 'TARGET_VERSION_MISSING_NO_WRITE');
+            out('BEFORE enabled=true previews_enabled=false active_deployment_and_version_pinned=true target_exists_inactive=true');
+            check(budget.deadline - budget.now() >= POST_MS + POST_CHECKS_MS + MARGIN_MS, 'TIME_BUDGET_INSUFFICIENT_NO_WRITE');
+            state.written = true;
+            state.failures = [];
+            const fail = error => state.failures.push(error instanceof Hold ? error.message : 'UNEXPECTED');
+            try {
+              const written = await io.post(p.deploy, {
+                strategy: 'percentage',
+                versions: [{version_id: target, percentage: 100}],
+                annotations: {'workers/message': '#1603 profile 097 + 098 activate run=' + runId},
+              });
+              check(single(written, target), 'WRITE_RESPONSE_MISMATCH');
+            } catch (error) { fail(error); }
+            try {
+              let after;
+              try { after = parseSettings(await io.get(p.settings)); }
+              catch { throw new Hold('SETTINGS_UNVERIFIABLE'); }
+              check(after.enabled === true, 'WORKERS_DEV_DISABLED');
+              check(after.previews === false, 'PREVIEWS_ENABLED');
+              out('AFTER settings enabled=true previews_enabled=false');
+            } catch (error) { fail(error); }
+            try {
+              let latest;
+              try { latest = await io.get(p.deployments); }
+              catch { throw new Hold('DEPLOYMENT_UNVERIFIABLE'); }
+              out('AFTER active_deployment=' + checkAfter(latest) + ' version=' + target + ' percentage=100');
+            } catch (error) { fail(error); }
+            try { await io.health('AFTER'); } catch (error) { fail(error); }
+            if (state.failures.length) throw new Hold(state.failures[0]);
+            out('ACTIVATE_PASS');
+          }
+
+          function realIo(token) {
+            async function call(method, path, body, ms) {
+              let response;
+              try {
+                response = await fetch(path, {
+                  method, redirect: 'error', signal: AbortSignal.timeout(ms),
+                  headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+                  body: body === undefined ? undefined : JSON.stringify(body),
+                });
+              } catch { throw new Hold('REQUEST_FAILED'); }
+              check(response.ok, 'HTTP_' + response.status);
+              let data;
+              try { data = await response.json(); } catch { throw new Hold('BAD_JSON'); }
+              check(data?.success === true && data.result && typeof data.result === 'object', 'API_NOT_SUCCESS');
+              return data.result;
+            }
+            async function health(label) {
+              let response, data;
+              try {
+                response = await fetch(publicBase + '/health', {
+                  method: 'GET', redirect: 'error', signal: AbortSignal.timeout(HEALTH_MS),
+                });
+                data = await response.json();
+              } catch { throw new Hold('HEALTH_' + label + '_FAILED'); }
+              check(response.status === 200 && data?.ok === true && data.service === worker, 'HEALTH_' + label + '_FAILED');
+              console.log('HEALTH_' + label + ' http=200 ok=true service=' + worker);
+            }
+            return {health, get: path => call('GET', path, undefined, GET_MS), post: (path, body) => call('POST', path, body, POST_MS)};
+          }
+
+          async function selfCheck() {
+            const assert = require('node:assert/strict');
+            const p = paths();
+            // 핀·형식 불일치 조기 탐지: 현재 stage 파일에서 account root를 정규식으로 실제 읽었는지 확인한다(값은 출력하지 않는다).
+            const prefix = 'https://api.cloudflare.com/client/v4/accounts/';
+            const [acct, rest] = p.settings.slice(prefix.length).split('/workers/workers/');
+            assert.ok(p.settings.startsWith(prefix) && rest === worker && /^[0-9a-f]{32}$/.test(acct));
+            const root = prefix + acct + '/workers';
+            assert.equal(p.deployments, root + '/scripts/' + worker + '/deployments?per_page=1');
+            assert.equal(p.deploy, root + '/scripts/' + worker + '/deployments');
+            assert.equal(p.target, root + '/scripts/' + worker + '/versions/' + target);
+            const good = {APPROVAL: 'ACTIVATE_EXPLORE_PROFILE_097_098_100', REVIEWED_MAIN_SHA: 'a'.repeat(40),
+              GITHUB_SHA: 'a'.repeat(40), GITHUB_REF: 'refs/heads/main', GITHUB_RUN_NUMBER: '1', GITHUB_RUN_ATTEMPT: '1'};
+            checkContext(good);
+            // 음성: 승인 문자열·SHA·ref·실행 번호·재실행 불일치는 모두 CONTEXT로 중단한다(쓰기 코드에 도달하지 않는다).
+            for (const bad of [
+              {APPROVAL: 'ACTIVATE_EXPLORE_PROFILE_097_098_100 '}, {APPROVAL: 'activate_explore_profile_097_098_100'},
+              {APPROVAL: 'SET_EXPLORE_PRODUCTION_PREVIEWS_OFF_ONLY'}, {APPROVAL: undefined},
+              {REVIEWED_MAIN_SHA: 'b'.repeat(40)}, {REVIEWED_MAIN_SHA: 'a'.repeat(39)}, {REVIEWED_MAIN_SHA: 'A'.repeat(40), GITHUB_SHA: 'A'.repeat(40)},
+              {GITHUB_REF: 'refs/heads/other'}, {GITHUB_RUN_NUMBER: '2'}, {GITHUB_RUN_ATTEMPT: '2'},
+            ]) {
+              assert.throws(() => checkContext({...good, ...bad}), error => error instanceof Hold && error.message === 'CONTEXT');
+            }
+            const dep = {deployments: [{id: deployment, versions: [{version_id: version, percentage: 100}]}]};
+            const newId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+            const done = {deployments: [{id: newId, versions: [{version_id: target, percentage: 100}]}]};
+            function mock(opts = {}) {
+              const clock = {t: opts.clockStart ?? 0};
+              const model = {clock, enabled: true, previews: false, posts: [], reads: {settings: 0, deployments: 0, health: 0}, ...opts.start};
+              const io = {
+                async health(label) {
+                  clock.t += HEALTH_MS;
+                  if (label === 'AFTER') model.reads.health++;
+                  if (opts.healthFail === label) throw new Hold('HEALTH_' + label + '_FAILED');
+                },
+                async get(path) {
+                  clock.t += GET_MS;
+                  const written = model.posts.length > 0;
+                  if (path === p.settings) {
+                    if (written) model.reads.settings++;
+                    if (written && opts.settingsReadFail) throw new Hold('HTTP_500');
+                    if (written && opts.previewsOnAfter) return {name: worker, subdomain: {enabled: true, previews_enabled: true}};
+                    if (written && opts.devOffAfter) return {name: worker, subdomain: {enabled: false, previews_enabled: false}};
+                    return {name: worker, subdomain: {enabled: model.enabled, previews_enabled: model.previews}};
+                  }
+                  if (path === p.deployments) {
+                    if (written) model.reads.deployments++;
+                    if (written && opts.deploymentReadFail) throw new Hold('REQUEST_FAILED');
+                    if (written) return opts.deploymentAfter ?? (opts.noApply || opts.postFail ? dep : done);
+                    return opts.deployment ?? dep;
+                  }
+                  if (path === p.target) {
+                    if (opts.targetMissing) throw new Hold('HTTP_404');
+                    return {id: opts.targetId ?? target};
+                  }
+                  throw new Error('unexpected');
+                },
+                async post(path, body) {
+                  clock.t += POST_MS;
+                  model.posts.push([path, body]);
+                  if (opts.postFail) throw new Hold('HTTP_500');
+                  if (opts.postBadJson) throw new Hold('BAD_JSON');
+                  if (opts.postMismatch) return {id: newId, versions: [{version_id: version, percentage: 100}]};
+                  return {id: newId, versions: body.versions};
+                },
+              };
+              return {io, model};
+            }
+            async function attempt(opts) {
+              const {io, model} = mock(opts);
+              const state = {written: false};
+              const lines = [];
+              let error = null;
+              const budget = {now: () => model.clock.t, deadline: TOTAL_MS};
+              try { await run(io, p, state, line => lines.push(line), budget, '1'); } catch (e) { error = e; }
+              return {error, model, state, lines};
+            }
+            const edge = TOTAL_MS - POST_MS - POST_CHECKS_MS - MARGIN_MS - PRE_MS;
+            assert.ok(PRE_MS + POST_MS + POST_CHECKS_MS + MARGIN_MS <= TOTAL_MS);
+            assert.ok(TOTAL_MS <= 180000);
+            let r = await attempt();
+            assert.equal(r.error, null);
+            assert.equal(r.model.clock.t, PRE_MS + POST_MS + POST_CHECKS_MS);
+            assert.deepEqual(r.model.posts, [[p.deploy, {
+              strategy: 'percentage', versions: [{version_id: target, percentage: 100}],
+              annotations: {'workers/message': '#1603 profile 097 + 098 activate run=1'},
+            }]]);
+            assert.equal(r.lines.at(-1), 'ACTIVATE_PASS');
+            // 사전 상태 불일치는 모두 쓰기 0회로 중단한다.
+            for (const start of [{previews: true}, {enabled: false}, {enabled: false, previews: true}]) {
+              r = await attempt({start});
+              assert.equal(r.error?.message, 'STATE_UNEXPECTED_NO_WRITE');
+              assert.equal(r.model.posts.length, 0);
+              assert.equal(r.state.written, false);
+            }
+            r = await attempt({deployment: {deployments: [{id: deployment, versions: [{version_id: version, percentage: 50}]}]}});
+            assert.equal(r.error?.message, 'ACTIVE_VERSION_CHANGED');
+            assert.equal(r.model.posts.length, 0);
+            r = await attempt({deployment: {deployments: [{id: newId, versions: [{version_id: target, percentage: 100}]}]}});
+            assert.equal(r.error?.message, 'ACTIVE_DEPLOYMENT_CHANGED');
+            assert.equal(r.model.posts.length, 0);
+            r = await attempt({targetMissing: true});
+            assert.equal(r.error?.message, 'HTTP_404');
+            assert.equal(r.model.posts.length, 0);
+            r = await attempt({targetId: version});
+            assert.equal(r.error?.message, 'TARGET_VERSION_MISSING_NO_WRITE');
+            assert.equal(r.model.posts.length, 0);
+            r = await attempt({healthFail: 'BEFORE'});
+            assert.equal(r.error?.message, 'HEALTH_BEFORE_FAILED');
+            assert.equal(r.model.posts.length, 0);
+            // 앞 단계가 늦어 예산이 부족하면 쓰기 0회로 중단한다. POST가 최대 시간을 써도 사후 3종은 예산 안에서 모두 실행된다.
+            r = await attempt({clockStart: edge + 1});
+            assert.equal(r.error?.message, 'TIME_BUDGET_INSUFFICIENT_NO_WRITE');
+            assert.equal(r.model.posts.length, 0);
+            assert.equal(r.state.written, false);
+            r = await attempt({clockStart: edge});
+            assert.equal(r.error, null);
+            assert.ok(r.model.clock.t <= TOTAL_MS);
+            r = await attempt({postFail: true, clockStart: edge});
+            assert.equal(r.error?.message, 'HTTP_500');
+            assert.deepEqual(r.model.reads, {settings: 1, deployments: 1, health: 1});
+            assert.ok(r.model.clock.t <= TOTAL_MS - MARGIN_MS);
+            // 쓰기 시도 후에는 결과와 무관하게 3종을 독립 재조회하고 1회만 쓴다.
+            const all = x => assert.deepEqual(x.model.reads, {settings: 1, deployments: 1, health: 1});
+            for (const [opts, first] of [
+              [{postFail: true}, 'HTTP_500'], [{postBadJson: true}, 'BAD_JSON'],
+              [{postMismatch: true}, 'WRITE_RESPONSE_MISMATCH'],
+            ]) {
+              r = await attempt(opts);
+              assert.equal(r.error?.message, first);
+              assert.equal(r.model.posts.length, 1);
+              assert.equal(r.state.written, true);
+              all(r);
+            }
+            r = await attempt({postFail: true});
+            assert.deepEqual(r.state.failures, ['HTTP_500', 'ACTIVATION_NOT_APPLIED']);
+            r = await attempt({noApply: true});
+            assert.equal(r.error?.message, 'ACTIVATION_NOT_APPLIED');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
+            // 대상 버전 100%·health 200이어도 settings 불일치면 정상 종료(ACTIVATE_PASS)가 되지 않는다.
+            for (const [opts, code] of [[{previewsOnAfter: true}, 'PREVIEWS_ENABLED'], [{devOffAfter: true}, 'WORKERS_DEV_DISABLED']]) {
+              r = await attempt(opts);
+              assert.equal(r.error?.message, code);
+              assert.deepEqual(r.state.failures, [code]);
+              assert.ok(!r.lines.includes('ACTIVATE_PASS'));
+              assert.equal(r.model.posts.length, 1);
+              all(r);
+            }
+            r = await attempt({settingsReadFail: true});
+            assert.deepEqual(r.state.failures, ['SETTINGS_UNVERIFIABLE']);
+            all(r);
+            r = await attempt({deploymentReadFail: true});
+            assert.deepEqual(r.state.failures, ['DEPLOYMENT_UNVERIFIABLE']);
+            all(r);
+            r = await attempt({deploymentAfter: {deployments: [{id: newId, versions: [{version_id: target, percentage: 50}]}]}});
+            assert.deepEqual(r.state.failures, ['ACTIVE_VERSION_NOT_TARGET']);
+            all(r);
+            r = await attempt({healthFail: 'AFTER'});
+            assert.equal(r.error?.message, 'HEALTH_AFTER_FAILED');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
+            r = await attempt({postFail: true, settingsReadFail: true, deploymentReadFail: true, healthFail: 'AFTER'});
+            assert.deepEqual(r.state.failures, ['HTTP_500', 'SETTINGS_UNVERIFIABLE', 'DEPLOYMENT_UNVERIFIABLE', 'HEALTH_AFTER_FAILED']);
+            assert.equal(r.error?.message, 'HTTP_500');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
+          }
+
+          async function apply() {
+            const env = process.env;
+            checkContext(env);
+            const token = env.CF_TOKEN;
+            delete env.CF_TOKEN;
+            check(token, 'AUTH_UNAVAILABLE');
+            const state = {written: false};
+            const started = Date.now();
+            try {
+              await run(realIo(token), paths(), state, line => console.log(line), {now: Date.now, deadline: started + TOTAL_MS}, env.GITHUB_RUN_ID ?? '');
+            } catch (error) {
+              error.writeAttempted = state.written;
+              error.failures = state.failures ?? [];
+              throw error;
+            }
+          }
+
+          if (process.argv[2] === '--self-check') {
+            selfCheck().catch(() => process.exit(1));
+          } else if (process.argv[2] === '--apply') {
+            apply().catch(error => {
+              const code = error instanceof Hold ? error.message : 'UNEXPECTED';
+              console.error('ACTIVATE_FAILED reason=' + code + ' write_attempted=' + (error.writeAttempted === true));
+              if (error.writeAttempted === true) {
+                console.error('FAILURE_CODES ' + (error.failures ?? []).join(','));
+                console.error('MANUAL_RECOVERY_REQUIRED: 복구 대상 deployment=' + deployment + ' version=' + version +
+                  ' (100%). 정상 조건은 enabled=true, previews_enabled=false, 활성 버전 기대값 100%, health 200 모두 충족이다. 하나라도 어긋나면 PR 본문의 복구 절차로 별도 승인 복구하며(설정 자동 변경 금지) 이 workflow를 다시 실행하지 않는다.');
+              }
+              process.exitCode = 1;
+            });
+          } else process.exit(1);
+          JS
+          node "$RUNNER_TEMP/activate.cjs" --self-check || { echo 'ACTIVATE_FAILED reason=SELF_CHECK write_attempted=false'; exit 1; }
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: 대상 버전 100% 활성화 1회 쓰기 및 독립 재조회
+        if: success() && steps.preflight.outputs.verified == 'true'
+        timeout-minutes: 3
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$RUNNER_TEMP/activate.cjs" --apply

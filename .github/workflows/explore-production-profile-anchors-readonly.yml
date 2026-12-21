@@ -1,0 +1,289 @@
+name: Explore 운영 프로필 097·098 앵커 1회 읽기 전용 확인
+# #1603 독립 검토·병합 후 최초 수동 실행만 허용. 종료 즉시 담당자가 비활성화하고 실행 ID를 기록한다.
+# 체크아웃·재시도·응답 기록 없이 배포 목록과 고정 버전 모듈을 각각 한 번씩 GET한다.
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'READ_EXPLORE_PROFILE_ANCHORS_097_098_ONCE'
+        required: true
+        type: string
+      reviewed_main_sha:
+        description: 독립 검토한 변경을 통합한 main의 정확한 40자리 SHA
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
+      github.run_number == 1 && github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha &&
+      inputs.approval == 'READ_EXPLORE_PROFILE_ANCHORS_097_098_ONCE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      REVIEWED_MAIN_SHA: ${{ inputs.reviewed_main_sha }}
+      APPROVAL: ${{ inputs.approval }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15.0'
+          token: ''
+          package-manager-cache: false
+      - name: 공개 파서 설치 및 자격증명 없는 오프라인 자체 점검
+        id: preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${CF_TOKEN+x}"
+          test "$APPROVAL" = 'READ_EXPLORE_PROFILE_ANCHORS_097_098_ONCE'
+          test "$REVIEWED_MAIN_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = 1:1
+          test "$(node --version)" = 'v24.15.0'
+          mkdir "$RUNNER_TEMP/readonly-parser"
+          cd "$RUNNER_TEMP/readonly-parser"
+          cat > package.json <<'JSON'
+          {"private":true,"dependencies":{"acorn":"8.16.0","acorn-walk":"8.3.5"}}
+          JSON
+          cat > package-lock.json <<'JSON'
+          {"lockfileVersion":3,"packages":{
+            "":{"dependencies":{"acorn":"8.16.0","acorn-walk":"8.3.5"}},
+            "node_modules/acorn":{
+              "version":"8.16.0","resolved":"https://registry.npmjs.org/acorn/-/acorn-8.16.0.tgz",
+              "integrity":"sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw=="
+            },
+            "node_modules/acorn-walk":{
+              "version":"8.3.5","resolved":"https://registry.npmjs.org/acorn-walk/-/acorn-walk-8.3.5.tgz",
+              "integrity":"sha512-HEHNfbars9v4pgpW6SO1KSPkfoS0xVOM/9UzkJltjlsHZmJasxg8aXkuZa7SMf8vKGIBhpUsPluQSqhJFCqebw==",
+              "dependencies":{"acorn":"^8.11.0"}
+            }
+          }}
+          JSON
+          npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=silent
+          cat > anchors.cjs <<'JS'
+          const {createHash} = require('node:crypto');
+          const {parse} = require('acorn');
+          const {simple} = require('acorn-walk');
+          const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+          const deployment = '0490582f-b454-4133-ab39-4b3644ff3925';
+          const version = '227e329c-a1e2-40fb-b7c9-116a490ab3c2';
+          const core = 'production-main.mjs';
+          const inventoryHash = '0634f388aea960f2a992f84ab2fbdd8cd005e1127e1471c4251e7892345663fd';
+          const coreHash = '4155a8afc7dba4293faa3c40f9e35aba382add0f391374214a8288c09e62e4ed';
+          class Hold extends Error {}
+          function check(ok, code) { if (!ok) throw new Hold(code); }
+
+          // #2148 unique()와 같은 원문 경계. 문자열·주석 속 중복도 이 검사에는 포함된다.
+          const boundaries = {
+            update: 'async function handleMyProfileUpdate(',
+            guard: '  if (!nickname || nickname.length > 40) {',
+            upload: 'async function handleProfileMediaUpload(',
+            registration: '__name(handleProfileMediaUpload, "handleProfileMediaUpload");',
+            batch: 'async function handleProfileMediaBatchUpload248(',
+            get: 'async function handleProfileMediaGet(',
+          };
+          // #2148의 replaceOnce 입력. 8f800e685의 097 구간, e0503a4ec의 098 두 구간.
+          // 097이 삽입한 뒤 098이 다시 바꾸는 도우미는 활성 원본에 존재하지 않는다.
+          const spans = [
+            ['span097', '\n' + boundaries.update, 765, 'df81ce2cc9383d5544de4f9c2ae24b10d909a9fb955faaebc50ba779187b187e'],
+            ['span098Upload', '\n' + boundaries.upload, 3770, '68d96f846635fc0567dc098e1981b4584d3c14f9c691d5d0463568ab0b2183f4'],
+            ['span098Batch', boundaries.batch, 4553, 'daf2f4611a6af89371aa906ac8435702180396e5cf3df3962c65b54a40806f23'],
+          ];
+          const functions = {
+            update: /^handleMyProfileUpdate\d*$/,
+            upload: /^handleProfileMediaUpload\d*$/,
+            batch: /^handleProfileMediaBatchUpload\d*$/,
+            get: /^handleProfileMediaGet\d*$/,
+          };
+          // 8f800e685의 함수 선언 전체와 위치·원문 표기를 제외한 Acorn 트리가 같은 후보.
+          // 바이트 차이가 난 경우의 진단용으로만 쓰며 트리·리터럴·계산한 지문은 출력하지 않는다.
+          const canonical = {
+            update: '9c003c5e9d5a1439f5bb555760fdcf5e0c9e56fcf03dbbd5113fdc76cf04810c',
+            upload: '7941557e3d2d796e1aa1b94a33050a8dde42e90d06b4a9d7944de34213a08b25',
+            batch: 'c0d7ebecf9d0659c66195fb29f8ee2cf9bf8995118ed4ab65d5188cc78dabb4a',
+          };
+          function treeHash(node) {
+            return sha(JSON.stringify(node, (key, value) =>
+              ['start', 'end', 'raw'].includes(key) ? undefined : typeof value === 'bigint' ? String(value) : value));
+          }
+          const pivots = ['delegatedAuth252', 'media252', 'nickname', 'baseline251', 'writeMediaWarm251',
+            'writeMediaRecovery251', 'baselineBatch251', 'writeProfile248', 'writeProfileRecovery251'];
+
+          function inspect(source) {
+            const hits = new Map();
+            function add(label, offset) {
+              if (!hits.has(label)) hits.set(label, {count: 0, positions: []});
+              const row = hits.get(label);
+              if (offset !== undefined && ++row.count <= 8) row.positions.push(offset);
+            }
+            function find(label, needle, accept = () => true) {
+              add(label);
+              for (let i = source.indexOf(needle); i !== -1; i = source.indexOf(needle, i + 1)) {
+                if (accept(i)) add(label, i);
+              }
+            }
+            for (const [label, needle] of Object.entries(boundaries)) find(label, needle);
+            for (const [label, start, length, digest] of spans) {
+              find(label, start, i => sha(source.slice(i, i + length)) === digest);
+            }
+
+            // 어휘 값은 내보내지 않는다. 식별자 I, 리터럴 L, 키워드 K, 기타 연산자 O.
+            // 위치 직전 4개 + 해당 위치부터 8개. 괄호·구분자만 보존하며 빈 자리는 _로 채운다.
+            const starts = [], shapes = [];
+            const punctuation = new Set('(){}[],;:.');
+            const literals = new Set(['string', 'num', 'regexp', 'template', 'invalidTemplate', 'true', 'false', 'null']);
+            const tree = parse(source, {sourceType: 'module', ecmaVersion: 'latest', onToken({type, start}) {
+              const label = type.label;
+              if (label === 'eof') return;
+              starts.push(start);
+              shapes.push(punctuation.has(label) ? label : label === 'name' ? 'I' :
+                literals.has(label) ? 'L' : type.keyword ? 'K' : 'O');
+            }});
+            for (const key of Object.keys(functions)) {
+              add(key + 'Decl');
+              add(key + 'End');
+              if (canonical[key]) add(key + 'CanonicalTree');
+            }
+            for (const key of pivots) add(key);
+            add('nicknameCheck');
+            add('uploadNameCall');
+            simple(tree, {
+              FunctionDeclaration(node) {
+                for (const [key, pattern] of Object.entries(functions)) {
+                  if (!pattern.test(node.id?.name)) continue;
+                  add(key + 'Decl', node.start);
+                  add(key + 'End', node.end);
+                  if (canonical[key] && treeHash(node) === canonical[key]) add(key + 'CanonicalTree', node.start);
+                  for (const stmt of node.body.body) {
+                    if (stmt.type === 'VariableDeclaration') {
+                      for (const decl of stmt.declarations) {
+                        const pivot = pivots.find(name => name === decl.id.name);
+                        if (pivot) add(pivot, stmt.start);
+                      }
+                    }
+                    if (key === 'update' && stmt.type === 'IfStatement') {
+                      let checksNickname = false;
+                      simple(stmt.test, {Identifier(id) {
+                        if (id.name === 'nickname') checksNickname = true;
+                      }});
+                      if (checksNickname) add('nicknameCheck', stmt.start);
+                    }
+                  }
+                }
+              },
+              CallExpression(node) {
+                if (/^__name\d*$/.test(node.callee.name) && functions.upload.test(node.arguments[0]?.name)) {
+                  add('uploadNameCall', node.start);
+                }
+              },
+            });
+            function point(i) {
+              let lo = 0, hi = starts.length;
+              while (lo < hi) {
+                const mid = (lo + hi) >>> 1;
+                if (starts[mid] < i) lo = mid + 1;
+                else hi = mid;
+              }
+              const shape = Array.from({length: 12}, (_, j) => shapes[lo - 4 + j] ?? '_').join('');
+              return {offset: Buffer.byteLength(source.slice(0, i)), shape};
+            }
+            return Object.fromEntries(Array.from(hits, ([key, row]) =>
+              [key, {count: row.count, first8: row.positions.map(point)}]));
+          }
+
+          function verifyActive(result) {
+            const d = result?.deployments?.[0];
+            check(d?.id === deployment && Array.isArray(d.versions) && d.versions.length === 1 &&
+              d.versions[0]?.version_id === version && d.versions[0].percentage === 100, 'ACTIVE_DRIFT');
+          }
+
+          function summarize(bundle) {
+            check(bundle?.id === version && bundle.main_module === 'entry.mjs' &&
+              Array.isArray(bundle.modules) && bundle.modules.length === 15, 'BUNDLE_DRIFT');
+            let bytes;
+            const inventory = bundle.modules.map(m => {
+              const encoded = m?.content_base64;
+              check(typeof m?.name === 'string' && m.content_type === 'application/javascript+module' &&
+                typeof encoded === 'string' && encoded.length > 0 && encoded.length <= 28 * 1024 * 1024, 'BAD_MODULE');
+              const raw = Buffer.from(encoded, 'base64');
+              check(raw.length <= 20 * 1024 * 1024 && raw.toString('base64') === encoded, 'BAD_ENCODING');
+              if (m.name === core) bytes = raw;
+              return {name: m.name, sha256: sha(raw)};
+            }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+            check(sha(JSON.stringify(inventory)) === inventoryHash && bytes && sha(bytes) === coreHash, 'INVENTORY_DRIFT');
+            const source = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+            check(bytes.equals(Buffer.from(source)) && source.includes('const serverCuratedLike466 = (() => {'), 'CORE_DRIFT');
+            return {name: core, bytes: bytes.length, sha256: coreHash, anchors: inspect(source)};
+          }
+
+          function selfCheck() {
+            const prefix = '// 한글\n';
+            const sample = prefix + boundaries.update + 'request) { const nickname = "secret_value";\n' +
+              boundaries.guard + 'return private_key_123;} }\n' +
+              '/* ' + boundaries.update + ' */\n' +
+              'async function handleProfileMediaUpload2 () { const baseline251 = null; }\n' +
+              '__name22(handleProfileMediaUpload2, "fake_token");';
+            const result = inspect(sample);
+            check(result.update.count === 2 && result.updateDecl.count === 1 &&
+              result.update.first8[0].offset === Buffer.byteLength(prefix) && result.guard.count === 1 &&
+              result.nicknameCheck.count === 1 && result.updateCanonicalTree.count === 0 &&
+              result.span097.count === 0 && result.upload.count === 0 && result.uploadDecl.count === 1 &&
+              result.baseline251.count === 1 && result.uploadNameCall.count === 1, 'ANCHOR_TEST');
+            check(!/secret_value|private_key|fake_token/.test(JSON.stringify(result)) &&
+              Object.values(result).every(row => row.first8.every(p => p.shape.length === 12)), 'FILTER_TEST');
+            const active = {id: deployment, versions: [{version_id: version, percentage: 100}]};
+            verifyActive({deployments: [active]});
+            active.versions[0].percentage = 99;
+            require('node:assert/strict').throws(() => verifyActive({deployments: [active]}), Hold);
+          }
+
+          async function read() {
+            const env = process.env;
+            check(env.APPROVAL === 'READ_EXPLORE_PROFILE_ANCHORS_097_098_ONCE' &&
+              env.GITHUB_REF === 'refs/heads/main' && env.REVIEWED_MAIN_SHA === env.GITHUB_SHA &&
+              env.GITHUB_RUN_NUMBER === '1' && env.GITHUB_RUN_ATTEMPT === '1', 'APPROVAL');
+            check(env.CF_TOKEN, 'AUTH_UNAVAILABLE');
+            const base = 'https://api.cloudflare.com/client/v4/accounts/e1a30fc9ef497fda1d34f4ab3dc1da45/workers/';
+            async function get(path) {
+              const response = await fetch(base + path, {
+                method: 'GET', redirect: 'error', signal: AbortSignal.timeout(30000),
+                headers: {Authorization: 'Bearer ' + env.CF_TOKEN, Accept: 'application/json'},
+              });
+              check(response.ok, 'HTTP_ERROR');
+              const json = await response.json();
+              check(json?.success === true, 'API_ERROR');
+              return json.result;
+            }
+            verifyActive(await get('scripts/soridraw-explore-api/deployments?per_page=1'));
+            const bundle = await get('workers/soridraw-explore-api/versions/' + version + '?include=modules');
+            console.log(JSON.stringify(summarize(bundle)));
+          }
+
+          if (process.argv[2] === '--self-check') {
+            try { selfCheck(); } catch { process.exit(1); }
+          } else if (process.argv[2] === '--read') {
+            read().catch(error => {
+              console.error('PROFILE_READONLY_HOLD', error instanceof Hold ? error.message : 'UNEXPECTED');
+              process.exit(1);
+            });
+          } else process.exit(1);
+          JS
+          node anchors.cjs --self-check || { echo 'PROFILE_READONLY_HOLD SELF_CHECK' >&2; exit 1; }
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: 고정된 활성 코어의 앵커 구조만 GET으로 확인
+        if: success() && steps.preflight.outputs.verified == 'true'
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/readonly-parser"
+          node anchors.cjs --read

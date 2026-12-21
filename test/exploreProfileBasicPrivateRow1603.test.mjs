@@ -35,7 +35,7 @@ if (JSDOM) {
     loader: { '.css': 'empty' },
     plugins: [
       stub('exploreSocialService$', `export const uploadExploreProfileMedia=async()=>{globalThis.__calls1603.upload++;return 'https://m/avatar.webp'};
-        export const uploadExploreProfileMediaDetailed=async()=>{globalThis.__calls1603.upload++;return {url:'https://m/avatar.webp',privateSafe:!!globalThis.__contract1603,isPublic:globalThis.__contract1603?globalThis.__isPublic1603:null}};
+        export const uploadExploreProfileMediaDetailed=async()=>{globalThis.__calls1603.upload++;return {url:'https://m/avatar.webp',privateSafe:!!globalThis.__contract1603,isPublic:globalThis.__contract1603?globalThis.__isPublic1603:null,contractMissing:!!globalThis.__missing1603}};
         export const isProfileMediaPrivateSafeContractSeen=()=>!!globalThis.__contractSeen1603;
         export const updateExplorePublicNickname=async(u,n)=>{globalThis.__calls1603.nickname++;return n};
         export const saveExplorePublicProfileUnified=async()=>{throw new Error('full')};export const updateExplorePublicProfile=async()=>{throw new Error('full')};export const uploadExploreProfileMediaBatch=async()=>{throw new Error('full')};`),
@@ -55,10 +55,10 @@ const React = (await import('react')).default;
 const { createRoot } = await import('react-dom/client');
 const { act } = await import('react');
 
-async function run({ hasPublicProfile, nicknameEdit, contractSeen = false, serverContract = false, isPublic = null }) {
+async function run({ hasPublicProfile, nicknameEdit, contractSeen = false, serverContract = false, isPublic = null, missing = false }) {
   Object.assign(calls, { upload: 0, nickname: 0, authority: 0 });
-  globalThis.__contractSeen1603 = contractSeen; globalThis.__contract1603 = serverContract; globalThis.__isPublic1603 = isPublic;
-  const events = { saved: 0, closed: 0, savedNickname: null, meta: null };
+  globalThis.__contractSeen1603 = contractSeen; globalThis.__contract1603 = serverContract; globalThis.__isPublic1603 = isPublic; globalThis.__missing1603 = missing;
+  const events = { saved: 0, closed: 0, savedNickname: null, meta: null, errorText: '' };
   const host = document.getElementById('root');
   const root = createRoot(host);
   const user = { uid: 'u1', displayName: '기존', email: 'a@b.c' };
@@ -79,6 +79,7 @@ async function run({ hasPublicProfile, nicknameEdit, contractSeen = false, serve
     await act(async () => { setter.call(input, '새닉네임'); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
   }
   await act(async () => { host.querySelector('.is-save').click(); });
+  events.errorText = host.querySelector('[role=alert]')?.textContent || '';
   const pickerDisabled = picker.disabled;
   await act(async () => { root.unmount(); });
   return { ...events, ...calls, pickerDisabled };
@@ -132,10 +133,59 @@ test('계약 미감지(구서버 호환): 미생성/비공개 계정 제한 유�
   assert.equal(r.upload, 0);
 });
 
-test('서비스: 응답 data.profileMediaContract==="private-safe-098"일 때만 계약 감지, isPublic은 boolean만 채택', () => {
+test('빌드 플래그로 해제했는데 PUT 응답에 계약이 없으면(구서버) 성공 처리하지 않고 경고, onSaved 미호출', { skip }, async () => {
+  const r = await run({ hasPublicProfile: false, contractSeen: true, serverContract: false, missing: true });
+  assert.equal(r.upload, 1);
+  assert.equal(r.saved, 0);
+  assert.equal(r.closed, 0);
+  assert.match(r.errorText, /공개 상태로 바뀌었을 수 있습니다/);
+});
+
+// 감지 로직 실행 테스트(실제 모듈을 번들해 호출)
+const trackerBundle = await build({ entryPoints: ['src/services/profileMediaContract.ts'], bundle: true, write: false, format: 'esm', platform: 'node' });
+const { createProfileMediaContractTracker } = await import(`data:text/javascript;base64,${Buffer.from(trackerBundle.outputFiles[0].text).toString('base64')}`);
+const OK = { profileMediaContract: 'private-safe-098', isPublic: false };
+
+test('감지: 계약 O → 허용·isPublic 반영 / X(구서버) → 제한 유지', () => {
+  const t = createProfileMediaContractTracker(false);
+  assert.equal(t.isPrivateSafe(), false);
+  let r = t.note({ url: 'u', updatedAt: 1 });
+  assert.deepEqual(r, { privateSafe: false, isPublic: null, contractMissing: false });
+  assert.equal(t.isPrivateSafe(), false);
+  r = t.note(OK);
+  assert.deepEqual(r, { privateSafe: true, isPublic: false, contractMissing: false });
+  assert.equal(t.isPrivateSafe(), true);
+});
+
+test('감지: isPublic이 boolean이 아니거나 계약 값이 다르면 무시', () => {
+  const t = createProfileMediaContractTracker(false);
+  for (const bad of [{ profileMediaContract: 'private-safe-098', isPublic: 'false' }, { profileMediaContract: 'private-safe-098', isPublic: 0 }, { profileMediaContract: 'private-safe-098' }]) {
+    assert.equal(t.note(bad).isPublic, null);
+  }
+  const t2 = createProfileMediaContractTracker(false);
+  for (const bad of [null, undefined, 'x', 5, {}, { profileMediaContract: 'private-safe-097', isPublic: true }, { profileMediaContract: true }]) {
+    assert.equal(t2.note(bad).privateSafe, false);
+  }
+  assert.equal(t2.isPrivateSafe(), false);
+});
+
+test('감지: 빌드 플래그 ON이면 해제, 응답에 계약 없으면 경고 신호+세션 재제한, 이후 계약 응답이면 복구', () => {
+  const t = createProfileMediaContractTracker(true);
+  assert.equal(t.isPrivateSafe(), true);
+  const r = t.note({ url: 'u' });
+  assert.equal(r.contractMissing, true);
+  assert.equal(t.isPrivateSafe(), false);
+  assert.equal(t.note(OK).contractMissing, false);
+  assert.equal(t.isPrivateSafe(), true);
+  const t2 = createProfileMediaContractTracker(true);
+  t2.note(OK);
+  assert.equal(t2.note({ url: 'u' }).contractMissing, false); // 이미 신서버 확인
+  assert.equal(t2.isPrivateSafe(), true);
+});
+
+test('플래그 기본 OFF: 서비스는 VITE_PROFILE_MEDIA_PRIVATE_SAFE_098==="1"일 때만 ON', () => {
   const svc = readFileSync('src/services/exploreSocialService.ts', 'utf8');
-  assert.match(svc, /PROFILE_MEDIA_PRIVATE_SAFE_CONTRACT = 'private-safe-098'/);
-  assert.ok(svc.includes("privateSafe && typeof data?.isPublic === 'boolean'"));
+  assert.ok(svc.includes("String(import.meta.env.VITE_PROFILE_MEDIA_PRIVATE_SAFE_098 || '') === '1'"));
 });
 
 test('서버 특성 기록: 아바타 PUT 복구 경로는 is_public=1로 전환(서버 변경은 별도 PR)', () => {

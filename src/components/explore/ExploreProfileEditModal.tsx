@@ -217,6 +217,11 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
             done.avatarUrl = uploaded.url || profile.avatarUrl;
             done.avatarIsPublic = uploaded.isPublic;
             done.avatarBlob = avatarBlob;
+            if (uploaded.contractMissing && !hasPublicProfile) {
+              // 빌드 플래그로 해제했지만 서버 응답에 계약이 없다 = 구서버. 성공으로 처리하지 않고 경고·롤백 안내(이 세션은 다시 제한).
+              setError('서버가 아직 비공개 보존 기능을 지원하지 않아 마이뮤즈 프로필이 공개 상태로 바뀌었을 수 있습니다. 마이뮤즈에서 공개 상태를 확인하고 필요하면 되돌려주세요. 관리자에게도 알려주세요.');
+              return;
+            }
             // 비공개 프로필의 아바타 URL은 공개 조회가 404라 헤더 아바타로 쓰면 깨진다 → 공개(또는 구서버 공개 계정)일 때만 동기화.
             if (uploaded.isPublic !== false) {
               try {

@@ -1,4 +1,5 @@
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
+import { createProfileMediaContractTracker, type ProfileMediaContractInfo } from './profileMediaContract';
 import type { User } from 'firebase/auth';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
 import { recordCloudflareLocalCacheHit, recordCloudflareResponse } from '../lib/cloudflareDiagnostics';
@@ -1099,18 +1100,12 @@ export const getExploreProfileCropRect = (
   };
 };
 
-// #1603 서버 PR #2146 계약: 사진 PUT 응답 data.profileMediaContract === 'private-safe-098'이면 신서버(사진 저장이 공개 전환하지 않음).
-// 사전 감지용 엔드포인트가 없으므로 사진 PUT 응답으로만 판별해 이 세션 메모리에 기억한다(구서버 응답에는 필드가 없음 → 기존 제한 유지).
-export const PROFILE_MEDIA_PRIVATE_SAFE_CONTRACT = 'private-safe-098';
-let profileMediaPrivateSafeSeen1603 = false;
-export const isProfileMediaPrivateSafeContractSeen = (): boolean => profileMediaPrivateSafeSeen1603;
-const noteProfileMediaContract1603 = (data: any): { privateSafe: boolean; isPublic: boolean | null } => {
-  const privateSafe = data?.profileMediaContract === PROFILE_MEDIA_PRIVATE_SAFE_CONTRACT;
-  if (privateSafe) profileMediaPrivateSafeSeen1603 = true;
-  return { privateSafe, isPublic: privateSafe && typeof data?.isPublic === 'boolean' ? data.isPublic : null };
-};
+// #1603 서버 #2146 계약 감지(src/services/profileMediaContract.ts 참고).
+const profileMediaContract1603 = createProfileMediaContractTracker(String(import.meta.env.VITE_PROFILE_MEDIA_PRIVATE_SAFE_098 || '') === '1');
+export const isProfileMediaPrivateSafeContractSeen = (): boolean => profileMediaContract1603.isPrivateSafe();
+const noteProfileMediaContract1603 = (data: unknown) => profileMediaContract1603.note(data);
 
-export type ExploreProfileMediaUploadResult = { url: string; privateSafe: boolean; isPublic: boolean | null };
+export type ExploreProfileMediaUploadResult = { url: string } & ProfileMediaContractInfo;
 
 export const uploadExploreProfileMediaDetailed = async (
   user: User,

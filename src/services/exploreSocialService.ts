@@ -1,4 +1,5 @@
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
+import { createProfileMediaContractTracker, type ProfileMediaContractInfo } from './profileMediaContract';
 import type { User } from 'firebase/auth';
 import { auth, getFirebaseAppCheckToken } from '../firebase';
 import { recordCloudflareLocalCacheHit, recordCloudflareResponse } from '../lib/cloudflareDiagnostics';
@@ -1099,18 +1100,31 @@ export const getExploreProfileCropRect = (
   };
 };
 
-export const uploadExploreProfileMedia = async (
+// #1603 서버 #2146 계약 감지(src/services/profileMediaContract.ts 참고).
+const profileMediaContract1603 = createProfileMediaContractTracker(String(import.meta.env.VITE_PROFILE_MEDIA_PRIVATE_SAFE_098 || '') === '1');
+export const isProfileMediaPrivateSafeContractSeen = (): boolean => profileMediaContract1603.isPrivateSafe();
+const noteProfileMediaContract1603 = (data: unknown) => profileMediaContract1603.note(data);
+
+export type ExploreProfileMediaUploadResult = { url: string } & ProfileMediaContractInfo;
+
+export const uploadExploreProfileMediaDetailed = async (
   user: User,
   kind: ExploreProfileMediaKind,
   blob: Blob,
-): Promise<string> => {
+): Promise<ExploreProfileMediaUploadResult> => {
   const payload = await requestAuthed(user, `/v1/me/profile-media/${kind}`, {
     method: 'PUT',
     headers: { 'Content-Type': blob.type || 'image/webp' },
     body: blob,
   });
-  return String(payload?.data?.url || '').trim();
+  return { url: String(payload?.data?.url || '').trim(), ...noteProfileMediaContract1603(payload?.data) };
 };
+
+export const uploadExploreProfileMedia = async (
+  user: User,
+  kind: ExploreProfileMediaKind,
+  blob: Blob,
+): Promise<string> => (await uploadExploreProfileMediaDetailed(user, kind, blob)).url;
 
 export const uploadExploreProfileMediaBatch = async (
   user: User,
@@ -1123,6 +1137,7 @@ export const uploadExploreProfileMediaBatch = async (
     method: 'PUT',
     body: form,
   });
+  noteProfileMediaContract1603(payload?.data);
   return {
     avatarUrl: String(payload?.data?.avatarUrl || '').trim(),
     backgroundUrl: String(payload?.data?.backgroundUrl || '').trim(),

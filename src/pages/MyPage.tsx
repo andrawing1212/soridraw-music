@@ -618,7 +618,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  // 팝업 저장 후(실제로 바뀐 것이 있을 때만 호출됨): saved.nickname이 비어 있으면 닉네임 변경 없음(사진만).
  // 닉네임이 바뀐 경우에만 기존 users 문서(마이페이지·헤더 원본)와 Auth displayName을 갱신한다. 실패 시 throw → 팝업이 열린 채 재시도.
- const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile) => {
+ const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null }) => {
  const uid = user?.uid;
  if (!user || !uid || auth.currentUser?.uid !== uid) throw new Error('계정이 바뀌어 저장을 중단했습니다.');
  const nextNickname = String(saved.nickname || '').trim();
@@ -635,7 +635,8 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  }
  await updateProfile(user, { displayName: nextNickname }).catch(() => {});
  }
- setNicknameMessage('프로필이 저장되었습니다.');
+ // 사진이 비공개 프로필에 저장된 경우(신서버 isPublic=false) 공개로 표시하지 않고 안내한다.
+ setNicknameMessage(meta?.avatarIsPublic === false ? '프로필이 저장되었습니다. 마이뮤즈 프로필은 아직 비공개라 사진은 공개 후 표시됩니다.' : '프로필이 저장되었습니다.');
  }, [displayNickname, user]);
 
  const handleSavePersonalCliche = useCallback(async () => {

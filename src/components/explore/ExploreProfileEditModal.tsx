@@ -6,13 +6,16 @@ import {
   saveExplorePublicProfileUnified,
   updateExplorePublicProfile,
   updateExplorePublicNickname,
+  isProfileMediaPrivateSafeContractSeen,
   uploadExploreProfileMedia,
   uploadExploreProfileMediaBatch,
+  uploadExploreProfileMediaDetailed,
   type ExploreProfileDraft,
   type ExploreProfileMediaKind,
   type ExplorePublicProfile,
 } from '../../services/exploreSocialService';
 import { suggestExploreProfileGenres } from '../../services/exploreProfileGenreSuggestionService';
+import { planBasicProfileSave } from '../../services/exploreProfileBasicSave';
 import { syncSoridrawProfileAvatarAuthority } from '../../services/profileAvatarAuthority';
 import ExploreImageCropModal from './ExploreImageCropModal';
 // 마이페이지에서도 단독 사용되므로 모달/크롭 스타일을 직접 불러온다(ExplorePage 번들과는 같은 파일이라 중복되지 않음).
@@ -23,7 +26,7 @@ type Props = {
   user: User;
   profile: ExplorePublicProfile;
   onClose: () => void;
-  onSaved: (profile: ExplorePublicProfile) => void | Promise<void>;
+  onSaved: (profile: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null }) => void | Promise<void>;
   /** basic: 마이페이지 프로필 카드용(사진+닉네임만). 숨긴 필드는 기존 값을 그대로 보낸다. */
   variant?: 'full' | 'basic';
   /** basic 전용: 공개 프로필이 아직 없으면 false(사진·공개 닉네임 쓰기 없음). */
@@ -66,7 +69,9 @@ const suggestedHandle = (user: User, profile: ExplorePublicProfile) => {
 export default function ExploreProfileEditModal({ user, profile, onClose, onSaved, variant = 'full', hasPublicProfile = true, publicNickname = '' }: Props) {
   const basic = variant === 'basic';
   const initialNicknameRef = useRef(suggestedNickname(user, profile).trim().replace(/\s+/g, ' '));
-  const basicDoneRef = useRef<{ publicNickname: string; avatarBlob: Blob | null; avatarUrl: string }>({ publicNickname: '', avatarBlob: null, avatarUrl: '' });
+  const basicDoneRef = useRef<{ publicNickname: string; avatarBlob: Blob | null; avatarUrl: string; avatarIsPublic: boolean | null }>({ publicNickname: '', avatarBlob: null, avatarUrl: '', avatarIsPublic: null });
+  // 구서버 호환: 신서버 계약이 확인되기 전에는 공개 프로필이 없는 계정의 사진 저장을 막는다(렌더 시점 평가).
+  const photoAllowed = !basic || hasPublicProfile || isProfileMediaPrivateSafeContractSeen();
   const [nicknameTouched, setNicknameTouched] = useState(false);
   // 계정 닉네임과 마이뮤즈 공개 닉네임이 다르면 안내하고, 사용자가 닉네임을 직접 만졌을 때만 공개 쪽도 맞춘다.
   const publicNicknameMismatch = basic && hasPublicProfile && Boolean(publicNickname)
@@ -189,7 +194,8 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       // 재동기화(이름은 그대로, 공개 닉네임만 맞추기)는 20자 이내일 때만 호출한다. 기존 긴 닉네임은 서버 20자 규칙(400)에 걸리므로 건너뛴다.
       const nicknameChanged = nickname !== openedNickname
         || (nicknameTouched && publicNicknameMismatch && nickname.length <= PROFILE_NICKNAME_MAX_LENGTH);
-      const avatarChanged = Boolean(avatarBlob) && hasPublicProfile;
+      const plan = planBasicProfileSave({ hasPublicProfile, privateSafeContract: isProfileMediaPrivateSafeContractSeen(), nicknameChanged, hasAvatarBlob: Boolean(avatarBlob) });
+      const avatarChanged = plan.avatarChanged;
       if (!nicknameChanged && !avatarChanged) {
         onClose(); // 변경 없음: 요청·성공 문구 없이 닫는다.
         return;
@@ -200,24 +206,34 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       try {
         let step = '';
         try {
-          if (nicknameChanged && hasPublicProfile && done.publicNickname !== nickname) {
+          if (plan.publicNicknameWrite && done.publicNickname !== nickname) {
             step = '마이뮤즈 닉네임';
             await updateExplorePublicNickname(user, nickname);
             done.publicNickname = nickname;
           }
-          if (avatarChanged && avatarBlob && done.avatarBlob !== avatarBlob) {
+          if (plan.avatarUpload && avatarBlob && done.avatarBlob !== avatarBlob) {
             step = '프로필 사진';
-            done.avatarUrl = (await uploadExploreProfileMedia(user, 'avatar', avatarBlob)) || profile.avatarUrl;
+            const uploaded = await uploadExploreProfileMediaDetailed(user, 'avatar', avatarBlob);
+            done.avatarUrl = uploaded.url || profile.avatarUrl;
+            done.avatarIsPublic = uploaded.isPublic;
             done.avatarBlob = avatarBlob;
-            try {
-              await syncSoridrawProfileAvatarAuthority(user, done.avatarUrl);
-            } catch (avatarSyncError) {
-              console.warn('SORIDRAW profile avatar authority sync failed; avatar upload remains valid.', avatarSyncError);
+            if (uploaded.contractMissing && !hasPublicProfile) {
+              // 빌드 플래그로 해제했지만 서버 응답에 계약이 없다 = 구서버. 성공으로 처리하지 않고 경고·롤백 안내(이 세션은 다시 제한).
+              setError('서버가 아직 비공개 보존 기능을 지원하지 않아 마이뮤즈 프로필이 공개 상태로 바뀌었을 수 있습니다. 마이뮤즈에서 공개 상태를 확인하고 필요하면 되돌려주세요. 관리자에게도 알려주세요.');
+              return;
+            }
+            // 비공개 프로필의 아바타 URL은 공개 조회가 404라 헤더 아바타로 쓰면 깨진다 → 공개(또는 구서버 공개 계정)일 때만 동기화.
+            if (uploaded.isPublic !== false) {
+              try {
+                await syncSoridrawProfileAvatarAuthority(user, done.avatarUrl);
+              } catch (avatarSyncError) {
+                console.warn('SORIDRAW profile avatar authority sync failed; avatar upload remains valid.', avatarSyncError);
+              }
             }
           }
           step = '계정 닉네임';
           await onSaved({ ...profile, nickname: nicknameChanged ? nickname : '', // 빈 값 = 닉네임 변경 없음(호스트가 계정 닉네임을 건드리지 않음)
-           avatarUrl: done.avatarUrl || profile.avatarUrl });
+           avatarUrl: done.avatarUrl || profile.avatarUrl }, { avatarIsPublic: done.avatarIsPublic });
         } catch (reason) {
           const completed = [
             done.publicNickname ? '마이뮤즈 닉네임' : '',
@@ -342,7 +358,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           </>}
 
           <label className="soridraw-explore-profile-edit-label">프로필 사진</label>
-          <button type="button" className="soridraw-explore-profile-avatar-picker" onClick={() => avatarInputRef.current?.click()} disabled={saving || (basic && !hasPublicProfile)}>
+          <button type="button" className="soridraw-explore-profile-avatar-picker" onClick={() => avatarInputRef.current?.click()} disabled={saving || !photoAllowed}>
             {avatarPreview ? <img src={resolveExploreProfileMediaUrl(avatarPreview)} alt="" /> : <UserRound aria-hidden="true" />}
             <span className="soridraw-explore-profile-image-edit-badge"><Pencil aria-hidden="true" /></span>
           </button>
@@ -354,7 +370,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
 
           <label className="soridraw-explore-profile-edit-label" htmlFor="soridraw-profile-nickname">닉네임</label>
           <input id="soridraw-profile-nickname" className="soridraw-explore-profile-edit-input" value={draft.nickname} maxLength={PROFILE_NICKNAME_MAX_LENGTH} disabled={saving} onChange={(event) => { setNicknameTouched(true); setDraft((prev) => ({ ...prev, nickname: event.target.value })); }} />
-          {basic && !hasPublicProfile && <p className="soridraw-explore-profile-edit-help" data-testid="no-public-profile-note">마이뮤즈 공개 프로필이 아직 없어 사진은 마이뮤즈에서 프로필을 만든 뒤 바꿀 수 있습니다. 닉네임은 계정에만 저장됩니다.</p>}
+          {basic && !hasPublicProfile && !photoAllowed && <p className="soridraw-explore-profile-edit-help" data-testid="no-public-profile-note">마이뮤즈 공개 프로필이 아직 없어 사진은 마이뮤즈에서 프로필을 만든 뒤 바꿀 수 있습니다. 닉네임은 계정에만 저장됩니다.</p>}
           {publicNicknameMismatch && <p className="soridraw-explore-profile-edit-help" data-testid="nickname-mismatch-note">마이뮤즈에는 &quot;{publicNickname}&quot;(으)로 표시되고 있습니다. {initialNicknameRef.current.length > PROFILE_NICKNAME_MAX_LENGTH
             ? `현재 닉네임이 ${PROFILE_NICKNAME_MAX_LENGTH}자를 넘어 그대로는 마이뮤즈에 맞출 수 없습니다. ${PROFILE_NICKNAME_MAX_LENGTH}자 이내의 새 닉네임으로 바꾸면 마이뮤즈에도 반영됩니다.`
             : '닉네임을 직접 수정해 저장하면 마이뮤즈에도 같은 이름으로 반영됩니다.'}</p>}

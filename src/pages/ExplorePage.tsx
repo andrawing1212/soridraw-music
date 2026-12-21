@@ -2082,8 +2082,24 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const ownCountRequest662Ref=useRef<{uid:string;at:number}|null>(null);
   const latestActorSignal662Ref=useRef<{uid:string;at:number;count:number}|null>(null);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
-  // #1603: '프로필 행 없는 본인 기본 프로필'만 실루엣 아바타를 쓴다(기존 계정의 사진 없음 렌더는 불변).
+  // #1603: 사진 없는 '본인' 프로필(행 없는 기본 프로필 + 행은 있으나 아바타 없는 기존 계정)만 실루엣을 쓴다. 타인 프로필의 이니셜 렌더는 불변.
   const [defaultOwnProfileUid1603, setDefaultOwnProfileUid1603] = useState('');
+  // #1603: 기본 프로필(행 없음)에 이미 로드된 본인 트랙의 ownerHandle이 있으면 재사용한다(추가 읽기·쓰기 없음).
+  const loadedOwnHandle1603 = useMemo(() => {
+    const uid = String(user?.uid || '');
+    if (!uid) return '';
+    for (const list of [tracks, popularTracks, profileTracks]) {
+      const hit = list.find((track) => track.ownerUid === uid && track.ownerHandle);
+      if (hit) return hit.ownerHandle.replace(/^@+/, '');
+    }
+    return '';
+  }, [user?.uid, tracks, popularTracks, profileTracks]);
+  useEffect(() => {
+    if (!loadedOwnHandle1603 || defaultOwnProfileUid1603 !== user?.uid) return;
+    setProfile((previous) => previous && previous.uid === user?.uid && !previous.handle
+      ? { ...previous, handle: loadedOwnHandle1603 }
+      : previous);
+  }, [loadedOwnHandle1603, defaultOwnProfileUid1603, user?.uid]);
 
   useEffect(() => {
     const activeUid = String(profile?.uid || '').trim();
@@ -3442,7 +3458,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         void ownCountsTask.then(() => {
           if (cancelled || !verifiedOwnCounts) return;
           const counts = verifiedOwnCounts;
-          setProfile((previous) => previous?.uid === user.uid && !previous.avatarUrl && !previous.handle
+          setProfile((previous) => previous?.uid === user.uid && !previous.avatarUrl
             ? { ...previous, followerCount: counts.followerCount, followingCount: counts.followingCount }
             : previous);
         });
@@ -6554,7 +6570,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
               <div className="soridraw-explore-profile-content">
                 <div className="soridraw-explore-profile-avatar-column-244">
                   <div className="soridraw-explore-profile-avatar" aria-hidden="true">
-                    {profile.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(profile.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : defaultOwnProfileUid1603 === profile.uid && user?.uid === profile.uid ? <UserRound className="soridraw-explore-profile-avatar-silhouette-1603" /> : profile.nickname.charAt(0).toUpperCase()}
+                    {profile.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(profile.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : user?.uid === profile.uid ? <UserRound className="soridraw-explore-profile-avatar-silhouette-1603" /> : profile.nickname.charAt(0).toUpperCase()}
                   </div>
                   {profile.bio && <p className="soridraw-explore-profile-bio">{profile.bio}</p>}
                 </div>

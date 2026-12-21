@@ -13,6 +13,7 @@ import {
   type ExplorePublicProfile,
 } from '../../services/exploreSocialService';
 import { suggestExploreProfileGenres } from '../../services/exploreProfileGenreSuggestionService';
+import { planBasicProfileSave } from '../../services/exploreProfileBasicSave';
 import { syncSoridrawProfileAvatarAuthority } from '../../services/profileAvatarAuthority';
 import ExploreImageCropModal from './ExploreImageCropModal';
 // 마이페이지에서도 단독 사용되므로 모달/크롭 스타일을 직접 불러온다(ExplorePage 번들과는 같은 파일이라 중복되지 않음).
@@ -189,7 +190,8 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       // 재동기화(이름은 그대로, 공개 닉네임만 맞추기)는 20자 이내일 때만 호출한다. 기존 긴 닉네임은 서버 20자 규칙(400)에 걸리므로 건너뛴다.
       const nicknameChanged = nickname !== openedNickname
         || (nicknameTouched && publicNicknameMismatch && nickname.length <= PROFILE_NICKNAME_MAX_LENGTH);
-      const avatarChanged = Boolean(avatarBlob) && hasPublicProfile;
+      const plan = planBasicProfileSave({ hasPublicProfile, nicknameChanged, hasAvatarBlob: Boolean(avatarBlob) });
+      const avatarChanged = plan.avatarChanged;
       if (!nicknameChanged && !avatarChanged) {
         onClose(); // 변경 없음: 요청·성공 문구 없이 닫는다.
         return;
@@ -200,12 +202,12 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       try {
         let step = '';
         try {
-          if (nicknameChanged && hasPublicProfile && done.publicNickname !== nickname) {
+          if (plan.publicNicknameWrite && done.publicNickname !== nickname) {
             step = '마이뮤즈 닉네임';
             await updateExplorePublicNickname(user, nickname);
             done.publicNickname = nickname;
           }
-          if (avatarChanged && avatarBlob && done.avatarBlob !== avatarBlob) {
+          if (plan.avatarUpload && avatarBlob && done.avatarBlob !== avatarBlob) {
             step = '프로필 사진';
             done.avatarUrl = (await uploadExploreProfileMedia(user, 'avatar', avatarBlob)) || profile.avatarUrl;
             done.avatarBlob = avatarBlob;

@@ -16,6 +16,7 @@ if (!/^\d{3}$/.test(appVersion)) {
 export default defineConfig({
   define: {
     __SORIDRAW_APP_VERSION__: JSON.stringify(appVersion),
+    'import.meta.env.VITE_PROFILE_MEDIA_PRIVATE_SAFE_098': JSON.stringify('1'),
   },
   plugins: [react(), tailwindcss()],
   resolve: {

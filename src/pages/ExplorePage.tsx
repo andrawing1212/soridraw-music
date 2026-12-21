@@ -2082,6 +2082,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const ownCountRequest662Ref=useRef<{uid:string;at:number}|null>(null);
   const latestActorSignal662Ref=useRef<{uid:string;at:number;count:number}|null>(null);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
+  // #1603: '프로필 행 없는 본인 기본 프로필'만 실루엣 아바타를 쓴다(기존 계정의 사진 없음 렌더는 불변).
+  const [defaultOwnProfileUid1603, setDefaultOwnProfileUid1603] = useState('');
 
   useEffect(() => {
     const activeUid = String(profile?.uid || '').trim();
@@ -3395,6 +3397,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         followingCount:cachedProfile684.followingCount,
       }:null);
     setProfileError('');
+    setDefaultOwnProfileUid1603('');
     setSocialNotice('');
 
     // The owner summary is verified only once on each real own-profile entry.
@@ -3430,6 +3433,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     // #1603: 첫 공개 전 본인 마이뮤즈는 404 대신 계정 정보 기반 기본 프로필을 로컬 렌더한다.
     const applyDefaultOwnProfile1603 = (reason: unknown): boolean => {
       if (cancelled || !user || profileUid !== user.uid || !isExploreProfileNotFoundError(reason)) return false;
+      setDefaultOwnProfileUid1603(user.uid);
       setProfile(buildExploreDefaultOwnProfile(user, verifiedOwnCounts));
       setProfileTracks([]);
       setFollowState(null);
@@ -6550,7 +6554,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
               <div className="soridraw-explore-profile-content">
                 <div className="soridraw-explore-profile-avatar-column-244">
                   <div className="soridraw-explore-profile-avatar" aria-hidden="true">
-                    {profile.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(profile.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : user?.uid === profile.uid ? <UserRound className="soridraw-explore-profile-avatar-silhouette-1603" /> : profile.nickname.charAt(0).toUpperCase()}
+                    {profile.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(profile.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : defaultOwnProfileUid1603 === profile.uid && user?.uid === profile.uid ? <UserRound className="soridraw-explore-profile-avatar-silhouette-1603" /> : profile.nickname.charAt(0).toUpperCase()}
                   </div>
                   {profile.bio && <p className="soridraw-explore-profile-bio">{profile.bio}</p>}
                 </div>
@@ -6629,6 +6633,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                     followerCount: profile.followerCount,
                     followingCount: profile.followingCount,
                   };
+                  setDefaultOwnProfileUid1603('');
                   setProfile(nextProfile379);
 
                   const ownerCardPatch = {

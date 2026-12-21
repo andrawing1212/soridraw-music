@@ -18329,3 +18329,26 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
     margin-top: 0 !important;
   }
 }
+
+/* APP470 (#1603) — 스크롤 콘텐츠 끝 여백만 +30px 확대(생성하기바 위치·폭·높이·반응형 불변).
+ * 기존 정상 여백(builder 136px / mobile-mode 111px, result 28px)에 30px를 더한 값으로 한 번만 지정한다.
+ * is-create-vertical(builder 0 / result 96px)은 더 높은 specificity 규칙이 유지하므로 영향 없음.
+ * Music Note/Library result는 자체 48px 내부 여백이 있어 제외한다. */
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"]
+  .soridraw-studio-split-workspace[data-scroll-isolated="true"]
+  > .soridraw-studio-builder-pane[data-pane-mode="mobile"] {
+    padding-bottom: 141px !important;
+  }
+
+  html[data-soridraw-theme="studio-black"]
+  .soridraw-studio-split-workspace[data-scroll-isolated="true"]
+  > .soridraw-studio-builder-pane:not([data-pane-mode="mobile"]) {
+    padding-bottom: 166px !important;
+  }
+
+  :root[data-soridraw-theme="studio-black"] .soridraw-studio-split-workspace[data-scroll-isolated="true"]
+  > .soridraw-studio-result-pane:not(:has(> .soridraw-studio-workspace-page)) {
+    padding-bottom: 58px !important;
+  }
+}

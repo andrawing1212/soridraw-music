@@ -2180,6 +2180,10 @@ html[data-soridraw-theme="studio-black"] body > .soridraw-studio-action-bar--tra
 
 html[data-soridraw-theme="studio-black"] body > .soridraw-studio-action-bar--tracking[data-soridraw-placement="floating"] {
   position: fixed !important;
+  /* APP470 (#1603) — 문서 끝에서 footer(z-index 150, 값 불변)가 viewport 고정 생성바(기존 140)를 덮어
+   * 바가 아래로 내려가는 것처럼 보이던 원인 제거. 바 위치(bottom/left/width)는 그대로 두고 쌓임 순서만
+   * footer 위로 올린다. 콘텐츠 end padding과 무관. */
+  z-index: 151 !important;
   inset: auto auto var(--soridraw-action-expanded-bottom) var(--soridraw-action-fixed-left, 0px) !important;
   top: auto !important;
   right: auto !important;

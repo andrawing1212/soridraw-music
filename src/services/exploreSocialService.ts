@@ -82,7 +82,7 @@ const requestPublic = async (path: string, cache: RequestCache = 'default') => {
   const payload = await readPayload(response);
   if (!response.ok) {
     const message = String(payload?.message || payload?.error?.message || payload?.error || '공개 프로필을 불러오지 못했습니다.').trim();
-    throw new Error(message || '공개 프로필을 불러오지 못했습니다.');
+    throw Object.assign(new Error(message || '공개 프로필을 불러오지 못했습니다.'), { status: response.status });
   }
   return payload;
 };
@@ -1032,6 +1032,17 @@ export const updateExplorePublicProfile = async (
       youtube: draft.youtubeUrl.trim(),
     },
   };
+};
+
+// 서버 부분수정 계약: { mode: 'nickname_only', nickname }. 다른 필드는 요청에 포함하지 않는다(서버가 기존 값 보존).
+export const updateExplorePublicNickname = async (user: User, nickname: string): Promise<string> => {
+  const requested = nickname.trim().replace(/\s+/g, ' ');
+  const payload = await requestAuthed(user, '/v1/me/profile', {
+    method: 'PATCH',
+    body: JSON.stringify({ mode: 'nickname_only', nickname: requested }),
+  });
+  const saved = payload?.data?.profile?.nickname ?? payload?.data?.nickname;
+  return String(saved || requested).trim();
 };
 
 export type ExploreProfileMediaKind = 'avatar' | 'background';

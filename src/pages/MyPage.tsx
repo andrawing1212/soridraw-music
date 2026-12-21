@@ -72,6 +72,9 @@ const GEMINI_MANUAL_MODEL_OPTIONS = [
 import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfileCache } from '../lib/userProfileCache';
 import { MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled, writeMenuHelpTipsEnabled } from '../lib/menuHelpPreference';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../services/profileAvatarAuthority';
+type ProfileEditTarget = { profile: ExplorePublicProfile; hasPublicProfile: boolean; publicNickname: string };
+import ExploreProfileEditModal from '../components/explore/ExploreProfileEditModal';
+import { getExplorePublicProfile, type ExplorePublicProfile } from '../services/exploreSocialService';
 
 type FeatureState = boolean | 'partial';
 type FeatureKey =
@@ -330,9 +333,9 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  const [profile, setProfile] = useState<AppUserInfo | null>(() => readUserProfileCache(auth.currentUser?.uid));
  const [isApiRegistered, setIsApiRegistered] = useState(() => getLocalApiStatus(auth.currentUser?.uid));
  const [remainingCredits, setRemainingCredits] = useState<number | null>(() => getRemainingCredits(auth.currentUser?.uid));
- const [nicknameDraft, setNicknameDraft] = useState('');
- const [isEditingNickname, setIsEditingNickname] = useState(false);
- const [isSavingNickname, setIsSavingNickname] = useState(false);
+ // 프로필 카드: 마이뮤즈 프로필 편집 UI 재사용(사진+닉네임). draft는 모달 안에만 존재한다.
+ const [profileEditTarget, setProfileEditTarget] = useState<ProfileEditTarget | null>(null);
+ const [isOpeningProfileEdit, setIsOpeningProfileEdit] = useState(false);
  const [nicknameMessage, setNicknameMessage] = useState<string | null>(null);
  const [personalClicheDraft, setPersonalClicheDraft] = useState<PersonalClicheDraft>(EMPTY_PERSONAL_CLICHE_DRAFT);
  const [isSavingPersonalCliche, setIsSavingPersonalCliche] = useState(false);
@@ -540,14 +543,11 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  }, [profile, user?.displayName, user?.email]);
 
  useEffect(() => {
- if (!user) {
- setNicknameDraft('');
- setIsEditingNickname(false);
+ // 계정이 바뀌면 열린 팝업(=draft)과 안내 문구를 폐기한다.
+ setProfileEditTarget(null);
+ setIsOpeningProfileEdit(false);
  setNicknameMessage(null);
- return;
- }
- setNicknameDraft(displayNickname === 'SORIDRAW User' ? '' : displayNickname);
- }, [user?.uid, displayNickname]);
+ }, [user?.uid]);
 
  useEffect(() => {
  personalClicheSyncRef.current = {
@@ -581,36 +581,62 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  }, [user?.uid, profile?.lyricClicheGuard]);
 
 
- const handleSaveNickname = useCallback(async () => {
- if (!user?.uid || isSavingNickname) return;
- const nextNickname = nicknameDraft.trim().replace(/\s+/g, ' ');
- if (!nextNickname) {
- setNicknameMessage('닉네임을 입력해주세요.');
- return;
- }
- if (nextNickname.length > 20) {
- setNicknameMessage('닉네임은 20자 이내로 입력해주세요.');
- return;
- }
-
- setIsSavingNickname(true);
+ // 클릭 시 1회만 공개 프로필을 읽어 팝업에 넘긴다(polling/subscription 없음).
+ const handleOpenProfileEdit = useCallback(async () => {
+ if (!user?.uid || isOpeningProfileEdit) return;
+ const uid = user.uid;
+ setIsOpeningProfileEdit(true);
  setNicknameMessage(null);
  try {
- await updateDoc(doc(db, 'users', user.uid), {
+ const accountNickname = displayNickname === 'SORIDRAW User' ? '' : displayNickname;
+ let target: ProfileEditTarget;
+ try {
+ const publicProfile = await getExplorePublicProfile(uid);
+ // 팝업 초기값은 마이페이지에 보이는 계정 닉네임. 공개 닉네임이 다르면 팝업이 안내한다.
+ target = { profile: { ...publicProfile, nickname: accountNickname || publicProfile.nickname }, hasPublicProfile: true, publicNickname: publicProfile.nickname };
+ } catch (error) {
+ // 공개 프로필이 없는(또는 비공개) 계정(404)은 공개 쪽 쓰기를 하지 않는다. 닉네임은 계정(users)에만 저장.
+ if ((error as { status?: number })?.status !== 404) throw error;
+ target = {
+ profile: {
+ uid, nickname: accountNickname, avatarUrl: effectiveAvatarUrl, backgroundUrl: '', bio: '', handle: '', genres: [],
+ socialLinks: { spotify: '', instagram: '', tiktok: '', youtube: '' }, followerCount: 0, followingCount: 0, trackCount: 0,
+ },
+ hasPublicProfile: false,
+ publicNickname: '',
+ };
+ }
+ if (auth.currentUser?.uid !== uid) return;
+ setProfileEditTarget(target);
+ } catch (error) {
+ console.error('profile edit open failed:', error);
+ setNicknameMessage('프로필 정보를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
+ } finally {
+ setIsOpeningProfileEdit(false);
+ }
+ }, [displayNickname, effectiveAvatarUrl, isOpeningProfileEdit, user]);
+
+ // 팝업 저장 후(실제로 바뀐 것이 있을 때만 호출됨): saved.nickname이 비어 있으면 닉네임 변경 없음(사진만).
+ // 닉네임이 바뀐 경우에만 기존 users 문서(마이페이지·헤더 원본)와 Auth displayName을 갱신한다. 실패 시 throw → 팝업이 열린 채 재시도.
+ const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile) => {
+ const uid = user?.uid;
+ if (!user || !uid || auth.currentUser?.uid !== uid) throw new Error('계정이 바뀌어 저장을 중단했습니다.');
+ const nextNickname = String(saved.nickname || '').trim();
+ if (nextNickname && nextNickname !== displayNickname) {
+ try {
+ await updateDoc(doc(db, 'users', uid), {
  nickname: nextNickname,
  displayName: nextNickname,
  updatedAt: Date.now(),
  });
- await updateProfile(user, { displayName: nextNickname }).catch(() => {});
- setIsEditingNickname(false);
- setNicknameMessage('닉네임이 저장되었습니다.');
  } catch (error) {
- console.error('nickname update failed:', error);
- setNicknameMessage('닉네임 저장에 실패했습니다.');
- } finally {
- setIsSavingNickname(false);
+ console.error('account nickname sync failed:', error);
+ throw new Error('계정 닉네임 반영에 실패했습니다');
  }
- }, [isSavingNickname, nicknameDraft, user]);
+ await updateProfile(user, { displayName: nextNickname }).catch(() => {});
+ }
+ setNicknameMessage('프로필이 저장되었습니다.');
+ }, [displayNickname, user]);
 
  const handleSavePersonalCliche = useCallback(async () => {
  if (!user?.uid || isSavingPersonalCliche) return;
@@ -786,63 +812,21 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  <>
  <div className="grid gap-5 @4xl:grid-cols-2">
  <motion.section initial={false} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }} className="rounded-3xl bg-[#29292a] p-5">
- <h2 className="mb-5 text-lg font-black">프로필 편집</h2>
+ <h2 className="mb-5 text-lg font-black">프로필 카드</h2>
  <div className="flex items-start justify-between gap-4">
  <div className="flex items-center gap-4 min-w-0">
  <img src={effectiveAvatarUrl || 'https://picsum.photos/seed/soridraw-user/160/160'} alt="profile" referrerPolicy="no-referrer" className="h-16 w-16 rounded-3xl object-cover shadow-xl" />
  <div className="min-w-0 flex-1">
  <div className="flex flex-wrap items-center gap-2">
- {isEditingNickname ? (
- <>
- <input
- value={nicknameDraft}
- onChange={(event) => setNicknameDraft(event.target.value)}
- maxLength={20}
- className="h-9 min-w-0 w-full rounded-xl bg-[#242426] px-3 text-sm font-black text-white outline-none transition-all placeholder:text-white/25 "
- placeholder="닉네임 입력"
- />
- <div className="flex flex-col items-start gap-1">
- <p className="text-[10px] font-bold leading-none text-white/60">14일 동안 변경을 할 수 없습니다.</p>
- <div className="flex items-center gap-2">
- <button
- type="button"
- onClick={handleSaveNickname}
- disabled={isSavingNickname}
- className="rounded-xl bg-[#424245] px-3 py-2 text-xs font-black text-[#f7f7f8] transition-all hover:brightness-110 disabled:opacity-60"
- >
- 저장
- </button>
- <button
- type="button"
- onClick={() => {
- setIsEditingNickname(false);
- setNicknameDraft(displayNickname === 'SORIDRAW User' ? '' : displayNickname);
- setNicknameMessage(null);
- }}
- disabled={isSavingNickname}
- className="rounded-xl bg-[#242426] px-3 py-2 text-xs font-black text-white/70 transition-all hover:bg-white/[0.08] hover:text-white disabled:opacity-60"
- >
- 취소
- </button>
- </div>
- </div>
- </>
- ) : (
- <>
  <h2 className="truncate text-xl font-black">{displayNickname}</h2>
  <button
  type="button"
- onClick={() => {
- setNicknameDraft(displayNickname === 'SORIDRAW User' ? '' : displayNickname);
- setIsEditingNickname(true);
- setNicknameMessage(null);
- }}
- className="shrink-0 rounded-full bg-[#242426] px-2.5 py-1 text-[11px] font-black text-zinc-200 transition-all hover:bg-[#323235]"
+ onClick={() => void handleOpenProfileEdit()}
+ disabled={isOpeningProfileEdit}
+ className="shrink-0 rounded-full bg-[#242426] px-2.5 py-1 text-[11px] font-black text-zinc-200 transition-all hover:bg-[#323235] disabled:opacity-60"
  >
- 닉네임 변경
+ {isOpeningProfileEdit ? '불러오는 중' : '프로필 편집'}
  </button>
- </>
- )}
  </div>
  <p className="truncate text-sm text-white/56">{user.email || profile?.email || '-'}</p>
  <p className="mt-1 text-xs text-white/56">가입일 {formatDate(profile?.createdAt)}</p>
@@ -1136,6 +1120,18 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  )}
  </div>
  </div>
+ {profileEditTarget && user && profileEditTarget.profile.uid === user.uid && (
+ <ExploreProfileEditModal
+ key={user.uid}
+ variant="basic"
+ user={user}
+ profile={profileEditTarget.profile}
+ hasPublicProfile={profileEditTarget.hasPublicProfile}
+ publicNickname={profileEditTarget.publicNickname}
+ onClose={() => setProfileEditTarget(null)}
+ onSaved={handleProfileEditSaved}
+ />
+ )}
  </StudioPageFrame>
  );
 }

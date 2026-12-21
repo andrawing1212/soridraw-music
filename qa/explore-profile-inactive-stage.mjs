@@ -165,9 +165,27 @@ async function verifySettings(get, original) {
   check(index >= 0 && index < 99, 'RESTORE_RETENTION');
 }
 
+async function verifyUrlsDisabled(get) {
+  // https://developers.cloudflare.com/api/workers/methods/get/
+  // A suffix may be returned even when disabled. Require both explicit booleans.
+  const info = await get('/workers/' + worker);
+  check(info?.name === worker && info.subdomain?.enabled === false &&
+    info.subdomain.previews_enabled === false, 'WORKER_URLS_ENABLED_OR_UNKNOWN');
+}
+
+async function verifyMain(token, sha) {
+  const response = await fetch('https://api.github.com/repos/andrawing1212/soridraw-music/git/ref/heads/main', {
+    headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(15000),
+  });
+  check(response.ok && (await response.json()).object?.sha === sha, 'MAIN_CHANGED_OR_UNKNOWN');
+}
+
+const reason = error => error instanceof Hold ? error.message : 'UNEXPECTED';
+
 // The transport is injected for offline tests. Only the CLI below can access credentials.
-export async function stage({ get, register }, transform) {
+export async function stage({ get, register, checkMain, runId }, transform) {
   check(plan.worker === worker, 'WORKER');
+  check(typeof runId === 'string' && /^[1-9][0-9]{0,19}$/.test(runId), 'RUN_ID');
   await active(get);
   const original = await snapshot(get, version);
   const modules = transform(structuredClone(original.modules));
@@ -179,18 +197,27 @@ export async function stage({ get, register }, transform) {
   }), 'COMPANION_DRIFT');
   await verifySettings(get, original);
   await active(get);
-  let id;
+  await verifyUrlsDisabled(get);
+  await checkMain();
+  await active(get);
+  let id, failed = false;
   try {
+    console.log('PROFILE_REGISTER_RUN', runId);
     const result = await register({
       main_module: profile.mainModule, modules,
       compatibility_date: original.runtime.compatibility_date,
       compatibility_flags: original.runtime.compatibility_flags ?? [],
       bindings: original.bindings.map(b => ({ name: b.name, type: 'inherit', version_id: version })),
-      annotations: { 'workers/message': '#1603 profile 097 + 098 inactive only' },
+      annotations: { 'workers/message': '#1603 profile 097 + 098 inactive run=' + runId },
     });
-    check(typeof result.id === 'string' && uuid.test(result.id) && result.id !== version, 'CANDIDATE_ID');
-    id = result.id;
-    console.log('PROFILE_INACTIVE_ID', id);
+    if (typeof result?.id === 'string' && uuid.test(result.id) && result.id !== version) {
+      id = result.id;
+      console.log('PROFILE_INACTIVE_ID', id);
+    }
+    check(Array.isArray(result?.urls) && result.urls.length === 0, 'VERSION_URL_EXPOSED_OR_UNKNOWN');
+    check(id, 'CANDIDATE_ID');
+    await active(get);
+    await verifyUrlsDisabled(get);
     const candidate = await snapshot(get, id);
     // 12/15 precedent: an inactive version may omit an existing migration tag.
     const runtime = { ...original.runtime };
@@ -200,10 +227,19 @@ export async function stage({ get, register }, transform) {
     check(equal(candidate, { ...original, modules, runtime }), 'CANDIDATE_DRIFT');
     check(equal(await snapshot(get, version), original), 'ORIGINAL_DRIFT');
     await verifySettings(get, original);
+  } catch (error) {
+    failed = true;
+    if (!id) console.error('PROFILE_REGISTRATION_UNCONFIRMED_RUN', runId);
+    throw error;
   } finally {
-    // A lost response is never permission to POST again or switch traffic.
-    await active(get);
-    console.log('PROFILE_ACTIVE_UNCHANGED', deployment, version, '100%');
+    // Also read immediately after a lost response. Preserve the original failure.
+    try {
+      await active(get);
+      console.log('PROFILE_ACTIVE_UNCHANGED', deployment, version, '100%');
+    } catch (error) {
+      console.error('PROFILE_FINAL_READ_FAILED', reason(error));
+      if (!failed) throw error;
+    }
   }
   return id;
 }
@@ -240,10 +276,15 @@ if (import.meta.main) {
     check(env.CLOUDFLARE_API_TOKEN, 'AUTH_UNAVAILABLE');
     const api = cloudflare(env.CLOUDFLARE_API_TOKEN);
     delete env.CLOUDFLARE_API_TOKEN;
-    const candidate = await stage(api, compose);
+    const githubToken = env.GH_TOKEN;
+    delete env.GH_TOKEN;
+    check(githubToken, 'GITHUB_AUTH_UNAVAILABLE');
+    const candidate = await stage({
+      ...api, runId: env.GITHUB_RUN_ID, checkMain: () => verifyMain(githubToken, env.GITHUB_SHA),
+    }, compose);
     console.log('PROFILE_INACTIVE_READBACK_PASS', candidate);
   } catch (error) {
-    console.error('PROFILE_STAGE_HOLD', error instanceof Hold ? error.message : 'UNEXPECTED');
+    console.error('PROFILE_STAGE_HOLD', reason(error));
     process.exitCode = 1;
   }
 }

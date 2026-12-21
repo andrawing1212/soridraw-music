@@ -39,9 +39,25 @@ function fixture(fault) {
     name: m.name, content_type: 'application/javascript+module', content_base64: encode(m.name),
   }));
   const live = { id: deployment, versions: [{ version_id: original, percentage: 100 }] };
-  const calls = { posts: 0, finalRead: false };
+  const calls = { posts: 0, finalRead: false, reads: 0, candidateReads: 0, events: [] };
+  async function checkMain() {
+    calls.events.push('main');
+    if (fault === 'main') throw Error('main drift');
+  }
   async function get(path) {
+    calls.events.push(path);
+    if (path === '/workers/soridraw-explore-api') {
+      const subdomain = { enabled: fault === 'subdomain', previews_enabled: fault === 'preview' };
+      if (fault === 'unknown') delete subdomain.previews_enabled;
+      if (fault === 'malformed') subdomain.enabled = 'false';
+      return { name: plan.worker, subdomain };
+    }
     if (path === script + '/deployments?per_page=1') {
+      calls.reads++;
+      if (fault === 'double' && calls.posts) throw Error('read failure');
+      if (fault === 'before' && calls.reads === 3) live.id = candidate;
+      if (fault === 'after' && calls.posts) live.id = candidate;
+      if (fault === 'version' && calls.posts) live.versions[0].version_id = candidate;
       calls.finalRead = calls.posts > 0;
       if (fault === 'traffic' && calls.posts) live.versions[0].percentage = 90;
       if (fault === 'id') live.id = candidate;
@@ -53,6 +69,7 @@ function fixture(fault) {
     if (path === script + '/versions?per_page=100') return [{ id: original }];
     for (const id of [original, candidate]) {
       if (path === script + '/versions/' + id) {
+        if (id === candidate) calls.candidateReads++;
         const runtime = { compatibility_date: plan.compatibilityDate, compatibility_flags: [] };
         if (id === original) runtime.migration_tag = 'test';
         const copy = structuredClone(bindings);
@@ -69,12 +86,14 @@ function fixture(fault) {
     throw Error('unexpected GET');
   }
   async function register(body) {
+    calls.events.push('POST');
     calls.posts++;
     calls.body = body;
-    if (fault === 'lost') throw Error('lost response');
-    return { id: candidate };
+    if (fault === 'lost' || fault === 'double') throw Error('lost response');
+    if (fault === 'absent') return { id: candidate };
+    return { id: candidate, urls: fault === 'urls' ? ['https://example.invalid'] : [] };
   }
-  return { get, register, calls };
+  return { get, register, calls, checkMain, runId: '123456789' };
 }
 const fakePatch = modules => modules.map(m => m.name === 'production-main.mjs' ? { ...m, content_base64: encode('new') } : m);
 
@@ -84,12 +103,22 @@ test('single inactive registration, inherit only, original and candidate readbac
   const { body, posts, finalRead } = api.calls;
   assert.equal(posts, 1);
   assert.ok(finalRead);
+  const pos = api.calls.events.indexOf('POST');
+  assert.deepEqual(api.calls.events.slice(pos - 4, pos + 3), [
+    '/workers/soridraw-explore-api', 'main', script + '/deployments?per_page=1',
+    script + '/deployments/' + deployment, 'POST', script + '/deployments?per_page=1',
+    script + '/deployments/' + deployment,
+  ]);
   assert.equal(body.main_module, 'entry.mjs');
   assert.equal(body.modules.length, 15);
   assert.equal(body.bindings.length, 32);
   for (const b of body.bindings) assert.deepEqual(b, { name: b.name, type: 'inherit', version_id: original });
 });
 for (const [fault, reason, posts] of [
+  ...['subdomain', 'preview', 'unknown', 'malformed'].map(f => [f, /WORKER_URLS_ENABLED_OR_UNKNOWN/, 0]),
+  ['urls', /VERSION_URL_EXPOSED_OR_UNKNOWN/, 1], ['absent', /VERSION_URL_EXPOSED_OR_UNKNOWN/, 1],
+  ['main', /main drift/, 0], ['before', /ACTIVE_DRIFT/, 0], ['after', /ACTIVE_DRIFT/, 1],
+  ['version', /ACTIVE_DRIFT/, 1], ['double', /lost response/, 1],
   ['id', /ACTIVE_DRIFT/, 0], ['encoding', /MODULE_ENCODING/, 0], ['inventory', /ACTIVE_INVENTORY/, 0],
   ['lost', /lost response/, 1], ['companion', /CANDIDATE_DRIFT/, 1],
   ['bindings', /CANDIDATE_DRIFT/, 1], ['traffic', /ACTIVE_DRIFT/, 1],
@@ -98,6 +127,10 @@ for (const [fault, reason, posts] of [
     const api = fixture(fault);
     await assert.rejects(stage(api, fault === 'inventory' ? compose : fakePatch), reason);
     assert.equal(api.calls.posts, posts);
-    if (posts) assert.ok(api.calls.finalRead);
+    if (posts && fault !== 'double') assert.ok(api.calls.finalRead);
+    if (fault === 'lost' || fault === 'double') {
+      assert.match(api.calls.body.annotations['workers/message'], /run=123456789$/);
+    }
+    if (['urls', 'absent', 'after', 'version', 'traffic'].includes(fault)) assert.equal(api.calls.candidateReads, 0);
   });
 }

@@ -81,3 +81,42 @@ test('stale React user at click cannot read a different account', async () => {
   const f = fixture(); f.auth.currentUser = { uid: 'B' }; await f.click('old', { id: 'old' }); f.fire();
   assert.equal(f.reads.length, 0); assert.deepEqual(f.staged, []);
 });
+
+/* Legacy playlist menu must reach the already-tested exact original handler. */
+const menuStart = source.indexOf('// Older owned playlist rows may omit the recipe');
+const menuEnd = source.indexOf('setActivePlaylistItemMenu(null);', menuStart);
+assert.ok(menuStart >= 0 && menuEnd > menuStart);
+const menuBody = source.slice(menuStart, menuEnd + 'setActivePlaylistItemMenu(null);'.length);
+const menuAnchor = source.lastIndexOf('if (isUnavailable) return;', menuStart);
+assert.ok(menuAnchor >= 0 && menuStart - menuAnchor < 150);
+const runMenu = ({ item, user = { uid: 'A' }, authUser = user, isSharedView = false, isUnavailable = false, onApply = () => {} }) => {
+  const calls = { apply: 0, toast: 0, close: 0 };
+  new Function('item', 'user', 'auth', 'isSharedView', 'isUnavailable', 'showToast', 'handleApplyNext', 'setActivePlaylistItemMenu',
+    source.slice(menuAnchor, menuStart) + menuBody)(
+      item, user, { currentUser: authUser }, isSharedView, isUnavailable,
+      () => calls.toast++, (group, selected) => { calls.apply++; onApply(group, selected); }, () => calls.close++);
+  return calls;
+};
+test('legacy own playlist without cached recipe reaches exact original handler', () => {
+  const item = { id: 'playlist-row', sourceId: 'original', sourceType: 'suno_track' };
+  for (const appliedKeywords of [undefined, {}]) {
+    assert.deepEqual(runMenu({ item: { ...item, appliedKeywords }, onApply: (group, selected) => {
+      assert.equal(group.sourceId, 'original'); assert.equal(selected.sourceId, 'original');
+    } }), { apply: 1, toast: 0, close: 1 });
+  }
+});
+test('missing recipe keeps rejection for shared or ineligible original', () => {
+  const own = { id: 'row', sourceId: 'original', sourceType: 'suno_track' };
+  for (const input of [
+    { item: { ...own, sourceType: 'shared_track' } },
+    { item: { ...own, sourceId: '' } },
+    { item: own, user: null },
+    { item: own, authUser: { uid: 'B' } },
+    { item: own, isSharedView: true },
+  ]) assert.deepEqual(runMenu(input), { apply: 0, toast: 1, close: 0 });
+});
+test('existing recipe and unavailable item menu behavior preserved', () => {
+  const item = { sourceType: 'shared_track', sourceId: 'original', appliedKeywords: { genre: ['folk'] } };
+  assert.deepEqual(runMenu({ item }), { apply: 1, toast: 0, close: 1 });
+  assert.deepEqual(runMenu({ item, isUnavailable: true }), { apply: 0, toast: 0, close: 0 });
+});

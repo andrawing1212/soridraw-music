@@ -9029,7 +9029,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                                 onClick={(e) => { 
                                   e.stopPropagation(); 
                                   if (isUnavailable) return;
-                                  if (!item.appliedKeywords || Object.keys(item.appliedKeywords).length === 0) {
+                                  // Older owned playlist rows may omit the recipe while the
+                                  // original Suno track still has it. Reuse the exact-click lookup.
+                                  const canRecoverOwnedOriginal = !isSharedView
+                                    && item.sourceType === 'suno_track'
+                                    && Boolean(String(item.sourceId || '').trim())
+                                    && Boolean(user?.uid && auth.currentUser?.uid === user.uid);
+                                  if ((!item.appliedKeywords || Object.keys(item.appliedKeywords).length === 0)
+                                    && !canRecoverOwnedOriginal) {
                                     showToast("적용할 곡 설정 정보가 없습니다."); return;
                                   }
                                   handleApplyNext(item, item); 

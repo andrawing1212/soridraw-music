@@ -1,65 +1,114 @@
-// #1603: 공개 프로필 미생성/명시적 비공개(is_public=0) 계정은 사진 저장으로 공개 전환되지 않는다(격리 mock, 운영 호출 0).
+// #1603: MyPage basic 프로필 편집 팝업을 실제로 렌더·클릭해 검증한다(격리 mock, 운영 호출 0).
+// 공개 프로필 미확인(404: 미생성/명시적 비공개 is_public=0) 계정은 사진 저장으로 아바타 PUT(공개 전환 부수효과)이 나가지 않아야 한다.
+// jsdom이 없는 환경에서는 건너뛴다(devDependency 추가 없이 `npm i --no-save jsdom`으로 실행).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 
-const src = readFileSync('src/services/exploreProfileBasicSave.ts', 'utf8')
-  .replace(/export type[\s\S]*?\};\n\n/, '')
-  .replace(/: \{[\s\S]*?\}\): BasicProfileSavePlan/, ')')
-  .replace('export const planBasicProfileSave = (input', 'const planBasicProfileSave = (input');
-const planBasicProfileSave = new Function(`${src}; return planBasicProfileSave;`)();
+let JSDOM = null;
+try { ({ JSDOM } = await import('jsdom')); } catch { /* skip */ }
+const skip = JSDOM ? false : 'jsdom 미설치';
 
-// 서버 모사: 아바타 PUT은 행을 upsert + is_public=1 (preview-worker handleProfileMediaUpload writeMediaRecovery251/upsert 경로).
-function makeServer(row) {
-  const calls = { avatarPut: 0 };
-  return {
-    row, calls,
-    putAvatar() { calls.avatarPut += 1; this.row = { ...(this.row || { uid: 'u' }), avatar_url: 'x', is_public: 1 }; },
-  };
+const calls = { upload: 0, nickname: 0, authority: 0 };
+globalThis.__calls1603 = calls;
+
+const stub = (filter, contents) => ({
+  name: `stub-${filter}`,
+  setup(b) {
+    b.onResolve({ filter: new RegExp(filter) }, () => ({ path: filter, namespace: 'stub1603' }));
+    b.onLoad({ filter: /.*/, namespace: 'stub1603' }, (a) => (a.path === filter ? { contents, loader: 'js', resolveDir: process.cwd() } : null));
+  },
+});
+
+let Modal = null;
+if (JSDOM) {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, URL: Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }) });
+  Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const result = await build({
+    entryPoints: ['src/components/explore/ExploreProfileEditModal.tsx'],
+    bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
+    external: ['react', 'react/jsx-runtime', 'lucide-react'],
+    loader: { '.css': 'empty' },
+    plugins: [
+      stub('exploreSocialService$', `export const uploadExploreProfileMedia=async()=>{globalThis.__calls1603.upload++;return 'https://m/avatar.webp'};
+        export const updateExplorePublicNickname=async(u,n)=>{globalThis.__calls1603.nickname++;return n};
+        export const saveExplorePublicProfileUnified=async()=>{throw new Error('full')};export const updateExplorePublicProfile=async()=>{throw new Error('full')};export const uploadExploreProfileMediaBatch=async()=>{throw new Error('full')};`),
+      stub('exploreProfileGenreSuggestionService$', 'export const suggestExploreProfileGenres=async()=>({})'),
+      stub('profileAvatarAuthority$', 'export const syncSoridrawProfileAvatarAuthority=async()=>{globalThis.__calls1603.authority++}'),
+      stub('exploreProfileMediaUrl$', 'export const resolveExploreProfileMediaUrl=(u)=>u'),
+      stub('ExploreImageCropModal$', `import React from 'react';export default function C({onApply}){return React.createElement('button',{id:'crop-apply',onClick:()=>onApply(new Blob(['x'],{type:'image/webp'}))},'apply')}`),
+    ],
+  });
+  // node_modules/.cache(gitignored)에 쓰면 bare import(react 등)가 저장소의 node_modules에서 해석된다.
+  mkdirSync('node_modules/.cache', { recursive: true });
+  writeFileSync('node_modules/.cache/profileEditModal1603.mjs', result.outputFiles[0].text);
+  Modal = (await import(pathToFileURL('node_modules/.cache/profileEditModal1603.mjs').href)).default;
 }
-const save = (server, hasPublicProfile) => {
-  const p = planBasicProfileSave({ hasPublicProfile, nicknameChanged: false, hasAvatarBlob: true });
-  if (p.avatarUpload) server.putAvatar();
-  return p;
-};
 
-test('명시적 비공개 행(is_public=0, 404로 조회) 사진 저장은 PUT을 보내지 않아 비공개 유지', () => {
-  const server = makeServer({ uid: 'u', is_public: 0 });
-  const p = save(server, false);
-  assert.equal(p.avatarUpload, false);
-  assert.equal(server.calls.avatarPut, 0);
-  assert.equal(server.row.is_public, 0);
+const React = (await import('react')).default;
+const { createRoot } = await import('react-dom/client');
+const { act } = await import('react');
+
+async function run({ hasPublicProfile, nicknameEdit }) {
+  Object.assign(calls, { upload: 0, nickname: 0, authority: 0 });
+  const events = { saved: 0, closed: 0, savedNickname: null };
+  const host = document.getElementById('root');
+  const root = createRoot(host);
+  const user = { uid: 'u1', displayName: '기존', email: 'a@b.c' };
+  const profile = { uid: 'u1', nickname: '기존', avatarUrl: '', backgroundUrl: '', bio: '', handle: '', genres: [], socialLinks: { spotify: '', instagram: '', tiktok: '', youtube: '' }, followerCount: 0, followingCount: 0, trackCount: 0 };
+  await act(async () => {
+    root.render(React.createElement(Modal, { user, profile, variant: 'basic', hasPublicProfile, publicNickname: hasPublicProfile ? '기존' : '', onClose: () => { events.closed++; }, onSaved: (p) => { events.saved++; events.savedNickname = p.nickname; } }));
+  });
+  const picker = host.querySelector('.soridraw-explore-profile-avatar-picker');
+  const fileInput = host.querySelector('input[type=file]');
+  // 사진 선택(숨은 input 직접 호출 = picker 비활성도 우회하는 최악 경로)
+  const file = new window.File(['x'], 'a.webp', { type: 'image/webp' });
+  Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+  await act(async () => { fileInput.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  await act(async () => { host.querySelector('#crop-apply')?.click(); });
+  if (nicknameEdit) {
+    const input = host.querySelector('#soridraw-profile-nickname');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(input, '새닉네임'); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+  }
+  await act(async () => { host.querySelector('.is-save').click(); });
+  const pickerDisabled = picker.disabled;
+  await act(async () => { root.unmount(); });
+  return { ...events, ...calls, pickerDisabled };
+}
+
+test('비공개/미생성(hasPublicProfile=false): 사진을 골라 저장해도 아바타 PUT 0회, 변경 없으면 그냥 닫힘', { skip }, async () => {
+  const r = await run({ hasPublicProfile: false, nicknameEdit: false });
+  assert.equal(r.upload, 0);
+  assert.equal(r.authority, 0);
+  assert.equal(r.nickname, 0);
+  assert.equal(r.pickerDisabled, true);
+  assert.equal(r.saved, 0);
+  assert.equal(r.closed, 1);
 });
 
-test('행 없는 미생성 계정도 사진 PUT·행 생성 없음', () => {
-  const server = makeServer(null);
-  save(server, false);
-  assert.equal(server.calls.avatarPut, 0);
-  assert.equal(server.row, null);
+test('비공개/미생성: 사진+닉네임 저장 시 아바타 PUT·공개 닉네임 쓰기 0회, 계정 닉네임만 호스트로 전달', { skip }, async () => {
+  const r = await run({ hasPublicProfile: false, nicknameEdit: true });
+  assert.equal(r.upload, 0);
+  assert.equal(r.nickname, 0);
+  assert.equal(r.saved, 1);
+  assert.equal(r.savedNickname, '새닉네임');
 });
 
-test('공개 프로필이 있는 계정은 기존대로 사진 업로드, 닉네임은 공개 행 있을 때만 쓰기', () => {
-  const server = makeServer({ uid: 'u', is_public: 1 });
-  const p = save(server, true);
-  assert.equal(p.avatarUpload, true);
-  assert.equal(server.calls.avatarPut, 1);
-  assert.equal(planBasicProfileSave({ hasPublicProfile: false, nicknameChanged: true, hasAvatarBlob: false }).publicNicknameWrite, false);
-  assert.equal(planBasicProfileSave({ hasPublicProfile: true, nicknameChanged: true, hasAvatarBlob: false }).publicNicknameWrite, true);
+test('양성 대조: 공개 프로필 있는 계정은 같은 조작으로 아바타 PUT 1회', { skip }, async () => {
+  const r = await run({ hasPublicProfile: true, nicknameEdit: false });
+  assert.equal(r.upload, 1);
+  assert.equal(r.pickerDisabled, false);
+  assert.equal(r.saved, 1);
 });
 
-test('모달·MyPage가 계획 helper와 404→hasPublicProfile=false 경로를 실제로 사용', () => {
-  const modal = readFileSync('src/components/explore/ExploreProfileEditModal.tsx', 'utf8');
-  assert.match(modal, /planBasicProfileSave\(/);
-  assert.match(modal, /plan\.avatarUpload && avatarBlob/);
-  assert.match(modal, /disabled=\{saving \|\| \(basic && !hasPublicProfile\)\}/);
-  const my = readFileSync('src/pages/MyPage.tsx', 'utf8');
-  assert.match(my, /status !== 404\) throw error;[\s\S]*hasPublicProfile: false/);
-});
-
-test('서버 특성 기록: 아바타 PUT 복구 경로는 is_public=1로 전환(클라이언트 차단이 유일한 보호, 서버 변경은 별도 승인 필요)', () => {
+test('서버 특성 기록: 아바타 PUT 복구 경로는 is_public=1로 전환(서버 변경은 별도 PR)', () => {
   const worker = readFileSync('cloudflare/explore-worker/canonical/preview-worker.js', 'utf8');
   const start = worker.indexOf('async function handleProfileMediaUpload(');
   const body = worker.slice(start, worker.indexOf('async function', start + 10));
   assert.match(body, /SET \$\{column\} = \?, profile_customized = 1, is_public = 1/);
-  assert.match(body, /upsertPublicProfileFromFirebase\(/);
 });

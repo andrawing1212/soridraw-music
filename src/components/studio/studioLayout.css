@@ -18352,3 +18352,19 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
     padding-bottom: 58px !important;
   }
 }
+
+/* APP470 (#1603) — <1100px 컴팩트 곡만들기: 고정(floating) 생성바가 스크롤 끝 콘텐츠를 가리지 않게 하는 끝 여백.
+ * 값 = 바 bottom 오프셋(expanded-bottom, 현재 22px) + 바 행 높이(row-height 85px) + 여유 30px = 137px.
+ * 기존 compact 컨테이너 padding-bottom은 없었으므로 합산 중복 없음. 바 위치·폭·높이·footer는 불변. */
+@media (max-width: 1099px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame[data-compact-workspace="true"]
+  .soridraw-studio-compact-mobile-workspace.is-studio-page[data-compact-workspace-view="create"] {
+    padding-bottom: calc(
+      var(--soridraw-action-expanded-bottom, 22px)
+      + var(--soridraw-action-row-height, 85px)
+      + 30px
+    ) !important;
+    box-sizing: border-box !important;
+  }
+}

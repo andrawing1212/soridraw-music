@@ -49,7 +49,7 @@ const media246Start = canonicalWorker245.indexOf('async function handleProfileMe
 const media246End = canonicalWorker245.indexOf('\n__name(handleProfileMediaUpload', media246Start);
 const media246 = canonicalWorker245.slice(media246Start, media246End);
 assert.match(media246, /SORIDRAW_PROFILE_MEDIA_TARGETED_R2_246_20260930/);
-assert.match(media246, /patchPublicProfileBundle245\(env, authContext\.uid, profilePatch, "", baseline251\)/);
+assert.match(media246, /patchPublicProfileBundle245\(env, authContext\.uid, profilePatch, "", null\)/);
 assert.doesNotMatch(media246, /refreshProfileSearchIndex|readPublicProfileByUid/, '246 profile media must not rescan the public profile');
 assert.match(media246, /if \(patchedBundle\)[\s\S]*?else \{[\s\S]*?refreshOrPrebuildPublicProfileFirstView/, '246 heavy first-view rebuild must be cold-repair only');
 
@@ -120,20 +120,20 @@ assert.doesNotMatch(
   /const writeProfile247 = async \(\) => await env\.DB\.prepare\(`[\s\S]*?SET nickname = \?, bio = \?, handle = \?/,
   '251 warm profile save must not rewrite unchanged indexed handle/is_public columns',
 );
-assert.match(media246, /const knownPublic251 = validExploreProfileR2Bundle020\(baseline251\)/);
-assert.match(media246, /writeMediaWarm251[\s\S]*?profile_customized = 1, updated_at = \?[\s\S]*?WHERE uid = \?/);
+assert.match(media246, /SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222/);
+assert.match(media246, /writeMedia098[\s\S]*?profile_customized = 1, updated_at = \?[\s\S]*?WHERE uid = \?[\s\S]*?RETURNING is_public/);
 assert.doesNotMatch(
-  media246.slice(media246.indexOf('const writeMediaWarm251'), media246.indexOf('const writeMediaRecovery251')),
-  /is_public/,
-  '251 warm single-media save must not touch indexed is_public',
+  media246.slice(media246.indexOf('const writeMedia098'), media246.indexOf('let written098')),
+  /is_public\s*=/,
+  '098 single-media save must not SET is_public (preserve existing visibility)',
 );
-assert.match(media248, /const knownPublicBatch251 = validExploreProfileR2Bundle020\(baselineBatch251\)/);
+assert.match(media248, /ensureOwnProfileRowForMedia098\(env, authContext, now\)/);
+assert.match(media248, /writeProfileBatch098[\s\S]*?WHERE uid = \?[\s\S]*?RETURNING is_public/);
 assert.doesNotMatch(
-  media248.slice(media248.indexOf('const writeProfile248'), media248.indexOf('const writeProfileRecovery251')),
-  /is_public/,
-  '251 warm dual-media save must not touch indexed is_public',
+  media248.slice(media248.indexOf('const writeProfileBatch098'), media248.indexOf('let written098')),
+  /is_public\s*=/,
+  '098 dual-media save must not SET is_public (preserve existing visibility)',
 );
-assert.match(media248, /baselineBatch251\);/);
 
 
 if (process.argv.includes('--connections')) {

@@ -12,10 +12,11 @@ import { readCachedExplorePublicProfile, readCachedExplorePublicProfileFirstView
 // SORIDRAW_EXPLORE_FEED_COMPLETENESS_049
 // SORIDRAW_EXPLORE_LIKE_ACCOUNT_SIGNAL_058_20260911
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Crown, Disc3, EllipsisVertical, Grid3X3, Heart, Instagram, List, Loader2, Music2, NotebookTabs, Pencil, Play, RefreshCw, Reply, Search, Settings, ThumbsDown, UserCheck, UserPlus, X, Youtube } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Crown, Disc3, EllipsisVertical, Grid3X3, Heart, Instagram, List, Loader2, Music2, NotebookTabs, Pencil, Play, RefreshCw, Reply, Search, Settings, ThumbsDown, UserCheck, UserPlus, UserRound, X, Youtube } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { takeExploreDormantResume424 } from '../services/exploreDormantResume424';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { buildExploreDefaultOwnProfile, isExploreProfileNotFoundError } from '../services/exploreDefaultOwnProfile';
 import { auth, db } from '../firebase';
 import { GENRES, GENRE_HIERARCHY } from '../constants';
 import { doc, getDoc, updateDoc } from '../lib/firestoreMeasured';
@@ -2081,6 +2082,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const ownCountRequest662Ref=useRef<{uid:string;at:number}|null>(null);
   const latestActorSignal662Ref=useRef<{uid:string;at:number;count:number}|null>(null);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
+  // #1603: '프로필 행 없는 본인 기본 프로필'만 실루엣 아바타를 쓴다(기존 계정의 사진 없음 렌더는 불변).
+  const [defaultOwnProfileUid1603, setDefaultOwnProfileUid1603] = useState('');
 
   useEffect(() => {
     const activeUid = String(profile?.uid || '').trim();
@@ -3394,6 +3397,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         followingCount:cachedProfile684.followingCount,
       }:null);
     setProfileError('');
+    setDefaultOwnProfileUid1603('');
     setSocialNotice('');
 
     // The owner summary is verified only once on each real own-profile entry.
@@ -3425,6 +3429,26 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             if (!cancelled) setSocialNotice('팔로워·팔로잉 숫자를 최신으로 확인하지 못했어요.');
           })
       : null;
+
+    // #1603: 첫 공개 전 본인 마이뮤즈는 404 대신 계정 정보 기반 기본 프로필을 로컬 렌더한다.
+    const applyDefaultOwnProfile1603 = (reason: unknown): boolean => {
+      if (cancelled || !user || profileUid !== user.uid || !isExploreProfileNotFoundError(reason)) return false;
+      setDefaultOwnProfileUid1603(user.uid);
+      setProfile(buildExploreDefaultOwnProfile(user, verifiedOwnCounts));
+      setProfileTracks([]);
+      setFollowState(null);
+      setProfileError('');
+      if (ownCountsTask) {
+        void ownCountsTask.then(() => {
+          if (cancelled || !verifiedOwnCounts) return;
+          const counts = verifiedOwnCounts;
+          setProfile((previous) => previous?.uid === user.uid && !previous.avatarUrl && !previous.handle
+            ? { ...previous, followerCount: counts.followerCount, followingCount: counts.followingCount }
+            : previous);
+        });
+      }
+      return true;
+    };
 
     const applyProfileFirstView = (nextProfile: ExplorePublicProfile, rows: Array<Record<string, unknown>>, authoritative = false) => {
       if (cancelled) return;
@@ -3603,6 +3627,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       },
       onInvalidated: (message) => {
         if (cancelled) return;
+        if (applyDefaultOwnProfile1603(message)) return;
         setProfile(null);
         setProfileTracks([]);
         setFollowState(null);
@@ -3812,6 +3837,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       .catch((reason: unknown) => {
         if (cancelled) return;
         setProfileCountsVerifying(false);
+        if (applyDefaultOwnProfile1603(reason)) return;
         console.error('Explore public profile load failed:', reason);
         setProfile(null);
         setProfileTracks([]);
@@ -6528,7 +6554,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
               <div className="soridraw-explore-profile-content">
                 <div className="soridraw-explore-profile-avatar-column-244">
                   <div className="soridraw-explore-profile-avatar" aria-hidden="true">
-                    {profile.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(profile.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : profile.nickname.charAt(0).toUpperCase()}
+                    {profile.avatarUrl ? <NotificationCacheableImage src={resolveExploreProfileMediaUrl(profile.avatarUrl)} alt="" referrerPolicy="no-referrer" /> : defaultOwnProfileUid1603 === profile.uid && user?.uid === profile.uid ? <UserRound className="soridraw-explore-profile-avatar-silhouette-1603" /> : profile.nickname.charAt(0).toUpperCase()}
                   </div>
                   {profile.bio && <p className="soridraw-explore-profile-bio">{profile.bio}</p>}
                 </div>
@@ -6607,6 +6633,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                     followerCount: profile.followerCount,
                     followingCount: profile.followingCount,
                   };
+                  setDefaultOwnProfileUid1603('');
                   setProfile(nextProfile379);
 
                   const ownerCardPatch = {
@@ -6672,10 +6699,21 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                 renderTrackGrid(displayProfileLikedTracks416, `${profile.nickname} 좋아요 곡`, profile)
               )
             ) : profileTracks.length === 0 ? (
-              <div className="soridraw-explore-state soridraw-explore-state--empty">
-                <Music2 aria-hidden="true" />
-                <strong>아직 공개된 곡이 없어요.</strong>
-              </div>
+              profileIsOwn ? (
+                <div className="soridraw-explore-state soridraw-explore-state--empty soridraw-explore-own-empty-1603">
+                  <Music2 aria-hidden="true" />
+                  <strong>아직 공개한 음악이 없어요.</strong>
+                  <span>나만의 음악을 공개하고 다른 뮤즈들과 공유해 보세요.</span>
+                  <button type="button" className="soridraw-explore-own-empty-cta-1603" onClick={() => navigate('/history')}>
+                    첫 공개 하러가기
+                  </button>
+                </div>
+              ) : (
+                <div className="soridraw-explore-state soridraw-explore-state--empty">
+                  <Music2 aria-hidden="true" />
+                  <strong>아직 공개된 곡이 없어요.</strong>
+                </div>
+              )
             ) : (
               <>
                 {profilePinnedTracks231.length > 0 && (

@@ -9711,6 +9711,8 @@ async function refreshProfileSearchIndexFromPayload245(env, uid, nickname, bio) 
 // SORIDRAW_PROFILE_NICKNAME_ONLY_097_20261222
 // 닉네임만 원자적으로 갱신한다. 소개/배경/아바타/장르/SNS/핸들/공개 여부는 건드리지 않는다.
 // 신규 닉네임은 20자 이하(부분 수정 모드에만 적용). 기존 전체 저장(40자)과 기존 21~40자 닉네임은 미변경 시 그대로 보존한다.
+// R2 번들은 요청 초반 baseline이 아니라 UPDATE ... RETURNING 으로 받은 최신 D1 행 기준으로 재구성하고,
+// 번들 자체도 patch 시점에 새로 읽어(baseline=null) 오래된 번들로 다른 필드를 덮어쓰지 않는다.
 async function handleMyProfileNicknameOnly097(request, env, cors, authContext, body) {
   const uid = authContext.uid;
   const nickname = String(body.nickname || "").trim().replace(/\s+/g, " ");
@@ -9718,100 +9720,73 @@ async function handleMyProfileNicknameOnly097(request, env, cors, authContext, b
     throwApi("INVALID_NICKNAME", "\uB2C9\uB124\uC784\uC744 \uC785\uB825\uD574\uC8FC\uC138\uC694.", 400);
   }
   const now = Date.now();
+  const COLS = "uid, nickname, avatar_url, background_url, bio, handle, genre_override, spotify_url, instagram_url, tiktok_url, created_at, updated_at";
+  const tooLong = nickname.length > 20;
 
-  let existingBundle = null;
-  try { existingBundle = await readExploreSharedProfileByUid247(env, uid); } catch {}
-  const sharedProfile = existingBundle?.body?.data?.profile || null;
+  const readRow = async () => await env.DB.prepare(`SELECT ${COLS} FROM public_profiles WHERE uid = ? LIMIT 1`).bind(uid).first();
+  // 닉네임이 실제로 다를 때만 쓴다(WHERE nickname <> ?). profile_customized=1 이어야 이후 Firebase upsert가 덮어쓰지 않는다(비인덱스 컬럼).
+  const updateRow = async () => await env.DB.prepare(
+    `UPDATE public_profiles SET nickname = ?, profile_customized = 1, updated_at = ? WHERE uid = ? AND nickname <> ? RETURNING ${COLS}`
+  ).bind(nickname, now, uid, nickname).first();
 
-  const readRow = async () => await env.DB.prepare(`
-    SELECT uid, nickname, handle, is_public, profile_customized, created_at, updated_at
-    FROM public_profiles WHERE uid = ? LIMIT 1
-  `).bind(uid).first();
+  const profileFromRow = (row) => ({
+    uid,
+    nickname: String(row?.nickname || ""),
+    avatarUrl: String(row?.avatar_url || ""),
+    backgroundUrl: String(row?.background_url || ""),
+    bio: String(row?.bio || ""),
+    handle: String(row?.handle || ""),
+    genres: parseProfileGenres(row?.genre_override),
+    socialLinks: {
+      spotify: String(row?.spotify_url || ""),
+      instagram: String(row?.instagram_url || ""),
+      tiktok: String(row?.tiktok_url || ""),
+    },
+    createdAt: Number(row?.created_at || now),
+    updatedAt: Number(row?.updated_at || now),
+  });
 
-  let existing = sharedProfile
-    ? { nickname: String(sharedProfile.nickname || ""), handle: String(sharedProfile.handle || "") }
-    : null;
-  if (!existing) {
-    existing = await readRow();
-    if (!existing) {
-      // 공개 프로필 행이 없는 본인 계정: 기존 전체 저장과 같은 upsert 경로 재사용.
-      await upsertPublicProfileFromFirebase(env, authContext, now);
-      existing = await readRow();
-    }
-  }
-  if (!existing) throwApi("PROFILE_NOT_FOUND", "\uD504\uB85C\uD544\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", 409);
-
-  const previousHandle = String(existing.handle || "").trim().replace(/^@+/, "");
-  const nicknameChanged = String(existing.nickname || "") !== nickname;
-  let profile = sharedProfile ? { ...sharedProfile } : null;
-
-  if (nicknameChanged) {
-    if (nickname.length > 20) {
+  let changedRow = null;
+  let currentRow = null;
+  if (!tooLong) {
+    changedRow = await updateRow();
+    if (!changedRow) currentRow = await readRow();
+  } else {
+    currentRow = await readRow();
+    if (currentRow && String(currentRow.nickname || "") !== nickname) {
       throwApi("INVALID_NICKNAME", "\uB2C9\uB124\uC784\uC740 1~20\uC790\uB85C \uC785\uB825\uD574\uC8FC\uC138\uC694.", 400);
     }
-    // profile_customized=1 이어야 이후 Firebase upsert가 직접 지정한 닉네임을 덮어쓰지 않는다(비인덱스 컬럼, 전체 저장과 동일).
-    let updated = await env.DB.prepare("UPDATE public_profiles SET nickname = ?, profile_customized = 1, updated_at = ? WHERE uid = ?")
-      .bind(nickname, now, uid).run();
-    if (Number(updated?.meta?.changes || 0) === 0) {
-      await upsertPublicProfileFromFirebase(env, authContext, now);
-      updated = await env.DB.prepare("UPDATE public_profiles SET nickname = ?, profile_customized = 1, updated_at = ? WHERE uid = ?")
-        .bind(nickname, now, uid).run();
-    }
-    if (Number(updated?.meta?.changes || 0) === 0) {
-      throwApi("PROFILE_NOT_FOUND", "\uD504\uB85C\uD544\uC744 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", 409);
-    }
-
-    // FTS: bio는 요청이 아니라 D1의 현재 값을 SQL 안에서 읽어 동시 소개 수정과 충돌하지 않게 한다.
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM profile_search_fts WHERE uid = ?").bind(uid),
-      env.DB.prepare("INSERT INTO profile_search_fts (uid, nickname, bio) SELECT uid, ?, COALESCE(bio, '') FROM public_profiles WHERE uid = ?")
-        .bind(nickname, uid),
-    ]);
-
-    const patchedBundle = await patchPublicProfileBundle245(
-      env,
-      uid,
-      { uid, nickname, updatedAt: now },
-      previousHandle,
-      existingBundle,
-    );
-    profile = patchedBundle?.body?.data?.profile || null;
-    if (!profile) {
-      const row = await env.DB.prepare(`
-        SELECT p.uid, p.nickname, p.avatar_url, p.background_url, p.bio, p.handle, p.genre_override,
-          p.spotify_url, p.instagram_url, p.tiktok_url, p.created_at, p.updated_at,
-          COALESCE(ps.follower_count, 0) AS follower_count, COALESCE(ps.following_count, 0) AS following_count
-        FROM public_profiles p LEFT JOIN profile_stats ps ON ps.uid = p.uid
-        WHERE p.uid = ? LIMIT 1
-      `).bind(uid).first();
-      profile = {
-        uid,
-        nickname: String(row?.nickname || nickname),
-        avatarUrl: String(row?.avatar_url || ""),
-        backgroundUrl: String(row?.background_url || ""),
-        bio: String(row?.bio || ""),
-        handle: String(row?.handle || ""),
-        genres: parseProfileGenres(row?.genre_override),
-        socialLinks: {
-          spotify: String(row?.spotify_url || ""),
-          instagram: String(row?.instagram_url || ""),
-          tiktok: String(row?.tiktok_url || ""),
-        },
-        followerCount: Number(row?.follower_count || 0),
-        followingCount: Number(row?.following_count || 0),
-        trackCount: 0,
-        createdAt: Number(row?.created_at || now),
-        updatedAt: Number(row?.updated_at || now),
-      };
-    }
-    if (isExploreR2CatalogEnabled066(env)) {
-      try { await syncExploreCatalogArtist066(env, profile); }
-      catch (error) { console.warn('[SORIDRAW 097] nickname artist sync deferred:', String(error?.message || error || 'unknown')); }
-    }
-    await invalidatePublicProfileFirstViewEdgeCache(request, [uid, previousHandle, String(profile.handle || "")].filter(Boolean));
-  } else if (!profile) {
-    profile = { uid, nickname: String(existing.nickname || nickname), handle: previousHandle };
   }
+  if (!changedRow && !currentRow) {
+    // 공개 프로필 행이 없는 본인 계정: 기존 전체 저장과 같은 upsert 경로 재사용.
+    await upsertPublicProfileFromFirebase(env, authContext, now);
+    if (tooLong) throwApi("INVALID_NICKNAME", "\uB2C9\uB124\uC784\uC740 1~20\uC790\uB85C \uC785\uB825\uD574\uC8FC\uC138\uC694.", 400);
+    changedRow = await updateRow();
+    if (!changedRow) currentRow = await readRow();
+    if (!changedRow && !currentRow) throwApi("PROFILE_NOT_FOUND", "\uD504\uB85C\uD544\uC744 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", 409);
+  }
+
+  if (!changedRow) {
+    // 미변경(기존 값과 동일): 쓰기 0, 현재 D1 행 기준 응답.
+    return json({ ok: true, data: { profile: profileFromRow(currentRow) } }, 200, cors);
+  }
+
+  // FTS: bio는 요청이 아니라 D1의 현재 값을 SQL 안에서 읽어 동시 소개 수정과 충돌하지 않게 한다.
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM profile_search_fts WHERE uid = ?").bind(uid),
+    env.DB.prepare("INSERT INTO profile_search_fts (uid, nickname, bio) SELECT uid, ?, COALESCE(bio, '') FROM public_profiles WHERE uid = ?")
+      .bind(nickname, uid),
+  ]);
+
+  const latest = profileFromRow(changedRow);
+  const handle = latest.handle.replace(/^@+/, "");
+  const patchedBundle = await patchPublicProfileBundle245(env, uid, latest, handle, null);
+  const profile = patchedBundle?.body?.data?.profile || latest;
+  if (isExploreR2CatalogEnabled066(env)) {
+    try { await syncExploreCatalogArtist066(env, profile); }
+    catch (error) { console.warn('[SORIDRAW 097] nickname artist sync deferred:', String(error?.message || error || 'unknown')); }
+  }
+  await invalidatePublicProfileFirstViewEdgeCache(request, [uid, handle].filter(Boolean));
   return json({ ok: true, data: { profile } }, 200, cors);
 }
 __name(handleMyProfileNicknameOnly097, "handleMyProfileNicknameOnly097");

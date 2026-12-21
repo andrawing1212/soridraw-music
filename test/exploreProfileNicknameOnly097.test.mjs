@@ -32,7 +32,11 @@ function makeEnv() {
     bind: (...a) => bindStmt(sql, a),
     sql,
     args,
-    first: async () => { log.reads += 1; return sqlite.prepare(sql).get(...args) || null; },
+    first: async () => {
+      const row = sqlite.prepare(sql).get(...args) || null;
+      if (/^s*UPDATE/i.test(sql)) { log.sql.push(sql); if (row) log.writes += 1; } else log.reads += 1;
+      return row;
+    },
     run: async () => {
       log.writes += 1; log.sql.push(sql);
       const r = sqlite.prepare(sql).run(...args);
@@ -74,14 +78,14 @@ function build(h) {
 }
 
 function helpers(over = {}) {
-  const calls = { invalidate: [], patch: [], upsert: 0, artist: 0 };
+  const calls = { invalidate: [], patch: [], patchBaseline: [], upsert: 0, artist: 0 };
   return {
     calls,
     throwApi: (code, message, status) => { const e = new Error(message); e.code = code; e.status = status; throw e; },
     json: (data, status) => ({ status, data }),
     readExploreSharedProfileByUid247: async () => null,
     upsertPublicProfileFromFirebase: async () => { calls.upsert += 1; },
-    patchPublicProfileBundle245: async (env, uid, patch) => { calls.patch.push(patch); return null; },
+    patchPublicProfileBundle245: async (env, uid, patch, prevHandle, baseline) => { calls.patch.push(patch); calls.patchBaseline.push(baseline); return null; },
     parseProfileGenres: (v) => JSON.parse(v || '[]'),
     isExploreR2CatalogEnabled066: () => true,
     syncExploreCatalogArtist066: async () => { calls.artist += 1; },
@@ -117,7 +121,13 @@ test('닉네임만 변경: 다른 컬럼은 동시 수정 값 그대로, FTS는 
   assert.deepEqual(fts.map((r) => ({ ...r })), [{ nickname: '새 닉네임', bio: '새 소개' }]);
   assert.ok(log.sql.some((s) => /SET nickname = \?, profile_customized = 1, updated_at = \?/.test(s)));
   assert.ok(!log.sql.some((s) => /bio = \?|handle = \?|avatar_url = \?/.test(s)), 'nickname 외 컬럼 SET 금지');
-  assert.deepEqual(h.calls.patch[0] && Object.keys(h.calls.patch[0]).sort(), ['nickname', 'uid', 'updatedAt']);
+  // R2 번들 patch 는 최신 D1 행 기준(동시 수정된 bio/SNS/장르/핸들 포함)이고 baseline 은 null(patch 시점 재조회)
+  assert.equal(h.calls.patch.length, 1);
+  assert.equal(h.calls.patchBaseline[0], null);
+  assert.equal(h.calls.patch[0].bio, '새 소개');
+  assert.equal(h.calls.patch[0].socialLinks.spotify, 'S2');
+  assert.deepEqual(h.calls.patch[0].genres, ['rock']);
+  assert.equal(h.calls.patch[0].handle, 'h_two');
   assert.equal(h.calls.invalidate.length, 1);
   assert.equal(h.calls.artist, 1);
 });
@@ -177,4 +187,39 @@ test('핸들러 분리: handleMyProfileUpdate 는 mode 만 분기하고 기존 �
   assert.match(upd, /!mutation252 && body && Object\.prototype\.hasOwnProperty\.call\(body, "mode"\)/);
   assert.match(upd, /INVALID_PROFILE_MODE/);
   assert.match(upd, /nickname\.length > 40/, '전체 저장 40자 유지');
+});
+
+test('R2 번들: 오래된 번들이 있어도 동시 수정된 최신 D1 값이 번들에 반영(유실 없음)', async () => {
+  const { env, sqlite } = makeEnv();
+  seedRow(sqlite);
+  const staleBundle = { body: { data: { profile: { uid: 'u1', nickname: '기존닉', bio: '소개글', handle: 'h_one', genres: ['pop'], socialLinks: { spotify: 'S' }, followerCount: 7 } } } };
+  let written = null;
+  // 실제 patchPublicProfileBundle245 와 같은 병합 의미: patch 시점의 번들(오래된 값) 위에 profilePatch 를 덮어씀
+  const h = helpers({
+    patchPublicProfileBundle245: async (e, uid, patch) => {
+      const prev = staleBundle.body.data.profile;
+      written = { ...prev, ...patch, socialLinks: { ...prev.socialLinks, ...patch.socialLinks } };
+      return { body: { data: { profile: written } } };
+    },
+  });
+  sqlite.prepare("UPDATE public_profiles SET bio='동시 소개', genre_override='[\"jazz\"]', spotify_url='S9' WHERE uid='u1'").run();
+  const res = await call(build(h), env, '신규닉');
+  assert.equal(written.nickname, '신규닉');
+  assert.equal(written.bio, '동시 소개');
+  assert.deepEqual(written.genres, ['jazz']);
+  assert.equal(written.socialLinks.spotify, 'S9');
+  assert.equal(written.followerCount, 7, '번들 고유 통계는 유지');
+  assert.equal(res.data.data.profile.bio, '동시 소개');
+});
+
+test('미변경(20자 이하 동일 값): 쓰기 0·번들/무효화 호출 0, 응답은 D1 현재 행 기준 전체 형태', async () => {
+  const { env, sqlite, log } = makeEnv();
+  seedRow(sqlite);
+  const h = helpers();
+  const res = await call(build(h), env, '기존닉');
+  assert.equal(log.writes, 0);
+  assert.equal(h.calls.patch.length, 0);
+  assert.equal(h.calls.invalidate.length, 0);
+  assert.equal(res.data.data.profile.bio, '소개글');
+  assert.equal(res.data.data.profile.handle, 'h_one');
 });

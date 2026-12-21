@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { rewriteActive } from './explore-profile-active-anchors.mjs';
 import { patchActiveCore } from './explore-profile-inactive-stage.mjs';
 
 const blob = id => execFileSync('git', ['cat-file', 'blob', id], { maxBuffer: 4000000, encoding: 'utf8' });
@@ -70,6 +71,63 @@ test('offset, count, dependency, writer, syntax and double-application failures 
   assert.throws(() => patchActiveCore(fixture + 'const = ;'), /CORE_SYNTAX/);
   assert.throws(() => patchActiveCore(fixture + 'var PROFILE_MEDIA_CONTRACT_098;'), /CORE_SYNTAX/);
   assert.throws(() => patchActiveCore(candidate), /ALREADY_PATCHED/);
+});
+
+// Keep all four handler ranges and the total byte length unchanged. The
+// statement-level checks must reject these even without the inventory pin.
+function mutate(before, after) {
+  assert.ok(fixture.includes(before) && after.length <= before.length);
+  const changed = fixture.replace(before, () => after.padEnd(before.length));
+  assert.equal(Buffer.byteLength(changed), Buffer.byteLength(fixture));
+  return changed;
+}
+
+test('nested pivot shadows in the owning handler or another handler hold', () => {
+  const known = 'const knownPublic251 = validExploreProfileR2Bundle020(baseline251);';
+  assert.throws(() => patchActiveCore(mutate(known, '{ let baseline251 = null; }')), /ACTIVE_PIVOT_baseline251/);
+  assert.throws(() => patchActiveCore(mutate(known, '{ const {writeMediaWarm251} = {}; }')), /ACTIVE_PIVOT_writeMediaWarm251/);
+  assert.throws(() => patchActiveCore(mutate(known, '{ let writeProfileRecovery251; }')), /ACTIVE_PIVOT_writeProfileRecovery251/);
+});
+
+test('same handler length with changed pivot end, length or position holds', () => {
+  assert.throws(() => patchActiveCore(mutate('let baseline251 = null;\n  try', 'let baseline251 = null ;\n try')), /ACTIVE_PIVOT_baseline251/);
+  assert.throws(() => patchActiveCore(mutate('"writeMediaWarm251");\n  const', '"writeMediaWarm251") ;\n const')), /ACTIVE_PIVOT_writeMediaWarm251/);
+  assert.throws(() => patchActiveCore(mutate('  const writeMediaRecovery251 =', '   const writeMediaRecovery251=')), /ACTIVE_PIVOT_writeMediaRecovery251/);
+});
+
+test('same-length writer changes to SQL, bindings and terminal call hold', () => {
+  const sql = 'SET ${column} = ?, profile_customized = 1';
+  const bind = '.bind(publicUrl, now, authContext.uid).run()';
+  assert.throws(() => patchActiveCore(mutate(sql, sql.replace('= 1', '= 0'))), /ACTIVE_WRITERS/);
+  assert.throws(() => patchActiveCore(mutate(bind, '.bind(now, publicUrl, authContext.uid).run()')), /ACTIVE_WRITERS/);
+  assert.throws(() => patchActiveCore(mutate(bind, bind.replace('.run()', '.all()'))), /ACTIVE_WRITERS/);
+});
+
+// Exercise anchor validation directly, without weakening the stage's Git pins.
+function rejectsReference(changed) {
+  assert.ok(changed !== reviewed);
+  const check = (ok, code) => { if (!ok) throw Error(code); };
+  assert.throws(() => rewriteActive(fixture, changed, check), /REFERENCE_BOUNDARY/);
+}
+
+test('097 requires exactly one mode and nickname boundary inside update', () => {
+  const update = declaration(reviewed, handlers[0]);
+  const marker = '// SORIDRAW_PROFILE_NICKNAME_ONLY_097_20261222';
+  const replaceUpdate = code => reviewed.replace(update, () => code);
+  rejectsReference(reviewed + '\n// const nickname = ');
+  rejectsReference(replaceUpdate(update.replace('const nickname = ', 'let nickname = ')) + '\n// const nickname = ');
+  rejectsReference(replaceUpdate(update.replace(marker, marker + '\n  ' + marker)));
+  rejectsReference(replaceUpdate(update.replace(marker, '')) + '\n' + marker);
+  rejectsReference(replaceUpdate(update.replace('const bio = ', '{ const nickname = "shadow"; }\n  const bio = ')));
+});
+
+test('098 rejects duplicate, misplaced or non-adjacent contract and handler boundaries', () => {
+  const contract = '// SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222\nconst PROFILE_MEDIA_CONTRACT_098';
+  rejectsReference(reviewed + '\n/* ' + contract + ' */');
+  rejectsReference(reviewed.replace(contract, 'const PROFILE_MEDIA_CONTRACT_098') + '\n/* ' + contract + ' */');
+  rejectsReference(reviewed + '\n// __name(handleProfileMediaUpload,');
+  rejectsReference(reviewed + '\n// async function handleProfileMediaBatchUpload248(');
+  rejectsReference(reviewed.replace('async function handleProfileMediaGet(', 'void 0;\nasync function handleProfileMediaGet('));
 });
 
 function program(source) {

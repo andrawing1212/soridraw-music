@@ -62,8 +62,8 @@ jobs:
           done
           test "$(git hash-object cloudflare/explore-worker/canonical/preview-worker.js)" = 95f2d4d774fce2a7ea349fdbda52302e7e673881
           test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 748527522bdb81f0f9036587a5f6334fe0c5e975
-          test "$(git hash-object qa/explore-profile-active-anchors.mjs)" = 99c16f693be5ff50ccf64d73348c7fb07a81b91f
-          test "$(git hash-object qa/verify-explore-profile-active-anchors.mjs)" = 6b4867f2ff20e9e8d06992e1e48411cd177eefcb
+          test "$(git hash-object qa/explore-profile-active-anchors.mjs)" = c026adebb5a979fa07230549eb89f974a991894a
+          test "$(git hash-object qa/verify-explore-profile-active-anchors.mjs)" = 7cc85a444c7d080e4756157fc342633c652fbb19
           test "$(git hash-object qa/verify-explore-profile-inactive-stage.mjs)" = ba0e8fe6be649fce2e861b68e23d993d57522dee
           test "$(git hash-object qa/server-466-like-count-stage-pins.mjs)" = f8956cec91263e8bb4ce1060decff0cf4a5aea77
           test "$(git hash-object scripts/app511-pinned-release-plan.json)" = a13c9ee66154c75f7997958964841d942eb25f8d

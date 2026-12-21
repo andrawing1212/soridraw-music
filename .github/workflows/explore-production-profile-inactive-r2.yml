@@ -1,5 +1,6 @@
-name: Explore 운영 프로필 097·098 비활성 후보 등록
+name: Explore 운영 프로필 097·098 비활성 후보 등록 (2차 승인 단건)
 # #1603. 독립 검토·통합 후에만 수동 1회. 결과와 무관하게 종료 후 비활성화.
+# 기존 50876421842는 POST 이전 중단 이력으로 보존한다. 이 파일의 최초 실행만 허용한다.
 on:
   workflow_dispatch:
     inputs:
@@ -25,7 +26,7 @@ jobs:
     if: >-
       github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
       github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
-      github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha &&
+      github.run_number == 1 && github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha &&
       inputs.approval == 'STAGE_EXPLORE_PROFILE_097_098_INACTIVE_ONLY'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -53,7 +54,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(node --version)" = v24.15.0
           repo="repos/$GITHUB_REPOSITORY"
-          runs="$repo/actions/workflows/explore-production-profile-inactive.yml/runs"
+          workflow=explore-production-profile-inactive-r2.yml
+          test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/$workflow@refs/heads/main"
+          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = 1:1
+          runs="$repo/actions/workflows/$workflow/runs"
           test "$(gh api "$runs?event=workflow_dispatch&per_page=1" --jq 'if .total_count == 1 then .workflow_runs[0].id else 0 end')" = "$GITHUB_RUN_ID"
           # 097 이전과 097 적용 후의 저장소 공개 기준 코드만 Git 객체로 준비한다.
           for blob in 8f800e685b30a035dfc50dabe11db131bf638a22 e0503a4ec5ee28602e0a1b2b030e2b166f454562; do

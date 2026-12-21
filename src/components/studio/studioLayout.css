@@ -11961,15 +11961,6 @@ html[data-soridraw-theme="studio-black"] {
 }
 
 @media (min-width: 1100px) {
-  /* APP472 (#1603): raise the actual fixed Generate bar by 30px on the
-   * desktop/tablet workspace. Expanded and collapsed controls share this
-   * visible-bottom baseline; APP470 scroll clearance already derives from
-   * expanded-bottom, so the last card moves by the same amount at scroll end
-   * instead of adding a second input-to-bar gap. Compact viewports stay at 30px. */
-  html[data-soridraw-theme="studio-black"] {
-    --soridraw-action-visual-bottom-gap: 60px;
-  }
-
   html[data-soridraw-theme="studio-black"]
   .soridraw-studio-split-workspace[data-scroll-isolated="true"]
   > .soridraw-studio-builder-pane[data-pane-mode="mobile"] {
@@ -18341,21 +18332,22 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
   }
 }
 
-/* APP470 (#1603) — 스크롤 콘텐츠 끝 여백만 +30px 확대(생성하기바 위치·폭·높이·반응형 불변).
- * 기존 정상 여백(builder 136px / mobile-mode 111px, result 28px)에 30px를 더한 값으로 한 번만 지정한다.
+/* APP470/471 (#1603) — 스크롤 콘텐츠 끝 여백(생성하기바 위치·폭·높이·반응형 불변).
+ * APP471: 영상 24~30초에서 바 Y 불변, 입력 카드 위치만 약 28~30px 이동.
+ * 분할 Builder의 기존 바 기준 추가 여백 30px에 30px를 더해 60px 확보한다. Result는 APP470 값 그대로.
  * is-create-vertical(builder 0 / result 96px)은 더 높은 specificity 규칙이 유지하므로 영향 없음.
  * Music Note/Library result는 자체 48px 내부 여백이 있어 제외한다. */
 @media (min-width: 1100px) {
   html[data-soridraw-theme="studio-black"]
   .soridraw-studio-split-workspace[data-scroll-isolated="true"]
   > .soridraw-studio-builder-pane[data-pane-mode="mobile"] {
-    padding-bottom: max(0px, calc(var(--soridraw-action-expanded-bottom, 4px) + var(--soridraw-action-row-height, 85px) + 30px - var(--soridraw-studio-isolated-bottom-inset, 0px))) !important;
+    padding-bottom: max(0px, calc(var(--soridraw-action-expanded-bottom, 4px) + var(--soridraw-action-row-height, 85px) + 60px - var(--soridraw-studio-isolated-bottom-inset, 0px))) !important;
   }
 
   html[data-soridraw-theme="studio-black"]
   .soridraw-studio-split-workspace[data-scroll-isolated="true"]
   > .soridraw-studio-builder-pane:not([data-pane-mode="mobile"]) {
-    padding-bottom: max(0px, calc(var(--soridraw-action-expanded-bottom, 4px) + var(--soridraw-action-row-height, 85px) + 30px - var(--soridraw-studio-isolated-bottom-inset, 0px))) !important;
+    padding-bottom: max(0px, calc(var(--soridraw-action-expanded-bottom, 4px) + var(--soridraw-action-row-height, 85px) + 60px - var(--soridraw-studio-isolated-bottom-inset, 0px))) !important;
   }
 
   :root[data-soridraw-theme="studio-black"] .soridraw-studio-split-workspace[data-scroll-isolated="true"]

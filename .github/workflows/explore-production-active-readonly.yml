@@ -3,6 +3,7 @@ name: SORIDRAW Explore production active Worker readonly (Manual Only)
 # Manual-only, GET-only. No checkout, no deployment, no D1/R2/Firestore access, no secrets or module content printed.
 # Reads only the active soridraw-explore-api deployment metadata and boolean marker presence of the active modules.
 # One-shot by design: after the single approved run, disable this workflow (Actions > Disable workflow) or remove the file in a follow-up PR.
+# run_attempt only blocks re-runs of the same run: record the approved run ID in #1603 and disable the workflow immediately after it ends.
 # Error output is limited to fixed codes; API response bodies/headers are never logged. IDs are regex-validated before use or output.
 on:
   workflow_dispatch:
@@ -12,8 +13,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: soridraw-explore-production-active-readonly
@@ -44,6 +44,8 @@ jobs:
           const NAME=/^[A-Za-z0-9._\/-]{1,120}$/;
           class Fixed extends Error{}
           const fail=(code)=>{throw new Fixed(code);};
+          const uuidOf=(x,code)=>{if(typeof x!=='string'||!UUID.test(x))fail(code);return x.toLowerCase();};
+          const isoOf=(x,code)=>{if(typeof x!=='string'||!ISO.test(x))fail(code);return x;};
           if(!token){console.error('EXPLORE_READONLY_FAILED AUTH_UNAVAILABLE');process.exit(2);}
           const base='https://api.cloudflare.com/client/v4/accounts/'+account;
           const get=async(path)=>{
@@ -61,43 +63,42 @@ jobs:
             'SORIDRAW_PROFILE_NICKNAME_ONLY_097_20261222',
             'SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222',
           ];
+          const identity=['handleMyProfileUpdate','handleProfileMediaUpload'];
           (async()=>{
             const dep=await get('/workers/scripts/'+worker+'/deployments');
-            const d=(Array.isArray(dep?.deployments)?dep.deployments:Array.isArray(dep)?dep:[])[0];
-            if(!d||!UUID.test(String(d.id||''))||!ISO.test(String(d.created_on||'')))fail('DEPLOYMENT_INVALID');
-            const versions=(Array.isArray(d.versions)?d.versions:[]).map(v=>{
-              if(!UUID.test(String(v?.version_id||''))||typeof v.percentage!=='number')fail('VERSION_INVALID');
-              return {version_id:v.version_id,percentage:v.percentage};
-            });
-            console.log('EXPLORE_ACTIVE_DEPLOYMENT',JSON.stringify({id:d.id,created_on:d.created_on,versions}));
-            const active=versions.filter(v=>v.percentage>0);
-            if(active.length!==1||active[0].percentage<99.99)fail('ACTIVE_VERSION_MIXED_OR_MISSING');
-            const id=active[0].version_id;
-            console.log('EXPLORE_ACTIVE_VERSION='+id);
+            const list=Array.isArray(dep?.deployments)?dep.deployments:Array.isArray(dep)?dep:[];
+            const d=list[0];
+            if(!d||typeof d!=='object')fail('DEPLOYMENT_INVALID');
+            const depId=uuidOf(d.id,'DEPLOYMENT_ID_INVALID'), depTime=isoOf(d.created_on,'DEPLOYMENT_TIME_INVALID');
+            if(!Array.isArray(d.versions)||d.versions.length!==1)fail('ACTIVE_VERSION_NOT_SINGLE');
+            const only=d.versions[0];
+            const id=uuidOf(only?.version_id,'VERSION_ID_INVALID');
+            if(typeof only.percentage!=='number'||only.percentage!==100)fail('ACTIVE_VERSION_NOT_100');
+            console.log('EXPLORE_ACTIVE_DEPLOYMENT',JSON.stringify({id:depId,created_on:depTime,version_id:id,percentage:100}));
             const v=await get('/workers/workers/'+worker+'/versions/'+id+'?include=modules');
-            if(String(v?.id||'').toLowerCase()!==id.toLowerCase())fail('VERSION_MISMATCH');
-            const created=String(v.metadata?.created_on||v.created_on||'');
-            if(!ISO.test(created))fail('VERSION_TIME_INVALID');
+            if(uuidOf(v?.id,'VERSION_RESPONSE_ID_INVALID')!==id)fail('VERSION_MISMATCH');
+            const created=isoOf(v.metadata?.created_on??v.created_on,'VERSION_TIME_INVALID');
             const mods=Array.isArray(v.modules)?v.modules:[];
             if(!mods.length)fail('MODULES_MISSING');
-            const mainName=String(v.main_module||'');
-            if(!NAME.test(mainName))fail('MAIN_MODULE_INVALID');
-            const out=[];let mainSeen=false;const hits=Object.fromEntries(markers.map(k=>[k,false]));
+            if(typeof v.main_module!=='string'||!NAME.test(v.main_module))fail('MAIN_MODULE_INVALID');
+            const hashes=[];let mainSeen=false;
+            const hits=Object.fromEntries(markers.concat(identity).map(k=>[k,false]));
             for(const m of mods){
-              if(!NAME.test(String(m?.name||'')))fail('MODULE_NAME_INVALID');
+              if(typeof m?.name!=='string'||!NAME.test(m.name))fail('MODULE_NAME_INVALID');
               if(typeof m.content_base64!=='string'||!m.content_base64)fail('MODULE_CONTENT_MISSING');
               const bytes=Buffer.from(m.content_base64,'base64');
               if(!bytes.length||bytes.length>20*1024*1024)fail('MODULE_SIZE_INVALID');
-              if(m.name===mainName)mainSeen=true;
+              if(m.name===v.main_module)mainSeen=true;
               const text=bytes.toString('utf8');
-              for(const k of markers)if(text.includes(k))hits[k]=true;
-              out.push({name:m.name,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
+              for(const k of Object.keys(hits))if(text.includes(k))hits[k]=true;
+              hashes.push(createHash('sha256').update(bytes).digest('hex'));
             }
             if(!mainSeen)fail('MAIN_MODULE_NOT_FOUND');
             console.log('EXPLORE_VERSION_CREATED_ON='+created);
-            console.log('EXPLORE_MAIN_MODULE='+mainName);
-            console.log('EXPLORE_MODULES',JSON.stringify(out));
+            console.log('EXPLORE_MODULE_SHA256',JSON.stringify(hashes));
             console.log('EXPLORE_MARKERS_ANY_MODULE',JSON.stringify(hits));
+            // Identity symbols prove the bytes are the Explore profile Worker; 096/097/098 are reported only (097/098 may legitimately be false before release).
+            if(!identity.every(k=>hits[k]))fail('IDENTITY_MARKERS_MISSING');
             console.log('EXPLORE_READONLY=PASS');
           })().catch(e=>{console.error('EXPLORE_READONLY_FAILED',e instanceof Fixed?e.message:'UNEXPECTED');process.exit(1);});
           NODE

@@ -1,0 +1,145 @@
+name: Explore 운영 Worker URL 설정 1회 읽기 전용 확인
+# #1603 독립 검토·병합 후 최초 수동 실행만 허용. 결과와 무관하게 종료 즉시 담당자가 비활성화한다.
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: READ_EXPLORE_PRODUCTION_WORKER_URLS_ONCE
+        required: true
+        type: string
+      reviewed_main_sha:
+        description: 독립 검토한 변경을 통합한 main의 정확한 40자리 SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
+      github.run_number == 1 && github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha &&
+      inputs.approval == 'READ_EXPLORE_PRODUCTION_WORKER_URLS_ONCE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      REVIEWED_MAIN_SHA: ${{ inputs.reviewed_main_sha }}
+      APPROVAL: ${{ inputs.approval }}
+    steps:
+      # 계정 ID를 실행 로그에 넣지 않는다. 고정한 stage 파일을 텍스트로만 읽는다.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: /qa/explore-profile-inactive-stage.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15.0'
+          token: ''
+          package-manager-cache: false
+      - name: 승인·원본 고정 및 자격증명 없는 오프라인 자체 점검
+        id: preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${CF_TOKEN+x}"
+          test "$APPROVAL" = READ_EXPLORE_PRODUCTION_WORKER_URLS_ONCE
+          test "$REVIEWED_MAIN_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = 1:1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 748527522bdb81f0f9036587a5f6334fe0c5e975
+          test "$(node --version)" = v24.15.0
+          cat > "$RUNNER_TEMP/worker-urls.cjs" <<'JS'
+          const {readFileSync} = require('node:fs');
+          const worker = 'soridraw-explore-api';
+          function endpoint() {
+            const source = readFileSync('qa/explore-profile-inactive-stage.mjs', 'utf8');
+            const root = source.match(/const root = '(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers)';/);
+            if (!root) throw new Error();
+            return root[1] + '/workers/' + worker;
+          }
+
+          function classify(status, data, badJson = false) {
+            const success = typeof data?.success === 'boolean' ? data.success : 'unknown';
+            const metadata = 'http=' + status + ' success=' + success;
+            const fail = reason => 'SETTINGS_READ_FAILED ' + metadata + ' reason=' + reason;
+            if (status < 200 || status >= 300) return fail('HTTP_ERROR');
+            if (badJson) return fail('BAD_JSON');
+            if (success !== true) return fail('API_NOT_SUCCESS');
+            const info = data.result;
+            if (!info || typeof info !== 'object' || Array.isArray(info)) return fail('RESULT_INVALID');
+            if (info.name !== worker) return fail('WORKER_NAME_MISMATCH');
+            const settings = info.subdomain;
+            if (typeof settings?.enabled !== 'boolean') return fail('ENABLED_INVALID');
+            if (typeof settings.previews_enabled !== 'boolean') return fail('PREVIEWS_ENABLED_INVALID');
+            return 'SETTINGS_READ_OK ' + metadata + ' enabled=' + settings.enabled +
+              ' previews_enabled=' + settings.previews_enabled;
+          }
+
+          function selfCheck() {
+            const assert = require('node:assert/strict');
+            endpoint();
+            const settings = {enabled: false, previews_enabled: false};
+            const data = {success: true, result: {name: worker, subdomain: settings}, extra: 'private'};
+            for (const enabled of [false, true]) for (const previews of [false, true]) {
+              settings.enabled = enabled;
+              settings.previews_enabled = previews;
+              assert.equal(classify(200, data), 'SETTINGS_READ_OK http=200 success=true enabled=' +
+                enabled + ' previews_enabled=' + previews);
+            }
+            settings.enabled = 'false';
+            assert.match(classify(200, data), /reason=ENABLED_INVALID$/);
+            settings.enabled = false;
+            delete settings.previews_enabled;
+            assert.match(classify(200, data), /reason=PREVIEWS_ENABLED_INVALID$/);
+            data.result.name = 'private';
+            assert.match(classify(200, data), /reason=WORKER_NAME_MISMATCH$/);
+            assert.equal(classify(403, {success: false}), 'SETTINGS_READ_FAILED http=403 success=false reason=HTTP_ERROR');
+            assert.equal(classify(200, {success: 'private'}), 'SETTINGS_READ_FAILED http=200 success=unknown reason=API_NOT_SUCCESS');
+            assert.match(classify(200, null, true), /reason=BAD_JSON$/);
+          }
+
+          async function read() {
+            const env = process.env;
+            if (env.APPROVAL !== 'READ_EXPLORE_PRODUCTION_WORKER_URLS_ONCE' ||
+                env.REVIEWED_MAIN_SHA !== env.GITHUB_SHA || env.GITHUB_REF !== 'refs/heads/main' ||
+                env.GITHUB_RUN_NUMBER !== '1' || env.GITHUB_RUN_ATTEMPT !== '1') throw new Error();
+            if (!env.CF_TOKEN) return 'SETTINGS_READ_FAILED http=none success=unknown reason=AUTH_UNAVAILABLE';
+            const response = await fetch(endpoint(), {
+              method: 'GET', redirect: 'error', signal: AbortSignal.timeout(45000),
+              headers: {Authorization: 'Bearer ' + env.CF_TOKEN, 'Content-Type': 'application/json'},
+            });
+            let data;
+            try { data = await response.json(); }
+            catch { return classify(response.status, null, true); }
+            return classify(response.status, data);
+          }
+
+          if (process.argv[2] === '--self-check') {
+            try { selfCheck(); } catch { process.exit(1); }
+          } else if (process.argv[2] === '--read') {
+            read().catch(() => 'SETTINGS_READ_FAILED http=none success=unknown reason=REQUEST_FAILED')
+              .then(line => {
+                console.log(line);
+                if (!line.startsWith('SETTINGS_READ_OK ')) process.exitCode = 1;
+              });
+          } else process.exit(1);
+          JS
+          node "$RUNNER_TEMP/worker-urls.cjs" --self-check || { echo 'SETTINGS_READ_FAILED http=none success=unknown reason=SELF_CHECK'; exit 1; }
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: 운영 Worker URL 설정 GET 1회
+        if: success() && steps.preflight.outputs.verified == 'true'
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$RUNNER_TEMP/worker-urls.cjs" --read

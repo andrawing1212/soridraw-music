@@ -9759,7 +9759,8 @@ async function handleMyProfileNicknameOnly097(request, env, cors, authContext, b
   }
   if (!changedRow && !currentRow) {
     // 공개 프로필 행이 없는 본인 계정: 기존 전체 저장과 같은 upsert 경로 재사용.
-    await upsertPublicProfileFromFirebase(env, authContext, now);
+    // SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222: 외부 공개 자격이 불명확하므로 is_public=0 으로 생성(공개 전환은 사용자의 별도 동작).
+    await ensureOwnProfileRowForMedia098(env, authContext, now);
     if (tooLong) throwApi("INVALID_NICKNAME", "\uB2C9\uB124\uC784\uC740 1~20\uC790\uB85C \uC785\uB825\uD574\uC8FC\uC138\uC694.", 400);
     changedRow = await updateRow();
     if (!changedRow) currentRow = await readRow();
@@ -10287,8 +10288,44 @@ async function handleProfileUnifiedSave252(request, env, cors) {
   });
 }
 
+// SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222
+const PROFILE_MEDIA_CONTRACT_098 = "private-safe-098";
+async function ensureOwnProfileRowForMedia098(env, authContext, now) {
+  const uid = String(authContext?.uid || "").trim();
+  if (!uid) throwApi("UNAUTHORIZED", "\uB85C\uADF8\uC778\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", 401);
+  const readRow = async () => await env.DB.prepare(
+    "SELECT is_public FROM public_profiles WHERE uid = ? LIMIT 1"
+  ).bind(uid).first();
+  let row = await readRow();
+  if (row) return { isPublic: Number(row.is_public || 0) === 1, created: false };
+  // 행 없는 본인 회원: 기존 지연 생성 경로(upsertPublicProfileFromFirebase)와 같은 계정 정보를 쓰되 비공개로 만든다.
+  const userData = await fetchFirestoreDocument(["users", uid], authContext);
+  if (!userData) {
+    throwApi("USER_PROFILE_NOT_FOUND", "\uC0AC\uC6A9\uC790 \uD504\uB85C\uD544\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", 409);
+  }
+  const emailPrefix = String(authContext.email || "").split("@")[0].trim();
+  const nickname = firstNonEmptyString(
+    userData.nickname,
+    userData.displayName,
+    authContext.displayName,
+    emailPrefix,
+    "SORIDRAW \uC0AC\uC6A9\uC790"
+  ).slice(0, 80);
+  const avatarUrl = firstNonEmptyString(userData.photoURL, authContext.picture).slice(0, 4e3);
+  // DO NOTHING: 동시 요청이 먼저 만든(또는 공개로 전환한) 행을 절대 덮어쓰지 않는다.
+  await env.DB.prepare(`
+    INSERT INTO public_profiles (uid, nickname, avatar_url, bio, is_public, created_at, updated_at)
+    VALUES (?, ?, ?, '', 0, ?, ?)
+    ON CONFLICT(uid) DO NOTHING
+  `).bind(uid, nickname, avatarUrl, now, now).run();
+  row = await readRow();
+  if (!row) throwApi("PROFILE_NOT_FOUND", "\uD504\uB85C\uD544\uC744 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", 409);
+  return { isPublic: Number(row.is_public || 0) === 1, created: true };
+}
+__name(ensureOwnProfileRowForMedia098, "ensureOwnProfileRowForMedia098");
 async function handleProfileMediaUpload(request, env, cors, kind) {
   // SORIDRAW_PROFILE_MEDIA_TARGETED_R2_246_20260930
+  // SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222
   const authContext = await requireExploreAuth(request);
   await enforceUserRateLimit(env, authContext.uid, "profile-media", RATE_LIMITS.profileMedia);
   if (!env?.PROFILE_MEDIA) throwApi("PROFILE_MEDIA_NOT_CONFIGURED", "\uD504\uB85C\uD544 \uC774\uBBF8\uC9C0 \uC800\uC7A5\uC18C \uC5F0\uACB0\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", 503);
@@ -10302,6 +10339,8 @@ async function handleProfileMediaUpload(request, env, cors, kind) {
   if (!bytes.byteLength || bytes.byteLength > maxBytes) throwApi("PAYLOAD_TOO_LARGE", "\uD504\uB85C\uD544 \uC774\uBBF8\uC9C0 \uC6A9\uB7C9\uC774 \uB108\uBB34 \uD07D\uB2C8\uB2E4.", 413);
 
   const now = Date.now();
+  // R2 쓰기 이전: 본인 행 확보(없으면 is_public=0 지연 생성). 실패/거부 시 여기서 끝나 R2 쓰기 0.
+  await ensureOwnProfileRowForMedia098(env, authContext, now);
   const key = getProfileMediaKey(authContext.uid, kind);
   await env.PROFILE_MEDIA.put(key, bytes, {
     httpMetadata: { contentType: "image/webp", cacheControl: "public, max-age=3600" },
@@ -10312,43 +10351,39 @@ async function handleProfileMediaUpload(request, env, cors, kind) {
   const publicUrl = `${origin}/v1/profile-media/${encodeURIComponent(authContext.uid)}/${kind}?v=${now}`;
   const column = kind === "avatar" ? "avatar_url" : "background_url";
 
-  let baseline251 = null;
-  try { baseline251 = await readExploreSharedProfileByUid247(env, authContext.uid); } catch {}
-  const knownPublic251 = validExploreProfileR2Bundle020(baseline251);
-
-  const writeMediaWarm251 = async () => await env.DB.prepare(`
+  // is_public 은 SET 에 넣지 않는다: 기존 값(공개/비공개) 원자적 보존. RETURNING 으로 최종 값 확인.
+  const writeMedia098 = async () => await env.DB.prepare(`
     UPDATE public_profiles
     SET ${column} = ?, profile_customized = 1, updated_at = ?
     WHERE uid = ?
-  `).bind(publicUrl, now, authContext.uid).run();
-  const writeMediaRecovery251 = async () => await env.DB.prepare(`
-    UPDATE public_profiles
-    SET ${column} = ?, profile_customized = 1, is_public = 1, updated_at = ?
-    WHERE uid = ?
-  `).bind(publicUrl, now, authContext.uid).run();
+    RETURNING is_public
+  `).bind(publicUrl, now, authContext.uid).first();
+  let written098 = await writeMedia098();
+  if (!written098) {
+    await ensureOwnProfileRowForMedia098(env, authContext, now);
+    written098 = await writeMedia098();
+  }
+  if (!written098) throwApi("PROFILE_NOT_FOUND", "\uD504\uB85C\uD544\uC744 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", 409);
+  const isPublic098 = Number(written098.is_public || 0) === 1;
 
-  let updated = knownPublic251 ? await writeMediaWarm251() : await writeMediaRecovery251();
-  if (Number(updated?.meta?.changes || 0) === 0) {
-    await upsertPublicProfileFromFirebase(env, authContext, now);
-    updated = await writeMediaRecovery251();
+  // 비공개 프로필은 공개 R2 번들/첫 화면 캐시를 만들거나 갱신하지 않는다.
+  if (isPublic098) {
+    const profilePatch = kind === "avatar"
+      ? { avatarUrl: publicUrl, updatedAt: now }
+      : { backgroundUrl: publicUrl, updatedAt: now };
+    const patchedBundle = await patchPublicProfileBundle245(env, authContext.uid, profilePatch, "", null);
+    let refs = [authContext.uid];
+    if (patchedBundle) {
+      const handle = String(patchedBundle?.body?.data?.profile?.handle || '').trim().replace(/^@+/, '');
+      if (handle) refs.push(handle);
+    } else {
+      // Cold repair only. Normal users with the shared R2 profile never enter this path.
+      try { refs = await refreshOrPrebuildPublicProfileFirstView(env, authContext.uid); } catch {}
+    }
+    await invalidatePublicProfileFirstViewEdgeCache(request, refs);
   }
 
-  const profilePatch = kind === "avatar"
-    ? { avatarUrl: publicUrl, updatedAt: now }
-    : { backgroundUrl: publicUrl, updatedAt: now };
-  const patchedBundle = await patchPublicProfileBundle245(env, authContext.uid, profilePatch, "", baseline251);
-
-  let refs = [authContext.uid];
-  if (patchedBundle) {
-    const handle = String(patchedBundle?.body?.data?.profile?.handle || '').trim().replace(/^@+/, '');
-    if (handle) refs.push(handle);
-  } else {
-    // Cold repair only. Normal users with the shared R2 profile never enter this path.
-    try { refs = await refreshOrPrebuildPublicProfileFirstView(env, authContext.uid); } catch {}
-  }
-  await invalidatePublicProfileFirstViewEdgeCache(request, refs);
-
-  return json({ ok: true, data: { kind, url: publicUrl, updatedAt: now } }, 200, cors);
+  return json({ ok: true, data: { kind, url: publicUrl, updatedAt: now, isPublic: isPublic098, profileMediaContract: PROFILE_MEDIA_CONTRACT_098 } }, 200, cors);
 }
 __name(handleProfileMediaUpload, "handleProfileMediaUpload");
 __name2(handleProfileMediaUpload, "handleProfileMediaUpload");
@@ -10456,6 +10491,8 @@ async function handleProfileMediaBatchUpload248(request, env, cors) {
   }
 
   const now = Date.now();
+  // SORIDRAW_PROFILE_MEDIA_PRIVATE_SAFE_098_20261222: R2 쓰기 이전 본인 행 확보(없으면 is_public=0), 거부 시 R2 쓰기 0.
+  await ensureOwnProfileRowForMedia098(env, authContext, now);
   const origin = new URL(request.url).origin;
   const avatarUrl = `${origin}/v1/profile-media/${encodeURIComponent(authContext.uid)}/avatar?v=${now}`;
   const backgroundUrl = `${origin}/v1/profile-media/${encodeURIComponent(authContext.uid)}/background?v=${now}`;
@@ -10471,46 +10508,39 @@ async function handleProfileMediaBatchUpload248(request, env, cors) {
     }),
   ]);
 
-  let baselineBatch251 = null;
-  try { baselineBatch251 = await readExploreSharedProfileByUid247(env, authContext.uid); } catch {}
-  const knownPublicBatch251 = validExploreProfileR2Bundle020(baselineBatch251);
-
-  const writeProfile248 = async () => await env.DB.prepare(`
+  const writeProfileBatch098 = async () => await env.DB.prepare(`
     UPDATE public_profiles
     SET avatar_url = ?, background_url = ?, profile_customized = 1, updated_at = ?
     WHERE uid = ?
-  `).bind(avatarUrl, backgroundUrl, now, authContext.uid).run();
-  const writeProfileRecovery251 = async () => await env.DB.prepare(`
-    UPDATE public_profiles
-    SET avatar_url = ?, background_url = ?, profile_customized = 1, is_public = 1, updated_at = ?
-    WHERE uid = ?
-  `).bind(avatarUrl, backgroundUrl, now, authContext.uid).run();
-
-  let updated = knownPublicBatch251 ? await writeProfile248() : await writeProfileRecovery251();
-  if (Number(updated?.meta?.changes || 0) === 0) {
-    await upsertPublicProfileFromFirebase(env, authContext, now);
-    updated = await writeProfileRecovery251();
+    RETURNING is_public
+  `).bind(avatarUrl, backgroundUrl, now, authContext.uid).first();
+  let written098 = await writeProfileBatch098();
+  if (!written098) {
+    await ensureOwnProfileRowForMedia098(env, authContext, now);
+    written098 = await writeProfileBatch098();
   }
-  if (Number(updated?.meta?.changes || 0) === 0) {
+  if (!written098) {
     throwApi("PROFILE_NOT_FOUND", "\uD504\uB85C\uD544\uC744 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", 409);
   }
+  const isPublic098 = Number(written098.is_public || 0) === 1;
 
-  const patchedBundle = await patchPublicProfileBundle245(env, authContext.uid, {
-    avatarUrl,
-    backgroundUrl,
-    updatedAt: now,
-  }, "", baselineBatch251);
-
-  let refs = [authContext.uid];
-  if (patchedBundle) {
-    const handle = String(patchedBundle?.body?.data?.profile?.handle || "").trim().replace(/^@+/, "");
-    if (handle) refs.push(handle);
-  } else {
-    try { refs = await refreshOrPrebuildPublicProfileFirstView(env, authContext.uid); } catch {}
+  if (isPublic098) {
+    const patchedBundle = await patchPublicProfileBundle245(env, authContext.uid, {
+      avatarUrl,
+      backgroundUrl,
+      updatedAt: now,
+    }, "", null);
+    let refs = [authContext.uid];
+    if (patchedBundle) {
+      const handle = String(patchedBundle?.body?.data?.profile?.handle || "").trim().replace(/^@+/, "");
+      if (handle) refs.push(handle);
+    } else {
+      try { refs = await refreshOrPrebuildPublicProfileFirstView(env, authContext.uid); } catch {}
+    }
+    await invalidatePublicProfileFirstViewEdgeCache(request, refs);
   }
-  await invalidatePublicProfileFirstViewEdgeCache(request, refs);
 
-  return json({ ok: true, data: { avatarUrl, backgroundUrl, updatedAt: now } }, 200, cors);
+  return json({ ok: true, data: { avatarUrl, backgroundUrl, updatedAt: now, isPublic: isPublic098, profileMediaContract: PROFILE_MEDIA_CONTRACT_098 } }, 200, cors);
 }
 
 async function handleProfileMediaGet(uid, kind, env, cors) {

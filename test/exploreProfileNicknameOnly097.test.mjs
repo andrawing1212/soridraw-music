@@ -68,7 +68,7 @@ function build(h) {
   const body = functionText(worker, 'handleMyProfileNicknameOnly097');
   const factory = new Function(
     'h',
-    `const { throwApi, json, readExploreSharedProfileByUid247, upsertPublicProfileFromFirebase, patchPublicProfileBundle245,
+    `const { throwApi, json, readExploreSharedProfileByUid247, ensureOwnProfileRowForMedia098, patchPublicProfileBundle245,
       parseProfileGenres, isExploreR2CatalogEnabled066, syncExploreCatalogArtist066, invalidatePublicProfileFirstViewEdgeCache } = h;
     const __name = (f) => f;
     ${body}
@@ -84,7 +84,7 @@ function helpers(over = {}) {
     throwApi: (code, message, status) => { const e = new Error(message); e.code = code; e.status = status; throw e; },
     json: (data, status) => ({ status, data }),
     readExploreSharedProfileByUid247: async () => null,
-    upsertPublicProfileFromFirebase: async () => { calls.upsert += 1; },
+    ensureOwnProfileRowForMedia098: async () => { calls.upsert += 1; },
     patchPublicProfileBundle245: async (env, uid, patch, prevHandle, baseline) => { calls.patch.push(patch); calls.patchBaseline.push(baseline); return null; },
     parseProfileGenres: (v) => JSON.parse(v || '[]'),
     isExploreR2CatalogEnabled066: () => true,
@@ -167,7 +167,7 @@ test('기존 21~40자 닉네임은 미변경 시 보존(쓰기 0), 변경 시에
 test('공개 프로필 행 없음: 기존 upsert 경로 후 닉네임만 반영', async () => {
   const { env, sqlite } = makeEnv();
   const h = helpers({
-    upsertPublicProfileFromFirebase: async () => { seedRow(sqlite, { nickname: 'fb', bio: '', handle: '', profile_customized: 0 }); },
+    ensureOwnProfileRowForMedia098: async () => { seedRow(sqlite, { nickname: 'fb', bio: '', handle: '', profile_customized: 0 }); },
   });
   const res = await call(build(h), env, '새회원');
   assert.equal(res.status, 200);

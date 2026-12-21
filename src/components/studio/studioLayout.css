@@ -15294,7 +15294,7 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root 
   .soridraw-studio-split-workspace.is-create-vertical[data-scroll-isolated="true"]
   > .soridraw-studio-result-pane {
     padding-top: 0 !important;
-    padding-bottom: 126px !important;
+    padding-bottom: 96px !important;
   }
 
   /* 1022 — Split Create reuses the real Result pane, but its empty split
@@ -18327,44 +18327,5 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
     left: auto !important;
     height: calc(100dvh - 58px) !important;
     margin-top: 0 !important;
-  }
-}
-
-/* APP470 (#1603) — 스크롤 콘텐츠 끝 여백만 +30px 확대(생성하기바 위치·폭·높이·반응형 불변).
- * 기존 정상 여백(builder 136px / mobile-mode 111px, result 28px)에 30px를 더한 값으로 한 번만 지정한다.
- * is-create-vertical(builder 0 / result 96px)은 더 높은 specificity 규칙이 유지하므로 영향 없음.
- * Music Note/Library result는 자체 48px 내부 여백이 있어 제외한다. */
-@media (min-width: 1100px) {
-  html[data-soridraw-theme="studio-black"]
-  .soridraw-studio-split-workspace[data-scroll-isolated="true"]
-  > .soridraw-studio-builder-pane[data-pane-mode="mobile"] {
-    padding-bottom: 141px !important;
-  }
-
-  html[data-soridraw-theme="studio-black"]
-  .soridraw-studio-split-workspace[data-scroll-isolated="true"]
-  > .soridraw-studio-builder-pane:not([data-pane-mode="mobile"]) {
-    padding-bottom: 166px !important;
-  }
-
-  :root[data-soridraw-theme="studio-black"] .soridraw-studio-split-workspace[data-scroll-isolated="true"]
-  > .soridraw-studio-result-pane:not(:has(> .soridraw-studio-workspace-page)) {
-    padding-bottom: 58px !important;
-  }
-}
-
-/* APP470 (#1603) — <1100px 컴팩트 곡만들기: 고정(floating) 생성바가 스크롤 끝 콘텐츠를 가리지 않게 하는 끝 여백.
- * 값 = 바 bottom 오프셋(expanded-bottom, 현재 22px) + 바 행 높이(row-height 85px) + 여유 30px = 137px.
- * 기존 compact 컨테이너 padding-bottom은 없었으므로 합산 중복 없음. 바 위치·폭·높이·footer는 불변. */
-@media (max-width: 1099px) {
-  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-  .soridraw-studio-page-frame[data-compact-workspace="true"]
-  .soridraw-studio-compact-mobile-workspace.is-studio-page[data-compact-workspace-view="create"] {
-    padding-bottom: calc(
-      var(--soridraw-action-expanded-bottom, 22px)
-      + var(--soridraw-action-row-height, 85px)
-      + 30px
-    ) !important;
-    box-sizing: border-box !important;
   }
 }

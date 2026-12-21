@@ -15294,7 +15294,9 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root 
   .soridraw-studio-split-workspace.is-create-vertical[data-scroll-isolated="true"]
   > .soridraw-studio-result-pane {
     padding-top: 0 !important;
-    padding-bottom: 126px !important;
+    /* APP470(#1603): 고정 126px 폐기. 생성바 실제 상단(bottom+행높이)이 컨테이너 하단 위로 올라온 만큼 + 30px.
+     * 바 위치는 불변이고 콘텐츠 끝 여백만 바 높이(컴팩트 85/기본 110px)·컨테이너 하단 간격에 맞춰 계산한다. */
+    padding-bottom: max(0px, calc(var(--soridraw-action-expanded-bottom, 4px) + var(--soridraw-action-row-height, 85px) + 30px - var(--soridraw-studio-isolated-bottom-inset, 0px))) !important;
   }
 
   /* 1022 — Split Create reuses the real Result pane, but its empty split
@@ -18338,13 +18340,13 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
   html[data-soridraw-theme="studio-black"]
   .soridraw-studio-split-workspace[data-scroll-isolated="true"]
   > .soridraw-studio-builder-pane[data-pane-mode="mobile"] {
-    padding-bottom: 141px !important;
+    padding-bottom: max(0px, calc(var(--soridraw-action-expanded-bottom, 4px) + var(--soridraw-action-row-height, 85px) + 30px - var(--soridraw-studio-isolated-bottom-inset, 0px))) !important;
   }
 
   html[data-soridraw-theme="studio-black"]
   .soridraw-studio-split-workspace[data-scroll-isolated="true"]
   > .soridraw-studio-builder-pane:not([data-pane-mode="mobile"]) {
-    padding-bottom: 166px !important;
+    padding-bottom: max(0px, calc(var(--soridraw-action-expanded-bottom, 4px) + var(--soridraw-action-row-height, 85px) + 30px - var(--soridraw-studio-isolated-bottom-inset, 0px))) !important;
   }
 
   :root[data-soridraw-theme="studio-black"] .soridraw-studio-split-workspace[data-scroll-isolated="true"]

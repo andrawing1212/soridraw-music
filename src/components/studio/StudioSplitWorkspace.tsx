@@ -602,6 +602,7 @@ export default function StudioSplitWorkspace({
     if (!shouldIsolate) {
       delete layout.dataset.scrollIsolated;
       layout.style.removeProperty('--soridraw-studio-isolated-height');
+      layout.style.removeProperty('--soridraw-studio-isolated-bottom-inset');
       layout.style.removeProperty('height');
       lastIsolatedWorkspaceHeightRef.current = null;
       lastIsolationViewportHeightRef.current = null;
@@ -644,6 +645,8 @@ export default function StudioSplitWorkspace({
     if (lastIsolatedWorkspaceHeightRef.current !== nextHeight) {
       lastIsolatedWorkspaceHeightRef.current = nextHeight;
       layout.style.setProperty('--soridraw-studio-isolated-height', `${nextHeight}px`);
+      // APP470: 컨테이너 하단~뷰포트 하단 실제 간격(콘텐츠 끝 여백 계산 전용, 생성바 위치 불변).
+      layout.style.setProperty('--soridraw-studio-isolated-bottom-inset', `${parentBottomPadding + ISOLATED_WORKSPACE_BOTTOM_GAP}px`);
       layout.style.height = `${nextHeight}px`;
     }
   }, [isStudioBlack]);
@@ -1345,6 +1348,7 @@ export default function StudioSplitWorkspace({
       if (layoutRef.current) {
         delete layoutRef.current.dataset.scrollIsolated;
         layoutRef.current.style.removeProperty('--soridraw-studio-isolated-height');
+        layoutRef.current.style.removeProperty('--soridraw-studio-isolated-bottom-inset');
         layoutRef.current.style.removeProperty('height');
       }
       lastIsolatedWorkspaceHeightRef.current = null;

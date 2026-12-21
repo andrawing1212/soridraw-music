@@ -33,6 +33,7 @@ type CropEditorState = {
 } | null;
 
 const genericNames = new Set(['SORIDRAW 사용자', 'SORIDRAW User', 'SORiDRAW', 'SORIDRAW']);
+const PROFILE_NICKNAME_MAX_LENGTH = 20; // 마이페이지와 동일(공백 정리 후 .length 기준)
 const PROFILE_GENRE_LIMIT_317 = 5;
 const PROFILE_BIO_MAX_LENGTH_317 = 150;
 const PROFILE_BIO_MAX_LINES_317 = 4;
@@ -163,11 +164,38 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       setError('닉네임을 입력해주세요.');
       return;
     }
-    if (!handleValid) {
-      if (basic) {
-        setError('공개 프로필 핸들을 확인하지 못했습니다. 마이뮤즈에서 프로필을 먼저 확인해주세요.');
-        return;
+    // 닉네임 20자 제한은 새로 바꾸는 경우에만 적용한다(기존 21~40자 닉네임은 그대로 보존).
+    const openedNickname = String(profile.nickname || '').trim().replace(/\s+/g, ' ');
+    if (nickname !== openedNickname && nickname.length > PROFILE_NICKNAME_MAX_LENGTH) {
+      setError(`닉네임은 ${PROFILE_NICKNAME_MAX_LENGTH}자 이내로 입력해주세요.`);
+      return;
+    }
+    if (basic) {
+      // basic: 서버에 부분 수정 API가 없으므로 PATCH/통합 저장은 쓰지 않는다(소개·배경·장르·SNS·핸들 덮어쓰기 방지).
+      // 사진은 아바타 전용 업로드(avatar_url만 갱신), 닉네임 반영은 호스트(onSaved)가 기존 경로로 처리한다.
+      setSaving(true);
+      setError('');
+      try {
+        let avatarUrl = profile.avatarUrl;
+        if (avatarBlob) {
+          avatarUrl = (await uploadExploreProfileMedia(user, 'avatar', avatarBlob)) || avatarUrl;
+          try {
+            await syncSoridrawProfileAvatarAuthority(user, avatarUrl);
+          } catch (avatarSyncError) {
+            console.warn('SORIDRAW profile avatar authority sync failed; avatar upload remains valid.', avatarSyncError);
+          }
+        }
+        await onSaved({ ...profile, nickname, avatarUrl });
+        onClose();
+      } catch (reason) {
+        console.error('Explore basic profile save failed:', reason);
+        setError(reason instanceof Error ? reason.message : '프로필 저장에 실패했습니다.');
+      } finally {
+        setSaving(false);
       }
+      return;
+    }
+    if (!handleValid) {
       setHandleValidationVisible(true);
       setError('');
       return;
@@ -284,7 +312,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           <p className="soridraw-explore-profile-edit-help">선택 후 위치 이동과 확대/축소를 조정하고 512×512 WEBP로 저장합니다.</p>
 
           <label className="soridraw-explore-profile-edit-label" htmlFor="soridraw-profile-nickname">닉네임</label>
-          <input id="soridraw-profile-nickname" className="soridraw-explore-profile-edit-input" value={draft.nickname} maxLength={40} onChange={(event) => setDraft((prev) => ({ ...prev, nickname: event.target.value }))} />
+          <input id="soridraw-profile-nickname" className="soridraw-explore-profile-edit-input" value={draft.nickname} maxLength={PROFILE_NICKNAME_MAX_LENGTH} onChange={(event) => setDraft((prev) => ({ ...prev, nickname: event.target.value }))} />
 
           {!basic && <>
           <label className="soridraw-explore-profile-edit-label" htmlFor="soridraw-profile-bio">소개</label>

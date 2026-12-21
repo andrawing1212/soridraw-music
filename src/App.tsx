@@ -9751,51 +9751,6 @@ const toggleCycleVariantSelection = (
     const handleScroll = () => {
       if (!isStudioBlackActionMode) scheduleActionBarPlacement();
     };
-
-    // APP473 (#1603) — 종단 고정. 평상시 생성바는 기준 위치(visual-bottom-gap 30px)에 두고,
-    // 마지막 입력창(anchor) 아래 간격이 승인 간격(30px)보다 좁아지는 스크롤 종단 구간에서만
-    // --soridraw-action-end-lift(0~lift-max)로 바를 입력창 바로 밑까지 끌어올린다.
-    // Y owner는 그대로 body-fixed 단일 행이며 값은 scrollTop에만 종속(종단 padding 불변)이라
-    // scrollHeight 피드백이 없다. React state 없이 rAF 1회로 CSS 변수만 갱신한다.
-    const END_LIFT_VAR = '--soridraw-action-end-lift';
-    const END_GAP = 30; // 입력창→생성바 승인 간격(554/559 기준선)
-    const FALLBACK_BASE_BAR_TOP_OFFSET = 130; // ≥1100 expanded 행 110px + bottom 20px (접힘 상태 fallback)
-    let endLiftRaf: number | null = null;
-    let endLiftApplied = 0;
-    const setEndLift = (value: number) => {
-      if (value === endLiftApplied) return;
-      endLiftApplied = value;
-      if (value === 0) document.documentElement.style.removeProperty(END_LIFT_VAR);
-      else document.documentElement.style.setProperty(END_LIFT_VAR, `${value}px`);
-    };
-    const updateEndLift = () => {
-      endLiftRaf = null;
-      if (isSplitDraggingRef.current || document.documentElement.classList.contains('soridraw-window-resizing')) return;
-      const anchor = actionButtonsAnchorRef.current;
-      const isolated = anchor?.closest('.soridraw-studio-split-workspace[data-scroll-isolated="true"]');
-      if (!isStudioBlackActionMode || !anchor || !isolated || window.innerWidth < 1100) {
-        setEndLift(0);
-        return;
-      }
-      const reserve = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--soridraw-action-end-lift-max')) || 0;
-      // 기준 위치 = 현재 바 top + 이미 적용된 lift(= lift 0일 때의 평상시 top). 접힘이면 expanded 행 기준 상수.
-      const bar = document.querySelector<HTMLElement>('body > .soridraw-studio-action-bar--tracking[data-soridraw-placement="floating"]');
-      const baseBarTop = bar
-        ? bar.getBoundingClientRect().top + endLiftApplied
-        : window.innerHeight - FALLBACK_BASE_BAR_TOP_OFFSET;
-      const wanted = baseBarTop - (anchor.getBoundingClientRect().bottom + END_GAP);
-      setEndLift(Math.round(Math.min(reserve, Math.max(0, wanted))));
-    };
-    const scheduleEndLift = () => {
-      if (!isStudioBlackActionMode || endLiftRaf !== null) return;
-      endLiftRaf = window.requestAnimationFrame(updateEndLift);
-    };
-    const handlePaneScroll = (event: Event) => {
-      const target = event.target;
-      // 분할 워크스페이스/Builder pane/문서 중 생성바 앵커를 담은 스크롤러만 반응한다.
-      if (target instanceof HTMLElement && !target.contains(actionButtonsAnchorRef.current)) return;
-      scheduleEndLift();
-    };
     const scheduleLayoutChange = () => {
       if (isSplitDraggingRef.current || document.documentElement.classList.contains('soridraw-window-resizing')) return;
       if (actionBarLayoutRafRef.current !== null) return;
@@ -9803,7 +9758,6 @@ const toggleCycleVariantSelection = (
         actionBarLayoutRafRef.current = null;
         syncActionBarLayoutMetrics();
         scheduleActionBarPlacement();
-        scheduleEndLift();
       });
     };
 
@@ -9817,9 +9771,6 @@ const toggleCycleVariantSelection = (
 
     if (!isStudioBlackActionMode) {
       window.addEventListener('scroll', handleScroll, { passive: true });
-    }
-    if (isStudioBlackActionMode) {
-      window.addEventListener('scroll', handlePaneScroll, { passive: true, capture: true });
     }
     window.addEventListener('soridraw-theme-change', scheduleLayoutChange as EventListener);
     window.addEventListener('soridraw-studio-frame-resize', scheduleLayoutChange as EventListener);
@@ -9845,9 +9796,6 @@ const toggleCycleVariantSelection = (
       if (!isStudioBlackActionMode) {
         window.removeEventListener('scroll', handleScroll);
       }
-      window.removeEventListener('scroll', handlePaneScroll, true);
-      if (endLiftRaf !== null) window.cancelAnimationFrame(endLiftRaf);
-      document.documentElement.style.removeProperty(END_LIFT_VAR);
       window.removeEventListener('soridraw-theme-change', scheduleLayoutChange as EventListener);
       window.removeEventListener('soridraw-studio-frame-resize', scheduleLayoutChange as EventListener);
       window.removeEventListener('soridraw-window-resize-end', handleWindowResizeEnd as EventListener);

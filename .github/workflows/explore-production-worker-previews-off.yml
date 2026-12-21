@@ -1,0 +1,340 @@
+name: Explore 운영 Worker previews_enabled 끄기 1회 실행
+# #1603 디렉터 승인(제안 A, 2026-12-22): soridraw-explore-api의 previews_enabled만 false로 바꾼다. enabled는 true 유지.
+# 독립 검토·병합 후 최초 수동 실행만 허용. 결과와 무관하게 종료 즉시 담당자가 비활성화한다. 실패해도 재실행하지 않는다.
+# 쓰기는 Worker 설정 POST 정확히 1회. 자동 롤백·재시도 없음. 복구 절차는 PR 본문 참고.
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: SET_EXPLORE_PRODUCTION_PREVIEWS_OFF_ONLY
+        required: true
+        type: string
+      reviewed_main_sha:
+        description: 독립 검토한 변경을 통합한 main의 정확한 40자리 SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: >-
+      github.repository_id == '1188157610' && github.repository_owner_id == '268937716' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '268937716' &&
+      github.run_number == 1 && github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha &&
+      inputs.approval == 'SET_EXPLORE_PRODUCTION_PREVIEWS_OFF_ONLY'
+    runs-on: ubuntu-24.04
+    # 준비 단계 상한(checkout 1 + node 1 + preflight 1 = 3분) + apply 단계 상한 3분(스크립트 예산 150초, 최악 120초) = 6분. 여유 1분.
+    timeout-minutes: 7
+    env:
+      REVIEWED_MAIN_SHA: ${{ inputs.reviewed_main_sha }}
+      APPROVAL: ${{ inputs.approval }}
+    steps:
+      # 계정 ID를 실행 로그에 넣지 않는다. 고정한 stage 파일을 텍스트로만 읽는다.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        timeout-minutes: 1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: /qa/explore-profile-inactive-stage.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 1
+        with:
+          node-version: '24.15.0'
+          token: ''
+          package-manager-cache: false
+      - name: 승인·원본 고정 및 자격증명 없는 오프라인 자체 점검
+        id: preflight
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${CF_TOKEN+x}"
+          test "$APPROVAL" = SET_EXPLORE_PRODUCTION_PREVIEWS_OFF_ONLY
+          test "$REVIEWED_MAIN_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = 1:1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object qa/explore-profile-inactive-stage.mjs)" = 748527522bdb81f0f9036587a5f6334fe0c5e975
+          test "$(node --version)" = v24.15.0
+          cat > "$RUNNER_TEMP/previews-off.cjs" <<'JS'
+          const {readFileSync} = require('node:fs');
+          const worker = 'soridraw-explore-api';
+          const deployment = '0490582f-b454-4133-ab39-4b3644ff3925';
+          const version = '227e329c-a1e2-40fb-b7c9-116a490ab3c2';
+          const publicBase = 'https://soridraw-explore-api.andrawing1212.workers.dev';
+          // 시간 예산(ms): 쓰기 전 3종(health 10+GET 20+GET 20=50초) → POST 20초 → 쓰기 후 3종(GET 20+GET 20+health 10=50초).
+          // 최악 합계 120초 < 스크립트 예산 150초. 쓰기 시점에 남은 시간이 POST + 사후 3종 + 여유보다 적으면 쓰기 0회로 중단한다.
+          const GET_MS = 20000, POST_MS = 20000, HEALTH_MS = 10000, TOTAL_MS = 150000;
+          const POST_CHECKS_MS = 2 * GET_MS + HEALTH_MS, MARGIN_MS = 10000;
+          class Hold extends Error {}
+          function check(ok, code) { if (!ok) throw new Hold(code); }
+
+          // 계정 ID는 고정한 stage 파일에서만 읽고 출력하지 않는다.
+          function paths() {
+            const source = readFileSync('qa/explore-profile-inactive-stage.mjs', 'utf8');
+            const root = source.match(/const root = '(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers)';/);
+            check(root, 'ENDPOINT_UNAVAILABLE');
+            return {
+              settings: root[1] + '/workers/' + worker,
+              deployments: root[1] + '/scripts/' + worker + '/deployments',
+              subdomain: root[1] + '/scripts/' + worker + '/subdomain',
+            };
+          }
+
+          function parseSettings(result) {
+            check(result && typeof result === 'object' && !Array.isArray(result) && result.name === worker, 'SETTINGS_INVALID');
+            const s = result.subdomain;
+            check(typeof s?.enabled === 'boolean' && typeof s.previews_enabled === 'boolean', 'SETTINGS_INVALID');
+            return {enabled: s.enabled, previews: s.previews_enabled};
+          }
+
+          function checkDeployment(result) {
+            const d = Array.isArray(result?.deployments) ? result.deployments[0] : null;
+            check(d && d.id === deployment, 'ACTIVE_DEPLOYMENT_CHANGED');
+            check(Array.isArray(d.versions) && d.versions.length === 1 &&
+              d.versions[0]?.version_id === version && d.versions[0].percentage === 100, 'ACTIVE_VERSION_CHANGED');
+          }
+
+          // io: {health(label), get(path), post(path, body)}. 쓰기는 이 함수에서 정확히 한 번만 시도한다.
+          // 쓰기 시도 이후에는 POST 결과와 무관하게 설정·배포·health 확인 3종을 각각 독립 실행한다.
+          // 최초 실패는 그대로 실패로 유지하고, 쓰기 재시도·자동 복구는 하지 않는다.
+          async function run(io, p, state, out, budget) {
+            await io.health('BEFORE');
+            const before = parseSettings(await io.get(p.settings));
+            check(before.enabled === true && before.previews === true, 'STATE_UNEXPECTED_NO_WRITE');
+            checkDeployment(await io.get(p.deployments));
+            out('BEFORE enabled=true previews_enabled=true deployment_and_version_pinned=true');
+            check(budget.deadline - budget.now() >= POST_MS + POST_CHECKS_MS + MARGIN_MS, 'TIME_BUDGET_INSUFFICIENT_NO_WRITE');
+            state.written = true;
+            state.failures = [];
+            const fail = error => state.failures.push(error instanceof Hold ? error.message : 'UNEXPECTED');
+            try {
+              const written = await io.post(p.subdomain, {enabled: true, previews_enabled: false});
+              check(written?.enabled === true && written.previews_enabled === false, 'WRITE_RESPONSE_MISMATCH');
+            } catch (error) { fail(error); }
+            try {
+              let after;
+              try { after = parseSettings(await io.get(p.settings)); }
+              catch { throw new Hold('SETTINGS_UNVERIFIABLE'); }
+              check(after.enabled === true, 'WORKERS_DEV_DISABLED');
+              check(after.previews === false, 'PREVIEWS_STILL_ENABLED');
+              out('AFTER settings enabled=true previews_enabled=false');
+            } catch (error) { fail(error); }
+            try {
+              let latest;
+              try { latest = await io.get(p.deployments); }
+              catch { throw new Hold('DEPLOYMENT_UNVERIFIABLE'); }
+              checkDeployment(latest);
+              out('AFTER deployment_and_version_unchanged=true');
+            } catch (error) { fail(error); }
+            try { await io.health('AFTER'); } catch (error) { fail(error); }
+            if (state.failures.length) throw new Hold(state.failures[0]);
+            out('PREVIEWS_OFF_PASS');
+          }
+
+          function realIo(token) {
+            async function call(method, path, body, ms) {
+              let response;
+              try {
+                response = await fetch(path, {
+                  method, redirect: 'error', signal: AbortSignal.timeout(ms),
+                  headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+                  body: body === undefined ? undefined : JSON.stringify(body),
+                });
+              } catch { throw new Hold('REQUEST_FAILED'); }
+              check(response.ok, 'HTTP_' + response.status);
+              let data;
+              try { data = await response.json(); } catch { throw new Hold('BAD_JSON'); }
+              check(data?.success === true && data.result && typeof data.result === 'object', 'API_NOT_SUCCESS');
+              return data.result;
+            }
+            async function health(label) {
+              let response, data;
+              try {
+                response = await fetch(publicBase + '/health', {
+                  method: 'GET', redirect: 'error', signal: AbortSignal.timeout(HEALTH_MS),
+                });
+                data = await response.json();
+              } catch { throw new Hold('HEALTH_' + label + '_FAILED'); }
+              check(response.status === 200 && data?.ok === true && data.service === worker, 'HEALTH_' + label + '_FAILED');
+              console.log('HEALTH_' + label + ' http=200 ok=true service=' + worker);
+            }
+            return {health, get: path => call('GET', path, undefined, GET_MS), post: (path, body) => call('POST', path, body, POST_MS)};
+          }
+
+          async function selfCheck() {
+            const assert = require('node:assert/strict');
+            const p = paths();
+            const dep = {deployments: [{id: deployment, versions: [{version_id: version, percentage: 100}]}]};
+            function mock(opts = {}) {
+              const clock = {t: opts.clockStart ?? 0};
+              const model = {clock, enabled: true, previews: true, posts: [], reads: {settings: 0, deployments: 0, health: 0}, ...opts.start};
+              const io = {
+                async health(label) {
+                  clock.t += HEALTH_MS;
+                  if (label === 'AFTER') model.reads.health++;
+                  if (opts.healthFail === label) throw new Hold('HEALTH_' + label + '_FAILED');
+                },
+                async get(path) {
+                  clock.t += GET_MS;
+                  const written = model.posts.length > 0;
+                  if (path === p.settings) {
+                    if (written) model.reads.settings++;
+                    if (written && opts.settingsReadFail) throw new Hold('HTTP_500');
+                    return {name: worker, subdomain: {enabled: model.enabled, previews_enabled: model.previews}};
+                  }
+                  if (path === p.deployments) {
+                    if (written) model.reads.deployments++;
+                    if (written && opts.deploymentReadFail) throw new Hold('REQUEST_FAILED');
+                    return written && opts.deploymentAfter ? opts.deploymentAfter : opts.deployment ?? dep;
+                  }
+                  throw new Error('unexpected');
+                },
+                async post(path, body) {
+                  clock.t += POST_MS;
+                  model.posts.push([path, body]);
+                  if (opts.postFail) throw new Hold('HTTP_500');
+                  if (opts.postBadJson) throw new Hold('BAD_JSON');
+                  if (opts.postMismatch) return {enabled: true, previews_enabled: true};
+                  if (opts.disableDev) { model.enabled = false; model.previews = false; }
+                  else if (!opts.noApply) { model.enabled = body.enabled; model.previews = body.previews_enabled; }
+                  return {enabled: body.enabled, previews_enabled: body.previews_enabled};
+                },
+              };
+              return {io, model};
+            }
+            async function attempt(opts) {
+              const {io, model} = mock(opts);
+              const state = {written: false};
+              const lines = [];
+              let error = null;
+              const budget = {now: () => model.clock.t, deadline: TOTAL_MS};
+              try { await run(io, p, state, line => lines.push(line), budget); } catch (e) { error = e; }
+              return {error, model, state, lines};
+            }
+            assert.ok(2 * (HEALTH_MS + 2 * GET_MS) + POST_MS + MARGIN_MS <= TOTAL_MS);
+            assert.ok(TOTAL_MS <= 180000);
+            let r = await attempt();
+            assert.equal(r.error, null);
+            assert.equal(r.model.clock.t, 2 * (HEALTH_MS + 2 * GET_MS) + POST_MS);
+            assert.deepEqual(r.model.posts, [[p.subdomain, {enabled: true, previews_enabled: false}]]);
+            assert.equal(r.lines.at(-1), 'PREVIEWS_OFF_PASS');
+            for (const start of [{previews: false}, {enabled: false}, {enabled: false, previews: false}]) {
+              r = await attempt({start});
+              assert.equal(r.error?.message, 'STATE_UNEXPECTED_NO_WRITE');
+              assert.equal(r.model.posts.length, 0);
+              assert.equal(r.state.written, false);
+            }
+            r = await attempt({deployment: {deployments: [{id: deployment, versions: [{version_id: version, percentage: 50}]}]}});
+            assert.equal(r.error?.message, 'ACTIVE_VERSION_CHANGED');
+            assert.equal(r.model.posts.length, 0);
+            r = await attempt({deployment: {deployments: [{id: version, versions: []}]}});
+            assert.equal(r.error?.message, 'ACTIVE_DEPLOYMENT_CHANGED');
+            assert.equal(r.model.posts.length, 0);
+            r = await attempt({healthFail: 'BEFORE'});
+            assert.equal(r.error?.message, 'HEALTH_BEFORE_FAILED');
+            assert.equal(r.model.posts.length, 0);
+            // 앞 단계가 늦어 예산이 부족하면 쓰기 0회로 중단한다. POST가 최대 시간을 써도 사후 3종은 예산 안에서 모두 실행된다.
+            r = await attempt({clockStart: TOTAL_MS - POST_MS - POST_CHECKS_MS - MARGIN_MS - 50000 + 1});
+            assert.equal(r.error?.message, 'TIME_BUDGET_INSUFFICIENT_NO_WRITE');
+            assert.equal(r.model.posts.length, 0);
+            assert.equal(r.state.written, false);
+            r = await attempt({clockStart: TOTAL_MS - POST_MS - POST_CHECKS_MS - MARGIN_MS - 50000});
+            assert.equal(r.error, null);
+            assert.ok(r.model.clock.t <= TOTAL_MS);
+            r = await attempt({postFail: true, clockStart: TOTAL_MS - POST_MS - POST_CHECKS_MS - MARGIN_MS - 50000});
+            assert.equal(r.error?.message, 'HTTP_500');
+            assert.deepEqual(r.model.reads, {settings: 1, deployments: 1, health: 1});
+            assert.ok(r.model.clock.t <= TOTAL_MS - MARGIN_MS);
+            const all = x => assert.deepEqual(x.model.reads, {settings: 1, deployments: 1, health: 1});
+            for (const [opts, first] of [
+              [{postFail: true}, 'HTTP_500'], [{postBadJson: true}, 'BAD_JSON'],
+              [{postMismatch: true}, 'WRITE_RESPONSE_MISMATCH'],
+            ]) {
+              r = await attempt(opts);
+              assert.equal(r.error?.message, first);
+              assert.equal(r.model.posts.length, 1);
+              assert.equal(r.state.written, true);
+              all(r);
+            }
+            r = await attempt({postFail: true, start: {}});
+            assert.deepEqual(r.state.failures, ['HTTP_500', 'PREVIEWS_STILL_ENABLED']);
+            r = await attempt({noApply: true});
+            assert.equal(r.error?.message, 'PREVIEWS_STILL_ENABLED');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
+            r = await attempt({disableDev: true});
+            assert.equal(r.error?.message, 'WORKERS_DEV_DISABLED');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
+            r = await attempt({settingsReadFail: true});
+            assert.deepEqual(r.state.failures, ['SETTINGS_UNVERIFIABLE']);
+            all(r);
+            r = await attempt({deploymentReadFail: true});
+            assert.deepEqual(r.state.failures, ['DEPLOYMENT_UNVERIFIABLE']);
+            all(r);
+            r = await attempt({deploymentAfter: {deployments: [{id: version, versions: []}]}});
+            assert.deepEqual(r.state.failures, ['ACTIVE_DEPLOYMENT_CHANGED']);
+            all(r);
+            r = await attempt({healthFail: 'AFTER'});
+            assert.equal(r.error?.message, 'HEALTH_AFTER_FAILED');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
+            r = await attempt({postFail: true, settingsReadFail: true, deploymentReadFail: true, healthFail: 'AFTER'});
+            assert.deepEqual(r.state.failures, ['HTTP_500', 'SETTINGS_UNVERIFIABLE', 'DEPLOYMENT_UNVERIFIABLE', 'HEALTH_AFTER_FAILED']);
+            assert.equal(r.error?.message, 'HTTP_500');
+            assert.equal(r.model.posts.length, 1);
+            all(r);
+          }
+
+          async function apply() {
+            const env = process.env;
+            check(env.APPROVAL === 'SET_EXPLORE_PRODUCTION_PREVIEWS_OFF_ONLY' &&
+              env.REVIEWED_MAIN_SHA === env.GITHUB_SHA && env.GITHUB_REF === 'refs/heads/main' &&
+              env.GITHUB_RUN_NUMBER === '1' && env.GITHUB_RUN_ATTEMPT === '1', 'CONTEXT');
+            const token = env.CF_TOKEN;
+            delete env.CF_TOKEN;
+            check(token, 'AUTH_UNAVAILABLE');
+            const state = {written: false};
+            const started = Date.now();
+            try {
+              await run(realIo(token), paths(), state, line => console.log(line), {now: Date.now, deadline: started + TOTAL_MS});
+            } catch (error) {
+              error.writeAttempted = state.written;
+              error.failures = state.failures ?? [];
+              throw error;
+            }
+          }
+
+          if (process.argv[2] === '--self-check') {
+            selfCheck().catch(() => process.exit(1));
+          } else if (process.argv[2] === '--apply') {
+            apply().catch(error => {
+              const code = error instanceof Hold ? error.message : 'UNEXPECTED';
+              console.error('PREVIEWS_OFF_FAILED reason=' + code + ' write_attempted=' + (error.writeAttempted === true));
+              if (error.writeAttempted === true) {
+                console.error('FAILURE_CODES ' + (error.failures ?? []).join(','));
+                console.error('MANUAL_RECOVERY_REQUIRED: PR 본문의 복구 절차대로 설정·배포·health를 읽어 판별하고 이 workflow를 다시 실행하지 않는다.');
+              }
+              process.exitCode = 1;
+            });
+          } else process.exit(1);
+          JS
+          node "$RUNNER_TEMP/previews-off.cjs" --self-check || { echo 'PREVIEWS_OFF_FAILED reason=SELF_CHECK write_attempted=false'; exit 1; }
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: previews_enabled=false 쓰기 1회 및 읽기 확인
+        if: success() && steps.preflight.outputs.verified == 'true'
+        timeout-minutes: 3
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$RUNNER_TEMP/previews-off.cjs" --apply

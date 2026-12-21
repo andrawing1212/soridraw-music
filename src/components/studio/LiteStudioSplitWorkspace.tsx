@@ -554,7 +554,6 @@ export default function LiteStudioSplitWorkspace({
       if (layout) {
         delete layout.dataset.scrollIsolated;
         layout.style.removeProperty('--soridraw-studio-isolated-height');
-        layout.style.removeProperty('--soridraw-studio-isolated-bottom-inset');
         layout.style.removeProperty('height');
       }
       lastViewportHeightRef.current = null;
@@ -577,8 +576,6 @@ export default function LiteStudioSplitWorkspace({
     lastViewportHeightRef.current = window.innerHeight;
     lastIsolatedHeightRef.current = nextHeight;
     layout.style.setProperty('--soridraw-studio-isolated-height', `${nextHeight}px`);
-    // APP470: 스크롤 컨테이너 하단~뷰포트 하단 실제 간격. 생성바(fixed) 위치는 불변, 콘텐츠 끝 여백 계산 전용.
-    layout.style.setProperty('--soridraw-studio-isolated-bottom-inset', `${parentBottomPadding}px`);
     layout.style.height = `${nextHeight}px`;
   }, []);
 

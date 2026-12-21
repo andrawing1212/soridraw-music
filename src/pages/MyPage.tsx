@@ -587,7 +587,26 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  setIsOpeningProfileEdit(true);
  setNicknameMessage(null);
  try {
- const publicProfile = await getExplorePublicProfile(uid);
+ let publicProfile: ExplorePublicProfile;
+ try {
+ publicProfile = await getExplorePublicProfile(uid);
+ } catch (error) {
+ // 공개 프로필이 아직 없는 계정(404)은 users 정보로 빈 프로필을 만들어 연다. 저장 시 기존 서버 경로가 공개 프로필을 생성한다.
+ if ((error as { status?: number })?.status !== 404) throw error;
+ publicProfile = {
+ uid,
+ nickname: displayNickname === 'SORIDRAW User' ? '' : displayNickname,
+ avatarUrl: effectiveAvatarUrl,
+ backgroundUrl: '',
+ bio: '',
+ handle: '',
+ genres: [],
+ socialLinks: { spotify: '', instagram: '', tiktok: '', youtube: '' },
+ followerCount: 0,
+ followingCount: 0,
+ trackCount: 0,
+ };
+ }
  if (auth.currentUser?.uid !== uid) return;
  setProfileEditTarget(publicProfile);
  } catch (error) {
@@ -596,13 +615,15 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  } finally {
  setIsOpeningProfileEdit(false);
  }
- }, [isOpeningProfileEdit, user]);
+ }, [displayNickname, effectiveAvatarUrl, isOpeningProfileEdit, user]);
 
  // 팝업 저장 성공 후: 사진은 모달이 기존 경로로 동기화하고, 닉네임은 기존 users 문서(마이페이지·헤더 원본)에 반영한다.
  const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile) => {
  if (!user?.uid) return;
  const nextNickname = String(saved.nickname || '').trim();
- if (!nextNickname || nextNickname === displayNickname) {
+ // 팝업에서 닉네임을 실제로 바꾼 경우에만 users 문서를 갱신한다(사진만 바꿔 옛 공개 닉네임이 덮어쓰는 것을 방지).
+ const openedNickname = String(profileEditTarget?.nickname || '').trim().replace(/\s+/g, ' ');
+ if (!nextNickname || nextNickname === openedNickname) {
  setNicknameMessage('프로필이 저장되었습니다.');
  return;
  }
@@ -619,7 +640,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  console.error('account nickname sync failed:', error);
  setNicknameMessage('공개 프로필은 저장되었지만 계정 닉네임 반영에 실패했습니다. 다시 저장해주세요.');
  }
- }, [displayNickname, user]);
+ }, [profileEditTarget, user]);
 
  const handleSavePersonalCliche = useCallback(async () => {
  if (!user?.uid || isSavingPersonalCliche) return;

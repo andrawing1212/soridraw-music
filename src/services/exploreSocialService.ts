@@ -82,7 +82,7 @@ const requestPublic = async (path: string, cache: RequestCache = 'default') => {
   const payload = await readPayload(response);
   if (!response.ok) {
     const message = String(payload?.message || payload?.error?.message || payload?.error || '공개 프로필을 불러오지 못했습니다.').trim();
-    throw new Error(message || '공개 프로필을 불러오지 못했습니다.');
+    throw Object.assign(new Error(message || '공개 프로필을 불러오지 못했습니다.'), { status: response.status });
   }
   return payload;
 };

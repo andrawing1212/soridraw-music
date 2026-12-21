@@ -29,25 +29,29 @@ jobs:
       github.run_number == 1 && github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha &&
       inputs.approval == 'SET_EXPLORE_PRODUCTION_PREVIEWS_OFF_ONLY'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # 준비 단계 상한(checkout 1 + node 1 + preflight 1 = 3분) + apply 단계 상한 3분(스크립트 예산 150초, 최악 120초) = 6분. 여유 1분.
+    timeout-minutes: 7
     env:
       REVIEWED_MAIN_SHA: ${{ inputs.reviewed_main_sha }}
       APPROVAL: ${{ inputs.approval }}
     steps:
       # 계정 ID를 실행 로그에 넣지 않는다. 고정한 stage 파일을 텍스트로만 읽는다.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        timeout-minutes: 1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: /qa/explore-profile-inactive-stage.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 1
         with:
           node-version: '24.15.0'
           token: ''
           package-manager-cache: false
       - name: 승인·원본 고정 및 자격증명 없는 오프라인 자체 점검
         id: preflight
+        timeout-minutes: 1
         shell: bash
         run: |
           set -euo pipefail
@@ -65,6 +69,10 @@ jobs:
           const deployment = '0490582f-b454-4133-ab39-4b3644ff3925';
           const version = '227e329c-a1e2-40fb-b7c9-116a490ab3c2';
           const publicBase = 'https://soridraw-explore-api.andrawing1212.workers.dev';
+          // 시간 예산(ms): 쓰기 전 3종(health 10+GET 20+GET 20=50초) → POST 20초 → 쓰기 후 3종(GET 20+GET 20+health 10=50초).
+          // 최악 합계 120초 < 스크립트 예산 150초. 쓰기 시점에 남은 시간이 POST + 사후 3종 + 여유보다 적으면 쓰기 0회로 중단한다.
+          const GET_MS = 20000, POST_MS = 20000, HEALTH_MS = 10000, TOTAL_MS = 150000;
+          const POST_CHECKS_MS = 2 * GET_MS + HEALTH_MS, MARGIN_MS = 10000;
           class Hold extends Error {}
           function check(ok, code) { if (!ok) throw new Hold(code); }
 
@@ -97,12 +105,13 @@ jobs:
           // io: {health(label), get(path), post(path, body)}. 쓰기는 이 함수에서 정확히 한 번만 시도한다.
           // 쓰기 시도 이후에는 POST 결과와 무관하게 설정·배포·health 확인 3종을 각각 독립 실행한다.
           // 최초 실패는 그대로 실패로 유지하고, 쓰기 재시도·자동 복구는 하지 않는다.
-          async function run(io, p, state, out) {
+          async function run(io, p, state, out, budget) {
             await io.health('BEFORE');
             const before = parseSettings(await io.get(p.settings));
             check(before.enabled === true && before.previews === true, 'STATE_UNEXPECTED_NO_WRITE');
             checkDeployment(await io.get(p.deployments));
             out('BEFORE enabled=true previews_enabled=true deployment_and_version_pinned=true');
+            check(budget.deadline - budget.now() >= POST_MS + POST_CHECKS_MS + MARGIN_MS, 'TIME_BUDGET_INSUFFICIENT_NO_WRITE');
             state.written = true;
             state.failures = [];
             const fail = error => state.failures.push(error instanceof Hold ? error.message : 'UNEXPECTED');
@@ -131,11 +140,11 @@ jobs:
           }
 
           function realIo(token) {
-            async function call(method, path, body) {
+            async function call(method, path, body, ms) {
               let response;
               try {
                 response = await fetch(path, {
-                  method, redirect: 'error', signal: AbortSignal.timeout(45000),
+                  method, redirect: 'error', signal: AbortSignal.timeout(ms),
                   headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
                   body: body === undefined ? undefined : JSON.stringify(body),
                 });
@@ -150,14 +159,14 @@ jobs:
               let response, data;
               try {
                 response = await fetch(publicBase + '/health', {
-                  method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000),
+                  method: 'GET', redirect: 'error', signal: AbortSignal.timeout(HEALTH_MS),
                 });
                 data = await response.json();
               } catch { throw new Hold('HEALTH_' + label + '_FAILED'); }
               check(response.status === 200 && data?.ok === true && data.service === worker, 'HEALTH_' + label + '_FAILED');
               console.log('HEALTH_' + label + ' http=200 ok=true service=' + worker);
             }
-            return {health, get: path => call('GET', path), post: (path, body) => call('POST', path, body)};
+            return {health, get: path => call('GET', path, undefined, GET_MS), post: (path, body) => call('POST', path, body, POST_MS)};
           }
 
           async function selfCheck() {
@@ -165,13 +174,16 @@ jobs:
             const p = paths();
             const dep = {deployments: [{id: deployment, versions: [{version_id: version, percentage: 100}]}]};
             function mock(opts = {}) {
-              const model = {enabled: true, previews: true, posts: [], reads: {settings: 0, deployments: 0, health: 0}, ...opts.start};
+              const clock = {t: opts.clockStart ?? 0};
+              const model = {clock, enabled: true, previews: true, posts: [], reads: {settings: 0, deployments: 0, health: 0}, ...opts.start};
               const io = {
                 async health(label) {
+                  clock.t += HEALTH_MS;
                   if (label === 'AFTER') model.reads.health++;
                   if (opts.healthFail === label) throw new Hold('HEALTH_' + label + '_FAILED');
                 },
                 async get(path) {
+                  clock.t += GET_MS;
                   const written = model.posts.length > 0;
                   if (path === p.settings) {
                     if (written) model.reads.settings++;
@@ -186,6 +198,7 @@ jobs:
                   throw new Error('unexpected');
                 },
                 async post(path, body) {
+                  clock.t += POST_MS;
                   model.posts.push([path, body]);
                   if (opts.postFail) throw new Hold('HTTP_500');
                   if (opts.postBadJson) throw new Hold('BAD_JSON');
@@ -202,11 +215,15 @@ jobs:
               const state = {written: false};
               const lines = [];
               let error = null;
-              try { await run(io, p, state, line => lines.push(line)); } catch (e) { error = e; }
+              const budget = {now: () => model.clock.t, deadline: TOTAL_MS};
+              try { await run(io, p, state, line => lines.push(line), budget); } catch (e) { error = e; }
               return {error, model, state, lines};
             }
+            assert.ok(2 * (HEALTH_MS + 2 * GET_MS) + POST_MS + MARGIN_MS <= TOTAL_MS);
+            assert.ok(TOTAL_MS <= 180000);
             let r = await attempt();
             assert.equal(r.error, null);
+            assert.equal(r.model.clock.t, 2 * (HEALTH_MS + 2 * GET_MS) + POST_MS);
             assert.deepEqual(r.model.posts, [[p.subdomain, {enabled: true, previews_enabled: false}]]);
             assert.equal(r.lines.at(-1), 'PREVIEWS_OFF_PASS');
             for (const start of [{previews: false}, {enabled: false}, {enabled: false, previews: false}]) {
@@ -224,6 +241,18 @@ jobs:
             r = await attempt({healthFail: 'BEFORE'});
             assert.equal(r.error?.message, 'HEALTH_BEFORE_FAILED');
             assert.equal(r.model.posts.length, 0);
+            // 앞 단계가 늦어 예산이 부족하면 쓰기 0회로 중단한다. POST가 최대 시간을 써도 사후 3종은 예산 안에서 모두 실행된다.
+            r = await attempt({clockStart: TOTAL_MS - POST_MS - POST_CHECKS_MS - MARGIN_MS - 50000 + 1});
+            assert.equal(r.error?.message, 'TIME_BUDGET_INSUFFICIENT_NO_WRITE');
+            assert.equal(r.model.posts.length, 0);
+            assert.equal(r.state.written, false);
+            r = await attempt({clockStart: TOTAL_MS - POST_MS - POST_CHECKS_MS - MARGIN_MS - 50000});
+            assert.equal(r.error, null);
+            assert.ok(r.model.clock.t <= TOTAL_MS);
+            r = await attempt({postFail: true, clockStart: TOTAL_MS - POST_MS - POST_CHECKS_MS - MARGIN_MS - 50000});
+            assert.equal(r.error?.message, 'HTTP_500');
+            assert.deepEqual(r.model.reads, {settings: 1, deployments: 1, health: 1});
+            assert.ok(r.model.clock.t <= TOTAL_MS - MARGIN_MS);
             const all = x => assert.deepEqual(x.model.reads, {settings: 1, deployments: 1, health: 1});
             for (const [opts, first] of [
               [{postFail: true}, 'HTTP_500'], [{postBadJson: true}, 'BAD_JSON'],
@@ -274,8 +303,9 @@ jobs:
             delete env.CF_TOKEN;
             check(token, 'AUTH_UNAVAILABLE');
             const state = {written: false};
+            const started = Date.now();
             try {
-              await run(realIo(token), paths(), state, line => console.log(line));
+              await run(realIo(token), paths(), state, line => console.log(line), {now: Date.now, deadline: started + TOTAL_MS});
             } catch (error) {
               error.writeAttempted = state.written;
               error.failures = state.failures ?? [];
@@ -301,6 +331,7 @@ jobs:
           echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: previews_enabled=false 쓰기 1회 및 읽기 확인
         if: success() && steps.preflight.outputs.verified == 'true'
+        timeout-minutes: 3
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash

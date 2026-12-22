@@ -31,6 +31,9 @@ const avatarVersion = (url: string): number | null => {
 // 새로고침 후에도 옛 캐시(공개곡 카드 owner 아바타 등)가 되돌리지 못하도록 localStorage 1개 키에 최근 계정 최대 5개만 보관한다(전체 캐시 삭제·곡별 조회 없음).
 const FLOOR_STORAGE_KEY = 'soridraw:own-avatar-floor:1603';
 const FLOOR_MAX_ENTRIES = 5;
+const FLOOR_RAW_MAX_CHARS = 4096; // 복원 전 저장 문자열 크기 상한
+const FLOOR_UID_MAX = 128;
+const FLOOR_URL_MAX = 512;
 type Floor = { url: string; v: number | null };
 const ownerAvatarFloor = new Map<string, Floor>();
 let floorHydrated = false;
@@ -43,10 +46,16 @@ const hydrateFloor = () => {
   floorHydrated = true;
   try {
     const raw = storage()?.getItem(FLOOR_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (parsed && typeof parsed === 'object') {
+    if (!raw || raw.length > FLOOR_RAW_MAX_CHARS) return; // 과대 값은 통째로 무시(신뢰하지 않음)
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      let restored = 0;
       for (const [uid, f] of Object.entries(parsed as Record<string, Floor>)) {
-        if (uid && f && typeof f.url === 'string' && f.url) ownerAvatarFloor.set(uid, { url: f.url, v: typeof f.v === 'number' ? f.v : avatarVersion(f.url) });
+        if (restored >= FLOOR_MAX_ENTRIES) break; // 항목 수 상한
+        if (!uid || uid.length > FLOOR_UID_MAX || !f || typeof f.url !== 'string' || !f.url || f.url.length > FLOOR_URL_MAX) continue;
+        const v = typeof f.v === 'number' && Number.isFinite(f.v) ? f.v : avatarVersion(f.url);
+        ownerAvatarFloor.set(uid, { url: f.url, v });
+        restored += 1;
       }
     }
   } catch { /* 손상된 값은 무시 */ }
@@ -77,7 +86,8 @@ export const resolveOwnerAvatarFloorUrl = (uid: string, avatarUrl: string | null
   const floor = ownerAvatarFloor.get(uid);
   if (!floor || incomingUrl === floor.url) return incomingUrl || null;
   const incoming = avatarVersion(incomingUrl);
-  if (incomingUrl && incoming !== null && floor.v !== null && incoming > floor.v) {
+  // 숫자 하한이 없던(버전 없는 URL로 등록된) 상태는 버전 있는 응답으로 승격, 숫자 하한은 더 큰 v만 상승.
+  if (incomingUrl && incoming !== null && (floor.v === null || incoming > floor.v)) {
     setFloor(uid, { url: incomingUrl, v: incoming });
     return incomingUrl;
   }

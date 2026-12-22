@@ -78,3 +78,39 @@ test('UID 항목 상한(최근 5개) 초과: 오래된 UID는 제거돼 최신 �
   const r = await loadFresh();
   assert.equal(r.preserveOwnerAvatarAfterPatch(data('user2', 'https://api/v1/profile-media/user2/avatar?v=100')).profile.avatarUrl, 'https://api/v1/profile-media/user2/avatar?v=100');
 });
+
+// 세션 263 검토: 복원 상한·형식 검증, 버전 없는 하한의 승격
+const KEY = 'soridraw:own-avatar-floor:1603';
+const entry = (i, v = 200) => [`user${i}`, { url: `https://api/v1/profile-media/user${i}/avatar?v=${v}`, v }];
+
+test('과대 저장값 주입: 6개 이상 항목은 복원 5개까지만, 새로고침 직후에도 상한 유지', { skip }, async () => {
+  localStorage.clear();
+  localStorage.setItem(KEY, JSON.stringify(Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((i) => entry(i)))));
+  const m = await loadFresh();
+  const kept = [1, 2, 3, 4, 5, 6, 7].filter((i) => m.preserveOwnerAvatarAfterPatch(data(`user${i}`, `https://api/v1/profile-media/user${i}/avatar?v=100`)).profile.avatarUrl.endsWith('v=200'));
+  assert.equal(kept.length, 5);
+  m.registerOwnerAvatarPatch('user9', 'https://api/v1/profile-media/user9/avatar?v=200'); // 저장 시 다시 상한 5
+  assert.ok(Object.keys(JSON.parse(localStorage.getItem(KEY))).length <= 5);
+});
+
+test('저장 문자열 4KB 초과·UID/URL 과대·비유한 v는 무시', { skip }, async () => {
+  localStorage.clear();
+  localStorage.setItem(KEY, JSON.stringify({ u1: { url: `https://api/${'x'.repeat(5000)}?v=200`, v: 200 } }));
+  assert.equal((await loadFresh()).resolveOwnerAvatarFloorUrl('u1', A(100)), A(100)); // 과대 raw → 전체 무시
+  localStorage.setItem(KEY, JSON.stringify({ ['u'.repeat(200)]: { url: A(200), v: 200 }, u2: { url: 'https://api/' + 'y'.repeat(600), v: 200 }, u3: { url: A(200), v: 'NaN' } }));
+  const m = await loadFresh();
+  assert.equal(m.resolveOwnerAvatarFloorUrl('u'.repeat(200), A(100)), A(100));
+  assert.equal(m.resolveOwnerAvatarFloorUrl('u2', A(100)), A(100));
+  assert.equal(m.resolveOwnerAvatarFloorUrl('u3', A(100)), A(200)); // 비정상 v는 URL에서 재유도
+});
+
+test('버전 없는 하한은 버전 있는 응답으로 승격(새로고침 후에도), 숫자 하한은 버전 없는 등록이 못 덮음', { skip }, async () => {
+  localStorage.clear();
+  const m = await loadFresh();
+  m.registerOwnerAvatarPatch('u1', 'https://x/no-version.webp'); // v 없음으로 최초 등록
+  assert.equal(m.resolveOwnerAvatarFloorUrl('u1', A(150)), A(150)); // 승격
+  assert.equal(m.resolveOwnerAvatarFloorUrl('u1', A(100)), A(150)); // 이제 숫자 하한
+  assert.equal((await loadFresh()).resolveOwnerAvatarFloorUrl('u1', A(120)), A(150)); // 새로고침 후 지속
+  m.registerOwnerAvatarPatch('u1', 'https://x/other-no-version.webp'); // 숫자 하한 보호
+  assert.equal(m.resolveOwnerAvatarFloorUrl('u1', A(100)), A(150));
+});

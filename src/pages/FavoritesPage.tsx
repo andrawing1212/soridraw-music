@@ -139,6 +139,7 @@ import {
   mergeMusicNoteDetailDraft,
   musicNoteDraftNeedsPublication,
   musicNoteSettlementEffectPresent,
+  musicNoteSendingQuietElapsed,
   sameMusicNoteDraft,
   MusicNoteSongWorkIndex,
   readMusicNoteDetailDraft,
@@ -8033,7 +8034,18 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               if(auth.currentUser?.uid!==uid||favoriteDetailOpenRequestRef.current!==requestId)throw new Error('music-note-draft-owner-changed');
               const verified=await inspectMusicNoteDetailDraft(uid,sourceId);
               if(verified.status!=='ready'||verified.hasActiveDraft||verified.settlement?.attemptId!==state.settlement?.attemptId||(!verified.settlement&&verified.draft))throw new Error('music-note-draft-state-changed');
-              const receipt=verified.settlement;
+              let receipt=verified.settlement;
+              // A 'sending' receipt whose request was never answered would otherwise strand the
+              // user's edit forever. Only when a fresh server read shows the original untouched
+              // (same version/lyric fingerprint, no sent field present) after the in-flight window
+              // is it provably unsent; it then takes the existing rejected->restore path below.
+              // Any changed canonical, present effect or recent attempt stays fenced.
+              if(receipt&&receipt.state==='sending'&&musicNoteSendingQuietElapsed(receipt,Date.now())&&!musicNoteSettlementEffectPresent(receipt,data)
+                &&receipt.snapshot.baseVersion>0&&getMusicNoteDetailSourceVersion(data)===receipt.snapshot.baseVersion
+                &&(receipt.snapshot.lyricExpectedFingerprint===undefined||receipt.snapshot.lyricExpectedFingerprint===musicNoteLyricFingerprint(data))){
+                requireMusicNoteDraftStored(await recordRejectedMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId));
+                receipt={...receipt,state:'rejected'};
+              }
               // A split draft's lyric remainder is restored by the ACK itself; it is the only
               // active row allowed to appear after recovery.
               const expectedResidual=receipt?.state!=='settled'?receipt?.residual:undefined;

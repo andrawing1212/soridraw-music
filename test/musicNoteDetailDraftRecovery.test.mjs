@@ -1376,3 +1376,23 @@ test('confirmed Music Note title is durable and visible before navigation and af
   assert.deepEqual(signals, [{ path: `userSync/${uid}/musicNote`, operation: 'update', documentIds: [song.id] }]);
   assert.equal(await restarted.drafts.readMusicNoteDetailDraft(uid, song.id), null);
 });
+
+test('a sending receipt is journaled with its send time and only a quiet, untouched original may release it', async () => {
+  const drafts = createDraftStorage();
+  await drafts.writeMusicNoteDetailDraft('account', 'note', 100, { title: 'edited' });
+  const draft = (await drafts.inspectMusicNoteDetailDraft('account', 'note')).draft;
+  const attemptId = await drafts.beginMusicNoteDraftSettlement('account', 'note', draft, draft.updates);
+  const receipt = (await drafts.inspectMusicNoteDetailDraft('account', 'note')).settlement;
+  assert.equal(typeof receipt.sentAtMs, 'number');
+  assert.equal(drafts.musicNoteSendingQuietElapsed(receipt, receipt.sentAtMs + 1000), false);
+  assert.equal(drafts.musicNoteSendingQuietElapsed(receipt, receipt.sentAtMs + 120000), true);
+  assert.equal(drafts.musicNoteSendingQuietElapsed({ ...receipt, sentAtMs: undefined }, Date.now()), true);
+  assert.equal(drafts.musicNoteSettlementEffectPresent(receipt, { uid: 'account', updatedAtMs: 100, title: 'old' }), false);
+  assert.equal(drafts.musicNoteSettlementEffectPresent(receipt, { uid: 'account', updatedAtMs: 200, title: 'edited' }), true);
+  // Released only through the existing rejected->restore transaction; the exact edit returns.
+  assert.equal(await drafts.recordRejectedMusicNoteDraftSettlement('account', 'note', attemptId), 'stored');
+  assert.equal(await drafts.restoreRejectedMusicNoteDraftSettlement('account', 'note', attemptId), 'stored');
+  const restored = await drafts.inspectMusicNoteDetailDraft('account', 'note');
+  assert.equal(restored.draft.updates.title, 'edited');
+  assert.equal(restored.settlement, undefined);
+});

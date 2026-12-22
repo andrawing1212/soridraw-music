@@ -300,7 +300,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           : profile;
 
       // 닉네임이 실제로 바뀐 저장에서만 호스트에 알린다(20자 정책은 위에서 신규 변경에만 적용, 기존 21~40자는 미변경이면 그대로).
-      const nicknameChangedFull = profileFieldsChanged247 && normalizedDraft.nickname !== String(profile.nickname || '').trim().replace(/s+/g, ' ');
+      const nicknameChangedFull = profileFieldsChanged247 && normalizedDraft.nickname !== openedNickname; // openedNickname = 위에서 공백 정규화한 기존 닉네임(중복 정규식 제거)
       if (nicknameChangedFull) onPublicNicknameSaved?.(saved.nickname || normalizedDraft.nickname);
 
       let backgroundUrl = saved.backgroundUrl;

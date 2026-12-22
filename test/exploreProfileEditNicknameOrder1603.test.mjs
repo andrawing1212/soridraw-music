@@ -55,7 +55,7 @@ const { createRoot } = await import('react-dom/client');
 const { act } = await import('react');
 
 
-async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedThrows = false, profileNickname = '기존' }) {
+async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedThrows = false, profileNickname = '기존', bioEdit = '' }) {
   Object.assign(calls, { upload: 0, nickname: 0, authority: 0 });
   globalThis.__order1603 = []; globalThis.__contractSeen1603 = false; globalThis.__contract1603 = false; globalThis.__missing1603 = false;
   const ev = { metas: [], cbNicknames: [], savedError: null, closed: 0 };
@@ -81,6 +81,11 @@ async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedT
     const input = host.querySelector('#soridraw-profile-nickname');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     await act(async () => { setter.call(input, nicknameEdit); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+  }
+  if (bioEdit) {
+    const bio = host.querySelector('#soridraw-profile-bio');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    await act(async () => { setter.call(bio, bioEdit); bio.dispatchEvent(new window.Event('input', { bubbles: true })); });
   }
   await act(async () => { host.querySelector('.is-save').click(); });
   await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
@@ -134,4 +139,17 @@ test('기존 21~40자 닉네임은 사진만 저장해도 보존(변경 없음 �
   }
   const tooLong = await run({ variant: 'basic', nicknameEdit: '나'.repeat(25), profileNickname: long }); // input maxLength=20 + 변경 시 20자 정책
   assert.ok(tooLong.cbNicknames.every((n) => n.length <= 20));
+});
+
+// 세션 270: 's'가 들어간 닉네임에서도 변경 판정이 공백 정규화 기준과 일치해야 한다(이전 /s+/g 오타).
+test("full: 's' 포함 닉네임 'asb'→'a b' 변경은 감지(보호 등록·계정 반영 신호 true)", { skip }, async () => {
+  const r = await run({ variant: 'full', profileNickname: 'asb', nicknameEdit: 'a b' });
+  assert.equal(r.metas[0].nicknameChanged, true);
+  assert.deepEqual(r.cbNicknames, ['a b']);
+});
+
+test("full: 'asb' 유지 + 소개만 변경은 비변경 판정(콜백 0·nicknameChanged=false → 계정 쓰기 0)", { skip }, async () => {
+  const r = await run({ variant: 'full', profileNickname: 'asb', bioEdit: '새 소개' });
+  assert.equal(r.metas[0].nicknameChanged, false);
+  assert.deepEqual(r.cbNicknames, []);
 });

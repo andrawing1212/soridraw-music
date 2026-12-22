@@ -46,8 +46,8 @@ if (JSDOM) {
   });
   // node_modules/.cache(gitignored)에 쓰면 bare import(react 등)가 저장소의 node_modules에서 해석된다.
   mkdirSync('node_modules/.cache', { recursive: true });
-  writeFileSync('node_modules/.cache/profileEditModal1603.mjs', result.outputFiles[0].text);
-  Modal = (await import(pathToFileURL('node_modules/.cache/profileEditModal1603.mjs').href)).default;
+  writeFileSync('node_modules/.cache/profileEditModalOrder1603.mjs', result.outputFiles[0].text);
+  Modal = (await import(pathToFileURL('node_modules/.cache/profileEditModalOrder1603.mjs').href)).default;
 }
 
 const React = (await import('react')).default;

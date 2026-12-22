@@ -56,6 +56,24 @@ export const registerOwnerNicknamePatch = (uid: string, nickname: string, at: nu
   persist();
 };
 
+let seedUid = '';
+/** 로그인한 본인 UID(보호키 시드 허용 대상). 다른 UID의 닉네임은 시드하지 않는다. */
+export const setOwnerNicknameSeedUid = (uid: string) => { seedUid = String(uid || '').slice(0, NICKNAME_UID_MAX); };
+
+/**
+ * 보호키가 없을(처음 진입·TTL 만료) 때만 본인 서버 확정 닉네임으로 1회 시드. 기존 하한(더 새로운 저장/타기기 변경)은 절대 덮어쓰지 않는다(단조).
+ * 입력은 이미 수신·캐시된 본인 공개 프로필 값뿐이며 추가 요청은 없다. 비어 있거나 길이/형식이 맞지 않으면 무시.
+ */
+export const seedOwnerNicknameFloor = (uid: string, nickname: unknown, at: number = Date.now()): boolean => {
+  const next = typeof nickname === 'string' ? nickname.trim() : '';
+  if (!uid || uid !== seedUid || !next || next.length > NICKNAME_TEXT_MAX) return false;
+  if (liveFloor(uid)) return false;
+  const now = Date.now();
+  const seedAt = validAt(at) && at <= now && now - at < NICKNAME_PATCH_TTL_MS ? at : now;
+  registerOwnerNicknamePatch(uid, next, seedAt);
+  return true;
+};
+
 const liveFloor = (uid: string): Patch | null => {
   if (!uid) return null;
   hydrate();
@@ -88,7 +106,7 @@ export const applyOwnerNicknameToFirstView = <T extends FirstViewLike>(data: T, 
 export const preserveOwnerNicknameAfterPatch = <T extends FirstViewLike>(data: T, requestStartedAt: number): T => {
   const uid = String(data?.profile?.uid || '');
   const patch = liveFloor(uid);
-  if (!patch) return data;
+  if (!patch) { seedOwnerNicknameFloor(uid, data.profile.nickname, requestStartedAt); return data; } // 서버 확정 응답으로 1회 시드
   if (data.profile.nickname === patch.nickname) return data;
   if (requestStartedAt >= patch.at) {
     // 저장 이후에 시작된 서버 확정 응답이 다른 닉네임 = 다른 기기에서 더 새로 바꾼 값 → 하한을 올려 표시 일관성 유지.
@@ -98,4 +116,4 @@ export const preserveOwnerNicknameAfterPatch = <T extends FirstViewLike>(data: T
   return applyOwnerNicknameToFirstView(data, uid, patch.nickname);
 };
 
-export const resetOwnerNicknamePatchesForTest = () => { patches.clear(); hydrated = true; try { storage()?.removeItem(NICKNAME_STORAGE_KEY); } catch { /* */ } };
+export const resetOwnerNicknamePatchesForTest = () => { seedUid = ''; patches.clear(); hydrated = true; try { storage()?.removeItem(NICKNAME_STORAGE_KEY); } catch { /* */ } };

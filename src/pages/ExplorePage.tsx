@@ -66,7 +66,7 @@ import {
   patchExploreLikedTrackCachedCount091,
   rememberExploreLikedTrack,
 } from '../services/exploreLikedTracksService';
-import { getExplorePublicProfileFirstView, revalidateExplorePublicProfileFirstView335, patchExplorePublicProfileFirstViewProfile, patchExplorePublicProfileFirstViewTrack, upsertExplorePublicProfileFirstViewTrack, removeExplorePublicProfileFirstViewTrack, rememberExplorePublicProfileFirstViewProfile } from '../services/exploreProfileFirstViewService';
+import { getExplorePublicProfileFirstView, revalidateExplorePublicProfileFirstView335, patchExplorePublicProfileFirstViewProfile, patchExplorePublicProfileFirstViewTrack, upsertExplorePublicProfileFirstViewTrack, removeExplorePublicProfileFirstViewTrack, rememberExplorePublicProfileFirstViewProfile, seedOwnOwnerNicknameFloorFromFirstView } from '../services/exploreProfileFirstViewService';
 import {
   fetchExplorePublicLikeCards192,
   fetchExplorePublicLikeManifestMatches416,
@@ -1995,6 +1995,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const profileUid = safeText(searchParams.get('profile'));
   const curationManageRequested307 = searchParams.get('curation') === 'manage';
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
+  // #1603: 보호키 없는 기존 브라우저는 본인 first-view 캐시의 확정 닉네임으로 1회 시드(렌더 중 동기 실행: 아래 목록 정규화보다 먼저).
+  useMemo(() => { if (user?.uid) seedOwnOwnerNicknameFloorFromFirstView(user.uid); }, [user?.uid]);
   const [sort] = useState<ExploreSort>('recommended');
   const [recommendationGenreId221, setRecommendationGenreId221] = useState('');
   // SORIDRAW_EXPLORE_LATEST_FOLLOWING_FILTER_312_20261003

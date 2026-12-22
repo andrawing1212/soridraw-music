@@ -1,6 +1,6 @@
 import { mergeExplorePublicationCardPreservingLikeCount435 } from './explorePublicationCardMerge435';
 import { applyOwnerAvatarToFirstView, preserveOwnerAvatarAfterPatch, registerOwnerAvatarPatch } from './exploreProfileAvatarPatch';
-import { applyOwnerNicknameToFirstView, preserveOwnerNicknameAfterPatch, registerOwnerNicknamePatch } from './exploreProfileNicknameSync';
+import { applyOwnerNicknameToFirstView, preserveOwnerNicknameAfterPatch, registerOwnerNicknamePatch, seedOwnerNicknameFloor, setOwnerNicknameSeedUid } from './exploreProfileNicknameSync';
 import { readSoridrawCuratedPublishedLikeCount524 } from './exploreCurationService';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
 import {
@@ -436,6 +436,13 @@ export const patchExplorePublicProfileFirstViewOwnerNickname = (uid: string, han
   if (!cached || cached.profile.uid !== uid) return;
   const next = applyOwnerNicknameToFirstView(cached, uid, nickname);
   if (next !== cached) writeCache(uid, next);
+};
+
+// #1603: 이미 닉네임을 바꾼 기존 브라우저(보호키 없음)의 구형 추천·최신 사본 보정. 이미 저장된 본인 first-view 캐시(서버 확정 프로필)로 1회 시드한다(추가 요청 0).
+export const seedOwnOwnerNicknameFloorFromFirstView = (uid: string) => {
+  setOwnerNicknameSeedUid(uid);
+  const cached = uid ? readCache(uid) : null;
+  if (cached && cached.profile.uid === uid) seedOwnerNicknameFloor(uid, cached.profile.nickname, cached.validatedAt);
 };
 
 export { resetOwnerNicknamePatchesForTest } from './exploreProfileNicknameSync';

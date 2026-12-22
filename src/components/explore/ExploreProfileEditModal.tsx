@@ -310,6 +310,9 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
         if (u && u.key === draftKey && u.avatar === avatarBlob && u.background === backgroundBlob) {
           saved = u.saved; // 이미 성공 응답을 받은 통합 PUT은 재전송하지 않음
         } else {
+          // 다른 입력으로 새 요청을 시도하는 순간 이전 성공 기록 폐기(성공·실패·불확실 모두): 기록은 '직전 시도와 같은 입력의 연속 재시도'에서만 유효.
+          fullDone.unified = null;
+          fullDone.patch = null;
           saved = await saveExplorePublicProfileUnified(
             user,
             normalizedDraft,
@@ -323,6 +326,8 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
         if (fullDone.patch && fullDone.patch.key === draftKey) {
           saved = fullDone.patch.saved; // 이미 성공 응답을 받은 PATCH는 재전송하지 않음
         } else {
+          fullDone.patch = null;
+          fullDone.unified = null;
           saved = await updateExplorePublicProfile(user, normalizedDraft, { youtubeChanged: youtubeChanged252 });
           fullDone.patch = { key: draftKey, saved };
           if (nicknameChangedFull) notifyPublicNickname(saved.nickname || normalizedDraft.nickname);
@@ -340,6 +345,8 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
         if (avDone) avatarUrl = avDone.url || avatarUrl;
         const needBg = backgroundBlob && !bgDone ? backgroundBlob : null;
         const needAv = avatarBlob && !avDone ? avatarBlob : null;
+        if (needBg) fullDone.bg = null; // 새 업로드 시도 시 해당 종류의 이전 성공 기록 폐기
+        if (needAv) fullDone.av = null;
         if (needBg && needAv) {
           // SORIDRAW_PROFILE_MEDIA_BATCH_248_20260930
           const media = await uploadExploreProfileMediaBatch(user, {

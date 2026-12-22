@@ -210,3 +210,57 @@ test('full(사진만): 업로드 실패 후 재시도 → 성공 후 호스트 �
   assert.equal(r.patches, 0);
   assert.equal(r.closed, 1);
 });
+
+// 세션 276: 다른 입력의 새 요청(성공·실패·불확실)이 이전 성공 기록을 무효화해야 한다.
+async function runScript(steps, { photo = false } = {}) {
+  Object.assign(calls, { upload: 0, nickname: 0, authority: 0, unified: 0 });
+  globalThis.__order1603 = []; globalThis.__contractSeen1603 = false; globalThis.__contract1603 = false; globalThis.__missing1603 = false;
+  globalThis.__failUploadOnce1603 = false;
+  const ev = { saved: [], sent: [] };
+  const host = document.getElementById('root');
+  const root = createRoot(host);
+  const user = { uid: 'u1', displayName: '기존', email: 'a@b.c' };
+  const profile = { uid: 'u1', nickname: '기존', avatarUrl: '', backgroundUrl: '', bio: '', handle: 'oldhandle', genres: [], socialLinks: { spotify: '', instagram: '', tiktok: '', youtube: '' }, followerCount: 0, followingCount: 0, trackCount: 0 };
+  await act(async () => {
+    root.render(React.createElement(Modal, { user, profile, variant: 'full', hasPublicProfile: true, publicNickname: '기존', onClose: () => {}, onPublicNicknameSaved: () => {},
+      onSaved: async (p) => { ev.saved.push(p.nickname); if (globalThis.__hostThrow1603) throw new Error('firestore'); } }));
+  });
+  if (photo) {
+    const fileInput = host.querySelector('input[type=file]');
+    Object.defineProperty(fileInput, 'files', { value: [new window.File(['x'], 'a.webp', { type: 'image/webp' })], configurable: true });
+    await act(async () => { fileInput.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    await act(async () => { host.querySelector('#crop-apply')?.click(); });
+  }
+  for (const st of steps) {
+    globalThis.__lostPatch1603 = Boolean(st.lost); globalThis.__lostUnified1603 = Boolean(st.lost); globalThis.__hostThrow1603 = Boolean(st.hostThrows);
+    const before = { patch: calls.nickname, unified: calls.unified };
+    const input = host.querySelector('#soridraw-profile-nickname');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(input, st.nick); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    await act(async () => { host.querySelector('.is-save').click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+    ev.sent.push({ nick: st.nick, patch: calls.nickname - before.patch, unified: calls.unified - before.unified });
+  }
+  await act(async () => { root.unmount(); });
+  return ev;
+}
+
+test('PATCH: A 성공(호스트 예외) → B 응답 유실 → 다시 A 저장 시 A의 과거 성공 기록을 재사용하지 않고 전송', { skip }, async () => {
+  const ev = await runScript([{ nick: 'AA닉', hostThrows: true }, { nick: 'BB닉', lost: true }, { nick: 'AA닉' }]);
+  assert.deepEqual(ev.sent.map((x) => x.patch), [1, 1, 1]); // 세 번째(A 재저장)도 전송됨
+});
+
+test('PATCH: 같은 입력의 연속 재시도는 건너뜀(A 성공→호스트 예외→A 재저장 0회)', { skip }, async () => {
+  const ev = await runScript([{ nick: 'AA닉', hostThrows: true }, { nick: 'AA닉' }]);
+  assert.deepEqual(ev.sent.map((x) => x.patch), [1, 0]);
+});
+
+test('통합 PUT: A 성공(호스트 예외) → B 응답 유실 → 다시 A 저장 시 전송', { skip }, async () => {
+  const ev = await runScript([{ nick: 'AA닉', hostThrows: true }, { nick: 'BB닉', lost: true }, { nick: 'AA닉' }], { photo: true });
+  assert.deepEqual(ev.sent.map((x) => x.unified), [1, 1, 1]);
+});
+
+test('통합 PUT: 같은 입력의 연속 재시도는 건너뜀', { skip }, async () => {
+  const ev = await runScript([{ nick: 'AA닉', hostThrows: true }, { nick: 'AA닉' }], { photo: true });
+  assert.deepEqual(ev.sent.map((x) => x.unified), [1, 0]);
+});

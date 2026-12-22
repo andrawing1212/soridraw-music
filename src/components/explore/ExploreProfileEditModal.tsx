@@ -482,7 +482,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
 
         <footer className="soridraw-explore-profile-edit-footer">
           <button type="button" className="is-cancel" onClick={onClose} disabled={saving}>취소</button>
-          <button type="button" className="is-save" onClick={() => void save()} disabled={saving || !draft.nickname.trim()}>
+          <button type="button" className={`is-save${saving ? ' is-saving' : ''}`} onClick={() => void save()} disabled={saving || !draft.nickname.trim()}>
             {saving ? <><Loader2 className="soridraw-explore-spinner" aria-hidden="true" /> 저장 중</> : '저장'}
           </button>
         </footer>

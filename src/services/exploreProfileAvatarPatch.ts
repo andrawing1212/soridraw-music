@@ -64,7 +64,8 @@ export const registerOwnerAvatarPatch = (uid: string, avatarUrl: string) => {
   hydrateFloor();
   const v = avatarVersion(url);
   const current = ownerAvatarFloor.get(uid);
-  if (current && current.v !== null && v !== null && v < current.v) return; // 감소 금지
+  // 단조 증가만: 기존 하한이 숫자 v일 때 새 값이 숫자가 아니거나(버전 없음) 더 작으면 기존 하한 유지(null로 덮어쓰기 금지).
+  if (current && current.v !== null && (v === null || v < current.v)) return;
   setFloor(uid, { url, v });
 };
 

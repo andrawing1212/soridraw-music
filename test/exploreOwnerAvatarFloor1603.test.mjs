@@ -52,3 +52,29 @@ test('공개곡 카드 정규화(normalizeTrack)와 본인 편집 저장이 하�
   const my = readFileSync('src/services/exploreProfileFirstViewService.ts', 'utf8');
   assert.ok(my.includes('registerOwnerAvatarPatch(uid, avatarUrl)'));
 });
+
+// 재검토(세션 262) 차단: 버전 없는 등록이 숫자 하한을 지우지 않는다 / 항목 상한 초과에서도 동작. preserveOwnerAvatarAfterPatch 실제 호출.
+const data = (uid, avatarUrl) => ({ profile: { uid, avatarUrl }, tracks: [{ ownerUid: uid, ownerAvatarUrl: avatarUrl }] });
+
+test('버전 없는 등록 뒤에도 숫자 하한(v=200) 유지, 이후 더 큰 v(300)는 반영', { skip }, async () => {
+  localStorage.clear();
+  const m = await loadFresh();
+  m.registerOwnerAvatarPatch('u1', A(200));
+  m.registerOwnerAvatarPatch('u1', 'https://x/no-version.webp'); // v 없음 → 하한 유지
+  assert.equal(m.preserveOwnerAvatarAfterPatch(data('u1', A(100))).profile.avatarUrl, A(200));
+  assert.equal(m.preserveOwnerAvatarAfterPatch(data('u1', A(300))).profile.avatarUrl, A(300));
+  assert.equal(m.preserveOwnerAvatarAfterPatch(data('u1', A(250))).profile.avatarUrl, A(300));
+});
+
+test('UID 항목 상한(최근 5개) 초과: 오래된 UID는 제거돼 최신 응답을 그대로 신뢰, 최근 UID 보호는 유지, 저장 키도 5개 이하', { skip }, async () => {
+  localStorage.clear();
+  const m = await loadFresh();
+  for (let i = 1; i <= 7; i++) m.registerOwnerAvatarPatch(`user${i}`, `https://api/v1/profile-media/user${i}/avatar?v=200`);
+  const old = `https://api/v1/profile-media/user1/avatar?v=100`;
+  assert.equal(m.preserveOwnerAvatarAfterPatch(data('user1', old)).profile.avatarUrl, old); // 제거됨 → 응답 신뢰
+  assert.equal(m.preserveOwnerAvatarAfterPatch(data('user7', 'https://api/v1/profile-media/user7/avatar?v=100')).profile.avatarUrl, 'https://api/v1/profile-media/user7/avatar?v=200');
+  assert.ok(Object.keys(JSON.parse(localStorage.getItem('soridraw:own-avatar-floor:1603'))).length <= 5);
+  // 새로고침 후에도 상한 유지
+  const r = await loadFresh();
+  assert.equal(r.preserveOwnerAvatarAfterPatch(data('user2', 'https://api/v1/profile-media/user2/avatar?v=100')).profile.avatarUrl, 'https://api/v1/profile-media/user2/avatar?v=100');
+});

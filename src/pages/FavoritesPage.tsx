@@ -1180,6 +1180,7 @@ const isFavoriteSoftRemoved = (song: any): boolean => Boolean(
 
 const isFavoriteInTrash = (song: any): boolean => Boolean(song?.hidden === true || song?.favoriteHidden === true || song?.deletedAt || song?.trashedAt);
 
+const MUSIC_NOTE_TITLE_PATCH_KEYS = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'];
 const getFavoriteDocumentId = (song: any): string => String(song?.firestoreId || song?.id || '').trim();
 
 
@@ -2082,6 +2083,23 @@ export default function FavoritesPage({
     return recorded==='stored'&&await restoreRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId)==='stored';
   };
 
+  // A newer explicit title edit may take over an abandoned, title-only receipt: the user's
+  // latest intent wins, so no stale canonical comparison is needed. A recent send (still
+  // possibly in flight), a lyric/fenced/mixed receipt or any non-title field keeps the
+  // existing protection and the caller reports the refusal to the user.
+  const reclaimAbandonedTitleReceipt=async(uid:string,sourceId:string):Promise<MusicNoteDetailPendingDraft|null>=>{
+    const local=await inspectMusicNoteDetailDraft(uid,sourceId);
+    if(local.status!=='ready'||!local.settlement||local.hasActiveDraft)return null;
+    const receipt=local.settlement;
+    if(receipt.state==='settled'||receipt.publicationPending||receipt.residual||receipt.snapshot.lyricExpectedFingerprint!==undefined)return null;
+    if(receipt.state!=='rejected'&&!musicNoteSendingQuietElapsed(receipt,Date.now()))return null;
+    const keys=Object.keys(receipt.snapshot.updates||{});
+    if(!keys.length||!hasMusicNoteTitlePatch(receipt.snapshot.updates)||keys.some(key=>!MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key)))return null;
+    if(!await restoreDefinitelyRejectedDetailDraft(uid,sourceId,receipt.attemptId))return null;
+    const after=await inspectMusicNoteDetailDraft(uid,sourceId);
+    return after.status==='ready'&&after.draft&&!after.settlement&&!after.draft.storageConflict?after.draft:null;
+  };
+
   // Fence ON, mixed draft: the non-lyric part is saved FIRST through the ordinary
   // path with its own receipt/ACK; the lyric remainder rides inside that receipt and
   // is restored atomically on ACK, so neither side can erase the other. Caller holds
@@ -2361,10 +2379,18 @@ export default function FavoritesPage({
     const admission = withMusicNoteDraftLock(uid, safeSongId, async () => {
       if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
       const key=draftConflictKey(uid,safeSongId);
-      if(detailDraftRefreshNeededRef.current.has(key))throw new Error('music-note-draft-refresh-required');
-      if (detailDraftStorageConflictsRef.current.has(key)) throw new Error('music-note-draft-storage-conflict');
       const existing = favoriteDetailPendingPatchRef.current.get(uid,safeSongId);
-      const prior = existing?.storedDraft || existing;
+      // Old receipts/markers (an unresolved send from an earlier session) must not
+      // swallow a newer explicit edit: take over a provably abandoned title-only one.
+      const reclaimed = !existing && hasMusicNoteTitlePatch(patch) ? await reclaimAbandonedTitleReceipt(uid,safeSongId) : null;
+      if (reclaimed) {
+        detailDraftRefreshNeededRef.current.delete(key);
+        detailDraftStorageConflictsRef.current.delete(key);
+      } else {
+        if(detailDraftRefreshNeededRef.current.has(key))throw new Error('music-note-draft-refresh-required');
+        if (detailDraftStorageConflictsRef.current.has(key)) throw new Error('music-note-draft-storage-conflict');
+      }
+      const prior = existing?.storedDraft || existing || reclaimed || undefined;
       const local=await inspectMusicNoteDetailDraft(uid,safeSongId);
       if(local.status==='unavailable')throw new Error('music-note-draft-storage-unavailable');
       if(local.settlement&&(local.settlement.state!=='settled'||local.settlement.publicationPending))throw new Error('music-note-draft-storage-conflict');
@@ -2383,10 +2409,11 @@ export default function FavoritesPage({
         : favoritesStore.getFavorites().find((song: any) => String(song?.id || '') === safeSongId);
       const baseVersion = existing?.songId === safeSongId
         ? existing.baseVersion
+        : reclaimed ? reclaimed.baseVersion
         : getMusicNoteDetailSourceVersion(baselineEntry?.songId === safeSongId ? baselineEntry.data : currentSong);
       const mergedUpdates = existing?.songId === safeSongId
         ? mergeMusicNoteDetailPatch(existing.updates, patch)
-        : mergeMusicNoteDetailPatch({}, patch);
+        : mergeMusicNoteDetailPatch(reclaimed?.updates || {}, patch);
       const updates = pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
       const pending: MusicNoteDetailPendingPatch = {
         songId: safeSongId,
@@ -5358,6 +5385,12 @@ export default function FavoritesPage({
       await commitFavoriteDraftIfNeeded();
     } catch (error) {
       console.warn('Music Note detail draft was not saved:', error);
+      // Never end editing or stay silent: the input stays open and the reason is shown
+      // (admission failures other than these already toast inside queueFavoriteDetailPatch).
+      const message = String((error as any)?.message || '');
+      if (message.includes('draft-storage-conflict') || message.includes('draft-refresh-required')) {
+        showFavoriteToast('이전 저장 결과를 확인하는 중이라(최대 2분) 이번 수정을 저장하지 못했습니다. 입력은 유지했으니 잠시 후 다시 시도하거나 곡을 다시 열어주세요.');
+      }
       return;
     }
     if (favoriteDetailOpenRequestRef.current !== requestId || auth.currentUser?.uid !== user?.uid) return;
@@ -8098,6 +8131,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             if(noteLyricConflictRef.current===sourceId)noteLyricConflictRef.current=null;
           }catch(error){
             console.warn('Music Note settlement recovery deferred:',error);
+            // The list must not keep presenting an unsent title the detail cannot show: both
+            // fall back to the canonical title until the receipt is resolved or a new edit lands.
+            if(String((error as any)?.message||'').includes('settlement-unresolved')&&local.settlement)
+              favoritesStore.clearMusicNoteTitleDraft(uid,sourceId,local.settlement.snapshot.updatedAtMs);
             showFavoriteToast('저장 결과를 확인하지 못했습니다. 임시본을 보존하고 자동 재전송을 중단했습니다.');
           }
         }else if(!recovered){

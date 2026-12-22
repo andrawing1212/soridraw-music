@@ -22,9 +22,11 @@ export const applyOwnerAvatarToFirstView = <T extends { profile: WithAvatar & { 
 // ── 저장(패치) 이후 늦게 도착한 옛 응답이 새 사진을 되돌리지 못하게 하는 보호 ──
 // 서버 아바타 URL은 `?v=<저장시각>` 캐시버스터를 가진다. 패치한 URL보다 오래된(v가 같거나 작은) 응답의 아바타는 패치한 값으로 보존하고,
 // 더 새로운 v(다른 기기에서 다시 바꾼 경우)는 그대로 받는다. v를 알 수 없으면(구 URL 등) 패치 값을 보존한다.
+// 유효 버전 = 안전 정수 범위의 0 이상 값만. 비유한/과대(예: 1e999, 400자리 숫자)는 '버전 없음'(null)으로 취급한다.
+const validVersion = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
 const avatarVersion = (url: string): number | null => {
-  const m = /[?&]v=(\d+)/.exec(String(url || ''));
-  return m ? Number(m[1]) : null;
+  const m = /[?&]v=(\d+)(?:[&#]|$)/.exec(String(url || ''));
+  return m ? validVersion(Number(m[1])) : null;
 };
 
 // uid당 {url, v} 1개만 유지하는 단조 증가 하한(floor). 삭제하지 않으므로 서로 다른 조회 경로가 동시에 진행돼도 늦은 옛 응답이 되돌리지 못한다.
@@ -53,7 +55,7 @@ const hydrateFloor = () => {
       for (const [uid, f] of Object.entries(parsed as Record<string, Floor>)) {
         if (restored >= FLOOR_MAX_ENTRIES) break; // 항목 수 상한
         if (!uid || uid.length > FLOOR_UID_MAX || !f || typeof f.url !== 'string' || !f.url || f.url.length > FLOOR_URL_MAX) continue;
-        const v = typeof f.v === 'number' && Number.isFinite(f.v) ? f.v : avatarVersion(f.url);
+        const v = validVersion(f.v) ?? avatarVersion(f.url);
         ownerAvatarFloor.set(uid, { url: f.url, v });
         restored += 1;
       }

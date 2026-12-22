@@ -114,3 +114,24 @@ test('버전 없는 하한은 버전 있는 응답으로 승격(새로고침 후
   m.registerOwnerAvatarPatch('u1', 'https://x/other-no-version.webp'); // 숫자 하한 보호
   assert.equal(m.resolveOwnerAvatarFloorUrl('u1', A(100)), A(150));
 });
+
+// 세션 264: 비유한/과대 URL 버전은 '버전 없음'으로 취급해 하한이 Infinity가 되지 않는다.
+const HUGE = (n = 400) => `https://api/v1/profile-media/u1/avatar?v=${'9'.repeat(n)}`;
+
+test('비유한 URL 버전(400자리·1e999) 등록 후에도 유한 버전 갱신 허용', { skip }, async () => {
+  for (const bad of [HUGE(), 'https://api/v1/profile-media/u1/avatar?v=1e999']) {
+    localStorage.clear();
+    const m = await loadFresh();
+    m.registerOwnerAvatarPatch('u1', bad); // 버전 없음으로 등록
+    assert.equal(m.resolveOwnerAvatarFloorUrl('u1', A(150)), A(150)); // 정상 유한 버전이 승격
+    assert.equal(m.resolveOwnerAvatarFloorUrl('u1', A(100)), A(150));
+  }
+});
+
+test('저장값 복원: 비유한 v(1e999)·과대 URL 버전 항목은 버전 없음으로 복원되어 이후 유한 갱신 허용', { skip }, async () => {
+  localStorage.clear();
+  localStorage.setItem(KEY, `{"u1":{"url":"${HUGE(30)}","v":1e999}}`); // JSON 1e999 → Infinity
+  const m = await loadFresh();
+  assert.equal(m.resolveOwnerAvatarFloorUrl('u1', A(150)), A(150));
+  assert.equal((await loadFresh()).resolveOwnerAvatarFloorUrl('u1', A(120)), A(150));
+});

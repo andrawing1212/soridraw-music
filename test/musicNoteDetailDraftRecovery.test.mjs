@@ -12,14 +12,15 @@ const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function extractFunction(page, name) {
-  const start = page.indexOf(`  const ${name} =`);
+function extractFunction(page, name, indent = '  ', declaration = 'const') {
+  const start = page.indexOf(`${indent}${declaration} ${name} =`);
   assert.notEqual(start, -1, name);
   const lineEnd = page.indexOf('\n', start);
   if (page.slice(start, lineEnd).endsWith(';')) return page.slice(start, lineEnd);
-  const end = page.indexOf('\n  };', start);
+  const closing = `\n${indent}};`;
+  const end = page.indexOf(closing, start);
   assert.notEqual(end, -1, name);
-  return page.slice(start, end + '\n  };'.length);
+  return page.slice(start, end + closing.length);
 }
 
 function createDraftStorage({ locks = { request: async (_key, _options, work) => work() }, records = new Map() } = {}) {
@@ -1232,6 +1233,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
   const updates = { title: 'New title', koreanTitle: '새 제목', englishTitle: '', displayGenre: 'Jazz', prompt: 'new prompt' };
   const records = new Map();
   const writes = [];
+  const signals = [];
   const makePage = (online = true) => {
     const drafts = createDraftStorage({ records });
     const storeModule = {};
@@ -1252,8 +1254,17 @@ test('confirmed Music Note title is durable and visible before navigation and af
     const noop = () => {};
     const ref = (current = null) => ({ current });
     let selected = song;
-    const previews = [];
+    const boundary = {};
+    runInNewContext(transpile(source('src/data/v1MutationBoundary.ts')), { exports: boundary, console });
+    const sync = source('src/services/userDomainSyncService.ts');
+    const hookStart = sync.indexOf('addV1MutationPostSuccessHook(async (context, result) => {');
+    assert.notEqual(hookStart, -1);
+    const hookEnd = sync.indexOf('\n});', hookStart);
+    assert.notEqual(hookEnd, -1);
     const functions = [extractFunction(source('src/App.tsx'), 'updateFavorite'),
+      extractFunction(sync, 'publishSignal', ''),
+      extractFunction(sync, 'publishMusicNoteDetailPreviewDelta', '', 'export const'),
+      sync.slice(hookStart, hookEnd + '\n});'.length),
       ...names.map((name) => extractFunction(page, name))].join('\n');
     runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
       ...drafts,
@@ -1282,11 +1293,22 @@ test('confirmed Music Note title is durable and visible before navigation and af
       buildFavoriteDraftPayload: async () => ({
         targetSongId: song.id, updates, nextSong: { ...song, ...updates }, hasChanges: true,
       }),
-      // An RTDB preview waiting for connectivity must not hold up the editor.
-      publishMusicNoteDetailPreviewDelta: (account, id) => {
-        previews.push([account, id]);
-        return new Promise(() => {});
+      ...boundary,
+      realtimeDb: {},
+      ref: (_db, path) => path,
+      buildSignal: (context) => ({
+        operation: context.operation, documentIds: Array.from(context.documentIds),
+      }),
+      runTransaction: (path, update) => {
+        const signal = update(null);
+        signals.push({ path, operation: signal.operation, documentIds: signal.documentIds });
+        // When offline, model an SDK write queued until the connection returns.
+        return online ? Promise.resolve({ snapshot: { val: () => signal } }) : new Promise(() => {});
       },
+      set: () => assert.fail('Music Note must use its versioned RTDB transaction'),
+      stageCommittedMusicNoteMembershipDelta: noop,
+      stageCommittedMusicNoteColor: noop,
+      stageCommittedMusicNoteExactItem: noop,
       getEditableFavoriteTitleGenre: (value) => value.displayGenre,
       cleanTitlePart: String,
       getNormalizedTitles: value => ({ korean: value.title, english: '' }),
@@ -1305,7 +1327,6 @@ test('confirmed Music Note title is durable and visible before navigation and af
       buildFavoriteIdentityKey: () => 'identity', buildFavoriteSearchTokens: () => ['new-title'],
       isFavoriteDeletedTombstoned: () => false,
       db: {}, doc: (_db, collection, id) => [collection, id],
-      runV1MutationBoundary: async (_context, write) => write(),
       updateDoc: async (document, fields) => writes.push({ document, fields: structuredClone(fields) }),
       setFavorites: updater => favoritesStore.setFavorites(updater(favoritesStore.getFavorites()
         .map(item => favoritesStore.getMusicNoteTitleSource(item)))),
@@ -1313,16 +1334,16 @@ test('confirmed Music Note title is durable and visible before navigation and af
       showToast: noop, isMusicNoteFenceDefiniteRejection: () => false,
       handleFirestoreError: (error) => { throw error; }, OperationType: { UPDATE: 'update' },
     });
-    return { drafts, favoritesStore, previews, ...exports, selected: () => selected };
+    return { drafts, favoritesStore, ...exports, selected: () => selected };
   };
   const page = makePage(false);
   page.cancelModalEditing();
   assert.equal(await page.drafts.readMusicNoteDetailDraft(uid, song.id), null);
   assert.equal(page.favoritesStore.getFavorites()[0].title, song.title);
-  assert.equal(page.previews.length, 0);
+  assert.equal(signals.length, 0);
   await Promise.all([page.handleSave(), page.handleSave()]);
   assert.equal(page.selected().prompt, updates.prompt);
-  assert.deepEqual(page.previews, [[uid, song.id]]);
+  assert.equal(signals.length, 0, 'offline title confirmation must not enqueue an RTDB write');
   assert.equal((await page.drafts.readMusicNoteDetailDraft(uid, song.id)).updates.title, updates.title);
   assert.equal(page.favoritesStore.getFavorites()[0].title, updates.title);
   assert.equal(page.favoritesStore.getFavorites()[1], other);
@@ -1331,6 +1352,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
   assert.equal(page.selected(), null);
   await assert.rejects(page.flushAllMusicNoteLocalChangesForPageExit(), /music-note-draft-offline/);
   assert.equal(writes.length, 0);
+  assert.equal(signals.length, 0);
 
   // A late Catalog result may land before the dialog closes.
   page.favoritesStore.setFavorites([song, other]);
@@ -1351,5 +1373,6 @@ test('confirmed Music Note title is durable and visible before navigation and af
   assert.deepEqual(writes[0].document, ['favorites', song.id]);
   assert.equal(writes[0].fields.title, updates.title);
   assert.equal(writes[0].fields.prompt, updates.prompt);
+  assert.deepEqual(signals, [{ path: `userSync/${uid}/musicNote`, operation: 'update', documentIds: [song.id] }]);
   assert.equal(await restarted.drafts.readMusicNoteDetailDraft(uid, song.id), null);
 });

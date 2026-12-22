@@ -4925,7 +4925,9 @@ export default function FavoritesPage({
       // pending patch and flushed on page exit or explicit sync.
       await queueFavoriteDetailPatch(payload.targetSongId, payload.updates);
 
-      if (hasMusicNoteTitlePatch(payload.updates) && auth.currentUser?.uid === uid) {
+      // Recovered offline drafts publish through the canonical mutation after settlement.
+      if (globalThis.navigator?.onLine !== false
+        && hasMusicNoteTitlePatch(payload.updates) && auth.currentUser?.uid === uid) {
         void publishMusicNoteDetailPreviewDelta(uid, payload.targetSongId, payload.nextSong).catch(error => {
           // The local draft remains authoritative for this edit and will still
           // reach Firestore through the existing page-exit batch.

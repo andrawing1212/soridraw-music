@@ -27,6 +27,8 @@ export type MusicNoteDraftSettlement = {
   attemptId: string;
   fenceAttempt?: MusicNoteFenceAttempt;
   state: 'sending' | 'settled' | 'rejected';
+  // Wall-clock time the request was journaled. Absent on receipts written by older builds.
+  sentAtMs?: number;
   publicationPending?: boolean;
   publicationStage?: 'started' | 'done';
   proof?: 'ack' | 'observed';
@@ -337,7 +339,7 @@ export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,e
     const pair=await loadPair(store,uid,sourceId);
     const current=pair.guarded?.draft||pair.legacy;
     if(pairHasConflict(pair)||!current||!sameMusicNoteDraft(current,expected))return 'conflict';
-    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,...(expectedEpoch===undefined?{}:{fenceAttempt:{operationId:attemptId,expectedEpoch}}),...(residual?{residual:clean(residual)}:{}),state:'sending',publicationPending:musicNoteDraftNeedsPublication({...current, updates: sentUpdates}),snapshot:current,sentUpdates:clean(sentUpdates)};
+    const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,sentAtMs:Date.now(),...(expectedEpoch===undefined?{}:{fenceAttempt:{operationId:attemptId,expectedEpoch}}),...(residual?{residual:clean(residual)}:{}),state:'sending',publicationPending:musicNoteDraftNeedsPublication({...current, updates: sentUpdates}),snapshot:current,sentUpdates:clean(sentUpdates)};
     store.put(settlement);
     store.delete(pair.guarded?.key||current.key);
     return 'stored';
@@ -433,6 +435,12 @@ export const musicNoteSettlementEffectPresent=(receipt:MusicNoteDraftSettlement,
     return equal(canonical[key],value);
   });
 };
+// A request that left a dead page can still reach the server for a short time.
+// Only after this quiet window may a fresh server read-back that shows the
+// canonical document untouched prove that the 'sending' request never landed.
+export const MUSIC_NOTE_SENDING_QUIET_MS=120_000;
+export const musicNoteSendingQuietElapsed=(receipt:MusicNoteDraftSettlement,nowMs:number):boolean=>
+  receipt.state==='sending'&&(!(Number(receipt.sentAtMs)>0)||nowMs-Number(receipt.sentAtMs)>=MUSIC_NOTE_SENDING_QUIET_MS);
 // A known canonical rejection (as opposed to an uncertain transport error)
 // may restore its own exact snapshot; never replace a competing active row.
 export const recordRejectedMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>{

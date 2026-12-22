@@ -140,6 +140,7 @@ import {
   musicNoteDraftNeedsPublication,
   musicNoteSettlementEffectPresent,
   musicNoteSendingQuietElapsed,
+  MUSIC_NOTE_SENDING_QUIET_MS,
   sameMusicNoteDraft,
   MusicNoteSongWorkIndex,
   readMusicNoteDetailDraft,
@@ -2413,7 +2414,9 @@ export default function FavoritesPage({
         : getMusicNoteDetailSourceVersion(baselineEntry?.songId === safeSongId ? baselineEntry.data : currentSong);
       const mergedUpdates = existing?.songId === safeSongId
         ? mergeMusicNoteDetailPatch(existing.updates, patch)
-        : mergeMusicNoteDetailPatch(reclaimed?.updates || {}, patch);
+        // A reclaimed receipt contributes no values: only keys the new edit touched are written,
+        // so a stale title key can never overwrite a newer (other-device) value.
+        : mergeMusicNoteDetailPatch({}, patch);
       const updates = pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
       const pending: MusicNoteDetailPendingPatch = {
         songId: safeSongId,
@@ -8055,6 +8058,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           // A receipt survives reloads and other tabs. Only this explicit
           // recovery path waits on this song and reads one owned canonical doc.
           detailDraftRefreshNeededRef.current.add(key);
+          let observedCanonical:Record<string,any>|null=null;
           try{
             const fresh=await withMusicNoteDraftLock(uid,sourceId,async()=>{
               const state=await inspectMusicNoteDetailDraft(uid,sourceId);
@@ -8064,6 +8068,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw new Error('music-note-draft-settlement-not-server-confirmed');
               const data=snap.exists()?snap.data():null;
               if(!data||String(data.uid||data.ownerUid||'')!==uid)throw new Error('music-note-draft-owner-changed');
+              observedCanonical=data;
               if(auth.currentUser?.uid!==uid||favoriteDetailOpenRequestRef.current!==requestId)throw new Error('music-note-draft-owner-changed');
               const verified=await inspectMusicNoteDetailDraft(uid,sourceId);
               if(verified.status!=='ready'||verified.hasActiveDraft||verified.settlement?.attemptId!==state.settlement?.attemptId||(!verified.settlement&&verified.draft))throw new Error('music-note-draft-state-changed');
@@ -8131,11 +8136,26 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             if(noteLyricConflictRef.current===sourceId)noteLyricConflictRef.current=null;
           }catch(error){
             console.warn('Music Note settlement recovery deferred:',error);
-            // The list must not keep presenting an unsent title the detail cannot show: both
-            // fall back to the canonical title until the receipt is resolved or a new edit lands.
-            if(String((error as any)?.message||'').includes('settlement-unresolved')&&local.settlement)
-              favoritesStore.clearMusicNoteTitleDraft(uid,sourceId,local.settlement.snapshot.updatedAtMs);
-            showFavoriteToast('저장 결과를 확인하지 못했습니다. 임시본을 보존하고 자동 재전송을 중단했습니다.');
+            const receipt=local.settlement;
+            const unresolved=String((error as any)?.message||'').includes('settlement-unresolved')&&receipt;
+            const snapshotKeys=Object.keys(receipt?.snapshot.updates||{});
+            const titleOnly=snapshotKeys.length>0&&snapshotKeys.every(key=>MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key))&&receipt?.snapshot.lyricExpectedFingerprint===undefined;
+            // Only while the observed canonical is still the version the edit was based on; a newer
+            // canonical (another device) is never covered by a stale local title.
+            const canonicalUntouched=Boolean(observedCanonical)&&receipt?.snapshot.baseVersion>0&&getMusicNoteDetailSourceVersion(observedCanonical)===receipt.snapshot.baseVersion;
+            if(unresolved&&titleOnly&&canonicalUntouched&&receipt.state==='sending'&&!musicNoteSendingQuietElapsed(receipt,Date.now())){
+              // A send that was cut off by closing the app moments ago: the user's confirmed title is
+              // still their latest intent. Show it in the detail exactly as the list does and keep the
+              // receipt (no resend, no cleanup) until the protection window lets the next open resolve it.
+              nextSong=mergeMusicNoteDetailDraft(hydrated,receipt.snapshot.updates);
+              const waitSeconds=Math.max(1,Math.ceil((MUSIC_NOTE_SENDING_QUIET_MS-(Date.now()-Number(receipt.sentAtMs||0)))/1000));
+              showFavoriteToast('직전에 보낸 제목 변경의 저장 확인이 끝나지 않았습니다. 변경한 제목을 보존했으며 약 '+waitSeconds+'초 뒤 곡을 다시 열면 이어서 저장합니다.');
+            }else{
+              // Canonical is the only presentation left that the detail can prove: keep list and
+              // detail identical until the receipt is resolved or a new edit lands.
+              if(unresolved&&receipt)favoritesStore.clearMusicNoteTitleDraft(uid,sourceId,receipt.snapshot.updatedAtMs);
+              showFavoriteToast('저장 결과를 확인하지 못했습니다. 임시본을 보존하고 자동 재전송을 중단했습니다.');
+            }
           }
         }else if(!recovered){
           const previous=favoriteDetailPendingPatchRef.current.get(uid,sourceId);

@@ -16,6 +16,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Crown, Disc3, EllipsisVe
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { takeExploreDormantResume424 } from '../services/exploreDormantResume424';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { registerOwnerAvatarPatch, resolveOwnerAvatarFloorUrl } from '../services/exploreProfileAvatarPatch';
 import { buildExploreDefaultOwnProfile, isExploreProfileNotFoundError } from '../services/exploreDefaultOwnProfile';
 import { auth, db } from '../firebase';
 import { GENRES, GENRE_HIERARCHY } from '../constants';
@@ -629,7 +630,8 @@ const normalizeTrack = (row: Record<string, unknown>): ExploreTrack => ({
   ownerHandle: safeText(row.ownerHandle ?? row.owner_handle).replace(/^@+/, ''),
   title: safeText(row.title, '제목 없는 곡'),
   displayName: safeText(row.ownerNickname ?? row.displayName ?? row.ownerDisplayName, 'SORiDRAW'),
-  avatarUrl: safeText(row.ownerAvatarUrl ?? row.avatarUrl) || null,
+  // #1603: 같은 UID의 최신 확정 사진(버전 하한)보다 오래된 캐시/늦은 응답의 owner 아바타는 하한 URL로 대체(새로고침 후 지속).
+  avatarUrl: resolveOwnerAvatarFloorUrl(safeText(row.ownerUid ?? row.owner_uid), safeText(row.ownerAvatarUrl ?? row.avatarUrl)),
   coverUrl: safeText(row.coverUrl) || null,
   sunoUrlPrimary: safeText(row.sunoUrlPrimary ?? row.suno_url_primary) || null,
   sunoUrlSecondary: safeText(row.sunoUrlSecondary ?? row.suno_url_secondary) || null,
@@ -6650,6 +6652,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                     followingCount: profile.followingCount,
                   };
                   setDefaultOwnProfileUid1603('');
+                  registerOwnerAvatarPatch(nextProfile.uid, nextProfile.avatarUrl); // 새로고침 후 공개곡 카드 옛 owner 아바타 방지(하한 등록)
                   setProfile(nextProfile379);
 
                   const ownerCardPatch = {

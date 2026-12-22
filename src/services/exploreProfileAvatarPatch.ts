@@ -28,27 +28,66 @@ const avatarVersion = (url: string): number | null => {
 };
 
 // uid당 {url, v} 1개만 유지하는 단조 증가 하한(floor). 삭제하지 않으므로 서로 다른 조회 경로가 동시에 진행돼도 늦은 옛 응답이 되돌리지 못한다.
-const ownerAvatarFloor = new Map<string, { url: string; v: number | null }>();
+// 새로고침 후에도 옛 캐시(공개곡 카드 owner 아바타 등)가 되돌리지 못하도록 localStorage 1개 키에 최근 계정 최대 5개만 보관한다(전체 캐시 삭제·곡별 조회 없음).
+const FLOOR_STORAGE_KEY = 'soridraw:own-avatar-floor:1603';
+const FLOOR_MAX_ENTRIES = 5;
+type Floor = { url: string; v: number | null };
+const ownerAvatarFloor = new Map<string, Floor>();
+let floorHydrated = false;
+
+const storage = (): Storage | null => {
+  try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
+};
+const hydrateFloor = () => {
+  if (floorHydrated) return;
+  floorHydrated = true;
+  try {
+    const raw = storage()?.getItem(FLOOR_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object') {
+      for (const [uid, f] of Object.entries(parsed as Record<string, Floor>)) {
+        if (uid && f && typeof f.url === 'string' && f.url) ownerAvatarFloor.set(uid, { url: f.url, v: typeof f.v === 'number' ? f.v : avatarVersion(f.url) });
+      }
+    }
+  } catch { /* 손상된 값은 무시 */ }
+};
+const setFloor = (uid: string, floor: Floor) => {
+  ownerAvatarFloor.delete(uid);
+  ownerAvatarFloor.set(uid, floor);
+  while (ownerAvatarFloor.size > FLOOR_MAX_ENTRIES) ownerAvatarFloor.delete(ownerAvatarFloor.keys().next().value as string);
+  try { storage()?.setItem(FLOOR_STORAGE_KEY, JSON.stringify(Object.fromEntries(ownerAvatarFloor))); } catch { /* 저장 불가 환경은 메모리만 */ }
+};
 
 export const registerOwnerAvatarPatch = (uid: string, avatarUrl: string) => {
   const url = String(avatarUrl || '').trim();
   if (!uid || !url) return;
+  hydrateFloor();
   const v = avatarVersion(url);
   const current = ownerAvatarFloor.get(uid);
   if (current && current.v !== null && v !== null && v < current.v) return; // 감소 금지
-  ownerAvatarFloor.set(uid, { url, v });
+  setFloor(uid, { url, v });
+};
+
+/** 같은 UID의 최신 확정 사진(하한)보다 오래된/같은 v·빈 값이면 하한 URL, 더 큰 v면 하한을 올리고 그대로 반환. */
+export const resolveOwnerAvatarFloorUrl = (uid: string, avatarUrl: string | null | undefined): string | null => {
+  const incomingUrl = String(avatarUrl || '').trim();
+  if (!uid) return incomingUrl || null;
+  hydrateFloor();
+  const floor = ownerAvatarFloor.get(uid);
+  if (!floor || incomingUrl === floor.url) return incomingUrl || null;
+  const incoming = avatarVersion(incomingUrl);
+  if (incomingUrl && incoming !== null && floor.v !== null && incoming > floor.v) {
+    setFloor(uid, { url: incomingUrl, v: incoming });
+    return incomingUrl;
+  }
+  return floor.url;
 };
 
 export const preserveOwnerAvatarAfterPatch = <T extends { profile: WithAvatar & { uid?: string }; tracks: WithAvatar[] }>(data: T): T => {
   const uid = String(data?.profile?.uid || '');
-  const floor = ownerAvatarFloor.get(uid);
-  if (!floor || data.profile.avatarUrl === floor.url) return data;
-  const incoming = avatarVersion(String(data.profile.avatarUrl || ''));
-  if (incoming !== null && floor.v !== null && incoming > floor.v) {
-    ownerAvatarFloor.set(uid, { url: String(data.profile.avatarUrl), v: incoming }); // 하한만 상승, 기록은 유지
-    return data;
-  }
-  return applyOwnerAvatarToFirstView(data, uid, floor.url);
+  const resolved = resolveOwnerAvatarFloorUrl(uid, String(data.profile.avatarUrl || ''));
+  if (!uid || !resolved || resolved === data.profile.avatarUrl) return data;
+  return applyOwnerAvatarToFirstView(data, uid, resolved);
 };
 
-export const resetOwnerAvatarPatchesForTest = () => ownerAvatarFloor.clear();
+export const resetOwnerAvatarPatchesForTest = () => { ownerAvatarFloor.clear(); floorHydrated = true; try { storage()?.removeItem(FLOOR_STORAGE_KEY); } catch { /* */ } };

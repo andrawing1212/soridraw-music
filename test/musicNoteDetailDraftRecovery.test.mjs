@@ -608,20 +608,21 @@ const createFenceTab = ({ ordinary = { writes: [], fail: null }, drafts, server,
   const toasts = [];
   const page = source('src/pages/FavoritesPage.tsx');
   const names = ['pruneFavoriteDetailPatchAgainstBaseline', 'draftConflictKey', 'markDetailDraftStorageConflict', 'requireDraftRefreshAfterMissing',
-    'restoreDefinitelyRejectedDetailDraft', 'requireCurrentPrivateLyric', 'settleNonLyricPartFirst', 'queueFavoriteDetailPatch', 'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
+    'restoreDefinitelyRejectedDetailDraft', 'reclaimAbandonedTitleReceipt', 'requireCurrentPrivateLyric', 'settleNonLyricPartFirst', 'queueFavoriteDetailPatch', 'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
   const slice = (marker) => {
     const start = page.indexOf(marker);
     assert.notEqual(start, -1, marker);
     const end = page.indexOf('\n  };', start) + '\n  };'.length;
     return page.slice(start, end);
   };
-  const functions = names.map((name) => ['requireCurrentPrivateLyric', 'restoreDefinitelyRejectedDetailDraft'].includes(name) ? slice('  const ' + name + '=async')
+  const functions = names.map((name) => ['requireCurrentPrivateLyric', 'restoreDefinitelyRejectedDetailDraft', 'reclaimAbandonedTitleReceipt'].includes(name) ? slice('  const ' + name + '=async')
     : name === 'queueFavoriteDetailPatch' ? slice('  const queueFavoriteDetailPatch = async') : extractFunction(page, name)).join('\n');
   const calls = { updateFavorite: [], ackLost: 0 };
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
     ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, error: noop, warn: noop }, Error, String, Object, JSON, Set,
     window: { addEventListener: noop, removeEventListener: noop },
     MUSIC_NOTE_FENCE_ENABLED: true,
+    MUSIC_NOTE_TITLE_PATCH_KEYS: ['title', 'koreanTitle', 'englishTitle', 'displayGenre'],
     createMusicNoteFenceApplicationTransport: () => server.transport,
     splitMusicNoteFencePatch: client.splitMusicNoteFencePatch,
     readPrivateMusicNoteFenceEpoch: (u, id, transport) => client.readPrivateMusicNoteFenceEpoch(u, id, transport),
@@ -1248,7 +1249,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
     const exports = {};
     const user = { uid };
     const workIndex = () => ({ current: new drafts.MusicNoteSongWorkIndex() });
-    const names = ['queueFavoriteDetailPatch', 'commitFavoriteDraftIfNeeded', 'handleSave', 'cancelModalEditing', 'closeSelectedSong',
+    const names = ['reclaimAbandonedTitleReceipt', 'restoreDefinitelyRejectedDetailDraft', 'queueFavoriteDetailPatch', 'commitFavoriteDraftIfNeeded', 'handleSave', 'cancelModalEditing', 'closeSelectedSong',
       'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
     const page = source('src/pages/FavoritesPage.tsx');
     const noop = () => {};
@@ -1265,9 +1266,15 @@ test('confirmed Music Note title is durable and visible before navigation and af
       extractFunction(sync, 'publishSignal', ''),
       extractFunction(sync, 'publishMusicNoteDetailPreviewDelta', '', 'export const'),
       sync.slice(hookStart, hookEnd + '\n});'.length),
-      ...names.map((name) => extractFunction(page, name))].join('\n');
+      ...names.map((name) => {
+        if (!['reclaimAbandonedTitleReceipt', 'restoreDefinitelyRejectedDetailDraft'].includes(name)) return extractFunction(page, name);
+        const start = page.indexOf('  const ' + name + '=async');
+        assert.notEqual(start, -1, name);
+        return page.slice(start, page.indexOf('\n  };', start) + '\n  };'.length);
+      })].join('\n');
     runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
       ...drafts,
+      MUSIC_NOTE_TITLE_PATCH_KEYS: ['title', 'koreanTitle', 'englishTitle', 'displayGenre'], showFavoriteToast: () => {},
       exports, user, auth: { currentUser: user }, Date, console, navigator: { onLine: online },
       window: { addEventListener: noop, removeEventListener: noop },
       selectedSong: song, favoritesStore, hasMusicNoteTitlePatch, isSelectedSongReadOnly: false,

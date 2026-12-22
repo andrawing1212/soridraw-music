@@ -78,6 +78,14 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
   const notifyPublicNickname = (nickname: string) => {
     try { onPublicNicknameSaved?.(nickname); } catch (notifyError) { console.warn('public nickname cache patch failed; save remains valid.', notifyError); }
   };
+  // full 재저장 중복 방지(basicDoneRef 방식): 서버 성공 응답을 실제로 받은 단계만 기록하고, 같은 입력의 재저장에서 그 단계만 건너뛴다.
+  // 예외(응답 유실·타임아웃·불확실)는 기록하지 않으므로 기존처럼 재전송된다(안전 우선).
+  const fullDoneRef = useRef<{
+    patch: { key: string; saved: ExplorePublicProfile } | null;
+    unified: { key: string; avatar: Blob | null; background: Blob | null; saved: ExplorePublicProfile } | null;
+    bg: { blob: Blob; url: string } | null;
+    av: { blob: Blob; url: string } | null;
+  }>({ patch: null, unified: null, bg: null, av: null });
   const [nicknameTouched, setNicknameTouched] = useState(false);
   // 계정 닉네임과 마이뮤즈 공개 닉네임이 다르면 안내하고, 사용자가 닉네임을 직접 만졌을 때만 공개 쪽도 맞춘다.
   const publicNicknameMismatch = basic && hasPublicProfile && Boolean(publicNickname)
@@ -292,35 +300,59 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       // SORIDRAW_UNIFIED_PROFILE_SAVE_UI_252_20260930
       const hasProfileMedia252 = Boolean(avatarBlob || backgroundBlob);
       const useUnifiedProfileSave252 = profileFieldsChanged247 && hasProfileMedia252;
-      const saved = useUnifiedProfileSave252
-        ? await saveExplorePublicProfileUnified(
+      const fullDone = fullDoneRef.current;
+      const draftKey = JSON.stringify([normalizedDraft, youtubeChanged252]);
+      // 닉네임이 실제로 바뀐 저장에서만 호스트에 알린다(20자 정책은 위에서 신규 변경에만 적용, 기존 21~40자는 미변경이면 그대로).
+      const nicknameChangedFull = profileFieldsChanged247 && normalizedDraft.nickname !== openedNickname; // openedNickname = 위에서 공백 정규화한 기존 닉네임(중복 정규식 제거)
+      let saved: ExplorePublicProfile;
+      if (useUnifiedProfileSave252) {
+        const u = fullDone.unified;
+        if (u && u.key === draftKey && u.avatar === avatarBlob && u.background === backgroundBlob) {
+          saved = u.saved; // 이미 성공 응답을 받은 통합 PUT은 재전송하지 않음
+        } else {
+          saved = await saveExplorePublicProfileUnified(
             user,
             normalizedDraft,
             { avatar: avatarBlob, background: backgroundBlob },
             { youtubeChanged: youtubeChanged252 },
-          )
-        : profileFieldsChanged247
-          ? await updateExplorePublicProfile(user, normalizedDraft, { youtubeChanged: youtubeChanged252 })
-          : profile;
-
-      // 닉네임이 실제로 바뀐 저장에서만 호스트에 알린다(20자 정책은 위에서 신규 변경에만 적용, 기존 21~40자는 미변경이면 그대로).
-      const nicknameChangedFull = profileFieldsChanged247 && normalizedDraft.nickname !== openedNickname; // openedNickname = 위에서 공백 정규화한 기존 닉네임(중복 정규식 제거)
-      if (nicknameChangedFull) notifyPublicNickname(saved.nickname || normalizedDraft.nickname);
+          );
+          fullDone.unified = { key: draftKey, avatar: avatarBlob, background: backgroundBlob, saved };
+          if (nicknameChangedFull) notifyPublicNickname(saved.nickname || normalizedDraft.nickname);
+        }
+      } else if (profileFieldsChanged247) {
+        if (fullDone.patch && fullDone.patch.key === draftKey) {
+          saved = fullDone.patch.saved; // 이미 성공 응답을 받은 PATCH는 재전송하지 않음
+        } else {
+          saved = await updateExplorePublicProfile(user, normalizedDraft, { youtubeChanged: youtubeChanged252 });
+          fullDone.patch = { key: draftKey, saved };
+          if (nicknameChangedFull) notifyPublicNickname(saved.nickname || normalizedDraft.nickname);
+        }
+      } else {
+        saved = profile;
+      }
 
       let backgroundUrl = saved.backgroundUrl;
       let avatarUrl = saved.avatarUrl;
       if (!useUnifiedProfileSave252) {
-        if (backgroundBlob && avatarBlob) {
+        const bgDone = fullDone.bg && fullDone.bg.blob === backgroundBlob ? fullDone.bg : null;
+        const avDone = fullDone.av && fullDone.av.blob === avatarBlob ? fullDone.av : null;
+        if (bgDone) backgroundUrl = bgDone.url || backgroundUrl;
+        if (avDone) avatarUrl = avDone.url || avatarUrl;
+        const needBg = backgroundBlob && !bgDone ? backgroundBlob : null;
+        const needAv = avatarBlob && !avDone ? avatarBlob : null;
+        if (needBg && needAv) {
           // SORIDRAW_PROFILE_MEDIA_BATCH_248_20260930
           const media = await uploadExploreProfileMediaBatch(user, {
-            background: backgroundBlob,
-            avatar: avatarBlob,
+            background: needBg,
+            avatar: needAv,
           });
           backgroundUrl = media.backgroundUrl || backgroundUrl;
           avatarUrl = media.avatarUrl || avatarUrl;
+          fullDone.bg = { blob: needBg, url: backgroundUrl };
+          fullDone.av = { blob: needAv, url: avatarUrl };
         } else {
-          if (backgroundBlob) backgroundUrl = await uploadExploreProfileMedia(user, 'background', backgroundBlob);
-          if (avatarBlob) avatarUrl = await uploadExploreProfileMedia(user, 'avatar', avatarBlob);
+          if (needBg) { backgroundUrl = await uploadExploreProfileMedia(user, 'background', needBg); fullDone.bg = { blob: needBg, url: backgroundUrl }; }
+          if (needAv) { avatarUrl = await uploadExploreProfileMedia(user, 'avatar', needAv); fullDone.av = { blob: needAv, url: avatarUrl }; }
         }
       }
 

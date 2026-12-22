@@ -1,5 +1,6 @@
 import { mergeExplorePublicationCardPreservingLikeCount435 } from './explorePublicationCardMerge435';
 import { applyOwnerAvatarToFirstView, preserveOwnerAvatarAfterPatch, registerOwnerAvatarPatch } from './exploreProfileAvatarPatch';
+import { applyOwnerNicknameToFirstView, preserveOwnerNicknameAfterPatch, registerOwnerNicknamePatch } from './exploreProfileNicknameSync';
 import { readSoridrawCuratedPublishedLikeCount524 } from './exploreCurationService';
 import { EXPLORE_API_BASE } from '../config/exploreEnvironment';
 import {
@@ -285,9 +286,10 @@ const revalidateCachedProfile113 = (
 
   const task = (async () => {
     try {
+      const startedAt = Date.now();
       const materialized = await requestMaterializedFirstView(normalizedRef, cached.revision, true);
       if (materialized.kind === 'updated') {
-        const guarded = preserveOwnerAvatarAfterPatch(materialized.data);
+        const guarded = preserveOwnerNicknameAfterPatch(preserveOwnerAvatarAfterPatch(materialized.data), startedAt);
         writeCache(normalizedRef, guarded);
         options.onRevalidated?.(guarded);
         return;
@@ -426,6 +428,18 @@ export const patchExplorePublicProfileFirstViewOwnerAvatar = (uid: string, handl
   if (next !== cached) writeCache(uid, next);
 };
 
+// #1603 닉네임: 마이페이지에서 공개 닉네임을 저장했을 때 first-view 캐시(프로필·본인 곡 owner 닉네임)만 맞춘다.
+// 서버 호출·폴링·전체 스캔 없음. 캐시가 없어도 늦은 응답 보정용 등록은 항상 한다.
+export const patchExplorePublicProfileFirstViewOwnerNickname = (uid: string, handle: string, nickname: string) => {
+  registerOwnerNicknamePatch(uid, nickname);
+  const cached = readCache(uid) || (handle ? readCache(handle) : null);
+  if (!cached || cached.profile.uid !== uid) return;
+  const next = applyOwnerNicknameToFirstView(cached, uid, nickname);
+  if (next !== cached) writeCache(uid, next);
+};
+
+export { resetOwnerNicknamePatchesForTest } from './exploreProfileNicknameSync';
+
 export const patchExplorePublicProfileFirstViewTrack = (
   profileRef: string,
   trackId: string,
@@ -475,12 +489,13 @@ export const getExplorePublicProfileFirstView = async (
       Math.floor(Number(cached.publicationSignalVersion || 0)),
     );
     if (shouldReconcilePublicProfileOriginCache357(appliedPublicationSignalVersion, expectedPublicationSignalVersion)) {
+      const startedAt = Date.now();
       const materialized = await requestMaterializedFirstView(normalizedRef, cached.revision);
       if (materialized.kind === 'updated') {
-        const next = preserveOwnerAvatarAfterPatch(normalizeCachedData({
+        const next = preserveOwnerNicknameAfterPatch(preserveOwnerAvatarAfterPatch(normalizeCachedData({
           ...materialized.data,
           publicationSignalVersion: expectedPublicationSignalVersion,
-        }));
+        })), startedAt);
         writeCache(normalizedRef, next);
         return next;
       }
@@ -521,6 +536,7 @@ export const getExplorePublicProfileFirstView = async (
   }
 
   const task = (async () => {
+    const coldStartedAt = Date.now();
     try {
       const materialized = await requestMaterializedFirstView(
         normalizedRef,
@@ -528,10 +544,10 @@ export const getExplorePublicProfileFirstView = async (
         expectedPublicationSignalVersion > 0,
       );
       if (materialized.kind === 'updated') {
-        const next = preserveOwnerAvatarAfterPatch(normalizeCachedData({
+        const next = preserveOwnerNicknameAfterPatch(preserveOwnerAvatarAfterPatch(normalizeCachedData({
           ...materialized.data,
           publicationSignalVersion: expectedPublicationSignalVersion,
-        }));
+        })), coldStartedAt);
         writeCache(normalizedRef, next);
         return next;
       }

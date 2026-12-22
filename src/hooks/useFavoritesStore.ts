@@ -1,5 +1,11 @@
 import { useState, useEffect } from 'react';
 import { isMusicNoteItemRemoved } from '../lib/musicNoteSavedState';
+import { getMusicNoteDetailSourceVersion } from '../lib/musicNoteDetailCache';
+
+const musicNoteTitleFields = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'] as const;
+
+export const hasMusicNoteTitlePatch = (updates: Record<string, unknown>) =>
+  musicNoteTitleFields.some(key => Object.hasOwn(updates, key));
 
 const getRecentGenerationSyncKey = (song: any): string => {
   if (!song || typeof song !== 'object') return '';
@@ -14,6 +20,52 @@ class FavoritesStore {
   private favorites: any[] = [];
   private statusMap = new Map<string, any>();
   private listeners = new Set<() => void>();
+  private titleDraftUid = '';
+  private titleDrafts = new Map<string, { version: number; patch: Record<string, string> }>();
+  private titleDraftSources = new WeakMap<object, any>();
+
+  // The existing IndexedDB draft owns durability. Keep the list presentation
+  // separate from the source row used for detail hydration and draft pruning.
+  getMusicNoteTitleSource(song: any) {
+    return song && (this.titleDraftSources.get(song) || song);
+  }
+
+  rememberMusicNoteTitleDraft(uid: string, sourceId: string, version: number, updates: Record<string, unknown>) {
+    if (!uid || !sourceId) return;
+    const patch: Record<string, string> = {};
+    for (const key of musicNoteTitleFields) {
+      if (typeof updates[key] === 'string') patch[key] = updates[key];
+    }
+    if (!Object.keys(patch).length) return;
+    if (this.titleDraftUid !== uid) {
+      this.titleDraftUid = uid;
+      this.titleDrafts.clear();
+    }
+    const previous = this.titleDrafts.get(sourceId);
+    if (previous && previous.version >= version) return;
+    this.titleDrafts.set(sourceId, { version, patch });
+    this.setFavorites(this.favorites);
+  }
+
+  clearMusicNoteTitleDraft(uid: string, sourceId: string, version: number) {
+    if (this.titleDraftUid !== uid || !this.titleDrafts.has(sourceId)) return;
+    // Keep the version so an IndexedDB read that started before this reset
+    // cannot restore the previous title.
+    this.titleDrafts.set(sourceId, { version, patch: {} });
+    this.setFavorites(this.favorites);
+  }
+
+  applyMusicNoteTitleDraft(song: any) {
+    const source = this.getMusicNoteTitleSource(song);
+    if (!source || !this.titleDraftUid || String(source.uid || source.ownerUid || '') !== this.titleDraftUid
+      || source.sharedReadOnly || source.isSharedMusicNote || source.sourceType === 'shared_music_note') return source;
+    const draft = this.titleDrafts.get(String(source.firestoreId || source.id || '').trim());
+    if (!draft || getMusicNoteDetailSourceVersion(source) > draft.version) return source;
+    if (Object.entries(draft.patch).every(([field, value]) => source[field] === value)) return source;
+    const visible = { ...source, ...draft.patch };
+    this.titleDraftSources.set(visible, source);
+    return visible;
+  }
 
   getFavorites() {
     return this.favorites;
@@ -24,6 +76,7 @@ class FavoritesStore {
   }
 
   setFavorites(list: any[]) {
+    if (this.titleDraftUid) list = list.map((song) => this.applyMusicNoteTitleDraft(song));
     this.favorites = list;
     
     // Build O(1) status map

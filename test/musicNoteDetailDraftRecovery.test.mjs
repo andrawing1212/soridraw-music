@@ -12,14 +12,15 @@ const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function extractFunction(page, name) {
-  const start = page.indexOf(`  const ${name} =`);
+function extractFunction(page, name, indent = '  ', declaration = 'const') {
+  const start = page.indexOf(`${indent}${declaration} ${name} =`);
   assert.notEqual(start, -1, name);
   const lineEnd = page.indexOf('\n', start);
   if (page.slice(start, lineEnd).endsWith(';')) return page.slice(start, lineEnd);
-  const end = page.indexOf('\n  };', start);
+  const closing = `\n${indent}};`;
+  const end = page.indexOf(closing, start);
   assert.notEqual(end, -1, name);
-  return page.slice(start, end + '\n  };'.length);
+  return page.slice(start, end + closing.length);
 }
 
 function createDraftStorage({ locks = { request: async (_key, _options, work) => work() }, records = new Map() } = {}) {
@@ -128,7 +129,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     syncFavoriteSunoCardMedia: noop,
     patchMusicNoteDetailCache: noop,
     closeSelectedSong: noop,
-    favoritesStore: { getFavorites: () => [song] },
+    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value },
     updateFavorite: async (id, updates) => writes.push({ id, updates: structuredClone(updates) }),
   });
 
@@ -649,7 +650,10 @@ const createFenceTab = ({ ordinary = { writes: [], fail: null }, drafts, server,
     getFavoriteDocumentId: (value) => value?.id ?? '',
     getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs,
     mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
-    favoritesStore: { getFavorites: () => [song] },
+    favoritesStore: {
+      getFavorites: () => [song], rememberMusicNoteTitleDraft: noop, clearMusicNoteTitleDraft: noop,
+    },
+    hasMusicNoteTitlePatch: (patch) => ['title', 'koreanTitle', 'englishTitle', 'displayGenre'].some(key => Object.hasOwn(patch, key)),
     // Same call App.updateFavorite makes on its fence ON branch; no Firestore fallback exists here.
     updateFavorite: async (id, updates, fingerprint, _title, attempt) => {
       if (fingerprint === undefined) {
@@ -1048,7 +1052,7 @@ test('reopen after a lost ordinary ACK of a split draft applies the observed eff
     normalizeFavoritePromptForDisplay: String, normalizeFavoriteLyricsForDisplay: String,
     setSelectedSong: (value) => selected.push(value), setIsFavoriteDetailOpening: noop, setFavoriteDetailSaveStatus: noop,
     rememberMusicNoteMediaPreview: noop, syncFavoriteSunoCardMedia: noop, patchMusicNoteDetailCache: noop, closeSelectedSong: noop,
-    favoritesStore: { getFavorites: () => [song] },
+    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value },
   });
   await exports.openFavoriteDetail(song);
   assert.deepEqual(toasts.filter((message) => message.includes('저장 결과를 확인하지 못했습니다')), [], toasts.join('|'));
@@ -1220,4 +1224,155 @@ test('Studio and Music Note render primary then added card and include Korean in
   assert.match(page,/options=\{Object\.keys\(noteLanguageLabels\)\.map/);
   assert.match(page,/musicNoteLyricDisplaySlots\(selectedSong\)\[0\]==='english'\?'order-1':'order-2'/);
   assert.match(loading,/animate-spin text-\[#FF7A72\]/);
+});
+
+test('confirmed Music Note title is durable and visible before navigation and after offline restart', async () => {
+  const uid = 'account';
+  const song = { id: 'note', uid, updatedAtMs: 100, title: 'Old title', prompt: 'old prompt' };
+  const other = { ...song, id: 'other' };
+  const updates = { title: 'New title', koreanTitle: '새 제목', englishTitle: '', displayGenre: 'Jazz', prompt: 'new prompt' };
+  const records = new Map();
+  const writes = [];
+  const signals = [];
+  const makePage = (online = true) => {
+    const drafts = createDraftStorage({ records });
+    const storeModule = {};
+    runInNewContext(transpile(source('src/hooks/useFavoritesStore.ts')), {
+      exports: storeModule,
+      require: (name) => name === 'react' ? {} : name.includes('musicNoteDetailCache')
+        ? { getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs || 0 }
+        : { isMusicNoteItemRemoved: () => false },
+    });
+    const { favoritesStore, hasMusicNoteTitlePatch } = storeModule;
+    favoritesStore.setFavorites([song, other]);
+    const exports = {};
+    const user = { uid };
+    const workIndex = () => ({ current: new drafts.MusicNoteSongWorkIndex() });
+    const names = ['queueFavoriteDetailPatch', 'commitFavoriteDraftIfNeeded', 'handleSave', 'cancelModalEditing', 'closeSelectedSong',
+      'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
+    const page = source('src/pages/FavoritesPage.tsx');
+    const noop = () => {};
+    const ref = (current = null) => ({ current });
+    let selected = song;
+    const boundary = {};
+    runInNewContext(transpile(source('src/data/v1MutationBoundary.ts')), { exports: boundary, console });
+    const sync = source('src/services/userDomainSyncService.ts');
+    const hookStart = sync.indexOf('addV1MutationPostSuccessHook(async (context, result) => {');
+    assert.notEqual(hookStart, -1);
+    const hookEnd = sync.indexOf('\n});', hookStart);
+    assert.notEqual(hookEnd, -1);
+    const functions = [extractFunction(source('src/App.tsx'), 'updateFavorite'),
+      extractFunction(sync, 'publishSignal', ''),
+      extractFunction(sync, 'publishMusicNoteDetailPreviewDelta', '', 'export const'),
+      sync.slice(hookStart, hookEnd + '\n});'.length),
+      ...names.map((name) => extractFunction(page, name))].join('\n');
+    runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
+      ...drafts,
+      exports, user, auth: { currentUser: user }, Date, console, navigator: { onLine: online },
+      window: { addEventListener: noop, removeEventListener: noop },
+      selectedSong: song, favoritesStore, hasMusicNoteTitlePatch, isSelectedSongReadOnly: false,
+      favoriteDetailPendingPatchRef: workIndex(),
+      favoriteDetailDraftPersistInFlightRef: workIndex(),
+      favoriteDetailFlushInFlightRef: workIndex(),
+      favoriteDraftCommitRef: ref(false),
+      favoriteDetailOpenRequestRef: ref(1),
+      favoriteDetailServerBaselineRef: { current: { songId: song.id, data: song } },
+      activeFavoriteEditorSongIdRef: { current: song.id },
+      popupOpenedSongIdRef: ref(song.id), favoriteEditorReadySongIdRef: ref(song.id),
+      noteLyricEditorRef: ref(), noteLyricRemotePendingRef: ref(), detailHistoryPushedRef: ref(false),
+      detailDraftRefreshNeededRef: { current: new Set() },
+      detailDraftStorageConflictsRef: { current: new Set() },
+      draftConflictKey: (account, id) => account + ':' + id,
+      getFavoriteDocumentId: (item) => item?.id || '',
+      getMusicNoteDetailSourceVersion: (item) => item?.updatedAtMs || 0,
+      mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
+      pruneFavoriteDetailPatchAgainstBaseline: (_id, patch) => patch,
+      syncFavoriteSunoCardMedia: noop,
+      setFavoriteDetailSaveStatus: noop,
+      setSelectedSong: (update) => { selected = typeof update === 'function' ? update(selected) : update; },
+      buildFavoriteDraftPayload: async () => ({
+        targetSongId: song.id, updates, nextSong: { ...song, ...updates }, hasChanges: true,
+      }),
+      ...boundary,
+      realtimeDb: {},
+      ref: (_db, path) => path,
+      buildSignal: (context) => ({
+        operation: context.operation, documentIds: Array.from(context.documentIds),
+      }),
+      runTransaction: (path, update) => {
+        const signal = update(null);
+        signals.push({ path, operation: signal.operation, documentIds: signal.documentIds });
+        // When offline, model an SDK write queued until the connection returns.
+        return online ? Promise.resolve({ snapshot: { val: () => signal } }) : new Promise(() => {});
+      },
+      set: () => assert.fail('Music Note must use its versioned RTDB transaction'),
+      stageCommittedMusicNoteMembershipDelta: noop,
+      stageCommittedMusicNoteColor: noop,
+      stageCommittedMusicNoteExactItem: noop,
+      getEditableFavoriteTitleGenre: (value) => value.displayGenre,
+      cleanTitlePart: String,
+      getNormalizedTitles: value => ({ korean: value.title, english: '' }),
+      normalizeFavoriteLyricsForDisplay: String, normalizeFavoritePromptForDisplay: String,
+      buildFavoriteSunoEditorState: () => ({ inputs: ['', ''], mainIndex: 0 }),
+      setOriginalTitle: noop, setOriginalTitleGenre: noop, setOriginalKoreanTitle: noop, setOriginalEnglishTitle: noop,
+      setEditedTitle: noop, setEditedTitleGenre: noop, setEditedKoreanTitle: noop, setEditedEnglishTitle: noop,
+      setOriginalLyricsKo: noop, setOriginalLyricsEn: noop, setOriginalPrompt: noop,
+      setEditedKoreanLyrics: noop, setEditedEnglishLyrics: noop, setEditedPrompt: noop, setDrafts: noop, setIsEditing: noop,
+      setActiveEditSection: noop, setIsSyncEnabled: noop, setNoteLyricPicker: noop, setIsFavoriteDetailOpening: noop,
+      clearFavoriteSunoSaveTimer: noop, setDetailSunoUrlSaveStatus: noop, setConfirmToggleLock: noop,
+      setDetailSunoUrlInputs: noop, setDetailSunoUrlMainIndex: noop, setDetailSunoUrlError: noop,
+      MUSIC_NOTE_FENCE_ENABLED: false, isMusicNoteCardStateDirty: () => false,
+      patchMusicNoteDetailCache: noop, refreshExploreMusicNotePublicationContent428AfterSettlement: noop,
+      sanitizeForFirestore: value => value, shouldRefreshFavoriteSearchTokens: () => true,
+      buildFavoriteIdentityKey: () => 'identity', buildFavoriteSearchTokens: () => ['new-title'],
+      isFavoriteDeletedTombstoned: () => false,
+      db: {}, doc: (_db, collection, id) => [collection, id],
+      updateDoc: async (document, fields) => writes.push({ document, fields: structuredClone(fields) }),
+      setFavorites: updater => favoritesStore.setFavorites(updater(favoritesStore.getFavorites()
+        .map(item => favoritesStore.getMusicNoteTitleSource(item)))),
+      writeFavoritesCache: noop, patchFavoriteCacheImmediately: noop, sortFavoriteList: value => value,
+      showToast: noop, isMusicNoteFenceDefiniteRejection: () => false,
+      handleFirestoreError: (error) => { throw error; }, OperationType: { UPDATE: 'update' },
+    });
+    return { drafts, favoritesStore, ...exports, selected: () => selected };
+  };
+  const page = makePage(false);
+  page.cancelModalEditing();
+  assert.equal(await page.drafts.readMusicNoteDetailDraft(uid, song.id), null);
+  assert.equal(page.favoritesStore.getFavorites()[0].title, song.title);
+  assert.equal(signals.length, 0);
+  await Promise.all([page.handleSave(), page.handleSave()]);
+  assert.equal(page.selected().prompt, updates.prompt);
+  assert.equal(signals.length, 0, 'offline title confirmation must not enqueue an RTDB write');
+  assert.equal((await page.drafts.readMusicNoteDetailDraft(uid, song.id)).updates.title, updates.title);
+  assert.equal(page.favoritesStore.getFavorites()[0].title, updates.title);
+  assert.equal(page.favoritesStore.getFavorites()[1], other);
+  assert.equal(page.favoritesStore.getMusicNoteTitleSource(page.favoritesStore.getFavorites()[0]), song);
+  await page.closeSelectedSong();
+  assert.equal(page.selected(), null);
+  await assert.rejects(page.flushAllMusicNoteLocalChangesForPageExit(), /music-note-draft-offline/);
+  assert.equal(writes.length, 0);
+  assert.equal(signals.length, 0);
+
+  // A late Catalog result may land before the dialog closes.
+  page.favoritesStore.setFavorites([song, other]);
+  assert.equal(page.favoritesStore.getFavorites()[0].title, updates.title);
+
+  // A new JS context simulates an offline process restart. Only the IDB records survive.
+  const restarted = makePage();
+  for (const draft of await restarted.drafts.listMusicNoteDetailDrafts(uid)) {
+    restarted.favoritesStore.rememberMusicNoteTitleDraft(uid, draft.sourceId, draft.updatedAtMs, draft.updates);
+  }
+  assert.equal(restarted.favoritesStore.getFavorites()[0].title, updates.title);
+  restarted.favoritesStore.setFavorites([{ ...song, uid: 'different' }, other]);
+  assert.equal(restarted.favoritesStore.getFavorites()[0].title, song.title);
+  restarted.favoritesStore.setFavorites([song, other]);
+  await restarted.flushAllMusicNoteLocalChangesForPageExit();
+  await restarted.flushAllMusicNoteLocalChangesForPageExit();
+  assert.equal(writes.length, 1, 'one actual App updateDoc invocation for the recovered confirmation');
+  assert.deepEqual(writes[0].document, ['favorites', song.id]);
+  assert.equal(writes[0].fields.title, updates.title);
+  assert.equal(writes[0].fields.prompt, updates.prompt);
+  assert.deepEqual(signals, [{ path: `userSync/${uid}/musicNote`, operation: 'update', documentIds: [song.id] }]);
+  assert.equal(await restarted.drafts.readMusicNoteDetailDraft(uid, song.id), null);
 });

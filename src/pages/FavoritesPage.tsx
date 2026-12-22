@@ -93,7 +93,7 @@ import { twMerge } from 'tailwind-merge';
 import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
-import { favoritesStore } from '../hooks/useFavoritesStore';
+import { favoritesStore, hasMusicNoteTitlePatch } from '../hooks/useFavoritesStore';
 import {
   getExploreMusicNotePublicationState,
   getExploreMusicNotePublicationStates,
@@ -1399,7 +1399,10 @@ export default function FavoritesPage({
   // while the source list and the text-search mode are unchanged.
   const activeFavoriteSource = React.useMemo(
     () => !isMusicNoteSharedView && hasActiveFavoritesSearch
-      ? mergeMusicNoteSearchSource(baseFavoriteSource, serverSearchFavorites)
+      ? mergeMusicNoteSearchSource(
+          baseFavoriteSource.map(song => favoritesStore.getMusicNoteTitleSource(song)),
+          serverSearchFavorites,
+        ).map(song => favoritesStore.applyMusicNoteTitleDraft(song))
       : baseFavoriteSource,
     [baseFavoriteSource, serverSearchFavorites, isMusicNoteSharedView, hasActiveFavoritesSearch],
   );
@@ -2112,7 +2115,7 @@ export default function FavoritesPage({
   };
 
   const flushFavoriteDetailPendingPatch = async (reason: 'page-exit' | 'manual' = 'manual', sourceId?: string) => {
-    if (!user?.uid) return;
+    if (!user?.uid || globalThis.navigator?.onLine === false) return;
     const uid = user.uid;
     if (reason === 'page-exit' && !sourceId) {
       const ids=new Set([...favoriteDetailPendingPatchRef.current.ids(uid),...favoriteDetailDraftPersistInFlightRef.current.ids(uid)]);
@@ -2256,7 +2259,8 @@ export default function FavoritesPage({
 
     const current = favoritesStore.getFavorites();
     let changed = false;
-    const next = current.map((item: any) => {
+    const next = current.map((visible: any) => {
+      const item = favoritesStore.getMusicNoteTitleSource(visible);
       if (getFavoriteDocumentId(item) !== safeSongId) return item;
       const hasChanged = Object.keys(mediaPatch).some((key) => (
         JSON.stringify(item[key] ?? null) !== JSON.stringify(mediaPatch[key] ?? null)
@@ -2304,10 +2308,22 @@ export default function FavoritesPage({
     let cancelled = false;
     void (async () => {
       const drafts = await listMusicNoteDetailDrafts(uid);
-      if (cancelled || drafts.length === 0) return;
+      if (cancelled || auth.currentUser?.uid !== uid || drafts.length === 0) return;
       const byId = new Map(favoritesStore.getFavorites().map((song: any) => [getFavoriteDocumentId(song), song]));
       for (const draft of drafts) {
-        if (cancelled || String(user?.uid || '') !== uid) return;
+        if (cancelled || auth.currentUser?.uid !== uid) return;
+        if (!draft.storageConflict) {
+          favoritesStore.rememberMusicNoteTitleDraft(uid, draft.sourceId, draft.updatedAtMs, draft.updates);
+        } else if (hasMusicNoteTitlePatch(draft.updates)) {
+          const local = await inspectMusicNoteDetailDraft(uid, draft.sourceId);
+          if (cancelled || auth.currentUser?.uid !== uid) return;
+          // An interrupted send still owns local presentation, without
+          // making its saved receipt eligible for a second server write.
+          if (local.status === 'ready' && !local.hasActiveDraft && local.settlement?.state === 'sending') {
+            const snapshot = local.settlement.snapshot;
+            favoritesStore.rememberMusicNoteTitleDraft(uid, snapshot.sourceId, snapshot.updatedAtMs, snapshot.updates);
+          }
+        }
         const song = byId.get(draft.sourceId);
         if (!song || !draft.updates) continue;
         const sourceVersion = getMusicNoteDetailSourceVersion(song);
@@ -2395,6 +2411,14 @@ export default function FavoritesPage({
         if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus('pending');
         syncFavoriteSunoCardMedia(safeSongId, patch);
       }
+      if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
+      if (hasMusicNoteTitlePatch(patch)) {
+        if (hasMusicNoteTitlePatch(updates)) {
+          favoritesStore.rememberMusicNoteTitleDraft(uid, safeSongId, pending.updatedAtMs, updates);
+        } else {
+          favoritesStore.clearMusicNoteTitleDraft(uid, safeSongId, pending.updatedAtMs);
+        }
+      }
       setSelectedSong((current: any) => {
         if (auth.currentUser?.uid !== uid || getFavoriteDocumentId(current) !== safeSongId) return current;
         return mergeMusicNoteDetailDraft(current, patch);
@@ -2418,6 +2442,8 @@ export default function FavoritesPage({
     if (!user?.uid) return;
     const uid = user.uid;
     await Promise.all(favoriteDetailDraftPersistInFlightRef.current.values(uid));
+    // Do not turn a definitely unsent draft into an uncertain sending receipt.
+    if (globalThis.navigator?.onLine === false) throw new Error('music-note-draft-offline');
     const attempted=new Set(favoriteDetailPendingPatchRef.current.ids(uid));
     await flushFavoriteDetailPendingPatch('page-exit');
     // A canonical ACK with failed local cleanup must remain a failed sync,
@@ -3313,7 +3339,7 @@ export default function FavoritesPage({
       return { ...song, ...updates };
     });
 
-    favoritesStore.setFavorites(patchList(favoritesStore.getFavorites()));
+    favoritesStore.setFavorites(patchList(favoritesStore.getFavorites().map(song => favoritesStore.getMusicNoteTitleSource(song))));
     setServerSearchFavorites((prev) => patchList(prev));
     setSelectedSong((prev) => (prev?.id && targetIdSet.has(prev.id) ? { ...prev, ...updates } : prev));
 
@@ -3400,7 +3426,7 @@ export default function FavoritesPage({
       const patch = byId.get(getFavoriteDocumentId(song));
       return patch ? { ...song, ...patch } : song;
     });
-    favoritesStore.setFavorites(patchList(favoritesStore.getFavorites()));
+    favoritesStore.setFavorites(patchList(favoritesStore.getFavorites().map(song => favoritesStore.getMusicNoteTitleSource(song))));
     setServerSearchFavorites(prev => patchList(prev));
     setSelectedSong(prev => prev ? patchList([prev])[0] : prev);
     if (!user?.uid) return;
@@ -4448,7 +4474,7 @@ export default function FavoritesPage({
           ? { ...(prev.appliedKeywords || {}), ...(latestSong.appliedKeywords || {}) }
           : prev.appliedKeywords,
       };
-      return pending?.songId === String(prev.id || '')
+      return pending?.songId === getFavoriteDocumentId(prev)
         ? mergeMusicNoteDetailDraft(merged, pending.updates)
         : merged;
     });
@@ -4888,30 +4914,28 @@ export default function FavoritesPage({
 
   const commitFavoriteDraftIfNeeded = async () => {
     if (!selectedSong || favoriteDraftCommitRef.current) return;
-
-    const payload = await buildFavoriteDraftPayload();
-    if (!payload?.hasChanges) return;
-
+    const uid = user?.uid;
+    const requestId = favoriteDetailOpenRequestRef.current;
     favoriteDraftCommitRef.current = true;
     try {
+      const payload = await buildFavoriteDraftPayload();
+      if (!payload?.hasChanges || !uid || auth.currentUser?.uid !== uid
+        || favoriteDetailOpenRequestRef.current !== requestId) return;
       // 031: Detail edits are local-first. Multiple section saves are merged into one
       // pending patch and flushed on page exit or explicit sync.
       await queueFavoriteDetailPatch(payload.targetSongId, payload.updates);
 
-      const hasCatalogVisibleTitleChange = [
-        'title', 'koreanTitle', 'englishTitle', 'displayGenre',
-      ].some((key) => Object.prototype.hasOwnProperty.call(payload.updates, key));
-      if (hasCatalogVisibleTitleChange && user?.uid) {
-        try {
-          await publishMusicNoteDetailPreviewDelta(user.uid, payload.targetSongId, payload.nextSong);
-        } catch (error) {
+      // Recovered offline drafts publish through the canonical mutation after settlement.
+      if (globalThis.navigator?.onLine !== false
+        && hasMusicNoteTitlePatch(payload.updates) && auth.currentUser?.uid === uid) {
+        void publishMusicNoteDetailPreviewDelta(uid, payload.targetSongId, payload.nextSong).catch(error => {
           // The local draft remains authoritative for this edit and will still
           // reach Firestore through the existing page-exit batch.
           console.warn('Music Note title cross-device preview unavailable.', error);
-        }
+        });
       }
 
-      setSelectedSong(payload.nextSong);
+      if (auth.currentUser?.uid !== uid || favoriteDetailOpenRequestRef.current !== requestId) return;
       setOriginalTitle(payload.nextSong.title);
       setOriginalTitleGenre(getEditableFavoriteTitleGenre(payload.nextSong));
       setOriginalKoreanTitle(cleanTitlePart(payload.nextSong.koreanTitle || ''));
@@ -5327,12 +5351,15 @@ export default function FavoritesPage({
       showFavoriteToast('공유 노트는 수정할 수 없습니다.');
       return;
     }
+    const requestId = favoriteDetailOpenRequestRef.current;
+    if (favoriteDraftCommitRef.current) return;
     try {
       await commitFavoriteDraftIfNeeded();
     } catch (error) {
       console.warn('Music Note detail draft was not saved:', error);
       return;
     }
+    if (favoriteDetailOpenRequestRef.current !== requestId || auth.currentUser?.uid !== user?.uid) return;
     setIsEditing(false);
     setActiveEditSection(null);
     setIsSyncEnabled(false);
@@ -7970,7 +7997,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     setIsFavoriteDetailOpening(true);
 
     try {
-      let hydrated = await hydrateCatalogFavorite(song);
+      let hydrated = await hydrateCatalogFavorite(favoritesStore.getMusicNoteTitleSource(song));
       if (!isCurrentRequest()) return;
       let nextSong = hydrated;
       const sourceId = getFavoriteDocumentId(hydrated || song);

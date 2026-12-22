@@ -214,7 +214,7 @@ import { Compass as ExploreCompass } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { buildPreviewSongIntent, renderPreviewCards } from './services/songPreviewEngine';
-import { favoritesStore, useFavorites, useIsSongFavorited } from './hooks/useFavoritesStore';
+import { favoritesStore, hasMusicNoteTitlePatch, useFavorites, useIsSongFavorited } from './hooks/useFavoritesStore';
 import { resolveStudioHeartVisibleSaved } from './lib/studioHeartVisibleSaved';
 import {
   readUserProfileCache,
@@ -5741,7 +5741,7 @@ function App() {
   // app302: Studio-heart pending intent is an initiating-device-only optimistic layer.
   const setFavorites = useCallback((list: any[] | ((prev: any[]) => any[])) => {
     const uid = String(user?.uid || auth.currentUser?.uid || '').trim();
-    const current = favoritesStore.getFavorites();
+    const current = favoritesStore.getFavorites().map(song => favoritesStore.getMusicNoteTitleSource(song));
     const canonicalCurrent = uid
       ? stripStudioHeartPendingLayerFromFavorites(
           uid,
@@ -6935,7 +6935,8 @@ function App() {
     list: any[],
     options: { publishDerived?: boolean; immediate?: boolean; catalogRevision?: number } = {},
   ) => {
-    const safeList = filterDeletedFavoriteTombstones(uid, Array.isArray(list) ? list : []);
+    const safeList = filterDeletedFavoriteTombstones(uid, Array.isArray(list)
+      ? list.map(song => favoritesStore.getMusicNoteTitleSource(song)) : []);
 
     // Immediately update the in-memory cache to keep reads across active sessions 100% synchronous and up-to-date.
     // Remote RTDB replay must never echo the same mutation back into Catalog/R2.
@@ -13056,7 +13057,10 @@ const toggleCycleVariantSelection = (
                 : favorite.appliedKeywords,
             };
           });
-        if (user?.uid) writeFavoritesCache(user.uid, sortFavoriteList(next), { publishDerived: !isMusicNoteTrashStateMutation, immediate: isMusicNoteTrashStateMutation });
+        if (user?.uid) writeFavoritesCache(user.uid, sortFavoriteList(next), {
+          publishDerived: !isMusicNoteTrashStateMutation,
+          immediate: isMusicNoteTrashStateMutation || hasMusicNoteTitlePatch(updates),
+        });
         return next;
       });
     };

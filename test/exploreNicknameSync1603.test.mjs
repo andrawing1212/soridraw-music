@@ -95,10 +95,10 @@ test('겹친 두 응답: 저장 전 시작(A)은 늦게 와도 보정, 저장 �
   assert.equal(f.pending.length, base + 2);
   f.respond(base + 1, { nickname: '다른기기닉' });
   assert.equal((await pB).profile.nickname, '다른기기닉'); // 서버값 신뢰
-  f.respond(base, { nickname: '옛닉' }); // A 늦게 도착(보호 제거 시 옛닉으로 되돌아감)
+  f.respond(base, { nickname: '옛닉' }); // A 늦게 도착: 더 새로운 확정 닉네임(B)이 하한으로 올라가 있으므로 옛닉·저장닉 어느 쪽으로도 되돌아가지 않음(단조 하한, #1603)
   const a = await pA;
-  assert.equal(a.profile.nickname, '새닉');
-  assert.equal(a.tracks[0].ownerNickname, '새닉');
+  assert.equal(a.profile.nickname, '다른기기닉');
+  assert.equal(a.tracks[0].ownerNickname, '다른기기닉');
 });
 
 // 마이뮤즈→마이페이지: 계정 원본(users·Auth) 동기화 — 실제 함수 호출

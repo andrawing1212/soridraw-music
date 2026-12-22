@@ -17,7 +17,7 @@ import { onAuthStateChanged, updateProfile, type User } from 'firebase/auth';
 import { takeExploreDormantResume424 } from '../services/exploreDormantResume424';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { registerOwnerAvatarPatch, resolveOwnerAvatarFloorUrl } from '../services/exploreProfileAvatarPatch';
-import { registerOwnerNicknamePatch } from '../services/exploreProfileNicknameSync';
+import { registerOwnerNicknamePatch, resolveOwnerNicknameFloor } from '../services/exploreProfileNicknameSync';
 import { syncAccountNicknameFromPublicSave } from '../services/exploreAccountNicknameSync';
 import { buildExploreDefaultOwnProfile, isExploreProfileNotFoundError } from '../services/exploreDefaultOwnProfile';
 import { auth, db } from '../firebase';
@@ -631,7 +631,8 @@ const normalizeTrack = (row: Record<string, unknown>): ExploreTrack => ({
   ownerProfileGenres: Array.isArray(row.ownerProfileGenres) ? row.ownerProfileGenres.filter((v): v is string => typeof v === 'string').slice(0, 5) : null,
   ownerHandle: safeText(row.ownerHandle ?? row.owner_handle).replace(/^@+/, ''),
   title: safeText(row.title, '제목 없는 곡'),
-  displayName: safeText(row.ownerNickname ?? row.displayName ?? row.ownerDisplayName, 'SORiDRAW'),
+  // #1603: 같은 UID의 최신 확정 공개 닉네임(하한)이 있으면 추천·최신·인기·검색 어느 사본이든 그 닉네임으로 보정.
+  displayName: safeText(resolveOwnerNicknameFloor(safeText(row.ownerUid ?? row.owner_uid), safeText(row.ownerNickname ?? row.displayName ?? row.ownerDisplayName)), 'SORiDRAW'),
   // #1603: 같은 UID의 최신 확정 사진(버전 하한)보다 오래된 캐시/늦은 응답의 owner 아바타는 하한 URL로 대체(새로고침 후 지속).
   avatarUrl: resolveOwnerAvatarFloorUrl(safeText(row.ownerUid ?? row.owner_uid), safeText(row.ownerAvatarUrl ?? row.avatarUrl)),
   coverUrl: safeText(row.coverUrl) || null,

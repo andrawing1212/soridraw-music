@@ -111,3 +111,39 @@ test('다른 기기에서 더 새로 바꾼 사진(v 더 큼)은 그대로 받�
   const r = await p;
   assert.equal(r.profile.avatarUrl, NEWER);
 });
+
+// 재검토 차단: 보호 기록이 더 새로운 응답(B)으로 삭제되면 안 된다 — A(저장 전 시작, 늦게 도착)·B(발행 신호 조회, 먼저 v=300)가 동시에 진행.
+async function twoPaths(aKind) {
+  reset(); const f = installFetch(); await seedCache(f);
+  const base = f.pending.length;
+  // A: 저장 전 시작된 백그라운드 재검증(시계를 앞당겨 요청 발생)
+  let aData = null;
+  const realNow = Date.now; Date.now = () => realNow() + 86_400_000;
+  try { svc.revalidateExplorePublicProfileFirstView335('u1', { onRevalidated: (d) => { aData = d; } }); } finally { Date.now = realNow; }
+  await tick();
+  assert.equal(f.pending.length, base + 1, 'A 요청');
+  svc.patchExplorePublicProfileFirstViewOwnerAvatar('u1', '', NEW); // 저장 v=200
+  // B: 발행 신호 조회 — v=300 먼저 도착해 캐시 반영
+  const pB = svc.getExplorePublicProfileFirstView('u1', { expectedPublicationSignalVersion: 9 });
+  await tick();
+  assert.equal(f.pending.length, base + 2, 'B 요청');
+  f.respond(base + 1, { avatarUrl: NEWER });
+  const b = await pB;
+  assert.equal(b.profile.avatarUrl, NEWER);
+  // A 늦은 응답(v=100)
+  if (aKind === 'updated') f.respond(base, { avatarUrl: OLD }); else f.respond(base, { status: 304 });
+  await tick(); await tick();
+  return { aData };
+}
+
+test('두 경로 동시: B(v=300)가 먼저 반영돼도 A의 늦은 updated(v=100)는 사진을 되돌리지 못함', { skip }, async () => {
+  const { aData } = await twoPaths('updated');
+  assert.equal(svc.readCachedExplorePublicProfile('u1').avatarUrl, NEWER);
+  assert.equal(aData.profile.avatarUrl, NEWER); // 콜백으로 전달된 값도 보호
+  assert.equal(aData.tracks[0].ownerAvatarUrl, NEWER);
+});
+
+test('두 경로 동시: A의 늦은 not-modified도 캐시를 옛 사진으로 되돌리지 못함', { skip }, async () => {
+  await twoPaths('not-modified');
+  assert.equal(svc.readCachedExplorePublicProfile('u1').avatarUrl, NEWER);
+});

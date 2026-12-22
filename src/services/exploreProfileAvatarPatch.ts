@@ -27,24 +27,28 @@ const avatarVersion = (url: string): number | null => {
   return m ? Number(m[1]) : null;
 };
 
-const ownerAvatarPatches = new Map<string, string>();
+// uid당 {url, v} 1개만 유지하는 단조 증가 하한(floor). 삭제하지 않으므로 서로 다른 조회 경로가 동시에 진행돼도 늦은 옛 응답이 되돌리지 못한다.
+const ownerAvatarFloor = new Map<string, { url: string; v: number | null }>();
 
 export const registerOwnerAvatarPatch = (uid: string, avatarUrl: string) => {
-  const next = String(avatarUrl || '').trim();
-  if (uid && next) ownerAvatarPatches.set(uid, next);
+  const url = String(avatarUrl || '').trim();
+  if (!uid || !url) return;
+  const v = avatarVersion(url);
+  const current = ownerAvatarFloor.get(uid);
+  if (current && current.v !== null && v !== null && v < current.v) return; // 감소 금지
+  ownerAvatarFloor.set(uid, { url, v });
 };
 
 export const preserveOwnerAvatarAfterPatch = <T extends { profile: WithAvatar & { uid?: string }; tracks: WithAvatar[] }>(data: T): T => {
   const uid = String(data?.profile?.uid || '');
-  const patched = ownerAvatarPatches.get(uid);
-  if (!patched || data.profile.avatarUrl === patched) return data;
+  const floor = ownerAvatarFloor.get(uid);
+  if (!floor || data.profile.avatarUrl === floor.url) return data;
   const incoming = avatarVersion(String(data.profile.avatarUrl || ''));
-  const mine = avatarVersion(patched);
-  if (incoming !== null && mine !== null && incoming > mine) {
-    ownerAvatarPatches.delete(uid); // 더 새로운 서버 사진 → 보호 종료
+  if (incoming !== null && floor.v !== null && incoming > floor.v) {
+    ownerAvatarFloor.set(uid, { url: String(data.profile.avatarUrl), v: incoming }); // 하한만 상승, 기록은 유지
     return data;
   }
-  return applyOwnerAvatarToFirstView(data, uid, patched);
+  return applyOwnerAvatarToFirstView(data, uid, floor.url);
 };
 
-export const resetOwnerAvatarPatchesForTest = () => ownerAvatarPatches.clear();
+export const resetOwnerAvatarPatchesForTest = () => ownerAvatarFloor.clear();

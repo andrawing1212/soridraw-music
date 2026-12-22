@@ -55,7 +55,7 @@ const { createRoot } = await import('react-dom/client');
 const { act } = await import('react');
 
 
-async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedThrows = false, profileNickname = '기존', bioEdit = '', failFirstUpload = false, clickSave = 1, savedThrowsOnce = false, lostPatch = false, lostUnified = false }) {
+async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedThrows = false, profileNickname = '기존', bioEdit = '', failFirstUpload = false, clickSave = 1, savedThrowsOnce = false, lostPatch = false, lostUnified = false, inspect = null }) {
   globalThis.__failUploadOnce1603 = failFirstUpload; globalThis.__lostPatch1603 = lostPatch; globalThis.__lostUnified1603 = lostUnified; let hostThrown = false;
   Object.assign(calls, { upload: 0, nickname: 0, authority: 0, unified: 0 });
   globalThis.__order1603 = []; globalThis.__contractSeen1603 = false; globalThis.__contract1603 = false; globalThis.__missing1603 = false;
@@ -93,6 +93,7 @@ async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedT
     await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
   }
   await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+  if (inspect) await inspect(host);
   const out = { ...ev, order: [...globalThis.__order1603], patches: calls.nickname, uploads: calls.upload, unified: calls.unified };
   await act(async () => { root.unmount(); });
   return out;
@@ -263,4 +264,20 @@ test('통합 PUT: A 성공(호스트 예외) → B 응답 유실 → 다시 A �
 test('통합 PUT: 같은 입력의 연속 재시도는 건너뜀', { skip }, async () => {
   const ev = await runScript([{ nick: 'AA닉', hostThrows: true }, { nick: 'AA닉' }], { photo: true });
   assert.deepEqual(ev.sent.map((x) => x.unified), [1, 0]);
+});
+
+// APP479: 닉네임 입력 속성(모바일 키보드 계정·주소·비밀번호 자동완성 제안 억제; 브라우저 정책상 완전 차단은 보장하지 않음)
+test('닉네임 입력: 속성 6개(type/inputMode/autocomplete/autocapitalize/spellcheck/autocorrect) + maxLength 20, basic·full 공통', { skip }, async () => {
+  for (const variant of ['basic', 'full']) {
+    let attrs = null;
+    await run({ variant, clickSave: 0, inspect: (host) => { const i = host.querySelector('#soridraw-profile-nickname'); attrs = { type: i.getAttribute('type'), inputmode: i.getAttribute('inputmode'), autocomplete: i.getAttribute('autocomplete'), autocapitalize: i.getAttribute('autocapitalize'), spellcheck: i.getAttribute('spellcheck'), autocorrect: i.getAttribute('autocorrect'), maxlength: i.getAttribute('maxlength') }; } });
+    assert.deepEqual(attrs, { type: 'text', inputmode: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', autocorrect: 'off', maxlength: '20' }, variant);
+  }
+});
+
+test('닉네임 입력: 기본 입력·붙여넣기(한글/영문 혼합) 값이 그대로 저장 경로에 전달됨', { skip }, async () => {
+  for (const text of ['새닉네임', 'Abc 한글 123']) {
+    const r = await run({ variant: 'basic', nicknameEdit: text });
+    assert.deepEqual(r.cbNicknames, [text]);
+  }
 });

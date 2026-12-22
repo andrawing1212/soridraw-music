@@ -419,7 +419,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           <p className="soridraw-explore-profile-edit-help">선택 후 위치 이동과 확대/축소를 조정하고 512×512 WEBP로 저장합니다.</p>
 
           <label className="soridraw-explore-profile-edit-label" htmlFor="soridraw-profile-nickname">닉네임</label>
-          <input id="soridraw-profile-nickname" className="soridraw-explore-profile-edit-input" value={draft.nickname} maxLength={PROFILE_NICKNAME_MAX_LENGTH} disabled={saving} onChange={(event) => { setNicknameTouched(true); setDraft((prev) => ({ ...prev, nickname: event.target.value })); }} />
+          <input id="soridraw-profile-nickname" type="text" inputMode="text" autoComplete="off" autoCapitalize="none" spellCheck={false} autoCorrect="off" className="soridraw-explore-profile-edit-input" value={draft.nickname} maxLength={PROFILE_NICKNAME_MAX_LENGTH} disabled={saving} onChange={(event) => { setNicknameTouched(true); setDraft((prev) => ({ ...prev, nickname: event.target.value })); }} />
           {basic && !hasPublicProfile && !photoAllowed && <p className="soridraw-explore-profile-edit-help" data-testid="no-public-profile-note">마이뮤즈 공개 프로필이 아직 없어 사진은 마이뮤즈에서 프로필을 만든 뒤 바꿀 수 있습니다. 닉네임은 계정에만 저장됩니다.</p>}
           {publicNicknameMismatch && <p className="soridraw-explore-profile-edit-help" data-testid="nickname-mismatch-note">마이뮤즈에는 &quot;{publicNickname}&quot;(으)로 표시되고 있습니다. {initialNicknameRef.current.length > PROFILE_NICKNAME_MAX_LENGTH
             ? `현재 닉네임이 ${PROFILE_NICKNAME_MAX_LENGTH}자를 넘어 그대로는 마이뮤즈에 맞출 수 없습니다. ${PROFILE_NICKNAME_MAX_LENGTH}자 이내의 새 닉네임으로 바꾸면 마이뮤즈에도 반영됩니다.`

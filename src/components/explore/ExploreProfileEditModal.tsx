@@ -26,7 +26,9 @@ type Props = {
   user: User;
   profile: ExplorePublicProfile;
   onClose: () => void;
-  onSaved: (profile: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null; avatarSaved?: boolean; publicNicknameSaved?: boolean }) => void | Promise<void>;
+  /** 공개 닉네임 서버 저장이 성공한 즉시(계정 쓰기·사진 업로드 이전) 호출 — 호스트가 first-view 캐시 패치·늦은 응답 보호를 바로 등록한다. */
+  onPublicNicknameSaved?: (nickname: string) => void;
+  onSaved: (profile: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null; avatarSaved?: boolean; publicNicknameSaved?: boolean; nicknameChanged?: boolean }) => void | Promise<void>;
   /** basic: 마이페이지 프로필 카드용(사진+닉네임만). 숨긴 필드는 기존 값을 그대로 보낸다. */
   variant?: 'full' | 'basic';
   /** basic 전용: 공개 프로필이 아직 없으면 false(사진·공개 닉네임 쓰기 없음). */
@@ -66,7 +68,7 @@ const suggestedHandle = (user: User, profile: ExplorePublicProfile) => {
   return source.length >= 3 ? source : `user${user.uid.slice(0, 8).toLowerCase()}`;
 };
 
-export default function ExploreProfileEditModal({ user, profile, onClose, onSaved, variant = 'full', hasPublicProfile = true, publicNickname = '' }: Props) {
+export default function ExploreProfileEditModal({ user, profile, onClose, onSaved, onPublicNicknameSaved, variant = 'full', hasPublicProfile = true, publicNickname = '' }: Props) {
   const basic = variant === 'basic';
   const initialNicknameRef = useRef(suggestedNickname(user, profile).trim().replace(/\s+/g, ' '));
   const basicDoneRef = useRef<{ publicNickname: string; avatarBlob: Blob | null; avatarUrl: string; avatarIsPublic: boolean | null }>({ publicNickname: '', avatarBlob: null, avatarUrl: '', avatarIsPublic: null });
@@ -210,6 +212,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
             step = '마이뮤즈 닉네임';
             await updateExplorePublicNickname(user, nickname);
             done.publicNickname = nickname;
+            onPublicNicknameSaved?.(nickname); // 계정(users/Auth) 쓰기보다 먼저
           }
           if (plan.avatarUpload && avatarBlob && done.avatarBlob !== avatarBlob) {
             step = '프로필 사진';
@@ -233,7 +236,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           }
           step = '계정 닉네임';
           await onSaved({ ...profile, nickname: nicknameChanged ? nickname : '', // 빈 값 = 닉네임 변경 없음(호스트가 계정 닉네임을 건드리지 않음)
-           avatarUrl: done.avatarUrl || profile.avatarUrl }, { avatarIsPublic: done.avatarIsPublic, avatarSaved: Boolean(done.avatarBlob), publicNicknameSaved: Boolean(done.publicNickname) });
+           avatarUrl: done.avatarUrl || profile.avatarUrl }, { avatarIsPublic: done.avatarIsPublic, avatarSaved: Boolean(done.avatarBlob), publicNicknameSaved: Boolean(done.publicNickname), nicknameChanged });
         } catch (reason) {
           const completed = [
             done.publicNickname ? '마이뮤즈 닉네임' : '',
@@ -296,6 +299,10 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
           ? await updateExplorePublicProfile(user, normalizedDraft, { youtubeChanged: youtubeChanged252 })
           : profile;
 
+      // 닉네임이 실제로 바뀐 저장에서만 호스트에 알린다(20자 정책은 위에서 신규 변경에만 적용, 기존 21~40자는 미변경이면 그대로).
+      const nicknameChangedFull = profileFieldsChanged247 && normalizedDraft.nickname !== String(profile.nickname || '').trim().replace(/s+/g, ' ');
+      if (nicknameChangedFull) onPublicNicknameSaved?.(saved.nickname || normalizedDraft.nickname);
+
       let backgroundUrl = saved.backgroundUrl;
       let avatarUrl = saved.avatarUrl;
       if (!useUnifiedProfileSave252) {
@@ -323,7 +330,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
       } catch (avatarSyncError) {
         console.warn('SORIDRAW profile avatar authority sync failed; public profile save remains valid.', avatarSyncError);
       }
-      await onSaved(refreshed);
+      await onSaved(refreshed, { nicknameChanged: nicknameChangedFull });
       onClose();
     } catch (reason) {
       console.error('Explore profile save failed:', reason);

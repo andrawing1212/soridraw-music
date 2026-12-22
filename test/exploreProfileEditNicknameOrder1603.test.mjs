@@ -1,0 +1,137 @@
+// #1603 닉네임: 실제 ExploreProfileEditModal 실행으로 (a) 공개 PATCH 성공 직후 호스트 콜백(캐시 패치·보호 등록)이 계정 쓰기(onSaved)보다 먼저 호출되고 onSaved가 실패해도 이미 호출됨,
+// (b) 닉네임 변경 없음=meta.nicknameChanged false·공개 닉네임 PATCH 0회, 변경=1회를 검증한다(격리 mock, 운영 호출 0).
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+let JSDOM = null;
+try { ({ JSDOM } = await import('jsdom')); } catch { /* skip */ }
+const skip = JSDOM ? false : 'jsdom 미설치';
+
+const calls = { upload: 0, nickname: 0, authority: 0 };
+globalThis.__calls1603 = calls;
+
+const stub = (filter, contents) => ({
+  name: `stub-${filter}`,
+  setup(b) {
+    b.onResolve({ filter: new RegExp(filter) }, () => ({ path: filter, namespace: 'stub1603' }));
+    b.onLoad({ filter: /.*/, namespace: 'stub1603' }, (a) => (a.path === filter ? { contents, loader: 'js', resolveDir: process.cwd() } : null));
+  },
+});
+
+let Modal = null;
+if (JSDOM) {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, URL: Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }) });
+  Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const result = await build({
+    entryPoints: ['src/components/explore/ExploreProfileEditModal.tsx'],
+    bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic',
+    external: ['react', 'react/jsx-runtime', 'lucide-react'],
+    loader: { '.css': 'empty' },
+    plugins: [
+      stub('exploreSocialService$', `export const uploadExploreProfileMedia=async()=>{globalThis.__calls1603.upload++;return 'https://m/avatar.webp'};
+        export const uploadExploreProfileMediaDetailed=async()=>{globalThis.__calls1603.upload++;return {url:'https://m/avatar.webp',privateSafe:!!globalThis.__contract1603,isPublic:globalThis.__contract1603?globalThis.__isPublic1603:null,contractMissing:!!globalThis.__missing1603}};
+        export const isProfileMediaPrivateSafeContractSeen=()=>!!globalThis.__contractSeen1603;
+        export const updateExplorePublicNickname=async(u,n)=>{globalThis.__calls1603.nickname++;globalThis.__order1603.push('patch');return n};
+        export const saveExplorePublicProfileUnified=async()=>{throw new Error('full')};export const updateExplorePublicProfile=async(u,d)=>{globalThis.__calls1603.nickname++;globalThis.__order1603.push('patch');return {uid:'u1',nickname:d.nickname,avatarUrl:'',backgroundUrl:'',bio:'',handle:d.handle,genres:[],socialLinks:{spotify:'',instagram:'',tiktok:'',youtube:''},followerCount:0,followingCount:0,trackCount:0}};export const uploadExploreProfileMediaBatch=async()=>{throw new Error('full')};`),
+      stub('exploreProfileGenreSuggestionService$', 'export const suggestExploreProfileGenres=async()=>({})'),
+      stub('profileAvatarAuthority$', 'export const syncSoridrawProfileAvatarAuthority=async()=>{globalThis.__calls1603.authority++}'),
+      stub('exploreProfileMediaUrl$', 'export const resolveExploreProfileMediaUrl=(u)=>u'),
+      stub('ExploreImageCropModal$', `import React from 'react';export default function C({onApply}){return React.createElement('button',{id:'crop-apply',onClick:()=>onApply(new Blob(['x'],{type:'image/webp'}))},'apply')}`),
+    ],
+  });
+  // node_modules/.cache(gitignored)에 쓰면 bare import(react 등)가 저장소의 node_modules에서 해석된다.
+  mkdirSync('node_modules/.cache', { recursive: true });
+  writeFileSync('node_modules/.cache/profileEditModal1603.mjs', result.outputFiles[0].text);
+  Modal = (await import(pathToFileURL('node_modules/.cache/profileEditModal1603.mjs').href)).default;
+}
+
+const React = (await import('react')).default;
+const { createRoot } = await import('react-dom/client');
+const { act } = await import('react');
+
+
+async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedThrows = false, profileNickname = '기존' }) {
+  Object.assign(calls, { upload: 0, nickname: 0, authority: 0 });
+  globalThis.__order1603 = []; globalThis.__contractSeen1603 = false; globalThis.__contract1603 = false; globalThis.__missing1603 = false;
+  const ev = { metas: [], cbNicknames: [], savedError: null, closed: 0 };
+  const host = document.getElementById('root');
+  const root = createRoot(host);
+  const user = { uid: 'u1', displayName: profileNickname, email: 'a@b.c' };
+  const profile = { uid: 'u1', nickname: profileNickname, avatarUrl: '', backgroundUrl: '', bio: '', handle: 'oldhandle', genres: [], socialLinks: { spotify: '', instagram: '', tiktok: '', youtube: '' }, followerCount: 0, followingCount: 0, trackCount: 0 };
+  await act(async () => {
+    root.render(React.createElement(Modal, {
+      user, profile, variant, hasPublicProfile: true, publicNickname: profileNickname,
+      onClose: () => { ev.closed++; },
+      onPublicNicknameSaved: (n) => { ev.cbNicknames.push(n); globalThis.__order1603.push('cb'); },
+      onSaved: async (p, meta) => { globalThis.__order1603.push('saved'); ev.metas.push(meta); if (savedThrows) throw new Error('firestore'); },
+    }));
+  });
+  if (photo) {
+    const fileInput = host.querySelector('input[type=file]');
+    Object.defineProperty(fileInput, 'files', { value: [new window.File(['x'], 'a.webp', { type: 'image/webp' })], configurable: true });
+    await act(async () => { fileInput.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    await act(async () => { host.querySelector('#crop-apply')?.click(); });
+  }
+  if (nicknameEdit) {
+    const input = host.querySelector('#soridraw-profile-nickname');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(input, nicknameEdit); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+  }
+  await act(async () => { host.querySelector('.is-save').click(); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+  const out = { ...ev, order: [...globalThis.__order1603], patches: calls.nickname, uploads: calls.upload };
+  await act(async () => { root.unmount(); });
+  return out;
+}
+
+test('basic: 공개 PATCH 성공 직후 콜백 → 이후 onSaved(계정 쓰기), 닉네임 변경=PATCH 1회', { skip }, async () => {
+  const r = await run({ variant: 'basic', nicknameEdit: '새닉네임' });
+  assert.deepEqual(r.order, ['patch', 'cb', 'saved']);
+  assert.deepEqual(r.cbNicknames, ['새닉네임']);
+  assert.equal(r.patches, 1);
+  assert.equal(r.metas[0].nicknameChanged, true);
+});
+
+test('basic: 계정 쓰기(onSaved)가 실패해도 캐시 패치 콜백은 이미 호출됨', { skip }, async () => {
+  const r = await run({ variant: 'basic', nicknameEdit: '새닉네임', savedThrows: true });
+  assert.deepEqual(r.order, ['patch', 'cb', 'saved']);
+  assert.equal(r.closed, 0); // 실패 시 팝업 유지(재시도)
+});
+
+test('basic: 사진만 저장하면 닉네임 PATCH 0회·콜백 0회·nicknameChanged=false', { skip }, async () => {
+  const r = await run({ variant: 'basic', photo: true });
+  assert.equal(r.patches, 0);
+  assert.deepEqual(r.cbNicknames, []);
+  assert.equal(r.metas[0].nicknameChanged, false);
+  assert.equal(r.uploads, 1);
+});
+
+test('full(마이뮤즈): 닉네임 변경 저장 → PATCH 1회 후 콜백, onSaved meta.nicknameChanged=true', { skip }, async () => {
+  const r = await run({ variant: 'full', nicknameEdit: '새닉네임' });
+  assert.deepEqual(r.order, ['patch', 'cb', 'saved']);
+  assert.equal(r.patches, 1);
+  assert.equal(r.metas[0].nicknameChanged, true);
+});
+
+test('full(마이뮤즈): 사진만 저장(닉네임 동일)하면 콜백 0회·nicknameChanged=false → 계정 쓰기 0', { skip }, async () => {
+  const r = await run({ variant: 'full', photo: true });
+  assert.deepEqual(r.cbNicknames, []);
+  assert.equal(r.metas[0].nicknameChanged, false);
+  assert.ok(!r.order.includes('cb'));
+});
+
+test('기존 21~40자 닉네임은 사진만 저장해도 보존(변경 없음 → 공개 PATCH 0·계정 쓰기 신호 없음), 신규 변경은 20자 제한', { skip }, async () => {
+  const long = '가'.repeat(30);
+  for (const variant of ['basic', 'full']) {
+    const r = await run({ variant, photo: true, profileNickname: long });
+    assert.deepEqual(r.cbNicknames, [], variant);
+    assert.equal(r.metas[0]?.nicknameChanged, false, variant);
+  }
+  const tooLong = await run({ variant: 'basic', nicknameEdit: '나'.repeat(25), profileNickname: long }); // input maxLength=20 + 변경 시 20자 정책
+  assert.ok(tooLong.cbNicknames.every((n) => n.length <= 20));
+});

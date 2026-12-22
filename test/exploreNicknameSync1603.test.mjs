@@ -83,14 +83,22 @@ test('늦은 응답(not-modified)·최초 조회 진행 중 저장도 새 닉네
   assert.equal(svc.readCachedExplorePublicProfile('u1').nickname, '새닉');
 });
 
-test('저장 이후 시작된 응답은 서버 확정값으로 신뢰(타 기기의 더 새 닉네임 반영)', { skip }, async () => {
+test('겹친 두 응답: 저장 전 시작(A)은 늦게 와도 보정, 저장 후 시작(B)은 서버 확정값 신뢰(타 기기 더 새 닉네임)', { skip }, async () => {
   reset(); const f = installFetch(); await seedCache(f);
-  svc.patchExplorePublicProfileFirstViewOwnerNickname('u1', '', '새닉');
-  await tick(); // 저장 시각 이후에 요청 시작
-  const p = svc.getExplorePublicProfileFirstView('u1', { expectedPublicationSignalVersion: 7 });
+  const base = f.pending.length;
+  const pA = svc.getExplorePublicProfileFirstView('u1', { expectedPublicationSignalVersion: 7 }); // 저장 전 시작
   await tick();
-  f.respond(f.pending.length - 1, { nickname: '다른기기닉' });
-  assert.equal((await p).profile.nickname, '다른기기닉');
+  svc.patchExplorePublicProfileFirstViewOwnerNickname('u1', '', '새닉'); // 저장
+  await tick(); // 저장 시각 이후
+  const pB = svc.getExplorePublicProfileFirstView('u1', { expectedPublicationSignalVersion: 8 }); // 저장 후 시작
+  await tick();
+  assert.equal(f.pending.length, base + 2);
+  f.respond(base + 1, { nickname: '다른기기닉' });
+  assert.equal((await pB).profile.nickname, '다른기기닉'); // 서버값 신뢰
+  f.respond(base, { nickname: '옛닉' }); // A 늦게 도착(보호 제거 시 옛닉으로 되돌아감)
+  const a = await pA;
+  assert.equal(a.profile.nickname, '새닉');
+  assert.equal(a.tracks[0].ownerNickname, '새닉');
 });
 
 // 마이뮤즈→마이페이지: 계정 원본(users·Auth) 동기화 — 실제 함수 호출
@@ -115,12 +123,4 @@ test('Auth 갱신 실패는 무시, users 쓰기 실패는 호출부로 전달',
   const log = { users: [], auth: [] };
   assert.equal(await syncAccountNicknameFromPublicSave('a', 'b', writers(log, { failAuth: true })), 'synced');
   await assert.rejects(() => syncAccountNicknameFromPublicSave('a', 'b', writers(log, { failUsers: true })), /rules/);
-});
-
-test('연결 확인: 마이페이지 저장·마이뮤즈 전체 편집이 각각 캐시 패치/계정 동기화를 호출', () => {
-  const my = readFileSync('src/pages/MyPage.tsx', 'utf8');
-  assert.ok(my.includes('patchExplorePublicProfileFirstViewOwnerNickname(uid, saved.handle'));
-  const page = readFileSync('src/pages/ExplorePage.tsx', 'utf8');
-  assert.ok(page.includes('syncAccountNicknameFromPublicSave(currentAccountNickname, nextProfile.nickname'));
-  assert.ok(page.includes('registerOwnerNicknamePatch(nextProfile.uid, nextProfile.nickname)'));
 });

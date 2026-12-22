@@ -6645,7 +6645,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                 user={user}
                 profile={profile}
                 onClose={() => setProfileEditOpen(false)}
-                onSaved={(nextProfile) => {
+                onPublicNicknameSaved={(nickname) => registerOwnerNicknamePatch(user.uid, nickname)}
+                onSaved={(nextProfile, saveMeta) => {
                   // Profile editing cannot change social relations. Preserve the
                   // already-displayed exact follower/following counters.
                   const nextProfile379 = {
@@ -6655,9 +6656,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                   };
                   setDefaultOwnProfileUid1603('');
                   registerOwnerAvatarPatch(nextProfile.uid, nextProfile.avatarUrl); // 새로고침 후 공개곡 카드 옛 owner 아바타 방지(하한 등록)
-                  // #1603 닉네임: 저장 전에 시작된 늦은 first-view 응답이 새 닉네임을 되돌리지 못하게 등록하고, 계정 원본(users·Auth)도 맞춘다.
-                  registerOwnerNicknamePatch(nextProfile.uid, nextProfile.nickname);
-                  if (user && user.uid === nextProfile.uid) {
+                  // #1603 닉네임: 늦은 응답 보호 등록은 PATCH 성공 직후(onPublicNicknameSaved)에 이미 수행. 계정 원본(users·Auth)은 닉네임이 실제로 바뀐 저장에서만(마이페이지와 같은 공용 경로, 변경 없음=쓰기 0).
+                  if (saveMeta?.nicknameChanged && user && user.uid === nextProfile.uid) {
                     const accountUser = user;
                     const currentAccountNickname = String((readUserProfileCache(accountUser.uid) as any)?.nickname || accountUser.displayName || '');
                     void syncAccountNicknameFromPublicSave(currentAccountNickname, nextProfile.nickname, {

@@ -13,10 +13,12 @@ import { readCachedExplorePublicProfile, readCachedExplorePublicProfileFirstView
 // SORIDRAW_EXPLORE_LIKE_ACCOUNT_SIGNAL_058_20260911
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Crown, Disc3, EllipsisVertical, Grid3X3, Heart, Instagram, List, Loader2, Music2, NotebookTabs, Pencil, Play, RefreshCw, Reply, Search, Settings, ThumbsDown, UserCheck, UserPlus, UserRound, X, Youtube } from 'lucide-react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, updateProfile, type User } from 'firebase/auth';
 import { takeExploreDormantResume424 } from '../services/exploreDormantResume424';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { registerOwnerAvatarPatch, resolveOwnerAvatarFloorUrl } from '../services/exploreProfileAvatarPatch';
+import { registerOwnerNicknamePatch } from '../services/exploreProfileNicknameSync';
+import { syncAccountNicknameFromPublicSave } from '../services/exploreAccountNicknameSync';
 import { buildExploreDefaultOwnProfile, isExploreProfileNotFoundError } from '../services/exploreDefaultOwnProfile';
 import { auth, db } from '../firebase';
 import { GENRES, GENRE_HIERARCHY } from '../constants';
@@ -6653,6 +6655,16 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                   };
                   setDefaultOwnProfileUid1603('');
                   registerOwnerAvatarPatch(nextProfile.uid, nextProfile.avatarUrl); // 새로고침 후 공개곡 카드 옛 owner 아바타 방지(하한 등록)
+                  // #1603 닉네임: 저장 전에 시작된 늦은 first-view 응답이 새 닉네임을 되돌리지 못하게 등록하고, 계정 원본(users·Auth)도 맞춘다.
+                  registerOwnerNicknamePatch(nextProfile.uid, nextProfile.nickname);
+                  if (user && user.uid === nextProfile.uid) {
+                    const accountUser = user;
+                    const currentAccountNickname = String((readUserProfileCache(accountUser.uid) as any)?.nickname || accountUser.displayName || '');
+                    void syncAccountNicknameFromPublicSave(currentAccountNickname, nextProfile.nickname, {
+                      writeUsersDoc: async (nickname) => { await updateDoc(doc(db, 'users', accountUser.uid), { nickname, displayName: nickname, updatedAt: Date.now() }); },
+                      updateAuthDisplayName: async (nickname) => { await updateProfile(accountUser, { displayName: nickname }); },
+                    }).catch((accountSyncError) => console.warn('Explore account nickname sync failed; public profile save remains valid.', accountSyncError));
+                  }
                   setProfile(nextProfile379);
 
                   const ownerCardPatch = {

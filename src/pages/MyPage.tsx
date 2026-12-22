@@ -73,7 +73,7 @@ import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfile
 import { MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled, writeMenuHelpTipsEnabled } from '../lib/menuHelpPreference';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../services/profileAvatarAuthority';
 type ProfileEditTarget = { profile: ExplorePublicProfile; hasPublicProfile: boolean; publicNickname: string };
-import { patchExplorePublicProfileFirstViewOwnerAvatar } from '../services/exploreProfileFirstViewService';
+import { patchExplorePublicProfileFirstViewOwnerAvatar, patchExplorePublicProfileFirstViewOwnerNickname } from '../services/exploreProfileFirstViewService';
 import ExploreProfileEditModal from '../components/explore/ExploreProfileEditModal';
 import { getExplorePublicProfile, type ExplorePublicProfile } from '../services/exploreSocialService';
 
@@ -620,7 +620,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
 
  // 팝업 저장 후(실제로 바뀐 것이 있을 때만 호출됨): saved.nickname이 비어 있으면 닉네임 변경 없음(사진만).
  // 닉네임이 바뀐 경우에만 기존 users 문서(마이페이지·헤더 원본)와 Auth displayName을 갱신한다. 실패 시 throw → 팝업이 열린 채 재시도.
- const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null; avatarSaved?: boolean }) => {
+ const handleProfileEditSaved = useCallback(async (saved: ExplorePublicProfile, meta?: { avatarIsPublic?: boolean | null; avatarSaved?: boolean; publicNicknameSaved?: boolean }) => {
  const uid = user?.uid;
  if (!user || !uid || auth.currentUser?.uid !== uid) throw new Error('계정이 바뀌어 저장을 중단했습니다.');
  const nextNickname = String(saved.nickname || '').trim();
@@ -636,6 +636,10 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  throw new Error('계정 닉네임 반영에 실패했습니다');
  }
  await updateProfile(user, { displayName: nextNickname }).catch(() => {});
+ }
+ // 공개 닉네임(nickname_only)을 저장했으면 마이뮤즈 first-view 캐시에도 즉시 반영(캐시 HIT이 옛 닉네임을 보이던 문제). 추가 서버 호출 없음.
+ if (meta?.publicNicknameSaved && nextNickname) {
+ patchExplorePublicProfileFirstViewOwnerNickname(uid, saved.handle || '', nextNickname);
  }
  // 사진이 저장됐으면 마이뮤즈 first-view 캐시도 새 아바타로 맞춘다(옛 캐시가 Auth photoURL을 되돌리던 문제). 비공개 저장은 제외.
  if (meta?.avatarSaved && meta.avatarIsPublic !== false && saved.avatarUrl) {

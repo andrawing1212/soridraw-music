@@ -33,8 +33,8 @@ if (JSDOM) {
     external: ['react', 'react/jsx-runtime', 'lucide-react'],
     loader: { '.css': 'empty' },
     plugins: [
-      stub('exploreSocialService$', `export const uploadExploreProfileMedia=async()=>{globalThis.__calls1603.upload++;return 'https://m/avatar.webp'};
-        export const uploadExploreProfileMediaDetailed=async()=>{globalThis.__calls1603.upload++;return {url:'https://m/avatar.webp',privateSafe:!!globalThis.__contract1603,isPublic:globalThis.__contract1603?globalThis.__isPublic1603:null,contractMissing:!!globalThis.__missing1603}};
+      stub('exploreSocialService$', `export const uploadExploreProfileMedia=async()=>{globalThis.__calls1603.upload++;globalThis.__order1603.push('upload');if(globalThis.__failUploadOnce1603){globalThis.__failUploadOnce1603=false;throw new Error('network');}return 'https://m/avatar.webp'};
+        export const uploadExploreProfileMediaDetailed=async()=>{globalThis.__calls1603.upload++;globalThis.__order1603.push('upload');if(globalThis.__failUploadOnce1603){globalThis.__failUploadOnce1603=false;throw new Error('network');}return {url:'https://m/avatar.webp',privateSafe:!!globalThis.__contract1603,isPublic:globalThis.__contract1603?globalThis.__isPublic1603:null,contractMissing:!!globalThis.__missing1603}};
         export const isProfileMediaPrivateSafeContractSeen=()=>!!globalThis.__contractSeen1603;
         export const updateExplorePublicNickname=async(u,n)=>{globalThis.__calls1603.nickname++;globalThis.__order1603.push('patch');return n};
         export const saveExplorePublicProfileUnified=async()=>{throw new Error('full')};export const updateExplorePublicProfile=async(u,d)=>{globalThis.__calls1603.nickname++;globalThis.__order1603.push('patch');return {uid:'u1',nickname:d.nickname,avatarUrl:'',backgroundUrl:'',bio:'',handle:d.handle,genres:[],socialLinks:{spotify:'',instagram:'',tiktok:'',youtube:''},followerCount:0,followingCount:0,trackCount:0}};export const uploadExploreProfileMediaBatch=async()=>{throw new Error('full')};`),
@@ -55,7 +55,8 @@ const { createRoot } = await import('react-dom/client');
 const { act } = await import('react');
 
 
-async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedThrows = false, profileNickname = '기존', bioEdit = '' }) {
+async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedThrows = false, profileNickname = '기존', bioEdit = '', failFirstUpload = false, clickSave = 1 }) {
+  globalThis.__failUploadOnce1603 = failFirstUpload;
   Object.assign(calls, { upload: 0, nickname: 0, authority: 0 });
   globalThis.__order1603 = []; globalThis.__contractSeen1603 = false; globalThis.__contract1603 = false; globalThis.__missing1603 = false;
   const ev = { metas: [], cbNicknames: [], savedError: null, closed: 0 };
@@ -67,7 +68,7 @@ async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedT
     root.render(React.createElement(Modal, {
       user, profile, variant, hasPublicProfile: true, publicNickname: profileNickname,
       onClose: () => { ev.closed++; },
-      onPublicNicknameSaved: (n) => { ev.cbNicknames.push(n); globalThis.__order1603.push('cb'); },
+      onPublicNicknameSaved: (n) => { ev.cbNicknames.push(n); globalThis.__order1603.push('cb'); if (globalThis.__cbThrows) throw new Error('cache'); },
       onSaved: async (p, meta) => { globalThis.__order1603.push('saved'); ev.metas.push(meta); if (savedThrows) throw new Error('firestore'); },
     }));
   });
@@ -87,7 +88,10 @@ async function run({ variant = 'basic', nicknameEdit = '', photo = false, savedT
     const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
     await act(async () => { setter.call(bio, bioEdit); bio.dispatchEvent(new window.Event('input', { bubbles: true })); });
   }
-  await act(async () => { host.querySelector('.is-save').click(); });
+  for (let i = 0; i < clickSave; i++) {
+    await act(async () => { host.querySelector('.is-save').click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+  }
   await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
   const out = { ...ev, order: [...globalThis.__order1603], patches: calls.nickname, uploads: calls.upload };
   await act(async () => { root.unmount(); });
@@ -152,4 +156,21 @@ test("full: 'asb' 유지 + 소개만 변경은 비변경 판정(콜백 0·nickna
   const r = await run({ variant: 'full', profileNickname: 'asb', bioEdit: '새 소개' });
   assert.equal(r.metas[0].nicknameChanged, false);
   assert.deepEqual(r.cbNicknames, []);
+});
+
+// 간헐 저장 오류 분석: 사진 업로드가 일시 실패한 뒤 재시도해도 이미 성공한 공개 PATCH를 다시 보내지 않는다(단일 논리 저장).
+// full 변형은 프로필 필드+사진을 단일 통합 요청(unified)으로 보내고, 사진만이면 PATCH가 없으므로 재시도 중복 PATCH 경로가 구조적으로 없다(코드 분석, 별도 가드 불필요).
+test('basic: 사진 업로드 일시 실패 후 재시도해도 공개 닉네임 PATCH 재전송 0(done 가드)', { skip }, async () => {
+  const r = await run({ variant: 'basic', nicknameEdit: '새닉네임', photo: true, failFirstUpload: true, clickSave: 2 });
+  assert.equal(r.patches, 1);
+  assert.equal(r.order.filter((x) => x === 'upload').length, 2);
+  assert.equal(r.metas.length, 1);
+});
+
+test('호스트 캐시 패치 콜백이 예외를 던져도 저장 실패로 오인하지 않음', { skip }, async () => {
+  globalThis.__cbThrows = true;
+  const r = await run({ variant: 'basic', nicknameEdit: '새닉네임' });
+  globalThis.__cbThrows = false;
+  assert.equal(r.metas.length, 1);
+  assert.equal(r.closed, 1);
 });

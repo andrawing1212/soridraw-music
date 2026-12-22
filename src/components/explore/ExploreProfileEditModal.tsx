@@ -74,6 +74,10 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
   const basicDoneRef = useRef<{ publicNickname: string; avatarBlob: Blob | null; avatarUrl: string; avatarIsPublic: boolean | null }>({ publicNickname: '', avatarBlob: null, avatarUrl: '', avatarIsPublic: null });
   // 구서버 호환: 신서버 계약이 확인되기 전에는 공개 프로필이 없는 계정의 사진 저장을 막는다(렌더 시점 평가).
   const photoAllowed = !basic || hasPublicProfile || isProfileMediaPrivateSafeContractSeen();
+  // 호스트 캐시 패치 콜백의 예외가 저장 실패로 오인되지 않게 격리한다(서버 저장은 이미 성공).
+  const notifyPublicNickname = (nickname: string) => {
+    try { onPublicNicknameSaved?.(nickname); } catch (notifyError) { console.warn('public nickname cache patch failed; save remains valid.', notifyError); }
+  };
   const [nicknameTouched, setNicknameTouched] = useState(false);
   // 계정 닉네임과 마이뮤즈 공개 닉네임이 다르면 안내하고, 사용자가 닉네임을 직접 만졌을 때만 공개 쪽도 맞춘다.
   const publicNicknameMismatch = basic && hasPublicProfile && Boolean(publicNickname)
@@ -212,7 +216,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
             step = '마이뮤즈 닉네임';
             await updateExplorePublicNickname(user, nickname);
             done.publicNickname = nickname;
-            onPublicNicknameSaved?.(nickname); // 계정(users/Auth) 쓰기보다 먼저
+            notifyPublicNickname(nickname); // 계정(users/Auth) 쓰기보다 먼저
           }
           if (plan.avatarUpload && avatarBlob && done.avatarBlob !== avatarBlob) {
             step = '프로필 사진';
@@ -301,7 +305,7 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
 
       // 닉네임이 실제로 바뀐 저장에서만 호스트에 알린다(20자 정책은 위에서 신규 변경에만 적용, 기존 21~40자는 미변경이면 그대로).
       const nicknameChangedFull = profileFieldsChanged247 && normalizedDraft.nickname !== openedNickname; // openedNickname = 위에서 공백 정규화한 기존 닉네임(중복 정규식 제거)
-      if (nicknameChangedFull) onPublicNicknameSaved?.(saved.nickname || normalizedDraft.nickname);
+      if (nicknameChangedFull) notifyPublicNickname(saved.nickname || normalizedDraft.nickname);
 
       let backgroundUrl = saved.backgroundUrl;
       let avatarUrl = saved.avatarUrl;

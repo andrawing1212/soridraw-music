@@ -17,3 +17,6 @@
 
 /* 마이페이지 프로필 카드(basic): 저장 버튼 노란색 */
 .soridraw-explore-profile-edit-modal.is-basic .soridraw-explore-profile-edit-footer .is-save{background:#FFD36A!important;color:#18181a}
+/* #1603: 저장 중 스피너+텍스트를 한 줄 가로·세로 중앙 정렬(basic/full 공통, 버튼 크기·위치 불변) */
+.soridraw-explore-profile-edit-footer button{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;line-height:1}
+.soridraw-explore-profile-edit-footer button .soridraw-explore-spinner{flex:0 0 auto;width:16px;height:16px;margin:0}

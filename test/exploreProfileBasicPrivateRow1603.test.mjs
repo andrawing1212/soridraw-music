@@ -105,6 +105,7 @@ test('비공개/미생성: 사진+닉네임 저장 시 아바타 PUT·공개 닉
 
 test('양성 대조: 공개 프로필 있는 계정은 같은 조작으로 아바타 PUT 1회', { skip }, async () => {
   const r = await run({ hasPublicProfile: true, nicknameEdit: false });
+  assert.equal(r.meta.avatarSaved, true); // #1603 사진 동기화: 호스트가 마이뮤즈 캐시를 갱신할 신호
   assert.equal(r.upload, 1);
   assert.equal(r.pickerDisabled, false);
   assert.equal(r.saved, 1);
@@ -188,9 +189,12 @@ test('플래그 기본 OFF: 서비스는 VITE_PROFILE_MEDIA_PRIVATE_SAFE_098==="
   assert.ok(svc.includes("String(import.meta.env.VITE_PROFILE_MEDIA_PRIVATE_SAFE_098 || '') === '1'"));
 });
 
-test('서버 특성 기록: 아바타 PUT 복구 경로는 is_public=1로 전환(서버 변경은 별도 PR)', () => {
+// 서버 #2146(098) 병합 후 계약: 아바타 PUT은 is_public을 SET하지 않고 RETURNING으로 확인한다(클라이언트 제한 해제의 전제).
+test('서버 계약(098): 아바타 PUT은 공개 전환(is_public = 1)을 하지 않고 비공개 보존', () => {
   const worker = readFileSync('cloudflare/explore-worker/canonical/preview-worker.js', 'utf8');
   const start = worker.indexOf('async function handleProfileMediaUpload(');
-  const body = worker.slice(start, worker.indexOf('async function', start + 10));
-  assert.match(body, /SET \$\{column\} = \?, profile_customized = 1, is_public = 1/);
+  const body = worker.slice(start, worker.indexOf('\nasync function', start + 10));
+  assert.ok(!body.includes('is_public = 1'));
+  assert.ok(body.includes('ensureOwnProfileRowForMedia098'));
+  assert.ok(body.includes('RETURNING is_public'));
 });

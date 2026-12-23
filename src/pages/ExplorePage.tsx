@@ -178,6 +178,7 @@ import {
 import { formatExploreDisplayTitle } from '../lib/exploreTitleDisplay';
 import {buildPublicationTitlePatch,isPublicationTitleSource,assertPublicationTitleNotSuperseded,type PublicationTitleDraft,type PublicationTitleUpdater} from '../lib/publicationTitleEdit';
 import {inspectMusicNoteDetailDraft} from '../lib/musicNoteGuardedDraft';
+import {readServerMusicNoteTitleRevision} from '../lib/musicNoteTitleRevision';
 import {patchMusicNoteDetailCache} from '../lib/musicNoteDetailCache';
 import {publishExploreMusicNoteTitleAndOptions428} from '../services/explorePublicationService';
 import '../components/explore/explore.css';
@@ -5692,7 +5693,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         }
         const updates={...media,...(changed||{})};
         if (Object.keys(updates).length) {
-          await updateFavorite(sourceId,updates,undefined,latest);
+          // 방금 읽은 원본 문서의 서버 titleRevision 을 base 로 명시한다(목록 캐시 행의 낡은 revision 에 기대지 않는다).
+          await updateFavorite(sourceId,updates,undefined,latest,undefined,readServerMusicNoteTitleRevision(latest));
           sourceCommitted=true;
           patchExplorePublicationSourceLocalCache(user.uid,sourceId,updates);
           await patchMusicNoteDetailCache({uid:user.uid,sourceId,sourceVersion:Date.now(),updates});
@@ -5707,7 +5709,9 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         setSocialNotice('제목과 공개 설정을 저장했어요.');
       } catch (error) {
         console.warn('Explore publication title save failed:',error);
-        setSocialNotice(sourceCommitted?'뮤직노트 제목은 저장되었습니다. 공개 설정을 다시 저장해주세요.':error instanceof Error?error.message:'제목 저장에 실패했어요.');
+        // 서버 titleRevision 조건에 걸린 거절(다른 기기가 먼저 같은 곡의 제목을 저장)은 일반 실패와 구분해 안내한다.
+        const titleConflict=!sourceCommitted&&(error as {musicNoteTitleRevisionDenied?:unknown}|null)?.musicNoteTitleRevisionDenied===true;
+        setSocialNotice(sourceCommitted?'뮤직노트 제목은 저장되었습니다. 공개 설정을 다시 저장해주세요.':titleConflict?'다른 기기에서 이 곡의 제목이 먼저 바뀌었어요. 창을 닫고 다시 열어 최신 제목을 확인한 뒤 저장해주세요.':error instanceof Error?error.message:'제목 저장에 실패했어요.');
       } finally {setPublicationSettingsBusy(false);}
       return;
     }

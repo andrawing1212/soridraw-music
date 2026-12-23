@@ -12,6 +12,23 @@ const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
+// #1603: flush/queue/updateFavorite 가 새로 쓰는 제목 revision 도우미. 기존 영수증·fence 시나리오는 서버 revision 과 무관하므로
+// 서버 확인은 항상 "시작값 그대로·revision 0" 으로 응답하는 스텁을 쓴다(revision 동작 자체는 별도 Rules·단위 테스트에서 검증).
+const titleRevisionDeps = (() => {
+  const lib = {};
+  runInNewContext(transpile(source('src/lib/musicNoteTitleRevision.ts')), { exports: lib, Object, Number, String });
+  return {
+    ...lib,
+    musicNoteTitleBaseCompatible: () => true,
+    readOwnedServerSongForTitle: async () => ({ uid: 'owner', titleRevision: 0 }),
+    settleRejectedTitleRevisionWrite: async (_uid, _id, _draft, _sent, _base, original) => { throw original; },
+    adoptServerTitleStateIntoBaseline: () => {},
+    titleCasConflictRef: { current: new Map() },
+    titleCasRetriggerRef: { current: new Set() },
+    titleRevisionProvenInflatedRef: { current: new Map() },
+  };
+})();
+
 function extractFunction(page, name, indent = '  ', declaration = 'const') {
   const start = page.indexOf(`${indent}${declaration} ${name} =`);
   assert.notEqual(start, -1, name);
@@ -88,7 +105,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   ];
   const functions = names.map((name) => extractFunction(page, name)).join('\n');
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
-    ...drafts,
+    ...drafts, ...titleRevisionDeps,
     MUSIC_NOTE_FENCE_ENABLED: false,
     exports,
     user,
@@ -619,7 +636,7 @@ const createFenceTab = ({ ordinary = { writes: [], fail: null }, drafts, server,
     : name === 'queueFavoriteDetailPatch' ? slice('  const queueFavoriteDetailPatch = async') : extractFunction(page, name)).join('\n');
   const calls = { updateFavorite: [], ackLost: 0 };
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
-    ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, error: noop, warn: noop }, Error, String, Object, JSON, Set,
+    ...drafts, ...titleRevisionDeps, exports, user, auth: { currentUser: user }, console: { ...console, error: noop, warn: noop }, Error, String, Object, JSON, Set,
     window: { addEventListener: noop, removeEventListener: noop },
     MUSIC_NOTE_FENCE_ENABLED: true,
     isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, MUSIC_NOTE_TITLE_PATCH_KEYS: ['title', 'koreanTitle', 'englishTitle', 'displayGenre'],
@@ -1032,7 +1049,7 @@ test('reopen after a lost ordinary ACK of a split draft applies the observed eff
   const names = ['draftConflictKey', 'markDetailDraftStorageConflict', 'requireDraftRefreshAfterMissing', 'openFavoriteDetail'];
   const functions = names.map((name) => extractFunction(page, name)).join('\n');
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
-    ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, warn: noop, error: noop },
+    ...drafts, ...titleRevisionDeps, exports, user, auth: { currentUser: user }, console: { ...console, warn: noop, error: noop },
     db: {}, doc: (_db, _collection, id) => ({ id }),
     getDocFromServer: async () => ({ metadata: { fromCache: false, hasPendingWrites: false }, exists: () => true, data: () => structuredClone(canonical) }),
     musicNoteLyricFingerprint: () => 'fp-1',
@@ -1273,7 +1290,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
         return page.slice(start, page.indexOf('\n  };', start) + '\n  };'.length);
       })].join('\n');
     runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
-      ...drafts,
+      ...drafts, ...titleRevisionDeps,
       isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, MUSIC_NOTE_TITLE_PATCH_KEYS: ['title', 'koreanTitle', 'englishTitle', 'displayGenre'], showFavoriteToast: () => {},
       exports, user, auth: { currentUser: user }, Date, console, navigator: { onLine: online },
       window: { addEventListener: noop, removeEventListener: noop },
@@ -1736,4 +1753,50 @@ test('the page-exit recovery, the pending count, the list overlay and the restor
   // The hold is only released by the explicit settlement proof or by the user's new confirmation.
   assert.ok(page.includes('const holdTitle=supersededTitleKeys.length>0&&!supersededSettled'));
   assert.ok(page.includes('if(heldTitleDraft)releaseMusicNoteTitleDraftHold(uid,safeSongId)'));
+});
+
+test('1603 확정 직후 종료: 숨김 시 즉시 단일 flush, 강제 종료 후 재실행은 서버 1회 확인 뒤 한 번만 전송한다', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  // 정상 종료(모바일 pagehide 미수신 포함): 같은 single-flight 경로, 미전송 확정 제목이 있을 때만.
+  assert.ok(page.includes("document.addEventListener('visibilitychange', flushOnHidden)"), 'hidden flush registered');
+  assert.ok(page.includes("document.removeEventListener('visibilitychange', flushOnHidden)"), 'hidden flush removed');
+  assert.ok(page.includes("if (document.visibilityState !== 'hidden') return;"));
+  assert.ok(page.includes('if (hasTitle) flushOnPageHide();'), 'hidden uses the same single-flight exit flush');
+  assert.ok(page.includes('const flushOnPageHide = () => {\n      // Direct best-effort exit attempt'));
+  // 강제 종료 재실행: 영수증 없는 title-only durable draft만, 서버 확인(캐시 불가) + base 호환일 때만 보내고 아니면 보류.
+  const recovery = page.slice(page.indexOf('let recoveryCancelled = false;'), page.indexOf('recoveryCancelled = true;'));
+  assert.ok(recovery.includes('const receipt = state.settlement'), 'a receipt is only settled by server read-back');
+  assert.ok(recovery.includes('getDocFromServer(doc(db, \'favorites\', id))'));
+  assert.ok(recovery.includes('snap.metadata.fromCache'), 'cache is no proof');
+  assert.ok(recovery.includes('!musicNoteTitleBaseCompatible(data, state.draft!)'));
+  assert.ok(recovery.includes('holdMusicNoteTitleDraft(uid, id, state.draft!.updatedAtMs)'), 'another device newer title keeps the draft held');
+  assert.ok(recovery.includes("flushFavoriteDetailPendingPatch('page-exit', id)"), 'existing send path, once');
+  assert.ok(recovery.includes('draft.lyricExpectedFingerprint !== undefined'), 'lyric drafts are not part of this path');
+  assert.ok(!/setInterval|onSnapshot/.test(recovery), 'no polling or listener');
+});
+
+test('1603 재실행: 끊긴 sending 영수증은 서버 1회 확인으로만 정산(반영=ack, 미반영=복원 후 1회 전송, 타기기 변경=보존), 종료 flush는 이를 충돌로 취급하지 않는다', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const recovery = page.slice(page.indexOf('let recoveryCancelled = false;'), page.indexOf('recoveryCancelled = true;'));
+  assert.ok(recovery.includes('isDetachableMusicNoteReceipt(receipt)') && recovery.includes("receipt.state !== 'sending'") && recovery.includes('state.hasActiveDraft'));
+  assert.ok(recovery.includes('musicNoteSettlementEffectPresent(receipt, data)'), 'landed request is acknowledged, never resent');
+  assert.ok(recovery.includes("acknowledgeMusicNoteDraftSettlement(uid, id, receipt.attemptId, 'observed')"));
+  assert.ok(recovery.includes('musicNoteCanonicalUntouchedForTitleReceipt(data, receipt.snapshot'), 'only an untouched canonical allows restore');
+  assert.ok(recovery.includes('recordRejectedMusicNoteDraftSettlement') && recovery.includes('restoreRejectedMusicNoteDraftSettlement'));
+  assert.ok(recovery.indexOf('musicNoteSettlementEffectPresent') < recovery.indexOf('musicNoteCanonicalUntouchedForTitleReceipt'), 'effect is checked before untouched');
+  // 종료 flush: 영수증만 남은 곡(활성 draft 없음)은 저장소 충돌 표식·안내를 만들지 않는다.
+  assert.ok(page.includes("probe.settlement?.state === 'sending' && isDetachableMusicNoteReceipt(probe.settlement)) continue;"));
+});
+
+test('1603 지연 도착 요청 경합: 미반영 read-back만으로 재전송하지 않고 quiet 종료 후 단일 타이머로만 재평가한다', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const recovery = page.slice(page.indexOf('let recoveryCancelled = false;'), page.indexOf('recoveryTimers.clear();'));
+  const effect = recovery.indexOf('musicNoteSettlementEffectPresent(receipt, data)');
+  const untouched = recovery.indexOf('musicNoteCanonicalUntouchedForTitleReceipt(data, receipt.snapshot');
+  const quiet = recovery.indexOf('!musicNoteSendingQuietElapsed(receipt, Date.now())');
+  const reject = recovery.indexOf('recordRejectedMusicNoteDraftSettlement(uid, id, receipt.attemptId)');
+  assert.ok(effect > -1 && effect < untouched && untouched < quiet && quiet < reject, 'effect -> untouched -> quiet gate -> restore');
+  assert.ok(recovery.includes('MUSIC_NOTE_SENDING_QUIET_MS'), 'remaining quiet time drives a single-shot timer');
+  assert.ok(recovery.includes('window.setTimeout') && !/setInterval|onSnapshot/.test(recovery), 'no polling, no listener');
+  assert.ok(page.includes('recoveryTimers.forEach((timer) => window.clearTimeout(timer));'), 'timer cleared with the page');
 });

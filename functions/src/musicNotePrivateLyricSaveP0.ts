@@ -72,6 +72,12 @@ export function createMusicNotePrivateLyricSaveP0(deps: Dependencies) {
       // The canonical builder must reuse the existing history, keyword merge and search index rules.
       const updates = prepareMusicNoteCanonicalPatchP0(song, immutablePatch, deps.getResolvedGenre, deps.now);
       if (!row(updates) || Object.keys(updates).some(k => !allowed.has(k)) || !Number.isSafeInteger(updates.updatedAtMs) || updates.updatedAtMs <= Number(song.updatedAtMs || 0)) return fail('FENCE_PATCH_INVALID');
+      // #1603: Admin SDK 는 Rules 를 우회한다. 클라이언트와 같은 단조 titleRevision 규칙을 이 경로에서도 지켜야
+      // 후보 Rules 강제 후에도 한/영 제목이 revision 보호 없이 바뀌지 않는다(같은 transaction 안에서 읽은 문서 기준).
+      if (['koreanTitle', 'englishTitle'].some(k => Object.prototype.hasOwnProperty.call(updates, k))) {
+        const currentRevision = Number.isSafeInteger(song.titleRevision) && (song.titleRevision as number) >= 0 ? (song.titleRevision as number) : 0;
+        updates.titleRevision = currentRevision + 1;
+      }
       const committedUpdates = JSON.parse(JSON.stringify(updates));
       if (bytes(committedUpdates) > 120000) return fail('FENCE_ACK_CAPACITY');
       const epoch = gate.epoch + 1;

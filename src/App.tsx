@@ -2,6 +2,7 @@ import { createMusicNoteFenceApplicationTransport, MUSIC_NOTE_FENCE_ENABLED, sav
 import { markGeminiAuditSessionAbandoned } from './services/geminiAuditLog';
 import { geminiUserErrorText } from './services/geminiUserErrorText';
 import type { MusicNoteFenceAttempt } from './lib/musicNoteGuardedDraft';
+import { hasMusicNoteTitleRevisionKeys, isMusicNoteTitleEvidenceOperation, keepHigherMusicNoteTitleEvidence, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, reconcileMusicNoteTitleEvidence, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from './lib/musicNoteTitleRevision';
 import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
@@ -5816,7 +5817,9 @@ function App() {
       const prior = map.get(item.id);
       if (prior?.__musicNoteTrashSync === true && prior.hidden === true
         && Number(prior.updatedAtMs || 0) >= Number(item.updatedAtMs || 0)) return;
-      map.set(item.id, { ...(prior || {}), ...item });
+      // #1603: 제목 revision 은 제목 키와 한 쌍. 오래된 캐시·순서 역전으로 낮은 revision 이 늦게 들어와도
+      // (제목 값, revision) 쌍을 함께 무시해서, 표시 중인 제목보다 높은 base 가 생기거나 base 가 내려가지 않는다.
+      map.set(item.id, { ...(prior || {}), ...(prior ? reconcileMusicNoteTitleEvidence(prior, item) : item) });
     });
     return sortFavoriteList(Array.from(map.values()));
   };
@@ -11316,11 +11319,18 @@ const toggleCycleVariantSelection = (
     }
 
     if (exactDocumentIds.length > 0 && truncated !== true) {
-      const remoteItems: any[] = Array.isArray(parsedItemPayload)
+      const remoteItems: any[] = (Array.isArray(parsedItemPayload)
         ? parsedItemPayload.filter((item) => item && typeof item === 'object' && !Array.isArray(item))
         : parsedItemPayload && typeof parsedItemPayload === 'object'
           ? [parsedItemPayload]
-          : [];
+          : [])
+        // #1603: 미확정 미리보기(detail-preview·heart·suno 미리보기)는 승인 revision 증거가 아니다. 발신 쪽이 싣지
+        // 않지만 구버전·변조 신호에도 이 필드가 base 를 올리지 못하도록 수신 쪽에서도 한 번 더 뗀다.
+        .map((item: any) => {
+          if (isMusicNoteTitleEvidenceOperation(normalizedOperation) || !(MUSIC_NOTE_TITLE_REVISION_FIELD in item)) return item;
+          const { [MUSIC_NOTE_TITLE_REVISION_FIELD]: _ignoredRevision, ...withoutRevision } = item;
+          return withoutRevision;
+        });
       const remoteItem: any = remoteItems[0] || null;
       const isTrashSignal = normalizedOperation === 'update' && remoteItem?.__musicNoteTrashSync === true;
       const isRemovalOperation = normalizedOperation === 'unsave'
@@ -11558,7 +11568,7 @@ const toggleCycleVariantSelection = (
             if (isFavoriteSoftRemoved(item) && !isTrashSignal) continue;
             const itemId = String(item?.id || item?.firestoreId || '').trim();
             const previousItem = itemId ? previousById.get(itemId) : null;
-            const incomingItem = (isTrashSignal && previousItem) || (item?.__musicNoteCompactActiveSync === true && previousItem)
+            const mergedIncomingItem = (isTrashSignal && previousItem) || (item?.__musicNoteCompactActiveSync === true && previousItem)
               ? {
                   ...previousItem,
                   ...item,
@@ -11568,6 +11578,11 @@ const toggleCycleVariantSelection = (
                   },
                 }
               : item;
+            // #1603: 이 신호는 기존 행을 통째로 대체한다. 낡은 행(낮은 revision)이 더 늦게 와도 (제목, revision) 쌍을 되돌리지 않고,
+            // revision 을 모르는 신호가 기존 행이 알던 revision 을 지우지 않게 한다. 미확정 미리보기는 revision 을 바꾸지 못한다.
+            const incomingItem = previousItem && !isTrashSignal
+              ? keepHigherMusicNoteTitleEvidence(previousItem, mergedIncomingItem, !isMusicNoteTitleEvidenceOperation(normalizedOperation))
+              : mergedIncomingItem;
             if (isTrashSignal) {
               if (previousItem && !isFavoriteSoftRemoved(previousItem)) rememberMusicNoteMediaPreview(uid, previousItem, remoteVersion);
               next.push({ ...incomingItem, hidden: true, favoriteHidden: true, __musicNoteTrashSync: true });
@@ -13042,7 +13057,10 @@ const toggleCycleVariantSelection = (
     };
   }, [user?.uid]);
 
-  const updateFavorite = async (id: string, updates: Partial<any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>, fenceAttempt?:MusicNoteFenceAttempt) => {
+  // titleRevisionBaseArg: 제목 편집을 시작한 시점의 서버 titleRevision(임시본이 기억). 제목 키가 바뀌는 저장은
+  // 이 값 + 1 을 같은 쓰기에 실어 보내고, Rules 가 저장된 revision 과 원자적으로 비교한다(W1, 추가 읽기 없음).
+  // 값이 없으면 문서에서 확인된 revision → 없으면 서버 문서 1회 읽기(알 수 없을 때만).
+  const updateFavorite = async (id: string, updates: Partial<any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>, fenceAttempt?:MusicNoteFenceAttempt, titleRevisionBaseArg?:number) => {
     const safeFavoriteDocumentId = String(id || '').trim();
     const source = sourceForTitleEdit && user?.uid && auth.currentUser?.uid===user.uid
       && String(sourceForTitleEdit.firestoreId || sourceForTitleEdit.id || '').trim()===safeFavoriteDocumentId
@@ -13187,11 +13205,25 @@ const toggleCycleVariantSelection = (
     };
 
     let canonicalWriteDefinitelyRejected=false;
+    let titleRevisionBase:number|undefined;
     try {
       let favoriteUpdatedAtMs = Date.now();
       sanitizedUpdates = sanitizeForFirestore({ ...sanitizedUpdates, updatedAtMs: favoriteUpdatedAtMs });
-      const syncItem = sanitizeForFirestore({ ...(currentFavorite || {}), ...sanitizedUpdates, id, firestoreId: id, ...(isTrashMove ? { __musicNoteTrashSync: true } : {}) });
       const favoriteRef = doc(db,'favorites',id);
+      // 제목 키가 바뀌는 일반 저장(가사 transaction/fence 경로는 아래에서 각자 처리): base revision + 1 을 같은 쓰기에 싣는다.
+      // 제거 성격 업데이트(휴지통 이동 등)에 제목 키가 섞여도 같은 문서의 같은 쓰기라 revision 을 함께 싣는다(Rules 거절 방지).
+      if (lyricExpectedFingerprint === undefined && hasMusicNoteTitleRevisionKeys(updates)) {
+        titleRevisionBase = titleRevisionBaseArg ?? readKnownMusicNoteTitleRevision(currentFavorite) ?? readKnownMusicNoteTitleRevision(source);
+        if (titleRevisionBase === undefined) {
+          // base 를 알 수 없는 출처(Catalog 요약 행 등)는 서버 문서를 1회 읽어 확정한다. 편집 임시본 경로는 항상 base 를 들고 온다.
+          const serverSnapshot = await getDocFromServer(favoriteRef);
+          const serverData = serverSnapshot.exists() ? serverSnapshot.data() : null;
+          if (!serverData || String(serverData.uid || serverData.ownerUid || '') !== user?.uid) throw new Error('music-note-title-target-unavailable');
+          titleRevisionBase = readServerMusicNoteTitleRevision(serverData);
+        }
+        sanitizedUpdates = sanitizeForFirestore({ ...sanitizedUpdates, [MUSIC_NOTE_TITLE_REVISION_FIELD]: titleRevisionBase + 1 });
+      }
+      const syncItem = sanitizeForFirestore({ ...(currentFavorite || {}), ...sanitizedUpdates, id, firestoreId: id, ...(isTrashMove ? { __musicNoteTrashSync: true } : {}) });
       // A new lyric version must not overwrite a version saved by another device.
       // Only this explicit lyric action uses an exact-document transaction.
       const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED
@@ -13215,7 +13247,9 @@ const toggleCycleVariantSelection = (
             throw new Error('music-note-lyric-target-unavailable');
           if(musicNoteLyricFingerprint(canonical)!==lyricExpectedFingerprint) throw new Error('music-note-lyric-concurrent-change');
           favoriteUpdatedAtMs=Math.max(Date.now(),Number(canonical.updatedAtMs||0)+1);
-          sanitizedUpdates=sanitizeForFirestore({...sanitizedUpdates,updatedAtMs:favoriteUpdatedAtMs,
+          // 가사와 함께 제목 키(한/영 제목)가 저장될 때도 transaction 이 읽은 정확한 revision + 1 을 같은 쓰기에 싣는다.
+          const lyricTitleRevision=hasMusicNoteTitleRevisionKeys(updates)?{[MUSIC_NOTE_TITLE_REVISION_FIELD]:readServerMusicNoteTitleRevision(canonical)+1}:{};
+          sanitizedUpdates=sanitizeForFirestore({...sanitizedUpdates,...lyricTitleRevision,updatedAtMs:favoriteUpdatedAtMs,
             lyrics:{...(canonical.lyrics||{}),...(updates.lyrics||{})},
             appliedKeywords:{...(canonical.appliedKeywords||{}),...(updates.appliedKeywords||{})}});
           const merged={...canonical,...sanitizedUpdates,id,firestoreId:id};
@@ -13245,6 +13279,8 @@ const toggleCycleVariantSelection = (
         // not an error in later cache/publication handling. Unknown transport
         // outcomes must remain fenced against replay.
         const code=String(error?.code||'').replace(/^firestore\//,'');
+        // 제목 revision 조건 쓰기가 Rules 에서 거절됨: 호출자가 서버 1회 읽기로 충돌/중복을 분류한다.
+        if(titleRevisionBase!==undefined&&code==='permission-denied')Object.assign(error,{musicNoteTitleRevisionDenied:true,musicNoteTitleRevisionBase:titleRevisionBase});
         canonicalWriteDefinitelyRejected=isMusicNoteFenceDefiniteRejection(error)||['permission-denied','unauthenticated','not-found','invalid-argument','failed-precondition','already-exists','aborted'].includes(code);
         throw error;
       }
@@ -13270,7 +13306,7 @@ const toggleCycleVariantSelection = (
         applyFavoriteUpdateToLocalState([id]);
       }
       if (user?.uid) {
-        if (!isMusicNoteTrashStateMutation) patchFavoriteCacheImmediately(user.uid, id, lyricExpectedFingerprint !== undefined ? sanitizedUpdates : updates);
+        if (!isMusicNoteTrashStateMutation) patchFavoriteCacheImmediately(user.uid, id, lyricExpectedFingerprint !== undefined ? sanitizedUpdates : (titleRevisionBase !== undefined ? { ...updates, [MUSIC_NOTE_TITLE_REVISION_FIELD]: titleRevisionBase + 1 } : updates));
         // Cross-device UI sync is now carried by the bounded RTDB mutation signal.
       }
       if ('isLocked' in updates) {
@@ -13282,8 +13318,12 @@ const toggleCycleVariantSelection = (
     } catch (error: any) {
       // A rejected lyric transaction must not trigger legacy recovery, deletion
       // or a write to a different favorite.
-      const markCanonicalRejection=(reported:any)=>canonicalWriteDefinitelyRejected&&!isRemovalLikeUpdate&&reported instanceof Error
-        ? Object.assign(reported,{musicNoteCanonicalWriteRejected:true}) : reported;
+      const markCanonicalRejection=(reported:any)=>{
+        if(titleRevisionBase!==undefined&&error?.musicNoteTitleRevisionDenied===true&&reported instanceof Error)
+          Object.assign(reported,{musicNoteTitleRevisionDenied:true,musicNoteTitleRevisionBase:titleRevisionBase});
+        return canonicalWriteDefinitelyRejected&&!isRemovalLikeUpdate&&reported instanceof Error
+          ? Object.assign(reported,{musicNoteCanonicalWriteRejected:true}) : reported;
+      };
       if (lyricExpectedFingerprint !== undefined) throw markCanonicalRejection(error);
       const code = String(error?.code || '');
       const message = String(error?.message || error || '');
@@ -13299,7 +13339,7 @@ const toggleCycleVariantSelection = (
         try {
           const serverMatches = await findServerMatchesForCurrentFavorite();
           if (serverMatches.length > 0) {
-            await runV1MutationBoundary({ domain: 'musicNote', operation: 'recovery-update', uid: user?.uid || currentFavorite?.uid || '', documentIds: serverMatches.map((favorite) => favorite.id), affectedCount: serverMatches.length }, Promise.all(serverMatches.map((favorite) => updateDoc(doc(db, 'favorites', favorite.id), sanitizedUpdates))));
+            await runV1MutationBoundary({ domain: 'musicNote', operation: 'recovery-update', uid: user?.uid || currentFavorite?.uid || '', documentIds: serverMatches.map((favorite) => favorite.id), affectedCount: serverMatches.length }, Promise.all(serverMatches.map((favorite) => updateDoc(doc(db, 'favorites', favorite.id), splitMusicNoteTitlePatch(sanitizedUpdates).rest))));
             const serverIds = serverMatches.map((favorite) => favorite.id);
             const localIdsToRemove = serverIds.includes(id) ? [] : [id];
             applyFavoriteUpdateToLocalState(serverIds, localIdsToRemove);

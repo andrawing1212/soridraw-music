@@ -129,7 +129,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     syncFavoriteSunoCardMedia: noop,
     patchMusicNoteDetailCache: noop,
     closeSelectedSong: noop,
-    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, applyRemoteMusicNoteTitlePreview: value => value },
+    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, applyRemoteMusicNoteTitlePreview: value => value, supersededLocalTitleKeys: () => [], clearMusicNoteTitleDraft: noop },
     updateFavorite: async (id, updates) => writes.push({ id, updates: structuredClone(updates) }),
   });
 
@@ -236,7 +236,7 @@ test('publication media selection waits for durable draft admission before any p
       explorePublicationDialog:{song,sourceId:'note',state,options,initialSunoIndex:0,selectedSunoIndex:1,titleDraft:null},
       explorePublicationBusyId:null, explorePublicationMutationInFlightRef:{current:inFlight},
       buildPublicationTitlePatch:()=>null, getFavoriteDocumentId:s=>s?.id,
-      favoritesStore:{getFavorites:()=>[song],applyRemoteMusicNoteTitlePreview:value=>value}, getFavoriteSunoLinks:s=>s.sunoLinks,
+      favoritesStore:{getFavorites:()=>[song],applyRemoteMusicNoteTitlePreview:value=>value,supersededLocalTitleKeys:()=>[],clearMusicNoteTitleDraft:()=>{}}, getFavoriteSunoLinks:s=>s.sunoLinks,
       getFavoriteSunoMainIndex:s=>s.mainSunoIndex, isConnectedFavoriteSunoLink:()=>true,
       buildFavoriteSunoMainSelectionUpdates:(_s,i)=>({mainSunoIndex:i}),
       queueFavoriteDetailPatch:()=>{calls.push('admission');return admission;},
@@ -455,8 +455,8 @@ test('private preflight occurs before AI spend and before durable sending receip
   assert.ok(flushStart >= 0 && flushEnd > flushStart, 'flush contract exists');
   const flush = page.slice(flushStart, flushEnd);
   const primaryPrivate = flush.indexOf('await requireCurrentPrivateLyric(uid,pending.songId):undefined;');
-  const primaryReceipt = flush.indexOf('attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates,expectedEpoch);');
-  const primaryWrite = flush.indexOf('const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});');
+  const primaryReceipt = flush.indexOf('attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,sendUpdates,expectedEpoch);');
+  const primaryWrite = flush.indexOf('const committed=await updateFavorite(pending.songId,sendUpdates,pending.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});');
   assert.ok(primaryPrivate >= 0 && primaryPrivate < primaryReceipt && primaryReceipt < primaryWrite,
     'no local sending receipt or canonical write before live privacy preflight');
   assert.match(flush, /canonicalWriteAttempted=true;\s*const committed=await updateFavorite\(pending\.songId/);
@@ -652,7 +652,7 @@ const createFenceTab = ({ ordinary = { writes: [], fail: null }, drafts, server,
     getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs,
     mergeMusicNoteDetailPatch: drafts.mergeMusicNoteDetailDraft,
     favoritesStore: {
-      getFavorites: () => [song], rememberMusicNoteTitleDraft: noop, clearMusicNoteTitleDraft: noop,
+      getFavorites: () => [song], rememberMusicNoteTitleDraft: noop, clearMusicNoteTitleDraft: noop, supersededLocalTitleKeys: () => [],
     },
     hasMusicNoteTitlePatch: (patch) => ['title', 'koreanTitle', 'englishTitle', 'displayGenre'].some(key => Object.hasOwn(patch, key)),
     // Same call App.updateFavorite makes on its fence ON branch; no Firestore fallback exists here.
@@ -1053,7 +1053,7 @@ test('reopen after a lost ordinary ACK of a split draft applies the observed eff
     normalizeFavoritePromptForDisplay: String, normalizeFavoriteLyricsForDisplay: String,
     setSelectedSong: (value) => selected.push(value), setIsFavoriteDetailOpening: noop, setFavoriteDetailSaveStatus: noop,
     rememberMusicNoteMediaPreview: noop, syncFavoriteSunoCardMedia: noop, patchMusicNoteDetailCache: noop, closeSelectedSong: noop,
-    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, applyRemoteMusicNoteTitlePreview: value => value },
+    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, applyRemoteMusicNoteTitlePreview: value => value, supersededLocalTitleKeys: () => [], clearMusicNoteTitleDraft: noop },
   });
   await exports.openFavoriteDetail(song);
   assert.deepEqual(toasts.filter((message) => message.includes('저장 결과를 확인하지 못했습니다')), [], toasts.join('|'));
@@ -1549,15 +1549,32 @@ test('a received title preview shows only changed keys and yields by revision li
   store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 400, title: 'Stale cache' }]);
   assert.equal(shown(store).title, 'New');
 
-  // Backstop on this device's monotonic clock for a sender that never wrote.
+  // No time limit: a sender that is still on the page (it writes when it leaves) must not be mistaken for a gone one.
   store = makeStore();
   store.favoritesStore.setFavorites([row]);
   store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'New' }, 1000, { title: 'Old' });
-  monotonic += 5 * 60_000 - 1;
+  monotonic += 60 * 60_000;
   store.favoritesStore.setFavorites([{ ...row }]);
   assert.equal(shown(store).title, 'New');
-  monotonic += 2;
-  store.favoritesStore.setFavorites([{ ...row }]);
+
+  // An unrelated field change (heart, folder, memo...) moves the canonical revision but not the title: the preview stays.
+  store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 5000, memo: 'x' }]);
+  assert.equal(shown(store).title, 'New');
+  // Without starting values (older sender) the revision lineage still protects against another device's change.
+  store = makeStore();
+  store.favoritesStore.setFavorites([row]);
+  store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'New' }, 1000);
+  store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 5000 }]);
+  assert.equal(shown(store).title, 'Old');
+
+  // Settled: a newer canonical row that shows the preview value ends the preview for good, so a later legitimate
+  // change back to the old value is not hidden.
+  store = makeStore();
+  store.favoritesStore.setFavorites([row]);
+  store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'New' }, 1000, { title: 'Old' });
+  store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 2000, title: 'New' }]);
+  assert.equal(shown(store).title, 'New');
+  store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 3000, title: 'Old' }]);
   assert.equal(shown(store).title, 'Old');
 
   // An older signal never replaces a newer preview, and another account/song is untouched.
@@ -1597,4 +1614,52 @@ test('consecutive received previews continue the earlier one even though the fir
   // A value nobody previewed or started from is another writer's change and takes over.
   favoritesStore.setFavorites([{ ...canonical, title: 'Somebody else' }]);
   assert.equal(favoritesStore.getFavorites()[0].title, 'Somebody else');
+});
+
+test('two devices that confirm the same title are ordered by RTDB version: the later confirmation is kept, display and storage never mix', () => {
+  const uid = 'account';
+  const makeStore = () => {
+    const storeModule = {};
+    runInNewContext(transpile(source('src/hooks/useFavoritesStore.ts')), {
+      exports: storeModule,
+      performance: { now: () => 1 },
+      require: (name) => name === 'react' ? {} : name.includes('musicNoteDetailCache')
+        ? { getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs || 0 }
+        : { isMusicNoteItemRemoved: () => false },
+    });
+    return storeModule.favoritesStore;
+  };
+  const row = { id: 'note', uid, updatedAtMs: 1000, title: 'Old', koreanTitle: 'Old' };
+  // The other device confirmed AFTER this device (higher RTDB version): its title wins, this device's keys are superseded.
+  let store = makeStore();
+  store.setFavorites([row]);
+  store.rememberMusicNoteTitleDraft(uid, 'note', 1500, { title: 'Mine' });
+  assert.deepEqual(Array.from(store.noteLocalMusicNoteTitleSignal(uid, 'note', 100)), []);
+  assert.equal(store.getFavorites()[0].title, 'Mine');
+  const superseded = store.rememberRemoteMusicNoteTitlePreview(uid, 'note', 200, { title: 'Theirs' }, 1000, { title: ['Old'] });
+  assert.deepEqual(Array.from(superseded), ['title']);
+  assert.equal(store.getFavorites()[0].title, 'Theirs');
+  assert.deepEqual(Array.from(store.supersededLocalTitleKeys(uid, 'note', { title: 'Mine', prompt: 'x' })), ['title']);
+  // It is remembered even after the other device's own write ends its preview (the row then shows its value).
+  store.setFavorites([{ ...row, updatedAtMs: 2000, title: 'Theirs' }]);
+  assert.deepEqual(Array.from(store.supersededLocalTitleKeys(uid, 'note', { title: 'Mine' })), ['title']);
+  // A new edit on this device is a new confirmation and starts over.
+  store.rememberMusicNoteTitleDraft(uid, 'note', 3000, { title: 'Again' });
+  assert.deepEqual(Array.from(store.supersededLocalTitleKeys(uid, 'note', { title: 'Again' })), []);
+  // The other device confirmed BEFORE this device: this device's own unsaved edit stays shown and is written.
+  store = makeStore();
+  store.setFavorites([row]);
+  store.rememberMusicNoteTitleDraft(uid, 'note', 1500, { title: 'Mine' });
+  store.rememberRemoteMusicNoteTitlePreview(uid, 'note', 50, { title: 'Theirs' }, 1000, { title: ['Old'] });
+  assert.equal(store.getFavorites()[0].title, 'Mine');
+  assert.deepEqual(Array.from(store.noteLocalMusicNoteTitleSignal(uid, 'note', 100)), []);
+  assert.equal(store.getFavorites()[0].title, 'Mine');
+  assert.deepEqual(Array.from(store.supersededLocalTitleKeys(uid, 'note', { title: 'Mine' })), []);
+  // The other device's preview arrived before this device's own signal version was known: it is resolved when it arrives.
+  store = makeStore();
+  store.setFavorites([row]);
+  store.rememberMusicNoteTitleDraft(uid, 'note', 1500, { title: 'Mine' });
+  store.rememberRemoteMusicNoteTitlePreview(uid, 'note', 300, { title: 'Theirs' }, 1000, { title: ['Old'] });
+  assert.equal(store.getFavorites()[0].title, 'Mine');
+  assert.deepEqual(Array.from(store.noteLocalMusicNoteTitleSignal(uid, 'note', 100)), ['title']);
 });

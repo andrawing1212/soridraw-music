@@ -2173,20 +2173,36 @@ export default function FavoritesPage({
           }}
         // Verify privacy before making a durable sending receipt. A public song,
         // unavailable Worker or lost ownership must leave the original draft retryable.
+        // Another device confirmed the same title LATER (higher RTDB version): that is the user's latest intent, so
+        // this older unsaved title is not written over it. The user was told with both values when it happened.
+        const supersededTitleKeys=favoritesStore.supersededLocalTitleKeys(uid,id,pending.updates);
+        const sendUpdates:Record<string,any>={...pending.updates};
+        // The title parts (title, Korean/English title, genre) and what derives from them are one unit: when one is
+        // superseded, none of them is written, so a stale part never lands next to the later device's title.
+        if(supersededTitleKeys.length)for(const titleKey of MUSIC_NOTE_TITLE_PATCH_KEYS)delete sendUpdates[titleKey];
+        if(supersededTitleKeys.length&&!Object.keys(sendUpdates).length){
+          const cleared=await clearMusicNoteDetailDraft(uid,id,stored);
+          if(cleared!=='cleared')throw new Error(cleared==='stale'?'music-note-draft-storage-conflict':'music-note-draft-storage-unavailable');
+          favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
+          favoritesStore.clearMusicNoteTitleDraft(uid,id,Date.now());
+          if(auth.currentUser?.uid===uid&&activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('saved');
+          return;
+        }
         const expectedEpoch=pending.lyricExpectedFingerprint!==undefined?await requireCurrentPrivateLyric(uid,pending.songId):undefined;
-        attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,pending.updates,expectedEpoch);
+        attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,sendUpdates,expectedEpoch);
         if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
         if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('saving');
-        let committedUpdates=pending.updates;
+        let committedUpdates=sendUpdates;
         if(pending.lyricExpectedFingerprint!==undefined){
           canonicalWriteAttempted=true;
-          const committed=await updateFavorite(pending.songId,pending.updates,pending.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});
+          const committed=await updateFavorite(pending.songId,sendUpdates,pending.lyricExpectedFingerprint,undefined,expectedEpoch===undefined?undefined:{operationId:attemptId,expectedEpoch});
           if(!committed)throw new Error('music-note-lyric-save-failed');
           committedUpdates=committed;
         }else{
           canonicalWriteAttempted=true;
-          await updateFavorite(pending.songId, pending.updates);
+          await updateFavorite(pending.songId, sendUpdates);
         }
+        if(supersededTitleKeys.length)favoritesStore.clearMusicNoteTitleDraft(uid,id,Date.now());
 
         canonicalCommitted = true;
         const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,id,attemptId);
@@ -2829,6 +2845,28 @@ export default function FavoritesPage({
     return FAVORITE_COLOR_OPTIONS.find(c => c.value === saved)?.color || '#6b7280';
   };
 
+  // Two devices confirmed a different title of the same song. The later confirmation (RTDB order) is kept; the
+  // earlier one is never lost silently: both values are shown to the user and this device follows the later one.
+  const announceSupersededTitle = (songId: string, keys: string[]) => {
+    const uid = String(auth.currentUser?.uid || '');
+    if (!uid || !keys.length) return;
+    const remote = favoritesStore.getRemoteMusicNoteTitlePatch(uid, songId);
+    const mine = favoritesStore.getLocalMusicNoteTitlePatch(uid, songId);
+    // Keys that carry the same value on both devices need no message.
+    const differing = keys.filter(titleKey => String(remote[titleKey] ?? '') !== String(mine[titleKey] ?? ''));
+    if (!differing.length) return;
+    const key = differing.includes('title') ? 'title' : differing[0];
+    showFavoriteToast(`다른 기기에서 이 곡 제목을 더 나중에 "${String(remote[key] ?? '')}"(으)로 확정했습니다. 이 기기에서 먼저 입력한 "${String(mine[key] ?? '')}"은(는) 저장하지 않고 나중 확정을 따릅니다. 필요하면 다시 입력해주세요.`, 7000);
+    if (activeFavoriteEditorSongIdRef.current === songId) {
+      // The open detail follows the later confirmation too, so list, detail and what gets saved agree.
+      if (keys.includes('title') && typeof remote.title === 'string') { setOriginalTitle(remote.title); setEditedTitle(remote.title); }
+      if (keys.includes('koreanTitle') && typeof remote.koreanTitle === 'string') { setOriginalKoreanTitle(cleanTitlePart(remote.koreanTitle)); setEditedKoreanTitle(cleanTitlePart(remote.koreanTitle)); }
+      if (keys.includes('englishTitle') && typeof remote.englishTitle === 'string') { setOriginalEnglishTitle(cleanTitlePart(remote.englishTitle)); setEditedEnglishTitle(cleanTitlePart(remote.englishTitle)); }
+    }
+    setSelectedSong((current: any) => current && getFavoriteDocumentId(current) === songId
+      ? { ...current, ...Object.fromEntries(keys.filter(titleKey => Object.hasOwn(remote, titleKey)).map(titleKey => [titleKey, remote[titleKey]])) }
+      : current);
+  };
   const showFavoriteToast = (message: string, displayMs = 2200) => {
     if (favoriteToastTimerRef.current) {
       clearTimeout(favoriteToastTimerRef.current);
@@ -2839,6 +2877,14 @@ export default function FavoritesPage({
       favoriteToastTimerRef.current = null;
     }, displayMs);
   };
+  useEffect(() => {
+    const onSuperseded = (event: Event) => {
+      const detail = (event as CustomEvent).detail || {};
+      announceSupersededTitle(String(detail.sourceId || ''), Array.isArray(detail.keys) ? detail.keys.map(String) : []);
+    };
+    window.addEventListener('soridraw:music-note-title-superseded', onSuperseded);
+    return () => window.removeEventListener('soridraw:music-note-title-superseded', onSuperseded);
+  }, []);
 
   useEffect(() => {
     const onFolderStorageRisk506 = (event: Event) => {
@@ -5008,7 +5054,14 @@ export default function FavoritesPage({
       // Recovered offline drafts publish through the canonical mutation after settlement.
       if (globalThis.navigator?.onLine !== false
         && hasMusicNoteTitlePatch(payload.updates) && auth.currentUser?.uid === uid) {
-        void publishMusicNoteDetailPreviewDelta(uid, payload.targetSongId, { ...payload.nextSong, __musicNoteTitlePreviewKeys: changedTitleKeys }).catch(error => {
+        const previewBase: Record<string, string> = {};
+        for (const titleKey of changedTitleKeys) previewBase[titleKey] = String((selectedSong as any)?.[titleKey] ?? '');
+        void publishMusicNoteDetailPreviewDelta(uid, payload.targetSongId, { ...payload.nextSong, __musicNoteTitlePreviewKeys: changedTitleKeys, __musicNoteTitlePreviewBase: previewBase }).then(signalVersion => {
+          // This preview's UID-wide RTDB version orders it against another device's confirmation of the same title.
+          if (auth.currentUser?.uid !== uid) return;
+          const supersededKeys = favoritesStore.noteLocalMusicNoteTitleSignal(uid, payload.targetSongId, signalVersion);
+          if (supersededKeys.length) announceSupersededTitle(payload.targetSongId, supersededKeys);
+        }).catch(error => {
           // The local draft remains authoritative for this edit and will still
           // reach Firestore through the existing page-exit batch.
           console.warn('Music Note title cross-device preview unavailable.', error);

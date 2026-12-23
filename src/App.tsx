@@ -11481,11 +11481,24 @@ const toggleCycleVariantSelection = (
         // The sender edited from this canonical revision. When this device holds exactly that revision its
         // values are the verified starting values; otherwise only the revision lineage is used.
         const previewBaseVersion = Math.max(0, Number(remoteItem?.updatedAtMs || 0));
-        const previewBaseValues: Record<string, string> | undefined = knownRow
-          && previewBaseVersion > 0 && Number(knownRow.updatedAtMs || 0) === previewBaseVersion
-          ? Object.fromEntries(Object.keys(previewTitlePatch).map(titleKey => [titleKey, typeof knownRow[titleKey] === 'string' ? knownRow[titleKey] : '']))
-          : undefined;
-        favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, remoteFavoriteId, remoteVersion, previewTitlePatch, previewBaseVersion, previewBaseValues);
+        // The values the sender edited from travel with the preview, so an unrelated change of the same song
+        // (heart, folder, memo...) never looks like another device's title change. Older senders send none; then
+        // only this device's own row at exactly that revision can vouch for the starting value.
+        const senderBase: Record<string, unknown> = remoteItem?.__musicNoteTitlePreviewBase && typeof remoteItem.__musicNoteTitlePreviewBase === 'object'
+          ? remoteItem.__musicNoteTitlePreviewBase : {};
+        const rowIsAtBase = Boolean(knownRow) && previewBaseVersion > 0 && Number(knownRow.updatedAtMs || 0) === previewBaseVersion;
+        const previewBaseValues: Record<string, string[]> = {};
+        for (const titleKey of Object.keys(previewTitlePatch)) {
+          const values = new Set<string>();
+          if (typeof senderBase[titleKey] === 'string') values.add(senderBase[titleKey] as string);
+          if (rowIsAtBase) values.add(typeof knownRow[titleKey] === 'string' ? knownRow[titleKey] : '');
+          if (values.size) previewBaseValues[titleKey] = [...values];
+        }
+        const supersededLocalKeys = favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, remoteFavoriteId, remoteVersion, previewTitlePatch, previewBaseVersion, previewBaseValues);
+        if (supersededLocalKeys.length) {
+          // Another device confirmed this title after this device did: tell the open Music Note page.
+          window.dispatchEvent(new CustomEvent('soridraw:music-note-title-superseded', { detail: { sourceId: remoteFavoriteId, keys: supersededLocalKeys } }));
+        }
       }
 
       if (remoteItem || removed || isRemovalOperation) {
@@ -11533,7 +11546,7 @@ const toggleCycleVariantSelection = (
             let item = rawItem;
             if (normalizedOperation === 'detail-preview' && item && typeof item === 'object') {
               // Only the keys the sender changed may overwrite this device's own title parts.
-              const { __musicNoteTitlePreviewKeys: previewKeys, ...itemWithoutMarker } = item as Record<string, any>;
+              const { __musicNoteTitlePreviewKeys: previewKeys, __musicNoteTitlePreviewBase: _previewBase, ...itemWithoutMarker } = item as Record<string, any>;
               const previousForPreview = previousById.get(String(item?.id || item?.firestoreId || '').trim());
               item = itemWithoutMarker;
               if (Array.isArray(previewKeys) && previousForPreview) {

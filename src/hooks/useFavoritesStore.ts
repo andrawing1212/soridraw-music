@@ -16,18 +16,19 @@ const getRecentGenerationSyncKey = (song: any): string => {
 };
 
 // A title preview that another device published before its canonical write. It is ordered by the document's own
-// revision lineage (the version the sender edited from), never by comparing two devices' clocks.
+// revision lineage and by values (the starting value the sender edited from), never by comparing two devices'
+// clocks and never by elapsed time: a sender that is still on the page (the write happens when it leaves) and a
+// sender that is gone look the same from here, so only server evidence may end a preview.
 type RemoteTitlePreview = {
+  signalVersion: number;
+  patch: Record<string, string>;
   baseVersion: number;
-  // Per previewed key, every value that still counts as "not changed by someone else": the starting value and
-  // the values of earlier previews of the same unsaved edit (they are merged into this device's rows too).
+  // Per previewed key, every value that still counts as "not changed by someone else": the starting value the
+  // sender edited from and the values of earlier previews of the same unsaved edit.
   accepted?: Record<string, string[]>;
-  receivedAt: number;
 };
-// Backstop only: a preview whose sender never wrote (crash, offline, closed) must not outlive the session
-// forever. Measured on this device's monotonic clock and evaluated lazily when rows are applied.
-export const REMOTE_TITLE_PREVIEW_MAX_AGE_MS = 5 * 60_000;
-const monotonicNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+const hasKeys = (value: object) => Object.keys(value).length > 0;
+const asText = (value: unknown) => (typeof value === 'string' ? value : '');
 
 // Pub/Sub store to keep the 400+ favorites out of App's main state
 class FavoritesStore {
@@ -35,8 +36,11 @@ class FavoritesStore {
   private statusMap = new Map<string, any>();
   private listeners = new Set<() => void>();
   private titleDraftUid = '';
-  // `remote` marks a title preview received from another device whose Firestore write has not landed yet.
-  private titleDrafts = new Map<string, { version: number; patch: Record<string, string>; remote?: RemoteTitlePreview }>();
+  // This device's own unsaved title edit. `signalVersion` is the RTDB version its preview got (UID-wide monotonic),
+  // which orders two devices' confirmations without comparing their clocks.
+  private titleDrafts = new Map<string, { version: number; patch: Record<string, string>; signalVersion?: number; supersededKeys?: string[] }>();
+  // Another device's unconfirmed title edit, kept apart from the local draft so display and storage never mix.
+  private remoteTitlePreviews = new Map<string, RemoteTitlePreview>();
   private titleDraftSources = new WeakMap<object, any>();
 
   // The existing IndexedDB draft owns durability. Keep the list presentation
@@ -45,84 +49,161 @@ class FavoritesStore {
     return song && (this.titleDraftSources.get(song) || song);
   }
 
+  private ensureTitleUid(uid: string) {
+    if (this.titleDraftUid !== uid) {
+      this.titleDraftUid = uid;
+      this.titleDrafts.clear();
+      this.remoteTitlePreviews.clear();
+    }
+  }
+
   rememberMusicNoteTitleDraft(uid: string, sourceId: string, version: number, updates: Record<string, unknown>) {
     if (!uid || !sourceId) return;
     const patch: Record<string, string> = {};
     for (const key of musicNoteTitleFields) {
       if (typeof updates[key] === 'string') patch[key] = updates[key];
     }
-    if (!Object.keys(patch).length) return;
-    if (this.titleDraftUid !== uid) {
-      this.titleDraftUid = uid;
-      this.titleDrafts.clear();
-    }
+    if (!hasKeys(patch)) return;
+    this.ensureTitleUid(uid);
     const previous = this.titleDrafts.get(sourceId);
     if (previous && previous.version >= version) return;
-    this.titleDrafts.set(sourceId, { version, patch });
-    this.setFavorites(this.favorites);
-  }
-
-  // Another device's unconfirmed title edit. Only the keys it really changed are shown. The preview yields as
-  // soon as the canonical row has moved on from the version the sender edited (whoever wrote it) or a previewed
-  // key shows a value that is neither the starting value nor the preview.
-  rememberRemoteMusicNoteTitlePreview(uid: string, sourceId: string, signalVersion: number, patch: Record<string, unknown>, baseVersion: number, baseValues?: Record<string, string>) {
-    if (!uid || !sourceId) return;
-    const clean: Record<string, string> = {};
-    for (const key of musicNoteTitleFields) {
-      if (typeof patch[key] === 'string') clean[key] = patch[key] as string;
-    }
-    if (!Object.keys(clean).length) return;
-    if (this.titleDraftUid !== uid) {
-      this.titleDraftUid = uid;
-      this.titleDrafts.clear();
-    }
-    const previous = this.titleDrafts.get(sourceId);
-    if (previous && previous.version >= signalVersion) return;
-    // A newer preview of the same unsaved edit continues the earlier one: earlier previewed keys stay previewed
-    // and earlier preview values stay acceptable starting values (they were merged into this device's rows).
-    const carried = previous?.remote;
-    const patchAll: Record<string, string> = { ...(carried ? previous!.patch : {}), ...clean };
-    let accepted: Record<string, string[]> | undefined;
-    for (const key of Object.keys(patchAll)) {
-      const values = new Set<string>([
-        ...(carried?.accepted?.[key] ?? []),
-        ...(carried && typeof previous!.patch[key] === 'string' ? [previous!.patch[key]] : []),
-        ...(baseValues && typeof baseValues[key] === 'string' ? [baseValues[key]] : []),
-      ]);
-      if (values.size) (accepted ||= {})[key] = [...values];
-    }
+    // The same unsaved edit recorded again (restore, persist ack) keeps its confirmation order. A different edit is a
+    // new confirmation: it gets its own signal version once that preview is published.
+    const sameEdit = previous && Object.keys(patch).length === Object.keys(previous.patch).length
+      && Object.entries(patch).every(([key, value]) => previous.patch[key] === value);
     this.titleDrafts.set(sourceId, {
-      version: signalVersion,
-      patch: patchAll,
-      remote: { baseVersion: carried ? carried.baseVersion : Math.max(0, Number(baseVersion) || 0), ...(accepted ? { accepted } : {}), receivedAt: monotonicNow() },
+      version,
+      patch,
+      ...(sameEdit && previous.signalVersion ? { signalVersion: previous.signalVersion } : {}),
+      ...(sameEdit && previous.supersededKeys ? { supersededKeys: previous.supersededKeys } : {}),
     });
     this.setFavorites(this.favorites);
   }
 
-  private remotePreviewYields(source: any, draft: { patch: Record<string, string>; remote: RemoteTitlePreview }) {
-    const remote = draft.remote;
-    if (monotonicNow() - remote.receivedAt > REMOTE_TITLE_PREVIEW_MAX_AGE_MS) return true;
-    // The canonical row is newer than the revision the sender edited from: it already contains (or replaced) it.
-    if (remote.baseVersion > 0 && getMusicNoteDetailSourceVersion(source) > remote.baseVersion) return true;
-    // A previewed key that now shows something else than the starting value or the preview was changed by a third writer.
-    if (remote.accepted) {
-      for (const [field, value] of Object.entries(draft.patch)) {
-        const known = remote.accepted[field];
-        if (!known) continue;
-        const shown = typeof source[field] === 'string' ? source[field] : '';
-        if (shown !== value && !known.includes(shown)) return true;
+  // The RTDB version this device's own preview of the current local edit received. Returns the title keys of
+  // the local edit that another device had already confirmed later (their preview arrived first).
+  noteLocalMusicNoteTitleSignal(uid: string, sourceId: string, signalVersion: number) {
+    if (this.titleDraftUid !== uid) return [] as string[];
+    const draft = this.titleDrafts.get(sourceId);
+    if (!draft || !hasKeys(draft.patch) || !(signalVersion > 0)) return [] as string[];
+    draft.signalVersion = Math.max(draft.signalVersion || 0, Math.floor(Number(signalVersion) || 0));
+    const before = new Set(draft.supersededKeys || []);
+    const keys = this.supersededLocalTitleKeys(uid, sourceId, draft.patch).filter(key => !before.has(key));
+    this.setFavorites(this.favorites);
+    return keys;
+  }
+
+  // Keys of this device's unsaved title edit that another device confirmed LATER (higher RTDB version) with a
+  // different value and that are still unsaved there. The later confirmation is the user's latest intent.
+  supersededLocalTitleKeys(uid: string, sourceId: string, updates: Record<string, unknown>) {
+    if (this.titleDraftUid !== uid) return [] as string[];
+    const draft = this.titleDrafts.get(sourceId);
+    if (!draft) return [] as string[];
+    const remote = this.remoteTitlePreviews.get(sourceId);
+    const keys = new Set(draft.supersededKeys || []);
+    if (draft.signalVersion && remote && remote.signalVersion > draft.signalVersion) {
+      for (const key of Object.keys(remote.patch)) {
+        // Same value too: the later device writes that key, a second write would only move the revision.
+        if (Object.hasOwn(draft.patch, key)) keys.add(key);
       }
     }
-    return false;
+    // Remembered for good: the later device's own write (which ends its preview) must not make this device's
+    // earlier title look current again. A new edit on this device creates a new draft entry and starts over.
+    if (keys.size) draft.supersededKeys = [...keys];
+    return [...keys].filter(key => Object.hasOwn(updates, key) && Object.hasOwn(draft.patch, key));
+  }
+
+  getLocalMusicNoteTitlePatch(uid: string, sourceId: string) {
+    return this.titleDraftUid === uid ? { ...(this.titleDrafts.get(sourceId)?.patch || {}) } : {};
+  }
+
+  getRemoteMusicNoteTitlePatch(uid: string, sourceId: string) {
+    return this.titleDraftUid === uid ? { ...(this.remoteTitlePreviews.get(sourceId)?.patch || {}) } : {};
+  }
+
+  // Another device's unconfirmed title edit. Only the keys it really changed are shown. A key stops being
+  // previewed when the canonical row proves it settled (newer revision showing the preview value) or while it
+  // shows a value that is neither the starting value nor the preview (someone else changed it).
+  // Returns the local keys this preview supersedes (the other device confirmed later than this device).
+  rememberRemoteMusicNoteTitlePreview(uid: string, sourceId: string, signalVersion: number, patch: Record<string, unknown>, baseVersion: number, baseValues?: Record<string, string | string[]>) {
+    if (!uid || !sourceId) return [] as string[];
+    const clean: Record<string, string> = {};
+    for (const key of musicNoteTitleFields) {
+      if (typeof patch[key] === 'string') clean[key] = patch[key] as string;
+    }
+    if (!hasKeys(clean)) return [] as string[];
+    this.ensureTitleUid(uid);
+    const previous = this.remoteTitlePreviews.get(sourceId);
+    if (previous && previous.signalVersion >= signalVersion) return [] as string[];
+    // A newer preview of the same unsaved edit continues the earlier one: earlier previewed keys stay previewed
+    // and earlier preview values stay acceptable starting values (they were merged into this device's rows).
+    const patchAll: Record<string, string> = { ...(previous ? previous.patch : {}), ...clean };
+    let accepted: Record<string, string[]> | undefined;
+    for (const key of Object.keys(patchAll)) {
+      const values = new Set<string>([
+        ...(previous?.accepted?.[key] ?? []),
+        ...(previous && typeof previous.patch[key] === 'string' ? [previous.patch[key]] : []),
+        ...(baseValues ? ([] as unknown[]).concat(baseValues[key] ?? []).filter((v): v is string => typeof v === 'string') : []),
+      ]);
+      if (values.size) (accepted ||= {})[key] = [...values];
+    }
+    this.remoteTitlePreviews.set(sourceId, {
+      signalVersion,
+      patch: patchAll,
+      baseVersion: previous ? previous.baseVersion : Math.max(0, Number(baseVersion) || 0),
+      ...(accepted ? { accepted } : {}),
+    });
+    const localDraft = this.titleDrafts.get(sourceId);
+    const before = new Set(localDraft?.supersededKeys || []);
+    const newlySuperseded = this.supersededLocalTitleKeys(uid, sourceId, localDraft?.patch || {}).filter(key => !before.has(key));
+    this.setFavorites(this.favorites);
+    return newlySuperseded;
+  }
+
+  // Keys of the remote preview that still apply to this canonical row. A key leaves the preview for good only
+  // when the row proves it settled; "someone else changed it" is re-evaluated on every row so a stale cached row
+  // can never end a preview by accident.
+  private activeRemoteTitlePatch(sourceId: string, source: any) {
+    const remote = this.remoteTitlePreviews.get(sourceId);
+    if (!remote || !hasKeys(remote.patch)) return null;
+    const sourceVersion = getMusicNoteDetailSourceVersion(source);
+    const active: Record<string, string> = {};
+    for (const [key, value] of Object.entries(remote.patch)) {
+      const shown = asText(source[key]);
+      const known = remote.accepted?.[key];
+      // The canonical row is newer than the revision the sender edited from and already shows the preview value.
+      if (remote.baseVersion > 0 && sourceVersion > remote.baseVersion && shown === value) { delete remote.patch[key]; continue; }
+      if (known) {
+        if (shown !== value && !known.includes(shown)) continue;
+      } else if (remote.baseVersion > 0 && sourceVersion > remote.baseVersion) {
+        continue;
+      }
+      active[key] = value;
+    }
+    return hasKeys(active) ? active : null;
+  }
+
+  // The remote preview keys that are shown for this row: this device's own unsaved edit of the same key wins
+  // unless the other device confirmed later.
+  private shownRemoteTitlePatch(sourceId: string, source: any) {
+    const active = this.activeRemoteTitlePatch(sourceId, source);
+    if (!active) return null;
+    const local = this.titleDrafts.get(sourceId);
+    const remoteVersion = this.remoteTitlePreviews.get(sourceId)?.signalVersion || 0;
+    const shown: Record<string, string> = {};
+    for (const [key, value] of Object.entries(active)) {
+      if (local && Object.hasOwn(local.patch, key) && !(local.signalVersion && remoteVersion > local.signalVersion)) continue;
+      shown[key] = value;
+    }
+    return hasKeys(shown) ? shown : null;
   }
 
   // The detail view hydrates from the canonical source. While another device's preview is still unconfirmed it
-  // must show the same title as the list (this device owns no draft for it, so nothing else would add it).
+  // must show the same title as the list.
   applyRemoteMusicNoteTitlePreview(song: any) {
     if (!song || !this.titleDraftUid || String(song.uid || song.ownerUid || '') !== this.titleDraftUid) return song;
-    const draft = this.titleDrafts.get(String(song.firestoreId || song.id || '').trim());
-    if (!draft?.remote || this.remotePreviewYields(song, draft as any)) return song;
-    return { ...song, ...draft.patch };
+    const shown = this.shownRemoteTitlePatch(String(song.firestoreId || song.id || '').trim(), song);
+    return shown ? { ...song, ...shown } : song;
   }
 
   clearMusicNoteTitleDraft(uid: string, sourceId: string, version: number) {
@@ -137,11 +218,14 @@ class FavoritesStore {
     const source = this.getMusicNoteTitleSource(song);
     if (!source || !this.titleDraftUid || String(source.uid || source.ownerUid || '') !== this.titleDraftUid
       || source.sharedReadOnly || source.isSharedMusicNote || source.sourceType === 'shared_music_note') return source;
-    const draft = this.titleDrafts.get(String(source.firestoreId || source.id || '').trim());
-    if (!draft) return source;
-    if (draft.remote ? this.remotePreviewYields(source, draft as any) : getMusicNoteDetailSourceVersion(source) > draft.version) return source;
-    if (Object.entries(draft.patch).every(([field, value]) => source[field] === value)) return source;
-    const visible = { ...source, ...draft.patch };
+    const sourceId = String(source.firestoreId || source.id || '').trim();
+    const draft = this.titleDrafts.get(sourceId);
+    // An own draft ends as soon as a canonical row newer than it arrives (existing rule, unchanged).
+    const localPatch: Record<string, string> = draft && getMusicNoteDetailSourceVersion(source) <= draft.version ? draft.patch : {};
+    const patch = { ...localPatch, ...(this.shownRemoteTitlePatch(sourceId, source) || {}) };
+    if (!hasKeys(patch)) return source;
+    if (Object.entries(patch).every(([field, value]) => source[field] === value)) return source;
+    const visible = { ...source, ...patch };
     this.titleDraftSources.set(visible, source);
     return visible;
   }

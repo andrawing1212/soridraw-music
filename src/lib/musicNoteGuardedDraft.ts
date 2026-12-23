@@ -216,6 +216,20 @@ const loadPair = async (store: IDBObjectStore, uid: string, sourceId: string): P
   return normalizePair(store, { legacy, guarded, settlement:withRejectionProof(settlement) });
 };
 export const MUSIC_NOTE_TITLE_KEYS: readonly string[] = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'];
+const titleValue = (value: unknown): string => (typeof value === 'string' ? value : '');
+// Title keys that an older receipt / held draft carried but the newer edit does not include.
+// The newer edit always wins; these keys are never merged back, only reported to the user.
+export function droppedMusicNoteTitleKeys(replacedUpdates: Record<string, any> | null | undefined, newUpdates: Record<string, any>): string[] {
+  return Object.keys(replacedUpdates || {}).filter(key => MUSIC_NOTE_TITLE_KEYS.includes(key) && !Object.hasOwn(newUpdates, key));
+}
+// A title-only draft is still compatible with the server when every key either already shows the draft
+// value or still shows an accepted start value (undefined and '' are the same start value).
+export function musicNoteTitleBaseCompatible(hydrated: Record<string, any> | null | undefined, draft: { updates: Record<string, any>; baseValues?: Record<string, any>; lyricExpectedFingerprint?: unknown }): boolean {
+  if (!draft.baseValues || draft.lyricExpectedFingerprint !== undefined) return false;
+  return Object.keys(draft.updates).every(key => MUSIC_NOTE_TITLE_KEYS.includes(key)
+    && (titleValue(hydrated?.[key]) === titleValue(draft.updates[key])
+      || ([] as any[]).concat(draft.baseValues?.[key] ?? []).map(titleValue).includes(titleValue(hydrated?.[key]))));
+}
 // A title-only, non-fenced receipt that never produced an ACK is an independent obligation:
 // a newer, separately persisted title edit may exist next to it. Its request can no longer be
 // changed or cancelled here; it is only ever retired (never replayed) once it is provably old.

@@ -138,7 +138,7 @@ import {
   listMusicNoteDetailDrafts,
   mergeMusicNoteDetailDraft,
   musicNoteDraftNeedsPublication,
-  isDetachableMusicNoteReceipt,
+  isDetachableMusicNoteReceipt, droppedMusicNoteTitleKeys, musicNoteTitleBaseCompatible,
   musicNoteSettlementEffectPresent,
   musicNoteSendingQuietElapsed,
   MUSIC_NOTE_SENDING_QUIET_MS,
@@ -1184,7 +1184,6 @@ const isFavoriteSoftRemoved = (song: any): boolean => Boolean(
 const isFavoriteInTrash = (song: any): boolean => Boolean(song?.hidden === true || song?.favoriteHidden === true || song?.deletedAt || song?.trashedAt);
 
 const MUSIC_NOTE_TITLE_PATCH_KEYS = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'];
-const titleText = (value: unknown): string => (typeof value === 'string' ? value : '');
 const getFavoriteDocumentId = (song: any): string => String(song?.firestoreId || song?.id || '').trim();
 
 
@@ -2430,11 +2429,8 @@ export default function FavoritesPage({
       // While the earlier request is unanswered the baseline is not yet authoritative: do not let it
       // erase the user's newest intent (e.g. typing the original title back).
       const updates = sentAway ? mergedUpdates : pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
-      {
-        const replaced = sentAway ? local.settlement?.snapshot.updates : heldTitleDraft?.updates;
-        const dropped = Object.keys(replaced || {}).filter(titleKey => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(titleKey) && !Object.hasOwn(updates, titleKey));
-        if (dropped.length) showFavoriteToast('이전에 확정했지만 서버에서 확인되지 않은 제목 항목(' + dropped.join(', ') + ')은 이번 수정에 포함되지 않아 자동으로 다시 보내지 않습니다. 필요하면 다시 입력해주세요.');
-      }
+      const replacedTitleUpdates = sentAway ? local.settlement?.snapshot.updates : heldTitleDraft?.updates;
+      const droppedTitleKeys = droppedMusicNoteTitleKeys(replacedTitleUpdates, updates);
       const baseValues: Record<string, any> = { ...((existing as any)?.baseValues || (existing?.storedDraft as any)?.baseValues || {}) };
       // Accepted starting values per key: what the user saw (possibly an earlier unconfirmed title) and
       // what the server baseline showed. A later server value outside this set is another device's change.
@@ -2443,7 +2439,9 @@ export default function FavoritesPage({
         if (!Object.hasOwn(updates, titleKey)) continue;
         const accepted = new Set<string>([].concat(baseValues[titleKey] ?? []));
         // A key the song never had starts as '' (undefined and '' are the same starting value).
-        for (const source of [currentSong, baselineData]) accepted.add(typeof source?.[titleKey] === 'string' ? source[titleKey] : '');
+        // The '' start value is accepted only when a real server baseline exists for this song.
+        if (typeof currentSong?.[titleKey] === 'string') accepted.add(currentSong[titleKey]);
+        if (baselineData) accepted.add(typeof baselineData[titleKey] === 'string' ? baselineData[titleKey] : '');
         baseValues[titleKey] = [...accepted];
       }
       const pending: MusicNoteDetailPendingPatch = {
@@ -2467,6 +2465,7 @@ export default function FavoritesPage({
         // No optimistic success or memory-only pending edit.
         requireMusicNoteDraftStored(result);
         if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
+        if (droppedTitleKeys.length) showFavoriteToast('직전에 보낸 제목 변경(' + droppedTitleKeys.join(', ') + ')은 서버에 반영됐는지 확인되지 않았고 이번 수정에는 포함되지 않았습니다. 자동으로 다시 보내지 않으니, 서버 값을 확인하고 필요하면 다시 입력해주세요.');
         favoriteDetailPendingPatchRef.current.set(uid,safeSongId,pending);
         if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus('pending');
         syncFavoriteSunoCardMedia(safeSongId, patch);
@@ -8241,9 +8240,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           // A title-only draft is compatible when, for every edited key, the server still shows the value the
           // user started from (or already shows the draft's own value, i.e. our earlier send landed): a version
           // bump alone (heart, folder, our own earlier request) is not another device's title change.
-          const titleBaseCompatible = Boolean(recovered.baseValues) && recovered.lyricExpectedFingerprint === undefined
-            && Object.keys(recovered.updates).every(updateKey => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(updateKey)
-              && (titleText(hydrated?.[updateKey]) === titleText(recovered.updates[updateKey]) || ([] as any[]).concat(recovered.baseValues?.[updateKey] ?? []).map(titleText).includes(titleText(hydrated?.[updateKey]))));
+          const titleBaseCompatible = musicNoteTitleBaseCompatible(hydrated, recovered);
           const compatible = recovered.baseVersion <= 0 || currentVersion <= 0 || currentVersion <= recovered.baseVersion || titleBaseCompatible;
           const recoveredMediaVersion = Math.max(
           Number(recovered.updates?.sunoShareUrlUpdatedAt || 0),

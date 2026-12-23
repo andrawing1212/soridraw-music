@@ -1430,3 +1430,30 @@ test('a newer title edit is stored next to an unanswered title receipt and is ne
   assert.equal(drafts.isDetachableMusicNoteReceipt({ ...receipt, snapshot: { ...receipt.snapshot, updates: { prompt: 'x' } } }), false);
   assert.equal(drafts.isDetachableMusicNoteReceipt({ ...receipt, snapshot: { ...receipt.snapshot, lyricExpectedFingerprint: 'fp' } }), false);
 });
+
+test('title draft compatibility treats an unset key and an empty key as the same start value, and only for a real base', () => {
+  const drafts = createDraftStorage();
+  const draft = { updates: { title: 'B', englishTitle: 'English B' }, baseValues: { title: ['A'], englishTitle: [''] } };
+  // Server unchanged (englishTitle never existed): compatible.
+  assert.equal(drafts.musicNoteTitleBaseCompatible({ title: 'A' }, draft), true);
+  assert.equal(drafts.musicNoteTitleBaseCompatible({ title: 'A', englishTitle: '' }, draft), true);
+  // Server already shows the draft values: compatible.
+  assert.equal(drafts.musicNoteTitleBaseCompatible({ title: 'B', englishTitle: 'English B' }, draft), true);
+  // Another device changed a title key to something that is neither start nor draft value: incompatible.
+  assert.equal(drafts.musicNoteTitleBaseCompatible({ title: 'Other', englishTitle: '' }, draft), false);
+  assert.equal(drafts.musicNoteTitleBaseCompatible({ title: 'A', englishTitle: 'Other device' }, draft), false);
+  // No recorded base, or a lyric-fenced draft, never counts as title-compatible.
+  assert.equal(drafts.musicNoteTitleBaseCompatible({ title: 'A' }, { updates: draft.updates }), false);
+  assert.equal(drafts.musicNoteTitleBaseCompatible({ title: 'A' }, { ...draft, lyricExpectedFingerprint: 'fp' }), false);
+  // A non-title key is outside this rule.
+  assert.equal(drafts.musicNoteTitleBaseCompatible({ title: 'A' }, { ...draft, updates: { ...draft.updates, prompt: 'x' } }), false);
+});
+
+test('title keys of a discarded receipt or held draft that the new edit lacks are reported, never merged back', () => {
+  const drafts = createDraftStorage();
+  const old = { title: 'old', englishTitle: 'Old English', koreanTitle: 'old', prompt: 'p' };
+  assert.deepEqual(Array.from(drafts.droppedMusicNoteTitleKeys(old, { title: 'new', koreanTitle: 'new' })), ['englishTitle']);
+  // Keys the new edit touched take the new value and are not reported; non-title keys are ignored.
+  assert.deepEqual(Array.from(drafts.droppedMusicNoteTitleKeys(old, { title: 'new', koreanTitle: 'new', englishTitle: '' })), []);
+  assert.deepEqual(Array.from(drafts.droppedMusicNoteTitleKeys(undefined, { title: 'new' })), []);
+});

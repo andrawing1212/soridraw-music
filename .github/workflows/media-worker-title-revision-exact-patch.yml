@@ -1,0 +1,172 @@
+name: Media Worker titleRevision exact patch (#1603)
+
+# 운영 soridraw-media Worker의 MUSIC_NOTE_CATALOG_FIELDS 허용목록에 titleRevision 1필드만 추가하는 "정확 패치".
+# - main의 cloudflare/media-worker 소스는 운영 번들보다 오래됐으므로 main 빌드를 배포하지 않는다(회귀 방지).
+# - 선례 app380 방식: 활성 번들 바이트 + 정확 패치, --no-bundle 업로드, SHA-256 바이트 비교, health 실패 시 자동 restore OLD.
+# - dry-run: Cloudflare/공개 GET과 로컬 wrangler dry-run만. 업로드·활성화 없음. OLD 버전/모듈 SHA/패치 SHA를 기록하고 읽기 전용 점검 A·B·C를 기준선으로 실행.
+# - apply: dry-run 출력값 3개를 입력으로 고정하고 확인 문구가 정확할 때만 실행.
+# 실행 절차·롤백: DOCS/MEDIA_WORKER_TITLE_REVISION_EXACT_PATCH.md
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run(업로드 없음) 또는 apply(운영 반영)'
+        type: choice
+        options: [dry-run, apply]
+        default: dry-run
+      old_version_id:
+        description: 'OLD = 현재 활성 Worker 버전 ID (apply 필수, dry-run 선택: 입력 시 일치 검증)'
+        required: false
+        type: string
+      old_module_sha256:
+        description: 'OLD 활성 모듈 SHA-256 (apply 필수, dry-run 출력값)'
+        required: false
+        type: string
+      expected_patched_sha256:
+        description: '패치 후 모듈 SHA-256 (apply 필수, dry-run 출력값)'
+        required: false
+        type: string
+      confirm:
+        description: 'apply 확인 문구: APPLY-TITLEREVISION-<old_version_id 전체>'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soridraw-media-shared-r2-mutation
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MODE: ${{ inputs.mode }}
+      OLD_VERSION_ID: ${{ inputs.old_version_id }}
+      OLD_MODULE_SHA256: ${{ inputs.old_module_sha256 }}
+      EXPECTED_PATCHED_SHA256: ${{ inputs.expected_patched_sha256 }}
+      CONFIRM: ${{ inputs.confirm }}
+      CLOUDFLARE_ACCOUNT_ID: e1a30fc9ef497fda1d34f4ab3dc1da45
+    steps:
+      - name: Validate inputs (no secrets used)
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$MODE" == dry-run || "$MODE" == apply ]]
+          [[ -z "$OLD_VERSION_ID" || "$OLD_VERSION_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+          [[ -z "$OLD_MODULE_SHA256" || "$OLD_MODULE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ -z "$EXPECTED_PATCHED_SHA256" || "$EXPECTED_PATCHED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$MODE" == apply ]]; then
+            [[ -n "$OLD_VERSION_ID" && -n "$OLD_MODULE_SHA256" && -n "$EXPECTED_PATCHED_SHA256" ]]
+            [[ "$CONFIRM" == "APPLY-TITLEREVISION-$OLD_VERSION_ID" ]] || { echo 'APPLY_CONFIRM_MISMATCH'; exit 1; }
+          fi
+          echo "INPUTS_VALID mode=$MODE"
+
+      # 기존 보호 도구(app518 경계 검사 포함)는 app380 선례와 같은 고정 커밋에서만 가져온다.
+      - name: Checkout pinned release tooling (app380 precedent commit)
+        uses: actions/checkout@v4
+        with:
+          ref: 971b666f078a310b79971da518b18a4fde4d26af
+          path: tooling
+      # 패치·점검 스크립트는 이 워크플로가 실행되는 main 커밋에서 가져온다.
+      - name: Checkout this workflow commit (patch script)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: ctl
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Pin tooling blobs and install wrangler
+        shell: bash
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          test "$(git hash-object cloudflare/media-worker/src/index.js)" = 8b2c4362c090d84efca35859fc499bed7d305b08
+          test "$(git hash-object .deploy/release-media-worker-runtime.mjs)" = a4ca103b0216a452935daab9d5222b51764db9d8
+          test "$(git hash-object cloudflare/media-worker/src/catalogSharedWriterRolloutGate518.js)" = be1a5f2cfa94a0c62130ff7ed5fe4f1f6f043889
+          test "$(git hash-object cloudflare/media-worker/wrangler.jsonc)" = 909ea53bc3cccf5ad00355117ab955991b3ba57f
+          test "$(git hash-object cloudflare/media-worker/package.json)" = 81f2a797c30dfd1d7e700e542bbd29c88987198f
+          (cd cloudflare/media-worker && npm install --no-audit --no-fund)
+
+      - name: Local contract test of the patch script (no network)
+        shell: bash
+        working-directory: ctl
+        run: node .deploy/test-media-worker-title-revision-exact-patch.mjs
+
+      - name: Pin active OLD, patch exactly one field, build with --no-bundle (no upload)
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/ctl/.deploy/media-worker-title-revision-exact-patch.mjs"
+          node "$PATCH" prepare "$PWD" "$RUNNER_TEMP/state"
+          node --check cloudflare/media-worker/src/index.js
+          # 활성 번들을 재번들하지 않는다(선례와 동일). 치환이 정확히 1회씩 적용됐는지 확인한다.
+          sed -i "s/'--dry-run', '--outdir'/'--no-bundle', '--dry-run', '--outdir'/; s/'versions', 'upload', '--config'/'versions', 'upload', '--no-bundle', '--config'/" .deploy/release-media-worker-runtime.mjs
+          test "$(grep -c "'--no-bundle', '--dry-run', '--outdir'" .deploy/release-media-worker-runtime.mjs)" = 1
+          test "$(grep -c "'versions', 'upload', '--no-bundle', '--config'" .deploy/release-media-worker-runtime.mjs)" = 1
+          node .deploy/release-media-worker-runtime.mjs production dry-run
+          node "$PATCH" verify-build "$PWD" "$RUNNER_TEMP/state"
+
+      - name: Dry-run end (baseline read-only checks A/B/C on OLD, no upload)
+        if: inputs.mode == 'dry-run'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/ctl/.deploy/media-worker-title-revision-exact-patch.mjs"
+          OLD_ACTIVE="$(node "$PATCH" active)"
+          node "$PATCH" postcheck "$RUNNER_TEMP/state" "$OLD_ACTIVE" old BASELINE
+          echo 'DRY_RUN=PASS NO_UPLOAD NO_ACTIVATE (위 OLD/SHA-256 값을 apply 입력으로 고정하세요)'
+
+      - name: Upload inactive version, verify exact bytes, activate, post checks (auto-restore OLD on failure)
+        if: inputs.mode == 'apply'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/ctl/.deploy/media-worker-title-revision-exact-patch.mjs"
+          OLD="$OLD_VERSION_ID"
+          UPLOAD_STARTED=''
+          rollback_if_needed() {
+            rc=$?
+            trap - EXIT
+            set +e
+            if [ "$rc" -ne 0 ] && [ -n "$UPLOAD_STARTED" ]; then
+              cur="$(node "$PATCH" active 2>/dev/null)"
+              if [ "$cur" != "$OLD" ]; then
+                echo "AUTO_RESTORE_OLD start (active=${cur:-unknown} -> $OLD)"
+                RELEASE_MEDIA_WORKER_VERSION="$OLD" node .deploy/release-media-worker-runtime.mjs production restore
+                node "$PATCH" postcheck "$RUNNER_TEMP/state" "$OLD" old ROLLBACK \
+                  && echo 'AUTO_RESTORE_OLD=PASS' || echo 'AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED'
+              fi
+            fi
+            exit "$rc"
+          }
+          trap rollback_if_needed EXIT
+
+          UPLOAD_STARTED=1
+          node .deploy/release-media-worker-runtime.mjs production upload | tee "$RUNNER_TEMP/upload.log"
+          NEW="$(sed -n 's/^PRODUCTION_MEDIA_WORKER_UPLOADED_VERSION=//p' "$RUNNER_TEMP/upload.log" | tail -1)"
+          [[ "$NEW" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+          test "$NEW" != "$OLD"
+          # 업로드된 비활성 버전의 모듈 바이트가 승인된 패치와 일치할 때만 활성화한다.
+          node "$PATCH" verify-version "$RUNNER_TEMP/state" "$NEW"
+          RELEASE_MEDIA_WORKER_VERSION="$NEW" node .deploy/release-media-worker-runtime.mjs production activate
+          curl -fsS --max-time 20 https://soridraw-media.andrawing1212.workers.dev/health \
+            | jq -e '.ok==true and .catalogWriterFence518.sourceInstalled==true and .catalogWriterFence518.canonicalEnabled==false' >/dev/null
+          # 읽기 전용 점검 A·B·C (PR #2208 표). 하나라도 실패하면 EXIT trap이 OLD로 복원한다.
+          node "$PATCH" postcheck "$RUNNER_TEMP/state" "$NEW" new POST
+          echo "PRODUCTION_TITLE_REVISION_EXACT_PATCH=PASS OLD=$OLD NEW=$NEW"

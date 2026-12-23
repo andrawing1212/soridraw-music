@@ -49,6 +49,23 @@ test('거절 분류: 반영됨(ACK 유실) / 충돌(다른 저장이 먼저 승�
   assert.equal(lib.classifyMusicNoteTitleDenial({ title: 'Z', koreanTitle: 'Z', titleRevision: 1 }, sent, 0), 'conflict');
 });
 
+test('부풀려진 base(서버 revision < base): inflated 로 분류하고, 증명된 같은 값만 서버 값으로 낮춘다', () => {
+  const sent = { title: 'X', koreanTitle: 'X' };
+  // 삭제 후 같은 ID 재생성: 서버 revision 0(필드 없음), 이 기기 base 5
+  assert.equal(lib.classifyMusicNoteTitleDenial({ title: 'A', koreanTitle: 'A' }, sent, 5), 'inflated');
+  // 값이 같아도 서버 revision 이 base 보다 낮으면 inflated(applied 로 오인해 base 를 이어가지 않는다)
+  assert.equal(lib.classifyMusicNoteTitleDenial({ title: 'X', koreanTitle: 'X', titleRevision: 1 }, sent, 5), 'inflated');
+  // 경계: 서버 == base 는 여전히 unchanged, 서버 > base 는 conflict/applied
+  assert.equal(lib.classifyMusicNoteTitleDenial({ title: 'A', titleRevision: 5 }, sent, 5), 'unchanged');
+  assert.equal(lib.classifyMusicNoteTitleDenial({ title: 'Z', koreanTitle: 'Z', titleRevision: 6 }, sent, 5), 'conflict');
+  // 상한: 증명된 부풀린 값(5)과 같을 때만 서버 값(0)으로, 그 뒤 새로 받은 다른 승인 revision 은 그대로
+  const proof = { inflated: 5, server: 0 };
+  assert.equal(lib.capProvenInflatedMusicNoteTitleRevision(5, proof), 0);
+  assert.equal(lib.capProvenInflatedMusicNoteTitleRevision(2, proof), 2);
+  assert.equal(lib.capProvenInflatedMusicNoteTitleRevision(undefined, proof), undefined);
+  assert.equal(lib.capProvenInflatedMusicNoteTitleRevision(5, undefined), 5);
+});
+
 test('거절 사유 판별은 permission-denied 와 호출부 표식만 후보로 본다', () => {
   assert.equal(lib.isMusicNoteTitleRevisionDenial({ code: 'permission-denied' }), true);
   assert.equal(lib.isMusicNoteTitleRevisionDenial({ code: 'firestore/permission-denied' }), true);
@@ -136,6 +153,8 @@ test('증거 전달 구조: 요약 키에 titleRevision, 미리보기 신호에�
   assert.match(app, /keepHigherMusicNoteTitleEvidence\(previousItem, mergedIncomingItem, !isMusicNoteTitleEvidenceOperation\(normalizedOperation\)\)/);
   const page = read('src/pages/FavoritesPage.tsx');
   assert.match(page, /resolveHydratedMusicNoteTitleRevision\(detail, song\)/);
+  assert.match(page, /titleRevisionProvenInflatedRef\.current\.set\(draftConflictKey\(uid, id\), \{ inflated: baseRevision/);
+  assert.match(page, /capProvenInflatedMusicNoteTitleRevision\(readKnownMusicNoteTitleRevision\(currentSong\), inflationProof\)/);
   // 상세를 연 뒤 RTDB 로 더 높은 revision 을 받았으면 화면의 곡 값을 base 로 쓴다(낡은 상세 기준에 묶이지 않는다)
   assert.match(page, /visibleTitleRevision !== undefined && visibleTitleRevision > baselineTitleRevision \? visibleTitleRevision : baselineTitleRevision/);
 });

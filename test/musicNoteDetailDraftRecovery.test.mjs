@@ -25,6 +25,7 @@ const titleRevisionDeps = (() => {
     adoptServerTitleStateIntoBaseline: () => {},
     titleCasConflictRef: { current: new Map() },
     titleCasRetriggerRef: { current: new Set() },
+    titleRevisionProvenInflatedRef: { current: new Map() },
   };
 })();
 

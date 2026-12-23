@@ -95,7 +95,7 @@ import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
 import { favoritesStore, hasMusicNoteTitlePatch } from '../hooks/useFavoritesStore';
-import { classifyMusicNoteTitleDenial, hasMusicNoteTitleRevisionKeys, isMusicNoteTitleRevisionDenial, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, resolveHydratedMusicNoteTitleRevision, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
+import { classifyMusicNoteTitleDenial, hasMusicNoteTitleRevisionKeys, isMusicNoteTitleRevisionDenial, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, capProvenInflatedMusicNoteTitleRevision, resolveHydratedMusicNoteTitleRevision, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
 import {
   getExploreMusicNotePublicationState,
   getExploreMusicNotePublicationStates,
@@ -2127,6 +2127,8 @@ export default function FavoritesPage({
   // 비제목 부분은 따로 보낸다. 무조건 rebase/재시도는 하지 않고, 사용자의 명시적 재확정만 새 base 로 저장한다.
   const titleCasConflictRef = useRef(new Map<string, number>());
   const titleCasRetriggerRef = useRef(new Set<string>());
+  // 서버 직접 읽기로 "아는 revision 이 서버 실제값보다 높음"이 증명된 곡 -> {부풀려진 값, 서버 값}. 편집 시작 base 의 상한으로만 쓴다.
+  const titleRevisionProvenInflatedRef = useRef(new Map<string, { inflated: number; server: number }>());
   const readOwnedServerSongForTitle = async (uid: string, id: string): Promise<Record<string, any> | null> => {
     const snap = await getDocFromServer(doc(db, 'favorites', id));
     if (snap.metadata.fromCache || auth.currentUser?.uid !== uid) return null;
@@ -2148,7 +2150,12 @@ export default function FavoritesPage({
     if (verdict === 'applied') return readServerMusicNoteTitleRevision(server);
     titleCasConflictRef.current.set(draftConflictKey(uid, id), draft.updatedAtMs);
     adoptServerTitleStateIntoBaseline(uid, id, server);
-    if (auth.currentUser?.uid === uid) showFavoriteToast('다른 기기에서 먼저 저장된 제목이 있어 이 기기의 제목은 임시 보관했습니다. 서버 제목을 확인하고 필요하면 다시 확정해 주세요.', 5200);
+    if (verdict === 'inflated') {
+      // 서버 직접 읽기가 "이 기기의 revision(base)이 서버 실제값보다 높다"를 증명했다(삭제 후 재생성·서버 데이터 복원 등).
+      // 같은 부풀려진 값으로 다시 base 를 잡지 않도록 서버 값을 상한으로 기억하고, 임시본은 보존해 명시적 재확정으로 푼다.
+      titleRevisionProvenInflatedRef.current.set(draftConflictKey(uid, id), { inflated: baseRevision, server: readServerMusicNoteTitleRevision(server) });
+      if (auth.currentUser?.uid === uid) showFavoriteToast('이 곡이 서버에서 다시 만들어졌거나 복원되어 제목 버전이 맞지 않습니다. 이 기기의 제목은 임시 보관했으니 서버 제목을 확인하고 필요하면 다시 확정해 주세요.', 5200);
+    } else if (auth.currentUser?.uid === uid) showFavoriteToast('다른 기기에서 먼저 저장된 제목이 있어 이 기기의 제목은 임시 보관했습니다. 서버 제목을 확인하고 필요하면 다시 확정해 주세요.', 5200);
     throw Object.assign(new Error('music-note-title-revision-conflict'), { musicNoteCanonicalWriteRejected: true });
   };
 
@@ -2552,8 +2559,9 @@ export default function FavoritesPage({
       // 상세를 연 뒤 다른 기기가 저장한 제목을 RTDB·Catalog 로 받았다면 화면의 곡(currentSong)이 상세를 열 때의 서버 기준
       // (baselineData)보다 높은 승인 revision 을 알고 있다. 사용자는 그 최신 제목을 보고 편집하므로 더 높은 쪽을 base 로 쓴다.
       // (revision 은 승인된 쓰기 뒤의 신호·Catalog·서버 본문에서만 오르므로 base 가 서버 값을 넘을 수 없다.)
-      const baselineTitleRevision = readKnownMusicNoteTitleRevision(baselineData);
-      const visibleTitleRevision = readKnownMusicNoteTitleRevision(currentSong);
+      const inflationProof = titleRevisionProvenInflatedRef.current.get(draftConflictKey(uid, safeSongId));
+      const baselineTitleRevision = capProvenInflatedMusicNoteTitleRevision(readKnownMusicNoteTitleRevision(baselineData), inflationProof);
+      const visibleTitleRevision = capProvenInflatedMusicNoteTitleRevision(readKnownMusicNoteTitleRevision(currentSong), inflationProof);
       const baseTitleRevision = existing?.songId === safeSongId && existing.baseTitleRevision !== undefined
         ? existing.baseTitleRevision
         : baselineTitleRevision === undefined ? visibleTitleRevision

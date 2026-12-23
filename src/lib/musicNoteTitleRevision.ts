@@ -97,20 +97,31 @@ export const keepHigherMusicNoteTitleEvidence = <T extends Record<string, any>>(
   return sameTitle || inheritWhenTitleDiffers ? { ...incoming, [MUSIC_NOTE_TITLE_REVISION_FIELD]: priorRevision } : incoming;
 };
 
+// 서버 직접 읽기로 "이 기기가 아는 revision 이 서버 실제값보다 높다"고 증명된 곡의 상한. 같은 부풀려진 값(inflated)만 서버 값으로
+// 낮춰 쓰고, 그와 다른 값(그 뒤 새로 받은 승인 revision)은 그대로 둔다.
+export const capProvenInflatedMusicNoteTitleRevision = (
+  known: number | undefined,
+  proof: { inflated: number; server: number } | undefined,
+): number | undefined => (known !== undefined && proof && known === proof.inflated ? proof.server : known);
+
 // 상세 문서(detail)와 목록 행(song)을 합칠 때 쓸 titleRevision.
-// 실제 문서 본문은 필드가 없으면 0. 행이 더 높은 revision 을 알고 있다면 상세 본문이 낡은 것이므로 값을 비워
+// 실제 문서 본문은 필드가 없으면 0. 행이 더 높은 revision 을 알고 있다면 상세 본문이 낡은 것이므로 이 합성 결과에서는 값을 비워
 // (undefined) 전송 직전 서버 1회 확인 경로가 base 를 정하게 한다. 상세가 같거나 더 새로우면 상세 값을 쓴다.
+// (참고: 편집 시작 시 base 는 이 값과 별개로 "화면의 곡이 RTDB·Catalog 로 받은 승인 revision" 을 서버 확인 없이 쓸 수 있다 —
+//  revision 은 승인된 쓰기 뒤에만 오르므로 정상 상태에서 서버 값을 넘지 못하고, 넘는 비정상 상태는 거절 분류('inflated')가 복구한다.)
 export const resolveHydratedMusicNoteTitleRevision = (detail: unknown, song: unknown): number | undefined => {
   const fromDetail = readKnownMusicNoteTitleRevision(detail) ?? 0;
   const fromSong = readKnownMusicNoteTitleRevision(song);
   return fromSong !== undefined && fromSong > fromDetail ? undefined : fromDetail;
 };
 
-export type MusicNoteTitleDenialVerdict = 'applied' | 'conflict' | 'unchanged';
+export type MusicNoteTitleDenialVerdict = 'applied' | 'conflict' | 'inflated' | 'unchanged';
 
-// 거절 뒤 서버에서 1회 읽은 문서로 결과를 분류한다(충돌·복구 경로에서만 쓰이는 읽기).
+// 거절 뒤 서버에서 직접 1회 읽은 문서로 결과를 분류한다(충돌·복구 경로에서만 쓰이는 읽기).
 //  applied   : 서버에 이미 우리 제목 값이 있다(ACK 유실·중복) → 임시본 확정(ack), 재전송 없음
 //  conflict  : 다른 저장이 먼저 승인됐다(revision 이 base 를 넘고 값이 다르다) → 임시본 보존·명시적 재확정
+//  inflated  : 서버 revision 이 base 보다 낮다 = 이 기기가 아는 revision 이 서버 실제값보다 높다(삭제 후 같은 ID 재생성·서버
+//              데이터 복원 등). 서버 직접 읽기가 증거이므로 서버 값을 새 기준으로 채택하고 임시본은 보존, 명시적 재확정으로 푼다
 //  unchanged : revision 이 base 그대로 → 거절 원인은 revision 이 아니다(인증·권한·네트워크) → 기존 오류 경로
 export const classifyMusicNoteTitleDenial = (
   server: Record<string, any> | null | undefined,
@@ -119,6 +130,7 @@ export const classifyMusicNoteTitleDenial = (
 ): MusicNoteTitleDenialVerdict => {
   if (!server) return 'unchanged';
   const serverRevision = readServerMusicNoteTitleRevision(server);
+  if (serverRevision < baseRevision) return 'inflated';
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
   const sentTitleKeys = Object.keys(sent).filter((key) => MUSIC_NOTE_TITLE_REVISION_KEYS.includes(key));
   if (sentTitleKeys.length && sentTitleKeys.every((key) => text(server[key]) === text(sent[key]))) {

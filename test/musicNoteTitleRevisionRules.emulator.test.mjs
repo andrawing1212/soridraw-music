@@ -6,13 +6,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField } from 'firebase/firestore';
-import { buildTitleRevisionCandidateRules } from '../qa/music-note-title-revision/titleRevisionRules.mjs';
+import { buildTitleRevisionCandidateRules, CURRENT_FAVORITES_BLOCK, CANDIDATE_FAVORITES_BLOCK } from '../qa/music-note-title-revision/titleRevisionRules.mjs';
 
 const hostPort = String(process.env.FIRESTORE_EMULATOR_HOST || '');
 assert.match(hostPort, /^127\.0\.0\.1:\d+$/, 'run only against a loopback demo Firestore emulator');
 const [HOST, PORT] = hostPort.split(':');
-const currentRules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+// firestore.rules 에는 후보(titleRevision 강제)가 통합돼 있다. 기준선(통합 전 Rules)은 통합본의 favorites 블록 하나만
+// 기존 블록으로 되돌려 복원하고, 통합본이 후보 빌더 결과와 바이트 동일한지 먼저 확인한다.
+const integratedRules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const integratedAt = integratedRules.indexOf(CANDIDATE_FAVORITES_BLOCK);
+assert.ok(integratedAt >= 0 && integratedRules.indexOf(CANDIDATE_FAVORITES_BLOCK, integratedAt + 1) < 0, 'firestore.rules 에 후보 favorites 블록이 정확히 1개 통합돼 있어야 한다');
+const currentRules = integratedRules.replace(CANDIDATE_FAVORITES_BLOCK, CURRENT_FAVORITES_BLOCK);
 const candidateRules = buildTitleRevisionCandidateRules(currentRules);
+assert.equal(candidateRules, integratedRules, '통합된 firestore.rules 는 후보 빌더 결과와 정확히 같아야 한다');
 
 const makeEnv = (projectId, rules) => initializeTestEnvironment({ projectId, firestore: { host: HOST, port: Number(PORT), rules } });
 const OWNER = 'owner-uid';
@@ -201,6 +207,38 @@ test('후보 Rules', async (t) => {
       await seedSong(env, 'rm2', { titleRevision: 3, favoriteRemoved: true, saved: false });
       await assertFails(setDoc(song(a, 'rm2'), { uid: OWNER, title: 'x', favoriteRemoved: false, saved: true, titleRevision: 1 }, { merge: true }));
       await assertFails(setDoc(song(a, 'rm2'), { uid: OWNER, title: 'x', favoriteRemoved: false, saved: true, titleRevision: 8 }, { merge: true }));
+    });
+
+    await t.test('휴지통(hidden/trashedAt/deletedAt만 설정, favoriteRemoved 없음)에 있는 곡을 Studio 하트 setDoc merge(제목 포함)로 복원하는 전이는 통과, 휴지통 상태 유지·revision 후퇴/건너뛰기·살아있는 곡의 제목 덮어쓰기는 거절', async () => {
+      const trashed = { titleRevision: 3, title: 'old', hidden: true, favoriteHidden: true, deletedAt: 5, trashedAt: 5 };
+      const studio = { uid: OWNER, title: 'studio-title', koreanTitle: 'studio-title', hidden: false, favoriteHidden: false, deletedAt: null, trashedAt: null, favoriteRemoved: false, saved: true };
+      const a = device(env);
+      await seedSong(env, 'tz1', trashed);
+      await assertSucceeds(setDoc(song(a, 'tz1'), studio, { merge: true }));
+      const d = await serverDoc(env, 'tz1');
+      assert.deepEqual([d.title, d.titleRevision, d.hidden, d.trashedAt], ['studio-title', 3, false, null]);
+      // 복원된 뒤에는 다시 revision 조건이 적용된다(살아있는 곡의 revision 없는 제목 쓰기는 거절).
+      await assertFails(setDoc(song(a, 'tz1'), { ...studio, title: 'again' }, { merge: true }));
+      // 휴지통 상태를 유지한 채(복원 아님) 제목만 바꾸는 쓰기는 거절. 일부 필드만 풀어도 복원이 아니다.
+      await seedSong(env, 'tz2', trashed);
+      await assertFails(updateDoc(song(a, 'tz2'), { title: 'x' }));
+      await assertFails(setDoc(song(a, 'tz2'), { ...studio, trashedAt: 6, hidden: true, favoriteHidden: true, deletedAt: 6 }, { merge: true }));
+      await assertFails(setDoc(song(a, 'tz2'), { ...studio, trashedAt: 5 }, { merge: true }));
+      await assertFails(setDoc(song(a, 'tz2'), { ...studio, hidden: true }, { merge: true }));
+      await assertFails(setDoc(song(a, 'tz2'), { ...studio, favoriteHidden: true }, { merge: true }));
+      await assertFails(setDoc(song(a, 'tz2'), { ...studio, deletedAt: 5 }, { merge: true }));
+      // 복원 전이로 revision 을 후퇴·건너뛰게 할 수 없고, 비정수도 거절
+      await assertFails(setDoc(song(a, 'tz2'), { ...studio, titleRevision: 1 }, { merge: true }));
+      await assertFails(setDoc(song(a, 'tz2'), { ...studio, titleRevision: 8 }, { merge: true }));
+      await assertFails(setDoc(song(a, 'tz2'), { ...studio, titleRevision: 'x' }, { merge: true }));
+      assert.deepEqual([(await serverDoc(env, 'tz2')).title, (await serverDoc(env, 'tz2')).titleRevision], ['old', 3]);
+      // 살아있는 곡(휴지통·제거 아님)의 서로 다른 제목 setDoc merge 는 면제되지 않는다.
+      await seedSong(env, 'tz3', { titleRevision: 3, title: 'music-note-edited' });
+      await assertFails(setDoc(song(a, 'tz3'), studio, { merge: true }));
+      assert.equal((await serverDoc(env, 'tz3')).title, 'music-note-edited');
+      // 휴지통 문서에서 이미 revision +1 이 반영된 복원(클라이언트가 base+1 을 함께 보낸 경우)도 통과
+      await seedSong(env, 'tz4', trashed);
+      await assertSucceeds(setDoc(song(a, 'tz4'), { ...studio, titleRevision: 4 }, { merge: true }));
     });
 
     await t.test('휴지통 이동 같은 제거 성격 쓰기에 제목이 섞이면 revision 이 있어야 하며(클라이언트가 함께 싣는다) 없으면 거절', async () => {

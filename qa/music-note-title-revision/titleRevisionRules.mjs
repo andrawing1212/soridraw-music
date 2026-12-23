@@ -1,9 +1,8 @@
-// #1603 서버 버전 기반 조건부 제목 저장 — Rules 후보 (개발·격리 검증 전용, 운영 배포 아님).
+// #1603 서버 버전 기반 조건부 제목 저장 — favorites Rules 후보 정의(통합 전 블록·후보 블록·치환 함수).
 //
-// 현재 firestore.rules 는 건드리지 않는다. 이 모듈은 현재 파일의 `match /favorites/{favoriteId}`
-// 블록 하나만 후보 블록으로 치환한 전체 Rules 텍스트를 만든다. 현재 블록이 바뀌어 있으면
-// (치환 대상 불일치) 조용히 넘어가지 않고 예외를 던진다.
-// 운영 반영은 별도 승인된 배포 PR에서 같은 치환 결과를 firestore.rules 로 커밋하는 방식이다.
+// 후보 블록은 firestore.rules 에 통합돼 있다(운영 Rules 릴리스는 별도 승인·별도 절차). 이 모듈은 통합 전 favorites
+// 블록(CURRENT)과 통합 블록(CANDIDATE)의 단일 정의이며, 시험이 통합본에서 기준선을 복원하고 통합본이 후보와
+// 바이트 동일한지 검증하는 데 쓴다. 치환 대상이 바뀌어 있으면 조용히 넘어가지 않고 예외를 던진다.
 
 export const CURRENT_FAVORITES_BLOCK = `    // Favorites collection
     match /favorites/{favoriteId} {
@@ -50,13 +49,18 @@ export const CANDIDATE_FAVORITES_BLOCK = `    // Favorites collection
           noteTitleRevisionOf(request.resource.data) >= 0;
       }
 
-      // 하트 취소로 제거된 곡(favoriteRemoved/saved=false)을 하트로 다시 저장하는 쓰기(setDoc merge)는 Studio 의 제목을
-      // 함께 보낸다. 제거된 곡은 Music Note 에서 편집할 수 없어 제목 경쟁 대상이 아니므로 "제거 → 복원" 전이에 한해
-      // 제목 revision 조건을 면제한다(revision 은 줄거나 건너뛰지 못한다). 제거 상태를 유지한 채 제목만 바꾸는 쓰기는 조건을 따른다.
+      // 비활성 상태: 하트 취소로 제거(favoriteRemoved/saved=false)됐거나 Music Note 휴지통(hidden/favoriteHidden/trashedAt/deletedAt)에 있다.
+      function noteIsInactiveState(data) {
+        return data.get('favoriteRemoved', false) == true || data.get('saved', true) == false ||
+          data.get('hidden', false) == true || data.get('favoriteHidden', false) == true ||
+          data.get('trashedAt', null) != null || data.get('deletedAt', null) != null;
+      }
+
+      // 비활성 곡을 하트로 다시 저장하는 쓰기(setDoc merge)는 Studio 의 제목을 함께 보낸다(복원 payload 는 위 표식을 모두 해제한다).
+      // 비활성 곡은 Music Note 에서 편집할 수 없어 제목 경쟁 대상이 아니므로 "비활성 → 활성" 전이에 한해 제목 revision 조건을
+      // 면제한다(revision 은 줄거나 건너뛰지 못한다). 비활성 표식이 하나라도 남은 쓰기·활성 곡의 제목 쓰기는 조건을 따른다.
       function noteIsRemovedStateRestore() {
-        return (resource.data.get('favoriteRemoved', false) == true || resource.data.get('saved', true) == false) &&
-          request.resource.data.get('favoriteRemoved', false) != true &&
-          request.resource.data.get('saved', true) != false &&
+        return noteIsInactiveState(resource.data) && !noteIsInactiveState(request.resource.data) &&
           noteRevisionIsSane() &&
           (!(noteTitleRevisionOf(resource.data) is int) ||
             noteTitleRevisionOf(request.resource.data) == noteTitleRevisionOf(resource.data) ||

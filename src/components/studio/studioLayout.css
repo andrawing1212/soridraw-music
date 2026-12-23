@@ -5122,12 +5122,18 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
 .soridraw-card-title-tooltip-description {
   display: block !important;
   margin: 0 !important;
-  color: #a8a8ad !important;
-  -webkit-text-fill-color: #a8a8ad !important;
+  color: #bfbfbf !important;
+  -webkit-text-fill-color: #bfbfbf !important;
   font-size: 11px !important;
   line-height: 1.45 !important;
   font-weight: 500 !important;
   opacity: 1 !important;
+}
+
+/* 버튼 hover 공통 설명 팁(오버레이) 본문만 밝은 회색. 제목 강조색·배경·테두리·크기·위치는 그대로. */
+html[data-soridraw-theme="studio-black"] .soridraw-studio-description-overlay > p:last-child {
+  color: #bfbfbf !important;
+  -webkit-text-fill-color: #bfbfbf !important;
 }
 
 

@@ -1457,3 +1457,45 @@ test('title keys of a discarded receipt or held draft that the new edit lacks ar
   assert.deepEqual(Array.from(drafts.droppedMusicNoteTitleKeys(old, { title: 'new', koreanTitle: 'new', englishTitle: '' })), []);
   assert.deepEqual(Array.from(drafts.droppedMusicNoteTitleKeys(undefined, { title: 'new' })), []);
 });
+
+test('a title preview received from another device is not painted over by older canonical rows, and yields to newer ones', () => {
+  const uid = 'account';
+  const storeModule = {};
+  runInNewContext(transpile(source('src/hooks/useFavoritesStore.ts')), {
+    exports: storeModule,
+    require: (name) => name === 'react' ? {} : name.includes('musicNoteDetailCache')
+      ? { getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs || 0 }
+      : { isMusicNoteItemRemoved: () => false },
+  });
+  const { favoritesStore } = storeModule;
+  const oldRow = { id: 'note', uid, updatedAtMs: 100, title: 'Old title', koreanTitle: '옛 제목', englishTitle: '', displayGenre: '' };
+  favoritesStore.setFavorites([oldRow]);
+  // PC confirmed a title: the signal item still carries the old updatedAtMs, the signal version is newer.
+  favoritesStore.rememberMusicNoteTitleDraft(uid, 'note', 5000, { title: 'New title', koreanTitle: '새 제목', englishTitle: '', displayGenre: '' });
+  assert.equal(favoritesStore.getFavorites()[0].title, 'New title');
+  // Catalog catch-up / cached snapshot with the old canonical row must not bring the old title back.
+  favoritesStore.setFavorites([{ ...oldRow }]);
+  assert.equal(favoritesStore.getFavorites()[0].title, 'New title');
+  favoritesStore.setFavorites([{ ...oldRow, updatedAtMs: 4999 }]);
+  assert.equal(favoritesStore.getFavorites()[0].title, 'New title');
+  // The sender's own later write (or another device's later edit) is canonical and takes over.
+  favoritesStore.setFavorites([{ ...oldRow, updatedAtMs: 6000, title: 'Other device title' }]);
+  assert.equal(favoritesStore.getFavorites()[0].title, 'Other device title');
+  // A different song is never touched.
+  favoritesStore.setFavorites([{ ...oldRow, id: 'other' }]);
+  assert.equal(favoritesStore.getFavorites()[0].title, 'Old title');
+});
+
+test('a title receipt is judged untouched by its title values, not only by the document version', () => {
+  const drafts = createDraftStorage();
+  const snapshot = { baseVersion: 100, updates: { title: 'B', englishTitle: 'E' }, baseValues: { title: ['A'], englishTitle: [''] } };
+  // Same version: untouched (existing proof).
+  assert.equal(drafts.musicNoteCanonicalUntouchedForTitleReceipt({ title: 'A' }, snapshot, 100), true);
+  // Version moved by an unrelated field or a list-row/canonical version mismatch, titles unchanged: still untouched.
+  assert.equal(drafts.musicNoteCanonicalUntouchedForTitleReceipt({ title: 'A', englishTitle: '' }, snapshot, 250), true);
+  // A real title change by another device is never untouched.
+  assert.equal(drafts.musicNoteCanonicalUntouchedForTitleReceipt({ title: 'Other', englishTitle: '' }, snapshot, 250), false);
+  // No recorded start values (older drafts), or any non-title key: only the version proves it.
+  assert.equal(drafts.musicNoteCanonicalUntouchedForTitleReceipt({ title: 'A' }, { ...snapshot, baseValues: undefined }, 250), false);
+  assert.equal(drafts.musicNoteCanonicalUntouchedForTitleReceipt({ title: 'A' }, { ...snapshot, updates: { ...snapshot.updates, prompt: 'x' } }, 250), false);
+});

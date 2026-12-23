@@ -138,7 +138,7 @@ import {
   listMusicNoteDetailDrafts,
   mergeMusicNoteDetailDraft,
   musicNoteDraftNeedsPublication,
-  isDetachableMusicNoteReceipt, droppedMusicNoteTitleKeys, musicNoteTitleBaseCompatible,
+  isDetachableMusicNoteReceipt, droppedMusicNoteTitleKeys, musicNoteTitleBaseCompatible, musicNoteCanonicalUntouchedForTitleReceipt,
   musicNoteSettlementEffectPresent,
   musicNoteSendingQuietElapsed,
   MUSIC_NOTE_SENDING_QUIET_MS,
@@ -8125,7 +8125,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               // is it provably unsent; it then takes the existing rejected->restore path below.
               // Any changed canonical, present effect or recent attempt stays fenced.
               if(receipt&&receipt.state==='sending'&&musicNoteSendingQuietElapsed(receipt,Date.now())&&!musicNoteSettlementEffectPresent(receipt,data)
-                &&receipt.snapshot.baseVersion>0&&getMusicNoteDetailSourceVersion(data)===receipt.snapshot.baseVersion
+                &&musicNoteCanonicalUntouchedForTitleReceipt(data,receipt.snapshot,getMusicNoteDetailSourceVersion(data))
                 &&(receipt.snapshot.lyricExpectedFingerprint===undefined||receipt.snapshot.lyricExpectedFingerprint===musicNoteLyricFingerprint(data))){
                 requireMusicNoteDraftStored(await recordRejectedMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId));
                 receipt={...receipt,state:'rejected'};
@@ -8139,7 +8139,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   // Only a durable definitive rejection permits restoration.
                   // If another device advanced the original, retain the draft
                   // instead of automatically applying an obsolete edit.
-                  const unchanged=receipt.snapshot.baseVersion>0&&getMusicNoteDetailSourceVersion(data)===receipt.snapshot.baseVersion&&
+                  const unchanged=musicNoteCanonicalUntouchedForTitleReceipt(data,receipt.snapshot,getMusicNoteDetailSourceVersion(data))&&
                     (receipt.snapshot.lyricExpectedFingerprint===undefined||receipt.snapshot.lyricExpectedFingerprint===musicNoteLyricFingerprint(data));
                   if(!unchanged)throw new Error('music-note-draft-settlement-unresolved');
                   requireMusicNoteDraftStored(await restoreRejectedMusicNoteDraftSettlement(uid,sourceId,receipt.attemptId));
@@ -8188,7 +8188,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             const titleOnly=snapshotKeys.length>0&&snapshotKeys.every(key=>MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key))&&receipt?.snapshot.lyricExpectedFingerprint===undefined;
             // Only while the observed canonical is still the version the edit was based on; a newer
             // canonical (another device) is never covered by a stale local title.
-            const canonicalUntouched=Boolean(observedCanonical)&&receipt?.snapshot.baseVersion>0&&getMusicNoteDetailSourceVersion(observedCanonical)===receipt.snapshot.baseVersion;
+            const canonicalUntouched=Boolean(observedCanonical)&&Boolean(receipt)&&musicNoteCanonicalUntouchedForTitleReceipt(observedCanonical,receipt.snapshot,getMusicNoteDetailSourceVersion(observedCanonical));
             if(unresolved&&titleOnly&&canonicalUntouched&&receipt.state==='sending'&&!musicNoteSendingQuietElapsed(receipt,Date.now())){
               // A send that was cut off by closing the app moments ago: the user's confirmed title is
               // still their latest intent. Show it in the detail exactly as the list does and keep the

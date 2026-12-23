@@ -11461,6 +11461,18 @@ const toggleCycleVariantSelection = (
       return;
     }
 
+      if (normalizedOperation === 'detail-preview' && remoteItem && remoteFavoriteId) {
+        // An unconfirmed title preview carries the sender's still-old updatedAtMs, so every canonical source
+        // that has not seen the sender's write yet (Catalog catch-up, cached rows, Firestore snapshots) would
+        // paint the previous title over it. Keep it as a title overlay ordered by the signal version: any
+        // canonical row written later (the sender's own exit write, another device) takes over by itself.
+        const previewTitlePatch: Record<string, string> = {};
+        for (const titleKey of ['title', 'koreanTitle', 'englishTitle', 'displayGenre']) {
+          if (typeof remoteItem?.[titleKey] === 'string') previewTitlePatch[titleKey] = remoteItem[titleKey];
+        }
+        favoritesStore.rememberMusicNoteTitleDraft(uid, remoteFavoriteId, remoteVersion, previewTitlePatch);
+      }
+
       if (remoteItem || removed || isRemovalOperation) {
         // app347 — only canonical membership signals may settle a local pending
         // heart. Detail/Suno preview signals are deliberately excluded.

@@ -222,6 +222,14 @@ const titleValue = (value: unknown): string => (typeof value === 'string' ? valu
 export function droppedMusicNoteTitleKeys(replacedUpdates: Record<string, any> | null | undefined, newUpdates: Record<string, any>): string[] {
   return Object.keys(replacedUpdates || {}).filter(key => MUSIC_NOTE_TITLE_KEYS.includes(key) && !Object.hasOwn(newUpdates, key));
 }
+// A title-only receipt/draft whose canonical title keys still show the values the user started from
+// is untouched even when the document version differs: the version a list row carried is not always the
+// canonical updatedAtMs, and an unrelated field (heart, folder) bumps it. The version stays the proof
+// for every non-title or fenced draft.
+export function musicNoteCanonicalUntouchedForTitleReceipt(canonical: Record<string, any> | null | undefined, snapshot: { baseVersion?: number; updates: Record<string, any>; baseValues?: Record<string, any>; lyricExpectedFingerprint?: unknown }, canonicalVersion: number): boolean {
+  if (Number(snapshot.baseVersion) > 0 && canonicalVersion === Number(snapshot.baseVersion)) return true;
+  return Object.keys(snapshot.updates || {}).length > 0 && musicNoteTitleBaseCompatible(canonical, snapshot);
+}
 // A title-only draft is still compatible with the server when every key either already shows the draft
 // value or still shows an accepted start value (undefined and '' are the same start value).
 export function musicNoteTitleBaseCompatible(hydrated: Record<string, any> | null | undefined, draft: { updates: Record<string, any>; baseValues?: Record<string, any>; lyricExpectedFingerprint?: unknown }): boolean {

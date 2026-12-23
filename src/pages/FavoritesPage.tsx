@@ -68,7 +68,6 @@ import {
   SlidersHorizontal,
   Heart as HeartIcon,
   ThumbsUp,
-  Globe2,
   Lock,
   Unlock,
   Edit2,
@@ -594,6 +593,15 @@ const fetchFavoriteSunoApiKeyStatus = async (user?: User | null): Promise<boolea
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+// 곡 목록 공개 버튼의 격자형(경선·위선) 지구본. 목록·디테일·더보기 메뉴가 같은 아이콘을 쓴다.
+function MusicNoteGlobeGridIcon({className, style}: {className?: string; style?: React.CSSProperties}) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className={className} style={style}>
+      <path fill="currentColor" d="M12 2.2A9.8 9.8 0 1 0 12 21.8 9.8 9.8 0 0 0 12 2.2Zm6.55 5.9h-2.72a15.4 15.4 0 0 0-1.18-3.15 8.05 8.05 0 0 1 3.9 3.15ZM12 4.15c.72 1.08 1.3 2.4 1.68 3.95h-3.36c.38-1.55.96-2.87 1.68-3.95ZM4.65 14a7.95 7.95 0 0 1 0-4h3.17a17.5 17.5 0 0 0 0 4H4.65Zm.8 2h2.72c.27 1.13.67 2.2 1.18 3.15A8.05 8.05 0 0 1 5.45 16Zm2.72-7.9H5.45a8.05 8.05 0 0 1 3.9-3.15A15.4 15.4 0 0 0 8.17 8.1ZM12 19.85c-.72-1.08-1.3-2.4-1.68-3.85h3.36c-.38 1.45-.96 2.77-1.68 3.85ZM14.07 14H9.93a14.1 14.1 0 0 1 0-4h4.14a14.1 14.1 0 0 1 0 4Zm.58 5.15c.51-.95.91-2.02 1.18-3.15h2.72a8.05 8.05 0 0 1-3.9 3.15ZM16.18 14a17.5 17.5 0 0 0 0-4h3.17a7.95 7.95 0 0 1 0 4h-3.17Z" />
+    </svg>
+  );
 }
 
 const MUSIC_NOTE_SEARCH_SESSION_KEY = 'soridraw:music-note:search:v1';
@@ -9591,29 +9599,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         </div>
         {!isMusicNoteSharedView && <CacheDiagnosticBadge domain="musicNote" className="mt-1.5" />}
       </div>
-      {!isMusicNoteSharedView && (
-        <button
-          type="button"
-          disabled={!onManualSyncFavorites || isManualSyncingFavorites}
-          onClick={handleManualFavoriteSync}
-          onMouseEnter={() => onHover({
-            id: 'music-note-manual-sync',
-            label: '동기화',
-            description: '변경 신호가 있을 때만 최신 변경분을 확인합니다. 전체 곡을 다시 읽지 않습니다.',
-            _ts: Date.now(),
-          })}
-          onMouseLeave={() => onHover(null)}
-          className={cn(
-            "soridraw-musicnote-hero-sync flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.055] text-white/55 transition-all",
-            isManualSyncingFavorites
-              ? "cursor-wait text-[#FFBB22]"
-              : "hover:bg-white/[0.09] hover:text-[#FFBB22]"
-          )}
-          title="뮤직노트 변경분 동기화"
-        >
-          <RefreshCw className={cn("h-4 w-4", isManualSyncingFavorites && "animate-spin")} />
-        </button>
-      )}
     </motion.div>
   );
 
@@ -10386,17 +10371,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                               {explorePublicationBusyId === getFavoriteDocumentId(song)
                                 ? <Loader2 className="relative z-[1] h-[13px] w-[13px] animate-spin" />
                                 : (
-                                  <svg
-                                    aria-hidden="true"
-                                    viewBox="0 0 24 24"
+                                  <MusicNoteGlobeGridIcon
                                     className="relative z-[1] h-[13px] w-[13px]"
                                     style={{
                                       color: explorePublicationStateBySongId[getFavoriteDocumentId(song)]?.status === 'public' ? '#202024' : 'rgba(255,255,255,0.66)',
                                       transform: 'translateX(0.5px)',
                                     }}
-                                  >
-                                    <path fill="currentColor" d="M12 2.2A9.8 9.8 0 1 0 12 21.8 9.8 9.8 0 0 0 12 2.2Zm6.55 5.9h-2.72a15.4 15.4 0 0 0-1.18-3.15 8.05 8.05 0 0 1 3.9 3.15ZM12 4.15c.72 1.08 1.3 2.4 1.68 3.95h-3.36c.38-1.55.96-2.87 1.68-3.95ZM4.65 14a7.95 7.95 0 0 1 0-4h3.17a17.5 17.5 0 0 0 0 4H4.65Zm.8 2h2.72c.27 1.13.67 2.2 1.18 3.15A8.05 8.05 0 0 1 5.45 16Zm2.72-7.9H5.45a8.05 8.05 0 0 1 3.9-3.15A15.4 15.4 0 0 0 8.17 8.1ZM12 19.85c-.72-1.08-1.3-2.4-1.68-3.85h3.36c-.38 1.45-.96 2.77-1.68 3.85ZM14.07 14H9.93a14.1 14.1 0 0 1 0-4h4.14a14.1 14.1 0 0 1 0 4Zm.58 5.15c.51-.95.91-2.02 1.18-3.15h2.72a8.05 8.05 0 0 1-3.9 3.15ZM16.18 14a17.5 17.5 0 0 0 0-4h3.17a7.95 7.95 0 0 1 0 4h-3.17Z" />
-                                  </svg>
+                                  />
                                 )}
                             </button>
                           </div>
@@ -10568,14 +10549,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                                   className={cn(
                                     "flex w-full items-center gap-3 bg-transparent px-4 py-2.5 text-left text-sm transition-colors disabled:cursor-wait disabled:opacity-35",
                                     canToggleFavoriteExplorePublication(song)
-                                      ? "text-white/85 hover:bg-white/5 hover:text-[#FFC1BC]"
+                                      ? "text-white/85 hover:bg-white/5"
                                       : "cursor-pointer text-white/30 hover:bg-white/[0.025] hover:text-white/45"
                                   )}
                                   title={canToggleFavoriteExplorePublication(song) ? undefined : '수노 URL을 등록하고 정상 연결해주세요.'}
                                 >
                                   {explorePublicationStateBySongId[getFavoriteDocumentId(song)]?.status === 'public'
                                     ? <Lock className="h-4 w-4" />
-                                    : <Unlock className="h-4 w-4" />}
+                                    : <MusicNoteGlobeGridIcon className="h-4 w-4" />}
                                   {explorePublicationBusyId === getFavoriteDocumentId(song)
                                     ? '처리 중...'
                                     : explorePublicationStateBySongId[getFavoriteDocumentId(song)]?.status === 'public'
@@ -10583,7 +10564,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                                       : '공개'}
                                 </button>
                                 {!shouldHideSunoUrlControls(song) && (
-                                  <button onClick={() => executeFavoriteMenuAction('sunoUrl', song)} className="w-full px-4 py-2.5 text-left text-sm text-[#FFC1BC] hover:bg-white/5 flex items-center gap-3"><Link2 className="w-4 h-4" />수노 URL 연결</button>
+                                  <button onClick={() => executeFavoriteMenuAction('sunoUrl', song)} className="w-full px-4 py-2.5 text-left text-sm text-white/85 hover:bg-white/5 flex items-center gap-3"><Link2 className="w-4 h-4" />수노 URL 연결</button>
                                 )}
                                 <button onClick={() => executeFavoriteMenuAction('folder', song)} className="w-full px-4 py-2.5 text-left text-sm text-white/85 hover:bg-white/5 flex items-center gap-3"><FolderOutput className="w-4 h-4" />폴더 저장</button>
                                 <button onClick={() => executeFavoriteMenuAction('delete', song)} className="w-full px-4 py-2.5 text-left text-sm text-red-400 hover:bg-red-500/10 flex items-center gap-3"><Trash2 className="w-4 h-4" />삭제</button>
@@ -11807,7 +11788,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       >
                         {explorePublicationBusyId === getFavoriteDocumentId(selectedSong)
                           ? <Loader2 className="h-5 w-5 animate-spin" />
-                          : <Globe2 className="h-5 w-5" />}
+                          : <MusicNoteGlobeGridIcon className="h-5 w-5" />}
                       </button>
                     )}
 

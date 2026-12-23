@@ -12,6 +12,22 @@ const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
+// #1603: flush/queue/updateFavorite 가 새로 쓰는 제목 revision 도우미. 기존 영수증·fence 시나리오는 서버 revision 과 무관하므로
+// 서버 확인은 항상 "시작값 그대로·revision 0" 으로 응답하는 스텁을 쓴다(revision 동작 자체는 별도 Rules·단위 테스트에서 검증).
+const titleRevisionDeps = (() => {
+  const lib = {};
+  runInNewContext(transpile(source('src/lib/musicNoteTitleRevision.ts')), { exports: lib, Object, Number, String });
+  return {
+    ...lib,
+    musicNoteTitleBaseCompatible: () => true,
+    readOwnedServerSongForTitle: async () => ({ uid: 'owner', titleRevision: 0 }),
+    settleRejectedTitleRevisionWrite: async (_uid, _id, _draft, _sent, _base, original) => { throw original; },
+    adoptServerTitleStateIntoBaseline: () => {},
+    titleCasConflictRef: { current: new Map() },
+    titleCasRetriggerRef: { current: new Set() },
+  };
+})();
+
 function extractFunction(page, name, indent = '  ', declaration = 'const') {
   const start = page.indexOf(`${indent}${declaration} ${name} =`);
   assert.notEqual(start, -1, name);
@@ -88,7 +104,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
   ];
   const functions = names.map((name) => extractFunction(page, name)).join('\n');
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
-    ...drafts,
+    ...drafts, ...titleRevisionDeps,
     MUSIC_NOTE_FENCE_ENABLED: false,
     exports,
     user,
@@ -619,7 +635,7 @@ const createFenceTab = ({ ordinary = { writes: [], fail: null }, drafts, server,
     : name === 'queueFavoriteDetailPatch' ? slice('  const queueFavoriteDetailPatch = async') : extractFunction(page, name)).join('\n');
   const calls = { updateFavorite: [], ackLost: 0 };
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
-    ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, error: noop, warn: noop }, Error, String, Object, JSON, Set,
+    ...drafts, ...titleRevisionDeps, exports, user, auth: { currentUser: user }, console: { ...console, error: noop, warn: noop }, Error, String, Object, JSON, Set,
     window: { addEventListener: noop, removeEventListener: noop },
     MUSIC_NOTE_FENCE_ENABLED: true,
     isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, MUSIC_NOTE_TITLE_PATCH_KEYS: ['title', 'koreanTitle', 'englishTitle', 'displayGenre'],
@@ -1032,7 +1048,7 @@ test('reopen after a lost ordinary ACK of a split draft applies the observed eff
   const names = ['draftConflictKey', 'markDetailDraftStorageConflict', 'requireDraftRefreshAfterMissing', 'openFavoriteDetail'];
   const functions = names.map((name) => extractFunction(page, name)).join('\n');
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
-    ...drafts, exports, user, auth: { currentUser: user }, console: { ...console, warn: noop, error: noop },
+    ...drafts, ...titleRevisionDeps, exports, user, auth: { currentUser: user }, console: { ...console, warn: noop, error: noop },
     db: {}, doc: (_db, _collection, id) => ({ id }),
     getDocFromServer: async () => ({ metadata: { fromCache: false, hasPendingWrites: false }, exists: () => true, data: () => structuredClone(canonical) }),
     musicNoteLyricFingerprint: () => 'fp-1',
@@ -1273,7 +1289,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
         return page.slice(start, page.indexOf('\n  };', start) + '\n  };'.length);
       })].join('\n');
     runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
-      ...drafts,
+      ...drafts, ...titleRevisionDeps,
       isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, MUSIC_NOTE_TITLE_PATCH_KEYS: ['title', 'koreanTitle', 'englishTitle', 'displayGenre'], showFavoriteToast: () => {},
       exports, user, auth: { currentUser: user }, Date, console, navigator: { onLine: online },
       window: { addEventListener: noop, removeEventListener: noop },

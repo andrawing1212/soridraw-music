@@ -95,6 +95,7 @@ import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
 import { favoritesStore, hasMusicNoteTitlePatch } from '../hooks/useFavoritesStore';
+import { classifyMusicNoteTitleDenial, hasMusicNoteTitleRevisionKeys, isMusicNoteTitleRevisionDenial, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
 import {
   getExploreMusicNotePublicationState,
   getExploreMusicNotePublicationStates,
@@ -176,6 +177,7 @@ type MusicNoteDetailPendingPatch = {
   lyricExpectedFingerprint?: string;
   storedDraft?: Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
   baseValues?: Record<string, any>;
+  baseTitleRevision?: number;
 };
 
 const mergeMusicNoteDetailPatch = (base: Record<string, any>, patch: Record<string, any>) => ({
@@ -1211,7 +1213,7 @@ export default function FavoritesPage({
 }: { 
   favorites: any[]; 
   toggleFavorite: (song: any) => void | Promise<void>; 
-  updateFavorite: (id: string, updates: Record<string, any>, lyricExpectedFingerprint?: string, sourceForTitleEdit?: Record<string,any>, fenceAttempt?: MusicNoteFenceAttempt) => void | Record<string, any> | Promise<void | Record<string, any>>;
+  updateFavorite: (id: string, updates: Record<string, any>, lyricExpectedFingerprint?: string, sourceForTitleEdit?: Record<string,any>, fenceAttempt?: MusicNoteFenceAttempt, titleRevisionBase?: number) => void | Record<string, any> | Promise<void | Record<string, any>>;
   clearAllFavorites: () => void;
   unlockAllFavorites: () => void;
   lockAllFavorites: () => void;
@@ -2120,6 +2122,36 @@ export default function FavoritesPage({
     return after.draft;
   };
 
+  // #1603 제목 revision 조건 저장 도우미. 서버 읽기는 충돌/알 수 없음 경로에서만 쓰이고, 정상 저장(R0)에는 없다.
+  // 서버가 먼저 승인한 저장과 겹쳐 거절된 임시본: key -> 그 임시본의 updatedAtMs. 다음 정산에서 제목 부분만 보류(held)하고
+  // 비제목 부분은 따로 보낸다. 무조건 rebase/재시도는 하지 않고, 사용자의 명시적 재확정만 새 base 로 저장한다.
+  const titleCasConflictRef = useRef(new Map<string, number>());
+  const titleCasRetriggerRef = useRef(new Set<string>());
+  const readOwnedServerSongForTitle = async (uid: string, id: string): Promise<Record<string, any> | null> => {
+    const snap = await getDocFromServer(doc(db, 'favorites', id));
+    if (snap.metadata.fromCache || auth.currentUser?.uid !== uid) return null;
+    const data = snap.exists() ? snap.data() : null;
+    return data && String(data.uid || data.ownerUid || '') === uid ? data : null;
+  };
+  // 거절 뒤 서버 문서 1회로 분류하고, 서버가 가진 제목·revision 을 새 기준으로 보관한다(다시 확정할 때 쓰인다).
+  const adoptServerTitleStateIntoBaseline = (uid: string, id: string, server: Record<string, any>) => {
+    const baseline = favoriteDetailServerBaselineRef.current;
+    if (auth.currentUser?.uid !== uid || baseline?.songId !== id) return;
+    const titleState: Record<string, any> = { [MUSIC_NOTE_TITLE_REVISION_FIELD]: readServerMusicNoteTitleRevision(server) };
+    for (const key of MUSIC_NOTE_TITLE_PATCH_KEYS) if (Object.hasOwn(server, key)) titleState[key] = server[key];
+    favoriteDetailServerBaselineRef.current = { songId: id, data: { ...baseline.data, ...titleState } };
+  };
+  const settleRejectedTitleRevisionWrite = async (uid: string, id: string, draft: { updatedAtMs: number }, sent: Record<string, any>, baseRevision: number, original: unknown) => {
+    const server = await readOwnedServerSongForTitle(uid, id);
+    const verdict = classifyMusicNoteTitleDenial(server, splitMusicNoteTitlePatch(sent).title, baseRevision);
+    if (!server || verdict === 'unchanged') throw original;
+    if (verdict === 'applied') return readServerMusicNoteTitleRevision(server);
+    titleCasConflictRef.current.set(draftConflictKey(uid, id), draft.updatedAtMs);
+    adoptServerTitleStateIntoBaseline(uid, id, server);
+    if (auth.currentUser?.uid === uid) showFavoriteToast('다른 기기에서 먼저 저장된 제목이 있어 이 기기의 제목은 임시 보관했습니다. 서버 제목을 확인하고 필요하면 다시 확정해 주세요.', 5200);
+    throw Object.assign(new Error('music-note-title-revision-conflict'), { musicNoteCanonicalWriteRejected: true });
+  };
+
   const flushFavoriteDetailPendingPatch = async (reason: 'page-exit' | 'manual' = 'manual', sourceId?: string) => {
     if (!user?.uid || globalThis.navigator?.onLine === false) return;
     const uid = user.uid;
@@ -2180,8 +2212,21 @@ export default function FavoritesPage({
         // The earlier edit is NOT discarded just because the other device's preview arrived: it stays a held draft
         // (durable, never auto-sent, replaced only by an explicit new confirmation) until the canonical row proves the
         // other device's title was really saved. A preview or a newer revision alone is no proof.
-        const supersededTitleKeys=favoritesStore.supersededLocalTitleKeys(uid,id,pending.updates);
-        const supersededSettled=supersededTitleKeys.length>0&&favoritesStore.supersededTitleSettled(uid,id);
+        // #1603: 편집 시작 시점의 서버 titleRevision 을 모르는 임시본(Catalog 요약·옛 캐시에서 시작)은 전송 직전 서버 문서를 1회 읽는다.
+        // 제목 값이 시작값 그대로일 때만 그 revision 을 base 로 삼고, 이미 다른 값이면 충돌로 보류한다(무조건 rebase 아님).
+        let resolvedTitleBase:number|undefined=stored.baseTitleRevision;
+        const casKey=draftConflictKey(uid,id);
+        if(pending.lyricExpectedFingerprint===undefined&&hasMusicNoteTitleRevisionKeys(pending.updates)
+          &&resolvedTitleBase===undefined&&titleCasConflictRef.current.get(casKey)!==stored.updatedAtMs){
+          const server=await readOwnedServerSongForTitle(uid,id);
+          if(!server)throw new Error('music-note-title-target-unavailable');
+          if(auth.currentUser?.uid!==uid||favoriteDetailPendingPatchRef.current.get(uid,id)!==pending)return;
+          if(musicNoteTitleBaseCompatible(server,{updates:splitMusicNoteTitlePatch(pending.updates).title,baseValues:stored.baseValues}))resolvedTitleBase=readServerMusicNoteTitleRevision(server);
+          else{titleCasConflictRef.current.set(casKey,stored.updatedAtMs);adoptServerTitleStateIntoBaseline(uid,id,server);}
+        }
+        const casConflict=titleCasConflictRef.current.get(casKey)===stored.updatedAtMs;
+        const supersededTitleKeys=casConflict?MUSIC_NOTE_TITLE_PATCH_KEYS.filter(titleKey=>Object.hasOwn(pending.updates,titleKey)):favoritesStore.supersededLocalTitleKeys(uid,id,pending.updates);
+        const supersededSettled=!casConflict&&supersededTitleKeys.length>0&&favoritesStore.supersededTitleSettled(uid,id);
         const sendUpdates:Record<string,any>={...pending.updates};
         const heldTitleUpdates:Record<string,any>={};
         if(supersededTitleKeys.length)for(const titleKey of MUSIC_NOTE_TITLE_PATCH_KEYS){
@@ -2223,7 +2268,17 @@ export default function FavoritesPage({
           committedUpdates=committed;
         }else{
           canonicalWriteAttempted=true;
-          await updateFavorite(pending.songId, sendUpdates);
+          const sendBase=hasMusicNoteTitleRevisionKeys(sendUpdates)?resolvedTitleBase:undefined;
+          let committedTitleRevision:number|undefined=sendBase===undefined?undefined:sendBase+1;
+          try{
+            await updateFavorite(pending.songId, sendUpdates, undefined, undefined, undefined, sendBase);
+          }catch(writeError){
+            // Rules 가 먼저 승인된 다른 저장(또는 이미 반영된 같은 저장) 때문에 거절: 서버 1회 읽기로 분류한다.
+            if(sendBase===undefined||!isMusicNoteTitleRevisionDenial(writeError))throw writeError;
+            committedTitleRevision=await settleRejectedTitleRevisionWrite(uid,id,stored,sendUpdates,sendBase,writeError);
+            titleCasConflictRef.current.delete(casKey);
+          }
+          if(committedTitleRevision!==undefined)committedUpdates={...sendUpdates,[MUSIC_NOTE_TITLE_REVISION_FIELD]:committedTitleRevision};
         }
         if(supersededTitleKeys.length&&!holdTitle)favoritesStore.clearMusicNoteTitleDraft(uid,id,Date.now());
 
@@ -2265,6 +2320,7 @@ export default function FavoritesPage({
         // Only exact, explicitly rejected lyric transactions can restore the
         // pending row. All ambiguous outcomes stay in the hidden sending journal.
         const message=String((error as any)?.message||'');
+        if(message==='music-note-title-revision-conflict')titleCasRetriggerRef.current.add(draftConflictKey(uid,id));
         const rejected=(error as any)?.musicNoteCanonicalWriteRejected===true||['music-note-lyric-concurrent-change','music-note-lyric-target-missing','music-note-lyric-target-unavailable','music-note-draft-owner-changed','favorite-deleted-tombstone'].includes(message);
         // When no canonical write was even attempted, the local sending receipt
         // is definitively unsent. Restore it instead of poisoning the song on
@@ -2288,7 +2344,11 @@ export default function FavoritesPage({
     }).catch(error => {
       console.warn('Music Note draft lock unavailable:', error);
       showFavoriteToast('임시 저장본을 안전하게 확인할 수 없어 저장을 중단했습니다.');
-    }).finally(() => { favoriteDetailFlushInFlightRef.current.deleteExact(uid,id,task); });
+    }).finally(() => {
+      favoriteDetailFlushInFlightRef.current.deleteExact(uid,id,task);
+      // 제목이 충돌로 보류 대상이 되면 같은 곡을 한 번 더 정산해 비제목 부분은 그대로 저장하고 제목만 보류한다(타이머 없음).
+      if(titleCasRetriggerRef.current.delete(draftConflictKey(uid,id)))void flushFavoriteDetailPendingPatch(reason,id);
+    });
     favoriteDetailFlushInFlightRef.current.set(uid,id,task);
     return task;
   };
@@ -2487,11 +2547,17 @@ export default function FavoritesPage({
         if (baselineData) accepted.add(typeof baselineData[titleKey] === 'string' ? baselineData[titleKey] : '');
         baseValues[titleKey] = [...accepted];
       }
+      // 제목 편집을 시작한 시점의 서버 revision. 같은 임시본에 계속 덧붙는 편집은 처음 base 를 유지하고, 새 임시본(첫 편집,
+      // 전송 직후, 충돌 뒤 명시적 재확정)은 현재 서버 기준 상세 본문의 값에서 가져온다. 알 수 없으면 비워 둔다(전송 직전 1회 확인).
+      const baseTitleRevision = existing?.songId === safeSongId && existing.baseTitleRevision !== undefined
+        ? existing.baseTitleRevision
+        : readKnownMusicNoteTitleRevision(baselineData) ?? readKnownMusicNoteTitleRevision(currentSong);
       const pending: MusicNoteDetailPendingPatch = {
         songId: safeSongId,
         baseVersion,
         updatedAtMs: Date.now(),
         updates,
+        ...(baseTitleRevision !== undefined ? { baseTitleRevision } : {}),
         lyricExpectedFingerprint:(existing?.songId===safeSongId?existing.lyricExpectedFingerprint:undefined)??lyricExpectedFingerprint,
         ...(Object.keys(baseValues).length ? { baseValues } : {}),
       };
@@ -2503,7 +2569,7 @@ export default function FavoritesPage({
         if(existing)favoriteDetailPendingPatchRef.current.deleteExact(uid,safeSongId,existing);
         if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current.get(uid,safeSongId) ? 'pending' : 'idle');
       } else {
-        const result = await writeMusicNoteDetailDraft(uid, safeSongId, baseVersion, updates, pending.lyricExpectedFingerprint, prior, baseValues);
+        const result = await writeMusicNoteDetailDraft(uid, safeSongId, baseVersion, updates, pending.lyricExpectedFingerprint, prior, baseValues, pending.baseTitleRevision);
         // Quota/transaction failure: preserve prior row and editor input.
         // No optimistic success or memory-only pending edit.
         requireMusicNoteDraftStored(result);
@@ -2601,6 +2667,19 @@ export default function FavoritesPage({
             if(auth.currentUser?.uid===uid&&activeFavoriteEditorSongIdRef.current===current.sourceId)setFavoriteDetailSaveStatus('pending');
             return;
           }}
+        // #1603: 서버 titleRevision base 를 모르는 오래된 임시본은 값이 시작값 그대로일 때만 서버 revision 을 base 로 삼는다.
+        let exitTitleBase:number|undefined=current.lyricExpectedFingerprint===undefined&&hasMusicNoteTitleRevisionKeys(current.updates)?stored.baseTitleRevision:undefined;
+        if(current.lyricExpectedFingerprint===undefined&&hasMusicNoteTitleRevisionKeys(current.updates)&&exitTitleBase===undefined){
+          const server=await readOwnedServerSongForTitle(uid,current.sourceId);
+          if(!server)throw new Error('music-note-title-target-unavailable');
+          if(!musicNoteTitleBaseCompatible(server,{updates:splitMusicNoteTitlePatch(current.updates).title,baseValues:stored.baseValues})){
+            holdMusicNoteTitleDraft(uid,current.sourceId,stored.updatedAtMs);
+            detailDraftStorageConflictsRef.current.add(draftConflictKey(uid,current.sourceId));
+            adoptServerTitleStateIntoBaseline(uid,current.sourceId,server);
+            return;
+          }
+          exitTitleBase=readServerMusicNoteTitleRevision(server);
+        }
         const expectedEpoch=current.lyricExpectedFingerprint!==undefined?await requireCurrentPrivateLyric(uid,current.sourceId):undefined;
         const attemptId=await beginMusicNoteDraftSettlement(uid,current.sourceId,stored,current.updates,expectedEpoch);
         let committedUpdates=current.updates;
@@ -2615,7 +2694,22 @@ export default function FavoritesPage({
             committedUpdates=committed;
           }else{
             canonicalWriteAttempted=true;
-            await updateFavorite(current.sourceId, current.updates);
+            try{
+              await updateFavorite(current.sourceId, current.updates, undefined, undefined, undefined, exitTitleBase);
+              if(exitTitleBase!==undefined)committedUpdates={...current.updates,[MUSIC_NOTE_TITLE_REVISION_FIELD]:exitTitleBase+1};
+            }catch(writeError){
+              if(exitTitleBase===undefined||!isMusicNoteTitleRevisionDenial(writeError))throw writeError;
+              // 먼저 승인된 다른 저장과 겹침(또는 이미 반영됨): 이미 반영이면 확정, 충돌이면 임시본 전체를 보류한다(제목 키가 섞인 오래된 임시본).
+              const settledRevision=await settleRejectedTitleRevisionWrite(uid,current.sourceId,stored,current.updates,exitTitleBase,writeError)
+                .catch(async(settleError)=>{
+                  if((settleError as any)?.message==='music-note-title-revision-conflict'){
+                    holdMusicNoteTitleDraft(uid,current.sourceId,stored.updatedAtMs);
+                    detailDraftStorageConflictsRef.current.add(draftConflictKey(uid,current.sourceId));
+                  }
+                  throw settleError;
+                });
+              committedUpdates={...current.updates,[MUSIC_NOTE_TITLE_REVISION_FIELD]:settledRevision};
+            }
           }
           canonicalCommitted=true;
           const ackResult=await acknowledgeMusicNoteDraftSettlement(uid,current.sourceId,attemptId);
@@ -2716,16 +2810,17 @@ export default function FavoritesPage({
     // user's value stays durable and shown at once, but its resend waits until that request is provably over (the
     // existing quiet window, only for such a receipt). One single-shot timer re-evaluates it; no polling.
     const recoveryTimers = new Set<number>();
-    const runRestartRecovery = async () => {
-      const drafts = await listMusicNoteDetailDrafts(uid);
-      for (const draft of drafts) {
-        if (recoveryCancelled || auth.currentUser?.uid !== uid) return;
+    // 곡 하나의 정산. 'stop' 은 더 진행하지 않음(오프라인·취소·계정 변경)을 뜻한다. 지연 재평가 타이머는 이 함수를 해당 곡에만 다시 부른다:
+    // 전체 목록을 다시 순회하지 않으므로 영수증 N건이어도 곡당 서버 읽기가 N^2 로 늘지 않고, 이미 처리한 곡의 재전송 후보도 되살아나지 않는다.
+    const recoverOne = async (draft: any): Promise<'stop' | void> => {
+      {
+        if (recoveryCancelled || auth.currentUser?.uid !== uid) return 'stop';
         const id = String(draft?.sourceId || '');
         const keys = Object.keys(draft?.updates || {});
-        if (!id || draft.lyricExpectedFingerprint !== undefined || !draft.baseValues) continue;
-        if (!keys.length || !keys.every((key) => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key))) continue;
-        if (isMusicNoteTitleDraftHeld(uid, id, draft.updatedAtMs)) continue;
-        if (globalThis.navigator?.onLine === false) return;
+        if (!id || draft.lyricExpectedFingerprint !== undefined || !draft.baseValues) return;
+        if (!keys.length || !keys.every((key) => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key))) return;
+        if (isMusicNoteTitleDraftHeld(uid, id, draft.updatedAtMs)) return;
+        if (globalThis.navigator?.onLine === false) return 'stop';
         try {
           let deferMs = 0;
           const verified = await withMusicNoteDraftLock(uid, id, async () => {
@@ -2768,12 +2863,12 @@ export default function FavoritesPage({
             return state.draft;
           });
           if (deferMs > 0 && !recoveryCancelled) {
-            const timer = window.setTimeout(() => { recoveryTimers.delete(timer); if (!recoveryCancelled) void runRestartRecovery().catch((error) => console.warn('[1603] Music Note title receipt recovery unavailable:', error)); }, deferMs);
+            const timer = window.setTimeout(() => { recoveryTimers.delete(timer); if (!recoveryCancelled) void recoverOne(draft).catch((error) => console.warn('[1603] Music Note title receipt recovery unavailable:', error)); }, deferMs);
             recoveryTimers.add(timer);
-            continue;
+            return;
           }
-          if (!verified || recoveryCancelled || auth.currentUser?.uid !== uid) continue;
-          if (favoriteDetailPendingPatchRef.current.get(uid, id)) continue;
+          if (!verified || recoveryCancelled || auth.currentUser?.uid !== uid) return;
+          if (favoriteDetailPendingPatchRef.current.get(uid, id)) return;
           // Proven resolved: an earlier exit pass may have raised the marker for the receipt, which no longer exists.
           detailDraftStorageConflictsRef.current.delete(draftConflictKey(uid, id));
           detailDraftRefreshNeededRef.current.delete(draftConflictKey(uid, id));
@@ -2790,6 +2885,12 @@ export default function FavoritesPage({
         } catch (error) {
           console.warn('[1603] Music Note title draft restart recovery deferred:', error);
         }
+      }
+    };
+    const runRestartRecovery = async () => {
+      const drafts = await listMusicNoteDetailDrafts(uid);
+      for (const draft of drafts) {
+        if ((await recoverOne(draft)) === 'stop') return;
       }
     };
     void runRestartRecovery().catch((error) => console.warn('[1603] Music Note title draft restart recovery unavailable:', error));
@@ -8229,6 +8330,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         id: sourceId,
         firestoreId: sourceId,
         __catalogSummary: false,
+        // 실제 문서 본문에서 온 상세는 titleRevision 이 없으면 0(기존·버전 없는 문서). Catalog 요약 행에는 이 값이 없다.
+        [MUSIC_NOTE_TITLE_REVISION_FIELD]: Math.max(readKnownMusicNoteTitleRevision(detail) ?? 0, readKnownMusicNoteTitleRevision(song) ?? 0),
       };
     } catch (error) {
       console.warn('music note detail hydration failed:', error);

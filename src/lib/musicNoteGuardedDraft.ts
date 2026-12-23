@@ -11,6 +11,8 @@ export type MusicNoteDetailPendingDraft = {
   // Values of the edited title keys as the user saw them when editing began. Lets a later
   // open tell "another device changed this" from "our own earlier send landed".
   baseValues?: Record<string, any>;
+  // 제목 편집을 시작한 시점에 서버가 가진 titleRevision(알 수 없으면 없음). 저장은 이 값 + 1 을 조건으로 보낸다.
+  baseTitleRevision?: number;
   storageConflict?: true;
 };
 export type DraftSnapshot = Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
@@ -294,6 +296,7 @@ export const writeMusicNoteDetailDraft = async (
   lyricExpectedFingerprint?: string,
   previous?: DraftSnapshot,
   baseValues?: Record<string, any>,
+  baseTitleRevision?: number,
 ): Promise<MusicNoteDraftWriteResult> => {
   const safeUid = String(uid || '').trim();
   const safeSourceId = String(sourceId || '').trim();
@@ -309,6 +312,7 @@ export const writeMusicNoteDetailDraft = async (
     updates: cleanedUpdates,
     ...(lyricExpectedFingerprint !== undefined ? {lyricExpectedFingerprint} : {}),
     ...(baseValues && Object.keys(clean(baseValues) || {}).length ? { baseValues: clean(baseValues) } : {}),
+    ...(Number.isSafeInteger(baseTitleRevision) && (baseTitleRevision as number) >= 0 ? { baseTitleRevision } : {}),
   };
   return withDraftStore<MusicNoteDraftWriteResult>('unavailable', async store => {
     const pair = await loadPair(store, safeUid, safeSourceId);
@@ -371,8 +375,13 @@ export const listMusicNoteDetailDrafts = async (uid: string): Promise<MusicNoteD
 // Move the exact admitted draft out of both replayable keys BEFORE the
 // canonical request. If this transaction aborts, no server write is allowed.
 // The durable sending state covers tab death, lost ACK and receipt-write failure.
+// 일반(가사 보호 아님) 임시본에서 보류된 제목 부분(타기기 최신 확정·서버가 먼저 승인한 저장과의 충돌)만 남기는 잔여 임시본.
+// 나머지(비제목) 부분이 먼저 자기 영수증으로 저장되고, 확정되면 이 제목 잔여분이 활성 임시본(보류 상태)으로 복원된다.
+const isTitleOnlyResidual = (residual: MusicNoteDetailPendingDraft, expected: DraftSnapshot): boolean =>
+  !isGuarded(residual) && !isGuarded(expected as MusicNoteDetailPendingDraft)
+  && Object.keys(residual.updates || {}).length > 0 && Object.keys(residual.updates).every(key => MUSIC_NOTE_TITLE_KEYS.includes(key));
 export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,expected:DraftSnapshot,sentUpdates:Record<string,any>,expectedEpoch?:number,residual?:MusicNoteDetailPendingDraft):Promise<string>=>{
-  if(residual&&(expectedEpoch!==undefined||residual.uid!==uid||residual.sourceId!==sourceId||!isGuarded(residual)||!Object.keys(clean(residual.updates)||{}).length))throw Error('music-note-split-invalid-residual');
+  if(residual&&(expectedEpoch!==undefined||residual.uid!==uid||residual.sourceId!==sourceId||!(isGuarded(residual)||isTitleOnlyResidual(residual,expected))||!Object.keys(clean(residual.updates)||{}).length))throw Error('music-note-split-invalid-residual');
   if(expectedEpoch!==undefined&&(!Number.isSafeInteger(expectedEpoch)||expectedEpoch<0||expected.lyricExpectedFingerprint===undefined))throw Error('music-note-fence-invalid-epoch');
   const attemptId=crypto.randomUUID();
   const result=await withDraftStore<MusicNoteDraftWriteResult>('unavailable',async store=>{
@@ -407,7 +416,7 @@ export const acknowledgeMusicNoteDraftSettlement=async(uid:string,sourceId:strin
       const residual=receipt.residual;
       if(pair.guarded)store.put(retainConflict(pair.guarded,residual));
       else if(pair.legacy&&!sameMusicNoteDraft(pair.legacy,residual))store.put(retainConflict(makeEnvelope(pair.legacy),residual));
-      else store.put(makeEnvelope(residual));
+      else store.put(isGuarded(residual)?makeEnvelope(residual):residual);
     }
     const {residual:_restored,...settledReceipt}=receipt;
     store.put({...settledReceipt,state:'settled',proof:receipt.proof||proof,...(publicationDone?{publicationPending:false,publicationStage:'done' as const}:{})});
@@ -482,8 +491,17 @@ export const musicNoteSettlementEffectPresent=(receipt:MusicNoteDraftSettlement,
 // Only after this quiet window may a fresh server read-back that shows the
 // canonical document untouched prove that the 'sending' request never landed.
 export const MUSIC_NOTE_SENDING_QUIET_MS=120_000;
+// Rules(후보)가 운영에 강제 적용된 뒤에만 true 로 바꾸는 배포 단계 스위치. false 인 동안은 기존 quiet 창을 유지한다.
+// (클라이언트 먼저 배포 → Rules 강제 → 이 값을 true 로 바꾼 릴리스, 순서는 PR 설명의 배포 계획 참고)
+export const MUSIC_NOTE_TITLE_REVISION_RULES_ENFORCED: boolean = false;
+// 서버 titleRevision 조건 저장(Rules 강제 후)에서는 base revision 을 가진 제목 전용 영수증의 늦은 도착이 다른 저장을
+// 덮어쓸 수 없다(이미 +1 된 문서와 비교해 거절). 그런 영수증은 시간 창 없이 바로 정산·재전송할 수 있다.
+// Rules 강제 전(기본)에는 기존 quiet 창을 그대로 쓴다.
+export const isRevisionProtectedMusicNoteTitleReceipt=(receipt:MusicNoteDraftSettlement):boolean=>
+  MUSIC_NOTE_TITLE_REVISION_RULES_ENFORCED&&Number.isSafeInteger(receipt.snapshot?.baseTitleRevision)
+  &&Object.keys(receipt.sentUpdates||{}).length>0&&Object.keys(receipt.sentUpdates).every(key=>MUSIC_NOTE_TITLE_KEYS.includes(key));
 export const musicNoteSendingQuietElapsed=(receipt:MusicNoteDraftSettlement,nowMs:number):boolean=>
-  receipt.state==='sending'&&(!(Number(receipt.sentAtMs)>0)||nowMs-Number(receipt.sentAtMs)>=MUSIC_NOTE_SENDING_QUIET_MS);
+  receipt.state==='sending'&&(!(Number(receipt.sentAtMs)>0)||nowMs-Number(receipt.sentAtMs)>=MUSIC_NOTE_SENDING_QUIET_MS||isRevisionProtectedMusicNoteTitleReceipt(receipt));
 // A known canonical rejection (as opposed to an uncertain transport error)
 // may restore its own exact snapshot; never replace a competing active row.
 export const recordRejectedMusicNoteDraftSettlement=async(uid:string,sourceId:string,attemptId:string):Promise<MusicNoteDraftWriteResult>=>{

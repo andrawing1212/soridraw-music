@@ -1,9 +1,8 @@
-// #1603 서버 버전 기반 조건부 제목 저장 — Rules 후보 (개발·격리 검증 전용, 운영 배포 아님).
+// #1603 서버 버전 기반 조건부 제목 저장 — favorites Rules 후보 정의(통합 전 블록·후보 블록·치환 함수).
 //
-// 현재 firestore.rules 는 건드리지 않는다. 이 모듈은 현재 파일의 `match /favorites/{favoriteId}`
-// 블록 하나만 후보 블록으로 치환한 전체 Rules 텍스트를 만든다. 현재 블록이 바뀌어 있으면
-// (치환 대상 불일치) 조용히 넘어가지 않고 예외를 던진다.
-// 운영 반영은 별도 승인된 배포 PR에서 같은 치환 결과를 firestore.rules 로 커밋하는 방식이다.
+// 후보 블록은 firestore.rules 에 통합돼 있다(운영 Rules 릴리스는 별도 승인·별도 절차). 이 모듈은 통합 전 favorites
+// 블록(CURRENT)과 통합 블록(CANDIDATE)의 단일 정의이며, 시험이 통합본에서 기준선을 복원하고 통합본이 후보와
+// 바이트 동일한지 검증하는 데 쓴다. 치환 대상이 바뀌어 있으면 조용히 넘어가지 않고 예외를 던진다.
 
 export const CURRENT_FAVORITES_BLOCK = `    // Favorites collection
     match /favorites/{favoriteId} {

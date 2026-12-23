@@ -6,13 +6,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField } from 'firebase/firestore';
-import { buildTitleRevisionCandidateRules } from '../qa/music-note-title-revision/titleRevisionRules.mjs';
+import { buildTitleRevisionCandidateRules, CURRENT_FAVORITES_BLOCK, CANDIDATE_FAVORITES_BLOCK } from '../qa/music-note-title-revision/titleRevisionRules.mjs';
 
 const hostPort = String(process.env.FIRESTORE_EMULATOR_HOST || '');
 assert.match(hostPort, /^127\.0\.0\.1:\d+$/, 'run only against a loopback demo Firestore emulator');
 const [HOST, PORT] = hostPort.split(':');
-const currentRules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+// firestore.rules 에는 후보(titleRevision 강제)가 통합돼 있다. 기준선(통합 전 Rules)은 통합본의 favorites 블록 하나만
+// 기존 블록으로 되돌려 복원하고, 통합본이 후보 빌더 결과와 바이트 동일한지 먼저 확인한다.
+const integratedRules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const integratedAt = integratedRules.indexOf(CANDIDATE_FAVORITES_BLOCK);
+assert.ok(integratedAt >= 0 && integratedRules.indexOf(CANDIDATE_FAVORITES_BLOCK, integratedAt + 1) < 0, 'firestore.rules 에 후보 favorites 블록이 정확히 1개 통합돼 있어야 한다');
+const currentRules = integratedRules.replace(CANDIDATE_FAVORITES_BLOCK, CURRENT_FAVORITES_BLOCK);
 const candidateRules = buildTitleRevisionCandidateRules(currentRules);
+assert.equal(candidateRules, integratedRules, '통합된 firestore.rules 는 후보 빌더 결과와 정확히 같아야 한다');
 
 const makeEnv = (projectId, rules) => initializeTestEnvironment({ projectId, firestore: { host: HOST, port: Number(PORT), rules } });
 const OWNER = 'owner-uid';

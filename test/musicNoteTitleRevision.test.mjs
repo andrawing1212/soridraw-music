@@ -74,9 +74,9 @@ test('거절 사유 판별은 permission-denied 와 호출부 표식만 후보�
   assert.equal(lib.isMusicNoteTitleRevisionDenial(new Error('x')), false);
 });
 
-test('배포 단계 스위치는 기본 false 이고 켜기 전에는 기존 quiet 창이 그대로다', () => {
+test('배포 단계 스위치는 Rules 강제 확인 후 ON(true)이고, 조건부 영수증만 즉시 정산하며 나머지는 기존 quiet 창이 그대로다', () => {
   const guarded = read('src/lib/musicNoteGuardedDraft.ts');
-  assert.match(guarded, /export const MUSIC_NOTE_TITLE_REVISION_RULES_ENFORCED: boolean = false;/);
+  assert.match(guarded, /export const MUSIC_NOTE_TITLE_REVISION_RULES_ENFORCED: boolean = true;/);
   assert.match(guarded, /MUSIC_NOTE_TITLE_REVISION_RULES_ENFORCED&&Number\.isSafeInteger\(receipt\.snapshot\?\.baseTitleRevision\)/);
   assert.match(guarded, /nowMs-Number\(receipt\.sentAtMs\)>=MUSIC_NOTE_SENDING_QUIET_MS\|\|isRevisionProtectedMusicNoteTitleReceipt\(receipt\)/);
 });

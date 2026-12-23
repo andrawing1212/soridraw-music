@@ -138,6 +138,7 @@ import {
   listMusicNoteDetailDrafts,
   mergeMusicNoteDetailDraft,
   musicNoteDraftNeedsPublication,
+  isDetachableMusicNoteReceipt, droppedMusicNoteTitleKeys, musicNoteTitleBaseCompatible,
   musicNoteSettlementEffectPresent,
   musicNoteSendingQuietElapsed,
   MUSIC_NOTE_SENDING_QUIET_MS,
@@ -173,6 +174,7 @@ type MusicNoteDetailPendingPatch = {
   updates: Record<string, any>;
   lyricExpectedFingerprint?: string;
   storedDraft?: Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
+  baseValues?: Record<string, any>;
 };
 
 const mergeMusicNoteDetailPatch = (base: Record<string, any>, patch: Record<string, any>) => ({
@@ -2084,23 +2086,6 @@ export default function FavoritesPage({
     return recorded==='stored'&&await restoreRejectedMusicNoteDraftSettlement(uid,sourceId,attemptId)==='stored';
   };
 
-  // A newer explicit title edit may take over an abandoned, title-only receipt: the user's
-  // latest intent wins, so no stale canonical comparison is needed. A recent send (still
-  // possibly in flight), a lyric/fenced/mixed receipt or any non-title field keeps the
-  // existing protection and the caller reports the refusal to the user.
-  const reclaimAbandonedTitleReceipt=async(uid:string,sourceId:string):Promise<MusicNoteDetailPendingDraft|null>=>{
-    const local=await inspectMusicNoteDetailDraft(uid,sourceId);
-    if(local.status!=='ready'||!local.settlement||local.hasActiveDraft)return null;
-    const receipt=local.settlement;
-    if(receipt.state==='settled'||receipt.publicationPending||receipt.residual||receipt.snapshot.lyricExpectedFingerprint!==undefined)return null;
-    if(receipt.state!=='rejected'&&!musicNoteSendingQuietElapsed(receipt,Date.now()))return null;
-    const keys=Object.keys(receipt.snapshot.updates||{});
-    if(!keys.length||!hasMusicNoteTitlePatch(receipt.snapshot.updates)||keys.some(key=>!MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key)))return null;
-    if(!await restoreDefinitelyRejectedDetailDraft(uid,sourceId,receipt.attemptId))return null;
-    const after=await inspectMusicNoteDetailDraft(uid,sourceId);
-    return after.status==='ready'&&after.draft&&!after.settlement&&!after.draft.storageConflict?after.draft:null;
-  };
-
   // Fence ON, mixed draft: the non-lyric part is saved FIRST through the ordinary
   // path with its own receipt/ACK; the lyric remainder rides inside that receipt and
   // is restored atomically on ACK, so neither side can erase the other. Caller holds
@@ -2178,6 +2163,14 @@ export default function FavoritesPage({
             pending=next;
           }
         }
+        // An earlier request of this song may still be in flight or arrive late. Its receipt is
+        // never overwritten or replayed: the newer draft stays durable and is sent once that request
+        // is provably over (answered, or past the protection window). Editing is never blocked.
+        {const previous=await inspectMusicNoteDetailDraft(uid,id);
+          if(previous.status==='ready'&&previous.settlement?.state==='sending'&&!musicNoteSendingQuietElapsed(previous.settlement,Date.now())){
+            if(auth.currentUser?.uid===uid&&activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('pending');
+            return;
+          }}
         // Verify privacy before making a durable sending receipt. A public song,
         // unavailable Worker or lost ownership must leave the original draft retryable.
         const expectedEpoch=pending.lyricExpectedFingerprint!==undefined?await requireCurrentPrivateLyric(uid,pending.songId):undefined;
@@ -2239,7 +2232,11 @@ export default function FavoritesPage({
         const restored=attemptId&&!canonicalCommitted&&(!canonicalWriteAttempted||rejected)
           ? await restoreDefinitelyRejectedDetailDraft(uid,id,attemptId) : false;
         if(attemptId&&!restored)favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
-        if (canonicalCommitted || (attemptId&&!restored) || message.includes('draft-storage-conflict')) {
+        // A title-only request whose outcome is unknown is an independent receipt: it must not
+        // lock the song, so later edits stay possible (it is retired, never replayed).
+        const detachedTitleSend=!canonicalCommitted&&pending.lyricExpectedFingerprint===undefined
+          &&Object.keys(pending.updates||{}).length>0&&Object.keys(pending.updates).every(key=>MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key));
+        if (canonicalCommitted || (attemptId&&!restored&&!detachedTitleSend) || (message.includes('draft-storage-conflict')&&!(detachedTitleSend&&!attemptId))) {
           markDetailDraftStorageConflict(uid,pending.songId,canonicalCommitted ? '가사는 저장됐습니다. 공개곡 갱신 또는 기기 정리를 확인하려면 곡을 다시 열어주세요.' : attemptId?'저장 결과 또는 기기 정리를 확인하지 못했습니다. 임시본을 보존했으니 곡을 다시 열어주세요.':undefined);
         } else {
           if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('pending');
@@ -2377,24 +2374,37 @@ export default function FavoritesPage({
     // Pending admission is not saved. Warn while awaiting local durability.
     const warnUnaccepted = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warnUnaccepted);
-    const admission = withMusicNoteDraftLock(uid, safeSongId, async () => {
+    // An earlier title request that is still in flight (or unanswered) owns only its own receipt.
+    // A new confirmed edit is admitted as an independent durable draft next to it, so it never
+    // waits for the network: durability is the IndexedDB transaction, nothing else.
+    const runAdmission = async () => {
       if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
       const key=draftConflictKey(uid,safeSongId);
-      const existing = favoriteDetailPendingPatchRef.current.get(uid,safeSongId);
-      // Old receipts/markers (an unresolved send from an earlier session) must not
-      // swallow a newer explicit edit: take over a provably abandoned title-only one.
-      const reclaimed = !existing && hasMusicNoteTitlePatch(patch) ? await reclaimAbandonedTitleReceipt(uid,safeSongId) : null;
-      if (reclaimed) {
+      const local=await inspectMusicNoteDetailDraft(uid,safeSongId);
+      if(local.status==='unavailable')throw new Error('music-note-draft-storage-unavailable');
+      const detached=isDetachableMusicNoteReceipt(local.settlement)&&lyricExpectedFingerprint===undefined;
+      // The earlier request already took the draft with it: this edit starts from a clean slot.
+      const sentAway=detached&&!local.hasActiveDraft;
+      // A title-only draft held back because another device changed the song first: the user's newly
+      // confirmed title is an explicit decision and replaces it (the server value was what they saw).
+      const heldTitleDraft = !detached && !favoriteDetailPendingPatchRef.current.get(uid,safeSongId) && local.draft
+        && !local.settlement && local.draft.lyricExpectedFingerprint === undefined && hasMusicNoteTitlePatch(patch)
+        && Object.keys(local.draft.updates || {}).every(updateKey => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(updateKey))
+        && detailDraftStorageConflictsRef.current.has(key) && !detailDraftRefreshNeededRef.current.has(key)
+        && !(local.draft as any).storageConflict
+        ? { ...local.draft } : null;
+      if(detached||heldTitleDraft){
+        // Markers raised by that same unanswered request (or the held draft) must not refuse the
+        // user's newer, explicit edit.
         detailDraftRefreshNeededRef.current.delete(key);
         detailDraftStorageConflictsRef.current.delete(key);
-      } else {
+      }else{
         if(detailDraftRefreshNeededRef.current.has(key))throw new Error('music-note-draft-refresh-required');
         if (detailDraftStorageConflictsRef.current.has(key)) throw new Error('music-note-draft-storage-conflict');
       }
-      const prior = existing?.storedDraft || existing || reclaimed || undefined;
-      const local=await inspectMusicNoteDetailDraft(uid,safeSongId);
-      if(local.status==='unavailable')throw new Error('music-note-draft-storage-unavailable');
-      if(local.settlement&&(local.settlement.state!=='settled'||local.settlement.publicationPending))throw new Error('music-note-draft-storage-conflict');
+      const existing = sentAway || heldTitleDraft ? undefined : favoriteDetailPendingPatchRef.current.get(uid,safeSongId);
+      const prior = existing?.storedDraft || existing || heldTitleDraft || undefined;
+      if(local.settlement&&(local.settlement.state!=='settled'||local.settlement.publicationPending)&&!detached)throw new Error('music-note-draft-storage-conflict');
       if(!prior&&local.settlement?.state==='settled'&&!local.draft&&detailDraftVerifiedSettlementRef.current.get(uid,safeSongId)!==local.settlement.attemptId){
         requireDraftRefreshAfterMissing(uid,safeSongId);
         throw new Error('music-note-draft-refresh-required');
@@ -2410,20 +2420,37 @@ export default function FavoritesPage({
         : favoritesStore.getFavorites().find((song: any) => String(song?.id || '') === safeSongId);
       const baseVersion = existing?.songId === safeSongId
         ? existing.baseVersion
-        : reclaimed ? reclaimed.baseVersion
         : getMusicNoteDetailSourceVersion(baselineEntry?.songId === safeSongId ? baselineEntry.data : currentSong);
+      // The receipt's own (older) values are never merged into the new draft: only keys the user
+      // touched now are written, so no stale title key can overwrite a newer value.
       const mergedUpdates = existing?.songId === safeSongId
         ? mergeMusicNoteDetailPatch(existing.updates, patch)
-        // A reclaimed receipt contributes no values: only keys the new edit touched are written,
-        // so a stale title key can never overwrite a newer (other-device) value.
         : mergeMusicNoteDetailPatch({}, patch);
-      const updates = pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
+      // While the earlier request is unanswered the baseline is not yet authoritative: do not let it
+      // erase the user's newest intent (e.g. typing the original title back).
+      const updates = sentAway ? mergedUpdates : pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
+      const replacedTitleUpdates = sentAway ? local.settlement?.snapshot.updates : heldTitleDraft?.updates;
+      const droppedTitleKeys = droppedMusicNoteTitleKeys(replacedTitleUpdates, updates);
+      const baseValues: Record<string, any> = { ...((existing as any)?.baseValues || (existing?.storedDraft as any)?.baseValues || {}) };
+      // Accepted starting values per key: what the user saw (possibly an earlier unconfirmed title) and
+      // what the server baseline showed. A later server value outside this set is another device's change.
+      const baselineData = baselineEntry?.songId === safeSongId ? baselineEntry.data : null;
+      for (const titleKey of MUSIC_NOTE_TITLE_PATCH_KEYS) {
+        if (!Object.hasOwn(updates, titleKey)) continue;
+        const accepted = new Set<string>([].concat(baseValues[titleKey] ?? []));
+        // A key the song never had starts as '' (undefined and '' are the same starting value).
+        // The '' start value is accepted only when a real server baseline exists for this song.
+        if (typeof currentSong?.[titleKey] === 'string') accepted.add(currentSong[titleKey]);
+        if (baselineData) accepted.add(typeof baselineData[titleKey] === 'string' ? baselineData[titleKey] : '');
+        baseValues[titleKey] = [...accepted];
+      }
       const pending: MusicNoteDetailPendingPatch = {
         songId: safeSongId,
         baseVersion,
         updatedAtMs: Date.now(),
         updates,
         lyricExpectedFingerprint:(existing?.songId===safeSongId?existing.lyricExpectedFingerprint:undefined)??lyricExpectedFingerprint,
+        ...(Object.keys(baseValues).length ? { baseValues } : {}),
       };
 
       if (Object.keys(updates).length === 0) {
@@ -2433,11 +2460,12 @@ export default function FavoritesPage({
         if(existing)favoriteDetailPendingPatchRef.current.deleteExact(uid,safeSongId,existing);
         if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus(favoriteDetailPendingPatchRef.current.get(uid,safeSongId) ? 'pending' : 'idle');
       } else {
-        const result = await writeMusicNoteDetailDraft(uid, safeSongId, baseVersion, updates, pending.lyricExpectedFingerprint, prior);
+        const result = await writeMusicNoteDetailDraft(uid, safeSongId, baseVersion, updates, pending.lyricExpectedFingerprint, prior, baseValues);
         // Quota/transaction failure: preserve prior row and editor input.
         // No optimistic success or memory-only pending edit.
         requireMusicNoteDraftStored(result);
         if (auth.currentUser?.uid !== uid) throw new Error('music-note-draft-owner-changed');
+        if (droppedTitleKeys.length) showFavoriteToast('직전에 보낸 제목 변경(' + droppedTitleKeys.join(', ') + ')은 서버에 반영됐는지 확인되지 않았고 이번 수정에는 포함되지 않았습니다. 자동으로 다시 보내지 않으니, 서버 값을 확인하고 필요하면 다시 입력해주세요.');
         favoriteDetailPendingPatchRef.current.set(uid,safeSongId,pending);
         if(activeFavoriteEditorSongIdRef.current===safeSongId)setFavoriteDetailSaveStatus('pending');
         syncFavoriteSunoCardMedia(safeSongId, patch);
@@ -2454,7 +2482,17 @@ export default function FavoritesPage({
         if (auth.currentUser?.uid !== uid || getFavoriteDocumentId(current) !== safeSongId) return current;
         return mergeMusicNoteDetailDraft(current, patch);
       });
-    }).catch(error => {
+    };
+    // Only a title-only receipt that already exists (request on the wire) is independent of this edit.
+    // Every other in-flight flush (prompt, folder, public state, lyrics, mixed, or one that has not yet
+    // journaled its receipt) keeps the exclusive per-song lock exactly as before.
+    let bypassLock = false;
+    if (lyricExpectedFingerprint === undefined && favoriteDetailFlushInFlightRef.current.get(uid, safeSongId)) {
+      const probe = await inspectMusicNoteDetailDraft(uid, safeSongId);
+      bypassLock = probe.status === 'ready' && isDetachableMusicNoteReceipt(probe.settlement);
+    }
+    const admission = (bypassLock
+      ? runAdmission() : withMusicNoteDraftLock(uid, safeSongId, runAdmission)).catch(error => {
       if (auth.currentUser?.uid === uid) {
         if (String((error as any)?.message||'').includes('draft-storage-conflict')) markDetailDraftStorageConflict(uid, safeSongId);
         else if(!String((error as any)?.message||'').includes('draft-refresh-required'))showFavoriteToast('기기에 수정 내용을 저장하지 못했습니다. 저장되지 않았으니 입력 내용을 확인하고 다시 시도해주세요.');
@@ -2504,6 +2542,14 @@ export default function FavoritesPage({
           if(lyricOnly===null)return;
           stored=lyricOnly;current=lyricOnly;
         }
+        // An earlier request of this song may still be in flight or arrive late. Its receipt is
+        // never overwritten or replayed: the newer draft stays durable and is sent once that request
+        // is provably over (answered, or past the protection window). Editing is never blocked.
+        {const previous=await inspectMusicNoteDetailDraft(uid,current.sourceId);
+          if(previous.status==='ready'&&previous.settlement?.state==='sending'&&!musicNoteSendingQuietElapsed(previous.settlement,Date.now())){
+            if(auth.currentUser?.uid===uid&&activeFavoriteEditorSongIdRef.current===current.sourceId)setFavoriteDetailSaveStatus('pending');
+            return;
+          }}
         const expectedEpoch=current.lyricExpectedFingerprint!==undefined?await requireCurrentPrivateLyric(uid,current.sourceId):undefined;
         const attemptId=await beginMusicNoteDraftSettlement(uid,current.sourceId,stored,current.updates,expectedEpoch);
         let committedUpdates=current.updates;
@@ -5392,7 +5438,7 @@ export default function FavoritesPage({
       // (admission failures other than these already toast inside queueFavoriteDetailPatch).
       const message = String((error as any)?.message || '');
       if (message.includes('draft-storage-conflict') || message.includes('draft-refresh-required')) {
-        showFavoriteToast('이전 저장 결과를 확인하는 중이라(최대 2분) 이번 수정을 저장하지 못했습니다. 입력은 유지했으니 잠시 후 다시 시도하거나 곡을 다시 열어주세요.');
+        showFavoriteToast('이 곡의 이전 저장 상태를 확인해야 해서 이번 수정을 저장하지 못했습니다. 입력은 유지했으니 곡을 다시 열어 확인해주세요.');
       }
       return;
     }
@@ -8146,10 +8192,17 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             if(unresolved&&titleOnly&&canonicalUntouched&&receipt.state==='sending'&&!musicNoteSendingQuietElapsed(receipt,Date.now())){
               // A send that was cut off by closing the app moments ago: the user's confirmed title is
               // still their latest intent. Show it in the detail exactly as the list does and keep the
-              // receipt (no resend, no cleanup) until the protection window lets the next open resolve it.
+              // receipt (no resend, no cleanup). Editing stays open: a newer edit is its own draft.
               nextSong=mergeMusicNoteDetailDraft(hydrated,receipt.snapshot.updates);
-              const waitSeconds=Math.max(1,Math.ceil((MUSIC_NOTE_SENDING_QUIET_MS-(Date.now()-Number(receipt.sentAtMs||0)))/1000));
-              showFavoriteToast('직전에 보낸 제목 변경의 저장 확인이 끝나지 않았습니다. 변경한 제목을 보존했으며 약 '+waitSeconds+'초 뒤 곡을 다시 열면 이어서 저장합니다.');
+              detailDraftRefreshNeededRef.current.delete(key);
+              showFavoriteToast('직전에 보낸 제목 변경의 서버 확인이 아직 끝나지 않았습니다. 변경한 제목은 그대로 보존되며 계속 수정할 수 있습니다.');
+            }else if(unresolved&&titleOnly&&isDetachableMusicNoteReceipt(receipt)){
+              // Canonical is the only presentation left that the detail can prove: keep list and detail
+              // identical. The unconfirmed title is kept in the receipt (never silently dropped or
+              // replayed over a newer server value); a title confirmed now replaces it explicitly.
+              favoritesStore.clearMusicNoteTitleDraft(uid,sourceId,receipt.snapshot.updatedAtMs);
+              detailDraftRefreshNeededRef.current.delete(key);
+              showFavoriteToast('이 기기의 미확정 제목 변경이 서버에서 확인되지 않았고 서버가 그 사이 바뀌어 자동으로 저장하지 않았습니다. 서버의 최신 제목을 표시하며, 제목을 새로 확정하면 그 값으로 저장됩니다.');
             }else{
               // Canonical is the only presentation left that the detail can prove: keep list and
               // detail identical until the receipt is resolved or a new edit lands.
@@ -8184,7 +8237,11 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         }else if (recovered.storageConflict) {
           markDetailDraftStorageConflict(user.uid, sourceId);
         } else if (recovered.updates && Object.keys(recovered.updates).length > 0) {
-          const compatible = recovered.baseVersion <= 0 || currentVersion <= 0 || currentVersion <= recovered.baseVersion;
+          // A title-only draft is compatible when, for every edited key, the server still shows the value the
+          // user started from (or already shows the draft's own value, i.e. our earlier send landed): a version
+          // bump alone (heart, folder, our own earlier request) is not another device's title change.
+          const titleBaseCompatible = musicNoteTitleBaseCompatible(hydrated, recovered);
+          const compatible = recovered.baseVersion <= 0 || currentVersion <= 0 || currentVersion <= recovered.baseVersion || titleBaseCompatible;
           const recoveredMediaVersion = Math.max(
           Number(recovered.updates?.sunoShareUrlUpdatedAt || 0),
           Number(recovered.updates?.sunoCoverFetchedAt || 0),
@@ -8197,7 +8254,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         const mediaVersionCompatible = recoveredMediaVersion > 0
           && (hydratedMediaVersion <= 0 || hydratedMediaVersion <= recoveredMediaVersion);
         const lyricCompatible=recovered.lyricExpectedFingerprint===undefined||recovered.lyricExpectedFingerprint===musicNoteLyricFingerprint(hydrated);
-        if ((compatible || mediaVersionCompatible) && lyricCompatible) {
+        // A draft that knows the title values it started from is judged by those values only: the media
+        // version rule below says nothing about titles (songs without Suno media always passed it).
+        const compatibleWithServer = Boolean(recovered.baseValues) && recovered.lyricExpectedFingerprint === undefined
+          && Object.keys(recovered.updates).every(updateKey => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(updateKey))
+          ? titleBaseCompatible : (compatible || mediaVersionCompatible);
+        if (compatibleWithServer && lyricCompatible) {
           const recoveredUpdates = pruneFavoriteDetailPatchAgainstBaseline(sourceId, recovered.updates);
             if (Object.keys(recoveredUpdates).length > 0) {
               nextSong = mergeMusicNoteDetailDraft(hydrated, recoveredUpdates);
@@ -8225,6 +8287,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             detailDraftStorageConflictsRef.current.add(key);
             if(!lyricCompatible){noteLyricConflictRef.current=sourceId;showFavoriteToast('다른 기기의 가사와 임시 저장본이 겹칩니다. 두 기록을 보존했습니다.');}
             console.warn('music note detail recovery kept pending because server version advanced', { sourceId });
+            if(lyricCompatible){
+              // Another device changed this song first. Never overwrite it silently and never drop the
+              // local intent: show the server value, keep the draft (not auto-sent), and let a newly
+              // confirmed title replace it explicitly.
+              favoritesStore.clearMusicNoteTitleDraft(uid,sourceId,recovered.updatedAtMs);
+              showFavoriteToast('다른 기기에서 이 곡이 먼저 변경되어 이 기기의 미저장 제목을 자동으로 저장하지 않았습니다. 서버의 최신 내용을 표시하며, 제목을 새로 확정하면 그 값으로 저장됩니다.');
+            }
           }
         }
       }

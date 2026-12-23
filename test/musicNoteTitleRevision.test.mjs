@@ -169,7 +169,9 @@ test('base 인자 없던 공개곡 직접 제목 저장도 상한 base 를 쓰�
   const page = read('src/pages/FavoritesPage.tsx');
   assert.match(page, /capProvenInflatedMusicNoteTitleRevision\(readKnownMusicNoteTitleRevision\(current\), titleRevisionProvenInflatedRef\.current\.get\(directTitleKey\)\)/);
   assert.match(page, /updateFavorite\(sourceId,updates,undefined,undefined,undefined,directTitleBase\)/);
-  assert.match(page, /settleRejectedTitleRevisionWrite\(user\.uid, sourceId, \{ updatedAtMs: 0 \}, updates, deniedBase, writeError\)/);
+  assert.match(page, /settleRejectedTitleRevisionWrite\(user\.uid, sourceId, \{ updatedAtMs: 0 \}, updates, deniedBase, writeError, true\)/);
+  // 토스트 억제는 settle 이 만든 충돌 오류에만 — 그 외 거절/읽기 실패는 error.message 안내를 유지한다.
+  assert.match(page, /sourceCommitted \|\| !\(error instanceof Error && error\.message === 'music-note-title-revision-conflict'\)/);
   assert.match(page, /titleRevisionProvenInflatedRef\.current\.delete\(directTitleKey\)/);
   assert.match(page, /titleRevisionProvenInflatedRef\.current\.delete\(casKey\)/);
 });

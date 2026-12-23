@@ -18339,7 +18339,7 @@ html body :is(#root .soridraw-app-root, .soridraw-detail-modal-portal-scope.sori
 
 /* #1603 — 뮤직노트 디테일 & Edit: 분홍 배경 유지 + 글자/아이콘 검정.
  * 대상은 디테일 패널 안의 hook 클래스(soridraw-detail-pink-black) 요소뿐이다:
- * 공개 버튼(격자 지구본), 연결가이드 버튼, 선택된 1순위 버튼.
+ * 선택된 1순위 버튼. (공개 버튼은 아래 상태별 규칙으로 분리, 연결가이드는 '외국어 추가 생성' 버튼과 동일 색으로 변경되어 제외)
  * index.css 의 `.dark .soridraw-musicnote-theme :where([class*="text-[#FFC1BC]"])`
  * (specificity 0,2,0 / !important)가 글자색을 accent 색으로 덮으므로 더 높은
  * specificity 로 같은 속성만 되돌린다. 배경(분홍)·테두리·크기는 건드리지 않는다. */
@@ -18347,4 +18347,80 @@ html.dark body .soridraw-musicnote-detail-panel button.soridraw-detail-pink-blac
 html.dark body .soridraw-musicnote-detail-panel button.soridraw-detail-pink-black:is(:hover, :active, :focus-visible) {
   color: #101010 !important;
   -webkit-text-fill-color: #101010 !important;
+}
+
+/* #1603 — 뮤직노트 디테일 공개 버튼 상태별 색.
+ * 비공개 = 인접 잠금 버튼 일반 상태(827 규칙: #232325 / #FF8F87)와 동일.
+ * 공개   = 분홍 배경 + 검정 지구본. hover 만으로는 공개 색이 되지 않는다(비공개 hover 는 중립 밝기만 상승).
+ * 연결 미확인(aria-disabled) 비공개는 글자만 흐리게. specificity: body(0,0,1)+panel(0,1,0)+button(0,0,1)+attr(0,1,0)=(0,2,2)
+ * → index.css 의 .dark .soridraw-musicnote-theme :where(...)(0,2,0) 및 827 규칙(0,2,2, 뒤에 선언된 쪽 우선)과 같은 !important 계층. */
+body .soridraw-musicnote-detail-panel
+button[data-soridraw-detail-public-button="true"][data-public="false"] {
+  background: #232325 !important;
+  background-color: #232325 !important;
+  color: #FF8F87 !important;
+  -webkit-text-fill-color: #FF8F87 !important;
+  box-shadow: none !important;
+}
+
+body .soridraw-musicnote-detail-panel
+button[data-soridraw-detail-public-button="true"][data-public="false"][aria-disabled="true"] {
+  color: rgba(255, 255, 255, 0.25) !important;
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.25) !important;
+}
+
+body .soridraw-musicnote-detail-panel
+button[data-soridraw-detail-public-button="true"][data-public="false"]:not(:disabled):hover {
+  background: #2D2D30 !important;
+  background-color: #2D2D30 !important;
+}
+
+body .soridraw-musicnote-detail-panel
+button[data-soridraw-detail-public-button="true"][data-public="true"] {
+  background: #FF7A72 !important;
+  background-color: #FF7A72 !important;
+  color: #101010 !important;
+  -webkit-text-fill-color: #101010 !important;
+  box-shadow: 0 10px 22px rgba(255, 122, 114, 0.18) !important;
+}
+
+body .soridraw-musicnote-detail-panel
+button[data-soridraw-detail-public-button="true"][data-public="true"]:not(:disabled):hover {
+  background: #FF8580 !important;
+  background-color: #FF8580 !important;
+}
+
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
+.soridraw-musicnote-detail-panel button[data-soridraw-detail-public-button="true"][data-public="false"] {
+  background: #E3DBD2 !important;
+  background-color: #E3DBD2 !important;
+  color: #B64F49 !important;
+  -webkit-text-fill-color: #B64F49 !important;
+}
+
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
+.soridraw-musicnote-detail-panel button[data-soridraw-detail-public-button="true"][data-public="false"][aria-disabled="true"] {
+  color: rgba(36, 33, 30, 0.35) !important;
+  -webkit-text-fill-color: rgba(36, 33, 30, 0.35) !important;
+}
+
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
+.soridraw-musicnote-detail-panel button[data-soridraw-detail-public-button="true"][data-public="false"]:not(:disabled):hover {
+  background: #D9D0C6 !important;
+  background-color: #D9D0C6 !important;
+}
+
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
+.soridraw-musicnote-detail-panel button[data-soridraw-detail-public-button="true"][data-public="true"] {
+  background: #D96861 !important;
+  background-color: #D96861 !important;
+  color: #101010 !important;
+  -webkit-text-fill-color: #101010 !important;
+  box-shadow: 0 9px 20px rgba(182, 79, 73, 0.16) !important;
+}
+
+html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
+.soridraw-musicnote-detail-panel button[data-soridraw-detail-public-button="true"][data-public="true"]:not(:disabled):hover {
+  background: #E1716A !important;
+  background-color: #E1716A !important;
 }

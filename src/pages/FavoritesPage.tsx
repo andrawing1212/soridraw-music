@@ -636,7 +636,7 @@ const mergeMusicNoteSearchSource = (base: any[], extra: any[]) => {
   return Array.from(map.values());
 };
 
-function SunoUrlMobileGuideButton() {
+function SunoUrlMobileGuideButton({ matchLyricAddButton = false }: { matchLyricAddButton?: boolean } = {}) {
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<'pc' | 'mobile'>('pc');
   const guideHistoryPushedRef = useRef(false);
@@ -692,7 +692,10 @@ function SunoUrlMobileGuideButton() {
       <button
         type="button"
         onClick={openGuide}
-        className="soridraw-detail-pink-black inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[#FF7A72]/30 bg-[#FF7A72]/10 px-3.5 text-[11px] font-bold text-[#FFC1BC] transition-all hover:border-[#FF7A72]/50 hover:bg-[#FF7A72]/18 hover:text-white active:scale-[0.97]"
+        className={matchLyricAddButton
+          // 뮤직노트 디테일: '외국어 추가 생성' 버튼(LyricLanguageAddCard)과 같은 색 토큰(bg-white/5, text-[#FFC1BC], hover 색 변화 없음). 크기·테두리 폭 유지. (#1603)
+          ? "inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[#FF7A72]/30 bg-white/5 px-3.5 text-[11px] font-bold text-[#FFC1BC] transition-all active:scale-[0.97]"
+          : "inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[#FF7A72]/30 bg-[#FF7A72]/10 px-3.5 text-[11px] font-bold text-[#FFC1BC] transition-all hover:border-[#FF7A72]/50 hover:bg-[#FF7A72]/18 hover:text-white active:scale-[0.97]"}
       >
         연결가이드
       </button>
@@ -11769,6 +11772,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         onClick={() => openFavoriteExplorePublicationDialog(selectedSong)}
                         disabled={isEditing || explorePublicationBusyId === getFavoriteDocumentId(selectedSong)}
                         aria-disabled={!canToggleFavoriteExplorePublication(selectedSong) || undefined}
+                        data-soridraw-detail-public-button="true"
+                        data-public={explorePublicationStateBySongId[getFavoriteDocumentId(selectedSong)]?.status === 'public' ? 'true' : 'false'}
                         onMouseEnter={() => onHover({
                           id: 'detail-explore-visibility',
                           label: explorePublicationStateBySongId[getFavoriteDocumentId(selectedSong)]?.status === 'public' ? '비공개' : '공개',
@@ -11778,17 +11783,16 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         })}
                         onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                         className={cn(
-                          "inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.035] transition-all disabled:cursor-wait disabled:opacity-30",
-                          canToggleFavoriteExplorePublication(selectedSong)
-                            ? "soridraw-detail-pink-black text-white/78 hover:bg-[#FF7A72]/12 hover:text-[#FFC1BC]"
-                            : "cursor-pointer text-white/25 hover:bg-white/[0.055] hover:text-white/40"
+                          // 색은 studioLayout.css 의 [data-soridraw-detail-public-button] 규칙이 상태별(비공개/공개/hover)로 결정한다. (#1603)
+                          "inline-flex h-12 w-12 items-center justify-center rounded-2xl transition-all disabled:cursor-wait disabled:opacity-30",
+                          !canToggleFavoriteExplorePublication(selectedSong) && "cursor-pointer"
                         )}
                         aria-label={explorePublicationStateBySongId[getFavoriteDocumentId(selectedSong)]?.status === 'public' ? 'Explore 비공개' : 'Explore 공개'}
                         title={canToggleFavoriteExplorePublication(selectedSong) ? undefined : '수노 URL을 등록하고 정상 연결해주세요.'}
                       >
                         {explorePublicationBusyId === getFavoriteDocumentId(selectedSong)
                           ? <Loader2 className="h-5 w-5 animate-spin" />
-                          : <MusicNoteGlobeGridIcon className="h-5 w-5" />}
+                          : <MusicNoteGlobeGridIcon className="h-6 w-6" />}
                       </button>
                     )}
 
@@ -11952,7 +11956,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 <section ref={detailSunoUrlSectionRef} className={cn('rounded-[28px] border border-white/10 bg-white/[0.02] p-5 transition-all md:p-6', isDetailSunoUrlHighlighted && 'border-[#FF8C85]/70 shadow-[0_0_0_1px_rgba(255,140,133,0.26),0_18px_52px_rgba(255,122,114,0.24)]')}>
                   <div className="relative">
                     <div className="absolute right-0 top-0">
-                      <SunoUrlMobileGuideButton />
+                      <SunoUrlMobileGuideButton matchLyricAddButton />
                     </div>
                     <div className="min-w-0 pr-[128px]">
                       <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FF8C85]">suno link</div>

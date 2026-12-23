@@ -497,7 +497,8 @@ export const MUSIC_NOTE_SENDING_QUIET_MS=120_000;
 // 되돌리기: true 릴리스가 나간 뒤에는 Rules 를 단독으로 되돌리지 않는다(서버 보호가 사라진 채 quiet 창도 없어 지연 도착 이전 요청+즉시
 //   재전송이 다시 열린다). 클라이언트(false)를 먼저 또는 동시에 되돌린다. 캐시에 남은 true 클라이언트가 있을 수 있으므로 호스팅 되돌리기만으로
 //   안전을 보장하지 않는다 — false 로 고친 새 버전을 앞으로 내보내고(forward fix) 앱 업데이트 안내(app-version.json)로 교체를 유도한다.
-export const MUSIC_NOTE_TITLE_REVISION_RULES_ENFORCED: boolean = false;
+// ④ 단계: 운영 Rules 강제가 확인된 뒤 ON(이 값 true). Rules 를 단독으로 되돌리지 않는다 — 문제 시 이 값을 false 로 고친 새 버전을 앞으로 내보낸다.
+export const MUSIC_NOTE_TITLE_REVISION_RULES_ENFORCED: boolean = true;
 // 서버 titleRevision 조건 저장(Rules 강제 후)에서는 base revision 을 가진 제목 전용 영수증의 늦은 도착이 다른 저장을
 // 덮어쓸 수 없다(이미 +1 된 문서와 비교해 거절). 그런 영수증은 시간 창 없이 바로 정산·재전송할 수 있다.
 // Rules 강제 전(기본)에는 기존 quiet 창을 그대로 쓴다.

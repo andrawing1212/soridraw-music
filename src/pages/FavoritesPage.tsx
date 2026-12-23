@@ -596,7 +596,17 @@ function cn(...inputs: ClassValue[]) {
 }
 
 // 곡 목록 공개 버튼의 격자형(경선·위선) 지구본. 목록·디테일·더보기 메뉴가 같은 아이콘을 쓴다.
-function MusicNoteGlobeGridIcon({className, style}: {className?: string; style?: React.CSSProperties}) {
+// thin: 디테일 전용. 같은 경선·위선 격자를 stroke 1.5(인접 잠금/삭제 아이콘 1.67px와 균형)로 그려 공개/비공개 두 상태가 동일한 기하·선 굵기를 갖는다. 목록·더보기는 기존 fill 형태 그대로. (#1603)
+function MusicNoteGlobeGridIcon({className, style, thin}: {className?: string; style?: React.CSSProperties; thin?: boolean}) {
+  if (thin) {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24" className={className} style={style} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="9.05" />
+        <ellipse cx="12" cy="12" rx="3.1" ry="9.05" />
+        <path d="M3.46 9h17.08M3.46 15h17.08" />
+      </svg>
+    );
+  }
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" className={className} style={style}>
       <path fill="currentColor" d="M12 2.2A9.8 9.8 0 1 0 12 21.8 9.8 9.8 0 0 0 12 2.2Zm6.55 5.9h-2.72a15.4 15.4 0 0 0-1.18-3.15 8.05 8.05 0 0 1 3.9 3.15ZM12 4.15c.72 1.08 1.3 2.4 1.68 3.95h-3.36c.38-1.55.96-2.87 1.68-3.95ZM4.65 14a7.95 7.95 0 0 1 0-4h3.17a17.5 17.5 0 0 0 0 4H4.65Zm.8 2h2.72c.27 1.13.67 2.2 1.18 3.15A8.05 8.05 0 0 1 5.45 16Zm2.72-7.9H5.45a8.05 8.05 0 0 1 3.9-3.15A15.4 15.4 0 0 0 8.17 8.1ZM12 19.85c-.72-1.08-1.3-2.4-1.68-3.85h3.36c-.38 1.45-.96 2.77-1.68 3.85ZM14.07 14H9.93a14.1 14.1 0 0 1 0-4h4.14a14.1 14.1 0 0 1 0 4Zm.58 5.15c.51-.95.91-2.02 1.18-3.15h2.72a8.05 8.05 0 0 1-3.9 3.15ZM16.18 14a17.5 17.5 0 0 0 0-4h3.17a7.95 7.95 0 0 1 0 4h-3.17Z" />
@@ -11792,7 +11802,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       >
                         {explorePublicationBusyId === getFavoriteDocumentId(selectedSong)
                           ? <Loader2 className="h-5 w-5 animate-spin" />
-                          : <MusicNoteGlobeGridIcon className="h-6 w-6" />}
+                          : <MusicNoteGlobeGridIcon className="h-6 w-6" thin />}
                       </button>
                     )}
 

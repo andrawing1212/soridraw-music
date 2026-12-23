@@ -319,6 +319,22 @@ const projectMusicNoteItemForSignal = (
   });
   if (projected && isTrash) Object.assign(projected, trashState);
   if (!projected) return null;
+  // An unconfirmed title preview names the keys the sender really changed, so receivers never paint the
+  // sender's unchanged (possibly older) title parts over their own.
+  if (Array.isArray(source.__musicNoteTitlePreviewKeys)) {
+    projected.__musicNoteTitlePreviewKeys = source.__musicNoteTitlePreviewKeys
+      .filter((key: unknown) => key === 'title' || key === 'koreanTitle' || key === 'englishTitle' || key === 'displayGenre');
+  }
+  // The values the sender edited FROM (only for the changed keys). Receivers use them to tell this sender's own
+  // unsaved edit apart from another device's later change by value, with no read of the server.
+  const previewBase = source.__musicNoteTitlePreviewBase;
+  if (previewBase && typeof previewBase === 'object' && !Array.isArray(previewBase)) {
+    const cleanBase: Record<string, string> = {};
+    for (const key of ['title', 'koreanTitle', 'englishTitle', 'displayGenre']) {
+      if (typeof previewBase[key] === 'string') cleanBase[key] = previewBase[key].slice(0, 300);
+    }
+    if (Object.keys(cleanBase).length) projected.__musicNoteTitlePreviewBase = cleanBase;
+  }
 
   try {
     if (JSON.stringify(projected).length <= MAX_SYNC_ITEM_JSON_CHARS) return projected;
@@ -782,15 +798,17 @@ export const publishMusicNoteSunoMediaDelta = async (
   }, null);
 };
 
+// Returns the UID-wide monotonic RTDB version of this preview (0 when nothing was published). Two devices'
+// confirmations of the same title are ordered by it, never by their clocks.
 export const publishMusicNoteDetailPreviewDelta = async (
   uid: string,
   documentId: string,
   syncItem: unknown,
-): Promise<void> => {
+): Promise<number> => {
   const safeUid = String(uid || '').trim();
   const safeDocumentId = String(documentId || '').trim();
-  if (!safeUid || !safeDocumentId || !syncItem || typeof syncItem !== 'object' || Array.isArray(syncItem)) return;
-  await publishSignal({
+  if (!safeUid || !safeDocumentId || !syncItem || typeof syncItem !== 'object' || Array.isArray(syncItem)) return 0;
+  return publishSignal({
     domain: 'musicNote',
     operation: 'detail-preview',
     uid: safeUid,

@@ -165,6 +165,15 @@ test('Explore 공개 제목 저장은 방금 읽은 원본의 revision 을 base 
   assert.match(explore, /musicNoteTitleRevisionDenied\?:unknown\}\|null\)\?\.musicNoteTitleRevisionDenied===true/);
 });
 
+test('base 인자 없던 공개곡 직접 제목 저장도 상한 base 를 쓰고 거절 시 같은 서버 1회 분류·성공 시 증명 삭제를 거친다', () => {
+  const page = read('src/pages/FavoritesPage.tsx');
+  assert.match(page, /capProvenInflatedMusicNoteTitleRevision\(readKnownMusicNoteTitleRevision\(current\), titleRevisionProvenInflatedRef\.current\.get\(directTitleKey\)\)/);
+  assert.match(page, /updateFavorite\(sourceId,updates,undefined,undefined,undefined,directTitleBase\)/);
+  assert.match(page, /settleRejectedTitleRevisionWrite\(user\.uid, sourceId, \{ updatedAtMs: 0 \}, updates, deniedBase, writeError\)/);
+  assert.match(page, /titleRevisionProvenInflatedRef\.current\.delete\(directTitleKey\)/);
+  assert.match(page, /titleRevisionProvenInflatedRef\.current\.delete\(casKey\)/);
+});
+
 test('정상 저장은 base 를 들고 가는 W1, 알 수 없을 때만 1회 읽기 — 호출 구조 확인', () => {
   const app = read('src/App.tsx');
   assert.match(app, /titleRevisionBase = titleRevisionBaseArg \?\? readKnownMusicNoteTitleRevision\(currentFavorite\) \?\? readKnownMusicNoteTitleRevision\(source\);/);

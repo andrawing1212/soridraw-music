@@ -2128,6 +2128,9 @@ export default function FavoritesPage({
   const titleCasConflictRef = useRef(new Map<string, number>());
   const titleCasRetriggerRef = useRef(new Set<string>());
   // 서버 직접 읽기로 "아는 revision 이 서버 실제값보다 높음"이 증명된 곡 -> {부풀려진 값, 서버 값}. 편집 시작 base 의 상한으로만 쓴다.
+  // 한계(의도): 세션 메모리 한정이라 새로고침하면 사라지고, 행(로컬 캐시·Catalog)의 revision 자체는 낮추지 않는다. 행이 여전히 높으면
+  // 새 세션의 곡당 첫 제목 저장이 "거절→서버 1회 읽기 분류→보류"를 한 번 더 거친다(W1+R1, 안전·복구 가능). 상한은 증명 시점 값에 고정이며,
+  // 같은 곡의 제목 저장이 성공하면(재확정·직접 저장) 증명을 지운다 — 이후 base 는 저장 성공으로 갱신된 행 revision 을 따른다.
   const titleRevisionProvenInflatedRef = useRef(new Map<string, { inflated: number; server: number }>());
   const readOwnedServerSongForTitle = async (uid: string, id: string): Promise<Record<string, any> | null> => {
     const snap = await getDocFromServer(doc(db, 'favorites', id));
@@ -2279,6 +2282,7 @@ export default function FavoritesPage({
           let committedTitleRevision:number|undefined=sendBase===undefined?undefined:sendBase+1;
           try{
             await updateFavorite(pending.songId, sendUpdates, undefined, undefined, undefined, sendBase);
+            if(sendBase!==undefined)titleRevisionProvenInflatedRef.current.delete(casKey);
           }catch(writeError){
             // Rules 가 먼저 승인된 다른 저장(또는 이미 반영된 같은 저장) 때문에 거절: 서버 1회 읽기로 분류한다.
             if(sendBase===undefined||!isMusicNoteTitleRevisionDenial(writeError))throw writeError;
@@ -8024,7 +8028,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         }
         const updates = {...media,...(changed||{})};
         if (Object.keys(updates).length) {
-          await updateFavorite(sourceId,updates);
+          // #1603: base 인자 없는 직접 제목 저장(공개곡 제목 수정). 서버 직접 읽기로 부풀림이 증명된 곡은 그 상한을 base 로 쓰고,
+          // Rules 거절 시에는 임시본 경로와 같은 분류(이미 반영/충돌/부풀림)를 1회 서버 읽기로 거친다. 비제목 저장은 base 를 쓰지 않는다.
+          const directTitleKey = draftConflictKey(user.uid, sourceId);
+          const directTitleBase = hasMusicNoteTitleRevisionKeys(updates)
+            ? capProvenInflatedMusicNoteTitleRevision(readKnownMusicNoteTitleRevision(current), titleRevisionProvenInflatedRef.current.get(directTitleKey))
+            : undefined;
+          try {
+            await updateFavorite(sourceId,updates,undefined,undefined,undefined,directTitleBase);
+            if (directTitleBase !== undefined) titleRevisionProvenInflatedRef.current.delete(directTitleKey);
+          } catch (writeError: any) {
+            const deniedBase = Number(writeError?.musicNoteTitleRevisionBase);
+            if (!isMusicNoteTitleRevisionDenial(writeError) || !Number.isInteger(deniedBase)) throw writeError;
+            await settleRejectedTitleRevisionWrite(user.uid, sourceId, { updatedAtMs: 0 }, updates, deniedBase, writeError);
+          }
           sourceCommitted = true;
           await patchMusicNoteDetailCache({uid:user.uid,sourceId,sourceVersion:Date.now(),updates});
           const baseline = favoriteDetailServerBaselineRef.current;
@@ -8047,7 +8064,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         showFavoriteToast('제목과 공개 설정을 저장했습니다.');
       } catch (error) {
         console.warn('Publication title save failed:',error);
-        showFavoriteToast(sourceCommitted?'뮤직노트 제목은 저장되었습니다. 공개 설정을 다시 저장해주세요.':error instanceof Error?error.message:'제목 저장에 실패했습니다.');
+        // 제목 revision 충돌/부풀림은 settleRejectedTitleRevisionWrite 가 이미 안내 토스트를 띄웠다(내부 오류 코드를 다시 보이지 않는다).
+        if (!(error as {musicNoteCanonicalWriteRejected?:unknown}|null)?.musicNoteCanonicalWriteRejected || sourceCommitted) showFavoriteToast(sourceCommitted?'뮤직노트 제목은 저장되었습니다. 공개 설정을 다시 저장해주세요.':error instanceof Error?error.message:'제목 저장에 실패했습니다.');
       } finally {
         setExplorePublicationBusyId(current=>current===sourceId?null:current);
         explorePublicationMutationInFlightRef.current.delete(sourceId);

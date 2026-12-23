@@ -692,7 +692,7 @@ function SunoUrlMobileGuideButton() {
       <button
         type="button"
         onClick={openGuide}
-        className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[#FF7A72]/30 bg-[#FF7A72]/10 px-3.5 text-[11px] font-bold text-[#FFC1BC] transition-all hover:border-[#FF7A72]/50 hover:bg-[#FF7A72]/18 hover:text-white active:scale-[0.97]"
+        className="soridraw-detail-pink-black inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[#FF7A72]/30 bg-[#FF7A72]/10 px-3.5 text-[11px] font-bold text-[#FFC1BC] transition-all hover:border-[#FF7A72]/50 hover:bg-[#FF7A72]/18 hover:text-white active:scale-[0.97]"
       >
         연결가이드
       </button>
@@ -11780,7 +11780,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         className={cn(
                           "inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.035] transition-all disabled:cursor-wait disabled:opacity-30",
                           canToggleFavoriteExplorePublication(selectedSong)
-                            ? "text-white/78 hover:bg-[#FF7A72]/12 hover:text-[#FFC1BC]"
+                            ? "soridraw-detail-pink-black text-white/78 hover:bg-[#FF7A72]/12 hover:text-[#FFC1BC]"
                             : "cursor-pointer text-white/25 hover:bg-white/[0.055] hover:text-white/40"
                         )}
                         aria-label={explorePublicationStateBySongId[getFavoriteDocumentId(selectedSong)]?.status === 'public' ? 'Explore 비공개' : 'Explore 공개'}
@@ -11819,7 +11819,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                           onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                           onTouchStart={() => onLongPressStart({ id: 'popup-apply-next', label: '다음 곡에 적용', description: '이 곡의 모든 설정을 다음 곡 생성에 적용합니다.' })}
                           onTouchEnd={onLongPressEnd}
-                          className="inline-flex h-[42px] min-w-[124px] items-center justify-center gap-2 rounded-xl bg-[#FF7A72] px-4 text-[13px] font-black text-[#101010] shadow-[0_12px_30px_rgba(255,122,114,0.22)] transition-all hover:bg-[#FF8C85] active:scale-95"
+                          data-soridraw-button-variant="primary"
+                          className="inline-flex h-[42px] min-w-[124px] items-center justify-center gap-2 rounded-xl bg-[#F4A900] px-4 text-[13px] font-black text-[#18110A] shadow-[0_12px_28px_rgba(244,169,0,0.18)] transition-all hover:bg-[#F7B31A] active:scale-95"
                         >
                           <RefreshCw className="h-[17px] w-[17px]" />
                           <span className="whitespace-nowrap font-black tracking-[-0.01em]">다음 곡에 적용</span>
@@ -12032,7 +12033,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                             disabled={!detailSunoUrlInputs[index].trim()}
                             className={cn(
                               'inline-flex h-8 items-center justify-center rounded-xl border px-3 text-[11px] font-bold transition-all disabled:cursor-not-allowed disabled:opacity-35',
-                              detailSunoUrlMainIndex === index ? 'border-[#FF8C85]/65 bg-[#FF7A72]/24 text-[#FFC1BC]' : 'border-white/10 bg-white/[0.035] text-white/50 hover:text-white/75'
+                              detailSunoUrlMainIndex === index ? 'soridraw-detail-pink-black border-[#FF8C85]/65 bg-[#FF7A72]/24 text-[#FFC1BC]' : 'border-white/10 bg-white/[0.035] text-white/50 hover:text-white/75'
                             )}
                           >
                             {detailSunoUrlMainIndex === index ? '1순위' : '1순위로'}

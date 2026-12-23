@@ -156,7 +156,8 @@ jobs:
               if [ "$cur" != "$OLD" ]; then
                 echo "AUTO_RESTORE_OLD start (active=${cur:-unknown} -> $OLD)"
                 RELEASE_MEDIA_WORKER_VERSION="$OLD" node .deploy/release-media-worker-runtime.mjs production restore
-                node "$PATCH" postcheck "$RUNNER_TEMP/state" "$OLD" old ROLLBACK \n                  && echo 'AUTO_RESTORE_OLD=PASS' || echo 'AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED'
+                node "$PATCH" postcheck "$RUNNER_TEMP/state" "$OLD" old ROLLBACK \
+                  && echo 'AUTO_RESTORE_OLD=PASS' || echo 'AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED'
               fi
             fi
             exit "$rc"

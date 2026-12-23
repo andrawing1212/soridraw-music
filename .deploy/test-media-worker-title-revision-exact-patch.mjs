@@ -214,9 +214,15 @@ node() { echo "[node \${*##*/}]" >&2
     *"verify-version"*) if [ "$FAIL" = verify ]; then return 1; fi;;
     *"production activate") ACTIVE=$NEWID; if [ "$FAIL" = activate ]; then return 1; fi;;
     *"production restore") ACTIVE=$OLD_VERSION_ID; echo RESTORED >&2;;
-    *"postcheck"*"POST"*) if [ "$FAIL" = post ]; then return 1; fi
-        if [ "$FAIL" = term ]; then kill -TERM $$; fi
-        if [ "$FAIL" = int ]; then kill -INT $$; fi;;
+    *" postcheck "*)
+        # 인자 검사: <script> postcheck <state> <version> <old|new> <POST|ROLLBACK> 정확히 6개(잔여 인자 금지)
+        if [ "$#" -ne 6 ]; then echo "BAD_POSTCHECK_ARGS($#): $*" >&2; return 97; fi
+        case "$5:$6" in new:POST|old:ROLLBACK) ;; *) echo "BAD_POSTCHECK_MODE: $5 $6" >&2; return 97;; esac
+        if [ "$6" = POST ]; then
+          if [ "$FAIL" = post ]; then return 1; fi
+          if [ "$FAIL" = term ]; then kill -TERM $$; fi
+          if [ "$FAIL" = int ]; then kill -INT $$; fi
+        fi;;
   esac; return 0; }
 curl() { echo '{}'; }
 jq() { cat >/dev/null; return 0; }
@@ -241,11 +247,13 @@ jq() { cat >/dev/null; return 0; }
     const r = run(fail);
     assert.notEqual(r.rc, 0, fail);
     assert(r.restored, `${fail}: OLD 복원`);
+    assert(/AUTO_RESTORE_OLD=PASS/.test(r.out), `${fail}: ROLLBACK 점검(인자 정상)까지 통과`);
   }
   for (const fail of ['term', 'int']) {
     const r = run(fail);
     assert.notEqual(r.rc, 0, `${fail}: 비정상 종료 코드`);
     assert(r.restored, `${fail}: 신호 종료(rc=0 관측 가능)에도 OLD 복원\n${r.out}`);
+    assert(/AUTO_RESTORE_OLD=PASS/.test(r.out), `${fail}: ROLLBACK 점검(인자 정상)까지 통과`);
   }
 });
 

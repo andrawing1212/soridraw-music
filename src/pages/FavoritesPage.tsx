@@ -1184,6 +1184,7 @@ const isFavoriteSoftRemoved = (song: any): boolean => Boolean(
 const isFavoriteInTrash = (song: any): boolean => Boolean(song?.hidden === true || song?.favoriteHidden === true || song?.deletedAt || song?.trashedAt);
 
 const MUSIC_NOTE_TITLE_PATCH_KEYS = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'];
+const titleText = (value: unknown): string => (typeof value === 'string' ? value : '');
 const getFavoriteDocumentId = (song: any): string => String(song?.firestoreId || song?.id || '').trim();
 
 
@@ -2236,7 +2237,7 @@ export default function FavoritesPage({
         // lock the song, so later edits stay possible (it is retired, never replayed).
         const detachedTitleSend=!canonicalCommitted&&pending.lyricExpectedFingerprint===undefined
           &&Object.keys(pending.updates||{}).length>0&&Object.keys(pending.updates).every(key=>MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key));
-        if (canonicalCommitted || (attemptId&&!restored&&!detachedTitleSend) || message.includes('draft-storage-conflict')) {
+        if (canonicalCommitted || (attemptId&&!restored&&!detachedTitleSend) || (message.includes('draft-storage-conflict')&&!(detachedTitleSend&&!attemptId))) {
           markDetailDraftStorageConflict(uid,pending.songId,canonicalCommitted ? '가사는 저장됐습니다. 공개곡 갱신 또는 기기 정리를 확인하려면 곡을 다시 열어주세요.' : attemptId?'저장 결과 또는 기기 정리를 확인하지 못했습니다. 임시본을 보존했으니 곡을 다시 열어주세요.':undefined);
         } else {
           if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('pending');
@@ -2429,6 +2430,11 @@ export default function FavoritesPage({
       // While the earlier request is unanswered the baseline is not yet authoritative: do not let it
       // erase the user's newest intent (e.g. typing the original title back).
       const updates = sentAway ? mergedUpdates : pruneFavoriteDetailPatchAgainstBaseline(safeSongId, mergedUpdates);
+      {
+        const replaced = sentAway ? local.settlement?.snapshot.updates : heldTitleDraft?.updates;
+        const dropped = Object.keys(replaced || {}).filter(titleKey => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(titleKey) && !Object.hasOwn(updates, titleKey));
+        if (dropped.length) showFavoriteToast('이전에 확정했지만 서버에서 확인되지 않은 제목 항목(' + dropped.join(', ') + ')은 이번 수정에 포함되지 않아 자동으로 다시 보내지 않습니다. 필요하면 다시 입력해주세요.');
+      }
       const baseValues: Record<string, any> = { ...((existing as any)?.baseValues || (existing?.storedDraft as any)?.baseValues || {}) };
       // Accepted starting values per key: what the user saw (possibly an earlier unconfirmed title) and
       // what the server baseline showed. A later server value outside this set is another device's change.
@@ -2436,8 +2442,9 @@ export default function FavoritesPage({
       for (const titleKey of MUSIC_NOTE_TITLE_PATCH_KEYS) {
         if (!Object.hasOwn(updates, titleKey)) continue;
         const accepted = new Set<string>([].concat(baseValues[titleKey] ?? []));
-        for (const source of [currentSong, baselineData]) if (typeof source?.[titleKey] === 'string') accepted.add(source[titleKey]);
-        if (accepted.size) baseValues[titleKey] = [...accepted];
+        // A key the song never had starts as '' (undefined and '' are the same starting value).
+        for (const source of [currentSong, baselineData]) accepted.add(typeof source?.[titleKey] === 'string' ? source[titleKey] : '');
+        baseValues[titleKey] = [...accepted];
       }
       const pending: MusicNoteDetailPendingPatch = {
         songId: safeSongId,
@@ -2477,7 +2484,15 @@ export default function FavoritesPage({
         return mergeMusicNoteDetailDraft(current, patch);
       });
     };
-    const admission = (favoriteDetailFlushInFlightRef.current.get(uid, safeSongId)
+    // Only a title-only receipt that already exists (request on the wire) is independent of this edit.
+    // Every other in-flight flush (prompt, folder, public state, lyrics, mixed, or one that has not yet
+    // journaled its receipt) keeps the exclusive per-song lock exactly as before.
+    let bypassLock = false;
+    if (lyricExpectedFingerprint === undefined && favoriteDetailFlushInFlightRef.current.get(uid, safeSongId)) {
+      const probe = await inspectMusicNoteDetailDraft(uid, safeSongId);
+      bypassLock = probe.status === 'ready' && isDetachableMusicNoteReceipt(probe.settlement);
+    }
+    const admission = (bypassLock
       ? runAdmission() : withMusicNoteDraftLock(uid, safeSongId, runAdmission)).catch(error => {
       if (auth.currentUser?.uid === uid) {
         if (String((error as any)?.message||'').includes('draft-storage-conflict')) markDetailDraftStorageConflict(uid, safeSongId);
@@ -8228,7 +8243,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           // bump alone (heart, folder, our own earlier request) is not another device's title change.
           const titleBaseCompatible = Boolean(recovered.baseValues) && recovered.lyricExpectedFingerprint === undefined
             && Object.keys(recovered.updates).every(updateKey => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(updateKey)
-              && (hydrated?.[updateKey] === recovered.updates[updateKey] || ([] as any[]).concat(recovered.baseValues?.[updateKey] ?? []).includes(hydrated?.[updateKey])));
+              && (titleText(hydrated?.[updateKey]) === titleText(recovered.updates[updateKey]) || ([] as any[]).concat(recovered.baseValues?.[updateKey] ?? []).map(titleText).includes(titleText(hydrated?.[updateKey]))));
           const compatible = recovered.baseVersion <= 0 || currentVersion <= 0 || currentVersion <= recovered.baseVersion || titleBaseCompatible;
           const recoveredMediaVersion = Math.max(
           Number(recovered.updates?.sunoShareUrlUpdatedAt || 0),

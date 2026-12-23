@@ -2191,8 +2191,9 @@ export default function FavoritesPage({
         if(supersededTitleKeys.length&&(!Object.keys(sendUpdates).length||(holdTitle&&pending.lyricExpectedFingerprint!==undefined))){
           if(holdTitle){
             // Nothing is sent and nothing is deleted: the stored draft stays exactly as it is, out of every automatic send.
-            favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
+            // Mark the hold first: whatever happens next, the stored draft is never an ordinary auto-send candidate.
             holdMusicNoteTitleDraft(uid,id,stored.updatedAtMs);
+            favoriteDetailPendingPatchRef.current.deleteExact(uid,id,pending);
             detailDraftStorageConflictsRef.current.add(draftConflictKey(uid,id));
             if(auth.currentUser?.uid===uid&&activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('idle');
             return;
@@ -2209,6 +2210,8 @@ export default function FavoritesPage({
         // Mixed draft: the other fields are saved with their own receipt; the held title parts ride inside it as the
         // residual and come back as the active (held) draft once that save is acknowledged.
         const heldResidualAt=Date.now();
+        // The residual becomes an active draft when the save is acknowledged: its hold marker must already exist then.
+        if(holdTitle)holdMusicNoteTitleDraft(uid,id,heldResidualAt);
         attemptId=await beginMusicNoteDraftSettlement(uid,id,stored,sendUpdates,expectedEpoch,holdTitle?{...stored,updates:heldTitleUpdates,updatedAtMs:heldResidualAt}:undefined);
         if(auth.currentUser?.uid!==uid)throw new Error('music-note-draft-owner-changed');
         if(activeFavoriteEditorSongIdRef.current===id)setFavoriteDetailSaveStatus('saving');

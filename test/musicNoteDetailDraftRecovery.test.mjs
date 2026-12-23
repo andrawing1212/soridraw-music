@@ -1737,3 +1737,23 @@ test('the page-exit recovery, the pending count, the list overlay and the restor
   assert.ok(page.includes('const holdTitle=supersededTitleKeys.length>0&&!supersededSettled'));
   assert.ok(page.includes('if(heldTitleDraft)releaseMusicNoteTitleDraftHold(uid,safeSongId)'));
 });
+
+test('1603 확정 직후 종료: 숨김 시 즉시 단일 flush, 강제 종료 후 재실행은 서버 1회 확인 뒤 한 번만 전송한다', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  // 정상 종료(모바일 pagehide 미수신 포함): 같은 single-flight 경로, 미전송 확정 제목이 있을 때만.
+  assert.ok(page.includes("document.addEventListener('visibilitychange', flushOnHidden)"), 'hidden flush registered');
+  assert.ok(page.includes("document.removeEventListener('visibilitychange', flushOnHidden)"), 'hidden flush removed');
+  assert.ok(page.includes("if (document.visibilityState !== 'hidden') return;"));
+  assert.ok(page.includes('if (hasTitle) flushOnPageHide();'), 'hidden uses the same single-flight exit flush');
+  assert.ok(page.includes('const flushOnPageHide = () => {\n      // Direct best-effort exit attempt'));
+  // 강제 종료 재실행: 영수증 없는 title-only durable draft만, 서버 확인(캐시 불가) + base 호환일 때만 보내고 아니면 보류.
+  const recovery = page.slice(page.indexOf('let recoveryCancelled = false;'), page.indexOf('recoveryCancelled = true;'));
+  assert.ok(recovery.includes('state.settlement'), 'a receipt is never replayed');
+  assert.ok(recovery.includes('getDocFromServer(doc(db, \'favorites\', id))'));
+  assert.ok(recovery.includes('snap.metadata.fromCache'), 'cache is no proof');
+  assert.ok(recovery.includes('!musicNoteTitleBaseCompatible(data, state.draft)'));
+  assert.ok(recovery.includes('holdMusicNoteTitleDraft(uid, id, state.draft.updatedAtMs)'), 'another device newer title keeps the draft held');
+  assert.ok(recovery.includes("flushFavoriteDetailPendingPatch('page-exit', id)"), 'existing send path, once');
+  assert.ok(recovery.includes('draft.lyricExpectedFingerprint !== undefined'), 'lyric drafts are not part of this path');
+  assert.ok(!/setInterval|setTimeout|onSnapshot/.test(recovery), 'no polling or listener');
+});

@@ -2686,8 +2686,74 @@ export default function FavoritesPage({
     };
     window.addEventListener('pagehide', flushOnPageHide);
 
+    // Mobile/PWA close (swipe-kill, app switcher) often never delivers pagehide, but visibilitychange->hidden
+    // always precedes it. The confirmed title is sent through the very same single-flight exit flush (a later
+    // pagehide joins it instead of sending again). Only while this device holds a confirmed title that is
+    // not sent yet, so tab switches without a pending title do nothing at all.
+    const flushOnHidden = () => {
+      if (document.visibilityState !== 'hidden') return;
+      const ids = new Set([...favoriteDetailPendingPatchRef.current.ids(uid), ...favoriteDetailDraftPersistInFlightRef.current.ids(uid)]);
+      const hasTitle = [...ids].some((id) => {
+        if (favoriteDetailDraftPersistInFlightRef.current.get(uid, id)) return true;
+        return hasMusicNoteTitlePatch(favoriteDetailPendingPatchRef.current.get(uid, id)?.updates || {});
+      });
+      if (hasTitle) flushOnPageHide();
+    };
+    document.addEventListener('visibilitychange', flushOnHidden);
+
+    // After a forced kill the durable draft (no receipt) is the only trace of the confirmed title, and the
+    // startup recovery ran before this handler existed. Settle it once now: one server read per orphan title
+    // draft proves the canonical title still shows the start value, then the normal single send follows.
+    // A canonical changed by another device keeps the draft held (never auto-sent), exactly like the detail path.
+    let recoveryCancelled = false;
+    void (async () => {
+      const drafts = await listMusicNoteDetailDrafts(uid);
+      for (const draft of drafts) {
+        if (recoveryCancelled || auth.currentUser?.uid !== uid) return;
+        const id = String(draft?.sourceId || '');
+        const keys = Object.keys(draft?.updates || {});
+        if (!id || draft.storageConflict || draft.lyricExpectedFingerprint !== undefined || !draft.baseValues) continue;
+        if (!keys.length || !keys.every((key) => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key))) continue;
+        if (isMusicNoteTitleDraftHeld(uid, id, draft.updatedAtMs)) continue;
+        if (globalThis.navigator?.onLine === false) return;
+        try {
+          const verified = await withMusicNoteDraftLock(uid, id, async () => {
+            const state = await inspectMusicNoteDetailDraft(uid, id);
+            if (state.status !== 'ready' || state.settlement || !state.draft || state.draft.storageConflict || state.draft.updatedAtMs !== draft.updatedAtMs) return null;
+            if (favoriteDetailPendingPatchRef.current.get(uid, id) || favoriteDetailDraftPersistInFlightRef.current.get(uid, id)) return null;
+            const snap = await getDocFromServer(doc(db, 'favorites', id));
+            if (snap.metadata.fromCache || recoveryCancelled || auth.currentUser?.uid !== uid) return null;
+            const data = snap.exists() ? snap.data() : null;
+            if (!data || String(data.uid || data.ownerUid || '') !== uid) return null;
+            if (!musicNoteTitleBaseCompatible(data, state.draft)) {
+              holdMusicNoteTitleDraft(uid, id, state.draft.updatedAtMs);
+              detailDraftStorageConflictsRef.current.add(draftConflictKey(uid, id));
+              return null;
+            }
+            return state.draft;
+          });
+          if (!verified || recoveryCancelled || auth.currentUser?.uid !== uid) continue;
+          if (favoriteDetailPendingPatchRef.current.get(uid, id)) continue;
+          favoriteDetailPendingPatchRef.current.set(uid, id, {
+            songId: id,
+            baseVersion: verified.baseVersion,
+            updatedAtMs: verified.updatedAtMs,
+            updates: verified.updates,
+            baseValues: verified.baseValues,
+            storedDraft: verified,
+          });
+          favoritesStore.rememberMusicNoteTitleDraft(uid, id, verified.updatedAtMs, verified.updates);
+          await flushFavoriteDetailPendingPatch('page-exit', id);
+        } catch (error) {
+          console.warn('[1603] Music Note title draft restart recovery deferred:', error);
+        }
+      }
+    })().catch((error) => console.warn('[1603] Music Note title draft restart recovery unavailable:', error));
+
     return () => {
+      recoveryCancelled = true;
       window.removeEventListener('pagehide', flushOnPageHide);
+      document.removeEventListener('visibilitychange', flushOnHidden);
       void flushSoridrawPageSync(activeUser, 'music-note-exit')
         .catch((error) => console.warn('[081] Music Note page sync pending:', error))
         .finally(unregister);

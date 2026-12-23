@@ -2568,6 +2568,12 @@ export default function FavoritesPage({
       if (!draft?.sourceId) continue;
       // A title held back for a later confirmation of another device is never sent automatically.
       if (isMusicNoteTitleDraftHeld(uid, draft.sourceId, draft.updatedAtMs)) { detailDraftStorageConflictsRef.current.add(draftConflictKey(uid, draft.sourceId)); continue; }
+      // A title-only request cut off before its ACK is an independent 'sending' receipt (no active draft): it is
+      // settled by the restart recovery / explicit reopen, never a storage conflict and never a reason to stop.
+      if (draft.storageConflict && !detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, draft.sourceId))) {
+        const probe = await inspectMusicNoteDetailDraft(uid, draft.sourceId);
+        if (probe.status === 'ready' && !probe.hasActiveDraft && probe.settlement?.state === 'sending' && isDetachableMusicNoteReceipt(probe.settlement)) continue;
+      }
       if (draft.storageConflict || detailDraftStorageConflictsRef.current.has(draftConflictKey(uid, draft.sourceId))) {
         markDetailDraftStorageConflict(uid, draft.sourceId);
         firstError ||= new Error('music-note-draft-storage-conflict');
@@ -2712,21 +2718,41 @@ export default function FavoritesPage({
         if (recoveryCancelled || auth.currentUser?.uid !== uid) return;
         const id = String(draft?.sourceId || '');
         const keys = Object.keys(draft?.updates || {});
-        if (!id || draft.storageConflict || draft.lyricExpectedFingerprint !== undefined || !draft.baseValues) continue;
+        if (!id || draft.lyricExpectedFingerprint !== undefined || !draft.baseValues) continue;
         if (!keys.length || !keys.every((key) => MUSIC_NOTE_TITLE_PATCH_KEYS.includes(key))) continue;
         if (isMusicNoteTitleDraftHeld(uid, id, draft.updatedAtMs)) continue;
         if (globalThis.navigator?.onLine === false) return;
         try {
           const verified = await withMusicNoteDraftLock(uid, id, async () => {
             const state = await inspectMusicNoteDetailDraft(uid, id);
-            if (state.status !== 'ready' || state.settlement || !state.draft || state.draft.storageConflict || state.draft.updatedAtMs !== draft.updatedAtMs) return null;
+            if (state.status !== 'ready') return null;
             if (favoriteDetailPendingPatchRef.current.get(uid, id) || favoriteDetailDraftPersistInFlightRef.current.get(uid, id)) return null;
+            const receipt = state.settlement;
+            // A request cut off by the kill leaves only its 'sending' receipt (the draft moved into it). Never replayed
+            // blindly: one fresh server read decides. Effect present -> acknowledged (nothing is sent). Canonical still
+            // untouched -> the request did not land, the receipt's title is restored as the one draft and sent once.
+            // Anything else (another device changed it) stays exactly as the existing receipt path handles it.
+            if (receipt) {
+              if (!isDetachableMusicNoteReceipt(receipt) || receipt.state !== 'sending' || state.hasActiveDraft || receipt.snapshot.updatedAtMs !== draft.updatedAtMs) return null;
+            } else if (!state.draft || state.draft.storageConflict || state.draft.updatedAtMs !== draft.updatedAtMs) return null;
             const snap = await getDocFromServer(doc(db, 'favorites', id));
             if (snap.metadata.fromCache || recoveryCancelled || auth.currentUser?.uid !== uid) return null;
             const data = snap.exists() ? snap.data() : null;
             if (!data || String(data.uid || data.ownerUid || '') !== uid) return null;
-            if (!musicNoteTitleBaseCompatible(data, state.draft)) {
-              holdMusicNoteTitleDraft(uid, id, state.draft.updatedAtMs);
+            if (receipt) {
+              if (musicNoteSettlementEffectPresent(receipt, data)) {
+                requireMusicNoteDraftStored(await acknowledgeMusicNoteDraftSettlement(uid, id, receipt.attemptId, 'observed'));
+                await cleanupMusicNoteDraftSettlement(uid, id, receipt.attemptId);
+                return null;
+              }
+              if (!musicNoteCanonicalUntouchedForTitleReceipt(data, receipt.snapshot, getMusicNoteDetailSourceVersion(data))) return null;
+              requireMusicNoteDraftStored(await recordRejectedMusicNoteDraftSettlement(uid, id, receipt.attemptId));
+              requireMusicNoteDraftStored(await restoreRejectedMusicNoteDraftSettlement(uid, id, receipt.attemptId));
+              const restored = await inspectMusicNoteDetailDraft(uid, id);
+              return restored.status === 'ready' && !restored.settlement && restored.draft && !restored.draft.storageConflict ? restored.draft : null;
+            }
+            if (!musicNoteTitleBaseCompatible(data, state.draft!)) {
+              holdMusicNoteTitleDraft(uid, id, state.draft!.updatedAtMs);
               detailDraftStorageConflictsRef.current.add(draftConflictKey(uid, id));
               return null;
             }
@@ -2734,6 +2760,9 @@ export default function FavoritesPage({
           });
           if (!verified || recoveryCancelled || auth.currentUser?.uid !== uid) continue;
           if (favoriteDetailPendingPatchRef.current.get(uid, id)) continue;
+          // Proven resolved: an earlier exit pass may have raised the marker for the receipt, which no longer exists.
+          detailDraftStorageConflictsRef.current.delete(draftConflictKey(uid, id));
+          detailDraftRefreshNeededRef.current.delete(draftConflictKey(uid, id));
           favoriteDetailPendingPatchRef.current.set(uid, id, {
             songId: id,
             baseVersion: verified.baseVersion,

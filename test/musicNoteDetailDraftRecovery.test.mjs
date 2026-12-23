@@ -1748,12 +1748,25 @@ test('1603 확정 직후 종료: 숨김 시 즉시 단일 flush, 강제 종료 �
   assert.ok(page.includes('const flushOnPageHide = () => {\n      // Direct best-effort exit attempt'));
   // 강제 종료 재실행: 영수증 없는 title-only durable draft만, 서버 확인(캐시 불가) + base 호환일 때만 보내고 아니면 보류.
   const recovery = page.slice(page.indexOf('let recoveryCancelled = false;'), page.indexOf('recoveryCancelled = true;'));
-  assert.ok(recovery.includes('state.settlement'), 'a receipt is never replayed');
+  assert.ok(recovery.includes('const receipt = state.settlement'), 'a receipt is only settled by server read-back');
   assert.ok(recovery.includes('getDocFromServer(doc(db, \'favorites\', id))'));
   assert.ok(recovery.includes('snap.metadata.fromCache'), 'cache is no proof');
-  assert.ok(recovery.includes('!musicNoteTitleBaseCompatible(data, state.draft)'));
-  assert.ok(recovery.includes('holdMusicNoteTitleDraft(uid, id, state.draft.updatedAtMs)'), 'another device newer title keeps the draft held');
+  assert.ok(recovery.includes('!musicNoteTitleBaseCompatible(data, state.draft!)'));
+  assert.ok(recovery.includes('holdMusicNoteTitleDraft(uid, id, state.draft!.updatedAtMs)'), 'another device newer title keeps the draft held');
   assert.ok(recovery.includes("flushFavoriteDetailPendingPatch('page-exit', id)"), 'existing send path, once');
   assert.ok(recovery.includes('draft.lyricExpectedFingerprint !== undefined'), 'lyric drafts are not part of this path');
   assert.ok(!/setInterval|setTimeout|onSnapshot/.test(recovery), 'no polling or listener');
+});
+
+test('1603 재실행: 끊긴 sending 영수증은 서버 1회 확인으로만 정산(반영=ack, 미반영=복원 후 1회 전송, 타기기 변경=보존), 종료 flush는 이를 충돌로 취급하지 않는다', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const recovery = page.slice(page.indexOf('let recoveryCancelled = false;'), page.indexOf('recoveryCancelled = true;'));
+  assert.ok(recovery.includes('isDetachableMusicNoteReceipt(receipt)') && recovery.includes("receipt.state !== 'sending'") && recovery.includes('state.hasActiveDraft'));
+  assert.ok(recovery.includes('musicNoteSettlementEffectPresent(receipt, data)'), 'landed request is acknowledged, never resent');
+  assert.ok(recovery.includes("acknowledgeMusicNoteDraftSettlement(uid, id, receipt.attemptId, 'observed')"));
+  assert.ok(recovery.includes('musicNoteCanonicalUntouchedForTitleReceipt(data, receipt.snapshot'), 'only an untouched canonical allows restore');
+  assert.ok(recovery.includes('recordRejectedMusicNoteDraftSettlement') && recovery.includes('restoreRejectedMusicNoteDraftSettlement'));
+  assert.ok(recovery.indexOf('musicNoteSettlementEffectPresent') < recovery.indexOf('musicNoteCanonicalUntouchedForTitleReceipt'), 'effect is checked before untouched');
+  // 종료 flush: 영수증만 남은 곡(활성 draft 없음)은 저장소 충돌 표식·안내를 만들지 않는다.
+  assert.ok(page.includes("probe.settlement?.state === 'sending' && isDetachableMusicNoteReceipt(probe.settlement)) continue;"));
 });

@@ -11772,6 +11772,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         onClick={() => openFavoriteExplorePublicationDialog(selectedSong)}
                         disabled={isEditing || explorePublicationBusyId === getFavoriteDocumentId(selectedSong)}
                         aria-disabled={!canToggleFavoriteExplorePublication(selectedSong) || undefined}
+                        data-soridraw-detail-public-button="true"
+                        data-public={explorePublicationStateBySongId[getFavoriteDocumentId(selectedSong)]?.status === 'public' ? 'true' : 'false'}
                         onMouseEnter={() => onHover({
                           id: 'detail-explore-visibility',
                           label: explorePublicationStateBySongId[getFavoriteDocumentId(selectedSong)]?.status === 'public' ? '비공개' : '공개',
@@ -11781,17 +11783,16 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                         })}
                         onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
                         className={cn(
-                          "inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.035] transition-all disabled:cursor-wait disabled:opacity-30",
-                          canToggleFavoriteExplorePublication(selectedSong)
-                            ? "soridraw-detail-pink-black text-white/78 hover:bg-[#FF7A72]/12 hover:text-[#FFC1BC]"
-                            : "cursor-pointer text-white/25 hover:bg-white/[0.055] hover:text-white/40"
+                          // 색은 studioLayout.css 의 [data-soridraw-detail-public-button] 규칙이 상태별(비공개/공개/hover)로 결정한다. (#1603)
+                          "inline-flex h-12 w-12 items-center justify-center rounded-2xl transition-all disabled:cursor-wait disabled:opacity-30",
+                          !canToggleFavoriteExplorePublication(selectedSong) && "cursor-pointer"
                         )}
                         aria-label={explorePublicationStateBySongId[getFavoriteDocumentId(selectedSong)]?.status === 'public' ? 'Explore 비공개' : 'Explore 공개'}
                         title={canToggleFavoriteExplorePublication(selectedSong) ? undefined : '수노 URL을 등록하고 정상 연결해주세요.'}
                       >
                         {explorePublicationBusyId === getFavoriteDocumentId(selectedSong)
                           ? <Loader2 className="h-5 w-5 animate-spin" />
-                          : <MusicNoteGlobeGridIcon className="h-5 w-5" />}
+                          : <MusicNoteGlobeGridIcon className="h-6 w-6" />}
                       </button>
                     )}
 

@@ -38,7 +38,7 @@ class FavoritesStore {
   private titleDraftUid = '';
   // This device's own unsaved title edit. `signalVersion` is the RTDB version its preview got (UID-wide monotonic),
   // which orders two devices' confirmations without comparing their clocks.
-  private titleDrafts = new Map<string, { version: number; patch: Record<string, string>; signalVersion?: number; supersededKeys?: string[] }>();
+  private titleDrafts = new Map<string, { version: number; patch: Record<string, string>; signalVersion?: number; supersededKeys?: string[]; settledKeys?: string[] }>();
   // Another device's unconfirmed title edit, kept apart from the local draft so display and storage never mix.
   private remoteTitlePreviews = new Map<string, RemoteTitlePreview>();
   private titleDraftSources = new WeakMap<object, any>();
@@ -76,6 +76,7 @@ class FavoritesStore {
       patch,
       ...(sameEdit && previous.signalVersion ? { signalVersion: previous.signalVersion } : {}),
       ...(sameEdit && previous.supersededKeys ? { supersededKeys: previous.supersededKeys } : {}),
+      ...(sameEdit && previous.settledKeys ? { settledKeys: previous.settledKeys } : {}),
     });
     this.setFavorites(this.favorites);
   }
@@ -111,6 +112,14 @@ class FavoritesStore {
     // earlier title look current again. A new edit on this device creates a new draft entry and starts over.
     if (keys.size) draft.supersededKeys = [...keys];
     return [...keys].filter(key => Object.hasOwn(updates, key) && Object.hasOwn(draft.patch, key));
+  }
+
+  // True only when every superseded key of this device's unsaved edit has been proven saved by the other device
+  // (canonical row, newer revision, showing its value). A newer revision or the preview alone is no proof.
+  supersededTitleSettled(uid: string, sourceId: string) {
+    if (this.titleDraftUid !== uid) return false;
+    const draft = this.titleDrafts.get(sourceId);
+    return Boolean(draft?.supersededKeys?.length && draft.supersededKeys.every(key => draft.settledKeys?.includes(key)));
   }
 
   getLocalMusicNoteTitlePatch(uid: string, sourceId: string) {
@@ -172,7 +181,13 @@ class FavoritesStore {
       const shown = asText(source[key]);
       const known = remote.accepted?.[key];
       // The canonical row is newer than the revision the sender edited from and already shows the preview value.
-      if (remote.baseVersion > 0 && sourceVersion > remote.baseVersion && shown === value) { delete remote.patch[key]; continue; }
+      if (remote.baseVersion > 0 && sourceVersion > remote.baseVersion && shown === value) {
+        delete remote.patch[key];
+        // The only proof an earlier local edit may be dropped: the other device's title is on the canonical row.
+        const local = this.titleDrafts.get(sourceId);
+        if (local?.supersededKeys?.includes(key)) local.settledKeys = [...new Set([...(local.settledKeys || []), key])];
+        continue;
+      }
       if (known) {
         if (shown !== value && !known.includes(shown)) continue;
       } else if (remote.baseVersion > 0 && sourceVersion > remote.baseVersion) {

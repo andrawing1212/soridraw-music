@@ -5000,12 +5000,15 @@ export default function FavoritesPage({
         || favoriteDetailOpenRequestRef.current !== requestId) return;
       // 031: Detail edits are local-first. Multiple section saves are merged into one
       // pending patch and flushed on page exit or explicit sync.
+      // The keys this confirmation really changes, taken before the draft merge replaces the song.
+      const changedTitleKeys = MUSIC_NOTE_TITLE_PATCH_KEYS.filter(titleKey => Object.hasOwn(payload.updates, titleKey)
+        && String((selectedSong as any)?.[titleKey] ?? '') !== String((payload.updates as any)[titleKey] ?? ''));
       await queueFavoriteDetailPatch(payload.targetSongId, payload.updates);
 
       // Recovered offline drafts publish through the canonical mutation after settlement.
       if (globalThis.navigator?.onLine !== false
         && hasMusicNoteTitlePatch(payload.updates) && auth.currentUser?.uid === uid) {
-        void publishMusicNoteDetailPreviewDelta(uid, payload.targetSongId, payload.nextSong).catch(error => {
+        void publishMusicNoteDetailPreviewDelta(uid, payload.targetSongId, { ...payload.nextSong, __musicNoteTitlePreviewKeys: changedTitleKeys }).catch(error => {
           // The local draft remains authoritative for this edit and will still
           // reach Firestore through the existing page-exit batch.
           console.warn('Music Note title cross-device preview unavailable.', error);
@@ -8302,6 +8305,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       popupOpenedSongIdRef.current = null;
       activeFavoriteEditorSongIdRef.current = null;
       favoriteEditorReadySongIdRef.current = null;
+      nextSong = favoritesStore.applyRemoteMusicNoteTitlePreview(nextSong);
       setSelectedSong({ ...nextSong });
       // app353 — opening Detail proves the exact row already has this media. The list
       // patch below is only transient; route re-entry reloads the authoritative Catalog.

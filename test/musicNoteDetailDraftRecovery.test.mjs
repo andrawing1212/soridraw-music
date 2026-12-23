@@ -129,7 +129,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     syncFavoriteSunoCardMedia: noop,
     patchMusicNoteDetailCache: noop,
     closeSelectedSong: noop,
-    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value },
+    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, applyRemoteMusicNoteTitlePreview: value => value },
     updateFavorite: async (id, updates) => writes.push({ id, updates: structuredClone(updates) }),
   });
 
@@ -236,7 +236,7 @@ test('publication media selection waits for durable draft admission before any p
       explorePublicationDialog:{song,sourceId:'note',state,options,initialSunoIndex:0,selectedSunoIndex:1,titleDraft:null},
       explorePublicationBusyId:null, explorePublicationMutationInFlightRef:{current:inFlight},
       buildPublicationTitlePatch:()=>null, getFavoriteDocumentId:s=>s?.id,
-      favoritesStore:{getFavorites:()=>[song]}, getFavoriteSunoLinks:s=>s.sunoLinks,
+      favoritesStore:{getFavorites:()=>[song],applyRemoteMusicNoteTitlePreview:value=>value}, getFavoriteSunoLinks:s=>s.sunoLinks,
       getFavoriteSunoMainIndex:s=>s.mainSunoIndex, isConnectedFavoriteSunoLink:()=>true,
       buildFavoriteSunoMainSelectionUpdates:(_s,i)=>({mainSunoIndex:i}),
       queueFavoriteDetailPatch:()=>{calls.push('admission');return admission;},
@@ -1053,7 +1053,7 @@ test('reopen after a lost ordinary ACK of a split draft applies the observed eff
     normalizeFavoritePromptForDisplay: String, normalizeFavoriteLyricsForDisplay: String,
     setSelectedSong: (value) => selected.push(value), setIsFavoriteDetailOpening: noop, setFavoriteDetailSaveStatus: noop,
     rememberMusicNoteMediaPreview: noop, syncFavoriteSunoCardMedia: noop, patchMusicNoteDetailCache: noop, closeSelectedSong: noop,
-    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value },
+    favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, applyRemoteMusicNoteTitlePreview: value => value },
   });
   await exports.openFavoriteDetail(song);
   assert.deepEqual(toasts.filter((message) => message.includes('저장 결과를 확인하지 못했습니다')), [], toasts.join('|'));
@@ -1498,4 +1498,103 @@ test('a title receipt is judged untouched by its title values, not only by the d
   // No recorded start values (older drafts), or any non-title key: only the version proves it.
   assert.equal(drafts.musicNoteCanonicalUntouchedForTitleReceipt({ title: 'A' }, { ...snapshot, baseValues: undefined }, 250), false);
   assert.equal(drafts.musicNoteCanonicalUntouchedForTitleReceipt({ title: 'A' }, { ...snapshot, updates: { ...snapshot.updates, prompt: 'x' } }, 250), false);
+});
+
+test('a received title preview shows only changed keys and yields by revision lineage and values, not by device clocks', () => {
+  const uid = 'account';
+  let monotonic = 1000;
+  const makeStore = () => {
+    const storeModule = {};
+    runInNewContext(transpile(source('src/hooks/useFavoritesStore.ts')), {
+      exports: storeModule,
+      performance: { now: () => monotonic },
+      require: (name) => name === 'react' ? {} : name.includes('musicNoteDetailCache')
+        ? { getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs || 0 }
+        : { isMusicNoteItemRemoved: () => false },
+    });
+    return storeModule;
+  };
+  const row = { id: 'note', uid, updatedAtMs: 1000, title: 'Old', koreanTitle: '옛', englishTitle: 'Eng', displayGenre: 'Pop' };
+  const shown = (store) => store.favoritesStore.getFavorites()[0];
+
+  // Only the changed key is previewed: the receiver's own englishTitle is never painted over.
+  let store = makeStore();
+  store.favoritesStore.setFavorites([row]);
+  store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'New' }, 1000, { title: 'Old' });
+  assert.equal(shown(store).title, 'New');
+  assert.equal(shown(store).englishTitle, 'Eng');
+  assert.equal(store.favoritesStore.applyRemoteMusicNoteTitlePreview({ ...row }).title, 'New');
+
+  // Same revision as the sender's base (also an equal version) and older rows keep the preview.
+  store.favoritesStore.setFavorites([{ ...row }]);
+  assert.equal(shown(store).title, 'New');
+  store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 900 }]);
+  assert.equal(shown(store).title, 'New');
+  // A canonical row newer than the sender's base (the sender's own write or anyone else's) takes over.
+  store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 1001, title: 'Written' }]);
+  assert.equal(shown(store).title, 'Written');
+  assert.equal(store.favoritesStore.applyRemoteMusicNoteTitlePreview({ ...row, updatedAtMs: 1001, title: 'Written' }).title, 'Written');
+
+  // A third writer with a slow clock (older updatedAtMs than the base) that changed a previewed key is not hidden.
+  store = makeStore();
+  store.favoritesStore.setFavorites([row]);
+  store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'New' }, 1000, { title: 'Old' });
+  store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 400, title: 'Third device' }]);
+  assert.equal(shown(store).title, 'Third device');
+
+  // Without verified starting values only the revision lineage decides (an unknown older row stays covered).
+  store = makeStore();
+  store.favoritesStore.setFavorites([row]);
+  store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'New' }, 1000);
+  store.favoritesStore.setFavorites([{ ...row, updatedAtMs: 400, title: 'Stale cache' }]);
+  assert.equal(shown(store).title, 'New');
+
+  // Backstop on this device's monotonic clock for a sender that never wrote.
+  store = makeStore();
+  store.favoritesStore.setFavorites([row]);
+  store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'New' }, 1000, { title: 'Old' });
+  monotonic += 5 * 60_000 - 1;
+  store.favoritesStore.setFavorites([{ ...row }]);
+  assert.equal(shown(store).title, 'New');
+  monotonic += 2;
+  store.favoritesStore.setFavorites([{ ...row }]);
+  assert.equal(shown(store).title, 'Old');
+
+  // An older signal never replaces a newer preview, and another account/song is untouched.
+  store = makeStore();
+  store.favoritesStore.setFavorites([row, { ...row, id: 'other' }]);
+  store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'New' }, 1000, { title: 'Old' });
+  store.favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 4000, { title: 'Older' }, 1000, { title: 'Old' });
+  assert.equal(shown(store).title, 'New');
+  assert.equal(store.favoritesStore.getFavorites()[1].title, 'Old');
+});
+
+test('consecutive received previews continue the earlier one even though the first preview was merged into the local row', () => {
+  const uid = 'account';
+  const storeModule = {};
+  runInNewContext(transpile(source('src/hooks/useFavoritesStore.ts')), {
+    exports: storeModule,
+    performance: { now: () => 1 },
+    require: (name) => name === 'react' ? {} : name.includes('musicNoteDetailCache')
+      ? { getMusicNoteDetailSourceVersion: (value) => value?.updatedAtMs || 0 }
+      : { isMusicNoteItemRemoved: () => false },
+  });
+  const { favoritesStore } = storeModule;
+  const canonical = { id: 'note', uid, updatedAtMs: 1000, title: 'Old', koreanTitle: '옛', englishTitle: 'Eng' };
+  favoritesStore.setFavorites([canonical]);
+  favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 5000, { title: 'B', englishTitle: 'EB' }, 1000, { title: 'Old', englishTitle: 'Eng' });
+  // The receiver merged preview B into its own row (same revision), then preview C arrives for the title only.
+  const mergedRow = { ...canonical, title: 'B', englishTitle: 'EB' };
+  favoritesStore.setFavorites([mergedRow]);
+  favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, 'note', 6000, { title: 'C' }, 1000, { title: 'B' });
+  assert.equal(favoritesStore.getFavorites()[0].title, 'C');
+  // Earlier previewed keys stay previewed.
+  assert.equal(favoritesStore.getFavorites()[0].englishTitle, 'EB');
+  // The stale canonical row from the Catalog (old values) does not count as another device's change.
+  favoritesStore.setFavorites([{ ...canonical }]);
+  assert.equal(favoritesStore.getFavorites()[0].title, 'C');
+  assert.equal(favoritesStore.getFavorites()[0].englishTitle, 'EB');
+  // A value nobody previewed or started from is another writer's change and takes over.
+  favoritesStore.setFavorites([{ ...canonical, title: 'Somebody else' }]);
+  assert.equal(favoritesStore.getFavorites()[0].title, 'Somebody else');
 });

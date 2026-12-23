@@ -319,6 +319,12 @@ const projectMusicNoteItemForSignal = (
   });
   if (projected && isTrash) Object.assign(projected, trashState);
   if (!projected) return null;
+  // An unconfirmed title preview names the keys the sender really changed, so receivers never paint the
+  // sender's unchanged (possibly older) title parts over their own.
+  if (Array.isArray(source.__musicNoteTitlePreviewKeys)) {
+    projected.__musicNoteTitlePreviewKeys = source.__musicNoteTitlePreviewKeys
+      .filter((key: unknown) => key === 'title' || key === 'koreanTitle' || key === 'englishTitle' || key === 'displayGenre');
+  }
 
   try {
     if (JSON.stringify(projected).length <= MAX_SYNC_ITEM_JSON_CHARS) return projected;

@@ -11467,10 +11467,25 @@ const toggleCycleVariantSelection = (
         // paint the previous title over it. Keep it as a title overlay ordered by the signal version: any
         // canonical row written later (the sender's own exit write, another device) takes over by itself.
         const previewTitlePatch: Record<string, string> = {};
+        const knownRow = favoritesStore.getFavorites().map(song => favoritesStore.getMusicNoteTitleSource(song))
+          .find(song => String(song?.firestoreId || song?.id || '').trim() === remoteFavoriteId);
+        const senderChangedKeys: unknown = remoteItem?.__musicNoteTitlePreviewKeys;
         for (const titleKey of ['title', 'koreanTitle', 'englishTitle', 'displayGenre']) {
-          if (typeof remoteItem?.[titleKey] === 'string') previewTitlePatch[titleKey] = remoteItem[titleKey];
+          if (typeof remoteItem?.[titleKey] !== 'string') continue;
+          // An older sender names no keys: then only keys that differ from this device's own row are previewed.
+          const isChanged = Array.isArray(senderChangedKeys)
+            ? senderChangedKeys.includes(titleKey)
+            : !knownRow || String(knownRow[titleKey] ?? '') !== remoteItem[titleKey];
+          if (isChanged) previewTitlePatch[titleKey] = remoteItem[titleKey];
         }
-        favoritesStore.rememberMusicNoteTitleDraft(uid, remoteFavoriteId, remoteVersion, previewTitlePatch);
+        // The sender edited from this canonical revision. When this device holds exactly that revision its
+        // values are the verified starting values; otherwise only the revision lineage is used.
+        const previewBaseVersion = Math.max(0, Number(remoteItem?.updatedAtMs || 0));
+        const previewBaseValues: Record<string, string> | undefined = knownRow
+          && previewBaseVersion > 0 && Number(knownRow.updatedAtMs || 0) === previewBaseVersion
+          ? Object.fromEntries(Object.keys(previewTitlePatch).map(titleKey => [titleKey, typeof knownRow[titleKey] === 'string' ? knownRow[titleKey] : '']))
+          : undefined;
+        favoritesStore.rememberRemoteMusicNoteTitlePreview(uid, remoteFavoriteId, remoteVersion, previewTitlePatch, previewBaseVersion, previewBaseValues);
       }
 
       if (remoteItem || removed || isRemovalOperation) {
@@ -11514,7 +11529,19 @@ const toggleCycleVariantSelection = (
           let next = previousItems.filter(
             (item) => !changedIds.has(String(item?.id || item?.firestoreId || '').trim())
           );
-          for (const item of remoteItems) {
+          for (const rawItem of remoteItems) {
+            let item = rawItem;
+            if (normalizedOperation === 'detail-preview' && item && typeof item === 'object') {
+              // Only the keys the sender changed may overwrite this device's own title parts.
+              const { __musicNoteTitlePreviewKeys: previewKeys, ...itemWithoutMarker } = item as Record<string, any>;
+              const previousForPreview = previousById.get(String(item?.id || item?.firestoreId || '').trim());
+              item = itemWithoutMarker;
+              if (Array.isArray(previewKeys) && previousForPreview) {
+                for (const titleKey of ['title', 'koreanTitle', 'englishTitle', 'displayGenre']) {
+                  if (!previewKeys.includes(titleKey) && titleKey in previousForPreview) (item as any)[titleKey] = previousForPreview[titleKey];
+                }
+              }
+            }
             if (isFavoriteSoftRemoved(item) && !isTrashSignal) continue;
             const itemId = String(item?.id || item?.firestoreId || '').trim();
             const previousItem = itemId ? previousById.get(itemId) : null;

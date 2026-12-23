@@ -608,14 +608,14 @@ const createFenceTab = ({ ordinary = { writes: [], fail: null }, drafts, server,
   const toasts = [];
   const page = source('src/pages/FavoritesPage.tsx');
   const names = ['pruneFavoriteDetailPatchAgainstBaseline', 'draftConflictKey', 'markDetailDraftStorageConflict', 'requireDraftRefreshAfterMissing',
-    'restoreDefinitelyRejectedDetailDraft', 'reclaimAbandonedTitleReceipt', 'requireCurrentPrivateLyric', 'settleNonLyricPartFirst', 'queueFavoriteDetailPatch', 'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
+    'restoreDefinitelyRejectedDetailDraft', 'requireCurrentPrivateLyric', 'settleNonLyricPartFirst', 'queueFavoriteDetailPatch', 'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
   const slice = (marker) => {
     const start = page.indexOf(marker);
     assert.notEqual(start, -1, marker);
     const end = page.indexOf('\n  };', start) + '\n  };'.length;
     return page.slice(start, end);
   };
-  const functions = names.map((name) => ['requireCurrentPrivateLyric', 'restoreDefinitelyRejectedDetailDraft', 'reclaimAbandonedTitleReceipt'].includes(name) ? slice('  const ' + name + '=async')
+  const functions = names.map((name) => ['requireCurrentPrivateLyric', 'restoreDefinitelyRejectedDetailDraft'].includes(name) ? slice('  const ' + name + '=async')
     : name === 'queueFavoriteDetailPatch' ? slice('  const queueFavoriteDetailPatch = async') : extractFunction(page, name)).join('\n');
   const calls = { updateFavorite: [], ackLost: 0 };
   runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
@@ -1249,7 +1249,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
     const exports = {};
     const user = { uid };
     const workIndex = () => ({ current: new drafts.MusicNoteSongWorkIndex() });
-    const names = ['reclaimAbandonedTitleReceipt', 'restoreDefinitelyRejectedDetailDraft', 'queueFavoriteDetailPatch', 'commitFavoriteDraftIfNeeded', 'handleSave', 'cancelModalEditing', 'closeSelectedSong',
+    const names = ['restoreDefinitelyRejectedDetailDraft', 'queueFavoriteDetailPatch', 'commitFavoriteDraftIfNeeded', 'handleSave', 'cancelModalEditing', 'closeSelectedSong',
       'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
     const page = source('src/pages/FavoritesPage.tsx');
     const noop = () => {};
@@ -1267,7 +1267,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
       extractFunction(sync, 'publishMusicNoteDetailPreviewDelta', '', 'export const'),
       sync.slice(hookStart, hookEnd + '\n});'.length),
       ...names.map((name) => {
-        if (!['reclaimAbandonedTitleReceipt', 'restoreDefinitelyRejectedDetailDraft'].includes(name)) return extractFunction(page, name);
+        if (!['restoreDefinitelyRejectedDetailDraft'].includes(name)) return extractFunction(page, name);
         const start = page.indexOf('  const ' + name + '=async');
         assert.notEqual(start, -1, name);
         return page.slice(start, page.indexOf('\n  };', start) + '\n  };'.length);
@@ -1402,4 +1402,31 @@ test('a sending receipt is journaled with its send time and only a quiet, untouc
   const restored = await drafts.inspectMusicNoteDetailDraft('account', 'note');
   assert.equal(restored.draft.updates.title, 'edited');
   assert.equal(restored.settlement, undefined);
+});
+
+test('a newer title edit is stored next to an unanswered title receipt and is never removed by that receipt', async () => {
+  const drafts = createDraftStorage();
+  await drafts.writeMusicNoteDetailDraft('account', 'note', 100, { title: 'A' });
+  const first = (await drafts.inspectMusicNoteDetailDraft('account', 'note')).draft;
+  const attemptId = await drafts.beginMusicNoteDraftSettlement('account', 'note', first, first.updates);
+  const receipt = (await drafts.inspectMusicNoteDetailDraft('account', 'note')).settlement;
+  assert.equal(drafts.isDetachableMusicNoteReceipt(receipt), true);
+  // B is durable immediately, without waiting for the request, with the values the user started from.
+  assert.equal(await drafts.writeMusicNoteDetailDraft('account', 'note', 100, { title: 'B' }, undefined, undefined, { title: ['A', 'orig'] }), 'stored');
+  let state = await drafts.inspectMusicNoteDetailDraft('account', 'note');
+  assert.equal(state.hasActiveDraft, true);
+  assert.equal(state.draft.storageConflict, undefined);
+  assert.deepEqual(state.draft.baseValues, { title: ['A', 'orig'] });
+  // The unanswered request may still land: the newer draft cannot be sent over it yet.
+  const second = state.draft;
+  await assert.rejects(drafts.beginMusicNoteDraftSettlement('account', 'note', second, second.updates));
+  // Late ACK / cleanup of the old attempt never deletes B.
+  assert.equal(await drafts.acknowledgeMusicNoteDraftSettlement('account', 'note', attemptId), 'stored');
+  assert.equal(await drafts.cleanupMusicNoteDraftSettlement('account', 'note', attemptId), 'cleared');
+  state = await drafts.inspectMusicNoteDetailDraft('account', 'note');
+  assert.equal(state.draft.updates.title, 'B');
+  assert.equal(state.settlement, undefined);
+  // A lyric (guarded) or non-title receipt keeps the old protection.
+  assert.equal(drafts.isDetachableMusicNoteReceipt({ ...receipt, snapshot: { ...receipt.snapshot, updates: { prompt: 'x' } } }), false);
+  assert.equal(drafts.isDetachableMusicNoteReceipt({ ...receipt, snapshot: { ...receipt.snapshot, lyricExpectedFingerprint: 'fp' } }), false);
 });

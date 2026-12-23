@@ -8,6 +8,9 @@ export type MusicNoteDetailPendingDraft = {
   updatedAtMs: number;
   updates: Record<string, any>;
   lyricExpectedFingerprint?: string;
+  // Values of the edited title keys as the user saw them when editing began. Lets a later
+  // open tell "another device changed this" from "our own earlier send landed".
+  baseValues?: Record<string, any>;
   storageConflict?: true;
 };
 export type DraftSnapshot = Pick<MusicNoteDetailPendingDraft, 'baseVersion' | 'updates' | 'lyricExpectedFingerprint'>;
@@ -212,7 +215,19 @@ const loadPair = async (store: IDBObjectStore, uid: string, sourceId: string): P
   ]);
   return normalizePair(store, { legacy, guarded, settlement:withRejectionProof(settlement) });
 };
-const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.migrationFailed || (pair.settlement && (pair.settlement.state!=='settled'||pair.settlement.publicationPending)) || (pair.guarded && (pair.legacy || pair.guarded.conflicts.length)));
+export const MUSIC_NOTE_TITLE_KEYS: readonly string[] = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'];
+// A title-only, non-fenced receipt that never produced an ACK is an independent obligation:
+// a newer, separately persisted title edit may exist next to it. Its request can no longer be
+// changed or cancelled here; it is only ever retired (never replayed) once it is provably old.
+export const isDetachableMusicNoteReceipt = (receipt?: MusicNoteDraftSettlement): boolean => Boolean(receipt
+  && (receipt.state === 'sending' || receipt.state === 'rejected') && !receipt.residual && !receipt.publicationPending
+  && receipt.snapshot.lyricExpectedFingerprint === undefined
+  && Object.keys(receipt.snapshot.updates || {}).length > 0
+  && Object.keys(receipt.snapshot.updates).every(key => MUSIC_NOTE_TITLE_KEYS.includes(key)));
+const settlementBlocks = (pair: DraftPair): boolean => Boolean(pair.settlement
+  && (pair.settlement.state!=='settled'||pair.settlement.publicationPending)
+  && !(isDetachableMusicNoteReceipt(pair.settlement) && pair.legacy && !pair.guarded && !isGuarded(pair.legacy)));
+const pairHasConflict = (pair: DraftPair): boolean => Boolean(pair.migrationFailed || settlementBlocks(pair) || (pair.guarded && (pair.legacy || pair.guarded.conflicts.length)));
 const visibleDraft = (pair: DraftPair): MusicNoteDetailPendingDraft | null => {
   const draft = pair.guarded?.draft || pair.legacy || (pair.settlement && (pair.settlement.state !== 'settled' || pair.settlement.publicationPending) ? pair.settlement.snapshot : undefined);
   return draft ? { ...draft, ...(pairHasConflict(pair) ? { storageConflict: true as const } : {}) } : null;
@@ -256,6 +271,7 @@ export const writeMusicNoteDetailDraft = async (
   updates: Record<string, any>,
   lyricExpectedFingerprint?: string,
   previous?: DraftSnapshot,
+  baseValues?: Record<string, any>,
 ): Promise<MusicNoteDraftWriteResult> => {
   const safeUid = String(uid || '').trim();
   const safeSourceId = String(sourceId || '').trim();
@@ -270,10 +286,12 @@ export const writeMusicNoteDetailDraft = async (
     updatedAtMs: Date.now(),
     updates: cleanedUpdates,
     ...(lyricExpectedFingerprint !== undefined ? {lyricExpectedFingerprint} : {}),
+    ...(baseValues && Object.keys(clean(baseValues) || {}).length ? { baseValues: clean(baseValues) } : {}),
   };
   return withDraftStore<MusicNoteDraftWriteResult>('unavailable', async store => {
     const pair = await loadPair(store, safeUid, safeSourceId);
-    if (pair.migrationFailed || (pair.settlement && (pair.settlement.state!=='settled'||pair.settlement.publicationPending))) return 'conflict';
+    if (pair.migrationFailed || (pair.settlement && (pair.settlement.state!=='settled'||pair.settlement.publicationPending)
+      && !(isDetachableMusicNoteReceipt(pair.settlement) && !isGuarded(record) && !pair.guarded))) return 'conflict';
     if (pair.guarded) {
       if (isGuarded(record) && !pairHasConflict(pair) && (sameMusicNoteDraft(pair.guarded.draft, previous) || sameMusicNoteDraft(pair.guarded.draft, record))) {
         store.put(makeEnvelope(record));
@@ -339,6 +357,9 @@ export const beginMusicNoteDraftSettlement = async (uid:string,sourceId:string,e
     const pair=await loadPair(store,uid,sourceId);
     const current=pair.guarded?.draft||pair.legacy;
     if(pairHasConflict(pair)||!current||!sameMusicNoteDraft(current,expected))return 'conflict';
+    // Retiring an earlier detachable receipt (overwritten below) is only allowed once its request
+    // can no longer be in flight; the caller checks the same rule first and defers without error.
+    if(pair.settlement&&pair.settlement.state!=='settled'&&pair.settlement.state!=='rejected'&&!musicNoteSendingQuietElapsed(pair.settlement,Date.now()))return 'conflict';
     const settlement:MusicNoteDraftSettlement={key:settlementKeyFor(uid,sourceId),uid:null,ownerUid:uid,sourceId,attemptId,sentAtMs:Date.now(),...(expectedEpoch===undefined?{}:{fenceAttempt:{operationId:attemptId,expectedEpoch}}),...(residual?{residual:clean(residual)}:{}),state:'sending',publicationPending:musicNoteDraftNeedsPublication({...current, updates: sentUpdates}),snapshot:current,sentUpdates:clean(sentUpdates)};
     store.put(settlement);
     store.delete(pair.guarded?.key||current.key);

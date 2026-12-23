@@ -145,13 +145,77 @@ test('후보 Rules', async (t) => {
       await assertSucceeds(updateDoc(song(admin, 'a1'), { title: 'admin-edit', titleRevision: 2 }));
     });
 
-    await t.test('공유 읽기 전용 사본(sharedReadOnly)은 원작자의 새 제목으로 전체 재저장(setDoc merge)이 계속 가능', async () => {
-      await seedSong(env, 'sh1', { sharedReadOnly: true, title: 'creator-old' });
-      await assertSucceeds(setDoc(song(device(env), 'sh1'), { uid: OWNER, sharedReadOnly: true, title: 'creator-new' }, { merge: true }));
-      assert.equal((await serverDoc(env, 'sh1')).title, 'creator-new');
+    await t.test('공유 읽기 전용 사본(explore_shared_ + sharedReadOnly)은 원작자의 새 제목으로 전체 재저장(setDoc merge)이 계속 가능', async () => {
+      await seedSong(env, 'explore_shared_u_t1', { sharedReadOnly: true, title: 'creator-old' });
+      await assertSucceeds(setDoc(song(device(env), 'explore_shared_u_t1'), { uid: OWNER, sharedReadOnly: true, title: 'creator-new' }, { merge: true }));
+      assert.equal((await serverDoc(env, 'explore_shared_u_t1')).title, 'creator-new');
       // 일반 곡에는 이 예외가 적용되지 않는다.
       await seedSong(env, 'sh2');
       await assertFails(setDoc(song(device(env), 'sh2'), { uid: OWNER, title: 'x' }, { merge: true }));
+    });
+
+    await t.test('sharedReadOnly 자기 부여 우회 차단: 일반 곡(자동 ID)에 스스로 켜도 revision 없는 제목 쓰기는 거절', async () => {
+      await seedSong(env, 'AutoId20charsxxxxxx1', { titleRevision: 2 });
+      const a = device(env);
+      // 켜는 쓰기 자체는 제목을 안 바꾸므로 통과할 수 있다(문서 ID 가 일반 곡이라 면제가 성립하지 않는다).
+      await assertSucceeds(updateDoc(song(a, 'AutoId20charsxxxxxx1'), { sharedReadOnly: true }));
+      await assertFails(updateDoc(song(a, 'AutoId20charsxxxxxx1'), { title: 'bypass' }));
+      await assertFails(setDoc(song(a, 'AutoId20charsxxxxxx1'), { uid: OWNER, sharedReadOnly: true, title: 'bypass' }, { merge: true }));
+      assert.deepEqual([(await serverDoc(env, 'AutoId20charsxxxxxx1')).title, (await serverDoc(env, 'AutoId20charsxxxxxx1')).titleRevision], ['A', 2]);
+      // 공유 사본 ID 라도 저장돼 있는 문서가 sharedReadOnly 가 아니면(일반 곡이 같은 ID 로 있는 경우) 면제되지 않는다.
+      await seedSong(env, 'explore_shared_u_t2', { titleRevision: 1 });
+      await assertFails(setDoc(song(a, 'explore_shared_u_t2'), { uid: OWNER, sharedReadOnly: true, title: 'x' }, { merge: true }));
+    });
+
+    await t.test('create 검증: titleRevision 은 없거나 0 이상의 정수. 비정수·음수로 문서를 잠그는 생성은 거절', async () => {
+      const a = device(env);
+      await assertSucceeds(setDoc(song(a, 'cr1'), { uid: OWNER, title: 't' }));
+      await assertSucceeds(setDoc(song(a, 'cr2'), { uid: OWNER, title: 't', titleRevision: 0 }));
+      await assertFails(setDoc(song(a, 'cr3'), { uid: OWNER, title: 't', titleRevision: 'x' }));
+      await assertFails(setDoc(song(a, 'cr4'), { uid: OWNER, title: 't', titleRevision: -1 }));
+      await assertFails(setDoc(song(a, 'cr5'), { uid: OWNER, title: 't', titleRevision: 1.5 }));
+      await assertFails(setDoc(song(a, 'cr6'), { uid: OWNER, title: 't', titleRevision: null }));
+      // 이후 정상 update 는 잠기지 않는다.
+      await assertSucceeds(updateDoc(song(a, 'cr1'), { title: 'u', titleRevision: 1 }));
+    });
+
+    await t.test('이미 비정수 revision 으로 저장된 문서(과거 잘못된 값)는 올바른 정수로 고치는 쓰기가 통과해 잠기지 않는다', async () => {
+      await seedSong(env, 'bad1', { titleRevision: 'oops' });
+      const a = device(env);
+      await assertFails(updateDoc(song(a, 'bad1'), { memo: 'x' })); // 요청이 비정수를 유지하면 거절
+      await assertSucceeds(updateDoc(song(a, 'bad1'), { memo: 'x', titleRevision: 0 })); // 정수로 교정
+      await assertSucceeds(updateDoc(song(a, 'bad1'), { title: 'ok', titleRevision: 1 }));
+    });
+
+    await t.test('제거(하트 취소)된 곡을 하트로 다시 저장하는 setDoc merge(Studio 제목 포함)는 revision 없이 통과, 제거 상태 유지 제목 쓰기는 거절', async () => {
+      await seedSong(env, 'rm1', { titleRevision: 3, favoriteRemoved: true, saved: false, title: 'old' });
+      const a = device(env);
+      await assertFails(updateDoc(song(a, 'rm1'), { title: 'stale-while-removed' })); // 제거 상태 유지
+      await assertFails(updateDoc(song(a, 'rm1'), { title: 'x', favoriteRemoved: true, saved: false, titleRevision: 9 }));
+      await assertSucceeds(setDoc(song(a, 'rm1'), { uid: OWNER, title: 'studio-title', favoriteRemoved: false, saved: true }, { merge: true }));
+      const d = await serverDoc(env, 'rm1');
+      assert.deepEqual([d.title, d.titleRevision, d.saved], ['studio-title', 3, true]);
+      // 복원된 뒤에는 다시 revision 조건이 적용된다.
+      await assertFails(updateDoc(song(a, 'rm1'), { title: 'after' }));
+      // 복원 전이로 revision 을 후퇴·건너뛰게 할 수 없다.
+      await seedSong(env, 'rm2', { titleRevision: 3, favoriteRemoved: true, saved: false });
+      await assertFails(setDoc(song(a, 'rm2'), { uid: OWNER, title: 'x', favoriteRemoved: false, saved: true, titleRevision: 1 }, { merge: true }));
+      await assertFails(setDoc(song(a, 'rm2'), { uid: OWNER, title: 'x', favoriteRemoved: false, saved: true, titleRevision: 8 }, { merge: true }));
+    });
+
+    await t.test('휴지통 이동 같은 제거 성격 쓰기에 제목이 섞이면 revision 이 있어야 하며(클라이언트가 함께 싣는다) 없으면 거절', async () => {
+      await seedSong(env, 'tr1', { titleRevision: 1 });
+      const a = device(env);
+      await assertFails(updateDoc(song(a, 'tr1'), { hidden: true, favoriteHidden: true, trashedAt: 5, title: 'with-title' }));
+      await assertSucceeds(updateDoc(song(a, 'tr1'), { hidden: true, favoriteHidden: true, trashedAt: 5, title: 'with-title', titleRevision: 2 }));
+    });
+
+    await t.test('제목 불변 + revision +1 은 허용(의도된 동작): 서버와 같은 제목 재입력이 거절돼 분류 읽기·실패 문구가 생기지 않게 한다', async () => {
+      await seedSong(env, 'ub1', { titleRevision: 4, title: 'same' });
+      const a = device(env);
+      await assertSucceeds(updateDoc(song(a, 'ub1'), { title: 'same', titleRevision: 5 }));
+      await assertSucceeds(updateDoc(song(a, 'ub1'), { memo: 'm', titleRevision: 5 }));
+      await assertFails(updateDoc(song(a, 'ub1'), { memo: 'm2', titleRevision: 7 }));
     });
 
     await t.test('삭제 후 같은 ID 재생성: revision 이 초기화되는 알려진 잔여 위험(문서화)', async () => {

@@ -1,7 +1,7 @@
 // Reuse Music Note's legacy title conventions; never mutate genre or song identity.
 import { getResolvedGenre } from './songUtils';
 export type PublicationTitleDraft = { korean: string; english: string };
-export type PublicationTitleUpdater = (id:string, updates:Record<string,any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>)=>void|Promise<any>;
+export type PublicationTitleUpdater = (id:string, updates:Record<string,any>, lyricExpectedFingerprint?:string, sourceForTitleEdit?:Record<string,any>, fenceAttempt?:undefined, titleRevisionBase?:number)=>void|Promise<any>;
 const parseLegacyTitles = (song: any): { korean: string; english: string } => {
   const rawTitle = String(song?.title || '').trim();
 

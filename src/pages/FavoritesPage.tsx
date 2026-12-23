@@ -95,7 +95,7 @@ import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
 import { favoritesStore, hasMusicNoteTitlePatch } from '../hooks/useFavoritesStore';
-import { classifyMusicNoteTitleDenial, hasMusicNoteTitleRevisionKeys, isMusicNoteTitleRevisionDenial, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
+import { classifyMusicNoteTitleDenial, hasMusicNoteTitleRevisionKeys, isMusicNoteTitleRevisionDenial, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, resolveHydratedMusicNoteTitleRevision, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
 import {
   getExploreMusicNotePublicationState,
   getExploreMusicNotePublicationStates,
@@ -2549,9 +2549,15 @@ export default function FavoritesPage({
       }
       // 제목 편집을 시작한 시점의 서버 revision. 같은 임시본에 계속 덧붙는 편집은 처음 base 를 유지하고, 새 임시본(첫 편집,
       // 전송 직후, 충돌 뒤 명시적 재확정)은 현재 서버 기준 상세 본문의 값에서 가져온다. 알 수 없으면 비워 둔다(전송 직전 1회 확인).
+      // 상세를 연 뒤 다른 기기가 저장한 제목을 RTDB·Catalog 로 받았다면 화면의 곡(currentSong)이 상세를 열 때의 서버 기준
+      // (baselineData)보다 높은 승인 revision 을 알고 있다. 사용자는 그 최신 제목을 보고 편집하므로 더 높은 쪽을 base 로 쓴다.
+      // (revision 은 승인된 쓰기 뒤의 신호·Catalog·서버 본문에서만 오르므로 base 가 서버 값을 넘을 수 없다.)
+      const baselineTitleRevision = readKnownMusicNoteTitleRevision(baselineData);
+      const visibleTitleRevision = readKnownMusicNoteTitleRevision(currentSong);
       const baseTitleRevision = existing?.songId === safeSongId && existing.baseTitleRevision !== undefined
         ? existing.baseTitleRevision
-        : readKnownMusicNoteTitleRevision(baselineData) ?? readKnownMusicNoteTitleRevision(currentSong);
+        : baselineTitleRevision === undefined ? visibleTitleRevision
+        : visibleTitleRevision !== undefined && visibleTitleRevision > baselineTitleRevision ? visibleTitleRevision : baselineTitleRevision;
       const pending: MusicNoteDetailPendingPatch = {
         songId: safeSongId,
         baseVersion,
@@ -8324,15 +8330,20 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           __catalogSummary: false,
         };
       }
-      return {
+      // 실제 문서 본문에서 온 상세는 titleRevision 이 없으면 0(기존·버전 없는 문서). 다만 목록 행이 이미 더 높은
+      // revision(RTDB·Catalog 로 받은 다른 기기의 승인 저장)을 알면 이 상세 본문이 낡은 것이므로, 낡은 제목에
+      // 높은 revision 을 붙이지 않고 값을 비워 전송 직전 서버 1회 확인이 base 를 정하게 한다.
+      const hydratedTitleRevision = resolveHydratedMusicNoteTitleRevision(detail, song);
+      const hydrated: Record<string, any> = {
         ...song,
         ...detail,
         id: sourceId,
         firestoreId: sourceId,
         __catalogSummary: false,
-        // 실제 문서 본문에서 온 상세는 titleRevision 이 없으면 0(기존·버전 없는 문서). Catalog 요약 행에는 이 값이 없다.
-        [MUSIC_NOTE_TITLE_REVISION_FIELD]: Math.max(readKnownMusicNoteTitleRevision(detail) ?? 0, readKnownMusicNoteTitleRevision(song) ?? 0),
       };
+      if (hydratedTitleRevision === undefined) delete hydrated[MUSIC_NOTE_TITLE_REVISION_FIELD];
+      else hydrated[MUSIC_NOTE_TITLE_REVISION_FIELD] = hydratedTitleRevision;
+      return hydrated;
     } catch (error) {
       console.warn('music note detail hydration failed:', error);
       if (requireStoredRecipe) {

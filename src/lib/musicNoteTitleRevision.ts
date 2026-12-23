@@ -45,6 +45,67 @@ export const isMusicNoteTitleRevisionDenial = (error: unknown): boolean => {
   return e?.musicNoteTitleRevisionDenied === true || String(e?.code || '').replace(/^firestore\//, '') === 'permission-denied';
 };
 
+// ── 승인 revision 증거(RTDB·Catalog 기존 payload) ─────────────────────────────────────────────
+// 다른 기기가 저장한 제목을 이 기기가 RTDB 'update' 신호·Catalog 행으로 보게 되면, 그 위의 후속 편집은 새 revision 을
+// base 로 써야 불필요한 충돌 없이 R0/W1 이 된다. 증거로 쓰는 규칙:
+//  1) revision 은 제목 키와 한 쌍으로만 움직인다(제목이 그 revision 의 값이어야 base 로 쓸 수 있다).
+//  2) 서버가 승인한 쓰기가 끝난 뒤의 신호(update·restore·save)와 Catalog 행에서만 받는다. 미확정 미리보기
+//     (detail-preview 등)는 revision 을 싣지도, 받지도 않는다.
+//  3) 더 높은 revision 만 받는다. 낮은 revision(오래된 캐시·순서 역전)은 revision 뿐 아니라 그 제목 값도 무시한다.
+export const MUSIC_NOTE_TITLE_EVIDENCE_OPERATIONS: readonly string[] = ['update', 'restore', 'save'];
+export const isMusicNoteTitleEvidenceOperation = (operation: unknown): boolean =>
+  typeof operation === 'string' && MUSIC_NOTE_TITLE_EVIDENCE_OPERATIONS.includes(operation);
+
+// 이미 가진 행(prior)에 들어오는 행(incoming)을 합치기 전에 증거 충돌을 정리한다.
+// 들어온 행의 revision 이 더 낮으면 (제목 키, revision) 쌍 전체를 떼어낸 사본을, 아니면 그대로 돌려준다.
+export const reconcileMusicNoteTitleEvidence = <T extends Record<string, any>>(prior: unknown, incoming: T): T => {
+  const known = readKnownMusicNoteTitleRevision(prior);
+  const next = readKnownMusicNoteTitleRevision(incoming);
+  if (known === undefined || next === undefined || next >= known) return incoming;
+  const copy: Record<string, any> = { ...incoming };
+  for (const key of MUSIC_NOTE_TITLE_REVISION_KEYS) delete copy[key];
+  delete copy[MUSIC_NOTE_TITLE_REVISION_FIELD];
+  return copy as T;
+};
+
+// 들어온 행이 기존 행을 통째로 대체하는 경로(RTDB 'update' 수신)용: 들어온 revision 이 낮으면 들어온 (제목 키, revision) 쌍을
+// 버리고 기존 행의 쌍을 그대로 유지한 사본을 돌려준다. 낮지 않으면 들어온 행을 그대로 쓴다.
+//  - 들어온 행이 revision 을 모를 때(비제목 저장·미리보기·구버전 신호): 요약 행으로 통째 대체되면서 기존 행이 알던 revision 이
+//    사라지면 다음 편집이 불필요하게 서버 확인을 해야 한다. 그래서 (a) 제목이 같으면(요약에 실리는 title/koreanTitle/englishTitle
+//    기준) 기존 revision 을 이어받고, (b) 미확정 미리보기 신호(inheritWhenTitleDiffers)는 제목이 달라도 이어받는다 — 미리보기는
+//    승인 revision 을 바꾸지 않으므로 마지막 승인 revision 이 그대로 진실이다. 확정 신호가 제목을 바꿨는데 revision 이 없으면
+//    (구버전 쓰기) 알 수 없음으로 둔다.
+export const keepHigherMusicNoteTitleEvidence = <T extends Record<string, any>>(prior: unknown, incoming: T, inheritWhenTitleDiffers = false): T => {
+  if (!prior || typeof prior !== 'object') return incoming;
+  const priorRow = prior as Record<string, any>;
+  const stripped = reconcileMusicNoteTitleEvidence(prior, incoming);
+  if (stripped !== incoming) {
+    const kept: Record<string, any> = { ...stripped };
+    for (const key of [...MUSIC_NOTE_TITLE_REVISION_KEYS, MUSIC_NOTE_TITLE_REVISION_FIELD]) {
+      if (Object.hasOwn(priorRow, key)) kept[key] = priorRow[key];
+    }
+    // 낡은 행의 낮은 updatedAtMs 가 행의 최신성까지 되돌리면, 뒤따르는 Catalog 따라잡기가 이 행을 "로컬이 더 새롭지 않음"으로 보고
+    // 낡은 스냅샷으로 다시 덮을 수 있다. 제목 쌍을 지킨 이상 최신성도 기존 행의 값을 넘지 않게 유지한다.
+    const priorVersion = Number(priorRow.updatedAtMs || 0);
+    if (priorVersion > Number(kept.updatedAtMs || 0)) kept.updatedAtMs = priorVersion;
+    return kept as T;
+  }
+  const priorRevision = readKnownMusicNoteTitleRevision(priorRow);
+  if (priorRevision === undefined || readKnownMusicNoteTitleRevision(incoming) !== undefined) return incoming;
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  const sameTitle = (['title', 'koreanTitle', 'englishTitle'] as const).every((key) => text(priorRow[key]) === text(incoming[key]));
+  return sameTitle || inheritWhenTitleDiffers ? { ...incoming, [MUSIC_NOTE_TITLE_REVISION_FIELD]: priorRevision } : incoming;
+};
+
+// 상세 문서(detail)와 목록 행(song)을 합칠 때 쓸 titleRevision.
+// 실제 문서 본문은 필드가 없으면 0. 행이 더 높은 revision 을 알고 있다면 상세 본문이 낡은 것이므로 값을 비워
+// (undefined) 전송 직전 서버 1회 확인 경로가 base 를 정하게 한다. 상세가 같거나 더 새로우면 상세 값을 쓴다.
+export const resolveHydratedMusicNoteTitleRevision = (detail: unknown, song: unknown): number | undefined => {
+  const fromDetail = readKnownMusicNoteTitleRevision(detail) ?? 0;
+  const fromSong = readKnownMusicNoteTitleRevision(song);
+  return fromSong !== undefined && fromSong > fromDetail ? undefined : fromDetail;
+};
+
 export type MusicNoteTitleDenialVerdict = 'applied' | 'conflict' | 'unchanged';
 
 // 거절 뒤 서버에서 1회 읽은 문서로 결과를 분류한다(충돌·복구 경로에서만 쓰이는 읽기).

@@ -491,8 +491,12 @@ export const musicNoteSettlementEffectPresent=(receipt:MusicNoteDraftSettlement,
 // Only after this quiet window may a fresh server read-back that shows the
 // canonical document untouched prove that the 'sending' request never landed.
 export const MUSIC_NOTE_SENDING_QUIET_MS=120_000;
-// Rules(후보)가 운영에 강제 적용된 뒤에만 true 로 바꾸는 배포 단계 스위치. false 인 동안은 기존 quiet 창을 유지한다.
-// (클라이언트 먼저 배포 → Rules 강제 → 이 값을 true 로 바꾼 릴리스, 순서는 PR 설명의 배포 계획 참고)
+// Rules(후보)가 운영에 강제 적용된 것이 "확인된 뒤"에만 true 로 바꾸는 배포 단계 스위치. false 인 동안은 기존 quiet 창을 유지한다.
+// 순서: ① 이 값 false 인 클라이언트 먼저 배포 → ② 운영 Functions/Worker 제목 쓰기 경로 읽기 전용 확인 → ③ (별도 승인) Rules 강제
+//       → ④ Rules 적용 확인 후 true 인 클라이언트 릴리스.
+// 되돌리기: true 릴리스가 나간 뒤에는 Rules 를 단독으로 되돌리지 않는다(서버 보호가 사라진 채 quiet 창도 없어 지연 도착 이전 요청+즉시
+//   재전송이 다시 열린다). 클라이언트(false)를 먼저 또는 동시에 되돌린다. 캐시에 남은 true 클라이언트가 있을 수 있으므로 호스팅 되돌리기만으로
+//   안전을 보장하지 않는다 — false 로 고친 새 버전을 앞으로 내보내고(forward fix) 앱 업데이트 안내(app-version.json)로 교체를 유도한다.
 export const MUSIC_NOTE_TITLE_REVISION_RULES_ENFORCED: boolean = false;
 // 서버 titleRevision 조건 저장(Rules 강제 후)에서는 base revision 을 가진 제목 전용 영수증의 늦은 도착이 다른 저장을
 // 덮어쓸 수 없다(이미 +1 된 문서와 비교해 거절). 그런 영수증은 시간 창 없이 바로 정산·재전송할 수 있다.

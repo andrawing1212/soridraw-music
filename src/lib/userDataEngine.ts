@@ -114,6 +114,8 @@ const CATALOG_PREVIEW_HOSTS = new Set([
 const MUSIC_NOTE_SUMMARY_KEYS = new Set([
   'uid', 'soridrawSongId', 'favoriteKey', 'recentSongSyncKey', 'recentLegacySourceId', 'recentLegacyCreatedAtMs',
   'title', 'koreanTitle', 'englishTitle', 'genre', 'appliedKeywords', 'searchTokens',
+  // #1603: 서버가 승인한 제목 revision. 제목 키와 한 쌍으로만 해석된다(src/lib/musicNoteTitleRevision.ts).
+  'titleRevision',
   'isLocked', 'liked', 'isLiked', 'personalLiked', 'favoriteLiked', 'isFavorite',
   'isPublic', 'exploreTrackId', 'explorePublicationId',
   'hidden', 'favoriteHidden', 'favoriteRemoved', 'favoriteRemovedAt', 'saved', 'deletedAt', 'trashedAt',

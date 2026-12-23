@@ -10,6 +10,7 @@ import {
   type V1MutationBoundaryContext,
 } from '../data/v1MutationBoundary';
 import { appendBoundedMusicNoteMediaFallback452 } from '../lib/musicNoteCompactMediaSync452';
+import { isMusicNoteTitleEvidenceOperation, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
 import { buildStudioHeartPreviewItem } from '../lib/studioHeartPreviewPayload.js';
 import { isUnconfirmedStudioHeartPreview, shouldApplyStudioHeartSignalOnAttach } from '../lib/studioHeartConflictRecovery';
 
@@ -592,7 +593,11 @@ const buildSignal = (
           .map((rawItem, index) => {
             if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return null;
             const preferredId = uniqueIds[index] || uniqueIds[0] || resultDocumentId(result);
-            return projectMusicNoteItemForSignal(rawItem, preferredId);
+            const projectedItem = projectMusicNoteItemForSignal(rawItem, preferredId);
+            // #1603: 서버 승인 revision 증거는 쓰기가 확정된 뒤의 신호에만 싣는다. 미확정 미리보기(detail-preview,
+            // heart/suno 미리보기 등)의 제목은 승인된 값이 아니므로 revision 을 함께 보내지 않는다.
+            if (projectedItem && !isMusicNoteTitleEvidenceOperation(context.operation)) delete projectedItem[MUSIC_NOTE_TITLE_REVISION_FIELD];
+            return projectedItem;
           })
           .filter(Boolean);
         if (projectedItems.length > 0) {

@@ -5,7 +5,8 @@ name: Media Worker titleRevision exact patch (#1603)
 # - 선례 app380 방식: 활성 번들 바이트 + 정확 패치, --no-bundle 업로드, SHA-256 바이트 비교, health 실패 시 자동 restore OLD.
 # - dry-run: Cloudflare/공개 GET과 로컬 wrangler dry-run만. 업로드·활성화 없음. OLD 버전/모듈 SHA/패치 SHA를 기록하고 읽기 전용 점검 A·B·C를 기준선으로 실행.
 # - apply: dry-run 출력값 3개를 입력으로 고정하고 확인 문구가 정확할 때만 실행.
-# 실행 절차·롤백: DOCS/MEDIA_WORKER_TITLE_REVISION_EXACT_PATCH.md
+# 실행 절차·롤백: 이 워크플로를 추가한 PR 본문과 #1603 기록 참조. 실행은 main 에서만(그 외 ref 는 job skip).
+# 주의: apply 실행 중에는 취소하지 않는다(취소·timeout 시에도 DONE 미설정이면 trap이 OLD 복원을 시도하지만, 정상 완료를 기다리는 것이 안전하다).
 
 on:
   workflow_dispatch:
@@ -139,34 +140,44 @@ jobs:
           set -euo pipefail
           PATCH="$GITHUB_WORKSPACE/ctl/.deploy/media-worker-title-revision-exact-patch.mjs"
           OLD="$OLD_VERSION_ID"
-          UPLOAD_STARTED=''
+          ACTIVATING=''
+          DONE=''
+          # 성공 마지막 줄 직전에만 DONE=1. 활성화를 시작했는데(ACTIVATING) DONE 이 없으면 종료 코드(0 포함: SIGINT/SIGTERM/timeout)와
+          # 무관하게 활성 버전을 조회해 OLD 가 아니면 복원한다. 업로드는 트래픽을 바꾸지 않으므로 활성화 전 실패에는 복원이 필요 없고,
+          # 그 사이 다른 배포가 활성인 경우 OLD 로 덮어쓰지 않는다.
           rollback_if_needed() {
             rc=$?
+            trap '' INT TERM
             trap - EXIT
             set +e
-            if [ "$rc" -ne 0 ] && [ -n "$UPLOAD_STARTED" ]; then
+            if [ -z "$DONE" ] && [ -n "$ACTIVATING" ]; then
+              [ "$rc" -eq 0 ] && rc=1
               cur="$(node "$PATCH" active 2>/dev/null)"
               if [ "$cur" != "$OLD" ]; then
                 echo "AUTO_RESTORE_OLD start (active=${cur:-unknown} -> $OLD)"
                 RELEASE_MEDIA_WORKER_VERSION="$OLD" node .deploy/release-media-worker-runtime.mjs production restore
-                node "$PATCH" postcheck "$RUNNER_TEMP/state" "$OLD" old ROLLBACK \
-                  && echo 'AUTO_RESTORE_OLD=PASS' || echo 'AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED'
+                node "$PATCH" postcheck "$RUNNER_TEMP/state" "$OLD" old ROLLBACK \n                  && echo 'AUTO_RESTORE_OLD=PASS' || echo 'AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED'
               fi
             fi
             exit "$rc"
           }
           trap rollback_if_needed EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
 
-          UPLOAD_STARTED=1
           node .deploy/release-media-worker-runtime.mjs production upload | tee "$RUNNER_TEMP/upload.log"
           NEW="$(sed -n 's/^PRODUCTION_MEDIA_WORKER_UPLOADED_VERSION=//p' "$RUNNER_TEMP/upload.log" | tail -1)"
           [[ "$NEW" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
           test "$NEW" != "$OLD"
           # 업로드된 비활성 버전의 모듈 바이트가 승인된 패치와 일치할 때만 활성화한다.
           node "$PATCH" verify-version "$RUNNER_TEMP/state" "$NEW"
+          # 활성화 직전에 아직 OLD 가 단독 활성인지 재확인한다(그 사이 수동 배포가 있었다면 덮어쓰지 않고 중단).
+          test "$(node "$PATCH" active)" = "$OLD"
+          ACTIVATING=1
           RELEASE_MEDIA_WORKER_VERSION="$NEW" node .deploy/release-media-worker-runtime.mjs production activate
           curl -fsS --max-time 20 https://soridraw-media.andrawing1212.workers.dev/health \
             | jq -e '.ok==true and .catalogWriterFence518.sourceInstalled==true and .catalogWriterFence518.canonicalEnabled==false' >/dev/null
           # 읽기 전용 점검 A·B·C (PR #2208 표). 하나라도 실패하면 EXIT trap이 OLD로 복원한다.
           node "$PATCH" postcheck "$RUNNER_TEMP/state" "$NEW" new POST
+          DONE=1
           echo "PRODUCTION_TITLE_REVISION_EXACT_PATCH=PASS OLD=$OLD NEW=$NEW"

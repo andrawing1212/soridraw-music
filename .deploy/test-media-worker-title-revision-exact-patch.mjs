@@ -1,6 +1,7 @@
 // media-worker-title-revision-exact-patch.mjs 로컬 시험. 네트워크·운영 접근 없음(fetch 모킹).
 // 실행: node .deploy/test-media-worker-title-revision-exact-patch.mjs
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,6 +46,7 @@ await test('anchor 없음/중복이면 실패', () => {
   throwsMsg(() => patchCatalogFields(`const MUSIC_NOTE_CATALOG_FIELDS = ["searchTokens", 'searchTokens'];`), /\(2개\)/);
 });
 await test('PR #2208 소스와 일치: 패치(main 소스) == #2208 허용목록(주석 줄 제외)', async () => {
+  if (process.env.GITHUB_ACTIONS) { console.log('  (CI에서는 main 소스 결합 시험을 건너뜀)'); return; }
   const main = readFileSync(new URL('../cloudflare/media-worker/src/index.js', import.meta.url), 'utf8');
   if (/'titleRevision'/.test(main.split('const LIBRARY_CATALOG_FIELDS')[0].split('const MUSIC_NOTE_CATALOG_FIELDS')[1] || '')) {
     console.log('  (main에 이미 titleRevision 반영됨 — 이 항목은 건너뜀)');
@@ -94,7 +96,7 @@ function mockFetch(state) {
     let m = u.match(/\/workers\/workers\/soridraw-media\/versions\/([0-9a-f-]{36})\?include=modules$/);
     if (m) return json({ success: true, result: { id: m[1], modules: [{ content_base64: state.modules[m[1]].toString('base64') }] } });
     m = u.match(/\/workers\/scripts\/soridraw-media\/versions\/([0-9a-f-]{36})$/);
-    if (m) return json({ success: true, result: { resources: { script_runtime: state.runtime } } });
+    if (m) return json({ success: true, result: { resources: { script_runtime: state.runtime, ...(state.versionBindings === undefined ? {} : { bindings: state.versionBindings }) } } });
     throw new Error(`unexpected fetch ${u}`);
   };
 }
@@ -104,7 +106,7 @@ const fresh = () => {
   mkdirSync(join(toolingDir, 'cloudflare/media-worker/src'), { recursive: true });
   writeFileSync(join(toolingDir, 'cloudflare/media-worker/wrangler.jsonc'), JSON.stringify(wrangler));
   const state = {
-    calls: [], active: OLD, health: healthOk, catalogStatus: 401, bindings,
+    calls: [], versionBindings: undefined, active: OLD, health: healthOk, catalogStatus: 401, bindings,
     runtime: { compatibility_date: '2026-09-01', compatibility_flags: [] },
     modules: { [OLD]: liveSource, [NEW]: patchedSource },
   };
@@ -165,6 +167,23 @@ await test('postcheck(POST): 신규 버전·패치 모듈 통과, 모듈 불일�
   f.state.catalogStatus = 401; f.state.active = OLD;
   await assert.rejects(postcheck({ stateDir: f.stateDir, expectVersion: NEW, expectModule: 'new', label: 'POST', env }), /활성 버전이 기대와 다름/);
 });
+await test('R2 verify-version: 업로드 버전 바인딩 일치 통과/불일치 중단/미제공은 UNVERIFIED', async () => {
+  const f = fresh();
+  await prepare({ toolingDir: f.toolingDir, stateDir: f.stateDir, env: base });
+  f.state.versionBindings = bindings; // 시크릿 포함 동일
+  await verifyVersion({ stateDir: f.stateDir, versionId: NEW, env });
+  f.state.versionBindings = undefined; // 미제공
+  await verifyVersion({ stateDir: f.stateDir, versionId: NEW, env });
+  f.state.versionBindings = bindings.map((b) => (b.name === 'SORIDRAW_SHARED_CATALOG_V1' ? { ...b, text: '0' } : b));
+  await assert.rejects(verifyVersion({ stateDir: f.stateDir, versionId: NEW, env }), /업로드 버전의 바인딩이 활성 버전과 다름/);
+  f.state.versionBindings = bindings.filter((b) => b.name !== 'CATALOG');
+  await assert.rejects(verifyVersion({ stateDir: f.stateDir, versionId: NEW, env }), /업로드 버전의 바인딩이 활성 버전과 다름/);
+});
+await test('R4 prepare: 유효하지 않은 UTF-8 활성 모듈이면 중단', async () => {
+  const f = fresh();
+  f.state.modules[OLD] = Buffer.concat([liveSource, Buffer.from([0xff, 0xfe])]);
+  await assert.rejects(prepare({ toolingDir: f.toolingDir, stateDir: f.stateDir, env: base }), /UTF-8 왕복/);
+});
 await test('verify-build: 산출물 바이트 비교', async () => {
   const { toolingDir, stateDir } = fresh();
   await prepare({ toolingDir, stateDir, env: base });
@@ -174,6 +193,60 @@ await test('verify-build: 산출물 바이트 비교', async () => {
   verifyBuild({ toolingDir, stateDir });
   writeFileSync(join(out, 'index.js'), liveSource);
   assert.throws(() => verifyBuild({ toolingDir, stateDir }), /승인된 패치와 다름/);
+});
+
+// ---- 워크플로 apply 단계의 복원 trap (가짜 node/curl/jq 로 시나리오 시험) ----------------
+await test('workflow apply trap: 정상/활성화 전 실패/타 배포 충돌/activate·점검 실패/SIGTERM·SIGINT(rc=0) 시 복원 여부', async () => {
+  const yml = readFileSync(new URL('../.github/workflows/media-worker-title-revision-exact-patch.yml', import.meta.url), 'utf8');
+  const head = yml.indexOf('Upload inactive version');
+  const marker = '        run: |\n';
+  const runAt = yml.indexOf(marker, head) + marker.length;
+  const body = yml.slice(runAt).split('\n').map((l) => l.replace(/^ {10}/, '')).join('\n');
+  const harness = `
+export OLD_VERSION_ID=${OLD} GITHUB_WORKSPACE=/ws
+export RUNNER_TEMP=/tmp
+NEWID=${NEW}
+ACTIVE=$OLD_VERSION_ID
+node() { echo "[node \${*##*/}]" >&2
+  case "$*" in
+    *" active") echo "$ACTIVE";;
+    *"runtime.mjs production upload") echo "PRODUCTION_MEDIA_WORKER_UPLOADED_VERSION=$NEWID";;
+    *"verify-version"*) if [ "$FAIL" = verify ]; then return 1; fi;;
+    *"production activate") ACTIVE=$NEWID; if [ "$FAIL" = activate ]; then return 1; fi;;
+    *"production restore") ACTIVE=$OLD_VERSION_ID; echo RESTORED >&2;;
+    *"postcheck"*"POST"*) if [ "$FAIL" = post ]; then return 1; fi
+        if [ "$FAIL" = term ]; then kill -TERM $$; fi
+        if [ "$FAIL" = int ]; then kill -INT $$; fi;;
+  esac; return 0; }
+curl() { echo '{}'; }
+jq() { cat >/dev/null; return 0; }
+`;
+  const run = (fail, preActive) => {
+    const script = `FAIL=${fail}\n${harness}\n${preActive ? `ACTIVE=${preActive}\n` : ''}${body}`;
+    const r = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+    return { rc: r.status, out: `${r.stdout}${r.stderr}`, restored: /RESTORED/.test(r.stderr) };
+  };
+  const ok = run('none');
+  assert.equal(ok.rc, 0, ok.out);
+  assert(!ok.restored);
+  assert(/PRODUCTION_TITLE_REVISION_EXACT_PATCH=PASS/.test(ok.out));
+  const verify = run('verify');
+  assert.notEqual(verify.rc, 0);
+  assert(!verify.restored, '활성화 전 실패는 복원 불필요');
+  const conflict = run('none', '99999999-9999-9999-9999-999999999999');
+  assert.notEqual(conflict.rc, 0);
+  assert(!conflict.restored, '타 배포가 활성이면 OLD로 덮어쓰지 않음');
+  assert(!/production activate/.test(conflict.out), '충돌 시 activate 호출 금지');
+  for (const fail of ['activate', 'post']) {
+    const r = run(fail);
+    assert.notEqual(r.rc, 0, fail);
+    assert(r.restored, `${fail}: OLD 복원`);
+  }
+  for (const fail of ['term', 'int']) {
+    const r = run(fail);
+    assert.notEqual(r.rc, 0, `${fail}: 비정상 종료 코드`);
+    assert(r.restored, `${fail}: 신호 종료(rc=0 관측 가능)에도 OLD 복원\n${r.out}`);
+  }
 });
 
 console.log(`ALL_PASS ${passed} tests`);

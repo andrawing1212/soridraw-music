@@ -89,11 +89,21 @@ function client(env = process.env) {
       return null;
     }
   };
+  // 업로드된(아직 비활성) 버전의 binding. API가 주지 않으면 null(미검증).
+  const versionBindings = async (id) => {
+    try {
+      const version = await get(`/workers/scripts/${WORKER}/versions/${id}`);
+      const list = version?.resources?.bindings;
+      return Array.isArray(list) ? list : null;
+    } catch {
+      return null;
+    }
+  };
   const bindings = async () => {
     const settings = await get(`/workers/scripts/${WORKER}/settings`);
     return settings.bindings || [];
   };
-  return { active, moduleBytes, runtime, bindings };
+  return { active, moduleBytes, runtime, versionBindings, bindings };
 }
 
 /** 값이 시크릿일 수 있는 binding은 이름·종류만, 평문/R2만 값까지 스냅샷한다. */
@@ -193,6 +203,7 @@ export async function prepare({ toolingDir, stateDir, env = process.env }) {
   const health = await readHealth();
   assertHealthExpected(healthFields(health));
 
+  assert(Buffer.from(live.toString('utf8'), 'utf8').equals(live), '활성 모듈이 유효한 UTF-8 왕복이 아님(바이트 보존 불가)');
   const { patched, insertion } = patchCatalogFields(live.toString('utf8'));
   const patchedBytes = Buffer.from(patched, 'utf8');
   const patchedSha = sha256(patchedBytes);
@@ -235,6 +246,16 @@ export async function verifyVersion({ stateDir, versionId, env = process.env }) 
   const actual = await client(env).moduleBytes(versionId);
   assert.equal(sha256(actual), sha256(expected), '버전 모듈이 승인된 패치와 다름');
   console.log(`EXACT_PATCH=PASS version sha256=${sha256(actual)}`);
+  // 활성화 전에 업로드 버전의 비시크릿 바인딩(평문·R2)이 배포 전 활성 바인딩과 같은지 확인한다.
+  const baseline = JSON.parse(readFileSync(join(stateDir, 'baseline.json'), 'utf8'));
+  const list = await client(env).versionBindings(versionId);
+  if (!list) {
+    console.log('VERSION_BINDINGS=UNVERIFIED(API 미제공 — 활성화 후 점검 A에서 확인)');
+    return;
+  }
+  const keep = (items) => items.filter((b) => b.type === 'plain_text' || b.type === 'r2_bucket');
+  assert.deepEqual(keep(bindingSnapshot(list)), keep(baseline.bindings), '업로드 버전의 바인딩이 활성 버전과 다름(활성화 전 중단)');
+  console.log('VERSION_BINDINGS=PASS(plain_text,r2_bucket)');
 }
 
 /** PR #2208 읽기 전용 점검 A·B·C. label=BASELINE(dry-run) | POST(apply). */

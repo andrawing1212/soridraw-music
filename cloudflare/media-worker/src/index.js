@@ -482,6 +482,8 @@ const CATALOG_KINDS = new Set(['musicNote', 'library']);
 const MUSIC_NOTE_CATALOG_FIELDS = [
   'uid', 'soridrawSongId', 'favoriteKey',
   'title', 'koreanTitle', 'englishTitle', 'genre', 'appliedKeywords', 'searchTokens',
+  // #1603: 제목과 한 쌍으로 움직이는 서버 승인 revision. 문서에 없으면 행에도 없다(0으로 채우지 않는다).
+  'titleRevision',
   'isLocked', 'liked', 'isLiked', 'personalLiked', 'favoriteLiked', 'isFavorite',
   'isPublic', 'exploreTrackId', 'explorePublicationId',
   'hidden', 'favoriteHidden', 'favoriteRemoved', 'favoriteRemovedAt', 'saved', 'deletedAt', 'trashedAt',

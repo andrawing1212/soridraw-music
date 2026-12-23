@@ -1755,7 +1755,7 @@ test('1603 확정 직후 종료: 숨김 시 즉시 단일 flush, 강제 종료 �
   assert.ok(recovery.includes('holdMusicNoteTitleDraft(uid, id, state.draft!.updatedAtMs)'), 'another device newer title keeps the draft held');
   assert.ok(recovery.includes("flushFavoriteDetailPendingPatch('page-exit', id)"), 'existing send path, once');
   assert.ok(recovery.includes('draft.lyricExpectedFingerprint !== undefined'), 'lyric drafts are not part of this path');
-  assert.ok(!/setInterval|setTimeout|onSnapshot/.test(recovery), 'no polling or listener');
+  assert.ok(!/setInterval|onSnapshot/.test(recovery), 'no polling or listener');
 });
 
 test('1603 재실행: 끊긴 sending 영수증은 서버 1회 확인으로만 정산(반영=ack, 미반영=복원 후 1회 전송, 타기기 변경=보존), 종료 flush는 이를 충돌로 취급하지 않는다', () => {
@@ -1769,4 +1769,17 @@ test('1603 재실행: 끊긴 sending 영수증은 서버 1회 확인으로만 �
   assert.ok(recovery.indexOf('musicNoteSettlementEffectPresent') < recovery.indexOf('musicNoteCanonicalUntouchedForTitleReceipt'), 'effect is checked before untouched');
   // 종료 flush: 영수증만 남은 곡(활성 draft 없음)은 저장소 충돌 표식·안내를 만들지 않는다.
   assert.ok(page.includes("probe.settlement?.state === 'sending' && isDetachableMusicNoteReceipt(probe.settlement)) continue;"));
+});
+
+test('1603 지연 도착 요청 경합: 미반영 read-back만으로 재전송하지 않고 quiet 종료 후 단일 타이머로만 재평가한다', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const recovery = page.slice(page.indexOf('let recoveryCancelled = false;'), page.indexOf('recoveryTimers.clear();'));
+  const effect = recovery.indexOf('musicNoteSettlementEffectPresent(receipt, data)');
+  const untouched = recovery.indexOf('musicNoteCanonicalUntouchedForTitleReceipt(data, receipt.snapshot');
+  const quiet = recovery.indexOf('!musicNoteSendingQuietElapsed(receipt, Date.now())');
+  const reject = recovery.indexOf('recordRejectedMusicNoteDraftSettlement(uid, id, receipt.attemptId)');
+  assert.ok(effect > -1 && effect < untouched && untouched < quiet && quiet < reject, 'effect -> untouched -> quiet gate -> restore');
+  assert.ok(recovery.includes('MUSIC_NOTE_SENDING_QUIET_MS'), 'remaining quiet time drives a single-shot timer');
+  assert.ok(recovery.includes('window.setTimeout') && !/setInterval|onSnapshot/.test(recovery), 'no polling, no listener');
+  assert.ok(page.includes('recoveryTimers.forEach((timer) => window.clearTimeout(timer));'), 'timer cleared with the page');
 });

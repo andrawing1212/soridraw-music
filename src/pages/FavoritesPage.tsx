@@ -2712,7 +2712,11 @@ export default function FavoritesPage({
     // draft proves the canonical title still shows the start value, then the normal single send follows.
     // A canonical changed by another device keeps the draft held (never auto-sent), exactly like the detail path.
     let recoveryCancelled = false;
-    void (async () => {
+    // A request the dead page already sent may still arrive: 'untouched' on the server proves nothing about it. The
+    // user's value stays durable and shown at once, but its resend waits until that request is provably over (the
+    // existing quiet window, only for such a receipt). One single-shot timer re-evaluates it; no polling.
+    const recoveryTimers = new Set<number>();
+    const runRestartRecovery = async () => {
       const drafts = await listMusicNoteDetailDrafts(uid);
       for (const draft of drafts) {
         if (recoveryCancelled || auth.currentUser?.uid !== uid) return;
@@ -2723,6 +2727,7 @@ export default function FavoritesPage({
         if (isMusicNoteTitleDraftHeld(uid, id, draft.updatedAtMs)) continue;
         if (globalThis.navigator?.onLine === false) return;
         try {
+          let deferMs = 0;
           const verified = await withMusicNoteDraftLock(uid, id, async () => {
             const state = await inspectMusicNoteDetailDraft(uid, id);
             if (state.status !== 'ready') return null;
@@ -2746,6 +2751,10 @@ export default function FavoritesPage({
                 return null;
               }
               if (!musicNoteCanonicalUntouchedForTitleReceipt(data, receipt.snapshot, getMusicNoteDetailSourceVersion(data))) return null;
+              if (!musicNoteSendingQuietElapsed(receipt, Date.now())) {
+                deferMs = Math.max(1000, Number(receipt.sentAtMs || 0) + MUSIC_NOTE_SENDING_QUIET_MS - Date.now() + 1000);
+                return null;
+              }
               requireMusicNoteDraftStored(await recordRejectedMusicNoteDraftSettlement(uid, id, receipt.attemptId));
               requireMusicNoteDraftStored(await restoreRejectedMusicNoteDraftSettlement(uid, id, receipt.attemptId));
               const restored = await inspectMusicNoteDetailDraft(uid, id);
@@ -2758,6 +2767,11 @@ export default function FavoritesPage({
             }
             return state.draft;
           });
+          if (deferMs > 0 && !recoveryCancelled) {
+            const timer = window.setTimeout(() => { recoveryTimers.delete(timer); if (!recoveryCancelled) void runRestartRecovery().catch((error) => console.warn('[1603] Music Note title receipt recovery unavailable:', error)); }, deferMs);
+            recoveryTimers.add(timer);
+            continue;
+          }
           if (!verified || recoveryCancelled || auth.currentUser?.uid !== uid) continue;
           if (favoriteDetailPendingPatchRef.current.get(uid, id)) continue;
           // Proven resolved: an earlier exit pass may have raised the marker for the receipt, which no longer exists.
@@ -2777,10 +2791,13 @@ export default function FavoritesPage({
           console.warn('[1603] Music Note title draft restart recovery deferred:', error);
         }
       }
-    })().catch((error) => console.warn('[1603] Music Note title draft restart recovery unavailable:', error));
+    };
+    void runRestartRecovery().catch((error) => console.warn('[1603] Music Note title draft restart recovery unavailable:', error));
 
     return () => {
       recoveryCancelled = true;
+      recoveryTimers.forEach((timer) => window.clearTimeout(timer));
+      recoveryTimers.clear();
       window.removeEventListener('pagehide', flushOnPageHide);
       document.removeEventListener('visibilitychange', flushOnHidden);
       void flushSoridrawPageSync(activeUser, 'music-note-exit')

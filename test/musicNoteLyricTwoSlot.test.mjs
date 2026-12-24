@@ -45,6 +45,60 @@ test('기존 다중 버전 데이터는 삭제·일괄 변환하지 않는다: �
   assert.equal(lib.musicNoteLyricOriginalEntry(lane, 'ko').id, 'a');
 });
 
+// FavoritesPage.readNoteLyricView + regenerateLyricsOnly 입력 선택(view.original ?? view.current)을 그대로 모사한다.
+const regenInput = (song) => {
+  const current = { lang: 'ko', text: song.lyrics.korean };
+  const lane = lib.readRecentLyricHistory(song.lyricGenerationHistoryV1).ko;
+  const original = lib.musicNoteLyricOriginalToggleEntry(lane, current);
+  return { toggle: original?.text ?? null, currentLyrics: (original ?? current).text, lane };
+};
+
+test('시계 정상/역전 모두: 저장→원본 전환→재생성 입력이 최초 원본이고 수정마다 최신 수정본 1개만 교체된다', () => {
+  const clocks = {
+    정상: [1000, 1500, 2000, 2500],
+    '역전(원본보다 이른 시각)': [1000, 500, 300, 100],
+    '역전 후 복구': [1000, 500, 5000, 200],
+  };
+  for (const [name, [t0, ...times]] of Object.entries(clocks)) {
+    // 원본 entry 가 이미 이력에 있는 곡(Studio 생성 직후) + 이력이 없는 곡(첫 수정 시 before 로 보존) 둘 다 검증한다.
+    for (const seeded of [true, false]) {
+      let song = songWith('원본 가사', seeded ? { ko: { entries: [entry('orig', t0, 'ko', '원본 가사')], selectedId: 'orig' } } : undefined);
+      times.forEach((at, i) => {
+        song = apply(song, lib.buildMusicNoteLyricVersionPatch(song, 'korean', entry('e' + i, at, 'ko', '수정 ' + i)));
+        const input = regenInput(song);
+        const label = `${name}/${seeded ? '이력 있음' : '이력 없음'}/수정 ${i}`;
+        assert.equal(song.lyrics.korean, '수정 ' + i, label);
+        assert.equal(input.toggle, '원본 가사', `${label}: 원본 토글 표시`);
+        assert.equal(input.currentLyrics, '원본 가사', `${label}: 재생성 입력 = 최초 원본`);
+        assert.equal(JSON.stringify(input.lane.entries.map((x) => x.text).sort()), JSON.stringify(['원본 가사', '수정 ' + i].sort()), `${label}: 원본 1 + 최신 수정본 1`);
+        assert.equal(input.lane.selectedId, 'e' + i, label);
+      });
+    }
+  }
+});
+
+test('시계 역전 기존 데이터: 최신 수정본 at 이 원본보다 작아도 원본/토글이 수정본으로 바뀌지 않고, 두 entry 모두 보존', () => {
+  const lane = { entries: [entry('late', 500, 'ko', '수정본'), entry('orig', 1000, 'ko', '원본')], selectedId: 'late' };
+  assert.equal(lib.musicNoteLyricOriginalEntry(lane, 'ko').id, 'orig');
+  assert.equal(lib.musicNoteLyricOriginalToggleEntry(lane, { lang: 'ko', text: '수정본' }).id, 'orig');
+  const out = lib.setLatestMusicNoteLyricVersion({ ko: lane }, 'ko', entry('late', 500, 'ko', '수정본'), entry('next', 100, 'ko', '다음 수정'));
+  assert.equal(JSON.stringify(out.ko.entries.map((x) => x.id).sort()), JSON.stringify(['next', 'orig']));
+});
+
+test('selected 가 현재 가사와 다르면(레인 밖 변경) 최신 신호로 쓰지 않고 at 보조 판정을 쓴다', () => {
+  const lane = { entries: [entry('a', 1, 'ko', '기록된 가사')], selectedId: 'a' };
+  assert.equal(lib.musicNoteLyricOriginalEntry(lane, 'ko', { lang: 'ko', text: '레인 밖에서 바뀐 가사' }).id, 'a');
+  // 단일 entry 는 selected 라도 원본이다(원본=현재면 토글 없음).
+  assert.equal(lib.musicNoteLyricOriginalEntry(lane, 'ko', { lang: 'ko', text: '기록된 가사' }).id, 'a');
+  assert.equal(lib.musicNoteLyricOriginalToggleEntry(lane, { lang: 'ko', text: '기록된 가사' }), null);
+});
+
+test('기존 다중 버전: 시계 정상이면 가장 이른 entry 가 원본, selected 제외 후 보조 at 판정', () => {
+  const lane = { entries: [entry('a', 1, 'ko', 'v1'), entry('b', 2, 'ko', 'v2'), entry('c', 3, 'ko', 'v3')], selectedId: 'c' };
+  assert.equal(lib.musicNoteLyricOriginalEntry(lane, 'ko', { lang: 'ko', text: 'v3' }).id, 'a');
+  assert.equal(lib.musicNoteLyricOriginalEntry(lane, 'ko', { lang: 'ko', text: 'v2' }).id, 'a', 'selected 불일치 → at 보조');
+});
+
 test('외국어 카드: 언어를 바꿔 생성해도 다른 언어의 원본은 건드리지 않고 같은 언어의 수정본만 교체한다', () => {
   const lane = { entries: [entry('a', 1, 'en', 'orig en'), entry('b', 2, 'en', 'new en')], selectedId: 'b' };
   const out = lib.setLatestMusicNoteLyricVersion({ foreign: lane }, 'foreign', entry('b', 2, 'en', 'new en'), entry('c', 3, 'en', 'newer en'));

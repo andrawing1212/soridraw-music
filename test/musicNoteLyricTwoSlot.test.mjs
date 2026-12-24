@@ -58,3 +58,41 @@ test('Studio 의 버전 누적 함수는 그대로 누적한다(Studio 동작 �
   const second = lib.appendRecentLyricVersion(first, 'ko', entry('b', 2, 'ko', 'two'), entry('c', 3, 'ko', 'three'));
   assert.equal(second.ko.entries.length, 3);
 });
+
+// 공개곡은 공개 사본 갱신 시점을 바꾸지 않도록 즉시 flush 대상에서 제외한다(비공개곡만 닫기 즉시 flush).
+test('가사·메모 즉시 flush: 비공개곡은 닫기에서 1회, 공개곡·제목 전용 임시본은 0회', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const take = (name) => {
+    const start = page.indexOf('  const ' + name + ' =');
+    assert.notEqual(start, -1, name);
+    const end = page.indexOf('\n  };', start);
+    return page.slice(start, end + '\n  };'.length);
+  };
+  const run = ({ publicState, isPublicFlag, pending }) => {
+    const calls = [];
+    const exports = {};
+    const store = { getFavorites: () => [{ id: 's1', isPublic: isPublicFlag === true }] };
+    runInNewContext(transpile([take('musicNoteSongIsPublicForFlush'), take('musicNotePendingNeedsImmediateFlush'), take('flushLyricMemoPendingNow'),
+      'exports.close = (id) => flushLyricMemoPendingNow(id);'].join('\n')), {
+      exports, console, Object,
+      user: { uid: 'u' }, favoritesStore: store, getFavoriteDocumentId: (x) => x.id,
+      explorePublicationStateRef: { current: publicState ? { s1: { status: publicState } } : {} },
+      favoriteDetailPendingPatchRef: { current: { get: () => pending } },
+      favoriteDetailDraftPersistInFlightRef: { current: { get: () => undefined } },
+      flushFavoriteDetailPendingPatch: async (reason, id) => { calls.push([reason, id]); },
+    });
+    exports.close('s1');
+    return calls.length;
+  };
+  const lyric = { songId: 's1', updates: { lyrics: {} }, lyricExpectedFingerprint: 'fp' };
+  const memo = { songId: 's1', updates: { musicNoteMemo: 'm' } };
+  const title = { songId: 's1', updates: { koreanTitle: 't' } };
+  assert.equal(run({ publicState: 'private', pending: lyric }), 1, '비공개 가사');
+  assert.equal(run({ publicState: 'private', pending: memo }), 1, '비공개 메모');
+  assert.equal(run({ pending: lyric }), 1, '상태 미확인·공개 표식 없음 = 비공개 취급');
+  assert.equal(run({ publicState: 'public', pending: lyric }), 0, '공개곡 가사는 기존 시점 유지');
+  assert.equal(run({ publicState: 'public', pending: memo }), 0, '공개곡 메모도 제외');
+  assert.equal(run({ isPublicFlag: true, pending: lyric }), 0, '상태 미확인이면 isPublic 표식으로 판정(기존 목록 규칙)');
+  assert.equal(run({ publicState: 'private', isPublicFlag: true, pending: lyric }), 1, '확인된 상태가 우선');
+  assert.equal(run({ publicState: 'private', pending: title }), 0, '제목 전용 임시본은 기존 동작(닫기 로컬 전용)');
+});

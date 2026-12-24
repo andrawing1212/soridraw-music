@@ -1913,6 +1913,9 @@ export default function FavoritesPage({
   const [activeFavoriteMenuId, setActiveFavoriteMenuId] = useState<string | null>(null);
   // SORIDRAW_EXPLORE_PUBLICATION_UI_902
   const [explorePublicationStateBySongId, setExplorePublicationStateBySongId] = useState<Record<string, ExploreMusicNotePublicationState>>({});
+  // #1603: 즉시 flush 판정용 최신 공개 상태(이벤트 핸들러는 오래된 렌더의 값을 잡을 수 있다).
+  const explorePublicationStateRef = useRef<Record<string, ExploreMusicNotePublicationState>>({});
+  explorePublicationStateRef.current = explorePublicationStateBySongId;
   const [explorePublicationBusyId, setExplorePublicationBusyId] = useState<string | null>(null);
   // app331: backend settlement must never hold the visible publication control in a
   // spinner/busy state. Keep a hidden per-source guard so duplicate mutations remain blocked
@@ -2389,8 +2392,16 @@ export default function FavoritesPage({
 
   // #1603: 가사(지문 보호)·메모 확정 임시본은 상세를 닫거나 다른 곡으로 옮길 때 바로 서버에 반영한다.
   // 제목만 있는 임시본은 기존 APP487 동작(페이지 이탈·숨김 때 정산)을 그대로 둔다.
+  // 공개곡은 공개 사본 갱신(공개 상태 읽기·Worker 호출)의 시점·횟수를 바꾸지 않도록 즉시 flush 대상에서 제외하고
+  // 기존 시점(페이지 이탈·종료 묶음 1회)을 유지한다. 판정은 목록 '공개' 필터와 같은 기존 규칙을 재사용한다(추가 읽기 없음).
+  const musicNoteSongIsPublicForFlush = (songId: string) => {
+    const state = explorePublicationStateRef.current[songId];
+    if (state) return state.status === 'public';
+    return favoritesStore.getFavorites().some((song: any) => getFavoriteDocumentId(song) === songId && song?.isPublic === true);
+  };
   const musicNotePendingNeedsImmediateFlush = (pending?: MusicNoteDetailPendingPatch | null) => {
     if (!pending) return false;
+    if (musicNoteSongIsPublicForFlush(pending.songId)) return false;
     if (pending.lyricExpectedFingerprint !== undefined) return true;
     return Object.keys(pending.updates || {}).some((key) => key === 'musicNoteMemo' || key === 'noteMemo' || key === 'memoUpdatedAt');
   };
@@ -2398,6 +2409,7 @@ export default function FavoritesPage({
     const id = String(songId || '').trim();
     const uid = user?.uid;
     if (!id || !uid) return;
+    if (musicNoteSongIsPublicForFlush(id)) return;
     const pending = favoriteDetailPendingPatchRef.current.get(uid, id);
     if (!musicNotePendingNeedsImmediateFlush(pending) && !favoriteDetailDraftPersistInFlightRef.current.get(uid, id)) return;
     void flushFavoriteDetailPendingPatch('manual', id)?.catch?.((error: unknown) => console.warn('Music Note lyric/memo flush on close retained for retry:', error));
@@ -5516,11 +5528,12 @@ export default function FavoritesPage({
     await queueFavoriteDetailPatch(id,patch,guardedFingerprint);
     if(openNow()){
       applyCommittedNoteLyricFields(id,patch,false);
-      showFavoriteToast('가사를 이 기기에 저장했습니다. 상세를 닫으면 바로 서버에 반영됩니다.');
+      showFavoriteToast('가사를 이 기기에 저장했습니다.');
     }else{
-      // 저장 도중 상세가 닫혔다: 닫기 시점의 즉시 반영은 이미 지나갔으므로 여기서 한 번 반영한다(오프라인이면 임시본이 남아 복구된다).
-      void flushFavoriteDetailPendingPatch('manual',id);
-      showFavoriteToast('가사를 저장했습니다.');
+      // 저장 도중 상세가 닫혔다: 닫기 시점의 즉시 반영은 이미 지나갔으므로 여기서 한 번 반영한다(오프라인·충돌이면 임시본이 남아 복구된다).
+      // 서버 반영 결과는 여기서 알 수 없으므로 '서버에 저장'이라고 알리지 않는다.
+      flushLyricMemoPendingNow(id);
+      showFavoriteToast('가사를 이 기기에 저장했습니다.');
     }
   };
   const noteLyricError=(error:unknown)=>{

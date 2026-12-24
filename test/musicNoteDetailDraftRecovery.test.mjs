@@ -1267,7 +1267,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
     const user = { uid };
     const workIndex = () => ({ current: new drafts.MusicNoteSongWorkIndex() });
     const names = ['restoreDefinitelyRejectedDetailDraft', 'queueFavoriteDetailPatch', 'commitFavoriteDraftIfNeeded', 'handleSave', 'cancelModalEditing', 'closeSelectedSong',
-      'musicNotePendingNeedsImmediateFlush', 'flushLyricMemoPendingNow', 'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
+      'musicNoteSongIsPublicForFlush', 'musicNotePendingNeedsImmediateFlush', 'flushLyricMemoPendingNow', 'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
     const page = source('src/pages/FavoritesPage.tsx');
     const noop = () => {};
     const ref = (current = null) => ({ current });
@@ -1303,6 +1303,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
       favoriteDetailServerBaselineRef: { current: { songId: song.id, data: song } },
       activeFavoriteEditorSongIdRef: { current: song.id },
       popupOpenedSongIdRef: ref(song.id), favoriteEditorReadySongIdRef: ref(song.id),
+      explorePublicationStateRef: { current: {} },
       noteLyricEditorRef: ref(), noteLyricRemotePendingRef: ref(), detailHistoryPushedRef: ref(false),
       detailDraftRefreshNeededRef: { current: new Set() },
       detailDraftStorageConflictsRef: { current: new Set() },

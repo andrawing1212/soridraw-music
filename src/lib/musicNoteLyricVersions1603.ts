@@ -62,6 +62,9 @@ export type ResolvedLyricVersions = {
   // 영속 selectedId 가 가리키는 노드(없으면 구버전 '현재' 가사)
   currentKey: VersionNodeKey | null;
   hiddenCount: number; // 표시하지 않고 보존 중인 entry 수(기존 이력·가려진 중복·귀속 불명 수정본)
+  // 같은 슬롯(번호/글자+부모 참조)에 더 새로운 entry 가 있고 at 이 엄격히 더 작은 중복. 삭제·교체 뒤 되살아난 옛 버전 등 확실히 대체된 것만(at 동률·귀속 불명은 제외).
+  // 같은 문서 쓰기 사슬에서 새 entry 의 at 은 항상 기존 최댓값보다 크게 기록되므로(stamp) 기기 시계가 아니라 쓰기 순서가 근거다.
+  duplicateIds: string[];
 };
 
 const newest = (list: LyricHistoryEntry[]) => list.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))[0];
@@ -95,7 +98,9 @@ export const resolveLyricVersions = (
     if (e) editsAll.push({ n: Number(e[1]), x: e[2].toUpperCase() as EditLetter, ref: e[3].toLowerCase(), entry });
   }
   const gens: ResolvedLyricVersions['gens'] = {};
-  for (const n of GENERATION_NUMBERS) if (gensAll[n]?.length) gens[n] = newest([...gensAll[n]]);
+  const duplicateIds: string[] = [];
+  const supersede = (list: LyricHistoryEntry[], winner: LyricHistoryEntry) => { for (const x of list) if (x !== winner && x.at < winner.at) duplicateIds.push(x.id); };
+  for (const n of GENERATION_NUMBERS) if (gensAll[n]?.length) { gens[n] = newest([...gensAll[n]]); supersede(gensAll[n], gens[n]!); }
   const edits = emptyEdits();
   const used = new Set<string>();
   const byParent: Record<string, LyricHistoryEntry[]> = {};
@@ -108,6 +113,7 @@ export const resolveLyricVersions = (
     const winner = newest(list);
     edits[Number(key[0]) as ParentNumber][key[1] as EditLetter] = winner;
     used.add(winner.id);
+    supersede(list, winner);
   }
   const shown = new Set<string>([...used, ...Object.values(gens).map(x => x!.id), ...(origin?.id ? [origin.id] : [])]);
   const hiddenCount = same.filter(x => !shown.has(x.id)).length;
@@ -119,7 +125,7 @@ export const resolveLyricVersions = (
       if (key && shown.has(selected.id)) currentKey = key;
     }
   }
-  return { lang, originStatus: status.status, origin, base, baseRef, gens, edits, currentKey, hiddenCount };
+  return { lang, originStatus: status.status, origin, base, baseRef, gens, edits, currentKey, hiddenCount, duplicateIds };
 };
 
 export const entryForNodeKey = (view: ResolvedLyricVersions, key: VersionNodeKey): LyricHistoryEntry | null => {
@@ -183,9 +189,14 @@ export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: 
   const view = resolveLyricVersions({ entries, selectedId: priorSelectedId }, lang, laneOrigins[lang], current.text);
   const baseParentRef = (parent: ParentNumber) => parent === 0 ? view.baseRef : (view.gens[parent] ? genRef(view.gens[parent]!.id) : '');
   const removeIds = new Set<string>();
+  // 삭제·교체는 사용자가 동의한 슬롯의 모든 흔적(되살아난 가려진 중복 포함)과 그 생성본에 연결된 수정본(가려진 중복 포함)을 함께 지운다. 최초 원본은 대상이 될 수 없다.
   const dropGeneration = (n: GenerationNumber) => {
-    const gen = view.gens[n]; if (gen) removeIds.add(gen.id);
-    for (const letter of EDIT_LETTERS) { const e = view.edits[n][letter]; if (e) removeIds.add(e.id); }
+    const refs = new Set<string>();
+    for (const x of entries) { const m = GEN_RE.exec(x.id); if (m && Number(m[1]) === n && x.lang === lang && x.id !== view.origin?.id) { removeIds.add(x.id); refs.add(genRef(x.id)); } }
+    for (const x of entries) { const m = EDIT_RE.exec(x.id); if (m && Number(m[1]) === n && x.lang === lang && refs.has(m[3].toLowerCase())) removeIds.add(x.id); }
+  };
+  const dropEditSlot = (parent: ParentNumber, letter: EditLetter) => {
+    for (const x of entries) { const m = EDIT_RE.exec(x.id); if (m && Number(m[1]) === parent && m[2].toUpperCase() === letter && x.lang === lang && m[3].toLowerCase() === baseParentRef(parent)) removeIds.add(x.id); }
   };
   let target: LyricHistoryEntry | null = null;
   const text = 'text' in op ? op.text.trim() : '';
@@ -202,7 +213,7 @@ export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: 
     if (op.parent === 0 && !view.base) return fail('lyric-version-parent-missing');
     const old = view.edits[op.parent][op.letter];
     if (old && !op.replace) return fail('lyric-version-slot-occupied');
-    if (old) removeIds.add(old.id);
+    if (old) dropEditSlot(op.parent, op.letter);
     target = { id: `lv1e${op.parent}${op.letter}.${baseParentRef(op.parent)}.${uuid()}`, at: 0, lang, text, title: current.title };
   } else if (op.type === 'deleteGeneration') {
     if (!view.gens[op.n]) return fail('lyric-version-slot-missing');
@@ -210,8 +221,10 @@ export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: 
   } else {
     const old = view.edits[op.parent][op.letter];
     if (!old) return fail('lyric-version-slot-missing');
-    removeIds.add(old.id);
+    dropEditSlot(op.parent, op.letter);
   }
+  // 승인된 저장에 편승한 정리: 같은 슬롯에서 확실히 대체된(at 이 엄격히 더 오래된) 중복만. 불확실한 레거시·귀속 불명 entry 는 어떤 경우에도 지우지 않는다.
+  for (const id of view.duplicateIds) if (id !== view.origin?.id) removeIds.add(id);
 
   entries = entries.filter(x => !removeIds.has(x.id));
   let selected: LyricHistoryEntry | undefined;

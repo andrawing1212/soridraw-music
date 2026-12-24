@@ -11206,6 +11206,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         const choice = dialog.choice;
         const linked = view && choice ? linkedEditLetters(view.versions, choice) : [];
         const busy = noteLyricRegenSubmitRef.current || Boolean(noteLyricBusy);
+        const cleanup = view?.versions.duplicateIds.length || 0;
         return (
           <NoteVersionDialogShell label="가사 다시 생성 확인" title="가사 다시 생성" busy={busy} onClose={closeNoteLyricRegenerate}
             actions={<>
@@ -11233,6 +11234,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 <p className="mt-2 text-xs text-white/55">새 가사 생성에 성공한 뒤에만 교체되며, 실패하거나 취소하면 기존 가사는 그대로 남습니다.</p>
               </div>
             )}
+            {cleanup > 0 && <p className="mt-2 text-xs text-[#FFC1BC]">함께 정리되는 중복 기록 {cleanup}개: 삭제·교체 뒤 다시 나타난 이전 버전 중 확실히 대체된 것만 지웁니다. 최초 원본과 확실하지 않은 기존 기록은 그대로 보존됩니다.</p>}
           </NoteVersionDialogShell>
         );
       })()}
@@ -11258,6 +11260,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         const view = selectedSong ? readNoteLyricView(selectedSong, dialog.slot) : null;
         if (dialog.kind === 'save') {
           const target = view ? `${lyricVersionParentLabel(view.versions, dialog.parent)}의 ${dialog.letter}` : dialog.letter;
+          const cleanup = view?.versions.duplicateIds.length || 0;
           return (
             <NoteVersionDialogShell label="수정본 저장 확인" title={dialog.replace ? '수정본 덮어쓰기' : '수정본 저장'} busy={busy} onClose={closeNoteVersionDialog}
               actions={<>
@@ -11269,6 +11272,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               <p className="text-base font-bold text-[#FFC1BC]">{target}</p>
               <p className="mt-2">{dialog.replace ? '이미 저장된 수정본을 지금 수정한 내용으로 덮어씁니다. 덮어쓴 수정본은 복구할 수 없습니다.' : '비어 있는 자리에 새 수정본으로 저장합니다.'}</p>
               <p className="mt-2 text-xs text-white/55">원본과 추가 생성 가사는 바뀌지 않습니다. 취소하면 편집 내용이 그대로 유지됩니다.</p>
+              {cleanup > 0 && <p className="mt-2 text-xs text-[#FFC1BC]">함께 정리되는 중복 기록 {cleanup}개: 삭제·교체 뒤 다시 나타난 이전 버전 중 확실히 대체된 것만 지웁니다. 최초 원본과 확실하지 않은 기존 기록은 그대로 보존됩니다.</p>}
             </NoteVersionDialogShell>
           );
         }
@@ -11277,6 +11281,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         const gen = Number(key[1]) as GenerationNumber;
         const linked = view && isGen ? linkedEditLetters(view.versions, gen) : [];
         const name = view ? lyricVersionLabel(view.versions, key) : key;
+        const cleanup = view?.versions.duplicateIds.length || 0;
         return (
           <NoteVersionDialogShell label="가사 삭제 확인" title={isGen ? `추가 생성 ${gen} 삭제` : `수정본 ${name} 삭제`} busy={busy} onClose={closeNoteVersionDialog}
             actions={<>
@@ -11290,11 +11295,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 <p>추가 생성 <b className="text-[#FFC1BC]">{gen}</b>번 가사를 삭제합니다.</p>
                 <p className="mt-2">{linked.length ? `연결된 수정본 ${linked.map((x) => `${gen}-${x}`).join('·')}(${linked.length}개)도 함께 삭제됩니다.` : '연결된 수정본은 없습니다.'}</p>
                 <p className="mt-2 text-xs text-white/55">최초 원본은 삭제되지 않으며, 다른 번호는 그대로 유지됩니다. 삭제한 가사는 복구할 수 없습니다.</p>
+                {cleanup > 0 && <p className="mt-2 text-xs text-[#FFC1BC]">함께 정리되는 중복 기록 {cleanup}개: 삭제·교체 뒤 다시 나타난 이전 버전 중 확실히 대체된 것만 지웁니다. 최초 원본과 확실하지 않은 기존 기록은 그대로 보존됩니다.</p>}
               </>
             ) : (
               <>
                 <p>수정본 <b className="text-[#FFC1BC]">{name}</b>을 삭제합니다.</p>
                 <p className="mt-2 text-xs text-white/55">원본과 추가 생성 가사는 바뀌지 않습니다. 삭제한 수정본은 복구할 수 없습니다.</p>
+                {cleanup > 0 && <p className="mt-2 text-xs text-[#FFC1BC]">함께 정리되는 중복 기록 {cleanup}개: 삭제·교체 뒤 다시 나타난 이전 버전 중 확실히 대체된 것만 지웁니다. 최초 원본과 확실하지 않은 기존 기록은 그대로 보존됩니다.</p>}
               </>
             )}
           </NoteVersionDialogShell>

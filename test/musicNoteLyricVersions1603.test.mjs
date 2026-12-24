@@ -175,3 +175,117 @@ test('입력 song 을 변경하지 않는다(취소·실패 시 기존 데이터
   assert.throws(() => lib.buildLyricVersionPatch(s, 'korean', { type: 'edit', parent: 2, letter: 'A', text: 'x' }), /parent-missing/);
   assert.throws(() => lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 1, text: '  ' }), /empty-text/);
 });
+
+// ── 기존 누적 이력 정리(#8043382742): 확실한 근거만, 삭제된 버전 재등장 방지 ─────────────────────────────────────
+const fakeArrayUnion = (...items) => ({ __union: items });
+// Firestore arrayUnion 의미: 기존 배열에 deep-equal 이 아닌 항목만 추가(같은 값이면 그대로). setDoc merge 가 lane 객체를 통째로 합치는 것까지 흉내.
+const applyStudioHeart = (canonical, payload) => {
+  const write = base.buildStudioHeartWritePayload(payload, true, fakeArrayUnion);
+  const out = JSON.parse(JSON.stringify(canonical));
+  for (const [lane, v] of Object.entries(write.lyricGenerationHistoryV1 || {})) {
+    const cur = out.lyricGenerationHistoryV1[lane] || { entries: [], selectedId: '' };
+    const have = new Set(cur.entries.map((x) => JSON.stringify(x)));
+    for (const e of v.entries.__union) if (!have.has(JSON.stringify(e))) cur.entries.push(e);
+    out.lyricGenerationHistoryV1[lane] = { entries: cur.entries, selectedId: v.selectedId };
+  }
+  return out;
+};
+
+test('확실히 대체된 중복(같은 슬롯·at 엄격히 오래됨)만 다음 승인 저장에서 정리되고, 동률·불확실 entry 는 보존', () => {
+  let s = song('원본');
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 1, text: 'g1' }));
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'edit', parent: 1, letter: 'A', text: '1-A' }));
+  const v = view(s);
+  const old = JSON.parse(JSON.stringify(s));
+  const lane = old.lyricGenerationHistoryV1.ko;
+  const staleGen = { ...v.gens[1], id: v.gens[1].id.replace(/.$/, 'x'), at: v.gens[1].at - 1000, text: '되살아난 옛 1' };
+  const staleEdit = { ...v.edits[1].A, id: v.edits[1].A.id.replace(/.$/, 'y'), at: v.edits[1].A.at - 1000, text: '되살아난 옛 1-A' };
+  const tie = { ...v.gens[1], id: v.gens[1].id.replace(/.$/, 'z'), text: '동률 중복' };
+  lane.entries.push(staleGen, staleEdit, tie);
+  const dirty = view(old);
+  assert.ok(['g1', '동률 중복'].includes(dirty.gens[1].text), '동률이면 어느 쪽도 지우지 않고 하나만 보인다');
+  same(dirty.duplicateIds.sort(), [staleGen.id, staleEdit.id].sort());
+  assert.ok(dirty.hiddenCount >= 3);
+  const after = apply(old, lib.buildLyricVersionPatch(old, 'korean', { type: 'edit', parent: 1, letter: 'B', text: '1-B' }));
+  const t = texts(after);
+  assert.ok(!t.includes('되살아난 옛 1') && !t.includes('되살아난 옛 1-A'), '확실한 중복 정리');
+  assert.ok(t.includes('동률 중복') && t.includes('원본') && t.includes('g1') && t.includes('1-A') && t.includes('1-B'), '동률·원본·유효본 보존');
+});
+
+test('삭제/교체는 그 슬롯의 되살아난 가려진 중복과 연결 수정본 중복까지 함께 지워 다시 나타나지 않는다', () => {
+  let s = song('원본');
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 2, text: 'g2' }));
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'edit', parent: 2, letter: 'C', text: '2-C' }));
+  const v = view(s);
+  const dirty = JSON.parse(JSON.stringify(s));
+  dirty.lyricGenerationHistoryV1.ko.entries.push({ ...v.gens[2], id: v.gens[2].id.replace(/.$/, 'q'), at: v.gens[2].at + 5, text: 'g2 중복(더 새로움)' },
+    { ...v.edits[2].C, id: v.edits[2].C.id.replace(/.$/, 'q'), at: v.edits[2].C.at - 9, text: '2-C 중복' });
+  const gone = apply(dirty, lib.buildLyricVersionPatch(dirty, 'korean', { type: 'deleteGeneration', n: 2 }));
+  assert.equal(view(gone).gens[2], undefined);
+  const t = texts(gone);
+  for (const x of ['g2', '2-C', 'g2 중복(더 새로움)', '2-C 중복']) assert.ok(!t.includes(x), x + ' 삭제');
+  assert.ok(t.includes('원본'));
+  assert.equal(view(gone).hiddenCount, 0);
+});
+
+test('Studio 하트 arrayUnion: Studio 가 가진 entry 만 합쳐지고 삭제한 Music Note 슬롯 entry 는 되살아나지 않는다(원본 보존)', () => {
+  let s = song('원본');
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 1, text: 'g1' }));
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 2, text: 'g2' }));
+  const deletedGen = view(s).gens[2];
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'deleteGeneration', n: 2 }));
+  // Studio 행의 history 는 Studio 자신이 만든 entry 뿐이다(즐겨찾기 문서 history 가 Studio 행으로 들어오는 경로 없음).
+  const studioEntry = entry('studio-1', 5, 'ko', 'Studio 가사');
+  const payload = { lyrics: { korean: 'Studio 가사', english: '' }, lyricGenerationHistoryV1: { ko: { entries: [studioEntry], selectedId: 'studio-1' } } };
+  const merged = applyStudioHeart(s, payload);
+  const v = view({ ...merged, lyrics: payload.lyrics });
+  assert.equal(v.gens[2], undefined, '삭제한 2번이 합집합으로 돌아오지 않는다');
+  assert.ok(!texts(merged).includes(deletedGen.text));
+  assert.equal(v.origin.text, '원본');
+  assert.equal(v.gens[1].text, 'g1');
+  assert.ok(texts(merged).includes('Studio 가사'), 'Studio entry 는 보존(숨김 레거시)');
+  // 같은 payload 를 다시 보내도(재시도·중복) 결과가 늘어나지 않는다.
+  assert.equal(JSON.stringify(applyStudioHeart(merged, payload)), JSON.stringify(merged));
+});
+
+test('stale 합집합이 같은 id 를 되살려도: 연결 수정본은 부모 참조로 오귀속되지 않고, 다음 저장에서 중복은 정리된다', () => {
+  let s = song('원본');
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 1, text: 'g1' }));
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'edit', parent: 1, letter: 'A', text: '1-A' }));
+  const stale = JSON.parse(JSON.stringify(s.lyricGenerationHistoryV1));
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'deleteGeneration', n: 1 }));
+  assert.equal(view(s).gens[1], undefined);
+  // 되살아나는 것이 연결 수정본뿐이면 부모가 없으므로 어디에도 붙지 않는다(보존만).
+  const onlyEdit = JSON.parse(JSON.stringify(s));
+  onlyEdit.lyricGenerationHistoryV1.ko.entries.push(stale.ko.entries.find((x) => x.text === '1-A'));
+  assert.equal(view(onlyEdit).edits[1].A, undefined);
+  assert.equal(view(onlyEdit).hiddenCount, 1);
+  // 새 1번을 만들어도 옛 수정본은 귀속되지 않는다.
+  const regen = apply(onlyEdit, lib.buildLyricVersionPatch(onlyEdit, 'korean', { type: 'generate', n: 1, text: '새 g1' }));
+  assert.equal(view(regen).edits[1].A, undefined);
+  assert.equal(view(regen).gens[1].text, '새 g1');
+});
+
+test('구버전 writer: 삭제 뒤 stale 상태의 저장은 지문 충돌로 거부되고, 최신 상태에서의 구버전 저장도 원본 id 를 잃지 않는다', () => {
+  let s = song('원본');
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 1, text: 'g1' }));
+  const staleFingerprint = base.musicNoteLyricFingerprint(s);
+  const deleted = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'deleteGeneration', n: 1 }));
+  assert.notEqual(base.musicNoteLyricFingerprint(deleted), staleFingerprint, '삭제 뒤 옛 지문은 conditional transaction 에서 거부된다');
+  // 구버전(setLatest) 이 최신 상태에서 저장하면 선택 entry 만 교체하며 원본 id/entry 는 보호된다.
+  const legacyWriter = apply(s, base.buildMusicNoteLyricVersionPatch(s, 'korean', entry('old-writer', 99999999999999, 'ko', '구버전 수정')));
+  const v = view(legacyWriter);
+  assert.equal(v.origin.text, '원본');
+  assert.ok(texts(legacyWriter).includes('원본'));
+});
+
+test('불확실 레거시(기기 시계 역전 포함)는 어떤 승인 저장·삭제·교체에서도 지워지지 않는다', () => {
+  const legacy = { ko: { entries: [entry('a', 900, 'ko', 'L1'), entry('b', 100, 'ko', 'L2'), entry('c', 500, 'ko', 'L3'), entry('d', 50, 'ko', 'L4'), entry('cur', 700, 'ko', '현재')], selectedId: 'cur' } };
+  let s = song('현재', legacy);
+  for (const op of [{ type: 'generate', n: 1, text: 'g1' }, { type: 'generate', n: 2, text: 'g2' }, { type: 'generate', n: 3, text: 'g3' }, { type: 'generate', n: 2, text: 'g2b', replace: true },
+    { type: 'edit', parent: 0, letter: 'A', text: 'a' }, { type: 'deleteGeneration', n: 3 }, { type: 'deleteEdit', parent: 0, letter: 'A' }]) {
+    s = apply(s, lib.buildLyricVersionPatch(s, 'korean', op));
+  }
+  for (const t of ['L1', 'L2', 'L3', 'L4', '현재']) assert.ok(texts(s).includes(t), t + ' 보존');
+  assert.equal(view(s).originStatus, 'unconfirmed');
+});

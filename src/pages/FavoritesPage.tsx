@@ -5,7 +5,7 @@ import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
 import { MusicNoteLyricVersionDock } from '../components/MusicNoteLyricVersionDock';
-import { NoteVersionDialogShell, NoteCleanupTargets, noteDialogPrimary, noteDialogSecondary } from '../components/MusicNoteLyricVersionDialog';
+import { NoteVersionDialogShell, LyricRegenerateDialog, LyricVersionConfirmDialog, noteDialogPrimary, noteDialogSecondary } from '../components/MusicNoteLyricVersionDialog';
 import { resolveLyricVersions, entryForNodeKey, buildLyricVersionPatch, lyricVersionWouldExceedCapacity, firstFreeGeneration, linkedEditLetters, lyricVersionLabel, lyricVersionParentLabel, describeLyricEntry, lyricHiddenEntryLabel, GENERATION_NUMBERS, EDIT_LETTERS, type EditLetter, type GenerationNumber, type ParentNumber, type VersionNodeKey } from '../lib/musicNoteLyricVersions1603';
 import { registerMusicNoteLeaveGuard } from '../lib/musicNoteLeaveGuard1603';
 import LyricLanguageAddCard from '../components/music/LyricLanguageAddCard';
@@ -11264,44 +11264,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           document.body
         )}
 
-      {noteLyricRegenDialog && typeof document !== 'undefined' && (() => {
-        const dialog = noteLyricRegenDialog;
-        const view = selectedSong ? readNoteLyricView(selectedSong, dialog.slot) : null;
-        const choice = dialog.choice;
-        const linked = view && choice ? linkedEditLetters(view.versions, choice) : [];
-        const busy = noteLyricRegenSubmitRef.current || Boolean(noteLyricBusy);
-        const cleanup = view?.versions.duplicateIds.length || 0;
-        return (
-          <NoteVersionDialogShell label="가사 다시 생성 확인" title="가사 다시 생성" busy={busy} onClose={closeNoteLyricRegenerate}
-            actions={<>
-              <button type="button" disabled={busy || (dialog.free === null && !choice)} onClick={() => { void confirmNoteLyricRegenerate(); }} className={noteDialogPrimary}>
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}{dialog.free === null ? '교체하고 생성' : '추가 생성'}
-              </button>
-              <button type="button" disabled={busy} onClick={closeNoteLyricRegenerate} className={noteDialogSecondary}>취소</button>
-            </>}>
-            <p className="mb-1 text-xs font-bold text-white/55">생성 대상</p>
-            <p className="mb-3 text-base font-bold text-[#FFC1BC]">{dialog.label}</p>
-            <p>{dialog.provisional ? '최초 원본이 확정되지 않아 현재 가사를 기준으로 만듭니다. 기존 가사는 모두 보존됩니다.' : '최초 원본은 보호되어 삭제·교체되지 않으며, 원본을 기준으로 새 가사를 만듭니다.'}</p>
-            {dialog.free !== null ? (
-              <p className="mt-2">추가 생성 <b className="text-[#FFC1BC]">{dialog.free}</b>번 빈 자리에 새 가사를 만듭니다.</p>
-            ) : (
-              <div className="mt-2">
-                <p>추가 생성 1·2·3이 모두 찼습니다. 교체할 번호를 선택해주세요(원본은 교체할 수 없습니다).</p>
-                <div className="mt-3 flex gap-2" role="group" aria-label="교체할 번호">
-                  {GENERATION_NUMBERS.map((n) => (
-                    <button key={n} type="button" aria-pressed={choice === n} disabled={busy}
-                      onClick={() => setNoteLyricRegenDialog((prev) => (prev ? { ...prev, choice: prev.choice === n ? null : n } : prev))}
-                      className={cn('h-10 w-10 rounded-full border text-sm font-black transition-colors', choice === n ? 'border-[#FF7A72] bg-[#FF7A72] text-[#101010]' : 'border-white/20 bg-white/5 text-white/85 hover:border-[#FF7A72]')}>{n}</button>
-                  ))}
-                </div>
-                {choice && <p className="mt-3 text-[#FFC1BC]">{choice}번을 새 가사로 교체합니다. {linked.length ? `${choice}번에 연결된 수정본 ${linked.join('·')}(${linked.length}개)도 함께 삭제됩니다.` : '연결된 수정본은 없습니다.'}</p>}
-                <p className="mt-2 text-xs text-white/55">새 가사 생성에 성공한 뒤에만 교체되며, 실패하거나 취소하면 기존 가사는 그대로 남습니다.</p>
-              </div>
-            )}
-            {cleanup > 0 && view && <NoteCleanupTargets versions={view.versions} ids={view.versions.duplicateIds} heading="함께 정리되는 중복 기록(같은 위치에서 확실히 대체된 이전 버전)" />}
-          </NoteVersionDialogShell>
-        );
-      })()}
+      {noteLyricRegenDialog && typeof document !== 'undefined' && (
+        <LyricRegenerateDialog dialog={noteLyricRegenDialog}
+          versions={selectedSong ? readNoteLyricView(selectedSong, noteLyricRegenDialog.slot).versions : null}
+          busy={noteLyricRegenSubmitRef.current || Boolean(noteLyricBusy)}
+          onChoose={(n) => setNoteLyricRegenDialog((prev) => (prev ? { ...prev, choice: n } : prev))}
+          onConfirm={() => { void confirmNoteLyricRegenerate(); }} onClose={closeNoteLyricRegenerate} />
+      )}
 
       {noteVersionDialog && typeof document !== 'undefined' && (() => {
         const dialog = noteVersionDialog;
@@ -11321,101 +11290,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             </NoteVersionDialogShell>
           );
         }
-        const view = selectedSong ? readNoteLyricView(selectedSong, dialog.slot) : null;
-        if (dialog.kind === 'cleanup') {
-          const hidden = view?.versions.hidden || [];
-          const pickedRows = hidden.filter((h) => dialog.picked.includes(h.entry.id));
-          const dupIds = hidden.filter((h) => h.kind === 'duplicate').map((h) => h.entry.id);
-          const freed = pickedRows.reduce((sum, h) => sum + describeLyricEntry(h.entry).bytes, 0);
-          const toggle = (id: string) => setNoteVersionDialog((prev) => prev && prev.kind === 'cleanup' ? { ...prev, picked: prev.picked.includes(id) ? prev.picked.filter((x) => x !== id) : [...prev.picked, id] } : prev);
-          if (dialog.stage === 'confirm' && view) {
-            return (
-              <NoteVersionDialogShell label="이전 기록 정리 확인" title="선택한 기록 삭제" busy={busy} onClose={closeNoteVersionDialog}
-                actions={<>
-                  <button type="button" disabled={busy || !pickedRows.length} className={noteDialogPrimary} onClick={() => { void confirmNoteCleanup(dialog); }}>
-                    {busy && <Loader2 className="h-4 w-4 animate-spin" />}삭제
-                  </button>
-                  <button type="button" disabled={busy} className={noteDialogSecondary} onClick={() => setNoteVersionDialog({ ...dialog, stage: 'pick' })}>목록으로</button>
-                  <button type="button" disabled={busy} className={noteDialogSecondary} onClick={closeNoteVersionDialog}>취소</button>
-                </>}>
-                <p>아래 이전 기록 <b className="text-[#FFC1BC]">{pickedRows.length}개</b>를 삭제합니다(약 {Math.max(1, Math.round(freed / 1024))}KB 확보).</p>
-                <NoteCleanupTargets versions={view.versions} ids={dialog.picked} heading="삭제 대상" />
-                <p className="mt-2 text-xs text-white/55">연결된 수정본 영향: 화면에 보이는 원본·추가 생성 1~3·수정본 A·B·C와 현재 가사는 바뀌지 않습니다. 삭제는 기존 가사 저장 1회로 처리되며 실패하면 아무것도 지워지지 않습니다.</p>
-              </NoteVersionDialogShell>
-            );
-          }
-          return (
-            <NoteVersionDialogShell label="이전 기록 정리" title="이전 기록 정리" busy={busy} onClose={closeNoteVersionDialog}
-              actions={<>
-                <button type="button" disabled={busy || !pickedRows.length} className={noteDialogPrimary} onClick={() => setNoteVersionDialog({ ...dialog, stage: 'confirm' })}>선택한 {pickedRows.length}개 삭제 확인</button>
-                <button type="button" disabled={busy} className={noteDialogSecondary} onClick={closeNoteVersionDialog}>취소</button>
-              </>}>
-              {dialog.reason && <p className="mb-2 text-[#FFC1BC]">{dialog.reason}</p>}
-              <p>보이지 않게 보존 중인 이전 기록입니다. 지울 기록을 직접 골라주세요. 최초 원본·현재 가사·화면에 보이는 버전은 목록에 없으며 삭제되지 않습니다.</p>
-              <ul className="mt-3 max-h-60 space-y-1 overflow-y-auto" data-testid="note-cleanup-pick-list">
-                {hidden.map((h) => { const d = describeLyricEntry(h.entry); const locked = h.kind === 'duplicate'; return (
-                  <li key={h.entry.id}>
-                    <label className={cn('flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-white/5', locked && 'opacity-80')}>
-                      <input type="checkbox" className="mt-0.5" checked={dialog.picked.includes(h.entry.id)} disabled={busy || locked} onChange={() => toggle(h.entry.id)} />
-                      <span className="break-words"><b className="text-white/90">{lyricHiddenEntryLabel(view!.versions, h)}</b> · {d.when} · “{d.preview}”{locked ? ' (확실한 중복: 저장 때 함께 정리)' : ''}</span>
-                    </label>
-                  </li>
-                ); })}
-              </ul>
-              <div className="mt-2 flex gap-3 text-xs">
-                <button type="button" className="underline" disabled={busy} onClick={() => setNoteVersionDialog({ ...dialog, picked: hidden.map((h) => h.entry.id) })}>모두 선택</button>
-                <button type="button" className="underline" disabled={busy} onClick={() => setNoteVersionDialog({ ...dialog, picked: dupIds })}>선택 해제</button>
-              </div>
-            </NoteVersionDialogShell>
-          );
-        }
-        if (dialog.kind === 'save') {
-          const target = view ? `${lyricVersionParentLabel(view.versions, dialog.parent)}의 ${dialog.letter}` : dialog.letter;
-          const cleanup = view?.versions.duplicateIds.length || 0;
-          return (
-            <NoteVersionDialogShell label="수정본 저장 확인" title={dialog.replace ? '수정본 덮어쓰기' : '수정본 저장'} busy={busy} onClose={closeNoteVersionDialog}
-              actions={<>
-                <button type="button" disabled={busy} className={noteDialogPrimary} onClick={() => { void confirmNoteVersionSave(dialog); }}>
-                  {busy && <Loader2 className="h-4 w-4 animate-spin" />}{dialog.replace ? '덮어쓰기' : '저장'}
-                </button>
-                <button type="button" disabled={busy} className={noteDialogSecondary} onClick={closeNoteVersionDialog}>취소</button>
-              </>}>
-              <p className="text-base font-bold text-[#FFC1BC]">{target}</p>
-              <p className="mt-2">{dialog.replace ? '이미 저장된 수정본을 지금 수정한 내용으로 덮어씁니다. 덮어쓴 수정본은 복구할 수 없습니다.' : '비어 있는 자리에 새 수정본으로 저장합니다.'}</p>
-              <p className="mt-2 text-xs text-white/55">원본과 추가 생성 가사는 바뀌지 않습니다. 취소하면 편집 내용이 그대로 유지됩니다.</p>
-              {cleanup > 0 && view && <NoteCleanupTargets versions={view.versions} ids={view.versions.duplicateIds} heading="함께 정리되는 중복 기록(같은 위치에서 확실히 대체된 이전 버전)" />}
-            </NoteVersionDialogShell>
-          );
-        }
-        const key = dialog.key;
-        const isGen = key[0] === 'g';
-        const gen = Number(key[1]) as GenerationNumber;
-        const linked = view && isGen ? linkedEditLetters(view.versions, gen) : [];
-        const name = view ? lyricVersionLabel(view.versions, key) : key;
-        const cleanup = view?.versions.duplicateIds.length || 0;
         return (
-          <NoteVersionDialogShell label="가사 삭제 확인" title={isGen ? `추가 생성 ${gen} 삭제` : `수정본 ${name} 삭제`} busy={busy} onClose={closeNoteVersionDialog}
-            actions={<>
-              <button type="button" disabled={busy} className={noteDialogPrimary} onClick={() => { void confirmNoteVersionDelete(dialog); }}>
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}삭제
-              </button>
-              <button type="button" disabled={busy} className={noteDialogSecondary} onClick={closeNoteVersionDialog}>취소</button>
-            </>}>
-            {isGen ? (
-              <>
-                <p>추가 생성 <b className="text-[#FFC1BC]">{gen}</b>번 가사를 삭제합니다.</p>
-                <p className="mt-2">{linked.length ? `연결된 수정본 ${linked.map((x) => `${gen}-${x}`).join('·')}(${linked.length}개)도 함께 삭제됩니다.` : '연결된 수정본은 없습니다.'}</p>
-                <p className="mt-2 text-xs text-white/55">최초 원본은 삭제되지 않으며, 다른 번호는 그대로 유지됩니다. 삭제한 가사는 복구할 수 없습니다.</p>
-                {cleanup > 0 && view && <NoteCleanupTargets versions={view.versions} ids={view.versions.duplicateIds} heading="함께 정리되는 중복 기록(같은 위치에서 확실히 대체된 이전 버전)" />}
-              </>
-            ) : (
-              <>
-                <p>수정본 <b className="text-[#FFC1BC]">{name}</b>을 삭제합니다.</p>
-                <p className="mt-2 text-xs text-white/55">원본과 추가 생성 가사는 바뀌지 않습니다. 삭제한 수정본은 복구할 수 없습니다.</p>
-                {cleanup > 0 && view && <NoteCleanupTargets versions={view.versions} ids={view.versions.duplicateIds} heading="함께 정리되는 중복 기록(같은 위치에서 확실히 대체된 이전 버전)" />}
-              </>
-            )}
-          </NoteVersionDialogShell>
+          <LyricVersionConfirmDialog dialog={dialog} busy={busy}
+            versions={selectedSong ? readNoteLyricView(selectedSong, dialog.slot).versions : null}
+            onChange={(next) => setNoteVersionDialog(next)} onClose={closeNoteVersionDialog}
+            onConfirmSave={(d) => { void confirmNoteVersionSave(d); }}
+            onConfirmDelete={(d) => { void confirmNoteVersionDelete(d); }}
+            onConfirmCleanup={(d) => { void confirmNoteCleanup(d); }} />
         );
       })()}
 

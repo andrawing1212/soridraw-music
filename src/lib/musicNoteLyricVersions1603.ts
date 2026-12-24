@@ -27,6 +27,13 @@ export const EDIT_LETTERS: readonly EditLetter[] = ['A', 'B', 'C'];
 export type VersionNodeKey = 'o' | `g${GenerationNumber}` | `e${ParentNumber}${EditLetter}`;
 
 // 생성 id: lv1g{n}.{uuid}[.{pin}] — 확정 전 임시 기준에서 만든 생성본은 기준 레거시 entry 를 가리키는 pin('p'+해시)을 덧붙여 고정한다.
+// 최초 원본 entry(lv1o.{uuid}). 이 기능만 만들므로, 같은 언어에 정확히 1개면 originId 기록이 없어도(예: 최근곡 행은 lyricOriginIdsV1 를 영속하지 않는다) 그 entry 가 기록된 원본이다.
+const ORIGIN_RE = /^lv1o.[0-9a-z-]{6,64}$/i;
+export const inferLyricOriginId = (lane: LyricHistoryV1[LyricHistoryLane] | undefined, lang: string, originId: string | undefined): string | undefined => {
+  if (originId !== undefined) return originId;
+  const found = (lane?.entries || []).filter(x => x.lang === lang && ORIGIN_RE.test(x.id));
+  return found.length === 1 ? found[0].id : undefined;
+};
 const GEN_RE = /^lv1g([123])\.([0-9a-z-]{6,64})(?:\.(p[0-9a-f]{8}))?$/i;
 const EDIT_RE = /^lv1e([0-3])([ABC])\.([0-9a-z]{1,16})\.([0-9a-z-]{6,64})$/i;
 export const LYRIC_VERSION_HISTORY_LIMIT_BYTES = 48000;
@@ -83,6 +90,7 @@ export const resolveLyricVersions = (
   currentText = '',
 ): ResolvedLyricVersions => {
   const same = (lane?.entries || []).filter(x => x.lang === lang);
+  originId = inferLyricOriginId(lane, lang, originId);
   const status = resolveMusicNoteLyricOrigin(lane, lang, originId);
   const origin: LyricHistoryEntry | null = status.status === 'confirmed' ? status.entry
     : status.status === 'none' && currentText.trim() ? { id: '', at: 0, lang, text: currentText.trim(), title: '' } : null;
@@ -206,7 +214,9 @@ const fail = (code: string): never => { throw new Error(code); };
 
 // 한 번의 기존 가사 저장 경로(W1)로 보낼 patch 를 만든다. 입력 song 은 바꾸지 않는다.
 // 다른 언어의 entry·기존 이력·최초 원본 id 는 어떤 연산에서도 삭제하지 않는다.
-export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: LyricVersionOperation) => {
+// opts.inlineOrigin: 원본 id 를 따로 영속하지 않는 저장소(Studio 최근곡 행)용. 최초 원본이 '단 하나의 기존 entry'로만 확정되는 경우에도 그 본문을 lv1o entry 로 한 번 더 보존해
+// id 기록 없이 entry 만으로 원본을 복원할 수 있게 한다(기존 entry 는 변경·삭제하지 않는다).
+export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: LyricVersionOperation, opts?: { inlineOrigin?: boolean }) => {
   const slots = musicNoteLyricSlots(song);
   const current = slots[slot];
   if (!current.text.trim()) return fail('lyric-version-empty-current');
@@ -216,6 +226,7 @@ export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: 
   const lang = current.lang;
   const existingOrigins = readLyricOriginIds(song?.lyricOriginIdsV1);
   const laneOrigins: Record<string, string> = { ...(existingOrigins[lane] || {}) };
+  { const inferred = inferLyricOriginId(archive[lane], current.lang, laneOrigins[current.lang]); if (inferred !== undefined && laneOrigins[current.lang] === undefined) laneOrigins[current.lang] = inferred; }
   const priorSelectedId = archive[lane]?.selectedId || '';
   const maxAt = () => entries.reduce((m, x) => Math.max(m, x.at), -1);
   const stamp = () => Math.max(Date.now(), maxAt() + 1);
@@ -230,6 +241,12 @@ export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: 
     } else {
       const plan = planMusicNoteLyricOriginIds(archive, lane, null, { id: 'x', at: 0, lang, text: 'x', title: '' }, {});
       laneOrigins[lang] = plan[lang] ?? '';
+      const only = laneOrigins[lang] ? entries.find(x => x.id === laneOrigins[lang]) : undefined;
+      if (opts?.inlineOrigin && only && !ORIGIN_RE.test(only.id)) {
+        const copy: LyricHistoryEntry = { id: 'lv1o.' + uuid(), at: stamp(), lang, text: only.text, title: only.title };
+        entries.push(copy);
+        laneOrigins[lang] = copy.id;
+      }
     }
   }
   const view = resolveLyricVersions({ entries, selectedId: priorSelectedId }, lang, laneOrigins[lang], current.text);
@@ -310,3 +327,34 @@ export const lyricVersionWouldExceedCapacity = (song: any, extraText: string, re
   const extra = new TextEncoder().encode(extraText).length * 1.3 + 400;
   return bytes - removedBytes + extra > LYRIC_VERSION_HISTORY_LIMIT_BYTES;
 };
+
+// ── 공용 읽기/적용 헬퍼(Studio 최근곡 행처럼 favorite 문서가 아닌 곡에서도 같은 모델을 쓴다) ─────────────────────────────────────────
+// 곡의 한 가사 카드(slot)에 대한 버전 뷰. cursorKey 는 이 기기 화면에서만 고른 보기 위치(저장 아님)이며, 사라진 노드면 저장된 현재 가사로 돌아간다.
+export const resolveSongLyricVersionView = (song: any, slot: MusicNoteLyricSlot, cursorKey?: VersionNodeKey | null) => {
+  const current = musicNoteLyricSlots(song)[slot];
+  const lane = lyricHistoryLaneForCurrent(song?.lyricGenerationHistoryV1, current, current.lane);
+  let archive: LyricHistoryV1[LyricHistoryLane] | undefined;
+  try { archive = readRecentLyricHistory(song?.lyricGenerationHistoryV1)[lane]; } catch { archive = undefined; }
+  const originId = readLyricOriginIds(song?.lyricOriginIdsV1)[lane]?.[current.lang];
+  const versions = resolveLyricVersions(archive, current.lang, originId, current.text);
+  const shown = cursorKey ? entryForNodeKey(versions, cursorKey) : null;
+  const viewKey: VersionNodeKey | null = shown && cursorKey ? cursorKey : versions.currentKey;
+  const entry = shown ? { id: shown.id || null, lang: current.lang, text: shown.text, title: shown.title || current.title } : { id: null as string | null, lang: current.lang, text: current.text, title: current.title };
+  return { lane, current, versions, viewKey, entry, historical: Boolean(shown) && shown!.text.trim() !== current.text.trim() };
+};
+// 그 언어의 가사가 들어 있는 카드 slot(없으면 null).
+export const lyricSlotForLanguage = (song: any, lang: string): MusicNoteLyricSlot | null => {
+  const slots = musicNoteLyricSlots(song);
+  if (slots.korean.text.trim() && slots.korean.lang === lang) return 'korean';
+  if (slots.english.text.trim() && slots.english.lang === lang) return 'english';
+  return null;
+};
+// buildLyricVersionPatch 결과를 곡에 병합한다(입력 불변). lyricOriginIdsV1 는 곡이 영속하는 경우에만 함께 쓴다.
+export const applyLyricVersionPatchToSong = <T extends Record<string, any>>(song: T, patch: ReturnType<typeof buildLyricVersionPatch>, at: number, persistOriginIds = false): T => ({
+  ...song,
+  lyrics: { ...(song?.lyrics || {}), ...patch.lyrics },
+  lyricGenerationHistoryV1: patch.lyricGenerationHistoryV1,
+  ...(persistOriginIds ? { lyricOriginIdsV1: patch.lyricOriginIdsV1 } : {}),
+  updatedAt: at,
+  appliedKeywords: { ...(song?.appliedKeywords || {}), lyricsByLanguage: { ...(song?.appliedKeywords?.lyricsByLanguage || {}), ...patch.appliedKeywords.lyricsByLanguage }, editedInStudioAt: at },
+});

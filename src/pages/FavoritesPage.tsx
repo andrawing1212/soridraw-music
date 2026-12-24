@@ -5516,21 +5516,22 @@ export default function FavoritesPage({
     let timer:ReturnType<typeof setTimeout>;
     return Promise.race([work,new Promise<T>((_,reject)=>{timer=setTimeout(()=>reject(new Error('music-note-lyric-timeout')),ms);})]).finally(()=>clearTimeout(timer));
   };
-  const applyCommittedNoteLyricFields=(id:string,patch:Record<string,any>,committed=true)=>{
+  // preserveEdits: 편집 중 저장 공간 정리처럼 저장된 값만 바뀌는 커밋은 사용자가 입력 중인 가사·제목 편집 상태를 덮어쓰지 않는다.
+  const applyCommittedNoteLyricFields=(id:string,patch:Record<string,any>,committed=true,preserveEdits=false)=>{
     const current=noteLyricSelectedRef.current;
     if(!current||getFavoriteDocumentId(current)!==id)return;
     const next=mergeMusicNoteDetailDraft(current,patch);
     noteLyricSelectedRef.current=next;setSelectedSong(next);
     setOriginalLyricsKo(normalizeFavoriteLyricsForDisplay(next.lyrics?.korean||''));
     setOriginalLyricsEn(normalizeFavoriteLyricsForDisplay(next.lyrics?.english||''));
-    setEditedKoreanLyrics(normalizeFavoriteLyricsForDisplay(next.lyrics?.korean||''));
-    setEditedEnglishLyrics(normalizeFavoriteLyricsForDisplay(next.lyrics?.english||''));
-    setOriginalKoreanTitle(cleanTitlePart(next.koreanTitle||''));setEditedKoreanTitle(cleanTitlePart(next.koreanTitle||''));
-    setOriginalEnglishTitle(cleanTitlePart(next.englishTitle||''));setEditedEnglishTitle(cleanTitlePart(next.englishTitle||''));
+    if(!preserveEdits){setEditedKoreanLyrics(normalizeFavoriteLyricsForDisplay(next.lyrics?.korean||''));
+    setEditedEnglishLyrics(normalizeFavoriteLyricsForDisplay(next.lyrics?.english||''));}
+    setOriginalKoreanTitle(cleanTitlePart(next.koreanTitle||''));if(!preserveEdits)setEditedKoreanTitle(cleanTitlePart(next.koreanTitle||''));
+    setOriginalEnglishTitle(cleanTitlePart(next.englishTitle||''));if(!preserveEdits)setEditedEnglishTitle(cleanTitlePart(next.englishTitle||''));
     const baseline=favoriteDetailServerBaselineRef.current;
     if(committed&&baseline?.songId===id)favoriteDetailServerBaselineRef.current={songId:id,data:mergeMusicNoteDetailDraft(baseline.data,patch)};
   };
-  const commitNoteLyricPatch=async(source:any,patch:Record<string,any>,request:number,uid:string,doneMessage='가사를 이 기기에 저장했습니다.')=>{
+  const commitNoteLyricPatch=async(source:any,patch:Record<string,any>,request:number,uid:string,doneMessage='가사를 이 기기에 저장했습니다.',opts?:{preserveEdits?:boolean})=>{
     const id=getFavoriteDocumentId(source);
     const expected=musicNoteLyricFingerprint(source);
     // #1603: 같은 사용자의 같은 곡이면 상세를 닫았거나 다시 열었어도 결과를 버리지 않는다(생성 응답은 이미 비용을 썼다).
@@ -5554,7 +5555,7 @@ export default function FavoritesPage({
     await requireCurrentPrivateLyric(uid,id);
     await queueFavoriteDetailPatch(id,patch,guardedFingerprint);
     if(openNow()){
-      applyCommittedNoteLyricFields(id,patch,false);
+      applyCommittedNoteLyricFields(id,patch,false,opts?.preserveEdits===true);
       showFavoriteToast(doneMessage);
     }else{
       // 저장 도중 상세가 닫혔다: 닫기 시점의 즉시 반영은 이미 지나갔으므로 여기서 한 번 반영한다(오프라인·충돌이면 임시본이 남아 복구된다).
@@ -5782,7 +5783,11 @@ export default function FavoritesPage({
     noteVersionSubmitRef.current=true;noteLyricBusyRef.current=true;
     try{
       const patch=buildLyricVersionPatch(source,dialog.slot,{type:'cleanup',ids:dialog.picked});
-      await commitNoteLyricPatch(source,patch,favoriteDetailOpenRequestRef.current,dialog.uid,'선택한 이전 기록을 정리했습니다. 이 기기에 저장되었습니다.');
+      // 편집 중(저장 위치 선택 전 용량 부족 등)이면 입력 중인 가사·제목은 그대로 두고 저장된 값과 기준만 갱신한다. 정리 성공·취소·실패 모두 편집 내용은 보존된다.
+      const editor=noteLyricEditorRef.current;
+      await commitNoteLyricPatch(source,patch,favoriteDetailOpenRequestRef.current,dialog.uid,'선택한 이전 기록을 정리했습니다. 이 기기에 저장되었습니다.',{preserveEdits:Boolean(editor)});
+      // 이어서 저장할 수 있도록 편집기의 기준(source)을 정리된 곡으로 맞춘다(지문이 달라 저장이 거부되지 않게).
+      if(editor&&noteLyricEditorRef.current===editor&&getFavoriteDocumentId(noteLyricSelectedRef.current)===getFavoriteDocumentId(editor.source))editor.source=noteLyricSelectedRef.current;
       setNoteVersionDialog(null);
     }catch(error){console.error('Music Note lyric cleanup failed:',error);setNoteVersionDialog(null);showFavoriteToast('정리 실패: '+noteLyricError(error),6000);}
     finally{noteVersionSubmitRef.current=false;noteLyricBusyRef.current=false;}

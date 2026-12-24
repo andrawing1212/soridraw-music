@@ -1807,3 +1807,73 @@ test('1603 지연 도착 요청 경합: 미반영 read-back만으로 재전송�
   assert.ok(recovery.includes('window.setTimeout') && !/setInterval|onSnapshot/.test(recovery), 'no polling, no listener');
   assert.ok(page.includes('recoveryTimers.forEach((timer) => window.clearTimeout(timer));'), 'timer cleared with the page');
 });
+
+
+// #1603 재검토: 편집 중 용량 부족으로 정리 팝업을 쓴 뒤에도 입력 중인 가사·제목 편집은 성공·취소·실패 모두 보존된다.
+test('capacity cleanup during editing keeps the unsaved lyric edit on success, cancel and failure', async () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const cut = (name) => {
+    const start = page.indexOf(`  const ${name}=`);
+    assert.notEqual(start, -1, name);
+    const lineEnd = page.indexOf('\n', start);
+    if (page.slice(start, lineEnd).endsWith(';')) return page.slice(start, lineEnd);
+    const end = page.indexOf('\n  };', start);
+    assert.ok(end > start, name);
+    return page.slice(start, end + '\n  };'.length);
+  };
+  const run = async ({ fail = false } = {}) => {
+    const calls = [];
+    const track = (name) => (...args) => { calls.push([name, ...args]); };
+    const saved = { id: 'song', lyrics: { korean: 'saved lyric', english: '' }, koreanTitle: 'Saved', englishTitle: '' };
+    const editor = { source: { id: 'song', rev: 'before-cleanup' }, slot: 'korean', initialText: 'saved lyric', request: 1 };
+    const selected = { current: saved };
+    const exports = {};
+    const context = {
+      exports, Boolean, String, Error, Object, console: { error: () => {} },
+      user: { uid: 'owner' }, auth: { currentUser: { uid: 'owner' } },
+      noteLyricEditorRef: { current: editor }, noteLyricSelectedRef: selected,
+      favoriteDetailOpenRequestRef: { current: 1 }, noteLyricConflictRef: { current: null },
+      detailDraftStorageConflictsRef: { current: new Set() }, draftConflictKey: (uid, id) => uid + ':' + id,
+      favoriteDetailFlushInFlightRef: { current: { get: () => null } }, favoriteDetailDraftPersistInFlightRef: { current: { get: () => null } },
+      favoriteDetailServerBaselineRef: { current: null }, favoriteDetailPendingPatchRef: { current: { get: () => null } },
+      noteVersionSubmitRef: { current: false }, noteLyricBusyRef: { current: false },
+      getFavoriteDocumentId: (song) => String(song?.id || ''),
+      musicNoteLyricFingerprint: (song) => JSON.stringify(song?.lyrics || {}),
+      noteVersionDialogValid: () => true,
+      buildLyricVersionPatch: () => { calls.push(['build']); return { lyrics: { korean: 'saved lyric' }, lyricGenerationHistoryV1: { ko: { entries: [], selectedId: 'x' } } }; },
+      requireCurrentPrivateLyric: async () => {},
+      queueFavoriteDetailPatch: async () => { calls.push(['queue']); if (fail) throw new Error('storage'); },
+      mergeMusicNoteDetailDraft: (a, b) => ({ ...a, ...b, lyrics: { ...a.lyrics, ...b.lyrics } }),
+      normalizeFavoriteLyricsForDisplay: (x) => String(x || ''), cleanTitlePart: (x) => String(x || ''),
+      setSelectedSong: track('setSelectedSong'),
+      setOriginalLyricsKo: track('setOriginalLyricsKo'), setOriginalLyricsEn: track('setOriginalLyricsEn'),
+      setEditedKoreanLyrics: track('setEditedKoreanLyrics'), setEditedEnglishLyrics: track('setEditedEnglishLyrics'),
+      setOriginalKoreanTitle: track('setOriginalKoreanTitle'), setEditedKoreanTitle: track('setEditedKoreanTitle'),
+      setOriginalEnglishTitle: track('setOriginalEnglishTitle'), setEditedEnglishTitle: track('setEditedEnglishTitle'),
+      showFavoriteToast: track('toast'), flushLyricMemoPendingNow: track('flush'),
+      setNoteVersionDialog: (value) => { calls.push(['dialog', value]); },
+      noteLyricError: (error) => String(error?.message || error),
+    };
+    runInNewContext(transpile([cut('applyCommittedNoteLyricFields'), cut('commitNoteLyricPatch'), cut('confirmNoteCleanup'), cut('closeNoteVersionDialog')].join('\n')
+      + '\nObject.assign(exports,{confirmNoteCleanup,closeNoteVersionDialog});'), context);
+    return { exports, calls, editor, selected, saved };
+  };
+  const editedWrites = (calls) => calls.filter(([name]) => /^setEdited/.test(name));
+
+  const ok = await run();
+  await ok.exports.confirmNoteCleanup({ kind: 'cleanup', uid: 'owner', id: 'song', slot: 'korean', fingerprint: 'f', stage: 'confirm', picked: ['x'] });
+  assert.equal(ok.calls.some(([name]) => name === 'queue'), true, 'cleanup saves through the existing queue once: ' + JSON.stringify(ok.calls));
+  assert.deepEqual(editedWrites(ok.calls), [], 'success must not reset the typed lyric/title edits');
+  assert.ok(ok.calls.some(([name]) => name === 'setOriginalLyricsKo'), 'saved baseline still updates');
+  assert.equal(ok.editor.source, ok.selected.current, 'editor source follows the cleaned song so the next save is not rejected as stale');
+
+  const failed = await run({ fail: true });
+  await failed.exports.confirmNoteCleanup({ kind: 'cleanup', uid: 'owner', id: 'song', slot: 'korean', fingerprint: 'f', stage: 'confirm', picked: ['x'] });
+  assert.deepEqual(editedWrites(failed.calls), [], 'failure keeps edits');
+  assert.equal(failed.editor.source.rev, 'before-cleanup');
+
+  const cancelled = await run();
+  cancelled.exports.closeNoteVersionDialog();
+  assert.deepEqual(editedWrites(cancelled.calls), [], 'cancel keeps edits');
+  assert.equal(cancelled.calls.some(([name]) => name === 'queue'), false, 'cancel writes nothing');
+});

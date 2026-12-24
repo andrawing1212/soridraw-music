@@ -425,3 +425,43 @@ test('48KB 가득 찬 레거시: 생성은 용량 거부되고, 사용자가 고
   assert.equal(view(s).gens[1].text, big + 'g');
   assert.equal(view(s).base.text, big + 10, '기준은 보던 가사 그대로');
 });
+
+test('Studio 하트: 선택이 Music Note 슬롯이면 selectedId 와 짝인 lyrics 도 쓰지 않아 문서 선택·본문이 어긋나지 않는다(정상 Studio 선택·첫 저장은 그대로)', () => {
+  let s = song('원본');
+  s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 1, text: 'g1' }));
+  const own = entry('studio-1', 5, 'ko', 'Studio 가사');
+  const staleHistory = (selectedId) => base.mergeRecentLyricHistory({ ko: { entries: [own], selectedId: 'studio-1' } }, s.lyricGenerationHistoryV1, true);
+  const lane = base.readRecentLyricHistory(staleHistory()).ko;
+  assert.equal(lane.selectedId, s.lyricGenerationHistoryV1.ko.selectedId, '전제: Studio 사본이 슬롯 entry 를 선택 중');
+  const payload = { title: 'T', lyrics: { korean: '오래된 Studio 본문', english: '' }, appliedKeywords: { lyricsByLanguage: { ko: '오래된 Studio 본문' }, other: 1 }, lyricGenerationHistoryV1: staleHistory() };
+  const before = JSON.stringify(payload);
+  const write = base.buildStudioHeartWritePayload(payload, true, fakeArrayUnion);
+  assert.equal(JSON.stringify(payload), before, '입력 payload 는 바뀌지 않는다(로컬 상태 유지)');
+  assert.equal('lyrics' in write, false, 'lyrics 를 쓰지 않는다');
+  assert.equal('lyricsByLanguage' in write.appliedKeywords, false);
+  assert.equal(write.appliedKeywords.other, 1, '다른 필드는 유지');
+  assert.equal(write.title, 'T');
+  assert.equal('selectedId' in write.lyricGenerationHistoryV1.ko, false);
+  assert.deepEqual(write.lyricGenerationHistoryV1.ko.entries.__union.map((x) => x.id), ['studio-1']);
+  // 문서(서버)에는 Music Note 의 lyrics/selectedId 가 그대로 남아 서로 일치한다.
+  const merged = applyStudioHeart(s, payload);
+  const docLyrics = { ...s.lyrics, ...(write.lyrics || {}) };
+  assert.equal(docLyrics.korean, 'g1');
+  assert.equal(merged.lyricGenerationHistoryV1.ko.selectedId, s.lyricGenerationHistoryV1.ko.selectedId);
+  assert.equal(view({ ...merged, lyrics: docLyrics }).currentKey, 'g1');
+  // 슬롯 entry 뿐인 Studio 사본(소유 entry 0)도 lyrics 를 덮지 않는다.
+  const onlySlots = base.buildStudioHeartWritePayload({ lyrics: { korean: '오래된' }, lyricGenerationHistoryV1: s.lyricGenerationHistoryV1 }, true, fakeArrayUnion);
+  assert.equal('lyrics' in onlySlots, false);
+  assert.equal('lyricGenerationHistoryV1' in onlySlots, false);
+  // 정상: Studio 가 선택한 Studio entry 는 lyrics·selectedId·history 모두 기존대로 기록
+  const normal = { title: 'T', lyrics: { korean: 'Studio 가사', english: '' }, lyricGenerationHistoryV1: { ko: { entries: [own], selectedId: 'studio-1' } } };
+  const normalWrite = base.buildStudioHeartWritePayload(normal, true, fakeArrayUnion);
+  assert.equal(normalWrite.lyrics.korean, 'Studio 가사');
+  assert.equal(normalWrite.lyricGenerationHistoryV1.ko.selectedId, 'studio-1');
+  // 첫 저장(문서가 없을 때 merge 로 생성): Studio entry 만으로 lane 이 정상 생성된다.
+  const first = applyStudioHeart({ lyricGenerationHistoryV1: {} }, normal);
+  assert.equal(first.lyricGenerationHistoryV1.ko.selectedId, 'studio-1');
+  assert.equal(first.lyricGenerationHistoryV1.ko.entries.length, 1);
+  // 새 문서(addDoc, 기존 ref 아님)는 payload 그대로
+  assert.equal(base.buildStudioHeartWritePayload(payload, false, fakeArrayUnion), payload);
+});

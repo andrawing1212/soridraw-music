@@ -512,6 +512,9 @@ export const buildMusicNoteLyricOriginConfirmPatch = (song:any,slot:MusicNoteLyr
 // 이 entry 들은 Music Note 의 조건부 저장(지문 일치 transaction)으로만 생성·삭제되므로 Studio 쓰기에서 제외해도 잃는 것이 없다. 새 필드·읽기 0.
 // Studio 의 selectedId 가 이런 entry 를 가리키면 서버에 없을 수도 있는 id 를 쓰지 않도록 selectedId 도 쓰지 않는다(서버 값 유지).
 export const isMusicNoteLyricVersionEntryId = (id: unknown) => typeof id === 'string' && /^lv1[geo]/i.test(id);
+const studioHistorySelectsMusicNoteVersion = (history: unknown) => {
+  try { const archive = readRecentLyricHistory(history); return lyricLanes.some(lane => isMusicNoteLyricVersionEntryId(archive[lane]?.selectedId)); } catch { return false; }
+};
 export const buildStudioHeartHistoryUnionWrite = (
   studioHistory: unknown,
   arrayUnion: (...items: any[]) => unknown,
@@ -541,5 +544,17 @@ export const buildStudioHeartWritePayload = (
   if (!writesExistingRef || !payload.lyricGenerationHistoryV1) return payload;
   const { lyricGenerationHistoryV1, ...rest } = payload;
   const union = buildStudioHeartHistoryUnionWrite(lyricGenerationHistoryV1, arrayUnion);
-  return union ? { ...rest, lyricGenerationHistoryV1: union } : rest;
+  // Studio 로컬 사본이 Music Note 슬롯 entry 를 "선택"한 채라면 selectedId 를 쓰지 않으므로(서버 값 유지), 그 선택과 짝인 lyrics 도 Studio 값으로 덮지 않는다.
+  // (selectedId 는 서버 값인데 lyrics 만 Studio 값이면 문서의 선택 버전과 lyrics 본문이 어긋난다.) 첫 저장·Studio 소유 선택은 기존과 동일하게 모두 쓴다.
+  const withHistory = (base: Record<string, any>) => (union ? { ...base, lyricGenerationHistoryV1: union } : base);
+  if (studioHistorySelectsMusicNoteVersion(lyricGenerationHistoryV1)) {
+    const { lyrics: _lyrics, ...noLyrics } = rest;
+    const keywords = noLyrics.appliedKeywords;
+    if (keywords && typeof keywords === 'object' && !Array.isArray(keywords) && 'lyricsByLanguage' in keywords) {
+      const { lyricsByLanguage: _byLanguage, ...keywordsRest } = keywords;
+      return withHistory({ ...noLyrics, appliedKeywords: keywordsRest });
+    }
+    return withHistory(noLyrics);
+  }
+  return withHistory(rest);
 };

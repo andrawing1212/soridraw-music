@@ -12483,7 +12483,12 @@ const toggleCycleVariantSelection = (
       // #1603: 연결/결정적 id 문서는 이미 있을 수 있고(Music Note entry 보유), 읽기 없이는 알 수 없다. setDoc merge 가 history 배열을 통째로 교체하지 않도록
       // 이 쓰기에서만 history entries 를 서버 arrayUnion 으로 보낸다: 문서가 없으면 Studio entry 로 생성(첫 저장 기록 유지), 있으면 기존 entry 보존 + 없는 것만 합침.
       // 로컬 상태·sync item 은 기존대로 평범한 값(favoritePayload)을 쓰고, Firestore 쓰기 payload 만 다르다. 추가 읽기 없음.
-      const favoriteWritePayload = buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion);
+      // 로컬 전체 카탈로그에 이 결정적 id 문서가 없고 연결·해제 이력도 없는 첫 저장이면 보호할 기존 슬롯이 없다(읽기 0, 로컬 스토어 조회만).
+      const knownNewHeartDocument = Boolean(favoriteDocRef && !linkedFavoriteAuthorityId && useDeterministicRecentFavoriteDoc
+        && !(song as any)?.recentFavoriteExplicitlyUnsavedAt && !(song as any)?.recentFavoriteDetachedAt
+        && musicNoteFullCatalogReadyUids.has(user.uid)
+        && !favoritesStore.getFavorites().some((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef!.id));
+      const favoriteWritePayload = buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion, { knownNewDocument: knownNewHeartDocument });
       if (favoriteDocRef) {
         await runV1MutationBoundary(
           { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: { ...favoritePayload, ...preservedMedia, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id } },

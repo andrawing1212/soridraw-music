@@ -533,3 +533,147 @@ test('Studio 하트 혼합 lane: 슬롯을 선택한 lane 의 본문·언어만 
   assert.equal(first.lyricGenerationHistoryV1.ko.selectedId, 's1');
   assert.equal(first.lyricGenerationHistoryV1.foreign.selectedId, 's2');
 });
+
+// ── APP496 후속: Studio 최근곡 행(lyricOriginIdsV1 를 영속하지 않음) · 혼합 언어 · 하트 첫 저장 · 비동기 확인 ───────────────────────────
+// Studio 행은 patch 의 lyricOriginIdsV1 를 저장하지 않으므로 매번 그 필드를 떼고 이어서 연산해도 같은 결과여야 한다.
+const studioApply = (s, op, slot = 'korean') => {
+  const patch = lib.buildLyricVersionPatch(s, slot, op, { inlineOrigin: true });
+  return lib.applyLyricVersionPatchToSong(s, patch, Date.now() + 1);
+};
+const studioView = (s, slot = 'korean', key) => lib.resolveSongLyricVersionView(s, slot, key);
+
+test('Studio(원본 id 미영속): 기록 없는 곡은 lv1o entry 만으로 원본이 복원되고 생성·수정·삭제가 이어진다', () => {
+  let s = song('스튜디오 원본');
+  s = studioApply(s, { type: 'generate', n: 1, text: '생성1' });
+  assert.equal(s.lyricOriginIdsV1, undefined, '행에는 원본 id 필드를 쓰지 않는다');
+  let v = studioView(s);
+  assert.equal(v.versions.originStatus, 'confirmed');
+  assert.equal(v.versions.origin.text, '스튜디오 원본');
+  assert.equal(v.versions.currentKey, 'g1');
+  s = studioApply(s, { type: 'edit', parent: 0, letter: 'A', text: '원본-A' });
+  s = studioApply(s, { type: 'edit', parent: 1, letter: 'B', text: '1-B' });
+  v = studioView(s);
+  assert.equal(v.versions.edits[0].A.text, '원본-A');
+  assert.equal(v.versions.edits[1].B.text, '1-B');
+  assert.equal(lib.lyricVersionLabel(v.versions, v.versions.currentKey), '1-B');
+  s = studioApply(s, { type: 'deleteGeneration', n: 1 });
+  v = studioView(s);
+  assert.equal(v.versions.gens[1], undefined);
+  assert.equal(v.versions.edits[0].A.text, '원본-A', '원본 수정본은 부모가 그대로라 보존');
+  assert.equal(v.versions.origin.text, '스튜디오 원본', '원본은 삭제되지 않는다');
+});
+
+test('Studio: 단일 기존 entry 곡은 inlineOrigin 으로 lv1o 사본을 남겨 id 없이도 원본이 확정 유지된다(기존 entry 보존)', () => {
+  const legacy = { ko: { entries: [entry('only', 100, 'ko', '기존 한 개')], selectedId: 'only' } };
+  let s = song('기존 한 개', legacy);
+  s = studioApply(s, { type: 'generate', n: 1, text: 'g1' });
+  s = studioApply(s, { type: 'edit', parent: 0, letter: 'A', text: 'o-A' });
+  const v = studioView(s);
+  assert.equal(v.versions.originStatus, 'confirmed');
+  assert.equal(v.versions.origin.text, '기존 한 개');
+  assert.equal(v.versions.edits[0].A.text, 'o-A', '원본 id 없이도 원본 수정본이 끊기지 않는다');
+  assert.ok(texts(s).includes('기존 한 개') && base.readRecentLyricHistory(s.lyricGenerationHistoryV1).ko.entries.some((x) => x.id === 'only'), '기존 entry 보존');
+});
+
+test('Studio: 불확실 레거시(2개 이상)는 id 없이도 임시 기준 pin 으로 수정·생성이 끊기지 않는다', () => {
+  const legacy = { ko: { entries: [entry('a', 5, 'ko', 'V1'), entry('b', 9, 'ko', 'V2')], selectedId: 'b' } };
+  let s = song('V2', legacy);
+  s = studioApply(s, { type: 'edit', parent: 0, letter: 'A', text: '기준-A' });
+  s = studioApply(s, { type: 'generate', n: 1, text: 'g1' });
+  const v = studioView(s);
+  assert.equal(v.versions.originStatus, 'unconfirmed');
+  assert.equal(v.versions.edits[0].A.text, '기준-A');
+  assert.equal(v.versions.gens[1].text, 'g1');
+  assert.equal(lib.lyricVersionLabel(v.versions, 'o'), '원본', '표시 문구만 원본(실제 확정 아님)');
+  assert.equal(v.versions.origin, null, '원본 id 는 확정하지 않는다');
+  for (const id of ['a', 'b']) assert.ok(base.readRecentLyricHistory(s.lyricGenerationHistoryV1).ko.entries.some((x) => x.id === id), id + ' 보존');
+});
+
+test('Studio 혼합 언어(ko + ja): 카드(lane)별 버전이 독립이고 lyrics·selectedId 가 언어별로 일치한다', () => {
+  let s = { id: 'n1', title: 'T', koreanTitle: 'T', englishTitle: 'J', lyrics: { korean: '한글 원본', english: '日本語原文' }, appliedKeywords: { lyricLanguages: ['ko', 'ja'], secondaryLanguage: 'ja', lyricsByLanguage: { ko: '한글 원본', ja: '日本語原文' } } };
+  assert.equal(lib.lyricSlotForLanguage(s, 'ko'), 'korean');
+  assert.equal(lib.lyricSlotForLanguage(s, 'ja'), 'english');
+  assert.equal(lib.lyricSlotForLanguage(s, 'en'), null);
+  s = studioApply(s, { type: 'generate', n: 1, text: '일본어 생성' }, 'english');
+  s = studioApply(s, { type: 'generate', n: 1, text: '한글 생성' }, 'korean');
+  s = studioApply(s, { type: 'generate', n: 2, text: '일본어 생성2' }, 'english');
+  const ko = studioView(s, 'korean'), ja = studioView(s, 'english');
+  assert.equal(ko.versions.gens[1].text, '한글 생성');
+  assert.equal(ko.versions.gens[2], undefined, 'ja 카드 연산이 ko 카드에 새지 않는다');
+  assert.equal(ja.versions.gens[1].text, '일본어 생성');
+  assert.equal(ja.versions.gens[2].text, '일본어 생성2');
+  assert.equal(s.lyrics.korean, '한글 생성');
+  assert.equal(s.lyrics.english, '일본어 생성2');
+  assert.equal(s.appliedKeywords.lyricsByLanguage.ko, '한글 생성');
+  assert.equal(s.appliedKeywords.lyricsByLanguage.ja, '일본어 생성2');
+  const archive = base.readRecentLyricHistory(s.lyricGenerationHistoryV1);
+  const selected = (lane) => archive[lane].entries.find((x) => x.id === archive[lane].selectedId).text;
+  assert.equal(selected('ko'), s.lyrics.korean, 'ko lane selectedId 와 lyrics 일치');
+  assert.equal(selected('foreign'), s.lyrics.english, 'ja lane selectedId 와 lyrics 일치');
+  assert.equal(ko.versions.origin.text, '한글 원본');
+  assert.equal(ja.versions.origin.text, '日本語原文');
+});
+
+test('Studio 하트: 확인된 첫 저장(새 문서)은 평범한 payload 라 Studio 가 만든 추가생성 본문·selectedId 가 함께 저장되고, 기존/연결 문서는 기존 보호를 유지한다', () => {
+  let s = song('원본');
+  s = studioApply(s, { type: 'generate', n: 1, text: 'Studio 생성' });
+  const payload = { lyrics: s.lyrics, lyricGenerationHistoryV1: s.lyricGenerationHistoryV1, appliedKeywords: { lyricsByLanguage: s.appliedKeywords.lyricsByLanguage } };
+  const union = (...items) => ({ __union: items });
+  const fresh = base.buildStudioHeartWritePayload(payload, true, union, { knownNewDocument: true });
+  assert.equal(fresh, payload, '새 문서: payload 그대로');
+  assert.equal(fresh.lyrics.korean, 'Studio 생성');
+  assert.ok(Array.isArray(fresh.lyricGenerationHistoryV1.ko.entries));
+  const existing = base.buildStudioHeartWritePayload(payload, true, union);
+  assert.equal(existing.lyrics.korean, undefined, '기존/연결 문서: 슬롯을 고른 lane 의 lyrics 생략(기존 보호)');
+  assert.equal(existing.lyricGenerationHistoryV1, undefined, '슬롯 entry 만 있는 lane 은 건드리지 않는다');
+  assert.equal(base.buildStudioHeartWritePayload(payload, true, union, { knownNewDocument: false }).lyrics.korean, undefined);
+  // 새 문서로 저장된 곡은 원본 id 필드 없이도 Music Note 에서 같은 버전으로 읽힌다.
+  const saved = { ...s, lyricOriginIdsV1: undefined };
+  const v = view(saved);
+  assert.equal(v.originStatus, 'confirmed');
+  assert.equal(v.gens[1].text, 'Studio 생성');
+});
+
+test('비동기 추가생성: 확인 즉시 모달이 닫히고 생성은 기다리지 않으며 busy 가드는 생성 함수가 잡는다(Music Note·Studio)', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  const slice = (src, from, to) => { const a = src.indexOf(from); assert.ok(a >= 0, from); const b = src.indexOf(to, a + from.length); assert.ok(b > a, to); return src.slice(a, b); };
+  const confirm = slice(page, 'const confirmNoteLyricRegenerate=async()=>{', 'const noteCueCustomNames');
+  const calls = []; let dialog = 'open'; const state = { submit: false };
+  let release;
+  const gen = () => { calls.push('generate'); return new Promise((r) => { release = r; }); };
+  const ctx = {
+    noteLyricRegenDialog: { uid: 'u', id: 's1', slot: 'korean', lang: 'ko', fingerprint: 'f', free: 1, choice: null }, noteLyricRegenSubmitRef: state2(state),
+    noteLyricSelectedRef: { current: { id: 's1' } }, readNoteLyricView: () => ({ current: { lang: 'ko', text: 'x' } }), auth: { currentUser: { uid: 'u' } }, user: { uid: 'u' },
+    getFavoriteDocumentId: (x) => x.id, musicNoteLyricFingerprint: () => 'f', setNoteLyricRegenDialog: (v) => { dialog = v; calls.push('close'); }, showFavoriteToast: () => calls.push('toast'),
+    generateNoteLyric: gen,
+  };
+  function state2(o) { return { get current() { return o.submit; }, set current(v) { o.submit = v; } }; }
+  const fn = runInNewContext(transpile('const wrapper=function(){' + confirm + ' return confirmNoteLyricRegenerate;};') + ';wrapper()', ctx);
+  const done = fn();
+  assert.equal(dialog, null, '확인 즉시 모달 닫힘');
+  assert.deepEqual(calls.slice(0, 2), ['close', 'generate'], '닫은 뒤 생성 시작(순서)');
+  return done.then(() => {
+    assert.equal(state.submit, false, '확인 연타 가드는 시작 직후 풀린다');
+    const gsrc = slice(page, 'const generateNoteLyric=async', 'const noteLyricParentOfKey');
+    const prefix = gsrc.slice(0, gsrc.indexOf('try{'));
+    assert.ok(prefix.includes('noteLyricBusyRef.current=true') && !/await /.test(prefix), 'busy 가드는 첫 await 이전 동기 구간에서 잡힌다');
+    assert.ok(gsrc.includes('finally{noteLyricBusyRef.current=false;setNoteLyricBusy(null);}'), '가드 해제는 생성 종료 때만');
+    assert.ok(gsrc.includes('setNoteLyricNotify({uid,id,slot,key:'), '성공 시 완료 알림 신호');
+    const app = source('src/App.tsx');
+    const studio = slice(app, 'const confirmStudioLyricRegenerate = () => {', 'const requestStudioLyricSave');
+    assert.ok(studio.indexOf('setStudioLyricRegenDialog(null);\n    void runStudioLyricGeneration') > 0, 'Studio 도 확인 즉시 닫고 await 없이 시작');
+    const run = slice(app, 'const runStudioLyricGeneration = async', 'const requestStudioLyricSave');
+    assert.ok(run.indexOf('lyricGenerationInFlight.current = true') < run.indexOf('await '), 'Studio busy 가드도 첫 await 이전 동기 구간');
+    assert.ok(run.includes('finally {\n      lyricGenerationInFlight.current = false;'), 'Studio 가드 해제는 종료 때만');
+    assert.ok(run.includes('studioLyricNotifyTokenRef.current'), 'Studio 완료 알림 신호');
+  });
+});
+
+test('Studio 저장 경로: 신규 리스너·폴링·전체 조회 없이 기존 최근곡 행 저장 경로만 쓴다', () => {
+  const app = source('src/App.tsx');
+  const a = app.indexOf('═════ #1603 Studio 가사 플로팅 버전'), b = app.indexOf('const buildSongRegenerationPayload');
+  const block = app.slice(a, b);
+  assert.ok(a > 0 && b > a);
+  assert.equal(/onSnapshot|setInterval|getDocs|getDoc\(|setDoc\(|addDoc\(|updateDoc\(|fetch\(/.test(block), false);
+  assert.ok(block.includes('persistLyricHistoryLocallyOrExactly') && block.includes("'add-lyrics-language'"));
+});

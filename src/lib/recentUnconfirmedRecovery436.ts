@@ -561,12 +561,15 @@ export const buildStudioHeartHistoryUnionWrite = (
 };
 // Studio 하트 저장에서 Firestore 로 보낼 payload 결정(App.tsx 가 그대로 호출). 문서 ref 가 정해진 경로(연결/결정적 id: setDoc merge)만 history 를 arrayUnion 으로 바꾸고,
 // addDoc(새 문서) 경로는 평범한 값 그대로다. 읽을 수 없는 history 는 필드에서 제외한다. 입력 payload 는 바꾸지 않는다(로컬 상태·sync item 은 평범한 값 유지).
+// knownNewDocument: 이 곡의 결정적 id 문서가 전체 카탈로그에 없고(연결·이전 해제 이력도 없음) 첫 저장임이 로컬에서 확인된 경우. 지킬 기존 Music Note 슬롯이 없으므로
+// Studio 가 직접 만든 추가생성/수정본(lv1*)도 평범한 payload 그대로 써야 문서가 가사 없이 만들어지지 않는다. 기존·연결 문서 경로의 보호는 그대로다.
 export const buildStudioHeartWritePayload = (
   payload: Record<string, any>,
   writesExistingRef: boolean,
   arrayUnion: (...items: any[]) => unknown,
+  options?: { knownNewDocument?: boolean },
 ): Record<string, any> => {
-  if (!writesExistingRef || !payload.lyricGenerationHistoryV1) return payload;
+  if (!writesExistingRef || !payload.lyricGenerationHistoryV1 || options?.knownNewDocument === true) return payload;
   const { lyricGenerationHistoryV1, ...rest } = payload;
   const union = buildStudioHeartHistoryUnionWrite(lyricGenerationHistoryV1, arrayUnion);
   // selectedId 를 쓰지 않는 lane(Studio 사본이 Music Note 슬롯 entry 를 선택 중)과 짝인 lyrics 칸·언어만 Studio 값으로 덮지 않는다

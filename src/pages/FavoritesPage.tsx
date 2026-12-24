@@ -5,7 +5,8 @@ import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
 import LyricLanguageAddCard from '../components/music/LyricLanguageAddCard';
-import { captureDisplayedKoreanLyric, musicNoteLyricFingerprint, buildMusicNoteLyricVersionPatch, isLyricLanguageChoiceBlocked, type LyricHistoryEntry, musicNoteLyricSlots, musicNoteLyricDisplaySlots, lyricHistoryLaneForCurrent, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, stepRecentLyricLocalView, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
+import { captureDisplayedKoreanLyric, musicNoteLyricFingerprint, buildMusicNoteLyricVersionPatch, isLyricLanguageChoiceBlocked, type LyricHistoryEntry, musicNoteLyricSlots, musicNoteLyricDisplaySlots, lyricHistoryLaneForCurrent, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, musicNoteLyricOriginalToggleEntry, musicNoteLyricOriginalEntry, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
+import { renderLyricCueHighlight } from '../lib/lyricCueHighlight';
 import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCues } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
 import {
@@ -51,8 +52,6 @@ import {
   X,
   Trash2,
   ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
   ArrowRight,
   Maximize2,
   Minimize2,
@@ -1892,6 +1891,9 @@ export default function FavoritesPage({
   } | null>(null);
   const [musicNoteDeleteBusy, setMusicNoteDeleteBusy] = useState(false);
   const musicNoteDeleteBusyRef = useRef(false);
+  // #1603: "가사 다시 생성" 확인 팝업. 열 때의 대상(곡·카드·언어·가사 지문)을 고정하고, 확인 시점에 다시 검증한다.
+  const [noteLyricRegenDialog, setNoteLyricRegenDialog] = useState<{ uid: string; id: string; slot: MusicNoteLyricSlot; lang: string; label: string; fingerprint: string } | null>(null);
+  const noteLyricRegenSubmitRef = useRef(false);
   const [confirmToggleLock, setConfirmToggleLock] = useState(false);
   const [deletingSongId, setDeletingSongId] = useState<string | null>(null);
   const deleteTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -1911,6 +1913,9 @@ export default function FavoritesPage({
   const [activeFavoriteMenuId, setActiveFavoriteMenuId] = useState<string | null>(null);
   // SORIDRAW_EXPLORE_PUBLICATION_UI_902
   const [explorePublicationStateBySongId, setExplorePublicationStateBySongId] = useState<Record<string, ExploreMusicNotePublicationState>>({});
+  // #1603: 즉시 flush 판정용 최신 공개 상태(이벤트 핸들러는 오래된 렌더의 값을 잡을 수 있다).
+  const explorePublicationStateRef = useRef<Record<string, ExploreMusicNotePublicationState>>({});
+  explorePublicationStateRef.current = explorePublicationStateBySongId;
   const [explorePublicationBusyId, setExplorePublicationBusyId] = useState<string | null>(null);
   // app331: backend settlement must never hold the visible publication control in a
   // spinner/busy state. Keep a hidden per-source guard so duplicate mutations remain blocked
@@ -2385,6 +2390,31 @@ export default function FavoritesPage({
     return task;
   };
 
+  // #1603: 가사(지문 보호)·메모 확정 임시본은 상세를 닫거나 다른 곡으로 옮길 때 바로 서버에 반영한다.
+  // 제목만 있는 임시본은 기존 APP487 동작(페이지 이탈·숨김 때 정산)을 그대로 둔다.
+  // 공개곡은 공개 사본 갱신(공개 상태 읽기·Worker 호출)의 시점·횟수를 바꾸지 않도록 즉시 flush 대상에서 제외하고
+  // 기존 시점(페이지 이탈·종료 묶음 1회)을 유지한다. 판정은 목록 '공개' 필터와 같은 기존 규칙을 재사용한다(추가 읽기 없음).
+  const musicNoteSongIsPublicForFlush = (songId: string) => {
+    const state = explorePublicationStateRef.current[songId];
+    if (state) return state.status === 'public';
+    return favoritesStore.getFavorites().some((song: any) => getFavoriteDocumentId(song) === songId && song?.isPublic === true);
+  };
+  const musicNotePendingNeedsImmediateFlush = (pending?: MusicNoteDetailPendingPatch | null) => {
+    if (!pending) return false;
+    if (musicNoteSongIsPublicForFlush(pending.songId)) return false;
+    if (pending.lyricExpectedFingerprint !== undefined) return true;
+    return Object.keys(pending.updates || {}).some((key) => key === 'musicNoteMemo' || key === 'noteMemo' || key === 'memoUpdatedAt');
+  };
+  const flushLyricMemoPendingNow = (songId: string | null | undefined) => {
+    const id = String(songId || '').trim();
+    const uid = user?.uid;
+    if (!id || !uid) return;
+    if (musicNoteSongIsPublicForFlush(id)) return;
+    const pending = favoriteDetailPendingPatchRef.current.get(uid, id);
+    if (!musicNotePendingNeedsImmediateFlush(pending) && !favoriteDetailDraftPersistInFlightRef.current.get(uid, id)) return;
+    void flushFavoriteDetailPendingPatch('manual', id)?.catch?.((error: unknown) => console.warn('Music Note lyric/memo flush on close retained for retry:', error));
+  };
+
   // Keep the Music Note row's small Suno media summary in sync with Detail & Edit.
   // Detail edits remain IndexedDB-drafted and are still sent to Firestore only on the
   // existing page-exit/manual flush; reflecting a cover in the row must not create a write.
@@ -2834,11 +2864,19 @@ export default function FavoritesPage({
       const ids = new Set([...favoriteDetailPendingPatchRef.current.ids(uid), ...favoriteDetailDraftPersistInFlightRef.current.ids(uid)]);
       const hasTitle = [...ids].some((id) => {
         if (favoriteDetailDraftPersistInFlightRef.current.get(uid, id)) return true;
-        return hasMusicNoteTitlePatch(favoriteDetailPendingPatchRef.current.get(uid, id)?.updates || {});
+        const pending = favoriteDetailPendingPatchRef.current.get(uid, id);
+        // #1603: 확정한 가사·메모도 제목과 같이 앱이 숨겨지는 순간 보낸다(모바일 강제 종료에서 pagehide 가 오지 않을 수 있다).
+        return hasMusicNoteTitlePatch(pending?.updates || {}) || musicNotePendingNeedsImmediateFlush(pending);
       });
       if (hasTitle) flushOnPageHide();
     };
     document.addEventListener('visibilitychange', flushOnHidden);
+    // #1603: 오프라인에서 확정한 가사·메모는 연결이 돌아오는 순간 남은 임시본을 한 번 보낸다(타이머·폴링 없음).
+    const flushOnOnline = () => {
+      const ids = new Set([...favoriteDetailPendingPatchRef.current.ids(uid)]);
+      if ([...ids].some((id) => musicNotePendingNeedsImmediateFlush(favoriteDetailPendingPatchRef.current.get(uid, id)))) flushOnPageHide();
+    };
+    window.addEventListener('online', flushOnOnline);
 
     // After a forced kill the durable draft (no receipt) is the only trace of the confirmed title, and the
     // startup recovery ran before this handler existed. Settle it once now: one server read per orphan title
@@ -2940,6 +2978,7 @@ export default function FavoritesPage({
       recoveryTimers.clear();
       window.removeEventListener('pagehide', flushOnPageHide);
       document.removeEventListener('visibilitychange', flushOnHidden);
+      window.removeEventListener('online', flushOnOnline);
       void flushSoridrawPageSync(activeUser, 'music-note-exit')
         .catch((error) => console.warn('[081] Music Note page sync pending:', error))
         .finally(unregister);
@@ -5418,7 +5457,10 @@ export default function FavoritesPage({
     const key=recentLyricCursorKey(String(user?.uid||''),getFavoriteDocumentId(song),lane);
     let archive;
     try {archive=readRecentLyricHistory(song?.lyricGenerationHistoryV1)[lane];}catch{archive=undefined;}
-    return {key,current,...resolveRecentLyricLocalView(archive,current,noteLyricCursorsRef.current[key])};
+    // #1603: 카드마다 "최초 원본 1 + 최신 수정본 1"만 보인다. 기존 다중 버전의 중간 entry 는 데이터에 보존되지만 여기서 숨긴다.
+    const original=musicNoteLyricOriginalToggleEntry(archive,current);
+    const cursor=original&&noteLyricCursorsRef.current[key]===original.id?original.id:undefined;
+    return {key,current,original,...resolveRecentLyricLocalView(archive,current,cursor)};
   };
   const setNoteLyricCursor=(key:string,cursor:string|null)=>{
     const next={...noteLyricCursorsRef.current};
@@ -5426,12 +5468,13 @@ export default function FavoritesPage({
     const bounded=Object.fromEntries(Object.entries(next).slice(-30));
     noteLyricCursorsRef.current=bounded;setNoteLyricCursors(bounded);
   };
-  const navigateNoteLyric=(slot:MusicNoteLyricSlot,direction:'prev'|'next')=>{
+  // 원본/수정본 전환은 이 기기의 화면 상태일 뿐이다: Firestore·RTDB 쓰기와 AI 호출이 없다.
+  const toggleNoteLyricOriginal=(slot:MusicNoteLyricSlot)=>{
     const song=noteLyricSelectedRef.current;
-    if(!song||isEditing||isFavoriteDetailOpening)return;
+    if(!song||isEditing||isFavoriteDetailOpening||noteLyricBusyRef.current)return;
     const view=readNoteLyricView(song,slot);
-    const step=stepRecentLyricLocalView(view,direction);
-    if(step)setNoteLyricCursor(view.key,step.cursor);
+    if(!view.original)return;
+    setNoteLyricCursor(view.key,view.historical?null:view.original.id);
   };
   const noteKoreanSource=(song:any)=>{
     const slots=musicNoteLyricSlots(song);
@@ -5463,25 +5506,35 @@ export default function FavoritesPage({
   const commitNoteLyricPatch=async(source:any,patch:Record<string,any>,request:number,uid:string)=>{
     const id=getFavoriteDocumentId(source);
     const expected=musicNoteLyricFingerprint(source);
-    const stillOpen=()=>auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===request&&getFavoriteDocumentId(noteLyricSelectedRef.current)===id;
-    if(!id||!stillOpen()||noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)))throw new Error('music-note-lyric-target-unavailable');
+    // #1603: 같은 사용자의 같은 곡이면 상세를 닫았거나 다시 열었어도 결과를 버리지 않는다(생성 응답은 이미 비용을 썼다).
+    // 열려 있는 동안에만 화면 값이 시작 시점과 달라졌는지(동시 변경) 비교한다. 서버는 저장 때 지문으로 다시 막는다.
+    const ownerCurrent=()=>auth.currentUser?.uid===uid;
+    const openNow=()=>getFavoriteDocumentId(noteLyricSelectedRef.current)===id;
+    const changedWhileOpen=()=>openNow()&&musicNoteLyricFingerprint(noteLyricSelectedRef.current)!==expected;
+    if(!id||!ownerCurrent()||noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id)))throw new Error('music-note-lyric-target-unavailable');
     const settling=favoriteDetailFlushInFlightRef.current.get(uid,id);
     if(settling)await settling;
-    if(!stillOpen()||musicNoteLyricFingerprint(noteLyricSelectedRef.current)!==expected)throw new Error('music-note-lyric-concurrent-change');
-    // Preserve the existing page-exit batch and the original server baseline.
-    const baseline=favoriteDetailServerBaselineRef.current;
-    if(baseline?.songId!==id)throw new Error('music-note-lyric-target-unavailable');
+    if(!ownerCurrent()||changedWhileOpen())throw new Error('music-note-lyric-concurrent-change');
     const admitting=favoriteDetailDraftPersistInFlightRef.current.get(uid,id);
     if(admitting)await admitting;
-    if(!stillOpen() || musicNoteLyricFingerprint(noteLyricSelectedRef.current) !== expected)throw new Error('music-note-lyric-concurrent-change');
+    if(!ownerCurrent()||changedWhileOpen())throw new Error('music-note-lyric-concurrent-change');
+    // Preserve the existing page-exit batch and the original server baseline. 닫힌 뒤에는 기준이 없으므로 시작 시점의 곡 값을 쓴다.
+    const baseline=favoriteDetailServerBaselineRef.current;
+    const baseData=baseline?.songId===id?baseline.data:source;
     const pending=favoriteDetailPendingPatchRef.current.get(uid,id);
     const guardedFingerprint=pending?.songId===id&&pending.lyricExpectedFingerprint!==undefined
-      ?pending.lyricExpectedFingerprint:musicNoteLyricFingerprint(baseline.data);
+      ?pending.lyricExpectedFingerprint:musicNoteLyricFingerprint(baseData);
     await requireCurrentPrivateLyric(uid,id);
     await queueFavoriteDetailPatch(id,patch,guardedFingerprint);
-    if(!stillOpen())return;
-    applyCommittedNoteLyricFields(id,patch,false);
-    showFavoriteToast('가사 이력이 저장 대기 중입니다.');
+    if(openNow()){
+      applyCommittedNoteLyricFields(id,patch,false);
+      showFavoriteToast('가사를 이 기기에 저장했습니다.');
+    }else{
+      // 저장 도중 상세가 닫혔다: 닫기 시점의 즉시 반영은 이미 지나갔으므로 여기서 한 번 반영한다(오프라인·충돌이면 임시본이 남아 복구된다).
+      // 서버 반영 결과는 여기서 알 수 없으므로 '서버에 저장'이라고 알리지 않는다.
+      flushLyricMemoPendingNow(id);
+      showFavoriteToast('가사를 이 기기에 저장했습니다.');
+    }
   };
   const noteLyricError=(error:unknown)=>{
     const message=String((error as any)?.message||error||'');
@@ -5495,7 +5548,8 @@ export default function FavoritesPage({
       :message.includes('timeout')?'가사 생성 시간이 너무 오래 걸립니다. 다시 시도해주세요.'
       :'가사 생성 또는 저장에 실패했습니다. 기존 가사는 유지됩니다.';
   };
-  const generateNoteLyric=async(slot:MusicNoteLyricSlot,requested?:LanguageCode)=>{
+  const generateNoteLyric=async(slot:MusicNoteLyricSlot,requested?:LanguageCode,opts?:{regenerate?:boolean})=>{
+    const regen=opts?.regenerate===true;
     const source=noteLyricSelectedRef.current;
     const uid=String(user?.uid||'');
     if(!source||!uid||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing)return;
@@ -5504,7 +5558,7 @@ export default function FavoritesPage({
     if(noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id))){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
     const view=readNoteLyricView(source,slot),other=readNoteLyricView(source,slot==='korean'?'english':'korean');
     if(requested!==undefined&&musicNoteLyricDisplaySlots(source)[1]!==slot)return;
-    const target=(requested||view.entry.lang) as LanguageCode;
+    const target=(requested||(regen?view.current.lang:view.entry.lang)) as LanguageCode;
     const korean=noteKoreanSource(source);
     const startCursor=noteLyricCursorsRef.current[view.key];
     const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
@@ -5514,17 +5568,23 @@ export default function FavoritesPage({
     noteLyricBusyRef.current=true;setNoteLyricPicker(null);setNoteLyricFailure(null);
     setNoteLyricBusy({id,slot,first:!view.current.text.trim()});
     let saving=false;
-    const requestStillCurrent=()=>auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===request
-      &&getFavoriteDocumentId(noteLyricSelectedRef.current)===id
-      &&musicNoteLyricFingerprint(noteLyricSelectedRef.current)===musicNoteLyricFingerprint(source);
+    // 상세가 닫힌 곡은 화면 값이 없으므로 비교하지 않는다(저장 때 지문 보호). 열려 있으면 시작 시점과 같아야 한다.
+    const requestStillCurrent=()=>auth.currentUser?.uid===uid
+      &&(getFavoriteDocumentId(noteLyricSelectedRef.current)!==id||musicNoteLyricFingerprint(noteLyricSelectedRef.current)===musicNoteLyricFingerprint(source));
     try{
       // A previously verified UI state may have changed on another device.
       // Do not pay for an AI request unless the current Worker still shows private.
       await requireCurrentPrivateLyric(uid,id);
       const fallbackSource = other.entry.text.trim() ? other.entry : view.entry;
       const basis = requested!==undefined ? fallbackSource : target !== 'ko' && korean ? korean : fallbackSource;
-      let text='',title=view.entry.title||view.current.title||source.title||'';
-      if(requested!==undefined||!view.current.text.trim()||target!==view.current.lang){
+      let text='',title=(regen?view.current.title:view.entry.title)||view.current.title||source.title||'';
+      if(regen){
+        // #1603: 다시 생성은 그 언어의 최초 원본(없으면 현재 가사 = 아직 수정 전이라 원본)을 기준으로 한다. 결과는 최신 수정본 슬롯에만 저장된다.
+        const originalText=(view.original??view.current).text;
+        const siblingText=(other.original??other.current).text||other.entry.text;
+        const result=await noteLyricRequest(regenerateLyricsOnly({title,prompt:source.prompt||'',targetLanguage:target,targetLanguageName:noteLanguageLabels[target].api,currentLyrics:originalText,siblingLyrics:siblingText,appliedKeywords:source.appliedKeywords||{},geminiApiKey:'server-managed'}),55000);
+        text=String(result.lyrics||'').trim();
+      }else if(requested!==undefined||!view.current.text.trim()||target!==view.current.lang){
         const adding=!view.current.text.trim();
         const sourceTitle=basis.title||title;
         // The service normalizes upstream errors. Any rejected bundle must
@@ -5559,8 +5619,10 @@ export default function FavoritesPage({
     }catch(error){
       console.error('Music Note lyric generation failed:',error);
       const message=(saving?'가사 저장 실패: ':'가사 생성 실패: ')+noteLyricError(error);
-      if(auth.currentUser?.uid===uid&&favoriteDetailOpenRequestRef.current===request&&getFavoriteDocumentId(noteLyricSelectedRef.current)===id){
-        setNoteLyricFailure({uid,id,request,slot,message});showFavoriteToast(message,6000);
+      if(auth.currentUser?.uid===uid){
+        // 닫힌 뒤 실패해도 기존 가사는 그대로이고 알림은 남긴다.
+        if(getFavoriteDocumentId(noteLyricSelectedRef.current)===id)setNoteLyricFailure({uid,id,request:favoriteDetailOpenRequestRef.current,slot,message});
+        showFavoriteToast(message,6000);
       }
     }
     finally{noteLyricBusyRef.current=false;setNoteLyricBusy(null);}
@@ -5615,6 +5677,37 @@ export default function FavoritesPage({
     }catch(error){console.error('Music Note lyric edit failed:',error);showFavoriteToast(noteLyricError(error));}
     finally{noteLyricBusyRef.current=false;setIsTranslating(false);}
   };
+  // 상세가 닫히면(어떤 경로든) 남은 확인 팝업도 닫는다. 생성 중에는 결과 알림을 위해 그대로 둔다.
+  useEffect(()=>{if(!selectedSong&&!noteLyricRegenSubmitRef.current)setNoteLyricRegenDialog(null);},[selectedSong]);
+  const openNoteLyricRegenerate=(slot:MusicNoteLyricSlot)=>{
+    const source=noteLyricSelectedRef.current;
+    const uid=String(user?.uid||'');
+    if(!source||!uid||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing||!notePrivateLyricVerified)return;
+    const view=readNoteLyricView(source,slot);
+    const lang=view.current.lang;
+    if(!view.current.text.trim()||!noteLanguageLabels[lang])return;
+    noteLyricRegenSubmitRef.current=false;
+    setNoteLyricRegenDialog({uid,id:getFavoriteDocumentId(source),slot,lang,label:noteLanguageLabels[lang].ko+' 가사',fingerprint:musicNoteLyricFingerprint(source)});
+  };
+  const closeNoteLyricRegenerate=()=>{if(!noteLyricRegenSubmitRef.current)setNoteLyricRegenDialog(null);};
+  const confirmNoteLyricRegenerate=async()=>{
+    const dialog=noteLyricRegenDialog;
+    if(!dialog||noteLyricRegenSubmitRef.current)return;
+    noteLyricRegenSubmitRef.current=true;
+    // 팝업을 연 뒤 곡·카드·가사가 바뀌었으면 AI 를 호출하지 않는다.
+    const source=noteLyricSelectedRef.current;
+    const view=source?readNoteLyricView(source,dialog.slot):null;
+    const valid=Boolean(source&&view&&auth.currentUser?.uid===dialog.uid&&String(user?.uid||'')===dialog.uid
+      &&getFavoriteDocumentId(source)===dialog.id&&musicNoteLyricFingerprint(source)===dialog.fingerprint
+      &&view.current.lang===dialog.lang&&view.current.text.trim());
+    if(!valid){
+      noteLyricRegenSubmitRef.current=false;setNoteLyricRegenDialog(null);
+      showFavoriteToast('가사가 바뀌어 다시 생성을 취소했습니다. 다시 시도해주세요.');
+      return;
+    }
+    try{await generateNoteLyric(dialog.slot,undefined,{regenerate:true});}
+    finally{noteLyricRegenSubmitRef.current=false;setNoteLyricRegenDialog(null);}
+  };
   const noteCueCustomNames=()=>lyricCueCustomSectionNames(selectedSong?.appliedKeywords?.customStructure);
   const noteCueSlot=(slot:MusicNoteLyricSlot,song=selectedSong):MusicNoteLyricSlot=>musicNoteLyricDisplaySlots(song)[0]===slot?'korean':'english';
   const noteLyricHeading = (slot: MusicNoteLyricSlot) => {
@@ -5632,33 +5725,36 @@ export default function FavoritesPage({
   const noteLyricIsBusy = (slot: MusicNoteLyricSlot) => noteLyricBusy?.id === getFavoriteDocumentId(selectedSong) && noteLyricBusy.slot === slot;
   const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
-    const total = view.entries.length;
     const canChooseLanguage = notePrivateLyricVerified && !isSelectedSongReadOnly && Boolean(view.current.text.trim()) && musicNoteLyricDisplaySlots(selectedSong)[1]===slot;
-    if (total < 2 && !canChooseLanguage) return null;
+    if (!canChooseLanguage) return null;
     return (
       <div className="soridraw-lyric-history-controls mb-3">
-        {total > 1 && (
-          <div className="soridraw-lyric-history-nav flex items-center gap-1">
-            <button type="button" aria-label="이전 가사" disabled={isEditing || view.index <= 0}
-              onClick={() => navigateNoteLyric(slot, 'prev')}
-              className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span aria-live="polite" className="soridraw-lyric-version-count text-xs tabular-nums text-white/85">{view.index + 1}/{total}</span>
-            <button type="button" aria-label="다음 가사" disabled={isEditing || view.index >= total - 1}
-              onClick={() => navigateNoteLyric(slot, 'next')}
-              className="soridraw-lyric-version-button flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.045] disabled:opacity-40">
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-        {canChooseLanguage && (
-          <button type="button" disabled={isEditing || !!noteLyricBusy || isFavoriteDetailOpening}
-            onClick={() => setNoteLyricPicker({ id: getFavoriteDocumentId(selectedSong), slot })}
-            className="soridraw-lyric-language-change flex items-center gap-1 rounded-xl bg-[#FF7A72]/10 px-3 py-2 text-xs font-bold text-[#FFC1BC] disabled:opacity-40">
-            <Languages className="h-4 w-4" />가사 언어 변경
+        <button type="button" disabled={isEditing || !!noteLyricBusy || isFavoriteDetailOpening}
+          onClick={() => setNoteLyricPicker({ id: getFavoriteDocumentId(selectedSong), slot })}
+          className="soridraw-lyric-language-change flex items-center gap-1 rounded-xl bg-[#FF7A72]/10 px-3 py-2 text-xs font-bold text-[#FFC1BC] disabled:opacity-40">
+          <Languages className="h-4 w-4" />가사 언어 변경
+        </button>
+      </div>
+    );
+  };
+  // 가사 본문 + 우상단 원본/수정본 전환(본문 영역 안, 텍스트와 겹치지 않도록 상단 여백). 전환은 화면 상태일 뿐 쓰기·AI 호출이 없다.
+  const renderNoteLyricBox = (slot: MusicNoteLyricSlot) => {
+    const view = readNoteLyricView(selectedSong, slot);
+    const showToggle = Boolean(view.original) && !(isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en'));
+    return (
+      <div className="soridraw-musicnote-lyric-box relative">
+        {showToggle && (
+          <button type="button" aria-pressed={view.historical}
+            aria-label={view.historical ? '수정본 보기' : '원본 보기'} title={view.historical ? '수정본 보기' : '원본 보기'}
+            disabled={isEditing || !!noteLyricBusy || isFavoriteDetailOpening}
+            onClick={() => toggleNoteLyricOriginal(slot)}
+            className="soridraw-lyric-original-toggle absolute right-4 top-3 z-[1] rounded-full border border-white/12 bg-black/45 px-3 py-1 text-xs font-bold text-white/85 backdrop-blur-sm transition-colors hover:text-[#FFC1BC] disabled:opacity-40">
+            {view.historical ? '수정본' : '원본'}
           </button>
         )}
+        <div className={cn('soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-auto rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 whitespace-pre-wrap', slot === 'english' ? 'text-white/72' : 'text-white/88', showToggle && 'soridraw-lyric-body-with-toggle pt-12')}>
+          {renderLyricCueHighlight(noteLyricDisplay(slot) as string)}
+        </div>
       </div>
     );
   };
@@ -5702,7 +5798,7 @@ export default function FavoritesPage({
         {failure&&<p role="alert" className="px-4 pb-2 text-center text-xs text-[#FFC1BC]">{failure}</p>}
       </div>;
     }
-    return <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-auto rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/88 whitespace-pre-wrap">{projectLyricCues(noteLyricText(slot),noteLyricCardCues[noteCueSlot(slot)],noteCueCustomNames(),view.entry.lang)}</div>;
+    return renderNoteLyricBox(slot);
   };
 
   // Existing UID-scoped signal; only an actual saved lyric change to an open
@@ -6560,11 +6656,13 @@ export default function FavoritesPage({
 
   const closeSelectedSong = async (source: 'ui' | 'history' = 'ui') => {
     noteLyricEditorRef.current=null;setNoteLyricPicker(null);noteLyricRemotePendingRef.current=null;
+    const closingSongId = getFavoriteDocumentId(selectedSong);
     favoriteDetailOpenRequestRef.current += 1;
     setIsFavoriteDetailOpening(false);
     const shouldPopOverlayHistory = source === 'ui' && detailHistoryPushedRef.current;
 
-    // Closing the detail is local-only. Page exit or explicit sync flushes the durable draft.
+    // 제목만 있는 임시본은 닫기가 로컬 전용(페이지 이탈 때 정산)이다. 가사·메모 확정본은 닫는 즉시 서버에 반영한다(#1603).
+    flushLyricMemoPendingNow(closingSongId);
     popupOpenedSongIdRef.current = null;
     activeFavoriteEditorSongIdRef.current = null;
     favoriteEditorReadySongIdRef.current = null;
@@ -6634,6 +6732,12 @@ export default function FavoritesPage({
         return;
       }
 
+      if (noteLyricRegenDialog) {
+        closeNoteLyricRegenerate();
+        window.history.pushState({ favoritesOverlay: 'song-detail' }, '');
+        return;
+      }
+
       if (musicNoteDeleteDialog) {
         if (!musicNoteDeleteBusyRef.current) setMusicNoteDeleteDialog(null);
         if (selectedSong || isSelectionMode) {
@@ -6672,7 +6776,11 @@ export default function FavoritesPage({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (musicNoteFolderPicker) return;
-        if (musicNoteShareInfo) {
+        if (noteLyricRegenDialog) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          closeNoteLyricRegenerate();
+        } else if (musicNoteShareInfo) {
           e.preventDefault();
           e.stopImmediatePropagation();
           closeMusicNoteShareModal();
@@ -6695,7 +6803,7 @@ export default function FavoritesPage({
       window.removeEventListener('keydown', handleKeyDown);
       if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
     };
-  }, [selectedSong, isSelectionMode, musicNoteFolderPicker, musicNoteShareInfo, musicNoteDeleteDialog, confirmToggleLock, confirmDeleteAll, confirmUnlockAll, confirmLockAll]);
+  }, [selectedSong, isSelectionMode, musicNoteFolderPicker, musicNoteShareInfo, musicNoteDeleteDialog, noteLyricRegenDialog, confirmToggleLock, confirmDeleteAll, confirmUnlockAll, confirmLockAll]);
 
   const handleSelectedLock = async () => {
     if (pendingSelectionAction === 'lock' || pendingSelectionAction === 'unlock') {
@@ -10972,6 +11080,39 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           document.body
         )}
 
+      {noteLyricRegenDialog && typeof document !== 'undefined' && createPortal(
+        <div data-selection-keep="true" data-floating-menu="true"
+          className="fixed inset-0 z-[520] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) closeNoteLyricRegenerate(); }}>
+          <div className="soridraw-lyric-regenerate-dialog relative w-full max-w-sm rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+            role="dialog" aria-modal="true" aria-label="가사 다시 생성 확인"
+            onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
+            <button type="button" aria-label="가사 다시 생성 확인창 닫기" disabled={noteLyricRegenSubmitRef.current || Boolean(noteLyricBusy)}
+              onClick={closeNoteLyricRegenerate}
+              className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/55 hover:text-white disabled:opacity-50">
+              <X className="h-4 w-4" />
+            </button>
+            <div className="mb-6 pt-2 text-center">
+              <h3 className="mb-3 text-xl font-black tracking-tight text-white">가사 다시 생성</h3>
+              <p className="mb-1 text-xs font-bold text-white/55">생성 대상</p>
+              <p className="mb-3 text-base font-bold text-[#FFC1BC]">{noteLyricRegenDialog.label}</p>
+              <p className="text-sm font-medium leading-6 text-white/80">선택한 가사를 추가로 생성하시겠습니까?</p>
+              <p className="mt-2 text-xs font-medium leading-5 text-white/55">최초 원본은 보존되며, 원본을 기준으로 다른 가사를 추가합니다.</p>
+            </div>
+            <div className="space-y-3">
+              <button type="button" disabled={Boolean(noteLyricBusy)} onClick={() => { void confirmNoteLyricRegenerate(); }}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#75464B] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#86555B] disabled:opacity-50">
+                {noteLyricBusy && <Loader2 className="h-4 w-4 animate-spin"/>}
+                다시 생성
+              </button>
+              <button type="button" disabled={Boolean(noteLyricBusy)} onClick={closeNoteLyricRegenerate}
+                className="w-full rounded-xl bg-[#444447] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:opacity-50">취소</button>
+            </div>
+          </div>
+        </div>, document.body
+      )}
+
       {musicNoteDeleteDialog && typeof document !== 'undefined' && createPortal(
         <div data-selection-keep="true" data-floating-menu="true"
           className="fixed inset-0 z-[510] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
@@ -12208,7 +12349,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {readNoteLyricView(selectedSong, 'korean').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues[noteCueSlot('korean')]} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,[noteCueSlot('korean')]:enabled}))}/>}
                         {!isSelectedSongReadOnly && Boolean(readNoteLyricView(selectedSong, 'korean').entry.text.trim()) && (
-                          <button type="button" disabled={!notePrivateLyricVerified||isEditing||!!noteLyricBusy||isFavoriteDetailOpening} onClick={()=>void generateNoteLyric('korean')} aria-label={noteLyricHeading('korean')+' 가사 다시 생성'} title={notePrivateLyricVerified?'가사 다시 생성':noteLyricGenerationHoldMessage}
+                          <button type="button" disabled={!notePrivateLyricVerified||isEditing||!!noteLyricBusy||isFavoriteDetailOpening} onClick={()=>openNoteLyricRegenerate('korean')} aria-label={noteLyricHeading('korean')+' 가사 다시 생성'} title={notePrivateLyricVerified?'가사 다시 생성':noteLyricGenerationHoldMessage}
                             className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.045] text-white/82 disabled:opacity-40">
                             <RefreshCw className="h-4 w-4" />
                           </button>
@@ -12317,7 +12458,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {readNoteLyricView(selectedSong, 'english').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues[noteCueSlot('english')]} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,[noteCueSlot('english')]:enabled}))}/>}
                         {!isSelectedSongReadOnly && Boolean(readNoteLyricView(selectedSong, 'english').entry.text.trim()) && (
-                          <button type="button" disabled={!notePrivateLyricVerified||isEditing||!!noteLyricBusy||isFavoriteDetailOpening} onClick={()=>void generateNoteLyric('english')} aria-label={noteLyricHeading('english')+' 가사 다시 생성'} title={notePrivateLyricVerified?'가사 다시 생성':noteLyricGenerationHoldMessage}
+                          <button type="button" disabled={!notePrivateLyricVerified||isEditing||!!noteLyricBusy||isFavoriteDetailOpening} onClick={()=>openNoteLyricRegenerate('english')} aria-label={noteLyricHeading('english')+' 가사 다시 생성'} title={notePrivateLyricVerified?'가사 다시 생성':noteLyricGenerationHoldMessage}
                             className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.045] text-white/82 disabled:opacity-40">
                             <RefreshCw className="h-4 w-4" />
                           </button>
@@ -12382,9 +12523,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       />
                     ) : (
                       !isSelectedSongReadOnly && (!readNoteLyricView(selectedSong,'english').current.text.trim()||noteLyricIsBusy('english')) ? renderNoteLyricBody('english') : (
-                        <div className="soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-contain rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 text-white/72 whitespace-pre-wrap">
-                          {noteLyricDisplay('english')}
-                        </div>
+                        renderNoteLyricBox('english')
                       )
                     )}
                   </>}
@@ -12448,11 +12587,11 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <textarea
                       value={editedPrompt}
                       onChange={(e) => setEditedPrompt(e.target.value)}
-                      className="custom-scrollbar h-[220px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-sm leading-7 text-white/68 outline-none transition-all focus:border-[#FF7A72]/30"
+                      className="soridraw-musicnote-prompt-body custom-scrollbar h-[220px] w-full resize-none rounded-2xl border border-black/20 bg-black/15 p-4 text-sm leading-7 text-white/68 outline-none transition-all focus:border-[#FF7A72]/30"
                     />
                   ) : (
                     <div className="rounded-2xl border border-black/20 bg-black/15 p-4 md:p-5">
-                      <p className="text-sm leading-7 text-white/68">{normalizeFavoritePromptForDisplay(selectedSong.prompt || '') || '프롬프트 정보가 없습니다.'}</p>
+                      <p className="soridraw-musicnote-prompt-body text-sm leading-7 text-white/68">{normalizeFavoritePromptForDisplay(selectedSong.prompt || '') || '프롬프트 정보가 없습니다.'}</p>
                     </div>
                   )}
                 </section>

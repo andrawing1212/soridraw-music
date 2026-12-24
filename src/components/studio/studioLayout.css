@@ -1402,6 +1402,28 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
   -webkit-text-fill-color: currentColor !important;
 }
 
+/* #1603 원본/수정본 전환 버튼은 본문 영역 안 우상단에 놓이므로 본문 첫 줄이 버튼 아래에서 시작하도록 상단 여백을 확보한다. */
+.soridraw-musicnote-lyric-box > .soridraw-musicnote-lyric-body.soridraw-lyric-body-with-toggle { padding-top: 48px !important; }
+
+/* #1603 Music Note 상세: 가사·곡 프롬프트 본문은 Studio 최근 생성곡 결과 카드와 같은 흰색 400,
+ * 섹션·보컬·악기 큐는 같은 렌더러(font-semibold span)의 Studio 큐 색(#f4bc63)을 쓴다. 임의 색 없음.
+ */
+:root[data-soridraw-theme="studio-black"] .soridraw-musicnote-lyric-body,
+:root[data-soridraw-theme="studio-black"] .soridraw-musicnote-prompt-body,
+:root[data-soridraw-device="phone"][data-soridraw-color-mode="dark"] .soridraw-musicnote-lyric-body,
+:root[data-soridraw-device="phone"][data-soridraw-color-mode="dark"] .soridraw-musicnote-prompt-body {
+  color: #ffffff !important;
+  font-weight: 400 !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
+:root[data-soridraw-theme="studio-black"] .soridraw-musicnote-lyric-body span.font-semibold,
+:root[data-soridraw-device="phone"][data-soridraw-color-mode="dark"] .soridraw-musicnote-lyric-body span.font-semibold {
+  color: #f4bc63 !important;
+  font-weight: 400 !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
 /* Preserve semantic accents after the neutral text pass. */
 :root[data-soridraw-theme="studio-black"] .soridraw-studio-rail-item.is-active :where(span, svg),
 :root[data-soridraw-theme="studio-black"] [data-soridraw-button-variant="primary"] :where(span, svg),

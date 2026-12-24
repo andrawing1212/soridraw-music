@@ -8,6 +8,7 @@ import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
 import { resolveStoredAuthoredLyricDraft } from './lib/musicNoteNextSongRecipe';
 import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCues } from './lib/lyricCueProjection';
+import { renderLyricCueHighlight } from './lib/lyricCueHighlight';
 import { isLyricLanguageChoiceBlocked, lyricHistoryLaneForCurrent } from './lib/recentUnconfirmedRecovery436';
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
 import {
@@ -18765,26 +18766,7 @@ ${normalizePromptForDisplay(result.prompt)}
       .trim();
   };
 
-  const renderLyricsWithCueHighlight = (value: string) => {
-    const normalized = normalizeLyricsForDisplay(value);
-
-    return normalized.split(/(\[[^\]\n]*\])/g).map((part, index) => {
-      const isBracketCue = /^\[[^\]\n]*\]$/.test(part);
-
-      if (isBracketCue) {
-        return (
-          <span
-            key={`lyric-cue-${index}`}
-            className="font-semibold text-[#cd8c31]/55"
-          >
-            {part}
-          </span>
-        );
-      }
-
-      return <React.Fragment key={`lyric-text-${index}`}>{part}</React.Fragment>;
-    });
-  };
+  const renderLyricsWithCueHighlight = (value: string) => renderLyricCueHighlight(normalizeLyricsForDisplay(value));
 
 
   const copyToClipboard = async (text: string, type: string) => {

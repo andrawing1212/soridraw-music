@@ -18451,8 +18451,6 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
    왼쪽 끝 '추가생성' 텍스트 버튼 · 오른쪽 끝 전광판(어두운 배경+핑크 글자) · 선택된 버전=핑크 배경+검정 글자(번호와 A/B/C 동시 적용).
    접힌 상태의 hover hitbox 는 전광판 실제 영역뿐이다(숨은 셀·행 레이아웃 영역은 pointer-events:none). 모든 버전 버튼은 같은 크기. */
 .soridraw-lyric-dock-bar { --dock-accent: #ff7a72; --dock-accent-soft: #ffc1bc; --dock-accent-rgb: 255,122,114; --dock-btn-w: 64px; --dock-btn-h: 32px; position: absolute; top: 10px; left: 12px; right: 12px; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; pointer-events: none; }
-/* Studio 가사 카드: 같은 구조·크기·동작, 강조색만 Studio 앰버 토큰을 따른다. */
-.soridraw-result-lyrics-card .soridraw-lyric-dock-bar { --dock-accent: #e3a13a; --dock-accent-soft: #f4bc63; --dock-accent-rgb: 227,161,58; }
 .soridraw-lyric-regen-btn { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; height: var(--dock-btn-h); padding: 0 14px; border-radius: 999px; border: 1px solid rgba(var(--dock-accent-rgb),.55); background: rgba(16,16,16,.88); color: var(--dock-accent-soft);
   font-size: 13px; font-weight: 800; line-height: 1; white-space: nowrap; cursor: pointer; backdrop-filter: blur(6px); transition: background-color .15s, color .15s, border-color .15s, opacity .15s; }
 .soridraw-lyric-regen-btn:hover:not(:disabled) { background: rgba(var(--dock-accent-rgb),.16); border-color: var(--dock-accent); }

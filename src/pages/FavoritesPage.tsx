@@ -5548,6 +5548,7 @@ export default function FavoritesPage({
       :message.includes('draft-refresh-required')?'곡을 다시 열어 최신 내용을 확인해주세요.'
       :message.includes('draft-storage-unavailable')||message.includes('draft-lock-unavailable')?'기기에 가사를 저장하지 못했습니다. 저장되지 않았으니 다시 시도해주세요.'
       :message.includes('draft-storage-conflict')?'같은 곡의 임시 저장본이 겹칩니다. 기존 기록은 보호됩니다.'
+      :message.includes('origin-copy-capacity')?'가사 이력 용량이 부족해 이 가사를 원본으로 확인할 수 없습니다. 다른 버전을 선택해 주세요. 기존 가사는 그대로입니다.'
       :message.includes('capacity')?'가사 이력 저장 한도에 도달했습니다. 기존 가사는 모두 유지됩니다. 카드의 "원본 확인"으로 원본을 지정하면 이후 수정은 최신 수정본만 교체해 용량이 늘지 않습니다.'
       :message.includes('concurrent')?'다른 기기 또는 기존 수정 내용이 변경되었습니다. 다시 시도해주세요.'
       :message.includes('lyric-translation-cue-structure')?'원곡의 악기·보컬 큐를 보존할 수 없어 생성 결과를 저장하지 않았습니다. 다시 시도해주세요.'
@@ -5687,6 +5688,8 @@ export default function FavoritesPage({
     finally{noteLyricBusyRef.current=false;setIsTranslating(false);}
   };
   // 상세가 닫히면(어떤 경로든) 남은 확인 팝업도 닫는다. 생성 중에는 결과 알림을 위해 그대로 둔다.
+  // 원본 확인 화면은 그 곡을 연 동안에만 유효하다: 상세를 닫거나 다른 곡으로 바뀌면 초기화한다(선택 상태만 버림 — 저장 없음).
+  useEffect(()=>{const openId=selectedSong?getFavoriteDocumentId(selectedSong):'';setNoteOriginReview(prev=>prev&&prev.id===openId?prev:null);},[selectedSong?.id,selectedSong?.firestoreId]);
   useEffect(()=>{if(!selectedSong&&!noteLyricRegenSubmitRef.current)setNoteLyricRegenDialog(null);},[selectedSong]);
   const openNoteLyricRegenerate=(slot:MusicNoteLyricSlot)=>{
     const source=noteLyricSelectedRef.current;

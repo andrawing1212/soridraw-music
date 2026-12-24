@@ -488,15 +488,33 @@ export const buildMusicNoteLyricOriginConfirmPatch = (song:any,slot:MusicNoteLyr
   const lyricOriginIdsV1=mergeLyricOriginIds(existing,{[lane]:{[current.lang]:entryId}},song?.lyricGenerationHistoryV1);
   // 구버전 writer(APP≤494)는 "최신 수정본(selected)"을 교체한다. 사용자가 고른 원본이 지금 selected 면 구버전 저장 한 번에 원본 entry 가 사라질 수 있다
   // (구버전 코드 실행 검증으로 확인). 그래서 같은 내용의 최신 복사본을 새 selected 로 추가해 구버전이 복사본만 교체하게 한다 — entry 는 하나도 삭제하지 않는다.
-  // 이력 용량이 모자라면 복사본 없이 확정만 한다(데이터는 그대로, 구버전 writer 위험만 남음).
+  // 이력 용량이 모자라 복사본을 못 만들면 확인하지 않고 거부한다(데이터 변경·삭제 0) — 다른 버전을 고르면 용량을 늘리지 않고 확정할 수 있다.
   const lanePatch=archive[lane]!;
   if(lanePatch.selectedId===entryId){
     const maxAt=lanePatch.entries.reduce((m,x)=>Math.max(m,x.at),-1);
     const copy:LyricHistoryEntry={...entry,id:(entry.id.length<=112?entry.id:entry.id.slice(0,112))+'-latest',at:maxAt+1};
     if(!lanePatch.entries.some(x=>x.id===copy.id)){
       const withCopy:LyricHistoryV1={...archive,[lane]:{entries:[...lanePatch.entries,copy],selectedId:copy.id}};
-      try{assertRecentLyricHistoryBudget(withCopy);return {lyricGenerationHistoryV1:withCopy,lyricOriginIdsV1};}catch{/* 용량 한도: 복사본 없이 확정 */}
+      try{assertRecentLyricHistoryBudget(withCopy);return {lyricGenerationHistoryV1:withCopy,lyricOriginIdsV1};}
+      catch{throw new Error('lyric-origin-copy-capacity');}
     }
   }
   return {lyricGenerationHistoryV1:archive,lyricOriginIdsV1};
+};
+
+// Studio 하트 저장(setDoc merge)이 쓸 lyricGenerationHistoryV1 결정. merge 는 lane.entries 배열을 통째로 교체하므로, 이미 있는 문서의 history 는
+// "방금 서버에서 읽은 그 문서의 history"를 알 때만 합집합으로 쓴다. 그 밖(알 수 없음·로컬 목록의 낡은/요약/페이지 밖 행)은 history 쓰기를 생략해
+// Music Note 에서 만든 entry 가 덮이지 않게 한다(추가 읽기 없음). 문서가 새로 만들어지는 경로(addDoc)만 Studio history 를 그대로 쓴다.
+export type StudioHeartHistoryTarget = { kind: 'new' } | { kind: 'existing'; serverRow?: Record<string, any> | null };
+export const resolveStudioHeartHistoryWrite = (
+  studioHistory: unknown,
+  target: StudioHeartHistoryTarget,
+): { write: boolean; history?: LyricHistoryV1 } => {
+  if (!studioHistory) return { write: false };
+  if (target.kind === 'new') return { write: true, history: studioHistory as LyricHistoryV1 };
+  const server = target.serverRow;
+  if (!server || server.__catalogSummary === true) return { write: false };
+  if (!server.lyricGenerationHistoryV1) return { write: true, history: studioHistory as LyricHistoryV1 };
+  try { return { write: true, history: mergeRecentLyricHistory(server.lyricGenerationHistoryV1, studioHistory, true) }; }
+  catch { return { write: false }; }
 };

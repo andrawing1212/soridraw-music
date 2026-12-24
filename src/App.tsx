@@ -34,7 +34,7 @@ import {
   resumeMusicNoteFavoriteCountDelta,
 } from './services/musicNoteFavoriteCountBatch';
 import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck, canAcknowledgeRecentSongsInlineSignal, needsRecentSongsRetainedDraftGapRead460, shouldDeferRecentSongsServerReadForPendingText, hasRecentSongsCacheRecoveryFence, markRecentSongsCacheRecoveryFence, stageRecentLyricOrCommitExact } from './lib/recentSongsSyncGate';
-import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
+import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, resolveStudioHeartHistoryWrite, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
 import { protectRecentCanonicalSnapshotFromPreview453, pickRecentSongLiveTextPreview457, pickRecentSongLiveAppliedKeywords457 } from './lib/recentSongCanonicalPreviewGuard453';
 import './data/v2PreviewShadowMirror';
 import { createSoridrawSongId, isSoridrawSongId } from './data/v2LiveMutation';
@@ -12465,16 +12465,13 @@ const toggleCycleVariantSelection = (
         : useDeterministicRecentFavoriteDoc
           ? doc(db, 'favorites', buildRecentFavoriteDocumentId(user.uid, deterministicRecentIdentity))
           : null;
-      // #1603: Studio 하트 저장(setDoc merge)은 history 배열을 통째로 바꾼다. 이미 아는 같은 문서(서버에서 읽은 원본 또는 로컬 목록)의 history 가 있으면
-      // 합집합으로 보존해 Music Note 에서 기록된 최초 원본 entry(lyricOriginIdsV1 이 가리키는 entry)를 잃지 않는다. 추가 읽기 없음.
-      // 합칠 수 없으면(id 충돌·용량) Studio history 쓰기를 생략해 기존 문서의 history 를 그대로 둔다.
-      if (favoriteDocRef && (favoritePayload as any).lyricGenerationHistoryV1) {
-        const knownRow: any = preservedOriginal
-          || (favoritesRef.current || []).find((row: any) => String(row?.firestoreId || row?.id || '') === favoriteDocRef.id);
-        if (knownRow?.lyricGenerationHistoryV1) {
-          try { (favoritePayload as any).lyricGenerationHistoryV1 = mergeRecentLyricHistory(knownRow.lyricGenerationHistoryV1, (favoritePayload as any).lyricGenerationHistoryV1, true); }
-          catch { delete (favoritePayload as any).lyricGenerationHistoryV1; }
-        }
+      // #1603: Studio 하트 저장(setDoc merge)은 history 배열을 통째로 바꾼다. 이미 있는 문서(연결/결정적 id)는 방금 서버에서 읽은 같은 문서의 history 를 알 때만
+      // 합집합으로 쓰고, 알 수 없으면(로컬 목록은 낡았거나 요약 행·페이지 밖일 수 있음) Studio history 쓰기를 생략해 Music Note entry 를 덮지 않는다. 추가 읽기 없음.
+      if ((favoritePayload as any).lyricGenerationHistoryV1) {
+        const decision = resolveStudioHeartHistoryWrite((favoritePayload as any).lyricGenerationHistoryV1,
+          favoriteDocRef ? { kind: 'existing', serverRow: preservedOriginal } : { kind: 'new' });
+        if (decision.write) (favoritePayload as any).lyricGenerationHistoryV1 = decision.history;
+        else delete (favoritePayload as any).lyricGenerationHistoryV1;
       }
       if (favoriteDocRef) {
         await runV1MutationBoundary(

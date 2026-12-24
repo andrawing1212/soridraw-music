@@ -519,23 +519,40 @@ test('48KB 한도 접근: 안내만 하고 삭제하지 않으며, 한도 근처
   assert.throws(() => lib.buildMusicNoteLyricVersionPatch(song, 'korean', entry('n', 9, 'ko', big)), /capacity/);
   const confirm = lib.buildMusicNoteLyricOriginConfirmPatch(song, 'korean', 'a');
   assert.equal(lib.readRecentLyricHistory(confirm.lyricGenerationHistoryV1).ko.entries.length, 3);
-  // selected 를 지정하면 복사본이 한도를 넘으므로 복사본 없이 확정만 한다(삭제 없음).
-  const selectedConfirm = lib.buildMusicNoteLyricOriginConfirmPatch(song, 'korean', 'c');
-  assert.equal(lib.readRecentLyricHistory(selectedConfirm.lyricGenerationHistoryV1).ko.entries.length, 3);
-  assert.equal(selectedConfirm.lyricOriginIdsV1.ko.ko, 'c');
+  // selected 를 지정하면 복사본이 한도를 넘는다 → 구버전 writer 1회 저장에 원본이 교체될 수 있으므로 확인을 막는다(데이터 변경·삭제 0).
+  assert.throws(() => lib.buildMusicNoteLyricOriginConfirmPatch(song, 'korean', 'c'), /origin-copy-capacity/);
+  assert.equal(lib.readRecentLyricHistory(song.lyricGenerationHistoryV1).ko.entries.length, 3);
 });
 
-test('Studio 하트 저장: 같은 문서의 기존 history 와 합집합으로 써서 원본 entry 를 덮지 않는다', () => {
-  const app = source('src/App.tsx');
-  const heart = app.slice(app.indexOf('// #1603: Studio 하트 저장(setDoc merge)'));
-  assert.ok(heart.slice(0, 1400).includes('mergeRecentLyricHistory(knownRow.lyricGenerationHistoryV1'), '합집합 후 쓰기');
-  assert.ok(heart.slice(0, 1400).includes('delete (favoritePayload as any).lyricGenerationHistoryV1'), '합칠 수 없으면 history 쓰기 생략');
-  assert.equal(heart.slice(0, 1400).split('\n').filter((line) => !line.trim().startsWith('//')).join('\n').includes('lyricOriginIdsV1'), false, '하트 저장은 원본 id 필드를 쓰지 않는다(형제 필드 보존)');
+test('Studio 하트 저장: 기존 문서의 history 는 서버에서 방금 읽은 경우만 합집합, 알 수 없으면 쓰기를 생략한다(손실 0)', () => {
   const favorite = { ko: { entries: [entry('orig', 1, 'ko', '원본'), entry('mine', 2, 'ko', 'Music Note 수정')], selectedId: 'mine' } };
   const studio = { ko: { entries: [entry('s1', 5, 'ko', 'Studio 1'), entry('s2', 6, 'ko', 'Studio 2')], selectedId: 's2' } };
-  const merged = lib.mergeRecentLyricHistory(favorite, studio, true).ko;
-  assert.ok(['orig', 'mine', 's1', 's2'].every((id) => merged.entries.some((x) => x.id === id)));
-  assert.equal(lib.resolveMusicNoteLyricOrigin(merged, 'ko', 'orig').entry.id, 'orig');
+  const decide = (target) => lib.resolveStudioHeartHistoryWrite(studio, target);
+  // 문서가 새로 만들어지는 경로: Studio history 그대로.
+  assert.deepEqual(JSON.parse(JSON.stringify(decide({ kind: 'new' }))), { write: true, history: studio });
+  // 이미 있는 문서인데 서버 원본을 모름(knownRow 없음·페이지 밖·낡은 로컬 행): 생략 → merge 가 기존 history 를 건드리지 않는다.
+  assert.equal(decide({ kind: 'existing' }).write, false, 'knownRow 없음/페이지 밖');
+  assert.equal(decide({ kind: 'existing', serverRow: null }).write, false);
+  assert.equal(decide({ kind: 'existing', serverRow: { __catalogSummary: true, id: 'x' } }).write, false, '요약 행(history 없음 표시)');
+  assert.equal(lib.resolveStudioHeartHistoryWrite(undefined, { kind: 'new' }).write, false, 'Studio history 가 없으면 아무것도 쓰지 않음');
+  // 서버에서 방금 읽은 문서: 합집합 — Music Note 전용 entry(원본·수정본)가 보존된다.
+  const fresh = decide({ kind: 'existing', serverRow: { lyricGenerationHistoryV1: favorite } });
+  assert.equal(fresh.write, true);
+  assert.ok(['orig', 'mine', 's1', 's2'].every((id) => fresh.history.ko.entries.some((x) => x.id === id)));
+  assert.equal(lib.resolveMusicNoteLyricOrigin(fresh.history.ko, 'ko', 'orig').entry.id, 'orig');
+  // 서버 문서에 history 가 아직 없으면 덮을 것이 없으므로 Studio history 를 쓴다.
+  assert.equal(decide({ kind: 'existing', serverRow: { title: 'x' } }).write, true);
+  // 합칠 수 없으면(같은 id 다른 내용·용량) 생략 — 기존 history 보존.
+  const clash = { ko: { entries: [entry('orig', 1, 'ko', '다른 내용')], selectedId: 'orig' } };
+  assert.equal(decide({ kind: 'existing', serverRow: { lyricGenerationHistoryV1: { ko: { entries: [entry('orig', 1, 'ko', '원본')], selectedId: 'orig' } } } }).write, true);
+  assert.equal(lib.resolveStudioHeartHistoryWrite(clash, { kind: 'existing', serverRow: { lyricGenerationHistoryV1: { ko: { entries: [entry('orig', 1, 'ko', '원본')], selectedId: 'orig' } } } }).write, false);
+  // App.tsx 가 이 결정을 그대로 쓰고 원본 id 필드는 쓰지 않는다.
+  const app = source('src/App.tsx');
+  const heart = app.slice(app.indexOf('// #1603: Studio 하트 저장(setDoc merge)'), app.indexOf('// #1603: Studio 하트 저장(setDoc merge)') + 1500);
+  assert.ok(heart.includes("favoriteDocRef ? { kind: 'existing', serverRow: preservedOriginal } : { kind: 'new' }"));
+  assert.ok(heart.includes('delete (favoritePayload as any).lyricGenerationHistoryV1'));
+  assert.equal(heart.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n').includes('lyricOriginIdsV1'), false);
+  assert.equal(heart.includes('favoritesRef'), false, '낡을 수 있는 로컬 목록은 근거로 쓰지 않는다');
 });
 
 test('원본 확인 UI: 미확정 카드 본문 안에서만, 취소는 저장 호출 없음, 확인은 기존 가사 저장 경로(commitNoteLyricPatch)에 편승한다', () => {
@@ -552,6 +569,9 @@ test('원본 확인 UI: 미확정 카드 본문 안에서만, 취소는 저장 �
   assert.equal(/onSnapshot|setInterval|addDoc|getDoc|runTransaction|setDoc|updateDoc|fetch\(/.test(confirm), false, '별도 R/W·리스너·폴링 없음');
   // 미확정 AI 재생성 차단은 AI 호출보다 앞에 있다.
   const gen = page.slice(page.indexOf('const generateNoteLyric'), page.indexOf('const startNoteLyricEdit'));
+  // 상세를 닫거나 다른 곡으로 바뀌면 원본 확인 상태를 버린다.
+  assert.ok(page.includes('setNoteOriginReview(prev=>prev&&prev.id===openId?prev:null)'));
+  assert.ok(page.includes("message.includes('origin-copy-capacity')") && page.indexOf("message.includes('origin-copy-capacity')") < page.indexOf("message.includes('capacity')"));
   assert.ok(gen.indexOf("regen&&view.originStatus==='unconfirmed'") > 0 && gen.indexOf("regen&&view.originStatus==='unconfirmed'") < gen.indexOf('regenerateLyricsOnly('));
   assert.ok(gen.indexOf('lyricHistoryNearCapacity(source.lyricGenerationHistoryV1)') < gen.indexOf('regenerateLyricsOnly('), '용량 안내가 AI 비용 발생보다 먼저');
 });

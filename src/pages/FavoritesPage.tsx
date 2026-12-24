@@ -5,7 +5,7 @@ import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
 import LyricLanguageAddCard from '../components/music/LyricLanguageAddCard';
-import { captureDisplayedKoreanLyric, musicNoteLyricFingerprint, buildMusicNoteLyricVersionPatch, isLyricLanguageChoiceBlocked, type LyricHistoryEntry, musicNoteLyricSlots, musicNoteLyricDisplaySlots, lyricHistoryLaneForCurrent, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, musicNoteLyricOriginalToggleEntry, musicNoteLyricOriginalEntry, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
+import { captureDisplayedKoreanLyric, musicNoteLyricFingerprint, buildMusicNoteLyricVersionPatch, isLyricLanguageChoiceBlocked, type LyricHistoryEntry, musicNoteLyricSlots, musicNoteLyricDisplaySlots, lyricHistoryLaneForCurrent, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, musicNoteLyricOriginalToggleEntry, musicNoteLyricOriginalEntry, readLyricOriginIds, resolveMusicNoteLyricOrigin, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
 import { renderLyricCueHighlight } from '../lib/lyricCueHighlight';
 import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCues } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
@@ -5458,9 +5458,12 @@ export default function FavoritesPage({
     let archive;
     try {archive=readRecentLyricHistory(song?.lyricGenerationHistoryV1)[lane];}catch{archive=undefined;}
     // #1603: 카드마다 "최초 원본 1 + 최신 수정본 1"만 보인다. 기존 다중 버전의 중간 entry 는 데이터에 보존되지만 여기서 숨긴다.
-    const original=musicNoteLyricOriginalToggleEntry(archive,current);
+    // 언어별 최초 원본 id(lyricOriginIdsV1)가 있으면 그것이 최우선이고, 없으면 기존 데이터를 보수적으로 읽는다. 미확정(모호)이면 어떤 entry 도 원본으로 보이지 않는다.
+    const originId=readLyricOriginIds(song?.lyricOriginIdsV1)[lane]?.[current.lang];
+    const originStatus=resolveMusicNoteLyricOrigin(archive,current.lang,originId).status;
+    const original=musicNoteLyricOriginalToggleEntry(archive,current,originId);
     const cursor=original&&noteLyricCursorsRef.current[key]===original.id?original.id:undefined;
-    return {key,current,original,...resolveRecentLyricLocalView(archive,current,cursor)};
+    return {key,current,original,originStatus,...resolveRecentLyricLocalView(archive,current,cursor)};
   };
   const setNoteLyricCursor=(key:string,cursor:string|null)=>{
     const next={...noteLyricCursorsRef.current};
@@ -5564,6 +5567,8 @@ export default function FavoritesPage({
     const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
     if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages))return;
     if(!view.entry.text.trim()&&!other.entry.text.trim()){showFavoriteToast('기준이 될 가사가 없습니다.');return;}
+    // 최초 원본이 확정되지 않은(시계·병합이 모호한) 곡은 잘못된 원본으로 AI 를 호출하지 않는다. 기존 가사·버전은 모두 그대로 보존된다.
+    if(regen&&view.originStatus==='unconfirmed'){showFavoriteToast('최초 원본이 확정되지 않은 곡이라 다시 생성하지 않았습니다. 기존 가사는 모두 보존되어 있습니다.',6000);return;}
     if(!notePrivateLyricVerified){showFavoriteToast('현재 비공개 상태를 확인하지 못했습니다. 다시 열어주세요.');return;}
     noteLyricBusyRef.current=true;setNoteLyricPicker(null);setNoteLyricFailure(null);
     setNoteLyricBusy({id,slot,first:!view.current.text.trim()});
@@ -5836,7 +5841,7 @@ export default function FavoritesPage({
           }
           return;
         }
-        const patch={lyrics:canonical.lyrics,appliedKeywords:canonical.appliedKeywords,lyricGenerationHistoryV1:canonical.lyricGenerationHistoryV1,koreanTitle:canonical.koreanTitle,englishTitle:canonical.englishTitle,updatedAtMs:canonical.updatedAtMs};
+        const patch={lyrics:canonical.lyrics,appliedKeywords:canonical.appliedKeywords,lyricGenerationHistoryV1:canonical.lyricGenerationHistoryV1,lyricOriginIdsV1:canonical.lyricOriginIdsV1,koreanTitle:canonical.koreanTitle,englishTitle:canonical.englishTitle,updatedAtMs:canonical.updatedAtMs};
         applyCommittedNoteLyricFields(pending.id,patch);
         await patchMusicNoteDetailCache({uid:pending.uid,sourceId:pending.id,sourceVersion:getMusicNoteDetailSourceVersion(canonical),updates:patch});
       }catch(error){console.warn('Music Note exact lyric refresh failed:',error);showFavoriteToast('다른 기기의 새 가사를 불러오지 못했습니다. 다시 열어주세요.');}

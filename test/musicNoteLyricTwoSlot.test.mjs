@@ -209,3 +209,209 @@ test('가사·메모 즉시 flush: 비공개곡은 닫기에서 1회, 공개곡�
   assert.equal(run({ publicState: 'private', isPublicFlag: true, pending: lyric }), 1, '확인된 상태가 우선');
   assert.equal(run({ publicState: 'private', pending: title }), 0, '제목 전용 임시본은 기존 동작(닫기 로컬 전용)');
 });
+
+// ── #1603 언어별 최초 원본 고유 ID 영속 필드 lyricOriginIdsV1 ─────────────────────────────────────────────
+const save = (song, text, at, lang = 'ko', slot = 'korean') => apply(song, lib.buildMusicNoteLyricVersionPatch(song, slot, entry('e' + at, at, lang, text)));
+const originOf = (song, lane = 'ko', lang = 'ko') => {
+  const history = lib.readRecentLyricHistory(song.lyricGenerationHistoryV1)[lane];
+  return lib.resolveMusicNoteLyricOrigin(history, lang, lib.readLyricOriginIds(song.lyricOriginIdsV1)[lane]?.[lang]);
+};
+const ids = (song, lane = 'ko') => (lib.readRecentLyricHistory(song.lyricGenerationHistoryV1)[lane]?.entries || []).map((x) => x.id);
+
+test('ID: 최초 저장이 원본 id 를 같은 patch 에 기록하고, 수정·재생성·재실행 후에도 id 와 참조 entry 가 불변이다', () => {
+  let song = songWith('원본 가사');
+  song = save(song, '수정 1', 10);
+  const firstOrigin = song.lyricOriginIdsV1.ko.ko;
+  assert.ok(firstOrigin.endsWith('-previous'), '저장 직전 보이던 가사(before)가 최초 원본으로 확정');
+  for (let i = 2; i <= 8; i += 1) song = save(song, '수정 ' + i, 10 + i);
+  assert.equal(song.lyricOriginIdsV1.ko.ko, firstOrigin);
+  const origin = originOf(song);
+  assert.equal(origin.status, 'confirmed');
+  assert.equal(origin.recorded, true);
+  assert.equal(origin.entry.text, '원본 가사');
+  assert.equal(ids(song).length, 2, '원본 1 + 최신 수정본 1');
+  // 같은 입력 재실행(동일 id)은 충돌로 거부되고 상태는 그대로다.
+  assert.throws(() => lib.buildMusicNoteLyricVersionPatch(song, 'korean', entry('e18', 18, 'ko', '다시')), /lyric-history-id-conflict/);
+});
+
+test('ID: 첫 생성(가사 없음 → 첫 가사)은 새 entry 가 원본으로 기록된다', () => {
+  let song = { id: 'n2', title: 'T', lyrics: { korean: '', english: '' }, appliedKeywords: {} };
+  song = save(song, '처음 생성', 5);
+  assert.equal(song.lyricOriginIdsV1.ko.ko, 'e5');
+  song = save(song, '고침', 6);
+  assert.equal(song.lyricOriginIdsV1.ko.ko, 'e5');
+  assert.equal(JSON.stringify(ids(song)), JSON.stringify(['e5', 'e6']));
+});
+
+test('ID: 시계 역전·재시도·언어 왕복 후에도 원본 id 가 바뀌지 않고, 언어마다 자기 원본을 가진다', () => {
+  let song = songWith('KO 원본');
+  song = save(song, 'KO 수정', 1000);
+  const koOrigin = song.lyricOriginIdsV1.ko.ko;
+  for (const at of [900, 800, 50, 7]) song = save(song, 'KO 역전 ' + at, at);
+  assert.equal(song.lyricOriginIdsV1.ko.ko, koOrigin, '시계가 계속 역전돼도 불변');
+  assert.equal(originOf(song).entry.text, 'KO 원본');
+  // 같은 카드(슬롯)에서 en 으로 바꿨다가 ko 로 되돌린다.
+  song = save(song, 'EN first', 1, 'en');
+  const lane = Object.keys(song.lyricOriginIdsV1).find((l) => song.lyricOriginIdsV1[l].en);
+  assert.ok(lane, 'en 원본이 같은 저장에 기록됨');
+  const enOrigin = song.lyricOriginIdsV1[lane].en;
+  song = save(song, 'EN second', 2, 'en');
+  song = save(song, 'KO again', 3, 'ko');
+  song = save(song, 'KO again 2', 4, 'ko');
+  assert.equal(song.lyricOriginIdsV1[lane].en, enOrigin, 'en 원본 불변');
+  assert.equal(song.lyricOriginIdsV1.ko.ko, koOrigin, '왕복 후에도 ko 원본 불변');
+  const all = Object.values(song.lyricGenerationHistoryV1).flatMap((l) => l.entries.map((x) => x.id));
+  assert.ok(all.includes(koOrigin) && all.includes(enOrigin), '참조 entry 는 모두 보존');
+});
+
+test('ID: 모호한 기존 데이터는 저장 후에도 미확정을 유지하고 entry 는 하나도 삭제하지 않는다(다음 저장 후 오판 방지)', () => {
+  const history = { ko: { entries: [entry('late', 500, 'ko', '수정본'), entry('orig', 1000, 'ko', '원본')], selectedId: 'late' } };
+  let song = songWith('수정본', history);
+  assert.equal(originOf(song).status, 'unconfirmed');
+  for (let i = 0; i < 4; i += 1) {
+    song = save(song, '다음 ' + i, 100 + i);
+    assert.equal(song.lyricOriginIdsV1.ko.ko, '', '모호 표식 유지(at 최소 entry 로 되돌아가 late 를 원본으로 오판하지 않음)');
+    assert.equal(originOf(song).status, 'unconfirmed', '저장 ' + (i + 1) + '회 후에도 미확정');
+    assert.equal(lib.musicNoteLyricOriginalToggleEntry(lib.readRecentLyricHistory(song.lyricGenerationHistoryV1).ko, { lang: 'ko', text: song.lyrics.korean }, ''), null, '잘못된 원본 토글 없음');
+  }
+  const kept = ids(song);
+  assert.ok(['late', 'orig'].every((id) => kept.includes(id)), '기존 entry 전부 보존');
+  assert.equal(kept.length, 6, '미확정 레인은 교체하지 않고 누적(삭제 없음)');
+});
+
+test('ID: 구버전 데이터에서 확실한 근거(단일 entry·selected 가 유일 최댓값)가 있을 때만 기존 저장에 편승해 확정한다', () => {
+  let single = songWith('S', { ko: { entries: [entry('s', 1, 'ko', 'S')], selectedId: 's' } });
+  single = save(single, 'S2', 2);
+  assert.equal(single.lyricOriginIdsV1.ko.ko, 's');
+  let multi = songWith('v3', { ko: { entries: [entry('a', 1, 'ko', 'v1'), entry('b', 2, 'ko', 'v2'), entry('c', 3, 'ko', 'v3')], selectedId: 'c' } });
+  multi = save(multi, 'v4', 4);
+  assert.equal(multi.lyricOriginIdsV1.ko.ko, 'a');
+  assert.equal(JSON.stringify(ids(multi)), JSON.stringify(['a', 'b', 'e4']), '중간 entry 보존, 최신 수정본만 교체');
+  // C3: 외국어 전환 후(selected 가 다른 언어) 이전 언어 원본은 추측 확정하지 않는다.
+  const c3 = songWith('日本語', { foreign: { entries: [entry('m', 500, 'en', 'm en'), entry('o', 1000, 'en', 'o en'), entry('j', 2000, 'ja', '日本語')], selectedId: 'j' } });
+  assert.equal(lib.planMusicNoteLyricOriginIds(c3.lyricGenerationHistoryV1, 'foreign', entry('j', 2000, 'ja', '日本語'), entry('n', 3000, 'en', 'back'), undefined).en, '');
+});
+
+test('ID: mergeLyricOriginIds — 먼저 기록된 id 불변, 충돌 거부, 모호 표식은 명시적 id 로만 올라간다', () => {
+  const base = { ko: { ko: 'a' } };
+  assert.equal(JSON.stringify(lib.mergeLyricOriginIds(base, undefined)), JSON.stringify(base), 'id 없는 payload(구버전)는 기존 값을 지우지 않는다');
+  assert.equal(JSON.stringify(lib.mergeLyricOriginIds(base, {})), JSON.stringify(base));
+  assert.equal(JSON.stringify(lib.mergeLyricOriginIds(base, { ko: { ko: 'a', en: 'x' } })), JSON.stringify({ ko: { ko: 'a', en: 'x' } }));
+  assert.throws(() => lib.mergeLyricOriginIds(base, { ko: { ko: 'b' } }), /lyric-origin-id-conflict/, '덮어쓰는 payload 거부');
+  assert.equal(JSON.stringify(lib.mergeLyricOriginIds(base, { ko: { ko: '' } })), JSON.stringify(base), "''로 지워도 유지");
+  assert.equal(lib.mergeLyricOriginIds({ ko: { ko: '' } }, { ko: { ko: 'z' } }).ko.ko, 'z');
+  assert.equal(lib.mergeLyricOriginIds({ ko: { ko: 'z' } }, { ko: { ko: '' } }).ko.ko, 'z');
+  // 동시 편집: 먼저 기록한 쪽이 이긴다(다른 id 는 충돌).
+  assert.throws(() => lib.mergeLyricOriginIds({ ko: { ko: 'dev-a' } }, { ko: { ko: 'dev-b' } }), /conflict/);
+  // 잘못된 형태는 무시된다.
+  assert.equal(JSON.stringify(lib.readLyricOriginIds({ ko: { xx: 'a', ko: 5 }, bad: { ko: 'a' }, foreign: [] })), JSON.stringify({}));
+});
+
+test('ID: 참조 entry 가 사라지는 저장(구버전 writer·stale 상태)은 거부하고, 이미 끊어진 기록은 저장을 막지 않는다', () => {
+  const withOrigin = { ko: { entries: [entry('o', 1, 'ko', 'O'), entry('e', 2, 'ko', 'E')], selectedId: 'e' } };
+  const dropped = { ko: { entries: [entry('e', 2, 'ko', 'E'), entry('n', 3, 'ko', 'N')], selectedId: 'n' } };
+  assert.throws(() => lib.assertLyricOriginReferencesKept({ ko: { ko: 'o' } }, withOrigin, { ko: { ko: 'o' } }, dropped), /missing-entry/);
+  assert.doesNotThrow(() => lib.assertLyricOriginReferencesKept({ ko: { ko: 'o' } }, withOrigin, { ko: { ko: 'o' } }, { ko: { entries: [entry('o', 1, 'ko', 'O'), entry('n', 3, 'ko', 'N')], selectedId: 'n' } }));
+  assert.doesNotThrow(() => lib.assertLyricOriginReferencesKept({ ko: { ko: 'gone' } }, withOrigin, { ko: { ko: 'gone' } }, dropped), '저장 전부터 끊어져 있던 기록은 막지 않음');
+  assert.throws(() => lib.assertLyricOriginReferencesKept({}, withOrigin, { ko: { ko: 'nope' } }, withOrigin), /missing-entry/, '존재하지 않는 id 신규 기록 거부');
+  // 끊어진 기록(entry 없음)은 미확정으로 읽는다 — 추측 대체 없음.
+  assert.equal(lib.resolveMusicNoteLyricOrigin(dropped.ko, 'ko', 'o').status, 'unconfirmed');
+});
+
+test('ID: 병합(mergeRecentLyricHistory)·stale 병합 뒤에도 기록된 원본 id 가 최우선이다', () => {
+  const canonical = { ko: { entries: [entry('o', 1000, 'ko', 'O'), entry('e', 500, 'ko', 'E')], selectedId: 'e' } };
+  assert.equal(lib.resolveMusicNoteLyricOrigin(canonical.ko, 'ko').status, 'unconfirmed', 'id 가 없으면 모호');
+  assert.equal(lib.resolveMusicNoteLyricOrigin(canonical.ko, 'ko', 'o').entry.id, 'o', 'id 가 있으면 시계와 무관하게 확정');
+  const incoming = { ko: { entries: [entry('o', 1000, 'ko', 'O'), entry('x', 200, 'ko', 'X')], selectedId: 'x' } };
+  for (const selectIncoming of [true, false]) {
+    const merged = lib.mergeRecentLyricHistory(canonical, incoming, selectIncoming).ko;
+    assert.equal(lib.resolveMusicNoteLyricOrigin(merged, 'ko', 'o').entry.id, 'o');
+    assert.equal(merged.entries.length, 3);
+  }
+});
+
+test('ID: 명시적 원본 확인 patch — 미확정 언어만 대상, entry 는 바뀌지 않고, 확정된 원본은 바꿀 수 없다', () => {
+  const history = { ko: { entries: [entry('late', 500, 'ko', '수정본'), entry('orig', 1000, 'ko', '원본')], selectedId: 'late' } };
+  const song = songWith('수정본', history);
+  const patch = lib.buildMusicNoteLyricOriginConfirmPatch(song, 'korean', 'orig');
+  assert.equal(JSON.stringify(Object.keys(patch).sort()), JSON.stringify(['lyricGenerationHistoryV1', 'lyricOriginIdsV1']));
+  assert.equal(JSON.stringify(lib.readRecentLyricHistory(patch.lyricGenerationHistoryV1)), JSON.stringify(lib.readRecentLyricHistory(history)), 'entry 불변');
+  assert.equal(lib.musicNoteLyricFingerprint({ ...song, ...patch }), lib.musicNoteLyricFingerprint(song), '저장 지문 불변');
+  const confirmed = apply(song, patch);
+  assert.equal(originOf(confirmed).status, 'confirmed');
+  assert.equal(lib.musicNoteLyricOriginalToggleEntry(lib.readRecentLyricHistory(confirmed.lyricGenerationHistoryV1).ko, { lang: 'ko', text: '수정본' }, 'orig').id, 'orig');
+  assert.throws(() => lib.buildMusicNoteLyricOriginConfirmPatch(confirmed, 'korean', 'late'), /conflict/);
+  assert.throws(() => lib.buildMusicNoteLyricOriginConfirmPatch(song, 'korean', 'nope'), /missing-entry/);
+  const certain = songWith('v2', { ko: { entries: [entry('a', 1, 'ko', 'v1'), entry('b', 2, 'ko', 'v2')], selectedId: 'b' } });
+  assert.throws(() => lib.buildMusicNoteLyricOriginConfirmPatch(certain, 'korean', 'b'), /already-confirmed/);
+  // 확정 후 저장하면 원본 orig 는 유지되고 수정본만 교체된다.
+  const next = save(confirmed, '새 수정', 2000);
+  assert.equal(next.lyricOriginIdsV1.ko.ko, 'orig');
+  assert.ok(ids(next).includes('orig'));
+});
+
+test('ID: 구버전 요청(id 필드 없음)·덮어쓰기 payload 를 서버/트랜잭션 병합 규칙에 통과시켜도 id 가 바뀌지 않는다', () => {
+  let song = save(songWith('원본'), '수정', 10);
+  const recorded = song.lyricOriginIdsV1;
+  // 구버전 patch: lyricOriginIdsV1 키가 없다 → 병합 결과는 기존 id 그대로(키가 없으면 문서 필드는 건드리지 않는다).
+  const oldPatch = { lyrics: { korean: '구버전 수정' }, lyricGenerationHistoryV1: lib.appendRecentLyricVersion(song.lyricGenerationHistoryV1, 'ko', null, entry('old', 20, 'ko', '구버전 수정')) };
+  assert.equal('lyricOriginIdsV1' in oldPatch, false);
+  assert.equal(JSON.stringify(lib.mergeLyricOriginIds(recorded, undefined)), JSON.stringify(recorded));
+  lib.assertLyricOriginReferencesKept(recorded, song.lyricGenerationHistoryV1, recorded, oldPatch.lyricGenerationHistoryV1);
+  // 구버전 Studio 누적 이후에도 id 는 가리키는 entry 가 남아 있어 확정 상태를 유지한다.
+  song = { ...song, ...oldPatch };
+  assert.equal(originOf(song).status, 'confirmed');
+  assert.equal(originOf(song).entry.text, '원본');
+  // 구버전/오염 payload 가 다른 id 로 덮어쓰기를 시도하면 거부된다.
+  assert.throws(() => lib.mergeLyricOriginIds(recorded, { ko: { ko: 'old' } }), /conflict/);
+});
+
+test('ID: 공개 노출 금지·허용 필드·R/W 증분 — 신규 필드는 사설 곡 문서에만 있고 공개 projection 에는 없다', () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  // 공개 Catalog/Explore Worker 는 컬럼 단위 projection 이라 곡 문서의 새 필드를 읽지 않는다.
+  for (const path of ['cloudflare/explore-worker/canonical/preview-worker.js', 'cloudflare/explore-worker/canonical/preview-entry.js']) {
+    assert.equal(read(path).includes('lyricOriginIds'), false, path);
+  }
+  // 새 필드를 쓰는 위치는 정확히: 가사 저장 patch(클라이언트)·transaction 병합·fence 후보 키 목록뿐.
+  assert.ok(read('src/services/musicNoteFenceCandidate.ts').includes("'lyricOriginIdsV1'"));
+  // 운영 Rules 는 favorites 문서에 필드 허용 목록이 없고(제목 revision 조건뿐) 이 필드를 막지도 요구하지도 않는다.
+  assert.equal(read('firestore.rules').includes('lyricOriginIds'), false);
+  // 요청 크기 증분: 3 레인 × 2 언어까지 채워도 1KB 미만(기존 가사 저장 요청·문서에 편승, 문서/읽기 증가 없음).
+  const full = { ko: { ko: 'a'.repeat(36), en: 'b'.repeat(36) }, foreign: { en: 'c'.repeat(36), ja: 'd'.repeat(36) }, secondForeign: { fr: 'e'.repeat(36), de: 'f'.repeat(36) } };
+  assert.ok(Buffer.byteLength(JSON.stringify(full)) < 1024);
+  const song = save(songWith('원본'), '수정', 10);
+  const patch = lib.buildMusicNoteLyricVersionPatch(song, 'korean', entry('e11', 11, 'ko', '수정 2'));
+  assert.equal(JSON.stringify(Object.keys(patch).sort()), JSON.stringify(['appliedKeywords', 'lyricGenerationHistoryV1', 'lyricOriginIdsV1', 'lyrics']), '기존 patch 키 + 신규 필드 1개');
+});
+
+// 서버 후보(Functions fence 경로)의 실제 코드를 변환해 그대로 실행한다(Admin SDK·네트워크 없음, 운영 접근 없음).
+const loadServerModule = (name, cache = {}) => {
+  if (cache[name]) return cache[name].exports;
+  const mod = { exports: {} };
+  cache[name] = mod;
+  const req = (id) => (id.startsWith('./') ? loadServerModule(id.slice(2), cache) : id === 'node:crypto' ? { createHash: (a) => ({ update: () => ({ digest: () => a }) }) } : {});
+  runInNewContext(transpile(source(`functions/src/${name}.ts`)), { exports: mod.exports, module: mod, require: req, TextEncoder, Buffer, console, JSON, Object, Number, Math, Set, Map, Array, Error });
+  return mod.exports;
+};
+const server = loadServerModule('musicNotePrivateLyricSaveP0');
+const genre = () => 'g';
+
+test('ID(서버 후보): fence patch 가 id 를 병합하고, 구버전/덮어쓰기 payload 는 거부하며, id 없는 payload 는 기존 id 를 유지한다', () => {
+  let song = save(songWith('원본'), '수정', 10);
+  const doc = { ...song, uid: 'u', updatedAtMs: 1 };
+  const next = save(song, '수정 2', 11);
+  // 정상 patch: 새 history + 같은 id.
+  const ok = server.prepareMusicNoteCanonicalPatchP0(doc, { lyrics: next.lyrics, lyricGenerationHistoryV1: next.lyricGenerationHistoryV1, lyricOriginIdsV1: next.lyricOriginIdsV1 }, genre, () => 5);
+  assert.equal(ok.lyricOriginIdsV1.ko.ko, doc.lyricOriginIdsV1.ko.ko);
+  // 구버전 patch(id 필드 없음): updates 에 필드를 싣지 않아 문서의 기존 값이 그대로 남는다.
+  const old = server.prepareMusicNoteCanonicalPatchP0(doc, { lyrics: next.lyrics, lyricGenerationHistoryV1: next.lyricGenerationHistoryV1 }, genre, () => 5);
+  assert.equal('lyricOriginIdsV1' in old, false);
+  // 덮어쓰기 patch: 다른 id → 거부.
+  assert.throws(() => server.prepareMusicNoteCanonicalPatchP0(doc, { lyricOriginIdsV1: { ko: { ko: 'other' } }, lyricGenerationHistoryV1: next.lyricGenerationHistoryV1 }, genre, () => 5), /FENCE_LYRIC_CONFLICT/);
+  // 참조 entry 를 포함하지 않는 구버전 history patch: 서버는 history 를 합집합으로 병합하므로 원본 entry 가 사라지지 않는다.
+  const withoutOrigin = { ko: { entries: [entry('only', 99, 'ko', 'x')], selectedId: 'only' } };
+  const union = server.prepareMusicNoteCanonicalPatchP0(doc, { lyricGenerationHistoryV1: withoutOrigin }, genre, () => 5);
+  assert.ok(union.lyricGenerationHistoryV1.ko.entries.some((x) => x.id === doc.lyricOriginIdsV1.ko.ko), '원본 entry 보존');
+  // 허용 필드 목록: 신규 필드만 추가됐고 그 밖의 키는 여전히 거부.
+  assert.throws(() => server.prepareMusicNoteCanonicalPatchP0(doc, { lyricOriginIdsV1: {}, title: 'x' }, genre, () => 5), /FENCE_PATCH_INVALID/);
+});

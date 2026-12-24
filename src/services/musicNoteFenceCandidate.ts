@@ -11,7 +11,7 @@ export type MusicNoteFenceTransport = (user:UserToken, body:Record<string,unknow
 
 // Exact key set the server accepts in a private lyric save patch (request
 // contract is unchanged). Anything else cannot be sent through the fence.
-export const MUSIC_NOTE_FENCE_PATCH_KEYS: readonly string[] = ['lyrics','koreanTitle','englishTitle','appliedKeywords','lyricGenerationHistoryV1'];
+export const MUSIC_NOTE_FENCE_PATCH_KEYS: readonly string[] = ['lyrics','koreanTitle','englishTitle','appliedKeywords','lyricGenerationHistoryV1','lyricOriginIdsV1'];
 export const isMusicNoteFencePatchSupported=(patch:Record<string,any>):boolean=>{
   const keys=Object.keys(patch||{});
   return keys.length>0&&keys.every(key=>MUSIC_NOTE_FENCE_PATCH_KEYS.includes(key));

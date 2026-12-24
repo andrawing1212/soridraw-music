@@ -34,7 +34,7 @@ import {
   resumeMusicNoteFavoriteCountDelta,
 } from './services/musicNoteFavoriteCountBatch';
 import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck, canAcknowledgeRecentSongsInlineSignal, needsRecentSongsRetainedDraftGapRead460, shouldDeferRecentSongsServerReadForPendingText, hasRecentSongsCacheRecoveryFence, markRecentSongsCacheRecoveryFence, stageRecentLyricOrCommitExact } from './lib/recentSongsSyncGate';
-import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
+import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
 import { protectRecentCanonicalSnapshotFromPreview453, pickRecentSongLiveTextPreview457, pickRecentSongLiveAppliedKeywords457 } from './lib/recentSongCanonicalPreviewGuard453';
 import './data/v2PreviewShadowMirror';
 import { createSoridrawSongId, isSoridrawSongId } from './data/v2LiveMutation';
@@ -13250,7 +13250,17 @@ const toggleCycleVariantSelection = (
           favoriteUpdatedAtMs=Math.max(Date.now(),Number(canonical.updatedAtMs||0)+1);
           // 가사와 함께 제목 키(한/영 제목)가 저장될 때도 transaction 이 읽은 정확한 revision + 1 을 같은 쓰기에 싣는다.
           const lyricTitleRevision=hasMusicNoteTitleRevisionKeys(updates)?{[MUSIC_NOTE_TITLE_REVISION_FIELD]:readServerMusicNoteTitleRevision(canonical)+1}:{};
-          sanitizedUpdates=sanitizeForFirestore({...sanitizedUpdates,...lyricTitleRevision,updatedAtMs:favoriteUpdatedAtMs,
+          // 언어별 최초 원본 id(lyricOriginIdsV1): 같은 transaction 이 읽은 canonical 과 병합한다. 먼저 기록된 id 는 불변이고, 충돌하거나
+          // 참조 entry 가 사라지면 저장하지 않는다(다른 기기·구버전 상태 위에서 원본이 바뀌거나 삭제되는 일을 막는다). 추가 읽기·쓰기 없음.
+          let lyricOriginPatch:Record<string,any>={};
+          if(canonical.lyricOriginIdsV1!==undefined||Object.prototype.hasOwnProperty.call(updates,'lyricOriginIdsV1')){
+            try{
+              const originIds=mergeLyricOriginIds(canonical.lyricOriginIdsV1,updates.lyricOriginIdsV1);
+              assertLyricOriginReferencesKept(canonical.lyricOriginIdsV1,canonical.lyricGenerationHistoryV1,originIds,updates.lyricGenerationHistoryV1??canonical.lyricGenerationHistoryV1);
+              if(Object.prototype.hasOwnProperty.call(updates,'lyricOriginIdsV1'))lyricOriginPatch={lyricOriginIdsV1:originIds};
+            }catch{throw new Error('music-note-lyric-concurrent-change');}
+          }
+          sanitizedUpdates=sanitizeForFirestore({...sanitizedUpdates,...lyricTitleRevision,...lyricOriginPatch,updatedAtMs:favoriteUpdatedAtMs,
             lyrics:{...(canonical.lyrics||{}),...(updates.lyrics||{})},
             appliedKeywords:{...(canonical.appliedKeywords||{}),...(updates.appliedKeywords||{})}});
           const merged={...canonical,...sanitizedUpdates,id,firestoreId:id};

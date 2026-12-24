@@ -64,8 +64,18 @@ export const readLyricOriginIds = (value: unknown): LyricOriginIdsV1 => {
   }
   return out;
 };
-export const mergeLyricOriginIds = (base: unknown, incoming: unknown): LyricOriginIdsV1 => {
+export const mergeLyricOriginIds = (base: unknown, incoming: unknown, baseHistory?: unknown): LyricOriginIdsV1 => {
   const a = readLyricOriginIds(base), b = readLyricOriginIds(incoming);
+  // 기록된 id 가 이미 가리키는 entry 를 잃은 상태(구버전 writer·덮어쓰기로 끊김)면 보호할 원본이 없으므로 ''(미확정)과 같게 본다
+  // → 사용자의 명시적 재확인만 새 id 로 올릴 수 있고, 살아 있는 id 는 계속 불변이다.
+  if (baseHistory !== undefined) {
+    try {
+      const archive = readRecentLyricHistory(baseHistory);
+      for (const lane of lyricLanes) for (const [lang, id] of Object.entries(a[lane] || {})) {
+        if (id && !archive[lane]?.entries.some(x => x.id === id && x.lang === lang)) a[lane]![lang] = '';
+      }
+    } catch { /* 읽을 수 없는 history 는 보수적으로 id 를 그대로 보호 */ }
+  }
   const out: LyricOriginIdsV1 = {};
   for (const lane of lyricLanes) {
     const map: Record<string, string> = { ...(a[lane] || {}) };

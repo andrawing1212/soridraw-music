@@ -38,7 +38,7 @@ export function prepareMusicNoteCanonicalPatchP0(song: Row, patch: Row, resolveG
   // (구버전/잘못된 payload 가 id 를 바꾸거나 지울 수 없다 — id 가 없는 payload 는 기존 값을 그대로 둔다.)
   if ('lyricOriginIdsV1' in patch || song.lyricOriginIdsV1 !== undefined) {
     try {
-      const originIds = mergeLyricOriginIds(song.lyricOriginIdsV1, patch.lyricOriginIdsV1);
+      const originIds = mergeLyricOriginIds(song.lyricOriginIdsV1, patch.lyricOriginIdsV1, song.lyricGenerationHistoryV1);
       assertLyricOriginReferencesKept(song.lyricOriginIdsV1, song.lyricGenerationHistoryV1, originIds, updates.lyricGenerationHistoryV1 ?? song.lyricGenerationHistoryV1);
       if ('lyricOriginIdsV1' in patch) updates.lyricOriginIdsV1 = originIds; else delete updates.lyricOriginIdsV1;
     } catch { return fail('FENCE_LYRIC_CONFLICT'); }

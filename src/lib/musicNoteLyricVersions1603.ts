@@ -26,7 +26,8 @@ export const EDIT_LETTERS: readonly EditLetter[] = ['A', 'B', 'C'];
 // 노드 키: 'o' 원본, 'g1'..'g3' 생성, 'e0A'..'e3C' 수정본.
 export type VersionNodeKey = 'o' | `g${GenerationNumber}` | `e${ParentNumber}${EditLetter}`;
 
-const GEN_RE = /^lv1g([123])\.([0-9a-z-]{6,64})$/i;
+// 생성 id: lv1g{n}.{uuid}[.{pin}] — 확정 전 임시 기준에서 만든 생성본은 기준 레거시 entry 를 가리키는 pin('p'+해시)을 덧붙여 고정한다.
+const GEN_RE = /^lv1g([123])\.([0-9a-z-]{6,64})(?:\.(p[0-9a-f]{8}))?$/i;
 const EDIT_RE = /^lv1e([0-3])([ABC])\.([0-9a-z]{1,16})\.([0-9a-z-]{6,64})$/i;
 export const LYRIC_VERSION_HISTORY_LIMIT_BYTES = 48000;
 
@@ -40,7 +41,8 @@ const uuid = () => (typeof crypto !== 'undefined' && typeof crypto.randomUUID ==
   : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 const genRef = (id: string) => { const m = GEN_RE.exec(id); return m ? m[2].replace(/-/g, '').slice(0, 8).toLowerCase() : ''; };
 const originRef = (id: string) => 'o' + fnv(id);
-export const PROVISIONAL_REF = 'p';
+// 임시 기준 참조: 기준으로 삼은 레거시 entry id 의 해시. 선택/최신 순서가 바뀌어도 수정·생성이 같은 기준에 머문다.
+const provisionalRef = (id: string) => 'p' + fnv(id);
 
 export const nodeKeyOfEntry = (id: string): VersionNodeKey | null => {
   const g = GEN_RE.exec(id); if (g) return `g${g[1]}` as VersionNodeKey;
@@ -65,6 +67,10 @@ export type ResolvedLyricVersions = {
   // 같은 슬롯(번호/글자+부모 참조)에 더 새로운 entry 가 있고 at 이 엄격히 더 작은 중복. 삭제·교체 뒤 되살아난 옛 버전 등 확실히 대체된 것만(at 동률·귀속 불명은 제외).
   // 같은 문서 쓰기 사슬에서 새 entry 의 at 은 항상 기존 최댓값보다 크게 기록되므로(stamp) 기기 시계가 아니라 쓰기 순서가 근거다.
   duplicateIds: string[];
+  // 보이지 않고 보존 중인 entry 의 분류(정리 후보). 확정 기준·현재 선택·원본은 포함하지 않는다.
+  //  duplicate: 같은 슬롯에서 확실히 대체된 중복(승인된 저장에 편승해 자동 정리) / orphan: 부모가 없거나 달라 귀속 불명인 수정본 / legacy: 슬롯 규칙 밖의 기존 기록.
+  //  orphan·legacy 는 순서·귀속을 확신할 수 없어 자동으로 지우지 않고, 사용자가 직접 고른 것만 지운다.
+  hidden: Array<{ entry: LyricHistoryEntry; kind: 'duplicate' | 'orphan' | 'legacy' }>;
 };
 
 const newest = (list: LyricHistoryEntry[]) => list.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))[0];
@@ -84,9 +90,22 @@ export const resolveLyricVersions = (
   const selected = same.find(x => x.id === lane?.selectedId);
   // 임시 기준(미확정 레거시): 이용 가능하지만 최초 원본이라 표시하지 않는다. 선택된 기존 entry → 없으면 기존 entry 중 가장 최근.
   const legacy = same.filter(x => !nodeKeyOfEntry(x.id));
-  const provisional = status.status === 'unconfirmed' ? (legacy.find(x => x.id === selected?.id) || (legacy.length ? newest([...legacy]) : null)) : null;
+  // 임시 기준 고정: 이미 이 기준에 붙은 수정/생성 기록(pin)이 있으면 그 레거시 entry 가 계속 기준이다(최신 pin 우선).
+  // pin 이 없을 때(처음)만 사용자가 보던(선택된) 레거시, 없으면 가장 최근 레거시를 쓴다.
+  let provisional: LyricHistoryEntry | null = null;
+  if (status.status === 'unconfirmed') {
+    const pins: Array<{ at: number; ref: string }> = [];
+    for (const x of same) {
+      const g = GEN_RE.exec(x.id); const e = EDIT_RE.exec(x.id);
+      if (g && g[3]) pins.push({ at: x.at, ref: g[3].toLowerCase() });
+      else if (e && Number(e[1]) === 0 && e[3][0].toLowerCase() === 'p') pins.push({ at: x.at, ref: e[3].toLowerCase() });
+    }
+    pins.sort((a, b) => b.at - a.at);
+    for (const pin of pins) { provisional = legacy.find(x => provisionalRef(x.id) === pin.ref) || null; if (provisional) break; }
+    if (!provisional) provisional = legacy.find(x => x.id === selected?.id) || (legacy.length ? newest([...legacy]) : null);
+  }
   const base = origin || provisional;
-  const baseRef = origin ? (originEntryId ? originRef(originEntryId) : originRef('')) : PROVISIONAL_REF;
+  const baseRef = origin ? (originEntryId ? originRef(originEntryId) : originRef('')) : (provisional ? provisionalRef(provisional.id) : 'p');
 
   const gensAll: Record<number, LyricHistoryEntry[]> = {};
   const editsAll: Array<{ n: number; x: EditLetter; ref: string; entry: LyricHistoryEntry }> = [];
@@ -125,7 +144,14 @@ export const resolveLyricVersions = (
       if (key && shown.has(selected.id)) currentKey = key;
     }
   }
-  return { lang, originStatus: status.status, origin, base, baseRef, gens, edits, currentKey, hiddenCount, duplicateIds };
+  const duplicateSet = new Set(duplicateIds);
+  const hidden: ResolvedLyricVersions['hidden'] = [];
+  for (const x of same) {
+    if (shown.has(x.id) || x.id === originEntryId || x.id === base?.id || x.id === selected?.id) continue;
+    hidden.push({ entry: x, kind: duplicateSet.has(x.id) ? 'duplicate' : nodeKeyOfEntry(x.id) ? 'orphan' : 'legacy' });
+  }
+  hidden.sort((a, b) => b.entry.at - a.entry.at || b.entry.id.localeCompare(a.entry.id));
+  return { lang, originStatus: status.status, origin, base, baseRef, gens, edits, currentKey, hiddenCount, duplicateIds, hidden };
 };
 
 export const entryForNodeKey = (view: ResolvedLyricVersions, key: VersionNodeKey): LyricHistoryEntry | null => {
@@ -154,7 +180,27 @@ export type LyricVersionOperation =
   | { type: 'generate'; n: GenerationNumber; text: string; title?: string; replace?: boolean }
   | { type: 'edit'; parent: ParentNumber; letter: EditLetter; text: string; replace?: boolean }
   | { type: 'deleteGeneration'; n: GenerationNumber }
-  | { type: 'deleteEdit'; parent: ParentNumber; letter: EditLetter };
+  | { type: 'deleteEdit'; parent: ParentNumber; letter: EditLetter }
+  // 사용자가 직접 고른 보이지 않는 기록(hidden)만 정리. 원본·임시 기준·현재 선택·표시 중인 버전은 대상이 될 수 없다.
+  | { type: 'cleanup'; ids: string[] };
+
+// 팝업에 나열할 짧은 설명(본문 첫 줄 일부 + 기록 시각).
+export const describeLyricEntry = (entry: LyricHistoryEntry, now = Date.now()) => {
+  const firstLine = entry.text.split(/\r?\n/).map(x => x.trim()).find(x => x && !/^[\[(（【].*[\])）】]$/.test(x)) || entry.text.trim();
+  const preview = firstLine.length > 28 ? firstLine.slice(0, 28) + '…' : firstLine;
+  const d = new Date(entry.at);
+  const when = entry.at > 0 && Number.isFinite(d.getTime()) && entry.at <= now + 86400000
+    ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '시각 불명';
+  return { preview, when, bytes: new TextEncoder().encode(JSON.stringify(entry)).length };
+};
+// 팝업 한 줄 라벨: "1번 가사 · 오래된 중복 기록", "원본-A · 연결이 끊긴 수정본", "이전 기록".
+export const lyricHiddenEntryLabel = (view: ResolvedLyricVersions, h: ResolvedLyricVersions['hidden'][number]) => {
+  const key = nodeKeyOfEntry(h.entry.id);
+  const slotName = !key ? '' : key[0] === 'g' ? `${key[1]}번 가사` : lyricVersionLabel(view, key);
+  return slotName ? `${slotName} · ${lyricHiddenKindLabel(h.kind)}` : lyricHiddenKindLabel(h.kind);
+};
+export const lyricHiddenKindLabel = (kind: 'duplicate' | 'orphan' | 'legacy') =>
+  kind === 'duplicate' ? '오래된 중복 기록' : kind === 'orphan' ? '연결이 끊긴 수정본' : '이전 기록';
 
 const fail = (code: string): never => { throw new Error(code); };
 
@@ -207,7 +253,8 @@ export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: 
     if (!view.gens[op.n] && op.replace) return fail('lyric-version-slot-missing');
     if (!view.base) return fail('lyric-version-no-base');
     dropGeneration(op.n);
-    target = { id: `lv1g${op.n}.${uuid()}`, at: 0, lang, text, title: String(op.title ?? current.title) };
+    const pin = view.originStatus === 'unconfirmed' && view.baseRef.length === 9 && view.baseRef[0] === 'p' ? `.${view.baseRef}` : '';
+    target = { id: `lv1g${op.n}.${uuid()}${pin}`, at: 0, lang, text, title: String(op.title ?? current.title) };
   } else if (op.type === 'edit') {
     if (op.parent !== 0 && !view.gens[op.parent]) return fail('lyric-version-parent-missing');
     if (op.parent === 0 && !view.base) return fail('lyric-version-parent-missing');
@@ -215,6 +262,10 @@ export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: 
     if (old && !op.replace) return fail('lyric-version-slot-occupied');
     if (old) dropEditSlot(op.parent, op.letter);
     target = { id: `lv1e${op.parent}${op.letter}.${baseParentRef(op.parent)}.${uuid()}`, at: 0, lang, text, title: current.title };
+  } else if (op.type === 'cleanup') {
+    const allowed = new Map(view.hidden.map(h => [h.entry.id, h]));
+    if (!op.ids.length) return fail('lyric-version-cleanup-empty');
+    for (const id of op.ids) { if (!allowed.has(id)) return fail('lyric-version-cleanup-not-allowed'); removeIds.add(id); }
   } else if (op.type === 'deleteGeneration') {
     if (!view.gens[op.n]) return fail('lyric-version-slot-missing');
     dropGeneration(op.n);

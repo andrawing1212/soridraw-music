@@ -12465,6 +12465,17 @@ const toggleCycleVariantSelection = (
         : useDeterministicRecentFavoriteDoc
           ? doc(db, 'favorites', buildRecentFavoriteDocumentId(user.uid, deterministicRecentIdentity))
           : null;
+      // #1603: Studio 하트 저장(setDoc merge)은 history 배열을 통째로 바꾼다. 이미 아는 같은 문서(서버에서 읽은 원본 또는 로컬 목록)의 history 가 있으면
+      // 합집합으로 보존해 Music Note 에서 기록된 최초 원본 entry(lyricOriginIdsV1 이 가리키는 entry)를 잃지 않는다. 추가 읽기 없음.
+      // 합칠 수 없으면(id 충돌·용량) Studio history 쓰기를 생략해 기존 문서의 history 를 그대로 둔다.
+      if (favoriteDocRef && (favoritePayload as any).lyricGenerationHistoryV1) {
+        const knownRow: any = preservedOriginal
+          || (favoritesRef.current || []).find((row: any) => String(row?.firestoreId || row?.id || '') === favoriteDocRef.id);
+        if (knownRow?.lyricGenerationHistoryV1) {
+          try { (favoritePayload as any).lyricGenerationHistoryV1 = mergeRecentLyricHistory(knownRow.lyricGenerationHistoryV1, (favoritePayload as any).lyricGenerationHistoryV1, true); }
+          catch { delete (favoritePayload as any).lyricGenerationHistoryV1; }
+        }
+      }
       if (favoriteDocRef) {
         await runV1MutationBoundary(
           { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: { ...favoritePayload, ...preservedMedia, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id } },
@@ -13255,7 +13266,7 @@ const toggleCycleVariantSelection = (
           let lyricOriginPatch:Record<string,any>={};
           if(canonical.lyricOriginIdsV1!==undefined||Object.prototype.hasOwnProperty.call(updates,'lyricOriginIdsV1')){
             try{
-              const originIds=mergeLyricOriginIds(canonical.lyricOriginIdsV1,updates.lyricOriginIdsV1);
+              const originIds=mergeLyricOriginIds(canonical.lyricOriginIdsV1,updates.lyricOriginIdsV1,canonical.lyricGenerationHistoryV1);
               assertLyricOriginReferencesKept(canonical.lyricOriginIdsV1,canonical.lyricGenerationHistoryV1,originIds,updates.lyricGenerationHistoryV1??canonical.lyricGenerationHistoryV1);
               if(Object.prototype.hasOwnProperty.call(updates,'lyricOriginIdsV1'))lyricOriginPatch={lyricOriginIdsV1:originIds};
             }catch{throw new Error('music-note-lyric-concurrent-change');}

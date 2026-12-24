@@ -202,8 +202,18 @@ export const readLyricOriginIds = (value: unknown): LyricOriginIdsV1 => {
 };
 // 먼저 기록된 비어 있지 않은 id 는 바뀌지 않는다. ''(모호 표식)만 명시적 확정 id 로 올라갈 수 있다.
 // 서로 다른 id 가 충돌하면 어느 쪽도 고르지 않고 거부한다(동시 편집·구버전 payload 가 불변 id 를 바꾸지 못한다).
-export const mergeLyricOriginIds = (base: unknown, incoming: unknown): LyricOriginIdsV1 => {
+export const mergeLyricOriginIds = (base: unknown, incoming: unknown, baseHistory?: unknown): LyricOriginIdsV1 => {
   const a = readLyricOriginIds(base), b = readLyricOriginIds(incoming);
+  // 기록된 id 가 이미 가리키는 entry 를 잃은 상태(구버전 writer·덮어쓰기로 끊김)면 보호할 원본이 없으므로 ''(미확정)과 같게 본다
+  // → 사용자의 명시적 재확인만 새 id 로 올릴 수 있고, 살아 있는 id 는 계속 불변이다.
+  if (baseHistory !== undefined) {
+    try {
+      const archive = readRecentLyricHistory(baseHistory);
+      for (const lane of lyricLanes) for (const [lang, id] of Object.entries(a[lane] || {})) {
+        if (id && !archive[lane]?.entries.some(x => x.id === id && x.lang === lang)) a[lane]![lang] = '';
+      }
+    } catch { /* 읽을 수 없는 history 는 보수적으로 id 를 그대로 보호 */ }
+  }
   const out: LyricOriginIdsV1 = {};
   for (const lane of lyricLanes) {
     const map: Record<string, string> = { ...(a[lane] || {}) };
@@ -218,10 +228,7 @@ export const mergeLyricOriginIds = (base: unknown, incoming: unknown): LyricOrig
 };
 // 원본 판정(기록된 id 가 있으면 그것이 최우선, 없으면 구버전 데이터를 보수적으로 읽는다):
 //  · 기록된 id 의 entry(같은 언어)가 있으면 그것이 원본. 기록은 있으나 entry 가 없거나 ''이면 미확정.
-//  · 기록이 없을 때 — 같은 언어 entry 가 1개면 그 entry.
-//  · selectedId 가 같은 언어 entry 이고 그 at 이 같은 언어 중 유일한 최댓값이면(기록 순서 = 시계) at 최소 entry.
-//  · selectedId 가 최댓값이 아니면(시계 역전·분기/stale 병합)·다른 언어를 가리키면(외국어 전환 후) 추측으로 확정하지 않는다
-//    (정상 시계의 [a(1) sel, b(2)] 와 역전 시계의 [late(500) sel, orig(1000)] 는 구조가 같아 구별할 근거가 없다).
+//  · 기록이 없을 때 — 같은 언어 entry 가 1개면 그 entry, 2개 이상이면 미확정(at/selected/순서 추측 금지).
 // status 'confirmed' 만 "최초 원본 기준 재생성"에 쓴다. 'none' 은 이 언어 기록이 아직 없는 상태(현재 가사가 곧 최초 원본).
 export type MusicNoteLyricOriginStatus = 'confirmed' | 'unconfirmed' | 'none';
 export type MusicNoteLyricOriginResolution = { entry: LyricHistoryEntry | null; certain: boolean; status: MusicNoteLyricOriginStatus; recorded: boolean };
@@ -238,13 +245,18 @@ export const resolveMusicNoteLyricOrigin = (
       : { entry: null, certain: false, status: 'unconfirmed', recorded: true };
   }
   if (!same.length) return { entry: null, certain: false, status: 'none', recorded: false };
+  // 같은 언어 기록이 단 하나면 후보가 하나뿐이라 순서·시계 추측이 필요 없다.
   if (same.length === 1) return { entry: same[0], certain: true, status: 'confirmed', recorded: false };
-  const selected = same.find(x => x.id === lane?.selectedId);
-  if (!selected) return { entry: null, certain: false, status: 'unconfirmed', recorded: false };
-  if (!same.every(x => x === selected || x.at < selected.at)) return { entry: selected, certain: false, status: 'unconfirmed', recorded: false };
-  const first = same.reduce((a, b) => (b.at < a.at || (b.at === a.at && b.id < a.id)) ? b : a);
-  return { entry: first, certain: true, status: 'confirmed', recorded: false };
+  // 둘 이상인데 기록된 id 가 없으면 at/selected/배열 순서만으로는 최초 원본을 확정할 수 없다(시계 역전·분기·stale 병합·3개+ 누적 모두 동일).
+  // 어떤 entry 도 원본으로 보여주거나 재생성 기준으로 쓰지 않고, 모든 entry 를 보존한다. 사용자의 명시적 '원본 확인'으로만 확정된다.
+  return { entry: null, certain: false, status: 'unconfirmed', recorded: false };
 };
+// '원본 확인' 화면용 읽기 전용 후보: 그 언어의 기존 entry 전부(오래된 순). 삭제·변경 없음.
+export const musicNoteLyricOriginCandidates = (lane: LyricHistoryV1[LyricHistoryLane] | undefined, lang: string): LyricHistoryEntry[] =>
+  (lane?.entries || []).filter(x => x.lang === lang).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+// 이력 용량(48KB) 접근 판단 — 넘기기 전에 안내만 한다(삭제·축소 없음).
+export const LYRIC_HISTORY_NEAR_CAPACITY_BYTES = 40000;
+export const lyricHistoryNearCapacity = (history: unknown) => recentLyricBytes(history) >= LYRIC_HISTORY_NEAR_CAPACITY_BYTES;
 export const musicNoteLyricOriginalEntry = (
   lane: LyricHistoryV1[LyricHistoryLane] | undefined,
   lang: string,
@@ -437,7 +449,7 @@ export const buildMusicNoteLyricVersionPatch = (song:any,slot:MusicNoteLyricSlot
   const originPlan=planMusicNoteLyricOriginIds(song?.lyricGenerationHistoryV1,lane,before,entry,existingOrigins[lane]);
   const laneOrigins={...(existingOrigins[lane]||{}),...originPlan};
   const archive=setLatestMusicNoteLyricVersion(song?.lyricGenerationHistoryV1,lane,before,entry,laneOrigins);
-  const lyricOriginIdsV1=mergeLyricOriginIds(existingOrigins,{[lane]:laneOrigins});
+  const lyricOriginIdsV1=mergeLyricOriginIds(existingOrigins,{[lane]:laneOrigins},song?.lyricGenerationHistoryV1);
   assertLyricOriginReferencesKept(existingOrigins,song?.lyricGenerationHistoryV1,lyricOriginIdsV1,archive);
   const applied=song?.appliedKeywords || {};
   const lyricsByLanguage={...(applied.lyricsByLanguage||{})};
@@ -468,9 +480,23 @@ export const buildMusicNoteLyricOriginConfirmPatch = (song:any,slot:MusicNoteLyr
   const entry=archive[lane]?.entries.find(x=>x.id===entryId&&x.lang===current.lang);
   if(!entry)throw new Error('lyric-origin-id-missing-entry');
   const existing=readLyricOriginIds(song?.lyricOriginIdsV1);
-  const prior=existing[lane]?.[current.lang];
+  let prior=existing[lane]?.[current.lang];
+  // 끊어진 기록(가리키는 entry 가 없음)은 보호할 원본이 없으므로 재확인을 허용한다. 살아 있는 id 는 바꿀 수 없다.
+  if(prior&&!archive[lane]?.entries.some(x=>x.id===prior&&x.lang===current.lang))prior='';
   if(prior!==undefined&&prior!==''&&prior!==entryId)throw new Error('lyric-origin-id-conflict');
   if(prior===undefined&&resolveMusicNoteLyricOrigin(archive[lane],current.lang).certain)throw new Error('lyric-origin-already-confirmed');
-  const lyricOriginIdsV1=mergeLyricOriginIds(existing,{[lane]:{[current.lang]:entryId}});
+  const lyricOriginIdsV1=mergeLyricOriginIds(existing,{[lane]:{[current.lang]:entryId}},song?.lyricGenerationHistoryV1);
+  // 구버전 writer(APP≤494)는 "최신 수정본(selected)"을 교체한다. 사용자가 고른 원본이 지금 selected 면 구버전 저장 한 번에 원본 entry 가 사라질 수 있다
+  // (구버전 코드 실행 검증으로 확인). 그래서 같은 내용의 최신 복사본을 새 selected 로 추가해 구버전이 복사본만 교체하게 한다 — entry 는 하나도 삭제하지 않는다.
+  // 이력 용량이 모자라면 복사본 없이 확정만 한다(데이터는 그대로, 구버전 writer 위험만 남음).
+  const lanePatch=archive[lane]!;
+  if(lanePatch.selectedId===entryId){
+    const maxAt=lanePatch.entries.reduce((m,x)=>Math.max(m,x.at),-1);
+    const copy:LyricHistoryEntry={...entry,id:(entry.id.length<=112?entry.id:entry.id.slice(0,112))+'-latest',at:maxAt+1};
+    if(!lanePatch.entries.some(x=>x.id===copy.id)){
+      const withCopy:LyricHistoryV1={...archive,[lane]:{entries:[...lanePatch.entries,copy],selectedId:copy.id}};
+      try{assertRecentLyricHistoryBudget(withCopy);return {lyricGenerationHistoryV1:withCopy,lyricOriginIdsV1};}catch{/* 용량 한도: 복사본 없이 확정 */}
+    }
+  }
   return {lyricGenerationHistoryV1:archive,lyricOriginIdsV1};
 };

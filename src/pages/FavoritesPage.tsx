@@ -5,7 +5,7 @@ import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
 import { MusicNoteLyricVersionDock } from '../components/MusicNoteLyricVersionDock';
-import { NoteVersionDialogShell, NoteCleanupTargets, noteDialogPrimary, noteDialogSecondary } from '../components/MusicNoteLyricVersionDialog';
+import { NoteVersionDialogShell, LyricRegenerateDialog, LyricVersionConfirmDialog, noteDialogPrimary, noteDialogSecondary } from '../components/MusicNoteLyricVersionDialog';
 import { resolveLyricVersions, entryForNodeKey, buildLyricVersionPatch, lyricVersionWouldExceedCapacity, firstFreeGeneration, linkedEditLetters, lyricVersionLabel, lyricVersionParentLabel, describeLyricEntry, lyricHiddenEntryLabel, GENERATION_NUMBERS, EDIT_LETTERS, type EditLetter, type GenerationNumber, type ParentNumber, type VersionNodeKey } from '../lib/musicNoteLyricVersions1603';
 import { registerMusicNoteLeaveGuard } from '../lib/musicNoteLeaveGuard1603';
 import LyricLanguageAddCard from '../components/music/LyricLanguageAddCard';
@@ -1276,6 +1276,9 @@ export default function FavoritesPage({
   // #1603 플로팅 버전 도크: 저장 위치(A/B/C) 선택·확인창·미저장 이탈 가드(모두 이 기기 화면 상태 — 확인 전 쓰기/API 0).
   const [noteEditLetter,setNoteEditLetter]=useState<EditLetter|null>(null);
   const [noteDockAttention,setNoteDockAttention]=useState(0);
+  // 비동기 추가생성 완료 알림(화면 상태만): 같은 곡·카드를 보고 있을 때만 도크가 흔들린다.
+  const [noteLyricNotify,setNoteLyricNotify]=useState<{uid:string;id:string;slot:MusicNoteLyricSlot;key:VersionNodeKey;token:number}|null>(null);
+  const noteLyricNotifyTokenRef=useRef(0);
   const [noteVersionDialog,setNoteVersionDialog]=useState<NoteVersionDialog|null>(null);
   const noteVersionSubmitRef=useRef(false);
   const noteLyricDirtyRef=useRef(false);
@@ -5496,7 +5499,7 @@ export default function FavoritesPage({
   // 버전 보기 전환은 이 기기의 화면 상태일 뿐이다: Firestore·RTDB 쓰기와 AI 호출이 없다(R0/W0).
   const selectNoteLyricNode=(slot:MusicNoteLyricSlot,key:VersionNodeKey)=>{
     const song=noteLyricSelectedRef.current;
-    if(!song||isEditing||isFavoriteDetailOpening||noteLyricBusyRef.current)return;
+    if(!song||isEditing||isFavoriteDetailOpening)return;
     const view=readNoteLyricView(song,slot);
     if(!entryForNodeKey(view.versions,key))return;
     // 저장된 현재 가사를 다시 고르면 커서를 비워 영속 상태를 그대로 따른다.
@@ -5582,7 +5585,11 @@ export default function FavoritesPage({
     const regen=opts?.regenerate===true;
     const source=noteLyricSelectedRef.current;
     const uid=String(user?.uid||'');
-    if(!source||!uid||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing)return;
+    if(!source||!uid||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing){
+      // 추가생성은 확인창이 이미 닫힌 뒤라 조용히 끝나면 생성이 시작된 것으로 오해한다. 시작하지 못한 이유를 알린다.
+      if(regen)showFavoriteToast(noteLyricBusyRef.current?'다른 가사 작업이 진행 중이라 추가생성을 시작하지 못했습니다. 끝난 뒤 다시 시도해주세요.':'지금은 추가생성을 시작할 수 없습니다. 곡을 다시 열고 시도해주세요.');
+      return;
+    }
     const id=getFavoriteDocumentId(source),request=favoriteDetailOpenRequestRef.current;
     if (detailDraftRefreshNeededRef.current.has(draftConflictKey(uid,id))) { showFavoriteToast(noteLyricError(new Error('draft-refresh-required'))); return; }
     if(noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id))){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
@@ -5592,7 +5599,7 @@ export default function FavoritesPage({
     const korean=noteKoreanSource(source);
     const startCursor=noteLyricCursorsRef.current[view.key];
     const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
-    if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages))return;
+    if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages)){if(regen)showFavoriteToast('이 언어는 지금 추가생성할 수 없습니다. 가사 언어를 확인한 뒤 다시 시도해주세요.');return;}
     if(!view.entry.text.trim()&&!other.entry.text.trim()){showFavoriteToast('기준이 될 가사가 없습니다.');return;}
     if(regen&&(!opts?.n||(opts.replace?!view.versions.gens[opts.n]:Boolean(view.versions.gens[opts.n])))){showFavoriteToast('추가 생성 위치가 바뀌어 다시 생성을 취소했습니다. 다시 시도해주세요.');return;}
     // 저장 공간이 모자랄 것이 분명하면 AI 비용을 쓰기 전에 멈춘다(기존 가사는 그대로, 임의 삭제 없음).
@@ -5651,6 +5658,8 @@ export default function FavoritesPage({
         :buildMusicNoteLyricVersionPatch(source,slot,noteLyricEntry(target,text,title));
       await commitNoteLyricPatch(source,patch,request,uid,regen?'가사를 생성해 이 기기에 저장했습니다.':undefined);
       if(noteLyricCursorsRef.current[view.key]===startCursor)setNoteLyricCursor(view.key,null);
+      // 모달을 닫고 기다리던 사용자에게 완료를 알린다: 도크가 보이는 상태면 해당 번호 버튼(접혀 있으면 전광판)이 잠깐 흔들린다.
+      if(regen&&opts?.n&&auth.currentUser?.uid===uid)setNoteLyricNotify({uid,id,slot,key:('g'+opts.n) as VersionNodeKey,token:++noteLyricNotifyTokenRef.current});
     }catch(error){
       console.error('Music Note lyric generation failed:',error);
       const message=(saving?'가사 저장 실패: ':'가사 생성 실패: ')+noteLyricError(error);
@@ -5671,7 +5680,8 @@ export default function FavoritesPage({
     const initialText=normalizeFavoriteLyricsForDisplay(view.entry.text);
     // 편집은 지금 보고 있는 버전의 본문에서 시작하고, 저장은 같은 부모(원본/생성 번호)의 A·B·C 슬롯으로만 간다. 원본·생성 본문은 덮어쓰지 않는다.
     noteLyricEditorRef.current={source,slot,visible:{...view.entry},initialText,key:view.key,request:favoriteDetailOpenRequestRef.current,parent:noteLyricParentOfKey(view.viewKey)};
-    setNoteEditLetter(null);
+    // 이미 저장된 수정본(예: 1-A)을 보고 있었다면 그 위치를 선반영한다(전광판 1-A, A 선택). 저장 시 기존 덮어쓰기 확인창이 그대로 보호한다.
+    setNoteEditLetter(view.viewKey&&view.viewKey[0]==='e'?(view.viewKey[2] as EditLetter):null);
     if(slot==='korean')setEditedKoreanLyrics(initialText);else setEditedEnglishLyrics(initialText);
     setIsEditing(true);setActiveEditSection(slot==='korean'?'lyrics-ko':'lyrics-en');
   };
@@ -5826,8 +5836,11 @@ export default function FavoritesPage({
       showFavoriteToast('가사가 바뀌어 다시 생성을 취소했습니다. 다시 시도해주세요.');
       return;
     }
-    try{await generateNoteLyric(dialog.slot,undefined,{regenerate:true,n,replace:dialog.free===null});}
-    finally{noteLyricRegenSubmitRef.current=false;setNoteLyricRegenDialog(null);}
+    // 확인 즉시 모달을 닫고 생성은 백그라운드로 계속한다. busy 가드(noteLyricBusyRef)는 generateNoteLyric 이 동기 구간에서 잡고 끝날 때만 풀므로
+    // 모달 종료가 요청 취소·중복 허용으로 이어지지 않는다. 대상 곡·언어·번호는 위에서 검증한 값(n·slot)과 시작 시점 source 로 고정된다.
+    setNoteLyricRegenDialog(null);
+    void generateNoteLyric(dialog.slot,undefined,{regenerate:true,n,replace:dialog.free===null});
+    noteLyricRegenSubmitRef.current=false;
   };
   const noteCueCustomNames=()=>lyricCueCustomSectionNames(selectedSong?.appliedKeywords?.customStructure);
   const noteCueSlot=(slot:MusicNoteLyricSlot,song=selectedSong):MusicNoteLyricSlot=>musicNoteLyricDisplaySlots(song)[0]===slot?'korean':'english';
@@ -5867,10 +5880,17 @@ export default function FavoritesPage({
     return (
       <MusicNoteLyricVersionDock
         versions={view.versions} viewKey={view.viewKey}
-        disabled={(isEditing && !editingThis) || (!editingThis && (!!noteLyricBusy || isFavoriteDetailOpening)) || (editingThis && isTranslating)}
+        // 추가생성은 백그라운드로 진행되므로 그동안에도 버전 보기(화면 커서)는 허용하고, 삭제·추가생성만 busy 로 막는다.
+        disabled={(isEditing && !editingThis) || isFavoriteDetailOpening || (editingThis && isTranslating)}
+        busy={!!noteLyricBusy}
         readOnly={isSelectedSongReadOnly || !notePrivateLyricVerified}
         edit={editingThis ? { parent: editor!.parent, letter: noteEditLetter } : null}
         attentionSignal={editingThis ? noteDockAttention : undefined}
+        notify={noteLyricNotify && noteLyricNotify.uid === user?.uid && noteLyricNotify.id === getFavoriteDocumentId(selectedSong) && noteLyricNotify.slot === slot ? { token: noteLyricNotify.token, key: noteLyricNotify.key } : null}
+        onRegenerate={isSelectedSongReadOnly ? undefined : () => openNoteLyricRegenerate(slot)}
+        regenDisabled={!notePrivateLyricVerified || isEditing || isFavoriteDetailOpening}
+        regenTitle={notePrivateLyricVerified ? '원본을 기준으로 새 가사를 추가 생성합니다' : noteLyricGenerationHoldMessage}
+        regenRunning={noteLyricIsBusy(slot)}
         onSelectNode={(key) => selectNoteLyricNode(slot, key)}
         onPickLetter={(letter) => setNoteEditLetter((prev) => (prev === letter ? null : letter))}
         onRequestDelete={(key) => requestNoteVersionDelete(slot, key)} />
@@ -11248,44 +11268,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           document.body
         )}
 
-      {noteLyricRegenDialog && typeof document !== 'undefined' && (() => {
-        const dialog = noteLyricRegenDialog;
-        const view = selectedSong ? readNoteLyricView(selectedSong, dialog.slot) : null;
-        const choice = dialog.choice;
-        const linked = view && choice ? linkedEditLetters(view.versions, choice) : [];
-        const busy = noteLyricRegenSubmitRef.current || Boolean(noteLyricBusy);
-        const cleanup = view?.versions.duplicateIds.length || 0;
-        return (
-          <NoteVersionDialogShell label="가사 다시 생성 확인" title="가사 다시 생성" busy={busy} onClose={closeNoteLyricRegenerate}
-            actions={<>
-              <button type="button" disabled={busy || (dialog.free === null && !choice)} onClick={() => { void confirmNoteLyricRegenerate(); }} className={noteDialogPrimary}>
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}{dialog.free === null ? '교체하고 생성' : '추가 생성'}
-              </button>
-              <button type="button" disabled={busy} onClick={closeNoteLyricRegenerate} className={noteDialogSecondary}>취소</button>
-            </>}>
-            <p className="mb-1 text-xs font-bold text-white/55">생성 대상</p>
-            <p className="mb-3 text-base font-bold text-[#FFC1BC]">{dialog.label}</p>
-            <p>{dialog.provisional ? '최초 원본이 확정되지 않아 현재 가사를 기준으로 만듭니다. 기존 가사는 모두 보존됩니다.' : '최초 원본은 보호되어 삭제·교체되지 않으며, 원본을 기준으로 새 가사를 만듭니다.'}</p>
-            {dialog.free !== null ? (
-              <p className="mt-2">추가 생성 <b className="text-[#FFC1BC]">{dialog.free}</b>번 빈 자리에 새 가사를 만듭니다.</p>
-            ) : (
-              <div className="mt-2">
-                <p>추가 생성 1·2·3이 모두 찼습니다. 교체할 번호를 선택해주세요(원본은 교체할 수 없습니다).</p>
-                <div className="mt-3 flex gap-2" role="group" aria-label="교체할 번호">
-                  {GENERATION_NUMBERS.map((n) => (
-                    <button key={n} type="button" aria-pressed={choice === n} disabled={busy}
-                      onClick={() => setNoteLyricRegenDialog((prev) => (prev ? { ...prev, choice: prev.choice === n ? null : n } : prev))}
-                      className={cn('h-10 w-10 rounded-full border text-sm font-black transition-colors', choice === n ? 'border-[#FF7A72] bg-[#FF7A72] text-[#101010]' : 'border-white/20 bg-white/5 text-white/85 hover:border-[#FF7A72]')}>{n}</button>
-                  ))}
-                </div>
-                {choice && <p className="mt-3 text-[#FFC1BC]">{choice}번을 새 가사로 교체합니다. {linked.length ? `${choice}번에 연결된 수정본 ${linked.join('·')}(${linked.length}개)도 함께 삭제됩니다.` : '연결된 수정본은 없습니다.'}</p>}
-                <p className="mt-2 text-xs text-white/55">새 가사 생성에 성공한 뒤에만 교체되며, 실패하거나 취소하면 기존 가사는 그대로 남습니다.</p>
-              </div>
-            )}
-            {cleanup > 0 && view && <NoteCleanupTargets versions={view.versions} ids={view.versions.duplicateIds} heading="함께 정리되는 중복 기록(같은 위치에서 확실히 대체된 이전 버전)" />}
-          </NoteVersionDialogShell>
-        );
-      })()}
+      {noteLyricRegenDialog && typeof document !== 'undefined' && (
+        <LyricRegenerateDialog dialog={noteLyricRegenDialog}
+          versions={selectedSong ? readNoteLyricView(selectedSong, noteLyricRegenDialog.slot).versions : null}
+          busy={noteLyricRegenSubmitRef.current || Boolean(noteLyricBusy)}
+          onChoose={(n) => setNoteLyricRegenDialog((prev) => (prev ? { ...prev, choice: n } : prev))}
+          onConfirm={() => { void confirmNoteLyricRegenerate(); }} onClose={closeNoteLyricRegenerate} />
+      )}
 
       {noteVersionDialog && typeof document !== 'undefined' && (() => {
         const dialog = noteVersionDialog;
@@ -11305,101 +11294,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             </NoteVersionDialogShell>
           );
         }
-        const view = selectedSong ? readNoteLyricView(selectedSong, dialog.slot) : null;
-        if (dialog.kind === 'cleanup') {
-          const hidden = view?.versions.hidden || [];
-          const pickedRows = hidden.filter((h) => dialog.picked.includes(h.entry.id));
-          const dupIds = hidden.filter((h) => h.kind === 'duplicate').map((h) => h.entry.id);
-          const freed = pickedRows.reduce((sum, h) => sum + describeLyricEntry(h.entry).bytes, 0);
-          const toggle = (id: string) => setNoteVersionDialog((prev) => prev && prev.kind === 'cleanup' ? { ...prev, picked: prev.picked.includes(id) ? prev.picked.filter((x) => x !== id) : [...prev.picked, id] } : prev);
-          if (dialog.stage === 'confirm' && view) {
-            return (
-              <NoteVersionDialogShell label="이전 기록 정리 확인" title="선택한 기록 삭제" busy={busy} onClose={closeNoteVersionDialog}
-                actions={<>
-                  <button type="button" disabled={busy || !pickedRows.length} className={noteDialogPrimary} onClick={() => { void confirmNoteCleanup(dialog); }}>
-                    {busy && <Loader2 className="h-4 w-4 animate-spin" />}삭제
-                  </button>
-                  <button type="button" disabled={busy} className={noteDialogSecondary} onClick={() => setNoteVersionDialog({ ...dialog, stage: 'pick' })}>목록으로</button>
-                  <button type="button" disabled={busy} className={noteDialogSecondary} onClick={closeNoteVersionDialog}>취소</button>
-                </>}>
-                <p>아래 이전 기록 <b className="text-[#FFC1BC]">{pickedRows.length}개</b>를 삭제합니다(약 {Math.max(1, Math.round(freed / 1024))}KB 확보).</p>
-                <NoteCleanupTargets versions={view.versions} ids={dialog.picked} heading="삭제 대상" />
-                <p className="mt-2 text-xs text-white/55">연결된 수정본 영향: 화면에 보이는 원본·추가 생성 1~3·수정본 A·B·C와 현재 가사는 바뀌지 않습니다. 삭제는 기존 가사 저장 1회로 처리되며 실패하면 아무것도 지워지지 않습니다.</p>
-              </NoteVersionDialogShell>
-            );
-          }
-          return (
-            <NoteVersionDialogShell label="이전 기록 정리" title="이전 기록 정리" busy={busy} onClose={closeNoteVersionDialog}
-              actions={<>
-                <button type="button" disabled={busy || !pickedRows.length} className={noteDialogPrimary} onClick={() => setNoteVersionDialog({ ...dialog, stage: 'confirm' })}>선택한 {pickedRows.length}개 삭제 확인</button>
-                <button type="button" disabled={busy} className={noteDialogSecondary} onClick={closeNoteVersionDialog}>취소</button>
-              </>}>
-              {dialog.reason && <p className="mb-2 text-[#FFC1BC]">{dialog.reason}</p>}
-              <p>보이지 않게 보존 중인 이전 기록입니다. 지울 기록을 직접 골라주세요. 최초 원본·현재 가사·화면에 보이는 버전은 목록에 없으며 삭제되지 않습니다.</p>
-              <ul className="mt-3 max-h-60 space-y-1 overflow-y-auto" data-testid="note-cleanup-pick-list">
-                {hidden.map((h) => { const d = describeLyricEntry(h.entry); const locked = h.kind === 'duplicate'; return (
-                  <li key={h.entry.id}>
-                    <label className={cn('flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-white/5', locked && 'opacity-80')}>
-                      <input type="checkbox" className="mt-0.5" checked={dialog.picked.includes(h.entry.id)} disabled={busy || locked} onChange={() => toggle(h.entry.id)} />
-                      <span className="break-words"><b className="text-white/90">{lyricHiddenEntryLabel(view!.versions, h)}</b> · {d.when} · “{d.preview}”{locked ? ' (확실한 중복: 저장 때 함께 정리)' : ''}</span>
-                    </label>
-                  </li>
-                ); })}
-              </ul>
-              <div className="mt-2 flex gap-3 text-xs">
-                <button type="button" className="underline" disabled={busy} onClick={() => setNoteVersionDialog({ ...dialog, picked: hidden.map((h) => h.entry.id) })}>모두 선택</button>
-                <button type="button" className="underline" disabled={busy} onClick={() => setNoteVersionDialog({ ...dialog, picked: dupIds })}>선택 해제</button>
-              </div>
-            </NoteVersionDialogShell>
-          );
-        }
-        if (dialog.kind === 'save') {
-          const target = view ? `${lyricVersionParentLabel(view.versions, dialog.parent)}의 ${dialog.letter}` : dialog.letter;
-          const cleanup = view?.versions.duplicateIds.length || 0;
-          return (
-            <NoteVersionDialogShell label="수정본 저장 확인" title={dialog.replace ? '수정본 덮어쓰기' : '수정본 저장'} busy={busy} onClose={closeNoteVersionDialog}
-              actions={<>
-                <button type="button" disabled={busy} className={noteDialogPrimary} onClick={() => { void confirmNoteVersionSave(dialog); }}>
-                  {busy && <Loader2 className="h-4 w-4 animate-spin" />}{dialog.replace ? '덮어쓰기' : '저장'}
-                </button>
-                <button type="button" disabled={busy} className={noteDialogSecondary} onClick={closeNoteVersionDialog}>취소</button>
-              </>}>
-              <p className="text-base font-bold text-[#FFC1BC]">{target}</p>
-              <p className="mt-2">{dialog.replace ? '이미 저장된 수정본을 지금 수정한 내용으로 덮어씁니다. 덮어쓴 수정본은 복구할 수 없습니다.' : '비어 있는 자리에 새 수정본으로 저장합니다.'}</p>
-              <p className="mt-2 text-xs text-white/55">원본과 추가 생성 가사는 바뀌지 않습니다. 취소하면 편집 내용이 그대로 유지됩니다.</p>
-              {cleanup > 0 && view && <NoteCleanupTargets versions={view.versions} ids={view.versions.duplicateIds} heading="함께 정리되는 중복 기록(같은 위치에서 확실히 대체된 이전 버전)" />}
-            </NoteVersionDialogShell>
-          );
-        }
-        const key = dialog.key;
-        const isGen = key[0] === 'g';
-        const gen = Number(key[1]) as GenerationNumber;
-        const linked = view && isGen ? linkedEditLetters(view.versions, gen) : [];
-        const name = view ? lyricVersionLabel(view.versions, key) : key;
-        const cleanup = view?.versions.duplicateIds.length || 0;
         return (
-          <NoteVersionDialogShell label="가사 삭제 확인" title={isGen ? `추가 생성 ${gen} 삭제` : `수정본 ${name} 삭제`} busy={busy} onClose={closeNoteVersionDialog}
-            actions={<>
-              <button type="button" disabled={busy} className={noteDialogPrimary} onClick={() => { void confirmNoteVersionDelete(dialog); }}>
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}삭제
-              </button>
-              <button type="button" disabled={busy} className={noteDialogSecondary} onClick={closeNoteVersionDialog}>취소</button>
-            </>}>
-            {isGen ? (
-              <>
-                <p>추가 생성 <b className="text-[#FFC1BC]">{gen}</b>번 가사를 삭제합니다.</p>
-                <p className="mt-2">{linked.length ? `연결된 수정본 ${linked.map((x) => `${gen}-${x}`).join('·')}(${linked.length}개)도 함께 삭제됩니다.` : '연결된 수정본은 없습니다.'}</p>
-                <p className="mt-2 text-xs text-white/55">최초 원본은 삭제되지 않으며, 다른 번호는 그대로 유지됩니다. 삭제한 가사는 복구할 수 없습니다.</p>
-                {cleanup > 0 && view && <NoteCleanupTargets versions={view.versions} ids={view.versions.duplicateIds} heading="함께 정리되는 중복 기록(같은 위치에서 확실히 대체된 이전 버전)" />}
-              </>
-            ) : (
-              <>
-                <p>수정본 <b className="text-[#FFC1BC]">{name}</b>을 삭제합니다.</p>
-                <p className="mt-2 text-xs text-white/55">원본과 추가 생성 가사는 바뀌지 않습니다. 삭제한 수정본은 복구할 수 없습니다.</p>
-                {cleanup > 0 && view && <NoteCleanupTargets versions={view.versions} ids={view.versions.duplicateIds} heading="함께 정리되는 중복 기록(같은 위치에서 확실히 대체된 이전 버전)" />}
-              </>
-            )}
-          </NoteVersionDialogShell>
+          <LyricVersionConfirmDialog dialog={dialog} busy={busy}
+            versions={selectedSong ? readNoteLyricView(selectedSong, dialog.slot).versions : null}
+            onChange={(next) => setNoteVersionDialog(next)} onClose={closeNoteVersionDialog}
+            onConfirmSave={(d) => { void confirmNoteVersionSave(d); }}
+            onConfirmDelete={(d) => { void confirmNoteVersionDelete(d); }}
+            onConfirmCleanup={(d) => { void confirmNoteCleanup(d); }} />
         );
       })()}
 
@@ -12638,12 +12539,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {readNoteLyricView(selectedSong, 'korean').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues[noteCueSlot('korean')]} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,[noteCueSlot('korean')]:enabled}))}/>}
-                        {!isSelectedSongReadOnly && Boolean(readNoteLyricView(selectedSong, 'korean').entry.text.trim()) && (
-                          <button type="button" disabled={!notePrivateLyricVerified||isEditing||!!noteLyricBusy||isFavoriteDetailOpening} onClick={()=>openNoteLyricRegenerate('korean')} aria-label={noteLyricHeading('korean')+' 가사 다시 생성'} title={notePrivateLyricVerified?'가사 다시 생성':noteLyricGenerationHoldMessage}
-                            className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.045] text-white/82 disabled:opacity-40">
-                            <RefreshCw className="h-4 w-4" />
-                          </button>
-                        )}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                           <>
                             {isKoreanLyricsEditChanged && (
@@ -12747,12 +12642,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       </div>
                       <div className="soridraw-lyric-card-actions flex items-center gap-2">
                         {readNoteLyricView(selectedSong, 'english').entry.text&&<LyricCueSwitch enabled={noteLyricCardCues[noteCueSlot('english')]} disabled={isEditing} onChange={enabled=>setNoteLyricCardCues(prev=>({...prev,[noteCueSlot('english')]:enabled}))}/>}
-                        {!isSelectedSongReadOnly && Boolean(readNoteLyricView(selectedSong, 'english').entry.text.trim()) && (
-                          <button type="button" disabled={!notePrivateLyricVerified||isEditing||!!noteLyricBusy||isFavoriteDetailOpening} onClick={()=>openNoteLyricRegenerate('english')} aria-label={noteLyricHeading('english')+' 가사 다시 생성'} title={notePrivateLyricVerified?'가사 다시 생성':noteLyricGenerationHoldMessage}
-                            className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.045] text-white/82 disabled:opacity-40">
-                            <RefreshCw className="h-4 w-4" />
-                          </button>
-                        )}
                         {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                           <>
                             {isForeignLyricsEditChanged && (

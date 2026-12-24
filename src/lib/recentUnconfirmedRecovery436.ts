@@ -561,12 +561,42 @@ export const buildStudioHeartHistoryUnionWrite = (
 };
 // Studio 하트 저장에서 Firestore 로 보낼 payload 결정(App.tsx 가 그대로 호출). 문서 ref 가 정해진 경로(연결/결정적 id: setDoc merge)만 history 를 arrayUnion 으로 바꾸고,
 // addDoc(새 문서) 경로는 평범한 값 그대로다. 읽을 수 없는 history 는 필드에서 제외한다. 입력 payload 는 바꾸지 않는다(로컬 상태·sync item 은 평범한 값 유지).
+// knownNewDocument: 이 곡의 결정적 id 문서가 전체 카탈로그에 없고(연결·이전 해제 이력도 없음) 첫 저장임이 로컬에서 확인된 경우. 지킬 기존 Music Note 슬롯이 없으므로
+// Studio 가 직접 만든 추가생성/수정본(lv1*)도 평범한 payload 그대로 써야 문서가 가사 없이 만들어지지 않는다. 기존·연결 문서 경로의 보호는 그대로다.
+// #1603: 하트 첫 저장이 '새 문서임을 로컬 정보만으로 확신할 수 있는가'. 하나라도 불확실하면 false → 기존·연결 문서와 같은 보호 경로(arrayUnion, 슬롯 선택 lane 의 lyrics 생략)를 쓴다.
+// 로컬 카탈로그가 원격보다 뒤처진 경우(remote 버전 > local 버전)와 초기 라이브 동기화 전에는 다른 기기가 만든 슬롯을 못 봤을 수 있으므로 새 문서로 보지 않는다. 읽기 0(이미 가진 값만 사용).
+export const isKnownNewStudioHeartDocument = (input: {
+  hasDocRef: boolean;
+  linkedAuthorityId?: string | null;
+  deterministicDoc: boolean;
+  explicitlyUnsavedAt?: unknown;
+  detachedAt?: unknown;
+  fullCatalogReady: boolean;
+  initialLiveReady: boolean;
+  localVersion: number;
+  remoteVersion: number;
+  existsInLocalCatalog: boolean;
+}): boolean => Boolean(
+  input.hasDocRef
+  && !String(input.linkedAuthorityId || '').trim()
+  && input.deterministicDoc
+  && !input.explicitlyUnsavedAt
+  && !input.detachedAt
+  && input.fullCatalogReady
+  && input.initialLiveReady
+  && Number.isFinite(input.localVersion) && Number.isFinite(input.remoteVersion)
+  && input.localVersion > 0
+  && input.remoteVersion <= input.localVersion
+  && !input.existsInLocalCatalog,
+);
+
 export const buildStudioHeartWritePayload = (
   payload: Record<string, any>,
   writesExistingRef: boolean,
   arrayUnion: (...items: any[]) => unknown,
+  options?: { knownNewDocument?: boolean },
 ): Record<string, any> => {
-  if (!writesExistingRef || !payload.lyricGenerationHistoryV1) return payload;
+  if (!writesExistingRef || !payload.lyricGenerationHistoryV1 || options?.knownNewDocument === true) return payload;
   const { lyricGenerationHistoryV1, ...rest } = payload;
   const union = buildStudioHeartHistoryUnionWrite(lyricGenerationHistoryV1, arrayUnion);
   // selectedId 를 쓰지 않는 lane(Studio 사본이 Music Note 슬롯 entry 를 선택 중)과 짝인 lyrics 칸·언어만 Studio 값으로 덮지 않는다

@@ -571,7 +571,7 @@ test('Studio 하트 저장: 문서 존재 여부를 읽지 않고도 첫 저장�
   assert.equal(JSON.stringify(mergeInto(existing, broken).lyricGenerationHistoryV1), JSON.stringify(existing.lyricGenerationHistoryV1));
   // (5) App.tsx 연결: setDoc(merge)만 변환 payload, addDoc/syncItem/로컬은 평범한 payload.
   const app = source('src/App.tsx');
-  assert.ok(app.includes('buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion)'));
+  assert.ok(app.includes('buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion, { knownNewDocument: knownNewHeartDocument })'));
   assert.ok(app.includes('setDoc(favoriteDocRef, favoriteWritePayload, { merge: true })'));
   assert.ok(app.includes('addDoc(collection(db, \'favorites\'), favoritePayload)'));
 });

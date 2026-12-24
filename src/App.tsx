@@ -9,7 +9,10 @@ import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendi
 import { resolveStoredAuthoredLyricDraft } from './lib/musicNoteNextSongRecipe';
 import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCues } from './lib/lyricCueProjection';
 import { renderLyricCueHighlight } from './lib/lyricCueHighlight';
-import { isLyricLanguageChoiceBlocked, lyricHistoryLaneForCurrent } from './lib/recentUnconfirmedRecovery436';
+import { isLyricLanguageChoiceBlocked, lyricHistoryLaneForCurrent, type MusicNoteLyricSlot } from './lib/recentUnconfirmedRecovery436';
+import { MusicNoteLyricVersionDock } from './components/MusicNoteLyricVersionDock';
+import { LyricRegenerateDialog, LyricVersionConfirmDialog, type LyricRegenDialogBase, type LyricVersionDialogBase } from './components/MusicNoteLyricVersionDialog';
+import { resolveSongLyricVersionView, lyricSlotForLanguage, applyLyricVersionPatchToSong, buildLyricVersionPatch, entryForNodeKey, firstFreeGeneration, lyricVersionWouldExceedCapacity, type EditLetter, type GenerationNumber, type ParentNumber, type VersionNodeKey } from './lib/musicNoteLyricVersions1603';
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
 import {
   acknowledgeRecentSongsSignalVersion,
@@ -34,7 +37,7 @@ import {
   resumeMusicNoteFavoriteCountDelta,
 } from './services/musicNoteFavoriteCountBatch';
 import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck, canAcknowledgeRecentSongsInlineSignal, needsRecentSongsRetainedDraftGapRead460, shouldDeferRecentSongsServerReadForPendingText, hasRecentSongsCacheRecoveryFence, markRecentSongsCacheRecoveryFence, stageRecentLyricOrCommitExact } from './lib/recentSongsSyncGate';
-import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, buildStudioHeartWritePayload, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
+import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, buildStudioHeartWritePayload, isKnownNewStudioHeartDocument, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
 import { protectRecentCanonicalSnapshotFromPreview453, pickRecentSongLiveTextPreview457, pickRecentSongLiveAppliedKeywords457 } from './lib/recentSongCanonicalPreviewGuard453';
 import './data/v2PreviewShadowMirror';
 import { createSoridrawSongId, isSoridrawSongId } from './data/v2LiveMutation';
@@ -105,6 +108,8 @@ const buildBatchedRecentFavoriteDocumentId = (uid: string, stableIdentity: strin
   return `rs_${safeIdentity}_${(hash >>> 0).toString(36)}`;
 };
 
+// #1603 Studio 가사 버전 확인창 상태(저장·삭제·정리). 확인 전에는 쓰기/API 호출이 없다.
+type StudioLyricDialog = ({ uid: string; songKey: string; lang: LanguageCode; slot: MusicNoteLyricSlot; fingerprint: string } & LyricVersionDialogBase);
 const buildRecentMirrorTargets = (songs: readonly any[], operation: 'upsert' | 'recent-hide', sourceUpdatedAtMs = Date.now()): V1MutationMirrorTarget[] => {
   const seen = new Set<string>(); const targets: V1MutationMirrorTarget[] = [];
   for (const song of songs || []) {
@@ -5724,7 +5729,7 @@ function App() {
     songKey: string;
     draft: RecentSongEditDraft;
   } | null>(null);
-  const recentLyricEditorRef = useRef<{source:SongResult; lang:LanguageCode; visible:ReturnType<typeof resolveRecentLyricLocalView>['entry']; key:string} | null>(null);
+  const recentLyricEditorRef = useRef<{source:SongResult; lang:LanguageCode; visible:ReturnType<typeof resolveRecentLyricLocalView>['entry']; key:string; slot?:MusicNoteLyricSlot; parent?:ParentNumber; initialText?:string} | null>(null);
   const [recentSongEditFocus, setRecentSongEditFocus] = useState<RecentSongEditFocus>('title');
   const [isSavingRecentSongEdit, setIsSavingRecentSongEdit] = useState(false);
   const [isTogglingCurrentStudioFavorite, setIsTogglingCurrentStudioFavorite] = useState(false);
@@ -7902,6 +7907,15 @@ function App() {
   const recentSongLocalVersionHistoryRef = useRef<Record<string, RecentSongLocalVersionHistoryItem>>({});
   const [, setLyricReadingCursors] = useState<Record<string,string>>({});
   const lyricReadingCursorsRef = useRef<Record<string,string>>({});
+  // #1603 Studio 가사 플로팅 버전 도크(화면 상태만 — 확인 전 쓰기/API 0). 버전 보기 위치는 이 기기에서만 고른 노드 키다.
+  const [, setStudioLyricNodeCursors] = useState<Record<string,string>>({});
+  const studioLyricNodeCursorsRef = useRef<Record<string,string>>({});
+  const [studioLyricDialog, setStudioLyricDialog] = useState<StudioLyricDialog | null>(null);
+  const studioLyricSubmitRef = useRef(false);
+  const [studioEditLetter, setStudioEditLetter] = useState<EditLetter | null>(null);
+  const [studioDockAttention, setStudioDockAttention] = useState(0);
+  const [studioLyricNotify, setStudioLyricNotify] = useState<{ songKey: string; lang: LanguageCode; key: VersionNodeKey; token: number } | null>(null);
+  const studioLyricNotifyTokenRef = useRef(0);
 
   const pushStudioModalHistory = useCallback((modalName: string) => {
     if (typeof window === 'undefined') return;
@@ -12469,7 +12483,21 @@ const toggleCycleVariantSelection = (
       // #1603: 연결/결정적 id 문서는 이미 있을 수 있고(Music Note entry 보유), 읽기 없이는 알 수 없다. setDoc merge 가 history 배열을 통째로 교체하지 않도록
       // 이 쓰기에서만 history entries 를 서버 arrayUnion 으로 보낸다: 문서가 없으면 Studio entry 로 생성(첫 저장 기록 유지), 있으면 기존 entry 보존 + 없는 것만 합침.
       // 로컬 상태·sync item 은 기존대로 평범한 값(favoritePayload)을 쓰고, Firestore 쓰기 payload 만 다르다. 추가 읽기 없음.
-      const favoriteWritePayload = buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion);
+      // 로컬 전체 카탈로그에 이 결정적 id 문서가 없고 연결·해제 이력도 없는 첫 저장이면 보호할 기존 슬롯이 없다(읽기 0, 로컬 스토어 조회만).
+      // 판정 시점의 로컬/원격 버전을 다시 읽는다(앞선 await 동안 라이브 동기화가 진행됐을 수 있다). 불확실하면 기존 문서와 같은 보호 경로를 쓴다.
+      const knownNewHeartDocument = isKnownNewStudioHeartDocument({
+        hasDocRef: Boolean(favoriteDocRef),
+        linkedAuthorityId: linkedFavoriteAuthorityId,
+        deterministicDoc: useDeterministicRecentFavoriteDoc,
+        explicitlyUnsavedAt: (song as any)?.recentFavoriteExplicitlyUnsavedAt,
+        detachedAt: (song as any)?.recentFavoriteDetachedAt,
+        fullCatalogReady: musicNoteFullCatalogReadyUids.has(user.uid),
+        initialLiveReady: isMusicNoteInitialLiveReady(user.uid),
+        localVersion: readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, user.uid),
+        remoteVersion: readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, user.uid),
+        existsInLocalCatalog: Boolean(favoriteDocRef && favoritesStore.getFavorites().some((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef.id)),
+      });
+      const favoriteWritePayload = buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion, { knownNewDocument: knownNewHeartDocument });
       if (favoriteDocRef) {
         await runV1MutationBoundary(
           { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: { ...favoritePayload, ...preservedMedia, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id } },
@@ -17160,6 +17188,262 @@ ${normalizePromptForDisplay(result.prompt)}
     } finally { lyricGenerationInFlight.current=false; }
   };
 
+  // ═════ #1603 Studio 가사 플로팅 버전(추가생성 1~3 · 수정 A~C · 삭제 · 이전 기록 정리) ═════
+  // 저장 전 로컬 곡/하트로 저장된 곡 모두 기존 최근곡 행 경로(150초 outbox, 로컬 용량 실패 시에만 exact 1회)를 그대로 쓴다.
+  // hover·선택·확인창·애니메이션은 화면 상태(R0/W0)이고, 자동 서버 저장·새 리스너·폴링·전체 조회는 없다.
+  // 하트 저장의 구버전 arrayUnion 보호(슬롯 entry 제외, 슬롯을 고른 lane 의 lyrics/selectedId 생략)는 건드리지 않는다.
+  const readStudioVersionView = (song: SongResult, lang: LanguageCode) => {
+    const slot = lyricSlotForLanguage(song, lang);
+    if (!slot) return null;
+    const first = resolveSongLyricVersionView(song, slot);
+    const key = recentLyricCursorKey(String(user?.uid || ''), buildRecentSongSyncKey(song), first.lane);
+    const cursor = studioLyricNodeCursorsRef.current[key] as VersionNodeKey | undefined;
+    const view = cursor ? resolveSongLyricVersionView(song, slot, cursor) : first;
+    return { slot, key, ...view };
+  };
+  const setStudioNodeCursor = (key: string, cursor: string | null) => {
+    const next = { ...studioLyricNodeCursorsRef.current };
+    if (cursor === null) delete next[key]; else next[key] = cursor;
+    const bounded = Object.fromEntries(Object.entries(next).slice(-30));
+    studioLyricNodeCursorsRef.current = bounded; setStudioLyricNodeCursors(bounded);
+  };
+  const selectStudioLyricNode = (lang: LanguageCode, node: VersionNodeKey) => {
+    const song = resultRef.current;
+    if (!song || recentSongInlineEditMode || isRecentSongEditOpen) return;
+    const view = readStudioVersionView(song, lang);
+    if (!view || !entryForNodeKey(view.versions, node)) return;
+    setStudioNodeCursor(view.key, view.versions.currentKey === node ? null : node);
+  };
+  const studioLyricLabel = (lang: LanguageCode) => `${lyricLanguageLabels[lang]?.ko || lang} 가사`;
+  // 원본 행을 키로 찾는다(상세에서 다른 곡으로 옮겨도 생성 결과는 시작한 곡에 저장된다). 현재 행이면 기존 검사와 동일하다.
+  const latestLyricEditRow = (source: SongResult, sourceUid: string): { row: SongResult; index: number } => {
+    const rows = historyRef.current, sourceKey = buildRecentSongSyncKey(source);
+    let index = historyIndexRef.current;
+    if (!(rows[index] && buildRecentSongSyncKey(rows[index]) === sourceKey)) index = rows.findIndex(row => buildRecentSongSyncKey(row) === sourceKey);
+    const current = rows[index];
+    if (!current || String(auth.currentUser?.uid || '') !== sourceUid
+      || JSON.stringify(current.lyrics) !== JSON.stringify(source.lyrics)
+      || JSON.stringify(current.appliedKeywords?.lyricLanguages) !== JSON.stringify(source.appliedKeywords?.lyricLanguages)
+      || JSON.stringify(current.lyricGenerationHistoryV1) !== JSON.stringify(source.lyricGenerationHistoryV1)
+      || current.koreanTitle !== source.koreanTitle || current.englishTitle !== source.englishTitle)
+      throw new Error('recent-lyric-song-changed');
+    return { row: current, index };
+  };
+  // 버전 연산 결과를 기존 가사 저장 경로로 반영한다. 생성 응답은 이미 비용을 썼으므로, 사용자가 다른 곡을 보고 있어도 시작한 곡 행에 저장한다.
+  const commitStudioLyricVersionSong = async (source: SongResult, uid: string, build: (latest: SongResult) => SongResult) => {
+    const { row: latest, index } = latestLyricEditRow(source, uid);
+    const nextSong = build(latest);
+    const nextRows = historyRef.current.map((song, i) => i === index ? nextSong : song);
+    assertRecentLyricHistoryBudget(nextSong.lyricGenerationHistoryV1 as LyricHistoryV1, nextRows);
+    const serverSave = persistLyricHistoryLocallyOrExactly(latest, nextSong, uid, 'add-lyrics-language');
+    if (serverSave) { await serverSave; return nextSong; }
+    // 이 사이에 곡 목록이 바뀌었을 수 있으니 같은 키의 행을 다시 찾아 그 행만 바꾼다.
+    const at = historyRef.current.findIndex(song => buildRecentSongSyncKey(song) === buildRecentSongSyncKey(source));
+    if (at < 0) throw new Error('recent-lyric-song-changed');
+    const rows = historyRef.current.map((song, i) => i === at ? nextSong : song);
+    historyRef.current = rows; setHistory(rows);
+    if (historyIndexRef.current === at) { resultRef.current = nextSong; setResult(nextSong); }
+    preserveHistoryIndexOnNextSnapshotRef.current = historyIndexRef.current;
+    recentSongsReadyToCacheRef.current = true;
+    queueRecentSongTextWrite(uid, rows, 'add-lyrics-language', buildRecentMirrorTargets([nextSong], 'upsert'));
+    return nextSong;
+  };
+  const studioStampAt = (song: SongResult) => Math.max(Date.now(), Number((song.appliedKeywords as any)?.editedInStudioAt || 0) + 1);
+
+  const [studioLyricRegenDialog, setStudioLyricRegenDialog] = useState<(LyricRegenDialogBase & { uid: string; songKey: string; lang: LanguageCode; slot: MusicNoteLyricSlot; fingerprint: string }) | null>(null);
+  const studioDialogValid = (dialog: { uid: string; songKey: string; fingerprint: string }) => {
+    const song = resultRef.current;
+    return Boolean(song && auth.currentUser?.uid === dialog.uid && String(user?.uid || '') === dialog.uid
+      && buildRecentSongSyncKey(song) === dialog.songKey && musicNoteLyricFingerprint(song) === dialog.fingerprint);
+  };
+  const studioWouldExceedCapacity = (song: SongResult, extraText: string, removedBytes = 0) =>
+    lyricVersionWouldExceedCapacity(song, extraText, removedBytes, 40000);
+  // 추가생성이 늘리는 본문: 생성본 1개 + (이 lane 에 lv1o 원본 entry 가 아직 없으면) inlineOrigin 으로 한 번 더 보존되는 원본 사본. 사전검사가 사본을 놓치면 유료 생성 뒤에 용량으로 폐기될 수 있다.
+  const studioGenerationProbeText = (song: SongResult, view: NonNullable<ReturnType<typeof readStudioVersionView>>) => {
+    const baseText = (view.versions.base ?? view.current).text;
+    let hasOriginCopy = false;
+    try { hasOriginCopy = Boolean(readRecentLyricHistory(song.lyricGenerationHistoryV1)[view.lane]?.entries?.some(x => /^lv1o./.test(String(x.id)))); } catch { hasOriginCopy = false; }
+    return hasOriginCopy ? baseText : baseText + baseText;
+  };
+  const openStudioCleanup = (lang: LanguageCode, reason?: string) => {
+    const song = resultRef.current, uid = String(user?.uid || '');
+    if (!song || !uid || lyricGenerationInFlight.current) return;
+    const view = readStudioVersionView(song, lang);
+    if (!view) return;
+    if (!view.versions.hidden.length) { showToast(reason ? reason + ' 정리할 이전 기록이 없습니다. 추가 생성이나 수정본을 삭제해주세요.' : '정리할 이전 기록이 없습니다.'); return; }
+    setStudioLyricDialog({ uid, songKey: buildRecentSongSyncKey(song), lang, slot: view.slot, fingerprint: musicNoteLyricFingerprint(song), kind: 'cleanup', stage: 'pick', picked: view.versions.hidden.filter(h => h.kind === 'duplicate').map(h => h.entry.id), reason });
+  };
+  const openStudioLyricRegenerate = (lang: LanguageCode) => {
+    const song = resultRef.current, uid = String(user?.uid || '');
+    if (!song) return;
+    if (!uid) { showToast('로그인이 필요합니다.'); handleLogin(); return; }
+    if (lyricGenerationInFlight.current || recentSongRegeneratingTarget || isAddingLyricsLanguage || recentSongInlineEditMode || isRecentSongEditOpen) return;
+    if ((song as any).__recentSongHistoryIncomplete === true) { showToast(lyricGenerationFailureMessage(new Error('history-syncing'), '다른 기기의 가사 이력을 동기화하는 중입니다.')); return; }
+    const view = readStudioVersionView(song, lang);
+    if (!view || !view.current.text.trim()) return;
+    const free = firstFreeGeneration(view.versions);
+    // AI 호출 전에 저장 공간을 확인한다(기존 가사는 그대로, 임의 삭제 없음).
+    if (free && studioWouldExceedCapacity(song, studioGenerationProbeText(song, view))) {
+      if (view.versions.hidden.length) openStudioCleanup(lang, '가사 이력 저장 공간이 부족해 추가생성할 수 없습니다.');
+      else showToast(lyricGenerationFailureMessage(new Error('history-capacity'), '가사 이력 저장 공간이 부족합니다.'));
+      return;
+    }
+    setStudioLyricRegenDialog({ uid, songKey: buildRecentSongSyncKey(song), lang, slot: view.slot, fingerprint: musicNoteLyricFingerprint(song), label: studioLyricLabel(lang), free, choice: null, provisional: view.versions.originStatus === 'unconfirmed' });
+  };
+  const closeStudioLyricRegenerate = () => setStudioLyricRegenDialog(null);
+  // 생성은 확인 즉시 모달을 닫고 백그라운드로 계속한다. lyricGenerationInFlight(busy 가드)는 동기 구간에서 잡히고 finally 에서만 풀리므로
+  // 모달 종료가 요청 취소·중복 허용으로 이어지지 않는다. 대상 곡·언어·번호·slot 은 확인 시점 값으로 고정된다.
+  const confirmStudioLyricRegenerate = () => {
+    const dialog = studioLyricRegenDialog;
+    if (!dialog || studioLyricSubmitRef.current) return;
+    const n = dialog.free ?? dialog.choice;
+    if (!n) return;
+    const source = resultRef.current;
+    if (!source || !studioDialogValid(dialog) || lyricGenerationInFlight.current) {
+      setStudioLyricRegenDialog(null);
+      showToast('가사가 바뀌어 추가생성을 취소했습니다. 다시 시도해주세요.');
+      return;
+    }
+    setStudioLyricRegenDialog(null);
+    void runStudioLyricGeneration(source, dialog.uid, dialog.lang, dialog.slot, n, dialog.free === null);
+  };
+  const runStudioLyricGeneration = async (source: SongResult, uid: string, lang: LanguageCode, slot: MusicNoteLyricSlot, n: GenerationNumber, replace: boolean) => {
+    if (lyricGenerationInFlight.current) return;
+    lyricGenerationInFlight.current = true;
+    const songKey = buildRecentSongSyncKey(source);
+    const label = studioLyricLabel(lang);
+    setLyricGenerationSongKey(songKey);
+    setRecentSongRegeneratingTarget(`lyrics-${lang}`);
+    let startCursorKey = '', startCursor: string | undefined;
+    try {
+      if (!isLyricClicheGuardReady) throw new Error('lyric-cliche-guard-not-ready');
+      const view = readStudioVersionView(source, lang);
+      if (!view) throw new Error('recent-lyric-song-changed');
+      startCursorKey = view.key; startCursor = studioLyricNodeCursorsRef.current[view.key];
+      if (studioWouldExceedCapacity(source, studioGenerationProbeText(source, view))) throw new Error('recent-lyric-history-capacity');
+      await prepareLyricEdit(source);
+      latestLyricEditRow(source, uid);
+      const personalGeminiApiKey = await resolveGoogleGeminiApiKey(user);
+      if (!personalGeminiApiKey) { showToast('마이페이지에서 Google Gemini API Key를 먼저 등록해주세요.'); return; }
+      const otherSlot: MusicNoteLyricSlot = slot === 'korean' ? 'english' : 'korean';
+      const otherView = resolveSongLyricVersionView(source, otherSlot);
+      const baseText = (view.versions.base ?? view.current).text;
+      const regenerated = await runWithTimeout(
+        onAuditSession => regenerateLyricsOnly({
+          title: formatTitleWithoutGenre(source), prompt: source.prompt || '', targetLanguage: lang,
+          targetLanguageName: lyricLanguageLabels[lang]?.en || lang, currentLyrics: baseText,
+          siblingLyrics: (otherView.versions.base ?? otherView.current).text || '', appliedKeywords: (source.appliedKeywords || {}) as any,
+          lyricClicheGuard: { global: globalLyricClicheGuard, user: userLyricClicheGuard }, geminiApiKey: personalGeminiApiKey,
+        }, onAuditSession),
+        55000, 'recent-song-lyrics-regenerate-timeout');
+      const text = String(regenerated.lyrics || '').trim();
+      if (!text) throw new Error('empty-regenerated-lyrics');
+      await commitStudioLyricVersionSong(source, uid, latest => {
+        const patch = buildLyricVersionPatch(latest, slot, { type: 'generate', n, text, title: view.current.title, replace }, { inlineOrigin: true });
+        return applyLyricVersionPatchToSong(latest, patch, studioStampAt(latest));
+      });
+      if (startCursorKey && studioLyricNodeCursorsRef.current[startCursorKey] === startCursor) setStudioNodeCursor(startCursorKey, null);
+      if (auth.currentUser?.uid === uid) setStudioLyricNotify({ songKey, lang, key: ('g' + n) as VersionNodeKey, token: ++studioLyricNotifyTokenRef.current });
+      showToast(`${label} 추가생성 ${n}번을 저장했습니다.`);
+    } catch (error) {
+      console.error('Studio lyric additional generation failed:', error);
+      const message = error instanceof Error && error.message.includes('timeout')
+        ? `${label} 추가생성 시간이 너무 오래 걸립니다. 잠시 후 다시 시도해주세요.` : `${label} 추가생성에 실패했습니다. 기존 가사는 그대로입니다.`;
+      showToast(lyricGenerationFailureMessage(error, message));
+    } finally {
+      lyricGenerationInFlight.current = false;
+      setRecentSongRegeneratingTarget(null);
+      setLyricGenerationSongKey(null);
+    }
+  };
+  const requestStudioLyricSave = () => {
+    const editor = recentLyricEditorRef.current, uid = String(user?.uid || '');
+    if (!editor || !editor.slot || editor.parent === undefined || !uid || lyricGenerationInFlight.current || studioLyricSubmitRef.current) return false;
+    const text = (editor.lang === 'ko' ? recentSongEditDraft?.koreanLyrics : recentSongEditDraft?.secondaryLyrics) || '';
+    if (!text.trim()) { showToast('가사를 입력해주세요.'); return true; }
+    if (!studioEditLetter) { showToast('저장할 위치(A·B·C)를 먼저 선택해주세요.'); setStudioDockAttention(v => v + 1); return true; }
+    const view = readStudioVersionView(editor.source, editor.lang);
+    if (!view) return true;
+    setStudioLyricDialog({ kind: 'save', uid, songKey: buildRecentSongSyncKey(editor.source), lang: editor.lang, slot: editor.slot, fingerprint: musicNoteLyricFingerprint(editor.source), parent: editor.parent, letter: studioEditLetter, replace: Boolean(view.versions.edits[editor.parent]?.[studioEditLetter]) });
+    return true;
+  };
+  const closeStudioLyricDialog = () => { if (!studioLyricSubmitRef.current) setStudioLyricDialog(null); };
+  const confirmStudioLyricSave = async (dialog: Extract<StudioLyricDialog, { kind: 'save' }>) => {
+    if (studioLyricSubmitRef.current || lyricGenerationInFlight.current) return;
+    const editor = recentLyricEditorRef.current;
+    if (!editor || !studioDialogValid(dialog) || buildRecentSongSyncKey(editor.source) !== dialog.songKey) {
+      setStudioLyricDialog(null); showToast('가사가 바뀌어 저장을 취소했습니다. 편집 내용은 그대로 남아 있습니다. 다시 시도해주세요.'); return;
+    }
+    const text = ((editor.lang === 'ko' ? recentSongEditDraft?.koreanLyrics : recentSongEditDraft?.secondaryLyrics) || '').trim();
+    if (!text) { setStudioLyricDialog(null); return; }
+    studioLyricSubmitRef.current = true; lyricGenerationInFlight.current = true; setIsSavingRecentSongEdit(true);
+    try {
+      await prepareLyricEdit(editor.source);
+      await commitStudioLyricVersionSong(editor.source, dialog.uid, latest => {
+        const patch = buildLyricVersionPatch(latest, dialog.slot, { type: 'edit', parent: dialog.parent, letter: dialog.letter, text, replace: dialog.replace }, { inlineOrigin: true });
+        return applyLyricVersionPatchToSong(latest, patch, studioStampAt(latest));
+      });
+      setStudioNodeCursor(editor.key, null);
+      recentLyricEditorRef.current = null; recentSongEditOpenedRef.current = null;
+      setIsRecentSongEditOpen(false); setRecentSongInlineEditMode(null); setRecentSongEditDraft(null); setStudioEditLetter(null);
+      setStudioLyricDialog(null);
+      showToast(`수정본 ${dialog.parent === 0 ? '원본' : dialog.parent}-${dialog.letter}을 저장했습니다.`);
+    } catch (error) {
+      console.error('Studio lyric edit failed:', error);
+      setStudioLyricDialog(null);
+      showToast(lyricGenerationFailureMessage(error, '가사 수정 저장에 실패했습니다. 편집 내용은 그대로 남아 있습니다.'));
+    } finally { studioLyricSubmitRef.current = false; lyricGenerationInFlight.current = false; setIsSavingRecentSongEdit(false); }
+  };
+  const requestStudioVersionDelete = (lang: LanguageCode, node: VersionNodeKey) => {
+    const song = resultRef.current, uid = String(user?.uid || '');
+    if (!song || !uid || node === 'o' || lyricGenerationInFlight.current || recentSongInlineEditMode || isRecentSongEditOpen) return;
+    const view = readStudioVersionView(song, lang);
+    if (!view || !entryForNodeKey(view.versions, node)) return;
+    setStudioLyricDialog({ kind: 'delete', uid, songKey: buildRecentSongSyncKey(song), lang, slot: view.slot, fingerprint: musicNoteLyricFingerprint(song), key: node });
+  };
+  const confirmStudioVersionDelete = async (dialog: Extract<StudioLyricDialog, { kind: 'delete' }>) => {
+    if (studioLyricSubmitRef.current || lyricGenerationInFlight.current) return;
+    const source = resultRef.current;
+    if (!source || !studioDialogValid(dialog)) { setStudioLyricDialog(null); showToast('가사가 바뀌어 삭제를 취소했습니다. 다시 시도해주세요.'); return; }
+    studioLyricSubmitRef.current = true; lyricGenerationInFlight.current = true;
+    const view = readStudioVersionView(source, dialog.lang);
+    try {
+      await prepareLyricEdit(source);
+      await commitStudioLyricVersionSong(source, dialog.uid, latest => {
+        const patch = buildLyricVersionPatch(latest, dialog.slot, dialog.key[0] === 'g'
+          ? { type: 'deleteGeneration', n: Number(dialog.key[1]) as GenerationNumber }
+          : { type: 'deleteEdit', parent: Number(dialog.key[1]) as ParentNumber, letter: dialog.key[2] as EditLetter }, { inlineOrigin: true });
+        return applyLyricVersionPatchToSong(latest, patch, studioStampAt(latest));
+      });
+      if (view) setStudioNodeCursor(view.key, null);
+      setStudioLyricDialog(null);
+      showToast('삭제했습니다.');
+    } catch (error) {
+      console.error('Studio lyric version delete failed:', error);
+      setStudioLyricDialog(null);
+      showToast(lyricGenerationFailureMessage(error, '삭제에 실패했습니다. 기존 가사는 그대로입니다.'));
+    } finally { studioLyricSubmitRef.current = false; lyricGenerationInFlight.current = false; }
+  };
+  const confirmStudioLyricCleanup = async (dialog: Extract<StudioLyricDialog, { kind: 'cleanup' }>) => {
+    if (studioLyricSubmitRef.current || lyricGenerationInFlight.current) return;
+    const source = resultRef.current;
+    if (!source || !studioDialogValid(dialog)) { setStudioLyricDialog(null); showToast('가사가 바뀌어 정리를 취소했습니다. 다시 시도해주세요.'); return; }
+    studioLyricSubmitRef.current = true; lyricGenerationInFlight.current = true;
+    try {
+      await prepareLyricEdit(source);
+      await commitStudioLyricVersionSong(source, dialog.uid, latest => {
+        const patch = buildLyricVersionPatch(latest, dialog.slot, { type: 'cleanup', ids: dialog.picked }, { inlineOrigin: true });
+        return applyLyricVersionPatchToSong(latest, patch, studioStampAt(latest));
+      });
+      setStudioLyricDialog(null);
+      showToast('선택한 이전 기록을 정리했습니다.');
+    } catch (error) {
+      console.error('Studio lyric cleanup failed:', error);
+      setStudioLyricDialog(null);
+      showToast(lyricGenerationFailureMessage(error, '정리에 실패했습니다. 기존 가사는 그대로입니다.'));
+    } finally { studioLyricSubmitRef.current = false; lyricGenerationInFlight.current = false; }
+  };
+
   const buildSongRegenerationPayload = (song: SongResult, geminiApiKey: string) => {
     const applied = (song.appliedKeywords || {}) as any;
     const lyricLanguages = Boolean(applied.isNoLyrics || applied.includeLyrics === false || applied.instrumentalBgmMode)
@@ -17433,17 +17717,17 @@ ${normalizePromptForDisplay(result.prompt)}
     source: SongResult, nextSong: SongResult, uid: string,
     operation: 'regenerate' | 'add-lyrics-language',
   ): false | Promise<number> => {
-    latestLyricEditTarget(source,uid);
-    const initialIndex = historyIndexRef.current;
+    const { index: initialIndex } = latestLyricEditRow(source,uid);
     const rows = historyRef.current.map((song,index) => index === initialIndex ? nextSong : song);
     const outcome = stageRecentLyricOrCommitExact(
-      () => saveRecentSongsCache(uid,{history:rows,historyIndex:initialIndex,latestGenerationBatchId:(rows[0]?.appliedKeywords as any)?.generationBatchId || null}),
+      // 로컬 캐시의 현재 곡 포인터는 사용자가 보던 곡(historyIndexRef)을 유지한다. 곡을 바꾼 뒤 완료돼도 생성 대상 행으로 옮기지 않는다.
+      () => saveRecentSongsCache(uid,{history:rows,historyIndex:historyIndexRef.current >= 0 ? historyIndexRef.current : initialIndex,latestGenerationBatchId:(rows[0]?.appliedKeywords as any)?.generationBatchId || null}),
       async () => {
         const stableId = getLiveSoridrawSongId(source);
         // Never take the legacy whole-aggregate fallback or recreate a deleted row.
         if (!stableId || getLiveSoridrawSongId(nextSong) !== stableId) throw new Error('recent-lyric-local-capacity');
         if (recentSongTextWritePendingRef.current) await flushRecentSongTextWrite();
-        latestLyricEditTarget(source,uid);
+        latestLyricEditRow(source,uid);
         if (recentSongTextWritePendingRef.current || hasRecentSongTextPendingMarker(uid) || recentSongsSaveInFlightRef.current > 0)
           throw new Error('recent-lyric-pending-other-song');
         // If even the tiny recovery fence cannot be made durable, do not claim
@@ -17859,7 +18143,12 @@ ${normalizePromptForDisplay(result.prompt)}
   const openRecentSongEditor = (focus: RecentSongEditFocus = 'title', lyricLang?:LanguageCode) => {
     if (!result || lyricGenerationInFlight.current || isSavingRecentSongEdit) return;
     const visible = focus === 'lyrics' && lyricLang ? readLocalLyricView(result,lyricLang) : null;
-    recentLyricEditorRef.current = visible && lyricLang ? {source:result,lang:lyricLang,visible:{...visible.entry},key:visible.key} : null;
+    // #1603: 편집은 지금 보고 있는 버전(원본/추가생성 번호/수정본)의 본문에서 시작하고, 저장은 그 부모의 A·B·C 슬롯으로만 간다.
+    const versionView = focus === 'lyrics' && lyricLang ? readStudioVersionView(result,lyricLang) : null;
+    recentLyricEditorRef.current = visible && lyricLang ? (versionView
+      ? {source:result,lang:lyricLang,visible:{...visible.entry,text:versionView.entry.text,title:versionView.entry.title},key:versionView.key,slot:versionView.slot,parent:(!versionView.viewKey || versionView.viewKey === 'o' ? 0 : Number(versionView.viewKey[1])) as ParentNumber,initialText:versionView.entry.text}
+      : {source:result,lang:lyricLang,visible:{...visible.entry},key:visible.key}) : null;
+    setStudioEditLetter(versionView?.viewKey && versionView.viewKey[0] === 'e' ? versionView.viewKey[2] as EditLetter : null);
 
     const visibleTitle = getRecentLinkedTitleView(result);
     const titleMap = getTitleLanguageMap(visibleTitle);
@@ -17879,8 +18168,8 @@ ${normalizePromptForDisplay(result.prompt)}
       // SORIDRAW_596: edit draft starts from the same text shown on screen.
       // This only syncs UI/edit/copy text and does not change generation output.
       prompt: normalizePromptForDisplay(result.prompt || ''),
-      koreanLyrics: normalizeLyricsForDisplay(lyricLang === 'ko' && visible ? visible.entry.text : (lyricsMap.ko || result.lyrics?.korean || '')),
-      secondaryLyrics: normalizeLyricsForDisplay(lyricLang && lyricLang !== 'ko' && visible ? visible.entry.text : (lyricsMap[secondaryLanguage] || result.lyrics?.english || '')),
+      koreanLyrics: normalizeLyricsForDisplay(lyricLang === 'ko' && visible ? (recentLyricEditorRef.current?.visible.text ?? visible.entry.text) : (lyricsMap.ko || result.lyrics?.korean || '')),
+      secondaryLyrics: normalizeLyricsForDisplay(lyricLang && lyricLang !== 'ko' && visible ? (recentLyricEditorRef.current?.visible.text ?? visible.entry.text) : (lyricsMap[secondaryLanguage] || result.lyrics?.english || '')),
     };
     recentSongEditOpenedRef.current = {
       uid: String(user?.uid || '').trim(),
@@ -17898,6 +18187,7 @@ ${normalizePromptForDisplay(result.prompt)}
     if (isSavingRecentSongEdit) return;
     recentSongEditOpenedRef.current = null;
     recentLyricEditorRef.current = null;
+    setStudioEditLetter(null);
     setIsRecentSongEditOpen(false);
     setRecentSongInlineEditMode(null);
     setRecentSongEditDraft(null);
@@ -17999,6 +18289,8 @@ ${normalizePromptForDisplay(result.prompt)}
       const editor = recentLyricEditorRef.current;
       const text = editor.lang === 'ko' ? recentSongEditDraft.koreanLyrics : recentSongEditDraft.secondaryLyrics;
       if (!text.trim()) { showToast('가사를 입력해주세요.'); return; }
+      // #1603: 버전 슬롯 편집이면 저장 위치(A·B·C)를 고르고 확인창에서 확정한다(확인 전 쓰기·API 호출 없음). 위치를 안 골랐으면 안내만 한다.
+      if (editor.slot) { requestStudioLyricSave(); return; }
       setIsSavingRecentSongEdit(true);
       try {
         await saveDisplayedLyricEdit(editor,text);
@@ -23148,11 +23440,11 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       ) : null;
 
                       const renderLyricsCard = (lang: LanguageCode) => {
-                        const localView = readLocalLyricView(result,lang);
-                        const historical = localView.historical;
+                        const versionView = readStudioVersionView(result,lang);
+                        const historical = Boolean(versionView?.historical);
                         const editingThisLyric = isRecentSongSectionEditing('lyrics') && recentLyricEditorRef.current?.lang === lang;
-                        const visibleLang = historical ? localView.entry.lang as LanguageCode : lang;
-                        const lyricsText = historical ? localView.entry.text : getLyricsByLanguage(result,lang);
+                        const visibleLang = lang;
+                        const lyricsText = historical && versionView ? versionView.entry.text : getLyricsByLanguage(result,lang);
                         if (!lyricsText) return null;
                         const label = lyricLanguageLabels[visibleLang]?.ko || visibleLang;
                         const copyType = `lyrics-${lang}`;
@@ -23188,20 +23480,6 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                               </h3>
                               <div className="soridraw-lyric-card-actions flex items-center gap-2">
                                 <LyricCueSwitch enabled={showCardCues} disabled={editingThisLyric} onChange={enabled=>setLyricCardCues(prev=>({...prev,[cueSlot]:enabled}))}/>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleRegenerateCurrentSongPart({ type: 'lyrics', lang });
-                                  }}
-                                  disabled={Boolean(recentSongInlineEditMode) || Boolean(recentSongRegeneratingTarget) || isAddingLyricsLanguage}
-                                  onMouseEnter={() => setHoveredItem({ id: `regenerate-${copyType}`, label: `${label} 가사 다시 생성`, description: `${label} 가사만 독립적으로 다시 생성합니다.` })}
-                                  onMouseLeave={() => setHoveredItem(null)}
-                                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/5 hover:bg-white/15 text-[var(--text-primary)] transition-all border border-white/10 active:scale-95 shadow-btn disabled:opacity-50 disabled:cursor-not-allowed"
-                                  title={`${label} 가사 다시 생성`}
-                                >
-                                  <RefreshCw className="w-5 h-5 opacity-80" />
-                                </button>
                                 {renderRecentSongInlineEditActions('lyrics', `edit-${copyType}`, `${label} 가사 수정`, '현재 표시된 가사를 수정합니다.', 'section',lang)}
                                 <button
                                   type="button"
@@ -23215,10 +23493,29 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                               </div>
                             </div>
                             <div className="soridraw-lyric-history-controls">
-                              <div className="soridraw-lyric-history-nav">{(result as any).__recentSongHistoryIncomplete === true ? <span className="text-xs text-[var(--text-secondary)]">이력 동기화 중</span> : renderRecentSongLocalVersionButtons(`lyrics-${lang}` as RecentSongLocalVersionTarget,'section')}</div>
+                              <div className="soridraw-lyric-history-nav">{(result as any).__recentSongHistoryIncomplete === true ? <span className="text-xs text-[var(--text-secondary)]">이력 동기화 중</span> : (versionView && versionView.versions.hidden.length > 0 && recentLyricBytes(result.lyricGenerationHistoryV1 ?? null) >= 24000 && !recentSongInlineEditMode && !lyricGenerationInFlight.current
+                                ? <button type="button" className="soridraw-lyric-cleanup-entry text-xs font-bold text-[#e3a13a]/80 underline underline-offset-2 hover:text-[#f4bc63]" onClick={() => openStudioCleanup(lang)}>이전 기록 정리 ({versionView.versions.hidden.length})</button> : null)}</div>
                               {displayLyricLanguages[1] === lang && <button type="button" className="soridraw-lyric-language-change flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-[#e3a13a] disabled:opacity-40" disabled={isAddingLyricsLanguage || Boolean(recentSongRegeneratingTarget) || Boolean(recentSongInlineEditMode)} onClick={() => setLyricsLanguageChange({lang,songKey:buildRecentSongSyncKey(result)})}><Languages className="h-4 w-4" />가사 언어 변경</button>}
                             </div>
-                            <div data-soridraw-selectable-text="true" className="soridraw-result-lyrics-scroll flex-1 p-5 sm:p-8 overflow-y-scroll custom-scrollbar flex flex-col items-center h-full">
+                            <div className="soridraw-studio-lyric-body relative flex min-h-0 flex-1 flex-col">
+                            {versionView && (result as any).__recentSongHistoryIncomplete !== true && (
+                              <MusicNoteLyricVersionDock
+                                versions={versionView.versions} viewKey={versionView.viewKey}
+                                // 추가생성은 백그라운드로 진행되므로 그동안에도 버전 보기(화면 커서)는 허용하고, 삭제·추가생성만 busy 로 막는다.
+                                disabled={(Boolean(recentSongInlineEditMode) && !editingThisLyric) || isRecentSongEditOpen}
+                                busy={Boolean(recentSongRegeneratingTarget) || isAddingLyricsLanguage || isSavingRecentSongEdit}
+                                readOnly={!user?.uid}
+                                edit={editingThisLyric ? { parent: (recentLyricEditorRef.current?.parent ?? 0) as ParentNumber, letter: studioEditLetter } : null}
+                                attentionSignal={editingThisLyric ? studioDockAttention : undefined}
+                                notify={studioLyricNotify && studioLyricNotify.songKey === buildRecentSongSyncKey(result) && studioLyricNotify.lang === lang ? { token: studioLyricNotify.token, key: studioLyricNotify.key } : null}
+                                onRegenerate={() => openStudioLyricRegenerate(lang)}
+                                regenDisabled={!user?.uid || Boolean(recentSongInlineEditMode) || isRecentSongEditOpen}
+                                regenRunning={cardBusy}
+                                onSelectNode={(node) => selectStudioLyricNode(lang, node)}
+                                onPickLetter={(letter) => setStudioEditLetter((prev) => (prev === letter ? null : letter))}
+                                onRequestDelete={(node) => requestStudioVersionDelete(lang, node)} />
+                            )}
+                            <div data-soridraw-selectable-text="true" className="soridraw-result-lyrics-scroll flex-1 p-5 pt-14 sm:p-8 sm:pt-14 overflow-y-scroll custom-scrollbar flex flex-col items-center h-full">
                               {editingThisLyric && recentSongEditDraft ? (
                                 <textarea
                                   value={getRecentSongLyricsDraftValue(lang)}
@@ -23235,6 +23532,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                                   <div className="flex-1" />
                                 </>
                               )}
+                            </div>
                             </div>
                           </div>
                         );
@@ -23782,6 +24080,22 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       </AnimatePresence>
 
       <AnimatePresence>
+        {studioLyricRegenDialog && (
+          <LyricRegenerateDialog dialog={studioLyricRegenDialog}
+            versions={result ? (readStudioVersionView(result, studioLyricRegenDialog.lang)?.versions ?? null) : null}
+            busy={false}
+            onChoose={(n) => setStudioLyricRegenDialog((prev) => (prev ? { ...prev, choice: n } : prev))}
+            onConfirm={confirmStudioLyricRegenerate} onClose={closeStudioLyricRegenerate} />
+        )}
+        {studioLyricDialog && (
+          <LyricVersionConfirmDialog dialog={studioLyricDialog}
+            versions={result ? (readStudioVersionView(result, studioLyricDialog.lang)?.versions ?? null) : null}
+            busy={studioLyricSubmitRef.current || isSavingRecentSongEdit}
+            onChange={(next) => setStudioLyricDialog(next)} onClose={closeStudioLyricDialog}
+            onConfirmSave={(d) => { void confirmStudioLyricSave(d); }}
+            onConfirmDelete={(d) => { void confirmStudioVersionDelete(d); }}
+            onConfirmCleanup={(d) => { void confirmStudioLyricCleanup(d); }} />
+        )}
         {showMusicApiModal && (
           <div style={{ display: showPreviewPopup ? 'none' : 'block' }}>
             <MusicApiGenerateModal

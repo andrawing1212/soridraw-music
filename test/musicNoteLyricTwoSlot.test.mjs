@@ -524,35 +524,56 @@ test('48KB 한도 접근: 안내만 하고 삭제하지 않으며, 한도 근처
   assert.equal(lib.readRecentLyricHistory(song.lyricGenerationHistoryV1).ko.entries.length, 3);
 });
 
-test('Studio 하트 저장: 기존 문서의 history 는 서버에서 방금 읽은 경우만 합집합, 알 수 없으면 쓰기를 생략한다(손실 0)', () => {
-  const favorite = { ko: { entries: [entry('orig', 1, 'ko', '원본'), entry('mine', 2, 'ko', 'Music Note 수정')], selectedId: 'mine' } };
-  const studio = { ko: { entries: [entry('s1', 5, 'ko', 'Studio 1'), entry('s2', 6, 'ko', 'Studio 2')], selectedId: 's2' } };
-  const decide = (target) => lib.resolveStudioHeartHistoryWrite(studio, target);
-  // 문서가 새로 만들어지는 경로: Studio history 그대로.
-  assert.deepEqual(JSON.parse(JSON.stringify(decide({ kind: 'new' }))), { write: true, history: studio });
-  // 이미 있는 문서인데 서버 원본을 모름(knownRow 없음·페이지 밖·낡은 로컬 행): 생략 → merge 가 기존 history 를 건드리지 않는다.
-  assert.equal(decide({ kind: 'existing' }).write, false, 'knownRow 없음/페이지 밖');
-  assert.equal(decide({ kind: 'existing', serverRow: null }).write, false);
-  assert.equal(decide({ kind: 'existing', serverRow: { __catalogSummary: true, id: 'x' } }).write, false, '요약 행(history 없음 표시)');
-  assert.equal(lib.resolveStudioHeartHistoryWrite(undefined, { kind: 'new' }).write, false, 'Studio history 가 없으면 아무것도 쓰지 않음');
-  // 서버에서 방금 읽은 문서: 합집합 — Music Note 전용 entry(원본·수정본)가 보존된다.
-  const fresh = decide({ kind: 'existing', serverRow: { lyricGenerationHistoryV1: favorite } });
-  assert.equal(fresh.write, true);
-  assert.ok(['orig', 'mine', 's1', 's2'].every((id) => fresh.history.ko.entries.some((x) => x.id === id)));
-  assert.equal(lib.resolveMusicNoteLyricOrigin(fresh.history.ko, 'ko', 'orig').entry.id, 'orig');
-  // 서버 문서에 history 가 아직 없으면 덮을 것이 없으므로 Studio history 를 쓴다.
-  assert.equal(decide({ kind: 'existing', serverRow: { title: 'x' } }).write, true);
-  // 합칠 수 없으면(같은 id 다른 내용·용량) 생략 — 기존 history 보존.
-  const clash = { ko: { entries: [entry('orig', 1, 'ko', '다른 내용')], selectedId: 'orig' } };
-  assert.equal(decide({ kind: 'existing', serverRow: { lyricGenerationHistoryV1: { ko: { entries: [entry('orig', 1, 'ko', '원본')], selectedId: 'orig' } } } }).write, true);
-  assert.equal(lib.resolveStudioHeartHistoryWrite(clash, { kind: 'existing', serverRow: { lyricGenerationHistoryV1: { ko: { entries: [entry('orig', 1, 'ko', '원본')], selectedId: 'orig' } } } }).write, false);
-  // App.tsx 가 이 결정을 그대로 쓰고 원본 id 필드는 쓰지 않는다.
+test('Studio 하트 저장: 문서 존재 여부를 읽지 않고도 첫 저장은 history 를 기록하고 기존 문서는 entry 를 잃지 않는다', () => {
+  // Firestore setDoc(merge) + arrayUnion 의미를 따르는 모사기: 맵은 깊게 병합, arrayUnion 은 기존 배열에 없는(깊은 동등 기준) 원소만 추가, 배열은 그 외 통째 교체.
+  // (같은 payload 를 실제 Firestore 에뮬레이터 + 운영 Rules 로 별도 실행해 이 의미를 확인했다 — PR 본문 참조)
+  const UNION = Symbol('union');
+  const union = (...items) => ({ [UNION]: items });
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const mergeInto = (target, payload) => {
+    const out = { ...(target || {}) };
+    for (const [key, value] of Object.entries(payload)) {
+      if (value && typeof value === 'object' && value[UNION]) {
+        const prior = Array.isArray(out[key]) ? out[key] : [];
+        out[key] = [...prior, ...value[UNION].filter((item) => !prior.some((x) => same(x, item)))];
+      } else if (value && typeof value === 'object' && !Array.isArray(value)) out[key] = mergeInto(out[key], value);
+      else out[key] = value;
+    }
+    return out;
+  };
+  const studioHistory = { ko: { entries: [entry('s1', 5, 'ko', 'Studio 1'), entry('s2', 6, 'ko', 'Studio 2')], selectedId: 's2' } };
+  const payload = { uid: 'u', title: 'T', lyrics: { korean: 'Studio 2' }, lyricGenerationHistoryV1: studioHistory };
+  const before = JSON.stringify(payload);
+  // (1) 결정적 id 첫 저장(문서가 아직 없음): Studio history 가 기록된다 — 직전 head 의 회귀 해소.
+  const write = lib.buildStudioHeartWritePayload(payload, true, union);
+  assert.equal(JSON.stringify(payload), before, '로컬 상태·sync item 용 입력 payload 는 바뀌지 않는다');
+  const created = mergeInto(undefined, write);
+  assert.equal(JSON.stringify(lib.readRecentLyricHistory(created.lyricGenerationHistoryV1).ko.entries.map((x) => x.id)), JSON.stringify(['s1', 's2']));
+  assert.equal(created.lyricGenerationHistoryV1.ko.selectedId, 's2');
+  // (2) 이미 Music Note 에서 만든 entry 와 원본 id 가 있는 문서(읽을 수 없는 경우): entry·id 모두 보존, Studio 에만 있는 entry 만 추가, 중복 없음.
+  const existing = {
+    uid: 'u', title: 'T', lyricOriginIdsV1: { ko: { ko: 'orig' } },
+    lyricGenerationHistoryV1: { ko: { entries: [entry('orig', 1, 'ko', '원본'), entry('mine', 2, 'ko', 'Music Note 수정'), entry('s1', 5, 'ko', 'Studio 1')], selectedId: 'mine' } },
+  };
+  const after = mergeInto(existing, write);
+  const lane = lib.readRecentLyricHistory(after.lyricGenerationHistoryV1).ko;
+  assert.equal(JSON.stringify(lane.entries.map((x) => x.id).sort()), JSON.stringify(['mine', 'orig', 's1', 's2']));
+  assert.equal(JSON.stringify(after.lyricOriginIdsV1), JSON.stringify({ ko: { ko: 'orig' } }), '원본 id 필드는 하트 저장이 건드리지 않는다');
+  assert.equal(lib.resolveMusicNoteLyricOrigin(lane, 'ko', 'orig').status, 'confirmed');
+  assert.equal(lib.musicNoteLyricFingerprint({ ...after, lyrics: { korean: 'Studio 2', english: '' }, appliedKeywords: {} }).includes('Music Note 수정'), true);
+  // (3) 새 문서(addDoc) 경로: payload 를 그대로 쓴다.
+  assert.equal(lib.buildStudioHeartWritePayload(payload, false, union), payload);
+  // (4) history 가 없거나 읽을 수 없으면 필드를 보내지 않아 기존 history 는 그대로다.
+  const noHistory = { uid: 'u', title: 'T' };
+  assert.equal(lib.buildStudioHeartWritePayload(noHistory, true, union), noHistory);
+  const broken = lib.buildStudioHeartWritePayload({ ...payload, lyricGenerationHistoryV1: { ko: { entries: [{ id: 1 }], selectedId: 'x' } } }, true, union);
+  assert.equal('lyricGenerationHistoryV1' in broken, false);
+  assert.equal(JSON.stringify(mergeInto(existing, broken).lyricGenerationHistoryV1), JSON.stringify(existing.lyricGenerationHistoryV1));
+  // (5) App.tsx 연결: setDoc(merge)만 변환 payload, addDoc/syncItem/로컬은 평범한 payload.
   const app = source('src/App.tsx');
-  const heart = app.slice(app.indexOf('// #1603: Studio 하트 저장(setDoc merge)'), app.indexOf('// #1603: Studio 하트 저장(setDoc merge)') + 1500);
-  assert.ok(heart.includes("favoriteDocRef ? { kind: 'existing', serverRow: preservedOriginal } : { kind: 'new' }"));
-  assert.ok(heart.includes('delete (favoritePayload as any).lyricGenerationHistoryV1'));
-  assert.equal(heart.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n').includes('lyricOriginIdsV1'), false);
-  assert.equal(heart.includes('favoritesRef'), false, '낡을 수 있는 로컬 목록은 근거로 쓰지 않는다');
+  assert.ok(app.includes('buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion)'));
+  assert.ok(app.includes('setDoc(favoriteDocRef, favoriteWritePayload, { merge: true })'));
+  assert.ok(app.includes('addDoc(collection(db, \'favorites\'), favoritePayload)'));
 });
 
 test('원본 확인 UI: 미확정 카드 본문 안에서만, 취소는 저장 호출 없음, 확인은 기존 가사 저장 경로(commitNoteLyricPatch)에 편승한다', () => {

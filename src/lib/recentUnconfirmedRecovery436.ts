@@ -502,19 +502,34 @@ export const buildMusicNoteLyricOriginConfirmPatch = (song:any,slot:MusicNoteLyr
   return {lyricGenerationHistoryV1:archive,lyricOriginIdsV1};
 };
 
-// Studio 하트 저장(setDoc merge)이 쓸 lyricGenerationHistoryV1 결정. merge 는 lane.entries 배열을 통째로 교체하므로, 이미 있는 문서의 history 는
-// "방금 서버에서 읽은 그 문서의 history"를 알 때만 합집합으로 쓴다. 그 밖(알 수 없음·로컬 목록의 낡은/요약/페이지 밖 행)은 history 쓰기를 생략해
-// Music Note 에서 만든 entry 가 덮이지 않게 한다(추가 읽기 없음). 문서가 새로 만들어지는 경로(addDoc)만 Studio history 를 그대로 쓴다.
-export type StudioHeartHistoryTarget = { kind: 'new' } | { kind: 'existing'; serverRow?: Record<string, any> | null };
-export const resolveStudioHeartHistoryWrite = (
+// Studio 하트 저장(setDoc merge)이 쓸 lyricGenerationHistoryV1.
+// merge 는 lane.entries 배열을 통째로 교체한다. 문서가 이미 있는지(Music Note 에서 만든 entry 가 있는지) 읽기 없이는 알 수 없으므로,
+// 존재 여부를 추측하지 않고 Firestore 서버 쪽 arrayUnion 으로 쓴다: 문서가 없으면 Studio entry 로 새로 만들고(첫 저장 기록 유지),
+// 이미 있으면 기존 entry 는 그대로 두고 없는 Studio entry 만 합친다(손실 0, 추가 읽기 0). selectedId 는 Studio 가 덮어쓰는 가사와 일치하도록 Studio 값.
+// arrayUnion 은 firebase 의 것을 주입한다(순수 함수 유지·테스트 가능). 읽을 수 없는 history 는 쓰지 않는다(undefined → 호출자가 필드 제외).
+export const buildStudioHeartHistoryUnionWrite = (
   studioHistory: unknown,
-  target: StudioHeartHistoryTarget,
-): { write: boolean; history?: LyricHistoryV1 } => {
-  if (!studioHistory) return { write: false };
-  if (target.kind === 'new') return { write: true, history: studioHistory as LyricHistoryV1 };
-  const server = target.serverRow;
-  if (!server || server.__catalogSummary === true) return { write: false };
-  if (!server.lyricGenerationHistoryV1) return { write: true, history: studioHistory as LyricHistoryV1 };
-  try { return { write: true, history: mergeRecentLyricHistory(server.lyricGenerationHistoryV1, studioHistory, true) }; }
-  catch { return { write: false }; }
+  arrayUnion: (...items: any[]) => unknown,
+): Record<string, { entries: unknown; selectedId: string }> | undefined => {
+  if (!studioHistory) return undefined;
+  let archive: LyricHistoryV1;
+  try { archive = readRecentLyricHistory(studioHistory); } catch { return undefined; }
+  const out: Record<string, { entries: unknown; selectedId: string }> = {};
+  for (const lane of lyricLanes) {
+    const item = archive[lane];
+    if (item) out[lane] = { entries: arrayUnion(...item.entries), selectedId: item.selectedId };
+  }
+  return Object.keys(out).length ? out : undefined;
+};
+// Studio 하트 저장에서 Firestore 로 보낼 payload 결정(App.tsx 가 그대로 호출). 문서 ref 가 정해진 경로(연결/결정적 id: setDoc merge)만 history 를 arrayUnion 으로 바꾸고,
+// addDoc(새 문서) 경로는 평범한 값 그대로다. 읽을 수 없는 history 는 필드에서 제외한다. 입력 payload 는 바꾸지 않는다(로컬 상태·sync item 은 평범한 값 유지).
+export const buildStudioHeartWritePayload = (
+  payload: Record<string, any>,
+  writesExistingRef: boolean,
+  arrayUnion: (...items: any[]) => unknown,
+): Record<string, any> => {
+  if (!writesExistingRef || !payload.lyricGenerationHistoryV1) return payload;
+  const { lyricGenerationHistoryV1, ...rest } = payload;
+  const union = buildStudioHeartHistoryUnionWrite(lyricGenerationHistoryV1, arrayUnion);
+  return union ? { ...rest, lyricGenerationHistoryV1: union } : rest;
 };

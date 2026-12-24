@@ -46,6 +46,48 @@ export const mergeRecentLyricHistory = (original: unknown, incoming: unknown, se
   return result;
 };
 
+// #1603: 언어별 최초 원본 id(곡 문서의 형제 필드 lyricOriginIdsV1). src/lib/recentUnconfirmedRecovery436.ts 와 같은 규칙의 서버 사본.
+// 먼저 기록된 비어 있지 않은 id 는 불변(충돌 거부), ''(미확정 표식)만 명시적 id 로 올라갈 수 있다.
+export type LyricOriginIdsV1 = Partial<Record<LyricHistoryLane, Record<string, string>>>;
+export const readLyricOriginIds = (value: unknown): LyricOriginIdsV1 => {
+  const out: LyricOriginIdsV1 = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const lane of lyricLanes) {
+    const item = (value as Record<string, unknown>)[lane];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const map: Record<string, string> = {};
+    for (const lang of lyricLangs) {
+      const id = (item as Record<string, unknown>)[lang];
+      if (typeof id === 'string' && id.length <= 120) map[lang] = id;
+    }
+    if (Object.keys(map).length) out[lane] = map;
+  }
+  return out;
+};
+export const mergeLyricOriginIds = (base: unknown, incoming: unknown): LyricOriginIdsV1 => {
+  const a = readLyricOriginIds(base), b = readLyricOriginIds(incoming);
+  const out: LyricOriginIdsV1 = {};
+  for (const lane of lyricLanes) {
+    const map: Record<string, string> = { ...(a[lane] || {}) };
+    for (const [lang, id] of Object.entries(b[lane] || {})) {
+      const prior = map[lang];
+      if (prior === undefined || prior === '') map[lang] = id;
+      else if (id !== '' && id !== prior) throw new Error('lyric-origin-id-conflict');
+    }
+    if (Object.keys(map).length) out[lane] = map;
+  }
+  return out;
+};
+export const assertLyricOriginReferencesKept = (priorIds: unknown, priorHistory: unknown, nextIds: unknown, nextHistory: unknown) => {
+  const prior = readLyricOriginIds(priorIds), next = readLyricOriginIds(nextIds);
+  const before = readRecentLyricHistory(priorHistory), after = readRecentLyricHistory(nextHistory);
+  const has = (h: LyricHistoryV1, lane: LyricHistoryLane, lang: string, id: string) => Boolean(h[lane]?.entries.some(x => x.id === id && x.lang === lang));
+  for (const lane of lyricLanes) for (const [lang, id] of Object.entries(next[lane] || {})) {
+    if (!id || has(after, lane, lang, id)) continue;
+    if (prior[lane]?.[lang] !== id || has(before, lane, lang, id)) throw new Error('lyric-origin-id-missing-entry');
+  }
+};
+
 export const musicNoteLyricSlots = (song:any) => {
   const applied = song?.appliedKeywords || {};
   const declared: string[] = Array.isArray(applied.lyricLanguages) ? [...new Set<string>(applied.lyricLanguages.filter((x:any)=>lyricLangs.has(x)))] : [];

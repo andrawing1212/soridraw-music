@@ -143,10 +143,10 @@ import {
   Routes, 
   Route, 
   Link, 
-  useNavigate,
   useLocation,
   Navigate
 } from 'react-router-dom';
+import { useNavigate } from './lib/musicNoteLeaveGuard1603';
 import { 
   Music, 
   Sparkles, 

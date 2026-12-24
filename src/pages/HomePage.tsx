@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { Sparkles, Wand2, Library, Heart, User as UserIcon, ArrowRight, Music2, Mic2 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { NavigationMenuVisibility } from '../constants/navigationVisibility';

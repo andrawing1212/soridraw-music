@@ -18450,10 +18450,12 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
 /* #1603 가사 플로팅 버전 도크(Music Note·Studio 공용): 본문 상단 overlay(레이아웃·스크롤에 영향 없음).
    왼쪽 끝 '추가생성' 텍스트 버튼 · 오른쪽 끝 전광판(어두운 배경+핑크 글자) · 선택된 버전=핑크 배경+검정 글자(번호와 A/B/C 동시 적용).
    접힌 상태의 hover hitbox 는 전광판 실제 영역뿐이다(숨은 셀·행 레이아웃 영역은 pointer-events:none). 모든 버전 버튼은 같은 크기. */
-.soridraw-lyric-dock-bar { --dock-btn-w: 64px; --dock-btn-h: 32px; position: absolute; top: 10px; left: 12px; right: 12px; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; pointer-events: none; }
-.soridraw-lyric-regen-btn { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; height: var(--dock-btn-h); padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255,122,114,.55); background: rgba(16,16,16,.88); color: #ffc1bc;
+.soridraw-lyric-dock-bar { --dock-accent: #ff7a72; --dock-accent-soft: #ffc1bc; --dock-accent-rgb: 255,122,114; --dock-btn-w: 64px; --dock-btn-h: 32px; position: absolute; top: 10px; left: 12px; right: 12px; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; pointer-events: none; }
+/* Studio 가사 카드: 같은 구조·크기·동작, 강조색만 Studio 앰버 토큰을 따른다. */
+.soridraw-result-lyrics-card .soridraw-lyric-dock-bar { --dock-accent: #e3a13a; --dock-accent-soft: #f4bc63; --dock-accent-rgb: 227,161,58; }
+.soridraw-lyric-regen-btn { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; height: var(--dock-btn-h); padding: 0 14px; border-radius: 999px; border: 1px solid rgba(var(--dock-accent-rgb),.55); background: rgba(16,16,16,.88); color: var(--dock-accent-soft);
   font-size: 13px; font-weight: 800; line-height: 1; white-space: nowrap; cursor: pointer; backdrop-filter: blur(6px); transition: background-color .15s, color .15s, border-color .15s, opacity .15s; }
-.soridraw-lyric-regen-btn:hover:not(:disabled) { background: rgba(255,122,114,.16); border-color: #ff7a72; }
+.soridraw-lyric-regen-btn:hover:not(:disabled) { background: rgba(var(--dock-accent-rgb),.16); border-color: var(--dock-accent); }
 .soridraw-lyric-regen-btn:disabled { opacity: .45; cursor: default; }
 .soridraw-lyric-regen-btn.is-busy { opacity: .9; }
 .soridraw-lyric-regen-spin { width: 14px; height: 14px; animation: soridraw-dock-spin .9s linear infinite; }
@@ -18471,18 +18473,18 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
 @keyframes soridraw-dock-letter-in { from { opacity: 0; transform: translateY(-14px) scale(.35); } to { opacity: 1; transform: none; } }
 .soridraw-lyric-dock-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: var(--dock-btn-w); height: var(--dock-btn-h); padding: 0 8px; border-radius: 999px; font-size: 13px; white-space: nowrap;
   border: 1px solid rgba(255,255,255,.3); background: rgba(44,44,46,.94); color: #fff; font-weight: 800; line-height: 1; cursor: pointer; backdrop-filter: blur(6px); pointer-events: auto; transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s; }
-.soridraw-lyric-dock-btn:hover:not(:disabled) { border-color: #ff7a72; color: #ffc1bc; }
+.soridraw-lyric-dock-btn:hover:not(:disabled) { border-color: var(--dock-accent); color: var(--dock-accent-soft); }
 .soridraw-lyric-dock-btn:disabled { opacity: .4; cursor: default; }
-.soridraw-lyric-dock-btn.is-active, .soridraw-lyric-dock-btn.is-active:hover:not(:disabled) { background: #ff7a72; border-color: #ff7a72; color: #101010; box-shadow: 0 0 12px rgba(255,122,114,.45); }
-.soridraw-lyric-dock-letter.is-saved { border-color: rgba(255,122,114,.55); color: #ffc1bc; }
+.soridraw-lyric-dock-btn.is-active, .soridraw-lyric-dock-btn.is-active:hover:not(:disabled) { background: var(--dock-accent); border-color: var(--dock-accent); color: #101010; box-shadow: 0 0 12px rgba(var(--dock-accent-rgb),.45); }
+.soridraw-lyric-dock-letter.is-saved { border-color: rgba(var(--dock-accent-rgb),.55); color: var(--dock-accent-soft); }
 .soridraw-lyric-dock-letter.is-empty { border-style: dashed; border-color: rgba(255,255,255,.55); color: rgba(255,255,255,.72); background: rgba(24,24,26,.9); }
-.soridraw-lyric-dock-anchor { border: 1.5px solid #ff7a72; background: #101010; color: #ffc1bc; font-weight: 900; letter-spacing: .02em; box-shadow: 0 0 10px rgba(255,122,114,.28); }
-.soridraw-lyric-dock-anchor:hover:not(:disabled) { box-shadow: 0 0 14px rgba(255,122,114,.5); }
+.soridraw-lyric-dock-anchor { border: 1.5px solid var(--dock-accent); background: #101010; color: var(--dock-accent-soft); font-weight: 900; letter-spacing: .02em; box-shadow: 0 0 10px rgba(var(--dock-accent-rgb),.28); }
+.soridraw-lyric-dock-anchor:hover:not(:disabled) { box-shadow: 0 0 14px rgba(var(--dock-accent-rgb),.5); }
 .soridraw-lyric-dock-anchor.needs-letter { animation: soridraw-dock-pulse 1s ease-in-out 3; }
-@keyframes soridraw-dock-pulse { 50% { box-shadow: 0 0 0 4px rgba(255,122,114,.55); } }
+@keyframes soridraw-dock-pulse { 50% { box-shadow: 0 0 0 4px rgba(var(--dock-accent-rgb),.55); } }
 /* 비동기 생성 완료 알림: 번호 버튼(펼침) 또는 전광판(접힘)이 짧게 흔들린다. */
-.soridraw-lyric-dock-btn.is-shake { animation: soridraw-dock-shake .6s ease-in-out 2; box-shadow: 0 0 0 3px rgba(255,122,114,.55); }
-.soridraw-lyric-dock-anchor.is-notify { animation: soridraw-dock-shake .6s ease-in-out 2; box-shadow: 0 0 0 4px rgba(255,122,114,.6), 0 0 16px rgba(255,122,114,.55); }
+.soridraw-lyric-dock-btn.is-shake { animation: soridraw-dock-shake .6s ease-in-out 2; box-shadow: 0 0 0 3px rgba(var(--dock-accent-rgb),.55); }
+.soridraw-lyric-dock-anchor.is-notify { animation: soridraw-dock-shake .6s ease-in-out 2; box-shadow: 0 0 0 4px rgba(var(--dock-accent-rgb),.6), 0 0 16px rgba(var(--dock-accent-rgb),.55); }
 @keyframes soridraw-dock-shake { 0%, 100% { transform: translateX(0) rotate(0); } 15% { transform: translateX(-4px) rotate(-5deg); } 35% { transform: translateX(4px) rotate(5deg); } 55% { transform: translateX(-3px) rotate(-3deg); } 75% { transform: translateX(3px) rotate(3deg); } }
 .soridraw-lyric-dock-x { position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; border-radius: 999px; padding: 0; display: flex; align-items: center; justify-content: center;
   border: 1px solid rgba(255,255,255,.22); background: rgba(0,0,0,.62); color: rgba(255,255,255,.78); opacity: 0; pointer-events: none; transition: opacity .15s; cursor: pointer; }
@@ -18490,7 +18492,7 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
 @media (hover: hover) { .soridraw-lyric-dock-cell:hover > .soridraw-lyric-dock-x { opacity: .75; pointer-events: auto; } }
 .soridraw-lyric-dock-cell.show-delete > .soridraw-lyric-dock-x, .soridraw-lyric-dock-x:focus-visible { opacity: .85; pointer-events: auto; }
 .soridraw-lyric-dock-x:hover { opacity: 1 !important; color: #fff; }
-.soridraw-lyric-dock-bar button:focus-visible { outline: 2px solid #ffc1bc; outline-offset: 2px; }
+.soridraw-lyric-dock-bar button:focus-visible { outline: 2px solid var(--dock-accent-soft); outline-offset: 2px; }
 /* 좁은 화면: 버튼을 줄이고, 가로 줄이 펼쳐지면 왼쪽 '추가생성' 버튼을 잠시 가린다(겹침 방지). */
 @media (max-width: 560px) {
   .soridraw-lyric-dock-bar { --dock-btn-w: 44px; --dock-btn-h: 30px; left: 8px; right: 8px; }

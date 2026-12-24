@@ -322,10 +322,10 @@ export const buildLyricVersionPatch = (song: any, slot: MusicNoteLyricSlot, op: 
 };
 
 // AI 호출 전에 저장 공간을 확인한다(비용 보호). 추가될 본문의 여유(기준 본문 1.3배)를 포함해 한도를 넘으면 true.
-export const lyricVersionWouldExceedCapacity = (song: any, extraText: string, removedBytes = 0) => {
+export const lyricVersionWouldExceedCapacity = (song: any, extraText: string, removedBytes = 0, limit = LYRIC_VERSION_HISTORY_LIMIT_BYTES) => {
   const bytes = recentLyricBytes(song?.lyricGenerationHistoryV1 ?? null);
   const extra = new TextEncoder().encode(extraText).length * 1.3 + 400;
-  return bytes - removedBytes + extra > LYRIC_VERSION_HISTORY_LIMIT_BYTES;
+  return bytes - removedBytes + extra > limit;
 };
 
 // ── 공용 읽기/적용 헬퍼(Studio 최근곡 행처럼 favorite 문서가 아닌 곡에서도 같은 모델을 쓴다) ─────────────────────────────────────────

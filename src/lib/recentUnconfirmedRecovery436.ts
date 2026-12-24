@@ -512,8 +512,33 @@ export const buildMusicNoteLyricOriginConfirmPatch = (song:any,slot:MusicNoteLyr
 // 이 entry 들은 Music Note 의 조건부 저장(지문 일치 transaction)으로만 생성·삭제되므로 Studio 쓰기에서 제외해도 잃는 것이 없다. 새 필드·읽기 0.
 // Studio 의 selectedId 가 이런 entry 를 가리키면 서버에 없을 수도 있는 id 를 쓰지 않도록 selectedId 도 쓰지 않는다(서버 값 유지).
 export const isMusicNoteLyricVersionEntryId = (id: unknown) => typeof id === 'string' && /^lv1[geo]/i.test(id);
-const studioHistorySelectsMusicNoteVersion = (history: unknown) => {
-  try { const archive = readRecentLyricHistory(history); return lyricLanes.some(lane => isMusicNoteLyricVersionEntryId(archive[lane]?.selectedId)); } catch { return false; }
+// Studio 로컬 사본에서 선택이 Music Note 슬롯 entry 인 lane 들.
+const studioMusicNoteSelectedLanes = (history: unknown): Set<LyricHistoryLane> => {
+  try { const archive = readRecentLyricHistory(history); return new Set(lyricLanes.filter(lane => isMusicNoteLyricVersionEntryId(archive[lane]?.selectedId))); } catch { return new Set(); }
+};
+// 그 lane 에 해당하는 lyrics 저장 칸(korean/english)과 언어만 Studio 값에서 뺀다. 다른 lane(Studio 소유 선택)의 본문은 그대로 쓴다.
+const withoutMusicNoteSelectedLyrics = (payload: Record<string, any>, history: unknown, lanes: Set<LyricHistoryLane>): Record<string, any> => {
+  const slots = musicNoteLyricSlots(payload);
+  const omitted = (['korean', 'english'] as const).filter(slot => {
+    const current = slots[slot];
+    return current.text.trim() && lanes.has(lyricHistoryLaneForCurrent(history, current, current.lane));
+  });
+  if (!omitted.length) return payload;
+  const out: Record<string, any> = { ...payload };
+  if (out.lyrics && typeof out.lyrics === 'object' && !Array.isArray(out.lyrics)) {
+    const lyrics: Record<string, any> = { ...out.lyrics };
+    for (const slot of omitted) { delete lyrics[slot]; if (slot === 'english') delete lyrics.foreign; }
+    if (Object.keys(lyrics).length) out.lyrics = lyrics; else delete out.lyrics;
+  }
+  const keywords = out.appliedKeywords;
+  if (keywords && typeof keywords === 'object' && !Array.isArray(keywords) && keywords.lyricsByLanguage && typeof keywords.lyricsByLanguage === 'object') {
+    const byLanguage: Record<string, any> = { ...keywords.lyricsByLanguage };
+    for (const slot of omitted) delete byLanguage[slots[slot].lang];
+    const nextKeywords: Record<string, any> = { ...keywords };
+    if (Object.keys(byLanguage).length) nextKeywords.lyricsByLanguage = byLanguage; else delete nextKeywords.lyricsByLanguage;
+    out.appliedKeywords = nextKeywords;
+  }
+  return out;
 };
 export const buildStudioHeartHistoryUnionWrite = (
   studioHistory: unknown,
@@ -544,17 +569,9 @@ export const buildStudioHeartWritePayload = (
   if (!writesExistingRef || !payload.lyricGenerationHistoryV1) return payload;
   const { lyricGenerationHistoryV1, ...rest } = payload;
   const union = buildStudioHeartHistoryUnionWrite(lyricGenerationHistoryV1, arrayUnion);
-  // Studio 로컬 사본이 Music Note 슬롯 entry 를 "선택"한 채라면 selectedId 를 쓰지 않으므로(서버 값 유지), 그 선택과 짝인 lyrics 도 Studio 값으로 덮지 않는다.
-  // (selectedId 는 서버 값인데 lyrics 만 Studio 값이면 문서의 선택 버전과 lyrics 본문이 어긋난다.) 첫 저장·Studio 소유 선택은 기존과 동일하게 모두 쓴다.
+  // selectedId 를 쓰지 않는 lane(Studio 사본이 Music Note 슬롯 entry 를 선택 중)과 짝인 lyrics 칸·언어만 Studio 값으로 덮지 않는다
+  // (selectedId 는 서버 값인데 본문만 Studio 값이면 문서의 선택 버전과 lyrics 가 어긋난다). Studio 소유 entry 를 선택한 lane·첫 저장은 기존과 동일하게 모두 쓴다.
   const withHistory = (base: Record<string, any>) => (union ? { ...base, lyricGenerationHistoryV1: union } : base);
-  if (studioHistorySelectsMusicNoteVersion(lyricGenerationHistoryV1)) {
-    const { lyrics: _lyrics, ...noLyrics } = rest;
-    const keywords = noLyrics.appliedKeywords;
-    if (keywords && typeof keywords === 'object' && !Array.isArray(keywords) && 'lyricsByLanguage' in keywords) {
-      const { lyricsByLanguage: _byLanguage, ...keywordsRest } = keywords;
-      return withHistory({ ...noLyrics, appliedKeywords: keywordsRest });
-    }
-    return withHistory(noLyrics);
-  }
-  return withHistory(rest);
+  const slotLanes = studioMusicNoteSelectedLanes(lyricGenerationHistoryV1);
+  return withHistory(slotLanes.size ? withoutMusicNoteSelectedLyrics(rest, lyricGenerationHistoryV1, slotLanes) : rest);
 };

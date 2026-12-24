@@ -437,7 +437,7 @@ test('Studio 하트: 선택이 Music Note 슬롯이면 selectedId 와 짝인 lyr
   const before = JSON.stringify(payload);
   const write = base.buildStudioHeartWritePayload(payload, true, fakeArrayUnion);
   assert.equal(JSON.stringify(payload), before, '입력 payload 는 바뀌지 않는다(로컬 상태 유지)');
-  assert.equal('lyrics' in write, false, 'lyrics 를 쓰지 않는다');
+  assert.equal('korean' in (write.lyrics || {}), false, '슬롯을 선택 중인 칸의 lyrics 는 쓰지 않는다');
   assert.equal('lyricsByLanguage' in write.appliedKeywords, false);
   assert.equal(write.appliedKeywords.other, 1, '다른 필드는 유지');
   assert.equal(write.title, 'T');
@@ -464,4 +464,70 @@ test('Studio 하트: 선택이 Music Note 슬롯이면 selectedId 와 짝인 lyr
   assert.equal(first.lyricGenerationHistoryV1.ko.entries.length, 1);
   // 새 문서(addDoc, 기존 ref 아님)는 payload 그대로
   assert.equal(base.buildStudioHeartWritePayload(payload, false, fakeArrayUnion), payload);
+});
+
+test('Studio 하트 혼합 lane: 슬롯을 선택한 lane 의 본문·언어만 생략하고 Studio 소유 선택 lane 의 수정은 lyrics·lyricsByLanguage 에 정상 반영', () => {
+  const slotOrigin = entry('lv1o.aaaaaaaa', 1, 'en', '원본 English');
+  const slotGen = entry('lv1g1.bbbbbbbb', 2, 'en', 'Music Note English');
+  const keywords = (ko, en) => ({ lyricLanguages: ['ko', 'en'], lyricsByLanguage: { ko, en }, other: 1 });
+  const mixed = (koSelected, foreignSelected, koEntries, foreignEntries) => ({
+    ko: { entries: koEntries, selectedId: koSelected },
+    foreign: { entries: foreignEntries, selectedId: foreignSelected },
+  });
+  const own = entry('s1', 5, 'ko', 'Studio 한글 수정');
+  // 한글=Studio 소유 선택, 외국어=Music Note 슬롯 선택(Studio 사본의 외국어 본문은 오래됨)
+  const payload = {
+    title: 'T', lyrics: { korean: 'Studio 한글 수정', english: '오래된 English' }, appliedKeywords: keywords('Studio 한글 수정', '오래된 English'),
+    lyricGenerationHistoryV1: mixed('s1', slotGen.id, [own], [slotOrigin, slotGen]),
+  };
+  const before = JSON.stringify(payload);
+  const write = base.buildStudioHeartWritePayload(payload, true, fakeArrayUnion);
+  assert.equal(JSON.stringify(payload), before, '입력 payload 불변');
+  assert.equal(write.lyrics.korean, 'Studio 한글 수정', 'Studio 한글 수정이 lyrics 에 반영된다');
+  assert.equal('english' in write.lyrics, false, '슬롯을 선택 중인 외국어 칸만 생략');
+  assert.equal(write.appliedKeywords.lyricsByLanguage.ko, 'Studio 한글 수정');
+  assert.equal('en' in write.appliedKeywords.lyricsByLanguage, false);
+  assert.equal(write.appliedKeywords.other, 1);
+  assert.equal(write.lyricGenerationHistoryV1.ko.selectedId, 's1', 'Studio 소유 선택 lane 은 selectedId 도 기록');
+  assert.equal(write.lyricGenerationHistoryV1.foreign, undefined, '슬롯 entry 뿐인 lane 은 아예 쓰지 않는다(selectedId 포함)');
+  // 서버 문서에 반영한 결과: 문서 lyrics 의 한글은 Studio 수정, 외국어는 Music Note 값 유지, 슬롯 entry 는 되살아나지 않는다.
+  const doc = {
+    lyrics: { korean: '이전 한글', english: 'Music Note English' }, appliedKeywords: keywords('이전 한글', 'Music Note English'),
+    lyricGenerationHistoryV1: mixed('lv1g1.bbbbbbbb', slotGen.id, [entry('k0', 1, 'ko', '이전 한글')], [slotOrigin, slotGen]),
+  };
+  doc.lyricGenerationHistoryV1.ko.selectedId = 'k0';
+  const merged = applyStudioHeart(doc, payload);
+  const mergedLyrics = { ...doc.lyrics, ...write.lyrics };
+  assert.equal(mergedLyrics.korean, 'Studio 한글 수정');
+  assert.equal(mergedLyrics.english, 'Music Note English');
+  assert.equal(merged.lyricGenerationHistoryV1.ko.selectedId, 's1');
+  assert.equal(merged.lyricGenerationHistoryV1.foreign.selectedId, slotGen.id, '서버 foreign lane 선택 유지');
+
+  // 반대 혼합: 한글=슬롯 선택, 외국어=Studio 소유 선택 → 외국어 본문만 반영
+  const ownEn = entry('s2', 6, 'en', 'Studio English 수정');
+  const koGen = entry('lv1g2.cccccccc', 3, 'ko', 'Music Note 한글');
+  const reverse = {
+    lyrics: { korean: '오래된 한글', english: 'Studio English 수정' }, appliedKeywords: keywords('오래된 한글', 'Studio English 수정'),
+    lyricGenerationHistoryV1: mixed(koGen.id, 's2', [entry('lv1o.dddddddd', 1, 'ko', '원본 한글'), koGen], [ownEn]),
+  };
+  const reverseWrite = base.buildStudioHeartWritePayload(reverse, true, fakeArrayUnion);
+  assert.equal('korean' in reverseWrite.lyrics, false);
+  assert.equal(reverseWrite.lyrics.english, 'Studio English 수정');
+  assert.equal('ko' in reverseWrite.appliedKeywords.lyricsByLanguage, false);
+  assert.equal(reverseWrite.appliedKeywords.lyricsByLanguage.en, 'Studio English 수정');
+  assert.equal(reverseWrite.lyricGenerationHistoryV1.foreign.selectedId, 's2');
+  assert.equal(reverseWrite.lyricGenerationHistoryV1.ko, undefined, '슬롯 entry 뿐인 lane 은 쓰지 않는다');
+
+  // 두 lane 모두 Studio 소유 선택(정상)·첫 저장은 모두 기록
+  const normal = {
+    lyrics: { korean: 'Studio 한글 수정', english: 'Studio English 수정' }, appliedKeywords: keywords('Studio 한글 수정', 'Studio English 수정'),
+    lyricGenerationHistoryV1: mixed('s1', 's2', [own], [ownEn]),
+  };
+  const normalWrite = base.buildStudioHeartWritePayload(normal, true, fakeArrayUnion);
+  assert.equal(normalWrite.lyrics.korean, 'Studio 한글 수정');
+  assert.equal(normalWrite.lyrics.english, 'Studio English 수정');
+  assert.equal(normalWrite.appliedKeywords.lyricsByLanguage.en, 'Studio English 수정');
+  const first = applyStudioHeart({ lyricGenerationHistoryV1: {} }, normal);
+  assert.equal(first.lyricGenerationHistoryV1.ko.selectedId, 's1');
+  assert.equal(first.lyricGenerationHistoryV1.foreign.selectedId, 's2');
 });

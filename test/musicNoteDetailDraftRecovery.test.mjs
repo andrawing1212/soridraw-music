@@ -1267,7 +1267,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
     const user = { uid };
     const workIndex = () => ({ current: new drafts.MusicNoteSongWorkIndex() });
     const names = ['restoreDefinitelyRejectedDetailDraft', 'queueFavoriteDetailPatch', 'commitFavoriteDraftIfNeeded', 'handleSave', 'cancelModalEditing', 'closeSelectedSong',
-      'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
+      'musicNotePendingNeedsImmediateFlush', 'flushLyricMemoPendingNow', 'flushFavoriteDetailPendingPatch', 'flushAllMusicNoteLocalChangesForPageExit'];
     const page = source('src/pages/FavoritesPage.tsx');
     const noop = () => {};
     const ref = (current = null) => ({ current });

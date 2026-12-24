@@ -177,51 +177,142 @@ export const appendRecentLyricVersion = (history: unknown, lane: LyricHistoryLan
 //  - 원본  : 해당 레인에서 현재 언어(lang)의 "가장 먼저 기록된" entry. 한 번 정해지면 교체하지 않는다(읽기 전용).
 //  - 수정본: 현재 슬롯 텍스트(= selectedId entry). 저장마다 이 entry 하나만 교체한다(새 버전 누적 금지).
 //  - 기존 다중 버전의 중간 entry 는 삭제하지 않고 보존한다(UI 에서만 숨김).
-// 원본 판정 근거(새 필드·스키마 변경 없음, 구버전 클라이언트도 같은 값을 읽는다):
-//  · selectedId 는 append/set 에서만 바뀌어 "가장 최근에 기록된 entry"를 가리킨다.
-//  · 같은 언어 entry 가 하나면 그 entry 가 원본이다.
-//  · selectedId 가 같은 언어 entry 이고 그 at 이 같은 언어 entry 중 유일한 최댓값이면 기록 순서와 시계가 일치한다
-//    → at 이 가장 이른 entry 가 원본이다(정상 시계, 3개 이상 누적 포함).
-//  · selectedId 가 최댓값이 아니면(기기 시계 역전·분기 병합·stale 병합) 정상 시계의 [a(1) sel, b(2)] 와 역전 시계의
-//    [late(500) sel, orig(1000)] 는 구조가 같아 구별할 근거가 없다. 추측으로 원본을 확정하지 않고 selected 자신을 돌려준다
-//    (토글 없음·재생성은 현재 가사 기준·selected 는 교체 대상에서 제외 → 어느 entry 도 잃지 않는다).
-//  · selectedId 가 다른 언어 entry 를 가리키면(외국어 전환 후) 이 언어의 최신 신호가 없어 at 만으로 확정하지 않는다(null).
-//  새로 쓰는 entry 의 at 은 레인 최댓값보다 크게 보정되므로(setLatestMusicNoteLyricVersion) 이후 데이터는 첫 경우에 속한다.
-//  기존 모호 데이터를 확정하는 근본 해결은 레인별 originId 영속 필드가 필요하며 별도 승인 사안이다.
-const resolveMusicNoteLyricOrigin = (
+// ── 언어별 최초 원본 ID 영속 필드 lyricOriginIdsV1 (#1603) ────────────────────────────────────────────────
+// 곡 문서의 최상위 형제 필드 { [lane]: { [lang]: entryId } }. lyricGenerationHistoryV1 의 lane 객체는 읽고 쓸 때마다
+// entries/selectedId 만으로 재구성되므로(구버전·Studio 포함) 그 안에 두면 사라진다 → 같은 문서의 형제 필드로 둔다.
+//  - 비어 있지 않은 문자열: 그 언어의 최초 원본 entry id. 한 번 기록되면 바뀌지 않는다(병합도 먼저 기록된 값 우선, 충돌은 거부).
+//  - '' (빈 문자열): "근거가 모호해 확정하지 못함" 표식. 다음 저장 뒤에도 at 만으로 원본이 확정되지 않게 유지한다.
+//  - 필드/키 없음: 구버전 데이터. 아래 resolveMusicNoteLyricOrigin 의 보수적 규칙으로 읽는다.
+// 구버전 writer 는 이 필드를 읽지도 쓰지도 않는다(부분 갱신이라 보존). 필드가 사라져도 보수 규칙으로 되돌아갈 뿐 entry 는 잃지 않는다.
+export type LyricOriginIdsV1 = Partial<Record<LyricHistoryLane, Record<string, string>>>;
+export const readLyricOriginIds = (value: unknown): LyricOriginIdsV1 => {
+  const out: LyricOriginIdsV1 = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const lane of lyricLanes) {
+    const item = (value as Record<string, unknown>)[lane];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const map: Record<string, string> = {};
+    for (const lang of lyricLangs) {
+      const id = (item as Record<string, unknown>)[lang];
+      if (typeof id === 'string' && id.length <= 120) map[lang] = id;
+    }
+    if (Object.keys(map).length) out[lane] = map;
+  }
+  return out;
+};
+// 먼저 기록된 비어 있지 않은 id 는 바뀌지 않는다. ''(모호 표식)만 명시적 확정 id 로 올라갈 수 있다.
+// 서로 다른 id 가 충돌하면 어느 쪽도 고르지 않고 거부한다(동시 편집·구버전 payload 가 불변 id 를 바꾸지 못한다).
+export const mergeLyricOriginIds = (base: unknown, incoming: unknown, baseHistory?: unknown): LyricOriginIdsV1 => {
+  const a = readLyricOriginIds(base), b = readLyricOriginIds(incoming);
+  // 기록된 id 가 이미 가리키는 entry 를 잃은 상태(구버전 writer·덮어쓰기로 끊김)면 보호할 원본이 없으므로 ''(미확정)과 같게 본다
+  // → 사용자의 명시적 재확인만 새 id 로 올릴 수 있고, 살아 있는 id 는 계속 불변이다.
+  if (baseHistory !== undefined) {
+    try {
+      const archive = readRecentLyricHistory(baseHistory);
+      for (const lane of lyricLanes) for (const [lang, id] of Object.entries(a[lane] || {})) {
+        if (id && !archive[lane]?.entries.some(x => x.id === id && x.lang === lang)) a[lane]![lang] = '';
+      }
+    } catch { /* 읽을 수 없는 history 는 보수적으로 id 를 그대로 보호 */ }
+  }
+  const out: LyricOriginIdsV1 = {};
+  for (const lane of lyricLanes) {
+    const map: Record<string, string> = { ...(a[lane] || {}) };
+    for (const [lang, id] of Object.entries(b[lane] || {})) {
+      const prior = map[lang];
+      if (prior === undefined || prior === '') map[lang] = id;
+      else if (id !== '' && id !== prior) throw new Error('lyric-origin-id-conflict');
+    }
+    if (Object.keys(map).length) out[lane] = map;
+  }
+  return out;
+};
+// 원본 판정(기록된 id 가 있으면 그것이 최우선, 없으면 구버전 데이터를 보수적으로 읽는다):
+//  · 기록된 id 의 entry(같은 언어)가 있으면 그것이 원본. 기록은 있으나 entry 가 없거나 ''이면 미확정.
+//  · 기록이 없을 때 — 같은 언어 entry 가 1개면 그 entry, 2개 이상이면 미확정(at/selected/순서 추측 금지).
+// status 'confirmed' 만 "최초 원본 기준 재생성"에 쓴다. 'none' 은 이 언어 기록이 아직 없는 상태(현재 가사가 곧 최초 원본).
+export type MusicNoteLyricOriginStatus = 'confirmed' | 'unconfirmed' | 'none';
+export type MusicNoteLyricOriginResolution = { entry: LyricHistoryEntry | null; certain: boolean; status: MusicNoteLyricOriginStatus; recorded: boolean };
+export const resolveMusicNoteLyricOrigin = (
   lane: LyricHistoryV1[LyricHistoryLane] | undefined,
   lang: string,
-): { entry: LyricHistoryEntry | null; certain: boolean } => {
+  originId?: string,
+): MusicNoteLyricOriginResolution => {
   const same = (lane?.entries || []).filter(x => x.lang === lang);
-  if (!same.length) return { entry: null, certain: false };
-  if (same.length === 1) return { entry: same[0], certain: true };
-  const selected = same.find(x => x.id === lane?.selectedId);
-  if (!selected) return { entry: null, certain: false };
-  if (!same.every(x => x === selected || x.at < selected.at)) return { entry: selected, certain: false };
-  return { entry: same.reduce((a, b) => (b.at < a.at || (b.at === a.at && b.id < a.id)) ? b : a), certain: true };
+  if (originId !== undefined) {
+    const found = originId ? same.find(x => x.id === originId) : undefined;
+    return found
+      ? { entry: found, certain: true, status: 'confirmed', recorded: true }
+      : { entry: null, certain: false, status: 'unconfirmed', recorded: true };
+  }
+  if (!same.length) return { entry: null, certain: false, status: 'none', recorded: false };
+  // 같은 언어 기록이 단 하나면 후보가 하나뿐이라 순서·시계 추측이 필요 없다.
+  if (same.length === 1) return { entry: same[0], certain: true, status: 'confirmed', recorded: false };
+  // 둘 이상인데 기록된 id 가 없으면 at/selected/배열 순서만으로는 최초 원본을 확정할 수 없다(시계 역전·분기·stale 병합·3개+ 누적 모두 동일).
+  // 어떤 entry 도 원본으로 보여주거나 재생성 기준으로 쓰지 않고, 모든 entry 를 보존한다. 사용자의 명시적 '원본 확인'으로만 확정된다.
+  return { entry: null, certain: false, status: 'unconfirmed', recorded: false };
 };
+// '원본 확인' 화면용 읽기 전용 후보: 그 언어의 기존 entry 전부(오래된 순). 삭제·변경 없음.
+export const musicNoteLyricOriginCandidates = (lane: LyricHistoryV1[LyricHistoryLane] | undefined, lang: string): LyricHistoryEntry[] =>
+  (lane?.entries || []).filter(x => x.lang === lang).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+// 이력 용량(48KB) 접근 판단 — 넘기기 전에 안내만 한다(삭제·축소 없음).
+export const LYRIC_HISTORY_NEAR_CAPACITY_BYTES = 40000;
+export const lyricHistoryNearCapacity = (history: unknown) => recentLyricBytes(history) >= LYRIC_HISTORY_NEAR_CAPACITY_BYTES;
 export const musicNoteLyricOriginalEntry = (
   lane: LyricHistoryV1[LyricHistoryLane] | undefined,
   lang: string,
   _current?: Pick<LyricHistoryEntry, 'lang' | 'text'>,
-): LyricHistoryEntry | null => resolveMusicNoteLyricOrigin(lane, lang).entry;
-// 원본 보기 토글이 필요한가: 원본이 있고 현재(수정본) 텍스트와 다를 때만 그 원본을 돌려준다.
+  originId?: string,
+): LyricHistoryEntry | null => resolveMusicNoteLyricOrigin(lane, lang, originId).entry;
+// 원본 보기 토글이 필요한가: 확정된 원본이 있고 현재(수정본) 텍스트와 다를 때만 그 원본을 돌려준다.
+// 미확정(모호) 상태에서는 어떤 entry 도 "원본"으로 보여주지 않는다(데이터는 그대로 보존).
 export const musicNoteLyricOriginalToggleEntry = (
   lane: LyricHistoryV1[LyricHistoryLane] | undefined,
   current: Pick<LyricHistoryEntry, 'lang' | 'text'>,
+  originId?: string,
 ): LyricHistoryEntry | null => {
   if (!current.text.trim()) return null;
-  const original = musicNoteLyricOriginalEntry(lane, current.lang, current);
-  return original && original.text.trim() !== current.text.trim() ? original : null;
+  const origin = resolveMusicNoteLyricOrigin(lane, current.lang, originId);
+  return origin.certain && origin.entry && origin.entry.text.trim() !== current.text.trim() ? origin.entry : null;
 };
 // 제목 표기는 슬롯과 entry 사이에서 달라질 수 있으므로(예: 제목 편집) 같은 가사인지는 언어+본문만으로 판단한다.
 const sameMusicNoteLyricText = (a: Pick<LyricHistoryEntry, 'lang' | 'text'>, b: Pick<LyricHistoryEntry, 'lang' | 'text'>) =>
   a.lang === b.lang && a.text.trim() === b.text.trim();
+// 이번 저장에서 기록해야 할 언어별 원본 id(저장 전 상태 기준). 이미 기록된 값(''포함)은 건드리지 않는다.
+//  · 이 언어 기록이 레인에 없다 → 저장 직전에 보이던 텍스트(before)가 있으면 그것(setLatest 가 entry 로 보존), 없으면 이번 새 entry.
+//  · 이 언어 기록이 있다 → 보수적 규칙(resolveMusicNoteLyricOrigin)이 확정하면 그 id, 모호하면 ''(미확정 표식 — 다음 저장 뒤에도 유지).
+export const planMusicNoteLyricOriginIds = (
+  history: unknown,
+  lane: LyricHistoryLane,
+  before: LyricHistoryEntry | null,
+  after: LyricHistoryEntry,
+  existing?: Record<string, string>,
+): Record<string, string> => {
+  const archive = readRecentLyricHistory(history)[lane];
+  const plan: Record<string, string> = {};
+  for (const lang of new Set([before?.lang, after.lang].filter((x): x is string => Boolean(x)))) {
+    if (existing?.[lang] !== undefined) continue;
+    const resolved = resolveMusicNoteLyricOrigin(archive, lang);
+    if (resolved.status === 'none') plan[lang] = before && before.lang === lang ? before.id : after.id;
+    else plan[lang] = resolved.certain && resolved.entry ? resolved.entry.id : '';
+  }
+  return plan;
+};
+// 저장 뒤에도 원본 id 가 가리키는 entry 가 남아 있어야 한다. 저장 전에 이미 끊어져 있던 기록(손상)은 저장을 막지 않는다.
+export const assertLyricOriginReferencesKept = (priorIds: unknown, priorHistory: unknown, nextIds: unknown, nextHistory: unknown) => {
+  const prior = readLyricOriginIds(priorIds), next = readLyricOriginIds(nextIds);
+  const before = readRecentLyricHistory(priorHistory), after = readRecentLyricHistory(nextHistory);
+  const has = (h: LyricHistoryV1, lane: LyricHistoryLane, lang: string, id: string) => Boolean(h[lane]?.entries.some(x => x.id === id && x.lang === lang));
+  for (const lane of lyricLanes) for (const [lang, id] of Object.entries(next[lane] || {})) {
+    if (!id || has(after, lane, lang, id)) continue;
+    if (prior[lane]?.[lang] !== id || has(before, lane, lang, id)) throw new Error('lyric-origin-id-missing-entry');
+  }
+};
 export const setLatestMusicNoteLyricVersion = (
   history: unknown,
   lane: LyricHistoryLane,
   before: LyricHistoryEntry | null,
   after: LyricHistoryEntry,
+  originIds?: Record<string, string>,
 ): LyricHistoryV1 => {
   const out = readRecentLyricHistory(history);
   let entries = [...(out[lane]?.entries || [])];
@@ -237,7 +328,7 @@ export const setLatestMusicNoteLyricVersion = (
     entries.push(kept);
   }
   if (entries.some(x => x.id === after.id)) throw new Error('lyric-history-id-conflict');
-  const origin = resolveMusicNoteLyricOrigin({ entries, selectedId: priorSelectedId || '' }, after.lang);
+  const origin = resolveMusicNoteLyricOrigin({ entries, selectedId: priorSelectedId || '' }, after.lang, originIds?.[after.lang]);
   // 지금 보이는 최신 수정본(원본이 아닌 selected entry, 같은 언어, 현재 텍스트와 동일)만 교체 대상이다.
   // 원본이 확정되지 않은(시계 모호) 기존 데이터에서는 어떤 entry 도 삭제하지 않는다.
   const prior = priorSelectedId ? entries.find(x => x.id === priorSelectedId) : undefined;
@@ -353,7 +444,13 @@ export const buildMusicNoteLyricVersionPatch = (song:any,slot:MusicNoteLyricSlot
   const lane:LyricHistoryLane=adding
     ? (entry.lang==='ko'?'ko':other.lang==='ko'?'foreign':'secondForeign')
     : lyricHistoryLaneForCurrent(song?.lyricGenerationHistoryV1,current,current.lane);
-  const archive=setLatestMusicNoteLyricVersion(song?.lyricGenerationHistoryV1,lane,before,entry);
+  // 최초 원본 id 는 같은 저장에 편승해 기록한다(추가 문서·쓰기 없음). 이미 기록된 값은 바뀌지 않는다.
+  const existingOrigins=readLyricOriginIds(song?.lyricOriginIdsV1);
+  const originPlan=planMusicNoteLyricOriginIds(song?.lyricGenerationHistoryV1,lane,before,entry,existingOrigins[lane]);
+  const laneOrigins={...(existingOrigins[lane]||{}),...originPlan};
+  const archive=setLatestMusicNoteLyricVersion(song?.lyricGenerationHistoryV1,lane,before,entry,laneOrigins);
+  const lyricOriginIdsV1=mergeLyricOriginIds(existingOrigins,{[lane]:laneOrigins},song?.lyricGenerationHistoryV1);
+  assertLyricOriginReferencesKept(existingOrigins,song?.lyricGenerationHistoryV1,lyricOriginIdsV1,archive);
   const applied=song?.appliedKeywords || {};
   const lyricsByLanguage={...(applied.lyricsByLanguage||{})};
   const titlesByLanguage={...(applied.titlesByLanguage||{})};
@@ -363,6 +460,7 @@ export const buildMusicNoteLyricVersionPatch = (song:any,slot:MusicNoteLyricSlot
     ...(nextSlots.korean.title !== String(song?.koreanTitle||'') ? {koreanTitle:nextSlots.korean.title} : {}),
     ...(nextSlots.english.title !== String(song?.englishTitle||'') ? {englishTitle:nextSlots.english.title} : {}),
     lyricGenerationHistoryV1:archive,
+    lyricOriginIdsV1,
     appliedKeywords:{lyricLanguages:languages,titleLanguages:languages,secondaryLanguage:nextSlots.english.lang,lyricsByLanguage,titlesByLanguage},
   };
 };
@@ -371,3 +469,67 @@ export const buildMusicNoteLyricVersionPatch = (song:any,slot:MusicNoteLyricSlot
 // language. Protect the other card's visible AND canonical languages.
 export const isLyricLanguageChoiceBlocked = (target:string, visible:string|undefined, otherLanguages:readonly string[], busy=false) =>
   busy || target===visible || otherLanguages.includes(target);
+
+// 모호(미확정) 곡의 명시적 원본 확인: 사용자가 고른 기존 entry 를 그 언어의 원본으로 기록한다(entry 는 하나도 바꾸지 않는다).
+// 기록이 없거나 ''(미확정)인 언어만 대상이며, 이미 확정된 원본은 바꿀 수 없다. history 는 그대로 함께 보내
+// 기존 가사 저장 경로(지문 보호·임시 저장·동기화)를 그대로 탄다.
+export const buildMusicNoteLyricOriginConfirmPatch = (song:any,slot:MusicNoteLyricSlot,entryId:string) => {
+  const current=musicNoteLyricSlots(song)[slot];
+  const lane=lyricHistoryLaneForCurrent(song?.lyricGenerationHistoryV1,current,current.lane);
+  const archive=readRecentLyricHistory(song?.lyricGenerationHistoryV1);
+  const entry=archive[lane]?.entries.find(x=>x.id===entryId&&x.lang===current.lang);
+  if(!entry)throw new Error('lyric-origin-id-missing-entry');
+  const existing=readLyricOriginIds(song?.lyricOriginIdsV1);
+  let prior=existing[lane]?.[current.lang];
+  // 끊어진 기록(가리키는 entry 가 없음)은 보호할 원본이 없으므로 재확인을 허용한다. 살아 있는 id 는 바꿀 수 없다.
+  if(prior&&!archive[lane]?.entries.some(x=>x.id===prior&&x.lang===current.lang))prior='';
+  if(prior!==undefined&&prior!==''&&prior!==entryId)throw new Error('lyric-origin-id-conflict');
+  if(prior===undefined&&resolveMusicNoteLyricOrigin(archive[lane],current.lang).certain)throw new Error('lyric-origin-already-confirmed');
+  const lyricOriginIdsV1=mergeLyricOriginIds(existing,{[lane]:{[current.lang]:entryId}},song?.lyricGenerationHistoryV1);
+  // 구버전 writer(APP≤494)는 "최신 수정본(selected)"을 교체한다. 사용자가 고른 원본이 지금 selected 면 구버전 저장 한 번에 원본 entry 가 사라질 수 있다
+  // (구버전 코드 실행 검증으로 확인). 그래서 같은 내용의 최신 복사본을 새 selected 로 추가해 구버전이 복사본만 교체하게 한다 — entry 는 하나도 삭제하지 않는다.
+  // 이력 용량이 모자라 복사본을 못 만들면 확인하지 않고 거부한다(데이터 변경·삭제 0) — 다른 버전을 고르면 용량을 늘리지 않고 확정할 수 있다.
+  const lanePatch=archive[lane]!;
+  if(lanePatch.selectedId===entryId){
+    const maxAt=lanePatch.entries.reduce((m,x)=>Math.max(m,x.at),-1);
+    const copy:LyricHistoryEntry={...entry,id:(entry.id.length<=112?entry.id:entry.id.slice(0,112))+'-latest',at:maxAt+1};
+    if(!lanePatch.entries.some(x=>x.id===copy.id)){
+      const withCopy:LyricHistoryV1={...archive,[lane]:{entries:[...lanePatch.entries,copy],selectedId:copy.id}};
+      try{assertRecentLyricHistoryBudget(withCopy);return {lyricGenerationHistoryV1:withCopy,lyricOriginIdsV1};}
+      catch{throw new Error('lyric-origin-copy-capacity');}
+    }
+  }
+  return {lyricGenerationHistoryV1:archive,lyricOriginIdsV1};
+};
+
+// Studio 하트 저장(setDoc merge)이 쓸 lyricGenerationHistoryV1.
+// merge 는 lane.entries 배열을 통째로 교체한다. 문서가 이미 있는지(Music Note 에서 만든 entry 가 있는지) 읽기 없이는 알 수 없으므로,
+// 존재 여부를 추측하지 않고 Firestore 서버 쪽 arrayUnion 으로 쓴다: 문서가 없으면 Studio entry 로 새로 만들고(첫 저장 기록 유지),
+// 이미 있으면 기존 entry 는 그대로 두고 없는 Studio entry 만 합친다(손실 0, 추가 읽기 0). selectedId 는 Studio 가 덮어쓰는 가사와 일치하도록 Studio 값.
+// arrayUnion 은 firebase 의 것을 주입한다(순수 함수 유지·테스트 가능). 읽을 수 없는 history 는 쓰지 않는다(undefined → 호출자가 필드 제외).
+export const buildStudioHeartHistoryUnionWrite = (
+  studioHistory: unknown,
+  arrayUnion: (...items: any[]) => unknown,
+): Record<string, { entries: unknown; selectedId: string }> | undefined => {
+  if (!studioHistory) return undefined;
+  let archive: LyricHistoryV1;
+  try { archive = readRecentLyricHistory(studioHistory); } catch { return undefined; }
+  const out: Record<string, { entries: unknown; selectedId: string }> = {};
+  for (const lane of lyricLanes) {
+    const item = archive[lane];
+    if (item) out[lane] = { entries: arrayUnion(...item.entries), selectedId: item.selectedId };
+  }
+  return Object.keys(out).length ? out : undefined;
+};
+// Studio 하트 저장에서 Firestore 로 보낼 payload 결정(App.tsx 가 그대로 호출). 문서 ref 가 정해진 경로(연결/결정적 id: setDoc merge)만 history 를 arrayUnion 으로 바꾸고,
+// addDoc(새 문서) 경로는 평범한 값 그대로다. 읽을 수 없는 history 는 필드에서 제외한다. 입력 payload 는 바꾸지 않는다(로컬 상태·sync item 은 평범한 값 유지).
+export const buildStudioHeartWritePayload = (
+  payload: Record<string, any>,
+  writesExistingRef: boolean,
+  arrayUnion: (...items: any[]) => unknown,
+): Record<string, any> => {
+  if (!writesExistingRef || !payload.lyricGenerationHistoryV1) return payload;
+  const { lyricGenerationHistoryV1, ...rest } = payload;
+  const union = buildStudioHeartHistoryUnionWrite(lyricGenerationHistoryV1, arrayUnion);
+  return union ? { ...rest, lyricGenerationHistoryV1: union } : rest;
+};

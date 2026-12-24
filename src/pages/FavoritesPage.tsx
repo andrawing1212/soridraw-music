@@ -5,7 +5,7 @@ import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
 import LyricLanguageAddCard from '../components/music/LyricLanguageAddCard';
-import { captureDisplayedKoreanLyric, musicNoteLyricFingerprint, buildMusicNoteLyricVersionPatch, isLyricLanguageChoiceBlocked, type LyricHistoryEntry, musicNoteLyricSlots, musicNoteLyricDisplaySlots, lyricHistoryLaneForCurrent, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, musicNoteLyricOriginalToggleEntry, musicNoteLyricOriginalEntry, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
+import { captureDisplayedKoreanLyric, musicNoteLyricFingerprint, buildMusicNoteLyricVersionPatch, isLyricLanguageChoiceBlocked, type LyricHistoryEntry, musicNoteLyricSlots, musicNoteLyricDisplaySlots, lyricHistoryLaneForCurrent, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, musicNoteLyricOriginalToggleEntry, musicNoteLyricOriginalEntry, readLyricOriginIds, resolveMusicNoteLyricOrigin, musicNoteLyricOriginCandidates, buildMusicNoteLyricOriginConfirmPatch, lyricHistoryNearCapacity, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
 import { renderLyricCueHighlight } from '../lib/lyricCueHighlight';
 import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCues } from '../lib/lyricCueProjection';
 import { runV1MutationBoundary } from '../data/v1MutationBoundary';
@@ -1261,6 +1261,8 @@ export default function FavoritesPage({
   const detailDraftStorageConflictsRef = useRef(new Set<string>());
   const [noteLyricBusy,setNoteLyricBusy]=useState<{id:string;slot:MusicNoteLyricSlot;first:boolean}|null>(null);
   const [noteLyricPicker,setNoteLyricPicker]=useState<{id:string;slot:MusicNoteLyricSlot}|null>(null);
+  // 미확정 원본의 '원본 확인' 검토 상태(이 기기 화면 상태일 뿐 — 취소하면 저장·API·읽기/쓰기가 없다).
+  const [noteOriginReview,setNoteOriginReview]=useState<{id:string;slot:MusicNoteLyricSlot;choice:string|null}|null>(null);
   const [noteLyricFailure,setNoteLyricFailure]=useState<{uid:string;id:string;request:number;slot:MusicNoteLyricSlot;message:string}|null>(null);
   const noteLyricEditorRef=useRef<{source:any;slot:MusicNoteLyricSlot;visible:ReturnType<typeof resolveRecentLyricLocalView>['entry'];initialText:string;key:string;request:number}|null>(null);
   const noteLyricRemotePendingRef=useRef<{uid:string;id:string;version:number}|null>(null);
@@ -5458,9 +5460,13 @@ export default function FavoritesPage({
     let archive;
     try {archive=readRecentLyricHistory(song?.lyricGenerationHistoryV1)[lane];}catch{archive=undefined;}
     // #1603: 카드마다 "최초 원본 1 + 최신 수정본 1"만 보인다. 기존 다중 버전의 중간 entry 는 데이터에 보존되지만 여기서 숨긴다.
-    const original=musicNoteLyricOriginalToggleEntry(archive,current);
+    // 언어별 최초 원본 id(lyricOriginIdsV1)가 있으면 그것이 최우선이고, 없으면 기존 데이터를 보수적으로 읽는다. 미확정(모호)이면 어떤 entry 도 원본으로 보이지 않는다.
+    const originId=readLyricOriginIds(song?.lyricOriginIdsV1)[lane]?.[current.lang];
+    const originStatus=resolveMusicNoteLyricOrigin(archive,current.lang,originId).status;
+    const original=musicNoteLyricOriginalToggleEntry(archive,current,originId);
     const cursor=original&&noteLyricCursorsRef.current[key]===original.id?original.id:undefined;
-    return {key,current,original,...resolveRecentLyricLocalView(archive,current,cursor)};
+    const originCandidates=originStatus==='unconfirmed'?musicNoteLyricOriginCandidates(archive,current.lang):[];
+    return {key,current,original,originStatus,originCandidates,...resolveRecentLyricLocalView(archive,current,cursor)};
   };
   const setNoteLyricCursor=(key:string,cursor:string|null)=>{
     const next={...noteLyricCursorsRef.current};
@@ -5542,7 +5548,8 @@ export default function FavoritesPage({
       :message.includes('draft-refresh-required')?'곡을 다시 열어 최신 내용을 확인해주세요.'
       :message.includes('draft-storage-unavailable')||message.includes('draft-lock-unavailable')?'기기에 가사를 저장하지 못했습니다. 저장되지 않았으니 다시 시도해주세요.'
       :message.includes('draft-storage-conflict')?'같은 곡의 임시 저장본이 겹칩니다. 기존 기록은 보호됩니다.'
-      :message.includes('capacity')?'가사 이력 저장 한도에 도달했습니다. 기존 가사는 유지됩니다.'
+      :message.includes('origin-copy-capacity')?'가사 이력 용량이 부족해 이 가사를 원본으로 확인할 수 없습니다. 다른 버전을 선택해 주세요. 기존 가사는 그대로입니다.'
+      :message.includes('capacity')?'가사 이력 저장 한도에 도달했습니다. 기존 가사는 모두 유지됩니다. 카드의 "원본 확인"으로 원본을 지정하면 이후 수정은 최신 수정본만 교체해 용량이 늘지 않습니다.'
       :message.includes('concurrent')?'다른 기기 또는 기존 수정 내용이 변경되었습니다. 다시 시도해주세요.'
       :message.includes('lyric-translation-cue-structure')?'원곡의 악기·보컬 큐를 보존할 수 없어 생성 결과를 저장하지 않았습니다. 다시 시도해주세요.'
       :message.includes('timeout')?'가사 생성 시간이 너무 오래 걸립니다. 다시 시도해주세요.'
@@ -5564,6 +5571,9 @@ export default function FavoritesPage({
     const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
     if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages))return;
     if(!view.entry.text.trim()&&!other.entry.text.trim()){showFavoriteToast('기준이 될 가사가 없습니다.');return;}
+    // 최초 원본이 확정되지 않은(시계·병합이 모호한) 곡은 잘못된 원본으로 AI 를 호출하지 않는다. 기존 가사·버전은 모두 그대로 보존된다.
+    if(view.originStatus==='unconfirmed'&&lyricHistoryNearCapacity(source.lyricGenerationHistoryV1)){showFavoriteToast('가사 이력 용량이 거의 찼습니다. 기존 가사는 모두 보존되어 있습니다. 카드의 "원본 확인" 후 다시 시도해주세요.',6000);return;}
+    if(regen&&view.originStatus==='unconfirmed'){showFavoriteToast('최초 원본이 확정되지 않은 곡이라 다시 생성하지 않았습니다. 기존 가사는 모두 보존되어 있습니다.',6000);return;}
     if(!notePrivateLyricVerified){showFavoriteToast('현재 비공개 상태를 확인하지 못했습니다. 다시 열어주세요.');return;}
     noteLyricBusyRef.current=true;setNoteLyricPicker(null);setNoteLyricFailure(null);
     setNoteLyricBusy({id,slot,first:!view.current.text.trim()});
@@ -5678,6 +5688,8 @@ export default function FavoritesPage({
     finally{noteLyricBusyRef.current=false;setIsTranslating(false);}
   };
   // 상세가 닫히면(어떤 경로든) 남은 확인 팝업도 닫는다. 생성 중에는 결과 알림을 위해 그대로 둔다.
+  // 원본 확인 화면은 그 곡을 연 동안에만 유효하다: 상세를 닫거나 다른 곡으로 바뀌면 초기화한다(선택 상태만 버림 — 저장 없음).
+  useEffect(()=>{const openId=selectedSong?getFavoriteDocumentId(selectedSong):'';setNoteOriginReview(prev=>prev&&prev.id===openId?prev:null);},[selectedSong?.id,selectedSong?.firestoreId]);
   useEffect(()=>{if(!selectedSong&&!noteLyricRegenSubmitRef.current)setNoteLyricRegenDialog(null);},[selectedSong]);
   const openNoteLyricRegenerate=(slot:MusicNoteLyricSlot)=>{
     const source=noteLyricSelectedRef.current;
@@ -5707,6 +5719,28 @@ export default function FavoritesPage({
     }
     try{await generateNoteLyric(dialog.slot,undefined,{regenerate:true});}
     finally{noteLyricRegenSubmitRef.current=false;setNoteLyricRegenDialog(null);}
+  };
+  const canReviewNoteLyricOrigin=(slot:MusicNoteLyricSlot)=>{
+    const view=readNoteLyricView(selectedSong,slot);
+    return view.originStatus==='unconfirmed'&&view.originCandidates.length>=2&&notePrivateLyricVerified&&!isSelectedSongReadOnly&&!isEditing&&!noteLyricBusy&&!isFavoriteDetailOpening;
+  };
+  const openNoteOriginReview=(slot:MusicNoteLyricSlot)=>{
+    if(!canReviewNoteLyricOrigin(slot))return;
+    setNoteOriginReview({id:getFavoriteDocumentId(selectedSong),slot,choice:null});
+  };
+  const cancelNoteOriginReview=()=>setNoteOriginReview(null);
+  // 확인은 기존 가사 저장 경로(임시 저장 outbox → 조건부 저장)에 그대로 편승한다: 별도 문서·읽기·쓰기 없음, 가사 저장 W1 1회.
+  // 다른 기기가 먼저 확정한 원본과 다르면 저장 트랜잭션이 충돌로 거부하고 이미 확정된 원본은 바뀌지 않는다.
+  const confirmNoteLyricOrigin=async()=>{
+    const review=noteOriginReview,source=noteLyricSelectedRef.current,uid=String(user?.uid||'');
+    if(!review?.choice||!source||!uid||noteLyricBusyRef.current||isEditing||!notePrivateLyricVerified||isSelectedSongReadOnly||getFavoriteDocumentId(source)!==review.id)return;
+    noteLyricBusyRef.current=true;setNoteLyricBusy({id:review.id,slot:review.slot,first:false});
+    try{
+      const patch=buildMusicNoteLyricOriginConfirmPatch(source,review.slot,review.choice);
+      await commitNoteLyricPatch(source,patch,favoriteDetailOpenRequestRef.current,uid);
+      setNoteOriginReview(null);
+    }catch(error){console.error('Music Note origin confirm failed:',error);showFavoriteToast('원본 확인 실패: '+noteLyricError(error),6000);}
+    finally{noteLyricBusyRef.current=false;setNoteLyricBusy(null);}
   };
   const noteCueCustomNames=()=>lyricCueCustomSectionNames(selectedSong?.appliedKeywords?.customStructure);
   const noteCueSlot=(slot:MusicNoteLyricSlot,song=selectedSong):MusicNoteLyricSlot=>musicNoteLyricDisplaySlots(song)[0]===slot?'korean':'english';
@@ -5741,8 +5775,52 @@ export default function FavoritesPage({
   const renderNoteLyricBox = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
     const showToggle = Boolean(view.original) && !(isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en'));
+    const canReviewOrigin = canReviewNoteLyricOrigin(slot);
+    const review = noteOriginReview && noteOriginReview.slot === slot && noteOriginReview.id === getFavoriteDocumentId(selectedSong) ? noteOriginReview : null;
+    if (review && view.originStatus === 'unconfirmed') {
+      // 미확정 원본 확인: 기존 가사 후보를 읽기 전용으로 열람·비교하고, 사용자가 명시적으로 고른 하나만 원본으로 기록한다(entry 는 하나도 바뀌지 않는다).
+      const nearCapacity = lyricHistoryNearCapacity(selectedSong?.lyricGenerationHistoryV1);
+      return (
+        <div className="soridraw-musicnote-lyric-box soridraw-lyric-origin-review relative">
+          <div className="rounded-2xl border border-black/20 bg-black/15 p-4 text-sm text-white/85">
+            <p className="font-bold text-white">최초 원본 확인</p>
+            <p className="mt-1 text-xs leading-5 text-white/65">이 곡은 최초 원본을 자동으로 알 수 없습니다. 아래 가사 중 최초 원본을 직접 골라주세요. 확인하면 이후 다시 생성은 그 가사를 기준으로 하며, 기존 가사는 하나도 삭제되지 않습니다. 한 번 확인한 원본은 바꿀 수 없습니다.</p>
+            {nearCapacity && <p role="status" className="mt-2 text-xs leading-5 text-[#FFC1BC]">가사 이력 용량이 거의 찼습니다. 원본을 확인하면 이후 수정은 최신 수정본만 교체해 용량이 늘지 않습니다.</p>}
+            <ul className="mt-3 space-y-2" aria-label="최초 원본 후보">
+              {view.originCandidates.map((candidate, index) => {
+                const chosen = review.choice === candidate.id;
+                const isCurrent = candidate.text.trim() === view.current.text.trim();
+                return (
+                  <li key={candidate.id}>
+                    <button type="button" aria-pressed={chosen} disabled={!!noteLyricBusy}
+                      onClick={() => setNoteOriginReview({ ...review, choice: chosen ? null : candidate.id })}
+                      className={cn('w-full rounded-xl border px-3 py-2 text-left text-xs leading-5 transition-colors', chosen ? 'border-[#FFC1BC] bg-[#FFC1BC]/10 text-white' : 'border-white/12 bg-black/25 text-white/75 hover:text-white')}>
+                      <span className="mb-1 block font-bold">{'버전 ' + (index + 1) + (isCurrent ? ' · 현재 가사' : '')}{chosen ? ' · 선택됨' : ''}</span>
+                      <span className="block max-h-28 overflow-y-auto whitespace-pre-wrap">{normalizeFavoriteLyricsForDisplay(candidate.text)}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-3 flex justify-end gap-2">
+              <button type="button" disabled={!!noteLyricBusy} onClick={cancelNoteOriginReview}
+                className="rounded-full border border-white/12 bg-black/45 px-3 py-1 text-xs font-bold text-white/85 disabled:opacity-40">취소</button>
+              <button type="button" disabled={!review.choice || !!noteLyricBusy} onClick={() => void confirmNoteLyricOrigin()}
+                className="rounded-full border border-[#FFC1BC]/60 bg-[#FFC1BC]/15 px-3 py-1 text-xs font-bold text-[#FFC1BC] disabled:opacity-40">선택한 가사를 원본으로 확인</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="soridraw-musicnote-lyric-box relative">
+        {canReviewOrigin && (
+          <button type="button" aria-label="최초 원본 확인" title="최초 원본이 확정되지 않았습니다. 눌러서 원본을 확인하세요."
+            onClick={() => openNoteOriginReview(slot)}
+            className="soridraw-lyric-origin-confirm absolute right-4 top-3 z-[1] rounded-full border border-[#FFC1BC]/50 bg-black/45 px-3 py-1 text-xs font-bold text-[#FFC1BC] backdrop-blur-sm transition-colors hover:text-white">
+            원본 확인
+          </button>
+        )}
         {showToggle && (
           <button type="button" aria-pressed={view.historical}
             aria-label={view.historical ? '수정본 보기' : '원본 보기'} title={view.historical ? '수정본 보기' : '원본 보기'}
@@ -5752,7 +5830,7 @@ export default function FavoritesPage({
             {view.historical ? '수정본' : '원본'}
           </button>
         )}
-        <div className={cn('soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-auto rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 whitespace-pre-wrap', slot === 'english' ? 'text-white/72' : 'text-white/88', showToggle && 'soridraw-lyric-body-with-toggle pt-12')}>
+        <div className={cn('soridraw-musicnote-lyric-body custom-scrollbar max-h-[380px] overflow-y-auto overscroll-auto rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 whitespace-pre-wrap', slot === 'english' ? 'text-white/72' : 'text-white/88', (showToggle || canReviewOrigin) && 'soridraw-lyric-body-with-toggle pt-12')}>
           {renderLyricCueHighlight(noteLyricDisplay(slot) as string)}
         </div>
       </div>
@@ -5836,7 +5914,7 @@ export default function FavoritesPage({
           }
           return;
         }
-        const patch={lyrics:canonical.lyrics,appliedKeywords:canonical.appliedKeywords,lyricGenerationHistoryV1:canonical.lyricGenerationHistoryV1,koreanTitle:canonical.koreanTitle,englishTitle:canonical.englishTitle,updatedAtMs:canonical.updatedAtMs};
+        const patch={lyrics:canonical.lyrics,appliedKeywords:canonical.appliedKeywords,lyricGenerationHistoryV1:canonical.lyricGenerationHistoryV1,lyricOriginIdsV1:canonical.lyricOriginIdsV1,koreanTitle:canonical.koreanTitle,englishTitle:canonical.englishTitle,updatedAtMs:canonical.updatedAtMs};
         applyCommittedNoteLyricFields(pending.id,patch);
         await patchMusicNoteDetailCache({uid:pending.uid,sourceId:pending.id,sourceVersion:getMusicNoteDetailSourceVersion(canonical),updates:patch});
       }catch(error){console.warn('Music Note exact lyric refresh failed:',error);showFavoriteToast('다른 기기의 새 가사를 불러오지 못했습니다. 다시 열어주세요.');}

@@ -27,6 +27,9 @@ try{
  await check('public legacy manual lyric',()=>assertSucceeds(updateDoc(favorite(owner,'public'),{lyrics:{korean:'manual'}})));
  await check('private history direct update denied',()=>assertFails(updateDoc(favorite(owner,'private'),{lyricGenerationHistoryV1:{ko:{entries:[],selectedId:'x'}}})));
  await check('public history direct update denied',()=>assertFails(updateDoc(favorite(owner,'public'),{lyricGenerationHistoryV1:{ko:{entries:[],selectedId:'x'}}})));
+ await check('private origin-id direct update denied (server only)',()=>assertFails(updateDoc(favorite(owner,'private'),{lyricOriginIdsV1:{ko:{ko:'x'}}})));
+ await check('public origin-id direct update denied (server only)',()=>assertFails(updateDoc(favorite(owner,'public'),{lyricOriginIdsV1:{ko:{ko:'x'}}})));
+ await check('legacy (unprotected) origin-id update stays allowed',()=>assertSucceeds(updateDoc(favorite(owner,'legacy'),{lyricOriginIdsV1:{ko:{ko:'x'}}})));
  await check('pending source edit denied',()=>assertFails(updateDoc(favorite(owner,'pending'),{title:'new'})));
  await check('pending lyric edit denied',()=>assertFails(updateDoc(favorite(owner,'pending'),{lyrics:{korean:'new'}})));
  await check('pending unrelated metadata allowed',()=>assertSucceeds(updateDoc(favorite(owner,'pending'),{color:'yellow'})));
@@ -40,5 +43,5 @@ try{
  await check('private physical delete',()=>assertSucceeds(deleteDoc(favorite(owner,'private'))));
  await check('protected ID recreation denied',()=>assertFails(setDoc(favorite(owner,'private'),{uid:'owner',lyrics:{korean:'new'}})));
  await check('legacy delete',()=>assertSucceeds(deleteDoc(favorite(owner,'legacy'))));
- assert.equal(passed,22);console.log('EMULATOR_RULES_PASS='+passed);
+ assert.equal(passed,25);console.log('EMULATOR_RULES_PASS='+passed);
 }finally{await env.cleanup();}

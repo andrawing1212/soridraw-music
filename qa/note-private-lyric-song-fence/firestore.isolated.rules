@@ -27,11 +27,11 @@ service cloud.firestore {
         g.visibility in ['private','public'];
     }
     function changesHistory() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['lyricGenerationHistoryV1']);
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['lyricGenerationHistoryV1','lyricOriginIdsV1']);
     }
     function changesPublicationSource() {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny([
-        'lyrics','lyricGenerationHistoryV1','koreanTitle','englishTitle','title',
+        'lyrics','lyricGenerationHistoryV1','lyricOriginIdsV1','koreanTitle','englishTitle','title',
         'appliedKeywords','prompt','searchTokens','uid','hidden','favoriteHidden',
         'deletedAt','trashedAt','favoriteRemoved','saved','sharedReadOnly'
       ]);

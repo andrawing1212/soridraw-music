@@ -3,7 +3,7 @@
 import type { firestore, auth } from 'firebase-admin';
 import { createHash } from 'node:crypto';
 import { createFavoriteSearchTokenBuilder } from './musicNoteCanonicalSearchP0';
-import { musicNoteLyricFingerprint, mergeRecentLyricHistory, assertRecentLyricHistoryBudget } from './musicNoteCanonicalHistoryP0';
+import { musicNoteLyricFingerprint, mergeRecentLyricHistory, assertRecentLyricHistoryBudget, readLyricOriginIds, mergeLyricOriginIds, assertLyricOriginReferencesKept } from './musicNoteCanonicalHistoryP0';
 
 type Row = Record<string, any>;
 type Dependencies = {
@@ -15,7 +15,7 @@ type Dependencies = {
   // Must be a trusted server-side authority check, never a client flag.
   admission: (uid: string, sourceId: string) => Promise<boolean>;
 };
-const allowed = new Set(['lyrics','koreanTitle','englishTitle','appliedKeywords','lyricGenerationHistoryV1','updatedAtMs','searchTokens']);
+const allowed = new Set(['lyrics','koreanTitle','englishTitle','appliedKeywords','lyricGenerationHistoryV1','lyricOriginIdsV1','updatedAtMs','searchTokens']);
 const id = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 180 && !v.includes('/') && v !== '.' && v !== '..';
 const row = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const fail = (code: string): never => { throw new Error(code); };
@@ -33,6 +33,15 @@ export function prepareMusicNoteCanonicalPatchP0(song: Row, patch: Row, resolveG
   if ('lyricGenerationHistoryV1' in patch) {
     updates.lyricGenerationHistoryV1 = mergeRecentLyricHistory(song.lyricGenerationHistoryV1,patch.lyricGenerationHistoryV1);
     assertRecentLyricHistoryBudget(updates.lyricGenerationHistoryV1,{...song,...updates});
+  }
+  // #1603: 최초 원본 id 는 같은 transaction 이 읽은 song 과 병합한다. 먼저 기록된 id 는 불변이고, 충돌하거나 참조 entry 가 사라지면 거부한다.
+  // (구버전/잘못된 payload 가 id 를 바꾸거나 지울 수 없다 — id 가 없는 payload 는 기존 값을 그대로 둔다.)
+  if ('lyricOriginIdsV1' in patch || song.lyricOriginIdsV1 !== undefined) {
+    try {
+      const originIds = mergeLyricOriginIds(song.lyricOriginIdsV1, patch.lyricOriginIdsV1, song.lyricGenerationHistoryV1);
+      assertLyricOriginReferencesKept(song.lyricOriginIdsV1, song.lyricGenerationHistoryV1, originIds, updates.lyricGenerationHistoryV1 ?? song.lyricGenerationHistoryV1);
+      if ('lyricOriginIdsV1' in patch) updates.lyricOriginIdsV1 = originIds; else delete updates.lyricOriginIdsV1;
+    } catch { return fail('FENCE_LYRIC_CONFLICT'); }
   }
   updates.searchTokens = createFavoriteSearchTokenBuilder(resolveGenre)({...song,...updates});
   return updates;

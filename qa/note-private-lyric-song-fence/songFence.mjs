@@ -65,7 +65,7 @@ export function createSongFence({transaction, fingerprint, prepareLyricPatch, di
       if(fingerprint(song)!==expectedFingerprint)fail("FENCE_LYRIC_CONFLICT");
       // Must be existing trusted canonical merge/sanitizer, not a raw client update.
       const updates=prepareLyricPatch(song,patch);
-      const allowed=new Set(["lyrics","koreanTitle","englishTitle","appliedKeywords","lyricGenerationHistoryV1","updatedAtMs","searchTokens"]);
+      const allowed=new Set(["lyrics","koreanTitle","englishTitle","appliedKeywords","lyricGenerationHistoryV1","lyricOriginIdsV1","updatedAtMs","searchTokens"]);
       if(!updates||!Object.keys(updates).length||Object.keys(updates).some(k=>!allowed.has(k)))fail("FENCE_PATCH_INVALID");
       const epoch=nextEpoch(g);
       // Return the exact canonical patch, never a client estimate. The receipt is

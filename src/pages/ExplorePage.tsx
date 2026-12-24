@@ -15,7 +15,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Crown, Disc3, EllipsisVertical, Grid3X3, Heart, Instagram, List, Loader2, Music2, NotebookTabs, Pencil, Play, RefreshCw, Reply, Search, Settings, ThumbsDown, UserCheck, UserPlus, UserRound, X, Youtube } from 'lucide-react';
 import { onAuthStateChanged, updateProfile, type User } from 'firebase/auth';
 import { takeExploreDormantResume424 } from '../services/exploreDormantResume424';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { registerOwnerAvatarPatch, resolveOwnerAvatarFloorUrl } from '../services/exploreProfileAvatarPatch';
 import { registerOwnerNicknamePatch, resolveOwnerNicknameFloor } from '../services/exploreProfileNicknameSync';
 import { syncAccountNicknameFromPublicSave } from '../services/exploreAccountNicknameSync';

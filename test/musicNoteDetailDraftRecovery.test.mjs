@@ -500,7 +500,7 @@ test('private preflight occurs before AI spend and before durable sending receip
 
 test('linked manual lyric edit spends zero AI credits on public, offline, owner, source or request drift', async () => {
   const page = source('src/pages/FavoritesPage.tsx');
-  const start = page.indexOf('  const saveNoteLyricEdit=async()=>{');
+  const start = page.indexOf('  const confirmNoteVersionSave=async(dialog');
   const end = page.indexOf('\n  };', start);
   assert.ok(start >= 0 && end > start, 'exact linked edit function found');
   const fn = page.slice(start, end + '\n  };'.length);
@@ -530,8 +530,14 @@ test('linked manual lyric edit spends zero AI credits on public, offline, owner,
       noteLanguageLabels: { en: { api: 'English' } },
       getFavoriteDocumentId: song => song?.id || '',
       buildMusicNoteLyricVersionPatch: (_source, slot, entry) => ({ [slot]: entry.text }),
+      buildLyricVersionPatch: () => ({ korean: 'new Korean text' }),
+      noteVersionSubmitRef: { current: false },
+      noteVersionDialogValid: (d) => auth.currentUser?.uid === d.uid && (selectedId === d.id),
+      noteLyricDirtyRef: { current: true },
+      setNoteEditLetter: () => {}, setNoteVersionDialog: () => {},
+      noteLyricParentOfKey: () => 0,
       noteLyricEntry: (lang, text, title) => ({ lang, text, title }),
-      readNoteLyricView: () => ({ entry: { lang: 'en', title: 'English title' } }),
+      readNoteLyricView: () => ({ entry: { lang: 'en', title: 'English title' }, current: { text: '' }, viewKey: null, versions: { edits: {} } }),
       buildLyricContentOnlyTranslationTarget: lang => lang,
       translateLyrics: async (_text, lang) => { expenses.push(lang); return 'Translated text'; },
       noteLyricRequest: promise => promise,
@@ -556,8 +562,8 @@ test('linked manual lyric edit spends zero AI credits on public, offline, owner,
       console: { error: () => {} },
       Error, String, Object,
     };
-    runInNewContext(transpile(fn + '\nexports.save = saveNoteLyricEdit;'), context);
-    await exports.save();
+    runInNewContext(transpile(fn + '\nexports.save = confirmNoteVersionSave;'), context);
+    await exports.save({ kind: 'save', uid: 'owner', id: 'song', fingerprint: 'f', slot: 'korean', parent: 0, letter: 'A', replace: false });
     return { expenses, committed, statuses, privateReads };
   };
   const success = await runScenario();
@@ -1304,7 +1310,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
       activeFavoriteEditorSongIdRef: { current: song.id },
       popupOpenedSongIdRef: ref(song.id), favoriteEditorReadySongIdRef: ref(song.id),
       explorePublicationStateRef: { current: {} },
-      noteLyricEditorRef: ref(), noteLyricRemotePendingRef: ref(), detailHistoryPushedRef: ref(false),
+      noteLyricEditorRef: ref(), noteLyricDirtyRef: ref(false), setNoteVersionDialog: noop, noteLyricRemotePendingRef: ref(), detailHistoryPushedRef: ref(false),
       detailDraftRefreshNeededRef: { current: new Set() },
       detailDraftStorageConflictsRef: { current: new Set() },
       draftConflictKey: (account, id) => account + ':' + id,

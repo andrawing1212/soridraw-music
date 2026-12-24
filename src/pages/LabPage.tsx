@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { ArrowLeft, FlaskConical, Power } from 'lucide-react';
 import LabStartCard from '../components/lab/LabStartCard';
 import LabWorkspace from '../components/lab/LabWorkspace';

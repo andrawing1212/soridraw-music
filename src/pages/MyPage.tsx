@@ -3,7 +3,8 @@
 // SORIDRAW_892_CACHE_SYNC_VERSION_FOUNDATION
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import StudioPageFrame from '../components/studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from '../components/studio/StudioLeftRail';
 import './MyPage.css';

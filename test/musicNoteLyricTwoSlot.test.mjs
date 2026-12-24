@@ -576,23 +576,38 @@ test('Studio 하트 저장: 문서 존재 여부를 읽지 않고도 첫 저장�
   assert.ok(app.includes('addDoc(collection(db, \'favorites\'), favoritePayload)'));
 });
 
-test('원본 확인 UI: 미확정 카드 본문 안에서만, 취소는 저장 호출 없음, 확인은 기존 가사 저장 경로(commitNoteLyricPatch)에 편승한다', () => {
+test('플로팅 버전 UI: 확인 전 쓰기·API 0, 확인은 기존 가사 저장 경로(commitNoteLyricPatch)에만 편승, 원본 확인 강제 UI 없음 (#1603 지시 대체)', () => {
   const page = source('src/pages/FavoritesPage.tsx');
-  assert.equal((page.match(/원본 확인/g) || []).length >= 1, true);
-  const box = page.slice(page.indexOf('const renderNoteLyricBox'), page.indexOf('const noteLyricPickerOpen'));
-  assert.ok(box.includes('canReviewNoteLyricOrigin(slot)') && box.includes('openNoteOriginReview(slot)') && box.includes('cancelNoteOriginReview') && box.includes('confirmNoteLyricOrigin'));
-  assert.ok(box.includes('aria-label="최초 원본 후보"'), '후보는 읽기 전용 목록');
-  assert.equal(/<textarea|<input/.test(box.slice(box.indexOf('soridraw-lyric-origin-review'), box.indexOf('soridraw-lyric-origin-confirm'))), false, '편집 입력 없음');
-  const cancel = page.slice(page.indexOf('const cancelNoteOriginReview'), page.indexOf('const cancelNoteOriginReview') + 90);
-  assert.ok(cancel.includes('setNoteOriginReview(null)') && !/commit|update|queue|fetch/.test(cancel), '취소는 화면 상태만');
-  const confirm = page.slice(page.indexOf('const confirmNoteLyricOrigin'), page.indexOf('const noteCueCustomNames'));
-  assert.ok(confirm.includes('buildMusicNoteLyricOriginConfirmPatch') && confirm.includes('commitNoteLyricPatch(source,patch'));
-  assert.equal(/onSnapshot|setInterval|addDoc|getDoc|runTransaction|setDoc|updateDoc|fetch\(/.test(confirm), false, '별도 R/W·리스너·폴링 없음');
-  // 미확정 AI 재생성 차단은 AI 호출보다 앞에 있다.
-  const gen = page.slice(page.indexOf('const generateNoteLyric'), page.indexOf('const startNoteLyricEdit'));
-  // 상세를 닫거나 다른 곡으로 바뀌면 원본 확인 상태를 버린다.
-  assert.ok(page.includes('setNoteOriginReview(prev=>prev&&prev.id===openId?prev:null)'));
-  assert.ok(page.includes("message.includes('origin-copy-capacity')") && page.indexOf("message.includes('origin-copy-capacity')") < page.indexOf("message.includes('capacity')"));
-  assert.ok(gen.indexOf("regen&&view.originStatus==='unconfirmed'") > 0 && gen.indexOf("regen&&view.originStatus==='unconfirmed'") < gen.indexOf('regenerateLyricsOnly('));
-  assert.ok(gen.indexOf('lyricHistoryNearCapacity(source.lyricGenerationHistoryV1)') < gen.indexOf('regenerateLyricsOnly('), '용량 안내가 AI 비용 발생보다 먼저');
+  assert.equal(page.includes('setNoteOriginReview') || page.includes('confirmNoteLyricOrigin'), false, '강제 원본 확인 UI 제거');
+  const slice = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
+  const noWrite = (code) => /commitNoteLyricPatch|queueFavoriteDetailPatch|updateDoc|setDoc|runTransaction|fetch\(|regenerateLyricsOnly|translate/.test(code);
+  // 열기/요청 단계는 화면 상태만 바꾼다.
+  assert.equal(noWrite(slice('const requestNoteLyricSave', 'const saveNoteLyricEdit')), false, '저장 요청(V)은 확인창만 연다');
+  assert.equal(noWrite(slice('const requestNoteVersionDelete', 'const confirmNoteVersionDelete')), false, '삭제 요청(X)은 확인창만 연다');
+  assert.equal(noWrite(slice('const openNoteLyricRegenerate', 'const closeNoteLyricRegenerate')), false, '재생성 요청은 확인창만 연다');
+  assert.equal(noWrite(slice('const selectNoteLyricNode', 'const noteKoreanSource')), false, '버전 보기 전환은 화면 상태(R0/W0)');
+  // 확인 단계는 검증 후 기존 저장 경로 1회.
+  const save = slice('const confirmNoteVersionSave', 'const requestNoteVersionDelete');
+  assert.ok(save.includes('noteVersionDialogValid(dialog)') && save.includes('commitNoteLyricPatch(editor.source,patch') && save.includes('noteVersionSubmitRef.current'), '검증·중복 실행 가드·기존 경로');
+  assert.equal(/onSnapshot|setInterval|addDoc|getDoc\(|runTransaction|setDoc|updateDoc/.test(save), false, '별도 R/W·리스너·폴링 없음');
+  const del = slice('const confirmNoteVersionDelete', 'useEffect(()=>{const openId') || slice('const confirmNoteVersionDelete', '// 상세가 닫히면');
+  assert.ok(del.includes('commitNoteLyricPatch(source,patch') && del.includes('noteVersionDialogValid(dialog)'));
+  // 만석이면 교체 번호 필수, 용량 사전 판단은 AI 비용 발생보다 먼저.
+  const regen = slice('const confirmNoteLyricRegenerate', 'const noteCueCustomNames');
+  assert.ok(regen.includes('const n=dialog.free??dialog.choice') && regen.includes('if(!n)return'));
+  const gen = slice('const generateNoteLyric', 'const noteLyricParentOfKey');
+  assert.ok(gen.indexOf('lyricVersionWouldExceedCapacity(') > 0 && gen.indexOf('lyricVersionWouldExceedCapacity(') < gen.indexOf('regenerateLyricsOnly('));
+  assert.ok(gen.includes("type:'generate',n:opts.n") && gen.includes('replace:opts.replace===true'), '성공 후에만 같은 번호 교체(patch 생성은 AI 응답 뒤)');
+  assert.ok(gen.indexOf("type:'generate',n:opts.n") > gen.indexOf('regenerateLyricsOnly('));
+  // 미저장 이탈 가드: 닫기 흐름이 가장 먼저 dirty 를 검사하고, native beforeunload 는 dirty 일 때만 등록한다.
+  const close = slice('const closeSelectedSong', 'const cancelModalEditing');
+  assert.ok(close.indexOf('noteLyricDirtyRef.current') > 0 && close.indexOf('noteLyricDirtyRef.current') < close.indexOf('flushLyricMemoPendingNow'));
+  assert.ok(page.includes("if (!noteLyricDirty) return undefined;") && page.includes("window.addEventListener('beforeunload', warn)"));
+  assert.ok(page.includes('저장하고 닫기') && page.includes('저장하지 않고 닫기') && page.includes('계속 편집하기'));
+  // 팝업 폭 규칙: 모바일 안전 여백, PC/태블릿 문구 길이에 맞춘 넓은 폭(좁은 고정폭 금지).
+  const dialogSource = source('src/components/MusicNoteLyricVersionDialog.tsx');
+  assert.ok(dialogSource.includes('w-[calc(100vw-2rem)]') && dialogSource.includes('md:w-max') && dialogSource.includes('md:max-w-[min(46rem,calc(100vw-4rem))]'));
+  // 도크 컴포넌트는 데이터 쓰기·AI 호출을 하지 않는다.
+  const dock = source('src/components/MusicNoteLyricVersionDock.tsx');
+  assert.equal(/firebase|fetch\(|updateDoc|setDoc|queueFavorite|regenerate/.test(dock), false);
 });

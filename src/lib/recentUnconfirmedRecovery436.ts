@@ -175,26 +175,36 @@ export const appendRecentLyricVersion = (history: unknown, lane: LyricHistoryLan
 // 데이터는 기존 lyricGenerationHistoryV1(레인별 entries/selectedId)을 그대로 쓴다 — 마이그레이션·스키마 변경 없음,
 // 구버전 클라이언트도 같은 값을 읽는다. Studio 의 appendRecentLyricVersion(버전 누적)은 건드리지 않는다.
 //  - 원본  : 해당 레인에서 현재 언어(lang)의 "가장 먼저 기록된" entry. 한 번 정해지면 교체하지 않는다(읽기 전용).
-//            기기 시계(at)는 역전될 수 있어 시간 순서의 1차 신호로 쓰지 않는다. selectedId 는 append/merge 에서만 바뀌고
-//            항상 가장 최근에 기록된 entry 를 가리키므로, 그 entry 가 현재 가사와 일치하면 "최신 수정본"으로 제외하고
-//            남은 같은 언어 entry 중 가장 이른 at 을 원본으로 본다(at 은 다중 버전 기존 데이터의 보조 신호).
-//            새 필드·스키마 변경 없음: 구버전 클라이언트/서버가 읽는 데이터 모양은 그대로다.
 //  - 수정본: 현재 슬롯 텍스트(= selectedId entry). 저장마다 이 entry 하나만 교체한다(새 버전 누적 금지).
 //  - 기존 다중 버전의 중간 entry 는 삭제하지 않고 보존한다(UI 에서만 숨김).
+// 원본 판정 근거(새 필드·스키마 변경 없음, 구버전 클라이언트도 같은 값을 읽는다):
+//  · selectedId 는 append/set 에서만 바뀌어 "가장 최근에 기록된 entry"를 가리킨다.
+//  · 같은 언어 entry 가 하나면 그 entry 가 원본이다.
+//  · selectedId 가 같은 언어 entry 이고 그 at 이 같은 언어 entry 중 유일한 최댓값이면 기록 순서와 시계가 일치한다
+//    → at 이 가장 이른 entry 가 원본이다(정상 시계, 3개 이상 누적 포함).
+//  · selectedId 가 최댓값이 아니면(기기 시계 역전·분기 병합·stale 병합) 정상 시계의 [a(1) sel, b(2)] 와 역전 시계의
+//    [late(500) sel, orig(1000)] 는 구조가 같아 구별할 근거가 없다. 추측으로 원본을 확정하지 않고 selected 자신을 돌려준다
+//    (토글 없음·재생성은 현재 가사 기준·selected 는 교체 대상에서 제외 → 어느 entry 도 잃지 않는다).
+//  · selectedId 가 다른 언어 entry 를 가리키면(외국어 전환 후) 이 언어의 최신 신호가 없어 at 만으로 확정하지 않는다(null).
+//  새로 쓰는 entry 의 at 은 레인 최댓값보다 크게 보정되므로(setLatestMusicNoteLyricVersion) 이후 데이터는 첫 경우에 속한다.
+//  기존 모호 데이터를 확정하는 근본 해결은 레인별 originId 영속 필드가 필요하며 별도 승인 사안이다.
+const resolveMusicNoteLyricOrigin = (
+  lane: LyricHistoryV1[LyricHistoryLane] | undefined,
+  lang: string,
+): { entry: LyricHistoryEntry | null; certain: boolean } => {
+  const same = (lane?.entries || []).filter(x => x.lang === lang);
+  if (!same.length) return { entry: null, certain: false };
+  if (same.length === 1) return { entry: same[0], certain: true };
+  const selected = same.find(x => x.id === lane?.selectedId);
+  if (!selected) return { entry: null, certain: false };
+  if (!same.every(x => x === selected || x.at < selected.at)) return { entry: selected, certain: false };
+  return { entry: same.reduce((a, b) => (b.at < a.at || (b.at === a.at && b.id < a.id)) ? b : a), certain: true };
+};
 export const musicNoteLyricOriginalEntry = (
   lane: LyricHistoryV1[LyricHistoryLane] | undefined,
   lang: string,
-  current?: Pick<LyricHistoryEntry, 'lang' | 'text'>,
-): LyricHistoryEntry | null => {
-  const same = (lane?.entries || []).filter(x => x.lang === lang);
-  if (!same.length) return null;
-  const earliest = (xs: LyricHistoryEntry[]) => xs.reduce((a, b) => (b.at < a.at || (b.at === a.at && b.id < a.id)) ? b : a);
-  // selected 가 현재 보이는 가사와 다르면(레인 밖에서 바뀐 텍스트) 최신 신호로 신뢰하지 않고 at 만으로 판정한다.
-  const selected = same.find(x => x.id === lane?.selectedId);
-  const latest = selected && (!current || sameMusicNoteLyricText(selected, current)) ? selected : undefined;
-  const rest = latest ? same.filter(x => x !== latest) : same;
-  return earliest(rest.length ? rest : same);
-};
+  _current?: Pick<LyricHistoryEntry, 'lang' | 'text'>,
+): LyricHistoryEntry | null => resolveMusicNoteLyricOrigin(lane, lang).entry;
 // 원본 보기 토글이 필요한가: 원본이 있고 현재(수정본) 텍스트와 다를 때만 그 원본을 돌려준다.
 export const musicNoteLyricOriginalToggleEntry = (
   lane: LyricHistoryV1[LyricHistoryLane] | undefined,
@@ -216,16 +226,26 @@ export const setLatestMusicNoteLyricVersion = (
   const out = readRecentLyricHistory(history);
   let entries = [...(out[lane]?.entries || [])];
   const priorSelectedId = out[lane]?.selectedId;
-  // 첫 수정/생성 직전의 보이는 텍스트가 레인에 없으면 그것이 "최초 확정 원본"이 된다.
-  if (before && !entries.some(x => sameMusicNoteLyricText(x, before))) entries.push(before);
+  // 기록 순서를 at 에 반영한다: 새로 쓰는 entry 는 레인의 모든 기존 at 보다 커야 selectedId(최신)가 항상 at 최댓값이다.
+  // 이미 저장된 entry 의 at 은 고치지 않는다(추측으로 덮어쓰기 금지).
+  const maxAt = entries.reduce((m, x) => Math.max(m, x.at), -1);
+  // 첫 수정/생성 직전의 보이는 텍스트가 레인에 없으면 그것이 "최초 확정 원본"이 된다(레인이 비어 있지 않으면 최신 쪽으로 기록).
+  let pushedBeforeAt = -1;
+  if (before && !entries.some(x => sameMusicNoteLyricText(x, before))) {
+    const kept = entries.length ? { ...before, at: Math.max(before.at, maxAt + 1) } : before;
+    pushedBeforeAt = kept.at;
+    entries.push(kept);
+  }
   if (entries.some(x => x.id === after.id)) throw new Error('lyric-history-id-conflict');
-  const original = musicNoteLyricOriginalEntry({ entries, selectedId: priorSelectedId || '' }, after.lang, before || undefined);
+  const origin = resolveMusicNoteLyricOrigin({ entries, selectedId: priorSelectedId || '' }, after.lang);
   // 지금 보이는 최신 수정본(원본이 아닌 selected entry, 같은 언어, 현재 텍스트와 동일)만 교체 대상이다.
+  // 원본이 확정되지 않은(시계 모호) 기존 데이터에서는 어떤 entry 도 삭제하지 않는다.
   const prior = priorSelectedId ? entries.find(x => x.id === priorSelectedId) : undefined;
-  if (prior && before && prior.lang === after.lang && prior.id !== original?.id && sameMusicNoteLyricText(prior, before)) {
+  if (prior && before && origin.certain && prior.lang === after.lang && prior.id !== origin.entry?.id && sameMusicNoteLyricText(prior, before)) {
     entries = entries.filter(x => x.id !== prior.id);
   }
-  entries.push(after);
+  const newestAt = Math.max(maxAt, pushedBeforeAt);
+  entries.push(after.at > newestAt ? after : { ...after, at: newestAt + 1 });
   out[lane] = { entries: entries.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), selectedId: after.id };
   assertRecentLyricHistoryBudget(out);
   return out;

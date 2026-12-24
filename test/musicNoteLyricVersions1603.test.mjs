@@ -677,3 +677,38 @@ test('Studio 저장 경로: 신규 리스너·폴링·전체 조회 없이 기�
   assert.equal(/onSnapshot|setInterval|getDocs|getDoc\(|setDoc\(|addDoc\(|updateDoc\(|fetch\(/.test(block), false);
   assert.ok(block.includes('persistLyricHistoryLocallyOrExactly') && block.includes("'add-lyrics-language'"));
 });
+
+// ---- 리뷰 보완: 하트 첫 저장 '새 문서' 판정(동작 테스트, 문자열 검사 아님) ----
+test('Studio 하트 첫 저장: 로컬이 뒤처졌거나 불확실하면 새 문서로 보지 않아 타기기 슬롯을 평범한 payload 로 덮지 않는다', () => {
+  const ok = { hasDocRef: true, linkedAuthorityId: '', deterministicDoc: true, explicitlyUnsavedAt: null, detachedAt: null, fullCatalogReady: true, initialLiveReady: true, localVersion: 5, remoteVersion: 5, existsInLocalCatalog: false };
+  assert.equal(base.isKnownNewStudioHeartDocument(ok), true);
+  assert.equal(base.isKnownNewStudioHeartDocument({ ...ok, remoteVersion: 4 }), true);
+  const uncertain = {
+    '원격 버전이 앞섬(로컬 카탈로그 뒤처짐)': { remoteVersion: 6 },
+    '로컬 버전 없음': { localVersion: 0, remoteVersion: 0 },
+    '버전이 숫자가 아님': { remoteVersion: NaN },
+    '초기 라이브 동기화 전': { initialLiveReady: false },
+    '전체 카탈로그 미준비': { fullCatalogReady: false },
+    '이미 카탈로그에 있음': { existsInLocalCatalog: true },
+    '연결된 문서': { linkedAuthorityId: 'fav-1' },
+    '결정적 id 아님': { deterministicDoc: false },
+    '이전 해제 이력': { explicitlyUnsavedAt: 123 },
+    '연결 분리 이력': { detachedAt: 123 },
+    '문서 참조 없음': { hasDocRef: false },
+  };
+  for (const [name, patch] of Object.entries(uncertain)) assert.equal(base.isKnownNewStudioHeartDocument({ ...ok, ...patch }), false, name);
+
+  // 판정이 false 면 payload 는 보호 경로: Music Note 슬롯 entry 는 합집합에서 제외되고 슬롯 선택 lane 의 lyrics 는 덮지 않는다.
+  const origin = entry('legacy-aaaa11', 1, 'ko', 'origin');
+  const slot = entry('lv1g1.bbbbbb22', 2, 'ko', 'gen1');
+  const payload = { lyrics: { korean: 'gen1', english: '' }, lyricGenerationHistoryV1: { ko: { entries: [origin, slot], selectedId: slot.id }, en: { entries: [], selectedId: null } } };
+  const union = (...items) => ({ __union: items });
+  const decide = (patch) => base.buildStudioHeartWritePayload(payload, true, union, { knownNewDocument: base.isKnownNewStudioHeartDocument({ ...ok, ...patch }) });
+  assert.equal(decide({}).lyrics.korean, 'gen1');
+  assert.equal(JSON.stringify(decide({}).lyricGenerationHistoryV1), JSON.stringify(payload.lyricGenerationHistoryV1));
+  const lagging = decide({ remoteVersion: 9 });
+  assert.equal(lagging.lyrics.korean, undefined);
+  assert.ok(lagging.lyricGenerationHistoryV1?.ko?.entries?.__union, 'arrayUnion 유지');
+  assert.equal(lagging.lyricGenerationHistoryV1.ko.selectedId, undefined, '슬롯 선택 lane 은 selectedId 도 덮지 않음');
+  assert.equal(JSON.stringify(lagging.lyricGenerationHistoryV1).includes('lv1g1'), false, '슬롯 entry 는 합치지 않음');
+});

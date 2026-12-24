@@ -5585,7 +5585,11 @@ export default function FavoritesPage({
     const regen=opts?.regenerate===true;
     const source=noteLyricSelectedRef.current;
     const uid=String(user?.uid||'');
-    if(!source||!uid||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing)return;
+    if(!source||!uid||isSelectedSongReadOnly||isFavoriteDetailOpening||source.__catalogSummary===true||noteLyricBusyRef.current||isEditing){
+      // 추가생성은 확인창이 이미 닫힌 뒤라 조용히 끝나면 생성이 시작된 것으로 오해한다. 시작하지 못한 이유를 알린다.
+      if(regen)showFavoriteToast(noteLyricBusyRef.current?'다른 가사 작업이 진행 중이라 추가생성을 시작하지 못했습니다. 끝난 뒤 다시 시도해주세요.':'지금은 추가생성을 시작할 수 없습니다. 곡을 다시 열고 시도해주세요.');
+      return;
+    }
     const id=getFavoriteDocumentId(source),request=favoriteDetailOpenRequestRef.current;
     if (detailDraftRefreshNeededRef.current.has(draftConflictKey(uid,id))) { showFavoriteToast(noteLyricError(new Error('draft-refresh-required'))); return; }
     if(noteLyricConflictRef.current===id||detailDraftStorageConflictsRef.current.has(draftConflictKey(uid,id))){showFavoriteToast('다른 기기 변경과 임시 저장본이 겹칩니다. 기존 가사를 보호하고 있습니다.');return;}
@@ -5595,7 +5599,7 @@ export default function FavoritesPage({
     const korean=noteKoreanSource(source);
     const startCursor=noteLyricCursorsRef.current[view.key];
     const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
-    if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages))return;
+    if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages)){if(regen)showFavoriteToast('이 언어는 지금 추가생성할 수 없습니다. 가사 언어를 확인한 뒤 다시 시도해주세요.');return;}
     if(!view.entry.text.trim()&&!other.entry.text.trim()){showFavoriteToast('기준이 될 가사가 없습니다.');return;}
     if(regen&&(!opts?.n||(opts.replace?!view.versions.gens[opts.n]:Boolean(view.versions.gens[opts.n])))){showFavoriteToast('추가 생성 위치가 바뀌어 다시 생성을 취소했습니다. 다시 시도해주세요.');return;}
     // 저장 공간이 모자랄 것이 분명하면 AI 비용을 쓰기 전에 멈춘다(기존 가사는 그대로, 임의 삭제 없음).

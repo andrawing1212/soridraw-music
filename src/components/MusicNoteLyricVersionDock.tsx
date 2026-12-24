@@ -181,7 +181,7 @@ export function MusicNoteLyricVersionDock({ versions, viewKey, disabled, readOnl
               const state = picked || active ? 'is-active' : saved ? 'is-saved' : 'is-empty';
               const deletable = !editing && !readOnly && !busy && Boolean(saved);
               return (
-                <div key={letter} className={'soridraw-lyric-dock-cell' + (deleteKey === key ? ' show-delete' : '')} style={{ ['--dock-i' as any]: columnOpen ? index : letters.length - 1 - index } as React.CSSProperties}>
+                <div key={letter} className={'soridraw-lyric-dock-cell' + (deleteKey === key ? ' show-delete' : '')} style={{ ['--dock-i' as any]: columnOpen ? index : letters.length - 1 - index } as React.CSSProperties} aria-hidden={columnOpen ? undefined : true}>
                   <button type="button" tabIndex={columnOpen ? 0 : -1} disabled={!interactive}
                     aria-pressed={editing ? picked : active}
                     aria-label={editing ? `${letter}에 저장${saved ? ' (기존 수정본 있음)' : ' (빈 슬롯)'}` : `수정본 ${letter}`}

@@ -37,7 +37,7 @@ import {
   resumeMusicNoteFavoriteCountDelta,
 } from './services/musicNoteFavoriteCountBatch';
 import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck, canAcknowledgeRecentSongsInlineSignal, needsRecentSongsRetainedDraftGapRead460, shouldDeferRecentSongsServerReadForPendingText, hasRecentSongsCacheRecoveryFence, markRecentSongsCacheRecoveryFence, stageRecentLyricOrCommitExact } from './lib/recentSongsSyncGate';
-import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, buildStudioHeartWritePayload, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
+import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, buildStudioHeartWritePayload, isKnownNewStudioHeartDocument, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
 import { protectRecentCanonicalSnapshotFromPreview453, pickRecentSongLiveTextPreview457, pickRecentSongLiveAppliedKeywords457 } from './lib/recentSongCanonicalPreviewGuard453';
 import './data/v2PreviewShadowMirror';
 import { createSoridrawSongId, isSoridrawSongId } from './data/v2LiveMutation';
@@ -12484,10 +12484,19 @@ const toggleCycleVariantSelection = (
       // 이 쓰기에서만 history entries 를 서버 arrayUnion 으로 보낸다: 문서가 없으면 Studio entry 로 생성(첫 저장 기록 유지), 있으면 기존 entry 보존 + 없는 것만 합침.
       // 로컬 상태·sync item 은 기존대로 평범한 값(favoritePayload)을 쓰고, Firestore 쓰기 payload 만 다르다. 추가 읽기 없음.
       // 로컬 전체 카탈로그에 이 결정적 id 문서가 없고 연결·해제 이력도 없는 첫 저장이면 보호할 기존 슬롯이 없다(읽기 0, 로컬 스토어 조회만).
-      const knownNewHeartDocument = Boolean(favoriteDocRef && !linkedFavoriteAuthorityId && useDeterministicRecentFavoriteDoc
-        && !(song as any)?.recentFavoriteExplicitlyUnsavedAt && !(song as any)?.recentFavoriteDetachedAt
-        && musicNoteFullCatalogReadyUids.has(user.uid)
-        && !favoritesStore.getFavorites().some((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef!.id));
+      // 판정 시점의 로컬/원격 버전을 다시 읽는다(앞선 await 동안 라이브 동기화가 진행됐을 수 있다). 불확실하면 기존 문서와 같은 보호 경로를 쓴다.
+      const knownNewHeartDocument = isKnownNewStudioHeartDocument({
+        hasDocRef: Boolean(favoriteDocRef),
+        linkedAuthorityId: linkedFavoriteAuthorityId,
+        deterministicDoc: useDeterministicRecentFavoriteDoc,
+        explicitlyUnsavedAt: (song as any)?.recentFavoriteExplicitlyUnsavedAt,
+        detachedAt: (song as any)?.recentFavoriteDetachedAt,
+        fullCatalogReady: musicNoteFullCatalogReadyUids.has(user.uid),
+        initialLiveReady: isMusicNoteInitialLiveReady(user.uid),
+        localVersion: readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, user.uid),
+        remoteVersion: readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, user.uid),
+        existsInLocalCatalog: Boolean(favoriteDocRef && favoritesStore.getFavorites().some((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef.id)),
+      });
       const favoriteWritePayload = buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion, { knownNewDocument: knownNewHeartDocument });
       if (favoriteDocRef) {
         await runV1MutationBoundary(
@@ -17249,6 +17258,13 @@ ${normalizePromptForDisplay(result.prompt)}
   };
   const studioWouldExceedCapacity = (song: SongResult, extraText: string, removedBytes = 0) =>
     lyricVersionWouldExceedCapacity(song, extraText, removedBytes, 40000);
+  // 추가생성이 늘리는 본문: 생성본 1개 + (이 lane 에 lv1o 원본 entry 가 아직 없으면) inlineOrigin 으로 한 번 더 보존되는 원본 사본. 사전검사가 사본을 놓치면 유료 생성 뒤에 용량으로 폐기될 수 있다.
+  const studioGenerationProbeText = (song: SongResult, view: NonNullable<ReturnType<typeof readStudioVersionView>>) => {
+    const baseText = (view.versions.base ?? view.current).text;
+    let hasOriginCopy = false;
+    try { hasOriginCopy = Boolean(readRecentLyricHistory(song.lyricGenerationHistoryV1)[view.lane]?.entries?.some(x => /^lv1o./.test(String(x.id)))); } catch { hasOriginCopy = false; }
+    return hasOriginCopy ? baseText : baseText + baseText;
+  };
   const openStudioCleanup = (lang: LanguageCode, reason?: string) => {
     const song = resultRef.current, uid = String(user?.uid || '');
     if (!song || !uid || lyricGenerationInFlight.current) return;
@@ -17267,7 +17283,7 @@ ${normalizePromptForDisplay(result.prompt)}
     if (!view || !view.current.text.trim()) return;
     const free = firstFreeGeneration(view.versions);
     // AI 호출 전에 저장 공간을 확인한다(기존 가사는 그대로, 임의 삭제 없음).
-    if (free && studioWouldExceedCapacity(song, (view.versions.base ?? view.current).text)) {
+    if (free && studioWouldExceedCapacity(song, studioGenerationProbeText(song, view))) {
       if (view.versions.hidden.length) openStudioCleanup(lang, '가사 이력 저장 공간이 부족해 추가생성할 수 없습니다.');
       else showToast(lyricGenerationFailureMessage(new Error('history-capacity'), '가사 이력 저장 공간이 부족합니다.'));
       return;
@@ -17304,7 +17320,7 @@ ${normalizePromptForDisplay(result.prompt)}
       const view = readStudioVersionView(source, lang);
       if (!view) throw new Error('recent-lyric-song-changed');
       startCursorKey = view.key; startCursor = studioLyricNodeCursorsRef.current[view.key];
-      if (studioWouldExceedCapacity(source, (view.versions.base ?? view.current).text)) throw new Error('recent-lyric-history-capacity');
+      if (studioWouldExceedCapacity(source, studioGenerationProbeText(source, view))) throw new Error('recent-lyric-history-capacity');
       await prepareLyricEdit(source);
       latestLyricEditRow(source, uid);
       const personalGeminiApiKey = await resolveGoogleGeminiApiKey(user);
@@ -17704,7 +17720,8 @@ ${normalizePromptForDisplay(result.prompt)}
     const { index: initialIndex } = latestLyricEditRow(source,uid);
     const rows = historyRef.current.map((song,index) => index === initialIndex ? nextSong : song);
     const outcome = stageRecentLyricOrCommitExact(
-      () => saveRecentSongsCache(uid,{history:rows,historyIndex:initialIndex,latestGenerationBatchId:(rows[0]?.appliedKeywords as any)?.generationBatchId || null}),
+      // 로컬 캐시의 현재 곡 포인터는 사용자가 보던 곡(historyIndexRef)을 유지한다. 곡을 바꾼 뒤 완료돼도 생성 대상 행으로 옮기지 않는다.
+      () => saveRecentSongsCache(uid,{history:rows,historyIndex:historyIndexRef.current >= 0 ? historyIndexRef.current : initialIndex,latestGenerationBatchId:(rows[0]?.appliedKeywords as any)?.generationBatchId || null}),
       async () => {
         const stableId = getLiveSoridrawSongId(source);
         // Never take the legacy whole-aggregate fallback or recreate a deleted row.

@@ -18472,13 +18472,13 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
 .soridraw-lyric-dock-column.is-open .soridraw-lyric-dock-cell { animation: soridraw-dock-letter-in .4s cubic-bezier(.34, 1.56, .64, 1) both; animation-delay: calc(var(--dock-i, 0) * 75ms + 120ms); }
 @keyframes soridraw-dock-letter-in { from { opacity: 0; transform: translateY(-14px) scale(.35); } to { opacity: 1; transform: none; } }
 .soridraw-lyric-dock-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: var(--dock-btn-w); height: var(--dock-btn-h); padding: 0 8px; border-radius: 999px; font-size: 13px; white-space: nowrap;
-  border: 1px solid rgba(255,255,255,.3); background: rgba(44,44,46,.94); color: #fff; font-weight: 800; line-height: 1; cursor: pointer; backdrop-filter: blur(6px); pointer-events: auto; transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s; }
+  border: 1px solid rgba(255,255,255,.3); background: rgba(44,44,46,.94); color: #fff; font-weight: 800; line-height: 1; cursor: pointer; backdrop-filter: blur(6px); pointer-events: inherit; transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s; }
 .soridraw-lyric-dock-btn:hover:not(:disabled) { border-color: var(--dock-accent); color: var(--dock-accent-soft); }
 .soridraw-lyric-dock-btn:disabled { opacity: .4; cursor: default; }
 .soridraw-lyric-dock-btn.is-active, .soridraw-lyric-dock-btn.is-active:hover:not(:disabled) { background: var(--dock-accent); border-color: var(--dock-accent); color: #101010; box-shadow: 0 0 12px rgba(var(--dock-accent-rgb),.45); }
 .soridraw-lyric-dock-letter.is-saved { border-color: rgba(var(--dock-accent-rgb),.55); color: var(--dock-accent-soft); }
 .soridraw-lyric-dock-letter.is-empty { border-style: dashed; border-color: rgba(255,255,255,.55); color: rgba(255,255,255,.72); background: rgba(24,24,26,.9); }
-.soridraw-lyric-dock-anchor { border: 1.5px solid var(--dock-accent); background: #101010; color: var(--dock-accent-soft); font-weight: 900; letter-spacing: .02em; box-shadow: 0 0 10px rgba(var(--dock-accent-rgb),.28); }
+.soridraw-lyric-dock-anchor { pointer-events: auto; border: 1.5px solid var(--dock-accent); background: #101010; color: var(--dock-accent-soft); font-weight: 900; letter-spacing: .02em; box-shadow: 0 0 10px rgba(var(--dock-accent-rgb),.28); }
 .soridraw-lyric-dock-anchor:hover:not(:disabled) { box-shadow: 0 0 14px rgba(var(--dock-accent-rgb),.5); }
 .soridraw-lyric-dock-anchor.needs-letter { animation: soridraw-dock-pulse 1s ease-in-out 3; }
 @keyframes soridraw-dock-pulse { 50% { box-shadow: 0 0 0 4px rgba(var(--dock-accent-rgb),.55); } }
@@ -18489,8 +18489,8 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
 .soridraw-lyric-dock-x { position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; border-radius: 999px; padding: 0; display: flex; align-items: center; justify-content: center;
   border: 1px solid rgba(255,255,255,.22); background: rgba(0,0,0,.62); color: rgba(255,255,255,.78); opacity: 0; pointer-events: none; transition: opacity .15s; cursor: pointer; }
 .soridraw-lyric-dock-x svg { width: 10px; height: 10px; }
-@media (hover: hover) { .soridraw-lyric-dock-cell:hover > .soridraw-lyric-dock-x { opacity: .75; pointer-events: auto; } }
-.soridraw-lyric-dock-cell.show-delete > .soridraw-lyric-dock-x, .soridraw-lyric-dock-x:focus-visible { opacity: .85; pointer-events: auto; }
+@media (hover: hover) { .soridraw-lyric-dock-row.is-open .soridraw-lyric-dock-cell:hover > .soridraw-lyric-dock-x, .soridraw-lyric-dock-column.is-open .soridraw-lyric-dock-cell:hover > .soridraw-lyric-dock-x { opacity: .75; pointer-events: auto; } }
+.soridraw-lyric-dock-row.is-open .soridraw-lyric-dock-cell.show-delete > .soridraw-lyric-dock-x, .soridraw-lyric-dock-column.is-open .soridraw-lyric-dock-cell.show-delete > .soridraw-lyric-dock-x, .soridraw-lyric-dock-x:focus-visible { opacity: .85; pointer-events: auto; }
 .soridraw-lyric-dock-x:hover { opacity: 1 !important; color: #fff; }
 .soridraw-lyric-dock-bar button:focus-visible { outline: 2px solid var(--dock-accent-soft); outline-offset: 2px; }
 /* 좁은 화면: 버튼을 줄이고, 가로 줄이 펼쳐지면 왼쪽 '추가생성' 버튼을 잠시 가린다(겹침 방지). */

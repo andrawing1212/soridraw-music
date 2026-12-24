@@ -159,13 +159,13 @@ export const entryForNodeKey = (view: ResolvedLyricVersions, key: VersionNodeKey
   if (key[0] === 'g') return view.gens[Number(key[1]) as GenerationNumber] || null;
   return view.edits[Number(key[1]) as ParentNumber]?.[key[2] as EditLetter] || null;
 };
-// 전광판 문구: 원본 / 1 / 원본-A / 1-B. 확정 전 임시 기준은 '현재'.
+// 전광판 문구: 원본 / 1 / 원본-A / 1-B. 확정 전 임시 기준도 화면에는 '원본'으로 표시한다(표시 문구만 — 실제 원본 ID 확정·삭제·귀속 변경 없음).
+// 확정 원본이 있는데 현재 가사가 어느 버전도 아닌 경우(숨은 기존 기록이 선택된 상태)만 '현재'.
 export const lyricVersionLabel = (view: ResolvedLyricVersions, key: VersionNodeKey | null): string => {
-  if (!key) return '현재';
-  if (key === 'o') return view.originStatus === 'unconfirmed' ? '현재' : '원본';
+  if (!key) return view.originStatus === 'confirmed' ? '현재' : '원본';
+  if (key === 'o') return '원본';
   if (key[0] === 'g') return key[1];
-  const parent = key[1] === '0' ? (view.originStatus === 'unconfirmed' ? '현재' : '원본') : key[1];
-  return `${parent}-${key[2]}`;
+  return `${key[1] === '0' ? '원본' : key[1]}-${key[2]}`;
 };
 export const lyricVersionParentLabel = (view: ResolvedLyricVersions, parent: ParentNumber) =>
   parent === 0 ? (view.originStatus === 'unconfirmed' ? '현재(임시 기준)' : '원본') : `${parent}번 가사`;

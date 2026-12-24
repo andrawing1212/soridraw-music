@@ -121,7 +121,9 @@ test('불확실 레거시(같은 언어 2개 이상, 기록 id 없음): 확정 �
   assert.equal(v.originStatus, 'unconfirmed');
   assert.equal(v.origin, null);
   assert.equal(v.base.text, 'V3', '선택된 기존 entry 가 임시 기준');
-  assert.equal(lib.lyricVersionLabel(v, v.currentKey), '현재');
+  assert.equal(lib.lyricVersionLabel(v, v.currentKey), '원본', '미확정 레거시도 화면 문구는 원본(실제 원본 ID 는 확정하지 않는다)');
+  assert.equal(v.origin, null);
+  assert.equal(lib.lyricVersionLabel(v, 'e0A'), '원본-A');
   // 이용 가능: 생성·수정·삭제 모두 가능하고 기존 entry 는 전부 보존
   s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'generate', n: 1, text: 'new' }));
   s = apply(s, lib.buildLyricVersionPatch(s, 'korean', { type: 'edit', parent: 0, letter: 'A', text: 'prov-A' }));

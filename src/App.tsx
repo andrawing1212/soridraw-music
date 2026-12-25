@@ -12511,7 +12511,7 @@ const toggleCycleVariantSelection = (
       const bundleCatalogCertain = musicNoteFullCatalogReadyUids.has(user.uid) && isMusicNoteInitialLiveReady(user.uid)
         && readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, user.uid) > 0
         && readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, user.uid) <= readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, user.uid);
-      const { writePayload: favoriteWritePayload, keptLyricFields } = planStudioHeartFavoriteWrite({
+      const { writePayload: favoriteWritePayload, keptLyricFields, localRowIsSummary } = planStudioHeartFavoriteWrite({
         payload: favoritePayload as Record<string, any>,
         arrayUnion,
         docRefId: favoriteDocRef?.id || '',
@@ -12547,6 +12547,8 @@ const toggleCycleVariantSelection = (
         ...(preservedOriginal || {}),
         ...favoritePayload,
         ...keptLyricFields,
+        // 보호 저장인데 기존 문서 내용을 모르면 가사 없는 요약 행: 상세 열기 때 기존 정확 문서 hydrate(FavoritesPage)를 타도록 표시한다.
+        ...(localRowIsSummary ? { __catalogSummary: true } : {}),
         id: createdFavoriteDocRef.id,
         firestoreId: createdFavoriteDocRef.id,
         uid: user.uid,

@@ -200,6 +200,7 @@ const KEPT_LYRIC_FIELDS = ['lyrics', 'lyricGenerationHistoryV1', 'lyricOriginIds
 // App.tsx toggleFavorite 의 하트 저장 쓰기 계획(순수 함수, 읽기·쓰기 0). 실제 앱이 이 함수로 payload 를 만들고 격리 검사도 같은 함수를 실행한다.
 //  · writePayload: setDoc(merge) 에 보낼 Firestore payload.
 //  · keptLyricFields: 보호 저장일 때 로컬 화면·동기화 항목이 유지할 기존 문서의 가사 칸.
+//  · localRowIsSummary: 기존 문서 내용을 모르는 보호 저장 → 이 기기 행은 가사 없는 요약 행이므로 __catalogSummary 를 켜서 Music Note 상세 열기 때 기존 정확 문서 hydrate 를 타게 한다(추가 읽기 아님).
 export const planStudioHeartFavoriteWrite = (input: {
   payload: Record<string, any>;
   arrayUnion: (...items: any[]) => unknown;
@@ -212,7 +213,7 @@ export const planStudioHeartFavoriteWrite = (input: {
   linkedAuthorityId: string; deterministicDocId: string;
   explicitlyUnsaved: boolean; detached: boolean; tombstoned: boolean; catalogCertain: boolean;
   knownNewDocument: boolean;
-}): { mode: StudioHeartBundleWriteMode; writePayload: Record<string, any>; keptLyricFields: Record<string, any> } => {
+}): { mode: StudioHeartBundleWriteMode; writePayload: Record<string, any>; keptLyricFields: Record<string, any>; localRowIsSummary: boolean } => {
   const hasDocRef = Boolean(input.docRefId);
   const existingDoc = input.bundleTag && hasDocRef ? input.existingDoc : null;
   const mode = decideStudioHeartBundleWrite({
@@ -225,11 +226,12 @@ export const planStudioHeartFavoriteWrite = (input: {
   let keptLyricFields: Record<string, any> = existingDoc
     ? Object.fromEntries(KEPT_LYRIC_FIELDS.filter(key => existingDoc[key] !== undefined).map(key => [key, existingDoc[key]]))
     : {};
-  if (mode === 'protect' && !existingDoc) {
+  const localRowIsSummary = mode === 'protect' && !existingDoc;
+  if (localRowIsSummary) {
     // 기존 문서 내용을 모르는 보호 저장(해제 이력 기반): Studio 사본의 가사·이력·선택을 이 기기 화면·동기화 항목에 문서 값처럼 싣지 않는다.
     // 값을 undefined 로 덮어 이 기기 행은 요약 행처럼 가사 없이 두고(상세 열람 시 서버 문서 사용), 서버 문서는 위 protect payload 가 건드리지 않는다.
     const { lyricsByLanguage: _byLanguage, ...keywords } = (input.payload.appliedKeywords && typeof input.payload.appliedKeywords === 'object' ? input.payload.appliedKeywords : {}) as Record<string, any>;
     keptLyricFields = { lyrics: undefined, lyricGenerationHistoryV1: undefined, lyricOriginIdsV1: undefined, appliedKeywords: keywords };
   }
-  return { mode, writePayload, keptLyricFields };
+  return { mode, writePayload, keptLyricFields, localRowIsSummary };
 };

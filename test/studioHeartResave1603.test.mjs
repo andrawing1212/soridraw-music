@@ -36,6 +36,7 @@ const cut = (from, to) => {
 };
 const idSegment = cut('const buildRecentFavoriteDocumentId', 'const resolvedGenre');
 const readSegment = cut('const buildRecentFavoriteDocumentId', 'const favoritePayload = sanitizeForFirestore({');
+const localSegment = cut('const localFavorite = sanitizeForFirestore({', 'setFavorites((prev) => {\n        const merged');
 const planSegment = cut('const deterministicRecentIdentity', 'if (favoriteDocRef) {\n        await runV1MutationBoundary(');
 const makeRunner = () => {
   const out = {};
@@ -47,8 +48,9 @@ const makeRunner = () => {
     ${readSegment}
     const favoritePayload = makeFavoritePayload(song, favoriteMediaPayload);
     ${planSegment}
-    return { favoriteWritePayload, keptLyricFields, favoriteDocId: favoriteDocRef ? favoriteDocRef.id : '', preservedOriginal, resaveOriginalConfirmedMissing };
+    return { favoriteWritePayload, keptLyricFields, localRowIsSummary, favoritePayload, favoriteDocId: favoriteDocRef ? favoriteDocRef.id : '', preservedOriginal, resaveOriginalConfirmedMissing };
   };
+  exports.local = (env) => { const { song, preservedOriginal, favoritePayload, keptLyricFields, localRowIsSummary, createdFavoriteDocRef, user, resolvedGenre, createdAtMs, sanitizeForFirestore } = env; ${localSegment} return localFavorite; };
   exports.docId = (uid, identity) => { ${idSegment.replace(/const buildRecentFavoriteDocumentId/, 'const build')}; return build(uid, identity); };`), { exports: out, console });
   return out;
 };
@@ -136,7 +138,11 @@ Env.prototype.save = async function save(projectedSong, extra = {}) {
   this.server.set(plan.favoriteDocId, merge(this.server.get(plan.favoriteDocId), plan.favoriteWritePayload));
   // 로컬 카탈로그 반영(App 의 localFavorite 와 같은 규칙: 보호 시 기존 문서의 가사 칸 유지) + tombstone 해제.
   this.tombstones.delete(plan.favoriteDocId);
-  this.catalog = [{ id: plan.favoriteDocId, firestoreId: plan.favoriteDocId, ...plan.favoriteWritePayload, ...plan.keptLyricFields }, ...this.catalog.filter((f) => f.id !== plan.favoriteDocId)];
+  // 이 기기 행: App.tsx localFavorite 조립 구간을 그대로 실행한다(sanitizeForFirestore 는 undefined 제거 동작 그대로).
+  const sanitize = (x) => (Array.isArray(x) ? x.map(sanitize) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined).map(([k, v]) => [k, sanitize(v)])) : x);
+  const row = appCode.local({ song, preservedOriginal: plan.preservedOriginal, favoritePayload: plan.favoritePayload, keptLyricFields: plan.keptLyricFields, localRowIsSummary: plan.localRowIsSummary,
+    createdFavoriteDocRef: { id: plan.favoriteDocId }, user: { uid: UID }, resolvedGenre: 'pop', createdAtMs: 1, sanitizeForFirestore: sanitize });
+  this.catalog = [row, ...this.catalog.filter((f) => f.id !== plan.favoriteDocId)];
   return plan;
 };
 // 해제(soft unsave): 서버 문서는 favoriteRemoved 표시만 하고 남는다. 로컬은 카탈로그에서 빼고 tombstone 을 기록한다(App.tsx unsave 경로와 같은 효과).
@@ -160,6 +166,8 @@ test('새 문서 첫 저장(독립 묶음): 이력·tombstone 이 없으면 ABC 
   assert.deepEqual(entryIds(doc).map(letterOf).filter(Boolean).sort(), ['A', 'B', 'C']);
   assert.equal(doc.lyrics.korean, '2-B');
   assert.ok(entryIds(doc).some((id) => id.startsWith('lv1o.')), '부모(원본) entry 저장');
+  assert.notEqual(env.catalog[0].__catalogSummary, true);
+  assert.equal(env.catalog[0].lyrics.korean, '2-B');
   assert.equal(env.reads, 0, '추가 읽기 0');
 });
 
@@ -194,6 +202,8 @@ test('해제→재저장(독립 묶음): Music Note 에서 지운 수정본이 �
   assert.equal(env.reads, reads, '추가 읽기 0');
   assert.equal(env.catalog[0].lyrics, undefined, '이 기기 행에 Studio 사본 가사를 문서 값처럼 싣지 않는다(요약 행, 상세는 서버 문서)');
   assert.equal(env.catalog[0].lyricGenerationHistoryV1, undefined);
+  // 가사 없는 행은 요약 행으로 표시 → FavoritesPage 의 기존 정확 문서 hydrate(__catalogSummary) 경로를 탄다(추가 읽기 아님: 사용자가 상세를 여는 기존 동작).
+  assert.equal(env.catalog[0].__catalogSummary, true, '가사 없는 행은 __catalogSummary 표시');
 });
 
 test('해제→재저장을 반복해도 결과가 같다(멱등)', async () => {
@@ -217,6 +227,7 @@ test('해제 이력이 있어도 기존 재저장 정확 읽기에서 문서가 
   env.mediaPreserved[docId] = { imageUrl: 'x' }; // 기존 코드가 이미 정확 읽기 1회를 하는 조건(휴지통 미디어 보존)
   const plan = await env.save(heart.song);
   assert.equal(env.reads, 1, '기존 재저장 읽기 1회만(추가 읽기 아님)');
+  assert.notEqual(env.catalog[0].__catalogSummary, true, '첫 저장 행은 전체 가사를 가진 행');
   assert.equal(plan.resaveOriginalConfirmedMissing, true);
   assert.equal(plan.mode, 'union');
   assert.deepEqual(entryIds(env.server.get(docId)).map(letterOf).filter(Boolean).sort(), ['A', 'B', 'C']);
@@ -234,6 +245,8 @@ test('기존 재저장 정확 읽기에서 문서가 있으면 그 문서를 보
   assert.equal(plan.mode, 'protect');
   assert.equal(env.server.get(docId).lyrics.korean, 'MUSIC-NOTE');
   assert.equal(plan.keptLyricFields.lyrics.korean, 'MUSIC-NOTE');
+  assert.notEqual(env.catalog[0].__catalogSummary, true, '기존 문서 내용을 아는 보호 저장은 문서 값 그대로의 행');
+  assert.equal(env.catalog[0].lyrics.korean, 'MUSIC-NOTE');
 });
 
 test('독립 묶음 2개는 서로 다른 문서이며 한쪽 해제·재저장이 다른 쪽·원본 부모 문서를 건드리지 않는다', async () => {
@@ -318,4 +331,13 @@ test('App.tsx 연결: 재저장 읽기 조건은 그대로(추가 읽기 없음)
   assert.ok(readCond.includes('options?.intendedAction === \'save\''));
   assert.ok(!planSegment.includes('getDoc'), '쓰기 계획 구간에 서버 읽기 없음');
   assert.ok(!planSegment.includes('onSnapshot') && !planSegment.includes('getDocs'), 'listener·전체 조회 없음');
+});
+
+test('가사 없는 보호 저장 행의 __catalogSummary 는 FavoritesPage 의 기존 정확 문서 hydrate 조건과 맞물리고 sync 항목에는 싣지 않는다', () => {
+  const page = source('src/pages/FavoritesPage.tsx');
+  // hydrate 는 __catalogSummary 일 때만 서버 문서를 읽는다(사용자가 상세를 여는 기존 동작). 표시가 없으면 읽지 않고 행 그대로 반환한다.
+  assert.ok(page.includes('(!requireStoredRecipe && !song?.__catalogSummary && !legacySharedNoteNeedsHydration273)'));
+  assert.ok(page.includes('__catalogSummary: false'), 'hydrate 후 요약 표시 해제');
+  const syncItem = cut("operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id]", 'setDoc(favoriteDocRef');
+  assert.ok(!syncItem.includes('__catalogSummary') && !syncItem.includes('localRowIsSummary'), 'sync 항목에는 요약 표시를 싣지 않는다');
 });

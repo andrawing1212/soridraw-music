@@ -4966,36 +4966,11 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"]
   text-shadow: none !important;
 }
 
-/* Command guidance and inactive Direct Lyrics button need their own visible
- * neutral tone on the light command surface. The active amber state remains. */
+/* Command guidance needs its own visible neutral tone on the light command surface. */
 html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"]
 .studio-tone-down .soridraw-command-placeholder {
   color: #756D64 !important;
   -webkit-text-fill-color: #756D64 !important;
-}
-
-html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"]
-.studio-tone-down button.soridraw-direct-lyrics-toggle[aria-pressed="false"] {
-  background: #D8D0C6 !important;
-  background-color: #D8D0C6 !important;
-  color: #443E38 !important;
-  -webkit-text-fill-color: #443E38 !important;
-  border: 0 !important;
-  box-shadow: none !important;
-}
-
-html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"]
-.studio-tone-down button.soridraw-direct-lyrics-toggle[aria-pressed="false"]:hover {
-  background: #CEC4B8 !important;
-  background-color: #CEC4B8 !important;
-  color: #2F2A26 !important;
-  -webkit-text-fill-color: #2F2A26 !important;
-}
-
-html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"]
-.studio-tone-down button.soridraw-direct-lyrics-toggle[aria-pressed="false"] svg {
-  color: currentColor !important;
-  stroke: currentColor !important;
 }
 
 /* 456 — Classic Light accent controls need readable foreground contrast.

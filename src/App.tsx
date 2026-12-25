@@ -26829,15 +26829,23 @@ function SongStructureIntegratedControlComponent({
   const [directPanelHeight, setDirectPanelHeight] = useState(0);
   const [directAnimating, setDirectAnimating] = useState(false);
   const [prevDirectOpen, setPrevDirectOpen] = useState(isLyricMode);
+  // 연속 탭/반전: 토글마다 번호를 올려 종료 타이머를 다시 잡는다(이전 타이머가 진행 중 전환을 끊지 않게).
+  const [directToggleSeq, setDirectToggleSeq] = useState(0);
   if (prevDirectOpen !== isLyricMode) {
     setPrevDirectOpen(isLyricMode);
     setDirectAnimating(true);
+    setDirectToggleSeq((seq) => seq + 1);
   }
   useEffect(() => {
     if (!directAnimating) return;
-    const timer = window.setTimeout(() => setDirectAnimating(false), 260);
+    const timer = window.setTimeout(() => {
+      // 전환 종료 시점에 바깥 카드 측정 높이를 최종 자연 높이로 한 번만 맞춘 뒤 모션 소유권을 반환한다.
+      const settledHeight = contentRef.current?.scrollHeight || 0;
+      if (settledHeight > 0) setContentHeight(settledHeight);
+      setDirectAnimating(false);
+    }, 260);
     return () => window.clearTimeout(timer);
-  }, [directAnimating]);
+  }, [directAnimating, directToggleSeq]);
   useLayoutEffect(() => {
     const el = directPanelRef.current;
     if (!el) return;
@@ -28164,8 +28172,8 @@ function SongStructureIntegratedControlComponent({
 
         <div className="flex flex-col flex-1 overflow-visible">
           <motion.div
-            animate={naturalResponsiveHeight ? undefined : { height: contentHeight }}
-            transition={naturalResponsiveHeight ? undefined : { duration: 0.25, ease: "easeOut" }}
+            animate={naturalResponsiveHeight ? undefined : { height: directAnimating ? 'auto' : contentHeight }}
+            transition={naturalResponsiveHeight ? undefined : (directAnimating ? { duration: 0 } : { duration: 0.25, ease: "easeOut" })}
             className={cn(
               "soridraw-lyrics-content-shell soridraw-menu-card-body-slot",
               naturalResponsiveHeight ? "overflow-visible" : "overflow-hidden"
@@ -28222,19 +28230,19 @@ function SongStructureIntegratedControlComponent({
 
                 {/* 직접작사 패널: 항상 마운트(초안 보존)하고 접힘/펼침만 제어. 펼침 모션은 장르/주제 카드의 .soridraw-keyword-expand-motion 재사용 */}
                 <div
-                  data-soridraw-direct-lyrics-collapse={isLyricMode ? 'open' : 'closed'}
+                  data-soridraw-direct-lyrics-collapse={isLyricMode ? 'open' : (directAnimating ? 'closing' : 'closed')}
                   aria-hidden={!isLyricMode}
                   className={cn(
                     "overflow-hidden",
-                    naturalResponsiveHeight && directAnimating && "soridraw-keyword-expand-motion"
+                    directAnimating && "soridraw-keyword-expand-motion"
                   )}
                   style={{
                     maxHeight: !isLyricMode
                       ? 0
-                      : (naturalResponsiveHeight && directPanelHeight > 0 ? directPanelHeight : 'none'),
+                      : (directPanelHeight > 0 ? directPanelHeight : 'none'),
                     opacity: isLyricMode ? 1 : 0,
                     visibility: isLyricMode || directAnimating ? 'visible' : 'hidden',
-                    ...(naturalResponsiveHeight && directAnimating
+                    ...(directAnimating
                       ? { transitionProperty: 'max-height, opacity, visibility', transitionDuration: '220ms, 220ms, 0s', transitionDelay: isLyricMode ? '0s, 0s, 0s' : '0s, 0s, 220ms' }
                       : null),
                   }}

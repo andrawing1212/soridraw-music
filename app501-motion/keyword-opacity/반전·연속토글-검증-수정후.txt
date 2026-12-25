@@ -1,0 +1,97 @@
+PASS classic/pc1440/genre 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.75→0.48, end 0/hidden/76 vs 76
+PASS classic/pc1440/genre 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":222,"card":380,"op":1,"vis":"visible","n":4}
+PASS classic/pc1440/genre 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 234/234
+PASS classic/pc1440/style 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.844→0.151, end 0/hidden/76 vs 76
+PASS classic/pc1440/style 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":279,"card":437,"op":1,"vis":"visible","n":5}
+PASS classic/pc1440/style 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 234/234
+PASS classic/pc1440/sound 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.875→0.396, end 0/hidden/76 vs 76
+PASS classic/pc1440/sound 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":336,"card":494,"op":1,"vis":"visible","n":8}
+PASS classic/pc1440/sound 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 234/234
+PASS classic/pc1440/mood 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.87→0.444, end 0/hidden/96 vs 96
+PASS classic/pc1440/mood 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":490,"card":648,"op":1,"vis":"visible","n":46}
+PASS classic/pc1440/mood 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 254/254
+PASS classic/pc1440/theme 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.869→0.371, end 0/hidden/96 vs 96
+PASS classic/pc1440/theme 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":490,"card":648,"op":1,"vis":"visible","n":47}
+PASS classic/pc1440/theme 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 254/254
+PASS classic/pc1440 페이지 오류 없음
+PASS classic/mob390/genre 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.683→0.681, end 0/hidden/76 vs 76
+PASS classic/mob390/genre 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":262,"card":456,"op":1,"vis":"visible","n":4}
+PASS classic/mob390/genre 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS classic/mob390/style 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.885→0.479, end 0/hidden/76 vs 76
+PASS classic/mob390/style 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":330,"card":524,"op":1,"vis":"visible","n":5}
+PASS classic/mob390/style 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS classic/mob390/sound 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.892→0.411, end 0/hidden/76 vs 76
+PASS classic/mob390/sound 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":398,"card":592,"op":1,"vis":"visible","n":8}
+PASS classic/mob390/sound 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS classic/mob390/mood 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.899→0.395, end 0/hidden/96 vs 96
+PASS classic/mob390/mood 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":772,"card":966,"op":1,"vis":"visible","n":52}
+PASS classic/mob390/mood 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 290/290
+PASS classic/mob390/theme 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.889→0.435, end 0/hidden/96 vs 96
+PASS classic/mob390/theme 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":824,"card":1018,"op":1,"vis":"visible","n":53}
+PASS classic/mob390/theme 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 290/290
+PASS classic/mob390 페이지 오류 없음
+PASS classic/pc1440/genre 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.749→0.491, end 0/hidden/76 vs 76
+PASS classic/pc1440/genre 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":222,"card":380,"op":1,"vis":"visible","n":4}
+PASS classic/pc1440/genre 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 234/234
+PASS classic/pc1440/style 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.869→0.122, end 0/hidden/76 vs 76
+PASS classic/pc1440/style 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":279,"card":437,"op":1,"vis":"visible","n":5}
+PASS classic/pc1440/style 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 234/234
+PASS classic/pc1440/sound 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.933→0.443, end 0/hidden/76 vs 76
+PASS classic/pc1440/sound 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":336,"card":494,"op":1,"vis":"visible","n":8}
+PASS classic/pc1440/sound 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 234/234
+PASS classic/pc1440/mood 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.89→0.447, end 0/hidden/96 vs 96
+PASS classic/pc1440/mood 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":490,"card":648,"op":1,"vis":"visible","n":46}
+PASS classic/pc1440/mood 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 254/254
+PASS classic/pc1440/theme 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.933→0.444, end 0/hidden/96 vs 96
+PASS classic/pc1440/theme 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":490,"card":648,"op":1,"vis":"visible","n":47}
+PASS classic/pc1440/theme 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 254/254
+PASS classic/pc1440 페이지 오류 없음
+PASS classic/mob390/genre 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.699→0.779, end 0/hidden/76 vs 76
+PASS classic/mob390/genre 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":262,"card":456,"op":1,"vis":"visible","n":4}
+PASS classic/mob390/genre 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS classic/mob390/style 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.889→0.443, end 0/hidden/76 vs 76
+PASS classic/mob390/style 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":330,"card":524,"op":1,"vis":"visible","n":5}
+PASS classic/mob390/style 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS classic/mob390/sound 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.919→0.444, end 0/hidden/76 vs 76
+PASS classic/mob390/sound 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":398,"card":592,"op":1,"vis":"visible","n":8}
+PASS classic/mob390/sound 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS classic/mob390/mood 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.936→0.413, end 0/hidden/96 vs 96
+PASS classic/mob390/mood 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":772,"card":966,"op":1,"vis":"visible","n":52}
+PASS classic/mob390/mood 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 290/290
+PASS classic/mob390/theme 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.916→0.403, end 0/hidden/96 vs 96
+PASS classic/mob390/theme 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":824,"card":1018,"op":1,"vis":"visible","n":53}
+PASS classic/mob390/theme 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 290/290
+PASS classic/mob390 페이지 오류 없음
+PASS studio-black/pc1440/genre 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.71→0.78, end 0/hidden/58 vs 58
+PASS studio-black/pc1440/genre 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":198,"card":364,"op":1,"vis":"visible","n":4}
+PASS studio-black/pc1440/genre 접힘 복귀 높이 동일·숨김 완료 — body 58/58 card 216/216
+PASS studio-black/pc1440/style 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.895→0.027, end 0/hidden/58 vs 58
+PASS studio-black/pc1440/style 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":249,"card":415,"op":1,"vis":"visible","n":5}
+PASS studio-black/pc1440/style 접힘 복귀 높이 동일·숨김 완료 — body 58/58 card 216/216
+PASS studio-black/pc1440/sound 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.976→0.417, end 0/hidden/58 vs 58
+PASS studio-black/pc1440/sound 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":300,"card":466,"op":1,"vis":"visible","n":8}
+PASS studio-black/pc1440/sound 접힘 복귀 높이 동일·숨김 완료 — body 58/58 card 216/216
+PASS studio-black/pc1440/mood 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.874→0.432, end 0/hidden/96 vs 96
+PASS studio-black/pc1440/mood 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":490,"card":656,"op":1,"vis":"visible","n":46}
+PASS studio-black/pc1440/mood 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 282/282
+PASS studio-black/pc1440/theme 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.88→0.225, end 0/hidden/96 vs 96
+PASS studio-black/pc1440/theme 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":490,"card":656,"op":1,"vis":"visible","n":47}
+PASS studio-black/pc1440/theme 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 282/282
+PASS studio-black/pc1440 페이지 오류 없음
+PASS studio-black/mob390/genre 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.684→0.792, end 0/hidden/76 vs 76
+PASS studio-black/mob390/genre 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":262,"card":456,"op":1,"vis":"visible","n":4}
+PASS studio-black/mob390/genre 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS studio-black/mob390/style 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.881→0.449, end 0/hidden/76 vs 76
+PASS studio-black/mob390/style 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":330,"card":524,"op":1,"vis":"visible","n":5}
+PASS studio-black/mob390/style 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS studio-black/mob390/sound 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.906→0.459, end 0/hidden/76 vs 76
+PASS studio-black/mob390/sound 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":398,"card":592,"op":1,"vis":"visible","n":8}
+PASS studio-black/mob390/sound 접힘 복귀 높이 동일·숨김 완료 — body 76/76 card 270/270
+PASS studio-black/mob390/mood 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.896→0.398, end 0/hidden/96 vs 96
+PASS studio-black/mob390/mood 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":772,"card":966,"op":1,"vis":"visible","n":52}
+PASS studio-black/mob390/mood 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 290/290
+PASS studio-black/mob390/theme 반전: 열다가 110ms 뒤 닫기 → 중간 opacity가 현재값에서 이어짐·최종 접힘 — mid 0.901→0.428, end 0/hidden/96 vs 96
+PASS studio-black/mob390/theme 빠른 5회 토글 → 펼침 안정(opacity 1·visible) — {"body":824,"card":1018,"op":1,"vis":"visible","n":53}
+PASS studio-black/mob390/theme 접힘 복귀 높이 동일·숨김 완료 — body 96/96 card 290/290
+PASS studio-black/mob390 페이지 오류 없음
+RESULT: ALL PASS

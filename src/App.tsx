@@ -21847,6 +21847,12 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               onLyricsLengthChange={setLyricsLength}
               lyricWritingStyle={lyricWritingStyle}
               onLyricWritingStyleChange={setLyricWritingStyle}
+              isLyricMode={isLyricMode}
+              onLyricModeActiveChange={setIsLyricMode}
+              lyricDraft={lyricDraft}
+              onLyricDraftChange={setLyricDraft}
+              lyricMode={lyricMode}
+              onLyricModeChange={setLyricMode}
               songStructure={songStructure}
               customStructure={customStructure}
               sectionVocalCueEnabled={sectionVocalCueEnabled}
@@ -21926,7 +21932,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   setIsInputFocused(true);
                 }}
                 onBlur={() => setIsInputFocused(false)}
-                className="w-full bg-[rgba(255,255,255,0.16)] border border-white/20 rounded-2xl py-5 pl-12 pr-52 md:pr-60 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-brand-orange/60 focus:border-brand-orange/60 transition-all duration-300 text-lg min-h-[68px] max-h-[320px] resize-none overflow-y-auto custom-scrollbar relative placeholder:text-white/60 scroll-smooth hover:border-white/30"
+                className="w-full bg-[rgba(255,255,255,0.16)] border border-white/20 rounded-2xl py-5 pl-12 pr-16 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-brand-orange/60 focus:border-brand-orange/60 transition-all duration-300 text-lg min-h-[68px] max-h-[320px] resize-none overflow-y-auto custom-scrollbar relative placeholder:text-white/60 scroll-smooth hover:border-white/30"
                 rows={1}
                 placeholder=""
               />
@@ -21938,14 +21944,14 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   animate={{ opacity: isInputFocused ? 0.78 : 0.92, y: 0, filter: 'blur(0px)' }}
                   exit={{ opacity: 0, y: -8, filter: 'blur(4px)' }}
                   transition={{ duration: 0.35, ease: 'easeOut' }}
-                  className="soridraw-command-placeholder pointer-events-none absolute left-12 right-52 md:right-60 top-1/2 -translate-y-1/2 z-10 text-base md:text-lg leading-snug text-white/65 truncate"
+                  className="soridraw-command-placeholder pointer-events-none absolute left-12 right-16 top-1/2 -translate-y-1/2 z-10 text-base md:text-lg leading-snug text-white/65 truncate"
                 >
                   {commandPlaceholderExamples[commandPlaceholderIndex]}
                 </motion.div>
               )}
             </AnimatePresence>
             {userInput && (
-              <div className="absolute right-36 md:right-40 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center">
+              <div className="absolute right-4 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center">
                 <button
                   type="button"
                   aria-label="명령창 내용 삭제"
@@ -21965,103 +21971,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 </button>
               </div>
             )}
-
-            {/* Direct Lyrics Toggle Button */}
-            <div className="absolute right-4 top-1/2 -translate-y-1/2 z-20">
-              <button
-                onClick={() => setIsLyricMode(!isLyricMode)}
-                onMouseEnter={() => setHoveredItem({ id: 'lyric-mode', label: '직접 작사', description: '가사 초안을 직접 입력하여 생성 결과에 우선 반영합니다.' })}
-                onMouseLeave={() => setHoveredItem(null)}
-                aria-pressed={isLyricMode}
-                className={cn(
-                  "soridraw-direct-lyrics-toggle flex items-center justify-center gap-2 px-4 md:px-5 py-2.5 rounded-xl text-[13px] md:text-sm font-extrabold transition-all border shadow-[0_8px_24px_rgba(0,0,0,0.28)] min-h-[42px]",
-                  isLyricMode 
-                    ? "bg-[#F4A900] text-[#18110A] border-[#F4A900] hover:bg-[#F7B31A] hover:border-[#F7B31A]" 
-                    : "bg-white/14 text-white border-white/25 hover:bg-white/20 hover:border-[#F4A900]/80"
-                )}
-              >
-                <Languages className="w-[18px] h-[18px]" />
-                직접 작사
-              </button>
-            </div>
           </div>
-
-          {/* Direct Lyrics Input Area */}
-          <AnimatePresence>
-            {isLyricMode && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className="overflow-hidden"
-              >
-                <div className="pt-2 pb-4 space-y-3">
-                  <div className="h-px bg-btn-border w-full" />
-                  <div className="flex items-center justify-between px-1">
-                    <div className="flex items-center gap-2">
-                      <Sparkles className="w-3.5 h-3.5 text-[#F4A900]" />
-                      <p className="text-[12px] font-medium text-[var(--text-secondary)]">
-                        이 아래 내용은 가사 초안으로 우선 반영됩니다.
-                      </p>
-                    </div>
-                    
-                    {/* Lyric Mode Selector */}
-                    <div className="flex items-center gap-2">
-                      <div className="flex items-center bg-btn-bg rounded-lg p-0.5 border border-btn-border shadow-btn">
-                        <button
-                          onClick={() => setLyricMode('assist')}
-                          aria-pressed={lyricMode === 'assist'}
-                          className={cn(
-                            "soridraw-lyric-mode-option px-2 py-1 rounded-md text-[10px] font-bold transition-all",
-                            lyricMode === 'assist' 
-                              ? "bg-[#F4A900] text-[#18110A] shadow-sm" 
-                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          )}
-                        >
-                          AI 보정
-                        </button>
-                        <button
-                          onClick={() => setLyricMode('preserve')}
-                          aria-pressed={lyricMode === 'preserve'}
-                          className={cn(
-                            "soridraw-lyric-mode-option px-2 py-1 rounded-md text-[10px] font-bold transition-all",
-                            lyricMode === 'preserve' 
-                              ? "bg-[#F4A900] text-[#18110A] shadow-sm" 
-                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          )}
-                        >
-                          원문 유지
-                        </button>
-                      </div>
-                      <button
-                        onClick={() => {
-                          setLyricDraft('');
-                          setIsLyricMode(false);
-                        }}
-                        onMouseEnter={() => setHoveredItem({ id: 'delete-lyric', label: '가사 삭제', description: '입력한 가사 초안을 모두 지우고 창을 닫습니다.' })}
-                        onMouseLeave={() => setHoveredItem(null)}
-                        className="p-1.5 rounded-lg bg-btn-bg border border-btn-border text-[var(--text-secondary)] hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/20 transition-all shadow-btn"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="relative group">
-                    <textarea
-                      value={lyricDraft}
-                      onChange={(e) => {
-                        setLyricDraft(e.target.value);
-                        e.target.style.height = 'auto';
-                        e.target.style.height = Math.min(e.target.scrollHeight, 320) + 'px';
-                      }}
-                      placeholder="여기에 적은 가사초안을 기초로 Ai가 보정하여 재창작됩니다.(작사를 직접 하고싶다면 '원문유지'를 이용하세요.)"
-                      className="w-full bg-[rgba(255,255,255,0.055)] border border-white/10 rounded-2xl py-4 px-5 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#F4A900]/25 focus:border-[#F4A900]/35 transition-all text-[15px] min-h-[100px] max-h-[320px] resize-none overflow-y-auto custom-scrollbar placeholder:text-white/35"
-                    />
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
 
           {/* Action Buttons Anchor */}
           <div
@@ -26739,11 +26649,30 @@ const CategorySection = React.memo(CategorySectionComponent, (prev, next) => {
 });
 
 
+type LyricStyleChoice = V1LyricWritingStyle | 'direct';
+
+const LYRIC_DIRECT_COMMON_GUIDE_TEXT = '가사 초안을 직접 작성해주세요. 가사에 우선 반영됩니다.';
+const LYRIC_STYLE_GUIDE_TEXT: Record<LyricStyleChoice, string> = {
+  default: '주제와 분위기에 맞춰 자연스럽게 가사를 작성합니다.',
+  kimEana: '구체적인 장면과 감정의 흐름을 중심으로 이야기를 풀어갑니다.',
+  direct: LYRIC_DIRECT_COMMON_GUIDE_TEXT,
+};
+const LYRIC_DIRECT_MODE_GUIDE_TEXT = {
+  assist: '일부 가사는 있는데 완성시키기 힘드시나요? 가사 초안을 입력해서 생성해보세요. AI가 표현과 흐름을 자연스럽게 다듬어 줍니다.',
+  preserve: '작사를 직접 해보시는건 어떠세요? 여기에 작성한 가사 원문을 그대로 사용합니다.',
+} as const;
+
 interface SongStructureIntegratedControlProps {
   lyricsLength: LyricsLength;
   onLyricsLengthChange: (val: LyricsLength) => void;
   lyricWritingStyle: V1LyricWritingStyle;
   onLyricWritingStyleChange: (val: V1LyricWritingStyle) => void;
+  isLyricMode: boolean;
+  onLyricModeActiveChange: (active: boolean) => void;
+  lyricDraft: string;
+  onLyricDraftChange: (value: string) => void;
+  lyricMode: 'assist' | 'preserve';
+  onLyricModeChange: (mode: 'assist' | 'preserve') => void;
   songStructure: SongStructure;
   customStructure: CustomSectionItem[];
   sectionVocalCueEnabled: boolean;
@@ -26774,6 +26703,12 @@ function SongStructureIntegratedControlComponent({
   onLyricsLengthChange,
   lyricWritingStyle,
   onLyricWritingStyleChange,
+  isLyricMode,
+  onLyricModeActiveChange,
+  lyricDraft,
+  onLyricDraftChange,
+  lyricMode,
+  onLyricModeChange,
   songStructure,
   customStructure,
   sectionVocalCueEnabled,
@@ -26871,7 +26806,7 @@ function SongStructureIntegratedControlComponent({
   useStableContentHeight(
     contentRef,
     setContentHeight,
-    [lyricsLength, songStructure, customStructure],
+    [lyricsLength, songStructure, customStructure, isLyricMode, lyricMode, lyricWritingStyle],
     undefined,
     !naturalResponsiveHeight
   );
@@ -28167,40 +28102,106 @@ function SongStructureIntegratedControlComponent({
             )}
           >
             <div ref={contentRef} className="space-y-3 flex-1 flex flex-col justify-start">
-              {/* 공통 작사 스타일 */}
+              {/* 공통 작사 스타일: 기본형 · 이야기형 · 직접작사 (내부 엔진 ID default/kimEana 불변) */}
               <div className="space-y-2">
                 <p className="soridraw-split-accent-label text-[14px] md:text-[15px] font-bold text-[#FFD36A] uppercase tracking-wider">│작사 스타일</p>
-                <div className="grid grid-cols-2 gap-2 rounded-2xl border border-btn-border bg-btn-bg p-1 shadow-btn">
+                <div className="grid grid-cols-3 gap-1 rounded-2xl border border-btn-border bg-btn-bg p-1 shadow-btn">
                   {([
-                    { id: 'default', label: '기본', description: 'Story Context와 장르에 맞춰 자유롭게 작사합니다.' },
-                    { id: 'kimEana', label: '김이나식', description: '캐릭터·말맛·생활감 중심의 작법 보조를 적용합니다.' },
-                  ] as Array<{ id: V1LyricWritingStyle; label: string; description: string }>).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-soridraw-selected={lyricWritingStyle === item.id ? 'true' : 'false'}
-                      aria-pressed={lyricWritingStyle === item.id}
-                      onClick={() => {
-                        onLyricWritingStyleChange(item.id);
-                        writeStoredV1LyricWritingStyle(item.id);
-                        onHover({ id: `lyric-writing-${item.id}`, label: item.label, labelKo: item.label, description: item.description, _ts: Date.now() });
-                      }}
-                      onMouseEnter={() => onHover({ id: `lyric-writing-${item.id}`, label: item.label, labelKo: item.label, description: item.description })}
-                      onMouseLeave={() => onHover(null)}
-                      className={cn(
-                        "rounded-xl px-3 py-2.5 text-[13px] font-black transition-all",
-                        lyricWritingStyle === item.id
-                          ? "bg-[#FFB400] text-[#171717] shadow-md"
-                          : "text-[var(--text-secondary)] hover:bg-btn-hover hover:text-[var(--text-primary)]"
-                      )}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                    { id: 'default', label: '기본형', description: LYRIC_STYLE_GUIDE_TEXT.default },
+                    { id: 'kimEana', label: '이야기형', description: LYRIC_STYLE_GUIDE_TEXT.kimEana },
+                    { id: 'direct', label: '직접작사', description: LYRIC_STYLE_GUIDE_TEXT.direct },
+                  ] as Array<{ id: LyricStyleChoice; label: string; description: string }>).map((item) => {
+                    const isSelected = item.id === 'direct' ? isLyricMode : (!isLyricMode && lyricWritingStyle === item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-soridraw-selected={isSelected ? 'true' : 'false'}
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          if (item.id === 'direct') {
+                            // 직접작사: 기존 on/off(isLyricMode)만 켠다. 초안·모드는 그대로 보존한다.
+                            onLyricModeActiveChange(true);
+                          } else {
+                            // 다른 스타일: 직접작사를 끄고(접힘) 작사 엔진 ID만 기존대로 저장한다. 초안은 삭제하지 않는다.
+                            onLyricModeActiveChange(false);
+                            onLyricWritingStyleChange(item.id);
+                            writeStoredV1LyricWritingStyle(item.id);
+                          }
+                          onHover({ id: `lyric-writing-${item.id}`, label: item.label, labelKo: item.label, description: item.description, _ts: Date.now() });
+                        }}
+                        onMouseEnter={() => onHover({ id: `lyric-writing-${item.id}`, label: item.label, labelKo: item.label, description: item.description })}
+                        onMouseLeave={() => onHover(null)}
+                        className={cn(
+                          "soridraw-lyric-style-option min-w-0 whitespace-nowrap rounded-xl px-1 py-2.5 text-[13px] font-black transition-all",
+                          isSelected
+                            ? "shadow-md"
+                            : "text-[var(--text-secondary)] hover:bg-btn-hover hover:text-[var(--text-primary)]"
+                        )}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
                 </div>
-                <p className="text-[10px] leading-relaxed text-[var(--text-secondary)]/75">
-                  스튜디오 공통 설정으로 저장되며, 지원되는 작사 엔진에서 적용됩니다.
+                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]/80">
+                  {isLyricMode ? LYRIC_STYLE_GUIDE_TEXT.direct : LYRIC_STYLE_GUIDE_TEXT[lyricWritingStyle]}
                 </p>
+
+                {isLyricMode && (
+                  <div className="soridraw-direct-lyrics-panel space-y-2 pt-1" data-soridraw-direct-lyrics-panel="true">
+                    <div className="flex items-center gap-2">
+                      <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-btn-border bg-btn-bg p-1 shadow-btn">
+                        {([
+                          { id: 'assist', label: 'AI 보정' },
+                          { id: 'preserve', label: '원문 유지' },
+                        ] as Array<{ id: 'assist' | 'preserve'; label: string }>).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            data-soridraw-selected={lyricMode === item.id ? 'true' : 'false'}
+                            aria-pressed={lyricMode === item.id}
+                            onClick={() => onLyricModeChange(item.id)}
+                            className={cn(
+                              "soridraw-lyric-style-option soridraw-lyric-mode-option min-w-0 whitespace-nowrap rounded-lg px-1 py-2 text-[12px] font-bold transition-all",
+                              lyricMode === item.id
+                                ? "shadow-sm"
+                                : "text-[var(--text-secondary)] hover:bg-btn-hover hover:text-[var(--text-primary)]"
+                            )}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onLyricDraftChange('');
+                          onLyricModeActiveChange(false);
+                        }}
+                        onMouseEnter={() => onHover({ id: 'delete-lyric', label: '가사 삭제', description: '입력한 가사 초안을 모두 지우고 직접작사를 닫습니다.' })}
+                        onMouseLeave={() => onHover(null)}
+                        aria-label="가사 초안 삭제"
+                        className="shrink-0 p-2 rounded-lg bg-btn-bg border border-btn-border text-[var(--text-secondary)] hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/20 transition-all shadow-btn"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]/80">
+                      {lyricMode === 'preserve' ? LYRIC_DIRECT_MODE_GUIDE_TEXT.preserve : LYRIC_DIRECT_MODE_GUIDE_TEXT.assist}
+                    </p>
+                    <textarea
+                      value={lyricDraft}
+                      onChange={(e) => {
+                        onLyricDraftChange(e.target.value);
+                        e.target.style.height = 'auto';
+                        e.target.style.height = Math.min(e.target.scrollHeight, 320) + 'px';
+                      }}
+                      aria-label="가사 초안 입력"
+                      className="block w-full box-border bg-[rgba(255,255,255,0.055)] border border-white/10 rounded-2xl py-3 px-4 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#F4A900]/25 focus:border-[#F4A900]/35 transition-all text-[14px] min-h-[100px] max-h-[320px] resize-none overflow-y-auto custom-scrollbar placeholder:text-white/35"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* 1. 가사 길이 */}
@@ -29096,6 +29097,9 @@ function SongStructureIntegratedControlComponent({
 const SongStructureIntegratedControl = React.memo(SongStructureIntegratedControlComponent, (prev, next) => {
   return prev.lyricsLength === next.lyricsLength &&
          prev.lyricWritingStyle === next.lyricWritingStyle &&
+         prev.isLyricMode === next.isLyricMode &&
+         prev.lyricDraft === next.lyricDraft &&
+         prev.lyricMode === next.lyricMode &&
          prev.songStructure === next.songStructure &&
          prev.sectionVocalCueEnabled === next.sectionVocalCueEnabled &&
          prev.sectionInstrumentCueEnabled === next.sectionInstrumentCueEnabled &&

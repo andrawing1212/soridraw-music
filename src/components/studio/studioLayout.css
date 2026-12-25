@@ -12647,32 +12647,24 @@ html[data-soridraw-theme="studio-black"]
 }
 
 
-/* 720 — Split Studio direct-writing selection color restoration.
- * Studio Black's neutral button pass can mask Tailwind-only selected fills in the
- * command/lyric controls. Give these stateful controls an explicit semantic state
- * so Direct Lyrics and AI-correct / Preserve always show the approved amber active
- * color in split mode. Classic/light UI and layout geometry are untouched. */
-html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-.soridraw-studio-main button.soridraw-direct-lyrics-toggle[aria-pressed="true"],
-html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-.soridraw-studio-main button.soridraw-lyric-mode-option[aria-pressed="true"] {
-  background: var(--sb-accent) !important;
-  background-color: var(--sb-accent) !important;
+/* 720 — Lyric style / direct-writing mode selection (기본형·이야기형·직접작사, AI 보정·원문 유지).
+ * Selected state is a dark/black chip with amber text and a faint amber border instead of the
+ * amber fill. Only .soridraw-lyric-style-option buttons are affected; lyric length, sections and
+ * every other control keep their existing colors. Unselected options keep the existing dark-gray
+ * neutral styling. Specificity (#root) beats the generic Studio Black selected-amber rule. */
+html body #root .soridraw-app-root button.soridraw-lyric-style-option[aria-pressed="true"] {
+  background: #14110b !important;
+  background-color: #14110b !important;
   background-image: none !important;
-  color: var(--sb-selected-text) !important;
-  -webkit-text-fill-color: var(--sb-selected-text) !important;
-  border-color: transparent !important;
+  color: #ffc21a !important;
+  -webkit-text-fill-color: #ffc21a !important;
+  border: 1px solid rgba(255, 194, 26, 0.42) !important;
   box-shadow: none !important;
   opacity: 1 !important;
 }
 
-html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-.soridraw-studio-main button.soridraw-direct-lyrics-toggle[aria-pressed="true"] :where(span, svg),
-html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
-.soridraw-studio-main button.soridraw-lyric-mode-option[aria-pressed="true"] :where(span, svg) {
-  color: var(--sb-selected-text) !important;
-  -webkit-text-fill-color: var(--sb-selected-text) !important;
-  stroke: currentColor !important;
+html body #root .soridraw-app-root button.soridraw-lyric-style-option[aria-pressed="false"] {
+  border: 1px solid transparent !important;
 }
 
 /* 721 — In split light mode, warm amber helper text/icons on beige surfaces

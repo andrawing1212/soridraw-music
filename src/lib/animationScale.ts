@@ -61,15 +61,19 @@ const resolveEffective = (scales: AnimationScales): AnimationScales => {
   return { popup: limit(scales.popup), screen: limit(scales.screen), animator: limit(scales.animator) };
 };
 
-const apply = () => {
+/** 저장값을 반영하고 CSS 변수를 맞춘다. 저장값이나 적용값이 바뀐 경우에만 알린다. */
+const apply = (nextSaved: AnimationScales = saved) => {
+  const savedChanged = !sameAnimationScales(nextSaved, saved);
+  if (savedChanged) saved = nextSaved;
   const next = resolveEffective(saved);
   const rootStyle = document.documentElement.style;
   for (const category of ANIMATION_SCALE_CATEGORIES) {
     if (next[category] === 1) rootStyle.removeProperty(ANIMATION_SCALE_CSS_VARS[category]);
     else rootStyle.setProperty(ANIMATION_SCALE_CSS_VARS[category], String(next[category]));
   }
-  if (sameAnimationScales(next, effective)) return;
-  effective = next;
+  const effectiveChanged = !sameAnimationScales(next, effective);
+  if (effectiveChanged) effective = next;
+  if (!savedChanged && !effectiveChanged) return;
   for (const listener of [...listeners]) listener();
 };
 
@@ -87,21 +91,20 @@ export function initAnimationScale(): void {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
   reducedMotion = typeof window.matchMedia === 'function' ? window.matchMedia(REDUCED_MOTION_QUERY) : null;
-  reducedMotion?.addEventListener?.('change', apply);
+  reducedMotion?.addEventListener?.('change', () => apply());
   window.addEventListener('storage', (event) => {
     if (event.key !== null && event.key !== ANIMATION_SCALE_STORAGE_KEY) return;
-    saved = readStored();
-    apply();
+    apply(readStored());
   });
-  saved = readStored();
-  apply();
+  apply(readStored());
 }
 
-/** 저장된 값(설정 화면 표시용). */
+/** 저장된 값(설정 화면 표시용). 바뀔 때만 새 객체다. OS 동작 줄이기로 제한되기 전의 값이다. */
 export const getSavedAnimationScales = (): AnimationScales => saved;
 /** 실제 적용 중인 값. 바뀔 때만 새 객체다(useSyncExternalStore 스냅샷). */
 export const getEffectiveAnimationScales = (): AnimationScales => effective;
 
+/** 저장값(다른 탭의 저장 포함) 또는 적용값이 바뀔 때 알린다. */
 export function subscribeAnimationScales(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -121,8 +124,7 @@ export function saveAnimationScales(next: AnimationScales): boolean {
   } catch {
     return false;
   }
-  saved = normalized;
-  apply();
+  apply(normalized);
   return true;
 }
 

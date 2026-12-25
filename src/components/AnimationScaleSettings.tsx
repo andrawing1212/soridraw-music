@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import {
   ANIMATION_SCALE_VALUES,
@@ -6,6 +6,7 @@ import {
   getSavedAnimationScales,
   sameAnimationScales,
   saveAnimationScales,
+  subscribeAnimationScales,
   type AnimationScaleCategory,
   type AnimationScales,
   type AnimationScaleValue,
@@ -23,15 +24,19 @@ const formatOption = (value: AnimationScaleValue) => (value === 1 ? '1배 (기�
 /**
  * 마이페이지 > 설정 > 애니메이션 배율. 고른 값은 초안(draft)일 뿐이고, 저장을 눌러야 세 값을 한 번에
  * 이 기기에 저장·적용한다. 저장하지 않고 나가면 초안은 화면과 함께 사라지고 기존 값이 그대로 유지된다.
+ * 초안은 저장값과 다르게 고른 행만 갖는다. 손대지 않은 행은 다른 탭에서 저장한 값을 따라가므로 덮어쓰지 않는다.
  */
 export default function AnimationScaleSettings() {
-  const [saved, setSaved] = useState<AnimationScales>(getSavedAnimationScales);
-  const [draft, setDraft] = useState<AnimationScales>(saved);
+  const saved = useSyncExternalStore(subscribeAnimationScales, getSavedAnimationScales, getSavedAnimationScales);
+  const [edits, setEdits] = useState<Partial<AnimationScales>>({});
   const [openRow, setOpenRow] = useState<AnimationScaleCategory | null>(null);
-  const [result, setResult] = useState<'saved' | 'failed' | null>(null);
+  // 저장 결과 안내는 그때의 저장값이 그대로인 동안만 보여 준다.
+  const [outcome, setOutcome] = useState<{ ok: boolean; saved: AnimationScales } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const rowButtons = useRef<Partial<Record<AnimationScaleCategory, HTMLButtonElement | null>>>({});
   const baseId = useId();
+  const draft: AnimationScales = { ...saved, ...edits };
+  const result = outcome?.saved === saved ? (outcome.ok ? 'saved' : 'failed') : null;
   const dirty = !sameAnimationScales(draft, saved);
 
   useEffect(() => {
@@ -44,8 +49,10 @@ export default function AnimationScaleSettings() {
   }, [openRow]);
 
   const changeDraft = (next: AnimationScales) => {
-    setDraft(next);
-    setResult(null);
+    setEdits(Object.fromEntries(ROWS.map((row) => row.category)
+      .filter((category) => next[category] !== saved[category])
+      .map((category) => [category, next[category]])));
+    setOutcome(null);
   };
 
   const closeMenu = (category: AnimationScaleCategory) => {
@@ -56,8 +63,8 @@ export default function AnimationScaleSettings() {
   const handleSave = () => {
     setOpenRow(null);
     const ok = saveAnimationScales(draft);
-    if (ok) setSaved(draft);
-    setResult(ok ? 'saved' : 'failed');
+    if (ok) setEdits({});
+    setOutcome({ ok, saved: getSavedAnimationScales() });
   };
 
   return (

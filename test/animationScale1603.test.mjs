@@ -108,6 +108,21 @@ test('다른 탭의 저장을 따라가고, OS 동작 줄이기에서는 1배보
   assert.deepEqual({ ...store.getSavedAnimationScales() }, { popup: 2, screen: 0, animator: 1.5 });
 });
 
+test('저장값만 바뀌어도(OS 동작 줄이기로 적용값이 같을 때) 설정 화면에 알리고, 같은 값이면 알리지 않는다', async () => {
+  const { store, data, handlers } = await loadStore({ reduced: true });
+  let notified = 0;
+  store.subscribeAnimationScales(() => { notified += 1; });
+  data.set(KEY, '{"popup":2,"screen":1,"animator":1}');
+  handlers.storage({ key: KEY });
+  assert.equal(notified, 1);
+  const saved = store.getSavedAnimationScales();
+  assert.deepEqual({ ...saved }, { popup: 2, screen: 1, animator: 1 });
+  assert.deepEqual({ ...store.getEffectiveAnimationScales() }, ALL);
+  handlers.storage({ key: KEY });
+  assert.equal(notified, 1);
+  assert.equal(store.getSavedAnimationScales(), saved);
+});
+
 test('CSS 시간값에 배율을 한 번만 곱하고 제외 대상은 그대로 둔다', async () => {
   const { default: plugin } = await import(compile('vite/animationScalePostcss.ts'));
   const run = async (css, times = 1) => {
@@ -126,12 +141,18 @@ test('CSS 시간값에 배율을 한 번만 곱하고 제외 대상은 그대로
   assert.match(await run('.soridraw-page-title-description{transition:opacity 120ms}'), /--sd-anim-popup/);
   for (const untouched of [
     '.spin{animation:spin 1s linear infinite}',
+    '.eq i{animation:bar calc(.92s + (var(--i) * .05s)) ease infinite;animation-delay:calc(var(--i) * -.11s)}',
+    '.eq i{animation-delay:-.11s;animation:bar 1s ease infinite}',
+    '.x{animation:spin 1s linear;animation-duration:2s;animation-iteration-count:infinite}',
     '.x{transition:none}',
     '.x{animation:var(--animate-spin)}',
     '.splitter{transition:color .12s}',
     '.x{--tw-duration:200ms}',
     '@media (prefers-reduced-motion: reduce){.x{transition-duration:0.01ms}}',
   ]) assert.equal(await run(untouched), untouched);
+  // 무한 반복이 없는 규칙과, 같은 규칙의 transition은 계속 배율을 받는다.
+  assert.equal(await run('.x{animation:in .4s both;animation-delay:.1s}'), `.x{animation:in ${a('.4s')} both;animation-delay:${a('.1s')}}`);
+  assert.equal(await run('.x{animation:spin 1s infinite;transition:opacity 120ms}'), `.x{animation:spin 1s infinite;transition:opacity ${a('120ms')}}`);
 });
 
 const motionUrl = pathToFileURL(path.join(root, 'node_modules/motion/dist/es/react.mjs')).href;

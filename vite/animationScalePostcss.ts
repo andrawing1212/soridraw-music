@@ -6,6 +6,7 @@ import type { AtRule, Declaration, Plugin, Rule } from 'postcss';
  * 변수가 없으면 1이므로 계산값은 기존과 같다. 변수 값은 src/lib/animationScale.ts만 바꾼다.
  *
  * 제외: 0초, 무한 반복(로딩·재생·상태 표시), prefers-reduced-motion: reduce 규칙, 드래그/분할 손잡이 규칙.
+ * 무한 반복의 지연·길이를 따로 선언할 때는 같은 규칙 안에 둔다(다른 규칙에 있으면 여기서 알 수 없다).
  * JSX 인라인 style과 <style> 문자열은 이 단계를 거치지 않으므로 소스에서 직접 변수를 곱한다.
  */
 type Category = 'popup' | 'screen' | 'animator';
@@ -70,6 +71,16 @@ const isInsideReducedMotion = (decl: Declaration) => {
   return false;
 };
 
+/** 무한 반복 애니메이션의 시간값인지: 같은 규칙에 따로 선언한 animation-delay/-duration까지 포함한다. */
+const isInfiniteAnimation = (decl: Declaration) => {
+  if (!decl.prop.startsWith('animation')) return false;
+  return Boolean(decl.parent?.some((node) => node.type === 'decl' && /(^|[\s,])infinite([\s,]|$)/.test(node.value) && (
+    node.prop === 'animation-iteration-count'
+    // 축약형 자신은 항목별로 판단한다(scaleAnimationValue).
+    || (node.prop === 'animation' && decl.prop !== 'animation')
+  )));
+};
+
 /** 중첩 규칙(Tailwind variant 등)까지 포함해 선택자를 모은다. */
 const selectorOf = (decl: Declaration) => {
   let selector = '';
@@ -89,7 +100,7 @@ export default function animationScalePostcss(): Plugin {
     postcssPlugin: 'soridraw-animation-scale',
     OnceExit(root) {
       root.walkDecls(PROPERTIES, (decl) => {
-        if (isInsideReducedMotion(decl)) return;
+        if (isInsideReducedMotion(decl) || isInfiniteAnimation(decl)) return;
         const category = resolveAnimationCategory(selectorOf(decl));
         if (!category) return;
         const next = scaleAnimationValue(decl.prop, decl.value, category);

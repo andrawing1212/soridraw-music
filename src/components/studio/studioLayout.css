@@ -12767,15 +12767,18 @@ html[data-soridraw-color-mode="light"] .soridraw-lyric-subtitle-dot {
     align-content: start;
   }
 
-  /* APP505 — 펼침/접힘 전환 중(opening·closing)에는 멤버 영역 기준 높이를 접힌 최종 상태의 자연 높이
-   * (콘텐츠 높이, 최대 300px)로 둔다. 위 725 규칙의 flex-basis 0 은 전환 중 보컬 카드의 고유 높이를
-   * 96px까지 낮춰, 접힘 중 외곽이 최종 위치보다 위로 줄었다가 종료 시 규칙이 풀리며 자연 높이로 튀었다(펼침 시작도 동일).
-   * 전환 중에는 보컬/가사 중 큰 쪽이 곧 최종 높이이므로 외곽이 단조롭게 수축·확장한다.
-   * 완전히 펼쳐진 정상 상태(open)는 기존 725 규칙 그대로 남는 공간을 채운다. */
-  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid:has([data-soridraw-direct-lyrics-collapse="opening"], [data-soridraw-direct-lyrics-collapse="closing"])
-  .soridraw-studio-vocal-slot [data-studio-menu="vocal"] .soridraw-vocal-member-grid {
-    flex: 1 1 auto;
-    max-height: 300px;
+  /* APP505 — 접힌 최종 높이는 상한(max-height)이 아니라 하한(min-height)으로만 둔다.
+   * 위 725 규칙의 min-height 96px 은 펼침/접힘 전환 중 보컬 카드의 고유 높이를 접힌 최종 높이보다 낮춰,
+   * 접히는 동안 외곽이 최종 위치보다 위로 줄었다가 전환 종료 시 규칙이 풀리며 자연 높이로 튀었다.
+   * 멤버 그리드의 하한을 접힌 최종 자연 높이(콘텐츠 높이, 최대 300px = 기존 max-h 클래스)로 두면
+   * 열린 상태와 전환 상태가 같은 연속 규칙(flex 0 기준, 남는 공간 채움, 상한 없음)을 공유하므로
+   * 전환 시작/종료 프레임에서 멤버 영역 높이가 불연속이 되지 않고 외곽은 단조롭게 수축·확장한다.
+   * calc-size 미지원 브라우저는 기존 725 동작(96px 하한)을 그대로 유지한다. */
+  @supports (min-height: calc-size(max-content, min(size, 300px))) {
+    :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid:is([data-soridraw-lyric-direct-open="true"], :has([data-soridraw-direct-lyrics-collapse="closing"]))
+    .soridraw-studio-vocal-slot [data-studio-menu="vocal"] .soridraw-vocal-member-grid {
+      min-height: calc-size(max-content, min(size, 300px));
+    }
   }
 }
 

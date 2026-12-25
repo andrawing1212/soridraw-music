@@ -165,3 +165,24 @@ export const projectStudioHeartBundle = (
     return { ...inactive, tokens: STUDIO_HEART_BUNDLE_ERROR };
   }
 };
+
+// 부모 묶음 저장의 Firestore 쓰기 방식(읽기 0: 이미 가진 정보만 사용).
+//  · 'protect': 문서가 이미 있음 → 가사·이력·원본 id 를 보내지 않는다(Music Note 쪽 슬롯·선택·삭제 보호).
+//  · 'union'  : 문서가 없다고 볼 근거가 충분함 → 선택 묶음의 결정적 entry 를 모두 arrayUnion 으로 저장(첫 저장 가사 누락 방지, 멱등).
+//  · undefined: 기존 보호 경로 그대로.
+// 원본 부모(비독립)는 30초 배치 경로에서 favoriteFirestoreId 가 항상 결정적 문서 ID 로 채워지므로 '연결 없음'이 아니라
+// '연결 ID = 이 곡의 결정적 문서 ID' 이고, 카탈로그에 없고, 해제·분리 이력이 없고, 로컬 카탈로그가 확실할 때만 첫 저장으로 본다.
+// 독립 부모는 문서 ID 가 항상 이 묶음 전용 결정적 ID 이므로 문서가 없거나 불확실하면 union 이다(해제 뒤 재저장의 알려진 한계는 PR 에 명시).
+export type StudioHeartBundleWriteMode = 'protect' | 'union' | undefined;
+export const decideStudioHeartBundleWrite = (input: {
+  hasBundleTag: boolean; hasDocRef: boolean; independent: boolean; docExists: boolean;
+  linkedAuthorityId: string; deterministicDocId: string;
+  explicitlyUnsaved: boolean; detached: boolean; tombstoned: boolean; catalogCertain: boolean;
+}): StudioHeartBundleWriteMode => {
+  if (!input.hasBundleTag || !input.hasDocRef) return undefined;
+  if (input.docExists) return 'protect';
+  if (input.independent) return 'union';
+  if (input.explicitlyUnsaved || input.detached || input.tombstoned) return undefined;
+  if (input.linkedAuthorityId && input.linkedAuthorityId !== input.deterministicDocId) return undefined;
+  return input.catalogCertain ? 'union' : undefined;
+};

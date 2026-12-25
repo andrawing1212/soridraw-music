@@ -141,7 +141,7 @@ const SORIDRAW_899_CACHE_DIAGNOSTICS_PERSISTENCE_MUSICNOTE = true;
 const SORIDRAW_898_CACHE_DIAGNOSTICS_LIVE_PANEL = true;
 const SORIDRAW_897_CACHE_DIAGNOSTICS_OVERLAY = true;
 import { getStudioActionFloatingGutter, resolveStudioActionFloatingGeometry } from './lib/studioActionBarGeometry';
-import { resolveExpandedHeight, useStableContentHeight } from './lib/stableContentHeight';
+import { resolveExpandedHeight, useHiddenKeywordMarker, useStableContentHeight } from './lib/stableContentHeight';
 import { useStableHoverTooltip } from './lib/stableHoverTooltip';
 import MenuTitleTooltipPortal from './components/studio/MenuTitleTooltipPortal';
 import { MENU_HELP_TIPS_EVENT, MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled } from './lib/menuHelpPreference';
@@ -25371,6 +25371,7 @@ function CycleSectionComponent({
   const [directInputDraft, setDirectInputDraft] = useState(directInput?.selectedText || '');
 
   useStableContentHeight(contentRef, setContentHeight, [cycles, selected, pointSelected, isPointSelectionMode, directInput?.selectedText], onHeightChange);
+  useHiddenKeywordMarker(contentRef, isExpanded, [cycles, selected, pointSelected, isPointSelectionMode]);
 
   const [keywordPopupCycleId, setKeywordPopupCycleId] = useState<string | null>(null);
 
@@ -25547,6 +25548,7 @@ function CycleSectionComponent({
         </div>
 
         <div
+          data-soridraw-kw-open={isExpanded ? 'true' : 'false'}
           className="soridraw-expand-content soridraw-menu-card-body-slot soridraw-keyword-expand-motion overflow-hidden min-h-[76px]"
           style={{
             maxHeight: isExpanded ? resolveExpandedHeight(forcedHeight, contentHeight, 76) : 76,
@@ -26265,6 +26267,7 @@ function CategorySectionComponent({
       : `${titleKo || title}를 설정하세요.`;
 
   useStableContentHeight(contentRef, setContentHeight, [items, selected, pinned, uniformKeywordGrid], onHeightChange);
+  useHiddenKeywordMarker(contentRef, isExpanded, [items, selected, pinned, uniformKeywordGrid]);
 
   const resolveSelectedLabel = (id: string) => {
     const customMoodText = getCustomKeywordText(id, CUSTOM_MOOD_PREFIX);
@@ -26408,6 +26411,7 @@ function CategorySectionComponent({
         </div>
         
         <div
+          data-soridraw-kw-open={isExpanded ? 'true' : 'false'}
           className="soridraw-expand-content soridraw-menu-card-body-slot soridraw-keyword-expand-motion overflow-hidden min-h-[48px] md:min-h-[96px]"
           style={{
             maxHeight: isExpanded

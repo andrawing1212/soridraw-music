@@ -16,7 +16,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { createPortal } from "react-dom";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { resolveExpandedHeight, useStableContentHeight } from "../lib/stableContentHeight";
+import { resolveExpandedHeight, useHiddenKeywordMarker, useStableContentHeight } from "../lib/stableContentHeight";
 import { useStableHoverTooltip } from "../lib/stableHoverTooltip";
 import MenuTitleTooltipPortal from './studio/MenuTitleTooltipPortal';
 
@@ -498,6 +498,7 @@ function GenreHierarchySelectorComponent({
     [groups],
     onHeightChange,
   );
+  useHiddenKeywordMarker(contentRef, isExpanded, [groups]);
 
   const totalCount = useMemo(() => {
     return groups.reduce((count, group) => {
@@ -1128,6 +1129,7 @@ function GenreHierarchySelectorComponent({
         </div>
 
         <div
+          data-soridraw-kw-open={isExpanded ? 'true' : 'false'}
           className="soridraw-expand-content soridraw-menu-card-body-slot soridraw-keyword-expand-motion overflow-hidden min-h-[76px]"
           style={{
             // 637: if this selector remounts while Genre is already expanded (for example

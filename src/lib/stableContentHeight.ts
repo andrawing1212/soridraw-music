@@ -1,4 +1,4 @@
-import { useLayoutEffect, type DependencyList, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useLayoutEffect, useRef, type DependencyList, type Dispatch, type RefObject, type SetStateAction } from 'react';
 
 export function useStableContentHeight(
   contentRef: RefObject<HTMLElement>,
@@ -84,3 +84,60 @@ export const resolveExpandedHeight = (
   if (typeof measuredHeight === 'number' && measuredHeight > 0) return measuredHeight;
   return fallbackHeight;
 };
+
+/**
+ * APP501 — 키워드 카드(장르/스타일/사운드/분위기/주제)의 "숨겨진 버튼" 표시.
+ * 접힌 상태에서 본문(.soridraw-expand-content) 클립 영역 밖에 완전히 놓이는 자식에만
+ * data-soridraw-kw-hidden="true"를 붙인다. 실제 opacity/visibility 전환은 CSS가 본문의
+ * 높이 전환(.soridraw-keyword-expand-motion)과 같은 220ms로 처리한다(항상 보이는/일부 보이는 버튼은 불변).
+ * 측정은 레이아웃·폭·항목 변경 때만 하며 프레임별 측정/React 상태 갱신은 없다.
+ */
+export function useHiddenKeywordMarker(
+  contentRef: RefObject<HTMLElement>,
+  isExpanded: boolean,
+  deps: DependencyList,
+) {
+  const collapsedRef = useRef<number | null>(null);
+  const expandedRef = useRef(isExpanded);
+  expandedRef.current = isExpanded;
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const body = content?.parentElement;
+    if (!content || !body) return;
+
+    const resolveCollapsedHeight = () => {
+      // 접힘 휴지 상태에서 실제 높이를 기록(환경별 min/max-height 오버라이드까지 반영).
+      if (!expandedRef.current && body.getAnimations().length === 0) {
+        collapsedRef.current = Math.round(body.getBoundingClientRect().height);
+      }
+      if (collapsedRef.current && collapsedRef.current > 0) return collapsedRef.current;
+      // 펼친 채 마운트된 경우: 인라인 접힘 목표값(px 또는 CSS 변수)과 min-height로 보수적으로 추정.
+      const computed = getComputedStyle(body);
+      const inline = body.style.maxHeight;
+      const target = inline.startsWith('var(')
+        ? parseFloat(computed.getPropertyValue('--soridraw-expand-collapsed-height')) || 0
+        : parseFloat(inline) || 0;
+      return Math.max(target, parseFloat(computed.minHeight) || 0);
+    };
+
+    const mark = () => {
+      const collapsed = resolveCollapsedHeight();
+      if (!(collapsed > 0)) return;
+      const contentTop = content.getBoundingClientRect().top;
+      for (const child of Array.from(content.children) as HTMLElement[]) {
+        const hidden = child.getBoundingClientRect().top - contentTop >= collapsed - 1;
+        const next = hidden ? 'true' : null;
+        if (child.getAttribute('data-soridraw-kw-hidden') !== next) {
+          if (next) child.setAttribute('data-soridraw-kw-hidden', next);
+          else child.removeAttribute('data-soridraw-kw-hidden');
+        }
+      }
+    };
+
+    mark();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => mark()) : null;
+    observer?.observe(content);
+    return () => observer?.disconnect();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isExpanded, ...deps]);
+}

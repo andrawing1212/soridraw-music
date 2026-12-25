@@ -18580,3 +18580,30 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
     transition-delay: 0s !important;
   }
 }
+
+/* APP501 — 키워드 카드(장르·스타일·사운드·분위기·주제) 숨겨진 버튼 펼침/접힘 opacity.
+ * data-soridraw-kw-hidden 은 접힘 상태에서 본문 클립 밖에 완전히 놓이는 버튼에만 붙는다(항상 보이는/일부 보이는 버튼·제목 불변).
+ * 본문 max-height 전환(.soridraw-keyword-expand-motion, 220ms ease-out)과 같은 길이로 opacity 0↔1.
+ * 닫힘은 페이드가 끝난 뒤에만 visibility:hidden(접근성/탭 순서 제외), 열림은 즉시 visible.
+ * 버튼 자체 hover/선택 색 전환은 유지하도록 기존 전환 속성을 함께 나열한다. */
+.soridraw-expand-content[data-soridraw-kw-open] [data-soridraw-kw-hidden="true"] {
+  transition-property: opacity, visibility, color, background-color, border-color, box-shadow, transform;
+  transition-duration: 220ms, 0s, 150ms, 150ms, 150ms, 150ms, 150ms;
+  transition-timing-function: ease-out, linear, cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1);
+}
+.soridraw-expand-content[data-soridraw-kw-open="false"] [data-soridraw-kw-hidden="true"] {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 220ms, 0s, 0s, 0s, 0s, 0s;
+}
+.soridraw-expand-content[data-soridraw-kw-open="true"] [data-soridraw-kw-hidden="true"] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .soridraw-expand-content[data-soridraw-kw-open] [data-soridraw-kw-hidden="true"] {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}

@@ -12,7 +12,7 @@ import {
   Unlock,
   Edit2,
 } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence } from "../lib/scaledMotion";
 import { createPortal } from "react-dom";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -1061,7 +1061,7 @@ function GenreHierarchySelectorComponent({
               </h3>
               {showTitleTooltip && (
                 <MenuTitleTooltipPortal>
-<motion.div
+<motion.div motionScale="popup"
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 10 }}

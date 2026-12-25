@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence } from '../lib/scaledMotion';
 import { X, Copy, Check, RefreshCw } from 'lucide-react';
 import { auth } from '../firebase';
 import StudioCenterModalPortal from './studio/StudioCenterModalPortal';

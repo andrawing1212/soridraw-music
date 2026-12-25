@@ -17926,6 +17926,11 @@ html:not([data-soridraw-theme="studio-black"]) .soridraw-split-rail-only {
     animation: none;
     opacity: 1;
   }
+  /* Same as the browser default. Declared so the screen animation scale also
+   * covers the root group; otherwise a fold can never finish before 250ms. */
+  html[data-soridraw-theme="studio-black"][data-soridraw-fold-transition]::view-transition-group(root) {
+    animation-duration: 250ms;
+  }
   html::view-transition-group(soridraw-fold-static-navigation),
   html::view-transition-group(soridraw-fold-static-divider) {
     animation: none;

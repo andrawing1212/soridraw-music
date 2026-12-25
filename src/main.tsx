@@ -16,8 +16,10 @@ import { installExploreRevisionRequestCache } from './services/exploreRevisionRe
 import { startExploreFollowPendingResume681 } from './services/exploreFollowPendingResume681';
 import { installExploreDormantResumeClock424 } from './services/exploreDormantResume424';
 import { hydrateLargeCacheStore } from './lib/largeCacheStore';
+import { initAnimationScale } from './lib/animationScale';
 
 installChunkLoadRecovery();
+initAnimationScale();
 installExploreRevisionRequestCache();
 installExploreDormantResumeClock424();
 // Recovery happens on any route, and is idle unless a real follow intent exists.

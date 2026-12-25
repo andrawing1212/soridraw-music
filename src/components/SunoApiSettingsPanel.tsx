@@ -5,7 +5,7 @@
 // SORIDRAW_890_GEMINI_KEY_SIMPLE_UI
 // SORIDRAW_889_GEMINI_KEY_IDENTITY
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { motion } from '../lib/scaledMotion';
 import { applyTrashClick, canSubmitApiKey, isSameAccount, resolveSaveAction, shouldShowTrash } from '../lib/apiKeyDeletionDraft';
 import { AlertTriangle, CheckCircle2, ExternalLink, Music2, RefreshCw, Sparkles, Trash2, X, XCircle } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
@@ -209,7 +209,7 @@ function ApiKeyModal({
  <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm" onMouseDown={(event) => {
  if (event.target === event.currentTarget) onClose();
  }}>
- <motion.div
+ <motion.div motionScale="popup"
  initial={false}
  animate={{ opacity: 1, y: 0, scale: 1 }}
  exit={{ opacity: 0, y: 16, scale: 0.98 }}

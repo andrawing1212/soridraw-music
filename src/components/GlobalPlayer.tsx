@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence } from '../lib/scaledMotion';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { 
   Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, 
@@ -1009,7 +1009,7 @@ export default function GlobalPlayer() {
 
       <AnimatePresence>
         {playbackWarning && mode !== 'expanded' && (
-          <motion.div
+          <motion.div motionScale="popup"
             key="audio-url-warning"
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1030,7 +1030,7 @@ export default function GlobalPlayer() {
       </AnimatePresence>
 
       {isMobile && mode === 'expanded' && (
-        <motion.div
+        <motion.div motionScale="screen"
           key="mobile-expanded-player-backdrop"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -1041,7 +1041,7 @@ export default function GlobalPlayer() {
         />
       )}
 
-      <motion.div
+      <motion.div motionScale="screen"
         transition={{
           type: 'tween',
           duration: isExpandedDragging ? 0 : 0.16,
@@ -1067,7 +1067,7 @@ export default function GlobalPlayer() {
       >
         <AnimatePresence mode="popLayout">
           {mode === 'collapsed' && (
-            <motion.div
+            <motion.div motionScale="screen"
               key={isMiniPlayerDocked && isCompactPlayer ? "collapsed-docked" : "collapsed"}
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -1190,7 +1190,7 @@ export default function GlobalPlayer() {
           )}
 
           {mode === 'expanded' && (
-            <motion.div
+            <motion.div motionScale="screen"
               key="expanded"
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -1222,7 +1222,7 @@ export default function GlobalPlayer() {
                    </button>
                    <AnimatePresence>
                      {showMenu && (
-                       <motion.div
+                       <motion.div motionScale="popup"
                          initial={{ opacity: 0, scale: 0.95, y: -10 }}
                          animate={{ opacity: 1, scale: 1, y: 0 }}
                          exit={{ opacity: 0, scale: 0.95, y: -10 }}
@@ -1328,7 +1328,7 @@ export default function GlobalPlayer() {
 
                  <AnimatePresence mode="wait">
                    {showLyrics ? (
-                     <motion.div
+                     <motion.div motionScale="screen"
                        key="lyrics"
                        initial={{ opacity: 0 }}
                        animate={{ opacity: 1 }}

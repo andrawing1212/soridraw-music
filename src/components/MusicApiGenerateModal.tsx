@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion } from '../lib/scaledMotion';
 import { Check, ChevronDown, ChevronLeft, Key, Languages, Music, X, ListMusic } from 'lucide-react';
 import { getLanguageMixRatioBand, LANGUAGE_MIX_RATIO_OPTIONS, normalizeLanguageMixRatioOption } from '../constants/languageMixRatios';
 import { readStoredV1LyricWritingStyle } from './musicApiLyricWritingPreference';
@@ -739,7 +739,7 @@ export default function MusicApiGenerateModal({
               </button>
               <AnimatePresence>
                 {isGenerationEngineOpen && (
-                  <motion.div
+                  <motion.div motionScale="popup"
                     initial={{ opacity: 0, y: -4, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -4, scale: 0.98 }}
@@ -780,7 +780,7 @@ export default function MusicApiGenerateModal({
               </button>
               <AnimatePresence>
                 {isSunoModelOpen && (
-                  <motion.div
+                  <motion.div motionScale="popup"
                     initial={{ opacity: 0, y: -4, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -4, scale: 0.98 }}
@@ -832,7 +832,7 @@ export default function MusicApiGenerateModal({
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 pb-5 sm:pb-6">
           <AnimatePresence mode="wait">
             {step === 1 ? (
-              <motion.div
+              <motion.div motionScale="screen"
                 key="step-1"
                 initial={{ opacity: 0, x: 12 }}
                 animate={{ opacity: 1, x: 0 }}
@@ -1192,7 +1192,7 @@ export default function MusicApiGenerateModal({
                 )}
               </motion.div>
             ) : (
-              <motion.div
+              <motion.div motionScale="screen"
                 key="step-2"
                 initial={{ opacity: 0, x: 12 }}
                 animate={{ opacity: 1, x: 0 }}

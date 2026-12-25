@@ -7,6 +7,7 @@ import {
   EDIT_LETTERS, GENERATION_NUMBERS, formatLyricStamp, lyricVersionLabel,
   type EditLetter, type GenerationNumber, type ParentNumber, type ResolvedLyricVersions, type VersionNodeKey,
 } from '../lib/musicNoteLyricVersions1603';
+import { scaleAnimationMs } from '../lib/animationScale';
 
 export const LYRIC_DOCK_COLLAPSE_MS = 3000;
 const TOUCH_DELETE_VISIBLE_MS = 3500;
@@ -92,7 +93,8 @@ export function MusicNoteLyricVersionDock({ versions, viewKey, disabled, readOnl
     seenNotify.current = notify.token;
     setShake({ target: openRef.current && !editing ? notify.key : 'anchor', n: notify.token });
     if (shakeTimer.current) clearTimeout(shakeTimer.current);
-    shakeTimer.current = setTimeout(() => setShake(null), NOTIFY_SHAKE_MS);
+    // 흔들림(CSS)이 길어지는 배율에서는 끝날 때까지 유지하고, 짧아지는 배율에서도 강조 표시 시간은 줄이지 않는다.
+    shakeTimer.current = setTimeout(() => setShake(null), Math.max(NOTIFY_SHAKE_MS, scaleAnimationMs(NOTIFY_SHAKE_MS, 'animator')));
   }, [notify, editing]);
 
   const showDeleteFor = (key: VersionNodeKey, pointerType: string) => {

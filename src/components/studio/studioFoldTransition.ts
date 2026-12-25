@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom';
+import { getEffectiveAnimationScales } from '../../lib/animationScale';
 
 /**
  * Button-only Studio fold animation. The browser interpolates snapshots of the
@@ -19,6 +20,8 @@ export const runStudioFoldTransition = (kind: FoldKind, update: () => void) => {
     window.innerWidth < 1100
     || document.documentElement.dataset.soridrawTheme !== 'studio-black'
     || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    // 화면 전환 배율 '사용 안 함': 스냅샷 없이 바로 바꾼다(길이 배율 자체는 CSS가 담당).
+    || getEffectiveAnimationScales().screen === 0
     || !doc.startViewTransition
     || document.documentElement.classList.contains('soridraw-lite-split-dragging')
     || document.documentElement.classList.contains('soridraw-window-resizing')

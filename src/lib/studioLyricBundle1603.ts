@@ -6,7 +6,7 @@
 //   · 새 곡에서 선택한 부모는 불변 원본(lv1o.{부모 uuid})이 되고 그 부모의 A/B/C 는 lv1e0X 로 귀속된다. entry id 는 결정적이라
 //     재시도·2기기 동시 첫 저장이 같은 문서·같은 entry 로 수렴한다(arrayUnion 멱등). 다른 부모의 가사·수정본은 포함하지 않는다.
 import {
-  readRecentLyricHistory, readLyricOriginIds, musicNoteLyricSlots,
+  readRecentLyricHistory, readLyricOriginIds, musicNoteLyricSlots, buildStudioHeartWritePayload,
   type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1, type MusicNoteLyricSlot,
 } from './recentUnconfirmedRecovery436';
 import {
@@ -154,7 +154,8 @@ export const projectStudioHeartBundle = (
     const identityKey = `generation:${bundleBatch}:${index}`;
     out.appliedKeywords = applied;
     out.recentSongSyncKey = identityKey;
-    out.soridrawSongId = createSoridrawSongId(() => deterministicHex32(`${opts.sourceKey}|${tokens}`));
+    // sourceKey 는 구형 곡(생성 batch ID 없음)에서 기기마다 다를 수 있어 신원에 쓰지 않는다. identityKey 는 batch+부모 uuid 토큰뿐이라 기기와 무관하다.
+    out.soridrawSongId = createSoridrawSongId(() => deterministicHex32(identityKey));
     for (const key of ['recentFavoriteDetachedAt', 'recentFavoriteExplicitlyUnsavedAt', 'recentFavoriteIdentityHealedAt', 'recentLegacySourceId', 'recentLegacyCreatedAtMs']) delete out[key];
     const docId = opts.docIdFor ? opts.docIdFor(identityKey) : '';
     if (docId) { out.favoriteFirestoreId = docId; out.musicNoteFavoriteId = docId; }
@@ -167,22 +168,68 @@ export const projectStudioHeartBundle = (
 };
 
 // 부모 묶음 저장의 Firestore 쓰기 방식(읽기 0: 이미 가진 정보만 사용).
-//  · 'protect': 문서가 이미 있음 → 가사·이력·원본 id 를 보내지 않는다(Music Note 쪽 슬롯·선택·삭제 보호).
+//  · 'protect': 문서가 이미 있음(또는 해제·삭제 이력이 있어 서버에 남아 있을 수 있음) → 가사·이력·원본 id 를 보내지 않는다(Music Note 쪽 슬롯·선택·삭제 보호).
 //  · 'union'  : 문서가 없다고 볼 근거가 충분함 → 선택 묶음의 결정적 entry 를 모두 arrayUnion 으로 저장(첫 저장 가사 누락 방지, 멱등).
 //  · undefined: 기존 보호 경로 그대로.
 // 원본 부모(비독립)는 30초 배치 경로에서 favoriteFirestoreId 가 항상 결정적 문서 ID 로 채워지므로 '연결 없음'이 아니라
 // '연결 ID = 이 곡의 결정적 문서 ID' 이고, 카탈로그에 없고, 해제·분리 이력이 없고, 로컬 카탈로그가 확실할 때만 첫 저장으로 본다.
-// 독립 부모는 문서 ID 가 항상 이 묶음 전용 결정적 ID 이므로 문서가 없거나 불확실하면 union 이다(해제 뒤 재저장의 알려진 한계는 PR 에 명시).
+// 독립 부모는 문서 ID 가 항상 이 묶음 전용 결정적 ID 다. 해제(soft unsave)·삭제 뒤에는 로컬 카탈로그에서만 빠지고 서버 문서는 남아 있을 수 있으므로
+// 기존 tombstone/해제 이력이 있으면 기존 문서로 보고 'protect' 한다(삭제한 수정본 부활·선택 버전 덮어쓰기 방지). 기존 재저장 정확 읽기에서
+// 문서가 없다고 이미 확인된 경우에만 이력이 있어도 첫 저장으로 본다. 이력 없는 독립 묶음은 첫 저장이므로 'union'.
 export type StudioHeartBundleWriteMode = 'protect' | 'union' | undefined;
 export const decideStudioHeartBundleWrite = (input: {
   hasBundleTag: boolean; hasDocRef: boolean; independent: boolean; docExists: boolean;
   linkedAuthorityId: string; deterministicDocId: string;
   explicitlyUnsaved: boolean; detached: boolean; tombstoned: boolean; catalogCertain: boolean;
+  /** 이미 수행된 정확 문서 읽기(기존 재저장 경로)에서 문서가 없음이 확인됨. 추가 읽기로 얻는 값이 아니다. */
+  docConfirmedMissing?: boolean;
 }): StudioHeartBundleWriteMode => {
   if (!input.hasBundleTag || !input.hasDocRef) return undefined;
   if (input.docExists) return 'protect';
-  if (input.independent) return 'union';
+  if (input.independent) {
+    if (input.docConfirmedMissing) return 'union';
+    return input.explicitlyUnsaved || input.detached || input.tombstoned ? 'protect' : 'union';
+  }
   if (input.explicitlyUnsaved || input.detached || input.tombstoned) return undefined;
   if (input.linkedAuthorityId && input.linkedAuthorityId !== input.deterministicDocId) return undefined;
   return input.catalogCertain ? 'union' : undefined;
+};
+
+const KEPT_LYRIC_FIELDS = ['lyrics', 'lyricGenerationHistoryV1', 'lyricOriginIdsV1', 'appliedKeywords'] as const;
+
+// App.tsx toggleFavorite 의 하트 저장 쓰기 계획(순수 함수, 읽기·쓰기 0). 실제 앱이 이 함수로 payload 를 만들고 격리 검사도 같은 함수를 실행한다.
+//  · writePayload: setDoc(merge) 에 보낼 Firestore payload.
+//  · keptLyricFields: 보호 저장일 때 로컬 화면·동기화 항목이 유지할 기존 문서의 가사 칸.
+export const planStudioHeartFavoriteWrite = (input: {
+  payload: Record<string, any>;
+  arrayUnion: (...items: any[]) => unknown;
+  docRefId: string;
+  bundleTag: unknown;
+  independent: boolean;
+  /** 서버에서 읽은 기존 문서 또는 로컬 카탈로그의 같은 ID 문서. 없으면 null. */
+  existingDoc: Record<string, any> | null;
+  docConfirmedMissing: boolean;
+  linkedAuthorityId: string; deterministicDocId: string;
+  explicitlyUnsaved: boolean; detached: boolean; tombstoned: boolean; catalogCertain: boolean;
+  knownNewDocument: boolean;
+}): { mode: StudioHeartBundleWriteMode; writePayload: Record<string, any>; keptLyricFields: Record<string, any> } => {
+  const hasDocRef = Boolean(input.docRefId);
+  const existingDoc = input.bundleTag && hasDocRef ? input.existingDoc : null;
+  const mode = decideStudioHeartBundleWrite({
+    hasBundleTag: Boolean(input.bundleTag), hasDocRef, independent: input.independent, docExists: Boolean(existingDoc),
+    linkedAuthorityId: input.linkedAuthorityId, deterministicDocId: input.deterministicDocId,
+    explicitlyUnsaved: input.explicitlyUnsaved, detached: input.detached, tombstoned: input.tombstoned, catalogCertain: input.catalogCertain,
+    docConfirmedMissing: input.docConfirmedMissing,
+  });
+  const writePayload = buildStudioHeartWritePayload(input.payload, hasDocRef, input.arrayUnion, { knownNewDocument: input.knownNewDocument, lyricBundle: mode });
+  let keptLyricFields: Record<string, any> = existingDoc
+    ? Object.fromEntries(KEPT_LYRIC_FIELDS.filter(key => existingDoc[key] !== undefined).map(key => [key, existingDoc[key]]))
+    : {};
+  if (mode === 'protect' && !existingDoc) {
+    // 기존 문서 내용을 모르는 보호 저장(해제 이력 기반): Studio 사본의 가사·이력·선택을 이 기기 화면·동기화 항목에 문서 값처럼 싣지 않는다.
+    // 값을 undefined 로 덮어 이 기기 행은 요약 행처럼 가사 없이 두고(상세 열람 시 서버 문서 사용), 서버 문서는 위 protect payload 가 건드리지 않는다.
+    const { lyricsByLanguage: _byLanguage, ...keywords } = (input.payload.appliedKeywords && typeof input.payload.appliedKeywords === 'object' ? input.payload.appliedKeywords : {}) as Record<string, any>;
+    keptLyricFields = { lyrics: undefined, lyricGenerationHistoryV1: undefined, lyricOriginIdsV1: undefined, appliedKeywords: keywords };
+  }
+  return { mode, writePayload, keptLyricFields };
 };

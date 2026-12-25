@@ -11,7 +11,7 @@ import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCu
 import { renderLyricCueHighlight } from './lib/lyricCueHighlight';
 import { isLyricLanguageChoiceBlocked, lyricHistoryLaneForCurrent, type MusicNoteLyricSlot } from './lib/recentUnconfirmedRecovery436';
 import { MusicNoteLyricVersionDock, LyricVersionStamp } from './components/MusicNoteLyricVersionDock';
-import { decideStudioHeartBundleWrite, projectStudioHeartBundle, STUDIO_HEART_BUNDLE_ERROR, type BundleCursors, type StudioHeartBundle } from './lib/studioLyricBundle1603';
+import { planStudioHeartFavoriteWrite, projectStudioHeartBundle, STUDIO_HEART_BUNDLE_ERROR, type BundleCursors, type StudioHeartBundle } from './lib/studioLyricBundle1603';
 import { LyricRegenerateDialog, LyricVersionConfirmDialog, type LyricRegenDialogBase, type LyricVersionDialogBase } from './components/MusicNoteLyricVersionDialog';
 import { LYRIC_ORIGIN_UNAVAILABLE_NOTICE, resolveSongLyricVersionView, lyricSlotForLanguage, applyLyricVersionPatchToSong, buildLyricVersionPatch, entryForNodeKey, firstFreeGeneration, lyricVersionStampAt, lyricVersionWouldExceedCapacity, type EditLetter, type GenerationNumber, type ParentNumber, type VersionNodeKey } from './lib/musicNoteLyricVersions1603';
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
@@ -12420,6 +12420,7 @@ const toggleCycleVariantSelection = (
       const exactResaveId = String((song as any)?.favoriteFirestoreId || '').trim();
       let preservedOriginal: any = null;
       let preservedMedia: Record<string, any> = {};
+      let resaveOriginalConfirmedMissing = false;
       if (exactResaveId && options?.intendedAction === 'save'
         && ((song as any)?.recentFavoriteExplicitlyUnsavedAt
           || Object.keys(readPreservedMusicNoteMedia(user.uid, exactResaveId)).length > 0)) {
@@ -12433,6 +12434,9 @@ const toggleCycleVariantSelection = (
             .filter(key => Object.prototype.hasOwnProperty.call(preservedOriginal, key))
             .map(key => [key, preservedOriginal[key]]));
           favoriteMediaPayload = {};
+        } else {
+          // 기존 재저장 정확 읽기(추가 읽기 아님)에서 서버 문서가 없음이 확인됨 → 묶음 첫 저장으로 취급한다.
+          resaveOriginalConfirmedMissing = true;
         }
       }
       const favoritePayload = sanitizeForFirestore({
@@ -12502,27 +12506,32 @@ const toggleCycleVariantSelection = (
         existsInLocalCatalog: Boolean(favoriteDocRef && favoritesStore.getFavorites().some((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef.id)),
       });
       // #1603 APP498: 부모 묶음 저장. 독립 묶음, 또는 연결·해제 이력이 없는 원본 묶음 첫 저장만 묶음 방식으로 쓴다(기존 연결 문서 보호는 그대로).
+      // 독립 묶음은 해제(soft unsave)·삭제 뒤에도 서버 문서가 남아 있을 수 있어 기존 tombstone 이력이 있으면 기존 문서로 보고 보호한다(읽기 0).
       const bundleTag = (song as any)?.appliedKeywords?.lyricBundleV1;
-      const existingBundleDoc = bundleTag && favoriteDocRef
-        ? preservedOriginal || favoritesStore.getFavorites().find((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef.id) || null
-        : null;
-      const bundleWriteMode = decideStudioHeartBundleWrite({
-        hasBundleTag: Boolean(bundleTag), hasDocRef: Boolean(favoriteDocRef), independent: Boolean(bundleTag?.sourceKey), docExists: Boolean(existingBundleDoc),
+      const bundleCatalogCertain = musicNoteFullCatalogReadyUids.has(user.uid) && isMusicNoteInitialLiveReady(user.uid)
+        && readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, user.uid) > 0
+        && readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, user.uid) <= readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, user.uid);
+      const { writePayload: favoriteWritePayload, keptLyricFields } = planStudioHeartFavoriteWrite({
+        payload: favoritePayload as Record<string, any>,
+        arrayUnion,
+        docRefId: favoriteDocRef?.id || '',
+        bundleTag,
+        independent: Boolean(bundleTag?.sourceKey),
+        existingDoc: favoriteDocRef
+          ? preservedOriginal || favoritesStore.getFavorites().find((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef.id) || null
+          : null,
+        docConfirmedMissing: resaveOriginalConfirmedMissing,
         linkedAuthorityId: linkedFavoriteAuthorityId,
         deterministicDocId: deterministicRecentIdentity ? buildRecentFavoriteDocumentId(user.uid, deterministicRecentIdentity) : '',
         explicitlyUnsaved: Boolean((song as any)?.recentFavoriteExplicitlyUnsavedAt), detached: Boolean((song as any)?.recentFavoriteDetachedAt),
         tombstoned: Boolean(favoriteDocRef && isFavoriteDeletedTombstoned(user.uid, favoriteDocRef.id)),
-        catalogCertain: musicNoteFullCatalogReadyUids.has(user.uid) && isMusicNoteInitialLiveReady(user.uid)
-          && readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, user.uid) > 0
-          && readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, user.uid) <= readMusicNoteSyncVersion(MUSIC_NOTE_LOCAL_SYNC_VERSION_STORAGE_BASE, user.uid),
+        catalogCertain: bundleCatalogCertain,
+        knownNewDocument: knownNewHeartDocument,
       });
-      const favoriteWritePayload = buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion, { knownNewDocument: knownNewHeartDocument, lyricBundle: bundleWriteMode });
-      // 보호 저장이면 이 기기의 화면·동기화 항목도 문서에 있는 가사를 그대로 유지한다.
-      const keptLyricFields = existingBundleDoc ? Object.fromEntries(['lyrics', 'lyricGenerationHistoryV1', 'lyricOriginIdsV1', 'appliedKeywords']
-        .filter((key) => (existingBundleDoc as any)[key] !== undefined).map((key) => [key, (existingBundleDoc as any)[key]])) : {};
+      // 보호 저장이면 이 기기의 화면·동기화 항목도 문서에 있는 가사를 그대로 유지한다(keptLyricFields).
       if (favoriteDocRef) {
         await runV1MutationBoundary(
-          { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: { ...favoritePayload, ...keptLyricFields, ...preservedMedia, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id } },
+          { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: sanitizeForFirestore({ ...favoritePayload, ...keptLyricFields, ...preservedMedia, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id }) },
           setDoc(favoriteDocRef, favoriteWritePayload, { merge: true }),
         );
       }

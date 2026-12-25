@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
+import { motion } from '../lib/scaledMotion';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { ArrowLeft, FlaskConical, Power } from 'lucide-react';
 import LabStartCard from '../components/lab/LabStartCard';

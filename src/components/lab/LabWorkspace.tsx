@@ -2068,7 +2068,7 @@ function LabWorkspaceGlobalStyle() {
         52% { opacity: 0.46; filter: brightness(1.18); transform: scale(1.012); }
       }
       .lab-line-visual {
-        transition: opacity 160ms ease, filter 160ms ease;
+        transition: opacity calc(160ms * var(--sd-anim-animator, 1)) ease, filter calc(160ms * var(--sd-anim-animator, 1)) ease;
         vector-effect: non-scaling-stroke;
         shape-rendering: geometricPrecision;
       }

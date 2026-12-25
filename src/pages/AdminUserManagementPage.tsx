@@ -44,7 +44,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion } from '../lib/scaledMotion';
 import { useNavigate } from 'react-router-dom';
 import AdminPageLayout from '../components/AdminPageLayout';
 import { cn } from '../lib/utils';
@@ -1410,8 +1410,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       <AnimatePresence>
         {isDetailOpen && selectedUser && (
           <div className="fixed inset-0 z-[180] flex items-center justify-center p-3 md:p-6" onClick={() => setIsDetailOpen(false)}>
-            <motion.div className="absolute inset-0 bg-black/75 backdrop-blur-md" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
-            <motion.div
+            <motion.div motionScale="popup" className="absolute inset-0 bg-black/75 backdrop-blur-md" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, y: 24, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 24, scale: 0.98 }}
@@ -1594,8 +1594,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       <AnimatePresence>
         {confirmModal.isOpen && (
           <div className="fixed inset-0 z-[220] flex items-center justify-center p-4" onClick={closeConfirm}>
-            <motion.div className="absolute inset-0 bg-black/80 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
-            <motion.div onClick={(event) => event.stopPropagation()} initial={{ opacity: 0, scale: 0.96, y: 12 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: 12 }} className="relative w-full max-w-md rounded-[28px] border border-white/12 bg-[#171717] p-6 shadow-[0_25px_90px_rgba(0,0,0,0.7)]">
+            <motion.div motionScale="popup" className="absolute inset-0 bg-black/80 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
+            <motion.div motionScale="popup" onClick={(event) => event.stopPropagation()} initial={{ opacity: 0, scale: 0.96, y: 12 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: 12 }} className="relative w-full max-w-md rounded-[28px] border border-white/12 bg-[#171717] p-6 shadow-[0_25px_90px_rgba(0,0,0,0.7)]">
               <div className={cn('w-11 h-11 rounded-2xl flex items-center justify-center', confirmModal.tone === 'danger' ? 'bg-red-400/10 text-red-300' : 'bg-brand-orange/10 text-brand-orange')}>{confirmModal.tone === 'danger' ? <AlertTriangle className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}</div>
               <h3 className="mt-4 text-lg font-black text-white">{confirmModal.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-zinc-400">{confirmModal.message}</p>

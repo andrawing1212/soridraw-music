@@ -220,7 +220,8 @@ import {
   Bell,
 } from 'lucide-react';
 import { Compass as ExploreCompass } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence } from './lib/scaledMotion';
+import { scaleAnimationMs } from './lib/animationScale';
 import { createPortal } from 'react-dom';
 import { buildPreviewSongIntent, renderPreviewCards } from './services/songPreviewEngine';
 import { favoritesStore, hasMusicNoteTitlePatch, useFavorites, useIsSongFavorited } from './hooks/useFavoritesStore';
@@ -2201,7 +2202,7 @@ const SituationChoicePicker = ({
 
       <AnimatePresence>
         {open && !editing && (
-          <motion.div
+          <motion.div motionScale="popup"
             initial={{ opacity: 0, y: -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
@@ -2415,7 +2416,7 @@ const SituationVersionPicker = ({ value, onChange }: SituationVersionPickerProps
 
       <AnimatePresence>
         {open && !editing && (
-          <motion.div
+          <motion.div motionScale="popup"
             initial={{ opacity: 0, y: -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
@@ -3109,7 +3110,7 @@ function SecondaryScrollControl() {
             <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 bg-btn-border/30 rounded-full" />
             
             {/* Control Circle (Reduced Size) */}
-            <motion.div
+            <motion.div motionScale="none"
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
@@ -4450,7 +4451,7 @@ function Navigation({
               </button>
               <AnimatePresence>
                 {isProfileOpen && user && (
-                  <motion.div
+                  <motion.div motionScale="popup"
                     initial={{ opacity: 0, y: -6, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.98 }}
@@ -4638,7 +4639,7 @@ function Navigation({
 
               <AnimatePresence>
                 {isProfileOpen && user && (
-                  <motion.div
+                  <motion.div motionScale="popup"
                     initial={{ opacity: 0, y: -6, scale: 0.96 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.96 }}
@@ -4798,7 +4799,7 @@ function Navigation({
 
               <AnimatePresence>
                 {isExpanded && user && (
-                  <motion.div
+                  <motion.div motionScale="popup"
                     initial={{ opacity: 0, y: -6, scale: 0.96 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.96 }}
@@ -20408,7 +20409,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       {user && emailVerificationGate !== 'idle' && (
         <Portal>
           <div className="fixed inset-0 z-[30000] flex items-center justify-center bg-black/78 px-4 py-8 backdrop-blur-md">
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, y: 16, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               className="relative w-full max-w-[430px] rounded-2xl border border-white/12 bg-[#151313] p-6 shadow-[0_28px_100px_rgba(0,0,0,0.62)]"
@@ -20484,7 +20485,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       {user && userStatus !== 'active' && !isAdminUser && (
         <Portal>
           <div className="fixed top-24 left-1/2 -translate-x-1/2 z-[100] w-[calc(100%_-_48px)] max-w-lg">
-            <motion.div 
+            <motion.div motionScale="popup" 
               initial={{ y: -20, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               className={cn(
@@ -20514,7 +20515,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
       {isGlobalSearchOpen && (
         <Portal>
-          <motion.div
+          <motion.div motionScale="popup"
             className="fixed inset-0 z-[10000] flex items-start justify-center overflow-hidden overscroll-none bg-black/35 backdrop-blur-[1px] px-3 pb-5 pt-10 sm:pt-14"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -20529,7 +20530,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               globalSearchBackdropMouseDownRef.current = false;
             }}
           >
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -20695,7 +20696,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               }}
             >
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/68 backdrop-blur-md" />
-              <motion.div
+              <motion.div motionScale="popup"
                 initial={{ opacity: 0, y: 18, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 18, scale: 0.96 }}
@@ -21583,7 +21584,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       </div>
                       {showStoryboardTitleTooltip && (
                         <MenuTitleTooltipPortal>
-<motion.div
+<motion.div motionScale="popup"
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: 10 }}
@@ -23879,7 +23880,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       <AnimatePresence>
         {isRecentSongEditOpen && recentSongEditDraft && (
           <Portal>
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -23888,7 +23889,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 if (event.target === event.currentTarget) closeRecentSongEditor();
               }}
             >
-              <motion.div
+              <motion.div motionScale="popup"
                 initial={{ opacity: 0, y: 24, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 18, scale: 0.98 }}
@@ -24030,7 +24031,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       {/* Toast Notification */}
       <AnimatePresence>
         {toast.visible && (
-          <motion.div
+          <motion.div motionScale="popup"
             initial={{ opacity: 0, y: 20, x: '-50%' }}
             animate={{ opacity: 1, y: 0, x: '-50%' }}
             exit={{ opacity: 0, y: 20, x: '-50%' }}
@@ -24152,7 +24153,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       <AnimatePresence>
         {isBanModalOpen && (
           <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-[2px] md:backdrop-blur-md">
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               className="max-w-md w-full mx-4 bg-[var(--card-bg)] border border-red-500/30 rounded-[32px] p-8 text-center shadow-2xl"
@@ -24188,7 +24189,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       <AnimatePresence>
         {isForcedLogoutModalOpen && (
           <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/90 backdrop-blur-[3px] md:backdrop-blur-xl">
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               className="max-w-md w-full mx-4 bg-[var(--card-bg)] border border-brand-orange/30 rounded-[32px] p-8 text-center shadow-2xl"
@@ -24503,7 +24504,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         a[href],
         [role="button"] {
           transition-property: background-color, border-color, color, box-shadow, opacity, filter, scale, translate, transform;
-          transition-duration: 120ms;
+          transition-duration: calc(120ms * var(--sd-anim-animator, 1));
           transition-timing-function: ease-out;
           -webkit-tap-highlight-color: transparent;
         }
@@ -24751,7 +24752,7 @@ const SongPreviewPopup: React.FC<SongPreviewPopupProps> = ({ isOpen, onClose, de
               if (event.target === event.currentTarget) onClose();
             }}
           >
-            <motion.div
+            <motion.div motionScale="popup"
               key="song-preview-backdrop"
               initial={backdropVariants.initial}
               animate={backdropVariants.animate}
@@ -24765,7 +24766,7 @@ const SongPreviewPopup: React.FC<SongPreviewPopupProps> = ({ isOpen, onClose, de
               onClick={onClose}
               style={{ WebkitTapHighlightColor: 'transparent' }}
             />
-            <motion.div
+            <motion.div motionScale="popup"
               key="song-preview-content"
               initial={contentVariants.initial}
               animate={contentVariants.animate}
@@ -25023,7 +25024,7 @@ function GenreCategorySectionComponent({
             </h3>
             {showTitleTooltip && (
               <MenuTitleTooltipPortal>
-<motion.div
+<motion.div motionScale="popup"
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 10 }}
@@ -25491,7 +25492,7 @@ function CycleSectionComponent({
               </h3>
               {showTitleTooltip && (
                 <MenuTitleTooltipPortal>
-<motion.div
+<motion.div motionScale="popup"
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 10 }}
@@ -26318,7 +26319,7 @@ function CategorySectionComponent({
               </h3>
               {showTitleTooltip && (
                 <MenuTitleTooltipPortal>
-<motion.div
+<motion.div motionScale="popup"
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 10 }}
@@ -26702,6 +26703,9 @@ const LYRIC_DIRECT_MODE_GUIDE_TEXT = {
   preserve: '작사를 직접 해보세요! 여기에 작성한 원문을 가사에 그대로 사용합니다. 이후 생성 결과를 보고 추가로 수정을 하고 기록할수 있어요',
 } as const;
 
+// 직접작사 패널 전환 길이. 종료 타이머(scaleAnimationMs(220) + 40)와 같은 배율을 쓴다.
+const DIRECT_PANEL_MOTION = 'calc(220ms * var(--sd-anim-animator, 1))';
+
 interface SongStructureIntegratedControlProps {
   lyricsLength: LyricsLength;
   onLyricsLengthChange: (val: LyricsLength) => void;
@@ -26847,7 +26851,8 @@ function SongStructureIntegratedControlComponent({
       const settledHeight = contentRef.current?.scrollHeight || 0;
       if (settledHeight > 0) setContentHeight(settledHeight);
       setDirectAnimating(false);
-    }, 260);
+      // 아래 220ms CSS 전환과 같은 배율로 끝나야 한다(1배 = 220 + 여유 40 = 260ms).
+    }, scaleAnimationMs(220, 'animator') + 40);
     return () => window.clearTimeout(timer);
   }, [directAnimating, directToggleSeq]);
   useLayoutEffect(() => {
@@ -28025,7 +28030,7 @@ function SongStructureIntegratedControlComponent({
               </div>
               <AnimatePresence>
                 {deleteConfirmPresetId === preset.id && (
-                  <motion.div
+                  <motion.div motionScale="popup"
                     initial={{ opacity: 0, y: -4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -4 }}
@@ -28165,7 +28170,7 @@ function SongStructureIntegratedControlComponent({
           </div>
           {showTitleTooltip && (
             <MenuTitleTooltipPortal>
-<motion.div
+<motion.div motionScale="popup"
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 10 }}
@@ -28251,7 +28256,7 @@ function SongStructureIntegratedControlComponent({
                     opacity: isLyricMode ? 1 : 0,
                     visibility: isLyricMode || directAnimating ? 'visible' : 'hidden',
                     ...(directAnimating
-                      ? { transitionProperty: 'max-height, opacity, visibility', transitionDuration: '220ms, 220ms, 0s', transitionDelay: isLyricMode ? '0s, 0s, 0s' : '0s, 0s, 220ms' }
+                      ? { transitionProperty: 'max-height, opacity, visibility', transitionDuration: `${DIRECT_PANEL_MOTION}, ${DIRECT_PANEL_MOTION}, 0s`, transitionDelay: isLyricMode ? '0s, 0s, 0s' : `0s, 0s, ${DIRECT_PANEL_MOTION}` }
                       : null),
                   }}
                 >
@@ -28964,7 +28969,7 @@ function SongStructureIntegratedControlComponent({
                               </div>
                               <AnimatePresence>
                                 {deleteConfirmPresetId === preset.id && (
-                                  <motion.div
+                                  <motion.div motionScale="popup"
                                     initial={{ opacity: 0, y: -4 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     exit={{ opacity: 0, y: -4 }}
@@ -29056,7 +29061,7 @@ function SongStructureIntegratedControlComponent({
       </AnimatePresence>
       <AnimatePresence>
         {isSavedSectionsModalOpen && (
-          <motion.div
+          <motion.div motionScale="popup"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -29067,7 +29072,7 @@ function SongStructureIntegratedControlComponent({
               savedSectionsModalBackdropMouseDownRef.current = false;
             }}
           >
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, y: 18, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 18, scale: 0.97 }}
@@ -29098,7 +29103,7 @@ function SongStructureIntegratedControlComponent({
       </AnimatePresence>
       <AnimatePresence>
         {isSaveStructureModalOpen && (
-          <motion.div
+          <motion.div motionScale="popup"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -29111,7 +29116,7 @@ function SongStructureIntegratedControlComponent({
               saveStructureModalBackdropMouseDownRef.current = false;
             }}
           >
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, y: 12, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.98 }}
@@ -31207,7 +31212,7 @@ function VocalControlComponent({
 
         {showTitleTooltip && (
           <MenuTitleTooltipPortal>
-<motion.div
+<motion.div motionScale="popup"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 10 }}
@@ -32067,7 +32072,7 @@ function TempoControlComponent({ enabled, onEnabledChange, min, max, onMinChange
               </h3>
               {showTitleTooltip && (
                 <MenuTitleTooltipPortal>
-<motion.div
+<motion.div motionScale="popup"
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 10 }}

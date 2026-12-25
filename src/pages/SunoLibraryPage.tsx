@@ -9,7 +9,7 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useDeferr
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence } from '../lib/scaledMotion';
 import { useLocation } from 'react-router-dom';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { 
@@ -7224,7 +7224,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
                 <AnimatePresence>
                 {showLibraryFilterPopup && (
-                  <motion.div
+                  <motion.div motionScale="popup"
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 4 }}
@@ -7281,7 +7281,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
                 <AnimatePresence>
                 {showLibraryFilterPopup && (
-                  <motion.div
+                  <motion.div motionScale="popup"
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 4 }}
@@ -8006,7 +8006,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             if (event.target === event.currentTarget) closeModal();
           }}
         >
-          <motion.div
+          <motion.div motionScale="popup"
             role="dialog"
             aria-modal="true"
             aria-labelledby="library-folder-editor-title"
@@ -8089,7 +8089,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       <AnimatePresence>
         {isSharedView && showKakaoWarning && (
           <div className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-black/25">
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, y: 24, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 24, scale: 0.96 }}
@@ -8971,7 +8971,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                           </button>
                           <AnimatePresence>
                           {!multiSelectMode && activePlaylistItemMenu === item.id && (
-                            <motion.div
+                            <motion.div motionScale="popup"
                               initial={{ opacity: 0, y: 4 }}
                               animate={{ opacity: 1, y: 0 }}
                               exit={{ opacity: 0, y: 4 }}
@@ -9128,7 +9128,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
       <AnimatePresence>
         {shareToastInfo && (
-          <motion.div
+          <motion.div motionScale="popup"
             initial={{ opacity: 0, y: 50, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 50, scale: 0.9 }}
@@ -9307,7 +9307,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       <AnimatePresence>
         {bulkMenuState && multiSelectMode && (
           <>
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 4 }}
@@ -9454,7 +9454,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               if (event.target === event.currentTarget && !playlistSaveBusyRef.current) closeModal();
             }}
           >
-            <motion.div
+            <motion.div motionScale="popup"
               data-selection-keep="true"
               data-floating-menu="true"
               initial={false}
@@ -9586,7 +9586,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             if (event.target === event.currentTarget && !libraryMoveBusyRef.current) closeModal();
           }}
         >
-          <motion.div
+          <motion.div motionScale="popup"
             initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.08, ease: [0.22, 1, 0.36, 1] }}
@@ -9654,7 +9654,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       <AnimatePresence>
         {activeMenuState && (
           <>
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, scale: 0.9, y: -10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: -10 }}
@@ -9722,7 +9722,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               if (event.target === event.currentTarget && !isPlaylistConfirming) dismissPlaylistConfirmAction();
             }}
           >
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, scale: 0.95, y: 16 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 16 }}
@@ -9808,7 +9808,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               if (event.target === event.currentTarget && !isDeleting) closeModal();
             }}
           >
-            <motion.div
+            <motion.div motionScale="popup"
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}

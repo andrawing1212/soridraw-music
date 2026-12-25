@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
 import path from 'path';
 import { defineConfig } from 'vite';
+import animationScalePostcss from './vite/animationScalePostcss';
 
 const appVersionPayload = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, 'public/app-version.json'), 'utf8'),
@@ -19,6 +20,8 @@ export default defineConfig({
     'import.meta.env.VITE_PROFILE_MEDIA_PRIVATE_SAFE_098': JSON.stringify('1'),
   },
   plugins: [react(), tailwindcss()],
+  // 환경설정 '애니메이션 배율'을 모든 CSS 전환·애니메이션에 한 번만 연결한다.
+  css: { postcss: { plugins: [animationScalePostcss()] } },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, '.'),

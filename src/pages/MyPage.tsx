@@ -2,7 +2,7 @@
 // SORIDRAW_API_SETTINGS_ENTRY_ZERO_SERVER_20260904
 // SORIDRAW_892_CACHE_SYNC_VERSION_FOUNDATION
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { motion } from '../lib/scaledMotion';
 import { useLocation } from 'react-router-dom';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import StudioPageFrame from '../components/studio/StudioPageFrame';
@@ -44,6 +44,7 @@ import {
   type PersonalClicheDraft,
 } from '../lib/personalClicheEdit';
 import SunoApiSettingsPanel from '../components/SunoApiSettingsPanel';
+import AnimationScaleSettings from '../components/AnimationScaleSettings';
 import {
   type GeminiSelection,
   type GeminiFixedModel,
@@ -946,6 +947,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  </button>
  </div>
  </section>
+ <AnimationScaleSettings />
  <div className="grid items-start gap-5 @4xl:grid-cols-2">
  <div id="music-api-credit-section" className={`scroll-mt-24 ${apiFocus ? (apiFocus % 2 ? "my-page-api-focus-a" : "my-page-api-focus-b") : ""}`} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setApiFocus(0); }}>
  <SunoApiSettingsPanel

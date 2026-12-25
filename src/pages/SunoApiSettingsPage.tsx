@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { motion } from '../lib/scaledMotion';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { Home, Key } from 'lucide-react';
 import SunoApiSettingsPanel from '../components/SunoApiSettingsPanel';

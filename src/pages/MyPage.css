@@ -209,3 +209,20 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] .my-page-a
 .my-page-api .sd-api-cta.sd-api-create,
 .my-page-api .sd-api-cta.sd-api-create:hover,
 .my-page-api .sd-api-cta.sd-api-create svg { color: #211b0f !important; }
+
+/* 설정 > 애니메이션 배율: 행을 누르면 바로 아래에 선택 메뉴가 펼쳐진다. */
+.my-page-anim-list { margin: 16px 0 0; padding: 0; list-style: none; border-radius: 18px; background: #1a1a1c; overflow: hidden; }
+.my-page-anim-list > li + li { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.my-page-anim-row { display: flex; width: 100%; min-height: 60px; align-items: center; gap: 12px; padding: 12px 16px; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.my-page-anim-row:hover, .my-page-anim-option:hover { background: rgba(255, 255, 255, 0.05); }
+.my-page-anim-value { flex: none; font-size: 14px; font-weight: 800; color: rgba(255, 255, 255, 0.72); }
+.my-page-anim-value[data-changed] { color: #ffbb22; }
+.my-page-anim-menu { padding: 0 8px 8px; }
+.my-page-anim-option { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 0; border-radius: 12px; background: transparent; color: rgba(255, 255, 255, 0.72); font-size: 14px; font-weight: 700; text-align: left; cursor: pointer; }
+.my-page-anim-option[aria-pressed="true"] { background: rgba(255, 187, 34, 0.12); color: #ffbb22; }
+.my-page-anim-reset { margin-right: auto; padding: 12px 8px; border: 0; background: transparent; color: rgba(255, 255, 255, 0.72); font-size: 14px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.my-page-anim-action { min-width: 72px; padding: 12px 20px; border: 0; border-radius: 12px; font-size: 14px; font-weight: 900; cursor: pointer; }
+.my-page-anim-action:hover { filter: brightness(1.1); }
+.my-page-anim-reset:disabled, .my-page-anim-action:disabled { opacity: 0.45; cursor: not-allowed; }
+.my-page-anim-row:focus-visible, .my-page-anim-option:focus-visible { outline: 2px solid #ffbb22; outline-offset: -2px; }
+.my-page-anim-reset:focus-visible, .my-page-anim-action:focus-visible { outline: 2px solid #ffbb22; outline-offset: 2px; }

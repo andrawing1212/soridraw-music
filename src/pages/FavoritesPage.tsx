@@ -91,7 +91,7 @@ import {
   Twitter,
   Send
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence } from '../lib/scaledMotion';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import type { User } from 'firebase/auth';
@@ -10316,7 +10316,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             </button>
             <AnimatePresence>
               {showSortPopup && (
-                <motion.div
+                <motion.div motionScale="popup"
                   data-floating-menu="true"
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -10789,7 +10789,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
                         <AnimatePresence>
                           {activeFavoriteMenuId === song.id && (
-                            <motion.div
+                            <motion.div motionScale="popup"
                               data-more-menu-panel="true"
                               initial={{ opacity: 0, scale: 0.9, y: -10 }}
                               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -11685,7 +11685,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
       <AnimatePresence>
         {favoriteToastMessage && (
-          <motion.div
+          <motion.div motionScale="popup"
             initial={{ opacity: 0, y: 14, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 14, scale: 0.96 }}

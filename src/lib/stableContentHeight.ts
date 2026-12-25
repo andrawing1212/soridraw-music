@@ -1,11 +1,30 @@
 import { useLayoutEffect, useRef, type DependencyList, type Dispatch, type RefObject, type SetStateAction } from 'react';
 
+const defaultMeasureHeight = (el: HTMLElement) => el.scrollHeight || el.offsetHeight || 0;
+
+/**
+ * 부모(shell)가 flex로 자식을 늘리는(stretch) 카드 전용 측정 함수 — 현재는 보컬 카드 호출부만 사용한다.
+ * 늘어난 상태의 scrollHeight는 "열린 높이"라서 그대로 저장하면 stretch가 풀린 뒤 stale 인라인 높이로 되살아난다.
+ * 측정하는 동안에만 shell에 data-soridraw-vocal-natural-measure를 걸어(studioLayout.css가 stretch를 끄고 접힌 상태와
+ * 같은 기하로 되돌림) 자연 높이를 읽고 즉시 제거한다(같은 동기 구간이라 페인트·전환 없음, 레이아웃·deps 변경 때만
+ * 호출되며 프레임별 측정은 하지 않는다). stretch가 없으면(shell이 flex가 아니면) 기본 측정과 같다.
+ */
+export const measureStretchFreeHeight = (el: HTMLElement) => {
+  const shell = el.parentElement;
+  if (!shell || getComputedStyle(shell).display !== 'flex') return defaultMeasureHeight(el);
+  shell.setAttribute('data-soridraw-vocal-natural-measure', 'true');
+  const height = defaultMeasureHeight(el);
+  shell.removeAttribute('data-soridraw-vocal-natural-measure');
+  return height;
+};
+
 export function useStableContentHeight(
   contentRef: RefObject<HTMLElement>,
   setHeight: Dispatch<SetStateAction<number | string>>,
   deps: DependencyList,
   onHeightChange?: (height: number) => void,
   enabled = true,
+  measureHeight: (el: HTMLElement) => number = defaultMeasureHeight,
 ) {
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -18,7 +37,7 @@ export function useStableContentHeight(
       frameId = null;
       const el = contentRef.current;
       if (!el) return;
-      const nextHeight = el.scrollHeight || el.offsetHeight || 0;
+      const nextHeight = measureHeight(el);
       if (nextHeight <= 0 || lastMeasuredHeight === nextHeight) return;
       lastMeasuredHeight = nextHeight;
       setHeight(nextHeight);

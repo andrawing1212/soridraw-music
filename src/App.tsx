@@ -141,7 +141,7 @@ const SORIDRAW_899_CACHE_DIAGNOSTICS_PERSISTENCE_MUSICNOTE = true;
 const SORIDRAW_898_CACHE_DIAGNOSTICS_LIVE_PANEL = true;
 const SORIDRAW_897_CACHE_DIAGNOSTICS_OVERLAY = true;
 import { getStudioActionFloatingGutter, resolveStudioActionFloatingGeometry } from './lib/studioActionBarGeometry';
-import { resolveExpandedHeight, resolveExpandedMaxHeight, useHiddenKeywordMarker, useStableContentHeight } from './lib/stableContentHeight';
+import { measureStretchFreeHeight, resolveExpandedHeight, resolveExpandedMaxHeight, useHiddenKeywordMarker, useStableContentHeight } from './lib/stableContentHeight';
 import { useStableHoverTooltip } from './lib/stableHoverTooltip';
 import MenuTitleTooltipPortal from './components/studio/MenuTitleTooltipPortal';
 import { MENU_HELP_TIPS_EVENT, MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled } from './lib/menuHelpPreference';
@@ -30642,7 +30642,8 @@ function VocalControlComponent({
     setContentHeight,
     [vocalMode, maleCount, femaleCount, vocalMembers, rapEnabled, rapMode, isKoreanEnglishMix, englishMixRatio],
     undefined,
-    !naturalResponsiveHeight
+    !naturalResponsiveHeight,
+    measureStretchFreeHeight,
   );
 
   const createDefaultMember = (index: number, mode: VocalMode): VocalMember => ({

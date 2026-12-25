@@ -26866,7 +26866,11 @@ function SongStructureIntegratedControlComponent({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 320) + 'px';
-  }, [lyricDraft, isLyricMode]);
+    // 입력창이 커지는 같은 레이아웃 이펙트에서 패널 높이를 동기 반영(페인트 전)해
+    // ResizeObserver 한 프레임 지연으로 maxHeight가 실제 높이보다 작아 잘리는 깜박임을 막는다.
+    const panel = directPanelRef.current;
+    if (panel) setDirectPanelHeight(Math.ceil(panel.getBoundingClientRect().height));
+  }, [lyricDraft, isLyricMode, lyricMode]);
 
   const getDraftStructureSignature = useCallback((items: CustomSectionItem[] = []) => JSON.stringify(
     items.map((item) => ({

@@ -49,7 +49,7 @@ const uuid = () => (typeof crypto !== 'undefined' && typeof crypto.randomUUID ==
   ? crypto.randomUUID()
   : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 const genRef = (id: string) => { const m = GEN_RE.exec(id); return m ? m[2].replace(/-/g, '').slice(0, 8).toLowerCase() : ''; };
-const originRef = (id: string) => 'o' + fnv(id);
+export const originRef = (id: string) => 'o' + fnv(id);
 // 임시 기준 참조: 기준으로 삼은 레거시 entry id 의 해시. 선택/최신 순서가 바뀌어도 수정·생성이 같은 기준에 머문다.
 const provisionalRef = (id: string) => 'p' + fnv(id);
 
@@ -376,4 +376,12 @@ export const lyricVersionStampAt = (versions: ResolvedLyricVersions, key: Versio
 export const formatLyricStamp = (at: number): string => {
   const d = new Date(at), p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+// 슬롯 entry id 해석(부모 묶음 독립 저장이 불변 부모 생성 ID 를 꺼낼 때 쓴다). 형식이 맞지 않으면 null.
+export const parseLyricGenerationId = (id: string): { n: GenerationNumber; uuid: string } | null => {
+  const m = GEN_RE.exec(id); return m ? { n: Number(m[1]) as GenerationNumber, uuid: m[2].toLowerCase() } : null;
+};
+export const parseLyricEditId = (id: string): { parent: ParentNumber; letter: EditLetter; ref: string; uuid: string } | null => {
+  const m = EDIT_RE.exec(id); return m ? { parent: Number(m[1]) as ParentNumber, letter: m[2].toUpperCase() as EditLetter, ref: m[3].toLowerCase(), uuid: m[4].toLowerCase() } : null;
 };

@@ -11,6 +11,7 @@ import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCu
 import { renderLyricCueHighlight } from './lib/lyricCueHighlight';
 import { isLyricLanguageChoiceBlocked, lyricHistoryLaneForCurrent, type MusicNoteLyricSlot } from './lib/recentUnconfirmedRecovery436';
 import { MusicNoteLyricVersionDock, LyricVersionStamp } from './components/MusicNoteLyricVersionDock';
+import { projectStudioHeartBundle, STUDIO_HEART_BUNDLE_ERROR, type BundleCursors, type StudioHeartBundle } from './lib/studioLyricBundle1603';
 import { LyricRegenerateDialog, LyricVersionConfirmDialog, type LyricRegenDialogBase, type LyricVersionDialogBase } from './components/MusicNoteLyricVersionDialog';
 import { LYRIC_ORIGIN_UNAVAILABLE_NOTICE, resolveSongLyricVersionView, lyricSlotForLanguage, applyLyricVersionPatchToSong, buildLyricVersionPatch, entryForNodeKey, firstFreeGeneration, lyricVersionStampAt, lyricVersionWouldExceedCapacity, type EditLetter, type GenerationNumber, type ParentNumber, type VersionNodeKey } from './lib/musicNoteLyricVersions1603';
 import { runV1MutationBoundary, type V1MutationMirrorTarget } from './data/v1MutationBoundary';
@@ -11396,6 +11397,8 @@ const toggleCycleVariantSelection = (
       const canPatchRecentFavoriteLink = Boolean(
         remoteItem
         && remoteFavoriteId
+        // #1603: 독립 부모 묶음 저장곡은 원본 최근곡 행의 favorite 연결을 가로채지 않는다.
+        && !remoteItem?.appliedKeywords?.lyricBundleV1?.sourceKey
         && (
           normalizedOperation === 'save'
           || normalizedOperation === 'restore'
@@ -12446,6 +12449,7 @@ const toggleCycleVariantSelection = (
         genre: resolvedGenre,
         lyrics: song.lyrics,
         ...(song.lyricGenerationHistoryV1 ? { lyricGenerationHistoryV1: song.lyricGenerationHistoryV1 } : {}),
+        ...((song as any).lyricOriginIdsV1 ? { lyricOriginIdsV1: (song as any).lyricOriginIdsV1 } : {}),
         prompt: song.prompt,
         appliedKeywords: song.appliedKeywords,
         userInput: song.userInput ?? (song.appliedKeywords as any)?.userInput ?? '',
@@ -12497,10 +12501,20 @@ const toggleCycleVariantSelection = (
         remoteVersion: readMusicNoteSyncVersion(MUSIC_NOTE_REMOTE_SYNC_VERSION_STORAGE_BASE, user.uid),
         existsInLocalCatalog: Boolean(favoriteDocRef && favoritesStore.getFavorites().some((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef.id)),
       });
-      const favoriteWritePayload = buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion, { knownNewDocument: knownNewHeartDocument });
+      // #1603 APP498: 부모 묶음 저장. 독립 묶음, 또는 연결·해제 이력이 없는 원본 묶음 첫 저장만 묶음 방식으로 쓴다(기존 연결 문서 보호는 그대로).
+      const bundleTag = (song as any)?.appliedKeywords?.lyricBundleV1;
+      const bundleWrite = Boolean(bundleTag && favoriteDocRef
+        && (bundleTag.sourceKey || (!linkedFavoriteAuthorityId && !(song as any)?.recentFavoriteExplicitlyUnsavedAt && !(song as any)?.recentFavoriteDetachedAt)));
+      const existingBundleDoc = bundleWrite
+        ? preservedOriginal || favoritesStore.getFavorites().find((favorite: any) => String(favorite?.firestoreId || favorite?.id || '') === favoriteDocRef!.id) || null
+        : null;
+      const favoriteWritePayload = buildStudioHeartWritePayload(favoritePayload as Record<string, any>, Boolean(favoriteDocRef), arrayUnion, { knownNewDocument: knownNewHeartDocument, lyricBundle: bundleWrite ? (existingBundleDoc ? 'protect' : 'union') : undefined });
+      // 보호 저장이면 이 기기의 화면·동기화 항목도 문서에 있는 가사를 그대로 유지한다.
+      const keptLyricFields = existingBundleDoc ? Object.fromEntries(['lyrics', 'lyricGenerationHistoryV1', 'lyricOriginIdsV1', 'appliedKeywords']
+        .filter((key) => (existingBundleDoc as any)[key] !== undefined).map((key) => [key, (existingBundleDoc as any)[key]])) : {};
       if (favoriteDocRef) {
         await runV1MutationBoundary(
-          { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: { ...favoritePayload, ...preservedMedia, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id } },
+          { domain: 'musicNote', operation: 'save', uid: user.uid, documentIds: [favoriteDocRef.id], affectedCount: 1, syncItem: { ...favoritePayload, ...keptLyricFields, ...preservedMedia, id: favoriteDocRef.id, firestoreId: favoriteDocRef.id } },
           setDoc(favoriteDocRef, favoriteWritePayload, { merge: true }),
         );
       }
@@ -12515,6 +12529,7 @@ const toggleCycleVariantSelection = (
         ...song,
         ...(preservedOriginal || {}),
         ...favoritePayload,
+        ...keptLyricFields,
         id: createdFavoriteDocRef.id,
         firestoreId: createdFavoriteDocRef.id,
         uid: user.uid,
@@ -18357,6 +18372,27 @@ ${normalizePromptForDisplay(result.prompt)}
     ].filter(Boolean).join('|');
   };
 
+  // #1603 APP498: Studio 하트 = 화면에 표시 중인 부모 가사 묶음(원본 또는 추가 생성 n + 그 A/B/C)을 독립 곡으로 저장한다. 순수 계산(읽기·쓰기 0).
+  const studioHeartBundleOf = (song: any): StudioHeartBundle => {
+    const uid = String(user?.uid || '').trim();
+    const sourceKey = song ? buildRecentSongSyncKey(song) : '';
+    if (!song || !uid || !sourceKey) return { active: false, independent: false, identityKey: null, tokens: '', song };
+    const cursors: BundleCursors = {};
+    for (const slot of ['korean', 'english'] as const) {
+      if (!String(song?.lyrics?.[slot] || (slot === 'english' ? song?.lyrics?.foreign : '') || '').trim() || !song.lyricGenerationHistoryV1) continue;
+      const lane = resolveSongLyricVersionView(song, slot).lane;
+      cursors[slot] = (studioLyricNodeCursorsRef.current[recentLyricCursorKey(uid, sourceKey, lane)] as VersionNodeKey | undefined) ?? null;
+    }
+    return projectStudioHeartBundle(song, cursors, {
+      sourceKey,
+      docIdFor: (identityKey) => buildBatchedRecentFavoriteDocumentId(uid, identityKey),
+      songCreatedAtMs: Number(song?.createdAtMs || 0) || getTimestampMs(song?.createdAt) || null,
+    });
+  };
+
+  // 하트 표시는 토글과 같은 곡(화면에 보이는 부모 묶음 투영)을 기준으로 한다. 이력 없는 곡은 입력 그대로다.
+  const isStudioHeartFilled = (song: any): boolean => isSongFavorited(studioHeartBundleOf(song).song);
+
   const getStudioFavoriteSaveSnapshot = (): SongResult | null => {
     const activeResult = resultRef.current || result;
     if (!activeResult) return null;
@@ -18392,13 +18428,21 @@ ${normalizePromptForDisplay(result.prompt)}
     if (recentLyricEditorRef.current && recentSongInlineEditMode === 'lyrics' && recentSongEditDraft) {showToast('가사 수정을 저장하거나 취소한 후 이용해주세요.');return;}
     const snapshot = getStudioFavoriteSaveSnapshot();
     if (!snapshot) return;
+    // 선택한 부모 묶음 투영. 독립 묶음(생성본 부모)은 별도 신원·문서이며 최근곡 행의 favorite 연결을 건드리지 않는다.
+    const heartBundle = studioHeartBundleOf(snapshot);
+    if (heartBundle.tokens === STUDIO_HEART_BUNDLE_ERROR) {
+      showToast('선택한 가사 묶음을 확인할 수 없어 저장하지 않았습니다. 기존 가사와 저장곡은 그대로입니다.');
+      return;
+    }
+    const independentBundle = heartBundle.independent;
+    const heartSource = (heartBundle.active ? heartBundle.song : snapshot) as SongResult;
 
     // Check before UI/outbox/RTDB changes, but count only toggles that succeed.
     const favoriteToggleStartedAt = Date.now();
     const clickIdentity = user?.uid ? (
-      buildRecentSongSyncKey(snapshot)
-        || getLiveSoridrawSongId(snapshot)
-        || String((snapshot as any).favoriteFirestoreId || (snapshot as any).id || '').trim()
+      buildRecentSongSyncKey(heartSource)
+        || getLiveSoridrawSongId(heartSource)
+        || String((heartSource as any).favoriteFirestoreId || (heartSource as any).id || '').trim()
     ) : '';
     if (user?.uid) {
       const clickDecision = admitStudioHeartClick(user.uid, clickIdentity, favoriteToggleStartedAt, false);
@@ -18430,11 +18474,13 @@ ${normalizePromptForDisplay(result.prompt)}
     }
 
     try {
-      const currentSongBeforeToggle = currentIndex >= 0
-        ? ((historyRef.current[currentIndex] || snapshot) as any)
-        : (snapshot as any);
+      const currentSongBeforeToggle = independentBundle
+        ? (heartSource as any)
+        : currentIndex >= 0
+          ? ((historyRef.current[currentIndex] || snapshot) as any)
+          : (snapshot as any);
       const wasDetachedBeforeToggle = Boolean(currentSongBeforeToggle?.recentFavoriteDetachedAt);
-      const heartSnapshot = ({ ...snapshot } as any);
+      const heartSnapshot = ({ ...heartSource } as any);
       const authorityBeforeToggle = readRecentHeartAuthority(heartSnapshot);
 
       if (wasDetachedBeforeToggle) {
@@ -18535,7 +18581,7 @@ ${normalizePromptForDisplay(result.prompt)}
             baselineSaved,
             baselineFavorite,
           )) {
-            if (currentIndex >= 0) {
+            if (currentIndex >= 0 && !independentBundle) {
               const nextSong = { ...(historyRef.current[currentIndex] || batchedSong) } as any;
               nextSong.favoriteFirestoreId = batchDocumentId;
               nextSong.musicNoteFavoriteId = batchDocumentId;
@@ -18639,7 +18685,7 @@ ${normalizePromptForDisplay(result.prompt)}
       }
       if (user?.uid) recordStudioHeartAcceptedClick(user.uid, clickIdentity, favoriteToggleStartedAt);
 
-      if (currentIndex >= 0) {
+      if (currentIndex >= 0 && !independentBundle) {
         const currentSongAfterToggle = (historyRef.current[currentIndex] || heartSnapshot) as any;
         const nextCommittedSong = ({ ...currentSongAfterToggle } as any);
         delete nextCommittedSong.recentFavoriteDetachedAt;
@@ -22470,7 +22516,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         <Heart 
                           className={cn(
                             "w-6 h-6 transition-all",
-                            isSongFavorited(result)
+                            isStudioHeartFilled(result)
                               ? "fill-[#e3a13a] text-[#e3a13a]"
                               : "text-[var(--text-primary)] group-hover/heart:text-[#e3a13a]"
                           )} 
@@ -22685,7 +22731,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         <Heart 
                           className={cn(
                             "w-5 h-5 transition-all",
-                            isSongFavorited(result)
+                            isStudioHeartFilled(result)
                               ? "fill-[#e3a13a] text-[#e3a13a]"
                               : "text-[var(--text-primary)] group-hover/heart:text-[#e3a13a]"
                           )} 

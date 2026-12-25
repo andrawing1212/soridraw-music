@@ -18667,3 +18667,15 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
     transition-delay: 0s !important;
   }
 }
+
+/* #1603 APP505 항목1(모바일 직접작사 부분 깜박임 후보 수정, 실기기 효과 미검증) —
+ * 작사 스타일 3버튼(기본·스토리·직접작사) 한정.
+ * 전역 눌림 규칙(index.css button:active, scale/filter + transition-property에 filter·scale·translate·transform 포함)이
+ * 탭마다 scale/filter 컴포지터 전환을 두 번 시작해 버튼이 자기 합성 레이어로 승격·강등되고,
+ * 뒤에 그려지는 내용을 담는 큰 Overlap 레이어가 함께 생겼다 사라진다(직접작사 패널 전환과 같은 구간).
+ * 이 3버튼만 전환 대상에서 filter·scale·translate·transform 을 제외해 레이어 변동을 없앤다.
+ * 눌림 최종 모습(:active scale/filter)과 색·테두리·그림자 전환은 그대로이며,
+ * 전역 규칙·다른 버튼·will-change/contain 은 건드리지 않는다. */
+[data-soridraw-lyric-style-row] > button:not(:disabled) {
+  transition-property: background-color, border-color, color, box-shadow, opacity !important;
+}

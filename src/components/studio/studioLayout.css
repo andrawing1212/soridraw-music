@@ -12697,7 +12697,7 @@ html[data-soridraw-color-mode="light"] .soridraw-lyric-subtitle-dot {
  * 직접작사가 접혀 있으면(data-soridraw-lyric-direct-open="false") 규칙이 적용되지 않아 기존 max-h 300px 그대로다.
  * 좁은 모바일 세로 배치(1열)는 적용 대상이 아니다. */
 @media (min-width: 768px) {
-  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid[data-soridraw-lyric-direct-open="true"]
+  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid:is([data-soridraw-lyric-direct-open="true"], :has([data-soridraw-direct-lyrics-collapse="closing"]))
   .soridraw-studio-vocal-slot [data-studio-menu="vocal"] .soridraw-vocal-content-shell {
     flex: 1 1 auto;
     min-height: 0;
@@ -12706,7 +12706,7 @@ html[data-soridraw-color-mode="light"] .soridraw-lyric-subtitle-dot {
     flex-direction: column;
   }
 
-  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid[data-soridraw-lyric-direct-open="true"]
+  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid:is([data-soridraw-lyric-direct-open="true"], :has([data-soridraw-direct-lyrics-collapse="closing"]))
   .soridraw-studio-vocal-slot [data-studio-menu="vocal"] .soridraw-vocal-content-shell > div {
     flex: 1 1 auto;
     min-height: 0;
@@ -12714,7 +12714,7 @@ html[data-soridraw-color-mode="light"] .soridraw-lyric-subtitle-dot {
     flex-direction: column;
   }
 
-  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid[data-soridraw-lyric-direct-open="true"]
+  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid:is([data-soridraw-lyric-direct-open="true"], :has([data-soridraw-direct-lyrics-collapse="closing"]))
   .soridraw-studio-vocal-slot [data-studio-menu="vocal"] .soridraw-vocal-member-section {
     flex: 1 1 auto;
     min-height: 0;
@@ -12722,7 +12722,7 @@ html[data-soridraw-color-mode="light"] .soridraw-lyric-subtitle-dot {
     flex-direction: column;
   }
 
-  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid[data-soridraw-lyric-direct-open="true"]
+  :is(html[data-soridraw-theme="classic"], html[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="desktop"], html[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-compact-workspace="true"] .soridraw-studio-compact-mobile-builder) .soridraw-studio-vocal-lyrics-grid:is([data-soridraw-lyric-direct-open="true"], :has([data-soridraw-direct-lyrics-collapse="closing"]))
   .soridraw-studio-vocal-slot [data-studio-menu="vocal"] .soridraw-vocal-member-grid {
     flex: 1 1 0;
     min-height: 96px;
@@ -18567,3 +18567,43 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
 
 /* #1603 가사 본문 오른쪽 아래 작은 마지막 수정 시각(본문과 겹치지 않는 별도 줄). */
 .soridraw-lyric-stamp { flex: none; text-align: right; padding: 4px 14px 8px; font-size: 11px; line-height: 1.2; letter-spacing: .01em; color: rgba(255,255,255,.46); font-variant-numeric: tabular-nums; pointer-events: none; user-select: none; }
+
+/* APP501 — 직접작사 펼침/접힘 모션 단일 소유.
+ * 패널(max-height+opacity, .soridraw-keyword-expand-motion)이 유일한 높이 소유자이고,
+ * 전환 중에는 바깥 카드/아래 영역이 같은 흐름으로 밀린다(별도 뒤따름 모션 없음).
+ * 접는 동안(data-soridraw-direct-lyrics-collapse="closing")에도 PC 병렬 보컬 영역 연동 규칙을 유지한다.
+ * reduced motion: 즉시 전환(종료 후 숨김 처리는 그대로). */
+@media (prefers-reduced-motion: reduce) {
+  [data-soridraw-direct-lyrics-collapse],
+  .soridraw-keyword-expand-motion {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}
+
+/* APP501 — 키워드 카드(장르·스타일·사운드·분위기·주제) 숨겨진 버튼 펼침/접힘 opacity.
+ * data-soridraw-kw-hidden 은 접힘 상태에서 본문 클립 밖에 완전히 놓이는 버튼에만 붙는다(항상 보이는/일부 보이는 버튼·제목 불변).
+ * 본문 max-height 전환(.soridraw-keyword-expand-motion, 220ms ease-out)과 같은 길이로 opacity 0↔1.
+ * 닫힘은 페이드가 끝난 뒤에만 visibility:hidden(접근성/탭 순서 제외), 열림은 즉시 visible.
+ * 버튼 자체 hover/선택 색 전환은 유지하도록 기존 전환 속성을 함께 나열한다. */
+.soridraw-expand-content[data-soridraw-kw-open] [data-soridraw-kw-hidden="true"] {
+  transition-property: opacity, visibility, color, background-color, border-color, box-shadow, transform;
+  transition-duration: 220ms, 0s, 150ms, 150ms, 150ms, 150ms, 150ms;
+  transition-timing-function: ease-out, linear, cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1);
+}
+.soridraw-expand-content[data-soridraw-kw-open="false"] [data-soridraw-kw-hidden="true"] {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 220ms, 0s, 0s, 0s, 0s, 0s;
+}
+.soridraw-expand-content[data-soridraw-kw-open="true"] [data-soridraw-kw-hidden="true"] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .soridraw-expand-content[data-soridraw-kw-open] [data-soridraw-kw-hidden="true"] {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}

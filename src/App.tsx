@@ -141,7 +141,7 @@ const SORIDRAW_899_CACHE_DIAGNOSTICS_PERSISTENCE_MUSICNOTE = true;
 const SORIDRAW_898_CACHE_DIAGNOSTICS_LIVE_PANEL = true;
 const SORIDRAW_897_CACHE_DIAGNOSTICS_OVERLAY = true;
 import { getStudioActionFloatingGutter, resolveStudioActionFloatingGeometry } from './lib/studioActionBarGeometry';
-import { resolveExpandedHeight, useStableContentHeight } from './lib/stableContentHeight';
+import { resolveExpandedHeight, useHiddenKeywordMarker, useStableContentHeight } from './lib/stableContentHeight';
 import { useStableHoverTooltip } from './lib/stableHoverTooltip';
 import MenuTitleTooltipPortal from './components/studio/MenuTitleTooltipPortal';
 import { MENU_HELP_TIPS_EVENT, MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled } from './lib/menuHelpPreference';
@@ -25371,6 +25371,7 @@ function CycleSectionComponent({
   const [directInputDraft, setDirectInputDraft] = useState(directInput?.selectedText || '');
 
   useStableContentHeight(contentRef, setContentHeight, [cycles, selected, pointSelected, isPointSelectionMode, directInput?.selectedText], onHeightChange);
+  useHiddenKeywordMarker(contentRef, isExpanded, [cycles, selected, pointSelected, isPointSelectionMode]);
 
   const [keywordPopupCycleId, setKeywordPopupCycleId] = useState<string | null>(null);
 
@@ -25547,6 +25548,7 @@ function CycleSectionComponent({
         </div>
 
         <div
+          data-soridraw-kw-open={isExpanded ? 'true' : 'false'}
           className="soridraw-expand-content soridraw-menu-card-body-slot soridraw-keyword-expand-motion overflow-hidden min-h-[76px]"
           style={{
             maxHeight: isExpanded ? resolveExpandedHeight(forcedHeight, contentHeight, 76) : 76,
@@ -26265,6 +26267,7 @@ function CategorySectionComponent({
       : `${titleKo || title}를 설정하세요.`;
 
   useStableContentHeight(contentRef, setContentHeight, [items, selected, pinned, uniformKeywordGrid], onHeightChange);
+  useHiddenKeywordMarker(contentRef, isExpanded, [items, selected, pinned, uniformKeywordGrid]);
 
   const resolveSelectedLabel = (id: string) => {
     const customMoodText = getCustomKeywordText(id, CUSTOM_MOOD_PREFIX);
@@ -26408,6 +26411,7 @@ function CategorySectionComponent({
         </div>
         
         <div
+          data-soridraw-kw-open={isExpanded ? 'true' : 'false'}
           className="soridraw-expand-content soridraw-menu-card-body-slot soridraw-keyword-expand-motion overflow-hidden min-h-[48px] md:min-h-[96px]"
           style={{
             maxHeight: isExpanded
@@ -26829,15 +26833,23 @@ function SongStructureIntegratedControlComponent({
   const [directPanelHeight, setDirectPanelHeight] = useState(0);
   const [directAnimating, setDirectAnimating] = useState(false);
   const [prevDirectOpen, setPrevDirectOpen] = useState(isLyricMode);
+  // 연속 탭/반전: 토글마다 번호를 올려 종료 타이머를 다시 잡는다(이전 타이머가 진행 중 전환을 끊지 않게).
+  const [directToggleSeq, setDirectToggleSeq] = useState(0);
   if (prevDirectOpen !== isLyricMode) {
     setPrevDirectOpen(isLyricMode);
     setDirectAnimating(true);
+    setDirectToggleSeq((seq) => seq + 1);
   }
   useEffect(() => {
     if (!directAnimating) return;
-    const timer = window.setTimeout(() => setDirectAnimating(false), 260);
+    const timer = window.setTimeout(() => {
+      // 전환 종료 시점에 바깥 카드 측정 높이를 최종 자연 높이로 한 번만 맞춘 뒤 모션 소유권을 반환한다.
+      const settledHeight = contentRef.current?.scrollHeight || 0;
+      if (settledHeight > 0) setContentHeight(settledHeight);
+      setDirectAnimating(false);
+    }, 260);
     return () => window.clearTimeout(timer);
-  }, [directAnimating]);
+  }, [directAnimating, directToggleSeq]);
   useLayoutEffect(() => {
     const el = directPanelRef.current;
     if (!el) return;
@@ -26854,7 +26866,11 @@ function SongStructureIntegratedControlComponent({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 320) + 'px';
-  }, [lyricDraft, isLyricMode]);
+    // 입력창이 커지는 같은 레이아웃 이펙트에서 패널 높이를 동기 반영(페인트 전)해
+    // ResizeObserver 한 프레임 지연으로 maxHeight가 실제 높이보다 작아 잘리는 깜박임을 막는다.
+    const panel = directPanelRef.current;
+    if (panel) setDirectPanelHeight(Math.ceil(panel.getBoundingClientRect().height));
+  }, [lyricDraft, isLyricMode, lyricMode]);
 
   const getDraftStructureSignature = useCallback((items: CustomSectionItem[] = []) => JSON.stringify(
     items.map((item) => ({
@@ -28164,8 +28180,8 @@ function SongStructureIntegratedControlComponent({
 
         <div className="flex flex-col flex-1 overflow-visible">
           <motion.div
-            animate={naturalResponsiveHeight ? undefined : { height: contentHeight }}
-            transition={naturalResponsiveHeight ? undefined : { duration: 0.25, ease: "easeOut" }}
+            animate={naturalResponsiveHeight ? undefined : { height: directAnimating ? 'auto' : contentHeight }}
+            transition={naturalResponsiveHeight ? undefined : (directAnimating ? { duration: 0 } : { duration: 0.25, ease: "easeOut" })}
             className={cn(
               "soridraw-lyrics-content-shell soridraw-menu-card-body-slot",
               naturalResponsiveHeight ? "overflow-visible" : "overflow-hidden"
@@ -28222,19 +28238,19 @@ function SongStructureIntegratedControlComponent({
 
                 {/* 직접작사 패널: 항상 마운트(초안 보존)하고 접힘/펼침만 제어. 펼침 모션은 장르/주제 카드의 .soridraw-keyword-expand-motion 재사용 */}
                 <div
-                  data-soridraw-direct-lyrics-collapse={isLyricMode ? 'open' : 'closed'}
+                  data-soridraw-direct-lyrics-collapse={isLyricMode ? 'open' : (directAnimating ? 'closing' : 'closed')}
                   aria-hidden={!isLyricMode}
                   className={cn(
                     "overflow-hidden",
-                    naturalResponsiveHeight && directAnimating && "soridraw-keyword-expand-motion"
+                    directAnimating && "soridraw-keyword-expand-motion"
                   )}
                   style={{
                     maxHeight: !isLyricMode
                       ? 0
-                      : (naturalResponsiveHeight && directPanelHeight > 0 ? directPanelHeight : 'none'),
+                      : (directPanelHeight > 0 ? directPanelHeight : 'none'),
                     opacity: isLyricMode ? 1 : 0,
                     visibility: isLyricMode || directAnimating ? 'visible' : 'hidden',
-                    ...(naturalResponsiveHeight && directAnimating
+                    ...(directAnimating
                       ? { transitionProperty: 'max-height, opacity, visibility', transitionDuration: '220ms, 220ms, 0s', transitionDelay: isLyricMode ? '0s, 0s, 0s' : '0s, 0s, 220ms' }
                       : null),
                   }}

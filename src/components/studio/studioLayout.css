@@ -12780,6 +12780,19 @@ html[data-soridraw-color-mode="light"] .soridraw-lyric-subtitle-dot {
       min-height: calc-size(max-content, min(size, 300px));
     }
   }
+
+  /* APP505 후속 — 보컬 카드 자연 높이 측정 전용(stableContentHeight의 measureStretchFreeHeight만 같은 동기 구간에서
+   * 잠깐 켜고 끈다). 직접작사가 열려 725 stretch가 걸린 동안 scrollHeight는 열린 높이라서, 그대로 저장하면 접힘이 끝나
+   * stretch가 풀릴 때 stale 인라인 높이(열린 높이)로 되돌아갔다. 측정 구간에서만 stretch를 끄고 멤버 그리드를
+   * 접힌 상태와 같은 상한(기존 max-h 클래스 300px)으로 되돌려 접힌 최종 자연 높이를 읽는다. 화면에는 보이지 않는다. */
+  .soridraw-vocal-content-shell[data-soridraw-vocal-natural-measure="true"],
+  .soridraw-vocal-content-shell[data-soridraw-vocal-natural-measure="true"] > div {
+    display: block !important;
+  }
+
+  .soridraw-vocal-content-shell[data-soridraw-vocal-natural-measure="true"] .soridraw-vocal-member-grid {
+    max-height: 300px !important;
+  }
 }
 
 /* 721 — In split light mode, warm amber helper text/icons on beige surfaces

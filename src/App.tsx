@@ -7,6 +7,7 @@ import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
 import { resolveStoredAuthoredLyricDraft } from './lib/musicNoteNextSongRecipe';
+import { resolveLyricDraftOnAccountChange, shouldConsumeUsedLyricDraft, writeLyricDirectDraft } from './lib/lyricDirectDraft';
 import { projectLyricCues, lyricCueCustomSectionNames, preserveTranslatedLyricCues } from './lib/lyricCueProjection';
 import { renderLyricCueHighlight } from './lib/lyricCueHighlight';
 import { isLyricLanguageChoiceBlocked, lyricHistoryLaneForCurrent, type MusicNoteLyricSlot } from './lib/recentUnconfirmedRecovery436';
@@ -9124,6 +9125,36 @@ function App() {
   const [isLyricMode, setIsLyricMode] = useState(false);
   const [lyricDraft, setLyricDraft] = useState('');
   const [lyricMode, setLyricMode] = useState<'assist' | 'preserve'>('assist');
+  // 직접작사 임시 초안 단일 로컬 슬롯(계정 분리). 초기화/전체초기화/스타일 전환은 초안을 지우지 않는다.
+  const lyricDraftRef = useRef(lyricDraft);
+  lyricDraftRef.current = lyricDraft;
+  const lyricDraftSlotUidRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const uid = user?.uid || null;
+    const previousUid = lyricDraftSlotUidRef.current;
+    if (previousUid === uid) return;
+    lyricDraftSlotUidRef.current = uid;
+    // 로그아웃/계정 전환: 이전 계정 초안이 화면·다음 계정에 남지 않도록 비운다(이전 슬롯은 그대로 보존).
+    const next = resolveLyricDraftOnAccountChange({ previousUid, nextUid: uid, currentDraft: lyricDraftRef.current });
+    if (!next) return;
+    if (next.collapseDirectMode) setIsLyricMode(false);
+    setLyricDraft(next.draft);
+  }, [user?.uid]);
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid || lyricDraftSlotUidRef.current !== uid) return;
+    const timer = window.setTimeout(() => {
+      if (lyricDraftSlotUidRef.current === uid) writeLyricDirectDraft(uid, lyricDraftRef.current);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [lyricDraft, user?.uid]);
+  // 실제 직접작사 요청에 사용된 초안은 생성 성공 확정 시에만 정리한다(그 사이 새로 편집했다면 보존).
+  const consumeUsedLyricDraft = (usedDraft: string, requestUid: string | null | undefined) => {
+    if (!shouldConsumeUsedLyricDraft({ usedDraft, requestUid, activeUid: lyricDraftSlotUidRef.current, currentDraft: lyricDraftRef.current })) return;
+    lyricDraftRef.current = '';
+    setLyricDraft('');
+    if (requestUid) writeLyricDirectDraft(requestUid, '');
+  };
   type StudioGenerationOptions = {
     includeLyrics: boolean;
     lyricLanguages: LanguageCode[];
@@ -15143,9 +15174,8 @@ const unlockAllFavorites = async () => {
     setIsAppliedKeywordsExpanded(false);
 
     setUserInput('');
-    setLyricDraft('');
+    // 전체초기화: 작사 스타일은 기본으로 복귀(직접작사 패널 접힘)하되, 작성 중인 직접작사 초안·모드는 삭제하지 않는다.
     setIsLyricMode(false);
-    setLyricMode('assist');
     setLyricsLength('normal');
     setSongStructure('1');
     setSectionVocalCueEnabled(true);
@@ -16369,6 +16399,9 @@ const saveRecentSong = async (newSong: any) => saveRecentSongsBatch([newSong]);
         console.error('Failed to persist completed generation in background:', error);
         showToast('곡은 PC 화면에 있지만 최근 생성곡 서버 저장에 실패했습니다. PC 캐시를 지우지 말고 연결을 확인해 주세요.');
       });
+
+      // 직접작사로 실제 요청된 초안은 생성 성공이 확정된 뒤에만 정리한다(기본/스토리 생성·실패·취소는 보존).
+      if (isLyricMode && lyricDraft.trim()) consumeUsedLyricDraft(lyricDraft, user?.uid);
 
       return {
         success: true,
@@ -19209,6 +19242,7 @@ ${normalizePromptForDisplay(result.prompt)}
     userInput !== '' ||
     lyricsLength !== 'normal' ||
     lyricWritingStyle !== 'default' ||
+    isLyricMode ||
     songStructure !== '1' ||
     customStructure.length > 0 ||
     !sectionVocalCueEnabled ||
@@ -21468,7 +21502,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
         {/* Lyrics Length & Drum Style & Vocal Gender Controls */}
         <div className="soridraw-studio-secondary-section space-y-5">
-          <div className="soridraw-studio-secondary-grid soridraw-studio-mood-theme-grid soridraw-studio-vocal-lyrics-grid grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-5 items-start">
+          <div data-soridraw-lyric-direct-open={isLyricMode ? 'true' : 'false'} className="soridraw-studio-secondary-grid soridraw-studio-mood-theme-grid soridraw-studio-vocal-lyrics-grid grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-5 items-start">
             <CategorySection 
               title="Mood" 
               titleKo="분위기"
@@ -21872,6 +21906,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 setSectionInstrumentCueEnabled(true);
                 setLyricWritingStyle('default');
                 writeStoredV1LyricWritingStyle('default');
+                // 가사 카드 초기화: 기본 선택으로 복귀하고 직접작사 패널만 접는다(초안은 보존).
+                setIsLyricMode(false);
               }}
               onHover={setHoveredItem}
               onLongPressStart={handleLongPressStart}
@@ -26659,7 +26695,7 @@ const LYRIC_STYLE_GUIDE_TEXT: Record<LyricStyleChoice, string> = {
 };
 const LYRIC_DIRECT_MODE_GUIDE_TEXT = {
   assist: '일부 가사는 있는데 완성시키기 힘드시나요? 가사 초안을 입력해서 생성해보세요. AI가 표현과 흐름을 자연스럽게 다듬어 줍니다.',
-  preserve: '작사를 직접 해보시는건 어떠세요? 여기에 작성한 가사 원문을 그대로 사용합니다.',
+  preserve: '작사를 직접 해보세요! 여기에 작성한 원문을 가사에 그대로 사용합니다. 이후 생성 결과를 보고 추가로 수정을 하고 기록할수 있어요',
 } as const;
 
 interface SongStructureIntegratedControlProps {
@@ -26786,6 +26822,39 @@ function SongStructureIntegratedControlComponent({
   const userCustomSectionTagsRef = useRef<UserCustomSectionTagDefinition[]>([]);
 
   const [contentHeight, setContentHeight] = useState<number | string>('auto');
+
+  // 직접작사 패널 펼침/접힘: 패널은 항상 마운트(초안 보존)하고, 높이만 제어한다.
+  const directPanelRef = useRef<HTMLDivElement>(null);
+  const directTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [directPanelHeight, setDirectPanelHeight] = useState(0);
+  const [directAnimating, setDirectAnimating] = useState(false);
+  const [prevDirectOpen, setPrevDirectOpen] = useState(isLyricMode);
+  if (prevDirectOpen !== isLyricMode) {
+    setPrevDirectOpen(isLyricMode);
+    setDirectAnimating(true);
+  }
+  useEffect(() => {
+    if (!directAnimating) return;
+    const timer = window.setTimeout(() => setDirectAnimating(false), 260);
+    return () => window.clearTimeout(timer);
+  }, [directAnimating]);
+  useLayoutEffect(() => {
+    const el = directPanelRef.current;
+    if (!el) return;
+    const measure = () => setDirectPanelHeight(Math.ceil(el.getBoundingClientRect().height));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  // 입력창 자동 높이: 초안 복구·재선택·입력 시 같은 규칙(최대 320px)으로 맞춘다.
+  useLayoutEffect(() => {
+    const el = directTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 320) + 'px';
+  }, [lyricDraft, isLyricMode]);
 
   const getDraftStructureSignature = useCallback((items: CustomSectionItem[] = []) => JSON.stringify(
     items.map((item) => ({
@@ -28025,6 +28094,7 @@ function SongStructureIntegratedControlComponent({
   const isLyricsResettable =
     lyricsLength !== 'normal' ||
     lyricWritingStyle !== 'default' ||
+    isLyricMode ||
     songStructure !== '1' ||
     customStructure.length > 0 ||
     !sectionVocalCueEnabled ||
@@ -28102,13 +28172,13 @@ function SongStructureIntegratedControlComponent({
             )}
           >
             <div ref={contentRef} className="space-y-3 flex-1 flex flex-col justify-start">
-              {/* 공통 작사 스타일: 기본형 · 이야기형 · 직접작사 (내부 엔진 ID default/kimEana 불변) */}
+              {/* 공통 작사 스타일: 기본 · 스토리 · 직접작사 (내부 엔진 ID default/kimEana 불변) */}
               <div className="space-y-2">
-                <p className="soridraw-split-accent-label text-[14px] md:text-[15px] font-bold text-[#FFD36A] uppercase tracking-wider">│작사 스타일</p>
-                <div className="grid grid-cols-3 gap-1 rounded-2xl border border-btn-border bg-btn-bg p-1 shadow-btn">
+                <p className="soridraw-split-accent-label inline-flex items-center gap-2 text-[14px] md:text-[15px] font-bold text-[#FFD36A] uppercase tracking-wider"><span className="soridraw-lyric-subtitle-dot" aria-hidden="true" />작사 스타일</p>
+                <div className="grid grid-cols-3 gap-2" data-soridraw-lyric-style-row="true">
                   {([
-                    { id: 'default', label: '기본형', description: LYRIC_STYLE_GUIDE_TEXT.default },
-                    { id: 'kimEana', label: '이야기형', description: LYRIC_STYLE_GUIDE_TEXT.kimEana },
+                    { id: 'default', label: '기본', description: LYRIC_STYLE_GUIDE_TEXT.default },
+                    { id: 'kimEana', label: '스토리', description: LYRIC_STYLE_GUIDE_TEXT.kimEana },
                     { id: 'direct', label: '직접작사', description: LYRIC_STYLE_GUIDE_TEXT.direct },
                   ] as Array<{ id: LyricStyleChoice; label: string; description: string }>).map((item) => {
                     const isSelected = item.id === 'direct' ? isLyricMode : (!isLyricMode && lyricWritingStyle === item.id);
@@ -28118,6 +28188,8 @@ function SongStructureIntegratedControlComponent({
                         type="button"
                         data-soridraw-selected={isSelected ? 'true' : 'false'}
                         aria-pressed={isSelected}
+                        aria-label={`작사 스타일 ${item.label}`}
+                        title={item.label}
                         onClick={() => {
                           if (item.id === 'direct') {
                             // 직접작사: 기존 on/off(isLyricMode)만 켠다. 초안·모드는 그대로 보존한다.
@@ -28133,10 +28205,10 @@ function SongStructureIntegratedControlComponent({
                         onMouseEnter={() => onHover({ id: `lyric-writing-${item.id}`, label: item.label, labelKo: item.label, description: item.description })}
                         onMouseLeave={() => onHover(null)}
                         className={cn(
-                          "soridraw-lyric-style-option min-w-0 whitespace-nowrap rounded-xl px-1 py-2.5 text-[13px] font-black transition-all",
+                          "soridraw-lyrics-option-button min-w-0 whitespace-nowrap py-1.5 rounded-xl text-[13px] font-bold transition-all border shadow-sm",
                           isSelected
-                            ? "shadow-md"
-                            : "text-[var(--text-secondary)] hover:bg-btn-hover hover:text-[var(--text-primary)]"
+                            ? "bg-[#FFB400] border-black/20 text-[#171717] font-black shadow-lg shadow-[#FFB400]/20"
+                            : "bg-btn-bg border-btn-border text-[var(--text-primary)] hover:bg-btn-hover"
                         )}
                       >
                         {item.label}
@@ -28144,12 +28216,30 @@ function SongStructureIntegratedControlComponent({
                     );
                   })}
                 </div>
-                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]/80">
+                <p className="soridraw-lyric-vocal-note mb-0! text-[11px] leading-relaxed" data-soridraw-lyric-style-guide="true">
                   {isLyricMode ? LYRIC_STYLE_GUIDE_TEXT.direct : LYRIC_STYLE_GUIDE_TEXT[lyricWritingStyle]}
                 </p>
 
-                {isLyricMode && (
-                  <div className="soridraw-direct-lyrics-panel space-y-2 pt-1" data-soridraw-direct-lyrics-panel="true">
+                {/* 직접작사 패널: 항상 마운트(초안 보존)하고 접힘/펼침만 제어. 펼침 모션은 장르/주제 카드의 .soridraw-keyword-expand-motion 재사용 */}
+                <div
+                  data-soridraw-direct-lyrics-collapse={isLyricMode ? 'open' : 'closed'}
+                  aria-hidden={!isLyricMode}
+                  className={cn(
+                    "overflow-hidden",
+                    naturalResponsiveHeight && directAnimating && "soridraw-keyword-expand-motion"
+                  )}
+                  style={{
+                    maxHeight: !isLyricMode
+                      ? 0
+                      : (naturalResponsiveHeight && directPanelHeight > 0 ? directPanelHeight : 'none'),
+                    opacity: isLyricMode ? 1 : 0,
+                    visibility: isLyricMode || directAnimating ? 'visible' : 'hidden',
+                    ...(naturalResponsiveHeight && directAnimating
+                      ? { transitionProperty: 'max-height, opacity, visibility', transitionDuration: '220ms, 220ms, 0s', transitionDelay: isLyricMode ? '0s, 0s, 0s' : '0s, 0s, 220ms' }
+                      : null),
+                  }}
+                >
+                  <div ref={directPanelRef} className="soridraw-direct-lyrics-panel space-y-2 pt-2 pb-1" data-soridraw-direct-lyrics-panel="true">
                     <div className="flex items-center gap-2">
                       <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-btn-border bg-btn-bg p-1 shadow-btn">
                         {([
@@ -28159,6 +28249,7 @@ function SongStructureIntegratedControlComponent({
                           <button
                             key={item.id}
                             type="button"
+                            tabIndex={isLyricMode ? 0 : -1}
                             data-soridraw-selected={lyricMode === item.id ? 'true' : 'false'}
                             aria-pressed={lyricMode === item.id}
                             onClick={() => onLyricModeChange(item.id)}
@@ -28175,7 +28266,10 @@ function SongStructureIntegratedControlComponent({
                       </div>
                       <button
                         type="button"
+                        tabIndex={isLyricMode ? 0 : -1}
                         onClick={() => {
+                          // 명시 삭제(X): 실수 방지 확인 후에만 초안을 지우고 기본 선택으로 복귀한다.
+                          if (lyricDraft.trim() && !window.confirm('작성한 가사 초안을 모두 삭제할까요? 삭제하면 되돌릴 수 없습니다.')) return;
                           onLyricDraftChange('');
                           onLyricModeActiveChange(false);
                         }}
@@ -28187,26 +28281,24 @@ function SongStructureIntegratedControlComponent({
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]/80">
+                    <p className="soridraw-lyric-vocal-note text-[11px] leading-relaxed" data-soridraw-direct-mode-guide="true">
                       {lyricMode === 'preserve' ? LYRIC_DIRECT_MODE_GUIDE_TEXT.preserve : LYRIC_DIRECT_MODE_GUIDE_TEXT.assist}
                     </p>
                     <textarea
+                      ref={directTextareaRef}
                       value={lyricDraft}
-                      onChange={(e) => {
-                        onLyricDraftChange(e.target.value);
-                        e.target.style.height = 'auto';
-                        e.target.style.height = Math.min(e.target.scrollHeight, 320) + 'px';
-                      }}
+                      tabIndex={isLyricMode ? 0 : -1}
+                      onChange={(e) => onLyricDraftChange(e.target.value)}
                       aria-label="가사 초안 입력"
-                      className="block w-full box-border bg-[rgba(255,255,255,0.055)] border border-white/10 rounded-2xl py-3 px-4 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#F4A900]/25 focus:border-[#F4A900]/35 transition-all text-[14px] min-h-[100px] max-h-[320px] resize-none overflow-y-auto custom-scrollbar placeholder:text-white/35"
+                      className="soridraw-direct-lyrics-textarea block w-full box-border border border-white/12 rounded-2xl py-3 px-4 text-[var(--text-primary)] caret-[#FFD36A] focus:outline-none focus:ring-2 focus:ring-[#F4A900]/25 focus:border-[#F4A900]/35 transition-all text-[14px] min-h-[100px] max-h-[320px] resize-none overflow-y-auto custom-scrollbar placeholder:text-white/35"
                     />
                   </div>
-                )}
+                </div>
               </div>
 
               {/* 1. 가사 길이 */}
               <div className="space-y-2">
-                <p className="soridraw-split-accent-label text-[14px] md:text-[15px] font-bold text-[#FFD36A] uppercase tracking-wider">│가사 길이</p>
+                <p className="soridraw-split-accent-label inline-flex items-center gap-2 text-[14px] md:text-[15px] font-bold text-[#FFD36A] uppercase tracking-wider"><span className="soridraw-lyric-subtitle-dot" aria-hidden="true" />가사 길이</p>
                 <div className="flex gap-2">
                   {lyricsOptions.map((opt) => (
                     <div key={opt.id} className="relative flex-1">
@@ -28244,7 +28336,7 @@ function SongStructureIntegratedControlComponent({
 
               {/* 3. 섹션 */}
               <div data-soridraw-scroll-anchor="lyrics-section-structure" className="space-y-2">
-                <p className="soridraw-split-accent-label text-[14px] md:text-[15px] font-bold text-[#FFD36A] uppercase tracking-wider">│섹션 구조</p>
+                <p className="soridraw-split-accent-label inline-flex items-center gap-2 text-[14px] md:text-[15px] font-bold text-[#FFD36A] uppercase tracking-wider"><span className="soridraw-lyric-subtitle-dot" aria-hidden="true" />섹션 구조</p>
                 <CacheDiagnosticBadge domain="sectionCustom" className="ml-1" />
                 <div className="grid grid-cols-4 gap-2">
                   {structureOptions.map((opt) => {
@@ -28283,7 +28375,7 @@ function SongStructureIntegratedControlComponent({
                   <p className="soridraw-split-accent-caption text-[10px] font-bold text-[#FFD36A] mb-1 uppercase tracking-tight">
                     {songStructure === 'custom' ? '커스텀 상세 가이드' : `${structureOptions.find((opt) => opt.id === songStructure)?.label ?? '추천'} 상세 가이드`}
                   </p>
-                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed break-words whitespace-pre-line">
+                  <p className="soridraw-lyric-vocal-note text-[11px] leading-relaxed break-words whitespace-pre-line">
                     {songStructure === '1' && '곡의 장르와 분위기에 맞게 가장 추천하는 구조로 적용됩니다.'}
                     {songStructure === '2' && `장르에 맞는 정석 구조로 안정적으로 구성됩니다.\n${stableStructureGuide}`}
                     {songStructure === '3' && '장르와 분위기를 바탕으로 변칙적인 전개를 자유롭게 구성합니다. 기존 Build-Up/Drop 중심 구조는 실험형 후보로만 사용됩니다.'}
@@ -31141,7 +31233,7 @@ function VocalControlComponent({
                   "soridraw-vocal-mode-button flex-1 py-2.5 rounded-xl text-[14px] font-bold transition-all",
                   vocalMode === mode 
                     ? "bg-[#FFB400] text-[#171717] font-black shadow-md" 
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-btn-hover"
+                    : "text-[var(--text-primary)] hover:bg-btn-hover"
                 )}
               >
                 {getModeLabel(mode)}
@@ -31242,10 +31334,10 @@ function VocalControlComponent({
 
           {/* Member Roles */}
           {vocalMembers.length > 0 && (
-            <div className="space-y-1.5 pt-1.5 border-t border-[var(--border-color)]">
+            <div className="soridraw-vocal-member-section space-y-1.5 pt-1.5 border-t border-[var(--border-color)]">
               <div className="flex items-center justify-between px-1">
-                <p className="text-[10px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">멤버 ({vocalMembers.length}/{vocalMode === 'solo' ? 1 : MAX_GROUP_VOCAL_MEMBERS})</p>
-                <span className="text-[9px] text-[var(--text-secondary)] opacity-50">연령 · 음역 · 창법 · 기교</span>
+                <p className="soridraw-lyric-vocal-note text-[10px] font-bold uppercase tracking-wider">멤버 ({vocalMembers.length}/{vocalMode === 'solo' ? 1 : MAX_GROUP_VOCAL_MEMBERS})</p>
+                <span className="soridraw-lyric-vocal-note text-[9px] opacity-80">연령 · 음역 · 창법 · 기교</span>
               </div>
               <div className={cn("soridraw-vocal-member-grid grid gap-2 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar items-start", vocalMode === 'solo' ? "grid-cols-1" : "grid-cols-2")}>
                 {vocalMembers.map((member, idx) => {

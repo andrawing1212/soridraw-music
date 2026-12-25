@@ -672,6 +672,12 @@
   grid-template-columns: repeat(2, minmax(0,1fr)) !important;
 }
 
+/* APP504 — 분할의 좁은 모바일 pane에서도 작사 스타일(기본·스토리·직접작사) 3버튼은 한 줄·동일 폭을 유지한다.
+ * 위 2열 강제 규칙은 이 3버튼 행을 2+1로 줄바꿈시켰다(버튼은 min-w-0·nowrap이라 3열에서도 잘리지 않는다). */
+:root[data-soridraw-theme="studio-black"] .soridraw-studio-builder-pane[data-pane-mode="mobile"] .soridraw-studio-lyrics-slot [data-soridraw-lyric-style-row="true"] {
+  grid-template-columns: repeat(3, minmax(0,1fr)) !important;
+}
+
 /* Result pane must genuinely switch to the existing mobile composition. */
 :root[data-soridraw-theme="studio-black"] .soridraw-studio-result-content,
 :root[data-soridraw-theme="studio-black"] .soridraw-studio-result-content > * {
@@ -884,6 +890,35 @@
 :root[data-soridraw-theme="studio-black"] .soridraw-studio-main :where(button):not(:disabled):not(.soridraw-studio-splitter):not(.soridraw-storyboard-launcher):not(.soridraw-vocal-character-launcher):active :where(svg, span) {
   color: var(--sb-selected-text) !important;
   -webkit-text-fill-color: var(--sb-selected-text) !important;
+}
+
+/* APP504 — 솔로 남/여 선택 버튼을 누르고 있을 때(:active) 위 공통 눌림 규칙(노란 배경)이 718 의 성별 고유색
+ * 규칙보다 specificity가 높아 노랗게 바뀌었다. 선택된 남/여 버튼만 눌림 중에도 고유 파랑/핑크를 유지한다.
+ * 다른 버튼의 공통 노란 눌림 피드백(scale .97 포함)·키보드 focus-visible 표시는 건드리지 않는다. */
+:root[data-soridraw-theme="studio-black"] .soridraw-studio-main .soridraw-studio-builder-pane .soridraw-studio-menu-card button[data-vocal-gender="male"][data-soridraw-selected="true"]:not(:disabled):active {
+  background: rgb(37 99 235 / 0.20) !important;
+  background-color: rgb(37 99 235 / 0.20) !important;
+  color: rgb(96 165 250) !important;
+  -webkit-text-fill-color: rgb(96 165 250) !important;
+  border-color: transparent !important;
+}
+
+:root[data-soridraw-theme="studio-black"] .soridraw-studio-main .soridraw-studio-builder-pane .soridraw-studio-menu-card button[data-vocal-gender="female"][data-soridraw-selected="true"]:not(:disabled):active {
+  background: rgb(219 39 119 / 0.20) !important;
+  background-color: rgb(219 39 119 / 0.20) !important;
+  color: rgb(244 114 182) !important;
+  -webkit-text-fill-color: rgb(244 114 182) !important;
+  border-color: transparent !important;
+}
+
+:root[data-soridraw-theme="studio-black"] .soridraw-studio-main .soridraw-studio-builder-pane .soridraw-studio-menu-card button[data-vocal-gender="male"][data-soridraw-selected="true"]:not(:disabled):active :where(span, svg) {
+  color: rgb(96 165 250) !important;
+  -webkit-text-fill-color: rgb(96 165 250) !important;
+}
+
+:root[data-soridraw-theme="studio-black"] .soridraw-studio-main .soridraw-studio-builder-pane .soridraw-studio-menu-card button[data-vocal-gender="female"][data-soridraw-selected="true"]:not(:disabled):active :where(span, svg) {
+  color: rgb(244 114 182) !important;
+  -webkit-text-fill-color: rgb(244 114 182) !important;
 }
 
 /* Music note and copy-all match the filled Classic action treatment. */
@@ -12727,6 +12762,9 @@ html[data-soridraw-color-mode="light"] .soridraw-lyric-subtitle-dot {
     flex: 1 1 0;
     min-height: 96px;
     max-height: none;
+    /* APP504 — 외곽이 늘어나도 멤버 행은 상단부터 고정 gap(8px)으로 쌓고 남는 공간은 하단에 둔다.
+     * (grid 기본 align-content는 auto 행을 남는 높이만큼 늘려 멤버 사이 간격이 벌어졌다.) */
+    align-content: start;
   }
 }
 
@@ -15199,8 +15237,16 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root 
  * The JSX no longer owns blue/pink backgrounds. This block is the single
  * source of truth for light, classic dark, and split Studio presentation. */
 .soridraw-vocal-add-member-button {
-  border: 0;
+  /* APP504 — 솔로 남/여 버튼(border 1px)과 외곽 크기를 맞추기 위한 투명 1px 테두리(보이는 색은 그대로). */
+  border: 1px solid transparent;
   background-image: none;
+}
+
+/* 1008 분할 규칙이 border-color(파랑/핑크 20%)를 !important로 지정하지만 기존엔 border 폭이 0이라 보이지 않았다.
+ * 폭을 1px로 맞춘 뒤에도 보이는 모습이 변하지 않도록 투명을 명시한다(specificity는 1008 규칙보다 높게). */
+html[data-soridraw-theme] body #root .soridraw-app-root
+button.soridraw-vocal-add-member-button.soridraw-vocal-add-member-button[data-vocal-add-member]:not(:disabled) {
+  border-color: transparent !important;
 }
 
 html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"]

@@ -31270,7 +31270,7 @@ function VocalControlComponent({
                 onTouchEnd={onLongPressEnd}
                 onTouchCancel={onLongPressEnd}
                 className={cn(
-                  "soridraw-vocal-add-member-button py-3 px-2 rounded-2xl text-[14px] font-bold transition-all flex items-center justify-center gap-2.5",
+                  "soridraw-vocal-add-member-button py-3.5 px-3 rounded-2xl text-[14px] leading-[22.5px] font-bold transition-all flex items-center justify-center gap-2.5",
                   vocalMembers.length < MAX_GROUP_VOCAL_MEMBERS || vocalMembers.some((member) => member.gender === 'neutral')
                     ? "soridraw-vocal-add-member-button--male"
                     : "bg-btn-bg border-btn-border text-[var(--text-secondary)] opacity-50 cursor-not-allowed"
@@ -31289,7 +31289,7 @@ function VocalControlComponent({
                 onTouchEnd={onLongPressEnd}
                 onTouchCancel={onLongPressEnd}
                 className={cn(
-                  "soridraw-vocal-add-member-button py-3 px-2 rounded-2xl text-[14px] font-bold transition-all flex items-center justify-center gap-2.5",
+                  "soridraw-vocal-add-member-button py-3.5 px-3 rounded-2xl text-[14px] leading-[22.5px] font-bold transition-all flex items-center justify-center gap-2.5",
                   vocalMembers.length < MAX_GROUP_VOCAL_MEMBERS || vocalMembers.some((member) => member.gender === 'neutral')
                     ? "soridraw-vocal-add-member-button--female"
                     : "bg-btn-bg border-btn-border text-[var(--text-secondary)] opacity-50 cursor-not-allowed"
@@ -31312,7 +31312,7 @@ function VocalControlComponent({
                 onTouchEnd={onLongPressEnd}
                 onTouchCancel={onLongPressEnd}
                 className={cn(
-                  "py-3.5 px-3 rounded-2xl text-[15px] font-bold transition-all border flex items-center justify-center gap-2.5 shadow-btn",
+                  "py-3.5 px-3 rounded-2xl text-[14px] leading-[22.5px] font-bold transition-all border flex items-center justify-center gap-2.5 shadow-btn",
                   maleCount > 0
                     ? "bg-blue-600/20 border-blue-500/40 text-blue-400"
                     : "bg-btn-bg border-btn-border text-[var(--text-secondary)] hover:bg-btn-hover"
@@ -31332,7 +31332,7 @@ function VocalControlComponent({
                 onTouchEnd={onLongPressEnd}
                 onTouchCancel={onLongPressEnd}
                 className={cn(
-                  "py-3.5 px-3 rounded-2xl text-[15px] font-bold transition-all border flex items-center justify-center gap-2.5 shadow-btn",
+                  "py-3.5 px-3 rounded-2xl text-[14px] leading-[22.5px] font-bold transition-all border flex items-center justify-center gap-2.5 shadow-btn",
                   femaleCount > 0
                     ? "bg-pink-600/20 border-pink-500/40 text-pink-400"
                     : "bg-btn-bg border-btn-border text-[var(--text-secondary)] hover:bg-btn-hover"

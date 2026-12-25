@@ -4,7 +4,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import {
-  EDIT_LETTERS, GENERATION_NUMBERS, lyricVersionLabel,
+  EDIT_LETTERS, GENERATION_NUMBERS, formatLyricStamp, lyricVersionLabel,
   type EditLetter, type GenerationNumber, type ParentNumber, type ResolvedLyricVersions, type VersionNodeKey,
 } from '../lib/musicNoteLyricVersions1603';
 
@@ -140,7 +140,8 @@ export function MusicNoteLyricVersionDock({ versions, viewKey, disabled, readOnl
             const isOrigin = item.key === 'o';
             const active = parentSelected && (isOrigin ? 0 : Number(item.key[1])) === selectedParent;
             const deletable = !isOrigin && !readOnly && !busy;
-            const order = rowOpen ? index : total - 1 - index; // 열림: 원본→1→2→3 순, 접힘: 3→2→1→원본 순
+            // 열림: 전광판과 가까운 것부터 3→2→1→원본, 닫힘: 원본→1→2→3 (있는 버튼만; 지연 순번이 작을수록 먼저 움직인다).
+            const order = rowOpen ? total - 1 - index : index;
             return (
               <div key={item.key} className={'soridraw-lyric-dock-cell' + (deleteKey === item.key ? ' show-delete' : '')} style={{ ['--dock-i' as any]: order } as React.CSSProperties} aria-hidden={rowOpen ? undefined : true}>
                 <button type="button" tabIndex={rowOpen ? 0 : -1} disabled={!interactive}
@@ -202,4 +203,10 @@ export function MusicNoteLyricVersionDock({ versions, viewKey, disabled, readOnl
       </div>
     </div>
   );
+}
+
+// 가사 본문 오른쪽 아래의 작은 '마지막 수정 시각'. 값이 없으면 아무것도 그리지 않는다(가짜 날짜 금지).
+export function LyricVersionStamp({ at }: { at: number | null }) {
+  if (!at) return null;
+  return <div className="soridraw-lyric-stamp" data-lyric-stamp title="이 버전의 마지막 수정 시각">{formatLyricStamp(at)}</div>;
 }

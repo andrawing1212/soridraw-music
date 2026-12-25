@@ -594,9 +594,26 @@ export const buildStudioHeartWritePayload = (
   payload: Record<string, any>,
   writesExistingRef: boolean,
   arrayUnion: (...items: any[]) => unknown,
-  options?: { knownNewDocument?: boolean },
+  options?: { knownNewDocument?: boolean; lyricBundle?: 'protect' | 'union' },
 ): Record<string, any> => {
-  if (!writesExistingRef || !payload.lyricGenerationHistoryV1 || options?.knownNewDocument === true) return payload;
+  // #1603 APP498 부모 묶음 저장. 'protect': 이미 있는 것으로 확인된 문서 — 가사·이력·원본 id 를 보내지 않는다(Music Note 쪽 변경 보호).
+  // 'union': 문서가 없거나 확인할 수 없음 — 결정적 entry id 를 모두 arrayUnion 으로 보내 첫 저장에서 선택 묶음이 빠지지 않고 기존 entry 도 지워지지 않는다. 읽기 0.
+  if (options?.lyricBundle === 'protect') {
+    const { lyrics: _lyrics, lyricGenerationHistoryV1: _history, lyricOriginIdsV1: _origins, appliedKeywords, ...rest } = payload;
+    if (!appliedKeywords || typeof appliedKeywords !== 'object') return rest;
+    const { lyricsByLanguage: _byLanguage, ...keywords } = appliedKeywords;
+    return { ...rest, appliedKeywords: keywords };
+  }
+  if (options?.lyricBundle === 'union' && writesExistingRef && payload.lyricGenerationHistoryV1) {
+    const archive = readRecentLyricHistory(payload.lyricGenerationHistoryV1);
+    const history: Record<string, { entries: unknown; selectedId: string }> = {};
+    for (const lane of lyricLanes) {
+      const item = archive[lane];
+      if (item) history[lane] = { entries: arrayUnion(...item.entries), selectedId: item.selectedId };
+    }
+    return { ...payload, lyricGenerationHistoryV1: history };
+  }
+  if (!writesExistingRef ||!payload.lyricGenerationHistoryV1 || options?.knownNewDocument === true) return payload;
   const { lyricGenerationHistoryV1, ...rest } = payload;
   const union = buildStudioHeartHistoryUnionWrite(lyricGenerationHistoryV1, arrayUnion);
   // selectedId 를 쓰지 않는 lane(Studio 사본이 Music Note 슬롯 entry 를 선택 중)과 짝인 lyrics 칸·언어만 Studio 값으로 덮지 않는다

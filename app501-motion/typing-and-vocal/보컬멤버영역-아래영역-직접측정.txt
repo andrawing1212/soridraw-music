@@ -1,0 +1,16 @@
+[below=soridraw-studio-tempo-wrap mb-4] classic/pc1440/멤버1/open: 보컬멤버영역 123→532 최대프레임변화 150px | 아래영역(below) 920→1180 최대프레임변화 58px 단조=true | 가사길이라벨 553→813 최대프레임변화 58px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] classic/pc1440/멤버1/close: 보컬멤버영역 532→123 최대프레임변화 150px | 아래영역(below) 1179→920 최대프레임변화 56px 단조=true | 가사길이라벨 813→553 최대프레임변화 55px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] classic/pc1440/멤버3/open: 보컬멤버영역 300→540 최대프레임변화 56px | 아래영역(below) 871→1126 최대프레임변화 56px 단조=false | 가사길이라벨 499→759 최대프레임변화 56px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] classic/pc1440/멤버3/close: 보컬멤버영역 540→300 최대프레임변화 54px | 아래영역(below) 1125→871 최대프레임변화 54px 단조=false | 가사길이라벨 759→499 최대프레임변화 54px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] classic/mob390/멤버1/open: 보컬멤버영역 123→123 최대프레임변화 0px | 아래영역(below) 708→967 최대프레임변화 58px 단조=true | 가사길이라벨 341→601 최대프레임변화 57px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] classic/mob390/멤버1/close: 보컬멤버영역 123→123 최대프레임변화 0px | 아래영역(below) 967→707 최대프레임변화 57px 단조=true | 가사길이라벨 601→341 최대프레임변화 56px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] classic/mob390/멤버3/open: 보컬멤버영역 300→300 최대프레임변화 0px | 아래영역(below) 708→967 최대프레임변화 56px 단조=true | 가사길이라벨 341→601 최대프레임변화 56px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] classic/mob390/멤버3/close: 보컬멤버영역 300→300 최대프레임변화 0px | 아래영역(below) 967→707 최대프레임변화 57px 단조=true | 가사길이라벨 601→341 최대프레임변화 57px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] studio-black/pc1440/멤버1/open: 보컬멤버영역 135→539 최대프레임변화 145px | 아래영역(below) 920→1180 최대프레임변화 56px 단조=true | 가사길이라벨 574→834 최대프레임변화 56px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] studio-black/pc1440/멤버1/close: 보컬멤버영역 539→135 최대프레임변화 145px | 아래영역(below) 1180→920 최대프레임변화 57px 단조=true | 가사길이라벨 834→574 최대프레임변화 57px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] studio-black/pc1440/멤버3/open: 보컬멤버영역 276→540 최대프레임변화 59px | 아래영역(below) 920→1180 최대프레임변화 59px 단조=true | 가사길이라벨 574→834 최대프레임변화 59px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] studio-black/pc1440/멤버3/close: 보컬멤버영역 540→276 최대프레임변화 59px | 아래영역(below) 1180→920 최대프레임변화 58px 단조=true | 가사길이라벨 834→574 최대프레임변화 58px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] studio-black/mob390/멤버1/open: 보컬멤버영역 123→123 최대프레임변화 0px | 아래영역(below) 708→967 최대프레임변화 58px 단조=true | 가사길이라벨 341→601 최대프레임변화 58px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] studio-black/mob390/멤버1/close: 보컬멤버영역 123→123 최대프레임변화 0px | 아래영역(below) 967→707 최대프레임변화 59px 단조=true | 가사길이라벨 601→341 최대프레임변화 59px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] studio-black/mob390/멤버3/open: 보컬멤버영역 300→300 최대프레임변화 0px | 아래영역(below) 708→967 최대프레임변화 55px 단조=true | 가사길이라벨 341→601 최대프레임변화 55px 단조=true
+[below=soridraw-studio-tempo-wrap mb-4] studio-black/mob390/멤버3/close: 보컬멤버영역 300→300 최대프레임변화 0px | 아래영역(below) 967→707 최대프레임변화 53px 단조=true | 가사길이라벨 601→341 최대프레임변화 53px 단조=true

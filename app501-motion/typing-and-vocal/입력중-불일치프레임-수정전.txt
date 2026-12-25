@@ -1,0 +1,9 @@
+FAIL classic/dark/pc1440 입력·삭제 중 패널>래퍼 불일치 프레임 22회 / 407프레임
+FAIL classic/dark/tab820 입력·삭제 중 패널>래퍼 불일치 프레임 23회 / 402프레임
+FAIL classic/dark/mob390 입력·삭제 중 패널>래퍼 불일치 프레임 18회 / 399프레임
+FAIL classic/light/pc1440 입력·삭제 중 패널>래퍼 불일치 프레임 23회 / 401프레임
+FAIL classic/light/tab820 입력·삭제 중 패널>래퍼 불일치 프레임 21회 / 410프레임
+FAIL classic/light/mob390 입력·삭제 중 패널>래퍼 불일치 프레임 18회 / 394프레임
+FAIL studio-black/studio-black/pc1440 입력·삭제 중 패널>래퍼 불일치 프레임 24회 / 393프레임
+FAIL studio-black/studio-black/tab820 입력·삭제 중 패널>래퍼 불일치 프레임 23회 / 366프레임
+FAIL studio-black/studio-black/mob390 입력·삭제 중 패널>래퍼 불일치 프레임 18회 / 388프레임

@@ -1,0 +1,54 @@
+PASS classic/dark/pc1440 접힘 복귀 높이=초기 높이(±2) — init 555/555 closed 555/555
+PASS classic/dark/pc1440 재펼침 높이 일관 — 814 vs 814
+PASS classic/dark/pc1440 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":555,"voc":555,"col":"closed","vis":"hidden","mg":123}
+PASS classic/dark/pc1440 중간 반전 후 접힘 안정 — mid 766 -> 555
+PASS classic/dark/pc1440 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 123->532
+PASS classic/dark/pc1440 페이지 오류 없음
+PASS classic/dark/tab820 접힘 복귀 높이=초기 높이(±2) — init 515/515 closed 515/515
+PASS classic/dark/tab820 재펼침 높이 일관 — 775 vs 775
+PASS classic/dark/tab820 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":515,"voc":515,"col":"closed","vis":"hidden","mg":123}
+PASS classic/dark/tab820 중간 반전 후 접힘 안정 — mid 729 -> 515
+PASS classic/dark/tab820 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 123->510
+PASS classic/dark/tab820 페이지 오류 없음
+PASS classic/dark/mob390 접힘 복귀 높이=초기 높이(±2) — init 531/389 closed 531/389
+PASS classic/dark/mob390 재펼침 높이 일관 — 790 vs 790
+PASS classic/dark/mob390 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":531,"voc":389,"col":"closed","vis":"hidden","mg":123}
+PASS classic/dark/mob390 중간 반전 후 접힘 안정 — mid 746 -> 531
+PASS classic/dark/mob390 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 123->123
+PASS classic/dark/mob390 페이지 오류 없음
+PASS classic/light/pc1440 접힘 복귀 높이=초기 높이(±2) — init 555/555 closed 555/555
+PASS classic/light/pc1440 재펼침 높이 일관 — 814 vs 814
+PASS classic/light/pc1440 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":555,"voc":555,"col":"closed","vis":"hidden","mg":121}
+PASS classic/light/pc1440 중간 반전 후 접힘 안정 — mid 767 -> 555
+PASS classic/light/pc1440 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 121->532
+PASS classic/light/pc1440 페이지 오류 없음
+PASS classic/light/tab820 접힘 복귀 높이=초기 높이(±2) — init 515/515 closed 515/515
+PASS classic/light/tab820 재펼침 높이 일관 — 775 vs 775
+PASS classic/light/tab820 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":515,"voc":515,"col":"closed","vis":"hidden","mg":121}
+PASS classic/light/tab820 중간 반전 후 접힘 안정 — mid 736 -> 515
+PASS classic/light/tab820 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 121->510
+PASS classic/light/tab820 페이지 오류 없음
+PASS classic/light/mob390 접힘 복귀 높이=초기 높이(±2) — init 531/387 closed 531/387
+PASS classic/light/mob390 재펼침 높이 일관 — 790 vs 790
+PASS classic/light/mob390 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":531,"voc":387,"col":"closed","vis":"hidden","mg":121}
+PASS classic/light/mob390 중간 반전 후 접힘 안정 — mid 742 -> 531
+PASS classic/light/mob390 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 121->121
+PASS classic/light/mob390 페이지 오류 없음
+PASS studio-black/studio-black/pc1440 접힘 복귀 높이=초기 높이(±2) — init 533/533 closed 533/533
+PASS studio-black/studio-black/pc1440 재펼침 높이 일관 — 792 vs 792
+PASS studio-black/studio-black/pc1440 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":533,"voc":533,"col":"closed","vis":"hidden","mg":135}
+PASS studio-black/studio-black/pc1440 중간 반전 후 접힘 안정 — mid 746 -> 533
+PASS studio-black/studio-black/pc1440 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 135->539
+PASS studio-black/studio-black/pc1440 페이지 오류 없음
+PASS studio-black/studio-black/tab820 접힘 복귀 높이=초기 높이(±2) — init 485/485 closed 485/485
+PASS studio-black/studio-black/tab820 재펼침 높이 일관 — 745 vs 745
+PASS studio-black/studio-black/tab820 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":485,"voc":485,"col":"closed","vis":"hidden","mg":135}
+PASS studio-black/studio-black/tab820 중간 반전 후 접힘 안정 — mid 707 -> 485
+PASS studio-black/studio-black/tab820 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 135->506
+PASS studio-black/studio-black/tab820 페이지 오류 없음
+PASS studio-black/studio-black/mob390 접힘 복귀 높이=초기 높이(±2) — init 531/389 closed 531/389
+PASS studio-black/studio-black/mob390 재펼침 높이 일관 — 790 vs 790
+PASS studio-black/studio-black/mob390 빠른 7회 토글 후 접힘 안정·숨김 — {"lyr":531,"voc":389,"col":"closed","vis":"hidden","mg":123}
+PASS studio-black/studio-black/mob390 중간 반전 후 접힘 안정 — mid 745 -> 531
+PASS studio-black/studio-black/mob390 펼침 후 보컬 멤버 영역 연동(PC 병렬) — mg 123->123
+PASS studio-black/studio-black/mob390 페이지 오류 없음

@@ -1,0 +1,9 @@
+PASS classic/dark/pc1440 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 432프레임
+PASS classic/dark/tab820 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 447프레임
+PASS classic/dark/mob390 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 427프레임
+PASS classic/light/pc1440 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 449프레임
+PASS classic/light/tab820 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 436프레임
+PASS classic/light/mob390 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 420프레임
+PASS studio-black/studio-black/pc1440 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 412프레임
+PASS studio-black/studio-black/tab820 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 384프레임
+PASS studio-black/studio-black/mob390 입력·삭제 중 패널>래퍼 불일치 프레임 0회 / 441프레임

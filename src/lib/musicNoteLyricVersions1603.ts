@@ -37,6 +37,8 @@ export const inferLyricOriginId = (lane: LyricHistoryV1[LyricHistoryLane] | unde
 const GEN_RE = /^lv1g([123])\.([0-9a-z-]{6,64})(?:\.(p[0-9a-f]{8}))?$/i;
 const EDIT_RE = /^lv1e([0-3])([ABC])\.([0-9a-z]{1,16})\.([0-9a-z-]{6,64})$/i;
 export const LYRIC_VERSION_HISTORY_LIMIT_BYTES = 48000;
+// 최초 생성 원본을 기록으로 확실히 복원할 수 없는 레거시 곡: 추가생성은 현재 가사/선택된 수정본으로 대신하지 않고 AI 호출 없이 이 안내만 보여 준다(기존 가사·이력 변경 0).
+export const LYRIC_ORIGIN_UNAVAILABLE_NOTICE = '이 곡은 최초 원본을 확인할 수 없어 추가생성을 할 수 없습니다. 기존 가사는 그대로 보존됩니다.';
 
 const fnv = (text: string) => {
   let h = 0x811c9dc5;
@@ -358,3 +360,20 @@ export const applyLyricVersionPatchToSong = <T extends Record<string, any>>(song
   updatedAt: at,
   appliedKeywords: { ...(song?.appliedKeywords || {}), lyricsByLanguage: { ...(song?.appliedKeywords?.lyricsByLanguage || {}), ...patch.appliedKeywords.lyricsByLanguage }, editedInStudioAt: at },
 });
+
+// ── 버전별 실제 시각(본문 오른쪽 아래 작은 표기) ─────────────────────────────────────────────────────────
+// 기록에 실제로 남은 시각만 쓴다(가짜 날짜 금지): 추가 생성/수정본은 그 entry 의 at(저장 시각), 원본은 호출자가 알려 준 실제 생성 시각(Studio 최근곡 createdAt 등)만.
+// 선택/재조회/펼침으로 값이 바뀌지 않는다(entry 는 불변, 원본 시각은 곡의 고정 값). 확인할 수 없으면 null → 아무것도 표시하지 않는다.
+export const lyricVersionStampAt = (versions: ResolvedLyricVersions, key: VersionNodeKey | null, originAt?: number | null, now = Date.now()): number | null => {
+  const valid = (at: unknown): at is number => typeof at === 'number' && Number.isFinite(at) && at > 0 && at <= now + 86400000;
+  // 기록이 아직 없는 곡(none)은 현재 가사가 곧 원본이다. 확정 전 임시 기준(unconfirmed)의 시각은 알 수 없으므로 표시하지 않는다.
+  if (!key) key = versions.originStatus === 'none' ? 'o' : null;
+  if (!key) return null;
+  if (key === 'o') return versions.originStatus !== 'unconfirmed' && valid(originAt) ? originAt : null;
+  const entry = entryForNodeKey(versions, key);
+  return entry && valid(entry.at) ? entry.at : null;
+};
+export const formatLyricStamp = (at: number): string => {
+  const d = new Date(at), p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};

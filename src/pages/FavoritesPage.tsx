@@ -4,9 +4,9 @@ import type { MusicNoteFenceAttempt } from '../lib/musicNoteGuardedDraft';
 import { SORIDRAW_COLOR_LOCAL_RECOVERY_EVENT } from '../lib/colorLocalRecovery';
 import { acknowledgeColorPending, listColorPending, readColorPending, stageColorPending } from '../lib/colorPendingOutbox';
 import LyricCueSwitch from '../components/music/LyricCueSwitch';
-import { MusicNoteLyricVersionDock } from '../components/MusicNoteLyricVersionDock';
+import { MusicNoteLyricVersionDock, LyricVersionStamp } from '../components/MusicNoteLyricVersionDock';
 import { NoteVersionDialogShell, LyricRegenerateDialog, LyricVersionConfirmDialog, noteDialogPrimary, noteDialogSecondary } from '../components/MusicNoteLyricVersionDialog';
-import { resolveLyricVersions, entryForNodeKey, buildLyricVersionPatch, lyricVersionWouldExceedCapacity, firstFreeGeneration, linkedEditLetters, lyricVersionLabel, lyricVersionParentLabel, describeLyricEntry, lyricHiddenEntryLabel, GENERATION_NUMBERS, EDIT_LETTERS, type EditLetter, type GenerationNumber, type ParentNumber, type VersionNodeKey } from '../lib/musicNoteLyricVersions1603';
+import { resolveLyricVersions, entryForNodeKey, buildLyricVersionPatch, lyricVersionWouldExceedCapacity, firstFreeGeneration, linkedEditLetters, LYRIC_ORIGIN_UNAVAILABLE_NOTICE, lyricVersionStampAt, lyricVersionLabel, lyricVersionParentLabel, describeLyricEntry, lyricHiddenEntryLabel, GENERATION_NUMBERS, EDIT_LETTERS, type EditLetter, type GenerationNumber, type ParentNumber, type VersionNodeKey } from '../lib/musicNoteLyricVersions1603';
 import { registerMusicNoteLeaveGuard } from '../lib/musicNoteLeaveGuard1603';
 import LyricLanguageAddCard from '../components/music/LyricLanguageAddCard';
 import { captureDisplayedKoreanLyric, musicNoteLyricFingerprint, buildMusicNoteLyricVersionPatch, isLyricLanguageChoiceBlocked, type LyricHistoryEntry, musicNoteLyricSlots, musicNoteLyricDisplaySlots, lyricHistoryLaneForCurrent, readRecentLyricHistory, recentLyricCursorKey, resolveRecentLyricLocalView, musicNoteLyricOriginalToggleEntry, musicNoteLyricOriginalEntry, readLyricOriginIds, resolveMusicNoteLyricOrigin, musicNoteLyricOriginCandidates, buildMusicNoteLyricOriginConfirmPatch, lyricHistoryNearCapacity, recentLyricBytes, type MusicNoteLyricSlot } from '../lib/recentUnconfirmedRecovery436';
@@ -5601,6 +5601,7 @@ export default function FavoritesPage({
     const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
     if(!noteLanguageLabels[target]||isLyricLanguageChoiceBlocked(target,requested&&view.current.text.trim()?view.entry.lang:undefined,otherLanguages)){if(regen)showFavoriteToast('이 언어는 지금 추가생성할 수 없습니다. 가사 언어를 확인한 뒤 다시 시도해주세요.');return;}
     if(!view.entry.text.trim()&&!other.entry.text.trim()){showFavoriteToast('기준이 될 가사가 없습니다.');return;}
+    if(regen&&view.versions.originStatus==='unconfirmed'){showFavoriteToast(LYRIC_ORIGIN_UNAVAILABLE_NOTICE);return;}
     if(regen&&(!opts?.n||(opts.replace?!view.versions.gens[opts.n]:Boolean(view.versions.gens[opts.n])))){showFavoriteToast('추가 생성 위치가 바뀌어 다시 생성을 취소했습니다. 다시 시도해주세요.');return;}
     // 저장 공간이 모자랄 것이 분명하면 AI 비용을 쓰기 전에 멈춘다(기존 가사는 그대로, 임의 삭제 없음).
     if(regen&&lyricVersionWouldExceedCapacity(source,(view.versions.base??view.current).text,opts?.replace&&opts.n?new TextEncoder().encode(JSON.stringify([view.versions.gens[opts.n],...EDIT_LETTERS.map(l=>view.versions.edits[opts.n!][l])])).length:0)){if(view.versions.hidden.length)openNoteCleanup(slot,'가사 이력 저장 공간이 부족해 다시 생성할 수 없습니다.');else showFavoriteToast(noteLyricError(new Error('capacity')),6000);return;}
@@ -5811,12 +5812,13 @@ export default function FavoritesPage({
     const view=readNoteLyricView(source,slot);
     const lang=view.current.lang;
     if(!view.current.text.trim()||!noteLanguageLabels[lang])return;
+    if(view.versions.originStatus==='unconfirmed'){showFavoriteToast(LYRIC_ORIGIN_UNAVAILABLE_NOTICE);return;}
     if(firstFreeGeneration(view.versions)&&lyricVersionWouldExceedCapacity(source,(view.versions.base??view.current).text,0)){
       if(view.versions.hidden.length)openNoteCleanup(slot,'가사 이력 저장 공간이 부족해 다시 생성할 수 없습니다.');else showFavoriteToast(noteLyricError(new Error('capacity')),6000);
       return;
     }
     noteLyricRegenSubmitRef.current=false;
-    setNoteLyricRegenDialog({uid,id:getFavoriteDocumentId(source),slot,lang,label:noteLanguageLabels[lang].ko+' 가사',fingerprint:musicNoteLyricFingerprint(source),free:firstFreeGeneration(view.versions),choice:null,provisional:view.versions.originStatus==='unconfirmed'});
+    setNoteLyricRegenDialog({uid,id:getFavoriteDocumentId(source),slot,lang,label:noteLanguageLabels[lang].ko+' 가사',fingerprint:musicNoteLyricFingerprint(source),free:firstFreeGeneration(view.versions),choice:null,provisional:false});
   };
   const closeNoteLyricRegenerate=()=>{if(!noteLyricRegenSubmitRef.current)setNoteLyricRegenDialog(null);};
   const confirmNoteLyricRegenerate=async()=>{
@@ -5857,18 +5859,17 @@ export default function FavoritesPage({
   };
   const noteLyricText = (slot: MusicNoteLyricSlot) => normalizeFavoriteLyricsForDisplay(readNoteLyricView(selectedSong, slot).entry.text);
   const noteLyricIsBusy = (slot: MusicNoteLyricSlot) => noteLyricBusy?.id === getFavoriteDocumentId(selectedSong) && noteLyricBusy.slot === slot;
-  const renderNoteLyricNavigation = (slot: MusicNoteLyricSlot) => {
+  // '언어 변경' 버튼은 카드 제목 영역에 둔다(본문/도크와 겹치지 않는다). 어두운 배경 + 핑크 글씨 + 은은한 회색 테두리는 .soridraw-lyric-language-change 공용 스타일.
+  const renderNoteLyricLanguageButton = (slot: MusicNoteLyricSlot) => {
     const view = readNoteLyricView(selectedSong, slot);
     const canChooseLanguage = notePrivateLyricVerified && !isSelectedSongReadOnly && Boolean(view.current.text.trim()) && musicNoteLyricDisplaySlots(selectedSong)[1]===slot;
     if (!canChooseLanguage) return null;
     return (
-      <div className="soridraw-lyric-history-controls mb-3">
-        <button type="button" disabled={isEditing || !!noteLyricBusy || isFavoriteDetailOpening}
-          onClick={() => setNoteLyricPicker({ id: getFavoriteDocumentId(selectedSong), slot })}
-          className="soridraw-lyric-language-change flex items-center gap-1 rounded-xl bg-[#FF7A72]/10 px-3 py-2 text-xs font-bold text-[#FFC1BC] disabled:opacity-40">
-          <Languages className="h-4 w-4" />가사 언어 변경
-        </button>
-      </div>
+      <button type="button" disabled={isEditing || !!noteLyricBusy || isFavoriteDetailOpening}
+        onClick={() => setNoteLyricPicker({ id: getFavoriteDocumentId(selectedSong), slot })}
+        className="soridraw-lyric-language-change flex items-center gap-1 text-xs font-bold disabled:opacity-40">
+        <Languages className="h-4 w-4" />언어 변경
+      </button>
     );
   };
   // 가사 본문 + 우상단 플로팅 버전 도크(본문 안 overlay, 상단 여백 고정이라 열고 닫아도 위치가 변하지 않는다). 선택/전환은 화면 상태일 뿐 쓰기·AI 호출이 없다.
@@ -5915,6 +5916,7 @@ export default function FavoritesPage({
       <div className={cn('soridraw-musicnote-lyric-body soridraw-lyric-body-with-toggle custom-scrollbar max-h-[380px] overflow-y-auto overscroll-auto rounded-2xl border border-black/20 bg-black/15 p-4 text-[15px] leading-7 whitespace-pre-wrap', slot === 'english' ? 'text-white/72' : 'text-white/88')}>
         {renderLyricCueHighlight(noteLyricDisplay(slot) as string)}
       </div>
+      {(() => { const v = readNoteLyricView(selectedSong, slot); return <LyricVersionStamp at={lyricVersionStampAt(v.versions, v.viewKey, Number(selectedSong?.appliedKeywords?.lyricBundleV1?.originAt?.[v.current.lang]) || null)} />; })()}
       {renderNoteCleanupEntry(slot)}
     </div>
   );
@@ -5925,7 +5927,7 @@ export default function FavoritesPage({
     const otherLanguages=[other.current,other.entry].filter(x=>x.text.trim()).map(x=>x.lang);
     return <>
       <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="min-w-0"><div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div><h4 className="mt-1 text-xl font-bold text-white">가사 언어 변경</h4></div>
+        <div className="min-w-0"><div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">lyrics foreign</div><h4 className="mt-1 text-xl font-bold text-white">언어 변경</h4></div>
         <button type="button" aria-label="가사로 돌아가기" title="가사로 돌아가기" className="soridraw-lyric-picker-back flex h-10 w-10 items-center justify-center rounded-xl" onClick={()=>setNoteLyricPicker(null)}><ArrowLeft className="h-5 w-5"/></button>
       </div>
       <LyricLanguageAddCard replacing key={getFavoriteDocumentId(selectedSong)+':'+slot}
@@ -12505,7 +12507,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">{musicNoteLyricDisplaySlots(selectedSong)[0]==='korean'?'lyrics primary':'lyrics added'}</div>
-                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricCardHeading('korean')}</h4>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2"><h4 className="text-xl font-bold text-white">{noteLyricCardHeading('korean')}</h4>{renderNoteLyricLanguageButton('korean')}</div>
                         {!isSelectedSongReadOnly && isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en') && (
                           <div className="mt-3 space-y-2">
                             <button
@@ -12590,7 +12592,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       </div>
                     </div>
 
-                    {renderNoteLyricNavigation('korean')}
                     {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-ko' ? (
                       <div className="soridraw-musicnote-lyric-box relative">{renderNoteLyricDock('korean')}<textarea
                         value={editedKoreanLyrics}
@@ -12608,7 +12609,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]">{musicNoteLyricDisplaySlots(selectedSong)[0]==='english'?'lyrics primary':'lyrics added'}</div>
-                        <h4 className="mt-1 text-xl font-bold text-white">{noteLyricCardHeading('english')}</h4>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2"><h4 className="text-xl font-bold text-white">{noteLyricCardHeading('english')}</h4>{renderNoteLyricLanguageButton('english')}</div>
                         {!isSelectedSongReadOnly && isEditing && (activeEditSection === 'lyrics-ko' || activeEditSection === 'lyrics-en') && (
                           <div className="mt-3 space-y-2">
                             <button
@@ -12693,7 +12694,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       </div>
                     </div>
 
-                    {renderNoteLyricNavigation('english')}
                     {!isSelectedSongReadOnly && isEditing && activeEditSection === 'lyrics-en' ? (
                       <div className="soridraw-musicnote-lyric-box relative">{renderNoteLyricDock('english')}<textarea
                         value={editedEnglishLyrics}

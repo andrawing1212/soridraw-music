@@ -73,10 +73,8 @@ export function LyricRegenerateDialog<R extends LyricRegenDialogBase>({ dialog, 
       </>}>
       <p className="mb-1 text-xs font-bold text-white/55">생성 대상</p>
       <p className="mb-3 text-base font-bold text-[#FFC1BC]">{dialog.label}</p>
-      <p>{dialog.provisional ? '최초 원본이 확정되지 않아 현재 가사를 기준으로 만듭니다. 기존 가사는 모두 보존됩니다.' : '최초 원본은 보호되어 삭제·교체되지 않으며, 원본을 기준으로 새 가사를 만듭니다.'}</p>
-      {dialog.free !== null ? (
-        <p className="mt-2">추가 생성 <b className="text-[#FFC1BC]">{dialog.free}</b>번 빈 자리에 새 가사를 만듭니다. 확인하면 창이 닫히고 생성은 백그라운드로 계속됩니다.</p>
-      ) : (
+      <p>원본을 기준으로 다른가사를 추가 생성합니다. 기존 가사는 모두 보존되며, 저장은 최대 3개까지 가능합니다.</p>
+      {dialog.free !== null ? null : (
         <div className="mt-2">
           <p>추가 생성 1·2·3이 모두 찼습니다. 교체할 번호를 선택해주세요(원본은 교체할 수 없습니다).</p>
           <div className="mt-3 flex gap-2" role="group" aria-label="교체할 번호">

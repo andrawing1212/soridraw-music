@@ -1,0 +1,163 @@
+{
+ "tag": "w1440",
+ "port": "5251",
+ "styleRow": {
+  "pane": "desktop",
+  "paneW": 1266,
+  "btns": [
+   {
+    "x": 747,
+    "y": 964,
+    "w": 184.2,
+    "h": 33.5,
+    "clip": false
+   },
+   {
+    "x": 938,
+    "y": 964,
+    "w": 184.2,
+    "h": 33.5,
+    "clip": false
+   },
+   {
+    "x": 1130,
+    "y": 964,
+    "w": 184.2,
+    "h": 33.5,
+    "clip": false
+   }
+  ],
+  "oneRow": true,
+  "sameW": true
+ },
+ "solo": [
+  {
+   "y": 503.8,
+   "h": 44.5,
+   "w": 279.9,
+   "pad": "10px 12px",
+   "fs": "14px",
+   "lh": "22.5px",
+   "bw": "1px"
+  },
+  {
+   "y": 503.8,
+   "h": 44.5,
+   "w": 279.9,
+   "pad": "10px 12px",
+   "fs": "14px",
+   "lh": "22.5px",
+   "bw": "1px"
+  }
+ ],
+ "soloSection": 556.3125,
+ "press": {
+  "male": {
+   "selectedAfterClick": "true",
+   "holdFrames": 109,
+   "holdDistinct": [
+    "rgba(37, 99, 235, 0.2)|rgb(96, 165, 250)"
+   ],
+   "yellowFrames": 0,
+   "afterRelease": "false",
+   "dotAfter": "rgba(241, 218, 164, 0.12)"
+  },
+  "female": {
+   "selectedAfterClick": "true",
+   "holdFrames": 104,
+   "holdDistinct": [
+    "rgba(219, 39, 119, 0.2)|rgb(244, 114, 182)"
+   ],
+   "yellowFrames": 0,
+   "afterRelease": "false",
+   "dotAfter": "rgba(241, 218, 164, 0.12)"
+  }
+ },
+ "dotMale": "oklch(0.707 0.165 254.624)",
+ "dotFemale": "oklch(0.718 0.202 349.761)",
+ "kb": {
+  "fv": true,
+  "onMale": "male",
+  "pressedAfterSpace": "true",
+  "pressedAfterSpace2": "false"
+ },
+ "add": [
+  {
+   "y": 503.8,
+   "h": 44.5,
+   "w": 279.9,
+   "pad": "10px 12px",
+   "fs": "14px",
+   "lh": "22.5px",
+   "bw": "1px"
+  },
+  {
+   "y": 503.8,
+   "h": 44.5,
+   "w": 279.9,
+   "pad": "10px 12px",
+   "fs": "14px",
+   "lh": "22.5px",
+   "bw": "1px"
+  }
+ ],
+ "groupSection": 556.3125,
+ "members": {
+  "2": {
+   "cols": 2,
+   "gridH": 489.4,
+   "firstOff": 0,
+   "rowStarts": [
+    599
+   ],
+   "rowGaps": [],
+   "lastBottomToGridBottom": 354.9,
+   "alignContent": "start"
+  },
+  "3": {
+   "cols": 2,
+   "gridH": 489.4,
+   "firstOff": 0,
+   "rowStarts": [
+    599,
+    740
+   ],
+   "rowGaps": [
+    7
+   ],
+   "lastBottomToGridBottom": 213.3,
+   "alignContent": "start"
+  },
+  "4": {
+   "cols": 2,
+   "gridH": 489.4,
+   "firstOff": 0,
+   "rowStarts": [
+    389,
+    530
+   ],
+   "rowGaps": [
+    7
+   ],
+   "lastBottomToGridBottom": 213.3,
+   "alignContent": "start"
+  },
+  "5": {
+   "cols": 2,
+   "gridH": 489.4,
+   "firstOff": 0,
+   "rowStarts": [
+    389,
+    530,
+    672
+   ],
+   "rowGaps": [
+    7,
+    7
+   ],
+   "lastBottomToGridBottom": 71.6,
+   "alignContent": "start"
+  }
+ },
+ "pressedOverall": null
+}

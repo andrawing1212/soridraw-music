@@ -26806,7 +26806,7 @@ function SongStructureIntegratedControlComponent({
   useStableContentHeight(
     contentRef,
     setContentHeight,
-    [lyricsLength, songStructure, customStructure, isLyricMode, lyricMode, lyricWritingStyle],
+    [lyricsLength, songStructure, customStructure, isLyricMode, lyricMode, lyricWritingStyle, lyricDraft],
     undefined,
     !naturalResponsiveHeight
   );

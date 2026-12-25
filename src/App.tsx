@@ -28238,7 +28238,7 @@ function SongStructureIntegratedControlComponent({
 
                 {/* 직접작사 패널: 항상 마운트(초안 보존)하고 접힘/펼침만 제어. 펼침 모션은 장르/주제 카드의 .soridraw-keyword-expand-motion 재사용 */}
                 <div
-                  data-soridraw-direct-lyrics-collapse={isLyricMode ? 'open' : (directAnimating ? 'closing' : 'closed')}
+                  data-soridraw-direct-lyrics-collapse={isLyricMode ? (directAnimating ? 'opening' : 'open') : (directAnimating ? 'closing' : 'closed')}
                   aria-hidden={!isLyricMode}
                   className={cn(
                     "overflow-hidden",

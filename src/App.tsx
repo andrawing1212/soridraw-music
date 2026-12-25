@@ -141,7 +141,7 @@ const SORIDRAW_899_CACHE_DIAGNOSTICS_PERSISTENCE_MUSICNOTE = true;
 const SORIDRAW_898_CACHE_DIAGNOSTICS_LIVE_PANEL = true;
 const SORIDRAW_897_CACHE_DIAGNOSTICS_OVERLAY = true;
 import { getStudioActionFloatingGutter, resolveStudioActionFloatingGeometry } from './lib/studioActionBarGeometry';
-import { resolveExpandedHeight, useHiddenKeywordMarker, useStableContentHeight } from './lib/stableContentHeight';
+import { resolveExpandedHeight, resolveExpandedMaxHeight, useHiddenKeywordMarker, useStableContentHeight } from './lib/stableContentHeight';
 import { useStableHoverTooltip } from './lib/stableHoverTooltip';
 import MenuTitleTooltipPortal from './components/studio/MenuTitleTooltipPortal';
 import { MENU_HELP_TIPS_EVENT, MENU_HELP_TIPS_STORAGE_KEY, readMenuHelpTipsEnabled } from './lib/menuHelpPreference';
@@ -25366,7 +25366,7 @@ function CycleSectionComponent({
 }: CycleSectionProps) {
   const [showTitleTooltip, setShowTitleTooltip] = useStableHoverTooltip(60);
   const contentRef = useRef<HTMLDivElement>(null);
-  const [contentHeight, setContentHeight] = useState<number | string>(64);
+  const [contentHeight, setContentHeight] = useState<number | string>(0);
   const [isDirectInputEditing, setIsDirectInputEditing] = useState(false);
   const [directInputDraft, setDirectInputDraft] = useState(directInput?.selectedText || '');
 
@@ -25551,7 +25551,7 @@ function CycleSectionComponent({
           data-soridraw-kw-open={isExpanded ? 'true' : 'false'}
           className="soridraw-expand-content soridraw-menu-card-body-slot soridraw-keyword-expand-motion overflow-hidden min-h-[76px]"
           style={{
-            maxHeight: isExpanded ? resolveExpandedHeight(forcedHeight, contentHeight, 76) : 76,
+            maxHeight: isExpanded ? resolveExpandedMaxHeight(forcedHeight, contentHeight, 76) : 76,
             opacity: 1
           }}
         >
@@ -26254,7 +26254,7 @@ function CategorySectionComponent({
 }: CategorySectionProps) {
   const [showTitleTooltip, setShowTitleTooltip] = useStableHoverTooltip(60);
   const contentRef = useRef<HTMLDivElement>(null);
-  const [contentHeight, setContentHeight] = useState<number | string>(84);
+  const [contentHeight, setContentHeight] = useState<number | string>(0);
   const [isDirectInputEditing, setIsDirectInputEditing] = useState(false);
   const [directInputDraft, setDirectInputDraft] = useState('');
   const sectionAccent = getStudioSectionAccent(titleKo || title);
@@ -26415,7 +26415,7 @@ function CategorySectionComponent({
           className="soridraw-expand-content soridraw-menu-card-body-slot soridraw-keyword-expand-motion overflow-hidden min-h-[48px] md:min-h-[96px]"
           style={{
             maxHeight: isExpanded
-              ? resolveExpandedHeight(forcedHeight, contentHeight, 96)
+              ? resolveExpandedMaxHeight(forcedHeight, contentHeight, 96)
               : 'var(--soridraw-expand-collapsed-height, 96px)',
             opacity: 1
           }}

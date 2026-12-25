@@ -245,6 +245,10 @@ const GENRE_TITLE_MAP: Record<string, string> = {
   ambient: "Ambient",
 };
 
+// APP503 — 페이지 remount를 넘어 유지하는 장르 카드 마지막 펼침 상태(모듈 범위, 서버 저장 없음).
+let lastGenreExpanded = false;
+let lastGenreResetToken: number | null = null;
+
 function GenreHierarchySelectorComponent({
   selectedGenre,
   selectedSubGenre,
@@ -271,7 +275,19 @@ function GenreHierarchySelectorComponent({
   // pane is Music Note or Library: toggling Genre no longer re-renders App or
   // the heavyweight result page. Controlled props are still supported for any
   // future caller that explicitly needs external ownership.
-  const [internalExpanded, setInternalExpanded] = useState(false);
+  //
+  // APP503 — 다른 페이지(Music Note/Explore 등)를 다녀오면 이 카드가 remount되어 내부 state가 사라지고
+  // 장르만 접히던 문제. 마지막 펼침 상태를 모듈 변수에 보관(React/App state 아님 → App·결과 페이지 재렌더 없음,
+  // 서버 저장 없음)하고 remount 때 이어받는다. 전체초기화(expandResetToken 변경)는 remount 중에 일어났어도
+  // 마지막으로 본 토큰과 비교해 그대로 반영한다.
+  const [internalExpanded, setInternalExpanded] = useState(() => {
+    if (lastGenreResetToken !== expandResetToken) {
+      if (lastGenreResetToken !== null) lastGenreExpanded = false;
+      lastGenreResetToken = expandResetToken;
+    }
+    return lastGenreExpanded;
+  });
+  const seenResetTokenRef = useRef(expandResetToken);
   const isControlledExpansion = typeof controlledExpanded === 'boolean' && typeof controlledToggleExpand === 'function';
   const isExpanded = isControlledExpansion ? controlledExpanded : internalExpanded;
   const onToggleExpand = isControlledExpansion
@@ -279,8 +295,16 @@ function GenreHierarchySelectorComponent({
     : () => setInternalExpanded((prev) => !prev);
 
   useEffect(() => {
-    if (!isControlledExpansion) setInternalExpanded(false);
+    if (seenResetTokenRef.current === expandResetToken) return;
+    seenResetTokenRef.current = expandResetToken;
+    if (isControlledExpansion) return;
+    lastGenreResetToken = expandResetToken;
+    lastGenreExpanded = false;
+    setInternalExpanded(false);
   }, [expandResetToken, isControlledExpansion]);
+  useEffect(() => {
+    if (!isControlledExpansion) lastGenreExpanded = internalExpanded;
+  }, [internalExpanded, isControlledExpansion]);
 
   const [activeGroup, setActiveGroup] = useState<GroupItem | null>(null);
   const [activeMain, setActiveMain] = useState<MainGenreItem | null>(null);

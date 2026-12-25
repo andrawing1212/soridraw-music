@@ -86,6 +86,23 @@ export const resolveExpandedHeight = (
 };
 
 /**
+ * APP503 — 펼친 채로 remount(페이지 왕복)되는 카드의 첫 페인트 높이.
+ * 아직 측정 전(측정값 0)이고 외부 지정 높이도 없으면 접힘 기본값(76/96px)이나 임의 초기값으로 시작하지 않고
+ * 'none'(자연 높이)로 시작해, 접힌 높이에서 다시 펼쳐지는 잔상을 막는다.
+ * none→px 전환은 보간되지 않으므로 첫 측정이 도착해도 시각 변화가 없다. 사용자가 직접 접고 펼치는 모션은 그대로.
+ */
+export const resolveExpandedMaxHeight = (
+  preferredHeight: number | undefined,
+  measuredHeight: number | string,
+  fallbackHeight: number,
+): number | 'none' => {
+  const hasPreferred = typeof preferredHeight === 'number' && preferredHeight > 0;
+  const hasMeasured = typeof measuredHeight === 'number' && measuredHeight > 0;
+  if (!hasPreferred && !hasMeasured) return 'none';
+  return resolveExpandedHeight(preferredHeight, measuredHeight, fallbackHeight);
+};
+
+/**
  * APP501 — 키워드 카드(장르/스타일/사운드/분위기/주제)의 "숨겨진 버튼" 표시.
  * 접힌 상태에서 본문(.soridraw-expand-content) 클립 영역 밖에 완전히 놓이는 자식에만
  * data-soridraw-kw-hidden="true"를 붙인다. 실제 opacity/visibility 전환은 CSS가 본문의

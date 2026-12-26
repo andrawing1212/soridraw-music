@@ -22,6 +22,14 @@
 @media (min-width: 1200px) {
   .soridraw-explore-page:has(> .explore-suno) { padding-right: 396px; }
 }
+@media (min-width: 701px) and (max-width: 1199px) {
+  /* Keep the Explore search row accessible even in landscape. */
+  .explore-suno {
+    top: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 180px - env(safe-area-inset-bottom));
+  }
+}
 @media (max-width: 700px) {
   .explore-suno { top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); right: 10px; width: calc(100vw - 20px); max-height: 65dvh; }
   .explore-suno-heading { gap: 4px; }

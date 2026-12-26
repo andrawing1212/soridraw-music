@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useFeatureAccess } from '../../hooks/useFeatureAccess';
 import { playbackTarget } from '../../lib/exploreSunoPlayback';
+import FeatureTestBadge from '../common/FeatureTestBadge';
 import './exploreSunoPlayer.css';
+
+// 공식 embed 재생에 필요한 권한만. same-origin 은 suno.com 자신의 출처(저장소·쿠키)이며 앱 출처가 아니다.
+// 뺀 것: 앱 창 이동(top-navigation)·다운로드·모달·폼 전송.
+const SANDBOX = 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
 
 export type SunoRequest = {
   trigger: HTMLButtonElement;
@@ -15,9 +21,12 @@ export function ExploreSunoPlayer({ request, close }: { request: SunoRequest; cl
   const [failed, setFailed] = useState(false);
   useEffect(() => { setCollapsed(false); setFailed(false); }, [request]);
   const target = playbackTarget(request.selected, request.primary);
+  // 이 패널은 flag 가 열린 곳에서만 그려진다. 배지 판정용이며 비관리자에게는 추가 읽기·확인 요청이 없다.
+  const access = useFeatureAccess('explore.sunoEmbedPlayback', { parentAllowed: true });
   return (
     <aside className="explore-suno" aria-label="Suno 플레이어"
       onKeyDown={event => { if (event.key === 'Escape') close(); }}>
+      <FeatureTestBadge featureKey="explore.sunoEmbedPlayback" access={access} />
       <div className="explore-suno-heading">
         <strong title={request.title}>{request.title}</strong>
         {target && <a href={target.original} target="_blank" rel="noopener noreferrer">원본 열기 ↗</a>}
@@ -27,7 +36,7 @@ export function ExploreSunoPlayer({ request, close }: { request: SunoRequest; cl
       </div>
       {target?.frame && !failed ? (
         <div hidden={collapsed}>
-          <iframe title={request.title + ' · Suno'} src={target.frame} referrerPolicy="no-referrer"
+          <iframe title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onError={() => setFailed(true)} />
           <p>플레이어에서 재생을 눌러 주세요. 재생이 안 되면 원본을 열어 공개 상태를 확인해 주세요.</p>
         </div>

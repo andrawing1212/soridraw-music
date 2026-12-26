@@ -52,6 +52,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = Object.freeze([
   page('page.musicNote'),
   page('page.library'),
   page('page.explore'),
+  feature('explore.sunoEmbedPlayback', 'page.explore'),
   page('page.support'),
   page('page.myPage'),
   page('page.lab'),

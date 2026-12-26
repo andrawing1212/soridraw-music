@@ -12,6 +12,13 @@ export const PAGE_FADE_MS = 180;
 const SPLITTER = '.soridraw-studio-splitter, .soridraw-lite-splitter';
 const BUSY_CLASSES = ['soridraw-lite-split-dragging', 'soridraw-split-dragging', 'soridraw-window-resizing'];
 
+/** 클래식·휴대폰 배치에서는 분할 틀이 display: contents라 opacity가 먹지 않는다. 실제 박스를 가진 자식으로 내려간다. */
+const resolveBoxes = (element: Element): Element[] => {
+  const { display } = getComputedStyle(element);
+  if (display === 'none') return [];
+  return display === 'contents' ? [...element.children].flatMap(resolveBoxes) : [element];
+};
+
 let stopRunning: (() => void) | null = null;
 
 export function playPageFade(targets: Iterable<Element>): void {
@@ -20,7 +27,7 @@ export function playPageFade(targets: Iterable<Element>): void {
   if (duration <= 0 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
   if (BUSY_CLASSES.some((name) => document.documentElement.classList.contains(name))) return;
 
-  const animations = [...targets].flatMap((target) => (
+  const animations = [...targets].flatMap(resolveBoxes).flatMap((target) => (
     typeof target.animate === 'function'
       ? [target.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: 'ease-out' })]
       : []

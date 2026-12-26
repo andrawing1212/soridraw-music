@@ -22,7 +22,9 @@ async function setup({ screen = 1, reduced = false } = {}) {
   const listeners = new Map();
   const calls = [];
   const present = new Map();
-  const add = (selector) => present.set(selector, {
+  globalThis.getComputedStyle = (element) => ({ display: element.display ?? 'block' });
+  const add = (selector, extra) => present.set(selector, {
+    ...extra,
     animate: (frames, options) => {
       const call = { selector, frames, options, cancelled: false };
       call.finished = new Promise((resolve, reject) => { call.finish = resolve; call.reject = reject; });
@@ -85,7 +87,7 @@ test('CSS 빌드 배율이 겹치지 않는다: 페이지 페이드용 CSS 규�
 
 test('분할 화면에서 결과 쪽만 바뀌면 결과 쪽만, 제작 화면이 끼면 작업공간 전체를 페이드한다', async () => {
   const { showPage, add, calls } = await setup();
-  [SPLIT, RESULT, CENTER].forEach(add);
+  [SPLIT, RESULT, CENTER].forEach((selector) => add(selector));
   showPage({ pathname: '/studio', view: 'recent' });
   showPage({ pathname: '/studio', view: 'music-note' });
   showPage({ pathname: '/studio', view: 'library' });
@@ -117,4 +119,14 @@ test('분할바 드래그 중에는 시작하지 않고, 페이드 중 분할바
   calls[1].finish();
   await new Promise((resolve) => setTimeout(resolve));
   assert.equal(listeners.has('pointerdown'), false);
+});
+
+test('틀이 display: contents면 실제 박스를 가진 자식을 페이드한다', async () => {
+  const { showPage, add, present, calls } = await setup();
+  ['builder', 'hidden', 'result'].forEach((name) => add(name, { display: name === 'hidden' ? 'none' : 'block' }));
+  add('inner', { display: 'contents', children: [present.get('result')] });
+  add(SPLIT, { display: 'contents', children: [present.get('builder'), present.get('hidden'), present.get('inner')] });
+  showPage({ pathname: '/explore', view: '' });
+  showPage({ pathname: '/studio', view: 'recent' });
+  assert.deepEqual(calls.map((call) => call.selector), ['builder', 'result']);
 });

@@ -6,6 +6,7 @@ import {
   canSelectState,
   FEATURE_STATE_LABELS,
   getFeatureName,
+  getUnverifiedNote,
   VERSION_STATE_LABELS,
   type FeatureFlagRow,
   type FeatureTreeNode,
@@ -20,7 +21,7 @@ function ReleaseRow({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
   const labels = kind === 'version' ? VERSION_STATE_LABELS : FEATURE_STATE_LABELS;
   const legacyVerified = view.display[key]?.legacyVerified === true;
   const selected = view.draft[key] ?? current;
-  const locked = FEATURE_STATES.some((next) => !canSelectState({ definition, current, next, legacyVerified }));
+  const unverified = getUnverifiedNote(definition, legacyVerified);
   return (
     <div data-testid={`flag-row-${key}`} className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
@@ -44,8 +45,8 @@ function ReleaseRow({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
           </button>
         ))}
       </div>
-      {locked ? (
-        <p className="mt-1 text-[11px] text-[var(--text-secondary)]">기존 버전 호환이 확인되지 않아 공개를 내릴 수 없습니다.</p>
+      {unverified ? (
+        <p data-testid={`flag-unverified-${key}`} className="mt-1 text-[11px] font-bold leading-relaxed text-[#D8A4A2]">{unverified}</p>
       ) : null}
       <Details view={view} row={row} />
     </div>

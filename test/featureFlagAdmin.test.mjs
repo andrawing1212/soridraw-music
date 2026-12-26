@@ -17,6 +17,7 @@ import {
   getFeatureLocation,
   getRestoreUi,
   getUnknownRemoteKeys,
+  getUnverifiedNote,
   getVersionChoiceUi,
 } from '../src/lib/featureFlagAdmin.ts';
 
@@ -162,7 +163,15 @@ test('복구·공개 내리기: 호환 확인된 새 버전만, 새 기능은 �
   assert.equal(can(editor, 'public', 'off'), false);
   assert.equal(can(editor, 'member', 'admin'), false);
   assert.equal(can(editor, 'member', 'public'), true);
+  assert.equal(can(editor, 'public', 'member'), false);
+  assert.equal(can(editor, 'public', 'member', true), true);
+  assert.equal(can(editor, 'off', 'admin'), false);
+  assert.equal(can(editor, 'off', 'admin', true), true);
+  assert.equal(can(editor, 'off', 'member'), true);
   assert.equal(can(editor, 'admin', 'off'), true);
+  assert.ok(getUnverifiedNote(editor, false));
+  assert.equal(getUnverifiedNote(editor, true), null);
+  assert.equal(getUnverifiedNote(tool, false), null);
   assert.equal(can(editor, 'public', 'off', true), true);
   assert.equal(can(tool, 'public', 'off'), true);
   const { enabled } = getVersionChoiceUi({ state: 'admin', canChoose: true, choice: undefined, legacyVerified: false });

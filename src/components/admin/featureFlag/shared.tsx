@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { FeatureDefinition, FeatureState } from '../../../constants/featureRegistry';
 import {
   getFeatureName,
+  getUnverifiedNote,
   type FeatureAudience,
   type FeatureDisplayMap,
   type FeatureFlagRow,
@@ -51,6 +52,8 @@ export function StatusLines({ view, row, labels }: {
   const next = view.getAudience(definition, true);
   // 자기는 그대로인데 상위 항목의 편집 때문에 실제 대상이 바뀌는 경우.
   const affected = !draft && next.audience !== actual.audience;
+  const irreversible = (draft === 'member' || draft === 'public')
+    && getUnverifiedNote(definition, view.display[definition.key]?.legacyVerified === true) !== null;
   return (
     <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
       <p>
@@ -66,6 +69,11 @@ export function StatusLines({ view, row, labels }: {
         <p data-testid={`flag-draft-${definition.key}`} className="font-bold text-[#ffbb22]">
           편집 중(게시 전): {labels[draft]}
           {next.blockedBy ? ` · 게시해도 ${next.blockedBy} 때문에 ${labels[next.audience]}` : ''}
+        </p>
+      ) : null}
+      {irreversible ? (
+        <p data-testid={`flag-irreversible-${definition.key}`} className="font-bold text-[#D8A4A2]">
+          게시하면 이 화면에서 복구할 수 없습니다.
         </p>
       ) : null}
       {affected ? (

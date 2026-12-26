@@ -249,9 +249,17 @@ export function getRestoreUi(definition: FeatureDefinition, legacyVerified: bool
   return { supported: true, note: '복구는 공개 설정만 바꾸며 데이터는 되돌리지 않습니다.' };
 }
 
+/** 호환 미확인 새 버전에서 할 수 없는 일. 해당 없으면 null. */
+export const getUnverifiedNote = (definition: FeatureDefinition, legacyVerified: boolean): string | null => (
+  definition.kind === 'version' && !legacyVerified
+    ? '기존 버전 호환 미확인: 관리자 테스트를 할 수 없고, 회원·전체 공개 후에는 이 화면에서 복구하거나 공개 범위를 좁힐 수 없습니다.'
+    : null
+);
+
 /**
- * 이 상태를 고를 수 있는가. 이미 공개(member·public)한 새 버전을 off·admin 으로 내리면 사용자가
- * 기존 코드로 돌아가므로 복구와 같은 조건(호환 확인)을 건다.
+ * 이 상태를 고를 수 있는가. 호환 미확인 새 버전은
+ * - admin 을 고를 수 없다(관리자가 신규를 선택할 수 없어 아무도 신규를 보지 못한다).
+ * - 공개(member·public)한 뒤에는 대상을 좁힐 수 없다. public → member 도 비로그인이 기존 코드로 돌아간다.
  */
 export function canSelectState({ definition, current, next, legacyVerified }: {
   definition: FeatureDefinition;
@@ -260,8 +268,9 @@ export function canSelectState({ definition, current, next, legacyVerified }: {
   legacyVerified: boolean;
 }): boolean {
   if (next === current || definition.kind !== 'version' || legacyVerified) return true;
+  if (next === 'admin') return false;
   const released = current === 'member' || current === 'public';
-  return !released || next === 'member' || next === 'public';
+  return !released || AUDIENCE_RANK[next] >= AUDIENCE_RANK[current];
 }
 
 /** 수신값에는 있지만 이 앱 빌드에 코드가 없는 키. 화면 목록에는 올리지 않는다. */

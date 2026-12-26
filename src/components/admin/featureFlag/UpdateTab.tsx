@@ -8,6 +8,7 @@ import {
   getFeatureLocation,
   getFeatureName,
   getRestoreUi,
+  getUnverifiedNote,
   getVersionChoiceUi,
   isUpdateRow,
   UPDATE_STATUS_LABELS,
@@ -84,12 +85,13 @@ function UpdateCard({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
   const location = getFeatureLocation(definition, view.registry, view.display);
   const legacyVerified = view.display[key]?.legacyVerified === true;
   const restore = getRestoreUi(definition, legacyVerified);
+  const unverified = getUnverifiedNote(definition, legacyVerified);
   const selected = view.draft[key] ?? current;
   const released = current === 'member' || current === 'public';
 
   const choose = (next: FeatureState) => { setConfirming(null); view.setState(row, next); };
   const actions = [
-    { label: '관리자 테스트 시작', pressed: selected === 'admin', disabled: !canSelectState({ definition, current, next: 'admin', legacyVerified }), run: () => choose('admin') },
+    { label: '관리자 테스트 시작', pressed: selected === 'admin', disabled: unverified !== null, run: () => choose('admin') },
     // 공개한 새 버전을 내리는 것은 '복구'로만 한다.
     { label: '보류', pressed: selected === 'off', disabled: definition.kind === 'version' && released, run: () => choose('off') },
     { label: '전체 공개', pressed: selected === 'public', disabled: false, run: () => setConfirming('public') },
@@ -121,7 +123,11 @@ function UpdateCard({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
           </button>
         ))}
       </div>
-      <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">{restore.note}</p>
+      {unverified ? (
+        <p data-testid={`flag-unverified-${key}`} className="mt-1 text-[11px] font-bold leading-relaxed text-[#D8A4A2]">{unverified}</p>
+      ) : (
+        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">{restore.note}</p>
+      )}
       {confirming ? (
         <div role="alertdialog" aria-label="대상 확인" className="mt-2 rounded-2xl border border-[#ffbb22] p-3 text-[11px] leading-relaxed text-[var(--text-primary)]">
           <p className="font-black">
@@ -133,6 +139,9 @@ function UpdateCard({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
               : '공개 설정만 바꿉니다. 이미 저장된 데이터는 되돌리지 않습니다.'}
             {confirming === 'public' && target.blockedBy ? ` 게시해도 ${target.blockedBy} 때문에 막힙니다.` : ''}
           </p>
+          {confirming === 'public' && unverified ? (
+            <p className="mt-1 font-bold text-[#D8A4A2]">전체 공개를 게시한 뒤에는 이 화면에서 복구할 수 없습니다.</p>
+          ) : null}
           <div className="mt-2 flex gap-2">
             <button type="button" onClick={() => choose(confirming === 'public' ? 'public' : 'off')} className={`rounded-xl px-4 py-2 font-black ${SELECTED_CLASS}`}>확인</button>
             <button type="button" onClick={() => setConfirming(null)} className="rounded-xl bg-white/[0.07] px-4 py-2 font-black">취소</button>

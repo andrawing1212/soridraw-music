@@ -5429,7 +5429,10 @@ function App() {
     nextParams.set('view', view);
     const query = nextParams.toString();
     navigate(`/studio${query ? `?${query}` : ''}`);
-  }, [location.pathname, location.search, navigate, selectStudioWorkspaceView]);
+    // studioWorkspaceView follows the URL one render later, so it must be a
+    // dependency: a stale value equal to the previous page changed the state
+    // before navigate() and the new page bounced back once (triple page fade).
+  }, [location.pathname, location.search, navigate, selectStudioWorkspaceView, studioWorkspaceView]);
 
   // app441: After returning from Explore, the previous Studio state may still
   // be present for the first render. The left rail alone must highlight the

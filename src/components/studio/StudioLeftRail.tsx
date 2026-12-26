@@ -13,11 +13,10 @@ import {
   PenTool,
   Search,
   Settings,
-  User,
   Compass,
   Shield,
-  LogOut,
 } from 'lucide-react';
+import AccountMenuItems from '../account/AccountMenuItems';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../../services/profileAvatarAuthority';
 import NotificationPanel from './NotificationPanel';
 import { AnimatePresence, motion } from '../../lib/scaledMotion';
@@ -178,7 +177,11 @@ export default function StudioLeftRail({
       if (event.key === 'Escape') closeProfileMenu();
     };
 
-    const handleViewportChange = () => closeProfileMenu();
+    // 화면이 낮으면 메뉴 자체가 스크롤되므로, 메뉴 안 스크롤로는 닫지 않는다.
+    const handleViewportChange = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      closeProfileMenu();
+    };
 
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -231,32 +234,23 @@ export default function StudioLeftRail({
               {profileEmail && <p className="soridraw-account-menu-email">{profileEmail}</p>}
             </div>
 
-            <button type="button" role="menuitem" data-soridraw-menu-access="my-page" className="soridraw-account-menu-row" onClick={() => runMenuAction(onProfile)}>
-              <User aria-hidden="true" />
-              <span>마이페이지</span>
-            </button>
-            <button type="button" role="menuitem" data-soridraw-menu-access="explore" className="soridraw-account-menu-row" onClick={() => runMenuAction(onPublicProfile)}>
-              <Compass aria-hidden="true" />
-              <span>마이뮤즈</span>
-            </button>
-            <button type="button" role="menuitem" data-soridraw-menu-access="my-page" className="soridraw-account-menu-row" onClick={() => runMenuAction(onSettings)}>
-              <Settings aria-hidden="true" />
-              <span>설정</span>
-            </button>
-
-            <div className="soridraw-studio-profile-menu-divider soridraw-account-menu-divider" aria-hidden="true" />
-            <button
-              type="button"
-              role="menuitem"
-              className="soridraw-account-menu-row soridraw-account-menu-logout"
-              onClick={() => {
-                closeProfileMenu();
-                void onLogout();
+            <AccountMenuItems
+              signedIn={Boolean(auth.currentUser)}
+              isAdmin={showAdmin && Boolean(onAdmin)}
+              actions={{
+                admin: onAdmin ? () => runMenuAction(onAdmin) : undefined,
+                'my-page': () => runMenuAction(onProfile),
+                'my-muse': () => runMenuAction(onPublicProfile),
+                settings: () => runMenuAction(onSettings),
+                logout: () => {
+                  closeProfileMenu();
+                  void onLogout();
+                },
               }}
-            >
-              <LogOut aria-hidden="true" />
-              <span>로그아웃</span>
-            </button>
+              // 분할이 아닌 모드에는 좌측 레일이 없으므로, 보이지 않는 팝업이 열린 상태로 남지 않게 닫는다.
+              onDisplayModeChange={(mode) => { if (mode !== 'studio-black') closeProfileMenu(); }}
+              onSupportNavigate={closeProfileMenu}
+            />
           </div>
 
         </motion.div>

@@ -251,6 +251,8 @@ import { findNotificationRecentIndex, projectCompletedExistingGenerations004 } f
 import { notificationRecentSnapshot } from './services/notifications/notificationLocalLinks.mjs';
 import { rememberCompletedGenerationLog016 } from './services/notifications/notificationRecentLog016';
 import MusicNoteLoadingState from './components/music/MusicNoteLoadingState';
+import GuestLoginNotice from './components/GuestLoginNotice';
+import { appendGuestItemsById, getIdentityScopedDeviceKey, isGuestAccessiblePath, isLeavingSignedInIdentity } from './lib/guestAccess';
 import StudioRightRail from './components/studio/StudioRightRail';
 import StudioSplitWorkspace, { StudioBuilderPane, StudioResultPane } from './components/studio/StudioSplitWorkspace';
 import SplitPerformanceDiagnostics from './components/studio/SplitPerformanceDiagnostics';
@@ -3919,7 +3921,7 @@ const formatGeneratedDateTimeLabel = (value: any): string => {
   return `${year}.${month}.${day} ${hours}:${minutes} 생성`;
 };
 
-import { GlobalPlayerProvider } from './contexts/GlobalPlayerContext';
+import { GlobalPlayerProvider, useGlobalPlayerControls } from './contexts/GlobalPlayerContext';
 import GlobalPlayer from './components/GlobalPlayer';
 import { pickOwnedSunoOriginalLinkForFavorite } from './lib/musicNoteFavoriteSourceLink';
 
@@ -4141,7 +4143,9 @@ function Navigation({
     if (!user) handleLogin();
   }, [handleLogin, isAuthReady, user]);
 
-  const canContinueTopNavigation = () => {
+  const canContinueTopNavigation = (path: string) => {
+    // #1603: 비로그인도 들어갈 수 있는 화면은 로그인 안내 없이 이동한다.
+    if (isGuestAccessiblePath(path)) return true;
     if (!isAuthReady) {
       pendingAuthNavigationRef.current = true;
       return true;
@@ -4154,7 +4158,7 @@ function Navigation({
   };
 
   const goToTopNav = (path: string, options?: { clearSuno?: boolean }) => {
-    if (!canContinueTopNavigation()) return;
+    if (!canContinueTopNavigation(path)) return;
     if (options?.clearSuno) clearSunoLibrarySignal();
     if (location.pathname === path) {
       scrollToTop();
@@ -4187,7 +4191,7 @@ function Navigation({
   const isRailLessNavigationViewport = useMediaQuery('(max-width: 1099px)');
   const isSplitRailNavigation = displayMode === 'studio-black'
     && !isRailLessNavigationViewport
-    && (location.pathname === '/studio' || location.pathname === '/explore' || location.pathname === '/history');
+    && (location.pathname === '/studio' || location.pathname === '/explore' || (location.pathname === '/history' && !(isAuthReady && !user)));
   // APP466: 분할모드 상단 중앙은 향후 공지/광고/전광판용 빈 공간. 메뉴는 DOM에서 제외해 키보드 포커스도 제외한다.
   const isSplitDisplayMode = displayMode === 'studio-black';
   const isCompactStudioMobileNavigation = isRailLessNavigationViewport;
@@ -4204,7 +4208,7 @@ function Navigation({
   };
 
   const goToCompactMobileNav = (item: (typeof allTopNavItems)[number]) => {
-    if (!canContinueTopNavigation()) return;
+    if (!canContinueTopNavigation(item.path)) return;
     if (!shouldUseStudioWorkspaceMobileNavigation || !onStudioWorkspaceSelect) {
       goToTopNav(item.path, { clearSuno: item.clearSuno });
       return;
@@ -15229,6 +15233,37 @@ const unlockAllFavorites = async () => {
     showToast('전체 설정이 초기화되었습니다.');
   }, []); // Now truly stable
 
+  // #1603: 비로그인도 Studio에 머무를 수 있으므로, 로그아웃·계정 전환 때 이전 계정의 작업 내용을 메모리에서 비운다.
+  // 로컬 저장/서버 쓰기는 하지 않는다. 비로그인 → 로그인은 초안을 그대로 둔다.
+  const { clearPlayer } = useGlobalPlayerControls();
+  const builderIdentityUidRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const uid = user?.uid || null;
+    const previousUid = builderIdentityUidRef.current;
+    builderIdentityUidRef.current = uid;
+    if (!isLeavingSignedInIdentity(previousUid, uid)) return;
+    setUserInput('');
+    setPinnedGenres([]);
+    setPinnedThemes([]);
+    setPinnedStyles([]);
+    setPinnedInstrumentSounds([]);
+    setSelectedGenres([]);
+    setSubGenre([]);
+    setSelectedMoods([]);
+    setSelectedThemes([]);
+    setSelectedStyles([]);
+    setSelectedInstrumentSounds([]);
+    setSelectedPointSounds([]);
+    setSelectedVocalToneId(undefined);
+    setSituation(createEmptySituation());
+    setCustomStructure([]);
+    generationQueueRef.current = [];
+    setGenerationQueueItems([]);
+    setSelectedGenerationQueueItemId(null);
+    setIsRecentSongEditOpen(false);
+    clearPlayer();
+  }, [user?.uid]);
+
   const deleteHistoryItem = async (index: number) => {
     const newHistory = history.filter((_, i) => i !== index);
     
@@ -15512,6 +15547,7 @@ const saveRecentSongsBatch = async (newSongs: any[]) => {
     acknowledgeRecentGeneratedSongs(user.uid, updatedSongs);
     savedCanonically = true;
     markCacheDiagnostic('recentSongs', 'SYNC', 0, 1);
+      if (auth.currentUser?.uid !== user.uid) return;
       recentSongsReadyToCacheRef.current = true;
       applyRecentSongsState(updatedSongs, {
         preferredIndex: 0,
@@ -16382,10 +16418,12 @@ const saveRecentSong = async (newSong: any) => saveRecentSongsBatch([newSong]);
           console.warn('Completed song could not be cached locally before server save.');
         }
       }
-      setResult(firstResult);
-      setLatestGenerationBatchId(generationBatchId);
-      setHistory(prev => [...generatedResults, ...prev].slice(0, 10));
-      setHistoryIndex(0);
+      if (!user || auth.currentUser?.uid === user.uid) {
+        setResult(firstResult);
+        setLatestGenerationBatchId(generationBatchId);
+        setHistory(prev => [...generatedResults, ...prev].slice(0, 10));
+        setHistoryIndex(0);
+      }
 
       // 841 — Result-ready and persistence-ready are different states.
       // Once Gemini has returned the complete song, release the generation queue immediately.
@@ -22143,15 +22181,19 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                             <PageFade view="music-note" />
                           </Suspense>
                         ) : (
-                          <div className="soridraw-studio-workspace-loading">로그인이 필요합니다.</div>
+                          <GuestLoginNotice title="뮤직노트" description="저장한 곡은 로그인하면 볼 수 있어요." onLogin={handleLogin} />
                         )}
                       </section>
                     ) : studioWorkspaceView === 'library' ? (
                       <section className="soridraw-studio-workspace-page soridraw-studio-workspace-page--library" aria-label="라이브러리 작업공간">
-                        <Suspense fallback={<div className="soridraw-studio-workspace-loading"><Loader2 className="h-8 w-8 animate-spin text-brand-orange" /></div>}>
-                          <SunoLibraryPageLazy appUser={user || auth.currentUser} />
-                          <PageFade view="library" />
-                        </Suspense>
+                        {isAuthReady && !user && !auth.currentUser && !new URLSearchParams(location.search).has('track') ? (
+                          <GuestLoginNotice title="라이브러리" description="내 음악 라이브러리는 로그인하면 볼 수 있어요." onLogin={handleLogin} />
+                        ) : (
+                          <Suspense fallback={<div className="soridraw-studio-workspace-loading"><Loader2 className="h-8 w-8 animate-spin text-brand-orange" /></div>}>
+                            <SunoLibraryPageLazy appUser={user || auth.currentUser} />
+                            <PageFade view="library" />
+                          </Suspense>
+                        )}
                       </section>
                     ) : (
                       <>
@@ -23778,7 +23820,10 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 </Suspense>
               )
             ) : (
-              <Navigate to="/" replace />
+              <>
+                <GuestLoginNotice fullPage title="뮤직노트" description="저장한 곡은 로그인하면 볼 수 있어요." onLogin={handleLogin} />
+                <PageFade />
+              </>
             )
           }
         />
@@ -23787,20 +23832,34 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         
         <Route path="/suno-library" element={
           canAccessNavigationMenu('library') ? (
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}>
-              <SunoLibraryPageLazy appUser={user || auth.currentUser} />
-              <PageFade />
-            </Suspense>
+            isAuthReady && !user && !auth.currentUser && !new URLSearchParams(location.search).has('track') ? (
+              <>
+                <GuestLoginNotice fullPage title="라이브러리" description="내 음악 라이브러리는 로그인하면 볼 수 있어요." onLogin={handleLogin} />
+                <PageFade />
+              </>
+            ) : (
+              <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}>
+                <SunoLibraryPageLazy appUser={user || auth.currentUser} />
+                <PageFade />
+              </Suspense>
+            )
           ) : (
             <FeatureUnavailablePage label="라이브러리" fallbackPath={navigationFallbackPath} />
           )
         } />
         <Route path="/suno-api-settings" element={
           canAccessNavigationMenu('myPage') ? (
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}>
-              <SunoApiSettingsPageLazy showMusicApi={menuVisibility.library} />
-              <PageFade />
-            </Suspense>
+            isAuthReady && !user ? (
+              <>
+                <GuestLoginNotice fullPage title="API 설정" description="API 연결 설정은 로그인 후 사용할 수 있어요." onLogin={handleLogin} />
+                <PageFade />
+              </>
+            ) : (
+              <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}>
+                <SunoApiSettingsPageLazy showMusicApi={menuVisibility.library} />
+                <PageFade />
+              </Suspense>
+            )
           ) : (
             <FeatureUnavailablePage label="마이페이지" fallbackPath={navigationFallbackPath} />
           )
@@ -23829,7 +23888,10 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               <PageFade />
             </Suspense>
           ) : (
-            <Navigate to="/" replace />
+            <>
+              <GuestLoginNotice fullPage title="마이페이지" description="계정 설정과 사용량은 로그인 후 볼 수 있어요." onLogin={handleLogin} />
+              <PageFade />
+            </>
           )
         } />
         <Route path="/lab" element={
@@ -23848,7 +23910,10 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               <PageFade />
             </Suspense>
           ) : (
-            <Navigate to="/" replace />
+            <>
+              <GuestLoginNotice fullPage title="실험실" description="실험실 기능은 로그인 후 사용할 수 있어요." onLogin={handleLogin} />
+              <PageFade />
+            </>
           )
         } />
         
@@ -27078,14 +27143,32 @@ function SongStructureIntegratedControlComponent({
   }, [stopManualReorderDrag]);
 
 
+  // #1603: 비로그인은 별도 키를 쓴다. 비로그인 때 만든 항목은 로그인 시 한 번만 계정 캐시 뒤에 옮긴다(로컬만, 서버 R/W 0).
   useEffect(() => {
-    const localSections = normalizeUserCustomSections(safeReadJsonArray<UserCustomSectionDefinition>(USER_CUSTOM_SECTIONS_STORAGE_KEY));
-    const localTags = normalizeUserCustomSectionTags(safeReadJsonArray<UserCustomSectionTagDefinition>(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY));
+    const uid = user?.uid || null;
+    let localSections = normalizeUserCustomSections(safeReadJsonArray<UserCustomSectionDefinition>(getIdentityScopedDeviceKey(USER_CUSTOM_SECTIONS_STORAGE_KEY, uid)));
+    let localTags = normalizeUserCustomSectionTags(safeReadJsonArray<UserCustomSectionTagDefinition>(getIdentityScopedDeviceKey(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, uid)));
+    if (uid) {
+      const guestSectionsKey = getIdentityScopedDeviceKey(USER_CUSTOM_SECTIONS_STORAGE_KEY, null);
+      const guestTagsKey = getIdentityScopedDeviceKey(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, null);
+      const guestSections = normalizeUserCustomSections(safeReadJsonArray<UserCustomSectionDefinition>(guestSectionsKey));
+      const guestTags = normalizeUserCustomSectionTags(safeReadJsonArray<UserCustomSectionTagDefinition>(guestTagsKey));
+      if (guestSections.length > 0) {
+        localSections = appendGuestItemsById(localSections, guestSections);
+        writeJsonArray(USER_CUSTOM_SECTIONS_STORAGE_KEY, localSections);
+        writeJsonArray(guestSectionsKey, []);
+      }
+      if (guestTags.length > 0) {
+        localTags = appendGuestItemsById(localTags, guestTags);
+        writeJsonArray(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, localTags);
+        writeJsonArray(guestTagsKey, []);
+      }
+    }
     setUserCustomSections(localSections);
     setUserCustomSectionTags(localTags);
     userCustomSectionsRef.current = localSections;
     userCustomSectionTagsRef.current = localTags;
-  }, []);
+  }, [user?.uid]);
 
   useEffect(() => {
     savedStructuresRef.current = savedStructures;
@@ -27107,7 +27190,7 @@ function SongStructureIntegratedControlComponent({
     const normalized = normalizeUserCustomSections(next).slice(0, 40);
     setUserCustomSections(normalized);
     userCustomSectionsRef.current = normalized;
-    writeJsonArray(USER_CUSTOM_SECTIONS_STORAGE_KEY, normalized);
+    writeJsonArray(getIdentityScopedDeviceKey(USER_CUSTOM_SECTIONS_STORAGE_KEY, auth.currentUser?.uid), normalized);
     markCustomBackupDirty();
   }, [markCustomBackupDirty]);
 
@@ -27115,7 +27198,7 @@ function SongStructureIntegratedControlComponent({
     const normalized = normalizeUserCustomSectionTags(next).slice(0, 120);
     setUserCustomSectionTags(normalized);
     userCustomSectionTagsRef.current = normalized;
-    writeJsonArray(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, normalized);
+    writeJsonArray(getIdentityScopedDeviceKey(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, auth.currentUser?.uid), normalized);
     markCustomBackupDirty();
   }, [markCustomBackupDirty]);
 

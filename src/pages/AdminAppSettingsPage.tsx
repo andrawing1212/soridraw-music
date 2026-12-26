@@ -6,6 +6,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
 import { Compass, FlaskConical, Heart, Home, Library, Loader2, ShieldAlert, SlidersHorizontal, User as UserIcon, Zap } from 'lucide-react';
 import AdminPageLayout from '../components/AdminPageLayout';
 import NotificationAdminSchedule from '../components/NotificationAdminSchedule';
+import FeatureFlagPanel from '../components/admin/FeatureFlagPanel';
 import { auth, db, functions, httpsCallable } from '../firebase';
 import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
 import { FIRESTORE_READ_CACHE_KEYS, FIRESTORE_READ_CACHE_TTL_MS, readFirestoreReadCache, writeFirestoreReadCache } from '../lib/firestoreReadCache';
@@ -407,6 +408,8 @@ export default function AdminAppSettingsPage() {
             </div>
           </div>
         </div>
+
+        <FeatureFlagPanel />
 
         <NotificationAdminSchedule />
 

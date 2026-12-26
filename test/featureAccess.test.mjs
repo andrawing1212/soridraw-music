@@ -37,7 +37,7 @@ const evaluate = (key, flags, user, extra = {}) => evaluateFeatureAccess({
 test('등록부: 페이지 키·종류별 기본값·부모 구조', () => {
   assert.deepEqual(FEATURE_DEFINITIONS.map((d) => d.key), [
     'page.home', 'page.studio', 'page.musicNote', 'page.library',
-    'page.explore', 'page.support', 'page.myPage', 'page.lab',
+    'page.explore', 'explore.sunoEmbedPlayback', 'page.support', 'page.myPage', 'page.lab',
   ]);
   const keys = new Set(FEATURE_DEFINITIONS.map((d) => d.key));
   assert.equal(keys.size, FEATURE_DEFINITIONS.length);
@@ -54,7 +54,7 @@ test('원격 값이 없으면 기존 페이지는 기존 판정 그대로', () =
       for (const parentAllowed of bools) {
         for (const snapshot of [null, snap({})]) {
           const result = evaluateFeatureAccess({ key: d.key, snapshot, user, parentAllowed });
-          assert.equal(result.allowed, parentAllowed, d.key);
+          assert.equal(result.allowed, parentAllowed && d.kind === 'page', d.key);
           assert.equal(result.loading, false);
           assert.equal(result.usesNewVersion, false);
         }

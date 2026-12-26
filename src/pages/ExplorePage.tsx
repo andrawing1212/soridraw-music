@@ -1,3 +1,5 @@
+import { useFeatureAccess } from '../hooks/useFeatureAccess';
+import { ExploreSunoPlayer, type SunoRequest } from '../components/explore/ExploreSunoPlayer';
 import NotificationCacheableImage from '../components/studio/NotificationCacheableImage';
 import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { EXPLORE_VIEWER_GENRES_EVENT, readExploreViewerGenres } from '../services/exploreCreatorProfileCache';
@@ -1735,6 +1737,7 @@ function ExploreTrackCard({
   track,
   liked,
   likeBusy,
+  onEmbed,
   isPreviewing,
   onTogglePreview,
   onToggleLike,
@@ -1748,6 +1751,7 @@ function ExploreTrackCard({
   track: ExploreTrack;
   liked: boolean;
   likeBusy: boolean;
+  onEmbed?: (request: SunoRequest) => void;
   isPreviewing: boolean;
   onTogglePreview: (track: ExploreTrack) => void;
   onToggleLike: (track: ExploreTrack) => void;
@@ -1765,6 +1769,7 @@ function ExploreTrackCard({
       ? track.sunoUrlPrimary
       : null;
 
+  const playLabel = !openUrl ? 'Suno 링크 없음' : onEmbed ? 'Suno 플레이어 열기' : 'Suno에서 열기';
   const openSuno = () => {
     if (!openUrl) return;
     window.open(openUrl, '_blank', 'noopener,noreferrer');
@@ -1841,12 +1846,19 @@ function ExploreTrackCard({
             // app225 — only the enlarged center control opens the Suno link.
             // The cover itself is visual-only, and active feedback stays inside
             // this control so it never looks like an in-app pause/play toggle.
+            if (onEmbed && openUrl) {
+              onEmbed({ trigger: event.currentTarget, id: track.id, title: cardDisplayTitle.title,
+                selected: openUrl, primary: track.sunoUrlPrimary });
+              return;
+            }
             openSuno();
             onTogglePreview(track);
           }}
           disabled={!openUrl}
-          aria-label={openUrl ? `${cardDisplayTitle.title} Suno에서 열기` : `${cardDisplayTitle.title} Suno 링크 없음`}
-          title={openUrl ? 'Suno에서 열기' : 'Suno 링크 없음'}
+          data-suno-track={onEmbed ? track.id : undefined}
+          data-suno-source={onEmbed ? JSON.stringify([openUrl, track.sunoUrlPrimary]) : undefined}
+          aria-label={`${cardDisplayTitle.title} ${playLabel}`}
+          title={playLabel}
         >
           {isPreviewing ? (
             <span className="soridraw-explore-preview-button-eq" aria-hidden="true">
@@ -2000,6 +2012,22 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
   // #1603: 보호키 없는 기존 브라우저는 본인 first-view 캐시의 확정 닉네임으로 1회 시드(렌더 중 동기 실행: 아래 목록 정규화보다 먼저).
   useMemo(() => { if (user?.uid) seedOwnOwnerNicknameFloorFromFirstView(user.uid); }, [user?.uid]);
+  // ExploreShell is mounted only after the existing page/menu gate.
+  const embed = useFeatureAccess('explore.sunoEmbedPlayback', { parentAllowed: true }).allowed;
+  const [player, setPlayer] = useState<SunoRequest | null>(null);
+  const revoked = useRef(new Set<string>());
+  const stopTrack = (id: string) => setPlayer(current => current?.id === id ? null : current);
+  useLayoutEffect(() => { setPlayer(null); }, [user?.uid, profileUid, curationManageRequested307]);
+  useLayoutEffect(() => {
+    if (!player) return;
+    const { trigger, id, selected, primary } = player;
+    if (!embed || !trigger.isConnected || trigger.dataset.sunoTrack !== id ||
+        trigger.dataset.sunoSource !== JSON.stringify([selected, primary])) setPlayer(null);
+  });
+  const playerPanel = embed && player && (
+    <ExploreSunoPlayer key={JSON.stringify([player.id, player.selected, player.primary])}
+      request={player} close={() => { setPlayer(null); player.trigger.focus({ preventScroll: true }); }} />
+  );
   const [sort] = useState<ExploreSort>('recommended');
   const [recommendationGenreId221, setRecommendationGenreId221] = useState('');
   // SORIDRAW_EXPLORE_LATEST_FOLLOWING_FILTER_312_20261003
@@ -2871,6 +2899,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       }
 
       if (signal.status === 'private') {
+        revoked.current.add(trackId);
+        stopTrack(trackId);
         removeExploreFeedSessionCacheRow(trackId);
         removeExplorePublicProfileFirstViewTrack(uid, trackId);
         setTracks((previous) => previous.filter((track) => track.id !== trackId));
@@ -2884,6 +2914,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
       if (!snapshotRow) return;
       const normalized = normalizeTrack(snapshotRow);
       if (normalized.id !== trackId || normalized.ownerUid !== uid) return;
+      if (signal.status === 'public') revoked.current.delete(trackId);
       const confirmedCount = readSoridrawCuratedPublishedLikeCount524(trackId);
       if (confirmedCount !== null) {
         normalized.likeCount = confirmedCount;
@@ -5749,6 +5780,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     };
 
     setPublicationSettingsBusy(true);
+    if (selectionChanged) stopTrack(pendingSettings.track.id);
     if (selectionChanged && activeExplorePreviewTrackId224 === pendingSettings.track.id) {
       // app374 — the yellow title / center equalizer are local feedback for the
       // exact Suno link the user opened. Switching the published song changes
@@ -5832,6 +5864,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     };
 
     setPublicationSettingsBusy(true);
+    stopTrack(track.id);
     setTracks((previous) => previous.filter((item) => item.id !== track.id));
     setPopularTracks((previous) => previous.filter((item) => item.id !== track.id));
     setCuratedTracks307((previous) => previous.filter((item) => item.id !== track.id));
@@ -5843,6 +5876,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
     try {
       await setExploreTrackVisibility(user, track.id, false, pendingSettings.options);
+      revoked.current.add(track.id);
       setSocialNotice('비공개로 전환했어요.');
     } catch (reason) {
       setTracks(previousCollections.tracks);
@@ -6306,7 +6340,14 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         track={displayTrack129}
         liked={pair129.liked}
         likeBusy={likeBusyTrackId === track.id || (Boolean(user) && likedTrackIds[track.id] === undefined)}
-        isPreviewing={activeExplorePreviewTrackId224 === track.id}
+        onEmbed={embed ? request => {
+          if (!request.id || revoked.current.has(request.id)) {
+            setSocialNotice('현재 공개 상태를 확인할 수 없는 곡입니다.');
+            return;
+          }
+          setPlayer(request);
+        } : undefined}
+        isPreviewing={!embed && activeExplorePreviewTrackId224 === track.id}
         onTogglePreview={showExploreLinkVisual224}
         onToggleLike={toggleLike}
         onOpenProfile={openProfile}
@@ -6382,6 +6423,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   if (curationManageRequested307 && curationAccess307.canCurate) {
     return (
       <main className="soridraw-explore-page soridraw-explore-page--curation-manage-307">
+        {playerPanel}
         {renderMoreSheet()}
         {socialNotice && <div className="soridraw-explore-social-notice" role="status">{socialNotice}</div>}
         <section className="soridraw-explore-profile-toolbar soridraw-explore-curation-toolbar-307">
@@ -6552,6 +6594,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   if (profileUid) {
     return (
       <main className="soridraw-explore-page soridraw-explore-page--profile">
+        {playerPanel}
         {renderMoreSheet()}
         {renderPublicationSettingsModal()}
         {renderProfileConnectionsModal376()}
@@ -6820,6 +6863,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
   return (
     <main className="soridraw-explore-page">
+      {playerPanel}
       {renderMoreSheet()}
       {renderPublicationSettingsModal()}
       {socialNotice && <div className="soridraw-explore-social-notice" role="status">{socialNotice}</div>}

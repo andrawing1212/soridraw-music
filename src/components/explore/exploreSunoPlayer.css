@@ -1,0 +1,36 @@
+.explore-suno {
+  position: fixed;
+  z-index: 65;
+  top: 88px;
+  right: 16px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 104px);
+  overflow: auto;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--bg-secondary, #242426);
+  color: var(--text-primary, #fafafa);
+  border: 1px solid #8884;
+  box-shadow: 0 12px 44px #0004;
+}
+.explore-suno-heading { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.explore-suno-heading strong { flex: 1; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+.explore-suno-heading :is(a,button) { font-size: 13px; padding: 10px 4px; color: inherit; }
+.explore-suno-heading a { padding-inline: 9px; border-radius: 10px; background: #fb2; color: #161617; }
+.explore-suno iframe { display: block; width: 100%; height: 240px; border: 0; margin-top: 8px; border-radius: 12px; }
+.explore-suno p { font-size: 13px; margin: 10px 0 0; line-height: 1.5; }
+@media (min-width: 1200px) {
+  .soridraw-explore-page:has(> .explore-suno) { padding-right: 396px; }
+}
+@media (min-width: 701px) and (max-width: 1199px) {
+  /* Keep the Explore search row accessible even in landscape. */
+  .explore-suno {
+    top: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 180px - env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 700px) {
+  .explore-suno { top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); right: 10px; width: calc(100vw - 20px); max-height: 65dvh; }
+  .explore-suno-heading { gap: 4px; }
+}

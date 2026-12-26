@@ -156,6 +156,7 @@ export const FEATURE_DISPLAY: FeatureDisplayMap = {
   'page.musicNote': { name: '뮤직노트' },
   'page.library': { name: '라이브러리' },
   'page.explore': { name: '익스플로어' },
+  'explore.sunoEmbedPlayback': { name: 'Suno 앱 내 재생' },
   'page.support': { name: '고객지원' },
   'page.myPage': { name: '마이페이지' },
   'page.lab': { name: '실험실' },

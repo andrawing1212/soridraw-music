@@ -210,11 +210,12 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] .my-page-a
 .my-page-api .sd-api-cta.sd-api-create:hover,
 .my-page-api .sd-api-cta.sd-api-create svg { color: #211b0f !important; }
 
-/* 설정 > 애니메이션 배율: 행을 누르면 바로 아래에 선택 메뉴가 펼쳐진다. */
+/* 설정 > 애니메이션 배율: 오른쪽 현재 배율·화살표를 누르면 바로 아래에 선택 메뉴가 펼쳐진다. */
 .my-page-anim-list { margin: 16px 0 0; padding: 0; list-style: none; border-radius: 18px; background: #1a1a1c; overflow: hidden; }
 .my-page-anim-list > li + li { border-top: 1px solid rgba(255, 255, 255, 0.07); }
-.my-page-anim-row { display: flex; width: 100%; min-height: 60px; align-items: center; gap: 12px; padding: 12px 16px; border: 0; background: transparent; text-align: left; cursor: pointer; }
-.my-page-anim-row:hover, .my-page-anim-option:hover { background: rgba(255, 255, 255, 0.05); }
+.my-page-anim-row { display: flex; min-height: 60px; align-items: center; gap: 8px; padding: 8px 4px 8px 16px; }
+.my-page-anim-trigger { display: inline-flex; flex: none; min-width: 72px; min-height: 44px; align-items: center; justify-content: flex-end; gap: 12px; padding: 8px 12px; border: 0; border-radius: 12px; background: transparent; white-space: nowrap; cursor: pointer; }
+.my-page-anim-trigger:hover, .my-page-anim-option:hover { background: rgba(255, 255, 255, 0.05); }
 .my-page-anim-value { flex: none; font-size: 14px; font-weight: 800; color: rgba(255, 255, 255, 0.72); }
 .my-page-anim-value[data-changed] { color: #ffbb22; }
 .my-page-anim-menu { padding: 0 8px 8px; }
@@ -224,5 +225,16 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] .my-page-a
 .my-page-anim-action { min-width: 72px; padding: 12px 20px; border: 0; border-radius: 12px; font-size: 14px; font-weight: 900; cursor: pointer; }
 .my-page-anim-action:hover { filter: brightness(1.1); }
 .my-page-anim-reset:disabled, .my-page-anim-action:disabled { opacity: 0.45; cursor: not-allowed; }
-.my-page-anim-row:focus-visible, .my-page-anim-option:focus-visible { outline: 2px solid #ffbb22; outline-offset: -2px; }
+.my-page-anim-trigger:focus-visible, .my-page-anim-option:focus-visible { outline: 2px solid #ffbb22; outline-offset: -2px; }
 .my-page-anim-reset:focus-visible, .my-page-anim-action:focus-visible { outline: 2px solid #ffbb22; outline-offset: 2px; }
+
+/* 설정 화면 눌림: App.tsx 전역 규칙(scale .965)은 비율이라 넓은 버튼일수록 좌우가 크게 드러난다.
+   설정 화면의 버튼만 얕게 줄이고, 폭이 넓은 배율 옵션 행은 크기를 고정한 채 배경색만 바꾼다. */
+.my-page-settings > :not(nav) button:not(:disabled):active { scale: 0.985 !important; }
+.my-page-settings .my-page-anim-list button.my-page-anim-option:not(:disabled):active { scale: 1 !important; filter: none; background: rgba(255, 255, 255, 0.1); }
+.my-page-settings .my-page-anim-list button.my-page-anim-option[aria-pressed="true"]:not(:disabled):active { background: rgba(255, 187, 34, 0.2); }
+.my-page-anim-list .my-page-anim-trigger:active { background: rgba(255, 255, 255, 0.1); }
+
+/* 토글은 스위치만 조작된다. 보이는 크기(32px)는 그대로 두고 세로 터치 영역만 44px로 넓힌다. */
+.my-page-switch::before { content: ""; position: absolute; inset: -6px 0; }
+.my-page-switch:focus-visible { outline: 2px solid #ffbb22; outline-offset: 2px; }

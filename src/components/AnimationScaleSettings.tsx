@@ -83,23 +83,28 @@ export default function AnimationScaleSettings() {
               onKeyDown={(event) => {
                 if (event.key === 'Escape' && open) { event.stopPropagation(); closeMenu(category); }
               }}>
-              <button
-                ref={(node) => { rowButtons.current[category] = node; }}
-                type="button"
-                className="my-page-anim-row"
-                aria-expanded={open}
-                aria-controls={open ? menuId : undefined}
-                onClick={() => setOpenRow(open ? null : category)}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-black text-zinc-100">{label}</span>
-                  <span className="mt-1 block text-xs leading-relaxed text-white/56">{description}</span>
-                </span>
-                <span className="my-page-anim-value" data-changed={draft[category] !== saved[category] || undefined}>
-                  {formatScale(draft[category])}
-                </span>
-                <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-white/56 ${open ? 'rotate-180' : ''}`} />
-              </button>
+              <div className="my-page-anim-row">
+                <div className="min-w-0 flex-1">
+                  <p id={`${menuId}-label`} className="text-sm font-black text-zinc-100">{label}</p>
+                  <p id={`${menuId}-desc`} className="mt-1 text-xs leading-relaxed text-white/56">{description}</p>
+                </div>
+                {/* 설명·빈 공간은 반응하지 않는다. 현재 배율과 화살표만 메뉴를 펼치고 접는다. */}
+                <button
+                  ref={(node) => { rowButtons.current[category] = node; }}
+                  type="button"
+                  className="my-page-anim-trigger"
+                  aria-labelledby={`${menuId}-label ${menuId}-value`}
+                  aria-describedby={`${menuId}-desc`}
+                  aria-expanded={open}
+                  aria-controls={open ? menuId : undefined}
+                  onClick={() => setOpenRow(open ? null : category)}
+                >
+                  <span id={`${menuId}-value`} className="my-page-anim-value" data-changed={draft[category] !== saved[category] || undefined}>
+                    {formatScale(draft[category])}
+                  </span>
+                  <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-white/56 ${open ? 'rotate-180' : ''}`} />
+                </button>
+              </div>
               {open && (
                 <div id={menuId} role="group" aria-label={`${label} 선택`} className="my-page-anim-menu">
                   {ANIMATION_SCALE_VALUES.map((value) => {

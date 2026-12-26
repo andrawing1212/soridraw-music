@@ -4,6 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { useNavigate } from '../../lib/musicNoteLeaveGuard1603';
 import { Bell, Check, ChevronRight, Heart, Mail, Megaphone, Music2, Settings2, UserRoundPlus, X } from 'lucide-react';
 import { auth } from '../../firebase';
+import { AnimatePresence, motion } from '../../lib/scaledMotion';
 import { useGlobalPlayerControls } from '../../contexts/GlobalPlayerContext';
 import {
   readExploreFollowMembership379, readExploreFollowingExactCount379,
@@ -669,10 +670,11 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
     if(onOpenRecentSong?.(row.id))onClose();
   };
 
-  if (!open || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
   return createPortal(
-    <>
-    <div ref={panelRef} className="soridraw-notification-panel" style={position}
+    <AnimatePresence>
+    {open && (
+    <motion.div key="panel" popup="menu" ref={panelRef} className="soridraw-notification-panel" style={position}
       role="dialog" aria-modal="false" aria-label={settingsOpen ? '알림 설정' : '알림'}
       data-inbox-auth={remoteAuthProof027.uid === uid ? remoteAuthProof027.state : 'idle'}
       data-inbox-count={remoteAuthProof027.uid === uid ? remoteAuthProof027.count : 0}
@@ -834,15 +836,16 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
         </>
       )}
       {notice && <div role="status" className="soridraw-notification-error">{notice}</div>}
-    </div>
-    {selectedMessage && (selectedMessage.category === 'announcement' || selectedMessage.category === 'message') && (
-      <div className="soridraw-notification-detail-backdrop"
+    </motion.div>
+    )}
+    {open && selectedMessage && (selectedMessage.category === 'announcement' || selectedMessage.category === 'message') && (
+      <motion.div key="detail" popup="backdropFast" className="soridraw-notification-detail-backdrop"
         onMouseDown={(event) => {
           // Do not let the panel's outside-click listener close the inbox too.
           event.stopPropagation();
           if (event.target === event.currentTarget) setSelectedMessage(null);
         }}>
-        <div className="soridraw-notification-detail-modal" role="dialog" aria-modal="true"
+        <motion.div popup="noteDialog" className="soridraw-notification-detail-modal" role="dialog" aria-modal="true"
           aria-label={selectedMessage.category === 'announcement' ? '공지사항 내용' : '개인 메시지 내용'}>
           <div className="soridraw-notification-detail-header">
             <span className="soridraw-notification-detail-type" data-type={selectedMessage.category}>
@@ -865,10 +868,10 @@ export default function NotificationPanel({ open, anchorRef, onClose, recentHist
             <button type="button" className="soridraw-notification-detail-confirm"
               onClick={() => setSelectedMessage(null)}>확인</button>
           </div>
-        </div>
-      </div>
+        </motion.div>
+      </motion.div>
     )}
-    </>,
+    </AnimatePresence>,
     document.body,
   );
 }

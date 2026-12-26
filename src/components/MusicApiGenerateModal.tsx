@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from '../lib/scaledMotion';
+import { AnimatePresence, motion, useIsPresent } from '../lib/scaledMotion';
 import { Check, ChevronDown, ChevronLeft, Key, Languages, Music, X, ListMusic } from 'lucide-react';
 import { getLanguageMixRatioBand, LANGUAGE_MIX_RATIO_OPTIONS, normalizeLanguageMixRatioOption } from '../constants/languageMixRatios';
 import { readStoredV1LyricWritingStyle } from './musicApiLyricWritingPreference';
@@ -352,6 +352,7 @@ export default function MusicApiGenerateModal({
   const [localRapMode, setLocalRapMode] = useState<RapMode>(() => rapMode || (rapEnabled ? 'on' : 'off'));
   const [showMoreLanguages, setShowMoreLanguages] = useState(false);
   const [sunoModelVersion, setSunoModelVersion] = useState<SunoModelVersion>(() => (isMain ? 'V5_5' : readStoredSunoModelVersion()));
+  const isPresent = useIsPresent();
   const [isSunoModelOpen, setIsSunoModelOpen] = useState(false);
   const [generationEngineVersion, setGenerationEngineVersion] = useState<GenerationEngineVersion>(() => (isMain ? readStoredGenerationEngineVersion() : 'classic'));
   const [lyricWritingStyle, setLyricWritingStyle] = useState<V1LyricWritingStyle>(() => requestedLyricWritingStyle || (isMain ? readStoredV1LyricWritingStyle() : 'default'));
@@ -410,16 +411,18 @@ export default function MusicApiGenerateModal({
     onCloseRef.current();
   };
 
+  // 닫힘 효과가 재생되는 동안에는 ESC·뒤로가기·스크롤 잠금을 바로 돌려준다.
   useEffect(() => {
+    if (!isPresent) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isPresent]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !isPresent) return;
 
     window.history.pushState(makeModalHistoryState(1), '', window.location.href);
 
@@ -485,9 +488,10 @@ export default function MusicApiGenerateModal({
       window.removeEventListener('mouseup', onMouseBackButton, true);
       window.removeEventListener('auxclick', onMouseBackButton, true);
     };
-  }, []);
+  }, [isPresent]);
 
   useEffect(() => {
+    if (!isPresent) return;
     const originalBodyOverflow = document.body.style.overflow;
     const originalHtmlOverflow = document.documentElement.style.overflow;
     const originalBodyOverscroll = document.body.style.overscrollBehavior;
@@ -504,7 +508,7 @@ export default function MusicApiGenerateModal({
       document.body.style.overscrollBehavior = originalBodyOverscroll;
       document.documentElement.style.overscrollBehavior = originalHtmlOverscroll;
     };
-  }, []);
+  }, [isPresent]);
 
   useEffect(() => {
     if (!isMain) return;
@@ -660,17 +664,15 @@ export default function MusicApiGenerateModal({
   const mixRatioOptions = LANGUAGE_MIX_RATIO_OPTIONS;
 
   return (
-    <div
+    <motion.div
+      popup="backdropFast"
       className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden bg-black/25 backdrop-blur-sm px-3 sm:px-4 py-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <motion.div
-        initial={{ opacity: 1, scale: 1, y: 0 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0 }}
+        popup="generateSettings"
         className={`music-api-generate-modal ${isMain ? 'music-api-generate-modal--main' : ''} w-full max-w-[520px] max-h-[calc(100dvh-32px)] rounded-[28px] overflow-hidden flex flex-col ${modalSurface}`}
         onMouseDown={(event) => {
           event.stopPropagation();
@@ -1254,6 +1256,6 @@ export default function MusicApiGenerateModal({
           </AnimatePresence>
         </div>
       </motion.div>
-    </div>
+    </motion.div>
   );
 }

@@ -182,6 +182,7 @@ import {inspectMusicNoteDetailDraft} from '../lib/musicNoteGuardedDraft';
 import {readServerMusicNoteTitleRevision} from '../lib/musicNoteTitleRevision';
 import {patchMusicNoteDetailCache} from '../lib/musicNoteDetailCache';
 import {publishExploreMusicNoteTitleAndOptions428} from '../services/explorePublicationService';
+import { AnimatePresence } from '../lib/scaledMotion';
 import '../components/explore/explore.css';
 import { largeCacheGetItem, largeCacheSetItem } from '../lib/largeCacheStore';
 
@@ -6244,7 +6245,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     );
   };
 
-  const renderPublicationSettingsModal = () => publicationSettings ? (
+  const renderPublicationSettingsModal = () => <AnimatePresence>{publicationSettings ? (
     <ExplorePublicationSettingsModal
       title={publicationSettings.track.title}
       titleSource={updateFavorite && isPublicationTitleSource(publicationSettings.sourceSong,user?.uid||'',publicationSettings.sourceId)?publicationSettings.sourceSong:null}
@@ -6275,7 +6276,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         setPublicationPrivateConfirm(false);
       }}
     />
-  ) : null;
+  ) : null}</AnimatePresence>;
 
   const renderTrackCard = (
     track: ExploreTrack,

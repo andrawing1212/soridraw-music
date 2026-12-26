@@ -185,3 +185,46 @@ test('앱 코드는 배율 래퍼를 거치지 않고 motion/react를 직접 쓰
     .map((file) => file.replaceAll('\\', '/')).sort();
   assert.deepEqual(direct, ['lib/scaledMotion.tsx', 'lib/scaledMotionTransition.ts']);
 });
+
+const { POPUP_MOTION_PROPS } = await import(compile('src/lib/popupEffects.ts'));
+
+test('팝업 효과: opacity·y·scale만 쓰고, 배율 0은 즉시 끝나며 1배 값은 원래 타이밍이다', () => {
+  for (const [name, props] of Object.entries(POPUP_MOTION_PROPS)) {
+    for (const pose of [props.initial, props.animate, props.exit]) {
+      for (const key of Object.keys(pose || {})) assert.ok(['opacity', 'y', 'scale'].includes(key), `${name}.${key}`);
+    }
+    for (const key of Object.keys(props.initial || {})) assert.equal(props.animate[key], key === 'y' ? 0 : 1, `${name}.${key}`);
+    const off = scaleMotionProps(props, 0);
+    for (const target of [off.animate, off.exit]) {
+      const perValue = Object.values(target.transition).filter((value) => typeof value === 'object');
+      for (const transition of perValue.length ? perValue : [target.transition]) {
+        if (Object.keys(target).length > 1) assert.equal(transition.duration, 0, name);
+      }
+    }
+  }
+  // 2664ffa58 직전 값
+  assert.deepEqual(POPUP_MOTION_PROPS.studioModal.initial, { opacity: 0, scale: 0.95, y: 20 });
+  assert.deepEqual(POPUP_MOTION_PROPS.studioModal.transition, { type: 'spring', duration: 0.4, bounce: 0.3 });
+  assert.deepEqual(POPUP_MOTION_PROPS.noteDetail.transition, { duration: 0.18, ease: 'easeOut' });
+  assert.equal(scaleMotionProps(POPUP_MOTION_PROPS.noteDetail, 2).exit.transition.duration, 0.36);
+});
+
+test('popup 속성을 쓰는 요소에 initial/animate/exit/transition을 함께 주지 않는다(중복 적용 금지)', () => {
+  const files = readdirSync(path.join(root, 'src'), { recursive: true }).map(String).filter((file) => file.endsWith('.tsx'));
+  let count = 0;
+  for (const file of files) {
+    const source = ts.createSourceFile(file, readFileSync(path.join(root, 'src', file), 'utf8'), ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+    const visit = (node) => {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const names = node.attributes.properties.filter(ts.isJsxAttribute).map((attribute) => attribute.name.getText());
+        if (names.includes('popup')) {
+          count += 1;
+          assert.deepEqual(names.filter((name) => ['initial', 'animate', 'exit', 'transition', 'motionScale'].includes(name)), [], file);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  assert.ok(count > 40, String(count));
+});

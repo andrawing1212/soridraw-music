@@ -7807,8 +7807,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         }
       }}
     >
-      {colorPortalMenu && createPortal(
-        <div
+      {createPortal(<AnimatePresence>
+        {colorPortalMenu && (
+        <motion.div
+          popup="menu"
           data-floating-menu="true"
           data-selection-keep="true"
           data-library-color-portal="true"
@@ -7841,9 +7843,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               <span className="block h-4 w-4 rounded-full" style={{ backgroundColor: color }} />
             </button>
           ))}
-        </div>,
-        document.body
-      )}
+        </motion.div>
+        )}
+      </AnimatePresence>, document.body)}
       <style>{`
         .suno-playing-ring {
           background: conic-gradient(
@@ -9140,8 +9142,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
         )}
       </AnimatePresence>
 
-      {(sharePopupInfo || (bulkShareModalOpen && multiSelectMode)) && createPortal(
-        <div data-selection-keep="true" data-floating-menu="true"
+      {createPortal(<AnimatePresence>
+        {(sharePopupInfo || (bulkShareModalOpen && multiSelectMode)) && (
+        <motion.div popup="backdrop" data-selection-keep="true" data-floating-menu="true"
           className="fixed inset-0 z-[240] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
@@ -9149,7 +9152,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
             if (event.target === event.currentTarget) closeModal();
           }}
         >
-          <div role="dialog" aria-modal="true" aria-labelledby="library-share-title" aria-busy={libraryShareBusy}
+          <motion.div popup="scaleDialog" role="dialog" aria-modal="true" aria-labelledby="library-share-title" aria-busy={libraryShareBusy}
             className="relative w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
           >
             <button type="button" aria-label="공유창 닫기" onClick={closeModal} disabled={libraryShareBusy}
@@ -9202,10 +9205,10 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 닫기
               </button>
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
+          </motion.div>
+        </motion.div>
+        )}
+      </AnimatePresence>, document.body)}
 
       {createPortal(
         <AnimatePresence>
@@ -9445,6 +9448,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
       {createPortal(<AnimatePresence>
         {playlistSavePicker && (
           <motion.div
+            popup="backdropFast"
             data-selection-keep="true"
             data-floating-menu="true"
             className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
@@ -9454,13 +9458,9 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               if (event.target === event.currentTarget && !playlistSaveBusyRef.current) closeModal();
             }}
           >
-            <motion.div motionScale="popup"
+            <motion.div popup="folderPicker"
               data-selection-keep="true"
               data-floating-menu="true"
-              initial={false}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 0, scale: 1 }}
-              transition={{ duration: 0.08, ease: [0.22, 1, 0.36, 1] }}
               className="max-h-[calc(100dvh-24px)] w-full max-w-[420px] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
               role="dialog"
               aria-modal="true"

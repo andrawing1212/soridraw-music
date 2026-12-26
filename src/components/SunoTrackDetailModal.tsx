@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { motion, AnimatePresence } from '../lib/scaledMotion';
+import { motion, AnimatePresence, PopupFrame } from '../lib/scaledMotion';
 import { X, Copy, Check, RefreshCw } from 'lucide-react';
 import { auth } from '../firebase';
 import StudioCenterModalPortal from './studio/StudioCenterModalPortal';
@@ -213,19 +213,13 @@ export default function SunoTrackDetailModal({ open, track, onClose, onEdit }: S
     <StudioCenterModalPortal themeClassName="soridraw-library-theme">
     <AnimatePresence>
       {open && track && (
-        <div className="soridraw-detail-modal-frame fixed inset-0 z-[300] flex items-center justify-center px-4 py-6" onClick={onClose}>
+        <PopupFrame className="soridraw-detail-modal-frame fixed inset-0 z-[300] flex items-center justify-center px-4 py-6" onClick={onClose}>
           <motion.div
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={{ duration: 0 }}
+            popup="backdrop"
             className="soridraw-detail-modal-backdrop absolute inset-0 bg-black/28 backdrop-blur-[2px]"
           />
           <motion.div
-            initial={{ opacity: 1, scale: 1, y: 0 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0 }}
+            popup="trackDetail"
             className="soridraw-library-detail-panel relative flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-[34px] border border-[#877198]/28 bg-[#171719]/96 shadow-[0_30px_90px_rgba(0,0,0,0.52)]"
             onClick={(e) => e.stopPropagation()}
           >
@@ -305,7 +299,7 @@ export default function SunoTrackDetailModal({ open, track, onClose, onEdit }: S
               </button>
             </div>
           </motion.div>
-        </div>
+        </PopupFrame>
       )}
     </AnimatePresence>
     </StudioCenterModalPortal>

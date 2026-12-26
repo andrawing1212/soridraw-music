@@ -796,7 +796,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
    />
  }>
  <div className="min-h-screen bg-[var(--sb-page,#0f0f10)] px-3 pt-20 pb-16 text-white sm:px-6">
- <div className="@container mx-auto max-w-6xl space-y-5">
+ <div className={`@container mx-auto max-w-6xl space-y-5 ${settings ? 'my-page-settings' : ''}`}>
  <nav aria-label="내 계정" className="flex items-center justify-between gap-2">
  <div className="flex rounded-2xl bg-[#1a1a1c] p-1">
  {[{ label: '마이페이지', value: false }, { label: '설정', value: true }].map(({ label, value }) => (
@@ -939,7 +939,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  aria-checked={menuHelpTipsEnabled}
  aria-label="메뉴 설명 팁"
  onClick={handleToggleMenuHelpTips}
- className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${menuHelpTipsEnabled ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}
+ className={`my-page-switch relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${menuHelpTipsEnabled ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}
  >
  <span
  className={`h-6 w-6 rounded-full shadow-sm transition-transform ${menuHelpTipsEnabled ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
@@ -984,7 +984,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  aria-checked={autoModelFallback}
  aria-label="생성 모델 자동 전환"
  onClick={handleToggleAutoModelFallback}
- className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${autoModelFallback ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}
+ className={`my-page-switch relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${autoModelFallback ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}
  >
  <span
  className={`h-6 w-6 rounded-full shadow-sm transition-transform ${autoModelFallback ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`}
@@ -1013,6 +1013,9 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  className={`select-none rounded-xl border bg-[#1a1a1c] ${isDragging ? 'border-white/40 opacity-80 shadow-lg' : 'border-white/10'}`}
  style={isDragging ? { touchAction: 'none' } : undefined}
  >
+ <div className={`flex items-center justify-between gap-3 px-3 py-3 text-left text-sm font-bold text-zinc-300 ${selectionBlocked && !selected ? 'opacity-40' : ''}`}>
+ <span className="min-w-0 flex-1">{position + 1}. {option.name}</span>
+ {unavailable && <span className="shrink-0 text-xs font-bold text-white/60">적용 불가</span>}
  <button type="button" role="switch"
  aria-checked={selected} aria-label={unavailable ? `${option.name} 적용 불가` : option.name}
  aria-disabled={selectionBlocked}
@@ -1023,14 +1026,11 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  if (event.key === 'ArrowUp') { event.preventDefault(); moveGeminiModelByKey(option.id, -1); }
  if (event.key === 'ArrowDown') { event.preventDefault(); moveGeminiModelByKey(option.id, 1); }
  }}
- className={`flex w-full items-center justify-between gap-3 px-3 py-3 text-left text-sm font-bold text-zinc-300 disabled:cursor-not-allowed ${selectionBlocked && !selected ? 'opacity-40' : ''}`}
+ className={`my-page-switch relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors disabled:cursor-not-allowed ${selected ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}
  >
- <span className="min-w-0 flex-1">{position + 1}. {option.name}</span>
- {unavailable && <span className="shrink-0 text-xs font-bold text-white/60">적용 불가</span>}
- <span aria-hidden="true" className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition-colors ${selected ? 'bg-[#f7f7f8]' : 'bg-white/[0.10]'}`}>
- <span className={`h-6 w-6 rounded-full shadow-sm transition-transform ${selected ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`} />
- </span>
+ <span aria-hidden="true" className={`h-6 w-6 rounded-full shadow-sm transition-transform ${selected ? 'translate-x-6 bg-zinc-950' : 'translate-x-0 bg-zinc-300'}`} />
  </button>
+ </div>
  </div>
  );
  })}

@@ -3283,6 +3283,7 @@ const HomePageLazy = lazy(() => import('./pages/HomePage'));
 const SupportPageLazy = lazy(() => import('./pages/SupportPage'));
 const AdminSunoApiPageLazy = lazy(() => import('./pages/AdminSunoApiPage'));
 const AdminAppSettingsPageLazy = lazy(() => import('./pages/AdminAppSettingsPage'));
+const AdminSupportPageLazy = lazy(() => import('./pages/AdminSupportPage'));
 const AdminGeminiAuditPageLazy = lazy(() => import('./pages/AdminGeminiAuditPage'));
 const MasterPermissionsPageLazy = lazy(() => import('./pages/MasterPermissionsPage'));
 
@@ -23840,6 +23841,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             <Route path="/admin/tags" element={<Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/suno-api" element={canAccessAdminPage('sunoApiManagement') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminSunoApiPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/app-settings" element={canAccessAdminPage('appSettings') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminAppSettingsPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
+            <Route path="/admin/support" element={canAccessAdminPage('appSettings') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#BBA8CA] animate-spin" /></div>}><AdminSupportPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/gemini-audit" element={canAccessAdminPage('geminiAudit') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminGeminiAuditPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
           </>
         ) : (
@@ -23852,6 +23854,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             <Route path="/admin/suno-api" element={<Navigate to="/" replace />} />
             <Route path="/admin/app-settings" element={<Navigate to="/" replace />} />
             <Route path="/admin/gemini-audit" element={<Navigate to="/" replace />} />
+            <Route path="/admin/support" element={<Navigate to="/" replace />} />
           </>
         )}      </Routes>
       <GlobalPlayer />

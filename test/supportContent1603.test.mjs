@@ -42,12 +42,11 @@ test('알 수 없는 탭 값은 FAQ', () => {
   assert.equal(parseSupportTab('inquiry'), 'inquiry');
 });
 
-test('1단계는 서버를 부르지 않고 문의를 전송하지 않는다', () => {
-  const files = ['src/pages/SupportPage.tsx', 'src/services/supportContentSource.ts', 'src/data/supportContent.ts', 'src/lib/supportContent.ts'];
-  for (const file of files) {
-    const source = fs.readFileSync(file, 'utf8');
-    assert.doesNotMatch(source, /from ['"](firebase|\.\.\/firebase)|\bfetch\(|onSnapshot|setInterval/, file);
+test('공개 화면은 리스너·폴링·직접 쓰기가 없고 문의를 전송하지 않는다', () => {
+  const read = (file) => fs.readFileSync(file, 'utf8');
+  for (const file of ['src/pages/SupportPage.tsx', 'src/data/supportContent.ts', 'src/lib/supportContent.ts']) {
+    assert.doesNotMatch(read(file), /from ['"](firebase|\.\.\/firebase)|\bfetch\(|onSnapshot|setInterval/, file);
   }
-  const page = fs.readFileSync('src/pages/SupportPage.tsx', 'utf8');
-  assert.doesNotMatch(page, /<form|<textarea|type="submit"/);
+  assert.doesNotMatch(read('src/services/supportContentSource.ts'), /onSnapshot|setInterval|setDoc|updateDoc|addDoc|writeBatch|runTransaction|support_draft'\)/);
+  assert.doesNotMatch(read('src/pages/SupportPage.tsx'), /<form|<textarea|type="submit"/);
 });

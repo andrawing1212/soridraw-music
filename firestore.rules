@@ -469,6 +469,65 @@ service cloud.firestore {
       allow update: if false;
     }
 
+    // SORIDRAW_SUPPORT_INQUIRY_1603
+    // 1:1 문의: 작성자 본인과 userManagement 관리자만. 작성자는 수정·삭제 불가(일일 3건 유지).
+    match /support_inquiries/{inquiryId} {
+      // 문서 ID = uid_KST날짜번호_슬롯(1~3). 날짜번호는 서버 시각 기준.
+      function isTodaySlotId() {
+        let prefix = request.auth.uid + '_' + string((request.time.toMillis() + 32400000) / 86400000) + '_';
+        return inquiryId in [prefix + '1', prefix + '2', prefix + '3'];
+      }
+
+      function isValidInquiryCreate(data) {
+        return data.keys().hasOnly(['ownerUid', 'category', 'title', 'body', 'status', 'attachmentCount', 'createdAt']) &&
+          data.keys().hasAll(['ownerUid', 'category', 'title', 'body', 'status', 'attachmentCount', 'createdAt']) &&
+          data.ownerUid == request.auth.uid &&
+          data.category in ['계정', '생성', 'Music Note', 'Explore', '요금·기타'] &&
+          data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+          data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+          data.status == 'waiting' &&
+          data.attachmentCount is int && data.attachmentCount >= 0 && data.attachmentCount <= 2 &&
+          data.createdAt == request.time;
+      }
+
+      function isValidInquiryAnswer(data) {
+        return data.diff(resource.data).affectedKeys().hasOnly(['status', 'answer', 'answeredAt']) &&
+          data.status == 'answered' &&
+          data.answer is string && data.answer.size() >= 1 && data.answer.size() <= 2000 &&
+          data.answeredAt == request.time;
+      }
+
+      allow read: if isAuthenticated() &&
+        (resource.data.ownerUid == request.auth.uid || hasAdminPermission('userManagement'));
+      allow create: if isAuthenticated() && request.auth.token.email_verified == true &&
+        isTodaySlotId() && isValidInquiryCreate(request.resource.data);
+      allow update: if hasAdminPermission('userManagement') && isValidInquiryAnswer(request.resource.data);
+      allow delete: if hasAdminPermission('userManagement');
+
+      // 첨부: 문의를 만드는 같은 batch 에서만 생성. 이후 추가·교체 불가.
+      match /attachments/{slot} {
+        function parentPath() {
+          return /databases/$(database)/documents/support_inquiries/$(inquiryId);
+        }
+
+        allow read: if isAuthenticated() &&
+          (get(parentPath()).data.ownerUid == request.auth.uid || hasAdminPermission('userManagement'));
+        allow create: if isAuthenticated() &&
+          slot in ['1', '2'] &&
+          !exists(parentPath()) &&
+          getAfter(parentPath()).data.ownerUid == request.auth.uid &&
+          int(slot) <= getAfter(parentPath()).data.attachmentCount &&
+          request.resource.data.keys().hasOnly(['contentType', 'data']) &&
+          request.resource.data.keys().hasAll(['contentType', 'data']) &&
+          request.resource.data.contentType == 'image/webp' &&
+          request.resource.data.data is bytes &&
+          request.resource.data.data.size() > 0 &&
+          request.resource.data.data.size() <= 409600;
+        allow update: if false;
+        allow delete: if hasAdminPermission('userManagement');
+      }
+    }
+
     // 3. Default Deny
     match /{document=**} {
       allow read, write: if false;

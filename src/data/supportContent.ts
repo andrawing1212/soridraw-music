@@ -22,12 +22,15 @@ export type SupportNotice = {
 };
 
 export type SupportContent = {
+  /** true 면 FAQ·공지 화면에 "임시 안내(디렉터 확인 전)" 를 보여 준다. 확인본을 넣을 때 false 로 바꾼다. */
+  isProvisional: boolean;
   faqs: SupportFaq[];
   notices: SupportNotice[];
 };
 
 // 임시 안내(디렉터 확인 전)
 export const STATIC_SUPPORT_CONTENT: SupportContent = {
+  isProvisional: true,
   faqs: [
     {
       id: 'account-login',

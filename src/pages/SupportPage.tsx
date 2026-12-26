@@ -88,6 +88,8 @@ export default function SupportPage() {
   };
 
   const handleTabKeyDown = (event: React.KeyboardEvent) => {
+    // Alt+←(뒤로 가기) 같은 브라우저 단축키는 가로채지 않는다.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const index = SUPPORT_TABS.indexOf(tab);
     const last = SUPPORT_TABS.length - 1;
     const nextIndex = event.key === 'ArrowRight' ? (index === last ? 0 : index + 1)
@@ -143,6 +145,11 @@ export default function SupportPage() {
           aria-labelledby={`support-tab-${tab}`}
           className="space-y-3"
         >
+          {content.isProvisional && tab !== 'inquiry' && (
+            <p data-soridraw-support-provisional="true" className="break-keep text-xs font-bold text-[var(--text-secondary)]">
+              임시 안내(디렉터 확인 전)입니다. 내용은 바뀔 수 있습니다.
+            </p>
+          )}
           {tab === 'faq' && (
             <>
               <label className={`flex h-11 items-center gap-2 px-3.5 ${CARD}`}>

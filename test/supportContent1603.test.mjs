@@ -31,6 +31,11 @@ test('중요 공지가 먼저, 그다음 최신 날짜', () => {
   assert.equal(sample[0].id, 'a');
 });
 
+test('확인 전 문구는 임시 안내 플래그로 화면에 표시한다', () => {
+  assert.equal(STATIC_SUPPORT_CONTENT.isProvisional, true);
+  assert.match(fs.readFileSync('src/pages/SupportPage.tsx', 'utf8'), /content\.isProvisional && tab !== 'inquiry'/);
+});
+
 test('알 수 없는 탭 값은 FAQ', () => {
   assert.equal(parseSupportTab(null), 'faq');
   assert.equal(parseSupportTab('x'), 'faq');

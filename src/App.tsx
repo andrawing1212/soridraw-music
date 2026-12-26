@@ -3226,10 +3226,12 @@ type AdminSplitRailFrameProps = {
   isAdminUser: boolean;
   onLogout: () => void | Promise<void>;
   cachedHeaderIdentity: CachedHeaderIdentity | null;
+  /** false 면 호출부가 PageFade 를 Suspense 안에 직접 둔다. */
+  pageFade?: boolean;
 };
 
 // APP466: 분할모드(studio-black)에서만 관리자 페이지를 마이페이지와 같은 기존 왼쪽 레일 프레임으로 감싼다.
-function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, onSearch, showExplore, isAdminUser, onLogout, cachedHeaderIdentity }: AdminSplitRailFrameProps) {
+function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, onSearch, showExplore, isAdminUser, onLogout, cachedHeaderIdentity, pageFade = true }: AdminSplitRailFrameProps) {
   const navigate = useNavigate();
   const [displayMode, setDisplayMode] = useState<SoridrawDisplayMode>(() => readSoridrawDisplayMode());
   useEffect(() => {
@@ -3241,7 +3243,7 @@ function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, 
       window.removeEventListener('storage', refresh);
     };
   }, []);
-  if (displayMode !== 'studio-black') return <>{children}<PageFade /></>;
+  if (displayMode !== 'studio-black') return <>{children}{pageFade && <PageFade />}</>;
   return (
     <StudioPageFrame workspaceView="my-page" lockViewport={false} rightRail={null} leftRail={
       <StudioLeftRail
@@ -3270,7 +3272,7 @@ function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, 
       />
     }>
       {children}
-      <PageFade />
+      {pageFade && <PageFade />}
     </StudioPageFrame>
   );
 }
@@ -23820,9 +23822,10 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         } />
         {/* #1603: 고객지원은 로그인 여부와 관계없이 볼 수 있다. 분할모드에서는 기존 왼쪽 레일 프레임을 그대로 쓴다. */}
         <Route path={ACCOUNT_SUPPORT_ENTRY.path} element={
-          <AdminSplitRailFrame {...adminRailProps}>
+          <AdminSplitRailFrame {...adminRailProps} pageFade={false}>
             <Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#BBA8CA] animate-spin" /></div>}>
               <SupportPageLazy />
+              <PageFade />
             </Suspense>
           </AdminSplitRailFrame>
         } />

@@ -6,8 +6,12 @@
 // on-demand (B)     캐시상 관리자가 flag 가 admin 인 화면에 있을 때만 users/{uid} 를 서버에서 1회 읽는다.
 //                   리스너를 붙이지 않는다. 디렉터 승인 범위(#1603): 추가 읽기 1회, 쓰기 0.
 //
-// B 의 결과 수명 (메모리에만 둔다. 새로고침은 새 세션이다)
-// - 인증 세션·uid 당 읽기는 1번. 성공·실패·만료 뒤에도 같은 세션에서는 다시 읽지 않는다.
+// B 의 결과 수명 (메모리에만 둔다)
+// - 인증 세션·uid 당 "시도" 1번. 성공·실패·만료 뒤에도 같은 세션에서는 화면을 다시 들어와도 읽지 않고,
+//   TTL 도 늘리지 않는다.
+// - 새 시도가 되는 것은 둘뿐이다: 새로고침(새 탭 포함, 보관소가 새로 만들어짐)과 새 인증 세션
+//   (로그아웃 후 로그인·계정 전환). 같은 uid 의 토큰 갱신은 새 세션이 아니다.
+// - page·feature·version 판정은 모두 이 보관소 하나를 쓴다.
 // - 로그아웃·uid 변경: 즉시 폐기. 늦게 도착한 응답은 버린다.
 // - 읽기 실패(오프라인 포함)·관리자 아님: 닫힘.
 // - ADMIN_ROLE_CHECK_TTL_MS 경과: 닫힘(재확인 읽기 없음).
@@ -43,6 +47,15 @@ export function getScreenPageIds(pathname: string, workspaceView: string): PageF
   return ['studio'];
 }
 
+/** 대상 화면과 무관한 조건. 실제 대상이 있는지는 호출부가 따로 확인한다. */
+export function canStartAdminRoleCheck({ mode = ADMIN_VERIFICATION_MODE, cachedAdmin, checkStarted }: {
+  mode?: AdminVerificationMode;
+  cachedAdmin: boolean;
+  checkStarted: boolean;
+}): boolean {
+  return mode === 'on-demand' && cachedAdmin && !checkStarted;
+}
+
 export function needsAdminRoleVerification({ mode = ADMIN_VERIFICATION_MODE, cachedAdmin, checkStarted, screen, snapshot }: {
   mode?: AdminVerificationMode;
   /** 캐시 프로필 기준 관리자. 일반 사용자는 읽기를 만들지 않는다. */
@@ -52,7 +65,7 @@ export function needsAdminRoleVerification({ mode = ADMIN_VERIFICATION_MODE, cac
   screen: readonly PageFeatureId[];
   snapshot: FeatureFlagSnapshot | null;
 }): boolean {
-  if (mode !== 'on-demand' || !cachedAdmin || checkStarted) return false;
+  if (!canStartAdminRoleCheck({ mode, cachedAdmin, checkStarted })) return false;
   return screen.some((id) => snapshot?.flags[`page.${id}`] === 'admin');
 }
 

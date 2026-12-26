@@ -1,8 +1,9 @@
 // 기능 공개(Feature Flag) React 훅 (#1603). App 에 직접 의존하지 않는다:
 // 사용자 컨텍스트는 <FeatureUserProvider> 또는 옵션 user 로 호출부가 주입한다.
 // 화면 숨김은 보안이 아니다. 관리자 전용 API·쓰기·유료 호출은 서버가 따로 검증해야 한다.
-import { createContext, createElement, useContext, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, createElement, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { FEATURE_DEFINITIONS, type FeatureDefinition } from '../constants/featureRegistry';
+import { adminRoleChecks, applyAdminRoleCheck, canStartAdminRoleCheck } from '../lib/adminRoleVerification';
 import {
   evaluateFeatureAccess,
   type FeatureAccessResult,
@@ -20,15 +21,57 @@ import {
 const UNRESOLVED_USER: FeatureUserContext = Object.freeze({
   signedIn: false, authReady: false, isAdminVerified: false, uid: null,
 });
-const FeatureUserReactContext = createContext<FeatureUserContext>(UNRESOLVED_USER);
+type FeatureUserValue = Readonly<{
+  user: FeatureUserContext;
+  /** 관리자 서버 확인 대기. 관리자 여부에 따라 달라지는 판정은 로딩으로 둔다. */
+  adminCheckPending: boolean;
+  /** on-demand 에서 이번 인증 세션의 확인을 아직 시작하지 않은 캐시 관리자에게만 있다. */
+  requestAdminCheck: (() => void) | null;
+}>;
+const FeatureUserReactContext = createContext<FeatureUserValue>({
+  user: UNRESOLVED_USER, adminCheckPending: false, requestAdminCheck: null,
+});
 
-/** authReady = 인증 확인 AND 역할 확인(isUserRoleReady). isAdminVerified 에 캐시 힌트를 넘기지 않는다. */
-export function FeatureUserProvider({ user, children }: { user: FeatureUserContext; children?: ReactNode }) {
-  const { signedIn, authReady, isAdminVerified, uid } = user;
-  const value = useMemo(
-    () => ({ signedIn, authReady, isAdminVerified, uid }),
-    [signedIn, authReady, isAdminVerified, uid],
-  );
+export type FeatureAdminSource = Readonly<{
+  /** 캐시 프로필 기준 관리자. */
+  cachedAdmin: boolean;
+  /** 이번 인증 세션에 루트 리스너가 붙었는가. 붙었으면 그 판정만 쓴다. */
+  listenerStarted: boolean;
+  adminCheckPending: boolean;
+  readIsAdmin: (uid: string) => Promise<boolean>;
+}>;
+
+/**
+ * authReady = 인증 확인 AND 역할 확인(isUserRoleReady). isAdminVerified 에 캐시 힌트를 넘기지 않는다.
+ * admin 을 넘기면 페이지 판정과 같은 일회성 확인 결과를 feature·version 판정에도 적용한다.
+ */
+export function FeatureUserProvider({ user, admin, children }: {
+  user: FeatureUserContext;
+  admin?: FeatureAdminSource;
+  children?: ReactNode;
+}) {
+  const uid = user.uid ?? null;
+  const read = () => adminRoleChecks.peek(uid);
+  const status = useSyncExternalStore(adminRoleChecks.subscribe, read, read);
+  const cachedAdmin = admin?.cachedAdmin === true;
+  const listenerStarted = admin?.listenerStarted === true;
+  const merged = applyAdminRoleCheck({
+    user, cachedAdmin, listenerStarted, status,
+    adminCheckPending: admin?.adminCheckPending === true,
+    screen: [], snapshot: null,
+  });
+  const { signedIn, authReady, isAdminVerified } = merged.user;
+  const { adminCheckPending } = merged;
+  const readIsAdmin = admin?.readIsAdmin;
+  const canRequest = Boolean(uid) && Boolean(readIsAdmin)
+    && canStartAdminRoleCheck({ cachedAdmin, checkStarted: listenerStarted || status !== undefined });
+  const value = useMemo<FeatureUserValue>(() => ({
+    user: { signedIn, authReady, isAdminVerified, uid },
+    adminCheckPending,
+    requestAdminCheck: canRequest && uid && readIsAdmin
+      ? () => { void adminRoleChecks.request(uid, () => readIsAdmin(uid)); }
+      : null,
+  }), [signedIn, authReady, isAdminVerified, uid, adminCheckPending, canRequest, readIsAdmin]);
   return createElement(FeatureUserReactContext.Provider, { value }, children);
 }
 
@@ -66,16 +109,33 @@ export function useFeatureAccess(key: string, {
   entryKey = '',
   registry = FEATURE_DEFINITIONS,
 }: UseFeatureAccessOptions): FeatureAccessResult {
-  const contextUser = useContext(FeatureUserReactContext);
-  const user = userOverride ?? contextUser;
+  const context = useContext(FeatureUserReactContext);
+  const user = userOverride ?? context.user;
   const snapshot = useSyncExternalStore(subscribeFeatureFlags, readFeatureFlagSnapshot, readFeatureFlagSnapshot);
   const readChoices = () => readFeatureVersionChoices(user.uid);
   const versionChoices = useSyncExternalStore(subscribeFeatureFlags, readChoices, readChoices);
   const pinRef = useRef<VersionPin>(null);
-  const result = evaluateFeatureAccess({ key, snapshot, user, parentAllowed, versionChoices, registry });
+  const input = { key, snapshot, user, parentAllowed, versionChoices, registry };
+  let result = evaluateFeatureAccess(input);
+  const kind = registry.find((definition) => definition.key === key)?.kind;
 
-  const holds = versionApply === 'next-entry'
-    && registry.some((definition) => definition.key === key && definition.kind === 'version');
+  // 이 대상의 판정이 "확인된 관리자"인지에 따라 실제로 달라질 때만 대기·확인한다.
+  // 페이지 확인 요청은 usePageFeatureGates 가 지금 화면 기준으로만 한다(메뉴 판정으로는 읽지 않는다).
+  // feature·version 키는 그 기능을 실제로 그리는 곳에서만 호출해야 한다.
+  const requestAdminCheck = kind === 'page' ? null : context.requestAdminCheck;
+  let needsRequest = false;
+  if (!userOverride && !user.isAdminVerified && (context.adminCheckPending || requestAdminCheck)) {
+    const asAdmin = evaluateFeatureAccess({ ...input, user: { ...user, isAdminVerified: true } });
+    if (asAdmin.allowed !== result.allowed || asAdmin.usesNewVersion !== result.usesNewVersion) {
+      needsRequest = requestAdminCheck !== null;
+      result = { ...result, reason: 'auth-loading', loading: true };
+    }
+  }
+  useEffect(() => {
+    if (needsRequest) requestAdminCheck?.();
+  }, [needsRequest, requestAdminCheck]);
+
+  const holds = versionApply === 'next-entry' && kind === 'version';
   if (!holds) {
     pinRef.current = null;
     return result;
@@ -92,8 +152,8 @@ export function useFeatureVersionChoice(key: string, userOverride?: FeatureUserC
   choice: FeatureVersionChoice | undefined;
   setChoice: (choice: FeatureVersionChoice) => void;
 } {
-  const contextUser = useContext(FeatureUserReactContext);
-  const user = userOverride ?? contextUser;
+  const context = useContext(FeatureUserReactContext);
+  const user = userOverride ?? context.user;
   const canChoose = user.authReady && user.signedIn && user.isAdminVerified && Boolean(user.uid);
   const read = () => (canChoose ? readFeatureVersionChoices(user.uid)[key] : undefined);
   const choice = useSyncExternalStore(subscribeFeatureFlags, read, read);

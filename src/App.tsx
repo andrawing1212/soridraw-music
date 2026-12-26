@@ -3917,7 +3917,8 @@ const formatGeneratedDateTimeLabel = (value: any): string => {
   return `${year}.${month}.${day} ${hours}:${minutes} 생성`;
 };
 
-import { GlobalPlayerProvider, useGlobalPlayerControls } from './contexts/GlobalPlayerContext';
+import { GlobalPlayerProvider } from './contexts/GlobalPlayerContext';
+import AccountLeavePlayerReset from './components/AccountLeavePlayerReset';
 import GlobalPlayer from './components/GlobalPlayer';
 import { pickOwnedSunoOriginalLinkForFavorite } from './lib/musicNoteFavoriteSourceLink';
 
@@ -15100,7 +15101,6 @@ const unlockAllFavorites = async () => {
 
   // #1603: 비로그인도 Studio에 머무를 수 있으므로, 로그아웃·계정 전환 때 이전 계정의 작업 내용을 메모리에서 비운다.
   // 로컬 저장/서버 쓰기는 하지 않는다. 비로그인 → 로그인은 초안을 그대로 둔다.
-  const { clearPlayer } = useGlobalPlayerControls();
   const builderIdentityUidRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     const uid = user?.uid || null;
@@ -15126,7 +15126,12 @@ const unlockAllFavorites = async () => {
     setGenerationQueueItems([]);
     setSelectedGenerationQueueItemId(null);
     setIsRecentSongEditOpen(false);
-    clearPlayer();
+    setVocalMode('solo');
+    setMaleCount(0);
+    setFemaleCount(0);
+    setVocalMembers([{ id: 'member_default_solo', gender: 'neutral', roles: ['main'] }]);
+    setStudioLyricDialog(null);
+    setGenerationModelNotice(null);
   }, [user?.uid]);
 
   const deleteHistoryItem = async (index: number) => {
@@ -16098,7 +16103,7 @@ const saveRecentSong = async (newSong: any) => saveRecentSongsBatch([newSong]);
       const generationBatchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
       for (let i = 0; i < requestedGenerationCount; i += 1) {
-        if (jobAbortController.signal.aborted) return;
+        if (jobAbortController.signal.aborted || auth.currentUser?.uid !== user.uid) return;
 
         const inBatchStoryMemory = generatedResults
           .map(compactGeneratedStoryMemory)
@@ -23807,6 +23812,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           </>
         )}      </Routes>
       <GlobalPlayer />
+      <AccountLeavePlayerReset uid={user?.uid || null} />
 
       {/* Tooltip / Description Overlay — isolated persistent host */}
       <StudioDescriptionOverlayHost
@@ -27008,26 +27014,35 @@ function SongStructureIntegratedControlComponent({
   }, [stopManualReorderDrag]);
 
 
-  // #1603: 비로그인은 별도 키를 쓴다. 비로그인 때 만든 항목은 로그인 시 한 번만 계정 캐시 뒤에 옮긴다(로컬만, 서버 R/W 0).
+  // #1603: 비로그인은 별도 키를 쓴다. 비로그인 때 만든 항목은 로그인하면 계정 목록 뒤에 붙이고,
+  // 계정 서버 저장에 포함된 것이 확인될 때까지 `_guest` 키에 남긴다(서버 값에 덮여 유실되지 않게).
+  const appendGuestCustomItems = useCallback((sections: UserCustomSectionDefinition[], tags: UserCustomSectionTagDefinition[]) => {
+    const guestSections = normalizeUserCustomSections(safeReadJsonArray<UserCustomSectionDefinition>(getIdentityScopedDeviceKey(USER_CUSTOM_SECTIONS_STORAGE_KEY, null)));
+    const guestTags = normalizeUserCustomSectionTags(safeReadJsonArray<UserCustomSectionTagDefinition>(getIdentityScopedDeviceKey(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, null)));
+    return {
+      sections: appendGuestItemsById(sections, guestSections),
+      tags: appendGuestItemsById(tags, guestTags),
+      hasGuestItems: guestSections.length > 0 || guestTags.length > 0,
+    };
+  }, []);
+
+  // 저장에 포함됐거나 사용자가 지운 항목만 `_guest` 에서 뺀다.
+  const removeGuestCustomItems = useCallback((baseKey: string, ids: string[]) => {
+    if (ids.length === 0) return;
+    const guestKey = getIdentityScopedDeviceKey(baseKey, null);
+    const stored = safeReadJsonArray<{ id: string }>(guestKey);
+    const kept = stored.filter((item) => !ids.includes(item?.id));
+    if (kept.length !== stored.length) writeJsonArray(guestKey, kept);
+  }, []);
+
   useEffect(() => {
     const uid = user?.uid || null;
     let localSections = normalizeUserCustomSections(safeReadJsonArray<UserCustomSectionDefinition>(getIdentityScopedDeviceKey(USER_CUSTOM_SECTIONS_STORAGE_KEY, uid)));
     let localTags = normalizeUserCustomSectionTags(safeReadJsonArray<UserCustomSectionTagDefinition>(getIdentityScopedDeviceKey(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, uid)));
     if (uid) {
-      const guestSectionsKey = getIdentityScopedDeviceKey(USER_CUSTOM_SECTIONS_STORAGE_KEY, null);
-      const guestTagsKey = getIdentityScopedDeviceKey(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, null);
-      const guestSections = normalizeUserCustomSections(safeReadJsonArray<UserCustomSectionDefinition>(guestSectionsKey));
-      const guestTags = normalizeUserCustomSectionTags(safeReadJsonArray<UserCustomSectionTagDefinition>(guestTagsKey));
-      if (guestSections.length > 0) {
-        localSections = appendGuestItemsById(localSections, guestSections);
-        writeJsonArray(USER_CUSTOM_SECTIONS_STORAGE_KEY, localSections);
-        writeJsonArray(guestSectionsKey, []);
-      }
-      if (guestTags.length > 0) {
-        localTags = appendGuestItemsById(localTags, guestTags);
-        writeJsonArray(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, localTags);
-        writeJsonArray(guestTagsKey, []);
-      }
+      const merged = appendGuestCustomItems(localSections, localTags);
+      localSections = merged.sections;
+      localTags = merged.tags;
     }
     setUserCustomSections(localSections);
     setUserCustomSectionTags(localTags);
@@ -27053,6 +27068,9 @@ function SongStructureIntegratedControlComponent({
 
   const persistUserCustomSections = useCallback((next: UserCustomSectionDefinition[]) => {
     const normalized = normalizeUserCustomSections(next).slice(0, 40);
+    if (auth.currentUser?.uid) {
+      removeGuestCustomItems(USER_CUSTOM_SECTIONS_STORAGE_KEY, userCustomSectionsRef.current.filter((item) => !normalized.some((kept) => kept.id === item.id)).map((item) => item.id));
+    }
     setUserCustomSections(normalized);
     userCustomSectionsRef.current = normalized;
     writeJsonArray(getIdentityScopedDeviceKey(USER_CUSTOM_SECTIONS_STORAGE_KEY, auth.currentUser?.uid), normalized);
@@ -27061,6 +27079,9 @@ function SongStructureIntegratedControlComponent({
 
   const persistUserCustomSectionTags = useCallback((next: UserCustomSectionTagDefinition[]) => {
     const normalized = normalizeUserCustomSectionTags(next).slice(0, 120);
+    if (auth.currentUser?.uid) {
+      removeGuestCustomItems(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, userCustomSectionTagsRef.current.filter((item) => !normalized.some((kept) => kept.id === item.id)).map((item) => item.id));
+    }
     setUserCustomSectionTags(normalized);
     userCustomSectionTagsRef.current = normalized;
     writeJsonArray(getIdentityScopedDeviceKey(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, auth.currentUser?.uid), normalized);
@@ -27089,6 +27110,8 @@ function SongStructureIntegratedControlComponent({
     try {
       const ref = doc(db, 'user_structures', user.uid);
       await setDoc(ref, sanitizeForFirestore(payload), { merge: true });
+      removeGuestCustomItems(USER_CUSTOM_SECTIONS_STORAGE_KEY, payload.customSections.map((item) => item.id));
+      removeGuestCustomItems(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, payload.customSectionTags.map((item) => item.id));
 
       // The payload write is authoritative for this device. Cache the same token
       // before publishing it to the profile so our own profile snapshot does not
@@ -27119,6 +27142,18 @@ function SongStructureIntegratedControlComponent({
     if (!user || customBackupLoadedRef.current || customBackupLoadingRef.current) return;
 
     customBackupLoadingRef.current = true;
+    const mergeGuestCustomItems = () => {
+      if (auth.currentUser?.uid !== user.uid) return;
+      const merged = appendGuestCustomItems(userCustomSectionsRef.current, userCustomSectionTagsRef.current);
+      if (!merged.hasGuestItems) return;
+      setUserCustomSections(merged.sections);
+      userCustomSectionsRef.current = merged.sections;
+      writeJsonArray(USER_CUSTOM_SECTIONS_STORAGE_KEY, merged.sections);
+      setUserCustomSectionTags(merged.tags);
+      userCustomSectionTagsRef.current = merged.tags;
+      writeJsonArray(USER_CUSTOM_SECTION_TAGS_STORAGE_KEY, merged.tags);
+      customBackupDirtyRef.current = true;
+    };
     const storageKey = getSavedStructuresStorageKey(user.uid);
     const localVersion = readSectionCustomVersion(SECTION_CUSTOM_LOCAL_VERSION_STORAGE_BASE, user.uid);
     const persistedRemoteVersion = readSectionCustomVersion(SECTION_CUSTOM_REMOTE_VERSION_STORAGE_BASE, user.uid);
@@ -27134,6 +27169,7 @@ function SongStructureIntegratedControlComponent({
       const verifiedVersion = localVersion || sessionVerifiedVersion || remoteVersion;
       if (verifiedVersion > 0) sectionCustomVerifiedSessionVersions.set(user.uid, verifiedVersion);
       markCacheDiagnostic('sectionCustom', 'CACHE', 0);
+      mergeGuestCustomItems();
       customBackupLoadedRef.current = true;
       customBackupLoadingRef.current = false;
       return;
@@ -27162,6 +27198,7 @@ function SongStructureIntegratedControlComponent({
           writeSectionCustomVersion(SECTION_CUSTOM_REMOTE_VERSION_STORAGE_BASE, user.uid, checkedVersion);
         }
         sectionCustomVerifiedSessionVersions.set(user.uid, checkedVersion);
+        mergeGuestCustomItems();
         return;
       }
 
@@ -27202,6 +27239,7 @@ function SongStructureIntegratedControlComponent({
       writeSectionCustomVersion(SECTION_CUSTOM_LOCAL_VERSION_STORAGE_BASE, user.uid, verifiedResolvedVersion);
       writeSectionCustomVersion(SECTION_CUSTOM_REMOTE_VERSION_STORAGE_BASE, user.uid, verifiedResolvedVersion);
       sectionCustomVerifiedSessionVersions.set(user.uid, verifiedResolvedVersion);
+      mergeGuestCustomItems();
     } catch (error) {
       console.error('Failed to load custom backup from Firestore:', error);
     } finally {
@@ -27261,6 +27299,7 @@ function SongStructureIntegratedControlComponent({
     const labelKo = rawKo || rawEn;
     if (!labelKo || isCustomSectionConverting) return;
     setIsCustomSectionConverting(true);
+    const startUid = auth.currentUser?.uid || null;
     try {
       const prevItem = userCustomSections.find((item) => item.id === editingCustomSectionId);
       const shouldAutoGenerate = !rawEn || Boolean(prevItem && rawKo && rawKo !== (prevItem.labelKo || ''));
@@ -27279,7 +27318,7 @@ function SongStructureIntegratedControlComponent({
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 160);
-      if (!label) return;
+      if (!label || (auth.currentUser?.uid || null) !== startUid) return;
       const kind = (autoMeta?.kind || prevItem?.kind || 'other') as CustomSectionKind;
       const now = Date.now();
       const nextItem: UserCustomSectionDefinition = {
@@ -29530,6 +29569,7 @@ function TagEditModal({
     const labelKo = rawKo || rawEn;
     if (!labelKo || isCustomTagConverting) return;
     setIsCustomTagConverting(true);
+    const startUid = auth.currentUser?.uid || null;
     try {
       const prevItem = localCustomTagsForSection.find((item) => item.id === editingCustomTagId);
       const shouldAutoGenerate = !rawEn || Boolean(prevItem && rawKo && rawKo !== (prevItem.labelKo || ''));
@@ -29549,7 +29589,7 @@ function TagEditModal({
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 160);
-      if (!englishLabel) return;
+      if (!englishLabel || (auth.currentUser?.uid || null) !== startUid) return;
       const now = Date.now();
       const nextTag: UserCustomSectionTagDefinition = {
         id: editingCustomTagId || `custom_tag_${now}_${Math.random().toString(36).slice(2, 7)}`,

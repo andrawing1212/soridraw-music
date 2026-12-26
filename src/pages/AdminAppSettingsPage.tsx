@@ -409,7 +409,7 @@ export default function AdminAppSettingsPage() {
           </div>
         </div>
 
-        <FeatureFlagPanel />
+        <FeatureFlagPanel navigationSettings={savedSettings} navigationConfirmed={!isLoading && !navigationLoadFailed} />
 
         <NotificationAdminSchedule />
 

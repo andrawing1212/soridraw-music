@@ -11,6 +11,12 @@ import {
   type SupportTab,
 } from '../lib/supportContent';
 import { supportContentSource } from '../services/supportContentSource';
+import { SUPPORT_INQUIRY_ENABLED } from '../constants/supportInquiry';
+
+// 문의 기능이 꺼져 있으면 작성·내역 코드는 빌드에 들어가지 않는다.
+const SupportInquiryPanelLazy = SUPPORT_INQUIRY_ENABLED
+  ? React.lazy(() => import('../components/support/SupportInquiryPanel'))
+  : null;
 
 const TAB_LABELS: Record<SupportTab, string> = {
   faq: 'FAQ',
@@ -133,7 +139,7 @@ export default function SupportPage() {
               className={`min-h-11 rounded-xl px-2 py-2 text-sm font-black transition-colors ${FOCUS} ${tab === item ? SELECTED : IDLE}`}
             >
               {TAB_LABELS[item]}
-              {item === 'inquiry' && <small className="block text-[11px] font-bold opacity-70">준비 중</small>}
+              {item === 'inquiry' && !SUPPORT_INQUIRY_ENABLED && <small className="block text-[11px] font-bold opacity-70">준비 중</small>}
             </button>
           ))}
         </div>
@@ -249,8 +255,14 @@ export default function SupportPage() {
             </ul>
           )}
 
-          {/* 서버가 없으므로 입력란·전송 버튼을 두지 않는다. */}
-          {tab === 'inquiry' && (
+          {tab === 'inquiry' && SupportInquiryPanelLazy && (
+            <React.Suspense fallback={<p role="status" className="py-10 text-center text-sm font-medium text-[var(--text-secondary)]">불러오는 중…</p>}>
+              <SupportInquiryPanelLazy />
+            </React.Suspense>
+          )}
+
+          {/* 공개 전에는 입력란·전송 버튼을 두지 않는다. */}
+          {tab === 'inquiry' && !SupportInquiryPanelLazy && (
             <div className={`px-5 py-12 text-center ${CARD}`}>
               <h2 className="text-base font-black">1:1 문의는 준비 중입니다</h2>
               <p className="mx-auto mt-2 max-w-sm break-keep text-sm font-medium leading-6 text-[var(--text-secondary)]">

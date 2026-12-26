@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Crown, Home, Key, LifeBuoy, SlidersHorizontal, Users } from 'lucide-react';
+import { Activity, Crown, Home, Key, LifeBuoy, MessageSquare, SlidersHorizontal, Users } from 'lucide-react';
 
 import { useLocation, useNavigate } from 'react-router-dom';
 import { auth } from '../firebase';
+import { SUPPORT_INQUIRY_ENABLED } from '../constants/supportInquiry';
 import { FULL_ADMIN_PERMISSIONS, normalizeAdminPermissions, normalizeStaffRole } from '../constants/adminPermissions';
 import type { AdminPermissionKey, AdminPermissions, StaffRole } from '../types';
 import { cn } from '../lib/utils';
@@ -19,6 +20,7 @@ const ADMIN_TABS: AdminTab[] = [
   { path: '/admin/suno-api', label: 'Suno API', icon: Key, permission: 'sunoApiManagement' },
   { path: '/admin/app-settings', label: '앱 설정', icon: SlidersHorizontal, permission: 'appSettings' },
   { path: '/admin/support', label: '고객지원', icon: LifeBuoy, permission: 'appSettings' },
+  ...(SUPPORT_INQUIRY_ENABLED ? [{ path: '/admin/inquiries', label: '1:1 문의', icon: MessageSquare, permission: 'userManagement' as const }] : []),
   { path: '/admin/gemini-audit', label: 'Gemini 호출', icon: Activity, permission: 'geminiAudit' },
 ];
 

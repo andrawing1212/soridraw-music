@@ -14,6 +14,8 @@ import {
   readAccountMenuNavAccess,
   type AccountMenuItemId,
 } from './accountMenu';
+import { auth } from '../../firebase';
+import { useSupportAnswerUnread } from '../support/useSupportAnswerUnread';
 
 type ActionItemId = Exclude<AccountMenuItemId, 'design-mode' | 'support'>;
 
@@ -48,6 +50,9 @@ export default function AccountMenuItems({
 }: AccountMenuItemsProps) {
   const navigate = useNavigate();
   const [displayMode, setDisplayMode] = useState<SoridrawDisplayMode>(() => readSoridrawDisplayMode());
+
+  // 문의 기능이 꺼져 있으면 항상 false 다.
+  const hasNewSupportAnswer = useSupportAnswerUnread(signedIn ? auth.currentUser?.uid ?? null : null);
 
   useEffect(() => {
     const refresh = () => setDisplayMode(readSoridrawDisplayMode());
@@ -106,11 +111,13 @@ export default function AccountMenuItems({
               className="soridraw-account-menu-row"
               onClick={() => {
                 onSupportNavigate?.();
-                navigate(ACCOUNT_SUPPORT_ENTRY.path);
+                if (hasNewSupportAnswer) navigate(`${ACCOUNT_SUPPORT_ENTRY.path}?tab=inquiry`);
+                else navigate(ACCOUNT_SUPPORT_ENTRY.path);
               }}
             >
               <Info aria-hidden="true" />
               <span>고객지원</span>
+              {hasNewSupportAnswer && <span className="ml-auto rounded-full bg-[#FFB400]/25 px-2 py-0.5 text-[11px] font-black">새 답변</span>}
             </button>
           );
         }

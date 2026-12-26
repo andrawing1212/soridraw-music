@@ -1,0 +1,94 @@
+// LOCAL 관리자 시험 전용. 정식 build/배포에 쓰지 않는다. 실행은 start.mjs 로만 한다.
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, mergeConfig, type Plugin } from 'vite';
+import base from '../../vite.config';
+import { API_KEY, PORTS, PROJECT_ID } from './constants.mjs';
+import { mockBackend } from './mockBackend';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '../..');
+const SHIMMED = ['app', 'app-check', 'auth', 'database', 'firestore', 'functions', 'remote-config'];
+
+const CSP = [
+  "default-src 'self'", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' blob:", "connect-src 'self'",
+  "frame-src 'self' https://suno.com", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "form-action 'self'",
+].join('; ');
+
+// 소스 파일은 그대로 두고, 제공되는 코드에서만 운영 식별자를 가상 값으로 바꾼다.
+function isolateSource(): Plugin {
+  const replacements: [RegExp, string][] = [
+    [/soridraw-app-866a5/g, PROJECT_ID],
+    [/AIza[0-9A-Za-z_-]{35}/g, API_KEY],
+    [/1:91309780603:web:[0-9a-f]+/g, '1:000000000000:web:0000000000000000'],
+    [/91309780603/g, '000000000000'],
+    [/6Le6bGEtAAAAA[0-9A-Za-z_-]+/g, 'local-disabled-site-key'],
+    [/@import url\("https:\/\/fonts\.googleapis\.com[^)]*\);/g, ''],
+  ];
+  return {
+    name: 'local-isolate-source',
+    enforce: 'pre',
+    resolveId(id) {
+      if (/^firebase(\/|$)/.test(id)) {
+        const name = id.slice('firebase/'.length);
+        if (!SHIMMED.includes(name)) this.error(`[LOCAL] 격리 shim 없는 Firebase 모듈: ${id}`);
+        return path.join(here, 'shims', `${name}.ts`);
+      }
+      return null;
+    },
+    transform(code, id) {
+      const file = id.split('?')[0].replace(/\\/g, '/');
+      if (!file.startsWith(root.replace(/\\/g, '/') + '/src/')) return null;
+      let next = code;
+      for (const [pattern, value] of replacements) next = next.replace(pattern, value);
+      // localhost·LAN 주소에는 flag 환경이 없으므로 LOCAL 에서만 'test' 로 고정한다.
+      if (file.endsWith('/src/services/featureFlagService.ts')) {
+        const marker = 'return getSplitFrameEnvironment() ??';
+        if (!next.includes(marker)) this.error('[LOCAL] featureFlagService 환경 판별 위치가 바뀌었습니다.');
+        next = next.replace(marker, "return 'test'; return getSplitFrameEnvironment() ??");
+      }
+      return next === code ? null : { code: next, map: null };
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        const external = /<script src="https:\/\/[^"]+"><\/script>/g;
+        return {
+          html: html.replace(external, ''),
+          tags: [
+            { tag: 'script', attrs: { src: '/qa/local-admin-sandbox/guard.js' }, injectTo: 'head-prepend' },
+            { tag: 'script', attrs: { type: 'module', src: '/qa/local-admin-sandbox/control.ts' }, injectTo: 'body' },
+          ],
+        };
+      },
+    },
+  };
+}
+
+const proxyTo = (port: number, ws = false) => ({ target: `http://127.0.0.1:${port}`, changeOrigin: true, ws });
+
+const config = mergeConfig(base, {
+  root,
+  envDir: here, // 저장소의 .env* 를 읽지 않는다.
+  cacheDir: path.join(root, 'node_modules/.vite-local-sandbox'),
+  plugins: [isolateSource(), mockBackend()],
+  optimizeDeps: { exclude: SHIMMED.map((name) => `firebase/${name}`), include: SHIMMED.filter((n) => !['remote-config', 'app-check'].includes(n)).map((n) => `@firebase/${n}`) },
+  server: {
+    port: PORTS.app,
+    strictPort: true,
+    headers: { 'Content-Security-Policy': CSP },
+    proxy: {
+      '/identitytoolkit.googleapis.com': proxyTo(PORTS.auth),
+      '/securetoken.googleapis.com': proxyTo(PORTS.auth),
+      '/emulator/auth': proxyTo(PORTS.auth),
+      '/google.firestore.v1.Firestore': proxyTo(PORTS.firestore),
+      '/v1/projects': proxyTo(PORTS.firestore),
+      '^/\\.(ws|lp)': proxyTo(PORTS.database, true),
+    },
+  },
+});
+config.server.hmr = false;
+config.server.host = process.env.SANDBOX_LAN === '1' ? '0.0.0.0' : '127.0.0.1';
+
+export default defineConfig(config);

@@ -5350,20 +5350,6 @@ html:not(.dark) .soridraw-musicnote-song-keywords > :is(button, span, div) {
   color: rgba(255,255,255,.34) !important;
 }
 
-.soridraw-account-menu-surface .soridraw-account-menu-notice {
-  margin: 0 !important;
-  padding: 2px 12px 8px !important;
-  color: rgba(255,255,255,.46) !important;
-  font-size: 11px !important;
-  font-weight: 600 !important;
-  line-height: 1.4 !important;
-}
-
-html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"]
-.soridraw-account-menu-surface .soridraw-account-menu-notice {
-  color: #7d766e !important;
-}
-
 .soridraw-account-menu-surface .soridraw-account-menu-logout {
   color: rgba(255,255,255,.72) !important;
 }

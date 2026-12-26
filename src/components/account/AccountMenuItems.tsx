@@ -25,7 +25,7 @@ type AccountMenuItemsProps = {
   actions: Partial<Record<ActionItemId, () => void>>;
   /** 디자인 모드가 바뀐 직후. */
   onDisplayModeChange?: (mode: SoridrawDisplayMode) => void;
-  /** 고객지원 페이지로 이동할 때(연결된 경우에만) 팝업을 닫는다. */
+  /** 고객지원 페이지로 이동할 때 팝업을 닫는다. */
   onSupportNavigate?: () => void;
 };
 
@@ -48,7 +48,6 @@ export default function AccountMenuItems({
 }: AccountMenuItemsProps) {
   const navigate = useNavigate();
   const [displayMode, setDisplayMode] = useState<SoridrawDisplayMode>(() => readSoridrawDisplayMode());
-  const [showSupportNotice, setShowSupportNotice] = useState(false);
 
   useEffect(() => {
     const refresh = () => setDisplayMode(readSoridrawDisplayMode());
@@ -99,28 +98,20 @@ export default function AccountMenuItems({
 
         if (entry === 'support') {
           return (
-            <React.Fragment key={entry}>
-              <button
-                type="button"
-                role="menuitem"
-                data-account-menu-item={entry}
-                className="soridraw-account-menu-row"
-                onClick={() => {
-                  if (!ACCOUNT_SUPPORT_ENTRY.path) {
-                    setShowSupportNotice(true);
-                    return;
-                  }
-                  onSupportNavigate?.();
-                  navigate(ACCOUNT_SUPPORT_ENTRY.path);
-                }}
-              >
-                <Info aria-hidden="true" />
-                <span>고객지원</span>
-              </button>
-              {showSupportNotice && (
-                <p className="soridraw-account-menu-notice" role="status">{ACCOUNT_SUPPORT_ENTRY.pendingNotice}</p>
-              )}
-            </React.Fragment>
+            <button
+              key={entry}
+              type="button"
+              role="menuitem"
+              data-account-menu-item={entry}
+              className="soridraw-account-menu-row"
+              onClick={() => {
+                onSupportNavigate?.();
+                navigate(ACCOUNT_SUPPORT_ENTRY.path);
+              }}
+            >
+              <Info aria-hidden="true" />
+              <span>고객지원</span>
+            </button>
           );
         }
 

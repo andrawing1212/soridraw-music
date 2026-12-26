@@ -1,7 +1,7 @@
 // 비로그인 접근 정책(#1603). 화면 "진입"만 열고, 계정 데이터를 읽거나 쓰는 실행은 각 기능의 로그인 게이트가 계속 막는다.
 // 서버 R/W 0: 순수 판정 함수만 둔다.
 
-const GUEST_ACCESSIBLE_PATHS = ['/', '/explore', '/studio', '/history', '/suno-library'];
+const GUEST_ACCESSIBLE_PATHS = ['/', '/explore', '/studio', '/history', '/suno-library', '/support'];
 
 export function isGuestAccessiblePath(path: string): boolean {
   const pathname = String(path || '').split(/[?#]/)[0] || '/';

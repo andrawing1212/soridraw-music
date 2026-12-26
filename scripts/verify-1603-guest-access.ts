@@ -7,7 +7,7 @@ import {
 } from '../src/lib/guestAccess';
 import { resolveLyricDraftOnAccountChange, writeLyricDirectDraft } from '../src/lib/lyricDirectDraft';
 
-for (const path of ['/', '/explore', '/studio', '/studio?view=library', '/history', '/suno-library']) {
+for (const path of ['/', '/explore', '/studio', '/studio?view=library', '/history', '/suno-library', '/support', '/support?tab=inquiry']) {
   assert.equal(isGuestAccessiblePath(path), true, path);
 }
 for (const path of ['/my-page', '/lab', '/suno-api-settings', '/admin/users']) {

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { ACCOUNT_SUPPORT_ENTRY, getAccountMenuEntries } from '../src/components/account/accountMenu.ts';
+import { isGuestAccessiblePath } from '../src/lib/guestAccess.ts';
 
 const access = { signedIn: true, isAdmin: false, canMyPage: true, canExplore: true };
 const items = (overrides = {}) => getAccountMenuEntries({ ...access, ...overrides }).filter((id) => id !== 'divider');
@@ -34,7 +35,11 @@ test('세 위치가 같은 컴포넌트를 쓰고 항목을 직접 그리지 않
   for (const source of [app, rail]) assert.doesNotMatch(source, /soridraw-account-menu-(row|mode|logout)/);
 });
 
-test('고객지원 페이지가 없는 동안에는 이동 경로가 없다', () => {
-  assert.equal(ACCOUNT_SUPPORT_ENTRY.path, null);
-  assert.ok(!fs.readFileSync('src/components/account/AccountMenuItems.tsx', 'utf8').includes('준비중'));
+test('고객지원 메뉴는 비로그인도 볼 수 있는 /support 로 이동한다', () => {
+  assert.equal(ACCOUNT_SUPPORT_ENTRY.path, '/support');
+  assert.equal(isGuestAccessiblePath(ACCOUNT_SUPPORT_ENTRY.path), true);
+  const menu = fs.readFileSync('src/components/account/AccountMenuItems.tsx', 'utf8');
+  assert.match(menu, /navigate\(ACCOUNT_SUPPORT_ENTRY\.path\)/);
+  assert.doesNotMatch(menu, /준비중|아직 열리지/);
+  assert.match(fs.readFileSync('src/App.tsx', 'utf8'), /path=\{ACCOUNT_SUPPORT_ENTRY\.path\}/);
 });

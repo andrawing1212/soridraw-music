@@ -216,6 +216,7 @@ import {
   FlaskConical,
   AlertTriangle,
   Bell,
+  Info,
 } from 'lucide-react';
 import { Compass as ExploreCompass } from 'lucide-react';
 import PageFade from './components/PageFade';
@@ -244,6 +245,7 @@ import { recoverFromStaleChunkError, shouldShowStaleChunkRecovery } from './serv
 import StudioPageFrame from './components/studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/StudioLeftRail';
 import AccountMenuItems from './components/account/AccountMenuItems';
+import { ACCOUNT_SUPPORT_ENTRY } from './components/account/accountMenu';
 import NotificationPanel from './components/studio/NotificationPanel';
 import { useNotificationDots017 } from './services/notifications/useNotificationDots017';
 import { findNotificationRecentIndex, projectCompletedExistingGenerations004 } from './services/notifications/notificationInbox004';
@@ -3276,6 +3278,7 @@ function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, 
 const MyPageLazy = lazy(() => import('./pages/MyPage'));
 const LabPageLazy = lazy(() => import('./pages/LabPage'));
 const HomePageLazy = lazy(() => import('./pages/HomePage'));
+const SupportPageLazy = lazy(() => import('./pages/SupportPage'));
 const AdminSunoApiPageLazy = lazy(() => import('./pages/AdminSunoApiPage'));
 const AdminAppSettingsPageLazy = lazy(() => import('./pages/AdminAppSettingsPage'));
 const AdminGeminiAuditPageLazy = lazy(() => import('./pages/AdminGeminiAuditPage'));
@@ -4489,6 +4492,17 @@ function Navigation({
               </AnimatePresence>
             </>
           ) : (
+            <>
+            <button
+              type="button"
+              onClick={() => goToTopNav(ACCOUNT_SUPPORT_ENTRY.path)}
+              data-soridraw-guest-support="true"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-white/75 transition-all hover:bg-white/[0.07] hover:text-white"
+              aria-label="고객지원"
+              title="고객지원"
+            >
+              <Info className="h-5 w-5" aria-hidden="true" />
+            </button>
             <button
               type="button"
               onClick={handleLogin}
@@ -4498,6 +4512,7 @@ function Navigation({
               {isLoggingIn ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
               {isLoggingIn ? 'Logging in...' : 'Login'}
             </button>
+            </>
           )}
         </div>
       </div>
@@ -4559,6 +4574,23 @@ function Navigation({
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
+            {!headerIdentity && (
+              <button
+                type="button"
+                onClick={() => goToTopNav(ACCOUNT_SUPPORT_ENTRY.path)}
+                data-soridraw-guest-support="true"
+                className={cn(
+                  "flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-transparent transition-all",
+                  displayMode === 'studio-black'
+                    ? "text-[#acacb3] hover:bg-transparent hover:text-[#f2f2f4]"
+                    : "text-white/72 hover:bg-[#FFB400]/15 hover:text-[#FFB400]"
+                )}
+                aria-label="고객지원"
+                title="고객지원"
+              >
+                <Info className="h-6 w-6" aria-hidden="true" />
+              </button>
+            )}
             <div className="relative shrink-0">
               {headerIdentity ? (
                 <button
@@ -23785,6 +23817,14 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               <PageFade />
             </>
           )
+        } />
+        {/* #1603: 고객지원은 로그인 여부와 관계없이 볼 수 있다. 분할모드에서는 기존 왼쪽 레일 프레임을 그대로 쓴다. */}
+        <Route path={ACCOUNT_SUPPORT_ENTRY.path} element={
+          <AdminSplitRailFrame {...adminRailProps}>
+            <Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#BBA8CA] animate-spin" /></div>}>
+              <SupportPageLazy />
+            </Suspense>
+          </AdminSplitRailFrame>
         } />
         
         {/* Admin Routes */}

@@ -11,14 +11,10 @@ export type AccountMenuItemId =
   | 'logout';
 
 /**
- * 고객지원 연결 지점(단일). 페이지가 생기면 path 만 채우면 모든 메뉴가 그 화면으로 이동한다.
- * null 인 동안에는 이동하지 않고 메뉴 안에서 안내만 한다(깨진 링크 금지).
+ * 고객지원 연결 지점(단일). 모든 메뉴와 비로그인 상단 버튼이 이 경로로 이동한다.
  * 비로그인 상태에서도 항목이 남도록 signedIn 조건을 걸지 않는다.
  */
-export const ACCOUNT_SUPPORT_ENTRY: { path: string | null; pendingNotice: string } = {
-  path: null,
-  pendingNotice: '고객지원 페이지는 아직 열리지 않았습니다.',
-};
+export const ACCOUNT_SUPPORT_ENTRY = { path: '/support' } as const;
 
 export type AccountMenuAccess = {
   signedIn: boolean;

@@ -52,7 +52,7 @@ export default function AccountMenuItems({
   const [displayMode, setDisplayMode] = useState<SoridrawDisplayMode>(() => readSoridrawDisplayMode());
 
   // 문의 기능이 꺼져 있으면 항상 false 다.
-  const { unread: hasNewSupportAnswer } = useSupportAnswerUnread(signedIn ? auth.currentUser?.uid ?? null : null);
+  const hasNewSupportAnswer = useSupportAnswerUnread(signedIn ? auth.currentUser?.uid ?? null : null);
 
   useEffect(() => {
     const refresh = () => setDisplayMode(readSoridrawDisplayMode());

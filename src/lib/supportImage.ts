@@ -10,6 +10,21 @@ const QUALITIES = [0.82, 0.7, 0.58, 0.46];
 const SHRINK = 0.8;
 const MIN_EDGE = 320;
 
+/**
+ * 캔버스가 WebP 를 만들 수 있는지. 지원하지 않는 브라우저(Safari 계열)는 PNG 를 돌려주므로 결과 형식으로 판정한다.
+ * Rules 는 image/webp 만 받으므로, false 면 첨부 입력을 내놓지 않고 글 문의만 받는다.
+ */
+export function canEncodeWebp(createCanvas: () => Pick<HTMLCanvasElement, 'width' | 'height' | 'toDataURL'> = () => document.createElement('canvas')): boolean {
+  try {
+    const canvas = createCanvas();
+    canvas.width = 1;
+    canvas.height = 1;
+    return canvas.toDataURL('image/webp').startsWith('data:image/webp');
+  } catch {
+    return false;
+  }
+}
+
 export function fitSupportImage(width: number, height: number, maxEdge = SUPPORT_IMAGE_MAX_EDGE): { width: number; height: number } {
   const scale = Math.min(1, maxEdge / Math.max(width, height, 1));
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };

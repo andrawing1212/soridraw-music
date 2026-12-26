@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as config from '../src/constants/supportInquiry.ts';
 import {
+  clearSupportInquiryDrafts,
   hasUnreadSupportAnswer,
   kstDayNumber,
+  nextSupportSeen,
   parseSupportInquiry,
   readSupportInquiryDraft,
   supportInquiryIdCandidates,
@@ -13,13 +15,36 @@ import {
   validateSupportInquiry,
   writeSupportInquiryDraft,
 } from '../src/lib/supportInquiry.ts';
-import { encodeSupportImage, findSupportImageProblem, fitSupportImage } from '../src/lib/supportImage.ts';
+import { canEncodeWebp, encodeSupportImage, findSupportImageProblem, fitSupportImage } from '../src/lib/supportImage.ts';
 
 const read = (file) => fs.readFileSync(file, 'utf8');
 
-test('문의 기능은 기본 OFF 이고, 켜려면 개인정보 안내 문구가 있어야 한다', () => {
+test('문의 기능은 기본 OFF 이고, 안내 문구가 없으면 스위치를 켜도 열리지 않는다', () => {
   assert.equal(config.SUPPORT_INQUIRY_ENABLED, false);
-  if (config.SUPPORT_INQUIRY_ENABLED) assert.notEqual(config.SUPPORT_INQUIRY_PRIVACY_NOTICE.trim(), '');
+  assert.match(read('src/constants/supportInquiry.ts'), /const SUPPORT_INQUIRY_SWITCH = false;/);
+  assert.match(read('src/constants/supportInquiry.ts'), /SUPPORT_INQUIRY_SWITCH && SUPPORT_INQUIRY_PRIVACY_NOTICE\.trim\(\) !== ''/);
+});
+
+test('WebP 를 못 만드는 브라우저(PNG 반환·오류)는 첨부 불가로 판정한다', () => {
+  const canvas = (result) => () => ({ width: 0, height: 0, toDataURL: () => result });
+  assert.equal(canEncodeWebp(canvas('data:image/webp;base64,x')), true);
+  assert.equal(canEncodeWebp(canvas('data:image/png;base64,x')), false);
+  assert.equal(canEncodeWebp(() => { throw new Error('no canvas'); }), false);
+});
+
+test('읽음 기준: 방금 본 답변은 늦게 온 신호에 다시 뜨지 않고, 이후 답변은 뜬다', () => {
+  const answeredAt = 1_000_000;
+  const seen = nextSupportSeen(0, 0, [{ answeredAtMs: answeredAt }, { answeredAtMs: 0 }]);
+  assert.equal(hasUnreadSupportAnswer(answeredAt + 2_000, seen), false);
+  assert.equal(hasUnreadSupportAnswer(answeredAt + 3_600_000, seen), true);
+  assert.equal(nextSupportSeen(0, 42, []), 42);
+  assert.equal(nextSupportSeen(99, 42, []), 99);
+});
+
+test('로그아웃 정리: 문의 작성 글만 지운다', () => {
+  const map = new Map([['soridraw_support_inquiry_draft_v1_a', '1'], ['other', '2'], ['soridraw_support_inquiry_draft_v1_b', '3']]);
+  clearSupportInquiryDrafts({ get length() { return map.size; }, key: (i) => [...map.keys()][i], removeItem: (k) => map.delete(k) });
+  assert.deepEqual([...map.keys()], ['other']);
 });
 
 test('OFF 일 때 작성·관리 화면은 플래그 뒤에서만 불러온다', () => {

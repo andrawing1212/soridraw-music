@@ -247,6 +247,7 @@ import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/St
 import AccountMenuItems from './components/account/AccountMenuItems';
 import { ACCOUNT_SUPPORT_ENTRY } from './components/account/accountMenu';
 import { SUPPORT_INQUIRY_ENABLED } from './constants/supportInquiry';
+import { clearSupportInquiryDrafts } from './lib/supportInquiry';
 import NotificationPanel from './components/studio/NotificationPanel';
 import { useNotificationDots017 } from './services/notifications/useNotificationDots017';
 import { findNotificationRecentIndex, projectCompletedExistingGenerations004 } from './services/notifications/notificationInbox004';
@@ -10340,6 +10341,7 @@ const toggleCycleVariantSelection = (
 
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
+      if (SUPPORT_INQUIRY_ENABLED && !currentUser) clearSupportInquiryDrafts(window.localStorage);
       const nextMusicNoteUiUid = currentUser?.uid || null;
       if (musicNoteActiveUiUid !== nextMusicNoteUiUid) {
         // Never leave account A's active list visible while account B hydrates.

@@ -73,6 +73,16 @@ async function ensureVerifiedEmailToken(): Promise<void> {
 
 export const SUPPORT_DAILY_LIMIT_MESSAGE = '문의를 접수하지 못했습니다. 하루 3건까지 보낼 수 있으니, 이미 3건을 보냈다면 내일 다시 시도해 주세요.';
 
+/** 거절된 슬롯이 실은 방금 접수된 내 문의인지(응답 유실·SDK 재시도) 확인한다. 거절됐을 때만 1회 읽는다. */
+async function isAlreadySent(id: string, input: SupportInquiryInput): Promise<boolean> {
+  try {
+    const data = (await getDoc(inquiryRef(id))).data();
+    return data?.status === 'waiting' && data.title === input.title && data.body === input.body;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 문의와 첨부를 한 번에 만든다. transaction 은 오프라인에서 대기열에 남지 않고 바로 실패한다.
  * 이미 쓰인 슬롯은 Rules 가 수정으로 보고 거절하므로 다음 후보를 시도한다.
@@ -105,6 +115,7 @@ export async function createInquiry(
       return id;
     } catch (error) {
       if ((error as { code?: string } | null)?.code !== 'permission-denied') throw error;
+      if (await isAlreadySent(id, input)) return id;
     }
   }
   throw new Error(SUPPORT_DAILY_LIMIT_MESSAGE);
@@ -121,7 +132,7 @@ export async function loadInquiryAttachments(id: string, count: number): Promise
 
 export class SupportAnswerConflictError extends Error {
   constructor() {
-    super('다른 관리자가 먼저 답변했습니다. 목록을 다시 불러와 주세요.');
+    super('다른 관리자가 먼저 답변했습니다.');
   }
 }
 

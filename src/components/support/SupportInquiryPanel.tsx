@@ -9,8 +9,9 @@ import {
 } from '../../constants/supportInquiry';
 import { SUPPORT_CATEGORIES, type SupportCategory } from '../../data/supportContent';
 import { auth } from '../../firebase';
-import { compressSupportImage } from '../../lib/supportImage';
+import { canEncodeWebp, compressSupportImage } from '../../lib/supportImage';
 import {
+  nextSupportSeen,
   readSupportInquiryDraft,
   validateSupportInquiry,
   writeSupportInquiryDraft,
@@ -19,7 +20,12 @@ import {
 } from '../../lib/supportInquiry';
 import { createInquiry, listMyInquiries } from '../../services/supportInquiryService';
 import InquiryAttachments from './InquiryAttachments';
-import { useSupportAnswerUnread } from './useSupportAnswerUnread';
+import {
+  readSupportAnswerSeen,
+  readSupportAnswerSignal,
+  useSupportAnswerUnread,
+  writeSupportAnswerSeen,
+} from './useSupportAnswerUnread';
 
 const CARD = 'rounded-2xl border border-[var(--border-color)] bg-[var(--card-bg)]';
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ffbb22]';
@@ -65,7 +71,9 @@ function SignedInInquiry({ user }: { user: User }) {
   const sendingRef = useRef(false);
   const failedRef = useRef(false);
   const imagesRef = useRef<Image[]>([]);
-  const { unread, markSeen } = useSupportAnswerUnread(uid);
+  const unread = useSupportAnswerUnread(uid);
+  const [freshIds, setFreshIds] = useState<string[]>([]);
+  const [canAttach] = useState(() => canEncodeWebp());
   imagesRef.current = images;
 
   useEffect(() => () => imagesRef.current.forEach((image) => URL.revokeObjectURL(image.url)), []);
@@ -73,8 +81,12 @@ function SignedInInquiry({ user }: { user: User }) {
 
   const reload = useCallback(async () => {
     setListError(false);
+    const signal = readSupportAnswerSignal(uid);
     try {
       const next = await listMyInquiries(uid);
+      const seen = readSupportAnswerSeen(uid);
+      setFreshIds((current) => [...current, ...next.filter((item) => item.answeredAtMs > seen).map((item) => item.id)]);
+      writeSupportAnswerSeen(uid, nextSupportSeen(seen, signal, next));
       setItems(next);
       return next;
     } catch (error) {
@@ -85,8 +97,6 @@ function SignedInInquiry({ user }: { user: User }) {
   }, [uid]);
 
   useEffect(() => { void reload(); }, [reload]);
-  // 답변이 보이는 화면에 들어오면 읽음 처리한다.
-  useEffect(() => { if (items && unread) markSeen(); }, [items, unread, markSeen]);
 
   const patch = (next: Partial<SupportInquiryInput>) => {
     setNotice(null);
@@ -144,7 +154,8 @@ function SignedInInquiry({ user }: { user: User }) {
       // 직전 전송이 응답만 못 받고 접수됐을 수 있으면 먼저 내역을 확인해 중복 접수를 막는다.
       if (failedRef.current) {
         known = await reload();
-        if (known?.some((item) => item.title === value.title && item.body === value.body && item.status === 'waiting')) {
+        if (!known) throw new Error('앞서 보낸 문의가 접수됐는지 확인할 수 없어 다시 보내지 않았습니다. 연결 후 다시 시도해 주세요.');
+        if (known.some((item) => item.title === value.title && item.body === value.body && item.status === 'waiting')) {
           await finish('앞서 보낸 문의가 이미 접수되어 있습니다.');
           return;
         }
@@ -190,7 +201,12 @@ function SignedInInquiry({ user }: { user: User }) {
               <textarea className={FIELD} rows={7} value={input.body} maxLength={SUPPORT_INQUIRY_BODY_MAX} onChange={(event) => patch({ body: event.target.value })} />
             </label>
 
-            <div className="space-y-2">
+            {!canAttach && (
+              <p data-soridraw-support-no-attach="true" className="break-keep text-xs font-bold leading-5 text-[var(--text-secondary)]">
+                이 브라우저에서는 스크린샷을 첨부할 수 없습니다(iPhone·iPad와 Safari 등). 글 문의는 보낼 수 있고, 첨부가 필요하면 PC나 Android의 Chrome에서 작성해 주세요.
+              </p>
+            )}
+            {canAttach && <div className="space-y-2">
               <p className="text-xs font-bold text-[var(--text-secondary)]">스크린샷 (선택, 최대 {SUPPORT_INQUIRY_MAX_IMAGES}장)</p>
               <div className="flex flex-wrap items-start gap-2">
                 {images.map((image, index) => (
@@ -217,7 +233,7 @@ function SignedInInquiry({ user }: { user: User }) {
                   </label>
                 )}
               </div>
-            </div>
+            </div>}
           </fieldset>
 
           {SUPPORT_INQUIRY_PRIVACY_NOTICE && (
@@ -236,6 +252,12 @@ function SignedInInquiry({ user }: { user: User }) {
 
       <section aria-label="내 문의 내역" className="space-y-2">
         <h2 className="text-base font-black">내 문의 내역</h2>
+        {unread && items && (
+          <div role="status" className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${CARD}`}>
+            <p className="text-sm font-bold">새 답변이 도착했습니다.</p>
+            <button type="button" className={SUB_BUTTON} onClick={() => void reload()}>내역 새로고침</button>
+          </div>
+        )}
         {listError && (
           <div role="alert" className={`flex flex-wrap items-center justify-between gap-3 px-4 py-4 ${CARD}`}>
             <p className="text-sm font-bold">내역을 불러오지 못했습니다.</p>
@@ -257,6 +279,7 @@ function SignedInInquiry({ user }: { user: User }) {
                   <span className={`rounded-full px-2 py-0.5 font-black ${item.status === 'answered' ? 'bg-[#FFB400]/20 text-[var(--text-primary)]' : 'bg-[var(--bg-secondary)]'}`}>
                     {item.status === 'answered' ? '답변 완료' : '답변 대기'}
                   </span>
+                  {freshIds.includes(item.id) && <span className="rounded-full bg-[#FFB400] px-2 py-0.5 font-black text-black">새 답변</span>}
                   {item.category}
                   <span>{formatDate(item.createdAtMs)}</span>
                 </span>

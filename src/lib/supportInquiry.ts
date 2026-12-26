@@ -117,6 +117,26 @@ export function writeSupportInquiryDraft(storage: TextStorage, uid: string, inpu
 
 export const supportAnswerSeenKey = (uid: string) => `soridraw_support_seen_answer_v1_${uid}`;
 
+/** 답변 저장 직후에 관리자 기기 시계로 쓰는 신호가 서버의 답변 시각보다 살짝 늦을 수 있는 폭. */
+const ANSWER_SIGNAL_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * 내역을 읽은 뒤의 읽음 기준. 신호가 아직 프로필 캐시에 오지 않았어도 방금 보여 준 답변은 읽음으로 쳐서,
+ * 늦게 도착한 신호가 '새 답변'을 다시 띄우지 않게 한다.
+ */
+export function nextSupportSeen(seen: number, signalBeforeRead: number, items: Array<{ answeredAtMs: number }>): number {
+  const latest = Math.max(0, ...items.map((item) => item.answeredAtMs));
+  return Math.max(seen || 0, signalBeforeRead || 0, latest ? latest + ANSWER_SIGNAL_SKEW_MS : 0);
+}
+
+/** 로그아웃하면 이 기기에 남은 작성 중 문의 글을 지운다. */
+export function clearSupportInquiryDrafts(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>): void {
+  try {
+    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+    keys.forEach((key) => { if (key?.startsWith(draftKey(''))) storage.removeItem(key); });
+  } catch {}
+}
+
 /** users 문서의 supportAnsweredAt 신호가 이 기기에서 마지막으로 확인한 값보다 새로우면 미확인. */
 export const hasUnreadSupportAnswer = (signal: unknown, seen: unknown): boolean => {
   const at = Number(signal) || 0;

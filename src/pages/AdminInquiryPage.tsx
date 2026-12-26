@@ -13,6 +13,11 @@ import {
 } from '../services/supportInquiryService';
 
 type Filter = SupportInquiry['status'] | 'all';
+/** base 는 쓰기 시작할 때 본 답변 시각. 그 사이 답변이 바뀌면 초안을 입력란에 덮어 보이지 않고 따로 보여 준다. */
+type AnswerDraft = { text: string; base: number; stale?: string };
+
+const editorValue = (item: SupportInquiry, draft?: AnswerDraft) => (draft && draft.base === item.answeredAtMs ? draft.text : item.answer);
+const staleDraft = (item: SupportInquiry, draft?: AnswerDraft) => (draft && draft.base !== item.answeredAtMs ? draft.text : draft?.stale);
 
 const FILTERS: Array<[Filter, string]> = [['waiting', '답변 대기'], ['answered', '답변 완료'], ['all', '전체']];
 const CARD = 'rounded-2xl border border-[var(--border-color)] bg-[var(--card-bg)]';
@@ -30,7 +35,7 @@ export default function AdminInquiryPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, AnswerDraft>>({});
   const requestRef = useRef(0);
 
   const load = useCallback(async (current: Filter, previous: SupportInquiryPage | null = null) => {
@@ -62,14 +67,17 @@ export default function AdminInquiryPage() {
       await load(filter);
     } catch (actionError) {
       console.error(failure, actionError);
-      setError(actionError instanceof SupportAnswerConflictError ? actionError.message : failure);
+      if (actionError instanceof SupportAnswerConflictError) {
+        await load(filter);
+        setError(`${actionError.message} 내 초안은 해당 문의에 남아 있습니다('전체'에서 확인).`);
+      } else setError(failure);
     } finally {
       setBusy(false);
     }
   };
 
   const answer = (item: SupportInquiry) => {
-    const { value, problem } = validateSupportAnswer(answers[item.id] ?? item.answer);
+    const { value, problem } = validateSupportAnswer(editorValue(item, answers[item.id]));
     if (problem) {
       setError(problem);
       return;
@@ -141,10 +149,19 @@ export default function AdminInquiryPage() {
                       rows={6}
                       maxLength={SUPPORT_INQUIRY_ANSWER_MAX}
                       disabled={busy}
-                      value={answers[item.id] ?? item.answer}
-                      onChange={(event) => setAnswers((current) => ({ ...current, [item.id]: event.target.value }))}
+                      value={editorValue(item, answers[item.id])}
+                      onChange={(event) => {
+                        const text = event.target.value;
+                        setAnswers((current) => ({ ...current, [item.id]: { text, base: item.answeredAtMs, stale: staleDraft(item, current[item.id]) } }));
+                      }}
                     />
                   </label>
+                  {staleDraft(item, answers[item.id]) && (
+                    <div className="rounded-xl bg-[var(--bg-secondary)] px-3 py-3">
+                      <p className="text-xs font-black">저장되지 않은 내 초안 — 그 사이 답변이 바뀌었습니다. 위의 현재 답변을 확인하세요.</p>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-sm font-medium leading-6">{staleDraft(item, answers[item.id])}</p>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <button type="button" className={`${BUTTON} bg-[#BBA8CA] text-[#1b161d]`} disabled={busy} onClick={() => answer(item)}>
                       {item.status === 'answered' ? '답변 수정' : '답변 등록'}

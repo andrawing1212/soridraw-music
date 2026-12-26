@@ -1,7 +1,8 @@
 // SORIDRAW_926_SESSION_PROFILE_STRUCTURE_CACHE
 // SORIDRAW_API_SETTINGS_ENTRY_ZERO_SERVER_20260904
 // SORIDRAW_892_CACHE_SYNC_VERSION_FOUNDATION
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { playPageFade } from '../lib/pageFade';
 import { motion } from '../lib/scaledMotion';
 import { useLocation } from 'react-router-dom';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
@@ -329,6 +330,14 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
    else next.delete('tab');
    navigate({ search: next.toString(), hash: location.hash }, { preventScrollReset: true });
  };
+ // 마이페이지↔설정 탭이 실제로 바뀐 때만 본문을 페이드한다(탭 버튼 줄 제외, 페이지 첫 진입은 PageFade 담당).
+ const tabLayoutRef = useRef<HTMLDivElement | null>(null);
+ const shownSettingsRef = useRef(settings);
+ useLayoutEffect(() => {
+   if (shownSettingsRef.current === settings) return;
+   shownSettingsRef.current = settings;
+   if (tabLayoutRef.current) playPageFade([...tabLayoutRef.current.children].filter((child) => child.tagName !== 'NAV'));
+ }, [settings]);
  const [apiFocus, setApiFocus] = useState(0);
  const handledApiFocusRef = React.useRef(0);
  const [clicheFocus, setClicheFocus] = useState(0);
@@ -796,7 +805,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
    />
  }>
  <div className="min-h-screen bg-[var(--sb-page,#0f0f10)] px-3 pt-20 pb-16 text-white sm:px-6">
- <div className={`@container mx-auto max-w-6xl space-y-5 ${settings ? 'my-page-settings' : ''}`}>
+ <div ref={tabLayoutRef} className={`@container mx-auto max-w-6xl space-y-5 ${settings ? 'my-page-settings' : ''}`}>
  <nav aria-label="내 계정" className="flex items-center justify-between gap-2">
  <div className="flex rounded-2xl bg-[#1a1a1c] p-1">
  {[{ label: '마이페이지', value: false }, { label: '설정', value: true }].map(({ label, value }) => (

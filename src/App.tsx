@@ -220,6 +220,7 @@ import {
   Bell,
 } from 'lucide-react';
 import { Compass as ExploreCompass } from 'lucide-react';
+import PageFade from './components/PageFade';
 import { motion, AnimatePresence, PopupFrame, PopupPresence, useIsPresent } from './lib/scaledMotion';
 import { scaleAnimationMs } from './lib/animationScale';
 import { createPortal } from 'react-dom';
@@ -3240,7 +3241,7 @@ function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, 
       window.removeEventListener('storage', refresh);
     };
   }, []);
-  if (displayMode !== 'studio-black') return <>{children}</>;
+  if (displayMode !== 'studio-black') return <>{children}<PageFade /></>;
   return (
     <StudioPageFrame workspaceView="my-page" lockViewport={false} rightRail={null} leftRail={
       <StudioLeftRail
@@ -3269,6 +3270,7 @@ function AdminSplitRailFrame({ children, user, recentHistory, onOpenRecentSong, 
       />
     }>
       {children}
+      <PageFade />
     </StudioPageFrame>
   );
 }
@@ -3975,6 +3977,7 @@ function FeatureUnavailablePage({ label, fallbackPath }: { label: string; fallba
             이용 가능한 메뉴로 이동
           </button>
         )}
+        <PageFade />
       </div>
     </main>
   );
@@ -20898,6 +20901,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           canAccessNavigationMenu('home') ? (
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-violet-300 animate-spin" /></div>}>
               <HomePageLazy user={user} onLogin={handleLogin} isLoggingIn={isLoggingIn} menuVisibility={menuVisibilityForCurrentUser} />
+              <PageFade />
             </Suspense>
           ) : (
             <FeatureUnavailablePage label="홈" fallbackPath={navigationFallbackPath} />
@@ -20905,7 +20909,10 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         } />
         <Route path="/explore" element={
           canAccessNavigationMenu('explore') ? (
-            <ExploreShellLazy isAdminUser={isAdminUser} recentHistory={history} updateFavorite={updateFavorite} onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined} />
+            <>
+              <ExploreShellLazy isAdminUser={isAdminUser} recentHistory={history} updateFavorite={updateFavorite} onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined} />
+              <PageFade />
+            </>
           ) : (
             <FeatureUnavailablePage label="익스플로어" fallbackPath={navigationFallbackPath} />
           )
@@ -22133,6 +22140,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
                               showMusicApiGeneration={menuVisibility.library}
                             />
+                            <PageFade view="music-note" />
                           </Suspense>
                         ) : (
                           <div className="soridraw-studio-workspace-loading">로그인이 필요합니다.</div>
@@ -22142,10 +22150,13 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       <section className="soridraw-studio-workspace-page soridraw-studio-workspace-page--library" aria-label="라이브러리 작업공간">
                         <Suspense fallback={<div className="soridraw-studio-workspace-loading"><Loader2 className="h-8 w-8 animate-spin text-brand-orange" /></div>}>
                           <SunoLibraryPageLazy appUser={user || auth.currentUser} />
+                          <PageFade view="library" />
                         </Suspense>
                       </section>
                     ) : (
                       <>
+                    {/* 주소의 ?view=가 아직 반영되지 않은 임시 화면은 세지 않는다. */}
+                    {studioWorkspaceView === studioRailActiveWorkspace && <PageFade view={studioWorkspaceView} />}
                     {studioWorkspaceView !== 'create' && liveSelectedKeywordItems.length > 0 && (
                       <Portal>
                         <div className="soridraw-live-keywords-fixed" role="region" aria-label="현재 선택된 키워드">
@@ -23741,6 +23752,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
                       showMusicApiGeneration={menuVisibility.library}
                     />
+                    <PageFade />
                   </Suspense>
                 </StudioPageFrame>
               ) : (
@@ -23762,6 +23774,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
                     showMusicApiGeneration={menuVisibility.library}
                   />
+                  <PageFade />
                 </Suspense>
               )
             ) : (
@@ -23776,6 +23789,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           canAccessNavigationMenu('library') ? (
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}>
               <SunoLibraryPageLazy appUser={user || auth.currentUser} />
+              <PageFade />
             </Suspense>
           ) : (
             <FeatureUnavailablePage label="라이브러리" fallbackPath={navigationFallbackPath} />
@@ -23785,6 +23799,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           canAccessNavigationMenu('myPage') ? (
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}>
               <SunoApiSettingsPageLazy showMusicApi={menuVisibility.library} />
+              <PageFade />
             </Suspense>
           ) : (
             <FeatureUnavailablePage label="마이페이지" fallbackPath={navigationFallbackPath} />
@@ -23811,6 +23826,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 showExplore={menuVisibilityForCurrentUser.explore}
                 showMusicApi={menuVisibility.library}
               />
+              <PageFade />
             </Suspense>
           ) : (
             <Navigate to="/" replace />
@@ -23829,6 +23845,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           ) : user ? (
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-[#BBA8CA] animate-spin" /></div>}>
               <LabPageLazy />
+              <PageFade />
             </Suspense>
           ) : (
             <Navigate to="/" replace />

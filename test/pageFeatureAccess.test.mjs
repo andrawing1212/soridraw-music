@@ -7,6 +7,7 @@ import {
   isPageListed,
   narrowMenuVisibility,
 } from '../src/lib/pageFeatureAccess.ts';
+import { ADMIN_VERIFICATION_MODE, getScreenPageIds, needsAdminRoleVerification } from '../src/lib/adminRoleVerification.ts';
 import { getAccountMenuEntries } from '../src/components/account/accountMenu.ts';
 
 const guest = { signedIn: false, authReady: true, isAdminVerified: false, uid: null };
@@ -63,4 +64,19 @@ test('고객지원 항목: 기본은 기존 순서, 막히면 항목만 빠지�
     getAccountMenuEntries({ ...base, signedIn: true, canSupport: false }),
     ['my-page', 'my-muse', 'settings', 'divider', 'design-mode', 'divider', 'logout'],
   );
+});
+
+test('관리자 확인 방식: 기본은 passive(요청 0), on-demand 는 캐시 관리자 + admin 화면 + 미확인일 때만', () => {
+  assert.equal(ADMIN_VERIFICATION_MODE, 'passive');
+  const snapshot = { v: 1, rev: 1, flags: { 'page.library': 'admin', 'page.lab': 'off' } };
+  const base = { cachedAdmin: true, checkStarted: false, screen: getScreenPageIds('/studio', 'library'), snapshot };
+  assert.equal(needsAdminRoleVerification(base), false);
+  const on = { ...base, mode: 'on-demand' };
+  assert.equal(needsAdminRoleVerification(on), true);
+  assert.equal(needsAdminRoleVerification({ ...on, cachedAdmin: false }), false);
+  assert.equal(needsAdminRoleVerification({ ...on, checkStarted: true }), false);
+  assert.equal(needsAdminRoleVerification({ ...on, snapshot: null }), false);
+  assert.equal(needsAdminRoleVerification({ ...on, screen: getScreenPageIds('/lab', 'create') }), false);
+  assert.equal(needsAdminRoleVerification({ ...on, screen: getScreenPageIds('/studio', 'create') }), false);
+  assert.deepEqual(getScreenPageIds('/admin/users', 'library'), []);
 });

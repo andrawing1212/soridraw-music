@@ -247,6 +247,8 @@ import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/St
 import AccountMenuItems from './components/account/AccountMenuItems';
 import { ACCOUNT_SUPPORT_ENTRY } from './components/account/accountMenu';
 import { FeatureUserProvider } from './hooks/useFeatureAccess';
+import { ADMIN_ROLE_VERIFY_EVENT, getScreenPageIds, needsAdminRoleVerification } from './lib/adminRoleVerification';
+import { readFeatureFlagSnapshot } from './services/featureFlagService';
 import { usePageFeatureGates } from './hooks/usePageFeatureGates';
 import type { FeatureUserContext } from './lib/featureAccess';
 import { isPageListed, narrowMenuVisibility, type PageFeatureId } from './lib/pageFeatureAccess';
@@ -10061,6 +10063,16 @@ const toggleCycleVariantSelection = (
   };
   const pageGates = usePageFeatureGates(featureUser);
   const listedMenuVisibility = useMemo(() => narrowMenuVisibility(menuVisibility, pageGates), [menuVisibility, pageGates]);
+  // 관리자 확인 방식은 lib/adminRoleVerification.ts 가 정한다. 현재(passive)는 아무것도 요청하지 않는다.
+  useEffect(() => {
+    if (!user || !needsAdminRoleVerification({
+      cachedAdmin: isAdminUser,
+      checkStarted: Boolean(serverRoleChecked),
+      screen: getScreenPageIds(location.pathname, studioWorkspaceView),
+      snapshot: readFeatureFlagSnapshot(),
+    })) return;
+    window.dispatchEvent(new CustomEvent(ADMIN_ROLE_VERIFY_EVENT, { detail: { uid: user.uid } }));
+  }, [isAdminUser, location.pathname, pageGates, serverRoleChecked, studioWorkspaceView, user]);
   useEffect(() => {
     if (!user) {
       setEmailVerificationGate('idle');
@@ -10759,7 +10771,12 @@ const toggleCycleVariantSelection = (
           attachUserRoleListenerFromGate();
         };
         window.addEventListener(GEMINI_SELECTION_VERIFY_EVENT, onGeminiProfileVerification);
-        detachGeminiProfileVerification = () => window.removeEventListener(GEMINI_SELECTION_VERIFY_EVENT, onGeminiProfileVerification);
+        // #1603: 관리자 확인 방식이 on-demand 일 때만 오는 요청. 같은 루트 리스너를 재사용한다.
+        window.addEventListener(ADMIN_ROLE_VERIFY_EVENT, onGeminiProfileVerification);
+        detachGeminiProfileVerification = () => {
+          window.removeEventListener(GEMINI_SELECTION_VERIFY_EVENT, onGeminiProfileVerification);
+          window.removeEventListener(ADMIN_ROLE_VERIFY_EVENT, onGeminiProfileVerification);
+        };
         if (!cachedUserProfileForRefresh || needsGeminiSelectionVerification(currentUser.uid)) {
           attachUserRoleListenerFromGate();
         } else {

@@ -51,6 +51,8 @@ document.querySelector('#start').onclick = () => {
   }
   active = document.createElement('iframe');
   active.title = 'Suno';
+  // 앱 플레이어(ExploreSunoPlayer)와 같은 sandbox: 실기기 확인이 앱 조건과 같아야 한다.
+  active.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
   active.referrerPolicy = 'no-referrer';
   active.src = 'https://suno.com/embed/' + id;
   active.width = '100%';

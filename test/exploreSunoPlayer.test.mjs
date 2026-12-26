@@ -1,0 +1,75 @@
+// Suno 플레이어: TEST·NEW 배지(관리자 시험 중에만)와 iframe 최소 sandbox (#1603, #1604).
+// 실행: node --test test/exploreSunoPlayer.test.mjs
+// 합성 검사: 실제 플레이어·훅·배지를 묶는다. 값 보관소는 Firebase 를 쓰지 않는다.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const id = '00000000-1111-4222-8333-444444444444';
+const KEY = 'explore.sunoEmbedPlayback';
+
+const bundle = async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `export * from './src/hooks/useFeatureAccess';
+        export { ExploreSunoPlayer } from './src/components/explore/ExploreSunoPlayer';
+        export { ingestFeatureFlagValue } from './src/services/featureFlagService';`,
+      resolveDir: root,
+      loader: 'ts',
+    },
+    bundle: true, write: false, outdir: 'out', format: 'cjs', platform: 'node', jsx: 'automatic', logLevel: 'silent',
+    external: ['react', 'react/jsx-runtime'],
+    loader: { '.css': 'empty' },
+  });
+  const module = { exports: {} };
+  new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, require);
+  return module.exports;
+};
+
+async function render({ state, admin }) {
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); } };
+  globalThis.window = { location: { hostname: 'soridraw.com' }, dispatchEvent() {} };
+  const app = await bundle();
+  app.ingestFeatureFlagValue(JSON.stringify({ v: 1, rev: 1, flags: { [KEY]: state } }));
+  let serverReads = 0;
+  const user = { signedIn: true, authReady: true, isAdminVerified: admin, uid: 'u1' };
+  const adminSource = {
+    cachedAdmin: admin, listenerStarted: admin, adminCheckPending: false,
+    readIsAdmin: async () => { serverReads += 1; return admin; },
+  };
+  const request = { id: 't1', title: '합성 곡', selected: 'https://suno.com/song/' + id };
+  const html = renderToStaticMarkup(createElement(app.FeatureUserProvider, { user, admin: adminSource },
+    createElement(app.ExploreSunoPlayer, { request, close() {} })));
+  return { html, serverReads };
+}
+
+const BADGE = `data-testid="feature-test-badge-${KEY}"`;
+
+test('TEST·NEW 는 확인된 관리자의 미공개 시험에서만 보인다', async () => {
+  assert.ok((await render({ state: 'admin', admin: true })).html.includes(BADGE));
+  for (const options of [
+    { state: 'member', admin: true },
+    { state: 'public', admin: true },
+    { state: 'public', admin: false },
+    { state: 'member', admin: false },
+  ]) {
+    const { html, serverReads } = await render(options);
+    assert.ok(!html.includes(BADGE), JSON.stringify(options));
+    assert.equal(serverReads, 0);
+  }
+});
+
+test('iframe 은 재생에 필요한 권한만 갖고 앱 창 이동은 허용하지 않는다', async () => {
+  const { html } = await render({ state: 'public', admin: false });
+  assert.equal(html.match(/<iframe /g).length, 1);
+  assert.equal(html.match(/ sandbox="([^"]*)"/)[1],
+    'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+});

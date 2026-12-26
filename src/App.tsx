@@ -26786,8 +26786,6 @@ function SongStructureIntegratedControlComponent({
   const [showTitleTooltip, setShowTitleTooltip] = useStableHoverTooltip(60);
   const contentRef = useRef<HTMLDivElement>(null);
   const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
-  // 모바일은 배경·패널이 나타날 때 뒤쪽 버튼이 번쩍이는 문제(05100896d) 때문에 효과를 계속 쓰지 않는다.
-  const isSectionCustomInstant = useMediaQuery('(max-width: 767px)');
   const customModalHistoryPushedRef = useRef(false);
   const customModalBackdropMouseDownRef = useRef(false);
   const [draftStructure, setDraftStructure] = useState<CustomSectionItem[]>([]);
@@ -28537,8 +28535,8 @@ function SongStructureIntegratedControlComponent({
       <AnimatePresence>
         {isCustomModalOpen && (
           <motion.div
-            popup={isSectionCustomInstant ? 'instant' : 'backdrop'}
-            className="studio-section-custom-modal-backdrop fixed inset-0 z-[140] bg-black/40 backdrop-blur-[1px] md:backdrop-blur-sm flex items-center justify-center px-4 overscroll-none"
+            popup="backdrop"
+            className="studio-section-custom-modal-backdrop fixed inset-0 z-[140] bg-black/40 md:backdrop-blur-sm flex items-center justify-center px-4 overscroll-none"
             onPointerDown={(e) => {
               customModalBackdropMouseDownRef.current = e.target === e.currentTarget;
             }}
@@ -28555,7 +28553,7 @@ function SongStructureIntegratedControlComponent({
             }}
           >
             <motion.div
-              popup={isSectionCustomInstant ? 'instant' : 'studioModal'}
+              popup="studioModal"
               className="studio-section-custom-modal-panel w-full max-w-4xl h-[86vh] rounded-3xl bg-[var(--card-bg)] border border-[var(--modal-soft-border)] shadow-2xl overflow-hidden flex flex-col"
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}

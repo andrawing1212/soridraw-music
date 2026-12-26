@@ -39,8 +39,6 @@ const effects = {
   kakaoWarning: { from: { opacity: 0, scale: 0.96, y: 24 } },
   sunoGuide: { from: { opacity: 0, scale: 0.96, y: 14 }, transition: { duration: 0.18 } },
   sunoUrl: { from: { opacity: 0, scale: 0.96, y: 12 }, transition: { duration: 0.18 } },
-  // 효과 없이 즉시 표시(모바일 섹션 커스텀: 05100896d 깜박임 수정 유지)
-  instant: { from: {}, transition: { duration: 0 } },
 } satisfies Record<string, PopupEffect>;
 
 export type PopupEffectName = keyof typeof effects;

@@ -18,7 +18,7 @@ requireText('SORIDRAW_AUTH_NAV_READINESS_035', '035 marker');
 requireText('const pendingAuthNavigationRef = useRef(false);', 'pending auth navigation ref');
 requireText('if (!isAuthReady || !pendingAuthNavigationRef.current) return;', 'post-restore pending navigation guard');
 requireText('if (!user) handleLogin();', 'signed-out login after auth restore');
-requireText('const canContinueTopNavigation = () => {', 'shared navigation readiness helper');
+requireText('const canContinueTopNavigation = (path: string) => {', 'shared navigation readiness helper');
 requireText("if (!isAuthReady) {\n      pendingAuthNavigationRef.current = true;\n      return true;", 'auth-pending navigation allowance');
 requireText("if (!user) {\n      handleLogin();\n      return false;", 'resolved signed-out navigation block');
 
@@ -29,7 +29,7 @@ const topNav = functionSlice(
 if (topNav.includes('if (!isAuthReady) return;')) {
   throw new Error('[035] desktop top navigation still silently drops taps while auth restores');
 }
-if (!topNav.includes('if (!canContinueTopNavigation()) return;')) {
+if (!topNav.includes('if (!canContinueTopNavigation(path)) return;')) {
   throw new Error('[035] desktop top navigation does not use the shared readiness helper');
 }
 
@@ -40,7 +40,7 @@ const compactNav = functionSlice(
 if (compactNav.includes('if (!isAuthReady) return;')) {
   throw new Error('[035] compact mobile navigation still silently drops taps while auth restores');
 }
-if (!compactNav.includes('if (!canContinueTopNavigation()) return;')) {
+if (!compactNav.includes('if (!canContinueTopNavigation(item.path)) return;')) {
   throw new Error('[035] compact mobile navigation does not use the shared readiness helper');
 }
 

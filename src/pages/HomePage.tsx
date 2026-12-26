@@ -1,3 +1,4 @@
+import { isGuestAccessiblePath } from '../lib/guestAccess';
 import React from 'react';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { Sparkles, Wand2, Library, Heart, User as UserIcon, ArrowRight, Music2, Mic2 } from 'lucide-react';
@@ -50,7 +51,7 @@ export default function HomePage({ user, onLogin, isLoggingIn, menuVisibility }:
   const navigate = useNavigate();
 
   const go = (path: string) => {
-    if (!user) {
+    if (!user && !isGuestAccessiblePath(path)) {
       onLogin();
       return;
     }

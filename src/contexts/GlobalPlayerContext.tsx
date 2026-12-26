@@ -60,7 +60,7 @@ const GlobalPlayerContext = createContext<GlobalPlayerContextType | null>(null);
 
 type GlobalPlayerControlsContextType = Pick<
   GlobalPlayerContextType,
-  'currentTrack' | 'isPlaying' | 'playTrack' | 'togglePlayPause' | 'setIsSharedPlayerMode'
+  'currentTrack' | 'isPlaying' | 'playTrack' | 'togglePlayPause' | 'setIsSharedPlayerMode' | 'clearPlayer'
 >;
 
 const GlobalPlayerControlsContext = createContext<GlobalPlayerControlsContextType | null>(null);
@@ -632,7 +632,8 @@ export function GlobalPlayerProvider({ children }: { children: React.ReactNode }
     playTrack,
     togglePlayPause,
     setIsSharedPlayerMode,
-  }), [currentTrack, isPlaying, playTrack, togglePlayPause, setIsSharedPlayerMode]);
+    clearPlayer,
+  }), [currentTrack, isPlaying, playTrack, togglePlayPause, setIsSharedPlayerMode, clearPlayer]);
 
   return (
     <GlobalPlayerControlsContext.Provider value={controlsValue}>

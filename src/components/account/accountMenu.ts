@@ -21,6 +21,8 @@ export type AccountMenuAccess = {
   isAdmin: boolean;
   canMyPage: boolean;
   canExplore: boolean;
+  /** 고객지원 페이지의 flag 판정(#1603). 생략하면 항목을 둔다. */
+  canSupport?: boolean;
   /** 좌측 레일이 없는 좁은 화면의 우측 메뉴에만 있는 실험실 항목. */
   showLab?: boolean;
 };
@@ -32,6 +34,7 @@ export function getAccountMenuEntries({
   canMyPage,
   canExplore,
   showLab = false,
+  canSupport = true,
 }: AccountMenuAccess): Array<AccountMenuItemId | 'divider'> {
   const account: AccountMenuItemId[] = [];
   if (signedIn) {
@@ -49,8 +52,8 @@ export function getAccountMenuEntries({
     ...account,
     ...(account.length ? ['divider' as const] : []),
     'design-mode',
-    'divider',
-    'support',
+    ...(canSupport || signedIn ? ['divider' as const] : []),
+    ...(canSupport ? ['support' as const] : []),
     ...(signedIn ? ['logout' as const] : []),
   ];
 }
@@ -59,5 +62,5 @@ export function getAccountMenuEntries({
 export function readAccountMenuNavAccess() {
   const root = typeof document === 'undefined' ? null : document.documentElement;
   const allowed = (key: string) => root?.getAttribute(`data-soridraw-nav-${key}`) !== 'hide';
-  return { canMyPage: allowed('my-page'), canExplore: allowed('explore') };
+  return { canMyPage: allowed('my-page'), canExplore: allowed('explore'), canSupport: allowed('support') };
 }

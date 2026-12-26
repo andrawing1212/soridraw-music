@@ -246,6 +246,11 @@ import StudioPageFrame from './components/studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/StudioLeftRail';
 import AccountMenuItems from './components/account/AccountMenuItems';
 import { ACCOUNT_SUPPORT_ENTRY } from './components/account/accountMenu';
+import { FeatureUserProvider } from './hooks/useFeatureAccess';
+import { ADMIN_ROLE_VERIFY_EVENT, getScreenPageIds, needsAdminRoleVerification } from './lib/adminRoleVerification';
+import { readFeatureFlagSnapshot } from './services/featureFlagService';
+import { usePageFeatureGates } from './hooks/usePageFeatureGates';
+import { buildPageFeatureUser, isPageListed, narrowMenuVisibility, resolveWorkspaceGate, type PageFeatureId, type PageGate } from './lib/pageFeatureAccess';
 import { SUPPORT_INQUIRY_ENABLED } from './constants/supportInquiry';
 import { clearSupportInquiryDrafts } from './lib/supportInquiry';
 import NotificationPanel from './components/studio/NotificationPanel';
@@ -3967,11 +3972,11 @@ const clearCachedUserRole = () => {
   }
 };
 
-function FeatureUnavailablePage({ label, fallbackPath }: { label: string; fallbackPath: string }) {
+function FeatureUnavailablePage({ label, fallbackPath, embedded = false, fadeView }: { label: string; fallbackPath: string; embedded?: boolean; fadeView?: StudioWorkspaceView }) {
   const navigate = useNavigate();
   const location = useLocation();
   return (
-    <main className="min-h-screen bg-[var(--bg-primary)] px-4 pt-28 text-[var(--text-primary)]">
+    <main className={cn('text-[var(--text-primary)]', embedded ? 'px-4 pt-20 min-[1100px]:pt-10' : 'min-h-screen bg-[var(--bg-primary)] px-4 pt-28')}>
       <div className="mx-auto max-w-lg rounded-3xl bg-[var(--bg-secondary)] p-7 text-center shadow-sm">
         <AlertTriangle className="mx-auto h-9 w-9 text-[#BBA8CA]" />
         <h1 className="mt-4 text-xl font-black">{label} 기능이 현재 꺼져 있습니다.</h1>
@@ -3980,12 +3985,12 @@ function FeatureUnavailablePage({ label, fallbackPath }: { label: string; fallba
           <button
             type="button"
             onClick={() => navigate(fallbackPath, { replace: true })}
-            className="mt-5 rounded-2xl bg-[#BBA8CA] px-5 py-3 text-sm font-black text-[#1b161d] transition-all hover:brightness-110"
+            className={cn('mt-5 rounded-2xl bg-[#BBA8CA] px-5 py-3 text-sm font-black transition-all hover:brightness-110', embedded ? 'text-[var(--text-primary)]' : 'text-[#1b161d]')}
           >
             이용 가능한 메뉴로 이동
           </button>
         )}
-        <PageFade />
+        <PageFade view={fadeView} />
       </div>
     </main>
   );
@@ -4039,6 +4044,7 @@ function Navigation({
   isAdminUser,
   menuVisibility,
   menuAdminOnly,
+  supportListed,
   sunoLibrarySignal,
   sunoLibrarySignalDotClass,
   clearSunoLibrarySignal,
@@ -4057,6 +4063,7 @@ function Navigation({
   isAdminUser: boolean;
   menuVisibility: NavigationMenuVisibility;
   menuAdminOnly: NavigationMenuAdminOnly;
+  supportListed: boolean;
   sunoLibrarySignal: 'generating' | 'completed' | null;
   sunoLibrarySignalDotClass: string;
   clearSunoLibrarySignal: () => void;
@@ -4134,7 +4141,8 @@ function Navigation({
     accessMap.forEach(([datasetKey, menuKey]) => {
       root.setAttribute(`data-soridraw-nav-${datasetKey}`, canShowMenu(menuKey) ? 'show' : 'hide');
     });
-  }, [menuVisibility, menuAdminOnly, isAdminUser]);
+    root.setAttribute('data-soridraw-nav-support', supportListed ? 'show' : 'hide');
+  }, [menuVisibility, menuAdminOnly, isAdminUser, supportListed]);
 
 
   // SORIDRAW_AUTH_NAV_READINESS_035
@@ -4499,7 +4507,7 @@ function Navigation({
             </>
           ) : (
             <>
-            <button
+            {supportListed && <button
               type="button"
               onClick={() => goToTopNav(ACCOUNT_SUPPORT_ENTRY.path)}
               data-soridraw-guest-support="true"
@@ -4508,7 +4516,7 @@ function Navigation({
               title="고객지원"
             >
               <Info className="h-5 w-5" aria-hidden="true" />
-            </button>
+            </button>}
             <button
               type="button"
               onClick={handleLogin}
@@ -4580,7 +4588,7 @@ function Navigation({
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            {!headerIdentity && (
+            {!headerIdentity && supportListed && (
               <button
                 type="button"
                 onClick={() => goToTopNav(ACCOUNT_SUPPORT_ENTRY.path)}
@@ -5571,6 +5579,8 @@ function App() {
   const [userStatus, setUserStatus] = useState<AccountStatus>('active');
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [isUserRoleReady, setIsUserRoleReady] = useState(false);
+  // #1603: 이번 인증 세션에서 users 문서 서버 확인이 진행 중(false)·완료(true)인지. 캐시 프로필만으로는 true 가 되지 않는다.
+  const [serverRoleCheck, setServerRoleCheck] = useState<{ uid: string; verified: boolean } | null>(null);
   const [emailVerificationGate, setEmailVerificationGate] = useState<EmailVerificationGate>('idle');
   const [emailVerificationMessage, setEmailVerificationMessage] = useState<string | null>(null);
   const [isEmailVerificationActionPending, setIsEmailVerificationActionPending] = useState(false);
@@ -10042,6 +10052,23 @@ const toggleCycleVariantSelection = (
     return isAdminUser && adminPermissions[permission] === true;
   }, [adminPermissions, isAdminUser, isMasterUser]);
   const firstAccessibleAdminPath = useMemo(() => getFirstAccessibleAdminPath(staffRole, adminPermissions), [adminPermissions, staffRole]);
+  // #1603 PR3: 페이지 flag 판정. 관리자 인정은 서버 확인 뒤에만 하며, 캐시 힌트(isAdminMenuUser)는 쓰지 않는다.
+  const serverRoleChecked = user && serverRoleCheck?.uid === user.uid ? serverRoleCheck : null;
+  const { user: featureUser, adminCheckPending } = buildPageFeatureUser({
+    uid: user?.uid ?? null, isAuthReady, isUserRoleReady, isAdminUser, serverRoleCheck,
+  });
+  const pageGates = usePageFeatureGates(featureUser, adminCheckPending);
+  const listedMenuVisibility = useMemo(() => narrowMenuVisibility(menuVisibility, pageGates), [menuVisibility, pageGates]);
+  // 관리자 확인 방식은 lib/adminRoleVerification.ts 가 정한다. 현재(passive)는 아무것도 요청하지 않는다.
+  useEffect(() => {
+    if (!user || !needsAdminRoleVerification({
+      cachedAdmin: isAdminUser,
+      checkStarted: Boolean(serverRoleChecked),
+      screen: getScreenPageIds(location.pathname, studioWorkspaceView),
+      snapshot: readFeatureFlagSnapshot(),
+    })) return;
+    window.dispatchEvent(new CustomEvent(ADMIN_ROLE_VERIFY_EVENT, { detail: { uid: user.uid } }));
+  }, [isAdminUser, location.pathname, pageGates, serverRoleChecked, studioWorkspaceView, user]);
   useEffect(() => {
     if (!user) {
       setEmailVerificationGate('idle');
@@ -10174,26 +10201,63 @@ const toggleCycleVariantSelection = (
     return true;
   }, [isAdminUser, menuAdminOnly, menuVisibility]);
   const menuVisibilityForCurrentUser = useMemo<NavigationMenuVisibility>(() => ({
-    home: menuVisibility.home && (!menuAdminOnly.home || isAdminMenuUser),
-    explore: (menuVisibility.explore ?? true) && (!(menuAdminOnly.explore ?? false) || isAdminMenuUser),
-    studio: menuVisibility.studio && (!menuAdminOnly.studio || isAdminMenuUser),
-    musicNote: menuVisibility.musicNote && (!menuAdminOnly.musicNote || isAdminMenuUser),
-    library: menuVisibility.library && (!menuAdminOnly.library || isAdminMenuUser),
-    lab: menuVisibility.lab && (!menuAdminOnly.lab || isAdminMenuUser),
-    myPage: menuVisibility.myPage && (!menuAdminOnly.myPage || isAdminMenuUser),
-  }), [isAdminMenuUser, menuAdminOnly, menuVisibility]);
+    home: listedMenuVisibility.home && (!menuAdminOnly.home || isAdminMenuUser),
+    explore: (listedMenuVisibility.explore ?? true) && (!(menuAdminOnly.explore ?? false) || isAdminMenuUser),
+    studio: listedMenuVisibility.studio && (!menuAdminOnly.studio || isAdminMenuUser),
+    musicNote: listedMenuVisibility.musicNote && (!menuAdminOnly.musicNote || isAdminMenuUser),
+    library: listedMenuVisibility.library && (!menuAdminOnly.library || isAdminMenuUser),
+    lab: listedMenuVisibility.lab && (!menuAdminOnly.lab || isAdminMenuUser),
+    myPage: listedMenuVisibility.myPage && (!menuAdminOnly.myPage || isAdminMenuUser),
+  }), [isAdminMenuUser, menuAdminOnly, listedMenuVisibility]);
   const navigationFallbackPath = useMemo(() => {
     const accessibleVisibility: NavigationMenuVisibility = {
-      home: menuVisibility.home && !menuAdminOnly.home,
-      explore: (menuVisibility.explore ?? true) && !(menuAdminOnly.explore ?? false),
-      studio: menuVisibility.studio && !menuAdminOnly.studio,
-      musicNote: menuVisibility.musicNote && !menuAdminOnly.musicNote,
-      library: menuVisibility.library && !menuAdminOnly.library,
-      lab: menuVisibility.lab && !menuAdminOnly.lab,
-      myPage: menuVisibility.myPage && !menuAdminOnly.myPage,
+      home: listedMenuVisibility.home && !menuAdminOnly.home,
+      explore: (listedMenuVisibility.explore ?? true) && !(menuAdminOnly.explore ?? false),
+      studio: listedMenuVisibility.studio && !menuAdminOnly.studio,
+      musicNote: listedMenuVisibility.musicNote && !menuAdminOnly.musicNote,
+      library: listedMenuVisibility.library && !menuAdminOnly.library,
+      lab: listedMenuVisibility.lab && !menuAdminOnly.lab,
+      myPage: listedMenuVisibility.myPage && !menuAdminOnly.myPage,
     };
     return getFirstEnabledNavigationPath(accessibleVisibility);
-  }, [menuAdminOnly, menuVisibility]);
+  }, [menuAdminOnly, listedMenuVisibility]);
+
+  // 바로가기 동작용: 기존 메뉴 판정 AND flag.
+  const canOpenPage = (key: NavigationMenuKey) => canAccessNavigationMenu(key) && pageGates[key] === 'open';
+
+  // flag 가 막는 경우의 화면. 열려 있으면 null 이라 기존 화면 트리가 그대로 그려진다.
+  const renderGateBlock = (gate: PageGate, label: string, workspaceView?: StudioWorkspaceView) => {
+    if (gate === 'open') return null;
+    if (gate === 'blocked') {
+      return <FeatureUnavailablePage label={label} fallbackPath={navigationFallbackPath} embedded={Boolean(workspaceView)} fadeView={workspaceView} />;
+    }
+    if (gate === 'login') {
+      return (
+        <>
+          <GuestLoginNotice fullPage={!workspaceView} title={label} description="로그인하면 이용할 수 있어요." onLogin={handleLogin} />
+          <PageFade view={workspaceView} />
+        </>
+      );
+    }
+    return (
+      <div className={workspaceView ? 'soridraw-studio-workspace-loading' : 'min-h-screen flex items-center justify-center bg-[var(--bg-primary)]'}>
+        <Loader2 className="h-8 w-8 animate-spin text-[#BBA8CA]" />
+      </div>
+    );
+  };
+
+  const renderPageFlagBlock = (id: PageFeatureId, label: string) => renderGateBlock(pageGates[id], label);
+
+  // F2: 분할모드 작업공간(/studio?view=)도 해당 메뉴의 기존 비공개 판정과 flag 를 거친다.
+  const renderWorkspaceBlock = (id: 'musicNote' | 'library', label: string, view: StudioWorkspaceView) => renderGateBlock(
+    resolveWorkspaceGate({
+      menuAllowed: canAccessNavigationMenu(id),
+      roleReady: isAuthReady && (!user || isUserRoleReady),
+      gate: pageGates[id],
+    }),
+    label,
+    view,
+  );
   const effectiveUserTier: TagTier = useMemo(() => {
     if (isAdminUser || userRole === 'pro') return 'pro';
     if (userRole === 'basic') return 'basic';
@@ -10363,6 +10427,7 @@ const toggleCycleVariantSelection = (
       }
       setIsAuthReady(true);
       setIsUserRoleReady(!currentUser);
+      setServerRoleCheck(null);
       // 765: never carry an admin/staff role across an auth identity change.
       // A direct account switch can deliver the next Firebase user without an
       // intermediate signed-out callback, so keeping the previous role here can
@@ -10495,10 +10560,16 @@ const toggleCycleVariantSelection = (
             unsubUserDoc = null;
           }
 
+          setServerRoleCheck((previous) => (
+            previous?.uid === currentUser.uid ? previous : { uid: currentUser.uid, verified: false }
+          ));
           unsubUserDoc = onSnapshot(userRef, { includeMetadataChanges: true }, (docSnap) => {
           const isServerSnapshot = !docSnap.metadata.fromCache;
           if (isServerSnapshot) {
             hasVerifiedCurrentUserRoleFromServerRef.current = true;
+            setServerRoleCheck((previous) => (
+              previous?.uid === currentUser.uid && previous.verified ? previous : { uid: currentUser.uid, verified: true }
+            ));
             userRoleRetryAttempt = 0;
             if (userRoleRetryTimer !== null) {
               window.clearTimeout(userRoleRetryTimer);
@@ -10619,6 +10690,7 @@ const toggleCycleVariantSelection = (
           }
 
           // 765 safety remains for first-read failures and real permission/auth errors.
+          setServerRoleCheck(null);
           setUserRole('free');
           setStaffRole(null);
           setAdminPermissions({ ...EMPTY_ADMIN_PERMISSIONS });
@@ -10698,7 +10770,12 @@ const toggleCycleVariantSelection = (
           attachUserRoleListenerFromGate();
         };
         window.addEventListener(GEMINI_SELECTION_VERIFY_EVENT, onGeminiProfileVerification);
-        detachGeminiProfileVerification = () => window.removeEventListener(GEMINI_SELECTION_VERIFY_EVENT, onGeminiProfileVerification);
+        // #1603: 관리자 확인 방식이 on-demand 일 때만 오는 요청. 같은 루트 리스너를 재사용한다.
+        window.addEventListener(ADMIN_ROLE_VERIFY_EVENT, onGeminiProfileVerification);
+        detachGeminiProfileVerification = () => {
+          window.removeEventListener(GEMINI_SELECTION_VERIFY_EVENT, onGeminiProfileVerification);
+          window.removeEventListener(ADMIN_ROLE_VERIFY_EVENT, onGeminiProfileVerification);
+        };
         if (!cachedUserProfileForRefresh || needsGeminiSelectionVerification(currentUser.uid)) {
           attachUserRoleListenerFromGate();
         } else {
@@ -20332,7 +20409,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
   };
 
   const openNotificationRecentSong = (noticeId: string): boolean => {
-    if (!user?.uid || auth.currentUser?.uid !== user.uid || !canAccessNavigationMenu('studio')) return false;
+    if (!user?.uid || auth.currentUser?.uid !== user.uid || !canOpenPage('studio')) return false;
     const outsideStudio = location.pathname !== '/studio';
     const current = notificationRecentSnapshot(user.uid, historyRef.current, largeCacheAwareStorage, outsideStudio) as SongResult[];
     const index = findNotificationRecentIndex(current, noticeId);
@@ -20349,7 +20426,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
   const adminRailProps = {
     user,
     recentHistory: history,
-    onOpenRecentSong: canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined,
+    onOpenRecentSong: canOpenPage('studio') ? openNotificationRecentSong : undefined,
     onSearch: openGlobalSearchModal,
     showExplore: menuVisibilityForCurrentUser.explore,
     isAdminUser,
@@ -20358,6 +20435,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
   };
 
   return (
+    <FeatureUserProvider user={featureUser}>
     <div className="soridraw-app-root min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] font-sans selection:bg-brand-orange/30">
       {user && emailVerificationGate !== 'idle' && (
         <Portal>
@@ -20825,7 +20903,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
       <Navigation
         recentHistory={history}
-        onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined}
+        onOpenRecentSong={canOpenPage('studio') ? openNotificationRecentSong : undefined}
         user={user}
         cachedHeaderIdentity={cachedHeaderIdentity}
         isAuthReady={isAuthReady}
@@ -20833,8 +20911,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         isLoggingIn={isLoggingIn}
         handleLogout={handleLogout}
         isAdminUser={isAdminMenuUser}
-        menuVisibility={menuVisibility}
+        menuVisibility={listedMenuVisibility}
         menuAdminOnly={menuAdminOnly}
+        supportListed={isPageListed(pageGates.support)}
         sunoLibrarySignal={sunoLibrarySignal}
         sunoLibrarySignalDotClass={sunoLibrarySignalDotClass}
         clearSunoLibrarySignal={clearSunoLibrarySignal}
@@ -20848,7 +20927,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
       <Routes>
         <Route path="/" element={
-          canAccessNavigationMenu('home') ? (
+          canAccessNavigationMenu('home') ? renderPageFlagBlock('home', '홈') ?? (
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-violet-300 animate-spin" /></div>}>
               <HomePageLazy user={user} onLogin={handleLogin} isLoggingIn={isLoggingIn} menuVisibility={menuVisibilityForCurrentUser} />
               <PageFade />
@@ -20858,9 +20937,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           )
         } />
         <Route path="/explore" element={
-          canAccessNavigationMenu('explore') ? (
+          canAccessNavigationMenu('explore') ? renderPageFlagBlock('explore', '익스플로어') ?? (
             <>
-              <ExploreShellLazy isAdminUser={isAdminUser} recentHistory={history} updateFavorite={updateFavorite} onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined} />
+              <ExploreShellLazy isAdminUser={isAdminUser} recentHistory={history} updateFavorite={updateFavorite} onOpenRecentSong={canOpenPage('studio') ? openNotificationRecentSong : undefined} />
               <PageFade />
             </>
           ) : (
@@ -20868,7 +20947,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           )
         } />
         <Route path="/studio" element={
-          canAccessNavigationMenu('studio') ? (
+          canAccessNavigationMenu('studio') ? renderPageFlagBlock('studio', '스튜디오') ?? (
           <StudioPageFrame
             workspaceView={studioWorkspaceView}
             compactMobileLayout={isStudioCompactMobileLayout}
@@ -22069,7 +22148,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   <StudioResultPane>
                     {studioWorkspaceView === 'music-note' ? (
                       <section className="soridraw-studio-workspace-page soridraw-studio-workspace-page--music-note" aria-label="뮤직노트 작업공간">
-                        {!isAuthReady ? (
+                        {renderWorkspaceBlock('musicNote', '뮤직노트', 'music-note') ?? (!isAuthReady ? (
                           <MusicNoteLoadingState embedded />
                         ) : (user || auth.currentUser) ? (
                           <Suspense fallback={<MusicNoteLoadingState embedded />}>
@@ -22094,18 +22173,18 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                           </Suspense>
                         ) : (
                           <GuestLoginNotice title="뮤직노트" description="저장한 곡은 로그인하면 볼 수 있어요." onLogin={handleLogin} />
-                        )}
+                        ))}
                       </section>
                     ) : studioWorkspaceView === 'library' ? (
                       <section className="soridraw-studio-workspace-page soridraw-studio-workspace-page--library" aria-label="라이브러리 작업공간">
-                        {isAuthReady && !user && !auth.currentUser && !new URLSearchParams(location.search).has('track') ? (
+                        {renderWorkspaceBlock('library', '라이브러리', 'library') ?? (isAuthReady && !user && !auth.currentUser && !new URLSearchParams(location.search).has('track') ? (
                           <GuestLoginNotice title="라이브러리" description="내 음악 라이브러리는 로그인하면 볼 수 있어요." onLogin={handleLogin} />
                         ) : (
                           <Suspense fallback={<div className="soridraw-studio-workspace-loading"><Loader2 className="h-8 w-8 animate-spin text-brand-orange" /></div>}>
                             <SunoLibraryPageLazy appUser={user || auth.currentUser} />
                             <PageFade view="library" />
                           </Suspense>
-                        )}
+                        ))}
                       </section>
                     ) : (
                       <>
@@ -23609,7 +23688,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           element={
             !canAccessNavigationMenu('musicNote') ? (
               <FeatureUnavailablePage label="뮤직노트" fallbackPath={navigationFallbackPath} />
-            ) : !isAuthReady ? (
+            ) : renderPageFlagBlock('musicNote', '뮤직노트') ?? (!isAuthReady ? (
               <MusicNoteLoadingState />
             ) : (user || auth.currentUser || new URLSearchParams(location.search).has('note')) ? (
               (user || auth.currentUser) ? (
@@ -23620,7 +23699,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                     <StudioLeftRail
                       activeWorkspace="music-note"
                       recentHistory={history}
-                      onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined}
+                      onOpenRecentSong={canOpenPage('studio') ? openNotificationRecentSong : undefined}
                       onCreate={() => {
                         selectStudioWorkspaceView('create');
                         navigate('/studio');
@@ -23736,14 +23815,14 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 <GuestLoginNotice fullPage title="뮤직노트" description="저장한 곡은 로그인하면 볼 수 있어요." onLogin={handleLogin} />
                 <PageFade />
               </>
-            )
+            ))
           }
         />
         <Route path="/archive" element={<Navigate to="/history" replace />} />
         <Route path="/library" element={<Navigate to="/history" replace />} />
         
         <Route path="/suno-library" element={
-          canAccessNavigationMenu('library') ? (
+          canAccessNavigationMenu('library') ? renderPageFlagBlock('library', '라이브러리') ?? (
             isAuthReady && !user && !auth.currentUser && !new URLSearchParams(location.search).has('track') ? (
               <>
                 <GuestLoginNotice fullPage title="라이브러리" description="내 음악 라이브러리는 로그인하면 볼 수 있어요." onLogin={handleLogin} />
@@ -23760,7 +23839,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           )
         } />
         <Route path="/suno-api-settings" element={
-          canAccessNavigationMenu('myPage') ? (
+          canAccessNavigationMenu('myPage') ? renderPageFlagBlock('myPage', '마이페이지') ?? (
             isAuthReady && !user ? (
               <>
                 <GuestLoginNotice fullPage title="API 설정" description="API 연결 설정은 로그인 후 사용할 수 있어요." onLogin={handleLogin} />
@@ -23779,7 +23858,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         <Route path="/my-page" element={
           !canAccessNavigationMenu('myPage') ? (
             <FeatureUnavailablePage label="마이페이지" fallbackPath={navigationFallbackPath} />
-          ) : !isAuthReady ? (
+          ) : renderPageFlagBlock('myPage', '마이페이지') ?? (!isAuthReady ? (
             <div className="min-h-screen flex items-center justify-center text-[var(--text-primary)] bg-[var(--bg-primary)]">
               <div className="flex flex-col items-center gap-4">
                 <Loader2 className="w-8 h-8 animate-spin text-sky-300" />
@@ -23792,7 +23871,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 onLogout={handleLogout}
                 isAdminUser={isAdminUser}
                 recentHistory={history}
-                onOpenRecentSong={canAccessNavigationMenu('studio') ? openNotificationRecentSong : undefined}
+                onOpenRecentSong={canOpenPage('studio') ? openNotificationRecentSong : undefined}
                 onSearch={openGlobalSearchModal}
                 showExplore={menuVisibilityForCurrentUser.explore}
                 showMusicApi={menuVisibility.library}
@@ -23804,12 +23883,12 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               <GuestLoginNotice fullPage title="마이페이지" description="계정 설정과 사용량은 로그인 후 볼 수 있어요." onLogin={handleLogin} />
               <PageFade />
             </>
-          )
+          ))
         } />
         <Route path="/lab" element={
           !canAccessNavigationMenu('lab') ? (
             <FeatureUnavailablePage label="실험실" fallbackPath={navigationFallbackPath} />
-          ) : !isAuthReady ? (
+          ) : renderPageFlagBlock('lab', '실험실') ?? (!isAuthReady ? (
             <div className="min-h-screen flex items-center justify-center text-[var(--text-primary)] bg-[var(--bg-primary)]">
               <div className="flex flex-col items-center gap-4">
                 <Loader2 className="w-8 h-8 animate-spin text-[#BBA8CA]" />
@@ -23826,15 +23905,17 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               <GuestLoginNotice fullPage title="실험실" description="실험실 기능은 로그인 후 사용할 수 있어요." onLogin={handleLogin} />
               <PageFade />
             </>
-          )
+          ))
         } />
         {/* #1603: 고객지원은 로그인 여부와 관계없이 볼 수 있다. 분할모드에서는 기존 왼쪽 레일 프레임을 그대로 쓴다. */}
         <Route path={ACCOUNT_SUPPORT_ENTRY.path} element={
           <AdminSplitRailFrame {...adminRailProps} pageFade={false}>
+            {renderPageFlagBlock('support', '고객지원') ?? (
             <Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#BBA8CA] animate-spin" /></div>}>
               <SupportPageLazy />
               <PageFade />
             </Suspense>
+            )}
           </AdminSplitRailFrame>
         } />
         
@@ -24600,6 +24681,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         }
       `}</style>
     </div>
+    </FeatureUserProvider>
   );
 }
 

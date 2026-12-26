@@ -43,7 +43,9 @@ test('diff: 현재와 다른 등록 키만', () => {
 });
 
 test('복사 문자열: rev+1, 기존·모르는 키 보존, 고르지 않은 기본값 제외, 검증 통과', () => {
-  const preview = buildFeatureFlagPublishPreview(snapshot, { 'studio.editor': 'admin' }, registry);
+  // 'admin' 선공개는 호환 확인된 새 버전만 고를 수 있다.
+  const verified = { 'studio.editor': { name: '편집기', legacyVerified: true } };
+  const preview = buildFeatureFlagPublishPreview(snapshot, { 'studio.editor': 'admin' }, registry, verified);
   assert.equal(preview.json, '{"v":1,"rev":8,"flags":{"studio.tool":"admin","future.key":"public","studio.editor":"admin"}}');
   assert.equal(preview.error, null);
   assert.equal(parseFeatureFlagPayload(preview.json, registry).rev, 8);

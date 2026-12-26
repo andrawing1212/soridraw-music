@@ -45,7 +45,7 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
   const [draft, setDraft] = useState<FeatureFlagDraft>({});
   const [copyResult, setCopyResult] = useState<{ json: string; message: string } | null>(null);
   const rows = buildFeatureFlagRows(snapshot, registry);
-  const preview = buildFeatureFlagPublishPreview(snapshot, draft, registry);
+  const preview = buildFeatureFlagPublishPreview(snapshot, draft, registry, display);
   const unknownKeys = getUnknownRemoteKeys(snapshot, registry);
   const states = Object.fromEntries(rows.map((row) => [row.definition.key, row.current]));
   const menuModes: FeatureMenuModes = navigationSettings
@@ -135,6 +135,7 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
               <li key={key}>{getFeatureName(key, display)}: {FEATURE_STATE_LABELS[from]} → {FEATURE_STATE_LABELS[to]}</li>
             ))}
           </ul>
+          {preview.error ? <p role="alert" className="mt-2 text-xs font-bold text-[#D8A4A2]">{preview.error}</p> : null}
           <button type="button" onClick={() => setDraft({})} className="mt-2 rounded-xl bg-white/[0.07] px-4 py-2 text-[11px] font-black text-[var(--text-primary)]">
             편집 취소
           </button>
@@ -172,7 +173,6 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
             <ul data-testid="flag-diff" className="mt-2 space-y-1 text-[11px] font-bold text-[var(--text-primary)]">
               {preview.changes.map(({ key, from, to }) => <li key={key} className="break-all">{key}: {from} → {to}</li>)}
             </ul>
-            {preview.error ? <p role="alert" className="mt-2 text-xs font-bold text-[#D8A4A2]">{preview.error}</p> : null}
             {preview.json ? (
               <pre data-testid="flag-json" className="mt-2 select-all whitespace-pre-wrap break-all rounded-2xl bg-black/20 px-4 py-3 text-[11px] text-[var(--text-primary)]">{preview.json}</pre>
             ) : null}

@@ -71,14 +71,26 @@ export type FeatureFlagPublishPreview = Readonly<{
 /**
  * 게시 후보 = 수신값의 flags(이 빌드가 모르는 키 포함) + 변경, rev + 1.
  * 고르지 않은 코드 기본값은 넣지 않는다. 만든 문자열은 수신 쪽과 같은 parseFeatureFlagPayload 로 검증한다.
+ * 편집 중에 수신값이 바뀌었을 수 있으므로 지금 수신값 기준으로 canSelectState 를 다시 검사한다.
  */
 export function buildFeatureFlagPublishPreview(
   snapshot: FeatureFlagSnapshot | null,
   draft: FeatureFlagDraft,
   registry: readonly FeatureDefinition[] = FEATURE_DEFINITIONS,
+  display: FeatureDisplayMap = FEATURE_DISPLAY,
 ): FeatureFlagPublishPreview {
   const changes = diffFeatureFlagDraft(snapshot, draft, registry);
   if (!changes.length) return { changes, json: null, error: null };
+  const blocked = changes.filter(({ key, from, to }) => !canSelectState({
+    definition: registry.find((item) => item.key === key)!,
+    current: from,
+    next: to,
+    legacyVerified: display[key]?.legacyVerified === true,
+  }));
+  if (blocked.length) {
+    const names = blocked.map(({ key }) => `'${getFeatureName(key, display)}'`).join(', ');
+    return { changes, json: null, error: `${names}: 지금 수신 설정에서는 할 수 없는 변경입니다. 편집 취소 후 다시 고르세요.` };
+  }
   const flags = {
     ...snapshot?.flags,
     ...Object.fromEntries(changes.map(({ key, to }) => [key, to])),
@@ -244,7 +256,7 @@ export type RestoreUi = Readonly<{ supported: boolean; note: string }>;
 
 /** 기존 버전 복구는 flag 전환일 뿐이며 데이터는 되돌리지 않는다. */
 export function getRestoreUi(definition: FeatureDefinition, legacyVerified: boolean): RestoreUi {
-  if (definition.kind !== 'version') return { supported: false, note: '새 기능이라 되돌릴 기존 버전이 없습니다.' };
+  if (definition.kind !== 'version') return { supported: false, note: '새 기능이라 되돌릴 기존 버전이 없습니다. 닫으려면 보류(비공개)를 고르며, 저장된 데이터는 지우거나 되돌리지 않습니다.' };
   if (!legacyVerified) return { supported: false, note: '기존 버전 유지·호환이 확인되지 않아 복구를 사용할 수 없습니다.' };
   return { supported: true, note: '복구는 공개 설정만 바꾸며 데이터는 되돌리지 않습니다.' };
 }

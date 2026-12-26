@@ -146,8 +146,14 @@ export function useFeatureAccess(key: string, {
   return next.result;
 }
 
-/** 관리자 기기별 버전 선택. 확인된 관리자가 아니면 읽기·저장 모두 하지 않는다. */
-export function useFeatureVersionChoice(key: string, userOverride?: FeatureUserContext): {
+/**
+ * 관리자 기기별 버전 선택. 확인된 관리자가 아니면 읽기·저장 모두 하지 않는다.
+ * verifyAdmin: 선택 전에는 확인 전·후 판정이 같아 useFeatureAccess 가 확인을 요청하지 않는다.
+ * 선택 버튼을 실제로 보여주는 관리자 전용 flag 화면만 true 를 넘긴다(세션·uid 당 시도 1회는 보관소가 지킨다).
+ */
+export function useFeatureVersionChoice(key: string, userOverride?: FeatureUserContext, { verifyAdmin = false }: {
+  verifyAdmin?: boolean;
+} = {}): {
   canChoose: boolean;
   choice: FeatureVersionChoice | undefined;
   setChoice: (choice: FeatureVersionChoice) => void;
@@ -157,6 +163,8 @@ export function useFeatureVersionChoice(key: string, userOverride?: FeatureUserC
   const canChoose = user.authReady && user.signedIn && user.isAdminVerified && Boolean(user.uid);
   const read = () => (canChoose ? readFeatureVersionChoices(user.uid)[key] : undefined);
   const choice = useSyncExternalStore(subscribeFeatureFlags, read, read);
+  const requestAdminCheck = verifyAdmin && !userOverride && !canChoose ? context.requestAdminCheck : null;
+  useEffect(() => { requestAdminCheck?.(); }, [requestAdminCheck]);
   return {
     canChoose,
     choice,

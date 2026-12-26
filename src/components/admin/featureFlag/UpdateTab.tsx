@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { FeatureState } from '../../../constants/featureRegistry';
 import { useFeatureAccess, useFeatureVersionChoice } from '../../../hooks/useFeatureAccess';
+import FeatureTestBadge from '../../common/FeatureTestBadge';
 import {
   canSelectState,
   getFeatureLocation,
@@ -20,13 +21,15 @@ import { Chip, Details, IDLE_CLASS, KIND_LABELS, SELECTED_CLASS, StatusLines, ty
 function DeviceVersion({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow }) {
   const { definition, current } = row;
   const { key, kind } = definition;
-  const { canChoose, choice, setChoice } = useFeatureVersionChoice(key);
   // 이 화면은 관리자 전용이고 관리자에게는 기존 메뉴 제한이 없다.
   const access = useFeatureAccess(key, { parentAllowed: true, versionApply: 'immediate', registry: view.registry });
   const legacyVerified = view.display[key]?.legacyVerified === true;
+  // 선택 버튼을 쓸 수 있는 경우(관리자 선공개 + 호환 확인)에만 관리자 서버 확인을 요청한다.
+  const { canChoose, choice, setChoice } = useFeatureVersionChoice(key, undefined, {
+    verifyAdmin: kind === 'version' && current === 'admin' && legacyVerified && access.allowed,
+  });
   const unverifiedAdmin = !canChoose;
   const running = kind === 'version' ? access.usesNewVersion : access.allowed;
-  const testing = canChoose && current === 'admin' && running;
   const deviceText = !access.allowed
     ? (unverifiedAdmin ? '확인 불가(관리자 서버 확인 전) · 지금은 닫힘' : '이용 불가(차단)')
     : kind !== 'version'
@@ -40,7 +43,7 @@ function DeviceVersion({ view, row }: { view: FeatureAdminView; row: FeatureFlag
     <div className="mt-3 rounded-2xl bg-black/15 p-3">
       <p data-testid={`device-version-${key}`} className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-[var(--text-primary)]">
         이 기기 적용: {deviceText}
-        {testing ? <Chip tone="accent">TEST · NEW</Chip> : null}
+        <FeatureTestBadge featureKey={key} access={access} registry={view.registry} />
       </p>
       <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
         <div className={`rounded-xl border p-2 ${!running ? 'border-[#ffbb22]' : 'border-white/10'}`}>

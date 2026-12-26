@@ -248,7 +248,7 @@ import AccountMenuItems from './components/account/AccountMenuItems';
 import { ACCOUNT_SUPPORT_ENTRY } from './components/account/accountMenu';
 import { FeatureUserProvider } from './hooks/useFeatureAccess';
 import { getScreenPageIds } from './lib/adminRoleVerification';
-import { usePageFeatureGates } from './hooks/usePageFeatureGates';
+import { readServerIsAdmin, usePageFeatureGates } from './hooks/usePageFeatureGates';
 import { buildPageFeatureUser, isPageListed, narrowMenuVisibility, resolveWorkspaceGate, type PageFeatureId, type PageGate } from './lib/pageFeatureAccess';
 import { SUPPORT_INQUIRY_ENABLED } from './constants/supportInquiry';
 import { clearSupportInquiryDrafts } from './lib/supportInquiry';
@@ -20425,7 +20425,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
   };
 
   return (
-    <FeatureUserProvider user={featureUser}>
+    <FeatureUserProvider user={featureUser} admin={{ cachedAdmin: isAdminUser, listenerStarted: Boolean(serverRoleChecked), adminCheckPending, readIsAdmin: readServerIsAdmin }}>
     <div className="soridraw-app-root min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] font-sans selection:bg-brand-orange/30">
       {user && emailVerificationGate !== 'idle' && (
         <Portal>

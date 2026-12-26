@@ -108,7 +108,7 @@ export default function SupportPage() {
   const notices = sortSupportNotices(content.notices);
 
   return (
-    <main
+    <main data-soridraw-account-page=""
       data-soridraw-support-page="true"
       className="min-h-screen bg-[var(--bg-primary)] px-3 pt-24 pb-16 text-[var(--text-primary)] sm:px-6"
     >

@@ -18719,3 +18719,26 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="light"] body
     transition-property: background-color, border-color, color, box-shadow, opacity !important;
   }
 }
+
+/* #1603: 마이페이지·고객지원·관리자 화면은 같은 프레임(data-workspace-view="my-page")을 쓰며 오른쪽 패널이 없다.
+ * 이 규칙이 지연 로드되는 MyPage.css에 있으면 /support·/admin 직접 진입 때 Studio 전용 구분선·우측 토글·
+ * 빈 우측 열이 남으므로 항상 로드되는 여기서 소유한다. 접힘 저장값(.is-right-rail-collapsed)보다 뒤에 둔다. */
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+.soridraw-studio-page-frame[data-workspace-view="my-page"] > .soridraw-studio-masthead-divider,
+html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+.soridraw-studio-page-frame[data-workspace-view="my-page"] > .soridraw-studio-right-rail-collapse-toggle {
+  display: none !important;
+}
+
+@media (min-width: 1100px) {
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame[data-workspace-view="my-page"] {
+    --soridraw-studio-right-rail-width: 0px !important;
+  }
+
+  /* 고객지원·관리자 상단 여백을 같은 프레임의 마이페이지(pt-20)에 맞춘다. */
+  html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root
+  .soridraw-studio-page-frame[data-workspace-view="my-page"] [data-soridraw-account-page] {
+    padding-top: 5rem !important;
+  }
+}

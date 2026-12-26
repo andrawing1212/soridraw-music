@@ -1,15 +1,3 @@
-@media (min-width: 1100px) {
-  :root[data-soridraw-theme="studio-black"] .soridraw-studio-page-frame[data-workspace-view="my-page"] {
-    --soridraw-studio-right-rail-width: 0px !important;
-    grid-template-columns: var(--soridraw-studio-left-rail-width, 214px) minmax(0, 1fr) 0 !important;
-  }
-}
-
-html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw-studio-page-frame[data-workspace-view="my-page"] > .soridraw-studio-masthead-divider,
-.soridraw-studio-page-frame[data-workspace-view="my-page"] > .soridraw-studio-right-rail-collapse-toggle {
-  display: none !important;
-}
-
 /* Shared API panel keeps its own colors outside MyPage; inside MyPage it follows the Studio black/gray surface tokens. */
 #music-api-credit-section .my-page-api {
   background: #29292a;

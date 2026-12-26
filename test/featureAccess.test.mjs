@@ -15,6 +15,7 @@ const registry = [
   feature('studio.create.sample', 'page.studio'),
   feature('studio.create.sample.sub', 'studio.create.sample'),
   version('studio.sampleVersion', 'page.studio'),
+  version('studio.create.sample.nextUi', 'studio.create.sample'),
 ];
 
 const bools = [true, false];
@@ -155,40 +156,117 @@ test('버전 flag: 대상이 아니면 기존 버전, off 는 전원 기존', ()
   }
 });
 
-test('속성: 모든 상태×사용자×원격값 조합에서 기존 판정보다 넓어지지 않음', () => {
-  const keys = [...registry.map((d) => d.key), 'unknown.key'];
-  const flagsOf = (key, own, parent) => Object.fromEntries(
-    [['page.studio', parent], [key, own]].filter(([, value]) => value !== undefined),
-  );
-  let count = 0;
-  for (const key of keys) {
-    for (const own of remoteValues) {
-      for (const parent of remoteValues) {
-        for (const snapshotMissing of bools) {
-          for (const user of users) {
-            for (const choice of [undefined, 'new', 'legacy']) {
-              for (const parentAllowed of bools) {
-                const result = evaluate(key, snapshotMissing ? null : flagsOf(key, own, parent), user, {
-                  parentAllowed, versionChoices: choice ? { [key]: choice } : undefined,
-                });
-                const context = JSON.stringify({ key, own, parent, snapshotMissing, user, choice, parentAllowed, result });
-                if (result.allowed) assert.ok(parentAllowed && key !== 'unknown.key', context);
-                if (result.usesNewVersion) {
-                  assert.ok(result.allowed && !result.loading && user.authReady, context);
-                  assert.equal(key, 'studio.sampleVersion', context);
-                  if (user.signedIn && user.isAdminVerified && user.uid) assert.equal(choice, 'new', context);
-                }
-                if (result.loading) assert.ok(!user.authReady && !result.usesNewVersion, context);
-                if (result.loading && key !== 'studio.sampleVersion') assert.equal(result.allowed, false, context);
-                count += 1;
-              }
-            }
+// 설계 3-3 표를 구현과 별도로 옮겨 적은 기대값. 열: 비로그인 · 일반 로그인 · 확인된 관리자
+const DESIGN_TABLE = {
+  off: [false, false, false],
+  admin: [false, false, true],
+  member: [false, true, true],
+  public: [true, true, true],
+};
+const column = (user) => {
+  if (!user.signedIn) return 0;
+  return user.isAdminVerified && user.uid ? 2 : 1;
+};
+// 'yes' 통과 · 'no' 차단 · 'wait' 인증 확인 대기
+const verdict = (state, user) => {
+  if (!user.authReady) return { off: 'no', admin: 'wait', member: 'wait', public: 'yes' }[state];
+  return DESIGN_TABLE[state][column(user)] ? 'yes' : 'no';
+};
+const closed = (loading = false) => ({ allowed: false, usesNewVersion: false, loading });
+
+function expectedAccess({ chain, flags, user, parentAllowed, choice }) {
+  const stateOf = (definition) => {
+    const value = flags?.[definition.key];
+    if (value === undefined) return definition.kind === 'page' ? 'public' : 'off';
+    return value in DESIGN_TABLE ? value : 'off';
+  };
+  const [own, ...ancestors] = chain;
+  const above = ancestors.map((definition) => verdict(stateOf(definition), user));
+  if (!parentAllowed || above.includes('no')) return closed();
+  const state = stateOf(own);
+  if (own.kind !== 'version') {
+    const self = verdict(state, user);
+    if (self === 'no') return closed();
+    if (self === 'wait' || above.includes('wait')) return closed(true);
+    return { allowed: true, usesNewVersion: false, loading: false };
+  }
+  if (above.includes('wait')) return closed(true);
+  if (state === 'off') return { allowed: true, usesNewVersion: false, loading: false };
+  if (!user.authReady) return { allowed: true, usesNewVersion: false, loading: true };
+  const usesNewVersion = column(user) === 2 ? choice === 'new' : DESIGN_TABLE[state][column(user)];
+  return { allowed: true, usesNewVersion, loading: false };
+}
+
+const chainOf = (key) => {
+  const chain = [];
+  for (let next = key; next !== null;) {
+    const definition = registry.find((d) => d.key === next);
+    chain.push(definition);
+    next = definition.parent;
+  }
+  return chain;
+};
+// 사슬의 모든 키에 모든 원격값을 조합한다.
+const flagCombinations = (chain) => chain.reduce((combos, { key }) => combos.flatMap((flags) => (
+  remoteValues.map((value) => (value === undefined ? flags : { ...flags, [key]: value }))
+)), [{}]);
+
+test('속성: 조상 사슬 전체 조합에서 설계 표와 일치하고 기존 판정보다 넓어지지 않음', () => {
+  for (const { key } of registry) {
+    const chain = chainOf(key);
+    let opened = 0;
+    let upgraded = 0;
+    for (const flags of [null, ...flagCombinations(chain)]) {
+      for (const user of users) {
+        for (const choice of [undefined, 'new', 'legacy']) {
+          for (const parentAllowed of bools) {
+            const { allowed, usesNewVersion, loading } = evaluate(key, flags, user, {
+              parentAllowed, versionChoices: choice ? { [key]: choice } : undefined,
+            });
+            const context = JSON.stringify({ key, flags, user, choice, parentAllowed });
+            assert.deepEqual(
+              { allowed, usesNewVersion, loading },
+              expectedAccess({ chain, flags, user, parentAllowed, choice }),
+              context,
+            );
+            if (!parentAllowed) assert.equal(allowed, false, context);
+            if (allowed) opened += 1;
+            if (usesNewVersion) upgraded += 1;
+          }
+        }
+      }
+    }
+    // 검증이 비어 있지 않은지: 모든 키가 실제로 열리고, version 키는 신규 버전까지 간다.
+    assert.ok(opened > 0, key);
+    assert.equal(upgraded > 0, chain[0].kind === 'version', key);
+  }
+});
+
+test('version: 조상이 admin·member 이면 인증 확인 전에는 닫힌 로딩', () => {
+  for (const key of ['studio.sampleVersion', 'studio.create.sample.nextUi']) {
+    for (const ancestor of chainOf(key).slice(1)) {
+      for (const state of ['admin', 'member']) {
+        for (const own of ['off', 'public']) {
+          const flags = { 'page.studio': 'public', 'studio.create.sample': 'public', [key]: own, [ancestor.key]: state };
+          for (const user of users.filter((u) => !u.authReady)) {
+            const result = evaluate(key, flags, user);
+            assert.deepEqual(
+              [result.allowed, result.usesNewVersion, result.loading],
+              [false, false, true],
+              JSON.stringify({ key, flags, user }),
+            );
           }
         }
       }
     }
   }
-  assert.equal(count, keys.length * remoteValues.length ** 2 * 2 * users.length * 3 * 2);
+});
+
+test('flags 없는 snapshot 은 예외 없이 미수신으로 처리', () => {
+  for (const snapshot of [{}, { v: 1, rev: 1 }, { v: 1, rev: 1, flags: null }]) {
+    assert.equal(evaluateFeatureAccess({ key: 'page.studio', snapshot, user: guest, parentAllowed: true }).allowed, true);
+    assert.equal(evaluateFeatureAccess({ key: 'studio.create.sample', snapshot, user: admin, parentAllowed: true, registry }).allowed, false);
+  }
 });
 
 test('parseFeatureFlagPayload: 정상·손상·모르는 키', () => {

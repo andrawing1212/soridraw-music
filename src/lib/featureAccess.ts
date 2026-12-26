@@ -18,6 +18,7 @@ export type FeatureFlagSnapshot = Readonly<{
 
 export type FeatureUserContext = Readonly<{
   signedIn: boolean;
+  /** 인증 확인과 역할 확인(isUserRoleReady)이 모두 끝났을 때만 true. isAuthReady 만 넘기지 않는다. */
   authReady: boolean;
   /** 실시간 역할 확인이 끝난 관리자만 true. 캐시 힌트(isAdminMenuUser 등)를 넘기지 않는다. */
   isAdminVerified: boolean;
@@ -102,7 +103,7 @@ export function parseFeatureFlagPayload(
 }
 
 function resolveState(definition: FeatureDefinition, snapshot: FeatureFlagSnapshot | null): FeatureState {
-  if (!snapshot || !hasOwn(snapshot.flags, definition.key)) return definition.codeDefault;
+  if (!snapshot || !isRecord(snapshot.flags) || !hasOwn(snapshot.flags, definition.key)) return definition.codeDefault;
   const state: unknown = snapshot.flags[definition.key];
   // 검증을 거치지 않은 값이 들어오면 여는 쪽이 아니라 닫는 쪽으로 처리한다.
   return isFeatureState(state) ? state : 'off';

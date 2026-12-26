@@ -16,7 +16,7 @@
 // [등록 방법]
 //   1. FEATURE_DEFINITIONS 에 feature('studio.create.<기능>', 'page.studio') 또는 version(...) 을 추가한다.
 //   2. parent 는 반드시 등록된 키다. 부모(와 그 조상)의 flag 가 막으면 자식도 막힌다.
-//      version 키는 부모가 될 수 없다.
+//      version 키는 부모가 될 수 없다. 신규 버전 안에만 있는 내부 기능은 호출부가 그 버전의 usesNewVersion 과 AND 한다.
 //   3. 호출부는 evaluateFeatureAccess(src/lib/featureAccess.ts)에 소속 페이지의 "기존" 메뉴 판정을 parentAllowed 로 넘긴다.
 //   4. 등록부에 없는 키는 항상 차단되며, 원격에만 있는 키는 무시된다.
 //

@@ -62,3 +62,22 @@ test('unknown demographic ratio uses only complete, non-suppressed groups', () =
   assert.deepEqual(demographicUnknownRate(snapshot({}, {gender:{...g,unknown:m(1)}}),'gender'),{state:'suppressed'});
   assert.deepEqual(demographicUnknownRate(undefined,'gender'),missing);
 });
+
+test('uncollected demographics are not reported as suppressed small groups', () => {
+  for (const [key, keys] of [['gender', ['female','male','other','unknown']], ['age', ['under18','18to24','25to34','35to44','45to54','55plus','unknown']]]) {
+    for (const cells of [{}, Object.fromEntries(keys.map(k => [k, missing]))]) {
+      const s = snapshot({}, {[key]:cells});
+      assert.ok(groupRows(s,key).every(r => r.value.state === 'uncollected' && measurementLabel(r.value) === '미수집'));
+      assert.deepEqual(demographicUnknownRate(s,key), missing);
+    }
+  }
+  const unavailable = {state:'unavailable'};
+  const broken = snapshot({}, {gender:{female:unavailable,male:unavailable,other:unavailable,unknown:unavailable}});
+  assert.ok(groupRows(broken,'gender').every(r => r.value.state === 'unavailable'));
+  assert.deepEqual(demographicUnknownRate(broken,'gender'), unavailable);
+  for (const gender of [{female:m(1)}, {female:{state:'suppressed'}}]) {
+    const s = snapshot({}, {gender});
+    assert.ok(groupRows(s,'gender').every(r => measurementLabel(r.value) === '소수집단 비공개'));
+    assert.deepEqual(demographicUnknownRate(s,'gender'), {state:'suppressed'});
+  }
+});

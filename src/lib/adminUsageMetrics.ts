@@ -101,11 +101,13 @@ export function groupRows(snapshot: UsageSnapshot | undefined, key: GroupKey): {
   });
   // Suppress the entire demographic breakdown (including unknown), not just one cell.
   // No incomplete demographic vector or complementary disclosure.
-  if ((key === 'gender' || key === 'age') && rows.some(row => {
+  // With no measured or suppressed cell there is nothing to protect: keep rows as-is,
+  // so data that was never collected is not presented as hidden data.
+  const hasData = rows.some(row => row.value.state === 'measured' || row.value.state === 'suppressed');
+  if ((key === 'gender' || key === 'age') && hasData && rows.some(row => {
     const count = countValue(row.value);
     return count === null || (count > 0 && count < MIN_DEMOGRAPHIC_CELL);
   })) {
-    if (!values) return rows;
     return rows.map(row => ({ key: row.key, value: { state: 'suppressed' } }));
   }
   return rows;
@@ -113,6 +115,7 @@ export function groupRows(snapshot: UsageSnapshot | undefined, key: GroupKey): {
 export function demographicUnknownRate(snapshot: UsageSnapshot | undefined, key: 'gender' | 'age'): Measurement {
   const rows = groupRows(snapshot, key);
   if (rows.some(row => row.value.state === 'suppressed')) return { state: 'suppressed' };
+  if (rows.some(row => row.value.state === 'unavailable')) return { state: 'unavailable' };
   const counts = rows.map(row => countValue(row.value));
   if (counts.some(n => n === null)) return UNCOLLECTED;
   const total = counts.reduce<number>((sum, count) => sum + (count ?? 0), 0);
@@ -124,5 +127,5 @@ export function measurementLabel(m: Measurement, suffix = '', digits = 0): strin
     if (!Number.isFinite(m.value) || m.value < 0) return '확인 불가';
     return m.value.toLocaleString('ko-KR', { maximumFractionDigits: digits }) + suffix;
   }
-  return { uncollected: '미수집', unavailable: '확인 불가', suppressed: '비공개' }[m.state];
+  return { uncollected: '미수집', unavailable: '확인 불가', suppressed: '소수집단 비공개' }[m.state];
 }

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   COUNT_METRICS, GROUPS, kstDay, presetRange, previousRange, validUsageRange,
   sameRange, readCount, ratio, metricDelta, groupRows, demographicUnknownRate, measurementLabel,
+  MIN_DEMOGRAPHIC_CELL,
   type DateRange, type UsagePreset, type UsageSnapshot, type Measurement, type GroupKey,
 } from '../lib/adminUsageMetrics';
 
@@ -94,7 +95,7 @@ export default function AdminUsageStatsCandidatePage({ current, previous, onRang
             <dt className={muted}>{LABELS[row.key]}</dt><dd className="font-semibold tabular-nums">{measurementLabel(row.value)}</dd>
           </div>)}
         </dl>
-        {(key === 'gender' || key === 'age') && <p className={'mt-3 text-xs ' + muted}>미확인 비율: {measurementLabel(demographicUnknownRate(activeSnapshot, key), '%', 1)} · 소수집단 보호 적용</p>}
+        {(key === 'gender' || key === 'age') && <p className={'mt-3 text-xs ' + muted}>미확인 비율: {measurementLabel(demographicUnknownRate(activeSnapshot, key), '%', 1)} · {MIN_DEMOGRAPHIC_CELL}명 미만 비공개 기준</p>}
       </section>)}
     </div>
     <section className={panel}>

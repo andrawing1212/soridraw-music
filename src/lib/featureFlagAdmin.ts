@@ -1,6 +1,7 @@
 // 관리자 '기능 공개' 화면의 순수 규칙 (#1603 PR4). 서버 R/W 0: 저장·구독·DOM 접근 없음.
 // 여기서 만드는 것은 게시 후보 JSON 문자열까지다. 저장·Remote Config 게시 경로는 없다(별도 승인).
 import { FEATURE_DEFINITIONS, type FeatureDefinition, type FeatureState } from '../constants/featureRegistry';
+import type { NavigationMenuAccessMode } from '../constants/navigationVisibility';
 import {
   parseFeatureFlagPayload,
   type FeatureFlagSnapshot,
@@ -8,18 +9,25 @@ import {
 } from './featureAccess';
 
 export const FEATURE_STATE_LABELS: Readonly<Record<FeatureState, string>> = {
-  off: 'off · 전원 차단',
-  admin: 'admin · 관리자만',
-  member: 'member · 로그인 사용자',
-  public: 'public · 전체',
+  off: '비공개',
+  admin: '관리자 전용',
+  member: '회원 공개',
+  public: '전체 공개',
 };
 
 /** version 키의 상태는 "신규 버전을 볼 수 있는 대상"이다. off 는 차단이 아니라 전원 기존 버전. */
 export const VERSION_STATE_LABELS: Readonly<Record<FeatureState, string>> = {
-  off: 'off · 전원 기존 버전',
-  admin: 'admin · 관리자 선택',
-  member: 'member · 로그인 신규',
-  public: 'public · 전체 신규',
+  off: '비공개(기존 버전)',
+  admin: '관리자 전용',
+  member: '회원 공개',
+  public: '전체 공개',
+};
+
+export const UPDATE_STATUS_LABELS: Readonly<Record<FeatureState, string>> = {
+  off: '보류(비공개)',
+  admin: '관리자 테스트',
+  member: '회원 공개',
+  public: '전체 공개',
 };
 
 export type FeatureFlagRow = Readonly<{
@@ -90,8 +98,10 @@ export type VersionChoiceUi = Readonly<{
 }>;
 
 /** 관리자 기기별 버전 선택 UI 상태. 판정(evaluateFeatureAccess)과 같은 규칙을 화면에 보여준다. */
-export function getVersionChoiceUi({ state, canChoose, choice }: {
+export function getVersionChoiceUi({ state, canChoose, choice, legacyVerified }: {
   state: FeatureState;
+  /** 기존 코드 유지·호환이 확인된 항목(FEATURE_DISPLAY). 아니면 선택을 제공하지 않는다. */
+  legacyVerified: boolean;
   /** 서버 확인이 끝난 관리자(useFeatureVersionChoice). 캐시 힌트를 넘기지 않는다. */
   canChoose: boolean;
   choice: FeatureVersionChoice | undefined;
@@ -107,9 +117,164 @@ export function getVersionChoiceUi({ state, canChoose, choice }: {
   if (!canChoose) {
     return { selected: 'legacy', enabled: false, note: '관리자 서버 확인 전에는 기존 버전이며 선택할 수 없습니다.' };
   }
+  if (!legacyVerified) {
+    return {
+      selected: choice === 'new' ? 'new' : 'legacy',
+      enabled: false,
+      note: '기존 버전 유지·호환이 확인되지 않아 선택할 수 없습니다.',
+    };
+  }
   return {
     selected: choice === 'new' ? 'new' : 'legacy',
     enabled: true,
     note: '이 기기·이 계정에만 적용됩니다. 직접 고르기 전에는 기존 버전입니다.',
   };
 }
+
+// ── 관리자 화면 표시 정보 ──
+// 등록부(featureRegistry)에 항목을 추가할 때 여기에도 이름을 넣는다(test/featureFlagAdmin 이 누락을 잡는다).
+// legacyVerified 는 "기존 코드가 실제로 남아 있고 신·구 데이터 호환을 확인한" 신규 버전에만 true 로 둔다.
+
+export type FeatureDisplay = Readonly<{ name: string; legacyVerified?: boolean }>;
+export type FeatureDisplayMap = Readonly<Record<string, FeatureDisplay>>;
+
+export const FEATURE_DISPLAY: FeatureDisplayMap = {
+  'page.home': { name: '홈' },
+  'page.studio': { name: '스튜디오' },
+  'page.musicNote': { name: '뮤직노트' },
+  'page.library': { name: '라이브러리' },
+  'page.explore': { name: '익스플로어' },
+  'page.support': { name: '고객지원' },
+  'page.myPage': { name: '마이페이지' },
+  'page.lab': { name: '실험실' },
+};
+
+export const getFeatureName = (key: string, display: FeatureDisplayMap = FEATURE_DISPLAY): string => (
+  display[key]?.name ?? `이름 미등록 항목 (${key.split('.').pop()})`
+);
+
+/** 자신에서 최상위까지. 등록되지 않은 부모·순환·version 부모면 null(판정 함수도 차단한다). */
+const getChain = (definition: FeatureDefinition, registry: readonly FeatureDefinition[]): FeatureDefinition[] | null => {
+  const chain = [definition];
+  for (let parentKey = definition.parent; parentKey !== null;) {
+    const parent = registry.find((item) => item.key === parentKey);
+    if (!parent || parent.kind === 'version' || chain.includes(parent)) return null;
+    chain.push(parent);
+    parentKey = parent.parent;
+  }
+  return chain;
+};
+
+/** 적용 위치: "스튜디오 › 상위 기능". 페이지는 "페이지". */
+export const getFeatureLocation = (
+  definition: FeatureDefinition,
+  registry: readonly FeatureDefinition[] = FEATURE_DEFINITIONS,
+  display: FeatureDisplayMap = FEATURE_DISPLAY,
+): string => {
+  const chain = getChain(definition, registry);
+  if (chain && chain.length === 1 && definition.kind === 'page') return '페이지';
+  if (!chain || chain.length === 1) return '소속 확인 불가';
+  return chain.slice(1).reverse().map((item) => getFeatureName(item.key, display)).join(' › ');
+};
+
+export type FeatureTreeNode = Readonly<{ row: FeatureFlagRow; children: FeatureTreeNode[] }>;
+
+/** 페이지 → 개별 기능. 어느 페이지에도 닿지 않는 항목은 빠뜨리지 않고 orphans 로 돌려준다. */
+export function buildFeatureTree(rows: readonly FeatureFlagRow[]): { pages: FeatureTreeNode[]; orphans: FeatureFlagRow[] } {
+  const placed = new Set<string>();
+  const toNode = (row: FeatureFlagRow): FeatureTreeNode => {
+    placed.add(row.definition.key);
+    return {
+      row,
+      children: rows
+        .filter((child) => child.definition.parent === row.definition.key && !placed.has(child.definition.key))
+        .map(toNode),
+    };
+  };
+  const pages = rows.filter((row) => row.definition.kind === 'page' && row.definition.parent === null).map(toNode);
+  return { pages, orphans: rows.filter((row) => !placed.has(row.definition.key)) };
+}
+
+const AUDIENCE_RANK: Readonly<Record<FeatureState, number>> = { off: 0, admin: 1, member: 2, public: 3 };
+
+/** 상단 메뉴 설정(page.<메뉴 키> → 모드). 관리자는 숨김 화면도 주소로 열 수 있어 둘 다 '관리자 전용'까지다. */
+export type FeatureMenuModes = Readonly<Partial<Record<string, NavigationMenuAccessMode>>>;
+
+export type FeatureAudience = Readonly<{
+  /** 부모·상단 메뉴까지 AND 한 실제 대상. version 은 "신규 버전" 대상. */
+  audience: FeatureState;
+  /** 자기 설정보다 좁아진 이유. 없으면 null. */
+  blockedBy: string | null;
+}>;
+
+export function getFeatureAudience({ definition, states, menuModes = {}, registry = FEATURE_DEFINITIONS, display = FEATURE_DISPLAY }: {
+  definition: FeatureDefinition;
+  states: Readonly<Record<string, FeatureState>>;
+  menuModes?: FeatureMenuModes;
+  registry?: readonly FeatureDefinition[];
+  display?: FeatureDisplayMap;
+}): FeatureAudience {
+  const chain = getChain(definition, registry);
+  if (!chain) return { audience: 'off', blockedBy: '소속 페이지 확인 불가' };
+  let audience = states[definition.key] ?? definition.codeDefault;
+  let blockedBy: string | null = null;
+  const narrow = (limit: FeatureState, reason: string) => {
+    if (AUDIENCE_RANK[limit] >= AUDIENCE_RANK[audience]) return;
+    audience = limit;
+    blockedBy = reason;
+  };
+  for (const item of chain) {
+    const name = getFeatureName(item.key, display);
+    if (item !== definition) {
+      const state = states[item.key] ?? item.codeDefault;
+      narrow(state, `상위 '${name}' ${FEATURE_STATE_LABELS[state]}`);
+    }
+    const mode = menuModes[item.key];
+    if (mode === 'admin' || mode === 'hidden') {
+      narrow('admin', `상단 메뉴 '${name}' ${mode === 'admin' ? '관리자만' : '숨김'}`);
+    }
+  }
+  return { audience, blockedBy };
+}
+
+/** 업데이트 = 페이지가 아닌 등록 항목(새 기능·새 버전). */
+export const isUpdateRow = (row: FeatureFlagRow): boolean => row.definition.kind !== 'page';
+
+export type RestoreUi = Readonly<{ supported: boolean; note: string }>;
+
+/** 기존 버전 복구는 flag 전환일 뿐이며 데이터는 되돌리지 않는다. */
+export function getRestoreUi(definition: FeatureDefinition, legacyVerified: boolean): RestoreUi {
+  if (definition.kind !== 'version') return { supported: false, note: '새 기능이라 되돌릴 기존 버전이 없습니다.' };
+  if (!legacyVerified) return { supported: false, note: '기존 버전 유지·호환이 확인되지 않아 복구를 사용할 수 없습니다.' };
+  return { supported: true, note: '복구는 공개 설정만 바꾸며 데이터는 되돌리지 않습니다.' };
+}
+
+/** 호환 미확인 새 버전에서 할 수 없는 일. 해당 없으면 null. */
+export const getUnverifiedNote = (definition: FeatureDefinition, legacyVerified: boolean): string | null => (
+  definition.kind === 'version' && !legacyVerified
+    ? '기존 버전 호환 미확인: 관리자 테스트를 할 수 없고, 회원·전체 공개 후에는 이 화면에서 복구하거나 공개 범위를 좁힐 수 없습니다.'
+    : null
+);
+
+/**
+ * 이 상태를 고를 수 있는가. 호환 미확인 새 버전은
+ * - admin 을 고를 수 없다(관리자가 신규를 선택할 수 없어 아무도 신규를 보지 못한다).
+ * - 공개(member·public)한 뒤에는 대상을 좁힐 수 없다. public → member 도 비로그인이 기존 코드로 돌아간다.
+ */
+export function canSelectState({ definition, current, next, legacyVerified }: {
+  definition: FeatureDefinition;
+  current: FeatureState;
+  next: FeatureState;
+  legacyVerified: boolean;
+}): boolean {
+  if (next === current || definition.kind !== 'version' || legacyVerified) return true;
+  if (next === 'admin') return false;
+  const released = current === 'member' || current === 'public';
+  return !released || AUDIENCE_RANK[next] >= AUDIENCE_RANK[current];
+}
+
+/** 수신값에는 있지만 이 앱 빌드에 코드가 없는 키. 화면 목록에는 올리지 않는다. */
+export const getUnknownRemoteKeys = (
+  snapshot: FeatureFlagSnapshot | null,
+  registry: readonly FeatureDefinition[] = FEATURE_DEFINITIONS,
+): string[] => Object.keys(snapshot?.flags ?? {}).filter((key) => !registry.some((item) => item.key === key));

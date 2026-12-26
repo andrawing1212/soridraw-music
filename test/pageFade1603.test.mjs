@@ -130,3 +130,13 @@ test('틀이 display: contents면 실제 박스를 가진 자식을 페이드한
   showPage({ pathname: '/studio', view: 'recent' });
   assert.deepEqual(calls.map((call) => call.selector), ['builder', 'result']);
 });
+
+// 방금 떠나온 화면으로 돌아갈 때 예전 studioWorkspaceView로 상태를 먼저 바꾸면, 새 화면이 한 번 되돌아갔다가
+// 다시 나타나 페이드가 3번 재생된다(뮤직노트↔스튜디오·곡 만들기 깜박임).
+test('작업공간 이동 콜백은 현재 화면 값을 의존성으로 둔다(예전 값이면 깜박임)', () => {
+  const app = read('src/App.tsx');
+  const start = app.indexOf('const navigateStudioWorkspaceView = useCallback(');
+  assert.ok(start > 0);
+  const deps = app.slice(start).match(/\n  \}, \[([^\]]*)\]\);/);
+  assert.ok(deps[1].split(',').map((name) => name.trim()).includes('studioWorkspaceView'));
+});

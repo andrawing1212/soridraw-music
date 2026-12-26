@@ -82,7 +82,7 @@ export default function AdminPageLayout({ title, description, actions, children,
   }), [permissions, staffRole]);
 
   return (
-    <div className="min-h-screen bg-[var(--bg-primary)] px-4 md:px-6 pt-24 pb-16">
+    <div data-soridraw-account-page="" className="min-h-screen bg-[var(--bg-primary)] px-4 md:px-6 pt-24 pb-16">
       <div className="max-w-7xl mx-auto space-y-5">
         <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
           {visibleTabs.map((tab) => {

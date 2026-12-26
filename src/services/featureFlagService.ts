@@ -49,11 +49,34 @@ const writeStorage = (key: string, value: string) => {
 };
 
 const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((listener) => listener());
+
+// 다른 탭이 저장한 값은 브라우저 storage 이벤트로만 알 수 있다(네트워크·Remote Config 리스너 추가 없음).
+// 이 탭의 캐시가 이미 새 값을 읽었어도 다른 구독자는 모를 수 있으므로, 검증을 통과한 값이면 항상 알린다.
+const onStorage = (event: StorageEvent) => {
+  try {
+    const env = getFeatureFlagEnvironment();
+    if (!env || event.key !== getFeatureFlagCacheKey(env) || !parseFeatureFlagPayload(event.newValue)) return;
+    emit();
+  } catch (error) {
+    console.warn('[Feature Flags] storage sync failed', error);
+  }
+};
+let storageTarget: Window | null = null;
+
 export const subscribeFeatureFlags = (listener: () => void): (() => void) => {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  if (!storageTarget && typeof window !== 'undefined') {
+    storageTarget = window;
+    storageTarget.addEventListener?.('storage', onStorage);
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size) return;
+    storageTarget?.removeEventListener?.('storage', onStorage);
+    storageTarget = null;
+  };
 };
-const emit = () => listeners.forEach((listener) => listener());
 
 // storedRaw: 마지막으로 본 저장소 문자열. 다른 탭이 바꾼 경우만 다시 읽고, 저장 실패 시엔 메모리가 이긴다.
 type Cached<T> = { storedRaw: string | null; value: T };

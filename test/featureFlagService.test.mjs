@@ -137,6 +137,41 @@ test('관리자 버전 선택: uid 별 기기 저장, uid 없으면 저장 안 �
   assert.deepEqual(service.readFeatureVersionChoices('a2'), {});
 });
 
+test('다른 탭 저장(storage 이벤트) → 구독자 알림, 손상값·다른 키 무시, 마지막 해제 때 정리', async () => {
+  const { store } = setBrowser('soridraw.com');
+  const handlers = new Set();
+  globalThis.window.addEventListener = (type, handler) => { if (type === 'storage') handlers.add(handler); };
+  globalThis.window.removeEventListener = (type, handler) => { if (type === 'storage') handlers.delete(handler); };
+  const first = await openTab();
+  const second = await openTab();
+  let calls = 0;
+  let others = 0;
+  const off = second.subscribeFeatureFlags(() => { calls += 1; });
+  const offOther = second.subscribeFeatureFlags(() => { others += 1; });
+  assert.equal(handlers.size, 1);
+  const key = 'soridraw_feature_flags_last_good_v1_production';
+  const fire = (eventKey, newValue) => handlers.forEach((handler) => handler({ key: eventKey, newValue }));
+
+  first.ingestFeatureFlagValue(payload(2, { 'page.lab': 'off' }));
+  assert.equal(second.readFeatureFlagSnapshot().rev, 2);
+  fire(key, store.get(key)); // 이미 읽은 뒤에도 알림은 나간다
+  assert.deepEqual([calls, others], [1, 1]);
+
+  for (const bad of ['{', null, '{"v":2,"rev":3,"flags":{}}']) {
+    if (bad === null) store.delete(key); else store.set(key, bad);
+    fire(key, bad);
+    assert.equal(second.readFeatureFlagSnapshot().rev, 2);
+  }
+  fire('soridraw_feature_flags_last_good_v1_preview', payload(9, {}));
+  fire(null, null);
+  assert.deepEqual([calls, others], [1, 1]);
+
+  off();
+  assert.equal(handlers.size, 1);
+  offOther();
+  assert.equal(handlers.size, 0);
+});
+
 const registry = [page('page.studio'), version('studio.sample', 'page.studio')];
 const admin = { signedIn: true, authReady: true, isAdminVerified: true, uid: 'a1' };
 const member = { signedIn: true, authReady: true, isAdminVerified: false, uid: 'u1' };
@@ -181,12 +216,13 @@ test('버전 고정: 열린 화면은 유지, 계정·권한·화면 진입이 �
 
 // ── 기존 Remote Config 연결 재사용 (firebase 대역) ──
 
-async function startSignal(remote, { activateResult = true } = {}) {
+async function startSignal(remote, { activateResult = true, fetchResult = true } = {}) {
   const calls = { onConfigUpdate: 0, fetchAndActivate: 0, activate: 0, listener: null };
   globalThis.__rc = {
     calls,
     remote,
     activateResult,
+    fetchResult,
     config: { settings: {}, defaultConfig: {} },
   };
   const stub = (source) => `data:text/javascript;base64,${Buffer.from(`${source}\n//${Math.random()}`).toString('base64')}`;
@@ -195,7 +231,7 @@ async function startSignal(remote, { activateResult = true } = {}) {
     export const getRemoteConfig = () => s().config;
     export const isSupported = async () => true;
     export const ensureInitialized = async () => {};
-    export const fetchAndActivate = async () => { s().calls.fetchAndActivate += 1; return true; };
+    export const fetchAndActivate = async () => { s().calls.fetchAndActivate += 1; return s().fetchResult; };
     export const activate = async () => { s().calls.activate += 1; return s().activateResult; };
     export const getString = (_, key) => s().remote[key] ?? s().config.defaultConfig[key] ?? '';
     export const getValue = (_, key) => ({
@@ -244,6 +280,19 @@ test('연결: 다른 탭이 먼저 activate 한 경우(false)는 이 탭의 옛 
   const { flags, push } = await startSignal({ [FLAG_KEY]: payload(1, {}) }, { activateResult: false });
   await push({ [FLAG_KEY]: payload(0, { 'page.lab': 'public' }) });
   assert.equal(flags.readFeatureFlagSnapshot().rev, 1);
+});
+
+test('연결: 분할 bootstrap 은 fetchAndActivate 가 true 일 때만 flag 를 넘긴다', async () => {
+  for (const [fetchResult, rev] of [[true, 2], [false, 1]]) {
+    const { store } = setBrowser('soridraw.com');
+    store.set('soridraw_stage5_rc_bootstrap_complete_v1', 'true');
+    const remote = { [FLAG_KEY]: payload(1, {}) };
+    const { signal, flags, calls } = await startSignal(remote, { fetchResult });
+    remote[FLAG_KEY] = payload(2, {});
+    await signal.ensureSplitFrameRemoteBootstrap();
+    assert.equal(calls.fetchAndActivate, 1);
+    assert.equal(flags.readFeatureFlagSnapshot().rev, rev, String(fetchResult));
+  }
 });
 
 test('회귀: 버전 신호·분할 프레임 동작 불변, flag 키가 없으면 null', async () => {

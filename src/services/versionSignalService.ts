@@ -191,8 +191,8 @@ export const ensureSplitFrameRemoteBootstrap = (): Promise<void> => {
       const oldInterval = remoteConfig.settings.minimumFetchIntervalMillis;
       remoteConfig.settings.minimumFetchIntervalMillis = 0;
       try {
-        await fetchAndActivate(remoteConfig);
-        notifyFeatureFlags(remoteConfig);
+        // Same rule as the listener: false means this tab may hold older values.
+        if (await fetchAndActivate(remoteConfig)) notifyFeatureFlags(remoteConfig);
         try { localStorage.setItem(SPLIT_FRAME_BOOTSTRAP_KEY, String(Date.now())); } catch {}
       } catch (error) {
         console.warn('[Split Frame] one-time remote config bootstrap unavailable', error);

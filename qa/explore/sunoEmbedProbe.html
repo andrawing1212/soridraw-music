@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://suno.com; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Explore · Suno 종료 신호 검사</title>
+<h1>Suno 종료 신호 검사</h1>
+<p>격리 QA 전용. 승인된 곡의 정규 ID만 입력하세요. 플레이어에서 직접 재생하고 자연 종료 전후의 숫자를 비교하세요. 종료 후보만으로 공식 지원을 판정할 수 없습니다.</p>
+<label>곡 ID <input id="song" autocomplete="off" spellcheck="false"></label>
+<button id="start">플레이어 열기</button>
+<button id="stop">닫기</button>
+<p id="status" role="status">대기</p>
+<div id="slot"></div>
+<script>
+const slot = document.querySelector('#slot');
+const statusLine = document.querySelector('#status');
+const song = document.querySelector('#song');
+let active = null;
+let count = 0;
+let ended = 0;
+function clearFrame() {
+  active = null;
+  slot.replaceChildren();
+  count = ended = 0;
+  statusLine.textContent = '대기';
+}
+function report() {
+  statusLine.textContent = '검증된 메시지 ' + count + '건 · 종료 후보 ' + ended + '건';
+}
+window.addEventListener('message', event => {
+  if (!active || event.origin !== 'https://suno.com' || !event.source ||
+      event.source !== active.contentWindow) return;
+  count++;
+  let value = event.data;
+  if (typeof value === 'string' && value.length < 4096 && value.startsWith('{')) {
+    try { value = JSON.parse(value); } catch { value = null; }
+  }
+  const tags = typeof value === 'string' ? [value] : [value?.type, value?.event, value?.eventName];
+  if (tags.some(tag => typeof tag === 'string' && /^(?:(?:song|track|playback|player|audio)[.:_-]?)?ended$/i.test(tag))) ended++;
+  report();
+});
+document.querySelector('#stop').onclick = clearFrame;
+document.querySelector('#start').onclick = () => {
+  clearFrame();
+  const id = song.value.trim();
+  song.value = '';
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
+    statusLine.textContent = '정규 곡 ID가 필요합니다.';
+    return;
+  }
+  active = document.createElement('iframe');
+  active.title = 'Suno';
+  active.referrerPolicy = 'no-referrer';
+  active.src = 'https://suno.com/embed/' + id;
+  active.width = '100%';
+  active.height = '280';
+  slot.append(active);
+  report();
+};
+</script>
+</html>

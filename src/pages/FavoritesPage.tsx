@@ -91,7 +91,7 @@ import {
   Twitter,
   Send
 } from 'lucide-react';
-import { motion, AnimatePresence } from '../lib/scaledMotion';
+import { motion, AnimatePresence, PopupFrame, PopupPresence } from '../lib/scaledMotion';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import type { User } from 'firebase/auth';
@@ -717,18 +717,12 @@ function SunoUrlMobileGuideButton({ matchLyricAddButton = false }: { matchLyricA
       <AnimatePresence>
         {isGuideOpen && (
           <motion.div
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={{ duration: 0 }}
+            popup="backdrop"
             className="fixed inset-0 z-[420] flex items-center justify-center bg-black/76 px-4 py-6 backdrop-blur-md"
             onClick={requestGuideClose}
           >
             <motion.div
-              initial={{ opacity: 1, scale: 1, y: 0 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0 }}
+              popup="sunoGuide"
               className="max-h-[88vh] w-full max-w-[95%] md:max-w-[780px] overflow-y-auto rounded-[28px] border border-[#FF8C85]/22 bg-[#181818] p-6 shadow-[0_30px_90px_rgba(0,0,0,0.62)] md:p-8"
               onClick={(event) => event.stopPropagation()}
             >
@@ -1602,6 +1596,11 @@ export default function FavoritesPage({
   const detailScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const detailSunoUrlSectionRef = useRef<HTMLElement | null>(null);
   const pendingDetailSunoUrlScrollRef = useRef(false);
+  // 닫힘 효과 도중 다른 곡으로 다시 열어도 상세는 맨 위에서 시작한다.
+  const isDetailOpen = Boolean(selectedSong);
+  useLayoutEffect(() => {
+    if (isDetailOpen) detailScrollContainerRef.current?.scrollTo(0, 0);
+  }, [isDetailOpen]);
   const [isDetailSunoUrlHighlighted, setIsDetailSunoUrlHighlighted] = useState(false);
 
   useEffect(() => {
@@ -10565,7 +10564,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                     </button>
 
                     {activeFavoriteColorMenuId === song.id && (
-                      <div data-favorite-color-menu="true" className="absolute left-14 md:left-20 top-[54px] z-[260] flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#2a2a2a] p-2 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+                      <motion.div popup="menu" data-favorite-color-menu="true" className="absolute left-14 md:left-20 top-[54px] z-[260] flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#2a2a2a] p-2 shadow-2xl" onClick={(event) => event.stopPropagation()}>
                         {FAVORITE_COLOR_OPTIONS.map((color) => (
                           <button
                             key={color.value}
@@ -10580,7 +10579,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                             <span className="block h-4 w-4 rounded-full" style={{ backgroundColor: color.color }} />
                           </button>
                         ))}
-                      </div>
+                      </motion.div>
                     )}
 
                     <div className="soridraw-musicnote-song-copy flex min-w-0 flex-1 flex-col justify-center px-0.5 md:px-1">
@@ -10921,23 +10920,18 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         </div>
       )}
 
-        {musicNoteFolderRenameArgs && typeof document !== 'undefined' && createPortal(
+      {typeof document !== 'undefined' && createPortal(<AnimatePresence>
+        {musicNoteFolderRenameArgs && (
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={{ duration: 0 }}
+            popup="backdropFast"
             className="fixed inset-0 z-[520] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => { if (event.target === event.currentTarget) closeMusicNoteFolderEditor(); }}
           >
             <motion.div
-              initial={{ opacity: 1, y: 0, scale: 1 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0 }}
+              popup="noteDialog"
               className="w-full max-w-[380px] max-h-[calc(100dvh-32px)] overflow-y-auto rounded-[24px] border border-[#FF7A72]/25 bg-[#181818] shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
               role="dialog" aria-modal="true" aria-label="뮤직노트 폴더 편집"
               onPointerDown={(event) => event.stopPropagation()}
@@ -11003,8 +10997,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
               </div>
             </motion.div>
-          </motion.div>, document.body
+          </motion.div>
         )}
+      </AnimatePresence>, document.body)}
 
       {(() => {
         const resultPane = isStudioDesktopViewport
@@ -11124,17 +11119,11 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       <AnimatePresence>
         {showMusicNoteKakaoWarning && isMusicNoteSharedView && (
           <motion.div
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={{ duration: 0 }}
+            popup="backdrop"
             className="fixed inset-0 z-[300] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
           >
             <motion.div
-              initial={{ opacity: 1, y: 0, scale: 1 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0 }}
+              popup="kakaoWarning"
               className="w-full max-w-sm rounded-[2rem] border border-black/20 bg-[#1f1f1f] p-7 text-center shadow-2xl"
             >
               <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-[#FF7A72]/20 text-[#FFC1BC]">
@@ -11173,12 +11162,10 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         )}
       </AnimatePresence>
 
-      {musicNoteShareInfo && typeof document !== 'undefined' && createPortal(
+      {typeof document !== 'undefined' && createPortal(<AnimatePresence>
+        {musicNoteShareInfo && (
           <motion.div
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={{ duration: 0 }}
+            popup="backdrop"
             data-selection-keep="true"
             className="fixed inset-0 z-[240] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
             onPointerDown={(event) => event.stopPropagation()}
@@ -11188,10 +11175,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             }}
           >
             <motion.div
-              initial={{ opacity: 1, scale: 1 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0 }}
+              popup="scaleDialog"
               className="relative w-full max-w-sm overflow-hidden rounded-2xl bg-[#1a1a1a] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
               role="dialog" aria-modal="true" aria-label="공유 링크"
               onClick={(event) => event.stopPropagation()}
@@ -11266,12 +11250,13 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 </button>
               </div>
             </motion.div>
-          </motion.div>,
-          document.body
+          </motion.div>
         )}
+      </AnimatePresence>, document.body)}
 
+      <AnimatePresence>
       {noteLyricRegenDialog && typeof document !== 'undefined' && (
-        <LyricRegenerateDialog dialog={noteLyricRegenDialog}
+        <LyricRegenerateDialog key="regen" dialog={noteLyricRegenDialog}
           versions={selectedSong ? readNoteLyricView(selectedSong, noteLyricRegenDialog.slot).versions : null}
           busy={noteLyricRegenSubmitRef.current || Boolean(noteLyricBusy)}
           onChoose={(n) => setNoteLyricRegenDialog((prev) => (prev ? { ...prev, choice: n } : prev))}
@@ -11283,7 +11268,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         const busy = noteVersionSubmitRef.current || isTranslating;
         if (dialog.kind === 'leave') {
           return (
-            <NoteVersionDialogShell label="저장하지 않은 가사 수정" title="저장하지 않은 가사 수정" busy={busy} onClose={closeNoteVersionDialog}
+            <NoteVersionDialogShell key="leave" label="저장하지 않은 가사 수정" title="저장하지 않은 가사 수정" busy={busy} onClose={closeNoteVersionDialog}
               actions={<>
                 <button type="button" disabled={busy} className={noteDialogPrimary}
                   onClick={() => { setNoteVersionDialog(null); requestNoteLyricSave(dialog.proceed); }}>저장하고 닫기</button>
@@ -11297,7 +11282,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           );
         }
         return (
-          <LyricVersionConfirmDialog dialog={dialog} busy={busy}
+          <LyricVersionConfirmDialog key="version" dialog={dialog} busy={busy}
             versions={selectedSong ? readNoteLyricView(selectedSong, dialog.slot).versions : null}
             onChange={(next) => setNoteVersionDialog(next)} onClose={closeNoteVersionDialog}
             onConfirmSave={(d) => { void confirmNoteVersionSave(d); }}
@@ -11305,13 +11290,15 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             onConfirmCleanup={(d) => { void confirmNoteCleanup(d); }} />
         );
       })()}
+      </AnimatePresence>
 
-      {musicNoteDeleteDialog && typeof document !== 'undefined' && createPortal(
-        <div data-selection-keep="true" data-floating-menu="true"
+      {typeof document !== 'undefined' && createPortal(<AnimatePresence>
+        {musicNoteDeleteDialog && (
+        <motion.div popup="backdropFast" data-selection-keep="true" data-floating-menu="true"
           className="fixed inset-0 z-[510] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget && !musicNoteDeleteBusy) setMusicNoteDeleteDialog(null); }}>
-          <div className="relative w-full max-w-sm rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
+          <motion.div popup="noteDialog" className="relative w-full max-w-sm rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
             role="dialog" aria-modal="true" aria-label="곡 삭제 확인"
             onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
             <button type="button" aria-label="삭제 확인창 닫기" disabled={musicNoteDeleteBusy}
@@ -11340,18 +11327,16 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               <button type="button" disabled={musicNoteDeleteBusy} onClick={() => setMusicNoteDeleteDialog(null)}
                 className="w-full rounded-xl bg-[#444447] py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:opacity-50">취소</button>
             </div>
-          </div>
-        </div>, document.body
-      )}
+          </motion.div>
+        </motion.div>
+        )}
+      </AnimatePresence>, document.body)}
 
       <AnimatePresence>
         {explorePublicationDialog && (
           <StudioCenterModalPortal themeClassName="soridraw-explore-publication-modal-portal">
             <motion.div
-              initial={{ opacity: 1 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 1 }}
-              transition={{ duration: 0 }}
+              popup="backdropFast"
               className="pointer-events-auto fixed inset-0 z-[430] flex items-end justify-center bg-black/58 px-4 py-5 backdrop-blur-sm md:items-center"
               style={{ pointerEvents: 'auto', touchAction: 'manipulation' }}
               onPointerDown={(event) => event.stopPropagation()}
@@ -11365,10 +11350,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
               }}
             >
               <motion.div
-                initial={{ opacity: 1, y: 0, scale: 1 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0 }}
+                popup="noteDialog"
                 className="pointer-events-auto w-full max-w-[430px] max-h-[calc(100dvh-2.5rem)] overflow-y-auto rounded-[28px] bg-[#1b1b1b] p-5 shadow-[0_28px_90px_rgba(0,0,0,0.6)] md:p-6"
                 style={{ pointerEvents: 'auto' }}
                 onPointerDown={(event) => event.stopPropagation()}
@@ -11545,14 +11527,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         )}
       </AnimatePresence>
 
-      {musicNoteFolderPicker && typeof document !== 'undefined' && createPortal(
+      {typeof document !== 'undefined' && createPortal(<AnimatePresence>
+        {musicNoteFolderPicker && (
           <motion.div
             data-selection-keep="true"
             data-floating-menu="true"
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={{ duration: 0 }}
+            popup="backdropFast"
             className="fixed inset-0 z-[220] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
@@ -11565,10 +11545,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             <motion.div
               data-selection-keep="true"
               data-floating-menu="true"
-              initial={{ opacity: 1, y: 0, scale: 1 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0 }}
+              popup="folderPicker"
               className="w-full max-w-[420px] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[28px] bg-[#1a1a1a] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
               role="dialog"
               aria-modal="true"
@@ -11679,9 +11656,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
               </div>
             </motion.div>
-          </motion.div>,
-          document.body
+          </motion.div>
         )}
+      </AnimatePresence>, document.body)}
 
       <AnimatePresence>
         {favoriteToastMessage && (
@@ -11706,8 +11683,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
 
       <AnimatePresence>
         {sunoUrlEditorSong && (
-          <motion.div initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 1 }} transition={{ duration: 0 }} className="fixed inset-0 z-[320] flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm" onClick={closeFavoriteSunoUrlEditor}>
-            <motion.div initial={{ opacity: 1, scale: 1, y: 0 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 1, scale: 1, y: 0 }} transition={{ duration: 0 }} className="w-full max-w-[520px] md:max-w-[680px] overflow-hidden rounded-[28px] border border-[#FF7A72]/25 bg-[#181818] p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+          <motion.div popup="backdrop" className="fixed inset-0 z-[320] flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm" onClick={closeFavoriteSunoUrlEditor}>
+            <motion.div popup="sunoUrl" className="w-full max-w-[520px] md:max-w-[680px] overflow-hidden rounded-[28px] border border-[#FF7A72]/25 bg-[#181818] p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[10px] font-bold uppercase tracking-[0.28em] text-[#FFC1BC]/80">suno url</div>
@@ -11808,20 +11785,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       <StudioCenterModalPortal themeClassName="soridraw-musicnote-theme">
       <AnimatePresence>
         {selectedSong && (
-          <div className="soridraw-detail-modal-frame fixed inset-0 z-[350] flex items-center justify-center p-3 md:p-6 font-sans">
+          <PopupFrame className="soridraw-detail-modal-frame fixed inset-0 z-[350] flex items-center justify-center p-3 md:p-6 font-sans">
             <motion.div
-              initial={{ opacity: 1 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 1 }}
-              transition={{ duration: 0 }}
+              popup="backdrop"
               onClick={() => closeSelectedSong()}
               className="soridraw-detail-modal-backdrop absolute inset-0 bg-black/60 backdrop-blur-[5px]"
             />
             <motion.div
-              initial={{ opacity: 1, scale: 1, y: 0 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0 }}
+              popup="noteDetail"
               className="soridraw-musicnote-detail-panel relative flex w-full max-w-[1120px] flex-col overflow-hidden rounded-[32px] border border-white/10 bg-[#131313] shadow-[0_40px_140px_rgba(0,0,0,0.58)] max-h-[92vh] musicnote-edit-mobile-boost"
               aria-busy={isFavoriteDetailOpening}
               onClick={(e) => e.stopPropagation()}
@@ -12859,12 +12830,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                 )}
               </div>
             </motion.div>
-          </div>
+          </PopupFrame>
         )}
       </AnimatePresence>
       </StudioCenterModalPortal>
 
-      <AnimatePresence>
+      <PopupPresence>
         {showMusicApiGeneration && showFavoriteMusicApiModal && selectedSong && (
           <MusicApiGenerateModal
             variant="musicApi"
@@ -12879,7 +12850,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
             }}
           />
         )}
-      </AnimatePresence>
+      </PopupPresence>
     </div>
   );
 }

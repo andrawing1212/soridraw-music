@@ -50,10 +50,7 @@ export default function ExplorePublicationSettingsModal({
   return (
     <StudioCenterModalPortal themeClassName="soridraw-explore-publication-modal-portal">
       <motion.div
-        initial={{ opacity: 1 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 1 }}
-        transition={{ duration: 0 }}
+        popup="backdropFast"
         className="pointer-events-auto fixed inset-0 z-[430] flex items-end justify-center bg-black/58 px-4 py-5 backdrop-blur-sm md:items-center"
         style={{ pointerEvents: 'auto', touchAction: 'manipulation' }}
         onPointerDown={(event) => event.stopPropagation()}
@@ -62,10 +59,7 @@ export default function ExplorePublicationSettingsModal({
         onClick={() => { if (!busy) onClose(); }}
       >
         <motion.div
-          initial={{ opacity: 1, y: 0, scale: 1 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0 }}
+          popup="noteDialog"
           className="pointer-events-auto w-full max-w-[430px] max-h-[calc(100dvh-2.5rem)] overflow-y-auto rounded-[28px] bg-[#1b1b1b] p-5 shadow-[0_28px_90px_rgba(0,0,0,0.6)] md:p-6"
           style={{ pointerEvents: 'auto' }}
           onPointerDown={(event) => event.stopPropagation()}

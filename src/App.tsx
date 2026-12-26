@@ -220,7 +220,7 @@ import {
   Bell,
 } from 'lucide-react';
 import { Compass as ExploreCompass } from 'lucide-react';
-import { motion, AnimatePresence } from './lib/scaledMotion';
+import { motion, AnimatePresence, PopupFrame, PopupPresence, useIsPresent } from './lib/scaledMotion';
 import { scaleAnimationMs } from './lib/animationScale';
 import { createPortal } from 'react-dom';
 import { buildPreviewSongIntent, renderPreviewCards } from './services/songPreviewEngine';
@@ -21490,7 +21490,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           />
         </div>
 
-        <AnimatePresence>
+        <PopupPresence>
           {isGenreModalOpen && activeGenreGroupId && (
             <GenreSelectModal
               group={GENRE_GROUPS.find((item) => item.id === activeGenreGroupId) ?? null}
@@ -21499,7 +21499,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               onSelect={handleGenreSelect}
             />
           )}
-        </AnimatePresence>
+        </PopupPresence>
 
         {/* Lyrics Length & Drum Style & Vocal Gender Controls */}
         <div className="soridraw-studio-secondary-section space-y-5">
@@ -21650,10 +21650,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               {isSituationExpanded && (
                 <Portal>
                   <motion.div
-                    initial={{ opacity: 1 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 1 }}
-                    transition={{ duration: 0 }}
+                    popup="backdrop"
                     className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden overscroll-none bg-black/40 backdrop-blur-[1px] md:backdrop-blur-sm px-3 py-5"
                     onPointerDown={(event) => {
                       storyboardModalBackdropMouseDownRef.current = event.target === event.currentTarget;
@@ -21671,10 +21668,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                     }}
                   >
                     <motion.div
-                      initial={{ opacity: 1, scale: 1, y: 0 }}
-                      animate={{ opacity: 1, scale: 1, y: 0 }}
-                      exit={{ opacity: 1, scale: 1, y: 0 }}
-                      transition={{ duration: 0 }}
+                      popup="studioModal"
                       className="soridraw-studio-storyboard-modal-panel storyboard-tone-flat-panel w-full max-w-4xl max-h-[88vh] overflow-hidden overscroll-contain rounded-[28px] bg-[var(--card-bg)] shadow-[0_24px_70px_rgba(0,0,0,0.66)]"
                       onClick={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
@@ -24044,7 +24038,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       </AnimatePresence>
       
 
-      <AnimatePresence>
+      <PopupPresence>
         {showMainGenerationModal && (
           <div style={{ display: showPreviewPopup ? 'none' : 'block' }}>
             <MusicApiGenerateModal
@@ -24097,18 +24091,18 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             />
           </div>
         )}
-      </AnimatePresence>
+      </PopupPresence>
 
       <AnimatePresence>
         {studioLyricRegenDialog && (
-          <LyricRegenerateDialog dialog={studioLyricRegenDialog}
+          <LyricRegenerateDialog key="regen" dialog={studioLyricRegenDialog}
             versions={result ? (readStudioVersionView(result, studioLyricRegenDialog.lang)?.versions ?? null) : null}
             busy={false}
             onChoose={(n) => setStudioLyricRegenDialog((prev) => (prev ? { ...prev, choice: n } : prev))}
             onConfirm={confirmStudioLyricRegenerate} onClose={closeStudioLyricRegenerate} />
         )}
         {studioLyricDialog && (
-          <LyricVersionConfirmDialog dialog={studioLyricDialog}
+          <LyricVersionConfirmDialog key="version" dialog={studioLyricDialog}
             versions={result ? (readStudioVersionView(result, studioLyricDialog.lang)?.versions ?? null) : null}
             busy={studioLyricSubmitRef.current || isSavingRecentSongEdit}
             onChange={(next) => setStudioLyricDialog(next)} onClose={closeStudioLyricDialog}
@@ -24116,6 +24110,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             onConfirmDelete={(d) => { void confirmStudioVersionDelete(d); }}
             onConfirmCleanup={(d) => { void confirmStudioLyricCleanup(d); }} />
         )}
+      </AnimatePresence>
+      <PopupPresence>
         {showMusicApiModal && (
           <div style={{ display: showPreviewPopup ? 'none' : 'block' }}>
             <MusicApiGenerateModal
@@ -24142,7 +24138,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             />
           </div>
         )}
-      </AnimatePresence>
+      </PopupPresence>
       
       <SongPreviewPopup
         isOpen={showPreviewPopup}
@@ -24601,8 +24597,6 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
 function GuideModal({ isOpen, onClose, applyTemplate }: { isOpen: boolean; onClose: () => void; applyTemplate: (template: PromptTemplate) => void }) {
 
-  if (!isOpen) return null;
-
   const guides = [
     {
       id: 'idol-dance',
@@ -24626,20 +24620,16 @@ function GuideModal({ isOpen, onClose, applyTemplate }: { isOpen: boolean; onClo
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <AnimatePresence>
+      {isOpen && (
+      <PopupFrame className="fixed inset-0 z-[100] flex items-center justify-center p-4">
         <motion.div 
-          initial={{ opacity: 1 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 1 }}
-          transition={{ duration: 0 }}
+          popup="backdrop"
           onClick={onClose}
           className="absolute inset-0 bg-black/60 backdrop-blur-sm"
         />
         <motion.div 
-          initial={{ opacity: 1, scale: 1, y: 0 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0 }}
+          popup="guideTemplate"
           className="relative w-full max-w-md bg-[var(--card-bg)] border border-white/10 rounded-3xl shadow-2xl overflow-hidden"
         >
           <div className="p-6">
@@ -24685,7 +24675,9 @@ function GuideModal({ isOpen, onClose, applyTemplate }: { isOpen: boolean; onClo
             </div>
           </div>
         </motion.div>
-      </div>
+      </PopupFrame>
+      )}
+      </AnimatePresence>
     </Portal>
   );
 }
@@ -25195,7 +25187,9 @@ function GenreSelectModal({
   onClose: () => void;
   onSelect: (genreId: string) => void;
 }) {
+  const isPresent = useIsPresent();
   useEffect(() => {
+    if (!isPresent) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -25209,24 +25203,18 @@ function GenreSelectModal({
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = originalStyle;
     };
-  }, [onClose]);
+  }, [onClose, isPresent]);
 
   if (!group) return null;
 
   return (
     <motion.div
-      initial={{ opacity: 1 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 1 }}
-      transition={{ duration: 0 }}
+      popup="backdrop"
       className="fixed inset-0 z-[120] bg-black/40 backdrop-blur-[1px] md:backdrop-blur-sm flex items-center justify-center px-4"
       onClick={onClose}
     >
       <motion.div
-        initial={{ opacity: 1, y: 0, scale: 1 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0 }}
+        popup="genreSelect"
         className="w-full max-w-md rounded-3xl bg-[var(--card-bg)] border border-[var(--border-color)] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -25761,7 +25749,7 @@ function CycleSectionComponent({
       </div>
 
 
-      <AnimatePresence>
+      <PopupPresence>
         {activePopupCycle && (
           <CycleKeywordPopup
             title={titleKo || title}
@@ -25777,7 +25765,7 @@ function CycleSectionComponent({
             onHover={onHover}
           />
         )}
-      </AnimatePresence>
+      </PopupPresence>
 
     </div>
   );
@@ -25844,6 +25832,7 @@ function CycleKeywordPopup({
   onToggleOtherVariant?: (variantId: string) => void;
   onHover: (item: CategoryItem | null) => void;
 }) {
+  const isPresent = useIsPresent();
   const closeFromHistoryRef = useRef(false);
   const cycleVariantIds = useMemo(() => cycle.variants.filter((variant) => variant.kind !== 'separator').map((variant) => variant.id), [cycle.variants]);
   const initialSelectedRef = useRef<string[]>(selected.filter((id) => cycleVariantIds.includes(id)));
@@ -25906,6 +25895,8 @@ function CycleKeywordPopup({
   }, [closePopup, cycleVariantIds, localOtherSelected, localSelected, onToggleOtherVariant, onToggleVariant]);
 
   useLayoutEffect(() => {
+    // 닫힘 효과가 재생되는 동안에는 스크롤 잠금·뒤로가기·ESC를 바로 돌려준다.
+    if (!isPresent) return;
     const originalOverflow = document.body.style.overflow;
     const originalHtmlOverflow = document.documentElement.style.overflow;
     const originalHtmlOverscrollBehavior = document.documentElement.style.overscrollBehavior;
@@ -25953,7 +25944,7 @@ function CycleKeywordPopup({
       window.removeEventListener('popstate', handlePopState, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [closePopup, onClose]);
+  }, [closePopup, onClose, isPresent]);
 
   useEffect(() => {
     const blurFrame = window.requestAnimationFrame(() => {
@@ -25996,8 +25987,9 @@ function CycleKeywordPopup({
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[300] flex items-center justify-center p-4 overscroll-none">
-        <div
+      <PopupFrame className="fixed inset-0 z-[300] flex items-center justify-center p-4 overscroll-none">
+        <motion.div
+          popup="genreBackdrop"
           className={cn(
             "absolute inset-0 bg-black/40 transition-none",
             isBackdropBlurReady ? "sm:backdrop-blur-sm backdrop-blur-[1px]" : "backdrop-blur-0"
@@ -26016,10 +26008,7 @@ function CycleKeywordPopup({
           onPointerCancel={() => { cyclePopupBackdropPointerDownRef.current = false; }}
         />
         <motion.div
-          initial={{ opacity: 1, scale: 1, y: 0 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0 }}
+          popup="cycleKeyword"
           className="soridraw-studio-cycle-modal-panel relative z-10 flex w-full max-w-2xl max-h-[82vh] flex-col rounded-3xl bg-[var(--card-bg)] shadow-2xl overflow-hidden"
           onPointerDown={(e) => e.stopPropagation()}
           onPointerUp={(e) => e.stopPropagation()}
@@ -26185,7 +26174,7 @@ function CycleKeywordPopup({
             })}
           </div>
         </motion.div>
-      </div>
+      </PopupFrame>
     </Portal>
   );
 }
@@ -26780,6 +26769,8 @@ function SongStructureIntegratedControlComponent({
   const [showTitleTooltip, setShowTitleTooltip] = useStableHoverTooltip(60);
   const contentRef = useRef<HTMLDivElement>(null);
   const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
+  // 모바일은 배경·패널이 나타날 때 뒤쪽 버튼이 번쩍이는 문제(05100896d) 때문에 효과를 계속 쓰지 않는다.
+  const isSectionCustomInstant = useMediaQuery('(max-width: 767px)');
   const customModalHistoryPushedRef = useRef(false);
   const customModalBackdropMouseDownRef = useRef(false);
   const [draftStructure, setDraftStructure] = useState<CustomSectionItem[]>([]);
@@ -28529,10 +28520,7 @@ function SongStructureIntegratedControlComponent({
       <AnimatePresence>
         {isCustomModalOpen && (
           <motion.div
-            initial={false}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0 }}
+            popup={isSectionCustomInstant ? 'instant' : 'backdrop'}
             className="studio-section-custom-modal-backdrop fixed inset-0 z-[140] bg-black/40 backdrop-blur-[1px] md:backdrop-blur-sm flex items-center justify-center px-4 overscroll-none"
             onPointerDown={(e) => {
               customModalBackdropMouseDownRef.current = e.target === e.currentTarget;
@@ -28550,10 +28538,7 @@ function SongStructureIntegratedControlComponent({
             }}
           >
             <motion.div
-              initial={false}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.98, y: 10 }}
-              transition={{ duration: 0 }}
+              popup={isSectionCustomInstant ? 'instant' : 'studioModal'}
               className="studio-section-custom-modal-panel w-full max-w-4xl h-[86vh] rounded-3xl bg-[var(--card-bg)] border border-[var(--modal-soft-border)] shadow-2xl overflow-hidden flex flex-col"
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
@@ -28691,8 +28676,10 @@ function SongStructureIntegratedControlComponent({
                     </button>
                   </div>
 
+                  <AnimatePresence>
                   {isCustomSectionEditorOpen && (
-                    <div
+                    <motion.div
+                      popup="backdropFast"
                       className="fixed inset-0 z-[185] flex items-center justify-center px-4 backdrop-blur-[1.5px]"
                       onMouseDown={(e) => { customSectionEditorBackdropMouseDownRef.current = e.target === e.currentTarget; }}
                       onClick={(e) => {
@@ -28702,7 +28689,8 @@ function SongStructureIntegratedControlComponent({
                         customSectionEditorBackdropMouseDownRef.current = false;
                       }}
                     >
-                      <div
+                      <motion.div
+                        popup="sectionEditor"
                         className="w-[min(92vw,460px)] rounded-2xl border border-black/20 bg-[var(--card-bg)] shadow-2xl p-4 space-y-3"
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => e.stopPropagation()}
@@ -28743,9 +28731,10 @@ function SongStructureIntegratedControlComponent({
                           <button type="button" onClick={() => closeCustomSectionEditor()} className="py-2.5 rounded-xl bg-btn-bg border border-[var(--modal-button-border)] text-sm font-bold text-[var(--text-primary)]">취소</button>
                           <button type="button" onClick={saveCustomSectionDefinition} disabled={isCustomSectionConverting} className="py-2.5 rounded-xl bg-[#FFB400] border border-black/20 text-sm font-bold text-[#171717] disabled:opacity-60">{isCustomSectionConverting ? '자동 변환 중...' : '저장'}</button>
                         </div>
-                      </div>
-                    </div>
+                      </motion.div>
+                    </motion.div>
                   )}
+                  </AnimatePresence>
                 </div>
 
                 <div className="space-y-4 min-w-0">
@@ -29171,7 +29160,7 @@ function SongStructureIntegratedControlComponent({
           </motion.div>
         )}
       </AnimatePresence>
-      <AnimatePresence>
+      <PopupPresence>
         {editingSectionIndex !== null && (
           <TagEditModal
             isOpen={true}
@@ -29201,7 +29190,7 @@ function SongStructureIntegratedControlComponent({
             onCustomSectionTagsChange={persistUserCustomSectionTags}
           />
         )}
-      </AnimatePresence>
+      </PopupPresence>
       </Portal>
     </>
   );
@@ -29360,6 +29349,7 @@ function TagEditModal({
 }) {
   const [selectedTags, setSelectedTags] = useState<string[]>(tags);
   const [tagLibraryFilter, setTagLibraryFilter] = useState<'all' | 'basic' | 'my'>('all');
+  const isPresent = useIsPresent();
   const [showCustomTagEditor, setShowCustomTagEditor] = useState(false);
   const [customTagDraft, setCustomTagDraft] = useState({ labelKo: '', labelEn: '' });
   const [editingCustomTagId, setEditingCustomTagId] = useState<string | null>(null);
@@ -29480,7 +29470,7 @@ function TagEditModal({
   }, [isOpen, tags]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !isPresent) return;
     if (!tagModalHistoryPushedRef.current) {
       window.history.pushState({ modal: 'section-tag-editor' }, '');
       tagModalHistoryPushedRef.current = true;
@@ -29498,10 +29488,10 @@ function TagEditModal({
       window.removeEventListener('keydown', handleKeydown);
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [isOpen, showCustomTagEditor, closeTagModal]);
+  }, [isOpen, isPresent, showCustomTagEditor, closeTagModal]);
 
   useEffect(() => {
-    if (!showCustomTagEditor) return;
+    if (!showCustomTagEditor || !isPresent) return;
     const handleKeydown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeCustomTagEditor();
     };
@@ -29514,7 +29504,7 @@ function TagEditModal({
       window.removeEventListener('keydown', handleKeydown);
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [showCustomTagEditor, closeCustomTagEditor]);
+  }, [showCustomTagEditor, closeCustomTagEditor, isPresent]);
 
   const toggleTag = (tag: string) => {
     const tier = getTagTier(tag);
@@ -29631,10 +29621,7 @@ function TagEditModal({
 
   return (
     <motion.div
-      initial={{ opacity: 1 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 1 }}
-      transition={{ duration: 0 }}
+      popup="backdrop"
       className="fixed inset-0 z-[160] bg-black/40 backdrop-blur-[1px] md:backdrop-blur-sm flex items-center justify-center px-4"
       onMouseDown={(e) => {
         tagModalBackdropMouseDownRef.current = e.target === e.currentTarget;
@@ -29645,10 +29632,7 @@ function TagEditModal({
       }}
     >
       <motion.div
-        initial={{ opacity: 1, scale: 1 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0 }}
+        popup="scaleDialog"
         className="w-full max-w-md rounded-3xl bg-[var(--card-bg)] border border-[var(--border-color)] shadow-2xl overflow-hidden"
         onClick={e => e.stopPropagation()}
         onMouseDown={e => e.stopPropagation()}
@@ -29772,8 +29756,10 @@ function TagEditModal({
             </button>
           </div>
 
+          <AnimatePresence>
           {showCustomTagEditor && (
-            <div
+            <motion.div
+              popup="backdropFast"
               className="fixed inset-0 z-[185] flex items-center justify-center px-4 backdrop-blur-[1.5px]"
               onMouseDown={(e) => { customTagEditorBackdropMouseDownRef.current = e.target === e.currentTarget; }}
               onClick={(e) => {
@@ -29781,7 +29767,8 @@ function TagEditModal({
                 customTagEditorBackdropMouseDownRef.current = false;
               }}
             >
-              <div
+              <motion.div
+                popup="sectionEditor"
                 className="w-[min(92vw,420px)] rounded-2xl border border-black/20 bg-[var(--card-bg)] shadow-2xl p-4 space-y-3"
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
@@ -29816,9 +29803,10 @@ function TagEditModal({
                   <button type="button" onClick={() => closeCustomTagEditor()} className="py-2.5 rounded-xl bg-btn-bg border border-btn-border text-sm font-bold text-[var(--text-primary)]">취소</button>
                   <button type="button" onClick={addCustomSectionTag} disabled={isCustomTagConverting} className="py-2.5 rounded-xl bg-[#FFB400] border border-black/20 text-sm font-bold text-[#171717] disabled:opacity-60">{isCustomTagConverting ? '자동 변환 중...' : '저장'}</button>
                 </div>
-              </div>
-            </div>
+              </motion.div>
+            </motion.div>
           )}
+          </AnimatePresence>
 
           <div className="flex gap-2 pt-2">
             <button
@@ -31522,10 +31510,7 @@ function VocalControlComponent({
                           <Portal>
                             <motion.div
                               data-member-tone-panel
-                              initial={{ opacity: 1, y: 0 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 1, y: 0 }}
-                              transition={{ duration: 0 }}
+                              popup="vocalTone"
                               className="fixed z-[10050] overflow-hidden rounded-xl border border-[var(--border-color)] bg-[#050505] shadow-2xl shadow-black/60"
                               style={{
                                 top: vocalTonePopupPos.top,
@@ -31643,10 +31628,7 @@ function VocalControlComponent({
           <Portal>
             <motion.div
               className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-[1px] md:backdrop-blur-sm overscroll-none"
-              initial={{ opacity: 1 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 1 }}
-              transition={{ duration: 0 }}
+              popup="backdrop"
               onPointerDown={(e) => {
                 vocalCharacterBackdropPointerDownRef.current = e.target === e.currentTarget;
               }}
@@ -31661,10 +31643,7 @@ function VocalControlComponent({
               onPointerCancel={() => { vocalCharacterBackdropPointerDownRef.current = false; }}
             >
               <motion.div
-                initial={{ opacity: 1, scale: 1, y: 0 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 1, scale: 1, y: 0 }}
-                transition={{ duration: 0 }}
+                popup="studioModal"
                 onPointerDown={(e) => e.stopPropagation()}
                 onPointerUp={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}

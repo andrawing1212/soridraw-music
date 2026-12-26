@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { SORIDRAW_PROFILE_AVATAR_EVENT } from '../../services/profileAvatarAuthority';
 import NotificationPanel from './NotificationPanel';
+import { AnimatePresence, motion } from '../../lib/scaledMotion';
 import {auth} from '../../firebase';
 import {useNotificationDots017} from '../../services/notifications/useNotificationDots017';
 
@@ -214,9 +215,11 @@ export default function StudioLeftRail({
     action();
   };
 
-  const profileMenu = isProfileMenuOpen && typeof document !== 'undefined'
-    ? createPortal(
-        <div
+  const profileMenu = typeof document !== 'undefined'
+    ? createPortal(<AnimatePresence>
+        {isProfileMenuOpen && (
+        <motion.div
+          popup="menu"
           ref={menuRef}
           className="soridraw-studio-profile-menu-portal"
           style={{ top: menuPosition.top, left: menuPosition.left }}
@@ -256,9 +259,9 @@ export default function StudioLeftRail({
             </button>
           </div>
 
-        </div>,
-        document.body,
-      )
+        </motion.div>
+        )}
+      </AnimatePresence>, document.body)
     : null;
 
   const railTooltipPortal = railTooltip && typeof document !== 'undefined'

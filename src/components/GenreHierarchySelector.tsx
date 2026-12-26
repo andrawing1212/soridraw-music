@@ -1322,10 +1322,7 @@ function GenreHierarchySelectorComponent({
           {activeGroup && (
             <motion.div
               key="genre-hierarchy-modal"
-              initial={{ opacity: 1 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 1 }}
-              transition={{ duration: 0 }}
+              popup="genreBackdrop"
               className="fixed inset-0 z-[300] flex items-center justify-center p-4 overscroll-none"
             >
               <div
@@ -1336,10 +1333,7 @@ function GenreHierarchySelectorComponent({
                 onClick={applyModalChanges}
               />
               <motion.div
-                initial={{ opacity: 1, scale: 1, y: 0 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 1, scale: 1, y: 0 }}
-                transition={{ duration: 0 }}
+                popup="genreHierarchy"
                 className="soridraw-studio-genre-modal-panel w-full max-w-md md:max-w-2xl lg:max-w-3xl rounded-[32px] bg-[var(--card-bg)] shadow-2xl overflow-hidden relative z-10"
                 onClick={(e) => e.stopPropagation()}
                 onWheel={blockModalOuterScroll}

@@ -11,6 +11,7 @@ import {
   onConfigUpdate,
   type Unsubscribe,
 } from 'firebase/remote-config';
+import { getFeatureFlagRemoteParam, ingestFeatureFlagValue } from './featureFlagService';
 
 export const VERSION_SIGNAL_DIAGNOSTICS_EVENT = 'soridraw:version-signal-diagnostics';
 export const VERSION_SIGNAL_DATA_EVENT = 'soridraw:version-signal';
@@ -66,6 +67,15 @@ const notifySplitFrameRemote = (remoteConfig: ReturnType<typeof getRemoteConfig>
   publishSplitFrameRemote(getString(remoteConfig, key), ready && getValue(remoteConfig, key).getSource() === 'remote');
 };
 
+
+// #1603 Feature Flag: same connection, one more environment-scoped key. Parsing and
+// last-good caching live in featureFlagService; only real server values are handed over.
+const notifyFeatureFlags = (remoteConfig: ReturnType<typeof getRemoteConfig>) => {
+  const key = getFeatureFlagRemoteParam();
+  if (!key) return;
+  const value = getValue(remoteConfig, key);
+  if (value.getSource() === 'remote') ingestFeatureFlagValue(value.asString());
+};
 
 export type VersionSignalDiagnostics = {
   enabled: boolean;
@@ -181,7 +191,8 @@ export const ensureSplitFrameRemoteBootstrap = (): Promise<void> => {
       const oldInterval = remoteConfig.settings.minimumFetchIntervalMillis;
       remoteConfig.settings.minimumFetchIntervalMillis = 0;
       try {
-        await fetchAndActivate(remoteConfig);
+        // Same rule as the listener: false means this tab may hold older values.
+        if (await fetchAndActivate(remoteConfig)) notifyFeatureFlags(remoteConfig);
         try { localStorage.setItem(SPLIT_FRAME_BOOTSTRAP_KEY, String(Date.now())); } catch {}
       } catch (error) {
         console.warn('[Split Frame] one-time remote config bootstrap unavailable', error);
@@ -245,6 +256,7 @@ export const startPreviewVersionSignal = (): Promise<void> => {
     // The app already owns a Remote Config realtime connection for version signals.
     // Reuse it for one operational setting; no new RTDB rules or second socket.
     notifySplitFrameRemote(remoteConfig, true);
+    notifyFeatureFlags(remoteConfig);
     unsubscribe = onConfigUpdate(remoteConfig, {
       next: (configUpdate) => {
         void (async () => {
@@ -252,11 +264,16 @@ export const startPreviewVersionSignal = (): Promise<void> => {
           const env = splitFrameEnvironment();
           const frameChanged = !!env && updatedKeys.includes(SPLIT_FRAME_REMOTE_PARAMS[env]);
           const versionChanged = updatedKeys.includes(PREVIEW_VERSION_SIGNAL_PARAM);
-          if (!frameChanged && !versionChanged) {
+          const flagKey = getFeatureFlagRemoteParam();
+          const flagsChanged = !!flagKey && updatedKeys.includes(flagKey);
+          if (!frameChanged && !versionChanged && !flagsChanged) {
             publishDiagnostics({ updatedKeys });
             return;
           }
-          await activate(remoteConfig);
+          const activated = await activate(remoteConfig);
+          // false = already activated elsewhere (another tab); this tab's in-memory value
+          // may be older, so never let it overwrite the last good flags.
+          if (flagsChanged && activated) notifyFeatureFlags(remoteConfig);
           if (frameChanged) notifySplitFrameRemote(remoteConfig, true);
           if (versionChanged) {
             const nextVersions = parseVersions(getString(remoteConfig, PREVIEW_VERSION_SIGNAL_PARAM));

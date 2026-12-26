@@ -9,7 +9,14 @@ import {
   isPageListed,
   narrowMenuVisibility,
 } from '../src/lib/pageFeatureAccess.ts';
-import { ADMIN_VERIFICATION_MODE, getScreenPageIds, needsAdminRoleVerification } from '../src/lib/adminRoleVerification.ts';
+import {
+  ADMIN_ROLE_CHECK_TTL_MS,
+  ADMIN_VERIFICATION_MODE,
+  applyAdminRoleCheck,
+  createAdminRoleCheckStore,
+  getScreenPageIds,
+  needsAdminRoleVerification,
+} from '../src/lib/adminRoleVerification.ts';
 import { getAccountMenuEntries } from '../src/components/account/accountMenu.ts';
 
 const guest = { signedIn: false, authReady: true, isAdminVerified: false, uid: null };
@@ -107,4 +114,96 @@ test('F2 작업공간: 메뉴가 숨김이면 flag 가 open 이어도 차단, �
   assert.equal(resolveWorkspaceGate({ menuAllowed: false, roleReady: false, gate: 'open' }), 'loading');
   assert.equal(resolveWorkspaceGate({ menuAllowed: true, roleReady: true, gate: 'open' }), 'open');
   assert.equal(resolveWorkspaceGate({ menuAllowed: true, roleReady: true, gate: 'blocked' }), 'blocked');
+});
+
+// B(on-demand) 일회성 확인. 읽기는 mock 카운트만 센다.
+const counted = (result) => {
+  const read = () => { read.count += 1; return result(); };
+  read.count = 0;
+  return read;
+};
+const adminFlags = { v: 1, rev: 1, flags: { 'page.lab': 'admin', 'page.library': 'admin' } };
+const cachedUser = { signedIn: true, authReady: true, isAdminVerified: false, uid: 'a1' };
+const labGate = (store, overrides = {}) => {
+  const merged = applyAdminRoleCheck({
+    mode: 'on-demand', user: cachedUser, adminCheckPending: false, cachedAdmin: true, listenerStarted: false,
+    status: store.peek('a1'), screen: ['lab'], snapshot: adminFlags, ...overrides,
+  });
+  return decodePageGates(encodePageGates(adminFlags, merged.user, merged.adminCheckPending)).lab;
+};
+
+test('일회성 확인: 동시·반복 요청과 화면 재진입에도 세션당 읽기 1번', async () => {
+  const store = createAdminRoleCheckStore();
+  const read = counted(async () => true);
+  assert.equal(labGate(store), 'admin-loading');
+  const first = store.request('a1', read);
+  const second = store.request('a1', read);
+  assert.equal(labGate(store), 'admin-loading');
+  await Promise.all([first, second]);
+  await store.request('a1', read);
+  assert.equal(read.count, 1);
+  assert.equal(labGate(store), 'open');
+  store.syncSession(null);
+});
+
+test('일회성 확인: 관리자 아님·읽기 실패는 닫히고 다시 읽지 않는다', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  for (const result of [async () => false, async () => { throw new Error('unavailable'); }]) {
+    const store = createAdminRoleCheckStore();
+    const read = counted(result);
+    await store.request('a1', read);
+    await store.request('a1', read);
+    assert.equal(read.count, 1);
+    assert.equal(labGate(store), 'blocked');
+  }
+});
+
+test('철회: 로그아웃·계정 변경은 즉시 폐기, 늦은 응답은 무시', async () => {
+  const store = createAdminRoleCheckStore();
+  await store.request('a1', async () => true);
+  store.syncSession(null);
+  assert.equal(store.peek('a1'), undefined);
+  let resolve;
+  const late = store.request('a1', () => new Promise((done) => { resolve = done; }));
+  store.syncSession('b1');
+  resolve(true);
+  await late;
+  assert.equal(store.peek('a1'), undefined);
+  assert.equal(store.peek('b1'), undefined);
+});
+
+test('철회: 만료되면 재확인 읽기 없이 닫힌다', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const store = createAdminRoleCheckStore();
+  const read = counted(async () => true);
+  let notified = 0;
+  await store.request('a1', read);
+  store.subscribe(() => { notified += 1; });
+  t.mock.timers.tick(ADMIN_ROLE_CHECK_TTL_MS - 1);
+  assert.equal(labGate(store), 'open');
+  t.mock.timers.tick(1);
+  assert.equal(notified, 1);
+  assert.equal(labGate(store), 'blocked');
+  await store.request('a1', read);
+  assert.equal(read.count, 1);
+});
+
+test('철회: 루트 리스너가 붙거나 캐시가 비관리자가 되면 일회성 결과를 쓰지 않는다', async () => {
+  const store = createAdminRoleCheckStore();
+  await store.request('a1', async () => true);
+  assert.equal(labGate(store, { listenerStarted: true }), 'blocked');
+  assert.equal(labGate(store, { listenerStarted: true, adminCheckPending: true }), 'admin-loading');
+  assert.equal(labGate(store, { cachedAdmin: false }), 'blocked');
+  store.syncSession(null);
+});
+
+test('일반 사용자·admin flag 없는 화면·passive 는 입력을 바꾸지 않는다(읽기 요청 없음)', () => {
+  const base = { cachedAdmin: true, checkStarted: false, screen: ['lab'], snapshot: adminFlags, mode: 'on-demand' };
+  assert.equal(needsAdminRoleVerification({ ...base, cachedAdmin: false }), false);
+  assert.equal(needsAdminRoleVerification({ ...base, screen: ['home'] }), false);
+  assert.equal(needsAdminRoleVerification({ ...base, mode: undefined }), false);
+  const store = createAdminRoleCheckStore();
+  assert.equal(labGate(store, { mode: undefined }), 'blocked');
+  assert.equal(labGate(store, { cachedAdmin: false }), 'blocked');
+  assert.equal(labGate(store, { screen: ['home'] }), 'blocked');
 });

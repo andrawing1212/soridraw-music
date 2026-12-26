@@ -59,7 +59,7 @@ export type FeatureAccessInput = Readonly<{
   user: FeatureUserContext;
   /** 소속 페이지의 기존 메뉴 판정(canAccessNavigationMenu 등). 기존 메뉴 판정이 없는 페이지는 true. */
   parentAllowed: boolean;
-  /** 관리자의 기기별 버전 선택. 관리자가 아니면 무시된다. */
+  /** 관리자의 기기별 버전 선택. 상태가 admin(선공개 단계)인 확인된 관리자에게만 쓰인다. */
   versionChoices?: FeatureVersionChoices;
   registry?: readonly FeatureDefinition[];
 }>;
@@ -171,15 +171,11 @@ export function evaluateFeatureAccess({
     { allowed: true, reason, usesNewVersion: false, loading: reason === 'auth-loading' }
   );
   if (state === 'off') return legacy('flag-off');
-  // public 이어도 인증 확인 전에는 관리자(선택 전 기존 버전)인지 알 수 없어 버전을 정하지 않는다.
-  if (user.authReady !== true) return legacy('auth-loading');
-  if (isLiveAdmin(user)) {
-    const choice = versionChoices && hasOwn(versionChoices, key) ? versionChoices[key] : undefined;
-    if (!resolveAdminUsesNewVersion({ state, isAdmin: true, choice })) return legacy('legacy-selected');
-  } else {
-    const own = judgeState(state, user);
-    if (own !== 'allowed') return legacy(own);
-  }
+  // member·public 으로 공개한 뒤에는 대상 전원(관리자 포함)이 신규 버전이다. 기존 버전 복귀는 off.
+  const own = judgeState(state, user);
+  if (own !== 'allowed') return legacy(own);
+  const choice = versionChoices && hasOwn(versionChoices, key) ? versionChoices[key] : undefined;
+  if (isLiveAdmin(user) && !resolveAdminUsesNewVersion({ state, isAdmin: true, choice })) return legacy('legacy-selected');
   return { allowed: true, reason: 'allowed', usesNewVersion: true, loading: false };
 }
 
@@ -204,11 +200,16 @@ export function parseFeatureVersionChoices(raw: string | null | undefined): Feat
   }
 }
 
-/** 관리자는 상태가 admin 이상이고 본인이 신규를 고른 경우에만 신규 버전. 선택 전은 기존 버전. */
+/**
+ * 설계 3-2·D4 의 "선택 전 기본은 기존 버전"은 admin(관리자 선공개) 단계에 한정한다.
+ * admin: 관리자 본인이 신규를 고른 경우만 신규(선택 전 기존). member·public: 항상 신규. off: 항상 기존.
+ */
 export function resolveAdminUsesNewVersion({ state, isAdmin, choice }: {
   state: FeatureState;
   isAdmin: boolean;
   choice: FeatureVersionChoice | undefined;
 }): boolean {
-  return isAdmin === true && choice === 'new' && isFeatureState(state) && state !== 'off';
+  if (isAdmin !== true) return false;
+  if (state === 'admin') return choice === 'new';
+  return state === 'member' || state === 'public';
 }

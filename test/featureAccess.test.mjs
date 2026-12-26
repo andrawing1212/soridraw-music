@@ -147,12 +147,20 @@ test('버전 flag: 대상이 아니면 기존 버전, off 는 전원 기존', ()
   }
   assert.deepEqual(['admin', 'member', 'public'].map((s) => use(s, guest).usesNewVersion), [false, false, true]);
   assert.deepEqual(['admin', 'member', 'public'].map((s) => use(s, member, chosen).usesNewVersion), [false, true, true]);
-  for (const state of ['admin', 'member', 'public']) {
-    assert.equal(use(state, admin).usesNewVersion, false, '선택 전 기본은 기존 버전');
-    assert.equal(use(state, admin, { [key]: 'legacy' }).usesNewVersion, false);
-    assert.equal(use(state, admin, chosen).usesNewVersion, true);
-    const loading = use(state, pending, chosen);
-    assert.deepEqual([loading.allowed, loading.usesNewVersion, loading.loading], [true, false, true]);
+  // admin(선공개) 단계: 선택 전·legacy 는 기존, 본인이 new 를 고르면 신규
+  assert.equal(use('admin', admin).usesNewVersion, false, '선택 전 기본은 기존 버전');
+  assert.equal(use('admin', admin, { [key]: 'legacy' }).usesNewVersion, false);
+  assert.equal(use('admin', admin, chosen).usesNewVersion, true);
+  // member·public 공개 뒤에는 선택과 무관하게 관리자도 신규
+  for (const state of ['member', 'public']) {
+    for (const versionChoices of [undefined, chosen, { [key]: 'legacy' }]) {
+      assert.equal(use(state, admin, versionChoices).usesNewVersion, true, state);
+    }
+  }
+  // 인증 확인 전: admin·member 는 로딩, public 은 신원과 무관하게 신규, off 는 기존
+  for (const [state, usesNewVersion, loading] of [['admin', false, true], ['member', false, true], ['public', true, false], ['off', false, false]]) {
+    const result = use(state, pending, chosen);
+    assert.deepEqual([result.allowed, result.usesNewVersion, result.loading], [true, usesNewVersion, loading], state);
   }
 });
 
@@ -191,9 +199,10 @@ function expectedAccess({ chain, flags, user, parentAllowed, choice }) {
     return { allowed: true, usesNewVersion: false, loading: false };
   }
   if (above.includes('wait')) return closed(true);
-  if (state === 'off') return { allowed: true, usesNewVersion: false, loading: false };
-  if (!user.authReady) return { allowed: true, usesNewVersion: false, loading: true };
-  const usesNewVersion = column(user) === 2 ? choice === 'new' : DESIGN_TABLE[state][column(user)];
+  const self = verdict(state, user);
+  if (self === 'wait') return { allowed: true, usesNewVersion: false, loading: true };
+  // 관리자 선택은 admin 단계 한정. member·public 은 대상이면 신규.
+  const usesNewVersion = self === 'yes' && (state !== 'admin' || choice === 'new');
   return { allowed: true, usesNewVersion, loading: false };
 }
 
@@ -295,7 +304,8 @@ test('관리자 버전 선택 헬퍼', () => {
   for (const state of FEATURE_STATES) {
     for (const isAdmin of bools) {
       for (const choice of [undefined, 'new', 'legacy']) {
-        assert.equal(resolveAdminUsesNewVersion({ state, isAdmin, choice }), isAdmin && choice === 'new' && state !== 'off');
+        const expected = isAdmin && { off: false, admin: choice === 'new', member: true, public: true }[state];
+        assert.equal(resolveAdminUsesNewVersion({ state, isAdmin, choice }), expected, `${state}/${isAdmin}/${choice}`);
       }
     }
   }

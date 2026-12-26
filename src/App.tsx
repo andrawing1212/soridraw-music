@@ -3977,6 +3977,7 @@ function FeatureUnavailablePage({ label, fallbackPath }: { label: string; fallba
             이용 가능한 메뉴로 이동
           </button>
         )}
+        <PageFade />
       </div>
     </main>
   );

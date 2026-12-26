@@ -15894,6 +15894,25 @@ html[data-soridraw-theme="classic"][data-soridraw-color-mode="dark"] body #root 
     background: #242426 !important;
     box-shadow: 0 14px 34px rgba(0,0,0,.36) !important;
   }
+
+  /* #1603: 좌측 메뉴도 우측과 같은 전체 항목을 보여 주므로 낮은 화면에서는 메뉴 안에서 스크롤한다. */
+  html[data-soridraw-theme="studio-black"] body > .soridraw-studio-profile-menu-portal
+  .soridraw-studio-profile-menu.soridraw-account-menu-surface {
+    max-height: calc(100vh - 16px) !important;
+    overflow-y: auto !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body > .soridraw-studio-profile-menu-portal
+  .soridraw-studio-profile-menu.soridraw-account-menu-surface > * {
+    flex-shrink: 0 !important;
+  }
+
+  html[data-soridraw-theme="studio-black"] body > .soridraw-studio-profile-menu-portal
+  .soridraw-studio-profile-menu.soridraw-account-menu-surface > button > span.soridraw-theme-current-label {
+    flex: 0 0 auto !important;
+    color: #ffb400 !important;
+    -webkit-text-fill-color: currentColor !important;
+  }
 }
 
 

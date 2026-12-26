@@ -162,7 +162,6 @@ import {
   Check, 
   Search, 
   X, 
-  Info,
   Languages,
   Loader2,
   ChevronDown,
@@ -214,7 +213,6 @@ import {
   Sunset,
   Activity,
   PenTool,
-  Palette,
   FlaskConical,
   AlertTriangle,
   Bell,
@@ -245,6 +243,7 @@ import { SORIDRAW_PROFILE_AVATAR_EVENT } from './services/profileAvatarAuthority
 import { recoverFromStaleChunkError, shouldShowStaleChunkRecovery } from './services/chunkLoadRecovery';
 import StudioPageFrame from './components/studio/StudioPageFrame';
 import StudioLeftRail, { type StudioWorkspaceView } from './components/studio/StudioLeftRail';
+import AccountMenuItems from './components/account/AccountMenuItems';
 import NotificationPanel from './components/studio/NotificationPanel';
 import { useNotificationDots017 } from './services/notifications/useNotificationDots017';
 import { findNotificationRecentIndex, projectCompletedExistingGenerations004 } from './services/notifications/notificationInbox004';
@@ -980,9 +979,6 @@ import { EMPTY_ADMIN_PERMISSIONS, getFirstAccessibleAdminPath, normalizeAdminPer
 import { getResolvedGenre, getSubGenre, formatKoreanTitle, formatEnglishTitle, formatInlineTitle, resolveKeywordsForDisplay, formatDisplayTitle } from './lib/songUtils';
 import {
   applyStoredSoridrawDisplayMode,
-  cycleSoridrawDisplayMode,
-  getSoridrawDisplayModeLabel,
-  isSoridrawPhoneDevice,
   readSoridrawDisplayMode,
   type SoridrawDisplayMode,
 } from './services/themePreferences';
@@ -4293,13 +4289,25 @@ function Navigation({
     };
   }, []);
 
-  const handleDisplayModeCycle = () => {
-    setDisplayMode(cycleSoridrawDisplayMode());
+  const closeMobileAccountMenu = () => {
+    setIsProfileOpen(false);
+    setIsExpanded(false);
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    if (profileTimeoutRef.current) clearTimeout(profileTimeoutRef.current);
   };
 
-  const displayModeCycleText = isSoridrawPhoneDevice()
-    ? '다크 · 라이트'
-    : '다크 · 라이트 · 분할';
+  // #1603: 우측 상단 두 팝업의 이동 동작. 항목·순서·권한은 AccountMenuItems 가 정한다.
+  const buildHeaderAccountActions = (close: () => void) => {
+    const open = (path: string) => () => { navigate(path); close(); };
+    return {
+      admin: open('/admin/users'),
+      'my-page': open('/my-page'),
+      'my-muse': open(`/explore?profile=${encodeURIComponent(user?.uid || '')}`),
+      settings: open('/my-page?tab=settings'),
+      lab: open('/lab'),
+      logout: () => { handleLogout(); close(); },
+    };
+  };
 
   // Collapse menu on scroll
   useEffect(() => {
@@ -4465,61 +4473,12 @@ function Navigation({
                       <p className="soridraw-account-menu-name">{headerIdentity.displayName || 'SORIDRAW User'}</p>
                       <p className="soridraw-account-menu-email">{user.email || ''}</p>
                     </div>
-                    {isAdminUser && (
-                      <button
-                        type="button"
-                        onClick={() => { navigate('/admin/users'); setIsProfileOpen(false); }}
-                        className="soridraw-account-menu-row"
-                      >
-                        <Users aria-hidden="true" />
-                        <span>관리자메뉴</span>
-                      </button>
-                    )}
-                    {[
-                      { label: '마이페이지', path: '/my-page', icon: UserIcon },
-                      { label: '마이뮤즈', path: `/explore?profile=${encodeURIComponent(user.uid)}`, icon: Compass },
-                      { label: '설정', path: '/my-page?tab=settings', icon: Settings },
-                    ].map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          key={item.label}
-                          type="button"
-                          onClick={() => { navigate(item.path); setIsProfileOpen(false); }}
-                          className="soridraw-account-menu-row"
-                        >
-                          <Icon aria-hidden="true" />
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                    <div className="soridraw-account-menu-divider" />
-                    <p className="soridraw-account-menu-section-label">디자인 모드</p>
-                    <button
-                      type="button"
-                      onClick={handleDisplayModeCycle}
-                      className="soridraw-theme-cycle-button soridraw-account-menu-mode"
-                    >
-                      <Palette aria-hidden="true" />
-                      <span className="soridraw-account-menu-mode-copy">
-                        <strong>모드 변경</strong>
-                        <small>{displayModeCycleText}</small>
-                      </span>
-                      <span className="soridraw-theme-current-label">{getSoridrawDisplayModeLabel(displayMode)}</span>
-                    </button>
-                    <div className="soridraw-account-menu-divider" />
-                    <button type="button" disabled className="soridraw-account-menu-row soridraw-account-menu-muted">
-                      <Info aria-hidden="true" />
-                      <span>고객지원 · 준비중</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { handleLogout(); setIsProfileOpen(false); }}
-                      className="soridraw-account-menu-row soridraw-account-menu-logout"
-                    >
-                      <LogOut aria-hidden="true" />
-                      <span>로그아웃</span>
-                    </button>
+                    <AccountMenuItems
+                      signedIn
+                      isAdmin={isAdminUser}
+                      actions={buildHeaderAccountActions(() => setIsProfileOpen(false))}
+                      onSupportNavigate={() => setIsProfileOpen(false)}
+                    />
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -4671,107 +4630,13 @@ function Navigation({
                       <p className="soridraw-account-menu-name">{headerIdentity.displayName || 'SORIDRAW User'}</p>
                       <p className="soridraw-account-menu-email">{user.email || ''}</p>
                     </div>
-                    {isAdminUser && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigate('/admin/users');
-                          setIsProfileOpen(false);
-                          setIsExpanded(false);
-                        }}
-                        className="soridraw-account-menu-row"
-                      >
-                        <Users aria-hidden="true" />
-                        <span>관리자메뉴</span>
-                      </button>
-                    )}
-                    {canShowMenu('myPage') && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigate('/my-page');
-                            setIsProfileOpen(false);
-                            setIsExpanded(false);
-                          }}
-                          className="soridraw-account-menu-row"
-                        >
-                          <UserIcon aria-hidden="true" />
-                          <span>마이페이지</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigate(`/explore?profile=${encodeURIComponent(user.uid)}`);
-                            setIsProfileOpen(false);
-                            setIsExpanded(false);
-                          }}
-                          className="soridraw-account-menu-row"
-                        >
-                          <Compass aria-hidden="true" />
-                          <span>마이뮤즈</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigate('/my-page?tab=settings');
-                            setIsProfileOpen(false);
-                            setIsExpanded(false);
-                          }}
-                          className="soridraw-account-menu-row"
-                        >
-                          <Settings aria-hidden="true" />
-                          <span>설정</span>
-                        </button>
-                      </>
-                    )}
-                    {isRailLessNavigationViewport && canShowMenu('lab') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigate('/lab');
-                          setIsProfileOpen(false);
-                          setIsExpanded(false);
-                        }}
-                        className="soridraw-account-menu-row"
-                      >
-                        <FlaskConical aria-hidden="true" />
-                        <span>실험실</span>
-                      </button>
-                    )}
-                    <div className="soridraw-account-menu-divider" />
-                    <p className="soridraw-account-menu-section-label">디자인 모드</p>
-                    <button
-                      type="button"
-                      onClick={handleDisplayModeCycle}
-                      className="soridraw-theme-cycle-button soridraw-account-menu-mode"
-                    >
-                      <Palette aria-hidden="true" />
-                      <span className="soridraw-account-menu-mode-copy">
-                        <strong>모드 변경</strong>
-                        <small>{displayModeCycleText}</small>
-                      </span>
-                      <span className="soridraw-theme-current-label">{getSoridrawDisplayModeLabel(displayMode)}</span>
-                    </button>
-                    <div className="soridraw-account-menu-divider" />
-                    <button type="button" disabled className="soridraw-account-menu-row soridraw-account-menu-muted">
-                      <Info aria-hidden="true" />
-                      <span>고객지원 · 준비중</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleLogout();
-                        setIsProfileOpen(false);
-                        setIsExpanded(false);
-                        if (timeoutRef.current) clearTimeout(timeoutRef.current);
-                        if (profileTimeoutRef.current) clearTimeout(profileTimeoutRef.current);
-                      }}
-                      className="soridraw-account-menu-row soridraw-account-menu-logout"
-                    >
-                      <LogOut aria-hidden="true" />
-                      <span>로그아웃</span>
-                    </button>
+                    <AccountMenuItems
+                      signedIn
+                      isAdmin={isAdminUser}
+                      showLab={isRailLessNavigationViewport && canShowMenu('lab')}
+                      actions={buildHeaderAccountActions(closeMobileAccountMenu)}
+                      onSupportNavigate={closeMobileAccountMenu}
+                    />
                   </motion.div>
                 )}
               </AnimatePresence>

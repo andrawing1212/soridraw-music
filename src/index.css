@@ -918,6 +918,13 @@ body.soridraw-folder-dragging .soridraw-folder-drag-scrollbar {
     will-change: auto !important;
   }
 
+  /* The panel layer is dropped and rebuilt when its fade ends. The scrolling body has its own layer and survives that,
+     but the title/description/X did not, so give the header its own layer for as long as the popup is mounted.
+     Keep this off the panel/backdrop: there it would cut off the backdrop blur of the section editor popup inside. */
+  .studio-section-custom-modal-panel > .px-5.py-4 {
+    will-change: opacity;
+  }
+
   .studio-section-custom-modal-backdrop {
     background-color: rgba(0, 0, 0, 0.54) !important;
     backdrop-filter: none !important;

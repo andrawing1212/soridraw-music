@@ -217,6 +217,10 @@ export default function SupportPage() {
             </>
           )}
 
+          {tab === 'notice' && notices.length === 0 && (
+            <p className="py-10 text-center text-sm font-medium text-[var(--text-secondary)]">게시된 공지가 없습니다.</p>
+          )}
+
           {tab === 'notice' && (
             <ul className="space-y-2">
               {notices.map((notice) => (

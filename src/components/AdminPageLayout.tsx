@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Crown, Home, Key, SlidersHorizontal, Users } from 'lucide-react';
+import { Activity, Crown, Home, Key, LifeBuoy, SlidersHorizontal, Users } from 'lucide-react';
 
 import { useLocation, useNavigate } from 'react-router-dom';
 import { auth } from '../firebase';
@@ -18,6 +18,7 @@ const ADMIN_TABS: AdminTab[] = [
   { path: '/admin/users', label: '회원 관리', icon: Users, permission: 'userManagement' },
   { path: '/admin/suno-api', label: 'Suno API', icon: Key, permission: 'sunoApiManagement' },
   { path: '/admin/app-settings', label: '앱 설정', icon: SlidersHorizontal, permission: 'appSettings' },
+  { path: '/admin/support', label: '고객지원', icon: LifeBuoy, permission: 'appSettings' },
   { path: '/admin/gemini-audit', label: 'Gemini 호출', icon: Activity, permission: 'geminiAudit' },
 ];
 

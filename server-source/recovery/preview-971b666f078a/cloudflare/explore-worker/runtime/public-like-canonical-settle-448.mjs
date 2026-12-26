@@ -31,19 +31,25 @@ export async function planPublicLikeCountsFromMembership448(db,trackIds){
   if(!db?.prepare)throw Error('448_PUBLIC_PLAN_INPUT_INVALID');
   const ids=cleanTrackIds448(trackIds);
   const changedRows=[];
+  // Public/published tracks whose published count already equals membership.
+  // Same SELECT (owner/visibility columns only) => zero extra D1 reads. Lets the
+  // release also verify derived curated counts for tracks that need no
+  // track_stats write (net-zero / already settled windows).
+  const settledPublicStates=new Map();
   let readQueries=0;
   for(let offset=0;offset<ids.length;offset+=MAX_TRACKS_PER_QUERY_448){
     const part=ids.slice(offset,offset+MAX_TRACKS_PER_QUERY_448);
     const values=part.map(()=>'?').join(',');
     const sql=`
-      SELECT t.id AS track_id,
+      SELECT t.id AS track_id,t.owner_uid AS owner_uid,
+        t.is_public AS is_public,t.status AS status,
         COALESCE(s.like_count,0) AS published_like_count,
         COUNT(l.user_uid) AS target_like_count
       FROM tracks t
       LEFT JOIN track_stats s ON s.track_id=t.id
       LEFT JOIN likes l ON l.track_id=t.id
       WHERE t.id IN (${values})
-      GROUP BY t.id,s.like_count
+      GROUP BY t.id,t.owner_uid,t.is_public,t.status,s.like_count
     `;
     const result=await db.prepare(sql).bind(...part).all();
     readQueries++;
@@ -55,8 +61,14 @@ export async function planPublicLikeCountsFromMembership448(db,trackIds){
          publishedLikeCount<0||!Number.isSafeInteger(targetLikeCount)||
          targetLikeCount<0)
         throw Error('448_PUBLIC_PLAN_RESULT_INVALID');
-      if(publishedLikeCount!==targetLikeCount)
+      if(publishedLikeCount!==targetLikeCount){
         changedRows.push({trackId,targetLikeCount,publishedLikeCount});
+      }else{
+        const ownerUid=String(row?.owner_uid||'').trim();
+        if(ownerUid&&Number(row?.is_public)===1&&
+           String(row?.status||'').toLowerCase()==='published')
+          settledPublicStates.set(trackId,{trackId,ownerUid,likeCount:publishedLikeCount});
+      }
     }
   }
   return {
@@ -64,6 +76,7 @@ export async function planPublicLikeCountsFromMembership448(db,trackIds){
     changedTracks:changedRows.length,
     changedTrackIds:changedRows.map(row=>row.trackId),
     changedRows,
+    settledPublicStates,
     d1ReadQueries:readQueries,
     d1Writes:0,
   };

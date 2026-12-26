@@ -18,18 +18,54 @@ export type PageGates = Readonly<Record<PageFeatureId, PageGate>>;
 
 const PAGE_IDS: readonly PageFeatureId[] = ['home', 'explore', 'studio', 'musicNote', 'library', 'lab', 'myPage', 'support'];
 
-function resolvePageGate(id: PageFeatureId, snapshot: FeatureFlagSnapshot | null, user: FeatureUserContext): PageGate {
+/**
+ * App 상태로 평가 입력을 만든다. 관리자 서버 확인 대기는 authReady 에 합치지 않는다:
+ * authReady 는 member 판정에도 쓰여, 합치면 세션 중간에 리스너가 붙을 때 member 화면이 닫힌다.
+ */
+export function buildPageFeatureUser({ uid, isAuthReady, isUserRoleReady, isAdminUser, serverRoleCheck }: {
+  uid: string | null;
+  isAuthReady: boolean;
+  isUserRoleReady: boolean;
+  isAdminUser: boolean;
+  serverRoleCheck: Readonly<{ uid: string; verified: boolean }> | null;
+}): { user: FeatureUserContext; adminCheckPending: boolean } {
+  const check = uid && serverRoleCheck?.uid === uid ? serverRoleCheck : null;
+  return {
+    user: {
+      signedIn: Boolean(uid),
+      uid,
+      authReady: isAuthReady && isUserRoleReady,
+      isAdminVerified: isAdminUser && check?.verified === true,
+    },
+    adminCheckPending: isAdminUser && check?.verified === false,
+  };
+}
+
+/** F2: 분할 작업공간 판정. 기존 메뉴 비공개가 먼저고, 역할 확인 전에는 차단 화면 대신 로딩이다. */
+export function resolveWorkspaceGate({ menuAllowed, roleReady, gate }: {
+  menuAllowed: boolean;
+  /** 인증 확인 AND (비로그인이거나 역할 확인 완료). */
+  roleReady: boolean;
+  gate: PageGate;
+}): PageGate {
+  if (menuAllowed) return gate;
+  return roleReady ? 'blocked' : 'loading';
+}
+
+function resolvePageGate(id: PageFeatureId, snapshot: FeatureFlagSnapshot | null, user: FeatureUserContext, adminCheckPending: boolean): PageGate {
   const key = `page.${id}`;
   const { allowed, reason } = evaluateFeatureAccess({ key, snapshot, user, parentAllowed: true });
   if (allowed) return 'open';
   if (reason === 'login-required') return 'login';
+  // 서버 확인 대기 중인 관리자는 admin 상태 화면만 로딩(차단 화면 깜박임 방지).
+  if (reason === 'admin-only' && adminCheckPending) return 'admin-loading';
   if (reason !== 'auth-loading') return 'blocked';
   return snapshot?.flags[key] === 'admin' ? 'admin-loading' : 'loading';
 }
 
 /** useSyncExternalStore 용 문자열. 판정이 바뀔 때만 구독한 컴포넌트가 다시 그려진다. */
-export const encodePageGates = (snapshot: FeatureFlagSnapshot | null, user: FeatureUserContext): string => (
-  PAGE_IDS.map((id) => resolvePageGate(id, snapshot, user)).join(',')
+export const encodePageGates = (snapshot: FeatureFlagSnapshot | null, user: FeatureUserContext, adminCheckPending = false): string => (
+  PAGE_IDS.map((id) => resolvePageGate(id, snapshot, user, adminCheckPending)).join(',')
 );
 
 export const decodePageGates = (code: string): PageGates => {

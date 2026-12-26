@@ -250,8 +250,7 @@ import { FeatureUserProvider } from './hooks/useFeatureAccess';
 import { ADMIN_ROLE_VERIFY_EVENT, getScreenPageIds, needsAdminRoleVerification } from './lib/adminRoleVerification';
 import { readFeatureFlagSnapshot } from './services/featureFlagService';
 import { usePageFeatureGates } from './hooks/usePageFeatureGates';
-import type { FeatureUserContext } from './lib/featureAccess';
-import { isPageListed, narrowMenuVisibility, type PageFeatureId } from './lib/pageFeatureAccess';
+import { buildPageFeatureUser, isPageListed, narrowMenuVisibility, resolveWorkspaceGate, type PageFeatureId, type PageGate } from './lib/pageFeatureAccess';
 import { SUPPORT_INQUIRY_ENABLED } from './constants/supportInquiry';
 import { clearSupportInquiryDrafts } from './lib/supportInquiry';
 import NotificationPanel from './components/studio/NotificationPanel';
@@ -10055,13 +10054,10 @@ const toggleCycleVariantSelection = (
   const firstAccessibleAdminPath = useMemo(() => getFirstAccessibleAdminPath(staffRole, adminPermissions), [adminPermissions, staffRole]);
   // #1603 PR3: 페이지 flag 판정. 관리자 인정은 서버 확인 뒤에만 하며, 캐시 힌트(isAdminMenuUser)는 쓰지 않는다.
   const serverRoleChecked = user && serverRoleCheck?.uid === user.uid ? serverRoleCheck : null;
-  const featureUser: FeatureUserContext = {
-    signedIn: Boolean(user),
-    uid: user?.uid ?? null,
-    authReady: isAuthReady && isUserRoleReady && !(isAdminUser && serverRoleChecked?.verified === false),
-    isAdminVerified: isAdminUser && serverRoleChecked?.verified === true,
-  };
-  const pageGates = usePageFeatureGates(featureUser);
+  const { user: featureUser, adminCheckPending } = buildPageFeatureUser({
+    uid: user?.uid ?? null, isAuthReady, isUserRoleReady, isAdminUser, serverRoleCheck,
+  });
+  const pageGates = usePageFeatureGates(featureUser, adminCheckPending);
   const listedMenuVisibility = useMemo(() => narrowMenuVisibility(menuVisibility, pageGates), [menuVisibility, pageGates]);
   // 관리자 확인 방식은 lib/adminRoleVerification.ts 가 정한다. 현재(passive)는 아무것도 요청하지 않는다.
   useEffect(() => {
@@ -10230,8 +10226,7 @@ const toggleCycleVariantSelection = (
   const canOpenPage = (key: NavigationMenuKey) => canAccessNavigationMenu(key) && pageGates[key] === 'open';
 
   // flag 가 막는 경우의 화면. 열려 있으면 null 이라 기존 화면 트리가 그대로 그려진다.
-  const renderPageFlagBlock = (id: PageFeatureId, label: string, workspaceView?: StudioWorkspaceView) => {
-    const gate = pageGates[id];
+  const renderGateBlock = (gate: PageGate, label: string, workspaceView?: StudioWorkspaceView) => {
     if (gate === 'open') return null;
     if (gate === 'blocked') {
       return <FeatureUnavailablePage label={label} fallbackPath={navigationFallbackPath} embedded={Boolean(workspaceView)} fadeView={workspaceView} />;
@@ -10251,14 +10246,18 @@ const toggleCycleVariantSelection = (
     );
   };
 
+  const renderPageFlagBlock = (id: PageFeatureId, label: string) => renderGateBlock(pageGates[id], label);
+
   // F2: 분할모드 작업공간(/studio?view=)도 해당 메뉴의 기존 비공개 판정과 flag 를 거친다.
-  const renderWorkspaceBlock = (id: 'musicNote' | 'library', label: string, view: StudioWorkspaceView) => {
-    if (canAccessNavigationMenu(id)) return renderPageFlagBlock(id, label, view);
-    if (!isAuthReady || (user && !isUserRoleReady)) {
-      return <div className="soridraw-studio-workspace-loading"><Loader2 className="h-8 w-8 animate-spin text-[#BBA8CA]" /></div>;
-    }
-    return <FeatureUnavailablePage label={label} fallbackPath={navigationFallbackPath} embedded fadeView={view} />;
-  };
+  const renderWorkspaceBlock = (id: 'musicNote' | 'library', label: string, view: StudioWorkspaceView) => renderGateBlock(
+    resolveWorkspaceGate({
+      menuAllowed: canAccessNavigationMenu(id),
+      roleReady: isAuthReady && (!user || isUserRoleReady),
+      gate: pageGates[id],
+    }),
+    label,
+    view,
+  );
   const effectiveUserTier: TagTier = useMemo(() => {
     if (isAdminUser || userRole === 'pro') return 'pro';
     if (userRole === 'basic') return 'basic';

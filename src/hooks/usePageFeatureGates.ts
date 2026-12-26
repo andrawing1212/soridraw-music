@@ -5,8 +5,8 @@ import type { FeatureUserContext } from '../lib/featureAccess';
 import { decodePageGates, encodePageGates, type PageGates } from '../lib/pageFeatureAccess';
 import { readFeatureFlagSnapshot, subscribeFeatureFlags } from '../services/featureFlagService';
 
-export function usePageFeatureGates(user: FeatureUserContext): PageGates {
-  const read = () => encodePageGates(readFeatureFlagSnapshot(), user);
+export function usePageFeatureGates(user: FeatureUserContext, adminCheckPending: boolean): PageGates {
+  const read = () => encodePageGates(readFeatureFlagSnapshot(), user, adminCheckPending);
   const code = useSyncExternalStore(subscribeFeatureFlags, read, read);
   return useMemo(() => decodePageGates(code), [code]);
 }

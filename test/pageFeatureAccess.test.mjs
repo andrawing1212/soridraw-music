@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildPageFeatureUser,
   decodePageGates,
+  resolveWorkspaceGate,
   encodePageGates,
   isPageListed,
   narrowMenuVisibility,
@@ -79,4 +81,30 @@ test('관리자 확인 방식: 기본은 passive(요청 0), on-demand 는 캐시
   assert.equal(needsAdminRoleVerification({ ...on, screen: getScreenPageIds('/lab', 'create') }), false);
   assert.equal(needsAdminRoleVerification({ ...on, screen: getScreenPageIds('/studio', 'create') }), false);
   assert.deepEqual(getScreenPageIds('/admin/users', 'library'), []);
+});
+
+test('역할 확인 완료 + 관리자 서버 확인 대기: member 는 open, admin 상태만 로딩, off 는 차단', () => {
+  const state = { uid: 'a1', isAuthReady: true, isUserRoleReady: true, isAdminUser: true };
+  const gates = (serverRoleCheck) => {
+    const { user, adminCheckPending } = buildPageFeatureUser({ ...state, serverRoleCheck });
+    return decodePageGates(encodePageGates(
+      { v: 1, rev: 1, flags: { 'page.myPage': 'member', 'page.lab': 'admin', 'page.library': 'off' } },
+      user,
+      adminCheckPending,
+    ));
+  };
+  // 캐시 프로필(확인 없음) → 세션 중간 리스너 연결(대기) → 서버 확인
+  const steps = [null, { uid: 'a1', verified: false }, { uid: 'a1', verified: true }].map(gates);
+  assert.deepEqual(steps.map((g) => g.myPage), ['open', 'open', 'open']);
+  assert.deepEqual(steps.map((g) => g.lab), ['blocked', 'admin-loading', 'open']);
+  assert.deepEqual(steps.map((g) => g.library), ['blocked', 'blocked', 'blocked']);
+  // 다른 계정의 확인 결과는 쓰지 않는다.
+  assert.equal(gates({ uid: 'other', verified: true }).lab, 'blocked');
+});
+
+test('F2 작업공간: 메뉴가 숨김이면 flag 가 open 이어도 차단, 역할 확인 전에는 로딩', () => {
+  assert.equal(resolveWorkspaceGate({ menuAllowed: false, roleReady: true, gate: 'open' }), 'blocked');
+  assert.equal(resolveWorkspaceGate({ menuAllowed: false, roleReady: false, gate: 'open' }), 'loading');
+  assert.equal(resolveWorkspaceGate({ menuAllowed: true, roleReady: true, gate: 'open' }), 'open');
+  assert.equal(resolveWorkspaceGate({ menuAllowed: true, roleReady: true, gate: 'blocked' }), 'blocked');
 });

@@ -291,3 +291,53 @@ export const getUnknownRemoteKeys = (
   snapshot: FeatureFlagSnapshot | null,
   registry: readonly FeatureDefinition[] = FEATURE_DEFINITIONS,
 ): string[] => Object.keys(snapshot?.flags ?? {}).filter((key) => !registry.some((item) => item.key === key));
+
+// ── 저장·게시 연결 (#1603 PR5). 여기도 순수 규칙만: 호출은 featureFlagPublishClient 가 한다. ──
+
+/** 운영 의존성(Function 배포·IAM·승인 환경)과 승인 전에는 false. 켜기 전에는 서버 호출 0. */
+export const FEATURE_FLAG_PUBLISH_ENABLED: boolean = false;
+
+/** 서버가 확인해 준 현재 값. 게시는 이 값을 바탕으로만 한다. */
+export type FeatureFlagServerState = Readonly<{ snapshot: FeatureFlagSnapshot; etag: string; value: string }>;
+
+export function parseFeatureFlagServerState(data: unknown, environment: string): FeatureFlagServerState | null {
+  const result = data as { ok?: unknown; environment?: unknown; etag?: unknown; value?: unknown } | null | undefined;
+  if (result?.ok !== true || result.environment !== environment
+    || typeof result.etag !== 'string' || typeof result.value !== 'string') return null;
+  const snapshot = parseFeatureFlagPayload(result.value);
+  return snapshot ? { snapshot, etag: result.etag, value: result.value } : null;
+}
+
+/** 전체 JSON 이 아니라 고른 변경만 보낸다. */
+export const buildFeatureFlagPublishRequest = (
+  environment: string,
+  server: FeatureFlagServerState,
+  changes: readonly FeatureFlagChange[],
+) => ({
+  action: 'publish' as const,
+  environment,
+  expectedRevision: server.snapshot.rev,
+  expectedEtag: server.etag,
+  changes: changes.map(({ key, from, to }) => ({ key, from, to })),
+});
+
+/** 직전 게시 되돌리기 = 앞으로 가는 새 게시. 키를 지우지 않고 이전 상태를 명시해 올린다. */
+export const buildRestoreChanges = (changes: readonly FeatureFlagChange[]): FeatureFlagChange[] => (
+  changes.filter(({ from, to }) => from !== to).map(({ key, from, to }) => ({ key, from: to, to: from }))
+);
+
+/**
+ * 새 기능·새 버전을 모두 "off" 로 명시. 서버 값에 키가 없어도 올린다: 기기는 마지막 정상값을
+ * 보관하므로 키 삭제는 OFF 가 되지 않는다. 페이지와 호환 미확인으로 닫을 수 없는 버전은 제외한다.
+ */
+export const buildExplicitOffChanges = (
+  snapshot: FeatureFlagSnapshot,
+  registry: readonly FeatureDefinition[] = FEATURE_DEFINITIONS,
+  display: FeatureDisplayMap = FEATURE_DISPLAY,
+): FeatureFlagChange[] => buildFeatureFlagRows(snapshot, registry).flatMap(({ definition, received, current }) => (
+  definition.kind !== 'page' && received !== 'off' && canSelectState({
+    definition, current, next: 'off', legacyVerified: display[definition.key]?.legacyVerified === true,
+  })
+    ? [{ key: definition.key, from: current, to: 'off' as const }]
+    : []
+));

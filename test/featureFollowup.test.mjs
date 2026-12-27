@@ -16,7 +16,8 @@ const require = createRequire(import.meta.url);
 const stubs = {
   'firebase/firestore': `export const doc = (db, ...path) => ({ path: path.join('/') });
     export const getDocFromServer = (ref) => globalThis.__server(ref);`,
-  '../firebase': 'export const db = {};',
+  '../firebase': 'export const db = {}; export const functions = {};',
+  'firebase/functions': 'export const httpsCallable = () => async () => { throw new Error("게시 호출 금지"); };',
   './cacheDiagnostics': `export const markFirestoreActualRead = (n, source) => { globalThis.__reads.push([n, source]); };
     export const markFirestoreActualWrite = (n, source) => { globalThis.__writes.push([n, source]); };
     export const markFirestoreActualCacheHit = () => {};`,
@@ -45,7 +46,7 @@ const bundle = async (mode) => {
     plugins: [{
       name: 'stubs',
       setup(b) {
-        b.onResolve({ filter: /^(firebase\/firestore|\.\.\/firebase|\.\/cacheDiagnostics)$/ }, (a) => ({ path: a.path, namespace: 'stub' }));
+        b.onResolve({ filter: /^(firebase\/firestore|firebase\/functions|\.\.\/firebase|\.\/cacheDiagnostics)$/ }, (a) => ({ path: a.path, namespace: 'stub' }));
         b.onResolve({ filter: /^react$/ }, (a) => (a.namespace === 'stub'
           ? undefined : { path: 'react-effects', namespace: 'stub' }));
         b.onResolve({ filter: /^react-real$/ }, () => ({ path: 'react', external: true }));

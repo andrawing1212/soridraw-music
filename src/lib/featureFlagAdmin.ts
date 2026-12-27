@@ -270,7 +270,17 @@ export const getUnverifiedNote = (definition: FeatureDefinition, legacyVerified:
 );
 
 /**
- * 이 상태를 고를 수 있는가. 호환 미확인 새 버전은
+ * "public" 외 상태를 고르거나 게시할 수 없는 키. 원본 규칙은 서버(functions/src/adminFeatureFlagsCore.ts)이며
+ * test/featureFlagLibraryGuard 가 불일치를 잡는다.
+ */
+export const PUBLIC_ONLY_KEYS: readonly string[] = ['page.library'];
+
+export const getPublicOnlyNote = (key: string): string | null => (
+  PUBLIC_ONLY_KEYS.includes(key) ? "서버 생성 차단 검증 전이라 '전체 공개'만 게시할 수 있습니다." : null
+);
+
+/**
+ * 이 상태를 고를 수 있는가. PUBLIC_ONLY_KEYS 는 현재 값을 그대로 두거나 public 만 고를 수 있다. 호환 미확인 새 버전은
  * - admin 을 고를 수 없다(관리자가 신규를 선택할 수 없어 아무도 신규를 보지 못한다).
  * - 공개(member·public)한 뒤에는 대상을 좁힐 수 없다. public → member 도 비로그인이 기존 코드로 돌아간다.
  */
@@ -280,6 +290,7 @@ export function canSelectState({ definition, current, next, legacyVerified }: {
   next: FeatureState;
   legacyVerified: boolean;
 }): boolean {
+  if (next !== current && next !== 'public' && PUBLIC_ONLY_KEYS.includes(definition.key)) return false;
   if (next === current || definition.kind !== 'version' || legacyVerified) return true;
   if (next === 'admin') return false;
   const released = current === 'member' || current === 'public';
@@ -389,6 +400,8 @@ export function getPublishBlockNote(
     const definition = registry.find((item) => item.key === key);
     const chain = definition ? getChain(definition, registry) : null;
     if (!definition || !chain) return `'${name}': 소속을 확인할 수 없어 게시하지 않았습니다.`;
+    const publicOnly = to === 'public' ? null : getPublicOnlyNote(key);
+    if (publicOnly) return `'${name}': ${publicOnly} 아무것도 바뀌지 않았습니다.`;
     if (!canSelectState({ definition, current: from, next: to, legacyVerified: display[key]?.legacyVerified === true })) {
       return `'${name}': 기존 버전 호환이 확인되지 않아 할 수 없는 변경입니다. 아무것도 바뀌지 않았습니다.`;
     }

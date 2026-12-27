@@ -19,7 +19,7 @@ type Options = {
 
 export function createSunoShareResolver({
   parse, endpoint, getToken,
-  fetchImpl = (...args) => fetch(...args),
+  fetchImpl = (input, init) => fetch(input, init),
   storage = () => (typeof localStorage === 'undefined' ? null : localStorage),
   now = () => Date.now(),
 }: Options) {

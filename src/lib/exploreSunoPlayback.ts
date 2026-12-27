@@ -18,21 +18,3 @@ export function playbackTarget(selected: string, primary?: string | null) {
   const known = sunoTarget(primary);
   return known?.frame ? known : target;
 }
-
-// Resolve only a user-selected official share link. Never read page content.
-export async function resolveSunoShare(value: string, signal: AbortSignal) {
-  const source = sunoTarget(value);
-  if (signal.aborted || !source || source.frame) return null;
-  try {
-    const response = await fetch(source.original, {
-      method: 'GET', mode: 'cors', redirect: 'follow', credentials: 'omit',
-      referrerPolicy: 'no-referrer', cache: 'no-store', signal,
-    });
-    void response.body?.cancel().catch(() => {});
-    if (signal.aborted || !response.ok || !response.redirected) return null;
-    return sunoTarget(response.url)?.frame ?? null;
-  } catch {
-    // A cross-origin redirect may not be exposed to the browser.
-    return null;
-  }
-}

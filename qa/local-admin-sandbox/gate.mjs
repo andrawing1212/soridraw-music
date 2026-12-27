@@ -112,29 +112,39 @@ export function localGate({ root, host, cidr, key }) {
     return forward(req, res, PORTS.firestore, raw);
   };
 
-  // 허용이면 Vite 로 넘길 URL, 아니면 null.
-  const fileUrl = (url, pathname) => {
+  // 모든 HTTP 요청이 분기 전에 거친다. 뒤의 처리기(Vite)가 다르게 해석할 수 있는 경로(`..`·인코딩된 점/구분자·
+  // 이중 인코딩·백슬래시·dot 항목)는 거부하고, 통과하면 디코딩한 경로를 돌려준다.
+  const normalize = (pathname) => {
     let decoded;
     try { decoded = decodeURIComponent(pathname); } catch { return null; }
-    if (/[\\\0]|%[0-9a-f]{2}|~\d/i.test(decoded)) return null;
+    if (/%2e|%2f|%5c/i.test(pathname) || /[\\\0]|%[0-9a-f]{2}/i.test(decoded)) return null;
+    const segments = decoded.split('/');
+    const dotted = segments.some((s, i) => s.startsWith('.') && !(s === '.vite-local-sandbox' && segments[i - 1] === 'node_modules'));
+    return dotted ? null : decoded;
+  };
+
+  // 링크가 허용 범위 밖을 가리키면 거부한다.
+  const linkedInside = (file, roots) => {
+    const real = fs.realpathSync(file);
+    return roots.some((d) => fs.existsSync(d) && inside(fs.realpathSync(d), real));
+  };
+
+  // 허용이면 Vite 로 넘길 URL, 아니면 null. decoded 는 normalize 를 통과한 값.
+  const fileUrl = (url, decoded) => {
+    if (/~\d/.test(decoded)) return null;
     const fsMatch = /^\/@fs\/(.*)$/.exec(decoded);
     const segments = (fsMatch ? fsMatch[1].replace(/^[A-Za-z]:/, '') : decoded).split('/').filter(Boolean);
-    const badSegment = segments.some((s, i) => s.includes(':') || /[. ]$/.test(s)
-      || (s.startsWith('.') && !(s === '.vite-local-sandbox' && segments[i - 1] === 'node_modules')));
-    if (badSegment) return null;
+    if (segments.some((s) => s.includes(':') || /[. ]$/.test(s))) return null;
     if (decoded === '/@react-refresh' || decoded === '/@vite/client' || decoded === '/@vite/env' || decoded.startsWith('/@id/__x00__')) return url;
     if (/^\/(@id|@fs|@vite)(\/|$)/i.test(decoded) && !fsMatch) return null;
     const file = fsMatch ? path.resolve(fsMatch[1]) : path.join(root, decoded);
     if (allowedDirs.some((dir) => inside(dir, file)) || allowedFiles.includes(file)) {
-      if (!fs.existsSync(file)) return url;
-      // 링크가 허용 범위 밖을 가리키면 거부한다.
-      const real = fs.realpathSync(file);
-      return [...allowedDirs, ...allowedFiles].some((d) => fs.existsSync(d) && inside(fs.realpathSync(d), real)) ? url : null;
+      return !fs.existsSync(file) || linkedInside(file, [...allowedDirs, ...allowedFiles]) ? url : null;
     }
     if (fsMatch) return null;
     if (/^\/(v1|emulator|google\.)/i.test(decoded)) return null; // 관문이 전달하지 않는 Emulator 경로
     const published = path.join(root, 'public', decoded);
-    if (fs.existsSync(published) && fs.statSync(published).isFile()) return url;
+    if (fs.existsSync(published) && fs.statSync(published).isFile()) return linkedInside(published, [path.join(root, 'public')]) ? url : null;
     // 확장자 없는 앱 화면 주소는 index.html 만 돌려준다(Vite 의 확장자 추측 해석 차단).
     return path.extname(decoded) || decoded.startsWith('/__') ? null : '/index.html';
   };
@@ -149,14 +159,17 @@ export function localGate({ root, host, cidr, key }) {
       return res.end();
     }
     if (!hasKey(req)) return deny(res, 403, 'LOCAL 격리: 접속 키가 필요합니다. PC 콘솔의 주소를 그대로 여세요.');
+    const decoded = normalize(pathname);
+    if (decoded === null) return deny(res);
     if (Object.hasOwn(AUTH_ROUTES, pathname) || pathname.startsWith('/google.firestore.v1.Firestore/')
       || pathname === DOCUMENTS || pathname.startsWith(`${DOCUMENTS}/`) || pathname.startsWith(`${DOCUMENTS}:`)) {
-      if (/%2e|%2f|%5c|\/\.\.?(\/|$)/i.test(pathname)) return deny(res);
       return emulatorRequest(req, res, pathname, url.searchParams);
     }
-    if (pathname.startsWith('/__mock/') || pathname.startsWith(`/${PROJECT_ID}/`)) return next();
+    // mockBackend.ts 가 끝까지 처리하는 경로만 통과시킨다(Vite 파일 제공으로 넘어가지 않는다).
+    if (pathname === '/__mock/log' || pathname === '/__mock/track' || pathname.startsWith('/__mock/ext/')
+      || pathname.startsWith(`/${PROJECT_ID}/`)) return next();
     if (req.method !== 'GET' && req.method !== 'HEAD') return deny(res);
-    const allowed = fileUrl(req.url, pathname);
+    const allowed = fileUrl(req.url, decoded);
     if (!allowed) return deny(res);
     req.url = allowed;
     return next();
@@ -219,7 +232,8 @@ export function localGate({ root, host, cidr, key }) {
     socket.on('error', () => socket.destroy());
     const url = new URL(`http://local${req.url.startsWith('/') ? req.url : '/'}`);
     if (!peerAllowed(req) || !hasKey(req) || url.pathname !== '/.ws' || req.headers.authorization) return socket.destroy();
-    const query = new URLSearchParams([...url.searchParams].filter(([name]) => ['v', 'ns', 'p', 's', 'ls'].includes(name)));
+    const query = new URLSearchParams([...url.searchParams].filter(([name]) => ['v', 'p', 's', 'ls'].includes(name)));
+    query.set('ns', `${PROJECT_ID}-default-rtdb`); // 다른 namespace 는 규칙 없이 열리므로 앱 값으로 고정한다.
     const upstream = net.connect(PORTS.database, EMULATOR, () => {
       upstream.write(`GET /.ws?${query} HTTP/1.1\r\nHost: ${req.headers.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n`
         + `Sec-WebSocket-Version: ${req.headers['sec-websocket-version']}\r\nSec-WebSocket-Key: ${req.headers['sec-websocket-key']}\r\n\r\n`);

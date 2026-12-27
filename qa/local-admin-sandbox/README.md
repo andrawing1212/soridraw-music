@@ -70,6 +70,7 @@ LAN 구간은 암호화되지 않은 HTTP 다. 신뢰하는 네트워크에서�
 - 바인딩: 연결된 **물리** 어댑터의 사설 IPv4 하나만(`0.0.0.0` 없음, VPN·Tailscale·가상 어댑터 제외). 선택·바인딩이 어긋나면 종료.
 - 접속: 같은 subnet + 실행별 접속 키 + `Host`/`Origin` 일치. Emulator 포트가 LAN 에서 열려 있으면 종료.
 - 파일: 기본 거부. `src/`·`node_modules/`·`public/`·sandbox 클라이언트 파일만. dotfile·`.env`·`.git`·저장소 루트 파일은 403.
+  `..`·인코딩된 점/구분자·백슬래시가 든 경로는 mock·Emulator 경로를 포함해 모두 403. RTDB 는 앱 namespace 로 고정.
 - 규칙 우회: 관문이 Auth Emulator 로부터 받아 전달한 토큰만 통과(`Bearer owner`·위조 토큰 거부). Auth 는 합성 계정 비밀번호
   로그인·조회·토큰 갱신만, Emulator 관리 경로와 RTDB long-polling 은 차단.
 - Vite HMR websocket 도 차단하므로 콘솔의 `[vite] failed to connect to websocket` 는 정상이다.

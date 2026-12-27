@@ -7,6 +7,8 @@ export const getFunctions: typeof realGet = (...args) => {
   if (!connected.has(fns)) {
     connected.add(fns);
     connectFunctionsEmulator(fns, window.location.hostname, Number(window.location.port));
+    // HTTPS 화면에서는 http:// emulator 주소가 차단되므로 같은 origin 으로 바꾼다.
+    if (window.location.protocol === 'https:') (fns as unknown as { emulatorOrigin: string }).emulatorOrigin = window.location.origin;
   }
   return fns;
 };

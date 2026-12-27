@@ -5,6 +5,7 @@ import { defineConfig, mergeConfig, type Plugin } from 'vite';
 import base from '../../vite.config';
 import { API_KEY, PORTS, PROJECT_ID } from './constants.mjs';
 import { localGate } from './gate.mjs';
+import { readHttpsFiles } from './httpsFiles.mjs';
 import { mockBackend } from './mockBackend';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -69,7 +70,9 @@ function isolateSource(): Plugin {
 
 // Emulator 연결은 Vite proxy 를 쓰지 않고 gate 가 검사해 전달한다. 주소·키는 start.mjs 가 검증해 넘긴다.
 const host = process.env.SANDBOX_HOST || '127.0.0.1';
-const gate = localGate({ root, host, cidr: process.env.SANDBOX_CIDR, key: process.env.SANDBOX_KEY });
+const certDir = process.env.SANDBOX_HTTPS_CERTS;
+const https = certDir ? readHttpsFiles(certDir, { root, address: host }) : null;
+const gate = localGate({ root, host, cidr: process.env.SANDBOX_CIDR, key: process.env.SANDBOX_KEY, secure: Boolean(https) });
 
 const config = mergeConfig(base, {
   root,
@@ -92,6 +95,8 @@ const config = mergeConfig(base, {
 });
 config.server.hmr = false;
 config.server.host = host;
-config.server.proxy = undefined;
+// HTTPS 에서 proxy 가 없으면 Vite 가 HTTP/2 서버를 만든다. gate 는 HTTP/1.1(Host 헤더·upgrade) 기준이라 빈 객체로 HTTP/1.1 을 고정한다.
+config.server.proxy = https ? {} : undefined;
+config.server.https = https ? { cert: https.cert, key: https.key, minVersion: 'TLSv1.2' } : undefined;
 
 export default defineConfig(config);

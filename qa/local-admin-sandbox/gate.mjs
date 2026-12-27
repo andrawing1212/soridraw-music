@@ -19,8 +19,10 @@ const AUTH_ROUTES = {
 };
 const DOCUMENTS = `/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
 
-export function localGate({ root, host, cidr, key }) {
+export function localGate({ root, host, cidr, key, secure = false }) {
   const lan = host !== '127.0.0.1';
+  const scheme = secure ? 'https' : 'http';
+  const cookie = secure ? `__Host-${COOKIE}` : COOKIE;
   if (lan && (!key || !cidr)) throw new Error('[LOCAL] LAN 은 start.mjs 로만 실행합니다(접속 키·subnet 없음).');
   const peers = new net.BlockList();
   if (lan) {
@@ -42,9 +44,9 @@ export function localGate({ root, host, cidr, key }) {
     const address = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     return net.isIPv4(address) && peers.check(address, 'ipv4')
       && hosts.includes(req.headers.host)
-      && (!req.headers.origin || req.headers.origin === `http://${req.headers.host}`);
+      && (!req.headers.origin || req.headers.origin === `${scheme}://${req.headers.host}`);
   };
-  const hasKey = (req) => !lan || (req.headers.cookie || '').split(';').some((part) => part.trim() === `${COOKIE}=${key}`);
+  const hasKey = (req) => !lan || (req.headers.cookie || '').split(';').some((part) => part.trim() === `${cookie}=${key}`);
 
   // 문자열 안의 모든 Authorization 표기(webchannel `$httpHeaders`·`headers`)는 발급한 토큰이어야 한다.
   const bearerOk = (value) => {
@@ -155,7 +157,7 @@ export function localGate({ root, host, cidr, key }) {
     const pathname = req.url.split(/[?#]/)[0];
     if (lan && url.searchParams.get('sandbox_key') === key) {
       url.searchParams.delete('sandbox_key');
-      res.writeHead(302, { 'Set-Cookie': `${COOKIE}=${key}; Path=/; HttpOnly; SameSite=Lax`, Location: url.pathname.replace(/^\/+/, '/') + url.search, 'Cache-Control': 'no-store' });
+      res.writeHead(302, { 'Set-Cookie': `${cookie}=${key}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`, Location: url.pathname.replace(/^\/+/, '/') + url.search, 'Cache-Control': 'no-store' });
       return res.end();
     }
     if (!hasKey(req)) return deny(res, 403, 'LOCAL 격리: 접속 키가 필요합니다. PC 콘솔의 주소를 그대로 여세요.');

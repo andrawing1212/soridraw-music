@@ -1047,6 +1047,7 @@ export default function GlobalPlayer() {
           duration: isExpandedDragging ? 0 : 0.16,
           ease: 'easeOut',
         }}
+        data-player-bottom-dock={mode !== 'expanded' && (isSharedPlayerMode || isCompactPlayer) ? '' : undefined}
         ref={playerRef}
         initial={false}
         animate={{ 

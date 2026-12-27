@@ -2,7 +2,7 @@
 // 리다이렉트를 따라가지 않고 Location 의 곡 ID 만 돌려준다. 본문·음원 전달, DB·R2·KV 접근 없음.
 // import 없는 독립 모듈: 운영 활성 번들에 정확 패치할 수 있게 유지한다.
 
-const SHARE_CODE = /^[A-Za-z0-9_-]{6,64}$/;
+const SHARE_CODE = /^[A-Za-z0-9_-]{1,128}$/;
 const SONG_PATH = /^\/(?:song|embed)\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/?$/i;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const HIT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -23,7 +23,7 @@ const songIdFromLocation = (location) => {
     return null;
   }
   if (url.protocol !== 'https:' || url.port || url.username || url.password) return null;
-  if (url.hostname !== 'suno.com' && url.hostname !== 'www.suno.com') return null;
+  if (url.hostname !== 'suno.com') return null;
   return SONG_PATH.exec(url.pathname)?.[1].toLowerCase() ?? null;
 };
 

@@ -27,7 +27,7 @@ function world(overrides = {}) {
   const manifest = loadManifest();
   const w = {
     deployed: [{ version_id: OLD_VERSION, percentage: 100 }],
-    versions: { [OLD_VERSION]: { code: active, bindings: clone(manifest.bindings), runtime: { compatibility_date: '2026-09-01' } } },
+    versions: { [OLD_VERSION]: { code: active, bindings: clone(manifest.bindings), runtime: { compatibility_date: '2026-09-01', compatibility_flags: [] } } },
     settings: { compatibility_date: '2026-09-01', compatibility_flags: [], usage_model: 'standard', logpush: false, bindings: clone(manifest.bindings) },
     calls: [], wranglerCalls: [], logs: [], brokenNewRoute: false, ...overrides,
   };
@@ -38,7 +38,10 @@ function world(overrides = {}) {
     w.calls.push(url.hostname + url.pathname);
     if (url.hostname === 'api.cloudflare.com') {
       const path = url.pathname.replace(/^\/client\/v4\/accounts\/[0-9a-f]+/, '');
-      if (path.endsWith('/deployments')) return api({ deployments: [{ versions: clone(w.deployed) }] });
+      if (path.endsWith('/deployments')) {
+        if (w.deploymentsDown?.(w)) return Response.json({ success: false }, { status: 503 });
+        return api({ deployments: [{ versions: clone(w.deployed) }] });
+      }
       if (path.endsWith('/settings')) return api(clone(w.settings));
       let m = /^\/workers\/workers\/soridraw-media\/versions\/([\w-]+)$/.exec(path);
       if (m) {
@@ -55,6 +58,7 @@ function world(overrides = {}) {
     }
     if (url.pathname === '/v1/catalog/musicNote') return Response.json({ ok: false }, { status: 401 });
     if (url.pathname === '/v1/suno-share/x' && code.includes('suno-share')) {
+      if (w.brokenNewRoute) w.onBrokenRoute?.(w);
       return w.brokenNewRoute ? Response.json({}, { status: 500 }) : Response.json({ ok: false, code: 'APP_CHECK_REQUIRED' }, { status: 401 });
     }
     return Response.json({ ok: false }, { status: 404 });
@@ -66,7 +70,7 @@ function world(overrides = {}) {
       const config = JSON.parse(readFileSync(join(cwd, 'wrangler.json'), 'utf8'));
       assert.equal(config.keep_vars, true);
       assert(!JSON.stringify(config).includes('MEDIA_SIGNING_SECRET'));
-      w.versions[NEW] = { code: readFileSync(join(cwd, 'index.js'), 'utf8'), bindings: clone(w.versions[OLD_VERSION].bindings), runtime: { compatibility_date: '2026-09-01' } };
+      w.versions[NEW] = { code: readFileSync(join(cwd, 'index.js'), 'utf8'), bindings: clone(w.versions[OLD_VERSION].bindings), runtime: { compatibility_date: '2026-09-01', compatibility_flags: [] } };
       w.afterUpload?.(w);
       return { status: 0, output: `Uploaded soridraw-media\nWorker Version ID: ${NEW}\n` };
     }
@@ -127,6 +131,9 @@ const preflightStops = {
   'compatibility_flags 불일치': (w) => { w.settings.compatibility_flags = ['nodejs_compat']; },
   '버전 runtime 미확인': (w) => { delete w.versions[OLD_VERSION].runtime; },
   '버전 binding 불일치': (w) => { w.versions[OLD_VERSION].bindings.pop(); },
+  '버전 compatibility_flags 누락': (w) => { delete w.versions[OLD_VERSION].runtime.compatibility_flags; },
+  '버전 compatibility_flags null': (w) => { w.versions[OLD_VERSION].runtime.compatibility_flags = null; },
+  '버전 compatibility_flags 타입 오류': (w) => { w.versions[OLD_VERSION].runtime.compatibility_flags = ''; },
 };
 for (const [name, mutate] of Object.entries(preflightStops)) {
   test(`preflight stops: ${name}`, async () => {
@@ -162,6 +169,10 @@ const noActivation = {
   '업로드 모듈 SHA 불일치': (w) => { w.versions[NEW].code += '\n'; },
   '업로드 binding 유실': (w) => { w.versions[NEW].bindings.pop(); },
   '업로드 compatibility 변경': (w) => { w.versions[NEW].runtime.compatibility_date = '2026-10-01'; },
+  '업로드 compatibility_flags 누락': (w) => { delete w.versions[NEW].runtime.compatibility_flags; },
+  '업로드 compatibility_flags null': (w) => { w.versions[NEW].runtime.compatibility_flags = null; },
+  '업로드 compatibility_flags 타입 오류': (w) => { w.versions[NEW].runtime.compatibility_flags = ''; },
+  '업로드 compatibility_flags 추가': (w) => { w.versions[NEW].runtime.compatibility_flags = ['nodejs_compat']; },
   '설정 미보존': (w) => { w.settings.logpush = true; },
   '그 사이 다른 배포': (w) => { w.deployed = [{ version_id: OTHER, percentage: 100 }]; },
 };
@@ -170,6 +181,7 @@ for (const [name, mutate] of Object.entries(noActivation)) {
     const w = world({ afterUpload: mutate });
     await run(w, (ctx) => assert.rejects(full(ctx)));
     assert.deepEqual(w.wranglerCalls, ['versions upload --no-bundle']);
+    assert(!w.logs.join().includes('UPLOAD_VERIFIED'));
   });
 }
 
@@ -201,6 +213,45 @@ test('restore never overwrites an unrelated deployment', async () => {
   assert.equal(w.deployed[0].version_id, OTHER);
 });
 
+// 롤백 직전 활성 상태가 미확인이거나 예상 밖이면 쓰지 않는다. 두 번째 호출은 workflow 의 always() step 이다.
+const unrestorable = {
+  '제3 버전 + 조회 실패': { active: [{ version_id: OTHER, percentage: 100 }], down: true },
+  'NEW 이지만 조회 실패': { down: true },
+  '제3 버전 (조회 성공)': { active: [{ version_id: OTHER, percentage: 100 }] },
+  '분할 트래픽': { active: [{ version_id: NEW, percentage: 90 }, { version_id: OTHER, percentage: 10 }] },
+  'OLD/NEW 분할': { active: [{ version_id: NEW, percentage: 50 }, { version_id: OLD_VERSION, percentage: 50 }] },
+};
+for (const [name, { active: after, down }] of Object.entries(unrestorable)) {
+  test(`restore writes nothing: ${name}`, async () => {
+    let broken = false;
+    const w = world({
+      brokenNewRoute: true,
+      onBrokenRoute: (self) => { broken = true; if (after) self.deployed = clone(after); },
+      deploymentsDown: () => Boolean(down) && broken,
+    });
+    await run(w, async (ctx) => {
+      await assert.rejects(full(ctx), /덮어쓰지 않음, 수동 복원 필요/);
+      await assert.rejects(restoreIfNeeded(ctx), /덮어쓰지 않음, 수동 복원 필요/);
+    });
+    assert.deepEqual(w.wranglerCalls, ['versions upload --no-bundle', `versions deploy ${NEW}@100%`]);
+    assert.deepEqual(w.deployed, after ?? [{ version_id: NEW, percentage: 100 }]);
+    assert(w.logs.some((l) => l.startsWith('AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED')));
+    assert(!w.logs.some((l) => l.startsWith('AUTO_RESTORE_OLD=PASS')));
+  });
+}
+
+test('restore retries a transient lookup failure and then restores OLD', async () => {
+  let failures = 0;
+  const w = world({
+    brokenNewRoute: true,
+    onBrokenRoute: (self) => { self.armed = true; },
+    deploymentsDown: (self) => self.armed && (failures += 1) <= 2,
+  });
+  await run(w, (ctx) => assert.rejects(full(ctx), /suno-share/));
+  onlyOld(w);
+  assert(w.logs.some((l) => l.startsWith('AUTO_RESTORE_OLD=PASS')));
+});
+
 test('cancel safety step restores an interrupted activation', async () => {
   const w = world();
   await run(w, async (ctx) => {
@@ -208,7 +259,7 @@ test('cancel safety step restores an interrupted activation', async () => {
     const file = join(ctx.stateDir, 'state.json');
     const state = JSON.parse(readFileSync(file, 'utf8'));
     const { writeFileSync } = await import('node:fs');
-    w.versions[NEW] = { code: patch(active, moduleSource), bindings: clone(w.settings.bindings), runtime: { compatibility_date: '2026-09-01' } };
+    w.versions[NEW] = { code: patch(active, moduleSource), bindings: clone(w.settings.bindings), runtime: { compatibility_date: '2026-09-01', compatibility_flags: [] } };
     w.deployed = [{ version_id: NEW, percentage: 100 }];
     writeFileSync(file, JSON.stringify({ ...state, newVersion: NEW, activating: true }));
     writeFileSync(join(ctx.stateDir, 'upload', 'wrangler.json'), '{}');
@@ -225,7 +276,7 @@ function github(over = {}) {
   const data = {
     '/issues/comments/8128329826': { issue_url: 'https://api.github.com/repos/o/r/issues/1604', user: { login: 'andrawing1212' }, body: `승인\r\n${APPROVAL_PREFIX}${CONFIRM.apply}\r\n` },
     '/environments/production-media-worker': { protection_rules: [{ type: 'required_reviewers', reviewers: [{}] }], deployment_branch_policy: { custom_branch_policies: true } },
-    '/environments/production-media-worker/deployment-branch-policies': { branch_policies: [{ name: 'main' }] },
+    '/environments/production-media-worker/deployment-branch-policies': { total_count: 1, branch_policies: [{ name: 'main', type: 'branch' }] },
     ...over,
   };
   return async (url) => {
@@ -255,7 +306,16 @@ test('guard blocks wrong confirmation, approval comment or environment protectio
     [{}, { [c]: { ...base, body: `확인 문구는 ${CONFIRM.apply} 입니다` } }],
     [{}, { [e]: { protection_rules: [], deployment_branch_policy: null } }],
     [{}, { [e]: undefined }],
-    [{}, { [`${e}/deployment-branch-policies`]: { branch_policies: [{ name: 'main' }, { name: '*' }] } }],
+    ...[
+      {}, { total_count: 0, branch_policies: [] }, { total_count: 1, branch_policies: [] },
+      { total_count: 2, branch_policies: [{ name: 'main', type: 'branch' }, { name: '*', type: 'branch' }] },
+      { total_count: 2, branch_policies: [{ name: 'main', type: 'branch' }] },
+      { branch_policies: [{ name: 'main', type: 'branch' }] },
+      { total_count: '1', branch_policies: [{ name: 'main', type: 'branch' }] },
+      { total_count: 1, branch_policies: [{ name: 'main' }] },
+      { total_count: 1, branch_policies: [{ name: 'main', type: 'tag' }] },
+      { total_count: 1, branch_policies: [{ name: 'release', type: 'branch' }] },
+    ].map((body) => [{}, { [`${e}/deployment-branch-policies`]: body }]),
   ];
   for (const [env, data] of cases) {
     await assert.rejects(guard({ env: { ...goodEnv, ...env }, fetchImpl: github(data), log() {} }), undefined, JSON.stringify([env, data]));

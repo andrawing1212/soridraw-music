@@ -151,7 +151,7 @@ export async function assertSoleActive(cf, id) {
     `활성 배포가 ${id} 단일 100% 가 아님: ${list.map((v) => `${v.version_id}@${v.percentage}`).join(',')}`);
 }
 
-/** 버전의 모듈 목록·SHA·binding·runtime 을 대조하고 모듈 바이트를 돌려준다. */
+/** 버전의 모듈 목록·SHA·binding·runtime 을 대조하고 모듈 바이트와 runtime 호환성 값을 돌려준다. */
 async function inspectVersion(ctx, cf, id, expectedSha) {
   const { manifest } = ctx;
   const v = await cf.modules(id);
@@ -166,9 +166,12 @@ async function inspectVersion(ctx, cf, id, expectedSha) {
   const runtime = resources.script_runtime;
   must(typeof runtime?.compatibility_date === 'string', '미확인: version compatibility_date 없음');
   must(runtime.compatibility_date === manifest.compatibility_date, 'version compatibility_date 불일치');
-  // flags 가 없으면 생략된 것으로 본다(빈 배열 여부는 settings 대조가 필수로 확인).
-  must(isDeepStrictEqual([...(runtime.compatibility_flags || [])].sort(), manifest.compatibility_flags), 'version compatibility_flags 불일치');
-  return bytes;
+  // 누락·null·타입 오류는 빈 배열로 대체하지 않고 '미확인'으로 중단한다.
+  const flags = runtime.compatibility_flags;
+  must(Array.isArray(flags) && flags.every((f) => typeof f === 'string'), '미확인: version compatibility_flags 없음');
+  const compatibility = { compatibility_date: runtime.compatibility_date, compatibility_flags: [...flags].sort() };
+  must(isDeepStrictEqual(compatibility.compatibility_flags, manifest.compatibility_flags), 'version compatibility_flags 불일치');
+  return { bytes, compatibility };
 }
 
 // ---------------------------------------------------------------------------
@@ -217,7 +220,7 @@ export async function preflight(ctx) {
   assertManifestComplete(manifest);
   const cf = cloudflare(ctx);
   await assertSoleActive(cf, pins.oldVersion);
-  const active = await inspectVersion(ctx, cf, pins.oldVersion, pins.activeSha);
+  const { bytes: active, compatibility } = await inspectVersion(ctx, cf, pins.oldVersion, pins.activeSha);
   const settings = await cf.settings();
   assertSettings(settings, manifest);
   const health = await smoke(ctx, false);
@@ -232,7 +235,7 @@ export async function preflight(ctx) {
   mkdirSync(join(ctx.stateDir, 'upload'), { recursive: true });
   writeFileSync(join(ctx.stateDir, 'active.js'), active);
   writeFileSync(join(ctx.stateDir, 'patched.js'), patched);
-  writeState(ctx, { old: pins.oldVersion, settings: normalizeSettings(settings), health, activating: false, done: false, newVersion: null });
+  writeState(ctx, { old: pins.oldVersion, compatibility, settings: normalizeSettings(settings), health, activating: false, done: false, newVersion: null });
   ctx.log(`PREFLIGHT=PASS active=${pins.oldVersion} module=${pins.activeSha} patched=${pins.patchedSha} bindings=${manifest.bindings.length}`);
 }
 
@@ -284,7 +287,8 @@ export async function apply(ctx) {
   ctx.log(`UPLOADED_INACTIVE_VERSION=${newVersion}`);
 
   await assertSoleActive(cf, pins.oldVersion);
-  await inspectVersion(ctx, cf, newVersion, pins.patchedSha);
+  const uploadedVersion = await inspectVersion(ctx, cf, newVersion, pins.patchedSha);
+  must(isDeepStrictEqual(uploadedVersion.compatibility, state.compatibility), '업로드 버전의 compatibility date/flags 가 기존 활성 버전과 다름 — 활성화 안 함');
   const settings = await cf.settings();
   assertSettings(settings, ctx.manifest);
   assertSettingsPreserved(state.settings, settings);
@@ -310,6 +314,22 @@ export async function apply(ctx) {
   ctx.log(`APPLY=PASS OLD=${pins.oldVersion} NEW=${newVersion}`);
 }
 
+/**
+ * 롤백 쓰기 직전 확인. 활성 상태가 이 실행의 NEW 또는 OLD 단일 100% 일 때만 통과한다.
+ * 조회 실패는 제한적으로 다시 읽고, 끝내 미확인이거나 예상 밖 상태면 쓰지 않는다.
+ */
+async function assertRestorable(ctx, cf, newVersion) {
+  let list;
+  try {
+    list = await retry(ctx, 12, () => cf.active());
+  } catch (error) {
+    throw new Stop(`미확인: 활성 버전 조회 실패(${error instanceof Stop ? error.message : error?.name || 'Error'}) — 덮어쓰지 않음, 수동 복원 필요`);
+  }
+  const expected = list.length === 1 && list[0].percentage === 100
+    && [ctx.pins.oldVersion, newVersion].includes(list[0].version_id);
+  must(expected, `다른 배포 또는 분할 트래픽이 활성: ${list.map((v) => `${v.version_id}@${v.percentage}`).join(',')} — 덮어쓰지 않음, 수동 복원 필요`);
+}
+
 /** 활성화를 시작했고 성공 표시가 없을 때만 OLD 100% 로 복원하고 SHA·설정·health 를 다시 확인한다. */
 export async function restoreIfNeeded(ctx) {
   if (!existsSync(statePath(ctx))) return 'not-needed';
@@ -318,12 +338,9 @@ export async function restoreIfNeeded(ctx) {
   const { pins } = ctx;
   const cf = cloudflare(ctx);
   try {
-    let list = null;
-    try { list = await cf.active(); } catch { ctx.log('활성 버전 조회 실패 — 복원 시도'); }
-    const foreign = list?.filter((v) => v.version_id !== pins.oldVersion && v.version_id !== state.newVersion) || [];
-    // 이 실행과 무관한 배포가 끼어들었으면 덮어쓰지 않는다.
-    must(foreign.length === 0, `다른 배포가 활성: ${foreign.map((v) => v.version_id)} — 덮어쓰지 않음`);
     ctx.log(`AUTO_RESTORE_OLD start -> ${pins.oldVersion}`);
+    // 조회와 쓰기 사이에 다른 단계를 넣지 않는다.
+    await assertRestorable(ctx, cf, state.newVersion);
     const result = await run(ctx, ['versions', 'deploy', `${pins.oldVersion}@100%`, '--name', WORKER, '--config', 'wrangler.json', '--yes'], join(ctx.stateDir, 'upload'));
     must(result.status === 0, `복원 deploy 실패(exit ${result.status})`);
     await retry(ctx, 12, () => assertSoleActive(cf, pins.oldVersion));
@@ -365,7 +382,10 @@ export async function guard({ env = process.env, fetchImpl = fetch, log = consol
   must(environment.protection_rules?.some((r) => r.type === 'required_reviewers' && r.reviewers?.length > 0), 'environment 에 필수 승인자가 없음');
   must(environment.deployment_branch_policy?.custom_branch_policies === true, 'environment 배포 브랜치가 지정 방식이 아님');
   const policies = await get(`/environments/${ENVIRONMENT}/deployment-branch-policies`);
-  must(isDeepStrictEqual((policies.branch_policies || []).map((p) => `${p.type || 'branch'}:${p.name}`), ['branch:main']), 'environment 배포 브랜치가 main 단독이 아님');
+  // 전체 건수와 목록이 일치하고 type 이 명시된 branch:main 1건일 때만 통과한다(누락·미확인은 중단).
+  must(policies.total_count === 1 && Array.isArray(policies.branch_policies) && policies.branch_policies.length === 1
+    && policies.branch_policies[0]?.type === 'branch' && policies.branch_policies[0].name === 'main',
+  'environment 배포 브랜치가 main 단독이 아니거나 type·전체 건수 미확인');
   log(`GUARD=PASS mode=${env.MODE} approvalComment=${id}`);
 }
 

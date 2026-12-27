@@ -27,6 +27,40 @@ PC 전용으로 돌아갈 때는 `Remove-Item Env:SANDBOX_LAN`.
    담당자가 직접 판단해 추가한다(시험 후 삭제).
 
 LAN 구간은 암호화되지 않은 HTTP 다. 신뢰하는 네트워크에서만 쓰고 시험이 끝나면 바로 종료한다.
+HTTP LAN 주소는 비보안 컨텍스트라 **Suno 플레이어가 재생되지 않는다**(`crypto.subtle` 없음). 휴대폰 재생 시험은 아래 HTTPS 를 쓴다.
+
+### HTTPS 휴대폰 시험 (mkcert)
+
+`SANDBOX_HTTPS_CERTS` 를 줄 때만 켜진다. 모든 포트가 1000 올라가 앱 `6199`, CA 전달 `6200` 이 되고,
+PC 의 `http://localhost:5199` 서버와 함께 띄울 수 있다(같은 폴더에서 두 개를 띄우지 말고 실행 사본을 나눈다).
+
+인증서 만들기(PowerShell, 저장소 **밖** 폴더). `mkcert` 는 공식 배포 실행 파일을 로컬 도구 폴더에 두면 된다.
+**`mkcert -install` 은 실행하지 않는다**(PC 신뢰 저장소를 바꾼다).
+
+```powershell
+$certs = "$env:LOCALAPPDATA\sd-lan-sandbox\certs"; New-Item -ItemType Directory -Force "$certs\ca"
+$env:CAROOT = "$certs\ca"
+mkcert -cert-file "$certs\server.pem" -key-file "$certs\server.key" <PC 사설 IP> localhost 127.0.0.1
+Copy-Item "$certs\ca\rootCA.pem" "$certs\ca.pem"
+Remove-Item "$certs\ca\rootCA-key.pem"   # CA 개인키 폐기: 휴대폰에 설치한 CA 로 다른 인증서를 만들 수 없게 한다
+$env:SANDBOX_HTTPS_CERTS = $certs; $env:SANDBOX_LAN = '<PC 사설 IP>'
+node qa/local-admin-sandbox/start.mjs
+```
+
+CA 개인키를 지우므로 PC IP 가 바뀌거나 만료되면 `$certs` 를 지우고 새로 만든 뒤 휴대폰 CA 도 교체한다.
+`server.key` 는 복사·전송·커밋하지 않는다. 휴대폰에는 `ca.pem`(공개 인증서)만 보낸다.
+
+휴대폰 설치: 콘솔의 `CA 공개 인증서` 주소를 휴대폰에서 연다(평문 HTTP 이므로 **설치 전에 지문 대조**).
+USB 케이블·근거리 공유로 `ca.pem` 을 `.crt` 이름으로 옮겨도 된다.
+
+- iPhone·iPad(Safari): 내려받기 허용 → 설정 > 일반 > VPN 및 기기 관리 > 내려받은 프로파일 > 세부사항에서 SHA-256 지문 대조 → 설치 →
+  설정 > 일반 > 정보 > **인증서 신뢰 설정** 에서 해당 `mkcert …` 켜기.
+  **제거:** 같은 신뢰 설정 끄기 → VPN 및 기기 관리 > 프로파일 제거.
+- Android(메뉴 이름은 제조사마다 다름): 설정에서 "CA 인증서" 검색 > 인증서 설치 > CA 인증서 > 내려받은 파일 →
+  신뢰할 수 있는 자격 증명 > **사용자** 탭에서 SHA-256 지문 대조(다르면 즉시 삭제).
+  **제거:** 신뢰할 수 있는 자격 증명 > 사용자 > 해당 항목 > 삭제. Chrome 이 아닌 일부 앱·브라우저(Firefox 등)는 사용자 CA 를 쓰지 않을 수 있다.
+
+그다음 콘솔의 `https://…?sandbox_key=…` 주소를 연다. **인증서 경고가 뜨면 무시하고 진행하지 말고** 설치·지문·IP 를 다시 확인한다.
 
 실제 재생을 들으려면 본인의 공개·링크 공개 곡 주소를 실행할 때만 넘긴다(저장소·PR에 남기지 않는다):
 `SANDBOX_SUNO_URL=https://suno.com/song/<id>` → `합성 곡 1` 에 연결. 없으면 플레이어에 "곡 없음"이 표시된다.
@@ -67,6 +101,7 @@ LAN 구간은 암호화되지 않은 HTTP 다. 신뢰하는 네트워크에서�
 
 ## LAN 접근 제한 (`lanAddress.mjs`, `gate.mjs`)
 
+- HTTPS 모드: HTTP/1.1 + TLS 1.2 이상, cookie 는 `__Host-` + `Secure`, `Origin` 은 `https` 만. CA 전달 서버는 같은 subnet·Host·별도 키로 공개 인증서 한 장만 준다.
 - 바인딩: 연결된 **물리** 어댑터의 사설 IPv4 하나만(`0.0.0.0` 없음, VPN·Tailscale·가상 어댑터 제외). 선택·바인딩이 어긋나면 종료.
 - 접속: 같은 subnet + 실행별 접속 키 + `Host`/`Origin` 일치. Emulator 포트가 LAN 에서 열려 있으면 종료.
 - 파일: 기본 거부. `src/`·`node_modules/`·`public/`·sandbox 클라이언트 파일만. dotfile·`.env`·`.git`·저장소 루트 파일은 403.

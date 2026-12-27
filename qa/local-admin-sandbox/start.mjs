@@ -7,7 +7,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { serveCa } from './caServer.mjs';
 import { PORTS, PROJECT_ID } from './constants.mjs';
+import { readHttpsFiles } from './httpsFiles.mjs';
 import { selectLanAddress } from './lanAddress.mjs';
 import { seed } from './seed.mjs';
 
@@ -16,6 +18,9 @@ const root = path.resolve(here, '../..');
 const host = '127.0.0.1';
 // 주소 선택과 포트 확인은 아무것도 띄우기 전에 한다. 하나라도 실패하면 실행하지 않는다.
 const lan = process.env.SANDBOX_LAN ? selectLanAddress(process.env.SANDBOX_LAN) : null;
+const certDir = process.env.SANDBOX_HTTPS_CERTS;
+if (certDir && !lan) throw new Error('[LOCAL] SANDBOX_HTTPS_CERTS 는 SANDBOX_LAN 과 함께만 씁니다.');
+const https = certDir ? readHttpsFiles(certDir, { root, address: lan.address }) : null;
 const connects = (port, address) => new Promise((resolve) => {
   const socket = net.connect({ port, host: address, timeout: 1500 }, () => { socket.destroy(); resolve(true); });
   socket.on('error', () => resolve(false));
@@ -24,6 +29,8 @@ const connects = (port, address) => new Promise((resolve) => {
 for (const port of Object.values(PORTS)) {
   if (await connects(port, host) || (lan && await connects(port, lan.address))) throw new Error(`[LOCAL] 포트 ${port} 를 다른 프로세스가 사용 중입니다.`);
 }
+const caPort = PORTS.app + 1;
+if (https && await connects(caPort, lan.address)) throw new Error(`[LOCAL] 포트 ${caPort} 를 다른 프로세스가 사용 중입니다.`);
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-local-sandbox-'));
 for (const file of ['firestore.rules', 'database.rules.json']) fs.copyFileSync(path.join(root, file), path.join(work, file));
@@ -97,5 +104,9 @@ const server = await createServer({ configFile: path.join(here, 'vite.config.ts'
 await server.listen();
 const bound = server.httpServer.address();
 if (bound.address !== process.env.SANDBOX_HOST) throw new Error(`[LOCAL] 예상과 다른 주소(${bound.address})에 바인딩되어 중단합니다.`);
-if (lan) console.log(`[LOCAL] 준비 완료(${lan.name} 만): http://${lan.address}:${PORTS.app}/explore?sandbox_key=${process.env.SANDBOX_KEY}`);
+if (https) {
+  console.log(`[LOCAL] CA 공개 인증서(휴대폰 설치용): ${await serveCa({ host: lan.address, port: caPort, cidr: lan.cidr, ca: https.ca })}`);
+  console.log(`[LOCAL] 설치 전 대조할 CA SHA-256 지문: ${https.fingerprint}`);
+}
+if (lan) console.log(`[LOCAL] 준비 완료(${lan.name} 만): ${https ? 'https' : 'http'}://${lan.address}:${PORTS.app}/explore?sandbox_key=${process.env.SANDBOX_KEY}`);
 else console.log(`[LOCAL] 준비 완료: http://localhost:${PORTS.app}/explore`);

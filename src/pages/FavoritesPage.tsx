@@ -10197,18 +10197,39 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           width: 32px !important;
           height: 32px !important;
         }
-        .music-note-suno-dock > .explore-suno {
-          --suno-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-          z-index: 350;
+        body:has(> .music-note-suno-dock) {
+          --note-player-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+          --note-player-limit: 276px;
+          --note-player-space: calc(var(--note-player-bottom) + var(--note-player-limit) + 12px);
         }
-        body:has([data-player-bottom-dock]) .music-note-suno-dock > .explore-suno {
-          --suno-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+        body:has(> .music-note-suno-dock button[aria-expanded="false"]) {
+          --note-player-limit: 100px;
+        }
+        body:has([data-player-bottom-dock]):has(> .music-note-suno-dock) {
+          --note-player-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+        }
+        /* Keep the viewport-fixed selection buttons accessible, including split mode. */
+        body:has(> [data-music-note-selection-bar]):has(> .music-note-suno-dock) {
+          --note-player-bottom: calc(148px + env(safe-area-inset-bottom, 0px));
+        }
+        .music-note-suno-dock > .explore-suno {
+          --suno-bottom: var(--note-player-bottom, 8px);
+          max-height: min(var(--note-player-limit, 276px), max(56px, calc(100dvh - var(--suno-bottom) - 168px)));
+        }
+        .music-note-suno-dock[data-detail] > .explore-suno {
+          z-index: 351;
+        }
+        .music-note-suno-space {
+          height: var(--note-player-space, 0px);
+          flex-shrink: 0;
+          pointer-events: none;
         }
       `}</style>
       {!musicNotePreparing && (
       <>
       {playbackValid && notePlayback && createPortal(
-        <div className="music-note-suno-dock">
+        <div className="music-note-suno-dock" data-detail={selectedSong ? 'true' : undefined}
+          onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
           <SunoEmbedPlayer key={JSON.stringify([notePlayback.uid, notePlayback.id, notePlayback.selected])}
             request={notePlayback} close={() => setNotePlayback(null)}
             badge={<FeatureTestBadge featureKey={NOTE_PLAYER_FLAG} access={notePlaybackAccess} registry={NOTE_PLAYER_REGISTRY} />} />
@@ -10989,6 +11010,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           )}
         </div>
       )}
+
+      {playbackValid && <div aria-hidden="true" className="music-note-suno-space" />}
 
       {typeof document !== 'undefined' && createPortal(<AnimatePresence>
         {musicNoteFolderRenameArgs && (
@@ -12899,6 +12922,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   </AnimatePresence>
                 </section>
                 )}
+                {playbackValid && <div aria-hidden="true" className="music-note-suno-space" />}
               </div>
             </motion.div>
           </PopupFrame>

@@ -28,6 +28,9 @@ import {
 } from "./libraryBundleFreshness";
 import { hasMusicNoteStructureRelevantChange, getMusicNoteStructureSignalVersion } from "./musicNoteStructureSync";
 
+// #1603 PR5: Feature Flag 저장·게시(배포 별도 승인, 승인 환경 설정 전에는 전부 거절).
+export { adminSetFeatureFlags } from "./adminFeatureFlags";
+
 admin.initializeApp({
   databaseURL: "https://soridraw-app-866a5-default-rtdb.firebaseio.com",
 });

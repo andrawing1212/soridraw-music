@@ -1,6 +1,6 @@
 // 관리자 앱 설정의 '기능 관리' 구역 (#1603). 탭 2개: 업데이트 관리 / 기능 공개 관리.
 // 이미 받아 둔 수신값 보관소만 구독한다: 서버 호출·Firestore R/W·리스너·폴링 0.
-// 게시는 JSON 미리보기·복사까지이며 저장·Remote Config 게시는 별도 승인 전이라 만들지 않는다.
+// 서버 확인·게시 버튼은 FEATURE_FLAG_PUBLISH_ENABLED(별도 승인) 전까지 비활성이다. 그 전에는 JSON 미리보기·복사만 된다.
 import { useState, useSyncExternalStore } from 'react';
 import { Flag } from 'lucide-react';
 import { FEATURE_DEFINITIONS, type FeatureDefinition } from '../../constants/featureRegistry';
@@ -10,19 +10,34 @@ import {
   type NavigationVisibilitySettings,
 } from '../../constants/navigationVisibility';
 import {
+  buildExplicitOffChanges,
   buildFeatureFlagPublishPreview,
+  buildFeatureFlagPublishRequest,
   buildFeatureFlagRows,
+  buildRestoreChanges,
   FEATURE_DISPLAY,
+  FEATURE_FLAG_PUBLISH_ENABLED,
   FEATURE_STATE_LABELS,
   getFeatureAudience,
   getFeatureName,
+  getPublishBlockNote,
   getUnknownRemoteKeys,
   isUpdateRow,
+  parseFeatureFlagServerState,
   type FeatureDisplayMap,
+  type FeatureFlagChange,
   type FeatureFlagDraft,
+  type FeatureFlagServerState,
   type FeatureMenuModes,
 } from '../../lib/featureFlagAdmin';
-import { getFeatureFlagRemoteParam, readFeatureFlagSnapshot, subscribeFeatureFlags } from '../../services/featureFlagService';
+import { callFeatureFlagFunction } from '../../services/featureFlagPublishClient';
+import {
+  getFeatureFlagEnvironment,
+  getFeatureFlagRemoteParam,
+  ingestFeatureFlagValue,
+  readFeatureFlagSnapshot,
+  subscribeFeatureFlags,
+} from '../../services/featureFlagService';
 import ReleaseTab from './featureFlag/ReleaseTab';
 import { IDLE_CLASS, SELECTED_CLASS, type FeatureAdminView } from './featureFlag/shared';
 import UpdateTab from './featureFlag/UpdateTab';
@@ -39,7 +54,14 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
   navigationSettings?: NavigationVisibilitySettings;
   navigationConfirmed?: boolean;
 }) {
-  const snapshot = useSyncExternalStore(subscribeFeatureFlags, readFeatureFlagSnapshot, readFeatureFlagSnapshot);
+  const received = useSyncExternalStore(subscribeFeatureFlags, readFeatureFlagSnapshot, readFeatureFlagSnapshot);
+  const [server, setServer] = useState<FeatureFlagServerState | null>(null);
+  const [lastPublished, setLastPublished] = useState<readonly FeatureFlagChange[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [serverMessage, setServerMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // 서버 값을 확인한 뒤에는 화면·diff 의 기준이 그 값이다(이 기기의 수신값이 낡았을 수 있다).
+  const snapshot = server?.snapshot ?? received;
+  const environment = getFeatureFlagEnvironment();
   const remoteParam = getFeatureFlagRemoteParam();
   const [tab, setTab] = useState<typeof TABS[number]['id']>('updates');
   const [draft, setDraft] = useState<FeatureFlagDraft>({});
@@ -72,6 +94,70 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
   };
   // 편집값은 게시 전이므로 세지 않는다.
   const pending = rows.filter((row) => isUpdateRow(row) && view.getAudience(row.definition).audience !== 'public').length;
+
+  const readServer = async () => {
+    if (!FEATURE_FLAG_PUBLISH_ENABLED || !environment || busy) return;
+    setBusy(true);
+    setServerMessage(null);
+    try {
+      const next = parseFeatureFlagServerState(await callFeatureFlagFunction({ action: 'read', environment }), environment);
+      if (!next) throw new Error('서버 응답을 확인하지 못했습니다.');
+      // 확인 전에 고른 편집값은 다른 값을 보고 고른 것일 수 있어 버린다.
+      setDraft({});
+      setLastPublished([]);
+      setServer(next);
+      setServerMessage({ ok: true, text: `서버 값 rev ${next.snapshot.rev}을 확인했습니다. 지금 고르고 게시하세요.` });
+    } catch (error) {
+      setServer(null);
+      setServerMessage({ ok: false, text: error instanceof Error ? error.message : '서버 값을 확인하지 못했습니다.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const publish = async (changes: readonly FeatureFlagChange[], label: string) => {
+    if (!FEATURE_FLAG_PUBLISH_ENABLED || !environment || !server || busy || !changes.length) return;
+    // 상위 제한 등으로 거절될 게시는 보내지 않는다. 확인한 서버 값과 되돌리기 기록도 그대로 둔다.
+    const blockNote = getPublishBlockNote(server.snapshot, changes, registry, display);
+    if (blockNote) {
+      setServerMessage({ ok: false, text: blockNote });
+      return;
+    }
+    const summary = changes
+      .map(({ key, from, to }) => `${getFeatureName(key, display)}: ${FEATURE_STATE_LABELS[from]} → ${FEATURE_STATE_LABELS[to]}`)
+      .join('\n');
+    if (!window.confirm(`${environment.toUpperCase()}에 ${label}할까요?\n${summary}`)) return;
+    setBusy(true);
+    setServerMessage(null);
+    try {
+      const result = await callFeatureFlagFunction(buildFeatureFlagPublishRequest(environment, server, changes));
+      const next = parseFeatureFlagServerState(result, environment);
+      if (!next) throw new Error('게시 결과를 확인하지 못했습니다. 서버 값을 다시 확인하세요.');
+      ingestFeatureFlagValue(next.value);
+      setServer(next);
+      setLastPublished(changes);
+      setDraft({});
+      setServerMessage({ ok: true, text: `rev ${next.snapshot.rev}로 게시했습니다.` });
+    } catch (error) {
+      // 적용됐는지 알 수 없을 수 있다. 다시 확인하기 전에는 게시할 수 없다.
+      setServer(null);
+      setLastPublished([]);
+      const reason = error instanceof Error ? error.message : '게시하지 못했습니다.';
+      setServerMessage({
+        ok: false,
+        text: `${reason} 직전 게시 되돌리기 기록은 지워졌습니다. '서버 값 확인' 후 다시 고르거나, 급히 닫으려면 '새 기능 모두 비공개'를 쓰세요.`,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const serverReady = FEATURE_FLAG_PUBLISH_ENABLED && Boolean(server) && !busy;
+  const offChanges = server ? buildExplicitOffChanges(server.snapshot, registry, display) : [];
+  const restoreChanges = buildRestoreChanges(lastPublished);
+  const serverButtonClass = `rounded-2xl bg-white/[0.055] px-5 py-3 text-sm font-black disabled:cursor-not-allowed disabled:opacity-60 ${
+    FEATURE_FLAG_PUBLISH_ENABLED ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
+  }`;
 
   const copy = async () => {
     const { json } = preview;
@@ -143,13 +229,38 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
       ) : null}
 
       <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-        <button type="button" disabled className="cursor-not-allowed rounded-2xl bg-white/[0.055] px-5 py-3 text-sm font-black text-[var(--text-secondary)] opacity-60">
-          서버 저장 · 준비 중(별도 승인)
+        <button type="button" onClick={readServer} disabled={!FEATURE_FLAG_PUBLISH_ENABLED || !environment || busy} className={serverButtonClass}>
+          {FEATURE_FLAG_PUBLISH_ENABLED ? '서버 값 확인' : '서버 저장 · 준비 중(별도 승인)'}
         </button>
-        <button type="button" disabled className="cursor-not-allowed rounded-2xl bg-white/[0.055] px-5 py-3 text-sm font-black text-[var(--text-secondary)] opacity-60">
-          Remote Config 게시 · 준비 중(별도 승인)
+        <button type="button" onClick={() => publish(preview.changes, '게시')} disabled={!serverReady || !preview.json} className={serverButtonClass}>
+          {FEATURE_FLAG_PUBLISH_ENABLED ? 'Remote Config 게시' : 'Remote Config 게시 · 준비 중(별도 승인)'}
         </button>
+        {FEATURE_FLAG_PUBLISH_ENABLED ? (
+          <>
+            <button
+              type="button"
+              onClick={() => publish(restoreChanges, '직전 게시 되돌리기를 게시')}
+              disabled={!serverReady || !restoreChanges.length}
+              className={serverButtonClass}
+            >
+              직전 게시 되돌리기
+            </button>
+            <button
+              type="button"
+              onClick={() => publish(offChanges, '새 기능 모두 비공개를 게시')}
+              disabled={!serverReady || !offChanges.length}
+              className={serverButtonClass}
+            >
+              새 기능 모두 비공개
+            </button>
+          </>
+        ) : null}
       </div>
+      {serverMessage ? (
+        <p role="status" className={`mt-2 text-xs font-bold ${serverMessage.ok ? 'text-[#BBA8CA]' : 'text-[#D8A4A2]'}`}>
+          {serverMessage.text}
+        </p>
+      ) : null}
 
       <details data-testid="flag-diagnostics" className="mt-4 border-t border-white/[0.06] pt-4">
         <summary className="cursor-pointer select-none text-xs font-black text-[var(--text-secondary)]">상세 · 진단</summary>
@@ -158,7 +269,7 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
             {!remoteParam
               ? '이 주소는 환경 판별 대상이 아니어서 수신값이 없습니다.'
               : snapshot
-                ? `수신값(읽기 전용): ${remoteParam} · rev ${snapshot.rev}`
+                ? `${server ? '서버 확인값' : '수신값(읽기 전용)'}: ${remoteParam} · rev ${snapshot.rev}`
                 : `${remoteParam} 값을 받은 적이 없습니다.`}
           </p>
           <p>

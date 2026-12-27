@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, mergeConfig, type Plugin } from 'vite';
 import base from '../../vite.config';
 import { API_KEY, PORTS, PROJECT_ID } from './constants.mjs';
+import { localGate } from './gate.mjs';
 import { mockBackend } from './mockBackend';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -66,29 +67,31 @@ function isolateSource(): Plugin {
   };
 }
 
-const proxyTo = (port: number, ws = false) => ({ target: `http://127.0.0.1:${port}`, changeOrigin: true, ws });
+// Emulator 연결은 Vite proxy 를 쓰지 않고 gate 가 검사해 전달한다. 주소·키는 start.mjs 가 검증해 넘긴다.
+const host = process.env.SANDBOX_HOST || '127.0.0.1';
+const gate = localGate({ root, host, cidr: process.env.SANDBOX_CIDR, key: process.env.SANDBOX_KEY });
 
 const config = mergeConfig(base, {
   root,
   envDir: here, // 저장소의 .env* 를 읽지 않는다.
   cacheDir: path.join(root, 'node_modules/.vite-local-sandbox'),
-  plugins: [isolateSource(), mockBackend()],
+  plugins: [gate, isolateSource(), mockBackend()],
   optimizeDeps: { exclude: SHIMMED.map((name) => `firebase/${name}`), include: SHIMMED.filter((n) => !['remote-config', 'app-check'].includes(n)).map((n) => `@firebase/${n}`) },
   server: {
     port: PORTS.app,
     strictPort: true,
     headers: { 'Content-Security-Policy': CSP },
-    proxy: {
-      '/identitytoolkit.googleapis.com': proxyTo(PORTS.auth),
-      '/securetoken.googleapis.com': proxyTo(PORTS.auth),
-      '/emulator/auth': proxyTo(PORTS.auth),
-      '/google.firestore.v1.Firestore': proxyTo(PORTS.firestore),
-      '/v1/projects': proxyTo(PORTS.firestore),
-      '^/\\.(ws|lp)': proxyTo(PORTS.database, true),
+    cors: false,
+    // 1차 차단은 gate 의 allowlist, 이 설정은 Vite 내부 해석에 대한 2차 차단이다.
+    fs: {
+      strict: true,
+      allow: ['src', 'public', 'node_modules', 'qa/local-admin-sandbox', 'index.html'].map((item) => path.join(root, item)),
+      deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '*service-account*.json', 'firebase-applet-config.json'],
     },
   },
 });
 config.server.hmr = false;
-config.server.host = process.env.SANDBOX_LAN === '1' ? '0.0.0.0' : '127.0.0.1';
+config.server.host = host;
+config.server.proxy = undefined;
 
 export default defineConfig(config);

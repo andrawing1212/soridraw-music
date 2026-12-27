@@ -9,11 +9,24 @@
 
 ```bash
 npm install --no-package-lock
-node qa/local-admin-sandbox/start.mjs                  # PC 전용: http://localhost:5199/explore
-SANDBOX_LAN=1 node qa/local-admin-sandbox/start.mjs    # 같은 Wi-Fi 모바일: 출력되는 http://<PC IP>:5199/explore
+node qa/local-admin-sandbox/start.mjs                              # PC 전용: http://localhost:5199/explore
+SANDBOX_LAN=192.168.0.10 node qa/local-admin-sandbox/start.mjs     # 같은 Wi-Fi 모바일 (IP 는 이 PC 의 사설 주소)
 ```
 
-PowerShell 은 `$env:SANDBOX_LAN='1'; node qa/local-admin-sandbox/start.mjs`. 종료는 Ctrl+C.
+PowerShell 은 `$env:SANDBOX_LAN='192.168.0.10'; node qa/local-admin-sandbox/start.mjs`. 종료는 Ctrl+C.
+PC 전용으로 돌아갈 때는 `Remove-Item Env:SANDBOX_LAN`.
+
+### 같은 Wi-Fi 모바일 시험
+
+1. `ipconfig` 로 휴대폰과 같은 공유기에 연결된 어댑터의 IPv4 를 확인해 `SANDBOX_LAN` 에 넣는다.
+   `SANDBOX_LAN=1` 은 후보가 정확히 하나일 때만 열고, 여럿이면 후보 목록을 출력하고 끝난다.
+2. 콘솔의 `http://<IP>:5199/explore?sandbox_key=<키>` 를 **그대로** 휴대폰 브라우저에서 연다(PC 도 LAN 모드에서는 이 주소를 쓴다).
+   키는 실행마다 새로 만들어지고, 처음 열면 cookie 로 저장된 뒤 주소에서 사라진다. 키를 문서·PR에 남기지 않는다.
+3. 접속이 안 되면: 휴대폰이 게스트 Wi-Fi·LTE 가 아닌지, 공유기의 단말 격리(AP isolation), PC 방화벽을 확인한다.
+   이 스크립트는 방화벽을 바꾸지 않는다. 허용이 필요하면 `node.exe` 의 TCP 5199 인바운드를 "개인" 프로필·로컬 서브넷으로만
+   담당자가 직접 판단해 추가한다(시험 후 삭제).
+
+LAN 구간은 암호화되지 않은 HTTP 다. 신뢰하는 네트워크에서만 쓰고 시험이 끝나면 바로 종료한다.
 
 실제 재생을 들으려면 본인의 공개·링크 공개 곡 주소를 실행할 때만 넘긴다(저장소·PR에 남기지 않는다):
 `SANDBOX_SUNO_URL=https://suno.com/song/<id>` → `합성 곡 1` 에 연결. 없으면 플레이어에 "곡 없음"이 표시된다.
@@ -38,14 +51,30 @@ PowerShell 은 `$env:SANDBOX_LAN='1'; node qa/local-admin-sandbox/start.mjs`. �
 |---|---|
 | Firebase 설정 | `firebase/*` 를 `shims/` 로 바꿔 `demo-soridraw-local` 가상 설정 강제. shim 없는 `firebase/*` import 는 실패 |
 | 운영 식별자 | 제공되는 `src/` 코드에서 project ID·API key·sender/app ID·reCAPTCHA key 치환 |
-| Auth·Firestore·RTDB | Emulator(127.0.0.1) + 같은 origin Vite proxy. 규칙 파일은 저장소의 것 |
+| Auth·Firestore·RTDB | Emulator 는 127.0.0.1 만. 앱 서버의 `gate.mjs` 가 검사해 전달한다. 규칙 파일은 저장소의 것 |
 | Storage | 앱 클라이언트가 import 하지 않음 |
 | Functions·Cloudflare Worker | 실행하지 않음. `mockBackend.ts` 가 합성 응답, 쓰기는 전부 503 |
 | Remote Config·App Check | 비활성 shim. flag 는 조작 막대가 직접 주입 |
 | 그 밖의 외부 요청 | `guard.js` 가 fetch·XHR·WebSocket·beacon 차단/우회, CSP `connect-src 'self'`, 외부 프레임은 `https://suno.com` 만 |
 | 자격증명 | CLI 설정 폴더를 빈 임시 폴더로, `GOOGLE_*`·`FIREBASE_*`·`VITE_*` 제거, `.env*` 미사용 |
+| CLI 외부 요청 | MOTD(임시 설정에 확인 시각을 미리 기록)·업데이트 확인(`NO_UPDATE_NOTIFIER`)·사용 통계 끔. 남는 HTTP(S) 요청은 닫힌 `127.0.0.1:9` proxy 로 보내 실패시킨다 |
 
 사용자가 직접 누르는 링크 이동(원본 열기 등)은 막지 않는다.
+
+외부 연결에 대한 정확한 범위: 위 조치는 CLI 의 알려진 요청을 끄고 proxy 설정을 따르는 요청을 실패시키는 것이지, OS 수준의
+외부 통신 차단이 아니다("서버 프로세스 외부 연결 0"을 보장하지 않는다). Emulator jar 가 없는 PC 의 첫 실행은 jar 내려받기가
+필요해 실패하므로, `firebase setup:emulators:firestore`·`database` 를 따로 실행한다. 휴대폰·PC 브라우저는 Suno 플레이어를 열면 `suno.com` 에 직접 접속한다.
+
+## LAN 접근 제한 (`lanAddress.mjs`, `gate.mjs`)
+
+- 바인딩: 연결된 **물리** 어댑터의 사설 IPv4 하나만(`0.0.0.0` 없음, VPN·Tailscale·가상 어댑터 제외). 선택·바인딩이 어긋나면 종료.
+- 접속: 같은 subnet + 실행별 접속 키 + `Host`/`Origin` 일치. Emulator 포트가 LAN 에서 열려 있으면 종료.
+- 파일: 기본 거부. `src/`·`node_modules/`·`public/`·sandbox 클라이언트 파일만. dotfile·`.env`·`.git`·저장소 루트 파일은 403.
+  `..`·인코딩된 점/구분자·백슬래시가 든 경로는 mock·Emulator 경로를 포함해 모두 403. RTDB 는 앱 namespace 로 고정.
+- 규칙 우회: 관문이 Auth Emulator 로부터 받아 전달한 토큰만 통과(`Bearer owner`·위조 토큰 거부). Auth 는 합성 계정 비밀번호
+  로그인·조회·토큰 갱신만, Emulator 관리 경로와 RTDB long-polling 은 차단.
+- Vite HMR websocket 도 차단하므로 콘솔의 `[vite] failed to connect to websocket` 는 정상이다.
+- 접속 키를 가진 사람은 합성 계정으로 로그인해 합성 데이터를 규칙 범위 안에서 바꿀 수 있다.
 
 ## 검증하지 않는 것
 

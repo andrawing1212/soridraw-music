@@ -29,6 +29,8 @@
 
 이 확인은 로그인·환경·마스터 검사 뒤, Remote Config 호출 직전에 한다. 그 전의 사용자 문서 읽기 1회는 막지 않는다.
 
+**한계**: 확인하는 것은 Cloud Run에 연결된 계정이지, SDK가 실제로 쓰는 자격 증명이 아니다. 배포 환경에 `GOOGLE_APPLICATION_CREDENTIALS`가 있으면 SDK는 그 자격 증명 파일을 먼저 쓰므로, 확인을 통과한 뒤 다른 계정으로 호출할 수 있다. 배포 권한자가 환경 변수와 파일을 함께 넣어야 생기며 요청자가 만들 수는 없다. 현재 Functions 코드에는 이 설정이 없다. 코드로 막지 않으므로 배포할 때마다 이 변수와 키 파일이 없는지 확인한다(4장 2단계).
+
 ## 3. 권한
 
 프로젝트 단위 사용자 지정 역할 1개에 아래 권한만 담아 전용 계정에 부여한다. 역할 ID 후보: `soridrawFlagsRuntime`.
@@ -39,11 +41,13 @@
 | `cloudconfig.configs.update` | 템플릿 게시 | 위와 같음 |
 | `datastore.entities.get` | `users/{uid}` 문서 1개 읽기 | [Firestore IAM](https://docs.cloud.google.com/firestore/native/docs/security/iam) |
 
-### 3개로 부족할 가능성 (배포 전 결정 필요)
+### 승인된 3개로 시작한다
 
-- **`serviceusage.services.use`가 추가로 필요할 가능성이 높다.** 잠금 버전 `firebase-admin` 12.7.0은 Remote Config 요청에 `x-goog-user-project` 헤더를 붙인다(`lib/utils/api-request.js`의 `AuthorizedHttpClient`). [공식 문서](https://docs.cloud.google.com/docs/quotas/set-quota-project)는 이 헤더를 쓰는 주체에게 해당 프로젝트의 이 권한을 요구한다. 같은 프로젝트의 서비스 계정에도 적용되는지는 실제 호출로 확인하지 않았다.
+- **`serviceusage.services.use`: 실제 호출 미확인, 현재 승인 대상 아님.** 운영 검증(4장 3단계) 중 필요하다고 확인되면 그때 별도 승인을 받는다.
+  - 잠금 버전 `firebase-admin` 12.7.0은 앱 옵션에 `projectId`가 있을 때만 `x-goog-user-project` 헤더를 붙인다. 현재 진입점 `functions/src/index.ts`는 `initializeApp`에 `databaseURL`만 넘기며, 인자를 넘기면 SDK가 `FIREBASE_CONFIG`를 읽지 않으므로 **이 헤더가 붙지 않는다.**
+  - 격리 배포 패키지의 진입 파일이 인자 없이 초기화하거나 `projectId`를 넘기면 헤더가 붙을 수 있다. [공식 문서](https://docs.cloud.google.com/docs/quotas/set-quota-project)는 이 헤더를 쓰는 주체에게 이 권한을 요구한다. 격리 패키지도 현재 진입점과 같은 방식으로 초기화한다.
 - [Firebase 권한 문서](https://firebase.google.com/docs/projects/iam/permissions)는 사용자 지정 역할에 `firebase.projects.get`, `resourcemanager.projects.get` 등 공통 권한도 넣으라고 안내한다. 이 함수가 부르는 API에 실제로 필요한지는 미확인이라 미리 넣지 않는다.
-- 사용자 지정 역할에서 각 권한이 지원되는지(`SUPPORTED`)도 미확인이다.
+- 위 3개는 [공식 지원표](https://docs.cloud.google.com/iam/docs/custom-roles-permissions-support)에서 사용자 지정 역할에 `SUPPORTED`다.
 
 ### 쓰지 않는 것
 
@@ -56,10 +60,12 @@
 
 승인 환경 변수가 비어 있으면 함수가 IAM 호출 전에 거절하므로, 권한이 충분한지는 3단계부터만 알 수 있다.
 
-1. **생성 전(읽기 전용)**: 계정·역할 이름 중복 확인, `gcloud iam list-testable-permissions`로 각 권한의 사용자 지정 역할 지원 여부 확인.
+1. **생성 전(읽기 전용)**: 계정·역할 이름 중복 확인.
 2. **생성·첫 배포**: 역할과 계정 생성 → 배포 계정에 이 계정에 한한 `iam.serviceAccounts.actAs` 부여 → 승인 환경을 비운 채 함수 1개 배포. 확인할 것:
    - 역할의 권한이 승인된 목록과 정확히 같고, 계정에 다른 역할과 키가 없다.
    - 배포된 함수의 `serviceConfig.serviceAccountEmail`이 전용 계정이다. 다르면 중단하고 함수를 제거한다.
+   - 배포 패키지에 키 파일이 없고, 함수 환경 변수에 `GOOGLE_APPLICATION_CREDENTIALS`가 없다. 있으면 중단한다. 승인 환경을 넣어 재배포할 때도 다시 확인한다.
+   - 배포 패키지의 `initializeApp`이 `projectId` 없이 초기화한다(3장).
    - 마스터 요청도 거절된다.
 3. **조회 확인**: 승인 환경에 `production`을 넣어 재배포하고, 마스터가 게시 없이 '서버 값 확인'만 한다.
    - 성공하면 `cloudconfig.configs.get`과 `datastore.entities.get`이 충분하다.

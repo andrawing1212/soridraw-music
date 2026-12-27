@@ -84,3 +84,14 @@ test('worker: code boundaries and the upstream timeout', async t => {
   t.mock.timers.tick(5000);
   assert.equal((await pending).status, 503);
 });
+
+test('worker: Location resolves against the request URL and path literals are lowercase', async () => {
+  for (const location of [`song/${id}`, `embed/${id}`, `https://suno.com/SONG/${id}`]) {
+    const result = await upstream(() => redirect(location)).lookup(code, 'ip');
+    assert.equal(result.status, 404, location);
+    assert.equal(result.body.songId, undefined, location);
+  }
+  for (const location of [`https://suno.com/song/${id}`, `https://suno.com/embed/${id}`]) {
+    assert.deepEqual(await upstream(() => redirect(location)).lookup(code, 'ip'), { status: 200, body: { ok: true, songId: id } }, location);
+  }
+});

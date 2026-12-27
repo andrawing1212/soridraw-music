@@ -10062,6 +10062,9 @@ const toggleCycleVariantSelection = (
     screen: getScreenPageIds(location.pathname, studioWorkspaceView),
   });
   const listedMenuVisibility = useMemo(() => narrowMenuVisibility(menuVisibility, pageGates), [menuVisibility, pageGates]);
+  // 음원 생성·크레딧·API 설정 표시: 라이브러리(결과 화면)가 실제로 열린 때만. 로그인 전·권한 확인 중에는 닫는다.
+  // 화면 제어일 뿐 서버 보안이 아니다. 관리자 전용 메뉴(menuAdminOnly)는 기존처럼 여기서 보지 않는다.
+  const canShowMusicApi = listedMenuVisibility.library && pageGates.library === 'open';
   useEffect(() => {
     if (!user) {
       setEmailVerificationGate('idle');
@@ -20982,7 +20985,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 selectedIndex={historyIndex}
                 remainingCredits={sunoRemainingCredits}
                 creditsUpdatedAt={sunoRemainingCreditsUpdatedAt}
-                showMusicApiCredits={menuVisibility.library}
+                showMusicApiCredits={canShowMusicApi}
                 selectedKeywords={liveSelectedKeywordItems}
                 onRemoveSelectedKeyword={removeLiveSelectedKeyword}
                 formatTime={formatStudioDashboardTime}
@@ -22157,7 +22160,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                               user={user || auth.currentUser}
                               handleLogin={handleLogin}
 
-                              showMusicApiGeneration={menuVisibility.library}
+                              showMusicApiGeneration={canShowMusicApi}
                             />
                             <PageFade view="music-note" />
                           </Suspense>
@@ -23598,7 +23601,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                     })()}
                   </div>
                 )}
-                  {menuVisibility.library && (
+                  {canShowMusicApi && (
                   <div className="soridraw-result-music-api-card mt-2 overflow-hidden rounded-2xl border border-[#e3a13a]/[0.16] bg-[#e3a13a]/[0.035]">
                     <button
                       type="button"
@@ -23732,7 +23735,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       selectedIndex={historyIndex}
                       remainingCredits={sunoRemainingCredits}
                       creditsUpdatedAt={sunoRemainingCreditsUpdatedAt}
-                      showMusicApiCredits={menuVisibility.library}
+                      showMusicApiCredits={canShowMusicApi}
                       selectedKeywords={liveSelectedKeywordItems}
                       onRemoveSelectedKeyword={removeLiveSelectedKeyword}
                       formatTime={formatStudioDashboardTime}
@@ -23773,7 +23776,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       user={user || auth.currentUser}
                       handleLogin={handleLogin}
 
-                      showMusicApiGeneration={menuVisibility.library}
+                      showMusicApiGeneration={canShowMusicApi}
                     />
                     <PageFade />
                   </Suspense>
@@ -23795,7 +23798,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                     user={null}
                     handleLogin={handleLogin}
 
-                    showMusicApiGeneration={menuVisibility.library}
+                    showMusicApiGeneration={canShowMusicApi}
                   />
                   <PageFade />
                 </Suspense>
@@ -23837,7 +23840,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
               </>
             ) : (
               <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white"><Loader2 className="w-8 h-8 text-brand-orange animate-spin" /></div>}>
-                <SunoApiSettingsPageLazy showMusicApi={menuVisibility.library} />
+                <SunoApiSettingsPageLazy showMusicApi={canShowMusicApi} />
                 <PageFade />
               </Suspense>
             )
@@ -23864,7 +23867,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 onOpenRecentSong={canOpenPage('studio') ? openNotificationRecentSong : undefined}
                 onSearch={openGlobalSearchModal}
                 showExplore={menuVisibilityForCurrentUser.explore}
-                showMusicApi={menuVisibility.library}
+                showMusicApi={canShowMusicApi}
               />
               <PageFade />
             </Suspense>
@@ -24191,7 +24194,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         )}
       </AnimatePresence>
       <PopupPresence>
-        {showMusicApiModal && (
+        {showMusicApiModal && pageGates.library === 'open' && (
           <div style={{ display: showPreviewPopup ? 'none' : 'block' }}>
             <MusicApiGenerateModal
               variant="musicApi"

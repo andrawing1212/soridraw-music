@@ -8,14 +8,20 @@ const cacheDiagnostics = readFileSync('src/lib/cacheDiagnostics.ts', 'utf8');
 const adminSettings = readFileSync('src/pages/AdminAppSettingsPage.tsx', 'utf8');
 const updateNotice = readFileSync('src/services/appUpdateNotice.ts', 'utf8');
 
-// Library "hidden" is the only gate. Admin-only still has menuVisibility.library === true.
+// Library "hidden" and the page.library flag (#1603) are the only gates.
+// Admin-only still has menuVisibility.library === true.
 assert.match(
   app,
-  /\{menuVisibility\.library && \(\s*<div className="soridraw-result-music-api-card/,
-  'Recent/Result Music API card must be gated by raw Library visibility',
+  /const canShowMusicApi = listedMenuVisibility\.library && pageGates\.library === 'open';/,
+  'Music API visibility must follow Library visibility and the page.library gate',
 );
-const historyPropMatches = app.match(/showMusicApiGeneration=\{menuVisibility\.library\}/g) || [];
-assert.equal(historyPropMatches.length, 3, 'all Music Note mounts must receive raw Library visibility');
+assert.match(
+  app,
+  /\{canShowMusicApi && \(\s*<div className="soridraw-result-music-api-card/,
+  'Recent/Result Music API card must be gated by effective Library visibility',
+);
+const historyPropMatches = app.match(/showMusicApiGeneration=\{canShowMusicApi\}/g) || [];
+assert.equal(historyPropMatches.length, 3, 'all Music Note mounts must receive effective Library visibility');
 
 assert.match(
   favorites,

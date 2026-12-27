@@ -81,20 +81,32 @@ export function isLiveRemoteConfigRuntime(env: Readonly<Record<string, string | 
     ));
 }
 
-/** 허용되지 않은 실행 환경에서는 클라이언트를 만들지도 않는다(조회·게시 모두 호출 0). */
+/** adminSetFeatureFlags 만 쓰는 실행 서비스 계정 ID. 계정 생성·권한 부여는 별도 승인. */
+export const FEATURE_FLAG_SERVICE_ACCOUNT_ID = "soridraw-flags-runtime";
+
+/**
+ * 허용되지 않은 실행 환경이거나 실제 실행 계정이 전용 계정이 아니면 클라이언트를 만들지도 않는다(조회·게시 모두 호출 0).
+ * 배포 설정에서 계정 지정이 빠지면 플랫폼이 기본 계정으로 실행하므로, 선언만 믿지 않고 실행 중인 계정을 확인한다.
+ */
 export function guardRemoteConfig(
   env: Readonly<Record<string, string | undefined>>,
+  getServiceAccountEmail: () => Promise<string>,
   getClient: () => Pick<FeatureFlagDeps, "getTemplate" | "publishTemplate">,
 ): Pick<FeatureFlagDeps, "getTemplate" | "publishTemplate"> {
-  const client = () => {
+  const client = async () => {
     if (!isLiveRemoteConfigRuntime(env)) {
       throw new FeatureFlagError("failed-precondition", "에뮬레이터·로컬 실행에서는 실제 원격 설정을 사용할 수 없습니다.");
+    }
+    const project = env.GCLOUD_PROJECT || env.GOOGLE_CLOUD_PROJECT || "";
+    const email = await getServiceAccountEmail().catch(() => "");
+    if (!project || email.trim() !== `${FEATURE_FLAG_SERVICE_ACCOUNT_ID}@${project}.iam.gserviceaccount.com`) {
+      throw new FeatureFlagError("failed-precondition", "기능 공개 전용 실행 계정이 아니어서 요청을 거절했습니다.");
     }
     return getClient();
   };
   return {
-    getTemplate: async () => client().getTemplate(),
-    publishTemplate: async (template) => client().publishTemplate(template),
+    getTemplate: async () => (await client()).getTemplate(),
+    publishTemplate: async (template) => (await client()).publishTemplate(template),
   };
 }
 

@@ -18,10 +18,11 @@ import {
 import core from '../src/adminFeatureFlagsCore.ts';
 
 const {
-  guardRemoteConfig, handleFeatureFlagRequest, isLiveRemoteConfigRuntime, isStateAllowed, MAX_FLAG_REVISION, SERVER_FEATURE_DEFINITIONS,
+  FEATURE_FLAG_SERVICE_ACCOUNT_ID, guardRemoteConfig, handleFeatureFlagRequest, isLiveRemoteConfigRuntime, isStateAllowed, MAX_FLAG_REVISION, SERVER_FEATURE_DEFINITIONS,
 } = core;
 
 const PARAM = 'soridraw_feature_flags_preview_v1';
+const RUNTIME_EMAIL = `${FEATURE_FLAG_SERVICE_ACCOUNT_ID}@sample.iam.gserviceaccount.com`;
 const KEY = 'explore.sunoEmbedPlayback';
 const ORIGIN = 'https://preview.soridraw.com';
 const OTHER = { defaultValue: { value: 'keep-me' }, conditionalValues: { ios: { value: 'x' } } };
@@ -282,15 +283,35 @@ test('실행 환경: 에뮬레이터·demo·로컬에서는 Remote Config 클라
   ];
   for (const env of blocked) {
     let clients = 0;
+    let lookups = 0;
     const target = fake();
     const real = { getTemplate: target.deps.getTemplate, publishTemplate: target.deps.publishTemplate };
-    const guarded = guardRemoteConfig(env, () => { clients += 1; return real; });
+    const guarded = guardRemoteConfig(env, async () => { lookups += 1; return RUNTIME_EMAIL; }, () => { clients += 1; return real; });
     await rejects(guarded.publishTemplate({ etag: 'etag-1', parameters: {} }), 'failed-precondition');
     Object.assign(target.deps, guarded);
     await rejects(target.read(), 'failed-precondition');
-    assert.equal(clients + target.store.templateReads + target.store.published, 0);
+    assert.equal(lookups + clients + target.store.templateReads + target.store.published, 0);
   }
   const target = fake();
-  Object.assign(target.deps, guardRemoteConfig(live, () => ({ ...fake().deps })));
+  Object.assign(target.deps, guardRemoteConfig(live, async () => RUNTIME_EMAIL, () => ({ ...fake().deps })));
   assert.equal((await target.read()).rev, 3);
+});
+
+test('실행 계정: 기본 계정·다른 프로젝트·확인 실패면 조회·게시 모두 거절(호출 0)', async () => {
+  const env = { K_SERVICE: 'adminsetfeatureflags', GCLOUD_PROJECT: 'sample' };
+  const lookups = [
+    async () => '', async () => 'default', async () => '123-compute@developer.gserviceaccount.com',
+    async () => 'sample@appspot.gserviceaccount.com', async () => RUNTIME_EMAIL.replace('@sample.', '@other.'),
+    async () => { throw new Error('metadata down'); },
+  ];
+  const cases = [...lookups.map((lookup) => [env, lookup]), [{ K_SERVICE: 'x' }, async () => RUNTIME_EMAIL]];
+  for (const [runtime, lookup] of cases) {
+    let clients = 0;
+    const target = fake();
+    const guarded = guardRemoteConfig(runtime, lookup, () => { clients += 1; return fake().deps; });
+    await rejects(guarded.publishTemplate({ etag: 'etag-1', parameters: {} }), 'failed-precondition');
+    Object.assign(target.deps, guarded);
+    await rejects(target.read(), 'failed-precondition');
+    assert.equal(clients, 0);
+  }
 });

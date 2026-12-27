@@ -115,7 +115,7 @@ async function openPanel(remote, { enabled = true } = {}) {
         b.onLoad({ filter: /featureFlagAdmin\.ts$/ }, (a) => ({
           loader: 'ts',
           contents: readFileSync(a.path, 'utf8')
-            .replace('FEATURE_FLAG_PUBLISH_ENABLED: boolean = false', `FEATURE_FLAG_PUBLISH_ENABLED: boolean = ${enabled}`),
+            .replace(/FEATURE_FLAG_PUBLISH_ENABLED: boolean = (?:true|false)/, `FEATURE_FLAG_PUBLISH_ENABLED: boolean = ${enabled}`),
         }));
       },
     }],
@@ -182,8 +182,8 @@ test('패널: 콘솔 복구가 필요하면 게시 버튼이 열리지 않는다
   assert.equal(panel.button('Remote Config 게시').props.disabled, true);
 });
 
-test('게시 상수는 false: 버튼 비활성, 눌러도 호출 0, 새 안내 없음', async () => {
-  assert.equal(FEATURE_FLAG_PUBLISH_ENABLED, false);
+test('게시 상수를 false 로 되돌리면: 버튼 비활성, 눌러도 호출 0, 새 안내 없음', async () => {
+  assert.equal(FEATURE_FLAG_PUBLISH_ENABLED, true);
   const panel = await openPanel(remoteOf(param(good)), { enabled: false });
   for (const label of ['서버 저장', 'Remote Config 게시']) {
     assert.equal(panel.button(label).props.disabled, true);

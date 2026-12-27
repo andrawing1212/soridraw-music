@@ -25,7 +25,10 @@
 4. 순서: `dry-run` 실행 → 결과 확인 → `apply` 실행. 각각 확인 문구와 승인 줄이 따로 필요합니다.
 
 ## 절차
-1. **preflight (읽기 전용)**: 활성 배포 단일 `OLD` 100% · 모듈 목록 `index.js` 1개 · 모듈 SHA `8f1032cb…` · settings 와 버전의 binding 전체(이름·타입·R2 대상·평문값, secret 은 이름·타입만) · compatibility date/flags(flags 누락·null·타입 오류는 미확인으로 중단) — `scripts/media-worker-suno-share.expected.json` 과 대조. 추가·누락·불일치·값 없음(미확인)은 즉시 중단.
+1. **preflight (읽기 전용)**: 활성 배포 단일 `OLD` 100% · 모듈 목록 `index.js` 1개 · 모듈 SHA `8f1032cb…` · settings 와 버전의 binding 전체(이름·타입·R2 대상·평문값, secret 은 이름·타입만) · compatibility date/flags(아래 'flags 판정') — `scripts/media-worker-suno-share.expected.json` 과 대조. 추가·누락·불일치·값 없음(미확인)은 즉시 중단.
+   - **같은 버전 확인**(flags 유무와 무관): `GET …/workers/scripts/soridraw-media/versions/{id}` 응답의 `id` 가 요청한 버전 ID 와 같아야 하며(누락·불일치 중단), 모듈 메타에 `compatibility_date` 가 있으면 문자열이고 버전·매니페스트 date 와 같아야 합니다. 이미 받는 응답 필드만 쓰며 추가 호출은 없습니다.
+   - **flags 판정**: 버전 응답에 `compatibility_flags` 가 있으면 문자열 배열이며 매니페스트와 같아야 합니다(null·타입 오류·불일치는 중단). 키 자체가 없을 때만, 매니페스트가 `[]` 이고 같은 실행의 `GET …/workers/scripts/soridraw-media/settings` 가 `[]` 를 명시하며 date 가 버전과 같고, 같은 버전 ID 의 모듈 메타(`…/workers/workers/soridraw-media/versions/{id}`)와 모순이 없으면 0개로 인정합니다(`COMPAT_FLAGS_EVIDENCE` 로그). 누락을 그냥 `[]` 로 바꾸지 않습니다.
+   - 근거: Cloudflare 공식 API 문서 [Get Version](https://developers.cloudflare.com/api/workers/legacy/scripts/versions/methods/get/) · [Versions get](https://developers.cloudflare.com/api/workers/versions/methods/get/) — "Responses omit the field when the list is empty, so a missing field means the version sets zero flags." (2026-12-28 확인). [settings 조회](https://developers.cloudflare.com/api/workers/legacy/scripts/script-and-version-settings/methods/get/) 문서에는 생략 규칙도, 어느 버전 기준인지도 없어 보조 근거로만 씁니다.
 2. **patch**: 읽어 온 활성 모듈에만 삽입, 결과 SHA `775f90be…` 일치 필수. `main` 소스 재번들 없음. 패치 전후 모듈의 동작 비교를 네트워크 없이 한 번 더 실행.
 3. **upload**: `wrangler@4.147.0 versions upload --no-bundle`(`keep_vars`, 트래픽 0%). 업로드 버전의 모듈 SHA·binding·compatibility(date/flags 는 기존 활성 버전과 정확히 일치), settings 전체 보존, `OLD` 100% 유지를 확인한 뒤에만 다음 단계.
 4. **activate**: `versions deploy <NEW>@100%`.
@@ -45,5 +48,8 @@
 ## 미검증
 - 실제 운영의 `MEDIA` 대상·평문값·secret 이름·compatibility·모듈 이름이 매니페스트와 같은지(다르면 preflight 중단). 매니페스트 근거는 배포에 쓴 `wrangler.jsonc`(blob `909ea53b…`)입니다.
 - 실제 Cloudflare API 응답 형식, `versions upload/deploy` 의 실동작, 토큰 권한 범위, `GITHUB_TOKEN`(`actions: read`)의 environment 조회 — 모두 실패 시 중단 쪽으로 동작합니다.
-- 실제 버전 조회 응답이 빈 `compatibility_flags` 를 `[]` 로 돌려주는지. 생략한다면 preflight 가 쓰기 전에 중단하며, 그때는 별도 검토가 필요합니다.
+- Run 52175525382 의 로그에는 응답 원문이 없어, 당시 버전 응답이 필드를 생략한 것인지 `null`·타입 오류였는지 확정할 수 없습니다(이제 오류 문구로 구분).
+- 실제 settings 응답이 `compatibility_flags: []` 를 명시하는지. 생략하면 preflight 가 쓰기 전에 중단합니다.
+- settings 응답에는 버전 ID 가 없어 활성 버전 전용 값이라는 보장은 없습니다. 버전별 근거는 위 문서 계약입니다.
+- 실제 버전 조회 응답이 `id` 를 돌려주는지. 없으면 preflight 가 쓰기 전에 중단합니다.
 - Cloudflare 출발 `suno.com` 307, 실제 App Check 토큰, 실기기.

@@ -140,7 +140,12 @@ function cloudflare(ctx) {
       must(typeof v.main_module === 'string' && Array.isArray(v.modules), '미확인: 모듈 목록 없음');
       return v;
     },
-    version: async (id) => (await get(`/workers/scripts/${WORKER}/versions/${id}`)).resources || {},
+    version: async (id) => {
+      const v = await get(`/workers/scripts/${WORKER}/versions/${id}`);
+      // 요청한 버전의 근거인지 확인한다. ID 누락도 불일치로 중단한다.
+      must(v.id === id, '버전 응답 ID 불일치');
+      return v.resources || {};
+    },
     settings: () => get(`/workers/scripts/${WORKER}/settings`),
   };
 }
@@ -149,6 +154,33 @@ export async function assertSoleActive(cf, id) {
   const list = await cf.active();
   must(list.length === 1 && list[0].version_id === id && list[0].percentage === 100,
     `활성 배포가 ${id} 단일 100% 가 아님: ${list.map((v) => `${v.version_id}@${v.percentage}`).join(',')}`);
+}
+
+/** 있는 flags 값은 문자열 배열이고 매니페스트와 같아야 한다. null·타입 오류·불일치는 중단. */
+function sortedFlags(value, manifest, where) {
+  const kind = value === null ? 'null' : Array.isArray(value) ? '문자열 아닌 항목' : typeof value;
+  must(Array.isArray(value) && value.every((f) => typeof f === 'string'), `미확인: ${where} compatibility_flags 타입 오류(${kind})`);
+  const flags = [...value].sort();
+  must(isDeepStrictEqual(flags, manifest.compatibility_flags), `${where} compatibility_flags 불일치`);
+  return flags;
+}
+
+/**
+ * 버전의 compatibility_flags 확정.
+ * Cloudflare 버전 조회는 목록이 비면 필드를 생략한다(공식 문서, DOCS/SUNO_SHARE_PATCH_DEPLOY.md).
+ * 생략만으로 [] 로 보지 않는다: 매니페스트가 [] 이고 settings 응답이 [] 를 명시할 때만 인정한다.
+ */
+async function resolveFlags(ctx, cf, versionMeta, runtime) {
+  const { manifest } = ctx;
+  if (Object.hasOwn(versionMeta, 'compatibility_flags')) sortedFlags(versionMeta.compatibility_flags, manifest, 'version 모듈 메타');
+  if (Object.hasOwn(runtime, 'compatibility_flags')) return sortedFlags(runtime.compatibility_flags, manifest, 'version');
+  must(manifest.compatibility_flags.length === 0, 'version compatibility_flags 불일치: 생략(0개)인데 매니페스트는 비어 있지 않음');
+  const settings = await cf.settings();
+  must(Object.hasOwn(settings, 'compatibility_flags'), '미확인: version compatibility_flags 생략 + settings 근거 없음');
+  const flags = sortedFlags(settings.compatibility_flags, manifest, 'settings');
+  must(settings.compatibility_date === runtime.compatibility_date, '미확인: settings 와 version 의 compatibility_date 불일치');
+  ctx.log('COMPAT_FLAGS_EVIDENCE version=생략 settings=[] manifest=[]');
+  return flags;
 }
 
 /** 버전의 모듈 목록·SHA·binding·runtime 을 대조하고 모듈 바이트와 runtime 호환성 값을 돌려준다. */
@@ -166,11 +198,12 @@ async function inspectVersion(ctx, cf, id, expectedSha) {
   const runtime = resources.script_runtime;
   must(typeof runtime?.compatibility_date === 'string', '미확인: version compatibility_date 없음');
   must(runtime.compatibility_date === manifest.compatibility_date, 'version compatibility_date 불일치');
-  // 누락·null·타입 오류는 빈 배열로 대체하지 않고 '미확인'으로 중단한다.
-  const flags = runtime.compatibility_flags;
-  must(Array.isArray(flags) && flags.every((f) => typeof f === 'string'), '미확인: version compatibility_flags 없음');
-  const compatibility = { compatibility_date: runtime.compatibility_date, compatibility_flags: [...flags].sort() };
-  must(isDeepStrictEqual(compatibility.compatibility_flags, manifest.compatibility_flags), 'version compatibility_flags 불일치');
+  // 모듈 메타에 date 가 명시되면 같은 값이어야 한다(runtime 은 위에서 매니페스트와 대조).
+  if (Object.hasOwn(v, 'compatibility_date')) {
+    must(typeof v.compatibility_date === 'string', '미확인: version 모듈 메타 compatibility_date 타입 오류');
+    must(v.compatibility_date === runtime.compatibility_date, 'version 모듈 메타 compatibility_date 불일치');
+  }
+  const compatibility = { compatibility_date: runtime.compatibility_date, compatibility_flags: await resolveFlags(ctx, cf, v, runtime) };
   return { bytes, compatibility };
 }
 

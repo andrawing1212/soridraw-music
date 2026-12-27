@@ -1,6 +1,6 @@
 // 페이지 flag 판정 구독 (#1603 PR3). Remote Config 수신값 보관소와 관리자 일회성 확인 보관소만 구독한다
 // (상시 리스너·폴링 추가 0). 문자열 스냅샷이라 재생·곡 전환과 무관하게, 페이지 판정이 실제로 바뀔 때만
-// 호출부가 다시 그려진다. 서버 읽기는 on-demand 모드의 관리자 확인 1회뿐이다(기본 passive 는 0).
+// 호출부가 다시 그려진다. 서버 읽기는 on-demand(현재 기본) 관리자 확인의 세션·uid 당 1회뿐이다(대상 화면의 캐시 관리자만).
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { normalizeStaffRole } from '../constants/adminPermissions';
 import { db } from '../firebase';

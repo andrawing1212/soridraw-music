@@ -1,9 +1,9 @@
 // 관리자 서버 확인 방식 (#1603 PR3). 확인 방식은 이 파일 한 곳에서만 정한다. React·Firebase 의존 없음.
 //
-// passive (A, 현재) 추가 읽기 0. 기존 루트 리스너(users/{uid})가 원래 조건으로 붙을 때만 확인된다
+// passive (A)       추가 읽기 0. 기존 루트 리스너(users/{uid})가 원래 조건으로 붙을 때만 확인된다
 //                   (로그인 직후 캐시 없음·권한 revision 변경·24시간 재확인 등). 새로고침한 관리자는
 //                   그 전까지 flag 가 admin 인 화면이 잠긴다.
-// on-demand (B)     캐시상 관리자가 flag 가 admin 인 화면에 있을 때만 users/{uid} 를 서버에서 1회 읽는다.
+// on-demand (B, 현재) 캐시상 관리자가 flag 가 admin 인 화면에 있을 때만 users/{uid} 를 서버에서 1회 읽는다.
 //                   리스너를 붙이지 않는다. 디렉터 승인 범위(#1603): 추가 읽기 1회, 쓰기 0.
 //
 // B 의 결과 수명 (메모리에만 둔다)
@@ -20,7 +20,7 @@ import type { FeatureFlagSnapshot, FeatureUserContext } from './featureAccess';
 import type { PageFeatureId } from './pageFeatureAccess';
 
 export type AdminVerificationMode = 'passive' | 'on-demand';
-export const ADMIN_VERIFICATION_MODE: AdminVerificationMode = 'passive';
+export const ADMIN_VERIFICATION_MODE: AdminVerificationMode = 'on-demand';
 
 /** 권한 철회 신호를 놓쳐도 일회성 관리자 판정이 이 시간을 넘겨 남지 않는다. */
 export const ADMIN_ROLE_CHECK_TTL_MS = 60 * 60 * 1000;

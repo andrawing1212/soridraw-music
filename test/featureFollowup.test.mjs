@@ -52,7 +52,10 @@ const bundle = async (mode) => {
         b.onResolve({ filter: /^react-real$/ }, () => ({ path: 'react', external: true }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js' }));
         b.onLoad({ filter: /adminRoleVerification\.ts$/ }, (a) => ({
-          contents: readFileSync(a.path, 'utf8').replace("ADMIN_VERIFICATION_MODE: AdminVerificationMode = 'passive'", `ADMIN_VERIFICATION_MODE: AdminVerificationMode = '${mode}'`),
+          // mode 가 null 이면 앱 기본값을 그대로 검사한다.
+          contents: mode
+            ? readFileSync(a.path, 'utf8').replace(/(ADMIN_VERIFICATION_MODE: AdminVerificationMode = )'[a-z-]+'/, `$1'${mode}'`)
+            : readFileSync(a.path, 'utf8'),
           loader: 'ts',
         }));
       },

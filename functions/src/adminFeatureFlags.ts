@@ -4,7 +4,8 @@
 //
 // [서비스 계정 요구사항] 배포 전 별도 승인. 이 코드는 IAM 을 바꾸지 않는다.
 // - 이 함수만 쓰는 전용 서비스 계정을 onCall 옵션 serviceAccount 로 지정한다. 기본 실행 계정에 게시 권한을
-//   주면 같은 계정을 쓰는 다른 함수도 그 권한을 얻는다. 지정 전에는 승인 환경을 켜지 않는다.
+//   주면 같은 계정을 쓰는 다른 함수도 그 권한을 얻는다. 기본 계정 fallback 은 없다: 실제 실행 계정이 다르면
+//   Remote Config 를 호출하지 않는다. 계정 이름·권한 검증 계획: DOCS/FEATURE_FLAG_SERVICE_ACCOUNT.md
 // - 필요 권한: cloudconfig.configs.get, cloudconfig.configs.update, users 문서 조회용 datastore.entities.get.
 //   Owner·Editor·Firebase Admin 같은 넓은 역할과 서비스 계정 키 파일은 쓰지 않는다.
 // - Remote Config 권한은 프로젝트 단위라 환경별 파라미터로 나뉘지 않는다. 환경 구분은 이 코드의 검사가 맡는다.
@@ -22,9 +23,32 @@
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import * as admin from "firebase-admin";
-import { FeatureFlagError, guardRemoteConfig, handleFeatureFlagRequest, type TemplateLike } from "./adminFeatureFlagsCore";
+import {
+  FEATURE_FLAG_SERVICE_ACCOUNT_ID, FeatureFlagError, guardRemoteConfig, handleFeatureFlagRequest, type TemplateLike,
+} from "./adminFeatureFlagsCore";
 
-export const adminSetFeatureFlags = onCall({ region: "us-central1", maxInstances: 1 }, async (request) => {
+/** 이 인스턴스가 실제로 쓰는 서비스 계정(Cloud Run 메타데이터 서버 조회). */
+async function readRuntimeServiceAccountEmail(): Promise<string> {
+  const response = await fetch(
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email",
+    { headers: { "Metadata-Flavor": "Google" }, signal: AbortSignal.timeout(3000) },
+  );
+  return response.ok ? response.text() : "";
+}
+
+/** 응답에는 원문 오류를 담지 않으므로, 거절된 IAM 권한을 찾을 수 있게 서버 로그에만 남긴다. */
+function logRemoteConfigError(error: unknown): never {
+  const { code, message } = error as { code?: string; message?: string };
+  logger.error("remote config request failed", { code, reason: message });
+  throw error;
+}
+
+export const adminSetFeatureFlags = onCall({
+  region: "us-central1",
+  maxInstances: 1,
+  // "이름@" 은 배포 대상 프로젝트의 계정으로 풀린다.
+  serviceAccount: `${FEATURE_FLAG_SERVICE_ACCOUNT_ID}@`,
+}, async (request) => {
   try {
     const result = await handleFeatureFlagRequest(
       { uid: request.auth?.uid, origin: request.rawRequest.headers.origin, data: request.data },
@@ -32,11 +56,11 @@ export const adminSetFeatureFlags = onCall({ region: "us-central1", maxInstances
         enabledEnvironments: String(process.env.SORIDRAW_FEATURE_FLAG_ENABLED_ENVIRONMENTS || "")
           .split(",").map((item) => item.trim()).filter(Boolean),
         getUserData: async (uid) => (await admin.firestore().collection("users").doc(uid).get()).data(),
-        ...guardRemoteConfig(process.env, () => ({
-          getTemplate: async () => await admin.remoteConfig().getTemplate() as unknown as TemplateLike,
+        ...guardRemoteConfig(process.env, readRuntimeServiceAccountEmail, () => ({
+          getTemplate: async () => await admin.remoteConfig().getTemplate().catch(logRemoteConfigError) as unknown as TemplateLike,
           publishTemplate: (template) => admin.remoteConfig().publishTemplate(
             template as unknown as admin.remoteConfig.RemoteConfigTemplate,
-          ),
+          ).catch(logRemoteConfigError),
         })),
       },
     );

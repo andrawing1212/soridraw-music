@@ -1,3 +1,8 @@
+import { SunoEmbedPlayer } from '../components/explore/ExploreSunoPlayer';
+import FeatureTestBadge from '../components/common/FeatureTestBadge';
+import { FEATURE_DEFINITIONS } from '../constants/featureRegistry';
+import { useFeatureAccess, useFeatureVersionChoice } from '../hooks/useFeatureAccess';
+import { sunoTarget } from '../lib/exploreSunoPlayback';
 import { holdMusicNoteTitleDraft, isMusicNoteTitleDraftHeld, releaseMusicNoteTitleDraftHold } from '../lib/musicNoteHeldTitle';
 import { createMusicNoteFenceApplicationTransport, readPrivateMusicNoteFenceEpoch, MUSIC_NOTE_FENCE_ENABLED, splitMusicNoteFencePatch } from '../services/musicNoteFenceCandidate';
 import type { MusicNoteFenceAttempt } from '../lib/musicNoteGuardedDraft';
@@ -1206,6 +1211,12 @@ const isFavoriteSoftRemoved = (song: any): boolean => Boolean(
 const isFavoriteInTrash = (song: any): boolean => Boolean(song?.hidden === true || song?.favoriteHidden === true || song?.deletedAt || song?.trashedAt);
 
 const MUSIC_NOTE_TITLE_PATCH_KEYS = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'];
+// Reuse the default-off playback flag with the current page's parent check.
+const NOTE_PLAYER_FLAG = 'explore.sunoEmbedPlayback';
+const NOTE_PLAYER_REGISTRY = FEATURE_DEFINITIONS.map(entry =>
+  entry.key === NOTE_PLAYER_FLAG ? { ...entry, parent: 'page.musicNote' } : entry
+);
+
 const getFavoriteDocumentId = (song: any): string => String(song?.firestoreId || song?.id || '').trim();
 
 
@@ -4470,13 +4481,40 @@ export default function FavoritesPage({
     };
   };
 
+  const notePlaybackAccess = useFeatureAccess(NOTE_PLAYER_FLAG, {
+    parentAllowed: Boolean(user?.uid && !isMusicNoteSharedView && musicNoteViewMode !== 'sharedNote'),
+    registry: NOTE_PLAYER_REGISTRY,
+  });
+  const { canChoose: verifiedNoteAdmin } = useFeatureVersionChoice(NOTE_PLAYER_FLAG);
+  const [notePlayback, setNotePlayback] = useState<{
+    uid: string; id: string; selected: string; title: string; detail: boolean;
+  } | null>(null);
+  const canPlayNote = (song: any, url: string) => Boolean(
+    verifiedNoteAdmin && notePlaybackAccess.allowed && !notePlaybackAccess.loading
+    && user?.uid && song && !shouldHideSunoUrlControls(song)
+    && (!song.uid || song.uid === user.uid) && (!song.ownerUid || song.ownerUid === user.uid)
+    && getFavoriteDocumentId(song) && sunoTarget(url)
+    && getFavoriteSunoLinks(song).some(link => link.url === url)
+  );
+  const openNoteLink = (song: any, selected: string, detail: boolean) => {
+    if (!user?.uid || !canPlayNote(song, selected)) {
+      window.open(selected, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const link = getFavoriteSunoLinks(song).find(item => item.url === selected);
+    setNotePlayback({
+      uid: user.uid, id: getFavoriteDocumentId(song), selected, detail,
+      title: link?.title || getCombinedFavoriteTitle(song) || 'Suno',
+    });
+  };
+
   const openFavoriteSunoUrl = (song: any) => {
     const url = getFavoriteSunoShareUrl(song);
     if (!url) {
       showFavoriteToast('등록된 수노 URL이 없습니다.');
       return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openNoteLink(song, url, false);
   };
 
   const openFavoriteSunoLinkAt = (song: any, index: number) => {
@@ -4486,8 +4524,12 @@ export default function FavoritesPage({
       showFavoriteToast(`수노 URL ${index + 1}이 없습니다.`);
       return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openNoteLink(song, url, true);
   };
+
+  const sunoActionHint = (song: any) => canPlayNote(song, getFavoriteSunoShareUrl(song))
+    ? { label: '수노 재생', description: '앱 안에서 수노 플레이어를 엽니다.' }
+    : { label: '수노에서 열기', description: '연결된 수노 공유 링크를 새 창으로 엽니다.' };
 
   const scrollDetailToSunoUrlSection = (behavior: ScrollBehavior = 'smooth') => {
     window.setTimeout(() => {
@@ -9917,6 +9959,19 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
   const musicNotePreparing = (!isMusicNoteSharedView && isFavoritesLoading) || sharedMusicNoteLoading;
   const isMusicNoteEmbedded = window.location.pathname === '/studio' || Boolean(studioWorkspaceHeroHost);
 
+  const playbackSource = notePlayback && activeFavoriteSource.find(
+    song => getFavoriteDocumentId(song) === notePlayback.id
+  );
+  const playbackValid = Boolean(notePlayback && !musicNotePreparing && notePlayback.uid === user?.uid
+    && playbackSource && !shouldHideSunoUrlControls(playbackSource)
+    && (notePlayback.detail
+      ? !isSelectedSongReadOnly && getFavoriteDocumentId(selectedSong) === notePlayback.id
+        && canPlayNote(selectedSong, notePlayback.selected)
+        && (playbackSource.__catalogSummary || canPlayNote(playbackSource, notePlayback.selected))
+      : canPlayNote(playbackSource, notePlayback.selected)));
+  useEffect(() => {
+    if (notePlayback && !playbackValid) setNotePlayback(null);
+  }, [notePlayback, playbackValid]);
   return (
     <div 
       ref={musicNotePageRootRef}
@@ -10142,9 +10197,23 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           width: 32px !important;
           height: 32px !important;
         }
+        .music-note-suno-dock > .explore-suno {
+          --suno-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+          z-index: 350;
+        }
+        body:has([data-player-bottom-dock]) .music-note-suno-dock > .explore-suno {
+          --suno-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+        }
       `}</style>
       {!musicNotePreparing && (
       <>
+      {playbackValid && notePlayback && createPortal(
+        <div className="music-note-suno-dock">
+          <SunoEmbedPlayer key={JSON.stringify([notePlayback.uid, notePlayback.id, notePlayback.selected])}
+            request={notePlayback} close={() => setNotePlayback(null)}
+            badge={<FeatureTestBadge featureKey={NOTE_PLAYER_FLAG} access={notePlaybackAccess} registry={NOTE_PLAYER_REGISTRY} />} />
+        </div>, document.body
+      )}
       {studioWorkspaceHeroHost
         ? createPortal(musicNotePageHeader, studioWorkspaceHeroHost)
         : musicNotePageHeader}
@@ -10507,13 +10576,14 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                       <button
                         data-no-card-long-press="true"
                         type="button"
+                        aria-label={sunoActionHint(song).label}
                         onClick={(event) => {
                           event.stopPropagation();
                           openFavoriteSunoUrl(song);
                         }}
-                        onMouseEnter={() => onHover({ id: `favorite-suno-open-${song.id}`, label: '수노에서 열기', description: '연결된 수노 공유 링크를 새 창으로 엽니다.' })}
+                        onMouseEnter={() => onHover({ id: `favorite-suno-open-${song.id}`, ...sunoActionHint(song) })}
                         onMouseLeave={() => { onHover(null); onLongPressEnd(); }}
-                        onTouchStart={() => onLongPressStart({ id: `favorite-suno-open-${song.id}`, label: '수노에서 열기', description: '연결된 수노 공유 링크를 새 창으로 엽니다.' })}
+                        onTouchStart={() => onLongPressStart({ id: `favorite-suno-open-${song.id}`, ...sunoActionHint(song) })}
                         onTouchEnd={onLongPressEnd}
                         className="soridraw-musicnote-song-media relative flex h-[52px] w-[42px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#FF7A72]/24 text-[#FFC1BC] transition-colors hover:bg-[#FF7A72]/34 hover:text-white md:h-[60px] md:w-12 md:bg-[#FF7A72]/22 md:hover:bg-[#FF7A72]/30 shadow-[0_0_0_1px_rgba(255,193,188,0.18)]"
                       >
@@ -12310,6 +12380,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                               {link?.url && (
                                 <button
                                   type="button"
+                                  aria-label={canPlayNote(selectedSong, link.url) ? '수노 재생' : '수노에서 열기'}
                                   onClick={() => openFavoriteSunoLinkAt(selectedSong, index)}
                                   className="soridraw-musicnote-suno-cover-open absolute inset-0 flex items-center justify-center bg-black/10 transition-all hover:bg-black/24"
                                 >

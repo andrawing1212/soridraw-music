@@ -308,6 +308,50 @@ export function parseFeatureFlagServerState(data: unknown, environment: string):
   return snapshot ? { snapshot, etag: result.etag, value: result.value } : null;
 }
 
+/** recoverable = 콘솔 수정 없이 서버 값 확인부터 다시 할 수 있음, console = 콘솔에서 고치기 전에는 확인·게시 모두 불가. */
+export type FeatureFlagServerError = Readonly<{ kind: 'recoverable' | 'console'; text: string }>;
+
+export const SERVER_ERROR_TITLES: Readonly<Record<FeatureFlagServerError['kind'], string>> = {
+  recoverable: '복구 가능',
+  console: '콘솔 복구 필요',
+};
+
+/** 서버가 게시 전에 거절한 코드. 그 밖(aborted·internal·시간 초과 등)은 적용 여부를 단정하지 않는다. */
+const REJECTED_BEFORE_PUBLISH = ['unauthenticated', 'permission-denied', 'invalid-argument', 'failed-precondition', 'not-found'];
+
+/**
+ * 서버 확인·게시 실패 안내. 서버(adminFeatureFlagsCore)는 콘솔에서 고쳐야 하는 설정을
+ * failed-precondition + '콘솔 복구' 문구로 알린다(test/featureFlagServerError 가 계약을 확인한다).
+ */
+export function describeFeatureFlagServerError(error: unknown, action: 'read' | 'publish'): FeatureFlagServerError {
+  const { code: rawCode, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  const code = typeof rawCode === 'string' ? rawCode.replace(/^functions\//, '') : '';
+  // SDK 가 만든 영문 코드 문구('internal' 등)는 보여주지 않는다.
+  const reason = typeof message === 'string' && /[가-힣]/.test(message)
+    ? message
+    : action === 'read' ? '서버 값을 확인하지 못했습니다.' : '게시 결과를 확인하지 못했습니다.';
+  if (code === 'failed-precondition' && reason.includes('콘솔 복구')) {
+    return {
+      kind: 'console',
+      text: `${reason} 아무것도 바뀌지 않았습니다. 이 화면에서는 고칠 수 없고 '새 기능 모두 비공개'도 게시되지 않으니 반복하지 마세요. `
+        + '별도 승인 후 콘솔에서 이 환경의 설정만 고치세요. 삭제는 비공개가 아니므로 지우지 말고 새 기능을 "off"로 명시하세요. '
+        + "고친 뒤 '서버 값 확인'부터 다시 하세요.",
+    };
+  }
+  const outcome = action === 'read'
+    ? ''
+    : REJECTED_BEFORE_PUBLISH.includes(code) ? ' 아무것도 바뀌지 않았습니다.' : ' 적용됐는지는 아직 알 수 없습니다.';
+  const before = code === 'unauthenticated'
+    ? '다시 로그인한 뒤 '
+    : code === 'permission-denied'
+      ? '마스터 계정과 접속 주소를 확인한 뒤 '
+      : code === 'failed-precondition' ? '위 사유를 해결한 뒤 ' : '';
+  const after = action === 'read'
+    ? '확인되기 전에는 게시할 수 없습니다.'
+    : "확인되면 다시 고르거나, 급히 닫으려면 '새 기능 모두 비공개'를 쓰세요.";
+  return { kind: 'recoverable', text: `${reason}${outcome} ${before}먼저 '서버 값 확인'을 누르세요. ${after}` };
+}
+
 /** 전체 JSON 이 아니라 고른 변경만 보낸다. */
 export const buildFeatureFlagPublishRequest = (
   environment: string,

@@ -15,6 +15,7 @@ import {
   buildFeatureFlagPublishRequest,
   buildFeatureFlagRows,
   buildRestoreChanges,
+  describeFeatureFlagServerError,
   FEATURE_DISPLAY,
   FEATURE_FLAG_PUBLISH_ENABLED,
   FEATURE_STATE_LABELS,
@@ -24,9 +25,11 @@ import {
   getUnknownRemoteKeys,
   isUpdateRow,
   parseFeatureFlagServerState,
+  SERVER_ERROR_TITLES,
   type FeatureDisplayMap,
   type FeatureFlagChange,
   type FeatureFlagDraft,
+  type FeatureFlagServerError,
   type FeatureFlagServerState,
   type FeatureMenuModes,
 } from '../../lib/featureFlagAdmin';
@@ -58,7 +61,7 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
   const [server, setServer] = useState<FeatureFlagServerState | null>(null);
   const [lastPublished, setLastPublished] = useState<readonly FeatureFlagChange[]>([]);
   const [busy, setBusy] = useState(false);
-  const [serverMessage, setServerMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [serverMessage, setServerMessage] = useState<{ ok: boolean; text: string; kind?: FeatureFlagServerError['kind'] } | null>(null);
   // 서버 값을 확인한 뒤에는 화면·diff 의 기준이 그 값이다(이 기기의 수신값이 낡았을 수 있다).
   const snapshot = server?.snapshot ?? received;
   const environment = getFeatureFlagEnvironment();
@@ -109,7 +112,7 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
       setServerMessage({ ok: true, text: `서버 값 rev ${next.snapshot.rev}을 확인했습니다. 지금 고르고 게시하세요.` });
     } catch (error) {
       setServer(null);
-      setServerMessage({ ok: false, text: error instanceof Error ? error.message : '서버 값을 확인하지 못했습니다.' });
+      setServerMessage({ ok: false, ...describeFeatureFlagServerError(error, 'read') });
     } finally {
       setBusy(false);
     }
@@ -132,7 +135,7 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
     try {
       const result = await callFeatureFlagFunction(buildFeatureFlagPublishRequest(environment, server, changes));
       const next = parseFeatureFlagServerState(result, environment);
-      if (!next) throw new Error('게시 결과를 확인하지 못했습니다. 서버 값을 다시 확인하세요.');
+      if (!next) throw new Error('게시 결과를 확인하지 못했습니다.');
       ingestFeatureFlagValue(next.value);
       setServer(next);
       setLastPublished(changes);
@@ -142,11 +145,8 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
       // 적용됐는지 알 수 없을 수 있다. 다시 확인하기 전에는 게시할 수 없다.
       setServer(null);
       setLastPublished([]);
-      const reason = error instanceof Error ? error.message : '게시하지 못했습니다.';
-      setServerMessage({
-        ok: false,
-        text: `${reason} 직전 게시 되돌리기 기록은 지워졌습니다. '서버 값 확인' 후 다시 고르거나, 급히 닫으려면 '새 기능 모두 비공개'를 쓰세요.`,
-      });
+      const { kind, text } = describeFeatureFlagServerError(error, 'publish');
+      setServerMessage({ ok: false, kind, text: lastPublished.length ? `${text} 직전 게시 되돌리기 기록은 지워졌습니다.` : text });
     } finally {
       setBusy(false);
     }
@@ -258,7 +258,12 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
       </div>
       {serverMessage ? (
         <p role="status" className={`mt-2 text-xs font-bold ${serverMessage.ok ? 'text-[#BBA8CA]' : 'text-[#D8A4A2]'}`}>
+          {serverMessage.kind ? <strong className="block font-black">{SERVER_ERROR_TITLES[serverMessage.kind]}</strong> : null}
           {serverMessage.text}
+        </p>
+      ) : FEATURE_FLAG_PUBLISH_ENABLED && !server && !busy ? (
+        <p className="mt-2 text-xs font-bold text-[var(--text-secondary)]">
+          게시와 '새 기능 모두 비공개'는 '서버 값 확인' 뒤에 할 수 있습니다. 확인하면 편집 중인 값은 지워집니다.
         </p>
       ) : null}
 

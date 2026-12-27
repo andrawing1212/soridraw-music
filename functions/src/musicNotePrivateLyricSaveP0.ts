@@ -3,7 +3,7 @@
 import type { firestore, auth } from 'firebase-admin';
 import { createHash } from 'node:crypto';
 import { createFavoriteSearchTokenBuilder } from './musicNoteCanonicalSearchP0';
-import { musicNoteLyricFingerprint, mergeRecentLyricHistory, assertRecentLyricHistoryBudget, readLyricOriginIds, mergeLyricOriginIds, assertLyricOriginReferencesKept } from './musicNoteCanonicalHistoryP0';
+import { musicNoteLyricFingerprint, mergeRecentLyricHistory, assertRecentLyricHistoryBudget, mergeLyricOriginIds, assertLyricOriginReferencesKept } from './musicNoteCanonicalHistoryP0';
 
 type Row = Record<string, any>;
 type Dependencies = {

@@ -21,7 +21,6 @@ body:has([data-player-bottom-dock]) .soridraw-explore-page:has(> .explore-suno) 
   right: max(var(--soridraw-footer-right-inset, 0px), env(safe-area-inset-right, 0px));
   bottom: var(--suno-bottom);
   margin-inline: auto;
-  max-width: 1500px;
   max-height: max(56px, calc(100dvh - var(--suno-bottom) - 168px));
   overflow: auto;
   overscroll-behavior: contain;

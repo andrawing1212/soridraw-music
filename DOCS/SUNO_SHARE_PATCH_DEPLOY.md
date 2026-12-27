@@ -1,0 +1,49 @@
+# #1604 운영 media Worker 정확 패치 배포 워크플로 (후보 · 미실행)
+
+`.github/workflows/media-worker-suno-share-exact-patch.yml` — 운영 `soridraw-media` 1개에 `GET /v1/suno-share/{code}` 만 삽입합니다. 패치 내용·SHA 는 `DOCS/SUNO_SHARE_EXACT_PATCH.md`(#2356) 그대로입니다. 그 문서의 "업로드·활성화 workflow 는 없습니다"는 #2356 시점 기준입니다.
+
+**이 파일이 있어도 배포가 승인된 것은 아닙니다.** 병합·environment 설정·secret 등록·dispatch 는 각각 별도 승인이 필요합니다.
+
+## 실행 차단
+| 조건 | 동작 |
+|---|---|
+| 트리거 | `workflow_dispatch` 뿐. push·schedule·`.deploy` 없음. `main` 에 병합되기 전에는 dispatch 대상이 아님 |
+| ref 가 `main` 아님 | `guard` 첫 step 에서 실패, `patch` job 은 skip. 스크립트도 다시 거부 |
+| 확인 문구 | `DRYRUN-SUNO-SHARE-<OLD>` 또는 `APPLY-SUNO-SHARE-<OLD>` (`OLD` = `8d75386b-83fa-4256-9335-347bcce99b2e`) |
+| 승인 댓글 | #1604 의 디렉터 계정 댓글이고, `MEDIA-WORKER-APPROVAL: ` 뒤에 확인 문구를 붙인 줄이 정확히 있어야 함 |
+| environment | `production-media-worker` 에 필수 승인자 + 배포 브랜치 `main` 단독이 없으면 실패. 정책 응답의 `total_count` 1, 목록 1건, `type: branch`, 이름 `main` 이 모두 명시돼야 함 |
+| secret | environment secret `CLOUDFLARE_MEDIA_WORKER_TOKEN` 만 사용. 없으면 preflight 에서 중단 |
+
+댓글 작성자 확인은 보조 장치입니다(에이전트도 같은 GitHub 계정을 씁니다). 실제 사람 승인은 environment 필수 승인자입니다.
+
+## 활성화 전 준비 (별도 승인 · 이 PR 에서는 하지 않음)
+1. environment `production-media-worker` 생성: 필수 승인자 = 디렉터, Deployment branches = `main` 만. (없는 상태로 참조하면 GitHub 이 보호 없이 자동 생성하므로 `guard` 가 보호 설정을 확인합니다.)
+2. 그 environment 의 secret `CLOUDFLARE_MEDIA_WORKER_TOKEN` 등록. 저장소 secret 으로 만들지 않습니다.
+3. 토큰 권한: **Account › Workers Scripts › Edit** 하나, 대상 계정 1개로 제한. Zone·R2 Storage·D1·KV·계정 설정 권한은 넣지 않습니다.
+   - Cloudflare 는 이 권한을 Worker 하나로 좁힐 수 없어 같은 계정의 다른 Worker 도 편집 가능한 토큰입니다. 스크립트의 대상은 `soridraw-media` 로 고정돼 있고, 사용 후 폐기를 권장합니다.
+   - 이 권한만으로 R2 binding 을 가진 버전 업로드가 되는지는 미검증입니다. 부족하면 업로드 단계에서 실패하며(트래픽 변경 없음) 권한 추가는 다시 승인받습니다.
+4. 순서: `dry-run` 실행 → 결과 확인 → `apply` 실행. 각각 확인 문구와 승인 줄이 따로 필요합니다.
+
+## 절차
+1. **preflight (읽기 전용)**: 활성 배포 단일 `OLD` 100% · 모듈 목록 `index.js` 1개 · 모듈 SHA `8f1032cb…` · settings 와 버전의 binding 전체(이름·타입·R2 대상·평문값, secret 은 이름·타입만) · compatibility date/flags(flags 누락·null·타입 오류는 미확인으로 중단) — `scripts/media-worker-suno-share.expected.json` 과 대조. 추가·누락·불일치·값 없음(미확인)은 즉시 중단.
+2. **patch**: 읽어 온 활성 모듈에만 삽입, 결과 SHA `775f90be…` 일치 필수. `main` 소스 재번들 없음. 패치 전후 모듈의 동작 비교를 네트워크 없이 한 번 더 실행.
+3. **upload**: `wrangler@4.147.0 versions upload --no-bundle`(`keep_vars`, 트래픽 0%). 업로드 버전의 모듈 SHA·binding·compatibility(date/flags 는 기존 활성 버전과 정확히 일치), settings 전체 보존, `OLD` 100% 유지를 확인한 뒤에만 다음 단계.
+4. **activate**: `versions deploy <NEW>@100%`.
+5. **사후 확인**: 활성 버전·모듈 SHA·설정 보존, `/health` 필드·키 동일, 비인증 Catalog 401, App Check 없는 `/v1/suno-share/x`(Origin `https://soridraw.com`) 401 `APP_CHECK_REQUIRED`.
+6. **롤백**: 활성화 시작 뒤 실패하면 `OLD@100%` 재배포 후 모듈 SHA·설정·health 재확인. 취소·timeout 은 마지막 step 이 처리(러너 자체가 종료되면 보장할 수 없음). 복원을 쓰기 직전에 활성 상태를 다시 조회해(실패 시 최대 12회) 이 실행의 `NEW` 또는 `OLD` 단일 100% 일 때만 씁니다. 끝까지 미확인이거나 다른 버전·분할 트래픽이면 덮어쓰지 않고 실패하며, 현재 활성 배포를 확인한 뒤 사람이 판단합니다. 조회와 배포 명령 사이의 짧은 간격에 들어온 배포는 막을 수 없습니다(Cloudflare 조건부 배포 없음). `AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED` 가 나오면 수동 복원:
+   `wrangler versions deploy 8d75386b-83fa-4256-9335-347bcce99b2e@100% --name soridraw-media`
+
+업로드 뒤 활성화 전에 중단되면 트래픽 0% 버전 1개가 남습니다(서비스 영향 없음).
+
+## 비용·범위
+- 실행당 Cloudflare API GET 수십 건, 버전 업로드 1·배포 1(롤백 시 +1), 운영 Worker 비인증 요청 수 건. R2 객체 읽기·쓰기, Firestore·D1 접근, 사용자 데이터 변경 없음.
+- 배포 후 런타임 비용: `/v1/suno-share/` 요청만 Worker 요청·App Check 검증·`suno.com` 조회 1건(Worker 내 캐시·제한은 #2354). 기존 라우트 비용 변화 없음.
+
+## 검사
+`node --test test/sunoSharePatchDeploy.test.mjs test/sunoShareExactPatch.test.mjs` (대역만 사용, 외부 호출 0)
+
+## 미검증
+- 실제 운영의 `MEDIA` 대상·평문값·secret 이름·compatibility·모듈 이름이 매니페스트와 같은지(다르면 preflight 중단). 매니페스트 근거는 배포에 쓴 `wrangler.jsonc`(blob `909ea53b…`)입니다.
+- 실제 Cloudflare API 응답 형식, `versions upload/deploy` 의 실동작, 토큰 권한 범위, `GITHUB_TOKEN`(`actions: read`)의 environment 조회 — 모두 실패 시 중단 쪽으로 동작합니다.
+- 실제 버전 조회 응답이 빈 `compatibility_flags` 를 `[]` 로 돌려주는지. 생략한다면 preflight 가 쓰기 전에 중단하며, 그때는 별도 검토가 필요합니다.
+- Cloudflare 출발 `suno.com` 307, 실제 App Check 토큰, 실기기.

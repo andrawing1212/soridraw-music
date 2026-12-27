@@ -32,6 +32,12 @@ export const SERVER_FEATURE_DEFINITIONS: readonly FlagDefinition[] = [
   page("page.lab"),
 ];
 
+/**
+ * "public" 외 상태를 게시할 수 없는 키(#1603). 라이브러리는 서버 생성 차단이 검증되기 전이라 닫으면 안 된다.
+ * 이미 저장된 값은 바꾸지 않고 public 복구와 다른 키의 변경은 허용한다. 클라이언트 사본: src/lib/featureFlagAdmin.ts.
+ */
+export const PUBLIC_ONLY_KEYS: readonly string[] = ["page.library"];
+
 export const FLAG_PARAMS = {
   preview: "soridraw_feature_flags_preview_v1",
   test: "soridraw_feature_flags_test_v1",
@@ -201,6 +207,9 @@ function parseChanges(value: unknown, registry: readonly FlagDefinition[]): Flag
     }
     if (!registry.some((definition) => definition.key === item.key) || seen.has(item.key)) {
       throw invalid("등록되지 않았거나 중복된 항목입니다.");
+    }
+    if (item.to !== "public" && PUBLIC_ONLY_KEYS.includes(item.key)) {
+      throw invalid("라이브러리는 '전체 공개'만 게시할 수 있습니다.");
     }
     seen.add(item.key);
     return { key: item.key, from: item.from, to: item.to };

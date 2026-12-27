@@ -13,6 +13,7 @@ import {
   materializeCatalogJournal,
   shouldCompactCatalogJournal,
 } from './catalogJournal.js';
+import { createSunoShareLookup } from './sunoShareResolve.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AUTH_CERT_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
@@ -1140,6 +1141,23 @@ const handleMedia = async (request, env, origin, url) => {
   return new Response(object.body, { status, headers });
 };
 
+const lookupSunoShare = createSunoShareLookup();
+
+// 비로그인 Explore 도 쓰므로 ID 토큰 대신 허용 Origin + App Check 를 요구한다.
+const handleSunoShare = async (request, env, origin, url) => {
+  if (!origin) return jsonResponse({ ok: false, code: 'ORIGIN_REQUIRED' }, 403);
+  try {
+    await verifyAppCheckToken(text(request.headers.get('X-Firebase-AppCheck')), env);
+  } catch {
+    return jsonResponse({ ok: false, code: 'APP_CHECK_REQUIRED' }, 401, origin);
+  }
+  const result = await lookupSunoShare(
+    url.pathname.slice('/v1/suno-share/'.length),
+    text(request.headers.get('CF-Connecting-IP')),
+  );
+  return jsonResponse(result.body, result.status, origin);
+};
+
 export default {
   async fetch(request, env, executionCtx) {
     const url = new URL(request.url);
@@ -1161,6 +1179,10 @@ export default {
         catalogBinding: Boolean(env.CATALOG),
         catalogAuthorityMode: catalogAuthorityMode(env),
       }, 200, origin);
+    }
+
+    if (request.method === 'GET' && url.pathname.startsWith('/v1/suno-share/')) {
+      return handleSunoShare(request, env, origin, url);
     }
 
     if (request.method === 'POST' && url.pathname === '/v1/archive/resolve') {

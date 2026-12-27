@@ -43,7 +43,10 @@ const bundle = async (mode) => {
         b.onResolve({ filter: /^react-real$/ }, () => ({ path: 'react', external: true }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js' }));
         b.onLoad({ filter: /adminRoleVerification\.ts$/ }, (a) => ({
-          contents: readFileSync(a.path, 'utf8').replace("ADMIN_VERIFICATION_MODE: AdminVerificationMode = 'passive'", `ADMIN_VERIFICATION_MODE: AdminVerificationMode = '${mode}'`),
+          // mode 가 null 이면 앱 기본값을 그대로 검사한다.
+          contents: mode
+            ? readFileSync(a.path, 'utf8').replace(/(ADMIN_VERIFICATION_MODE: AdminVerificationMode = )'[a-z-]+'/, `$1'${mode}'`)
+            : readFileSync(a.path, 'utf8'),
           loader: 'ts',
         }));
       },
@@ -162,4 +165,59 @@ test('세션당 시도 1회: 실패·만료 뒤 재진입은 0, 새 인증 세�
   reloaded.render({ keys: ['lab.tool'] });
   await settle();
   assert.equal(calls, 3, '새로고침 = 새 보관소');
+});
+
+test('앱 기본값(on-demand) Suno 재생: 기본 OFF·다른 화면·일반 사용자 읽기 0, 대상 화면의 관리자만 1회', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const KEY = 'explore.sunoEmbedPlayback';
+  const isAdmin = () => ({ data: () => ({ role: 'admin' }) });
+  const open = async ({ flags, server = isAdmin, cachedAdmin = true }) => {
+    let calls = 0;
+    const tab = await session({ mode: null, flags, server: async () => { calls += 1; return server(); } });
+    const { app } = tab;
+    const user = { signedIn: true, authReady: true, isAdminVerified: false, uid: 'a1' };
+    const admin = { cachedAdmin, listenerStarted: false, adminCheckPending: false, readIsAdmin: app.readServerIsAdmin };
+    const visit = async (screen) => {
+      tab.render({ cachedAdmin, screen: [screen] });
+      await settle();
+    };
+    // ExplorePage 와 같은 호출, 실제 앱 registry.
+    const embed = async () => {
+      let seen;
+      const Target = () => { seen = app.useFeatureAccess(KEY, { parentAllowed: true }); return null; };
+      renderToStaticMarkup(createElement(app.FeatureUserProvider, { user, admin }, createElement(Target)));
+      await settle();
+      return seen.loading ? 'loading' : seen.allowed ? 'open' : 'closed';
+    };
+    return { app, visit, embed, calls: () => calls };
+  };
+
+  const off = await open({ flags: {} });
+  await off.visit('explore');
+  assert.equal(await off.embed(), 'closed', '기본 OFF');
+  assert.equal(off.calls(), 0);
+
+  const flags = { [KEY]: 'admin' };
+  const general = await open({ flags, cachedAdmin: false });
+  await general.visit('explore');
+  assert.equal(await general.embed(), 'closed');
+  assert.equal(general.calls(), 0, '일반 사용자');
+
+  const tab = await open({ flags });
+  await tab.visit('home');
+  await tab.visit('explore');
+  assert.equal(tab.calls(), 0, '대상 기능을 그리지 않는 화면');
+  assert.equal(await tab.embed(), 'loading');
+  assert.equal(await tab.embed(), 'open');
+  await tab.visit('explore');
+  assert.equal(tab.calls(), 1, '세션·uid 당 1회');
+  assert.deepEqual(globalThis.__reads, [[1, 'users:getDocFromServer']]);
+  assert.deepEqual(globalThis.__writes, []);
+
+  for (const server of [() => ({ data: () => ({ role: 'user' }) }), () => { throw new Error('permission-denied'); }]) {
+    const denied = await open({ flags, server });
+    await denied.embed();
+    assert.equal(await denied.embed(), 'closed', '권한 불일치·실패는 닫힘');
+    assert.equal(denied.calls(), 1, '재시도 없음');
+  }
 });

@@ -1,0 +1,19 @@
+{
+  "worker": "soridraw-media",
+  "main_module": "index.js",
+  "modules": ["index.js"],
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": [],
+  "bindings": [
+    { "name": "ALLOWED_ORIGINS", "type": "plain_text", "text": "https://soridraw.com,https://www.soridraw.com,https://soridraw.web.app,https://soridraw.firebaseapp.com,https://soridraw-app-866a5.web.app,https://soridraw-app-866a5.firebaseapp.com" },
+    { "name": "ARCHIVE_MIN_AGE_DAYS", "type": "plain_text", "text": "14" },
+    { "name": "CATALOG", "type": "r2_bucket", "bucket_name": "soridraw-user-catalog" },
+    { "name": "FIREBASE_PROJECT_ID", "type": "plain_text", "text": "soridraw-app-866a5" },
+    { "name": "FIREBASE_PROJECT_NUMBER", "type": "plain_text", "text": "91309780603" },
+    { "name": "FIREBASE_WEB_APP_ID", "type": "plain_text", "text": "1:91309780603:web:cde703895e2cf31ecffcde" },
+    { "name": "MEDIA", "type": "r2_bucket", "bucket_name": "soridraw-media" },
+    { "name": "MEDIA_SIGNING_SECRET", "type": "secret_text" },
+    { "name": "SIGNED_URL_TTL_SECONDS", "type": "plain_text", "text": "1800" },
+    { "name": "SORIDRAW_SHARED_CATALOG_V1", "type": "plain_text", "text": "1" }
+  ]
+}

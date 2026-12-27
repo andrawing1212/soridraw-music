@@ -305,8 +305,8 @@ export const getUnknownRemoteKeys = (
 
 // ── 저장·게시 연결 (#1603 PR5). 여기도 순수 규칙만: 호출은 featureFlagPublishClient 가 한다. ──
 
-/** 운영 의존성(Function 배포·IAM·승인 환경)과 승인 전에는 false. 켜기 전에는 서버 호출 0. */
-export const FEATURE_FLAG_PUBLISH_ENABLED: boolean = false;
+/** 운영 의존성(Function 배포·IAM·승인 환경) 확인과 별도 승인 후 켬(#1603). false 면 서버 호출 0. */
+export const FEATURE_FLAG_PUBLISH_ENABLED: boolean = true;
 
 /** 서버가 확인해 준 현재 값. 게시는 이 값을 바탕으로만 한다. */
 export type FeatureFlagServerState = Readonly<{ snapshot: FeatureFlagSnapshot; etag: string; value: string }>;

@@ -220,8 +220,8 @@ test('게시 실패는 aborted 이며 서버 원문 오류를 노출하지 않�
   await assert.rejects(target.read(), (error) => error.code === 'unavailable' && !error.message.includes('secret'));
 });
 
-test('클라이언트: 게시는 꺼져 있고, 다른 환경·형식의 응답은 버린다', () => {
-  assert.equal(FEATURE_FLAG_PUBLISH_ENABLED, false);
+test('클라이언트: 게시는 승인 후 켜져 있고, 다른 환경·형식의 응답은 버린다', () => {
+  assert.equal(FEATURE_FLAG_PUBLISH_ENABLED, true);
   const ok = { ok: true, environment: 'preview', etag: 'e', value: json({}) };
   assert.equal(parseFeatureFlagServerState(ok, 'preview').snapshot.rev, 3);
   for (const bad of [null, { ...ok, ok: false }, { ...ok, environment: 'test' }, { ...ok, value: 'x' }]) {

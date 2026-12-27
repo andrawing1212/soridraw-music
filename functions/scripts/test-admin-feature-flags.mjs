@@ -11,9 +11,15 @@ import {
   canSelectState,
   FEATURE_DISPLAY,
   FEATURE_FLAG_PUBLISH_ENABLED,
+  getPublishBlockNote,
   parseFeatureFlagServerState,
 } from '../../src/lib/featureFlagAdmin.ts';
-import { handleFeatureFlagRequest, isStateAllowed, SERVER_FEATURE_DEFINITIONS } from '../src/adminFeatureFlagsCore.ts';
+// functions/ 는 CommonJS 라 잠금 버전 tsx 4.21.0 에서는 이름 import 가 되지 않는다. 기본 import 로 받는다.
+import core from '../src/adminFeatureFlagsCore.ts';
+
+const {
+  guardRemoteConfig, handleFeatureFlagRequest, isLiveRemoteConfigRuntime, isStateAllowed, MAX_FLAG_REVISION, SERVER_FEATURE_DEFINITIONS,
+} = core;
 
 const PARAM = 'soridraw_feature_flags_preview_v1';
 const KEY = 'explore.sunoEmbedPlayback';
@@ -220,4 +226,71 @@ test('클라이언트: 게시는 꺼져 있고, 다른 환경·형식의 응답�
   for (const bad of [null, { ...ok, ok: false }, { ...ok, environment: 'test' }, { ...ok, value: 'x' }]) {
     assert.equal(parseFeatureFlagServerState(bad, 'preview'), null);
   }
+});
+
+test('rev: 상한이면 게시하지 않고, 상한 직전은 앱이 읽는 값으로 게시', async () => {
+  const full = fake({ value: json({}, MAX_FLAG_REVISION) });
+  assert.equal((await full.read()).rev, MAX_FLAG_REVISION);
+  await rejects(full.publish(open), 'failed-precondition');
+  assert.equal(full.store.published, 0);
+  const last = await fake({ value: json({}, MAX_FLAG_REVISION - 1) }).publish(open);
+  assert.equal(parseFeatureFlagPayload(last.value).rev, MAX_FLAG_REVISION);
+  for (const rev of ['9007199254740992', '1e400', '-1', '1.5', '"3"']) {
+    await rejects(fake({ value: `{"v":1,"rev":${rev},"flags":{}}` }).read(), 'failed-precondition');
+  }
+  const target = fake();
+  for (const expectedRevision of [-1, 1.5, MAX_FLAG_REVISION + 1, '3', NaN]) {
+    await rejects(target.publish(open, { expectedRevision }), 'invalid-argument');
+  }
+});
+
+test('부모 제한: 화면 안내와 서버 판정이 전 조합 일치', async () => {
+  const states = FEATURE_STATES;
+  for (const parent of states) for (const from of states) for (const to of states) {
+    if (from === to) continue;
+    const target = fake({ value: json({ 'page.explore': parent, [KEY]: from }) });
+    const { snapshot } = parseFeatureFlagServerState(await target.read(), 'preview');
+    const changes = [{ key: KEY, from, to }];
+    const note = getPublishBlockNote(snapshot, changes);
+    if (note) await rejects(target.publish(changes), 'failed-precondition');
+    else await target.publish(changes);
+  }
+});
+
+test('복구 충돌: 되돌리기가 막혀도 값은 그대로이고 명시 off 는 가능', async () => {
+  const target = fake({ value: json({ 'page.explore': 'admin', [KEY]: 'public' }) });
+  const closed = [{ key: KEY, from: 'public', to: 'admin' }];
+  await target.publish(closed);
+  const server = parseFeatureFlagServerState(await target.read(), 'preview');
+  assert.match(getPublishBlockNote(server.snapshot, buildRestoreChanges(closed)), /익스플로어.*새 기능 모두 비공개/);
+  await rejects(target.publish(buildRestoreChanges(closed)), 'failed-precondition');
+  assert.equal(target.flags()[KEY], 'admin');
+  const off = buildExplicitOffChanges(server.snapshot);
+  assert.equal(getPublishBlockNote(server.snapshot, off), null);
+  await target.publish(off);
+  assert.equal(target.flags()[KEY], 'off');
+});
+
+test('실행 환경: 에뮬레이터·demo·로컬에서는 Remote Config 클라이언트를 만들지 않는다', async () => {
+  const live = { K_SERVICE: 'adminsetfeatureflags', GCLOUD_PROJECT: 'sample' };
+  assert.equal(isLiveRemoteConfigRuntime(live), true);
+  const blocked = [
+    {}, { GCLOUD_PROJECT: 'sample' }, process.env,
+    { ...live, FUNCTIONS_EMULATOR: 'true' }, { ...live, FIRESTORE_EMULATOR_HOST: 'x' },
+    { ...live, FIREBASE_AUTH_EMULATOR_HOST: 'x' }, { ...live, FIREBASE_EMULATOR_HUB: 'x' },
+    { ...live, GCLOUD_PROJECT: 'demo-x' }, { ...live, NODE_TEST_CONTEXT: 'child' },
+  ];
+  for (const env of blocked) {
+    let clients = 0;
+    const target = fake();
+    const real = { getTemplate: target.deps.getTemplate, publishTemplate: target.deps.publishTemplate };
+    const guarded = guardRemoteConfig(env, () => { clients += 1; return real; });
+    await rejects(guarded.publishTemplate({ etag: 'etag-1', parameters: {} }), 'failed-precondition');
+    Object.assign(target.deps, guarded);
+    await rejects(target.read(), 'failed-precondition');
+    assert.equal(clients + target.store.templateReads + target.store.published, 0);
+  }
+  const target = fake();
+  Object.assign(target.deps, guardRemoteConfig(live, () => ({ ...fake().deps })));
+  assert.equal((await target.read()).rev, 3);
 });

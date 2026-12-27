@@ -20,6 +20,7 @@ import {
   FEATURE_STATE_LABELS,
   getFeatureAudience,
   getFeatureName,
+  getPublishBlockNote,
   getUnknownRemoteKeys,
   isUpdateRow,
   parseFeatureFlagServerState,
@@ -116,6 +117,12 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
 
   const publish = async (changes: readonly FeatureFlagChange[], label: string) => {
     if (!FEATURE_FLAG_PUBLISH_ENABLED || !environment || !server || busy || !changes.length) return;
+    // 상위 제한 등으로 거절될 게시는 보내지 않는다. 확인한 서버 값과 되돌리기 기록도 그대로 둔다.
+    const blockNote = getPublishBlockNote(server.snapshot, changes, registry, display);
+    if (blockNote) {
+      setServerMessage({ ok: false, text: blockNote });
+      return;
+    }
     const summary = changes
       .map(({ key, from, to }) => `${getFeatureName(key, display)}: ${FEATURE_STATE_LABELS[from]} → ${FEATURE_STATE_LABELS[to]}`)
       .join('\n');
@@ -135,7 +142,11 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
       // 적용됐는지 알 수 없을 수 있다. 다시 확인하기 전에는 게시할 수 없다.
       setServer(null);
       setLastPublished([]);
-      setServerMessage({ ok: false, text: error instanceof Error ? error.message : '게시하지 못했습니다.' });
+      const reason = error instanceof Error ? error.message : '게시하지 못했습니다.';
+      setServerMessage({
+        ok: false,
+        text: `${reason} 직전 게시 되돌리기 기록은 지워졌습니다. '서버 값 확인' 후 다시 고르거나, 급히 닫으려면 '새 기능 모두 비공개'를 쓰세요.`,
+      });
     } finally {
       setBusy(false);
     }

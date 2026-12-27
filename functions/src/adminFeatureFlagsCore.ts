@@ -69,6 +69,35 @@ export class FeatureFlagError extends Error {
   }
 }
 
+/**
+ * 실제 Remote Config 를 불러도 되는 실행 환경인가. Remote Config 는 에뮬레이터가 없어 로컬 호출도 운영에 닿는다.
+ * 배포된 함수(Cloud Run 이 K_SERVICE 를 넣음)만 허용하고, 에뮬레이터·demo 프로젝트·로컬/시험 실행은 거절한다.
+ */
+export function isLiveRemoteConfigRuntime(env: Readonly<Record<string, string | undefined>>): boolean {
+  const project = env.GCLOUD_PROJECT || env.GOOGLE_CLOUD_PROJECT || "";
+  return Boolean(env.K_SERVICE) && !project.startsWith("demo-") && !env.NODE_TEST_CONTEXT &&
+    !Object.keys(env).some((key) => Boolean(env[key]) && (
+      key === "FUNCTIONS_EMULATOR" || key === "FIREBASE_EMULATOR_HUB" || key.endsWith("_EMULATOR_HOST")
+    ));
+}
+
+/** 허용되지 않은 실행 환경에서는 클라이언트를 만들지도 않는다(조회·게시 모두 호출 0). */
+export function guardRemoteConfig(
+  env: Readonly<Record<string, string | undefined>>,
+  getClient: () => Pick<FeatureFlagDeps, "getTemplate" | "publishTemplate">,
+): Pick<FeatureFlagDeps, "getTemplate" | "publishTemplate"> {
+  const client = () => {
+    if (!isLiveRemoteConfigRuntime(env)) {
+      throw new FeatureFlagError("failed-precondition", "에뮬레이터·로컬 실행에서는 실제 원격 설정을 사용할 수 없습니다.");
+    }
+    return getClient();
+  };
+  return {
+    getTemplate: async () => client().getTemplate(),
+    publishTemplate: async (template) => client().publishTemplate(template),
+  };
+}
+
 type ParameterLike = {
   defaultValue?: unknown;
   conditionalValues?: Record<string, unknown>;
@@ -110,6 +139,11 @@ const onlyKeys = (value: Record<string, unknown>, allowed: readonly string[]) =>
   Object.keys(value).every((key) => allowed.includes(key));
 
 const invalid = (message: string) => new FeatureFlagError("invalid-argument", message);
+/** 앱 파서도 안전 정수만 받는다. 이 값에서 더 올리면 게시는 되지만 모든 기기가 새 값을 버린다. */
+export const MAX_FLAG_REVISION = Number.MAX_SAFE_INTEGER;
+const isRevision = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_FLAG_REVISION;
+
 const precondition = (message: string) => new FeatureFlagError("failed-precondition", message);
 const conflict = () =>
   new FeatureFlagError("aborted", "서버 설정이 그사이 바뀌었습니다. 서버 값을 다시 확인한 뒤 고르세요.");
@@ -117,12 +151,12 @@ const conflict = () =>
 /** 현재 파라미터. 해석할 수 없으면 덮어쓰지 않고 중단한다. */
 function readCurrent(template: TemplateLike, name: string, registry: readonly FlagDefinition[]) {
   if (Object.values(template.parameterGroups ?? {}).some((group) => has(group.parameters ?? {}, name))) {
-    throw precondition("설정이 파라미터 그룹 안에 있어 중단했습니다.");
+    throw precondition("설정이 파라미터 그룹 안에 있어 중단했습니다. 콘솔 복구가 필요합니다.");
   }
   const parameter = template.parameters[name];
   if (!parameter) return { rev: 0, flags: {} as Record<string, unknown>, raw: null };
   if (parameter.conditionalValues && Object.keys(parameter.conditionalValues).length > 0) {
-    throw precondition("조건별 원격 설정이 있어 중단했습니다.");
+    throw precondition("조건별 원격 설정이 있어 중단했습니다. 콘솔 복구가 필요합니다.");
   }
   const defaultValue = parameter.defaultValue;
   const raw = isRecord(defaultValue) && typeof defaultValue.value === "string" ? defaultValue.value : null;
@@ -133,12 +167,12 @@ function readCurrent(template: TemplateLike, name: string, registry: readonly Fl
     data = null;
   }
   if (raw === null || !isRecord(data) || data.v !== 1 || !isRecord(data.flags) ||
-      typeof data.rev !== "number" || !Number.isSafeInteger(data.rev) || data.rev < 0) {
-    throw precondition("기존 설정 값의 형식이 올바르지 않아 덮어쓰지 않았습니다.");
+      !isRevision(data.rev)) {
+    throw precondition("기존 설정 값의 형식이 올바르지 않아 덮어쓰지 않았습니다. 콘솔 복구가 필요합니다.");
   }
   const flags = data.flags;
   if (registry.some(({ key }) => has(flags, key) && !isState(flags[key]))) {
-    throw precondition("기존 설정에 알 수 없는 상태가 있어 덮어쓰지 않았습니다.");
+    throw precondition("기존 설정에 알 수 없는 상태가 있어 덮어쓰지 않았습니다. 콘솔 복구가 필요합니다.");
   }
   return { rev: data.rev, flags, raw };
 }
@@ -191,7 +225,7 @@ function applyChanges(
     if (RANK[to] <= RANK[from]) continue;
     for (let parent = find(key).parent; parent !== null; parent = find(parent).parent) {
       if (RANK[to] > RANK[stateOf(next, parent)]) {
-        throw precondition("상위 항목보다 넓게 공개할 수 없습니다.");
+        throw precondition("상위 항목보다 넓게 공개할 수 없어 아무것도 바꾸지 않았습니다. 비공개(off)는 항상 할 수 있습니다.");
       }
     }
   }
@@ -229,14 +263,15 @@ export async function handleFeatureFlagRequest(
   }
   const registry = deps.registry ?? SERVER_FEATURE_DEFINITIONS;
   const changes = publishing ? parseChanges(data.changes, registry) : [];
-  if (publishing && (!Number.isSafeInteger(data.expectedRevision) || typeof data.expectedEtag !== "string")) {
+  if (publishing && (!isRevision(data.expectedRevision) || typeof data.expectedEtag !== "string")) {
     throw invalid("확인 번호가 올바르지 않습니다.");
   }
 
   let template: TemplateLike;
   try {
     template = await deps.getTemplate();
-  } catch {
+  } catch (error) {
+    if (error instanceof FeatureFlagError) throw error;
     throw new FeatureFlagError("unavailable", "서버 설정을 읽지 못했습니다.");
   }
   const name = FLAG_PARAMS[environment];
@@ -248,6 +283,9 @@ export async function handleFeatureFlagRequest(
 
   // ETag 는 템플릿 전체의 것이라, rev 를 올리지 않은 콘솔 수정도 여기서 걸린다.
   if (current.rev !== data.expectedRevision || template.etag !== data.expectedEtag) throw conflict();
+  if (current.rev >= MAX_FLAG_REVISION) {
+    throw precondition("설정 번호(rev)가 상한이라 게시하지 않았습니다. 콘솔 복구가 필요합니다.");
+  }
   const rev = current.rev + 1;
   const value = JSON.stringify({ v: 1, rev, flags: applyChanges(current.flags, changes, registry) });
   template.parameters[name] = {
@@ -258,7 +296,8 @@ export async function handleFeatureFlagRequest(
   let published: { etag: string };
   try {
     published = await deps.publishTemplate(template);
-  } catch {
+  } catch (error) {
+    if (error instanceof FeatureFlagError) throw error;
     // 자동 재시도 없음. 전송 뒤 응답만 잃었을 수 있으므로 "적용 안 됨"으로 단정하지 않는다.
     throw new FeatureFlagError("aborted", "게시 결과를 확인하지 못했습니다. 서버 값을 다시 확인하세요.");
   }

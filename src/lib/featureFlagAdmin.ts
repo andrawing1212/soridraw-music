@@ -327,6 +327,39 @@ export const buildRestoreChanges = (changes: readonly FeatureFlagChange[]): Feat
 );
 
 /**
+ * 서버가 거절할 게시(직전 되돌리기 포함)를 보내기 전에 막고 이유와 다음 행동을 알려준다. 가능하면 null.
+ * 닫는 변경은 상위 상태와 무관하게 막지 않는다. 최종 판정은 서버가 한다.
+ */
+export function getPublishBlockNote(
+  snapshot: FeatureFlagSnapshot,
+  changes: readonly FeatureFlagChange[],
+  registry: readonly FeatureDefinition[] = FEATURE_DEFINITIONS,
+  display: FeatureDisplayMap = FEATURE_DISPLAY,
+): string | null {
+  const states: Record<string, FeatureState> = {
+    ...Object.fromEntries(buildFeatureFlagRows(snapshot, registry).map((row) => [row.definition.key, row.current])),
+    ...Object.fromEntries(changes.map(({ key, to }) => [key, to])),
+  };
+  for (const { key, from, to } of changes) {
+    const name = getFeatureName(key, display);
+    const definition = registry.find((item) => item.key === key);
+    const chain = definition ? getChain(definition, registry) : null;
+    if (!definition || !chain) return `'${name}': 소속을 확인할 수 없어 게시하지 않았습니다.`;
+    if (!canSelectState({ definition, current: from, next: to, legacyVerified: display[key]?.legacyVerified === true })) {
+      return `'${name}': 기존 버전 호환이 확인되지 않아 할 수 없는 변경입니다. 아무것도 바뀌지 않았습니다.`;
+    }
+    if (AUDIENCE_RANK[to] <= AUDIENCE_RANK[from]) continue;
+    const parent = chain.slice(1).find((item) => AUDIENCE_RANK[to] > AUDIENCE_RANK[states[item.key]]);
+    if (parent) {
+      return `'${name}': 상위 '${getFeatureName(parent.key, display)}'이(가) '${FEATURE_STATE_LABELS[states[parent.key]]}'라 `
+        + `'${FEATURE_STATE_LABELS[to]}'로 열거나 되돌릴 수 없습니다. 아무것도 바뀌지 않았습니다. `
+        + `상위 범위 안에서 다시 고르거나, 급히 닫으려면 '새 기능 모두 비공개'를 쓰세요.`;
+    }
+  }
+  return null;
+}
+
+/**
  * 새 기능·새 버전을 모두 "off" 로 명시. 서버 값에 키가 없어도 올린다: 기기는 마지막 정상값을
  * 보관하므로 키 삭제는 OFF 가 되지 않는다. 페이지와 호환 미확인으로 닫을 수 없는 버전은 제외한다.
  */

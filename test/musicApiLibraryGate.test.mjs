@@ -22,7 +22,7 @@ const pick = (pattern) => {
 const showExpression = pick(/const canShowMusicApi = (.+);/g);
 const modalExpression = pick(/\{(showMusicApiModal && .+) && \(\r?\n/g);
 const evaluateShow = new Function('listedMenuVisibility', 'pageGates', `return ${showExpression};`);
-const evaluateModal = new Function('showMusicApiModal', 'pageGates', `return ${modalExpression};`);
+const evaluateModal = new Function('showMusicApiModal', 'canShowMusicApi', `return ${modalExpression};`);
 
 const session = (uid, overrides = {}) => buildPageFeatureUser({
   uid, isAuthReady: true, isUserRoleReady: true, isAdminUser: false, serverRoleCheck: null, ...overrides,
@@ -43,9 +43,10 @@ const visible = { ...DEFAULT_NAVIGATION_MENU_VISIBILITY, library: true };
 const judge = (state, { user, adminCheckPending }, visibility = visible) => {
   const snapshot = state ? { v: 1, rev: 1, flags: { 'page.library': state } } : null;
   const gates = decodePageGates(encodePageGates(snapshot, user, adminCheckPending));
+  const show = evaluateShow(narrowMenuVisibility(visibility, gates), gates);
   return {
-    show: evaluateShow(narrowMenuVisibility(visibility, gates), gates),
-    modal: evaluateModal(true, gates),
+    show,
+    modal: evaluateModal(true, show),
     result: resolveWorkspaceGate({ menuAllowed: visibility.library, roleReady: true, gate: gates.library }) === 'open',
   };
 };
@@ -66,7 +67,7 @@ test('원격 값이 없으면 모든 사용자에게 기존 menuVisibility.libra
     for (const library of [true, false]) {
       const { show, modal } = judge(null, user, { ...visible, library });
       assert.equal(show, library, name);
-      assert.equal(modal, true, name);
+      assert.equal(modal, library, name);
     }
   }
 });
@@ -83,6 +84,13 @@ test('네 상태 × 사용자: 생성 표시·생성 창·결과 화면이 함�
       const open = names.includes(name);
       assert.deepEqual(judge(state, user), { show: open, modal: open, result: open }, `${state}/${name}`);
     }
+  }
+});
+
+test('생성 창을 연 뒤 메뉴 비공개 설정이 도착하면 창도 닫힌다', () => {
+  for (const state of [null, 'public', 'member', 'admin']) {
+    assert.equal(judge(state, users.admin).modal, true, String(state));
+    assert.equal(judge(state, users.admin, { ...visible, library: false }).modal, false, String(state));
   }
 });
 

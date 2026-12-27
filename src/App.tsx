@@ -24194,7 +24194,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
         )}
       </AnimatePresence>
       <PopupPresence>
-        {showMusicApiModal && pageGates.library === 'open' && (
+        {showMusicApiModal && canShowMusicApi && (
           <div style={{ display: showPreviewPopup ? 'none' : 'block' }}>
             <MusicApiGenerateModal
               variant="musicApi"

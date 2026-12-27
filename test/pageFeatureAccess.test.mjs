@@ -75,12 +75,12 @@ test('고객지원 항목: 기본은 기존 순서, 막히면 항목만 빠지�
   );
 });
 
-test('관리자 확인 방식: 기본은 passive(요청 0), on-demand 는 캐시 관리자 + admin 화면 + 미확인일 때만', () => {
-  assert.equal(ADMIN_VERIFICATION_MODE, 'passive');
+test('관리자 확인 방식: 기본은 on-demand, passive 는 요청 0, on-demand 는 캐시 관리자 + admin 화면 + 미확인일 때만', () => {
+  assert.equal(ADMIN_VERIFICATION_MODE, 'on-demand');
   const snapshot = { v: 1, rev: 1, flags: { 'page.library': 'admin', 'page.lab': 'off' } };
   const base = { cachedAdmin: true, checkStarted: false, screen: getScreenPageIds('/studio', 'library'), snapshot };
-  assert.equal(needsAdminRoleVerification(base), false);
-  const on = { ...base, mode: 'on-demand' };
+  assert.equal(needsAdminRoleVerification({ ...base, mode: 'passive' }), false);
+  const on = base;
   assert.equal(needsAdminRoleVerification(on), true);
   assert.equal(needsAdminRoleVerification({ ...on, cachedAdmin: false }), false);
   assert.equal(needsAdminRoleVerification({ ...on, checkStarted: true }), false);
@@ -201,9 +201,9 @@ test('일반 사용자·admin flag 없는 화면·passive 는 입력을 바꾸�
   const base = { cachedAdmin: true, checkStarted: false, screen: ['lab'], snapshot: adminFlags, mode: 'on-demand' };
   assert.equal(needsAdminRoleVerification({ ...base, cachedAdmin: false }), false);
   assert.equal(needsAdminRoleVerification({ ...base, screen: ['home'] }), false);
-  assert.equal(needsAdminRoleVerification({ ...base, mode: undefined }), false);
+  assert.equal(needsAdminRoleVerification({ ...base, mode: 'passive' }), false);
   const store = createAdminRoleCheckStore();
-  assert.equal(labGate(store, { mode: undefined }), 'blocked');
+  assert.equal(labGate(store, { mode: 'passive' }), 'blocked');
   assert.equal(labGate(store, { cachedAdmin: false }), 'blocked');
   assert.equal(labGate(store, { screen: ['home'] }), 'blocked');
 });

@@ -140,7 +140,12 @@ function cloudflare(ctx) {
       must(typeof v.main_module === 'string' && Array.isArray(v.modules), '미확인: 모듈 목록 없음');
       return v;
     },
-    version: async (id) => (await get(`/workers/scripts/${WORKER}/versions/${id}`)).resources || {},
+    version: async (id) => {
+      const v = await get(`/workers/scripts/${WORKER}/versions/${id}`);
+      // 요청한 버전의 근거인지 확인한다. ID 누락도 불일치로 중단한다.
+      must(v.id === id, '버전 응답 ID 불일치');
+      return v.resources || {};
+    },
     settings: () => get(`/workers/scripts/${WORKER}/settings`),
   };
 }
@@ -193,6 +198,11 @@ async function inspectVersion(ctx, cf, id, expectedSha) {
   const runtime = resources.script_runtime;
   must(typeof runtime?.compatibility_date === 'string', '미확인: version compatibility_date 없음');
   must(runtime.compatibility_date === manifest.compatibility_date, 'version compatibility_date 불일치');
+  // 모듈 메타에 date 가 명시되면 같은 값이어야 한다(runtime 은 위에서 매니페스트와 대조).
+  if (Object.hasOwn(v, 'compatibility_date')) {
+    must(typeof v.compatibility_date === 'string', '미확인: version 모듈 메타 compatibility_date 타입 오류');
+    must(v.compatibility_date === runtime.compatibility_date, 'version 모듈 메타 compatibility_date 불일치');
+  }
   const compatibility = { compatibility_date: runtime.compatibility_date, compatibility_flags: await resolveFlags(ctx, cf, v, runtime) };
   return { bytes, compatibility };
 }

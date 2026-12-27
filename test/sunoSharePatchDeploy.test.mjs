@@ -45,10 +45,10 @@ function world(overrides = {}) {
       if (path.endsWith('/settings')) return api(clone(w.settings));
       let m = /^\/workers\/workers\/soridraw-media\/versions\/([\w-]+)$/.exec(path);
       if (m) {
-        return api({ ...w.versionMeta, id: m[1], main_module: 'index.js', modules: [{ name: 'index.js', content_base64: Buffer.from(w.versions[m[1]].code).toString('base64') }, ...(w.extraModules || [])] });
+        return api({ ...w.versionMeta, ...w.versions[m[1]].meta, id: m[1], main_module: 'index.js',modules: [{ name: 'index.js', content_base64: Buffer.from(w.versions[m[1]].code).toString('base64') }, ...(w.extraModules || [])] });
       }
       m = /^\/workers\/scripts\/soridraw-media\/versions\/([\w-]+)$/.exec(path);
-      if (m) return api({ resources: { bindings: clone(w.versions[m[1]].bindings), script_runtime: w.versions[m[1]].runtime } });
+      if (m) return api({ id: m[1], ...w.versions[m[1]].legacy, resources:{ bindings: clone(w.versions[m[1]].bindings), script_runtime: w.versions[m[1]].runtime } });
       throw new Error('unexpected api ' + path);
     }
     assert.equal(url.hostname, 'soridraw-media.andrawing1212.workers.dev');
@@ -320,6 +320,47 @@ test('flags omitted stops when the manifest expects a flag', async () => {
   omitFlags(w);
   const manifest = { ...loadManifest(), compatibility_flags: ['nodejs_compat'] };
   await run(w, (ctx) => assert.rejects(preflight(ctx), /매니페스트는 비어 있지 않음/), { manifest });
+});
+
+// ---------------------------------------------------------------------------
+// 같은 버전의 근거 대조: 모듈 메타 date, 버전 응답 ID
+// ---------------------------------------------------------------------------
+const contradictions = {
+  '모듈 메타 date 모순': [{ meta: { compatibility_date: '2025-01-01' } }, /모듈 메타 compatibility_date 불일치/],
+  '모듈 메타 date null': [{ meta: { compatibility_date: null } }, /모듈 메타 compatibility_date 타입 오류/],
+  '모듈 메타 date 타입 오류': [{ meta: { compatibility_date: 20260901 } }, /모듈 메타 compatibility_date 타입 오류/],
+  '버전 응답 ID 가 OTHER': [{ legacy: { id: OTHER } }, /버전 응답 ID 불일치/],
+  '버전 응답 ID 누락': [{ legacy: { id: undefined } }, /버전 응답 ID 불일치/],
+  '버전 응답 ID null': [{ legacy: { id: null } }, /버전 응답 ID 불일치/],
+};
+for (const [name, [override, message]] of Object.entries(contradictions)) {
+  for (const omitted of [true, false]) {
+    const label = `${name} (flags ${omitted ? '생략' : '명시'})`;
+    test(`preflight stops before upload: ${label}`, async () => {
+      const w = world();
+      if (omitted) omitFlags(w);
+      Object.assign(w.versions[OLD_VERSION], override);
+      await run(w, (ctx) => assert.rejects(full(ctx), message));
+      assert.deepEqual(w.wranglerCalls, []);
+      onlyOld(w);
+    });
+    test(`no activation after upload: ${label}`, async () => {
+      const w = world({ afterUpload: (self) => { if (omitted) omitFlags(self, NEW); Object.assign(self.versions[NEW], override); } });
+      if (omitted) omitFlags(w);
+      await run(w, (ctx) => assert.rejects(full(ctx), message));
+      assert.deepEqual(w.wranglerCalls, ['versions upload --no-bundle']);
+      onlyOld(w);
+    });
+  }
+}
+
+test('flags omitted + matching module meta date: preflight and apply pass', async () => {
+  const meta = { compatibility_date: '2026-09-01' };
+  const w = world({ afterUpload: (self) => { omitFlags(self, NEW); self.versions[NEW].meta = meta; } });
+  omitFlags(w);
+  w.versions[OLD_VERSION].meta = meta;
+  await run(w, full);
+  assert.deepEqual(w.deployed, [{ version_id: NEW, percentage: 100 }]);
 });
 
 // ---------------------------------------------------------------------------

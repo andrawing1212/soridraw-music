@@ -1,36 +1,59 @@
+/* Rail insets are published by StudioPageFrame for document-scroll workspaces. */
+.soridraw-explore-page:has(> .explore-suno) {
+  --suno-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  --suno-reserve: 276px;
+  padding-bottom: calc(var(--suno-reserve) + var(--suno-bottom));
+}
+.soridraw-explore-page:has(> .explore-suno button[aria-expanded="false"]) {
+  --suno-reserve: 100px;
+}
+body:has([data-player-bottom-dock]) .soridraw-explore-page:has(> .explore-suno) {
+  --suno-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+}
+.soridraw-explore-page:has(> .explore-suno) .soridraw-explore-card {
+  scroll-margin-bottom: calc(var(--suno-reserve) + var(--suno-bottom));
+}
 .explore-suno {
   position: fixed;
   z-index: 65;
-  top: 88px;
-  right: 16px;
-  width: min(360px, calc(100vw - 32px));
-  max-height: calc(100dvh - 104px);
+  box-sizing: border-box;
+  left: max(var(--soridraw-footer-left-inset, 0px), env(safe-area-inset-left, 0px));
+  right: max(var(--soridraw-footer-right-inset, 0px), env(safe-area-inset-right, 0px));
+  bottom: var(--suno-bottom);
+  margin-inline: auto;
+  max-height: max(56px, calc(100dvh - var(--suno-bottom) - 168px));
   overflow: auto;
-  padding: 12px;
-  border-radius: 18px;
+  overscroll-behavior: contain;
+  padding: 0 clamp(8px, 2.5vw, 16px) 8px;
+  border-radius: 16px;
   background: var(--bg-secondary, #242426);
   color: var(--text-primary, #fafafa);
-  border: 1px solid #8884;
-  box-shadow: 0 12px 44px #0004;
+  box-shadow: inset 0 0 0 1px #8884, 0 -6px 28px #0003;
 }
-.explore-suno-heading { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.explore-suno-heading strong { flex: 1; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
-.explore-suno-heading :is(a,button) { font-size: 13px; padding: 10px 4px; color: inherit; }
-.explore-suno-heading a { padding-inline: 9px; border-radius: 10px; background: #fb2; color: #161617; }
-.explore-suno iframe { display: block; width: 100%; height: 240px; border: 0; margin-top: 8px; border-radius: 12px; }
-.explore-suno p { font-size: 13px; margin: 10px 0 0; line-height: 1.5; }
-@media (min-width: 1200px) {
-  .soridraw-explore-page:has(> .explore-suno) { padding-right: 396px; }
+.explore-suno-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  min-height: 48px;
 }
-@media (min-width: 701px) and (max-width: 1199px) {
-  /* Keep the Explore search row accessible even in landscape. */
-  .explore-suno {
-    top: auto;
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    max-height: calc(100dvh - 180px - env(safe-area-inset-bottom));
-  }
+.explore-suno-heading strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 15px;
 }
-@media (max-width: 700px) {
-  .explore-suno { top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); right: 10px; width: calc(100vw - 20px); max-height: 65dvh; }
-  .explore-suno-heading { gap: 4px; }
+.explore-suno-heading :is(a,button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 6px;
+  font-size: 13px;
+  color: inherit;
 }
+.explore-suno-heading a { color: var(--text-primary, #fafafa); font-weight: 700; }
+.explore-suno iframe { display: block; width: 100%; height: 145px; border: 0; }
+.explore-suno p { font-size: 13px; margin: 6px 0 0; line-height: 1.5; }

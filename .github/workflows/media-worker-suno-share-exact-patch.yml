@@ -5,18 +5,19 @@ name: Media Worker suno-share exact patch (#1604)
 # - main 이 아닌 ref 는 guard 가 즉시 실패하고 patch job 은 실행되지 않는다.
 # - environment production-media-worker 의 필수 승인자 + main 전용 배포 브랜치가 없으면 guard 가 실패한다.
 # - 실제 활성화에는 이 PR 병합과 별도의 승인이 필요하다.
+# - reuse-dry-run / activate: 이미 올라간 비활성 후보를 확인·활성화한다. 업로드 step 을 실행하지 않는다.
 # 주의: apply 실행 중에는 취소하지 않는다(취소해도 마지막 step 이 OLD 복원을 시도한다).
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'dry-run(읽기 전용 preflight·패치 확인) 또는 apply(운영 반영)'
+        description: 'dry-run·reuse-dry-run(읽기 전용), apply(업로드 후 반영), activate(기존 후보 반영, 업로드 없음)'
         type: choice
-        options: [dry-run, apply]
+        options: [dry-run, apply, reuse-dry-run, activate]
         default: dry-run
       confirm:
-        description: '확인 문구: DRYRUN-SUNO-SHARE-<OLD 버전 ID> 또는 APPLY-SUNO-SHARE-<OLD 버전 ID>'
+        description: '확인 문구: (DRYRUN|APPLY)-SUNO-SHARE-<OLD ID> 또는 (DRYRUN-ACTIVATE|ACTIVATE)-SUNO-SHARE-<후보 ID>'
         required: true
         type: string
       approval_comment_id:
@@ -90,9 +91,16 @@ jobs:
         run: node --test test/sunoShareExactPatch.test.mjs test/sunoSharePatchDeploy.test.mjs
 
       - name: Preflight and patch (read only)
+        if: inputs.mode == 'dry-run' || inputs.mode == 'apply'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MEDIA_WORKER_TOKEN }}
         run: node scripts/media-worker-suno-share-deploy.mjs preflight "$RUNNER_TEMP/state"
+
+      - name: Preflight the existing inactive candidate (read only, no upload)
+        if: inputs.mode == 'reuse-dry-run' || inputs.mode == 'activate'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MEDIA_WORKER_TOKEN }}
+        run: node scripts/media-worker-suno-share-deploy.mjs preflight-reuse "$RUNNER_TEMP/state"
 
       - name: Offline behavior check of the patched active module (no secrets)
         run: node scripts/verify-media-worker-suno-share-exact-patch.mjs "$RUNNER_TEMP/state/active.js" "$RUNNER_TEMP/state/patched.js"
@@ -103,9 +111,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MEDIA_WORKER_TOKEN }}
         run: node scripts/media-worker-suno-share-deploy.mjs apply "$RUNNER_TEMP/state"
 
+      - name: Activate the existing candidate without upload (auto restore on failure)
+        if: inputs.mode == 'activate'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MEDIA_WORKER_TOKEN }}
+        run: node scripts/media-worker-suno-share-deploy.mjs activate "$RUNNER_TEMP/state"
+
       # 취소·timeout 으로 위 step 이 중간에 끊긴 경우의 마지막 안전장치. 성공했거나 활성화 전이면 아무것도 하지 않는다.
       - name: Restore OLD if activation did not finish
-        if: always() && inputs.mode == 'apply'
+        if: always() && (inputs.mode == 'apply' || inputs.mode == 'activate')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MEDIA_WORKER_TOKEN }}
         run: node scripts/media-worker-suno-share-deploy.mjs restore-if-needed "$RUNNER_TEMP/state"

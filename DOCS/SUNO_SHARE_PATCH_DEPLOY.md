@@ -1,6 +1,6 @@
 # #1604 운영 media Worker 정확 패치 배포 워크플로 (후보 · 미실행)
 
-`.github/workflows/media-worker-suno-share-exact-patch.yml` — 운영 `soridraw-media` 1개에 `GET /v1/suno-share/{code}` 만 삽입합니다. 패치 내용·SHA 는 `DOCS/SUNO_SHARE_EXACT_PATCH.md`(#2356) 그대로입니다. 그 문서의 "업로드·활성화 workflow 는 없습니다"는 #2356 시점 기준입니다.
+`.github/workflows/media-worker-suno-share-exact-patch.yml` — 운영 `soridraw-media` 1개에 `GET /v1/suno-share/{code}` 만 삽입합니다. 이미 올라간 비활성 후보를 쓰는 경로는 아래 '기존 비활성 후보 재사용'입니다. 패치 내용·SHA 는 `DOCS/SUNO_SHARE_EXACT_PATCH.md`(#2356) 그대로입니다. 그 문서의 "업로드·활성화 workflow 는 없습니다"는 #2356 시점 기준입니다.
 
 **이 파일이 있어도 배포가 승인된 것은 아닙니다.** 병합·environment 설정·secret 등록·dispatch 는 각각 별도 승인이 필요합니다.
 
@@ -49,6 +49,40 @@
    `wrangler versions deploy 8d75386b-83fa-4256-9335-347bcce99b2e@100% --name soridraw-media`
 
 업로드 뒤 활성화 전에 중단되면 트래픽 0% 버전 1개가 남습니다(서비스 영향 없음).
+
+## 기존 비활성 후보 재사용 (업로드 없음)
+
+Run 52183510891 이 올리고 활성화하지 않은 버전 `014c0c06-8bae-484b-8854-92047f5d1a13` 만 활성화합니다. 같은 workflow 의 mode 두 개이며, 두 mode 모두 업로드 step 을 실행하지 않습니다.
+
+| mode | 쓰기 | 확인 문구(= 승인 줄의 문구) |
+|---|---|---|
+| `reuse-dry-run` | 없음 | `DRYRUN-ACTIVATE-SUNO-SHARE-014c0c06-8bae-484b-8854-92047f5d1a13` |
+| `activate` | `versions deploy` 1회(롤백 시 +1) | `ACTIVATE-SUNO-SHARE-014c0c06-8bae-484b-8854-92047f5d1a13` |
+
+guard(ref·승인 댓글·environment 보호)·secret·concurrency 는 위 '실행 차단'과 같습니다. **활성화 실행은 별도 승인입니다.** 이 경로를 쓰는 동안 `apply` 는 실행하지 않습니다(새 버전을 하나 더 올립니다. 올라가면 후보가 최신이 아니게 되어 재사용 경로는 중단합니다).
+
+1. **preflight-reuse (읽기 전용)** — 하나라도 불일치·미확인이면 중단합니다.
+   - 활성 배포 단일 `OLD` 100%, `OLD` 모듈 SHA `8f1032cb…`·binding·compatibility
+   - 후보 모듈 SHA `775f90be…`·binding, compatibility date/flags 가 `OLD` 와 같음
+   - **settings 결속**: settings 응답에는 버전 ID 가 없습니다. 아래가 모두 맞을 때만 후보의 값으로 봅니다.
+     1. `GET …/workers/scripts/soridraw-media/versions` 의 첫 항목이 후보이고 `number` 가 가장 큼(공식 [List Versions](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/versions/methods/list/): "The first version in the list is the latest version.", 2026-12-28 확인). 첫 페이지만 읽습니다.
+     2. 후보 버전 조회의 `annotations` 와 settings 의 `annotations` 가 둘 다 있고, `workers/message` 가 `#1604 suno-share exact patch`, 키는 `workers/message`·`workers/tag`·`workers/triggered_by` 밖이 없으며 형식이 맞음
+     3. 그 세 키의 값이 양쪽에서 같음
+     4. 같은 버전의 두 조회 응답(`…/workers/workers/…`·`…/workers/scripts/…` versions)의 `annotations` 가 서로 모순되지 않음(`OLD`·후보 모두). 필드 생략은 모순이 아니며, 버전 응답에만 있는 키는 3번 대조에 포함합니다.
+     5. `OLD` 의 어느 응답에도 승인 업로드 문구가 없음. 문구는 버전 고유 값이 아니므로, `OLD` 에도 있으면 귀속 불명확으로 중단합니다.
+     - 2·3번은 후보 모듈 응답(`…/workers/workers/…`)의 `annotations` 만으로 성립해야 합니다.
+   - **후보 모듈 응답의 명시값**: `number` 가 있으면 버전 목록의 후보 번호와 같고, `bindings` 가 있으면 이름·타입이 매니페스트와 같으며 명시된 `text`·`bucket_name` 도 같아야 합니다. 생략은 허용합니다.
+   - settings 의 date·flags·binding 이 매니페스트와 같음, `/health`·비인증 확인
+   - 상태 폴더에 `OLD` 와 **후보에서 받은** 모듈을 저장해, 다음 step 의 오프라인 동작 비교가 후보 바이트를 검사합니다.
+2. **activate** — 배포 명령 직전에 후보가 여전히 최신 업로드인지, settings 가 preflight 와 완전히 같은지, `OLD` 단일 100% 인지 다시 확인합니다.
+3. **사후 확인·롤백** — 위 4~6 과 같습니다. 다만 이 경로의 settings 대조는 `annotations` 까지 **완전 일치**입니다(업로드가 없어 바뀔 이유가 없습니다).
+
+한계:
+- 업로드 전 settings 스냅샷은 남아 있지 않습니다. 매니페스트에 없는 항목(logpush·observability 등)은 Run 52183510891 의 값과 비교할 수 없고, 이번 실행의 preflight 이후 변화만 잡습니다.
+- `OLD` 버전 응답이 flags 를 생략하면 보조 근거인 settings 는 후보를 반영한 값입니다. 생략 = 0개는 위 'flags 판정'의 공식 문서 계약에 따릅니다.
+- 실제 버전 조회가 `annotations` 를 돌려주는지, 그 값이 settings 와 같은 형식인지, 버전 목록 응답 형식은 미검증입니다(List Versions 문서에는 지원 중단 표시가 있습니다). 다르면 쓰기 전에 중단하므로, 승인된 읽기 전용 조회 결과로 먼저 확인합니다.
+- `OLD` 응답이 `annotations` 를 생략하면 업로드 문구가 없는 것으로 봅니다.
+- 활성화 뒤 settings 의 `annotations` 가 달라지면 `OLD` 로 배포를 되돌리지만 설정 대조가 실패해 `AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED` 로 남습니다. 이 경우 현재 활성 배포를 사람이 확인합니다.
 
 ## 비용·범위
 - 실행당 Cloudflare API GET 수십 건, 버전 업로드 1·배포 1(롤백 시 +1), 운영 Worker 비인증 요청 수 건. R2 객체 읽기·쓰기, Firestore·D1 접근, 사용자 데이터 변경 없음.

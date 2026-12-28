@@ -1,5 +1,5 @@
 import { NOTE_PLAYER_FLAG, NOTE_PLAYER_REGISTRY } from '../components/explore/SunoDock';
-import { useSunoSession, startSession, stopSession } from '../components/explore/sunoSession';
+import { useSunoSession, startSession, stopSession, revokeNoteDocuments } from '../components/explore/sunoSession';
 import { useFeatureAccess, useFeatureVersionChoice } from '../hooks/useFeatureAccess';
 import { sunoTarget } from '../lib/exploreSunoPlayback';
 import { holdMusicNoteTitleDraft, isMusicNoteTitleDraftHeld, releaseMusicNoteTitleDraftHold } from '../lib/musicNoteHeldTitle';
@@ -4136,7 +4136,11 @@ export default function FavoritesPage({
     };
 
     try {
-      await Promise.all(safeSongIds.map((id) => Promise.resolve(updateFavorite(id, updates))));
+      const owner = user.uid;
+      await Promise.all(safeSongIds.map(async id => {
+        await updateFavorite(id, updates);
+        revokeNoteDocuments(owner, [id]);
+      }));
       showFavoriteToast(`${safeSongIds.length}곡을 휴지통으로 이동했습니다.`);
       return true;
     } catch (error) {
@@ -9961,11 +9965,15 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     if (!notePlayback || musicNotePreparing || isMusicNoteSharedView || musicNoteViewMode === 'sharedNote') return;
     const invalidSource = playbackSource && (shouldHideSunoUrlControls(playbackSource)
       || (!playbackSource.__catalogSummary && !canPlayNote(playbackSource, notePlayback.selected)));
-    if (invalidSource || (playingDetail && (isSelectedSongReadOnly || !canPlayNote(selectedSong, notePlayback.selected)))) {
+    // A summary is read-only until hydration. Confirmed sharing still revokes immediately.
+    const detailReady = !isFavoriteDetailOpening && !selectedSong?.__catalogSummary;
+    const invalidDetail = playingDetail && (isSharedMusicNoteItem(selectedSong)
+      || (detailReady && (isSelectedSongReadOnly || !canPlayNote(selectedSong, notePlayback.selected))));
+    if (invalidSource || invalidDetail) {
       stopSession(notePlayback);
     }
   }, [notePlayback, musicNotePreparing, isMusicNoteSharedView, musicNoteViewMode, playbackSource,
-      playingDetail, isSelectedSongReadOnly, selectedSong, verifiedNoteAdmin, notePlaybackAccess.allowed]);
+      playingDetail, isFavoriteDetailOpening, isSelectedSongReadOnly, selectedSong, verifiedNoteAdmin, notePlaybackAccess.allowed]);
   return (
     <div 
       ref={musicNotePageRootRef}

@@ -2,7 +2,7 @@
 // 실행은 .github/workflows/media-worker-suno-share-exact-patch.yml (workflow_dispatch 전용)에서만 한다.
 // secret binding 값은 조회·출력하지 않는다. 불일치 출력에도 binding 값은 넣지 않고 이름만 쓴다.
 //
-// 사용: node scripts/media-worker-suno-share-deploy.mjs <guard|preflight|apply|restore-if-needed> [상태 폴더]
+// 사용: node scripts/media-worker-suno-share-deploy.mjs <guard|preflight|apply|preflight-reuse|activate|restore-if-needed> [상태 폴더]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +11,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { ACTIVE_SHA256, MODULE_SHA256, PATCHED_SHA256, patch, sha256 } from './media-worker-suno-share-exact-patch.mjs';
 
 export const OLD_VERSION = '8d75386b-83fa-4256-9335-347bcce99b2e';
-export const PINS = { oldVersion: OLD_VERSION, activeSha: ACTIVE_SHA256, moduleSha: MODULE_SHA256, patchedSha: PATCHED_SHA256 };
+// Run 52183510891 이 올리고 활성화하지 않은 버전. 재사용 경로는 이 버전만 활성화한다.
+export const CANDIDATE_VERSION = '014c0c06-8bae-484b-8854-92047f5d1a13';
+export const PINS = {
+  oldVersion: OLD_VERSION, candidateVersion: CANDIDATE_VERSION,
+  activeSha: ACTIVE_SHA256, moduleSha: MODULE_SHA256, patchedSha: PATCHED_SHA256,
+};
 export const WORKER = 'soridraw-media';
 export const ENVIRONMENT = 'production-media-worker';
 export const APPROVAL_ISSUE = 1604;
@@ -19,6 +24,8 @@ export const APPROVER = 'andrawing1212';
 export const CONFIRM = {
   'dry-run': `DRYRUN-SUNO-SHARE-${OLD_VERSION}`,
   apply: `APPLY-SUNO-SHARE-${OLD_VERSION}`,
+  'reuse-dry-run': `DRYRUN-ACTIVATE-SUNO-SHARE-${CANDIDATE_VERSION}`,
+  activate: `ACTIVATE-SUNO-SHARE-${CANDIDATE_VERSION}`,
 };
 export const APPROVAL_PREFIX = 'MEDIA-WORKER-APPROVAL: ';
 export const UPLOAD_MESSAGE = '#1604 suno-share exact patch';
@@ -192,6 +199,13 @@ function cloudflare(ctx) {
       return v.resources || {};
     },
     settings: () => get(`/workers/scripts/${WORKER}/settings`),
+    // 공식 문서: 목록의 첫 항목이 최신 업로드다. 첫 페이지만 읽는다.
+    uploads: async () => {
+      const list = (await get(`/workers/scripts/${WORKER}/versions`)).items;
+      must(Array.isArray(list) && list.length > 0 && list.every((v) => typeof v?.id === 'string' && Number.isInteger(v.number)),
+        '미확인: 버전 목록 없음 또는 형식 오류');
+      return list;
+    },
   };
 }
 
@@ -249,7 +263,7 @@ async function inspectVersion(ctx, cf, id, expectedSha) {
     must(v.compatibility_date === runtime.compatibility_date, 'version 모듈 메타 compatibility_date 불일치');
   }
   const compatibility = { compatibility_date: runtime.compatibility_date, compatibility_flags: await resolveFlags(ctx, cf, v, runtime) };
-  return { bytes, compatibility };
+  return { bytes, compatibility, annotations: v.annotations };
 }
 
 // ---------------------------------------------------------------------------
@@ -351,7 +365,7 @@ export async function apply(ctx) {
   const { pins } = ctx;
   const cf = cloudflare(ctx);
   const state = readState(ctx);
-  must(state.old === pins.oldVersion && !state.activating && !state.done, '상태 파일이 preflight 직후가 아님');
+  must(state.old === pins.oldVersion && !state.activating && !state.done && !state.reuse, '상태 파일이 preflight 직후가 아님');
   must(sha256(readFileSync(join(ctx.stateDir, 'patched.js'))) === pins.patchedSha, '패치 파일 SHA-256 불일치');
   await assertSoleActive(cf, pins.oldVersion);
   assertSettingsPreserved(state.settings, await cf.settings());
@@ -373,13 +387,22 @@ export async function apply(ctx) {
   await assertSoleActive(cf, pins.oldVersion);
   ctx.log('UPLOAD_VERIFIED=PASS (모듈 SHA·binding·compatibility·설정 보존, 트래픽 0%)');
 
-  writeState(ctx, { ...state, newVersion, activating: true });
+  await activateAndVerify(ctx, cf, { ...state, newVersion }, dir);
+  ctx.log(`APPLY=PASS OLD=${pins.oldVersion} NEW=${newVersion}`);
+}
+
+/** newVersion@100% 배포 → 사후 확인. 배포 명령을 시작한 뒤 실패하면 OLD 로 복원한다. */
+async function activateAndVerify(ctx, cf, state, dir) {
+  const { pins } = ctx;
+  const { newVersion } = state;
+  writeState(ctx, { ...state, activating: true });
   try {
     const deployed = await run(ctx, ['versions', 'deploy', `${newVersion}@100%`, '--name', WORKER, '--config', 'wrangler.json', '--yes'], dir);
     must(deployed.status === 0, `versions deploy 실패(exit ${deployed.status})`);
     await retry(ctx, 12, () => assertSoleActive(cf, newVersion));
     await inspectVersion(ctx, cf, newVersion, pins.patchedSha);
-    assertSettingsPreserved(state.settings, await cf.settings(), { afterUpload: true });
+    // 재사용 경로의 기준 settings 는 이미 후보를 반영하므로 annotations 변화도 인정하지 않는다.
+    assertSettingsPreserved(state.settings, await cf.settings(), { afterUpload: !state.reuse });
     const health = await retry(ctx, 12, () => smoke(ctx, true));
     must(isDeepStrictEqual(health, state.health), '/health 가 배포 전과 다름');
     await assertSoleActive(cf, newVersion);
@@ -388,8 +411,80 @@ export async function apply(ctx) {
     await restoreIfNeeded(ctx);
     throw error;
   }
-  writeState(ctx, { ...state, newVersion, activating: true, done: true });
-  ctx.log(`APPLY=PASS OLD=${pins.oldVersion} NEW=${newVersion}`);
+  writeState(ctx, { ...state, activating: true, done: true });
+}
+
+// ---------------------------------------------------------------------------
+// 기존 비활성 후보 재사용: 업로드 없이 확인 → 100% 활성화. 확인은 읽기 전용.
+// ---------------------------------------------------------------------------
+async function assertLatestUpload(cf, id) {
+  const [first, ...rest] = await cf.uploads();
+  must(first.id === id && rest.every((v) => v.id !== id && v.number < first.number),
+    `후보가 최신 업로드가 아님(최신=${first.id}) — settings 가 어느 버전의 값인지 불명확`);
+}
+
+/**
+ * settings 응답에는 버전 ID 가 없다. 후보가 최신 업로드이고, 후보의 annotations 가 승인 업로드 문구를 가지며,
+ * settings.annotations 가 그것과 완전히 같을 때만 후보의 값으로 본다. 그 밖에는 모두 중단. 값은 출력하지 않는다.
+ */
+function assertSettingsBoundTo(settings, annotations) {
+  for (const [where, value] of [['후보 버전', annotations], ['settings', settings.annotations]]) {
+    must(value !== undefined, `미확인: ${where} annotations 없음`);
+    const invalid = annotationFormatErrors(value);
+    must(invalid.length === 0, `미확인: ${where} annotations 형식 오류: [${invalid}]`);
+    const unknown = Object.keys(value).filter((k) => !Object.hasOwn(UPLOAD_ANNOTATIONS, k));
+    must(unknown.length === 0, `미확인: ${where} annotations 예상 밖 키: [${unknown}]`);
+    must(value['workers/message'] === UPLOAD_MESSAGE, `${where} annotations.workers/message 가 승인 업로드 문구가 아님`);
+  }
+  const differs = Object.keys(UPLOAD_ANNOTATIONS).filter((k) => !isDeepStrictEqual(annotations[k], settings.annotations[k]));
+  must(differs.length === 0, `settings 와 후보 버전의 annotations 불일치: [${differs}]`);
+}
+
+export async function preflightReuse(ctx) {
+  const { pins, manifest } = ctx;
+  const candidate = pins.candidateVersion;
+  assertManifestComplete(manifest);
+  must(UUID.test(candidate) && candidate !== pins.oldVersion, '후보 버전 ID 형식 오류');
+  const cf = cloudflare(ctx);
+  await assertSoleActive(cf, pins.oldVersion);
+  const old = await inspectVersion(ctx, cf, pins.oldVersion, pins.activeSha);
+  await assertLatestUpload(cf, candidate);
+  const next = await inspectVersion(ctx, cf, candidate, pins.patchedSha);
+  must(isDeepStrictEqual(next.compatibility, old.compatibility), '후보 버전의 compatibility date/flags 가 활성 버전과 다름');
+  const settings = await cf.settings();
+  assertSettings(settings, manifest);
+  assertSettingsBoundTo(settings, next.annotations);
+  const health = await smoke(ctx, false);
+  await assertLatestUpload(cf, candidate);
+  await assertSoleActive(cf, pins.oldVersion);
+
+  mkdirSync(join(ctx.stateDir, 'upload'), { recursive: true });
+  writeFileSync(join(ctx.stateDir, 'active.js'), old.bytes);
+  // 다음 단계의 동작 비교가 후보의 실제 바이트를 보도록 그대로 저장한다.
+  writeFileSync(join(ctx.stateDir, 'patched.js'), next.bytes);
+  writeState(ctx, {
+    old: pins.oldVersion, reuse: true, newVersion: candidate, compatibility: old.compatibility,
+    settings: normalizeSettings(settings), health, activating: false, done: false,
+  });
+  ctx.log(`PREFLIGHT_REUSE=PASS active=${pins.oldVersion} candidate=${candidate} patched=${pins.patchedSha} bindings=${manifest.bindings.length}`);
+}
+
+export async function activate(ctx) {
+  const { pins } = ctx;
+  const cf = cloudflare(ctx);
+  const state = readState(ctx);
+  must(state.old === pins.oldVersion && state.reuse === true && state.newVersion === pins.candidateVersion
+    && !state.activating && !state.done, '상태 파일이 preflight-reuse 직후가 아님');
+  must(sha256(readFileSync(join(ctx.stateDir, 'patched.js'))) === pins.patchedSha, '패치 파일 SHA-256 불일치');
+  // 배포 명령에 필요한 config 만 만든다. 업로드는 하지 않는다.
+  const dir = writeUploadDir(ctx);
+  // 쓰기 직전 재확인.
+  await assertLatestUpload(cf, state.newVersion);
+  assertSettingsPreserved(state.settings, await cf.settings());
+  await assertSoleActive(cf, pins.oldVersion);
+
+  await activateAndVerify(ctx, cf, state, dir);
+  ctx.log(`ACTIVATE=PASS OLD=${pins.oldVersion} NEW=${state.newVersion}`);
 }
 
 /**
@@ -423,7 +518,7 @@ export async function restoreIfNeeded(ctx) {
     must(result.status === 0, `복원 deploy 실패(exit ${result.status})`);
     await retry(ctx, 12, () => assertSoleActive(cf, pins.oldVersion));
     await inspectVersion(ctx, cf, pins.oldVersion, pins.activeSha);
-    assertSettingsPreserved(state.settings, await cf.settings(), { afterUpload: true });
+    assertSettingsPreserved(state.settings, await cf.settings(), { afterUpload: !state.reuse });
     await retry(ctx, 12, () => smoke(ctx, false));
   } catch (error) {
     ctx.log(`AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED: ${error.message}`);
@@ -440,7 +535,7 @@ export async function restoreIfNeeded(ctx) {
 export async function guard({ env = process.env, fetchImpl = fetch, log = console.log } = {}) {
   must(env.GITHUB_REF === 'refs/heads/main', `main 이 아닌 ref 에서는 실행 불가: ${env.GITHUB_REF}`);
   const phrase = CONFIRM[env.MODE];
-  must(phrase, 'MODE 는 dry-run|apply');
+  must(Object.hasOwn(CONFIRM, env.MODE ?? ''), `MODE 는 ${Object.keys(CONFIRM).join('|')}`);
   must(env.CONFIRM === phrase, '확인 문구 불일치');
   const id = String(env.APPROVAL_COMMENT_ID || '');
   must(/^\d{6,20}$/.test(id), '승인 댓글 번호 형식 오류');
@@ -475,8 +570,10 @@ async function main() {
   const ctx = context({ stateDir: resolve(dir) });
   if (command === 'preflight') return preflight(ctx);
   if (command === 'apply') { must(process.env.MODE === 'apply', 'MODE=apply 아님'); return apply(ctx); }
+  if (command === 'preflight-reuse') return preflightReuse(ctx);
+  if (command === 'activate') { must(process.env.MODE === 'activate', 'MODE=activate 아님'); return activate(ctx); }
   if (command === 'restore-if-needed') return restoreIfNeeded(ctx);
-  throw new Stop('usage: <guard|preflight|apply|restore-if-needed> [상태 폴더]');
+  throw new Stop('usage: <guard|preflight|apply|preflight-reuse|activate|restore-if-needed> [상태 폴더]');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

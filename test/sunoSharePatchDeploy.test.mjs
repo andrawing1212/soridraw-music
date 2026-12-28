@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { patch, sha256 } from '../scripts/media-worker-suno-share-exact-patch.mjs';
 import {
-  APPROVAL_PREFIX, CONFIRM, OLD_VERSION, PINS, UPLOAD_MESSAGE, apply, assertSettingsPreserved, context, guard, loadManifest, preflight, restoreIfNeeded,
+  APPROVAL_PREFIX, CANDIDATE_VERSION, CONFIRM, OLD_VERSION, PINS, UPLOAD_MESSAGE, activate, apply, assertSettingsPreserved, context, guard, loadManifest,
+  preflight, preflightReuse, restoreIfNeeded,
 } from '../scripts/media-worker-suno-share-deploy.mjs';
 
 const lf = (url) => readFileSync(new URL(url, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -43,6 +44,7 @@ function world(overrides = {}) {
         return api({ deployments: [{ versions: clone(w.deployed) }] });
       }
       if (path.endsWith('/settings')) return api(clone(w.settings));
+      if (path === '/workers/scripts/soridraw-media/versions') return api({ items: clone(w.uploads) });
       let m = /^\/workers\/workers\/soridraw-media\/versions\/([\w-]+)$/.exec(path);
       if (m) {
         return api({ ...w.versionMeta, ...w.versions[m[1]].meta, id: m[1], main_module: 'index.js',modules: [{ name: 'index.js', content_base64: Buffer.from(w.versions[m[1]].code).toString('base64') }, ...(w.extraModules || [])] });
@@ -540,4 +542,143 @@ test('workflow is manual only, ref gated and environment protected', () => {
   assert.match(yml, /\n    environment: production-media-worker\n/);
   assert.deepEqual([...new Set(yml.match(/secrets\.[A-Z_]+/g))], ['secrets.CLOUDFLARE_MEDIA_WORKER_TOKEN']);
   assert(!/FIREBASE_SERVICE_ACCOUNT|wrangler(\.js)?"? deploy\b|: write/.test(yml));
+});
+
+// ---------------------------------------------------------------------------
+// 기존 비활성 후보 재사용 (업로드 없음)
+// ---------------------------------------------------------------------------
+const CAND = CANDIDATE_VERSION;
+const NOTE = { 'workers/message': UPLOAD_MESSAGE, 'workers/triggered_by': 'version_upload' };
+/** 업로드가 끝난 뒤의 상태: 후보는 최신·비활성, settings 는 후보의 annotations 를 반영. */
+function reusable(overrides = {}) {
+  const w = world(overrides);
+  w.versions[CAND] = {
+    code: patch(active, moduleSource), bindings: clone(w.versions[OLD_VERSION].bindings),
+    runtime: { compatibility_date: '2026-09-01', compatibility_flags: [] }, meta: { annotations: clone(NOTE) },
+  };
+  w.settings.annotations = clone(NOTE);
+  w.uploads = [{ id: CAND, number: 7 }, { id: OLD_VERSION, number: 6 }];
+  return w;
+}
+const reuse = async (ctx) => { await preflightReuse(ctx); await activate(ctx); };
+const activateOnly = [`versions deploy ${CAND}@100%`];
+
+test('reuse: preflight is read only, activate deploys the candidate without upload', async () => {
+  const w = reusable();
+  await run(w, async (ctx) => {
+    await preflightReuse(ctx);
+    assert.deepEqual(w.wranglerCalls, []);
+    await activate(ctx);
+    assert.equal(await restoreIfNeeded(ctx), 'not-needed');
+  });
+  assert.deepEqual(w.deployed, [{ version_id: CAND, percentage: 100 }]);
+  assert.deepEqual(w.wranglerCalls, activateOnly);
+});
+
+const meta = (w) => w.versions[CAND].meta.annotations;
+const reuseStops = {
+  '다른 활성 버전': (w) => { w.deployed = [{ version_id: OTHER, percentage: 100 }]; },
+  '후보가 이미 활성': (w) => { w.deployed = [{ version_id: CAND, percentage: 100 }]; },
+  '분할 트래픽': (w) => { w.deployed = [{ version_id: OLD_VERSION, percentage: 90 }, { version_id: CAND, percentage: 10 }]; },
+  'OLD 모듈 SHA 불일치': (w) => { w.versions[OLD_VERSION].code += '\n'; },
+  '후보 모듈 SHA 불일치': (w) => { w.versions[CAND].code += '\n'; },
+  '후보 binding 불일치': (w) => { w.versions[CAND].bindings.pop(); },
+  '후보 compatibility date': (w) => { w.versions[CAND].runtime.compatibility_date = '2026-10-01'; },
+  '후보 compatibility flags': (w) => { w.versions[CAND].runtime.compatibility_flags = ['nodejs_compat']; },
+  '더 새 업로드 존재': (w) => { w.uploads.unshift({ id: OTHER, number: 8 }); },
+  '목록 첫 항목이 최대 번호가 아님': (w) => { w.uploads.push({ id: OTHER, number: 8 }); },
+  '목록에 후보 없음': (w) => { w.uploads.shift(); },
+  '빈 버전 목록': (w) => { w.uploads = []; },
+  '버전 번호 미확인': (w) => { delete w.uploads[0].number; },
+  'settings annotations 없음': (w) => { delete w.settings.annotations; },
+  '후보 annotations 없음': (w) => { delete w.versions[CAND].meta; },
+  '후보 message 다름': (w) => { meta(w)['workers/message'] = 'x'; w.settings.annotations['workers/message'] = 'x'; },
+  'settings message 다름': (w) => { w.settings.annotations['workers/message'] = 'x'; },
+  'triggered_by 불일치': (w) => { w.settings.annotations['workers/triggered_by'] = 'upload'; },
+  'settings 에만 tag': (w) => { w.settings.annotations['workers/tag'] = 'v1'; },
+  '양쪽에 모르는 키': (w) => { meta(w)['workers/alias'] = 'x'; w.settings.annotations['workers/alias'] = 'x'; },
+  '형식 오류': (w) => { meta(w)['workers/triggered_by'] = 1; w.settings.annotations['workers/triggered_by'] = 1; },
+  'settings 설정 불일치': (w) => { w.settings.compatibility_date = '2026-10-01'; },
+};
+for (const [name, mutate] of Object.entries(reuseStops)) {
+  test(`reuse preflight stops with no write: ${name}`, async () => {
+    const w = reusable();
+    mutate(w);
+    const before = clone(w.deployed);
+    await run(w, (ctx) => assert.rejects(reuse(ctx)));
+    assert.deepEqual(w.wranglerCalls, []);
+    assert.deepEqual(w.deployed, before);
+    assert(!w.logs.join().includes('PREFLIGHT_REUSE=PASS'));
+  });
+}
+
+const changedBeforeWrite = {
+  '더 새 업로드': (w) => { w.uploads.unshift({ id: OTHER, number: 8 }); },
+  '설정 변경': (w) => { w.settings.logpush = true; },
+  'annotations 변경': (w) => { w.settings.annotations['workers/triggered_by'] = 'upload'; },
+  '다른 배포': (w) => { w.deployed = [{ version_id: OTHER, percentage: 100 }]; },
+};
+for (const [name, mutate] of Object.entries(changedBeforeWrite)) {
+  test(`reuse activate stops with no write after preflight: ${name}`, async () => {
+    const w = reusable();
+    await run(w, async (ctx) => {
+      await preflightReuse(ctx);
+      mutate(w);
+      await assert.rejects(activate(ctx));
+    });
+    assert.deepEqual(w.wranglerCalls, []);
+  });
+}
+
+test('reuse and upload paths refuse each other state files', async () => {
+  const a = reusable();
+  await run(a, async (ctx) => { await preflightReuse(ctx); await assert.rejects(apply(ctx), /preflight 직후가 아님/); });
+  assert.deepEqual(a.wranglerCalls, []);
+  const b = world();
+  await run(b, async (ctx) => { await preflight(ctx); await assert.rejects(activate(ctx), /preflight-reuse 직후가 아님/); });
+  assert.deepEqual(b.wranglerCalls, []);
+});
+
+test('reuse: post check failure restores OLD without upload', async () => {
+  const w = reusable({ brokenNewRoute: true });
+  await run(w, (ctx) => assert.rejects(reuse(ctx), /suno-share/));
+  onlyOld(w);
+  assert.deepEqual(w.wranglerCalls, [...activateOnly, `versions deploy ${OLD_VERSION}@100%`]);
+  assert(w.logs.some((l) => l.startsWith('AUTO_RESTORE_OLD=PASS')));
+});
+
+test('reuse: any annotations change after activation restores OLD and asks for a human check', async () => {
+  const w = reusable({ deployFailure: (x, id) => { if (id === CAND) x.settings.annotations['workers/triggered_by'] = 'deployment'; return null; } });
+  await run(w, (ctx) => assert.rejects(reuse(ctx), /annotations/));
+  onlyOld(w);
+  assert(w.logs.some((l) => l.startsWith('AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED')));
+});
+
+test('reuse: restore never overwrites an unrelated deployment', async () => {
+  const w = reusable({ deployFailure: (x) => { x.deployed = [{ version_id: OTHER, percentage: 100 }]; return { status: 1, output: '' }; } });
+  await run(w, (ctx) => assert.rejects(reuse(ctx), /덮어쓰지 않음/));
+  assert.deepEqual(w.wranglerCalls, activateOnly);
+  assert.equal(w.deployed[0].version_id, OTHER);
+});
+
+test('guard requires a separate approval line for the reuse modes', async () => {
+  const c = '/issues/comments/8128329826';
+  const body = { issue_url: '/issues/1604', user: { login: 'andrawing1212' } };
+  for (const mode of ['reuse-dry-run', 'activate']) {
+    const env = { ...goodEnv, MODE: mode, CONFIRM: CONFIRM[mode] };
+    await guard({ env, fetchImpl: github({ [c]: { ...body, body: APPROVAL_PREFIX + CONFIRM[mode] } }), log() {} });
+    await assert.rejects(guard({ env, fetchImpl: github(), log() {} }), /승인 줄/);
+  }
+  await assert.rejects(guard({ env: { ...goodEnv, MODE: 'constructor' }, fetchImpl: github(), log() {} }), /MODE/);
+});
+
+test('workflow runs no upload step in the reuse modes', () => {
+  const yml = lf('../.github/workflows/media-worker-suno-share-exact-patch.yml');
+  const steps = yml.split('\n      - ');
+  const commandsFor = (mode) => steps
+    .filter((step) => new RegExp(`if: .*inputs\\.mode == '${mode}'`).test(step))
+    .map((step) => /media-worker-suno-share-deploy\.mjs (\S+)/.exec(step)?.[1]);
+  assert.deepEqual(commandsFor('activate'), ['preflight-reuse', 'activate', 'restore-if-needed']);
+  assert.deepEqual(commandsFor('reuse-dry-run'), ['preflight-reuse']);
+  assert.deepEqual(commandsFor('apply'), ['preflight', 'apply', 'restore-if-needed']);
 });

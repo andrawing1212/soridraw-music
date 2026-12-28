@@ -215,7 +215,8 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
     log(`COLLECTION=COMPLETE calls=${guarded.count()}`);
     const pick = (notes) => ANNOTATION_VALUES.map((k) => notes[k]);
     const same = (notes) => isDeepStrictEqual(pick(settingsNotes), pick(notes));
-    const match = same(boundNotes) ? 'CANDIDATE' : same(oldNotes) ? 'OLD' : 'NEITHER';
+    // 병합만 보면 모듈 응답의 누락이 가려진다. 모듈 원본과 병합본 모두 settings 와 같아야 한다(#2361).
+    const match = same(candidateNotes) && same(boundNotes) ? 'CANDIDATE' : same(oldNotes) ? 'OLD' : 'NEITHER';
     const known = Object.keys(settingsNotes).every((k) => ANNOTATION_VALUES.includes(k));
     log(`EVIDENCE SETTINGS_ANNOTATIONS_MATCH=${match} SETTINGS_UNKNOWN_KEYS=${known ? 'NO' : 'YES'}`);
     const eligible = match === 'CANDIDATE' && known;

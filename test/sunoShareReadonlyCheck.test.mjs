@@ -100,6 +100,8 @@ const stops = [
   ['후보 message 타입', 3, (w) => { w.results[2].annotations['workers/message'] = 42; }],
   ['후보 message 다름', 3, (w) => { w.results[2].annotations['workers/message'] = 'other'; }],
   ['후보 message 가 두 응답 모두 없음', 5, (w) => { delete w.results[2].annotations['workers/message']; }],
+  ['message 가 버전 응답·settings 에만 있음', 6, (w) => { delete w.results[2].annotations['workers/message']; w.results[4].annotations = { 'workers/message': UPLOAD_MESSAGE }; }],
+  ['tag 가 버전 응답·settings 에만 있음', 6, (w) => { w.results[4].annotations = { 'workers/tag': 'v1' }; w.results[5].annotations['workers/tag'] = 'v1'; }],
   ['OLD 에도 승인 업로드 문구', 4, (w) => { w.results[3].annotations = { 'workers/message': UPLOAD_MESSAGE }; }],
   ['버전 응답에만 있는 tag 가 settings 에 없음', 6, (w) => { w.results[4].annotations = { 'workers/tag': 'tag1' }; }],
   ['모듈 응답에만 있는 tag 가 settings 에 없음', 6, (w) => { w.results[2].annotations['workers/tag'] = 'tag1'; }],
@@ -156,8 +158,6 @@ test('정상: 버전 응답의 annotations 일부 명시(같은 값)는 모순�
 
 for (const [name, mutate] of [
   ['tag 가 두 후보 응답과 settings 에 동일', (w) => { for (const i of [2, 5]) w.results[i].annotations['workers/tag'] = 'tag1'; w.results[4].annotations = { 'workers/tag': 'tag1' }; }],
-  ['tag 가 버전 응답과 settings 에만 있음', (w) => { w.results[4].annotations = { 'workers/tag': 'tag1' }; w.results[5].annotations['workers/tag'] = 'tag1'; }],
-  ['message 가 버전 응답에만 있음', (w) => { delete w.results[2].annotations['workers/message']; w.results[4].annotations = { 'workers/message': UPLOAD_MESSAGE }; }],
 ]) {
   test(`정상: ${name}`, async () => {
     const w = world();

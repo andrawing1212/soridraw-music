@@ -90,7 +90,7 @@ index 73a8676..6f039a8 100644
          : target ? '이 단축 링크의 곡 ID를 확인할 수 없습니다. 원본을 열어 주세요.'
          : '지원하지 않는 Suno 링크입니다.'}</p>}
 diff --git a/src/components/explore/SunoDock.tsx b/src/components/explore/SunoDock.tsx
-index ae79923..a1e1a9b 100644
+index ae79923..808675f 100644
 --- a/src/components/explore/SunoDock.tsx
 +++ b/src/components/explore/SunoDock.tsx
 @@ -1,8 +1,9 @@
@@ -115,7 +115,7 @@ index ae79923..a1e1a9b 100644
    const { audioRef } = useGlobalPlayer();
    const { pathname } = useLocation();
    const host = useRef<HTMLDivElement>(null);
-@@ -47,89 +47,74 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
+@@ -47,89 +47,88 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
      };
    }, [allowed, session, audioRef, note]);
  
@@ -149,7 +149,7 @@ index ae79923..a1e1a9b 100644
 -      const split = box && box.width > 0 && pane?.getAttribute('aria-hidden') !== 'true';
 -      // A folded result pane has no usable rectangle. Reserve a separate
 -      // bottom row below the builder without moving the iframe to another host.
-+      const [rail, pane, divider, builder, main] = nodes;
++      const [rail, pane, divider, builder, main, bar, toggle] = nodes;
 +      const side = rail?.getBoundingClientRect();
 +      const thumb = !!(mini && innerWidth >= 1100 && pathname !== '/explore' &&
 +        side && side.width >= 100 && side.right <= innerWidth && side.left >= 0 &&
@@ -178,10 +178,19 @@ index ae79923..a1e1a9b 100644
 +      if (studio && !folded && hit?.width && hit.left < (area?.right ?? 0) && hit.right > left) left = hit.right;
 +      if (thumb && side) {
 +        left = side.left + (side.width - 48) / 2;
-+        right = innerWidth - left - 48;
++        right = document.documentElement.clientWidth - left - 48;
 +      }
 +      dock!.style.setProperty('--pane-left', left + 'px');
 +      dock!.style.setProperty('--pane-right', right + 'px');
++      // Only lift floating controls that share horizontal space with this dock.
++      // Measuring x only avoids feedback when the vertical offset changes.
++      const edge = document.documentElement.clientWidth - right;
++      for (const control of [bar, toggle]) {
++        if (!control) continue;
++        const rect = (control.querySelector('.soridraw-studio-action-panel') || control).getBoundingClientRect();
++        control.toggleAttribute('data-suno-lift', studio && !thumb && rect.width > 0 &&
++          rect.right > left && rect.left < edge);
++      }
 +      document.body.style.setProperty('--suno-builder-top', (studio && folded && box ? Math.max(0,box.top) : 0) + 'px');
      }
      const size = new ResizeObserver(measure);
@@ -201,9 +210,13 @@ index ae79923..a1e1a9b 100644
 -      divider = handle;
 -      action = control;
 +      const next = ['.soridraw-studio-dashboard-panel','#soridraw-studio-result-pane',
-+        'body > .soridraw-studio-splitter','#soridraw-studio-builder-pane','.soridraw-studio-main']
++        'body > .soridraw-studio-splitter','#soridraw-studio-builder-pane','.soridraw-studio-main',
++        'body > .soridraw-studio-action-bar--tracking[data-soridraw-placement="floating"]',
++        'body > .soridraw-studio-action-collapsed[data-soridraw-placement="floating"]',
++        'body > .soridraw-studio-action-bar--tracking .soridraw-studio-action-panel']
 +        .map(selector => document.querySelector<HTMLElement>(selector));
 +      if (next.every((node,i) => nodes[i] === node)) return;
++      for (const control of nodes.slice(5,7)) control?.removeAttribute('data-suno-lift');
        size.disconnect();
 -      if (action) size.observe(action);
 -      if (divider) size.observe(divider);
@@ -225,7 +238,7 @@ index ae79923..a1e1a9b 100644
      });
 -    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-hidden', 'data-soridraw-placement'] });
 -    window.addEventListener('resize', measure);
-+    observer.observe(document.body,{childList:true, subtree:true, attributes:true, attributeFilter:['aria-hidden']});
++    observer.observe(document.body,{childList:true, subtree:true, attributes:true, attributeFilter:['aria-hidden','data-soridraw-placement']});
 +    window.addEventListener('resize',measure);
      return () => {
 -      document.body.style.removeProperty('--suno-action');
@@ -233,6 +246,7 @@ index ae79923..a1e1a9b 100644
 -      layout.disconnect();
 -      window.removeEventListener('scroll', avoidFooter);
 -      observer.disconnect();
++      for (const control of nodes.slice(5,7)) control?.removeAttribute('data-suno-lift');
        size.disconnect();
 -      window.removeEventListener('resize', measure);
 +      observer.disconnect();
@@ -252,7 +266,7 @@ index ae79923..a1e1a9b 100644
          if (session.source === 'explore' && session.trigger.isConnected) session.trigger.focus({ preventScroll: true });
        }} badge={<FeatureTestBadge featureKey={NOTE_PLAYER_FLAG} access={access} registry={registry} />} />
 diff --git a/src/components/explore/exploreSunoPlayer.css b/src/components/explore/exploreSunoPlayer.css
-index 6d6b553..33f4c8f 100644
+index 6d6b553..7e09edb 100644
 --- a/src/components/explore/exploreSunoPlayer.css
 +++ b/src/components/explore/exploreSunoPlayer.css
 @@ -1,7 +1,7 @@
@@ -363,8 +377,8 @@ index 6d6b553..33f4c8f 100644
 -  .suno-actions :is(a, button) { width: 36px; }
 -  .suno-actions span { font-size: 9px; line-height: 10px; white-space: normal; text-align: center; }
 -  .suno-actions:has(span) :is(a, button) { height: 38px; }
-+body:has(> .suno-dock:not([data-thumb])) > :is(.soridraw-studio-action-bar--tracking,.soridraw-studio-action-collapsed)[data-soridraw-placement="floating"] {
-+  translate:0 calc(-1 * var(--suno-space));
++html body:has(> .suno-dock:not([data-thumb])) > :is(.soridraw-studio-action-bar--tracking,.soridraw-studio-action-collapsed)[data-soridraw-placement="floating"][data-suno-lift] {
++  translate:0 calc(-1 * var(--suno-space)) !important;
  }
 diff --git a/src/pages/ExplorePage.tsx b/src/pages/ExplorePage.tsx
 index 904a8dc..5a09aad 100644
@@ -379,6 +393,49 @@ index 904a8dc..5a09aad 100644
                return;
              }
              openSuno();
+diff --git a/src/pages/FavoritesPage.tsx b/src/pages/FavoritesPage.tsx
+index b6b5489..e19a047 100644
+--- a/src/pages/FavoritesPage.tsx
++++ b/src/pages/FavoritesPage.tsx
+@@ -1,6 +1,6 @@
+ import { NOTE_PLAYER_FLAG, NOTE_PLAYER_REGISTRY } from '../components/explore/SunoDock';
+ import { useSunoSession, startSession, stopSession, revokeNoteDocuments } from '../components/explore/sunoSession';
+-import { useFeatureAccess, useFeatureVersionChoice } from '../hooks/useFeatureAccess';
++import { useFeatureAccess } from '../hooks/useFeatureAccess';
+ import { sunoTarget } from '../lib/exploreSunoPlayback';
+ import { holdMusicNoteTitleDraft, isMusicNoteTitleDraftHeld, releaseMusicNoteTitleDraftHold } from '../lib/musicNoteHeldTitle';
+ import { createMusicNoteFenceApplicationTransport, readPrivateMusicNoteFenceEpoch, MUSIC_NOTE_FENCE_ENABLED, splitMusicNoteFencePatch } from '../services/musicNoteFenceCandidate';
+@@ -4483,11 +4483,10 @@ export default function FavoritesPage({
+     parentAllowed: Boolean(user?.uid && !isMusicNoteSharedView && musicNoteViewMode !== 'sharedNote'),
+     registry: NOTE_PLAYER_REGISTRY,
+   });
+-  const { canChoose: verifiedNoteAdmin } = useFeatureVersionChoice(NOTE_PLAYER_FLAG);
+   const session = useSunoSession();
+   const notePlayback = session?.source === 'note' ? session : null;
+   const canPlayNote = (song: any, url: string) => Boolean(
+-    verifiedNoteAdmin && notePlaybackAccess.allowed && !notePlaybackAccess.loading
++    notePlaybackAccess.allowed && !notePlaybackAccess.loading
+     && user?.uid && song && !shouldHideSunoUrlControls(song)
+     && (!song.uid || song.uid === user.uid) && (!song.ownerUid || song.ownerUid === user.uid)
+     && getFavoriteDocumentId(song) && sunoTarget(url)
+@@ -4500,7 +4499,7 @@ export default function FavoritesPage({
+     }
+     const link = getFavoriteSunoLinks(song).find(item => item.url === selected);
+     startSession({ source: 'note',
+-      uid: user.uid, id: getFavoriteDocumentId(song), selected, detail,
++      uid: user.uid, id: getFavoriteDocumentId(song), selected, detail, coverUrl: link?.coverUrl,
+       title: link?.title || getCombinedFavoriteTitle(song) || 'Suno',
+     });
+   };
+@@ -9973,7 +9972,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
+       stopSession(notePlayback);
+     }
+   }, [notePlayback, musicNotePreparing, isMusicNoteSharedView, musicNoteViewMode, playbackSource,
+-      playingDetail, isFavoriteDetailOpening, isSelectedSongReadOnly, selectedSong, verifiedNoteAdmin, notePlaybackAccess.allowed]);
++      playingDetail, isFavoriteDetailOpening, isSelectedSongReadOnly, selectedSong, notePlaybackAccess.allowed]);
+   return (
+     <div 
+       ref={musicNotePageRootRef}
 diff --git a/src/components/explore/sunoLayout.ts b/src/components/explore/sunoLayout.ts
 new file mode 100644
 index 0000000..25e2ffe
@@ -394,10 +451,10 @@ index 0000000..25e2ffe
 +}
 diff --git a/test/sunoLocal516.mjs b/test/sunoLocal516.mjs
 new file mode 100644
-index 0000000..136e1ab
+index 0000000..8994b0f
 --- /dev/null
 +++ b/test/sunoLocal516.mjs
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,85 @@
 +// LOCAL only. node --import tsx test/sunoLocal516.mjs
 +import assert from 'node:assert/strict';
 +import {readFileSync} from 'node:fs';
@@ -442,3 +499,44 @@ index 0000000..136e1ab
 +assert.equal(allowed('public',true,'me',false,false,true),false);
 +assert.equal(allowed('public',true,'me',false,false,false,'https://suno.com/s/other'),false);
 +console.log('PASS defaults, gestures, width model, isolated Note access candidate');
++
++// Exercise the actual Note launcher and positioning function with synthetic rectangles.
++assert(!body.includes('verifiedNoteAdmin'));
++const launchCode=file.slice(file.indexOf('  const openNoteLink ='),file.indexOf('  const openFavoriteSunoUrl ='));
++const launch=new Function('user','canPlayNote','getFavoriteSunoLinks','startSession','getFavoriteDocumentId','getCombinedFavoriteTitle',
++  transformSync(launchCode,{loader:'ts'}).code+';return openNoteLink');
++let active;
++const open=launch({uid:'me'},()=>true,()=>[{url:'first',coverUrl:'one'},{url,coverUrl:'two'},{url:'empty'}],s=>active=s,()=> 'id',()=> 'title');
++open({},url,false); assert.equal(active.coverUrl,'two');
++open({},'empty',true); assert.equal(active.coverUrl,undefined);
++const dockCode=readFileSync('src/components/explore/SunoDock.tsx','utf8');
++const measureCode=dockCode.slice(dockCode.indexOf('    function measure()'),dockCode.indexOf('    const size ='));
++const measure=new Function('nodes','dock','document','pathname','mini','innerWidth',transformSync(measureCode,{loader:'ts'}).code+';measure()');
++const element=(left,right,hidden=false)=>({
++  style:{setProperty(k,v){this[k]=v}},querySelector:()=>null,closest:()=>null,
++  getAttribute:()=>String(hidden),toggleAttribute(k,v){this[k]=v},
++  getBoundingClientRect:()=>({left,right,width:right-left,top:60})
++});
++for(const width of [320,390,820,1100,1440]){
++  for(const folded of [true,false]){
++    const split=width>=1100 && !folded;
++    const pane=element(split?width/2:0,width,folded);
++    const builder=element(0,split?width/2:width);
++    const bar=element(12,split?width/2-10:width-12),toggle=element(12,56);
++    const doc={documentElement:{clientWidth:width-10},body:element(0,width)};
++    const dock=element(0,width);
++    const nodes=[null,pane,null,builder,null,bar,toggle];
++    measure(nodes,dock,doc,'/studio',false,width);
++    for(const control of [bar,toggle])assert.equal(control['data-suno-lift'],!split);
++    measure(nodes,dock,doc,'/explore',false,width);
++    assert.equal(bar['data-suno-lift'],false);
++    if(width>=1100){
++      nodes[0]=element(width-302,width-10);
++      measure(nodes,dock,doc,'/studio',true,width);
++      assert.equal(bar['data-suno-lift'],false);
++      assert.equal(width-10-parseFloat(dock.style['--pane-left'])-parseFloat(dock.style['--pane-right']),48);
++    }
++  }
++}
++assert(css.includes('[data-suno-lift]') && css.includes('translate:0 calc(-1 * var(--suno-space)) !important'));
++console.log('PASS selected cover, action overlap model, rail width with scrollbar');

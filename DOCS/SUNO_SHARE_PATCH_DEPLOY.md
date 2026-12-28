@@ -31,6 +31,18 @@
    - 근거: Cloudflare 공식 API 문서 [Get Version](https://developers.cloudflare.com/api/workers/legacy/scripts/versions/methods/get/) · [Versions get](https://developers.cloudflare.com/api/workers/versions/methods/get/) — "Responses omit the field when the list is empty, so a missing field means the version sets zero flags." (2026-12-28 확인). [settings 조회](https://developers.cloudflare.com/api/workers/legacy/scripts/script-and-version-settings/methods/get/) 문서에는 생략 규칙도, 어느 버전 기준인지도 없어 보조 근거로만 씁니다.
 2. **patch**: 읽어 온 활성 모듈에만 삽입, 결과 SHA `775f90be…` 일치 필수. `main` 소스 재번들 없음. 패치 전후 모듈의 동작 비교를 네트워크 없이 한 번 더 실행.
 3. **upload**: `wrangler@4.147.0 versions upload --no-bundle`(`keep_vars`, 트래픽 0%). 업로드 버전의 모듈 SHA·binding·compatibility(date/flags 는 기존 활성 버전과 정확히 일치), settings 전체 보존, `OLD` 100% 유지를 확인한 뒤에만 다음 단계.
+   - **설정 보존**: 업로드 전(preflight ↔ apply 시작)에는 `annotations` 까지 완전히 같아야 합니다. 이 실행의 업로드 뒤(업로드 확인·활성화 확인·복원 확인)에만 `annotations` 의 아래 변화를 인정하며, 어떤 변화든 `workers/message` 가 이 실행의 업로드 문구여야 합니다.
+
+     | 키 | 인정 조건 | 근거 |
+     |---|---|---|
+     | `workers/message` | 값이 `#1604 suno-share exact patch` | 이 실행의 `versions upload --message` 값 |
+     | `workers/tag` | 사라짐(추가·변경은 중단) | `--tag` 를 보내지 않음 · annotations 는 상속되지 않음 |
+     | `workers/triggered_by` | 있어야 함(아래 형식 검사 적용) | 서버가 설정하는 읽기 전용 값(값 목록은 문서에 없음) |
+
+     **형식 검사는 변화 판정과 별개**이며 바뀌지 않은 값에도 적용합니다. `annotations` 는 생략하거나 객체여야 하고(null·배열·문자열 중단), 위 세 키는 있으면 문자열이어야 하며 `workers/triggered_by` 는 공백만일 수 없습니다. preflight 에서 걸리면 업로드하지 않습니다.
+
+     그 밖의 키 변화와 다른 settings 항목의 차이도 모두 중단입니다. 오류 문구에는 키 이름만 씁니다.
+   - 근거: [settings 조회](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/script_and_version_settings/methods/get/) — "Annotations are not inherited across settings updates; omitting this field means the new version will have no annotations.", `workers/triggered_by` "This is read-only and set by the server." (2026-12-28 확인). 문서에는 annotations 의 런타임 영향 설명이 없습니다. wrangler 4.147.0 업로드 요청의 annotations 는 message·tag·alias 뿐입니다.
 4. **activate**: `versions deploy <NEW>@100%`.
 5. **사후 확인**: 활성 버전·모듈 SHA·설정 보존, `/health` 필드·키 동일, 비인증 Catalog 401, App Check 없는 `/v1/suno-share/x`(Origin `https://soridraw.com`) 401 `APP_CHECK_REQUIRED`.
 6. **롤백**: 활성화 시작 뒤 실패하면 `OLD@100%` 재배포 후 모듈 SHA·설정·health 재확인. 취소·timeout 은 마지막 step 이 처리(러너 자체가 종료되면 보장할 수 없음). 복원을 쓰기 직전에 활성 상태를 다시 조회해(실패 시 최대 12회) 이 실행의 `NEW` 또는 `OLD` 단일 100% 일 때만 씁니다. 끝까지 미확인이거나 다른 버전·분할 트래픽이면 덮어쓰지 않고 실패하며, 현재 활성 배포를 확인한 뒤 사람이 판단합니다. 조회와 배포 명령 사이의 짧은 간격에 들어온 배포는 막을 수 없습니다(Cloudflare 조건부 배포 없음). `AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED` 가 나오면 수동 복원:
@@ -51,5 +63,6 @@
 - Run 52175525382 의 로그에는 응답 원문이 없어, 당시 버전 응답이 필드를 생략한 것인지 `null`·타입 오류였는지 확정할 수 없습니다(이제 오류 문구로 구분).
 - 실제 settings 응답이 `compatibility_flags: []` 를 명시하는지. 생략하면 preflight 가 쓰기 전에 중단합니다.
 - settings 응답에는 버전 ID 가 없어 활성 버전 전용 값이라는 보장은 없습니다. 버전별 근거는 위 문서 계약입니다.
+- Run 52183510891 은 업로드 직후 settings 의 `annotations` 만 달라져 중단했습니다(활성 배포는 `OLD`). settings 가 활성 버전이 아니라 최근 업로드 버전을 반영한다고 **추정**됩니다. 달라진 키·값은 로그에 없어 미확인이며, 위 인정 조건 밖이면 다시 활성화 전에 중단합니다.
 - 실제 버전 조회 응답이 `id` 를 돌려주는지. 없으면 preflight 가 쓰기 전에 중단합니다.
 - Cloudflare 출발 `suno.com` 307, 실제 App Check 토큰, 실기기.

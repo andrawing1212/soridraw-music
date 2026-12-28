@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { patch, sha256 } from '../scripts/media-worker-suno-share-exact-patch.mjs';
 import {
-  APPROVAL_PREFIX, CONFIRM, OLD_VERSION, PINS, apply, context, guard, loadManifest, preflight, restoreIfNeeded,
+  APPROVAL_PREFIX, CONFIRM, OLD_VERSION, PINS, UPLOAD_MESSAGE, apply, assertSettingsPreserved, context, guard, loadManifest, preflight, restoreIfNeeded,
 } from '../scripts/media-worker-suno-share-deploy.mjs';
 
 const lf = (url) => readFileSync(new URL(url, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -361,6 +361,121 @@ test('flags omitted + matching module meta date: preflight and apply pass', asyn
   w.versions[OLD_VERSION].meta = meta;
   await run(w, full);
   assert.deepEqual(w.deployed, [{ version_id: NEW, percentage: 100 }]);
+});
+
+// ---- 업로드 뒤 settings.annotations (Run 52183510891) ----
+const BEFORE = { 'workers/message': 'earlier-note', 'workers/triggered_by': 'upload' };
+const AFTER = { 'workers/message': UPLOAD_MESSAGE, 'workers/triggered_by': 'version_upload' };
+const annotated = (before, after, extra = {}) => {
+  const w = world({ afterUpload: (x) => { if (after === undefined) delete x.settings.annotations; else x.settings.annotations = clone(after); }, ...extra });
+  if (before !== undefined) w.settings.annotations = clone(before);
+  return w;
+};
+
+const acceptedAnnotations = {
+  'message·triggered_by 변경': [BEFORE, AFTER],
+  '기존 tag 가 사라짐': [{ ...BEFORE, 'workers/tag': 'v1' }, AFTER],
+  '기존 annotations 없음': [undefined, AFTER],
+  '변화 없음': [AFTER, AFTER],
+};
+for (const [name, [before, after]] of Object.entries(acceptedAnnotations)) {
+  test(`upload annotations accepted: ${name}`, async () => {
+    const w = annotated(before, after);
+    await run(w, full);
+    assert.deepEqual(w.deployed, [{ version_id: NEW, percentage: 100 }]);
+    assert(!w.logs.join().includes('earlier-note'));
+  });
+}
+
+const rejectedAnnotations = {
+  '다른 message': [BEFORE, { ...AFTER, 'workers/message': 'someone else' }, /annotations\.workers\/message/],
+  'message 없음': [BEFORE, { 'workers/triggered_by': 'version_upload' }, /annotations\.workers\/message/],
+  'triggered_by 만 변경': [BEFORE, { ...BEFORE, 'workers/triggered_by': 'secret' }, /annotations\.workers\/message/],
+  'tag 추가': [BEFORE, { ...AFTER, 'workers/tag': 'v2' }, /annotations\.workers\/tag/],
+  'tag 변경': [{ ...BEFORE, 'workers/tag': 'v1' }, { ...AFTER, 'workers/tag': 'v2' }, /annotations\.workers\/tag/],
+  'triggered_by 없음': [BEFORE, { 'workers/message': UPLOAD_MESSAGE }, /annotations\.workers\/triggered_by/],
+  'triggered_by 빈 값': [BEFORE, { ...AFTER, 'workers/triggered_by': '' }, /annotations\.workers\/triggered_by/],
+  'triggered_by 타입 오류': [BEFORE, { ...AFTER, 'workers/triggered_by': 1 }, /annotations\.workers\/triggered_by/],
+  '모르는 키': [BEFORE, { ...AFTER, 'workers/alias': 'x' }, /annotations\.workers\/alias/],
+  'annotations null': [BEFORE, null, /\[annotations\]/],
+  'annotations 배열': [BEFORE, [], /\[annotations\]/],
+  'annotations 문자열': [BEFORE, 'x', /\[annotations\]/],
+  'annotations 삭제': [BEFORE, undefined, /annotations\.workers\/message/],
+};
+for (const [name, [before, after, message]] of Object.entries(rejectedAnnotations)) {
+  test(`no activation after upload: annotations ${name}`, async () => {
+    const w = annotated(before, after);
+    await run(w, (ctx) => assert.rejects(full(ctx), message));
+    onlyOld(w);
+    assert.deepEqual(w.wranglerCalls, ['versions upload --no-bundle']);
+  });
+}
+
+test('allowed annotations never hide another setting change', async () => {
+  const w = world({ afterUpload: (x) => { x.settings.annotations = clone(AFTER); x.settings.logpush = true; } });
+  w.settings.annotations = clone(BEFORE);
+  await run(w, (ctx) => assert.rejects(full(ctx), /설정이 보존되지 않음: \[logpush\]/));
+  assert.deepEqual(w.wranglerCalls, ['versions upload --no-bundle']);
+});
+
+test('annotations change before upload stops with no write', async () => {
+  const w = annotated(BEFORE, AFTER);
+  await run(w, async (ctx) => {
+    await preflight(ctx);
+    w.settings.annotations = clone(AFTER);
+    await assert.rejects(apply(ctx), /설정이 보존되지 않음: \[annotations\]/);
+  });
+  assert.deepEqual(w.wranglerCalls, []);
+});
+
+test('post check failure with upload annotations still restores OLD and reports PASS', async () => {
+  const w = annotated(BEFORE, AFTER, { brokenNewRoute: true });
+  await run(w, (ctx) => assert.rejects(full(ctx), /suno-share/));
+  onlyOld(w);
+  assert(w.logs.some((l) => l.startsWith('AUTO_RESTORE_OLD=PASS')));
+});
+
+test('unknown annotation after activation fails the post check and writes OLD back', async () => {
+  const w = annotated(BEFORE, AFTER, { deployFailure: (x, id) => { if (id === NEW) x.settings.annotations['workers/alias'] = 'x'; return null; } });
+  await run(w, (ctx) => assert.rejects(full(ctx), /workers\/alias/));
+  onlyOld(w);
+  assert(w.logs.some((l) => l.startsWith('AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED')));
+});
+
+// 형식 검사는 변화 여부와 무관하다. 업로드 전부터 잘못된 값은 preflight 에서 쓰기 0 으로 중단한다.
+const malformed = {
+  'null': [null, null],
+  '배열': [[], []],
+  '문자열': ['x', 'x'],
+  '숫자형 triggered_by 유지': [{ ...BEFORE, 'workers/triggered_by': 7 }, { ...AFTER, 'workers/triggered_by': 7 }],
+  '객체 tag 삭제': [{ ...BEFORE, 'workers/tag': {} }, AFTER],
+  '숫자 tag 유지': [{ ...BEFORE, 'workers/tag': 1 }, { ...AFTER, 'workers/tag': 1 }],
+  '숫자 message': [{ ...BEFORE, 'workers/message': 1 }, AFTER],
+  '공백 triggered_by': [{ ...BEFORE, 'workers/triggered_by': '  ' }, AFTER],
+};
+for (const [name, [before, after]] of Object.entries(malformed)) {
+  test(`preflight stops before upload: annotations ${name}`, async () => {
+    const w = annotated(before, after);
+    await run(w, (ctx) => assert.rejects(full(ctx), /annotations 형식 오류/));
+    onlyOld(w);
+    assert.deepEqual(w.wranglerCalls, []);
+    assert(!w.logs.join().includes('PREFLIGHT=PASS'));
+  });
+
+  test(`no activation after upload: annotations 업로드 뒤 비정상 ${name}`, async () => {
+    // 업로드 전은 정상, 업로드 뒤에만 비정상 값이 나타난다.
+    const bad = after === AFTER ? before : after;
+    const w = annotated(BEFORE, bad);
+    await run(w, (ctx) => assert.rejects(full(ctx), /annotations/));
+    onlyOld(w);
+    assert.deepEqual(w.wranglerCalls, ['versions upload --no-bundle']);
+  });
+}
+
+test('unchanged malformed annotations never count as preserved', () => {
+  for (const annotations of [null, [], { 'workers/tag': {} }]) {
+    assert.throws(() => assertSettingsPreserved({ annotations, bindings: [] }, { annotations, bindings: [] }, { afterUpload: true }), /형식 오류/);
+  }
 });
 
 // ---------------------------------------------------------------------------

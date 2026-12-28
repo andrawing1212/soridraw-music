@@ -21,6 +21,7 @@ export const CONFIRM = {
   apply: `APPLY-SUNO-SHARE-${OLD_VERSION}`,
 };
 export const APPROVAL_PREFIX = 'MEDIA-WORKER-APPROVAL: ';
+export const UPLOAD_MESSAGE = '#1604 suno-share exact patch';
 
 const BASE = 'https://soridraw-media.andrawing1212.workers.dev';
 const PROD_ORIGIN = 'https://soridraw.com';
@@ -79,6 +80,8 @@ export function assertSettings(settings, manifest) {
   must(Array.isArray(settings.compatibility_flags), '미확인: settings compatibility_flags 없음');
   must(isDeepStrictEqual([...settings.compatibility_flags].sort(), manifest.compatibility_flags), 'settings compatibility_flags 불일치');
   assertBindings(settings.bindings, manifest, 'settings');
+  const invalid = annotationFormatErrors(settings.annotations);
+  must(invalid.length === 0, `미확인: settings annotations 형식 오류: [${invalid}]`);
 }
 
 /** 설정 보존 비교용. secret binding 은 이름·타입만 남긴다. */
@@ -89,11 +92,53 @@ export function normalizeSettings(settings) {
   return JSON.parse(JSON.stringify({ ...settings, bindings }));
 }
 
-export function assertSettingsPreserved(before, after) {
+/**
+ * 업로드 뒤 settings.annotations 에서 인정하는 변화(DOCS/SUNO_SHARE_PATCH_DEPLOY.md '설정 보존').
+ * annotations 는 버전 설명 값이고 설정 갱신 사이에 상속되지 않는다. 아래 세 키 밖의 변화는 모두 중단한다.
+ */
+const UPLOAD_ANNOTATIONS = {
+  // 이 실행이 --message 로 보낸 값
+  'workers/message': (value) => value === UPLOAD_MESSAGE,
+  // --tag 를 보내지 않으므로 사라지는 것만 인정(추가·변경은 중단)
+  'workers/tag': (value) => value === undefined,
+  // 서버가 정하는 읽기 전용 값. 문서에 값 목록이 없어 값은 제한하지 않는다(형식은 아래에서 확인)
+  'workers/triggered_by': (value) => value !== undefined,
+};
+
+/**
+ * annotations 형식 검사(변화 판정과 별개, 바뀌지 않은 값에도 적용). 생략은 허용하고,
+ * 있으면 객체여야 하며 아는 세 키는 문자열이어야 한다. 잘못된 항목의 이름만 돌려준다.
+ */
+function annotationFormatErrors(annotations) {
+  if (annotations === undefined) return [];
+  if (annotations === null || typeof annotations !== 'object' || Array.isArray(annotations)) return ['annotations'];
+  return Object.keys(UPLOAD_ANNOTATIONS)
+    .filter((k) => Object.hasOwn(annotations, k)
+      && (typeof annotations[k] !== 'string' || (k === 'workers/triggered_by' && annotations[k].trim() === '')))
+    .map((k) => `annotations.${k}`);
+}
+
+/** 인정하지 않는 annotations 변화의 이름 목록. 값은 돌려주지 않는다. */
+function annotationViolations(before = {}, after = {}) {
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((k) => !isDeepStrictEqual(before[k], after[k]));
+  const bad = changed.filter((k) => !Object.hasOwn(UPLOAD_ANNOTATIONS, k) || !UPLOAD_ANNOTATIONS[k](after[k]));
+  // 어떤 변화든 이 업로드의 기록일 때만 인정한다.
+  if (after['workers/message'] !== UPLOAD_MESSAGE && !bad.includes('workers/message')) bad.push('workers/message');
+  return bad.map((k) => `annotations.${k}`);
+}
+
+/** afterUpload: 이 실행이 버전을 올린 뒤의 대조. 그때만 위의 annotations 변화를 인정한다. */
+export function assertSettingsPreserved(before, after, { afterUpload = false, log } = {}) {
   const now = normalizeSettings(after);
+  const invalid = [...new Set([before, now].flatMap((s) => annotationFormatErrors(s.annotations)))];
+  must(invalid.length === 0, `설정 annotations 형식 오류: [${invalid}]`);
   const changed = [...new Set([...Object.keys(before), ...Object.keys(now)])]
     .filter((k) => !isDeepStrictEqual(before[k], now[k]));
-  must(changed.length === 0, `설정이 보존되지 않음: [${changed}]`);
+  const rejected = changed.flatMap((k) => (k === 'annotations' && afterUpload
+    ? annotationViolations(before[k], now[k]) : [k]));
+  must(rejected.length === 0, `설정이 보존되지 않음: [${rejected}]`);
+  if (changed.includes('annotations')) log?.('SETTINGS_ANNOTATIONS_ACCEPTED (이 실행의 업로드 기록)');
 }
 
 // ---------------------------------------------------------------------------
@@ -312,7 +357,7 @@ export async function apply(ctx) {
   assertSettingsPreserved(state.settings, await cf.settings());
 
   const dir = writeUploadDir(ctx);
-  const uploaded = await run(ctx, ['versions', 'upload', '--no-bundle', '--config', 'wrangler.json', '--message', '#1604 suno-share exact patch'], dir);
+  const uploaded = await run(ctx, ['versions', 'upload', '--no-bundle', '--config', 'wrangler.json', '--message', UPLOAD_MESSAGE], dir);
   must(uploaded.status === 0, `versions upload 실패(exit ${uploaded.status}) — 트래픽 변경 없음`);
   const newVersion = /Worker Version ID:\s*([0-9a-f-]{36})/i.exec(uploaded.output)?.[1];
   must(newVersion && UUID.test(newVersion) && newVersion !== pins.oldVersion, '업로드 버전 ID 미확인 — 활성화 안 함');
@@ -324,7 +369,7 @@ export async function apply(ctx) {
   must(isDeepStrictEqual(uploadedVersion.compatibility, state.compatibility), '업로드 버전의 compatibility date/flags 가 기존 활성 버전과 다름 — 활성화 안 함');
   const settings = await cf.settings();
   assertSettings(settings, ctx.manifest);
-  assertSettingsPreserved(state.settings, settings);
+  assertSettingsPreserved(state.settings, settings, { afterUpload: true, log: ctx.log });
   await assertSoleActive(cf, pins.oldVersion);
   ctx.log('UPLOAD_VERIFIED=PASS (모듈 SHA·binding·compatibility·설정 보존, 트래픽 0%)');
 
@@ -334,7 +379,7 @@ export async function apply(ctx) {
     must(deployed.status === 0, `versions deploy 실패(exit ${deployed.status})`);
     await retry(ctx, 12, () => assertSoleActive(cf, newVersion));
     await inspectVersion(ctx, cf, newVersion, pins.patchedSha);
-    assertSettingsPreserved(state.settings, await cf.settings());
+    assertSettingsPreserved(state.settings, await cf.settings(), { afterUpload: true });
     const health = await retry(ctx, 12, () => smoke(ctx, true));
     must(isDeepStrictEqual(health, state.health), '/health 가 배포 전과 다름');
     await assertSoleActive(cf, newVersion);
@@ -378,7 +423,7 @@ export async function restoreIfNeeded(ctx) {
     must(result.status === 0, `복원 deploy 실패(exit ${result.status})`);
     await retry(ctx, 12, () => assertSoleActive(cf, pins.oldVersion));
     await inspectVersion(ctx, cf, pins.oldVersion, pins.activeSha);
-    assertSettingsPreserved(state.settings, await cf.settings());
+    assertSettingsPreserved(state.settings, await cf.settings(), { afterUpload: true });
     await retry(ctx, 12, () => smoke(ctx, false));
   } catch (error) {
     ctx.log(`AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED: ${error.message}`);

@@ -18,7 +18,7 @@ body:has(> .suno-dock) #root .soridraw-studio-split-workspace.is-result-collapse
   max-height: max(0px, calc(100dvh - var(--suno-builder-top, 0px) - var(--suno-space))) !important;
   overflow-y: auto !important;
 }
-body:has(> .suno-dock) #soridraw-studio-result-pane[aria-hidden="false"]::after,
+body:has(> .suno-dock) #soridraw-studio-result-pane:not([aria-hidden="true"])::after,
 body:has(> .suno-dock):not(:has(.soridraw-app-footer)) .soridraw-musicnote-page-shell:not(#soridraw-studio-result-pane *)::after {
   content: '';
   display: block;
@@ -34,7 +34,10 @@ body:has(> .suno-dock) .soridraw-detail-modal-frame { bottom: var(--suno-space) 
   bottom: max(var(--suno-action, 0px), var(--suno-inset), var(--footer-inset, 0px));
   container-type: inline-size;
 }
-body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
+body:has(.soridraw-detail-modal-frame) .suno-dock {
+  z-index: 351;
+  bottom: max(var(--suno-action, 0px), var(--suno-inset));
+}
 .explore-suno {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 48px;

@@ -34,7 +34,7 @@ function world() {
       { id: CANDIDATE_VERSION, resources: { bindings: clone(manifest.bindings), script_runtime: { compatibility_date: '2026-09-01' } } },
       {
         compatibility_date: '2026-09-01', compatibility_flags: [], bindings: clone(manifest.bindings),
-        annotations: { 'workers/message': UPLOAD_MESSAGE, 'workers/triggered_by': 'upload', 'workers/alias': 'alias-value-hidden' },
+        annotations: { 'workers/message': UPLOAD_MESSAGE, 'workers/triggered_by': 'upload' },
       },
     ],
     requests: [], logs: [],
@@ -54,7 +54,7 @@ async function run(w, extra = {}) {
 }
 
 const noLeak = (out) => {
-  for (const value of [TOKEN, ACCOUNT, 'module-source', 'must-never-appear', 'alias-value-hidden',
+  for (const value of [TOKEN, ACCOUNT, 'module-source', 'must-never-appear', 
     ...loadManifest().bindings.flatMap((b) => [b.text, b.bucket_name]).filter((v) => v && v.length > 4 && v !== 'soridraw-media')]) { // 마지막은 Worker 이름과 같은 bucket 이름
     assert(!out.includes(value), `로그에 노출: ${value}`);
   }
@@ -82,8 +82,8 @@ test('정상: GET 6건 각 1회, 승인된 근거만 출력', async () => {
   assert.deepEqual(w.requests, PATHS.map((p) => ({ url: API + p, method: 'GET', body: undefined, redirect: 'error' })));
   for (const line of ['OLD_SOLE_ACTIVE=PASS CANDIDATE_INACTIVE=PASS', 'CANDIDATE_LATEST=PASS', 'CANDIDATE_SHA=PASS', 'OLD_SHA=PASS',
     'CANDIDATE_BINDINGS=PASS CANDIDATE_RUNTIME=PASS', 'SETTINGS_BINDINGS_RUNTIME=PASS',
-    'SETTINGS_ANNOTATIONS_MATCH=CANDIDATE CANDIDATE_MESSAGE_IS_UPLOAD=YES', 'READONLY_CHECK=PASS calls=6',
-    'ANNOTATIONS settings keys=[workers/alias,workers/message,workers/triggered_by]',
+    'COLLECTION=COMPLETE calls=6', 'SETTINGS_ANNOTATIONS_MATCH=CANDIDATE SETTINGS_UNKNOWN_KEYS=NO', 'REUSE_ELIGIBLE=YES', 'READONLY_CHECK=PASS calls=6',
+    'ANNOTATIONS settings keys=[workers/message,workers/triggered_by]',
     `ANNOTATIONS settings workers/message="${UPLOAD_MESSAGE}"`]) assert(out.includes(line), line);
   noLeak(out);
 });
@@ -95,6 +95,28 @@ const stops = [
   ['더 새 업로드', 2, (w) => { w.results[1].items.unshift({ id: OTHER, number: 9 }); }],
   ['number 순서 불일치', 2, (w) => { w.results[1].items.push({ id: OTHER, number: 9 }); }],
   ['number 없음', 2, (w) => { delete w.results[1].items[0].number; }],
+  ['최신 번호 동률', 2, (w) => { w.results[1].items.push({ id: OTHER, number: 8 }); }],
+  ['후보 ID 중복', 2, (w) => { w.results[1].items.push({ id: CANDIDATE_VERSION, number: 6 }); }],
+  ['후보 message 타입', 3, (w) => { w.results[2].annotations['workers/message'] = 42; }],
+  ['후보 message 다름', 3, (w) => { w.results[2].annotations['workers/message'] = 'other'; }],
+  ['후보 message 없음', 3, (w) => { delete w.results[2].annotations['workers/message']; }],
+  ['후보 annotations 없음', 3, (w) => { delete w.results[2].annotations; }],
+  ['후보 triggered_by 타입', 3, (w) => { w.results[2].annotations['workers/triggered_by'] = 1; }],
+  ['후보 tag 타입', 3, (w) => { w.results[2].annotations['workers/tag'] = {}; }],
+  ['후보 모르는 키', 3, (w) => { w.results[2].annotations['workers/alias'] = 'x'; }],
+  ['후보 number 모순', 3, (w) => { w.results[2].number = 7; }],
+  ['후보 binding 모순', 3, (w) => { w.results[2].bindings[0].text = 'other-must-never-appear'; }],
+  ['OLD annotations 타입', 4, (w) => { w.results[3].annotations['workers/message'] = 42; }],
+  ['버전 응답 message 모순', 5, (w) => { w.results[4].annotations = { 'workers/message': 'other' }; }],
+  ['버전 응답 triggered_by 모순', 5, (w) => { w.results[4].annotations = { 'workers/triggered_by': 'deployment' }; }],
+  ['버전 응답 message 타입', 5, (w) => { w.results[4].annotations = { 'workers/message': 42 }; }],
+  ['settings annotations 없음', 6, (w) => { delete w.results[5].annotations; }],
+  ['settings message 다름', 6, (w) => { w.results[5].annotations['workers/message'] = 'other'; }],
+  ['settings message 타입', 6, (w) => { w.results[5].annotations['workers/message'] = 42; }],
+  ['settings triggered_by 다름', 6, (w) => { w.results[5].annotations['workers/triggered_by'] = 'deployment'; }],
+  ['settings 에만 tag', 6, (w) => { w.results[5].annotations['workers/tag'] = 'v1'; }],
+  ['settings 모르는 키', 6, (w) => { w.results[5].annotations['workers/alias'] = 'x'; }],
+  ['OLD·후보 기록 동일(BOTH)', 6, (w) => { w.results[3].annotations = clone(w.results[2].annotations); }],
   ['후보 ID 불일치', 3, (w) => { w.results[2].id = OTHER; }],
   ['후보 SHA 불일치', 3, (w) => { w.results[2].modules[0].content_base64 = Buffer.from('x').toString('base64'); }],
   ['추가 모듈', 3, (w) => { w.results[2].modules.push({ name: 'extra.js' }); }],
@@ -120,6 +142,14 @@ for (const [name, calls, mutate] of stops) {
     noLeak(out);
   });
 }
+
+test('정상: 버전 응답의 annotations 일부 명시(같은 값)는 모순이 아님', async () => {
+  const w = world();
+  w.results[4].annotations = { 'workers/message': UPLOAD_MESSAGE };
+  const { error, out } = await run(w);
+  assert.equal(error, undefined);
+  assert(out.includes('REUSE_ELIGIBLE=YES'));
+});
 
 test('HTTP 오류·깨진 응답: 재시도 없이 중단, 본문 미출력', async () => {
   for (const response of [Response.json({ errors: ['body-must-never-appear'] }, { status: 403 }), new Response('body-must-never-appear')]) {

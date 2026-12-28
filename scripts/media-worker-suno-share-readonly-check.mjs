@@ -94,13 +94,26 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
     return json.result;
   };
 
-  /** annotations 키 목록과 승인된 세 값만 출력한다. 형식이 다르면 중단. */
-  const annotations = (source, value) => {
+  /**
+   * annotations 키 목록과 승인된 세 값만 출력한다. 객체가 아니거나 세 키가 문자열이 아니면 중단.
+   * candidate(후보 버전 응답)는 모르는 키와, 명시된 message 가 승인 업로드 문구가 아닌 것도 중단한다.
+   */
+  const annotations = (source, value, { candidate = false } = {}) => {
     if (value === undefined) { log(`ANNOTATIONS ${source}: (생략)`); return {}; }
     must(isObject(value), `미확인: ${source} annotations 형식 오류(${kind(value)})`);
     log(`ANNOTATIONS ${source} keys=[${Object.keys(value).map((k) => safeName(k, secrets)).sort()}]`);
     for (const key of ANNOTATION_VALUES) {
       if (Object.hasOwn(value, key)) log(`ANNOTATIONS ${source} ${key}=${safeText(value[key], secrets)}`);
+    }
+    for (const key of ANNOTATION_VALUES) {
+      if (!Object.hasOwn(value, key)) continue;
+      must(typeof value[key] === 'string' && (key !== 'workers/triggered_by' || value[key].trim() !== ''),
+        `미확인: ${source} annotations.${key} 타입 오류(${kind(value[key])})`);
+    }
+    if (candidate) {
+      must(Object.keys(value).every((k) => ANNOTATION_VALUES.includes(k)), `미확인: ${source} annotations 예상 밖 키`);
+      must(!Object.hasOwn(value, 'workers/message') || value['workers/message'] === UPLOAD_MESSAGE,
+        `${source} annotations.workers/message 가 승인 업로드 문구가 아님`);
     }
     return value;
   };
@@ -118,9 +131,9 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
         `${source} compatibility_flags 불일치`);
     }
   };
-  const modules = (source, v, id, expectedSha) => {
+  const modules = (source, v, id, expectedSha, options) => {
     must(v.id === id, `${source} 버전 응답 ID 불일치`);
-    const found = annotations(source, v.annotations);
+    const found = annotations(source, v.annotations, options);
     must(v.main_module === manifest.main_module && Array.isArray(v.modules)
       && isDeepStrictEqual(v.modules.map((m) => m?.name).sort(), manifest.modules), `${source} 모듈 목록 불일치`);
     const content = v.modules[0].content_base64;
@@ -143,13 +156,28 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
     // 2. 버전 목록(1페이지). 문서상 첫 항목이 최신이며 number 로도 확인한다.
     const items = (await get(1)).items;
     must(Array.isArray(items) && items.length > 0 && items.every((v) => Number.isInteger(v?.number) && typeof v.id === 'string'), '미확인: 버전 목록 형식');
-    const newest = items.reduce((a, b) => (b.number > a.number ? b : a));
     log(`LATEST_VERSION id=${safeText(items[0].id, secrets)} number=${items[0].number}`);
-    must(items[0].id === CANDIDATE_VERSION && newest.id === CANDIDATE_VERSION, '후보가 최신 업로드가 아님');
+    // 첫 항목이 후보이고 나머지는 다른 ID 이며 번호가 모두 더 작아야 한다(동률은 중단).
+    const [first, ...rest] = items;
+    must(first.id === CANDIDATE_VERSION && rest.every((v) => v.id !== CANDIDATE_VERSION && v.number < first.number),
+      '후보가 유일한 최신 업로드가 아님');
     log('VERDICT CANDIDATE_LATEST=PASS');
 
     // 3·4. 모듈 SHA 와 버전 annotations
-    const candidateNotes = modules('candidate-modules', await get(2), CANDIDATE_VERSION, pins.candidateSha);
+    const candidate = await get(2);
+    const candidateNotes = modules('candidate-modules', candidate, CANDIDATE_VERSION, pins.candidateSha, { candidate: true });
+    must(candidateNotes['workers/message'] === UPLOAD_MESSAGE, '미확인: candidate-modules annotations.workers/message 없음');
+    // 모듈 응답에 있는 번호·binding 은 다른 응답·매니페스트와 모순되면 중단한다(생략은 허용).
+    must(candidate.number === undefined || candidate.number === first.number, 'candidate-modules number 가 버전 목록과 모순');
+    if (candidate.bindings !== undefined) {
+      bindingEvidence('candidate-modules', candidate.bindings);
+      const pairs = (list) => list.map((b) => `${b?.name}:${b?.type}`).sort();
+      must(isDeepStrictEqual(pairs(candidate.bindings), pairs(manifest.bindings))
+        && manifest.bindings.every((e) => {
+          const b = candidate.bindings.find((x) => x.name === e.name);
+          return ['text', 'bucket_name'].every((k) => b[k] === undefined || b[k] === e[k]);
+        }), 'candidate-modules binding 모순');
+    }
     log('VERDICT CANDIDATE_SHA=PASS');
     const oldNotes = modules('old-modules', await get(3), OLD_VERSION, pins.oldSha);
     log('VERDICT OLD_SHA=PASS');
@@ -157,7 +185,12 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
     // 5. 후보 binding·runtime
     const version = await get(4);
     must(version.id === CANDIDATE_VERSION, 'candidate-version 버전 응답 ID 불일치');
-    annotations('candidate-version', version.annotations);
+    const versionNotes = annotations('candidate-version', version.annotations, { candidate: true });
+    // 두 후보 응답에 모두 명시된 값이 다르면 모순이다. 한쪽 생략은 모순이 아니다.
+    for (const key of ANNOTATION_VALUES) {
+      must(!Object.hasOwn(versionNotes, key) || !Object.hasOwn(candidateNotes, key) || versionNotes[key] === candidateNotes[key],
+        `후보 응답 간 annotations.${key} 모순`);
+    }
     const resources = version.resources || {};
     bindingEvidence('candidate-version', resources.bindings);
     assertBindings(resources.bindings, manifest, 'candidate-version');
@@ -173,11 +206,16 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
     assertSettings(settings, manifest);
     log('VERDICT SETTINGS_BINDINGS_RUNTIME=PASS');
 
-    // 참고 판정(중단 조건 아님): settings 의 세 값이 어느 버전 기록과 같은가
+    // 여기까지는 수집 성공. 재사용 적합은 settings 가 후보 기록에만 결속될 때만 인정한다(#2361 과 같은 기준).
+    log(`COLLECTION=COMPLETE calls=${guarded.count()}`);
     const pick = (notes) => ANNOTATION_VALUES.map((k) => notes[k]);
     const same = (notes) => isDeepStrictEqual(pick(settingsNotes), pick(notes));
     const match = same(candidateNotes) ? (same(oldNotes) ? 'BOTH' : 'CANDIDATE') : same(oldNotes) ? 'OLD' : 'NEITHER';
-    log(`EVIDENCE SETTINGS_ANNOTATIONS_MATCH=${match} CANDIDATE_MESSAGE_IS_UPLOAD=${candidateNotes['workers/message'] === UPLOAD_MESSAGE ? 'YES' : 'NO'}`);
+    const known = Object.keys(settingsNotes).every((k) => ANNOTATION_VALUES.includes(k));
+    log(`EVIDENCE SETTINGS_ANNOTATIONS_MATCH=${match} SETTINGS_UNKNOWN_KEYS=${known ? 'NO' : 'YES'}`);
+    const eligible = match === 'CANDIDATE' && known;
+    log(`REUSE_ELIGIBLE=${eligible ? 'YES' : 'NO'}`);
+    must(eligible, 'settings 가 후보 버전에만 결속된다고 확인할 수 없음 — 재사용 차단');
     log(`READONLY_CHECK=PASS calls=${guarded.count()}`);
   } catch (error) {
     log(`READONLY_CHECK=STOP calls=${guarded.count()} (추가 호출 없음)`);

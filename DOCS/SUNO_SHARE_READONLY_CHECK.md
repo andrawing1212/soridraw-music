@@ -10,7 +10,7 @@ Re-run 은 거부합니다. 새 dispatch 는 코드로 막지 않으므로 **승
 ## 조회 (Cloudflare GET, 순서대로 각 1회)
 `/accounts/{account_id}/workers/` 아래:
 1. `scripts/soridraw-media/deployments` — `OLD` `8d75386b…` 단일 100%, 후보 비활성
-2. `scripts/soridraw-media/versions` — 후보 `014c0c06…` 가 최신(첫 항목이며 `number` 최대)
+2. `scripts/soridraw-media/versions` — 후보 `014c0c06…` 가 최신(첫 항목이고 나머지 번호는 모두 더 작음, 동률 중단)
 3. `workers/soridraw-media/versions/014c0c06…?include=modules` — SHA `775f90be…`
 4. `workers/soridraw-media/versions/8d75386b…?include=modules` — SHA `8f1032cb…`
 5. `scripts/soridraw-media/versions/014c0c06…` — binding·runtime
@@ -19,6 +19,12 @@ Re-run 은 거부합니다. 새 dispatch 는 코드로 막지 않으므로 **승
 불일치·미확인·HTTP 오류는 그 자리에서 중단하며 남은 조회도 하지 않습니다(`READONLY_CHECK=STOP calls=N`).
 GET 이 아닌 메서드, 목록 밖 URL, 순서·횟수 위반은 네트워크에 닿기 전에 차단합니다.
 2번 버전 목록 API 는 공식 문서에 deprecated 로 표시되어 있고, "첫 항목이 최신" 문구를 근거로 1페이지만 읽습니다(2026-12-28 확인).
+
+## 판정 (첫 오류에서 중단, `#2361` 재사용 경로와 같은 기준)
+- 모든 annotations: 객체(또는 생략)이며 세 키는 문자열.
+- 후보 응답(3·5번): 세 키 밖 없음, 명시된 `workers/message` 는 승인 업로드 문구(3번은 필수). 두 응답에 모두 있는 값이 다르면 중단(한쪽 생략은 허용).
+- 3번에 `number`·`bindings` 가 있으면 버전 목록·매니페스트와 모순되지 않아야 함.
+- `COLLECTION=COMPLETE` 는 6건 수집 성공일 뿐입니다. settings 의 세 값이 후보와 같고 OLD 와 구별되며 모르는 키가 없을 때만 `REUSE_ELIGIBLE=YES` 와 `READONLY_CHECK=PASS`, 그 밖에는 근거를 남기고 실패합니다.
 
 ## 출력
 annotations 키 이름, `workers/message`·`workers/tag`·`workers/triggered_by` 값(비밀·URL·이메일·긴 토큰형 문자열 제거),

@@ -22,9 +22,10 @@ GET 이 아닌 메서드, 목록 밖 URL, 순서·횟수 위반은 네트워크�
 
 ## 판정 (첫 오류에서 중단, `#2361` 재사용 경로와 같은 기준)
 - 모든 annotations: 객체(또는 생략)이며 세 키는 문자열.
-- 후보 응답(3·5번): 세 키 밖 없음, 명시된 `workers/message` 는 승인 업로드 문구(3번은 필수). 두 응답에 모두 있는 값이 다르면 중단(한쪽 생략은 허용).
+- 후보 응답(3·5번): 세 키 밖 없음, 명시된 `workers/message` 는 승인 업로드 문구. 3번은 `annotations` 필수. 두 응답에 모두 있는 값이 다르면 중단(한쪽 생략은 허용)하고, 명시된 키를 합친 결과에 `workers/message` 가 있어야 함.
+- 4번 OLD 에 승인 업로드 문구가 있으면 귀속 불명확으로 중단(5·6번 조회 없음).
 - 3번에 `number`·`bindings` 가 있으면 버전 목록·매니페스트와 모순되지 않아야 함.
-- `COLLECTION=COMPLETE` 는 6건 수집 성공일 뿐입니다. settings 의 세 값이 후보와 같고 OLD 와 구별되며 모르는 키가 없을 때만 `REUSE_ELIGIBLE=YES` 와 `READONLY_CHECK=PASS`, 그 밖에는 근거를 남기고 실패합니다.
+- `COLLECTION=COMPLETE` 는 6건 수집 성공일 뿐입니다. settings 의 세 값이 두 후보 응답을 합친 값과 같고 모르는 키가 없을 때만 `REUSE_ELIGIBLE=YES` 와 `READONLY_CHECK=PASS`, 그 밖에는 근거를 남기고 실패합니다.
 
 ## 출력
 annotations 키 이름, `workers/message`·`workers/tag`·`workers/triggered_by` 값(비밀·URL·이메일·긴 토큰형 문자열 제거),

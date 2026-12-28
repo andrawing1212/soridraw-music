@@ -99,7 +99,10 @@ const stops = [
   ['후보 ID 중복', 2, (w) => { w.results[1].items.push({ id: CANDIDATE_VERSION, number: 6 }); }],
   ['후보 message 타입', 3, (w) => { w.results[2].annotations['workers/message'] = 42; }],
   ['후보 message 다름', 3, (w) => { w.results[2].annotations['workers/message'] = 'other'; }],
-  ['후보 message 없음', 3, (w) => { delete w.results[2].annotations['workers/message']; }],
+  ['후보 message 가 두 응답 모두 없음', 5, (w) => { delete w.results[2].annotations['workers/message']; }],
+  ['OLD 에도 승인 업로드 문구', 4, (w) => { w.results[3].annotations = { 'workers/message': UPLOAD_MESSAGE }; }],
+  ['버전 응답에만 있는 tag 가 settings 에 없음', 6, (w) => { w.results[4].annotations = { 'workers/tag': 'tag1' }; }],
+  ['모듈 응답에만 있는 tag 가 settings 에 없음', 6, (w) => { w.results[2].annotations['workers/tag'] = 'tag1'; }],
   ['후보 annotations 없음', 3, (w) => { delete w.results[2].annotations; }],
   ['후보 triggered_by 타입', 3, (w) => { w.results[2].annotations['workers/triggered_by'] = 1; }],
   ['후보 tag 타입', 3, (w) => { w.results[2].annotations['workers/tag'] = {}; }],
@@ -116,7 +119,7 @@ const stops = [
   ['settings triggered_by 다름', 6, (w) => { w.results[5].annotations['workers/triggered_by'] = 'deployment'; }],
   ['settings 에만 tag', 6, (w) => { w.results[5].annotations['workers/tag'] = 'v1'; }],
   ['settings 모르는 키', 6, (w) => { w.results[5].annotations['workers/alias'] = 'x'; }],
-  ['OLD·후보 기록 동일(BOTH)', 6, (w) => { w.results[3].annotations = clone(w.results[2].annotations); }],
+  ['OLD·후보 기록 동일(BOTH)', 4, (w) => { w.results[3].annotations = clone(w.results[2].annotations); }],
   ['후보 ID 불일치', 3, (w) => { w.results[2].id = OTHER; }],
   ['후보 SHA 불일치', 3, (w) => { w.results[2].modules[0].content_base64 = Buffer.from('x').toString('base64'); }],
   ['추가 모듈', 3, (w) => { w.results[2].modules.push({ name: 'extra.js' }); }],
@@ -150,6 +153,20 @@ test('정상: 버전 응답의 annotations 일부 명시(같은 값)는 모순�
   assert.equal(error, undefined);
   assert(out.includes('REUSE_ELIGIBLE=YES'));
 });
+
+for (const [name, mutate] of [
+  ['tag 가 두 후보 응답과 settings 에 동일', (w) => { for (const i of [2, 5]) w.results[i].annotations['workers/tag'] = 'tag1'; w.results[4].annotations = { 'workers/tag': 'tag1' }; }],
+  ['tag 가 버전 응답과 settings 에만 있음', (w) => { w.results[4].annotations = { 'workers/tag': 'tag1' }; w.results[5].annotations['workers/tag'] = 'tag1'; }],
+  ['message 가 버전 응답에만 있음', (w) => { delete w.results[2].annotations['workers/message']; w.results[4].annotations = { 'workers/message': UPLOAD_MESSAGE }; }],
+]) {
+  test(`정상: ${name}`, async () => {
+    const w = world();
+    mutate(w);
+    const { error, out } = await run(w);
+    assert.equal(error, undefined);
+    assert(out.includes('REUSE_ELIGIBLE=YES'));
+  });
+}
 
 test('HTTP 오류·깨진 응답: 재시도 없이 중단, 본문 미출력', async () => {
   for (const response of [Response.json({ errors: ['body-must-never-appear'] }, { status: 403 }), new Response('body-must-never-appear')]) {

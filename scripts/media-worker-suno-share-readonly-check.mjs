@@ -166,7 +166,7 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
     // 3·4. 모듈 SHA 와 버전 annotations
     const candidate = await get(2);
     const candidateNotes = modules('candidate-modules', candidate, CANDIDATE_VERSION, pins.candidateSha, { candidate: true });
-    must(candidateNotes['workers/message'] === UPLOAD_MESSAGE, '미확인: candidate-modules annotations.workers/message 없음');
+    must(candidate.annotations !== undefined, '미확인: candidate-modules annotations 없음');
     // 모듈 응답에 있는 번호·binding 은 다른 응답·매니페스트와 모순되면 중단한다(생략은 허용).
     must(candidate.number === undefined || candidate.number === first.number, 'candidate-modules number 가 버전 목록과 모순');
     if (candidate.bindings !== undefined) {
@@ -181,6 +181,8 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
     log('VERDICT CANDIDATE_SHA=PASS');
     const oldNotes = modules('old-modules', await get(3), OLD_VERSION, pins.oldSha);
     log('VERDICT OLD_SHA=PASS');
+    // 업로드 문구는 버전 고유 값이 아니다. OLD 에도 있으면 settings 가 어느 버전의 값인지 가릴 수 없다.
+    must(oldNotes['workers/message'] !== UPLOAD_MESSAGE, '귀속 불명확: OLD 버전에도 승인 업로드 문구가 있음');
 
     // 5. 후보 binding·runtime
     const version = await get(4);
@@ -191,6 +193,9 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
       must(!Object.hasOwn(versionNotes, key) || !Object.hasOwn(candidateNotes, key) || versionNotes[key] === candidateNotes[key],
         `후보 응답 간 annotations.${key} 모순`);
     }
+    // settings 대조에는 두 후보 응답에 명시된 키를 합쳐 쓴다(한쪽에만 있는 tag 도 포함).
+    const boundNotes = { ...versionNotes, ...candidateNotes };
+    must(boundNotes['workers/message'] === UPLOAD_MESSAGE, '미확인: 후보 annotations.workers/message 없음');
     const resources = version.resources || {};
     bindingEvidence('candidate-version', resources.bindings);
     assertBindings(resources.bindings, manifest, 'candidate-version');
@@ -210,7 +215,7 @@ export async function check({ env = process.env, fetchImpl = fetch, log = consol
     log(`COLLECTION=COMPLETE calls=${guarded.count()}`);
     const pick = (notes) => ANNOTATION_VALUES.map((k) => notes[k]);
     const same = (notes) => isDeepStrictEqual(pick(settingsNotes), pick(notes));
-    const match = same(candidateNotes) ? (same(oldNotes) ? 'BOTH' : 'CANDIDATE') : same(oldNotes) ? 'OLD' : 'NEITHER';
+    const match = same(boundNotes) ? 'CANDIDATE' : same(oldNotes) ? 'OLD' : 'NEITHER';
     const known = Object.keys(settingsNotes).every((k) => ANNOTATION_VALUES.includes(k));
     log(`EVIDENCE SETTINGS_ANNOTATIONS_MATCH=${match} SETTINGS_UNKNOWN_KEYS=${known ? 'NO' : 'YES'}`);
     const eligible = match === 'CANDIDATE' && known;

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useFeatureAccess } from '../../hooks/useFeatureAccess';
-import { playbackTarget, resolveSunoShare } from '../../lib/exploreSunoPlayback';
+import { playbackTarget } from '../../lib/exploreSunoPlayback';
+import { resolveSunoShare } from '../../services/sunoShareResolveService';
 import FeatureTestBadge from '../common/FeatureTestBadge';
 import './exploreSunoPlayer.css';
 

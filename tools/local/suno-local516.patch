@@ -1,0 +1,444 @@
+diff --git a/src/components/explore/ExploreSunoPlayer.tsx b/src/components/explore/ExploreSunoPlayer.tsx
+index 73a8676..6f039a8 100644
+--- a/src/components/explore/ExploreSunoPlayer.tsx
++++ b/src/components/explore/ExploreSunoPlayer.tsx
+@@ -1,4 +1,5 @@
+-import { useEffect, useState, type ReactNode } from 'react';
++import { dragMini } from './sunoLayout';
++import { useEffect, useRef, useState, type ReactNode } from 'react';
+ import { useFeatureAccess } from '../../hooks/useFeatureAccess';
+ import { playbackTarget } from '../../lib/exploreSunoPlayback';
+ import { resolveSunoShare } from '../../services/sunoShareResolveService';
+@@ -14,6 +15,7 @@ export type SunoRequest = {
+   id: string;
+   title: string;
+   selected: string;
++  coverUrl?: string | null;
+   primary?: string | null;
+ };
+ 
+@@ -29,6 +31,8 @@ type PlayerProps = {
+   request: Omit<SunoRequest, 'trigger'>;
+   close: () => void;
+   badge?: ReactNode;
++  mini?: boolean;
++  setMini?: (mini: boolean) => void;
+ };
+ 
+ // The host owns its page gate, selected song access and account lifecycle.
+@@ -42,8 +46,11 @@ export function SunoEmbedPlayer(props: PlayerProps) {
+   );
+ }
+ 
+-function SelectedSunoSong({ request, close, badge }: PlayerProps) {
+-  const [collapsed, setCollapsed] = useState(false);
++function SelectedSunoSong({ request, close, badge, mini, setMini }: PlayerProps) {
++  const [localMini, setLocalMini] = useState(false);
++  const collapsed = mini ?? localMini;
++  const setCollapsed = setMini ?? setLocalMini;
++  const origin = useRef<{id:number; x:number; y:number} | null>(null);
+   const [failed, setFailed] = useState(false);
+   const known = playbackTarget(request.selected, request.primary);
+   const short = known && !known.frame ? known.original : null;
+@@ -64,20 +71,40 @@ function SelectedSunoSong({ request, close, badge }: PlayerProps) {
+   const target = known && resolved ? { ...known, frame: resolved } : known;
+   return (
+     <>
++      <button type="button" className="suno-thumb" hidden={!collapsed}
++        aria-label={request.title + ' · 플레이어 펼치기'} onClick={() => setCollapsed(false)}>
++        {request.coverUrl ? <img alt="" referrerPolicy="no-referrer" src={request.coverUrl} /> : <span aria-hidden="true">♫</span>}
++        <strong>{request.title}</strong>
++      </button>
+       <div className="suno-actions">
+-        {badge}
+-        {target && <a aria-label="원본 열기" title="원본 열기" href={target.original} target="_blank" rel="noopener noreferrer">↗</a>}
+-        {target?.frame && !failed && <button type="button" aria-expanded={!collapsed}
+-          aria-label={collapsed ? '펼치기' : '접기'} title={collapsed ? '펼치기' : '접기'}
+-          onClick={() => setCollapsed(!collapsed)}>{collapsed ? '⌃' : '⌄'}</button>}
+-        <button type="button" aria-label="닫기" title="닫기" onClick={close}>×</button>
++        <button type="button" className="suno-handle" aria-expanded={!collapsed}
++          aria-label={collapsed ? '플레이어 펼치기' : '플레이어 접기'}
++          onPointerDown={e => {
++            if (!e.isPrimary || e.button !== 0) return;
++            e.currentTarget.setPointerCapture(e.pointerId);
++            origin.current = {id:e.pointerId, x:e.clientX, y:e.clientY};
++          }}
++          onPointerCancel={() => { origin.current = null; }}
++          onPointerUp={e => {
++            const start = origin.current;
++            if (!start || start.id !== e.pointerId) return;
++            origin.current = null;
++            const dx = e.clientX - start.x, dy = e.clientY - start.y;
++            setCollapsed(Math.hypot(dx,dy) < 8 ? !collapsed : dragMini(collapsed,dx,dy));
++          }}
++          onClick={e => { if (e.detail === 0) setCollapsed(!collapsed); }}>
++          {collapsed ? '⌃' : '⌄'}
++        </button>
++        {target && <a aria-label="원본 열기" href={target.original} target="_blank" rel="noopener noreferrer">↗</a>}
++        <button type="button" aria-label="닫기" onClick={close}>×</button>
+       </div>
++      <div className="suno-badge">{badge}</div>
+       {target?.frame && !failed ? (
+-        <div hidden={collapsed}>
++        <div className="suno-frame" hidden={collapsed}>
+           <iframe title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
+             onError={() => setFailed(true)} />
+         </div>
+-      ) : <p role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'
++      ) : <p hidden={collapsed} role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'
+         : short && resolved === undefined ? 'Suno 곡 주소를 확인하고 있습니다.'
+         : target ? '이 단축 링크의 곡 ID를 확인할 수 없습니다. 원본을 열어 주세요.'
+         : '지원하지 않는 Suno 링크입니다.'}</p>}
+diff --git a/src/components/explore/SunoDock.tsx b/src/components/explore/SunoDock.tsx
+index ae79923..a1e1a9b 100644
+--- a/src/components/explore/SunoDock.tsx
++++ b/src/components/explore/SunoDock.tsx
+@@ -1,8 +1,9 @@
+-import { useLayoutEffect, useRef } from 'react';
++import { defaultMini } from './sunoLayout';
++import { useLayoutEffect, useRef, useState } from 'react';
+ import { createPortal } from 'react-dom';
+ import { useLocation } from 'react-router-dom';
+ import { useGlobalPlayer } from '../../contexts/GlobalPlayerContext';
+-import { useFeatureAccess, useFeatureVersionChoice } from '../../hooks/useFeatureAccess';
++import { useFeatureAccess } from '../../hooks/useFeatureAccess';
+ import { FEATURE_DEFINITIONS } from '../../constants/featureRegistry';
+ import { EXPLORE_PUBLICATION_SYNC_EVENT } from '../../services/userDomainSyncService';
+ import FeatureTestBadge from '../common/FeatureTestBadge';
+@@ -24,8 +25,7 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
+   const note = session.source === 'note';
+   const registry = note ? NOTE_PLAYER_REGISTRY : FEATURE_DEFINITIONS;
+   const access = useFeatureAccess(NOTE_PLAYER_FLAG, { parentAllowed: gates[session.source], registry });
+-  const { canChoose } = useFeatureVersionChoice(NOTE_PLAYER_FLAG);
+-  const allowed = session.uid === gates.uid && access.allowed && !access.loading && (!note || canChoose);
++  const allowed = session.uid === gates.uid && access.allowed && !access.loading && (!note || !!session.uid);
+   const { audioRef } = useGlobalPlayer();
+   const { pathname } = useLocation();
+   const host = useRef<HTMLDivElement>(null);
+@@ -47,89 +47,74 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
+     };
+   }, [allowed, session, audioRef, note]);
+ 
+-  // Stay in one body portal. Only geometry changes when a lazy route or split pane mounts.
++  const [mini, setMini] = useState(() => defaultMini(innerWidth, pathname));
++  useLayoutEffect(() => {
++    const desktop = matchMedia('(min-width: 1100px)');
++    const reset = () => setMini(defaultMini(innerWidth, pathname));
++    reset();
++    desktop.addEventListener('change', reset);
++    return () => desktop.removeEventListener('change', reset);
++  }, [pathname, session]);
++
++  // Keep the portal and iframe in place. Only measure the current route's hosts.
+   useLayoutEffect(() => {
+-    if (!host.current) return;
+     const dock = host.current;
+-    const footer = document.querySelector<HTMLElement>('.soridraw-app-footer');
+-    function avoidFooter() {
+-      const inset = footer ? Math.max(0, innerHeight - footer.getBoundingClientRect().top) : 0;
+-      dock.style.setProperty('--footer-inset', inset + 'px');
+-    }
+-    avoidFooter();
+-    let action: HTMLElement | null = null;
+-    let pane: HTMLElement | null = null;
+-    let divider: HTMLElement | null = null;
++    if (!dock) return;
++    let nodes: (HTMLElement | null)[] = [];
+     function measure() {
+-      const box = pane?.getBoundingClientRect();
+-      const split = box && box.width > 0 && pane?.getAttribute('aria-hidden') !== 'true';
+-      // A folded result pane has no usable rectangle. Reserve a separate
+-      // bottom row below the builder without moving the iframe to another host.
++      const [rail, pane, divider, builder, main] = nodes;
++      const side = rail?.getBoundingClientRect();
++      const thumb = !!(mini && innerWidth >= 1100 && pathname !== '/explore' &&
++        side && side.width >= 100 && side.right <= innerWidth && side.left >= 0 &&
++        !rail?.closest('.is-right-rail-collapsed'));
++      dock!.toggleAttribute('data-thumb',thumb);
++      const studio = pathname === '/studio';
+       const folded = pane?.getAttribute('aria-hidden') === 'true';
+-      const builder = folded ? document.getElementById('soridraw-studio-builder-pane') : null;
+-      const area = split ? box : builder?.getBoundingClientRect();
+-      const hit = split && divider?.getBoundingClientRect();
+-      const left = area?.width ? Math.max(0, area.left,
+-        hit && hit.width && hit.left < area.right && hit.right > area.left ? hit.right : 0) : 0;
+-      dock.style.setProperty('--pane-left', left + 'px');
+-      dock.style.setProperty('--pane-right', Math.max(0, area?.width ? innerWidth - area.right : 0) + 'px');
+-      if (builder && area) document.body.style.setProperty('--suno-builder-top', Math.max(0, area.top) + 'px');
+-      else document.body.style.removeProperty('--suno-builder-top');
+-      const bar = action?.getBoundingClientRect();
+-      const obstructs = bar && bar.height && bar.right > (split ? box.left : 0)
+-        && bar.left < (split ? box.right : innerWidth) && bar.bottom > innerHeight - 240;
+-      document.body.style.setProperty('--suno-action', obstructs ? Math.max(0, innerHeight - bar.top) + 'px' : '0px');
++      const box = (folded ? builder : pane)?.getBoundingClientRect();
++      const hit = divider?.getBoundingClientRect();
++      const area = studio ? (box && box.width >= 288 ? box : main?.getBoundingClientRect()) : undefined;
++      let left = area?.width ? Math.max(0, area.left) : 0;
++      let right = area?.width ? Math.max(0, innerWidth - area.right) : 0;
++      if (studio && !folded && hit?.width && hit.left < (area?.right ?? 0) && hit.right > left) left = hit.right;
++      if (thumb && side) {
++        left = side.left + (side.width - 48) / 2;
++        right = innerWidth - left - 48;
++      }
++      dock!.style.setProperty('--pane-left', left + 'px');
++      dock!.style.setProperty('--pane-right', right + 'px');
++      document.body.style.setProperty('--suno-builder-top', (studio && folded && box ? Math.max(0,box.top) : 0) + 'px');
+     }
+     const size = new ResizeObserver(measure);
+-    const layout = new ResizeObserver(avoidFooter);
+-    layout.observe(document.body);
+-    if (footer) {
+-      layout.observe(footer);
+-      window.addEventListener('scroll', avoidFooter, { passive: true });
+-    }
+     function bind() {
+-      const next = document.querySelector<HTMLElement>('#soridraw-studio-result-pane');
+-      const control = document.querySelector<HTMLElement>(
+-        'body > .soridraw-studio-action-collapsed, body > [data-soridraw-placement="floating"] .soridraw-studio-action-panel'
+-      );
+-      const handle = document.querySelector<HTMLElement>('body > .soridraw-studio-splitter');
+-      if (pane === next && action === control && divider === handle) return;
+-      divider = handle;
+-      action = control;
++      const next = ['.soridraw-studio-dashboard-panel','#soridraw-studio-result-pane',
++        'body > .soridraw-studio-splitter','#soridraw-studio-builder-pane','.soridraw-studio-main']
++        .map(selector => document.querySelector<HTMLElement>(selector));
++      if (next.every((node,i) => nodes[i] === node)) return;
+       size.disconnect();
+-      if (action) size.observe(action);
+-      if (divider) size.observe(divider);
+-      pane = next;
+-      if (pane) {
+-        size.observe(pane);
+-        if (pane.parentElement) size.observe(pane.parentElement);
+-      }
++      nodes = next;
++      for (const node of nodes) if (node) size.observe(node);
+       measure();
+     }
+     bind();
+-    measure();
+     const observer = new MutationObserver(records => {
+-      if (records.some(record => record.target === pane && record.type === 'attributes')) measure();
+       bind();
++      if (records.some(r => r.target === nodes[1] || r.target === nodes[0]?.parentElement)) measure();
+     });
+-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-hidden', 'data-soridraw-placement'] });
+-    window.addEventListener('resize', measure);
++    observer.observe(document.body,{childList:true, subtree:true, attributes:true, attributeFilter:['aria-hidden']});
++    window.addEventListener('resize',measure);
+     return () => {
+-      document.body.style.removeProperty('--suno-action');
+       document.body.style.removeProperty('--suno-builder-top');
+-      layout.disconnect();
+-      window.removeEventListener('scroll', avoidFooter);
+-      observer.disconnect();
+       size.disconnect();
+-      window.removeEventListener('resize', measure);
++      observer.disconnect();
++      window.removeEventListener('resize',measure);
+     };
+-  }, [pathname, allowed]);
++  }, [pathname, allowed, mini]);
+ 
+   if (!allowed) return null;
+   return createPortal(
+-    <div ref={host} className="suno-dock" data-selection-keep="true"
++    <div ref={host} className="suno-dock" data-mini={mini} data-selection-keep="true"
+       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
+-      <SunoEmbedPlayer request={session} close={() => {
++      <SunoEmbedPlayer request={session} mini={mini} setMini={setMini} close={() => {
+         stopSession(session);
+         if (session.source === 'explore' && session.trigger.isConnected) session.trigger.focus({ preventScroll: true });
+       }} badge={<FeatureTestBadge featureKey={NOTE_PLAYER_FLAG} access={access} registry={registry} />} />
+diff --git a/src/components/explore/exploreSunoPlayer.css b/src/components/explore/exploreSunoPlayer.css
+index 6d6b553..33f4c8f 100644
+--- a/src/components/explore/exploreSunoPlayer.css
++++ b/src/components/explore/exploreSunoPlayer.css
+@@ -1,7 +1,7 @@
+ body:has(> .suno-dock) {
+   --suno-inset: env(safe-area-inset-bottom, 0px);
+-  --suno-height: 145px;
+-  --suno-space: calc(var(--suno-height) + max(var(--suno-inset), var(--suno-action, 0px)));
++  --suno-height: 100px;
++  --suno-space: calc(var(--suno-height) + var(--suno-inset));
+ }
+ body:has(> .suno-dock):has([data-player-bottom-dock]) {
+   --suno-inset: calc(88px + env(safe-area-inset-bottom, 0px));
+@@ -9,9 +9,9 @@ body:has(> .suno-dock):has([data-player-bottom-dock]) {
+ body:has(> .suno-dock):has([data-music-note-selection-bar]) {
+   --suno-inset: calc(148px + env(safe-area-inset-bottom, 0px));
+ }
+-body:has(> .suno-dock button[aria-expanded="false"]) { --suno-height: 44px; }
+-/* Reserve space before the copyright block or inside the independent scroll pane. */
+-body:has(> .suno-dock) .soridraw-app-footer { margin-top: var(--suno-space) !important; }
++body:has(> .suno-dock[data-mini="true"]) { --suno-height: 48px; }
++/* Reserve space after the copyright block or inside the independent scroll pane. */
++body:has(> .suno-dock) .soridraw-app-footer { margin-bottom: var(--suno-space) !important; }
+ body:has(> .suno-dock) #root .soridraw-studio-split-workspace.is-result-collapsed:not(.is-create-vertical)
+ > #soridraw-studio-builder-pane {
+   min-height: 0 !important;
+@@ -31,48 +31,55 @@ body:has(> .suno-dock) .soridraw-detail-modal-frame { bottom: var(--suno-space)
+   z-index: 65;
+   left: max(var(--pane-left, 0px), var(--soridraw-footer-left-inset, 0px), env(safe-area-inset-left, 0px));
+   right: max(var(--pane-right, 0px), var(--soridraw-footer-right-inset, 0px), env(safe-area-inset-right, 0px));
+-  bottom: max(var(--suno-action, 0px), var(--suno-inset), var(--footer-inset, 0px));
++  bottom: var(--suno-inset);
+   container-type: inline-size;
+ }
+-body:has(.soridraw-detail-modal-frame) .suno-dock {
+-  z-index: 351;
+-  bottom: max(var(--suno-action, 0px), var(--suno-inset));
+-}
++body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
+ .explore-suno {
+   display: grid;
+-  grid-template-columns: minmax(0, 1fr) 48px;
+-  height: var(--suno-height);
++  grid-template-columns: minmax(0,1fr) 48px;
+   align-items: center;
+-  background: var(--bg-secondary, #242426);
+-  color: var(--text-primary, #fafafa);
++  height: var(--suno-height);
++  margin: auto;
++  background: var(--bg-secondary,#242426);
++  color: var(--text-primary,#fafafa);
+ }
+ .suno-actions {
+   grid-column: 2;
+   grid-row: 1;
+-  display: flex;
+-  flex-direction: column;
+-  align-items: center;
+-  font-size: 21px;
+-}
+-.suno-actions span { font-size: 8px; line-height: 12px; padding: 0; white-space: nowrap; }
+-.suno-actions :is(a, button) {
+   display: grid;
+-  place-items: center;
+-  width: 44px;
+-  height: 44px;
+-  color: inherit;
++  grid-template-rows: 36px 32px 32px;
++  font-size: 20px;
++}
++.suno-handle { touch-action: none; user-select: none; cursor: ns-resize; }
++.suno-actions :is(button,a) { display:grid; place-items:center; color:inherit; }
++.explore-suno :focus-visible { outline:2px solid #ffbb22; outline-offset:-2px; }
++.explore-suno [hidden] { display:none; }
++.suno-frame, .explore-suno p, .suno-thumb { grid-area: 1 / 1; min-width:0; }
++.suno-frame iframe { display:block; width:100%; height:100px; border:0; }
++.explore-suno p { margin:0; padding:8px; font-size:13px; }
++.suno-badge { position:absolute; bottom:100%; right:0; }
++.suno-thumb { display:flex; align-items:center; gap:10px; height:48px; }
++.suno-thumb :is(img,span) { width:48px; height:48px; flex:none; object-fit:cover; display:grid; place-items:center; border-radius:8px; background:#333336; }
++.suno-thumb strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; }
++[data-mini="true"] .explore-suno { grid-template-columns:minmax(0,1fr) 132px; }
++[data-mini="true"] .suno-actions { grid-template:48px / repeat(3,44px); }
++/* Official 100px geometry measured at 240–316 and >=478 iframe pixels. */
++@container (width < 526px) {
++  [data-mini="false"] .explore-suno { max-width:364px; }
++}
++.suno-dock[data-thumb] { left:var(--pane-left); right:var(--pane-right); }
++[data-thumb] .explore-suno { grid-template-columns:48px; }
++[data-thumb] :is(.suno-actions,.suno-thumb strong) { display:none; }
++[data-thumb] .suno-thumb::after {
++  content:'⌃'; position:absolute; bottom:2px; right:2px; width:18px; height:18px;
++  border-radius:50%; background:#161617; color:#ffbb22;
+ }
+-.suno-actions :is(a, button):focus-visible { outline: 2px solid #ffbb22; outline-offset: -3px; }
+-.explore-suno iframe { display: block; width: 100%; height: 145px; border: 0; }
+-.explore-suno p { font-size: 13px; padding-inline: 12px; }
+-.explore-suno:has([aria-expanded="false"]) .suno-actions {
+-  grid-column: 1 / -1;
+-  flex-direction: row;
+-  justify-content: flex-end;
++body:has(> .suno-dock[data-thumb]) { --suno-space:0px; }
++body:has(> .suno-dock[data-thumb]) .soridraw-studio-dashboard-inner {
++  padding-bottom:calc(56px + var(--suno-inset)) !important;
++  box-sizing:border-box;
+ }
+-@container (max-width: 321px) {
+-  .explore-suno { grid-template-columns: minmax(0, 1fr) 36px; }
+-  .suno-actions :is(a, button) { width: 36px; }
+-  .suno-actions span { font-size: 9px; line-height: 10px; white-space: normal; text-align: center; }
+-  .suno-actions:has(span) :is(a, button) { height: 38px; }
++body:has(> .suno-dock:not([data-thumb])) > :is(.soridraw-studio-action-bar--tracking,.soridraw-studio-action-collapsed)[data-soridraw-placement="floating"] {
++  translate:0 calc(-1 * var(--suno-space));
+ }
+diff --git a/src/pages/ExplorePage.tsx b/src/pages/ExplorePage.tsx
+index 904a8dc..5a09aad 100644
+--- a/src/pages/ExplorePage.tsx
++++ b/src/pages/ExplorePage.tsx
+@@ -1849,7 +1849,7 @@ function ExploreTrackCard({
+             // this control so it never looks like an in-app pause/play toggle.
+             if (onEmbed && openUrl) {
+               onEmbed({ trigger: event.currentTarget, id: track.id, title: cardDisplayTitle.title,
+-                selected: openUrl, primary: track.sunoUrlPrimary });
++                coverUrl: track.coverUrl, selected: openUrl, primary: track.sunoUrlPrimary });
+               return;
+             }
+             openSuno();
+diff --git a/src/components/explore/sunoLayout.ts b/src/components/explore/sunoLayout.ts
+new file mode 100644
+index 0000000..25e2ffe
+--- /dev/null
++++ b/src/components/explore/sunoLayout.ts
+@@ -0,0 +1,7 @@
++export function defaultMini(width: number, path: string) {
++  return width >= 1100 && path !== '/explore';
++}
++
++export function dragMini(current: boolean, dx: number, dy: number) {
++  return Math.abs(dy) >= 22 && Math.abs(dy) > Math.abs(dx) ? dy > 0 : current;
++}
+diff --git a/test/sunoLocal516.mjs b/test/sunoLocal516.mjs
+new file mode 100644
+index 0000000..136e1ab
+--- /dev/null
++++ b/test/sunoLocal516.mjs
+@@ -0,0 +1,44 @@
++// LOCAL only. node --import tsx test/sunoLocal516.mjs
++import assert from 'node:assert/strict';
++import {readFileSync} from 'node:fs';
++import {transformSync} from 'esbuild';
++import {defaultMini,dragMini} from '../src/components/explore/sunoLayout.ts';
++import {sunoTarget} from '../src/lib/exploreSunoPlayback.ts';
++import {evaluateFeatureAccess,parseFeatureFlagPayload} from '../src/lib/featureAccess.ts';
++import {FEATURE_DEFINITIONS} from '../src/constants/featureRegistry.ts';
++for (const w of [320,390,820,1099,1100,1440]) {
++  assert.equal(defaultMini(w,'/explore'),false);
++  for (const path of ['/studio','/favorites','/library']) assert.equal(defaultMini(w,path),w>=1100);
++}
++for (const [old,x,y,want] of [[false,0,30,true],[true,2,-35,false],[true,10,24,true],[false,50,28,false],[true,0,-15,true]]) assert.equal(dragMini(old,x,y),want);
++const css=readFileSync('src/components/explore/exploreSunoPlayer.css','utf8');
++assert(css.includes('@container (width < 526px)') && css.includes('max-width:364px'));
++for (let w=288;w<=1500;w++){
++  const frame=(w<526?Math.min(w,364):w)-48;
++  assert(frame>=240 && (frame<=316 || frame>=478));
++}
++const file=readFileSync('src/pages/FavoritesPage.tsx','utf8');
++const body=file.slice(file.indexOf('  const canPlayNote ='),file.indexOf('  const openNoteLink ='));
++assert(body.includes('notePlaybackAccess.allowed'));
++const key='explore.sunoEmbedPlayback';
++const registry=FEATURE_DEFINITIONS.map(e=>e.key===key?{...e,parent:'page.musicNote'}:e);
++const url='https://suno.com/s/example';
++function allowed(mode,admin=false,owner='me',shared=false,old=false,loading=false,link=url) {
++  const user={uid:'me',authReady:true,signedIn:true,isAdminVerified:admin};
++  const snapshot=parseFeatureFlagPayload(JSON.stringify({v:1,rev:1,flags:{[key]:mode}}));
++  const access=evaluateFeatureAccess({key,user,snapshot,parentAllowed:true,registry});
++  const code=transformSync(old?body:body.replace('verifiedNoteAdmin && ',''),{loader:'ts'}).code;
++  const check=new Function('verifiedNoteAdmin','notePlaybackAccess','user','shouldHideSunoUrlControls','getFavoriteDocumentId','sunoTarget','getFavoriteSunoLinks',code+';return canPlayNote');
++  return check(admin,{...access,loading},user,()=>shared,()=> 'song',sunoTarget,()=>[{url}])({ownerUid:owner},link);
++}
++if(body.includes('verifiedNoteAdmin'))assert.equal(allowed('public',false,'me',false,true),false);
++assert.equal(allowed('public'),true);
++assert.equal(allowed('member'),true);
++assert.equal(allowed('admin'),false);
++assert.equal(allowed('admin',true),true);
++assert.equal(allowed('off',true),false);
++assert.equal(allowed('public',false,'other'),false);
++assert.equal(allowed('public',true,'me',true),false);
++assert.equal(allowed('public',true,'me',false,false,true),false);
++assert.equal(allowed('public',true,'me',false,false,false,'https://suno.com/s/other'),false);
++console.log('PASS defaults, gestures, width model, isolated Note access candidate');

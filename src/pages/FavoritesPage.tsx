@@ -1,6 +1,5 @@
-import { SunoEmbedPlayer } from '../components/explore/ExploreSunoPlayer';
-import FeatureTestBadge from '../components/common/FeatureTestBadge';
-import { FEATURE_DEFINITIONS } from '../constants/featureRegistry';
+import { NOTE_PLAYER_FLAG, NOTE_PLAYER_REGISTRY } from '../components/explore/SunoDock';
+import { useSunoSession, startSession, stopSession, revokeNoteDocuments } from '../components/explore/sunoSession';
 import { useFeatureAccess, useFeatureVersionChoice } from '../hooks/useFeatureAccess';
 import { sunoTarget } from '../lib/exploreSunoPlayback';
 import { holdMusicNoteTitleDraft, isMusicNoteTitleDraftHeld, releaseMusicNoteTitleDraftHold } from '../lib/musicNoteHeldTitle';
@@ -1212,11 +1211,6 @@ const isFavoriteInTrash = (song: any): boolean => Boolean(song?.hidden === true 
 
 const MUSIC_NOTE_TITLE_PATCH_KEYS = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'];
 // Reuse the default-off playback flag with the current page's parent check.
-const NOTE_PLAYER_FLAG = 'explore.sunoEmbedPlayback';
-const NOTE_PLAYER_REGISTRY = FEATURE_DEFINITIONS.map(entry =>
-  entry.key === NOTE_PLAYER_FLAG ? { ...entry, parent: 'page.musicNote' } : entry
-);
-
 const getFavoriteDocumentId = (song: any): string => String(song?.firestoreId || song?.id || '').trim();
 
 
@@ -4142,7 +4136,11 @@ export default function FavoritesPage({
     };
 
     try {
-      await Promise.all(safeSongIds.map((id) => Promise.resolve(updateFavorite(id, updates))));
+      const owner = user.uid;
+      await Promise.all(safeSongIds.map(async id => {
+        await updateFavorite(id, updates);
+        revokeNoteDocuments(owner, [id]);
+      }));
       showFavoriteToast(`${safeSongIds.length}곡을 휴지통으로 이동했습니다.`);
       return true;
     } catch (error) {
@@ -4486,9 +4484,8 @@ export default function FavoritesPage({
     registry: NOTE_PLAYER_REGISTRY,
   });
   const { canChoose: verifiedNoteAdmin } = useFeatureVersionChoice(NOTE_PLAYER_FLAG);
-  const [notePlayback, setNotePlayback] = useState<{
-    uid: string; id: string; selected: string; title: string; detail: boolean;
-  } | null>(null);
+  const session = useSunoSession();
+  const notePlayback = session?.source === 'note' ? session : null;
   const canPlayNote = (song: any, url: string) => Boolean(
     verifiedNoteAdmin && notePlaybackAccess.allowed && !notePlaybackAccess.loading
     && user?.uid && song && !shouldHideSunoUrlControls(song)
@@ -4502,7 +4499,7 @@ export default function FavoritesPage({
       return;
     }
     const link = getFavoriteSunoLinks(song).find(item => item.url === selected);
-    setNotePlayback({
+    startSession({ source: 'note',
       uid: user.uid, id: getFavoriteDocumentId(song), selected, detail,
       title: link?.title || getCombinedFavoriteTitle(song) || 'Suno',
     });
@@ -9962,16 +9959,21 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
   const playbackSource = notePlayback && activeFavoriteSource.find(
     song => getFavoriteDocumentId(song) === notePlayback.id
   );
-  const playbackValid = Boolean(notePlayback && !musicNotePreparing && notePlayback.uid === user?.uid
-    && playbackSource && !shouldHideSunoUrlControls(playbackSource)
-    && (notePlayback.detail
-      ? !isSelectedSongReadOnly && getFavoriteDocumentId(selectedSong) === notePlayback.id
-        && canPlayNote(selectedSong, notePlayback.selected)
-        && (playbackSource.__catalogSummary || canPlayNote(playbackSource, notePlayback.selected))
-      : canPlayNote(playbackSource, notePlayback.selected)));
+  // A route switch, a search miss or dismissal of the detail view isn't revocation.
+  const playingDetail = notePlayback && getFavoriteDocumentId(selectedSong) === notePlayback.id;
   useEffect(() => {
-    if (notePlayback && !playbackValid) setNotePlayback(null);
-  }, [notePlayback, playbackValid]);
+    if (!notePlayback || musicNotePreparing || isMusicNoteSharedView || musicNoteViewMode === 'sharedNote') return;
+    const invalidSource = playbackSource && (shouldHideSunoUrlControls(playbackSource)
+      || (!playbackSource.__catalogSummary && !canPlayNote(playbackSource, notePlayback.selected)));
+    // A summary is read-only until hydration. Confirmed sharing still revokes immediately.
+    const detailReady = !isFavoriteDetailOpening && !selectedSong?.__catalogSummary;
+    const invalidDetail = playingDetail && (isSharedMusicNoteItem(selectedSong)
+      || (detailReady && (isSelectedSongReadOnly || !canPlayNote(selectedSong, notePlayback.selected))));
+    if (invalidSource || invalidDetail) {
+      stopSession(notePlayback);
+    }
+  }, [notePlayback, musicNotePreparing, isMusicNoteSharedView, musicNoteViewMode, playbackSource,
+      playingDetail, isFavoriteDetailOpening, isSelectedSongReadOnly, selectedSong, verifiedNoteAdmin, notePlaybackAccess.allowed]);
   return (
     <div 
       ref={musicNotePageRootRef}
@@ -10197,44 +10199,9 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
           width: 32px !important;
           height: 32px !important;
         }
-        body:has(> .music-note-suno-dock) {
-          --note-player-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-          --note-player-limit: 276px;
-          --note-player-space: calc(var(--note-player-bottom) + var(--note-player-limit) + 12px);
-        }
-        body:has(> .music-note-suno-dock button[aria-expanded="false"]) {
-          --note-player-limit: 100px;
-        }
-        body:has([data-player-bottom-dock]):has(> .music-note-suno-dock) {
-          --note-player-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
-        }
-        /* Keep the viewport-fixed selection buttons accessible, including split mode. */
-        body:has(> [data-music-note-selection-bar]):has(> .music-note-suno-dock) {
-          --note-player-bottom: calc(148px + env(safe-area-inset-bottom, 0px));
-        }
-        .music-note-suno-dock > .explore-suno {
-          --suno-bottom: var(--note-player-bottom, 8px);
-          max-height: min(var(--note-player-limit, 276px), max(56px, calc(100dvh - var(--suno-bottom) - 168px)));
-        }
-        .music-note-suno-dock[data-detail] > .explore-suno {
-          z-index: 351;
-        }
-        .music-note-suno-space {
-          height: var(--note-player-space, 0px);
-          flex-shrink: 0;
-          pointer-events: none;
-        }
       `}</style>
       {!musicNotePreparing && (
       <>
-      {playbackValid && notePlayback && createPortal(
-        <div className="music-note-suno-dock" data-selection-keep="true" data-detail={selectedSong ? 'true' : undefined}
-          onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
-          <SunoEmbedPlayer key={JSON.stringify([notePlayback.uid, notePlayback.id, notePlayback.selected])}
-            request={notePlayback} close={() => setNotePlayback(null)}
-            badge={<FeatureTestBadge featureKey={NOTE_PLAYER_FLAG} access={notePlaybackAccess} registry={NOTE_PLAYER_REGISTRY} />} />
-        </div>, document.body
-      )}
       {studioWorkspaceHeroHost
         ? createPortal(musicNotePageHeader, studioWorkspaceHeroHost)
         : musicNotePageHeader}
@@ -11011,7 +10978,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
         </div>
       )}
 
-      {playbackValid && <div aria-hidden="true" className="music-note-suno-space" />}
 
       {typeof document !== 'undefined' && createPortal(<AnimatePresence>
         {musicNoteFolderRenameArgs && (
@@ -12922,7 +12888,6 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
                   </AnimatePresence>
                 </section>
                 )}
-                {playbackValid && <div aria-hidden="true" className="music-note-suno-space" />}
               </div>
             </motion.div>
           </PopupFrame>

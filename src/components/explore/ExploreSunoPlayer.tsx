@@ -34,13 +34,17 @@ type PlayerProps = {
 // The host owns its page gate, selected song access and account lifecycle.
 export function SunoEmbedPlayer(props: PlayerProps) {
   const { id, selected, primary } = props.request;
-  return <SelectedSunoSong key={JSON.stringify([id, selected, primary])} {...props} />;
+  return (
+    <aside className="explore-suno" aria-label="Suno 플레이어"
+      onKeyDown={event => { if (event.key === 'Escape') props.close(); }}>
+      <SelectedSunoSong key={JSON.stringify([id, selected, primary])} {...props} />
+    </aside>
+  );
 }
 
 function SelectedSunoSong({ request, close, badge }: PlayerProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [failed, setFailed] = useState(false);
-  useEffect(() => { setCollapsed(false); setFailed(false); }, [request]);
   const known = playbackTarget(request.selected, request.primary);
   const short = known && !known.frame ? known.original : null;
   const [resolved, setResolved] = useState<string | null | undefined>();
@@ -59,26 +63,24 @@ function SelectedSunoSong({ request, close, badge }: PlayerProps) {
   }, [short]);
   const target = known && resolved ? { ...known, frame: resolved } : known;
   return (
-    <aside className="explore-suno" aria-label="Suno 플레이어"
-      onKeyDown={event => { if (event.key === 'Escape') close(); }}>
-      {badge}
-      <div className="explore-suno-heading">
-        <strong title={request.title}>{request.title}</strong>
-        {target && <a href={target.original} target="_blank" rel="noopener noreferrer">원본 열기 ↗</a>}
+    <>
+      <div className="suno-actions">
+        {badge}
+        {target && <a aria-label="원본 열기" title="원본 열기" href={target.original} target="_blank" rel="noopener noreferrer">↗</a>}
         {target?.frame && !failed && <button type="button" aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}>{collapsed ? '펼치기' : '접기'}</button>}
-        <button type="button" onClick={close}>닫기</button>
+          aria-label={collapsed ? '펼치기' : '접기'} title={collapsed ? '펼치기' : '접기'}
+          onClick={() => setCollapsed(!collapsed)}>{collapsed ? '⌃' : '⌄'}</button>}
+        <button type="button" aria-label="닫기" title="닫기" onClick={close}>×</button>
       </div>
       {target?.frame && !failed ? (
         <div hidden={collapsed}>
           <iframe title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onError={() => setFailed(true)} />
-          <p>플레이어에서 재생을 눌러 주세요. 재생이 안 되면 원본을 열어 공개 상태를 확인해 주세요.</p>
         </div>
       ) : <p role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'
         : short && resolved === undefined ? 'Suno 곡 주소를 확인하고 있습니다.'
         : target ? '이 단축 링크의 곡 ID를 확인할 수 없습니다. 원본을 열어 주세요.'
         : '지원하지 않는 Suno 링크입니다.'}</p>}
-    </aside>
+    </>
   );
 }

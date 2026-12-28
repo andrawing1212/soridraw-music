@@ -1,5 +1,6 @@
 import { useFeatureAccess } from '../hooks/useFeatureAccess';
-import { ExploreSunoPlayer, type SunoRequest } from '../components/explore/ExploreSunoPlayer';
+import { startSession, revokePublicTrack as stopTrack } from '../components/explore/sunoSession';
+import type { SunoRequest } from '../components/explore/ExploreSunoPlayer';
 import NotificationCacheableImage from '../components/studio/NotificationCacheableImage';
 import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
 import { EXPLORE_VIEWER_GENRES_EVENT, readExploreViewerGenres } from '../services/exploreCreatorProfileCache';
@@ -2014,20 +2015,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   useMemo(() => { if (user?.uid) seedOwnOwnerNicknameFloorFromFirstView(user.uid); }, [user?.uid]);
   // ExploreShell is mounted only after the existing page/menu gate.
   const embed = useFeatureAccess('explore.sunoEmbedPlayback', { parentAllowed: true }).allowed;
-  const [player, setPlayer] = useState<SunoRequest | null>(null);
   const revoked = useRef(new Set<string>());
-  const stopTrack = (id: string) => setPlayer(current => current?.id === id ? null : current);
-  useLayoutEffect(() => { setPlayer(null); }, [user?.uid, profileUid, curationManageRequested307]);
-  useLayoutEffect(() => {
-    if (!player) return;
-    const { trigger, id, selected, primary } = player;
-    if (!embed || !trigger.isConnected || trigger.dataset.sunoTrack !== id ||
-        trigger.dataset.sunoSource !== JSON.stringify([selected, primary])) setPlayer(null);
-  });
-  const playerPanel = embed && player && (
-    <ExploreSunoPlayer key={JSON.stringify([player.id, player.selected, player.primary])}
-      request={player} close={() => { setPlayer(null); player.trigger.focus({ preventScroll: true }); }} />
-  );
   const [sort] = useState<ExploreSort>('recommended');
   const [recommendationGenreId221, setRecommendationGenreId221] = useState('');
   // SORIDRAW_EXPLORE_LATEST_FOLLOWING_FILTER_312_20261003
@@ -6345,7 +6333,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             setSocialNotice('현재 공개 상태를 확인할 수 없는 곡입니다.');
             return;
           }
-          setPlayer(request);
+          startSession({ ...request, source: 'explore', uid: user?.uid || null });
         } : undefined}
         isPreviewing={!embed && activeExplorePreviewTrackId224 === track.id}
         onTogglePreview={showExploreLinkVisual224}
@@ -6423,7 +6411,6 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   if (curationManageRequested307 && curationAccess307.canCurate) {
     return (
       <main className="soridraw-explore-page soridraw-explore-page--curation-manage-307">
-        {playerPanel}
         {renderMoreSheet()}
         {socialNotice && <div className="soridraw-explore-social-notice" role="status">{socialNotice}</div>}
         <section className="soridraw-explore-profile-toolbar soridraw-explore-curation-toolbar-307">
@@ -6594,7 +6581,6 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   if (profileUid) {
     return (
       <main className="soridraw-explore-page soridraw-explore-page--profile">
-        {playerPanel}
         {renderMoreSheet()}
         {renderPublicationSettingsModal()}
         {renderProfileConnectionsModal376()}
@@ -6863,7 +6849,6 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
   return (
     <main className="soridraw-explore-page">
-      {playerPanel}
       {renderMoreSheet()}
       {renderPublicationSettingsModal()}
       {socialNotice && <div className="soridraw-explore-social-notice" role="status">{socialNotice}</div>}

@@ -796,6 +796,7 @@ const rememberFavoriteDeletedTombstones = (uid: string, ids: string[]) => {
   if (!uid || safeIds.length === 0) return;
   const tombstones = getFavoriteDeletedTombstoneIds(uid);
   safeIds.forEach((id) => tombstones.add(id));
+  revokeNoteDocuments(uid, safeIds);
   writeFavoriteDeletedTombstoneIds(uid, tombstones);
 
   const cached = favoritesInMemoryCache.get(uid);
@@ -3932,6 +3933,8 @@ const formatGeneratedDateTimeLabel = (value: any): string => {
 
 import { GlobalPlayerProvider } from './contexts/GlobalPlayerContext';
 import AccountLeavePlayerReset from './components/AccountLeavePlayerReset';
+import { revokeNoteDocuments } from './components/explore/sunoSession';
+import SunoDock from './components/explore/SunoDock';
 import GlobalPlayer from './components/GlobalPlayer';
 import { pickOwnedSunoOriginalLinkForFavorite } from './lib/musicNoteFavoriteSourceLink';
 
@@ -23941,6 +23944,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
           </>
         )}      </Routes>
       <GlobalPlayer />
+      <SunoDock uid={user?.uid || null} explore={canOpenPage('explore')} note={canOpenPage('musicNote')} />
       <AccountLeavePlayerReset uid={user?.uid || null} />
 
       {/* Tooltip / Description Overlay — isolated persistent host */}

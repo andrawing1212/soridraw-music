@@ -10228,7 +10228,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       {!musicNotePreparing && (
       <>
       {playbackValid && notePlayback && createPortal(
-        <div className="music-note-suno-dock" data-detail={selectedSong ? 'true' : undefined}
+        <div className="music-note-suno-dock" data-selection-keep="true" data-detail={selectedSong ? 'true' : undefined}
           onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
           <SunoEmbedPlayer key={JSON.stringify([notePlayback.uid, notePlayback.id, notePlayback.selected])}
             request={notePlayback} close={() => setNotePlayback(null)}

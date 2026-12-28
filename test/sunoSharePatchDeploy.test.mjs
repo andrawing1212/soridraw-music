@@ -682,3 +682,48 @@ test('workflow runs no upload step in the reuse modes', () => {
   assert.deepEqual(commandsFor('reuse-dry-run'), ['preflight-reuse']);
   assert.deepEqual(commandsFor('apply'), ['preflight', 'apply', 'restore-if-needed']);
 });
+
+// ---- 귀속 불명확·버전 응답 모순 (PR #2361 리뷰 6528364381) ----
+const oldMeta = (w, annotations) => { w.versions[OLD_VERSION].meta = { annotations: clone(annotations) }; };
+const legacy = (w, id, annotations) => { w.versions[id].legacy = { annotations }; };
+const ambiguous = {
+  'OLD·후보·settings 모두 일치': [(w) => oldMeta(w, NOTE), /귀속 불명확/],
+  'OLD 에도 같은 업로드 문구(triggered_by 만 다름)': [(w) => oldMeta(w, { ...NOTE, 'workers/triggered_by': 'upload' }), /귀속 불명확/],
+  'OLD 버전 응답에만 업로드 문구': [(w) => legacy(w, OLD_VERSION, clone(NOTE)), /귀속 불명확/],
+  'OLD 응답끼리 모순': [(w) => { oldMeta(w, { 'workers/message': 'a' }); legacy(w, OLD_VERSION, { 'workers/message': 'b' }); }, /OLD 버전 응답끼리 annotations 모순/],
+  'OLD annotations 형식 오류': [(w) => legacy(w, OLD_VERSION, null), /OLD annotations 형식 오류/],
+  '후보 응답끼리 message 모순': [(w) => legacy(w, CAND, { ...NOTE, 'workers/message': 'other' }), /후보 버전 응답끼리 annotations 모순/],
+  '후보 응답끼리 triggered_by 모순': [(w) => legacy(w, CAND, { 'workers/triggered_by': 'upload' }), /후보 버전 응답끼리 annotations 모순/],
+  '후보 버전 응답에만 다른 tag': [(w) => legacy(w, CAND, { 'workers/tag': 'v1' }), /annotations 불일치/],
+  '후보 버전 응답 annotations 형식 오류': [(w) => legacy(w, CAND, []), /후보 annotations 형식 오류/],
+};
+for (const [name, [mutate, message]] of Object.entries(ambiguous)) {
+  for (const [mode, fn] of [['reuse-dry-run', preflightReuse], ['activate', reuse]]) {
+    test(`${mode} stops with no write: ${name}`, async () => {
+      const w = reusable();
+      mutate(w);
+      await run(w, async (ctx) => {
+        await assert.rejects(fn(ctx), message);
+        assert.equal(await restoreIfNeeded(ctx), 'not-needed');
+      });
+      assert.deepEqual(w.wranglerCalls, []);
+      onlyOld(w);
+    });
+  }
+}
+
+const unambiguous = {
+  '후보 두 응답이 같음': (w) => legacy(w, CAND, clone(NOTE)),
+  '후보 버전 응답은 일부 키 생략': (w) => legacy(w, CAND, { 'workers/message': UPLOAD_MESSAGE }),
+  '후보 버전 응답은 빈 객체': (w) => legacy(w, CAND, {}),
+  'OLD 는 다른 문구': (w) => { oldMeta(w, { 'workers/message': 'earlier', 'workers/triggered_by': 'upload' }); legacy(w, OLD_VERSION, { 'workers/message': 'earlier' }); },
+};
+for (const [name, mutate] of Object.entries(unambiguous)) {
+  test(`reuse passes when only the candidate matches: ${name}`, async () => {
+    const w = reusable();
+    mutate(w);
+    await run(w, reuse);
+    assert.deepEqual(w.deployed, [{ version_id: CAND, percentage: 100 }]);
+    assert.deepEqual(w.wranglerCalls, activateOnly);
+  });
+}

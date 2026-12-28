@@ -196,7 +196,7 @@ function cloudflare(ctx) {
       const v = await get(`/workers/scripts/${WORKER}/versions/${id}`);
       // 요청한 버전의 근거인지 확인한다. ID 누락도 불일치로 중단한다.
       must(v.id === id, '버전 응답 ID 불일치');
-      return v.resources || {};
+      return { resources: v.resources || {}, annotations: v.annotations };
     },
     settings: () => get(`/workers/scripts/${WORKER}/settings`),
     // 공식 문서: 목록의 첫 항목이 최신 업로드다. 첫 페이지만 읽는다.
@@ -252,7 +252,7 @@ async function inspectVersion(ctx, cf, id, expectedSha) {
   must(typeof main?.content_base64 === 'string' && main.content_base64, '미확인: 모듈 내용 없음');
   const bytes = Buffer.from(main.content_base64, 'base64');
   must(sha256(bytes) === expectedSha, `모듈 SHA-256 불일치: 실제=${sha256(bytes)}`);
-  const resources = await cf.version(id);
+  const { resources, annotations: versionAnnotations } = await cf.version(id);
   assertBindings(resources.bindings, manifest, 'version');
   const runtime = resources.script_runtime;
   must(typeof runtime?.compatibility_date === 'string', '미확인: version compatibility_date 없음');
@@ -263,7 +263,7 @@ async function inspectVersion(ctx, cf, id, expectedSha) {
     must(v.compatibility_date === runtime.compatibility_date, 'version 모듈 메타 compatibility_date 불일치');
   }
   const compatibility = { compatibility_date: runtime.compatibility_date, compatibility_flags: await resolveFlags(ctx, cf, v, runtime) };
-  return { bytes, compatibility, annotations: v.annotations };
+  return { bytes, compatibility, annotations: v.annotations, versionAnnotations };
 }
 
 // ---------------------------------------------------------------------------
@@ -424,6 +424,19 @@ async function assertLatestUpload(cf, id) {
 }
 
 /**
+ * 같은 버전의 두 조회 응답(모듈·버전)의 annotations 를 합친다. 생략은 허용하되,
+ * 있는 값의 형식이 틀리거나 양쪽에 있는 키의 값이 다르면 중단한다.
+ */
+function mergeAnnotations(where, { annotations, versionAnnotations }) {
+  const invalid = [...new Set([annotations, versionAnnotations].flatMap((a) => annotationFormatErrors(a)))];
+  must(invalid.length === 0, `미확인: ${where} annotations 형식 오류: [${invalid}]`);
+  const conflicts = Object.keys(annotations ?? {}).filter((k) => Object.hasOwn(versionAnnotations ?? {}, k)
+    && !isDeepStrictEqual(annotations[k], versionAnnotations[k]));
+  must(conflicts.length === 0, `${where} 버전 응답끼리 annotations 모순: [${conflicts.map((k) => (Object.hasOwn(UPLOAD_ANNOTATIONS, k) ? k : '(그 밖의 키)'))}]`);
+  return { ...versionAnnotations, ...annotations };
+}
+
+/**
  * settings 응답에는 버전 ID 가 없다. 후보가 최신 업로드이고, 후보의 annotations 가 승인 업로드 문구를 가지며,
  * settings.annotations 가 그것과 완전히 같을 때만 후보의 값으로 본다. 그 밖에는 모두 중단. 값은 출력하지 않는다.
  */
@@ -453,7 +466,12 @@ export async function preflightReuse(ctx) {
   must(isDeepStrictEqual(next.compatibility, old.compatibility), '후보 버전의 compatibility date/flags 가 활성 버전과 다름');
   const settings = await cf.settings();
   assertSettings(settings, manifest);
-  assertSettingsBoundTo(settings, next.annotations);
+  const oldNotes = mergeAnnotations('OLD', old);
+  const candidateNotes = mergeAnnotations('후보', next);
+  must(next.annotations !== undefined, '미확인: 후보 버전 annotations 없음');
+  // 업로드 문구는 버전 고유 값이 아니다. OLD 에도 있으면 settings 가 어느 버전의 값인지 가릴 수 없다.
+  must(oldNotes['workers/message'] !== UPLOAD_MESSAGE, '귀속 불명확: OLD 버전에도 승인 업로드 문구가 있음');
+  assertSettingsBoundTo(settings, candidateNotes);
   const health = await smoke(ctx, false);
   await assertLatestUpload(cf, candidate);
   await assertSoleActive(cf, pins.oldVersion);

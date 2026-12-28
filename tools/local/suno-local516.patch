@@ -266,7 +266,7 @@ index ae79923..808675f 100644
          if (session.source === 'explore' && session.trigger.isConnected) session.trigger.focus({ preventScroll: true });
        }} badge={<FeatureTestBadge featureKey={NOTE_PLAYER_FLAG} access={access} registry={registry} />} />
 diff --git a/src/components/explore/exploreSunoPlayer.css b/src/components/explore/exploreSunoPlayer.css
-index 6d6b553..7e09edb 100644
+index 6d6b553..f0fec23 100644
 --- a/src/components/explore/exploreSunoPlayer.css
 +++ b/src/components/explore/exploreSunoPlayer.css
 @@ -1,7 +1,7 @@
@@ -353,7 +353,7 @@ index 6d6b553..7e09edb 100644
 +@container (width < 526px) {
 +  [data-mini="false"] .explore-suno { max-width:364px; }
 +}
-+.suno-dock[data-thumb] { left:var(--pane-left); right:var(--pane-right); }
++.suno-dock[data-thumb] { left:var(--pane-left); right:auto; width:48px; }
 +[data-thumb] .explore-suno { grid-template-columns:48px; }
 +[data-thumb] :is(.suno-actions,.suno-thumb strong) { display:none; }
 +[data-thumb] .suno-thumb::after {
@@ -451,10 +451,10 @@ index 0000000..25e2ffe
 +}
 diff --git a/test/sunoLocal516.mjs b/test/sunoLocal516.mjs
 new file mode 100644
-index 0000000..8994b0f
+index 0000000..d267e14
 --- /dev/null
 +++ b/test/sunoLocal516.mjs
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,98 @@
 +// LOCAL only. node --import tsx test/sunoLocal516.mjs
 +import assert from 'node:assert/strict';
 +import {readFileSync} from 'node:fs';
@@ -532,9 +532,22 @@ index 0000000..8994b0f
 +    assert.equal(bar['data-suno-lift'],false);
 +    if(width>=1100){
 +      nodes[0]=element(width-302,width-10);
-+      measure(nodes,dock,doc,'/studio',true,width);
-+      assert.equal(bar['data-suno-lift'],false);
-+      assert.equal(width-10-parseFloat(dock.style['--pane-left'])-parseFloat(dock.style['--pane-right']),48);
++      // Stable 10px gutter with overflow:hidden leaves clientWidth unchanged in Studio.
++      const fixedWidth=width-10;
++      for(const path of ['/studio','/favorites']){
++        doc.documentElement.clientWidth=path==='/studio'?width:fixedWidth;
++        measure(nodes,dock,doc,path,true,width);
++        assert.equal(bar['data-suno-lift'],false);
++        assert.equal(dock['data-thumb'],true);
++        const left=parseFloat(dock.style['--pane-left']);
++        const legacy=fixedWidth-left-parseFloat(dock.style['--pane-right']);
++        assert.equal(legacy,path==='/studio'?38:48);
++        const rule=css.match(/\.suno-dock\[data-thumb\]\s*\{([^}]+)\}/)[1];
++        const box=/right:\s*auto/.test(rule)?Number(rule.match(/width:\s*(\d+)px/)[1]):legacy;
++        assert.equal(box,48);
++        assert.equal(left+box/2,width-156);
++        assert(left+box<=fixedWidth);
++      }
 +    }
 +  }
 +}

@@ -1,7 +1,7 @@
 body:has(> .suno-dock) {
   --suno-inset: env(safe-area-inset-bottom, 0px);
-  --suno-height: 145px;
-  --suno-space: calc(var(--suno-height) + max(var(--suno-inset), var(--suno-action, 0px)));
+  --suno-height: 100px;
+  --suno-space: calc(var(--suno-height) + var(--suno-inset));
 }
 body:has(> .suno-dock):has([data-player-bottom-dock]) {
   --suno-inset: calc(88px + env(safe-area-inset-bottom, 0px));
@@ -9,9 +9,9 @@ body:has(> .suno-dock):has([data-player-bottom-dock]) {
 body:has(> .suno-dock):has([data-music-note-selection-bar]) {
   --suno-inset: calc(148px + env(safe-area-inset-bottom, 0px));
 }
-body:has(> .suno-dock button[aria-expanded="false"]) { --suno-height: 44px; }
-/* Reserve space before the copyright block or inside the independent scroll pane. */
-body:has(> .suno-dock) .soridraw-app-footer { margin-top: var(--suno-space) !important; }
+body:has(> .suno-dock[data-mini="true"]) { --suno-height: 48px; }
+/* Reserve space after the copyright block or inside the independent scroll pane. */
+body:has(> .suno-dock) .soridraw-app-footer { margin-bottom: var(--suno-space) !important; }
 body:has(> .suno-dock) #root .soridraw-studio-split-workspace.is-result-collapsed:not(.is-create-vertical)
 > #soridraw-studio-builder-pane {
   min-height: 0 !important;
@@ -31,48 +31,55 @@ body:has(> .suno-dock) .soridraw-detail-modal-frame { bottom: var(--suno-space) 
   z-index: 65;
   left: max(var(--pane-left, 0px), var(--soridraw-footer-left-inset, 0px), env(safe-area-inset-left, 0px));
   right: max(var(--pane-right, 0px), var(--soridraw-footer-right-inset, 0px), env(safe-area-inset-right, 0px));
-  bottom: max(var(--suno-action, 0px), var(--suno-inset), var(--footer-inset, 0px));
+  bottom: var(--suno-inset);
   container-type: inline-size;
 }
-body:has(.soridraw-detail-modal-frame) .suno-dock {
-  z-index: 351;
-  bottom: max(var(--suno-action, 0px), var(--suno-inset));
-}
+body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 .explore-suno {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 48px;
-  height: var(--suno-height);
+  grid-template-columns: minmax(0,1fr) 48px;
   align-items: center;
-  background: var(--bg-secondary, #242426);
-  color: var(--text-primary, #fafafa);
+  height: var(--suno-height);
+  margin: auto;
+  background: var(--bg-secondary,#242426);
+  color: var(--text-primary,#fafafa);
 }
 .suno-actions {
   grid-column: 2;
   grid-row: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  font-size: 21px;
-}
-.suno-actions span { font-size: 8px; line-height: 12px; padding: 0; white-space: nowrap; }
-.suno-actions :is(a, button) {
   display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  color: inherit;
+  grid-template-rows: 36px 32px 32px;
+  font-size: 20px;
 }
-.suno-actions :is(a, button):focus-visible { outline: 2px solid #ffbb22; outline-offset: -3px; }
-.explore-suno iframe { display: block; width: 100%; height: 145px; border: 0; }
-.explore-suno p { font-size: 13px; padding-inline: 12px; }
-.explore-suno:has([aria-expanded="false"]) .suno-actions {
-  grid-column: 1 / -1;
-  flex-direction: row;
-  justify-content: flex-end;
+.suno-handle { touch-action: none; user-select: none; cursor: ns-resize; }
+.suno-actions :is(button,a) { display:grid; place-items:center; color:inherit; }
+.explore-suno :focus-visible { outline:2px solid #ffbb22; outline-offset:-2px; }
+.explore-suno [hidden] { display:none; }
+.suno-frame, .explore-suno p, .suno-thumb { grid-area: 1 / 1; min-width:0; }
+.suno-frame iframe { display:block; width:100%; height:100px; border:0; }
+.explore-suno p { margin:0; padding:8px; font-size:13px; }
+.suno-badge { position:absolute; bottom:100%; right:0; }
+.suno-thumb { display:flex; align-items:center; gap:10px; height:48px; }
+.suno-thumb :is(img,span) { width:48px; height:48px; flex:none; object-fit:cover; display:grid; place-items:center; border-radius:8px; background:#333336; }
+.suno-thumb strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; }
+[data-mini="true"] .explore-suno { grid-template-columns:minmax(0,1fr) 132px; }
+[data-mini="true"] .suno-actions { grid-template:48px / repeat(3,44px); }
+/* Official 100px geometry measured at 240–316 and >=478 iframe pixels. */
+@container (width < 526px) {
+  [data-mini="false"] .explore-suno { max-width:364px; }
 }
-@container (max-width: 321px) {
-  .explore-suno { grid-template-columns: minmax(0, 1fr) 36px; }
-  .suno-actions :is(a, button) { width: 36px; }
-  .suno-actions span { font-size: 9px; line-height: 10px; white-space: normal; text-align: center; }
-  .suno-actions:has(span) :is(a, button) { height: 38px; }
+.suno-dock[data-thumb] { left:var(--pane-left); right:auto; width:48px; }
+[data-thumb] .explore-suno { grid-template-columns:48px; }
+[data-thumb] :is(.suno-actions,.suno-thumb strong) { display:none; }
+[data-thumb] .suno-thumb::after {
+  content:'⌃'; position:absolute; bottom:2px; right:2px; width:18px; height:18px;
+  border-radius:50%; background:#161617; color:#ffbb22;
+}
+body:has(> .suno-dock[data-thumb]) { --suno-space:0px; }
+body:has(> .suno-dock[data-thumb]) .soridraw-studio-dashboard-inner {
+  padding-bottom:calc(56px + var(--suno-inset)) !important;
+  box-sizing:border-box;
+}
+html body:has(> .suno-dock:not([data-thumb])) > :is(.soridraw-studio-action-bar--tracking,.soridraw-studio-action-collapsed)[data-soridraw-placement="floating"][data-suno-lift] {
+  translate:0 calc(-1 * var(--suno-space)) !important;
 }

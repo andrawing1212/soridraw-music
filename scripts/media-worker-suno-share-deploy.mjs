@@ -80,6 +80,8 @@ export function assertSettings(settings, manifest) {
   must(Array.isArray(settings.compatibility_flags), '미확인: settings compatibility_flags 없음');
   must(isDeepStrictEqual([...settings.compatibility_flags].sort(), manifest.compatibility_flags), 'settings compatibility_flags 불일치');
   assertBindings(settings.bindings, manifest, 'settings');
+  const invalid = annotationFormatErrors(settings.annotations);
+  must(invalid.length === 0, `미확인: settings annotations 형식 오류: [${invalid}]`);
 }
 
 /** 설정 보존 비교용. secret binding 은 이름·타입만 남긴다. */
@@ -99,14 +101,25 @@ const UPLOAD_ANNOTATIONS = {
   'workers/message': (value) => value === UPLOAD_MESSAGE,
   // --tag 를 보내지 않으므로 사라지는 것만 인정(추가·변경은 중단)
   'workers/tag': (value) => value === undefined,
-  // 서버가 정하는 읽기 전용 값. 문서에 값 목록이 없어 비어 있지 않은 문자열만 확인
-  'workers/triggered_by': (value) => typeof value === 'string' && value !== '',
+  // 서버가 정하는 읽기 전용 값. 문서에 값 목록이 없어 값은 제한하지 않는다(형식은 아래에서 확인)
+  'workers/triggered_by': (value) => value !== undefined,
 };
+
+/**
+ * annotations 형식 검사(변화 판정과 별개, 바뀌지 않은 값에도 적용). 생략은 허용하고,
+ * 있으면 객체여야 하며 아는 세 키는 문자열이어야 한다. 잘못된 항목의 이름만 돌려준다.
+ */
+function annotationFormatErrors(annotations) {
+  if (annotations === undefined) return [];
+  if (annotations === null || typeof annotations !== 'object' || Array.isArray(annotations)) return ['annotations'];
+  return Object.keys(UPLOAD_ANNOTATIONS)
+    .filter((k) => Object.hasOwn(annotations, k)
+      && (typeof annotations[k] !== 'string' || (k === 'workers/triggered_by' && annotations[k].trim() === '')))
+    .map((k) => `annotations.${k}`);
+}
 
 /** 인정하지 않는 annotations 변화의 이름 목록. 값은 돌려주지 않는다. */
 function annotationViolations(before = {}, after = {}) {
-  const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-  if (!isMap(before) || !isMap(after)) return ['annotations'];
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((k) => !isDeepStrictEqual(before[k], after[k]));
   const bad = changed.filter((k) => !Object.hasOwn(UPLOAD_ANNOTATIONS, k) || !UPLOAD_ANNOTATIONS[k](after[k]));
@@ -118,6 +131,8 @@ function annotationViolations(before = {}, after = {}) {
 /** afterUpload: 이 실행이 버전을 올린 뒤의 대조. 그때만 위의 annotations 변화를 인정한다. */
 export function assertSettingsPreserved(before, after, { afterUpload = false, log } = {}) {
   const now = normalizeSettings(after);
+  const invalid = [...new Set([before, now].flatMap((s) => annotationFormatErrors(s.annotations)))];
+  must(invalid.length === 0, `설정 annotations 형식 오류: [${invalid}]`);
   const changed = [...new Set([...Object.keys(before), ...Object.keys(now)])]
     .filter((k) => !isDeepStrictEqual(before[k], now[k]));
   const rejected = changed.flatMap((k) => (k === 'annotations' && afterUpload

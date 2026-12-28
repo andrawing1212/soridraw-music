@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { patch, sha256 } from '../scripts/media-worker-suno-share-exact-patch.mjs';
 import {
-  APPROVAL_PREFIX, CONFIRM, OLD_VERSION, PINS, UPLOAD_MESSAGE, apply, context, guard, loadManifest, preflight, restoreIfNeeded,
+  APPROVAL_PREFIX, CONFIRM, OLD_VERSION, PINS, UPLOAD_MESSAGE, apply, assertSettingsPreserved, context, guard, loadManifest, preflight, restoreIfNeeded,
 } from '../scripts/media-worker-suno-share-deploy.mjs';
 
 const lf = (url) => readFileSync(new URL(url, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -440,6 +440,42 @@ test('unknown annotation after activation fails the post check and writes OLD ba
   await run(w, (ctx) => assert.rejects(full(ctx), /workers\/alias/));
   onlyOld(w);
   assert(w.logs.some((l) => l.startsWith('AUTO_RESTORE_OLD=FAILED_MANUAL_RESTORE_REQUIRED')));
+});
+
+// 형식 검사는 변화 여부와 무관하다. 업로드 전부터 잘못된 값은 preflight 에서 쓰기 0 으로 중단한다.
+const malformed = {
+  'null': [null, null],
+  '배열': [[], []],
+  '문자열': ['x', 'x'],
+  '숫자형 triggered_by 유지': [{ ...BEFORE, 'workers/triggered_by': 7 }, { ...AFTER, 'workers/triggered_by': 7 }],
+  '객체 tag 삭제': [{ ...BEFORE, 'workers/tag': {} }, AFTER],
+  '숫자 tag 유지': [{ ...BEFORE, 'workers/tag': 1 }, { ...AFTER, 'workers/tag': 1 }],
+  '숫자 message': [{ ...BEFORE, 'workers/message': 1 }, AFTER],
+  '공백 triggered_by': [{ ...BEFORE, 'workers/triggered_by': '  ' }, AFTER],
+};
+for (const [name, [before, after]] of Object.entries(malformed)) {
+  test(`preflight stops before upload: annotations ${name}`, async () => {
+    const w = annotated(before, after);
+    await run(w, (ctx) => assert.rejects(full(ctx), /annotations 형식 오류/));
+    onlyOld(w);
+    assert.deepEqual(w.wranglerCalls, []);
+    assert(!w.logs.join().includes('PREFLIGHT=PASS'));
+  });
+
+  test(`no activation after upload: annotations 업로드 뒤 비정상 ${name}`, async () => {
+    // 업로드 전은 정상, 업로드 뒤에만 비정상 값이 나타난다.
+    const bad = after === AFTER ? before : after;
+    const w = annotated(BEFORE, bad);
+    await run(w, (ctx) => assert.rejects(full(ctx), /annotations/));
+    onlyOld(w);
+    assert.deepEqual(w.wranglerCalls, ['versions upload --no-bundle']);
+  });
+}
+
+test('unchanged malformed annotations never count as preserved', () => {
+  for (const annotations of [null, [], { 'workers/tag': {} }]) {
+    assert.throws(() => assertSettingsPreserved({ annotations, bindings: [] }, { annotations, bindings: [] }, { afterUpload: true }), /형식 오류/);
+  }
 });
 
 // ---------------------------------------------------------------------------

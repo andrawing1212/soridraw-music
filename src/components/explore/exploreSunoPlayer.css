@@ -12,8 +12,14 @@ body:has(> .suno-dock):has([data-music-note-selection-bar]) {
 body:has(> .suno-dock button[aria-expanded="false"]) { --suno-height: 44px; }
 /* Reserve space before the copyright block or inside the independent scroll pane. */
 body:has(> .suno-dock) .soridraw-app-footer { margin-top: var(--suno-space) !important; }
-body:has(> .suno-dock) #soridraw-studio-result-pane::after,
-body:has(> .suno-dock) .soridraw-musicnote-page-shell:not(#soridraw-studio-result-pane *)::after {
+body:has(> .suno-dock) #root .soridraw-studio-split-workspace.is-result-collapsed:not(.is-create-vertical)
+> #soridraw-studio-builder-pane {
+  min-height: 0 !important;
+  max-height: max(0px, calc(100dvh - var(--suno-builder-top, 0px) - var(--suno-space))) !important;
+  overflow-y: auto !important;
+}
+body:has(> .suno-dock) #soridraw-studio-result-pane[aria-hidden="false"]::after,
+body:has(> .suno-dock):not(:has(.soridraw-app-footer)) .soridraw-musicnote-page-shell:not(#soridraw-studio-result-pane *)::after {
   content: '';
   display: block;
   height: var(--suno-space);

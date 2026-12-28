@@ -59,11 +59,22 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
     avoidFooter();
     let action: HTMLElement | null = null;
     let pane: HTMLElement | null = null;
+    let divider: HTMLElement | null = null;
     function measure() {
       const box = pane?.getBoundingClientRect();
       const split = box && box.width > 0 && pane?.getAttribute('aria-hidden') !== 'true';
-      dock.style.setProperty('--pane-left', split ? Math.max(0, box.left) + 'px' : '0px');
-      dock.style.setProperty('--pane-right', split ? Math.max(0, innerWidth - box.right) + 'px' : '0px');
+      // A folded result pane has no usable rectangle. Reserve a separate
+      // bottom row below the builder without moving the iframe to another host.
+      const folded = pane?.getAttribute('aria-hidden') === 'true';
+      const builder = folded ? document.getElementById('soridraw-studio-builder-pane') : null;
+      const area = split ? box : builder?.getBoundingClientRect();
+      const hit = split && divider?.getBoundingClientRect();
+      const left = area?.width ? Math.max(0, area.left,
+        hit && hit.width && hit.left < area.right && hit.right > area.left ? hit.right : 0) : 0;
+      dock.style.setProperty('--pane-left', left + 'px');
+      dock.style.setProperty('--pane-right', Math.max(0, area?.width ? innerWidth - area.right : 0) + 'px');
+      if (builder && area) document.body.style.setProperty('--suno-builder-top', Math.max(0, area.top) + 'px');
+      else document.body.style.removeProperty('--suno-builder-top');
       const bar = action?.getBoundingClientRect();
       const obstructs = bar && bar.height && bar.right > (split ? box.left : 0)
         && bar.left < (split ? box.right : innerWidth) && bar.bottom > innerHeight - 240;
@@ -81,10 +92,13 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
       const control = document.querySelector<HTMLElement>(
         'body > .soridraw-studio-action-collapsed, body > [data-soridraw-placement="floating"] .soridraw-studio-action-panel'
       );
-      if (pane === next && action === control) return;
+      const handle = document.querySelector<HTMLElement>('body > .soridraw-studio-splitter');
+      if (pane === next && action === control && divider === handle) return;
+      divider = handle;
       action = control;
       size.disconnect();
       if (action) size.observe(action);
+      if (divider) size.observe(divider);
       pane = next;
       if (pane) {
         size.observe(pane);
@@ -102,6 +116,7 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
     window.addEventListener('resize', measure);
     return () => {
       document.body.style.removeProperty('--suno-action');
+      document.body.style.removeProperty('--suno-builder-top');
       layout.disconnect();
       window.removeEventListener('scroll', avoidFooter);
       observer.disconnect();

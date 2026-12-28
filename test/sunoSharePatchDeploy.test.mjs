@@ -727,3 +727,52 @@ for (const [name, mutate] of Object.entries(unambiguous)) {
     assert.deepEqual(w.wranglerCalls, activateOnly);
   });
 }
+
+// ---- 후보 모듈 응답의 number·bindings 모순 (PR #2361 리뷰 6528895917) ----
+const meta2 = (w, extra) => Object.assign(w.versions[CAND].meta, extra);
+const metaBinding = (w, name, change) => {
+  const bindings = clone(w.versions[OLD_VERSION].bindings);
+  change(bindings.find((b) => b.name === name), bindings);
+  meta2(w, { bindings });
+};
+const moduleContradictions = {
+  'number 가 목록과 다름': [(w) => meta2(w, { number: 6 }), /number 가 버전 목록과 모순/],
+  'number null': [(w) => meta2(w, { number: null }), /number 가 버전 목록과 모순/],
+  'number 문자열': [(w) => meta2(w, { number: '7' }), /number 가 버전 목록과 모순/],
+  'MEDIA 대상 다름': [(w) => metaBinding(w, 'MEDIA', (b) => { b.bucket_name = 'must-never-appear'; }), /binding MEDIA bucket_name 모순/],
+  '평문값 다름': [(w) => metaBinding(w, 'ALLOWED_ORIGINS', (b) => { b.text = 'must-never-appear'; }), /binding ALLOWED_ORIGINS text 모순/],
+  '타입 다름': [(w) => metaBinding(w, 'MEDIA_SIGNING_SECRET', (b) => { b.type = 'plain_text'; }), /이름·타입 모순/],
+  '이름 누락': [(w) => metaBinding(w, 'MEDIA', (b, list) => { list.splice(list.indexOf(b), 1); }), /이름·타입 모순/],
+  '추가 binding': [(w) => metaBinding(w, 'MEDIA', (b, list) => { list.push({ name: 'X', type: 'plain_text', text: '1' }); }), /이름·타입 모순/],
+  'bindings null': [(w) => meta2(w, { bindings: null }), /binding 목록 형식 오류/],
+  '업로드 문구가 버전 응답에만 있음': [(w) => { w.versions[CAND].meta.annotations = {}; legacy(w, CAND, clone(NOTE)); }, /후보 버전 annotations\.workers\/message/],
+  '모듈 응답에 없는 triggered_by': [(w) => { delete w.versions[CAND].meta.annotations['workers/triggered_by']; legacy(w, CAND, clone(NOTE)); }, /annotations 불일치/],
+};
+for (const [name, [mutate, message]] of Object.entries(moduleContradictions)) {
+  for (const [mode, fn] of [['reuse-dry-run', preflightReuse], ['activate', reuse]]) {
+    test(`${mode} stops with no write: 모듈 응답 ${name}`, async () => {
+      const w = reusable();
+      mutate(w);
+      await run(w, async (ctx) => {
+        await assert.rejects(fn(ctx), (e) => message.test(e.message) && !e.message.includes('must-never-appear'));
+        assert.equal(await restoreIfNeeded(ctx), 'not-needed');
+      });
+      assert.deepEqual(w.wranglerCalls, []);
+      onlyOld(w);
+    });
+  }
+}
+
+const consistentMeta = {
+  'number 일치': (w) => meta2(w, { number: 7 }),
+  'bindings 일치': (w) => meta2(w, { bindings: clone(w.versions[OLD_VERSION].bindings) }),
+  '값 생략(이름·타입만)': (w) => meta2(w, { bindings: w.versions[OLD_VERSION].bindings.map(({ name, type }) => ({ name, type })) }),
+};
+for (const [name, mutate] of Object.entries(consistentMeta)) {
+  test(`reuse passes with consistent module response: ${name}`, async () => {
+    const w = reusable();
+    mutate(w);
+    await run(w, reuse);
+    assert.deepEqual(w.wranglerCalls, activateOnly);
+  });
+}

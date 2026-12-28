@@ -70,6 +70,8 @@ guard(ref·승인 댓글·environment 보호)·secret·concurrency 는 위 '실�
      3. 그 세 키의 값이 양쪽에서 같음
      4. 같은 버전의 두 조회 응답(`…/workers/workers/…`·`…/workers/scripts/…` versions)의 `annotations` 가 서로 모순되지 않음(`OLD`·후보 모두). 필드 생략은 모순이 아니며, 버전 응답에만 있는 키는 3번 대조에 포함합니다.
      5. `OLD` 의 어느 응답에도 승인 업로드 문구가 없음. 문구는 버전 고유 값이 아니므로, `OLD` 에도 있으면 귀속 불명확으로 중단합니다.
+     - 2·3번은 후보 모듈 응답(`…/workers/workers/…`)의 `annotations` 만으로 성립해야 합니다.
+   - **후보 모듈 응답의 명시값**: `number` 가 있으면 버전 목록의 후보 번호와 같고, `bindings` 가 있으면 이름·타입이 매니페스트와 같으며 명시된 `text`·`bucket_name` 도 같아야 합니다. 생략은 허용합니다.
    - settings 의 date·flags·binding 이 매니페스트와 같음, `/health`·비인증 확인
    - 상태 폴더에 `OLD` 와 **후보에서 받은** 모듈을 저장해, 다음 step 의 오프라인 동작 비교가 후보 바이트를 검사합니다.
 2. **activate** — 배포 명령 직전에 후보가 여전히 최신 업로드인지, settings 가 preflight 와 완전히 같은지, `OLD` 단일 100% 인지 다시 확인합니다.

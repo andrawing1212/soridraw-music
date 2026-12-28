@@ -263,7 +263,7 @@ async function inspectVersion(ctx, cf, id, expectedSha) {
     must(v.compatibility_date === runtime.compatibility_date, 'version 모듈 메타 compatibility_date 불일치');
   }
   const compatibility = { compatibility_date: runtime.compatibility_date, compatibility_flags: await resolveFlags(ctx, cf, v, runtime) };
-  return { bytes, compatibility, annotations: v.annotations, versionAnnotations };
+  return { bytes, compatibility, annotations: v.annotations, versionAnnotations, number: v.number, bindings: v.bindings };
 }
 
 // ---------------------------------------------------------------------------
@@ -421,6 +421,25 @@ async function assertLatestUpload(cf, id) {
   const [first, ...rest] = await cf.uploads();
   must(first.id === id && rest.every((v) => v.id !== id && v.number < first.number),
     `후보가 최신 업로드가 아님(최신=${first.id}) — settings 가 어느 버전의 값인지 불명확`);
+  return first.number;
+}
+
+/**
+ * 후보의 모듈 응답에 명시된 number·bindings 는 버전 목록·매니페스트와 모순되지 않아야 한다(생략은 허용).
+ * DOCS/SUNO_SHARE_PATCH_DEPLOY.md, 읽기 전용 확인(#2360)과 같은 기준. binding 값은 출력하지 않는다.
+ */
+function assertModuleMetaConsistent({ number, bindings }, listNumber, manifest) {
+  must(number === undefined || number === listNumber, '후보 모듈 응답의 number 가 버전 목록과 모순');
+  if (bindings === undefined) return;
+  must(Array.isArray(bindings), '미확인: 후보 모듈 응답 binding 목록 형식 오류');
+  const pairs = (list) => list.map((b) => `${b?.name}:${b?.type}`).sort();
+  must(isDeepStrictEqual(pairs(bindings), pairs(manifest.bindings)), '후보 모듈 응답의 binding 이름·타입 모순');
+  for (const expected of manifest.bindings) {
+    const found = bindings.find((b) => b.name === expected.name);
+    for (const key of ['text', 'bucket_name']) {
+      must(found[key] === undefined || found[key] === expected[key], `후보 모듈 응답의 binding ${expected.name} ${key} 모순`);
+    }
+  }
 }
 
 /**
@@ -461,16 +480,18 @@ export async function preflightReuse(ctx) {
   const cf = cloudflare(ctx);
   await assertSoleActive(cf, pins.oldVersion);
   const old = await inspectVersion(ctx, cf, pins.oldVersion, pins.activeSha);
-  await assertLatestUpload(cf, candidate);
+  const listNumber = await assertLatestUpload(cf, candidate);
   const next = await inspectVersion(ctx, cf, candidate, pins.patchedSha);
+  assertModuleMetaConsistent(next, listNumber, manifest);
   must(isDeepStrictEqual(next.compatibility, old.compatibility), '후보 버전의 compatibility date/flags 가 활성 버전과 다름');
   const settings = await cf.settings();
   assertSettings(settings, manifest);
   const oldNotes = mergeAnnotations('OLD', old);
   const candidateNotes = mergeAnnotations('후보', next);
-  must(next.annotations !== undefined, '미확인: 후보 버전 annotations 없음');
   // 업로드 문구는 버전 고유 값이 아니다. OLD 에도 있으면 settings 가 어느 버전의 값인지 가릴 수 없다.
   must(oldNotes['workers/message'] !== UPLOAD_MESSAGE, '귀속 불명확: OLD 버전에도 승인 업로드 문구가 있음');
+  // 업로드 문구와 settings 일치는 모듈 응답만으로 성립해야 하고, 버전 응답에만 있는 키도 모순이 없어야 한다.
+  assertSettingsBoundTo(settings, next.annotations);
   assertSettingsBoundTo(settings, candidateNotes);
   const health = await smoke(ctx, false);
   await assertLatestUpload(cf, candidate);

@@ -17,18 +17,29 @@ const mod={exports:{}};
 new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url));
 const {SunoEmbedPlayer}=mod.exports;
 const request={id:'fixture',title:'LOCAL',selected:'https://suno.com/song/00000000-1111-4222-8333-444444444444'};
-test('legacy and responsive expanded button visibly states collapse ends playback',()=>{
- for(const legacy of [true,false]){
+test('legacy expanded button visibly states collapse ends playback',()=>{
+ for(const legacy of [true]){
   const markup=renderToStaticMarkup(createElement(SunoEmbedPlayer,{request,legacy,close(){}}));
   assert.match(markup,/<button[^>]*aria-expanded="true"[^>]*aria-label="[^"]*접기 \(재생 종료\)"[^>]*><span>접기<\/span><span>재생 종료<\/span><\/button>/);
   assert.equal((markup.match(/<iframe/g)||[]).length,1);
  }
 });
-test('collapsed markup omits frame without claiming it still plays',()=>{
- for(const legacy of [true,false]){
+test('legacy collapsed markup omits frame without claiming it still plays',()=>{
+ for(const legacy of [true]){
   const markup=renderToStaticMarkup(createElement(SunoEmbedPlayer,{request,legacy,mini:true,close(){}}));
   assert.match(markup,/aria-expanded="false"/);
   assert(!markup.includes('<iframe'));
   assert(!markup.includes('<span>재생 종료</span>'));
+ }
+});
+
+test('responsive player always retains one official iframe and no collapse controls',()=>{
+ for (const mini of [false,true]) {
+  const markup=renderToStaticMarkup(createElement(SunoEmbedPlayer,{request,mini,close(){}}));
+  assert.equal((markup.match(/<iframe/g)||[]).length,1);
+  assert(!markup.includes('접기'));
+  assert(!markup.includes('suno-thumb'));
+  assert.match(markup,/aria-label="닫기"/);
+  assert.match(markup,/aria-label="더보기"/);
  }
 });

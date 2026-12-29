@@ -53,7 +53,7 @@ open({},url,false); assert.equal(active.coverUrl,'two');
 open({},'empty',true); assert.equal(active.coverUrl,undefined);
 const dockCode=readFileSync('src/components/explore/SunoDock.tsx','utf8');
 const measureCode=dockCode.slice(dockCode.indexOf('    function measure()'),dockCode.indexOf('    // Measure the unshifted anchor'));
-const measure=new Function('nodes','dock','document','pathname','innerWidth','innerHeight','studioRailDockBounds','window','navigator',transformSync(measureCode,{loader:'ts'}).code+';measure()');
+const measure=new Function('nodes','dock','document','pathname','innerWidth','innerHeight','studioRailDockBounds','window','navigator',transformSync(measureCode,{loader:'ts'}).code+';function setRailClosed(v){dock.closed=v} measure()');
 const element=(left,right,hidden=false)=>({
   style:{setProperty(k,v){this[k]=v},removeProperty(k){delete this[k]}},querySelector:()=>null,closest:()=>null,
   getAttribute:()=>String(hidden),toggleAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]},
@@ -73,7 +73,8 @@ for(const width of [320,390,820,1100,1440]){
     if(width>=1100){
       assert.equal(dock['data-suno-rail'],true);
       assert.equal(dock.style['--pane-left'],width-10-292+6+'px');
-      assert.equal(dock.style['--pane-right'],'6px');
+      assert.equal(dock.style['--rail-card-width'],'280px');
+      assert.equal(dock.closed,false);
       for(const control of [bar,toggle])assert(!control['data-suno-lift']);
     } else {
       for(const control of [bar,toggle])assert.equal(control['data-suno-lift'],!split);
@@ -128,10 +129,10 @@ for(const viewport of [1100,1440,1600,1920]){
  assert.deepEqual(tile,{left:viewport-56,right:8,bottom:6,width:48,thumbOnly:true});
 }
 assert.match(css,/border-radius:10px/);
-// One relational selector per expanded-only rule. Nested :has() is invalid.
-const expandedRail = 'body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"])';
-assert.equal(css.split(expandedRail).length - 1,4);
-assert(!css.includes('[data-suno-rail]:not(:has('));
-assert.match(css,/--soridraw-studio-right-rail-width:292px !important/);
+assert(!css.includes('--soridraw-studio-right-rail-width'));
+assert(!css.includes('rail-collapse-toggle'));
+assert(css.includes('right:auto; width:var(--rail-card-width,280px)'));
+assert(css.includes('max-height:min(92dvh,100%)'));
+assert(css.includes('width:44px; height:44px'));
 assert.match(css,/suno-dock:not\(\[data-suno-rail\]\)/);
 console.log('PASS desktop right-rail card/tile geometry and central reserve isolation model');

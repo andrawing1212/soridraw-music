@@ -1,6 +1,6 @@
 import { footerViewportOcclusion } from './sunoLayout';
 import LegacySunoDock from './LegacySunoDock';
-import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback, resolveResponsiveSession } from './sunoFeatureGates';
+import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, HIDDEN_EMBED, mayRetainHiddenPlayback, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback, resolveResponsiveSession } from './sunoFeatureGates';
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
@@ -29,6 +29,11 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
   const layoutPin = useRef<{session:Session;responsive:boolean} | null>(null);
   layoutPin.current = resolveResponsiveSession(layoutPin.current,session,responsive.allowed && !responsive.loading);
   const allowed = session.uid === gates.uid && access.allowed && !access.loading && (!note || !!session.uid);
+  const hiddenAccess = useFeatureAccess(HIDDEN_EMBED, {
+    parentAllowed: allowed && layoutPin.current.responsive,
+    registry,
+  });
+  const canRetainMini = mayRetainHiddenPlayback(hiddenAccess);
   const { audioRef } = useGlobalPlayer();
   useLayoutEffect(() => {
     if (!allowed) return stopSession(session);
@@ -56,11 +61,11 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
   const badge = <>{<FeatureTestBadge featureKey={note ? NOTE_EMBED : LEGACY_EMBED} access={access} registry={registry}/>}
     {useNew && <FeatureTestBadge featureKey={RESPONSIVE_EMBED} access={responsive} registry={registry}/>}</>;
   return useNew
-    ? <ResponsiveDock session={session} close={close} badge={badge}/>
+    ? <ResponsiveDock session={session} close={close} badge={badge} canRetainMini={canRetainMini}/>
     : <LegacySunoDock session={session} close={close} badge={badge}/>;
 }
 
-function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;badge:React.ReactNode}) {
+function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;close:()=>void;badge:React.ReactNode;canRetainMini:boolean}) {
   const {pathname}=useLocation();
   const host=useRef<HTMLDivElement>(null);
   // Keep the portal and iframe in place. Only measure the current route's hosts.
@@ -199,6 +204,6 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
   return createPortal(
     <div ref={host} className="suno-dock" data-selection-keep="true"
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
-      <SunoEmbedPlayer request={session} close={close} badge={badge} />
+      <SunoEmbedPlayer request={session} close={close} badge={badge} canRetainMini={canRetainMini} />
     </div>, document.body);
 }

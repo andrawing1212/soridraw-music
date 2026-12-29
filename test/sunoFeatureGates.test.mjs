@@ -37,10 +37,15 @@ test('new Note and responsive keys independent, parent and identity fail closed'
  assert(!note(member,flag({[LEGACY_EMBED]:'public',[NOTE_EMBED]:'member','page.musicNote':'off'})).allowed);
  assert(!note(member,old).allowed); // member's new access revoked; no legacy fallback.
 });
-test('hidden playback hard HOLD and editor cannot create enabled candidate',()=>{
+test('hidden client candidate obeys access; current publisher still blocks activation',()=>{
  for(const mode of ['off','admin','member','public']){
    const data=flag({[LEGACY_EMBED]:'public',[RESPONSIVE_EMBED]:'public',[HIDDEN_EMBED]:mode});
-   assert.equal(mayRetainHiddenPlayback(evalKey(HIDDEN_EMBED,admin,data).allowed),false);
+   for(const user of [guest,member,admin]){
+     const access=evalKey(HIDDEN_EMBED,user,data);
+     assert.equal(mayRetainHiddenPlayback(access),access.allowed&&!access.loading);
+     assert.equal(mayRetainHiddenPlayback({...access,loading:true}),false);
+     assert.equal(mayRetainHiddenPlayback(evalKey(HIDDEN_EMBED,user,data,false)),false);
+   }
    const preview=buildFeatureFlagPublishPreview(old,{[HIDDEN_EMBED]:mode});
    assert.equal(preview.json,null);
  }

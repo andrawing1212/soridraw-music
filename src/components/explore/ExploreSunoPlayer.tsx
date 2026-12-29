@@ -1,6 +1,7 @@
 import { mayRetainHiddenPlayback } from './sunoFeatureGates';
+import { dragMini } from './sunoLayout';
 import { Link, useLocation } from 'react-router-dom';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useFeatureAccess } from '../../hooks/useFeatureAccess';
 import { playbackTarget } from '../../lib/exploreSunoPlayback';
 import { resolveSunoShare } from '../../services/sunoShareResolveService';
@@ -42,6 +43,7 @@ type PlayerProps = {
   close: () => void;
   badge?: ReactNode;
   legacy?: boolean;
+  canRetainMini?: boolean;
   mini?: boolean;
   setMini?: (mini: boolean) => void;
 };
@@ -57,10 +59,11 @@ export function SunoEmbedPlayer(props: PlayerProps) {
   );
 }
 
-function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: PlayerProps) {
+function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, canRetainMini = false }: PlayerProps) {
   const [localMini, setLocalMini] = useState(false);
-  const collapsed = mini ?? localMini;
+  const requestedMini = mini ?? localMini;
   const setCollapsed = setMini ?? setLocalMini;
+  const origin = useRef<{id:number;x:number;y:number} | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const known = playbackTarget(request.selected, request.primary);
@@ -80,6 +83,18 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: Play
     return () => { clearTimeout(timer); controller.abort(); };
   }, [short]);
   const target = known && resolved ? { ...known, frame: resolved } : known;
+  const canCollapse = !legacy && canRetainMini && !!target?.frame && !failed;
+  const collapsed = legacy ? requestedMini : canCollapse && requestedMini;
+  // Revocation/error expands synchronously via the derived value, then clears
+  // the stored request. A subsequently enabled flag never auto-collapses.
+  useEffect(() => {
+    if (!legacy && requestedMini && !canCollapse) setCollapsed(false);
+  }, [legacy, requestedMini, canCollapse, setCollapsed]);
+  const changeMini = (next: boolean) => {
+    if (!canCollapse) return;
+    setMoreOpen(false);
+    setCollapsed(next);
+  };
   if (legacy) return <>
     <div className="suno-legacy-actions">
       {badge}
@@ -96,13 +111,37 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: Play
   </>;
   return (
     <>
-      <div className="suno-toolbar">
+      {collapsed && <button type="button" className="suno-thumb"
+        aria-label={request.title+' · 플레이어 펼치기'} onClick={()=>changeMini(false)}>
+        {request.coverUrl ? <img alt="" referrerPolicy="no-referrer" src={request.coverUrl}/> : <span aria-hidden="true">♫</span>}
+        <strong>{request.title}</strong>
+      </button>}
+      <div className="suno-toolbar" data-mini={collapsed}>
         <div className="suno-badge">{badge}</div>
-        {request.author?.uid && <Link className="suno-author" to={'/explore?profile='+encodeURIComponent(request.author.uid)}
+        {!collapsed && request.author?.uid && <Link className="suno-author" to={'/explore?profile='+encodeURIComponent(request.author.uid)}
           aria-label={request.author.name+' 마이뮤즈'} title={request.author.name}>
           {request.author.avatarUrl && <img src={request.author.avatarUrl} referrerPolicy="no-referrer" alt=""/>}
           <span>{request.author.name}</span>
         </Link>}
+        {canCollapse && <button type="button" className="suno-handle" aria-expanded={!collapsed}
+          aria-label={collapsed ? '플레이어 펼치기' : '플레이어 접기'}
+          onPointerDown={e => {
+            if (!e.isPrimary || e.button !== 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            origin.current={id:e.pointerId,x:e.clientX,y:e.clientY};
+          }}
+          onPointerCancel={()=>{origin.current=null;}}
+          onLostPointerCapture={()=>{origin.current=null;}}
+          onPointerUp={e => {
+            const start=origin.current;
+            if (!start || start.id!==e.pointerId) return;
+            origin.current=null;
+            const dx=e.clientX-start.x,dy=e.clientY-start.y;
+            changeMini(Math.hypot(dx,dy)<8 ? !collapsed : dragMini(collapsed,dx,dy));
+          }}
+          onClick={e => { if (e.detail===0) changeMini(!collapsed); }}>
+          {collapsed ? '⌃' : '⌄'}
+        </button>}
         {target && <div className="suno-more">
           <button type="button" aria-label="더보기" aria-expanded={moreOpen} onClick={()=>setMoreOpen(!moreOpen)}>···</button>
           {moreOpen && <div className="suno-more-menu">
@@ -113,7 +152,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: Play
         <button type="button" aria-label="닫기" onClick={close}>×</button>
       </div>
       {target?.frame && !failed ? (
-        <div className="suno-frame">
+        <div key="official-suno-frame" className="suno-frame" hidden={collapsed}>
           <iframe title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onError={() => setFailed(true)} />
         </div>

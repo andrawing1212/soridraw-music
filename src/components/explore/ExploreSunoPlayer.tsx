@@ -44,6 +44,7 @@ type PlayerProps = {
   badge?: ReactNode;
   legacy?: boolean;
   canRetainMini?: boolean;
+  railClosed?: boolean;
   mini?: boolean;
   setMini?: (mini: boolean) => void;
 };
@@ -59,7 +60,7 @@ export function SunoEmbedPlayer(props: PlayerProps) {
   );
 }
 
-function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, canRetainMini = false }: PlayerProps) {
+function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railClosed = false, canRetainMini = false }: PlayerProps) {
   const [localMini, setLocalMini] = useState(false);
   const requestedMini = mini ?? localMini;
   const setCollapsed = setMini ?? setLocalMini;
@@ -84,7 +85,9 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, canRet
   }, [short]);
   const target = known && resolved ? { ...known, frame: resolved } : known;
   const canCollapse = !legacy && canRetainMini && !!target?.frame && !failed;
-  const collapsed = legacy ? requestedMini : canCollapse && requestedMini;
+  const collapsed = legacy ? requestedMini : canCollapse && (requestedMini || railClosed);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (railClosed) setMoreOpen(false); }, [railClosed]);
   // Revocation/error expands synchronously via the derived value, then clears
   // the stored request. A subsequently enabled flag never auto-collapses.
   useEffect(() => {
@@ -109,14 +112,28 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, canRet
       <iframe title={request.title+' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
     </div> : <p role="status">{short && resolved===undefined ? 'Suno 곡 주소를 확인하고 있습니다.' : '원본을 열어 주세요.'}</p>}
   </>;
+  // A closed 64px rail cannot host official controls. Without a mini grant
+  // unload the frame, and offer an explicit user action to reopen the rail.
+  if (railClosed && !collapsed) return <div className="suno-rail-request">
+    <button type="button" onClick={openRail} aria-label="오른쪽 메뉴 펼쳐 플레이어 열기" title="오른쪽 메뉴 펼쳐 플레이어 열기">열기</button>
+    <button type="button" aria-label="닫기" onClick={close}>×</button>
+  </div>;
+  function openRail() {
+    document.querySelector<HTMLButtonElement>('.soridraw-studio-page-frame.is-right-rail-collapsed > .soridraw-studio-right-rail-collapse-toggle')?.click();
+  }
   return (
     <>
       {collapsed && <button type="button" className="suno-thumb"
-        aria-label={request.title+' · 플레이어 펼치기'} onClick={()=>changeMini(false)}>
+        aria-label={request.title+' · 플레이어 펼치기'} onClick={()=>{if (railClosed) openRail(); changeMini(false);}}>
         {request.coverUrl ? <img alt="" referrerPolicy="no-referrer" src={request.coverUrl}/> : <span aria-hidden="true">♫</span>}
         <strong>{request.title}</strong>
       </button>}
-      <div className="suno-toolbar" data-mini={collapsed}>
+      {!collapsed && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
+      <div className="suno-toolbar" data-mini={collapsed} onKeyDown={e=>{
+        if (moreOpen && e.key==='Escape') {
+          e.stopPropagation(); e.preventDefault(); setMoreOpen(false); moreButton.current?.focus();
+        }
+      }}>
         <div className="suno-badge">{badge}</div>
         {!collapsed && request.author?.uid && <Link className="suno-author" to={'/explore?profile='+encodeURIComponent(request.author.uid)}
           aria-label={request.author.name+' 마이뮤즈'} title={request.author.name}>
@@ -140,10 +157,10 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, canRet
             changeMini(Math.hypot(dx,dy)<8 ? !collapsed : dragMini(collapsed,dx,dy));
           }}
           onClick={e => { if (e.detail===0) changeMini(!collapsed); }}>
-          {collapsed ? '⌃' : '⌄'}
+          <span aria-hidden="true" className="suno-chevron"/>
         </button>}
         {target && <div className="suno-more">
-          <button type="button" aria-label="더보기" aria-expanded={moreOpen} onClick={()=>setMoreOpen(!moreOpen)}>···</button>
+          <button ref={moreButton} type="button" aria-label="더보기" aria-expanded={moreOpen} onClick={()=>setMoreOpen(!moreOpen)}>···</button>
           {moreOpen && <div className="suno-more-menu">
             {request.author && <PublicSongMenuLink request={request} close={()=>setMoreOpen(false)}/>}
             <a href={target.original} target="_blank" rel="noopener noreferrer">Suno에서 열기</a>

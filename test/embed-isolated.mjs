@@ -9,6 +9,8 @@ const songs = Array.from({length:24},(_,i)=>({
   ownerHandle:'local', appliedKeywords:{}, lyrics:'Fixture', createdAt:1700000000000+i, openUrl:url, sunoUrlPrimary:url,
   sunoShareUrl:url, sunoLinks:[{url,title:'LOCAL '+(i+1)}], likeCount:0, isPublic:true
 }));
+// Explicit local-only candidate check. Default fixture remains OFF.
+const hiddenFlag = process.argv.includes('--compact') ? 'member' : 'off';
 const csp = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'none'";
 function replace(code, anchor, value) {
   assert(code.includes(anchor),'Missing fixture anchor: '+anchor);
@@ -26,7 +28,7 @@ const files = {
     'const [loading, setLoading] = useState(true);','const loading=false, setLoading=()=>{};');
   },
   'services/featureFlagService.ts': s=>replace(s,'return env ? readCached(getFeatureFlagCacheKey(env)).value : null;', 'return localFlags;')+
-    '\nconst localFlags=parseFeatureFlagPayload(JSON.stringify({v:1,rev:1,flags:{"explore.sunoEmbedPlayback":"public","explore.sunoResponsivePlayer":"member","musicNote.sunoEmbedPlayback":"member","explore.sunoHiddenPlayback":"off"}}));',
+    '\nconst localFlags=parseFeatureFlagPayload(JSON.stringify({v:1,rev:1,flags:{"explore.sunoEmbedPlayback":"public","explore.sunoResponsivePlayer":"member","musicNote.sunoEmbedPlayback":"member","explore.sunoHiddenPlayback":'+JSON.stringify(hiddenFlag)+'}}));',
   'firebase.js': s=>{
     s=replace(s,'export const auth = initializeAuth(app, {','const localSdkAuth = initializeAuth(app, {');
     s=replace(s,'void auth.authStateReady()', 'export const auth = new Proxy(localSdkAuth,{ get(target,key){ return key==="currentUser" ? localUser : Reflect.get(target,key); }}); const localUser='+JSON.stringify(user)+'; void localSdkAuth.authStateReady()');

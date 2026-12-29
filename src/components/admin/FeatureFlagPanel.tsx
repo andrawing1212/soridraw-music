@@ -24,6 +24,7 @@ import {
   getPublishBlockNote,
   getUnknownRemoteKeys,
   isUpdateRow,
+  canSelectState,
   parseFeatureFlagServerState,
   SERVER_ERROR_TITLES,
   type FeatureDisplayMap,
@@ -86,6 +87,7 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
     menuModes,
     hasSnapshot: Boolean(snapshot),
     setState: (row, next) => setDraft((previous) => {
+      if (!canSelectState({definition: row.definition, current: row.current, next, legacyVerified: display[row.definition.key]?.legacyVerified === true})) return previous;
       const updated = { ...previous };
       if (next === row.current) delete updated[row.definition.key];
       else updated[row.definition.key] = next;

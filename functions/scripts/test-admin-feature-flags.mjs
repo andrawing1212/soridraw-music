@@ -9,6 +9,8 @@ import {
   buildFeatureFlagPublishRequest,
   buildRestoreChanges,
   canSelectState,
+  CANDIDATE_ONLY_KEYS,
+  isPublishSupported,
   FEATURE_DISPLAY,
   FEATURE_FLAG_PUBLISH_ENABLED,
   getPublishBlockNote,
@@ -70,8 +72,12 @@ function fake({ value = json({ 'future.key': 'whatever' }), staff = 'master', pa
 const rejects = (promise, code) => assert.rejects(promise, (error) => error.code === code);
 const open = [{ key: KEY, from: 'off', to: 'admin' }];
 
-test('서버 등록부 = 클라이언트 등록부 + legacyVerified', () => {
-  const client = FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: FEATURE_DISPLAY[item.key]?.legacyVerified === true }));
+test('서버 등록부 = 게시 지원 클라이언트 등록부 + legacyVerified; 후보 3키는 로컬 전용', () => {
+  assert.deepEqual(CANDIDATE_ONLY_KEYS, ['explore.sunoResponsivePlayer', 'musicNote.sunoEmbedPlayback', 'explore.sunoHiddenPlayback']);
+  const pending = FEATURE_DEFINITIONS.filter((item) => !isPublishSupported(item.key));
+  assert.deepEqual(pending.map((item) => item.key), CANDIDATE_ONLY_KEYS);
+  assert(pending.every((item) => item.codeDefault === 'off' && item.kind === 'feature'));
+  const client = FEATURE_DEFINITIONS.filter((item) => isPublishSupported(item.key)).map((item) => ({ ...item, legacyVerified: FEATURE_DISPLAY[item.key]?.legacyVerified === true }));
   const server = SERVER_FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: item.legacyVerified === true }));
   assert.deepEqual(server, client);
 });

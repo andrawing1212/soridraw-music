@@ -1,6 +1,6 @@
 import { defaultMini } from './sunoLayout';
 import LegacySunoDock from './LegacySunoDock';
-import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback } from './sunoFeatureGates';
+import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback, resolveResponsiveSession } from './sunoFeatureGates';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
@@ -26,6 +26,8 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
   const noteAccess = useNotePlaybackAccess(note && gates.note);
   const access = note ? noteAccess : exploreAccess;
   const responsive = useResponsivePlayback(note, gates[session.source]);
+  const layoutPin = useRef<{session:Session;responsive:boolean} | null>(null);
+  layoutPin.current = resolveResponsiveSession(layoutPin.current,session,responsive.allowed && !responsive.loading);
   const allowed = session.uid === gates.uid && access.allowed && !access.loading && (!note || !!session.uid);
   const { audioRef } = useGlobalPlayer();
   useLayoutEffect(() => {
@@ -50,7 +52,7 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
     stopSession(session);
     if (session.source === 'explore' && session.trigger.isConnected) session.trigger.focus({preventScroll:true});
   };
-  const useNew = responsive.allowed && !responsive.loading;
+  const useNew = layoutPin.current.responsive;
   const badge = <>{<FeatureTestBadge featureKey={note ? NOTE_EMBED : LEGACY_EMBED} access={access} registry={registry}/>}
     {useNew && <FeatureTestBadge featureKey={RESPONSIVE_EMBED} access={responsive} registry={registry}/>}</>;
   return useNew

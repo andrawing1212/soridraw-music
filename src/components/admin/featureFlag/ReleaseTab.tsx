@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { FEATURE_STATES } from '../../../constants/featureRegistry';
 import {
   canSelectState,
+  getPublishAvailabilityNote,
   FEATURE_STATE_LABELS,
   getFeatureName,
   getPublicOnlyNote,
@@ -24,6 +25,7 @@ function ReleaseRow({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
   const selected = view.draft[key] ?? current;
   const unverified = getUnverifiedNote(definition, legacyVerified);
   const publicOnly = getPublicOnlyNote(key);
+  const unavailable = getPublishAvailabilityNote(key);
   return (
     <div data-testid={`flag-row-${key}`} className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
@@ -50,6 +52,7 @@ function ReleaseRow({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
       {unverified ? (
         <p data-testid={`flag-unverified-${key}`} className="mt-1 text-[11px] font-bold leading-relaxed text-[#D8A4A2]">{unverified}</p>
       ) : null}
+      {unavailable ? <p data-testid={`flag-publish-unavailable-${key}`} className="mt-1 text-[11px] font-bold text-[#D8A4A2]">{unavailable}</p> : null}
       {publicOnly ? (
         <p data-testid={`flag-public-only-${key}`} className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">{publicOnly}</p>
       ) : null}

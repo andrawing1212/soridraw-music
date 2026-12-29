@@ -21,14 +21,19 @@ export function resolveNoteAccess(legacy: FeatureAccessResult, next: FeatureAcce
 export function useNotePlaybackAccess(parentAllowed: boolean) {
   const user = useFeatureIdentity();
   const legacy = useFeatureAccess(LEGACY_EMBED, {parentAllowed, registry:NOTE_PLAYER_REGISTRY});
-  const next = useFeatureAccess(NOTE_EMBED, {parentAllowed,user});
+  const next = useFeatureAccess(NOTE_EMBED, {parentAllowed});
   return resolveNoteAccess(legacy,next,user);
 }
 export function useResponsivePlayback(note:boolean, parentAllowed:boolean) {
-  const user = useFeatureIdentity();
-  return useFeatureAccess(RESPONSIVE_EMBED, {parentAllowed,user,
+  return useFeatureAccess(RESPONSIVE_EMBED, {parentAllowed,
     registry:note ? NOTE_PLAYER_REGISTRY : FEATURE_DEFINITIONS});
 }
 // A published flag alone cannot authorize unsupported background playback.
 // No hidden iframe is mounted, even if a cached/remote value is public.
 export function mayRetainHiddenPlayback(_requested: boolean): boolean { return false; }
+
+// Pin a started session to its original layout while verification completes. Revocation
+// always falls back immediately; a new request can select the verified responsive layout.
+export function resolveResponsiveSession<T>(pin: { session:T; responsive:boolean } | null, session:T, allowed:boolean) {
+  return { session, responsive: pin?.session === session ? pin.responsive && allowed : allowed };
+}

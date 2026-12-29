@@ -6,6 +6,7 @@ import { useFeatureAccess, useFeatureVersionChoice } from '../../../hooks/useFea
 import FeatureTestBadge from '../../common/FeatureTestBadge';
 import {
   canSelectState,
+  getPublishAvailabilityNote,
   getFeatureLocation,
   getFeatureName,
   getRestoreUi,
@@ -22,15 +23,15 @@ function DeviceVersion({ view, row }: { view: FeatureAdminView; row: FeatureFlag
   const { definition, current } = row;
   const { key, kind } = definition;
   // 이 화면은 관리자 전용이고 관리자에게는 기존 메뉴 제한이 없다.
-  const access = useFeatureAccess(key, { parentAllowed: true, versionApply: 'immediate', registry: view.registry });
+  const access = useFeatureAccess(key, { parentAllowed: key !== 'explore.sunoHiddenPlayback', versionApply: 'immediate', registry: view.registry });
   const legacyVerified = view.display[key]?.legacyVerified === true;
   // 선택 버튼을 쓸 수 있는 경우(관리자 선공개 + 호환 확인)에만 관리자 서버 확인을 요청한다.
   const { canChoose, choice, setChoice } = useFeatureVersionChoice(key, undefined, {
     verifyAdmin: kind === 'version' && current === 'admin' && legacyVerified && access.allowed,
   });
   const unverifiedAdmin = !canChoose;
-  const running = kind === 'version' ? access.usesNewVersion : access.allowed;
-  const deviceText = !access.allowed
+  const running = key !== 'explore.sunoHiddenPlayback' && (kind === 'version' ? access.usesNewVersion : access.allowed);
+  const deviceText = key === 'explore.sunoHiddenPlayback' ? '정책 확인 전 비활성 고정' : !access.allowed
     ? (unverifiedAdmin ? '확인 불가(관리자 서버 확인 전) · 지금은 닫힘' : '이용 불가(차단)')
     : kind !== 'version'
       ? '사용 가능'
@@ -92,13 +93,15 @@ function UpdateCard({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
   const selected = view.draft[key] ?? current;
   const released = current === 'member' || current === 'public';
 
-  const choose = (next: FeatureState) => { setConfirming(null); view.setState(row, next); };
+  const unavailable = getPublishAvailabilityNote(key);
+  const can = (next: FeatureState) => canSelectState({ definition, current, next, legacyVerified });
+  const choose = (next: FeatureState) => { setConfirming(null); if (can(next)) view.setState(row, next); };
   const actions = [
-    { label: '관리자 테스트 시작', pressed: selected === 'admin', disabled: unverified !== null, run: () => choose('admin') },
+    { label: '관리자 테스트 시작', pressed: selected === 'admin', disabled: unverified !== null || !can('admin'), run: () => choose('admin') },
     // 공개한 새 버전을 내리는 것은 '복구'로만 한다.
-    { label: '보류', pressed: selected === 'off', disabled: definition.kind === 'version' && released, run: () => choose('off') },
-    { label: '전체 공개', pressed: selected === 'public', disabled: false, run: () => setConfirming('public') },
-    { label: '기존 버전으로 복구', pressed: false, disabled: !restore.supported || (current === 'off' && selected === 'off'), run: () => setConfirming('restore') },
+    { label: '보류', pressed: selected === 'off', disabled: !can('off') || (definition.kind === 'version' && released), run: () => choose('off') },
+    { label: '전체 공개', pressed: selected === 'public', disabled: !can('public'), run: () => setConfirming('public') },
+    { label: '기존 버전으로 복구', pressed: false, disabled: !can('off') || !restore.supported || (current === 'off' && selected === 'off'), run: () => setConfirming('restore') },
   ];
   const target = view.getAudience(definition, true);
 
@@ -126,6 +129,7 @@ function UpdateCard({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
           </button>
         ))}
       </div>
+      {unavailable ? <p data-testid={`update-publish-unavailable-${key}`} className="mt-1 text-[11px] font-bold text-[#D8A4A2]">{unavailable}</p> : null}
       {unverified ? (
         <p data-testid={`flag-unverified-${key}`} className="mt-1 text-[11px] font-bold leading-relaxed text-[#D8A4A2]">{unverified}</p>
       ) : (

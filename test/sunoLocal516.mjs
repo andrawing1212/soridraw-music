@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
-import {defaultMini,dragMini} from '../src/components/explore/sunoLayout.ts';
+import {defaultMini,dragMini,footerViewportOcclusion} from '../src/components/explore/sunoLayout.ts';
 import {sunoTarget} from '../src/lib/exploreSunoPlayback.ts';
 import {evaluateFeatureAccess,parseFeatureFlagPayload} from '../src/lib/featureAccess.ts';
 import {FEATURE_DEFINITIONS} from '../src/constants/featureRegistry.ts';
@@ -50,7 +50,7 @@ const open=launch({uid:'me'},()=>true,()=>[{url:'first',coverUrl:'one'},{url,cov
 open({},url,false); assert.equal(active.coverUrl,'two');
 open({},'empty',true); assert.equal(active.coverUrl,undefined);
 const dockCode=readFileSync('src/components/explore/SunoDock.tsx','utf8');
-const measureCode=dockCode.slice(dockCode.indexOf('    function measure()'),dockCode.indexOf('    const size ='));
+const measureCode=dockCode.slice(dockCode.indexOf('    function measure()'),dockCode.indexOf('    // Measure the unshifted anchor'));
 const measure=new Function('nodes','dock','document','pathname','innerWidth',transformSync(measureCode,{loader:'ts'}).code+';measure()');
 const element=(left,right,hidden=false)=>({
   style:{setProperty(k,v){this[k]=v}},querySelector:()=>null,closest:()=>null,
@@ -75,3 +75,30 @@ for(const width of [320,390,820,1100,1440]){
 }
 assert(css.includes('[data-suno-lift]') && css.includes('translate:0 calc(-1 * var(--suno-space)) !important'));
 console.log('PASS selected cover and action overlap model');
+
+// Geometry-only regression: fixed dock does not follow the document footer.
+// Test start, intermediate crossing, fully behind dock and document end.
+for (const width of [320,360,390,820,1100,1440]) {
+  for (const height of [100,140]) {
+    for (const inset of [0,88,148]) {
+      const bottom=800-inset, top=bottom-height;
+      const dock={left:0,right:width,top,bottom};
+      for (const [ft,fb,expected] of [
+        [bottom+500,bottom+610,110],
+        [top-60,top+50,50],
+        [top+10,top+120,110],
+        [top-110,top,0],
+        [top-180,top-70,0],
+      ]) {
+        const footer={left:0,right:width,top:ft,bottom:fb};
+        assert.equal(footerViewportOcclusion(footer,dock),expected);
+      }
+      assert.equal(footerViewportOcclusion({left:width,right:width+100,top,bottom},dock),0);
+    }
+  }
+}
+assert.match(css,/padding-bottom: var\(--suno-space\) !important/);
+assert.match(css,/clip-path: inset\(0 0 var\(--suno-footer-clip, 0px\) 0\)/);
+assert(!/scrollTo\(|scrollIntoView\(/.test(dockCode));
+assert.match(dockCode,/removeProperty\('--suno-footer-clip'\)/);
+console.log('PASS footer viewport boundary geometry, dynamic reserve and cleanup model');

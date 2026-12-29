@@ -158,22 +158,22 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
   /* A 64px rail cannot provide normal official controls. Temporarily retain
      the normal open rail width while an expanded dock needs it. Do not alter
      the user's saved preference. Explicit gated mini can use the 48px tile. */
-  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]:not(:has(.suno-toolbar[data-mini="true"]))) #root .soridraw-app-root
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"]) #root .soridraw-app-root
   .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) {
     --soridraw-studio-right-rail-width:292px !important;
   }
-  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]:not(:has(.suno-toolbar[data-mini="true"]))) #root .soridraw-app-root
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"]) #root .soridraw-app-root
   .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) > .soridraw-studio-dashboard-panel {
     width:292px !important; min-width:292px !important; max-width:292px !important;
   }
-  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]:not(:has(.suno-toolbar[data-mini="true"]))) #root .soridraw-app-root
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"]) #root .soridraw-app-root
   .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) .soridraw-studio-dashboard-inner {
     display:flex !important;
     padding-top:48px !important;
   }
   /* Hide a misleading collapsed-state toggle during the temporary reserve.
      Closing or explicitly minimizing restores the previous rail preference. */
-  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]:not(:has(.suno-toolbar[data-mini="true"]))) #root .soridraw-app-root
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"]) #root .soridraw-app-root
   .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) > .soridraw-studio-right-rail-collapse-toggle {
     display:none !important;
   }

@@ -13,7 +13,9 @@ for (const w of [320,390,820,1099,1100,1440]) {
 for (const [old,x,y,want] of [[false,0,30,true],[true,2,-35,false],[true,10,24,true],[false,50,28,false],[true,0,-15,true]]) assert.equal(dragMini(old,x,y),want);
 const css=readFileSync('src/components/explore/exploreSunoPlayer.css','utf8');
 assert(css.includes('filter:grayscale(1)'));
-assert(!css.includes('data-thumb') && !css.includes('data-mini'));
+assert(!css.includes('data-thumb'));
+assert.match(css,/data-mini="true"/);
+assert.match(css,/height:48px/);
 const file=readFileSync('src/pages/FavoritesPage.tsx','utf8');
 const body=file.slice(file.indexOf('  const canPlayNote ='),file.indexOf('  const openNoteLink ='));
 assert(body.includes('notePlaybackAccess.allowed'));
@@ -79,7 +81,7 @@ console.log('PASS selected cover and action overlap model');
 // Geometry-only regression: fixed dock does not follow the document footer.
 // Test start, intermediate crossing, fully behind dock and document end.
 for (const width of [320,360,390,820,1100,1440]) {
-  for (const height of [100,140]) {
+  for (const height of [48,100,140]) {
     for (const inset of [0,88,148]) {
       const bottom=800-inset, top=bottom-height;
       const dock={left:0,right:width,top,bottom};

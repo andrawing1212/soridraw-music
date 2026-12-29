@@ -53,6 +53,7 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 }
 .suno-handle { touch-action: none; user-select: none; cursor: ns-resize; }
 .suno-actions :is(button,a) { display:grid; place-items:center; color:inherit; }
+.suno-actions .suno-collapse-copy { align-content:center; gap:1px; font-size:10px; line-height:12px; font-weight:700; white-space:nowrap; padding:0; }
 .explore-suno :focus-visible { outline:2px solid #ffbb22; outline-offset:-2px; }
 .explore-suno [hidden] { display:none; }
 .suno-frame, .explore-suno p, .suno-thumb { grid-area: 1 / 1; min-width:0; }

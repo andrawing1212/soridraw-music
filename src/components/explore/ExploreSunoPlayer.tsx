@@ -77,7 +77,8 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: Play
       {target && <a aria-label="원본 열기" title="원본 열기" href={target.original} target="_blank" rel="noopener noreferrer">↗</a>}
       {target?.frame && !failed && <button type="button" aria-expanded={!collapsed}
         aria-label={collapsed ? '펼치기' : '접기 (재생 종료)'}
-        onClick={()=>setCollapsed(!collapsed)}>{collapsed?'⌃':'⌄'}</button>}
+        className={collapsed ? undefined : 'suno-collapse-copy'}
+        onClick={()=>setCollapsed(!collapsed)}>{collapsed ? '⌃' : <><span>접기</span><span>재생 종료</span></>}</button>}
       <button type="button" aria-label="닫기" onClick={close}>×</button>
     </div>
     {target?.frame && !failed ? (!collapsed || mayRetainHiddenPlayback(false)) && <div>
@@ -92,7 +93,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: Play
         <strong>{request.title}</strong>
       </button>
       <div className="suno-actions">
-        <button type="button" className="suno-handle" aria-expanded={!collapsed}
+        <button type="button" className={collapsed ? "suno-handle" : "suno-handle suno-collapse-copy"} aria-expanded={!collapsed}
           aria-label={collapsed ? '플레이어 펼치기' : '플레이어 접기 (재생 종료)'}
           onPointerDown={e => {
             if (!e.isPrimary || e.button !== 0) return;
@@ -108,7 +109,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: Play
             setCollapsed(Math.hypot(dx,dy) < 8 ? !collapsed : dragMini(collapsed,dx,dy));
           }}
           onClick={e => { if (e.detail === 0) setCollapsed(!collapsed); }}>
-          {collapsed ? '⌃' : '⌄'}
+          {collapsed ? '⌃' : <><span>접기</span><span>재생 종료</span></>}
         </button>
         {target && <a aria-label="원본 열기" href={target.original} target="_blank" rel="noopener noreferrer">↗</a>}
         <button type="button" aria-label="닫기" onClick={close}>×</button>

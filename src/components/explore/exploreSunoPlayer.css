@@ -83,3 +83,12 @@ body:has(> .suno-dock[data-thumb]) .soridraw-studio-dashboard-inner {
 html body:has(> .suno-dock:not([data-thumb])) > :is(.soridraw-studio-action-bar--tracking,.soridraw-studio-action-collapsed)[data-soridraw-placement="floating"][data-suno-lift] {
   translate:0 calc(-1 * var(--suno-space)) !important;
 }
+.soridraw-musicnote-page-shell [data-more-menu-panel="true"][style*="--suno-menu-limit"] {
+  translate: 0 var(--suno-menu-shift);
+  max-height: var(--suno-menu-limit);
+}
+body:has(> .suno-dock) .soridraw-studio-center-modal-host
+.soridraw-detail-modal-portal-scope > .soridraw-detail-modal-frame:has(.soridraw-musicnote-detail-panel) {
+  bottom: var(--suno-overlap, 0px) !important;
+  height: auto !important;
+}

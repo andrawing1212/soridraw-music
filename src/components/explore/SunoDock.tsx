@@ -93,20 +93,65 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
       }
       document.body.style.setProperty('--suno-builder-top', (studio && folded && box ? Math.max(0,box.top) : 0) + 'px');
     }
-    const size = new ResizeObserver(measure);
+    // Measure the unshifted anchor and portal scope, never the adjusted height.
+    function fitOverlays() {
+      const menu = nodes[8], scope = nodes[9];
+      if (!menu && !scope) return;
+      const box = dock!.getBoundingClientRect();
+      const crosses = (rect: DOMRect) => rect.left < box.right && rect.right > box.left;
+      if (scope) {
+        const bounds = scope.getBoundingClientRect();
+        const overlap = crosses(bounds) && bounds.top < box.bottom ? Math.max(0, bounds.bottom - box.top) : 0;
+        scope.style.setProperty('--suno-overlap', overlap + 'px');
+      }
+      const anchor = menu?.offsetParent;
+      if (!menu || !anchor) return;
+      const origin = anchor.getBoundingClientRect();
+      const top = origin.top + menu.offsetTop;
+      const height = menu.scrollHeight + 2;
+      const shift = '--suno-menu-shift', limit = '--suno-menu-limit';
+      if (!crosses(menu.getBoundingClientRect()) || top + height <= box.top || top >= box.bottom) {
+        menu.style.removeProperty(shift);
+        menu.style.removeProperty(limit);
+        return;
+      }
+      const pane = menu.closest('#soridraw-studio-result-pane')?.getBoundingClientRect();
+      const floor = Math.min(box.top, pane?.bottom ?? innerHeight) - 8;
+      const ceiling = Math.max(0, pane?.top ?? 0) + 8;
+      const above = origin.top - 4 - ceiling;
+      const below = floor - top;
+      const flip = above > below;
+      const room = Math.max(0, flip ? above : below);
+      const start = flip ? origin.top - 4 - Math.min(height, room) : top;
+      menu.style.setProperty(shift, (start - top) + 'px');
+      menu.style.setProperty(limit, room + 'px');
+    }
+    function releaseOverlays() {
+      nodes[8]?.style.removeProperty('--suno-menu-shift');
+      nodes[8]?.style.removeProperty('--suno-menu-limit');
+      nodes[9]?.style.removeProperty('--suno-overlap');
+      window.removeEventListener('scroll',fitOverlays,true);
+    }
+    const size = new ResizeObserver(() => { measure(); fitOverlays(); });
     function bind() {
       const next = ['.soridraw-studio-dashboard-panel','#soridraw-studio-result-pane',
         'body > .soridraw-studio-splitter','#soridraw-studio-builder-pane','.soridraw-studio-main',
         'body > .soridraw-studio-action-bar--tracking[data-soridraw-placement="floating"]',
         'body > .soridraw-studio-action-collapsed[data-soridraw-placement="floating"]',
-        'body > .soridraw-studio-action-bar--tracking .soridraw-studio-action-panel']
+        'body > .soridraw-studio-action-bar--tracking .soridraw-studio-action-panel',
+        '.soridraw-musicnote-page-shell [data-more-menu-panel="true"]',
+        '.soridraw-studio-center-modal-host .soridraw-detail-modal-portal-scope:has(.soridraw-musicnote-detail-panel)']
         .map(selector => document.querySelector<HTMLElement>(selector));
       if (next.every((node,i) => nodes[i] === node)) return;
       for (const control of nodes.slice(5,7)) control?.removeAttribute('data-suno-lift');
+      releaseOverlays();
       size.disconnect();
       nodes = next;
+      if (nodes[8]) window.addEventListener('scroll',fitOverlays,true);
+      if (nodes[8] || nodes[9]) size.observe(dock!);
       for (const node of nodes) if (node) size.observe(node);
       measure();
+      fitOverlays();
     }
     bind();
     const observer = new MutationObserver(records => {
@@ -118,6 +163,7 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
     return () => {
       document.body.style.removeProperty('--suno-builder-top');
       for (const control of nodes.slice(5,7)) control?.removeAttribute('data-suno-lift');
+      releaseOverlays();
       size.disconnect();
       observer.disconnect();
       window.removeEventListener('resize',measure);

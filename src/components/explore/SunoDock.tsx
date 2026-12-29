@@ -1,7 +1,6 @@
-import { defaultMini } from './sunoLayout';
 import LegacySunoDock from './LegacySunoDock';
 import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback, resolveResponsiveSession } from './sunoFeatureGates';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { useGlobalPlayer } from '../../contexts/GlobalPlayerContext';
@@ -63,22 +62,14 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
 function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;badge:React.ReactNode}) {
   const {pathname}=useLocation();
   const host=useRef<HTMLDivElement>(null);
-  // Automatic minimization would kill or hide active audio. Keep official controls
-  // visible across routes; explicit collapse unloads the frame until reopened.
-  const [mini,setMini]=useState(()=>defaultMini(innerWidth,pathname));
-  useLayoutEffect(()=>{setMini(false)},[session]);
   // Keep the portal and iframe in place. Only measure the current route's hosts.
   useLayoutEffect(() => {
     const dock = host.current;
     if (!dock) return;
     let nodes: (HTMLElement | null)[] = [];
     function measure() {
-      const [rail, pane, divider, builder, main, bar, toggle] = nodes;
-      const side = rail?.getBoundingClientRect();
-      const thumb = !!(mini && innerWidth >= 1100 && pathname !== '/explore' &&
-        side && side.width >= 100 && side.right <= innerWidth && side.left >= 0 &&
-        !rail?.closest('.is-right-rail-collapsed'));
-      dock!.toggleAttribute('data-thumb',thumb);
+      document.body.style.setProperty('--suno-measured-height', dock!.getBoundingClientRect().height + 'px');
+      const [, pane, divider, builder, main, bar, toggle] = nodes;
       const studio = pathname === '/studio';
       const folded = pane?.getAttribute('aria-hidden') === 'true';
       const box = (folded ? builder : pane)?.getBoundingClientRect();
@@ -87,10 +78,6 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
       let left = area?.width ? Math.max(0, area.left) : 0;
       let right = area?.width ? Math.max(0, innerWidth - area.right) : 0;
       if (studio && !folded && hit?.width && hit.left < (area?.right ?? 0) && hit.right > left) left = hit.right;
-      if (thumb && side) {
-        left = side.left + (side.width - 48) / 2;
-        right = document.documentElement.clientWidth - left - 48;
-      }
       dock!.style.setProperty('--pane-left', left + 'px');
       dock!.style.setProperty('--pane-right', right + 'px');
       // Only lift floating controls that share horizontal space with this dock.
@@ -99,7 +86,7 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
       for (const control of [bar, toggle]) {
         if (!control) continue;
         const rect = (control.querySelector('.soridraw-studio-action-panel') || control).getBoundingClientRect();
-        control.toggleAttribute('data-suno-lift', studio && !thumb && rect.width > 0 &&
+        control.toggleAttribute('data-suno-lift', studio && rect.width > 0 &&
           rect.right > left && rect.left < edge);
       }
       document.body.style.setProperty('--suno-builder-top', (studio && folded && box ? Math.max(0,box.top) : 0) + 'px');
@@ -159,7 +146,7 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
       size.disconnect();
       nodes = next;
       if (nodes[8]) window.addEventListener('scroll',fitOverlays,true);
-      if (nodes[8] || nodes[9]) size.observe(dock!);
+      size.observe(dock!);
       for (const node of nodes) if (node) size.observe(node);
       measure();
       fitOverlays();
@@ -173,17 +160,18 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
     window.addEventListener('resize',measure);
     return () => {
       document.body.style.removeProperty('--suno-builder-top');
+      document.body.style.removeProperty('--suno-measured-height');
       for (const control of nodes.slice(5,7)) control?.removeAttribute('data-suno-lift');
       releaseOverlays();
       size.disconnect();
       observer.disconnect();
       window.removeEventListener('resize',measure);
     };
-  }, [pathname, mini]);
+  }, [pathname]);
 
   return createPortal(
-    <div ref={host} className="suno-dock" data-mini={mini} data-selection-keep="true"
+    <div ref={host} className="suno-dock" data-selection-keep="true"
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
-      <SunoEmbedPlayer request={session} mini={mini} setMini={setMini} close={close} badge={badge} />
+      <SunoEmbedPlayer request={session} close={close} badge={badge} />
     </div>, document.body);
 }

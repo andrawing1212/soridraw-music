@@ -112,12 +112,6 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
       <iframe title={request.title+' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
     </div> : <p role="status">{short && resolved===undefined ? 'Suno 곡 주소를 확인하고 있습니다.' : '원본을 열어 주세요.'}</p>}
   </>;
-  // A closed 64px rail cannot host official controls. Without a mini grant
-  // unload the frame, and offer an explicit user action to reopen the rail.
-  if (railClosed && !collapsed) return <div className="suno-rail-request">
-    <button type="button" onClick={openRail} aria-label="오른쪽 메뉴 펼쳐 플레이어 열기" title="오른쪽 메뉴 펼쳐 플레이어 열기">열기</button>
-    <button type="button" aria-label="닫기" onClick={close}>×</button>
-  </div>;
   function openRail() {
     document.querySelector<HTMLButtonElement>('.soridraw-studio-page-frame.is-right-rail-collapsed > .soridraw-studio-right-rail-collapse-toggle')?.click();
   }
@@ -129,7 +123,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
         <strong>{request.title}</strong>
       </button>}
       {!collapsed && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
-      <div className="suno-toolbar" data-mini={collapsed} onKeyDown={e=>{
+      <div className="suno-toolbar" data-mini={collapsed} data-requires-rail={!canCollapse} onKeyDown={e=>{
         if (moreOpen && e.key==='Escape') {
           e.stopPropagation(); e.preventDefault(); setMoreOpen(false); moreButton.current?.focus();
         }
@@ -166,7 +160,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
             <a href={target.original} target="_blank" rel="noopener noreferrer">Suno에서 열기</a>
           </div>}
         </div>}
-        <button type="button" aria-label="닫기" onClick={close}>×</button>
+        <button type="button" className="suno-close" aria-label="닫기" onClick={close}>×</button>
       </div>
       {target?.frame && !failed ? (
         <div key="official-suno-frame" className="suno-frame" hidden={collapsed}>

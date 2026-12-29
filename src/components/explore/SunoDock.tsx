@@ -1,3 +1,4 @@
+import { footerViewportOcclusion } from './sunoLayout';
 import LegacySunoDock from './LegacySunoDock';
 import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback, resolveResponsiveSession } from './sunoFeatureGates';
 import { useLayoutEffect, useRef } from 'react';
@@ -67,6 +68,7 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
     const dock = host.current;
     if (!dock) return;
     let nodes: (HTMLElement | null)[] = [];
+    let scrollFrame = 0;
     function measure() {
       document.body.style.setProperty('--suno-measured-height', dock!.getBoundingClientRect().height + 'px');
       const [, pane, divider, builder, main, bar, toggle] = nodes;
@@ -76,7 +78,7 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
       const hit = divider?.getBoundingClientRect();
       const area = studio ? (box && box.width >= 288 ? box : main?.getBoundingClientRect()) : undefined;
       let left = area?.width ? Math.max(0, area.left) : 0;
-      let right = area?.width ? Math.max(0, innerWidth - area.right) : 0;
+      let right = area?.width ? Math.max(0, document.documentElement.clientWidth - area.right) : 0;
       if (studio && !folded && hit?.width && hit.left < (area?.right ?? 0) && hit.right > left) left = hit.right;
       dock!.style.setProperty('--pane-left', left + 'px');
       dock!.style.setProperty('--pane-right', right + 'px');
@@ -93,9 +95,21 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
     }
     // Measure the unshifted anchor and portal scope, never the adjusted height.
     function fitOverlays() {
-      const menu = nodes[8], scope = nodes[9];
-      if (!menu && !scope) return;
+      const menu = nodes[8], scope = nodes[9], footer = nodes[10];
+      if (!menu && !scope && !footer) return;
       const box = dock!.getBoundingClientRect();
+      // The footer remains in normal document flow, with a measured scroll
+      // reservation below it; only the area outside the available viewport is
+      // clipped during scrolling. Its established z-index and hit tests above
+      // the dock are unchanged. Never chase the footer with the player itself.
+      if (footer) {
+        const clip = footerViewportOcclusion(footer.getBoundingClientRect(), box);
+        if (clip > 0) {
+          const value = clip + 'px';
+          if (footer.style.getPropertyValue('--suno-footer-clip') !== value)
+            footer.style.setProperty('--suno-footer-clip', value);
+        } else footer.style.removeProperty('--suno-footer-clip');
+      }
       const crosses = (rect: DOMRect) => rect.left < box.right && rect.right > box.left;
       if (scope) {
         const bounds = scope.getBoundingClientRect();
@@ -124,13 +138,24 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
       menu.style.setProperty(shift, (start - top) + 'px');
       menu.style.setProperty(limit, room + 'px');
     }
+    function onScroll() {
+      if (scrollFrame) return;
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = 0;
+        fitOverlays();
+      });
+    }
+    function measureAndFit() { measure(); fitOverlays(); }
     function releaseOverlays() {
       nodes[8]?.style.removeProperty('--suno-menu-shift');
       nodes[8]?.style.removeProperty('--suno-menu-limit');
       nodes[9]?.style.removeProperty('--suno-overlap');
-      window.removeEventListener('scroll',fitOverlays,true);
+      nodes[10]?.style.removeProperty('--suno-footer-clip');
+      window.removeEventListener('scroll',onScroll,true);
+      if (scrollFrame) cancelAnimationFrame(scrollFrame);
+      scrollFrame = 0;
     }
-    const size = new ResizeObserver(() => { measure(); fitOverlays(); });
+    const size = new ResizeObserver(measureAndFit);
     function bind() {
       const next = ['.soridraw-studio-dashboard-panel','#soridraw-studio-result-pane',
         'body > .soridraw-studio-splitter','#soridraw-studio-builder-pane','.soridraw-studio-main',
@@ -138,26 +163,28 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
         'body > .soridraw-studio-action-collapsed[data-soridraw-placement="floating"]',
         'body > .soridraw-studio-action-bar--tracking .soridraw-studio-action-panel',
         '.soridraw-musicnote-page-shell [data-more-menu-panel="true"]',
-        '.soridraw-studio-center-modal-host .soridraw-detail-modal-portal-scope:has(.soridraw-musicnote-detail-panel)']
+        '.soridraw-studio-center-modal-host .soridraw-detail-modal-portal-scope:has(.soridraw-musicnote-detail-panel)',
+        '.soridraw-app-footer', '.soridraw-app-root']
         .map(selector => document.querySelector<HTMLElement>(selector));
+      // Only observe document content height on routes with the footer.
+      if (!next[10]) next[11] = null;
       if (next.every((node,i) => nodes[i] === node)) return;
       for (const control of nodes.slice(5,7)) control?.removeAttribute('data-suno-lift');
       releaseOverlays();
       size.disconnect();
       nodes = next;
-      if (nodes[8]) window.addEventListener('scroll',fitOverlays,true);
+      if (nodes[8] || nodes[10]) window.addEventListener('scroll',onScroll,{capture:true,passive:true});
       size.observe(dock!);
       for (const node of nodes) if (node) size.observe(node);
-      measure();
-      fitOverlays();
+      measureAndFit();
     }
     bind();
     const observer = new MutationObserver(records => {
       bind();
-      if (records.some(r => r.target === nodes[1] || r.target === nodes[0]?.parentElement)) measure();
+      if (records.some(r => r.target === nodes[1] || r.target === nodes[0]?.parentElement)) measureAndFit();
     });
     observer.observe(document.body,{childList:true, subtree:true, attributes:true, attributeFilter:['aria-hidden','data-soridraw-placement']});
-    window.addEventListener('resize',measure);
+    window.addEventListener('resize',measureAndFit);
     return () => {
       document.body.style.removeProperty('--suno-builder-top');
       document.body.style.removeProperty('--suno-measured-height');
@@ -165,7 +192,7 @@ function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;ba
       releaseOverlays();
       size.disconnect();
       observer.disconnect();
-      window.removeEventListener('resize',measure);
+      window.removeEventListener('resize',measureAndFit);
     };
   }, [pathname]);
 

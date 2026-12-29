@@ -12,26 +12,26 @@ body:has(> .suno-dock):has([data-music-note-selection-bar]) {
 /* The document scroll host stays the window. Reserve the dock's real height
    after the footer and clip only the footer portion outside the available
    viewport while scrolling, regardless of the existing footer stacking layer. */
-body:has(> .suno-dock) .soridraw-app-root:has(> .soridraw-app-footer) {
+body:has(> .suno-dock:not([data-suno-rail])) .soridraw-app-root:has(> .soridraw-app-footer) {
   padding-bottom: var(--suno-space) !important;
 }
-body:has(> .suno-dock) .soridraw-app-footer[style*="--suno-footer-clip"] {
+body:has(> .suno-dock:not([data-suno-rail])) .soridraw-app-footer[style*="--suno-footer-clip"] {
   clip-path: inset(0 0 var(--suno-footer-clip, 0px) 0);
 }
-body:has(> .suno-dock) #root .soridraw-studio-split-workspace.is-result-collapsed:not(.is-create-vertical)
+body:has(> .suno-dock:not([data-suno-rail])) #root .soridraw-studio-split-workspace.is-result-collapsed:not(.is-create-vertical)
 > #soridraw-studio-builder-pane {
   min-height: 0 !important;
   max-height: max(0px, calc(100dvh - var(--suno-builder-top, 0px) - var(--suno-space))) !important;
   overflow-y: auto !important;
 }
-body:has(> .suno-dock) #soridraw-studio-result-pane:not([aria-hidden="true"])::after,
-body:has(> .suno-dock):not(:has(.soridraw-app-footer)) .soridraw-musicnote-page-shell:not(#soridraw-studio-result-pane *)::after {
+body:has(> .suno-dock:not([data-suno-rail])) #soridraw-studio-result-pane:not([aria-hidden="true"])::after,
+body:has(> .suno-dock:not([data-suno-rail])):not(:has(.soridraw-app-footer)) .soridraw-musicnote-page-shell:not(#soridraw-studio-result-pane *)::after {
   content: '';
   display: block;
   height: var(--suno-space);
   flex: 0 0 var(--suno-space);
 }
-body:has(> .suno-dock) .soridraw-detail-modal-frame { bottom: var(--suno-space) !important; }
+body:has(> .suno-dock:not([data-suno-rail])) .soridraw-detail-modal-frame { bottom: var(--suno-space) !important; }
 .suno-dock {
   position: fixed;
   z-index: 65;
@@ -92,15 +92,89 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 }
 .suno-thumb strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; }
 body:has(> .suno-dock) { --suno-height:var(--suno-measured-height,100px); }
-html body:has(> .suno-dock) > :is(.soridraw-studio-action-bar--tracking,.soridraw-studio-action-collapsed)[data-soridraw-placement="floating"][data-suno-lift] {
+html body:has(> .suno-dock:not([data-suno-rail])) > :is(.soridraw-studio-action-bar--tracking,.soridraw-studio-action-collapsed)[data-soridraw-placement="floating"][data-suno-lift] {
   translate:0 calc(-1 * var(--suno-space)) !important;
 }
 .soridraw-musicnote-page-shell [data-more-menu-panel="true"][style*="--suno-menu-limit"] {
   translate: 0 var(--suno-menu-shift);
   max-height: var(--suno-menu-limit);
 }
-body:has(> .suno-dock) .soridraw-studio-center-modal-host
+body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 .soridraw-detail-modal-portal-scope > .soridraw-detail-modal-frame:has(.soridraw-musicnote-detail-panel) {
   bottom: var(--suno-overlap, 0px) !important;
   height: auto !important;
+}
+
+/* PC Studio: the persistent body portal changes position, not parent/key.
+   Reserve only the right rail scroller; center / result / action bar untouched. */
+@media (min-width:1100px) {
+  .suno-dock[data-suno-rail] {
+    left:var(--pane-left,calc(100% - 286px));
+    right:var(--pane-right,6px);
+    bottom:max(calc(var(--suno-inset) + 6px),var(--suno-rail-bottom,6px));
+  }
+  .suno-dock[data-suno-rail] .explore-suno {
+    box-sizing:border-box;
+    border-radius:10px;
+    padding:4px;
+    height:148px;
+    grid-template-rows:40px 100px;
+    grid-template-columns:minmax(0,1fr);
+  }
+  .suno-dock[data-suno-rail] .suno-toolbar { grid-area:1 / 1; }
+  .suno-dock[data-suno-rail] :is(.suno-frame,.explore-suno p) { grid-area:2 / 1; }
+  /* Radius is on the outer padded card only; no iframe content is clipped. */
+  .suno-dock[data-suno-rail] .explore-suno:has(> .suno-toolbar[data-mini="true"]) {
+    height:48px; padding:0; grid-template-rows:48px;
+    grid-template-columns:minmax(0,1fr) auto;
+  }
+  .suno-dock[data-suno-rail] .suno-toolbar[data-mini="true"] { grid-area:1 / 2; }
+  .suno-dock[data-suno-rail][data-suno-rail-thumb] .explore-suno:has(> .suno-toolbar[data-mini="true"]) {
+    grid-template-columns:48px;
+  }
+  .suno-dock[data-suno-rail][data-suno-rail-thumb] :is(.suno-toolbar[data-mini="true"],.suno-thumb strong) { display:none; }
+  .suno-dock[data-suno-rail][data-suno-rail-thumb] .suno-thumb { padding:0; }
+
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]) #root .soridraw-app-root
+  .soridraw-studio-page-frame:not([data-rail-viewport="mobile"]) > .soridraw-studio-dashboard-panel > .soridraw-studio-dashboard-inner {
+    box-sizing:border-box;
+    padding-bottom:calc(28px + var(--suno-space) + 6px) !important;
+  }
+  /* Reuse the existing expanded-recent rail's scroll behavior while docked:
+     cards cannot be compressed into the reserved bottom space. */
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]) #root .soridraw-app-root
+  .soridraw-studio-page-frame:not([data-rail-viewport="mobile"]) > .soridraw-studio-dashboard-panel .soridraw-studio-dashboard-card {
+    flex-shrink:0 !important;
+  }
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]) #root .soridraw-app-root
+  .soridraw-studio-page-frame:not([data-rail-viewport="mobile"]) > .soridraw-studio-dashboard-panel .soridraw-studio-dashboard-keywords-card {
+    flex:0 0 auto !important; min-height:auto !important; height:auto !important;
+  }
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]) #root .soridraw-app-root
+  .soridraw-studio-page-frame:not([data-rail-viewport="mobile"]) > .soridraw-studio-dashboard-panel .soridraw-studio-dashboard-keyword-list {
+    flex:0 0 auto !important; min-height:auto !important; max-height:none !important;
+    height:auto !important; overflow-y:visible !important;
+  }
+  /* A 64px rail cannot provide normal official controls. Temporarily retain
+     the normal open rail width while an expanded dock needs it. Do not alter
+     the user's saved preference. Explicit gated mini can use the 48px tile. */
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]:not(:has(.suno-toolbar[data-mini="true"]))) #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) {
+    --soridraw-studio-right-rail-width:292px !important;
+  }
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]:not(:has(.suno-toolbar[data-mini="true"]))) #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) > .soridraw-studio-dashboard-panel {
+    width:292px !important; min-width:292px !important; max-width:292px !important;
+  }
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]:not(:has(.suno-toolbar[data-mini="true"]))) #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) .soridraw-studio-dashboard-inner {
+    display:flex !important;
+    padding-top:48px !important;
+  }
+  /* Hide a misleading collapsed-state toggle during the temporary reserve.
+     Closing or explicitly minimizing restores the previous rail preference. */
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]:not(:has(.suno-toolbar[data-mini="true"]))) #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) > .soridraw-studio-right-rail-collapse-toggle {
+    display:none !important;
+  }
 }

@@ -1,5 +1,5 @@
 import { useFeatureAccess } from '../hooks/useFeatureAccess';
-import { startSession, revokePublicTrack as stopTrack } from '../components/explore/sunoSession';
+import { startSession, currentSession, revokePublicTrack as stopTrack } from '../components/explore/sunoSession';
 import type { SunoRequest } from '../components/explore/ExploreSunoPlayer';
 import NotificationCacheableImage from '../components/studio/NotificationCacheableImage';
 import { stageNextSongKeywords } from '../lib/nextSongPendingBridge';
@@ -18,7 +18,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Crown, Disc3, EllipsisVertical, Grid3X3, Heart, Instagram, List, Loader2, Music2, NotebookTabs, Pencil, Play, RefreshCw, Reply, Search, Settings, ThumbsDown, UserCheck, UserPlus, UserRound, X, Youtube } from 'lucide-react';
 import { onAuthStateChanged, updateProfile, type User } from 'firebase/auth';
 import { takeExploreDormantResume424 } from '../services/exploreDormantResume424';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { registerOwnerAvatarPatch, resolveOwnerAvatarFloorUrl } from '../services/exploreProfileAvatarPatch';
 import { registerOwnerNicknamePatch, resolveOwnerNicknameFloor } from '../services/exploreProfileNicknameSync';
@@ -1849,7 +1849,8 @@ function ExploreTrackCard({
             // this control so it never looks like an in-app pause/play toggle.
             if (onEmbed && openUrl) {
               onEmbed({ trigger: event.currentTarget, id: track.id, title: cardDisplayTitle.title,
-                coverUrl: track.coverUrl, selected: openUrl, primary: track.sunoUrlPrimary });
+                coverUrl: track.coverUrl, selected: openUrl, primary: track.sunoUrlPrimary,
+                author: track.ownerUid && track.displayName ? { uid: track.ownerUid, name: track.displayName, avatarUrl: track.avatarUrl } : undefined });
               return;
             }
             openSuno();
@@ -6300,6 +6301,39 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     />
   ) : null}</AnimatePresence>;
 
+  const openTrackMore = (selectedTrack: ExploreTrack) => {
+    // app259 — reserve the modal history entry synchronously before
+    // rendering the sheet. This matches the app's proven popup pattern
+    // and prevents PC browser Back from reaching the previous page first.
+    if (!moreHistoryPushedRef257.current) {
+      window.history.pushState(
+        { ...(window.history.state || {}), soridrawExploreMore259: true },
+        '',
+        window.location.href,
+      );
+      moreHistoryPushedRef257.current = true;
+    }
+    sharedNoteAuthorizedTrackRef272.current = null;
+    setMoreTrack(selectedTrack);
+    setMoreSheetMode('actions');
+    setFolderChoices([]);
+  };
+  const dockMenuLocation = useLocation();
+  const consumedDockMenu = useRef<string | null>(null);
+  useEffect(() => {
+    const requested = dockMenuLocation.state?.sunoMoreTrack;
+    if (typeof requested !== 'string' || consumedDockMenu.current === dockMenuLocation.key) return;
+    const active = currentSession();
+    if (active?.source !== 'explore' || active.id !== requested || active.uid !== (user?.uid || null) ||
+        !embed || revoked.current.has(requested)) return;
+    // Reuse only an already-loaded public row; do not request an extra server lookup.
+    const row = [...profileTracks, ...tracks, ...popularTracks, ...curatedTracks307, ...profileLikedTracks]
+      .find(track => track.id === requested && track.ownerUid === active.author?.uid);
+    if (!row) return;
+    consumedDockMenu.current = dockMenuLocation.key;
+    openTrackMore(row);
+  }, [dockMenuLocation.key, dockMenuLocation.state, user?.uid, embed, profileTracks, tracks, popularTracks, curatedTracks307, profileLikedTracks]);
+
   const renderTrackCard = (
     track: ExploreTrack,
     ownerProfileAuthority: ExplorePublicProfile | null = null,
@@ -6343,23 +6377,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         onShare={shareExploreTrack}
         variant={variant}
         showPublisher={showPublisher}
-        onOpenMore={(selectedTrack) => {
-          // app259 — reserve the modal history entry synchronously before
-          // rendering the sheet. This matches the app's proven popup pattern
-          // and prevents PC browser Back from reaching the previous page first.
-          if (!moreHistoryPushedRef257.current) {
-            window.history.pushState(
-              { ...(window.history.state || {}), soridrawExploreMore259: true },
-              '',
-              window.location.href,
-            );
-            moreHistoryPushedRef257.current = true;
-          }
-          sharedNoteAuthorizedTrackRef272.current = null;
-          setMoreTrack(selectedTrack);
-          setMoreSheetMode('actions');
-          setFolderChoices([]);
-        }}
+        onOpenMore={openTrackMore}
       />
     );
   };

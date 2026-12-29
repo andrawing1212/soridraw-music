@@ -129,8 +129,12 @@ for(const viewport of [1100,1440,1600,1920]){
  assert.deepEqual(tile,{left:viewport-56,right:8,bottom:6,width:48,thumbOnly:true});
 }
 assert.match(css,/border-radius:10px/);
-assert(!css.includes('--soridraw-studio-right-rail-width'));
-assert(!css.includes('rail-collapse-toggle'));
+assert(css.includes('--soridraw-studio-right-rail-width:292px'));
+assert(!/rail-collapse-toggle\s*\{[^}]*display:\s*none/.test(css));
+assert(!css.includes('188px'));
+assert(css.includes('width:272px') && css.includes('width:min(100%,300px)'));
+assert(!dockCode.includes('localStorage'));
+assert(css.includes('data-requires-rail="true"'));
 assert(css.includes('right:auto; width:var(--rail-card-width,280px)'));
 assert(css.includes('max-height:min(92dvh,100%)'));
 assert(css.includes('width:44px; height:44px'));

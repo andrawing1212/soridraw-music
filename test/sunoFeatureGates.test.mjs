@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FEATURE_DEFINITIONS} from '../src/constants/featureRegistry.ts';
 import {evaluateFeatureAccess,parseFeatureFlagPayload} from '../src/lib/featureAccess.ts';
-import {buildFeatureFlagPublishPreview,FEATURE_DISPLAY} from '../src/lib/featureFlagAdmin.ts';
+import {buildFeatureFlagPublishPreview,isPublishSupported,FEATURE_DISPLAY} from '../src/lib/featureFlagAdmin.ts';
 import {LEGACY_EMBED,NOTE_EMBED,RESPONSIVE_EMBED,HIDDEN_EMBED,NOTE_PLAYER_REGISTRY,resolveNoteAccess,mayRetainHiddenPlayback} from '../src/components/explore/sunoFeatureGates.ts';
 const guest={uid:null,signedIn:false,authReady:true,isAdminVerified:false};
 const member={uid:'u',signedIn:true,authReady:true,isAdminVerified:false};
@@ -37,7 +37,7 @@ test('new Note and responsive keys independent, parent and identity fail closed'
  assert(!note(member,flag({[LEGACY_EMBED]:'public',[NOTE_EMBED]:'member','page.musicNote':'off'})).allowed);
  assert(!note(member,old).allowed); // member's new access revoked; no legacy fallback.
 });
-test('hidden client candidate obeys access; current publisher still blocks activation',()=>{
+test('hidden client candidate obeys access; publisher never opens it past admin',()=>{
  for(const mode of ['off','admin','member','public']){
    const data=flag({[LEGACY_EMBED]:'public',[RESPONSIVE_EMBED]:'public',[HIDDEN_EMBED]:mode});
    for(const user of [guest,member,admin]){
@@ -47,7 +47,8 @@ test('hidden client candidate obeys access; current publisher still blocks activ
      assert.equal(mayRetainHiddenPlayback(evalKey(HIDDEN_EMBED,user,data,false)),false);
    }
    const preview=buildFeatureFlagPublishPreview(old,{[HIDDEN_EMBED]:mode});
-   assert.equal(preview.json,null);
+   // Holds with and without the separate admin-test publisher contract.
+   assert.equal(preview.json!==null,mode==='admin'&&isPublishSupported(HIDDEN_EMBED));
  }
  for(const key of [LEGACY_EMBED,RESPONSIVE_EMBED,NOTE_EMBED,HIDDEN_EMBED])assert(FEATURE_DISPLAY[key]);
 });

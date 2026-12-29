@@ -68,6 +68,7 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
 function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;close:()=>void;badge:React.ReactNode;canRetainMini:boolean}) {
   const {pathname}=useLocation();
   const [railClosed,setRailClosed]=useState(false);
+  const [railNotice,setRailNotice]=useState(false);
   const host=useRef<HTMLDivElement>(null);
   // Keep the portal and iframe in place. Only measure the current route's hosts.
   useLayoutEffect(() => {
@@ -213,6 +214,21 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
       for (const node of nodes) if (node) size.observe(node);
       measureAndFit();
     }
+    // Preserve both the stored preference and the mounted frame. The temporary
+    // width is CSS-only. Intercept only this rail toggle while full UI is required.
+    let noticeTimer: number | undefined;
+    function explainRail(event: MouseEvent) {
+      if (!(event.target instanceof Element) ||
+          !event.target.closest('.soridraw-studio-page-frame > .soridraw-studio-right-rail-collapse-toggle') ||
+          !dock!.matches('[data-suno-rail]') ||
+          !dock!.querySelector('[data-requires-rail="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setRailNotice(true);
+      window.clearTimeout(noticeTimer);
+      noticeTimer=window.setTimeout(()=>setRailNotice(false),4000);
+    }
+    document.addEventListener('click',explainRail,true);
     bind();
     const observer = new MutationObserver(records => {
       bind();
@@ -224,6 +240,9 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
     window.addEventListener('soridraw-theme-change',measureAndFit);
     return () => {
       document.body.style.removeProperty('--suno-builder-top');
+      document.removeEventListener('click',explainRail,true);
+      window.clearTimeout(noticeTimer);
+      setRailNotice(false);
       document.body.style.removeProperty('--suno-measured-height');
       for (const control of nodes.slice(5,7)) control?.removeAttribute('data-suno-lift');
       releaseOverlays();
@@ -242,5 +261,6 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
     <div ref={host} className="suno-dock" data-selection-keep="true"
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
       <SunoEmbedPlayer railClosed={railClosed} request={session} close={close} badge={badge} canRetainMini={canRetainMini} />
+      {railNotice && <div className="suno-rail-notice" role="status">재생을 유지하려면 오른쪽 메뉴를 열어 두세요. 플레이어를 닫으면 메뉴를 접을 수 있어요.</div>}
     </div>, document.body);
 }

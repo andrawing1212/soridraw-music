@@ -66,7 +66,7 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 .suno-badge { position:absolute; bottom:100%; right:0; }
 .explore-suno :focus-visible { outline:2px solid #ffbb22; outline-offset:-2px; }
 /* Put the actions in a separate row on narrow docks, keeping the embed at full width. */
-@container (width < 716px) {
+@container (width < 676px) {
   .explore-suno { grid-template-columns:minmax(0,1fr); grid-template-rows:44px 100px; height:144px; }
   .suno-toolbar { grid-area:1 / 1; }
   .suno-frame,.explore-suno p { grid-area:2 / 1; }
@@ -132,7 +132,10 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
   .suno-dock[data-suno-rail][data-suno-rail-thumb] .explore-suno:has(> .suno-toolbar[data-mini="true"]) {
     grid-template-columns:48px;
   }
-  .suno-dock[data-suno-rail][data-suno-rail-thumb] :is(.suno-toolbar[data-mini="true"],.suno-thumb strong) { display:none; }
+  .suno-dock[data-suno-rail][data-suno-rail-thumb] :is(.suno-thumb strong,.suno-toolbar[data-mini="true"] > :not(.suno-close)) { display:none; }
+  .suno-dock[data-suno-rail][data-suno-rail-thumb] .suno-toolbar[data-mini="true"] {
+    position:absolute; grid-area:auto; bottom:100%; right:2px;
+  }
   .suno-dock[data-suno-rail][data-suno-rail-thumb] .suno-thumb { padding:0; }
 
   html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail]) #root .soridraw-app-root
@@ -171,31 +174,35 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 }
 .suno-dock .suno-badge { bottom:100%; right:0; pointer-events:none; }
 .suno-dock .suno-more:has(.suno-more-menu) { z-index:2; }
-@container (width >= 716px) {
+@container (width >= 676px) {
   .suno-dock .explore-suno:has(.suno-toolbar[data-mini="false"]) {
     display:block;
     padding-right:calc(88px + var(--author-space,0px) + var(--fold-space,0px));
   }
-  .explore-suno:has(.suno-author) { --author-space:104px; }
+  .explore-suno:has(.suno-author) { --author-space:44px; }
   .explore-suno:has(.suno-handle) { --fold-space:44px; }
+  /* Overlay the name beneath the avatar inside the reserved control area. */
+  .suno-dock .suno-author { width:44px; justify-content:center; }
+  .suno-dock .suno-author span { position:absolute; top:44px; left:0; right:0; padding:4px; text-align:center; }
+  .suno-dock .suno-author:not(:has(img))::before { content:'♪'; }
+
 }
-@container (width < 480px) {
-  .suno-dock:not([data-suno-rail]) .explore-suno:has(.suno-toolbar[data-mini="false"]) {
-    display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:44px 144px; height:188px;
+/* Avoid the variable-height 321–479px iframe range entirely. Use the
+   previously measured 300px frame without art or 272px alongside existing art.
+   Keep an explicit column minimum so the iframe's intrinsic 300px cannot win. */
+@container (width < 500px) {
+  .suno-dock:not([data-suno-rail]) .suno-frame {
+    width:min(100%,300px); justify-self:center; min-width:0;
   }
-  .suno-dock:not([data-suno-rail]) .suno-frame iframe { height:144px; }
 }
-@container (width < 321px) {
-  .suno-dock:not([data-suno-rail]) .explore-suno:has(.suno-toolbar[data-mini="false"]) { grid-template-rows:44px 100px; height:144px; }
-  .suno-dock:not([data-suno-rail]) .suno-frame iframe { height:100px; }
-}
-@container (min-width:320px) and (max-width:479px) {
+@container (320px <= width < 500px) {
   .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) {
     grid-template-columns:minmax(48px,1fr) 272px;
     grid-template-rows:44px 100px; height:144px;
   }
-  .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) .suno-frame { grid-area:2 / 2; }
-  .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) iframe { height:100px; }
+  .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) .suno-frame {
+    grid-area:2 / 2; width:272px;
+  }
   .suno-cover { display:block; grid-area:2 / 1; place-self:center; width:min(100%,96px); aspect-ratio:1; object-fit:cover; border-radius:8px; }
 }
 .suno-dock[data-suno-rail] .suno-cover {
@@ -203,12 +210,36 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 }
 .suno-dock[data-suno-rail] .suno-toolbar[data-mini="false"] { max-width:calc(100% - 44px); }
 .suno-dock[data-suno-rail] .explore-suno { box-shadow:inset 0 0 0 1px #ffffff1c; }
-.suno-dock[data-suno-rail-thumb] .explore-suno:has(.suno-rail-request) { display:block; padding:0; height:88px; }
-.suno-rail-request button { width:48px; height:44px; display:grid; place-items:center; font-size:13px; color:inherit; }
 body:has(> .suno-dock:not([data-suno-rail])) .soridraw-detail-modal-frame:has(> .soridraw-musicnote-detail-panel) {
   padding-top:max(12px,env(safe-area-inset-top,0px)) !important;
   min-height:0 !important; box-sizing:border-box;
 }
 body:has(> .suno-dock:not([data-suno-rail])) .soridraw-detail-modal-frame > .soridraw-musicnote-detail-panel {
   min-height:0 !important; max-height:min(92dvh,100%) !important;
+}
+
+/* Only an active official player without a usable compact mode requires a
+   temporary expanded rail. No changes to the React preference or storage. */
+@media (min-width:1100px) {
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] [data-requires-rail="true"]) #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) {
+    --soridraw-studio-right-rail-width:292px !important;
+  }
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] [data-requires-rail="true"]) #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) > .soridraw-studio-dashboard-panel {
+    width:292px !important; min-width:292px !important; max-width:292px !important;
+  }
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] [data-requires-rail="true"]) #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) .soridraw-studio-dashboard-inner {
+    display:flex !important; padding-top:48px !important;
+  }
+  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] [data-requires-rail="true"]) #root .soridraw-app-root
+  .soridraw-studio-page-frame.is-right-rail-collapsed > .soridraw-studio-right-rail-collapse-toggle {
+    right:250px !important;
+  }
+  .suno-dock[data-suno-rail] .suno-rail-notice {
+    position:absolute; bottom:calc(100% + 6px); right:0; width:280px;
+    padding:12px; border-radius:10px; background:#333336; color:white; font-size:13px;
+  }
+  .suno-dock:not([data-suno-rail]) .suno-rail-notice { display:none; }
 }

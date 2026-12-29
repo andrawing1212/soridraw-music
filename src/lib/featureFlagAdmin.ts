@@ -279,10 +279,10 @@ export const getUnverifiedNote = (definition: FeatureDefinition, legacyVerified:
  */
 export const PUBLIC_ONLY_KEYS: readonly string[] = ['page.library'];
 
-// Runtime registry includes local candidates. The deployed server does not yet accept these keys.
-// Keep this explicit exclusion until a separately approved server contract is deployed.
+// Server contract deployed; only hidden playback stays non-publishable until policy approval.
+// The server additionally enforces OFF-only, including direct requests.
 export const CANDIDATE_ONLY_KEYS: readonly string[] = [
-  'explore.sunoResponsivePlayer', 'musicNote.sunoEmbedPlayback', 'explore.sunoHiddenPlayback',
+  'explore.sunoHiddenPlayback',
 ];
 export const isPublishSupported = (key: string): boolean => !CANDIDATE_ONLY_KEYS.includes(key);
 export const getPublishAvailabilityNote = (key: string): string | null => !isPublishSupported(key)
@@ -387,7 +387,7 @@ export const buildFeatureFlagPublishRequest = (
   server: FeatureFlagServerState,
   changes: readonly FeatureFlagChange[],
 ) => {
-  if (changes.some(({ key }) => !isPublishSupported(key))) throw new Error('서버 미등록 후보는 게시할 수 없습니다.');
+  if (changes.some(({ key }) => !isPublishSupported(key))) throw new Error('정책상 게시할 수 없는 기능입니다.');
   return {
     action: 'publish' as const,
     environment,

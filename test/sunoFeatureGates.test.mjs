@@ -46,3 +46,11 @@ test('hidden playback hard HOLD and editor cannot create enabled candidate',()=>
  }
  for(const key of [LEGACY_EMBED,RESPONSIVE_EMBED,NOTE_EMBED,HIDDEN_EMBED])assert(FEATURE_DISPLAY[key]);
 });
+test('director RC rev9 legacy off, no new keys: every playback gate stays closed',()=>{
+ const off=parseFeatureFlagPayload(JSON.stringify({v:1,rev:9,flags:{[LEGACY_EMBED]:'off'}}));
+ for(const user of [guest,member,admin]){
+  assert(!evalKey(LEGACY_EMBED,user,off).allowed);
+  assert(!evalKey(RESPONSIVE_EMBED,user,off).allowed);
+  assert(!note(user,off).allowed);
+ }
+});

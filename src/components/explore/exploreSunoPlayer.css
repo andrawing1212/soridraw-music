@@ -9,8 +9,15 @@ body:has(> .suno-dock):has([data-player-bottom-dock]) {
 body:has(> .suno-dock):has([data-music-note-selection-bar]) {
   --suno-inset: calc(148px + env(safe-area-inset-bottom, 0px));
 }
-/* Reserve space after the copyright block or inside the independent scroll pane. */
-body:has(> .suno-dock) .soridraw-app-footer { margin-bottom: var(--suno-space) !important; }
+/* The document scroll host stays the window. Reserve the dock's real height
+   after the footer and clip only the footer portion outside the available
+   viewport while scrolling, regardless of the existing footer stacking layer. */
+body:has(> .suno-dock) .soridraw-app-root:has(> .soridraw-app-footer) {
+  padding-bottom: var(--suno-space) !important;
+}
+body:has(> .suno-dock) .soridraw-app-footer[style*="--suno-footer-clip"] {
+  clip-path: inset(0 0 var(--suno-footer-clip, 0px) 0);
+}
 body:has(> .suno-dock) #root .soridraw-studio-split-workspace.is-result-collapsed:not(.is-create-vertical)
 > #soridraw-studio-builder-pane {
   min-height: 0 !important;

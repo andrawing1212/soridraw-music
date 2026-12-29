@@ -33,7 +33,7 @@ test('legacy collapsed markup omits frame without claiming it still plays',()=>{
  }
 });
 
-test('responsive player always retains one official iframe and no collapse controls',()=>{
+test('responsive player without hidden grant always retains visible iframe and no collapse controls',()=>{
  for (const mini of [false,true]) {
   const markup=renderToStaticMarkup(createElement(SunoEmbedPlayer,{request,mini,close(){}}));
   assert.equal((markup.match(/<iframe/g)||[]).length,1);
@@ -42,4 +42,24 @@ test('responsive player always retains one official iframe and no collapse contr
   assert.match(markup,/aria-label="닫기"/);
   assert.match(markup,/aria-label="더보기"/);
  }
+});
+
+test('granted compact markup keeps the same single official iframe and explicit expand/close',()=>{
+ const props={request:{...request,coverUrl:'/fixture-cover.png'},canRetainMini:true,close(){}};
+ const expanded=renderToStaticMarkup(createElement(SunoEmbedPlayer,{...props,mini:false}));
+ const compact=renderToStaticMarkup(createElement(SunoEmbedPlayer,{...props,mini:true}));
+ assert.match(expanded,/aria-label="플레이어 접기"/);
+ assert.match(expanded,/data-mini="false"/);
+ assert.match(compact,/data-mini="true"/);
+ assert.match(compact,/class="suno-frame" hidden=""/);
+ assert.match(compact,/class="suno-thumb"/);
+ assert.match(compact,/aria-label="플레이어 펼치기"/);
+ assert.match(compact,/aria-label="닫기"/);
+ const frame=markup=>markup.match(/<iframe[^>]*>/g);
+ assert.deepEqual(frame(compact),frame(expanded));
+ assert.equal(frame(compact).length,1);
+ const revoked=renderToStaticMarkup(createElement(SunoEmbedPlayer,{...props,mini:true,canRetainMini:false}));
+ assert.match(revoked,/data-mini="false"/);
+ assert(!revoked.includes('class="suno-frame" hidden'));
+ assert(!revoked.includes('플레이어 접기'));
 });

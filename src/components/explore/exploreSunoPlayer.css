@@ -55,9 +55,9 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 .suno-frame { filter:grayscale(1); }
 .suno-frame iframe { display:block; width:100%; height:100px; border:0; }
 .explore-suno p { margin:0; padding:8px; font-size:13px; }
-.suno-toolbar { grid-area:1 / 2; display:flex; align-items:center; justify-content:flex-end; gap:4px; padding:4px; min-width:0; }
-.suno-toolbar button { display:grid; place-items:center; width:32px; height:32px; flex:none; border-radius:50%; background:#ffffff17; color:inherit; font-size:20px; }
-.suno-author { display:flex; align-items:center; gap:4px; max-width:120px; min-width:0; color:inherit; }
+.suno-toolbar { grid-area:1 / 2; display:flex; align-items:center; justify-content:flex-end; gap:0; padding:0; min-width:0; }
+.suno-toolbar button { display:grid; place-items:center; width:44px; height:44px; padding:0; flex:none; border-radius:50%; background:radial-gradient(circle,#ffffff17 16px,transparent 17px); color:inherit; font-size:20px; }
+.suno-author { display:flex; align-items:center; gap:4px; max-width:104px; min-width:44px; height:44px; color:inherit; }
 .suno-author img { width:24px; height:24px; flex:none; border-radius:50%; object-fit:cover; }
 .suno-author span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; }
 .suno-more { position:relative; }
@@ -66,8 +66,8 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 .suno-badge { position:absolute; bottom:100%; right:0; }
 .explore-suno :focus-visible { outline:2px solid #ffbb22; outline-offset:-2px; }
 /* Put the actions in a separate row on narrow docks, keeping the embed at full width. */
-@container (width < 700px) {
-  .explore-suno { grid-template-columns:minmax(0,1fr); grid-template-rows:40px 100px; height:140px; }
+@container (width < 716px) {
+  .explore-suno { grid-template-columns:minmax(0,1fr); grid-template-rows:44px 100px; height:144px; }
   .suno-toolbar { grid-area:1 / 1; }
   .suno-frame,.explore-suno p { grid-area:2 / 1; }
 }
@@ -110,15 +110,15 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 @media (min-width:1100px) {
   .suno-dock[data-suno-rail] {
     left:var(--pane-left,calc(100% - 286px));
-    right:var(--pane-right,6px);
+    right:auto; width:var(--rail-card-width,280px);
     bottom:max(calc(var(--suno-inset) + 6px),var(--suno-rail-bottom,6px));
   }
   .suno-dock[data-suno-rail] .explore-suno {
     box-sizing:border-box;
     border-radius:10px;
     padding:4px;
-    height:148px;
-    grid-template-rows:40px 100px;
+    height:152px;
+    grid-template-rows:44px 100px;
     grid-template-columns:minmax(0,1fr);
   }
   .suno-dock[data-suno-rail] .suno-toolbar { grid-area:1 / 1; }
@@ -155,26 +155,60 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
     flex:0 0 auto !important; min-height:auto !important; max-height:none !important;
     height:auto !important; overflow-y:visible !important;
   }
-  /* A 64px rail cannot provide normal official controls. Temporarily retain
-     the normal open rail width while an expanded dock needs it. Do not alter
-     the user's saved preference. Explicit gated mini can use the 48px tile. */
-  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"]) #root .soridraw-app-root
-  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) {
-    --soridraw-studio-right-rail-width:292px !important;
+}
+
+/* Keep touch targets outside the cross-origin hit area. The intermediate
+   official layout needs up to 142px; where possible use the tested 272px
+   layout with a local cover, instead of cropping the logo. */
+.suno-cover { display:none; }
+.suno-chevron { width:10px; height:10px; border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg); }
+[data-mini="true"] .suno-chevron { transform:translateY(2px) rotate(225deg); }
+.suno-more-menu a { display:flex; align-items:center; min-height:44px; }
+.suno-dock .explore-suno { position:relative; border-radius:10px; }
+.suno-dock .suno-toolbar[data-mini="false"] {
+  position:absolute; grid-area:auto; top:0; right:0; z-index:1; max-width:100%;
+  background:#242426e6; border-radius:22px;
+}
+.suno-dock .suno-badge { bottom:100%; right:0; pointer-events:none; }
+.suno-dock .suno-more:has(.suno-more-menu) { z-index:2; }
+@container (width >= 716px) {
+  .suno-dock .explore-suno:has(.suno-toolbar[data-mini="false"]) {
+    display:block;
+    padding-right:calc(88px + var(--author-space,0px) + var(--fold-space,0px));
   }
-  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"]) #root .soridraw-app-root
-  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) > .soridraw-studio-dashboard-panel {
-    width:292px !important; min-width:292px !important; max-width:292px !important;
+  .explore-suno:has(.suno-author) { --author-space:104px; }
+  .explore-suno:has(.suno-handle) { --fold-space:44px; }
+}
+@container (width < 480px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:has(.suno-toolbar[data-mini="false"]) {
+    display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:44px 144px; height:188px;
   }
-  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"]) #root .soridraw-app-root
-  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) .soridraw-studio-dashboard-inner {
-    display:flex !important;
-    padding-top:48px !important;
+  .suno-dock:not([data-suno-rail]) .suno-frame iframe { height:144px; }
+}
+@container (width < 321px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:has(.suno-toolbar[data-mini="false"]) { grid-template-rows:44px 100px; height:144px; }
+  .suno-dock:not([data-suno-rail]) .suno-frame iframe { height:100px; }
+}
+@container (min-width:320px) and (max-width:479px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) {
+    grid-template-columns:minmax(48px,1fr) 272px;
+    grid-template-rows:44px 100px; height:144px;
   }
-  /* Hide a misleading collapsed-state toggle during the temporary reserve.
-     Closing or explicitly minimizing restores the previous rail preference. */
-  html[data-soridraw-theme="studio-black"] body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"]) #root .soridraw-app-root
-  .soridraw-studio-page-frame.is-right-rail-collapsed:not([data-rail-viewport="mobile"]) > .soridraw-studio-right-rail-collapse-toggle {
-    display:none !important;
-  }
+  .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) .suno-frame { grid-area:2 / 2; }
+  .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) iframe { height:100px; }
+  .suno-cover { display:block; grid-area:2 / 1; place-self:center; width:min(100%,96px); aspect-ratio:1; object-fit:cover; border-radius:8px; }
+}
+.suno-dock[data-suno-rail] .suno-cover {
+  display:block; grid-area:1 / 1; width:40px; height:40px; border-radius:8px; object-fit:cover;
+}
+.suno-dock[data-suno-rail] .suno-toolbar[data-mini="false"] { max-width:calc(100% - 44px); }
+.suno-dock[data-suno-rail] .explore-suno { box-shadow:inset 0 0 0 1px #ffffff1c; }
+.suno-dock[data-suno-rail-thumb] .explore-suno:has(.suno-rail-request) { display:block; padding:0; height:88px; }
+.suno-rail-request button { width:48px; height:44px; display:grid; place-items:center; font-size:13px; color:inherit; }
+body:has(> .suno-dock:not([data-suno-rail])) .soridraw-detail-modal-frame:has(> .soridraw-musicnote-detail-panel) {
+  padding-top:max(12px,env(safe-area-inset-top,0px)) !important;
+  min-height:0 !important; box-sizing:border-box;
+}
+body:has(> .suno-dock:not([data-suno-rail])) .soridraw-detail-modal-frame > .soridraw-musicnote-detail-panel {
+  min-height:0 !important; max-height:min(92dvh,100%) !important;
 }

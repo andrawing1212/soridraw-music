@@ -1,6 +1,6 @@
 import { mayRetainHiddenPlayback } from './sunoFeatureGates';
-import { dragMini } from './sunoLayout';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useFeatureAccess } from '../../hooks/useFeatureAccess';
 import { playbackTarget } from '../../lib/exploreSunoPlayback';
 import { resolveSunoShare } from '../../services/sunoShareResolveService';
@@ -11,6 +11,14 @@ import './exploreSunoPlayer.css';
 // 뺀 것: 앱 창 이동(top-navigation)·다운로드·모달·폼 전송.
 const SANDBOX = 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
 
+function PublicSongMenuLink({request, close}: {request: Omit<SunoRequest, 'trigger'>; close:()=>void}) {
+  const location = useLocation();
+  if (!request.author?.uid) return null;
+  const destination = location.pathname === '/explore' ? location.pathname + location.search
+    : '/explore?profile=' + encodeURIComponent(request.author.uid);
+  return <Link to={destination} state={{sunoMoreTrack:request.id}} onClick={close}>곡 더보기</Link>;
+}
+
 export type SunoRequest = {
   trigger: HTMLButtonElement;
   id: string;
@@ -18,6 +26,7 @@ export type SunoRequest = {
   selected: string;
   coverUrl?: string | null;
   primary?: string | null;
+  author?: { uid: string; name: string; avatarUrl?: string | null };
 };
 
 export function ExploreSunoPlayer({ request, close }: { request: SunoRequest; close: () => void }) {
@@ -52,7 +61,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: Play
   const [localMini, setLocalMini] = useState(false);
   const collapsed = mini ?? localMini;
   const setCollapsed = setMini ?? setLocalMini;
-  const origin = useRef<{id:number; x:number; y:number} | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const known = playbackTarget(request.selected, request.primary);
   const short = known && !known.frame ? known.original : null;
@@ -87,40 +96,28 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: Play
   </>;
   return (
     <>
-      <button type="button" className="suno-thumb" hidden={!collapsed}
-        aria-label={request.title + ' · 플레이어 펼치기 (재생 다시 시작)'} onClick={() => setCollapsed(false)}>
-        {request.coverUrl ? <img alt="" referrerPolicy="no-referrer" src={request.coverUrl} /> : <span aria-hidden="true">♫</span>}
-        <strong>{request.title}</strong>
-      </button>
-      <div className="suno-actions">
-        <button type="button" className={collapsed ? "suno-handle" : "suno-handle suno-collapse-copy"} aria-expanded={!collapsed}
-          aria-label={collapsed ? '플레이어 펼치기' : '플레이어 접기 (재생 종료)'}
-          onPointerDown={e => {
-            if (!e.isPrimary || e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            origin.current = {id:e.pointerId, x:e.clientX, y:e.clientY};
-          }}
-          onPointerCancel={() => { origin.current = null; }}
-          onPointerUp={e => {
-            const start = origin.current;
-            if (!start || start.id !== e.pointerId) return;
-            origin.current = null;
-            const dx = e.clientX - start.x, dy = e.clientY - start.y;
-            setCollapsed(Math.hypot(dx,dy) < 8 ? !collapsed : dragMini(collapsed,dx,dy));
-          }}
-          onClick={e => { if (e.detail === 0) setCollapsed(!collapsed); }}>
-          {collapsed ? '⌃' : <><span>접기</span><span>재생 종료</span></>}
-        </button>
-        {target && <a aria-label="원본 열기" href={target.original} target="_blank" rel="noopener noreferrer">↗</a>}
+      <div className="suno-toolbar">
+        <div className="suno-badge">{badge}</div>
+        {request.author?.uid && <Link className="suno-author" to={'/explore?profile='+encodeURIComponent(request.author.uid)}
+          aria-label={request.author.name+' 마이뮤즈'} title={request.author.name}>
+          {request.author.avatarUrl && <img src={request.author.avatarUrl} referrerPolicy="no-referrer" alt=""/>}
+          <span>{request.author.name}</span>
+        </Link>}
+        {target && <div className="suno-more">
+          <button type="button" aria-label="더보기" aria-expanded={moreOpen} onClick={()=>setMoreOpen(!moreOpen)}>···</button>
+          {moreOpen && <div className="suno-more-menu">
+            {request.author && <PublicSongMenuLink request={request} close={()=>setMoreOpen(false)}/>}
+            <a href={target.original} target="_blank" rel="noopener noreferrer">Suno에서 열기</a>
+          </div>}
+        </div>}
         <button type="button" aria-label="닫기" onClick={close}>×</button>
       </div>
-      <div className="suno-badge">{badge}</div>
       {target?.frame && !failed ? (
-        (!collapsed || mayRetainHiddenPlayback(false)) && <div className="suno-frame">
+        <div className="suno-frame">
           <iframe title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onError={() => setFailed(true)} />
         </div>
-      ) : <p hidden={collapsed} role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'
+      ) : <p role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'
         : short && resolved === undefined ? 'Suno 곡 주소를 확인하고 있습니다.'
         : target ? '이 단축 링크의 곡 ID를 확인할 수 없습니다. 원본을 열어 주세요.'
         : '지원하지 않는 Suno 링크입니다.'}</p>}

@@ -159,7 +159,7 @@ export const FEATURE_DISPLAY: FeatureDisplayMap = {
   'explore.sunoEmbedPlayback': { name: 'Suno 앱 내 재생' },
   'explore.sunoResponsivePlayer': { name: 'Suno 반응형 플레이어' },
   'musicNote.sunoEmbedPlayback': { name: '뮤직노트 Suno 앱 내 재생' },
-  'explore.sunoHiddenPlayback': { name: 'Suno 숨김 재생 (정책 확인 전 미지원)' },
+  'explore.sunoHiddenPlayback': { name: 'Suno 축소 상태 재생 유지' },
   'page.support': { name: '고객지원' },
   'page.myPage': { name: '마이페이지' },
   'page.lab': { name: '실험실' },
@@ -230,7 +230,7 @@ export function getFeatureAudience({ definition, states, menuModes = {}, registr
   registry?: readonly FeatureDefinition[];
   display?: FeatureDisplayMap;
 }): FeatureAudience {
-  if (definition.key === 'explore.sunoHiddenPlayback') return { audience: 'off', blockedBy: '정책 확인 전 비활성 고정' };
+  if (ADMIN_TEST_ONLY_KEYS.includes(definition.key) && (states[definition.key] ?? definition.codeDefault) !== 'admin') return { audience: 'off', blockedBy: null };
   const chain = getChain(definition, registry);
   if (!chain) return { audience: 'off', blockedBy: '소속 페이지 확인 불가' };
   let audience = states[definition.key] ?? definition.codeDefault;
@@ -279,17 +279,17 @@ export const getUnverifiedNote = (definition: FeatureDefinition, legacyVerified:
  */
 export const PUBLIC_ONLY_KEYS: readonly string[] = ['page.library'];
 
-// Server contract deployed; only hidden playback stays non-publishable until policy approval.
-// The server additionally enforces OFF-only, including direct requests.
-export const CANDIDATE_ONLY_KEYS: readonly string[] = [
-  'explore.sunoHiddenPlayback',
-];
+// Candidate contract: deploy only together with the independently approved server guard.
+export const CANDIDATE_ONLY_KEYS: readonly string[] = [];
+export const ADMIN_TEST_ONLY_KEYS: readonly string[] = ['explore.sunoHiddenPlayback'];
+const isAdminTestStateAllowed = (key: string, state: FeatureState): boolean =>
+  !ADMIN_TEST_ONLY_KEYS.includes(key) || state === 'off' || state === 'admin';
 export const isPublishSupported = (key: string): boolean => !CANDIDATE_ONLY_KEYS.includes(key);
 export const getPublishAvailabilityNote = (key: string): string | null => !isPublishSupported(key)
-  ? key === 'explore.sunoHiddenPlayback'
-    ? '게시 불가 · 정책 확인 전 숨김 재생 비활성 고정'
-    : '게시 불가 · 서버 계약 등록 전 로컬 검증 전용'
-  : null;
+  ? '게시 불가 · 서버 계약 등록 전 로컬 검증 전용'
+  : ADMIN_TEST_ONLY_KEYS.includes(key)
+    ? '비공개·관리자 테스트만 게시할 수 있습니다. 회원·전체 공개는 별도 승인 전 제한됩니다.'
+    : null;
 
 
 export const getPublicOnlyNote = (key: string): string | null => (
@@ -307,7 +307,7 @@ export function canSelectState({ definition, current, next, legacyVerified }: {
   next: FeatureState;
   legacyVerified: boolean;
 }): boolean {
-  if (!isPublishSupported(definition.key)) return false;
+  if (!isPublishSupported(definition.key) || !isAdminTestStateAllowed(definition.key, next)) return false;
   if (next !== current && next !== 'public' && PUBLIC_ONLY_KEYS.includes(definition.key)) return false;
   if (next === current || definition.kind !== 'version' || legacyVerified) return true;
   if (next === 'admin') return false;
@@ -387,7 +387,7 @@ export const buildFeatureFlagPublishRequest = (
   server: FeatureFlagServerState,
   changes: readonly FeatureFlagChange[],
 ) => {
-  if (changes.some(({ key }) => !isPublishSupported(key))) throw new Error('정책상 게시할 수 없는 기능입니다.');
+  if (changes.some(({ key, to }) => !isPublishSupported(key) || !isAdminTestStateAllowed(key, to))) throw new Error('정책상 게시할 수 없는 기능 또는 공개 범위입니다.');
   return {
     action: 'publish' as const,
     environment,
@@ -419,6 +419,7 @@ export function getPublishBlockNote(
   for (const { key, from, to } of changes) {
     const name = getFeatureName(key, display);
     if (!isPublishSupported(key)) return `'${name}': ${getPublishAvailabilityNote(key)}. 아무것도 바뀌지 않았습니다.`;
+    if (!isAdminTestStateAllowed(key, to)) return `'${name}': ${getPublishAvailabilityNote(key)} 아무것도 바뀌지 않았습니다.`;
     const definition = registry.find((item) => item.key === key);
     const chain = definition ? getChain(definition, registry) : null;
     if (!definition || !chain) return `'${name}': 소속을 확인할 수 없어 게시하지 않았습니다.`;

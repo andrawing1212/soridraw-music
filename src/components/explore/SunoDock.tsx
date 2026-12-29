@@ -1,4 +1,4 @@
-import { footerViewportOcclusion } from './sunoLayout';
+import { footerViewportOcclusion, studioRailDockBounds } from './sunoLayout';
 import LegacySunoDock from './LegacySunoDock';
 import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, HIDDEN_EMBED, mayRetainHiddenPlayback, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback, resolveResponsiveSession } from './sunoFeatureGates';
 import { useLayoutEffect, useRef } from 'react';
@@ -75,9 +75,37 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
     let nodes: (HTMLElement | null)[] = [];
     let scrollFrame = 0;
     function measure() {
-      document.body.style.setProperty('--suno-measured-height', dock!.getBoundingClientRect().height + 'px');
-      const [, pane, divider, builder, main, bar, toggle] = nodes;
+      const [rail, pane, divider, builder, main, bar, toggle] = nodes;
       const studio = pathname === '/studio';
+      // Large-screen tablets keep the existing bottom dock, even if their
+      // landscape viewport exceeds the desktop rail CSS breakpoint.
+      const tabletLike = window.matchMedia('(pointer: coarse)').matches ||
+        /iPad|Android|Tablet/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const desktopRail = studio && innerWidth >= 1100 && !tabletLike &&
+        document.documentElement.getAttribute('data-soridraw-device') !== 'phone' &&
+        document.documentElement.getAttribute('data-soridraw-theme') === 'studio-black';
+      dock!.toggleAttribute('data-suno-rail', desktopRail);
+      if (desktopRail) {
+        // Layout-only reserve uses the existing open rail width if the user's
+        // rail preference is collapsed while full official controls are needed.
+        // The preference itself and player frame/session are never changed.
+        const viewport = document.documentElement.clientWidth;
+        const rect = rail?.getBoundingClientRect();
+        const bounds = studioRailDockBounds(
+          rect && rect.width > 0 ? rect : {left:Math.max(0,viewport-292),right:viewport,top:0,bottom:innerHeight},
+          viewport,innerHeight);
+        dock!.toggleAttribute('data-suno-rail-thumb', bounds.thumbOnly);
+        dock!.style.setProperty('--pane-left',bounds.left+'px');
+        dock!.style.setProperty('--pane-right',bounds.right+'px');
+        dock!.style.setProperty('--suno-rail-bottom',bounds.bottom+'px');
+        for (const control of [bar,toggle]) control?.removeAttribute('data-suno-lift');
+        document.body.style.removeProperty('--suno-builder-top');
+        document.body.style.setProperty('--suno-measured-height',dock!.getBoundingClientRect().height+'px');
+        return;
+      }
+      dock!.removeAttribute('data-suno-rail-thumb');
+      dock!.style.removeProperty('--suno-rail-bottom');
       const folded = pane?.getAttribute('aria-hidden') === 'true';
       const box = (folded ? builder : pane)?.getBoundingClientRect();
       const hit = divider?.getBoundingClientRect();
@@ -97,6 +125,7 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
           rect.right > left && rect.left < edge);
       }
       document.body.style.setProperty('--suno-builder-top', (studio && folded && box ? Math.max(0,box.top) : 0) + 'px');
+      document.body.style.setProperty('--suno-measured-height',dock!.getBoundingClientRect().height+'px');
     }
     // Measure the unshifted anchor and portal scope, never the adjusted height.
     function fitOverlays() {
@@ -108,7 +137,7 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
       // clipped during scrolling. Its established z-index and hit tests above
       // the dock are unchanged. Never chase the footer with the player itself.
       if (footer) {
-        const clip = footerViewportOcclusion(footer.getBoundingClientRect(), box);
+        const clip = dock!.hasAttribute('data-suno-rail') ? 0 : footerViewportOcclusion(footer.getBoundingClientRect(), box);
         if (clip > 0) {
           const value = clip + 'px';
           if (footer.style.getPropertyValue('--suno-footer-clip') !== value)
@@ -190,6 +219,8 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
     });
     observer.observe(document.body,{childList:true, subtree:true, attributes:true, attributeFilter:['aria-hidden','data-soridraw-placement']});
     window.addEventListener('resize',measureAndFit);
+    window.addEventListener('soridraw-studio-frame-resize',measureAndFit);
+    window.addEventListener('soridraw-theme-change',measureAndFit);
     return () => {
       document.body.style.removeProperty('--suno-builder-top');
       document.body.style.removeProperty('--suno-measured-height');
@@ -197,7 +228,12 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
       releaseOverlays();
       size.disconnect();
       observer.disconnect();
+      dock.removeAttribute('data-suno-rail');
+      dock.removeAttribute('data-suno-rail-thumb');
+      dock.style.removeProperty('--suno-rail-bottom');
       window.removeEventListener('resize',measureAndFit);
+      window.removeEventListener('soridraw-studio-frame-resize',measureAndFit);
+      window.removeEventListener('soridraw-theme-change',measureAndFit);
     };
   }, [pathname]);
 

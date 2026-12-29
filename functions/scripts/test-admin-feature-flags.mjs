@@ -9,6 +9,8 @@ import {
   buildFeatureFlagPublishRequest,
   buildRestoreChanges,
   canSelectState,
+  CANDIDATE_ONLY_KEYS,
+  isPublishSupported,
   FEATURE_DISPLAY,
   FEATURE_FLAG_PUBLISH_ENABLED,
   getPublishBlockNote,
@@ -76,10 +78,14 @@ const SERVER_ONLY = [
   feature('explore.sunoHiddenPlayback','explore.sunoResponsivePlayer'),
 ];
 const HIDDEN = SERVER_ONLY[2].key;
-test('서버 선행 후보: 구 클라이언트 등록부와 신규 OFF 기본 3개만 정확히 일치', () => {
+const OLD_CLIENT_REGISTRY=FEATURE_DEFINITIONS.filter(item=>!SERVER_ONLY.some(next=>next.key===item.key));
+test('서버·클라이언트 전체 등록부 일치, 신규 OFF 기본 3개와 숨김 게시 차단 유지', () => {
   const client = FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: FEATURE_DISPLAY[item.key]?.legacyVerified === true }));
   const server = SERVER_FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: item.legacyVerified === true }));
-  assert.deepEqual(server.filter(item=>!SERVER_ONLY.some(next=>next.key===item.key)), client);
+  assert.deepEqual(server, client);
+  assert.deepEqual(CANDIDATE_ONLY_KEYS,[HIDDEN]);
+  assert.deepEqual(FEATURE_DEFINITIONS.filter(item=>!isPublishSupported(item.key)).map(item=>item.key),[HIDDEN]);
+  assert(SERVER_ONLY.every(item=>item.codeDefault==='off' && item.kind==='feature'));
   assert.deepEqual(server.filter(item=>SERVER_ONLY.some(next=>next.key===item.key)), SERVER_ONLY.map(item=>({...item,legacyVerified:false})));
   assert.deepEqual(OFF_ONLY_KEYS,[HIDDEN]);
 });
@@ -209,9 +215,9 @@ test('명시적 off·되돌리기: 키를 지우지 않고 새 rev 로 게시', 
   const target = fake({ value: json({}) });
   const server = parseFeatureFlagServerState(await target.read(), 'preview');
   const off = buildExplicitOffChanges(server.snapshot);
-  assert.deepEqual(off, [{ key: KEY, from: 'off', to: 'off' }]); // 키가 없어도 "off" 를 올린다.
+  assert.deepEqual(off, [KEY,...SERVER_ONLY.slice(0,2).map(item=>item.key)].map(key=>({key,from:'off',to:'off'}))); // 누락된 게시 가능한 키도 명시 OFF
   await target.call(buildFeatureFlagPublishRequest('preview', server, off));
-  assert.equal(target.flags()[KEY], 'off');
+  assert.deepEqual(target.flags(),Object.fromEntries(off.map(item=>[item.key,'off'])));
   assert.deepEqual(buildRestoreChanges(off), []);
 
   await target.publish(open);
@@ -332,7 +338,7 @@ test('신규 키 미수신은 비공개; 구 클라이언트 긴급 OFF/개별 �
     assert.equal(snap.flags[key],undefined);
     assert.equal(codeDefault,'off');
   }
-  const off=buildExplicitOffChanges(snap);
+  const off=buildExplicitOffChanges(snap, OLD_CLIENT_REGISTRY);
   assert.deepEqual(off,[{key:KEY,from:'public',to:'off'}]);
   const request=buildFeatureFlagPublishRequest('preview',{snapshot:snap,etag:before.etag,value:before.value},off);
   await target.call(request);
@@ -385,4 +391,19 @@ test('신규 키 혼합 요청의 미등록/권한/부모 위반 및 page.librar
  const member=fake({staff:'admin'});
  await rejects(member.call({action:'publish',environment:'preview',expectedRevision:3,expectedEtag:'etag-1',changes:[{key:note,from:'off',to:'admin'}]}),'permission-denied');
  assert.equal(member.store.templateReads,0);
+});
+
+test('서버 롤백 순서: 구 서버는 신규 게시 키를 원자 거절, 구 클라이언트 긴급 OFF는 유지',async()=>{
+ const target=fake({value:json({[KEY]:'public'}),registry:OLD_CLIENT_REGISTRY});
+ const server=parseFeatureFlagServerState(await target.read(),'preview');
+ const nextOff=buildExplicitOffChanges(server.snapshot);
+ assert.deepEqual(nextOff.map(item=>item.key),[KEY,...SERVER_ONLY.slice(0,2).map(item=>item.key)]);
+ const beforeReads=target.store.templateReads;
+ await rejects(target.call(buildFeatureFlagPublishRequest('preview',server,nextOff)),'invalid-argument');
+ assert.equal(target.store.templateReads,beforeReads);assert.equal(target.store.published,0);
+ assert.deepEqual(target.flags(),{[KEY]:'public'});
+ const oldOff=buildExplicitOffChanges(server.snapshot,OLD_CLIENT_REGISTRY);
+ assert.deepEqual(oldOff,[{key:KEY,from:'public',to:'off'}]);
+ await target.call(buildFeatureFlagPublishRequest('preview',server,oldOff));
+ assert.deepEqual(target.flags(),{[KEY]:'off'});
 });

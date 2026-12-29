@@ -157,6 +157,9 @@ export const FEATURE_DISPLAY: FeatureDisplayMap = {
   'page.library': { name: '라이브러리' },
   'page.explore': { name: '익스플로어' },
   'explore.sunoEmbedPlayback': { name: 'Suno 앱 내 재생' },
+  'explore.sunoResponsivePlayer': { name: 'Suno 반응형 플레이어' },
+  'musicNote.sunoEmbedPlayback': { name: '뮤직노트 Suno 앱 내 재생' },
+  'explore.sunoHiddenPlayback': { name: 'Suno 숨김 재생 (정책 확인 전 미지원)' },
   'page.support': { name: '고객지원' },
   'page.myPage': { name: '마이페이지' },
   'page.lab': { name: '실험실' },
@@ -227,6 +230,7 @@ export function getFeatureAudience({ definition, states, menuModes = {}, registr
   registry?: readonly FeatureDefinition[];
   display?: FeatureDisplayMap;
 }): FeatureAudience {
+  if (definition.key === 'explore.sunoHiddenPlayback') return { audience: 'off', blockedBy: '정책 확인 전 비활성 고정' };
   const chain = getChain(definition, registry);
   if (!chain) return { audience: 'off', blockedBy: '소속 페이지 확인 불가' };
   let audience = states[definition.key] ?? definition.codeDefault;
@@ -275,6 +279,19 @@ export const getUnverifiedNote = (definition: FeatureDefinition, legacyVerified:
  */
 export const PUBLIC_ONLY_KEYS: readonly string[] = ['page.library'];
 
+// Server contract deployed; only hidden playback stays non-publishable until policy approval.
+// The server additionally enforces OFF-only, including direct requests.
+export const CANDIDATE_ONLY_KEYS: readonly string[] = [
+  'explore.sunoHiddenPlayback',
+];
+export const isPublishSupported = (key: string): boolean => !CANDIDATE_ONLY_KEYS.includes(key);
+export const getPublishAvailabilityNote = (key: string): string | null => !isPublishSupported(key)
+  ? key === 'explore.sunoHiddenPlayback'
+    ? '게시 불가 · 정책 확인 전 숨김 재생 비활성 고정'
+    : '게시 불가 · 서버 계약 등록 전 로컬 검증 전용'
+  : null;
+
+
 export const getPublicOnlyNote = (key: string): string | null => (
   PUBLIC_ONLY_KEYS.includes(key) ? "서버 생성 차단 검증 전이라 '전체 공개'만 게시할 수 있습니다." : null
 );
@@ -290,6 +307,7 @@ export function canSelectState({ definition, current, next, legacyVerified }: {
   next: FeatureState;
   legacyVerified: boolean;
 }): boolean {
+  if (!isPublishSupported(definition.key)) return false;
   if (next !== current && next !== 'public' && PUBLIC_ONLY_KEYS.includes(definition.key)) return false;
   if (next === current || definition.kind !== 'version' || legacyVerified) return true;
   if (next === 'admin') return false;
@@ -368,13 +386,16 @@ export const buildFeatureFlagPublishRequest = (
   environment: string,
   server: FeatureFlagServerState,
   changes: readonly FeatureFlagChange[],
-) => ({
-  action: 'publish' as const,
-  environment,
-  expectedRevision: server.snapshot.rev,
-  expectedEtag: server.etag,
-  changes: changes.map(({ key, from, to }) => ({ key, from, to })),
-});
+) => {
+  if (changes.some(({ key }) => !isPublishSupported(key))) throw new Error('정책상 게시할 수 없는 기능입니다.');
+  return {
+    action: 'publish' as const,
+    environment,
+    expectedRevision: server.snapshot.rev,
+    expectedEtag: server.etag,
+    changes: changes.map(({ key, from, to }) => ({ key, from, to })),
+  };
+};
 
 /** 직전 게시 되돌리기 = 앞으로 가는 새 게시. 키를 지우지 않고 이전 상태를 명시해 올린다. */
 export const buildRestoreChanges = (changes: readonly FeatureFlagChange[]): FeatureFlagChange[] => (
@@ -397,6 +418,7 @@ export function getPublishBlockNote(
   };
   for (const { key, from, to } of changes) {
     const name = getFeatureName(key, display);
+    if (!isPublishSupported(key)) return `'${name}': ${getPublishAvailabilityNote(key)}. 아무것도 바뀌지 않았습니다.`;
     const definition = registry.find((item) => item.key === key);
     const chain = definition ? getChain(definition, registry) : null;
     if (!definition || !chain) return `'${name}': 소속을 확인할 수 없어 게시하지 않았습니다.`;
@@ -425,7 +447,7 @@ export const buildExplicitOffChanges = (
   registry: readonly FeatureDefinition[] = FEATURE_DEFINITIONS,
   display: FeatureDisplayMap = FEATURE_DISPLAY,
 ): FeatureFlagChange[] => buildFeatureFlagRows(snapshot, registry).flatMap(({ definition, received, current }) => (
-  definition.kind !== 'page' && received !== 'off' && canSelectState({
+  definition.kind !== 'page' && isPublishSupported(definition.key) && received !== 'off' && canSelectState({
     definition, current, next: 'off', legacyVerified: display[definition.key]?.legacyVerified === true,
   })
     ? [{ key: definition.key, from: current, to: 'off' as const }]

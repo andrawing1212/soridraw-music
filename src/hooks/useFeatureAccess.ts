@@ -32,6 +32,8 @@ const FeatureUserReactContext = createContext<FeatureUserValue>({
   user: UNRESOLVED_USER, adminCheckPending: false, requestAdminCheck: null,
 });
 
+export const useFeatureIdentity = () => useContext(FeatureUserReactContext).user;
+
 export type FeatureAdminSource = Readonly<{
   /** 캐시 프로필 기준 관리자. */
   cachedAdmin: boolean;

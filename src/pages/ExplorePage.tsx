@@ -1849,7 +1849,7 @@ function ExploreTrackCard({
             // this control so it never looks like an in-app pause/play toggle.
             if (onEmbed && openUrl) {
               onEmbed({ trigger: event.currentTarget, id: track.id, title: cardDisplayTitle.title,
-                selected: openUrl, primary: track.sunoUrlPrimary });
+                coverUrl: track.coverUrl, selected: openUrl, primary: track.sunoUrlPrimary });
               return;
             }
             openSuno();

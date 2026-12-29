@@ -1,0 +1,81 @@
+body:has(> .suno-legacy-dock) {
+  --suno-inset: env(safe-area-inset-bottom, 0px);
+  --suno-height: 145px;
+  --suno-space: calc(var(--suno-height) + max(var(--suno-inset), var(--suno-action, 0px)));
+}
+body:has(> .suno-legacy-dock):has([data-player-bottom-dock]) {
+  --suno-inset: calc(88px + env(safe-area-inset-bottom, 0px));
+}
+body:has(> .suno-legacy-dock):has([data-music-note-selection-bar]) {
+  --suno-inset: calc(148px + env(safe-area-inset-bottom, 0px));
+}
+body:has(> .suno-legacy-dock button[aria-expanded="false"]) { --suno-height: 44px; }
+/* Reserve space before the copyright block or inside the independent scroll pane. */
+body:has(> .suno-legacy-dock) .soridraw-app-footer { margin-top: var(--suno-space) !important; }
+body:has(> .suno-legacy-dock) #root .soridraw-studio-split-workspace.is-result-collapsed:not(.is-create-vertical)
+> #soridraw-studio-builder-pane {
+  min-height: 0 !important;
+  max-height: max(0px, calc(100dvh - var(--suno-builder-top, 0px) - var(--suno-space))) !important;
+  overflow-y: auto !important;
+}
+body:has(> .suno-legacy-dock) #soridraw-studio-result-pane:not([aria-hidden="true"])::after,
+body:has(> .suno-legacy-dock):not(:has(.soridraw-app-footer)) .soridraw-musicnote-page-shell:not(#soridraw-studio-result-pane *)::after {
+  content: '';
+  display: block;
+  height: var(--suno-space);
+  flex: 0 0 var(--suno-space);
+}
+body:has(> .suno-legacy-dock) .soridraw-detail-modal-frame { bottom: var(--suno-space) !important; }
+.suno-legacy-dock {
+  position: fixed;
+  z-index: 65;
+  left: max(var(--pane-left, 0px), var(--soridraw-footer-left-inset, 0px), env(safe-area-inset-left, 0px));
+  right: max(var(--pane-right, 0px), var(--soridraw-footer-right-inset, 0px), env(safe-area-inset-right, 0px));
+  bottom: max(var(--suno-action, 0px), var(--suno-inset), var(--footer-inset, 0px));
+  container-type: inline-size;
+}
+body:has(.soridraw-detail-modal-frame) .suno-legacy-dock {
+  z-index: 351;
+  bottom: max(var(--suno-action, 0px), var(--suno-inset));
+}
+.explore-suno-legacy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  height: var(--suno-height);
+  align-items: center;
+  background: var(--bg-secondary, #242426);
+  color: var(--text-primary, #fafafa);
+}
+.suno-legacy-actions {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 21px;
+}
+.suno-legacy-actions span { font-size: 8px; line-height: 12px; padding: 0; white-space: nowrap; }
+.suno-legacy-actions :is(a, button) {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: inherit;
+}
+.suno-legacy-actions .suno-collapse-copy { align-content:center; gap:1px; padding:0; }
+.suno-legacy-actions .suno-collapse-copy > span { font-size:10px; line-height:12px; font-weight:700; white-space:nowrap; }
+.suno-legacy-actions :is(a, button):focus-visible { outline: 2px solid #ffbb22; outline-offset: -3px; }
+.explore-suno-legacy iframe { display: block; width: 100%; height: 145px; border: 0; }
+.explore-suno-legacy p { font-size: 13px; padding-inline: 12px; }
+.explore-suno-legacy:has([aria-expanded="false"]) .suno-legacy-actions {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: flex-end;
+}
+@container (max-width: 321px) {
+  .explore-suno-legacy { grid-template-columns: minmax(0, 1fr) 36px; }
+  .suno-legacy-actions :is(a, button) { width: 36px; }
+  .suno-legacy-actions .suno-collapse-copy > span { font-size:8px; line-height:10px; }
+  .suno-legacy-actions span { font-size: 9px; line-height: 10px; white-space: normal; text-align: center; }
+  .suno-legacy-actions:has(> span) :is(a, button) { height: 38px; }
+}

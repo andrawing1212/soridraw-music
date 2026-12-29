@@ -128,6 +128,10 @@ for(const viewport of [1100,1440,1600,1920]){
  assert.deepEqual(tile,{left:viewport-56,right:8,bottom:6,width:48,thumbOnly:true});
 }
 assert.match(css,/border-radius:10px/);
+// One relational selector per expanded-only rule. Nested :has() is invalid.
+const expandedRail = 'body:has(> .suno-dock[data-suno-rail] > .explore-suno > .suno-toolbar[data-mini="false"])';
+assert.equal(css.split(expandedRail).length - 1,4);
+assert(!css.includes('[data-suno-rail]:not(:has('));
 assert.match(css,/--soridraw-studio-right-rail-width:292px !important/);
 assert.match(css,/suno-dock:not\(\[data-suno-rail\]\)/);
 console.log('PASS desktop right-rail card/tile geometry and central reserve isolation model');

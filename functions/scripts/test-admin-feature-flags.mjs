@@ -83,8 +83,9 @@ test('서버·클라이언트 전체 등록부 일치, 신규 OFF 기본 3개와
   const client = FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: FEATURE_DISPLAY[item.key]?.legacyVerified === true }));
   const server = SERVER_FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: item.legacyVerified === true }));
   assert.deepEqual(server, client);
-  assert.deepEqual(CANDIDATE_ONLY_KEYS,[HIDDEN]);
-  assert.deepEqual(FEATURE_DEFINITIONS.filter(item=>!isPublishSupported(item.key)).map(item=>item.key),[HIDDEN]);
+  // client 게시 화면은 별도 PR: 아직 잠겨 있거나(main) 숨김 키를 연 상태 둘 다 서버 계약과 맞는다.
+  assert(CANDIDATE_ONLY_KEYS.every(key=>key===HIDDEN));
+  assert.deepEqual(FEATURE_DEFINITIONS.filter(item=>!isPublishSupported(item.key)).map(item=>item.key),[...CANDIDATE_ONLY_KEYS]);
   assert(SERVER_ONLY.every(item=>item.codeDefault==='off' && item.kind==='feature'));
   assert.deepEqual(server.filter(item=>SERVER_ONLY.some(next=>next.key===item.key)), SERVER_ONLY.map(item=>({...item,legacyVerified:false})));
   assert.deepEqual({...MAX_PUBLISH_STATE},{[HIDDEN]:'admin'});
@@ -216,7 +217,7 @@ test('명시적 off·되돌리기: 키를 지우지 않고 새 rev 로 게시', 
   const target = fake({ value: json({}) });
   const server = parseFeatureFlagServerState(await target.read(), 'preview');
   const off = buildExplicitOffChanges(server.snapshot);
-  assert.deepEqual(off, [KEY,...SERVER_ONLY.slice(0,2).map(item=>item.key)].map(key=>({key,from:'off',to:'off'}))); // 누락된 게시 가능한 키도 명시 OFF
+  assert.deepEqual(off, [KEY,...SERVER_ONLY.map(item=>item.key).filter(isPublishSupported)].map(key=>({key,from:'off',to:'off'}))); // 누락된 게시 가능한 키도 명시 OFF
   await target.call(buildFeatureFlagPublishRequest('preview', server, off));
   assert.deepEqual(target.flags(),Object.fromEntries(off.map(item=>[item.key,'off'])));
   assert.deepEqual(buildRestoreChanges(off), []);
@@ -437,7 +438,7 @@ test('서버 롤백 순서: 구 서버는 신규 게시 키를 원자 거절, �
  const target=fake({value:json({[KEY]:'public'}),registry:OLD_CLIENT_REGISTRY});
  const server=parseFeatureFlagServerState(await target.read(),'preview');
  const nextOff=buildExplicitOffChanges(server.snapshot);
- assert.deepEqual(nextOff.map(item=>item.key),[KEY,...SERVER_ONLY.slice(0,2).map(item=>item.key)]);
+ assert.deepEqual(nextOff.map(item=>item.key),[KEY,...SERVER_ONLY.map(item=>item.key).filter(isPublishSupported)]);
  const beforeReads=target.store.templateReads;
  await rejects(target.call(buildFeatureFlagPublishRequest('preview',server,nextOff)),'invalid-argument');
  assert.equal(target.store.templateReads,beforeReads);assert.equal(target.store.published,0);

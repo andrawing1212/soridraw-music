@@ -28,9 +28,12 @@ export function useResponsivePlayback(note:boolean, parentAllowed:boolean) {
   return useFeatureAccess(RESPONSIVE_EMBED, {parentAllowed,
     registry:note ? NOTE_PLAYER_REGISTRY : FEATURE_DEFINITIONS});
 }
-// A published flag alone cannot authorize unsupported background playback.
-// No hidden iframe is mounted, even if a cached/remote value is public.
-export function mayRetainHiddenPlayback(_requested: boolean): boolean { return false; }
+// Candidate-only client path. The currently deployed publisher still rejects
+// enabling this key, and absent/OFF/loading access always keeps the iframe visible.
+// No browser/Suno restriction is overridden by this gate.
+export function mayRetainHiddenPlayback(access: FeatureAccessResult | false): boolean {
+  return access !== false && access.allowed && !access.loading;
+}
 
 // Pin a started session to its original layout while verification completes. Revocation
 // always falls back immediately; a new request can select the verified responsive layout.

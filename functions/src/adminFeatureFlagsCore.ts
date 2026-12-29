@@ -41,8 +41,13 @@ export const SERVER_FEATURE_DEFINITIONS: readonly FlagDefinition[] = [
  */
 export const PUBLIC_ONLY_KEYS: readonly string[] = ["page.library"];
 
-/** 정책 승인 전에는 숨김 재생을 신규 게시하거나 켤 수 없다. 명시적 OFF 복구만 허용. */
-export const OFF_ONLY_KEYS: readonly string[] = ["explore.sunoHiddenPlayback"];
+/**
+ * 이 상태보다 넓게는 게시할 수 없는 키. 숨김 재생은 일반 공개 결정 전이라 off 와 관리자 테스트(admin)만 허용한다.
+ * 부모보다 넓게 열 수 없는 규칙(applyChanges)은 그대로 적용된다. member·public 전환은 별도 승인 뒤에만 연다.
+ */
+export const MAX_PUBLISH_STATE: Readonly<Record<string, FlagState>> = Object.freeze({
+  "explore.sunoHiddenPlayback": "admin",
+});
 
 export const FLAG_PARAMS = {
   preview: "soridraw_feature_flags_preview_v1",
@@ -162,6 +167,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const onlyKeys = (value: Record<string, unknown>, allowed: readonly string[]) =>
   Object.keys(value).every((key) => allowed.includes(key));
 
+const exceedsMaxPublishState = (key: string, next: FlagState): boolean =>
+  has(MAX_PUBLISH_STATE, key) && RANK[next] > RANK[MAX_PUBLISH_STATE[key]];
+
 const invalid = (message: string) => new FeatureFlagError("invalid-argument", message);
 /** 앱 파서도 안전 정수만 받는다. 이 값에서 더 올리면 게시는 되지만 모든 기기가 새 값을 버린다. */
 export const MAX_FLAG_REVISION = Number.MAX_SAFE_INTEGER;
@@ -217,8 +225,8 @@ function parseChanges(value: unknown, registry: readonly FlagDefinition[]): Flag
     if (item.to !== "public" && PUBLIC_ONLY_KEYS.includes(item.key)) {
       throw invalid("라이브러리는 '전체 공개'만 게시할 수 있습니다.");
     }
-    if (item.to !== "off" && OFF_ONLY_KEYS.includes(item.key)) {
-      throw invalid("숨김 재생은 정책 확인 전 비공개(off)만 게시할 수 있습니다.");
+    if (exceedsMaxPublishState(item.key, item.to)) {
+      throw invalid("숨김 재생은 일반 공개 결정 전이라 비공개(off)와 관리자 테스트(admin)만 게시할 수 있습니다.");
     }
     seen.add(item.key);
     return { key: item.key, from: item.from, to: item.to };
@@ -227,7 +235,7 @@ function parseChanges(value: unknown, registry: readonly FlagDefinition[]): Flag
 
 /** 클라이언트 canSelectState 와 같은 규칙: 호환 미확인 새 버전은 admin 불가, 공개 뒤 대상 축소 불가. */
 export function isStateAllowed(definition: FlagDefinition, current: FlagState, next: FlagState): boolean {
-  if (OFF_ONLY_KEYS.includes(definition.key)) return next === "off";
+  if (has(MAX_PUBLISH_STATE, definition.key)) return !exceedsMaxPublishState(definition.key, next);
   if (next === current || definition.kind !== "version" || definition.legacyVerified === true) return true;
   if (next === "admin") return false;
   const released = current === "member" || current === "public";

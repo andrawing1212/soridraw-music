@@ -41,8 +41,8 @@ body:has(> .suno-dock) .soridraw-detail-modal-frame { bottom: var(--suno-space) 
   container-type: inline-size;
 }
 body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
-/* The official iframe stays visible; reserve a separate control surface rather than
-   intercepting any cross-origin player hit targets. */
+/* Expanded mode reserves a separate control surface rather than intercepting
+   official cross-origin player hit targets. Explicit gated mini mode below. */
 .explore-suno {
   display:grid;
   grid-template-columns:minmax(0,1fr) auto;
@@ -71,6 +71,26 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
   .suno-toolbar { grid-area:1 / 1; }
   .suno-frame,.explore-suno p { grid-area:2 / 1; }
 }
+/* APP516 compact presentation, with the same official iframe element retained
+   using its native hidden attribute. No resize/position trick or playback command. */
+.explore-suno .suno-frame[hidden] { display:none; }
+.suno-handle { touch-action:none; user-select:none; cursor:ns-resize; }
+.explore-suno:has(> .suno-toolbar[data-mini="true"]) {
+  grid-template-columns:minmax(0,1fr) auto;
+  grid-template-rows:48px;
+  height:48px;
+  align-items:center;
+}
+.explore-suno .suno-toolbar[data-mini="true"] { grid-area:1 / 2; }
+.explore-suno .suno-thumb {
+  grid-area:1 / 1; min-width:0; display:flex; align-items:center; gap:8px;
+  height:48px; color:inherit; text-align:left; padding:0 4px 0 0;
+}
+.suno-thumb :is(img,span) {
+  width:48px; height:48px; flex:none; object-fit:cover; display:grid;
+  place-items:center; border-radius:6px; background:#333336;
+}
+.suno-thumb strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; }
 body:has(> .suno-dock) { --suno-height:var(--suno-measured-height,100px); }
 html body:has(> .suno-dock) > :is(.soridraw-studio-action-bar--tracking,.soridraw-studio-action-collapsed)[data-soridraw-placement="floating"][data-suno-lift] {
   translate:0 calc(-1 * var(--suno-space)) !important;

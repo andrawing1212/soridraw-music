@@ -27,6 +27,9 @@ export const SERVER_FEATURE_DEFINITIONS: readonly FlagDefinition[] = [
   page("page.library"),
   page("page.explore"),
   feature("explore.sunoEmbedPlayback", "page.explore"),
+  feature("explore.sunoResponsivePlayer", "page.explore"),
+  feature("musicNote.sunoEmbedPlayback", "page.musicNote"),
+  feature("explore.sunoHiddenPlayback", "explore.sunoResponsivePlayer"),
   page("page.support"),
   page("page.myPage"),
   page("page.lab"),
@@ -37,6 +40,9 @@ export const SERVER_FEATURE_DEFINITIONS: readonly FlagDefinition[] = [
  * 이미 저장된 값은 바꾸지 않고 public 복구와 다른 키의 변경은 허용한다. 클라이언트 사본: src/lib/featureFlagAdmin.ts.
  */
 export const PUBLIC_ONLY_KEYS: readonly string[] = ["page.library"];
+
+/** 정책 승인 전에는 숨김 재생을 신규 게시하거나 켤 수 없다. 명시적 OFF 복구만 허용. */
+export const OFF_ONLY_KEYS: readonly string[] = ["explore.sunoHiddenPlayback"];
 
 export const FLAG_PARAMS = {
   preview: "soridraw_feature_flags_preview_v1",
@@ -211,6 +217,9 @@ function parseChanges(value: unknown, registry: readonly FlagDefinition[]): Flag
     if (item.to !== "public" && PUBLIC_ONLY_KEYS.includes(item.key)) {
       throw invalid("라이브러리는 '전체 공개'만 게시할 수 있습니다.");
     }
+    if (item.to !== "off" && OFF_ONLY_KEYS.includes(item.key)) {
+      throw invalid("숨김 재생은 정책 확인 전 비공개(off)만 게시할 수 있습니다.");
+    }
     seen.add(item.key);
     return { key: item.key, from: item.from, to: item.to };
   });
@@ -218,6 +227,7 @@ function parseChanges(value: unknown, registry: readonly FlagDefinition[]): Flag
 
 /** 클라이언트 canSelectState 와 같은 규칙: 호환 미확인 새 버전은 admin 불가, 공개 뒤 대상 축소 불가. */
 export function isStateAllowed(definition: FlagDefinition, current: FlagState, next: FlagState): boolean {
+  if (OFF_ONLY_KEYS.includes(definition.key)) return next === "off";
   if (next === current || definition.kind !== "version" || definition.legacyVerified === true) return true;
   if (next === "admin") return false;
   const released = current === "member" || current === "public";

@@ -15,3 +15,20 @@ export function footerViewportOcclusion(footer: LayoutRect, dock: LayoutRect) {
   if (footer.right <= dock.left || footer.left >= dock.right) return 0;
   return Math.max(0, Math.min(footer.bottom - footer.top, footer.bottom - dock.top));
 }
+
+// Desktop Studio's actual right rail is the only anchor; no center fallback.
+// The normal 292px rail leaves 280px for the card (6px side margins).
+export function studioRailDockBounds(rail: LayoutRect, viewportWidth: number, viewportHeight: number) {
+  const start = Math.max(0, rail.left);
+  const end = Math.min(viewportWidth, rail.right);
+  const width = Math.max(0, end - start);
+  const thumbOnly = width >= 48 && width < 100;
+  const gap = thumbOnly ? (width - 48) / 2 : 6;
+  return {
+    left: start + gap,
+    right: Math.max(0, viewportWidth - end + gap),
+    bottom: Math.max(0, viewportHeight - rail.bottom) + 6,
+    width: Math.max(0, width - gap * 2),
+    thumbOnly,
+  };
+}

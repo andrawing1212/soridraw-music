@@ -1,7 +1,7 @@
 import { footerViewportOcclusion, studioRailDockBounds } from './sunoLayout';
 import LegacySunoDock from './LegacySunoDock';
 import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, HIDDEN_EMBED, mayRetainHiddenPlayback, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback, resolveResponsiveSession } from './sunoFeatureGates';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { useGlobalPlayer } from '../../contexts/GlobalPlayerContext';
@@ -67,6 +67,7 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
 
 function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;close:()=>void;badge:React.ReactNode;canRetainMini:boolean}) {
   const {pathname}=useLocation();
+  const [railClosed,setRailClosed]=useState(false);
   const host=useRef<HTMLDivElement>(null);
   // Keep the portal and iframe in place. Only measure the current route's hosts.
   useLayoutEffect(() => {
@@ -87,9 +88,7 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
         document.documentElement.getAttribute('data-soridraw-theme') === 'studio-black';
       dock!.toggleAttribute('data-suno-rail', desktopRail);
       if (desktopRail) {
-        // Layout-only reserve uses the existing open rail width if the user's
-        // rail preference is collapsed while full official controls are needed.
-        // The preference itself and player frame/session are never changed.
+        // Use a measured width, not two insets relative to different scrollbar gutters.
         const viewport = document.documentElement.clientWidth;
         const rect = rail?.getBoundingClientRect();
         const bounds = studioRailDockBounds(
@@ -97,13 +96,15 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
           viewport,innerHeight);
         dock!.toggleAttribute('data-suno-rail-thumb', bounds.thumbOnly);
         dock!.style.setProperty('--pane-left',bounds.left+'px');
-        dock!.style.setProperty('--pane-right',bounds.right+'px');
+        dock!.style.setProperty('--rail-card-width',bounds.width+'px');
+        setRailClosed(bounds.thumbOnly);
         dock!.style.setProperty('--suno-rail-bottom',bounds.bottom+'px');
         for (const control of [bar,toggle]) control?.removeAttribute('data-suno-lift');
         document.body.style.removeProperty('--suno-builder-top');
         document.body.style.setProperty('--suno-measured-height',dock!.getBoundingClientRect().height+'px');
         return;
       }
+      setRailClosed(false);
       dock!.removeAttribute('data-suno-rail-thumb');
       dock!.style.removeProperty('--suno-rail-bottom');
       const folded = pane?.getAttribute('aria-hidden') === 'true';
@@ -240,6 +241,6 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
   return createPortal(
     <div ref={host} className="suno-dock" data-selection-keep="true"
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
-      <SunoEmbedPlayer request={session} close={close} badge={badge} canRetainMini={canRetainMini} />
+      <SunoEmbedPlayer railClosed={railClosed} request={session} close={close} badge={badge} canRetainMini={canRetainMini} />
     </div>, document.body);
 }

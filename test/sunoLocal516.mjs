@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
-import {defaultMini,dragMini,footerViewportOcclusion} from '../src/components/explore/sunoLayout.ts';
+import {defaultMini,dragMini,footerViewportOcclusion,studioRailDockBounds} from '../src/components/explore/sunoLayout.ts';
 import {sunoTarget} from '../src/lib/exploreSunoPlayback.ts';
 import {evaluateFeatureAccess,parseFeatureFlagPayload} from '../src/lib/featureAccess.ts';
 import {FEATURE_DEFINITIONS} from '../src/constants/featureRegistry.ts';
@@ -53,11 +53,11 @@ open({},url,false); assert.equal(active.coverUrl,'two');
 open({},'empty',true); assert.equal(active.coverUrl,undefined);
 const dockCode=readFileSync('src/components/explore/SunoDock.tsx','utf8');
 const measureCode=dockCode.slice(dockCode.indexOf('    function measure()'),dockCode.indexOf('    // Measure the unshifted anchor'));
-const measure=new Function('nodes','dock','document','pathname','innerWidth',transformSync(measureCode,{loader:'ts'}).code+';measure()');
+const measure=new Function('nodes','dock','document','pathname','innerWidth','innerHeight','studioRailDockBounds','window','navigator',transformSync(measureCode,{loader:'ts'}).code+';measure()');
 const element=(left,right,hidden=false)=>({
-  style:{setProperty(k,v){this[k]=v}},querySelector:()=>null,closest:()=>null,
-  getAttribute:()=>String(hidden),toggleAttribute(k,v){this[k]=v},
-  getBoundingClientRect:()=>({left,right,width:right-left,top:60,height:100})
+  style:{setProperty(k,v){this[k]=v},removeProperty(k){delete this[k]}},querySelector:()=>null,closest:()=>null,
+  getAttribute:()=>String(hidden),toggleAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]},
+  getBoundingClientRect:()=>({left,right,width:right-left,top:60,bottom:800,height:100})
 });
 for(const width of [320,390,820,1100,1440]){
   for(const folded of [true,false]){
@@ -65,12 +65,25 @@ for(const width of [320,390,820,1100,1440]){
     const pane=element(split?width/2:0,width,folded);
     const builder=element(0,split?width/2:width);
     const bar=element(12,split?width/2-10:width-12),toggle=element(12,56);
-    const doc={documentElement:{clientWidth:width-10},body:element(0,width)};
+    const doc={documentElement:{clientWidth:width-10,getAttribute:()=> 'studio-black'},body:element(0,width)};
     const dock=element(0,width);
-    const nodes=[null,pane,null,builder,null,bar,toggle];
-    measure(nodes,dock,doc,'/studio',width);
-    for(const control of [bar,toggle])assert.equal(control['data-suno-lift'],!split);
-    measure(nodes,dock,doc,'/explore',width);
+    const rail=width>=1100 ? element(width-10-292,width-10) : null;
+    const nodes=[rail,pane,null,builder,null,bar,toggle];
+    measure(nodes,dock,doc,'/studio',width,800,studioRailDockBounds,{matchMedia:()=>({matches:false})},{userAgent:'Desktop',platform:'Win32',maxTouchPoints:0});
+    if(width>=1100){
+      assert.equal(dock['data-suno-rail'],true);
+      assert.equal(dock.style['--pane-left'],width-10-292+6+'px');
+      assert.equal(dock.style['--pane-right'],'6px');
+      for(const control of [bar,toggle])assert(!control['data-suno-lift']);
+    } else {
+      for(const control of [bar,toggle])assert.equal(control['data-suno-lift'],!split);
+    }
+    if(width>=1100){
+      measure(nodes,dock,doc,'/studio',width,800,studioRailDockBounds,{matchMedia:()=>({matches:true})},{userAgent:'Android Tablet',platform:'Linux',maxTouchPoints:5});
+      assert.equal(dock['data-suno-rail'],false);
+    }
+    measure(nodes,dock,doc,'/explore',width,800,studioRailDockBounds,{matchMedia:()=>({matches:false})},{userAgent:'Desktop',platform:'Win32',maxTouchPoints:0});
+    assert.equal(dock['data-suno-rail'],false);
     assert.equal(bar['data-suno-lift'],false);
 
   }
@@ -104,3 +117,17 @@ assert.match(css,/clip-path: inset\(0 0 var\(--suno-footer-clip, 0px\) 0\)/);
 assert(!/scrollTo\(|scrollIntoView\(/.test(dockCode));
 assert.match(dockCode,/removeProperty\('--suno-footer-clip'\)/);
 console.log('PASS footer viewport boundary geometry, dynamic reserve and cleanup model');
+
+// Pure rail geometry only: 292px open rail -> 280px outer card -> 272px iframe;
+// collapsed 64px existing rail can contain an explicitly minimized 48px tile.
+for(const viewport of [1100,1440,1600,1920]){
+ const open=studioRailDockBounds({left:viewport-292,right:viewport,top:58,bottom:800},viewport,800);
+ assert.deepEqual(open,{left:viewport-286,right:6,bottom:6,width:280,thumbOnly:false});
+ assert.equal(open.width-8,272);
+ const tile=studioRailDockBounds({left:viewport-64,right:viewport,top:58,bottom:800},viewport,800);
+ assert.deepEqual(tile,{left:viewport-56,right:8,bottom:6,width:48,thumbOnly:true});
+}
+assert.match(css,/border-radius:10px/);
+assert.match(css,/--soridraw-studio-right-rail-width:292px !important/);
+assert.match(css,/suno-dock:not\(\[data-suno-rail\]\)/);
+console.log('PASS desktop right-rail card/tile geometry and central reserve isolation model');

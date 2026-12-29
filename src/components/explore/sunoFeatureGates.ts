@@ -1,0 +1,34 @@
+import { FEATURE_DEFINITIONS } from '../../constants/featureRegistry';
+import type { FeatureAccessResult, FeatureUserContext } from '../../lib/featureAccess';
+import { useFeatureAccess, useFeatureIdentity } from '../../hooks/useFeatureAccess';
+
+export const LEGACY_EMBED = 'explore.sunoEmbedPlayback';
+export const NOTE_EMBED = 'musicNote.sunoEmbedPlayback';
+export const RESPONSIVE_EMBED = 'explore.sunoResponsivePlayer';
+export const HIDDEN_EMBED = 'explore.sunoHiddenPlayback';
+
+// The global player belongs to the originating page, even after navigation.
+export const NOTE_PLAYER_REGISTRY = FEATURE_DEFINITIONS.map(entry =>
+  [LEGACY_EMBED, RESPONSIVE_EMBED].includes(entry.key) ? { ...entry, parent: 'page.musicNote' } : entry
+);
+const blocked: FeatureAccessResult = { allowed: false, loading: false, reason:'flag-off', usesNewVersion:false };
+export function resolveNoteAccess(legacy: FeatureAccessResult, next: FeatureAccessResult, user: FeatureUserContext) {
+  if (!user.authReady || !user.signedIn || !user.uid) return blocked;
+  if (next.allowed && !next.loading) return next;
+  // Missing/OFF new key keeps exactly the existing verified-admin path.
+  return user.isAdminVerified && legacy.allowed && !legacy.loading ? legacy : blocked;
+}
+export function useNotePlaybackAccess(parentAllowed: boolean) {
+  const user = useFeatureIdentity();
+  const legacy = useFeatureAccess(LEGACY_EMBED, {parentAllowed, registry:NOTE_PLAYER_REGISTRY});
+  const next = useFeatureAccess(NOTE_EMBED, {parentAllowed,user});
+  return resolveNoteAccess(legacy,next,user);
+}
+export function useResponsivePlayback(note:boolean, parentAllowed:boolean) {
+  const user = useFeatureIdentity();
+  return useFeatureAccess(RESPONSIVE_EMBED, {parentAllowed,user,
+    registry:note ? NOTE_PLAYER_REGISTRY : FEATURE_DEFINITIONS});
+}
+// A published flag alone cannot authorize unsupported background playback.
+// No hidden iframe is mounted, even if a cached/remote value is public.
+export function mayRetainHiddenPlayback(_requested: boolean): boolean { return false; }

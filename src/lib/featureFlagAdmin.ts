@@ -157,6 +157,9 @@ export const FEATURE_DISPLAY: FeatureDisplayMap = {
   'page.library': { name: '라이브러리' },
   'page.explore': { name: '익스플로어' },
   'explore.sunoEmbedPlayback': { name: 'Suno 앱 내 재생' },
+  'explore.sunoResponsivePlayer': { name: 'Suno 반응형 플레이어' },
+  'musicNote.sunoEmbedPlayback': { name: '뮤직노트 Suno 앱 내 재생' },
+  'explore.sunoHiddenPlayback': { name: 'Suno 숨김 재생 (정책 확인 전 미지원)' },
   'page.support': { name: '고객지원' },
   'page.myPage': { name: '마이페이지' },
   'page.lab': { name: '실험실' },
@@ -290,6 +293,7 @@ export function canSelectState({ definition, current, next, legacyVerified }: {
   next: FeatureState;
   legacyVerified: boolean;
 }): boolean {
+  if (definition.key === 'explore.sunoHiddenPlayback') return next === 'off';
   if (next !== current && next !== 'public' && PUBLIC_ONLY_KEYS.includes(definition.key)) return false;
   if (next === current || definition.kind !== 'version' || legacyVerified) return true;
   if (next === 'admin') return false;

@@ -1,5 +1,5 @@
-export function defaultMini(width: number, path: string) {
-  return width >= 1100 && path !== '/explore';
+export function defaultMini(_width: number, _path: string) {
+  return false; // Never hide official playback on navigation.
 }
 
 export function dragMini(current: boolean, dx: number, dy: number) {

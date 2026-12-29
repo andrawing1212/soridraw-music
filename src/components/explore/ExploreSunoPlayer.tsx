@@ -1,3 +1,4 @@
+import { mayRetainHiddenPlayback } from './sunoFeatureGates';
 import { dragMini } from './sunoLayout';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useFeatureAccess } from '../../hooks/useFeatureAccess';
@@ -23,7 +24,7 @@ export function ExploreSunoPlayer({ request, close }: { request: SunoRequest; cl
   // 이 패널은 flag 가 열린 곳에서만 그려진다. 배지 판정용이며 비관리자에게는 추가 읽기·확인 요청이 없다.
   const access = useFeatureAccess('explore.sunoEmbedPlayback', { parentAllowed: true });
   if (!access.allowed) return null;
-  return <SunoEmbedPlayer request={request} close={close}
+  return <SunoEmbedPlayer legacy request={request} close={close}
     badge={<FeatureTestBadge featureKey="explore.sunoEmbedPlayback" access={access} />} />;
 }
 
@@ -31,6 +32,7 @@ type PlayerProps = {
   request: Omit<SunoRequest, 'trigger'>;
   close: () => void;
   badge?: ReactNode;
+  legacy?: boolean;
   mini?: boolean;
   setMini?: (mini: boolean) => void;
 };
@@ -39,14 +41,14 @@ type PlayerProps = {
 export function SunoEmbedPlayer(props: PlayerProps) {
   const { id, selected, primary } = props.request;
   return (
-    <aside className="explore-suno" aria-label="Suno 플레이어"
+    <aside className={props.legacy ? "explore-suno-legacy" : "explore-suno"} aria-label="Suno 플레이어"
       onKeyDown={event => { if (event.key === 'Escape') props.close(); }}>
       <SelectedSunoSong key={JSON.stringify([id, selected, primary])} {...props} />
     </aside>
   );
 }
 
-function SelectedSunoSong({ request, close, badge, mini, setMini }: PlayerProps) {
+function SelectedSunoSong({ request, close, badge, legacy, mini, setMini }: PlayerProps) {
   const [localMini, setLocalMini] = useState(false);
   const collapsed = mini ?? localMini;
   const setCollapsed = setMini ?? setLocalMini;
@@ -69,16 +71,29 @@ function SelectedSunoSong({ request, close, badge, mini, setMini }: PlayerProps)
     return () => { clearTimeout(timer); controller.abort(); };
   }, [short]);
   const target = known && resolved ? { ...known, frame: resolved } : known;
+  if (legacy) return <>
+    <div className="suno-legacy-actions">
+      {badge}
+      {target && <a aria-label="원본 열기" title="원본 열기" href={target.original} target="_blank" rel="noopener noreferrer">↗</a>}
+      {target?.frame && !failed && <button type="button" aria-expanded={!collapsed}
+        aria-label={collapsed ? '펼치기' : '접기 (재생 종료)'}
+        onClick={()=>setCollapsed(!collapsed)}>{collapsed?'⌃':'⌄'}</button>}
+      <button type="button" aria-label="닫기" onClick={close}>×</button>
+    </div>
+    {target?.frame && !failed ? (!collapsed || mayRetainHiddenPlayback(false)) && <div>
+      <iframe title={request.title+' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
+    </div> : <p role="status">{short && resolved===undefined ? 'Suno 곡 주소를 확인하고 있습니다.' : '원본을 열어 주세요.'}</p>}
+  </>;
   return (
     <>
       <button type="button" className="suno-thumb" hidden={!collapsed}
-        aria-label={request.title + ' · 플레이어 펼치기'} onClick={() => setCollapsed(false)}>
+        aria-label={request.title + ' · 플레이어 펼치기 (재생 다시 시작)'} onClick={() => setCollapsed(false)}>
         {request.coverUrl ? <img alt="" referrerPolicy="no-referrer" src={request.coverUrl} /> : <span aria-hidden="true">♫</span>}
         <strong>{request.title}</strong>
       </button>
       <div className="suno-actions">
         <button type="button" className="suno-handle" aria-expanded={!collapsed}
-          aria-label={collapsed ? '플레이어 펼치기' : '플레이어 접기'}
+          aria-label={collapsed ? '플레이어 펼치기' : '플레이어 접기 (재생 종료)'}
           onPointerDown={e => {
             if (!e.isPrimary || e.button !== 0) return;
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -100,7 +115,7 @@ function SelectedSunoSong({ request, close, badge, mini, setMini }: PlayerProps)
       </div>
       <div className="suno-badge">{badge}</div>
       {target?.frame && !failed ? (
-        <div className="suno-frame" hidden={collapsed}>
+        (!collapsed || mayRetainHiddenPlayback(false)) && <div className="suno-frame">
           <iframe title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onError={() => setFailed(true)} />
         </div>

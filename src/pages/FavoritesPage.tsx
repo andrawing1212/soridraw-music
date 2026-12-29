@@ -1,6 +1,5 @@
-import { NOTE_PLAYER_FLAG, NOTE_PLAYER_REGISTRY } from '../components/explore/SunoDock';
+import { useNotePlaybackAccess } from '../components/explore/sunoFeatureGates';
 import { useSunoSession, startSession, stopSession, revokeNoteDocuments } from '../components/explore/sunoSession';
-import { useFeatureAccess } from '../hooks/useFeatureAccess';
 import { sunoTarget } from '../lib/exploreSunoPlayback';
 import { holdMusicNoteTitleDraft, isMusicNoteTitleDraftHeld, releaseMusicNoteTitleDraftHold } from '../lib/musicNoteHeldTitle';
 import { createMusicNoteFenceApplicationTransport, readPrivateMusicNoteFenceEpoch, MUSIC_NOTE_FENCE_ENABLED, splitMusicNoteFencePatch } from '../services/musicNoteFenceCandidate';
@@ -4479,10 +4478,9 @@ export default function FavoritesPage({
     };
   };
 
-  const notePlaybackAccess = useFeatureAccess(NOTE_PLAYER_FLAG, {
-    parentAllowed: Boolean(user?.uid && !isMusicNoteSharedView && musicNoteViewMode !== 'sharedNote'),
-    registry: NOTE_PLAYER_REGISTRY,
-  });
+  const notePlaybackAccess = useNotePlaybackAccess(
+    Boolean(user?.uid && !isMusicNoteSharedView && musicNoteViewMode !== 'sharedNote')
+  );
   const session = useSunoSession();
   const notePlayback = session?.source === 'note' ? session : null;
   const canPlayNote = (song: any, url: string) => Boolean(
@@ -9972,7 +9970,7 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       stopSession(notePlayback);
     }
   }, [notePlayback, musicNotePreparing, isMusicNoteSharedView, musicNoteViewMode, playbackSource,
-      playingDetail, isFavoriteDetailOpening, isSelectedSongReadOnly, selectedSong, notePlaybackAccess.allowed]);
+      playingDetail, isFavoriteDetailOpening, isSelectedSongReadOnly, selectedSong, notePlaybackAccess.allowed, notePlaybackAccess.loading]);
   return (
     <div 
       ref={musicNotePageRootRef}

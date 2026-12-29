@@ -1,4 +1,6 @@
 import { defaultMini } from './sunoLayout';
+import LegacySunoDock from './LegacySunoDock';
+import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback } from './sunoFeatureGates';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
@@ -10,10 +12,6 @@ import FeatureTestBadge from '../common/FeatureTestBadge';
 import { SunoEmbedPlayer } from './ExploreSunoPlayer';
 import { useSunoSession, stopSession, type Session } from './sunoSession';
 
-export const NOTE_PLAYER_FLAG = 'explore.sunoEmbedPlayback';
-export const NOTE_PLAYER_REGISTRY = FEATURE_DEFINITIONS.map(entry =>
-  entry.key === NOTE_PLAYER_FLAG ? { ...entry, parent: 'page.musicNote' } : entry
-);
 
 type Gates = { uid: string | null; explore: boolean; note: boolean };
 export default function SunoDock(gates: Gates) {
@@ -24,12 +22,12 @@ export default function SunoDock(gates: Gates) {
 function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
   const note = session.source === 'note';
   const registry = note ? NOTE_PLAYER_REGISTRY : FEATURE_DEFINITIONS;
-  const access = useFeatureAccess(NOTE_PLAYER_FLAG, { parentAllowed: gates[session.source], registry });
+  const exploreAccess = useFeatureAccess(LEGACY_EMBED, {parentAllowed: !note && gates.explore});
+  const noteAccess = useNotePlaybackAccess(note && gates.note);
+  const access = note ? noteAccess : exploreAccess;
+  const responsive = useResponsivePlayback(note, gates[session.source]);
   const allowed = session.uid === gates.uid && access.allowed && !access.loading && (!note || !!session.uid);
   const { audioRef } = useGlobalPlayer();
-  const { pathname } = useLocation();
-  const host = useRef<HTMLDivElement>(null);
-
   useLayoutEffect(() => {
     if (!allowed) return stopSession(session);
     const audio = audioRef.current;
@@ -47,15 +45,26 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
     };
   }, [allowed, session, audioRef, note]);
 
-  const [mini, setMini] = useState(() => defaultMini(innerWidth, pathname));
-  useLayoutEffect(() => {
-    const desktop = matchMedia('(min-width: 1100px)');
-    const reset = () => setMini(defaultMini(innerWidth, pathname));
-    reset();
-    desktop.addEventListener('change', reset);
-    return () => desktop.removeEventListener('change', reset);
-  }, [pathname, session]);
+  if (!allowed) return null;
+  const close = () => {
+    stopSession(session);
+    if (session.source === 'explore' && session.trigger.isConnected) session.trigger.focus({preventScroll:true});
+  };
+  const useNew = responsive.allowed && !responsive.loading;
+  const badge = <>{<FeatureTestBadge featureKey={note ? NOTE_EMBED : LEGACY_EMBED} access={access} registry={registry}/>}
+    {useNew && <FeatureTestBadge featureKey={RESPONSIVE_EMBED} access={responsive} registry={registry}/>}</>;
+  return useNew
+    ? <ResponsiveDock session={session} close={close} badge={badge}/>
+    : <LegacySunoDock session={session} close={close} badge={badge}/>;
+}
 
+function ResponsiveDock({session,close,badge}:{session:Session;close:()=>void;badge:React.ReactNode}) {
+  const {pathname}=useLocation();
+  const host=useRef<HTMLDivElement>(null);
+  // Automatic minimization would kill or hide active audio. Keep official controls
+  // visible across routes; explicit collapse unloads the frame until reopened.
+  const [mini,setMini]=useState(()=>defaultMini(innerWidth,pathname));
+  useLayoutEffect(()=>{setMini(false)},[session]);
   // Keep the portal and iframe in place. Only measure the current route's hosts.
   useLayoutEffect(() => {
     const dock = host.current;
@@ -168,15 +177,11 @@ function ActiveDock({ session, gates }: { session: Session; gates: Gates }) {
       observer.disconnect();
       window.removeEventListener('resize',measure);
     };
-  }, [pathname, allowed, mini]);
+  }, [pathname, mini]);
 
-  if (!allowed) return null;
   return createPortal(
     <div ref={host} className="suno-dock" data-mini={mini} data-selection-keep="true"
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
-      <SunoEmbedPlayer request={session} mini={mini} setMini={setMini} close={() => {
-        stopSession(session);
-        if (session.source === 'explore' && session.trigger.isConnected) session.trigger.focus({ preventScroll: true });
-      }} badge={<FeatureTestBadge featureKey={NOTE_PLAYER_FLAG} access={access} registry={registry} />} />
+      <SunoEmbedPlayer request={session} mini={mini} setMini={setMini} close={close} badge={badge} />
     </div>, document.body);
 }

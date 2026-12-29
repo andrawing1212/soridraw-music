@@ -8,7 +8,7 @@ import {evaluateFeatureAccess,parseFeatureFlagPayload} from '../src/lib/featureA
 import {FEATURE_DEFINITIONS} from '../src/constants/featureRegistry.ts';
 for (const w of [320,390,820,1099,1100,1440]) {
   assert.equal(defaultMini(w,'/explore'),false);
-  for (const path of ['/studio','/favorites','/library']) assert.equal(defaultMini(w,path),w>=1100);
+  for (const path of ['/studio','/favorites','/library']) assert.equal(defaultMini(w,path),false);
 }
 for (const [old,x,y,want] of [[false,0,30,true],[true,2,-35,false],[true,10,24,true],[false,50,28,false],[true,0,-15,true]]) assert.equal(dragMini(old,x,y),want);
 const css=readFileSync('src/components/explore/exploreSunoPlayer.css','utf8');

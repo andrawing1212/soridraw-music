@@ -26,14 +26,14 @@ const files = {
     'const [loading, setLoading] = useState(true);','const loading=false, setLoading=()=>{};');
   },
   'services/featureFlagService.ts': s=>replace(s,'return env ? readCached(getFeatureFlagCacheKey(env)).value : null;', 'return localFlags;')+
-    '\nconst localFlags=parseFeatureFlagPayload(JSON.stringify({v:1,rev:1,flags:{"explore.sunoEmbedPlayback":"member"}}));',
+    '\nconst localFlags=parseFeatureFlagPayload(JSON.stringify({v:1,rev:1,flags:{"explore.sunoEmbedPlayback":"public","explore.sunoResponsivePlayer":"member","musicNote.sunoEmbedPlayback":"member","explore.sunoHiddenPlayback":"off"}}));',
   'firebase.js': s=>{
     s=replace(s,'export const auth = initializeAuth(app, {','const localSdkAuth = initializeAuth(app, {');
     s=replace(s,'void auth.authStateReady()', 'export const auth = new Proxy(localSdkAuth,{ get(target,key){ return key==="currentUser" ? localUser : Reflect.get(target,key); }}); const localUser='+JSON.stringify(user)+'; void localSdkAuth.authStateReady()');
     return replace(s,s.slice(s.indexOf('const firebaseConfig ='),s.indexOf('const app = initializeApp')),
     'const firebaseConfig={projectId:"demo-embed",apiKey:"local-only",appId:"1:1:web:local",databaseURL:"https://demo-embed-default-rtdb.firebaseio.com"};\n');
   },
-  'components/explore/ExploreSunoPlayer.tsx': s=>replace(s,'src={target.frame}', 'src="/__fixture_frame"'),
+  'components/explore/ExploreSunoPlayer.tsx': s=>{assert.equal(s.split('src={target.frame}').length-1,2);return s.replaceAll('src={target.frame}', 'src="/__fixture_frame"');},
 };
 const server=await createServer({
   mode:'test',envFile:false,

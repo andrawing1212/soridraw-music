@@ -215,15 +215,24 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
       measureAndFit();
     }
     // Preserve both the stored preference and the mounted frame. The temporary
-    // width is CSS-only. Intercept only this rail toggle while full UI is required.
+    // width is CSS-only. Closing the rail while the player is open is an explicit
+    // collapse when a compact grant exists; otherwise the rail has to stay open.
     let noticeTimer: number | undefined;
     function explainRail(event: MouseEvent) {
       if (!(event.target instanceof Element) ||
           !event.target.closest('.soridraw-studio-page-frame > .soridraw-studio-right-rail-collapse-toggle') ||
           !dock!.matches('[data-suno-rail]') ||
           !dock!.querySelector('[data-requires-rail="true"]')) return;
+      const handle=dock!.querySelector<HTMLButtonElement>('.suno-handle');
+      if (handle) {
+        handle.click();
+        // An open preference closes as usual. A temporarily widened rail is
+        // already stored as closed, so the native toggle must not reopen it.
+        if (!document.querySelector('.soridraw-studio-page-frame.is-right-rail-collapsed')) return;
+      }
       event.preventDefault();
       event.stopPropagation();
+      if (handle) return;
       setRailNotice(true);
       window.clearTimeout(noticeTimer);
       noticeTimer=window.setTimeout(()=>setRailNotice(false),4000);

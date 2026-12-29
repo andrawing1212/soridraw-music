@@ -85,7 +85,9 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   }, [short]);
   const target = known && resolved ? { ...known, frame: resolved } : known;
   const canCollapse = !legacy && canRetainMini && !!target?.frame && !failed;
-  const collapsed = legacy ? requestedMini : canCollapse && (requestedMini || railClosed);
+  // A new request always starts with the official player open. Only an explicit
+  // collapse makes it small; a closed desktop rail never does it on its own.
+  const collapsed = legacy ? requestedMini : canCollapse && requestedMini;
   const moreButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (railClosed) setMoreOpen(false); }, [railClosed]);
   // Revocation/error expands synchronously via the derived value, then clears
@@ -112,18 +114,15 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
       <iframe title={request.title+' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
     </div> : <p role="status">{short && resolved===undefined ? 'Suno 곡 주소를 확인하고 있습니다.' : '원본을 열어 주세요.'}</p>}
   </>;
-  function openRail() {
-    document.querySelector<HTMLButtonElement>('.soridraw-studio-page-frame.is-right-rail-collapsed > .soridraw-studio-right-rail-collapse-toggle')?.click();
-  }
   return (
     <>
       {collapsed && <button type="button" className="suno-thumb"
-        aria-label={request.title+' · 플레이어 펼치기'} onClick={()=>{if (railClosed) openRail(); changeMini(false);}}>
+        aria-label={request.title+' · 플레이어 펼치기'} onClick={()=>changeMini(false)}>
         {request.coverUrl ? <img alt="" referrerPolicy="no-referrer" src={request.coverUrl}/> : <span aria-hidden="true">♫</span>}
         <strong>{request.title}</strong>
       </button>}
       {!collapsed && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
-      <div className="suno-toolbar" data-mini={collapsed} data-requires-rail={!canCollapse} onKeyDown={e=>{
+      <div className="suno-toolbar" data-mini={collapsed} data-requires-rail={!collapsed} onKeyDown={e=>{
         if (moreOpen && e.key==='Escape') {
           e.stopPropagation(); e.preventDefault(); setMoreOpen(false); moreButton.current?.focus();
         }

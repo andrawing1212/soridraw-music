@@ -64,14 +64,15 @@ test('granted compact markup keeps the same single official iframe and explicit 
  assert(!revoked.includes('플레이어 접기'));
 });
 
-test('closed rail retains frame with and without grant, only granted tile hides it',()=>{
- for(const grant of [false,true]){
-  const html=renderToStaticMarkup(createElement(SunoEmbedPlayer,{request,railClosed:true,canRetainMini:grant,close(){}}));
+test('closed rail never collapses on its own; only an explicit granted collapse hides the frame',()=>{
+ for(const grant of [false,true]) for(const mini of [false,true]){
+  const html=renderToStaticMarkup(createElement(SunoEmbedPlayer,{request,mini,railClosed:true,canRetainMini:grant,close(){}}));
+  const small=grant&&mini;
   assert.equal((html.match(/<iframe/g)||[]).length,1);
-  assert.equal(html.includes('class="suno-frame" hidden'),grant);
-  assert.equal(html.includes('data-requires-rail="true"'),!grant);
+  assert.equal(html.includes('class="suno-frame" hidden'),small);
+  assert.equal(html.includes('data-requires-rail="true"'),!small);
   assert(!html.includes('suno-rail-request'));
-  assert.equal(html.includes('suno-thumb'),grant);
+  assert.equal(html.includes('suno-thumb'),small);
   assert.match(html,/aria-label="닫기"/);
  }
 });

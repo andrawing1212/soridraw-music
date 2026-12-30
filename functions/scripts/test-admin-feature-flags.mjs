@@ -20,7 +20,7 @@ import {
 import core from '../src/adminFeatureFlagsCore.ts';
 
 const {
-  FEATURE_FLAG_SERVICE_ACCOUNT_ID, OFF_ONLY_KEYS, guardRemoteConfig, handleFeatureFlagRequest, isLiveRemoteConfigRuntime, isStateAllowed, MAX_FLAG_REVISION, SERVER_FEATURE_DEFINITIONS,
+  FEATURE_FLAG_SERVICE_ACCOUNT_ID, MAX_PUBLISH_STATE, guardRemoteConfig, handleFeatureFlagRequest, isLiveRemoteConfigRuntime, isStateAllowed, MAX_FLAG_REVISION, SERVER_FEATURE_DEFINITIONS,
 } = core;
 
 const PARAM = 'soridraw_feature_flags_preview_v1';
@@ -79,15 +79,17 @@ const SERVER_ONLY = [
 ];
 const HIDDEN = SERVER_ONLY[2].key;
 const OLD_CLIENT_REGISTRY=FEATURE_DEFINITIONS.filter(item=>!SERVER_ONLY.some(next=>next.key===item.key));
-test('서버·클라이언트 전체 등록부 일치, 신규 OFF 기본 3개와 숨김 게시 차단 유지', () => {
+test('서버·클라이언트 전체 등록부 일치, 신규 OFF 기본 3개와 숨김 게시 상한 admin', () => {
   const client = FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: FEATURE_DISPLAY[item.key]?.legacyVerified === true }));
   const server = SERVER_FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: item.legacyVerified === true }));
   assert.deepEqual(server, client);
-  assert.deepEqual(CANDIDATE_ONLY_KEYS,[HIDDEN]);
-  assert.deepEqual(FEATURE_DEFINITIONS.filter(item=>!isPublishSupported(item.key)).map(item=>item.key),[HIDDEN]);
+  // client 게시 화면은 별도 PR: 아직 잠겨 있거나(main) 숨김 키를 연 상태 둘 다 서버 계약과 맞는다.
+  assert(CANDIDATE_ONLY_KEYS.every(key=>key===HIDDEN));
+  assert.deepEqual(FEATURE_DEFINITIONS.filter(item=>!isPublishSupported(item.key)).map(item=>item.key),[...CANDIDATE_ONLY_KEYS]);
   assert(SERVER_ONLY.every(item=>item.codeDefault==='off' && item.kind==='feature'));
   assert.deepEqual(server.filter(item=>SERVER_ONLY.some(next=>next.key===item.key)), SERVER_ONLY.map(item=>({...item,legacyVerified:false})));
-  assert.deepEqual(OFF_ONLY_KEYS,[HIDDEN]);
+  assert.deepEqual({...MAX_PUBLISH_STATE},{[HIDDEN]:'admin'});
+  assert(Object.isFrozen(MAX_PUBLISH_STATE));
 });
 
 test('호환 미확인 버전 규칙은 클라이언트 canSelectState 와 전 조합 일치', () => {
@@ -215,7 +217,7 @@ test('명시적 off·되돌리기: 키를 지우지 않고 새 rev 로 게시', 
   const target = fake({ value: json({}) });
   const server = parseFeatureFlagServerState(await target.read(), 'preview');
   const off = buildExplicitOffChanges(server.snapshot);
-  assert.deepEqual(off, [KEY,...SERVER_ONLY.slice(0,2).map(item=>item.key)].map(key=>({key,from:'off',to:'off'}))); // 누락된 게시 가능한 키도 명시 OFF
+  assert.deepEqual(off, [KEY,...SERVER_ONLY.map(item=>item.key).filter(isPublishSupported)].map(key=>({key,from:'off',to:'off'}))); // 누락된 게시 가능한 키도 명시 OFF
   await target.call(buildFeatureFlagPublishRequest('preview', server, off));
   assert.deepEqual(target.flags(),Object.fromEntries(off.map(item=>[item.key,'off'])));
   assert.deepEqual(buildRestoreChanges(off), []);
@@ -348,7 +350,7 @@ test('신규 키 미수신은 비공개; 구 클라이언트 긴급 OFF/개별 �
   assert.equal(target.store.published,2);
   assert.deepEqual(target.store.parameters.other,OTHER);
 });
-test('새 후보의 admin/member/public 전이는 기존 부모·권한 검증만 사용, 숨김 OFF만', async () => {
+test('새 후보의 admin/member/public 전이는 기존 부모·권한 검증만 사용, 숨김은 member·public 거절', async () => {
   for (const {key} of SERVER_ONLY.slice(0,2)) for (const to of ['admin','member','public']) {
     const target=fake({value:json({[KEY]:'public','page.library':'public'})});
     await target.publish([{key,from:'off',to}]);
@@ -359,7 +361,7 @@ test('새 후보의 admin/member/public 전이는 기존 부모·권한 검증�
     assert.equal(target.flags()[key],'off');
   }
   const target=fake({value:json({[SERVER_ONLY[0].key]:'public'})});
-  for(const to of ['admin','member','public']){
+  for(const to of ['member','public']){
     assert.equal(isStateAllowed(SERVER_ONLY[2],'off',to),false);
     await rejects(target.call({action:'publish',environment:'preview',expectedRevision:3,expectedEtag:'etag-1',changes:[{key:KEY,from:'off',to:'admin'},{key:HIDDEN,from:'off',to}]}),'invalid-argument');
   }
@@ -367,14 +369,53 @@ test('새 후보의 admin/member/public 전이는 기존 부모·권한 검증�
   await target.publish([{key:HIDDEN,from:'off',to:'off'}]);
   assert.equal(target.flags()[HIDDEN],'off');
 });
-test('숨김 ON 오염값은 명시 OFF로만 복구, 구 클라이언트 개별/전체 OFF는 보존', async () => {
- for(const from of ['admin','member','public']){
+test('숨김 admin 게시: 부모가 admin 이상일 때만, 누락 부모는 off 취급, 다른 키·파라미터·page.library 보존', async () => {
+  const PARENT = SERVER_ONLY[0].key;
+  assert.equal(isStateAllowed(SERVER_ONLY[2],'off','admin'),true);
+  // 부모 누락(=off), 명시 off, 상위 page 비공개: 아무것도 게시하지 않는다.
+  for (const flags of [{}, {[PARENT]:'off'}, {[PARENT]:'admin','page.explore':'off'}]) {
+    const target=fake({value:json({...flags,'page.library':'public'})});
+    await rejects(target.publish([{key:HIDDEN,from:'off',to:'admin'}]),'failed-precondition');
+    assert.equal(target.store.published,0);
+  }
+  for (const parent of ['admin','member','public']) {
+    const target=fake({value:json({[PARENT]:parent,'page.library':'public','future.key':'whatever'})});
+    const result=await target.publish([{key:HIDDEN,from:'off',to:'admin'}]);
+    assert.equal(result.rev,4);
+    assert.deepEqual(target.flags(),{[PARENT]:parent,'page.library':'public','future.key':'whatever',[HIDDEN]:'admin'});
+    assert.deepEqual(target.store.parameters.other,OTHER);
+    assert.equal(parseFeatureFlagPayload(result.value).flags[HIDDEN],'admin');
+    // 긴급 OFF 는 부모 상태와 무관하게 가능.
+    await target.publish([{key:PARENT,from:parent,to:'off'},{key:HIDDEN,from:'admin',to:'off'}]);
+    assert.equal(target.flags()[HIDDEN],'off');
+  }
+  // 부모와 함께 여는 한 번의 게시는 허용.
+  const together=fake({value:json({})});
+  await together.publish([{key:PARENT,from:'off',to:'admin'},{key:HIDDEN,from:'off',to:'admin'}]);
+  assert.equal(together.flags()[HIDDEN],'admin');
+});
+test('숨김 admin 게시도 Master·환경·rev/ETag 검사를 그대로 통과해야 한다', async () => {
+  const value=json({[SERVER_ONLY[0].key]:'public'});
+  const changes=[{key:HIDDEN,from:'off',to:'admin'}];
+  for (const [options,code] of [[{value,staff:'admin'},'permission-denied'],[{value,enabled:[]},'failed-precondition']]) {
+    const target=fake(options);
+    await rejects(target.call({action:'publish',environment:'preview',expectedRevision:3,expectedEtag:'etag-1',changes}),code);
+    assert.equal(target.store.published,0);
+  }
+  const stale=fake({value});
+  await rejects(stale.publish(changes,{expectedRevision:2}),'aborted');
+  await rejects(stale.publish(changes,{expectedEtag:'etag-0'}),'aborted');
+  assert.equal(stale.store.published,0);
+});
+test('숨김 member·public 오염값은 admin 이나 off 로만 좁힘, 구 클라이언트 개별/전체 OFF는 보존', async () => {
+ for(const from of ['member','public']){
   const target=fake({value:json({[KEY]:'public',[HIDDEN]:from})});
   await rejects(target.call({action:'publish',environment:'preview',expectedRevision:3,expectedEtag:'etag-1',changes:[{key:HIDDEN,from,to:from}]}),'invalid-argument');
   assert.equal(target.store.published,0);
   await target.publish([{key:KEY,from:'public',to:'off'}]);
   assert.equal(target.flags()[HIDDEN],from); // 승인 없이 요청 외 값을 조용히 덮지 않는다.
-  await target.publish([{key:HIDDEN,from,to:'off'}]);
+  await target.publish([{key:HIDDEN,from,to:'admin'}]);
+  await target.publish([{key:HIDDEN,from:'admin',to:'off'}]);
   assert.deepEqual(target.flags(),{[KEY]:'off',[HIDDEN]:'off'});
  }
 });
@@ -397,7 +438,7 @@ test('서버 롤백 순서: 구 서버는 신규 게시 키를 원자 거절, �
  const target=fake({value:json({[KEY]:'public'}),registry:OLD_CLIENT_REGISTRY});
  const server=parseFeatureFlagServerState(await target.read(),'preview');
  const nextOff=buildExplicitOffChanges(server.snapshot);
- assert.deepEqual(nextOff.map(item=>item.key),[KEY,...SERVER_ONLY.slice(0,2).map(item=>item.key)]);
+ assert.deepEqual(nextOff.map(item=>item.key),[KEY,...SERVER_ONLY.map(item=>item.key).filter(isPublishSupported)]);
  const beforeReads=target.store.templateReads;
  await rejects(target.call(buildFeatureFlagPublishRequest('preview',server,nextOff)),'invalid-argument');
  assert.equal(target.store.templateReads,beforeReads);assert.equal(target.store.published,0);

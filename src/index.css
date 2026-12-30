@@ -1007,10 +1007,24 @@ body.soridraw-folder-dragging .soridraw-folder-drag-scrollbar {
   div.flex.min-w-\[176px\].shrink-0.items-center.justify-end.gap-2\.5 {
     gap: 0.35rem !important;
   }
-  div.flex.min-w-\[176px\].shrink-0.items-center.justify-end.gap-2\.5 a,
-  div.flex.min-w-\[176px\].shrink-0.items-center.justify-end.gap-2\.5 button {
+  /* #1604: 직계 헤더 버튼만 줄인다. 하위 선택자는 안쪽 계정 팝업 메뉴 행까지 32px 로 눌렀다. */
+  div.flex.min-w-\[176px\].shrink-0.items-center.justify-end.gap-2\.5 > a,
+  div.flex.min-w-\[176px\].shrink-0.items-center.justify-end.gap-2\.5 > button {
     height: 2rem !important; /* h-8 */
     width: 2rem !important; /* w-8 */
+  }
+  /* 글자가 있는 Login 버튼은 높이만 맞추고 폭은 내용에 맡긴다. */
+  div.flex.min-w-\[176px\].shrink-0.items-center.justify-end.gap-2\.5 > button[data-soridraw-header-login] {
+    width: auto !important;
+    padding-left: 0.75rem !important;
+    padding-right: 0.75rem !important;
+    gap: 0.35rem !important;
+    font-size: 12px !important;
+    white-space: nowrap !important;
+  }
+  div.flex.min-w-\[176px\].shrink-0.items-center.justify-end.gap-2\.5 > button[data-soridraw-header-login] > svg {
+    width: 1rem !important;
+    height: 1rem !important;
   }
   /* Profile button needs to adjust max-width and internal padding */
   div.flex.min-w-\[176px\].shrink-0.items-center.justify-end.gap-2\.5 button.max-w-\[54px\] {

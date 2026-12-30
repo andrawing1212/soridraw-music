@@ -4523,6 +4523,7 @@ function Navigation({
               type="button"
               onClick={handleLogin}
               disabled={isLoggingIn}
+              data-soridraw-header-login="true"
               className="flex h-11 items-center gap-2.5 rounded-2xl border border-sky-400/25 bg-sky-500/10 px-4 text-[14px] font-black text-sky-200 hover:bg-sky-500/20 disabled:opacity-50 transition-all"
             >
               {isLoggingIn ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}

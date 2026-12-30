@@ -15,7 +15,7 @@ const css=readFileSync('src/components/explore/exploreSunoPlayer.css','utf8');
 assert(css.includes('filter:grayscale(1)'));
 assert(!css.includes('data-thumb'));
 assert.match(css,/data-mini="true"/);
-assert.match(css,/height:48px/);
+assert.match(css,/height:50px/);
 const file=readFileSync('src/pages/FavoritesPage.tsx','utf8');
 const body=file.slice(file.indexOf('  const canPlayNote ='),file.indexOf('  const openNoteLink ='));
 assert(body.includes('notePlaybackAccess.allowed'));

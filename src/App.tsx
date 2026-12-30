@@ -9614,7 +9614,10 @@ const toggleCycleVariantSelection = (
     if (!Number.isFinite(rect.bottom)) return;
 
     // Classic/Dark/Light keep the verified collapse-in-place behavior.
-    const visualBottom = Math.max(4, Math.round(window.innerHeight - rect.bottom));
+    // The Suno dock lifts this bar with CSS translate. The collapsed control gets
+    // the same lift, so store the unlifted position (never apply it twice).
+    const lift = parseFloat(getComputedStyle(actionBar).translate.split(' ')[1] || '') || 0;
+    const visualBottom = Math.max(4, Math.round(window.innerHeight - rect.bottom + lift));
     document.documentElement.style.setProperty(
       '--soridraw-action-collapsed-visual-bottom',
       `${visualBottom}px`,

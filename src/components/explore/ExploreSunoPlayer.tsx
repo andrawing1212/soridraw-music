@@ -1,7 +1,7 @@
 import { mayRetainHiddenPlayback } from './sunoFeatureGates';
-import { dragMini } from './sunoLayout';
+import { dragMini, fitsIntegratedToolbar } from './sunoLayout';
 import { Link, useLocation } from 'react-router-dom';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useFeatureAccess } from '../../hooks/useFeatureAccess';
 import { playbackTarget } from '../../lib/exploreSunoPlayback';
 import { resolveSunoShare } from '../../services/sunoShareResolveService';
@@ -89,6 +89,18 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   // collapse makes it small; a closed desktop rail never does it on its own.
   const collapsed = legacy ? requestedMini : canCollapse && requestedMini;
   const moreButton = useRef<HTMLButtonElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const framed = !!target?.frame && !failed;
+  useLayoutEffect(() => {
+    const player = toolbar.current?.parentElement;
+    if (!player) return;
+    const fit = () => { player.toggleAttribute('data-integrated',
+      framed && !collapsed && fitsIntegratedToolbar(player.clientWidth, request.title, canCollapse)); };
+    fit();
+    const size = new ResizeObserver(fit);
+    size.observe(player);
+    return () => { size.disconnect(); player.removeAttribute('data-integrated'); };
+  }, [framed, collapsed, canCollapse, request.title]);
   useEffect(() => { if (railClosed) setMoreOpen(false); }, [railClosed]);
   // Revocation/error expands synchronously via the derived value, then clears
   // the stored request. A subsequently enabled flag never auto-collapses.
@@ -121,8 +133,8 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
         {request.coverUrl ? <img alt="" referrerPolicy="no-referrer" src={request.coverUrl}/> : <span aria-hidden="true">♫</span>}
         <strong>{request.title}</strong>
       </button>}
-      {!collapsed && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
-      <div className="suno-toolbar" data-mini={collapsed} data-requires-rail={!collapsed} onKeyDown={e=>{
+      {!collapsed && framed && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
+      <div ref={toolbar} className="suno-toolbar" data-mini={collapsed} data-requires-rail={!collapsed} onKeyDown={e=>{
         if (moreOpen && e.key==='Escape') {
           e.stopPropagation(); e.preventDefault(); setMoreOpen(false); moreButton.current?.focus();
         }

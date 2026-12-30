@@ -6,6 +6,14 @@ export function dragMini(current: boolean, dx: number, dy: number) {
   return Math.abs(dy) >= 22 && Math.abs(dy) > Math.abs(dx) ? dy > 0 : current;
 }
 
+// The embed is cross-origin, so its title can only be estimated from the song
+// title. 108px: official thumbnail column. 160px: room for a "[Genre] " prefix.
+export function fitsIntegratedToolbar(width: number, title: string, handle: boolean) {
+  let text = 0;
+  for (const char of title) text += char.codePointAt(0)! >= 0x1100 ? 15 : 10.5;
+  return width >= 500 && width >= 108 + text + 160 + (handle ? 260 : 216) + 12;
+}
+
 type LayoutRect = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 
 // A document footer may be painted above a fixed dock by the existing Studio

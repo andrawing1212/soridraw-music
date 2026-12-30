@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
-import {defaultMini,dragMini} from '../src/components/explore/sunoLayout.ts';
+import {defaultMini,dragMini,footerViewportOcclusion,studioRailDockBounds} from '../src/components/explore/sunoLayout.ts';
 import {sunoTarget} from '../src/lib/exploreSunoPlayback.ts';
 import {evaluateFeatureAccess,parseFeatureFlagPayload} from '../src/lib/featureAccess.ts';
 import {FEATURE_DEFINITIONS} from '../src/constants/featureRegistry.ts';
@@ -12,11 +12,10 @@ for (const w of [320,390,820,1099,1100,1440]) {
 }
 for (const [old,x,y,want] of [[false,0,30,true],[true,2,-35,false],[true,10,24,true],[false,50,28,false],[true,0,-15,true]]) assert.equal(dragMini(old,x,y),want);
 const css=readFileSync('src/components/explore/exploreSunoPlayer.css','utf8');
-assert(css.includes('@container (width < 526px)') && css.includes('max-width:364px'));
-for (let w=288;w<=1500;w++){
-  const frame=(w<526?Math.min(w,364):w)-48;
-  assert(frame>=240 && (frame<=316 || frame>=478));
-}
+assert(css.includes('filter:grayscale(1)'));
+assert(!css.includes('data-thumb'));
+assert.match(css,/data-mini="true"/);
+assert.match(css,/height:48px/);
 const file=readFileSync('src/pages/FavoritesPage.tsx','utf8');
 const body=file.slice(file.indexOf('  const canPlayNote ='),file.indexOf('  const openNoteLink ='));
 assert(body.includes('notePlaybackAccess.allowed'));
@@ -41,7 +40,7 @@ assert.equal(allowed('public',false,'other'),false);
 assert.equal(allowed('public',true,'me',true),false);
 assert.equal(allowed('public',true,'me',false,false,true),false);
 assert.equal(allowed('public',true,'me',false,false,false,'https://suno.com/s/other'),false);
-console.log('PASS defaults, gestures, width model, isolated Note access candidate');
+console.log('PASS unchanged layout utilities and isolated Note access candidate');
 
 // Exercise the actual Note launcher and positioning function with synthetic rectangles.
 assert(!body.includes('verifiedNoteAdmin'));
@@ -53,12 +52,12 @@ const open=launch({uid:'me'},()=>true,()=>[{url:'first',coverUrl:'one'},{url,cov
 open({},url,false); assert.equal(active.coverUrl,'two');
 open({},'empty',true); assert.equal(active.coverUrl,undefined);
 const dockCode=readFileSync('src/components/explore/SunoDock.tsx','utf8');
-const measureCode=dockCode.slice(dockCode.indexOf('    function measure()'),dockCode.indexOf('    const size ='));
-const measure=new Function('nodes','dock','document','pathname','mini','innerWidth',transformSync(measureCode,{loader:'ts'}).code+';measure()');
+const measureCode=dockCode.slice(dockCode.indexOf('    function measure()'),dockCode.indexOf('    // Measure the unshifted anchor'));
+const measure=new Function('nodes','dock','document','pathname','innerWidth','innerHeight','studioRailDockBounds','window','navigator',transformSync(measureCode,{loader:'ts'}).code+';function setRailClosed(v){dock.closed=v} measure()');
 const element=(left,right,hidden=false)=>({
-  style:{setProperty(k,v){this[k]=v}},querySelector:()=>null,closest:()=>null,
-  getAttribute:()=>String(hidden),toggleAttribute(k,v){this[k]=v},
-  getBoundingClientRect:()=>({left,right,width:right-left,top:60})
+  style:{setProperty(k,v){this[k]=v},removeProperty(k){delete this[k]}},querySelector:()=>null,closest:()=>null,
+  getAttribute:()=>String(hidden),toggleAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]},
+  getBoundingClientRect:()=>({left,right,width:right-left,top:60,bottom:800,height:100})
 });
 for(const width of [320,390,820,1100,1440]){
   for(const folded of [true,false]){
@@ -66,33 +65,78 @@ for(const width of [320,390,820,1100,1440]){
     const pane=element(split?width/2:0,width,folded);
     const builder=element(0,split?width/2:width);
     const bar=element(12,split?width/2-10:width-12),toggle=element(12,56);
-    const doc={documentElement:{clientWidth:width-10},body:element(0,width)};
+    const doc={documentElement:{clientWidth:width-10,getAttribute:()=> 'studio-black'},body:element(0,width)};
     const dock=element(0,width);
-    const nodes=[null,pane,null,builder,null,bar,toggle];
-    measure(nodes,dock,doc,'/studio',false,width);
-    for(const control of [bar,toggle])assert.equal(control['data-suno-lift'],!split);
-    measure(nodes,dock,doc,'/explore',false,width);
-    assert.equal(bar['data-suno-lift'],false);
+    const rail=width>=1100 ? element(width-10-292,width-10) : null;
+    const nodes=[rail,pane,null,builder,null,bar,toggle];
+    measure(nodes,dock,doc,'/studio',width,800,studioRailDockBounds,{matchMedia:()=>({matches:false})},{userAgent:'Desktop',platform:'Win32',maxTouchPoints:0});
     if(width>=1100){
-      nodes[0]=element(width-302,width-10);
-      // Stable 10px gutter with overflow:hidden leaves clientWidth unchanged in Studio.
-      const fixedWidth=width-10;
-      for(const path of ['/studio','/favorites']){
-        doc.documentElement.clientWidth=path==='/studio'?width:fixedWidth;
-        measure(nodes,dock,doc,path,true,width);
-        assert.equal(bar['data-suno-lift'],false);
-        assert.equal(dock['data-thumb'],true);
-        const left=parseFloat(dock.style['--pane-left']);
-        const legacy=fixedWidth-left-parseFloat(dock.style['--pane-right']);
-        assert.equal(legacy,path==='/studio'?38:48);
-        const rule=css.match(/\.suno-dock\[data-thumb\]\s*\{([^}]+)\}/)[1];
-        const box=/right:\s*auto/.test(rule)?Number(rule.match(/width:\s*(\d+)px/)[1]):legacy;
-        assert.equal(box,48);
-        assert.equal(left+box/2,width-156);
-        assert(left+box<=fixedWidth);
-      }
+      assert.equal(dock['data-suno-rail'],true);
+      assert.equal(dock.style['--pane-left'],width-10-292+6+'px');
+      assert.equal(dock.style['--rail-card-width'],'280px');
+      assert.equal(dock.closed,false);
+      for(const control of [bar,toggle])assert(!control['data-suno-lift']);
+    } else {
+      for(const control of [bar,toggle])assert.equal(control['data-suno-lift'],!split);
     }
+    if(width>=1100){
+      measure(nodes,dock,doc,'/studio',width,800,studioRailDockBounds,{matchMedia:()=>({matches:true})},{userAgent:'Android Tablet',platform:'Linux',maxTouchPoints:5});
+      assert.equal(dock['data-suno-rail'],false);
+    }
+    measure(nodes,dock,doc,'/explore',width,800,studioRailDockBounds,{matchMedia:()=>({matches:false})},{userAgent:'Desktop',platform:'Win32',maxTouchPoints:0});
+    assert.equal(dock['data-suno-rail'],false);
+    assert.equal(bar['data-suno-lift'],false);
+
   }
 }
 assert(css.includes('[data-suno-lift]') && css.includes('translate:0 calc(-1 * var(--suno-space)) !important'));
-console.log('PASS selected cover, action overlap model, rail width with scrollbar');
+console.log('PASS selected cover and action overlap model');
+
+// Geometry-only regression: fixed dock does not follow the document footer.
+// Test start, intermediate crossing, fully behind dock and document end.
+for (const width of [320,360,390,820,1100,1440]) {
+  for (const height of [48,100,140]) {
+    for (const inset of [0,88,148]) {
+      const bottom=800-inset, top=bottom-height;
+      const dock={left:0,right:width,top,bottom};
+      for (const [ft,fb,expected] of [
+        [bottom+500,bottom+610,110],
+        [top-60,top+50,50],
+        [top+10,top+120,110],
+        [top-110,top,0],
+        [top-180,top-70,0],
+      ]) {
+        const footer={left:0,right:width,top:ft,bottom:fb};
+        assert.equal(footerViewportOcclusion(footer,dock),expected);
+      }
+      assert.equal(footerViewportOcclusion({left:width,right:width+100,top,bottom},dock),0);
+    }
+  }
+}
+assert.match(css,/padding-bottom: var\(--suno-space\) !important/);
+assert.match(css,/clip-path: inset\(0 0 var\(--suno-footer-clip, 0px\) 0\)/);
+assert(!/scrollTo\(|scrollIntoView\(/.test(dockCode));
+assert.match(dockCode,/removeProperty\('--suno-footer-clip'\)/);
+console.log('PASS footer viewport boundary geometry, dynamic reserve and cleanup model');
+
+// Pure rail geometry only: 292px open rail -> 280px outer card -> 272px iframe;
+// collapsed 64px existing rail can contain an explicitly minimized 48px tile.
+for(const viewport of [1100,1440,1600,1920]){
+ const open=studioRailDockBounds({left:viewport-292,right:viewport,top:58,bottom:800},viewport,800);
+ assert.deepEqual(open,{left:viewport-286,right:6,bottom:6,width:280,thumbOnly:false});
+ assert.equal(open.width-8,272);
+ const tile=studioRailDockBounds({left:viewport-64,right:viewport,top:58,bottom:800},viewport,800);
+ assert.deepEqual(tile,{left:viewport-56,right:8,bottom:6,width:48,thumbOnly:true});
+}
+assert.match(css,/border-radius:10px/);
+assert(css.includes('--soridraw-studio-right-rail-width:292px'));
+assert(!/rail-collapse-toggle\s*\{[^}]*display:\s*none/.test(css));
+assert(!css.includes('188px'));
+assert(css.includes('width:272px') && css.includes('width:min(100%,300px)'));
+assert(!dockCode.includes('localStorage'));
+assert(css.includes('data-requires-rail="true"'));
+assert(css.includes('right:auto; width:var(--rail-card-width,280px)'));
+assert(css.includes('max-height:min(92dvh,100%)'));
+assert(css.includes('width:44px; height:44px'));
+assert.match(css,/suno-dock:not\(\[data-suno-rail\]\)/);
+console.log('PASS desktop right-rail card/tile geometry and central reserve isolation model');

@@ -105,7 +105,7 @@ test('actual feature hooks reuse on-demand store; cached admin makes one read, o
   assert.deepEqual(probe({...identity,uid:'guest',signedIn:false},false),[false,false]);assert.equal(reads,1);
  }finally{api.adminRoleChecks.syncSession(null);globalThis.window=oldWindow;globalThis.localStorage=oldStorage;delete globalThis.__effects;delete globalThis.__featureContext;}
 });
-test('update tab enables admin-only hidden publish actions',async()=>{
+test('update tab enables hidden publish actions like other new keys',async()=>{
  const {outputFiles}=await build({
   stdin:{contents:"export {default as Tab} from './src/components/admin/featureFlag/UpdateTab'; export {buildFeatureFlagRows, FEATURE_DISPLAY} from './src/lib/featureFlagAdmin';",resolveDir:process.cwd(),loader:'ts'},
   bundle:true,write:false,format:'cjs',platform:'node',jsx:'automatic',external:['react','react/jsx-runtime','lucide-react']
@@ -123,49 +123,46 @@ test('update tab enables admin-only hidden publish actions',async()=>{
   assert.equal(buttons.length,4);
   assert(buttons.every(tag=>tag.includes('disabled=""')));
  }
- for(const key of NEW){
+ for(const key of [...NEW,HIDDEN]){
   assert(!row(key).includes('게시 불가'));
   const buttons=[...row(key).matchAll(/<button[^>]*aria-pressed="[^"]+"[^>]*>[\s\S]*?<\/button>/g)].map(m=>m[0]);
   assert.equal(buttons.length,4);
   assert(buttons.slice(0,3).every(tag=>!tag.includes('disabled=""')));
  }
  assert.match(row(SUNO),/<button[^>]*aria-pressed="false"[^>]*>보류<\/button>/);
- const hiddenButtons=[...row(HIDDEN).matchAll(/<button[^>]*aria-pressed="[^"]+"[^>]*>[\s\S]*?<\/button>/g)].map(m=>m[0]);
- assert.equal(hiddenButtons.length,4);
- assert.deepEqual(hiddenButtons.map(tag=>!tag.includes('disabled=""')),[true,true,false,false]);
- assert.match(row(HIDDEN),/비공개·관리자 테스트만 게시/);
- assert.match(row(HIDDEN),/테스트 미허용/);
+ assert(!row(HIDDEN).includes('관리자 테스트만'));
+ assert(!row(HIDDEN).includes('테스트 미허용'));
 });
 
-test('hidden contract candidate: off/admin only, parent/preview/request/rollback guards',()=>{
+test('hidden contract: every state, default off, parent/preview/request/rollback guards',()=>{
  const definition=FEATURE_DEFINITIONS.find(d=>d.key===HIDDEN);
  assert.equal(definition.codeDefault,'off');
- const parent=NEW[0], snapshot={v:1,rev:7,flags:{[parent]:'admin',[LIB]:'public',unknown:'member'}};
+ const parent=NEW[0], snapshot={v:1,rev:7,flags:{[parent]:'public',[LIB]:'public',unknown:'member'}};
  const server={snapshot,etag:'e7',value:''};
  for(const current of FEATURE_STATES)for(const next of FEATURE_STATES){
-  assert.equal(canSelectState({definition,current,next,legacyVerified:false}),next==='off'||next==='admin');
+  assert.equal(canSelectState({definition,current,next,legacyVerified:false}),true);
  }
- for(const from of FEATURE_STATES)for(const to of ['member','public']){
-  const invalid=[{key:HIDDEN,from,to}];
-  assert.match(getPublishBlockNote(snapshot,invalid),/관리자 테스트만/);
-  assert.throws(()=>buildFeatureFlagPublishRequest('production',server,invalid),/게시할 수 없는/);
-  const current={...snapshot,flags:{...snapshot.flags,[HIDDEN]:from}};
-  assert.equal(buildFeatureFlagPublishPreview(current,{[HIDDEN]:to}).json,null);
+ for(const to of ['admin','member','public']){
+  const change={key:HIDDEN,from:'off',to};
+  assert.equal(getPublishBlockNote(snapshot,[change]),null);
+  const preview=buildFeatureFlagPublishPreview(snapshot,{[HIDDEN]:to});
+  assert.deepEqual(JSON.parse(preview.json),{v:1,rev:8,flags:{...snapshot.flags,[HIDDEN]:to}});
+  assert.deepEqual(buildFeatureFlagPublishRequest('production',server,[change]),{action:'publish',environment:'production',expectedRevision:7,expectedEtag:'e7',changes:[change]});
+  assert.match(getPublishBlockNote({...snapshot,flags:{...snapshot.flags,[parent]:'off'}},[change]),/상위/);
+  assert.deepEqual(buildExplicitOffChanges({...snapshot,flags:{...snapshot.flags,[HIDDEN]:to}}).find(c=>c.key===HIDDEN),{key:HIDDEN,from:to,to:'off'});
  }
- const change={key:HIDDEN,from:'off',to:'admin'};
- assert.equal(getPublishBlockNote(snapshot,[change]),null);
- assert.match(getPublishBlockNote({...snapshot,flags:{...snapshot.flags,[parent]:'off'}},[change]),/상위/);
- const preview=buildFeatureFlagPublishPreview(snapshot,{[HIDDEN]:'admin'});
- assert.deepEqual(JSON.parse(preview.json),{v:1,rev:8,flags:{...snapshot.flags,[HIDDEN]:'admin'}});
- assert.deepEqual(buildFeatureFlagPublishRequest('production',server,[change]),{action:'publish',environment:'production',expectedRevision:7,expectedEtag:'e7',changes:[change]});
- for(const state of FEATURE_STATES){
-  assert.equal(getFeatureAudience({definition,states:{[parent]:'admin',[HIDDEN]:state}}).audience,state==='admin'?'admin':'off');
+ // 키가 없거나 off 면 계속 아무에게도 열리지 않는다.
+ for(const states of [{[parent]:'public'},{[parent]:'public',[HIDDEN]:'off'}]){
+  assert.equal(getFeatureAudience({definition,states}).audience,'off');
  }
- assert.equal(getFeatureAudience({definition,states:{[parent]:'off',[HIDDEN]:'admin'}}).audience,'off');
- assert.deepEqual(buildExplicitOffChanges({...snapshot,flags:{...snapshot.flags,[HIDDEN]:'admin'}}).find(c=>c.key===HIDDEN),{key:HIDDEN,from:'admin',to:'off'});
+ for(const state of ['admin','member','public']){
+  assert.equal(getFeatureAudience({definition,states:{[parent]:'public',[HIDDEN]:state}}).audience,state);
+  assert.equal(getFeatureAudience({definition,states:{[parent]:'admin',[HIDDEN]:state}}).audience,'admin');
+  assert.equal(getFeatureAudience({definition,states:{[parent]:'off',[HIDDEN]:state}}).audience,'off');
+ }
 });
 
-test('release tab disables member/public even for an invalid received public state',async()=>{
+test('release tab enables every hidden state',async()=>{
  const {outputFiles}=await build({
   stdin:{contents:"export {default as Tab} from './src/components/admin/featureFlag/ReleaseTab'; export {buildFeatureFlagRows, FEATURE_DISPLAY} from './src/lib/featureFlagAdmin';",resolveDir:process.cwd(),loader:'ts'},
   bundle:true,write:false,format:'cjs',platform:'node',jsx:'automatic',external:['react','react/jsx-runtime','lucide-react']
@@ -179,6 +176,6 @@ test('release tab disables member/public even for an invalid received public sta
   const view={rows:mod.exports.buildFeatureFlagRows(snapshot).filter(r=>r.definition.key===HIDDEN),registry:FEATURE_DEFINITIONS,display:mod.exports.FEATURE_DISPLAY,states:snapshot.flags,draft:{},menuModes:{},hasSnapshot:true,setState(){},getAudience:()=>({audience:'off',blockedBy:null})};
   const html=renderToStaticMarkup(createElement(mod.exports.Tab,{view}));
   const buttons=Object.fromEntries([...html.matchAll(/<button[^>]*data-state="(\w+)"[^>]*>/g)].map(([tag,state])=>[state,!tag.includes('disabled=""')]));
-  assert.deepEqual(buttons,{public:false,member:false,admin:true,off:true});
+  assert.deepEqual(buttons,{public:true,member:true,admin:true,off:true});
  }
 });

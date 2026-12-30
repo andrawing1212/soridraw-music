@@ -281,7 +281,7 @@ export const PUBLIC_ONLY_KEYS: readonly string[] = ['page.library'];
 
 // Candidate contract: deploy only together with the independently approved server guard.
 export const CANDIDATE_ONLY_KEYS: readonly string[] = [];
-export const ADMIN_TEST_ONLY_KEYS: readonly string[] = ['explore.sunoHiddenPlayback'];
+export const ADMIN_TEST_ONLY_KEYS: readonly string[] = [];
 const isAdminTestStateAllowed = (key: string, state: FeatureState): boolean =>
   !ADMIN_TEST_ONLY_KEYS.includes(key) || state === 'off' || state === 'admin';
 export const isPublishSupported = (key: string): boolean => !CANDIDATE_ONLY_KEYS.includes(key);

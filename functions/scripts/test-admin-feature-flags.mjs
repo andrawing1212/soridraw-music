@@ -79,7 +79,7 @@ const SERVER_ONLY = [
 ];
 const HIDDEN = SERVER_ONLY[2].key;
 const OLD_CLIENT_REGISTRY=FEATURE_DEFINITIONS.filter(item=>!SERVER_ONLY.some(next=>next.key===item.key));
-test('서버·클라이언트 전체 등록부 일치, 신규 OFF 기본 3개와 숨김 게시 상한 admin', () => {
+test('서버·클라이언트 전체 등록부 일치, 신규 OFF 기본 3개, 게시 상한 없음', () => {
   const client = FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: FEATURE_DISPLAY[item.key]?.legacyVerified === true }));
   const server = SERVER_FEATURE_DEFINITIONS.map((item) => ({ ...item, legacyVerified: item.legacyVerified === true }));
   assert.deepEqual(server, client);
@@ -88,7 +88,7 @@ test('서버·클라이언트 전체 등록부 일치, 신규 OFF 기본 3개와
   assert.deepEqual(FEATURE_DEFINITIONS.filter(item=>!isPublishSupported(item.key)).map(item=>item.key),[...CANDIDATE_ONLY_KEYS]);
   assert(SERVER_ONLY.every(item=>item.codeDefault==='off' && item.kind==='feature'));
   assert.deepEqual(server.filter(item=>SERVER_ONLY.some(next=>next.key===item.key)), SERVER_ONLY.map(item=>({...item,legacyVerified:false})));
-  assert.deepEqual({...MAX_PUBLISH_STATE},{[HIDDEN]:'admin'});
+  assert.deepEqual({...MAX_PUBLISH_STATE},{});
   assert(Object.isFrozen(MAX_PUBLISH_STATE));
 });
 
@@ -360,14 +360,18 @@ test('새 후보의 admin/member/public 전이는 기존 부모·권한 검증�
     await target.publish([{key,from:to,to:'off'}]);
     assert.equal(target.flags()[key],'off');
   }
-  const target=fake({value:json({[SERVER_ONLY[0].key]:'public'})});
+  // 숨김 키의 member·public: 부모가 그만큼 열려 있을 때만 게시되고 다른 값은 그대로다.
   for(const to of ['member','public']){
-    assert.equal(isStateAllowed(SERVER_ONLY[2],'off',to),false);
-    await rejects(target.call({action:'publish',environment:'preview',expectedRevision:3,expectedEtag:'etag-1',changes:[{key:KEY,from:'off',to:'admin'},{key:HIDDEN,from:'off',to}]}),'invalid-argument');
+    assert.equal(isStateAllowed(SERVER_ONLY[2],'off',to),true);
+    const narrow=fake({value:json({[SERVER_ONLY[0].key]:'admin'})});
+    await rejects(narrow.publish([{key:HIDDEN,from:'off',to}]),'failed-precondition');
+    assert.equal(narrow.store.published,0);
+    const target=fake({value:json({[KEY]:'public',[SERVER_ONLY[0].key]:'public'})});
+    await target.publish([{key:HIDDEN,from:'off',to}]);
+    assert.deepEqual(target.flags(),{[KEY]:'public',[SERVER_ONLY[0].key]:'public',[HIDDEN]:to});
+    await target.publish([{key:HIDDEN,from:to,to:'off'}]);
+    assert.equal(target.flags()[HIDDEN],'off');
   }
-  assert.equal(target.store.templateReads,0);assert.equal(target.store.published,0);
-  await target.publish([{key:HIDDEN,from:'off',to:'off'}]);
-  assert.equal(target.flags()[HIDDEN],'off');
 });
 test('숨김 admin 게시: 부모가 admin 이상일 때만, 누락 부모는 off 취급, 다른 키·파라미터·page.library 보존', async () => {
   const PARENT = SERVER_ONLY[0].key;
@@ -407,7 +411,7 @@ test('숨김 admin 게시도 Master·환경·rev/ETag 검사를 그대로 통과
   await rejects(stale.publish(changes,{expectedEtag:'etag-0'}),'aborted');
   assert.equal(stale.store.published,0);
 });
-test('숨김 member·public 오염값은 admin 이나 off 로만 좁힘, 구 클라이언트 개별/전체 OFF는 보존', async () => {
+test('숨김 member·public 은 admin·off 로 좁힐 수 있고, 다른 키 OFF 는 숨김 값을 보존', async () => {
  for(const from of ['member','public']){
   const target=fake({value:json({[KEY]:'public',[HIDDEN]:from})});
   await rejects(target.call({action:'publish',environment:'preview',expectedRevision:3,expectedEtag:'etag-1',changes:[{key:HIDDEN,from,to:from}]}),'invalid-argument');

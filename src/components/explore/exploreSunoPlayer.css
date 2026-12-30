@@ -214,14 +214,14 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 @container (width < 400px) {
   .suno-dock:not([data-suno-rail]) .suno-toolbar:has(> .suno-handle) > .suno-author { --suno-author-w:88px; }
 }
-/* The creator leaves the button group (which stays at the right edge): up to
-   450px to its left, never past --suno-author-left. In the compact layout that
-   is where the official title starts, just right of the thumbnail; the row
-   above the title is otherwise empty. */
+/* The creator leaves the button group (which stays at the right edge). Narrow:
+   as far left as --suno-author-left, which in the compact layout is where the
+   official title starts, just right of the thumbnail. Wide: only 48px (about
+   52px to the first button circle). */
 .suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-author {
   --suno-author-left:min(32.33cqw - 3px, 144px);
   position:absolute; top:0;
-  right:max(100%, min(100% + 450px, 100cqw - 4px - var(--suno-author-left) - var(--suno-author-w)));
+  right:max(100%, min(var(--suno-author-reach, 100cqw), 100cqw - 4px - var(--suno-author-left) - var(--suno-author-w)));
 }
 /* Integrated: the title shares this row, so stop after its estimated end
    (the same 108 + title + 160 as fitsIntegratedToolbar). */
@@ -231,6 +231,9 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 }
 @container (width < 676px) {
   .suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-author { justify-content:flex-start; }
+}
+@container (width >= 676px) {
+  .suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-author { --suno-author-reach:calc(100% + 48px); }
 }
 /* Keep only the official thumbnail in colour; the mask never takes pointer input.
    --art-* is where the embed draws it: 8px inset 84px in the 100px frame; in the

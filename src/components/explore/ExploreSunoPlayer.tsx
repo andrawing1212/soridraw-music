@@ -137,8 +137,13 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
     <>
       {collapsed && <button type="button" className="suno-thumb"
         aria-label={request.title+' · 플레이어 펼치기'} onClick={()=>changeMini(false)}>
-        {request.coverUrl ? <img alt="" referrerPolicy="no-referrer" src={request.coverUrl}/> : <span aria-hidden="true">♫</span>}
-        <strong>{request.title}</strong>
+        {/* Marks the selected (active) song only: the embed reports no play or pause state. */}
+        <span className="suno-art" aria-hidden="true">
+          {request.coverUrl && <img alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
+          <span className="suno-ring"/>
+          <span className="suno-eq"><i/><i/><i/><i/></span>
+        </span>
+        <strong><span>{request.title}</span></strong>
       </button>}
       {!collapsed && framed && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
       <div ref={toolbar} className="suno-toolbar" data-mini={collapsed} data-requires-rail={!collapsed} onKeyDown={e=>{

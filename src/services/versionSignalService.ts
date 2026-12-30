@@ -1,4 +1,5 @@
 import '../firebase';
+import { getSplitFrameReadEnvironment, type SplitFrameEnvironment } from '../constants/splitFrameGlobal';
 import { getApp } from 'firebase/app';
 import {
   activate,
@@ -25,25 +26,33 @@ export const SPLIT_FRAME_REMOTE_PARAMS = {
 export type SplitFrameRemoteState = { mode: 'pure-pane' | 'local-responsive' | 'pure-pane-hybrid'; revision: number; ready: boolean };
 let splitFrameRemoteState: SplitFrameRemoteState = { mode: 'pure-pane-hybrid', revision: 0, ready: false };
 export const readSplitFrameRemoteState = (): SplitFrameRemoteState => ({ ...splitFrameRemoteState });
-const splitFrameEnvironment = () => {
-  if (typeof window === 'undefined') return null;
-  const host = window.location.hostname.toLowerCase();
-  if (host === 'preview.soridraw.com') return 'preview';
-  if (host === 'test.soridraw.com') return 'test';
-  if (host === 'soridraw.com' || host === 'www.soridraw.com') return 'production';
-  return null;
-};
-const publishSplitFrameRemote = (raw: string, ready: boolean) => {
-  let mode: SplitFrameRemoteState['mode'] = 'pure-pane-hybrid';
-  let revision = 0;
+const splitFrameSharedKey = (env: SplitFrameEnvironment) => `soridraw_split_frame_shared_v1_${env}`;
+const parseSplitFrameState = (raw: string): Pick<SplitFrameRemoteState, 'mode' | 'revision'> | null => {
   try {
     const parsed = JSON.parse(raw || '{}');
     if (parsed && (parsed.mode === 'pure-pane' || parsed.mode === 'local-responsive' || parsed.mode === 'pure-pane-hybrid') &&
       Number.isSafeInteger(parsed.revision) && parsed.revision >= 0) {
-      mode = parsed.mode;
-      revision = parsed.revision;
+      return { mode: parsed.mode, revision: parsed.revision };
     }
   } catch { /* Unconfigured parameter keeps the safe app448 Hybrid fallback. */ }
+  return null;
+};
+// Remote Config activate() returns false (and keeps this tab's old memory)
+// when another tab activated first. Share the confirmed value through the
+// browser's storage event instead of fetching again.
+const shareSplitFrameRemote = () => {
+  const env = getSplitFrameReadEnvironment();
+  if (!env || !splitFrameRemoteState.ready) return;
+  const { mode, revision } = splitFrameRemoteState;
+  try { localStorage.setItem(splitFrameSharedKey(env), JSON.stringify({ mode, revision })); } catch {}
+};
+const onSplitFrameStorage = (event: StorageEvent) => {
+  const env = getSplitFrameReadEnvironment();
+  if (!env || event.key !== splitFrameSharedKey(env) || !parseSplitFrameState(event.newValue || '')) return;
+  publishSplitFrameRemote(event.newValue!, true);
+};
+const publishSplitFrameRemote = (raw: string, ready: boolean) => {
+  const { mode, revision } = parseSplitFrameState(raw) ?? { mode: 'pure-pane-hybrid' as const, revision: 0 };
   // Ignore older activated/cached Remote Config values after a newer
   // confirmed save; never roll the Studio mode back on page navigation.
   if (revision < splitFrameRemoteState.revision ||
@@ -58,13 +67,16 @@ const publishSplitFrameRemote = (raw: string, ready: boolean) => {
 export const publishConfirmedSplitFrameRemote = (mode: SplitFrameRemoteState['mode'], revision: number) => {
   if (!Number.isSafeInteger(revision) || revision < splitFrameRemoteState.revision) return;
   publishSplitFrameRemote(JSON.stringify({ mode, revision }), true);
+  shareSplitFrameRemote();
 };
 
 const notifySplitFrameRemote = (remoteConfig: ReturnType<typeof getRemoteConfig>, ready: boolean) => {
-  const env = splitFrameEnvironment();
+  const env = getSplitFrameReadEnvironment();
   if (!env) return;
   const key = SPLIT_FRAME_REMOTE_PARAMS[env];
-  publishSplitFrameRemote(getString(remoteConfig, key), ready && getValue(remoteConfig, key).getSource() === 'remote');
+  const fromServer = getValue(remoteConfig, key).getSource() === 'remote';
+  publishSplitFrameRemote(getString(remoteConfig, key), ready && fromServer);
+  if (fromServer) shareSplitFrameRemote();
 };
 
 
@@ -161,6 +173,7 @@ export const stopPreviewVersionSignal = () => {
   try { unsubscribe?.(); } catch {}
   unsubscribe = null;
   startPromise = null;
+  if (typeof window !== 'undefined') window.removeEventListener?.('storage', onSplitFrameStorage);
   splitFrameRemoteState = { ...splitFrameRemoteState, ready: false };
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(SPLIT_FRAME_REMOTE_EVENT, { detail: { ...splitFrameRemoteState } }));
@@ -176,7 +189,7 @@ let splitFrameBootstrapPromise: Promise<void> | null = null;
 export const ensureSplitFrameRemoteBootstrap = (): Promise<void> => {
   if (splitFrameBootstrapPromise) return splitFrameBootstrapPromise;
   splitFrameBootstrapPromise = (async () => {
-    const env = splitFrameEnvironment();
+    const env = getSplitFrameReadEnvironment();
     if (!env || !(await isSupported())) return;
     await startPreviewVersionSignal();
     const remoteConfig = getRemoteConfig(getApp());
@@ -215,6 +228,7 @@ export const startPreviewVersionSignal = (): Promise<void> => {
     }
 
     publishDiagnostics({ enabled: true, status: 'connecting', error: '' });
+    window.addEventListener?.('storage', onSplitFrameStorage);
     if (!(await isSupported())) {
       publishDiagnostics({ status: 'error', error: 'Remote Config IndexedDB unsupported' });
       return;
@@ -261,7 +275,7 @@ export const startPreviewVersionSignal = (): Promise<void> => {
       next: (configUpdate) => {
         void (async () => {
           const updatedKeys = Array.from(configUpdate.getUpdatedKeys());
-          const env = splitFrameEnvironment();
+          const env = getSplitFrameReadEnvironment();
           const frameChanged = !!env && updatedKeys.includes(SPLIT_FRAME_REMOTE_PARAMS[env]);
           const versionChanged = updatedKeys.includes(PREVIEW_VERSION_SIGNAL_PARAM);
           const flagKey = getFeatureFlagRemoteParam();

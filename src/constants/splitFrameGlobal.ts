@@ -23,3 +23,20 @@ export const getSplitFrameEnvironment = (): SplitFrameEnvironment | null => {
   if (host === 'soridraw.com' || host === 'www.soridraw.com') return 'production';
   return null;
 };
+
+// 공개 읽기(Remote Config 키 선택) 전용 Hosting 기본 도메인. 마스터 쓰기 환경 판별(위 함수)은 넓히지 않는다.
+const HOSTING_DEFAULT_READ_DOMAINS: Readonly<Record<string, SplitFrameEnvironment>> = {
+  'soridraw-preview.web.app': 'preview',
+  'soridraw-preview.firebaseapp.com': 'preview',
+  'soridraw-test.web.app': 'test',
+  'soridraw-test.firebaseapp.com': 'test',
+  'soridraw.web.app': 'production',
+  'soridraw.firebaseapp.com': 'production',
+  'soridraw-app-866a5.web.app': 'production',
+  'soridraw-app-866a5.firebaseapp.com': 'production',
+};
+
+export const getSplitFrameReadEnvironment = (): SplitFrameEnvironment | null => {
+  if (typeof window === 'undefined') return null;
+  return getSplitFrameEnvironment() ?? HOSTING_DEFAULT_READ_DOMAINS[window.location.hostname.toLowerCase()] ?? null;
+};

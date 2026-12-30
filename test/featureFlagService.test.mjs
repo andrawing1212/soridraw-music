@@ -246,6 +246,7 @@ async function startSignal(remote, { activateResult = true, fetchResult = true }
     'firebase/app': stub('export const getApp = () => ({});'),
     'firebase/remote-config': remoteConfigUrl,
     './featureFlagService': service,
+    '../constants/splitFrameGlobal': frameUrl,
   }));
   await signal.startPreviewVersionSignal();
   await signal.startPreviewVersionSignal();

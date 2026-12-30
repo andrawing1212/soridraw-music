@@ -1,4 +1,5 @@
-import { footerViewportOcclusion, studioRailDockBounds } from './sunoLayout';
+import { footerViewportOcclusion, routeEntryMini, studioDockInsets, studioRailDockBounds } from './sunoLayout';
+import { isSoridrawPhoneDevice } from '../../services/themePreferences';
 import LegacySunoDock from './LegacySunoDock';
 import { LEGACY_EMBED, NOTE_EMBED, RESPONSIVE_EMBED, HIDDEN_EMBED, mayRetainHiddenPlayback, NOTE_PLAYER_REGISTRY, useNotePlaybackAccess, useResponsivePlayback, resolveResponsiveSession } from './sunoFeatureGates';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -70,6 +71,18 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
   const [railClosed,setRailClosed]=useState(false);
   const [railNotice,setRailNotice]=useState(false);
   const host=useRef<HTMLDivElement>(null);
+  // Collapse belongs to one request: a newly selected song starts open.
+  const [miniSession,setMiniSession]=useState<Session|null>(null);
+  const previousPath=useRef(pathname);
+  // Phones: entering Workspace collapses, entering Explore expands. Only with the
+  // hidden-playback grant; without it the player stays visible. The same iframe
+  // stays mounted and no playback command is sent.
+  useLayoutEffect(() => {
+    const next = routeEntryMini(previousPath.current, pathname);
+    previousPath.current = pathname;
+    if (next === null || !(isSoridrawPhoneDevice() || window.matchMedia('(max-width: 639px)').matches)) return;
+    setMiniSession(next && canRetainMini ? session : null);
+  }, [pathname]);
   // Keep the portal and iframe in place. Only measure the current route's hosts.
   useLayoutEffect(() => {
     const dock = host.current;
@@ -111,10 +124,10 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
       const folded = pane?.getAttribute('aria-hidden') === 'true';
       const box = (folded ? builder : pane)?.getBoundingClientRect();
       const hit = divider?.getBoundingClientRect();
-      const area = studio ? (box && box.width >= 288 ? box : main?.getBoundingClientRect()) : undefined;
-      let left = area?.width ? Math.max(0, area.left) : 0;
-      let right = area?.width ? Math.max(0, document.documentElement.clientWidth - area.right) : 0;
-      if (studio && !folded && hit?.width && hit.left < (area?.right ?? 0) && hit.right > left) left = hit.right;
+      const { left, right } = studio ? studioDockInsets(document.documentElement.clientWidth,
+        folded ? null : pane?.getBoundingClientRect(), builder?.getBoundingClientRect(), hit,
+        document.querySelector('.soridraw-studio-left-panel')?.getBoundingClientRect(),
+        rail?.getBoundingClientRect()) : { left: 0, right: 0 };
       dock!.style.setProperty('--pane-left', left + 'px');
       dock!.style.setProperty('--pane-right', right + 'px');
       // Only lift floating controls that share horizontal space with this dock.
@@ -269,7 +282,8 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
   return createPortal(
     <div ref={host} className="suno-dock" data-selection-keep="true"
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
-      <SunoEmbedPlayer railClosed={railClosed} request={session} close={close} badge={badge} canRetainMini={canRetainMini} />
+      <SunoEmbedPlayer railClosed={railClosed} request={session} close={close} badge={badge} canRetainMini={canRetainMini}
+        mini={miniSession===session} setMini={next => setMiniSession(next ? session : null)} />
       {railNotice && <div className="suno-rail-notice" role="status">재생을 유지하려면 오른쪽 메뉴를 열어 두세요. 플레이어를 닫으면 메뉴를 접을 수 있어요.</div>}
     </div>, document.body);
 }

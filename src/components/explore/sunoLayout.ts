@@ -24,14 +24,12 @@ export function footerViewportOcclusion(footer: LayoutRect, dock: LayoutRect) {
   return Math.max(0, Math.min(footer.bottom - footer.top, footer.bottom - dock.top));
 }
 
-const WORKSPACE_PATHS = ['/studio', '/history', '/suno-library'];
-
 // Route-entry default on phones: true = collapse, false = expand, null = keep
-// the user's choice. Moves inside Workspace are not a new entry.
+// the user's choice. Explore expands; every other page, including ones added
+// later, collapses. Only a page change counts, never a re-render.
 export function routeEntryMini(from: string, to: string): boolean | null {
-  if (from === to) return null;
-  if (to === '/explore') return false;
-  return WORKSPACE_PATHS.includes(to) && !WORKSPACE_PATHS.includes(from) ? true : null;
+  const explore = (path: string) => /^\/explore(\/|$)/.test(path);
+  return from === to || (explore(from) && explore(to)) ? null : !explore(to);
 }
 
 // Studio bottom dock. Only a side-by-side split keeps the player inside the

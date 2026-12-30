@@ -184,28 +184,52 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 .suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > .suno-frame { grid-area:1 / 1; }
 .suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > p { align-self:end; }
 .suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > .suno-toolbar { top:4px; right:4px; }
-/* Toolbar does not fit beside the title: no separate action row or column. The
-   official 144px compact layout puts its title 31px below the iframe top, so
-   starting the iframe 13px down keeps the 44px toolbar inside the player, above
-   the title. The frame is always full width, so the title and progress bar vary
-   with the dock. Also used while the song address is being resolved. */
-.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) {
-  grid-template-columns:minmax(0,1fr); grid-template-rows:154px; height:154px; background:#2b2b2b;
+/* Toolbar does not fit over the title. At 100px the official embed is complete
+   only at 320-342px wide or from 479px; between, its art, logo and play button
+   are clipped. From a 408px dock the frame is therefore capped at 340px (full
+   width minus the 88px controls column from 567px), keeping the 100px height. */
+@container (width >= 408px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) {
+    grid-template-columns:minmax(0,340px) minmax(88px,1fr); grid-template-rows:100px; height:100px;
+    background:linear-gradient(#2b2b2b,#1d1d1d);
+  }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) > :is(.suno-frame,p) { grid-area:1 / 1; }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"] {
+    position:static; grid-area:1 / 2; height:100px; flex-wrap:wrap; align-content:center; justify-content:flex-end; background:none;
+  }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"] > .suno-author {
+    width:100%; max-width:100%; justify-content:center;
+  }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"]:has(> .suno-handle) > .suno-author { width:calc(100% - 44px); }
 }
-.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"] { background:none; }
-.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) > :is(.suno-frame,p) {
-  grid-area:1 / 1; align-self:end;
+@container (width >= 567px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) {
+    grid-template-columns:minmax(0,1fr) 88px;
+  }
 }
-.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame:not([hidden]) { height:141px; overflow:hidden; }
-.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame iframe { height:144px; }
-/* With the collapse handle, a shorter creator name keeps the toolbar off the art. */
-@container (width < 400px) {
+/* Narrow column: avatar only (the link keeps its accessible name). */
+@container (408px <= width < 448px) or (width >= 567px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"] > .suno-author:has(img) > span { display:none; }
+}
+/* Below 408px there is no room for that column: the 144px compact layout puts
+   its title 31px below the iframe top, so starting the iframe 13px down keeps
+   the 44px toolbar inside the player, above the title. */
+@container (width < 408px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) {
+    grid-template-columns:minmax(0,1fr); grid-template-rows:154px; height:154px; background:#2b2b2b;
+  }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"] { background:none; }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) > :is(.suno-frame,p) {
+    grid-area:1 / 1; align-self:end;
+  }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame:not([hidden]) { height:141px; overflow:hidden; }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame iframe { height:144px; }
+  /* With the collapse handle, a shorter creator name keeps the toolbar off the art. */
   .suno-dock:not([data-suno-rail]) .suno-toolbar:has(> .suno-handle) > .suno-author { width:88px; }
 }
 /* Keep only the official thumbnail in colour; the mask never takes pointer input.
-   --art-* is where the embed draws it: 8px inset 84px in the 100px frame; in the
-   144px frame it scales with width (up to 133px near 470px), is 128px from
-   475px, then 112px at 16px from 480px.
+   --art-* is where the embed draws it: 8px inset 84px in a 100px frame from
+   479px; below that it scales with the frame width, in either height.
    Without backdrop-filter support, or below 320px (no art), the frame stays gray. */
 @supports ((backdrop-filter:grayscale(1)) or (-webkit-backdrop-filter:grayscale(1))) {
   @container (width >= 320px) {
@@ -223,17 +247,14 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
         var(--art-x) calc(var(--art-y) + 5px), 0 0);
     }
   }
-  @container (320px <= width < 475px) {
+  @container (320px <= width < 408px) {
     .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after {
       --art-x:9px; --art:calc(32.33cqw - 21px); --art-y:max(9px, calc(72px - var(--art) / 2));
     }
   }
-  @container (475px <= width < 480px) {
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after { --art-x:9px; --art-y:9px; --art:126px; }
-  }
-  @container (width >= 480px) {
+  @container (408px <= width < 567px) {
     .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after {
-      --art-x:16px; --art-y:16px; --art:112px;
+      --art-x:9px; --art-y:9px; --art:calc(min(340px, 100cqw - 88px) * .3233 - 21px);
     }
   }
 }

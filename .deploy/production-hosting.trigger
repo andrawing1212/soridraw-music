@@ -1,4 +1,4 @@
 {
-  "source": "0f99f10ce48abf70177753c44ba819d291200667",
-  "mode": "hosting-only"
+  "source": "f911e86983dbef0ff328b244c2b5ad984264c2ac",
+  "mode": "auth-check"
 }

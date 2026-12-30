@@ -198,6 +198,22 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 }
 .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame:not([hidden]) { height:141px; overflow:hidden; }
 .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame iframe { height:144px; }
+/* Smaller glyphs inside unchanged 44px targets (the toolbar bottom still meets
+   the official title, so height stays). Glyphs sit off-centre toward their
+   neighbour; 44px targets never overlap. Rail and mini toolbars keep theirs. */
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-author img { width:20px; height:20px; }
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-author span { font-size:11px; }
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] button {
+  --dot-x:50%; font-size:15px; background:radial-gradient(circle at var(--dot-x) 50%,#ffffff17 12px,transparent 12.5px);
+}
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] .suno-chevron { width:8px; height:8px; }
+/* more + close: 4px between the 25px circles. */
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-more > button { --dot-x:31.5px; padding-left:19px; }
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-close { --dot-x:16.5px; padding-right:11px; }
+/* handle + more + close: three 44px targets cannot all be 4px apart; 9.5px each. */
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-handle { --dot-x:31.5px; padding-left:19px; }
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"]:has(> .suno-handle) > .suno-more > button { --dot-x:50%; padding-left:0; }
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"]:has(> .suno-handle) > .suno-close { --dot-x:12.5px; padding-right:19px; }
 /* With the collapse handle, a shorter creator name keeps the toolbar off the art. */
 @container (width < 400px) {
   .suno-dock:not([data-suno-rail]) .suno-toolbar:has(> .suno-handle) > .suno-author { width:88px; }

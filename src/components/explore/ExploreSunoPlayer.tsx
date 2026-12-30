@@ -91,16 +91,17 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   const moreButton = useRef<HTMLButtonElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const framed = !!target?.frame && !failed;
+  // Title and width only, so the toolbar does not move when the address resolves.
   useLayoutEffect(() => {
     const player = toolbar.current?.parentElement;
     if (!player) return;
     const fit = () => { player.toggleAttribute('data-integrated',
-      framed && !collapsed && fitsIntegratedToolbar(player.clientWidth, request.title, canCollapse)); };
+      !collapsed && fitsIntegratedToolbar(player.clientWidth, request.title, canCollapse)); };
     fit();
     const size = new ResizeObserver(fit);
     size.observe(player);
     return () => { size.disconnect(); player.removeAttribute('data-integrated'); };
-  }, [framed, collapsed, canCollapse, request.title]);
+  }, [collapsed, canCollapse, request.title]);
   useEffect(() => { if (railClosed) setMoreOpen(false); }, [railClosed]);
   // Revocation/error expands synchronously via the derived value, then clears
   // the stored request. A subsequently enabled flag never auto-collapses.

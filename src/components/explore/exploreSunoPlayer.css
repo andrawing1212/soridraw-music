@@ -175,7 +175,7 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 .suno-dock .suno-badge { bottom:100%; right:0; pointer-events:none; }
 .suno-dock .suno-more:has(.suno-more-menu) { z-index:2; }
 /* One fixed creator hit area (avatar + name) so nothing moves while loading. */
-.suno-dock:not([data-suno-rail]) .suno-author { width:128px; max-width:128px; justify-content:flex-end; }
+.suno-dock:not([data-suno-rail]) .suno-author { --suno-author-w:128px; width:var(--suno-author-w); max-width:128px; justify-content:flex-end; }
 /* Title fits beside the controls (measured in the player): the toolbar sits in the
    official embed's empty upper-right area, above its progress bar and logo. */
 .suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] {
@@ -212,7 +212,28 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 .suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] .suno-chevron { width:8px; height:8px; }
 /* With the collapse handle, a shorter creator name keeps the toolbar off the art. */
 @container (width < 400px) {
-  .suno-dock:not([data-suno-rail]) .suno-toolbar:has(> .suno-handle) > .suno-author { width:88px; }
+  .suno-dock:not([data-suno-rail]) .suno-toolbar:has(> .suno-handle) > .suno-author { --suno-author-w:88px; }
+}
+/* The creator leaves the button group (which stays at the right edge). Narrow:
+   as far left as --suno-author-left, which in the compact layout is where the
+   official title starts, just right of the thumbnail. Wide: only 48px (about
+   52px to the first button circle). */
+.suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-author {
+  --suno-author-left:min(32.33cqw - 3px, 144px);
+  position:absolute; top:0;
+  right:max(100%, min(var(--suno-author-reach, 100cqw), 100cqw - 4px - var(--suno-author-left) - var(--suno-author-w)));
+}
+/* Integrated: the title shares this row, so stop after its estimated end
+   (the same 108 + title + 160 as fitsIntegratedToolbar). */
+.suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > .suno-toolbar[data-mini="false"] > .suno-author {
+  --suno-author-left:calc(var(--suno-title-w, 0px) + 268px);
+  background:#242426e6; border-radius:22px;
+}
+@container (width < 676px) {
+  .suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-author { justify-content:flex-start; }
+}
+@container (width >= 676px) {
+  .suno-dock:not([data-suno-rail]) .suno-toolbar[data-mini="false"] > .suno-author { --suno-author-reach:calc(100% + 48px); }
 }
 /* Keep only the official thumbnail in colour; the mask never takes pointer input.
    --art-* is where the embed draws it: 8px inset 84px in the 100px frame; in the

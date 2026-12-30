@@ -279,8 +279,11 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
     };
   }, [pathname]);
 
+  // Estimated official title width: how far left the creator may move.
+  const titleWidth=Array.from(session.title).reduce((sum,char)=>sum+(char.codePointAt(0)! >= 0x1100 ? 15 : 10.5),0);
   return createPortal(
     <div ref={host} className="suno-dock" data-selection-keep="true"
+      style={{'--suno-title-w':titleWidth+'px'} as React.CSSProperties}
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
       <SunoEmbedPlayer railClosed={railClosed} request={session} close={close} badge={badge} canRetainMini={canRetainMini}
         mini={miniSession===session} setMini={next => setMiniSession(next ? session : null)} />

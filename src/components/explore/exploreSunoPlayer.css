@@ -174,18 +174,38 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 }
 .suno-dock .suno-badge { bottom:100%; right:0; pointer-events:none; }
 .suno-dock .suno-more:has(.suno-more-menu) { z-index:2; }
+/* One fixed creator hit area (avatar + name) so nothing moves while loading. */
+.suno-dock:not([data-suno-rail]) .suno-author { width:128px; max-width:128px; justify-content:flex-end; }
+/* Wide fallback for long titles: reserved column, creator on its own second row. */
 @container (width >= 676px) {
-  .suno-dock .explore-suno:has(.suno-toolbar[data-mini="false"]) {
-    display:block;
-    padding-right:calc(88px + var(--author-space,0px) + var(--fold-space,0px));
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"] {
+    position:static; grid-area:1 / 2; width:104px; justify-content:flex-end; flex-wrap:wrap; align-content:flex-start; background:none;
   }
-  .explore-suno:has(.suno-author) { --author-space:44px; }
-  .explore-suno:has(.suno-handle) { --fold-space:44px; }
-  /* Overlay the name beneath the avatar inside the reserved control area. */
-  .suno-dock .suno-author { width:44px; justify-content:center; }
-  .suno-dock .suno-author span { position:absolute; top:44px; left:0; right:0; padding:4px; text-align:center; }
-  .suno-dock .suno-author:not(:has(img))::before { content:'♪'; }
-
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"]:has(.suno-handle) { width:148px; }
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"] > .suno-author {
+    order:1; width:100%; max-width:100%; justify-content:center;
+  }
+}
+/* Title fits beside the controls (measured in the player): the toolbar sits in the
+   official embed's empty upper-right area, above its progress bar and logo. */
+.suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] {
+  grid-template-columns:minmax(0,1fr); grid-template-rows:100px; height:100px;
+}
+.suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > .suno-frame { grid-area:1 / 1; }
+.suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > .suno-toolbar { top:4px; right:4px; }
+/* Keep only the official thumbnail (8px inset, 84px; embed width 480px and up) in
+   colour. The mask never takes pointer input. Without backdrop-filter support, or
+   below this width, the whole frame stays grayscale. */
+@supports ((backdrop-filter:grayscale(1)) or (-webkit-backdrop-filter:grayscale(1))) {
+  @container (width >= 500px) {
+    .suno-dock:not([data-suno-rail]) .suno-frame { position:relative; filter:none; }
+    .suno-dock:not([data-suno-rail]) .suno-frame::after {
+      content:''; position:absolute; inset:0; pointer-events:none;
+      -webkit-backdrop-filter:grayscale(1); backdrop-filter:grayscale(1);
+      clip-path:polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+        8px 13px, 13px 8px, 87px 8px, 92px 13px, 92px 87px, 87px 92px, 13px 92px, 8px 87px, 8px 13px, 0 0);
+    }
+  }
 }
 /* Avoid the variable-height 321–479px iframe range entirely. Use the
    previously measured 300px frame without art or 272px alongside existing art.
@@ -197,7 +217,7 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 }
 @container (320px <= width < 500px) {
   .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) {
-    grid-template-columns:minmax(48px,1fr) 272px;
+    grid-template-columns:minmax(48px,96px) 272px; justify-content:center; column-gap:clamp(0px,calc(100cqw - 320px),6px);
     grid-template-rows:44px 100px; height:144px;
   }
   .suno-dock:not([data-suno-rail]) .explore-suno:has(> .suno-cover) .suno-frame {

@@ -32,12 +32,14 @@ test('확인한 단축 링크만 서버 호출 없이 즉시 읽는다', async (
   assert.equal(calls, 1);
 });
 
-test('Workspace 진입은 접기, Explore 진입은 펼치기, 그 밖은 유지', () => {
-  for (const to of ['/studio', '/history', '/suno-library']) assert.equal(app.routeEntryMini('/explore', to), true);
-  assert.equal(app.routeEntryMini('/studio', '/explore'), false);
-  assert.equal(app.routeEntryMini('/history', '/studio'), null);
-  assert.equal(app.routeEntryMini('/studio', '/studio'), null);
-  assert.equal(app.routeEntryMini('/explore', '/my-page'), null);
+test('Explore 진입은 펼치기, 그 밖의 모든 페이지 진입은 접기, 같은 페이지는 유지', () => {
+  const others = ['/', '/studio', '/history', '/suno-library', '/my-page', '/suno-api-settings', '/lab',
+    '/support', '/admin/users', '/added-later', '/explorer'];
+  for (const to of others) assert.equal(app.routeEntryMini('/explore', to), true, to);
+  for (const from of others) assert.equal(app.routeEntryMini(from, '/explore'), false, from);
+  assert.equal(app.routeEntryMini('/history', '/studio'), true);
+  for (const path of ['/explore', ...others]) assert.equal(app.routeEntryMini(path, path), null);
+  assert.equal(app.routeEntryMini('/explore', '/explore/'), null);
 });
 
 test('좌우 분할만 결과 영역 안에 두고 그 밖은 레일 사이 전체를 쓴다', () => {

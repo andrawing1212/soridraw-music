@@ -74,8 +74,8 @@ function ResponsiveDock({session,close,badge,canRetainMini}:{session:Session;clo
   // Collapse belongs to one request: a newly selected song starts open.
   const [miniSession,setMiniSession]=useState<Session|null>(null);
   const previousPath=useRef(pathname);
-  // Phones: entering Workspace collapses, entering Explore expands. Only with the
-  // hidden-playback grant; without it the player stays visible. The same iframe
+  // Phones: entering Explore expands, entering any other page collapses. Only with
+  // the hidden-playback grant; without it the player stays visible. The same iframe
   // stays mounted and no playback command is sent.
   useLayoutEffect(() => {
     const next = routeEntryMini(previousPath.current, pathname);

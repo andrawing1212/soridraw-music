@@ -107,11 +107,13 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
     return () => { size.disconnect(); player.removeAttribute('data-integrated'); };
   }, [collapsed, canCollapse, request.title]);
   useEffect(() => { if (railClosed) setMoreOpen(false); }, [railClosed]);
+  // A page change during a short-link lookup has no frame to hide yet.
+  const awaitingFrame = canRetainMini && resolving;
   // Revocation/error expands synchronously via the derived value, then clears
   // the stored request. A subsequently enabled flag never auto-collapses.
   useEffect(() => {
-    if (!legacy && requestedMini && !canCollapse) setCollapsed(false);
-  }, [legacy, requestedMini, canCollapse, setCollapsed]);
+    if (!legacy && requestedMini && !canCollapse && !awaitingFrame) setCollapsed(false);
+  }, [legacy, requestedMini, canCollapse, awaitingFrame, setCollapsed]);
   const changeMini = (next: boolean) => {
     if (!canCollapse) return;
     setMoreOpen(false);

@@ -5,6 +5,7 @@ import type { FeatureState } from '../../../constants/featureRegistry';
 import { useFeatureAccess, useFeatureVersionChoice } from '../../../hooks/useFeatureAccess';
 import FeatureTestBadge from '../../common/FeatureTestBadge';
 import {
+  ADMIN_TEST_ONLY_KEYS,
   canSelectState,
   getPublishAvailabilityNote,
   getFeatureLocation,
@@ -23,15 +24,18 @@ function DeviceVersion({ view, row }: { view: FeatureAdminView; row: FeatureFlag
   const { definition, current } = row;
   const { key, kind } = definition;
   // 이 화면은 관리자 전용이고 관리자에게는 기존 메뉴 제한이 없다.
-  const access = useFeatureAccess(key, { parentAllowed: key !== 'explore.sunoHiddenPlayback', versionApply: 'immediate', registry: view.registry });
+  const adminTestOnly = ADMIN_TEST_ONLY_KEYS.includes(key);
+  const access = useFeatureAccess(key, { parentAllowed: !adminTestOnly || current === 'admin', versionApply: 'immediate', registry: view.registry });
   const legacyVerified = view.display[key]?.legacyVerified === true;
   // 선택 버튼을 쓸 수 있는 경우(관리자 선공개 + 호환 확인)에만 관리자 서버 확인을 요청한다.
   const { canChoose, choice, setChoice } = useFeatureVersionChoice(key, undefined, {
     verifyAdmin: kind === 'version' && current === 'admin' && legacyVerified && access.allowed,
   });
   const unverifiedAdmin = !canChoose;
-  const running = key !== 'explore.sunoHiddenPlayback' && (kind === 'version' ? access.usesNewVersion : access.allowed);
-  const deviceText = key === 'explore.sunoHiddenPlayback' ? '정책 확인 전 비활성 고정' : !access.allowed
+  // This admin contract does not enable playback by itself; the player gate is a separate candidate.
+  const running = !adminTestOnly && (kind === 'version' ? access.usesNewVersion : access.allowed);
+  const deviceText = adminTestOnly ? (current === 'admin' && access.allowed && !access.loading && canChoose
+    ? '관리자 테스트 설정 허용 · 플레이어 적용 별도 확인' : '비공개 또는 접근 확인 전 · 테스트 미허용') : !access.allowed
     ? (unverifiedAdmin ? '확인 불가(관리자 서버 확인 전) · 지금은 닫힘' : '이용 불가(차단)')
     : kind !== 'version'
       ? '사용 가능'

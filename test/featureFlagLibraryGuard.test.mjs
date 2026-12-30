@@ -107,7 +107,7 @@ test('화면 규칙: 게시 후보·직전 되돌리기를 막고, 복구와 무
   const newKeys = ['explore.sunoResponsivePlayer','musicNote.sunoEmbedPlayback','explore.sunoHiddenPlayback'];
   const legacy = FEATURE_DEFINITIONS.filter(({key}) => !newKeys.includes(key));
   assert.deepEqual(buildExplicitOffChanges(closed,legacy).map(({ key }) => key), [SUNO]);
-  assert.deepEqual(buildExplicitOffChanges(closed).map(({ key }) => key), [SUNO,...newKeys.slice(0,2)]);
+  assert.deepEqual(buildExplicitOffChanges(closed).map(({ key }) => key), [SUNO,...newKeys]);
 });
 
 test('기능 공개 탭: 라이브러리는 현재 값과 전체 공개만 누를 수 있고, 다른 페이지는 그대로', async () => {

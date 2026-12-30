@@ -60,7 +60,7 @@ export function createSunoShareResolver({
     }
   };
 
-  return async (value: string, signal: AbortSignal): Promise<string | null> => {
+  const resolve = async (value: string, signal: AbortSignal): Promise<string | null> => {
     const source = parse(value);
     if (signal.aborted || !source) return null;
     // 이미 정규 주소면 Worker 를 부르지 않는다.
@@ -86,4 +86,14 @@ export function createSunoShareResolver({
       });
     });
   };
+
+  // 이미 확인한 주소만 즉시 읽는다. 토큰·Worker 호출이 없다.
+  const peek = (value: string): string | null => {
+    const source = parse(value);
+    if (!source || source.frame) return source?.frame ?? null;
+    const id = known.get(source.original.slice(source.original.lastIndexOf('/') + 1));
+    return id ? 'https://suno.com/embed/' + id : null;
+  };
+
+  return Object.assign(resolve, { peek });
 }

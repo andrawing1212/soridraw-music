@@ -24,6 +24,43 @@ export function footerViewportOcclusion(footer: LayoutRect, dock: LayoutRect) {
   return Math.max(0, Math.min(footer.bottom - footer.top, footer.bottom - dock.top));
 }
 
+const WORKSPACE_PATHS = ['/studio', '/history', '/suno-library'];
+
+// Route-entry default on phones: true = collapse, false = expand, null = keep
+// the user's choice. Moves inside Workspace are not a new entry.
+export function routeEntryMini(from: string, to: string): boolean | null {
+  if (from === to) return null;
+  if (to === '/explore') return false;
+  return WORKSPACE_PATHS.includes(to) && !WORKSPACE_PATHS.includes(from) ? true : null;
+}
+
+// Studio bottom dock. Only a side-by-side split keeps the player inside the
+// result pane; every other layout uses everything between the visible rails.
+export function studioDockInsets(
+  viewportWidth: number,
+  pane: LayoutRect | null | undefined,
+  builder: LayoutRect | null | undefined,
+  splitter: LayoutRect | null | undefined,
+  leftRail: LayoutRect | null | undefined,
+  rightRail: LayoutRect | null | undefined,
+) {
+  const width = (rect?: LayoutRect | null) => rect ? rect.right - rect.left : 0;
+  if (pane && width(pane) >= 288 && builder && width(builder) > 0 && pane.left >= builder.right - 1) {
+    const hit = width(splitter) > 0 && splitter!.left < pane.right && splitter!.right > pane.left;
+    return {
+      left: Math.max(0, pane.left, hit ? splitter!.right : 0),
+      right: Math.max(0, viewportWidth - pane.right),
+    };
+  }
+  // A rail touches its own edge; an off-screen or full-width drawer is not one.
+  const rail = (rect?: LayoutRect | null) => width(rect) > 0 && width(rect) < viewportWidth / 2;
+  return {
+    left: rail(leftRail) && leftRail!.left <= 1 ? Math.max(0, leftRail!.right) : 0,
+    right: rail(rightRail) && Math.abs(viewportWidth - rightRail!.right) <= 16
+      ? Math.max(0, viewportWidth - rightRail!.left) : 0,
+  };
+}
+
 // Desktop Studio's actual right rail is the only anchor; no center fallback.
 // The normal 292px rail leaves 280px for the card (6px side margins).
 export function studioRailDockBounds(rail: LayoutRect, viewportWidth: number, viewportHeight: number) {

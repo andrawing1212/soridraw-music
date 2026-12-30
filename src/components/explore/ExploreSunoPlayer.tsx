@@ -69,9 +69,11 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   const [failed, setFailed] = useState(false);
   const known = playbackTarget(request.selected, request.primary);
   const short = known && !known.frame ? known.original : null;
-  const [resolved, setResolved] = useState<string | null | undefined>();
+  // A song already looked up in this session mounts its iframe on the first render.
+  const [resolved, setResolved] = useState<string | null | undefined>(
+    () => (short && resolveSunoShare.peek?.(short)) || undefined);
   useEffect(() => {
-    if (!short) return;
+    if (!short || resolveSunoShare.peek?.(short)) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
@@ -84,6 +86,8 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
     return () => { clearTimeout(timer); controller.abort(); };
   }, [short]);
   const target = known && resolved ? { ...known, frame: resolved } : known;
+  // Looking up a short link shows no text; errors below still do.
+  const resolving = !!short && resolved === undefined;
   const canCollapse = !legacy && canRetainMini && !!target?.frame && !failed;
   // A new request always starts with the official player open. Only an explicit
   // collapse makes it small; a closed desktop rail never does it on its own.
@@ -125,7 +129,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
     </div>
     {target?.frame && !failed ? (!collapsed || mayRetainHiddenPlayback(false)) && <div>
       <iframe title={request.title+' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
-    </div> : <p role="status">{short && resolved===undefined ? 'Suno 곡 주소를 확인하고 있습니다.' : '원본을 열어 주세요.'}</p>}
+    </div> : !resolving && <p role="status">원본을 열어 주세요.</p>}
   </>;
   return (
     <>
@@ -179,8 +183,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
           <iframe title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onError={() => setFailed(true)} />
         </div>
-      ) : <p role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'
-        : short && resolved === undefined ? 'Suno 곡 주소를 확인하고 있습니다.'
+      ) : !resolving && <p role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'
         : target ? '이 단축 링크의 곡 ID를 확인할 수 없습니다. 원본을 열어 주세요.'
         : '지원하지 않는 Suno 링크입니다.'}</p>}
     </>
